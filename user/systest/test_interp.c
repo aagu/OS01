@@ -133,7 +133,7 @@ void test_exec_dyn_hole(void)
 
 // ── T3 knob payload: dynamic date ────────────────────────────
 //
-// /bin/date.dyn is the REAL program (user/date.c) linked against
+// /bin/date is the REAL program (user/date.c) linked against
 // libc.so — the "dynamic build switch" is a product build path, not a
 // fixture.  The systest image carries it too (the runtime group is
 // built under SYSTEST ∨ DYNLIBC); this case execs it with a +FORMAT
@@ -147,7 +147,7 @@ void test_exec_date_dyn(void)
     pid_t pid = fork();
     if (pid == 0) {
         char *argv[] = { date_argv0, date_arg, NULL };
-        exec("/bin/date.dyn", argv, NULL);
+        exec("/bin/date", argv, NULL);
         _exit(127);
     }
     if (pid < 0) { FAIL("exec_date_dyn", "fork failed"); return; }

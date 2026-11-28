@@ -110,6 +110,16 @@ USER_BUILD_CONTEXT := 1
 # must be available when user/doom/app.mk is evaluated by apps.mk.
 include $(OS01_ROOT)/user/doom/engine.mk
 include $(OS01_ROOT)/user/apps.mk
+# Programs linked against the shared libc instead of libc.a.  A
+# program is a program - there is no .dyn suffix and no parallel
+# artifact: the flavor only changes the link line (2026-11-28; date
+# is the first entry).  aarch64 keeps every program static until its
+# own ld.so lands (T4).
+USER_DYNAMIC_PROGRAMS :=
+ifneq ($(USER_ARCH),aarch64)
+USER_DYNAMIC_PROGRAMS := date
+endif
+
 PROGRAMS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))
 COMMON_LINK_DEPS := $(CRT0_OBJ) $(LINKER_SCRIPT) Makefile apps.mk $(USER_LINK_KEY)
 
@@ -161,7 +171,7 @@ endif
 # inside the static-PIE whitelist, ptls_plain has no PT_TLS at all.
 PTLS_FIXTURES :=
 # ── interpreter runtime artifacts (x86_64; unconditional) ─────
-# /lib/ld.so + /lib/libc.so + /bin/date.dyn ship in EVERY x86 image:
+# /lib/ld.so + /lib/libc.so ship in EVERY x86 image:
 # dynamic mains need the interpreter and the shared libc, and static
 # programs are untouched by their presence (2026-11-28: the runtime
 # left its SYSTEST∨DYNLIBC gate - a default image without ld.so could
@@ -198,30 +208,13 @@ $(T3_LIBC_LOCAL): $(T3_LIBC_SO)
 	@mkdir -p $(dir $@)
 	cmp -s $< $@ || cp $< $@
 
-# ── the knob payload: a REAL program linked against libc.so ──
-DATE_DYN_OBJ := $(OBJ_DIR)/systest/fixtures/date_dyn.o
-DATE_DYN_ELF := $(BUILD_DIR)/date.dyn.elf
-$(DATE_DYN_OBJ): date.c $(USER_COMPILE_KEY)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
-
-# Real libc startup (crt0 walks the SysV stack into __libc_start_main
-# inside libc.so);漏链入口对象 → e_entry=0 被内核拒。
-$(DATE_DYN_ELF): $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
-	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
-		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
-		--pack-dyn-relocs=none \
-		-o $@ $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL)
-	$(OBJ_CPY) --strip-debug $@
-
 # Ship the runtime whenever the sysroot carries libc.so - every real
 # build does (install-libs publishes it before the user build runs).
 # Hand-rolled bare trees (the test_user_build fixture: empty libc.a,
 # no libc.so) skip the runtime gracefully instead of failing the date
 # link against symbols no stub defines.
 ifneq ($(wildcard $(T3_LIBC_SO)),)
-INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL) $(DATE_DYN_ELF)
+INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL)
 endif
 
 ifeq ($(OS01_SYSTEST),1)
@@ -292,7 +285,7 @@ $(PTLS_CHECK_STAMP): $(PTLS_FIXTURES) $(OS01_ROOT)/tools/tests/check_ptls_fixtur
 # skeleton the kernel loads as the interpreter (a static-PIE image the
 # existing PIE path accepts); dyn_exec is the ET_DYN main that carries
 # PT_INTERP and reaches its entry only through the ld.so handoff.
-# Runtime artifacts (ldso.elf / libc.so / date.dyn.elf) live in the
+# Runtime artifacts (ldso.elf / libc.so) live in the
 # SYSTEST-∨-DYNLIBC section above; this block keeps only the FIXTURE
 # mains (systest image only).
 INTERP_MAIN_OBJ   := $(OBJ_DIR)/systest/fixtures/interp_probe_main.o
@@ -524,10 +517,20 @@ user_objects = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(basename $(1))))
 USER_OBJECTS := $(call user_objects,$(USER_FLAT_SOURCES))
 
 define flat_program
+ifeq ($$(filter $(1),$(USER_DYNAMIC_PROGRAMS)),)
 $(BUILD_DIR)/$(1).elf: $(OBJ_DIR)/$(1).o $(COMMON_LINK_DEPS) $(TARGET_LIBC)
 	@mkdir -p $$(dir $$@)
 	$$(TARGET_LD) $$(USER_RAW_LDFLAGS) -o $$@ $$(CRT0_OBJ) $(OBJ_DIR)/$(1).o -lc
 	$$(OBJ_CPY) --strip-debug $$@
+else
+$(BUILD_DIR)/$(1).elf: $(OBJ_DIR)/$(1).o $(COMMON_LINK_DEPS) $(TARGET_LIBDIR_LOCAL)/libc.so
+	@mkdir -p $$(dir $$@)
+	$$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none \
+		-o $$@ $$(CRT0_OBJ) $(OBJ_DIR)/$(1).o $(TARGET_LIBDIR_LOCAL)/libc.so
+	$$(OBJ_CPY) --strip-debug $$@
+endif
 endef
 $(foreach app,$(USER_FLAT_PROGRAMS),$(eval $(call flat_program,$(app))))
 

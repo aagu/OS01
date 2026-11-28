@@ -3,14 +3,14 @@
 (spec 2026-11-28-dyn-libc-x86 §验收 5, review round-1 P1).
 
 A NORMAL product image built with OS01_USER_DYNLIBC=1 (and NO
-OS01_SYSTEST) must contain /lib/ld.so, /lib/libc.so and /bin/date.dyn
+OS01_SYSTEST) must contain /lib/ld.so, /lib/libc.so and /bin/date
 and must actually EXEC the dynamic program.  Manifest assertions alone
 cannot prove the exec: the interpreter chain is exactly what a
 SYSTEST-only gate would miss (the fixtures stay SYSTEST-only).
 
 The scenario drives the product image with a one-shot inittab (the
 INITTAB_FILE override is whitelisted across the controlled sub-make
-boundary): PID 1 spawns /bin/date.dyn on the console, so the dynamic
+boundary): PID 1 spawns /bin/date on the console, so the dynamic
 program's own output lands on the serial stream with no interactive
 shell needed.  Before booting, the runtime-only shape gate runs on the
 three published artifacts.
@@ -21,7 +21,7 @@ root):
     python3 qemutests/test_dynlibc_product.py
 
 Exit 0 iff the shape gate passes AND the booted knob-only image prints
-a plausible date line from /bin/date.dyn.
+a plausible date line from /bin/date.
 """
 
 import argparse
@@ -35,7 +35,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 # The knob-only runtime triple, relative to the artifacts dir.
-RUNTIME_ARTIFACTS = ("ldso.elf", "libc.so", "date.dyn.elf")
+RUNTIME_ARTIFACTS = ("ldso.elf", "libc.so", "date.elf")
 
 # date(1) prints "YYYY-MM-DD HH:MM:SS" (no +FORMAT) — the year prefix
 # on its own serial line is the program's own output.  +FORMAT is
@@ -49,7 +49,7 @@ SCENARIO_INITTAB = """\
 # inittab parser counts the ':' separators - an EMPTY id (::) adds a
 # third one and is rejected as "too many fields" - so the entry uses
 # a real id.
-d1:once:/bin/date.dyn +%Y-%m
+d1:once:/bin/date +%Y-%m
 tty1:respawn:/bin/terminal
 """
 
@@ -70,7 +70,7 @@ def shape_gate(profile: str) -> None:
         "--runtime-only",
         "--ldso", str(art / "ldso.elf"),
         "--libc", str(art / "libc.so"),
-        "--prog-dyn", str(art / "date.dyn.elf"),
+        "--prog-dyn", str(art / "date.elf"),
     ]
     print(f"[dynlibc-product] {cmd[0]} ... --runtime-only")
     subprocess.run(cmd, cwd=REPO, check=True)
@@ -161,7 +161,7 @@ def main() -> int:
                   file=sys.stderr)
             print(session.text[-2000:], file=sys.stderr)
             return 1
-        print(f"[dynlibc-product] date.dyn printed: {hit['line']!r}")
+        print(f"[dynlibc-product] date printed: {hit['line']!r}")
         if rc not in (0, None):
             print(f"FAIL: qemu returncode {rc}", file=sys.stderr)
             return 1

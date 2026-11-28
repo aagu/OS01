@@ -10,8 +10,7 @@ ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DI
 # mains need it, static programs lose nothing).
 ifneq ($(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),)
 ROOTFS_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
-                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
-                /bin/date.dyn=$(USER_ARTIFACT_DIR)/date.dyn.elf:0755
+                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755
 endif
 ifeq ($(filter 1,$(OS01_SYSTEST))$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),1x86_64-unknown-none)
 ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \
