@@ -160,21 +160,14 @@ endif
 # TinyGo-shaped pure-.tbss ET_EXEC, ptls_pie exercises .tdata + .tbss
 # inside the static-PIE whitelist, ptls_plain has no PT_TLS at all.
 PTLS_FIXTURES :=
-# ── interpreter runtime artifacts (x86_64; SYSTEST ∨ DYNLIBC) ──
-# /lib/ld.so and /lib/libc.so must exist in ANY image that can run a
-# dynamic main: the systest fixtures need them (OS01_SYSTEST=1) and a
-# knob-only product image needs them without any fixture (review
-# round-1 P1: a knob-only image whose ld.so stayed SYSTEST-gated
-# builds the dynamic program but cannot exec it).  The dyn date
-# program is the knob's own payload.
-# The two knobs are matched as SEPARATE words: concatenation would
-# make 1+1="11", 1+0="10" - none of which equals 1, silently
-# disabling the runtime for legal combinations (review round P1).
-OS01_RUNTIME_INTERP_ON := $(filter 1,$(OS01_SYSTEST) $(OS01_USER_DYNLIBC))
-ifeq ($(USER_ARCH),aarch64)
-OS01_RUNTIME_INTERP_ON :=
-endif
-ifneq ($(strip $(OS01_RUNTIME_INTERP_ON)),)
+# ── interpreter runtime artifacts (x86_64; unconditional) ─────
+# /lib/ld.so + /lib/libc.so + /bin/date.dyn ship in EVERY x86 image:
+# dynamic mains need the interpreter and the shared libc, and static
+# programs are untouched by their presence (2026-11-28: the runtime
+# left its SYSTEST∨DYNLIBC gate - a default image without ld.so could
+# not run a dynamic main at all).  OS01_USER_DYNLIBC survives only as
+# the dynlibc IMAGE_VARIANT slug (mk/project.mk) that isolates the
+# test scenario's image directory.
 INTERP_DIR        := systest/fixtures
 INTERP_ENTRY_OBJ  := $(OBJ_DIR)/systest/fixtures/interp_entry.o
 INTERP_LDSO_OBJ   := $(OBJ_DIR)/ldso/ldso.o
@@ -223,7 +216,6 @@ $(DATE_DYN_ELF): $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
 	$(OBJ_CPY) --strip-debug $@
 
 INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL) $(DATE_DYN_ELF)
-endif
 
 ifeq ($(OS01_SYSTEST),1)
 ifneq ($(USER_ARCH),aarch64)

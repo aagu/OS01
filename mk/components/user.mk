@@ -29,11 +29,11 @@ USER_RUNTIME_PROBE := $(USER_ARTIFACT_DIR)/user_udivti3_link_probe.elf
 USER_ASLR_B_EXEC_FIXTURE := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(USER_ARTIFACT_DIR)/aslr_b_exec.elf)
 USER_PTLS_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,ptls_exec.elf ptls_pie.elf ptls_plain.elf))
 USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf dyn_exec.elf dyn_link.elf dyn_link_export.elf dyn_link_missing.elf libt2.so dyn_link_gnuabi.elf dyn_link_baddyn.elf libbad_dyn.so dyn_libc.elf libc.so dyn_hole.elf libholes.so))
-# The interpreter RUNTIME rides any image that can exec a dynamic main:
-# systest fixtures (OS01_SYSTEST) or the knob's own payload
-# (OS01_USER_DYNLIBC).  A knob-only image without these would build
-# the dynamic program and fail it at exec (review round-1 P1).
-USER_INTERP_RUNTIME := $(if $(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST) $(OS01_USER_DYNLIBC))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
+# The interpreter RUNTIME ships in EVERY x86 image (2026-11-28: left
+# its SYSTEST/DYNLIBC gate - dynamic mains benefit, static programs
+# lose nothing).  OS01_USER_DYNLIBC survives only as the dynlibc
+# IMAGE_VARIANT slug isolating the test scenario's image directory.
+USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),

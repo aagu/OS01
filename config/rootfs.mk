@@ -6,9 +6,9 @@ ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(ARCH6_FSSTRESS_TEST)),$(filter-out sh 
 ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DIR)/$(p).elf:0755) \
                 /bin/busybox=$(USER_ARTIFACT_DIR)/busybox.elf:0755 \
                 /etc/inittab=$(INITTAB_FILE):0644
-# Interpreter RUNTIME: any image that can exec a dynamic main needs
-# /lib/ld.so + /lib/libc.so (systest fixtures or the knob payload).
-ifneq ($(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST) $(OS01_USER_DYNLIBC))),)
+# Interpreter RUNTIME: ships in every x86 image (2026-11-28: dynamic
+# mains need it, static programs lose nothing).
+ifneq ($(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),)
 ROOTFS_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
                 /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
                 /bin/date.dyn=$(USER_ARTIFACT_DIR)/date.dyn.elf:0755
