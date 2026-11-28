@@ -534,17 +534,20 @@ class ImageHashGuardTests(unittest.TestCase):
         cls.text = _read_runmk()
 
     def test_normal_before_file_numerical(self) -> None:
-        # The pre-build sha256sum is gated by 'if [ "$(SUITE)" != ... ]'.
-        # Accept either a single-line form (``if [ ... ]``) or a
-        # continuation form (``@if [ ... ] && [ ... ]; \``); the latter
-        # is what the test-qemu recipe currently uses (the hash guard
-        # is its own recipe line, separated from the ``$(MAKE)`` build
-        # step so ``make -n test-qemu SUITE=*`` stays a true dry run).
+        # Both pre-build and post-build sha256sum guards filter against
+        # TEST_QEMU_SKIP_HASH_SUITES on their own recipe lines (separated from
+        # the $(MAKE) build step so `make -n test-qemu SUITE=*` stays a true
+        # dry run).
+        recipe = _extract_recipe(self.text, "test-qemu")
         self.assertRegex(
-            self.text,
-            r'(?m)^\s*@?if \[\s+"\$\(SUITE\)"\s+!=\s+"phase-0"\s*\]',
-            "test-qemu must guard the pre-build sha256sum with a "
-            "SUITE != phase-0 check (and similar for gfx/resolution/driver-model)",
+            recipe,
+            r'(?m)^\s*@?if \[\s+-z\s+"\$\(filter \$\(SUITE\),\$\(TEST_QEMU_SKIP_HASH_SUITES\)\)"\s*\]',
+            "test-qemu must guard the pre-build sha256sum against TEST_QEMU_SKIP_HASH_SUITES",
+        )
+        self.assertRegex(
+            recipe,
+            r'(?m)^\s*@?if \[\s+-z\s+"\$\(filter \$\(SUITE\),\$\(TEST_QEMU_SKIP_HASH_SUITES\)[^"]*\)"\s*\]',
+            "test-qemu must guard the post-build sha256sum against TEST_QEMU_SKIP_HASH_SUITES",
         )
 
     def test_normal_after_cmp_follows_build_submake(self) -> None:
@@ -570,17 +573,23 @@ class ImageHashGuardTests(unittest.TestCase):
         """Both ``if`` guards must skip phase-0 / gfx / resolution /
         driver-model / monitor / terminal-present so their rebuild /
         private-image paths aren't masked."""
-        # We count occurrences of each suite string in the recipe
-        # body for the test-qemu target.
-        recipe = _extract_recipe(self.text, "test-qemu")
+        m = re.search(
+            r"(?m)^TEST_QEMU_SKIP_HASH_SUITES\s*:=\s*(.+)$", self.text
+        )
+        self.assertIsNotNone(m, "TEST_QEMU_SKIP_HASH_SUITES must be defined")
+        skip_suites = m.group(1).split()
         for suite in ("phase-0", "gfx", "resolution", "driver-model",
-                      "monitor", "terminal-present", "gui-desktop"):
-            count = recipe.count(f'"{suite}"')
-            self.assertGreaterEqual(
-                count, 2,
-                f"suite {suite!r} must appear in BOTH pre-build and "
-                f"post-build skip checks; saw {count} occurrences",
+                      "monitor", "terminal-present", "gui", "gui-desktop"):
+            self.assertIn(
+                suite, skip_suites,
+                f"suite {suite!r} must be listed in TEST_QEMU_SKIP_HASH_SUITES",
             )
+        recipe = _extract_recipe(self.text, "test-qemu")
+        self.assertGreaterEqual(
+            recipe.count("$(TEST_QEMU_SKIP_HASH_SUITES)"), 2,
+            "TEST_QEMU_SKIP_HASH_SUITES must be referenced in BOTH pre-build "
+            "and post-build skip checks",
+        )
 
 
 class RecipeLineFailureShortCircuitTests(unittest.TestCase):

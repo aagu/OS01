@@ -656,7 +656,7 @@ libc 补全计划（2026-11-08）引入 `make PROFILE=x86_64-clang test-libc-hos
 api alloc env shutdown stream append io line format integer float scan time path dir regex
 ```
 
-`LIBC_CASE=all`（或不指定）跑**已交付**的组。已交付集合由 `LIBC_HOST_DELIVERED_CASES` 记录，每个补全任务把自己的 case 追加进去并新增对应的 `_test-libc-host-run-<case>` 规则：
+`LIBC_CASE=all`（或不指定）跑**已交付**的组。已交付集合由 `LIBC_HOST_DELIVERED_CASES`（从 `LIBC_HOST_MAPPING` 自动派生）记录，每个补全任务只需向 `LIBC_HOST_MAPPING` 追加一项映射（规则由 `_host_case_strict_init` 自动生成）：
 
 | CASE | 内容 | 交付任务 |
 | --- | --- | --- |
@@ -804,18 +804,22 @@ x86_64 的 `make test-static` 和 AArch64 的
 现在全部由 `mk/generated/test-dispatch.mk` 供给；`run.mk` 改为对
 `TEST_QEMU_SUITE_IDS` 做 **parse-time 校验**，生成片段缺失即硬错误。
 
-**表驱动的目标生成**：聚焦宿主用例分组由 `host_case_group` 宏生成
-（`mk/components/run.mk:803`），五个 x86 `boot-*` QEMU 故障矩阵由 `boot_matrix_suite`
-宏生成（`:1094`）；RED / canary 管线脚本化提取，独立静态审计表驱动。
+**表驱动的目标生成**：聚焦宿主用例分组由 `host_case_group`（含 `CASE=all` 组）与
+`_host_case_strict_init`（严格 parse-time 校验组：`test-monitor-host`、`test-libc-host`）生成，
+12 个单一 `hosttests` 透传入口由 `HOST_PASSTHROUGH_TARGETS` 生成，五个 x86 `boot-*` QEMU
+故障矩阵由 `boot_matrix_suite` 生成，`intr-x86` 隔离故障用例由 `_intr_x86_case` 生成，
+`libc` RED 对比管线由 `_libc_red_test` 生成，独立静态审计由 `_static_audit_rule` 表驱动。
 
 ### 6. 变量参考
 
 | 变量 | 定义于 | 用于 |
 | --- | --- | --- |
-| `RUN_QEMU_BASE` | `mk/components/run.mk` | `run`、`run-kvm`、`run-virtio`、`debug` |
-| `RUN_QEMU_DISK` | `mk/components/run.mk` | NIC 选择之后的公共 disk、RNG、memory、display 和 serial 参数 |
-| `RUN_QEMU_FLAGS_run-kvm` / `RUN_QEMU_FLAGS_debug` | `mk/components/run.mk` | 插入共享 network/disk 参数之前的旗标 |
+| `RUN_QEMU_BASE` | `mk/components/run.mk` | `run`、`run-kvm`、`run-virtio`、`debug` 共享的机器与 OVMF 参数 |
+| `QEMU_STORAGE_ARGS` / `BOOT_METHOD` | `mk/components/run.mk` | `run` / `run-kvm` / `run-virtio` / `debug` 的存储拓扑（`hdd` 或 `usb`） |
+| `QEMU_RNG_ARGS` / `QEMU_COMMON_ARGS` | `mk/components/run.mk` | 共享 RNG、memory、display 和 serial 参数 |
 | `TEST_QEMU_FLAVOR_<suite>` / `TEST_QEMU_IMG_<suite>` | `mk/components/run.mk` | `test-qemu` per-SUITE 查找（Make 变量，不是 shell 变量） |
+| `TEST_QEMU_DELEGATED_SUITES` / `TEST_QEMU_SKIP_HASH_SUITES` | `mk/components/run.mk` | `test-qemu` 子目标委托套件集合与跳过 normal-image sha256 守卫的套件集合 |
+| `HOST_PASSTHROUGH_TARGETS` | `mk/components/run.mk` | 表驱动生成的单一 `hosttests` 转发目标列表 |
 | `X86_CONTRACT_MODES` / `AARCH64_CONTRACT_MODES` | `mk/components/run.mk` | `test-contract` |
 | `_test-contract-prep-x86` / `_test-contract-prep-aarch64` (private) | `mk/components/run.mk` | per-PROFILE pre-build 步骤（拆开使 `+env` 位于 recipe 行位置） |
 | `TEST_AARCH64_EXTRA_<mode>` | `mk/components/run.mk` | `test-aarch64` per-MODE DTB 旗标 |

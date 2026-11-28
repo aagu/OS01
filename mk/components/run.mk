@@ -276,13 +276,12 @@ endif
 # its own gate below).  tick owns AARCH64_SCHED_TICK_TEST and rejects
 # both sched selectors; wake owns AARCH64_AP_SCHED_TEST=wake; ap owns
 # AARCH64_AP_SCHED_TEST — so each rejects the others' selectors.
-empty_for_gates :=
-space_for_gates := $(empty_for_gates) $(empty_for_gates)
+# (empty / space defined above for _aarch64_mode_gate and reused here)
 define _aarch64_mode_gate
 $(if $(filter test-aarch64,$(MAKECMDGOALS)),
 $(if $(filter $(MODE),$(1)),
 $(if $(filter 1,$(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),$(error MODE=$(1) cannot be combined with sync-fault/weak-selftest/canary/OS01_SYSTEST),)
-$(if $(strip $(foreach v,$(2),$($(v))) $(KERNEL_SELFTEST)),$(error MODE=$(1) cannot be combined with $(subst $(space_for_gates),/,$(2))/KERNEL_SELFTEST overrides — it sets its own),)
+$(if $(strip $(foreach v,$(2),$($(v))) $(KERNEL_SELFTEST)),$(error MODE=$(1) cannot be combined with $(subst $(space),/,$(2))/KERNEL_SELFTEST overrides — it sets its own),)
 ,),)
 endef
 $(eval $(call _aarch64_mode_gate,sched-tick,AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_USER_RUNTIME_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
@@ -531,8 +530,7 @@ _test-aarch64-run-serror:
 
 .PHONY: _test-aarch64-run-exception-trace
 _test-aarch64-run-exception-trace:
-ifeq ($(EXCEPTION_TRACE_CASE),all)
-	@for c in read bad-fp task; do \
+	@for c in $(if $(filter all,$(EXCEPTION_TRACE_CASE)),read bad-fp task,$(EXCEPTION_TRACE_CASE)); do \
 	  python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case "$$c" \
 	    --timeout 60 \
 	    --firmware "$(AARCH64_UEFI_FIRMWARE)" \
@@ -543,17 +541,6 @@ ifeq ($(EXCEPTION_TRACE_CASE),all)
 	    --build-dir "$(BUILD_DIR)" \
 	    --log-dir "$(OS01_ROOT)/test-results/aarch64-exception-trace/$$c-$$(date -u +%Y%m%dT%H%M%S)-$$$$" || exit $$?; \
 	done
-else
-	python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case "$(EXCEPTION_TRACE_CASE)" \
-	  --timeout 60 \
-	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(call aarch64_variant_disk,exception-trace-$(EXCEPTION_TRACE_CASE))" \
-	  --elf "$(call aarch64_variant_kernel,exception-trace-$(EXCEPTION_TRACE_CASE))" \
-	  --nm "$(LLVM_NM)" \
-	  --qemu "$(AARCH64_QEMU)" \
-	  --build-dir "$(BUILD_DIR)" \
-	  --log-dir "$(OS01_ROOT)/test-results/aarch64-exception-trace/$(EXCEPTION_TRACE_CASE)-$$(date -u +%Y%m%dT%H%M%S)-$$$$"
-endif
 
 # MODE=sched (spec §10.2, P5 Tasks 1-3): the strict scheduler acceptance
 # runner. Prep builds the exact KERNEL_SELFTEST=1 AARCH64_SCHED_TEST=<v>
@@ -614,22 +601,13 @@ AP_SCHED_SELECTOR_fatal-owner = fatal-owner
 _test-aarch64-prep-sched-ap:
 	$(MAKE) KERNEL_SELFTEST=1 AARCH64_AP_SCHED_TEST=$(AP_SCHED_SELECTOR_$(AP_SCHED_CASE)) aarch64-uefi
 _test-aarch64-run-sched-ap:
-ifeq ($(AP_SCHED_CASE),fatal-owner)
 	python3 qemutests/aarch64_ap_scheduler.py \
-	  --phase ap --case fatal-owner \
-	  --image "$(call aarch64_variant_disk,sched-ap-fatal-owner)" \
+	  --phase ap --case $(AP_SCHED_CASE) \
+	  --image "$(call aarch64_variant_disk,$(if $(filter fatal-owner,$(AP_SCHED_CASE)),sched-ap-fatal-owner,sched-ap))" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --elf "$(call aarch64_variant_kernel,sched-ap-fatal-owner)" \
-	  --normal-elf "$(call aarch64_variant_kernel,sched-ap)" \
+	  --elf "$(call aarch64_variant_kernel,$(if $(filter fatal-owner,$(AP_SCHED_CASE)),sched-ap-fatal-owner,sched-ap))" \
+	  $(if $(filter fatal-owner,$(AP_SCHED_CASE)),--normal-elf "$(call aarch64_variant_kernel,sched-ap)") \
 	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-sched-ap/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
-else
-	python3 qemutests/aarch64_ap_scheduler.py \
-	  --phase ap --case positive \
-	  --image "$(call aarch64_variant_disk,sched-ap)" \
-	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --elf "$(call aarch64_variant_kernel,sched-ap)" \
-	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-sched-ap/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
-endif
 
 # M3.5 Task 25: production shootdown probe (spec §7.3). Builds the
 # PRODUCTION image (no KERNEL_SELFTEST=1) and runs it at -smp 2; the
@@ -692,33 +670,28 @@ test-aarch64:
 # is given, so a --log-dir next to it would be inert.  The evidence (the
 # screendump, the serial log and result.json) lands in
 # $(BUILD_DIR)/logs/tests/aarch64-boot-logo-<check>/<UTC>-<uuid>/.
-.PHONY: test-aarch64-boot-logo
-test-aarch64-boot-logo:
-	$(call require_aarch64_uefi)
-	$(call require_capability,uefi)
-	$(MAKE) --no-print-directory aarch64-uefi
-	python3 qemutests/aarch64_boot_logo.py \
-	  --check all \
-	  --diagnostic-dtb=auto \
-	  --timeout 120 \
-	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(AARCH64_UEFI_DISK)" \
-	  --qemu "$(AARCH64_QEMU)" \
-	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
+define _aarch64_standalone_tail
+--firmware "$(AARCH64_UEFI_FIRMWARE)" \
+--image "$(AARCH64_UEFI_DISK)" \
+--qemu "$(AARCH64_QEMU)" \
+--build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
+endef
 
-.PHONY: test-aarch64-pcie
-test-aarch64-pcie:
-	$(call require_aarch64_uefi)
-	$(call require_capability,uefi)
-	$(MAKE) --no-print-directory aarch64-uefi
-	python3 qemutests/aarch64_pcie_test.py \
+define _aarch64_check_all_test
+.PHONY: $(1)
+$(1):
+	$$(call require_aarch64_uefi)
+	$$(call require_capability,uefi)
+	$$(MAKE) --no-print-directory aarch64-uefi
+	python3 $(2) \
 	  --check all \
 	  --diagnostic-dtb=auto \
 	  --timeout 120 \
-	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(AARCH64_UEFI_DISK)" \
-	  --qemu "$(AARCH64_QEMU)" \
-	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
+	  $$(_aarch64_standalone_tail)
+endef
+
+$(eval $(call _aarch64_check_all_test,test-aarch64-boot-logo,qemutests/aarch64_boot_logo.py))
+$(eval $(call _aarch64_check_all_test,test-aarch64-pcie,qemutests/aarch64_pcie_test.py))
 
 AARCH64_USB_BOOT_CASE ?= all
 .PHONY: test-aarch64-usb-boot
@@ -729,10 +702,7 @@ test-aarch64-usb-boot:
 	python3 qemutests/aarch64_usb_boot.py \
 	  --case "$(AARCH64_USB_BOOT_CASE)" \
 	  --timeout 120 \
-	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(AARCH64_UEFI_DISK)" \
-	  --qemu "$(AARCH64_QEMU)" \
-	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
+	  $(_aarch64_standalone_tail)
 
 AARCH64_USB_HID_CASE ?= direct
 .PHONY: test-aarch64-usb-hid
@@ -811,7 +781,7 @@ HOST_TEST_JOBS ?= 1
 .PHONY: test
 test: check-test-catalog test-host test-framework-contract test-assertion-policy
 
-.PHONY: test-host test-pmm-boot-reservation test-gfx-file-lifecycle test-gfx-fault-bridge test-gfx-device test-gfx-client test-gfx-primitives test-m1-host test-arch9-host test-resolution-host test-gui-host
+.PHONY: test-host test-pmm-boot-reservation test-m1-host test-arch9-host test-resolution-host test-gui-host
 test-host: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	$(call require_capability,rootfs)
 	@$(call os01_submake,hosttests,run HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
@@ -949,6 +919,19 @@ $(1): $(if $(filter $(3),$(PROFILE_CAPABILITIES)),$(if $($(4)),_$(1)-run-$($(4))
 	@echo "  [$(1)] $$(if $$($(4)),$(4)=$$($(4)),full group: $(2))"
 endef
 
+comma := ,
+define _host_case_strict_init
+$(foreach kv,$(2),$(eval $(call _host_case_rule,$(1),$(word 1,$(subst :, ,$(kv))),$(1),$(word 2,$(subst :, ,$(kv))))))
+.PHONY: $(1) _$(1)-run-%
+$(1)_RAW := $$(strip $$($(4)))
+$(1)_EFF := $$(if $$($(1)_RAW),$$($(1)_RAW),$(5))
+$(1)_VALID := $$(if $$(if $(5),1,$$($(1)_EFF)),$$(if $$(filter 1,$$(words $$($(1)_EFF))),$$(filter $(3) $(if $(5),all),$$($(1)_EFF))),yes)
+$(1): $$(if $$(and $$(filter rootfs,$$(PROFILE_CAPABILITIES)),$$($(1)_VALID)),$$(if $(5),_$(1)-run-$$($(1)_EFF),$$(foreach c,$$(if $$($(1)_EFF),$$($(1)_EFF),$(3)),_$(1)-run-$$(c))))
+	$$(call require_capability,rootfs)
+	$$(if $$($(1)_VALID),,$$(error unknown $(4)='$$($(1)_RAW)'; valid: $(3)$(if $(5),$(comma) all)))
+	@echo "  [$(1)] $$(if $$($(1)_EFF),$(4)=$$($(1)_EFF),full group: $(3))"
+endef
+
 $(eval $(call host_case_group,test-boot-failure-host,subsys log mounts terminal stdio spawn task-init,rootfs,CASE,test_boot_failure_subsys test_boot_failure_log test_boot_failure_mounts test_boot_failure_terminal test_boot_stdio test_boot_spawn_failure test_boot_task_init,subsys:test_boot_failure_subsys log:test_boot_failure_log mounts:test_boot_failure_mounts terminal:test_boot_failure_terminal stdio:test_boot_stdio spawn:test_boot_spawn_failure task-init:test_boot_task_init))
 
 $(eval $(call host_case_group,test-boot-contract-host,subsys cpu-prepare softirq sequence checks,rootfs,CASE,test_boot_contract_subsys test_boot_contract_cpu_prepare test_boot_contract_softirq test_boot_contract_sequence test_boot_contract_checks,subsys:test_boot_contract_subsys cpu-prepare:test_boot_contract_cpu_prepare softirq:test_boot_contract_softirq sequence:test_boot_contract_sequence checks:test_boot_contract_checks))
@@ -1046,49 +1029,28 @@ test-doom-assets:
 # Static contract always runs; the live QEMU probe builds both instrumented
 # images and boots each probe — opt-in work guarded by OS01_SANITIZER_LIVE
 # inside the module itself.
-.PHONY: test-kernel-sanitizers
+RUN_KERNEL_SANITIZERS_TEST = @cd $(OS01_ROOT) && $(1) PROFILE=$(PROFILE) python3 -m unittest qemutests.test_kernel_sanitizers -v
+
+.PHONY: test-kernel-sanitizers test-kernel-sanitizers-contract
 test-kernel-sanitizers:
-	@cd $(OS01_ROOT) && OS01_SANITIZER_LIVE=1 PROFILE=$(PROFILE) python3 -m unittest qemutests.test_kernel_sanitizers -v
+	$(call RUN_KERNEL_SANITIZERS_TEST,OS01_SANITIZER_LIVE=1)
 
-.PHONY: test-kernel-sanitizers-contract
 test-kernel-sanitizers-contract:
-	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 -m unittest qemutests.test_kernel_sanitizers -v
+	$(call RUN_KERNEL_SANITIZERS_TEST,)
 
-# gfx 2D API plan Task 1: per-file device ioctl/release lifecycle
-# (spec §3; full contract in hosttests/cases/test_gfx_file_lifecycle.c).
-test-gfx-file-lifecycle:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-gfx-file-lifecycle $(OS01_SUBMAKE_ARGS))
-# gfx 2D API plan Task 2: bounded /dev/gfx0 present device (spec §3+§4;
-# fb_get_info/fb_write_row mocked — the VMA/VMM chain is covered by the
-# QEMU integration suites).  Full contract: hosttests/cases/test_gfx_device.c.
-test-gfx-device:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-gfx-device $(OS01_SUBMAKE_ARGS))
-# Partial-present Task 1 Step 2: host SIGSEGV bridge self-test (bridge +
-# test TU only).  Must pass before test-gfx-device depends on the bridge.
-test-gfx-fault-bridge:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-gfx-fault-bridge $(OS01_SUBMAKE_ARGS))
-# gfx 2D API plan Task 3: libgfx client lifecycle (spec §3+§4+§5; the
-# REAL libgfx/gfx.c wrapped at libc boundaries — no kernel deps).
-# Full contract: hosttests/cases/test_gfx_client.c.
-test-gfx-client:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-gfx-client $(OS01_SUBMAKE_ARGS))
-# gfx 2D API plan Task 4: libgfx 2D primitives (pixel/line/rect/sprite,
-# spec §4 — in-memory drawing only, no fd/no syscall).
-# Full contract: hosttests/cases/test_gfx_primitives.c.
-test-gfx-primitives:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-gfx-primitives $(OS01_SUBMAKE_ARGS))
-
-# Focused hosttest for the display ownership plan Task 1 — exclusive
-# display coordinator and writer admission.
-.PHONY: test-display-owner
-test-display-owner:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-display-owner $(OS01_SUBMAKE_ARGS))
+# Focused single-target hosttests passthroughs (all gated on rootfs).
+HOST_PASSTHROUGH_TARGETS := \
+  test-gfx-file-lifecycle test-gfx-device test-gfx-fault-bridge \
+  test-gfx-client test-gfx-primitives test-display-owner \
+  test-intr-irq-x86 test-irq-capacity test-usb-hid-report \
+  test-xhci-hid-desc test-xhci-intr-in test-xhci-hid-service
+define _host_passthrough_rule
+.PHONY: $(1)
+$(1):
+	$$(call require_capability,rootfs)
+	@$$(call os01_submake,hosttests,$(1) $$(OS01_SUBMAKE_ARGS))
+endef
+$(foreach t,$(HOST_PASSTHROUGH_TARGETS),$(eval $(call _host_passthrough_rule,$(t))))
 
 # ── Terminal monitor host tests (2026-10-11 monitor plan) ────
 # Focused host tests, one per monitor-plan task.  Strict dispatch: an
@@ -1098,17 +1060,10 @@ test-display-owner:
 # the graph is only populated for a capable profile + one valid CASE.
 MONITOR_CASES := file accounting pmm procfs collect model render
 MONITOR_MAPPING := file:test-monitor-file accounting:test-monitor-accounting pmm:test-monitor-pmm procfs:test-monitor-procfs collect:test-monitor-collect model:test-monitor-model render:test-monitor-render
-$(foreach kv,$(MONITOR_MAPPING),$(eval $(call _host_case_rule,test-monitor-host,$(word 1,$(subst :, ,$(kv))),test-monitor-host,$(word 2,$(subst :, ,$(kv))))))
-.PHONY: test-monitor-host _test-monitor-host-run-%
+$(eval $(call _host_case_strict_init,test-monitor-host,$(MONITOR_MAPPING),$(MONITOR_CASES),CASE,))
 _test-monitor-host-run-%:
 	@echo "ERROR: unknown CASE='$*'; valid: $(MONITOR_CASES)" >&2
 	@exit 1
-MONITOR_CASE := $(strip $(CASE))
-MONITOR_CASE_VALID := $(if $(MONITOR_CASE),$(if $(filter 1,$(words $(MONITOR_CASE))),$(filter $(MONITOR_CASES),$(MONITOR_CASE))),yes)
-test-monitor-host: $(if $(and $(filter rootfs,$(PROFILE_CAPABILITIES)),$(MONITOR_CASE_VALID)),$(foreach c,$(if $(MONITOR_CASE),$(MONITOR_CASE),$(MONITOR_CASES)),_test-monitor-host-run-$(c)))
-	$(call require_capability,rootfs)
-	$(if $(MONITOR_CASE_VALID),,$(error unknown CASE='$(MONITOR_CASE)'; valid: $(MONITOR_CASES)))
-	@echo "  [test-monitor-host] $(if $(MONITOR_CASE),CASE=$(MONITOR_CASE),full monitor group: $(MONITOR_CASES))"
 
 # ── User runtime consumer gate (monitor plan Task 5) ─────────
 # Target-artifact contract (NOT a host fixture; separate from
@@ -1223,8 +1178,7 @@ test-qemu-driver-model: _test-driver-model-prep _test-driver-model-run
 #     into an assignment at eval time ("recipe before first target") —
 #     the *_LINES values store ESCAPED $(call ...) text (@NL@ markers)
 #     and only expand at recipe-execution time.
-empty :=
-space := $(empty) $(empty)
+# (empty / space defined above for _aarch64_mode_gate and reused here)
 
 # One newline (the join separator between generated recipe fragments).
 define _boot_matrix_nl
@@ -1344,67 +1298,31 @@ $(eval $(call boot_matrix_suite,boot-contract-aarch64,qemutests/boot_contract.py
 # the only success criterion.  Pre-build and run stay on their OWN
 # recipe lines ($(MAKE) executes under -n; see test-qemu's note).
 INTR_X86_TIMEOUT ?= 120
-# The isolated variant paths.  The slug must match the one the profile
-# builds (mk/profiles/x86_64-clang.mk) — the build-contract bucket
-# pins the spellings together.
-TEST_INTR_X86_IMAGE_bp := $(BUILD_DIR)/image/intr-x86-fault-bp/disk.img
-TEST_INTR_X86_IMAGE_nmi := $(BUILD_DIR)/image/intr-x86-fault-nmi/disk.img
-TEST_INTR_X86_IMAGE_trace_read := $(BUILD_DIR)/image/intr-x86-fault-trace-read/disk.img
-TEST_INTR_X86_IMAGE_trace_bad_fp := $(BUILD_DIR)/image/intr-x86-fault-trace-bad-fp/disk.img
-TEST_INTR_X86_ELF_bp   := $(BUILD_DIR)/kernel/intr-x86-fault-bp/kernel.elf
-TEST_INTR_X86_ELF_nmi   := $(BUILD_DIR)/kernel/intr-x86-fault-nmi/kernel.elf
-TEST_INTR_X86_ELF_trace_read := $(BUILD_DIR)/kernel/intr-x86-fault-trace-read/kernel.elf
-TEST_INTR_X86_ELF_trace_bad_fp := $(BUILD_DIR)/kernel/intr-x86-fault-trace-bad-fp/kernel.elf
+# $(1)=slug $(2)=variant-flag-val $(3)=runner-script-and-fixed-flags $(4)=case-arg
+define _intr_x86_case
+.PHONY: _test-intr-x86-$(1)
+_test-intr-x86-$(1):
+	@echo "  [test-qemu] SUITE=intr-x86: building the isolated $(1) variant"
+	$$(MAKE) --no-print-directory X86_INTR_FAULT_TEST=$(2) image
+	@echo "  [test-qemu] SUITE=intr-x86: running the $(1) case"
+	python3 $(3) --case $(4) \
+	  --timeout $$(INTR_X86_TIMEOUT) \
+	  --firmware "$$(OVMF_FIRMWARE)" \
+	  --image "$$(BUILD_DIR)/image/intr-x86-fault-$(2)/disk.img" \
+	  --elf "$$(BUILD_DIR)/kernel/intr-x86-fault-$(2)/kernel.elf" \
+	  --nm "$$(LLVM_NM)" \
+	  --qemu "$$(QEMU_BIN)" \
+	  --build-dir "$$(abspath $$(BUILD_DIR))" --profile "$$(PROFILE)" \
+	  --log-dir "$$(abspath $$(BUILD_DIR))/test-results/intr-x86/$(2)-$$$$(date -u +%Y%m%dT%H%M%S)-$$$$$$$$"
+endef
+$(eval $(call _intr_x86_case,bp,bp,qemutests/x86_intr_fault.py,bp))
+$(eval $(call _intr_x86_case,nmi,nmi,qemutests/x86_intr_fault.py,nmi))
+$(eval $(call _intr_x86_case,trace-read,trace-read,qemutests/exception_trace.py --profile "$$(PROFILE)",read))
+$(eval $(call _intr_x86_case,trace-bad-fp,trace-bad-fp,qemutests/exception_trace.py --profile "$$(PROFILE)",bad-fp))
+
 .PHONY: test-qemu-intr-x86
-test-qemu-intr-x86:
-	@echo "  [test-qemu] SUITE=intr-x86: building the isolated #BP variant"
-	$(MAKE) --no-print-directory X86_INTR_FAULT_TEST=bp image
-	@echo "  [test-qemu] SUITE=intr-x86: running the #BP case"
-	python3 qemutests/x86_intr_fault.py --case bp \
-	  --timeout $(INTR_X86_TIMEOUT) \
-	  --firmware "$(OVMF_FIRMWARE)" \
-	  --image "$(TEST_INTR_X86_IMAGE_bp)" \
-	  --elf "$(TEST_INTR_X86_ELF_bp)" \
-	  --nm "$(LLVM_NM)" \
-	  --qemu "$(QEMU_BIN)" \
-	  --build-dir "$(abspath $(BUILD_DIR))" --profile "$(PROFILE)" \
-	  --log-dir "$(abspath $(BUILD_DIR))/test-results/intr-x86/bp-$$(date -u +%Y%m%dT%H%M%S)-$$$$"
-	@echo "  [test-qemu] SUITE=intr-x86: building the isolated NMI variant"
-	$(MAKE) --no-print-directory X86_INTR_FAULT_TEST=nmi image
-	@echo "  [test-qemu] SUITE=intr-x86: running the NMI case"
-	python3 qemutests/x86_intr_fault.py --case nmi \
-	  --timeout $(INTR_X86_TIMEOUT) \
-	  --firmware "$(OVMF_FIRMWARE)" \
-	  --image "$(TEST_INTR_X86_IMAGE_nmi)" \
-	  --elf "$(TEST_INTR_X86_ELF_nmi)" \
-	  --nm "$(LLVM_NM)" \
-	  --qemu "$(QEMU_BIN)" \
-	  --build-dir "$(abspath $(BUILD_DIR))" --profile "$(PROFILE)" \
-	  --log-dir "$(abspath $(BUILD_DIR))/test-results/intr-x86/nmi-$$(date -u +%Y%m%dT%H%M%S)-$$$$"
-	@echo "  [test-qemu] SUITE=intr-x86: building the isolated trace-read variant"
-	$(MAKE) --no-print-directory X86_INTR_FAULT_TEST=trace-read image
-	@echo "  [test-qemu] SUITE=intr-x86: running the trace-read case"
-	python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case read \
-	  --timeout $(INTR_X86_TIMEOUT) \
-	  --firmware "$(OVMF_FIRMWARE)" \
-	  --image "$(TEST_INTR_X86_IMAGE_trace_read)" \
-	  --elf "$(TEST_INTR_X86_ELF_trace_read)" \
-	  --nm "$(LLVM_NM)" \
-	  --qemu "$(QEMU_BIN)" \
-	  --build-dir "$(abspath $(BUILD_DIR))" \
-	  --log-dir "$(abspath $(BUILD_DIR))/test-results/intr-x86/trace-read-$$(date -u +%Y%m%dT%H%M%S)-$$$$"
-	@echo "  [test-qemu] SUITE=intr-x86: building the isolated trace-bad-fp variant"
-	$(MAKE) --no-print-directory X86_INTR_FAULT_TEST=trace-bad-fp image
-	@echo "  [test-qemu] SUITE=intr-x86: running the trace-bad-fp case"
-	python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case bad-fp \
-	  --timeout $(INTR_X86_TIMEOUT) \
-	  --firmware "$(OVMF_FIRMWARE)" \
-	  --image "$(TEST_INTR_X86_IMAGE_trace_bad_fp)" \
-	  --elf "$(TEST_INTR_X86_ELF_trace_bad_fp)" \
-	  --nm "$(LLVM_NM)" \
-	  --qemu "$(QEMU_BIN)" \
-	  --build-dir "$(abspath $(BUILD_DIR))" \
-	  --log-dir "$(abspath $(BUILD_DIR))/test-results/intr-x86/trace-bad-fp-$$(date -u +%Y%m%dT%H%M%S)-$$$$"
+test-qemu-intr-x86: _test-intr-x86-bp _test-intr-x86-nmi _test-intr-x86-trace-read _test-intr-x86-trace-bad-fp
+	@true
 
 # Per-SUITE lookups (TEST_QEMU_SUITE_IDS, TEST_QEMU_FLAVOR_*, TEST_QEMU_IMG_*)
 # and TEST_SUITE_CATALOG_DATA are generated into mk/generated/test-dispatch.mk.
@@ -1491,19 +1409,19 @@ $(error ERROR: QEMU_SMP_MATRIX cannot be combined with QEMU_SMP)
 endif
 endif
 endif
+TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services
+TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present gui gui-desktop
+TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-boot usb-hid
+
 # Firmware remains a prerequisite for every suite. No image-path prereq:
 # the variant image is built by the recursive make below.
 test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
 	@echo "  [test-qemu] SUITE=$(SUITE) flavor=$(TEST_QEMU_FLAVOR_$(SUITE)) img=$(TEST_QEMU_IMG_$(SUITE))"
 	# Normal-image hash guard.  Skipped for suites that never write the
-	# normal image: phase-0 (no-variant path), gfx/gui/gui-desktop (run it
-	# read-only via -snapshot), resolution (copies into a private per-run
-	# dir and asserts the source sha256 itself), driver-model (canonical
-	# no-fault image; fault variants land under image/driver-model-<fault>/),
-	# monitor and terminal-present (own image variant).  intr-x86 is NOT
-	# skipped: it builds isolated fault variants and the guard proves it.
-	@if [ "$(SUITE)" != "phase-0" ] && [ "$(SUITE)" != "gfx" ] && [ "$(SUITE)" != "resolution" ] && [ "$(SUITE)" != "driver-model" ] && [ "$(SUITE)" != "monitor" ] && [ "$(SUITE)" != "terminal-present" ] && [ "$(SUITE)" != "gui" ] && [ "$(SUITE)" != "gui-desktop" ] && [ -f "$(NORMAL_IMAGE)" ]; then \
+	# normal image.  intr-x86 is NOT skipped: it builds isolated fault
+	# variants and the guard proves it.
+	@if [ -z "$(filter $(SUITE),$(TEST_QEMU_SKIP_HASH_SUITES))" ] && [ -f "$(NORMAL_IMAGE)" ]; then \
 	  sha256sum "$(NORMAL_IMAGE)" > "$(NORMAL_IMAGE_DIR)/normal.before"; \
 	fi
 	# Build step. THIS RECIPE LINE CONTAINS ``$(MAKE)`` AND IS DELIBERATELY
@@ -1516,18 +1434,8 @@ test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	  DRIVER_MODEL_DRIVER_CASE="$(DRIVER_MODEL_DRIVER_CASE)" \
 	  DRIVER_MATRIX_DRIVER_SMP="$(DRIVER_MATRIX_DRIVER_SMP)" \
 	  $(MAKE) --no-print-directory test-qemu-driver-model || exit 1; \
-	elif [ "$(SUITE)" = "intr-x86" ]; then \
-	  $(MAKE) --no-print-directory test-qemu-intr-x86 || exit 1; \
-	elif [ "$(SUITE)" = "boot-lifecycle" ]; then \
-	  $(MAKE) --no-print-directory test-qemu-boot-lifecycle || exit 1; \
-	elif [ "$(SUITE)" = "boot-irq-time" ]; then \
-	  $(MAKE) --no-print-directory test-qemu-boot-irq-time || exit 1; \
-	elif [ "$(SUITE)" = "boot-failure" ]; then \
-	  $(MAKE) --no-print-directory test-qemu-boot-failure || exit 1; \
-	elif [ "$(SUITE)" = "boot-contract" ]; then \
-	  $(MAKE) --no-print-directory test-qemu-boot-contract || exit 1; \
-	elif [ "$(SUITE)" = "boot-services" ]; then \
-	  $(MAKE) --no-print-directory test-qemu-boot-services || exit 1; \
+	elif [ -n "$(filter $(SUITE),$(TEST_QEMU_DELEGATED_SUITES))" ]; then \
+	  $(MAKE) --no-print-directory test-qemu-$(SUITE) || exit 1; \
 	elif [ "$(SUITE)" = "usb-boot" ]; then \
 	  for c in readonly dual ahci persistence superspeed hub; do \
 	    $(MAKE) --no-print-directory test-qemu-usb-boot USB_BOOT_CASE=$$c || exit 1; \
@@ -1554,18 +1462,14 @@ test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	  fi; \
 	fi
 	# Hash guard AFTER the build (own recipe line, no ``$(MAKE)``).
-	@if [ "$(SUITE)" != "phase-0" ] && [ "$(SUITE)" != "gfx" ] && [ "$(SUITE)" != "resolution" ] && [ "$(SUITE)" != "driver-model" ] && [ "$(SUITE)" != "monitor" ] && [ "$(SUITE)" != "terminal-present" ] && [ "$(SUITE)" != "gui" ] && [ "$(SUITE)" != "gui-desktop" ] && [ "$(SUITE)" != "usb-boot" ] && [ "$(SUITE)" != "usb-hid" ] && [ -f "$(NORMAL_IMAGE_DIR)/normal.before" ]; then \
+	@if [ -z "$(filter $(SUITE),$(TEST_QEMU_SKIP_HASH_SUITES) usb-boot usb-hid)" ] && [ -f "$(NORMAL_IMAGE_DIR)/normal.before" ]; then \
 	  sha256sum "$(NORMAL_IMAGE)" > "$(NORMAL_IMAGE_DIR)/normal.after" || exit 1; \
 	  cmp "$(NORMAL_IMAGE_DIR)/normal.before" "$(NORMAL_IMAGE_DIR)/normal.after" || exit 1; \
 	fi
 	# Run the harness (own recipe line, no ``$(MAKE)`` — therefore NOT
-	# executed under ``make -n``; this is the line that broke the
-	# ``build_contract.sh targets`` dry-run when it was inlined into the
-	# same ``if/else/fi`` block as ``$(MAKE)``). driver-model runs the
-	# python harness inside ``test-qemu-driver-model`` and must NOT
-	# launch it again here; intr-x86 runs its own per-case harness
-	# inside ``test-qemu-intr-x86`` for the same reason.
-	@if [ "$(SUITE)" != "driver-model" ] && [ "$(SUITE)" != "intr-x86" ] && [ "$(SUITE)" != "boot-lifecycle" ] && [ "$(SUITE)" != "boot-irq-time" ] && [ "$(SUITE)" != "boot-failure" ] && [ "$(SUITE)" != "boot-contract" ] && [ "$(SUITE)" != "boot-services" ] && [ "$(SUITE)" != "usb-boot" ] && [ "$(SUITE)" != "usb-hid" ]; then \
+	# executed under ``make -n``). Delegated suites and usb-boot/usb-hid
+	# run their own per-case harnesses inside their sub-targets.
+	@if [ -z "$(filter $(SUITE),$(TEST_QEMU_SKIP_RUN_SUITES))" ]; then \
 	  set -e; \
 	  image="$(TEST_QEMU_IMG_$(SUITE))"; \
 	  matrix="$(strip $(QEMU_SMP_MATRIX))"; \
@@ -2360,35 +2264,8 @@ _test-aarch64-run-$(1):
 endef
 $(foreach p,$(AARCH64_M1_FAULT_CASES),$(eval $(call _aarch64_m1_pair,$(word 1,$(subst :, ,$(p))),$(word 2,$(subst :, ,$(p))))))
 
-.PHONY: test-intr-irq-x86
-test-intr-irq-x86:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-intr-irq-x86 $(OS01_SUBMAKE_ARGS))
-
-.PHONY: test-irq-capacity
-test-irq-capacity:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-irq-capacity $(OS01_SUBMAKE_ARGS))
-
-.PHONY: test-usb-hid-report
-test-usb-hid-report:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-usb-hid-report $(OS01_SUBMAKE_ARGS))
-
-.PHONY: test-xhci-hid-desc
-test-xhci-hid-desc:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-xhci-hid-desc $(OS01_SUBMAKE_ARGS))
-
-.PHONY: test-xhci-intr-in
-test-xhci-intr-in:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-xhci-intr-in $(OS01_SUBMAKE_ARGS))
-
-.PHONY: test-xhci-hid-service
-test-xhci-hid-service:
-	$(call require_capability,rootfs)
-	@$(call os01_submake,hosttests,test-xhci-hid-service $(OS01_SUBMAKE_ARGS))
+# (test-intr-irq-x86, test-irq-capacity, test-usb-hid-report, test-xhci-hid-desc,
+# test-xhci-intr-in, test-xhci-hid-service are generated via HOST_PASSTHROUGH_TARGETS)
 
 # ── libc completion focused host tests (T1) ──────────────────────
 # make PROFILE=x86_64-clang test-libc-host LIBC_CASE=<case>
@@ -2403,60 +2280,42 @@ LIBC_HOST_MAPPING := api:test-libc-api alloc:test-libc-alloc env:test-libc-envir
 LIBC_HOST_DELIVERED_CASES := $(foreach kv,$(LIBC_HOST_MAPPING),$(word 1,$(subst :, ,$(kv))))
 LIBC_HOST_CASES := $(LIBC_HOST_DELIVERED_CASES) regex
 
-$(foreach kv,$(LIBC_HOST_MAPPING),$(eval $(call _host_case_rule,test-libc-host,$(word 1,$(subst :, ,$(kv))),test-libc-host,$(word 2,$(subst :, ,$(kv))))))
-.PHONY: test-libc-host _test-libc-host-run-all _test-libc-host-run-%
+$(eval $(call _host_case_strict_init,test-libc-host,$(LIBC_HOST_MAPPING),$(LIBC_HOST_CASES),LIBC_CASE,all))
+.PHONY: _test-libc-host-run-all
 _test-libc-host-run-all: $(foreach c,$(LIBC_HOST_DELIVERED_CASES),_test-libc-host-run-$(c))
 	@echo "  [test-libc-host] all delivered groups: $(LIBC_HOST_DELIVERED_CASES)"
 _test-libc-host-run-%:
 	@echo "ERROR: LIBC_CASE='$*' is registered but not delivered in this stage." >&2
 	@echo "       Delivered groups: $(LIBC_HOST_DELIVERED_CASES)" >&2
 	@exit 1
-LIBC_CASE_RAW := $(strip $(LIBC_CASE))
-LIBC_CASE_EFFECTIVE := $(if $(LIBC_CASE_RAW),$(LIBC_CASE_RAW),all)
-LIBC_CASE_VALID := $(if $(filter 1,$(words $(LIBC_CASE_EFFECTIVE))),$(filter all $(LIBC_HOST_CASES),$(LIBC_CASE_EFFECTIVE)))
-test-libc-host: $(if $(and $(filter rootfs,$(PROFILE_CAPABILITIES)),$(LIBC_CASE_VALID)),_test-libc-host-run-$(LIBC_CASE_EFFECTIVE))
-	$(call require_capability,rootfs)
-	$(if $(LIBC_CASE_VALID),,$(error unknown LIBC_CASE='$(LIBC_CASE_RAW)'; valid: $(LIBC_HOST_CASES), all))
-	@echo "  [test-libc-host] LIBC_CASE=$(LIBC_CASE_EFFECTIVE)"
 
 # RED builds of the libc completion groups (T14/T15 evidence): expected
 # to fail — that failure is the transcript.  RED-1 compiles the group
 # against the pre-task source; RED-2 reproduces the pre-task link hole
-# through the shared scripts/libc_red_link.sh pipeline (delete the task's
-# archive members, CONTROL link against the pristine archive, RED link
-# against the hole).  Full narrative:
-# docs/superpowers/plans/2026-11-08-libc-completion.md.
-.PHONY: test-libc-path-red
-test-libc-path-red:
-	@echo "=== RED-1 (behaviour): realpath was a stub that answered NULL ==="
-	@$(call os01_submake_cmd,hosttests,test-libc-path-red $(OS01_SUBMAKE_ARGS)); rc_run=$$?; \
-	  echo "RED-1 exit code: $$rc_run"; \
-	  echo "=== RED-2 (link): execl/execlp/execle had NO definition before T14 ==="; \
-	  env SYSROOT="$(SYSROOT)" OS01_ROOT="$(OS01_ROOT)" \
-	      LLVM_AR="$(LLVM_AR)" LLVM_NM="$(LLVM_NM)" \
-	      EFFECTIVE_CC="$(EFFECTIVE_CC)" TARGET_LD="$(TARGET_LD)" \
-	      USER_BUILD_DIR="$(USER_BUILD_DIR)" \
-	    bash $(OS01_ROOT)/scripts/libc_red_link.sh \
-	      "$$rc_run" b7c33ba6 libc/unistd execl.c \
-	      "execl.o" 'execl|execlp|execle' \
-	      '#include <unistd.h>' \
-	      'int main(void) { execl("/bin/sh", "sh", (char *)0); return 0; }'
+# through the shared scripts/libc_red_link.sh pipeline.
+# $(1)=target $(2)=red1-banner $(3)=red2-banner $(4)=commit $(5)=dir
+# $(6)=file $(7)=objs $(8)=sym-regex $(9)=include $(10)=body
+define _libc_red_test
+.PHONY: $(1)
+$(1):
+	@echo "=== RED-1 (behaviour): $(2) ==="
+	@$$(call os01_submake_cmd,hosttests,$(1) $$(OS01_SUBMAKE_ARGS)); rc_run=$$$$?; \
+	  echo "RED-1 exit code: $$$$rc_run"; \
+	  echo "=== RED-2 (link): $(3) ==="; \
+	  env SYSROOT="$$(SYSROOT)" OS01_ROOT="$$(OS01_ROOT)" \
+	      LLVM_AR="$$(LLVM_AR)" LLVM_NM="$$(LLVM_NM)" \
+	      EFFECTIVE_CC="$$(EFFECTIVE_CC)" TARGET_LD="$$(TARGET_LD)" \
+	      USER_BUILD_DIR="$$(USER_BUILD_DIR)" \
+	    bash $$(OS01_ROOT)/scripts/libc_red_link.sh \
+	      "$$$$rc_run" $(4) $(5) $(6) \
+	      "$(7)" '$(8)' \
+	      '$(9)' \
+	      '$(10)'
+endef
 
-.PHONY: test-libc-dir-red
-test-libc-dir-red:
-	@echo "=== RED-1 (behaviour): the pre-T15 dirent.c has no type check, no errno and no d_off ==="
-	@$(call os01_submake_cmd,hosttests,test-libc-dir-red $(OS01_SUBMAKE_ARGS)); rc_run=$$?; \
-	  echo "RED-1 (sub-make) exit code: $$rc_run"; \
-	  echo "=== RED-2 (link): dirfd/fdopendir/scandir/alphasort had NO definition before T15 ==="; \
-	  env SYSROOT="$(SYSROOT)" OS01_ROOT="$(OS01_ROOT)" \
-	      LLVM_AR="$(LLVM_AR)" LLVM_NM="$(LLVM_NM)" \
-	      EFFECTIVE_CC="$(EFFECTIVE_CC)" TARGET_LD="$(TARGET_LD)" \
-	      USER_BUILD_DIR="$(USER_BUILD_DIR)" \
-	    bash $(OS01_ROOT)/scripts/libc_red_link.sh \
-	      "$$rc_run" 7aeb732a libc/stdlib scandir.c \
-	      "scandir.o dirent.o" 'dirfd|fdopendir|scandir|alphasort' \
-	      '#include <dirent.h>' \
-	      'int main(void) { DIR *d = 0; struct dirent **l = 0; (void)dirfd(d); (void)fdopendir(0); (void)scandir("/", &l, 0, alphasort); return 0; }'
+$(eval $(call _libc_red_test,test-libc-path-red,realpath was a stub that answered NULL,execl/execlp/execle had NO definition before T14,b7c33ba6,libc/unistd,execl.c,execl.o,execl|execlp|execle,#include <unistd.h>,int main(void) { execl("/bin/sh", "sh", (char *)0); return 0; }))
+
+$(eval $(call _libc_red_test,test-libc-dir-red,the pre-T15 dirent.c has no type check$(comma) no errno and no d_off,dirfd/fdopendir/scandir/alphasort had NO definition before T15,7aeb732a,libc/stdlib,scandir.c,scandir.o dirent.o,dirfd|fdopendir|scandir|alphasort,#include <dirent.h>,int main(void) { DIR *d = 0; struct dirent **l = 0; (void)dirfd(d); (void)fdopendir(0); (void)scandir("/", &l, 0, alphasort); return 0; }))
 
 # ── libc completion archive audit (T1) ────────────────────────────
 # make PROFILE=x86_64-clang test-libc-api-audit
