@@ -45,6 +45,7 @@
 #define SYS_lseek    18L
 #define SYS_mmap     44L
 #define SYS_mprotect 45L
+#define SYS_munmap   46L
 
 #define SEEK_SET 0L
 #define SEEK_END 2L
@@ -54,6 +55,7 @@
 #define PROT_EXEC  0x4L
 
 #define MAP_PRIVATE   0x02L
+#define MAP_FIXED     0x10L
 #define MAP_ANONYMOUS 0x20L
 
 static long sysc3(long n, long a, long b, long c)
@@ -110,6 +112,7 @@ static const char ldso_reloc[] = "[LDSO-RELOC]\n";
 #define LDSO_DYN_MAX      128U   /* dynamic entry cap per image */
 #define LDSO_NEEDED_MAX   8U     /* DT_NEEDED entries per image */
 #define LDSO_PAGE         4096ULL
+#define LDSO_SEG_MAX      32U    /* PT_LOAD windows per image */
 #define LDSO_SYMENT       24U
 #define LDSO_SCOPE_BOUND  65536U /* hash nbucket/nchain bound */
 #define LDSO_GOT_RESERVED 24ULL  /* GOT[0..2] behind DT_PLTGOT */
@@ -209,6 +212,131 @@ static bool content_page_window(const elf64_phdr_t *l, uint64_t *lo, uint64_t *h
         return false;
     *lo = align_down4k(l->p_vaddr);
     return !align_up4k(end, hi);
+}
+
+/* ── per-segment install plan (pure logic, T3 spec
+ *    2026-11-28-dyn-libc-x86 §ld.so §1) ─────────────────────────
+ *
+ * The file-backed loader maps each PT_LOAD as: a file-backed window
+ * [align_down(p_vaddr), align_up(p_vaddr+p_filesz)) at file offset
+ * align_down(p_offset), an ANONYMOUS BSS tail only when the memory
+ * window's page edge is STRICTLY beyond the file window's (equal edges
+ * — file end and memsz end on the same page — mean a zero-length mmap,
+ * which the kernel rejects with EINVAL), an in-page memset of the BSS
+ * bytes behind p_filesz, and a final mprotect over the whole memory
+ * window.  Overlap is decided on the FULL memory windows
+ * [align_down(p_vaddr), align_up(p_vaddr+p_memsz)) — checking only the
+ * file-backed parts would miss overlapping BSS tails / pure-BSS
+ * segments whose MAP_FIXED install would clobber a neighbour's pages.
+ * Overlapping windows are REJECTED (exit 98), never merged.
+ *
+ * Window gaps (inter-segment holes) are recorded for munmap so a stray
+ * access dies instead of silently reading the reservation. */
+static long prot_for(uint32_t p_flags)
+{
+    long p = 0;
+    if (p_flags & PF_R) p |= PROT_READ;
+    if (p_flags & PF_W) p |= PROT_WRITE;
+    if (p_flags & PF_X) p |= PROT_EXEC;
+    return p;
+}
+
+typedef struct {
+    uint64_t win_lo, win_hi;   /* full memory window, page-aligned */
+    uint64_t file_lo, file_hi; /* file-backed subrange (empty when equal) */
+    uint64_t file_off;         /* align_down(p_offset), page-aligned */
+    uint64_t anon_lo, anon_hi; /* anonymous BSS tail (empty when equal) */
+    uint64_t clr_lo, clr_hi;   /* in-page BSS memset (empty when equal) */
+    long prot;
+} ldso_seg_plan_t;
+
+typedef struct {
+    uint64_t span_lo, span_hi; /* master anonymous reservation */
+    unsigned nseg;
+    ldso_seg_plan_t seg[LDSO_SEG_MAX];
+    unsigned nhole;
+    uint64_t hole_lo[LDSO_SEG_MAX], hole_hi[LDSO_SEG_MAX];
+    bool overlap;
+} ldso_map_plan_t;
+
+static bool ldso_plan_segments(const elf64_phdr_t *ph, unsigned phnum,
+                               ldso_map_plan_t *out)
+{
+    lds_zero(out, sizeof(*out));
+    unsigned n = 0;
+    for (unsigned i = 0; i < phnum; i++) {
+        const elf64_phdr_t *l = &ph[i];
+        if (l->p_type != PT_LOAD || l->p_memsz == 0)
+            continue;
+        if (n == LDSO_SEG_MAX)
+            return false;
+        ldso_seg_plan_t *sp = &out->seg[n];
+        sp->prot = prot_for(l->p_flags);
+        if (!load_page_window(l, &sp->win_lo, &sp->win_hi))
+            return false;
+        uint64_t fend;
+        if (add_ovf(l->p_vaddr, l->p_filesz, &fend))
+            return false;
+        if (l->p_filesz > 0) {
+            if (!content_page_window(l, &sp->file_lo, &sp->file_hi))
+                return false;
+            sp->file_off = align_down4k(l->p_offset);
+        }
+        uint64_t fup;
+        /* align_up4k returns TRUE on overflow (failure) — opposite of
+         * the load/content window helpers' ok semantics. */
+        if (align_up4k(fend, &fup))
+            return false;
+        /* File end mid-page and memsz beyond: only the tail bytes
+         * behind p_filesz are BSS — clear them while the window is
+         * still writable (BEFORE the final mprotect; clearing after a
+         * RO/X flip would fault).  p_filesz == 0: the whole segment is
+         * anonymous starting at the window's left edge. */
+        sp->anon_lo = (l->p_filesz == 0) ? sp->win_lo : fup;
+        sp->anon_hi = sp->win_hi;
+        if (sp->anon_hi <= sp->anon_lo) {
+            sp->anon_lo = 0;
+            sp->anon_hi = 0;
+        }
+        if (l->p_memsz > l->p_filesz && l->p_filesz > 0 &&
+            (fend & (LDSO_PAGE - 1)) != 0) {
+            sp->clr_lo = fend;
+            sp->clr_hi = fup;
+        }
+        n++;
+    }
+    if (n == 0)
+        return false;
+    out->nseg = n;
+
+    /* Address order for the span, the hole walk and the overlap scan. */
+    for (unsigned a = 1; a < n; a++) {
+        ldso_seg_plan_t key = out->seg[a];
+        unsigned b = a;
+        while (b > 0 && out->seg[b - 1].win_lo > key.win_lo) {
+            out->seg[b] = out->seg[b - 1];
+            b--;
+        }
+        out->seg[b] = key;
+    }
+
+    out->span_lo = out->seg[0].win_lo;
+    out->span_hi = out->seg[n - 1].win_hi;
+    for (unsigned a = 0; a < n; a++) {
+        for (unsigned b = a + 1; b < n; b++) {
+            if (out->seg[a].win_lo < out->seg[b].win_hi &&
+                out->seg[b].win_lo < out->seg[a].win_hi)
+                out->overlap = true;
+        }
+    }
+    for (unsigned k = 1; k < n; k++) {
+        if (out->seg[k - 1].win_hi < out->seg[k].win_lo) {
+            out->hole_lo[out->nhole] = out->seg[k - 1].win_hi;
+            out->hole_hi[out->nhole] = out->seg[k].win_lo;
+            out->nhole++;
+        }
+    }
+    return !out->overlap;
 }
 
 /* P2: PT_DYNAMIC's declared range must (a) fit the file and (b) be
@@ -786,24 +914,6 @@ static bool read_full(long fd, void *buf, uint64_t len)
 static uint8_t g_phdr_scratch[LDSO_PHDR_MAX * sizeof(elf64_phdr_t)];
 static uint8_t g_dyn_scratch[LDSO_DYN_MAX * 16];
 
-/* Segment permission windows for the mprotect pass. */
-#define LDSO_SEG_MAX 32U
-
-typedef struct {
-    uint64_t lo, hi;
-    long prot;
-} segwin_t;
-
-static long prot_for(uint32_t p_flags)
-{
-    long prot = PROT_READ;
-    if (p_flags & PF_W)
-        prot |= PROT_WRITE;
-    if (p_flags & PF_X)
-        prot |= PROT_EXEC;
-    return prot;
-}
-
 /* Validate one library's file shape (ehdr already checked).  Fills
  * `d` (raw vaddrs) and returns the per-load geometry via the arrays.
  * Everything here runs on fd-read bytes BEFORE any mapping. */
@@ -1010,40 +1120,21 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
         return rc;
     }
 
-    /* Map [lo, hi) anonymous RW, read the segments in, then flip
-     * permissions per segment window.  bias = map_start - lo so the
-     * link-time vaddrs land exactly where relocations expect them. */
-    uint64_t lo = 0, map_len = 0, map_start = 0;
+    /* T3 install plan (file-backed, spec §ld.so §1): plan every PT_LOAD
+     * first — overlap on FULL memory windows is rejected up front (exit
+     * 98), so no later MAP_FIXED step can clobber an already-installed
+     * neighbour.  bias = map_start - span_lo keeps the T2 formula. */
+    ldso_map_plan_t plan;
+    if (!ldso_plan_segments((const elf64_phdr_t *)g_phdr_scratch,
+                            eh.e_phnum, &plan)) {
+        sysc3(SYS_close, fd, 0, 0);
+        LDSO_ERR("ELF");
+        return 98;
+    }
+    uint64_t lo = plan.span_lo;
+    uint64_t map_len = plan.span_hi - plan.span_lo;
+    uint64_t map_start = 0;
     {
-        uint64_t minva = UINT64_MAX, maxend = 0;
-        bool first = true;
-        for (unsigned i = 0; i < eh.e_phnum; i++) {
-            const elf64_phdr_t *l = (const elf64_phdr_t *)g_phdr_scratch + i;
-            if (l->p_type != PT_LOAD || l->p_memsz == 0)
-                continue;
-            uint64_t plo, phi;
-            if (!load_page_window(l, &plo, &phi)) {
-                sysc3(SYS_close, fd, 0, 0);
-                LDSO_ERR("ELF");
-                return 98;
-            }
-            if (first || plo < minva)
-                minva = plo;
-            if (first || phi > maxend)
-                maxend = phi;
-            first = false;
-        }
-        lo = minva;
-        /* Both ends are page-rounded already, so map_len = hi - lo. */
-        if (maxend < minva)
-            map_len = 0;
-        else
-            map_len = maxend - minva;
-        if (map_len == 0) {
-            sysc3(SYS_close, fd, 0, 0);
-            LDSO_ERR("ELF");
-            return 98;
-        }
         long ms = sysc6(SYS_mmap, 0, (long)map_len,
                         PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0);
@@ -1056,69 +1147,64 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
         d->bias = map_start - lo;
     }
 
-    /* The anonymous mapping is demand-populated: PTEs exist only
-     * after a USER-mode access (the kernel's read path faults instead
-     * of demand-filling — copy_to_user_ft's prepare stage rejects
-     * ranges with absent PTEs).  Pre-touch every page fd_read will
-     * write so the file bytes land, then let BSS stay zero. */
-    for (unsigned i = 0; i < eh.e_phnum; i++) {
-        const elf64_phdr_t *l = (const elf64_phdr_t *)g_phdr_scratch + i;
-        if (l->p_type != PT_LOAD || l->p_filesz == 0)
-            continue;
-        uint64_t tlo, tend;
-        if (!content_page_window(l, &tlo, &tend))
-            break;
-        for (uint64_t va = tlo; va < tend; va += LDSO_PAGE)
-            *(volatile uint8_t *)(d->bias + va) = 0;
-    }
-
-    /* Read each PT_LOAD's file bytes to bias + p_vaddr; BSS beyond
-     * p_filesz stays zero from the anonymous mapping. */
-    segwin_t wins[LDSO_SEG_MAX];
-    unsigned nwin = 0;
-    for (unsigned i = 0; i < eh.e_phnum; i++) {
-        const elf64_phdr_t *l = (const elf64_phdr_t *)g_phdr_scratch + i;
-        if (l->p_type != PT_LOAD || l->p_memsz == 0)
-            continue;
-        if (l->p_filesz > 0) {
-            long ls = sysc3(SYS_lseek, fd, (long)l->p_offset, SEEK_SET);
+    /* Install content while every window is still RW: per segment a
+     * MAP_FIXED file-backed window at align_down(p_offset), an anon
+     * MAP_FIXED tail only when the page edges strictly differ, and the
+     * in-page BSS memset (a mem fault-fill feeds the file-backed page —
+     * no pre-touch; the T2 workaround is gone with the anon+read path). */
+    for (unsigned i = 0; i < plan.nseg; i++) {
+        const ldso_seg_plan_t *sp = &plan.seg[i];
+        uint64_t vbase = map_start + (sp->win_lo - lo);
+        if (sp->file_hi > sp->file_lo) {
+            long ls = sysc6(SYS_mmap, (long)vbase,
+                            (long)(sp->file_hi - sp->file_lo),
+                            PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_FIXED, fd,
+                            (long)sp->file_off);
             if (ls < 0) {
                 sysc3(SYS_close, fd, 0, 0);
-                LDSO_ERR("SEEK");
-                return 99;
-            }
-            if (!read_full(fd, (void *)(d->bias + l->p_vaddr),
-                           l->p_filesz)) {
-                sysc3(SYS_close, fd, 0, 0);
-                LDSO_ERR("SEGRD");
+                LDSO_ERR("MAP");
                 return 99;
             }
         }
-        uint64_t wlo, whi;
-        if (!load_page_window(l, &wlo, &whi)) {
-            sysc3(SYS_close, fd, 0, 0);
-            LDSO_ERR("ELF");
-            return 98;
-        }
-        /* Two segment windows may share a page only when they agree
-         * on permissions (spec §4.5). */
-        for (unsigned w = 0; w < nwin; w++) {
-            if (wlo < wins[w].hi && wins[w].lo < whi &&
-                wins[w].prot != prot_for(l->p_flags)) {
+        if (sp->anon_hi > sp->anon_lo) {
+            uint64_t abase = map_start + (sp->anon_lo - lo);
+            long ls = sysc6(SYS_mmap, (long)abase,
+                            (long)(sp->anon_hi - sp->anon_lo),
+                            PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                            -1L, 0);
+            if (ls < 0) {
                 sysc3(SYS_close, fd, 0, 0);
-                LDSO_ERR("PROT");
-                return 98;
+                LDSO_ERR("MAP");
+                return 99;
             }
         }
-        wins[nwin].lo = wlo;
-        wins[nwin].hi = whi;
-        wins[nwin].prot = prot_for(l->p_flags);
-        nwin++;
+        if (sp->clr_hi > sp->clr_lo)
+            lds_zero((void *)(d->bias + sp->clr_lo),
+                     sp->clr_hi - sp->clr_lo);
     }
     sysc3(SYS_close, fd, 0, 0);
-    for (unsigned w = 0; w < nwin; w++) {
-        if (sysc3(SYS_mprotect, (long)(map_start + (wins[w].lo - lo)),
-                  (long)(wins[w].hi - wins[w].lo), wins[w].prot) != 0) {
+
+    /* Segment holes leave the address space entirely (the master
+     * reservation covered them only to keep the span contiguous for
+     * the MAP_FIXED installs). */
+    for (unsigned h = 0; h < plan.nhole; h++) {
+        uint64_t hbase = map_start + (plan.hole_lo[h] - lo);
+        if (sysc3(SYS_munmap, (long)hbase,
+                  (long)(plan.hole_hi[h] - plan.hole_lo[h]), 0) != 0) {
+            LDSO_ERR("MAP");
+            return 99;
+        }
+    }
+
+    /* Permissions tighten LAST: the whole memory window (file part and
+     * anon tail) in one call, per segment. */
+    for (unsigned i = 0; i < plan.nseg; i++) {
+        const ldso_seg_plan_t *sp = &plan.seg[i];
+        uint64_t vbase = map_start + (sp->win_lo - lo);
+        if (sysc3(SYS_mprotect, (long)vbase,
+                  (long)(sp->win_hi - sp->win_lo), sp->prot) != 0) {
             LDSO_ERR("PROT");
             return 99;
         }

@@ -196,6 +196,144 @@ TEST_FUNC(dyn_file_range_requires_readable_covering_load)
     assert_false(dyn_file_range_ok(ph, 1, 0x8000ULL, &dyn));
 }
 
+
+/* ── T3: file-backed install plan (ldso_plan_segments decision table,
+ * spec 2026-11-28-dyn-libc-x86 §ld.so §1).  Each case pins one rule
+ * from the review rounds: the RX no-memset shape, the same-page
+ * filesz/memsz edge that must NOT issue a zero-length anon mmap
+ * (kernel EINVAL), the cross-page BSS anon tail, pure-BSS all-anon
+ * segments, full-memory-window overlap rejection (file windows alone
+ * would miss BSS-tail collisions), and hole bookkeeping. */
+
+TEST_FUNC(plan_rx_no_memset_no_anon)
+{
+    /* libc.so-like RX load: p_offset 0x62b0 / p_vaddr 0x72b0 (offset
+     * and vaddr only congruent mod 4096), filesz == memsz. */
+    elf64_phdr_t ph = { .p_type = PT_LOAD, .p_flags = PF_R | PF_X,
+                        .p_offset = 0x62b0, .p_vaddr = 0x72b0,
+                        .p_filesz = 0x22710, .p_memsz = 0x22710 };
+    ldso_map_plan_t plan;
+    assert_true(ldso_plan_segments(&ph, 1, &plan));
+    assert_eq(1U, plan.nseg);
+    assert_eq(0x7000ULL, plan.seg[0].win_lo);
+    assert_eq(0x2a000ULL, plan.seg[0].win_hi);
+    assert_eq(0x7000ULL, plan.seg[0].file_lo);
+    assert_eq(0x2a000ULL, plan.seg[0].file_hi);
+    assert_eq(0x6000ULL, plan.seg[0].file_off);
+    assert_eq(0ULL, plan.seg[0].anon_lo);
+    assert_eq(0ULL, plan.seg[0].anon_hi);   /* no anon tail */
+    assert_eq(0ULL, plan.seg[0].clr_lo);    /* no memset (no BSS) */
+    assert_eq(0ULL, plan.seg[0].clr_hi);
+    assert_eq(0U, plan.nhole);
+    assert_false(plan.overlap);
+}
+
+TEST_FUNC(plan_bss_same_page_no_anon)
+{
+    /* libc.so's RW load: file end 0x2a9c0+0x790=0x2b150 and memsz end
+     * 0x2b608 both page-align to 0x2c000 — p_memsz > p_filesz but the
+     * anon window would be EMPTY; mmap(len 0) is kernel EINVAL, so the
+     * plan must clear the in-page tail and NOT build an anon window. */
+    elf64_phdr_t ph = { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+                        .p_offset = 0x289c0, .p_vaddr = 0x2a9c0,
+                        .p_filesz = 0x790, .p_memsz = 0xc48 };
+    ldso_map_plan_t plan;
+    assert_true(ldso_plan_segments(&ph, 1, &plan));
+    assert_eq(1U, plan.nseg);
+    assert_eq(0x2a000ULL, plan.seg[0].file_lo);
+    assert_eq(0x2c000ULL, plan.seg[0].file_hi);
+    assert_eq(0x28000ULL, plan.seg[0].file_off);
+    assert_eq(0ULL, plan.seg[0].anon_lo);   /* strictly-greater rule */
+    assert_eq(0ULL, plan.seg[0].anon_hi);
+    assert_eq(0x2b150ULL, plan.seg[0].clr_lo);
+    assert_eq(0x2c000ULL, plan.seg[0].clr_hi);
+    assert_eq((long)(PROT_READ | PROT_WRITE), plan.seg[0].prot);
+}
+
+TEST_FUNC(plan_bss_cross_page_anon_tail)
+{
+    /* memsz end beyond the file end's page: anon tail exists. */
+    elf64_phdr_t ph = { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+                        .p_offset = 0x3000, .p_vaddr = 0x3000,
+                        .p_filesz = 0x100, .p_memsz = 0x2100 };
+    ldso_map_plan_t plan;
+    assert_true(ldso_plan_segments(&ph, 1, &plan));
+    assert_eq(0x3000ULL, plan.seg[0].file_lo);
+    assert_eq(0x4000ULL, plan.seg[0].file_hi);
+    assert_eq(0x4000ULL, plan.seg[0].anon_lo);
+    /* memsz end 0x3000+0x2100 = 0x5100, page-aligned up to 0x6000. */
+    assert_eq(0x6000ULL, plan.seg[0].anon_hi);
+    assert_eq(0x3100ULL, plan.seg[0].clr_lo);
+    assert_eq(0x4000ULL, plan.seg[0].clr_hi);
+}
+
+TEST_FUNC(plan_pure_bss_all_anon)
+{
+    /* p_filesz == 0: no file window at all; anon covers the whole
+     * memory window from its LEFT edge (align_up(p_vaddr) would lose
+     * the partial first page). */
+    elf64_phdr_t ph = { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+                        .p_offset = 0x0, .p_vaddr = 0x2278,
+                        .p_filesz = 0x0, .p_memsz = 0x88 };
+    ldso_map_plan_t plan;
+    assert_true(ldso_plan_segments(&ph, 1, &plan));
+    assert_eq(0ULL, plan.seg[0].file_lo);
+    assert_eq(0ULL, plan.seg[0].file_hi);
+    assert_eq(0x2000ULL, plan.seg[0].anon_lo);
+    assert_eq(0x3000ULL, plan.seg[0].anon_hi);
+    assert_eq(0ULL, plan.seg[0].clr_lo);
+}
+
+TEST_FUNC(plan_overlap_on_full_memory_windows)
+{
+    /* seg A's BSS TAIL overlaps seg B's file window; the FILE windows
+     * are disjoint, so only the full-memory-window rule catches it
+     * (a MAP_FIXED BSS install would clobber B's pages). */
+    elf64_phdr_t ph[2] = {
+        { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+          .p_offset = 0x2000, .p_vaddr = 0x2000,
+          .p_filesz = 0x100, .p_memsz = 0x2100 },   /* mem [0x2000,0x4000) */
+        { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+          .p_offset = 0x3000, .p_vaddr = 0x3000,
+          .p_filesz = 0x100, .p_memsz = 0x100 },    /* mem [0x3000,0x4000) */
+    };
+    ldso_map_plan_t plan;
+    assert_false(ldso_plan_segments(ph, 2, &plan));
+    assert_true(plan.overlap);
+
+    /* Control: A's memsz shrinks to its filesz — windows touch at
+     * 0x3000 without overlap, and the plan succeeds. */
+    ph[0].p_memsz = 0x100;
+    assert_true(ldso_plan_segments(ph, 2, &plan));
+    assert_eq(0x2000ULL, plan.span_lo);
+    assert_eq(0x4000ULL, plan.span_hi);
+    assert_eq(0U, plan.nhole);   /* adjacent, no gap */
+}
+
+TEST_FUNC(plan_records_holes_between_segments)
+{
+    elf64_phdr_t ph[3] = {
+        { .p_type = PT_LOAD, .p_flags = PF_R,
+          .p_offset = 0x2000, .p_vaddr = 0x2000,
+          .p_filesz = 0x800, .p_memsz = 0x800 },    /* [0x2000,0x3000) */
+        { .p_type = PT_LOAD, .p_flags = PF_R | PF_X,
+          .p_offset = 0x5000, .p_vaddr = 0x5000,
+          .p_filesz = 0x800, .p_memsz = 0x800 },    /* [0x5000,0x6000) */
+        { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+          .p_offset = 0x7000, .p_vaddr = 0x7000,
+          .p_filesz = 0x800, .p_memsz = 0x800 },    /* [0x7000,0x8000) */
+    };
+    ldso_map_plan_t plan;
+    assert_true(ldso_plan_segments(ph, 3, &plan));
+    assert_eq(2U, plan.nhole);
+    assert_eq(0x3000ULL, plan.hole_lo[0]);
+    assert_eq(0x5000ULL, plan.hole_hi[0]);
+    assert_eq(0x6000ULL, plan.hole_lo[1]);
+    assert_eq(0x7000ULL, plan.hole_hi[1]);
+    assert_eq(0x2000ULL, plan.span_lo);
+    assert_eq(0x8000ULL, plan.span_hi);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(load_page_window_rejects_wrap),
     TEST_ENTRY(load_page_window_normal_shape),
@@ -205,6 +343,12 @@ TEST_LIST_BEGIN
     TEST_ENTRY(dyn_file_range_rejects_past_eof),
     TEST_ENTRY(dyn_file_range_rejects_offset_mismatch),
     TEST_ENTRY(dyn_file_range_requires_readable_covering_load),
+    TEST_ENTRY(plan_rx_no_memset_no_anon),
+    TEST_ENTRY(plan_bss_same_page_no_anon),
+    TEST_ENTRY(plan_bss_cross_page_anon_tail),
+    TEST_ENTRY(plan_pure_bss_all_anon),
+    TEST_ENTRY(plan_overlap_on_full_memory_windows),
+    TEST_ENTRY(plan_records_holes_between_segments),
 TEST_LIST_END
 
 int main(void) {
