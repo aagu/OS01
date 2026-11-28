@@ -4952,6 +4952,16 @@
       }
     },
     {
+      "id": "test_softirq_claim",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_softirq_claim.c"
+    },
+    {
       "id": "test_stack_frame_audit",
       "layer": "harness",
       "subsystem": "test-framework",

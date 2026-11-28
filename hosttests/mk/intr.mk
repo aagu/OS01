@@ -814,3 +814,13 @@ $(TEST_BLD)/test_unwind_aarch64.elf: \
 		$(TEST_BLD)/test_unwind_aarch64.o \
 		$(TEST_BLD)/aarch64_unwind_production.o
 	$(HOST_CC) -o $@ $^
+
+# Softirq exchange-claim test (itimer Task 6)
+$(TEST_BLD)/test_softirq_claim.o: $(TEST_CASES)/test_softirq_claim.c \
+		$(TESTS_DIR)/kernel/intr/softirq.c \
+		$(TESTS_DIR)/kernel/include/intr/softirq.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) $(LIBC_INC) -MMD -MP -c $< -o $@
+
+$(TEST_BLD)/test_softirq_claim.elf: $(TEST_BLD)/test_softirq_claim.o
+	$(HOST_CC) -o $@ $^

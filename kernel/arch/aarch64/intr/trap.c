@@ -56,7 +56,14 @@
 #include <arch/cpu.h>
 #include <arch/early_print.h>
 #include <arch/irq.h>
+#include <intr/softirq.h>
 #include <percpu/percpu.h>
+
+void arch_context_run_deferred_work(void)
+{
+    if (__atomic_load_n(&softirq_status, __ATOMIC_ACQUIRE) != 0 && cpu_id() == 0)
+        do_softirq();
+}
 
 /* entry.S el1_irq_entry 的 C 落点（IRQ 适配器）：构造 IRQ 事件 → 共同
  * 分派 → 正常返回，汇编恢复/eret 不变。 */
@@ -74,6 +81,7 @@ void el1_irq(struct pt_regs *regs)
     aarch64_vm_irq_enter();
     arch_intr_dispatch(&ev, regs);
     aarch64_vm_irq_leave();
+    arch_context_run_deferred_work();
 }
 
 void aarch64_el0_irq(pt_regs_t *regs)

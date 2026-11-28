@@ -7,7 +7,7 @@
 
 void arch_context_run_deferred_work(void)
 {
-    if (softirq_status)
+    if (__atomic_load_n(&softirq_status, __ATOMIC_ACQUIRE) != 0)
         do_softirq();
 }
 

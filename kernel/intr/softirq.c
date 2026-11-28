@@ -12,9 +12,9 @@ void set_softirq_status(uint64_t status)
     arch_atomic_or_u64(&softirq_status, status);
 }
 
-uint64_t get_softirq_status()
+uint64_t get_softirq_status(void)
 {
-    return softirq_status;
+    return __atomic_load_n(&softirq_status, __ATOMIC_ACQUIRE);
 }
 
 void register_softirq(int32_t nr, void (*action)(void* data), void* data)
@@ -31,15 +31,13 @@ void unregister_softirq(int nr)
 
 void do_softirq(void)
 {
-	int i;
-	for(i = 0; i < 64 && softirq_status; i++)
-	{
-		if(softirq_status & (1 << i))
-		{
-			softirq_vector[i].action(softirq_vector[i].data);
-			arch_atomic_and_u64(&softirq_status, ~(1ULL << i));
-		}
-	}
+    uint64_t claimed = __atomic_exchange_n(&softirq_status, 0, __ATOMIC_ACQ_REL);
+
+    for (int i = 0; claimed != 0; i++, claimed >>= 1) {
+        if ((claimed & 1ULL) && softirq_vector[i].action) {
+            softirq_vector[i].action(softirq_vector[i].data);
+        }
+    }
 }
 
 void softirq_init()
