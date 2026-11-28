@@ -188,7 +188,8 @@ class TestRunner:
         self._image_sha_before = None
 
     def start_qemu(self, network=False, serial_stdio=False,
-                   extra_qemu_args=None, snapshot=False, run_dir=None):
+                   extra_qemu_args=None, snapshot=False, run_dir=None,
+                   net_hostfwd=None):
         """Launch QEMU.
 
         With ``serial_stdio=False`` (default) the historical
@@ -279,7 +280,10 @@ class TestRunner:
         if network:
             nic = os.environ.get("NETWORK_NIC", "e1000")
             nic_dev = "virtio-net-pci,netdev=net0,disable-modern=on" if nic == "virtio" else "e1000,netdev=net0"
-            net_extra = ["-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+            netdev_arg = "user,id=net0,dhcpstart=10.0.2.20"
+            if net_hostfwd:
+                netdev_arg += f",hostfwd={net_hostfwd}"
+            net_extra = ["-netdev", netdev_arg,
                          "-device", nic_dev]
         args = build_qemu_x86(
             qemu=QEMU,
@@ -899,6 +903,64 @@ class _PayloadHTTPHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _CoordTCPHandler(socketserver.BaseRequestHandler):
+    """Coordination endpoint for sock_eintr and sock_masked.
+
+    Starts silent so a blocking read() can be interrupted by SIGALRM.
+    Replies with COORD_REPLY only after receiving COORD_REQ_TOKEN or
+    (after a short delay) COORD_DELAY_TOKEN.
+    """
+
+    REQ_TOKEN = b"OS01-COORD-REQ\n"
+    DELAY_TOKEN = b"OS01-COORD-DELAY\n"
+    REPLY = b"OS01-COORD-OK\n"
+    READ_DEADLINE_S = 15
+
+    def handle(self):
+        self.request.settimeout(self.READ_DEADLINE_S)
+        buf = b""
+        try:
+            while b"\n" not in buf:
+                data = self.request.recv(1024)
+                if not data:
+                    return
+                buf += data
+        except (socket.timeout, OSError):
+            return
+        line = buf.split(b"\n", 1)[0] + b"\n"
+        if line == self.DELAY_TOKEN:
+            self.server.stop_event.wait(0.25)
+        elif line != self.REQ_TOKEN:
+            return
+        try:
+            self.request.sendall(self.REPLY)
+        except OSError:
+            pass
+
+
+class _StalledHTTPHandler(socketserver.BaseRequestHandler):
+    """Stalled HTTP server on 18081: records request, never sends headers or closes."""
+
+    READ_DEADLINE_S = 15
+
+    def handle(self):
+        self.request.settimeout(self.READ_DEADLINE_S)
+        buf = b""
+        try:
+            while b"\r\n\r\n" not in buf:
+                data = self.request.recv(4096)
+                if not data:
+                    return
+                buf += data
+                if len(buf) > 16384:
+                    break
+        except (socket.timeout, OSError):
+            return
+        if b"\r\n\r\n" in buf:
+            self.server.requested_event.set()
+            self.server.stop_event.wait()
+
+
 class _ReusableTCPServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
@@ -907,6 +969,7 @@ class NetworkServices:
     """Deterministic host endpoints reachable from QEMU as 10.0.2.2."""
     def __init__(self):
         self.stop_event = threading.Event()
+        self.stalled_http_requested = threading.Event()
         self.servers = []
         self.threads = []
         self.udp_socket = None
@@ -918,10 +981,14 @@ class NetworkServices:
         endpoints = [
             (10002, _EchoTCPHandler),
             (10003, _HalfCloseTCPHandler),
+            (10004, _CoordTCPHandler),
             (18080, _PayloadHTTPHandler),
+            (18081, _StalledHTTPHandler),
         ]
         for port, handler in endpoints:
             server = _ReusableTCPServer(("127.0.0.1", port), handler)
+            server.stop_event = self.stop_event
+            server.requested_event = self.stalled_http_requested
             if port == 10002:
                 server.echo_delay_ms = self.tcp_echo_delay_ms
             else:
@@ -952,6 +1019,9 @@ class NetworkServices:
         thread.start()
         self.threads.append(thread)
 
+    def connect_accept(self, port, timeout=5.0):
+        return socket.create_connection(("127.0.0.1", port), timeout=timeout)
+
     def close(self):
         self.stop_event.set()
         if self.udp_socket:
@@ -964,12 +1034,31 @@ class NetworkServices:
 
 
 def test_network(tester):
-    """Exercise DHCP, UDP, DNS, TCP, and wget through QEMU user networking."""
+    """Exercise DHCP, UDP, DNS, TCP, socket signal recovery, and wget through QEMU user networking."""
     services = NetworkServices()
+    accept_conn = None
     try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            accept_host_port = s.getsockname()[1]
+
         services.start()
-        tester.start_qemu(network=True)
-        output = tester.read_until("[NET TEST] RESULT:", timeout=tester.timeout)
+        deadline = time.monotonic() + (tester.timeout or 45)
+        tester.start_qemu(
+            network=True,
+            net_hostfwd=f"tcp:127.0.0.1:{accept_host_port}-:10005",
+        )
+
+        remaining = max(0.1, deadline - time.monotonic())
+        if not tester.read_until("[NET TEST] accept_ready", timeout=remaining):
+            print("FAIL: network test did not emit accept_ready")
+            return False
+
+        remaining = max(0.5, deadline - time.monotonic())
+        accept_conn = services.connect_accept(accept_host_port, timeout=min(5.0, remaining))
+
+        remaining = max(0.1, deadline - time.monotonic())
+        output = tester.read_until("[NET TEST] RESULT:", timeout=remaining)
         if not output:
             print("FAIL: network test did not complete")
             return False
@@ -996,27 +1085,45 @@ def test_network(tester):
             print("FAIL: could not parse network result")
             return False
         passed, failed = int(match.group(1)), int(match.group(2))
-        # The shutdown case is required EXPLICITLY: the summary count
-        # alone would accept a run that never executed it, and a
-        # replayed marker from an older run would satisfy a plain
-        # "in output" check.  The marker must therefore sit between
-        # this run's DHCP evidence and this run's RESULT summary.
+        # Explicit PASS markers must sit between this run's DHCP evidence
+        # and this run's RESULT summary.
         dhcp_at = output.find("DHCP")
-        shutdown_at = output.find("[NET TEST] shutdown: PASS")
         result_at = output.find("[NET TEST] RESULT:")
-        if shutdown_at < 0 or result_at < 0 or not (dhcp_at < shutdown_at < result_at):
-            print("FAIL: network RESULT without this run's shutdown PASS marker "
-                  "(missing case or stale/foreign output)")
+        required_markers = (
+            "[NET TEST] shutdown: PASS",
+            "[NET TEST] sock_eintr: PASS",
+            "[NET TEST] sock_accept_eintr: PASS",
+            "[NET TEST] sock_masked: PASS",
+            "[NET TEST] wget_stalled: PASS",
+        )
+        for marker in required_markers:
+            pos = output.find(marker)
+            if pos < 0 or result_at < 0 or not (dhcp_at < pos < result_at):
+                print(f"FAIL: network RESULT without this run's {marker} marker "
+                      "(missing case or stale/foreign output)")
+                return False
+        if not services.stalled_http_requested.is_set():
+            print("FAIL: stalled HTTP endpoint did not receive a full request in this run")
+            return False
+        timeout_msg_at = output.find("download timed out")
+        if timeout_msg_at < 0 or not (dhcp_at < timeout_msg_at < result_at):
+            print("FAIL: wget_stalled did not emit 'download timed out' in this run")
             return False
         if failed:
             print(f"FAIL: network regression: {passed} passed, {failed} failed")
             return False
-        if passed != 7:
+        if passed != 11:
             print(f"FAIL: network regression: {passed} passed, {failed} failed")
             return False
-        print("PASS: DHCP, UDP, DNS, TCP, shutdown, wget, and socket_exit")
+        print("PASS: DHCP, UDP, DNS, TCP, shutdown, wget, socket_exit, "
+              "sock_eintr, sock_accept_eintr, sock_masked, and wget_stalled")
         return True
     finally:
+        if accept_conn is not None:
+            try:
+                accept_conn.close()
+            except OSError:
+                pass
         services.close()
 
 

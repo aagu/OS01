@@ -8,6 +8,9 @@
 #include <netdb.h>
 #include <poll.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <errno.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdio.h>
@@ -17,7 +20,14 @@
 #define UDP_PORT 10001
 #define TCP_PORT 10002
 #define SHUTDOWN_PORT 10003
+#define COORD_PORT 10004
+#define ACCEPT_PORT 10005
 #define HTTP_PORT 18080
+#define STALLED_HTTP_PORT 18081
+
+#define COORD_REQ_TOKEN "OS01-COORD-REQ\n"
+#define COORD_DELAY_TOKEN "OS01-COORD-DELAY\n"
+#define COORD_REPLY "OS01-COORD-OK\n"
 
 /* The fixed answer the controlled half-close service sends AFTER it has
  * seen the client's EOF.  Its arrival proves that the client's own
@@ -255,6 +265,259 @@ static int test_socket_exit(void)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+static volatile int g_sigalrm_count = 0;
+
+static void on_sigalrm(int sig)
+{
+    (void)sig;
+    g_sigalrm_count++;
+}
+
+static void install_sigalrm_handler(void)
+{
+    struct sigaction sa = {0};
+    sa.sa_handler = on_sigalrm;
+    sa.sa_flags = 0;
+    sigaction(SIGALRM, &sa, NULL);
+}
+
+static void arm_real_ms(int ms)
+{
+    struct itimerval it = {
+        .it_interval = { 0, 0 },
+        .it_value = { ms / 1000, (ms % 1000) * 1000 },
+    };
+    setitimer(ITIMER_REAL, &it, NULL);
+}
+
+static void disarm_real(void)
+{
+    struct itimerval zero = { { 0, 0 }, { 0, 0 } };
+    setitimer(ITIMER_REAL, &zero, NULL);
+}
+
+static int connect_host_tcp(uint16_t port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_in peer = {0};
+    peer.sin_family = AF_INET;
+    peer.sin_port = htons(port);
+    if (!inet_aton(HOST_IP, &peer.sin_addr) ||
+        connect(fd, (struct sockaddr *)&peer, sizeof(peer)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int write_all(int fd, const void *buf, size_t len)
+{
+    const char *p = (const char *)buf;
+    size_t sent = 0;
+    while (sent < len) {
+        int n = (int)write(fd, p + sent, len - sent);
+        if (n <= 0)
+            return 0;
+        sent += (size_t)n;
+    }
+    return 1;
+}
+
+static int read_coord_reply(int fd)
+{
+    const size_t expected_len = sizeof(COORD_REPLY) - 1;
+    char reply[32] = {0};
+    size_t received = 0;
+    while (received < expected_len) {
+        int n = (int)read(fd, reply + received, expected_len - received);
+        if (n <= 0)
+            return 0;
+        received += (size_t)n;
+    }
+    return !memcmp(reply, COORD_REPLY, expected_len);
+}
+
+static int test_sock_eintr(void)
+{
+    int fd = connect_host_tcp(COORD_PORT);
+    if (fd < 0) return 0;
+
+    char buf[32];
+    int ok = 0;
+    g_sigalrm_count = 0;
+    install_sigalrm_handler();
+    arm_real_ms(150);
+
+    errno = 0;
+    int n = (int)read(fd, buf, sizeof(buf));
+    disarm_real();
+    if (n != -1 || errno != EINTR || g_sigalrm_count != 1)
+        goto out;
+
+    if (!write_all(fd, COORD_REQ_TOKEN, sizeof(COORD_REQ_TOKEN) - 1))
+        goto out;
+    if (!read_coord_reply(fd))
+        goto out;
+
+    ok = (g_sigalrm_count == 1);
+out:
+    disarm_real();
+    signal(SIGALRM, SIG_DFL);
+    close(fd);
+    return ok;
+}
+
+static int test_sock_accept_eintr(void)
+{
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) return 0;
+
+    int yes = 1;
+    (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(ACCEPT_PORT);
+
+    int ok = 0;
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+        listen(lfd, 4) < 0)
+        goto out;
+
+    g_sigalrm_count = 0;
+    install_sigalrm_handler();
+    arm_real_ms(150);
+
+    errno = 0;
+    int cfd = accept(lfd, NULL, NULL);
+    disarm_real();
+    if (cfd >= 0 || errno != EINTR || g_sigalrm_count != 1) {
+        if (cfd >= 0) close(cfd);
+        goto out;
+    }
+
+    printf("[NET TEST] accept_ready\n");
+    fflush(stdout);
+
+    cfd = accept(lfd, NULL, NULL);
+    if (cfd < 0)
+        goto out;
+    close(cfd);
+    ok = (g_sigalrm_count == 1);
+out:
+    disarm_real();
+    signal(SIGALRM, SIG_DFL);
+    close(lfd);
+    return ok;
+}
+
+static int test_sock_masked(void)
+{
+    int ok = 0;
+    int fd = -1;
+    sigset_t alrm_mask = 0, term_mask = 0, old_mask = 0;
+
+    /* 1. Blocked default SIGALRM: send SIGALRM while masked (explicitly pending),
+     *    read from coord endpoint must succeed; install handler before unmasking. */
+    signal(SIGALRM, SIG_DFL);
+    sigaddset(&alrm_mask, SIGALRM);
+    if (sigprocmask(SIG_BLOCK, &alrm_mask, &old_mask) != 0)
+        return 0;
+    if (kill(getpid(), SIGALRM) != 0)
+        goto restore_mask;
+
+    fd = connect_host_tcp(COORD_PORT);
+    if (fd < 0)
+        goto restore_mask;
+    if (!write_all(fd, COORD_REQ_TOKEN, sizeof(COORD_REQ_TOKEN) - 1) ||
+        !read_coord_reply(fd)) {
+        printf("[NET TEST] sock_masked: step1 io failed errno=%d\n", errno);
+        goto out;
+    }
+    close(fd);
+    fd = -1;
+
+    g_sigalrm_count = 0;
+    install_sigalrm_handler();
+    if (sigprocmask(SIG_SETMASK, &old_mask, NULL) != 0 || g_sigalrm_count != 1) {
+        printf("[NET TEST] sock_masked: step1 unmask failed count=%d\n", g_sigalrm_count);
+        goto out;
+    }
+
+    /* 2. SIG_IGN: timer fires while read is blocked, must not interrupt read. */
+    signal(SIGALRM, SIG_IGN);
+    fd = connect_host_tcp(COORD_PORT);
+    if (fd < 0) {
+        printf("[NET TEST] sock_masked: step2 connect failed\n");
+        goto out;
+    }
+    arm_real_ms(50);
+    if (!write_all(fd, COORD_DELAY_TOKEN, sizeof(COORD_DELAY_TOKEN) - 1) ||
+        !read_coord_reply(fd)) {
+        printf("[NET TEST] sock_masked: step2 io failed errno=%d\n", errno);
+        goto out;
+    }
+    disarm_real();
+    close(fd);
+    fd = -1;
+
+    /* 3. Only SIGTERM blocked: SIGALRM handler still interrupts blocking read. */
+    sigaddset(&term_mask, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &term_mask, &old_mask) != 0) {
+        printf("[NET TEST] sock_masked: step3 sigprocmask failed\n");
+        goto out;
+    }
+    g_sigalrm_count = 0;
+    install_sigalrm_handler();
+    fd = connect_host_tcp(COORD_PORT);
+    if (fd < 0) {
+        printf("[NET TEST] sock_masked: step3 connect failed\n");
+        goto restore_mask;
+    }
+    arm_real_ms(150);
+    char buf[32];
+    errno = 0;
+    int n = (int)read(fd, buf, sizeof(buf));
+    disarm_real();
+    if (n != -1 || errno != EINTR || g_sigalrm_count != 1) {
+        printf("[NET TEST] sock_masked: step3 read n=%d errno=%d count=%d\n",
+               n, errno, g_sigalrm_count);
+        goto restore_mask;
+    }
+
+    ok = 1;
+restore_mask:
+    sigprocmask(SIG_SETMASK, &old_mask, NULL);
+out:
+    disarm_real();
+    signal(SIGALRM, SIG_DFL);
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static int test_wget_stalled(void)
+{
+    const char *output = "/home/nettest_stalled.out";
+    unlink(output);
+    int64_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        char url[64];
+        snprintf(url, sizeof(url), "http://%s:%d/stalled", HOST_IP, STALLED_HTTP_PORT);
+        char *argv[] = { "/bin/wget", "-T", "2", "-O", (char *)output, url, NULL };
+        exec("/bin/wget", argv, NULL);
+        _exit(127);
+    }
+    int status = 0;
+    int ok = (waitpid(pid, &status, 0) == pid &&
+              WIFEXITED(status) &&
+              WEXITSTATUS(status) != 0);
+    unlink(output);
+    return ok;
+}
+
 int main(void)
 {
     printf("[NET TEST] starting\n");
@@ -265,6 +528,10 @@ int main(void)
     result("shutdown", test_shutdown());
     result("wget", test_wget());
     result("socket_exit", test_socket_exit());
+    result("sock_eintr", test_sock_eintr());
+    result("sock_accept_eintr", test_sock_accept_eintr());
+    result("sock_masked", test_sock_masked());
+    result("wget_stalled", test_wget_stalled());
     printf("[NET TEST] RESULT: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

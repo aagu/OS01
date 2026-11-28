@@ -1040,22 +1040,36 @@ class NetworkSuiteTests(unittest.TestCase):
         b"OS01 boot done\n",
         b"[NET TEST] DHCP: PASS\n",
         b"[NET TEST] shutdown: PASS\n",
-        b"[NET TEST] RESULT: 7 passed, 0 failed\n",
+        b"[NET TEST] sock_eintr: PASS\n",
+        b"[NET TEST] accept_ready\n",
+        b"[NET TEST] sock_accept_eintr: PASS\n",
+        b"[NET TEST] sock_masked: PASS\n",
+        b"wget: download timed out\n",
+        b"[NET TEST] wget_stalled: PASS\n",
+        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
     ]
 
     CHUNKS_NEGATIVE = [
+        b"[NET TEST] accept_ready\n",
         b"[NET TEST] RESULT: 4 passed, 2 failed\n",
     ]
 
     CHUNKS_OLD_PASS_REPLAY = [
         b"PASS: 2025-08-01 old network run completed\n",
-        b"[NET TEST] RESULT: 7 passed, 0 failed\n",
+        b"[NET TEST] accept_ready\n",
+        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
     ]
 
     CHUNKS_LATE_PANIC = [
         b"[NET TEST] DHCP: PASS\n",
         b"[NET TEST] shutdown: PASS\n",
-        b"[NET TEST] RESULT: 7 passed, 0 failed\n",
+        b"[NET TEST] sock_eintr: PASS\n",
+        b"[NET TEST] accept_ready\n",
+        b"[NET TEST] sock_accept_eintr: PASS\n",
+        b"[NET TEST] sock_masked: PASS\n",
+        b"wget: download timed out\n",
+        b"[NET TEST] wget_stalled: PASS\n",
+        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
         b"Kernel panic: post-net\n",
     ]
 
@@ -1064,7 +1078,13 @@ class NetworkSuiteTests(unittest.TestCase):
     CHUNKS_MISSING_SHUTDOWN = [
         b"OS01 boot done\n",
         b"[NET TEST] DHCP: PASS\n",
-        b"[NET TEST] RESULT: 7 passed, 0 failed\n",
+        b"[NET TEST] sock_eintr: PASS\n",
+        b"[NET TEST] accept_ready\n",
+        b"[NET TEST] sock_accept_eintr: PASS\n",
+        b"[NET TEST] sock_masked: PASS\n",
+        b"wget: download timed out\n",
+        b"[NET TEST] wget_stalled: PASS\n",
+        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
     ]
 
     # A shutdown marker replayed from an older run: it sits BEFORE this
@@ -1073,7 +1093,13 @@ class NetworkSuiteTests(unittest.TestCase):
         b"[NET TEST] shutdown: PASS\n",
         b"OS01 boot done\n",
         b"[NET TEST] DHCP: PASS\n",
-        b"[NET TEST] RESULT: 7 passed, 0 failed\n",
+        b"[NET TEST] sock_eintr: PASS\n",
+        b"[NET TEST] accept_ready\n",
+        b"[NET TEST] sock_accept_eintr: PASS\n",
+        b"[NET TEST] sock_masked: PASS\n",
+        b"wget: download timed out\n",
+        b"[NET TEST] wget_stalled: PASS\n",
+        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
     ]
 
     # The guest reported the shutdown case as failed (the service timed
@@ -1081,7 +1107,13 @@ class NetworkSuiteTests(unittest.TestCase):
     CHUNKS_FAILED_SUMMARY = [
         b"[NET TEST] DHCP: PASS\n",
         b"[NET TEST] shutdown: FAIL\n",
-        b"[NET TEST] RESULT: 6 passed, 1 failed\n",
+        b"[NET TEST] sock_eintr: PASS\n",
+        b"[NET TEST] accept_ready\n",
+        b"[NET TEST] sock_accept_eintr: PASS\n",
+        b"[NET TEST] sock_masked: PASS\n",
+        b"wget: download timed out\n",
+        b"[NET TEST] wget_stalled: PASS\n",
+        b"[NET TEST] RESULT: 10 passed, 1 failed\n",
     ]
 
     def setUp(self) -> None:
@@ -1098,11 +1130,14 @@ class NetworkSuiteTests(unittest.TestCase):
 
     def test_network_positive_completion(self) -> None:
         tester = self._runner_with(self.CHUNKS_POSITIVE)
+        stub = _NetworkStub()
         try:
             # test_network creates a UDP echo service — skip the
             # QEMU launch via direct chunk feeding.
-            self.rt.NetworkServices = lambda: _NetworkStub()
+            self.rt.NetworkServices = lambda: stub
             self.assertTrue(self.rt.test_network(tester))
+            self.assertEqual(len(stub.accept_connected_ports), 1)
+            self.assertTrue(stub.accept_closed)
         finally:
             tester.cleanup()
 
@@ -1156,6 +1191,41 @@ class NetworkSuiteTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
+    def test_network_missing_accept_ready_rejected(self) -> None:
+        chunks = [c for c in self.CHUNKS_POSITIVE if b"accept_ready" not in c]
+        tester = self._runner_with(chunks)
+        try:
+            self.rt.NetworkServices = lambda: _NetworkStub()
+            self.assertFalse(self.rt.test_network(tester))
+        finally:
+            tester.cleanup()
+
+    def test_network_missing_stalled_request_event_rejected(self) -> None:
+        tester = self._runner_with(self.CHUNKS_POSITIVE)
+        try:
+            self.rt.NetworkServices = lambda: _NetworkStub(stalled_requested=False)
+            self.assertFalse(self.rt.test_network(tester))
+        finally:
+            tester.cleanup()
+
+    def test_network_missing_download_timed_out_rejected(self) -> None:
+        chunks = [c for c in self.CHUNKS_POSITIVE if b"download timed out" not in c]
+        tester = self._runner_with(chunks)
+        try:
+            self.rt.NetworkServices = lambda: _NetworkStub()
+            self.assertFalse(self.rt.test_network(tester))
+        finally:
+            tester.cleanup()
+
+    def test_network_missing_sock_eintr_marker_rejected(self) -> None:
+        chunks = [c for c in self.CHUNKS_POSITIVE if b"sock_eintr" not in c]
+        tester = self._runner_with(chunks)
+        try:
+            self.rt.NetworkServices = lambda: _NetworkStub()
+            self.assertFalse(self.rt.test_network(tester))
+        finally:
+            tester.cleanup()
+
     def test_network_late_panic_in_observe_window(self) -> None:
         # The runner observes the post-RESULT tail for 1 second and
         # FAILs if a panic arrives in that window.
@@ -1200,11 +1270,27 @@ class NetworkSuiteTests(unittest.TestCase):
 class _NetworkStub:
     """No-op NetworkServices substitute for the network fixtures."""
 
-    def __init__(self):
+    def __init__(self, stalled_requested=True):
+        import threading
         self.servers = []
+        self.stalled_http_requested = threading.Event()
+        if stalled_requested:
+            self.stalled_http_requested.set()
+        self.accept_connected_ports = []
+        self.accept_closed = False
 
     def start(self):
         pass
+
+    def connect_accept(self, port, timeout=5.0):
+        self.accept_connected_ports.append(port)
+        stub = self
+
+        class _Conn:
+            def close(self):
+                stub.accept_closed = True
+
+        return _Conn()
 
     def close(self):
         pass
