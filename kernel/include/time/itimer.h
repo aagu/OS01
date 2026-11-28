@@ -100,4 +100,9 @@ struct task_struct;
 /* Disarm all interval timers for an exiting task before ZOMBIE publication. */
 void itimer_task_exit(struct task_struct *t);
 
+int64_t itimer_sys_setitimer(int which, const struct itimerval *knew,
+                             struct itimerval *kold);
+int64_t itimer_sys_getitimer(int which, struct itimerval *kout);
+int64_t itimer_sys_alarm(unsigned int sec);
+
 #endif

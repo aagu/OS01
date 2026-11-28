@@ -1282,6 +1282,14 @@ $(TEST_BLD)/sys_time_production.o: $(TESTS_DIR)/kernel/syscall/sys_time.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
+$(TEST_BLD)/itimer_dispatch_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
+$(TEST_BLD)/itimer_dispatch_timer.o: $(TESTS_DIR)/kernel/time/timer.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
 $(TEST_BLD)/syscall_dispatch_a64_prod_production.o: $(TESTS_DIR)/kernel/syscall/dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -DOS01_SYSCALL_A64_SUBSET=1 -DOS01_HAS_USERSPACE=1 -DOS01_HAS_VFS=1 -c $< -o $@
@@ -1294,6 +1302,8 @@ LINK_CFLAGS_itimer-dispatch = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
 LINK_GROUP_itimer-dispatch := \
 	$(TEST_BLD)/syscall_dispatch_production.o \
 	$(TEST_BLD)/sys_time_production.o \
+	$(TEST_BLD)/itimer_dispatch_itimer.o \
+	$(TEST_BLD)/itimer_dispatch_timer.o \
 	$(TEST_BLD)/compat_dispatch_production.o \
 	$(TEST_BLD)/compat_table_x86_64_production.o \
 	$(TEST_BLD)/compat_proc_production.o \
@@ -1305,6 +1315,8 @@ LINK_CFLAGS_itimer-dispatch-a64 = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) \
 LINK_GROUP_itimer-dispatch-a64 := \
 	$(TEST_BLD)/syscall_dispatch_a64_prod_production.o \
 	$(TEST_BLD)/sys_time_production.o \
+	$(TEST_BLD)/itimer_dispatch_itimer.o \
+	$(TEST_BLD)/itimer_dispatch_timer.o \
 	$(TEST_BLD)/itimer_dispatch_stubs.o
 
 LINK_CFLAGS_itimer-dispatch-frozen = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) \
@@ -1312,6 +1324,8 @@ LINK_CFLAGS_itimer-dispatch-frozen = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) \
 LINK_GROUP_itimer-dispatch-frozen := \
 	$(TEST_BLD)/syscall_dispatch_a64_frozen_production.o \
 	$(TEST_BLD)/sys_time_production.o \
+	$(TEST_BLD)/itimer_dispatch_itimer.o \
+	$(TEST_BLD)/itimer_dispatch_timer.o \
 	$(TEST_BLD)/itimer_dispatch_stubs.o
 
 # ── itimer REAL protocol & timer queue host suite (Task 4) ──────

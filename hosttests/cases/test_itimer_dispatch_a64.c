@@ -6,35 +6,48 @@
  * tier: pr
  * link: itimer-dispatch-a64
  */
+#include "test_framework.h"
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <syscall/dispatch.h>
 #include <uapi/syscall.h>
+#include <uapi/time.h>
+
+void itimer_dispatch_stub_reset(void);
 
 int main(void)
 {
-    const uint64_t nrs[] = { SYS_alarm, SYS_setitimer, SYS_getitimer };
-    for (unsigned i = 0; i < 3; i++) {
-        if (!syscall_has_handler(nrs[i])) {
-            fprintf(stderr, "FAIL: a64 product missing handler for %llu\n",
-                    (unsigned long long)nrs[i]);
-            return 1;
-        }
-        syscall_ctx_t ctx = { .nr = nrs[i] };
-        if (syscall_dispatch(&ctx) != -ENOSYS) {
-            fprintf(stderr, "FAIL: a64 product nr %llu expected -ENOSYS\n",
-                    (unsigned long long)nrs[i]);
-            return 1;
-        }
-    }
+    TEST_SUITE("itimer aarch64 product dispatch");
 
-    if (syscall_has_handler(SYS_socket) ||
-        syscall_has_handler(SYS_arch_prctl) ||
-        syscall_has_handler(SYS_getpeername)) {
-        fprintf(stderr, "FAIL: a64 product exposed unsupported syscall\n");
-        return 1;
-    }
+    assert_true(syscall_has_handler(SYS_alarm));
+    assert_true(syscall_has_handler(SYS_setitimer));
+    assert_true(syscall_has_handler(SYS_getitimer));
 
-    puts("test_itimer_dispatch_a64: PASS");
-    return 0;
+    itimer_dispatch_stub_reset();
+
+    struct itimerval tv = { .it_interval = { 0, 0 }, .it_value = { 3, 0 } };
+    struct itimerval cur = {0};
+    syscall_ctx_t c_set = {
+        .nr = SYS_setitimer,
+        .args = { ITIMER_REAL, (uint64_t)(uintptr_t)&tv, 0 }
+    };
+    assert_eq(0LL, syscall_dispatch(&c_set));
+
+    syscall_ctx_t c_get = {
+        .nr = SYS_getitimer,
+        .args = { ITIMER_REAL, (uint64_t)(uintptr_t)&cur }
+    };
+    assert_eq(0LL, syscall_dispatch(&c_get));
+    assert_eq(3ULL, cur.it_value.tv_sec);
+
+    syscall_ctx_t c_alm = { .nr = SYS_alarm, .args = { 0 } };
+    assert_eq(3LL, syscall_dispatch(&c_alm));
+
+    assert_false(syscall_has_handler(SYS_socket));
+    assert_false(syscall_has_handler(SYS_arch_prctl));
+    assert_false(syscall_has_handler(SYS_getpeername));
+
+    TEST_RESULTS();
+    return __test_stats.failed ? 1 : 0;
 }

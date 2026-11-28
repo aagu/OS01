@@ -5,26 +5,72 @@
 #include <sched/task.h>
 #include <sched/resource.h>
 #include <syscall/dispatch.h>
+#include <time/timer.h>
 
 static task_t itimer_fake_task;
 task_t *host_test_current = &itimer_fake_task;
 
+uint64_t itimer_stub_now_ns = 1000000000ULL;
+uintptr_t itimer_stub_fault_addr = 0;
+
+void itimer_dispatch_stub_reset(void)
+{
+    memset(&itimer_fake_task, 0, sizeof(itimer_fake_task));
+    itimer_fake_task.pid = 42;
+    itimer_task_init(&itimer_fake_task);
+    itimer_stub_now_ns = 1000000000ULL;
+    itimer_stub_fault_addr = 0;
+    timer_init();
+}
+
 uint64_t timekeeping_real_ns(void)
 {
-    return 1000000000ULL;
+    return itimer_stub_now_ns;
 }
 
 uint64_t arch_clocksource_read_ns(void)
 {
-    return 1000000000ULL;
+    return itimer_stub_now_ns;
 }
+
+int task_send_signal(int pid, int sig)
+{
+    (void)pid;
+    (void)sig;
+    return 0;
+}
+
+void register_softirq(int32_t nr, void (*action)(void *data), void *data)
+{
+    (void)nr;
+    (void)action;
+    (void)data;
+}
+
+void set_softirq_status(uint64_t status)
+{
+    (void)status;
+}
+
+int register_subsys(const char *name, int (*init)(void), int phase, int flags)
+{
+    (void)name;
+    (void)init;
+    (void)phase;
+    (void)flags;
+    return 0;
+}
+
+int g_log_level = 3;
+void _log_info_impl(const char *f, ...) { (void)f; }
 
 bool syscall_check_user_range(uint64_t addr, uint64_t size, bool writable)
 {
-    (void)addr;
     (void)size;
     (void)writable;
-    return true;
+    if (itimer_stub_fault_addr != 0 && addr == (uint64_t)itimer_stub_fault_addr)
+        return false;
+    return addr != 0;
 }
 
 ssize_t copy_from_user_ft_res(void *dst, const void *src, size_t n,
@@ -32,7 +78,8 @@ ssize_t copy_from_user_ft_res(void *dst, const void *src, size_t n,
 {
     (void)on_fault;
     (void)arg;
-    if (!src)
+    if (!src || (itimer_stub_fault_addr != 0 &&
+                 (uintptr_t)src == itimer_stub_fault_addr))
         return -EFAULT;
     memcpy(dst, src, n);
     return (ssize_t)n;
@@ -43,7 +90,8 @@ ssize_t copy_to_user_ft_res(void *dst, const void *src, size_t n,
 {
     (void)on_fault;
     (void)arg;
-    if (!dst)
+    if (!dst || (itimer_stub_fault_addr != 0 &&
+                 (uintptr_t)dst == itimer_stub_fault_addr))
         return -EFAULT;
     memcpy(dst, src, n);
     return (ssize_t)n;

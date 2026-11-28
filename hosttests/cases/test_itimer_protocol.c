@@ -24,6 +24,7 @@
 #include <uapi/time.h>
 
 /* ── Host stubs for timer.c & tick.c machine boundaries ────────── */
+struct task_struct *host_test_current = NULL;
 static uint64_t mock_now_ns;
 static int sig_count;
 static int sig_last_pid;

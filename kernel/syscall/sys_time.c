@@ -6,6 +6,8 @@
 #include <uapi/time.h>
 #include <arch/clocksource.h>
 #include <time/timekeeping.h>
+#include <time/itimer.h>
+#include <log/log.h>
 #include <string.h>
 
 // ── nanosleep blocker condition ────────────────────────────
@@ -120,10 +122,70 @@ int64_t sys_time_dispatch(syscall_ctx_t *ctx)
         break;
     }
     case SYS_alarm:
-    case SYS_setitimer:
-    case SYS_getitimer:
-        syscall_result = -ENOSYS;
+        syscall_result = itimer_sys_alarm((unsigned int)ctx->args[0]);
         break;
+    case SYS_setitimer: {
+        int which = (int)ctx->args[0];
+        const struct itimerval *unew = (const struct itimerval *)ctx->args[1];
+        struct itimerval *uold = (struct itimerval *)ctx->args[2];
+        if (which != ITIMER_REAL && which != ITIMER_VIRTUAL && which != ITIMER_PROF) {
+            syscall_result = -EINVAL;
+            break;
+        }
+        struct itimerval knew;
+        if (!unew) {
+            static int null_new_logged = 0;
+            if (!__atomic_exchange_n(&null_new_logged, 1, __ATOMIC_RELAXED))
+                log_info("setitimer: NULL new treated as disarm\n");
+            memset(&knew, 0, sizeof(knew));
+        } else {
+            if (!syscall_check_user_range((uint64_t)unew, sizeof(knew), false) ||
+                copy_from_user_ft(&knew, unew, sizeof(knew)) < 0) {
+                syscall_result = -EFAULT;
+                break;
+            }
+        }
+        struct itimerval kold;
+        int64_t rc = itimer_sys_setitimer(which, &knew, uold ? &kold : NULL);
+        if (rc < 0) {
+            syscall_result = rc;
+            break;
+        }
+        if (uold) {
+            if (!syscall_check_user_range((uint64_t)uold, sizeof(kold), true) ||
+                copy_to_user_ft(uold, &kold, sizeof(kold)) < 0) {
+                syscall_result = -EFAULT;
+                break;
+            }
+        }
+        syscall_result = 0;
+        break;
+    }
+    case SYS_getitimer: {
+        int which = (int)ctx->args[0];
+        struct itimerval *ucur = (struct itimerval *)ctx->args[1];
+        if (which != ITIMER_REAL && which != ITIMER_VIRTUAL && which != ITIMER_PROF) {
+            syscall_result = -EINVAL;
+            break;
+        }
+        if (!ucur) {
+            syscall_result = -EFAULT;
+            break;
+        }
+        struct itimerval kcur;
+        int64_t rc = itimer_sys_getitimer(which, &kcur);
+        if (rc < 0) {
+            syscall_result = rc;
+            break;
+        }
+        if (!syscall_check_user_range((uint64_t)ucur, sizeof(kcur), true) ||
+            copy_to_user_ft(ucur, &kcur, sizeof(kcur)) < 0) {
+            syscall_result = -EFAULT;
+            break;
+        }
+        syscall_result = 0;
+        break;
+    }
     default:
         break;
     }
