@@ -481,13 +481,21 @@ class MakeTopologyDriftTests(unittest.TestCase):
 
     def test_qemu_usb_disk_matches_shared_builder(self) -> None:
         text = (_ROOT / "mk/components/run.mk").read_text()
-        match = re.search(
-            r"^QEMU_USB_DISK = (.*?)(?:\n\n|\n\.PHONY)",
+        usb_match = re.search(
+            r"^ifeq \(\$\(BOOT_METHOD\),usb\)\nQEMU_STORAGE_ARGS = (.*?)\nelse",
             text,
             re.MULTILINE | re.DOTALL,
         )
-        self.assertIsNotNone(match, "QEMU_USB_DISK assignment not found")
-        make_tokens = set(match.group(1).replace("\\\n", " ").split())
+        rng_match = re.search(
+            r"^QEMU_RNG_ARGS = (.*?)\nQEMU_COMMON_ARGS",
+            text,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(usb_match, "QEMU_STORAGE_ARGS (usb) assignment not found")
+        self.assertIsNotNone(rng_match, "QEMU_RNG_ARGS assignment not found")
+        make_tokens = set(
+            (usb_match.group(1) + " " + rng_match.group(1)).replace("\\\n", " ").split()
+        )
 
         argv = ub.usb_argv(
             "qemu-system-x86_64", Path("/fw/OVMF.fd"), Path("/img/disk.img"), 2

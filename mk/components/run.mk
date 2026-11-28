@@ -47,39 +47,33 @@ endif
 RUN_QEMU_BASE = $(QEMU_BIN) -M q35 -smp $(SMP) \
   -drive if=pflash,format=raw,readonly=on,file=$(OVMF_FIRMWARE)
 QEMU_IMAGE ?= $(NORMAL_IMAGE)
-RUN_QEMU_DISK = -drive file=$(QEMU_IMAGE),format=raw,if=none,id=disk \
-  -device ahci,id=ahci -device ide-hd,drive=disk,bus=ahci.0 \
-  -device qemu-xhci,id=xhci \
-  -device usb-tablet,bus=xhci.0 \
-  -object rng-random,filename=/dev/urandom,id=rng0 \
-  -device virtio-rng-pci,rng=rng0 \
-  -m $(MEMORY) -display $(DISPLAY) -serial stdio
-# USB-only storage topology (USB boot design §5.9): one usb-storage
-# drive on qemu-xhci and nothing else (no AHCI/IDE/virtio, no
-# `-boot order` — it cannot mix with bootindex).  Consumed by `run-usb`.
-# DRIFT WARNING: hand-maintained mirror of build_qemu_x86(storage="usb")
-# (display/SMP/network flags are inserted by the recipe);
+QEMU_RNG_ARGS = -object rng-random,filename=/dev/urandom,id=rng0 \
+  -device virtio-rng-pci,rng=rng0
+QEMU_COMMON_ARGS = -m $(MEMORY) -display $(DISPLAY) -serial stdio
+
+# Boot storage selection for `run` / `run-kvm` / `run-virtio`:
+#   BOOT_METHOD=hdd (default) — AHCI ide-hd + tablet on qemu-xhci
+#   BOOT_METHOD=usb — USB-only (usb-storage on qemu-xhci, no AHCI/IDE/virtio,
+#                     no `-boot order` — it cannot mix with bootindex).
+# DRIFT WARNING: the usb branch + QEMU_RNG_ARGS mirror build_qemu_x86(storage="usb");
 # test_usb_boot_runner.py::MakeTopologyDriftTests compares the tokens —
 # update both sides together.
-QEMU_USB_DISK = -drive file=$(QEMU_IMAGE),format=raw,if=none,id=usbdisk,readonly=on \
-  -device qemu-xhci,id=xhci,p2=4,p3=0 \
-  -device usb-storage,drive=usbdisk,bus=xhci.0,port=1,bootindex=0 \
-  -object rng-random,filename=/dev/urandom,id=rng0 \
-  -device virtio-rng-pci,rng=rng0
-
-.PHONY: run run-kvm run-virtio run-usb debug
-# Boot storage selection for `run` / `run-kvm` / `run-virtio`:
-#   BOOT_METHOD=hdd (default) — AHCI ide-hd
-#   BOOT_METHOD=usb — USB-only (usb-storage on qemu-xhci, same as run-usb)
 BOOT_METHOD ?= hdd
 ifeq ($(filter $(BOOT_METHOD),hdd usb),)
 $(error ERROR: invalid BOOT_METHOD='$(BOOT_METHOD)' (expected 'hdd' or 'usb'))
 endif
 ifeq ($(BOOT_METHOD),usb)
-RUN_SELECTED_DISK = $(QEMU_USB_DISK) -m $(MEMORY) -display $(DISPLAY) -serial stdio
+QEMU_STORAGE_ARGS = -drive file=$(QEMU_IMAGE),format=raw,if=none,id=usbdisk,readonly=on \
+  -device qemu-xhci,id=xhci,p2=4,p3=0 \
+  -device usb-storage,drive=usbdisk,bus=xhci.0,port=1,bootindex=0
 else
-RUN_SELECTED_DISK = $(RUN_QEMU_DISK)
+QEMU_STORAGE_ARGS = -drive file=$(QEMU_IMAGE),format=raw,if=none,id=disk \
+  -device ahci,id=ahci -device ide-hd,drive=disk,bus=ahci.0 \
+  -device qemu-xhci,id=xhci \
+  -device usb-tablet,bus=xhci.0
 endif
+
+.PHONY: run run-kvm run-virtio run-usb debug
 
 # Capability-gated prerequisites reproduce the original
 # `$(if $(filter rootfs,...),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))` pattern
@@ -89,27 +83,22 @@ run: run-aarch64-uefi
 else
 run:        $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -netdev user,id=net0 -device e1000,netdev=net0 $(RUN_SELECTED_DISK) -no-reboot
+	$(RUN_QEMU_BASE) -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS) -no-reboot
 endif
 run-kvm:    $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -accel kvm -netdev user,id=net0 -device e1000,netdev=net0 $(RUN_SELECTED_DISK) -no-reboot
+	$(RUN_QEMU_BASE) -accel kvm -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS) -no-reboot
 run-virtio: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -netdev user,id=net0 -device virtio-net-pci,disable-modern=on,netdev=net0 $(RUN_SELECTED_DISK)
-# USB-only manual diagnosis (USB boot plan Task 1, design §5.9): the
-# same interactive display/SMP/network settings as `run`, but the USB
-# disk topology instead of RUN_QEMU_DISK.  The automated gate is
-# `make test-qemu-usb-boot`; this target is for manual diagnosis
-# (e.g. the OVMF boot menu).  The drive is read-only so a run can
-# never modify the profile image.
+	$(RUN_QEMU_BASE) -netdev user,id=net0 -device virtio-net-pci,disable-modern=on,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS)
+# USB-only manual diagnosis (USB boot plan Task 1, design §5.9): alias for `run BOOT_METHOD=usb`.
 run-usb:    $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_USB_DISK) -m $(MEMORY) -display $(DISPLAY) -serial stdio -no-reboot
+	$(MAKE) --no-print-directory run BOOT_METHOD=usb
 debug: QEMU_IMAGE = $(DISK_IMG)
 debug:      $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(DISK_IMG) $(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -S -s -netdev user,id=net0 -device e1000,netdev=net0 $(RUN_QEMU_DISK)
+	$(RUN_QEMU_BASE) -S -s -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS)
 
 # ── aarch64 UEFI bring-up (uefi capability) ────────────
 # Targets are always defined so `make aarch64-uefi` under the default x86
