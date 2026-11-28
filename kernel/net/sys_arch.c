@@ -15,6 +15,7 @@
 #include <arch/irq.h>
 #include <sync/wait.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <percpu/percpu.h>
 #include <memory/slab.h>      // kmalloc, kfree
 #include <time/timer.h>     // jiffies
@@ -257,67 +258,44 @@ static void mbox_idle_callback(void *data)
     wait_queue_wake_one(&mb->wq);
 }
 
-u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
+static inline uint64_t mbox_timeout_to_jiffies(u32_t timeout_ms)
 {
-    if (!mbox || !*mbox) return SYS_ARCH_TIMEOUT;
+    uint64_t ms = (uint64_t)timeout_ms;
+    return (ms / 10ULL) + ((ms % 10ULL) ? 1ULL : 0ULL);
+}
+
+static inline bool mbox_deadline_expired(u32_t timeout, uint64_t start_jiffies,
+                                         uint64_t timeout_ticks)
+{
+    return timeout > 0 && (uint64_t)(jiffies - start_jiffies) >= timeout_ticks;
+}
+
+static inline void *mbox_pop_locked(os_mbox_t *mb)
+{
+    void *m = mb->queue[mb->tail];
+    mb->tail = (mb->tail + 1) % MBOX_SIZE;
+    mb->count--;
+    return m;
+}
+
+enum os01_mbox_fetch_result
+os01_mbox_fetch_interruptible(sys_mbox_t *mbox, void **msg, u32_t timeout)
+{
+    if (!mbox || !*mbox)
+        return OS01_MBOX_TIMEOUT;
     os_mbox_t *mb = (os_mbox_t *)*mbox;
 
-    // Periodic wakeup timer — requests a persistent wake at a fixed interval
-    // so the tcpip thread polls and processes RX even while waiting for a
-    // message. Timer-driven wakeups never call lwIP from IRQ context.
-    timer_t *idle_timer = NULL;
-    // create_timer()/init_timer() treat the argument as a RELATIVE
-    // jiffies offset (expire = jiffies + arg). Passing an absolute
-    // `jiffies + N` double-added jiffies (expire = 2*jiffies + N) so
-    // the timer never expired and tcpip_thread slept forever waiting
-    // for RX that never got polled. Pass the bare offset.  data is the
-    // mailbox pointer itself (stable, global) — see mbox_idle_callback.
-    idle_timer = create_timer(mbox_idle_callback, mb,
-                              MBOX_IDLE_WAKEUP_JIFFIES);
-    if (idle_timer) {
+    timer_t *idle_timer = create_timer(mbox_idle_callback, mb,
+                                       MBOX_IDLE_WAKEUP_JIFFIES);
+    if (idle_timer)
         add_timer(idle_timer);
-    }
 
-    u32_t deadline_jiffies = 0;
-    if (timeout > 0)
-        deadline_jiffies = jiffies + (timeout + 9) / 10;
+    uint64_t start_jiffies = jiffies;
+    uint64_t timeout_ticks = (timeout > 0) ? mbox_timeout_to_jiffies(timeout) : 0;
 
     for (;;) {
-        if (arch_signal_pending_fatal()) {
-            destroy_timer(idle_timer);
-            return SYS_ARCH_TIMEOUT;
-        }
-        // The idle timer only fires ONCE (do_timer removes it).  Rebuild
-        // it at the top of every loop iteration so a second sleep in
-        // this same mbox_fetch call is still woken 50ms later.  Without
-        // this, tcpip_thread slept forever after the first wake (its RX
-        // polling stopped, the RX queue filled, the NIC stopped
-        // receiving, and wget hung waiting for the HTTP body).
-        if (idle_timer && !idle_timer->active) {
-            while (idle_timer->running)
-                __asm__ volatile("pause");
-            init_timer(idle_timer, mbox_idle_callback, mb,
-                       MBOX_IDLE_WAKEUP_JIFFIES);
-            add_timer(idle_timer);
-        }
+        timer_rearm_if_idle(idle_timer, MBOX_IDLE_WAKEUP_JIFFIES);
 
-        // ARCH-9 Task 9: core mailbox fair polling.
-        //
-        // Sweep RX on every registered NIC BEFORE attempting to pop a
-        // mailbox message.  This ensures that when both an RX path
-        // (enqueuing via tcpip_input → mbox_post) and an API message
-        // (lwIP API) are pending, neither starves the other: every
-        // fetch gives the NIC ring one chance to drain (NET_DEVICE_POLL_BUDGET
-        // packets per card, see kernel/net/device.c).  The sweep runs
-        // with NO mailbox lock held so net_device_poll_all may safely
-        // call into each driver and, transitively, into
-        // net_receive→ethernet_input→tcpip_input on a busy ring.
-        //
-        // Non-core mailboxes (lwIP netconn/socket waits) do NOT sweep
-        // here — the g_tcpip_mbox guard keeps polling confined to the
-        // tcpip thread.  An application netconn fetching an empty
-        // mbox must not invoke NIC RX paths; those belong exclusively
-        // to the tcpip thread's polling loop.
         if (mb == g_tcpip_mbox) {
             extern void net_poll_rx(void);
             net_poll_rx();
@@ -325,34 +303,142 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
         uint64_t flags = spin_lock_irqsave(&mb->lock);
         if (mb->count > 0) {
-            void *m = mb->queue[mb->tail];
-            mb->tail = (mb->tail + 1) % MBOX_SIZE;
-            mb->count--;
+            void *m = mbox_pop_locked(mb);
+            spin_unlock_irqrestore(&mb->lock, flags);
+            wait_queue_wake_one(&mb->not_full_wq);
+            destroy_timer(idle_timer);
+            if (msg)
+                *msg = m;
+            return OS01_MBOX_MESSAGE;
+        }
+        spin_unlock_irqrestore(&mb->lock, flags);
+
+        if (mbox_deadline_expired(timeout, start_jiffies, timeout_ticks)) {
+            destroy_timer(idle_timer);
+            return OS01_MBOX_TIMEOUT;
+        }
+
+        /* Lock order: task_list_lock -> mb->lock -> mb->wq.lock -> rq_lock. */
+        uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+        spin_lock(&mb->lock);
+        if (mb->count > 0) {
+            void *m = mbox_pop_locked(mb);
+            spin_unlock(&mb->lock);
+            spin_unlock_irqrestore(&task_list_lock, tl_flags);
+            wait_queue_wake_one(&mb->not_full_wq);
+            destroy_timer(idle_timer);
+            if (msg)
+                *msg = m;
+            return OS01_MBOX_MESSAGE;
+        }
+        if (mbox_deadline_expired(timeout, start_jiffies, timeout_ticks)) {
+            spin_unlock(&mb->lock);
+            spin_unlock_irqrestore(&task_list_lock, tl_flags);
+            destroy_timer(idle_timer);
+            return OS01_MBOX_TIMEOUT;
+        }
+        if (mb->idle_wakeup) {
+            mb->idle_wakeup = 0;
+            spin_unlock(&mb->lock);
+            spin_unlock_irqrestore(&task_list_lock, tl_flags);
+            continue;
+        }
+
+        spin_lock(&mb->wq.lock);
+        list_add_to_before(&mb->wq.head, &current->io_wait_node);
+        percpu_t *rq = &percpu_data[__atomic_load_n(&current->cpu,
+                                                    __ATOMIC_ACQUIRE)];
+        spin_lock(&rq->rq_lock);
+        __atomic_store_n(&current->state, TASK_INTERRUPTIBLE, __ATOMIC_RELEASE);
+        spin_unlock(&rq->rq_lock);
+        spin_unlock(&mb->wq.lock);
+        spin_unlock(&mb->lock);
+
+        if (signal_wait_should_abort(current)) {
+            spin_lock(&mb->wq.lock);
+            if (!list_is_empty(&current->io_wait_node))
+                list_del_init(&current->io_wait_node);
+            spin_unlock(&mb->wq.lock);
+
+            percpu_t *rq_abort = &percpu_data[__atomic_load_n(&current->cpu,
+                                                             __ATOMIC_ACQUIRE)];
+            spin_lock(&rq_abort->rq_lock);
+            __atomic_store_n(&current->state, TASK_RUNNING, __ATOMIC_RELEASE);
+            spin_unlock(&rq_abort->rq_lock);
+            spin_unlock_irqrestore(&task_list_lock, tl_flags);
+            destroy_timer(idle_timer);
+            return OS01_MBOX_INTERRUPTED;
+        }
+
+        /* Keep local IRQs masked across task_list_lock release into schedule(). */
+        spin_unlock(&task_list_lock);
+        schedule();
+        arch_local_irq_restore(tl_flags);
+
+        uint64_t wf = spin_lock_irqsave(&mb->wq.lock);
+        if (!list_is_empty(&current->io_wait_node))
+            list_del_init(&current->io_wait_node);
+        spin_unlock_irqrestore(&mb->wq.lock, wf);
+
+        uint64_t rq_flags = arch_local_irq_save();
+        percpu_t *rq_wake = &percpu_data[__atomic_load_n(&current->cpu,
+                                                        __ATOMIC_ACQUIRE)];
+        spin_lock(&rq_wake->rq_lock);
+        __atomic_store_n(&current->state, TASK_RUNNING, __ATOMIC_RELEASE);
+        spin_unlock(&rq_wake->rq_lock);
+        arch_local_irq_restore(rq_flags);
+
+        if (signal_wait_should_abort(current)) {
+            destroy_timer(idle_timer);
+            return OS01_MBOX_INTERRUPTED;
+        }
+    }
+}
+
+u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
+{
+    if (!mbox || !*mbox) return SYS_ARCH_TIMEOUT;
+    os_mbox_t *mb = (os_mbox_t *)*mbox;
+
+    timer_t *idle_timer = create_timer(mbox_idle_callback, mb,
+                                       MBOX_IDLE_WAKEUP_JIFFIES);
+    if (idle_timer) {
+        add_timer(idle_timer);
+    }
+
+    uint64_t start_jiffies = jiffies;
+    uint64_t timeout_ticks = (timeout > 0) ? mbox_timeout_to_jiffies(timeout) : 0;
+
+    for (;;) {
+        if (arch_signal_pending_fatal()) {
+            destroy_timer(idle_timer);
+            return SYS_ARCH_TIMEOUT;
+        }
+        timer_rearm_if_idle(idle_timer, MBOX_IDLE_WAKEUP_JIFFIES);
+
+        if (mb == g_tcpip_mbox) {
+            extern void net_poll_rx(void);
+            net_poll_rx();
+        }
+
+        uint64_t flags = spin_lock_irqsave(&mb->lock);
+        if (mb->count > 0) {
+            void *m = mbox_pop_locked(mb);
             spin_unlock_irqrestore(&mb->lock, flags);
             wait_queue_wake_one(&mb->not_full_wq);
 
             destroy_timer(idle_timer);
-            *msg = m;
+            if (msg)
+                *msg = m;
             return 0;
         }
         spin_unlock_irqrestore(&mb->lock, flags);
 
-        if (timeout > 0 && jiffies >= deadline_jiffies) {
+        if (mbox_deadline_expired(timeout, start_jiffies, timeout_ticks)) {
             destroy_timer(idle_timer);
             return SYS_ARCH_TIMEOUT;
         }
 
-        // Lost-wakeup-safe sleep: enqueue onto the wait queue while
-        // holding mb->lock.  sys_mbox_post does count++ under the same
-        // lock and then calls wait_queue_wake_one(&mb->wq); because
-        // our enqueue is serialized with count++, any wake that
-        // happens after our count check is guaranteed to see us on
-        // the queue.  The old wait_queue_sleep(&mb->wq) left a window:
-        // post's count++ → wake_one could run between our count check
-        // and our enqueue, and the wake was lost (tcpip_thread slept
-        // forever with a message sitting in the mbox).  The idle-timer
-        // wake uses the same lock, but ALSO sets mb->idle_wakeup (see
-        // mbox_idle_callback) — check it here to close the timer race.
         {
             uint64_t _f = spin_lock_irqsave(&mb->lock);
             if (mb->count > 0) { spin_unlock_irqrestore(&mb->lock, _f); continue; }

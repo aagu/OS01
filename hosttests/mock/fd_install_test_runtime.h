@@ -57,6 +57,9 @@ typedef int err_t;
 #ifndef ERR_TIMEOUT
 #define ERR_TIMEOUT -4
 #endif
+#ifndef ERR_OS01_INTERRUPTED
+#define ERR_OS01_INTERRUPTED ((err_t)-17)
+#endif
 #ifndef ERR_CLSD
 #define ERR_CLSD    -7
 #endif

@@ -149,12 +149,15 @@ err_t netconn_listen_with_backlog(struct netconn *conn, uint8_t backlog)
     return ERR_OK;
 }
 
+static err_t fake_netconn_accept_ret = ERR_OK;
+static err_t fake_netconn_recv_ret = ERR_OK;
+
 err_t netconn_accept(struct netconn *conn, struct netconn **new_conn)
 {
     fake_netconn_accept_calls++;
     (void)conn;
     if (new_conn) *new_conn = NULL;
-    return ERR_OK;
+    return fake_netconn_accept_ret;
 }
 
 err_t netconn_recv(struct netconn *conn, struct netbuf **nb)
@@ -162,7 +165,7 @@ err_t netconn_recv(struct netconn *conn, struct netbuf **nb)
     fake_netconn_recv_calls++;
     (void)conn;
     if (nb) *nb = NULL;
-    return ERR_OK;
+    return fake_netconn_recv_ret;
 }
 
 err_t netconn_write_partly(struct netconn *conn, const void *buf, size_t len,
@@ -253,6 +256,8 @@ void fake_socket_runtime_reset(void)
     fake_netconn_listen_calls = 0;
     fake_netconn_accept_calls = 0;
     fake_netconn_recv_calls = 0;
+    fake_netconn_accept_ret = ERR_OK;
+    fake_netconn_recv_ret = ERR_OK;
     fake_netconn_send_calls = 0;
     fake_netconn_sendto_calls = 0;
     fake_netconn_shutdown_calls = 0;
@@ -538,6 +543,31 @@ TEST_FUNC(test_no_nic_socket_finishes)
     assert_eq(0, fake_netconn_new_calls);
 }
 
+TEST_FUNC(test_recvfrom_accept_interrupt_mapping)
+{
+    reset_all();
+    enter_online();
+    int fd = (int)do_socket(AF_INET, 1, 0);
+    assert_true(fd >= 0);
+
+    uint8_t buf[16];
+    fake_netconn_recv_ret = ERR_OS01_INTERRUPTED;
+    assert_eq((int64_t)-EINTR, do_recvfrom(fd, buf, sizeof(buf), 0, NULL, NULL));
+
+    fake_netconn_recv_ret = ERR_TIMEOUT;
+    assert_eq((int64_t)-ETIMEDOUT, do_recvfrom(fd, buf, sizeof(buf), 0, NULL, NULL));
+
+    fake_netconn_recv_ret = ERR_CLSD;
+    assert_eq((int64_t)0, do_recvfrom(fd, buf, sizeof(buf), 0, NULL, NULL));
+
+    assert_eq((int64_t)0, do_listen(fd, 4));
+    fake_netconn_accept_ret = ERR_OS01_INTERRUPTED;
+    assert_eq((int64_t)-EINTR, do_accept(fd, NULL, NULL));
+
+    fake_netconn_accept_ret = ERR_TIMEOUT;
+    assert_eq((int64_t)-ETIMEDOUT, do_accept(fd, NULL, NULL));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_socket_off_starting_failed),
     TEST_ENTRY(test_online_allocation_errors),
@@ -545,6 +575,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_getsockname_prefers_bound_address),
     TEST_ENTRY(test_bad_fd_before_lwip),
     TEST_ENTRY(test_no_nic_socket_finishes),
+    TEST_ENTRY(test_recvfrom_accept_interrupt_mapping),
 TEST_LIST_END
 
 int main(void)

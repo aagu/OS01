@@ -36,6 +36,7 @@ void init_timer(struct timer *timer, void (*func)(void *data), void *data,
 void timer_init();
 void do_timer(void *data);
 void add_timer(struct timer * timer);
+void timer_rearm_if_idle(timer_t *timer, uint64_t delay_ticks);
 void del_timer(struct timer * timer);
 void destroy_timer(struct timer *timer);
 int timer_has_expired(uint64_t now);

@@ -4074,6 +4074,16 @@
       "source": "qemutests/test_make_qemu_failure.py"
     },
     {
+      "id": "test_mbox_interruptible",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_mbox_interruptible.c"
+    },
+    {
       "id": "test_mock_core",
       "layer": "host",
       "subsystem": "framework",

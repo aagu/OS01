@@ -33,9 +33,22 @@ void   sys_sem_free(sys_sem_t *sem);
 
 // ── Mailbox (matches lwIP 2.2.0 declarations in sys.h) ────────
 // lwIP calls these with &mbox_field (pointer to sys_mbox_t value).
+#ifndef ERR_OS01_INTERRUPTED
+#define ERR_OS01_INTERRUPTED ((err_t)-17)
+#endif
+
+enum os01_mbox_fetch_result {
+    OS01_MBOX_MESSAGE = 0,
+    OS01_MBOX_TIMEOUT = 1,
+    OS01_MBOX_INTERRUPTED = 2,
+};
+
 err_t  sys_mbox_new(sys_mbox_t *mbox, int size);
 void   sys_mbox_post(sys_mbox_t *mbox, void *msg);
 u32_t  sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout);
+enum os01_mbox_fetch_result os01_mbox_fetch_interruptible(sys_mbox_t *mbox,
+                                                          void **msg,
+                                                          u32_t timeout);
 u32_t  sys_arch_mbox_tryfetch(sys_mbox_t *mbox, void **msg);
 void   sys_mbox_free(sys_mbox_t *mbox);
 #define sys_mbox_valid(mbox)       ((*(mbox)) != 0)

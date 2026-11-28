@@ -399,6 +399,55 @@ static void test_threaded_overlap(void)
     assert_eq(0, t.it_real.active);
 }
 
+static timer_t *rearm_target = NULL;
+static void rearm_worker_fn(void *arg)
+{
+    (void)arg;
+    timer_rearm_if_idle(rearm_target, 7);
+}
+
+static struct itimer_sync_thread *rearm_thr;
+static void rearm_running_cb2(void *data)
+{
+    int *fired = (int *)data;
+    (*fired)++;
+    rearm_thr = itimer_sync_spawn(rearm_worker_fn, NULL);
+    for (volatile int i = 0; i < 10000; i++) {}
+}
+
+static void test_timer_rearm_if_idle(void)
+{
+    int fired = 0;
+    timer_t tm;
+
+    /* 1. Idle (active=0, running=0) -> rearms */
+    reset_env();
+    init_timer(&tm, rearm_running_cb2, &fired, 5);
+    assert_eq(0, tm.active);
+    timer_rearm_if_idle(&tm, 5);
+    assert_eq(1, tm.active);
+    assert_eq(1, count_timer_list());
+    assert_eq(jiffies + 5, tm.expire_jiffies);
+
+    /* 2. Already active (active=1) -> keeps existing schedule */
+    timer_rearm_if_idle(&tm, 20);
+    assert_eq(jiffies + 5, tm.expire_jiffies);
+    assert_eq(1, count_timer_list());
+
+    /* 3. Callback in flight (active=0, running=1) -> waits and rearms */
+    rearm_target = &tm;
+    jiffies += 5;
+    do_timer(NULL);
+    itimer_sync_join(rearm_thr);
+    assert_eq(1, fired);
+    assert_eq(1, tm.active);
+    assert_eq(0, tm.running);
+    assert_eq(1, count_timer_list());
+    assert_eq(jiffies + 7, tm.expire_jiffies);
+
+    del_timer(&tm);
+}
+
 int main(void)
 {
     TEST_SUITE("itimer REAL protocol & timer queue");
@@ -408,6 +457,7 @@ int main(void)
     test_early_rearm_and_periodic_coalesce();
     test_generic_timer_and_tick();
     test_threaded_overlap();
+    test_timer_rearm_if_idle();
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

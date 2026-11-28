@@ -1017,6 +1017,19 @@ mm-header-boundary:
 
 # ── lwIP compilation ──────────────────────────────────────────
 # lwIP sources live outside kernel/ under thirdpart/lwip/src
+LWIP_PATCHED_API_LIB_C := $(BUILD_DIR)/lwip/api/api_lib.patched.c
+LWIP_API_LIB_PATCH     := net/lwip-api-lib-interrupt.patch
+
+$(LWIP_PATCHED_API_LIB_C): $(LWIP_SRC_DIR)/api/api_lib.c $(LWIP_API_LIB_PATCH)
+	@mkdir -p $(dir $@)
+	cp $< $@.tmp
+	patch --batch --silent --no-backup-if-mismatch $@.tmp $(LWIP_API_LIB_PATCH) || { rm -f $@.tmp; exit 1; }
+	mv -f $@.tmp $@
+
+$(BUILD_DIR)/lwip/api/api_lib.o: $(LWIP_PATCHED_API_LIB_C) $(FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) -MD -MP -c $< -o $@
+
 $(BUILD_DIR)/lwip/%.o: $(LWIP_SRC_DIR)/%.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) -MD -MP -c $< -o $@

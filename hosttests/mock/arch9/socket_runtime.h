@@ -75,6 +75,9 @@ typedef uint32_t u32_t;
 #ifndef ERR_TIMEOUT
 #define ERR_TIMEOUT -3
 #endif
+#ifndef ERR_OS01_INTERRUPTED
+#define ERR_OS01_INTERRUPTED ((err_t)-17)
+#endif
 #ifndef ERR_CLSD
 #define ERR_CLSD -7
 #endif

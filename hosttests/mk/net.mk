@@ -46,6 +46,26 @@ $(TEST_BLD)/test_net_device.elf: $(TEST_BLD)/test_net_device.o \
 test-net: $(TEST_BLD)/test_net_device.elf
 	$<
 
+MBOX_INT_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TEST_MOCK) $(KERNEL_INC) $(LIBC_INC) \
+    -I$(TESTS_DIR)/thirdpart/lwip/src/include -I$(TESTS_DIR)/kernel/include/net \
+    -DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
+    -include $(TEST_MOCK)/mbox_interruptible_runtime.h -DOS01_HOST_TEST \
+    -ffunction-sections -fdata-sections
+
+$(TEST_BLD)/mbox_sys_arch_production.o: $(TESTS_DIR)/kernel/net/sys_arch.c \
+		$(TEST_MOCK)/mbox_interruptible_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(MBOX_INT_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c \
+		$(TEST_MOCK)/mbox_interruptible_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(MBOX_INT_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_mbox_interruptible.elf: $(TEST_BLD)/test_mbox_interruptible.o \
+		$(TEST_BLD)/mbox_sys_arch_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
 $(TEST_BLD)/test_net_lwip.o: $(TEST_CASES)/test_net_lwip.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(NET_HOST_CFLAGS) -c $< -o $@

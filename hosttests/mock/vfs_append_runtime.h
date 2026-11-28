@@ -64,6 +64,9 @@ typedef int err_t;
 #ifndef ERR_WOULDBLOCK
 #define ERR_WOULDBLOCK -3
 #endif
+#ifndef ERR_OS01_INTERRUPTED
+#define ERR_OS01_INTERRUPTED ((err_t)-17)
+#endif
 
 #define NETCONN_TCP 1
 #define NETCONN_UDP 2

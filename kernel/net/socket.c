@@ -269,11 +269,9 @@ int64_t do_recvfrom(int fd, void *buf, uint64_t len, int flags,
     (void)flags;
 
     struct netbuf *nb;
-    if (arch_signal_pending_fatal()) return -EINTR;
-
     err_t err = netconn_recv((struct netconn *)s->conn, &nb);
     if (err != ERR_OK) {
-        if (arch_signal_pending_fatal()) return -EINTR;
+        if (err == ERR_OS01_INTERRUPTED) return -EINTR;
         if (err == ERR_CLSD) {
             // Peer closed: readable-but-EOF.  Keep rx_pending set so
             // poll(POLLIN) returns and read() surfaces 0 (EOF).
@@ -355,7 +353,11 @@ int64_t do_accept(int fd, uint32_t *out_ip, uint16_t *out_port)
 
     struct netconn *new_conn;
     err_t err = netconn_accept((struct netconn *)listen_sock->conn, &new_conn);
-    if (err != ERR_OK) return -EIO;
+    if (err != ERR_OK) {
+        if (err == ERR_OS01_INTERRUPTED) return -EINTR;
+        if (err == ERR_TIMEOUT) return -ETIMEDOUT;
+        return -EIO;
+    }
 
     // source address not easily available in netconn_accept
     if (out_ip) *out_ip = 0;

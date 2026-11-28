@@ -947,7 +947,6 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
     case FD_SOCKET: {
         socket_t *s = f->sock;
         if (!s || !s->conn) return -1;
-        if (arch_signal_pending_fatal()) return -EINTR;
 
         // Drain a partially-consumed netbuf first (a 1-byte fgets
         // read must not lose the rest of the 370-byte response).
@@ -1008,7 +1007,7 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
             if (copy > 0) return (int64_t)copy;
             return -EAGAIN;
         }
-        if (arch_signal_pending_fatal()) return -EINTR;
+        if (err == ERR_OS01_INTERRUPTED) return -EINTR;
         if (err == ERR_CLSD) return 0;
         if (err == ERR_WOULDBLOCK) return -EAGAIN;
         return -EIO;

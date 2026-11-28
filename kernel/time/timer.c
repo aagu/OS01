@@ -135,6 +135,29 @@ void add_timer(timer_t * timer)
     spin_unlock_irqrestore(&timer_lock, flags);
 }
 
+void timer_rearm_if_idle(timer_t *timer, uint64_t delay_ticks)
+{
+    if (!timer)
+        return;
+
+    for (;;) {
+        uint64_t flags = spin_lock_irqsave(&timer_lock);
+        if (timer->active) {
+            spin_unlock_irqrestore(&timer_lock, flags);
+            return;
+        }
+        if (timer->running) {
+            spin_unlock_irqrestore(&timer_lock, flags);
+            arch_cpu_pause();
+            continue;
+        }
+        timer->expire_jiffies = jiffies + delay_ticks;
+        timer_insert_locked(timer);
+        spin_unlock_irqrestore(&timer_lock, flags);
+        return;
+    }
+}
+
 void del_timer(timer_t * timer)
 {
     uint64_t flags = spin_lock_irqsave(&timer_lock);

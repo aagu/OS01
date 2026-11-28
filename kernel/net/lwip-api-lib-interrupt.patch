@@ -1,0 +1,54 @@
+--- api_lib.c
++++ api_lib.c
+@@ -506,15 +506,22 @@
+       return ERR_WOULDBLOCK;
+     }
+   } else {
++    enum os01_mbox_fetch_result fetch_res;
+ #if LWIP_SO_RCVTIMEO
+-    if (sys_arch_mbox_fetch(&conn->acceptmbox, &accept_ptr, conn->recv_timeout) == SYS_ARCH_TIMEOUT) {
++    fetch_res = os01_mbox_fetch_interruptible(&conn->acceptmbox, &accept_ptr, conn->recv_timeout);
++#else
++    fetch_res = os01_mbox_fetch_interruptible(&conn->acceptmbox, &accept_ptr, 0);
++#endif /* LWIP_SO_RCVTIMEO*/
++    if (fetch_res == OS01_MBOX_TIMEOUT) {
+       API_MSG_VAR_FREE_ACCEPT(msg);
+       NETCONN_MBOX_WAITING_DEC(conn);
+       return ERR_TIMEOUT;
+     }
+-#else
+-    sys_arch_mbox_fetch(&conn->acceptmbox, &accept_ptr, 0);
+-#endif /* LWIP_SO_RCVTIMEO*/
++    if (fetch_res == OS01_MBOX_INTERRUPTED) {
++      API_MSG_VAR_FREE_ACCEPT(msg);
++      NETCONN_MBOX_WAITING_DEC(conn);
++      return ERR_OS01_INTERRUPTED;
++    }
+   }
+   NETCONN_MBOX_WAITING_DEC(conn);
+ #if LWIP_NETCONN_FULLDUPLEX
+@@ -611,14 +618,20 @@
+       return ERR_WOULDBLOCK;
+     }
+   } else {
++    enum os01_mbox_fetch_result fetch_res;
+ #if LWIP_SO_RCVTIMEO
+-    if (sys_arch_mbox_fetch(&conn->recvmbox, &buf, conn->recv_timeout) == SYS_ARCH_TIMEOUT) {
++    fetch_res = os01_mbox_fetch_interruptible(&conn->recvmbox, &buf, conn->recv_timeout);
++#else
++    fetch_res = os01_mbox_fetch_interruptible(&conn->recvmbox, &buf, 0);
++#endif /* LWIP_SO_RCVTIMEO*/
++    if (fetch_res == OS01_MBOX_TIMEOUT) {
+       NETCONN_MBOX_WAITING_DEC(conn);
+       return ERR_TIMEOUT;
+     }
+-#else
+-    sys_arch_mbox_fetch(&conn->recvmbox, &buf, 0);
+-#endif /* LWIP_SO_RCVTIMEO*/
++    if (fetch_res == OS01_MBOX_INTERRUPTED) {
++      NETCONN_MBOX_WAITING_DEC(conn);
++      return ERR_OS01_INTERRUPTED;
++    }
+   }
+   NETCONN_MBOX_WAITING_DEC(conn);
+ #if LWIP_NETCONN_FULLDUPLEX
