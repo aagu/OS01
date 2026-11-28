@@ -120,6 +120,16 @@ void test_exec_dyn_libc(void)
            "ld.so file-backed libc.so + shared libc runtime (rc=%d)",
            rc);
 }
+
+void test_exec_dyn_hole(void)
+{
+    int rc = run_user_image("/bin/dyn_hole");
+    CHECKF(rc == 0, "exec_dyn_hole chain",
+           "scripted page holes unmapped after file-backed load (rc=%d)",
+           "scripted page holes unmapped after file-backed load (rc=%d)",
+           rc);
+}
+
 // ── T2: the dynamic-link chain proper ────────────────────────
 //
 // dyn_link carries PT_INTERP + DT_NEEDED=/lib/libt2.so: the kernel

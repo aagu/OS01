@@ -196,7 +196,8 @@ def symbol_value(readelf_bin: str, path: str, name: str) -> int:
 
 def check_t2_dynamic_main(readelf_bin: str, path: str,
                           expected_needed: str,
-                          require_imports: bool = True) -> None:
+                          require_imports: bool = True,
+                          require_glob_dat: bool = True) -> None:
     """The T2 dynamic main: T1 interp shape plus NEEDED + the PLT/GOT
     family, no GNU hash (--hash-style=sysv pin), and the symbolic
     relocation shapes ld.so exists to resolve."""
@@ -223,8 +224,9 @@ def check_t2_dynamic_main(readelf_bin: str, path: str,
     rel = readelf(readelf_bin, path, "-r")
     types = set(re.findall(r"R_X86_64_(\w+)", rel))
     if require_imports:
-        require("GLOB_DAT" in types,
-                f"{path}: no GLOB_DAT relocation (data import missing)")
+        if require_glob_dat:
+            require("GLOB_DAT" in types,
+                    f"{path}: no GLOB_DAT relocation (data import missing)")
         require("JUMP_SLOT" in types,
                 f"{path}: no JUMP_SLOT relocation (call import missing)")
     else:
@@ -375,6 +377,38 @@ def check_dyn_libc(readelf_bin: str, path: str) -> None:
     check_t2_dynamic_main(readelf_bin, path, "/lib/libc.so")
 
 
+def check_libholes(readelf_bin: str, path: str) -> None:
+    """libholes.so: scripted layout — SONAME, sysv hash, no GNU hash,
+    and at least one FULL-PAGE inter-segment hole between consecutive
+    PT_LOAD memory windows (the shape -z separate-loadable-segments
+    provably does not produce on lld 23)."""
+    hdr = readelf(readelf_bin, path, "-h")
+    require("DYN (Shared object file)" in hdr,
+            f"{path}: e_type is not ET_DYN")
+    rows = parse_program_headers(readelf(readelf_bin, path, "-l"), path)
+    require(not [r for r in rows if r["type"] == "INTERP"],
+            f"{path}: shared object must not carry PT_INTERP")
+    dyn_text = readelf(readelf_bin, path, "-d")
+    soname = dynamic_tag_values(dyn_text, path, "SONAME")
+    require(soname == ["/lib/libholes.so"],
+            f"{path}: SONAME {soname} != ['/lib/libholes.so']")
+    tags = parse_dynamic_tags(dyn_text, path)
+    require("HASH" in tags, f"{path}: DT_HASH missing (sysv pin)")
+    require("GNU_HASH" not in tags,
+            f"{path}: GNU hash must be absent (--hash-style=sysv pin)")
+    page = 0x1000
+    loads = sorted((r["vaddr"] & ~(page - 1),
+                    (r["vaddr"] + r["memsz"] + page - 1) & ~(page - 1))
+                   for r in rows if r["type"] == "LOAD" and r["memsz"] > 0)
+    best = 0
+    for a in range(len(loads) - 1):
+        gap = loads[a + 1][0] - loads[a][1]
+        best = max(best, gap)
+    require(best >= page,
+            f"{path}: no full-page inter-segment hole "
+            f"(largest gap {hex(best)}); the scripted layout regressed")
+
+
 def check_libbad_dyn(path: str) -> None:
     """The patched copy: the DECLARED dynamic range must contain no
     DT_NULL while still carrying DT_HASH — proving the patch removed
@@ -435,6 +469,8 @@ def main() -> int:
     ap.add_argument("--dynlibc")
     ap.add_argument("--libc")
     ap.add_argument("--prog-dyn")
+    ap.add_argument("--dynhole")
+    ap.add_argument("--libholes")
     args = ap.parse_args()
 
     if args.runtime_only:
@@ -521,6 +557,14 @@ def main() -> int:
             check_dyn_libc(args.readelf, args.dynlibc)
         if args.libc:
             check_libc_so(args.readelf, args.libc)
+        if args.libholes:
+            check_libholes(args.readelf, args.libholes)
+        if args.dynhole:
+            # dyn_hole imports a FUNCTION only: its GLOB_DAT lives in
+            # the library itself (holes_data read inside holes_add).
+            check_t2_dynamic_main(args.readelf, args.dynhole,
+                                  "/lib/libholes.so",
+                                  require_glob_dat=False)
     except Fail as e:
         print(f"check_interp_fixture: FAIL: {e}", file=sys.stderr)
         return 1
@@ -534,6 +578,7 @@ def main() -> int:
           f"dynexport={args.dynexport} "
           f"dngnuabi={args.dngnuabi} libbad={args.libbad} "
           f"dynlibc={args.dynlibc} libc={args.libc} "
+          f"dynhole={args.dynhole} libholes={args.libholes} "
           f"dynbaddyn={args.dynbaddyn})")
     return 0
 

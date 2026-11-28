@@ -511,6 +511,7 @@ static const test_case_t tests[] = {
     // ── T2: dynamic-link chain (ld.so relocations + negatives) ──
     {"exec_dyn_link",             "dyn link chain rc=0",       test_exec_dyn_link,             1, 0},
     {"exec_dyn_libc",             "dyn libc.so chain rc=0",    test_exec_dyn_libc,             1, 0},
+    {"exec_dyn_hole",             "dyn hole unmapped rc=0",    test_exec_dyn_hole,             1, 0},
     {"exec_dyn_link_missing",     "dyn link missing lib 95",   test_exec_dyn_link_missing,     1, 0},
     {"exec_dyn_link_gnuabi",      "dyn link Linux-ABI rej",    test_exec_dyn_link_gnuabi,      1, 0},
     {"exec_dyn_link_baddyn",      "dyn link bad dyn 98",       test_exec_dyn_link_baddyn,      1, 0},

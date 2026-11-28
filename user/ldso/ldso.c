@@ -1297,7 +1297,7 @@ static void t2_run(const uint64_t *sp)
     }
     for (unsigned pi = 0; pi < npending; pi++) {
         if (g_ndso > LDSO_MAX_LIBS)
-            LDSO_FAIL(98, "ELF");
+        LDSO_FAIL(98, "ELF");
         const elf64_phdr_t *lph;
         unsigned lphnum;
         int rc = load_lib(pending[pi], &lph, &lphnum);
@@ -1329,7 +1329,7 @@ static void t2_run(const uint64_t *sp)
      * in it. */
     if (npending > 0 || g_ndso > 1) {
         if (!init_hash_header(&g_dso[0], mph, (unsigned)phnum))
-            LDSO_FAIL(98, "ELF");
+        LDSO_FAIL(98, "ELF");
         g_main_hash_ok = true;
     }
 

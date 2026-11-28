@@ -407,9 +407,51 @@ $(T3_MAIN_ELF): $(CRT0_OBJ) $(T3_MAIN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
 
 T3_FIXTURES := $(T3_LIBC_LOCAL) $(T3_MAIN_ELF)
 
+# ── T3b page-hole fixture: libholes.so (scripted layout) + dyn_hole ──
+# The SONAME on the link line IS dyn_hole's DT_NEEDED string; without
+# it lld records the BUILD-DIR path and the guest cannot open the
+# library (the T2 stub-soname lesson).  The link script fixes the
+# segment layout so a full-page hole exists between :ro/:text and
+# :text/:data — no segment covers those pages, and lld's default
+# grouping (as well as -z separate-loadable-segments) keeps them
+# contiguous.
+T3B_LIB_LINKSCRIPT := $(INTERP_DIR)/libholes.ld
+T3B_LIB_SRC    := systest/fixtures/holes_lib.c
+T3B_LIB_OBJ    := $(OBJ_DIR)/systest/fixtures/holes_lib.o
+T3B_LIBSO      := $(BUILD_DIR)/libholes.so
+T3B_MAIN_SRC   := systest/fixtures/dyn_hole.c
+T3B_MAIN_OBJ   := $(OBJ_DIR)/systest/fixtures/dyn_hole.o
+T3B_MAIN_ELF   := $(BUILD_DIR)/dyn_hole.elf
+
+$(T3B_LIB_OBJ): $(T3B_LIB_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIC -c $< -o $@
+
+$(T3B_LIBSO): $(T3B_LIB_OBJ) $(T3B_LIB_LINKSCRIPT) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m elf_x86_64 -shared -nostdlib --hash-style=sysv \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname /lib/libholes.so \
+		-T $(T3B_LIB_LINKSCRIPT) -o $@ $(T3B_LIB_OBJ)
+	$(OBJ_CPY) --strip-debug $@
+
+$(T3B_MAIN_OBJ): $(T3B_MAIN_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIE -c $< -o $@
+
+$(T3B_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(T3B_MAIN_OBJ) $(T3B_LIBSO) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none \
+		-o $@ $(INTERP_ENTRY_OBJ) $(T3B_MAIN_OBJ) $(T3B_LIBSO)
+	$(OBJ_CPY) --strip-debug $@
+
+T3B_FIXTURES := $(T3B_LIBSO) $(T3B_MAIN_ELF)
+
 # Structural gate: the ELF shapes the interpreter contract relies on.
 INTERP_CHECK_STAMP := $(BUILD_DIR)/.interp-fixtures.checked
-$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
+$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_interp_fixture.py \
 		--readelf "$(LLVM_READELF)" \
 		--ldso $(INTERP_LDSO_ELF) --dyn $(INTERP_MAIN_ELF) \
@@ -418,7 +460,8 @@ $(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3
 		--dynexport $(T2_EXPORT_ELF) \
 		--dngnuabi $(T2_GNUABI_ELF) --libbad $(T2_BAD_SO) \
 		--dynbaddyn $(T2_BADDYN_ELF) \
-		--dynlibc $(T3_MAIN_ELF) --libc $(T3_LIBC_LOCAL)
+		--dynlibc $(T3_MAIN_ELF) --libc $(T3_LIBC_LOCAL) \
+		--dynhole $(T3B_MAIN_ELF) --libholes $(T3B_LIBSO)
 	@touch $@
 endif
 endif
@@ -426,7 +469,7 @@ endif
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
-     $(T3_FIXTURES) \
+     $(T3_FIXTURES) $(T3B_FIXTURES) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

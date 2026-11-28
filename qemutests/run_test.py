@@ -687,6 +687,9 @@ T2_SERIAL_CASES = (
     ("exec_dyn_libc", 1,
      ["[LDSO-RELOC]", "[DYNLIBC-MAPS-OK]", "[DYNLIBC-OK]"],
      None, ("[DYNLIBC-FAIL", "[DYNLIBC-MAPS-FAIL")),
+    ("exec_dyn_hole", 1,
+     ["[LDSO-RELOC]", "[DYNHOLE-OK]"],
+     None, ("[DYNHOLE-FAIL",)),
 )
 
 

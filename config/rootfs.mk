@@ -21,7 +21,9 @@ ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \
                 /lib/libt2.so=$(USER_ARTIFACT_DIR)/libt2.so:0755 \
                 /lib/libbad_dyn.so=$(USER_ARTIFACT_DIR)/libbad_dyn.so:0755 \
                 /bin/dyn_libc=$(USER_ARTIFACT_DIR)/dyn_libc.elf:0755 \
-                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755
+                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
+                /bin/dyn_hole=$(USER_ARTIFACT_DIR)/dyn_hole.elf:0755 \
+                /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
 endif
 ROOTFS_SYMLINKS := /bin/wget=busybox /bin/login=busybox /bin/sh=busybox /bin/[=busybox /bin/[[=busybox /bin/cat=busybox /bin/head=busybox /bin/tail=busybox /bin/cp=busybox /bin/mv=busybox /bin/rm=busybox /bin/mkdir=busybox /bin/rmdir=busybox /bin/echo=busybox /bin/printf=busybox /bin/sort=busybox /bin/ps=busybox /bin/kill=busybox /bin/mount=busybox /bin/grep=busybox /bin/sed=busybox /bin/awk=busybox /bin/find=busybox /bin/ln=busybox /bin/xargs=busybox /bin/tar=busybox /bin/gzip=busybox /bin/gunzip=busybox /bin/ping=busybox /bin/ifconfig=busybox /bin/clear=busybox /bin/dmesg=busybox
 # A discovered native program takes precedence over an applet symlink.
