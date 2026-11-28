@@ -412,6 +412,19 @@ static const test_case_t tests[] = {
     {"clock_gettime",     "clock_gettime monotonic", test_clock_gettime,     1, 0},
     {"nanosleep",         "nanosleep duration", test_nanosleep,              1, 0},
     {"nanosleep_eintr",   "nanosleep eintr",   test_nanosleep_eintr,         1, 0},
+    {"itimer_one_shot",   "itimer one shot",   test_itimer_one_shot,         1, 0},
+    {"itimer_cancel",     "itimer cancel",     test_itimer_cancel,           1, 0},
+    {"itimer_periodic",   "itimer periodic",   test_itimer_periodic,         1, 0},
+    {"itimer_getitimer",  "itimer getitimer",  test_itimer_getitimer,        1, 0},
+    {"itimer_nanosleep_eintr", "itimer nanosleep eintr", test_itimer_nanosleep_eintr, 1, 0},
+    {"itimer_fork_clear", "itimer fork clear", test_itimer_fork_clear,       1, 0},
+    {"itimer_exec_preserve", "itimer exec preserve", test_itimer_exec_preserve, 1, 0},
+    {"itimer_abi_edges",  "itimer abi edges",  test_itimer_abi_edges,        1, 0},
+    {"itimer_alarm_rounding", "itimer alarm rounding", test_itimer_alarm_rounding, 1, 0},
+    {"itimer_default_terminate", "itimer default terminate", test_itimer_default_terminate, 1, 0},
+    {"itimer_cpu_virt",   "itimer cpu virt",   test_itimer_cpu_virt,         1, 0},
+    {"itimer_cpu_prof",   "itimer cpu prof",   test_itimer_cpu_prof,         1, 0},
+    {"itimer_cpu_sleep_free", "itimer cpu sleep free", test_itimer_cpu_sleep_free, 1, 0},
     {"chmod_fchmod",      "chmod fchmod",      test_chmod,                   1, 0},
     {"times",             "times cpu",         test_times,                   1, 0},
     {"uname",             "uname sysname",     test_uname,                   1, 1},
@@ -540,6 +553,7 @@ int main(int argc, char **argv, char **envp)
     startup_probe(argc, argv);
     aslr_probe(argc, argv);
     aslr_pie_probe(argc, argv);
+    itimer_exec_probe(argc, argv);
     g_argc = argc;
     g_argv = argv;
 

@@ -763,7 +763,7 @@ void test_hostile(void)
     // time to rem when interrupted).  This is the E2E check that the
     // rem write path (copy_to_user_ft) works.
     {
-        signal(SIGUSR1, SIG_IGN);  // parent doesn't handle
+        signal(SIGUSR1, on_sigusr1);  // caught signal interrupts nanosleep with EINTR
         int64_t cpid = fork();
         if (cpid == 0) {
             // child: brief sleep then signal parent
