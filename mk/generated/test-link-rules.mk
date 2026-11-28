@@ -150,6 +150,12 @@ $(TEST_BLD)/test_itimer_dispatch_frozen.o: $(TEST_CASES)/test_itimer_dispatch_fr
 $(TEST_BLD)/test_itimer_dispatch_frozen.elf: $(TEST_BLD)/test_itimer_dispatch_frozen.o $(LINK_GROUP_itimer-dispatch-frozen)
 	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-frozen) -o $@ $^
 
+$(TEST_BLD)/test_itimer_math.o: $(TEST_CASES)/test_itimer_math.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-math)),$(LINK_CFLAGS_itimer-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_itimer_math.elf: $(TEST_BLD)/test_itimer_math.o $(LINK_GROUP_itimer-math)
+	$(HOST_CC) $(LINK_LDFLAGS_itimer-math) -o $@ $^
+
 $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-math)),$(LINK_CFLAGS_libc-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

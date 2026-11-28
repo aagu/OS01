@@ -148,3 +148,7 @@ $(TEST_BLD)/timekeeping_production.o: $(TESTS_DIR)/kernel/time/timekeeping.c \
 
 LINK_CFLAGS_timekeeping = -I$(TESTS_DIR)/kernel/include $(FRAMEWORK_INC)
 LINK_GROUP_timekeeping := $(TEST_BLD)/timekeeping_production.o
+
+# itimer pure math helpers (header-only)
+LINK_CFLAGS_itimer-math = -I$(TESTS_DIR)/kernel/include $(LIBC_INC) $(FRAMEWORK_INC)
+LINK_GROUP_itimer-math :=

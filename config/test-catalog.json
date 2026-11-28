@@ -3617,6 +3617,17 @@
       "source": "hosttests/cases/test_itimer_dispatch_frozen.c"
     },
     {
+      "id": "test_itimer_math",
+      "layer": "host",
+      "subsystem": "time",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "itimer-math",
+      "source": "hosttests/cases/test_itimer_math.c"
+    },
+    {
       "id": "test_kallsyms_trace",
       "layer": "harness",
       "subsystem": "intr",

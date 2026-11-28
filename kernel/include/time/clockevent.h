@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+/* Shared scheduler/timer tick frequency (Hz):
+ * x86_64 PIT/LAPIC run at 100 Hz; aarch64 CNTP AARCH64_TIMER_HZ is 100. */
+#define OS01_TICK_HZ 100ULL
+
 // 静态注册阶段无显式 tick 源启动：PIT 在 phase 4 由 pit_init 照常启动。
 
 // 显式启动（percpu+GS 就绪后调用）：先掩 PIT，arch_tick_start() 成功则 LAPIC
