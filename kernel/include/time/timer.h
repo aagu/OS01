@@ -39,6 +39,12 @@ void add_timer(struct timer * timer);
 void del_timer(struct timer * timer);
 void destroy_timer(struct timer *timer);
 int timer_has_expired(uint64_t now);
+void timer_tick_advance_jiffies(void);
+void timer_tick_check_sirq(void);
+int itimer_real_set(struct task_struct *t, uint64_t delay_ns, uint64_t interval_ns,
+                    uint64_t *old_ns, uint64_t *old_interval_ns);
+void itimer_real_get(struct task_struct *t, uint64_t *remaining_ns,
+                     uint64_t *interval_ns);
 void itimer_real_disarm(struct task_struct *t);
 
 #endif

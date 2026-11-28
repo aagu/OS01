@@ -82,6 +82,12 @@ void kpanic(const char *msg, ...)
 /* clocksource/gate/TSC machine boundaries for lapic_timer.c + time.c */
 uint64_t boot2_clocksource_freq;
 uint64_t clocksource_freq_hz(void) { return boot2_clocksource_freq; }
+__attribute__((weak)) uint64_t arch_clocksource_read_ns(void) { return 0; }
+__attribute__((weak)) int task_send_signal(int pid, int sig)
+{
+    (void)pid; (void)sig;
+    return 0;
+}
 uint64_t boot2_rdtscp_value;
 uint64_t rdtscp_serialized(void) { return boot2_rdtscp_value; }
 uint64_t boot2_rdtscp_value;

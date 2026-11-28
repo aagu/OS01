@@ -1313,3 +1313,33 @@ LINK_GROUP_itimer-dispatch-frozen := \
 	$(TEST_BLD)/syscall_dispatch_a64_frozen_production.o \
 	$(TEST_BLD)/sys_time_production.o \
 	$(TEST_BLD)/itimer_dispatch_stubs.o
+
+# ── itimer REAL protocol & timer queue host suite (Task 4) ──────
+ITIMER_PROTO_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_MOCK) \
+	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
+	-include $(TEST_MOCK)/itimer_protocol_runtime.h
+
+$(TEST_BLD)/itimer_protocol_timer.o: $(TESTS_DIR)/kernel/time/timer.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ITIMER_PROTO_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/itimer_protocol_tick.o: $(TESTS_DIR)/kernel/time/tick.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ITIMER_PROTO_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/itimer_protocol_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ITIMER_PROTO_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/itimer_protocol_sync.o: $(TEST_MOCK)/itimer_protocol_sync.c \
+		$(TEST_MOCK)/itimer_protocol_sync.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -pthread -c $< -o $@
+
+LINK_CFLAGS_itimer-protocol = $(ITIMER_PROTO_CFLAGS)
+LINK_GROUP_itimer-protocol := \
+	$(TEST_BLD)/itimer_protocol_timer.o \
+	$(TEST_BLD)/itimer_protocol_tick.o \
+	$(TEST_BLD)/itimer_protocol_itimer.o \
+	$(TEST_BLD)/itimer_protocol_sync.o
+LINK_LDFLAGS_itimer-protocol = -lpthread

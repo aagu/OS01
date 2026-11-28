@@ -1,9 +1,12 @@
 #include <time/timer.h>
+#include <time/itimer.h>
+#include <arch/clocksource.h>
 #include <core/debug.h>
 #include <intr/softirq.h>
 #include <kernel.h>
 #include <core/printk.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <sched/task.h>
 #include <arch/spinlock.h>
 #include <arch/cpu.h>           // arch_cpu_pause()
@@ -11,6 +14,28 @@
 uint64_t volatile jiffies;
 timer_t timer_list_head;
 static spinlock_T timer_lock = { .lock = 1L };
+
+static void timer_insert_locked(timer_t *timer)
+{
+    timer_t *head = &timer_list_head;
+    timer_t *tmp = container_of(list_next(&head->list), timer_t, list);
+
+    /* Find first node with expire_jiffies >= timer->expire_jiffies and insert
+     * before it (or before head at the tail). */
+    while (tmp != head && tmp->expire_jiffies < timer->expire_jiffies)
+        tmp = container_of(list_next(&tmp->list), timer_t, list);
+    list_add_to_before(&tmp->list, &timer->list);
+    timer->active = 1;
+}
+
+static void timer_remove_locked(timer_t *timer)
+{
+    if (timer->active) {
+        list_del(&timer->list);
+        list_init(&timer->list);
+        timer->active = 0;
+    }
+}
 
 void init_timer(timer_t * timer, void (* func)(void * data), void * data, uint64_t expire_jiffies)
 {
@@ -35,11 +60,56 @@ timer_t * create_timer(void (* func)(void * data), void * data, uint64_t expire_
 void do_timer(void * data __attribute__((unused)))
 {
     uint64_t flags = spin_lock_irqsave(&timer_lock);
-    timer_t * timer = container_of(list_next(&timer_list_head.list), timer_t, list);
-    while ((!list_is_empty(&timer_list_head.list)) && (timer->expire_jiffies <= jiffies))
-    {
-        list_del(&timer->list);                     // direct list_del, not del_timer()
-        timer->active = 0;
+    while (!list_is_empty(&timer_list_head.list)) {
+        timer_t *timer = container_of(list_next(&timer_list_head.list), timer_t, list);
+        if (timer->expire_jiffies > jiffies)
+            break;
+
+        timer_remove_locked(timer);
+
+        if (timer->type == TIMER_TYPE_ITIMER_REAL) {
+            struct task_struct *t = (struct task_struct *)timer->data;
+            uint64_t now_ns = arch_clocksource_read_ns();
+
+            if (now_ns < t->it_real_deadline_ns) {
+                uint64_t rem_ns = t->it_real_deadline_ns - now_ns;
+                uint64_t ticks = itimer_ns_to_ticks_ceil(rem_ns);
+                uint64_t cur_jiffies = jiffies;
+                if (ticks <= UINT64_MAX - cur_jiffies) {
+                    timer->expire_jiffies = cur_jiffies + ticks;
+                    timer_insert_locked(timer);
+                } else {
+                    t->it_real_deadline_ns = 0;
+                    t->it_real_interval_ns = 0;
+                }
+            } else {
+                task_send_signal((int)t->pid, SIGALRM);
+
+                if (t->it_real_interval_ns == 0) {
+                    t->it_real_deadline_ns = 0;
+                } else {
+                    uint64_t next_ns = itimer_next_anchor(
+                        now_ns, t->it_real_deadline_ns, t->it_real_interval_ns);
+                    if (next_ns == 0) {
+                        t->it_real_deadline_ns = 0;
+                        t->it_real_interval_ns = 0;
+                    } else {
+                        uint64_t ticks = itimer_ns_to_ticks_ceil(next_ns - now_ns);
+                        uint64_t cur_jiffies = jiffies;
+                        if (ticks <= UINT64_MAX - cur_jiffies) {
+                            t->it_real_deadline_ns = next_ns;
+                            timer->expire_jiffies = cur_jiffies + ticks;
+                            timer_insert_locked(timer);
+                        } else {
+                            t->it_real_deadline_ns = 0;
+                            t->it_real_interval_ns = 0;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
         timer->running = 1;
         spin_unlock_irqrestore(&timer_lock, flags); // release before callback
 
@@ -47,22 +117,8 @@ void do_timer(void * data __attribute__((unused)))
 
         flags = spin_lock_irqsave(&timer_lock);      // re-acquire
         timer->running = 0;
-        timer = container_of(list_next(&timer_list_head.list), timer_t, list);
     }
     spin_unlock_irqrestore(&timer_lock, flags);
-
-    // Note: 100 Hz color_printk debug is DISABLED by default — the
-    // serial UART TX path (write_serial → poll THRE bit) adds latency
-    // that interferes with interactive shell input on every tick.
-    // Enable via -DOS01_DEBUG_TIMER in kernel/Makefile CFLAGS when needed.
-    // Preemptive scheduling is driven from pit_handler (hardirq) which
-    // decrements current->counter and sets need_resched.  The flag is
-    // picked up in ret_from_intr (entry.S) which calls schedule() before
-    // RESTORE_ALL → iretq, so a context switch happens on the interrupt
-    // return path — never inline in the timer handler itself.
-    // NOTE: this debug print must stay DISABLED in production — 100 Hz
-    // serial output floods the UART and can interfere with interactive
-    // shell input handling.
 }
 
 void timer_init()
@@ -75,26 +131,7 @@ void timer_init()
 void add_timer(timer_t * timer)
 {
     uint64_t flags = spin_lock_irqsave(&timer_lock);
-    timer_t * head = &timer_list_head;
-    timer_t * tmp;
-
-    if (list_is_empty(&head->list)) {
-        list_add_to_behind(&head->list, &timer->list);
-        timer->active = 1;
-        spin_unlock_irqrestore(&timer_lock, flags);
-        return;
-    }
-
-    // Find insertion point: first node with expire >= timer->expire.
-    // Guard with tmp != head to stop at the tail — the old code let
-    // the walk wrap around the head node (expire_jiffies of the head
-    // is 0 < any real expire), which either loops forever or inserts
-    // behind a stale node so do_timer never reaches the new timer.
-    tmp = container_of(list_next(&head->list), timer_t, list);
-    while (tmp != head && tmp->expire_jiffies < timer->expire_jiffies)
-        tmp = container_of(list_next(&tmp->list), timer_t, list);
-    list_add_to_behind(&tmp->list, &timer->list);
-    timer->active = 1;
+    timer_insert_locked(timer);
     spin_unlock_irqrestore(&timer_lock, flags);
 }
 
@@ -102,14 +139,9 @@ void del_timer(timer_t * timer)
 {
     uint64_t flags = spin_lock_irqsave(&timer_lock);
     // Guard against double-removal: do_timer() removes the entry via
-    // list_del() before invoking the callback, so a later del_timer()
-    // on an already-fired timer would corrupt the list.  list_is_empty
-    // on a list_del'd node is UB, so track liveness with a flag on the
-    // node instead (see timer_t.active).
-    if (timer->active) {
-        list_del(&timer->list);
-        timer->active = 0;
-    }
+    // timer_remove_locked() before invoking the callback, so a later del_timer()
+    // on an already-fired timer would corrupt the list.
+    timer_remove_locked(timer);
     spin_unlock_irqrestore(&timer_lock, flags);
 }
 
@@ -142,16 +174,98 @@ int timer_has_expired(uint64_t now)
     return first->expire_jiffies <= now;
 }
 
+void timer_tick_advance_jiffies(void)
+{
+    uint64_t flags = spin_lock_irqsave(&timer_lock);
+    jiffies++;
+    spin_unlock_irqrestore(&timer_lock, flags);
+}
+
+void timer_tick_check_sirq(void)
+{
+    uint64_t flags = spin_lock_irqsave(&timer_lock);
+    int expired = timer_has_expired(jiffies);
+    spin_unlock_irqrestore(&timer_lock, flags);
+    if (expired)
+        set_softirq_status(TIMER_SIRQ);
+}
+
+int itimer_real_set(struct task_struct *t, uint64_t delay_ns, uint64_t interval_ns,
+                    uint64_t *old_ns, uint64_t *old_interval_ns)
+{
+    if (!t)
+        return -EINVAL;
+
+    uint64_t flags = spin_lock_irqsave(&timer_lock);
+    uint64_t now_ns = arch_clocksource_read_ns();
+    uint64_t ticks = 0;
+    uint64_t cur_jiffies = jiffies;
+
+    if (delay_ns > 0) {
+        if (!itimer_delay_representable(now_ns, delay_ns)) {
+            spin_unlock_irqrestore(&timer_lock, flags);
+            return -EINVAL;
+        }
+        ticks = itimer_ns_to_ticks_ceil(delay_ns);
+        if (ticks > UINT64_MAX - cur_jiffies) {
+            spin_unlock_irqrestore(&timer_lock, flags);
+            return -EINVAL;
+        }
+    }
+
+    if (old_ns)
+        *old_ns = itimer_remaining_ns(t->it_real.active != 0, now_ns,
+                                      t->it_real_deadline_ns);
+    if (old_interval_ns)
+        *old_interval_ns = t->it_real_interval_ns;
+
+    timer_remove_locked(&t->it_real);
+
+    if (delay_ns == 0) {
+        t->it_real_deadline_ns = 0;
+        t->it_real_interval_ns = 0;
+    } else {
+        t->it_real_deadline_ns = now_ns + delay_ns;
+        t->it_real_interval_ns = interval_ns;
+        t->it_real.type = TIMER_TYPE_ITIMER_REAL;
+        t->it_real.data = t;
+        t->it_real.func = NULL;
+        t->it_real.running = 0;
+        t->it_real.expire_jiffies = cur_jiffies + ticks;
+        timer_insert_locked(&t->it_real);
+    }
+
+    spin_unlock_irqrestore(&timer_lock, flags);
+    return 0;
+}
+
+void itimer_real_get(struct task_struct *t, uint64_t *remaining_ns,
+                     uint64_t *interval_ns)
+{
+    if (!t) {
+        if (remaining_ns)
+            *remaining_ns = 0;
+        if (interval_ns)
+            *interval_ns = 0;
+        return;
+    }
+
+    uint64_t flags = spin_lock_irqsave(&timer_lock);
+    uint64_t now_ns = arch_clocksource_read_ns();
+    if (remaining_ns)
+        *remaining_ns = itimer_remaining_ns(t->it_real.active != 0, now_ns,
+                                            t->it_real_deadline_ns);
+    if (interval_ns)
+        *interval_ns = t->it_real_interval_ns;
+    spin_unlock_irqrestore(&timer_lock, flags);
+}
+
 void itimer_real_disarm(struct task_struct *t)
 {
     if (!t)
         return;
     uint64_t flags = spin_lock_irqsave(&timer_lock);
-    if (t->it_real.active) {
-        list_del(&t->it_real.list);
-        list_init(&t->it_real.list);
-        t->it_real.active = 0;
-    }
+    timer_remove_locked(&t->it_real);
     t->it_real_deadline_ns = 0;
     t->it_real_interval_ns = 0;
     spin_unlock_irqrestore(&timer_lock, flags);

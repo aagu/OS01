@@ -17,7 +17,7 @@ __attribute__((weak)) void poll_timeout_tick(void);
 
 void tick_handler(void)
 {
-    jiffies++;
+    timer_tick_advance_jiffies();
 
 #ifdef __x86_64__
     // Monitor plan Task 2: BSP tick accounting — exactly ONE sample per
@@ -42,8 +42,7 @@ void tick_handler(void)
     poll_timeout_tick();
 #endif
 
-    if ((container_of(list_next(&timer_list_head.list), timer_t, list)->expire_jiffies <= jiffies))
-        set_softirq_status(TIMER_SIRQ);
+    timer_tick_check_sirq();
 }
 
 void tick_start(void)
