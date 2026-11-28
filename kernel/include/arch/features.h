@@ -58,9 +58,18 @@
 #endif
 
 /* OS01_HAS_PCI / OS01_HAS_USB: device-node registration surfaces on top of
- * devfs (pci_devfs_register_all / usb_devfs_register_all).  The xHCI, PCI
- * bus backends and USB stack are x86-only today; aarch64 registers no PCI/
- * USB device nodes. */
+ * devfs (pci_devfs_register_all / usb_devfs_register_all).
+ *
+ * OS01_HAS_PCI is 1 on both architectures since the 2026-11-27 PCIe phase-1
+ * landing (QEMU virt ECAM + DTB interrupt-map INTx + GICv2m MSI-X + AHCI).
+ *
+ * OS01_HAS_USB only gates usb_devfs_register_all() — i.e. the /dev/usb/*
+ * attribute tree.  It does NOT gate the USB stack itself: the xHCI
+ * controller core, MSC and HID are architecture-neutral since 2026-11-28
+ * and build into the aarch64 kernel too (kernel/driver/xhci*.c).  aarch64
+ * therefore keeps OS01_HAS_USB=0 and registers no /dev/usb* nodes, while its
+ * HID path reaches /dev/keyboard and /dev/mouse through the shared input
+ * route (kernel/arch/aarch64/boot/main.c). */
 #ifndef OS01_HAS_PCI
 #if defined(__x86_64__)
 #define OS01_HAS_PCI        1

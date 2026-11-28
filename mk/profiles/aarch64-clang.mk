@@ -381,10 +381,10 @@ HOST_TEST_BUILD_DIR := $(BUILD_DIR)/host-test
 # is sysroot.mk (Task 4).
 STAGING_DIR := $(BUILD_DIR)/staging
 
-# Sysroot stage set (2026-11-18 userland capability): the aarch64 sysroot
-# stages kernel-headers, libc (libc.a + libk.a) and the compat stubs — no
-# libgfx/libgui/mbedTLS on this arch yet. SYSROOT_ARCH selects the libc
-# cross-arch for the staging sub-make.
+# Sysroot stage set (2026-11-18 userland capability; libgfx/gui added
+# 2026-11-27): the aarch64 sysroot stages kernel-headers, libc (libc.a +
+# libk.a), libgfx/libgui and the compat stubs — mbedTLS is still x86-only.
+# SYSROOT_ARCH selects the libc cross-arch for the staging sub-make.
 SYSROOT_ARCH   := aarch64
 SYSROOT_STAGES := kernel-headers libc libgfx gui compat-libs
 
