@@ -68,6 +68,7 @@ void test_arch_prctl_fs(void);
 void test_pt_tls_exec(void);
 void test_exec_interp(void);
 void test_exec_dyn_link(void);
+void test_exec_dyn_libc(void);
 void test_exec_dyn_link_missing(void);
 void test_exec_dyn_link_gnuabi(void);
 void test_exec_dyn_link_baddyn(void);

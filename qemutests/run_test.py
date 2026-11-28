@@ -681,6 +681,12 @@ T2_SERIAL_CASES = (
     ("exec_dyn_link_missing", 1, None, "[LDSO-ERR-OPEN]", None),
     ("exec_dyn_link_gnuabi", 0, None, None, "[LDSO-"),
     ("exec_dyn_link_baddyn", 1, None, "[LDSO-ERR-DYN]", None),
+    # T3: the shared-libc chain — one ld.so exec that maps libc.so
+    # file-backed; the fixture's own markers must follow, in order,
+    # and any FAIL marker anywhere in the window is a failure.
+    ("exec_dyn_libc", 1,
+     ["[LDSO-RELOC]", "[DYNLIBC-MAPS-OK]", "[DYNLIBC-OK]"],
+     None, ("[DYNLIBC-FAIL", "[DYNLIBC-MAPS-FAIL")),
 )
 
 
@@ -722,9 +728,11 @@ def _check_ldso_serial_windows(output: str, requested_case) -> bool:
             return False
         window = lines[bidx + 1:tidx]
 
-        if forbidden is not None and any(forbidden in ln for ln in window):
-            print(f"FAIL: serial window {cid}: contains {forbidden!r} "
-                  f"(the interpreter ran where it must not)")
+        forbidden_prefixes =             (forbidden,) if isinstance(forbidden, str) else forbidden
+        if forbidden_prefixes is not None and                 any(pfx in ln for ln in window for pfx in forbidden_prefixes):
+            print(f"FAIL: serial window {cid}: contains "
+                  f"{forbidden_prefixes!r} (the interpreter or fixture "
+                  f"reported a failure)")
             return False
 
         # Split the window into per-exec groups at each [LDSO-ENTER].

@@ -376,9 +376,40 @@ $(T2_BADDYN_ELF): $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_BADRAW_SO) $(USER_LINK
 		-o $@ $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_BADRAW_SO)
 	$(OBJ_CPY) --strip-debug $@
 
+# ── T3 shared-libc fixture: dyn_libc links /lib/libc.so ────────
+# The runtime library enters this build dir from the SAME sysroot
+# generation lease the sub-make received (SYSROOT_GENERATION_DIR); the
+# top-level publish loop copies it to the artifact dir with the other
+# interp fixtures.  Unlike the T2 mains, dyn_libc is compiled with the
+# REGULAR user CFLAGS (real libc headers) and linked -pie against the
+# shared library, NOT -nostdlib freestanding.
+T3_LIBC_SO     := $(SYSROOT_DIR)/usr/lib/libc.so
+T3_LIBC_LOCAL  := $(BUILD_DIR)/libc.so
+T3_MAIN_SRC    := systest/fixtures/dyn_libc.c
+T3_MAIN_OBJ    := $(OBJ_DIR)/systest/fixtures/dyn_libc.o
+T3_MAIN_ELF    := $(BUILD_DIR)/dyn_libc.elf
+
+$(T3_LIBC_LOCAL): $(T3_LIBC_SO)
+	@mkdir -p $(dir $@)
+	cmp -s $< $@ || cp $< $@
+
+# Real libc startup: crt0.o walks the SysV initial stack into
+# __libc_start_main (argv -> environ -> __libc_auxv), so the fixture
+# must link crt0.o and NOT the T1 freestanding entry stub (that one
+# hands the raw rsp to interp_probe_main and would break the csu walk).
+$(T3_MAIN_ELF): $(CRT0_OBJ) $(T3_MAIN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none \
+		-o $@ $(CRT0_OBJ) $(T3_MAIN_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+T3_FIXTURES := $(T3_LIBC_LOCAL) $(T3_MAIN_ELF)
+
 # Structural gate: the ELF shapes the interpreter contract relies on.
 INTERP_CHECK_STAMP := $(BUILD_DIR)/.interp-fixtures.checked
-$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
+$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_interp_fixture.py \
 		--readelf "$(LLVM_READELF)" \
 		--ldso $(INTERP_LDSO_ELF) --dyn $(INTERP_MAIN_ELF) \
@@ -386,7 +417,8 @@ $(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(OS
 		--libt2 $(T2_LIBSO) \
 		--dynexport $(T2_EXPORT_ELF) \
 		--dngnuabi $(T2_GNUABI_ELF) --libbad $(T2_BAD_SO) \
-		--dynbaddyn $(T2_BADDYN_ELF)
+		--dynbaddyn $(T2_BADDYN_ELF) \
+		--dynlibc $(T3_MAIN_ELF) --libc $(T3_LIBC_LOCAL)
 	@touch $@
 endif
 endif
@@ -394,6 +426,7 @@ endif
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
+     $(T3_FIXTURES) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

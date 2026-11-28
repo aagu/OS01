@@ -310,6 +310,71 @@ def check_gnu_note_in_pt_note(readelf_bin: str, path: str) -> None:
             f"PT_NOTE segment; elf_detect_abi would never see it")
 
 
+def check_load_windows_disjoint(path: str, rows: list[dict[str, str]]) -> None:
+    """T3 loader contract: the FULL memory windows
+    [align_down(p_vaddr), align_up(p_vaddr+p_memsz)) of every PT_LOAD
+    must be pairwise disjoint (same rule the loader enforces at run
+    time with exit 98).  Checking only the file-backed parts would miss
+    BSS-tail collisions, and lld's page separation is what makes the
+    per-segment MAP_FIXED install safe."""
+    loads = [r for r in rows if r["type"] == "LOAD" and r["memsz"] > 0]
+    page = 0x1000
+    windows = []
+    for r in loads:
+        lo = r["vaddr"] & ~(page - 1)
+        hi = (r["vaddr"] + r["memsz"] + page - 1) & ~(page - 1)
+        windows.append((lo, hi))
+    for a in range(len(windows)):
+        for b in range(a + 1, len(windows)):
+            lo1, hi1 = windows[a]
+            lo2, hi2 = windows[b]
+            require(lo1 >= hi2 or lo2 >= hi1,
+                    f"{path}: PT_LOAD memory windows overlap: "
+                    f"[{hex(lo1)},{hex(hi1)}) vs [{hex(lo2)},{hex(hi2)})")
+
+
+def check_libc_so(readelf_bin: str, path: str) -> None:
+    """libc.so (T3): the runtime shared library shape the loader and
+    kernel-facing contract rely on."""
+    hdr = readelf(readelf_bin, path, "-h")
+    require("DYN (Shared object file)" in hdr,
+            f"{path}: e_type is not ET_DYN")
+    rows = parse_program_headers(readelf(readelf_bin, path, "-l"), path)
+    require(not [r for r in rows if r["type"] == "INTERP"],
+            f"{path}: shared object must not carry PT_INTERP")
+    check_load_windows_disjoint(path, rows)
+    dyn_text = readelf(readelf_bin, path, "-d")
+    soname = dynamic_tag_values(dyn_text, path, "SONAME")
+    require(soname == ["/lib/libc.so"],
+            f"{path}: SONAME {soname} != ['/lib/libc.so']")
+    tags = parse_dynamic_tags(dyn_text, path)
+    require("HASH" in tags, f"{path}: DT_HASH missing (sysv pin)")
+    require("GNU_HASH" not in tags,
+            f"{path}: GNU hash must be absent (--hash-style=sysv pin)")
+    require("NEEDED" not in tags,
+            f"{path}: libc.so must not carry DT_NEEDED")
+    require("TEXTREL" not in tags, f"{path}: TEXTREL must be absent")
+    # The eager-bind shape: BIND_NOW flags and a live RELATIVE record
+    # (an initialized address-constant global), plus the symbolic types
+    # the loader resolves.
+    flags = re.sub(r"\(([^)]*)\)", r"\1", dyn_text)
+    require("BIND_NOW" in flags, f"{path}: DT_FLAGS BIND_NOW missing")
+    rel = readelf(readelf_bin, path, "-r")
+    types = set(re.findall(r"R_X86_64_(\w+)", rel))
+    require("RELATIVE" in types,
+            f"{path}: no RELATIVE relocation (initialized global missing)")
+    require("COPY" not in types and "TEXTREL" not in types,
+            f"{path}: COPY/TEXTREL relocation must be absent")
+    check_relocations(readelf_bin, path, allow_none=False,
+                      allowed={"RELATIVE", "GLOB_DAT", "JUMP_SLOT"})
+
+
+def check_dyn_libc(readelf_bin: str, path: str) -> None:
+    """dyn_libc (T3 dynamic main): the T2 dynamic-main contract with
+    DT_NEEDED exactly /lib/libc.so."""
+    check_t2_dynamic_main(readelf_bin, path, "/lib/libc.so")
+
+
 def check_libbad_dyn(path: str) -> None:
     """The patched copy: the DECLARED dynamic range must contain no
     DT_NULL while still carrying DT_HASH — proving the patch removed
@@ -353,16 +418,63 @@ def check_libbad_dyn(path: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--readelf", default="llvm-readelf")
+    ap.add_argument("--runtime-only", action="store_true",
+                    help="check only the knob runtime artifacts "
+                         "(--ldso/--libc/--prog-dyn); the T1/T2 systest "
+                         "fixtures are not required and not built in a "
+                         "knob-only image (spec 2026-11-28-dyn-libc-x86)")
     ap.add_argument("--ldso", required=True)
-    ap.add_argument("--dyn", required=True)
-    ap.add_argument("--dynlink", required=True)
-    ap.add_argument("--dynexport", required=True)
-    ap.add_argument("--dynmissing", required=True)
-    ap.add_argument("--libt2", required=True)
-    ap.add_argument("--dngnuabi", required=True)
-    ap.add_argument("--libbad", required=True)
-    ap.add_argument("--dynbaddyn", required=True)
+    ap.add_argument("--dyn")
+    ap.add_argument("--dynlink")
+    ap.add_argument("--dynexport")
+    ap.add_argument("--dynmissing")
+    ap.add_argument("--libt2")
+    ap.add_argument("--dngnuabi")
+    ap.add_argument("--libbad")
+    ap.add_argument("--dynbaddyn")
+    ap.add_argument("--dynlibc")
+    ap.add_argument("--libc")
+    ap.add_argument("--prog-dyn")
     args = ap.parse_args()
+
+    if args.runtime_only:
+        if not args.libc:
+            print("check_interp_fixture: FAIL: --runtime-only needs "
+                  "--libc", file=sys.stderr)
+            return 1
+        try:
+            hdr = readelf(args.readelf, args.ldso, "-h")
+            require("DYN (Shared object file)" in hdr,
+                    "ldso: e_type is not ET_DYN")
+            rows = parse_program_headers(
+                readelf(args.readelf, args.ldso, "-l"), args.ldso)
+            require(not [r for r in rows if r["type"] == "INTERP"],
+                    "ldso: must not carry PT_INTERP")
+            check_common_pie(args.ldso, rows,
+                             readelf(args.readelf, args.ldso, "-d"))
+            check_relocations(args.readelf, args.ldso, allow_none=True)
+            check_libc_so(args.readelf, args.libc)
+            if args.prog_dyn:
+                check_t2_dynamic_main(args.readelf, args.prog_dyn,
+                                      "/lib/libc.so")
+        except Fail as e:
+            print(f"check_interp_fixture: FAIL: {e}", file=sys.stderr)
+            return 1
+        except subprocess.CalledProcessError as e:
+            print(f"check_interp_fixture: readelf failed: {e}",
+                  file=sys.stderr)
+            return 1
+        print(f"check_interp_fixture: OK (runtime-only "
+              f"ldso={args.ldso} libc={args.libc} "
+              f"prog-dyn={args.prog_dyn})")
+        return 0
+
+    for req in ("dyn", "dynlink", "dynexport", "dynmissing", "libt2",
+                "dngnuabi", "libbad", "dynbaddyn"):
+        if getattr(args, req.replace("-", "_")) is None:
+            print(f"check_interp_fixture: FAIL: full mode needs --{req}",
+                  file=sys.stderr)
+            return 1
 
     try:
         # ── ldso: static-PIE interpreter skeleton ──
@@ -405,6 +517,10 @@ def main() -> int:
                               "/lib/libbad_dyn.so")
         check_gnu_note_in_pt_note(args.readelf, args.dngnuabi)
         check_libbad_dyn(args.libbad)
+        if args.dynlibc:
+            check_dyn_libc(args.readelf, args.dynlibc)
+        if args.libc:
+            check_libc_so(args.readelf, args.libc)
     except Fail as e:
         print(f"check_interp_fixture: FAIL: {e}", file=sys.stderr)
         return 1
@@ -417,6 +533,7 @@ def main() -> int:
           f"dynmissing={args.dynmissing} libt2={args.libt2} "
           f"dynexport={args.dynexport} "
           f"dngnuabi={args.dngnuabi} libbad={args.libbad} "
+          f"dynlibc={args.dynlibc} libc={args.libc} "
           f"dynbaddyn={args.dynbaddyn})")
     return 0
 

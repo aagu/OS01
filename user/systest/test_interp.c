@@ -79,6 +79,47 @@ void test_exec_interp(void)
            "missing image exits 127");
 }
 
+
+// ── T3: the shared-libc chain ────────────────────────────────
+//
+// /bin/dyn_libc links DT_NEEDED=/lib/libc.so; the loader maps libc
+// file-backed (MAP_PRIVATE per segment) and resolves every eager
+// JUMP_SLOT/GLOB_DAT through the SYSV tables.  The parent execs with
+// an EXPLICIT environment carrying OS01_DYNLIBC — a NULL-envp exec
+// builds an empty-but-non-NULL environ, which would make the
+// fixture's getenv assertion vacuous (review round 1, P2).  The
+// fixture's own [DYNLIBC-*] markers (stdio/malloc/getenv/maps
+// evidence) land in this case's serial window; the window gate in
+// run_test.py pins their order.
+static char dyn_libc_envbuf[] = "OS01_DYNLIBC=dynlibc-e2e-20261128";
+static char *dyn_libc_env[] = { dyn_libc_envbuf, NULL };
+
+static int run_dyn_libc(void)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *argv[] = { (char *)"/bin/dyn_libc", NULL };
+        exec("/bin/dyn_libc", argv, dyn_libc_env);
+        _exit(127);
+    }
+    if (pid < 0)
+        return -1;
+    int st = -1;
+    if (waitpid(pid, &st, 0) != pid)
+        return -1;
+    if ((st & 0x7f) != 0)
+        return -2;
+    return (st >> 8) & 0xff;
+}
+
+void test_exec_dyn_libc(void)
+{
+    int rc = run_dyn_libc();
+    CHECKF(rc == 0, "exec_dyn_libc chain",
+           "ld.so file-backed libc.so + shared libc runtime (rc=%d)",
+           "ld.so file-backed libc.so + shared libc runtime (rc=%d)",
+           rc);
+}
 // ── T2: the dynamic-link chain proper ────────────────────────
 //
 // dyn_link carries PT_INTERP + DT_NEEDED=/lib/libt2.so: the kernel
