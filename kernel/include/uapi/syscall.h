@@ -109,6 +109,9 @@
 #define SYS_openat        82   // openat(dirfd, path, flags, mode)
 #define SYS_dup3          83   // dup3(oldfd, newfd, flags)
 #define SYS_pipe2         84   // pipe2(fds, flags)
+#define SYS_alarm         85   // alarm(seconds)
+#define SYS_setitimer     86   // setitimer(which, new_value, old_value)
+#define SYS_getitimer     87   // getitimer(which, curr_value)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

@@ -33,7 +33,7 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx);
  * are the entries every architecture serves, so the AArch64 port
  * compiles this very table with OS01_SYSCALL_A64_SUBSET=1 and hides
  * every other entry instead of carrying a second, divergent table. */
-static const syscall_entry_t syscall_table[SYS_pipe2 + 1] = {
+static const syscall_entry_t syscall_table[SYS_getitimer + 1] = {
     [SYS_exit] = { sys_native_exit, "exit" },
     [SYS_getpid] = { sys_native_getpid, "getpid" },
     [SYS_getppid] = { sys_native_getppid, "getppid" },
@@ -75,6 +75,9 @@ static const syscall_entry_t syscall_table[SYS_pipe2 + 1] = {
     [SYS_gettimeofday] = { sys_time_dispatch, "gettimeofday" },
     [SYS_nanosleep] = { sys_time_dispatch, "nanosleep" },
     [SYS_times] = { sys_time_dispatch, "times" },
+    [SYS_alarm] = { sys_time_dispatch, "alarm" },
+    [SYS_setitimer] = { sys_time_dispatch, "setitimer" },
+    [SYS_getitimer] = { sys_time_dispatch, "getitimer" },
     [SYS_getrlimit] = { sys_resource_dispatch, "getrlimit" },
     [SYS_setrlimit] = { sys_resource_dispatch, "setrlimit" },
     [SYS_umask] = { sys_proc_dispatch, "umask" },

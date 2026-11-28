@@ -132,6 +132,24 @@ $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 $(TEST_BLD)/test_gpt_bootdev.elf: $(TEST_BLD)/test_gpt_bootdev.o $(LINK_GROUP_gpt-bootdev)
 	$(HOST_CC) $(LINK_LDFLAGS_gpt-bootdev) -o $@ $^
 
+$(TEST_BLD)/test_itimer_dispatch.o: $(TEST_CASES)/test_itimer_dispatch.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch)),$(LINK_CFLAGS_itimer-dispatch),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_itimer_dispatch.elf: $(TEST_BLD)/test_itimer_dispatch.o $(LINK_GROUP_itimer-dispatch)
+	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch) -o $@ $^
+
+$(TEST_BLD)/test_itimer_dispatch_a64.o: $(TEST_CASES)/test_itimer_dispatch_a64.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch-a64)),$(LINK_CFLAGS_itimer-dispatch-a64),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_itimer_dispatch_a64.elf: $(TEST_BLD)/test_itimer_dispatch_a64.o $(LINK_GROUP_itimer-dispatch-a64)
+	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-a64) -o $@ $^
+
+$(TEST_BLD)/test_itimer_dispatch_frozen.o: $(TEST_CASES)/test_itimer_dispatch_frozen.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch-frozen)),$(LINK_CFLAGS_itimer-dispatch-frozen),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_itimer_dispatch_frozen.elf: $(TEST_BLD)/test_itimer_dispatch_frozen.o $(LINK_GROUP_itimer-dispatch-frozen)
+	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-frozen) -o $@ $^
+
 $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-math)),$(LINK_CFLAGS_libc-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

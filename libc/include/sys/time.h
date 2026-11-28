@@ -23,9 +23,21 @@ struct timespec {
     uint64_t tv_nsec;   /* nanoseconds */
 };
 
+#define ITIMER_REAL    0
+#define ITIMER_VIRTUAL 1
+#define ITIMER_PROF    2
+
+struct itimerval {
+    struct timeval it_interval; /* reload */
+    struct timeval it_value;    /* remaining / delay */
+};
+
 int gettimeofday(struct timeval *tv, struct timezone *tz);
 int nanosleep(const struct timespec *req, struct timespec *rem);
 int utimes(const char *filename, const struct timeval times[2]);
+int setitimer(int which, const struct itimerval *new_value,
+              struct itimerval *old_value);
+int getitimer(int which, struct itimerval *curr_value);
 
 /* clock_gettime(2) — clock ids */
 #define CLOCK_REALTIME  0

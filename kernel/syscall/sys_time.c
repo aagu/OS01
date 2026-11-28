@@ -119,6 +119,11 @@ int64_t sys_time_dispatch(syscall_ctx_t *ctx)
         syscall_result = 0;
         break;
     }
+    case SYS_alarm:
+    case SYS_setitimer:
+    case SYS_getitimer:
+        syscall_result = -ENOSYS;
+        break;
     default:
         break;
     }

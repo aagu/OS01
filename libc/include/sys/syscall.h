@@ -96,6 +96,9 @@
 #define SYS_openat        82   // openat(dirfd, path, flags, mode)
 #define SYS_dup3          83   // dup3(oldfd, newfd, flags)
 #define SYS_pipe2         84   // pipe2(fds, flags)
+#define SYS_alarm         85   // alarm(seconds)
+#define SYS_setitimer     86   // setitimer(which, new_value, old_value)
+#define SYS_getitimer     87   // getitimer(which, curr_value)
 
 // Compile-time cross-check: libc SYS_* values must mirror kernel/include/uapi/syscall.h.
 // If the kernel side changes these numbers, update this assertion or libc will
@@ -108,6 +111,9 @@ _Static_assert(SYS_fstatat   == 74, "SYS_fstatat drift vs kernel/include/uapi/sy
 _Static_assert(SYS_getrlimit == 75, "SYS_getrlimit drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_setrlimit == 76, "SYS_setrlimit drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_arch_prctl == 79, "SYS_arch_prctl drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_alarm     == 85, "SYS_alarm drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_setitimer == 86, "SYS_setitimer drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_getitimer == 87, "SYS_getitimer drift vs kernel/include/uapi/syscall.h");
 
 // ── Generic syscall helper ─────────────────────────────────
 // The declarations below are given C language linkage so a C++ consumer

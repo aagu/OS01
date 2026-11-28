@@ -4508,6 +4508,10 @@
     {
       "source": "qemutests/test_kernel_sanitizers.py",
       "reason": "standalone sanitizer contract and live-probe script; invoked via test-kernel-sanitizers-contract and test-kernel-sanitizers"
+    },
+    {
+      "source": "qemutests/test_dynlibc_product.py",
+      "reason": "standalone dynlibc product image runtime acceptance script"
     }
   ]
 }

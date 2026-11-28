@@ -3584,6 +3584,39 @@
       }
     },
     {
+      "id": "test_itimer_dispatch",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "itimer-dispatch",
+      "source": "hosttests/cases/test_itimer_dispatch.c"
+    },
+    {
+      "id": "test_itimer_dispatch_a64",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "itimer-dispatch-a64",
+      "source": "hosttests/cases/test_itimer_dispatch_a64.c"
+    },
+    {
+      "id": "test_itimer_dispatch_frozen",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "itimer-dispatch-frozen",
+      "source": "hosttests/cases/test_itimer_dispatch_frozen.c"
+    },
+    {
       "id": "test_kallsyms_trace",
       "layer": "harness",
       "subsystem": "intr",
@@ -5858,6 +5891,10 @@
     {
       "source": "qemutests/test_kernel_sanitizers.py",
       "reason": "standalone sanitizer contract and live-probe script; invoked via test-kernel-sanitizers-contract and test-kernel-sanitizers"
+    },
+    {
+      "source": "qemutests/test_dynlibc_product.py",
+      "reason": "standalone dynlibc product image runtime acceptance script"
     }
   ]
 }
