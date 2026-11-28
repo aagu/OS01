@@ -380,9 +380,9 @@ virtio-mmio 块设备驱动，通过架构门面 `kernel/include/arch/virtio_mmi
 
 #### Phase 5 扩展：Hub / Scratchpad / PSIC（2026-11-15 闭环）
 
-* **Scratchpad Buffers**：`HCSPARAMS2` 的 `MAXSP` 字段解出上限（`kernel/arch/x86_64/driver/xhci.c:136`），由 `xhci_alloc_scratchpads()` 分配、`xhci_free_scratchpads()` 释放，覆盖 DMA 生命周期。
+* **Scratchpad Buffers**：`HCSPARAMS2` 的 `MAXSP` 字段解出上限（`kernel/driver/xhci.c`），由 `xhci_alloc_scratchpads()` 分配、`xhci_free_scratchpads()` 释放，覆盖 DMA 生命周期。
 * **PSIC（自定义速度类）**：协议能力端口描述符 `dw2[31:28]` 读出 PSIC 值，逐项解析 PSI 表（PSIV / PSIE / PLT / PSIM），`xhci_speed_class()` 按 PSIC 把端口速度映射到速度类，`xhci_psiv_for_speed_class()` 反查匹配。
-* **USB 2.0 Hub 分层枚举**（`kernel/arch/x86_64/driver/xhci_hub.c`）：`xhci_hub_probe_tree()` 分层下探 Hub；`hub_prepare_ports()` 准备端口、`hub_reset_port()` 复位并协商速度、`hub_set_depth()` 设置深度、`hub_read_info()` 读 Hub 信息、`hub_isolate_usb2()` 隔离 USB2 侧；配置校验 `xhci_hub_validate_config_dci()` 要求 alt0 Hub 接口 + 单个 Interrupt IN 端点；`hub_check_gen1()` 校验 SuperSpeed Gen1×1 速率。
+* **USB 2.0 Hub 分层枚举**（`kernel/driver/xhci_hub.c`）：`xhci_hub_probe_tree()` 分层下探 Hub；`hub_prepare_ports()` 准备端口、`hub_reset_port()` 复位并协商速度、`hub_set_depth()` 设置深度、`hub_read_info()` 读 Hub 信息、`hub_isolate_usb2()` 隔离 USB2 侧；配置校验 `xhci_hub_validate_config_dci()` 要求 alt0 Hub 接口 + 单个 Interrupt IN 端点；`hub_check_gen1()` 校验 SuperSpeed Gen1×1 速率。
 * **共享 TT（Transaction Translator）**：Split 流量共享 TT 出错时先结清再释放，避免半开事务污染后续传输。
 * **设备路径表示**：Hub 下游设备用路径（port path）表示，失败的寻址被隔离，不影响同层其他设备。
 
@@ -399,7 +399,7 @@ virtio-mmio 块设备驱动，通过架构门面 `kernel/include/arch/virtio_mmi
 |----|------|------|
 | BOT 分帧 | `kernel/driver/usb_msc_bot.c` | CBW 组帧（签名 `0x43425355`、tag、方向位 `cbw[12]`、CDB 长度 `cbw[14]`）、CSW 解析与校验（签名 `0x53425355`、tag 匹配、`csw[12] > 2` 判错）、残量（residue）处理；超时/管道错误走 `bot_reset_recovery()`（Mass Storage Reset + clear_halt）与 `bot_handle_bulk_timeout()` |
 | SCSI 命令集 | `kernel/driver/usb_msc.c` | `scsi_test_unit_ready()` / `scsi_inquiry()` / `scsi_read_capacity_10()` / `scsi_read_10()` / `scsi_write_10()` / `usb_msc_flush()`（SYNCHRONIZE CACHE 0x35） |
-| xHCI 适配 | `kernel/arch/x86_64/driver/xhci_msc.c` | `xhci_msc_probe_controller()` 扫描控制器；批量传输回调 `xhci_msc_bulk()` → `xhci_bulk_transfer()`；识别 MSC 接口（`bInterfaceClass == 0x08 && bInterfaceSubClass == 0x06 && bInterfaceProtocol == 0x50`）并取 bulk 端点 |
+| xHCI 适配 | `kernel/driver/xhci_msc.c` | `xhci_msc_probe_controller()` 扫描控制器；批量传输回调 `xhci_msc_bulk()` → `xhci_bulk_transfer()`；识别 MSC 接口（`bInterfaceClass == 0x08 && bInterfaceSubClass == 0x06 && bInterfaceProtocol == 0x50`）并取 bulk 端点 |
 | 块设备接入 | `kernel/driver/usb_msc.c` | `usb_msc_ops{read,write,flush}` 注册 `block_device_register(&desc, &bdev)`，`kind = BLOCK_DISK`，磁盘名 `usba`..`usbz` |
 
 **读路径带 64 KiB 读窗口缓存**（`msc_refill_window()`），单扇区读在窗口命中时直接返回；
@@ -425,13 +425,59 @@ virtio-mmio 块设备驱动，通过架构门面 `kernel/include/arch/virtio_mmi
   - `usb_hid_keyboard_update()`：8 字节 Boot 键盘报告 → PS/2 Set-1 帧；含 rollover 处理与「普通键断 / 修饰键断 / 修饰键按 / 普通键按」四组发射序；`s_hid_map` 是 HID usage → Set1 映射表。
   - `usb_hid_mouse_decode()`：`buttons = report[0] & 0x07`，`dx`/`dy` 取有符号 8 位增量。
   - `usb_hid_keyboard_release()`：设备断开时释放所有按住的键，避免「幽灵按键」。
-* **xHCI 设备侧**：`kernel/arch/x86_64/driver/xhci_hid.c`
+* **xHCI 设备侧**：`kernel/driver/xhci_hid.c`
   - 报告取自 **Interrupt IN 端点**（`xhci_intr_in_take_locked()`，取完重新挂 TD）。
   - `SET_PROTOCOL(0)` 切 Boot Protocol；失败则该 slot 标记不可用。
   - 解码后送入共享路由：`input_route_keyboard_usb_frames()` / `input_route_mouse_usb_event()`。
   - 常驻工作线程轮询取报告；设备分离时释放按键。
 * **与 PS/2 并存，不替换**：PS/2 键盘走 `input_route_keyboard_byte()`（`kernel/driver/keyboard.c`），PS/2 鼠标走 `input_route_mouse_event()`（`kernel/driver/mouse.c`），三者共用 `input_route` 的独占租约、物理键态与 Caps 锁存。**无 i8042 时** USB 路径仍能初始化 `/dev/mouse` 与控制台输入。
 * **验收**：`make PROFILE=x86_64-clang test-qemu SUITE=usb-hid`（`direct`/`hub` × `SMP=1`/`2` 四组，`i8042=off`）。
+
+### aarch64 USB / HID / 显示接入（2026-11-28）
+
+> 本节是 roadmap P2「能力齐平」与 P4「硬件适配」的**技术底账**。闭环记录见 `docs/changelog.md` 2026-11-28 条目；
+> 真机取证见 [aarch64-usb-boot-qualification.md](aarch64-usb-boot-qualification.md) 与 [../testing/aarch64-rp1-irq.md](../testing/aarch64-rp1-irq.md)。
+
+**xHCI 控制器核心跨架构共用**：控制器核心、PCI 前端与 DMA 抽象均已上移到架构中立目录——
+`kernel/driver/xhci.c`（核心）、`kernel/driver/xhci_pci.c`（PCI 前端，`xhci_pci_probe_aarch64()` 派发）、
+`kernel/driver/xhci_dma.c`（DMA 描述符环）；aarch64 侧再补
+`kernel/arch/aarch64/driver/rp1_xhci.c`（RP1 DWC3 接管）与 `kernel/arch/aarch64/driver/xhci_dma.c`。
+
+**RPi5 RP1 PCIe RC 接管**：`kernel/arch/aarch64/bus/rp1_pcie.c` 解码 WoR BCM2712 RC 寄存器窗——
+`BAR2_CONFIG_LO/HI`（间接配置访问）、`OUT_MEM_WIN0_LO/HI`（**Outbound ATU**）、`EXT_CFG_DATA`、
+`UBUS_BAR2_REMAP_LO/HI`，`rp1_cfg_save_select` / `cfg_restore` 做选择子保存恢复；
+DTB 侧 `kernel/arch/aarch64/platform/dtb_parse_rp1.c` 匹配 `brcm,bcm2712-pcie`。
+真机实测：`bar1=0x1f00000000 dma=[0x0,0xc0000000) ctrls=2`、`rp1-usb0 @ 0x1f00200000`、`rp1-usb1 @ 0x1f00300000`。
+
+**MSI-X 控制台 RX**：发现并映射 RP1 中断资源 → BCM2712 MSI doorbell 路由到 GIC SPI → 可复用 RP1 MSI-X
+中断服务 → PL011 console RX 改走 MSI-X。真机 RPi5 实测 `source=25 intid=160 probe=ok`、
+`PL011 console RX armed via RP1`，`ash` 交互命令回显正常。
+
+**aarch64 USB 大容量存储引导**（QEMU `virt`）：QEMU 挂 `qemu-xhci` + `usb-storage`，UEFI ESP GUID 交接后
+内核按 BOT 发布 `usba` 块设备并挂载 `root=usba2 boot=usba1`。场景 `drivers.usb.aarch64.boot`，
+runner `make PROFILE=aarch64-clang test-aarch64-usb-boot`（`usb-only` / `dual` / `wrong-esp-type` 三组，
+末者为 GUID 不匹配 `rc=-2` 闭门负例）。真机 RPi5 侧 USB 根盘同样实测通过。
+
+**aarch64 xHCI Boot HID 键盘与鼠标**：`kernel/driver/xhci_hid.c` 由 `kernel/arch/x86_64/driver/` 上移为架构中立
+运行时服务，`driver/usb_hid_report.c` 一并进入架构中立源表（`kernel/Makefile:171-172`）；HID 子系统在 aarch64
+的依赖为 `{"device-boot", "rp1-xhci"}`（`kernel/driver/xhci_hid.c:813`），无 RP1 配置时 `rp1_xhci_init` 返回 0，
+QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/boot/main.c:943-950` 无条件注册
+`/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`）。
+`usb_hid_probe` 用户程序在 aarch64 解禁。
+
+**aarch64 显示设备**：`kernel/arch/aarch64/driver/bochs_display.c` 实现 Bochs Display PCIe MMIO
+（BAR2 DISPI `+0x500`）模式设置，`bga_filter_modes()` / `bga_apply_mode()` 使 `setres` / `FBIOGET_MODES` /
+`FBIOSET_MODE` 生效；BAR0 预映射在 `kernel/arch/aarch64/bus/pci.c` 的 `pcie_prepare_bochs_bar0()` 完成。
+`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端。
+
+**aarch64 侧仍缺（如实记录）**：
+
+- `OS01_HAS_USB` 在 aarch64 仍为 `0`（`kernel/include/arch/features.h:83-89`）——`usb_devfs_register_all()` 不执行，
+  **USB 设备节点面未开**（HID 路径刻意绕过该门，故功能本身不受阻）。
+- **无 aarch64 HID E2E 证据**：`test-aarch64-usb-hid` 目标已就位（`mk/components/run.mk:685-696`，
+  `qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`），但**未进 CI，也无本地实跑产物**。
+- virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）。
+- PCIe 二期剩余：Type 1 桥（`pcie-root-port`）INTx swizzle、Dragon Q8B ACPI `MCFG` 接入、`dma-ranges` 翻译。
 
 ### USB devfs 驱动（ARCH-14）
 
@@ -453,7 +499,7 @@ virtio-mmio 块设备驱动，通过架构门面 `kernel/include/arch/virtio_mmi
 
 #### 帧缓冲协调器与显示所有权（Display Ownership Coordinator，2026-10-11）
 
-为解决多客户端（如 terminal 终端模拟器与桌面/GUI 应用）并发写入屏幕造成的撕裂与覆盖，帧缓冲层引入了统一的**显示所有权协调器**（`kernel/driver/fb_state.c`，头文件 `kernel/include/driver/fb_state.h`，ioctl UAPI 定义在 `kernel/include/uapi/gfx.h` 并由 `kernel/arch/x86_64/driver/gfx.c` 分发）：
+为解决多客户端（如 terminal 终端模拟器与桌面/GUI 应用）并发写入屏幕造成的撕裂与覆盖，帧缓冲层引入了统一的**显示所有权协调器**（`kernel/driver/fb_state.c`，头文件 `kernel/include/driver/fb_state.h`，ioctl UAPI 定义在 `kernel/include/uapi/gfx.h` 并由 `kernel/driver/gfx.c` 分发）：
 
 * **所有权状态机**：
   * 全局维护主所有者 `g_owner` 与回退持有者 `g_fallback`（均为非所有权视图 cookie `const void *cookie`，非 `file_t *`）。
@@ -551,7 +597,7 @@ QEMU 可通过 `qemutests/run_test.py --disk <诊断镜像的副本> gfx-present
 
 ### gfx0 设备（`/dev/gfx0`，2026-09-30）
 
-受限 present 设备，提供用户态 2D 图形 API（libgfx）的内核后端。文件位于 `kernel/arch/x86_64/driver/gfx.c`，ABI 定义在 `kernel/include/uapi/gfx.h`。
+受限 present 设备，提供用户态 2D 图形 API（libgfx）的内核后端。文件位于 `kernel/driver/gfx.c`，ABI 定义在 `kernel/include/uapi/gfx.h`。
 
 **职责**：
 
@@ -768,11 +814,11 @@ typedef struct hw_int_type {
 * `kernel/driver/usb_msc_bot.c` - USB 大容量存储 BOT 分帧与恢复
 * `kernel/driver/usb_hid_report.c` - USB HID Boot Protocol 报告解码（架构无关）
 * `kernel/driver/usb_devfs.c` - USB devfs 属性发布驱动
-* `kernel/arch/x86_64/driver/pci.c` - PCI 配置空间访问
-* `kernel/arch/x86_64/driver/xhci.c` - xHCI USB 3.0 主机控制器驱动
-* `kernel/arch/x86_64/driver/xhci_hub.c` - xHCI USB 2.0 Hub 分层枚举
-* `kernel/arch/x86_64/driver/xhci_hid.c` - xHCI HID 中断端点取报告
-* `kernel/arch/x86_64/driver/xhci_msc.c` - xHCI ↔ MSC 批量传输适配
+* `kernel/bus/pci/core.c` - PCI 配置空间访问（架构中立核心）+ `kernel/arch/x86_64/bus/pci.c` / `kernel/arch/aarch64/bus/pci.c` 后端
+* `kernel/driver/xhci.c` - xHCI USB 主机控制器驱动（架构中立核心）
+* `kernel/driver/xhci_hub.c` - xHCI USB 2.0 Hub 分层枚举
+* `kernel/driver/xhci_hid.c` - xHCI HID 中断端点取报告（架构中立）
+* `kernel/driver/xhci_msc.c` - xHCI ↔ MSC 批量传输适配（架构中立）
 
 ### 驱动程序头文件
 
@@ -881,6 +927,21 @@ void example_init()
 3. **设备管理**：实现设备管理系统，统一管理硬件设备
 4. **驱动程序抽象**：提供更高层次的驱动程序抽象，简化驱动开发
 5. **性能优化**：优化驱动程序性能，提高系统响应速度
+
+## roadmap P4 硬件适配待办（技术底账）
+
+> roadmap P4 只保留状态指针；剩余项的现状、缺口与完成条件记在此处。
+> 缺口口径 = 能力门 + 驱动框架 + 设备注册面 + 验收套件的全量对比。
+
+| 项 | 现状边界 | 剩余工作 | 完成条件 |
+|----|----------|----------|----------|
+| **真机启动 (USB) —— 物理实机验收** | 代码路径与 QEMU 验收已闭环（x86_64 `SUITE=usb-boot` 6/6 子用例：`readonly` / `dual` / `ahci` / `persistence` / `superspeed` / `hub`；另有 `SUITE=usb-hid` 覆盖 `direct`/`hub` × `SMP=1`/`2`）。**aarch64 侧已先行闭环**（QEMU `test-aarch64-usb-boot` + RPi5 真机 USB 根盘，见 [aarch64-usb-boot-qualification.md](aarch64-usb-boot-qualification.md)） | x86_64 仍需制作实机可引导 USB 盘，验证 UEFI + bootloader + xHCI 实机硬件自举路径 | 采集真实控制器 BDF、固件版本、外设 `VID:PID`、协商速度、物理拓扑与热拔插日志 |
+| **USB 大容量存储的协议与介质覆盖** | 仅 **BOT**（协议 0x50，`kernel/driver/xhci.c:2018-2021` 门禁）、**512 字节逻辑块**（`kernel/driver/usb_msc.c:18`，非 512 直接拒绝 `:137-140`）、**32 位 LBA**（`:141-144` 越界即 `-EINVAL`） | 无 **UAS**、无 **4Kn**（无 `READ_CAPACITY_16`，仅 `SCSI_OP_READ_CAPACITY_10` `kernel/driver/usb_msc.c:25`）、无 **>2 TiB**、无**热插拔重探测**（`xhci_msc_probe_controller()` 定义在 `kernel/driver/xhci_msc.c:76`，仅 init 调用一次 `:148`，全树无 hotplug 逻辑）、**无用户态挂载入口**（仓库内无 `mount` syscall，挂载只由引导期 ESP GUID 选择决定，`kernel/fs/boot.c:141`） | Linux usb-storage 对齐的协议与介质覆盖；挂载入口可由用户态驱动 |
+| **NVMe 驱动** | **全树无 nvme 代码**——`kernel/` 下 `nvme` 零命中，仅 `user/lspci.c:45` / `:111` 有类名字符串 | PCIe NVMe 1.4+ 控制器驱动：Admin/IO 队列对与 Doorbell 机制，替代 AHCI 成为高性能块设备 | 块设备层接入 + 读写 E2E |
+| **HPET clocksource** | **全树无 hpet 实现**——`kernel/`、`user/`、`libc/` 三棵树零命中 | 真实硬件跨平台高精度定时器源 | 时钟源注册 + 跨平台 E2E |
+| **ACPI 电源管理（休眠部分）** | **FADT 仅取 offset 64 的 PM1a 控制块**（`kernel/arch/x86_64/intr/apic/acpi.c:350-359`）；**MADT entry 全量解析**（`:150` `parse_madt()`，覆盖 LAPIC / IOAPIC / ISO / NMI / x2APIC）；**DSDT/AML 全树未解析**（`dsdt` / `aml` / `acpi_execute` 零命中）；**S5 关机已闭环**（`kernel/arch/x86_64/intr/syscall_frame.c:50-57`，`RB_POWER_OFF` 下写 `SLP_EN=0x2000`，SLP_TYP 位域为 0） | **S3 睡眠/唤醒**：SLP_TYP 选择、进入与唤醒路径、真机验证（全树无 `SLP_TYP` / `suspend` / `resume` 实现） | 真机 S3 进入与唤醒恢复 |
+
+---
 
 ## USB Boot HID 输入与验收
 

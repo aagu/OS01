@@ -6,11 +6,11 @@
 
 - **RPi5 实机实测结果（2026-11-28，`/dev/ttyUSB0` 115200 8N1）**：
   - 硬件与固件：`boardrev c04170`、`bcm2712-rpi-5-b.dtb`、WoR `RPI_EFI.fd`（v0.3 DT 模式），测试 U 盘 `Kingston DataTraveler 2.0 1.00`（`0951:1665`，High-Speed `speed=3`，30233588 扇区，512 B 块）；
-  - **已实测通过**：RP1 xHCI 接管（`bar1=0x1f00000000 dma=[0x0,0xc0000000) ctrls=2`、`rp1-usb0 @ 0x1f00200000`、`rp1-usb1 @ 0x1f00300000`）→ USB MSC 发布 `usba` → GUID 选盘并挂载 `root=usba2 boot=usba1 (/boot ok)` → 4 核 PSCI SMP（`requested=4 online=4 status=PASS`）→ `SHOOTDOWN-PROBE: OK`（经 `config.txt` `platform rpi5` 传递 `0x2000000000`）→ 拉起用户态 `init`（`pid=1`）；
-  - **当前真机阻断（未进 shell）**：`init`（`pid=1`）首个 `getrandom` 系统调用在 `memcpy` 触发 Data Abort：`ec=0x25 esr=0x9600004f`（level-3 Permission fault）、`spsr=0x204003c5`（Cortex-A76 硬件 `ARMv8.1-PAN` 置位 `PAN=1`）、`far=0x07af57c0`；已记录至 [roadmap.md](../roadmap.md)。
-  - **其余待补**：解决 PAN 问题后完成 `OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证；
-  - 串口原始日志归档：`test-results/rpi5-usb-boot/{serial-live.log,serial-run2.log,serial-run3.log}`。
-- **Dragon Q8B**：完成镜像构建（`build/aarch64-clang/image/dragon-q8b/aarch64-uefi.img`），ACPI-only 路径 `rp1-xhci` 安全缺席；物理板仍待存储或内存根方案。
+  - **已实测通过**：RP1 xHCI 接管（`bar1=0x1f00000000 dma=[0x0,0xc0000000) ctrls=2`、`rp1-usb0 @ 0x1f00200000`、`rp1-usb1 @ 0x1f00300000`）→ USB MSC 发布 `usba` → GUID 选盘并挂载 `root=usba2 boot=usba1 (/boot ok)` → 4 核 PSCI SMP（`requested=4 online=4 status=PASS`）→ `SHOOTDOWN-PROBE: OK`（经 `config.txt` `platform rpi5` 传递 `0x2000000000`）→ 拉起用户态 `init`（`pid=1`）→ `/bin/terminal`（`pid=2`）→ `BusyBox v1.36.1 ash`（`pid=3`，提示符 `# `）；
+  - **PAN 阻断已闭环**：拉起 `init` 后首个 `getrandom` 曾触发 Data Abort（`ec=0x25 esr=0x9600004f` level-3 Permission fault、`spsr=0x204003c5` 的 Cortex-A76 硬件 `ARMv8.1-PAN` 置位 `PAN=1`、`far=0x07af57c0`）——`SYS_getrandom` 已改为经内核栈 256 B 缓冲分块生成 + `copy_to_user_ft()` / `STTRB` 回填（提交 `aca12031`），真机随即恢复并继续拉起 `terminal` 与 BusyBox ash。闭环记录见 `docs/changelog.md` 2026-11-28；
+  - **其余待补**：`OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证；
+  - 串口原始日志归档：`test-results/rpi5-usb-boot/{serial-live.log,serial-run2.log,serial-run3.log,serial-run4.log}`。
+- **Dragon Q8B**：完成镜像构建（`build/aarch64-clang/image/dragon-q8b/aarch64-uefi.img`），ACPI-only 路径 `rp1-xhci` 安全缺席；物理板仍待存储或内存根方案（停在 `boot-3` `stage=fs component=root rc=-19`）。
 
 ## 2. `/etc/usb-boot-check.sh` 验收脚本验证（QEMU `virt`）
 

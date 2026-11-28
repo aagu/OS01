@@ -247,20 +247,68 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 
 ## P3 GUI 后续（规划中）
 
-基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**
+> 本节是 roadmap P3 的**技术底账**——现状、缺口与完成条件。roadmap 只保留状态指针。
+> 基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**
 
-| 项 | 内容 | 依赖 | 借鉴 |
-|----|------|------|------|
-| 可缩放字体渲染器 | 矢量/位图缩放 | 2D API ✅ | HackOS |
-| Window Server + compositor | 多窗口管理 + 合成 | 字体/2D/鼠标 | opuntiaOS + HackOS |
-| 字体层 alpha blend | draw_text with anti-aliasing | libgfx + 字体 | |
-| 多格式 fb | RGB16/RGB24/etc. | libgfx | |
-| aarch64 fb 驱动 | pl11 / virtio-gpu | 2D API | |
+### 功能任务（按依赖推进）
+
+| 项 | 内容 / 完成条件 | 依赖 |
+|----|-----------------|------|
+| **GUI-4 字体与资源** | 先使用裁剪的抗锯齿位图字体与编译内置图标，覆盖桌面所需字号；单列中文字符集、字库容量与输入方案。按需再引入动态字体或文件资源加载，并审计依赖、许可证及缓存开销 | GUI-1 ✅、GUI-2 ✅、GUI-3 ✅、GUI-2b ✅ |
+| **GUI-5 Window Server + compositor** | 单独设计 surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取与进程退出回收；可信窗口服务器统一呈现，收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。IPC/共享内存能力先评估，缺项独立补齐；客户端允许使用 LVGL 或其他绘制库 | GUI-1 ✅、GUI-2 ✅、GUI-2b ✅；IPC/共享缓冲与图形权限设计 |
+| **GUI-6 terminal 窗口化** | 保留 PTY/VT100 核心，将渲染输出接入窗口 surface；键盘只投递到焦点终端，验证 Ctrl-C、alt-screen、窗口关闭和 shell 存活；缩放时更新 PTY winsize 并接通 SIGWINCH | GUI-5；terminal/PTY ✅；SIGWINCH ✅ |
+
+顺序：**GUI-4** → **GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
+
+#### GUI-4 的现状边界
+
+- **GUI/LVGL 栈当前字体仍为内置 `lv_font_montserrat_{12,14,16,20,24}`**（`config/lv_conf.h:659-665`），CJK 源全关（`:682-683`），默认 `lv_font_montserrat_14`（`:701`）；字形集为 ASCII + U+00B0/U+2022 + FontAwesome 图标。**无中文字形、无自建裁剪位图字体**。
+- **构建产物实为 6 个字体对象**——`lv_font_montserrat_14_aligned` 也被编入（其自有宏默认 1，`thirdpart/lvgl/src/font/lv_font_montserrat_14_aligned.c:25-27`，bpp 8 / stride 16，字形集相同）。
+- **唯一自建位图资源是图标而非字体**：`libgui/assets/cursor-arrow.png` → `libgui/src/cursor_icon.c`（16×24 ARGB8888，`tools/gen_cursor_icon.py`）——即「编译内置图标」已部分落地。
+- **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关，**不可据此认为 GUI-4 已部分落地**。
+
+#### GUI-6 的既有支撑
+
+SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。
+
+### 优化与验证项
+
+| 项 | 当前边界 / 后续工作 | 验收依据 |
+|----|---------------------|----------|
+| 帧耗时与呈现能力 | 分别测量绘制、复制、内核提交和等待开销，覆盖多分辨率及实际阴影/滚动/动画场景；按瓶颈优化。vsync、page flip、write-combining 或 GPU 后端另行设计；当前私有缓冲不保证无撕裂 | 记录帧耗时分布、CPU 占用与上传量；优化前后使用同一场景比较 |
+| 内存池与资源生命周期 | 评估 4 MiB TLSF 池是否适合桌面；大型绘制缓冲使用 mmap，预算包含字体、图片、图层与多窗口 surface。测试反复创建/销毁、低内存和池耗尽，明确失败处理 | 内存占用有上限；长期运行无持续增长；耗尽不崩溃或破坏状态 |
+| libc / 可选 LVGL 能力 | `lseek` 归位、pthread 后端、FreeType/ThorVG/图片解码库逐项审计（详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
+| 构建与版本维护 | 持续验证无修改构建、配置/头文件变更重编、staging 孤立文件清除及已发布 sysroot 编译；审计实际 archive 与当前对象清单一致，删除源码时重建归档。保留固定版本，升级单独回归 | 增量结果与干净构建一致；无陈旧归档成员；符号审计与 GUI 回归通过 |
+
+#### 帧耗时的现状边界
+
+**仍缺**：跨分辨率的帧耗时分布统计与统一帧时序子系统——现有计时是诊断级（内核 present 统计 `kernel/driver/gfx.c:352`、present A/B 诊断 ioctl `GFX_TEST_PRESENT_AB`（`kernel/driver/gfx.c:1081`）、Tetris 的 `elapsed_ns`（`user/tetris/tetris.c:259-264`）、terminal `[term-present]` 的 `begin_ns/end_ns/success_ns` 上报（`user/terminal/terminal_display.c:286-291`）），**全树无 frame-timing 符号**；`user/terminal/terminal.c:33` 的 `FRAME_INTERVAL_MS 33` 是**节流**常量而非计时测量，`config/lv_conf.h:1117` 的 LVGL FPS 监视器关闭。
+
+#### 内存池的现状边界
+
+4 MiB 池定义在 `config/lv_conf.h:72`（`LV_MEM_SIZE`），但实体是**每进程静态 BSS 数组**（`thirdpart/lvgl/src/stdlib/builtin/lv_mem_core_builtin.c:80-83` 的 `work_mem_int[]` → `lv_tlsf_create_with_pool`），**GUI 进程数增加即是实打实的预算问题**；大型绘制缓冲已走 mmap（`libgui/src/platform.c:349-350` draw buffer、`:358-359` 离屏 shadow canvas，释放 `:436-438,515-517`）；已有内存**统计**接口 `gui_platform_stats.pool_total/pool_used/pool_max_used`（`libgui/include/gui/gui_platform.h:134-136`，取自 `libgui/src/platform.c:614-618` 的 `lv_mem_monitor`），但**资源生命周期管理完全缺失**（无字体/图片加载器、无 layer/surface 对象、无引用计数；LVGL 全部图片解码器关闭：`config/lv_conf.h:986,989,992,1000,1003,1006`），反复创建/销毁、低内存、池耗尽测试均未做。
+
+#### 构建与版本维护的现状边界
+
+**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（busybox / doomgeneric / lvgl / musl-libc-algorithms / posix-uefi——**mbedtls 无 manifest**，走 `config/mbedtls-sources.mk`）。
+
+**缺口**：「删除源码时重建归档」对 `libm.a` 与 `libc.a` 成立（libc.a 自 T3 起对象清单 stamp **普通前置** + `rm -f` 重建，2026-11-28，见 `libc/Makefile:142-151`），但 `libk.a` 直接 `ar rcs` 不删包（`libc/Makefile:153-155`）——删源码后旧成员会残留；且**没有任何目标断言「归档成员 == 当前对象清单」**（仅 mbedtls 有对应回归 `qemutests/test_build_incremental.py:88`）。
+
+### aarch64 GUI 栈
+
+**显示基础已就绪**（2026-11-28）：`kernel/arch/aarch64/driver/bochs_display.c`（Bochs Display PCIe MMIO，`BAR2 DISPI +0x500`）使 `setres` / `FBIOGET_MODES` / `FBIOSET_MODE` 在 aarch64 生效，`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`kernel/arch/aarch64/boot/main.c:951-958` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
+
+**仍缺**：
+
+- `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk:2`）——aarch64 无 GUI E2E 证据。
+- 真机分辨率仍受 TF 卡 VideoCore `config.txt` 约束（aarch64 显示设备基础 ≠ 真机分辨率可配）。
+- `mk/profiles/aarch64-clang.mk:385-387` 的注释仍写「no libgfx/libgui/mbedTLS on this arch yet」，与同文件 `:389` 的 `SYSROOT_STAGES := kernel-headers libc libgfx gui compat-libs` 矛盾（注释过期）。
 
 ### 依赖链
 
 ```
-P3: fb ✅ → 2D API ✅ → 字体 → Window Server；PS/2 鼠标 ✅ 并行
+P3: fb ✅ → 2D API ✅ → 字体（GUI-4）→ Window Server（GUI-5）→ terminal 窗口化（GUI-6）；
+     PS/2 鼠标 ✅ 并行；aarch64 显示驱动 ✅（2026-11-28），aarch64 GUI 套件待解禁
 ```
 
 ---

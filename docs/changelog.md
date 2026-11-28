@@ -7,6 +7,40 @@
 
 ## 2026-11-28
 
+- feat(aarch64,usb): **aarch64 USB 大容量存储引导 + xHCI 控制器核心跨架构共用**（提交 `77e8b11e`、`525af567`）：
+  - **xHCI 核心跨架构共用**：`kernel/driver/xhci.c` 由 x86_64 专属实现改为架构中立控制器核心；新增 `kernel/driver/xhci_dma.c`（可复用 DMA 描述符环）与 `kernel/driver/xhci_pci.c`（PCI 前端，`xhci_pci_probe_aarch64()` 派发）；`xhci_hub.c` / `xhci_msc.c` / `usb_msc.c` 同步适配，`kernel/arch/aarch64/driver/rp1_xhci.c` 补 aarch64 侧 DWC3 接入。
+  - **QEMU `virt` 引导闭环**：QEMU 挂 `qemu-xhci` + `usb-storage`，UEFI ESP GUID 交接后内核按 BOT（协议 0x50）发布 `usba` 块设备并挂载 `root=usba2 boot=usba1`；场景 `drivers.usb.aarch64.boot`（`qemutests/aarch64_usb_boot.py`，runner `test-aarch64-usb-boot`）覆盖 USB-only、USB+virtio 双盘与 wrong-ESP-type 负例（GUID 不匹配 `rc=-2` 闭门，不进 shell）。
+  - **宿主证据**：新增 `test_xhci_dma.c`（77 断言）与 `test_aarch64_pcie_ecam.c`（24 断言）；`test_aarch64_usb_boot.py` harness 单测覆盖 QEMU argv 拓扑、严格 ESP GUID token 解析与负例拒绝逻辑。
+
+- feat(aarch64,rp1): **RPi5 RP1 PCIe RC 接管 + xHCI 主机 + MSI-X 控制台 RX**（提交 `04e2a348`、`98dbb5bb`、`a2a3495c`、`f8a6126a`、`4f54dac8`、`d9c20512`、`17559bc8`）：
+  - **RC 间接配置访问与 Outbound ATU**：`kernel/arch/aarch64/bus/rp1_pcie.c` 解码 WoR BCM2712 PCIe RC 寄存器窗（`BAR2_CONFIG_LO/HI` 间接配置、`OUT_MEM_WIN0_LO/HI` 出站 ATU、`EXT_CFG_DATA`、`UBUS_BAR2_REMAP`），`rp1_cfg_save_select` / `cfg_restore` 做选择子保存恢复；DTB 侧 `dtb_parse_rp1.c` 匹配 `brcm,bcm2712-pcie`。
+  - **MSI-X 中断通路**：发现并映射 RP1 中断资源 → BCM2712 MSI doorbell 路由到 GIC SPI → 可复用 RP1 MSI-X 中断服务 → **PL011 console RX 走 MSI-X**。真机 RPi5 实测 `source=25 intid=160 probe=ok`、`PL011 console RX armed via RP1`，`ash` 交互命令回显正常（详见 [`docs/testing/aarch64-rp1-irq.md`](testing/aarch64-rp1-irq.md)）。
+  - **真机 USB 根盘闭环**：RP1 xHCI 接管（`bar1=0x1f00000000 dma=[0x0,0xc0000000) ctrls=2`、`rp1-usb0 @ 0x1f00200000`、`rp1-usb1 @ 0x1f00300000`）→ USB MSC 发布 `usba` → GUID 选盘并挂载 `root=usba2 boot=usba1 (/boot ok)` → 4 核 PSCI SMP（`requested=4 online=4 status=PASS`）→ `SHOOTDOWN-PROBE: OK` → 拉起用户态 `init`（`pid=1`）→ `/bin/terminal`（`pid=2`）→ `BusyBox v1.36.1 ash`（`pid=3`）。记录见 [`docs/driver/aarch64-usb-boot-qualification.md`](driver/aarch64-usb-boot-qualification.md) 与 `test-results/rpi5-usb-boot/`。
+
+- fix(aarch64): **Cortex-A76（ARMv8.1-PAN）用户态写权限异常——`SYS_getrandom` 改走内核缓冲回填**（提交 `aca12031`）：
+  - **根因**：`kernel/arch/aarch64/syscall/sys_misc.c` 的 `SYS_getrandom` 原在 `uaccess_user_write_begin()` 后直接把用户地址交给 `get_random_bytes()` → `memcpy()`，在 Cortex-A76 的硬件 `PAN` 置位态触发 Data Abort：`ec=0x25 esr=0x9600004f`（level-3 Permission fault）、`spsr=0x204003c5`（bit 22 `PAN=1`）、`far=0x07af57c0`。QEMU `cortex-a53`（ARMv8.0-A，无 PAN 硬件特性）不复现。
+  - **修法**：`syscall_prepare_user_write()` + 内核栈 256 B 缓冲分块生成 + `copy_to_user_ft()` / `STTRB` 回填。
+  - **验收**：QEMU `cortex-a53` systest `121/122` 全过、`cortex-a76` 的 `getrandom` 与 `43_ssp_guard_seeded` 通过；RPi5 真机成功拉起 `init` → `/bin/terminal` → BusyBox ash（见上条）。
+
+- feat(aarch64,gfx): **aarch64 显示设备基础就绪——Bochs Display PCIe MMIO 驱动**（提交 `f9740a4f`、`4570d3af`）：
+  - **驱动**：`kernel/arch/aarch64/driver/bochs_display.c`（434 行）实现 BAR2 DISPI MMIO（`+0x500`）模式设置，`bga_filter_modes()` / `bga_apply_mode()` 使 `setres`、`FBIOGET_MODES`、`FBIOSET_MODE` 在 aarch64 生效；BAR0 预映射在 `kernel/arch/aarch64/bus/pci.c` 的 `pcie_prepare_bochs_bar0()` 完成。
+  - **默认显示**：`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`kernel/arch/aarch64/boot/main.c` 的 `arch_boot_device_nodes()` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
+  - **boot 侧**：`/config.txt` 驱动 shootdown 探测 scratch PA 与 GOP 分辨率解析，真机分辨率仍受 TF 卡 VideoCore `config.txt` 约束。
+
+- feat(aarch64,usb-hid): **aarch64 xHCI Boot HID 键盘与鼠标支持**（提交 `fb585dfb`）：
+  - `kernel/arch/x86_64/driver/xhci_hid.c` → `kernel/driver/xhci_hid.c` 升为架构中立 HID 运行时服务，`driver/usb_hid_report.c` 一并进入架构中立源表（`kernel/Makefile:171-172`）；`usb_hid_probe` 用户程序在 aarch64 解禁（`mk/profiles/aarch64-clang.mk` 的 `USER_EXCLUDED_PROGRAMS` 移除该条目）。
+  - aarch64 侧 HID 子系统依赖 `{"device-boot", "rp1-xhci"}`（`kernel/driver/xhci_hid.c:813`）；无 RP1 配置时 `rp1_xhci_init` 返回 0，QEMU `virt` 的 `qemu-xhci` 路径可用。
+  - **节点面**：`kernel/arch/aarch64/boot/main.c:943-950` 无条件注册 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`）。
+  - **缺口**：`OS01_HAS_USB` 在 aarch64 仍为 `0`，`usb_devfs_register_all()` 不执行——USB 设备节点面未开；`test-aarch64-usb-hid` 目标已就位但**尚未进入 CI，也无本地实跑产物**。
+
+- feat(aarch64,console): **aarch64 PL011 RX 轮询兜底 + PSCI `SYSTEM_RESET` 32-bit FID**（提交 `b3a165f0`、`8ab0d912`）：
+  - **PL011 兜底**：console RX 中断在 `imsc-enable-failed` / `commit-failed` / `intid` 未就绪等路径降级为 100 Hz BSP 轮询兜底（`kernel/arch/aarch64/platform/console.c` 的 `console_rx_poll_needed`），保证无控制台中断的板型仍可交互。
+  - **重启路径**：`psci_system_reset()` 由 64-bit FID `0xc4000009` 改为 32-bit `PSCI_SYSTEM_RESET_FID = 0x84000009`（`kernel/arch/aarch64/smp/psci.c:7`），使 `SYS_reboot`（aarch64 misc 组）真正复位；`user/init.c` 在 reboot 失败时改为停机而非继续下落。
+
+- fix(busybox,libc): **BusyBox `ls` 文件名排序 + libc `strcoll`**（提交 `9bfb02bc`、`46eb014d`）：
+  - `config/busybox.config.in` 打开 `CONFIG_FEATURE_LS_SORTFILES`；`libc/string/strcmp.c` 补 `strcoll` 实现并在 `libc/include/string.h` 声明；`strcoll` 同时登记进 libc API 清单。
+  - **注意**：`grep`/`sed`/`awk`/`xargs`/`tar`/`dmesg` 六个 applet **仍全部未启用**（`config/busybox.config.in` 中均为 `# CONFIG_* is not set`），而 `config/rootfs.mk` 仍创建对应 `/bin/*` 软链——悬空软链问题未闭环，仍属 roadmap P5 待决项。
+
 - feat(x86_64,user): **动态链接器 T3——共享 libc + MAP_PRIVATE file-backed 装库 + 动态构建开关**（roadmap P5「动态链接器」第三片，spec [`docs/superpowers/specs/2026-11-28-dyn-libc-x86-design.md`](superpowers/specs/2026-11-28-dyn-libc-x86-design.md)、plan [`docs/superpowers/plans/2026-11-28-dyn-libc-x86.md`](superpowers/plans/2026-11-28-dyn-libc-x86.md)，spec 六轮 + plan 三轮评审，C2+B2 用户裁决）：
   - **内核零行为改动**：MAP_PRIVATE file-backed 通路（`do_mmap` 直通 + `trap.c` fault-fill + mprotect 驻留 PTE 重写 + fork 脏页 COW/净页整拷）走查证实已完整存在但零测试覆盖——五条 systest 验收用例钉住契约（EOF 短读零尾、写私有不落文件、fork 隔离按评审钉死的管道编排+独立 fd 回验、mprotect R→W 驻留页升级、整窗 PROT_NONE SIGSEGV），首跑 143/143 全绿零修复。
   - **ld.so 装库切换**（`user/ldso/ldso.c`）：anon mmap+read+预触 → 主控 anon 窗 + 逐段 `MAP_FIXED` file-backed（初始 RW）→ 先 memset BSS 页内尾**后** mprotect 最终权限（倒序 RX 段清零即死）；anon BSS 尾仅在页窗右界**严格大于**文件窗右界时建立（libc.so RW 段 filesz/memsz 尾同页 0x2c000——零长度 mmap 内核 EINVAL）；重叠按**完整内存窗**判定 exit 98（文件窗判定漏 BSS 尾碰撞）；段间空洞 munmap——T2 空洞页债务消失；决策表抽纯函数配六条 hosttest 单测。T2 夹具链（rc=0/95/126/98+串口窗）同走新装载路径零回退。

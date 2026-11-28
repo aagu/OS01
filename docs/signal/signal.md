@@ -87,7 +87,8 @@ Blocked signals are skipped (unless SIGKILL or SIGSTOP). During handler executio
   并核对了四个 winsize 字段。
 - 尚未覆盖：控制台 TTY 自身的尺寸变化不派发 SIGWINCH（`kernel/tty/tty.c` 的
   `TIOCGWINSZ` 只返回固定的 25×80）；SIGTSTP / SIGCONT 的完整作业控制（bg/fg/jobs）
-  仍未实现。规划项见 [roadmap.md](../roadmap.md) P5。
+  仍未实现。规划项见 [roadmap.md](../roadmap.md) P5，底账见
+  [syscall/syscall.md](../syscall/syscall.md#信号语义缺口)。
 
 ### Signal frame layout on user stack
 
@@ -103,7 +104,19 @@ The trampoline is `sa_restorer` (set by libc's `sigaction()` to `sigreturn_tramp
 浮点，被打断上下文的 FP 状态会被毁掉。aarch64 侧已于 2026-11-21 补齐（`struct
 aarch64_sigframe` 816 B，含 16 字节对齐的 `fp[528]@288`，见
 [`arch.md`](../arch.md) 与 [`changelog.md`](../changelog.md#2026-11-21)）；x86_64 的对齐
-任务是规划项，见 [`roadmap.md`](../roadmap.md) P5。
+任务是规划项，底账见 [`syscall/syscall.md`](../syscall/syscall.md#信号语义缺口)。
+
+## 信号侧缺口汇总（roadmap P5）
+
+> roadmap 只保留状态指针；缺口的现状、证据与剩余范围统一记在
+> [`syscall/syscall.md` 的「信号语义缺口」](../syscall/syscall.md#信号语义缺口)。
+
+| 项 | 现状 | 剩余范围 |
+|----|------|----------|
+| `rt_sigaction` | 兼容层只做转发（`kernel/syscall/compat/proc.c:11-19` → `SYS_signal`）；内核无原生 `SYS_sigaction` | `SA_RESTART`、`si_value`、实时信号 |
+| x86_64 signal 帧 FPU 区 | 帧仅 200 B，无 x87/SSE 状态（`kernel/include/uapi/time.h:95-106`） | 对齐 aarch64 的 816 B 帧 |
+| SIGTSTP / SIGCONT 作业控制 | `TASK_STOPPED` 有定义（`kernel/include/sched/task.h:70`）但**内核无任何置位点**；`kernel/tty/tty.c:169-170` 明确「SIGTSTP not implemented: just drop the char.」 | stop/continue 状态机 + bg/fg/jobs + 控制终端语义 |
+| SIGWINCH 默认动作 | **已显式派发**到前台进程组（`kernel/tty/pty.c` 的 `TIOCSWINSZ` 分支 → `signal_pgrp`），但**未收到时的默认动作仍是忽略**（`SIG_DFL` ignore，见上文 Signal numbers 表） | — |
 
 ## Signal handler return
 

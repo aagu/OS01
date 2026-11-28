@@ -1,5 +1,17 @@
 # aarch64 树莓派 5 bring-up — handoff 2026-11-25
 
+> **Status（2026-11-28 更新）**：本文的 2026-11-25 状态**已被后续进展取代**——
+> 根文件系统阻断已打通：RP1 xHCI 接管 + USB MSC 发布 `usba`，真机实测 GUID 选盘并挂载
+> `root=usba2 boot=usba1 (/boot ok)`，4 核 PSCI SMP（`requested=4 online=4 status=PASS`），
+> `SHOOTDOWN-PROBE: OK`，随后拉起 `init`（`pid=1`）→ `/bin/terminal`（`pid=2`）→
+> `BusyBox v1.36.1 ash`（`pid=3`）。途中出现的 Cortex-A76 `ARMv8.1-PAN` Data Abort 已闭环
+> （`SYS_getrandom` 改走内核缓冲回填）。**当前真机剩余阻断**：GICv2 TF-A Group 1 实测与
+> PMR 读回审计、`OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证、真机分辨率仍受 TF 卡
+> VideoCore `config.txt` 约束。详见
+> [`driver/aarch64-usb-boot-qualification.md`](driver/aarch64-usb-boot-qualification.md)、
+> [`testing/aarch64-rp1-irq.md`](testing/aarch64-rp1-irq.md) 与
+> [`docs/changelog.md`](changelog.md#2026-11-28)。
+>
 > **Status（2026-11-25 深夜，最终）**：**真机已跑通内核**——串口有完整启动日志，
 > HDMI 显示 Craton logo，M1、GIC-400、DTB、计时器、CSPRNG 全部通过；
 > 卡在根文件系统（`FATAL stage=fs component=root rc=-19`，无块设备）。

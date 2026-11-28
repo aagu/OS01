@@ -366,6 +366,18 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 
 `fs_data` encodes both type and PID via `PROCFS_ENCODE(type, pid)` macros. The task list is traversed locklessly via `find_task_by_pid()`.
 
+### procfs 缺口（roadmap P5）
+
+> roadmap 只保留状态指针；底账见 [`../syscall/syscall.md`](../syscall/syscall.md#文件系统接口缺口)。
+
+| 项 | 现状 | 剩余范围 |
+|----|------|----------|
+| `/proc/<pid>/stat` | **不存在**——per-pid 目录 lookup 只解析 `status` / `maps` / `fd`（`kernel/fs/procfs.c:596-608`，`:609` 返回 `-ENOENT`）；`PROCFS_TYPE_*` 枚举里 `PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid | per-pid `stat` |
+| `/proc/<pid>/status` 字段 | 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:73-106`） | signal mask、`utime`/`stime` |
+| `/proc/<pid>/cmdline` | **完全缺失**——`kernel/fs/` 全目录零命中 | `cmdline` |
+| `/proc/stat` | ✅ 已就绪，自有 key-value 格式（非 Linux 定长列 ABI），`kernel/fs/procfs_fmt.c:112-146` | — |
+| 用户态挂载入口 | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载 |
+
 ---
 
 ## GPT Partition Table (`kernel/fs/gpt.c`, `kernel/include/fs/gpt.h`)

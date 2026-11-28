@@ -485,6 +485,17 @@ MSC 接口、发布 USB 盘，并按固件 ESP GUID 挂载 usba 根，最终落�
 - **违规语义**：任何 `__asan_report_*` / `__ubsan_handle_*` = `log_err`（分类 + 源位置 + 影子帧诊断）→ `kpanic`（fatal 回溯随出）。不 recover。
 - **验收**：普通构建与 master 逐字节一致；`KERNEL_SANITIZER_TEST=ubsan` 的探针在设备 bring-up 后触发 `signed integer add overflow at <file>:<line>` 并 panic；`KERNEL_SANITIZER_TEST=kasan` 触发 `WRITE of 1 byte(s) ... heap redzone (past requested size)`（shadow=0xfc、影子字节 `fc 00 00 00 fc…`）并 panic；无探针时两个插桩内核完整启动到用户态（网络 + DHCP）零违规。
 
+#### 插桩剩余项（roadmap P1 待办）
+
+v1 已闭环（堆 redzone + 违规即 panic）。以下四项**仍未做**，roadmap P1 只保留指针：
+
+| # | 剩余项 | 前置 / 难点 |
+|---|--------|-------------|
+| 1 | **栈插桩** | 需要 Linux 式「早期文件排除清单」：栈毒化从第一条指令就写影子，而 UEFI handoff、GS 预置、`uaccess.c`、`pmm_arch.c` 等早期 TU 必须保持去插桩——当前只对个别 TU 整文件关闭，尚未形成可维护的排除清单机制。 |
+| 2 | **全局插桩 / 全局红 zone** | 需要 `.init_array.1` 扫描来定位全局变量区间；当前 `-mllvm -asan-globals=0` 直接关闭全局插桩。 |
+| 3 | **aarch64 接入** | UBSan 运行时本身架构中立，但两个 knob 当前门禁在 x86_64 profile：`mk/project.mk:472-473` 定义 `KERNEL_UBSAN` / `KERNEL_KASAN`，`:523-525` 的 profile 门禁只放行 x86_64；`mk/profiles/aarch64-clang.mk` 另有一道显式拒绝（KASan 影子映射依赖 x86 的 PML4 slot 472 与 linux 三元组要求）。 |
+| 4 | **偶发 LAPIC 影子 `0xff` 待诊断** | 报告已带影子帧 PA；属 x86_64 KASan 影子映射的偶发异常，尚未定位根因。 |
+
 systest variant 是 **compile-affecting** 的：`OS01_SYSTEST=1` 给 user CFLAGS 加 `-DOS01_SYSTEST`，所以 variant 的用户程序构建到独立对象/artifact 目录（`build/<profile>/user/systest`，`build/<profile>/artifacts/user/systest`），variant 镜像包含 systest 编译的 `init.elf`，启动 `/bin/systest` 而不是 BusyBox shell。`USER_DEBUG=1` 同样是 compile-affecting 的（`-DUSER_DEBUG=1`），用户程序构建到 `build/<profile>/user/user-debug` 与 `build/<profile>/artifacts/user/user-debug`，因此开启/关闭用户态调试日志不会互相污染对方的对象文件。另两个 variant（nettest、inittab-test）只改 inittab 文件和镜像目录，其用户二进制与普通构建共享。
 
 也可以直接构建 variant 镜像：

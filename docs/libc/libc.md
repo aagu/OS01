@@ -193,6 +193,13 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 | 9 | **`scandir()` 的比较器转型** | 把 `int(*)(const struct dirent **, const struct dirent **)` 转型成 `qsort` 要求的 `int(*)(const void *, const void *)` 是 C 的 UB；本平台 ABI 下实测正确（glibc 内部是同一套写法）。 |
 | 10 | **`long double` 是 x87 80 位** | `strtold` 保留 double 之外的位（guest 里 `0.1L != (long double)0.1`）。 |
 | 11 | **整数转换越界答饱和值 + ERANGE** | `strtol`/`strtoll` 等越界时饱和到目标边界并置 `errno = ERANGE`（POSIX 要求）。 |
+| 12 | **`lseek` 声明未归位** | `lseek` 的声明仍在 `libc/include/sys/stat.h:145`，**未归位到 `libc/include/unistd.h`**（该头文件里没有它）；实现 `libc/unistd/lseek.c:13` 本身是对的，只是声明放在了错误的头上。 |
+| 13 | **`pthread` 只有 mutex 一族** | `libc/include/pthread.h:10-14` 只声明 5 个 mutex 函数，实现 `libc/pthread/mutex.c`（45 行）**仅非递归 mutex**。**无** `pthread_create`、无线程、无条件变量、无信号量、无递归 mutex（全树零命中）。内核侧的 `futex` 已就绪（aarch64 2026-11-26 闭环），x86_64 的线程上下文前置（`PT_TLS` Variant II、`%fs:0` 发布 TP、`arch_prctl`、上下文切换保存/恢复）已于 2026-11-24 闭环——**用户态 pthread 后端是唯一剩余的一段**。 |
+| 14 | **`fnmatch` 只消费 `FNM_NOESCAPE`** | `fnmatch` 已实现（`*` / `?` / `[]`），但 `libc/string/fnmatch.c:12` 的 `(void)flags;` 注释明说「most flags not supported」，**实际只有 `FNM_NOESCAPE` 被消费**（消费点在 `:55` 的 `*p == '\\' && !(flags & FNM_NOESCAPE)`），其余 flags 全忽略。 |
+
+> 与 syscall 侧的对应缺口（`rt_sigaction`、`clone`/`SYS_clone`、FIFO `mkfifo`、`alarm`/`setitimer`、
+> `/proc/<pid>/stat` 与 `cmdline`、用户态 `mount` 入口、`AF_UNIX`/`socketpair`、BusyBox applet 悬空软链）
+> 统一记在 [`../syscall/syscall.md`](../syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)。
 
 ---
 

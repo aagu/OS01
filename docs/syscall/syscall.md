@@ -168,12 +168,22 @@ static const syscall_entry_t syscall_table[SYS_setrlimit + 1] = {
   - **4 项 native**：`exit` / `getpid` / `getppid` / `clock_gettime`
   - **4 项 VM**：`brk` / `mmap` / `mprotect` / `munmap`
   - **7 项进程/信号**：`fork` / `waitpid` / `exec` / `kill` / `signal` / `sigprocmask` / `sigreturn`
-  - **32 项 fs 组**（随 `OS01_HAS_VFS` 一起编入，2026-11-18 起）：`write` / `read` /
+  - **6 项 misc/msync**（`OS01_HAS_USERSPACE` 下编入）：`putchar` / `getrandom` / `sync` / `reboot` / `uname` / `msync`
+  - **4 项 time**：`time` / `gettimeofday` / `nanosleep` / `times`
+  - **2 项 rlimit**：`getrlimit` / `setrlimit`
+  - **5 项 proc**：`umask` / `setpgid` / `getpgid` / `setsid` / `getsid`
+  - **`futex`** 1 项
+  - **38 项 fs 组**（随 `OS01_HAS_VFS` 一起编入，2026-11-18 起）：`write` / `read` /
     `open` / `close` / `dup` / `dup2` / `pipe` / `chdir` / `getcwd` / `stat` / `fstat` /
     `lseek` / `fcntl` / `ioctl` / `getdents64` / `access` / `unlink` / `mkdir` / `rmdir` /
     `rename` / `truncate` / `ftruncate` / `chmod` / `fchmod` / `poll` / `ppoll` /
-    `select` / `pselect6` / `symlink` / `readlink` / `lstat` / `fstatat`
-  - net / proc / resource / time / misc 组仍隐藏（`kernel/syscall/dispatch.c:98-129`）。
+    `select` / `pselect6` / `symlink` / `readlink` / `lstat` / `fstatat` / `fsync` /
+    `readv` / `writev` / `openat` / `dup3` / `pipe2`
+  - **合计 71 项**（2026-11-28 复核）。net 组 13 项与 `arch_prctl` 1 项仍隐藏
+    （`kernel/syscall/dispatch.c:132-153`）。
+- **x86_64 全表 85 项**（`kernel/include/uapi/syscall.h` 定义 `SYS_*` 0..84 无空洞），
+  其中 `SYS_getpeername` 的 handler 为 `0`（`kernel/syscall/dispatch.c:149`），**实际可达 84 项**；
+  与 aarch64 的缺口恒为 **14 项** = 网络 13 + `arch_prctl` 1。
 - **arch-neutral 的 native handler**：`exit` / `getpid` / `getppid` / `clock_gettime`
   抽到 `kernel/syscall/sys_native.c`，它们不访问寄存器帧（参数由 `syscall_ctx_t` 携带），
   因此两个架构可共用。`clock_gettime` 复用既有的 clock-id 检查与 `copy_to_user_ft()` 语义。
@@ -268,4 +278,81 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
   - `kernel/syscall/compat/table_x86_64.c`: 16-bit mapping table.
   - `kernel/syscall/compat/proc.c`: Process & signal domain adapters (`rt_sigaction`, `wait4`).
   - `kernel/syscall/compat/fs.c`: Filesystem domain adapters.
+
+---
+
+## roadmap P5 ABI 扩展 / 兼容性缺口（技术底账）
+
+> roadmap P5 只保留状态指针；各缺口的现状、证据与剩余范围记在此处。
+> 缺口口径 = syscall 表 + libc 接口面 + 兼容层三处的全量对比（2026-11-28 复核）。
+
+### 动态链接器（T1/T2/T3 已闭环，仅 x86_64）
+
+依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ **T4 aarch64 对齐（未做）** → Alpine apk/musl`。
+
+**剩余范围**：
+
+- **T4 aarch64 对齐**：动态链接器整体仅 x86_64。aarch64 目前全静态——`/bin/date` 的动态构建按 `USER_DYNAMIC_PROGRAMS` 分发链接风格（动态 = `-pie --dynamic-linker /lib/ld.so` + 链 `usr/lib/libc.so`），aarch64 至 T4 前仍走静态路径。
+- **dlopen / dlsym**：未实现。
+- **GNU hash**：库侧严格拒绝（只支持 SYSV `DT_HASH`），主镜像侧容忍 T1 默认风格产物。
+- **`.so` 内 TLS**：未实现。
+- **lazy PLT**：未做（当前 eager 绑定）。
+- **解释器 ABI 裁决**（T3 落档）：GNU-note 主镜像 + PT_INTERP 维持 exec 两入口 `-ENOEXEC`
+  （`kernel/arch/x86_64/sched/exec.c:548-556` spawn 路径、`:786-790` exec 路径，判定函数
+  `x86_exec_interp_abi_ok()` `kernel/include/arch/x86_64/elf_image.h:51-54`）。打开 GNU-note 动态二进制前
+  须先裁决「解释器任务级 ABI 分流」——int80 按任务级 `PF_LINUX_ABI` 分流会把 ld.so 原生 syscall 路由进 compat 表。
+
+设计 spec / plan 与完整闭环记录见 `docs/superpowers/specs/2026-11-2{7,8}-*` 与 `docs/changelog.md` 2026-11-27 / 2026-11-28 条目。
+
+### 信号语义缺口
+
+| 项 | 现状与证据 | 剩余范围 |
+|----|------------|----------|
+| `rt_sigaction` | Linux 兼容层的 `rt_sigaction` 只是转发到旧 `SYS_signal` 的 ABI shim（`kernel/syscall/compat/proc.c:11-19`：校验 `args[3]!=8` → `-EINVAL`，再改写 `ctx->nr = SYS_signal`）；内核无原生 `SYS_sigaction`（`kernel/syscall/dispatch.c:57` 只有 `SYS_signal`） | `SA_RESTART` 语义、`si_value`、实时信号（`NSIG 32`，`kernel/include/uapi/time.h:78`，无 `SIGRTMIN`/`SIGRTMAX`） |
+| **x86_64 signal 帧 FPU 区** | x86_64 `struct sigframe` **无 FPU 区**（`kernel/include/uapi/time.h:95-105`，仅 200 B 通用寄存器 + `blocked` 掩码，`:106` 是 sizeof 注释）。signal handler 的 FP 使用会毁掉被打断上下文的 x87/SSE 状态 | aarch64 侧已闭环（816 B 帧含 `fp[528]@288`，2026-11-21，见 [../signal/signal.md](../signal/signal.md)），本项为 x86_64 对齐任务 |
+| **作业控制（剩余部分）** | `TASK_STOPPED` 定义于 `kernel/include/sched/task.h:70`，但**内核无任何置位点**（全仓仅 3 处出现：`task.h:70` 定义、`kernel/fs/procfs_snap.c:81` 读、`kernel/sched/diag.c:54` 读/分支）；`kernel/tty/tty.c:169-170` 明确 `// SIGTSTP not implemented: just drop the char.` | SIGTSTP/SIGCONT 完整作业控制（bg/fg/jobs，需要 stop/continue 状态机）、控制终端与前台进程组的完整语义 |
+
+**已具备**：setpgid/setsid/getpgid/getsid ✅、tcgetpgrp/tcsetpgrp ✅、tty ISIG + VINTR/VQUIT ✅、kill pid=0/-pid/-1 ✅、SIGWINCH 派发 ✅（PTY master `TIOCSWINSZ` 尺寸变化时 `signal_pgrp(pgrp, SIGWINCH)` 派发到前台进程组，`kernel/tty/pty.c:149`）。
+注意**未收到 SIGWINCH 时默认动作仍是忽略**（`SIG_DFL` ignore，见 [../signal/signal.md](../signal/signal.md)）。
+
+### 进程与线程模型缺口
+
+| 项 | 现状与证据 | 剩余范围 |
+|----|------------|----------|
+| **clone / pthread** | `kernel/include/uapi/syscall.h` **无 `SYS_clone`**（Linux nr 56 在兼容表里直接映射到 `SYS_fork`，`kernel/syscall/compat/table_x86_64.c:43`）；`libc/include/pthread.h:10-14` 只声明 5 个 mutex 函数，`libc/pthread/mutex.c`（45 行）仅非递归 mutex，无 `pthread_create` / 线程 / 条件变量 / 信号量 / 递归 mutex（全树零命中） | 线程模型 + `pthread_create`。**x86_64 线程上下文前置已闭环（2026-11-24）**：ELF `PT_TLS`（Variant II）静态 TLS 在 spawn / exec 初始化、`%fs:0` 发布 TP、`arch_prctl`(79) 原生实现 + Linux 158→79 兼容映射、`IA32_FS_BASE` 上下文切换保存/恢复、fork 快照调用者 selector + base；aarch64 侧 `futex` 已于 2026-11-26 闭环 |
+| **FIFO 命名管道** | 仅有 pipe 的**合成 stat** `S_IFIFO`（`kernel/syscall/sys_fs.c:670`，PTY 分支 `:668`）；**无 mkfifo**（`kernel/`、`libc/`、`user/` 零命中） | `S_IFIFO` 真实语义 + `mkfifo` syscall |
+| **alarm / setitimer** | `libc/unistd/alarm.c:2` 是静默空桩 `unsigned int alarm(unsigned int s) { (void)s; return 0; }`（无 syscall）；`setitimer` / `getitimer` / `itimerval` 在 `libc/`、`kernel/`、`user/` **零命中** | POSIX 定时器（busybox `timeout` 需要） |
+
+### 文件系统接口缺口
+
+| 项 | 现状与证据 | 剩余范围 |
+|----|------------|----------|
+| **`/proc` 完善** | 全局 `/proc/stat` ✅ 已就绪（自有 key-value 格式，非 Linux 定长列 ABI，`kernel/fs/procfs_fmt.c:112-146`）；**`/proc/<pid>/stat` 不存在**（pid 目录 lookup 只解析 `status` / `maps` / `fd`，`kernel/fs/procfs.c:596-608`，`:609` 返回 `-ENOENT`）；`status` 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:73-106`）；**`cmdline` 完全缺失**（`kernel/fs/` 全目录零命中） | per-pid `stat`、`status` 的 signal mask 与 `utime`/`stime`、`cmdline` |
+| **用户态挂载入口** | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载（与 USB 热插拔重探测、真实 rootfs 选型联动） |
+
+### 网络与 TLS 缺口
+
+| 项 | 现状与证据 | 剩余范围 |
+|----|------------|----------|
+| **AF_UNIX / socketpair** | `socketpair()` 是 `ENOSYS` 桩（`libc/unistd/net_stubs.c:45-48`）；内核 `socket_alloc()` **不校验 domain**（`kernel/net/socket.c:64` 的 `socket_alloc(domain, type, protocol)`，`:67-71` 的 switch 只按 `SOCK_STREAM`/`SOCK_DGRAM` 映射 TCP/UDP，`:81` 把 `domain` 原样存入 `s->domain`），上层 `do_socket()`（`:118-128`）同样不校验——请求 `AF_UNIX` 会拿到 TCP/UDP socket 而不是报错。**这是正确性缺口，不只是缺功能** | `AF_UNIX` 域校验与实现 + `socketpair()` |
+| **HTTPS / TLS** | **HTTPS 能力本身已具备**：`CONFIG_TLS=y`（`config/busybox.config.in:980`）启用 BusyBox 1.36 **自带**的 TLS 客户端（`networking/tls.c` + `tls_{aes,rsa,fe,pstm}*.c`，非 OpenSSL/mbedTLS 后端），`CONFIG_FEATURE_WGET_HTTPS=y`（`:994`）时 `wget` 直接走 `tls_handshake()`；`libmbedtls.a` 已入库 sysroot（`mk/components/sysroot.mk:197`）但 **wget 并不链接它**（BusyBox 链接行 `mk/components/user.mk:145` 无 `-lmbedtls`，OS01 自有构建文件全树无 `-lmbedtls`）；ASLR-B 只把该归档的构建 flag 改为 `-fPIE -mcmodel=small -mno-red-zone`（`mk/components/sysroot.mk:145`），它仍是静态 `.a` 且**依旧未被链接** | 二选一：把 mbedTLS 真正接进 BusyBox，或明确改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线；**并补 HTTPS 端到端验证**——当前**无 guest 端 `wget https://` 实测证据**（guest 网络测试走 `http://`，`user/nettest.c:224`；`qemutests/build_contract.sh` 的 HTTPS 分支是宿主侧假 wget 夹具，只断言下载 URL 前缀，不构成 guest 端到端证据） |
+
+### BusyBox applet 悬空软链
+
+⚠️ **`config/busybox.config.in` 在 grep/sed/awk/xargs/tar/dmesg 这六个中只启用了 find**
+（`CONFIG_FIND=y`，`:451`；其余六个均为 `# CONFIG_* is not set`：grep `:483` / sed `:426` / awk `:417` /
+xargs `:487` / tar `:186` / dmesg `:609`）——生成的 `applet_tables.h` 里也没有这些 applet。
+
+**连带缺陷**：`config/rootfs.mk:32` 的 `ROOTFS_SYMLINKS` 仍创建 `/bin/grep`、`/bin/sed`、`/bin/awk`、`/bin/xargs`、
+`/bin/tar`、`/bin/dmesg` 等软链，执行时得到 "applet not found"（悬空软链）。
+**待决：启用这些 applet 还是撤掉对应软链**。
+
+> 2026-11-28 的 `fix(busybox,libc): enable ls filename sorting and add strcoll` 只打开
+> `CONFIG_FEATURE_LS_SORTFILES`（`:283`）并补 libc `strcoll`，**未触及这六个 applet**——悬空软链问题未闭环。
+
+### libc 侧相关缺口
+
+POSIX 正则引擎未实现（`libc/include/regex.h` 为桩头，`regcomp`/`regexec` 全空转）、`glob` 为返回
+`GLOB_NOMATCH` 的桩（`libc/stdlib/glob.c:5-12`）、`fnmatch` 仅消费 `FNM_NOESCAPE`
+（`libc/string/fnmatch.c:12` 的 `(void)flags;`，消费点 `:55`）。详见 [../libc/libc.md](../libc/libc.md)。
 
