@@ -660,7 +660,7 @@ $(TEST_BLD)/blocker_core_production.o: $(TESTS_DIR)/kernel/sched/core.c \
 		$(TEST_MOCK)/blocker_runtime.h \
 		$(TESTS_DIR)/kernel/include/sched/internal.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -ffunction-sections -c $< -o $@
 
 $(TEST_BLD)/test_blocker_remote_wake.o: $(TEST_CASES)/test_blocker_remote_wake.c \
 		$(TEST_MOCK)/blocker_runtime.h
@@ -675,10 +675,27 @@ $(TEST_BLD)/blocker_balance_production.o: $(TESTS_DIR)/kernel/sched/balance.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/blocker_signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
+		$(TEST_MOCK)/blocker_runtime.h \
+		$(TESTS_DIR)/kernel/include/sched/signal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/test_blocker_remote_wake.elf: $(TEST_BLD)/test_blocker_remote_wake.o \
 		$(TEST_BLD)/blocker_core_production.o \
-		$(TEST_BLD)/blocker_balance_production.o
-	$(HOST_CC) -Wl,--wrap=schedule -o $@ $^
+		$(TEST_BLD)/blocker_balance_production.o \
+		$(TEST_BLD)/blocker_signal_production.o
+	$(HOST_CC) -Wl,--wrap=schedule -Wl,--gc-sections -o $@ $^
+
+$(TEST_BLD)/test_signal_wait_rules.o: $(TEST_CASES)/test_signal_wait_rules.c \
+		$(TEST_MOCK)/blocker_runtime.h \
+		$(TESTS_DIR)/kernel/include/sched/signal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FRAMEWORK_INC) $(BLOCKER_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/test_signal_wait_rules.elf: $(TEST_BLD)/test_signal_wait_rules.o \
+		$(TEST_BLD)/blocker_signal_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 .PHONY: test-blocker-remote-wake
 test-blocker-remote-wake: $(TEST_BLD)/test_blocker_remote_wake.elf
@@ -821,8 +838,9 @@ $(TEST_BLD)/test_aarch64_sched_charge_aarch64.elf: \
 		$(TEST_BLD)/aarch64_charge_aarch64_core.o \
 		$(TEST_BLD)/aarch64_charge_aarch64_fair.o \
 		$(TEST_BLD)/aarch64_charge_aarch64_balance.o \
-		$(TEST_BLD)/aarch64_charge_rbtree.o
-	$(HOST_CC) -o $@ $^
+		$(TEST_BLD)/aarch64_charge_rbtree.o \
+		$(TEST_BLD)/blocker_signal_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 $(TEST_BLD)/aarch64_charge_x86_core.o: \
 		$(TESTS_DIR)/kernel/sched/core.c \
@@ -853,8 +871,9 @@ $(TEST_BLD)/test_aarch64_sched_charge_x86.elf: \
 		$(TEST_BLD)/aarch64_charge_x86_core.o \
 		$(TEST_BLD)/aarch64_charge_x86_fair.o \
 		$(TEST_BLD)/aarch64_charge_x86_balance.o \
-		$(TEST_BLD)/aarch64_charge_rbtree.o
-	$(HOST_CC) -o $@ $^
+		$(TEST_BLD)/aarch64_charge_rbtree.o \
+		$(TEST_BLD)/blocker_signal_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 .PHONY: test-aarch64-sched-charge-host
 test-aarch64-sched-charge-host: \

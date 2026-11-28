@@ -45,6 +45,7 @@
  * suite bodies that need the REAL schedule() call __real_schedule. */
 extern void __real_schedule(void);
 int mock_schedule_calls;
+static void (*mock_schedule_hook)(void);
 void __wrap_schedule(void)
 {
     /* The frozen contract: schedule() runs under NEITHER lock. */
@@ -58,6 +59,11 @@ void __wrap_schedule(void)
     }
     mock_sched_lock_ops_at_call = tl + rq;
     mock_schedule_calls++;
+    if (mock_schedule_hook) {
+        void (*h)(void) = mock_schedule_hook;
+        mock_schedule_hook = NULL;
+        h();
+    }
     __real_schedule();
 }
 
@@ -279,8 +285,9 @@ static void suite_signal_path(void)
     blocked.pid = 14;
     blocked.cpu = 0;
     blocked.allowed_cpus = 1;
-    blocked.signal = 1;        /* a pending, unblocked signal */
+    blocked.signal = (1ULL << SIGTERM); /* a pending, unblocked fatal signal */
     blocked.blocked = 0;
+    blocked.abort_wait_signals = (1ULL << SIGTERM);
     blocked.blocker.type = BLOCKER_NANOSLEEP;
     blocked.blocker.check = check_cb;
     blocked.blocker.signal_can_wake = true;
@@ -329,13 +336,22 @@ static void assert_cleared_at_enqueue(task_t *task)
     assert_true(task->blocker.check == NULL);
 }
 
+static void inject_sigterm_on_unlock(spinlock_T *lock, int acquire)
+{
+    if (!acquire && lock == &task_list_lock) {
+        mock_lock_event_hook = NULL;
+        mock_sched_current->signal |= (1ULL << SIGTERM);
+    }
+}
+
 static void suite_signal_resume_callback(void)
 {
     TEST_SUITE("final signal-resume callback keeps task-list ownership");
     sched_notify_reset();
-    task_t self = { .state=TASK_RUNNING, .cpu=0, .signal=1,
+    task_t self = { .state=TASK_RUNNING, .pid=20, .cpu=0,
                     .allowed_cpus=1, .thread=&init_thread };
     mock_sched_current = &self;
+    mock_lock_event_hook = inject_sigterm_on_unlock;
     cb_calls=0; cb_return=0;
     assert_eq(-EINTR, blocker_wait(check_cb, BLOCKER_NANOSLEEP, true));
     assert_eq(3, cb_calls);
@@ -484,6 +500,113 @@ static void suite_blocker_preserves_entry_irq_state(void)
     assert_eq(1, (int)mock_irq_state);
 }
 
+static void suite_signal_already_pending_before_sleep(void)
+{
+    TEST_SUITE("blocker_wait aborts without schedule when deliverable signal is pending");
+    sched_notify_reset();
+    cb_calls = 0;
+    cb_return = 0;
+    task_t self;
+    memset(&self, 0, sizeof(self));
+    self.state = TASK_RUNNING;
+    self.pid = 30;
+    self.cpu = 0;
+    self.allowed_cpus = 1;
+    self.thread = &init_thread;
+    self.signal = (1ULL << SIGTERM);
+    mock_sched_current = &self;
+
+    assert_eq(-EINTR, blocker_wait(check_cb, BLOCKER_NANOSLEEP, true));
+    assert_eq(0, mock_schedule_calls);
+    assert_eq(TASK_RUNNING, self.state);
+    assert_eq(BLOCKER_NONE, self.blocker.type);
+    assert_eq(0ULL, self.abort_wait_signals);
+}
+
+static void suite_signal_and_condition_both_true(void)
+{
+    TEST_SUITE("blocker_wait gives condition priority over pending signal");
+    sched_notify_reset();
+    cb_calls = 0;
+    cb_return = 1;
+    task_t self;
+    memset(&self, 0, sizeof(self));
+    self.state = TASK_RUNNING;
+    self.pid = 31;
+    self.cpu = 0;
+    self.allowed_cpus = 1;
+    self.thread = &init_thread;
+    self.signal = (1ULL << SIGTERM);
+    mock_sched_current = &self;
+
+    assert_eq(0, blocker_wait(check_cb, BLOCKER_NANOSLEEP, true));
+    assert_eq(0, mock_schedule_calls);
+}
+
+static void remote_clear_and_wake_on_unlock(spinlock_T *lock, int acquire)
+{
+    if (!acquire && lock == &task_list_lock) {
+        mock_lock_event_hook = NULL;
+        task_t *self = mock_sched_current;
+        /* Remote waker sees published abort_wait_signals and clears blocker + snapshot */
+        assert_true((self->abort_wait_signals & (1ULL << SIGTERM)) != 0);
+        self->signal |= (1ULL << SIGTERM);
+        uint64_t flags = spin_lock_irqsave(&task_list_lock);
+        sched_unblock_blocked();
+        spin_unlock_irqrestore(&task_list_lock, flags);
+        assert_eq(0ULL, self->abort_wait_signals);
+        assert_eq(BLOCKER_NONE, self->blocker.type);
+    }
+}
+
+static void suite_remote_clears_snapshot_owner_still_eintr(void)
+{
+    TEST_SUITE("owner still returns -EINTR after remote clears published snapshot");
+    sched_notify_reset();
+    cb_calls = 0;
+    cb_return = 0;
+    task_t self;
+    memset(&self, 0, sizeof(self));
+    self.state = TASK_RUNNING;
+    self.pid = 32;
+    self.cpu = 0;
+    self.allowed_cpus = 1;
+    self.thread = &init_thread;
+    mock_sched_current = &self;
+    list_init(&init_task_union.task.list);
+    task_list_add(&self);
+    mock_lock_event_hook = remote_clear_and_wake_on_unlock;
+
+    assert_eq(-EINTR, blocker_wait(check_cb, BLOCKER_NANOSLEEP, true));
+}
+
+static void suite_ignored_signal_does_not_wake_or_eintr(void)
+{
+    TEST_SUITE("default-ignored SIGCHLD does not trigger remote wake or -EINTR");
+    sched_notify_reset();
+    cb_calls = 0;
+    cb_return = 0;
+    task_t blocked;
+    memset(&blocked, 0, sizeof(blocked));
+    blocked.state = TASK_INTERRUPTIBLE;
+    blocked.pid = 33;
+    blocked.cpu = 0;
+    blocked.allowed_cpus = 1;
+    blocked.signal = (1ULL << SIGCHLD);
+    blocked.abort_wait_signals = (1ULL << SIGTERM);
+    blocked.blocker.type = BLOCKER_NANOSLEEP;
+    blocked.blocker.check = check_cb;
+    blocked.blocker.signal_can_wake = true;
+    list_init(&init_task_union.task.list);
+    task_list_add(&blocked);
+
+    uint64_t flags = spin_lock_irqsave(&task_list_lock);
+    sched_unblock_blocked();
+    spin_unlock_irqrestore(&task_list_lock, flags);
+    assert_eq(TASK_INTERRUPTIBLE, blocked.state);
+    assert_eq(BLOCKER_NANOSLEEP, blocked.blocker.type);
+}
+
 int main(void)
 {
     suite_already_true();
@@ -499,6 +622,10 @@ int main(void)
     suite_parent_lifetime();
     suite_exit_masks_before_cpu_lookup();
     suite_blocker_preserves_entry_irq_state();
+    suite_signal_already_pending_before_sleep();
+    suite_signal_and_condition_both_true();
+    suite_remote_clears_snapshot_owner_still_eintr();
+    suite_ignored_signal_does_not_wake_or_eintr();
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_blocker_remote_wake",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

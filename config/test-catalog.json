@@ -4858,6 +4858,16 @@
       }
     },
     {
+      "id": "test_signal_wait_rules",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_signal_wait_rules.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_slab_basic_x86_count",
       "layer": "host",

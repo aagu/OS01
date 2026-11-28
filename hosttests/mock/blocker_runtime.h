@@ -55,6 +55,45 @@
 #define _KERNEL_ASSERT_H
 #define _KERNEL_IPI_H
 
+#ifndef NSIG
+#define SIGHUP    1
+#define SIGINT    2
+#define SIGQUIT   3
+#define SIGILL    4
+#define SIGTRAP   5
+#define SIGABRT   6
+#define SIGBUS    7
+#define SIGFPE    8
+#define SIGKILL   9
+#define SIGUSR1  10
+#define SIGSEGV  11
+#define SIGUSR2  12
+#define SIGPIPE  13
+#define SIGALRM  14
+#define SIGTERM  15
+#define SIGCHLD  17
+#define SIGCONT  18
+#define SIGSTOP  19
+#define SIGTSTP  20
+#define SIGTTIN  21
+#define SIGTTOU  22
+#define SIGURG   23
+#define SIGWINCH 28
+#define NSIG     32
+#endif
+
+#ifndef SIG_DFL
+#define SIG_DFL ((void (*)(int))0)
+#define SIG_IGN ((void (*)(int))1)
+#endif
+
+struct sigaction {
+    void     (*sa_handler)(int);
+    uint64_t   sa_flags;
+    void     (*sa_restorer)(void);
+    uint64_t   sa_mask;
+};
+
 /* ── Constants the skipped headers normally provide ───────────── */
 #include <config/limits.h>
 #ifndef STACK_SIZE
@@ -225,6 +264,9 @@ typedef struct task_struct {
 
     void *ctty;
     int ctty_type;
+
+    struct sigaction sighand[NSIG];
+    uint64_t abort_wait_signals;
 } task_t;
 
 typedef union task_union {
@@ -313,6 +355,7 @@ void schedule(void);
 int blocker_wait(blocker_check_t check, int type, bool signal_can_wake);
 void blocker_wake(task_t *task);
 void task_list_add(task_t *task);
+list_t *task_list_next(list_t *pos);
 void sched_unblock_blocked(void);
 void task_wake(task_t *t);
 bool task_finish_switch(task_t *prev);

@@ -52,6 +52,7 @@
 #include <percpu/percpu.h>
 #include <sched/internal.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <string.h>
 #include <uapi/syscall.h>
 #include <arch/aarch64/user_vm_policy.h>
@@ -1042,13 +1043,6 @@ static void aarch64_user_task_exit(uint64_t status)
 
 /* ── Signal delivery and sigreturn ────────────────────────────── */
 
-static bool aarch64_sig_default_ignore(int sig)
-{
-    return sig == SIGCHLD || sig == SIGCONT || sig == SIGURG ||
-           sig == SIGWINCH || sig == SIGTSTP || sig == SIGTTIN ||
-           sig == SIGTTOU;
-}
-
 void aarch64_do_signal_delivery(pt_regs_t *regs)
 {
     if (!regs || (regs->spsr_el1 & AARCH64_SPSR_MODE_MASK) != AARCH64_SPSR_MODE_EL0T)
@@ -1076,7 +1070,7 @@ void aarch64_do_signal_delivery(pt_regs_t *regs)
             continue;
 
         if (handler == SIG_DFL) {
-            if (aarch64_sig_default_ignore(sig))
+            if (signal_is_default_ignored(sig))
                 continue;
             if (cur->pid == 1)
                 continue;

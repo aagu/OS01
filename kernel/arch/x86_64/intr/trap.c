@@ -15,6 +15,7 @@
 #include <arch/early_print.h>
 #include <arch/x86_64/asm.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <memory/memory.h>
 #include <memory/vmm.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
@@ -884,20 +885,15 @@ int arch_do_signal_delivery(pt_regs_t *regs)
                 continue;
             }
             if (handler == SIG_DFL) {
-                switch (sig) {
-                case SIGCHLD: case SIGURG: case SIGWINCH:
-                case SIGCONT: case SIGTSTP: case SIGTTIN: case SIGTTOU:
+                if (signal_is_default_ignored(sig)) {
                     __atomic_fetch_and(&current->signal, ~(1ULL << sig),
                                        __ATOMIC_ACQ_REL);
-                    break;
-                default:
+                } else if (current->pid == 1) {
                     // Fatal on a NULL frame: keep pending for the
                     // normal ring3 return (PID 1 also just clears,
                     // matching the init contract).
-                    if (current->pid == 1)
-                        __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                                           __ATOMIC_ACQ_REL);
-                    break;
+                    __atomic_fetch_and(&current->signal, ~(1ULL << sig),
+                                       __ATOMIC_ACQ_REL);
                 }
             }
         }
@@ -924,42 +920,36 @@ int arch_do_signal_delivery(pt_regs_t *regs)
         if (handler == SIG_DFL) {
             __atomic_fetch_and(&current->signal, ~(1ULL << sig),
                                __ATOMIC_ACQ_REL);
-            switch (sig) {
-            case SIGCHLD: case SIGURG: case SIGWINCH:
-            case SIGCONT:
-                break;   // ignore by default
-            case SIGTSTP: case SIGTTIN: case SIGTTOU:
-                break;   // stop — not implemented
-            default:
+            if (!signal_is_default_ignored(sig)) {
                 // PID 1 is special: ignore signals that would
                 // otherwise kill, matching Linux behaviour.
                 // Init must explicitly register handlers for
                 // signals it wants to receive (SIGUSR1, SIGUSR2, SIGTERM).
-                if (current->pid == 1)
-                    break;   // ignore for init
-                /* Fatal delivery runs ONLY on ring3 frames (spec:
-                 * "IRQ 返回仅在 ring3 交付致命信号").  A CPL0
-                 * IRQ-return frame — the task was interrupted inside
-                 * a syscall — keeps the signal pending: it dies at
-                 * the syscall return, where the delivery runs with
-                 * the user frame and no kernel locks are abandoned
-                 * mid-syscall. */
-                if (!(regs->cs & 3)) {
-                    __atomic_fetch_or(&current->signal, (1ULL << sig),
-                                      __ATOMIC_RELEASE);
-                    break;
+                if (current->pid != 1) {
+                    /* Fatal delivery runs ONLY on ring3 frames (spec:
+                     * "IRQ 返回仅在 ring3 交付致命信号").  A CPL0
+                     * IRQ-return frame — the task was interrupted inside
+                     * a syscall — keeps the signal pending: it dies at
+                     * the syscall return, where the delivery runs with
+                     * the user frame and no kernel locks are abandoned
+                     * mid-syscall. */
+                    if (!(regs->cs & 3)) {
+                        __atomic_fetch_or(&current->signal, (1ULL << sig),
+                                          __ATOMIC_RELEASE);
+                    } else {
+                        log_err("task %d killed by signal %d (default)\n",
+                                (int)current->pid, sig);
+                        /* do_exit can block; the IRQ-return path may reach
+                         * here with interrupts disabled.  Restore the IF
+                         * flag the user frame saved before entering the
+                         * exit path (unmap/TLB ownership plan Task 1). */
+                        if (regs->rflags & 0x200ULL) {
+                            __asm__ __volatile__("sti" ::: "memory");
+                        }
+                        do_exit((uint64_t)sig);
+                        return 1;  // unreachable — do_exit switches away
+                    }
                 }
-                log_err("task %d killed by signal %d (default)\n",
-                        (int)current->pid, sig);
-                /* do_exit can block; the IRQ-return path may reach
-                 * here with interrupts disabled.  Restore the IF
-                 * flag the user frame saved before entering the
-                 * exit path (unmap/TLB ownership plan Task 1). */
-                if (regs->rflags & 0x200ULL) {
-                    __asm__ __volatile__("sti" ::: "memory");
-                }
-                do_exit((uint64_t)sig);
-                return 1;  // unreachable — do_exit switches away
             }
             continue;
         }
@@ -1048,13 +1038,8 @@ int arch_signal_pending_fatal(void)
             continue;
         if (current->sighand[sig].sa_handler != SIG_DFL)
             continue;
-        switch (sig) {
-        case SIGCHLD: case SIGURG: case SIGWINCH:
-        case SIGCONT: case SIGTSTP: case SIGTTIN: case SIGTTOU:
-            continue;
-        default:
+        if (!signal_is_default_ignored(sig))
             return true;
-        }
     }
     return false;
 }

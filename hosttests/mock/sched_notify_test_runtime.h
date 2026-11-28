@@ -226,7 +226,15 @@ typedef struct task_struct {
 
     void *ctty;
     int ctty_type;
+    uint64_t abort_wait_signals;
 } task_t;
+
+#define KERNEL_SCHED_SIGNAL_H
+static inline uint64_t signal_abort_mask(const struct task_struct *owner)
+{
+    (void)owner;
+    return 0;
+}
 
 typedef union task_union {
     task_t task;

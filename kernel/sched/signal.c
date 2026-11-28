@@ -1,8 +1,47 @@
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <sched/internal.h>
 #include <arch/spinlock.h>
 #include <errno.h>
 #include <kernel.h>
+
+uint64_t signal_abort_mask(const struct task_struct *owner)
+{
+    if (!owner)
+        return 0;
+
+    uint64_t mask = 0;
+    for (int sig = 1; sig < NSIG; sig++) {
+        if (sig != SIGKILL && sig != SIGSTOP &&
+            (owner->blocked & (1ULL << (sig - 1)))) {
+            continue;
+        }
+
+        void (*handler)(int) = owner->sighand[sig].sa_handler;
+        if (handler == SIG_IGN)
+            continue;
+
+        if (handler == SIG_DFL) {
+            if (signal_is_default_ignored(sig))
+                continue;
+            if (owner->pid == 1)
+                continue;
+        }
+
+        mask |= (1ULL << sig);
+    }
+    return mask;
+}
+
+bool signal_wait_should_abort(const struct task_struct *owner)
+{
+    if (!owner)
+        return false;
+
+    uint64_t pending = (uint64_t)__atomic_load_n(&owner->signal,
+                                                 __ATOMIC_ACQUIRE);
+    return (pending & signal_abort_mask(owner)) != 0;
+}
 
 // ── task_send_signal ────────────────────────────────────────
 // SMP-safe signal delivery: find task by pid under

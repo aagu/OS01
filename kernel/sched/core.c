@@ -1,4 +1,5 @@
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <sched/internal.h>
 #include <sched/diag.h>
 #include <arch/sched.h>
@@ -279,9 +280,11 @@ static void blocker_wake_locked(task_t *task)
     if (task->blocker.type == BLOCKER_NONE)
         return;
     bool cond = task->blocker.check && task->blocker.check(task);
-    bool signal_wake = !cond && task->blocker.signal_can_wake &&
+    uint64_t abort_mask = __atomic_load_n(&task->abort_wait_signals,
+                                          __ATOMIC_ACQUIRE);
+    bool signal_wake = !cond && task->blocker.signal_can_wake && abort_mask &&
                        (__atomic_load_n(&task->signal, __ATOMIC_ACQUIRE) &
-                        ~task->blocked) != 0;
+                        abort_mask) != 0;
     if (!cond && !signal_wake)
         return;
 
@@ -290,6 +293,7 @@ static void blocker_wake_locked(task_t *task)
     // double-clear) it, then publish the wake.
     task->blocker.type = BLOCKER_NONE;
     task->blocker.check = NULL;
+    __atomic_store_n(&task->abort_wait_signals, 0, __ATOMIC_RELEASE);
     task_wake(task);
 }
 
@@ -429,9 +433,11 @@ void sched_unblock_blocked(void)
             continue;
 #endif
         bool was_scan_woken = t->blocker.check && t->blocker.check(t);
-        bool signal_wake = t->blocker.signal_can_wake &&
+        uint64_t abort_mask = __atomic_load_n(&t->abort_wait_signals,
+                                              __ATOMIC_ACQUIRE);
+        bool signal_wake = t->blocker.signal_can_wake && abort_mask &&
                            (__atomic_load_n(&t->signal, __ATOMIC_ACQUIRE) &
-                            ~t->blocked) != 0;
+                            abort_mask) != 0;
         if (was_scan_woken || signal_wake) {
             blocker_wake_locked(t);
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
@@ -481,10 +487,12 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
         return 0;
     }
 
-    // Step 2: Install blocker
+    // Step 2: Install blocker and publish interruptible-signal snapshot
+    uint64_t abort_mask = signal_can_wake ? signal_abort_mask(self) : 0;
     self->blocker.type = type;
     self->blocker.check = check;
     self->blocker.signal_can_wake = signal_can_wake;
+    __atomic_store_n(&self->abort_wait_signals, abort_mask, __ATOMIC_RELEASE);
 
     // Step 3: Set interruptible state (nested rq_lock under the
     // task_list_lock we already hold).
@@ -496,12 +504,13 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
         spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
     }
 
-    // Step 4: Double-check condition (our state change is visible now;
-    // a concurrent waker might have already run its cleanup — if so,
-    // don't call schedule()).
+    // Step 4: Double-check condition (priority) and pending signals
+    // (our state change is visible now; a concurrent waker might have
+    // already run its cleanup — if so, don't call schedule()).
     if (check(self)) {
         self->blocker.type = BLOCKER_NONE;
         self->blocker.check = NULL;
+        __atomic_store_n(&self->abort_wait_signals, 0, __ATOMIC_RELEASE);
         {
             percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu,
                                                         __ATOMIC_ACQUIRE)];
@@ -512,8 +521,25 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
         spin_unlock_irqrestore(&task_list_lock, entry_flags);
         return 0;
     }
+    if (abort_mask &&
+        (__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) & abort_mask) != 0) {
+        self->blocker.type = BLOCKER_NONE;
+        self->blocker.check = NULL;
+        __atomic_store_n(&self->abort_wait_signals, 0, __ATOMIC_RELEASE);
+        {
+            percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu,
+                                                        __ATOMIC_ACQUIRE)];
+            uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
+            self->state = TASK_RUNNING;
+            spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
+        }
+        spin_unlock_irqrestore(&task_list_lock, entry_flags);
+        return -EINTR;
+    }
 
-    spin_unlock_irqrestore(&task_list_lock, entry_flags);
+    /* Keep local IRQs masked across task_list_lock release into schedule()
+     * so a local timer tick cannot fire between unlock and context switch. */
+    spin_unlock(&task_list_lock);
 
     // Step 5: Give up CPU. schedule() will run sched_unblock_blocked()
     // which finds us and wakes us when the condition is met.
@@ -528,6 +554,7 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
     uint64_t resume_flags = spin_lock_irqsave(&task_list_lock);
     self->blocker.type = BLOCKER_NONE;
     self->blocker.check = NULL;
+    __atomic_store_n(&self->abort_wait_signals, 0, __ATOMIC_RELEASE);
     {
         percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu,
                                                     __ATOMIC_ACQUIRE)];
@@ -536,10 +563,12 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
         spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
     }
     /* Callback can traverse the task list (waitpid); keep lifetime ownership
-     * until the interruption decision is complete, without holding rq_lock. */
-    bool interrupted = signal_can_wake &&
-                       (__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) &
-                        ~self->blocked) &&
+     * until the interruption decision is complete, without holding rq_lock.
+     * Use our local abort_mask snapshot even if a remote waker cleared
+     * self->abort_wait_signals. */
+    bool interrupted = abort_mask &&
+                       ((__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) &
+                         abort_mask) != 0) &&
                        !check(self);
     spin_unlock_irqrestore(&task_list_lock, resume_flags);
     return interrupted ? -EINTR : 0;
