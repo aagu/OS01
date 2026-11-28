@@ -162,6 +162,54 @@ $(LIBM_ARCHIVE): $(LIBM_OBJS)
 	@rm -f $@
 	$(TARGET_AR) rcs $@ $^
 
+# ── libc.so (T3 shared libc, x86_64 only) ──────────────────
+# A dedicated -fPIC pass builds the SAME sources as libc.a into PIC
+# objects; lld links them into a shared object with the pinned dynamic
+# flags (spec 2026-11-28-dyn-libc-x86 §libc.so 构建).  The hosted arch
+# objects (setjmp/sigreturn_trampoline) join unchanged — they are already
+# position-independent asm, and libc.so MUST export them: eager -z now
+# binding resolves every strong undefined at load, so a missing
+# sigreturn_trampoline would kill every dynamic exec that links
+# sigaction (host-verified).  crt0.o stays a separately published
+# startup object and is NOT part of the shared object.
+ifeq ($(HOSTARCH),x86_64)
+
+LIBC_PIC_CFLAGS := $(COMMON_CFLAGS) -D__is_libc -fstack-protector-strong $(subst -fPIE,-fPIC,$(ARCH_CFLAGS))
+
+LIBC_PIC_OBJS := $(addprefix $(BUILD_DIR)/, $(LIBC_C_SOURCES:.c=.pic.o)) $(LIBC_HOSTED_OBJS)
+
+LIBC_PIC_COMPILE_KEY := $(BUILD_DIR)/.libc_pic_compile.key
+$(LIBC_PIC_COMPILE_KEY): LIBC_KEY_FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' 'compiler=$(EFFECTIVE_CC) toolchain=$(shell $(EFFECTIVE_CC) --version 2>/dev/null | head -1) cflags=$(strip $(LIBC_PIC_CFLAGS))' > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(BUILD_DIR)/%.pic.o: %.c $(LIBC_PIC_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(LIBC_PIC_CFLAGS) -MMD -MP -c $< -o $@
+
+LIBC_SO_LDFLAGS := -m elf_x86_64 -shared --hash-style=sysv -z now -z norelro \
+  -z max-page-size=4096 --pack-dyn-relocs=none -z defs
+LIBC_SO := $(LIBC_BUILD_DIR)/lib/libc.so
+SONAME_LIBC := /lib/libc.so
+
+# Link key (normal prerequisite, USER_LINK_KEY pattern): deleting a
+# source shortens the object list and changing SONAME/flags leaves every
+# object timestamp untouched — without the key make would skip the link
+# and re-publish a stale .so into the sysroot.
+LIBC_SO_LINK_KEY := $(LIBC_BUILD_DIR)/.libc_so_link.key
+$(LIBC_SO_LINK_KEY): LIBC_KEY_FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' 'linker=$(TARGET_LD) objects=$(strip $(LIBC_PIC_OBJS)) ldflags=$(strip $(LIBC_SO_LDFLAGS)) soname=$(SONAME_LIBC)' > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(LIBC_SO): $(LIBC_PIC_OBJS) $(LIBC_SO_LINK_KEY)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_LD) $(LIBC_SO_LDFLAGS) -soname $(SONAME_LIBC) -o $@ $(LIBC_PIC_OBJS)
+
+endif # HOSTARCH == x86_64
+
 # ── Compile keys ───────────────────────────────────────────
 LIBC_COMPILE_KEY := $(BUILD_DIR)/.libc_compile.key
 LIBK_COMPILE_KEY := $(BUILD_DIR)/.libk_compile.key
@@ -224,18 +272,33 @@ install-headers:
 # explicitly, like glibc/musl ship crt1.o.
 CRT0_OBJECT := $(BUILD_DIR)/arch/$(HOSTARCH)/crt0.o
 
-install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT)
+# libc.so rides the standard install path (T3): the top-level `make lib`
+# goes through sysroot staging -> `install` -> `install-headers
+# install-libs`, so `all` alone would never build or install it.  Empty
+# on aarch64 (HOSTARCH != x86_64 never defines LIBC_SO).  Recursively
+# expanded (=): an immediate := would evaluate $(LIBC_SO) at THIS parse
+# point — before its definition later in the file — and collapse to
+# empty, silently dropping libc.so from install-libs.
+LIBC_SO_PUBLISH = $(if $(filter x86_64,$(HOSTARCH)),$(LIBC_SO))
+
+install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT) $(LIBC_SO_PUBLISH)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install (profile mode) requires INSTALL_ROOT (staging tree)"; exit 1; }
 	mkdir -p $(INSTALL_ROOT)/usr/lib
 	cp $(LIBC_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libc.a
 	cp $(LIBK_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libk.a
 	cp $(LIBM_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libm.a
 	cp $(CRT0_OBJECT) $(INSTALL_ROOT)/usr/lib/crt0.o
+ifneq ($(strip $(LIBC_SO_PUBLISH)),)
+	cp $(LIBC_SO) $(INSTALL_ROOT)/usr/lib/libc.so
+endif
 
 # ── Clean ──────────────────────────────────────────────────
 clean:
 	rm -rf $(BUILD_DIR)
 
 # ── Dependency tracking ────────────────────────────────────
-ALL_DEPS := $(patsubst %.o,%.d,$(LIBC_ALL_OBJS)) $(patsubst %.o,%.d,$(LIBK_ALL_OBJS)) $(patsubst %.o,%.d,$(LIBM_OBJS))
+# Deferred (=): LIBC_PIC_OBJS is defined near the end of this file; an
+# immediate := here would silently include nothing for the PIC pass.
+ALL_DEPS = $(patsubst %.o,%.d,$(LIBC_ALL_OBJS)) $(patsubst %.o,%.d,$(LIBK_ALL_OBJS)) $(patsubst %.o,%.d,$(LIBM_OBJS)) $(patsubst %.o,%.d,$(LIBC_PIC_OBJS))
 -include $(ALL_DEPS)
+
