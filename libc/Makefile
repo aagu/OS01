@@ -75,7 +75,6 @@ LIBC_C_SOURCES := \
     $(wildcard grp/*.c) \
     $(wildcard csu/*.c) \
     $(wildcard signal/*.c) \
-    $(wildcard arpa/*.c) \
     $(wildcard libgen/*.c) \
     $(wildcard pthread/*.c) \
     $(wildcard random/*.c) \
@@ -125,12 +124,31 @@ TARGET_AR ?= $(AR)
 
 # ── Targets ────────────────────────────────────────────────
 .PHONY: all clean install install-headers install-libs
+# FORCE-style phonies (see LIBC_KEY_FORCE below) — LIBC_OBJLIST_FORCE
+# drives the libc.a object-list stamp: an archive member list that shrank
+# (or grew) must relink even when every remaining .o is older than the
+# archive (`ar rcs` never removes members).
+.PHONY: LIBC_OBJLIST_FORCE
 
 all: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE)
 
-$(LIBC_ARCHIVE): $(LIBC_ALL_OBJS)
+# libc.a object-list stamp (T3, spec 2026-11-28-dyn-libc-x86 §libc.so 构建
+# 2): FORCE-rewritten list of the current objects, compared before being
+# moved into place.  It is a NORMAL prerequisite of the archive (an
+# order-only prereq would not trigger a rebuild when only the stamp
+# changes) and the recipe passes $(LIBC_ALL_OBJS) EXPLICITLY — with `$^`
+# the stamp text itself would be archived (llvm-ar packs it, lld then
+# rejects the non-ET_REL member).
+LIBC_OBJLIST_STAMP := $(LIBC_BUILD_DIR)/.libc_objlist.stamp
+$(LIBC_OBJLIST_STAMP): LIBC_OBJLIST_FORCE
 	@mkdir -p $(dir $@)
-	$(TARGET_AR) rcs $@ $^
+	@printf '%s\n' $(LIBC_ALL_OBJS) > $@.tmp
+	@cmp -s $@.tmp $@ || mv -f $@.tmp $@
+
+$(LIBC_ARCHIVE): $(LIBC_ALL_OBJS) $(LIBC_OBJLIST_STAMP)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_AR) rcs $@ $(LIBC_ALL_OBJS)
 
 $(LIBK_ARCHIVE): $(LIBK_ALL_OBJS)
 	@mkdir -p $(dir $@)
