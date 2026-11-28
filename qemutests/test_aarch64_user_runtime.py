@@ -530,6 +530,141 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
         )
         self.assertFalse(ok)
 
+    def _good_itimer_trace(self, cpus=1, with_trace=False):
+        trace_line = ""
+        if with_trace:
+            if cpus == 1:
+                trace_line = "[100] [INFO ] itimer-trace: fire cpu=0 bsp_idle=1 pid=10 owner_cpu=0 pre_state=2\n"
+            else:
+                trace_line = "[100] [INFO ] itimer-trace: fire cpu=0 bsp_idle=0 pid=10 owner_cpu=1 pre_state=2\n"
+        return (
+            "[boot-5] init-created pid=1\n"
+            "init: phase SYSINIT\n"
+            "BusyBox v1.36.1 (2026-11-28) built-in shell (ash)\n"
+            "# echo hi\n"
+            "hi\n"
+            "# /bin/itimer_probe; echo itimer-probe-exit=$?\n"
+            + trace_line +
+            "itimer-probe: real_handler pid=10 sig=14 count=1 PASS\n"
+            "itimer-probe: real_default pid=11 sig=14 PASS\n"
+            "itimer-probe: virtual pid=12 sig=26 count=1 PASS\n"
+            "itimer-probe: prof pid=13 sig=27 count=1 PASS\n"
+            "itimer-probe: getitimer PASS\n"
+            "itimer-probe: alarm_old prev1=0 prev2=3 prev3=1 PASS\n"
+            "itimer-probe: PASS\n"
+            "itimer-probe-exit=0\n"
+            "# exit\n"
+            "BusyBox v1.36.1 (2026-11-28) built-in shell (ash)\n"
+            "# \n"
+        )
+
+    def test_itimer_case_registered_as_product_image(self):
+        self.assertIn("itimer", runner.PRODUCT_IMAGE_CASES)
+
+    def test_valid_itimer_1cpu_and_2cpu_pass(self):
+        for cpus in (1, 2):
+            text = self._good_itimer_trace(cpus=cpus, with_trace=False)
+            ok, errors = runner.parse_product_boot_evidence(text, check_shell_io=True)
+            self.assertTrue(ok, errors)
+            ok2, errors2 = runner.parse_itimer_product_evidence(text, cpus=cpus, require_trace=False)
+            self.assertTrue(ok2, errors2)
+
+    def test_valid_itimer_with_trace_1cpu_and_2cpu_pass(self):
+        for cpus in (1, 2):
+            text = self._good_itimer_trace(cpus=cpus, with_trace=True)
+            ok, errors = runner.parse_itimer_product_evidence(text, cpus=cpus, require_trace=True)
+            self.assertTrue(ok, errors)
+
+    def test_itimer_missing_probe_or_nonzero_exit_fails(self):
+        text = self._good_itimer_trace(cpus=1).replace("itimer-probe: getitimer PASS\n", "")
+        ok, _ = runner.parse_itimer_product_evidence(text, cpus=1, require_trace=False)
+        self.assertFalse(ok)
+
+        text_bad_exit = self._good_itimer_trace(cpus=1).replace("itimer-probe-exit=0", "itimer-probe-exit=1")
+        ok, _ = runner.parse_itimer_product_evidence(text_bad_exit, cpus=1, require_trace=False)
+        self.assertFalse(ok)
+
+    def test_itimer_trace_missing_or_mismatched_evidence_fails(self):
+        # Missing trace when required
+        ok, _ = runner.parse_itimer_product_evidence(
+            self._good_itimer_trace(cpus=1, with_trace=False), cpus=1, require_trace=True
+        )
+        self.assertFalse(ok)
+
+        # Mismatched PID on 1-CPU
+        text_bad_pid = self._good_itimer_trace(cpus=1, with_trace=True).replace("pid=10 owner_cpu=0", "pid=99 owner_cpu=0")
+        ok, _ = runner.parse_itimer_product_evidence(text_bad_pid, cpus=1, require_trace=True)
+        self.assertFalse(ok)
+
+        # 2-CPU trace with owner_cpu=0 (not on AP) fails
+        text_no_ap = self._good_itimer_trace(cpus=2, with_trace=True).replace("owner_cpu=1", "owner_cpu=0")
+        ok, _ = runner.parse_itimer_product_evidence(text_no_ap, cpus=2, require_trace=True)
+        self.assertFalse(ok)
+
+    def test_itimer_1cpu_enables_writable_stdin_and_respawns(self):
+        recorded = []
+
+        class _FakeSession:
+            def __init__(self, argv, run_dir, timeout_s, *, writable_stdin=False):
+                recorded.append((argv, writable_stdin))
+                self.text = ""
+                self.timed_out = False
+                self.returncode = None
+                self.stopped_by_runner = True
+                self.sent = []
+
+            def start(self):
+                self.text = (
+                    "[boot-5] init-created pid=1\n"
+                    "init: phase SYSINIT\n"
+                    "BusyBox v1.36.1 (2026-11-28) built-in shell (ash)\n"
+                    "# \n"
+                )
+
+            def wait_for(self, pred):
+                return pred(self.text)
+
+            def send(self, data):
+                self.sent.append(data)
+                if data == b"echo hi\n":
+                    self.text += "echo hi\nhi\n# \n"
+                elif b"/bin/itimer_probe" in data:
+                    self.text += (
+                        "itimer-probe: real_handler pid=10 sig=14 count=1 PASS\n"
+                        "itimer-probe: real_default pid=11 sig=14 PASS\n"
+                        "itimer-probe: virtual pid=12 sig=26 count=1 PASS\n"
+                        "itimer-probe: prof pid=13 sig=27 count=1 PASS\n"
+                        "itimer-probe: getitimer PASS\n"
+                        "itimer-probe: alarm_old prev1=0 prev2=3 prev3=1 PASS\n"
+                        "itimer-probe: PASS\n"
+                        "itimer-probe-exit=0\n"
+                        "# \n"
+                    )
+                elif data == b"exit\n":
+                    self.text += "BusyBox v1.36.1 (2026-11-28) built-in shell (ash)\n# \n"
+
+            def observe(self, _): pass
+            def stop(self): pass
+            def close(self): pass
+
+        import tempfile
+        from pathlib import Path
+        args = type("Args", (), {
+            "case": "itimer", "qemu": "qemu-system-aarch64",
+            "image": "disk.img", "firmware": "QEMU_EFI.fd", "itimer_trace": False,
+        })()
+        orig = runner.ProcessSession
+        runner.ProcessSession = _FakeSession
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                ok, errs, _, _, _, _ = runner._run_product_cpu(
+                    args, 1, None, Path(td), 60.0, 1.0, lambda q, d, c: Path(d) / "dtb"
+                )
+        finally:
+            runner.ProcessSession = orig
+        self.assertTrue(ok, errs)
+        self.assertTrue(recorded[0][1], "1-CPU itimer must enable writable_stdin")
+
 
 if __name__ == "__main__":
     unittest.main()

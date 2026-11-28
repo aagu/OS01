@@ -9,6 +9,9 @@ USER_FLAT_SOURCES := $(notdir $(wildcard $(USER_SOURCE_DIR)/*.c))
 ifneq ($(FB_RESOLUTION_TEST),1)
 USER_FLAT_SOURCES := $(filter-out test_resolution.c,$(USER_FLAT_SOURCES))
 endif
+ifneq ($(ITIMER_ACCEPTANCE),1)
+USER_FLAT_SOURCES := $(filter-out itimer_probe.c,$(USER_FLAT_SOURCES))
+endif
 USER_FLAT_PROGRAMS := $(basename $(USER_FLAT_SOURCES))
 USER_DIRECTORY_PROGRAMS := $(notdir $(patsubst %/,%,$(dir $(USER_APP_MAKEFILES))))
 USER_DUPLICATES := $(filter $(USER_FLAT_PROGRAMS),$(USER_DIRECTORY_PROGRAMS))

@@ -813,6 +813,10 @@ ifdef KERNEL_VARIANT
 ALL_CFLAGS += -DKERNEL_VARIANT_NAME=$(KERNEL_VARIANT)
 endif
 
+ifeq ($(ITIMER_ACCEPTANCE_TRACE),1)
+ALL_CFLAGS += -DITIMER_ACCEPTANCE_TRACE=1
+endif
+
 # ── Log output target (serial | fb | both) ────────────────
 # Helper: non-empty → 1, empty → 0
 bool = $(if $1,1,0)

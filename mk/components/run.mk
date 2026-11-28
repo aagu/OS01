@@ -355,10 +355,10 @@ _test-aarch64-run-sched-tick:
 	  --elf "$(call aarch64_variant_kernel,sched-tick)" \
 	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-sched-tick/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 
-$(eval $(call _aarch64_case_gate,user-runtime,USER_RUNTIME_CASES_VALID,USER_RUNTIME_CASE,irq,irq asid smp migration product fp map-shared))
+$(eval $(call _aarch64_case_gate,user-runtime,USER_RUNTIME_CASES_VALID,USER_RUNTIME_CASE,irq,irq asid smp migration product fp map-shared itimer))
 .PHONY: _test-aarch64-prep-user-runtime _test-aarch64-run-user-runtime
 _test-aarch64-prep-user-runtime:
-ifeq ($(USER_RUNTIME_CASE),$(filter $(USER_RUNTIME_CASE),product fp map-shared))
+ifeq ($(USER_RUNTIME_CASE),$(filter $(USER_RUNTIME_CASE),product fp map-shared itimer))
 	$(MAKE) aarch64-uefi
 else
 	$(MAKE) KERNEL_SELFTEST=1 AARCH64_USER_RUNTIME_TEST=$(USER_RUNTIME_CASE) aarch64-uefi
@@ -366,9 +366,10 @@ endif
 _test-aarch64-run-user-runtime:
 	python3 qemutests/aarch64_user_runtime.py \
 	  --case "$(USER_RUNTIME_CASE)" \
-	  --image "$(if $(filter product fp map-shared,$(USER_RUNTIME_CASE)),$(AARCH64_UEFI_DISK),$(call aarch64_variant_disk,user-runtime-$(USER_RUNTIME_CASE)))" \
+	  $(if $(filter 1,$(ITIMER_ACCEPTANCE_TRACE)),--itimer-trace) \
+	  --image "$(if $(filter product fp map-shared itimer,$(USER_RUNTIME_CASE)),$(AARCH64_UEFI_DISK),$(call aarch64_variant_disk,user-runtime-$(USER_RUNTIME_CASE)))" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --elf "$(if $(filter product fp map-shared,$(USER_RUNTIME_CASE)),$(BUILD_DIR)/artifacts/kernel.elf,$(call aarch64_variant_kernel,user-runtime-$(USER_RUNTIME_CASE)))" \
+	  --elf "$(if $(filter product fp map-shared itimer,$(USER_RUNTIME_CASE)),$(BUILD_DIR)/artifacts/kernel.elf,$(call aarch64_variant_kernel,user-runtime-$(USER_RUNTIME_CASE)))" \
 	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-user-runtime-$(USER_RUNTIME_CASE)/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 
 # Per-MODE lookups. The "extra" DTB flag is a Make variable (NOT a shell

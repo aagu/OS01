@@ -81,9 +81,28 @@ SELFTEST_DONE_RE = re.compile(r"^\[selftest\] done \(failed=(\d+)\)$")
 # map-shared (inode MAP_SHARED product E2E): boots the NORMAL product
 # image on 2 CPUs from a private writable copy; /bin/test_map_shared's
 # standalone PASS line is the sole success evidence.
-PRODUCT_IMAGE_CASES = ("product", "fp", "map-shared")
+PRODUCT_IMAGE_CASES = ("product", "fp", "map-shared", "itimer")
 TWO_CPU_CASES = ("smp", "migration", "map-shared")
 MAP_SHARED_PASS_LINE = "test_map_shared: PASS"
+ITIMER_REAL_HANDLER_RE = re.compile(
+    r"^itimer-probe: real_handler pid=(\d+) sig=14 count=1 PASS$"
+)
+ITIMER_REAL_DEFAULT_RE = re.compile(
+    r"^itimer-probe: real_default pid=(\d+) sig=14 PASS$"
+)
+ITIMER_VIRTUAL_RE = re.compile(
+    r"^itimer-probe: virtual pid=(\d+) sig=26 count=1 PASS$"
+)
+ITIMER_PROF_RE = re.compile(
+    r"^itimer-probe: prof pid=(\d+) sig=27 count=1 PASS$"
+)
+ITIMER_GETITIMER_RE = re.compile(r"^itimer-probe: getitimer PASS$")
+ITIMER_ALARM_OLD_RE = re.compile(
+    r"^itimer-probe: alarm_old prev1=\d+ prev2=\d+ prev3=\d+ PASS$"
+)
+ITIMER_TRACE_FIRE_RE = re.compile(
+    r"itimer-trace: fire cpu=(\d+) bsp_idle=(\d+) pid=(\d+) owner_cpu=(\d+) pre_state=(\d+)"
+)
 
 
 def boot_cpus_for(case):
@@ -582,6 +601,68 @@ def parse_product_boot_evidence(text, check_shell_io=False, test_fp_pass=False):
     return len(errors) == 0, errors
 
 
+def parse_itimer_product_evidence(text, cpus=1, require_trace=False):
+    """Validate /bin/itimer_probe output and optional kernel trace evidence."""
+    errors = []
+    lines = [line.rstrip("\r") for line in text.splitlines()]
+
+    exit_lines = [l.strip() for l in lines if l.strip().startswith("itimer-probe-exit=")]
+    if "itimer-probe-exit=0" not in exit_lines:
+        errors.append("missing 'itimer-probe-exit=0' marker")
+    bad_exits = [l for l in exit_lines if l != "itimer-probe-exit=0"]
+    if bad_exits:
+        errors.append(f"non-zero itimer-probe exit observed: {bad_exits[0]}")
+
+    if any("itimer-probe:" in l and "FAIL" in l for l in lines):
+        errors.append("itimer-probe FAIL line observed")
+    if not any(l.strip() == "itimer-probe: PASS" for l in lines):
+        errors.append("missing standalone 'itimer-probe: PASS' line")
+
+    real_handler_pids = set()
+    for l in lines:
+        m = ITIMER_REAL_HANDLER_RE.match(l.strip())
+        if m:
+            real_handler_pids.add(int(m.group(1)))
+    if not real_handler_pids:
+        errors.append("missing real_handler PASS marker")
+    if not any(ITIMER_REAL_DEFAULT_RE.match(l.strip()) for l in lines):
+        errors.append("missing real_default PASS marker")
+    if not any(ITIMER_VIRTUAL_RE.match(l.strip()) for l in lines):
+        errors.append("missing virtual PASS marker")
+    if not any(ITIMER_PROF_RE.match(l.strip()) for l in lines):
+        errors.append("missing prof PASS marker")
+    if not any(ITIMER_GETITIMER_RE.match(l.strip()) for l in lines):
+        errors.append("missing getitimer PASS marker")
+    if not any(ITIMER_ALARM_OLD_RE.match(l.strip()) for l in lines):
+        errors.append("missing alarm_old PASS marker")
+
+    if require_trace:
+        traces = []
+        for l in lines:
+            m = ITIMER_TRACE_FIRE_RE.search(l)
+            if m:
+                traces.append(tuple(int(m.group(i)) for i in range(1, 6)))
+        matched = [
+            (cpu, bsp_idle, pid, owner_cpu, pre_state)
+            for (cpu, bsp_idle, pid, owner_cpu, pre_state) in traces
+            if cpu == 0 and pid in real_handler_pids and pre_state == 2
+        ]
+        if cpus == 1:
+            if not any(bsp_idle == 1 and owner_cpu == 0 for (_, bsp_idle, _, owner_cpu, _) in matched):
+                errors.append(
+                    "missing 1-CPU trace evidence: BSP idle fire matching real_handler PID "
+                    "(cpu=0 bsp_idle=1 owner_cpu=0 pre_state=2)"
+                )
+        else:
+            if not any(owner_cpu != 0 for (_, _, _, owner_cpu, _) in matched):
+                errors.append(
+                    "missing 2-CPU trace evidence: BSP fire waking AP-waiting real_handler PID "
+                    "(cpu=0 owner_cpu!=0 pre_state=2)"
+                )
+
+    return len(errors) == 0, errors
+
+
 def parse_map_shared_evidence(text):
     """Validate serial output for the map-shared product E2E.
 
@@ -727,7 +808,7 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
 
     session = None
     child_exited_before_runner_stop = False
-    check_shell_io = (cpus == 2) or (args.case == "fp")
+    check_shell_io = (cpus == 2) or (args.case in ("fp", "itimer"))
     try:
         session = ProcessSession(
             argv=command,
@@ -750,6 +831,28 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
                         l.strip() == "test_fp: PASS" for l in text.splitlines()
                     )
                 )
+            elif args.case == "itimer":
+                session.send(b"echo hi\n")
+                session.wait_for(
+                    lambda text: any(l.strip() == "hi" for l in text.splitlines())
+                )
+                max_attempts = 3 if (getattr(args, "itimer_trace", False) and cpus == 2) else 1
+                for attempt in range(max_attempts):
+                    session.send(b"/bin/itimer_probe; echo itimer-probe-exit=$?\n")
+                    session.wait_for(
+                        lambda text: any(
+                            l.strip().startswith("itimer-probe-exit=")
+                            for l in text.splitlines()
+                        )
+                    )
+                    if session.timed_out:
+                        break
+                    if not (getattr(args, "itimer_trace", False) and cpus == 2):
+                        break
+                    if parse_itimer_product_evidence(
+                        session.text, cpus=cpus, require_trace=True
+                    )[0]:
+                        break
             else:
                 session.send(b"echo hi\n")
                 session.wait_for(
@@ -783,6 +886,12 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
     accepted, why = parse_product_boot_evidence(
         text, check_shell_io=check_shell_io, test_fp_pass=(args.case == "fp")
     )
+    if args.case == "itimer":
+        itimer_ok, itimer_why = parse_itimer_product_evidence(
+            text, cpus=cpus, require_trace=bool(getattr(args, "itimer_trace", False))
+        )
+        accepted = accepted and itimer_ok
+        why.extend(itimer_why)
     result = accepted and not timed_out and not child_exited_before_runner_stop
     errors = []
     if timed_out:
@@ -890,7 +999,7 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
     started = time.monotonic()
     cpus = boot_cpus_for(args.case)
     variant = ("product"
-               if args.case in ("product", "fp", "map-shared")
+               if args.case in PRODUCT_IMAGE_CASES
                else f"user-runtime-{args.case}")
     archive = None
     if args.build_dir and RunArchive is not None:
@@ -914,12 +1023,13 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    if args.case in ("product", "fp"):
+    if args.case in ("product", "fp", "itimer"):
+        cpu_list = (1, 2) if args.case == "itimer" else (1, 2, 4, 8)
         all_ok = True
         all_errors = []
         last_cmd = []
         last_session = None
-        for cpu_n in (1, 2, 4, 8):
+        for cpu_n in cpu_list:
             ok, errs, sess, timed_out, _, cmd = _run_product_cpu(
                 args, cpu_n, archive, run_dir, budget, drain, dtb_factory
             )
@@ -930,14 +1040,15 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
                 all_errors.extend(errs)
                 break
         _write_report(
-            archive, argv=last_cmd, profile=args.profile, cpu=8, variant=variant,
+            archive, argv=last_cmd, profile=args.profile, cpu=cpu_list[-1], variant=variant,
             firmware=args.firmware, image=args.image, started=started,
             status="PASS" if all_ok else "FAIL",
             runner_exit_code=0 if all_ok else 1, session=last_session,
             errors=all_errors, extra={"case": args.case},
         )
+        cpu_str = ",".join(str(c) for c in cpu_list)
         if all_ok:
-            print(f"PASS: user-runtime case={args.case} cpus=1,2,4,8 ({run_dir})")
+            print(f"PASS: user-runtime case={args.case} cpus={cpu_str} ({run_dir})")
             return 0
         for err in all_errors:
             print(f"FAIL: {err}", file=sys.stderr)
@@ -1057,7 +1168,8 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", default="irq", choices=("irq", "asid", "smp", "migration", "product", "fp", "map-shared"))
+    parser.add_argument("--case", default="irq", choices=("irq", "asid", "smp", "migration", "product", "fp", "map-shared", "itimer"))
+    parser.add_argument("--itimer-trace", action="store_true", default=False)
     parser.add_argument("--image", required=True)
     parser.add_argument("--firmware", required=True)
     parser.add_argument("--elf", required=True)

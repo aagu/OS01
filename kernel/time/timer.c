@@ -10,6 +10,10 @@
 #include <sched/task.h>
 #include <arch/spinlock.h>
 #include <arch/cpu.h>           // arch_cpu_pause()
+#ifdef ITIMER_ACCEPTANCE_TRACE
+#include <log/log.h>
+#include <percpu/percpu.h>
+#endif
 
 uint64_t volatile jiffies;
 timer_t timer_list_head;
@@ -83,6 +87,24 @@ void do_timer(void * data __attribute__((unused)))
                     t->it_real_interval_ns = 0;
                 }
             } else {
+#ifdef ITIMER_ACCEPTANCE_TRACE
+                {
+                    uint32_t handler_cpu = cpu_id();
+                    int bsp_idle = (handler_cpu == 0 &&
+                                    current == percpu_data[0].idle) ? 1 : 0;
+                    uint32_t owner_cpu = __atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE);
+                    if (owner_cpu >= NR_CPUS)
+                        owner_cpu = 0;
+                    percpu_t *owner_rq = &percpu_data[owner_cpu];
+                    uint64_t rq_flags = spin_lock_irqsave(&owner_rq->rq_lock);
+                    owner_cpu = t->cpu;
+                    int64_t pre_state = t->state;
+                    spin_unlock_irqrestore(&owner_rq->rq_lock, rq_flags);
+                    log_info("itimer-trace: fire cpu=%u bsp_idle=%d pid=%d owner_cpu=%u pre_state=%d\n",
+                             handler_cpu, bsp_idle, (int)t->pid,
+                             owner_cpu, (int)pre_state);
+                }
+#endif
                 task_send_signal((int)t->pid, SIGALRM);
 
                 if (t->it_real_interval_ns == 0) {

@@ -1223,6 +1223,14 @@ int user_task_prepare(task_t *tsk, void *arg)
     tsk->parent = ctx->parent ? ctx->parent : percpu_data[0].idle;
     tsk->pgrp = tsk->parent->pgrp;
     tsk->session = tsk->parent->session;
+    tsk->signal = 0;
+    if (ctx->parent) {
+        tsk->blocked = ctx->parent->blocked;
+        memcpy(tsk->sighand, ctx->parent->sighand, sizeof(tsk->sighand));
+    } else {
+        tsk->blocked = 0;
+        memset(tsk->sighand, 0, sizeof(tsk->sighand));
+    }
 
     /* Kernel-stack geometry, mirroring arch_kthread_prepare(). */
     uintptr_t base = (uintptr_t)tsk;
