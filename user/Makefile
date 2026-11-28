@@ -191,9 +191,14 @@ $(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
 	$(EFFECTIVE_CC) --target=x86_64-unknown-none -ffreestanding \
 		-fno-pic -fno-pie -c $< -o $@
 
+# Debug markers ([LDSO-ENTER]/OS01_LDSO/[LDSO-RELOC]) compile in for
+# systest/USER_DEBUG builds only; separate words again - concatenation
+# would break legal combinations (review round P1 lesson).
+LDSO_DEBUG_DEFINE := $(if $(filter 1,$(OS01_SYSTEST) $(USER_DEBUG)),-DLDSO_DEBUG)
+
 $(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIE -c $< -o $@
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
 
 $(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)

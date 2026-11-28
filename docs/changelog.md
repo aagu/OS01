@@ -18,6 +18,7 @@
   - **剩余**（roadmap 行已更新）：T4 aarch64 对齐；dlopen/dlsym、GNU hash、.so 内 TLS、lazy PLT 未做。
   - **跟进（同日）**：解释器运行时改为**常驻每个 x86 镜像**（去掉 SYSTEST∨DYNLIBC 门控——动态程序受益、静态程序零损失，默认镜像从此可运行动态程序）；`OS01_USER_DYNLIBC` 保留为 dynlibc 镜像变体 slug，仅用于测试场景的镜像目录隔离。
   - **跟进（同日，二）**：**`/bin/date` 即动态版**——通用 flat 程序规则按 `USER_DYNAMIC_PROGRAMS` 分发链接风格（动态 = `-pie --dynamic-linker /lib/ld.so` + 链 `usr/lib/libc.so`），删除 `.dyn` 后缀与双份产物（date.dyn.elf/date_dyn.o 全撤）；aarch64 全静态至 T4。
+  - **跟进（同日，三）**：ld.so 成功路径 marker（`[LDSO-ENTER]`/`OS01_LDSO`/`[LDSO-RELOC]`）改为 debug 级输出——仅 systest/`USER_DEBUG` 构建（`-DLDSO_DEBUG`）编译进镜像供串口窗口门取证，产品镜像静默；失败诊断 `[LDSO-ERR-*]` 保持无条件。
 
 - feat(x86_64,exec): **动态链接器 T1——内核 exec `PT_INTERP` 通路与解释器装载交接**（roadmap P5「动态链接器」拆分首片，spec [`docs/superpowers/specs/2026-11-27-exec-pt-interp-x86-design.md`](superpowers/specs/2026-11-27-exec-pt-interp-x86-design.md)、plan [`docs/superpowers/plans/2026-11-27-exec-pt-interp-x86.md`](superpowers/plans/2026-11-27-exec-pt-interp-x86.md)）：
   - **内核**（`kernel/arch/x86_64/fs/elf.c`、`elf_pie.c`、`elf_image.h`、`sched/exec.c`）：ET_DYN 主程序带 `PT_INTERP` 时，`elf_load` 读路径（≤256 B、NUL 结尾、`/` 开头）→ VFS 打开 → 按既有静态 PIE 形约束校验 → 以独立 ASLR-B bias 装载为第二镜像（PIE 占页冲突改报 `-EEXIST` 驱动 bias 重采样 ≤16 次，耗尽报 `-ENOMEM`）；auxv `AT_BASE` 发布 interp bias（静态 PIE 保持 0，auxv 字节不变），`AT_ENTRY`/`AT_PHDR` 仍指主程序；初始 RIP 归解释器，骨架经 `AT_ENTRY` 跳回主程序。ET_EXEC 带 `PT_INTERP` 由静默忽略改为显式拒绝；`mm->start_code/end_code` 仍归主镜像所有（解释器装载不触碰，堆放置不变）。主程序 T1 仍为 RELATIVE-only 链接、内核自应用重定位。

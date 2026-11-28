@@ -9,8 +9,11 @@
  *
  *   T1 (contract preserved verbatim): walk auxv — the pair scan
  *   starts at the FIRST pair, anywhere else silently falls back —
- *   sign the handshake pad after AT_NULL, print the markers, and
- *   jump to AT_ENTRY.  Execed directly (AT_BASE == 0) it exits 91.
+ *   sign the handshake pad after AT_NULL, jump to AT_ENTRY.  Execed
+ *   directly (AT_BASE == 0) it exits 91.  The success markers are
+ *   DEBUG output: compiled only with -DLDSO_DEBUG (systest and
+ *   USER_DEBUG builds), silent in production images; failure
+ *   diagnostics stay unconditional.
  *
  *   T2: locate the main image's PT_DYNAMIC through AT_PHDR, load
  *   each DT_NEEDED object (open, shape-validate, one anonymous
@@ -100,9 +103,16 @@ static void exit_raw(long code)
 
 /* ── markers (T1 strings preserved verbatim) ────────────────── */
 
+/* Success-path markers are DEBUG output (spec 2026-11-28: quiet by
+ * default).  systest/USER_DEBUG builds compile with -DLDSO_DEBUG so
+ * the serial-window gates keep their evidence; production images exec
+ * dynamic programs silently.  Failure diagnostics ([LDSO-ERR-*],
+ * one line per failed load) stay unconditional. */
+#ifdef LDSO_DEBUG
 static const char ldso_enter[] = "[LDSO-ENTER]\n";
 static const char ldso_marker[] = "OS01_LDSO\n";
 static const char ldso_reloc[] = "[LDSO-RELOC]\n";
+#endif
 
 /* ── per-image view ─────────────────────────────────────────── */
 
@@ -1359,7 +1369,9 @@ static void t2_run(const uint64_t *sp)
 void interp_probe_main(uint64_t orig_rsp)
 {
     const uint64_t *sp = (const uint64_t *)orig_rsp;
+#ifdef LDSO_DEBUG
     put_line(ldso_enter, sizeof(ldso_enter) - 1);
+#endif
     uint64_t base  = auxv_get(sp, AT_BASE, 0);
     uint64_t entry = auxv_get(sp, AT_ENTRY, 0);
 
@@ -1386,14 +1398,18 @@ void interp_probe_main(uint64_t orig_rsp)
         pad[3] = OS01_INTERP_MAGIC;
     }
 
+#ifdef LDSO_DEBUG
     put_line(ldso_marker, sizeof(ldso_marker) - 1);
+#endif
 
     /* T2: dependencies, symbols, relocations.  Everything from here
      * on may exit(95..99); [LDSO-RELOC] is printed only once the
      * main image's world is complete. */
     t2_run(sp);
 
+#ifdef LDSO_DEBUG
     put_line(ldso_reloc, sizeof(ldso_reloc) - 1);
+#endif
 
     /* Hand control back to the main image with the original stack.
      * Nothing may sit above rsp in this frame when we jump. */
