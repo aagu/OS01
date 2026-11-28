@@ -160,6 +160,68 @@ endif
 # TinyGo-shaped pure-.tbss ET_EXEC, ptls_pie exercises .tdata + .tbss
 # inside the static-PIE whitelist, ptls_plain has no PT_TLS at all.
 PTLS_FIXTURES :=
+# ── interpreter runtime artifacts (x86_64; SYSTEST ∨ DYNLIBC) ──
+# /lib/ld.so and /lib/libc.so must exist in ANY image that can run a
+# dynamic main: the systest fixtures need them (OS01_SYSTEST=1) and a
+# knob-only product image needs them without any fixture (review
+# round-1 P1: a knob-only image whose ld.so stayed SYSTEST-gated
+# builds the dynamic program but cannot exec it).  The dyn date
+# program is the knob's own payload.
+OS01_RUNTIME_INTERP_ON := $(filter 1,$(OS01_SYSTEST)$(OS01_USER_DYNLIBC))
+ifeq ($(USER_ARCH),aarch64)
+OS01_RUNTIME_INTERP_ON :=
+endif
+ifneq ($(strip $(OS01_RUNTIME_INTERP_ON)),)
+INTERP_DIR        := systest/fixtures
+INTERP_ENTRY_OBJ  := $(OBJ_DIR)/systest/fixtures/interp_entry.o
+INTERP_LDSO_OBJ   := $(OBJ_DIR)/ldso/ldso.o
+INTERP_LDSO_ELF   := $(BUILD_DIR)/ldso.elf
+INTERP_BASE_CFLAGS := --target=x86_64-unknown-none -ffreestanding \
+                      -fno-stack-protector -fno-asynchronous-unwind-tables \
+                      -O2 -Wall -Wextra
+
+$(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) --target=x86_64-unknown-none -ffreestanding \
+		-fno-pic -fno-pie -c $< -o $@
+
+$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIE -c $< -o $@
+
+$(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m elf_x86_64 -static -pie --no-dynamic-linker \
+		-z max-page-size=4096 -z text -z norelro --pack-dyn-relocs=none \
+		-o $@ $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ)
+	$(OBJ_CPY) --strip-debug $@
+
+T3_LIBC_SO     := $(SYSROOT_DIR)/usr/lib/libc.so
+T3_LIBC_LOCAL  := $(BUILD_DIR)/libc.so
+$(T3_LIBC_LOCAL): $(T3_LIBC_SO)
+	@mkdir -p $(dir $@)
+	cmp -s $< $@ || cp $< $@
+
+# ── the knob payload: a REAL program linked against libc.so ──
+DATE_DYN_OBJ := $(OBJ_DIR)/systest/fixtures/date_dyn.o
+DATE_DYN_ELF := $(BUILD_DIR)/date.dyn.elf
+$(DATE_DYN_OBJ): date.c $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# Real libc startup (crt0 walks the SysV stack into __libc_start_main
+# inside libc.so);漏链入口对象 → e_entry=0 被内核拒。
+$(DATE_DYN_ELF): $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none \
+		-o $@ $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL) $(DATE_DYN_ELF)
+endif
+
 ifeq ($(OS01_SYSTEST),1)
 ifneq ($(USER_ARCH),aarch64)
 PTLS_DIR       := systest/fixtures
@@ -228,39 +290,16 @@ $(PTLS_CHECK_STAMP): $(PTLS_FIXTURES) $(OS01_ROOT)/tools/tests/check_ptls_fixtur
 # skeleton the kernel loads as the interpreter (a static-PIE image the
 # existing PIE path accepts); dyn_exec is the ET_DYN main that carries
 # PT_INTERP and reaches its entry only through the ld.so handoff.
-INTERP_DIR        := systest/fixtures
-INTERP_ENTRY_OBJ  := $(OBJ_DIR)/systest/fixtures/interp_entry.o
-# The interpreter ships from user/ldso/ since T2 (the fixture tree
-# keeps only the main-image flavour of interp_probe.c).
-INTERP_LDSO_OBJ   := $(OBJ_DIR)/ldso/ldso.o
+# Runtime artifacts (ldso.elf / libc.so / date.dyn.elf) live in the
+# SYSTEST-∨-DYNLIBC section above; this block keeps only the FIXTURE
+# mains (systest image only).
 INTERP_MAIN_OBJ   := $(OBJ_DIR)/systest/fixtures/interp_probe_main.o
-INTERP_LDSO_ELF   := $(BUILD_DIR)/ldso.elf
 INTERP_MAIN_ELF   := $(BUILD_DIR)/dyn_exec.elf
 INTERP_FIXTURES   := $(INTERP_LDSO_ELF) $(INTERP_MAIN_ELF)
-
-INTERP_BASE_CFLAGS := --target=x86_64-unknown-none -ffreestanding \
-                      -fno-stack-protector -fno-asynchronous-unwind-tables \
-                      -O2 -Wall -Wextra
-
-$(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) --target=x86_64-unknown-none -ffreestanding \
-		-fno-pic -fno-pie -c $< -o $@
-
-$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(USER_COMPILE_KEY)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIE -c $< -o $@
 
 $(INTERP_MAIN_OBJ): $(INTERP_DIR)/interp_probe.c $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fPIE -DINTERP_MAIN -c $< -o $@
-
-$(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
-	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -static -pie --no-dynamic-linker \
-		-z max-page-size=4096 -z text -z norelro --pack-dyn-relocs=none \
-		-o $@ $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ)
-	$(OBJ_CPY) --strip-debug $@
 
 $(INTERP_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_MAIN_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
@@ -383,8 +422,6 @@ $(T2_BADDYN_ELF): $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_BADRAW_SO) $(USER_LINK
 # interp fixtures.  Unlike the T2 mains, dyn_libc is compiled with the
 # REGULAR user CFLAGS (real libc headers) and linked -pie against the
 # shared library, NOT -nostdlib freestanding.
-T3_LIBC_SO     := $(SYSROOT_DIR)/usr/lib/libc.so
-T3_LIBC_LOCAL  := $(BUILD_DIR)/libc.so
 T3_MAIN_SRC    := systest/fixtures/dyn_libc.c
 T3_MAIN_OBJ    := $(OBJ_DIR)/systest/fixtures/dyn_libc.o
 T3_MAIN_ELF    := $(BUILD_DIR)/dyn_libc.elf
@@ -469,7 +506,7 @@ endif
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
-     $(T3_FIXTURES) $(T3B_FIXTURES) \
+     $(T3_FIXTURES) $(T3B_FIXTURES) $(INTERP_RUNTIME_ELF) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

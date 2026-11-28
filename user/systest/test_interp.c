@@ -130,6 +130,33 @@ void test_exec_dyn_hole(void)
            rc);
 }
 
+
+// ── T3 knob payload: dynamic date ────────────────────────────
+//
+// /bin/date.dyn is the REAL program (user/date.c) linked against
+// libc.so — the "dynamic build switch" is a product build path, not a
+// fixture.  The systest image carries it too (the runtime group is
+// built under SYSTEST ∨ DYNLIBC); this case execs it with a +FORMAT
+// argument and asserts exit 0.  The year on the serial line is the
+// output evidence; the window gate regex-matches it.
+static char date_arg[] = "+%Y";
+static char date_argv0[] = "date";
+
+void test_exec_date_dyn(void)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *argv[] = { date_argv0, date_arg, NULL };
+        exec("/bin/date.dyn", argv, NULL);
+        _exit(127);
+    }
+    if (pid < 0) { FAIL("exec_date_dyn", "fork failed"); return; }
+    int st = -1;
+    int64_t w = waitpid(pid, &st, 0);
+    int ok = (w == pid) && ((st & 0x7f) == 0) && (((st >> 8) & 0xff) == 0);
+    CHECK3(ok, "exec_date_dyn chain",
+           "dynamic date (+%Y) exited 0 through /lib/ld.so + libc.so");
+}
 // ── T2: the dynamic-link chain proper ────────────────────────
 //
 // dyn_link carries PT_INTERP + DT_NEEDED=/lib/libt2.so: the kernel

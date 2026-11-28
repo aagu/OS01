@@ -29,13 +29,18 @@ USER_RUNTIME_PROBE := $(USER_ARTIFACT_DIR)/user_udivti3_link_probe.elf
 USER_ASLR_B_EXEC_FIXTURE := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(USER_ARTIFACT_DIR)/aslr_b_exec.elf)
 USER_PTLS_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,ptls_exec.elf ptls_pie.elf ptls_plain.elf))
 USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf dyn_exec.elf dyn_link.elf dyn_link_export.elf dyn_link_missing.elf libt2.so dyn_link_gnuabi.elf dyn_link_baddyn.elf libbad_dyn.so dyn_libc.elf libc.so dyn_hole.elf libholes.so))
+# The interpreter RUNTIME rides any image that can exec a dynamic main:
+# systest fixtures (OS01_SYSTEST) or the knob's own payload
+# (OS01_USER_DYNLIBC).  A knob-only image without these would build
+# the dynamic program and fail it at exec (review round-1 P1).
+USER_INTERP_RUNTIME := $(if $(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST)$(OS01_USER_DYNLIBC))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),
 # then each program ELF is copied into the artifact dir and verified. The
 # copy/verify lines are separate recipe lines (not part of the + shell), so a
 # dry run (-n) never touches the artifacts.
-$(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES)&: $(SYSROOT_STAMP) $(USER_RUNTIME_PREREQ) FORCE
+$(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME)&: $(SYSROOT_STAMP) $(USER_RUNTIME_PREREQ) FORCE
 	@mkdir -p $(dir $(firstword $(USER_ARTIFACTS))) $(USER_BUILD_DIR)
 	@+$(SHELL) -ec '\
 	  if [ -n "$(DRY_RUN)" ]; then \
@@ -71,9 +76,9 @@ $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_
 	    cmp -s "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f" || cp "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f"; \
 	    test -f "$$f" || { echo "ERROR: missing PT_TLS fixture $$f"; exit 1; }; \
 	  done; \
-	  for f in $(USER_INTERP_FIXTURES); do \
+	  for f in $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME); do \
 	    cmp -s "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f" || cp "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f"; \
-	    test -f "$$f" || { echo "ERROR: missing PT_INTERP fixture $$f"; exit 1; }; \
+	    test -f "$$f" || { echo "ERROR: missing PT_INTERP fixture/runtime $$f"; exit 1; }; \
 	  done; \
 	  test -f "$(USER_BUILD_DIR)/obj/doom-engine/libdoom-engine.a" || { \
 	    echo "ERROR: missing the doom engine archive (D03)"; \

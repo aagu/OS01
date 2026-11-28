@@ -70,6 +70,7 @@ void test_exec_interp(void);
 void test_exec_dyn_link(void);
 void test_exec_dyn_libc(void);
 void test_exec_dyn_hole(void);
+void test_exec_date_dyn(void);
 void test_exec_dyn_link_missing(void);
 void test_exec_dyn_link_gnuabi(void);
 void test_exec_dyn_link_baddyn(void);

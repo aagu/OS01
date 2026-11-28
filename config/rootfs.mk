@@ -6,12 +6,18 @@ ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(ARCH6_FSSTRESS_TEST)),$(filter-out sh 
 ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DIR)/$(p).elf:0755) \
                 /bin/busybox=$(USER_ARTIFACT_DIR)/busybox.elf:0755 \
                 /etc/inittab=$(INITTAB_FILE):0644
+# Interpreter RUNTIME: any image that can exec a dynamic main needs
+# /lib/ld.so + /lib/libc.so (systest fixtures or the knob payload).
+ifneq ($(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST)$(OS01_USER_DYNLIBC))),)
+ROOTFS_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
+                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
+                /bin/date.dyn=$(USER_ARTIFACT_DIR)/date.dyn.elf:0755
+endif
 ifeq ($(filter 1,$(OS01_SYSTEST))$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),1x86_64-unknown-none)
 ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \
                 /bin/ptls_exec=$(USER_ARTIFACT_DIR)/ptls_exec.elf:0755 \
                 /bin/ptls_pie=$(USER_ARTIFACT_DIR)/ptls_pie.elf:0755 \
                 /bin/ptls_plain=$(USER_ARTIFACT_DIR)/ptls_plain.elf:0755 \
-                /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
                 /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
                 /bin/dyn_link=$(USER_ARTIFACT_DIR)/dyn_link.elf:0755 \
                 /bin/dyn_link_export=$(USER_ARTIFACT_DIR)/dyn_link_export.elf:0755 \
@@ -21,7 +27,6 @@ ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \
                 /lib/libt2.so=$(USER_ARTIFACT_DIR)/libt2.so:0755 \
                 /lib/libbad_dyn.so=$(USER_ARTIFACT_DIR)/libbad_dyn.so:0755 \
                 /bin/dyn_libc=$(USER_ARTIFACT_DIR)/dyn_libc.elf:0755 \
-                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
                 /bin/dyn_hole=$(USER_ARTIFACT_DIR)/dyn_hole.elf:0755 \
                 /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
 endif

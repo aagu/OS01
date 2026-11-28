@@ -690,6 +690,12 @@ T2_SERIAL_CASES = (
     ("exec_dyn_hole", 1,
      ["[LDSO-RELOC]", "[DYNHOLE-OK]"],
      None, ("[DYNHOLE-FAIL",)),
+    # The knob payload: date's own stdout line (+%Y) is the output
+    # evidence — a four-digit year on one line of the window.
+    ("exec_date_dyn", 1,
+     ["[LDSO-RELOC]"],
+     None, None,
+     r"^[0-9]{4}\s*$"),
 )
 
 
@@ -706,7 +712,9 @@ def _check_ldso_serial_windows(output: str, requested_case) -> bool:
     exec_dyn_link drives two execs and each one must show its own
     [LDSO-RELOC] before [DYN-T2]."""
     lines = output.splitlines()
-    for cid, exec_count, ordered, required, forbidden in T2_SERIAL_CASES:
+    for rule in T2_SERIAL_CASES:
+        cid, exec_count, ordered, required, forbidden = rule[:5]
+        out_regex = rule[5] if len(rule) > 5 else None
         begin = f"[TEST] BEGIN {cid}"
         try:
             bidx = next(i for i, ln in enumerate(lines)
