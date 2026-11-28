@@ -334,6 +334,143 @@ TEST_FUNC(plan_records_holes_between_segments)
     assert_eq(0x8000ULL, plan.span_hi);
 }
 
+
+/* ── T3 debt: SHN_ABS resolution formula (spec 2026-11-28-dyn-libc-x86
+ * §dyn_libc 夹具 5; T2 left the formula uncovered).  The synthetic
+ * object anchors hash/symtab/strtab in a REAL host buffer so the
+ * loader's bias arithmetic dereferences valid memory. */
+
+#define SHN_TEST_BUF 0x1000ULL
+
+static uint8_t shn_buf[SHN_TEST_BUF];
+static dso_img_t shn_dso;
+static elf64_phdr_t shn_ph[1];
+
+/* One RW LOAD covering the whole anchor buffer, dyn table placed so
+ * the guards have a range, hash/symtab/strtab wired for two GLOBAL
+ * symbols: shn_abs (SHN_ABS, st_value outside the image window) and
+ * norm_sym (regular, st_value inside).  Bucket 0 chains 1 → 2. */
+static void shn_setup(void)
+{
+    memset(shn_buf, 0, sizeof(shn_buf));
+    memset(&shn_dso, 0, sizeof(shn_dso));
+    memset(shn_ph, 0, sizeof(shn_ph));
+
+    uint32_t *hash = (uint32_t *)(shn_buf + 0x100);
+    hash[0] = 1;              /* nbucket */
+    hash[1] = 3;              /* nchain  */
+    hash[2] = 1;              /* bucket[0] → sym 1 */
+    hash[3] = 0;              /* chain[0] */
+    hash[4] = 2;              /* chain[1] → sym 2 */
+    hash[5] = 0;              /* chain[2] */
+
+    elf64_sym_t *syms = (elf64_sym_t *)(shn_buf + 0x140);
+    /* [0] null */
+    syms[1].st_name = 1;      /* "shn_abs" */
+    syms[1].st_info = (1u << 4) | 1u; /* GLOBAL OBJECT */
+    syms[1].st_shndx = SHN_ABS;
+    syms[1].st_value = 0x12345678ULL;  /* absolute, outside the window */
+    syms[2].st_name = 9;      /* "norm_sym" */
+    syms[2].st_info = (1u << 4) | 1u;
+    syms[2].st_shndx = 1;
+    syms[2].st_value = 0x40ULL;
+
+    static const char strtab[] = "\0shn_abs\0norm_sym\0";
+    memcpy(shn_buf + 0x1c0, strtab, sizeof(strtab));
+
+    shn_ph[0].p_type = PT_LOAD;
+    shn_ph[0].p_flags = PF_R | PF_W;
+    shn_ph[0].p_offset = 0;
+    shn_ph[0].p_vaddr = 0;
+    shn_ph[0].p_filesz = SHN_TEST_BUF;
+    shn_ph[0].p_memsz = SHN_TEST_BUF;
+
+    shn_dso.bias = (uint64_t)(uintptr_t)shn_buf;
+    shn_dso.hash_raw = 0x100;
+    shn_dso.nbucket = 1;
+    shn_dso.nchain = 3;
+    shn_dso.symtab_raw = 0x140;
+    shn_dso.syment = 24;
+    shn_dso.strtab_raw = 0x1c0;
+    shn_dso.strsz = sizeof(strtab);
+    shn_dso.dyn_raw = 0x10;
+    shn_dso.dyn_bytes = 16;
+}
+
+TEST_FUNC(ldso_shn_abs_lookup_no_bias)
+{
+    shn_setup();
+    uint64_t s = 0;
+    assert_true(lookup_in_dso(&shn_dso, "shn_abs", &s));
+    /* SHN_ABS: S = st_value verbatim - no bias, even though the value
+     * lies outside the image window (absolute constants are legal). */
+    assert_eq(0x12345678ULL, s);
+}
+
+TEST_FUNC(ldso_global_lookup_uses_definer_bias)
+{
+    shn_setup();
+    uint64_t s = 0;
+    assert_true(lookup_in_dso(&shn_dso, "norm_sym", &s));
+    assert_eq(shn_dso.bias + 0x40ULL, s);
+}
+
+TEST_FUNC(ldso_shn_abs_glob_dat_writes_abs_value)
+{
+    shn_setup();
+    /* GLOB_DAT records against both symbols, targets in the RW LOAD. */
+    elf64_rela_t *rela = (elf64_rela_t *)(shn_buf + 0x200);
+    rela[0].r_offset = 0x600;
+    rela[0].r_info = ((uint64_t)1 << 32) | 6;  /* GLOB_DAT, sym 1 */
+    rela[1].r_offset = 0x608;
+    rela[1].r_info = ((uint64_t)2 << 32) | 6;  /* GLOB_DAT, sym 2 */
+    shn_dso.rela_raw = 0x200;
+    shn_dso.rela_bytes = 48;
+
+    /* The scope is the loader's global image table; park the synthetic
+     * object in LIBRARY slot 1 for the test and restore afterwards.
+     * Slot 0 is the main image and lookup_symbol skips it unless the
+     * lazy main hash was initialized (g_main_hash_ok) - parking there
+     * would fail every lookup with the unresolved exit. */
+    dso_img_t saved1 = g_dso[1];
+    unsigned saved_n = g_ndso;
+    g_dso[1] = shn_dso;
+    g_ndso = 2;
+
+    int rc = apply_image_relocs(&shn_dso, shn_ph, 1, false);
+
+    g_dso[1] = saved1;
+    g_ndso = saved_n;
+
+    assert_eq(0, rc);
+    uint64_t *t1 = (uint64_t *)(shn_buf + 0x600);
+    uint64_t *t2 = (uint64_t *)(shn_buf + 0x608);
+    assert_eq(0x12345678ULL, *t1);          /* SHN_ABS: no bias */
+    assert_eq(shn_dso.bias + 0x40ULL, *t2); /* normal: definer bias */
+}
+
+TEST_FUNC(ldso_reloc_target_outside_writable_rejected)
+{
+    shn_setup();
+    elf64_rela_t *rela = (elf64_rela_t *)(shn_buf + 0x200);
+    rela[0].r_offset = 0x2000;               /* beyond the single LOAD */
+    rela[0].r_info = ((uint64_t)1 << 32) | 6;
+    shn_dso.rela_raw = 0x200;
+    shn_dso.rela_bytes = 24;
+
+    dso_img_t saved1 = g_dso[1];
+    unsigned saved_n = g_ndso;
+    g_dso[1] = shn_dso;
+    g_ndso = 2;
+
+    int rc = apply_image_relocs(&shn_dso, shn_ph, 1, false);
+
+    g_dso[1] = saved1;
+    g_ndso = saved_n;
+
+    assert_eq(98, rc);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(load_page_window_rejects_wrap),
     TEST_ENTRY(load_page_window_normal_shape),
@@ -349,6 +486,10 @@ TEST_LIST_BEGIN
     TEST_ENTRY(plan_pure_bss_all_anon),
     TEST_ENTRY(plan_overlap_on_full_memory_windows),
     TEST_ENTRY(plan_records_holes_between_segments),
+    TEST_ENTRY(ldso_shn_abs_lookup_no_bias),
+    TEST_ENTRY(ldso_global_lookup_uses_definer_bias),
+    TEST_ENTRY(ldso_shn_abs_glob_dat_writes_abs_value),
+    TEST_ENTRY(ldso_reloc_target_outside_writable_rejected),
 TEST_LIST_END
 
 int main(void) {
