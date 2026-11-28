@@ -393,7 +393,7 @@ static void blocking_hook(int call_idx, blocker_check_t check)
 
 static void test_waitpid_blocking_wakeup_and_eintr_retry(void)
 {
-    TEST_SUITE("waitpid blocks via blocker_wait, retries on -EINTR, and reaps");
+    TEST_SUITE("waitpid blocks via blocker_wait, re-scans on -EINTR, and reaps or returns -EINTR");
     reset_env();
 
     task_t c1;
@@ -406,14 +406,12 @@ static void test_waitpid_blocking_wakeup_and_eintr_retry(void)
     g_blocker_hook = blocking_hook;
 
     int status = 0;
-    assert_eq(106, do_waitpid(106, &status, 0));
-    assert_eq(2, g_blocker_calls);
+    assert_eq(-EINTR, do_waitpid(106, &status, 0));
+    assert_eq(1, g_blocker_calls);
     assert_eq(BLOCKER_WAITPID, g_blocker_last_type);
     assert_true(g_blocker_last_sig);
     assert_false(g_unblock_on_call0);
-    assert_true(g_unblock_on_call1);
-    assert_eq(0x42 << 8, status);
-    assert_eq(1, g_free_calls);
+    assert_eq(0, g_free_calls);
 }
 
 static void test_waitpid_echild_cases(void)

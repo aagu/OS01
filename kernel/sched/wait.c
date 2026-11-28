@@ -51,6 +51,8 @@ static bool waitpid_should_unblock(task_t *waiter)
 // Returns child PID on success, -ECHILD if no such child, -EINTR if interrupted.
 int64_t do_waitpid(int64_t pid, int *user_status, int options)
 {
+    bool interrupted = false;
+
     for (;;) {
         task_t   *child      = NULL;
         int64_t   child_pid  = -1;
@@ -124,6 +126,12 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
             return (status_rc < 0) ? status_rc : child_pid;
         }
 
+        // If blocker_wait() returned -EINTR, we re-scanned Pass 1 once to reap
+        // any concurrently exited zombie; if none was found, return -EINTR so
+        // userspace can deliver the pending signal instead of spinning.
+        if (interrupted)
+            return -EINTR;
+
         // No reapable child — check existence for -ECHILD / WNOHANG.
         int child_exists = 0;
         {
@@ -153,8 +161,10 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
         current->blocker_data.waited_pid = pid;
 
         int ret = blocker_wait(waitpid_should_unblock, BLOCKER_WAITPID, true);
-        if (ret == -EINTR)
-            continue;   // re-check for children before sleeping again
+        if (ret == -EINTR) {
+            interrupted = true;
+            continue;   // re-scan Pass 1 once, then return -EINTR if still none
+        }
         // blocker_wait returned 0 → condition met; loop and reap in Pass 1.
         continue;
     }
