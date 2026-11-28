@@ -534,6 +534,8 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "nanosleep",
         "utimes",
         "clock_gettime",
+        "setitimer",
+        "getitimer",
     ],
     "sys/times.h": [
         "times",

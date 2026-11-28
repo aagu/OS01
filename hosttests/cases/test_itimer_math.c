@@ -1,7 +1,7 @@
 /* @os01-test
  * id: test_itimer_math
  * layer: host
- * subsystem: time
+ * subsystem: sched
  * timing: strict
  * tier: pr
  * link: itimer-math

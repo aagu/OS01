@@ -91,6 +91,9 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 82 | `SYS_openat` | rdi=dirfd, rsi=path, rdx=flags, r10=mode | Open file relative to `dirfd` (`AT_FDCWD` or open directory fd); Linux nr 257 maps here. |
 | 83 | `SYS_dup3` | rdi=oldfd, rsi=newfd, rdx=flags | Duplicate `oldfd` to `newfd` (`oldfd == newfd` -> `-EINVAL`, only `O_CLOEXEC` accepted); Linux nr 292 maps here. |
 | 84 | `SYS_pipe2` | rdi=fds, rsi=flags | Create pipe with flags (`O_CLOEXEC \| O_NONBLOCK`, unknown bits -> `-EINVAL`); Linux nr 293 maps here. |
+| 85 | `SYS_alarm` | rdi=seconds | Schedule `SIGALRM` after `seconds` (0 cancels); returns remaining whole seconds (rounded from `ITIMER_REAL`), never fails |
+| 86 | `SYS_setitimer` | rdi=which, rsi=new_value, rdx=old_value | Arm or disarm `ITIMER_REAL` (0), `ITIMER_VIRTUAL` (1), or `ITIMER_PROF` (2); optionally writes previous `struct itimerval` to `old_value`; bad `which` or invalid `timeval` returns `-EINVAL`, bad user pointer returns `-EFAULT` |
+| 87 | `SYS_getitimer` | rdi=which, rsi=curr_value | Read remaining time and interval of `which` into `curr_value`; bad `which` returns `-EINVAL`, bad user pointer returns `-EFAULT` |
 
 ## Definitions
 
@@ -321,7 +324,6 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 |----|------------|----------|
 | **clone / pthread** | `kernel/include/uapi/syscall.h` **无 `SYS_clone`**（Linux nr 56 在兼容表里直接映射到 `SYS_fork`，`kernel/syscall/compat/table_x86_64.c:43`）；`libc/include/pthread.h:10-14` 只声明 5 个 mutex 函数，`libc/pthread/mutex.c`（45 行）仅非递归 mutex，无 `pthread_create` / 线程 / 条件变量 / 信号量 / 递归 mutex（全树零命中） | 线程模型 + `pthread_create`。**x86_64 线程上下文前置已闭环（2026-11-24）**：ELF `PT_TLS`（Variant II）静态 TLS 在 spawn / exec 初始化、`%fs:0` 发布 TP、`arch_prctl`(79) 原生实现 + Linux 158→79 兼容映射、`IA32_FS_BASE` 上下文切换保存/恢复、fork 快照调用者 selector + base；aarch64 侧 `futex` 已于 2026-11-26 闭环 |
 | **FIFO 命名管道** | 仅有 pipe 的**合成 stat** `S_IFIFO`（`kernel/syscall/sys_fs.c:670`，PTY 分支 `:668`）；**无 mkfifo**（`kernel/`、`libc/`、`user/` 零命中） | `S_IFIFO` 真实语义 + `mkfifo` syscall |
-| **alarm / setitimer** | `libc/unistd/alarm.c:2` 是静默空桩 `unsigned int alarm(unsigned int s) { (void)s; return 0; }`（无 syscall）；`setitimer` / `getitimer` / `itimerval` 在 `libc/`、`kernel/`、`user/` **零命中** | POSIX 定时器（busybox `timeout` 需要） |
 
 ### 文件系统接口缺口
 
