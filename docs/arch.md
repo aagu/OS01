@@ -155,12 +155,12 @@ M4 把 aarch64 从「只有 EL1 内核」推进到「单核 BSP 上跑得起来�
 
 **跨架构 syscall 表**：AArch64 不维护第二张分派表，而是用 `OS01_SYSCALL_A64_SUBSET=1`
 编译 `kernel/syscall/dispatch.c` 的**同一张** `syscall_table`，只隐藏未编入的表项。
-**2026-11-28 复核**：x86_64 侧表项 **85 项**（`SYS_getpeername` 的 handler 为 0，实际可达 **84** 项）；
-aarch64 产品态服务 **71 项**——15 项共享 native（`exit` / `getpid` / `getppid` / `clock_gettime`
+**2026-11-28 复核**：x86_64 侧表项 **88 项**（`SYS_getpeername` 的 handler 为 0，实际可达 **87** 项）；
+aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` / `getppid` / `clock_gettime`
 + 4 项 VM `brk` / `mmap` / `mprotect` / `munmap` + 7 项进程/信号 `fork` / `waitpid` /
 `exec` / `kill` / `signal` / `sigprocmask` / `sigreturn`）+ 6 项 misc/msync（`putchar` /
-`getrandom` / `sync` / `reboot` / `uname` / `msync`）+ 4 项 time（`time` / `gettimeofday` /
-`nanosleep` / `times`）+ 2 项 rlimit（`getrlimit` / `setrlimit`）+ 5 项 proc（`umask` /
+`getrandom` / `sync` / `reboot` / `uname` / `msync`）+ 7 项 time（`time` / `gettimeofday` /
+`nanosleep` / `times` / `alarm` / `setitimer` / `getitimer`）+ 2 项 rlimit（`getrlimit` / `setrlimit`）+ 5 项 proc（`umask` /
 `setpgid` / `getpgid` / `setsid` / `getsid`）+ `futex` + **38 项 fs 组**
 （`write` / `read` / `open` / `close` / `dup` / `dup2` / `pipe` / `chdir` / `getcwd` /
 `stat` / `fstat` / `lseek` / `fcntl` / `ioctl` / `getdents64` / `access` / `unlink` /

@@ -17,13 +17,16 @@ Defined in `kernel/include/uapi/time.h` (kernel) and `libc/include/signal.h` (us
 | SIGKILL | 9 | terminate (cannot catch/block) |
 | SIGUSR1 | 10 | terminate |
 | SIGSEGV | 11 | terminate (core) |
+| SIGALRM | 14 | terminate |
 | SIGTERM | 15 | terminate |
 | SIGCHLD | 17 | ignore |
 | SIGCONT | 18 | continue (ignore if stopped) |
 | SIGSTOP | 19 | stop (cannot catch/block) |
 | SIGTSTP/SIGTTIN/SIGTTOU | 20–22 | stop |
-| SIGWINCH | 28 | ignore |
 | SIGURG  | 23 | ignore |
+| SIGVTALRM | 26 | terminate |
+| SIGPROF | 27 | terminate |
+| SIGWINCH | 28 | ignore |
 
 `NSIG` = 32 (signals 1–31). Signal 0 is never used.
 
@@ -72,6 +75,21 @@ For each pending signal (iterating 1..NSIG-1):
 - **Registered handler** — build a `struct sigframe` on the user stack, rewrite `pt_regs` so iretq enters the handler with RDI=sig, RSP=signal stack, RIP=handler.
 
 Blocked signals are skipped (unless SIGKILL or SIGSTOP). During handler execution, the delivered signal and `sa_mask` are added to `task_t.blocked`.
+
+## Interval Timers (`alarm` / `setitimer` / `getitimer`)
+
+POSIX 间隔定时器（`SYS_alarm`=85、`SYS_setitimer`=86、`SYS_getitimer`=87）在 x86_64 与 aarch64 双架构可用，产生三类定时信号：
+
+1. **`ITIMER_REAL` → `SIGALRM` (14)**：基于 `arch_clocksource_read_ns()` 单调时钟与内核 `timer_list_head` 队列，在 `TIMER_SOFTIRQ`（`do_timer`）中到期投递 `SIGALRM`，并按周期锚点（`itimer_next_anchor`）自动重装。`alarm(s)` 复用 `ITIMER_REAL`，按四舍五入整秒返回剩余时间。
+2. **`ITIMER_VIRTUAL` → `SIGVTALRM` (26)**：仅在用户态时钟 tick（`itimer_virt_prof_tick(cur, in_user=true)`）递减，睡眠不消耗预算，到期置位 `SIGVTALRM` 并按周期重装。
+3. **`ITIMER_PROF` → `SIGPROF` (27)**：在用户态与内核态时钟 tick（`itimer_virt_prof_tick`）均递减，睡眠不消耗预算，到期置位 `SIGPROF` 并按周期重装。
+
+`fork()` 清空子进程全部三类定时器；`execve()` 保留 `ITIMER_REAL`；进程退出（`itimer_task_exit`）卸载定时器节点。
+
+### 可中断等待判定与锁序
+
+- **可中断等待判定**：`wait_event_interruptible`、`nanosleep` 以及 lwIP 阻塞原语（`sys_arch_mbox_fetch` / `sys_arch_sem_wait`）仅在存在**未屏蔽**待决信号（或不可屏蔽的致命信号）时唤醒并返回 `-EINTR`，被 `sigprocmask` 屏蔽的信号不会提前打断等待。
+- **锁序**：`ITIMER_REAL` 队列操作与 `do_timer` 持 `timer_lock`（`spin_lock_irqsave`）；投递 `SIGALRM` 时在 `timer_lock` 内调用 `task_send_signal()`（持 `task_list_lock` / 目标 `owner_rq->rq_lock`）。严禁在持有 `task_list_lock` 或 `rq_lock` 时反向获取 `timer_lock`。
 
 ### SIGWINCH：显式派发到前台进程组
 

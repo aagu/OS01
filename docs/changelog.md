@@ -7,6 +7,12 @@
 
 ## 2026-11-28
 
+- feat(time,signal,net): **POSIX 间隔定时器（`alarm` / `setitimer` / `getitimer`）与可中断等待信号唤醒闭环**：
+  - **跨架构系统调用与 libc**：新增原生 `SYS_alarm`（85）、`SYS_setitimer`（86）、`SYS_getitimer`（87）及 x86_64 Linux 兼容映射；`libc` 补齐 `alarm` / `setitimer` / `getitimer` 声明与实现，aarch64 服务表同步由 71 增至 74 项。
+  - **三类定时器与生命周期**：`kernel/time/timer.c` 与 `kernel/time/itimer.c` 实现 `ITIMER_REAL`（单调时钟 + `TIMER_SOFTIRQ` + 周期锚点重装，投递 `SIGALRM`）、`ITIMER_VIRTUAL`（仅用户态 tick 计费，投递 `SIGVTALRM`）与 `ITIMER_PROF`（用户+内核态 tick 计费，投递 `SIGPROF`）；`fork()` 清空子进程定时器、`execve()` 保留 `ITIMER_REAL`、退出自动卸载。
+  - **可中断等待与网络恢复**：修正可中断等待队列及 lwIP `sys_arch_mbox_fetch` / `sys_arch_sem_wait` 的未屏蔽信号唤醒与 `-EINTR` 传播，支持阻塞 `recv`/`accept` 超时打断及 BusyBox `wget -T` 僵死传输恢复。
+  - **全量验证**：`test-host`、`test-static`、`OS01_SYSTEST=1 test-syscall`（159/159）、`KERNEL_SELFTEST=1 test-kernel-selftest`、`SUITE=phase-0`、`SUITE=network`（11/11，含 `sock_eintr`/`sock_accept_eintr`/`sock_masked`/`wget_stalled`）以及 aarch64 `itimer`（无诊断与 `ITIMER_ACCEPTANCE_TRACE=1` 1/2 核）、`product`（1/2/4/8 核）与 `MODE=smp` 全绿。
+
 - chore(rootfs,docs): **清理 BusyBox applet 悬空软链**：从 `config/rootfs.mk` 的 `ROOTFS_SYMLINKS` 撤掉未在 `config/busybox.config.in` 启用的 13 个悬空软链（`login`/`ps`/`mount`/`grep`/`sed`/`awk`/`xargs`/`tar`/`gzip`/`gunzip`/`ping`/`ifconfig`/`dmesg`），保留 19 个已启用 applet 软链；同步从 `docs/roadmap.md`、`docs/syscall/syscall.md`、`docs/libc/libc.md` 移除对应待决项。
 
 - feat(aarch64,usb): **aarch64 USB 大容量存储引导 + xHCI 控制器核心跨架构共用**（提交 `77e8b11e`、`525af567`）：

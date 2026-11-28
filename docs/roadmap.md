@@ -16,7 +16,7 @@
 | **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
-| **P5** | ABI 扩展 / 兼容性 | 12 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2` 已闭环） |
+| **P5** | ABI 扩展 / 兼容性 | 11 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 5 | 优先试做 ext2 宿主集成测试与 init 重启限流 |
 
 推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
@@ -98,9 +98,8 @@
 | x86_64 signal 帧 FPU 区 | `struct sigframe` 仅 200 B 通用寄存器 + blocked 掩码，无 x87/SSE 状态——handler 用 FP 会毁掉被打断上下文。aarch64 已闭环（816 B 帧含 `fp[528]@288`），本项为 x86_64 对齐任务 |
 | clone/pthread | 内核无 `SYS_clone`（Linux nr 56 直接映射到 `SYS_fork`）；libc 只声明 mutex 一族，无 `pthread_create` / 线程 / 条件变量 / 信号量 / 递归 mutex。**x86_64 线程上下文前置已闭环**（2026-11-24） |
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
-| alarm/setitimer | POSIX 定时器（busybox `timeout` 需要）——`alarm` 现为静默空桩，`setitimer`/`getitimer` 未实现 |
 | 作业控制（剩余） | SIGTSTP/SIGCONT 完整作业控制（bg/fg/jobs）——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符；控制终端与前台进程组完整语义 |
-| /proc 完善 | `/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失 |
+| /proc 完善 | `/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime（`task_t` 用户/内核 tick 记账前置已随 itimer 闭环）；`cmdline` 完全缺失 |
 | HTTPS/TLS | **HTTPS 能力本身已具备**（BusyBox 1.36 自带 TLS 客户端）；`libmbedtls.a` 已入库但 wget 不链接它。剩余二选一——接进 BusyBox，或改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线；**并补 guest 端 HTTPS 端到端验证**（当前无 guest 端 `wget https://` 实测证据） |
 | AF_UNIX/socketpair | `socketpair()` 是 ENOSYS 桩；内核 `socket_alloc()` **不校验 domain**，请求 `AF_UNIX` 会拿到 TCP/UDP socket 而非报错——**这是正确性缺口，不只是缺功能** |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决 |
@@ -167,6 +166,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **POSIX 间隔定时器（`alarm` / `setitimer` / `getitimer`）**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF` 跨 x86_64 与 aarch64 闭环，支持可中断等待 `EINTR` 与 BusyBox `wget -T`） | 11-28 | [changelog](changelog.md#2026-11-28) · [signal](signal/signal.md) |
 | **aarch64 USB 引导 + xHCI 核心跨架构共用**（QEMU `virt` 的 `qemu-xhci` + `usb-storage` 引导；`usba` 发布与 ESP GUID 选盘；`test-aarch64-usb-boot` 三组含 GUID 不匹配闭门负例） | 11-28 | [changelog](changelog.md#2026-11-28) · [driver](driver/driver.md#aarch64-usb--hid--显示接入2026-11-28) |
 | **RPi5 RP1 PCIe RC 接管 + xHCI 主机 + MSI-X 控制台 RX**（RC 间接配置与 Outbound ATU；真机 `source=25 intid=160 probe=ok`；真机 USB 根盘 → `init` → BusyBox ash） | 11-28 | [changelog](changelog.md#2026-11-28) · [USB 引导](driver/aarch64-usb-boot-qualification.md) · [RP1 IRQ](testing/aarch64-rp1-irq.md) |
 | **Cortex-A76（ARMv8.1-PAN）用户态写权限异常**（`SYS_getrandom` 改走内核缓冲回填；真机从 Data Abort 恢复到拉起 `init`） | 11-28 | [changelog](changelog.md#2026-11-28) |
