@@ -42,6 +42,8 @@ endif
 # OVMF_FIRMWARE directly — never the project-root disk.img compat copy and
 # never the source-tree boot/uefi/OVMF.fd.
 
+comma := ,
+
 # Shared QEMU argument groups. Variant flags are inserted between these
 # groups so the final argument order matches each original recipe.
 RUN_QEMU_BASE = $(QEMU_BIN) -M q35 -smp $(SMP) \
@@ -75,30 +77,31 @@ endif
 
 .PHONY: run run-kvm run-virtio run-usb debug
 
+# Shared x86 QEMU launch helper: keeps the exact argument order across
+# `run`, `run-kvm`, `run-virtio`, and `debug`.
+# $(1)=target $(2)=image $(3)=pre-net-flags $(4)=nic-device $(5)=post-args
+define _x86_run_rule
+$(1): $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(2) $(OVMF_FIRMWARE))
+	$$(call require_capability,rootfs)
+	$$(RUN_QEMU_BASE) $(3)-netdev user,id=net0 -device $(4),netdev=net0 $$(QEMU_STORAGE_ARGS) $$(QEMU_RNG_ARGS) $$(QEMU_COMMON_ARGS)$(5)
+endef
+
 # Capability-gated prerequisites reproduce the original
 # `$(if $(filter rootfs,...),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))` pattern
 # so a clean workspace still gets the disk image + firmware built first.
 ifdef AARCH64_UEFI_DISK
 run: run-aarch64-uefi
 else
-run:        $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS) -no-reboot
+$(eval $(call _x86_run_rule,run,$(NORMAL_IMAGE),,e1000, -no-reboot))
 endif
-run-kvm:    $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -accel kvm -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS) -no-reboot
-run-virtio: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -netdev user,id=net0 -device virtio-net-pci,disable-modern=on,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS)
+$(eval $(call _x86_run_rule,run-kvm,$(NORMAL_IMAGE),-accel kvm ,e1000, -no-reboot))
+$(eval $(call _x86_run_rule,run-virtio,$(NORMAL_IMAGE),,virtio-net-pci$(comma)disable-modern=on,))
 # USB-only manual diagnosis (USB boot plan Task 1, design §5.9): alias for `run BOOT_METHOD=usb`.
 run-usb:    $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
 	$(call require_capability,rootfs)
 	$(MAKE) --no-print-directory run BOOT_METHOD=usb
 debug: QEMU_IMAGE = $(DISK_IMG)
-debug:      $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(DISK_IMG) $(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
-	$(RUN_QEMU_BASE) -S -s -netdev user,id=net0 -device e1000,netdev=net0 $(QEMU_STORAGE_ARGS) $(QEMU_RNG_ARGS) $(QEMU_COMMON_ARGS)
+$(eval $(call _x86_run_rule,debug,$(DISK_IMG),-S -s ,e1000,))
 
 # ── aarch64 UEFI bring-up (uefi capability) ────────────
 # Targets are always defined so `make aarch64-uefi` under the default x86
@@ -314,24 +317,20 @@ endif
 # production case set (`positive`, P1 Task 4) or the fatal-owner fault
 # boot. Default positive. The resolution must also fire inside the
 # helper sub-makes, so the guard covers the helper target spellings.
-ifneq ($(filter test-aarch64,$(MAKECMDGOALS))$(findstring _test-aarch64-prep-sched-ap,$(MAKECMDGOALS))$(findstring _test-aarch64-run-sched-ap,$(MAKECMDGOALS)),)
-AP_SCHED_CASES_VALID := positive fatal-owner
-ifeq ($(AP_SCHED_CASE),)
-AP_SCHED_CASE := positive
+# $(1)=goal-substr $(2)=valid-var $(3)=case-var $(4)=default $(5)=valid-list
+define _aarch64_case_gate
+ifneq ($$(filter test-aarch64,$$(MAKECMDGOALS))$$(findstring _test-aarch64-prep-$(1),$$(MAKECMDGOALS))$$(findstring _test-aarch64-run-$(1),$$(MAKECMDGOALS)),)
+$(2) := $(5)
+ifeq ($$($(3)),)
+$(3) := $(4)
 endif
-ifeq ($(filter $(AP_SCHED_CASE),$(AP_SCHED_CASES_VALID)),)
-$(error invalid AP_SCHED_CASE='$(AP_SCHED_CASE)'; valid: $(AP_SCHED_CASES_VALID))
-endif
-endif
-ifneq ($(filter test-aarch64,$(MAKECMDGOALS))$(findstring _test-aarch64-prep-sched,$(MAKECMDGOALS))$(findstring _test-aarch64-run-sched,$(MAKECMDGOALS)),)
-SCHED_CASES_VALID := positive sp-top sp-low pc-low pc-data all
-ifeq ($(SCHED_CASE),)
-SCHED_CASE := all
-endif
-ifeq ($(filter $(SCHED_CASE),$(SCHED_CASES_VALID)),)
-$(error invalid SCHED_CASE='$(SCHED_CASE)'; valid: $(SCHED_CASES_VALID))
+ifeq ($$(filter $$($(3)),$$($(2))),)
+$$(error invalid $(3)='$$($(3))'; valid: $$($(2)))
 endif
 endif
+endef
+$(eval $(call _aarch64_case_gate,sched-ap,AP_SCHED_CASES_VALID,AP_SCHED_CASE,positive,positive fatal-owner))
+$(eval $(call _aarch64_case_gate,sched,SCHED_CASES_VALID,SCHED_CASE,all,positive sp-top sp-low pc-low pc-data all))
 # MODE=sched-wake: the P2 cross-CPU wakeup acceptance — the wake
 # variant owns kernel/image sched-wake trees via the controlled
 # sub-make (AARCH64_AP_SCHED_TEST=wake); no per-case selector (the
@@ -347,30 +346,16 @@ _test-aarch64-run-sched-wake:
 	  --image "$(call aarch64_variant_disk,sched-wake)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --elf "$(call aarch64_variant_kernel,sched-wake)" \
-	  --qemu "$(AARCH64_QEMU)" \
-	  --llvm-nm "$(AARCH64_NM)" \
-	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
-	  --log-dir "$(OS01_ROOT)/test-results/aarch64-sched-wake/$$(date -u +%Y%m%dT%H%M%S)-$$$$"
+	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-sched-wake/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 .PHONY: _test-aarch64-prep-sched-tick _test-aarch64-run-sched-tick
 _test-aarch64-run-sched-tick:
 	python3 qemutests/aarch64_sched_tick.py \
 	  --image "$(call aarch64_variant_disk,sched-tick)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --elf "$(call aarch64_variant_kernel,sched-tick)" \
-	  --qemu "$(AARCH64_QEMU)" \
-	  --llvm-nm "$(AARCH64_NM)" \
-	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
-	  --log-dir "$(OS01_ROOT)/test-results/aarch64-sched-tick/$$(date -u +%Y%m%dT%H%M%S)-$$$$"
+	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-sched-tick/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 
-ifneq ($(filter test-aarch64,$(MAKECMDGOALS))$(findstring _test-aarch64-prep-user-runtime,$(MAKECMDGOALS))$(findstring _test-aarch64-run-user-runtime,$(MAKECMDGOALS)),)
-USER_RUNTIME_CASES_VALID := irq asid smp migration product fp map-shared
-ifeq ($(USER_RUNTIME_CASE),)
-USER_RUNTIME_CASE := irq
-endif
-ifeq ($(filter $(USER_RUNTIME_CASE),$(USER_RUNTIME_CASES_VALID)),)
-$(error invalid USER_RUNTIME_CASE='$(USER_RUNTIME_CASE)'; valid: $(USER_RUNTIME_CASES_VALID))
-endif
-endif
+$(eval $(call _aarch64_case_gate,user-runtime,USER_RUNTIME_CASES_VALID,USER_RUNTIME_CASE,irq,irq asid smp migration product fp map-shared))
 .PHONY: _test-aarch64-prep-user-runtime _test-aarch64-run-user-runtime
 _test-aarch64-prep-user-runtime:
 ifeq ($(USER_RUNTIME_CASE),$(filter $(USER_RUNTIME_CASE),product fp map-shared))
@@ -446,19 +431,11 @@ ifeq ($(filter $(EXCEPTION_TRACE_CASE),$(EXCEPTION_TRACE_CASES_VALID)),)
 $(error invalid EXCEPTION_TRACE_CASE='$(EXCEPTION_TRACE_CASE)'; valid: $(EXCEPTION_TRACE_CASES_VALID))
 endif
 .PHONY: _test-aarch64-prep-exception-trace
-_test-aarch64-prep-exception-trace:
-ifeq ($(EXCEPTION_TRACE_CASE),all)
-	$(MAKE) --no-print-directory _test-aarch64-prep-exception-trace-read
-	$(MAKE) --no-print-directory _test-aarch64-prep-exception-trace-bad-fp
-	$(MAKE) --no-print-directory _test-aarch64-prep-exception-trace-task
-else
-	$(MAKE) --no-print-directory _test-aarch64-prep-exception-trace-$(EXCEPTION_TRACE_CASE)
-endif
+_test-aarch64-prep-exception-trace: $(foreach c,$(if $(filter all,$(EXCEPTION_TRACE_CASE)),read bad-fp task,$(EXCEPTION_TRACE_CASE)),_test-aarch64-prep-exception-trace-$(c))
+	@true
 .PHONY: _test-aarch64-prep-serror
-_test-aarch64-prep-serror:
-	$(MAKE) --no-print-directory _test-aarch64-prep-serror-el1t
-	$(MAKE) --no-print-directory _test-aarch64-prep-serror-el1h
-	$(MAKE) --no-print-directory _test-aarch64-prep-serror-el0t
+_test-aarch64-prep-serror: _test-aarch64-prep-serror-el1t _test-aarch64-prep-serror-el1h _test-aarch64-prep-serror-el0t
+	@true
 $(eval $(call _aarch64_prep,sched-wake,1,AARCH64_AP_SCHED_TEST=wake))
 $(eval $(call _aarch64_prep,sched-tick,1,AARCH64_SCHED_TICK_TEST=1))
 $(eval $(call _aarch64_prep,m3-probe,,))
@@ -919,7 +896,6 @@ $(1): $(if $(filter $(3),$(PROFILE_CAPABILITIES)),$(if $($(4)),_$(1)-run-$($(4))
 	@echo "  [$(1)] $$(if $$($(4)),$(4)=$$($(4)),full group: $(2))"
 endef
 
-comma := ,
 define _host_case_strict_init
 $(foreach kv,$(2),$(eval $(call _host_case_rule,$(1),$(word 1,$(subst :, ,$(kv))),$(1),$(word 2,$(subst :, ,$(kv))))))
 .PHONY: $(1) _$(1)-run-%
@@ -1413,6 +1389,15 @@ TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-lifecycle boot-irq-time boot-failure
 TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present gui gui-desktop
 TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-boot usb-hid
 
+# Shared doom asset gate + build (used by both test-qemu and _test-suite-prepare).
+# $(1)=exit-code
+define _doom_suite_build
+if [ "$(DOOM_ASSET_COUNT)" != "4" ]; then \
+  echo "ERROR: SUITE=doom requires all four DOOM_IWAD variables to be provided" >&2; exit $(1); \
+fi; \
+$(MAKE) MAKEOVERRIDES= DOOM_TEST=1 $(TEST_DOOM_IMAGE) || exit 1
+endef
+
 # Firmware remains a prerequisite for every suite. No image-path prereq:
 # the variant image is built by the recursive make below.
 test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
@@ -1447,10 +1432,7 @@ test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	    done; \
 	  done; \
 	elif [ "$(SUITE)" = "doom" ]; then \
-	  if [ "$(DOOM_ASSET_COUNT)" != "4" ]; then \
-	    echo "ERROR: SUITE=doom requires all four DOOM_IWAD variables to be provided" >&2; exit 1; \
-	  fi; \
-	  $(MAKE) MAKEOVERRIDES= DOOM_TEST=1 $(TEST_DOOM_IMAGE) || exit 1; \
+	  $(call _doom_suite_build,1); \
 	else \
 	  if [ "$(SUITE)" = "systest" ] && [ -n "$(CASE)" ]; then \
 	    case "$(CASE)" in *[!A-Za-z0-9_.-]*) echo "ERROR: CASE='$(CASE)' must match [A-Za-z0-9_.-]+ (see user/systest.c --list)" >&2; exit 2;; esac; \
@@ -1631,10 +1613,7 @@ _test-suite-prepare:
 	  echo "ERROR: _test-suite-prepare requires SUITE_ID=<id> and PREPARED_MANIFEST=<path>" >&2; exit 2; \
 	fi
 	@if [ "$(SUITE_ID)" = "doom" ]; then \
-	  if [ "$(DOOM_ASSET_COUNT)" != "4" ]; then \
-	    echo "ERROR: SUITE=doom requires all four DOOM_IWAD variables to be provided" >&2; exit 2; \
-	  fi; \
-	  $(MAKE) MAKEOVERRIDES= DOOM_TEST=1 $(TEST_DOOM_IMAGE) || exit 1; \
+	  $(call _doom_suite_build,2); \
 	else \
 	  $(MAKE) $(TEST_QEMU_FLAVOR_$(SUITE_ID)) image || exit 1; \
 	fi
