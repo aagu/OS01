@@ -1747,3 +1747,299 @@ void test_aslr_pie(void)
     CHECKF(exec_rc == 73, "aslr_pie_exec_compat",
            "rc=73", "expected rc=73 from /bin/aslr_b_exec, got %d", exec_rc);
 }
+
+// ── MAP_PRIVATE file-backed acceptance (T3, spec
+//    2026-11-28-dyn-libc-x86 §内核侧): the demand-fill path exists in
+//    trap.c but had no direct coverage.  These five cases pin the
+//    contract; any RED is a kernel behaviour gap (fix + case, per spec).
+// ─────────────────────────────────────────────────────────────
+
+// Deterministic 4 KiB page pattern shared by the fixtures below.
+static void fill_file_pattern(unsigned char *buf, size_t pages, size_t tail)
+{
+    for (size_t i = 0; i < pages; i++)
+        for (size_t j = 0; j < 4096; j++)
+            buf[i * 4096 + j] = (unsigned char)(i * 64 + (j & 0x3F));
+    for (size_t j = 0; j < tail; j++)
+        buf[pages * 4096 + j] = (unsigned char)(pages * 64 + (j & 0x3F));
+}
+
+// 1. EOF short read zero-fills the tail of the last page: a file of
+//    0x1800+0x37 bytes maps to a 0x2000 window; bytes [0x1837, 0x2000)
+//    must read as 0, file bytes compare exactly.
+void test_mmap_private_file_eof_tail(void)
+{
+    const char *path = "/tmp/t_priv_eof";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0) { FAIL("priv_eof_tail", "create failed errno=%d", errno); return; }
+    enum { FILE_LEN = 0x1800 + 0x37 };
+    unsigned char ref[FILE_LEN];
+    fill_file_pattern(ref, 0x1800 / 4096, 0x37);
+    if (write(fd, ref, FILE_LEN) != FILE_LEN) {
+        FAIL("priv_eof_tail", "write failed errno=%d", errno);
+        close(fd); unlink(path); return;
+    }
+    close(fd);
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0) { FAIL("priv_eof_tail", "reopen failed errno=%d", errno); unlink(path); return; }
+    unsigned char *m = mmap(NULL, 0x2000, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) { FAIL("priv_eof_tail", "mmap failed errno=%d", errno); unlink(path); return; }
+
+    volatile unsigned char *p = (volatile unsigned char *)m;
+    int ok = 1;
+    for (uint64_t off = 0; off < 0x2000 && ok; off++) {
+        unsigned char want = (off < FILE_LEN) ? ref[off] : 0;
+        if (p[off] != want) {
+            FAIL("priv_eof_tail", "byte %#lx: got %#x want %#x",
+                 (unsigned long)off, p[off], want);
+            ok = 0;
+        }
+    }
+    CHECK3(ok, "priv_eof_tail_zero_fill",
+           "EOF short read zero-fills the last page tail");
+    munmap(m, 0x2000);
+    unlink(path);
+}
+
+// 2. Writes to a private file mapping never reach the file, and a fresh
+//    remap re-fills the original bytes (dirty pages are process-private).
+void test_mmap_private_file_write_isolated(void)
+{
+    const char *path = "/tmp/t_priv_write";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0) { FAIL("priv_write_isolated", "create failed errno=%d", errno); return; }
+    unsigned char ref[0x2000];
+    fill_file_pattern(ref, 2, 0);
+    if (write(fd, ref, sizeof(ref)) != (ssize_t)sizeof(ref)) {
+        FAIL("priv_write_isolated", "write failed errno=%d", errno);
+        close(fd); unlink(path); return;
+    }
+    close(fd);
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0) { FAIL("priv_write_isolated", "reopen failed errno=%d", errno); unlink(path); return; }
+    unsigned char *m = mmap(NULL, 0x2000, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) { FAIL("priv_write_isolated", "mmap failed errno=%d", errno); unlink(path); return; }
+    volatile unsigned char *p = (volatile unsigned char *)m;
+    p[0] = 0xEE; p[0x1234] = 0xDD; p[0x1FFF] = 0xCC;
+
+    int ok_file = 1;
+    fd = open(path, O_RDONLY);
+    unsigned char back[0x2000];
+    if (fd < 0 || read(fd, back, sizeof(back)) != (ssize_t)sizeof(back))
+        ok_file = 0;
+    if (fd >= 0) close(fd);
+    for (size_t i = 0; i < sizeof(ref) && ok_file; i++)
+        if (back[i] != ref[i]) ok_file = 0;
+    CHECK3(ok_file, "priv_write_file_untouched",
+           "mapped writes do not modify the file");
+
+    munmap(m, 0x2000);
+    fd = open(path, O_RDONLY);
+    if (fd < 0) { FAIL("priv_write_isolated", "reopen2 failed errno=%d", errno); unlink(path); return; }
+    unsigned char *m2 = mmap(NULL, 0x2000, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m2 == MAP_FAILED) { FAIL("priv_write_isolated", "remap failed errno=%d", errno); unlink(path); return; }
+    volatile unsigned char *q = (volatile unsigned char *)m2;
+    int ok_fresh = q[0] == ref[0] && q[0x1234] == ref[0x1234]
+                && q[0x1FFF] == ref[0x1FFF];
+    CHECK3(ok_fresh, "priv_write_remap_original",
+           "fresh remap re-fills original bytes (dirty page was private)");
+    munmap(m2, 0x2000);
+    unlink(path);
+}
+
+// 3. fork isolation with the review-pinned choreography: shared baseline
+//    BEFORE fork, parent writes A and notifies, child must still see the
+//    baseline (a shared page would show A here), child writes B and
+//    notifies, parent re-checks A.  Both sides then re-open the file
+//    through INDEPENDENT descriptors (a forked fd shares the file_t
+//    offset; reading through the inherited descriptor would race the
+//    shared offset) and assert the original content.
+void test_mmap_private_file_fork_isolation(void)
+{
+    const char *path = "/tmp/t_priv_fork";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0) { FAIL("priv_fork_isolation", "create failed errno=%d", errno); return; }
+    unsigned char ref[0x2000];
+    fill_file_pattern(ref, 2, 0);
+    if (write(fd, ref, sizeof(ref)) != (ssize_t)sizeof(ref)) {
+        FAIL("priv_fork_isolation", "write failed errno=%d", errno);
+        close(fd); unlink(path); return;
+    }
+    close(fd);
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0) { FAIL("priv_fork_isolation", "reopen failed errno=%d", errno); unlink(path); return; }
+    unsigned char *m = mmap(NULL, 0x2000, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) { FAIL("priv_fork_isolation", "mmap failed errno=%d", errno); unlink(path); return; }
+    volatile unsigned char *p = (volatile unsigned char *)m;
+    p[0] = 0x11; p[0x1005] = 0x22;              /* shared baseline */
+
+    int pc[2], cp[2];
+    if (pipe(pc) < 0 || pipe(cp) < 0) {
+        FAIL("priv_fork_isolation", "pipe failed errno=%d", errno);
+        munmap(m, 0x2000); unlink(path); return;
+    }
+
+    int64_t pid = fork();
+    if (pid < 0) {
+        FAIL("priv_fork_isolation", "fork failed errno=%d", errno);
+        close(pc[0]); close(pc[1]); close(cp[0]); close(cp[1]);
+        munmap(m, 0x2000); unlink(path); return;
+    }
+
+    if (pid == 0) {
+        close(pc[1]); close(cp[0]);
+        char sig;
+        if (read(pc[0], &sig, 1) != 1) _exit(10);   /* parent wrote A */
+        /* Step 2: the page must still show the fork-time baseline —
+         * if parent's A is visible here, the page was wrongly shared. */
+        if (p[0] != 0x11 || p[0x1005] != 0x22) _exit(11);
+        p[0] = 0x33; p[0x1005] = 0x44;              /* child writes B */
+        if (write(cp[1], "b", 1) != 1) _exit(12);
+        /* Independent reopen: original content, baseline never written. */
+        int f2 = open(path, O_RDONLY);
+        unsigned char back[0x2000];
+        if (f2 < 0 || read(f2, back, sizeof(back)) != (ssize_t)sizeof(back))
+            _exit(13);
+        close(f2);
+        for (size_t i = 0; i < sizeof(ref); i++)
+            if (back[i] != ref[i]) _exit(14);
+        _exit(0);
+    }
+
+    close(pc[0]); close(cp[1]);
+    p[0] = 0xAA; p[0x1005] = 0xBB;                  /* Step 1: A */
+    if (write(pc[1], "a", 1) != 1) FAIL("priv_fork_isolation", "signal A failed");
+    char sig;
+    int64_t got = read(cp[0], &sig, 1);             /* wait for B */
+    close(pc[1]); close(cp[0]);
+    CHECKF(got == 1, "priv_fork_child_sync",
+           "child reported B", "child sync read rc=%ld errno=%d",
+           (long)got, got < 0 ? errno : 0);
+    int ok_parent = (p[0] == 0xAA) && (p[0x1005] == 0xBB);
+    CHECK3(ok_parent, "priv_fork_parent_sees_A_only",
+           "parent sees A after child's B (no page sharing)");
+
+    int status = 0;
+    int64_t w = waitpid(pid, &status, 0);
+    CHECKF(w == pid && status == 0,
+           "priv_fork_child_baseline_and_file",
+           "child rc=0", "child saw A pre-fork or file dirty: waited=%ld status=%#x",
+           (long)w, status);
+
+    /* Parent-side independent reopen (offset race avoided). */
+    int f2 = open(path, O_RDONLY);
+    unsigned char back[0x2000];
+    int ok_file = f2 >= 0
+               && read(f2, back, sizeof(back)) == (ssize_t)sizeof(back);
+    if (f2 >= 0) close(f2);
+    for (size_t i = 0; i < sizeof(ref) && ok_file; i++)
+        if (back[i] != ref[i]) ok_file = 0;
+    CHECK3(ok_file, "priv_fork_file_original",
+           "baseline/A/B never reached the file");
+    munmap(m, 0x2000);
+    unlink(path);
+}
+
+// 4. mprotect R->W on a resident private-file page rewrites the PTE:
+//    an in-place write must succeed after the upgrade and stay private.
+void test_mmap_private_file_mprotect_rw_upgrade(void)
+{
+    const char *path = "/tmp/t_priv_upgrade";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0) { FAIL("priv_rw_upgrade", "create failed errno=%d", errno); return; }
+    unsigned char ref[0x1000];
+    fill_file_pattern(ref, 1, 0);
+    if (write(fd, ref, sizeof(ref)) != (ssize_t)sizeof(ref)) {
+        FAIL("priv_rw_upgrade", "write failed errno=%d", errno);
+        close(fd); unlink(path); return;
+    }
+    close(fd);
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0) { FAIL("priv_rw_upgrade", "reopen failed errno=%d", errno); unlink(path); return; }
+    unsigned char *m = mmap(NULL, 0x1000, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) { FAIL("priv_rw_upgrade", "mmap failed errno=%d", errno); unlink(path); return; }
+    volatile unsigned char *p = (volatile unsigned char *)m;
+    unsigned char touched = p[0x800];               /* resident, RO PTE */
+
+    if (mprotect(m, 0x1000, PROT_READ | PROT_WRITE) != 0) {
+        FAIL("priv_rw_upgrade", "mprotect failed errno=%d", errno);
+        munmap(m, 0x1000); unlink(path); return;
+    }
+    p[0x800] = 0xEE;                                /* in-place write */
+    int ok_write = p[0x800] == 0xEE && touched == ref[0x800];
+    CHECK3(ok_write, "priv_rw_upgrade_inplace_write",
+           "resident RO page accepts writes after R->W upgrade");
+
+    int ok_file = 1;
+    int f2 = open(path, O_RDONLY);
+    unsigned char back[0x1000];
+    if (f2 < 0 || read(f2, back, sizeof(back)) != (ssize_t)sizeof(back))
+        ok_file = 0;
+    if (f2 >= 0) close(f2);
+    for (size_t i = 0; i < sizeof(ref) && ok_file; i++)
+        if (back[i] != ref[i]) ok_file = 0;
+    CHECK3(ok_file, "priv_rw_upgrade_file_untouched",
+           "upgraded private write stays off the file");
+    munmap(m, 0x1000);
+    unlink(path);
+}
+
+// 5. A whole-window PROT_NONE private file mapping kills any access
+//    with SIGSEGV (same retry shape as the write-ro fault case).
+static void trap_priv_prot_none(void)
+{
+    const char *path = "/tmp/t_priv_none";
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) _exit(20);
+    unsigned char *m = mmap(NULL, 0x1000, PROT_NONE, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) _exit(21);
+    volatile unsigned char *p = (volatile unsigned char *)m;
+    unsigned char c = p[0x400];                     /* must SIGSEGV */
+    (void)c;
+    _exit(0);
+}
+
+void test_mmap_private_file_prot_none_guard(void)
+{
+    const char *path = "/tmp/t_priv_none";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0) { FAIL("priv_prot_none", "create failed errno=%d", errno); return; }
+    unsigned char ref[0x1000];
+    fill_file_pattern(ref, 1, 0);
+    if (write(fd, ref, sizeof(ref)) != (ssize_t)sizeof(ref)) {
+        FAIL("priv_prot_none", "write failed errno=%d", errno);
+        close(fd); unlink(path); return;
+    }
+    close(fd);
+
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        int64_t pid = fork();
+        if (pid < 0) { FAIL("priv_prot_none", "fork failed"); unlink(path); return; }
+        if (pid == 0) trap_priv_prot_none();
+        int st = 0;
+        int64_t waited = waitpid(pid, &st, 0);
+        CHECKF(waited == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV,
+               "priv_prot_none_sigsegv", "pid=%ld status=%#x",
+               "want waited==pid && SIGSEGV, pid=%ld waited=%ld status=%#x",
+               (long)pid, (long)waited, st);
+    }
+    unlink(path);
+}

@@ -488,6 +488,13 @@ static const test_case_t tests[] = {
 #endif
     {"fixed_file_replace",     "munmap hole + MAP_FIXED file", test_fixed_file_replace, 1, 0},
 #if defined(__x86_64__)
+    {"mmap_private_file_eof_tail",   "MAP_PRIVATE file EOF tail",  test_mmap_private_file_eof_tail,             1, 0},
+    {"mmap_private_file_write_iso",  "MAP_PRIVATE file write isolation", test_mmap_private_file_write_isolated,  1, 0},
+    {"mmap_private_file_fork_iso",   "MAP_PRIVATE file fork isolation",  test_mmap_private_file_fork_isolation,   1, 0},
+    {"mmap_private_file_rw_upgrade", "MAP_PRIVATE file mprotect R->W",   test_mmap_private_file_mprotect_rw_upgrade, 1, 0},
+    {"mmap_private_file_prot_none",  "MAP_PRIVATE file PROT_NONE", test_mmap_private_file_prot_none_guard,      1, 0},
+#endif
+#if defined(__x86_64__)
     {"fb_fixed_replace",       "framebuffer MAP_FIXED replace", test_fb_fixed_replace, 1, 0},
 #endif
     {"aslr_mmap_exec_randomized", "aslr mmap exec randomized", test_aslr_mmap_exec_randomized, 1, 0},
