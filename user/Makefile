@@ -215,7 +215,14 @@ $(DATE_DYN_ELF): $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
 		-o $@ $(CRT0_OBJ) $(DATE_DYN_OBJ) $(T3_LIBC_LOCAL)
 	$(OBJ_CPY) --strip-debug $@
 
+# Ship the runtime whenever the sysroot carries libc.so - every real
+# build does (install-libs publishes it before the user build runs).
+# Hand-rolled bare trees (the test_user_build fixture: empty libc.a,
+# no libc.so) skip the runtime gracefully instead of failing the date
+# link against symbols no stub defines.
+ifneq ($(wildcard $(T3_LIBC_SO)),)
 INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL) $(DATE_DYN_ELF)
+endif
 
 ifeq ($(OS01_SYSTEST),1)
 ifneq ($(USER_ARCH),aarch64)

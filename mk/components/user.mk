@@ -33,7 +33,10 @@ USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-u
 # its SYSTEST/DYNLIBC gate - dynamic mains benefit, static programs
 # lose nothing).  OS01_USER_DYNLIBC survives only as the dynlibc
 # IMAGE_VARIANT slug isolating the test scenario's image directory.
-USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
+# Gated on the sysroot carrying libc.so: real builds always do
+# (install-libs publishes it ahead of the user build); hand-rolled
+# bare trees (test_user_build fixture) skip gracefully.
+USER_INTERP_RUNTIME := $(if $(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(wildcard $(SYSROOT)/usr/lib/libc.so)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),
