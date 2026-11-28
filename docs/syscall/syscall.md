@@ -337,19 +337,6 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 | **AF_UNIX / socketpair** | `socketpair()` 是 `ENOSYS` 桩（`libc/unistd/net_stubs.c:45-48`）；内核 `socket_alloc()` **不校验 domain**（`kernel/net/socket.c:64` 的 `socket_alloc(domain, type, protocol)`，`:67-71` 的 switch 只按 `SOCK_STREAM`/`SOCK_DGRAM` 映射 TCP/UDP，`:81` 把 `domain` 原样存入 `s->domain`），上层 `do_socket()`（`:118-128`）同样不校验——请求 `AF_UNIX` 会拿到 TCP/UDP socket 而不是报错。**这是正确性缺口，不只是缺功能** | `AF_UNIX` 域校验与实现 + `socketpair()` |
 | **HTTPS / TLS** | **HTTPS 能力本身已具备**：`CONFIG_TLS=y`（`config/busybox.config.in:980`）启用 BusyBox 1.36 **自带**的 TLS 客户端（`networking/tls.c` + `tls_{aes,rsa,fe,pstm}*.c`，非 OpenSSL/mbedTLS 后端），`CONFIG_FEATURE_WGET_HTTPS=y`（`:994`）时 `wget` 直接走 `tls_handshake()`；`libmbedtls.a` 已入库 sysroot（`mk/components/sysroot.mk:197`）但 **wget 并不链接它**（BusyBox 链接行 `mk/components/user.mk:145` 无 `-lmbedtls`，OS01 自有构建文件全树无 `-lmbedtls`）；ASLR-B 只把该归档的构建 flag 改为 `-fPIE -mcmodel=small -mno-red-zone`（`mk/components/sysroot.mk:145`），它仍是静态 `.a` 且**依旧未被链接** | 二选一：把 mbedTLS 真正接进 BusyBox，或明确改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线；**并补 HTTPS 端到端验证**——当前**无 guest 端 `wget https://` 实测证据**（guest 网络测试走 `http://`，`user/nettest.c:224`；`qemutests/build_contract.sh` 的 HTTPS 分支是宿主侧假 wget 夹具，只断言下载 URL 前缀，不构成 guest 端到端证据） |
 
-### BusyBox applet 悬空软链
-
-⚠️ **`config/busybox.config.in` 在 grep/sed/awk/xargs/tar/dmesg 这六个中只启用了 find**
-（`CONFIG_FIND=y`，`:451`；其余六个均为 `# CONFIG_* is not set`：grep `:483` / sed `:426` / awk `:417` /
-xargs `:487` / tar `:186` / dmesg `:609`）——生成的 `applet_tables.h` 里也没有这些 applet。
-
-**连带缺陷**：`config/rootfs.mk:32` 的 `ROOTFS_SYMLINKS` 仍创建 `/bin/grep`、`/bin/sed`、`/bin/awk`、`/bin/xargs`、
-`/bin/tar`、`/bin/dmesg` 等软链，执行时得到 "applet not found"（悬空软链）。
-**待决：启用这些 applet 还是撤掉对应软链**。
-
-> 2026-11-28 的 `fix(busybox,libc): enable ls filename sorting and add strcoll` 只打开
-> `CONFIG_FEATURE_LS_SORTFILES`（`:283`）并补 libc `strcoll`，**未触及这六个 applet**——悬空软链问题未闭环。
-
 ### libc 侧相关缺口
 
 POSIX 正则引擎未实现（`libc/include/regex.h` 为桩头，`regcomp`/`regexec` 全空转）、`glob` 为返回

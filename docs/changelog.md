@@ -7,6 +7,8 @@
 
 ## 2026-11-28
 
+- chore(rootfs,docs): **清理 BusyBox applet 悬空软链**：从 `config/rootfs.mk` 的 `ROOTFS_SYMLINKS` 撤掉未在 `config/busybox.config.in` 启用的 13 个悬空软链（`login`/`ps`/`mount`/`grep`/`sed`/`awk`/`xargs`/`tar`/`gzip`/`gunzip`/`ping`/`ifconfig`/`dmesg`），保留 19 个已启用 applet 软链；同步从 `docs/roadmap.md`、`docs/syscall/syscall.md`、`docs/libc/libc.md` 移除对应待决项。
+
 - feat(aarch64,usb): **aarch64 USB 大容量存储引导 + xHCI 控制器核心跨架构共用**（提交 `77e8b11e`、`525af567`）：
   - **xHCI 核心跨架构共用**：`kernel/driver/xhci.c` 由 x86_64 专属实现改为架构中立控制器核心；新增 `kernel/driver/xhci_dma.c`（可复用 DMA 描述符环）与 `kernel/driver/xhci_pci.c`（PCI 前端，`xhci_pci_probe_aarch64()` 派发）；`xhci_hub.c` / `xhci_msc.c` / `usb_msc.c` 同步适配，`kernel/arch/aarch64/driver/rp1_xhci.c` 补 aarch64 侧 DWC3 接入。
   - **QEMU `virt` 引导闭环**：QEMU 挂 `qemu-xhci` + `usb-storage`，UEFI ESP GUID 交接后内核按 BOT（协议 0x50）发布 `usba` 块设备并挂载 `root=usba2 boot=usba1`；场景 `drivers.usb.aarch64.boot`（`qemutests/aarch64_usb_boot.py`，runner `test-aarch64-usb-boot`）覆盖 USB-only、USB+virtio 双盘与 wrong-ESP-type 负例（GUID 不匹配 `rc=-2` 闭门，不进 shell）。

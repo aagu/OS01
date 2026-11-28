@@ -103,7 +103,6 @@
 | /proc 完善 | `/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失 |
 | HTTPS/TLS | **HTTPS 能力本身已具备**（BusyBox 1.36 自带 TLS 客户端）；`libmbedtls.a` 已入库但 wget 不链接它。剩余二选一——接进 BusyBox，或改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线；**并补 guest 端 HTTPS 端到端验证**（当前无 guest 端 `wget https://` 实测证据） |
 | AF_UNIX/socketpair | `socketpair()` 是 ENOSYS 桩；内核 `socket_alloc()` **不校验 domain**，请求 `AF_UNIX` 会拿到 TCP/UDP socket 而非报错——**这是正确性缺口，不只是缺功能** |
-| BusyBox applet 悬空软链 | grep/sed/awk/xargs/tar/dmesg 六个 applet 只启用了 find，而 `config/rootfs.mk` 仍创建对应 `/bin/*` 软链 → "applet not found"。**待决：启用这些 applet 还是撤掉对应软链** |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决 |
 
 ## 其他 OS 设计借鉴

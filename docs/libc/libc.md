@@ -198,7 +198,7 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 | 14 | **`fnmatch` 只消费 `FNM_NOESCAPE`** | `fnmatch` 已实现（`*` / `?` / `[]`），但 `libc/string/fnmatch.c:12` 的 `(void)flags;` 注释明说「most flags not supported」，**实际只有 `FNM_NOESCAPE` 被消费**（消费点在 `:55` 的 `*p == '\\' && !(flags & FNM_NOESCAPE)`），其余 flags 全忽略。 |
 
 > 与 syscall 侧的对应缺口（`rt_sigaction`、`clone`/`SYS_clone`、FIFO `mkfifo`、`alarm`/`setitimer`、
-> `/proc/<pid>/stat` 与 `cmdline`、用户态 `mount` 入口、`AF_UNIX`/`socketpair`、BusyBox applet 悬空软链）
+> `/proc/<pid>/stat` 与 `cmdline`、用户态 `mount` 入口、`AF_UNIX`/`socketpair`）
 > 统一记在 [`../syscall/syscall.md`](../syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)。
 
 ---
