@@ -24,10 +24,21 @@
 #include <stdbool.h>
 
 /* Minimal task surface (test_platform.h does not define task_t):
- * accounting.c only ever touches runtime_ticks and compares the task
- * pointer against the CPU's idle pointer. */
+ * accounting.c touches runtime_ticks, flags, utime_ticks, stime_ticks,
+ * and itimer_virt_prof_tick touches it_virt/prof_* and signal. */
+#ifndef PF_KTHREAD
+#define PF_KTHREAD (1 << 0)
+#endif
 typedef struct task_struct {
     uint64_t runtime_ticks;
+    uint64_t flags;
+    uint64_t signal;
+    uint64_t utime_ticks;
+    uint64_t stime_ticks;
+    uint64_t it_virt_expire_ticks;
+    uint64_t it_virt_interval_ticks;
+    uint64_t it_prof_expire_ticks;
+    uint64_t it_prof_interval_ticks;
 } task_t;
 
 #ifdef TEST_PLATFORM_H

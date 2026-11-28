@@ -61,7 +61,7 @@ void sched_accounting_cpu_start(unsigned cpu, unsigned hz, bool started);
  * Inert until accounting_ready && scheduler_ok && an idle task is
  * published && the CPU's tick source is valid. Unclassifiable ticks
  * leave CPU counters and task runtime unchanged. */
-void sched_account_tick(void);
+void sched_account_tick(bool in_user);
 
 /* Copy one CPU's counters into *out.  Returns 0 on success, -EINVAL
  * for an invalid CPU id or NULL out.  Never modifies the counters. */

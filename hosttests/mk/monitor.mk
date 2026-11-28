@@ -56,6 +56,24 @@ $(TEST_BLD)/test_monitor_accounting.elf: $(TEST_BLD)/test_monitor_accounting.o \
 		$(TEST_BLD)/accounting_production.o
 	$(HOST_CC) -o $@ $^
 
+$(TEST_BLD)/itimer_acc_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c \
+		$(TEST_MOCK)/accounting_test_runtime.h \
+		$(TESTS_DIR)/kernel/include/time/itimer.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ACC_PROD_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/test_itimer_accounting.o: $(TEST_CASES)/test_itimer_accounting.c \
+		$(TEST_MOCK)/accounting_test_runtime.h \
+		$(TESTS_DIR)/kernel/include/sched/accounting.h \
+		$(TESTS_DIR)/kernel/include/time/itimer.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FRAMEWORK_INC) $(ACC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/test_itimer_accounting.elf: $(TEST_BLD)/test_itimer_accounting.o \
+		$(TEST_BLD)/accounting_production.o \
+		$(TEST_BLD)/itimer_acc_itimer.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
 .PHONY: test-monitor-accounting
 test-monitor-accounting: $(TEST_BLD)/test_monitor_accounting.elf
 	$<

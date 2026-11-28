@@ -45,7 +45,7 @@ bool aarch64_sched_tick_start(void);
 /* One local scheduler tick on the CALLING CPU.  Called ONLY from the
  * CNTP interrupt handler (IRQs masked).  Never schedules, never
  * switches, never allocates, never formats a log line. */
-void aarch64_sched_tick(void);
+void aarch64_sched_tick(bool in_user);
 
 /* Is the local scheduler tick of CPU @cpu really running?  READ-ONLY:
  * it never arms, rearms or touches a register.  Returns false for an

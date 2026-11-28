@@ -109,12 +109,18 @@ static void reset_fixture_cpu(unsigned cpu)
     test_lock_acquires = 0;
 }
 
+void itimer_virt_prof_tick(task_t *cur, bool in_user)
+{
+    (void)cur;
+    (void)in_user;
+}
+
 /* N ticks with `cur` as the interrupted task. */
 static void run_ticks(unsigned n, task_t *cur)
 {
     accounting_test_current = cur;
     for (unsigned i = 0; i < n; i++)
-        sched_account_tick();
+        sched_account_tick(false);
 }
 
 /* Mode 1 identifies the real tick writer's lock. Mode 2 injects ticks

@@ -48,6 +48,7 @@
 #define OS01_AARCH64_DTB_H       /* <arch/aarch64/dtb.h>    CNTP PPI       */
 #define OS01_AARCH64_SMP_H       /* <arch/aarch64/smp.h>    admission mask */
 #define _KERNEL_CLOCKEVENT_H     /* <time/clockevent.h>     tick_handler   */
+#define OS01_TICK_HZ 100ULL
 #define _KERNEL_LOG_H            /* <log/log.h>              log_*          */
 #define _ARCH_CPU_H              /* <arch/cpu.h>             arch facade    */
 #define _ARCH_IRQ_H              /* <arch/irq.h>             IRQ helpers    */
@@ -100,6 +101,10 @@ rbtree_node_t *rbtree_insert(rbtree_root_t *root, rbtree_node_t *node,
 void rbtree_erase(rbtree_root_t *root, rbtree_node_t *node);
 rbtree_node_t *rbtree_first(rbtree_root_t *root);
 
+#ifndef PF_KTHREAD
+#define PF_KTHREAD (1 << 0)
+#endif
+
 /* ── Reduced task_t (the fields the exercised code touches) ────── */
 typedef struct task_struct {
     rbtree_node_t rb_node;
@@ -112,6 +117,13 @@ typedef struct task_struct {
     uint32_t state;
     uint32_t cpu;
     uint32_t flags;
+    uint64_t signal;
+    uint64_t utime_ticks;
+    uint64_t stime_ticks;
+    uint64_t it_virt_expire_ticks;
+    uint64_t it_virt_interval_ticks;
+    uint64_t it_prof_expire_ticks;
+    uint64_t it_prof_interval_ticks;
 } task_t;
 
 /* ── Lock surface with a nesting recorder ────────────────────────
@@ -182,7 +194,10 @@ void update_curr(task_t *task);
 bool arch_tick_start(void);
 
 /* ── Machine boundary ──────────────────────────────────────────── */
-struct pt_regs;
+#define _KERNEL_ARCH_REGS_FACADE_H
+typedef struct pt_regs {
+    uint64_t spsr_el1;
+} pt_regs_t;
 
 typedef void (*gic_handler_fn)(uint32_t intid, uint64_t param,
                                struct pt_regs *regs);
@@ -196,7 +211,7 @@ void     cntp_isb(void);
 int      gic_register_handler(uint32_t intid, gic_handler_fn fn,
                               uint64_t param, const char *name);
 uint32_t dtb_cntp_ppi(void);
-void     tick_handler(void);
+void     tick_handler(bool in_user);
 
 /* ── Log surface ───────────────────────────────────────────────── */
 void aarch64_timer_mock_log(const char *level, const char *fmt, ...);
@@ -420,8 +435,9 @@ uint32_t dtb_cntp_ppi(void)
     return aarch64_timer_mock_ppi;
 }
 
-void tick_handler(void)
+void tick_handler(bool in_user)
 {
+    (void)in_user;
     aarch64_timer_mock_tick_calls++;
 }
 

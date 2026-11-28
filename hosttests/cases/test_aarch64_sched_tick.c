@@ -262,6 +262,12 @@ static void task2_start_ticks(void)
 
 /* ── Task 2: an early tick never reads `current` ──────────────── */
 
+void itimer_virt_prof_tick(task_t *cur, bool in_user)
+{
+    (void)cur;
+    (void)in_user;
+}
+
 static void early_tick_never_reads_current(void)
 {
     aarch64_timer_mock_reset();
@@ -272,7 +278,7 @@ static void early_tick_never_reads_current(void)
     /* Before the initialization the tick is completely inert: it must
      * not read `current` and must not touch the accounting locks (they
      * do not exist yet). */
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(0, mock_current_reads);
     assert_eq(0, mock_lock_ops);
 
@@ -339,7 +345,7 @@ static void busy7_idle5(void)
     mock_sched_current = &g_busy;
 
     for (int i = 0; i < 7; i++)
-        aarch64_sched_tick();
+        aarch64_sched_tick(false);
 
     struct cpu_usage_snapshot snap;
     assert_eq(0, sched_accounting_read(1, &snap));
@@ -351,7 +357,7 @@ static void busy7_idle5(void)
     /* Five idle ticks: the idle task is never charged. */
     mock_sched_current = &g_idle[1];
     for (int i = 0; i < 5; i++)
-        aarch64_sched_tick();
+        aarch64_sched_tick(false);
 
     assert_eq(0, sched_accounting_read(1, &snap));
     assert_eq(7, snap.busy_ticks);
@@ -381,17 +387,17 @@ static void deadline_and_pending(void)
     percpu_data[1].need_resched = 0;
 
     /* Before the deadline no reschedule is requested. */
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(0, (int)percpu_data[1].need_resched);
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(0, (int)percpu_data[1].need_resched);
 
     /* The deadline is reached: the request is published. */
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(1, (int)percpu_data[1].need_resched);
 
     /* A pending request is never cleared by the tick. */
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(1, (int)percpu_data[1].need_resched);
     assert_eq(4, g_busy.vruntime);
 }
@@ -408,14 +414,14 @@ static void bsp_idle_requests_scan_ap_idle_does_not(void)
     mock_sched_this_cpu = &percpu_data[0];
     mock_sched_current = &g_idle[0];
     percpu_data[0].need_resched = 0;
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(1, (int)percpu_data[0].need_resched);
 
     /* The AP: an idle tick must NOT request a schedule. */
     mock_sched_this_cpu = &percpu_data[1];
     mock_sched_current = &g_idle[1];
     percpu_data[1].need_resched = 0;
-    aarch64_sched_tick();
+    aarch64_sched_tick(false);
     assert_eq(0, (int)percpu_data[1].need_resched);
 }
 

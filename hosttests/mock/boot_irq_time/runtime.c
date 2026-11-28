@@ -45,7 +45,7 @@ apic_info_t apic_info;
 void lapic_eoi(void) {}
 /* accounting / lapic premeasure boundaries for time.c and tick.c */
 unsigned long boot2_account_tick_calls;
-void sched_account_tick(void) { boot2_account_tick_calls++; }
+void sched_account_tick(bool in_user) { (void)in_user; boot2_account_tick_calls++; }
 void sched_accounting_cpu_start(uint32_t cpu, uint32_t hz, bool ok)
 { (void)cpu; (void)hz; (void)ok; boot2_account_tick_calls++; }
 void serial_poll(void) {}

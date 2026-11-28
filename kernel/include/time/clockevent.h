@@ -1,6 +1,7 @@
 #ifndef _KERNEL_CLOCKEVENT_H
 #define _KERNEL_CLOCKEVENT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* Shared scheduler/timer tick frequency (Hz):
@@ -13,9 +14,9 @@
 // 接管，失败则回退 PIT。
 void tick_start(void);
 
-// 统一 tick 语义（arch IRQ handler 调用，无参）：jiffies++ → poll 扫描
-// （deadline 纳秒比较）→ need_resched → watchdog → TIMER_SIRQ。EOI 由各
-// arch handler 负责。
-void tick_handler(void);
+// 统一 tick 语义（arch IRQ handler 调用，in_user 表示被中断上下文是否为用户态）：
+// jiffies++ → poll 扫描（deadline 纳秒比较）→ accounting（x86 BSP）→ need_resched
+// → watchdog → TIMER_SIRQ。EOI 由各 arch handler 负责。
+void tick_handler(bool in_user);
 
 #endif

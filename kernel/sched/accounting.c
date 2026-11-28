@@ -36,6 +36,7 @@
 #include <sched/accounting.h>
 #include <percpu/percpu.h>
 #include <sched/task.h>
+#include <time/itimer.h>
 #include <errno.h>
 
 struct cpu_usage_account {
@@ -111,7 +112,7 @@ void sched_accounting_cpu_start(unsigned cpu, unsigned hz, bool started)
     spin_unlock_irqrestore(&u->lock, flags);
 }
 
-void sched_account_tick(void)
+void sched_account_tick(bool in_user)
 {
     /* Early PIT interrupts (before x86_64_boot_aps runs) land here and
      * must stay inert: the usage locks are still zero-initialized. */
@@ -148,8 +149,18 @@ void sched_account_tick(void)
     /* Runtime accounting for the interrupted task itself — atomic
      * fetch-add because task_list_lock protects the task lifetime, not
      * cross-CPU concurrent runtime reads/writes (spec §2.4). */
-    if (cur && cur != idle)
+    if (cur && cur != idle) {
         __atomic_fetch_add(&cur->runtime_ticks, 1, __ATOMIC_RELAXED);
+        if (cur->flags & PF_KTHREAD) {
+            cur->stime_ticks++;
+        } else {
+            if (in_user)
+                cur->utime_ticks++;
+            else
+                cur->stime_ticks++;
+            itimer_virt_prof_tick(cur, in_user);
+        }
+    }
 }
 
 int sched_accounting_read(unsigned cpu, struct cpu_usage_snapshot *out)

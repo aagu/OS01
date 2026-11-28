@@ -195,15 +195,16 @@ bool lapic_timer_local_running(void)
 // rdi = pt_regs *, rsi = 0 (no error code for interrupts).
 // Sets need_resched and sends EOI.
 
-void lapic_timer_handler(pt_regs_t *regs __attribute__((unused)),
+void lapic_timer_handler(pt_regs_t *regs,
                          uint64_t error_code __attribute__((unused)))
 {
+    bool in_user = regs && (regs->cs & 3) == 3;
     if (cpu_id() == 0) {
 #ifdef X86_BOOT_IRQ_TIME_TEST
         boot2_test_timer_irq(1, regs);   /* BOOT-2 fixture: BSP LAPIC */
 #endif
         // BSP 驱动 jiffies + poll 扫描（tick_handler 内含 watchdog++/softirq）。
-        tick_handler();
+        tick_handler(in_user);
     } else {
         // AP 只做 need_resched + watchdog（BSP 的 tick_handler 已覆盖全局 jiffies）。
         __atomic_store_n(&this_cpu()->need_resched, 1, __ATOMIC_RELEASE);
@@ -213,7 +214,7 @@ void lapic_timer_handler(pt_regs_t *regs __attribute__((unused)),
         // per interrupt — the BSP branch above already accounts via
         // tick_handler(), so the BSP LAPIC path must not call
         // sched_account_tick() again (double accounting).
-        sched_account_tick();
+        sched_account_tick(in_user);
     }
     lapic_eoi();
 #ifdef OS01_SELFTEST

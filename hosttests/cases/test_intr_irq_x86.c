@@ -70,11 +70,13 @@ void lapic_eoi(void) {
     need_at_eoi = irq_test_need();
     record(9);
 }
-void tick_handler(void) {
+void tick_handler(bool in_user) {
+    (void)in_user;
     ticks++;
     record(3);
 }
-void sched_account_tick(void) {
+void sched_account_tick(bool in_user) {
+    (void)in_user;
     accounts++;
     record(4);
 }

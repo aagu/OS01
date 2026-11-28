@@ -15,7 +15,7 @@
 // (no fs/poll.c compiled).
 __attribute__((weak)) void poll_timeout_tick(void);
 
-void tick_handler(void)
+void tick_handler(bool in_user)
 {
     timer_tick_advance_jiffies();
 
@@ -25,13 +25,14 @@ void tick_handler(void)
     // path; the BSP branch of lapic_timer_handler() routes through this
     // function and must not call sched_account_tick() a second time.
     // (APs account separately in lapic_timer_handler()'s AP branch.)
-    sched_account_tick();
+    sched_account_tick(in_user);
 
     poll_timeout_tick();
 
     __atomic_store_n(&this_cpu()->need_resched, 1, __ATOMIC_RELEASE);
     this_cpu()->watchdog_counter++;
 #else
+    (void)in_user;
     /* aarch64: this is the BSP's GLOBAL tick — it advances the global
      * time base only (jiffies, poll timeout, timer list / TIMER_SIRQ).
      * The per-CPU accounting, the need_resched request and the

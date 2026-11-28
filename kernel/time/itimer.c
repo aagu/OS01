@@ -33,6 +33,28 @@ void itimer_task_exit(struct task_struct *t)
     t->it_prof_interval_ticks = 0;
 }
 
+void itimer_virt_prof_tick(struct task_struct *cur, bool in_user)
+{
+    if (!cur || (cur->flags & PF_KTHREAD))
+        return;
+
+    if (in_user && cur->it_virt_expire_ticks > 0) {
+        cur->it_virt_expire_ticks--;
+        if (cur->it_virt_expire_ticks == 0) {
+            __atomic_fetch_or(&cur->signal, (1ULL << SIGVTALRM), __ATOMIC_RELEASE);
+            cur->it_virt_expire_ticks = cur->it_virt_interval_ticks;
+        }
+    }
+
+    if (cur->it_prof_expire_ticks > 0) {
+        cur->it_prof_expire_ticks--;
+        if (cur->it_prof_expire_ticks == 0) {
+            __atomic_fetch_or(&cur->signal, (1ULL << SIGPROF), __ATOMIC_RELEASE);
+            cur->it_prof_expire_ticks = cur->it_prof_interval_ticks;
+        }
+    }
+}
+
 int64_t itimer_sys_setitimer(int which, const struct itimerval *knew,
                              struct itimerval *kold)
 {

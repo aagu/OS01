@@ -180,7 +180,7 @@ void aarch64_sched_tick_sleep_boundary(unsigned cpu, bool entering)
 }
 #endif /* AARCH64_SCHED_TICK_TEST */
 
-void aarch64_sched_tick(void)
+void aarch64_sched_tick(bool in_user)
 {
     /* Ready gate: before aarch64_sched_tick_init() the accounting
      * locks do not exist yet and `current` must not be read. */
@@ -208,7 +208,7 @@ void aarch64_sched_tick(void)
      * runtime.  The usage lock is taken and RELEASED inside
      * sched_account_tick — the runqueue lock below is never nested
      * with it. */
-    sched_account_tick();
+    sched_account_tick(in_user);
 #ifdef AARCH64_SCHED_TICK_TEST
     /* The per-CPU tick observer (selftest build only): one local
      * sample of THIS CPU's local tick. */

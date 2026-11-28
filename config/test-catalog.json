@@ -3584,6 +3584,16 @@
       }
     },
     {
+      "id": "test_itimer_accounting",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_itimer_accounting.c"
+    },
+    {
       "id": "test_itimer_dispatch",
       "layer": "host",
       "subsystem": "sched",

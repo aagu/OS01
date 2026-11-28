@@ -133,7 +133,7 @@ static void cntp_tick_handler(uint32_t intid, uint64_t param, struct pt_regs *re
     cntp_tval_el0_write(g_timer_config.period);  /* TVAL rewrite FIRST */
     if (cpu_id() == 0) {
         /* Global time base — BSP only. */
-        tick_handler();
+        tick_handler(false);
 #if !defined(OS01_HOST_TEST) && !defined(OS01_SELFTEST)
         aarch64_console_poll();
 #if defined(AARCH64_RP1_IRQ_DIAGNOSTIC) && AARCH64_RP1_IRQ_DIAGNOSTIC
@@ -165,7 +165,7 @@ static void cntp_tick_handler(uint32_t intid, uint64_t param, struct pt_regs *re
 #endif
     }
     /* Local scheduler tick — every admitted CPU. */
-    aarch64_sched_tick();
+    aarch64_sched_tick(regs && (regs->spsr_el1 & 0x1f) == 0);
 #if AARCH64_EL0_TEST
     if (regs && (regs->spsr_el1 & 0x1f) == 0)
         el0_ticks++;

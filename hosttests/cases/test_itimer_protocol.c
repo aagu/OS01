@@ -100,8 +100,9 @@ int register_subsys(const char *name, int (*init)(void), int phase, int flags)
     return 0;
 }
 
-void sched_account_tick(void)
+void sched_account_tick(bool in_user)
 {
+    (void)in_user;
     mock_account_calls++;
     mock_account_seen_jiffies = jiffies;
 }
@@ -331,7 +332,7 @@ static void test_generic_timer_and_tick(void)
 
     /* Empty queue tick_handler must be safe and not set TIMER_SIRQ */
     uint64_t j0 = jiffies;
-    tick_handler();
+    tick_handler(false);
     assert_eq(j0 + 1, jiffies);
     assert_eq(1, mock_poll_calls);
     assert_eq(j0 + 1, mock_poll_seen_jiffies);
@@ -344,9 +345,9 @@ static void test_generic_timer_and_tick(void)
     /* Generic timer runs unlocked with running==1, then running==0 */
     init_timer(&g, generic_cb, NULL, 2);
     add_timer(&g);
-    tick_handler();
+    tick_handler(false);
     assert_eq(0ULL, mock_softirq_bits);
-    tick_handler();
+    tick_handler(false);
     assert_true((mock_softirq_bits & TIMER_SIRQ) != 0);
     do_timer(NULL);
     assert_eq(1, generic_cb_calls);

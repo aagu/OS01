@@ -100,6 +100,9 @@ struct task_struct;
 /* Disarm all interval timers for an exiting task before ZOMBIE publication. */
 void itimer_task_exit(struct task_struct *t);
 
+/* Per-tick VIRTUAL/PROF accounting & expiration from IRQ context (spec §5.4.1). */
+void itimer_virt_prof_tick(struct task_struct *cur, bool in_user);
+
 int64_t itimer_sys_setitimer(int which, const struct itimerval *knew,
                              struct itimerval *kold);
 int64_t itimer_sys_getitimer(int which, struct itimerval *kout);
