@@ -639,8 +639,8 @@ class BuildContractStatic(unittest.TestCase):
 
     def test_run_mk_registers_suite(self) -> None:
         text = _read("mk/components/run.mk")
-        # The target-name check implies the suite-id substring.
-        self.assertIn("test-qemu-boot-lifecycle", text)
+        self.assertRegex(text, r"(?m)^TEST_QEMU_DELEGATED_SUITES\s*:=.*\bboot-lifecycle\b")
+        self.assertIn("test-qemu-$(SUITE)", text)
 
     def test_catalog_entry_registered(self) -> None:
         text = _read("mk/generated/test-dispatch.mk")
