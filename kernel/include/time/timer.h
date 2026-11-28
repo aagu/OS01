@@ -4,9 +4,16 @@
 #include <stdint.h>
 #include <list.h>
 
+struct task_struct;
+
 extern uint64_t volatile jiffies;
 
-typedef struct timer
+enum timer_node_type {
+    TIMER_TYPE_GENERIC = 0,
+    TIMER_TYPE_ITIMER_REAL = 1,
+};
+
+struct timer
 {
     list_t list;
     uint64_t expire_jiffies;
@@ -14,18 +21,24 @@ typedef struct timer
     void * data;
     int active;          // 1 while linked in the timer list
     int running;         // 1 while the callback is executing
-} timer_t;
+    int type;            // enum timer_node_type
+};
 
-extern timer_t timer_list_head;
+#if !defined(OS01_HOST_TEST) || !defined(__timer_t_defined)
+typedef struct timer timer_t;
+#endif
 
-timer_t * create_timer(void (* func)(void * data), void * data, uint64_t expire_jiffies);
-void init_timer(timer_t *timer, void (*func)(void *data), void *data,
+extern struct timer timer_list_head;
+
+struct timer * create_timer(void (* func)(void * data), void * data, uint64_t expire_jiffies);
+void init_timer(struct timer *timer, void (*func)(void *data), void *data,
                 uint64_t expire_jiffies);
 void timer_init();
 void do_timer(void *data);
-void add_timer(timer_t * timer);
-void del_timer(timer_t * timer);
-void destroy_timer(timer_t *timer);
+void add_timer(struct timer * timer);
+void del_timer(struct timer * timer);
+void destroy_timer(struct timer *timer);
 int timer_has_expired(uint64_t now);
+void itimer_real_disarm(struct task_struct *t);
 
 #endif

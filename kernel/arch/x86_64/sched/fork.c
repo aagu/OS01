@@ -400,6 +400,7 @@ uint64_t do_fork(pt_regs_t *regs, uint64_t clone_flags __attribute__((unused)),
     // silently reintroduce inheritance.  comm is copied from the parent
     // under task_list_lock, together with the list insert below.
     task_identity_init(tsk, NULL);
+    itimer_task_init(tsk);
 
     // ── Selective field initialization (NOT *tsk = *current) ──
     // The shallow struct copy was the root cause of the CR2=0x8

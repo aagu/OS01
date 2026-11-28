@@ -174,6 +174,7 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
 
     /* 4. Identity, metadata and affinity. */
     task_identity_init(tsk, name);
+    itimer_task_init(tsk);
     task_nofile_init(tsk);
     tsk->pid        = alloc_pid();
     tsk->parent     = current;

@@ -449,6 +449,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     // assigns birth_id + start_ns and starts with zero real runtime,
     // BEFORE the task is published.  comm = basename of the executable.
     task_identity_init(tsk, task_basename(path));
+    itimer_task_init(tsk);
 
     tsk->stack_alloc_base = raw_alloc;
 

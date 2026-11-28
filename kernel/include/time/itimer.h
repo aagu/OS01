@@ -95,4 +95,9 @@ static inline uint64_t itimer_remaining_us(bool queued, uint64_t now_ns,
     return (rem_ns / 1000ULL) + ((rem_ns % 1000ULL) ? 1ULL : 0ULL);
 }
 
+struct task_struct;
+
+/* Disarm all interval timers for an exiting task before ZOMBIE publication. */
+void itimer_task_exit(struct task_struct *t);
+
 #endif

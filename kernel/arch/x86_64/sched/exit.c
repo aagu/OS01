@@ -1,5 +1,6 @@
 #include <sched/task.h>
 #include <sched/internal.h>
+#include <time/itimer.h>
 #include <percpu/percpu.h>
 #include <arch/spinlock.h>
 #include <arch/irq.h>
@@ -150,6 +151,7 @@ uint64_t do_exit(uint64_t exit_code)
 
     /* No parent pointer survives its lifetime lock, even for diagnostics. */
     task_wake_parent(current);
+    itimer_task_exit(current);
     task_exit_zombie();
     debug_task("task %d now ZOMBIE\n", current->pid);
     schedule();

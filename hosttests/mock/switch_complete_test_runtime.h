@@ -339,6 +339,7 @@ int64_t alloc_pid(void);
 pid_t alloc_pid(void);
 #endif
 void task_identity_init(task_t *tsk, const char *name);
+static inline void itimer_task_init(task_t *t) { (void)t; }
 void task_comm_set(task_t *tsk, const char *name);
 void task_comm_inherit(task_t *child, const task_t *parent);
 void enqueue_task(task_t *task, percpu_t *rq);

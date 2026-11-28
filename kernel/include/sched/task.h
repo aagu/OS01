@@ -15,6 +15,7 @@
 #include <rbtree.h>
 #include <stdbool.h>
 #include <arch/spinlock.h>
+#include <time/timer.h>
 
 /* ── Blocker framework ─────────────────────────── */
 #define BLOCKER_NONE      0
@@ -240,6 +241,18 @@ typedef struct task_struct
     void **fault_jmp;              // points into the caller's os01_jmp_buf
     void (*fault_cleanup)(void *); // optional resource release (Task 2 wiring)
     void *fault_cleanup_arg;       // opaque arg to fault_cleanup
+
+    /* POSIX interval timers & CPU tick accounting (spec 2026-11-28-itimer-design) */
+    struct timer it_real;                /* ITIMER_REAL wheel node (embedded) */
+    uint64_t it_real_deadline_ns;        /* absolute clocksource deadline */
+    uint64_t it_real_interval_ns;        /* 0 = one-shot */
+    uint64_t it_virt_expire_ticks;       /* ITIMER_VIRTUAL remaining ticks */
+    uint64_t it_virt_interval_ticks;
+    uint64_t it_prof_expire_ticks;       /* ITIMER_PROF remaining ticks */
+    uint64_t it_prof_interval_ticks;
+    uint64_t utime_ticks;                /* user-mode tick counter */
+    uint64_t stime_ticks;                /* kernel-mode tick counter */
+    uint64_t abort_wait_signals;         /* deliverable signal snapshot for blocker_wait */
 } task_t;
 
 union task_union
@@ -274,6 +287,29 @@ extern task_t *init_task[NR_CPUS];
     .nofile_soft = OS01_NOFILE_CAPACITY, \
     .nofile_hard = OS01_NOFILE_CAPACITY, \
     .nofile_lock = { .lock = 1L }, \
+    .it_real = { .list = { &(task).it_real.list, &(task).it_real.list }, \
+                 .type = TIMER_TYPE_ITIMER_REAL }, \
+}
+
+/* Initialize embedded interval-timer state on an unpublished task. */
+static inline void itimer_task_init(struct task_struct *t)
+{
+    list_init(&t->it_real.list);
+    t->it_real.expire_jiffies = 0;
+    t->it_real.func = NULL;
+    t->it_real.data = t;
+    t->it_real.active = 0;
+    t->it_real.running = 0;
+    t->it_real.type = TIMER_TYPE_ITIMER_REAL;
+    t->it_real_deadline_ns = 0;
+    t->it_real_interval_ns = 0;
+    t->it_virt_expire_ticks = 0;
+    t->it_virt_interval_ticks = 0;
+    t->it_prof_expire_ticks = 0;
+    t->it_prof_interval_ticks = 0;
+    t->utime_ticks = 0;
+    t->stime_ticks = 0;
+    t->abort_wait_signals = 0;
 }
 
 

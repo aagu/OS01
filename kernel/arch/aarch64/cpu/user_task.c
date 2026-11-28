@@ -33,6 +33,7 @@
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/exec.h>
 #include <arch/aarch64/user_vm.h>
+#include <time/itimer.h>
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/cpu.h>
 #include <arch/syscall.h>
@@ -1022,6 +1023,7 @@ static void aarch64_user_task_exit(uint64_t status)
     list_t reap_head;
     list_init(&reap_head);
 
+    itimer_task_exit(t);
     task_publish_process_exit(t, idle, status, &reap_head);
 
     while (!list_is_empty(&reap_head)) {

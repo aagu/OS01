@@ -19,6 +19,8 @@ void init_timer(timer_t * timer, void (* func)(void * data), void * data, uint64
     timer->data = data;
     timer->expire_jiffies = jiffies + expire_jiffies;
     timer->active = 0;
+    timer->running = 0;
+    timer->type = TIMER_TYPE_GENERIC;
 }
 
 timer_t * create_timer(void (* func)(void * data), void * data, uint64_t expire_jiffies)
@@ -138,6 +140,21 @@ int timer_has_expired(uint64_t now)
     if (list_is_empty(&timer_list_head.list)) return 0;
     timer_t *first = container_of(list_next(&timer_list_head.list), timer_t, list);
     return first->expire_jiffies <= now;
+}
+
+void itimer_real_disarm(struct task_struct *t)
+{
+    if (!t)
+        return;
+    uint64_t flags = spin_lock_irqsave(&timer_lock);
+    if (t->it_real.active) {
+        list_del(&t->it_real.list);
+        list_init(&t->it_real.list);
+        t->it_real.active = 0;
+    }
+    t->it_real_deadline_ns = 0;
+    t->it_real_interval_ns = 0;
+    spin_unlock_irqrestore(&timer_lock, flags);
 }
 
 #include <subsys/subsys.h>
