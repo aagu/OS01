@@ -167,7 +167,10 @@ PTLS_FIXTURES :=
 # round-1 P1: a knob-only image whose ld.so stayed SYSTEST-gated
 # builds the dynamic program but cannot exec it).  The dyn date
 # program is the knob's own payload.
-OS01_RUNTIME_INTERP_ON := $(filter 1,$(OS01_SYSTEST)$(OS01_USER_DYNLIBC))
+# The two knobs are matched as SEPARATE words: concatenation would
+# make 1+1="11", 1+0="10" - none of which equals 1, silently
+# disabling the runtime for legal combinations (review round P1).
+OS01_RUNTIME_INTERP_ON := $(filter 1,$(OS01_SYSTEST) $(OS01_USER_DYNLIBC))
 ifeq ($(USER_ARCH),aarch64)
 OS01_RUNTIME_INTERP_ON :=
 endif

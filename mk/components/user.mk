@@ -33,7 +33,7 @@ USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-u
 # systest fixtures (OS01_SYSTEST) or the knob's own payload
 # (OS01_USER_DYNLIBC).  A knob-only image without these would build
 # the dynamic program and fail it at exec (review round-1 P1).
-USER_INTERP_RUNTIME := $(if $(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST)$(OS01_USER_DYNLIBC))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
+USER_INTERP_RUNTIME := $(if $(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST) $(OS01_USER_DYNLIBC))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so date.dyn.elf))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),

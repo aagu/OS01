@@ -99,11 +99,19 @@ def main() -> int:
         inittab.write_text(SCENARIO_INITTAB)
         inittab = str(inittab)
 
-        make(args.profile, "disk.img", f"INITTAB_FILE={inittab}")
+        # The knob derives its own IMAGE_VARIANT (mk/project.mk), so the
+        # scenario image lands in image/dynlibc/ and NEVER touches the
+        # normal image or the project-root disk.img compat copy (review
+        # round P2: the first draft overwrote both).  Build the variant
+        # image BY PATH - the `disk.img` alias would rebuild the normal
+        # image as a side effect.
+        image = (REPO / "build" / args.profile
+                 / "image" / "dynlibc" / "disk.img")
+        # The image rule registers its target under the ABSOLUTE
+        # BUILD_DIR path (mk convention) - invoking the relative
+        # spelling reports "no rule".
+        make(args.profile, str(image), f"INITTAB_FILE={inittab}")
 
-        image = (REPO / "build" / args.profile / "disk.img")
-        if not image.exists():
-            image = REPO / "build" / args.profile / "image" / "disk.img"
         if not image.exists():
             print(f"FAIL: knob image missing: {image}", file=sys.stderr)
             return 1

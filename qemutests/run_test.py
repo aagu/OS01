@@ -785,6 +785,12 @@ def _check_ldso_serial_windows(output: str, requested_case) -> bool:
                 print(f"FAIL: serial window {cid} exec #{gi + 1}: "
                       f"missing {required!r} (failure path not evidenced)")
                 return False
+            if out_regex is not None and \
+                    not any(re.match(out_regex, ln.strip())
+                            for ln in group):
+                print(f"FAIL: serial window {cid} exec #{gi + 1}: no line "
+                      f"matches {out_regex!r} (program stdout missing)")
+                return False
     return True
 
 

@@ -8,7 +8,7 @@ ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DI
                 /etc/inittab=$(INITTAB_FILE):0644
 # Interpreter RUNTIME: any image that can exec a dynamic main needs
 # /lib/ld.so + /lib/libc.so (systest fixtures or the knob payload).
-ifneq ($(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST)$(OS01_USER_DYNLIBC))),)
+ifneq ($(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(filter 1,$(OS01_SYSTEST) $(OS01_USER_DYNLIBC))),)
 ROOTFS_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
                 /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
                 /bin/date.dyn=$(USER_ARTIFACT_DIR)/date.dyn.elf:0755
