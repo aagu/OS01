@@ -8,6 +8,7 @@
 #include <arch/aarch64/handoff_layout.h>
 #include <arch/cpu.h>
 #include <core/bootinfo.h>
+#include <memory/slab.h>
 #include <stddef.h>
 
 void kputs(const char *s);
@@ -83,44 +84,59 @@ static __attribute__((noreturn)) void dtb_fatal(const char *reason)
 
 static __attribute__((noinline)) void acpi_init_platform(const struct boot_context *handoff)
 {
-    struct aarch64_acpi_info acpi;
+    /* The 512 B stack-frame budget (qemutests/stack_frame_audit.py) forbids
+     * the 568 B ACPI parse result from living on the stack.  dtb_init()
+     * runs from arch_boot_controllers(), i.e. after arch_boot_memory() ran
+     * pmm_init() -> slab_init(), so the heap is up and the parse result
+     * moves there.  The platform info is built straight into the global
+     * `platform` — the same pattern this file already uses for
+     * s_pcie_topology / s_rp1_xhci_desc / s_rp1_irq_desc.  Every failure
+     * below is fatal (dtb_fatal() halts the BSP), so a half-filled
+     * `platform` is never observable by a reader. */
+    struct aarch64_acpi_info *acpi = kmalloc(sizeof(*acpi));
+    if (!acpi) {
+        dtb_fatal("ACPI parse buffer allocation failed");
+    }
+
     if (aarch64_acpi_parse(handoff->firmware.acpi_rsdp,
-                           (uint64_t)AARCH64_BOOT_MAP_END, &acpi) != 0)
+                           (uint64_t)AARCH64_BOOT_MAP_END, acpi) != 0)
         dtb_fatal("ACPI tables invalid or outside UEFI handoff copy");
 
-    struct aarch64_platform_info parsed;
-    for (uint32_t i = 0; i < sizeof(parsed); ++i)
-        ((uint8_t *)&parsed)[i] = 0;
-    parsed.topology.conduit = PSCI_CONDUIT_SMC;
-    parsed.topology.psci_compatible = true;
-    parsed.topology.cpu_count = acpi.cpu_count <= AARCH64_BOOT_MAX_CPUS
-        ? acpi.cpu_count : AARCH64_BOOT_MAX_CPUS;
-    for (uint32_t i = 0; i < parsed.topology.cpu_count; ++i)
-        parsed.topology.mpidr[i] = acpi.cpu_mpidr[i] & AARCH64_MPIDR_AFFINITY_MASK;
-    parsed.gicd_base = acpi.gicd_base;
-    parsed.gicc_base = acpi.gicc_base;
-    parsed.gicr_base = acpi.gicr_base;
-    parsed.gic_version = acpi.gic_version;
-    parsed.pl011_base = acpi.spcr_base;
-    parsed.cntp_ppi = (acpi.cntp_ppi >= 16u && acpi.cntp_ppi < 32u)
-        ? acpi.cntp_ppi : 30u;
+    /* `platform`'s address does not escape in this path, so a plain
+     * zeroing loop could be elided as a dead store; the volatile form
+     * (the idiom this file already uses for its other statics) keeps
+     * the "fully zeroed before filling" guarantee. */
+    for (uint32_t i = 0; i < sizeof(platform); ++i)
+        ((volatile uint8_t *)&platform)[i] = 0;
+    platform.topology.conduit = PSCI_CONDUIT_SMC;
+    platform.topology.psci_compatible = true;
+    platform.topology.cpu_count = acpi->cpu_count <= AARCH64_BOOT_MAX_CPUS
+        ? acpi->cpu_count : AARCH64_BOOT_MAX_CPUS;
+    for (uint32_t i = 0; i < platform.topology.cpu_count; ++i)
+        platform.topology.mpidr[i] = acpi->cpu_mpidr[i] & AARCH64_MPIDR_AFFINITY_MASK;
+    platform.gicd_base = acpi->gicd_base;
+    platform.gicc_base = acpi->gicc_base;
+    platform.gicr_base = acpi->gicr_base;
+    platform.gic_version = acpi->gic_version;
+    platform.pl011_base = acpi->spcr_base;
+    platform.cntp_ppi = (acpi->cntp_ppi >= 16u && acpi->cntp_ppi < 32u)
+        ? acpi->cntp_ppi : 30u;
 
-    if (parsed.topology.cpu_count == 0 || parsed.gicd_base == 0)
+    if (platform.topology.cpu_count == 0 || platform.gicd_base == 0)
         dtb_fatal("ACPI missing CPUs or GICD");
 
     uint64_t bsp;
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(bsp));
     bsp &= AARCH64_MPIDR_AFFINITY_MASK;
-    for (uint32_t i = 1; i < parsed.topology.cpu_count; ++i) {
-        if (parsed.topology.mpidr[i] == bsp) {
-            parsed.topology.mpidr[i] = parsed.topology.mpidr[0];
-            parsed.topology.mpidr[0] = bsp;
+    for (uint32_t i = 1; i < platform.topology.cpu_count; ++i) {
+        if (platform.topology.mpidr[i] == bsp) {
+            platform.topology.mpidr[i] = platform.topology.mpidr[0];
+            platform.topology.mpidr[0] = bsp;
             break;
         }
     }
 
-    for (uint32_t i = 0; i < sizeof(platform); ++i)
-        ((volatile uint8_t *)&platform)[i] = ((uint8_t *)&parsed)[i];
+    kfree(acpi);
 
     kputs("[acpi] /cpus: ");
     kputu(platform.topology.cpu_count);
@@ -172,16 +188,19 @@ void dtb_init(const struct boot_context *handoff)
         dtb_fatal("DTB size outside UEFI handoff copy");
     uint64_t bsp;
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(bsp));
-    struct aarch64_platform_info parsed;
+    /* Parse straight into the global `platform`: the parser zeroes its
+     * out struct itself, so this replaces the former zeroed 648 B stack
+     * temporary plus the copy into `platform` — same result, and it
+     * keeps the frame inside the 512 B budget (stack_frame_audit.py).
+     * Every failure below is fatal (dtb_fatal() halts the BSP), so a
+     * half-filled `platform` is never observable. */
     int rc = aarch64_dtb_parse_for_console(
         b, size, bsp, aarch64_boot_early_console_pa(),
-        aarch64_boot_console_firmware_configured(), &parsed);
+        aarch64_boot_console_firmware_configured(), &platform);
     if (rc == -1) dtb_fatal("malformed UEFI DTB");
     if (rc == -2) dtb_fatal("invalid CPU topology");
     if (rc == -3) dtb_fatal("invalid PSCI binding");
     if (rc) dtb_fatal("unsupported or missing platform devices");
-    for (uint32_t i = 0; i < sizeof(platform); ++i)
-        ((volatile uint8_t *)&platform)[i] = ((uint8_t *)&parsed)[i];
     if (aarch64_dtb_parse_pcie(b, size, &s_pcie_topology) < 0) {
         for (uint32_t i = 0; i < sizeof(s_pcie_topology); ++i)
             ((volatile uint8_t *)&s_pcie_topology)[i] = 0;

@@ -44,6 +44,20 @@ int g_log_level = LOG_INFO;
 void _log_info_impl(const char *fmt, ...) { (void)fmt; }
 void _log_warn_impl(const char *fmt, ...) { (void)fmt; }
 
+/* The production PCI TU allocates the root descriptor on the heap
+ * (the 512 B stack-frame budget forbids the 704 B copy on the stack),
+ * so the host link needs the slab allocator's entry points. */
+void *kmalloc(size_t size)
+{
+    return malloc(size ? size : 1);
+}
+
+size_t kfree(void *ptr)
+{
+    free(ptr);
+    return 1;
+}
+
 struct test_efi_desc {
     uint32_t type;
     uint32_t pad;

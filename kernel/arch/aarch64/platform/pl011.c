@@ -38,18 +38,25 @@
 
 static enum aarch64_uart_type s_uart_type = AARCH64_UART_PL011;
 
+/* Boot-time ACPI parse target.  aarch64_uart_select_from_handoff() runs
+ * from arch_early_init(), i.e. BEFORE arch_boot_memory() runs pmm_init()
+ * -> slab_init(): the heap does not exist yet, so the 568 B parse result
+ * cannot be kmalloc'd.  It must also stay off the stack (512 B
+ * stack-frame budget, qemutests/stack_frame_audit.py), so it lives in
+ * this file-scope static: written once by the BSP before any AP exists
+ * and never mutated afterwards. */
+static struct aarch64_acpi_info s_boot_acpi;
+
 void aarch64_uart_select_from_handoff(const struct boot_context *bootctx)
 {
-    struct aarch64_acpi_info acpi;
-
     if (!bootctx || !(bootctx->flags & BOOT_CONTEXT_HAS_ACPI) ||
         (bootctx->flags & BOOT_CONTEXT_HAS_DTB)) {
         s_uart_type = AARCH64_UART_PL011;
         return;
     }
     if (aarch64_acpi_parse(bootctx->firmware.acpi_rsdp,
-                           (uint64_t)AARCH64_BOOT_MAP_END, &acpi) == 0 &&
-        acpi.spcr_iface == AARCH64_ACPI_SPCR_IFACE_QCOM_GENI) {
+                           (uint64_t)AARCH64_BOOT_MAP_END, &s_boot_acpi) == 0 &&
+        s_boot_acpi.spcr_iface == AARCH64_ACPI_SPCR_IFACE_QCOM_GENI) {
         s_uart_type = AARCH64_UART_QCOM_GENI;
     } else {
         s_uart_type = AARCH64_UART_PL011;

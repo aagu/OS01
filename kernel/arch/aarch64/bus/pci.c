@@ -12,6 +12,7 @@
 #include <arch/boot.h>
 #include <arch/mmu.h>
 #include <memory/pmm.h>
+#include <memory/slab.h>
 #include <log/log.h>
 #include <errno.h>
 #include <stddef.h>
@@ -595,6 +596,16 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
         limit = AARCH64_PCIE_MAX_ROOTS;
     }
 
+    /* The 704 B root-descriptor copy must not live on the stack (512 B
+     * stack-frame budget, qemutests/stack_frame_audit.py).  One heap
+     * buffer serves the whole loop: every iteration publishes its
+     * result into s_ready_roots[] before the next one overwrites it. */
+    struct aarch64_pcie_root_desc *ready = kmalloc(sizeof(*ready));
+    if (!ready) {
+        log_warn("pcie: root descriptor allocation failed, disabling PCIe\n");
+        return -ENOMEM;
+    }
+
     for (uint32_t i = 0U; i < limit; i++) {
         const struct aarch64_pcie_root_desc *r = &topo->roots[i];
         if (!r->valid || r->kind != AARCH64_PCIE_CTRL_ECAM_GENERIC) {
@@ -616,33 +627,33 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
             continue;
         }
 
-        struct aarch64_pcie_root_desc ready = *r;
+        *ready = *r;
         for (uint8_t j = 0U; j < AARCH64_PCIE_MAX_RANGES; j++) {
-            ready.ranges[j].mapped = false;
+            ready->ranges[j].mapped = false;
         }
 
         /* Pre-map bounded MMIO32 BAR windows before VMM gate closes;
          * skipped or failed windows keep mapped=false so probe rejects them. */
-        for (uint8_t j = 0U; j < ready.range_count && j < AARCH64_PCIE_MAX_RANGES; j++) {
-            struct aarch64_pcie_range *rng = &ready.ranges[j];
+        for (uint8_t j = 0U; j < ready->range_count && j < AARCH64_PCIE_MAX_RANGES; j++) {
+            struct aarch64_pcie_range *rng = &ready->ranges[j];
             if (rng->space != PCI_SPACE_MMIO32 || rng->size == 0ULL) {
                 continue;
             }
             if (rng->size > (1ULL << 30)) {
                 continue;
             }
-            if (pcie_map_device_window_2m(ready.domain, "MMIO32", rng->cpu_base, rng->size,
+            if (pcie_map_device_window_2m(ready->domain, "MMIO32", rng->cpu_base, rng->size,
                                           &mmio_ctx)) {
                 rng->mapped = true;
             }
         }
 
-        s_ready_roots[s_ready_root_count] = ready;
-        s_pci_roots[s_ready_root_count].domain = ready.domain;
-        s_pci_roots[s_ready_root_count].bus = ready.bus_start;
+        s_ready_roots[s_ready_root_count] = *ready;
+        s_pci_roots[s_ready_root_count].domain = ready->domain;
+        s_pci_roots[s_ready_root_count].bus = ready->bus_start;
         s_ready_root_count++;
-        pcie_prepare_xhci_bar0(&ready, &mmio_ctx);
-        pcie_prepare_bochs_bar0(&ready, &mmio_ctx);
+        pcie_prepare_xhci_bar0(ready, &mmio_ctx);
+        pcie_prepare_bochs_bar0(ready, &mmio_ctx);
     }
 
     if (s_ready_root_count > 0U) {
@@ -674,6 +685,8 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
             }
         }
     }
+
+    kfree(ready);
     return 0;
 }
 
