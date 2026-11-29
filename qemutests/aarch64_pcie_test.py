@@ -7,6 +7,10 @@ ecam-virt : Boots QEMU ``virt`` with ``-device virtio-rng-pci,rng=rng0``,
             verifies ``subsys: init  device-boot ... ok``, ``ls /dev/pci``,
             ``lspci``, ``lspci -n``, ``lspci -v`` (resources + ``IRQ: none``),
             and ``lspci -x`` (256-byte config space dump).
+usb-devfs: Boots QEMU ``virt`` with ``qemu-xhci`` plus a USB keyboard and a
+            USB mouse, verifies the kernel publishes the ``/dev/usb``
+            attribute tree and that the user-space ``/bin/lsusb`` tool lists
+            the enumerated devices (``lsusb``, ``lsusb -v``, ``lsusb -s 1:1``).
 no-ecam   : Replaces ``pci-host-ecam-generic`` with ``brcm,bcm2712-pcie`` in
             the diagnostic DTB, verifies graceful fallback without
             ``FATAL``/``PANIC``, reaches the shell, and verifies ``lspci``
@@ -45,9 +49,16 @@ except ImportError:  # pragma: no cover
 
 SUITE = "aarch64-pcie"
 
+# Device lines printed by /bin/lsusb for the QEMU HID devices the usb-devfs
+# check attaches (the keyboard and the mouse share QEMU's 0627:0001 id).
+_USB_DEVICE_LINE_RE = re.compile(
+    r"(?m)^Bus 001 Device (?P<devnum>\d{3}): ID (?P<vid>[0-9a-f]{4}):(?P<pid>[0-9a-f]{4}) (?P<name>.+)$"
+)
+
 
 def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
-                 attach_pci_rng: bool, ahci_disk: str | None = None) -> list[str]:
+                 attach_pci_rng: bool, ahci_disk: str | None = None,
+                 usb_devices: bool = False) -> list[str]:
     """Build the QEMU argv for one AArch64 PCIe acceptance boot."""
     command = [
         args.qemu,
@@ -77,6 +88,12 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
             "-device", "ich9-ahci,id=ahci",
             "-drive", f"if=none,file={ahci_disk},format=raw,id=ahci_disk",
             "-device", "ide-hd,drive=ahci_disk,bus=ahci.0",
+        ]
+    if usb_devices:
+        command += [
+            "-device", "qemu-xhci,id=xhci",
+            "-device", "usb-kbd,bus=xhci.0",
+            "-device", "usb-mouse,bus=xhci.0",
         ]
     if diagnostic_dtb:
         command += ["-dtb", diagnostic_dtb]
@@ -160,6 +177,66 @@ def check_ecam_virt(text: str) -> list[str]:
     return failures
 
 
+def _marker(text: str, tag: str) -> bool:
+    """True when ``tag`` appears as a standalone line in the serial log."""
+    return bool(re.search(rf"(?m)^{re.escape(tag)}$", text))
+
+
+def _section(text: str, start_marker: str, end_marker: str) -> str:
+    """Slice the serial log between an echoed command and its exit marker."""
+    start = text.rfind(start_marker)
+    if start < 0:
+        return ""
+    end = text.find(end_marker, start)
+    if end < 0:
+        return ""
+    return text[start:end]
+
+
+def check_usb_devfs(text: str) -> list[str]:
+    """Validate the aarch64 /dev/usb publication and the user-space lsusb run."""
+    text = text.replace("\r", "")
+    failures = _has_fatal_or_panic(text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+        failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
+    if not re.search(r"\[usb_devfs\] registered [1-9]\d* USB device\(s\)", text):
+        failures.append("missing '[usb_devfs] registered N USB device(s)' kernel marker")
+
+    for tag in ("__USBDEV_RC=0__", "__LSUSB_RC=0__", "__LSUSB_V_RC=0__",
+                "__LSUSB_S_RC=0__"):
+        if not _marker(text, tag):
+            failures.append(f"missing standalone marker {tag!r}")
+    if "lsusb: cannot open /dev/usb" in text:
+        failures.append("lsusb reported 'cannot open /dev/usb'")
+
+    plain = _section(text, "lsusb; echo", "__LSUSB_RC=")
+    devices = _USB_DEVICE_LINE_RE.findall(plain)
+    if not devices:
+        failures.append("no 'Bus 001 Device NNN: ID xxxx:yyyy' line in lsusb output")
+    for _devnum, vid, pid, _name in devices:
+        if vid != "0627" or pid != "0001":
+            failures.append(f"unexpected USB id {vid}:{pid} in lsusb output")
+
+    verbose = _section(text, "lsusb -v; echo", "__LSUSB_V_RC=")
+    for needle in ("Device Descriptor:", "Configuration Descriptor:",
+                   "Interface Descriptor:", "Endpoint Descriptor:"):
+        if needle not in verbose:
+            failures.append(f"missing {needle!r} in lsusb -v output")
+
+    filtered = _section(text, "lsusb -s 1:1; echo", "__LSUSB_S_RC=")
+    filtered_devices = _USB_DEVICE_LINE_RE.findall(filtered)
+    if len(filtered_devices) != 1:
+        failures.append(
+            f"lsusb -s 1:1 listed {len(filtered_devices)} device(s), expected exactly 1")
+    elif filtered_devices[0][0] != "001":
+        failures.append(
+            f"lsusb -s 1:1 listed device {filtered_devices[0][0]}, expected 001")
+    if "Device 002" in filtered:
+        failures.append("lsusb -s 1:1 leaked a second device")
+
+    return failures
+
+
 def check_no_ecam(text: str) -> list[str]:
     """Validate negative DTB graceful fallback (BUS_UNAVAILABLE -> lspci rc=1)."""
     text = text.replace("\r", "")
@@ -222,7 +299,8 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 f.write(b"OS01-AARCH64-AHCI-OK\n")
                 f.truncate(2 * 1024 * 1024)
             ahci_disk = str(ahci_path)
-        command = qemu_command(args, diagnostic_dtb, attach_pci_rng, ahci_disk=ahci_disk)
+        command = qemu_command(args, diagnostic_dtb, attach_pci_rng, ahci_disk=ahci_disk,
+                               usb_devices=(check_name == "usb-devfs"))
         (run_dir / "command.json").write_text(
             json.dumps(command, indent=2) + "\n", encoding="utf-8")
 
@@ -262,6 +340,22 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 session.send(raw[i:i + 8])
                 time.sleep(0.01)
             session.wait_for(lambda s: bool(re.search(r"(?m)^__AHCI_DONE__$", s.replace("\r", ""))))
+        elif check_name == "usb-devfs":
+            # The shell echoes the typed command back into the serial log, so
+            # the marker tokens are split with '' — the echoed text then
+            # differs from the marker and cannot be mistaken for tool output.
+            cmd = (
+                "ls -d /dev/usb; echo __USBDEV''_RC=$?__\n"
+                "lsusb; echo __LSUSB''_RC=$?__\n"
+                "lsusb -v; echo __LSUSB_V''_RC=$?__\n"
+                "lsusb -s 1:1; echo __LSUSB_S''_RC=$?__\n"
+                "echo __USBDEVFS''_DONE__\n"
+            )
+            raw = cmd.encode("utf-8")
+            for i in range(0, len(raw), 8):
+                session.send(raw[i:i + 8])
+                time.sleep(0.01)
+            session.wait_for(lambda s: bool(re.search(r"(?m)^__USBDEVFS_DONE__$", s.replace("\r", ""))))
         else:
             cmd = "lspci; echo __NOECAM''_RC=$?__\n"
             session.send(cmd.encode("utf-8"))
@@ -329,6 +423,12 @@ def self_test() -> None:
     assert "virtio-rng-pci,rng=rng0" not in cmd_neg
     assert "virtio-rng-device" in cmd_neg
 
+    cmd_usb = qemu_command(args, "/tmp/virt.dtb", False, usb_devices=True)
+    assert "qemu-xhci,id=xhci" in cmd_usb
+    assert "usb-kbd,bus=xhci.0" in cmd_usb
+    assert "usb-mouse,bus=xhci.0" in cmd_usb
+    assert "qemu-xhci" not in cmd_neg
+
     sample_dts = (
         "/dts-v1/;\n"
         "/ {\n"
@@ -383,10 +483,61 @@ def self_test() -> None:
     assert check_no_ecam(good_neg_log.replace("__NOECAM_RC=1__", "__NOECAM_RC=0__")) != []
     assert check_no_ecam(good_neg_log + "\nFATAL: bad") != []
 
+    good_usb_log = "\n".join([
+        "subsys: init  device-boot ... ok",
+        "[xhci] controller bdf=00:03.0 initialized and running (slots=64, ports=8, csz=0)",
+        "[usb_devfs] registered 2 USB device(s)",
+        "ls -d /dev/usb; echo __USBDEV''_RC=$?__",
+        "/dev/usb",
+        "__USBDEV_RC=0__",
+        "lsusb; echo __LSUSB''_RC=$?__",
+        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet",
+        "Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet",
+        "__LSUSB_RC=0__",
+        "lsusb -v; echo __LSUSB_V''_RC=$?__",
+        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet",
+        "Device Descriptor:",
+        "  bLength                18",
+        "  Configuration Descriptor:",
+        "    Interface Descriptor:",
+        "      Endpoint Descriptor:",
+        "__LSUSB_V_RC=0__",
+        "lsusb -s 1:1; echo __LSUSB_S''_RC=$?__",
+        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet",
+        "__LSUSB_S_RC=0__",
+        "__USBDEVFS_DONE__",
+    ])
+    assert check_usb_devfs(good_usb_log) == []
+    assert check_usb_devfs(good_usb_log + "\nPANIC: boom") != []
+    assert check_usb_devfs(good_usb_log.replace("__LSUSB_RC=0__", "__LSUSB_RC=1__")) != []
+    assert check_usb_devfs(good_usb_log.replace("Device Descriptor:", "Nope:")) != []
+    # The device count itself is not pinned, but the -s filter must narrow the
+    # listing down to exactly one device.
+    assert check_usb_devfs(
+        good_usb_log.replace("Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n", "")) == []
+    assert check_usb_devfs(good_usb_log.replace(
+        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n__LSUSB_S_RC=0__",
+        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n"
+        "Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n__LSUSB_S_RC=0__")) != []
+    # The reported symptom: aarch64 without the /dev/usb node surface.
+    broken_usb_log = good_usb_log.replace("[usb_devfs] registered 2 USB device(s)", "")
+    broken_usb_log = broken_usb_log.replace("__USBDEV_RC=0__", "__USBDEV_RC=1__")
+    broken_usb_log = broken_usb_log.replace("__LSUSB_RC=0__", "__LSUSB_RC=1__")
+    broken_usb_log = broken_usb_log.replace("__LSUSB_V_RC=0__", "__LSUSB_V_RC=1__")
+    broken_usb_log = broken_usb_log.replace("__LSUSB_S_RC=0__", "__LSUSB_S_RC=1__")
+    broken_usb_log = broken_usb_log.replace("/dev/usb\n", "")
+    broken_usb_log = broken_usb_log.replace(
+        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n", "")
+    broken_usb_log = broken_usb_log.replace(
+        "Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n", "")
+    assert check_usb_devfs(broken_usb_log) != []
+    assert check_usb_devfs(
+        good_usb_log.replace("lsusb; echo", "lsusb: cannot open /dev/usb\nlsusb; echo")) != []
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="OS01 AArch64 PCIe acceptance suite")
-    parser.add_argument("--check", choices=("all", "ecam-virt", "ahci-virt", "no-ecam"), default="all")
+    parser.add_argument("--check", choices=("all", "ecam-virt", "ahci-virt", "usb-devfs", "no-ecam"), default="all")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--firmware", default=None)
     parser.add_argument("--image", default=None)
@@ -412,10 +563,11 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: qemutests.harness.process is unavailable", file=sys.stderr)
         return 2
 
-    checks = ("ecam-virt", "ahci-virt", "no-ecam") if args.check == "all" else (args.check,)
+    checks = ("ecam-virt", "ahci-virt", "usb-devfs", "no-ecam") if args.check == "all" else (args.check,)
     checkers = {
         "ecam-virt": check_ecam_virt,
         "ahci-virt": check_ahci_virt,
+        "usb-devfs": check_usb_devfs,
         "no-ecam": check_no_ecam,
     }
 

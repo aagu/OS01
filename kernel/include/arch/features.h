@@ -63,13 +63,18 @@
  * OS01_HAS_PCI is 1 on both architectures since the 2026-11-27 PCIe phase-1
  * landing (QEMU virt ECAM + DTB interrupt-map INTx + GICv2m MSI-X + AHCI).
  *
- * OS01_HAS_USB only gates usb_devfs_register_all() — i.e. the /dev/usb/*
+ * OS01_HAS_USB only gates usb_devfs_register_all() — i.e. the /dev/usb
  * attribute tree.  It does NOT gate the USB stack itself: the xHCI
- * controller core, MSC and HID are architecture-neutral since 2026-11-28
- * and build into the aarch64 kernel too (kernel/driver/xhci*.c).  aarch64
- * therefore keeps OS01_HAS_USB=0 and registers no /dev/usb* nodes, while its
- * HID path reaches /dev/keyboard and /dev/mouse through the shared input
- * route (kernel/arch/aarch64/boot/main.c). */
+ * controller core, the PCI frontend, MSC and HID are architecture-neutral
+ * since 2026-11-28 and build into the aarch64 kernel too
+ * (kernel/driver/xhci*.c).
+ *
+ * 2026-11-29: the gate opened on aarch64 as well.  driver/usb_devfs.c
+ * joined the aarch64 source list, so aarch64 publishes the same per-device
+ * attribute nodes as x86_64 and the user-space /bin/lsusb tool works on
+ * both architectures.  The aarch64 HID path keeps its own /dev/keyboard
+ * and /dev/mouse nodes through the shared input route
+ * (kernel/arch/aarch64/boot/main.c). */
 #ifndef OS01_HAS_PCI
 #if defined(__x86_64__)
 #define OS01_HAS_PCI        1
@@ -84,7 +89,7 @@
 #if defined(__x86_64__)
 #define OS01_HAS_USB        1
 #elif defined(__aarch64__)
-#define OS01_HAS_USB        0
+#define OS01_HAS_USB        1
 #else
 #error "Unsupported architecture for OS01_HAS_USB default"
 #endif

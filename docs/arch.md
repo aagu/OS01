@@ -193,7 +193,7 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 > （`kernel/syscall/dispatch.c`）+ 驱动/设备注册面 + userland 应用与 E2E 套件的全量对比。
 > 差距呈「外设与生态 > syscall > 执行体细节」梯度：执行体核心（fork/exec/信号/SMP 用户调度）已收口。
 
-### 能力门现状（2026-11-28 复核）
+### 能力门现状（2026-11-29 复核）
 
 | 门 | x86_64 | aarch64 | 说明 |
 |----|--------|---------|------|
@@ -201,7 +201,7 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 | `OS01_HAS_USERSPACE` | 1 | 1 | 2026-11-19 起 aarch64 产品用户态 |
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
 | `OS01_HAS_NET` | 1 | **0** | aarch64 不编译 lwIP（`kernel/arch/aarch64/make.config:46` `ARCH_ENABLE_LWIP = 0`；x86 同文件 `:46` = 1） |
-| `OS01_HAS_USB` | 1 | **0** | **仅门控 `usb_devfs_register_all()`**（`kernel/core/main.c:131-133`）——USB 驱动与 HID 路径**不走**该门，见下 |
+| `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs_register_all()`（`kernel/core/main.c:131-133`）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
 
 ### 缺口 1：网络栈接入（`OS01_HAS_NET` 0→1）
 
@@ -223,10 +223,10 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 - HID 子系统依赖：aarch64 为 `{"device-boot", "rp1-xhci"}`（`kernel/driver/xhci_hid.c:813`）；无 RP1 配置时 `rp1_xhci_init` 返回 0，QEMU `virt` 的 `qemu-xhci` 路径可用。
 - **节点面**：`kernel/arch/aarch64/boot/main.c:943-950` 无条件注册 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`，`kernel/arch/x86_64/platform/boot.c:205-219`）。`usb_hid_probe` 用户程序在 aarch64 解禁。
 - 物理输入的独占租约与唯一权威仍在架构中立的 `kernel/driver/input_route.c`（物理键态、Caps 锁存、NORMAL/ACTIVE 双路路由）；消费端 `kernel/driver/keyboard.c` / `mouse.c` 只读 route 快照，x86 的 i8042 demux 与 PS/2 生产者已下沉到 `kernel/arch/x86_64/driver/{i8042.c,ps2_kbd.c,ps2_mouse.c}`。
+- **USB 设备节点面（`/dev/usb`，2026-11-29 闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`（`kernel/include/arch/features.h`），`usb_devfs_register_all()` 随 `kernel/core/main.c:131-133` 的 `#if OS01_HAS_USB` 分支进入 aarch64 产品内核；`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile` 的 aarch64 显式列表，x86_64 侧本就由 `$(wildcard driver/*.c)` 收入）。此前只翻门会在链接期报 `undefined symbol: usb_devfs_register_all`。结果：aarch64 发布与 x86_64 同构的 `/dev/usb/<bus>-<port>/<attr>` 属性树，用户态 `/bin/lsusb`（`user/lsusb.c`，aarch64 产品 rootfs 早已随 29 项程序清单上盘）两架构齐平。证据：`make PROFILE=aarch64-clang test-aarch64-pcie` 的 `usb-devfs` 检查（`qemutests/aarch64_pcie_test.py`）断言 `[usb_devfs] registered N USB device(s)`、`ls -d /dev/usb` rc=0、`lsusb` / `lsusb -v` / `lsusb -s 1:1` 均 rc=0 且输出 `Bus 001 Device NNN: ID 0627:0001` 与描述符树；契约测试 `qemutests/test_boot_facade_headers.py` 钉住 `OS01_HAS_USB == 1`。
 
 **仍缺**：
 
-- `OS01_HAS_USB=1` 未开——aarch64 不注册 `/dev/usb*` 设备节点面（HID 路径刻意绕过该门，故功能不受阻）。
 - **无 aarch64 HID E2E 套件**：`test-aarch64-usb-hid` 目标已就位（`mk/components/run.mk:685-696`，`qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`），但**未进 CI，也无本地实跑产物**——HID 运行时绑定尚无端到端证据。x86 侧的 `drivers.usb.hid.input` 场景仍是唯一 HID E2E。
 - virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）——若走 virtio-input 路线而非 xHCI Boot HID，需新写生产者。
 

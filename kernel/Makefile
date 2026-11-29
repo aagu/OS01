@@ -173,6 +173,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    driver/xhci_msc.c \
                    driver/usb_msc.c \
                    driver/usb_msc_bot.c \
+                   driver/usb_devfs.c \
                    subsys/subsys.c \
                    random/random.c \
                    ../libc/random/chacha20.c \

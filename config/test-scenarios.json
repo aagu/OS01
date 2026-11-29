@@ -5073,6 +5073,38 @@
       }
     },
     {
+      "id": "drivers.usb.aarch64.devfs",
+      "owner": "qemu_e2e",
+      "component": "drivers",
+      "behavior": "usb_devfs",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64-pcie (check usb-devfs)",
+      "assertions": [
+        "QEMU aarch64 virt boots with qemu-xhci plus USB keyboard and mouse, the kernel publishes the /dev/usb attribute tree, and lsusb / lsusb -v / lsusb -s 1:1 exit 0 with the expected Bus 001 Device NNN: ID 0627:0001 lines"
+      ],
+      "failure_modes": [
+        "missing /dev/usb namespace, absent usb_devfs publication, lsusb non-zero exit, missing device lines or descriptor tree, or kernel panic"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/aarch64_pcie_test.py",
+        "selector": "usb-devfs",
+        "evidence": "runner exit 0 plus archived result.json and stdout.log"
+      },
+      "supporting": [
+        {
+          "layer": "harness",
+          "source": "qemutests/test_aarch64_pcie.py",
+          "selector": "test_aarch64_pcie",
+          "evidence": "unittest exit 0",
+          "distinct_risk": "Verifies the qemu-xhci argv topology and the lsusb serial-output parser against synthetic transcripts without booting QEMU"
+        }
+      ],
+      "overlap_decision": {
+        "action": "retain",
+        "reason": "Reuses the aarch64 PCIe acceptance suite (same boot, same devfs node-surface theme) instead of adding a separate QEMU suite for the aarch64 /dev/usb surface"
+      }
+    },
+    {
       "id": "drivers.usb.aarch64.rp1",
       "owner": "host",
       "component": "drivers",

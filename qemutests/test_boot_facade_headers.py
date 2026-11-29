@@ -110,7 +110,11 @@ class BootFacadeHeadersTests(unittest.TestCase):
         _Static_assert(OS01_HAS_USERSPACE == 1, "aarch64 must have OS01_HAS_USERSPACE == 1");
         _Static_assert(OS01_HAS_NET == 0, "aarch64 must have OS01_HAS_NET == 0");
         _Static_assert(OS01_HAS_PCI == 1, "aarch64 must have OS01_HAS_PCI == 1");
-        _Static_assert(OS01_HAS_USB == 0, "aarch64 must have OS01_HAS_USB == 0");
+        /* 2026-11-29: the USB devfs gate opened on aarch64 — the xHCI
+         * controller core, the PCI frontend and the /dev/usb attribute tree
+         * are architecture-neutral, so aarch64 now publishes /dev/usb and
+         * ships a working user-space lsusb. */
+        _Static_assert(OS01_HAS_USB == 1, "aarch64 must have OS01_HAS_USB == 1");
         _Static_assert(ARCH_SELFTEST_EXPECTED_LATE == 10, "aarch64 default expected late count must be 10");
         """
         res = self._run_clang("aarch64-none-elf", src, ["-fsyntax-only"])

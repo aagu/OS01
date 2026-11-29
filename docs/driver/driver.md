@@ -472,12 +472,17 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 
 **aarch64 侧仍缺（如实记录）**：
 
-- `OS01_HAS_USB` 在 aarch64 仍为 `0`（`kernel/include/arch/features.h:83-89`）——`usb_devfs_register_all()` 不执行，
-  **USB 设备节点面未开**（HID 路径刻意绕过该门，故功能本身不受阻）。
 - **无 aarch64 HID E2E 证据**：`test-aarch64-usb-hid` 目标已就位（`mk/components/run.mk:685-696`，
   `qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`），但**未进 CI，也无本地实跑产物**。
 - virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）。
 - PCIe 二期剩余：Type 1 桥（`pcie-root-port`）INTx swizzle、Dragon Q8B ACPI `MCFG` 接入、`dma-ranges` 翻译。
+
+**aarch64 USB 设备节点面（2026-11-29 已闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`
+（`kernel/include/arch/features.h`），`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile`），
+`usb_devfs_register_all()` 随 `kernel/core/main.c` 进入 aarch64 产品内核——aarch64 与 x86_64 发布同构的
+`/dev/usb/<bus>-<port>/<attr>` 属性树，用户态 `/bin/lsusb` 两架构齐平。翻门前 aarch64 的 `lsusb` 只能报
+`lsusb: cannot open /dev/usb`（节点面缺失，与 xHCI 控制器本身无关）。证据见 `qemutests/aarch64_pcie_test.py`
+的 `usb-devfs` 检查（`make PROFILE=aarch64-clang test-aarch64-pcie`）。
 
 ### USB devfs 驱动（ARCH-14）
 
