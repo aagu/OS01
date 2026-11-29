@@ -101,5 +101,6 @@ int main(void)
 {
     TEST_SUITE("dynamic percpu_data and early BSP slot");
     test_early_bsp_slot_and_migration();
-    return 0;
+    TEST_RESULTS();
+    return __test_stats.failed > 0 ? 1 : 0;
 }
