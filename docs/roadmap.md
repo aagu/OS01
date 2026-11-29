@@ -122,6 +122,11 @@
 
 当前仍挂起项（均不阻塞主线）：
 
+- **POSIX itimer（alarm / setitimer / getitimer）评审 deferred minors（2026-11-28）**：
+  - `kernel/fs/poll.c:569-573,613-620,701-706`：`do_poll` / `do_poll_core` 已修复 `blocked << 1` 掩码偏移，但仍会在未屏蔽的默认忽略信号（如 `SIGCHLD`）或 `SIG_IGN` 信号上返回 `-EINTR`，尚未复用 `signal_abort_mask()` / `signal_wait_should_abort()`。
+  - `kernel/time/timer.c:90-107`：`ITIMER_ACCEPTANCE_TRACE=1` 诊断块（默认关闭）在 `timer_lock` 下读取 `owner_cpu` 时未做迁移重检，且持 `timer_lock` 调用 `log_info`（`log_lock`）。
+  - 文档表述微调：`docs/signal/signal.md`、`docs/changelog.md` 与本文件仍有少量表述/计数偏差（`signal.md:114` / `changelog.md:13` 提及 `sys_arch_sem_wait` / `wait_event_interruptible` / `sys_arch_mbox_fetch`、`signal.md:106` 未写明 `alarm` 0–0.5s 向上取 1s、`signal.md:110` / `changelog.md:12` 仅写 `execve()` 保留 `ITIMER_REAL` 而实际保留全部三种 itimer、`docs/roadmap.md:19` P5 汇总数仍为 `11` vs P5 表 10 行）。
+
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - `kernel/arch/x86_64/mm/kasan_boot.c`：x86_64 既有文件（本分支未改动）。
   - `aarch64` 既有函数栈帧超 512 B：`aarch64_pcie_prepare`（896 B）与 `aarch64_uart_select_from_handoff`（608 B）在 `aarch64-clang` `kernel.elf` 上超出 `qemutests/stack_frame_audit.py` 512 B 上限（源自 `master` 既有实现，未纳入 `BASELINE_EXCEPTIONS`，本分支未引入；`dtb_init` 已压回 `720 B <= 768 B` 基线）。
