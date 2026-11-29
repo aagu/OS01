@@ -1379,3 +1379,14 @@ LINK_GROUP_itimer-protocol := \
 	$(TEST_BLD)/itimer_protocol_itimer.o \
 	$(TEST_BLD)/itimer_protocol_sync.o
 LINK_LDFLAGS_itimer-protocol = -lpthread
+
+# ── Dynamic cpumask_t unit tests (remove-nr-cpus Task 1) ────────
+CPUMASK_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
+	-include $(TEST_MOCK)/test_platform.h
+
+$(TEST_BLD)/cpumask_production.o: $(TESTS_DIR)/kernel/lib/cpumask.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CPUMASK_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_cpumask = $(CPUMASK_HOST_CFLAGS)
+LINK_GROUP_cpumask := $(TEST_BLD)/cpumask_production.o

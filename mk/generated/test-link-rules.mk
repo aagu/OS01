@@ -114,6 +114,12 @@ $(TEST_BLD)/test_cpu_features.o: $(TEST_CASES)/test_cpu_features.c
 $(TEST_BLD)/test_cpu_features.elf: $(TEST_BLD)/test_cpu_features.o $(LINK_GROUP_cpu-features)
 	$(HOST_CC) $(LINK_LDFLAGS_cpu-features) -o $@ $^
 
+$(TEST_BLD)/test_cpumask.o: $(TEST_CASES)/test_cpumask.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpumask)),$(LINK_CFLAGS_cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_cpumask.elf: $(TEST_BLD)/test_cpumask.o $(LINK_GROUP_cpumask)
+	$(HOST_CC) $(LINK_LDFLAGS_cpumask) -o $@ $^
+
 $(TEST_BLD)/test_ext2_bmap.o: $(TEST_CASES)/test_ext2_bmap.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-prod)),$(LINK_CFLAGS_fs-prod),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

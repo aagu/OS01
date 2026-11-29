@@ -2373,6 +2373,19 @@
       "source": "hosttests/cases/test_cpu_features.c"
     },
     {
+      "id": "test_cpumask",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.cpumask.basic"
+      ],
+      "link": "cpumask",
+      "source": "hosttests/cases/test_cpumask.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_desktop_audit",
       "layer": "host",

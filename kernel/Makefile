@@ -130,6 +130,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    memory/slab.c memory/tlb.c memory/mm.c \
                    memory/vm_area.c memory/shared_backing.c \
                    percpu/percpu.c \
+                   lib/cpumask.c \
                    time/clocksource.c time/tick.c time/timer.c \
                    time/itimer.c time/timekeeping.c \
                    driver/rtc.c \
@@ -280,6 +281,7 @@ KERNEL_C_SOURCES := \
     $(wildcard block/*.c) \
     $(wildcard time/*.c) \
     $(wildcard percpu/*.c) \
+    $(wildcard lib/*.c) \
     $(filter-out selftest/arch10_capacity_fixture.c \
                  selftest/boot_contract_fixture.c \
                  selftest/boot_failure_fixture.c \
