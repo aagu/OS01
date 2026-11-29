@@ -1,6 +1,7 @@
 #include <intr/apic.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
+#include <memory/slab.h>
 #include <memory/vmm.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <core/debug.h>
@@ -8,6 +9,11 @@
 #include <stdint.h>
 #include <string.h>
 #include <arch/x86_64/vmm.h>
+
+#ifdef OS01_HOST_TEST
+#undef Phy_To_Virt
+#define Phy_To_Virt(addr) ((void *)(uintptr_t)(addr))
+#endif
 
 // ──────────────────────────────────────────────
 //  ACPI structures (packed — these come from firmware)
@@ -147,19 +153,61 @@ static void ensure_mapped(uint64_t phys_addr)
 //  MADT parser
 // ──────────────────────────────────────────────
 
+bool madt_lapic_bootable(uint32_t flags)
+{
+    return (flags & 1u) != 0;
+}
+
+static void madt_reset_dynamic_tables(void)
+{
+    if (apic_info.lapics) {
+        kfree(apic_info.lapics);
+        apic_info.lapics = NULL;
+    }
+    if (apic_info.nmis) {
+        kfree(apic_info.nmis);
+        apic_info.nmis = NULL;
+    }
+    apic_info.lapic_count = 0;
+    apic_info.nmi_count = 0;
+    apic_info.ioapic_count = 0;
+    apic_info.iso_count = 0;
+}
+
+static int madt_add_lapic(uint32_t apic_id, uint32_t acpi_id, uint32_t flags)
+{
+    for (uint32_t i = 0; i < apic_info.lapic_count; i++) {
+        if (apic_info.lapics[i].apic_id == apic_id) {
+            debug_irq("APIC:   duplicate APIC id=%u, rejecting MADT\n", apic_id);
+            return -EINVAL;
+        }
+    }
+    apic_info.lapics[apic_info.lapic_count].apic_id = apic_id;
+    apic_info.lapics[apic_info.lapic_count].acpi_id = acpi_id;
+    apic_info.lapics[apic_info.lapic_count].flags   = flags;
+    apic_info.lapic_count++;
+    return 0;
+}
+
 static int parse_madt(struct MADT_HEADER *madt)
 {
     if (!madt || madt->sdt.Length < sizeof(struct MADT_HEADER))
         return -EINVAL;
 
+    madt_reset_dynamic_tables();
     apic_info.lapic_base = madt->LocalApicAddress;
     madt_flags = madt->Flags;  // cache for apic_madt_flags()
     uint32_t table_length = madt->sdt.Length;
-    uint8_t *ptr = (uint8_t *)madt + sizeof(struct MADT_HEADER);
+    uint8_t *start = (uint8_t *)madt + sizeof(struct MADT_HEADER);
     uint8_t *end = (uint8_t *)madt + table_length;
 
     debug_irq("APIC: MADT at %p, length=%u, LAPIC base=%#010lx, flags=%#x\n",
                   madt, table_length, apic_info.lapic_base, madt->Flags);
+
+    /* Pass 1: validate record bounds, addressability, and count dynamic entries. */
+    uint32_t lapic_total = 0;
+    uint32_t nmi_total = 0;
+    uint8_t *ptr = start;
 
     while (ptr < end) {
         if ((size_t)(end - ptr) < sizeof(struct MADT_ENTRY))
@@ -169,34 +217,112 @@ static int parse_madt(struct MADT_HEADER *madt)
             return -EINVAL;
 
         switch (entry->type) {
+        case MADT_TYPE_LAPIC: {
+            if (entry->length < sizeof(struct MADT_LAPIC))
+                return -EINVAL;
+            struct MADT_LAPIC *lapic = (struct MADT_LAPIC *)ptr;
+            if (!madt_lapic_bootable(lapic->flags)) {
+                if (lapic->flags & 2u) {
+                    debug_irq("APIC:   LAPIC id=%u Online-Capable only, skipping\n",
+                              lapic->apic_id);
+                }
+                break;
+            }
+            if (lapic->apic_id >= 0xFFu) {
+                debug_irq("APIC:   LAPIC id=%u unaddressable (>= 0xFF)\n",
+                          lapic->apic_id);
+                return -EINVAL;
+            }
+            lapic_total++;
+            break;
+        }
+        case MADT_TYPE_IOAPIC:
+            if (entry->length < sizeof(struct MADT_IOAPIC))
+                return -EINVAL;
+            break;
+        case MADT_TYPE_ISO:
+            if (entry->length < sizeof(struct MADT_ISO))
+                return -EINVAL;
+            break;
+        case MADT_TYPE_NMI:
+            if (entry->length < sizeof(struct MADT_NMI))
+                return -EINVAL;
+            nmi_total++;
+            break;
+        case MADT_TYPE_X2APIC: {
+            if (entry->length < sizeof(struct MADT_X2APIC))
+                return -EINVAL;
+            struct MADT_X2APIC *x2 = (struct MADT_X2APIC *)ptr;
+            if (!madt_lapic_bootable(x2->flags)) {
+                if (x2->flags & 2u) {
+                    debug_irq("APIC:   x2APIC id=%u Online-Capable only, skipping\n",
+                              x2->x2apic_id);
+                }
+                break;
+            }
+            if (x2->x2apic_id >= 0xFFu) {
+                debug_irq("APIC:   x2APIC id=%u unaddressable (>= 0xFF)\n",
+                          x2->x2apic_id);
+                return -EINVAL;
+            }
+            lapic_total++;
+            break;
+        }
+        default:
+            break;
+        }
+
+        ptr += entry->length;
+    }
+
+    if (lapic_total > 0) {
+        apic_info.lapics = kzalloc((size_t)lapic_total * sizeof(lapic_entry_t));
+        if (!apic_info.lapics) {
+            madt_reset_dynamic_tables();
+            return -ENOMEM;
+        }
+    }
+    if (nmi_total > 0) {
+        apic_info.nmis = kzalloc((size_t)nmi_total * sizeof(lapic_nmi_t));
+        if (!apic_info.nmis) {
+            madt_reset_dynamic_tables();
+            return -ENOMEM;
+        }
+    }
+
+    /* Pass 2: populate dynamic tables in firmware order and reject duplicate IDs. */
+    ptr = start;
+    while (ptr < end) {
+        struct MADT_ENTRY *entry = (struct MADT_ENTRY *)ptr;
+
+        switch (entry->type) {
 
         case MADT_TYPE_LAPIC: {
             struct MADT_LAPIC *lapic = (struct MADT_LAPIC *)ptr;
-            if (apic_info.lapic_count < MAX_LAPICS) {
-                apic_info.lapics[apic_info.lapic_count].apic_id = lapic->apic_id;
-                apic_info.lapics[apic_info.lapic_count].acpi_id = lapic->acpi_processor_id;
-                apic_info.lapics[apic_info.lapic_count].flags   = lapic->flags;
-                debug_irq("APIC:   LAPIC id=%u acpi=%u flags=%#x\n",
-                              lapic->apic_id, lapic->acpi_processor_id, lapic->flags);
-                apic_info.lapic_count++;
-            } else {
-                debug_irq("APIC:   LAPIC id=%u DROPPED (table full, bump NR_CPUS)\n",
-                              lapic->apic_id);
+            if (!madt_lapic_bootable(lapic->flags))
+                break;
+            if (madt_add_lapic(lapic->apic_id, lapic->acpi_processor_id,
+                               lapic->flags) < 0) {
+                madt_reset_dynamic_tables();
+                return -EINVAL;
             }
+            debug_irq("APIC:   LAPIC id=%u acpi=%u flags=%#x\n",
+                      lapic->apic_id, lapic->acpi_processor_id, lapic->flags);
             break;
         }
 
         case MADT_TYPE_IOAPIC: {
-            if (entry->length < sizeof(struct MADT_IOAPIC))
-                return -EINVAL;
             struct MADT_IOAPIC *ioapic = (struct MADT_IOAPIC *)ptr;
             if (apic_info.ioapic_count >= MAX_IOAPICS) {
                 debug_irq("APIC: excess I/O APIC (> %d)\n", MAX_IOAPICS);
+                madt_reset_dynamic_tables();
                 return -E2BIG;
             }
             for (uint32_t i = 0; i < apic_info.ioapic_count; i++) {
-                if (apic_info.ioapics[i].apic_id == ioapic->ioapic_id)
+                if (apic_info.ioapics[i].apic_id == ioapic->ioapic_id) {
+                    madt_reset_dynamic_tables();
                     return -EINVAL;
+                }
             }
             apic_info.ioapics[apic_info.ioapic_count].apic_id   = ioapic->ioapic_id;
             apic_info.ioapics[apic_info.ioapic_count].mmio_base = ioapic->ioapic_address;
@@ -224,31 +350,29 @@ static int parse_madt(struct MADT_HEADER *madt)
         }
 
         case MADT_TYPE_NMI: {
-            if ((size_t)(end - ptr) >= sizeof(struct MADT_NMI) &&
-                entry->length >= sizeof(struct MADT_NMI) &&
-                apic_info.nmi_count < MAX_LAPIC_NMIS) {
-                struct MADT_NMI *nmi = (struct MADT_NMI *)ptr;
-                apic_info.nmis[apic_info.nmi_count++] = (lapic_nmi_t){
-                    nmi->acpi_processor_id, nmi->lint, nmi->flags};
-                debug_irq("APIC:   NMI acpi_processor=%u lint=%u flags=%#x\n",
-                          nmi->acpi_processor_id, nmi->lint, nmi->flags);
-            }
+            struct MADT_NMI *nmi = (struct MADT_NMI *)ptr;
+            apic_info.nmis[apic_info.nmi_count++] = (lapic_nmi_t){
+                .acpi_id = nmi->acpi_processor_id,
+                .lint = nmi->lint,
+                .flags = nmi->flags,
+                .wildcard = (nmi->acpi_processor_id == 0xFFu),
+            };
+            debug_irq("APIC:   NMI acpi_processor=%u lint=%u flags=%#x\n",
+                      nmi->acpi_processor_id, nmi->lint, nmi->flags);
             break;
         }
 
         case MADT_TYPE_X2APIC: {
             struct MADT_X2APIC *x2 = (struct MADT_X2APIC *)ptr;
-            if (apic_info.lapic_count < MAX_LAPICS) {
-                apic_info.lapics[apic_info.lapic_count].apic_id  = x2->x2apic_id;
-                apic_info.lapics[apic_info.lapic_count].acpi_id  = x2->acpi_processor_id;
-                apic_info.lapics[apic_info.lapic_count].flags    = x2->flags;
-                debug_irq("APIC:   x2APIC id=%u acpi=%u flags=%#x\n",
-                              x2->x2apic_id, x2->acpi_processor_id, x2->flags);
-                apic_info.lapic_count++;
-            } else {
-                debug_irq("APIC:   x2APIC id=%u DROPPED (table full, bump NR_CPUS)\n",
-                              x2->x2apic_id);
+            if (!madt_lapic_bootable(x2->flags))
+                break;
+            if (madt_add_lapic(x2->x2apic_id, x2->acpi_processor_id,
+                               x2->flags) < 0) {
+                madt_reset_dynamic_tables();
+                return -EINVAL;
             }
+            debug_irq("APIC:   x2APIC id=%u acpi=%u flags=%#x\n",
+                      x2->x2apic_id, x2->acpi_processor_id, x2->flags);
             break;
         }
 

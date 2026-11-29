@@ -1,7 +1,12 @@
 /* Exercise the production MADT parser and routing; substitute MMIO only. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+void *kzalloc(size_t size) { return size ? calloc(1, size) : NULL; }
+size_t kfree(void *ptr) { free(ptr); return 0; }
+
 #include "../../kernel/arch/x86_64/intr/apic/acpi.c"
 
 static uint32_t writes[0x400 / 16];
@@ -42,12 +47,12 @@ int main(void)
 
     /* Processor UID differs from its APIC ID: only the UID matches. */
     clear_writes();
-    apic_info.nmis[0] = (lapic_nmi_t){42, 0, 15};
+    apic_info.nmis[0] = (lapic_nmi_t){42, 0, 15, false};
     lapic_configure_nmi();
     assert(writes[LAPIC_LVT_LINT0 / 16] ==
            (LVT_DELIVERY_NMI | (1 << 13) | (1 << 15)));
     clear_writes();
-    apic_info.nmis[0] = (lapic_nmi_t){7, 1, 0};
+    apic_info.nmis[0] = (lapic_nmi_t){7, 1, 0, false};
     lapic_configure_nmi();
     assert(writes[LAPIC_LVT_LINT1 / 16] == 0);
 
@@ -55,7 +60,7 @@ int main(void)
     for (unsigned flags = 0; flags < 32; ++flags) {
         for (unsigned lint = 0; lint < 3; ++lint) {
             clear_writes();
-            apic_info.nmis[0] = (lapic_nmi_t){42, lint, flags};
+            apic_info.nmis[0] = (lapic_nmi_t){42, lint, flags, false};
             lapic_configure_nmi();
             unsigned valid = lint < 2 && (flags & 3) != 2 &&
                 ((flags >> 2) & 3) != 2 && !(flags & ~15);
@@ -70,7 +75,7 @@ int main(void)
     }
     clear_writes();
     apic_info.lapic_count = 0;
-    apic_info.nmis[0] = (lapic_nmi_t){255, 1, 0};
+    apic_info.nmis[0] = (lapic_nmi_t){255, 1, 0, true};
     lapic_configure_nmi();
     assert(writes[LAPIC_LVT_LINT1 / 16] == LVT_DELIVERY_NMI);
     clear_writes();

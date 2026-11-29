@@ -861,3 +861,31 @@ $(TEST_BLD)/test_softirq_claim.o: $(TEST_CASES)/test_softirq_claim.c \
 
 $(TEST_BLD)/test_softirq_claim.elf: $(TEST_BLD)/test_softirq_claim.o
 	$(HOST_CC) -o $@ $^
+
+# ── x86 MADT two-pass parse + BSP=CPU 0 (remove-nr-cpus Task 4) ──
+X86_MADT_PARSE_CFLAGS := $(HOST_CFLAGS) -Wno-unused-function -DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
+	-I$(TEST_MOCK)/x86_madt -I$(TEST_MOCK)/boot_irq_time \
+	-I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/x86_madt_acpi.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/acpi.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_MADT_PARSE_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/x86_madt_nmi.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/nmi.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_MADT_PARSE_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/x86_madt_lapic.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/lapic.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_MADT_PARSE_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/x86_madt_boot.o: $(TESTS_DIR)/kernel/arch/x86_64/smp/boot.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_MADT_PARSE_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_x86-madt-parse = $(X86_MADT_PARSE_CFLAGS)
+LINK_GROUP_x86-madt-parse := \
+	$(TEST_BLD)/x86_madt_acpi.o \
+	$(TEST_BLD)/x86_madt_nmi.o \
+	$(TEST_BLD)/x86_madt_lapic.o \
+	$(TEST_BLD)/x86_madt_boot.o

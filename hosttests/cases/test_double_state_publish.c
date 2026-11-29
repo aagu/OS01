@@ -251,7 +251,7 @@ static const order_check_t k_a64_publish_checks[] = {
 static const order_check_t k_x86_boot_percpu_checks[] = {
     {
         "x86 boot.c: percpu_init before BSP online release",
-        "percpu_init(cpu_idx, apic_info.lapics[i].apic_id)",
+        "percpu_init(0, apic_info.lapics[bsp_idx].apic_id)",
         "&percpu_data[0].online, 1, __ATOMIC_RELEASE",
     },
     {

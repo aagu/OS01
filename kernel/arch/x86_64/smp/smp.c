@@ -139,6 +139,10 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
                   cpu_id, cpu->arch_processor_id);
 
     uint64_t apic_msr = rdmsr(IA32_APIC_BASE);
+    if (lapic_validate_xapic_mode(apic_msr) < 0) {
+        kpanic("SMP: AP %u entered with x2APIC mode enabled; unsupported\n",
+               cpu_id);
+    }
     if (!(apic_msr & APIC_BASE_ENABLE)) {
         wrmsr(IA32_APIC_BASE, apic_msr | APIC_BASE_ENABLE);
     }

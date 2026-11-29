@@ -91,6 +91,16 @@ __asm__(
 //  Initialization
 // ──────────────────────────────────────────────
 
+int lapic_validate_xapic_mode(uint64_t apic_base_msr)
+{
+    if ((apic_base_msr & APIC_BASE_X2APIC) != 0) {
+        debug_irq("APIC: IA32_APIC_BASE has x2APIC bit set (%#010lx); unsupported\n",
+                  apic_base_msr);
+        return -ENOTSUP;
+    }
+    return 0;
+}
+
 int lapic_init(void)
 {
     uint32_t eax, ebx, ecx, edx;
@@ -103,8 +113,12 @@ int lapic_init(void)
     }
     debug_irq("APIC: CPUID APIC feature present\n");
 
-    // 2. Read IA32_APIC_BASE MSR for the LAPIC base address
+    // 2. Read IA32_APIC_BASE MSR for the LAPIC base address and check x2APIC mode
     uint64_t apic_base_msr = rdmsr(IA32_APIC_BASE);
+    int mode_rc = lapic_validate_xapic_mode(apic_base_msr);
+    if (mode_rc < 0) {
+        return mode_rc;
+    }
     uint64_t msr_base = apic_base_msr & APIC_BASE_ADDR_MASK;
 
     // If MADT provided a different base, prefer it (should match in practice)
@@ -212,7 +226,12 @@ int apic_init(uint64_t rsdp_phys)
     }
 
     // 2. Initialize the Local APIC
-    if (!lapic_init()) {
+    int lapic_rc = lapic_init();
+    if (lapic_rc < 0) {
+        debug_irq("APIC: LAPIC init fatal error: %d\n", lapic_rc);
+        return lapic_rc;
+    }
+    if (lapic_rc == 0) {
         debug_irq("APIC: LAPIC init failed — staying on PIC\n");
         arch_outb(0x22, 0x70);
         arch_outb(0x23, 0x00);

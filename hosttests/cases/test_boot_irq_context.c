@@ -184,7 +184,10 @@ static void orchestrator_order(void)
     reset_mock();
     boot2_sti_hook = record_runtime_open;
     /* apic_info: two enabled LAPIC entries (BSP + one AP). */
+    static lapic_entry_t boot2_lapics[2];
+    memset(boot2_lapics, 0, sizeof(boot2_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
+    apic_info.lapics = boot2_lapics;
     apic_info.lapic_count = 2;
     apic_info.lapics[0].flags = 1;
     apic_info.lapics[1].flags = 1;
@@ -224,7 +227,10 @@ static void pit_masked_before_runtime(void)
 {
     TEST_SUITE("boot2 context: PIT masked through prepare/RTC stages");
     reset_mock();
+    static lapic_entry_t pit_lapics[1];
+    memset(pit_lapics, 0, sizeof(pit_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
+    apic_info.lapics = pit_lapics;
     apic_info.lapic_count = 1;
     apic_info.lapics[0].flags = 1;
     /* Only phase 3 + percpu + context: stop before runtime open by
@@ -254,7 +260,10 @@ static void runtime_first_tick_effects(void)
 {
     TEST_SUITE("boot2 context: first runtime tick chain");
     reset_mock();
+    static lapic_entry_t pit_lapics[1];
+    memset(pit_lapics, 0, sizeof(pit_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
+    apic_info.lapics = pit_lapics;
     apic_info.lapic_count = 1;
     apic_info.lapics[0].flags = 1;
     run_orchestrator();
@@ -295,7 +304,10 @@ static void late_facade_verify_only(void)
 {
     TEST_SUITE("boot2 context: late arch_boot_percpu verifies only");
     reset_mock();
+    static lapic_entry_t pit_lapics[1];
+    memset(pit_lapics, 0, sizeof(pit_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
+    apic_info.lapics = pit_lapics;
     apic_info.lapic_count = 1;
     apic_info.lapics[0].flags = 1;
     run_orchestrator();

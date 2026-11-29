@@ -42,6 +42,7 @@ void arch_local_irq_enable(void)
 void arch_local_irq_disable(void) { boot2_if_flag = 0; }
 
 apic_info_t apic_info;
+bool madt_lapic_bootable(uint32_t flags) { return (flags & 1u) != 0; }
 void lapic_eoi(void) {}
 /* accounting / lapic premeasure boundaries for time.c and tick.c */
 unsigned long boot2_account_tick_calls;

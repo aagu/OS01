@@ -135,12 +135,10 @@
 //  Data structures
 // ──────────────────────────────────────────────
 
-// Buffer sizes for MADT parsing.
-// MAX_LAPICS must be >= NR_CPUS so we never miss an enabled CPU.
-#define MAX_LAPICS        NR_CPUS
+// Buffer sizes for MADT fixed sub-tables.
+// LAPIC and NMI tables are dynamically allocated during two-pass MADT parsing.
 #define MAX_IOAPICS       4
 #define MAX_ISO_OVERRIDES 16
-#define MAX_LAPIC_NMIS (2 * MAX_LAPICS + 2)
 
 typedef struct {
     uint32_t apic_id;          // APIC ID (8-bit for LAPIC, 32-bit for x2APIC)
@@ -163,21 +161,22 @@ typedef struct {
 } iso_override_t;
 
 typedef struct {
-    uint8_t acpi_id;
-    uint8_t lint;
+    uint32_t acpi_id;
+    uint8_t  lint;
     uint16_t flags;
+    bool     wildcard;
 } lapic_nmi_t;
 
 typedef struct {
     uint64_t lapic_base;          // local APIC MMIO physical base (from MADT or default)
     uint32_t lapic_count;
-    lapic_entry_t lapics[MAX_LAPICS];
+    lapic_entry_t *lapics;
     uint32_t ioapic_count;
     ioapic_entry_t ioapics[MAX_IOAPICS];
     uint32_t iso_count;
     iso_override_t isos[MAX_ISO_OVERRIDES];
     uint32_t nmi_count;
-    lapic_nmi_t nmis[MAX_LAPIC_NMIS];
+    lapic_nmi_t *nmis;
     uint16_t pm1a_port;           // ACPI PM1a Control port (0 = not found)
 } apic_info_t;
 
@@ -204,6 +203,12 @@ int ioapic_init(void);
 
 // Parse ACPI tables from RSDP (fills apic_info)
 int acpi_parse(uint64_t rsdp_phys);
+
+// Unified MADT CPU bootability predicate (bit 0 = Enabled)
+bool madt_lapic_bootable(uint32_t flags);
+
+// Validate IA32_APIC_BASE is not in x2APIC mode before any LAPIC MMIO
+int lapic_validate_xapic_mode(uint64_t apic_base_msr);
 
 // LAPIC: init / EOI
 int  lapic_init(void);

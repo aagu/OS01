@@ -94,9 +94,35 @@ void x86_64_boot_percpu(void)
                  "repeat call\n", num_cpus);
         return;
     }
-    uint32_t cpu_idx = 0;
+    uint32_t bsp_apic_id = lapic_read(LAPIC_ID) >> 24;
+    uint32_t bsp_idx = UINT32_MAX;
     for (uint32_t i = 0; i < apic_info.lapic_count; i++) {
-        if (!(apic_info.lapics[i].flags & 1))
+        if (!madt_lapic_bootable(apic_info.lapics[i].flags))
+            continue;
+        if (apic_info.lapics[i].apic_id == bsp_apic_id) {
+            bsp_idx = i;
+            break;
+        }
+    }
+    if (bsp_idx == UINT32_MAX) {
+        kpanic("percpu: BSP LAPIC ID %u not found in MADT\n", bsp_apic_id);
+    }
+
+    percpu_init(0, apic_info.lapics[bsp_idx].apic_id);
+    percpu_data[0].tss = &init_tss[0];
+    percpu_data[0].tss_hw = arch_task_boot_state();
+    percpu_install_gs(0);
+    /* BOOT-1: the BSP's own runtime online publication is the
+     * ONLY place besides the AP paths where online is written.
+     * percpu_init() deliberately leaves it 0 — a constructed
+     * CPU is not a running CPU (spec §5.1). */
+    __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);
+    log_info("percpu: BSP  (cpu=%u, apic_id=%u) online\n",
+             0U, apic_info.lapics[bsp_idx].apic_id);
+
+    uint32_t cpu_idx = 1;
+    for (uint32_t i = 0; i < apic_info.lapic_count; i++) {
+        if (i == bsp_idx || !madt_lapic_bootable(apic_info.lapics[i].flags))
             continue;
 
         if (cpu_idx >= NR_CPUS) {
@@ -106,22 +132,8 @@ void x86_64_boot_percpu(void)
         }
 
         percpu_init(cpu_idx, apic_info.lapics[i].apic_id);
-
-        if (cpu_idx == 0) {
-            percpu_data[0].tss = &init_tss[0];
-            percpu_data[0].tss_hw = arch_task_boot_state();
-            percpu_install_gs(0);
-            /* BOOT-1: the BSP's own runtime online publication is the
-             * ONLY place besides the AP paths where online is written.
-             * percpu_init() deliberately leaves it 0 — a constructed
-             * CPU is not a running CPU (spec §5.1). */
-            __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);
-            log_info("percpu: BSP  (cpu=%u, apic_id=%u) online\n",
-                     cpu_idx, apic_info.lapics[i].apic_id);
-        } else {
-            log_info("percpu: AP   (cpu=%u, apic_id=%u) registered\n",
-                     cpu_idx, apic_info.lapics[i].apic_id);
-        }
+        log_info("percpu: AP   (cpu=%u, apic_id=%u) registered\n",
+                 cpu_idx, apic_info.lapics[i].apic_id);
         cpu_idx++;
     }
     log_info("percpu: %u CPU(s) registered (%u in MADT)\n",

@@ -5779,6 +5779,19 @@
       }
     },
     {
+      "id": "test_x86_madt_parse",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "intr.madt.parse"
+      ],
+      "link": "x86-madt-parse",
+      "source": "hosttests/cases/test_x86_madt_parse.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_x86_smp_boot_sync",
       "layer": "host",
