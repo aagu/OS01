@@ -1015,6 +1015,43 @@ void test_fb_fixed_replace(void)
 static unsigned char cow_elf_output[4096] __attribute__((aligned(4096)));
 
 
+// Read exactly `want` bytes from `fd` into `buf`, looping over short reads.
+//
+// A single read() may deliver fewer bytes than requested even when the
+// sender will deliver more: a TTY hands over whatever has arrived so far,
+// and the kernel pushes the four handshake bytes into the TTY one at a
+// time (the producer wakes the reader per byte), so a reader running on
+// another CPU can observe the input ring after the first push only.
+//
+// Consuming part of a payload is not merely a short read — the remainder
+// stays in the input buffer and shifts EVERY later payload by the
+// leftover count, so the reader must consume exactly `want` bytes.
+//
+// The first byte still lands in `buf` through the FIRST read, so the
+// "kernel output is the first write to the child's COW buffer" invariant
+// this case pins is unchanged.
+//
+// Returns the number of bytes consumed and stores the number of read()
+// calls in *reads_out (NULL to skip).
+static ssize_t cow_read_full(int fd, unsigned char *buf, size_t want, int *reads_out)
+{
+    size_t got = 0;
+    int calls = 0;
+    while (got < want) {
+        ssize_t n = read(fd, buf + got, want - got);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        calls++;
+        if (n == 0) break;          // EOF: fewer bytes than wanted
+        got += (size_t)n;
+    }
+    if (reads_out) *reads_out = calls;
+    return (ssize_t)got;
+}
+
+
 // Kernel output must be the first write to the child's shared COW buffer.
 // Cover heap, anonymous/file mmap and ELF globals through all output paths.
 void test_cow_kernel_outputs(void)
@@ -1022,8 +1059,8 @@ void test_cow_kernel_outputs(void)
     const unsigned char payload[4] = {'C', 'O', 'W', '!'};
     const unsigned char elf_magic[4] = {0x7f, 'E', 'L', 'F'};
     for (int region = 0; region < 4; ++region) {
-        for (int path = 0; path < 4; ++path) {
-            int fd = -1, mapfd = -1, pipes[2] = {-1, -1};
+        for (int path = 0; path < 5; ++path) {
+            int fd = -1, mapfd = -1, pipes[2] = {-1, -1}, gate[2] = {-1, -1};
             unsigned char *buf = NULL;
             if (region == 0) buf = malloc(4096);
             else if (region == 3) buf = cow_elf_output;
@@ -1049,9 +1086,21 @@ void test_cow_kernel_outputs(void)
                     close(fd); fd = -1;
                 }
             }
+            if (path == 4) {
+                // Piecewise delivery: the parent writes the first byte
+                // before the fork and the remaining three only after the
+                // child announced that it is about to read.  The payload
+                // therefore spans more than one read() — the deterministic
+                // twin of the TTY short-read race, and the regression
+                // that fails if cow_read_full stops looping.
+                if (pipe(pipes) == 0 && pipe(gate) == 0 &&
+                    write(pipes[1], payload, 1) == 1)
+                    fd = pipes[0];
+            }
             int64_t pid = (path == 3 || fd >= 0) ? fork() : -1;
             if (pid == 0) {
                 ssize_t n;
+                int reads = 0;
                 if (path == 3) n = getrandom(buf, 64, 0);
                 else {
                     if (path == 2) {
@@ -1060,11 +1109,17 @@ void test_cow_kernel_outputs(void)
                                            "[COW TTY READY %d]\n", region);
                         write(1, ready, (size_t)len);
                     }
-                    n = read(fd, buf, 4);
+                    if (path == 4) {
+                        // Tell the parent we are about to read, so it can
+                        // deliver the rest of the payload only after our
+                        // first read has already taken the first byte.
+                        write(gate[1], "g", 1);
+                    }
+                    n = cow_read_full(fd, buf, 4, &reads);
                 }
                 if (n != (path == 3 ? 64 : 4)) {
-                    printf("[COW OUTPUT] region=%d path=%d read=%ld errno=%d\n",
-                           region, path, (long)n, errno);
+                    printf("[COW OUTPUT] region=%d path=%d read=%ld errno=%d reads=%d\n",
+                           region, path, (long)n, errno, reads);
                     _exit(2);
                 }
                 if (path != 3 && memcmp(buf, path == 0 ? elf_magic : payload, 4))
@@ -1075,6 +1130,22 @@ void test_cow_kernel_outputs(void)
                     if (!changed) _exit(4);
                 }
                 _exit(0);
+            }
+            if (pid > 0 && path == 4) {
+                // Wait (bounded) for the child's "about to read" signal,
+                // then deliver the remaining three bytes.  The short
+                // delay keeps the pipe at one byte while the child's
+                // first read runs, so the payload arrives in two pieces.
+                // The bounded wait means a lost signal cannot hang the
+                // case: the bytes are delivered either way.
+                struct pollfd pfd = {gate[0], POLLIN, 0};
+                if (poll(&pfd, 1, 1000) > 0) {
+                    char g;
+                    read(gate[0], &g, 1);
+                    struct timespec ts = {0, 20 * 1000 * 1000};  // 20 ms
+                    nanosleep(&ts, NULL);
+                }
+                write(pipes[1], payload + 1, 3);
             }
             int status = -1;
             int64_t waited = pid > 0 ? waitpid(pid, &status, 0) : -1;
@@ -1088,6 +1159,7 @@ void test_cow_kernel_outputs(void)
             CHECK3(intact, name, "parent's entire buffer remains unchanged");
             if (pipes[0] >= 0) { close(pipes[0]); close(pipes[1]); }
             else if (fd >= 0) close(fd);
+            if (gate[0] >= 0) { close(gate[0]); close(gate[1]); }
             if (mapfd >= 0) close(mapfd);
             if (region == 0) free(buf);
             else if (region != 3) munmap(buf, 4096);

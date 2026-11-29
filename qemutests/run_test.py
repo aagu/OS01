@@ -648,8 +648,21 @@ def test_systest(tester):
             print(f"FAIL: systest protocol: {err}")
         return False
     if pr.failed > 0:
+        # ``pr.reasons`` holds BOTH the FAIL and the SKIP reasons —
+        # ``parse_v1`` writes either terminal kind into the same map.
+        # ``pr.terminal_status`` is the only field that tells them
+        # apart, so classify on it: an optional case that skipped (e.g.
+        # ``sendto_user_boundaries`` — the systest QEMU boots without a
+        # NIC, so ``socket()`` fails) is NOT a failure and must not be
+        # printed under the "FAIL:" prefix.  Printing it as one sent
+        # triage hunting for a second bug that does not exist (CI run
+        # 46257776843).  A required case that skipped never reaches this
+        # branch: ``parse_v1`` already reported it as a protocol error.
         for cid, reason in sorted(pr.reasons.items()):
-            print(f"FAIL: systest case {cid}: {reason}")
+            if pr.terminal_status.get(cid) == "SKIP":
+                print(f"SKIP: systest case {cid}: {reason}")
+            else:
+                print(f"FAIL: systest case {cid}: {reason}")
         return False
 
     # ── T2 serial-window gates ─────────────────────────────────

@@ -56,6 +56,8 @@ window exercises the post-completion drain.  Run with::
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -609,29 +611,40 @@ class FileSerialExitPathTests(unittest.TestCase):
             tester.cleanup()
 
 
-def _systest_v1_trace(ids, *, failed=(), result=None):
+def _systest_v1_trace(ids, *, failed=(), skipped=(), required0=(), result=None):
     """Build a protocol-v1 systest transcript for the runner fixtures.
 
     ``result`` is the legacy ``[SYS TEST] RESULT`` handshake line; by
     default it deliberately under-reports (0 passed) so a runner still
     keying on it cannot agree with the v1 records by accident.
+
+    ``required0`` lists ids declared with ``required=0`` (the optional
+    cases) and ``skipped`` lists ids whose terminal record is SKIP.  A
+    required=0 SKIP is a legitimate optional-case skip, NOT a failure —
+    the reporter must keep the two apart.
     """
     failed = set(failed)
+    skipped = set(skipped)
+    required0 = set(required0)
     lines = [f"[TEST] START v=1 suite=systest expected={len(ids)}"]
     for cid in ids:
-        lines.append(f"[TEST] SELECT {cid} required=1")
+        req = "0" if cid in required0 else "1"
+        lines.append(f"[TEST] SELECT {cid} required={req}")
     for cid in ids:
         lines.append(f"[TEST] BEGIN {cid}")
-        lines.append(
-            f"[TEST] FAIL {cid} reason=assertion_failures_1"
-            if cid in failed else f"[TEST] PASS {cid}")
-    passed = len(ids) - len(failed)
+        if cid in failed:
+            lines.append(f"[TEST] FAIL {cid} reason=assertion_failures_1")
+        elif cid in skipped:
+            lines.append(f"[TEST] SKIP {cid} reason=no_udp_socket")
+        else:
+            lines.append(f"[TEST] PASS {cid}")
+    passed = len(ids) - len(failed) - len(skipped)
     if result is None:
         result = "[SYS TEST] RESULT: 0 passed, 0 failed"
     lines.append(result)
     lines.append(
         f"[TEST] END suite=systest total={len(ids)} "
-        f"passed={passed} failed={len(failed)} skipped=0")
+        f"passed={passed} failed={len(failed)} skipped={len(skipped)}")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -662,6 +675,23 @@ class SystestSuiteTests(unittest.TestCase):
         _systest_v1_trace(
             _IDS, failed=["write"],
             result="[SYS TEST] RESULT: 4 passed, 0 failed"),
+    ]
+
+    # A real run that ends with one genuine FAIL *and* one optional
+    # (required=0) SKIP.  ``sendto_user_boundaries`` skips because the
+    # systest QEMU boots without a NIC, so ``socket()`` fails — that is a
+    # legitimate skip, not a failure.  The reporter must not print it
+    # under the "FAIL:" prefix: a mislabeled skip sends triage hunting
+    # for a second bug that does not exist.
+    CHUNKS_FAIL_PLUS_OPTIONAL_SKIP = [
+        b"[COW TTY READY 0]\n",
+        _systest_v1_trace(
+            ["putchar", "53_cow_kernel_outputs", "sendto_user_boundaries"],
+            failed=["53_cow_kernel_outputs"],
+            skipped=["sendto_user_boundaries"],
+            required0=["sendto_user_boundaries"],
+            result="[SYS TEST] RESULT: 1 passed, 1 failed",
+        ),
     ]
 
     CHUNKS_OLD_PASS_REPLAY = [
@@ -737,6 +767,41 @@ class SystestSuiteTests(unittest.TestCase):
                 tester.process.sent_text(), "COW!" * 4,
                 "COW handshake must send exactly 'COW!' per region, "
                 "with no trailing newline",
+            )
+        finally:
+            tester.cleanup()
+
+    def test_systest_optional_skip_is_not_reported_as_a_failure(self) -> None:
+        """A required=0 SKIP must not be printed under the "FAIL:" prefix.
+
+        ``parse_v1`` writes FAIL and SKIP reasons into the same
+        ``pr.reasons`` map; only ``pr.terminal_status`` tells them
+        apart.  The reporter used to print the whole map, so every
+        genuine failure dragged an optional skip out as a second
+        "FAIL: systest case ..." line — the exact shape CI run
+        46257776843 showed for ``sendto_user_boundaries``.
+        """
+        tester = self._runner_with(self.CHUNKS_FAIL_PLUS_OPTIONAL_SKIP)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                self.assertFalse(self.rt.test_systest(tester))
+            out = buf.getvalue()
+            # The genuine failure is still reported as a failure.
+            self.assertIn(
+                "FAIL: systest case 53_cow_kernel_outputs: assertion_failures_1",
+                out,
+            )
+            # The optional skip is NOT a failure.
+            self.assertNotIn(
+                "FAIL: systest case sendto_user_boundaries:", out,
+                "a required=0 SKIP must never be reported under the FAIL prefix",
+            )
+            # ...and it is still surfaced, under its own prefix, so the
+            # skip does not silently disappear from the evidence.
+            self.assertIn(
+                "SKIP: systest case sendto_user_boundaries: no_udp_socket",
+                out,
             )
         finally:
             tester.cleanup()
