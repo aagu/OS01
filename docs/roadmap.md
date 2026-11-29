@@ -14,6 +14,7 @@
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 4 项（v1 已闭环） |
 | **P2** | aarch64 适配 | 7 | 能力齐平 4（网络 / 输入设备 / PCIe 二期 / E2E 套件）· 真机阻断 3 |
 | **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
+| **P2** | [进程生命周期与用户 VM 统一](#p2-进程生命周期与用户-vm-统一) | 8 | 生命周期 3 · 用户 VM 3 · procfs / monitor 2 |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 10 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
@@ -55,6 +56,25 @@
 已闭环的真机推进项（RPi5 4 核 PSCI SMP、串口 RX 中断、Cortex-A76 PAN 异常）已并入 [`changelog.md`](changelog.md#2026-11-28)。
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
+
+## P2 进程生命周期与用户 VM 统一
+
+x86_64 早期为简化用户映像装载和页表管理，使用 2 MiB 页。后来 ELF 和堆切到 4 KiB，用户栈仍以 2 MiB 大页建立和复制。aarch64 采用 4 KiB 用户映射和显式驻留记录，记录涵盖 ELF、栈、匿名页、共享后备页和设备页。两边的差异来自不同阶段的 VM 策略。统一后的公共层负责进程发布、地址空间生命周期、映射所有权和页大小语义。寄存器帧、页表描述符、异常解码、CR3 / TTBR0 与 TLB 同步由架构后端实现。 [x86_64 ELF 与堆演进](superpowers/specs/2026-10-01-user-heap-elf-isolation-design.md) · [x86_64 fork](../kernel/arch/x86_64/sched/fork.c) · [aarch64 驻留记录](../kernel/include/arch/aarch64/user_vm_policy.h)
+
+每项可单独合入和验收。先完成生命周期与 VM 两组，再导出 RSS，最后接入 monitor。表中依赖只列直接前置。
+
+| 任务 | 直接前置 | 交付 | 独立验收 |
+|------|----------|------|----------|
+| **生命周期 1 · fork 与子任务发布** | — | 复用公共任务发布入口，统一 PID、父子关系、任务表和运行队列的提交与回滚。各架构构造子地址空间和返回帧，资源齐备后再发布。 | 双架构 QEMU 验证子进程返回值为 0、父进程拿到子 PID。注入子地址空间构造失败和发布失败，校验父进程映射、引用数、任务表和运行队列恢复。 |
+| **生命周期 2 · exec 与地址空间替换** | — | 统一 `exec` 的准备、提交和退休边界，并提供锁内读取标量或持有 `mm` 引用的公共契约，供进程状态读取方使用。各架构完成映像装载、根切换和用户帧初始化。 | 双架构 QEMU 验证成功替换保留 PID / `birth_id`，失败保留旧映像与映射。x86_64 同时覆盖现有 `PT_INTERP` 路径。并发读取进程状态时，每个快照只对应旧映像或新映像，旧根切离后才可回收。 |
+| **生命周期 3 · exit 与 waitpid 回收** | 生命周期 2 | 共用地址空间摘除契约，复用公共退出发布与 `waitpid` 路径，统一僵尸发布、孤儿接管和最终回收的顺序。 | 双架构 QEMU 验证正常退出、信号退出、父进程先退出和重复 `waitpid`。SMP 并发读进程状态时，已摘除地址空间的僵尸仍可读取身份，页表根和任务资源各回收一次。 |
+| **用户 VM 1 · 驻留页所有权** | — | 统一独占页、COW 引用、共享后备页和借用设备页的映射与释放契约。描述实际页跨度和 `PROT_NONE` 保留页；撤映射后按后端同步要求释放。 | 宿主夹具逐类验证 4 KiB、x86_64 2 MiB、权限暂存及分配失败。检查撤映射、TLB 同步和释放顺序，断言设备页只撤销映射，自有页和引用各释放一次。 |
+| **用户 VM 2 · 统一映射策略** | 用户 VM 1 | 上提 VMA 区间编辑、缺页提交、COW、`MAP_SHARED` 及 `brk` 的公共策略，复用 `shared_backing`。显式表达 eager / demand 提交，存量 `brk` 的分配时机和 OOM 行为先按各架构现有契约验证。 | 双架构验证 `mmap` → 触页 → `mprotect` → `munmap`、`brk` 增缩、fork 后私有页写入，以及独立进程映射同一对象后的可见性。注入 `MAP_FIXED` 和 COW 分配失败，检查原映射与引用。 |
+| **用户 VM 3 · x86_64 用户栈迁移** | 生命周期 2、用户 VM 1 | 将早期 2 MiB 用户栈迁入公共用户页管理，使用 4 KiB 页并纳入通用 fork 和回收策略。保留现有栈的用户可见边界与入口 ABI，保留 VMM 的大页能力。 | x86_64 宿主或内核自测检查栈映射粒度与失败回滚。QEMU 验证 `argv` / `envp`、栈边界、fork 后父子栈写隔离、exec 和退出回收。 |
+| **RSS 1 · 内核记账与 procfs** | 生命周期 1、生命周期 3、用户 VM 2、用户 VM 3 | 在 `mm` 中按提交结果维护驻留字节数。已驻留的普通用户 RAM 按映射跨度计入，COW 和共享页按进程计，仍有物理页的 `PROT_NONE` 计入，设备页排除。`/proc/<pid>/status` 在 `Version: 1` 下增补可选 `VmRSS: <数值> kB`，通过生命周期快照读取。 | 宿主验证格式、快照和零值。双架构 QEMU 用受控映射精确比对触页、`munmap`、COW 写入、`exec`、退出及失败回滚前后的差值，并验证共享页在父子行各计一次。 |
+| **RSS 2 · monitor 进程内存列** | RSS 1 | `monitor` 复用现有 status 采集，将 RSS 传到进程模型和显示列。旧内核缺字段时显示 `--`，真实零值显示 `0`。 | 扩展 `test-monitor-host` 的 `collect`、`model`、`render` 用例，覆盖缺字段、零值、溢出与窄终端。用 x86_64 `SUITE=monitor` 和 aarch64 产品 QEMU 路径端到端验证，受控子进程触页及撤映射时，对照同 PID 的 status 与 monitor 行。 |
+
+生命周期与 VM 的回归入口沿用顶层 `make OS01_SYSTEST=1 test-syscall`（x86_64）及 `make PROFILE=aarch64-clang test-aarch64 MODE=systest`。内核自测与 syscall E2E 分开构建。共享后备对象可沿用 aarch64 的 `MODE=user-runtime USER_RUNTIME_CASE=map-shared`，为 x86_64 增补对应覆盖。 [测试规范](testing/testing-policy.md) · [构建与测试入口](build/build.md)
 
 ## 🖥 P3 GUI
 
