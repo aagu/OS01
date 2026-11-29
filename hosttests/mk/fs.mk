@@ -314,6 +314,15 @@ $(TEST_BLD)/poll_clocksource_stub.o: $(TEST_MOCK)/poll_clocksource_stub.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 
+# The wait-interruption classification (signal_abort_mask /
+# signal_wait_should_abort) is the PRODUCTION code the poll/select
+# syscalls use to decide whether a pending signal aborts the wait.
+# Linked as production code, never mocked.
+$(TEST_BLD)/signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
+		$(TESTS_DIR)/kernel/include/sched/signal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/serial_sink_stub.o: $(TEST_MOCK)/serial_sink_stub.c \
 		$(TEST_MOCK)/test_platform.h
 	@mkdir -p $(TEST_BLD)
@@ -328,9 +337,18 @@ POLL_PRODUCTION_OBJS := \
     $(TEST_BLD)/tty_poll_production.o \
     $(TEST_BLD)/devfs_poll_production.o \
     $(TEST_BLD)/poll_clocksource_stub.o \
+    $(TEST_BLD)/signal_production.o \
     $(TEST_BLD)/serial_sink_stub.o \
     $(NOFILE_SOFT_STUB_OBJ) \
     $(VFS_APPEND_LINK_STUB_OBJ)
+
+# Production link group for the poll/select host tests (consumed by the
+# generated rules in mk/generated/test-link-rules.mk for entries with
+# `link: poll`).  The group carries the REAL poll/select sources plus the
+# REAL wait-interruption classification (kernel/sched/signal.c).
+LINK_CFLAGS_poll = $(POLL_HOST_CFLAGS)
+LINK_LDFLAGS_poll = -Wl,--gc-sections
+LINK_GROUP_poll := $(POLL_PRODUCTION_OBJS)
 
 $(TEST_BLD)/test_poll_requested.o: $(TEST_CASES)/test_poll_requested.c
 	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
@@ -397,6 +415,11 @@ $(POLL64_BLD)/poll_clocksource_stub.o: $(TEST_MOCK)/poll_clocksource_stub.c
 	@mkdir -p $(POLL64_BLD)
 	$(HOST_CC) $(POLL64_HOST_CFLAGS) -c $< -o $@
 
+$(POLL64_BLD)/signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
+		$(TESTS_DIR)/kernel/include/sched/signal.h
+	@mkdir -p $(POLL64_BLD)
+	$(HOST_CC) $(POLL64_HOST_CFLAGS) -c $< -o $@
+
 $(POLL64_BLD)/serial_sink_stub.o: $(TEST_MOCK)/serial_sink_stub.c \
 		$(TEST_MOCK)/test_platform.h
 	@mkdir -p $(POLL64_BLD)
@@ -417,6 +440,7 @@ POLL64_PRODUCTION_OBJS := \
     $(POLL64_BLD)/tty_poll_production.o \
     $(POLL64_BLD)/devfs_poll_production.o \
     $(POLL64_BLD)/poll_clocksource_stub.o \
+    $(POLL64_BLD)/signal_production.o \
     $(POLL64_BLD)/serial_sink_stub.o \
     $(POLL64_BLD)/nofile_soft_stub.o \
     $(VFS_APPEND_LINK_STUB_OBJ)

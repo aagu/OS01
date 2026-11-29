@@ -250,20 +250,41 @@ int64_t  user_init_pid = 0;
  * gone, so a caller must not touch @task past this function.
  */
 /* task_list_lock protects blocker metadata; state also has rq-only writers. */
-static int64_t blocker_state_snapshot(task_t *task)
+
+/* Snapshot a task's CPU and state under the runqueue lock of the CPU it
+ * sits on.  The task may migrate between the lockless t->cpu read and
+ * the lock acquisition, so the CPU is re-read under the lock and the
+ * snapshot is retried when it changed — the returned pair is always
+ * consistent with one runqueue.  @cpu_out / @state_out may be NULL.
+ * Lock order: the caller's locks → rq_lock (rq_lock is innermost). */
+void task_cpu_state_snapshot(task_t *task, uint32_t *cpu_out, int64_t *state_out)
 {
     for (;;) {
-        unsigned cpu = __atomic_load_n(&task->cpu, __ATOMIC_ACQUIRE);
+        unsigned raw = __atomic_load_n(&task->cpu, __ATOMIC_ACQUIRE);
+        unsigned cpu = (raw < NR_CPUS) ? raw : 0;
         percpu_t *rq = &percpu_data[cpu];
         uint64_t flags = spin_lock_irqsave(&rq->rq_lock);
-        if (cpu != __atomic_load_n(&task->cpu, __ATOMIC_ACQUIRE)) {
+        /* Compare the RAW values: a clamped index must not be compared
+         * against the unclamped field (that would never match). */
+        if (raw != __atomic_load_n(&task->cpu, __ATOMIC_ACQUIRE)) {
             spin_unlock_irqrestore(&rq->rq_lock, flags);
             continue;
         }
         int64_t state = task->state;
         spin_unlock_irqrestore(&rq->rq_lock, flags);
-        return state;
+        if (cpu_out)
+            *cpu_out = cpu;
+        if (state_out)
+            *state_out = state;
+        return;
     }
+}
+
+static int64_t blocker_state_snapshot(task_t *task)
+{
+    int64_t state = 0;
+    task_cpu_state_snapshot(task, NULL, &state);
+    return state;
 }
 
 static void blocker_wake_locked(task_t *task)

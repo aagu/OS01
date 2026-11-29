@@ -53,7 +53,7 @@
 
 | # | 决策 | 选择 | 理由 |
 |----|------|------|------|
-| 17 | poll/select 多路复用 | poll_table + 双队列 (task/poll 分离) + 级联唤醒 | POSIX 合规：POLLHUP/POLLERR 强制上报，EINTR on any signal |
+| 17 | poll/select 多路复用 | poll_table + 双队列 (task/poll 分离) + 级联唤醒 | POSIX 合规：POLLHUP/POLLERR 强制上报；EINTR 判定与全树统一走 `signal_abort_mask()`——只有未屏蔽、且非 `SIG_IGN`、非「默认动作即忽略」的信号才打断等待（2026-11-29 修正原「EINTR on any signal」） |
 | 18 | pipe 阻塞语义 | wait_queue_t 替代 busy-loop schedule() | 双队列：read_wait/write_wait (task) + read_poll/write_poll (poll entry) |
 | 19 | poll 超时 | jiffies + PIT 100Hz callback → wake_all(poll_wq) | 级联唤醒路径无冗余扫描 |
 | 20 | QEMU 设备模型 | `-drive` + `ahci/ide-hd` 替代 `-hda` | 与 GPT 分区表 + AHCI 驱动一致 |

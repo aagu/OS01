@@ -8,22 +8,34 @@
 
 /* Keep heavyweight scheduler/architecture headers out of host objects. */
 #define KERNEL_TASK_H
+#define KERNEL_SCHED_INTERNAL_H
 #define _KERNEL_PERCPU_H
 #define _ARCH_IRQ_H
 #define _ARCH_CPU_H
 #define _KERNEL_SLAB_H
+/* The host spinlock surface comes from test_platform.h. */
+#define _ARCH_SPINLOCK_H
+
+/* PF_KTHREAD — kernel/include/sched/task.h skips this header in host
+ * builds, but kernel/sched/signal.c (linked for the wait-interruption
+ * classification) reads the flag. */
+#ifndef PF_KTHREAD
+#define PF_KTHREAD (1 << 0)
+#endif
 
 struct files_struct;
 
 typedef struct task_struct {
     list_t list;
     volatile int64_t state;
+    uint64_t flags;
     uint64_t addr_limit;
     int64_t pid;
     pid_t pgrp;
     pid_t session;
     int64_t signal;
     int64_t blocked;
+    struct sigaction sighand[NSIG];
     struct files_struct *files;
     list_t io_wait_node;
     int ctty_type;

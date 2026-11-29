@@ -13,6 +13,19 @@
 #ifdef ITIMER_ACCEPTANCE_TRACE
 #include <log/log.h>
 #include <percpu/percpu.h>
+
+/* One itimer-fire observation.  Captured under timer_lock, printed after
+ * timer_lock is released (log_info takes log_lock — see the lock order in
+ * docs/signal/signal.md: timer_lock → task_list_lock → rq_lock; log_lock
+ * must never nest under timer_lock). */
+#define ITIMER_TRACE_MAX 8
+typedef struct {
+    uint32_t handler_cpu;
+    uint32_t owner_cpu;
+    int      bsp_idle;
+    int      pid;
+    int64_t  pre_state;
+} itimer_trace_rec_t;
 #endif
 
 uint64_t volatile jiffies;
@@ -64,6 +77,10 @@ timer_t * create_timer(void (* func)(void * data), void * data, uint64_t expire_
 void do_timer(void * data __attribute__((unused)))
 {
     uint64_t flags = spin_lock_irqsave(&timer_lock);
+#ifdef ITIMER_ACCEPTANCE_TRACE
+    itimer_trace_rec_t traces[ITIMER_TRACE_MAX];
+    uint32_t trace_count = 0;
+#endif
     while (!list_is_empty(&timer_list_head.list)) {
         timer_t *timer = container_of(list_next(&timer_list_head.list), timer_t, list);
         if (timer->expire_jiffies > jiffies)
@@ -89,20 +106,18 @@ void do_timer(void * data __attribute__((unused)))
             } else {
 #ifdef ITIMER_ACCEPTANCE_TRACE
                 {
-                    uint32_t handler_cpu = cpu_id();
-                    int bsp_idle = (handler_cpu == 0 &&
+                    itimer_trace_rec_t rec;
+                    rec.handler_cpu = cpu_id();
+                    rec.bsp_idle = (rec.handler_cpu == 0 &&
                                     current == percpu_data[0].idle) ? 1 : 0;
-                    uint32_t owner_cpu = __atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE);
-                    if (owner_cpu >= NR_CPUS)
-                        owner_cpu = 0;
-                    percpu_t *owner_rq = &percpu_data[owner_cpu];
-                    uint64_t rq_flags = spin_lock_irqsave(&owner_rq->rq_lock);
-                    owner_cpu = t->cpu;
-                    int64_t pre_state = t->state;
-                    spin_unlock_irqrestore(&owner_rq->rq_lock, rq_flags);
-                    log_info("itimer-trace: fire cpu=%u bsp_idle=%d pid=%d owner_cpu=%u pre_state=%d\n",
-                             handler_cpu, bsp_idle, (int)t->pid,
-                             owner_cpu, (int)pre_state);
+                    rec.pid = (int)t->pid;
+                    /* Owner CPU and pre-fire state are read under the
+                     * owner's rq_lock with the migration recheck — the task
+                     * may have moved to another CPU since the timer was
+                     * armed, and the pair must come from one runqueue. */
+                    task_cpu_state_snapshot(t, &rec.owner_cpu, &rec.pre_state);
+                    if (trace_count < ITIMER_TRACE_MAX)
+                        traces[trace_count++] = rec;
                 }
 #endif
                 task_send_signal((int)t->pid, SIGALRM);
@@ -141,6 +156,16 @@ void do_timer(void * data __attribute__((unused)))
         timer->running = 0;
     }
     spin_unlock_irqrestore(&timer_lock, flags);
+#ifdef ITIMER_ACCEPTANCE_TRACE
+    /* Printed outside timer_lock: log_info takes log_lock, and a
+     * formatted log under a spinlock nests two locks and formats under
+     * the spinlock. */
+    for (uint32_t i = 0; i < trace_count; i++) {
+        log_info("itimer-trace: fire cpu=%u bsp_idle=%d pid=%d owner_cpu=%u pre_state=%d\n",
+                 traces[i].handler_cpu, traces[i].bsp_idle, traces[i].pid,
+                 traces[i].owner_cpu, (int)traces[i].pre_state);
+    }
+#endif
 }
 
 void timer_init()

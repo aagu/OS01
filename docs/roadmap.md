@@ -16,7 +16,7 @@
 | **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
-| **P5** | ABI 扩展 / 兼容性 | 11 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
+| **P5** | ABI 扩展 / 兼容性 | 10 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 5 | 优先试做 ext2 宿主集成测试与 init 重启限流 |
 
 推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
@@ -122,11 +122,6 @@
 
 当前仍挂起项（均不阻塞主线）：
 
-- **POSIX itimer（alarm / setitimer / getitimer）评审 deferred minors（2026-11-28）**：
-  - `kernel/fs/poll.c:569-573,613-620,701-706`：`do_poll` / `do_poll_core` 已修复 `blocked << 1` 掩码偏移，但仍会在未屏蔽的默认忽略信号（如 `SIGCHLD`）或 `SIG_IGN` 信号上返回 `-EINTR`，尚未复用 `signal_abort_mask()` / `signal_wait_should_abort()`。
-  - `kernel/time/timer.c:90-107`：`ITIMER_ACCEPTANCE_TRACE=1` 诊断块（默认关闭）在 `timer_lock` 下读取 `owner_cpu` 时未做迁移重检，且持 `timer_lock` 调用 `log_info`（`log_lock`）。
-  - 文档表述微调：`docs/signal/signal.md`、`docs/changelog.md` 与本文件仍有少量表述/计数偏差（`signal.md:114` / `changelog.md:13` 提及 `sys_arch_sem_wait` / `wait_event_interruptible` / `sys_arch_mbox_fetch`、`signal.md:106` 未写明 `alarm` 0–0.5s 向上取 1s、`signal.md:110` / `changelog.md:12` 仅写 `execve()` 保留 `ITIMER_REAL` 而实际保留全部三种 itimer、`docs/roadmap.md:19` P5 汇总数仍为 `11` vs P5 表 10 行）。
-
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - `kernel/arch/x86_64/mm/kasan_boot.c`：x86_64 既有文件（本分支未改动）。
   - `aarch64` 既有函数栈帧超 512 B：`aarch64_pcie_prepare`（896 B）与 `aarch64_uart_select_from_handoff`（608 B）在 `aarch64-clang` `kernel.elf` 上超出 `qemutests/stack_frame_audit.py` 512 B 上限（源自 `master` 既有实现，未纳入 `BASELINE_EXCEPTIONS`，本分支未引入；`dtb_init` 已压回 `720 B <= 768 B` 基线）。
@@ -167,6 +162,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **POSIX itimer 评审 deferred minors 闭环**（poll/select 的等待打断判定统一到 `signal_abort_mask()` · itimer 诊断观察点的迁移重检与锁序修正 · `signal.md` / `changelog.md` / `decisions.md` 表述与计数校正） | 11-29 | [changelog](changelog.md#2026-11-29) · [signal](signal/signal.md#可中断等待判定与锁序) |
 | **统一 SMP 启动评审 deferred minors 闭环**（失败路径 `requested`/`online`/`online_mask` 快照补全为真实进度 + 两架构共用架构中立 helper + 全树退役路径注释清理） | 11-29 | [changelog](changelog.md#2026-11-29) · [smp](smp/smp.md#统一-smp-启动状态快照契约) · [spec](superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md) |
 | **POSIX 间隔定时器（`alarm` / `setitimer` / `getitimer`）**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF` 跨 x86_64 与 aarch64 闭环，支持可中断等待 `EINTR` 与 BusyBox `wget -T`） | 11-28 | [changelog](changelog.md#2026-11-28) · [signal](signal/signal.md) |
 | **aarch64 USB 引导 + xHCI 核心跨架构共用**（QEMU `virt` 的 `qemu-xhci` + `usb-storage` 引导；`usba` 发布与 ESP GUID 选盘；`test-aarch64-usb-boot` 三组含 GUID 不匹配闭门负例） | 11-28 | [changelog](changelog.md#2026-11-28) · [driver](driver/driver.md#aarch64-usb--hid--显示接入2026-11-28) |

@@ -80,16 +80,16 @@ Blocked signals are skipped (unless SIGKILL or SIGSTOP). During handler executio
 
 POSIX 间隔定时器（`SYS_alarm`=85、`SYS_setitimer`=86、`SYS_getitimer`=87）在 x86_64 与 aarch64 双架构可用，产生三类定时信号：
 
-1. **`ITIMER_REAL` → `SIGALRM` (14)**：基于 `arch_clocksource_read_ns()` 单调时钟与内核 `timer_list_head` 队列，在 `TIMER_SOFTIRQ`（`do_timer`）中到期投递 `SIGALRM`，并按周期锚点（`itimer_next_anchor`）自动重装。`alarm(s)` 复用 `ITIMER_REAL`，按四舍五入整秒返回剩余时间。
+1. **`ITIMER_REAL` → `SIGALRM` (14)**：基于 `arch_clocksource_read_ns()` 单调时钟与内核 `timer_list_head` 队列，在 `TIMER_SOFTIRQ`（`do_timer`）中到期投递 `SIGALRM`，并按周期锚点（`itimer_next_anchor`）自动重装。`alarm(s)` 复用 `ITIMER_REAL`，返回值是**旧定时器的剩余时间按整秒四舍五入**（`itimer_alarm_round_sec`）：剩余非零且不足 1 s 一律记 **1 s**；≥ 1 s 时余数 ≥ 0.5 s 进位，否则舍去（如 1.4 s → 1，1.5 s → 2）。
 2. **`ITIMER_VIRTUAL` → `SIGVTALRM` (26)**：仅在用户态时钟 tick（`itimer_virt_prof_tick(cur, in_user=true)`）递减，睡眠不消耗预算，到期置位 `SIGVTALRM` 并按周期重装。
 3. **`ITIMER_PROF` → `SIGPROF` (27)**：在用户态与内核态时钟 tick（`itimer_virt_prof_tick`）均递减，睡眠不消耗预算，到期置位 `SIGPROF` 并按周期重装。
 
-`fork()` 清空子进程全部三类定时器；`execve()` 保留 `ITIMER_REAL`；进程退出（`itimer_task_exit`）卸载定时器节点。
+`fork()` 清空子进程全部三类定时器；`execve()` **保留全部三类定时器**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF`——`exec` 复用同一 `task_struct` 只换 `mm`，不动 `it_real` / `it_virt_*` / `it_prof_*` 字段；两架构一致，见 `kernel/arch/x86_64/sched/exec.c` 与 `kernel/arch/aarch64/cpu/user_task.c`），但按 POSIX 把**已捕获**信号的处置重置为 `SIG_DFL`；进程退出（`itimer_task_exit`）卸载定时器节点。
 
 ### 可中断等待判定与锁序
 
-- **可中断等待判定**：`wait_event_interruptible`、`nanosleep` 以及 lwIP 阻塞原语（`sys_arch_mbox_fetch` / `sys_arch_sem_wait`）仅在存在**未屏蔽**待决信号（或不可屏蔽的致命信号）时唤醒并返回 `-EINTR`，被 `sigprocmask` 屏蔽的信号不会提前打断等待。
-- **锁序**：`ITIMER_REAL` 队列操作与 `do_timer` 持 `timer_lock`（`spin_lock_irqsave`）；投递 `SIGALRM` 时在 `timer_lock` 内调用 `task_send_signal()`（持 `task_list_lock` / 目标 `owner_rq->rq_lock`）。严禁在持有 `task_list_lock` 或 `rq_lock` 时反向获取 `timer_lock`。
+- **可中断等待判定**：全树只有**一套**分类——`signal_abort_mask()` / `signal_wait_should_abort()`（`kernel/sched/signal.c`）。一条待决信号**能**打断可中断等待，当且仅当：未被 `sigprocmask` 屏蔽（`SIGKILL` / `SIGSTOP` 例外），且不是 `SIG_IGN`，且不是「默认动作即忽略」的信号（`SIGCHLD` / `SIGCONT` / `SIGURG` / `SIGWINCH` / `SIGTSTP` / `SIGTTIN` / `SIGTTOU`），且不是 PID 1 上的 `SIG_DFL` 信号。使用这套判定的等待点：`blocker_wait()`（`nanosleep`、`waitpid`、TTY、HID 等，`kernel/sched/core.c`）、lwIP 阻塞原语（`sys_arch_mbox_fetch` / `sys_arch_sem_wait`，`kernel/net/sys_arch.c`）、以及 `poll` / `select`（`kernel/fs/poll.c` / `kernel/fs/select.c`）。因此**默认忽略信号与 `SIG_IGN` 信号不会打断等待**，只会让等待继续。
+- **锁序**：`ITIMER_REAL` 队列操作与 `do_timer` 持 `timer_lock`（`spin_lock_irqsave`）；投递 `SIGALRM` 时在 `timer_lock` 内调用 `task_send_signal()`（持 `task_list_lock` / 目标 `owner_rq->rq_lock`）。严禁在持有 `task_list_lock` 或 `rq_lock` 时反向获取 `timer_lock`。`ITIMER_ACCEPTANCE_TRACE=1` 的诊断观察点先在 `timer_lock` 内取快照——`task_cpu_state_snapshot()` 在目标 `rq_lock` 下带**迁移重检**读出属主 CPU 与 `state`（两者必须来自同一 runqueue）——**释放 `timer_lock` 之后**才打印：`log_info` 会取 `log_lock`，不得嵌套在 `timer_lock` 内。
 
 ### SIGWINCH：显式派发到前台进程组
 

@@ -14,6 +14,7 @@
 #include <fs/file.h>
 #include <sched/task.h>
 #include <sched/resource.h>
+#include <sched/signal.h>
 #include <memory/slab.h>
 #include <fs/vfs.h>
 #include <percpu/percpu.h>
@@ -360,8 +361,11 @@ uint32_t fd_poll(file_t *f, uint32_t requested, poll_table_t *pt)
 //   timeout: -1 = infinite, 0 = non-blocking, >0 = milliseconds
 // Returns: count of ready fds, 0 = timeout, <0 = -errno
 //
-// Signal semantics: any unblocked signal (not just fatal) interrupts
-// poll with -EINTR, per POSIX.
+// Signal semantics: a pending signal interrupts poll with -EINTR only
+// when it can act on the wait — unblocked AND carrying a handler or a
+// default-terminating action (see signal_wait_should_abort()).  Signals
+// whose default action is ignored (SIGCHLD, SIGURG, ...) and SIG_IGN
+// signals never interrupt; they keep the poll waiting.
 
 // ── Global poll state (single-CPU safe; will need per-CPU for SMP) ──
 wait_queue_t *current_poll_wq = NULL;
@@ -566,8 +570,14 @@ int64_t do_poll_core(struct pollfd *kfds, uint64_t nfds, int64_t timeout_val, po
         }
 
         // ── Signal pending before sleep: disarm + EINTR ─────
-        if (__atomic_load_n(&current->signal, __ATOMIC_ACQUIRE) &
-            ~(((uint64_t)current->blocked) << 1)) {
+        // Wait-interruption classification is centralized in the
+        // signal layer: signal_wait_should_abort() reports a pending
+        // signal that can actually act on this wait (unblocked AND
+        // carrying a handler or a default-terminating action).
+        // Default-ignored signals (SIGCHLD, SIGURG, SIGWINCH, ...) and
+        // SIG_IGN signals never abort a wait — they must not turn into a
+        // spurious -EINTR.
+        if (signal_wait_should_abort(current)) {
             poll_core_release(pt, true, timed);
             return -EINTR;
         }
@@ -610,8 +620,7 @@ int64_t do_poll_core(struct pollfd *kfds, uint64_t nfds, int64_t timeout_val, po
         // ready data takes priority over -EINTR (POSIX — a wake from
         // the fd and a signal delivery can land in the same window,
         // and the data must not be lost to a spurious EINTR).
-        if (__atomic_load_n(&current->signal, __ATOMIC_ACQUIRE) &
-            ~(((uint64_t)current->blocked) << 1)) {
+        if (signal_wait_should_abort(current)) {
             int rc = poll_scan(kfds, nfds, NULL);
             poll_core_release(pt, false, timed);
             if (rc > 0)
@@ -629,8 +638,11 @@ int64_t do_poll_core(struct pollfd *kfds, uint64_t nfds, int64_t timeout_val, po
 //   timeout: -1 = infinite, 0 = non-blocking, >0 = milliseconds
 // Returns: count of ready fds, 0 = timeout, <0 = -errno
 //
-// Signal semantics: any unblocked signal (not just fatal) interrupts
-// poll with -EINTR, per POSIX.
+// Signal semantics: a pending signal interrupts poll with -EINTR only
+// when it can act on the wait — unblocked AND carrying a handler or a
+// default-terminating action (see signal_wait_should_abort()).  Signals
+// whose default action is ignored (SIGCHLD, SIGURG, ...) and SIG_IGN
+// signals never interrupt; they keep the poll waiting.
 
 int64_t do_poll(struct pollfd *user_fds, uint64_t nfds, int timeout_val)
 {
@@ -698,9 +710,12 @@ int64_t do_poll(struct pollfd *user_fds, uint64_t nfds, int timeout_val)
         }
     }
 
-    // ── Signal check: any unblocked pending signal → EINTR ─
-    if (__atomic_load_n(&current->signal, __ATOMIC_ACQUIRE) &
-        ~(((uint64_t)current->blocked) << 1)) {
+    // ── Signal check: a pending signal that can abort the wait ──
+    // Same classification as the core wait path: only an unblocked
+    // signal carrying a handler or a default-terminating action aborts
+    // the poll with -EINTR.  Default-ignored and SIG_IGN signals are
+    // not wait aborters.
+    if (signal_wait_should_abort(current)) {
         kfree(kfds);
         return -EINTR;
     }

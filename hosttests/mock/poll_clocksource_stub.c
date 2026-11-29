@@ -16,12 +16,11 @@ list_t *task_list_next(list_t *pos)
     return pos->next;
 }
 
-int signal_pgrp(pid_t target, int sig)
-{
-    (void)target;
-    (void)sig;
-    return 0;
-}
+/* signal_pgrp / task_send_signal are NOT stubbed here: the harness links
+ * the PRODUCTION kernel/sched/signal.c (signal_production.o) so the
+ * wait-interruption classification the poll/select syscalls use is the
+ * real one.  The mock task list holds no member task, so the production
+ * delivery path has nothing to deliver to. */
 
 bool syscall_check_user_range(uint64_t addr, uint64_t len, bool writable)
 {

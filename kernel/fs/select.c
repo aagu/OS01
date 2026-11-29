@@ -12,6 +12,7 @@
 #include <fs/select.h>
 #include <fs/poll.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
 #include <errno.h>
@@ -258,8 +259,10 @@ int64_t do_select(int nfds, void *readfds, void *writefds,
         return do_select_nofds(ms);
     }
 
-    if (__atomic_load_n(&current->signal, __ATOMIC_ACQUIRE) &
-        ~current->blocked)
+    // ── Signal check: a pending signal that can abort the wait ──
+    // Same classification as the core wait path (signal_wait_should_abort):
+    // default-ignored and SIG_IGN signals do not interrupt the select.
+    if (signal_wait_should_abort(current))
         return -EINTR;
 
     int64_t ms = -1;
@@ -379,8 +382,10 @@ int64_t do_pselect6(int nfds, void *readfds, void *writefds,
         mask_swapped = true;
     }
 
-    if (__atomic_load_n(&current->signal, __ATOMIC_ACQUIRE) &
-        ~current->blocked) {
+    // ── Signal check under the pselect6 mask ──
+    // current->blocked already carries the caller-supplied mask, so the
+    // shared classification picks up the pselect6 semantics for free.
+    if (signal_wait_should_abort(current)) {
         ret = -EINTR;
         goto out;
     }

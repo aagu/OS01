@@ -466,7 +466,10 @@ TEST_FUNC(test_poll_signal_returns_eintr_no_schedule_no_residue)
         { .fd = 0, .events = POLLIN, .revents = 0 },
     };
 
-    current->signal = 1;
+    /* A pending signal that can act on the wait (SIGALRM, default
+     * action) aborts the poll with -EINTR.  The pending mask is indexed
+     * by signal NUMBER (bit N == signal N). */
+    current->signal = (int64_t)(1ULL << SIGALRM);
     current->blocked = 0;
 
     poll_table_t pt = {0};

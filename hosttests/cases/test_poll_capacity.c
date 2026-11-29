@@ -178,7 +178,9 @@ void wait_queue_arm(wait_queue_t *wq)
             p->buf[p->head] = 'R';
         p->head = (p->head + 1) % PIPE_SIZE;
         spin_unlock_irqrestore(&p->lock, flags);
-        current->signal = 1;
+        /* Pending mask is indexed by signal NUMBER (bit N == signal N).
+         * SIGALRM carries a default action, so it can abort the wait. */
+        current->signal = (int64_t)(1ULL << SIGALRM);
         current->blocked = 0;
     }
 

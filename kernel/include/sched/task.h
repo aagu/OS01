@@ -130,8 +130,8 @@ typedef struct task_struct
     pid_t pgrp;       // 进程组 ID（fork 继承父；setpgid 可改）
     pid_t session;    // 会话 ID（fork 继承父；setsid 可改）
     int64_t counter; // time slice counter, used in round-robin scheduling
-    int64_t signal; // signal mask, e.g. 0x0000000000000001 means SIGINT
-    int64_t blocked; // signal mask of blocked signals (bit N = 1 means signal N+1 is blocked)
+    int64_t signal; // pending mask: bit N = signal N is pending (SIGINT == bit 2)
+    int64_t blocked; // blocked mask: bit N-1 = signal N is blocked (SIGINT == bit 1)
     int64_t priority; // priority, used in priority scheduling
     // ── EEVDF scheduling fields ────────────────────────
     rbtree_node_t rb_node;    // node on per-CPU runqueue rbtree
@@ -380,6 +380,14 @@ int kernel_thread_on_cpu(uint64_t (*fn)(uint64_t), uint64_t arg, unsigned cpu);
 /* ── EEVDF scheduler ─────────────────────────── */
 void task_wake(struct task_struct *t);
 bool task_finish_switch(struct task_struct *prev);
+
+/* Snapshot a task's CPU and state under the runqueue lock of the CPU it
+ * sits on, with the migration recheck (the task may move between the
+ * lockless t->cpu read and the lock acquisition).  @cpu_out / @state_out
+ * may be NULL.  Takes rq_lock — the innermost lock in the scheduler
+ * order. */
+void task_cpu_state_snapshot(struct task_struct *task,
+                             uint32_t *cpu_out, int64_t *state_out);
 
 // ── Safe task-list insertion (SMP-aware) ───────────
 // Must be used by any code outside task.c that adds
