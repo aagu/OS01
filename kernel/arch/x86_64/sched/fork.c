@@ -431,7 +431,6 @@ uint64_t do_fork(pt_regs_t *regs, uint64_t clone_flags __attribute__((unused)),
     // kthread_alloc_and_publish() constructor takes the pin directly.)
     {
         if (cpumask_alloc(&tsk->allowed_cpus) != 0) {
-            if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
             kfree(thd);
             kfree(raw_alloc);
             return -ENOMEM;
@@ -587,6 +586,7 @@ fail_unpublished:
         tsk->fpu_save = NULL;
     }
     kfree(thd);
+    cpumask_free(&tsk->allowed_cpus);
     kfree(tsk->stack_alloc_base);
     return (uint64_t)fork_err;
 }
