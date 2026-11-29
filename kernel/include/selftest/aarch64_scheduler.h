@@ -19,6 +19,12 @@
  * through TPIDR_EL1 + PERCPU_CPU_ID_OFFSET (never through `current`)
  * and writes sp/base/ok at offsets 0/8/16; the C consumers read the
  * same array by cpu index. */
+/* Diagnostics-only per-CPU evidence tables (switch/IRQ/frame records).
+ * Bounded by the largest topology the P4 acceptance matrices exercise,
+ * not by a global compile-time CPU count: the xAPIC ID space admits at
+ * most 255 distinct CPUs, so this covers every supported topology. */
+#define AARCH64_SCHED_TEST_MAX_CPUS 256u
+
 struct aarch64_sched_entry_record {
     uint64_t sp;
     uint64_t base;
@@ -38,6 +44,13 @@ extern volatile struct aarch64_sched_entry_record
     aarch64_sched_entry_records[];
 
 void test_aarch64_scheduler_run(void);
+
+/* P4 Task 12b (spec §4.1 row 1): per-CPU receipt bumped by the REAL
+ * resched SGI4 handler (kernel/arch/aarch64/intr/ipi.c).  The last-CPU
+ * producer snapshots it before sending a resched SGI to CPU 15/64 and
+ * requires a positive delta, directly proving the handler executed on
+ * that CPU rather than inferring it from need_resched. */
+void selftest_aarch64_resched_hit(unsigned cpu);
 void aarch64_sched_observe_resource(const void *ptr, unsigned kind, bool alloc);
 void aarch64_sched_observe_reap(task_t *prev, bool next_stack);
 

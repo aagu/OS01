@@ -431,7 +431,7 @@ int kernel_thread(uint64_t (*fn)(uint64_t), uint64_t arg, uint64_t flags)
  * unpinned creation, this never gets the boot-phase exception. */
 int kernel_thread_on_cpu(uint64_t (*fn)(uint64_t), uint64_t arg, unsigned cpu)
 {
-    if (cpu >= NR_CPUS || cpu >= num_cpus)
+    if (cpu >= num_cpus)
         return -EINVAL;
     if (!__atomic_load_n(&percpu_data[cpu].online, __ATOMIC_ACQUIRE) ||
         !__atomic_load_n(&percpu_data[cpu].scheduler_ok, __ATOMIC_ACQUIRE))

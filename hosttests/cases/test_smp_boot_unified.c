@@ -42,6 +42,11 @@ static percpu_t mock_percpu_data[NR_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 uint32_t num_cpus;
 
+/* arch_boot_aps() validates against the allocated table capacity; the
+ * production accessor lives in percpu.c, which this unit test does not
+ * link. */
+uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+
 /* ── Log capture ─────────────────────────────────────────────── */
 
 static char log_capture_buf[16384];

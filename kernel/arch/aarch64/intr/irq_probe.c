@@ -44,6 +44,7 @@ static volatile uint32_t probe_sgi_seen;          /* stlr 置位 / ldar 轮询 *
 static volatile uint32_t probe_unexpected_flag;
 static volatile uint32_t probe_unexpected_count;
 static volatile uint64_t probe_sgir_addr;         /* C 预计算, asm 经 adrp 重取 */
+static volatile uint64_t probe_sgi1r_value;       /* GICv3 ICC_SGI1R_EL1 预编码值 */
 static volatile uint64_t probe_deadline;
 
 static inline void probe_flag_release(volatile uint32_t *p, uint32_t v)
@@ -82,7 +83,6 @@ void gic_clobber_probe(void)
         return;
     }
     probe_sgi_seen = 0;
-    probe_sgir_addr = (uint64_t)(uintptr_t)gic_dev_current()->gicd + 0xF00u;
     probe_deadline  = arch_cycle_counter() + arch_cycle_freq() * 2;
     uint64_t bad = 2;
     /* ARM asm notes (the brief's literal code violates two constraints):
@@ -90,47 +90,97 @@ void gic_clobber_probe(void)
      *    compare via "mov xN, #sentinel; cmp xS, xN" using a temp.
      *  - MOVK shift must be 0/16/32/48. To build 0x02000002 we use MOVZ +
      *    MOVK with lsl #16: 0x0200_0000 + 0x0002 = 0x02000002. */
-    __asm__ __volatile__(
-        "mov  x0, #0x1111\n\t"
-        "mov  x1, #0x2222\n\t"
-        "mov  x2, #0x3333\n\t"
-        "mov  x3, #0x4444\n\t"
-        "mov  x4, #0x5555\n\t"
-        "mov  x5, #0x6666\n\t"
-        "mov  x18, #0x7777\n\t"
-        "dsb  sy\n\t"
-        "adrp x9, probe_sgir_addr\n\t"
-        "ldr  x9, [x9, :lo12:probe_sgir_addr]\n\t"
-        "mov  x10, #2\n\t"
-        "movk x10, #0x200, lsl #16\n\t"    /* x10 = 0x02000002: SGI 2 (bits 0-3) +
-                                              SELF filter 0b10 (bits 24-25) */
-        "str  w10, [x9]\n\t"                /* ← 自发 IRQ, 立即可入 */
-        "1: adrp x9, probe_sgi_seen\n\t"
-        "add  x9, x9, :lo12:probe_sgi_seen\n\t"
-        "ldar w11, [x9]\n\t"
-        "cbnz w11, 4f\n\t"
-        "adrp x10, probe_deadline\n\t"
-        "ldr  x10, [x10, :lo12:probe_deadline]\n\t"
-        "mrs  x11, cntvct_el0\n\t"
-        "cmp  x11, x10\n\t"
-        "b.lo 1b\n\t"
-        "mov  %0, #2\n\t"                   /* 超时: IRQ 未递送/未处理 */
-        "b    3f\n"
-        "4: mov  x6, #0x1111\n\t cmp x0, x6\n\t b.ne 2f\n\t"
-        "mov  x6, #0x2222\n\t cmp x1, x6\n\t b.ne 2f\n\t"
-        "mov  x6, #0x3333\n\t cmp x2, x6\n\t b.ne 2f\n\t"
-        "mov  x6, #0x4444\n\t cmp x3, x6\n\t b.ne 2f\n\t"
-        "mov  x6, #0x5555\n\t cmp x4, x6\n\t b.ne 2f\n\t"
-        "mov  x6, #0x6666\n\t cmp x5, x6\n\t b.ne 2f\n\t"
-        "mov  x6, #0x7777\n\t cmp x18, x6\n\t b.ne 2f\n\t"
-        "mov  %0, #0\n\t"
-        "b    3f\n"
-        "2: mov  %0, #1\n"
-        "3:"
-        : "=r"(bad)
-        :
-        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x9", "x10", "x11", "x18",
-          "cc", "memory");
+    if (gic_is_v3()) {
+        /* GICv3 (spec §3.4.3 / §4.1): the self-SGI is emitted through the
+         * system register ICC_SGI1R_EL1 instead of the legacy GICD_SGIR
+         * MMIO write.  The C side pre-encodes the full-MPIDR target list
+         * (our own Aff0 bit) so the asm block only performs the store. */
+        uint64_t mpidr;
+        __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr));
+        probe_sgi1r_value = gicv3_sgi1r_encode(PROBE_SGI_ID, mpidr);
+        __asm__ __volatile__(
+            "mov  x0, #0x1111\n\t"
+            "mov  x1, #0x2222\n\t"
+            "mov  x2, #0x3333\n\t"
+            "mov  x3, #0x4444\n\t"
+            "mov  x4, #0x5555\n\t"
+            "mov  x5, #0x6666\n\t"
+            "mov  x18, #0x7777\n\t"
+            "dsb  sy\n\t"
+            "adrp x9, probe_sgi1r_value\n\t"
+            "ldr  x9, [x9, :lo12:probe_sgi1r_value]\n\t"
+            "msr  S3_0_C12_C11_5, x9\n\t"   /* ICC_SGI1R_EL1: SGI 2 → self */
+            "isb\n\t"
+            "1: adrp x9, probe_sgi_seen\n\t"
+            "add  x9, x9, :lo12:probe_sgi_seen\n\t"
+            "ldar w11, [x9]\n\t"
+            "cbnz w11, 4f\n\t"
+            "adrp x10, probe_deadline\n\t"
+            "ldr  x10, [x10, :lo12:probe_deadline]\n\t"
+            "mrs  x11, cntvct_el0\n\t"
+            "cmp  x11, x10\n\t"
+            "b.lo 1b\n\t"
+            "mov  %0, #2\n\t"
+            "b    3f\n"
+            "4: mov  x6, #0x1111\n\t cmp x0, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x2222\n\t cmp x1, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x3333\n\t cmp x2, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x4444\n\t cmp x3, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x5555\n\t cmp x4, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x6666\n\t cmp x5, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x7777\n\t cmp x18, x6\n\t b.ne 2f\n\t"
+            "mov  %0, #0\n\t"
+            "b    3f\n"
+            "2: mov  %0, #1\n"
+            "3:"
+            : "=r"(bad)
+            :
+            : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x9", "x10", "x11",
+              "x18", "cc", "memory");
+    } else {
+        probe_sgir_addr = (uint64_t)(uintptr_t)gic_dev_current()->gicd + 0xF00u;
+        __asm__ __volatile__(
+            "mov  x0, #0x1111\n\t"
+            "mov  x1, #0x2222\n\t"
+            "mov  x2, #0x3333\n\t"
+            "mov  x3, #0x4444\n\t"
+            "mov  x4, #0x5555\n\t"
+            "mov  x5, #0x6666\n\t"
+            "mov  x18, #0x7777\n\t"
+            "dsb  sy\n\t"
+            "adrp x9, probe_sgir_addr\n\t"
+            "ldr  x9, [x9, :lo12:probe_sgir_addr]\n\t"
+            "mov  x10, #2\n\t"
+            "movk x10, #0x200, lsl #16\n\t"    /* x10 = 0x02000002: SGI 2 (bits 0-3) +
+                                                  SELF filter 0b10 (bits 24-25) */
+            "str  w10, [x9]\n\t"                /* ← 自发 IRQ, 立即可入 */
+            "1: adrp x9, probe_sgi_seen\n\t"
+            "add  x9, x9, :lo12:probe_sgi_seen\n\t"
+            "ldar w11, [x9]\n\t"
+            "cbnz w11, 4f\n\t"
+            "adrp x10, probe_deadline\n\t"
+            "ldr  x10, [x10, :lo12:probe_deadline]\n\t"
+            "mrs  x11, cntvct_el0\n\t"
+            "cmp  x11, x10\n\t"
+            "b.lo 1b\n\t"
+            "mov  %0, #2\n\t"                   /* 超时: IRQ 未递送/未处理 */
+            "b    3f\n"
+            "4: mov  x6, #0x1111\n\t cmp x0, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x2222\n\t cmp x1, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x3333\n\t cmp x2, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x4444\n\t cmp x3, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x5555\n\t cmp x4, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x6666\n\t cmp x5, x6\n\t b.ne 2f\n\t"
+            "mov  x6, #0x7777\n\t cmp x18, x6\n\t b.ne 2f\n\t"
+            "mov  %0, #0\n\t"
+            "b    3f\n"
+            "2: mov  %0, #1\n"
+            "3:"
+            : "=r"(bad)
+            :
+            : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x9", "x10", "x11",
+              "x18", "cc", "memory");
+    }
     if (bad == 0)      kputs("[gic-probe] save-restore OK\n");
     else if (bad == 1) kputs("[gic-probe] save-restore FAIL regs=x0-x5,x18\n");
     else               kputs("[gic-probe] save-restore TIMEOUT\n");

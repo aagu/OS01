@@ -319,7 +319,7 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     }
 
     if (!entry || per_cpu_data != percpu_data ||
-        cpu_count == 0u || cpu_count > (uint32_t)NR_CPUS ||
+        cpu_count == 0u || cpu_count > percpu_table_capacity() ||
         boot_published || !topology || topology->cpu_count != cpu_count ||
         !hz || hz > UINT64_MAX / 2) {
         a64_smp_status_progress(cpu_count, 0, 0ULL);
@@ -334,7 +334,9 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
      * Nothing may reset slots, stacks or test state after CPU_ON. */
     spin_init(&bench_lock);
     benchmark_total = 0;
-    for (uint32_t id = 0; id < NR_CPUS; ++id)
+    if (benchmark_state_init(cpu_count) != 0)
+        return a64_smp_fail(0, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+    for (uint32_t id = 0; id < benchmark_capacity; ++id)
         bench_done_set(id, 0);
 
     uint64_t el;
@@ -570,7 +572,7 @@ void arch_smp_ap_post_online(uint32_t cpu_id, struct percpu *cpu)
         if (command == AARCH64_BOOT_GO_WAIT) arch_cpu_pause();
     } while (command == AARCH64_BOOT_GO_WAIT);
     if (command == AARCH64_BOOT_GO_TEST)
-        smp_bench_iter(cpu_id, 1000000);
+        smp_bench_iter(cpu_id, benchmark_iterations);
 }
 
 void arch_smp_ap_publish_ipi_ready(uint32_t cpu_id, struct percpu *cpu)
@@ -605,5 +607,24 @@ void arch_smp_ap_enter_idle(uint32_t cpu_id, struct percpu *cpu)
  * complete marker and before subsys_prepare_cpus(). */
 void arch_smp_post_boot_hook(uint32_t online_cpus)
 {
+    /* P4 Task 12: once the NR_CPUS gate is gone the complete candidate
+     * topology must be admitted.  Above the historical 8-core gate emit
+     * an explicit high-core handshake row (including the full-width bit
+     * for CPU 64/65) so the acceptance matrix does not infer it from
+     * boot-side debug lines. */
+    if (online_cpus > 8u) {
+        const cpumask_t *accepted = aarch64_smp_accepted_mask();
+        uint32_t last = online_cpus - 1u;
+        log_info("[dynamic-smp] handshake cpus=");
+        kputu(online_cpus);
+        log_info(" last=");
+        kputu(last);
+        log_info(" bit_last=");
+        kputu(accepted && cpumask_test(last, accepted) ? 1u : 0u);
+        log_info(" bit64=");
+        kputu((online_cpus > 64u && accepted && cpumask_test(64u, accepted))
+              ? 1u : 0u);
+        log_info("\n");
+    }
     (void)test_spinlock_smp(online_cpus);
 }

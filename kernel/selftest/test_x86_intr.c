@@ -28,8 +28,11 @@ static uint64_t page_a[512] __attribute__((aligned(4096)));
 static uint64_t page_b[512] __attribute__((aligned(4096)));
 #define PROBE_VA 0xfffffe0000000000ULL
 #define BUDGET 5000000000ULL
-static uint64_t ticks[NR_CPUS], resched[NR_CPUS];
-uint64_t selftest_x86_intr_returns[NR_CPUS];
+/* Per-CPU live-probe evidence: bounded by the xAPIC ID space (as with
+ * the aarch64 scheduler diagnostics), independent of NR_CPUS. */
+#define SELFTEST_X86_INTR_MAX_CPUS 256u
+static uint64_t ticks[SELFTEST_X86_INTR_MAX_CPUS], resched[SELFTEST_X86_INTR_MAX_CPUS];
+uint64_t selftest_x86_intr_returns[SELFTEST_X86_INTR_MAX_CPUS];
 static unsigned target;
 static int armed, ready, release_worker, restored, worker_result;
 static uint64_t flush_value;
@@ -47,6 +50,12 @@ void selftest_x86_intr_tick(unsigned cpu)
 void selftest_x86_intr_resched(unsigned cpu)
 {
     __atomic_fetch_add(&resched[cpu], 1, __ATOMIC_RELEASE);
+}
+uint64_t selftest_x86_intr_resched_count(unsigned cpu)
+{
+    return cpu < SELFTEST_X86_INTR_MAX_CPUS
+        ? __atomic_load_n(&resched[cpu], __ATOMIC_ACQUIRE)
+        : 0;
 }
 void selftest_x86_intr_tlb(unsigned cpu)
 {
@@ -118,7 +127,7 @@ static int live_remote(void)
     int rc = -1;
     uint64_t flags = arch_local_irq_save();
     unsigned self = cpu_id();
-    target = NR_CPUS;
+    target = UINT32_MAX;
     for (unsigned i = 0; i < num_cpus; ++i)
         if (i != self &&
             __atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) &&
@@ -126,7 +135,7 @@ static int live_remote(void)
             target = i;
             break;
         }
-    if (target == NR_CPUS || !this_cpu()->scheduler_ok) {
+    if (target == UINT32_MAX || !this_cpu()->scheduler_ok) {
         serial_printk("[selftest] x86_intr: no online/ipi_ready target cpu\n");
         goto out;
     }
@@ -530,7 +539,7 @@ static int root_transfer(void)
     int rc = -1;
     uint64_t flags = arch_local_irq_save();
     unsigned self = cpu_id();
-    unsigned target = NR_CPUS;
+    unsigned target = UINT32_MAX;
     for (unsigned i = 0; i < num_cpus; ++i)
         if (i != self &&
             __atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) &&
@@ -538,7 +547,7 @@ static int root_transfer(void)
             target = i;
             break;
         }
-    if (target == NR_CPUS) {
+    if (target == UINT32_MAX) {
         serial_printk("[selftest] x86_intr: transfer: no target cpu\n");
         goto out;
     }

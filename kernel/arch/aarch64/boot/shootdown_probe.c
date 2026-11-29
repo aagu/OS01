@@ -40,6 +40,7 @@
 #include <arch/aarch64/ap_work.h>       /* ap_work_submit / ap_work_wait */
 #include <arch/cpu.h>                   /* arch_cpu_halt, arch_cycle_counter */
 #include <memory/pmm.h>                 /* alloc_4k_page / free_4k_page */
+#include <memory/slab.h>                /* kzalloc: dynamic late-probe slots */
 #include <memory/vmm.h>                 /* arch_vmm_* + kernel_map + tlb_shootdown */
 #include <percpu/percpu.h>              /* percpu_data[].ipi_ready */
 #include <log/log.h>
@@ -90,7 +91,7 @@ static bool prod_ipi_ready_check(uint32_t cpu)
     /* percpu_data[].ipi_ready is plain (percpu_t shared with x86_64);
      * acquire-load via __atomic to mirror the release-store in
      * ipi_ready_publish_and_count(). */
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         return false;
     return __atomic_load_n(&percpu_data[cpu].ipi_ready, __ATOMIC_ACQUIRE) != 0;
 }
@@ -174,14 +175,15 @@ void aarch64_shootdown_probe(void)
     aarch64_shootdown_probe_body(aarch64_shootdown_probe_default_ops());
 }
 
-static uint8_t late_ap_ok[NR_CPUS];
+static uint8_t *late_ap_ok;
+static uint32_t late_ap_capacity;
 static const struct aarch64_shootdown_probe_ops *late_base_ops;
 
 static bool late_ap_work_wait(uint32_t cpu, uint32_t seq, uint64_t *out,
                               uint64_t deadline)
 {
     bool ok = late_base_ops->ap_work_wait(cpu, seq, out, deadline);
-    if (cpu < NR_CPUS)
+    if (cpu < late_ap_capacity)
         late_ap_ok[cpu] = ok;
     return ok;
 }
@@ -201,18 +203,28 @@ static void late_probe_kputs(const char *s)
 uint64_t aarch64_shootdown_probe_run_late(void)
 {
     struct aarch64_shootdown_probe_ops ops = g_real_ops;
-    memset(late_ap_ok, 0, sizeof(late_ap_ok));
+    uint32_t cpus = dtb_cpu_count();
+    if (cpus == 0u)
+        return 0;
+    if (late_ap_capacity < cpus) {
+        uint8_t *slots = kzalloc((size_t)cpus * sizeof(*slots));
+        if (slots == NULL)
+            return 0;
+        late_ap_ok = slots;
+        late_ap_capacity = cpus;
+    }
+    memset(late_ap_ok, 0, (size_t)late_ap_capacity);
     late_base_ops = &g_real_ops;
     ops.ap_work_wait = late_ap_work_wait;
     ops.kputs = late_probe_kputs;
     aarch64_shootdown_probe_body(&ops);
     uint64_t ok = 1;
-    for (uint32_t cpu = 1; cpu < dtb_cpu_count(); ++cpu)
+    for (uint32_t cpu = 1; cpu < cpus; ++cpu)
         ok &= late_ap_ok[cpu] != 0;
     return ok;
 }
 
 uint64_t aarch64_shootdown_probe_late_ap_ok(uint32_t cpu)
 {
-    return cpu < NR_CPUS && late_ap_ok[cpu] != 0;
+    return cpu < late_ap_capacity && late_ap_ok[cpu] != 0;
 }

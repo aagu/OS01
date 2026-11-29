@@ -192,9 +192,9 @@ static int section_gic_target_bit(void)
         return section_fail("gic_target_bit", -EIO);
     /* Out-of-range cpu must read back as 0 (test the bounds guard
      * here rather than calling the real function pre-dtb). */
-    if (gic_target_bit_get(AARCH64_BOOT_MAX_CPUS) != 0)
+    if (gic_target_bit_get(AARCH64_GICV2_MAX_CPUS) != 0)
         return section_fail("gic_target_bit:oor", -EIO);
-    if (gic_target_bit_get(AARCH64_BOOT_MAX_CPUS + 7) != 0)
+    if (gic_target_bit_get(AARCH64_GICV2_MAX_CPUS + 7) != 0)
         return section_fail("gic_target_bit:oor2", -EIO);
     kputs("[selftest] m3: gic_target_bit PASS\n");
     return 0;

@@ -126,6 +126,16 @@
       "timing": "strict"
     },
     {
+      "suite": "dynamic-smp",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
+      "suite": "dynamic-smp-product",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "gfx",
       "tier": "nightly",
       "timing": "strict"

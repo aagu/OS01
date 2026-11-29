@@ -260,7 +260,7 @@ void task_cpu_state_snapshot(task_t *task, uint32_t *cpu_out, int64_t *state_out
 {
     for (;;) {
         unsigned raw = __atomic_load_n(&task->cpu, __ATOMIC_ACQUIRE);
-        unsigned cpu = (raw < NR_CPUS) ? raw : 0;
+        unsigned cpu = (raw < num_cpus) ? raw : 0;
         percpu_t *rq = &percpu_data[cpu];
         uint64_t flags = spin_lock_irqsave(&rq->rq_lock);
         /* Compare the RAW values: a clamped index must not be compared

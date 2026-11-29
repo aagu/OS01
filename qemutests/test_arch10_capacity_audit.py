@@ -87,20 +87,20 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         self.assertFalse(any("pmm_boot_include" in e for e in errs))
 
     def test_aarch64_aliases(self):
-        """Audit must enforce AARCH64_BOOT_MAX_CPUS and reject the retired AARCH64_BOOT_CAPACITY."""
+        """Audit must reject the retired AARCH64_BOOT_MAX_CPUS and AARCH64_BOOT_CAPACITY."""
         dtb_h = self.test_root / "kernel" / "include" / "arch" / "aarch64" / "dtb.h"
         dtb_h.parent.mkdir(parents=True, exist_ok=True)
         boot_offsets_h = self.test_root / "kernel" / "include" / "arch" / "aarch64" / "boot_offsets.h"
         boot_offsets_h.parent.mkdir(parents=True, exist_ok=True)
 
-        dtb_h.write_text("#define AARCH64_BOOT_MAX_CPUS 8\n")
+        dtb_h.write_text("#define AARCH64_BOOT_MAX_CPUS NR_CPUS\n")
         boot_offsets_h.write_text("#define AARCH64_BOOT_CAPACITY 8\n")
 
         errs = arch10_capacity_audit.check_aarch64_aliases(self.test_root)
-        self.assertTrue(any("AARCH64_BOOT_MAX_CPUS must alias to NR_CPUS" in e for e in errs))
+        self.assertTrue(any("AARCH64_BOOT_MAX_CPUS is retired" in e for e in errs))
         self.assertTrue(any("AARCH64_BOOT_CAPACITY is retired" in e for e in errs))
 
-        dtb_h.write_text("#define AARCH64_BOOT_MAX_CPUS NR_CPUS\n")
+        dtb_h.write_text("/* descriptor carries the admitted CPU count */\n")
         boot_offsets_h.write_text("/* descriptor carries the admitted CPU count */\n")
 
         errs = arch10_capacity_audit.check_aarch64_aliases(self.test_root)

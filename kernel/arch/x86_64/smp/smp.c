@@ -337,7 +337,7 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     /* The assembly/runtime paths index the global percpu_data[] — a
      * non-global percpu base is a boot protocol error (spec §4.1.2). */
     if (!entry || per_cpu_data != percpu_data ||
-        cpu_count == 0u || cpu_count > (uint32_t)NR_CPUS)
+        cpu_count == 0u || cpu_count > percpu_table_capacity())
         return x86_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
 
     /* BSP counts as online from the start; each AP adds itself. */

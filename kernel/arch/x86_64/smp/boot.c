@@ -6,14 +6,18 @@
 // Owns the per-CPU construction phase that previously lived inline in
 // kernel_main:
 //
-//   x86_64_boot_percpu() — single-CPU MADT traversal with NR_CPUS
-//                          drop-out branch, percpu_init() per enabled
-//                          APIC entry, BSP (cpu_idx==0) TSS/tss_hw/GS/
-//                          online writes in that exact order, and the
-//                          num_cpus publication only AFTER the loop
-//                          completes.  The "publish at end" ordering
+//   x86_64_boot_percpu() — single-CPU MADT traversal over the COMPLETE
+//                          bootable candidate set, percpu_init() per
+//                          enabled APIC entry, BSP (cpu_idx==0) TSS/
+//                          tss_hw/GS/online writes in that exact order,
+//                          and the num_cpus publication only AFTER the
+//                          loop completes.  The "publish at end" ordering
 //                          matters: AP spin-ups in the next stage read
 //                          num_cpus to know how many APs to start.
+//                          Capacity is bounded by the xAPIC ID space
+//                          (IDs 0..254 are addressable; >= 0xFF is
+//                          rejected by the MADT parser), never by a
+//                          compile-time NR_CPUS.
 //
 // The stage-8 AP bring-up is the unified kernel/core/smp.c
 // arch_boot_aps() since the SMP boot unification (spec 2026-11-19);
@@ -108,12 +112,20 @@ void x86_64_boot_percpu(void)
         kpanic("percpu: BSP LAPIC ID %u not found in MADT\n", bsp_apic_id);
     }
 
+    /* xAPIC IDs are 8-bit and 0xFF is the broadcast/reserved value, so at
+     * most 255 distinct logical CPUs are addressable (spec §4 P4 row).
+     * Accept the complete bootable MADT set; the parser already rejected
+     * duplicates and IDs >= 0xFF. */
+    enum { X86_XAPIC_MAX_BOOT_CPUS = 255u };
     uint32_t boot_cpus = 1u;
     for (uint32_t i = 0; i < apic_info.lapic_count; i++) {
         if (i == bsp_idx || !madt_lapic_bootable(apic_info.lapics[i].flags))
             continue;
-        if (boot_cpus < NR_CPUS)
-            boot_cpus++;
+        boot_cpus++;
+    }
+    if (boot_cpus > X86_XAPIC_MAX_BOOT_CPUS) {
+        kpanic("SMP: bootable CPU count %u exceeds xAPIC capacity %u\n",
+               boot_cpus, (unsigned)X86_XAPIC_MAX_BOOT_CPUS);
     }
     if (percpu_alloc_table(boot_cpus) != 0) {
         kpanic("SMP: failed to allocate percpu_data\n");
@@ -138,11 +150,10 @@ void x86_64_boot_percpu(void)
         if (i == bsp_idx || !madt_lapic_bootable(apic_info.lapics[i].flags))
             continue;
 
-        if (cpu_idx >= NR_CPUS) {
-            log_warn("percpu: APIC id=%u DROPPED (NR_CPUS=%u)\n",
-                     apic_info.lapics[i].apic_id, (unsigned)NR_CPUS);
-            continue;
-        }
+        /* boot_cpus was counted from the same bootable set above, so this
+         * guard is purely defensive (never truncates a valid topology). */
+        if (cpu_idx >= boot_cpus)
+            break;
 
         percpu_init(cpu_idx, apic_info.lapics[i].apic_id);
         log_info("percpu: AP   (cpu=%u, apic_id=%u) registered\n",
@@ -206,7 +217,12 @@ void arch_post_smp_selftest(void)
 {
 #ifdef OS01_SELFTEST
     serial_printk("[selftest] running built-in tests...\n");
-    selftest_begin_run(arch_selftest_expected_late());
+    /* P4 Task 12b: the last-CPU producer registers itself only above the
+     * historical 8-core gate; the declared selection must follow. */
+    unsigned int expected_late = arch_selftest_expected_late();
+    if (num_cpus > 8U)
+        expected_late++;
+    selftest_begin_run(expected_late);
     selftest_run_all();
     serial_printk("[selftest] done\n");
 #endif

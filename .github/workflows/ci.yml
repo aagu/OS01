@@ -402,6 +402,10 @@ jobs:
           make test-qemu SUITE=boot-failure
           make test-qemu SUITE=boot-contract
           make test-qemu SUITE=boot-services
+          # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
+          make test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="16 65"
+          # P4 Task 12b: product-image last-CPU user task (spec §4.1 item 5).
+          make test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="16 65"
           make test-qemu SUITE=usb-boot
           make test-qemu SUITE=usb-hid
           ( tolerant_suite make test-qemu SUITE=gui ) || true

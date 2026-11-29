@@ -22,6 +22,12 @@
 #include <lib/cpumask.h>
 #include <arch/regs.h>                         /* pt_regs_t */
 
+/* GICv2 exposes at most 8 CPU interfaces, so the banked per-CPU target
+ * byte cache is bounded by the CONTROLLER capability, not by a global
+ * compile-time CPU count.  GICv3 ignores this cache entirely and delivers
+ * by full MPIDR (spec §3.4.3 point 3/5). */
+#define AARCH64_GICV2_MAX_CPUS 8u
+
 /* Broadcast the IPI `vector` to every logical CPU set in `target_mask`.
  * An empty mask sends nothing. Unsupported vectors reach the weak hook
  * ipi_panic_unsupported_vector() (default: spin forever; the hosttest
@@ -48,7 +54,7 @@ uint8_t gic_target_bit_get(uint32_t cpu);
  * byte 0 == 1u << cpu_id and otherwise FATAL via the weak
  * ipi_fatal_itargets hook.  On GICv3 this is a no-op: IPIs are delivered
  * by full MPIDR through gic_send_sgi_mask(), so the 8-slot target-byte
- * cache and its AARCH64_BOOT_MAX_CPUS bound never apply (spec §3.4.3
+ * cache never applies (spec §3.4.3
  * point 3).  Called from gic_init()/smp.c before percpu_init(). */
 void gic_target_bit_init(uint32_t cpu_id);
 
@@ -82,7 +88,7 @@ uint64_t *aarch64_resched_need_slot(void);
  *  - ipi_fatal_itargets: ITARGETSR0 byte was 0, multi-bit, or
  *    non-identity (v1 review item 11 — FATAL, not WARN).
  *  - ipi_warn_mask_bit_out_of_range: a broadcast mask had bits beyond
- *    AARCH64_BOOT_MAX_CPUS, which are dropped (M7.3). */
+ *    AARCH64_GICV2_MAX_CPUS, which are dropped (M7.3). */
 void ipi_fatal_itargets(uint32_t cpu_id, uint8_t byte);
 void ipi_warn_mask_bit_out_of_range(uint64_t mask);
 

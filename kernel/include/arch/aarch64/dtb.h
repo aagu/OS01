@@ -5,7 +5,6 @@
 #include <stdbool.h>
 #include <config/limits.h>
 
-#define AARCH64_BOOT_MAX_CPUS NR_CPUS
 #define AARCH64_MPIDR_AFFINITY_MASK UINT64_C(0x000000ff00ffffff)
 #define AARCH64_GIC_MAX_REDIST_REGIONS 4u
 struct aarch64_gic_region {

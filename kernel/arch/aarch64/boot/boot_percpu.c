@@ -10,8 +10,9 @@
  * code running with the MMU on.
  */
 
-#include <arch/cpu.h>                  /* NR_CPUS (benchmark state) */
+#include <arch/cpu.h>
 #include <arch/aarch_percpu.h>
+#include <memory/slab.h>               /* kzalloc: dynamic benchmark state */
 
 __attribute__((section(".boot.bss"), aligned(16)))
 uint8_t aarch64_bsp_boot_stack[AARCH64_BOOT_STACK_SIZE];
@@ -49,8 +50,22 @@ uint64_t pt_probe_expected;
 __attribute__((aligned(8)))
 spinlock_T bench_lock;
 
-__attribute__((aligned(4)))
-volatile uint32_t benchmark_done[NR_CPUS];
+/* Storage is allocated for the ADMITTED CPU count once the topology is
+ * frozen (P4 Task 12); nothing reads it before benchmark_state_init(). */
+volatile uint32_t *benchmark_done;
+uint32_t benchmark_capacity;
 
 __attribute__((aligned(4)))
 volatile uint32_t benchmark_total;
+
+int benchmark_state_init(uint32_t cpus)
+{
+    if (cpus == 0u) return -1;
+    if (benchmark_capacity >= cpus && benchmark_done != NULL)
+        return 0;
+    volatile uint32_t *slot = kzalloc((size_t)cpus * sizeof(*slot));
+    if (slot == NULL) return -1;
+    benchmark_done = slot;
+    benchmark_capacity = cpus;
+    return 0;
+}

@@ -117,8 +117,21 @@ extern uint64_t aarch64_dtb_slot;
  * the accessor helpers below), not by `volatile` alone.
  */
 extern spinlock_T        bench_lock;
-extern volatile uint32_t benchmark_done[NR_CPUS]; /* each core writes 1 */
-extern volatile uint32_t benchmark_total;          /* non-atomic counter */
+/* Storage follows the admitted topology (P4 Task 12): allocated once by
+ * the BSP before the first CPU_ON, never indexed past benchmark_capacity. */
+extern volatile uint32_t *benchmark_done;  /* each core writes 1 */
+extern uint32_t           benchmark_capacity;
+extern volatile uint32_t benchmark_total;  /* non-atomic counter */
+int benchmark_state_init(uint32_t cpus);   /* BSP-only, before CPU_ON */
+
+static inline void bench_done_set(uint32_t cpu_id, uint32_t v) {
+    __asm__ __volatile__("stlr %w0, [%1]" :: "r"(v), "r"(&benchmark_done[cpu_id]) : "memory");
+}
+static inline uint32_t bench_done_get(uint32_t cpu_id) {
+    uint32_t v;
+    __asm__ __volatile__("ldar %w0, [%1]" : "=r"(v) : "r"(&benchmark_done[cpu_id]) : "memory");
+    return v;
+}
 
 /* Release-store / acquire-load helpers (spec §2.1: must NOT be plain
  * volatile writes; need stlr / ldar for cross-core memory ordering). */
@@ -142,14 +155,6 @@ static inline void boot_go_set(uint32_t cpu_id, uint32_t v) {
 static inline uint32_t boot_go_get(uint32_t cpu_id) {
     uint32_t v;
     __asm__ __volatile__("ldar %w0, [%1]" : "=r"(v) : "r"(&boot_slot(cpu_id)->go) : "memory");
-    return v;
-}
-static inline void bench_done_set(uint32_t cpu_id, uint32_t v) {
-    __asm__ __volatile__("stlr %w0, [%1]" :: "r"(v), "r"(&benchmark_done[cpu_id]) : "memory");
-}
-static inline uint32_t bench_done_get(uint32_t cpu_id) {
-    uint32_t v;
-    __asm__ __volatile__("ldar %w0, [%1]" : "=r"(v) : "r"(&benchmark_done[cpu_id]) : "memory");
     return v;
 }
 

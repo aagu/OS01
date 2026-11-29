@@ -74,7 +74,7 @@ int arch_boot_validate(enum arch_boot_checkpoint point, const char **component)
         return -EINVAL;
     }
 
-    if (num_cpus < 1 || num_cpus > NR_CPUS) {
+    if (num_cpus < 1 || num_cpus > percpu_table_capacity()) {
         if (component) *component = "num_cpus";
         return -EINVAL;
     }

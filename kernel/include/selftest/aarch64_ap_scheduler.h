@@ -7,6 +7,8 @@
 
 #ifdef OS01_SELFTEST
 
+#include <selftest/aarch64_scheduler.h>   /* AARCH64_SCHED_TEST_MAX_CPUS */
+
 /* BSP task stack, after its own scheduler_ok publication and BEFORE
  * the AP release gate opens.  Validates runtime admission (invalid CPU
  * rejected with zero publication; an IPI-ready but not-yet-scheduler
@@ -81,7 +83,7 @@ void aarch64_ap_sched_sgi_trace(unsigned cpu, uint32_t raw_iar,
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
 void aarch64_ap_sched_scan_woke(struct task_struct *task);
 void aarch64_ap_sched_finish_enqueued(struct task_struct *task);
-extern uint64_t aarch64_ap_sched_sgi_active[8];
+extern uint64_t aarch64_ap_sched_sgi_active[AARCH64_SCHED_TEST_MAX_CPUS];
 #endif
 
 /* Wake-variant driver entry (replaces the old suite's role in the

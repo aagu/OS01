@@ -11,6 +11,7 @@
 #include <arch/aarch64/timer.h>   /* selftest-only local CNTP mask/restore */
 #include <memory/vmm.h>
 #include <intr/ipi.h>
+#include <selftest/aarch64_scheduler.h>   /* AARCH64_SCHED_TEST_MAX_CPUS */
 #include <selftest/aarch64_ap_scheduler.h>
 #include <selftest/aarch64_sched_observer.h>
 #include <selftest/result.h>
@@ -39,13 +40,13 @@ static struct {
     uint64_t mask_requested, masked, mask_failed, saved_ctl;
     uint64_t restore_request, restored;
     uint64_t mask_total, restore_total;
-} gates[NR_CPUS];
-static uint64_t checkpoint[NR_CPUS];
-static uint32_t ready_seq[NR_CPUS];
-static uint64_t ready_ok[NR_CPUS];
-static uint64_t entries[NR_CPUS], eois[NR_CPUS], bad_iar[NR_CPUS];
-uint64_t aarch64_ap_sched_sgi_active[NR_CPUS];
-extern volatile uint64_t irq_switch_counts[NR_CPUS];
+} gates[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint64_t checkpoint[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint32_t ready_seq[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint64_t ready_ok[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint64_t entries[AARCH64_SCHED_TEST_MAX_CPUS], eois[AARCH64_SCHED_TEST_MAX_CPUS], bad_iar[AARCH64_SCHED_TEST_MAX_CPUS];
+uint64_t aarch64_ap_sched_sgi_active[AARCH64_SCHED_TEST_MAX_CPUS];
+extern volatile uint64_t irq_switch_counts[AARCH64_SCHED_TEST_MAX_CPUS];
 static uint64_t failures, generation = 10000;
 
 static uint64_t deadline(void)
@@ -193,7 +194,7 @@ void aarch64_ap_sched_idle_hook(unsigned cpu, unsigned stage)
 
 void aarch64_ap_sched_sgi_trace(unsigned cpu, uint32_t iar, bool after_eoi)
 {
-    if (cpu >= NR_CPUS) return;
+    if (cpu >= AARCH64_SCHED_TEST_MAX_CPUS) return;
     if (after_eoi) {
         INC(&eois[cpu]);
         __atomic_fetch_sub(&aarch64_ap_sched_sgi_active[cpu], 1, __ATOMIC_RELEASE);
@@ -455,7 +456,7 @@ static int sgi_case(void)
     if (!wait_value(&entries[0], 1, false)) return -1;
     for (unsigned cpu = 1; cpu < num_cpus; ++cpu)
         if (!complete_work(cpu, submit_next(cpu, WORK_BARRIER))) return -1;
-    uint32_t ack[NR_CPUS];
+    uint32_t ack[AARCH64_SCHED_TEST_MAX_CPUS];
     for (unsigned cpu = 0; cpu < num_cpus; ++cpu) ack[cpu] = LOAD(&percpu_data[cpu].tlb_ack_gen);
     tlb_shootdown();
     int failed = 0;

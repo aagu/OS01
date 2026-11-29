@@ -333,6 +333,7 @@ struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
 
 extern mock_percpu_t percpu_data[NR_CPUS];
 extern uint32_t num_cpus;
+extern uint32_t percpu_table_capacity(void);
 extern spinlock_T task_list_lock;
 extern task_union_t init_task_union;
 extern mm_t mock_init_mm;
@@ -440,6 +441,9 @@ size_t kfree(void *address);
 
 mock_percpu_t percpu_data[NR_CPUS];
 uint32_t num_cpus = 1;
+/* percpu.c is not linked here; core.c's OOB clamp consults the table
+ * capacity, which the fixed mock array provides. */
+uint32_t percpu_table_capacity(void) { return NR_CPUS; }
 mm_t mock_init_mm = { .lock = { .lock = 1L } };
 thread_t init_thread;
 percpu_t *mock_sched_this_cpu;

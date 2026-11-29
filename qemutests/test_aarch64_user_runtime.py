@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for the aarch64 user-runtime acceptance runner."""
 
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -664,6 +666,34 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
             runner.ProcessSession = orig
         self.assertTrue(ok, errs)
         self.assertTrue(recorded[0][1], "1-CPU itimer must enable writable_stdin")
+
+
+class DynamicSmpProductMatrixContractTests(unittest.TestCase):
+    """The CPU matrix must reach argparse as SEPARATE integer tokens.
+
+    ``--smp-matrix`` uses ``nargs="+"`` + ``type=int``; a quoted
+    ``"16 65"`` is a single argv word and argparse rejects it with
+    ``invalid int value``.  Regression for the Task 12c acceptance
+    failure: the Makefile previously quoted ``$(AARCH64_SMP_MATRIX)``.
+    """
+
+    def test_make_passes_matrix_as_separate_tokens(self):
+        if shutil.which("make") is None:
+            self.skipTest("make is unavailable")
+        proc = subprocess.run(
+            ["make", "PROFILE=aarch64-clang", "test-aarch64",
+             "MODE=user-runtime", "USER_RUNTIME_CASE=dynamic-smp-product",
+             "AARCH64_GIC_VERSION=3", "AARCH64_SMP_MATRIX=16 65", "-n"],
+            cwd=str(_ROOT), capture_output=True, text=True, timeout=180)
+        self.assertEqual(
+            proc.returncode, 0,
+            f"make dry run failed: rc={proc.returncode}\n"
+            f"stderr:\n{proc.stderr[-2000:]}")
+        # Join make's backslash-newline continuations so the printed
+        # python3 argv becomes one whitespace-normalized command line.
+        flattened = " ".join(proc.stdout.replace("\\\n", " ").split())
+        self.assertIn("--smp-matrix 16 65", flattened)
+        self.assertNotIn('--smp-matrix "16 65"', flattened)
 
 
 if __name__ == "__main__":

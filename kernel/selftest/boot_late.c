@@ -7,6 +7,8 @@
 
 #ifdef OS01_SELFTEST
 #include <core/printk.h>
+#include <lib/cpumask.h>          /* num_cpus: conditional late registration */
+#include <selftest/dynamic_smp.h>
 #include <selftest/result.h>
 
 extern void sched_boot_probe_create(void);
@@ -36,6 +38,12 @@ void selftest_boot_run_late(void)
     selftest_record_late("pgrp_signal", test_pgrp_signal());
     selftest_record_late("tty_vintr", test_tty_vintr());
     selftest_record_late("x86_intr", test_x86_intr());
+    /* P4 Task 12b: registered by selftest_register_builtin_tests() only
+     * when the admitted topology exceeds 8 CPUs; record it under the
+     * same condition so the declared selection is exact. */
+    if (num_cpus > 8U)
+        selftest_record_late("dynamic_smp_last_cpu",
+                             test_dynamic_smp_last_cpu());
 
     selftest_end_run();
     serial_printk("[selftest] task tests done\n");

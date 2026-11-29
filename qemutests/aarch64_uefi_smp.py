@@ -541,17 +541,19 @@ def clk_evidence_ok(text: str) -> bool:
     return True
 
 
-def gic_evidence_ok(text: str, cpus: int) -> bool:
-    """--expect-gic: GICv2 框架证据（spec §7.2）。
-    marker 恰一条（多打/漏打都拒）；clobber FAIL/TIMEOUT 行出现即拒；
-    IPI per-cpu/summary/raw_iar 按 cpus 校验（Task 3.1 追加）。"""
+def gic_evidence_ok(text: str, cpus: int, gic_version: int = 2) -> bool:
+    """--expect-gic: GICv2/v3 framework evidence (spec §3.4.3 / §7.2).
+    Markers exactly once; clobber FAIL/TIMEOUT rejected; IPI
+    per-cpu/summary/raw_iar checked against cpus.  On GICv3 the raw IAR
+    is ICC_IAR1 (INTID only, no legacy CPUID bits) so the R1-9 reply is
+    expected as 0x1 instead of 0x401."""
     text = text.replace("\r", "")
     if re.search(r"^\[gic-probe\][^\n]*\bFAIL\b", text, re.MULTILINE):
         return False
     if re.search(r"^\[gic-probe\][^\n]*TIMEOUT", text, re.MULTILINE):
         return False
     checks = [
-        (r"^\[gic\] GICv2 driver: intids=\d+$", 1),
+        (r"^\[gic\] GICv[23] driver: intids=\d+$", 1),
         (r"^\[gic\] dispatch ready$", 1),
         (r"^\[gic-probe\] save-restore OK$", 1),
         (r"^\[gic-probe\] unexpected intid=40 survived$", 1),
@@ -575,10 +577,15 @@ def gic_evidence_ok(text: str, cpus: int) -> bool:
                   text, re.MULTILINE)
     if not m or tuple(map(int, m.groups())) != (cpus - 1, cpus - 1):
         return False
-    # R1-9 CPUID E2E: cpus>=2 恰一条 0x401 (CPUID=1|SGI 1); cpus==1 必须无
-    raw_iar = re.findall(r"^\[ipi\] bsp raw_iar=0x401$", text, re.MULTILINE)
+    # R1-9 reply: GICv2 keeps the legacy CPUID-encoded raw IAR (0x401);
+    # GICv3's ICC_IAR1 carries the bare INTID (0x1).  cpus==1 sends no
+    # reply, so no line.
+    expected_iar = "0x1" if gic_version == 3 else "0x401"
+    raw_iar = re.findall(rf"^\[ipi\] bsp raw_iar={expected_iar}$", text,
+                         re.MULTILINE)
     if len(raw_iar) != (1 if cpus >= 2 else 0):
-        print(f"FAIL: ipi bsp raw_iar lines {len(raw_iar)}, cpus={cpus}")
+        print(f"FAIL: ipi bsp raw_iar lines {len(raw_iar)}, cpus={cpus}, "
+              f"gicv{gic_version}")
         return False
     return True
 
@@ -636,7 +643,8 @@ def passed(text: str, cpus: int, expect_selftest: bool = False,
            expect_slab: bool = False,
            expect_m3_selftest: bool = False,
            expect_m3mc_selftest: bool = False,
-           expect_scheduler_selftest: bool = False) -> bool:
+           expect_scheduler_selftest: bool = False,
+           gic_version: int = 2) -> bool:
     """Recognize a complete normal-mode SMP run without QEMU dependencies."""
     # PL011 currently emits LF+CR. Match lines consistently for saved logs
     # and live serial drains, while retaining the original fixture format.
@@ -651,7 +659,7 @@ def passed(text: str, cpus: int, expect_selftest: bool = False,
         return False
     if expect_scheduler_selftest and not scheduler_selftest_evidence_ok(text):
         return False
-    if expect_gic and not gic_evidence_ok(text, cpus):
+    if expect_gic and not gic_evidence_ok(text, cpus, gic_version):
         return False
     if expect_clk and not clk_evidence_ok(text):
         return False
@@ -783,14 +791,53 @@ def passed(text: str, cpus: int, expect_selftest: bool = False,
     summary = re.search(r"^\[smp\] (?:summary )?requested=(\d+) online=(\d+) status=PASS$", text, re.MULTILINE)
     if not summary or tuple(map(int, summary.groups())) != (cpus, cpus):
         return False
-    done = re.findall(r"^\[spinlock\] cpu[ =](\d+):? done=1000000(?:/1000000)?$", text, re.MULTILINE)
+    # Spinlock budget follows the admitted topology: small (<= 8) boots
+    # keep the historical 1M-per-core loop, larger boots use the
+    # 1024-per-core baseline (spec §3.3.1).  Read the shared iteration
+    # count from the summary instead of hard-coding it.
+    current = re.search(
+        r"^\[spinlock\] active=(\d+) iterations=(\d+) total=(\d+) status=PASS$",
+        text, re.MULTILINE)
+    legacy = re.search(
+        r"^\[spinlock\] total=(\d+) \(active_cpus=(\d+) × (\d+), PASS\)$",
+        text, re.MULTILINE)
+    if current and tuple(map(int, current.groups()))[0] == cpus:
+        iterations = int(current.group(2))
+        total = int(current.group(3))
+        if iterations <= 0 or total != cpus * iterations:
+            return False
+    elif legacy:
+        iterations = int(legacy.group(3))
+        total = int(legacy.group(1))
+        if int(legacy.group(2)) != cpus or iterations <= 0 \
+                or total != cpus * iterations:
+            return False
+    else:
+        return False
+    done = re.findall(
+        rf"^\[spinlock\] cpu[ =](\d+):? done={iterations}(?:/{iterations})?$",
+        text, re.MULTILINE)
     if len(done) != cpus or {int(cpu) for cpu in done} != set(range(cpus)):
         return False
-    total = cpus * 1000000
-    legacy_total = f"[spinlock] total={total} (active_cpus={cpus} × 1000000, PASS)"
-    current_total = f"[spinlock] active={cpus} iterations=1000000 total={total} status=PASS"
-    if legacy_total not in text and current_total not in text:
-        return False
+    # High-core handshake row (emitted only above the historical 8-core
+    # gate): the complete admitted topology, the last CPU bit, and (for
+    # 65+ CPUs) the full-width bit 64.
+    if cpus > 8:
+        bit64 = 1 if cpus > 64 else 0
+        handshake = re.search(
+            rf"^\[dynamic-smp\] handshake cpus={cpus} last={cpus - 1} "
+            rf"bit_last=1 bit64={bit64}$", text, re.MULTILINE)
+        if not handshake:
+            print(f"FAIL: missing dynamic-smp handshake for cpus={cpus}")
+            return False
+        # P4 Task 12b spec §4.1 rows 1-3: the same last-CPU resched/TLB/
+        # procstat evidence the x86 dynamic-smp suite requires.
+        from qemutests.dynamic_smp_test import parse_dynamic_smp_rows
+        rows_ok, row_errors = parse_dynamic_smp_rows(text, cpus)
+        if not rows_ok:
+            for error in row_errors:
+                print(f"FAIL: dynamic-smp evidence: {error}")
+            return False
     if re.findall(r"^\[smp-test\] no_ack_cpu=([^\n]+)$", text, re.MULTILINE) != ["0"]:
         return False
     return len(re.findall(r"^\[tick\] \d+$", text, re.MULTILINE)) >= 3
@@ -972,12 +1019,14 @@ def acceptance_evidence(args: argparse.Namespace, text: str, cpus: int) -> bool:
                   expect_slab=getattr(args, "expect_slab_selftest", False),
                   expect_m3_selftest=getattr(args, "expect_m3_selftest", False),
                   expect_m3mc_selftest=getattr(args, "expect_m3mc_selftest", False),
-                  expect_scheduler_selftest=getattr(args, "expect_scheduler_selftest", False))
+                  expect_scheduler_selftest=getattr(args, "expect_scheduler_selftest", False),
+                  gic_version=getattr(args, "gic_version", 2))
 
 
 def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None) -> list[str]:
+    gic_version = getattr(args, "gic_version", 2)
     command = [
-        args.qemu, "-M", "virt,gic-version=2" + (",acpi=off" if diagnostic_dtb else ""),
+        args.qemu, "-M", f"virt,gic-version={gic_version}" + (",acpi=off" if diagnostic_dtb else ""),
         "-cpu", "cortex-a53", "-smp", str(cpus),
         "-m", str(getattr(args, "ram_mib", 512)), "-drive", f"if=pflash,format=raw,file={args.firmware}",
         "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
@@ -1051,7 +1100,8 @@ def _write_suite_report(archive, *, argv, profile, cpu, memory_mib,
     )
 
 
-def generate_diagnostic_dtb(qemu: str, log_dir: str, cpus: int, ram_mib: int = 512) -> str:
+def generate_diagnostic_dtb(qemu: str, log_dir: str, cpus: int, ram_mib: int = 512,
+                            gic_version: int = 2) -> str:
     """Materialize a packed QEMU-generated virt DTB into the run log dir.
 
     Some prebuilt UEFI firmwares do not expose the device tree through the EFI
@@ -1068,13 +1118,15 @@ def generate_diagnostic_dtb(qemu: str, log_dir: str, cpus: int, ram_mib: int = 5
     via `dtc` (its raw form is ~1 MiB of zero padding; a few KiB is what
     UEFI actually consumes).
     """
-    case_dir = os.path.join(log_dir, f"dtb-ram-{ram_mib}-cpus-{cpus}")
+    case_dir = os.path.join(
+        log_dir, f"dtb-ram-{ram_mib}-cpus-{cpus}-gicv{gic_version}")
     Path(case_dir).mkdir(parents=True, exist_ok=True)
     sparse = os.path.join(case_dir, "qemu-virt.dtb.sparse")
     packed = os.path.join(case_dir, "qemu-virt.dtb")
     completed = subprocess.run(
-        [qemu, "-M", "virt,gic-version=2", "-cpu", "cortex-a53", "-smp", str(cpus),
-         "-machine", f"dumpdtb={sparse}", "-display", "none", "-m", str(ram_mib)],
+        [qemu, "-M", f"virt,gic-version={gic_version}", "-cpu", "cortex-a53",
+         "-smp", str(cpus), "-machine", f"dumpdtb={sparse}",
+         "-display", "none", "-m", str(ram_mib)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
     )
     if completed.returncode != 0 or not os.path.exists(sparse):
@@ -1107,7 +1159,8 @@ def run_case(args: argparse.Namespace, cpus: int, iteration: int, *,
     diagnostic_dtb = None
     if getattr(args, "diagnostic_dtb", None):
         diagnostic_dtb = generate_diagnostic_dtb(
-            args.qemu, args.log_dir, cpus, getattr(args, "ram_mib", 512))
+            args.qemu, args.log_dir, cpus, getattr(args, "ram_mib", 512),
+            getattr(args, "gic_version", 2))
 
     archive = None
     if build_dir and RunArchive is not None:
@@ -1237,6 +1290,9 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=90)
     parser.add_argument("--ram-mib", type=int, default=512,
                         help="QEMU RAM size in MiB (default: 512)")
+    parser.add_argument("--gic-version", type=int, choices=(2, 3), default=2,
+                        help="QEMU virt GIC version used for the machine and "
+                             "the diagnostic DTB (default: 2)")
     parser.add_argument("--firmware")
     parser.add_argument("--image")
     parser.add_argument("--qemu")

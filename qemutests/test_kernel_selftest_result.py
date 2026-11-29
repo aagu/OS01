@@ -867,12 +867,15 @@ class KernelSelftestCoordinatorContractTests(unittest.TestCase):
         # added the init_pid case; the ARCH-6 block-cache plan added the
         # bcache_smp_coherence case (nine late cases now); this count moves
         # WITH the real registrations, never as a standalone constant.
+        # P4 Task 12b added the conditional dynamic_smp_last_cpu case
+        # (registered/recorded only when num_cpus > 8): ten record calls
+        # now, all still before the single END.
         src = _read_kernel_source(X86_SCHED_BOOT_SRC)
         records = [m.start() for m in
                    re.finditer(r"selftest_record_late\(", src)]
         self.assertEqual(
-            len(records), 9,
-            f"{X86_SCHED_BOOT_SRC} must record all nine scheduled (late) "
+            len(records), 10,
+            f"{X86_SCHED_BOOT_SRC} must record all ten scheduled (late) "
             "cases")
         # Scope to the real CALL site: the file also mentions
         # selftest_end_run() in its header comment and in a comment above

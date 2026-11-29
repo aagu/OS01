@@ -549,6 +549,57 @@ def test_boot(tester):
     return True
 
 
+def test_dynamic_smp_product(tester):
+    """x86 product-image dynamic-SMP last-CPU user-task acceptance.
+
+    P4 Task 12b spec §4.1 item 5.  Unlike ``SUITE=dynamic-smp`` (the
+    KERNEL_SELFTEST image, which compiles without userspace), this suite
+    boots the NORMAL product image and drives the bounded-batch
+    ``/bin/dynamic_smp_probe`` user program through the BusyBox shell.
+    The suite passes only when the guest emits the last-CPU user-task
+    success row (its own /proc/self/status CPU field == N-1, a real user
+    memory access and an mmap/mprotect/munmap operation) plus the
+    bounded-batch summary; startup- or prompt-only output fails.
+    """
+    cpus = max(1, int(getattr(tester, "_effective_smp", "1") or 1))
+    # High-core product boots plus the bounded fork/exec batch need more
+    # than the framework's 60 s default.  Set before start_qemu(): the
+    # session's overall deadline is captured at spawn time.
+    tester.timeout = max(tester.timeout, 90 + 2 * cpus)
+    tester.start_qemu(serial_stdio=True)
+
+    if not tester.read_until("init: running as PID 1", timeout=tester.timeout):
+        print("FAIL: product kernel did not reach init")
+        return False
+    if not tester.read_until("# ", timeout=tester.timeout):
+        print("FAIL: product shell prompt did not appear")
+        return False
+
+    tester.send_line("/bin/dynamic_smp_probe")
+    summary = tester.read_until(
+        re.compile(r"\[dynamic-smp\] user-task-summary[^\n]*result=PASS"),
+        timeout=tester.timeout,
+    )
+    if summary is None:
+        print("FAIL: /bin/dynamic_smp_probe did not report a passing "
+              "last-CPU user-task summary")
+        return False
+
+    if _observe_panic(tester):
+        return False
+
+    text = tester._read_available().decode("utf-8", errors="replace")
+    from qemutests.dynamic_smp_test import parse_user_task_evidence
+    ok, errors = parse_user_task_evidence(text, cpus)
+    if not ok:
+        for error in errors:
+            print(f"FAIL: dynamic-smp-product evidence: {error}")
+        return False
+
+    print(f"PASS: dynamic-smp-product cpus={cpus} last-CPU user task")
+    return True
+
+
 def test_systest(tester):
     """Run systest; validate protocol v1 as the only success gate.
 
@@ -1280,6 +1331,11 @@ def main():
     try:
         if args.test_name == "boot" or args.test_name == "phase-0":
             result = test_boot(tester)
+        elif args.test_name == "dynamic-smp":
+            from qemutests.dynamic_smp_test import test_dynamic_smp
+            result = test_dynamic_smp(tester)
+        elif args.test_name == "dynamic-smp-product":
+            result = test_dynamic_smp_product(tester)
         elif args.test_name == "systest":
             result = test_systest(tester)
         elif args.test_name == "inittab-phase":

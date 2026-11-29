@@ -4,8 +4,9 @@
 Validates:
 1. Single source of truth for compile-time capacity limits in kernel/include/config/limits.h.
 2. NR_CPUS defined exclusively in config/limits.h for production code.
-3. AARCH64_BOOT_MAX_CPUS aliases to NR_CPUS; AARCH64_BOOT_CAPACITY is
-   retired (the AP boot descriptor publishes the admitted CPU count).
+3. AARCH64_BOOT_MAX_CPUS and AARCH64_BOOT_CAPACITY are retired (the AP
+   boot descriptor publishes the admitted CPU count; per-CPU boot-time
+   storage follows the actual topology).
 4. .gitignore does not ignore normal .S assembly source files (verified via --no-index).
 5. Source tree is free of stray build artifacts (.o, .bin, .elf, .d).
 6. kernel/Makefile ALL_DEPS collects C, ASM, and trampoline depfiles.
@@ -134,10 +135,12 @@ def check_aarch64_aliases(repo_root: Path) -> List[str]:
     dtb_h = repo_root / "kernel" / "include" / "arch" / "aarch64" / "dtb.h"
     if dtb_h.is_file():
         content = dtb_h.read_text(encoding="utf-8")
-        if re.search(r"^\s*#\s*define\s+AARCH64_BOOT_MAX_CPUS\s+\d+\b", content, re.MULTILINE):
-            errors.append(f"{dtb_h.relative_to(repo_root)}: AARCH64_BOOT_MAX_CPUS must alias to NR_CPUS, not literal number")
-        elif not re.search(r"^\s*#\s*define\s+AARCH64_BOOT_MAX_CPUS\s+NR_CPUS\b", content, re.MULTILINE):
-            errors.append(f"{dtb_h.relative_to(repo_root)}: missing '#define AARCH64_BOOT_MAX_CPUS NR_CPUS'")
+        # P4 Task 12: the compile-time capacity alias is retired.
+        if re.search(r"^\s*#\s*define\s+AARCH64_BOOT_MAX_CPUS\b", content, re.MULTILINE):
+            errors.append(
+                f"{dtb_h.relative_to(repo_root)}: AARCH64_BOOT_MAX_CPUS is retired "
+                "(boot-time storage follows the actual topology); remove the #define"
+            )
 
     boot_offsets_h = repo_root / "kernel" / "include" / "arch" / "aarch64" / "boot_offsets.h"
     if boot_offsets_h.is_file():

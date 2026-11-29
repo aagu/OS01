@@ -84,7 +84,7 @@ __attribute__((weak)) void arch_smp_post_boot_hook(uint32_t online_cpus)
 void arch_boot_aps(void)
 {
     /* 1. Precondition invariants (Fail-Closed). */
-    if (num_cpus < 1u || num_cpus > (uint32_t)NR_CPUS) {
+    if (num_cpus < 1u || num_cpus > percpu_table_capacity()) {
         smp_boot_fail(0, SMP_STAGE_INVARIANT, -EINVAL);
     }
     if (__atomic_load_n(&percpu_data[0].online, __ATOMIC_ACQUIRE) != 1u) {

@@ -28,13 +28,18 @@
 #include <arch/aarch64/boot_log.h>
 #include <arch/aarch_percpu.h>
 #include <percpu/percpu.h>
+#include <lib/cpumask.h>
+#include <memory/slab.h>
 
 #define IPI_SGI_ID       0u
 #define IPI_REPLY_SGI    1u
 #define IPI_WAIT_SECONDS 2u
 
-static volatile uint64_t ipi_received[AARCH64_BOOT_MAX_CPUS];  /* fetch_add 原子递增 */
-static volatile uint32_t ipi_done[AARCH64_BOOT_MAX_CPUS];      /* stlr 置 1 / ldar 读 */
+/* Storage follows the ACTUAL topology handed in by the caller (spec
+ * §3.3.1): no compile-time CPU capacity on this boot-time self-test. */
+static volatile uint64_t *ipi_received;                        /* fetch_add 原子递增 */
+static volatile uint32_t *ipi_done;                            /* stlr 置 1 / ldar 读 */
+static uint32_t ipi_capacity;
 static volatile uint32_t bsp_reply_flag;                       /* stlr 置 1 / ldar 读 */
 static volatile uint32_t bsp_raw_iar;                          /* SGI-1 handler 捕获 */
 
@@ -59,13 +64,23 @@ static void ipi_handler(uint32_t intid, uint64_t param, struct pt_regs *regs)
 {
     (void)intid; (void)param; (void)regs;
     uint32_t cpu = ipi_cpu_id();
-    if (cpu >= AARCH64_BOOT_MAX_CPUS) return;
+    if (cpu >= ipi_capacity) return;
     arch_atomic_fetch_add(&ipi_received[cpu], 1);   /* 原子计数 (atomic.h:47-58) */
     ipi_flag_release(&ipi_done[cpu], 1);            /* RELEASE：计数先于标志 */
     if (cpu == 1) {                                 /* AP1 回发 SGI 1 → BSP (R1-9) */
-        uint8_t bsp_target = gic_target_bit_get(0);
-        if (bsp_target != 0)
-            gic_send_sgi(gic_dev_current(), IPI_REPLY_SGI, bsp_target, GICD_SGIR_FILTER_LIST);
+        if (gic_is_v3()) {
+            /* GICv3: full-MPIDR delivery through the same logical-mask
+             * interface (no 8-bit target-byte cache). */
+            uint64_t bits = 1u;
+            cpumask_t bsp_mask = { .bits = &bits };
+            gic_send_sgi_mask(gic_dev_current(), IPI_REPLY_SGI, &bsp_mask,
+                              GICD_SGIR_FILTER_LIST);
+        } else {
+            uint8_t bsp_target = gic_target_bit_get(0);
+            if (bsp_target != 0)
+                gic_send_sgi(gic_dev_current(), IPI_REPLY_SGI, bsp_target,
+                             GICD_SGIR_FILTER_LIST);
+        }
     }
 }
 
@@ -79,8 +94,19 @@ static void bsp_reply_handler(uint32_t intid, uint64_t param, struct pt_regs *re
 
 void gic_ipi_test(uint32_t cpu_count)
 {
-    if (cpu_count > AARCH64_BOOT_MAX_CPUS) cpu_count = AARCH64_BOOT_MAX_CPUS;
-    for (uint32_t i = 0; i < AARCH64_BOOT_MAX_CPUS; ++i) {
+    if (cpu_count == 0u) return;
+    if (ipi_capacity < cpu_count) {
+        volatile uint64_t *rec = kzalloc((size_t)cpu_count * sizeof(*rec));
+        volatile uint32_t *done = kzalloc((size_t)cpu_count * sizeof(*done));
+        if (!rec || !done) {
+            kputs("[ipi] summary targets=0 received=0 status=FAIL\n");
+            return;
+        }
+        ipi_received = rec;
+        ipi_done = done;
+        ipi_capacity = cpu_count;
+    }
+    for (uint32_t i = 0; i < ipi_capacity; ++i) {
         ipi_received[i] = 0; ipi_done[i] = 0;
     }
     bsp_reply_flag = 0; bsp_raw_iar = 0;

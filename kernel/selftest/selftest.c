@@ -346,6 +346,12 @@ void selftest_register_builtin_tests(void)
     selftest_register_late("pgrp_signal");
     selftest_register_late("tty_vintr");
     selftest_register_late("x86_intr");
+    /* P4 Task 12b (spec §4.1 rows 1-3): the last-CPU resched/TLB/procstat
+     * producer exists only above the historical 8-core gate, so the
+     * low-core selection stays unchanged.  The expected late count
+     * follows the same condition in arch_post_smp_selftest(). */
+    if (num_cpus > 8U)
+        selftest_register_late("dynamic_smp_last_cpu");
 #endif /* !__aarch64__ */
 #endif /* OS01_SELFTEST */
 }

@@ -13,7 +13,7 @@
  *      byte0=0x01 → init(0) → bit[0]=0x01（恒等拓扑）；
  *   3. FATAL（weak hook，非 WARN）：byte0=0x00；byte0=0x05（多 bit）；
  *      byte0=0x02 但 cpu_id=0（非恒等拓扑，v1 review item 11）；
- *   4. M7.3 guard：logical_to_gic_targets 丢弃 >= AARCH64_BOOT_MAX_CPUS
+ *   4. M7.3 guard：logical_to_gic_targets 丢弃 >= AARCH64_GICV2_MAX_CPUS
  *      的 mask bit 时触发 weak 违规 hook；
  *   5. 源码扫描：ipi.c 禁用固定 GIC_DIST_BASE 字面赋值，基址必须来自
  *      dtb_gicd_base()。
@@ -280,12 +280,12 @@ static void suite_fatal_cases(void)
     mock_cpu_count = 1;
     if (setjmp(fatal_jb) == 0) {
         fatal_armed = 1;
-        gic_target_bit_init(AARCH64_BOOT_MAX_CPUS);
+        gic_target_bit_init(AARCH64_GICV2_MAX_CPUS);
         fatal_armed = 0;
         assert_true(0);
     } else {
         assert_true(1);
-        assert_eq((uint8_t)0x00, gic_target_bit_get(AARCH64_BOOT_MAX_CPUS));
+        assert_eq((uint8_t)0x00, gic_target_bit_get(AARCH64_GICV2_MAX_CPUS));
     }
 
     mock_reset();
@@ -294,12 +294,12 @@ static void suite_fatal_cases(void)
     set_itargetsr_bytes(b02, sizeof(b02));
     if (setjmp(fatal_jb) == 0) {
         fatal_armed = 1;
-        gic_target_bit_init(AARCH64_BOOT_MAX_CPUS + 1);
+        gic_target_bit_init(AARCH64_GICV2_MAX_CPUS + 1);
         fatal_armed = 0;
         assert_true(0);
     } else {
         assert_true(1);
-        assert_eq((uint8_t)0x00, gic_target_bit_get(AARCH64_BOOT_MAX_CPUS + 1));
+        assert_eq((uint8_t)0x00, gic_target_bit_get(AARCH64_GICV2_MAX_CPUS + 1));
     }
 }
 
@@ -316,7 +316,7 @@ static void suite_mask_out_of_range_guard(void)
     ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x1 } });
     assert_eq((uint32_t)(3u | (0x01u << 16)), gicd_mock[M_GICD_SGIR / 4]);
 
-    /* bit >= AARCH64_BOOT_MAX_CPUS：hook 触发，SGIR 不写 */
+    /* bit >= AARCH64_GICV2_MAX_CPUS：hook 触发，SGIR 不写 */
     mock_reset();
     if (setjmp(oor_jb) == 0) {
         oor_armed = 1;

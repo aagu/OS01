@@ -658,6 +658,60 @@
     },
     {
       "kind": "suite",
+      "id": "dynamic-smp",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "scenarios": [],
+      "profile": "x86_64-clang",
+      "capability": "rootfs",
+      "variant": "selftest",
+      "cpus": "16,65",
+      "memory_mib": 512,
+      "timeout_s": 240,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "entrypoint": "test-qemu SUITE=dynamic-smp",
+      "prepare_target": "_test-suite-prepare",
+      "run_target": "_test-suite-run",
+      "source": "mk/tests/catalog.mk",
+      "origin": {
+        "from": "mk/tests/catalog.mk"
+      },
+      "flavor": "KERNEL_SELFTEST=1",
+      "image_var": "$(TEST_SELFTEST_IMAGE)",
+      "runner_module": "qemutests.run_test"
+    },
+    {
+      "kind": "suite",
+      "id": "dynamic-smp-product",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "scenarios": [],
+      "profile": "x86_64-clang",
+      "capability": "rootfs",
+      "variant": "none",
+      "cpus": "16,65",
+      "memory_mib": 512,
+      "timeout_s": 300,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "entrypoint": "test-qemu SUITE=dynamic-smp-product",
+      "prepare_target": "_test-suite-prepare",
+      "run_target": "_test-suite-run",
+      "source": "mk/tests/catalog.mk",
+      "origin": {
+        "from": "mk/tests/catalog.mk"
+      },
+      "flavor": "",
+      "image_var": "$(NORMAL_IMAGE)",
+      "runner_module": "qemutests.run_test"
+    },
+    {
+      "kind": "suite",
       "id": "gfx",
       "layer": "qemu_e2e",
       "subsystem": "general",
@@ -2700,6 +2754,16 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_driver_model_matrix.py"
+    },
+    {
+      "id": "test_dynamic_smp_runner",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_dynamic_smp_runner.py"
     },
     {
       "kind": "host_test",

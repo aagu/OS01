@@ -82,10 +82,10 @@ static int test_msr_safe_pick_cpu_mask_offline(void)
 {
     /* Find any bit beyond num_cpus — by construction, no such
      * cpu is online.  sched_pick_cpu_mask must return >= num_cpus. */
-    if (num_cpus >= NR_CPUS) {
+    if (num_cpus >= 64u) {
         return 0;
     }
-    uint64_t high_word = (uint64_t)1ULL << (NR_CPUS - 1);
+    uint64_t high_word = (uint64_t)1ULL << 63;
     cpumask_t mask = { .bits = &high_word };
     unsigned c = sched_pick_cpu_mask(&mask);
     if (c < num_cpus) {
@@ -97,25 +97,17 @@ static int test_msr_safe_pick_cpu_mask_offline(void)
 
 static int test_kernel_thread_on_cpu_rejects_invalid(void)
 {
-    /* Bad argument: cpu >= NR_CPUS. */
-    int pid = kernel_thread_on_cpu(NULL, 0, NR_CPUS);
+    /* Bad argument: cpu >= num_cpus (the admitted topology). */
+    int pid = kernel_thread_on_cpu(NULL, 0, num_cpus);
     if (pid != -EINVAL) {
-        serial_printk("[selftest] affinity.kt_rejects_nr_cpus: expected -EINVAL got %d\n", pid);
+        serial_printk("[selftest] affinity.kt_rejects_num_cpus: expected -EINVAL got %d\n", pid);
         return -1;
     }
-    pid = kernel_thread_on_cpu(NULL, 0, NR_CPUS + 5);
+    pid = kernel_thread_on_cpu(NULL, 0, UINT32_MAX);
     if (pid != -EINVAL) {
-        serial_printk("[selftest] affinity.kt_rejects_oversize: expected -EINVAL got %d\n", pid);
+        serial_printk("[selftest] affinity.kt_rejects_oversize: expected -EINVAL got %d\n",
+                      pid);
         return -1;
-    }
-    /* cpu beyond num_cpus but < NR_CPUS → also -EINVAL. */
-    if (num_cpus + 1 < NR_CPUS) {
-        pid = kernel_thread_on_cpu(NULL, 0, num_cpus + 1);
-        if (pid != -EINVAL) {
-            serial_printk("[selftest] affinity.kt_rejects_notlive: expected -EINVAL got %d\n",
-                          pid);
-            return -1;
-        }
     }
     return 0;
 }

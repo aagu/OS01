@@ -17,8 +17,6 @@ void kputs(const char *s);
 void kputu(uint64_t v);
 void kputx(uint64_t v);
 
-_Static_assert(AARCH64_BOOT_MAX_CPUS == NR_CPUS, "DTB/CPU capacity mismatch");
-
 static struct aarch64_platform_info platform;
 static struct aarch64_pcie_topology s_pcie_topology;
 static struct aarch64_rp1_xhci_desc s_rp1_xhci_desc;

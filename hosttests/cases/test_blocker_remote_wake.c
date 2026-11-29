@@ -379,6 +379,9 @@ static void suite_migrated_snapshot(void)
 {
     TEST_SUITE("snapshot retries if the task moved before rq lock acquisition");
     sched_notify_reset();
+    /* The task migrates to CPU 2, so the mocked topology must include it:
+     * the snapshot clamp is bounded by the published num_cpus. */
+    num_cpus = 3;
     task_t target={ .state=TASK_INTERRUPTIBLE, .cpu=1, .allowed_cpus = _mk_mask(6) };
     target.blocker.type=BLOCKER_NANOSLEEP; target.blocker.check=check_cb;
     migration_target=&target; cb_return=1; cb_rq_acquires=0;

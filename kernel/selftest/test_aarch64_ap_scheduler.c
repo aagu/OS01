@@ -45,28 +45,28 @@
 #define AP_RESOURCE_THREAD AARCH64_SCHED_RESOURCE_THREAD
 
 /* Shared with the old scheduler selftest (T2 counters). */
-extern volatile uint64_t irq_switch_counts[NR_CPUS];
+extern volatile uint64_t irq_switch_counts[AARCH64_SCHED_TEST_MAX_CPUS];
 extern uint64_t reclaim_bad_stack;
 
 /* Per-CPU case state (BSS; the BSP aggregates and single-writes the
  * protocol lines). */
-static volatile uint64_t ap_entry_done[NR_CPUS];
-static volatile uint64_t ap_entry_ok[NR_CPUS];
-static volatile uint64_t ap_entry_bad_cpu[NR_CPUS];
-static volatile uint64_t ap_entry_bad_mask[NR_CPUS];
-static volatile uint64_t ap_entry_bad_sp[NR_CPUS];
-static volatile uint64_t ap_entry_bad_regs[NR_CPUS];
-static volatile uint64_t ap_yield_done[NR_CPUS];
-static volatile uint64_t ap_yield_count[NR_CPUS];
-static volatile uint64_t ap_yield_bad_canary[NR_CPUS];
+static volatile uint64_t ap_entry_done[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_entry_ok[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_entry_bad_cpu[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_entry_bad_mask[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_entry_bad_sp[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_entry_bad_regs[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_yield_done[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_yield_count[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_yield_bad_canary[AARCH64_SCHED_TEST_MAX_CPUS];
 static volatile uint64_t ap_reap_created_count;
 static volatile uint64_t ap_cross_ok[3];
 static volatile uint64_t ap_cross_expected[3];
 static volatile uint64_t ap_landing_cpu;
 static volatile uint64_t ap_landing_bad_mask;
 static volatile uint64_t ap_landing_done;
-static volatile uint64_t ap_work_pre_ok[NR_CPUS];
-static volatile uint64_t ap_work_post_ok[NR_CPUS];
+static volatile uint64_t ap_work_pre_ok[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t ap_work_post_ok[AARCH64_SCHED_TEST_MAX_CPUS];
 static volatile uint64_t ap_work_seq_ok = 1;
 static uint64_t ap_admission_invalid_rejected;
 static uint64_t ap_admission_zero_publish = 1;
@@ -88,7 +88,7 @@ static int task_list_count_now(void)
  * after the boot probes; read the slot's retained seq, submit with
  * seq+1 (overflow fails), and only treat the round as complete after
  * DONE with that exact seq.  Slots and module state are never reset. */
-static uint32_t ap_work_seq_base[NR_CPUS];
+static uint32_t ap_work_seq_base[AARCH64_SCHED_TEST_MAX_CPUS];
 
 static int ap_work_submit_next(uint32_t cpu, uint32_t cmd,
                                uint64_t arg0, uint64_t arg1)
@@ -235,7 +235,7 @@ void test_aarch64_ap_scheduler_before_release(void)
     uint32_t rq_before = percpu_data[0].nr_running;
 
     /* A runtime-invalid target is rejected with zero publication. */
-    if (kernel_thread_on_cpu(ap_reap_worker, 0, NR_CPUS) == -EINVAL)
+    if (kernel_thread_on_cpu(ap_reap_worker, 0, UINT32_MAX) == -EINVAL)
         ap_admission_invalid_rejected = 1;
 
     /* Every accepted AP is online + ipi_ready here but has NOT yet
@@ -258,7 +258,7 @@ void test_aarch64_ap_scheduler_before_release(void)
      * slots are consumed by the OLD work loops here; CPU0's own slot
      * is consumed synchronously by this producer. */
     for (uint32_t cpu = 0; cpu < num_cpus; ++cpu) {
-        if (cpu != 0 && !((accepted >> cpu) & 1ULL))
+        if (cpu != 0 && (!accepted || !cpumask_test(cpu, accepted)))
             continue;
         if (ap_work_submit_next(cpu, WORK_BARRIER, 0, 0) != 0) {
             log_err("[ap-sched] pre-handoff submit failed cpu=%u\n", cpu);
@@ -301,7 +301,7 @@ static int ap_case_ready(unsigned cpu)
         unique = unique && idle == &init_task_union.task;
     else
         unique = unique && idle != &init_task_union.task;
-    for (uint32_t other = 1; other < NR_CPUS && unique; ++other)
+    for (uint32_t other = 1; other < AARCH64_SCHED_TEST_MAX_CPUS && unique; ++other)
         if (other != cpu && percpu_data[other].idle &&
             percpu_data[other].idle == idle)
             unique = false;

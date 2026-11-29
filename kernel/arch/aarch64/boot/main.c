@@ -736,8 +736,12 @@ void arch_boot_percpu(void)
     extern void percpu_init(uint32_t cpu, uint32_t apic_id);
     uint32_t mpidr_bsp;
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr_bsp));
-    if (dtb_cpu_count() == 0u || dtb_cpu_count() > (uint32_t)NR_CPUS)
-        arch_early_panic("SMP: discovered CPU count exceeds P2 boot gate\n");
+    /* The candidate topology was admitted by the controller stage
+     * (gic_prepare_targets fail-closes GICv2 > 8 and rejects aliasing
+     * Aff0 >= 16 for GICv3), so the runtime capacity is exactly the
+     * discovered count (spec §4 P4 row). */
+    if (dtb_cpu_count() == 0u)
+        arch_early_panic("SMP: discovered CPU count is zero\n");
     if (percpu_alloc_table(dtb_cpu_count()) != 0)
         arch_early_panic("SMP: failed to allocate percpu_data\n");
     /* percpu_alloc_table() already installed the BSP GS/TPIDR base at
@@ -842,12 +846,17 @@ void arch_boot_runtime(void)
 }
 
 #if AARCH64_SERROR_TEST
-static volatile uint64_t serror_daif_sample[AARCH64_BOOT_MAX_CPUS];
-static volatile uint32_t serror_daif_valid[AARCH64_BOOT_MAX_CPUS];
+/* The SERROR diagnostic deliberately exercises exactly the BSP and the
+ * first AP (the post-check reads samples 0 and 1).  Its per-CPU sample
+ * storage is therefore bounded by the DIAGNOSTIC's fixed participation
+ * set, not by a compile-time global CPU capacity. */
+#define AARCH64_SERROR_TEST_SAMPLE_CPUS 2u
+static volatile uint64_t serror_daif_sample[AARCH64_SERROR_TEST_SAMPLE_CPUS];
+static volatile uint32_t serror_daif_valid[AARCH64_SERROR_TEST_SAMPLE_CPUS];
 
 void aarch64_serror_test_record_daif(uint32_t cpu_id, uint64_t daif)
 {
-    if (cpu_id >= AARCH64_BOOT_MAX_CPUS) return;
+    if (cpu_id >= AARCH64_SERROR_TEST_SAMPLE_CPUS) return;
     serror_daif_sample[cpu_id] = daif;
     __atomic_store_n(&serror_daif_valid[cpu_id], 1u, __ATOMIC_RELEASE);
 }

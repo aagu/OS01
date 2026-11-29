@@ -127,5 +127,10 @@ int test_x86_intr(void);
 void selftest_x86_intr_tick(unsigned cpu);
 void selftest_x86_intr_tlb(unsigned cpu);
 void selftest_x86_intr_resched(unsigned cpu);
+/* Per-CPU live receipts sampled by the dynamic-SMP last-CPU acceptance
+ * (remove-nr-cpus P4 Task 12b).  The resched count is bumped by the
+ * REAL vector-0x41 handler, so a positive delta on the last admitted
+ * CPU is direct proof that the handler executed there. */
+uint64_t selftest_x86_intr_resched_count(unsigned cpu);
 #endif
 #endif

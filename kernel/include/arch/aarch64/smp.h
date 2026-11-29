@@ -14,6 +14,11 @@
 bool test_spinlock_smp(uint32_t active);
 void smp_bench_iter(uint32_t cpu_id, uint32_t iterations);
 
+/* BSP publishes the per-core iteration budget before releasing the APs;
+ * the AP reads the same value (spec §3.3.1: small topologies keep the
+ * historical 1M loop, > 8 cores uses the 1024-per-core baseline). */
+extern volatile uint32_t benchmark_iterations;
+
 /* The frozen boot ACK mask (P1 spec §3.2): bit i is set only for CPUs
  * the BSP's smp_boot_run confirmed online.  Published once by
  * arch_smp_boot_aps on its single success path (all requested CPUs

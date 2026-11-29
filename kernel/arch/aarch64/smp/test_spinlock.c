@@ -8,8 +8,17 @@
 #include <arch/aarch64/smp.h>
 #include <arch/aarch_percpu.h>
 #include <arch/aarch64/reg.h>
+#include <lib/cpumask.h>
 
-#define ITERATIONS_PER_CORE 1000000U
+/* Historical contract for the small (<= 8) topologies.  Above 8 cores the
+ * per-core budget drops to a small fixed baseline so a 65-core boot does
+ * not spend minutes inside this boot self-test (spec §3.3.1). */
+#define ITERATIONS_PER_CORE_SMALL 1000000U
+#define ITERATIONS_PER_CORE_LARGE 1024U
+#define LARGE_TOPOLOGY_CORES      8U
+
+/* Published by the BSP, read by the APs (same value, spec §3.3.1). */
+volatile uint32_t benchmark_iterations;
 
 void test_spinlock(void)
 {
@@ -17,7 +26,7 @@ void test_spinlock(void)
     static uint64_t counter;
     spin_init(&lock);
     counter = 0;
-    for (uint32_t i = 0; i < ITERATIONS_PER_CORE; ++i) {
+    for (uint32_t i = 0; i < ITERATIONS_PER_CORE_SMALL; ++i) {
         spin_lock(&lock);
         ++counter;
         spin_unlock(&lock);
@@ -51,7 +60,7 @@ void smp_bench_iter(uint32_t cpu_id, uint32_t iterations)
 
 bool test_spinlock_smp(uint32_t active)
 {
-    if (!active || active > NR_CPUS) {
+    if (!active || benchmark_capacity < active) {
         log_err("[spinlock] status=FAIL reason=invalid-active\n");
         return false;
     }
@@ -69,29 +78,47 @@ bool test_spinlock_smp(uint32_t active)
             return false;
         }
     }
+    cpumask_t done = {0};
+    cpumask_t expected = {0};
+    if (cpumask_alloc_n(&done, active) != 0 ||
+        cpumask_alloc_n(&expected, active) != 0) {
+        log_err("[spinlock] status=FAIL reason=no-memory\n");
+        if (done.bits) cpumask_free(&done);
+        if (expected.bits) cpumask_free(&expected);
+        return false;
+    }
+    cpumask_zero(&done);
+    cpumask_set_all(&expected);
+
+    const uint32_t iterations = active > LARGE_TOPOLOGY_CORES
+                              ? ITERATIONS_PER_CORE_LARGE
+                              : ITERATIONS_PER_CORE_SMALL;
+    /* Publish the shared budget BEFORE releasing the APs so BSP and AP
+     * read the same value. */
+    benchmark_iterations = iterations;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+
     const uint64_t start = arch_cycle_counter();
     for (uint32_t id = 1; id < active; ++id)
         boot_go_set(id, AARCH64_BOOT_GO_TEST);
 
     /* Main only invokes this function for the fully acknowledged set,
      * whose logical BSP is always slot zero. */
-    smp_bench_iter(0, ITERATIONS_PER_CORE);
-    uint32_t done_mask = 0;
-    const uint32_t expected_mask = (1U << active) - 1;
+    smp_bench_iter(0, iterations);
     bool timed_out = false;
-    while (done_mask != expected_mask) {
+    while (!cpumask_equal(&done, &expected)) {
         for (uint32_t id = 0; id < active; ++id)
-            if (bench_done_get(id)) done_mask |= 1U << id;
+            if (bench_done_get(id)) cpumask_set(id, &done);
         if ((uint64_t)(arch_cycle_counter() - start) >= hz * 30) {
             timed_out = true;
             break;
         }
-        if (done_mask == expected_mask) break;
+        if (cpumask_equal(&done, &expected)) break;
         arch_cpu_pause();
     }
 
     uint32_t total = 0;
-    if (!timed_out && done_mask == expected_mask) {
+    if (!timed_out) {
         /* No pause or UART output between acquiring all done ACKs and
          * this final deadline check. Snapshot the total before logging. */
         if ((uint64_t)(arch_cycle_counter() - start) >= hz * 30) {
@@ -106,21 +133,27 @@ bool test_spinlock_smp(uint32_t active)
         log_info("[spinlock] cpu=");
         kputu(id);
         log_info(" done=");
-        kputu(done_mask & (1U << id) ? ITERATIONS_PER_CORE : 0);
+        kputu(cpumask_test(id, &done) ? iterations : 0);
         log_info("\n");
     }
-    if (timed_out || done_mask != expected_mask) {
+    if (timed_out || !cpumask_equal(&done, &expected)) {
         /* A missing CPU may still own the lock. The watchdog handles a
          * lock stall inside the iterations; never add one after timeout. */
         log_err("[spinlock] total=unavailable status=FAIL reason=done-timeout\n");
+        cpumask_free(&done);
+        cpumask_free(&expected);
         return false;
     }
-    bool passed = total == active * ITERATIONS_PER_CORE;
+    bool passed = total == active * iterations;
     log_info("[spinlock] active=");
     kputu(active);
-    log_info(" iterations=1000000 total=");
+    log_info(" iterations=");
+    kputu(iterations);
+    log_info(" total=");
     kputu(total);
     if (passed) log_info(" status=PASS\n");
     else log_err(" status=FAIL\n");
+    cpumask_free(&done);
+    cpumask_free(&expected);
     return passed;
 }

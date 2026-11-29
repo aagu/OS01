@@ -12,6 +12,10 @@
 #include <selftest/boot_late.h>
 #include <string.h>
 
+/* boot_late.c consults num_cpus to decide whether the dynamic-SMP
+ * last-CPU case (remove-nr-cpus P4 Task 12b) is part of the selection. */
+uint32_t num_cpus = 1;
+
 #define MAX_LATE_TRACE 32
 static char late_trace[MAX_LATE_TRACE][32];
 static int late_trace_count = 0;
@@ -39,6 +43,11 @@ int test_bcache_smp_coherence(void) { record_late_trace("bcache_smp_coherence");
 int test_pgrp_signal(void) { record_late_trace("pgrp_signal"); return 0; }
 int test_tty_vintr(void) { record_late_trace("tty_vintr"); return 0; }
 int test_x86_intr(void) { record_late_trace("x86_intr"); return 0; }
+int test_dynamic_smp_last_cpu(void)
+{
+    record_late_trace("dynamic_smp_last_cpu");
+    return 0;
+}
 
 static int end_run_calls = 0;
 void selftest_record_late(const char *name, int result)
@@ -63,6 +72,7 @@ static void test_run_late_sequence(void)
 {
     late_trace_count = 0;
     end_run_calls = 0;
+    num_cpus = 1;
 
     selftest_boot_run_late();
 
@@ -80,12 +90,31 @@ static void test_run_late_sequence(void)
     assert_str_eq("END", late_trace[9]);
 }
 
+/* remove-nr-cpus P4 Task 12b: above the historical 8-core gate the
+ * dynamic-SMP last-CPU case joins the late selection, before END. */
+static void test_run_late_high_core_sequence(void)
+{
+    late_trace_count = 0;
+    end_run_calls = 0;
+    num_cpus = 16;
+
+    selftest_boot_run_late();
+
+    assert_eq(1, end_run_calls);
+    assert_eq(11, late_trace_count);
+    assert_str_eq("x86_intr", late_trace[8]);
+    assert_str_eq("dynamic_smp_last_cpu", late_trace[9]);
+    assert_str_eq("END", late_trace[10]);
+    num_cpus = 1;
+}
+
 int main(void)
 {
     TEST_SUITE("BOOT-5 test_boot_services_late");
 
     test_creation_probe();
     test_run_late_sequence();
+    test_run_late_high_core_sequence();
 
     TEST_RESULTS();
     return 0;

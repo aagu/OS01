@@ -15,7 +15,7 @@
 #include <intr/ipi.h>            /* IPI_VECTOR_TLB = 0x40 (shared with x86) */
 #include <arch/aarch64/ipi.h>    /* public surface of this file */
 #include <arch/aarch64/gic.h>    /* gic_send_sgi, gic_dev_current, FILTER_LIST */
-#include <arch/aarch64/dtb.h>    /* AARCH64_BOOT_MAX_CPUS */
+#include <arch/aarch64/dtb.h>    /* dtb_cpu_count() */
 
 /* Fatal path. kpanic is not in the aarch64 kernel source whitelist
  * (pmm.c/slab.c convention), so the halt is behind this hook: the weak
@@ -35,6 +35,9 @@ __attribute__((weak)) void ipi_panic_unsupported_vector(uint32_t vector)
 
 #ifdef __aarch64__
 #include <percpu/percpu.h>
+#ifdef OS01_SELFTEST
+#include <selftest/aarch64_scheduler.h>  /* selftest_aarch64_resched_hit */
+#endif
 #endif
 
 /* Per-CPU GIC target byte cache. Static zero-init: before SMP bring-up
@@ -49,9 +52,9 @@ __attribute__((weak)) void ipi_panic_unsupported_vector(uint32_t vector)
  * ordered before the later release-store that publishes ipi_ready, so
  * no other CPU can observe a broadcast-targeting this one while its
  * entry is still zero. */
-static uint8_t gic_target_bit[AARCH64_BOOT_MAX_CPUS];
+static uint8_t gic_target_bit[AARCH64_GICV2_MAX_CPUS];
 static uint8_t gic_target_claimed_mask;
-static uint8_t gic_target_committed[AARCH64_BOOT_MAX_CPUS];
+static uint8_t gic_target_committed[AARCH64_GICV2_MAX_CPUS];
 
 /* FATAL path for gic_target_bit_init (M3 Task 8): the banked
  * GICD_ITARGETSR0 byte did not match the required identity topology.
@@ -79,12 +82,12 @@ void gic_target_bit_init(uint32_t cpu_id)
     if (dev && dev->is_v3) {
         /* GICv3 delivers every IPI by full MPIDR through
          * gic_send_sgi_mask(), so the per-CPU 8-bit target-byte cache —
-         * and its AARCH64_BOOT_MAX_CPUS capacity — does not apply.  The
+         * and its 8-entry GICv2 capacity — does not apply.  The
          * logical id was already validated by the entry/table setup; in
          * particular cpu 8..64 must not alias cpu 0..7 here. */
         return;
     }
-    if (cpu_id >= AARCH64_BOOT_MAX_CPUS) {
+    if (cpu_id >= AARCH64_GICV2_MAX_CPUS) {
         ipi_fatal_itargets(cpu_id, 0);
         return; /* unreachable: hook does not return */
     }
@@ -107,13 +110,13 @@ void gic_target_bit_init(uint32_t cpu_id)
 
 void gic_target_bit_inject(uint32_t cpu, uint8_t byte)
 {
-    if (cpu < AARCH64_BOOT_MAX_CPUS)
+    if (cpu < AARCH64_GICV2_MAX_CPUS)
         gic_target_bit[cpu] = byte;
 }
 
 uint8_t gic_target_bit_get(uint32_t cpu)
 {
-    return cpu < AARCH64_BOOT_MAX_CPUS ? gic_target_bit[cpu] : 0;
+    return cpu < AARCH64_GICV2_MAX_CPUS ? gic_target_bit[cpu] : 0;
 }
 
 static uint32_t ipi_vector_to_sgi(uint32_t vector)
@@ -136,10 +139,10 @@ static uint8_t logical_to_gic_targets(const cpumask_t *mask)
     if (!mask || !mask->bits)
         return 0;
     uint8_t out = 0;
-    uint64_t out_of_range = mask->bits[0] & ~((UINT64_C(1) << AARCH64_BOOT_MAX_CPUS) - 1);
+    uint64_t out_of_range = mask->bits[0] & ~((UINT64_C(1) << AARCH64_GICV2_MAX_CPUS) - 1);
     if (out_of_range)
         ipi_warn_mask_bit_out_of_range(out_of_range);
-    for (uint32_t cpu = 0; cpu < AARCH64_BOOT_MAX_CPUS; cpu++) {
+    for (uint32_t cpu = 0; cpu < AARCH64_GICV2_MAX_CPUS; cpu++) {
         if (mask->bits[0] & (UINT64_C(1) << cpu))
             out |= gic_target_bit[cpu];
     }
@@ -152,7 +155,7 @@ void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
     struct gic_dev *dev = gic_dev_current();
     if (dev && dev->is_v3) {
         /* Full-MPIDR delivery: no 8-bit target-byte translation and no
-         * AARCH64_BOOT_MAX_CPUS cap (spec §3.4.3 point 3). */
+         * AARCH64_GICV2_MAX_CPUS cap (spec §3.4.3 point 3). */
         gic_send_sgi_mask(dev, sgi, target_mask, GICD_SGIR_FILTER_LIST);
         return;
     }
@@ -183,7 +186,7 @@ void ipi_send_logical(uint32_t vector, uint32_t cpu)
         }
         return;
     }
-    if (cpu >= AARCH64_BOOT_MAX_CPUS) {
+    if (cpu >= AARCH64_GICV2_MAX_CPUS) {
         ipi_warn_mask_bit_out_of_range(UINT64_C(1) << (cpu < 64u ? cpu : 63u));
         return;
     }
@@ -219,4 +222,9 @@ void aarch64_resched_sgi_handler(uint32_t intid, uint64_t param,
      * no schedule, no EOI (gic_dev_dispatch owns the single raw-IAR
      * EOI).  Release store: the waking CPU's idle poll acquires. */
     __atomic_store_n(aarch64_resched_need_slot(), 1, __ATOMIC_RELEASE);
+#if defined(__aarch64__) && defined(OS01_SELFTEST)
+    /* P4 Task 12b: direct per-CPU receipt for the dynamic-SMP last-CPU
+     * acceptance row; the counter is only read, never acted upon. */
+    selftest_aarch64_resched_hit(cpu_id());
+#endif
 }

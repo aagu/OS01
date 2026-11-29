@@ -81,7 +81,8 @@ SELFTEST_DONE_RE = re.compile(r"^\[selftest\] done \(failed=(\d+)\)$")
 # map-shared (inode MAP_SHARED product E2E): boots the NORMAL product
 # image on 2 CPUs from a private writable copy; /bin/test_map_shared's
 # standalone PASS line is the sole success evidence.
-PRODUCT_IMAGE_CASES = ("product", "fp", "map-shared", "itimer")
+PRODUCT_IMAGE_CASES = ("product", "fp", "map-shared", "itimer",
+                       "dynamic-smp-product")
 TWO_CPU_CASES = ("smp", "migration", "map-shared")
 MAP_SHARED_PASS_LINE = "test_map_shared: PASS"
 ITIMER_REAL_HANDLER_RE = re.compile(
@@ -715,14 +716,15 @@ def parse_map_shared_evidence(text):
     return len(errors) == 0, errors
 
 
-def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False):
+def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False,
+                 gic_version=2):
     # The virtio disk drive is readonly unless the caller explicitly
     # boots a private writable COPY (map-shared); pflash stays
     # readonly in every configuration.
     disk_ro = "off" if writable else "on"
     return [
         qemu_bin,
-        "-M", "virt,gic-version=2,acpi=off",
+        "-M", f"virt,gic-version={gic_version},acpi=off",
         "-cpu", "cortex-a53",
         "-smp", str(cpus),
         "-m", str(MEMORY_MB),
@@ -735,6 +737,19 @@ def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False):
         "-display", "none",
         "-no-reboot",
     ]
+
+
+def _make_dtb(args, dtb_factory, run_dir, cpus):
+    """Materialize the diagnostic DTB with the selected GIC version.
+
+    Test fakes may still pass a three-argument ``dtb_factory``; the real
+    generator consumes the controller version so the DTB and the QEMU
+    machine always agree (spec §4.1)."""
+    if dtb_factory is not None:
+        return dtb_factory(args.qemu, str(run_dir), cpus)
+    return generate_diagnostic_dtb(
+        args.qemu, str(run_dir), cpus, gic_version=getattr(args, "gic_version", 2)
+    )
 
 
 def _git_revision():
@@ -801,25 +816,40 @@ def _write_report(archive, *, argv, profile, cpu, variant, firmware, image,
 def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
     sub_dir = run_dir / f"cpu-{cpus}"
     sub_dir.mkdir(parents=True, exist_ok=True)
-    dtb = (dtb_factory or generate_diagnostic_dtb)(args.qemu, str(sub_dir), cpus)
-    command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb)
+    dtb = _make_dtb(args, dtb_factory, sub_dir, cpus)
+    command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb,
+                           gic_version=getattr(args, "gic_version", 2))
     if ProcessSession is None:
         return False, ["spawn error: ProcessSession is unavailable"], None, False, False, command
 
     session = None
     child_exited_before_runner_stop = False
-    check_shell_io = (cpus == 2) or (args.case in ("fp", "itimer"))
+    dynamic_smp = (args.case == "dynamic-smp-product")
+    # dynamic-smp-product has its own interactive probe; it must not also
+    # require the echo-hi/exit/respawn shell-IO envelope.
+    check_shell_io = ((cpus == 2) or (args.case in ("fp", "itimer"))) \
+        and not dynamic_smp
     try:
         session = ProcessSession(
             argv=command,
             run_dir=sub_dir,
             timeout_s=budget - drain,
-            writable_stdin=check_shell_io,
+            writable_stdin=(check_shell_io or dynamic_smp),
         )
         session.start()
         session.wait_for(
             lambda text: parse_product_boot_evidence(text, check_shell_io=False)[0]
         )
+        if dynamic_smp and not session.timed_out:
+            # P4 Task 12b spec §4.1 item 5: normal user task on the LAST
+            # admitted CPU with a real memory access and address-space
+            # modification.  Requiring the success record rejects
+            # boot/shell-prompt-only output.
+            from qemutests.dynamic_smp_test import parse_user_task_evidence
+            session.send(b"/bin/dynamic_smp_probe\n")
+            session.wait_for(
+                lambda text: parse_user_task_evidence(text, cpus)[0]
+            )
         if check_shell_io and not session.timed_out:
             if args.case == "fp":
                 # FP/SIMD runtime smoke: the product disk carries
@@ -886,6 +916,11 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
     accepted, why = parse_product_boot_evidence(
         text, check_shell_io=check_shell_io, test_fp_pass=(args.case == "fp")
     )
+    if dynamic_smp:
+        from qemutests.dynamic_smp_test import parse_user_task_evidence
+        dynamic_ok, dynamic_why = parse_user_task_evidence(text, cpus)
+        accepted = accepted and dynamic_ok
+        why.extend(dynamic_why)
     if args.case == "itimer":
         itimer_ok, itimer_why = parse_itimer_product_evidence(
             text, cpus=cpus, require_trace=bool(getattr(args, "itimer_trace", False))
@@ -925,10 +960,10 @@ def _run_map_shared(args, run_dir, budget, drain, dtb_factory):
         return (False, [f"private writable disk copy failed: {error}"],
                 None, False, False, command, copy_dir)
 
-    dtb = (dtb_factory or generate_diagnostic_dtb)(args.qemu, str(run_dir),
-                                                   2)
+    dtb = _make_dtb(args, dtb_factory, run_dir, 2)
     command = qemu_command(args.qemu, 2, str(copy_path), args.firmware,
-                           dtb, writable=True)
+                           dtb, writable=True,
+                           gic_version=getattr(args, "gic_version", 2))
     if ProcessSession is None:
         shutil.rmtree(copy_dir, ignore_errors=True)
         return (False, ["spawn error: ProcessSession is unavailable"],
@@ -1023,8 +1058,14 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    if args.case in ("product", "fp", "itimer"):
-        cpu_list = (1, 2) if args.case == "itimer" else (1, 2, 4, 8)
+    if args.case in ("product", "fp", "itimer", "dynamic-smp-product"):
+        if args.case == "itimer":
+            cpu_list = (1, 2)
+        elif args.case == "dynamic-smp-product":
+            matrix = getattr(args, "smp_matrix", None)
+            cpu_list = tuple(matrix) if matrix else (1, 2, 4, 8)
+        else:
+            cpu_list = (1, 2, 4, 8)
         all_ok = True
         all_errors = []
         last_cmd = []
@@ -1075,8 +1116,9 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    dtb = (dtb_factory or generate_diagnostic_dtb)(args.qemu, str(run_dir), cpus)
-    command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb)
+    dtb = _make_dtb(args, dtb_factory, run_dir, cpus)
+    command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb,
+                           gic_version=getattr(args, "gic_version", 2))
     metadata = {
         "case": args.case,
         "command": command,
@@ -1168,7 +1210,15 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", default="irq", choices=("irq", "asid", "smp", "migration", "product", "fp", "map-shared", "itimer"))
+    parser.add_argument("--case", default="irq",
+                        choices=("irq", "asid", "smp", "migration", "product",
+                                 "fp", "map-shared", "itimer",
+                                 "dynamic-smp-product"))
+    parser.add_argument("--gic-version", type=int, choices=(2, 3), default=2,
+                        help="QEMU virt GIC version for the machine and DTB")
+    parser.add_argument("--smp-matrix", nargs="+", type=int, default=None,
+                        help="CPU counts for the dynamic-smp-product matrix "
+                             "(default: 1 2 4 8 for the product cases)")
     parser.add_argument("--itimer-trace", action="store_true", default=False)
     parser.add_argument("--image", required=True)
     parser.add_argument("--firmware", required=True)

@@ -21,10 +21,13 @@
 #include <selftest/aarch64_ap_scheduler.h>
 #endif
 #include <selftest/aarch64_sched_observer.h>
+#include <selftest/dynamic_smp_evidence.h>
 #include <selftest/result.h>
 #ifdef AARCH64_SCHED_TICK_TEST
 #include <selftest/aarch64_sched_tick.h>
 #endif
+#include <arch/aarch64/ipi.h>     /* ipi_send_logical (last-CPU resched row) */
+#include <intr/ipi.h>             /* IPI_VECTOR_RESCHED */
 #include <time/timer.h>
 #include <memory/slab.h>
 #include <log/log.h>
@@ -74,19 +77,19 @@ static volatile uint64_t blocker_cond;
 static task_t *volatile blocker_target;
 static volatile uint64_t created_count;
 static volatile uint64_t next_stack_count;
-static volatile uint64_t switch_counts[NR_CPUS];
+static volatile uint64_t switch_counts[AARCH64_SCHED_TEST_MAX_CPUS];
 static volatile uint64_t idle_observed;
 static volatile uint64_t idle_tick_start;
 static volatile uint64_t idle_worker_done;
 static volatile uint64_t idle_case_active;
 static volatile uint64_t idle_blocked_observed;
 static volatile uint64_t blocker_tick_deadline;
-static volatile uint64_t irq_nested_seen[NR_CPUS];
-static volatile uint64_t irq_frame_seen[NR_CPUS];
-static volatile uint64_t irq_frame_bad[NR_CPUS];
-static volatile uint64_t timer_irq_active[NR_CPUS];
-volatile uint64_t irq_switch_counts[NR_CPUS];
-static volatile uint64_t frame_checksums[NR_CPUS];
+static volatile uint64_t irq_nested_seen[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t irq_frame_seen[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t irq_frame_bad[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t timer_irq_active[AARCH64_SCHED_TEST_MAX_CPUS];
+volatile uint64_t irq_switch_counts[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t frame_checksums[AARCH64_SCHED_TEST_MAX_CPUS];
 static volatile uint64_t reg_done;
 static volatile uint64_t reg_fail_mask;
 static volatile uint64_t reg_status[2];
@@ -102,7 +105,142 @@ uint64_t reclaim_bad_stack;
 /* Per-CPU first-entry records written by thread_entry.S (asm site
  * uses TPIDR_EL1 + PERCPU_CPU_ID_OFFSET to locate its slot). */
 volatile struct aarch64_sched_entry_record
-    aarch64_sched_entry_records[NR_CPUS];
+    aarch64_sched_entry_records[AARCH64_SCHED_TEST_MAX_CPUS];
+
+/* P4 Task 12b (spec §4.1 row 1): bumped by the REAL resched SGI4
+ * handler (arch/aarch64/intr/ipi.c).  Declared in
+ * selftest/aarch64_scheduler.h; kept outside the per-variant case
+ * arrays so every selftest image links the producer. */
+volatile uint64_t aarch64_resched_hits[AARCH64_SCHED_TEST_MAX_CPUS];
+
+void selftest_aarch64_resched_hit(unsigned cpu)
+{
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS)
+        __atomic_fetch_add(&aarch64_resched_hits[cpu], 1, __ATOMIC_RELAXED);
+}
+
+/* Last-CPU (CPU 15/64) acceptance worker/state.  Separate from the
+ * ap_worker_* counters so the existing AP-placement case keeps its
+ * exact arithmetic. */
+static volatile uint64_t dyn_a64_ready;
+static volatile uint64_t dyn_a64_release;
+static volatile uint64_t dyn_a64_done;
+static volatile uint64_t dyn_a64_worker_cpu;
+static volatile uint64_t dyn_a64_worker_task_cpu;
+
+static uint64_t dyn_a64_last_worker(uint64_t arg)
+{
+    (void)arg;
+    __atomic_store_n(&dyn_a64_worker_cpu, cpu_id(), __ATOMIC_RELEASE);
+    __atomic_store_n(&dyn_a64_worker_task_cpu, (uint64_t)current->cpu,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&dyn_a64_ready, 1, __ATOMIC_RELEASE);
+    uint64_t deadline = jiffies + 200;
+    while (!__atomic_load_n(&dyn_a64_release, __ATOMIC_ACQUIRE) &&
+           jiffies < deadline)
+        kthread_yield();
+    __atomic_store_n(&dyn_a64_done, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static int dyn_a64_wait_ge(volatile uint64_t *slot, uint64_t want,
+                           uint64_t deadline)
+{
+    while (__atomic_load_n(slot, __ATOMIC_ACQUIRE) < want) {
+        if (jiffies >= deadline)
+            return -1;
+        kthread_yield();
+    }
+    return 0;
+}
+
+/* Run the last-CPU rows (spec §4.1 rows 1 and 3) for any AP topology;
+ * the acceptance runners require them for the 16/65-core matrices. */
+static int case_last_cpu_evidence(uint32_t cpus)
+{
+    uint32_t last = cpus - 1u;
+
+    if (!__atomic_load_n(&percpu_data[last].scheduler_ok, __ATOMIC_ACQUIRE)) {
+        serial_printk("[dynamic-smp] resched cpus=%u target=%u "
+                      "not_ready=1 FAIL\n", cpus, last);
+        return -1;
+    }
+
+    __atomic_store_n(&dyn_a64_ready, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&dyn_a64_release, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&dyn_a64_done, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&dyn_a64_worker_cpu, UINT64_MAX, __ATOMIC_RELEASE);
+    __atomic_store_n(&dyn_a64_worker_task_cpu, UINT64_MAX, __ATOMIC_RELEASE);
+
+    if (kernel_thread_on_cpu(dyn_a64_last_worker, 0, last) < 0) {
+        serial_printk("[dynamic-smp] resched cpus=%u target=%u "
+                      "spawn_failed=1 FAIL\n", cpus, last);
+        return -1;
+    }
+    if (dyn_a64_wait_ge(&dyn_a64_ready, 1, jiffies + 200) != 0) {
+        serial_printk("[dynamic-smp] resched cpus=%u target=%u "
+                      "ready_timeout=1 FAIL\n", cpus, last);
+        __atomic_store_n(&dyn_a64_release, 1, __ATOMIC_RELEASE);
+        (void)dyn_a64_wait_ge(&dyn_a64_done, 1, jiffies + 200);
+        return -1;
+    }
+
+    uint64_t before =
+        __atomic_load_n(&aarch64_resched_hits[last], __ATOMIC_ACQUIRE);
+    ipi_send_logical(IPI_VECTOR_RESCHED, last);
+    if (dyn_a64_wait_ge(&aarch64_resched_hits[last], before + 1,
+                        jiffies + 200) != 0) {
+        serial_printk("[dynamic-smp] resched cpus=%u target=%u "
+                      "handler_timeout=1 FAIL\n", cpus, last);
+        __atomic_store_n(&dyn_a64_release, 1, __ATOMIC_RELEASE);
+        (void)dyn_a64_wait_ge(&dyn_a64_done, 1, jiffies + 200);
+        return -1;
+    }
+
+    __atomic_store_n(&dyn_a64_release, 1, __ATOMIC_RELEASE);
+    if (dyn_a64_wait_ge(&dyn_a64_done, 1, jiffies + 200) != 0) {
+        serial_printk("[dynamic-smp] resched cpus=%u target=%u "
+                      "worker_timeout=1 FAIL\n", cpus, last);
+        return -1;
+    }
+
+    uint64_t task_cpu =
+        __atomic_load_n(&dyn_a64_worker_task_cpu, __ATOMIC_ACQUIRE);
+    uint64_t worker_cpu =
+        __atomic_load_n(&dyn_a64_worker_cpu, __ATOMIC_ACQUIRE);
+    if (task_cpu != last || worker_cpu != last) {
+        serial_printk("[dynamic-smp] resched cpus=%u target=%u "
+                      "task_cpu=%llu wrong_cpu=1 FAIL\n", cpus, last,
+                      (unsigned long long)task_cpu);
+        return -1;
+    }
+
+    serial_printk("[dynamic-smp] resched cpus=%u target=%u handler=1 "
+                  "task_cpu=%llu\n", cpus, last,
+                  (unsigned long long)task_cpu);
+
+    /* spec §4.1 row 3: read the real /proc/stat interface to EOF. */
+    size_t cap = 128u + (size_t)cpus * 128u;
+    char *buf = kzalloc(cap);
+    if (!buf) {
+        serial_printk("[dynamic-smp] procstat cpus=%u alloc_failed=1 FAIL\n",
+                      cpus);
+        return -1;
+    }
+    size_t len = 0;
+    int rc = dynamic_smp_read_procstat(buf, cap, &len);
+    if (rc == 0)
+        rc = dynamic_smp_procstat_check(buf, len, cpus);
+    kfree(buf);
+    if (rc != 0) {
+        serial_printk("[dynamic-smp] procstat cpus=%u last=%u invalid=1 "
+                      "FAIL\n", cpus, last);
+        return -1;
+    }
+    serial_printk("[dynamic-smp] procstat cpus=%u last=%u lines=%u "
+                  "last_line=cpu%u:\n", cpus, last, cpus, last);
+    return 0;
+}
 
 static uint64_t test_yielder(uint64_t arg)
 {
@@ -574,7 +712,7 @@ void aarch64_sched_observe_switch(void)
     /* Per-CPU counters (P1 Task 2): a switch observed on an AP is
      * never folded into a CPU0 case's baseline. */
     unsigned cpu = cpu_id();
-    if (cpu < NR_CPUS) {
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS) {
         switch_counts[cpu]++;
         if (timer_irq_active[cpu]
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
@@ -595,7 +733,7 @@ void aarch64_sched_observe_switch(void)
 void aarch64_sched_observe_nested_schedule(void)
 {
     unsigned cpu = cpu_id();
-    if (cpu < NR_CPUS && timer_irq_active[cpu]) {
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS && timer_irq_active[cpu]) {
         irq_nested_seen[cpu]++;
 #ifdef AARCH64_SCHED_TICK_TEST
         /* The per-CPU tick observer: a nested schedule() inside an
@@ -608,7 +746,7 @@ void aarch64_sched_observe_nested_schedule(void)
 void aarch64_sched_observe_timer_irq(struct pt_regs *regs, bool entering)
 {
     unsigned cpu = cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     if (entering) {
         timer_irq_active[cpu]++;
@@ -1020,8 +1158,35 @@ static int case_ap(void)
                             ap_worker_on_target == expected &&
                             !ap_worker_bad_blocker && !ap_worker_bad_cpu &&
                             !ap_worker_bad_affinity;
-    if (count >= 2)
+    /* P4 Task 12b (spec §4.1 row 2): the production shootdown probe runs
+     * one full tlb_shootdown() over every online+ipi_ready AP.  Record
+     * the LAST admitted CPU's ACK generation advancement explicitly (the
+     * initiator only returns after every target ACK, and the AP-work
+     * broadcast already proved the last CPU executed post-shootdown
+     * work).  The row is emitted for every AP topology; the QEMU runner
+     * gates on it only for the 16/65-core acceptance matrices. */
+    uint32_t tlb_last = count - 1u;
+    uint32_t tlb_advanced = 0;
+    uint64_t tlb_ok = 1;
+    if (count >= 2) {
+        uint32_t tlb_gen_before = __atomic_load_n(
+            &percpu_data[tlb_last].tlb_ack_gen, __ATOMIC_ACQUIRE);
         aarch64_shootdown_probe_run_late();
+        uint32_t tlb_gen_after = __atomic_load_n(
+            &percpu_data[tlb_last].tlb_ack_gen, __ATOMIC_ACQUIRE);
+        tlb_advanced = (uint32_t)(tlb_gen_after - tlb_gen_before);
+        tlb_ok = tlb_advanced >= 1u &&
+                 aarch64_shootdown_probe_late_ap_ok(tlb_last);
+        if (tlb_ok) {
+            serial_printk("[dynamic-smp] tlb cpus=%u target=%u "
+                          "selected=1 advanced=%u returned=1\n",
+                          count, tlb_last, tlb_advanced);
+        } else {
+            serial_printk("[dynamic-smp] tlb cpus=%u target=%u "
+                          "selected=1 advanced=%u returned=0 FAIL\n",
+                          count, tlb_last, tlb_advanced);
+        }
+    }
     uint64_t ap_ready = 1;
     for (uint32_t cpu = 0; cpu < count; ++cpu) {
         if (cpu == 0) continue;
@@ -1042,8 +1207,20 @@ static int case_ap(void)
                   count, (unsigned long)ap_ready,
                   (unsigned long)default_cpu0,
                   (unsigned long)pinned_ap_ok);
-    return count == num_cpus && ap_ready && default_cpu0 && pinned_ap_ok
-           ? 0 : -1;
+    /* P4 Task 12b: last-CPU resched + /proc/stat rows (spec §4.1 rows
+     * 1 and 3), emitted for every AP topology so the low-core GICv2
+     * matrix exercises the same producer; the runner requires them for
+     * the 16/65-core acceptance matrices. */
+    uint64_t last_cpu_ok = 1;
+    if (count >= 2) {
+        if (!tlb_ok) {
+            last_cpu_ok = 0;
+        } else if (ap_ready && case_last_cpu_evidence(count) != 0) {
+            last_cpu_ok = 0;
+        }
+    }
+    return count == num_cpus && ap_ready && default_cpu0 && pinned_ap_ok &&
+           tlb_ok && last_cpu_ok ? 0 : -1;
 }
 
 void test_aarch64_scheduler_run(void)

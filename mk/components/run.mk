@@ -205,6 +205,23 @@ run-aarch64-uefi_SMP = $(if $(filter-out file undefined,$(origin SMP)),$(SMP),1)
 .PHONY: run-aarch64-uefi
 AARCH64_QEMU_DISPLAY ?= bochs-display
 
+# P4 Task 12: controller version and SMP acceptance matrix.  The kernel
+# still detects the controller from the DTB/ACPI at runtime; these select
+# the QEMU machine and the diagnostic DTB that the image boots with.
+AARCH64_GIC_VERSION ?= 2
+AARCH64_SMP_MATRIX ?= 1 2 4
+AARCH64_SMP_REPEAT ?= 3
+ifneq ($(filter test-aarch64,$(MAKECMDGOALS)),)
+ifneq ($(filter-out 2 3,$(AARCH64_GIC_VERSION)),)
+$(error AARCH64_GIC_VERSION must be 2 or 3, got '$(AARCH64_GIC_VERSION)')
+endif
+ifneq ($(strip $(AARCH64_SMP_MATRIX)),)
+ifneq ($(shell echo "$(AARCH64_SMP_MATRIX)" | tr ' ' '\n' | grep -cvE '^([1-9][0-9]{0,2})$$'),0)
+$(error AARCH64_SMP_MATRIX must contain only positive CPU counts, got '$(AARCH64_SMP_MATRIX)')
+endif
+endif
+endif
+
 run-aarch64-uefi: aarch64-uefi
 	$(call require_aarch64_uefi)
 	$(call require_capability,uefi)
@@ -216,13 +233,13 @@ run-aarch64-uefi: aarch64-uefi
 	  mkdir -p "$$dtb_dir"; \
 	  sparse="$$dtb_dir/qemu-virt.dtb.sparse"; \
 	  packed="$$dtb_dir/qemu-virt.dtb"; \
-	  $(AARCH64_QEMU) -M virt,gic-version=2 -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) \
+	  $(AARCH64_QEMU) -M virt,gic-version=$(AARCH64_GIC_VERSION) -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) \
 	    -machine "dumpdtb=$$sparse" -display $(DISPLAY) -m $(MEMORY); \
 	  dtc -I dtb -O dtb -o "$$packed" "$$sparse"; \
 	  rm -f "$$sparse"; \
 	  extra_dtb="-dtb $$packed" ;; \
 	esac; \
-	$(AARCH64_QEMU) -M virt,gic-version=2$${extra_dtb:+,acpi=off} -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) -m $(MEMORY) \
+	$(AARCH64_QEMU) -M virt,gic-version=$(AARCH64_GIC_VERSION)$${extra_dtb:+,acpi=off} -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) -m $(MEMORY) \
 	  -drive if=pflash,format=raw,readonly=on,file=$(AARCH64_UEFI_FIRMWARE) \
 	  -drive if=none,file=$(AARCH64_UEFI_DISK),format=raw,readonly=on,id=disk \
 	  -device virtio-blk-device,drive=disk \
@@ -355,10 +372,13 @@ _test-aarch64-run-sched-tick:
 	  --elf "$(call aarch64_variant_kernel,sched-tick)" \
 	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-sched-tick/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 
-$(eval $(call _aarch64_case_gate,user-runtime,USER_RUNTIME_CASES_VALID,USER_RUNTIME_CASE,irq,irq asid smp migration product fp map-shared itimer))
+$(eval $(call _aarch64_case_gate,user-runtime,USER_RUNTIME_CASES_VALID,USER_RUNTIME_CASE,irq,irq asid smp migration product fp map-shared itimer dynamic-smp-product))
+# Cases that boot the PRODUCT kernel/image (no KERNEL_SELFTEST): the
+# dynamic-smp-product case is the P4 product-path high-core acceptance.
+USER_RUNTIME_PRODUCT_CASES := product fp map-shared itimer dynamic-smp-product
 .PHONY: _test-aarch64-prep-user-runtime _test-aarch64-run-user-runtime
 _test-aarch64-prep-user-runtime:
-ifeq ($(USER_RUNTIME_CASE),$(filter $(USER_RUNTIME_CASE),product fp map-shared itimer))
+ifeq ($(USER_RUNTIME_CASE),$(filter $(USER_RUNTIME_CASE),$(USER_RUNTIME_PRODUCT_CASES)))
 	$(MAKE) aarch64-uefi
 else
 	$(MAKE) KERNEL_SELFTEST=1 AARCH64_USER_RUNTIME_TEST=$(USER_RUNTIME_CASE) aarch64-uefi
@@ -366,10 +386,12 @@ endif
 _test-aarch64-run-user-runtime:
 	python3 qemutests/aarch64_user_runtime.py \
 	  --case "$(USER_RUNTIME_CASE)" \
+	  --gic-version $(AARCH64_GIC_VERSION) \
+	  $(if $(filter dynamic-smp-product,$(USER_RUNTIME_CASE)),--smp-matrix $(AARCH64_SMP_MATRIX)) \
 	  $(if $(filter 1,$(ITIMER_ACCEPTANCE_TRACE)),--itimer-trace) \
-	  --image "$(if $(filter product fp map-shared itimer,$(USER_RUNTIME_CASE)),$(AARCH64_UEFI_DISK),$(call aarch64_variant_disk,user-runtime-$(USER_RUNTIME_CASE)))" \
+	  --image "$(if $(filter $(USER_RUNTIME_PRODUCT_CASES),$(USER_RUNTIME_CASE)),$(AARCH64_UEFI_DISK),$(call aarch64_variant_disk,user-runtime-$(USER_RUNTIME_CASE)))" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --elf "$(if $(filter product fp map-shared itimer,$(USER_RUNTIME_CASE)),$(BUILD_DIR)/artifacts/kernel.elf,$(call aarch64_variant_kernel,user-runtime-$(USER_RUNTIME_CASE)))" \
+	  --elf "$(if $(filter $(USER_RUNTIME_PRODUCT_CASES),$(USER_RUNTIME_CASE)),$(BUILD_DIR)/artifacts/kernel.elf,$(call aarch64_variant_kernel,user-runtime-$(USER_RUNTIME_CASE)))" \
 	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-user-runtime-$(USER_RUNTIME_CASE)/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 
 # Per-MODE lookups. The "extra" DTB flag is a Make variable (NOT a shell
@@ -452,7 +474,9 @@ _test-aarch64-prep-no-ack:
 .PHONY: _test-aarch64-run-smp _test-aarch64-run-no-ack _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault
 _test-aarch64-run-smp:
 	python3 qemutests/aarch64_uefi_smp.py \
-	  --cpus 1 2 4 --repeat 3 --timeout 90 --expect-selftest --expect-gic --expect-clk \
+	  --cpus $(AARCH64_SMP_MATRIX) --repeat $(AARCH64_SMP_REPEAT) \
+	  --gic-version $(AARCH64_GIC_VERSION) \
+	  --timeout 90 --expect-selftest --expect-gic --expect-clk \
 	  --expect-slab-selftest --expect-m3-selftest --expect-m3mc-selftest \
 	  --expect-scheduler-selftest \
 	  $(TEST_AARCH64_EXTRA_smp) \
@@ -1372,11 +1396,11 @@ ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS)),)
 $(error ERROR: SUITE must be one of: $(TEST_QEMU_SUITE_IDS), got '$(SUITE)')
 endif
 ifneq ($(strip $(QEMU_SMP_MATRIX)),)
-ifeq ($(filter phase-0 systest,$(SUITE)),)
-$(error ERROR: QEMU_SMP_MATRIX is only supported for SUITE=phase-0 or systest)
+ifeq ($(filter phase-0 systest dynamic-smp dynamic-smp-product,$(SUITE)),)
+$(error ERROR: QEMU_SMP_MATRIX is only supported for SUITE=phase-0, systest, dynamic-smp or dynamic-smp-product)
 endif
-ifneq ($(filter-out 1 2 4 8,$(QEMU_SMP_MATRIX)),)
-$(error ERROR: QEMU_SMP_MATRIX must contain only CPU counts 1 2 4 8)
+ifneq ($(filter-out 1 2 4 8 16 65,$(QEMU_SMP_MATRIX)),)
+$(error ERROR: QEMU_SMP_MATRIX must contain only CPU counts 1 2 4 8 16 65)
 endif
 ifneq ($(words $(QEMU_SMP_MATRIX)),$(words $(sort $(QEMU_SMP_MATRIX))))
 $(error ERROR: QEMU_SMP_MATRIX must not repeat CPU counts)
@@ -1387,7 +1411,7 @@ endif
 endif
 endif
 TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services
-TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present gui gui-desktop
+TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present gui gui-desktop dynamic-smp-product
 TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-boot usb-hid
 
 # Shared doom asset gate + build (used by both test-qemu and _test-suite-prepare).

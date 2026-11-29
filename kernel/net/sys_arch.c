@@ -580,16 +580,18 @@ sys_thread_t sys_thread_new(const char *name,
 // ═══════════════════════════════════════════════════════════════
 
 static spinlock_T  lwip_global_lock = { .lock = 1 };
-/* P3 (remove-nr-cpus §3.3.1): the recursive protection state is sized
- * by the approved CPU count.  Before sys_arch_protect_init() runs the
- * early static table backs the calls (the boot gate keeps num_cpus
- * within it); net_lwip_init() swaps in a num_cpus-sized table before
- * any lwIP code path can observe more CPUs. */
-static volatile int early_protect_nest[NR_CPUS];
-static uint64_t     early_protect_flags[NR_CPUS];
+/* P3/P4 (remove-nr-cpus §3.3.1): the recursive protection state is sized
+ * by the approved CPU count.  Before sys_arch_protect_init() runs a small
+ * static table backs early calls (out-of-range CPUs clamp to slot 0);
+ * net_lwip_init() swaps in a num_cpus-sized table before any lwIP code
+ * path can observe more CPUs.  The early table is therefore a boot-only
+ * fallback, not a topology capacity bound. */
+#define NET_EARLY_PROTECT_SLOTS 8u
+static volatile int early_protect_nest[NET_EARLY_PROTECT_SLOTS];
+static uint64_t     early_protect_flags[NET_EARLY_PROTECT_SLOTS];
 static volatile int *protect_nest = early_protect_nest;
 static uint64_t     *protect_flags_arr = early_protect_flags;
-static uint32_t     protect_capacity = NR_CPUS;
+static uint32_t     protect_capacity = NET_EARLY_PROTECT_SLOTS;
 
 int sys_arch_protect_init(uint32_t ncpus)
 {
