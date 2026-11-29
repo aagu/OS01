@@ -104,6 +104,7 @@
 // If the kernel side changes these numbers, update this assertion or libc will
 // dispatch the wrong syscall. test/cases/test_bootinfo_abi.c documents the same
 // pattern (see also the explicit _Static_assert block below).
+_Static_assert(SYS_getifaddr == 63, "SYS_getifaddr drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_symlink   == 71, "SYS_symlink drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_readlink  == 72, "SYS_readlink drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_lstat     == 73, "SYS_lstat drift vs kernel/include/uapi/syscall.h");
