@@ -42,6 +42,20 @@ struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_fla
     return p ? &pg : NULL;
 }
 
+/* The production dtb.c allocates the ACPI parse result on the heap (the
+ * 512 B stack-frame budget forbids the 568 B stack temporary), so the
+ * host link needs the slab allocator's entry points. */
+void *kmalloc(size_t size)
+{
+    return malloc(size ? size : 1U);
+}
+
+size_t kfree(void *ptr)
+{
+    free(ptr);
+    return 1U;
+}
+
 void kputs(const char *s) { (void)s; }
 void kputu(uint64_t v) { (void)v; }
 void kputx(uint64_t v) { (void)v; }
