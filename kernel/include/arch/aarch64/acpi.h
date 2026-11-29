@@ -8,8 +8,6 @@
 #define AARCH64_ACPI_SPCR_IFACE_SBSA      0x0Eu
 #define AARCH64_ACPI_SPCR_IFACE_QCOM_GENI 0x13u
 
-#define AARCH64_ACPI_MAX_CPUS 64u
-
 struct aarch64_acpi_info {
     uint64_t spcr_base;
     uint32_t spcr_gsiv;
@@ -22,7 +20,8 @@ struct aarch64_acpi_info {
     uint32_t cntp_ppi;
     uint32_t cntv_ppi;
     uint32_t cpu_count;
-    uint64_t cpu_mpidr[AARCH64_ACPI_MAX_CPUS];
+    uint64_t *cpu_mpidr;
+    uint32_t cpu_mpidr_capacity;
 };
 
 /* Parse ACPI 2.0 RSDP -> XSDT -> SPCR / MADT(APIC) / GTDT within [0, max_phys).

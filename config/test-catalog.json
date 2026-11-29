@@ -1517,6 +1517,19 @@
       }
     },
     {
+      "id": "test_aarch64_topology_parse",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.aarch64.topology_parse"
+      ],
+      "link": "aarch64-topology-parse",
+      "source": "hosttests/cases/test_aarch64_topology_parse.c"
+    },
+    {
       "id": "test_aarch64_uefi_boot_memory",
       "layer": "host",
       "subsystem": "boot",

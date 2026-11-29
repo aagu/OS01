@@ -744,3 +744,31 @@ LINK_GROUP_rp1-uefi-pci := $(TEST_BLD)/rp1_uefi_pci.o
 .PHONY: test-aarch64-uefi-rp1-pci
 test-aarch64-uefi-rp1-pci: $(TEST_BLD)/test_aarch64_uefi_rp1_pci.elf
 	$<
+
+# ── AArch64 DTB two-pass + multi-page UEFI ACPI (remove-nr-cpus Task 5) ──
+AARCH64_TOPO_CFLAGS := $(HOST_CFLAGS) -Wno-unused-function -DOS01_HOST_PERCPU_T_PROVIDED \
+	-U__x86_64__ -D__aarch64__ \
+	-I$(TEST_MOCK)/intr_dispatch/aarch64 $(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/a64_topo_dtb_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_parse.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/a64_topo_acpi_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/acpi_parse.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/a64_topo_acpi_early.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/acpi_early.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_aarch64-topology-parse = $(AARCH64_TOPO_CFLAGS)
+LINK_GROUP_aarch64-topology-parse := \
+	$(TEST_BLD)/a64_topo_dtb_parse.o \
+	$(TEST_BLD)/a64_topo_acpi_parse.o \
+	$(TEST_BLD)/a64_topo_acpi_early.o \
+	$(TEST_BLD)/a64_topo_dtb.o

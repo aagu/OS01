@@ -51,6 +51,7 @@ static efi_physical_address_t aarch64_ctx_phys;
 static efi_physical_address_t aarch64_fdt_phys;
 static uintn_t aarch64_fdt_pages;
 static efi_physical_address_t aarch64_acpi_phys;
+static uintn_t aarch64_acpi_pages;
 static efi_physical_address_t aarch64_mmap_phys;
 static uintn_t aarch64_mmap_pages;
 static int aarch64_trampoline_reserved;  /* AARCH64_TRAMPOLINE_BASE, 1 page */
@@ -697,20 +698,30 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx)
         return EFI_LOAD_ERROR;
     }
 
-    status = alloc_handoff_pages(1, &acpi_phys);
+    uint32_t acpi_bytes = 0u;
+    uint32_t acpi_pages = 0u;
+    if (aarch64_acpi_measure_handoff((uint64_t)(uintptr_t)rsdp,
+                                     &acpi_bytes, &acpi_pages, &acpi) != 0 ||
+        acpi_pages == 0u) {
+        uefi_puts("UEFI-Q8B: ACPI measure failed\r\n");
+        return EFI_LOAD_ERROR;
+    }
+
+    status = alloc_handoff_pages((uintn_t)acpi_pages, &acpi_phys);
     if (EFI_ERROR(status)) {
         uefi_puts("UEFI-Q8B: ACPI handoff alloc failed\r\n");
         return status;
     }
     if (aarch64_acpi_pack_handoff((uint64_t)(uintptr_t)rsdp,
                                   (void *)(uintptr_t)acpi_phys,
-                                  (uint32_t)AARCH64_PAGE_SIZE,
+                                  acpi_pages * (uint32_t)AARCH64_PAGE_SIZE,
                                   (uint64_t)acpi_phys, &acpi) != 0) {
-        (void)BS->FreePages(acpi_phys, 1);
+        (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
         uefi_puts("UEFI-Q8B: ACPI pack failed\r\n");
         return EFI_LOAD_ERROR;
     }
     aarch64_acpi_phys = acpi_phys;
+    aarch64_acpi_pages = (uintn_t)acpi_pages;
 
     ctx->firmware.acpi_rsdp = (uint64_t)acpi_phys;
     ctx->flags |= BOOT_CONTEXT_HAS_ACPI;
@@ -912,7 +923,7 @@ efi_status_t arch_build_memory(struct boot_context *ctx,
                              (uint64_t)aarch64_fdt_pages * AARCH64_PAGE_SIZE, ctx)) ||
         (aarch64_acpi_phys != 0 &&
          range_overlaps_mmio((uint64_t)aarch64_acpi_phys,
-                             (uint64_t)AARCH64_PAGE_SIZE, ctx)) ||
+                             (uint64_t)aarch64_acpi_pages * AARCH64_PAGE_SIZE, ctx)) ||
         range_overlaps_mmio((uint64_t)aarch64_mmap_phys,
                             (uint64_t)aarch64_mmap_pages * AARCH64_PAGE_SIZE, ctx))
         return EFI_SECURITY_VIOLATION;
@@ -949,8 +960,9 @@ void arch_release(void)
         aarch64_fdt_pages = 0;
     }
     if (aarch64_acpi_phys) {
-        (void)BS->FreePages(aarch64_acpi_phys, 1);
+        (void)BS->FreePages(aarch64_acpi_phys, aarch64_acpi_pages);
         aarch64_acpi_phys = 0;
+        aarch64_acpi_pages = 0;
     }
     if (aarch64_ctx_phys) {
         (void)BS->FreePages(aarch64_ctx_phys, 1);
@@ -1018,7 +1030,7 @@ static void flush_handoff_caches(void)
         .page_size = (uint64_t)AARCH64_PAGE_SIZE,
         .ctx_phys = (uint64_t)aarch64_ctx_phys,
         .fdt_phys = (uint64_t)(aarch64_fdt_phys ? aarch64_fdt_phys : aarch64_acpi_phys),
-        .fdt_pages = (uint64_t)(aarch64_fdt_phys ? aarch64_fdt_pages : (aarch64_acpi_phys ? 1u : 0u)),
+        .fdt_pages = (uint64_t)(aarch64_fdt_phys ? aarch64_fdt_pages : aarch64_acpi_pages),
         .mmap_phys = (uint64_t)aarch64_mmap_phys,
         .mmap_pages = (uint64_t)aarch64_mmap_pages,
     };

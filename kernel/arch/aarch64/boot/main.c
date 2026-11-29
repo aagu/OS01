@@ -733,6 +733,8 @@ void arch_boot_percpu(void)
      * own online in secondary_idle before their boot ACK. */
     percpu_init(0, mpidr_bsp);
     __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);
+    if (dtb_cpu_count() == 0u || dtb_cpu_count() > (uint32_t)NR_CPUS)
+        arch_early_panic("SMP: discovered CPU count exceeds P2 boot gate\n");
     __atomic_store_n(&num_cpus, dtb_cpu_count(), __ATOMIC_RELEASE);
     {
         extern int sched_init_bsp_cpumask(uint32_t ncpus);

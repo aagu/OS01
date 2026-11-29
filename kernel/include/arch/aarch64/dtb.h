@@ -9,7 +9,8 @@
 #define AARCH64_MPIDR_AFFINITY_MASK UINT64_C(0x000000ff00ffffff)
 enum psci_conduit { PSCI_CONDUIT_NONE, PSCI_CONDUIT_SMC, PSCI_CONDUIT_HVC };
 struct aarch64_topology {
-    uint64_t mpidr[AARCH64_BOOT_MAX_CPUS];
+    uint64_t *mpidr;
+    uint32_t mpidr_capacity;
     uint32_t cpu_count;
     enum psci_conduit conduit;
     bool psci_compatible;
@@ -35,6 +36,8 @@ struct aarch64_platform_info {
 
 /* 0 success; -1 malformed blob; -2 topology; -3 PSCI; -4 platform.
  * Every failure clears out when non-NULL. No hardware or global state. */
+int aarch64_dtb_count_cpus(const void *blob, uint32_t size,
+                           uint32_t *cpu_count_out);
 int aarch64_dtb_parse(const void *blob, uint32_t size, uint64_t bsp,
                       struct aarch64_platform_info *out);
 int aarch64_dtb_parse_for_console(const void *blob, uint32_t size,

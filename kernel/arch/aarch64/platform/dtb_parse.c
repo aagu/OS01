@@ -40,7 +40,9 @@ struct parse_state {
     uint64_t target_console_pa;
     bool firmware_configured;
     uint32_t uart_matches;
-    bool enable[AARCH64_BOOT_MAX_CPUS];
+    uint32_t non_psci_cpu_count;
+    uint64_t first_non_psci_mpidr;
+    bool count_only;
     bool psci, gic, uart, timer;
     bool uart_ok;    /* the chosen PL011 is enabled, not a disabled stand-in */
 };
@@ -153,14 +155,26 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
     struct aarch64_topology *t = &s->info->topology;
     if (n->cpu_child && exact(b, n->device_type, "cpu") && enabled(b, n)) {
         uint32_t ac = n->parent_address_cells;
-        if ((ac != 1 && ac != 2) || !n->reg.off || n->reg.len != ac * 4 ||
-            t->cpu_count == AARCH64_BOOT_MAX_CPUS) return -2;
+        if ((ac != 1 && ac != 2) || !n->reg.off || n->reg.len != ac * 4)
+            return -2;
+        if (s->count_only) {
+            t->cpu_count++;
+            return 0;
+        }
+        if (!t->mpidr || t->cpu_count >= t->mpidr_capacity)
+            return -2;
         uint64_t id = decode(b + n->reg.off, ac) & AARCH64_MPIDR_AFFINITY_MASK;
         for (uint32_t i = 0; i < t->cpu_count; ++i)
             if (t->mpidr[i] == id) return -2;
-        s->enable[t->cpu_count] = exact(b, n->enable, "psci");
+        if (!exact(b, n->enable, "psci")) {
+            if (s->non_psci_cpu_count == 0)
+                s->first_non_psci_mpidr = id;
+            s->non_psci_cpu_count++;
+        }
         t->mpidr[t->cpu_count++] = id;
     }
+    if (s->count_only)
+        return 0;
     if (n->has_phandle && n->clock_frequency > 0) {
         if (s->uart && s->uart_clk_phandle == n->phandle && !s->info->pl011_clock)
             s->info->pl011_clock = n->clock_frequency;
@@ -359,12 +373,20 @@ static int property(const uint8_t *b, struct node *n, const uint8_t *name, struc
     return 0;
 }
 
-int aarch64_dtb_parse_for_console(const void *blob, uint32_t size,
-                                  uint64_t bsp, uint64_t console_pa,
-                                  bool firmware_configured,
-                                  struct aarch64_platform_info *out)
+static int dtb_parse_internal(const void *blob, uint32_t size,
+                              uint64_t bsp, uint64_t console_pa,
+                              bool firmware_configured, bool count_only,
+                              struct aarch64_platform_info *out)
 {
-    if (out) zero(out, sizeof(*out));
+    uint64_t *saved_mpidr = out ? out->topology.mpidr : 0;
+    uint32_t saved_cap = out ? out->topology.mpidr_capacity : 0;
+    if (out) {
+        zero(out, sizeof(*out));
+        out->topology.mpidr = saved_mpidr;
+        out->topology.mpidr_capacity = saved_cap;
+        if (!count_only && saved_mpidr && saved_cap)
+            zero(saved_mpidr, saved_cap * (uint32_t)sizeof(uint64_t));
+    }
     if (!blob || !out || size < 40) return -1;
     const uint8_t *b = blob;
     uint32_t total = be32(b + 4), so = be32(b + 8), no = be32(b + 12);
@@ -394,6 +416,7 @@ int aarch64_dtb_parse_for_console(const void *blob, uint32_t size,
     state.info = out;
     state.target_console_pa = console_pa;
     state.firmware_configured = firmware_configured;
+    state.count_only = count_only;
     uint32_t pos = 0, depth = 0;
     bool root = false, end = false, pending = false;
     const uint8_t *st = b + so;
@@ -465,14 +488,19 @@ int aarch64_dtb_parse_for_console(const void *blob, uint32_t size,
         } else if (token != 4) { zero(out, sizeof(*out)); return -1; }
     }
     if (!end) { zero(out, sizeof(*out)); return -1; }
+    if (count_only)
+        return 0;
     struct aarch64_topology *t = &state.info->topology;
     bsp &= AARCH64_MPIDR_AFFINITY_MASK;
     uint32_t bsp_index = t->cpu_count;
     for (uint32_t i = 0; i < t->cpu_count; ++i)
         if (t->mpidr[i] == bsp) bsp_index = i;
     if (bsp_index == t->cpu_count) { zero(out, sizeof(*out)); return -2; }
-    for (uint32_t i = 0; i < t->cpu_count; ++i)
-        if (i != bsp_index && !state.enable[i]) { zero(out, sizeof(*out)); return -3; }
+    if (state.non_psci_cpu_count > 1 ||
+        (state.non_psci_cpu_count == 1 && state.first_non_psci_mpidr != bsp)) {
+        zero(out, sizeof(*out));
+        return -3;
+    }
     if (t->cpu_count > 1 && !state.psci) { zero(out, sizeof(*out)); return -3; }
     /* Stable ordering keeps the firmware's AP order and places BSP at zero. */
     for (uint32_t i = bsp_index; i > 0; --i) t->mpidr[i] = t->mpidr[i - 1];
@@ -487,6 +515,28 @@ int aarch64_dtb_parse_for_console(const void *blob, uint32_t size,
         if (console_pa != 0 && state.uart_matches != 1) { zero(out, sizeof(*out)); return -4; }
     }
     return 0;
+}
+
+int aarch64_dtb_count_cpus(const void *blob, uint32_t size,
+                           uint32_t *cpu_count_out)
+{
+    struct aarch64_platform_info info;
+    if (!cpu_count_out)
+        return -1;
+    *cpu_count_out = 0;
+    int rc = dtb_parse_internal(blob, size, 0, 0, true, true, &info);
+    if (rc == 0)
+        *cpu_count_out = info.topology.cpu_count;
+    return rc;
+}
+
+int aarch64_dtb_parse_for_console(const void *blob, uint32_t size,
+                                  uint64_t bsp, uint64_t console_pa,
+                                  bool firmware_configured,
+                                  struct aarch64_platform_info *out)
+{
+    return dtb_parse_internal(blob, size, bsp, console_pa,
+                              firmware_configured, false, out);
 }
 
 int aarch64_dtb_parse(const void *blob, uint32_t size, uint64_t bsp,

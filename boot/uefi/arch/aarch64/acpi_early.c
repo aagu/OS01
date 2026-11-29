@@ -16,66 +16,134 @@ static uint64_t rd64(const void *p)
     return v;
 }
 
-int aarch64_acpi_pack_handoff(uint64_t rsdp_phys, void *dst_page,
-                              uint32_t dst_size, uint64_t dst_phys,
-                              struct aarch64_acpi_info *out)
+static uint32_t acpi_align8(uint32_t v)
 {
+    return (v + 7u) & ~7u;
+}
+
+static void acpi_fix_checksum(uint8_t *buf, uint32_t len, uint32_t csum_off)
+{
+    uint8_t sum = 0;
+
+    buf[csum_off] = 0;
+    for (uint32_t i = 0; i < len; i++)
+        sum = (uint8_t)(sum + buf[i]);
+    buf[csum_off] = (uint8_t)(0u - sum);
+}
+
+struct acpi_pack_plan {
     const uint8_t *rsdp;
     const uint8_t *xsdt;
-    uint32_t xsdt_len;
-    uint8_t *dst = (uint8_t *)dst_page;
-    uint32_t cursor = 0;
-    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL;
-    uint32_t spcr_len = 0, madt_len = 0, gtdt_len = 0;
+    const uint8_t *tbls[3];
+    uint32_t lens[3];
+    uint32_t n_tbl;
+    uint32_t new_xsdt_len;
+    uint32_t total_bytes;
+};
 
-    if (!rsdp_phys || !dst_page || dst_size < 4096u || !out)
+static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
+                             struct acpi_pack_plan *plan)
+{
+    if (!rsdp_phys || !out || !plan)
         return -1;
     if (aarch64_acpi_parse(rsdp_phys, 0u, out) != 0)
         return -1;
 
-    rsdp = (const uint8_t *)(__UINTPTR_TYPE__)rsdp_phys;
-    xsdt = (const uint8_t *)(__UINTPTR_TYPE__)rd64(rsdp + 24);
-    xsdt_len = rd32(xsdt + 4);
+    memset(plan, 0, sizeof(*plan));
+    plan->rsdp = (const uint8_t *)(__UINTPTR_TYPE__)rsdp_phys;
+    plan->xsdt = (const uint8_t *)(__UINTPTR_TYPE__)rd64(plan->rsdp + 24);
+    uint32_t xsdt_len = rd32(plan->xsdt + 4);
+    if (xsdt_len < 36u)
+        return -1;
+
+    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL;
+    uint32_t spcr_len = 0, madt_len = 0, gtdt_len = 0;
     for (uint32_t off = 36u; off + 8u <= xsdt_len; off += 8u) {
-        uint64_t tp = rd64(xsdt + off);
+        uint64_t tp = rd64(plan->xsdt + off);
         if (!tp)
             continue;
         const uint8_t *t = (const uint8_t *)(__UINTPTR_TYPE__)tp;
         uint32_t tl = rd32(t + 4);
+        if (tl < 36u)
+            continue;
         if (memcmp(t, "SPCR", 4) == 0 && !spcr) { spcr = t; spcr_len = tl; }
         else if (memcmp(t, "APIC", 4) == 0 && !madt) { madt = t; madt_len = tl; }
         else if (memcmp(t, "GTDT", 4) == 0 && !gtdt) { gtdt = t; gtdt_len = tl; }
     }
 
-    uint32_t n_tbl = (spcr ? 1u : 0u) + (madt ? 1u : 0u) + (gtdt ? 1u : 0u);
-    uint32_t new_xsdt_len = 36u + n_tbl * 8u;
-    uint32_t total = 64u + new_xsdt_len + spcr_len + madt_len + gtdt_len;
-    if (total > dst_size)
+    plan->tbls[0] = spcr; plan->lens[0] = spcr_len;
+    plan->tbls[1] = madt; plan->lens[1] = madt_len;
+    plan->tbls[2] = gtdt; plan->lens[2] = gtdt_len;
+    plan->n_tbl = (spcr ? 1u : 0u) + (madt ? 1u : 0u) + (gtdt ? 1u : 0u);
+    plan->new_xsdt_len = 36u + plan->n_tbl * 8u;
+
+    uint32_t total = 64u + acpi_align8(plan->new_xsdt_len);
+    for (int i = 0; i < 3; i++) {
+        if (!plan->tbls[i])
+            continue;
+        uint32_t aligned_len = acpi_align8(plan->lens[i]);
+        if (aligned_len < plan->lens[i] || total > UINT32_MAX - aligned_len)
+            return -1;
+        total += aligned_len;
+    }
+    plan->total_bytes = total;
+    return 0;
+}
+
+int aarch64_acpi_measure_handoff(uint64_t rsdp_phys, uint32_t *total_bytes_out,
+                                 uint32_t *pages_out,
+                                 struct aarch64_acpi_info *out)
+{
+    struct acpi_pack_plan plan;
+    if (!total_bytes_out || !pages_out)
+        return -1;
+    if (acpi_plan_handoff(rsdp_phys, out, &plan) != 0)
+        return -1;
+    *total_bytes_out = plan.total_bytes;
+    *pages_out = (plan.total_bytes + 4095u) / 4096u;
+    return 0;
+}
+
+int aarch64_acpi_pack_handoff(uint64_t rsdp_phys, void *dst_buf,
+                              uint32_t dst_size, uint64_t dst_phys,
+                              struct aarch64_acpi_info *out)
+{
+    struct acpi_pack_plan plan;
+    uint8_t *dst = (uint8_t *)dst_buf;
+    uint32_t cursor = 0;
+
+    if (!dst_buf || !dst_phys || !out)
+        return -1;
+    if (acpi_plan_handoff(rsdp_phys, out, &plan) != 0)
+        return -1;
+    if (plan.total_bytes > dst_size)
         return -1;
 
     memset(dst, 0, dst_size);
-    memcpy(dst, rsdp, 36u);
+    memcpy(dst, plan.rsdp, 36u);
     cursor = 64u;
 
     uint64_t new_xsdt_phys = dst_phys + cursor;
-    memcpy(dst + cursor, xsdt, 36u);
-    memcpy(dst + cursor + 4, &new_xsdt_len, 4u);
+    memcpy(dst + cursor, plan.xsdt, 36u);
+    memcpy(dst + cursor + 4, &plan.new_xsdt_len, 4u);
     uint32_t xsdt_off = cursor;
-    cursor += new_xsdt_len;
+    cursor += acpi_align8(plan.new_xsdt_len);
 
     memcpy(dst + 24, &new_xsdt_phys, 8u);
 
     uint32_t idx = 0u;
-    const uint8_t *src_tbls[3] = { spcr, madt, gtdt };
-    uint32_t src_lens[3] = { spcr_len, madt_len, gtdt_len };
     for (int i = 0; i < 3; i++) {
-        if (!src_tbls[i])
+        if (!plan.tbls[i])
             continue;
         uint64_t tphys = dst_phys + cursor;
-        memcpy(dst + cursor, src_tbls[i], src_lens[i]);
+        memcpy(dst + cursor, plan.tbls[i], plan.lens[i]);
         memcpy(dst + xsdt_off + 36u + idx * 8u, &tphys, 8u);
-        cursor += src_lens[i];
+        cursor += acpi_align8(plan.lens[i]);
         idx++;
     }
+
+    acpi_fix_checksum(dst + xsdt_off, plan.new_xsdt_len, 9u);
+    acpi_fix_checksum(dst, 20u, 8u);
+    acpi_fix_checksum(dst, 36u, 32u);
     return 0;
 }

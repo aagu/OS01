@@ -43,13 +43,13 @@ static void parse_spcr(const uint8_t *t, uint32_t len,
     out->spcr_gsiv = acpi_rd32(t + 56);
 }
 
-static void parse_madt(const uint8_t *t, uint32_t len,
-                       struct aarch64_acpi_info *out)
+static int parse_madt(const uint8_t *t, uint32_t len,
+                      struct aarch64_acpi_info *out)
 {
     uint32_t off = 44u;
 
     if (len < 44u)
-        return;
+        return -1;
     while (off + 2u <= len) {
         uint8_t type = t[off];
         uint8_t rlen = t[off + 1u];
@@ -59,9 +59,19 @@ static void parse_madt(const uint8_t *t, uint32_t len,
             uint32_t flags = acpi_rd32(t + off + 12u);
             uint64_t gicc = acpi_rd64(t + off + 36u);
             uint64_t gicr = acpi_rd64(t + off + 60u);
-            uint64_t mpidr = acpi_rd64(t + off + 68u);
-            if ((flags & 1u) && out->cpu_count < AARCH64_ACPI_MAX_CPUS)
-                out->cpu_mpidr[out->cpu_count++] = mpidr;
+            uint64_t mpidr = acpi_rd64(t + off + 68u) & UINT64_C(0x000000ff00ffffff);
+            if (flags & 1u) {
+                if (out->cpu_mpidr != NULL) {
+                    if (out->cpu_count >= out->cpu_mpidr_capacity)
+                        return -1;
+                    for (uint32_t i = 0; i < out->cpu_count; i++) {
+                        if (out->cpu_mpidr[i] == mpidr)
+                            return -1;
+                    }
+                    out->cpu_mpidr[out->cpu_count] = mpidr;
+                }
+                out->cpu_count++;
+            }
             if (out->gicc_base == 0u && gicc != 0u)
                 out->gicc_base = gicc;
             if (out->gicr_base == 0u && gicr != 0u)
@@ -76,6 +86,7 @@ static void parse_madt(const uint8_t *t, uint32_t len,
         }
         off += rlen;
     }
+    return 0;
 }
 
 static void parse_gtdt(const uint8_t *t, uint32_t len,
@@ -97,8 +108,12 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
 
     if (!out)
         return -1;
+    uint64_t *saved_mpidr = out->cpu_mpidr;
+    uint32_t saved_cap = out->cpu_mpidr_capacity;
     for (size_t i = 0; i < sizeof(*out); i++)
         ((uint8_t *)out)[i] = 0;
+    out->cpu_mpidr = saved_mpidr;
+    out->cpu_mpidr_capacity = saved_cap;
 
     if (!acpi_range_ok(rsdp_phys, 36u, max_phys))
         return -1;
@@ -127,9 +142,10 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
             continue;
         if (acpi_sig_eq(t, "SPCR"))
             parse_spcr(t, tl, out);
-        else if (acpi_sig_eq(t, "APIC"))
-            parse_madt(t, tl, out);
-        else if (acpi_sig_eq(t, "GTDT"))
+        else if (acpi_sig_eq(t, "APIC")) {
+            if (parse_madt(t, tl, out) != 0)
+                return -1;
+        } else if (acpi_sig_eq(t, "GTDT"))
             parse_gtdt(t, tl, out);
     }
 

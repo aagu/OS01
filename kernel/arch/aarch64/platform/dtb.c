@@ -8,6 +8,8 @@
 #include <arch/aarch64/handoff_layout.h>
 #include <arch/cpu.h>
 #include <core/bootinfo.h>
+#include <memory/memory.h>
+#include <memory/pmm.h>
 #include <memory/slab.h>
 #include <stddef.h>
 
@@ -79,7 +81,55 @@ static __attribute__((noreturn)) void dtb_fatal(const char *reason)
     kputs("[dtb] FATAL: ");
     kputs(reason);
     kputs("\n");
+#ifdef OS01_HOST_TEST
+    extern void abort(void) __attribute__((noreturn));
+    abort();
+#else
     for (;;) __asm__ __volatile__("wfi" ::: "memory");
+#endif
+}
+
+static uint64_t dtb_read_mpidr_el1(void)
+{
+#ifdef OS01_HOST_TEST
+    extern uint64_t aarch64_host_read_mpidr_el1(void);
+    return aarch64_host_read_mpidr_el1();
+#else
+    uint64_t bsp;
+    __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(bsp));
+    return bsp;
+#endif
+}
+
+static uint64_t dtb_acpi_max_phys(void)
+{
+#ifdef OS01_HOST_TEST
+    return 0u;
+#else
+    return (uint64_t)AARCH64_BOOT_MAP_END;
+#endif
+}
+
+static uint64_t *alloc_mpidr_table(uint32_t cpu_count)
+{
+    if (cpu_count == 0u)
+        return NULL;
+    uint64_t bytes = (uint64_t)cpu_count * sizeof(uint64_t);
+    uint64_t pa = 0u;
+    if (bytes <= 4096u) {
+        pa = alloc_4k_page();
+    } else {
+        struct Page *p = alloc_pages(ZONE_NORMAL, 1u, 0u);
+        if (p)
+            pa = p->phy_address;
+    }
+    if (!pa)
+        dtb_fatal("out of memory for CPU MPIDR table");
+#ifdef OS01_HOST_TEST
+    return (uint64_t *)(uintptr_t)pa;
+#else
+    return (uint64_t *)(uintptr_t)Phy_To_Virt(pa);
+#endif
 }
 
 static __attribute__((noinline)) void acpi_init_platform(const struct boot_context *handoff)
@@ -97,10 +147,21 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     if (!acpi) {
         dtb_fatal("ACPI parse buffer allocation failed");
     }
+    for (uint32_t i = 0; i < sizeof(*acpi); ++i)
+        ((uint8_t *)acpi)[i] = 0;
 
     if (aarch64_acpi_parse(handoff->firmware.acpi_rsdp,
-                           (uint64_t)AARCH64_BOOT_MAP_END, acpi) != 0)
+                           dtb_acpi_max_phys(), acpi) != 0)
         dtb_fatal("ACPI tables invalid or outside UEFI handoff copy");
+    if (acpi->cpu_count == 0u || acpi->gicd_base == 0u)
+        dtb_fatal("ACPI missing CPUs or GICD");
+
+    uint64_t *mpidr_buf = alloc_mpidr_table(acpi->cpu_count);
+    acpi->cpu_mpidr = mpidr_buf;
+    acpi->cpu_mpidr_capacity = acpi->cpu_count;
+    if (aarch64_acpi_parse(handoff->firmware.acpi_rsdp,
+                           dtb_acpi_max_phys(), acpi) != 0)
+        dtb_fatal("ACPI CPU MPIDR table invalid or duplicate");
 
     /* `platform`'s address does not escape in this path, so a plain
      * zeroing loop could be elided as a dead store; the volatile form
@@ -110,10 +171,9 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
         ((volatile uint8_t *)&platform)[i] = 0;
     platform.topology.conduit = PSCI_CONDUIT_SMC;
     platform.topology.psci_compatible = true;
-    platform.topology.cpu_count = acpi->cpu_count <= AARCH64_BOOT_MAX_CPUS
-        ? acpi->cpu_count : AARCH64_BOOT_MAX_CPUS;
-    for (uint32_t i = 0; i < platform.topology.cpu_count; ++i)
-        platform.topology.mpidr[i] = acpi->cpu_mpidr[i] & AARCH64_MPIDR_AFFINITY_MASK;
+    platform.topology.mpidr = mpidr_buf;
+    platform.topology.mpidr_capacity = acpi->cpu_count;
+    platform.topology.cpu_count = acpi->cpu_count;
     platform.gicd_base = acpi->gicd_base;
     platform.gicc_base = acpi->gicc_base;
     platform.gicr_base = acpi->gicr_base;
@@ -125,16 +185,19 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     if (platform.topology.cpu_count == 0 || platform.gicd_base == 0)
         dtb_fatal("ACPI missing CPUs or GICD");
 
-    uint64_t bsp;
-    __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(bsp));
-    bsp &= AARCH64_MPIDR_AFFINITY_MASK;
-    for (uint32_t i = 1; i < platform.topology.cpu_count; ++i) {
+    uint64_t bsp = dtb_read_mpidr_el1() & AARCH64_MPIDR_AFFINITY_MASK;
+    uint32_t bsp_index = platform.topology.cpu_count;
+    for (uint32_t i = 0; i < platform.topology.cpu_count; ++i) {
         if (platform.topology.mpidr[i] == bsp) {
-            platform.topology.mpidr[i] = platform.topology.mpidr[0];
-            platform.topology.mpidr[0] = bsp;
+            bsp_index = i;
             break;
         }
     }
+    if (bsp_index == platform.topology.cpu_count)
+        dtb_fatal("BSP MPIDR missing from ACPI MADT");
+    for (uint32_t i = bsp_index; i > 0u; --i)
+        platform.topology.mpidr[i] = platform.topology.mpidr[i - 1u];
+    platform.topology.mpidr[0] = bsp;
 
     kfree(acpi);
 
@@ -186,14 +249,21 @@ void dtb_init(const struct boot_context *handoff)
         dtb_fatal("DTB size outside UEFI handoff copy");
     if (addr < b_end && addr + size > b_start)
         dtb_fatal("DTB size outside UEFI handoff copy");
-    uint64_t bsp;
-    __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(bsp));
+    uint64_t bsp = dtb_read_mpidr_el1();
+    uint32_t cpu_count = 0u;
+    int count_rc = aarch64_dtb_count_cpus(b, size, &cpu_count);
+    if (count_rc == -1) dtb_fatal("malformed UEFI DTB");
+    if (cpu_count == 0u) dtb_fatal("invalid CPU topology");
+
     /* Parse straight into the global `platform`: the parser zeroes its
      * out struct itself, so this replaces the former zeroed 648 B stack
      * temporary plus the copy into `platform` — same result, and it
      * keeps the frame inside the 512 B budget (stack_frame_audit.py).
      * Every failure below is fatal (dtb_fatal() halts the BSP), so a
-     * half-filled `platform` is never observable. */
+     * half-filled `platform` is never observable.  The parser preserves
+     * the caller-supplied mpidr table pointer across its zeroing. */
+    platform.topology.mpidr = alloc_mpidr_table(cpu_count);
+    platform.topology.mpidr_capacity = cpu_count;
     int rc = aarch64_dtb_parse_for_console(
         b, size, bsp, aarch64_boot_early_console_pa(),
         aarch64_boot_console_firmware_configured(), &platform);

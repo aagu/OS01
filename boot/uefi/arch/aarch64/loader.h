@@ -131,7 +131,10 @@ enum aarch64_fdt_scan_result aarch64_fdt_boot_scan(
 
 #include "../../../../kernel/include/arch/aarch64/acpi.h"
 
-int aarch64_acpi_pack_handoff(uint64_t rsdp_phys, void *dst_page,
+int aarch64_acpi_measure_handoff(uint64_t rsdp_phys, uint32_t *total_bytes_out,
+                                 uint32_t *pages_out,
+                                 struct aarch64_acpi_info *out);
+int aarch64_acpi_pack_handoff(uint64_t rsdp_phys, void *dst_buf,
                               uint32_t dst_size, uint64_t dst_phys,
                               struct aarch64_acpi_info *out);
 
