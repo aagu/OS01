@@ -33,7 +33,8 @@ typedef struct {
     uint32_t online, scheduler_ok;
     uint32_t ipi_ready, tlb_ack_gen;
 } vmm_test_percpu_t;
-vmm_test_percpu_t percpu_data[8];
+static vmm_test_percpu_t mock_percpu_data[8];
+vmm_test_percpu_t *percpu_data = mock_percpu_data;
 
 bool sched_boot_creation_open(void) { return false; }
 

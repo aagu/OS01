@@ -43,7 +43,9 @@ __asm__(
     "    .space 8\n"
 );
 
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
+uint32_t percpu_table_capacity(void) { return NR_CPUS; }
 
 uint64_t aarch64_boot_stack_top_addr(uint32_t cpu)
 {
@@ -166,7 +168,8 @@ TEST_FUNC(test_a64_fixup_rejects_invalid_aborts)
 
 TEST_FUNC(test_a64_stack_ownership_boot_and_task)
 {
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     aarch64_unwind_publish_task_stack(0, 0);
     aarch64_unwind_publish_task_stack(1, 0);
 

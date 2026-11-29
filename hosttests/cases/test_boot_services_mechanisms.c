@@ -34,7 +34,8 @@ jmp_buf g_mechanisms_exit_jmp;
 
 /* Mock percpu */
 union task_union init_task_union;
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 static unsigned mock_cpu = 0;
 void *arch_this_cpu_ptr(void) { return &percpu_data[mock_cpu]; }
 

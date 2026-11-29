@@ -91,7 +91,7 @@ typedef struct percpu {
     int64_t  tsc_offset;        /* bsp_tsc - ap_tsc; host == 0 */
 } percpu_t;
 
-extern percpu_t percpu_data[1];
+extern percpu_t *percpu_data;
 
 /* this_cpu / cpu_id — host stubs that always return CPU 0. */
 static inline percpu_t *this_cpu(void) { return &percpu_data[0]; }

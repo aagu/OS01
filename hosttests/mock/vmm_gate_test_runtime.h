@@ -45,7 +45,7 @@ typedef struct percpu {
     uint32_t tlb_ack_gen;
 } percpu_t;
 
-extern percpu_t percpu_data[NR_CPUS];
+extern percpu_t *percpu_data;
 
 /* No-op spinlock (single-threaded host test). Name must match the
  * production <arch/spinlock.h> surface used by vmm_gate.c. */

@@ -2,7 +2,8 @@
 #include <percpu/percpu.h>
 #include <arch/x86_64/gate.h>
 #include <intr/interrupt.h>
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 uint32_t num_cpus = 2;
 static unsigned selected_cpu;
 struct gate_struct IDT_Table[256];

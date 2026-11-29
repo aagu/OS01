@@ -1430,3 +1430,26 @@ LINK_GROUP_sched-cpumask := \
 	$(TEST_BLD)/sched_cpumask_balance.o \
 	$(TEST_BLD)/sched_resource_production.o \
 	$(TEST_BLD)/cpumask_production.o
+
+# ── Dynamic percpu_data + early BSP slot (remove-nr-cpus Task 6) ──
+PERCPU_DYN_CFLAGS := $(HOST_CFLAGS) -Wno-unused-function \
+	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
+	-I$(TEST_MOCK)/boot_irq_time -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/percpu_dyn_percpu.o: $(TESTS_DIR)/kernel/percpu/percpu.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PERCPU_DYN_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/percpu_dyn_rbtree.o: $(TESTS_DIR)/libc/rbtree/rbtree.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PERCPU_DYN_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/percpu_dyn_unwind.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/unwind.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PERCPU_DYN_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_percpu-dynamic = $(PERCPU_DYN_CFLAGS)
+LINK_GROUP_percpu-dynamic := \
+	$(TEST_BLD)/percpu_dyn_percpu.o \
+	$(TEST_BLD)/percpu_dyn_rbtree.o \
+	$(TEST_BLD)/percpu_dyn_unwind.o

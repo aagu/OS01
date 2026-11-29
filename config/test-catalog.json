@@ -4543,6 +4543,19 @@
       "source": "hosttests/cases/test_pci_extended_config.c"
     },
     {
+      "id": "test_percpu_dynamic",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.percpu.dynamic"
+      ],
+      "link": "percpu-dynamic",
+      "source": "hosttests/cases/test_percpu_dynamic.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_percpu_layout",
       "layer": "host",

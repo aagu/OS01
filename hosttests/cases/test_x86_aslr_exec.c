@@ -220,7 +220,8 @@ static thread_t g_current_thread;
 task_t *host_test_current = &g_current;
 
 uint32_t num_cpus = 1;
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 task_t *user_init_task = NULL;
 int64_t user_init_pid = 0;
 spinlock_T task_list_lock = { 1 };
@@ -407,7 +408,8 @@ static void reset_exec_fixture(void)
     memset(&init_task_union, 0, sizeof(init_task_union));
     list_init(&init_task_union.task.list);
     spin_init(&task_list_lock);
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     num_cpus = 1;
     percpu_data[0].online = 1;
     percpu_data[0].scheduler_ok = 1;

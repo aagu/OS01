@@ -186,6 +186,12 @@ $(TEST_BLD)/test_pci_extended_config.o: $(TEST_CASES)/test_pci_extended_config.c
 $(TEST_BLD)/test_pci_extended_config.elf: $(TEST_BLD)/test_pci_extended_config.o $(LINK_GROUP_pci-extended-config)
 	$(HOST_CC) $(LINK_LDFLAGS_pci-extended-config) -o $@ $^
 
+$(TEST_BLD)/test_percpu_dynamic.o: $(TEST_CASES)/test_percpu_dynamic.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_percpu-dynamic)),$(LINK_CFLAGS_percpu-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_percpu_dynamic.elf: $(TEST_BLD)/test_percpu_dynamic.o $(LINK_GROUP_percpu-dynamic)
+	$(HOST_CC) $(LINK_LDFLAGS_percpu-dynamic) -o $@ $^
+
 $(TEST_BLD)/test_poll_signal_classification.o: $(TEST_CASES)/test_poll_signal_classification.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll)),$(LINK_CFLAGS_poll),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

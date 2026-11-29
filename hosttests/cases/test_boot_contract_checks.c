@@ -28,7 +28,8 @@ uint64_t mock_x86_rflags = 0;
 uint64_t mock_a64_tpidr_el1 = 0;
 uint64_t mock_a64_daif = 0;
 
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 softirq_t softirq_vector[64];
 void do_timer(void *data) { (void)data; }
 

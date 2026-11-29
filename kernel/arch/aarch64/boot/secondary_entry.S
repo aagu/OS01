@@ -85,18 +85,6 @@ secondary_start:
     cmp     x7, x8                          /* cannot select another CPU's stack */
     b.ne    secondary_panic
     mov     sp, x7
-    /* Phase 2 #3: TPIDR_EL1 = &percpu_data[cpu_id]. x19 is cpu_id
-     * (verified above via [x6, #AARCH64_BOOT_CPU_ID_OFFSET]).
-     * PERCPU_DATA_SIZE is a numeric literal in
-     * kernel/include/percpu/percpu.h (assembly context cannot use
-     * sizeof(percpu_t); its equality with sizeof(percpu_t) is pinned
-     * by a _Static_assert there). Any percpu_t up to 64 KiB fits the
-     * 16-bit mov immediate, so the literal needs no asm-side update
-     * when the struct grows. */
-    ldr     x7, =percpu_data
-    mov     x8, #PERCPU_DATA_SIZE
-    madd    x7, x19, x8, x7
-    msr     tpidr_el1, x7
 
     ldr     x0, =boot_vectors
     msr     vbar_el1, x0
@@ -124,6 +112,14 @@ secondary_start:
     ldr     x0, =exception_vectors
     msr     vbar_el1, x0
     isb
+
+    /* Phase 2 #3 (dynamic percpu_data): MMU is now enabled, so dereference
+     * the percpu_data pointer variable to compute &percpu_data[cpu_id]. */
+    ldr     x7, =percpu_data
+    ldr     x7, [x7]
+    mov     x8, #PERCPU_DATA_SIZE
+    madd    x7, x19, x8, x7
+    msr     tpidr_el1, x7
 
     /* Unified SMP boot: hand (cpu_id, &percpu_data[cpu_id]) to the
      * validated shared AP C entry (smp_ap_common_entry).  tpidr_el1 was

@@ -286,6 +286,7 @@ _start:
     add     sp, sp, x0
 
     ldr     x0, =percpu_data
+    ldr     x0, [x0]
     msr     tpidr_el1, x0
 
     mov     x0, x19

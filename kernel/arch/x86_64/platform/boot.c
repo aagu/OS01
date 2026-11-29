@@ -61,6 +61,7 @@
 #include <arch/x86_64/platform/boot_irq.h>  /* BOOT-2 context/runtime  */
 #include <intr/apic.h>             /* lapic_timer_calibrate (BOOT-2)     */
 #include <arch/x86_64/smp_boot.h> /* x86_64_boot_percpu (BOOT-2 early)  */
+#include <percpu/percpu.h>
 #include <device/boot.h>
 #include <core/panic.h>
 
@@ -86,6 +87,7 @@
 // preserved verbatim.
 void x86_64_boot_early(const struct boot_context *bootctx)
 {
+    percpu_init_bsp_early();
     Pos.Phy_addr = (uint32_t *)bootctx->graphics.FrameBufferBase;
     Pos.FB_length = bootctx->graphics.FrameBufferSize;
     Pos.XResolution = bootctx->graphics.HorizontalResolution;

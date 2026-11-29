@@ -467,6 +467,7 @@ extern uint64_t aarch64_boot_observed_entry(void);
 void arch_early_init(const struct boot_context *bootctx)
 {
     arch_local_irq_disable();
+    percpu_init_bsp_early();
     aarch64_uart_select_from_handoff(bootctx);
     pl011_init();
     uint64_t vbar = (uint64_t)(uintptr_t)exception_vectors;
@@ -726,6 +727,10 @@ void arch_boot_percpu(void)
     extern void percpu_init(uint32_t cpu, uint32_t apic_id);
     uint32_t mpidr_bsp;
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr_bsp));
+    if (dtb_cpu_count() == 0u || dtb_cpu_count() > (uint32_t)NR_CPUS)
+        arch_early_panic("SMP: discovered CPU count exceeds P2 boot gate\n");
+    if (percpu_alloc_table(dtb_cpu_count()) != 0)
+        arch_early_panic("SMP: failed to allocate percpu_data\n");
     percpu_install_gs(0);
     /* BOOT-1: percpu_init only PREPARES data (online stays 0); this
      * release store is the BSP's explicit runtime online publication —
@@ -733,8 +738,6 @@ void arch_boot_percpu(void)
      * own online in secondary_idle before their boot ACK. */
     percpu_init(0, mpidr_bsp);
     __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);
-    if (dtb_cpu_count() == 0u || dtb_cpu_count() > (uint32_t)NR_CPUS)
-        arch_early_panic("SMP: discovered CPU count exceeds P2 boot gate\n");
     __atomic_store_n(&num_cpus, dtb_cpu_count(), __ATOMIC_RELEASE);
     {
         extern int sched_init_bsp_cpumask(uint32_t ncpus);

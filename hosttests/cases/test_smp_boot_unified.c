@@ -38,7 +38,8 @@
 /* ── Definitions the production object expects from the environment ── */
 
 int g_log_level = 6;
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 uint32_t num_cpus;
 
 /* ── Log capture ─────────────────────────────────────────────── */
@@ -249,7 +250,8 @@ void subsys_prepare_cpus(void)
 
 static void test_reset_all(void)
 {
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     num_cpus = 4;
     log_capture_reset();
     stop_calls = 0;

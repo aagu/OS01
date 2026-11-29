@@ -33,7 +33,7 @@
 
 /* Mock / Real externs */
 extern uint32_t num_cpus;
-extern percpu_t percpu_data[NR_CPUS];
+extern percpu_t *percpu_data;
 extern task_t *user_init_task;
 extern int64_t user_init_pid;
 extern spinlock_T task_list_lock;
@@ -234,7 +234,8 @@ union task_union init_task_union;
 static task_t g_current;
 task_t *host_test_current = &g_current;
 uint32_t num_cpus = 2;
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 static unsigned mock_current_cpu = 0;
 void *arch_this_cpu_ptr(void) { return &percpu_data[mock_current_cpu]; }
 task_t *user_init_task = NULL;
@@ -331,7 +332,8 @@ static void reset_spawn_fixture(void)
     inject_locked_recheck_fail_cpu = -1;
     mock_vfs_bootstrap_active = false;
 
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     for (int i = 0; i < NR_CPUS; i++) {
         spin_init(&percpu_data[i].rq_lock);
     }

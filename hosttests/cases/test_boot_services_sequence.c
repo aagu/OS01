@@ -81,7 +81,8 @@ char _data = 0;
 char _rodata = 0;
 uint64_t _stack_start = 0x600000;
 
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 task_t *host_test_current = &init_task_union.task;
 
 /* Stubs */
@@ -165,7 +166,8 @@ static void reset_sequence_state(void)
     memset(last_fail_stage, 0, sizeof(last_fail_stage));
     memset(last_fail_comp, 0, sizeof(last_fail_comp));
     last_fail_rc = 0;
-    memset(&percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     memset(&init_task_union, 0, sizeof(init_task_union));
     memset(&init_mm, 0, sizeof(init_mm));
 }

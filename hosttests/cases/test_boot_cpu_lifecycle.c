@@ -23,8 +23,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #include <percpu/percpu.h>
+
+void *kzalloc(size_t size) { return size ? calloc(1, size) : NULL; }
 
 #include "test_framework.h"
 
@@ -95,6 +98,8 @@ static void construct_preserves_tail_layout(void)
 
 int main(void)
 {
+    assert_eq(0, percpu_alloc_table(NR_CPUS));
+    boot_cpu_test_base_install_calls = 0;
     construct_cpu_stays_offline();
     construct_preserves_tail_layout();
     printf("\ntest_boot_cpu_lifecycle: %d total, %d passed, %d failed\n",

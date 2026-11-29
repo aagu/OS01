@@ -1,10 +1,57 @@
 #include <percpu/percpu.h>
 #include <arch/cpu.h>
+#include <memory/slab.h>
+#include <errno.h>
 #include <stddef.h>
 #include <string.h>
 
-percpu_t percpu_data[NR_CPUS];
+static percpu_t bsp_boot_percpu;
+percpu_t *percpu_data = &bsp_boot_percpu;
+static uint32_t percpu_capacity = 1u;
 uint32_t num_cpus;
+
+uint32_t percpu_table_capacity(void)
+{
+    return __atomic_load_n(&percpu_capacity, __ATOMIC_ACQUIRE);
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((no_sanitize("kernel-address")))
+#endif
+void percpu_init_bsp_early(void)
+{
+    bsp_boot_percpu.cpu_id = 0u;
+    bsp_boot_percpu.self = (uint64_t)(uintptr_t)&bsp_boot_percpu;
+    __atomic_store_n(&percpu_data, &bsp_boot_percpu, __ATOMIC_RELEASE);
+    __atomic_store_n(&percpu_capacity, 1u, __ATOMIC_RELEASE);
+    arch_set_percpu_base(&bsp_boot_percpu);
+}
+
+int percpu_alloc_table(uint32_t discovered_cpus)
+{
+    if (discovered_cpus == 0u)
+        return -EINVAL;
+
+    percpu_t *table = kzalloc((size_t)discovered_cpus * sizeof(percpu_t));
+    if (!table)
+        return -ENOMEM;
+
+    for (uint32_t i = 0u; i < discovered_cpus; i++) {
+        table[i].cpu_id = i;
+        table[i].self = (uint64_t)(uintptr_t)&table[i];
+        rbtree_init(&table[i].run_queue);
+        table[i].rq_lock.lock = 1L;
+    }
+
+    uint32_t early_ack_gen = __atomic_load_n(&bsp_boot_percpu.tlb_ack_gen,
+                                             __ATOMIC_ACQUIRE);
+    __atomic_store_n(&table[0].tlb_ack_gen, early_ack_gen, __ATOMIC_RELEASE);
+
+    __atomic_store_n(&percpu_data, table, __ATOMIC_RELEASE);
+    __atomic_store_n(&percpu_capacity, discovered_cpus, __ATOMIC_RELEASE);
+    percpu_install_gs(0u);
+    return 0;
+}
 
 void percpu_install_gs(uint32_t cpu)
 {

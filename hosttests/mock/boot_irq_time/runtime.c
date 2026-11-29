@@ -24,7 +24,10 @@
 #include <string.h>
 #include <stdio.h>
 
-/* percpu_data/num_cpus come from the REAL percpu.c in the link. */
+/* percpu_data/num_cpus come from the REAL percpu.c in the link.
+ * boot2_percpu_reset() swaps percpu_data to this zeroed mock table so
+ * the reset itself stays side-effect-free for the GS-install spy. */
+static percpu_t mock_boot2_percpu[NR_CPUS];
 static unsigned selected_cpu;
 struct gate_struct IDT_Table[256];
 
@@ -43,6 +46,7 @@ void arch_local_irq_disable(void) { boot2_if_flag = 0; }
 
 apic_info_t apic_info;
 bool madt_lapic_bootable(uint32_t flags) { return (flags & 1u) != 0; }
+void *kzalloc(size_t size) { return size ? calloc(1, size) : NULL; }
 void lapic_eoi(void) {}
 /* accounting / lapic premeasure boundaries for time.c and tick.c */
 unsigned long boot2_account_tick_calls;
@@ -343,7 +347,13 @@ void *boot2_read_this_cpu(void) { return this_cpu(); }
 unsigned boot2_num_cpus(void) { return num_cpus; }
 void boot2_percpu_reset(void)
 {
-    memset(percpu_data, 0, sizeof(percpu_data));
+    /* Test scaffolding: restore the pre-change "fresh BSS" semantics —
+     * swap in a zeroed mock table WITHOUT going through
+     * percpu_alloc_table(), whose base install would corrupt the
+     * boot2_gs_installs "exactly once" spy.  Production
+     * x86_64_boot_percpu() allocates (and installs) its own table. */
+    percpu_data = mock_boot2_percpu;
+    memset(mock_boot2_percpu, 0, sizeof(mock_boot2_percpu));
     num_cpus = 0;
 }
 

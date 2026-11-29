@@ -37,8 +37,8 @@ void kasan_boot_entry(const struct boot_context *bootctx)
     // into the kernel image.  No shadow checks happen in this TU.
     kasan_boot_ctx_copy = *bootctx;
 
-    // Pre-seed the BSP GS base with the (static, zero-initialized)
-    // per-CPU array before ANY instrumented C runs.  Instrumented
+    // Install the BSP GS base from the static early slot (percpu.c's
+    // 1-slot bsp_boot_percpu) before ANY instrumented C runs.  Instrumented
     // per-CPU accesses shadow-check the GS-derived address: with GS=0
     // (the pre-percpu_init state) this_cpu() reads %gs:0 = low VA,
     // whose kernel-address shadow is non-canonical → #GP (observed in
@@ -52,8 +52,7 @@ void kasan_boot_entry(const struct boot_context *bootctx)
     // correct BSP id — until arch_boot_percpu() re-programs GS with the
     // real BSP base (its own late verify expects self == &percpu_data[0],
     // so the pre-seed is consistent with the boot contract).
-    percpu_data[0].self = (uint64_t)&percpu_data[0];
-    arch_set_percpu_base(&percpu_data[0]);
+    percpu_init_bsp_early();
 
     kernel_main(&kasan_boot_ctx_copy);
     for (;;)

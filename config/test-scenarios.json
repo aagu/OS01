@@ -2864,6 +2864,30 @@
       }
     },
     {
+      "id": "sched.percpu.dynamic",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "percpu",
+      "trigger": "host runner invokes test_percpu_dynamic.elf",
+      "assertions": [
+        "test_percpu_dynamic passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_percpu_dynamic"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_percpu_dynamic.c",
+        "selector": "test_percpu_dynamic",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying dynamic percpu_data pointer, early BSP slot, tlb_ack_gen migration, and unwind bounds"
+      }
+    },
+    {
       "id": "memory.pmm.basic",
       "owner": "host",
       "component": "memory",

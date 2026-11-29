@@ -16,8 +16,9 @@
  * the build, forcing the asm site to be updated alongside the C
  * definition.
  *
- * Verified by `nm | grep percpu_data` (size = NR_CPUS × PERCPU_DATA_SIZE
- * = 8 × 144 = 1152 bytes on this build).
+ * Verified by `nm | grep percpu_data` (an 8-byte pointer variable since
+ * the remove-nr-cpus P2 dynamic-table migration; the early slot it
+ * starts at is percpu.c's static bsp_boot_percpu).
  */
 #define PERCPU_DATA_SIZE  144
 /* Assembly GS-relative logical CPU index; checked against the C layout. */
@@ -115,8 +116,8 @@ _Static_assert(offsetof(percpu_t, tlb_ack_gen) == sizeof(percpu_t) - 4,
 _Static_assert(sizeof(percpu_t) == PERCPU_DATA_SIZE,
                "percpu_t size drift; update PERCPU_DATA_SIZE and asm stride sites");
 
-// Number of CPUs supported (from arch/cpu.h via task.h)
-extern percpu_t percpu_data[NR_CPUS];
+// Dynamic per-CPU table (initially points to static 1-slot bsp_boot_percpu)
+extern percpu_t *percpu_data;
 
 // Number of CPUs actually discovered from MADT (≤ NR_CPUS).
 // Published by x86_64_boot_percpu() (kernel/arch/x86_64/smp/boot.c)
@@ -147,6 +148,17 @@ static inline uint32_t cpu_id(void)
 }
 
 // ── Initialisation ─────────────────────────────────
+
+// Install the static 1-slot bsp_boot_percpu for early BSP execution
+// (non-instrumented for KASAN boot).
+void percpu_init_bsp_early(void);
+
+// Allocate the dynamic percpu_data table for discovered_cpus, migrate
+// early BSP fields (tlb_ack_gen), and switch BSP GS/TPIDR_EL1 to slot 0.
+int percpu_alloc_table(uint32_t discovered_cpus);
+
+// Return the current allocated capacity of percpu_data (1 in early BSP stage).
+uint32_t percpu_table_capacity(void);
 
 // Set up percpu_data[cpu] with the given APIC ID.
 // Does not install the runtime per-CPU pointer; call percpu_install_gs().

@@ -103,8 +103,13 @@ bool x86_unwind_resolve_stack(uintptr_t gs_base, uintptr_t sp,
         *high_out = 0;
     }
 
-    uintptr_t pcpu_base = (uintptr_t)&percpu_data[0];
-    uintptr_t pcpu_end = (uintptr_t)&percpu_data[NR_CPUS];
+    percpu_t *table = __atomic_load_n(&percpu_data, __ATOMIC_ACQUIRE);
+    uint32_t cap = percpu_table_capacity();
+    if (!table || cap == 0u) {
+        return false;
+    }
+    uintptr_t pcpu_base = (uintptr_t)table;
+    uintptr_t pcpu_end = (uintptr_t)(table + cap);
     if (gs_base < pcpu_base || gs_base >= pcpu_end) {
         return false;
     }
@@ -113,11 +118,11 @@ bool x86_unwind_resolve_stack(uintptr_t gs_base, uintptr_t sp,
         return false;
     }
     unsigned cpu = (unsigned)(delta / sizeof(percpu_t));
-    if (cpu >= NR_CPUS) {
+    if (cpu >= cap) {
         return false;
     }
 
-    const percpu_t *slot = &percpu_data[cpu];
+    const percpu_t *slot = &table[cpu];
     uint32_t online = __atomic_load_n(&slot->online, __ATOMIC_ACQUIRE);
 
     uintptr_t cand_low = 0;

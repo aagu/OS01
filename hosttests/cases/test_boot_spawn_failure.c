@@ -135,7 +135,8 @@ void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)
     task->thread->rip = (uintptr_t)&test_user_entry_sentinel;
 }
 union task_union init_task_union;
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 void enqueue_task(task_t *task, percpu_t *rq) { (void)task; (void)rq; }
 void sched_notify_remote(task_t *tsk) { (void)tsk; }
 int g_log_level = 0;
@@ -186,7 +187,8 @@ static void reset_spawn_test_state(void)
     vmm_free_user_map_calls = 0;
     inject_files_dup_fail = 0;
     mock_bootstrap_active = false;
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     percpu_data[0].online = 1;
     percpu_data[0].scheduler_ok = 1;
 }

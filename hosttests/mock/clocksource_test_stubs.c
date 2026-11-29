@@ -23,7 +23,8 @@ volatile uint64_t jiffies      = 0;
 uint64_t host_mock_cycle_freq  = 62500000ULL;   /* QEMU virt CNTP default */
 uint64_t host_mock_cycle_counter = 0;
 
-percpu_t percpu_data[1];
+static percpu_t mock_percpu_data[1];
+percpu_t *percpu_data = mock_percpu_data;
 
 uint64_t arch_cycle_freq(void)    { return host_mock_cycle_freq; }
 uint64_t arch_cycle_counter(void) { return host_mock_cycle_counter; }

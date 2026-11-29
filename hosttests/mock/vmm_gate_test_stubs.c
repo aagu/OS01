@@ -18,7 +18,8 @@ __attribute__((weak)) uint32_t num_cpus = 1;
 __attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
 __attribute__((weak)) void kfree(void *p) { free(p); }
 
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
 
 uint32_t dtb_cpu_count(void) { return 1; }
 

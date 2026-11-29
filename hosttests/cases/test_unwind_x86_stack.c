@@ -40,7 +40,9 @@ __asm__(
     "    .space 8\n"
 );
 
-percpu_t percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[NR_CPUS];
+percpu_t *percpu_data = mock_percpu_data;
+uint32_t percpu_table_capacity(void) { return NR_CPUS; }
 unsigned int TSS64_Table[26] __attribute__((aligned(16)));
 struct tss_struct init_tss[NR_CPUS];
 union task_union init_task_union __attribute__((aligned(32768)));
@@ -54,7 +56,8 @@ bool x86_unwind_load_pair(uintptr_t addr, struct unwind_frame *out)
 
 static void reset_fixtures(void)
 {
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     memset(TSS64_Table, 0, sizeof(TSS64_Table));
     memset(init_tss, 0, sizeof(init_tss));
     memset(&init_task_union, 0, sizeof(init_task_union));

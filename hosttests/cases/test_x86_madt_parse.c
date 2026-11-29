@@ -26,7 +26,10 @@
 /* ── Production environment doubles ── */
 uint32_t num_cpus = 0;
 uint32_t __boot_percpu_max = 8; /* NR_CPUS during P2 */
-percpu_t percpu_data[8];
+static percpu_t mock_percpu_data[8];
+percpu_t *percpu_data = mock_percpu_data;
+int percpu_alloc_table(uint32_t n) { (void)n; return 0; }
+uint32_t percpu_table_capacity(void) { return 8; }
 struct tss_struct init_tss[8];
 
 static uint64_t mock_apic_base_msr = DEFAULT_LAPIC_BASE | APIC_BASE_ENABLE;
@@ -228,7 +231,8 @@ static uint64_t build_acpi_with_madt(uint8_t *madt_buf, size_t madt_len,
 static void reset_state(void)
 {
     num_cpus = 0;
-    memset(percpu_data, 0, sizeof(percpu_data));
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
     memset(mock_mmio_page, 0, sizeof(mock_mmio_page));
     mock_apic_base_msr = (uint64_t)(uintptr_t)mock_mmio_page | APIC_BASE_ENABLE;
     mock_mmio_page[LAPIC_ID / 4] = 0;

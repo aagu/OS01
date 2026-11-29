@@ -108,10 +108,23 @@ void x86_64_boot_percpu(void)
         kpanic("percpu: BSP LAPIC ID %u not found in MADT\n", bsp_apic_id);
     }
 
+    uint32_t boot_cpus = 1u;
+    for (uint32_t i = 0; i < apic_info.lapic_count; i++) {
+        if (i == bsp_idx || !madt_lapic_bootable(apic_info.lapics[i].flags))
+            continue;
+        if (boot_cpus < NR_CPUS)
+            boot_cpus++;
+    }
+    if (percpu_alloc_table(boot_cpus) != 0) {
+        kpanic("SMP: failed to allocate percpu_data\n");
+    }
+
     percpu_init(0, apic_info.lapics[bsp_idx].apic_id);
     percpu_data[0].tss = &init_tss[0];
     percpu_data[0].tss_hw = arch_task_boot_state();
-    percpu_install_gs(0);
+    /* percpu_alloc_table() above already installed the BSP GS base at
+     * the table switch — the single install of BOOT-1 construction
+     * (pinned as "exactly once" by test_boot_irq_context). */
     /* BOOT-1: the BSP's own runtime online publication is the
      * ONLY place besides the AP paths where online is written.
      * percpu_init() deliberately leaves it 0 — a constructed
