@@ -736,8 +736,11 @@ void arch_boot_percpu(void)
     __atomic_store_n(&num_cpus, dtb_cpu_count(), __ATOMIC_RELEASE);
     {
         extern int sched_init_bsp_cpumask(uint32_t ncpus);
+        extern int tlb_shootdown_init(uint32_t ncpus);
         if (sched_init_bsp_cpumask(num_cpus) != 0)
             arch_early_panic("SMP: failed to allocate BSP cpumask\n");
+        if (tlb_shootdown_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate TLB shootdown buffers\n");
     }
     smp_starting_enter();
 }

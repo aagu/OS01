@@ -783,7 +783,8 @@ $(TEST_BLD)/test_aarch64_sched_tick.elf: \
 		$(TEST_BLD)/aarch64_sched_tick_production.o \
 		$(TEST_BLD)/aarch64_fair_production.o \
 		$(TEST_BLD)/aarch64_accounting_production.o \
-		$(TEST_BLD)/aarch64_sched_tick_rbtree.o
+		$(TEST_BLD)/aarch64_sched_tick_rbtree.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 .PHONY: test-aarch64-sched-tick-host
@@ -1397,7 +1398,7 @@ LINK_LDFLAGS_itimer-protocol = -lpthread
 
 # ── Dynamic cpumask_t unit tests (remove-nr-cpus Task 1) ────────
 CPUMASK_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
-	-include $(TEST_MOCK)/test_platform.h
+	-ffunction-sections -fdata-sections -include $(TEST_MOCK)/test_platform.h
 
 $(TEST_BLD)/cpumask_production.o: $(TESTS_DIR)/kernel/lib/cpumask.c
 	@mkdir -p $(TEST_BLD)

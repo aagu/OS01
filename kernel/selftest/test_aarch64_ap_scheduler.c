@@ -230,7 +230,7 @@ static uint64_t ap_cross_creator(uint64_t plan)
 /* ── before-release: runtime admission + pre-handoff work ─────────── */
 void test_aarch64_ap_scheduler_before_release(void)
 {
-    uint64_t accepted = aarch64_smp_accepted_mask();
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
     int list_before = task_list_count_now();
     uint32_t rq_before = percpu_data[0].nr_running;
 
@@ -242,7 +242,7 @@ void test_aarch64_ap_scheduler_before_release(void)
      * published scheduler_ok: the constructor must refuse it. */
     bool have_ap = false;
     for (uint32_t cpu = 1; cpu < num_cpus; ++cpu) {
-        if (!((accepted >> cpu) & 1ULL))
+        if (!accepted || !cpumask_test(cpu, accepted))
             continue;
         have_ap = true;
         if (kernel_thread_on_cpu(ap_reap_worker, 0, cpu) == -EINVAL)
@@ -543,9 +543,10 @@ int test_aarch64_ap_scheduler_cases(void)
 #ifdef AARCH64_AP_SCHED_TEST_AP
 void test_aarch64_ap_scheduler_run(void)
 {
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
     serial_printk("[ap-sched] START phase=ap cpus=%u accepted_mask=%lu\n",
                   (unsigned)num_cpus,
-                  (unsigned long)aarch64_smp_accepted_mask());
+                  (unsigned long)((accepted && accepted->bits) ? accepted->bits[0] : 0UL));
     int failed = test_aarch64_ap_scheduler_cases();
     int end_failed = selftest_end_run();
     serial_printk("[ap-sched] END phase=ap failed=%u\n",

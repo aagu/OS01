@@ -44,7 +44,7 @@ void aarch64_sched_kick(unsigned cpu)
 #ifdef __aarch64__
     __asm__ __volatile__("dsb ishst" ::: "memory");
 #endif
-    ipi_broadcast(IPI_VECTOR_RESCHED, 1ULL << cpu);
+    ipi_send_logical(IPI_VECTOR_RESCHED, cpu);
 }
 
 void arch_sched_notify_remote(unsigned cpu)

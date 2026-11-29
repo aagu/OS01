@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include <config/limits.h>
+#include <lib/cpumask.h>
 
 /* Short-circuit the heavy kernel headers tlb.c pulls in. */
 #define _KERNEL_PERCPU_H
@@ -83,7 +84,7 @@ static inline void arch_cpu_pause(void) { tlb_mock_cycles += 100000000ULL; }
  * the test TU's mock — tlb.c only calls it. */
 #define IPI_VECTOR_TLB      0x40
 #define IPI_VECTOR_RESCHED  0x41
-void ipi_broadcast(uint32_t vector, uint64_t target_mask);
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask);
 
 /* arch_flush_tlb_all: recorded by the test TU. */
 extern uint32_t tlb_mock_local_flushes;

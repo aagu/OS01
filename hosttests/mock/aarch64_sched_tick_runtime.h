@@ -186,7 +186,7 @@ static inline mock_percpu_t *mock_this_cpu(void) { return mock_sched_this_cpu; }
 
 /* ── Admission mask (the CPU boundary) ─────────────────────────── */
 extern uint64_t mock_accepted_mask;
-uint64_t aarch64_smp_accepted_mask(void);
+const cpumask_t *aarch64_smp_accepted_mask(void);
 
 /* ── Production interfaces under test ──────────────────────────── */
 void update_curr(task_t *task);
@@ -292,7 +292,7 @@ void aarch64_timer_mock_reset(void);
 #include <string.h>
 
 mock_percpu_t percpu_data[NR_CPUS];
-uint32_t num_cpus = 1;
+uint32_t num_cpus = NR_CPUS;
 mock_percpu_t *mock_sched_this_cpu;
 task_t *mock_sched_current;
 int mock_current_reads;
@@ -361,9 +361,10 @@ void mock_assert_failed(const char *expr, const char *file, int line)
     printf("  [ASSERT] %s:%d: %s\n", file, line, expr ? expr : "?");
 }
 
-uint64_t aarch64_smp_accepted_mask(void)
+static cpumask_t mock_accepted_cpumask = { .bits = &mock_accepted_mask };
+const cpumask_t *aarch64_smp_accepted_mask(void)
 {
-    return mock_accepted_mask;
+    return &mock_accepted_cpumask;
 }
 
 /* ── Machine boundary ──────────────────────────────────────────── */

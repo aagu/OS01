@@ -5303,6 +5303,19 @@
       }
     },
     {
+      "id": "test_tlb_shootdown_cpumask",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.tlb.cpumask"
+      ],
+      "link": "tlb-shootdown-cpumask",
+      "source": "hosttests/cases/test_tlb_shootdown_cpumask.c"
+    },
+    {
       "id": "test_trace_symbols",
       "layer": "host",
       "subsystem": "intr",

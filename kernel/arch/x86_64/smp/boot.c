@@ -39,6 +39,7 @@
 #include <time/clockevent.h>
 #include <sched/accounting.h>
 #include <sched/internal.h>
+#include <memory/tlb.h>
 #include <subsys/subsys.h>
 #include <arch/subsys.h>
 #include <arch/x86_64/platform/boot_irq.h>
@@ -128,6 +129,8 @@ void x86_64_boot_percpu(void)
     num_cpus = cpu_idx;
     if (sched_init_bsp_cpumask(num_cpus) != 0)
         kpanic("SMP: failed to allocate BSP cpumask\n");
+    if (tlb_shootdown_init(num_cpus) != 0)
+        kpanic("SMP: failed to allocate TLB shootdown buffers\n");
 }
 
 void arch_boot_smp_prepare(void)

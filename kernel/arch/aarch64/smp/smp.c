@@ -12,6 +12,8 @@
  */
 #include <stdint.h>
 #include <errno.h>
+#include <string.h>
+#include <memory/slab.h>
 #include <arch/aarch64/page_table_selftest.h>
 #include <stdbool.h>
 #include <arch/aarch64/dtb.h>
@@ -60,6 +62,16 @@ static void a64_smp_status_progress(uint32_t requested,
                 cpumask_set(id, &a64_smp_status.online_mask);
         }
     }
+}
+
+static void a64_smp_status_progress_mask(uint32_t requested,
+                                         uint32_t online,
+                                         const cpumask_t *mask)
+{
+    a64_smp_status.requested = requested;
+    a64_smp_status.online = online;
+    if (a64_smp_status.online_mask.bits != NULL && mask && mask->bits != NULL)
+        cpumask_copy(&a64_smp_status.online_mask, mask);
 }
 
 /* Record a failed AP bring-up and hand the negative errno to the
@@ -137,16 +149,17 @@ int aarch64_smp_publish_boot(const struct aarch64_topology *topology,
 }
 
 /* Preserve the frozen result for post-boot debugger diagnostics too. */
-static volatile struct smp_boot_result boot_result;
+static struct smp_boot_result boot_result;
+static cpumask_t a64_accepted_mask_storage;
+static const cpumask_t *a64_accepted_mask_published;
 
 /* The frozen boot ACK mask.  arch_smp_boot_aps publishes it exactly once
  * (release store) BEFORE any AP can poll the release gate; readers
  * acquire.  There is deliberately no lazy-init fallback: an unwritten
  * static result must never be returned. */
-uint64_t aarch64_smp_accepted_mask(void)
+const cpumask_t *aarch64_smp_accepted_mask(void)
 {
-    return (uint64_t)__atomic_load_n(&boot_result.online_mask,
-                                     __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&a64_accepted_mask_published, __ATOMIC_ACQUIRE);
 }
 
 static uint64_t boot_counter(void *ctx)
@@ -262,9 +275,36 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
         .online_acquire = boot_online, .command_release = boot_command,
         .relax = boot_relax,
     };
-    struct smp_boot_result result;
-    int status = smp_boot_run(topology, secondary_start_addr(), hz, &ops, &result);
+    if ((boot_result.online_mask.bits == NULL &&
+         cpumask_alloc_n(&boot_result.online_mask, cpu_count) != 0) ||
+        (boot_result.psci_rc == NULL &&
+         (boot_result.psci_rc = kzalloc((size_t)cpu_count * sizeof(int32_t))) == NULL) ||
+        (boot_result.failure == NULL &&
+         (boot_result.failure = kzalloc((size_t)cpu_count * sizeof(enum smp_failure))) == NULL) ||
+        (a64_accepted_mask_storage.bits == NULL &&
+         cpumask_alloc_n(&a64_accepted_mask_storage, cpu_count) != 0)) {
+        return a64_smp_fail(0, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+    }
+
+    struct smp_boot_result result = {0};
+    if (cpumask_alloc_n(&result.online_mask, cpu_count) != 0 ||
+        (result.psci_rc = kzalloc((size_t)cpu_count * sizeof(int32_t))) == NULL ||
+        (result.failure = kzalloc((size_t)cpu_count * sizeof(enum smp_failure))) == NULL) {
+        cpumask_free(&result.online_mask);
+        kfree(result.psci_rc);
+        kfree(result.failure);
+        return a64_smp_fail(0, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+    }
+
+    struct smp_boot_topology_view topo_view = {
+        .mpidr = topology->mpidr,
+        .cpu_count = topology->cpu_count,
+    };
+    int status = smp_boot_run(&topo_view, secondary_start_addr(), hz, &ops, &result);
     if (status < 0) {
+        cpumask_free(&result.online_mask);
+        kfree(result.psci_rc);
+        kfree(result.failure);
         /* smp_boot_run() rejects invalid input before it fills @result,
          * so the only state known here is the BSP-anchored attempt. */
         return a64_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
@@ -273,13 +313,12 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     /* @result is filled from here on: it carries the CPUs whose boot
      * ACK the BSP actually observed.  Publish that as the attempt's
      * progress before any failure below is reported. */
-    a64_smp_status_progress(cpu_count, result.online,
-                            (uint64_t)result.online_mask);
+    a64_smp_status_progress_mask(cpu_count, result.online, &result.online_mask);
 
     for (uint32_t id = 0; id < result.requested; ++id) {
         log_info("[smp] cpu=");
         kputu(id);
-        if (result.online_mask & (UINT32_C(1) << id)) {
+        if (cpumask_test(id, &result.online_mask)) {
             log_info(" online mpidr=0x");
             kputx(topology->mpidr[id]);
         } else {
@@ -303,19 +342,45 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
      * page-table probe downgrade, no continuation with fewer cores. */
     if (status != 0) {
         for (uint32_t id = 0; id < result.requested; ++id) {
-            if (result.failure[id] == SMP_FAILURE_CPU_ON)
-                return a64_smp_fail(id, SMP_STAGE_ACTIVATE,
-                                    (int32_t)result.psci_rc[id], -EIO);
-            if (result.failure[id] == SMP_FAILURE_TIMEOUT)
+            if (result.failure[id] == SMP_FAILURE_CPU_ON) {
+                int32_t psci_rc = result.psci_rc[id];
+                cpumask_free(&result.online_mask);
+                kfree(result.psci_rc);
+                kfree(result.failure);
+                return a64_smp_fail(id, SMP_STAGE_ACTIVATE, psci_rc, -EIO);
+            }
+            if (result.failure[id] == SMP_FAILURE_TIMEOUT) {
+                cpumask_free(&result.online_mask);
+                kfree(result.psci_rc);
+                kfree(result.failure);
                 return a64_smp_fail(id, SMP_STAGE_ONLINE,
                                     -ETIMEDOUT, -ETIMEDOUT);
+            }
         }
+        cpumask_free(&result.online_mask);
+        kfree(result.psci_rc);
+        kfree(result.failure);
         return a64_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
     }
 
-    boot_result = result;
+    boot_result.requested = result.requested;
+    boot_result.online = result.online;
+    cpumask_copy(&boot_result.online_mask, &result.online_mask);
+    memcpy(boot_result.psci_rc, result.psci_rc,
+           (size_t)cpu_count * sizeof(int32_t));
+    memcpy(boot_result.failure, result.failure,
+           (size_t)cpu_count * sizeof(enum smp_failure));
+
+    cpumask_copy(&a64_accepted_mask_storage, &result.online_mask);
+    __atomic_store_n(&a64_accepted_mask_published, &a64_accepted_mask_storage,
+                     __ATOMIC_RELEASE);
+
+    cpumask_free(&result.online_mask);
+    kfree(result.psci_rc);
+    kfree(result.failure);
+
     aarch64_page_table_probe_finish(true);
-    log_summary(cpu_count, result.online);
+    log_summary(cpu_count, boot_result.online);
     return 0;
 }
 

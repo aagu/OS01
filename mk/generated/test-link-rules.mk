@@ -210,6 +210,12 @@ $(TEST_BLD)/test_timekeeping.o: $(TEST_CASES)/test_timekeeping.c
 $(TEST_BLD)/test_timekeeping.elf: $(TEST_BLD)/test_timekeeping.o $(LINK_GROUP_timekeeping)
 	$(HOST_CC) $(LINK_LDFLAGS_timekeeping) -o $@ $^
 
+$(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpumask.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tlb-shootdown-cpumask)),$(LINK_CFLAGS_tlb-shootdown-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_tlb_shootdown_cpumask.elf: $(TEST_BLD)/test_tlb_shootdown_cpumask.o $(LINK_GROUP_tlb-shootdown-cpumask)
+	$(HOST_CC) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
+
 $(TEST_BLD)/test_uefi_boot_config.o: $(TEST_CASES)/test_uefi_boot_config.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_uefi-boot-config)),$(LINK_CFLAGS_uefi-boot-config),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

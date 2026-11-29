@@ -877,7 +877,7 @@ test_vmm_prot_none: $(TEST_BLD)/test_vmm_prot_none.elf
 
 # TLB shootdown infrastructure & ack wraparound
 TLB_SD_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)
-TLB_SD_PROD_CFLAGS := $(TLB_SD_HOST_CFLAGS) \
+TLB_SD_PROD_CFLAGS := $(TLB_SD_HOST_CFLAGS) $(LIBC_INC) \
                       -include $(TEST_MOCK)/tlb_test_runtime.h
 
 $(TEST_BLD)/tlb_production.o: $(TESTS_DIR)/kernel/memory/tlb.c \
@@ -893,7 +893,8 @@ $(TEST_BLD)/test_vmm_ack_wraparound.o: \
 
 $(TEST_BLD)/test_vmm_ack_wraparound.elf: \
 		$(TEST_BLD)/test_vmm_ack_wraparound.o \
-		$(TEST_BLD)/tlb_production.o
+		$(TEST_BLD)/tlb_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_vmm_ack_wraparound
@@ -1231,3 +1232,24 @@ LINK_GROUP_aarch64-pcie-ecam := \
 .PHONY: test-aarch64-pcie-ecam
 test-aarch64-pcie-ecam: $(TEST_BLD)/test_aarch64_pcie_ecam.elf
 	$<
+
+# ── Dynamic TLB shootdown + PSCI boot cpumask tests (Task 3) ───
+TLB_CPUMASK_CFLAGS := $(HOST_CFLAGS) -DNR_CPUS=128 \
+	-include $(TEST_MOCK)/tlb_test_runtime.h \
+	$(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+
+$(TEST_BLD)/tlb_cpumask_tlb.o: $(TESTS_DIR)/kernel/memory/tlb.c \
+		$(TEST_MOCK)/tlb_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(TLB_CPUMASK_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/tlb_cpumask_smp_boot_core.o: $(TESTS_DIR)/kernel/arch/aarch64/smp/smp_boot_core.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DNR_CPUS=128 $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
+LINK_CFLAGS_tlb-shootdown-cpumask = $(TLB_CPUMASK_CFLAGS) \
+	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED
+LINK_GROUP_tlb-shootdown-cpumask := \
+	$(TEST_BLD)/tlb_cpumask_tlb.o \
+	$(TEST_BLD)/tlb_cpumask_smp_boot_core.o \
+	$(TEST_BLD)/cpumask_production.o

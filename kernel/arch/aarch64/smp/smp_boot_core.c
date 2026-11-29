@@ -1,12 +1,13 @@
 #include <arch/aarch64/smp_boot_core.h>
 
-int smp_boot_run(const struct aarch64_topology *topology,
+int smp_boot_run(const struct smp_boot_topology_view *topology,
                  uint64_t entry_pa, uint64_t counter_hz,
                  const struct smp_boot_ops *ops,
                  struct smp_boot_result *result)
 {
-    if (!topology || !ops || !result || !topology->cpu_count ||
-        topology->cpu_count > AARCH64_BOOT_MAX_CPUS || !entry_pa ||
+    if (!topology || !topology->mpidr || !topology->cpu_count ||
+        !ops || !result || !result->online_mask.bits ||
+        !result->psci_rc || !result->failure || !entry_pa ||
         !counter_hz || counter_hz > UINT64_MAX / 2 || !ops->counter ||
         !ops->cpu_on || !ops->online_acquire || !ops->command_release ||
         !ops->relax)
@@ -20,8 +21,11 @@ int smp_boot_run(const struct aarch64_topology *topology,
 
     result->requested = topology->cpu_count;
     result->online = 1;
-    result->online_mask = 1;
-    for (uint32_t id = 0; id < AARCH64_BOOT_MAX_CPUS; ++id) {
+    uint32_t nw = (topology->cpu_count + 63u) / 64u;
+    for (uint32_t w = 0; w < nw; ++w)
+        result->online_mask.bits[w] = 0ULL;
+    result->online_mask.bits[0] = 1ULL;
+    for (uint32_t id = 0; id < topology->cpu_count; ++id) {
         result->psci_rc[id] = 0;
         result->failure[id] = SMP_FAILURE_NONE;
     }
@@ -46,7 +50,7 @@ int smp_boot_run(const struct aarch64_topology *topology,
             }
             if (ops->online_acquire(ops->ctx, id)) {
                 ++result->online;
-                result->online_mask |= UINT32_C(1) << id;
+                result->online_mask.bits[id / 64u] |= (UINT64_C(1) << (id % 64u));
                 break;
             }
             ops->relax(ops->ctx);

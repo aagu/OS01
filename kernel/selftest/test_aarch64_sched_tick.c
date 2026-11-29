@@ -524,8 +524,8 @@ bool aarch64_sched_tick_idle_work(uint64_t *out)
  * remote case needs the BSP to be woken by a remote SGI explicitly. */
 bool aarch64_sched_tick_send_sgi_work(uint64_t *out)
 {
-    ipi_broadcast(IPI_VECTOR_RESCHED, 1ULL << 0);
-    ipi_broadcast(IPI_VECTOR_TLB, 1ULL << 0);
+    ipi_send_logical(IPI_VECTOR_RESCHED, 0);
+    ipi_send_logical(IPI_VECTOR_TLB, 0);
     if (out)
         *out = 1;
     return true;
@@ -553,7 +553,7 @@ static void tick_measure_remote_ap(unsigned cpu)
 
     /* A real resched SGI to the target plus a TLB shootdown: the
      * target must acknowledge the SGI4 and the SGI3 TLB ack. */
-    ipi_broadcast(IPI_VECTOR_RESCHED, 1ULL << cpu);
+    ipi_send_logical(IPI_VECTOR_RESCHED, cpu);
     tlb_shootdown();
 
     /* Wait for the three independent proofs of life: the SGI4 entry,
@@ -688,11 +688,11 @@ static bool tick_wait_rq_empty(unsigned cpu, uint64_t deadline)
  * itself, never an unadmitted CPU).  NR_CPUS means "no peer". */
 static unsigned tick_remote_peer(void)
 {
-    uint64_t accepted = aarch64_smp_accepted_mask();
-    for (unsigned cpu = 1; cpu < NR_CPUS; ++cpu) {
-        if (!((accepted >> cpu) & 1ULL))
-            continue;
-        if (cpu >= num_cpus)
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
+    if (!accepted)
+        return NR_CPUS;
+    for (unsigned cpu = 1; cpu < num_cpus; ++cpu) {
+        if (!cpumask_test(cpu, accepted))
             continue;
         return cpu;
     }
@@ -845,8 +845,10 @@ void test_aarch64_sched_tick_run(void)
 
     memset((void *)g_slot, 0, sizeof(g_slot));
 
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
     log_info("[sched-tick] START cpus=%u accepted_mask=%lu\n",
-             (unsigned)cpus, (unsigned long)aarch64_smp_accepted_mask());
+             (unsigned)cpus,
+             (unsigned long)((accepted && accepted->bits) ? accepted->bits[0] : 0UL));
 
     for (unsigned cpu = 0; cpu < cpus; ++cpu)
         tick_run_cpu(cpu);

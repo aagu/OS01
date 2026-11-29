@@ -74,10 +74,10 @@ __attribute__((noreturn)) static void ap_sched_fatal(const char *reason,
 /* ── BSP: construct the permanent AP idles (boot stack, no current) ── */
 void aarch64_ap_sched_prepare(void)
 {
-    uint64_t accepted = aarch64_smp_accepted_mask();
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
 
-    for (uint32_t cpu = 1; cpu < NR_CPUS; ++cpu) {
-        if (!((accepted >> cpu) & 1ULL))
+    for (uint32_t cpu = 1; cpu < num_cpus; ++cpu) {
+        if (!accepted || !cpumask_test(cpu, accepted))
             continue;
         task_t *idle = ap_idle_task(cpu);
         thread_t *ctx = ap_idle_thread_ctx(cpu);
@@ -139,7 +139,8 @@ bool aarch64_ap_sched_released(uint32_t cpu)
         return false;
     /* The gate alone is not admission: a CPU outside the frozen boot
      * ACK mask stays in its old work loop forever. */
-    return (aarch64_smp_accepted_mask() >> cpu) & 1ULL;
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
+    return accepted != NULL && cpumask_test(cpu, accepted);
 }
 
 /* ── AP: leave the work stack through the validating trampoline ────── */
@@ -230,7 +231,7 @@ void aarch64_ap_idle_handoff(uint32_t cpu)
 /* ── BSP: open the gate, then wait for every accepted AP ───────────── */
 void aarch64_ap_sched_release(void)
 {
-    uint64_t accepted = aarch64_smp_accepted_mask();
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
 
     /* IRQs on and no lock held while polling: the wait must not
      * deadlock against an AP that needs the BSP to make progress. */
@@ -238,8 +239,8 @@ void aarch64_ap_sched_release(void)
     arch_local_irq_enable();
     __atomic_store_n(&ap_release_gate, 1, __ATOMIC_RELEASE);
 
-    for (uint32_t cpu = 1; cpu < NR_CPUS; ++cpu) {
-        if (!((accepted >> cpu) & 1ULL))
+    for (uint32_t cpu = 1; cpu < num_cpus; ++cpu) {
+        if (!accepted || !cpumask_test(cpu, accepted))
             continue;
         uint64_t freq = arch_cycle_freq();
         uint64_t deadline = arch_cycle_counter() + (freq ? 2 * freq : 0);

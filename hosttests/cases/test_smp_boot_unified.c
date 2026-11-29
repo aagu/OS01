@@ -849,9 +849,9 @@ static void test_aarch64_arch_progress_fill_source_contract(void)
      * smp_boot_run() leaves @result untouched on its -1 return, so the
      * guard must return before @result is ever read. */
     assert_order(src, "if (status < 0)",
-                 "a64_smp_status_progress(cpu_count, result.online");
+                 "a64_smp_status_progress_mask(cpu_count, result.online");
     assert_between(src, "if (status < 0)",
-                   "a64_smp_status_progress(cpu_count, result.online",
+                   "a64_smp_status_progress_mask(cpu_count, result.online",
                    "return a64_smp_fail(");
 
     free(src);

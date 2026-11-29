@@ -451,7 +451,7 @@ static int work_case(unsigned cpu)
 static int sgi_case(void)
 {
     /* Drain every sender's work/SGI before sampling the real trace counters. */
-    ipi_broadcast(IPI_VECTOR_RESCHED, 1);
+    ipi_send_logical(IPI_VECTOR_RESCHED, 0);
     if (!wait_value(&entries[0], 1, false)) return -1;
     for (unsigned cpu = 1; cpu < num_cpus; ++cpu)
         if (!complete_work(cpu, submit_next(cpu, WORK_BARRIER))) return -1;
@@ -475,8 +475,10 @@ void test_aarch64_ap_scheduler_wake_run(void)
     /* Complete the one-shot ready handoff before the inherited work cases. */
     for (unsigned cpu = 1; cpu < num_cpus; ++cpu)
         ready_ok[cpu] = complete_work(cpu, ready_seq[cpu]);
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
     serial_printk("[ap-sched] START phase=wake cpus=%u accepted_mask=%lu\n",
-                  num_cpus, aarch64_smp_accepted_mask());
+                  num_cpus,
+                  (unsigned long)((accepted && accepted->bits) ? accepted->bits[0] : 0UL));
     int failed = test_aarch64_ap_scheduler_cases();
     int results[6] = {0};
     if (num_cpus == 1) {

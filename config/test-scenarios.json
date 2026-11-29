@@ -3595,6 +3595,78 @@
       }
     },
     {
+      "id": "sched.cpumask.basic",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "cpumask",
+      "trigger": "host runner invokes test_cpumask.elf",
+      "assertions": [
+        "test_cpumask passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_cpumask"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_cpumask.c",
+        "selector": "test_cpumask",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying dynamic cpumask_t bitmap operations"
+      }
+    },
+    {
+      "id": "sched.cpumask.task",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "cpumask",
+      "trigger": "host runner invokes test_sched_cpumask.elf",
+      "assertions": [
+        "test_sched_cpumask passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_sched_cpumask"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sched_cpumask.c",
+        "selector": "test_sched_cpumask",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying scheduler task allowed_cpus cpumask_t migration"
+      }
+    },
+    {
+      "id": "memory.tlb.cpumask",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "tlb",
+      "trigger": "host runner invokes test_tlb_shootdown_cpumask.elf",
+      "assertions": [
+        "test_tlb_shootdown_cpumask passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_tlb_shootdown_cpumask"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_tlb_shootdown_cpumask.c",
+        "selector": "test_tlb_shootdown_cpumask",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying TLB shootdown cpumask_t target mask"
+      }
+    },
+    {
       "id": "terminal.user.log",
       "owner": "host",
       "component": "terminal",

@@ -100,8 +100,8 @@ bool aarch64_sched_tick_start(void)
 
     /* Admission: only an accepted CPU owns a local tick.  CPU0 is
      * always part of the accepted mask. */
-    uint64_t accepted = aarch64_smp_accepted_mask();
-    if (!((accepted >> cpu) & 1ULL))
+    const cpumask_t *accepted = aarch64_smp_accepted_mask();
+    if (!accepted || !cpumask_test(cpu, accepted))
         return false;
 
     /* The runqueue must already carry this CPU's idle task: the tick

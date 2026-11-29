@@ -81,11 +81,12 @@ void ipi_send(uint32_t dest_apic_id, uint8_t vector)
     lapic_write(LAPIC_ICR_LOW, (uint32_t)vector | ICR_DEST_PHYSICAL);
 }
 
-void ipi_broadcast(uint32_t vector, uint64_t target_mask)
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
 {
-    for (uint32_t i = 0; i < num_cpus; i++) {
-        if (!(target_mask & (1UL << i)))
-            continue;
+    if (!target_mask || !target_mask->bits)
+        return;
+    uint32_t i;
+    for_each_cpu(i, target_mask) {
         /* BOOT-1: acquire — a target's readiness publication must be
          * visible before the IPI aims at it.  ipi_broadcast stays a
          * vector-generic transport: ipi_ready gating is the callers'

@@ -199,7 +199,7 @@ static void suite_multi_core_non_identity(void)
     assert_eq((uint8_t)0x00, gic_target_bit_get(2));
 
     /* logical mask 3 (cpu0 | cpu1) -> SGIR targets 0x04 | 0x02 = 0x06 */
-    ipi_broadcast(IPI_VECTOR_TLB, 3u);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 3u } });
     assert_eq((uint32_t)(3u | (0x06u << 16)), gicd_mock[M_GICD_SGIR / 4]);
 }
 
@@ -313,14 +313,14 @@ static void suite_mask_out_of_range_guard(void)
     gic_target_bit_init(0);
 
     /* in-range mask 正常发送，不触发 hook */
-    ipi_broadcast(IPI_VECTOR_TLB, 0x1);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x1 } });
     assert_eq((uint32_t)(3u | (0x01u << 16)), gicd_mock[M_GICD_SGIR / 4]);
 
     /* bit >= AARCH64_BOOT_MAX_CPUS：hook 触发，SGIR 不写 */
     mock_reset();
     if (setjmp(oor_jb) == 0) {
         oor_armed = 1;
-        ipi_broadcast(IPI_VECTOR_TLB, UINT64_C(1) << 63);
+        ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ UINT64_C(1) << 63 } });
         oor_armed = 0;
         assert_true(0);
     } else {

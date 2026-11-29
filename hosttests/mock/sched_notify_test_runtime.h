@@ -374,7 +374,8 @@ void ipi_send(uint32_t dest_apic_id, uint8_t vector);
 
 /* aarch64 broadcast surface (spy in the test TU; the REAL ipi.c is
  * exercised by the resched-sgi transport test). */
-void ipi_broadcast(uint32_t vector, uint64_t target_mask);
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask);
+void ipi_send_logical(uint32_t vector, uint32_t cpu);
 
 /* ── Log surface (counting spies in the test TU) ──────────────── */
 void mock_log_err_impl(const char *fmt, ...);
@@ -522,16 +523,26 @@ int mock_ipi_broadcast_calls;
 uint32_t mock_broadcast_vector;
 uint64_t mock_broadcast_mask;
 uint64_t mock_broadcast_need_at_call;   /* dst need_resched snapshot */
-void ipi_broadcast(uint32_t vector, uint64_t target_mask)
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
 {
+    uint64_t m = (target_mask && target_mask->bits) ? target_mask->bits[0] : 0ULL;
     mock_ipi_broadcast_calls++;
     mock_broadcast_vector = vector;
-    mock_broadcast_mask = target_mask;
-    if (target_mask && (target_mask & (target_mask - 1)) == 0) {
-        unsigned c = __builtin_ctzll(target_mask);
+    mock_broadcast_mask = m;
+    if (m && (m & (m - 1)) == 0) {
+        unsigned c = __builtin_ctzll(m);
         if (c < NR_CPUS)
             mock_broadcast_need_at_call = percpu_data[c].need_resched;
     }
+}
+
+void ipi_send_logical(uint32_t vector, uint32_t cpu)
+{
+    mock_ipi_broadcast_calls++;
+    mock_broadcast_vector = vector;
+    mock_broadcast_mask = (cpu < 64u) ? (1ULL << cpu) : 0ULL;
+    if (cpu < NR_CPUS)
+        mock_broadcast_need_at_call = percpu_data[cpu].need_resched;
 }
 
 /* ── x86 IPI spy ── */

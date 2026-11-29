@@ -417,7 +417,11 @@ static int section_partial_mask(void)
 
     /* Direct broadcast — deliberately NOT tlb_shootdown(), so the
      * mask (not the target-set builder) decides who is hit. */
-    ipi_broadcast(IPI_VECTOR_TLB, (UINT64_C(1) << 1) | (UINT64_C(1) << 2));
+    {
+        uint64_t m = (UINT64_C(1) << 1) | (UINT64_C(1) << 2);
+        cpumask_t mask = { .bits = &m };
+        ipi_broadcast(IPI_VECTOR_TLB, &mask);
+    }
 
     struct gen_ctx c1 = { 1, g1 + 1 };
     struct gen_ctx c2 = { 2, g2 + 1 };

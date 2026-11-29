@@ -49,12 +49,13 @@ def check_benchmark(tmp):
 #include <stdio.h>
 #include <string.h>
 #define _ARCH_CPU_H
+#define _ARCH_SPINLOCK_H
 #define _ARCH_AARCH64_SPINLOCK_H
 #define _ARCH_AARCH64_BOOT_PERCPU_H
 #define _ARCH_AARCH64_GIC_H
+typedef struct { unsigned long lock; } spinlock_T;
 #include <arch/aarch64/boot_offsets.h>
 #define NR_CPUS 8
-typedef struct { unsigned long lock; } spinlock_T;
 static spinlock_T bench_lock;
 static uint32_t benchmark_total, done[8], online[8], commands[8];
 static uint32_t active_count, missing_done, lost_increment, pauses, final_locks;
@@ -168,7 +169,7 @@ int main(void)
     runner.write_text(source)
     executable = tmp / "benchmark_runner"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
-                    "-Werror", "-I.", "-Ikernel/include", str(runner),
+                    "-Werror", "-I.", "-Ikernel/include", "-Ilibc/include", str(runner),
                     "-o", str(executable)], cwd=ROOT, check=True)
     subprocess.run([str(executable)], check=True)
 
@@ -197,7 +198,7 @@ def check_build_controls():
                                   ("x86_64-clang", "1", False)):
         result = subprocess.run(["make", "-n", "PROFILE=" + profile,
                                  "AARCH64_SMP_TEST_NO_ACK_CPU=" + value,
-                                 "test-aarch64-uefi-smp-no-ack"],
+                                 "test-aarch64", "MODE=no-ack"],
                                 cwd=ROOT, text=True, capture_output=True)
         assert (result.returncode == 0) == valid, result.stderr
         if valid:
@@ -267,13 +268,11 @@ static void relax(void *ctx)
     struct fake *f = ctx;
     assert(++f->elapsed < 2000); /* catch an unbounded wait without wall time */
 }
-static struct aarch64_topology topology(uint32_t count)
+static void fill_mpidr(uint64_t *mpidr, uint32_t count)
 {
-    struct aarch64_topology t = {.cpu_count=count};
-    t.mpidr[0] = 0x100;
-    t.mpidr[1] = UINT64_C(0x0000000100000000); /* Aff3 survives CPU_ON */
-    for (uint32_t i = 2; i < count; ++i) t.mpidr[i] = i;
-    return t;
+    mpidr[0] = 0x100;
+    mpidr[1] = UINT64_C(0x0000000100000000); /* Aff3 survives CPU_ON */
+    for (uint32_t i = 2; i < count; ++i) mpidr[i] = i;
 }
 static struct smp_boot_ops ops(struct fake *f)
 {
@@ -282,9 +281,11 @@ static struct smp_boot_ops ops(struct fake *f)
 static int run(struct fake *f, uint32_t count, uint64_t hz,
                struct smp_boot_result *r)
 {
-    struct aarch64_topology t = topology(count);
+    uint64_t mpidr[16] = {0};
+    fill_mpidr(mpidr, count);
+    struct smp_boot_topology_view tv = { .mpidr = mpidr, .cpu_count = count };
     struct smp_boot_ops o = ops(f);
-    return smp_boot_run(&t, 0x40080c00, hz, &o, r);
+    return smp_boot_run(&tv, 0x40080c00, hz, &o, r);
 }
 static void commands_are(struct fake *f, uint32_t count, uint32_t expected)
 {
@@ -298,12 +299,19 @@ static void commands_are(struct fake *f, uint32_t count, uint32_t expected)
 int main(void)
 {
     struct fake f = {0};
-    struct smp_boot_result r;
+    uint64_t r_mask_words[2] = {0, 0};
+    int32_t r_psci_rc[16] = {0};
+    enum smp_failure r_failure[16] = {0};
+    struct smp_boot_result r = {
+        .online_mask = { .bits = r_mask_words },
+        .psci_rc = r_psci_rc,
+        .failure = r_failure,
+    };
     f.events[0] = (struct event){3, 1};
     f.events[1] = (struct event){8, 2};
     f.events_len = 2;
     assert(run(&f, 3, 100, &r) == 0);
-    assert(r.requested == 3 && r.online == 3 && r.online_mask == 7);
+    assert(r.requested == 3 && r.online == 3 && r.online_mask.bits[0] == 7);
     assert(r.failure[1] == SMP_FAILURE_NONE && r.failure[2] == SMP_FAILURE_NONE);
     assert(f.target[1] == UINT64_C(0x0000000100000000));
     assert(f.entry[1] == 0x40080c00);
@@ -316,7 +324,7 @@ int main(void)
         f.rc[1] = errors[e];
         f.events[0] = (struct event){3, 2}; f.events_len = 1;
         assert(run(&f, 3, 100, &r) == 1);
-        assert(r.online == 2 && r.online_mask == 5);
+        assert(r.online == 2 && r.online_mask.bits[0] == 5);
         assert(r.psci_rc[1] == errors[e] && r.failure[1] == SMP_FAILURE_CPU_ON);
         assert(r.failure[2] == SMP_FAILURE_NONE);
         commands_are(&f, 3, 2);
@@ -325,7 +333,7 @@ int main(void)
 
     memset(&f, 0, sizeof(f)); f.rc[1] = -4;
     assert(run(&f, 2, 100, &r) == 1);
-    assert(r.online == 1 && r.online_mask == 1 && r.psci_rc[1] == -4);
+    assert(r.online == 1 && r.online_mask.bits[0] == 1 && r.psci_rc[1] == -4);
     assert(r.failure[1] == SMP_FAILURE_TIMEOUT && f.elapsed == 200);
     commands_are(&f, 2, 2);
     puts("PASS: ALREADY_ON needs a kernel ACK");
@@ -335,7 +343,7 @@ int main(void)
         memset(&f, 0, sizeof(f)); f.rc[1] = waiting[i];
         f.events[0] = (struct event){199, 1}; f.events_len = 1;
         assert(run(&f, 2, 100, &r) == 0);
-        assert(r.online_mask == 3 && r.psci_rc[1] == waiting[i]);
+        assert(r.online_mask.bits[0] == 3 && r.psci_rc[1] == waiting[i]);
         commands_are(&f, 2, 0);
     }
     puts("PASS: success/already-on/on-pending delayed ACK");
@@ -343,7 +351,7 @@ int main(void)
     memset(&f, 0, sizeof(f));
     f.events[0] = (struct event){200, 1}; f.events_len = 1;
     assert(run(&f, 2, 100, &r) == 1);
-    assert(r.online_mask == 1 && r.failure[1] == SMP_FAILURE_TIMEOUT);
+    assert(r.online_mask.bits[0] == 1 && r.failure[1] == SMP_FAILURE_TIMEOUT);
     commands_are(&f, 2, 2);
     puts("PASS: exact timeout boundary rejects ACK");
 
@@ -351,26 +359,26 @@ int main(void)
     f.events[0] = (struct event){201, 1};
     f.events[1] = (struct event){210, 2}; f.events_len = 2;
     assert(run(&f, 3, 100, &r) == 1);
-    assert(f.ack[1] == 1 && r.online == 2 && r.online_mask == 5);
+    assert(f.ack[1] == 1 && r.online == 2 && r.online_mask.bits[0] == 5);
     commands_are(&f, 3, 2);
     puts("PASS: late ACK excluded from frozen online mask");
 
     memset(&f, 0, sizeof(f)); f.call_cost = 200;
     f.events[0] = (struct event){199, 1}; f.events_len = 1;
     assert(run(&f, 2, 100, &r) == 1);
-    assert(r.online_mask == 1 && r.failure[1] == SMP_FAILURE_TIMEOUT);
+    assert(r.online_mask.bits[0] == 1 && r.failure[1] == SMP_FAILURE_TIMEOUT);
     puts("PASS: deadline begins before CPU_ON transport");
 
     memset(&f, 0, sizeof(f)); f.base = UINT64_MAX - 100;
     f.events[0] = (struct event){110, 1}; f.events_len = 1;
-    assert(run(&f, 2, 60, &r) == 0 && r.online_mask == 3);
+    assert(run(&f, 2, 60, &r) == 0 && r.online_mask.bits[0] == 3);
     memset(&f, 0, sizeof(f)); f.base = UINT64_MAX - 100;
-    assert(run(&f, 2, 60, &r) == 1 && r.online_mask == 1 && f.elapsed == 120);
+    assert(run(&f, 2, 60, &r) == 1 && r.online_mask.bits[0] == 1 && f.elapsed == 120);
     puts("PASS: counter wrap, successful ACK and timeout");
 
     memset(&f, 0, sizeof(f));
     assert(run(&f, 1, 100, &r) == 0);
-    assert(r.online == 1 && r.online_mask == 1 && r.requested == 1);
+    assert(r.online == 1 && r.online_mask.bits[0] == 1 && r.requested == 1);
     assert(f.calls[0] == 0 && f.calls[1] == 0 && f.elapsed == 0);
     puts("PASS: single CPU does not invoke firmware");
 
@@ -380,25 +388,30 @@ int main(void)
     assert(run(&f, 1, UINT64_MAX/2, &r) == 0);
     assert(run(&f, 0, 100, &r) == -1);
     assert(f.calls[1] == 0 && f.commands[1] == 0);
-    struct aarch64_topology t = topology(2);
+    uint64_t mpidr[16] = {0};
+    fill_mpidr(mpidr, 2);
+    struct smp_boot_topology_view tv = { .mpidr = mpidr, .cpu_count = 2 };
     struct smp_boot_ops o = ops(&f);
     assert(smp_boot_run(NULL, 4, 100, &o, &r) == -1);
-    assert(smp_boot_run(&t, 4, 100, NULL, &r) == -1);
-    assert(smp_boot_run(&t, 4, 100, &o, NULL) == -1);
-    assert(smp_boot_run(&t, 0, 100, &o, &r) == -1);
-    t.cpu_count = 9;
-    assert(smp_boot_run(&t, 4, 100, &o, &r) == -1);
-    t.cpu_count = 2;
+    assert(smp_boot_run(&tv, 4, 100, NULL, &r) == -1);
+    assert(smp_boot_run(&tv, 4, 100, &o, NULL) == -1);
+    assert(smp_boot_run(&tv, 0, 100, &o, &r) == -1);
+    tv.mpidr = NULL;
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
+    tv.mpidr = mpidr;
+    tv.cpu_count = 0;
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
+    tv.cpu_count = 2;
     o.counter = NULL;
-    assert(smp_boot_run(&t, 4, 100, &o, &r) == -1);
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
     o = ops(&f); o.cpu_on = NULL;
-    assert(smp_boot_run(&t, 4, 100, &o, &r) == -1);
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
     o = ops(&f); o.online_acquire = NULL;
-    assert(smp_boot_run(&t, 4, 100, &o, &r) == -1);
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
     o = ops(&f); o.command_release = NULL;
-    assert(smp_boot_run(&t, 4, 100, &o, &r) == -1);
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
     o = ops(&f); o.relax = NULL;
-    assert(smp_boot_run(&t, 4, 100, &o, &r) == -1);
+    assert(smp_boot_run(&tv, 4, 100, &o, &r) == -1);
     f.ack[1] = 1;
     assert(run(&f, 2, 100, &r) == -1);
     assert(f.calls[1] == 0 && f.commands[1] == 0);

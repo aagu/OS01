@@ -2,6 +2,7 @@
 #define OS01_AARCH64_SMP_H
 
 #include <stdint.h>
+#include <lib/cpumask.h>
 #include <stdbool.h>
 #include <arch/aarch64/gic.h>     /* gic_init / gic_cpu_init declared here */
 
@@ -19,6 +20,6 @@ void smp_bench_iter(uint32_t cpu_id, uint32_t iterations);
  * acknowledged) and never mutated afterwards; readers use acquire
  * loads.  A CPU outside this mask is never admitted to the scheduler,
  * however late it reports. */
-uint64_t aarch64_smp_accepted_mask(void);
+const cpumask_t *aarch64_smp_accepted_mask(void);
 
 #endif

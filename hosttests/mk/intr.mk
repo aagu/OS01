@@ -365,7 +365,8 @@ $(TEST_BLD)/test_tlb_serial_protocol.o: \
 
 $(TEST_BLD)/test_tlb_serial_protocol.elf: \
 		$(TEST_BLD)/test_tlb_serial_protocol.o \
-		$(TEST_BLD)/tlb_production.o
+		$(TEST_BLD)/tlb_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_tlb_serial_protocol

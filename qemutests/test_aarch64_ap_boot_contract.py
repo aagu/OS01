@@ -209,16 +209,17 @@ class Boot1RuntimePublicationContract(unittest.TestCase):
 
 class AcceptedMaskContract(unittest.TestCase):
     def test_smp_header_declares_accepted_mask(self):
-        self.assertIn('uint64_t aarch64_smp_accepted_mask(void);', src(SMP_H))
+        self.assertIn('const cpumask_t *aarch64_smp_accepted_mask(void);', src(SMP_H))
 
     def test_frozen_from_boot_result_in_all_paths(self):
         body = src(SMP_C)
-        fn = body.split('uint64_t aarch64_smp_accepted_mask', 1)[1]
+        fn = body.split('const cpumask_t *aarch64_smp_accepted_mask', 1)[1]
         fn = fn.split('\n}', 1)[0]
-        self.assertIn('online_mask', fn)
+        self.assertIn('a64_accepted_mask_published', fn)
+        self.assertIn('__ATOMIC_ACQUIRE', fn)
         # UP / PSCI-unavailable: a static result that was never written
         # must never be returned.
-        self.assertIn('boot_result.online', fn)
+        self.assertIn('boot_result.online', body)
 
 
 class FatalOwnerEvidenceContract(unittest.TestCase):

@@ -125,25 +125,40 @@ static uint32_t ipi_vector_to_sgi(uint32_t vector)
  * target bytes. Bits beyond the table are dropped (same capacity as
  * NR_CPUS on every current build) and reported via the weak
  * ipi_warn_mask_bit_out_of_range hook (M7.3). */
-static uint8_t logical_to_gic_targets(uint64_t mask)
+static uint8_t logical_to_gic_targets(const cpumask_t *mask)
 {
+    if (!mask || !mask->bits)
+        return 0;
     uint8_t out = 0;
-    uint64_t out_of_range = mask & ~((UINT64_C(1) << AARCH64_BOOT_MAX_CPUS) - 1);
+    uint64_t out_of_range = mask->bits[0] & ~((UINT64_C(1) << AARCH64_BOOT_MAX_CPUS) - 1);
     if (out_of_range)
         ipi_warn_mask_bit_out_of_range(out_of_range);
     for (uint32_t cpu = 0; cpu < AARCH64_BOOT_MAX_CPUS; cpu++) {
-        if (mask & (UINT64_C(1) << cpu))
+        if (mask->bits[0] & (UINT64_C(1) << cpu))
             out |= gic_target_bit[cpu];
     }
     return out;
 }
 
-void ipi_broadcast(uint32_t vector, uint64_t target_mask)
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
 {
     uint32_t sgi = ipi_vector_to_sgi(vector);
     uint8_t targets = logical_to_gic_targets(target_mask);
     if (targets == 0)
         return; /* empty/unmapped mask: nothing to send */
+    gic_send_sgi(gic_dev_current(), sgi, targets, GICD_SGIR_FILTER_LIST);
+}
+
+void ipi_send_logical(uint32_t vector, uint32_t cpu)
+{
+    uint32_t sgi = ipi_vector_to_sgi(vector);
+    if (cpu >= AARCH64_BOOT_MAX_CPUS) {
+        ipi_warn_mask_bit_out_of_range(UINT64_C(1) << (cpu < 64u ? cpu : 63u));
+        return;
+    }
+    uint8_t targets = gic_target_bit[cpu];
+    if (targets == 0)
+        return;
     gic_send_sgi(gic_dev_current(), sgi, targets, GICD_SGIR_FILTER_LIST);
 }
 

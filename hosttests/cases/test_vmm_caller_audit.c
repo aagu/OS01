@@ -257,12 +257,13 @@ static void audit_tlb_single_lock(void)
     assert_not_null(src);
     if (!src) return;
     strip_comments(src);
-    /* Exactly one acquire; two releases (the FATAL timeout early-exit
-     * and the normal exit) — both of tlb_sd_lock, never another lock.
-     * Any second lock inside the critical section would nest. */
+    /* Exactly one acquire; three releases (uninitialized target mask
+     * early-exit, the FATAL timeout early-exit, and the normal exit) —
+     * all of tlb_sd_lock, never another lock.  Any second lock inside
+     * the critical section would nest. */
     assert_eq(count_token(src, "spin_lock("), 1);
-    assert_eq(count_token(src, "spin_unlock("), 2);
-    assert_eq(count_token(src, "spin_unlock(&tlb_sd_lock)"), 2);
+    assert_eq(count_token(src, "spin_unlock("), 3);
+    assert_eq(count_token(src, "spin_unlock(&tlb_sd_lock)"), 3);
     assert_true(contains(src, "spin_lock(&tlb_sd_lock)"));
     /* IRQs stay enabled while holding it (invariant I2): the irqsave
      * primitives must NOT appear in tlb.c. */
@@ -282,7 +283,7 @@ static void audit_ipi_lock_free(void)
     assert_eq(count_token(src, "spin_lock_irqsave("), 0);
     assert_eq(count_token(src, "arch_local_irq_save("), 0);
     assert_eq(count_token(src, "tlb_shootdown("), 0);
-    assert_true(contains(src, "void ipi_broadcast(uint32_t vector, uint64_t target_mask)"));
+    assert_true(contains(src, "void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)"));
     free(src);
 }
 

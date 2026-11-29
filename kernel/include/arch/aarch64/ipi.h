@@ -18,13 +18,17 @@
  */
 
 #include <stdint.h>
+#include <lib/cpumask.h>
 #include <arch/regs.h>                         /* pt_regs_t */
 
 /* Broadcast the IPI `vector` to every logical CPU set in `target_mask`.
  * An empty mask sends nothing. Unsupported vectors reach the weak hook
  * ipi_panic_unsupported_vector() (default: spin forever; the hosttest
  * overrides it — kpanic is not in the aarch64 kernel source whitelist). */
-void ipi_broadcast(uint32_t vector, uint64_t target_mask);
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask);
+
+/* Allocation-free single-CPU logical IPI send (remote wake / AP work). */
+void ipi_send_logical(uint32_t vector, uint32_t cpu);
 
 /* Weak fatal hook (see above); defined in intr/ipi.c. */
 void ipi_panic_unsupported_vector(uint32_t vector);

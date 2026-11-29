@@ -63,14 +63,19 @@ static int      ack_on_broadcast;       /* emulate per-target handler */
  * handler running per target — atomic gen bump, same as the real
  * aarch64 / x86 TLB IPI handlers.  When ack_on_broadcast == 0, no
  * gen bump happens — the wait must spin to the deadline. */
-void ipi_broadcast(uint32_t vector, uint64_t target_mask)
+void *kzalloc(size_t sz) { return calloc(1, sz); }
+void kfree(void *p) { free(p); }
+int tlb_shootdown_init(uint32_t ncpus);
+
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
 {
+    uint64_t m = (target_mask && target_mask->bits) ? target_mask->bits[0] : 0ULL;
     mock_ipi_vector = vector;
-    mock_ipi_mask = target_mask;
+    mock_ipi_mask = m;
     mock_ipi_calls++;
     if (ack_on_broadcast) {
         for (uint32_t cpu = 0; cpu < NR_CPUS; cpu++)
-            if (target_mask & (1UL << cpu))
+            if (m & (1UL << cpu))
                 __atomic_fetch_add(&percpu_data[cpu].tlb_ack_gen, 1,
                                    __ATOMIC_RELEASE);
     }
@@ -237,6 +242,7 @@ static void case_brief_wraparound_sequence(void)
 
 int main(void)
 {
+    assert_eq(0, tlb_shootdown_init(NR_CPUS));
     case_wraparound_happy_path();
     case_wraparound_stuck_handler_times_out();
     case_brief_wraparound_sequence();

@@ -43,17 +43,22 @@ static uint64_t mock_ipi_mask;
 static int      mock_ipi_calls;
 static int      ack_on_broadcast;   /* emulate handler running per target */
 
-void ipi_broadcast(uint32_t vector, uint64_t target_mask)
+void *kzalloc(size_t sz) { return calloc(1, sz); }
+void kfree(void *p) { free(p); }
+int tlb_shootdown_init(uint32_t ncpus);
+
+void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
 {
+    uint64_t m = (target_mask && target_mask->bits) ? target_mask->bits[0] : 0ULL;
     mock_ipi_vector = vector;
-    mock_ipi_mask = target_mask;
+    mock_ipi_mask = m;
     mock_ipi_calls++;
     if (ack_on_broadcast) {
         /* Emulates IPI delivery + per-target handler (unconditional
          * flush + gen bump).  The gen snapshot inside tlb_shootdown is
          * taken BEFORE this call, so host-side this is race-free. */
         for (uint32_t cpu = 0; cpu < NR_CPUS; cpu++)
-            if (target_mask & (1UL << cpu))
+            if (m & (1UL << cpu))
                 __atomic_fetch_add(&percpu_data[cpu].tlb_ack_gen, 1,
                                    __ATOMIC_RELEASE);
     }
@@ -270,6 +275,7 @@ static void case_timeout_fatal(void)
 
 int main(void)
 {
+    assert_eq(0, tlb_shootdown_init(NR_CPUS));
     case_ok_two_targets();
     case_mask_excludes_unready_offline_self();
     case_offline_ready_excluded();

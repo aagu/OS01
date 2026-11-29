@@ -73,7 +73,7 @@ static void suite_sgi_mapping(void)
     /* Case 2: mask=0b10, inject(1,0x02) → SGIR = 3 | 0x02<<16 | 0<<24 */
     mock_reset();
     gic_target_bit_inject(1, 0x02);
-    ipi_broadcast(IPI_VECTOR_TLB, 0x2);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
     assert_eq((uint32_t)((3u << 0) | (0x02u << 16) | (0u << 24)),
               rd(gicd_mock, M_GICD_SGIR));
     assert_eq((uint32_t)0x20003u, rd(gicd_mock, M_GICD_SGIR));
@@ -82,7 +82,7 @@ static void suite_sgi_mapping(void)
     mock_reset();
     gic_target_bit_inject(0, 0x01);
     gic_target_bit_inject(1, 0x02);
-    ipi_broadcast(IPI_VECTOR_TLB, 0x3);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x3 } });
     assert_eq((uint32_t)(3u | (0x03u << 16)), rd(gicd_mock, M_GICD_SGIR));
 }
 
@@ -90,7 +90,7 @@ static void suite_empty_mask(void)
 {
     TEST_SUITE("ipi_broadcast empty mask writes no SGIR");
     mock_reset();
-    ipi_broadcast(IPI_VECTOR_TLB, 0);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0 } });
     assert_eq((uint32_t)0, rd(gicd_mock, M_GICD_SGIR));
 }
 
@@ -100,13 +100,13 @@ static void suite_resched_vector(void)
     /* mask=0b10 + inject(1,0x02) → SGIR = (sgi=4) | (0x02 << 16) */
     mock_reset();
     gic_target_bit_inject(1, 0x02);
-    ipi_broadcast(IPI_VECTOR_RESCHED, 0x2);
+    ipi_broadcast(IPI_VECTOR_RESCHED, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
     assert_eq((uint32_t)((4u << 0) | (0x02u << 16) | (0u << 24)),
               rd(gicd_mock, M_GICD_SGIR));
     /* TLB mapping unchanged: 0x40 still maps to SGI 3. */
     mock_reset();
     gic_target_bit_inject(1, 0x02);
-    ipi_broadcast(IPI_VECTOR_TLB, 0x2);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
     assert_eq((uint32_t)((3u << 0) | (0x02u << 16)), rd(gicd_mock, M_GICD_SGIR));
 }
 
@@ -117,7 +117,7 @@ static void suite_unsupported_vector(void)
     gic_target_bit_inject(1, 0x02);
     if (setjmp(panic_jb) == 0) {
         panic_armed = 1;
-        ipi_broadcast(0x42, 0x2);   /* 期望 kpanic → longjmp (0x41 已映射) */
+        ipi_broadcast(0x42, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });   /* 期望 kpanic → longjmp (0x41 已映射) */
         panic_armed = 0;
         assert_true(0);             /* 未 panic = 失败 */
     } else {
