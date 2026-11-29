@@ -10581,6 +10581,33 @@
       }
     },
     {
+      "id": "boot.aarch64.ap_boot_desc",
+      "owner": "host",
+      "component": "boot",
+      "behavior": "aarch64_ap_boot_desc",
+      "trigger": "host runner invokes test_aarch64_boot_desc.elf",
+      "assertions": [
+        "the AP boot descriptor offsets/size match the assembly ABI",
+        "production meta-fit and slot/MPIDR/stack address helpers keep every published PA inside the TTBR0 identity map for 65 CPUs",
+        "a storage or publication failure in aarch64_smp_start_sequence() leaves the stubbed CPU_ON runner uncalled",
+        "CPU 64 idle storage is STACK_SIZE aligned and independently owned and is admitted only with the gate open and its accepted bit set"
+      ],
+      "failure_modes": [
+        "descriptor ABI drift, out-of-identity-map boot metadata, a CPU_ON issued after a failed reservation/publication, or CPU 64 idle-stack aliasing"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_boot_desc.c",
+        "selector": "test_aarch64_boot_desc",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Sole host contract test for the low-address AArch64 AP boot descriptor, start-sequence failure ordering and dynamic AP idle storage plan"
+      }
+    },
+    {
       "id": "intr.x86_ap_gdt_tss.unit",
       "owner": "host",
       "component": "intr",

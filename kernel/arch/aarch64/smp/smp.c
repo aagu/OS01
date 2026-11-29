@@ -14,6 +14,11 @@
 #include <errno.h>
 #include <string.h>
 #include <memory/slab.h>
+#include <memory/pmm.h>
+#include <memory/memory.h>
+#include <arch/aarch64/boot_layout.h>
+#include <arch/aarch64/boot_direct_map.h>
+#include <arch/aarch64/ap_boot_plan.h>
 #include <arch/aarch64/page_table_selftest.h>
 #include <stdbool.h>
 #include <arch/aarch64/dtb.h>
@@ -97,6 +102,42 @@ static void clean_to_poc(uint64_t start, uint64_t end, uint64_t line_size)
     }
 }
 
+/* One 2 MiB PMM frame holds every boot slot plus the MPIDR table; a
+ * second holds the contiguous AP boot stacks (4 KiB stride).  Both are
+ * requested inside the TTBR0 boot identity map [0, BOOT_MAP_END), so an
+ * AP with the MMU off can read them through their physical address. */
+static int boot_meta_alloc(uint32_t cpu_count, uint64_t *meta_pa,
+                           uint64_t *stacks_pa)
+{
+    if (!aarch64_ap_meta_fits(cpu_count))
+        return -1;
+
+    struct Page *meta = alloc_pages_in_range(ZONE_NORMAL, 1, 0, 0,
+                                             AARCH64_BOOT_MAP_END);
+    if (!meta)
+        return -1;
+    struct Page *stacks = alloc_pages_in_range(ZONE_NORMAL, 1, 0, 0,
+                                               AARCH64_BOOT_MAP_END);
+    if (!stacks) {
+        free_pages(meta, 1);
+        return -1;
+    }
+    /* The allocator bound is not enough on its own: verify the returned
+     * frames really are inside the boot identity map before publishing
+     * any physical address to an MMU-off AP. */
+    if (!aarch64_ap_identity_range_ok(meta->phy_address,
+                                      AARCH64_AP_META_FRAME_SIZE) ||
+        !aarch64_ap_identity_range_ok(stacks->phy_address,
+                                      AARCH64_AP_META_FRAME_SIZE)) {
+        free_pages(stacks, 1);
+        free_pages(meta, 1);
+        return -1;
+    }
+    *meta_pa = meta->phy_address;
+    *stacks_pa = stacks->phy_address;
+    return 0;
+}
+
 int aarch64_smp_publish_boot(const struct aarch64_topology *topology,
                              uint64_t entry_va)
 {
@@ -104,32 +145,58 @@ int aarch64_smp_publish_boot(const struct aarch64_topology *topology,
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(bsp));
     bsp &= AARCH64_MPIDR_AFFINITY_MASK;
     if (boot_published || !entry_va || !topology || !topology->cpu_count ||
-        topology->cpu_count > NR_CPUS || topology->mpidr[0] != bsp) {
+        topology->mpidr[0] != bsp) {
         return -1;
     }
 
-    uint64_t slots_addr = aarch64_percpu_slot_addr(0);
-    aarch64_boot_percpu_t *slots = (aarch64_boot_percpu_t *)slots_addr;
-    uint64_t table_addr = aarch64_dtb_mpidr_table_addr();
-    uint64_t *mpidrs = (uint64_t *)table_addr;
-    uint64_t count_addr = aarch64_dtb_cpu_count_addr();
+    uint32_t count = topology->cpu_count;
+    uint64_t slots_pa = 0, stacks_pa = 0;
+    if (boot_meta_alloc(count, &slots_pa, &stacks_pa) != 0)
+        return -1;
 
-    /* The parser already put the BSP first. Assembly consumes this same
-     * order and verifies context_id against both the slot and MPIDR table.
-     * Initialize inactive slots as well; never repurpose them after start. */
-    for (uint32_t i = 0; i < NR_CPUS; ++i) {
-        uint64_t mpidr = i < topology->cpu_count ? topology->mpidr[i] : 0;
-        slots[i].self = slots_addr + i * sizeof(*slots);
+    size_t slot_bytes = (size_t)count * sizeof(aarch64_boot_percpu_t);
+    uint64_t mpidr_pa = aarch64_ap_mpidr_pa(slots_pa, count);
+    size_t mpidr_bytes = (size_t)count * sizeof(uint64_t);
+
+    aarch64_boot_percpu_t *slots =
+        (aarch64_boot_percpu_t *)(uintptr_t)Phy_To_Virt(slots_pa);
+    uint64_t *mpidrs = (uint64_t *)(uintptr_t)Phy_To_Virt(mpidr_pa);
+    memset((void *)slots, 0, slot_bytes);
+    memset(mpidrs, 0, mpidr_bytes);
+
+    /* The parser already put the BSP first.  Assembly consumes this same
+     * order and verifies context_id against both the slot and MPIDR
+     * table.  Slots are never repurposed after publication. */
+    for (uint32_t i = 0; i < count; ++i) {
+        uint64_t mpidr = topology->mpidr[i];
+        slots[i].self_pa = aarch64_ap_slot_pa(slots_pa, i);
         slots[i].cpu_id = i;
         slots[i].pad0 = 0;
         slots[i].mpidr = mpidr;
-        slots[i].stack = aarch64_boot_stack_top_addr(i);
+        slots[i].stack_pa = i == 0
+            ? aarch64_bsp_boot_stack_top_addr()
+            : aarch64_ap_stack_top_pa(stacks_pa, i);
         slots[i].online = i == 0 ? 1 : 0;
         slots[i].go = AARCH64_BOOT_GO_WAIT;
-        slots[i].entry = entry_va;
+        slots[i].entry_va = entry_va;
         mpidrs[i] = mpidr;
     }
-    *(uint32_t *)count_addr = topology->cpu_count;
+
+    /* Publish the one descriptor the AP reads with the MMU off. */
+    uint64_t desc_pa = aarch64_ap_boot_desc_addr();
+    aarch64_ap_boot_desc_t *desc =
+        (aarch64_ap_boot_desc_t *)(uintptr_t)Phy_To_Virt(desc_pa);
+    uint64_t runtime_root =
+        *(uint64_t *)(uintptr_t)Phy_To_Virt(aarch64_runtime_root_address());
+    if (!runtime_root || (runtime_root & 0xfffu))
+        return -1;
+    desc->cpu_count = count;
+    desc->reserved = 0;
+    desc->mpidr_table_pa = mpidr_pa;
+    desc->boot_percpu_pa = slots_pa;
+    desc->boot_stacks_pa = stacks_pa;
+    desc->percpu_data_va = (uint64_t)(uintptr_t)percpu_data;
+    desc->runtime_ttbr1_pa = runtime_root;
 
     /* CTR_EL0.DminLine gives log2(words per smallest data cache line).
      * APs begin with caches/MMU off, so release stores alone cannot publish
@@ -139,9 +206,12 @@ int aarch64_smp_publish_boot(const struct aarch64_topology *topology,
     uint64_t line_size = UINT64_C(4) << ((ctr >> 16) & 0xf);
     clean_to_poc(aarch64_boot_page_tables_addr(),
                  aarch64_boot_page_tables_end_addr(), line_size);
-    clean_to_poc(slots_addr, slots_addr + NR_CPUS * sizeof(*slots), line_size);
-    clean_to_poc(table_addr, table_addr + NR_CPUS * sizeof(*mpidrs), line_size);
-    clean_to_poc(count_addr, count_addr + sizeof(uint32_t), line_size);
+    clean_to_poc(desc_pa, desc_pa + sizeof(*desc), line_size);
+    clean_to_poc(slots_pa, slots_pa + slot_bytes, line_size);
+    clean_to_poc(mpidr_pa, mpidr_pa + mpidr_bytes, line_size);
+    clean_to_poc(stacks_pa,
+                 stacks_pa + (uint64_t)count * AARCH64_BOOT_STACK_SIZE,
+                 line_size);
     aarch64_publish_cache_ranges(clean_to_poc,line_size);
     __asm__ __volatile__("dsb sy" ::: "memory");
     boot_published = true;
@@ -203,6 +273,33 @@ static void log_summary(uint32_t requested, uint32_t online)
     log_info(" status=PASS\n");
 }
 
+/* Start-sequence seam (P4 Task 10): the pre-PSCI reservation, the
+ * low-address publication and the runner that may issue CPU_ON are
+ * driven through aarch64_smp_start_sequence() so the host fixture can
+ * assert that a reservation/publication failure never reaches CPU_ON. */
+struct a64_start_ctx {
+    const struct aarch64_topology *topology;
+    uint64_t entry;
+    uint64_t hz;
+    const struct smp_boot_ops *ops;
+    struct smp_boot_result *result;
+    struct smp_boot_topology_view *topo_view;
+};
+
+static int a64_start_publish(void *ctx, uint32_t cpu_count)
+{
+    struct a64_start_ctx *c = ctx;
+    (void)cpu_count;
+    return aarch64_smp_publish_boot(c->topology, c->entry) == 0 ? 0 : -EIO;
+}
+
+static int a64_start_boot_run(void *ctx)
+{
+    struct a64_start_ctx *c = ctx;
+    return smp_boot_run(c->topo_view, secondary_start_addr(), c->hz, c->ops,
+                        c->result);
+}
+
 int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
                       struct percpu *per_cpu_data)
 {
@@ -239,8 +336,6 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     benchmark_total = 0;
     for (uint32_t id = 0; id < NR_CPUS; ++id)
         bench_done_set(id, 0);
-    if (aarch64_smp_publish_boot(topology, (uint64_t)(uintptr_t)entry))
-        return a64_smp_fail(0, SMP_STAGE_PREPARE, -EINVAL, -EINVAL);
 
     uint64_t el;
     __asm__ __volatile__("mrs %0, CurrentEL" : "=r"(el));
@@ -300,13 +395,31 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
         .mpidr = topology->mpidr,
         .cpu_count = topology->cpu_count,
     };
-    int status = smp_boot_run(&topo_view, secondary_start_addr(), hz, &ops, &result);
+    struct a64_start_ctx start_ctx = {
+        .topology = topology,
+        .entry = (uint64_t)(uintptr_t)entry,
+        .hz = hz,
+        .ops = &ops,
+        .result = &result,
+        .topo_view = &topo_view,
+    };
+    const struct aarch64_smp_start_ops start_ops = {
+        .storage_prepare = aarch64_ap_sched_storage_prepare,
+        .publish = a64_start_publish,
+        .boot_run = a64_start_boot_run,
+    };
+    int status = aarch64_smp_start_sequence(cpu_count, &start_ops, &start_ctx);
     if (status < 0) {
         cpumask_free(&result.online_mask);
         kfree(result.psci_rc);
         kfree(result.failure);
-        /* smp_boot_run() rejects invalid input before it fills @result,
-         * so the only state known here is the BSP-anchored attempt. */
+        /* No CPU_ON was issued: the storage/publication stage failed, or
+         * smp_boot_run() rejected invalid input before filling @result.
+         * The only state known here is the BSP-anchored attempt. */
+        if (status == -ENOMEM)
+            return a64_smp_fail(0, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+        if (status == -EIO)
+            return a64_smp_fail(0, SMP_STAGE_PREPARE, -EINVAL, -EINVAL);
         return a64_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
     }
 

@@ -11,33 +11,42 @@
  * ────────────────────────────────────────────────────────────────── */
 .section .text, "ax"
 
-/* x0 = cpu_id; returns &aarch64_boot_percpu[cpu_id] (low phys).
- * aarch64_boot_percpu_t is 48 bytes; stride = 48 = 32 + 16. */
+/* x0 = cpu_id; returns that CPU's boot slot PA.  The slot table is the
+ * dynamically allocated one published in aarch64_ap_boot_desc.  Slot
+ * stride AARCH64_BOOT_PERCPU_SIZE = 48. */
 .globl aarch64_percpu_slot_addr
 aarch64_percpu_slot_addr:
-    ldr     x1, =aarch64_boot_percpu
+    ldr     x1, =aarch64_ap_boot_desc
+    ldr     x1, [x1, #AARCH64_AP_DESC_BOOT_PERCPU_OFF]
     mov     x2, #AARCH64_BOOT_PERCPU_SIZE
     madd    x0, x0, x2, x1
     ret
 
-/* x0 = cpu_id; returns stack top (low phys). */
-.globl aarch64_boot_stack_top_addr
-aarch64_boot_stack_top_addr:
-    ldr     x1, =aarch64_boot_stacks
-    add     x0, x1, x0, lsl #AARCH64_BOOT_STACK_SHIFT
+/* Returns the low-address AP boot descriptor itself. */
+.globl aarch64_ap_boot_desc_addr
+aarch64_ap_boot_desc_addr:
+    ldr     x0, =aarch64_ap_boot_desc
+    ret
+
+/* Returns the BSP's static boot stack top (low phys / identity VA). */
+.globl aarch64_bsp_boot_stack_top_addr
+aarch64_bsp_boot_stack_top_addr:
+    ldr     x0, =aarch64_bsp_boot_stack
     add     x0, x0, #AARCH64_BOOT_STACK_SIZE
     ret
 
-/* Returns &aarch64_dtb_mpidr_table (low phys). */
-.globl aarch64_dtb_mpidr_table_addr
-aarch64_dtb_mpidr_table_addr:
-    ldr     x0, =aarch64_dtb_mpidr_table
-    ret
-
-/* Returns &aarch64_dtb_cpu_count (low phys). */
-.globl aarch64_dtb_cpu_count_addr
-aarch64_dtb_cpu_count_addr:
-    ldr     x0, =aarch64_dtb_cpu_count
+/* x0 = cpu_id; returns that CPU's boot stack top (low phys).
+ * CPU 0 uses the dedicated BSP stack; AP stacks are the contiguous
+ * 4 KiB-stride range published by the BSP. */
+.globl aarch64_boot_stack_top_addr
+aarch64_boot_stack_top_addr:
+    cbnz    x0, 1f
+    b       aarch64_bsp_boot_stack_top_addr
+1:
+    ldr     x1, =aarch64_ap_boot_desc
+    ldr     x1, [x1, #AARCH64_AP_DESC_BOOT_STACKS_OFF]
+    add     x0, x1, x0, lsl #AARCH64_BOOT_STACK_SHIFT
+    add     x0, x0, #AARCH64_BOOT_STACK_SIZE
     ret
 
 /* Returns secondary_start (low phys, PSCI cpu_on entry). */

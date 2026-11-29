@@ -38,24 +38,28 @@ secondary_start:
     msr     spsel, #1                       /* even when firmware gave EL1t */
     msr     daifset, #0xf
     cbz     x19, secondary_panic             /* BSP may not enter as an AP */
-    cmp     x19, #AARCH64_BOOT_CAPACITY
-    b.hs    secondary_panic
-    ldr     x2, =aarch64_dtb_cpu_count
-    ldr     w2, [x2]                        /* published count is uint32_t */
-    cmp     w2, #AARCH64_BOOT_CAPACITY
-    b.hi    secondary_panic
+
+    /* The BSP published the single low-address descriptor before the
+     * first CPU_ON.  It carries the admitted capacity, the physical
+     * slot/MPIDR/stack ranges, the runtime percpu_data VA and the
+     * runtime TTBR1 root. */
+    ldr     x0, =aarch64_ap_boot_desc
+    ldr     w2, [x0, #AARCH64_AP_DESC_CPU_COUNT_OFF]
+    cbz     w2, secondary_panic
     cmp     x19, x2
     b.hs    secondary_panic
 
     mrs     x1, mpidr_el1
     ldr     x2, =AARCH64_BOOT_AFFINITY_MASK
     and     x1, x1, x2                     /* Aff3 + Aff2..0, no flags */
-    ldr     x3, =aarch64_dtb_mpidr_table
+    ldr     x3, [x0, #AARCH64_AP_DESC_MPIDR_TABLE_OFF]
+    cbz     x3, secondary_panic
     ldr     x4, [x3, x19, lsl #3]
     cmp     x4, x1
     b.ne    secondary_panic
 
-    ldr     x6, =aarch64_boot_percpu
+    ldr     x6, [x0, #AARCH64_AP_DESC_BOOT_PERCPU_OFF]
+    cbz     x6, secondary_panic
     mov     x7, #AARCH64_BOOT_PERCPU_SIZE
     madd    x6, x19, x7, x6
     ldr     x7, [x6, #AARCH64_BOOT_MPIDR_OFFSET]
@@ -79,26 +83,32 @@ secondary_start:
     ldr     x7, [x6, #AARCH64_BOOT_STACK_OFFSET]
     tst     x7, #0xf
     b.ne    secondary_panic
-    ldr     x8, =aarch64_boot_stacks
+    ldr     x8, [x0, #AARCH64_AP_DESC_BOOT_STACKS_OFF]
+    cbz     x8, secondary_panic
     add     x8, x8, x19, lsl #AARCH64_BOOT_STACK_SHIFT
     add     x8, x8, #AARCH64_BOOT_STACK_SIZE
     cmp     x7, x8                          /* cannot select another CPU's stack */
     b.ne    secondary_panic
     mov     sp, x7
 
+    /* Load the two high-half switch values while the descriptor is still
+     * addressable via the low map; x21/x22 are callee-saved across the
+     * translation-install call below. */
+    ldr     x21, [x0, #AARCH64_AP_DESC_PERCPU_DATA_VA_OFF]
+    ldr     x22, [x0, #AARCH64_AP_DESC_RUNTIME_TTBR1_OFF]
+    cbz     x21, secondary_panic
+    cbz     x22, secondary_panic
+    tst     x22, #0xfff
+    b.ne    secondary_panic
+    lsr     x1, x22, #40
+    cbnz    x1, secondary_panic
+
     ldr     x0, =boot_vectors
     msr     vbar_el1, x0
     isb
     dsb     sy
     bl      aarch64_boot_install_translation             /* TTBR0 remains boot root */
-    ldr     x0, =runtime_ttbr1_pa
-    ldr     x0, [x0]
-    cbz     x0, secondary_panic
-    tst     x0, #0xfff
-    b.ne    secondary_panic
-    lsr     x1, x0, #40
-    cbnz    x1, secondary_panic
-    msr     ttbr1_el1, x0
+    msr     ttbr1_el1, x22
     isb
     /* CPU_ON may resume a PE with retained firmware translations.
      * BSP TLBI is local; this AP must discard its own EL1 entries. */
@@ -113,10 +123,10 @@ secondary_start:
     msr     vbar_el1, x0
     isb
 
-    /* Phase 2 #3 (dynamic percpu_data): MMU is now enabled, so dereference
-     * the percpu_data pointer variable to compute &percpu_data[cpu_id]. */
-    ldr     x7, =percpu_data
-    ldr     x7, [x7]
+    /* Phase 2 #3 (dynamic percpu_data): MMU is now enabled.  The runtime
+     * table base came from the descriptor (percpu_data_va), so no
+     * pointer-variable dereference is needed. */
+    mov     x7, x21
     mov     x8, #PERCPU_DATA_SIZE
     madd    x7, x19, x8, x7
     msr     tpidr_el1, x7

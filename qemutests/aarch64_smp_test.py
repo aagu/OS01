@@ -24,7 +24,7 @@ HANDOFF = 0x401E0000
 # assertion — 32 KiB aligned .data.init_task of full stack size and a
 # correct _start at the configured entry — and ONLY overflows BSS past
 # the handoff window, so the failure must be
-# "kernel overlaps UEFI handoff".
+# "kernel overlaps UEFI trampoline" (linker.ld ASSERT text).
 OVERSIZED_FIXTURE = r'''
 .section .boot.text.first,"ax"
 .global _start
@@ -489,26 +489,23 @@ def check_elf(path, boot_base=0x40000000, enforce_handoff=True):
     check_early_mmu(path, loads, symbols)
     for name in ("boot_vectors", "exception_vectors"):
         assert symbols[name][0] % 0x800 == 0, name + " is not 2 KiB aligned"
-    stacks, stack_bytes = symbols["aarch64_boot_stacks"]
-    assert stack_bytes == 8 * 4096, "independent boot stack allocation is incomplete"
-    slots, slot_bytes = symbols["aarch64_boot_percpu"]
-    assert slot_bytes == 8 * 48, "per-CPU slot ABI changed"
+    # P4 Task 10: ONE static BSP boot stack; AP boot slots, MPIDR table
+    # and AP stacks are allocated at runtime and published through the
+    # low-address aarch64_ap_boot_desc (see the host descriptor test).
+    bsp_stack, bsp_stack_bytes = symbols["aarch64_bsp_boot_stack"]
+    assert bsp_stack_bytes == 4096, "BSP boot stack ABI changed"
+    desc, desc_bytes = symbols["aarch64_ap_boot_desc"]
+    assert desc_bytes == 48, "AP boot descriptor ABI changed"
     tables = symbols["boot_page_tables"][0]
     tables_end = symbols["boot_page_tables_end"][0]
     assert tables % 4096 == 0 and tables_end - tables == 6 * 4096
-    mpidrs, mpidr_bytes = symbols["aarch64_dtb_mpidr_table"]
-    count, count_bytes = symbols["aarch64_dtb_cpu_count"]
-    assert mpidr_bytes == 8 * 8 and count_bytes == 4, "topology storage ABI changed"
-    ranges = [(slots, slots + slot_bytes), (tables, tables_end),
-              (mpidrs, mpidrs + mpidr_bytes), (count, count + count_bytes)]
+    ranges = [(bsp_stack, bsp_stack + bsp_stack_bytes),
+              (desc, desc + desc_bytes),
+              (tables, tables_end)]
     assert all(mapped(lo, hi - lo, 6) for lo, hi in ranges), \
-        "boot metadata/page tables are not identity-mapped writable RAM"
-    for cpu in range(8):
-        start, end = stacks + cpu * 4096, stacks + (cpu + 1) * 4096
-        assert start % 16 == end % 16 == 0, "misaligned boot stack"
-        assert mapped(start, end - start, 6), "stack not identity-mapped writable RAM"
-        assert all(end <= lo or start >= hi for lo, hi in ranges), "boot stack overlap"
-        ranges.append((start, end))
+        "boot stack/descriptor/page tables are not identity-mapped writable RAM"
+    start, end = bsp_stack, bsp_stack + bsp_stack_bytes
+    assert start % 16 == end % 16 == 0, "misaligned BSP boot stack"
     if enforce_handoff:
         assert symbols["_kernel_lma_end"][0] <= handoff
 
@@ -828,8 +825,8 @@ def check_linker_guard(tmp, clang, linker_script):
                              str(linker_script),
                              str(obj), "-o", str(tmp / "oversized.elf")],
                             text=True, capture_output=True)
-    assert result.returncode != 0, "linker accepted a kernel overlapping UEFI handoff"
-    assert "kernel overlaps UEFI handoff" in result.stderr, result.stderr
+    assert result.returncode != 0, "linker accepted a kernel overlapping the UEFI trampoline"
+    assert "kernel overlaps UEFI trampoline" in result.stderr, result.stderr
 
 
 def snapshot_tree(root):

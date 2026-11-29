@@ -1,8 +1,9 @@
 /* aarch64 AP cooperative-scheduler handoff (P1 spec §3).
  *
- * The static idle storage is kernel-owned forever: NR_CPUS-1
- * STACK_SIZE-aligned task unions plus one thread context each.  The
- * unions never consume a PID and never enter the self-reap path.
+ * The idle storage is kernel-owned forever: one STACK_SIZE-aligned task
+ * union, thread context, affinity mask and slot state per admitted CPU,
+ * reserved before the first PSCI CPU_ON.  The unions never consume a
+ * PID and never enter the self-reap path.
  *
  * Release/acquire discipline:
  *   - ap_release_gate: BSP release-stores it open; APs acquire-load it
@@ -13,6 +14,7 @@
  *     (after IRQ enable + ISB); the BSP wait acquire-loads it.
  */
 #include <arch/aarch64/ap_sched.h>
+#include <arch/aarch64/ap_idle_plan.h>
 #include <arch/aarch64/task_arch.h>
 #include <arch/aarch64/smp.h>
 #include <arch/aarch64/sched_tick.h>  /* aarch64_sched_tick_start */
@@ -22,6 +24,7 @@
 #include <sched/task.h>
 #include <sched/internal.h>
 #include <percpu/percpu.h>
+#include <memory/slab.h>
 #include <arch/spinlock.h>
 #include <arch/irq.h>
 #include <arch/cpu.h>
@@ -36,31 +39,101 @@
 _Static_assert(sizeof(task_t) + 256 <= STACK_SIZE,
                "AP idle union cannot host the task metadata reserve");
 
-/* Permanent AP idle storage (BSS, covered by the kernel reservation):
- * indexed by logical cpu minus one — the BSP (cpu 0) uses
- * init_task_union. */
-static union {
+/* Per-CPU AP idle storage.  The slot table itself, every idle union, its
+ * thread context and affinity mask are reserved by
+ * aarch64_ap_sched_storage_prepare() BEFORE the first PSCI CPU_ON; the
+ * post-ACK prepare then only CONSTRUCTS the accepted CPUs' idle tasks.
+ * The slots are kernel-owned for life. */
+union aarch64_ap_idle_union {
     task_t task;
     uint8_t stack[STACK_SIZE];
-} ap_idle_union[NR_CPUS - 1] __attribute__((aligned(STACK_SIZE)));
-static thread_t ap_idle_ctx[NR_CPUS - 1];
-static bool ap_prepared[NR_CPUS - 1];
+};
+
+struct aarch64_ap_idle_slot {
+    union aarch64_ap_idle_union *idle;
+    void *raw;                 /* allocation backing the aligned union */
+    thread_t ctx;
+    cpumask_t allowed;
+    bool prepared;
+};
+
+static struct aarch64_ap_idle_slot *ap_idle_slots;
+static uint32_t ap_idle_capacity;
 
 /* The one-way release gate.  0 = closed; 1 = open. */
 static uint32_t ap_release_gate;
 
+static struct aarch64_ap_idle_slot *ap_idle_slot(uint32_t cpu)
+{
+    if (!ap_idle_slots || cpu == 0 || cpu >= ap_idle_capacity)
+        return NULL;
+    return &ap_idle_slots[cpu];
+}
+
 static task_t *ap_idle_task(uint32_t cpu)
 {
-    if (cpu == 0 || cpu >= NR_CPUS)
-        return NULL;
-    return &ap_idle_union[cpu - 1].task;
+    struct aarch64_ap_idle_slot *slot = ap_idle_slot(cpu);
+    return slot && slot->idle ? &slot->idle->task : NULL;
 }
 
 static thread_t *ap_idle_thread_ctx(uint32_t cpu)
 {
-    if (cpu == 0 || cpu >= NR_CPUS)
-        return NULL;
-    return &ap_idle_ctx[cpu - 1];
+    struct aarch64_ap_idle_slot *slot = ap_idle_slot(cpu);
+    return slot ? &slot->ctx : NULL;
+}
+
+static bool ap_idle_is_prepared(uint32_t cpu)
+{
+    struct aarch64_ap_idle_slot *slot = ap_idle_slot(cpu);
+    return slot && slot->prepared;
+}
+
+/* Pre-PSCI storage reservation.  Called once by arch_smp_boot_aps()
+ * before smp_boot_run() issues any CPU_ON; failure is Fail-Closed. */
+int aarch64_ap_sched_storage_prepare(uint32_t cpu_count)
+{
+    if (ap_idle_slots)
+        return 0;
+    if (cpu_count <= 1u)
+        return 0;
+    if (cpu_count > percpu_table_capacity())
+        return -EINVAL;
+
+    struct aarch64_ap_idle_slot *slots =
+        kzalloc((size_t)cpu_count * sizeof(*slots));
+    if (!slots)
+        return -ENOMEM;
+
+    for (uint32_t cpu = 1; cpu < cpu_count; ++cpu) {
+        const size_t raw_bytes = 2u * STACK_SIZE;
+        void *raw = kzalloc(raw_bytes);
+        if (!raw)
+            goto fail;
+        uintptr_t base = aarch64_ap_idle_base((uintptr_t)raw, raw_bytes);
+        if (!aarch64_ap_idle_base_ok(base))
+            goto fail;
+        slots[cpu].idle = (union aarch64_ap_idle_union *)base;
+        slots[cpu].raw = raw;
+        if (cpumask_alloc_n(&slots[cpu].allowed, cpu_count) != 0)
+            goto fail;
+        slots[cpu].prepared = false;
+    }
+
+    ap_idle_slots = slots;
+    ap_idle_capacity = cpu_count;
+    return 0;
+
+fail:
+    /* Boot stops before any CPU_ON; nothing has been published.  The
+     * partial reservation is released so a diagnostic retry cannot see
+     * half-built slots. */
+    for (uint32_t cpu = 1; cpu < cpu_count; ++cpu) {
+        cpumask_free(&slots[cpu].allowed);
+        if (slots[cpu].raw)
+            kfree(slots[cpu].raw);
+    }
+    kfree(slots);
+    return -ENOMEM;
 }
 
 __attribute__((noreturn)) static void ap_sched_fatal(const char *reason,
@@ -79,9 +152,10 @@ void aarch64_ap_sched_prepare(void)
     for (uint32_t cpu = 1; cpu < num_cpus; ++cpu) {
         if (!accepted || !cpumask_test(cpu, accepted))
             continue;
+        struct aarch64_ap_idle_slot *slot = ap_idle_slot(cpu);
         task_t *idle = ap_idle_task(cpu);
         thread_t *ctx = ap_idle_thread_ctx(cpu);
-        if (!idle || !ctx || ap_prepared[cpu - 1])
+        if (!slot || !idle || !ctx || slot->prepared)
             ap_sched_fatal("prepare: invalid or repeated AP slot", cpu);
 
         memset(idle, 0, sizeof(*idle));
@@ -91,8 +165,8 @@ void aarch64_ap_sched_prepare(void)
         idle->pid = 0;                   /* idles own no PID */
         idle->flags = PF_KTHREAD;
         idle->cpu = cpu;
-        if (cpumask_alloc(&idle->allowed_cpus) != 0)
-            ap_sched_fatal("prepare: cpumask_alloc failed", cpu);
+        /* Affinity storage was reserved before the first CPU_ON. */
+        idle->allowed_cpus = slot->allowed;
         cpumask_set(cpu, &idle->allowed_cpus);
         idle->mm = &init_mm;
         idle->files = NULL;
@@ -126,7 +200,7 @@ void aarch64_ap_sched_prepare(void)
         ctx->stack_top = top;
         ctx->usable_low = low;
 
-        ap_prepared[cpu - 1] = true;
+        slot->prepared = true;
         log_info("[ap-sched] prepared idle cpu=%u base=%lx top=%lx\n",
                  cpu, (unsigned long)base, (unsigned long)top);
     }
@@ -135,12 +209,11 @@ void aarch64_ap_sched_prepare(void)
 /* ── AP-side gate poll ─────────────────────────────────────────────── */
 bool aarch64_ap_sched_released(uint32_t cpu)
 {
-    if (__atomic_load_n(&ap_release_gate, __ATOMIC_ACQUIRE) == 0)
-        return false;
     /* The gate alone is not admission: a CPU outside the frozen boot
      * ACK mask stays in its old work loop forever. */
     const cpumask_t *accepted = aarch64_smp_accepted_mask();
-    return accepted != NULL && cpumask_test(cpu, accepted);
+    return aarch64_ap_sched_admitted(
+        __atomic_load_n(&ap_release_gate, __ATOMIC_ACQUIRE), accepted, cpu);
 }
 
 /* ── AP: leave the work stack through the validating trampoline ────── */
@@ -148,7 +221,7 @@ void aarch64_ap_sched_enter(uint32_t cpu)
 {
     task_t *idle = ap_idle_task(cpu);
     thread_t *ctx = ap_idle_thread_ctx(cpu);
-    if (!idle || !ctx || !ap_prepared[cpu - 1])
+    if (!idle || !ctx || !ap_idle_is_prepared(cpu))
         ap_sched_fatal("enter: unprepared AP", cpu);
     arch_local_irq_disable();
     aarch64_ap_stack_enter(ctx->sp, ctx, cpu);
@@ -162,7 +235,7 @@ void aarch64_ap_idle_handoff(uint32_t cpu)
 
     /* current is derived from the SP mask: landing here on the idle
      * union means the trampoline installed the right stack. */
-    if (cpu == 0 || cpu >= NR_CPUS || !idle ||
+    if (!ap_idle_slot(cpu) || !idle ||
         arch_current_task() != idle || current != idle ||
         idle->thread != ap_idle_thread_ctx(cpu))
         ap_sched_fatal("handoff: wrong stack or context", cpu);

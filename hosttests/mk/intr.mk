@@ -898,3 +898,15 @@ X86_AP_GDT_TSS_CFLAGS := $(HOST_CFLAGS) -I$(TEST_MOCK)/boot_irq_time \
 	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(KERNEL_INC) $(LIBC_INC)
 LINK_CFLAGS_x86-ap-gdt-tss = $(X86_AP_GDT_TSS_CFLAGS)
 LINK_GROUP_x86-ap-gdt-tss :=
+
+# ── AArch64 low-address AP boot descriptor + AP idle storage plan
+# (remove-nr-cpus Task 10).  Pure headers; source-scan access needs
+# OS01_KERNEL_SRC.
+# The aarch64 headers pull the real percpu_t (host shadow supplies the
+# lock/per-CPU plumbing), so suppress the kernel spinlock headers.
+AARCH64_BOOT_DESC_CFLAGS := $(HOST_CFLAGS) -I$(TEST_MOCK)/boot_irq_time \
+	-D__SPINLOCK_H__ -D_ARCH_AARCH64_SPINLOCK_H \
+	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_MOCK_SCHED_BALANCE_CAND \
+	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(KERNEL_INC) $(LIBC_INC)
+LINK_CFLAGS_aarch64-boot-desc = $(AARCH64_BOOT_DESC_CFLAGS)
+LINK_GROUP_aarch64-boot-desc :=

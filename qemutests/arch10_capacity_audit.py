@@ -4,7 +4,8 @@
 Validates:
 1. Single source of truth for compile-time capacity limits in kernel/include/config/limits.h.
 2. NR_CPUS defined exclusively in config/limits.h for production code.
-3. aarch64 aliases (AARCH64_BOOT_MAX_CPUS, AARCH64_BOOT_CAPACITY) alias to NR_CPUS.
+3. AARCH64_BOOT_MAX_CPUS aliases to NR_CPUS; AARCH64_BOOT_CAPACITY is
+   retired (the AP boot descriptor publishes the admitted CPU count).
 4. .gitignore does not ignore normal .S assembly source files (verified via --no-index).
 5. Source tree is free of stray build artifacts (.o, .bin, .elf, .d).
 6. kernel/Makefile ALL_DEPS collects C, ASM, and trampoline depfiles.
@@ -141,10 +142,13 @@ def check_aarch64_aliases(repo_root: Path) -> List[str]:
     boot_offsets_h = repo_root / "kernel" / "include" / "arch" / "aarch64" / "boot_offsets.h"
     if boot_offsets_h.is_file():
         content = boot_offsets_h.read_text(encoding="utf-8")
-        if re.search(r"^\s*#\s*define\s+AARCH64_BOOT_CAPACITY\s+\d+\b", content, re.MULTILINE):
-            errors.append(f"{boot_offsets_h.relative_to(repo_root)}: AARCH64_BOOT_CAPACITY must alias to NR_CPUS, not literal number")
-        elif not re.search(r"^\s*#\s*define\s+AARCH64_BOOT_CAPACITY\s+NR_CPUS\b", content, re.MULTILINE):
-            errors.append(f"{boot_offsets_h.relative_to(repo_root)}: missing '#define AARCH64_BOOT_CAPACITY NR_CPUS'")
+        # P4 Task 10: the compile-time capacity alias is retired; the
+        # low-address AP boot descriptor publishes the admitted count.
+        if re.search(r"^\s*#\s*define\s+AARCH64_BOOT_CAPACITY\b", content, re.MULTILINE):
+            errors.append(
+                f"{boot_offsets_h.relative_to(repo_root)}: AARCH64_BOOT_CAPACITY is retired "
+                "(use the aarch64_ap_boot_desc cpu_count); remove the #define"
+            )
 
     return errors
 

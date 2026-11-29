@@ -1121,6 +1121,19 @@
       "source": "hosttests/cases/test_aarch64_bcm2712_mip.c"
     },
     {
+      "id": "test_aarch64_boot_desc",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.aarch64.ap_boot_desc"
+      ],
+      "link": "aarch64-boot-desc",
+      "source": "hosttests/cases/test_aarch64_boot_desc.c"
+    },
+    {
       "id": "test_aarch64_boot_elf",
       "layer": "host",
       "subsystem": "boot",

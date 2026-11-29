@@ -112,7 +112,7 @@ _start:
 
 1:
     msr     spsel, #1
-    ldr     x0, =aarch64_boot_stacks
+    ldr     x0, =aarch64_bsp_boot_stack
     mov     x1, #AARCH64_BOOT_STACK_SIZE
     add     x1, x0, x1
     mov     sp, x1

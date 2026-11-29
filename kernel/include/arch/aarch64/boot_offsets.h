@@ -16,8 +16,21 @@
 #define AARCH64_BOOT_STACK_SHIFT     12
 #define AARCH64_BOOT_STACK_SIZE      0x1000
 #define AARCH64_BOOT_SCTLR           (0x300c00 | (1 << 12) | (1 << 2) | 1)
-#define AARCH64_BOOT_CAPACITY         NR_CPUS
 #define AARCH64_BOOT_AFFINITY_MASK   0x000000ff00ffffff
+
+/* Low-address AP boot descriptor (P4 Task 10).  Lives in .boot.data
+ * (low VMA = LMA, identity mapped) and is the ONE source of boot-time
+ * PAs the AP dereferences with the MMU off.  cpu_count is the capacity
+ * admitted for this boot, replacing the retired AARCH64_BOOT_CAPACITY
+ * compile-time alias.  All pointer fields are PHYSICAL addresses inside
+ * the TTBR0 boot identity map. */
+#define AARCH64_AP_DESC_CPU_COUNT_OFF    0
+#define AARCH64_AP_DESC_MPIDR_TABLE_OFF  8
+#define AARCH64_AP_DESC_BOOT_PERCPU_OFF  16
+#define AARCH64_AP_DESC_BOOT_STACKS_OFF  24
+#define AARCH64_AP_DESC_PERCPU_DATA_VA_OFF 32
+#define AARCH64_AP_DESC_RUNTIME_TTBR1_OFF 40
+#define AARCH64_AP_DESC_SIZE             48
 #define AARCH64_BOOT_GO_WAIT          0
 #define AARCH64_BOOT_GO_TEST          1
 #define AARCH64_BOOT_GO_IDLE          2

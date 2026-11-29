@@ -21,9 +21,29 @@
 #ifndef __ASSEMBLER__
 #include <stdint.h>
 #include <stdbool.h>
+#include <lib/cpumask.h>
 
 struct task_struct;
 typedef struct thread_struct thread_t;
+
+/* Pre-PSCI storage reservation (P4 Task 10): for every CPU the boot
+ * admits as a candidate, reserve one STACK_SIZE-aligned idle union,
+ * its thread context, affinity mask and slot state.  Runs AFTER the
+ * dynamic percpu table exists and BEFORE the first CPU_ON; a failure
+ * must stop the boot with zero CPU_ON calls issued. */
+int aarch64_ap_sched_storage_prepare(uint32_t cpu_count);
+
+/* Pure admission predicate: the release gate must be open AND the
+ * frozen accepted mask must contain the CPU. */
+static inline bool aarch64_ap_sched_admitted(uint32_t gate,
+                                             const cpumask_t *accepted,
+                                             uint32_t cpu)
+{
+    if (gate == 0u || accepted == NULL || accepted->bits == NULL ||
+        cpu >= num_cpus)
+        return false;
+    return ((accepted->bits[cpu >> 6] >> (cpu & 63u)) & 1u) != 0u;
+}
 
 /* BSP boot stack, once, after all boot probes and BEFORE the BSP task
  * stack switch.  Constructs the permanent AP idle task unions and
