@@ -23,6 +23,16 @@
  *
  * Every expectation is an independent literal; the event struct has padding,
  * so all event comparisons are member by member, never memcmp.
+ *
+ * HOST SCENE: this is an x86_64 host test.  <arch/regs.h> is the arch-neutral
+ * facade and selects the per-arch layout through __x86_64__, so pt_regs_t
+ * here IS the x86_64 production layout — no mock shim is involved.  The
+ * frame comparison below is a byte-for-byte memcmp, which is only sound
+ * because pt_regs_t is a pure sequence of 64-bit words (no padding hole);
+ * the static assertion pins that size, so a layout change breaks the BUILD
+ * instead of silently comparing the wrong struct.  On a non-x86_64 host the
+ * facade would pick another layout entirely — the #error below refuses that
+ * instead of testing a frame the dispatcher never touches.
  */
 #include <test_framework.h>
 #include <setjmp.h>
@@ -33,6 +43,20 @@
 #include <arch/regs.h>
 #include <intr/dispatch.h>
 #include <arch/intr.h>
+
+#if !defined(__x86_64__)
+#error "test_intr_dispatch is an x86_64 host test — see the HOST SCENE note"
+#endif
+
+/* The frame is compared byte for byte below; pin the layout assumption.
+ * 24 uint64_t members (r15..ss) = 192 bytes, no padding hole. */
+_Static_assert(sizeof(pt_regs_t) == 24 * sizeof(uint64_t),
+               "pt_regs_t must stay a pure sequence of 64-bit words "
+               "(no padding hole) for the memcmp comparison to be sound");
+
+/* The event fixture's native vector — the shared literal source with the
+ * decoder and backend layers. */
+#include "../mock/intr_dispatch/x86_vectors_lit.h"
 
 /* ── Spy state ───────────────────────────────────────────────────────── */
 
@@ -98,7 +122,7 @@ void arch_intr_bad_event(const struct intr_event *event, pt_regs_t *regs)
 #define FIX_REASON_MEMORY  INTR_REASON_MEMORY
 #define FIX_ACCESS_WRITE   INTR_ACCESS_WRITE
 #define FIX_FAULT_ADDR     0x0000123456789000ULL
-#define FIX_NATIVE_VECTOR  14ULL
+#define FIX_NATIVE_VECTOR  X86_VEC_LIT_PF
 #define FIX_NATIVE_STATUS  0x0002ULL
 #define FIX_NATIVE_ADDRESS 0x0000123456789000ULL
 
@@ -216,7 +240,8 @@ TEST_FUNC(sync_routes_once)
     assert_eq(FIX_NATIVE_ADDRESS,    ev.native_address);
 
     /* pt_regs_t is a pure sequence of 64-bit words (no padding), so the
-     * frame can be compared byte for byte. */
+     * frame can be compared byte for byte — the size is pinned by the
+     * _Static_assert at the top of this file. */
     assert_eq(0, memcmp(&regs_before, &regs, sizeof(regs)));
     assert_eq(FIX_REG_RIP, regs.rip);
     assert_eq(FIX_REG_CS,  regs.cs);
@@ -321,6 +346,15 @@ TEST_FUNC(nonlocal_escape_skips_tail)
 
     TEST_SUITE("nonlocal_escape_skips_tail");
 
+    /* WHAT THIS CASE CANNOT SEE: the longjmp leaves the dispatcher
+     * entirely, so the case observes (a) that the dispatcher never
+     * returned and (b) that the sync backend was entered exactly once
+     * with the original pointers.  It CANNOT observe any cleanup the
+     * dispatcher might perform AFTER the call — the jump skips that code
+     * altogether.  "No tail work" is therefore proven only in the sense
+     * that no tail work ran BEFORE the backend escaped; the "the
+     * dispatcher owns no cleanup" half of the contract is a property of
+     * the production source, not something this case can witness. */
     reset_spies();
     fill_event(&ev, INTR_SYNC);
     fill_regs(&regs);

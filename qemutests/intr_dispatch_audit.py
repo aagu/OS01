@@ -387,8 +387,15 @@ def _x86_indirect_edges(instrs, symtab):
             if indirect:
                 kind = "call" if indirect.group(1).startswith("call") else "jmp"
                 addr = state.get(indirect.group(2))
+                # The call-site address belongs in the edge identity: two
+                # distinct sites reaching the same target are two edges,
+                # while one site reached through several control-flow
+                # paths stays one edge.  Without it the repeat count of
+                # the early-chain proof trail would undercount.
                 edge = Edge(kind, symtab.resolve(addr) if addr is not None else None,
-                            f"control-flow movabs 0x{addr:x}" if addr is not None else "no tracked movabs source")
+                            (f"control-flow movabs 0x{addr:x} @ 0x{ins.addr:x}"
+                             if addr is not None
+                             else f"no tracked movabs source @ 0x{ins.addr:x}"))
                 if edge not in result:
                     result.append(edge)
                 if kind == "jmp":
@@ -606,23 +613,74 @@ def _check_backend_uniqueness(symtab: SymbolTable, errors: List[str],
                          f"(type {strong[0][1]}) — unique, no weak")
 
 
+@dataclass
+class EdgeGroup:
+    """One chain edge of a function, with how many times it occurs."""
+
+    kind: str
+    target: Optional[str]
+    detail: str
+    count: int
+
+
+def _group_chain_edges(edges) -> List[EdgeGroup]:
+    """Group one function's chain edges, keeping the multiplicity.
+
+    Reaching the same callee twice is legal code, not a violation — but
+    printing one line per occurrence yields byte-identical lines that a
+    reader cannot tell apart from a tool-side repeat, and a duplicated
+    *forbidden* edge would look like a single vague violation.  The
+    groups keep the first-appearance order, so the proof trail still reads
+    in disassembly order, and carry the occurrence count so a repeat stays
+    visible instead of implicit.
+
+    A resolvable edge is identified by its ``(kind, target)`` pair: the
+    target name is what the reader looks for.  An unresolvable one can
+    only be identified by its detail, because the target name is exactly
+    what is missing.  ``table``/``local`` edges are dropped before
+    grouping: an indexed table dispatch is not a provable edge and an
+    intra-function label is not a cross-function edge at all.
+    """
+    order: List[Tuple] = []
+    groups: Dict[Tuple, EdgeGroup] = {}
+    for edge in edges:
+        if edge.kind in ("table", "local"):
+            continue
+        key = ((edge.kind, edge.target) if edge.target is not None
+               else (edge.kind, edge.detail))
+        group = groups.get(key)
+        if group is None:
+            group = EdgeGroup(kind=edge.kind, target=edge.target,
+                              detail=edge.detail, count=0)
+            groups[key] = group
+            order.append(key)
+        group.count += 1
+    return [groups[key] for key in order]
+
+
+def _multiplicity(count):
+    """Suffix stating how many edges one group holds."""
+    return "" if count <= 1 else f" [x{count} edges]"
+
+
 def _check_chain(funcs, edges_of, errors, notes, cross_isa_prefix):
     for fn in funcs:
-        for edge in edges_of(fn):
-            if edge.kind in ("table", "local"):
-                continue
-            if edge.target is None:
+        for group in _group_chain_edges(edges_of(fn)):
+            kind, target = group.kind, group.target
+            if target is None:
                 errors.append(f"early chain {fn}: unprovable "
-                              f"{edge.kind} edge ({edge.detail}) — an "
-                              "unrecognised form is never a success")
-            elif msg := _forbidden_target(edge.target):
-                errors.append(f"early chain {fn}: {msg}")
-            elif edge.target.startswith(cross_isa_prefix):
+                              f"{kind} edge ({group.detail}) — an "
+                              "unrecognised form is never a success"
+                              + _multiplicity(group.count))
+            elif msg := _forbidden_target(target):
+                errors.append(f"early chain {fn}: {msg}"
+                              + _multiplicity(group.count))
+            elif target.startswith(cross_isa_prefix):
                 errors.append(f"early chain {fn}: cross-ISA dependency "
-                              f"on {edge.target!r}")
+                              f"on {target!r}" + _multiplicity(group.count))
             else:
-                notes.append(f"chain {fn} -> {edge.target} "
-                             f"({edge.kind})")
+                notes.append(f"chain {fn} -> {target} "
+                             f"({kind})" + _multiplicity(group.count))
 
 
 def _read(path: Path) -> str:

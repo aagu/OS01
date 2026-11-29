@@ -112,17 +112,23 @@ static struct Page *chain_uss0_pud_page, *chain_uss0_pmd_page, *chain_uss0_pte_p
 static struct Page *chain_rw0_pud_page,  *chain_rw0_pmd_page,  *chain_rw0_pte_page;
 static struct Page *chain_ro_pud_page,   *chain_ro_pmd_page,   *chain_ro_pte_page;
 
-// Per-chain leaf 4 KB pages (separate alloc_pages calls; also need
-// freeing to avoid leaking the 2 MB block each was carved from).
+// Per-chain leaf 4 KB pages (separate alloc_pages calls; each one owns
+// its own 2 MB granule, so each needs its own free_pages to avoid
+// leaking it).
 static struct Page *chain_rw_leaf_page;
 static struct Page *chain_2m_leaf_page;
 static struct Page *chain_uss0_leaf_page;
 static struct Page *chain_rw0_leaf_page;
 static struct Page *chain_ro_leaf_page;
 
-// Allocate a zeroed 2 MB block via alloc_pages() and return its
-// kernel-mapped VA.  Also writes back the struct Page* via *out_pg
-// so the caller can free_pages() the block later.  Symmetric with
+// Allocate one 2 MB granule via alloc_pages() and return its
+// kernel-mapped VA.  alloc_pages() counts 2 MB granules, NOT 4 KB
+// pages: number=1 therefore reserves one whole 2 MB granule (see
+// kernel/memory/pmm.c — pages_struct entries carry a 2 MB-aligned
+// phy_address).  Only the first PAGE_4K_SIZE of it is zeroed, because
+// that is the page-table page the callers use; the rest of the granule
+// is untouched.  Also writes back the struct Page* via *out_pg so the
+// caller can free_pages() the granule later.  Symmetric with
 // restore_pt() which calls free_pages(*out_pg, 1).
 static uint64_t *alloc_pgtbl_page_zeroed(struct Page **out_pg)
 {

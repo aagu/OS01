@@ -1973,6 +1973,80 @@ class IntrDispatchAuditScenarioTests(IntrDispatchAuditFixture):
         errors = self.audit()
         self.assertTrue(any("arch_intr_dispatch" in e for e in errors),
                         errors)
+class IntrDispatchAuditDuplicateEdgeTests(IntrDispatchAuditFixture):
+    """A repeated chain edge is legal code — and must stay visible.
+
+    The early-chain check used to print one line per edge occurrence, so a
+    function reaching the same callee twice produced two byte-identical
+    lines that no reader could tell apart from a tool-side repeat, and a
+    duplicated forbidden edge looked like a single vague violation.  The
+    chain edges are now grouped and each group carries its multiplicity.
+    """
+
+    # arch_intr_bad_event sits on both early chains and reaches two
+    # distinct console helpers; repointing the second call at the first
+    # turns it into a duplicated edge without disturbing any other proven
+    # requirement of the audit.
+    A64_PUTS = 0xFFFF0000400A2BBC
+    A64_PUTC = 0xFFFF0000400A2BC4
+    A64_CALL_PUTS = "bl\t0xffff0000400a0a84 <arch_early_puts>"
+    A64_CALL_PUTC = "bl\t0xffff0000400a0a80 <arch_early_putc>"
+
+    # The x86 bad-event path reaches the same helper from two separate
+    # movabs-fed call sites; the site address is part of the edge
+    # identity, so the two sites stay two edges instead of one.
+    X86_SECOND_MOVABS = 0xFFFF8000001499D3
+    X86_PUTC_IMM = "0xFFFF800000150AE0"
+    X86_PUTS_IMM = "0xFFFF800000150B10"
+
+    def chain_notes(self, notes, fn, target):
+        return [n for n in notes if f"chain {fn} -> {target}" in n]
+
+    def test_aarch64_duplicate_edge_is_one_note_with_multiplicity(self):
+        self.stage_a64(disasm_text=_mutate(
+            A64_DISASM, self.A64_PUTC, self.A64_CALL_PUTC,
+            self.A64_CALL_PUTS))
+        errors, notes = self.audit_with_notes()
+        self.assertEqual(errors, [], errors)
+        chain = self.chain_notes(notes, "arch_intr_bad_event",
+                                 "arch_early_puts")
+        self.assertEqual(len(chain), 1, chain)
+        self.assertIn("[x2 edges]", chain[0])
+
+    def test_aarch64_duplicate_forbidden_edge_reports_multiplicity(self):
+        self.stage_a64(nm_text=A64_NM + "ffff0000400a5000 T kmalloc\n",
+                       disasm_text=_mutate(
+                           _mutate(A64_DISASM, self.A64_PUTS,
+                                   self.A64_CALL_PUTS,
+                                   "bl\t0xffff0000400a5000 <kmalloc>"),
+                           self.A64_PUTC, self.A64_CALL_PUTC,
+                           "bl\t0xffff0000400a5000 <kmalloc>"))
+        errors, notes = self.audit_with_notes()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("kmalloc", errors[0])
+        self.assertIn("[x2 edges]", errors[0])
+
+    def test_x86_duplicate_call_site_is_one_note_with_multiplicity(self):
+        self.stage_x86(disasm_text=_mutate(
+            X86_DISASM, self.X86_SECOND_MOVABS, self.X86_PUTC_IMM,
+            self.X86_PUTS_IMM))
+        errors, notes = self.audit_with_notes()
+        self.assertEqual(errors, [], errors)
+        chain = self.chain_notes(notes, "arch_intr_bad_event",
+                                 "arch_early_puts")
+        self.assertEqual(len(chain), 1, chain)
+        self.assertIn("[x2 edges]", chain[0])
+
+    def test_single_edge_note_carries_no_multiplicity_marker(self):
+        self.stage_a64()
+        errors, notes = self.audit_with_notes()
+        self.assertEqual(errors, [], errors)
+        chain = self.chain_notes(notes, "arch_intr_bad_event",
+                                 "arch_early_puts")
+        self.assertEqual(len(chain), 1, chain)
+        self.assertNotIn("[x", chain[0])
+
+
 class InstalledSurfaceTests(IntrDispatchAuditFixture):
     def check_mutation(self, name, transform, fragment):
         from qemutests.intr_dispatch_audit import SymbolTable, parse_objdump, _audit_x86

@@ -2,6 +2,7 @@
 #define OS01_AARCH64_GIC_H
 #include <stdint.h>
 #include <stdbool.h>
+#include <arch/regs.h>                         /* pt_regs_t */
 
 #define GIC_INTID_SPURIOUS   1023u
 #define GIC_INTID_SPI_FIRST  32u
@@ -11,8 +12,7 @@
 #define GICD_SGIR_FILTER_OTHERS 1u
 #define GICD_SGIR_FILTER_SELF   2u
 
-struct pt_regs;                              /* 前向声明：host 编译不进 facade */
-typedef void (*gic_handler_fn)(uint32_t intid, uint64_t param, struct pt_regs *regs);
+typedef void (*gic_handler_fn)(uint32_t intid, uint64_t param, pt_regs_t *regs);
 
 enum gic_irq_type { GIC_IRQ_INVALID = 0, GIC_IRQ_SGI, GIC_IRQ_PPI, GIC_IRQ_SPI };
 
@@ -85,7 +85,7 @@ gic_handler_fn gic_get_handler(uint32_t intid, uint64_t *param_out);
 /* 通用 dispatch —— 由 ARM 中断后端 kernel/arch/aarch64/intr/dispatch.c 的
  * arch_intr_handle_irq() 调用一次（trap.c 的 el1_irq 不再直接调用它：
  * el1_irq 现在构造事件并走 arch_intr_dispatch）。 */
-void gic_dev_dispatch(struct gic_dev *dev, struct pt_regs *regs);
+void gic_dev_dispatch(struct gic_dev *dev, pt_regs_t *regs);
 
 /* 生产 wrapper（gic.c）—— 基址来自 DTB；gic_init/gic_cpu_init 兼容旧调用点 */
 struct gic_dev *gic_dev_current(void);
@@ -100,5 +100,5 @@ void gic_cpu_init(void);
  * → SGI 3). Handler defined in intr/trap.c, registered once by
  * gic_init(); the banked enable happens per-CPU in gic_cpu_init(). */
 void aarch64_tlb_sgi_handler(uint32_t intid, uint64_t param,
-                             struct pt_regs *regs);
+                             pt_regs_t *regs);
 #endif

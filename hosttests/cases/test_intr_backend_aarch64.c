@@ -31,6 +31,17 @@
  * on an x86_64 host).  All expectations are independent literals; event
  * comparisons are member by member — struct intr_event has padding, so
  * memcmp is never used on it.
+ *
+ * The sync and the IRQ backend are NOT symmetric in what they can
+ * prove, and the difference is structural rather than an oversight: the
+ * fatal terminal end is handed a PAYLOAD (the raw ESR and FAR), so
+ * reset_spies() seeds those fields with a sentinel (1) and the sync
+ * case asserts the payload equals the expected literal — that is the
+ * payload canary, and it proves the value came from the event instead
+ * of from the spy's own state.  The GIC path carries NO payload
+ * (gic_dev_dispatch(dev, regs)), so there is nothing to canary there:
+ * the IRQ case can only assert the call count and the pointer
+ * identity.  Both paths assert that no other handler fired.
  */
 #include <test_framework.h>
 #include <setjmp.h>
@@ -220,6 +231,11 @@ static void check_sync_event_members(const struct intr_event *ev,
      * is inside the read/write whitelist → READ. */
     assert_eq(INTR_REASON_MEMORY,   ev->reason);
     assert_eq(INTR_ACCESS_READ,     ev->access);
+    /* The NORMALIZED address: the FAR validity is the truth source
+     * (aarch64_sync_far_valid()), so a valid FAR yields a valid
+     * normalized address that equals the raw FAR. */
+    assert_eq(true,                 ev->fault_addr_valid);
+    assert_eq(far,                  ev->fault_addr);
 }
 
 /* ── Case: sync_fatal_preserves_raw ──────────────────────────────────── */
@@ -278,7 +294,11 @@ TEST_FUNC(sync_fatal_preserves_raw)
     assert_eq(0, g_bad_calls);
 
     /* (c) an EC the decoder maps to OTHER is NOT a contract violation:
-     * it goes to the ORIGINAL fatal path, never to bad-event. */
+     * it goes to the ORIGINAL fatal path, never to bad-event.  The FAR
+     * validity follows aarch64_sync_far_valid(): an EC outside the
+     * abort/alignment/watchpoint set has NO valid FAR, so the NORMALIZED
+     * address is invalid and zeroed — while the raw FAR survives in
+     * native_address for the diagnostic payload. */
     reset_spies();
     fill_regs(&regs, SPSR_EL1H_LIT);
     aarch64_intr_decode_sync(&ev, &regs, ESR_UNKNOWN_EC_LIT, FAR_LIT);
@@ -286,6 +306,9 @@ TEST_FUNC(sync_fatal_preserves_raw)
     assert_eq(A64_SYNC_SLOT_LIT,  ev.native_vector);
     assert_eq(INTR_REASON_OTHER,  ev.reason);
     assert_eq(INTR_ACCESS_UNKNOWN, ev.access);
+    assert_eq(false,              ev.fault_addr_valid);
+    assert_eq(0,                  ev.fault_addr);
+    assert_eq(FAR_LIT,            ev.native_address);
 
     if (setjmp(g_fatal_jb) == 0) {
         arch_intr_dispatch(&ev, &regs);

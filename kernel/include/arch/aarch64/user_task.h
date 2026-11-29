@@ -75,7 +75,7 @@ struct files_struct;
 struct user_task_prepare_ctx {
     struct aarch64_user_task *owner;
     struct task_struct *parent;      /* NULL: resident BSP idle (spawn) */
-    const struct pt_regs *frame;     /* NULL: fresh image frame (spawn) */
+    const pt_regs_t *frame;         /* NULL: fresh image frame (spawn) */
     struct files_struct *files;      /* pre-duplicated fd table or NULL */
     int *files_state;
 };
@@ -116,7 +116,7 @@ bool aarch64_user_task_is_user(const struct task_struct *tsk);
  * the saved mode must be EL0t, the current task must be a real user
  * task, and the root actually installed in TTBR0_EL1 must be that
  * task's root. */
-bool aarch64_user_frame_is_valid(const struct pt_regs *regs);
+bool aarch64_user_frame_is_valid(const pt_regs_t *regs);
 
 /* The PURE admission rule of a formal EL0 frame.
  *
@@ -129,7 +129,7 @@ bool aarch64_user_frame_is_valid(const struct pt_regs *regs);
  *   - the mm root, the image root and the root installed in TTBR0_EL1
  *     are the same non-zero PA.
  */
-static inline bool aarch64_user_frame_matches(const struct pt_regs *regs,
+static inline bool aarch64_user_frame_matches(const pt_regs_t *regs,
                                                uint64_t expected_frame,
                                                uint64_t mm_root_pa,
                                                uint64_t image_root_pa,

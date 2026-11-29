@@ -36,6 +36,18 @@
  * mock shim is needed.  All expectations are independent literals;
  * event comparisons are member by member — struct intr_event has
  * padding, so memcmp is never used on it.
+ *
+ * The sync and the IRQ backend are NOT symmetric in what they can
+ * prove, and the difference is structural rather than an oversight: a
+ * synchronous handler is handed a PAYLOAD (the error code, plus the
+ * CR2 snapshot for #PF), so reset_spies() seeds those fields with a
+ * sentinel (1) and every sync case asserts the payload equals the
+ * expected literal — that is the payload canary, and it proves the
+ * value came from the event instead of from the spy's own state.  The
+ * IRQ entry point carries NO payload (arch_intr_handle_irq(event,
+ * regs)), so there is nothing to canary there: the IRQ case can only
+ * assert the call count and the pointer identity.  Both paths assert
+ * that no other handler fired.
  */
 #include <test_framework.h>
 #include <setjmp.h>
@@ -49,14 +61,13 @@
 #include <arch/x86_64/intr_decode.h>
 #include <arch/x86_64/intr_dispatch.h>
 
+/* The four migrated vectors plus the unmigrated slot — one literal
+ * source shared with the decoder and dispatcher layers. */
+#include "../mock/intr_dispatch/x86_vectors_lit.h"
+
 /* ── Independent literal expectations ────────────────────────────────── */
 
-/* The four migrated vectors (spec §6.1) plus one unmigrated one. */
-#define VEC_DE_LIT          0ULL
-#define VEC_UD_LIT          6ULL
-#define VEC_GP_LIT          13ULL
-#define VEC_PF_LIT          14ULL
-#define VEC_UNMIGRATED_LIT  21ULL    /* #CP-ish reserved slot: NOT migrated */
+/* The vector numbers live in the shared literal header above. */
 
 /* Saved CS selectors: low two bits are the RPL the exception was
  * taken at (0 → KERNEL, 3 → USER, 1/2 → UNKNOWN). */
@@ -270,16 +281,6 @@ static void reset_spies(void)
     g_bad_regs  = NULL;
 }
 
-/* No business handler and no bad-event may have fired. */
-static void assert_no_handlers_fired(void)
-{
-    assert_eq(0, g_de_calls);
-    assert_eq(0, g_ud_calls);
-    assert_eq(0, g_gp_calls);
-    assert_eq(0, g_pf_calls);
-    assert_eq(0, g_bad_calls);
-}
-
 /* ── Case: sync_*_routes_once ────────────────────────────────────────── */
 
 TEST_FUNC(sync_de_routes_once)
@@ -291,7 +292,7 @@ TEST_FUNC(sync_de_routes_once)
 
     reset_spies();
     fill_regs(&regs, CS_USER_LIT);
-    x86_intr_decode(&ev, &regs, VEC_DE_LIT, ERR_DE_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_DE, ERR_DE_LIT, 0);
 
     /* Payload contract against independent literals. */
     assert_eq(INTR_SYNC,              ev.kind);
@@ -300,7 +301,7 @@ TEST_FUNC(sync_de_routes_once)
     assert_eq(INTR_ACCESS_UNKNOWN,    ev.access);
     assert_eq(false,                  ev.fault_addr_valid);
     assert_eq(0,                      ev.fault_addr);
-    assert_eq(VEC_DE_LIT,             ev.native_vector);
+    assert_eq(X86_VEC_LIT_DE,             ev.native_vector);
     assert_eq(ERR_DE_LIT,             ev.native_status);
     assert_eq(0,                      ev.native_address);
 
@@ -324,12 +325,12 @@ TEST_FUNC(sync_ud_routes_once)
 
     reset_spies();
     fill_regs(&regs, CS_USER_LIT);
-    x86_intr_decode(&ev, &regs, VEC_UD_LIT, ERR_UD_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_UD, ERR_UD_LIT, 0);
 
     assert_eq(INTR_SYNC,            ev.kind);
     assert_eq(INTR_ORIGIN_USER,     ev.origin);
     assert_eq(INTR_REASON_ILLEGAL,  ev.reason);
-    assert_eq(VEC_UD_LIT,           ev.native_vector);
+    assert_eq(X86_VEC_LIT_UD,           ev.native_vector);
     assert_eq(ERR_UD_LIT,           ev.native_status);
     assert_eq(0,                    ev.native_address);
 
@@ -353,7 +354,7 @@ TEST_FUNC(sync_gp_routes_once)
 
     reset_spies();
     fill_regs(&regs, CS_KERNEL_LIT);
-    x86_intr_decode(&ev, &regs, VEC_GP_LIT, ERR_GP_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_GP, ERR_GP_LIT, 0);
 
     assert_eq(INTR_SYNC,               ev.kind);
     assert_eq(INTR_ORIGIN_KERNEL,      ev.origin);
@@ -363,7 +364,7 @@ TEST_FUNC(sync_gp_routes_once)
      * native_address may borrow the #PF CR2. */
     assert_eq(false,                   ev.fault_addr_valid);
     assert_eq(0,                       ev.fault_addr);
-    assert_eq(VEC_GP_LIT,              ev.native_vector);
+    assert_eq(X86_VEC_LIT_GP,              ev.native_vector);
     assert_eq(ERR_GP_LIT,              ev.native_status);
     assert_eq(0,                       ev.native_address);
 
@@ -389,7 +390,7 @@ TEST_FUNC(sync_pf_routes_once)
      * private handler unchanged. */
     reset_spies();
     fill_regs(&regs, CS_USER_LIT);
-    x86_intr_decode(&ev, &regs, VEC_PF_LIT, ERR_PF_WRITE_LIT, CR2_LIT);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_PF, ERR_PF_WRITE_LIT, CR2_LIT);
 
     assert_eq(INTR_SYNC,            ev.kind);
     assert_eq(INTR_ORIGIN_USER,     ev.origin);
@@ -397,7 +398,7 @@ TEST_FUNC(sync_pf_routes_once)
     assert_eq(INTR_ACCESS_WRITE,    ev.access);
     assert_eq(true,                 ev.fault_addr_valid);
     assert_eq(CR2_LIT,              ev.fault_addr);
-    assert_eq(VEC_PF_LIT,           ev.native_vector);
+    assert_eq(X86_VEC_LIT_PF,           ev.native_vector);
     assert_eq(ERR_PF_WRITE_LIT,     ev.native_status);
     assert_eq(CR2_LIT,              ev.native_address);
 
@@ -418,7 +419,7 @@ TEST_FUNC(sync_pf_routes_once)
      * the #PF handler, not bad-event. */
     reset_spies();
     fill_regs(&regs, CS_KERNEL_LIT);
-    x86_intr_decode(&ev, &regs, VEC_PF_LIT, ERR_PF_USERADDR_LIT, CR2_LIT);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_PF, ERR_PF_USERADDR_LIT, CR2_LIT);
 
     assert_eq(INTR_ORIGIN_KERNEL, ev.origin);
     assert_eq(INTR_ACCESS_WRITE,  ev.access);
@@ -489,7 +490,7 @@ TEST_FUNC(bad_origin_or_payload)
      * sync backend must fail closed on it. */
     reset_spies();
     fill_regs(&regs, CS_CPL1_LIT);
-    x86_intr_decode(&ev, &regs, VEC_UD_LIT, ERR_UD_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_UD, ERR_UD_LIT, 0);
     assert_eq(INTR_ORIGIN_UNKNOWN, ev.origin);
     expect_bad_event(&ev, &regs);
 
@@ -497,7 +498,7 @@ TEST_FUNC(bad_origin_or_payload)
      * longer re-decodes member by member. */
     reset_spies();
     fill_regs(&regs, CS_USER_LIT);
-    x86_intr_decode(&ev, &regs, VEC_DE_LIT, ERR_DE_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_DE, ERR_DE_LIT, 0);
     ev.origin = INTR_ORIGIN_KERNEL;          /* tampered */
     expect_bad_event(&ev, &regs);
 
@@ -505,7 +506,7 @@ TEST_FUNC(bad_origin_or_payload)
      * ARITHMETIC. */
     reset_spies();
     fill_regs(&regs, CS_USER_LIT);
-    x86_intr_decode(&ev, &regs, VEC_UD_LIT, ERR_UD_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_UD, ERR_UD_LIT, 0);
     ev.reason = INTR_REASON_ARITHMETIC;      /* tampered */
     expect_bad_event(&ev, &regs);
 
@@ -513,7 +514,7 @@ TEST_FUNC(bad_origin_or_payload)
      * a nonzero native_address fails the deterministic re-validation. */
     reset_spies();
     fill_regs(&regs, CS_KERNEL_LIT);
-    x86_intr_decode(&ev, &regs, VEC_GP_LIT, ERR_GP_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_GP, ERR_GP_LIT, 0);
     ev.native_address = CR2_LIT;             /* tampered */
     expect_bad_event(&ev, &regs);
 
@@ -521,7 +522,7 @@ TEST_FUNC(bad_origin_or_payload)
      * fault address. */
     reset_spies();
     fill_regs(&regs, CS_USER_LIT);
-    x86_intr_decode(&ev, &regs, VEC_UD_LIT, ERR_UD_LIT, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_UD, ERR_UD_LIT, 0);
     ev.fault_addr_valid = true;              /* tampered */
     ev.fault_addr       = CR2_LIT;
     expect_bad_event(&ev, &regs);
@@ -531,13 +532,9 @@ TEST_FUNC(bad_origin_or_payload)
      * fail closed, never reach a business handler. */
     reset_spies();
     fill_regs(&regs, CS_KERNEL_LIT);
-    x86_intr_decode(&ev, &regs, VEC_UNMIGRATED_LIT, 0, 0);
+    x86_intr_decode(&ev, &regs, X86_VEC_LIT_UNMIGRATED, 0, 0);
     assert_eq(INTR_REASON_OTHER, ev.reason);
     expect_bad_event(&ev, &regs);
-
-    /* Sanity: nothing fired outside the probes. */
-    reset_spies();
-    assert_no_handlers_fired();
 }
 
 TEST_FUNC(all_installed_routes)

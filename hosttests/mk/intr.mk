@@ -1,5 +1,16 @@
 # ── Intr Subsystem Host Tests (spec §5) ──────────────────────────
 
+# ── Header prerequisites: scope ──────────────────────────────────
+# The rules below list their headers as EXPLICIT prerequisites because
+# these compiles do not use -MMD: a header change that is not listed
+# leaves a stale object behind and the host test turns into a FALSE
+# GREEN.
+#
+# SCOPE — this covers the KERNEL headers and the aarch64 shim
+# (hosttests/mock/intr_dispatch/aarch64/arch/regs.h) only.  The libc
+# and test-framework headers these compiles also read are still tracked
+# by hand-written dependency lists elsewhere; that pre-existing gap is
+# NOT covered here and is governed separately.
 
 
 # aarch64 EL1h sync diagnostic helper (Task 1)
@@ -34,7 +45,8 @@ $(TEST_BLD)/test_intr_decode_x86.o: $(TEST_CASES)/test_intr_decode_x86.c \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/intr_vectors.h \
 		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
 		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
+		$(TEST_MOCK)/intr_dispatch/x86_vectors_lit.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(X86_DECODE_HOST_CFLAGS) -c $< -o $@
 
@@ -84,7 +96,8 @@ $(TEST_BLD)/test_intr_dispatch.o: $(TEST_CASES)/test_intr_dispatch.c \
 		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
 		$(TESTS_DIR)/kernel/include/arch/intr.h \
 		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
+		$(TEST_MOCK)/intr_dispatch/x86_vectors_lit.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(INTR_DISPATCH_HOST_CFLAGS) -c $< -o $@
 
@@ -165,7 +178,8 @@ $(TEST_BLD)/test_intr_backend_x86.o: \
 		$(TESTS_DIR)/kernel/include/arch/intr.h \
 		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
 		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
+		$(TEST_MOCK)/intr_dispatch/x86_vectors_lit.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(X86_BACKEND_HOST_CFLAGS) -c $< -o $@
 
@@ -180,17 +194,23 @@ $(TEST_BLD)/test_intr_backend_x86.elf: \
 GIC_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)
 
 $(TEST_BLD)/gic_driver_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_driver.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/gic_driver_mmio_trace.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_driver.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -DOS01_HOST_GIC_MMIO_READ_TRACE=1 -c $< -o $@
 
 $(TEST_BLD)/test_gic_driver.o: $(TEST_CASES)/test_gic_driver.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
@@ -214,7 +234,9 @@ $(TEST_BLD)/rp1_mip_pcie_production.o: $(TESTS_DIR)/kernel/arch/aarch64/bus/rp1_
 $(TEST_BLD)/bcm2712_mip_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/bcm2712_mip.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/bcm2712_mip.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
 
@@ -234,7 +256,9 @@ $(TEST_BLD)/rp1_irq_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/rp1_irq.
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_irq.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/bcm2712_mip.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
 
@@ -288,13 +312,17 @@ AARCH64_IPI_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)
 $(TEST_BLD)/aarch64_ipi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/ipi.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
 		$(TESTS_DIR)/kernel/include/intr/ipi.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/test_aarch64_ipi_broadcast.o: $(TEST_CASES)/test_aarch64_ipi_broadcast.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
-		$(TESTS_DIR)/kernel/include/intr/ipi.h
+		$(TESTS_DIR)/kernel/include/intr/ipi.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
@@ -311,7 +339,9 @@ $(TEST_BLD)/test_aarch64_gic_target_probe.o: \
 		$(TEST_CASES)/test_aarch64_gic_target_probe.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
 		$(TESTS_DIR)/kernel/include/intr/ipi.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) \
 		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
@@ -383,7 +413,9 @@ test_gic_marker_lines: $(TEST_BLD)/test_gic_marker_lines.elf
 # GIC clobber-probe
 $(TEST_BLD)/test_gic_probe.o: $(TEST_CASES)/test_gic_probe.c \
 		$(TESTS_DIR)/kernel/arch/aarch64/intr/irq_probe.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) $(GIC_MARKER_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
@@ -584,12 +616,16 @@ test-lapic-nmi: $(TEST_BLD)/test_lapic_nmi.elf
 
 $(TEST_BLD)/test_aarch64_resched_sgi.o: $(TEST_CASES)/test_aarch64_resched_sgi.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
-		$(TESTS_DIR)/kernel/include/intr/ipi.h
+		$(TESTS_DIR)/kernel/include/intr/ipi.h \
+		$(TESTS_DIR)/kernel/include/arch/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/resched_gic_driver_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_driver.c \
-        $(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+        $(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+        $(TESTS_DIR)/kernel/include/arch/regs.h \
+        $(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -c $< -o $@
 

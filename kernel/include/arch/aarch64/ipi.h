@@ -18,8 +18,7 @@
  */
 
 #include <stdint.h>
-
-struct pt_regs;
+#include <arch/regs.h>                         /* pt_regs_t */
 
 /* Broadcast the IPI `vector` to every logical CPU set in `target_mask`.
  * An empty mask sends nothing. Unsupported vectors reach the weak hook
@@ -62,7 +61,7 @@ void gic_target_bit_init(uint32_t cpu_id);
  * inherently idempotent. */
 void aarch64_sched_kick(unsigned cpu);
 void aarch64_resched_sgi_handler(uint32_t intid, uint64_t param,
-                                 struct pt_regs *regs);
+                                 pt_regs_t *regs);
 
 /* Per-CPU need_resched slot resolution for the handler.  The target
  * build inlines the arch per-CPU pointer read (TPIDR_EL1 +

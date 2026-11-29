@@ -20,6 +20,10 @@
 #include <intr/dispatch.h>
 #include <arch/x86_64/intr_decode.h>
 
+/* The four vector numbers this case asserts on — one literal source
+ * shared with the dispatcher and backend layers. */
+#include "../mock/intr_dispatch/x86_vectors_lit.h"
+
 /* ── Independent expectation tables ────────────────────────────── */
 
 /* spec §6.1: vector → reason. */
@@ -84,17 +88,17 @@ static const struct x86_pf_access_expect k_x86_pf_access_table[] = {
 
 /* Constants of the contract, spelled out here so the test does not
  * depend on any production decoder symbol. */
-#define X86_VEC_DE  0ULL
-#define X86_VEC_UD  6ULL
-#define X86_VEC_GP  13ULL
-#define X86_VEC_PF  14ULL
-
 #define X86_CS_KERNEL 0x08ULL
 #define X86_CS_USER   0x2BULL
 
 #define X86_CR2_ZERO      0ULL
 #define X86_CR2_SOME      0x0000123456789000ULL
 #define X86_ERRCODE_ZERO  0ULL
+
+/* #PF error-code U/S bit (bit 2): set when the faulting access targets
+ * a user address.  It NEVER decides the origin — only the saved CS
+ * does. */
+#define X86_PF_ERROR_USER 0x04ULL
 
 /* ── Helpers ───────────────────────────────────────────────────── */
 
@@ -107,7 +111,9 @@ static void fill_regs(pt_regs_t *regs, uint64_t cs)
 }
 
 /* Member-by-member comparison of the normalized event against the
- * expectation table row. */
+ * expectation table row.  Every assertion carries the row label, so a
+ * failure names the row (vector / CPL / error code) instead of only the
+ * expression. */
 static void check_event(const struct intr_event *ev,
                         enum intr_kind kind,
                         enum intr_origin origin,
@@ -117,17 +123,18 @@ static void check_event(const struct intr_event *ev,
                         uint64_t fault_addr,
                         uint64_t native_vector,
                         uint64_t native_status,
-                        uint64_t native_address)
+                        uint64_t native_address,
+                        const char *label)
 {
-    assert_eq(kind, ev->kind);
-    assert_eq(origin, ev->origin);
-    assert_eq(reason, ev->reason);
-    assert_eq(access, ev->access);
-    assert_eq(fault_addr_valid, ev->fault_addr_valid);
-    assert_eq(fault_addr, ev->fault_addr);
-    assert_eq(native_vector, ev->native_vector);
-    assert_eq(native_status, ev->native_status);
-    assert_eq(native_address, ev->native_address);
+    assert_eq_lbl(kind,                ev->kind,                label);
+    assert_eq_lbl(origin,              ev->origin,              label);
+    assert_eq_lbl(reason,              ev->reason,              label);
+    assert_eq_lbl(access,              ev->access,              label);
+    assert_eq_lbl(fault_addr_valid,    ev->fault_addr_valid,    label);
+    assert_eq_lbl(fault_addr,          ev->fault_addr,          label);
+    assert_eq_lbl(native_vector,       ev->native_vector,       label);
+    assert_eq_lbl(native_status,       ev->native_status,       label);
+    assert_eq_lbl(native_address,      ev->native_address,      label);
 }
 
 /* ── Case: x86_vectors_and_cpl ────────────────────────────────── */
@@ -152,7 +159,7 @@ static void case_x86_vectors_and_cpl(void)
             check_event(&ev, INTR_SYNC, k_x86_cpl_table[c].origin, e->reason,
                         access, e->vector == 14,
                         e->vector == 14 ? X86_CR2_SOME : 0, e->vector, error,
-                        e->vector == 14 ? X86_CR2_SOME : 0);
+                        e->vector == 14 ? X86_CR2_SOME : 0, e->name);
         }
     }
 
@@ -160,10 +167,11 @@ static void case_x86_vectors_and_cpl(void)
     {
         struct intr_event ev;
         fill_regs(&regs, X86_CS_KERNEL);
-        x86_intr_decode(&ev, &regs, 21ULL, X86_ERRCODE_ZERO, X86_CR2_SOME);
+        x86_intr_decode(&ev, &regs, X86_VEC_LIT_UNMIGRATED, X86_ERRCODE_ZERO,
+                        X86_CR2_SOME);
         check_event(&ev, INTR_SYNC, INTR_ORIGIN_KERNEL, INTR_REASON_OTHER,
-                    INTR_ACCESS_UNKNOWN, false, 0, 21ULL, X86_ERRCODE_ZERO,
-                    0);
+                    INTR_ACCESS_UNKNOWN, false, 0, X86_VEC_LIT_UNMIGRATED,
+                    X86_ERRCODE_ZERO, 0, "unmigrated vector 21");
     }
 
     /* The saved CS privilege level — not the error code — decides the
@@ -174,12 +182,31 @@ static void case_x86_vectors_and_cpl(void)
         struct intr_event ev;
 
         fill_regs(&regs, e->cs);
-        x86_intr_decode(&ev, &regs, X86_VEC_DE, X86_ERRCODE_ZERO,
+        x86_intr_decode(&ev, &regs, X86_VEC_LIT_DE, X86_ERRCODE_ZERO,
                         X86_CR2_ZERO);
 
-        assert_eq(INTR_SYNC, ev.kind);
-        assert_eq(e->origin, ev.origin);
-        assert_eq(INTR_REASON_ARITHMETIC, ev.reason);
+        assert_eq_lbl(INTR_SYNC,             ev.kind,   e->name);
+        assert_eq_lbl(e->origin,             ev.origin, e->name);
+        assert_eq_lbl(INTR_REASON_ARITHMETIC, ev.reason, e->name);
+    }
+
+    /* The #PF error-code U/S bit NEVER replaces the saved CS: a CPL 0
+     * frame that faults on a USER address (U/S=1) stays KERNEL-origin —
+     * the kernel legitimately faults on user addresses (copy_*_ft). */
+    {
+        struct intr_event ev;
+        const char *label = "CPL 0 + #PF U/S=1 stays KERNEL";
+        fill_regs(&regs, X86_CS_KERNEL);
+        x86_intr_decode(&ev, &regs, X86_VEC_LIT_PF,
+                        X86_PF_ERROR_USER, X86_CR2_SOME);
+
+        assert_eq_lbl(INTR_ORIGIN_KERNEL, ev.origin,         label);
+        assert_eq_lbl(INTR_REASON_MEMORY, ev.reason,         label);
+        /* U/S=1 with W/R=0 and I/D=0 is still a READ access. */
+        assert_eq_lbl(INTR_ACCESS_READ,  ev.access,         label);
+        assert_eq_lbl(true,              ev.fault_addr_valid, label);
+        assert_eq_lbl(X86_CR2_SOME,      ev.fault_addr,     label);
+        assert_eq_lbl(X86_PF_ERROR_USER, ev.native_status,  label);
     }
 }
 
@@ -198,43 +225,45 @@ static void case_x86_pf_access_and_zero(void)
         struct intr_event ev;
 
         fill_regs(&regs, X86_CS_USER);
-        x86_intr_decode(&ev, &regs, X86_VEC_PF, e->error_code,
+        x86_intr_decode(&ev, &regs, X86_VEC_LIT_PF, e->error_code,
                         X86_CR2_SOME);
 
-        assert_eq(INTR_SYNC, ev.kind);
-        assert_eq(INTR_ORIGIN_USER, ev.origin);
-        assert_eq(INTR_REASON_MEMORY, ev.reason);
-        assert_eq(e->access, ev.access);
-        assert_eq(true, ev.fault_addr_valid);
-        assert_eq(X86_CR2_SOME, ev.fault_addr);
-        assert_eq(X86_VEC_PF, ev.native_vector);
-        assert_eq(e->error_code, ev.native_status);
-        assert_eq(X86_CR2_SOME, ev.native_address);
+        assert_eq_lbl(INTR_SYNC,         ev.kind,    e->name);
+        assert_eq_lbl(INTR_ORIGIN_USER,   ev.origin,  e->name);
+        assert_eq_lbl(INTR_REASON_MEMORY, ev.reason,  e->name);
+        assert_eq_lbl(e->access,          ev.access,  e->name);
+        assert_eq_lbl(true,               ev.fault_addr_valid, e->name);
+        assert_eq_lbl(X86_CR2_SOME,       ev.fault_addr,       e->name);
+        assert_eq_lbl(X86_VEC_LIT_PF,     ev.native_vector,    e->name);
+        assert_eq_lbl(e->error_code,      ev.native_status,    e->name);
+        assert_eq_lbl(X86_CR2_SOME,       ev.native_address,   e->name);
     }
 
     /* CR2 == 0 is still a VALID fault address — the validity bit,
      * not the numeric value, carries the information. */
     {
         struct intr_event ev;
+        const char *label = "#PF with CR2 == 0 is still valid";
         fill_regs(&regs, X86_CS_KERNEL);
-        x86_intr_decode(&ev, &regs, X86_VEC_PF, X86_ERRCODE_ZERO,
+        x86_intr_decode(&ev, &regs, X86_VEC_LIT_PF, X86_ERRCODE_ZERO,
                         X86_CR2_ZERO);
-        assert_eq(true, ev.fault_addr_valid);
-        assert_eq(X86_CR2_ZERO, ev.fault_addr);
-        assert_eq(X86_CR2_ZERO, ev.native_address);
+        assert_eq_lbl(true,         ev.fault_addr_valid, label);
+        assert_eq_lbl(X86_CR2_ZERO, ev.fault_addr,       label);
+        assert_eq_lbl(X86_CR2_ZERO, ev.native_address,   label);
     }
 
     /* A non-#PF vector never borrows CR2 as an address. */
     {
         struct intr_event ev;
+        const char *label = "#GP never borrows the #PF CR2";
         fill_regs(&regs, X86_CS_KERNEL);
-        x86_intr_decode(&ev, &regs, X86_VEC_GP, X86_ERRCODE_ZERO,
+        x86_intr_decode(&ev, &regs, X86_VEC_LIT_GP, X86_ERRCODE_ZERO,
                         X86_CR2_SOME);
-        assert_eq(INTR_REASON_PROTECTION, ev.reason);
-        assert_eq(false, ev.fault_addr_valid);
-        assert_eq(0, ev.fault_addr);
-        assert_eq(0, ev.native_address);
-        assert_eq(X86_VEC_GP, ev.native_vector);
+        assert_eq_lbl(INTR_REASON_PROTECTION, ev.reason,         label);
+        assert_eq_lbl(false,                 ev.fault_addr_valid, label);
+        assert_eq_lbl(0,                     ev.fault_addr,       label);
+        assert_eq_lbl(0,                     ev.native_address,   label);
+        assert_eq_lbl(X86_VEC_LIT_GP,        ev.native_vector,    label);
     }
 }
 

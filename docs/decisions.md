@@ -48,6 +48,7 @@
 | 28 | inittab 格式 | `id:action:process`（3 字段，冒号分界，open+read 直接解析） | 去掉 runlevel；ACT_* 位掩码 0x01..0x80 与 run_actions() dispatch 兼容 |
 | 29 | OS01_SYSTEST 切换 | Makefile cp 模板（config/inittab.systest），非编译期 #ifdef | 同一 init 二进制同时支持测试/正常模式 |
 | 47 | flake 账本写回（AAGU-36） | 报告器新增 `--merge` / `--update-ledger` / `--emit-fragment`；账本 `config/flake-ledger.json` 入库，CI 只发 fragment artifact、维护者本地合并后提交 | 推翻 D8 的「无写回」一条（否则本地无历史账本可审计、quarantine 裁决无处落点）；保留 D8 的「不新增权限」与「ci.yml job 骨架不动」——CI 只读日志、只上传 artifact，写回是本地显式命令。设计见 [flake 账本入库设计](superpowers/specs/2026-11-21-flake-ledger-design.md) |
+| 48 | 调用链审计的边身份 | 早可达链的重复边**按重数聚合**（可解析边按 `(kind, target)`、不可解析边按 `(kind, detail)`），note / 违规行附显式 `[xN edges]`；x86 间接边的身份含**调用点地址** | 逐条打印会让同一 `(fn, target)` 的重复边产生**逐字节相同**的行——读者无法区分「代码里真有两处同样的边」与「工具重复打印了一次」；被禁边重复时更糟，两条一样的违规行看上去只剩一条含糊告警。边身份带调用点地址后，同一物理调用点经多条控制流路径仍是**一条**边、两个不同调用点是**两条**边，重数如实反映调用点数量。单边文本保持原样（不出现 `[x1 edges]`），既有证明链格式不变（2026-11-29） |
 
 ## I/O 多路复用（poll/select）
 

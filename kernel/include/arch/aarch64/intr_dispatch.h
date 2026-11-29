@@ -38,6 +38,6 @@ void aarch64_el1_sync(pt_regs_t *regs, uint64_t esr, uint64_t far);
  * backend hands it the ORIGINAL raw ESR/FAR so its own FnV-derived
  * `far=n/a` rule keeps working. */
 __attribute__((noreturn, no_stack_protector, cold))
-void aarch64_el1_sync_fatal(struct pt_regs *regs, uint64_t esr, uint64_t far);
+void aarch64_el1_sync_fatal(pt_regs_t *regs, uint64_t esr, uint64_t far);
 
 #endif /* _KERNEL_ARCH_AARCH64_INTR_DISPATCH_H */

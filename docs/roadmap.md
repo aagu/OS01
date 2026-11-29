@@ -127,11 +127,6 @@
   - `aarch64` 既有函数栈帧超 512 B：`aarch64_pcie_prepare`（896 B）与 `aarch64_uart_select_from_handoff`（608 B）在 `aarch64-clang` `kernel.elf` 上超出 `qemutests/stack_frame_audit.py` 512 B 上限（源自 `master` 既有实现，未纳入 `BASELINE_EXCEPTIONS`，本分支未引入；`dtb_init` 已压回 `720 B <= 768 B` 基线）。
   - RPi5 实机 `rp1_irq_probe` A/B 诊断计数对比（可选）：标准镜像已完成 RPi5 实机冷启动 `PL011 console RX armed via RP1 source=25 intid=160` 与 `ash` 交互验证；如需留存 `irq` vs `poll` 字节计数对比，可再重编诊断镜像执行 `tools/tests/aarch64_rp1_irq_board.py`（详见 `testing/aarch64-rp1-irq.md`）。
 
-- **中断/异常 dispatch 第一期遗留（2026-10-24）**：
-  - **host 测试补强（非阻断）**：decoder 表行名用于失败诊断；增加 x86 CPL0 + U/S=1 仍判 KERNEL、ARM OTHER EC 的无效 FAR 断言；ARM backend 有效 FAR 用例补齐地址/有效位；dispatcher 的 x86 host 现场假设与 `memcmp(pt_regs_t)` 布局假设显式化，注明 longjmp 用例无法观察跳转后的清理；x86 backend 删除 reset 后才断言零计数的空检查；ARM backend RED 证据可补有意破坏断言的 mutation。
-  - **调用链审计 fixture 补强（非阻断）**：继续梳理重复边诊断。
-  - **维护性收尾（非阻断）**：x86 四个向量常量在 decoder/adapter/backend 三处重复；sync/IRQ backend 的 canary 属性不对称可说明；ARM 私有头统一 `pt_regs_t *` 写法；`test_uaccess.c` 分配注释应与实际 order-1（8 KiB）一致。`hosttests/Makefile` 的 "EVERY production header" 注释应限定为内核头与 ARM shim：libc/framework 的既有手写依赖缺口尚未覆盖，后续单独治理。
-
 - **GUI QEMU suite 中 guest 侧 `test_lvgl` 的用户态 SIGSEGV（2026-10-22 偶发）**：
   - 第二轮修复期间观察到一次（SMP 1 `smoke` 报 `rc=139`，`0x49884D` memset），后续运行与最终干净门禁均未复现。未修、未声称已修。后续需在能复现时抓寄存器/栈再定位。详见 [GUI-2 验证报告](superpowers/reports/2026-10-22-gui-2-validation.md) §7.5。
 
@@ -162,6 +157,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **中断/异常 dispatch 第一期遗留闭环**（host 测试补强：decoder 行名诊断 · x86 CPL0+U/S=1 判 KERNEL · ARM OTHER EC 无效 FAR 与有效 FAR 地址/有效位断言 · host 现场与布局假设显式化 · ARM backend 变异 RED 证据；调用链审计：重复边按重数聚合、间接边带调用点标识、4 条 fixture 单测；维护性收尾：ARM 私有头统一 `pt_regs_t *` · `test_uaccess.c` 分配注释按实际粒度校正 · `intr.mk` 头依赖限定范围说明与 prerequisite 补齐） | 11-29 | [changelog](changelog.md#2026-11-29) |
 | **POSIX itimer 评审 deferred minors 闭环**（poll/select 的等待打断判定统一到 `signal_abort_mask()` · itimer 诊断观察点的迁移重检与锁序修正 · `signal.md` / `changelog.md` / `decisions.md` 表述与计数校正） | 11-29 | [changelog](changelog.md#2026-11-29) · [signal](signal/signal.md#可中断等待判定与锁序) |
 | **统一 SMP 启动评审 deferred minors 闭环**（失败路径 `requested`/`online`/`online_mask` 快照补全为真实进度 + 两架构共用架构中立 helper + 全树退役路径注释清理） | 11-29 | [changelog](changelog.md#2026-11-29) · [smp](smp/smp.md#统一-smp-启动状态快照契约) · [spec](superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md) |
 | **POSIX 间隔定时器（`alarm` / `setitimer` / `getitimer`）**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF` 跨 x86_64 与 aarch64 闭环，支持可中断等待 `EINTR` 与 BusyBox `wget -T`） | 11-28 | [changelog](changelog.md#2026-11-28) · [signal](signal/signal.md) |

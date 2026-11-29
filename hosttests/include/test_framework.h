@@ -42,6 +42,24 @@ static test_stats_t __test_stats;
 
 #define assert_false(cond) assert_true(!(cond))
 
+/* Labeled variant of assert_eq: table-driven cases pass the ROW label so a
+ * failure names the row (vector, CPL, error code) instead of only the
+ * expression.  Same discipline as assert_eq: every argument is evaluated
+ * exactly ONCE, also on the failure-print path. */
+#define assert_eq_lbl(expected, actual, label) do { \
+    long __e = (long)(expected); \
+    long __a = (long)(actual); \
+    __test_stats.total++; \
+    if (__e != __a) { \
+        __test_stats.failed++; \
+        printf("  [FAIL] %s:%d: assert_eq(%s=%ld, %s=%ld) [%s]\n", \
+               __FILE__, __LINE__, #expected, __e, #actual, __a, \
+               (label) ? (label) : "?"); \
+    } else { \
+        __test_stats.passed++; \
+    } \
+} while(0)
+
 #define assert_eq(expected, actual) do { \
     long __e = (long)(expected); \
     long __a = (long)(actual); \
