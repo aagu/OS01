@@ -55,7 +55,8 @@ void aarch64_uart_select_from_handoff(const struct boot_context *bootctx)
         return;
     }
     if (aarch64_acpi_parse(bootctx->firmware.acpi_rsdp,
-                           (uint64_t)AARCH64_BOOT_MAP_END, &s_boot_acpi) == 0 &&
+                           (uint64_t)AARCH64_BOOT_MAP_END, &s_boot_acpi,
+                           NULL, 0u) == 0 &&
         s_boot_acpi.spcr_iface == AARCH64_ACPI_SPCR_IFACE_QCOM_GENI) {
         s_uart_type = AARCH64_UART_QCOM_GENI;
     } else {

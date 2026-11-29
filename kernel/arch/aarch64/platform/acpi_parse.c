@@ -128,7 +128,8 @@ static void parse_gtdt(const uint8_t *t, uint32_t len,
 }
 
 int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
-                       struct aarch64_acpi_info *out)
+                       struct aarch64_acpi_info *out,
+                       uint64_t *cpu_mpidr, uint32_t cpu_mpidr_capacity)
 {
     const uint8_t *rsdp;
     const uint8_t *xsdt;
@@ -137,12 +138,12 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
 
     if (!out)
         return -1;
-    uint64_t *saved_mpidr = out->cpu_mpidr;
-    uint32_t saved_cap = out->cpu_mpidr_capacity;
+    /* Zero the whole result; the MPIDR table is supplied explicitly so a
+     * caller can never hand us an uninitialized pointer through *out. */
     for (size_t i = 0; i < sizeof(*out); i++)
         ((uint8_t *)out)[i] = 0;
-    out->cpu_mpidr = saved_mpidr;
-    out->cpu_mpidr_capacity = saved_cap;
+    out->cpu_mpidr = cpu_mpidr;
+    out->cpu_mpidr_capacity = cpu_mpidr ? cpu_mpidr_capacity : 0u;
 
     if (!acpi_range_ok(rsdp_phys, 36u, max_phys))
         return -1;

@@ -339,10 +339,11 @@ static void test_acpi_65_cpus_multipage_and_dup_reject(void)
     /* Kernel re-parse with caller-allocated 65-entry MPIDR table */
     uint64_t parsed_mpidrs[65];
     memset(&info, 0, sizeof(info));
-    info.cpu_mpidr = parsed_mpidrs;
-    info.cpu_mpidr_capacity = 65u;
-    assert_eq(0, aarch64_acpi_parse((uint64_t)(uintptr_t)packed, 0u, &info));
+    assert_eq(0, aarch64_acpi_parse((uint64_t)(uintptr_t)packed, 0u, &info,
+                                    parsed_mpidrs, 65u));
     assert_eq(65u, info.cpu_count);
+    assert_true(info.cpu_mpidr == parsed_mpidrs);
+    assert_eq(65u, info.cpu_mpidr_capacity);
     assert_eq(mpidrs[0], info.cpu_mpidr[0]);
     assert_eq(mpidrs[64], info.cpu_mpidr[64]);
     free(packed);
@@ -351,9 +352,39 @@ static void test_acpi_65_cpus_multipage_and_dup_reject(void)
     mpidrs[10] = mpidrs[3];
     rsdp = build_acpi_fixture(&fx, mpidrs, 16u);
     memset(&info, 0, sizeof(info));
-    info.cpu_mpidr = parsed_mpidrs;
-    info.cpu_mpidr_capacity = 16u;
-    assert_true(aarch64_acpi_parse(rsdp, 0u, &info) < 0);
+    assert_true(aarch64_acpi_parse(rsdp, 0u, &info, parsed_mpidrs, 16u) < 0);
+}
+
+/* Regression (final review A1): a caller that forgot to zero its result
+ * struct leaves garbage in cpu_mpidr/cpu_mpidr_capacity.  The hardened API
+ * takes the MPIDR table as an explicit parameter and zeroes *out before
+ * parsing, so the stale pointer is never dereferenced and is replaced. */
+static void test_acpi_parse_ignores_garbage_caller_state(void)
+{
+    static struct acpi_fixture fx;
+    uint64_t mpidrs[4] = { 0x10, 0x11, 0x12, 0x13 };
+    uint64_t rsdp = build_acpi_fixture(&fx, mpidrs, 4u);
+
+    /* Count-only parse through a struct filled with 0xAA: cpu_mpidr is an
+     * obviously invalid pointer, so the old save/restore contract would
+     * dereference it on the first enabled CPU. */
+    struct aarch64_acpi_info info;
+    memset(&info, 0xAA, sizeof(info));
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
+    assert_eq(4u, info.cpu_count);
+    assert_true(info.cpu_mpidr == NULL);
+    assert_eq(0u, info.cpu_mpidr_capacity);
+
+    /* Supplying a table through the explicit parameter overrides the
+     * garbage that was in *out and records the real table/capacity. */
+    uint64_t table[4];
+    memset(&info, 0xAA, sizeof(info));
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, table, 4u));
+    assert_eq(4u, info.cpu_count);
+    assert_true(info.cpu_mpidr == table);
+    assert_eq(4u, info.cpu_mpidr_capacity);
+    for (uint32_t i = 0; i < 4u; i++)
+        assert_eq(mpidrs[i], table[i]);
 }
 
 static void test_acpi_platform_entry_and_gate(void)
@@ -437,6 +468,7 @@ int main(void)
 {
     TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
     test_acpi_65_cpus_multipage_and_dup_reject();
+    test_acpi_parse_ignores_garbage_caller_state();
     test_acpi_platform_entry_and_gate();
     test_dtb_65_cpus_and_dup_reject();
     printf("\n%s: %d total, %d passed, %d failed\n",

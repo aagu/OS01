@@ -690,7 +690,7 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx)
 {
     void *rsdp = find_config_table(&acpi_20_table_guid);
     efi_physical_address_t acpi_phys = 0;
-    struct aarch64_acpi_info acpi;
+    struct aarch64_acpi_info acpi = {0};
     EFI_STATUS status;
 
     if (!rsdp) {

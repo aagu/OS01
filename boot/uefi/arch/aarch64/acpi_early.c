@@ -46,7 +46,7 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
 {
     if (!rsdp_phys || !out || !plan)
         return -1;
-    if (aarch64_acpi_parse(rsdp_phys, 0u, out) != 0)
+    if (aarch64_acpi_parse(rsdp_phys, 0u, out, NULL, 0u) != 0)
         return -1;
 
     memset(plan, 0, sizeof(*plan));

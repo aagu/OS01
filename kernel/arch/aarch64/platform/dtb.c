@@ -161,17 +161,18 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     for (uint32_t i = 0; i < sizeof(*acpi); ++i)
         ((uint8_t *)acpi)[i] = 0;
 
+    /* First (count-only) pass: no MPIDR table yet. */
     if (aarch64_acpi_parse(handoff->firmware.acpi_rsdp,
-                           dtb_acpi_max_phys(), acpi) != 0)
+                           dtb_acpi_max_phys(), acpi, NULL, 0u) != 0)
         dtb_fatal("ACPI tables invalid or outside UEFI handoff copy");
     if (acpi->cpu_count == 0u || acpi->gicd_base == 0u)
         dtb_fatal("ACPI missing CPUs or GICD");
 
     uint64_t *mpidr_buf = alloc_mpidr_table(acpi->cpu_count);
-    acpi->cpu_mpidr = mpidr_buf;
-    acpi->cpu_mpidr_capacity = acpi->cpu_count;
+    /* Second pass fills the caller-owned MPIDR table. */
     if (aarch64_acpi_parse(handoff->firmware.acpi_rsdp,
-                           dtb_acpi_max_phys(), acpi) != 0)
+                           dtb_acpi_max_phys(), acpi,
+                           mpidr_buf, acpi->cpu_count) != 0)
         dtb_fatal("ACPI CPU MPIDR table invalid or duplicate");
 
     /* `platform`'s address does not escape in this path, so a plain

@@ -65,7 +65,13 @@ void _log_err_impl(const char *fmt, ...) { (void)fmt; }
 uint64_t dtb_pl011_base(void) { return UINT64_C(0x1f00030000); }
 uint32_t dtb_pl011_spi(void) { return g_dtb_spi; }
 uint32_t dtb_pl011_clock(void) { return 48000000u; }
-int aarch64_acpi_parse(uint64_t rsdp, void *out) { (void)rsdp; (void)out; return -1; }
+int aarch64_acpi_parse(uint64_t rsdp, uint64_t max_phys, void *out,
+                       uint64_t *cpu_mpidr, uint32_t cpu_mpidr_capacity)
+{
+    (void)rsdp; (void)max_phys; (void)out;
+    (void)cpu_mpidr; (void)cpu_mpidr_capacity;
+    return -1;
+}
 bool aarch64_boot_console_firmware_configured(void) { return true; }
 uint64_t aarch64_boot_early_console_pa(void) { return UINT64_C(0x1f00030000); }
 void aarch64_geni_uart_putc(volatile uint32_t *base, char c) { (void)base; (void)c; }

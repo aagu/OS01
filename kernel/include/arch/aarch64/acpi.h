@@ -35,8 +35,17 @@ struct aarch64_acpi_info {
 };
 
 /* Parse ACPI 2.0 RSDP -> XSDT -> SPCR / MADT(APIC) / GTDT within [0, max_phys).
- * Freestanding & host-linkable. Returns 0 on success, -1 on invalid tables. */
+ * Freestanding & host-linkable. Returns 0 on success, -1 on invalid tables.
+ *
+ * `*out` is fully zeroed before parsing (an uninitialized caller struct is
+ * safe).  The logical-CPU MPIDR table is an explicit parameter rather than
+ * being read out of `*out`: pass `cpu_mpidr == NULL` for a count-only parse
+ * (cpu_count is still populated), or a caller-owned array of at least
+ * `cpu_mpidr_capacity` entries to also collect the per-CPU MPIDRs.  The table
+ * and its capacity are recorded back into `out->cpu_mpidr`/
+ * `out->cpu_mpidr_capacity`. */
 int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
-                       struct aarch64_acpi_info *out);
+                       struct aarch64_acpi_info *out,
+                       uint64_t *cpu_mpidr, uint32_t cpu_mpidr_capacity);
 
 #endif /* OS01_AARCH64_ACPI_H */
