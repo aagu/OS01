@@ -3,6 +3,9 @@
 #include <arch/cpu.h>
 #include <arch/irq.h>
 #include <arch/spinlock.h>
+#include <memory/slab.h>     // P3: sched_balance_init kzalloc
+#include <errno.h>
+#include <stdint.h>
 #include <core/debug.h>
 #include <log/log.h>
 #include <kernel.h>
@@ -14,16 +17,63 @@
 bool aarch64_vm_task_editing(const struct task_struct *task);
 #endif
 
+/* ── sched_balance_init: per-CPU candidate buffers (P3 §3.3.1) ──
+ * Each running CPU gets its own preallocated candidate array of
+ * `ncpus` entries, so sched_balance() performs zero heap allocation
+ * and its stack footprint is independent of the CPU count.  The
+ * buffers publish via release stores; the per-CPU balance_active
+ * flag protects a CPU already inside a balance pass.
+ *
+ * The per-buffer entry count (stride) is fixed by the first —
+ * boot-time — call; a later request for a larger stride fails closed
+ * (-EINVAL).  CPUs whose buffer is missing (e.g. after a host-fixture
+ * reset) are (re)provisioned idempotently; the boot path calls this
+ * once, before any AP starts. */
+static uint32_t balance_buf_capacity;
+
+int sched_balance_init(uint32_t ncpus)
+{
+    if (ncpus == 0)
+        return -EINVAL;
+    if (balance_buf_capacity == 0) {
+        if ((size_t)ncpus * (size_t)ncpus >
+            SIZE_MAX / sizeof(struct sched_balance_cand))
+            return -EINVAL;
+        /* Publish the stride FIRST: a sched_balance() that races ahead
+         * sees capacity != 0 with a NULL buffer and fails safe
+         * (balance early), never a stale buffer. */
+        __atomic_store_n(&balance_buf_capacity, ncpus, __ATOMIC_RELEASE);
+    } else if (ncpus > balance_buf_capacity) {
+        return -EINVAL;
+    }
+
+    for (uint32_t i = 0; i < ncpus; i++) {
+        if (__atomic_load_n(&percpu_data[i].balance_cands, __ATOMIC_ACQUIRE))
+            continue;   /* already provisioned */
+        struct sched_balance_cand *cands =
+            kzalloc((size_t)balance_buf_capacity * sizeof(*cands));
+        if (!cands) {
+            /* The unprovisioned CPUs simply never balance (sched_balance
+             * fails safe on a NULL buffer); the boot caller treats the
+             * -ENOMEM as fatal before any AP starts. */
+            return -ENOMEM;
+        }
+        __atomic_store_n(&percpu_data[i].balance_cands, cands,
+                         __ATOMIC_RELEASE);
+    }
+    return 0;
+}
+
 /* ── sched_pick_cpu_mask: choose any cpu in @allowed ────
  * Thermal plan Task 2: back-compat callers (do_fork / spawn_user_task)
  * get the all-cpus wrapper below; this entry point is what future
- * pinned service paths consume.  Returns a cpu 0 ≤ c < NR_CPUS that is
- * (a) online AND scheduler_ok AND (b) has its bit set in @allowed.
- * Returns NR_CPUS if no such cpu exists or @allowed is empty.
+ * pinned service paths consume.  Returns a cpu 0 ≤ c < num_cpus that
+ * is (a) online AND scheduler_ok AND (b) has its bit set in @allowed.
+ * Returns num_cpus if no such cpu exists or @allowed is empty.
  *
  * Tiebreak: the cpu with the smaller nr_running wins; ties break on
- * cpu_id (deterministic for test assertions).  Complexity O(NR_CPUS),
- * acceptable for ≤ 8.
+ * cpu_id (deterministic for test assertions).  Complexity O(num_cpus),
+ * acceptable for the approved topology.
  */
 static unsigned sched_pick_cpu_internal(const cpumask_t *allowed, bool allow_all)
 {
@@ -81,7 +131,7 @@ uint32_t sched_pick_cpu(void)
  */
 void sched_notify_remote_cpu(unsigned cpu)
 {
-    if (cpu >= NR_CPUS || cpu >= num_cpus) {
+    if (cpu >= num_cpus) {
         log_err("[sched] sched_notify_remote: invalid target cpu=%u\n", cpu);
         return;
     }
@@ -222,15 +272,32 @@ void sched_balance(percpu_t *rq)
     if (!aarch64_rq_ready_locked(rq))
         return;
 
+    /* P3 §3.3.1: the candidate buffer is preallocated per running CPU
+     * by sched_balance_init() — zero heap allocation here, and the
+     * stack footprint is independent of the CPU count.  The reentry
+     * guard fails safe (balance early) when a same-core caller is
+     * already inside a pass. */
+    uint32_t stride = __atomic_load_n(&balance_buf_capacity, __ATOMIC_ACQUIRE);
+    struct sched_balance_cand *cands =
+        __atomic_load_n(&rq->balance_cands, __ATOMIC_ACQUIRE);
+#ifdef BALANCE_DEBUG_TRACE
+    extern void balance_debug_trace(const char *fmt, ...);
+    balance_debug_trace("sb rq=%u num=%u stride=%u cands=%p active=%u rdy=%u/%u/%u lnr=%u\n",
+                        rq->cpu_id, num_cpus, stride, (void *)cands,
+                        rq->balance_active,
+                        rq->online, rq->ipi_ready, rq->scheduler_ok,
+                        rq->nr_running);
+#endif
+    if (!cands || rq->cpu_id >= stride)
+        return;
+    if (__atomic_exchange_n(&rq->balance_active, 1, __ATOMIC_ACQ_REL))
+        return;   /* same-core reentry: the outer pass owns the buffer */
+
     uint32_t local_nr = __atomic_load_n(&rq->nr_running, __ATOMIC_RELAXED);
 
-    struct {
-        uint32_t cpu;
-        uint32_t nr;
-    } cands[NR_CPUS];
     uint32_t count = 0;
 
-    uint32_t ncpus = num_cpus < NR_CPUS ? num_cpus : NR_CPUS;
+    uint32_t ncpus = num_cpus < stride ? num_cpus : stride;
     for (uint32_t i = 0; i < ncpus; i++) {
         if (i == rq->cpu_id || !aarch64_rq_ready_locked(&percpu_data[i]))
             continue;
@@ -263,6 +330,8 @@ void sched_balance(percpu_t *rq)
         if (pull_aarch64_user_task(rq, &percpu_data[cands[i].cpu]))
             break;
     }
+
+    __atomic_store_n(&rq->balance_active, 0, __ATOMIC_RELEASE);
 }
 #else
 void sched_balance(percpu_t *rq)

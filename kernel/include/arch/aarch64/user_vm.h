@@ -113,6 +113,13 @@ void aarch64_vm_native_leave(void);
 void aarch64_vm_irq_enter(void);
 void aarch64_vm_irq_leave(void);
 
+/* P3 (remove-nr-cpus §3.3.1): allocate the per-CPU IRQ-depth table for
+ * the approved CPU count.  Called once from the aarch64 boot per-CPU
+ * phase before any AP starts; before it runs (and for out-of-range
+ * IDs) the depth is treated as zero.  Idempotent for the same count;
+ * returns 0, -EINVAL or -ENOMEM. */
+int  aarch64_user_vm_percpu_init(uint32_t ncpus);
+
 /* ── Edit transaction ───────────────────────────────────────────
  * begin() verifies authorization, the current task's mm, the actual
  * TTBR0, the published root, depth zero and the non-nested state; it

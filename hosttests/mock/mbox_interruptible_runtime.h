@@ -111,6 +111,9 @@ void destroy_timer(timer_t *timer);
 void net_poll_rx(void);
 void *kmalloc(size_t sz);
 void kfree(void *p);
+/* P3 (remove-nr-cpus): sys_arch_protect_init() grows the per-CPU
+ * protection state through kzalloc; the test TU provides the mock. */
+void *kzalloc(size_t sz);
 #define log_err(...)  do {} while (0)
 #define log_warn(...) do {} while (0)
 #define log_info(...) do {} while (0)

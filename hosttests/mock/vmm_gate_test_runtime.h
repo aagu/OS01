@@ -32,6 +32,15 @@
 /* Short-circuit the heavy kernel headers vmm_gate.c pulls in. */
 #define _KERNEL_PERCPU_H
 #define _ARCH_SPINLOCK_H
+#define _KERNEL_SLAB_H             /* <memory/slab.h> (P3 registry kzalloc) */
+
+/* P3 (remove-nr-cpus): the production registry init allocates its
+ * growth table, and the ipi_ready / runtime-check / pick-cpu admission
+ * bounds read the per-CPU table capacity.  Both come from the test TU
+ * (or the weak defaults in vmm_gate_test_stubs.c). */
+void *kzalloc(size_t sz);
+void kfree(void *p);
+uint32_t percpu_table_capacity(void);
 
 /* Minimal percpu tail: only the M3 shootdown fields vmm_gate.c touches.
  * Layout of the preceding fields is irrelevant to the hosttest; the

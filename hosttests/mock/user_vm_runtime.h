@@ -149,6 +149,9 @@ typedef struct mm_struct {
 /* ── Allocation surface used by the policy ────────────────── */
 #include <stddef.h>
 void    *kmalloc(size_t size);
+/* P3 (remove-nr-cpus): user_vm.c's per-CPU IRQ-depth table is
+ * allocated through kzalloc (aarch64_user_vm_percpu_init). */
+void    *kzalloc(size_t size);
 size_t   kfree(void *ptr);
 uint64_t alloc_4k_page(void);
 void     free_4k_page(uint64_t pa);

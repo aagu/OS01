@@ -117,9 +117,12 @@ bool sched_boot_creation_open(void) { return mock_boot_creation_open; }
 uint32_t g_test_cpu_id = 0;
 
 /* dtb_cpu_count is settable so case 2/3 can drive the count-vs-cpu
- * mismatch on demand. */
+ * mismatch on demand.  P3: the production gate object bounds every
+ * percpu_data[] admission by the allocated per-CPU table capacity —
+ * this fixture keeps the compile-time 8-slot mock table. */
 static uint32_t mock_cpu_count_val = 2;
 uint32_t num_cpus = 2;
+uint32_t percpu_table_capacity(void) { return 8; }
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
 void *kzalloc(size_t sz) { return calloc(1, sz); }
 void kfree(void *p) { free(p); }

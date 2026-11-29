@@ -13,7 +13,8 @@
  *     The ipi_ready/tlb_ack_gen tail keeps its one-shot publication
  *     semantics: the wipe skips the last 8 bytes, the runtime online
  *     word is wiped (so a stale publication can never leak through a
- *     re-construction), and sizeof(percpu_t) stays pinned at 144.
+ *     re-construction), and sizeof(percpu_t) stays pinned at 216
+ *     (PERCPU_DATA_SIZE after the P3 per-CPU state consolidation).
  *     The test never constructs an already-published object — it seeds
  *     sentinel values, exactly like the boot code's fresh BSS.
  *
@@ -91,7 +92,8 @@ static void construct_preserves_tail_layout(void)
     assert_true(percpu_data[2].tlb_ack_gen == 0x55667788u);
 
     /* Layout pins from spec §4 invariant 2. */
-    assert_true(sizeof(percpu_t) == 144);
+    assert_true(sizeof(percpu_t) == 216);
+    assert_true(sizeof(percpu_t) == PERCPU_DATA_SIZE);
     assert_true(offsetof(percpu_t, ipi_ready) == sizeof(percpu_t) - 8);
     assert_true(offsetof(percpu_t, cpu_id) == 16);
 }

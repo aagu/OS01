@@ -169,4 +169,11 @@ int aarch64_copy_to_user_raw(uint64_t dst, const void *src, size_t len);
 
 bool aarch64_uaccess_fixup(pt_regs_t *regs, uint64_t esr, uint64_t far);
 
+/* P3 (remove-nr-cpus §3.3.1): allocate the per-CPU formal copy-window
+ * table for the approved CPU count.  Called once from the aarch64 boot
+ * per-CPU phase, before any AP starts (and therefore before any formal
+ * user copy can run).  Idempotent for the same count; returns 0,
+ * -EINVAL or -ENOMEM.  Before it runs, every copy is refused. */
+int aarch64_uaccess_init(uint32_t ncpus);
+
 #endif

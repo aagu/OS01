@@ -24,6 +24,8 @@
 #include <arch/spinlock.h>
 #include <arch/clocksource.h>
 #include <percpu/percpu.h>
+#include <memory/slab.h>
+#include <errno.h>
 #include <subsys/subsys.h>
 
 #include <string.h>
@@ -33,7 +35,12 @@ struct thermal_cache_entry {
     struct thermal_sample sample;
 };
 
-static struct thermal_cache_entry cache[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): allocated by thermal_subsys_init() for the
+ * published num_cpus (the thermal subsystem initializes in a post-
+ * percpu phase on both architectures).  NULL / capacity 0 before that;
+ * every reader guards on cache_capacity. */
+static struct thermal_cache_entry *cache;
+static uint32_t cache_capacity;
 
 /* Release publication: written once by thermal_subsys_init() after
  * every cache lock holds its unlocked value (the .bss image is all
@@ -62,7 +69,7 @@ __attribute__((weak)) void arch_thermal_read(struct thermal_sample *out)
 /* Publish one fresh backend reading into cache[cpu] as a group. */
 void thermal_publish(unsigned cpu)
 {
-    if (cpu >= NR_CPUS) {
+    if (cpu >= cache_capacity) {
         /* Frontend should never publish out-of-range — surface the
          * bug rather than silently clamp.  arch_thermal_read still
          * returns a complete (unsupported) sample for arbitrary
@@ -87,7 +94,18 @@ int thermal_subsys_init(void)
     if (__atomic_load_n(&thermal_ready, __ATOMIC_ACQUIRE))
         return 0;   /* one-time init; never re-init under live readers */
 
-    for (unsigned i = 0; i < NR_CPUS; i++) {
+    if (!cache) {
+        uint32_t ncpus = num_cpus ? num_cpus : 1u;
+        struct thermal_cache_entry *table =
+            kzalloc((size_t)ncpus * sizeof(*table));
+        if (!table)
+            return -ENOMEM;   /* optional subsystem: boot continues,
+                                every read reports the unsupported group */
+        cache = table;
+        cache_capacity = ncpus;
+    }
+
+    for (unsigned i = 0; i < cache_capacity; i++) {
         memset(&cache[i].sample, 0, sizeof(cache[i].sample));
         spin_init(&cache[i].lock);
     }
@@ -95,7 +113,7 @@ int thermal_subsys_init(void)
     /* Backend probe failure is not fatal: the published samples carry
      * the unsupported state/reason and the UI shows unavailable. */
     (void)arch_thermal_init();
-    for (unsigned i = 0; i < NR_CPUS; i++)
+    for (unsigned i = 0; i < cache_capacity; i++)
         cache_publish(i);
 
     /* RELEASE: the locks are valid and populated before ready shows. */
@@ -108,7 +126,7 @@ void thermal_read(uint32_t cpu, struct thermal_sample *out)
     if (!out)
         return;
 
-    if (cpu >= NR_CPUS ||
+    if (cpu >= cache_capacity ||
         !__atomic_load_n(&thermal_ready, __ATOMIC_ACQUIRE)) {
         /* Pre-init (or out-of-range) reads stay off the locks and
          * report the weak-default unsupported group. */

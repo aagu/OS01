@@ -27,7 +27,7 @@ void aarch64_sched_kick(unsigned cpu)
      * target's ipi_ready — a not-yet-scheduler AP still takes SGIs in
      * its old work loop, and reading scheduler_ok here would reopen
      * the store-buffering hole the contract closes. */
-    if (cpu >= NR_CPUS || cpu >= num_cpus ||
+    if (cpu >= num_cpus ||
         !__atomic_load_n(&percpu_data[cpu].ipi_ready, __ATOMIC_ACQUIRE)) {
         log_err("[sched] aarch64_sched_kick: target cpu=%u not IPI-ready\n",
                 cpu);

@@ -36,6 +36,7 @@
 #include <limits.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
+#include <memory/slab.h>          /* P3: aarch64_uaccess_init kzalloc */
 #include <memory/uaccess.h>
 #include <percpu/percpu.h>
 #include <sched/task.h>
@@ -51,16 +52,35 @@ extern const char aarch64_uaccess_load[], aarch64_uaccess_store[];
 extern const char aarch64_uaccess_fault[];
 
 /* Per-CPU formal copy windows, accessed via the installed per-CPU
- * identity.  When TPIDR_EL1 is unset (early boot) or out of range,
- * uaccess_cpu_window() returns NULL so aborts safely fall back to
- * fatal. */
-static struct aarch64_uaccess_window g_windows[NR_CPUS];
+ * identity.  P3 (remove-nr-cpus §3.3.1): the table is allocated by
+ * aarch64_uaccess_init(ncpus) for the approved CPU count before APs
+ * start.  When it is not allocated yet, or TPIDR_EL1 is unset (early
+ * boot) or out of range, uaccess_cpu_window() returns NULL so copies
+ * are refused and aborts safely fall back to fatal. */
+static struct aarch64_uaccess_window *g_windows;
+static uint32_t g_window_capacity;
+
+int aarch64_uaccess_init(uint32_t ncpus)
+{
+    if (ncpus == 0)
+        return -EINVAL;
+    if (g_window_capacity != 0)
+        return (g_window_capacity >= ncpus) ? 0 : -EINVAL;   /* one-shot */
+
+    struct aarch64_uaccess_window *table =
+        kzalloc((size_t)ncpus * sizeof(*table));
+    if (!table)
+        return -ENOMEM;
+    g_windows = table;
+    g_window_capacity = ncpus;
+    return 0;
+}
 
 __attribute__((no_stack_protector))
 static struct aarch64_uaccess_window *uaccess_cpu_window(void)
 {
     percpu_t *cpu = this_cpu();
-    if (!cpu || cpu->cpu_id >= NR_CPUS)
+    if (!cpu || cpu->cpu_id >= g_window_capacity)
         return NULL;
     return &g_windows[cpu->cpu_id];
 }
@@ -97,7 +117,7 @@ aarch64_user_range_precheck(uint64_t addr, size_t len,
         return AARCH64_RANGE_DENIED;
 
     percpu_t *cpu = this_cpu();
-    if (!cpu || cpu->cpu_id >= NR_CPUS)
+    if (!cpu || cpu->cpu_id >= num_cpus)
         return AARCH64_RANGE_DENIED;
     if (!__atomic_load_n(&cpu->online, __ATOMIC_ACQUIRE) ||
         !__atomic_load_n(&cpu->ipi_ready, __ATOMIC_ACQUIRE) ||

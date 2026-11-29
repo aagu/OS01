@@ -40,7 +40,6 @@ mm_t init_mm = {
 
 union task_union init_task_union __attribute__((__section__(".data.init_task"))) = {INIT_TASK(init_task_union.task)};
 
-task_t *init_task[NR_CPUS] = {&init_task_union.task, 0};
 
 // init_thread (the idle task's saved context) is architecture-shaped:
 // its definition lives in each architecture's task_arch.c (x86:

@@ -38,8 +38,12 @@ typedef struct percpu {
     uint32_t arch_processor_id;
     uint32_t online;
     uint32_t scheduler_ok;
-    /* rest of the struct irrelevant to slab.c — pad to a safe size. */
-    char _pad[144 - 8 - 8 - 4 - 4 - 4 - 4];
+    /* P3 (remove-nr-cpus): slab.c's recursive lock depth lives here in
+     * the production struct now; the shadow keeps it addressable. */
+    uint32_t slab_lock_depth;
+    /* rest of the struct irrelevant to slab.c — pad to the production
+     * PERCPU_DATA_SIZE (216 after the P3 consolidation). */
+    char _pad[216 - 8 - 8 - 4 - 4 - 4 - 4 - 4];
 } percpu_t;
 
 /* Storage definition (not just `extern`): the host shadow header is

@@ -63,6 +63,11 @@ sys_thread_t sys_thread_new(const char *name, lwip_thread_fn thread,
 sys_prot_t sys_arch_protect(void);
 void       sys_arch_unprotect(sys_prot_t pval);
 
+// P3 (remove-nr-cpus §3.3.1): grow the per-CPU protection state to the
+// approved CPU count.  Idempotent; called from net_lwip_init() before
+// any lwIP code path runs.  Returns 0 or -EINVAL/-ENOMEM.
+int        sys_arch_protect_init(uint32_t ncpus);
+
 // ── Time ──────────────────────────────────────────────────────
 u32_t sys_now(void);
 

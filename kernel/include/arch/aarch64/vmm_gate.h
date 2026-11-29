@@ -10,7 +10,9 @@
  *     Every translation root that is (or was) installed into TTBR must be
  *     published BEFORE install; later shootdown backends (Task 16+) use
  *     is_published to decide whether a root still needs the IPI protocol.
- *     Capacity 8, idempotent, root_pa==0 rejected, overflow is a violation.
+ *     Starts as the AARCH64_PT_EARLY_ROOTS static table, grows via
+ *     aarch64_pt_registry_init(num_cpus); idempotent, root_pa==0 rejected,
+ *     overflow is a violation.
  *
  *   - smp_starting_enter: one-way latch set by the BSP when AP bring-up
  *     starts. Once set, the pre-SMP grace period in vmm_gate_check is over.
@@ -33,13 +35,29 @@
 #include <stdbool.h>
 #include <config/limits.h>
 
-/* Registry capacity: 2 * NR_CPUS + 8 concurrently published translation roots. */
-#define AARCH64_PT_MAX_PUBLISHED_ROOTS (2 * NR_CPUS + 8)
+/* Early inline registry capacity (remove-nr-cpus §3.3.2): the registry
+ * starts as this static table — big enough for the pre-`num_cpus`
+ * publication window (arch_boot_direct_map_init publishes the M1 root
+ * before DTB parsing).  aarch64_pt_registry_init(num_cpus) later
+ * swaps in a dynamically allocated table of 2 * num_cpus + 8 slots,
+ * copying every early-published root under the lock. */
+#define AARCH64_PT_EARLY_ROOTS 16
 
 /* Publish `root_pa` as an installed/installable translation root.
  * Idempotent (re-publishing the same PA returns true); root_pa == 0
  * returns false; a full registry is a violation (and returns false). */
 bool aarch64_pt_root_publish(uint64_t root_pa);
+
+/* Grow the published-root registry to hold 2 * ncpus + 8 roots,
+ * copying every root published into the early table under
+ * published_roots_lock.  Reuses the current table when its capacity
+ * already suffices.  Called once after num_cpus is published and the
+ * kernel heap is ready, before any AP starts.  Returns 0, -EINVAL
+ * (ncpus == 0 or the count would overflow) or -ENOMEM. */
+int aarch64_pt_registry_init(uint32_t ncpus);
+
+/* Current registry capacity (slots), for diagnostics and tests. */
+uint32_t aarch64_pt_registry_capacity(void);
 
 /* Revoke a published root.  Used for roots private to the BSP: the
  * caller has already restored the kernel TTBR0 and flushed the local

@@ -39,6 +39,11 @@ uint32_t num_cpus = 8;
 int mock_kick_calls;
 unsigned mock_kicked_cpu;
 
+/* P3 (remove-nr-cpus): production ap_work.c allocates its slot table
+ * via kzalloc (ap_work_init); the host fixture backs it with calloc. */
+void *kzalloc(size_t sz) { return calloc(1, sz); }
+size_t kfree(void *p) { free(p); return 0; }
+
 void aarch64_sched_kick(unsigned cpu)
 {
     mock_kick_calls++;
@@ -303,6 +308,11 @@ static void test_submit_admission(void)
 
 int main(void)
 {
+    /* P3: the production slot table is heap-allocated now — size it for
+     * the mock topology before any case runs (one-shot, matching the
+     * boot-time call in arch_boot_percpu). */
+    assert_eq(0, ap_work_init(NR_CPUS));
+
     test_read64_roundtrip();
     test_seq_guard_and_second_submit();
     test_timeout_fatal();

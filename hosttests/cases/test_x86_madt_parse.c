@@ -78,6 +78,8 @@ void *kernel_map = NULL;
 
 int ioapic_init(void) { return 0; }
 int sched_init_bsp_cpumask(uint32_t n) { (void)n; return 0; }
+/* P3 (remove-nr-cpus): the MADT harness does not exercise balancing. */
+int sched_balance_init(uint32_t n) { (void)n; return 0; }
 int tlb_shootdown_init(uint32_t n) { (void)n; return 0; }
 void x86_boot_irq_context_prepare(void) {}
 void sched_accounting_init(void) {}

@@ -37,6 +37,7 @@
 #include <percpu/percpu.h>
 #include <sched/task.h>
 #include <time/itimer.h>
+#include <memory/slab.h>
 #include <errno.h>
 
 struct cpu_usage_account {
@@ -48,7 +49,12 @@ struct cpu_usage_account {
     uint32_t valid;          /* timer really started on this CPU */
 };
 
-static struct cpu_usage_account usage[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): allocated by sched_accounting_init() for
+ * the published num_cpus (both architectures call it only after the
+ * per-CPU construction phase, when num_cpus is already out).  NULL
+ * before that; every reader guards on usage_capacity. */
+static struct cpu_usage_account *usage;
+static uint32_t usage_capacity;
 
 /* Release publication: written once by sched_accounting_init() after
  * every usage lock holds its unlocked value.  Until then tick
@@ -61,7 +67,20 @@ void sched_accounting_init(void)
     if (__atomic_load_n(&accounting_ready, __ATOMIC_ACQUIRE))
         return;   /* one-time init; never re-init under live ticks */
 
-    for (unsigned i = 0; i < NR_CPUS; i++) {
+    if (!usage) {
+        /* num_cpus is published on every sched_accounting_init() call
+         * path before this point; a zero value only appears on host
+         * fixtures, which still exercise CPU 0. */
+        uint32_t ncpus = num_cpus ? num_cpus : 1u;
+        struct cpu_usage_account *table =
+            kzalloc((size_t)ncpus * sizeof(*table));
+        if (!table)
+            return;   /* stays not-ready: every tick stays inert */
+        usage = table;
+        usage_capacity = ncpus;
+    }
+
+    for (unsigned i = 0; i < usage_capacity; i++) {
         usage[i].busy_ticks = 0;
         usage[i].idle_ticks = 0;
         usage[i].epoch = 0;
@@ -81,7 +100,7 @@ bool sched_accounting_is_ready(void)
 
 void sched_accounting_cpu_start(unsigned cpu, unsigned hz, bool started)
 {
-    if (cpu >= NR_CPUS)
+    if (cpu >= usage_capacity)
         return;
 
     struct cpu_usage_account *u = &usage[cpu];
@@ -120,7 +139,7 @@ void sched_account_tick(bool in_user)
         return;
 
     uint32_t cpu = cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= usage_capacity)
         return;
 
     percpu_t *rq = &percpu_data[cpu];
@@ -165,7 +184,7 @@ void sched_account_tick(bool in_user)
 
 int sched_accounting_read(unsigned cpu, struct cpu_usage_snapshot *out)
 {
-    if (!out || cpu >= NR_CPUS)
+    if (!out || cpu >= usage_capacity)
         return -EINVAL;
 
     if (!__atomic_load_n(&accounting_ready, __ATOMIC_ACQUIRE)) {
@@ -198,7 +217,10 @@ int sched_accounting_read(unsigned cpu, struct cpu_usage_snapshot *out)
                       : 0;   /* BOOT-1: acquire diagnostic snapshot */
 
     /* valid requires the global publish, this CPU's scheduler being
-     * up, and a really-started tick source on this CPU. */
+     * up, and a really-started tick source on this CPU.  Validity is
+     * deliberately independent of the published topology: a legal
+     * usage slot above num_cpus is still readable and keeps its timer
+     * state (the percpu table always backs every usage slot). */
     out->valid = (src_valid &&
                   __atomic_load_n(&percpu_data[cpu].scheduler_ok,
                                   __ATOMIC_ACQUIRE)) ? 1 : 0;

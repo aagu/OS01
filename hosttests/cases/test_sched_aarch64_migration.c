@@ -11,6 +11,17 @@
 #define SCHED_NOTIFY_TEST_COMMON_SPIES 1
 #include "test_framework.h"
 #include "../mock/sched_notify_test_runtime.h"
+#ifdef BALANCE_DEBUG_TRACE
+#include <stdarg.h>
+#include <stdio.h>
+void balance_debug_trace(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+}
+#endif
 
 static const struct task_struct *g_editing_task = NULL;
 
@@ -30,6 +41,11 @@ void mock_on_spin_lock(spinlock_T *l)
 static void init_ready_cpus(uint32_t count)
 {
     sched_notify_reset();
+    /* P3 (remove-nr-cpus): sched_balance() consumes the per-CPU
+     * preallocated candidate buffers; the reset above clears the
+     * pointers, so re-provision for this case's topology (the
+     * production boot calls this once before APs start). */
+    assert_eq(0, sched_balance_init(65));
     num_cpus = count;
     user_init_pid = 1;
     g_editing_task = NULL;
@@ -289,8 +305,39 @@ TEST_FUNC(test_interleave_wake_retries_after_migration)
     assert_true(pick_eevdf(&percpu_data[1]) == NULL);
 }
 
+TEST_FUNC(test_high_cpu_pull_to_cpu64)
+{
+    /* P3 (remove-nr-cpus §3.3.1): sched_balance() consumes a
+     * preallocated per-CPU candidate buffer; on a 65-CPU topology the
+     * high CPU (64, the second mask word) must still pull work — the
+     * pre-P3 stack cands[NR_CPUS] bounded the topology at 8. */
+    init_ready_cpus(65);
+
+    task_t t = make_user_task(50, 0, 1ULL, 10, 30);
+    /* Widen the affinity to the dynamic 2-word mask: bit 0 lets the
+     * task sit on its source CPU, bit 64 (word 1, bit 0) is the only
+     * legal destination for the pull. */
+    uint64_t *w = malloc(2 * sizeof(uint64_t));
+    assert_true(w != NULL);
+    w[0] = 1ULL;
+    w[1] = 1ULL;
+    free(t.allowed_cpus.bits);
+    t.allowed_cpus.bits = w;
+
+    enqueue_task(&t, &percpu_data[0]);
+    percpu_data[0].min_vruntime = 3;
+
+    sched_balance(&percpu_data[64]);
+
+    assert_eq(64, (int)t.cpu);
+    assert_eq(0, (int)percpu_data[0].nr_running);
+    assert_eq(1, (int)percpu_data[64].nr_running);
+    assert_true(cpumask_test(64, &t.allowed_cpus));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_positive_pull_user_task),
+    TEST_ENTRY(test_high_cpu_pull_to_cpu64),
     TEST_ENTRY(test_negative_gates),
     TEST_ENTRY(test_load_fixtures),
     TEST_ENTRY(test_interleave_load_drops_before_lock),

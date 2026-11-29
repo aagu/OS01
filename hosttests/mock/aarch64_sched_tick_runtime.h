@@ -72,6 +72,13 @@
 #define EEVDF_MIN_SLICE  10   /* time slice = 10 ticks = 100ms   */
 #define EEVDF_LATENCY    40   /* eligibility window = 40 ticks   */
 
+/* P3 (remove-nr-cpus): accounting.c allocates its usage table through
+ * the slab surface this mock short-circuits; the kzalloc/kfree
+ * definitions live in the test-TU section below. */
+#define _KERNEL_SLAB_H
+void *kzalloc(size_t size);
+size_t kfree(void *address);
+
 #ifndef container_of
 #define container_of(ptr, type, member) \
     ((type *)((char *)(ptr) - offsetof(type, member)))
@@ -152,7 +159,9 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t flags)
 
 #define ASSERT(x) do { if (!(x)) mock_assert_failed(#x, __FILE__, __LINE__); } while (0)
 
-/* ── Reduced percpu_t ───────────────────────────────────────────── */
+/* ── Reduced percpu_t ─────────────────────────────────────────────
+ * P3 (remove-nr-cpus §3.3.1): sched_tick.c keeps its per-CPU state in
+ * percpu_t now; the reduced mock mirrors the fields it touches. */
 typedef struct mock_percpu {
     uint64_t self, need_resched;
     uint32_t cpu_id, arch_processor_id, online, ipi_ready, scheduler_ok;
@@ -163,6 +172,9 @@ typedef struct mock_percpu {
     uint64_t watchdog_counter;
     uint64_t min_vruntime;
     uint32_t nr_running;
+    uint32_t sched_tick_started;
+    uint32_t idle_balance_ticks;
+    uint32_t idle_balance_pending;
     spinlock_T rq_lock;
 } mock_percpu_t;
 
@@ -298,6 +310,11 @@ task_t *mock_sched_current;
 int mock_current_reads;
 int mock_current_poisoned;
 uint64_t mock_accepted_mask = 1ULL;
+
+/* P3 (remove-nr-cpus): backing store for accounting.c's one-time
+ * usage-table allocation. */
+void *kzalloc(size_t size) { return calloc(1, size ? size : 1); }
+size_t kfree(void *address) { free(address); return 0; }
 
 struct aarch64_timer_trace_entry
     aarch64_timer_trace[AARCH64_TIMER_TRACE_MAX];

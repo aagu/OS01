@@ -136,14 +136,10 @@ void aarch64_user_task_test_note_image(bool ok)
 /* Shared immutable zero-entry runtime ASID-0 TTBR0 root initialized by
  * BSP aarch64_user_runtime_init() and published before APs enable. */
 static uint64_t g_kernel_root_pa;
-/* Per-CPU TTBR0_EL1 value (PA | (ASID << 48)) and split fields
- * currently live in TTBR0_EL1. */
-static uint64_t g_live_ttbr0[NR_CPUS];
-static uint64_t g_live_root_pa[NR_CPUS];
-static uint8_t  g_live_asid[NR_CPUS];
-/* Whether g_live_root_pa[cpu] is a user root: only a user root is
- * published in the M3 registry and only a user root is revocable. */
-static bool g_live_root_is_user[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): the per-CPU live TTBR0_EL1 state moved
+ * into percpu_t (user_live_ttbr0 / user_live_root_pa / user_live_asid
+ * / user_live_root_is_user), so address-space switching works on any
+ * CPU the dynamic per-CPU table covers, including high CPU IDs. */
 
 void aarch64_user_clear_tls(void)
 {
@@ -172,8 +168,11 @@ struct aarch64_user_task *aarch64_user_task_owner(const struct task_struct *tsk)
 uint32_t aarch64_user_vm_cpu_id(void)
 {
     percpu_t *cpu = this_cpu();
-    if (!cpu || cpu->cpu_id >= NR_CPUS)
-        return NR_CPUS;
+    /* Sentinel: the approved topology bound — every caller's
+     * `cpu >= num_cpus` guard rejects it together with genuinely
+     * out-of-topology IDs. */
+    if (!cpu || cpu->cpu_id >= num_cpus)
+        return num_cpus;
     return cpu->cpu_id;
 }
 
@@ -194,7 +193,7 @@ bool aarch64_user_frame_is_valid(const struct pt_regs *regs)
     /* Current CPU must have its percpu pointer installed and be fully
      * admitted (online, ipi_ready, scheduler_ok). */
     percpu_t *cpu = this_cpu();
-    if (!cpu || cpu->cpu_id >= NR_CPUS)
+    if (!cpu || cpu->cpu_id >= num_cpus)
         return false;
     if (!__atomic_load_n(&cpu->online, __ATOMIC_ACQUIRE) ||
         !__atomic_load_n(&cpu->ipi_ready, __ATOMIC_ACQUIRE) ||
@@ -266,16 +265,17 @@ void aarch64_user_runtime_init_cpu(void)
     }
 
     uint32_t cpu = aarch64_user_vm_cpu_id();
-    if (cpu >= NR_CPUS) {
+    if (cpu >= num_cpus) {
         log_err("[user-task] FATAL: invalid cpu id in runtime init\n");
         for (;;)
             arch_cpu_halt();
     }
 
-    g_live_ttbr0[cpu] = empty_pa;
-    g_live_root_pa[cpu] = empty_pa;
-    g_live_asid[cpu] = 0;
-    g_live_root_is_user[cpu] = false;
+    percpu_t *pcpu = &percpu_data[cpu];
+    pcpu->user_live_ttbr0 = empty_pa;
+    pcpu->user_live_root_pa = empty_pa;
+    pcpu->user_live_asid = 0;
+    pcpu->user_live_root_is_user = 0;
 
     /* Install the shared immutable empty ASID-0 TTBR0 root with a local
      * full TLB invalidation on first install; all subsequent kernel and
@@ -352,7 +352,7 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
         return;
 
     uint32_t cpu = aarch64_user_vm_cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         vmm_gate_violation("aarch64_user_install_mm: invalid cpu");
 
     uint64_t target_ttbr0 = aarch64_user_ttbr0_value(mm);
@@ -362,7 +362,9 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
     uint64_t target_pa = target_ttbr0 & AARCH64_TTBR_BASE_MASK;
     uint8_t target_asid = (uint8_t)(target_ttbr0 >> 48);
 
-    if (g_live_root_is_user[cpu] && g_live_ttbr0[cpu] == target_ttbr0)
+    percpu_t *pcpu = &percpu_data[cpu];
+    if (pcpu->user_live_root_is_user &&
+        pcpu->user_live_ttbr0 == target_ttbr0)
         return;
 
     /* Publish BEFORE the install: a root that is not published may not
@@ -371,7 +373,8 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
         vmm_gate_violation("aarch64_user_install_mm: root publish failed");
 
     bool need_full_flush =
-        (target_asid == 0) || (g_live_root_is_user[cpu] && g_live_asid[cpu] == 0);
+        (target_asid == 0) || (pcpu->user_live_root_is_user &&
+                               pcpu->user_live_asid == 0);
 
     if (need_full_flush) {
         __asm__ volatile("dsb ishst\n\tmsr ttbr0_el1, %0\n\tisb\n\t"
@@ -385,32 +388,36 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
 #ifdef AARCH64_USER_RUNTIME_TEST
     extern void aarch64_user_runtime_test_note_ttbr_switch(
         uint64_t old_ttbr0, uint64_t new_ttbr0, bool full_flush);
-    aarch64_user_runtime_test_note_ttbr_switch(g_live_ttbr0[cpu], target_ttbr0,
-                                               need_full_flush);
+    aarch64_user_runtime_test_note_ttbr_switch(pcpu->user_live_ttbr0,
+                                               target_ttbr0, need_full_flush);
 #endif
 
     /* The old user root is revoked only AFTER the new one is
      * installed: each CPU keeps at most two user roots published at a
      * time across a switch. */
-    if (g_live_root_is_user[cpu] && g_live_root_pa[cpu] != target_pa)
-        aarch64_pt_root_unpublish_local(g_live_root_pa[cpu]);
+    if (pcpu->user_live_root_is_user &&
+        pcpu->user_live_root_pa != target_pa)
+        aarch64_pt_root_unpublish_local(pcpu->user_live_root_pa);
 
-    g_live_ttbr0[cpu] = target_ttbr0;
-    g_live_root_pa[cpu] = target_pa;
-    g_live_asid[cpu] = target_asid;
-    g_live_root_is_user[cpu] = true;
+    pcpu->user_live_ttbr0 = target_ttbr0;
+    pcpu->user_live_root_pa = target_pa;
+    pcpu->user_live_asid = target_asid;
+    pcpu->user_live_root_is_user = 1;
 }
 
 void aarch64_user_restore_kernel_root(void)
 {
     uint32_t cpu = aarch64_user_vm_cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         return;
 
-    if (!g_live_root_is_user[cpu] && g_live_ttbr0[cpu] == g_kernel_root_pa)
+    percpu_t *pcpu = &percpu_data[cpu];
+    if (!pcpu->user_live_root_is_user &&
+        pcpu->user_live_ttbr0 == g_kernel_root_pa)
         return;
 
-    bool need_full_flush = (g_live_root_is_user[cpu] && g_live_asid[cpu] == 0);
+    bool need_full_flush = (pcpu->user_live_root_is_user &&
+                            pcpu->user_live_asid == 0);
 
     if (need_full_flush) {
         __asm__ volatile("dsb ishst\n\tmsr ttbr0_el1, %0\n\tisb\n\t"
@@ -424,13 +431,13 @@ void aarch64_user_restore_kernel_root(void)
 #ifdef AARCH64_USER_RUNTIME_TEST
     extern void aarch64_user_runtime_test_note_ttbr_switch(
         uint64_t old_ttbr0, uint64_t new_ttbr0, bool full_flush);
-    aarch64_user_runtime_test_note_ttbr_switch(g_live_ttbr0[cpu], g_kernel_root_pa,
-                                               need_full_flush);
+    aarch64_user_runtime_test_note_ttbr_switch(pcpu->user_live_ttbr0,
+                                               g_kernel_root_pa, need_full_flush);
 #endif
 
-    if (g_live_root_is_user[cpu]) {
-        uint64_t old_pa = g_live_root_pa[cpu];
-        uint8_t old_asid = g_live_asid[cpu];
+    if (pcpu->user_live_root_is_user) {
+        uint64_t old_pa = pcpu->user_live_root_pa;
+        uint8_t old_asid = (uint8_t)pcpu->user_live_asid;
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
         aarch64_user_mig_note_hw_detach(arch_current_task(), old_pa, old_asid);
 #endif
@@ -440,10 +447,10 @@ void aarch64_user_restore_kernel_root(void)
 #endif
     }
 
-    g_live_ttbr0[cpu] = g_kernel_root_pa;
-    g_live_root_pa[cpu] = g_kernel_root_pa;
-    g_live_asid[cpu] = 0;
-    g_live_root_is_user[cpu] = false;
+    pcpu->user_live_ttbr0 = g_kernel_root_pa;
+    pcpu->user_live_root_pa = g_kernel_root_pa;
+    pcpu->user_live_asid = 0;
+    pcpu->user_live_root_is_user = 0;
 }
 
 void aarch64_user_switch_mm(struct task_struct *prev,
@@ -472,12 +479,14 @@ void aarch64_user_switch_mm(struct task_struct *prev,
     if (next_user_active)
         next_ttbr0 = aarch64_user_ttbr0_value(next->mm);
 
-    if (cpu < NR_CPUS && next_ttbr0 != g_live_ttbr0[cpu]) {
+    if (cpu < num_cpus &&
+        next_ttbr0 != percpu_data[cpu].user_live_ttbr0) {
         if (next_user_active) {
             aarch64_user_install_mm(next->mm);
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-            aarch64_user_mig_note_hw_install(next, g_live_root_pa[cpu],
-                                             g_live_asid[cpu]);
+            aarch64_user_mig_note_hw_install(next,
+                                             percpu_data[cpu].user_live_root_pa,
+                                             percpu_data[cpu].user_live_asid);
 #endif
         } else {
             aarch64_user_restore_kernel_root();
@@ -1443,7 +1452,7 @@ int aarch64_user_task_spawn_on_cpu(const struct aarch64_user_elf_source *catalog
                                    uint32_t cpu)
 {
     /* The whole index range is checked before anything is built. */
-    if (!catalog || !count || index >= count || cpu >= NR_CPUS)
+    if (!catalog || !count || index >= count || cpu >= num_cpus)
         return -EINVAL;
     if (!catalog[index].bytes || !catalog[index].size)
         return -EINVAL;

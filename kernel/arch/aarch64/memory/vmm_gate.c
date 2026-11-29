@@ -14,7 +14,9 @@
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/aarch64/dtb.h>       /* dtb_cpu_count */
 #include <arch/spinlock.h>
-#include <percpu/percpu.h>          /* percpu_data[cpu].ipi_ready */
+#include <memory/slab.h>            /* P3: aarch64_pt_registry_init kzalloc */
+#include <percpu/percpu.h>          /* percpu_data[cpu].ipi_ready,
+                                     * percpu_table_capacity() */
 #include <sched/boot.h>             /* sched_boot_creation_open */
 
 /* Fatal path. kpanic is not in the aarch64 kernel source whitelist
@@ -29,8 +31,55 @@ __attribute__((weak)) void vmm_gate_violation(const char *reason)
 
 /* ── Published-root registry ─────────────────────────────────────── */
 
-static uint64_t published_roots[AARCH64_PT_MAX_PUBLISHED_ROOTS];
+/* §3.3.2 early-slot migration: the registry starts as the fixed
+ * AARCH64_PT_EARLY_ROOTS inline table (arch_boot_direct_map_init
+ * publishes the M1 root into it before DTB parsing / num_cpus
+ * publication); aarch64_pt_registry_init(num_cpus) swaps in a
+ * heap table of 2 * num_cpus + 8 slots once the heap and num_cpus
+ * are up, copying every early root across under the lock. */
+static uint64_t early_published_roots[AARCH64_PT_EARLY_ROOTS];
+static uint64_t *published_roots = early_published_roots;
+static uint32_t published_roots_cap = AARCH64_PT_EARLY_ROOTS;
 static spinlock_T published_roots_lock = { .lock = 1UL };
+
+int aarch64_pt_registry_init(uint32_t ncpus)
+{
+    if (ncpus == 0)
+        return -EINVAL;
+    /* new_cap = 2 * ncpus + 8 (65 -> 138); reject a count whose double
+     * would wrap. */
+    if (ncpus > (UINT32_MAX - 8u) / 2u)
+        return -EINVAL;
+    uint32_t new_cap = 2u * ncpus + 8u;
+
+    if (new_cap <= __atomic_load_n(&published_roots_cap, __ATOMIC_ACQUIRE))
+        return 0;   /* the current table already suffices: reuse it */
+
+    uint64_t *new_table = kzalloc((size_t)new_cap * sizeof(uint64_t));
+    if (!new_table)
+        return -ENOMEM;
+
+    /* Copy every early published root under the lock (same slot index),
+     * then swap the pointer + capacity.  The swap runs once on the BSP
+     * before APs start, so no concurrent publisher can observe a torn
+     * pair; the lock still keeps publish/is_published consistent with
+     * the copy. */
+    spin_lock(&published_roots_lock);
+    uint32_t old_cap = published_roots_cap;
+    for (uint32_t i = 0; i < old_cap; i++) {
+        if (published_roots[i] != 0)
+            new_table[i] = published_roots[i];
+    }
+    published_roots = new_table;
+    published_roots_cap = new_cap;
+    spin_unlock(&published_roots_lock);
+    return 0;
+}
+
+uint32_t aarch64_pt_registry_capacity(void)
+{
+    return __atomic_load_n(&published_roots_cap, __ATOMIC_ACQUIRE);
+}
 
 bool aarch64_pt_root_publish(uint64_t root_pa)
 {
@@ -38,13 +87,14 @@ bool aarch64_pt_root_publish(uint64_t root_pa)
         return false;
 
     spin_lock(&published_roots_lock);
-    for (unsigned i = 0; i < AARCH64_PT_MAX_PUBLISHED_ROOTS; i++) {
+    uint32_t cap = published_roots_cap;
+    for (uint32_t i = 0; i < cap; i++) {
         if (published_roots[i] == root_pa) {         /* idempotent */
             spin_unlock(&published_roots_lock);
             return true;
         }
     }
-    for (unsigned i = 0; i < AARCH64_PT_MAX_PUBLISHED_ROOTS; i++) {
+    for (uint32_t i = 0; i < cap; i++) {
         if (published_roots[i] == 0) {
             published_roots[i] = root_pa;
             spin_unlock(&published_roots_lock);
@@ -59,7 +109,8 @@ bool aarch64_pt_root_publish(uint64_t root_pa)
 void aarch64_pt_root_unpublish_local(uint64_t root_pa)
 {
     spin_lock(&published_roots_lock);
-    for (unsigned i = 0; i < AARCH64_PT_MAX_PUBLISHED_ROOTS; i++) {
+    uint32_t cap = published_roots_cap;
+    for (uint32_t i = 0; i < cap; i++) {
         if (published_roots[i] == root_pa) {
             published_roots[i] = 0;
             break;
@@ -74,7 +125,8 @@ bool aarch64_pt_root_is_published(const uint64_t *root)
         return false;
 
     spin_lock(&published_roots_lock);
-    for (unsigned i = 0; i < AARCH64_PT_MAX_PUBLISHED_ROOTS; i++) {
+    uint32_t cap = published_roots_cap;
+    for (uint32_t i = 0; i < cap; i++) {
         if (published_roots[i] == *root) {
             spin_unlock(&published_roots_lock);
             return true;
@@ -89,7 +141,8 @@ unsigned aarch64_pt_published_root_count(void)
     unsigned count = 0;
 
     spin_lock(&published_roots_lock);
-    for (unsigned i = 0; i < AARCH64_PT_MAX_PUBLISHED_ROOTS; i++) {
+    uint32_t cap = published_roots_cap;
+    for (uint32_t i = 0; i < cap; i++) {
         if (published_roots[i])
             count++;
     }
@@ -124,8 +177,10 @@ void ipi_ready_publish_and_count(uint32_t cpu)
     /* Single publication site for BSP and APs alike; one-shot per CPU.
      * percpu_data[cpu].ipi_ready is a plain field (percpu_t is shared
      * with x86_64) — relaxed loads/stores via the atomic builtins give
-     * the required ordering without _Atomic-qualifying the shared struct. */
-    if (cpu >= NR_CPUS ||
+     * the required ordering without _Atomic-qualifying the shared struct.
+     * P3: the admission bound is the allocated per-CPU table capacity
+     * (the approved runtime capacity), not a compile-time macro. */
+    if (cpu >= percpu_table_capacity() ||
         __atomic_load_n(&percpu_data[cpu].ipi_ready, __ATOMIC_ACQUIRE) != 0) {
         vmm_gate_violation("ipi_ready_publish_and_count: already published");
         return;
@@ -167,14 +222,16 @@ int aarch64_user_mm_runtime_check(void)
         return -EAGAIN;                     /* bring-up not started */
 
     uint32_t expected = dtb_cpu_count();
-    if (expected == 0 || expected > NR_CPUS)
+    /* The topology must be backed by an allocated per-CPU table: the
+     * approved runtime capacity bounds every percpu_data[] index below. */
+    if (expected == 0 || expected > percpu_table_capacity())
         return -EOPNOTSUPP;
 
     if (ipi_ready_count_get() < expected)
         return -EAGAIN;
 
     uint32_t cpu = cpu_id();
-    if (cpu >= NR_CPUS || cpu >= expected)
+    if (cpu >= percpu_table_capacity() || cpu >= expected)
         return -EOPNOTSUPP;
 
     if (!__atomic_load_n(&percpu_data[cpu].online, __ATOMIC_ACQUIRE) ||
@@ -202,7 +259,7 @@ int aarch64_user_pick_cpu(cpumask_t *allowed_cpus)
         return -EAGAIN;
 
     uint32_t ncpus = dtb_cpu_count();
-    if (ncpus == 0 || ncpus > NR_CPUS)
+    if (ncpus == 0 || ncpus > percpu_table_capacity())
         return -EOPNOTSUPP;
 
     if (ipi_ready_count_get() < ncpus)

@@ -284,11 +284,24 @@ typedef struct mock_percpu {
     spinlock_T rq_lock;
     uint32_t nr_running;
     uint64_t watchdog_counter;
+    /* P3 (remove-nr-cpus): balance.c's per-CPU preallocated candidate
+     * buffer + same-core reentry guard (sched_balance_init).  Mirrors
+     * kernel/include/percpu/percpu.h's definition. */
+    uint32_t balance_active;
+    struct sched_balance_cand *balance_cands;
 } mock_percpu_t;
+
+#ifndef OS01_MOCK_SCHED_BALANCE_CAND
+#define OS01_MOCK_SCHED_BALANCE_CAND
+struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
+#endif
 
 #define percpu_t mock_percpu_t
 
-extern mock_percpu_t percpu_data[NR_CPUS];
+extern /* P3 (remove-nr-cpus): 128 slots so the high-CPU cases (65-CPU
+ * topology, CPU 64 targets) stay inside the array; the production
+ * per-CPU table is heap-sized at boot, the host fixture is static. */
+mock_percpu_t percpu_data[128];
 extern uint32_t num_cpus;
 extern spinlock_T task_list_lock;
 extern task_union_t init_task_union;
@@ -344,6 +357,7 @@ void sched_notify_remote_cpu(unsigned cpu);
 void sched_notify_remote(task_t *tsk);
 unsigned sched_pick_cpu_mask(const cpumask_t *allowed);
 void sched_balance(percpu_t *rq);
+int sched_balance_init(uint32_t ncpus);   /* P3: per-CPU cand buffers */
 
 /* fair.c stand-ins (NOT linked in this fixture — the spies are the
  * test's observation points; no scheduler algorithm is copied). */
@@ -398,10 +412,19 @@ void mock_hang_dump_all(void);
     (type *)( (char *)__mptr - offsetof(type,member) );})
 #endif
 
+/* P3 (remove-nr-cpus): balance.c's sched_balance_init() allocates the
+ * per-CPU candidate buffers through the slab surface this mock
+ * short-circuits; the test TU provides the mock definitions. */
+void *kzalloc(size_t size);
+size_t kfree(void *address);
+
 #ifdef TEST_PLATFORM_H
 /* ══ Test TU: the whole control/spy layer is DEFINED here ════════ */
 
-mock_percpu_t percpu_data[NR_CPUS];
+/* P3 (remove-nr-cpus): 128 slots so the high-CPU cases (65-CPU
+ * topology, CPU 64 targets) stay inside the array; the production
+ * per-CPU table is heap-sized at boot, the host fixture is static. */
+mock_percpu_t percpu_data[128];
 uint32_t num_cpus = 1;
 mm_t mock_init_mm = { .lock = { .lock = 1L } };
 thread_t init_thread;
@@ -584,14 +607,14 @@ bool arch_sched_scan_blockers(void)
 /* ── Reset (common binary only: the backend binaries do not link
  *    core.c, so this must not reference init_task_union there) ── */
 __attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
-__attribute__((weak)) void kfree(void *p) { free(p); }
+__attribute__((weak)) size_t kfree(void *p) { free(p); return 0; }
 
 #ifdef SCHED_NOTIFY_TEST_COMMON_SPIES
 uint64_t sched_bsp_early_cpumask_word = 1ULL;
 void sched_notify_reset(void)
 {
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++) {
+    for (uint32_t i = 0; i < 128; i++) {
         percpu_data[i].cpu_id = i;
         percpu_data[i].arch_processor_id = i;
         spin_init(&percpu_data[i].rq_lock);

@@ -3551,6 +3551,12 @@ TEST_LIST_END
 
 int main(void)
 {
+    /* P3 (remove-nr-cpus): the production transaction layer allocates
+     * its per-CPU IRQ-depth table at boot; size it once here so the
+     * irq_enter/leave cases exercise the REAL nesting counter. */
+    if (aarch64_user_vm_percpu_init(NR_CPUS) != 0)
+        return 2;
+
     RUN_ALL_TESTS();
     return __test_stats.failed > 0 ? 1 : 0;
 }

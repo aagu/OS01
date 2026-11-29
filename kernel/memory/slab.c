@@ -47,22 +47,25 @@ struct Slab_Cache kmalloc_cache_size[16] =
 static bool kmalloc_creating = false;
 
 static spinlock_T slab_lock = { .lock = 1L };
-static uint32_t slab_lock_depth[NR_CPUS];
 
 static inline arch_irq_state_t slab_lock_acquire(void) {
     arch_irq_state_t flags = arch_local_irq_save();
     // Early boot: GS not installed yet, single-CPU, skip locking.
     if (percpu_data[0].online) {
-        uint32_t cpu = cpu_id();
-        if (slab_lock_depth[cpu]++ == 0)
+        /* P3 §3.3.1: the recursive depth lives in percpu_t now, so the
+         * nesting counter scales with the dynamic per-CPU table.
+         * Indexed through cpu_id() so the slab host shadow (which has
+         * no this_cpu()) still compiles the REAL lock path. */
+        uint32_t *depth = &percpu_data[cpu_id()].slab_lock_depth;
+        if ((*depth)++ == 0)
             spin_lock(&slab_lock);
     }
     return flags;
 }
 static inline void slab_lock_release(arch_irq_state_t flags) {
     if (percpu_data[0].online) {
-        uint32_t cpu = cpu_id();
-        if (--slab_lock_depth[cpu] == 0)
+        uint32_t *depth = &percpu_data[cpu_id()].slab_lock_depth;
+        if (--(*depth) == 0)
             spin_unlock(&slab_lock);
     }
     arch_local_irq_restore(flags);

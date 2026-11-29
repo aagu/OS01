@@ -32,7 +32,14 @@ void ap_work_mock_log(const char *fmt, ...);
 #define OS01_AARCH64_BOOT_LOG_H     /* <arch/aarch64/boot_log.h> */
 #define _KERNEL_PERCPU_H            /* <percpu/percpu.h> (P2 ipi_ready) */
 #define _ARCH_SPINLOCK_H
+#define _KERNEL_SLAB_H              /* <memory/slab.h> (P3 slot alloc) */
 #define KERNEL_TASK_H
+
+/* P3 (remove-nr-cpus): the production slot table is heap-allocated by
+ * ap_work_init(ncpus); the host fixture supplies calloc-backed
+ * kzalloc/kfree (defined in the test TU). */
+void *kzalloc(size_t sz);
+size_t kfree(void *p);
 
 #include <stdbool.h>
 

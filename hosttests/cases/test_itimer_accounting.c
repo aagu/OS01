@@ -37,6 +37,14 @@ static task_t fixture_idle;
 static task_t fixture_user;
 static task_t fixture_kthread;
 
+/* P3 (remove-nr-cpus): sched_accounting_init() allocates the usage
+ * table through kzalloc (once, at init — the tick path never
+ * allocates). */
+void *kzalloc(size_t size)
+{
+    return calloc(1, size ? size : 1);
+}
+
 static void reset_env(void)
 {
     memset(percpu_data, 0, sizeof(percpu_data));

@@ -27,7 +27,8 @@
  *     9. arch_smp_ap_publish_ipi_ready BEFORE arch_smp_ap_enter_idle
  *
  *   arch_boot_percpu (kernel/arch/aarch64/boot/main.c):
- *    10. percpu_install_gs(0) BEFORE percpu_init(0, mpidr_bsp)
+ *    10. percpu_alloc_table() (which installs the BSP GS/TPIDR base)
+ *        BEFORE percpu_init(0, mpidr_bsp)
  *    11. percpu_init(0, mpidr_bsp) BEFORE release store to percpu_data[0].online
  *    12. release store to percpu_data[0].online BEFORE release store to num_cpus
  *    13. release store to num_cpus BEFORE smp_starting_enter()
@@ -181,8 +182,8 @@ static const order_check_t k_ap_common_checks[] = {
 
 static const order_check_t k_percpu_checks[] = {
     {
-        "arch_boot_percpu: percpu_install_gs(0) before percpu_init",
-        "percpu_install_gs(0)",
+        "arch_boot_percpu: percpu_alloc_table before percpu_init",
+        "percpu_alloc_table(dtb_cpu_count())",
         "percpu_init(0, mpidr_bsp)",
     },
     {
@@ -527,7 +528,7 @@ static void suite_negative_scope_checks(void)
         "    arch_smp_ap_enter_idle(cpu_id, cpu);\n"
         "}\n"
         "void arch_boot_percpu(void) {\n"
-        "    percpu_install_gs(0);\n"
+        "    percpu_alloc_table(dtb_cpu_count());\n"
         "    percpu_init(0, mpidr_bsp);\n"
         "    __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);\n"
         "    __atomic_store_n(&num_cpus, dtb_cpu_count(), __ATOMIC_RELEASE);\n"

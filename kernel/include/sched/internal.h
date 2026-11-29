@@ -27,9 +27,14 @@ task_t *pick_eevdf(percpu_t *rq);
 /* ── Load balance & CPU placement (balance.c) ── */
 void sched_balance(percpu_t *rq);
 uint32_t sched_pick_cpu(void);
+/* P3 (remove-nr-cpus §3.3.1): preallocate each running CPU's load-
+ * balance candidate buffer (ncpus entries per CPU) before any AP
+ * starts.  One-shot: a later, larger request fails closed.  Returns
+ * 0, -EINVAL or -ENOMEM. */
+int sched_balance_init(uint32_t ncpus);
 /* Mask-aware picker (thermal plan Task 2): returns a cpu
- * 0 ≤ cpu < NR_CPUS that is online, scheduler_ok, and whose
- * bit is set in @allowed.  Returns NR_CPUS when no such cpu
+ * 0 ≤ cpu < num_cpus that is online, scheduler_ok, and whose
+ * bit is set in @allowed.  Returns num_cpus when no such cpu
  * exists.  Internally power-of-cap-aware (prefers fewer bits
  * beyond num_cpus so a mask wider than the live set still
  * finds a target).  Old sched_pick_cpu is the all-cpus wrapper

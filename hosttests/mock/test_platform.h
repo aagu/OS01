@@ -71,6 +71,11 @@ extern char *strstr(const char *haystack, const char *needle);
  * kernel/core/smp.c) predefines OS01_HOST_PERCPU_T_PROVIDED and
  * includes <percpu/percpu.h> itself. */
 #ifndef OS01_HOST_PERCPU_T_PROVIDED
+#ifndef OS01_MOCK_SCHED_BALANCE_CAND
+#define OS01_MOCK_SCHED_BALANCE_CAND
+/* P3 (remove-nr-cpus): mirrors kernel/include/percpu/percpu.h. */
+struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
+#endif
 typedef struct {
     uint64_t self, need_resched;
     uint32_t cpu_id, arch_processor_id, online, scheduler_ok;

@@ -95,6 +95,8 @@ void destroy_timer(timer_t *timer)
 void net_poll_rx(void) {}
 void *kmalloc(size_t sz) { return malloc(sz); }
 void kfree(void *p) { free(p); }
+/* P3 (remove-nr-cpus): backing store for sys_arch_protect_init(). */
+void *kzalloc(size_t sz) { return calloc(1, sz ? sz : 1); }
 
 static void reset_mbox_env(void)
 {

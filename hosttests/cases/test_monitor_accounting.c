@@ -72,6 +72,14 @@ size_t kfree(void *ptr)
     free(ptr);
     return 0;
 }
+/* P3 (remove-nr-cpus): sched_accounting_init() allocates the usage
+ * table through kzalloc (once, at init — never on the tick/read hot
+ * paths the tripwire guards). */
+void *kzalloc(size_t size)
+{
+    test_alloc_count++;
+    return calloc(1, size ? size : 1);
+}
 
 /* ── irqsave observation: production must take the usage locks ── */
 

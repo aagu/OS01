@@ -156,6 +156,8 @@ void x86_64_boot_percpu(void)
         kpanic("SMP: failed to allocate BSP cpumask\n");
     if (tlb_shootdown_init(num_cpus) != 0)
         kpanic("SMP: failed to allocate TLB shootdown buffers\n");
+    if (sched_balance_init(num_cpus) != 0)
+        kpanic("SMP: failed to allocate balance buffers\n");
 }
 
 void arch_boot_smp_prepare(void)

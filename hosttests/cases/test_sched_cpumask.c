@@ -128,6 +128,24 @@ static void test_pick_cpu_64(void)
     cpumask_free(&allowed);
 }
 
+static void test_notify_remote_cpu_64(void)
+{
+    /* P3 (remove-nr-cpus): the x86 normal user-creation path publishes
+     * its remote wake through sched_notify_remote_cpu() — a ready
+     * CPU 64 (the high word of the dynamic mask) must be admitted,
+     * and an out-of-topology target must be refused. */
+    setup_env(65);
+    percpu_data[64].online = 1;
+    percpu_data[64].scheduler_ok = 1;
+
+    sched_notify_remote_cpu(64);
+    assert_eq(1, (long)percpu_data[64].need_resched);
+    assert_eq(0, (long)percpu_data[0].need_resched);
+
+    sched_notify_remote_cpu(65);
+    assert_eq(0, (long)percpu_data[65].need_resched);
+}
+
 static void test_smp_boot_status_has_cpumask_online_mask(void)
 {
     struct arch_smp_boot_status st;
@@ -142,6 +160,7 @@ int main(void)
     test_task_struct_size_and_bsp_early_mask();
     test_alloc_oom_rollback_and_reap_free();
     test_pick_cpu_64();
+    test_notify_remote_cpu_64();
     test_smp_boot_status_has_cpumask_online_mask();
 
     TEST_RESULTS();

@@ -265,7 +265,8 @@ extern mm_t init_mm;
 extern thread_t init_thread;
 extern union task_union init_task_union;
 extern uint64_t sched_bsp_early_cpumask_word;
-extern task_t *init_task[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): the per-CPU idle pointers live in
+ * percpu_data[cpu].idle; the vestigial init_task[] array is gone. */
 
 #define INIT_TASK(task)               \
 {                                     \

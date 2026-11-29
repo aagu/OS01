@@ -5666,6 +5666,19 @@
       }
     },
     {
+      "id": "test_vmm_gate_migration",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.vmm_gate.migration"
+      ],
+      "link": "vmm-gate-migration",
+      "source": "hosttests/cases/test_vmm_gate_migration.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_vmm_prot_none",
       "layer": "host",

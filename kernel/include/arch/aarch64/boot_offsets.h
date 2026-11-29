@@ -22,12 +22,12 @@
 #define AARCH64_BOOT_GO_TEST          1
 #define AARCH64_BOOT_GO_IDLE          2
 
-/* Phase 2 #3: assembly-safe sizeof(percpu_t). Mirrors the value in
- * kernel/include/percpu/percpu.h (the C header is not assembly-safe
- * because it pulls in C function prototypes and struct types).
- * Keep both copies in sync. */
+/* Phase 2 #3: assembly-safe sizeof(percpu_t). The value normally comes
+ * from kernel/include/percpu/percpu.h above (it is __ASSEMBLER__-safe);
+ * this fallback mirrors it for include orders that predefine
+ * _KERNEL_PERCPU_H. Keep both copies in sync (P3 consolidation: 216). */
 #ifndef PERCPU_DATA_SIZE
-#define PERCPU_DATA_SIZE  144
+#define PERCPU_DATA_SIZE  216
 #endif
 
 /* boot_context field offsets the low boot path reads from the handoff

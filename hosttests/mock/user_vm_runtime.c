@@ -85,6 +85,14 @@ static int      g_double_frees;
 static int      g_node_alloc_fails;
 static int      g_page_alloc_fails;
 
+void *kzalloc(size_t size)
+{
+    void *p = kmalloc(size);
+    if (p)
+        memset(p, 0, size);
+    return p;
+}
+
 void *kmalloc(size_t size)
 {
     check_no_registry_lock("kmalloc");

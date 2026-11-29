@@ -7,15 +7,15 @@
  * the BSP submit side, the AP idle loop (secondary_idle) and the
  * hosttest.
  *
- * Protocol: one statically-allocated slot per CPU (BSS, deliberately
- * NOT inside percpu_t — the BSP writes another CPU's slot directly).
- * Submit writes the payload with plain stores, then publishes READY
- * with a release store; the AP consumes with acquire loads, performs
- * the work, publishes DONE (release); the BSP waits on DONE
- * (acquire), validates the seq (stale-DONE guard) and re-arms the
- * slot to IDLE for the next round. seq starts at 1: the AP's
- * "last consumed seq" is BSS-initialized to 0, so a seq of 0 can
- * never alias a live request.
+ * Protocol: one slot per CPU, allocated by ap_work_init(ncpus) before
+ * any AP starts (deliberately NOT inside percpu_t — the BSP writes
+ * another CPU's slot directly). Submit writes the payload with plain
+ * stores, then publishes READY with a release store; the AP consumes
+ * with acquire loads, performs the work, publishes DONE (release); the
+ * BSP waits on DONE (acquire), validates the seq (stale-DONE guard)
+ * and re-arms the slot to IDLE for the next round. seq starts at 1:
+ * the AP's "last consumed seq" is zero-initialized at allocation, so a
+ * seq of 0 can never alias a live request.
  *
  * Timeout is terminal (spec §6.2): a wait that blows its deadline
  * prints the WORK-TIMEOUT probe line and halts the CPU — the slot is
@@ -84,7 +84,16 @@ struct ap_work {
     uint64_t out;
 };
 
-extern struct ap_work ap_work[NR_CPUS];
+/* Dynamically allocated work-slot table (P3 remove-nr-cpus §3.3.1):
+ * ap_work_init(ncpus) allocates ncpus slots plus the per-CPU
+ * last-consumed-seq bookkeeping before the first AP starts.  Indexing
+ * keeps the ap_work[cpu] syntax. */
+extern struct ap_work *ap_work;
+
+/* Allocate the slot table for the approved CPU count.  Idempotent for
+ * the same count; a growth request after a smaller allocation fails
+ * closed (-EINVAL).  Returns 0, -EINVAL or -ENOMEM. */
+int ap_work_init(uint32_t ncpus);
 
 /* BSP side: publish a work item for `cpu`. seq must be strictly
  * per-CPU increasing and start at 1. */

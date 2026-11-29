@@ -21,6 +21,9 @@
 #include <net/net.h>
 #include <net/device.h>
 #include <net/lwip.h>
+#include <net/arch/sys_arch.h>
+#include <percpu/percpu.h>
+#include <log/log.h>
 
 /* RX dispatch called from the tcpip thread (see kernel/net/sys_arch.c
  * sys_arch_mbox_fetch).  Sweeps every registered card with the agreed
@@ -36,5 +39,14 @@ void net_poll_rx(void)
  * in kernel/net/lwip.c handles every registered net_device. */
 void net_lwip_init(void)
 {
+    /* P3 (remove-nr-cpus §3.3.1): size lwIP's per-CPU protection state
+     * by the approved CPU count before any lwIP code path runs.  The
+     * pre-init early table covers the earlier single-digit boot window;
+     * a failure here leaves that table in place (still sufficient for
+     * the current boot gate) and is logged, not fatal. */
+    if (sys_arch_protect_init(num_cpus) != 0)
+        log_warn("[net] sys_arch_protect_init failed (num_cpus=%u); "
+                 "keeping the early protection table\n",
+                 (unsigned)num_cpus);
     net_lwip_start();
 }

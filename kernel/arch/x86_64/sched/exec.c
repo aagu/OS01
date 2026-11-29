@@ -373,7 +373,7 @@ static void destroy_unpublished_user_mm(mm_t *mm)
 //   - task stack:   kfree(raw_alloc)
 static bool spawn_boot_target_allowed(unsigned cpu)
 {
-    if (num_cpus == 0 || cpu >= num_cpus || cpu >= NR_CPUS)
+    if (num_cpus == 0 || cpu >= num_cpus)
         return false;
     if (!__atomic_load_n(&percpu_data[cpu].online, __ATOMIC_ACQUIRE))
         return false;

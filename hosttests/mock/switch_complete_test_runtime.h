@@ -234,7 +234,17 @@ typedef struct mock_percpu {
     uint64_t schedule_count;
     uint64_t watchdog_counter;
     rbtree_root_t run_queue;
+    /* P3 (remove-nr-cpus): balance.c's per-CPU preallocated candidate
+     * buffer + same-core reentry guard (sched_balance_init).  Mirrors
+     * kernel/include/percpu/percpu.h's definition. */
+    uint32_t balance_active;
+    struct sched_balance_cand *balance_cands;
 } mock_percpu_t;
+
+#ifndef OS01_MOCK_SCHED_BALANCE_CAND
+#define OS01_MOCK_SCHED_BALANCE_CAND
+struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
+#endif
 
 /* Both TUs must name this type `percpu_t` with the SAME layout. */
 #define percpu_t mock_percpu_t
@@ -284,7 +294,6 @@ extern task_t *switch_tail_current;
 #ifdef SWITCH_COMPLETE_WITH_PROD_CORE
 typedef struct { spinlock_T lock; } mm_t;
 extern mm_t init_mm;
-extern task_t *init_task[NR_CPUS];
 extern task_t *user_init_task;
 extern int64_t user_init_pid;
 #ifdef TEST_NO_PICKER_STUB
@@ -851,6 +860,12 @@ void switch_tail_reset(void)
 void schedule(void);
 static inline void arch_cpu_halt(void) { }
 void sched_free_reaped_task(task_t *child);
+
+/* P3 (remove-nr-cpus): balance.c's sched_balance_init() allocates the
+ * per-CPU candidate buffers through the slab surface this mock
+ * short-circuits; the test TU provides the mock definitions above. */
+void *kzalloc(size_t size);
+size_t kfree(void *address);
 
 #endif /* TEST_PLATFORM_H */
 

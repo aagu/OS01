@@ -11,7 +11,10 @@ extern const char aarch64_unwind_load_ret_pc[];
 extern const char aarch64_unwind_load_fail[];
 extern uint64_t aarch64_boot_stack_top_addr(uint32_t cpu);
 
-static uintptr_t aarch64_task_stack_bases[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): the per-CPU task stack base lives in
+ * percpu_t (published with a release store by the CPU's own task
+ * bring-up, acquire-loaded here), so the registry scales with the
+ * dynamic per-CPU table instead of a compile-time array. */
 
 static inline bool aarch64_is_valid_fsc(uint64_t fsc)
 {
@@ -63,8 +66,9 @@ bool aarch64_unwind_fixup(struct pt_regs *regs, uint64_t esr, uintptr_t far)
 __attribute__((no_stack_protector))
 void aarch64_unwind_publish_task_stack(unsigned cpu, uintptr_t base)
 {
-    if (cpu < NR_CPUS) {
-        __atomic_store_n(&aarch64_task_stack_bases[cpu], base, __ATOMIC_RELEASE);
+    if (cpu < percpu_table_capacity()) {
+        __atomic_store_n(&percpu_data[cpu].unwind_stack_base, base,
+                         __ATOMIC_RELEASE);
     }
 }
 
@@ -98,7 +102,8 @@ bool aarch64_unwind_resolve_stack(uintptr_t tpidr, uintptr_t sp,
         return false;
     }
 
-    uintptr_t task_base = __atomic_load_n(&aarch64_task_stack_bases[cpu], __ATOMIC_ACQUIRE);
+    uintptr_t task_base =
+        __atomic_load_n(&table[cpu].unwind_stack_base, __ATOMIC_ACQUIRE);
     uintptr_t cand_low = 0;
     uintptr_t cand_high = 0;
 

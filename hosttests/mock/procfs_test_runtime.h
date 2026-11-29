@@ -109,6 +109,11 @@ typedef union {
 extern procfs_test_task_union_t procfs_test_init_task_union;
 #define init_task_union procfs_test_init_task_union
 
+/* P3 §3.3.1/§3.3.3: thermal.c sizes its per-CPU cache and
+ * procfs_snap.c its /proc/stat snapshot by the published CPU count.
+ * The test TU defines it. */
+extern uint32_t num_cpus;
+
 extern spinlock_T task_list_lock;
 
 /* "current" — only used to resolve the /proc/self sentinel. */
@@ -122,8 +127,10 @@ extern uint64_t procfs_test_now_ns_storage;
 uint64_t arch_clocksource_read_ns(void);
 
 /* Slab stubs (memory/slab.h is skipped; the test TU provides the
- * definitions — counting + fail-injection). */
+ * definitions — counting + fail-injection).  thermal.c sizes its
+ * per-CPU cache with kzalloc (P3 §3.3.1). */
 void *kmalloc(size_t size);
+void *kzalloc(size_t size);
 size_t kfree(void *ptr);
 
 #endif /* OS01_PROCFS_TEST_RUNTIME_H */

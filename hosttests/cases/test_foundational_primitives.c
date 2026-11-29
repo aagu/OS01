@@ -45,6 +45,10 @@ uint32_t g_test_cpu_id = 0;
 
 static uint32_t mock_cpu_count_val = 8;
 uint32_t num_cpus = 8;
+/* P3: the production gate object bounds percpu_data[] admissions by
+ * the allocated per-CPU table capacity; this fixture's mock table has
+ * the compile-time 8 slots. */
+uint32_t percpu_table_capacity(void) { return 8; }
 void *kzalloc(size_t sz) { return calloc(1, sz); }
 void kfree(void *p) { free(p); }
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
@@ -91,8 +95,10 @@ static void suite_root_registry(void)
     assert_true(aarch64_pt_root_is_published(&(uint64_t){0x1000}));
     assert_false(aarch64_pt_root_is_published(&(uint64_t){0x2000}));
 
-    /* 灌满 AARCH64_PT_MAX_PUBLISHED_ROOTS 槽（0x1000 已占 1 槽） */
-    for (unsigned i = 1; i < AARCH64_PT_MAX_PUBLISHED_ROOTS; i++) {
+    /* 灌满注册表（P3 §3.3.2：注册表以 AARCH64_PT_EARLY_ROOTS 静态槽起步，
+     * 0x1000 已占 1 槽；扩容由 aarch64_pt_registry_init 负责，
+     * test_vmm_gate_migration.c 覆盖该路径） */
+    for (unsigned i = 1; i < AARCH64_PT_EARLY_ROOTS; i++) {
         uint64_t pa = 0x5000 + (uint64_t)i * 0x1000;
         assert_true(aarch64_pt_root_publish(pa));
     }

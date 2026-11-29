@@ -53,6 +53,13 @@ extern volatile uint32_t accounting_test_cpu;
 /* Skip the real kernel headers via their include guards. */
 #define KERNEL_TASK_H
 #define _KERNEL_PERCPU_H
+#define _KERNEL_SLAB_H    /* P3: usage[] is heap-allocated now; the
+                             test TU supplies kzalloc/kfree. */
+
+/* P3 (remove-nr-cpus): sched_accounting_init() allocates the usage
+ * table through the slab surface this mock short-circuits. */
+void *kzalloc(size_t size);
+size_t kfree(void *address);
 
 #include <config/limits.h>
 

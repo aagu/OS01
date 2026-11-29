@@ -40,13 +40,19 @@ int percpu_alloc_table(uint32_t discovered_cpus)
         table[i].cpu_id = i;
         table[i].self = (uint64_t)(uintptr_t)&table[i];
         rbtree_init(&table[i].run_queue);
-        table[i].rq_lock.lock = 1L;
+        spin_init(&table[i].rq_lock);
     }
 
     uint32_t early_ack_gen = __atomic_load_n(&bsp_boot_percpu.tlb_ack_gen,
                                              __ATOMIC_ACQUIRE);
     __atomic_store_n(&table[0].tlb_ack_gen, early_ack_gen, __ATOMIC_RELEASE);
 
+    /* Publication order matters: percpu_data is released FIRST, the
+     * capacity second.  percpu_table_capacity() acquire-loads the
+     * capacity, so any reader that observes capacity == N is also
+     * guaranteed to see the full table that backs slots 0..N-1; a
+     * reader that races ahead sees the old (early-slot) pointer with
+     * the old capacity, never a new capacity over an old table. */
     __atomic_store_n(&percpu_data, table, __ATOMIC_RELEASE);
     __atomic_store_n(&percpu_capacity, discovered_cpus, __ATOMIC_RELEASE);
     percpu_install_gs(0u);
@@ -81,13 +87,19 @@ void percpu_init(uint32_t cpu, uint32_t apic_id)
      * MADT CPUs before the first SIPI, so the boot-wait and every
      * shootdown/scheduler consumer saw phantom online CPUs.  The
      * aarch64 AP now publishes runtime online itself in secondary_idle
-     * before its boot ACK, preserving the M3.5 shootdown fix.) */
+     * before its boot ACK, preserving the M3.5 shootdown fix.)
+     *
+     * P3: the sched_balance candidate buffer is preallocated by
+     * sched_balance_init() at BSP boot time, but aarch64 APs run this
+     * construction AFTER that — the wipe must preserve the buffer. */
+    struct sched_balance_cand *balance_cands = percpu_data[cpu].balance_cands;
     memset(&percpu_data[cpu], 0, sizeof(percpu_t) - 8);
+    percpu_data[cpu].balance_cands = balance_cands;
     percpu_data[cpu].cpu_id  = cpu;
     percpu_data[cpu].arch_processor_id = apic_id;
     // Store self-pointer as the first qword so GS:0 yields &percpu_data[cpu]
     percpu_data[cpu].self = (uint64_t)&percpu_data[cpu];
     rbtree_init(&percpu_data[cpu].run_queue);
     percpu_data[cpu].min_vruntime = 0;
-    percpu_data[cpu].rq_lock.lock = 1L;
+    spin_init(&percpu_data[cpu].rq_lock);
 }

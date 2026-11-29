@@ -17,6 +17,9 @@
 __attribute__((weak)) uint32_t num_cpus = 1;
 __attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
 __attribute__((weak)) void kfree(void *p) { free(p); }
+/* P3: production vmm_gate.o admission bounds read the per-CPU table
+ * capacity; the stub fixtures keep the compile-time table size. */
+__attribute__((weak)) uint32_t percpu_table_capacity(void) { return NR_CPUS; }
 
 static percpu_t mock_percpu_data[NR_CPUS];
 percpu_t *percpu_data = mock_percpu_data;

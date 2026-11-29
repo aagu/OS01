@@ -48,13 +48,12 @@
 #include <selftest/aarch64_user_runtime.h>
 #endif
 
-/* Per-CPU "the local scheduler tick is really running" state.  The
- * array is static: no assembly-visible structure field is added.  The
- * owning CPU publishes its entry with a release store while IRQs are
- * masked; a cross-CPU reader uses an acquire load. */
-static uint32_t g_started[NR_CPUS];
-static uint32_t g_idle_balance_ticks[NR_CPUS];
-static bool g_idle_balance_pending[NR_CPUS];
+/* Per-CPU "the local scheduler tick is really running" state.  P3
+ * (remove-nr-cpus §3.3.1): the state lives in percpu_t so it scales
+ * with the dynamic per-CPU table (the owning CPU publishes its entry
+ * with a release store while IRQs are masked; a cross-CPU reader uses
+ * an acquire load).  The global ready gate below stays file-static:
+ * it is a one-shot global, not per-CPU state. */
 
 /* Global ready gate.  Set once by aarch64_sched_tick_init() after the
  * accounting locks exist (the .bss image is all zeros, which is the
@@ -67,10 +66,11 @@ void aarch64_sched_tick_init(void)
     if (__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE))
         return;   /* one-shot; never re-init under live ticks */
 
-    for (unsigned i = 0; i < NR_CPUS; i++) {
-        __atomic_store_n(&g_started[i], 0, __ATOMIC_RELAXED);
-        g_idle_balance_ticks[i] = 0;
-        g_idle_balance_pending[i] = false;
+    for (uint32_t i = 0; i < num_cpus; i++) {
+        __atomic_store_n(&percpu_data[i].sched_tick_started, 0,
+                         __ATOMIC_RELAXED);
+        percpu_data[i].idle_balance_ticks = 0;
+        percpu_data[i].idle_balance_pending = 0;
     }
 
     /* The accounting locks must exist before any cpu_start(): this
@@ -90,12 +90,12 @@ bool aarch64_sched_tick_start(void)
         return false;
 
     uint32_t cpu = cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         return false;
 
     /* Idempotent: a repeated successful start must not rearm the
      * counter, reset the counters or move the accounting epoch. */
-    if (__atomic_load_n(&g_started[cpu], __ATOMIC_ACQUIRE))
+    if (__atomic_load_n(&percpu_data[cpu].sched_tick_started, __ATOMIC_ACQUIRE))
         return true;
 
     /* Admission: only an accepted CPU owns a local tick.  CPU0 is
@@ -121,7 +121,8 @@ bool aarch64_sched_tick_start(void)
         /* The CPU is unavailable: publish the failed lifecycle so the
          * accounting reports valid=0 instead of a stale 0%. */
         sched_accounting_cpu_start(cpu, AARCH64_SCHED_TICK_HZ, false);
-        __atomic_store_n(&g_started[cpu], 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&percpu_data[cpu].sched_tick_started, 0,
+                         __ATOMIC_RELEASE);
         log_err("[sched-tick] cpu=%u local timer start failed\n",
                 (unsigned)cpu);
         return false;
@@ -129,40 +130,43 @@ bool aarch64_sched_tick_start(void)
 
     /* The accounting lifecycle is published only after the counter is
      * really running. */
-    g_idle_balance_ticks[cpu] = 0;
-    g_idle_balance_pending[cpu] = false;
+    percpu_data[cpu].idle_balance_ticks = 0;
+    percpu_data[cpu].idle_balance_pending = 0;
     sched_accounting_cpu_start(cpu, AARCH64_SCHED_TICK_HZ, true);
-    __atomic_store_n(&g_started[cpu], 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&percpu_data[cpu].sched_tick_started, 1,
+                     __ATOMIC_RELEASE);
     return true;
 }
 
 bool aarch64_sched_tick_take_idle_balance(void)
 {
     uint32_t cpu = cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         return false;
-    bool pending = g_idle_balance_pending[cpu];
-    g_idle_balance_pending[cpu] = false;
+    bool pending = percpu_data[cpu].idle_balance_pending != 0;
+    percpu_data[cpu].idle_balance_pending = 0;
     return pending;
 }
 
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
 uint32_t aarch64_sched_tick_mig_cadence(uint32_t cpu)
 {
-    return (cpu < NR_CPUS) ? g_idle_balance_ticks[cpu] : 0;
+    return (cpu < num_cpus) ? percpu_data[cpu].idle_balance_ticks : 0;
 }
 
 bool aarch64_sched_tick_mig_pending(uint32_t cpu)
 {
-    return (cpu < NR_CPUS) ? g_idle_balance_pending[cpu] : false;
+    return (cpu < num_cpus) ? percpu_data[cpu].idle_balance_pending != 0
+                            : false;
 }
 #endif
 
 bool aarch64_sched_tick_started(unsigned cpu)
 {
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         return false;
-    return __atomic_load_n(&g_started[cpu], __ATOMIC_ACQUIRE) != 0;
+    return __atomic_load_n(&percpu_data[cpu].sched_tick_started,
+                           __ATOMIC_ACQUIRE) != 0;
 }
 
 #ifdef AARCH64_SCHED_TICK_TEST
@@ -188,11 +192,12 @@ void aarch64_sched_tick(bool in_user)
         return;
 
     uint32_t cpu = cpu_id();
-    if (cpu >= NR_CPUS)
+    if (cpu >= num_cpus)
         return;
 
     /* This CPU's own tick is not running (or was refused). */
-    if (!__atomic_load_n(&g_started[cpu], __ATOMIC_ACQUIRE))
+    if (!__atomic_load_n(&percpu_data[cpu].sched_tick_started,
+                         __ATOMIC_ACQUIRE))
         return;
 
     percpu_t *rq = &percpu_data[cpu];
@@ -245,7 +250,7 @@ void aarch64_sched_tick(bool in_user)
         __atomic_load_n(&rq->ipi_ready, __ATOMIC_ACQUIRE) &&
         __atomic_load_n(&rq->scheduler_ok, __ATOMIC_ACQUIRE)) {
         bool other_ready = false;
-        for (uint32_t i = 0; i < NR_CPUS; i++) {
+        for (uint32_t i = 0; i < num_cpus; i++) {
             if (i == cpu)
                 continue;
             if (__atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) &&
@@ -256,10 +261,10 @@ void aarch64_sched_tick(bool in_user)
             }
         }
         if (other_ready) {
-            g_idle_balance_ticks[cpu]++;
-            if (g_idle_balance_ticks[cpu] >= 8U) {
-                g_idle_balance_ticks[cpu] = 0;
-                g_idle_balance_pending[cpu] = true;
+            percpu_data[cpu].idle_balance_ticks++;
+            if (percpu_data[cpu].idle_balance_ticks >= 8U) {
+                percpu_data[cpu].idle_balance_ticks = 0;
+                percpu_data[cpu].idle_balance_pending = 1;
             }
         }
     }

@@ -317,7 +317,17 @@ typedef struct mock_percpu {
     spinlock_T rq_lock;
     uint32_t nr_running;
     uint64_t watchdog_counter;
+    /* P3 (remove-nr-cpus): balance.c's per-CPU preallocated candidate
+     * buffer + same-core reentry guard (sched_balance_init).  Mirrors
+     * kernel/include/percpu/percpu.h's definition. */
+    uint32_t balance_active;
+    struct sched_balance_cand *balance_cands;
 } mock_percpu_t;
+
+#ifndef OS01_MOCK_SCHED_BALANCE_CAND
+#define OS01_MOCK_SCHED_BALANCE_CAND
+struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
+#endif
 
 #define percpu_t mock_percpu_t
 
@@ -419,6 +429,12 @@ void mock_hang_dump_all(void);
     (type *)( (char *)__mptr - offsetof(type,member) );})
 #endif
 
+/* P3 (remove-nr-cpus): balance.c's sched_balance_init() allocates the
+ * per-CPU candidate buffers through the slab surface this mock
+ * short-circuits; the test TU provides the mock definitions. */
+void *kzalloc(size_t size);
+size_t kfree(void *address);
+
 #ifdef TEST_PLATFORM_H
 /* ══ Test TU: the whole control/spy layer is DEFINED here ════════ */
 
@@ -430,7 +446,7 @@ percpu_t *mock_sched_this_cpu;
 task_t *mock_sched_current;
 uint64_t sched_bsp_early_cpumask_word = 1ULL;
 __attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
-__attribute__((weak)) void kfree(void *p) { free(p); }
+__attribute__((weak)) size_t kfree(void *p) { free(p); return 0; }
 
 /* ── Lock-order recorder ── */
 spinlock_T *mock_lock_log_addr[256];

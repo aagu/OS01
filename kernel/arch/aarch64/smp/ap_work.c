@@ -9,16 +9,43 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #include <arch/aarch64/ap_work.h>
 #include <arch/aarch64/ipi.h>      /* P2: post-READY kick */
 #include <percpu/percpu.h>        /* P2: ipi_ready admission gate */
+#include <memory/slab.h>          /* P3: dynamic slot table */
 #include <arch/aarch64/boot_log.h>  /* kputs/kputu */
 #include <log/log.h>
 #include <arch/cpu.h>               /* arch_cpu_halt, arch_cycle_counter,
                                      * arch_cpu_pause */
 
-struct ap_work ap_work[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): allocated by ap_work_init(ncpus) before
+ * the first AP starts.  last_consumed_seq lives next to the slots so
+ * both scale with the approved CPU count together. */
+struct ap_work *ap_work;
+static uint32_t *last_consumed_seq;
+static uint32_t ap_work_capacity;
+
+int ap_work_init(uint32_t ncpus)
+{
+    if (ncpus == 0)
+        return -EINVAL;
+    if (ap_work_capacity != 0)
+        return (ap_work_capacity >= ncpus) ? 0 : -EINVAL;   /* one-shot */
+
+    struct ap_work *slots = kzalloc((size_t)ncpus * sizeof(*slots));
+    uint32_t *seqs = kzalloc((size_t)ncpus * sizeof(*seqs));
+    if (!slots || !seqs) {
+        kfree(slots);
+        kfree(seqs);
+        return -ENOMEM;
+    }
+    ap_work = slots;
+    last_consumed_seq = seqs;
+    ap_work_capacity = ncpus;
+    return 0;
+}
 
 void ap_work_submit(uint32_t cpu, uint32_t seq, uint32_t cmd,
                     uint64_t arg0, uint64_t arg1)
@@ -29,7 +56,7 @@ void ap_work_submit(uint32_t cpu, uint32_t seq, uint32_t cmd,
      * SGIs in its old work loop), but never before ipi_ready — a
      * violation would silently strand the item.  Nothing is written
      * to the slot on this path. */
-    if (cpu >= NR_CPUS ||
+    if (cpu >= ap_work_capacity ||
         !__atomic_load_n(&percpu_data[cpu].ipi_ready, __ATOMIC_ACQUIRE)) {
         log_err("[ap-work] FATAL: submit to cpu=%u without ipi_ready\n", cpu);
         for (;;)
@@ -53,6 +80,8 @@ void ap_work_submit(uint32_t cpu, uint32_t seq, uint32_t cmd,
 bool ap_work_wait(uint32_t cpu, uint32_t seq, uint64_t *out,
                   uint64_t deadline_cycles)
 {
+    if (cpu >= ap_work_capacity)
+        return false;   /* out-of-capacity wait never started */
     struct ap_work *slot = &ap_work[cpu];
     uint64_t start = arch_cycle_counter();
     while (__atomic_load_n(&slot->state, __ATOMIC_ACQUIRE) != AP_WORK_DONE) {
@@ -94,12 +123,14 @@ __attribute__((weak)) bool ap_work_ext_run(uint32_t cmd, uint64_t arg0,
 
 void ap_work_run_one(uint32_t cpu)
 {
+    if (cpu >= ap_work_capacity)
+        return;
     struct ap_work *slot = &ap_work[cpu];
     if (__atomic_load_n(&slot->state, __ATOMIC_ACQUIRE) != AP_WORK_READY)
         return;
-    /* Last-consumed-seq starts at 0 (BSS): the protocol's first seq is
-     * 1, so a zero seq can never alias a live request. */
-    static uint32_t last_consumed_seq[NR_CPUS];
+    /* Last-consumed-seq starts at 0 (zero-initialized allocation): the
+     * protocol's first seq is 1, so a zero seq can never alias a live
+     * request. */
     if (slot->seq == last_consumed_seq[cpu])
         return; /* stale request, ignore */
     switch (slot->cmd) {

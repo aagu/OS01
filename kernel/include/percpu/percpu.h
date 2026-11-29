@@ -20,7 +20,7 @@
  * the remove-nr-cpus P2 dynamic-table migration; the early slot it
  * starts at is percpu.c's static bsp_boot_percpu).
  */
-#define PERCPU_DATA_SIZE  144
+#define PERCPU_DATA_SIZE  216
 /* Assembly GS-relative logical CPU index; checked against the C layout. */
 #define PERCPU_CPU_ID_OFFSET 16
 
@@ -50,6 +50,15 @@
 
 struct tss_struct;
 
+/* One load-balance candidate (remove-nr-cpus P3 §3.3.1): sched_balance()
+ * sorts candidate source CPUs into a per-CPU preallocated buffer of
+ * these before pulling, so the scheduling path performs zero heap
+ * allocation and its stack usage is independent of the CPU count. */
+struct sched_balance_cand {
+    uint32_t cpu;
+    uint32_t nr;
+};
+
 typedef struct percpu {
     // ── Assembly-accessed fields ──
     uint64_t self;              // offset 0: self-pointer (GS:0 loads this)
@@ -78,6 +87,21 @@ typedef struct percpu {
     uint64_t tsc_sync_go;       // BSP→AP：发起 TSC 握手采样
     uint64_t tsc_sampled;       // AP→BSP：采样完成
     int64_t  tsc_offset;        // bsp_tsc - ap_tsc（BSP=0），clocksource_read_ns 用
+    // ── P3 per-CPU state consolidation（remove-nr-cpus §3.3.1）──
+    // 以前散在各文件的 per-CPU 静态数组并入 percpu_t，容量随动态表
+    // 一起按 num_cpus 分配。x86 上 aarch64 专属槽位保持未用。
+    uint32_t slab_lock_depth;   // slab.c 递归锁深度（原 slab_lock_depth[]）
+    uint32_t sched_tick_started;   // aarch64 sched_tick：本核 tick 已启动
+    uint32_t idle_balance_ticks;  // aarch64 sched_tick：idle balance 计拍
+    uint32_t idle_balance_pending; // aarch64 sched_tick：待拉标志
+    uint32_t balance_active;       // sched_balance 同核重入保护（运行期置位）
+    struct sched_balance_cand *balance_cands; // sched_balance 候选缓冲（sched_balance_init 预分配）
+    uintptr_t unwind_stack_base;   // aarch64 unwind：已发布的任务栈基址
+    uint32_t vm_irq_depth;         // aarch64 user_vm：IRQ 嵌套深度
+    uint64_t user_live_ttbr0;      // aarch64 user_task：本核 live TTBR0_EL1 值
+    uint64_t user_live_root_pa;    // aarch64 user_task：live root PA
+    uint32_t user_live_asid;       // aarch64 user_task：live ASID
+    uint32_t user_live_root_is_user; // aarch64 user_task：live root 是否用户根
     // ── M3 shootdown foundations（Task 7）──
     // 这两个字段是结构体尾部：percpu_init() 的 memset 刻意不覆盖它们
     // （ipi_ready 的单次发布语义 — caller 经
@@ -107,9 +131,10 @@ _Static_assert(offsetof(percpu_t, tlb_ack_gen) == sizeof(percpu_t) - 4,
  *   1. Add the field.
  *   2. Recompute sizeof(percpu_t).
  *   3. Update PERCPU_DATA_SIZE above.
- *   4. Update any asm site that loads by stride (head.S on aarch64,
- *      entry.S on x86_64 — note x86_64 uses GS-relative, so the stride
- *      only appears in aarch64 head.S today).
+ *   4. Update any asm site that loads by stride (aarch64
+ *      secondary_entry.S computes tpidr as percpu_data_va +
+ *      cpu_id * PERCPU_DATA_SIZE; x86_64 uses GS-relative addressing
+ *      and has no stride site — head.S only dereferences the pointer).
  *   5. Re-run `make clean` before rebuilding (Makefile has no header
  *      dependency tracking for struct layout — see AGENTS.md gotcha).
  */

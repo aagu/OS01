@@ -64,6 +64,10 @@ spinlock_T task_list_lock = { 1 };
 task_t *procfs_test_current;
 uint64_t procfs_test_now_ns_storage;
 
+/* P3 §3.3.1: thermal_subsys_init() sizes its per-CPU cache by the
+ * published CPU count.  Keep the fixture at the compile-time scale. */
+uint32_t num_cpus = NR_CPUS;
+
 /* Controlled monotonic clock for the production objects (identity.c
  * start_ns, snapshot sample times). */
 uint64_t arch_clocksource_read_ns(void)
@@ -83,6 +87,15 @@ void *kmalloc(size_t size)
     void *p = malloc(size ? size : 1);
     if (p) kmalloc_balance++;
     return p;
+}
+
+/* thermal_subsys_init() allocates its per-CPU cache with kzalloc (P3).
+ * It is a persistent boot-time allocation the production path never
+ * frees, so it stays outside the transient snapshot balance counter
+ * (the fixture must still see 0 outstanding snapshots at the end). */
+void *kzalloc(size_t size)
+{
+    return calloc(1, size ? size : 1);
 }
 
 size_t kfree(void *ptr)

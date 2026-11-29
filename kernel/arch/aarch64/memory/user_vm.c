@@ -22,6 +22,7 @@
 #include <intr/dispatch.h>
 #include <kernel.h>
 #include <memory/vma.h>
+#include <memory/slab.h>          /* P3: aarch64_user_vm_percpu_init kzalloc */
 #include <sched/task.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,20 +54,41 @@ static uint64_t user_vm_mig_query_pte(mm_t *mm, uint64_t va, bool *absent_out)
  * Transaction layer (M4 Task 3, per-task & per-CPU state)
  * ══════════════════════════════════════════════════════════════ */
 
-/* Per-CPU IRQ nesting depth.  A transaction requires depth zero. */
-static unsigned g_irq_depth[NR_CPUS];
+/* Per-CPU IRQ nesting depth.  A transaction requires depth zero.
+ * P3 (remove-nr-cpus §3.3.1): allocated by
+ * aarch64_user_vm_percpu_init(ncpus) for the approved CPU count before
+ * APs start; until then (and for out-of-range IDs) the depth is
+ * treated as zero, matching the pre-SMP single-CPU reality where no
+ * IRQ path can be nested inside a transaction. */
+static unsigned *g_irq_depth;
+static uint32_t g_irq_depth_capacity;
+
+int aarch64_user_vm_percpu_init(uint32_t ncpus)
+{
+    if (ncpus == 0)
+        return -EINVAL;
+    if (g_irq_depth_capacity != 0)
+        return (g_irq_depth_capacity >= ncpus) ? 0 : -EINVAL;  /* one-shot */
+
+    unsigned *table = kzalloc((size_t)ncpus * sizeof(*table));
+    if (!table)
+        return -ENOMEM;
+    g_irq_depth = table;
+    g_irq_depth_capacity = ncpus;
+    return 0;
+}
 
 void aarch64_vm_irq_enter(void)
 {
     uint32_t cpu = aarch64_user_vm_cpu_id();
-    if (cpu < NR_CPUS)
+    if (cpu < g_irq_depth_capacity)
         g_irq_depth[cpu]++;
 }
 
 void aarch64_vm_irq_leave(void)
 {
     uint32_t cpu = aarch64_user_vm_cpu_id();
-    if (cpu < NR_CPUS && g_irq_depth[cpu])
+    if (cpu < g_irq_depth_capacity && g_irq_depth[cpu])
         g_irq_depth[cpu]--;
 }
 
@@ -137,7 +159,7 @@ int aarch64_vm_edit_begin(mm_t *mm)
         return -EBUSY;                    /* non-nestable */
 
     uint32_t cpu = aarch64_user_vm_cpu_id();
-    if (cpu >= NR_CPUS || g_irq_depth[cpu] != 0)
+    if (cpu >= g_irq_depth_capacity || g_irq_depth[cpu] != 0)
         return -EBUSY;                    /* never from an IRQ path */
 
     if (!tsk || owner->vm.auth_task != tsk)

@@ -26,7 +26,11 @@
 
 /* ── harness state ──────────────────────────────────────────────── */
 idle_mock_percpu_t percpu_data[NR_CPUS];
-struct ap_work ap_work[NR_CPUS];   /* the real slot array the idle polls */
+/* P3 (remove-nr-cpus): ap_work is a heap-allocated table in production
+ * (ap_work_init); this fixture owns a static backing array and points
+ * the production symbol at it — idle.c only polls the slots. */
+static struct ap_work ap_work_slots[NR_CPUS];
+struct ap_work *ap_work = ap_work_slots;
 uint32_t num_cpus = 2;
 percpu_t *idle_this_cpu;
 

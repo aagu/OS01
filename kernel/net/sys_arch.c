@@ -580,26 +580,66 @@ sys_thread_t sys_thread_new(const char *name,
 // ═══════════════════════════════════════════════════════════════
 
 static spinlock_T  lwip_global_lock = { .lock = 1 };
-static volatile int protect_nest[NR_CPUS];
-static uint64_t     protect_flags[NR_CPUS];
+/* P3 (remove-nr-cpus §3.3.1): the recursive protection state is sized
+ * by the approved CPU count.  Before sys_arch_protect_init() runs the
+ * early static table backs the calls (the boot gate keeps num_cpus
+ * within it); net_lwip_init() swaps in a num_cpus-sized table before
+ * any lwIP code path can observe more CPUs. */
+static volatile int early_protect_nest[NR_CPUS];
+static uint64_t     early_protect_flags[NR_CPUS];
+static volatile int *protect_nest = early_protect_nest;
+static uint64_t     *protect_flags_arr = early_protect_flags;
+static uint32_t     protect_capacity = NR_CPUS;
+
+int sys_arch_protect_init(uint32_t ncpus)
+{
+    if (ncpus == 0)
+        return -EINVAL;
+    if (protect_capacity >= ncpus)
+        return 0;   /* the current table already suffices */
+
+    volatile int *nest = kzalloc((size_t)ncpus * sizeof(*nest));
+    uint64_t *flags = kzalloc((size_t)ncpus * sizeof(*flags));
+    if (!nest || !flags) {
+        kfree((void *)nest);
+        kfree(flags);
+        return -ENOMEM;
+    }
+
+    /* Copy the (all-zero, IRQ-context) live depths across so a CPU
+     * already inside a protected region keeps a consistent view; the
+     * swap itself runs once, single-threaded, at net bring-up. */
+    for (uint32_t i = 0; i < protect_capacity; i++) {
+        nest[i] = protect_nest[i];
+        flags[i] = protect_flags_arr[i];
+    }
+    protect_nest = nest;
+    protect_flags_arr = flags;
+    protect_capacity = ncpus;
+    return 0;
+}
 
 sys_prot_t sys_arch_protect(void)
 {
     unsigned int cpu = (unsigned int)cpu_id();
+    if (cpu >= protect_capacity)
+        cpu = 0;   /* fail-safe: unknown CPU serializes on slot 0 */
     if (protect_nest[cpu] == 0) {
-        protect_flags[cpu] = spin_lock_irqsave(&lwip_global_lock);
+        protect_flags_arr[cpu] = spin_lock_irqsave(&lwip_global_lock);
     }
     protect_nest[cpu]++;
-    return protect_flags[cpu];
+    return protect_flags_arr[cpu];
 }
 
 void sys_arch_unprotect(sys_prot_t pval)
 {
     (void)pval;
     unsigned int cpu = (unsigned int)cpu_id();
+    if (cpu >= protect_capacity)
+        cpu = 0;   /* must mirror sys_arch_protect's clamp */
     if (protect_nest[cpu] <= 0) return;
     if (--protect_nest[cpu] == 0)
-        spin_unlock_irqrestore(&lwip_global_lock, protect_flags[cpu]);
+        spin_unlock_irqrestore(&lwip_global_lock, protect_flags_arr[cpu]);
 }
 
 // ═══════════════════════════════════════════════════════════════

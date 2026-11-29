@@ -723,7 +723,6 @@ void arch_boot_controllers(const struct boot_context *bootctx)
 
 void arch_boot_percpu(void)
 {
-    extern void percpu_install_gs(uint32_t cpu);
     extern void percpu_init(uint32_t cpu, uint32_t apic_id);
     uint32_t mpidr_bsp;
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr_bsp));
@@ -731,7 +730,9 @@ void arch_boot_percpu(void)
         arch_early_panic("SMP: discovered CPU count exceeds P2 boot gate\n");
     if (percpu_alloc_table(dtb_cpu_count()) != 0)
         arch_early_panic("SMP: failed to allocate percpu_data\n");
-    percpu_install_gs(0);
+    /* percpu_alloc_table() already installed the BSP GS/TPIDR base at
+     * the table switch — no second install here (BOOT-2 single-install
+     * contract, same as the x86 side). */
     /* BOOT-1: percpu_init only PREPARES data (online stays 0); this
      * release store is the BSP's explicit runtime online publication —
      * the single BSP publication point (spec §5.1).  APs publish their
@@ -742,10 +743,29 @@ void arch_boot_percpu(void)
     {
         extern int sched_init_bsp_cpumask(uint32_t ncpus);
         extern int tlb_shootdown_init(uint32_t ncpus);
+        extern int sched_balance_init(uint32_t ncpus);
+        extern int ap_work_init(uint32_t ncpus);
+        extern int aarch64_uaccess_init(uint32_t ncpus);
+        extern int aarch64_user_vm_percpu_init(uint32_t ncpus);
         if (sched_init_bsp_cpumask(num_cpus) != 0)
             arch_early_panic("SMP: failed to allocate BSP cpumask\n");
         if (tlb_shootdown_init(num_cpus) != 0)
             arch_early_panic("SMP: failed to allocate TLB shootdown buffers\n");
+        /* §3.3.2: grow the published-root registry (the M1 root from
+         * arch_boot_direct_map_init sits in the early table) before any
+         * AP can publish a root. */
+        if (aarch64_pt_registry_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to grow the PT root registry\n");
+        /* P3 §3.3.1: per-CPU tables for the approved count — all must
+         * be ready before the first AP starts. */
+        if (ap_work_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate AP work slots\n");
+        if (aarch64_uaccess_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate uaccess windows\n");
+        if (aarch64_user_vm_percpu_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate user-vm IRQ state\n");
+        if (sched_balance_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate balance buffers\n");
     }
     smp_starting_enter();
 }

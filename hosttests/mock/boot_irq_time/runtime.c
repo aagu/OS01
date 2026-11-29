@@ -59,6 +59,10 @@ int device_boot_result(void) { return 0; }
 unsigned long boot2_kpanic_calls;
 int sched_init_bsp_cpumask(uint32_t ncpus) { (void)ncpus; return 0; }
 int tlb_shootdown_init(uint32_t ncpus) { (void)ncpus; return 0; }
+/* P3 (remove-nr-cpus): the balance buffers are not under test in the
+ * boot-IRQ/tick harnesses — x86_64_boot_percpu only needs the call to
+ * succeed. */
+int sched_balance_init(uint32_t ncpus) { (void)ncpus; return 0; }
 #include <stdarg.h>
 #include <stdio.h>
 /* glibc _exit — declared directly: <unistd.h> resolves to the OS01
