@@ -584,16 +584,24 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
     return 0;
 }
 
+/* The count-only pass still needs a full aarch64_platform_info out struct,
+ * which is ~648 B and would blow the 512 B stack budget
+ * (qemutests/stack_frame_audit.py).  aarch64_dtb_count_cpus() runs once
+ * from dtb_init() (BSP, post-heap) and from host tests; the parser zeroes
+ * the struct on every call, so a file-scope scratch buffer is equivalent
+ * to the former stack temporary without the frame. */
+static struct aarch64_platform_info s_count_cpus_info;
+
 int aarch64_dtb_count_cpus(const void *blob, uint32_t size,
                            uint32_t *cpu_count_out)
 {
-    struct aarch64_platform_info info;
     if (!cpu_count_out)
         return -1;
     *cpu_count_out = 0;
-    int rc = dtb_parse_internal(blob, size, 0, 0, true, true, &info);
+    int rc = dtb_parse_internal(blob, size, 0, 0, true, true,
+                                &s_count_cpus_info);
     if (rc == 0)
-        *cpu_count_out = info.topology.cpu_count;
+        *cpu_count_out = s_count_cpus_info.topology.cpu_count;
     return rc;
 }
 
