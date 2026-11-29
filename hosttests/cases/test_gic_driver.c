@@ -12,7 +12,33 @@
 #include <test_framework.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
 #include <arch/aarch64/gic.h>
+
+/* ── Production seams (Task 11): this fixture is GICv2, so
+ * gic_prepare_targets() only has to size the per-CPU IAR evidence
+ * storage; the driver's other platform seams keep their host defaults. */
+static uint32_t trace_storage[8];
+int gic_platform_describe(struct gic_platform_desc *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->is_v3 = false;
+    out->cntp_ppi = 30u;
+    return 0;
+}
+void *gic_platform_alloc(size_t bytes)
+{
+    return bytes <= sizeof(trace_storage) ? trace_storage : NULL;
+}
+void gic_platform_free(void *ptr) { (void)ptr; }
+void gic_init_fatal(uint32_t cpu_id)
+{
+    fprintf(stderr, "gic_init_fatal outside expectation cpu=%u\n", cpu_id);
+    exit(2);
+}
 
 /* 与 kernel/arch/aarch64/reg.h 同值（reg.h 带 target asm，host 不能 include） */
 #define M_GICD_CTLR       0x000
@@ -457,6 +483,9 @@ static void suite_boundaries_and_special_intids(void)
 
 int main(void)
 {
+    /* Task 11: per-CPU IAR evidence storage is topology-sized now. */
+    assert_eq(0, gic_prepare_targets(8));
+    assert_eq(8u, gic_driver_trace_capacity());
     suite_init(); suite_classify(); suite_enable(); suite_registry();
     suite_ack_eoi(); suite_dispatch(); suite_sgi(); suite_cpu_iface();
     suite_security_views_and_pmr();

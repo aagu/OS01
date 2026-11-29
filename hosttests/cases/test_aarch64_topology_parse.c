@@ -287,14 +287,17 @@ static uint32_t build_65cpu_dtb(uint8_t *out_blob, uint32_t cap, const uint64_t 
     uint32_t dt_struct_size = b.off - 40u;
     uint32_t off_dt_strings = b.off;
     memcpy(out_blob + off_dt_strings, b.strs, b.str_off);
-    uint32_t total_size = off_dt_strings + b.str_off;
+    /* The memory reservation map must live outside both blocks; the
+     * zeroed 16 bytes after the strings terminate it. */
+    uint32_t off_dt_rsvmap = (off_dt_strings + b.str_off + 7u) & ~7u;
+    uint32_t total_size = off_dt_rsvmap + 16u;
 
     struct dtb_buf hdr = { .data = out_blob, .off = 0, .cap = 40u };
     dtb_be32(&hdr, 0xd00dfeedU);
     dtb_be32(&hdr, total_size);
     dtb_be32(&hdr, 40u);
     dtb_be32(&hdr, off_dt_strings);
-    dtb_be32(&hdr, 40u);
+    dtb_be32(&hdr, off_dt_rsvmap);
     dtb_be32(&hdr, 17u);
     dtb_be32(&hdr, 16u);
     dtb_be32(&hdr, 0u);
@@ -384,6 +387,9 @@ static void test_acpi_platform_entry_and_gate(void)
     assert_eq(UINT64_C(0x08000000), dtb_gicd_base());
     assert_eq(UINT64_C(0x080a0000), dtb_gicr_base());
     assert_eq(3u, dtb_gic_version());
+    assert_eq(1u, dtb_gicr_region_count());
+    assert_eq(0x20000u, dtb_gicr_stride());
+    assert_eq(UINT64_C(0x1000000), dtb_gicr_region_size(0));
     assert_eq(UINT64_C(0x09000000), dtb_pl011_base());
     free(packed);
 
@@ -415,6 +421,9 @@ static void test_dtb_65_cpus_and_dup_reject(void)
     assert_eq(65u, pinfo.topology.cpu_count);
     assert_eq(mpidrs[3], pinfo.topology.mpidr[0]);
     assert_eq(mpidrs[64], pinfo.topology.mpidr[64]);
+    assert_eq(1u, pinfo.gicr_region_count);
+    assert_eq(0x20000u, pinfo.gicr_stride);
+    assert_eq(UINT64_C(0x01000000), pinfo.gicr_region[0].size);
 
     /* Duplicate MPIDR in DTB -> -2 */
     mpidrs[5] = mpidrs[2];
@@ -433,5 +442,8 @@ int main(void)
     test_acpi_65_cpus_multipage_and_dup_reject();
     test_acpi_platform_entry_and_gate();
     test_dtb_65_cpus_and_dup_reject();
-    return 0;
+    printf("\n%s: %d total, %d passed, %d failed\n",
+           "test_aarch64_topology_parse",
+           __test_stats.total, __test_stats.passed, __test_stats.failed);
+    return __test_stats.failed ? 1 : 0;
 }

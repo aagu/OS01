@@ -144,6 +144,12 @@ $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 $(TEST_BLD)/test_fixture_v2.elf: $(TEST_BLD)/test_fixture_v2.o
 	$(HOST_CC) -o $@ $^
 
+$(TEST_BLD)/test_gicv3_mpidr_ipi.o: $(TEST_CASES)/test_gicv3_mpidr_ipi.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-gicv3-ipi)),$(LINK_CFLAGS_aarch64-gicv3-ipi),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_gicv3_mpidr_ipi.elf: $(TEST_BLD)/test_gicv3_mpidr_ipi.o $(LINK_GROUP_aarch64-gicv3-ipi)
+	$(HOST_CC) $(LINK_LDFLAGS_aarch64-gicv3-ipi) -o $@ $^
+
 $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gpt-bootdev)),$(LINK_CFLAGS_gpt-bootdev),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

@@ -19,6 +19,9 @@ struct node {
     uint8_t address_cells, size_cells, parent_address_cells, parent_size_cells;
     bool cpus, cpu_child, has_phandle;
     uint32_t phandle, clock_frequency;
+    uint32_t redist_regions;   /* #redistributor-regions (arm,gic-v3) */
+    uint32_t redist_stride;    /* redistributor-stride in bytes */
+    bool has_redist_regions, has_redist_stride;
     struct property reg, compatible, device_type, status, method, enable, interrupts, clocks;
     struct property ranges;
 };
@@ -213,7 +216,52 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
         if (gicd_base == 0 || gicc_base == 0) return -4;
         s->gic = true;
         s->info->gicd_base = gicd_base;
+        s->info->gicd_size = gicd_size;
         s->info->gicc_base = gicc_base;
+    } else if (contains(b, n->compatible, "arm,gic-v3")) {
+        /* GICv3 discovery (spec §3.4.3 point 1): reg = GICD followed by
+         * #redistributor-regions GICR regions; validate every range and
+         * the redistributor stride before accepting the controller. */
+        if (!enabled(b, n)) return 0;
+        uint32_t ac = n->parent_address_cells, sc = n->parent_size_cells;
+        if (s->gic || !n->reg.off ||
+            (ac != 1 && ac != 2) || (sc != 1 && sc != 2)) return -4;
+        uint32_t entry = (ac + sc) * 4u;
+        if (n->reg.len < entry * 2u || (n->reg.len % entry) != 0u) return -4;
+        uint32_t pairs = n->reg.len / entry;
+        uint32_t regions = pairs - 1u;
+        if (regions == 0u || regions > AARCH64_GIC_MAX_REDIST_REGIONS) return -4;
+        if (n->has_redist_regions && n->redist_regions != regions) return -4;
+        uint32_t stride = n->has_redist_stride ? n->redist_stride : 0x20000u;
+        if (stride < 0x20000u || (stride % 0x20000u) != 0u) return -4;
+
+        uint64_t gicd_base = 0, gicd_size = 0;
+        if (!device_reg_base(b, n, 0, 0x10000u, &gicd_base, &gicd_size))
+            return -4;
+        if (!to_cpu_pa(b, stack, depth, gicd_size, &gicd_base) ||
+            gicd_base == 0u) return -4;
+
+        struct aarch64_gic_region regions_out[AARCH64_GIC_MAX_REDIST_REGIONS];
+        for (uint32_t i = 0; i < regions; i++) {
+            uint64_t base = 0, size = 0;
+            if (!device_reg_base(b, n, i + 1u, stride, &base, &size) ||
+                size < stride)
+                return -4;
+            if (!to_cpu_pa(b, stack, depth, size, &base) || base == 0u)
+                return -4;
+            regions_out[i].base = base;
+            regions_out[i].size = size;
+        }
+        s->gic = true;
+        s->info->gic_version = 3;
+        s->info->gicd_base = gicd_base;
+        s->info->gicd_size = gicd_size;
+        s->info->gicr_stride = stride;
+        s->info->gicr_region_count = regions;
+        for (uint32_t i = 0; i < regions; i++)
+            s->info->gicr_region[i] = regions_out[i];
+        s->info->gicr_base = regions_out[0].base;
+        s->info->gicc_base = 0;
     }
     if (contains(b, n->compatible, "arm,pl011")) {
         uint64_t base = 0, size = 0;
@@ -342,6 +390,25 @@ static int property(const uint8_t *b, struct node *n, const uint8_t *name, struc
             n->phandle = be32(b + p.off);
             n->has_phandle = true;
         }
+        return 0;
+    }
+    if (equal(name, "#redistributor-regions")) {
+        if (p.len != 4) return -1;
+        n->redist_regions = be32(b + p.off);
+        n->has_redist_regions = true;
+        return 0;
+    }
+    if (equal(name, "redistributor-stride")) {
+        if (p.len == 4) {
+            n->redist_stride = be32(b + p.off);
+        } else if (p.len == 8) {
+            uint64_t v = decode(b + p.off, 2);
+            if (v > UINT32_MAX) return -1;
+            n->redist_stride = (uint32_t)v;
+        } else {
+            return -1;
+        }
+        n->has_redist_stride = true;
         return 0;
     }
     if (equal(name, "clock-frequency")) {

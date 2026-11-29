@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <lib/cpumask.h>
 #include <stdbool.h>
-#include <arch/aarch64/gic.h>     /* gic_init / gic_cpu_init declared here */
+#include <arch/aarch64/gic.h>     /* gic_init / gic_cpu_init_for declared here */
 
 /* smp_boot_aps()/secondary_idle() moved to the unified arch/smp.h
  * facade (spec 2026-11-19): the aarch64 strong overrides

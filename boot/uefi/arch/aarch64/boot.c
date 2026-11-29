@@ -730,7 +730,24 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx)
     {
         uint64_t win_start = acpi.gicd_base;
         uint64_t win_end = acpi.gicd_base + UINT64_C(0x10000);
-        if (acpi.gicr_base != 0u) {
+        /* Include every MADT GICR discovery range; a GICC-only
+         * redistributor descriptor falls back to the single base with a
+         * conservative 1 MiB span.  Fail closed later if the resulting
+         * window cannot fit (aarch64_early_mmio_map_safe / block limit). */
+        if (acpi.gicr_region_count != 0u) {
+            for (uint32_t i = 0; i < acpi.gicr_region_count; i++) {
+                uint64_t base = acpi.gicr_region[i].base;
+                uint64_t size = acpi.gicr_region[i].size
+                    ? acpi.gicr_region[i].size : UINT64_C(0x100000);
+                if (base == 0u || base > ~UINT64_C(0) - size)
+                    continue;
+                uint64_t end = base + size;
+                if (base < win_start)
+                    win_start = base;
+                if (end > win_end)
+                    win_end = end;
+            }
+        } else if (acpi.gicr_base != 0u) {
             uint64_t gicr_end = acpi.gicr_base +
                 (acpi.gicr_len ? (uint64_t)acpi.gicr_len : UINT64_C(0x100000));
             if (acpi.gicr_base < win_start)

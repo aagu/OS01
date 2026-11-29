@@ -533,7 +533,10 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
      * running before the AP is admitted.  The AP's real arm happens
      * in the admission handoff, never here. */
     cntp_ctl_el0_write(0);
-    gic_cpu_init();
+    /* Task 11 (spec §3.4.3 point 2): the entry-validated logical CPU id is
+     * passed explicitly — this runs BEFORE percpu_init() populates the
+     * per-CPU slot, so no path may derive it from TPIDR_EL1/percpu yet. */
+    gic_cpu_init_for(cpu_id);
     gic_target_bit_init(cpu_id);
     /* Phase 2 #3: install real per-CPU data for AP. head.S:649
      * already set TPIDR_EL1 = &percpu_data[cpu_id]; percpu_install_gs
@@ -575,7 +578,7 @@ void arch_smp_ap_publish_ipi_ready(uint32_t cpu_id, struct percpu *cpu)
     (void)cpu;
     /* M3 (Task 10): the common entry has already unmasked IRQs
      * (arch_local_irq_enable) before calling this hook.  ISB then
-     * publish: handler registered (gic_cpu_init) + GIC target bit
+     * publish: handler registered (gic_cpu_init_for) + GIC target bit
      * validated + IRQ unmasked + ISB → ipi_ready_publish_and_count
      * (BSP/AP same function). */
     __asm__ __volatile__("isb" ::: "memory");

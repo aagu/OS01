@@ -44,6 +44,19 @@ uint32_t dtb_cpu_count(void) { return platform.topology.cpu_count; }
 uint64_t dtb_gicd_base(void) { return platform.gicd_base; }
 uint64_t dtb_gicc_base(void) { return platform.gicc_base; }
 uint64_t dtb_gicr_base(void) { return platform.gicr_base; }
+uint64_t dtb_gicd_size(void) { return platform.gicd_size; }
+uint32_t dtb_gicr_stride(void) { return platform.gicr_stride; }
+uint32_t dtb_gicr_region_count(void) { return platform.gicr_region_count; }
+uint64_t dtb_gicr_region_base(uint32_t index)
+{
+    return index < platform.gicr_region_count
+        ? platform.gicr_region[index].base : 0u;
+}
+uint64_t dtb_gicr_region_size(uint32_t index)
+{
+    return index < platform.gicr_region_count
+        ? platform.gicr_region[index].size : 0u;
+}
 uint8_t dtb_gic_version(void) { return platform.gic_version; }
 uint64_t dtb_pl011_base(void) { return platform.pl011_base; }
 uint32_t dtb_pl011_spi(void) { return platform.pl011_spi; }
@@ -175,9 +188,30 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     platform.topology.mpidr_capacity = acpi->cpu_count;
     platform.topology.cpu_count = acpi->cpu_count;
     platform.gicd_base = acpi->gicd_base;
+    platform.gicd_size = 0x10000u;   /* GICv3 distributor frame */
     platform.gicc_base = acpi->gicc_base;
     platform.gicr_base = acpi->gicr_base;
     platform.gic_version = acpi->gic_version;
+    platform.gicr_stride = 0x20000u;
+    uint32_t nr_regions = acpi->gicr_region_count;
+    if (nr_regions == 0u && acpi->gicr_base != 0u) {
+        /* GICC-only redistributor descriptor: one region covering the
+         * admitted CPUs at the architectural stride. */
+        platform.gicr_region[0].base = acpi->gicr_base;
+        platform.gicr_region[0].size =
+            (uint64_t)acpi->cpu_count * 0x20000u;
+        nr_regions = 1u;
+    }
+    if (nr_regions > AARCH64_GIC_MAX_REDIST_REGIONS)
+        nr_regions = AARCH64_GIC_MAX_REDIST_REGIONS;
+    for (uint32_t i = 0; i < nr_regions; i++) {
+        platform.gicr_region[i].base = acpi->gicr_region[i].base;
+        platform.gicr_region[i].size = acpi->gicr_region[i].size;
+        if (platform.gicr_region[i].size == 0u)
+            platform.gicr_region[i].size =
+                (uint64_t)acpi->cpu_count * 0x20000u;
+    }
+    platform.gicr_region_count = nr_regions;
     platform.pl011_base = acpi->spcr_base;
     platform.cntp_ppi = (acpi->cntp_ppi >= 16u && acpi->cntp_ppi < 32u)
         ? acpi->cntp_ppi : 30u;

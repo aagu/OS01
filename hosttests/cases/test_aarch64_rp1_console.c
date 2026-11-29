@@ -198,6 +198,16 @@ int gic_irq_configure(uint32_t intid, bool enable, uint8_t prio, uint8_t targets
     return g_gic_cfg_rc;
 }
 
+/* Task 11: the console SPI arm path now uses the logical-CPU variant; this
+ * fixture exercises the GICv2 target-byte translation. */
+bool gic_is_v3(void) { return false; }
+
+int gic_irq_configure_cpu(uint32_t intid, bool enable, uint8_t prio, uint32_t cpu)
+{
+    (void)intid; (void)enable; (void)prio; (void)cpu;
+    return g_gic_cfg_rc;
+}
+
 static void reset_env(void)
 {
     g_uart_imsc = 0;

@@ -170,6 +170,30 @@
       }
     },
     {
+      "id": "intr.aarch64.gicv3_mpidr_ipi",
+      "owner": "host",
+      "component": "intr",
+      "behavior": "aarch64",
+      "trigger": "host runner invokes test_gicv3_mpidr_ipi.elf",
+      "assertions": [
+        "test_gicv3_mpidr_ipi passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gicv3_mpidr_ipi"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gicv3_mpidr_ipi.c",
+        "selector": "test_gicv3_mpidr_ipi",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GICv3 full-MPIDR IPI, redistributor enumeration and explicit CPU-id registration"
+      }
+    },
+    {
       "id": "memory.aarch64.pt_2m_block",
       "owner": "host",
       "component": "memory",

@@ -1,8 +1,10 @@
 #ifndef OS01_AARCH64_GIC_H
 #define OS01_AARCH64_GIC_H
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <arch/regs.h>                         /* pt_regs_t */
+#include <lib/cpumask.h>                       /* cpumask_t */
 
 #define GIC_INTID_SPURIOUS   1023u
 #define GIC_INTID_SPI_FIRST  32u
@@ -13,6 +15,35 @@
 #define GICD_SGIR_FILTER_SELF   2u
 
 typedef void (*gic_handler_fn)(uint32_t intid, uint64_t param, pt_regs_t *regs);
+
+/* ── GICv3 dynamic platform description (spec §3.4.3) ───────────────
+ * The driver core is dependency-light and host-testable, so the platform
+ * supplies one description through the weak seam gic_platform_describe()
+ * (gic.c overrides it from DTB/ACPI; hosttests inject fixtures).  All
+ * addresses are CPU-view addresses: the kernel wrapper adds the high-half
+ * device alias before handing them to the driver. */
+#define GIC_PLATFORM_MAX_REDIST_REGIONS 4u
+struct gic_platform_gicr_region {
+    uint64_t base;
+    uint64_t size;
+};
+struct gic_platform_desc {
+    bool     is_v3;
+    uint32_t gicr_stride;                     /* bytes; 0 -> 0x20000 */
+    uint32_t gicr_region_count;
+    struct gic_platform_gicr_region gicr_region[GIC_PLATFORM_MAX_REDIST_REGIONS];
+    uint32_t cntp_ppi;
+};
+
+/* Weak production seams (strong overrides in gic.c; hosttests inject
+ * their own strong definitions): */
+int      gic_platform_describe(struct gic_platform_desc *out);
+uint64_t gic_platform_mpidr(uint32_t cpu);    /* UINT64_MAX when absent */
+uint64_t gic_platform_self_mpidr(void);
+void    *gic_platform_alloc(size_t bytes);
+void     gic_platform_free(void *ptr);
+uint32_t gic_platform_cntp_ppi(void);
+void     gic_init_fatal(uint32_t cpu_id);     /* default spins forever */
 
 enum gic_irq_type { GIC_IRQ_INVALID = 0, GIC_IRQ_SGI, GIC_IRQ_PPI, GIC_IRQ_SPI };
 
@@ -40,6 +71,11 @@ int  gic_irq_config(struct gic_dev *dev, uint32_t intid, bool enable,
                     uint8_t prio, uint8_t targets); /* IGROUPR0+ISENABLER/ICENABLER
                                                      + IPRIORITYR + ITARGETSR(仅 SPI)
                                                      —— SPI 递送先决条件 (spec §2.2 R1-2) */
+/* Logical-CPU target variant (spec §3.4.3 point 4): GICv3 programs
+ * GICD_IROUTER from the full MPIDR of @cpu before enabling an SPI; GICv2
+ * keeps the controller-level target-byte translation (1 << cpu, <= 8). */
+int  gic_irq_config_cpu(struct gic_dev *dev, uint32_t intid, bool enable,
+                        uint8_t prio, uint32_t cpu);
 int  gic_irq_enable(struct gic_dev *dev, uint32_t intid);
 int  gic_irq_disable(struct gic_dev *dev, uint32_t intid);
 
@@ -61,6 +97,19 @@ int  gic_spi_restore_state(struct gic_dev *dev, uint32_t intid,
 uint32_t gic_ack(struct gic_dev *dev);            /* 原始 IAR（含 CPUID 位）+ 记录 dbg_last_iar */
 void gic_eoi(struct gic_dev *dev, uint32_t iar);  /* 原样写回完整 IAR (spec §2.3/D7) */
 void gic_send_sgi(struct gic_dev *dev, uint32_t sgi, uint8_t targets, uint8_t filter);
+
+/* GICv3 full-MPIDR targeted SGI (spec §3.4.3 point 3).  @targets is a
+ * logical-CPU mask; each logical CPU resolves to its full MPIDR via the
+ * table readied by gic_prepare_targets().  FILTER_LIST targets the mask,
+ * FILTER_SELF the current PE, FILTER_OTHERS all PEs except self.  GICv2
+ * keeps the <= 8 target-byte mapping. */
+void gic_send_sgi_mask(struct gic_dev *dev, uint32_t sgi,
+                       const cpumask_t *targets, uint8_t filter);
+
+/* GICv3 encoding helpers (host-testable, target asm free). */
+bool     gicv3_mpidr_target_valid(uint64_t mpidr); /* Aff0 < 16 */
+uint64_t gicv3_sgi1r_encode(uint32_t sgi, uint64_t mpidr);
+uint64_t gicv3_gicd_irouter_encode(uint64_t mpidr);
 void gic_set_pending(struct gic_dev *dev, uint32_t intid);   /* ISPENDR — 测试注入 */
 void gic_clear_pending(struct gic_dev *dev, uint32_t intid); /* ICPENDR — 测试拆除 (R1-2) */
 
@@ -70,11 +119,14 @@ void gic_driver_set_unexpected(void (*cb)(uint32_t intid));
 /* per-CPU IAR trace（R2-6：消除共享单字段的跨核覆写竞态）。
  * wrapper 注入"读本核逻辑 CPU 号"的实现（TPIDR_EL1 槽）；hosttest 注入
  * mock。gic_ack 在 hook 就位时把原始 IAR 写 trace_iar[cpu]（单槽字段照写）；
- * gic_driver_trace_get(cpu) 读指定槽。 */
-#define GIC_TRACE_CPUS 8
+ * gic_driver_trace_get(cpu) 读指定槽。  Storage is sized by
+ * gic_prepare_targets(candidate_cpus), so the evidence table follows the
+ * admitted topology instead of a fixed 8-slot cap (spec §3.4.3). */
 void gic_driver_set_cpu_index(uint32_t (*fn)(void));
 void gic_driver_set_mpidr_lookup(uint64_t (*fn)(uint32_t cpu));
+void gic_driver_set_sgi1r_writer(void (*fn)(uint64_t value)); /* host capture */
 uint32_t gic_driver_trace_get(uint32_t cpu);
+uint32_t gic_driver_trace_capacity(void);
 
 /* handler 注册表 —— 模块级全局（Phase 1 非 per-CPU, spec §4.1） */
 int  gic_register_handler(uint32_t intid, gic_handler_fn fn, uint64_t param,
@@ -87,18 +139,30 @@ gic_handler_fn gic_get_handler(uint32_t intid, uint64_t *param_out);
  * el1_irq 现在构造事件并走 arch_intr_dispatch）。 */
 void gic_dev_dispatch(struct gic_dev *dev, pt_regs_t *regs);
 
-/* 生产 wrapper（gic.c）—— 基址来自 DTB；gic_init/gic_cpu_init 兼容旧调用点 */
+/* 生产 wrapper（gic.c）—— 基址来自 DTB */
 struct gic_dev *gic_dev_current(void);
 int  gic_irq_configure(uint32_t intid, bool enable, uint8_t prio, uint8_t targets);
+int  gic_irq_configure_cpu(uint32_t intid, bool enable, uint8_t prio, uint32_t cpu);
+bool gic_is_v3(void);
 void gic_force_pending(uint32_t intid);            /* 探针注入 wrapper */
 void gic_clear_pending_irq(uint32_t intid);        /* 探针拆除 wrapper (R1-2) */
 uint32_t gic_dbg_last_iar(void);                   /* R1-9: handler 上下文读取无竞态 */
+
+/* Task 11 ordering contract (spec §3.4.3 point 1/2):
+ *   gic_prepare_targets(candidate_cpus) runs in arch_boot_controllers()
+ *     after topology/controller admission and BEFORE gic_init(); it sizes
+ *     the logical-CPU -> MPIDR/redistributor table and the per-CPU IAR
+ *     evidence storage, and fails closed for a GICv2 topology > 8.
+ *   gic_init() explicitly registers the BSP (cpu 0); APs call
+ *     gic_cpu_init_for(entry-validated cpu_id) before percpu_init(). */
+int  gic_prepare_targets(uint32_t candidate_cpus);
+bool gic_targets_prepared(void);
+void gic_cpu_init_for(uint32_t cpu_id);
 void gic_init(void);
-void gic_cpu_init(void);
 
 /* M3 (Task 10): SGI 3 = TLB shootdown (intr/ipi.c maps IPI_VECTOR_TLB
  * → SGI 3). Handler defined in intr/trap.c, registered once by
- * gic_init(); the banked enable happens per-CPU in gic_cpu_init(). */
+ * gic_init(); the banked enable happens per-CPU in gic_cpu_init_for(). */
 void aarch64_tlb_sgi_handler(uint32_t intid, uint64_t param,
                              pt_regs_t *regs);
 #endif

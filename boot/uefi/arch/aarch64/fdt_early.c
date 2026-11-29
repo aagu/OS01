@@ -246,7 +246,8 @@ static void scan_close_node_legacy(struct early_mmio_scan *scan,
         return;
     is_uart = compat_matches(compatible, compat_len, "arm,pl011");
     is_gic = compat_matches(compatible, compat_len, "arm,cortex-a15-gic") ||
-             compat_matches(compatible, compat_len, "arm,gic-400");
+             compat_matches(compatible, compat_len, "arm,gic-400") ||
+             compat_matches(compatible, compat_len, "arm,gic-v3");
     if ((!is_uart && !is_gic) || !reg || address_cells == 0 ||
         size_cells == 0)
         return;
@@ -307,8 +308,10 @@ static void scan_close_node_boot(struct early_mmio_scan *scan,
     if (reg_len == 0u || (reg_len % stride) != 0u)
         return;
 
+    bool is_gic_v3 = compat_matches(compatible, compat_len, "arm,gic-v3");
     is_gic = compat_matches(compatible, compat_len, "arm,cortex-a15-gic") ||
-             compat_matches(compatible, compat_len, "arm,gic-400");
+             compat_matches(compatible, compat_len, "arm,gic-400") ||
+             is_gic_v3;
     if (is_gic && !scan->have_gic) {
         uint32_t pairs = reg_len / stride;
         uint64_t bases[8];
@@ -320,7 +323,11 @@ static void scan_close_node_boot(struct early_mmio_scan *scan,
             const uint32_t *cell = reg + i * (address_cells + size_cells);
             uint64_t b = load_be_cells(cell, address_cells);
             uint64_t s = load_be_cells(cell + address_cells, size_cells);
-            uint64_t min_span = (i < 2u) ? GIC_MIN_REG_SPAN : UINT64_C(1);
+            /* GICv3: GICD frame then complete GICR regions (>= one
+             * redistributor frame each) — spec §3.4.3 point 1. */
+            uint64_t min_span = is_gic_v3
+                ? (i == 0u ? UINT64_C(0x10000) : UINT64_C(0x20000))
+                : ((i < 2u) ? GIC_MIN_REG_SPAN : UINT64_C(1));
 
             if (s < min_span || !to_cpu_pa_span(an, depth, s, &b) || b == 0u)
                 return;

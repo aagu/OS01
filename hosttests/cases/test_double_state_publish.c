@@ -221,8 +221,8 @@ static const order_check_t k_a64_runtime_checks[] = {
 /* aarch64 hook bodies (kernel/arch/aarch64/smp/smp.c). */
 static const order_check_t k_a64_cpu_init_checks[] = {
     {
-        "aarch64 cpu_init: gic_cpu_init before gic_target_bit_init",
-        "gic_cpu_init();",
+        "aarch64 cpu_init: gic_cpu_init_for(cpu_id) before gic_target_bit_init",
+        "gic_cpu_init_for(cpu_id);",
         "gic_target_bit_init(cpu_id);",
     },
     {

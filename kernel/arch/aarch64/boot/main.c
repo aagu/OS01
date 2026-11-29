@@ -713,6 +713,16 @@ void arch_boot_controllers(const struct boot_context *bootctx)
 #endif
     log_info("OS01 aarch64 uefi handoff ok\n");
     log_info("OS01 aarch64 phase1 boot ok\n");
+    /* Task 11 (spec §3.4.3 point 1): topology and controller admission are
+     * complete after dtb_init(); ready the logical-CPU -> MPIDR/redistributor
+     * table and the dynamic IAR evidence storage BEFORE gic_init().  This is
+     * also the GICv2 > 8 fail-closed point, before any CPU_ON can be issued. */
+    if (gic_prepare_targets(dtb_cpu_count()) != 0) {
+        log_err("[gic] FATAL: target preparation rejected candidate cpus=");
+        kputu(dtb_cpu_count());
+        kputs("\n");
+        for (;;) arch_cpu_halt();
+    }
     gic_init();
 
     extern void arch_register_subsys(void);

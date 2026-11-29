@@ -214,12 +214,30 @@ $(TEST_BLD)/test_gic_driver.o: $(TEST_CASES)/test_gic_driver.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_gic_driver.elf: $(TEST_BLD)/test_gic_driver.o $(TEST_BLD)/gic_driver_mmio_trace.o
+# gic_driver.c now references the cpumask_* bitmap API for full-MPIDR
+# masks; the pure helpers need an allocator pair on the host.
+$(TEST_BLD)/cpumask_alloc_stub.o: $(TEST_MOCK)/cpumask_alloc_stub.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_gic_driver.elf: $(TEST_BLD)/test_gic_driver.o $(TEST_BLD)/gic_driver_mmio_trace.o \
+		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_gic_driver
 test_gic_driver: $(TEST_BLD)/test_gic_driver.elf
 	$<
+
+# GICv3 MPIDR/SGI1R redistributor enumeration (remove-nr-cpus Task 11).
+# Reuses the GICv2 driver object (target asm is compiled out on the host)
+# plus the production IPI router and the dynamic cpumask helpers.
+AARCH64_GICV3_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+LINK_CFLAGS_aarch64-gicv3-ipi = $(AARCH64_GICV3_HOST_CFLAGS)
+LINK_GROUP_aarch64-gicv3-ipi := \
+	$(TEST_BLD)/gic_driver_production.o \
+	$(TEST_BLD)/aarch64_ipi_production.o \
+	$(TEST_BLD)/cpumask_production.o \
+	$(TEST_BLD)/cpumask_alloc_stub.o
 
 # BCM2712 MIP + RP1 inbound window (Task 3)
 RP1_MIP_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -DOS01_HOST_GIC_MMIO_READ_TRACE=1 \
@@ -245,6 +263,8 @@ LINK_GROUP_rp1-mip := \
     $(TEST_BLD)/rp1_mip_pcie_production.o \
     $(TEST_BLD)/bcm2712_mip_production.o \
     $(TEST_BLD)/gic_driver_mmio_trace.o \
+    $(TEST_BLD)/cpumask_production.o \
+    $(TEST_BLD)/cpumask_alloc_stub.o \
     $(LIBC_OBJS)
 
 .PHONY: test-aarch64-bcm2712-mip
@@ -268,6 +288,8 @@ LINK_GROUP_rp1-irq := \
     $(TEST_BLD)/rp1_mip_pcie_production.o \
     $(TEST_BLD)/bcm2712_mip_production.o \
     $(TEST_BLD)/gic_driver_mmio_trace.o \
+    $(TEST_BLD)/cpumask_production.o \
+    $(TEST_BLD)/cpumask_alloc_stub.o \
     $(LIBC_OBJS)
 
 .PHONY: test-aarch64-rp1-irq
@@ -327,7 +349,8 @@ $(TEST_BLD)/test_aarch64_ipi_broadcast.o: $(TEST_CASES)/test_aarch64_ipi_broadca
 	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/test_aarch64_ipi_broadcast.elf: $(TEST_BLD)/test_aarch64_ipi_broadcast.o \
-		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_production.o
+		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_production.o \
+		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_aarch64_ipi_broadcast
@@ -349,7 +372,8 @@ $(TEST_BLD)/test_aarch64_gic_target_probe.o: \
 
 $(TEST_BLD)/test_aarch64_gic_target_probe.elf: \
 		$(TEST_BLD)/test_aarch64_gic_target_probe.o \
-		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_production.o
+		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_production.o \
+		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_aarch64_gic_target_probe
@@ -420,7 +444,8 @@ $(TEST_BLD)/test_gic_probe.o: $(TEST_CASES)/test_gic_probe.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) $(GIC_MARKER_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_gic_probe.elf: $(TEST_BLD)/test_gic_probe.o $(TEST_BLD)/gic_driver_production.o
+$(TEST_BLD)/test_gic_probe.elf: $(TEST_BLD)/test_gic_probe.o $(TEST_BLD)/gic_driver_production.o \
+		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_gic_probe
@@ -631,7 +656,8 @@ $(TEST_BLD)/resched_gic_driver_production.o: $(TESTS_DIR)/kernel/arch/aarch64/in
 	$(HOST_CC) $(GIC_HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -c $< -o $@
 
 $(TEST_BLD)/test_aarch64_resched_sgi.elf: $(TEST_BLD)/test_aarch64_resched_sgi.o \
-		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/resched_gic_driver_production.o
+		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/resched_gic_driver_production.o \
+		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-aarch64-resched-sgi

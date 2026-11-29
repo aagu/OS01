@@ -253,8 +253,10 @@ void arch_console_input_attach(struct tty_struct *tty)
     }
 
     uint32_t intid = dtb_pl011_spi();   /* QEMU virt: 33 (SPI 1), from DTB */
-    uint8_t bsp_target = gic_target_bit_get(0);
-    if (intid == 0 || bsp_target == 0 ||
+    /* GICv3 routes SPIs by full MPIDR (GICD_IROUTER), so no banked target
+     * byte is required; GICv2 keeps the validated banked byte. */
+    bool target_ok = gic_is_v3() || gic_target_bit_get(0) != 0;
+    if (intid == 0 || !target_ok ||
         gic_register_handler(intid, pl011_console_rx_handler, 0,
                              "pl011-console") != 0) {
         __atomic_store_n(&console_rx_poll_needed, true, __ATOMIC_RELEASE);
@@ -263,7 +265,7 @@ void arch_console_input_attach(struct tty_struct *tty)
         console_irq_restore(irq_flags);
         return;
     }
-    if (gic_irq_configure(intid, true, 0x00, bsp_target) != 0) {
+    if (gic_irq_configure_cpu(intid, true, 0x00, 0u) != 0) {
         (void)gic_unregister_handler(intid);
         __atomic_store_n(&console_rx_poll_needed, true, __ATOMIC_RELEASE);
         log_warn("aarch64: PL011 console RX IRQ config failed (intid=%u), using 100 Hz poll fallback\n",

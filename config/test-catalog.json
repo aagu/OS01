@@ -3162,6 +3162,19 @@
       }
     },
     {
+      "id": "test_gicv3_mpidr_ipi",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "intr.aarch64.gicv3_mpidr_ipi"
+      ],
+      "link": "aarch64-gicv3-ipi",
+      "source": "hosttests/cases/test_gicv3_mpidr_ipi.c"
+    },
+    {
       "id": "test_gpt_bootdev",
       "layer": "host",
       "subsystem": "fs",

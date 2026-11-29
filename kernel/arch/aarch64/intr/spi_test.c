@@ -35,10 +35,10 @@ static void pl011_rx_handler(uint32_t intid, uint64_t param, struct pt_regs *reg
 void gic_spi_test_init(void)
 {
     uint32_t intid = dtb_pl011_spi();     /* 33 on QEMU virt, from DTB */
-    uint8_t bsp_target = gic_target_bit_get(0);
-    if (intid == 0 || bsp_target == 0 ||
+    bool target_ok = gic_is_v3() || gic_target_bit_get(0) != 0;
+    if (intid == 0 || !target_ok ||
         gic_register_handler(intid, pl011_rx_handler, 0, "pl011-rx") != 0 ||
-        gic_irq_configure(intid, true, 0x00, bsp_target) != 0) { /* route BSP, R1-2 */
+        gic_irq_configure_cpu(intid, true, 0x00, 0u) != 0) { /* route BSP, R1-2 */
         log_err("[gic] spi-test arm FAIL\n");
         return;
     }

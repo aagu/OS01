@@ -1,6 +1,9 @@
-/* GICv2 driver core — 纯逻辑, 无 UART/DTB/asm 依赖（hosttest 可编译, spec §4.1）。
+/* GICv2/GICv3 driver core — 纯逻辑, 无 UART/DTB 依赖（hosttest 可编译,
+ * spec §4.1 / §3.4.3）。目标专属 asm（ICC_* 系统寄存器与 IAR/EOIR）由
+ * OS01_HOST_TEST 编译掉；平台数据经 weak gic_platform_* seam 注入。
  * 寄存器偏移沿用 kernel/include/arch/aarch64/reg.h 的值, 此处自带同值定义
  * （<arch/aarch64/reg.h> 的 inline 访问器是 target 专用）。 */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <arch/aarch64/gic.h>
@@ -27,6 +30,7 @@
 #define GICD_ITARGETSR  0x800u
 #define GICD_ICFGR      0xC00u
 #define GICD_SGIR       0xF00u
+#define GICD_IROUTER    0x6000u
 #define GICC_CTLR       0x000u
 #define GICC_PMR        0x004u
 #define GICC_IAR        0x00Cu
@@ -39,7 +43,11 @@
 #define GICR_ICENABLER0 0x180u
 #define GICR_IPRIORITYR 0x400u
 #define GICR_IGRPMODR0  0xD00u
-#define GICR_STRIDE     0x20000u
+#define GICR_STRIDE_DEFAULT 0x20000u
+#define GICR_TYPER_LAST     (1u << 4)
+#define GIC_MAX_REDIST_FRAMES 4096u
+#define GIC_MAX_PREPARED_CPUS 1024u
+#define GIC_MPIDR_AFFINITY_MASK UINT64_C(0x000000ff00ffffff)
 
 static inline void w32(volatile uint32_t *m, uint32_t off, uint32_t v)
 {
@@ -76,6 +84,376 @@ static inline uint32_t r32(volatile uint32_t *m, uint32_t off)
  * 用此全局裁断 intid 范围——suite_registry 期望 intid >= nr_intids 拒绝）。 */
 static uint32_t g_nr_intids;
 
+/* ── Platform seams (weak host defaults, strong production overrides) ──
+ * gic.c supplies the DTB/ACPI values; hosttests supply fixtures.  Keeping
+ * these out of the driver body is what lets the GICv3 discovery and
+ * MPIDR/SGI1R logic compile and run unmodified on the host. */
+__attribute__((weak)) int gic_platform_describe(struct gic_platform_desc *out)
+{ (void)out; return -1; }
+__attribute__((weak)) uint64_t gic_platform_mpidr(uint32_t cpu)
+{ (void)cpu; return UINT64_MAX; }
+__attribute__((weak)) uint64_t gic_platform_self_mpidr(void)
+{ return UINT64_MAX; }
+__attribute__((weak)) void *gic_platform_alloc(size_t bytes)
+{ (void)bytes; return NULL; }
+__attribute__((weak)) void gic_platform_free(void *ptr)
+{ (void)ptr; }
+__attribute__((weak)) uint32_t gic_platform_cntp_ppi(void)
+{ return 30u; }
+__attribute__((weak)) void gic_init_fatal(uint32_t cpu_id)
+{ (void)cpu_id; for (;;) { } }
+
+/* ── Prepared topology state (spec §3.4.3) ─────────────────────────── */
+static struct gic_dev *g_active_dev;         /* last gic_dev_init* target */
+static bool     g_prepared;
+static bool     g_prepared_v3;
+static uint32_t g_prepared_cpus;
+static uint64_t *g_cpu_mpidr;               /* [g_prepared_cpus] */
+static volatile uint32_t **g_cpu_redist;    /* [g_prepared_cpus], v3 only */
+static volatile uint32_t *g_trace_iar;      /* dynamic per-CPU IAR evidence */
+static uint32_t g_trace_cpus;
+
+/* wrappers inject these (R2-6 / full-MPIDR send); declared before the
+ * early v3 paths that need to resolve this PE's logical CPU. */
+static uint32_t (*cpu_index_fn)(void);
+static uint64_t (*mpidr_lookup_fn)(uint32_t);
+
+/* gic_send_sgi_mask() writer seam: target builds emit ICC_SGI1R_EL1; the
+ * host injects a capture callback. */
+static void (*sgi1r_writer_fn)(uint64_t value);
+void gic_driver_set_sgi1r_writer(void (*fn)(uint64_t value))
+{ sgi1r_writer_fn = fn; }
+
+static void gic_targets_release(void)
+{
+    if (g_cpu_mpidr) { gic_platform_free(g_cpu_mpidr); g_cpu_mpidr = NULL; }
+    if (g_cpu_redist) { gic_platform_free(g_cpu_redist); g_cpu_redist = NULL; }
+    if (g_trace_iar) { gic_platform_free((void *)g_trace_iar); g_trace_iar = NULL; }
+    g_prepared = false;
+    g_prepared_v3 = false;
+    g_prepared_cpus = 0;
+    g_trace_cpus = 0;
+}
+
+/* MPIDR affinity bytes squashed into the 32-bit GICR_TYPER/GICD_IROUTER
+ * affinity layout (Aff3[31:24] Aff2[23:16] Aff1[15:8] Aff0[7:0]). */
+static uint32_t mpidr_aff32(uint64_t mpidr)
+{
+    return (uint32_t)(((mpidr >> 8) & UINT64_C(0xff000000)) |
+                      (mpidr & UINT64_C(0x00ffffff)));
+}
+
+bool gicv3_mpidr_target_valid(uint64_t mpidr)
+{
+    return (mpidr & UINT64_C(0xff)) < 16u;   /* ICC_SGI1R TargetList is Aff0 0..15 */
+}
+
+uint64_t gicv3_sgi1r_encode(uint32_t sgi, uint64_t mpidr)
+{
+    uint64_t aff3 = (mpidr >> 32) & UINT64_C(0xff);
+    uint64_t aff2 = (mpidr >> 16) & UINT64_C(0xff);
+    uint64_t aff1 = (mpidr >> 8) & UINT64_C(0xff);
+    uint64_t aff0 = mpidr & UINT64_C(0xff);
+    uint64_t list = (aff0 < 16u) ? (UINT64_C(1) << aff0) : 0u;
+    return (aff3 << 48) | (aff2 << 32) | ((uint64_t)(sgi & 0xfu) << 24) |
+           (aff1 << 16) | list;
+}
+
+uint64_t gicv3_gicd_irouter_encode(uint64_t mpidr)
+{
+    return (((mpidr >> 32) & UINT64_C(0xff)) << 32) |
+           (mpidr & UINT64_C(0x00ffffff));
+}
+
+static void gicv3_emit_sgi1r(uint64_t value)
+{
+    if (sgi1r_writer_fn) {
+        sgi1r_writer_fn(value);
+        return;
+    }
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+    __asm__ __volatile__("msr S3_0_C12_C11_5, %0\n\tisb" :: "r"(value));
+#else
+    (void)value;
+#endif
+}
+
+/* Fail gic_prepare_targets(): drop the in-flight allocation set.  The
+ * globals are still unpublished here, so only the caller-owned buffers
+ * need releasing. */
+static int gic_prepare_abort(uint64_t *mpidrs, volatile uint32_t **redist,
+                             volatile uint32_t *trace)
+{
+    gic_targets_release();
+    gic_platform_free(mpidrs);
+    gic_platform_free(redist);
+    gic_platform_free((void *)trace);
+    return -1;
+}
+
+static volatile uint32_t *gicv3_redist_for(uint32_t cpu)
+{
+    if (!g_prepared || !g_prepared_v3 || cpu >= g_prepared_cpus || !g_cpu_redist)
+        return NULL;
+    return g_cpu_redist[cpu];
+}
+
+/* GICv3 banked SGI/PPI configuration in one redistributor's SGI frame. */
+static int gicv3_banked_config(struct gic_dev *dev, volatile uint32_t *rd,
+                               uint32_t intid, bool enable, uint8_t prio)
+{
+    (void)dev;
+    if (!rd || intid >= 32u) return -1;
+    volatile uint32_t *sgi = rd + (GICR_SGI_OFF / 4u);
+    uint32_t pr_off = GICR_IPRIORITYR + (intid / 4u) * 4u;
+    uint32_t shift = (intid % 4u) * 8u;
+    w32(sgi, GICR_IGROUPR0, r32(sgi, GICR_IGROUPR0) | (1u << intid));
+    w32(sgi, pr_off, (r32(sgi, pr_off) & ~(0xffu << shift)) |
+                     ((uint32_t)prio << shift));
+    /* ISENABLER is write-1-to-set: OR in the readback so the mock/logic
+     * view accumulates instead of replacing earlier enables. */
+    if (enable) w32(sgi, GICR_ISENABLER0,
+                    r32(sgi, GICR_ISENABLER0) | (1u << intid));
+    else        w32(sgi, GICR_ICENABLER0, 1u << intid);
+    return 0;
+}
+
+static void gic_sync_barrier(void)
+{
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+    __asm__ __volatile__("dsb sy\n\tisb" ::: "memory");
+#endif
+}
+
+static int gicv3_cpu_enable_rd(volatile uint32_t *rd)
+{
+    if (!rd) return -1;
+    uint32_t waker = r32(rd, GICR_WAKER);
+    w32(rd, GICR_WAKER, waker & ~(1u << 1));
+    for (uint32_t i = 0; i < 100000u; ++i) {
+        if ((r32(rd, GICR_WAKER) & (1u << 2)) == 0u)
+            break;
+    }
+    volatile uint32_t *sgi = rd + (GICR_SGI_OFF / 4u);
+    w32(sgi, GICR_IGROUPR0, 0xffffffffu);
+    w32(sgi, GICR_IGRPMODR0, 0u);
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+    uint64_t sre = 0;
+    __asm__ __volatile__("mrs %0, S3_0_C12_C12_5" : "=r"(sre));
+    sre |= 1ULL;
+    __asm__ __volatile__("msr S3_0_C12_C12_5, %0\n\tisb" :: "r"(sre));
+    __asm__ __volatile__("msr S3_0_C4_C6_0, %0\n\t"
+                         "msr S3_0_C12_C12_3, %1\n\t"
+                         "msr S3_0_C12_C12_7, %2\n\tisb"
+                         :: "r"(UINT64_C(0xff)), "r"(UINT64_C(0)),
+                            "r"(UINT64_C(1)));
+#endif
+    return 0;
+}
+
+static int gicv3_route_spi(struct gic_dev *dev, uint32_t intid, uint32_t cpu)
+{
+    if (!dev || !dev->gicd) return -1;
+    uint64_t mpidr = (g_prepared && g_cpu_mpidr && cpu < g_prepared_cpus)
+        ? g_cpu_mpidr[cpu] : UINT64_MAX;
+    if (mpidr == UINT64_MAX || !gicv3_mpidr_target_valid(mpidr))
+        return -1;
+    uint64_t router = gicv3_gicd_irouter_encode(mpidr);
+    w32(dev->gicd, GICD_IROUTER + intid * 8u, (uint32_t)router);
+    w32(dev->gicd, GICD_IROUTER + intid * 8u + 4u, (uint32_t)(router >> 32));
+    return 0;
+}
+
+int gic_prepare_targets(uint32_t candidate_cpus)
+{
+    gic_targets_release();
+    if (candidate_cpus == 0u || candidate_cpus > GIC_MAX_PREPARED_CPUS)
+        return -1;
+
+    struct gic_platform_desc desc;
+    for (size_t i = 0; i < sizeof(desc); i++)
+        ((uint8_t *)&desc)[i] = 0;
+    if (gic_platform_describe(&desc) != 0)
+        return -1;
+
+    uint32_t stride = desc.gicr_stride ? desc.gicr_stride : GICR_STRIDE_DEFAULT;
+    if (stride < GICR_STRIDE_DEFAULT || (stride % GICR_STRIDE_DEFAULT) != 0u)
+        return -1;
+
+    /* Per-CPU IAR evidence storage follows the admitted topology. */
+    volatile uint32_t *trace =
+        (volatile uint32_t *)gic_platform_alloc((size_t)candidate_cpus *
+                                                sizeof(uint32_t));
+    if (!trace)
+        return -1;
+
+    if (!desc.is_v3) {
+        /* spec §3.4.3 point 5 / §4.1: GICv2 supports at most 8 interfaces. */
+        if (candidate_cpus > 8u) {
+            gic_platform_free((void *)trace);
+            return -1;
+        }
+        g_trace_iar = trace;
+        g_trace_cpus = candidate_cpus;
+        g_prepared_cpus = candidate_cpus;
+        g_prepared_v3 = false;
+        g_prepared = true;
+        return 0;
+    }
+
+    if (desc.gicr_region_count == 0u ||
+        desc.gicr_region_count > GIC_PLATFORM_MAX_REDIST_REGIONS) {
+        gic_platform_free((void *)trace);
+        return -1;
+    }
+
+    uint64_t *mpidrs = (uint64_t *)gic_platform_alloc((size_t)candidate_cpus *
+                                                      sizeof(uint64_t));
+    volatile uint32_t **redist =
+        (volatile uint32_t **)gic_platform_alloc((size_t)candidate_cpus *
+                                                 sizeof(*redist));
+    if (!mpidrs || !redist)
+        return gic_prepare_abort(mpidrs, redist, trace);
+    for (uint32_t cpu = 0; cpu < candidate_cpus; cpu++) {
+        uint64_t m = gic_platform_mpidr(cpu);
+        if (m == UINT64_MAX)
+            return gic_prepare_abort(mpidrs, redist, trace);
+        m &= GIC_MPIDR_AFFINITY_MASK;
+        if (!gicv3_mpidr_target_valid(m))
+            return gic_prepare_abort(mpidrs, redist, trace);
+        for (uint32_t prev = 0; prev < cpu; prev++) {
+            if (mpidrs[prev] == m)
+                return gic_prepare_abort(mpidrs, redist, trace);
+        }
+        mpidrs[cpu] = m;
+        redist[cpu] = NULL;
+    }
+
+    /* Enumerate every frame in every admitted region, bounded by the
+     * region size and GICR_TYPER.Last.  Missing or duplicate frames are
+     * rejected before any CPU_ON (spec §3.4.3 point 2). */
+    uint32_t assigned = 0;
+    uint32_t total_frames = 0;
+    for (uint32_t r = 0; r < desc.gicr_region_count; r++) {
+        uint64_t base = desc.gicr_region[r].base;
+        uint64_t size = desc.gicr_region[r].size;
+        if (base == 0u || size < stride)
+            return gic_prepare_abort(mpidrs, redist, trace);
+        uint64_t frames = size / stride;
+        if (frames > GIC_MAX_REDIST_FRAMES - total_frames)
+            return gic_prepare_abort(mpidrs, redist, trace);
+        bool saw_last = false;
+        for (uint64_t f = 0; f < frames; f++) {
+            volatile uint32_t *rd =
+                (volatile uint32_t *)(uintptr_t)(base + f * stride);
+            uint32_t typer_lo = r32(rd, GICR_TYPER);
+            uint32_t typer_hi = r32(rd, GICR_TYPER + 4u);
+            total_frames++;
+            for (uint32_t cpu = 0; cpu < candidate_cpus; cpu++) {
+                if (mpidr_aff32(mpidrs[cpu]) != typer_hi)
+                    continue;
+                if (redist[cpu] != NULL)     /* duplicate frame affinity */
+                    return gic_prepare_abort(mpidrs, redist, trace);
+                redist[cpu] = rd;
+                assigned++;
+                break;
+            }
+            if (typer_lo & GICR_TYPER_LAST) { saw_last = true; break; }
+        }
+        if (!saw_last)
+            return gic_prepare_abort(mpidrs, redist, trace);
+    }
+    if (assigned != candidate_cpus)          /* missing redistributor */
+        return gic_prepare_abort(mpidrs, redist, trace);
+
+    g_cpu_mpidr = mpidrs;
+    g_cpu_redist = redist;
+    g_trace_iar = trace;
+    g_trace_cpus = candidate_cpus;
+    g_prepared_cpus = candidate_cpus;
+    g_prepared_v3 = true;
+    g_prepared = true;
+    return 0;
+}
+
+bool gic_targets_prepared(void)
+{
+    return g_prepared;
+}
+
+void gic_cpu_init_for(uint32_t cpu_id)
+{
+    struct gic_dev *dev = g_active_dev;
+    if (!dev) {
+        gic_init_fatal(cpu_id);
+        return;
+    }
+    if (dev->is_v3) {
+        volatile uint32_t *rd = gicv3_redist_for(cpu_id);
+        if (!rd || gicv3_cpu_enable_rd(rd) != 0) {
+            gic_init_fatal(cpu_id);
+            return;
+        }
+        for (uint32_t intid = 0; intid <= 4u; intid++)
+            (void)gicv3_banked_config(dev, rd, intid, true, 0x00);
+        (void)gicv3_banked_config(dev, rd, gic_platform_cntp_ppi(), true, 0x00);
+        gic_sync_barrier();
+        return;
+    }
+    if (gic_dev_cpu_enable(dev) != 0) {
+        gic_init_fatal(cpu_id);
+        return;
+    }
+    for (uint32_t intid = 0; intid <= 4u; intid++)
+        (void)gic_irq_config(dev, intid, true, 0x00, 0x00);
+    (void)gic_irq_config(dev, gic_platform_cntp_ppi(), true, 0x00, 0x00);
+    gic_sync_barrier();
+}
+
+void gic_send_sgi_mask(struct gic_dev *dev, uint32_t sgi,
+                       const cpumask_t *targets, uint8_t filter)
+{
+    if (!dev) return;
+    if (!dev->is_v3) {
+        if (!targets || !targets->bits) return;
+        uint8_t byte = 0;
+        for (uint32_t cpu = 0; cpu < 8u; cpu++) {
+            if (cpumask_test(cpu, targets))
+                byte |= (uint8_t)(1u << cpu);
+        }
+        if (byte != 0u)
+            gic_send_sgi(dev, sgi, byte, filter);
+        return;
+    }
+
+    if (filter == GICD_SGIR_FILTER_OTHERS) {
+        gicv3_emit_sgi1r((UINT64_C(1) << 40) |
+                         ((uint64_t)(sgi & 0xfu) << 24));
+        return;
+    }
+    if (filter == GICD_SGIR_FILTER_SELF) {
+        uint64_t mpidr = gic_platform_self_mpidr();
+        if (mpidr != UINT64_MAX && gicv3_mpidr_target_valid(mpidr))
+            gicv3_emit_sgi1r(gicv3_sgi1r_encode(sgi, mpidr));
+        return;
+    }
+    if (!targets || !targets->bits || !g_prepared || !g_prepared_v3)
+        return;
+    uint32_t cpu = cpumask_first(targets);
+    while (cpu < g_prepared_cpus && cpu < num_cpus) {
+        if (gicv3_mpidr_target_valid(g_cpu_mpidr[cpu]))
+            gicv3_emit_sgi1r(gicv3_sgi1r_encode(sgi, g_cpu_mpidr[cpu]));
+        uint32_t next = cpumask_next(cpu, targets);
+        if (next <= cpu) break;              /* exhausted / no progress */
+        cpu = next;
+    }
+}
+
+uint32_t gic_driver_trace_capacity(void)
+{
+    return g_trace_cpus;
+}
+
 int gic_dev_init(struct gic_dev *dev, volatile uint32_t *gicd, volatile uint32_t *gicc)
 {
     if (!dev || !gicd || !gicc) return -1;
@@ -89,6 +467,7 @@ int gic_dev_init(struct gic_dev *dev, volatile uint32_t *gicd, volatile uint32_t
     dev->security_extn = ((typer >> 10) & 1u) != 0u;
     dev->nr_cpu_interfaces = (uint8_t)(((typer >> 5) & 7u) + 1u);
     g_nr_intids = dev->nr_intids;                     /* 同步给 handler 表 */
+    g_active_dev = dev;
     return 0;
 }
 
@@ -105,28 +484,13 @@ int gic_dev_init_v3(struct gic_dev *dev, volatile uint32_t *gicd, volatile uint3
     dev->security_extn = ((typer >> 10) & 1u) != 0u;
     dev->nr_cpu_interfaces = 8u;
     g_nr_intids = dev->nr_intids;
+    g_active_dev = dev;
     return 0;
 }
 
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-static volatile uint32_t *gicr_find_self(const struct gic_dev *dev)
-{
-    uint64_t mpidr = 0;
-    __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr));
-    uint32_t aff = (uint32_t)(((mpidr >> 8) & 0xff000000ULL) | (mpidr & 0x00ffffffULL));
-    volatile uint32_t *rd = dev->gicr;
-    for (uint32_t i = 0; i < 64u; ++i) {
-        uint32_t typer_lo = r32(rd, GICR_TYPER);
-        uint32_t typer_hi = r32(rd, GICR_TYPER + 4u);
-        if (typer_hi == aff)
-            return rd;
-        if (typer_lo & (1u << 4))
-            break;
-        rd += GICR_STRIDE / 4u;
-    }
-    return 0;
-}
-#endif
+/* The former fixed 64-frame gicr_find_self() scan is gone: the complete
+ * redistributor enumeration happens once in gic_prepare_targets(), and
+ * every CPU enable/SGI-PPI path indexes that per-logical-CPU mapping. */
 
 void gic_dev_dist_enable(struct gic_dev *dev)
 {
@@ -161,33 +525,57 @@ static int intid_ok(const struct gic_dev *dev, uint32_t intid)
     return gic_irq_type(intid) != GIC_IRQ_INVALID && intid < dev->nr_intids;
 }
 
+static int gicv3_spi_config(struct gic_dev *dev, uint32_t intid, bool enable,
+                            uint8_t prio, uint32_t cpu)
+{
+    volatile uint32_t *g = dev->gicd;
+    uint32_t grp_off = GICD_IGROUPR + (intid / 32u) * 4u;
+    uint32_t bit = 1u << (intid % 32u);
+    uint32_t pr_off = GICD_IPRIORITYR + (intid / 4u) * 4u;
+    uint32_t shift = (intid % 4u) * 8u;
+    w32(g, grp_off, r32(g, grp_off) | bit);
+    w32(g, pr_off, (r32(g, pr_off) & ~(0xffu << shift)) |
+                   ((uint32_t)prio << shift));
+    if (enable) {
+        /* Affinity routing: program GICD_IROUTER from the full MPIDR
+         * before the enable becomes visible (spec §3.4.3 point 4). */
+        if (gicv3_route_spi(dev, intid, cpu) != 0)
+            return -1;
+        w32(g, GICD_ISENABLER + (intid / 32u) * 4u, bit);
+    } else {
+        w32(g, GICD_ICENABLER + (intid / 32u) * 4u, bit);
+    }
+    return 0;
+}
+
+int gic_irq_config_cpu(struct gic_dev *dev, uint32_t intid, bool enable,
+                       uint8_t prio, uint32_t cpu)
+{
+    if (!dev || !intid_ok(dev, intid)) return -1;
+    if (!dev->is_v3) {
+        /* GICv2 keeps the controller-level target-byte translation. */
+        if (cpu >= 8u) return -1;
+        return gic_irq_config(dev, intid, enable, prio, (uint8_t)(1u << cpu));
+    }
+    if (intid < 32u) {
+        volatile uint32_t *rd = gicv3_redist_for(cpu);
+        if (!rd) return -1;
+        return gicv3_banked_config(dev, rd, intid, enable, prio);
+    }
+    return gicv3_spi_config(dev, intid, enable, prio, cpu);
+}
+
 int gic_irq_config(struct gic_dev *dev, uint32_t intid, bool enable,
                    uint8_t prio, uint8_t targets)
 {
     if (!dev || !intid_ok(dev, intid)) return -1;
     if (dev->is_v3) {
-        uint32_t pr_off = GICR_IPRIORITYR + (intid / 4u) * 4u;
-        uint32_t shift = (intid % 4u) * 8u;
-        if (intid < 32u) {
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-            volatile uint32_t *rd = gicr_find_self(dev);
-            if (!rd) return -1;
-            volatile uint32_t *sgi = rd + (GICR_SGI_OFF / 4u);
-            w32(sgi, GICR_IGROUPR0, r32(sgi, GICR_IGROUPR0) | (1u << intid));
-            w32(sgi, pr_off, (r32(sgi, pr_off) & ~(0xffu << shift)) | ((uint32_t)prio << shift));
-            if (enable) w32(sgi, GICR_ISENABLER0, 1u << intid);
-            else        w32(sgi, GICR_ICENABLER0, 1u << intid);
-#endif
-            return 0;
-        }
-        volatile uint32_t *g = dev->gicd;
-        uint32_t grp_off = GICD_IGROUPR + (intid / 32u) * 4u;
-        w32(g, grp_off, r32(g, grp_off) | (1u << (intid % 32u)));
-        w32(g, GICD_IPRIORITYR + (intid / 4u) * 4u,
-            (r32(g, GICD_IPRIORITYR + (intid / 4u) * 4u) & ~(0xffu << shift)) | ((uint32_t)prio << shift));
-        if (enable) w32(g, GICD_ISENABLER + (intid / 32u) * 4u, 1u << (intid % 32u));
-        else        w32(g, GICD_ICENABLER + (intid / 32u) * 4u, 1u << (intid % 32u));
-        return 0;
+        /* Generic path: banked ints use this PE's logical CPU; SPIs treat
+         * the legacy target byte as the logical CPU target (0..255). */
+        uint32_t cpu = (intid < 32u)
+            ? (cpu_index_fn ? cpu_index_fn() : UINT32_MAX)
+            : (uint32_t)targets;
+        return gic_irq_config_cpu(dev, intid, enable, prio, cpu);
     }
     volatile uint32_t *g = dev->gicd;
     /* 无 Security Extensions 时配置 Group 0；有 Security Extensions 时
@@ -213,7 +601,11 @@ int gic_irq_config(struct gic_dev *dev, uint32_t intid, bool enable,
 }
 
 int gic_irq_enable(struct gic_dev *dev, uint32_t intid)
-{ return gic_irq_config(dev, intid, true, 0x00, 0x01); }
+{
+    if (dev && dev->is_v3)
+        return gic_irq_config_cpu(dev, intid, true, 0x00, 0u);
+    return gic_irq_config(dev, intid, true, 0x00, 0x01);
+}
 
 int gic_irq_disable(struct gic_dev *dev, uint32_t intid)
 {
@@ -316,28 +708,8 @@ int gic_dev_cpu_enable(struct gic_dev *dev)
 {
     if (!dev) return -1;
     if (dev->is_v3) {
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-        volatile uint32_t *rd = gicr_find_self(dev);
-        if (!rd) return -1;
-        uint32_t waker = r32(rd, GICR_WAKER);
-        w32(rd, GICR_WAKER, waker & ~(1u << 1));
-        for (uint32_t i = 0; i < 100000u; ++i) {
-            if ((r32(rd, GICR_WAKER) & (1u << 2)) == 0u)
-                break;
-        }
-        volatile uint32_t *sgi = rd + (GICR_SGI_OFF / 4u);
-        w32(sgi, GICR_IGROUPR0, 0xffffffffu);
-        w32(sgi, GICR_IGRPMODR0, 0u);
-        uint64_t sre = 0;
-        __asm__ __volatile__("mrs %0, S3_0_C12_C12_5" : "=r"(sre));
-        sre |= 1ULL;
-        __asm__ __volatile__("msr S3_0_C12_C12_5, %0\n\tisb" :: "r"(sre));
-        __asm__ __volatile__("msr S3_0_C4_C6_0, %0\n\t"
-                             "msr S3_0_C12_C12_3, %1\n\t"
-                             "msr S3_0_C12_C12_7, %2\n\tisb"
-                             :: "r"(UINT64_C(0xff)), "r"(UINT64_C(0)), "r"(UINT64_C(1)));
-#endif
-        return 0;
+        uint32_t cpu = cpu_index_fn ? cpu_index_fn() : UINT32_MAX;
+        return gicv3_cpu_enable_rd(gicv3_redist_for(cpu));
     }
     if (!dev->gicc) return -1;
     w32(dev->gicc, GICC_PMR, 0xffu);
@@ -377,10 +749,6 @@ uint8_t gic_cpu_target_mask(const struct gic_dev *dev, bool single_cpu_topology)
 /* per-CPU IAR trace (R2-6)：跨核 ack 只写本 CPU 槽——BSP 在 handler 上下文
  * 读到的必是本核最近一次 ack（同核 dispatch 串行 + IRQ masked, 无嵌套），
  * AP 的 ack 写各自槽，互不覆写。hosttest 用 mock hook 覆盖。 */
-static uint32_t (*cpu_index_fn)(void);
-static uint64_t (*mpidr_lookup_fn)(uint32_t);
-static volatile uint32_t trace_iar[GIC_TRACE_CPUS];
-
 void gic_driver_set_cpu_index(uint32_t (*fn)(void))
 { cpu_index_fn = fn; }
 
@@ -388,7 +756,7 @@ void gic_driver_set_mpidr_lookup(uint64_t (*fn)(uint32_t cpu))
 { mpidr_lookup_fn = fn; }
 
 uint32_t gic_driver_trace_get(uint32_t cpu)
-{ return cpu < GIC_TRACE_CPUS ? trace_iar[cpu] : 0u; }
+{ return (g_trace_iar && cpu < g_trace_cpus) ? g_trace_iar[cpu] : 0u; }
 
 uint32_t gic_ack(struct gic_dev *dev)
 {
@@ -405,7 +773,7 @@ uint32_t gic_ack(struct gic_dev *dev)
     dev->dbg_last_iar = iar;                /* 单槽 trace（hosttest 默认路径） */
     if (cpu_index_fn) {
         uint32_t c = cpu_index_fn();
-        if (c < GIC_TRACE_CPUS) trace_iar[c] = iar;
+        if (g_trace_iar && c < g_trace_cpus) g_trace_iar[c] = iar;
     }
     return iar;
 }
@@ -421,42 +789,34 @@ void gic_eoi(struct gic_dev *dev, uint32_t iar)
     w32(dev->gicc, GICC_EOIR, iar);         /* 完整 IAR 原样写回 — D7 修复 */
 }
 
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-static void gicv3_write_sgi1r(uint32_t sgi, uint64_t mpidr)
-{
-    uint64_t aff3 = (mpidr >> 32) & 0xffULL;
-    uint64_t aff2 = (mpidr >> 16) & 0xffULL;
-    uint64_t aff1 = (mpidr >> 8) & 0xffULL;
-    uint64_t aff0 = mpidr & 0xfULL;
-    uint64_t val = (aff3 << 48) | (aff2 << 32) | (((uint64_t)(sgi & 0xfu)) << 24) |
-                   (aff1 << 16) | (UINT64_C(1) << aff0);
-    __asm__ __volatile__("msr S3_0_C12_C11_5, %0\n\tisb" :: "r"(val));
-}
-#endif
-
 void gic_send_sgi(struct gic_dev *dev, uint32_t sgi, uint8_t targets, uint8_t filter)
 {
     if (dev->is_v3) {
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
         if (filter == GICD_SGIR_FILTER_OTHERS) {
-            uint64_t val = (UINT64_C(1) << 40) | (((uint64_t)(sgi & 0xfu)) << 24);
-            __asm__ __volatile__("msr S3_0_C12_C11_5, %0\n\tisb" :: "r"(val));
+            gicv3_emit_sgi1r((UINT64_C(1) << 40) |
+                             (((uint64_t)(sgi & 0xfu)) << 24));
             return;
         }
         if (filter == GICD_SGIR_FILTER_SELF) {
-            uint64_t mpidr = 0;
-            __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr));
-            gicv3_write_sgi1r(sgi, mpidr);
+            uint64_t mpidr = gic_platform_self_mpidr();
+            if (mpidr != UINT64_MAX && gicv3_mpidr_target_valid(mpidr))
+                gicv3_emit_sgi1r(gicv3_sgi1r_encode(sgi, mpidr));
             return;
         }
         for (uint32_t cpu = 0; cpu < 8u; ++cpu) {
             if ((targets & (1u << cpu)) == 0u)
                 continue;
-            uint64_t mpidr = mpidr_lookup_fn ? mpidr_lookup_fn(cpu) : (uint64_t)cpu;
-            if (mpidr != UINT64_MAX)
-                gicv3_write_sgi1r(sgi, mpidr);
+            uint64_t mpidr;
+            if (g_prepared && g_cpu_mpidr) {
+                if (cpu >= g_prepared_cpus)
+                    continue;
+                mpidr = g_cpu_mpidr[cpu];
+            } else {
+                mpidr = mpidr_lookup_fn ? mpidr_lookup_fn(cpu) : (uint64_t)cpu;
+            }
+            if (mpidr != UINT64_MAX && gicv3_mpidr_target_valid(mpidr))
+                gicv3_emit_sgi1r(gicv3_sgi1r_encode(sgi, mpidr));
         }
-#endif
         return;
     }
     w32(dev->gicd, GICD_SGIR,

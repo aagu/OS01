@@ -1,6 +1,8 @@
-/* 生产 wrapper：driver 核心(gic_driver.c) + DTB 基址 + PL011 日志。
- * gic_init/gic_cpu_init 对外签名不变（main.c:247 / smp.c:208 调用点零改动）。 */
+/* 生产 wrapper：driver 核心(gic_driver.c) + DTB/ACPI 平台数据 + PL011 日志。
+ * gic_init() 显式注册 BSP(0)；AP 在 percpu_init() 前调用
+ * gic_cpu_init_for(入口已校验的 cpu_id)。 */
 #include <stdint.h>
+#include <stddef.h>
 #include <arch/aarch64/boot_log.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/smp.h>
@@ -8,6 +10,7 @@
 #include <arch/aarch64/ipi.h>    /* aarch64_resched_sgi_handler (P2) */
 #include <percpu/percpu.h>
 #include <arch/mmu.h>
+#include <memory/slab.h>
 
 static struct gic_dev g_gic;
 struct gic_dev *gic_dev_current(void) { return &g_gic; }
@@ -24,33 +27,53 @@ static uint32_t k_cpu_index(void)                      /* Runtime per-CPU state 
     return cpu_id();
 }
 
-void gic_cpu_init(void)                                /* 每核各跑一次（banked） */
+/* ── Strong platform seams for the host-testable driver core ────────
+ * (weak defaults live in gic_driver.c; hosttests override them). */
+int gic_platform_describe(struct gic_platform_desc *out)
 {
-    if (gic_dev_cpu_enable(&g_gic) != 0) {
-        uint64_t mpidr = 0;
-        __asm__ __volatile__("msr daifset, #0xf\n\tisb\n\tmrs %0, mpidr_el1"
-                             : "=r"(mpidr) :: "memory");
-        log_err("[gic] FATAL: PMR handoff blocked by firmware mpidr=0x");
-        kputx(mpidr);
-        kputs("\n");
-        for (;;) __asm__ __volatile__("wfi" ::: "memory");
+    if (!out) return -1;
+    for (size_t i = 0; i < sizeof(*out); i++) ((uint8_t *)out)[i] = 0;
+    out->is_v3 = (dtb_gic_version() == 3u && dtb_gicr_region_count() > 0u);
+    out->gicr_stride = dtb_gicr_stride();
+    out->cntp_ppi = dtb_cntp_ppi();
+    uint32_t n = dtb_gicr_region_count();
+    if (n > GIC_PLATFORM_MAX_REDIST_REGIONS) n = GIC_PLATFORM_MAX_REDIST_REGIONS;
+    out->gicr_region_count = n;
+    for (uint32_t i = 0; i < n; i++) {
+        out->gicr_region[i].base =
+            dtb_gicr_region_base(i) + ARCH_PAGE_OFFSET;
+        out->gicr_region[i].size = dtb_gicr_region_size(i);
     }
-    /* banked SGI/PPI 白名单：SGI 0（IPI 主载荷）+ SGI 1（R1-9 回发确认）
-     * + SGI 2（clobber 探针, R2-4）+ SGI 3（IPI_VECTOR_TLB shootdown，
-     * M3 Task 10：handler 已在 gic_init 注册，per-CPU enable 就绪）
-     * + CNTP PPI（dtb）。
-     * R5: 白名单外的 banked enable 位保持复位 0。 */
-    (void)gic_irq_config(&g_gic, 0, true, 0x00, 0x00);
-    (void)gic_irq_config(&g_gic, 1, true, 0x00, 0x00);
-    (void)gic_irq_config(&g_gic, 2, true, 0x00, 0x00);
-    (void)gic_irq_config(&g_gic, 3, true, 0x00, 0x00);
-    /* P2 Task 1 (spec §5.1): SGI 4 = resched.  Same priority as the
-     * other SGIs; the handler is registered in gic_init (below). */
-    uint32_t cntp = dtb_cntp_ppi();
-    (void)gic_irq_config(&g_gic, 4, true, 0x00, 0x00);
-    (void)gic_irq_config(&g_gic, cntp, true, 0x00, 0x00);
-    __asm__ __volatile__("dsb sy\n\tisb" ::: "memory");   /* 屏障在 wrapper (hw 层零依赖) */
+    return 0;
 }
+
+uint64_t gic_platform_mpidr(uint32_t cpu) { return dtb_mpidr(cpu); }
+
+uint64_t gic_platform_self_mpidr(void)
+{
+    uint64_t mpidr = 0;
+    __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr));
+    return mpidr & AARCH64_MPIDR_AFFINITY_MASK;
+}
+
+void *gic_platform_alloc(size_t bytes) { return kzalloc(bytes); }
+void gic_platform_free(void *ptr) { kfree(ptr); }
+uint32_t gic_platform_cntp_ppi(void) { return dtb_cntp_ppi(); }
+
+void gic_init_fatal(uint32_t cpu_id)
+{
+    uint64_t mpidr = 0;
+    __asm__ __volatile__("msr daifset, #0xf\n\tisb\n\tmrs %0, mpidr_el1"
+                         : "=r"(mpidr) :: "memory");
+    log_err("[gic] FATAL: CPU interface init blocked cpu=");
+    kputu(cpu_id);
+    kputs(" mpidr=0x");
+    kputx(mpidr);
+    kputs("\n");
+    for (;;) __asm__ __volatile__("wfi" ::: "memory");
+}
+
+bool gic_is_v3(void) { return g_gic.is_v3; }
 
 #if defined(AARCH64_AP_SCHED_WAKE_TEST) || defined(AARCH64_SCHED_TICK_TEST)
 /* P2 wake variant / per-CPU tick variant: the gic_driver SGI4 trace
@@ -72,6 +95,10 @@ void ipi_fatal_itargets(uint32_t cpu_id, uint8_t byte)
 
 void gic_init(void)
 {
+    if (!gic_targets_prepared()) {
+        log_err("[gic] FATAL: gic_prepare_targets() not run before gic_init()\n");
+        for (;;) __asm__ __volatile__("wfi" ::: "memory");
+    }
     uintptr_t gicd = dtb_gicd_base();
     uintptr_t gicc = dtb_gicc_base();
     uintptr_t gicr = dtb_gicr_base();
@@ -94,10 +121,10 @@ void gic_init(void)
     gic_driver_set_cpu_index(k_cpu_index);            /* R2-6: per-CPU IAR trace */
     gic_driver_set_mpidr_lookup(dtb_mpidr);
     gic_dev_dist_enable(&g_gic);
-    gic_cpu_init();
+    gic_cpu_init_for(0);                              /* BSP id is explicit 0 */
     gic_target_bit_init(0);
     /* M3 (Task 10): SGI 3 = TLB shootdown handler. Handler 表是全局的，
-     * BSP 注册一次即覆盖所有 CPU（AP 只跑 gic_cpu_init 的 banked enable）。 */
+     * BSP 注册一次即覆盖所有 CPU（AP 只跑 gic_cpu_init_for 的 banked enable）。 */
     if (gic_register_handler(3, aarch64_tlb_sgi_handler, 0,
                              "tlb-shootdown") != 0) {
         log_err("[gic] FATAL: register SGI 3 (tlb-shootdown)\n");
@@ -123,6 +150,16 @@ void gic_init(void)
 
 int gic_irq_configure(uint32_t intid, bool enable, uint8_t prio, uint8_t targets)
 { return gic_irq_config(&g_gic, intid, enable, prio, targets); }
+
+int gic_irq_configure_cpu(uint32_t intid, bool enable, uint8_t prio, uint32_t cpu)
+{
+    if (!g_gic.is_v3) {
+        uint8_t byte = gic_target_bit_get(cpu);
+        if (byte == 0u) return -1;
+        return gic_irq_config(&g_gic, intid, enable, prio, byte);
+    }
+    return gic_irq_config_cpu(&g_gic, intid, enable, prio, cpu);
+}
 
 void gic_force_pending(uint32_t intid)
 { gic_set_pending(&g_gic, intid); }

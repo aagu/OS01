@@ -43,6 +43,25 @@ static void parse_spcr(const uint8_t *t, uint32_t len,
     out->spcr_gsiv = acpi_rd32(t + 56);
 }
 
+static void add_gicr_region(struct aarch64_acpi_info *out, uint64_t base,
+                            uint64_t size)
+{
+    if (base == 0u)
+        return;
+    for (uint32_t i = 0; i < out->gicr_region_count; i++) {
+        if (out->gicr_region[i].base == base) {
+            if (out->gicr_region[i].size == 0u)
+                out->gicr_region[i].size = size;
+            return;
+        }
+    }
+    if (out->gicr_region_count >= AARCH64_ACPI_GIC_MAX_REDIST_REGIONS)
+        return;
+    out->gicr_region[out->gicr_region_count].base = base;
+    out->gicr_region[out->gicr_region_count].size = size;
+    out->gicr_region_count++;
+}
+
 static int parse_madt(const uint8_t *t, uint32_t len,
                       struct aarch64_acpi_info *out)
 {
@@ -74,15 +93,25 @@ static int parse_madt(const uint8_t *t, uint32_t len,
             }
             if (out->gicc_base == 0u && gicc != 0u)
                 out->gicc_base = gicc;
-            if (out->gicr_base == 0u && gicr != 0u)
-                out->gicr_base = gicr;
+            if (gicr != 0u) {
+                if (out->gicr_base == 0u) {
+                    out->gicr_base = gicr;
+                    /* Unknown span: the platform layer derives it from
+                     * the admitted CPU count and the GICR stride. */
+                    add_gicr_region(out, gicr, 0u);
+                }
+            }
         } else if (type == 0x0Cu && rlen >= 24u) {
             out->gicd_base = acpi_rd64(t + off + 8u);
             out->gic_version = t[off + 20u];
         } else if (type == 0x0Eu && rlen >= 16u) {
+            uint64_t base = acpi_rd64(t + off + 4u);
+            uint32_t rlen_out = acpi_rd32(t + off + 12u);
             if (out->gicr_base == 0u)
-                out->gicr_base = acpi_rd64(t + off + 4u);
-            out->gicr_len = acpi_rd32(t + off + 12u);
+                out->gicr_base = base;
+            if (out->gicr_len == 0u)
+                out->gicr_len = rlen_out;
+            add_gicr_region(out, base, rlen_out);
         }
         off += rlen;
     }

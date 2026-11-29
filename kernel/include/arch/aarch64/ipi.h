@@ -10,11 +10,12 @@
  * never be delivered: this layer maps IPI_VECTOR_TLB → SGI 3 and refuses
  * (kpanic) anything else until later M3 tasks define more mappings.
  *
- * ipi_broadcast() takes a LOGICAL CPU bitmask (bit i = percpu_data[i]),
- * which is translated to the GICv2 8-bit TargetListFilter byte via the
- * per-CPU gic_target_bit[] cache. The cache is zero-initialized; on real
- * hardware it is populated from GICD_ITARGETSR during SMP bring-up
- * (Task 8). Hosttests populate it via gic_target_bit_inject().
+ * ipi_broadcast() takes a LOGICAL CPU bitmask (bit i = percpu_data[i]).
+ * GICv2 translates it to the 8-bit TargetListFilter byte via the per-CPU
+ * gic_target_bit[] cache (zero-initialized and populated from
+ * GICD_ITARGETSR during SMP bring-up; hosttests inject entries).  GICv3
+ * hands the same mask to gic_send_sgi_mask(), which resolves each logical
+ * CPU to its full MPIDR and emits ICC_SGI1R_EL1 (spec §3.4.3 point 3).
  */
 
 #include <stdint.h>
@@ -39,13 +40,16 @@ void ipi_panic_unsupported_vector(uint32_t vector);
 void gic_target_bit_inject(uint32_t cpu, uint8_t byte);
 uint8_t gic_target_bit_get(uint32_t cpu);
 
-/* Probe this CPU's banked GICD_ITARGETSR0 and publish gic_target_bit[]
- * (M3 Task 8). Call once per CPU BEFORE that CPU publishes ipi_ready /
- * enters smp_starting_enter (M7.2 ordering contract). Single-core builds
- * take the RAZ/WI exception (bit[cpu] = 1 without a hardware read);
- * multi-core builds require ITARGETSR0 SGI byte 0 == 1u << cpu_id and
- * otherwise FATAL via the weak ipi_fatal_itargets hook. Not yet called
- * from boot — SMP bring-up (Task 11) owns the call site. */
+/* GICv2 only: probe this CPU's banked GICD_ITARGETSR0 and publish
+ * gic_target_bit[] (M3 Task 8). Call once per CPU BEFORE that CPU
+ * publishes ipi_ready / enters smp_starting_enter (M7.2 ordering
+ * contract). Single-core builds take the RAZ/WI exception (bit[cpu] = 1
+ * without a hardware read); multi-core builds require ITARGETSR0 SGI
+ * byte 0 == 1u << cpu_id and otherwise FATAL via the weak
+ * ipi_fatal_itargets hook.  On GICv3 this is a no-op: IPIs are delivered
+ * by full MPIDR through gic_send_sgi_mask(), so the 8-slot target-byte
+ * cache and its AARCH64_BOOT_MAX_CPUS bound never apply (spec §3.4.3
+ * point 3).  Called from gic_init()/smp.c before percpu_init(). */
 void gic_target_bit_init(uint32_t cpu_id);
 
 /* ── P2: resched SGI4 (spec §5.1) ───────────────────────────────

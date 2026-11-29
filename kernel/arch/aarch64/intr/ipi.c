@@ -75,6 +75,15 @@ __attribute__((weak)) void ipi_warn_mask_bit_out_of_range(uint64_t mask)
 
 void gic_target_bit_init(uint32_t cpu_id)
 {
+    const struct gic_dev *dev = gic_dev_current();
+    if (dev && dev->is_v3) {
+        /* GICv3 delivers every IPI by full MPIDR through
+         * gic_send_sgi_mask(), so the per-CPU 8-bit target-byte cache —
+         * and its AARCH64_BOOT_MAX_CPUS capacity — does not apply.  The
+         * logical id was already validated by the entry/table setup; in
+         * particular cpu 8..64 must not alias cpu 0..7 here. */
+        return;
+    }
     if (cpu_id >= AARCH64_BOOT_MAX_CPUS) {
         ipi_fatal_itargets(cpu_id, 0);
         return; /* unreachable: hook does not return */
@@ -83,10 +92,7 @@ void gic_target_bit_init(uint32_t cpu_id)
         ipi_fatal_itargets(cpu_id, gic_target_bit[cpu_id]);
         return;
     }
-    const struct gic_dev *dev = gic_dev_current();
-    uint8_t mask = (dev && dev->is_v3)
-        ? (uint8_t)(1u << (cpu_id & 7u))
-        : gic_cpu_target_mask(dev, dtb_cpu_count() == 1u);
+    uint8_t mask = gic_cpu_target_mask(dev, dtb_cpu_count() == 1u);
     if (mask == 0u) {
         ipi_fatal_itargets(cpu_id, 0);
         return; /* unreachable: hook does not return */
@@ -143,15 +149,40 @@ static uint8_t logical_to_gic_targets(const cpumask_t *mask)
 void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
 {
     uint32_t sgi = ipi_vector_to_sgi(vector);
+    struct gic_dev *dev = gic_dev_current();
+    if (dev && dev->is_v3) {
+        /* Full-MPIDR delivery: no 8-bit target-byte translation and no
+         * AARCH64_BOOT_MAX_CPUS cap (spec §3.4.3 point 3). */
+        gic_send_sgi_mask(dev, sgi, target_mask, GICD_SGIR_FILTER_LIST);
+        return;
+    }
     uint8_t targets = logical_to_gic_targets(target_mask);
     if (targets == 0)
         return; /* empty/unmapped mask: nothing to send */
-    gic_send_sgi(gic_dev_current(), sgi, targets, GICD_SGIR_FILTER_LIST);
+    gic_send_sgi(dev, sgi, targets, GICD_SGIR_FILTER_LIST);
 }
 
 void ipi_send_logical(uint32_t vector, uint32_t cpu)
 {
     uint32_t sgi = ipi_vector_to_sgi(vector);
+    struct gic_dev *dev = gic_dev_current();
+    if (dev && dev->is_v3) {
+        /* One logical CPU above the 8-bit cache capacity (e.g. cpu 64)
+         * stays a single target: build the mask with cpumask_* and let the
+         * driver resolve cpu -> full MPIDR.  Two words cover the Task 12
+         * 65-core (and 128-core) bounded matrices. */
+        enum { LOCAL_MASK_WORDS = 2, LOCAL_MASK_CPUS = 128 };
+        if (cpu < num_cpus && num_cpus <= LOCAL_MASK_CPUS) {
+            uint64_t words[LOCAL_MASK_WORDS] = { 0, 0 };
+            cpumask_t mask = { .bits = words };
+            cpumask_set(cpu, &mask);
+            gic_send_sgi_mask(dev, sgi, &mask, GICD_SGIR_FILTER_LIST);
+        } else {
+            ipi_warn_mask_bit_out_of_range(
+                UINT64_C(1) << (cpu < 64u ? cpu : 63u));
+        }
+        return;
+    }
     if (cpu >= AARCH64_BOOT_MAX_CPUS) {
         ipi_warn_mask_bit_out_of_range(UINT64_C(1) << (cpu < 64u ? cpu : 63u));
         return;
@@ -159,7 +190,7 @@ void ipi_send_logical(uint32_t vector, uint32_t cpu)
     uint8_t targets = gic_target_bit[cpu];
     if (targets == 0)
         return;
-    gic_send_sgi(gic_dev_current(), sgi, targets, GICD_SGIR_FILTER_LIST);
+    gic_send_sgi(dev, sgi, targets, GICD_SGIR_FILTER_LIST);
 }
 
 /* ── P2 Task 1: resched SGI4 (spec §5.1) ─────────────────────────── */
