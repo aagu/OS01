@@ -23,13 +23,14 @@
 #define IDLE_TEST_TU 1
 #include "test_framework.h"
 #include "../mock/aarch64_idle_runtime.h"
+#include "../mock/test_cpu_capacity.h"
 
 /* ── harness state ──────────────────────────────────────────────── */
-idle_mock_percpu_t percpu_data[NR_CPUS];
+idle_mock_percpu_t percpu_data[TEST_MAX_CPUS];
 /* P3 (remove-nr-cpus): ap_work is a heap-allocated table in production
  * (ap_work_init); this fixture owns a static backing array and points
  * the production symbol at it — idle.c only polls the slots. */
-static struct ap_work ap_work_slots[NR_CPUS];
+static struct ap_work ap_work_slots[TEST_MAX_CPUS];
 struct ap_work *ap_work = ap_work_slots;
 uint32_t num_cpus = 2;
 percpu_t *idle_this_cpu;
@@ -131,7 +132,7 @@ void aarch64_idle_wait_irq(void)
 static void mock_reset(void)
 {
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; ++i) {
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; ++i) {
         percpu_data[i].cpu_id = i;
         spin_init(&percpu_data[i].rq_lock);
     }
@@ -143,7 +144,7 @@ static void mock_reset(void)
     wait_calls = 0;
     wait_arrival_mode = 0;
     run_one_irq_state = -1;
-    for (uint32_t c = 0; c < NR_CPUS; ++c)
+    for (uint32_t c = 0; c < TEST_MAX_CPUS; ++c)
         __atomic_store_n(&ap_work[c].state, AP_WORK_IDLE, __ATOMIC_RELAXED);
 }
 

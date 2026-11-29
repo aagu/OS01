@@ -65,7 +65,7 @@ int test_sched_boot_probe(void)
     if (kernel_thread_on_cpu(sched_boot_probe_fn, 0, num_cpus) != -EINVAL)
         return 3;
     /* Must be an impossible CPU ID at ANY admitted topology: the old
-     * NR_CPUS + 3 value is a real CPU once the 8-core gate is lifted. */
+     * old fixed-capacity +3 sentinel is a real CPU at high core counts. */
     if (kernel_thread_on_cpu(sched_boot_probe_fn, 0, UINT32_MAX) != -EINVAL)
         return 4;
     if (kernel_thread(sched_boot_probe_fn, 0, ~0ULL) != -EINVAL)

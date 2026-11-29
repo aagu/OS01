@@ -1408,7 +1408,7 @@ LINK_CFLAGS_cpumask = $(CPUMASK_HOST_CFLAGS)
 LINK_GROUP_cpumask := $(TEST_BLD)/cpumask_production.o
 
 # ── Dynamic sched/SMP cpumask tests (remove-nr-cpus Task 2) ─────
-SCHED_CPUMASK_CFLAGS := $(SWITCH_TAIL_PROD_CFLAGS) -DNR_CPUS=128 -DTEST_NO_PICKER_STUB
+SCHED_CPUMASK_CFLAGS := $(SWITCH_TAIL_PROD_CFLAGS) -DTEST_NO_PICKER_STUB
 $(TEST_BLD)/sched_cpumask_kthread.o: $(TESTS_DIR)/kernel/sched/kthread.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_CPUMASK_CFLAGS) -c $< -o $@
@@ -1421,7 +1421,7 @@ $(TEST_BLD)/sched_cpumask_balance.o: $(TESTS_DIR)/kernel/sched/balance.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_CPUMASK_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_sched-cpumask = $(SWITCH_TAIL_HOST_CFLAGS) -DNR_CPUS=128 -DTEST_NO_PICKER_STUB \
+LINK_CFLAGS_sched-cpumask = $(SWITCH_TAIL_HOST_CFLAGS) -DTEST_NO_PICKER_STUB \
 	-DOS01_HOST_PERCPU_T_PROVIDED
 LINK_GROUP_sched-cpumask := \
 	$(TEST_BLD)/sched_cpumask_kthread.o \

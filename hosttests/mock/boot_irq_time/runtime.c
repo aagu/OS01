@@ -23,11 +23,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include "../test_cpu_capacity.h"
 
 /* percpu_data/num_cpus come from the REAL percpu.c in the link.
  * boot2_percpu_reset() swaps percpu_data to this zeroed mock table so
  * the reset itself stays side-effect-free for the GS-install spy. */
-static percpu_t mock_boot2_percpu[NR_CPUS];
+static percpu_t mock_boot2_percpu[TEST_MAX_CPUS];
 static unsigned selected_cpu;
 struct gate_struct IDT_Table[256];
 

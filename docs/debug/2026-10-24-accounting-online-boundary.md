@@ -1,5 +1,9 @@
 # monitor parked ⑦：CPU online 边界调查（2026-10-24）
 
+> 历史记录：本文写于 `NR_CPUS` 仍存在的时期。2026-11-29 的 remove-nr-cpus
+> Task 13 已删除该宏，运行时容量统一为启动期发布的 `num_cpus`；下文
+> `NR_CPUS` 仅描述当时的行为。
+
 ## 结论
 
 `sched_accounting_read()` 的生产行为正确，原问题是宿主 fixture 缺失。

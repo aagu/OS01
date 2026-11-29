@@ -28,6 +28,7 @@
  * lightweight and included unchanged. */
 
 #include <config/limits.h>
+#include "test_cpu_capacity.h"
 #ifndef STACK_SIZE
 #define STACK_SIZE (32 * 1024)
 #endif
@@ -81,7 +82,7 @@ typedef struct idle_mock_percpu {
 } idle_mock_percpu_t;
 #define percpu_t idle_mock_percpu_t
 
-extern idle_mock_percpu_t percpu_data[NR_CPUS];
+extern idle_mock_percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 
 extern percpu_t *idle_this_cpu;

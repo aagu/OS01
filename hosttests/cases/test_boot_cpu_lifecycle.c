@@ -100,7 +100,8 @@ static void construct_preserves_tail_layout(void)
 
 int main(void)
 {
-    assert_eq(0, percpu_alloc_table(NR_CPUS));
+    /* Fixture topology; production passes the discovered num_cpus. */
+    assert_eq(0, percpu_alloc_table(8u));
     boot_cpu_test_base_install_calls = 0;
     construct_cpu_stays_offline();
     construct_preserves_tail_layout();

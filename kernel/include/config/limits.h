@@ -10,9 +10,12 @@
  * assembly (.S) sources.
  */
 
-#ifndef NR_CPUS
-#define NR_CPUS 8
-#endif
+/*
+ * CPU capacity is NOT a compile-time limit.  The boot path publishes
+ * num_cpus from the firmware topology and sizes percpu_data/cpumasks
+ * dynamically (remove-nr-cpus design §3.2).  The ARCH-10 audit rejects
+ * any '#define NR_CPUS'.
+ */
 
 #ifndef OS01_NOFILE_CAPACITY
 #define OS01_NOFILE_CAPACITY 16

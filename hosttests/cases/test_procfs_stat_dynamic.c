@@ -18,7 +18,7 @@
  *
  *   1. With num_cpus == 65 and a 65-entry accounting ledger, the public
  *      /proc/stat snapshot renders EVERY cpu0: .. cpu64: record exactly
- *      once — the pre-P3 producer stopped at the NR_CPUS (8) array.
+ *      once — the pre-P3 producer stopped at its fixed 8-slot array.
  *   2. procfs_fmt_stat() accepts ncpu == 65 with the spec buffer
  *      (header + per-CPU line capacity) and returns the complete text.
  *   3. A genuinely short buffer still fails closed with -EOVERFLOW; an
@@ -134,7 +134,7 @@ static void ledger_seed(void)
 }
 
 /* Allocate a snapshot with `ncpu` real trailing entries.  This works for
- * both the old fixed cpu[NR_CPUS] member (extra tail beyond it) and the
+ * both the old fixed cpu[8] member (extra tail beyond it) and the
  * P3 flexible array member. */
 static struct procfs_stat_snap *make_snap(uint32_t ncpu)
 {
@@ -216,7 +216,7 @@ static TEST_FUNC(test_formatter_65_and_buffer_boundaries)
     }
 
     int n = procfs_fmt_stat(s, buf, cap);
-    assert_true(n > 0);     /* pre-P3: -EINVAL for ncpu > NR_CPUS */
+    assert_true(n > 0);     /* pre-P3: -EINVAL for ncpu > 8 */
     if (n > 0) {
         /* The spec §3.3.3 budget really covers the rendered text. */
         assert_true((size_t)n <= (size_t)PROCFS_STAT_HDR_CAP +

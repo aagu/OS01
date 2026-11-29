@@ -48,11 +48,12 @@
  * production TU gets it via -include on the Makefile rule (pattern of
  * test_tlb_serial_protocol.c). */
 #include "../mock/accounting_test_runtime.h"
+#include "../mock/test_cpu_capacity.h"
 
 /* ── Control surface (declared in accounting_test_runtime.h) ── */
 
-percpu_t percpu_data[NR_CPUS];
-uint32_t num_cpus = NR_CPUS;
+percpu_t percpu_data[TEST_MAX_CPUS];
+uint32_t num_cpus = TEST_MAX_CPUS;
 volatile uint32_t accounting_test_cpu;
 task_t *accounting_test_current;
 
@@ -356,7 +357,7 @@ TEST_FUNC(bsp_pit_fallback_route_keeps_epoch) {
 TEST_FUNC(read_rejects_invalid_cpu) {
     sched_accounting_init();
     struct cpu_usage_snapshot snap;
-    assert_eq(-EINVAL, sched_accounting_read(NR_CPUS, &snap));
+    assert_eq(-EINVAL, sched_accounting_read(num_cpus, &snap));
     assert_eq(-EINVAL, sched_accounting_read((unsigned)-1, &snap));
     assert_eq(-EINVAL, sched_accounting_read(0, NULL));
 }
@@ -364,7 +365,7 @@ TEST_FUNC(read_rejects_invalid_cpu) {
 /* A legal slot outside the enumerated CPU range is readable but offline,
  * even if its percpu online flag is stale. Reading must not reset usage. */
 TEST_FUNC(read_unenumerated_cpu_reports_offline) {
-    const unsigned cpu = NR_CPUS - 1;
+    const unsigned cpu = TEST_MAX_CPUS - 1;
     const uint32_t saved_num_cpus = num_cpus;
     reset_fixture_cpu(cpu);
     sched_accounting_init();
@@ -382,8 +383,8 @@ TEST_FUNC(read_unenumerated_cpu_reports_offline) {
         uint32_t want_online;
     } cases[] = {
         {1, 0},                 /* strictly above num_cpus */
-        {NR_CPUS - 1, 0},       /* exactly at num_cpus */
-        {NR_CPUS, 1},           /* last slot becomes enumerated */
+        {TEST_MAX_CPUS - 1, 0}, /* exactly at num_cpus */
+        {TEST_MAX_CPUS, 1},     /* last slot becomes enumerated */
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         num_cpus = cases[i].count;

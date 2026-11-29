@@ -34,6 +34,7 @@
 #include <sched/task.h>
 #include <sched/internal.h>
 #include <sched/boot.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* ── Production entry points under test ── */
 int64_t spawn_user_task(const char *path, const char *const *argv);
@@ -220,7 +221,7 @@ static thread_t g_current_thread;
 task_t *host_test_current = &g_current;
 
 uint32_t num_cpus = 1;
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 task_t *user_init_task = NULL;
 int64_t user_init_pid = 0;

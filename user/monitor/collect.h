@@ -32,11 +32,10 @@
 extern "C" {
 #endif
 
-/* Protocol scale: the kernel's NR_CPUS (kernel/include/arch/cpu.h).
- * The 8-core stat text is what /proc/stat can maximally emit, and the
- * read caps below mirror the kernel snapshot capacities in
- * kernel/fs/procfs_snap.c, so a "file too long" on the user side
- * corresponds to what the kernel could never produce. */
+/* Protocol scale: the monitor's user-side parse cap is 8 CPUs.  The
+ * kernel sizes /proc/stat from the boot-time topology (num_cpus), which
+ * can exceed this cap; the read caps below mirror the kernel snapshot
+ * capacities in kernel/fs/procfs_snap.c for that protocol scale. */
 #define MONITOR_MAX_CPU 8
 
 /* comm/Name cap: 63 data bytes + terminator (kernel PROCFS_COMM_MAX). */

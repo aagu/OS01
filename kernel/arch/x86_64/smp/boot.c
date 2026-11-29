@@ -17,7 +17,7 @@
 //                          Capacity is bounded by the xAPIC ID space
 //                          (IDs 0..254 are addressable; >= 0xFF is
 //                          rejected by the MADT parser), never by a
-//                          compile-time NR_CPUS.
+//                          compile-time CPU-count macro.
 //
 // The stage-8 AP bring-up is the unified kernel/core/smp.c
 // arch_boot_aps() since the SMP boot unification (spec 2026-11-19);

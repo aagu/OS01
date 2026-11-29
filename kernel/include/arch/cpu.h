@@ -7,7 +7,7 @@
 
 #ifdef __x86_64__
 #include <arch/x86_64/asm.h>
-#include <arch/x86_64/cpu.h>    // for rdtsc(), NR_CPUS
+#include <arch/x86_64/cpu.h>    // for rdtsc(), MSRs
 #include <arch/x86_64/regs.h>   // IA32_EFER, EFER_NXE, IA32_GS_BASE
 
 static inline void     arch_cpu_halt(void)      { hlt(); }

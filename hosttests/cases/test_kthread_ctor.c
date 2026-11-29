@@ -329,8 +329,8 @@ static void suite_pinned_api(void)
     sched_boot_creation_begin();           /* window open — irrelevant */
 
     assert_true(kernel_thread_on_cpu(ctor_fn, 0, 0) == -EINVAL);
-    assert_true(kernel_thread_on_cpu(ctor_fn, 0, NR_CPUS) == -EINVAL);
-    assert_true(kernel_thread_on_cpu(ctor_fn, 0, NR_CPUS + 5) == -EINVAL);
+    assert_true(kernel_thread_on_cpu(ctor_fn, 0, num_cpus) == -EINVAL);
+    assert_true(kernel_thread_on_cpu(ctor_fn, 0, UINT32_MAX) == -EINVAL);
     num_cpus = 1;
     assert_true(kernel_thread_on_cpu(ctor_fn, 0, num_cpus + 1) == -EINVAL);
     percpu_data[0].online = 0;
@@ -500,8 +500,8 @@ static void suite_arch_default_mask(void)
     percpu_data[1].scheduler_ok = 0;       /* online-only, not ready */
     mock_arch_default_mask = 1;
     assert_true(kernel_thread_on_cpu(ctor_fn, 0, 1) == -EINVAL);
-    assert_true(kernel_thread_on_cpu(ctor_fn, 0, NR_CPUS) == -EINVAL);
-    assert_true(kernel_thread_on_cpu(ctor_fn, 0, NR_CPUS + 3) == -EINVAL);
+    assert_true(kernel_thread_on_cpu(ctor_fn, 0, num_cpus) == -EINVAL);
+    assert_true(kernel_thread_on_cpu(ctor_fn, 0, UINT32_MAX) == -EINVAL);
     assert_eq(0, task_list_len());
     assert_eq(0, (int)percpu_data[1].nr_running);
     assert_eq(0, (int)percpu_data[0].nr_running);

@@ -129,11 +129,11 @@ static volatile int g_active_move_id;
 static task_t * volatile g_mig_worker_task;
 static spinlock_T g_mig_lock = { .lock = 1UL };
 
-static uint32_t g_sgi_cnt[NR_CPUS];
-static uint32_t g_other_irq_cnt[NR_CPUS];
-static uint32_t g_ap_work_cnt[NR_CPUS];
-static uint32_t g_direct_sched_cnt[NR_CPUS];
-static uint32_t g_last_irq_intid[NR_CPUS];
+static uint32_t g_sgi_cnt[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint32_t g_other_irq_cnt[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint32_t g_ap_work_cnt[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint32_t g_direct_sched_cnt[AARCH64_SCHED_TEST_MAX_CPUS];
+static uint32_t g_last_irq_intid[AARCH64_SCHED_TEST_MAX_CPUS];
 static volatile uint32_t g_bsp_tick_req_seen;
 
 static wait_queue_t g_helper_wq[2];
@@ -180,7 +180,7 @@ static volatile bool g_vm_window_active;
 
 static void mig_reset_window_counters(uint32_t cpu)
 {
-    if (cpu < NR_CPUS) {
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS) {
         __atomic_store_n(&g_sgi_cnt[cpu], 0U, __ATOMIC_RELEASE);
         __atomic_store_n(&g_other_irq_cnt[cpu], 0U, __ATOMIC_RELEASE);
         __atomic_store_n(&g_ap_work_cnt[cpu], 0U, __ATOMIC_RELEASE);
@@ -519,7 +519,7 @@ void aarch64_user_mig_idle_pre_wfi(uint32_t cpu, uint32_t rq_nr)
 void aarch64_user_mig_note_irq(uint32_t intid)
 {
     uint32_t cpu = cpu_id();
-    if (!g_mig_active || cpu >= NR_CPUS)
+    if (!g_mig_active || cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     __atomic_store_n(&g_last_irq_intid[cpu], intid, __ATOMIC_RELAXED);
     if (intid < 16U)
@@ -530,7 +530,7 @@ void aarch64_user_mig_note_irq(uint32_t intid)
 
 void aarch64_user_mig_note_ap_work(uint32_t cpu, uint32_t slot_state)
 {
-    if (!g_mig_active || cpu >= NR_CPUS)
+    if (!g_mig_active || cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     if (slot_state != 0)
         __atomic_fetch_add(&g_ap_work_cnt[cpu], 1U, __ATOMIC_RELAXED);
@@ -539,7 +539,7 @@ void aarch64_user_mig_note_ap_work(uint32_t cpu, uint32_t slot_state)
 void aarch64_user_mig_note_sched_entry(uint32_t cpu, bool is_idle,
                                        uint32_t need_resched)
 {
-    if (!g_mig_active || cpu >= NR_CPUS)
+    if (!g_mig_active || cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     if (cpu == 0 && is_idle && need_resched)
         __atomic_fetch_add(&g_bsp_tick_req_seen, 1U, __ATOMIC_RELEASE);
@@ -551,7 +551,7 @@ void aarch64_user_mig_note_sched_entry(uint32_t cpu, bool is_idle,
 
 void aarch64_user_mig_idle_tick(uint32_t cpu, uint32_t intid)
 {
-    if (!g_mig_active || cpu >= NR_CPUS)
+    if (!g_mig_active || cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     uint32_t real_intid = __atomic_load_n(&g_last_irq_intid[cpu], __ATOMIC_RELAXED);
     if (real_intid == 0)

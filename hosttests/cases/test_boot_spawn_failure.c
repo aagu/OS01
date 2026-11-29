@@ -69,6 +69,7 @@ void vfs_node_put(vfs_node_t *node)
 
 int elf_validate(vfs_node_t *node) { (void)node; return 0; }
 #include <arch/x86_64/elf_image.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* exec.c records the FS install; these tests never exercise a TLS
  * image, so the hook is a no-op. */
@@ -135,7 +136,7 @@ void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)
     task->thread->rip = (uintptr_t)&test_user_entry_sentinel;
 }
 union task_union init_task_union;
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 void enqueue_task(task_t *task, percpu_t *rq) { (void)task; (void)rq; }
 void sched_notify_remote(task_t *tsk) { (void)tsk; }

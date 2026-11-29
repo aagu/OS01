@@ -14,6 +14,7 @@
 #include "../mock/sched_notify_test_runtime.h"
 #include <errno.h>
 #include <setjmp.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* The kick fail-stop: the production loop never returns, so the test
  * escapes through a longjmp from the mock halt. */
@@ -26,7 +27,7 @@ int main(void)
 {
     TEST_SUITE("aarch64 kick delivers SGI4 to an IPI-ready remote target");
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = i;
     num_cpus = 4;
     mock_sched_this_cpu = &percpu_data[0];
@@ -44,7 +45,7 @@ int main(void)
 
     TEST_SUITE("kick requires ipi_ready, NOT scheduler_ok");
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = i;
     num_cpus = 4;
     percpu_data[1].ipi_ready = 1;
@@ -56,7 +57,7 @@ int main(void)
 
     TEST_SUITE("kick to a not-IPI-ready target fail-stops without sending");
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = i;
     num_cpus = 4;
     percpu_data[3].ipi_ready = 0;
@@ -73,7 +74,7 @@ int main(void)
 
     TEST_SUITE("local kick returns without an SGI");
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = i;
     num_cpus = 4;
     percpu_data[0].ipi_ready = 1;

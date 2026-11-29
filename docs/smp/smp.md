@@ -1,6 +1,6 @@
 # SMP — Symmetric Multi-Processing
 
-OS01 supports up to `NR_CPUS=8` CPUs (compile-time limit in `kernel/include/sched/task.h`). The runtime count `num_cpus` is discovered from the MADT. Default QEMU invocation is `-smp 2` (see root `Makefile`).
+OS01 supports a boot-time dynamic CPU count: `num_cpus` is discovered from the firmware topology (x86 MADT, AArch64 DTB/ACPI) and every per-CPU table is sized from it. There is no compile-time CPU cap. Default QEMU invocation is `-smp 2` (see root `Makefile`).
 
 **Scheduling**: EEVDF O(log n) per-CPU rbtree runqueues + `sched_balance()` work stealing. See [docs/sched/scheduler.md](../sched/scheduler.md) and [docs/sched/scheduler-complexity.md](../sched/scheduler-complexity.md).
 
@@ -25,7 +25,7 @@ Phase 8: TSC sync and warp check               cpu.h rdtsc(), smp.c comparison
 |--------|-------|---------|
 | 0 | `self` | Self-pointer (GS:0 loads this) |
 | 8 | `need_resched` | Per-CPU reschedule flag (entry.S reads via `%gs:8`) |
-| 16 | `cpu_id` | Logical CPU number (0..NR_CPUS-1) |
+| 16 | `cpu_id` | Logical CPU number (0..num_cpus-1) |
 | 20 | `arch_processor_id` | APIC ID (x86) / MPIDR_EL1 (aarch64) |
 | 24 | `online` | Runtime online: 1 only after the CPU ITSELF published its local-init completion (release); construction leaves it 0 — see BOOT-1 contracts below |
 | 28 | `scheduler_ok` | Per-CPU guard (schedule() returns before this is set) |
@@ -53,8 +53,8 @@ Access via:
 `kernel/intr/apic/acpi.c` — MADT parser in `parse_madt()`:
 - Type 0 (LAPIC): 8-bit APIC ID, 8-bit ACPI processor ID, 32-bit flags (bit 0 = enabled)
 - Type 9 (x2APIC): 32-bit APIC ID, 32-bit ACPI processor UID (ACPI 5.0+)
-- `MAX_LAPICS` is defined as `NR_CPUS` — single knob in `cpu.h` for the supported CPU count
-- Overflow prints `DROPPED (table full, bump NR_CPUS)` rather than silently failing
+- The LAPIC table is allocated from the first-pass MADT count (no compile-time `MAX_LAPICS`)
+- An over-capacity topology fails closed before the AP boot stage rather than silently truncating
 
 Enumeration flow in `kernel_main()`:
 ```c
@@ -279,7 +279,7 @@ Called by `schedule()` **before** `pick_eevdf()` on the local CPU:
 
 ### Per-CPU TSS
 
-`init_tss[NR_CPUS]` with each CPU holding `percpu.tss = &init_tss[cpu]`. The GDT TSS descriptor is updated per CPU in `ap_entry()`. This eliminates the old race where two CPUs would clobber each other's `rsp0`.
+Each AP gets its own GDT and dynamically allocated TSS (`percpu.tss_hw = &ap_tss[cpu]`); the BSP keeps `TSS64_Table`. This eliminates the old race where two CPUs would clobber each other's `rsp0`.
 
 ## TSC sync
 
@@ -329,7 +329,7 @@ The Makefile does NOT track header dependencies. After changing any struct defin
 
 ### 自洽性检查
 
-`arch_smp_status_consistent()` 校验快照是否自洽：置位数 == `online`、`online` <= `requested`、置位不越过 `requested` 指定的 CPU 范围。`requested >= 64` 时位掩码无法表达 CPU 上界，该项检查跳过（`NR_CPUS` = 8，实际不触发）。
+`arch_smp_status_consistent()` 校验快照是否自洽：置位数 == `online`、`online` <= `requested`、置位不越过 `requested` 指定的 CPU 范围。`requested >= 64` 时按 64 位字窗口逐字统计，最后一个字按 `requested` 的余数掩码单独校验。
 
 **刻意不使用 `__builtin_popcountll`**：x86_64 内核 freestanding 且无 `-mpopcnt`，clang 会把 popcount 降级成 `__popcountdi2` libcall，而 compiler-rt 对内核是 opt-in、`runtime/builtins/` 不含 popcount——那是链接期事故。改用逐位清点的 `arch_smp_popcount64()`，对两架构同时 freestanding 安全。
 

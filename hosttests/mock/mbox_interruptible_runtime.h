@@ -26,6 +26,7 @@
 
 #include <list.h>
 #include <config/limits.h>
+#include "test_cpu_capacity.h"
 
 #define TASK_RUNNING         0
 #define TASK_INTERRUPTIBLE   1
@@ -81,7 +82,7 @@ typedef struct timer {
 } timer_t;
 
 extern uint64_t volatile jiffies;
-extern percpu_t percpu_data[NR_CPUS];
+extern percpu_t percpu_data[TEST_MAX_CPUS];
 extern spinlock_T task_list_lock;
 extern task_t *mock_current;
 #define current mock_current

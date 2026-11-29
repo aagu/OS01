@@ -31,10 +31,11 @@
 #include <string.h>
 #include <arch/aarch64/ap_work.h>
 #include "../mock/ap_work_test_runtime.h"   /* P2: percpu mock + kick spy decls */
+#include "../mock/test_cpu_capacity.h"
 
 /* ── mock runtime（ap_work_test_runtime.h 声明，这里给实现） ── */
 
-ap_work_mock_percpu_t percpu_data[NR_CPUS];
+ap_work_mock_percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 8;
 int mock_kick_calls;
 unsigned mock_kicked_cpu;
@@ -128,7 +129,7 @@ static void mock_reset(void)
      * P2: every mock CPU's IPI channel is live by default — the
      * admission tests below clear it explicitly. */
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t cpu = 0; cpu < NR_CPUS; cpu++) {
+    for (uint32_t cpu = 0; cpu < num_cpus; cpu++) {
         percpu_data[cpu].cpu_id = cpu;
         percpu_data[cpu].ipi_ready = 1;
         __atomic_store_n(&ap_work[cpu].state, AP_WORK_IDLE,
@@ -298,7 +299,7 @@ static void test_submit_admission(void)
     TEST_SUITE("submit to an out-of-range cpu fail-stops");
     if (setjmp(halt_jb) == 0) {
         halt_armed = 1;
-        ap_work_submit(NR_CPUS, 1, WORK_BARRIER, 0, 0);
+        ap_work_submit(num_cpus, 1, WORK_BARRIER, 0, 0);
         halt_armed = 0;
         assert_true(0);
     }
@@ -311,7 +312,7 @@ int main(void)
     /* P3: the production slot table is heap-allocated now — size it for
      * the mock topology before any case runs (one-shot, matching the
      * boot-time call in arch_boot_percpu). */
-    assert_eq(0, ap_work_init(NR_CPUS));
+    assert_eq(0, ap_work_init(num_cpus));
 
     test_read64_roundtrip();
     test_seq_guard_and_second_submit();

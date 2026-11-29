@@ -12,7 +12,7 @@
  *   1. local notify: no arch hook, no need_resched write.
  *   2. remote notify: need_resched published BEFORE the hook fires;
  *      the hook receives the target cpu.
- *   3. invalid target (>= NR_CPUS): refused, nothing published.
+ *   3. invalid target (>= num_cpus): refused, nothing published.
  *   4. not-ready target (beyond num_cpus / offline / scheduler_ok==0):
  *      refused, nothing published.
  *   5. blocker_wait with the scan policy closed: -EOPNOTSUPP, the
@@ -109,8 +109,8 @@ static void suite_notify_invalid(void)
 {
     TEST_SUITE("invalid notify target is refused without publication");
     sched_notify_reset();
-    sched_notify_remote_cpu(NR_CPUS);
-    sched_notify_remote_cpu(NR_CPUS + 7);
+    sched_notify_remote_cpu(num_cpus);
+    sched_notify_remote_cpu(UINT32_MAX);
     assert_eq(0, mock_arch_notify_calls);
     assert_eq(0, (int)percpu_data[0].need_resched);
     assert_true(mock_log_err_calls >= 2);

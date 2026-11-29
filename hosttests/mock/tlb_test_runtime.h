@@ -1,3 +1,4 @@
+#include "test_cpu_capacity.h"
 /* hosttests/mock/tlb_test_runtime.h
  *
  * Host-only runtime surface for compiling the PRODUCTION
@@ -9,7 +10,7 @@
  * needs.  MUST be -included BEFORE any kernel header.
  *
  * Symbols supplied by the test TU (not here):
- *   - percpu_data[NR_CPUS], num_cpus     (test-controlled state)
+ *   - percpu_data[TEST_MAX_CPUS], num_cpus     (test-controlled state)
  *   - tlb_shootdown_panic() override     (longjmp capture; overrides the
  *                                         weak default in tlb.c)
  *   - mock ipi_broadcast()               (records the last mask/vector)
@@ -60,7 +61,7 @@ typedef struct percpu {
     uint32_t tlb_ack_gen;
 } percpu_t;
 
-extern percpu_t percpu_data[NR_CPUS];
+extern percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 
 static inline percpu_t *this_cpu(void) { return &percpu_data[0]; }

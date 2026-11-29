@@ -40,6 +40,7 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "../mock/test_cpu_capacity.h"
 
 static uint64_t _bm_words[32];
 static int _bm_idx;
@@ -62,7 +63,7 @@ void __wrap_schedule(void)
     for (int i = 0; i < mock_lock_log_count; ++i) {
         if (mock_lock_log_addr[i] == &task_list_lock)
             tl += mock_lock_log_is_lock[i] ? 1 : -1;
-        for (unsigned c = 0; c < NR_CPUS; ++c)
+        for (unsigned c = 0; c < TEST_MAX_CPUS; ++c)
             if (mock_lock_log_addr[i] == &percpu_data[c].rq_lock)
                 rq += mock_lock_log_is_lock[i] ? 1 : -1;
     }
@@ -90,7 +91,7 @@ static bool check_cb(task_t *waiter)
     for (int i = 0; i < mock_lock_log_count; ++i) {
         if (mock_lock_log_addr[i] == &task_list_lock)
             tl += mock_lock_log_is_lock[i] ? 1 : -1;
-        for (unsigned c = 0; c < NR_CPUS; ++c)
+        for (unsigned c = 0; c < TEST_MAX_CPUS; ++c)
             if (mock_lock_log_addr[i] == &percpu_data[c].rq_lock) {
                 rq += mock_lock_log_is_lock[i] ? 1 : -1;
                 if (mock_lock_log_is_lock[i]) cb_rq_acquires++;

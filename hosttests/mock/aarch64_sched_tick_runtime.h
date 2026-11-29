@@ -1,3 +1,4 @@
+#include "test_cpu_capacity.h"
 /* Host-only runtime surface for compiling the REAL
  *   kernel/arch/aarch64/platform/time.c   (the CNTP backend)
  *   kernel/arch/aarch64/cpu/sched_tick.c  (the per-CPU scheduler tick)
@@ -180,7 +181,7 @@ typedef struct mock_percpu {
 
 #define percpu_t mock_percpu_t
 
-extern mock_percpu_t percpu_data[NR_CPUS];
+extern mock_percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 
 /* ── CPU identity / current task ───────────────────────────────── */
@@ -303,8 +304,8 @@ void aarch64_timer_mock_reset(void);
 #include <stdio.h>
 #include <string.h>
 
-mock_percpu_t percpu_data[NR_CPUS];
-uint32_t num_cpus = NR_CPUS;
+mock_percpu_t percpu_data[TEST_MAX_CPUS];
+uint32_t num_cpus = TEST_MAX_CPUS;
 mock_percpu_t *mock_sched_this_cpu;
 task_t *mock_sched_current;
 int mock_current_reads;

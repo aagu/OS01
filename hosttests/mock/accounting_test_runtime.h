@@ -1,3 +1,4 @@
+#include "test_cpu_capacity.h"
 /* Host-only runtime surface for compiling the REAL
  * kernel/sched/accounting.c (monitor plan Task 2).
  *
@@ -12,7 +13,7 @@
  *     test-controlled cpu_id() / percpu_data[] / current.
  *   - TEST TU (test_monitor_accounting.c): FRAMEWORK_INC preincludes
  *     test_platform.h FIRST (its TEST_PLATFORM_H guard is then set and
- *     its NR_CPUS / spinlock stubs with the poll_test_spinlock_acquire
+ *     its TEST_MAX_CPUS / spinlock stubs with the poll_test_spinlock_acquire
  *     observation hook / percpu_t are reused); this header then only
  *     adds the task_t fixture type and the test-control externs.
  */
@@ -43,7 +44,7 @@ typedef struct task_struct {
 
 #ifdef TEST_PLATFORM_H
 /* ── Test TU: platform surface already provided by test_platform.h ──
- * (NR_CPUS, spinlock_T + spin_* stubs, percpu_t with scheduler_ok /
+ * (TEST_MAX_CPUS, spinlock_T + spin_* stubs, percpu_t with scheduler_ok /
  * online / idle fields, extern uint32_t num_cpus).  Only the control
  * externs are needed here. */
 extern volatile uint32_t accounting_test_cpu;
@@ -98,7 +99,7 @@ typedef struct {
     int64_t  tsc_offset;
 } percpu_t;
 
-extern percpu_t percpu_data[NR_CPUS];
+extern percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 
 /* Which CPU the production code believes it is running on. */

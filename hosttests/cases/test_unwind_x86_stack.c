@@ -22,6 +22,7 @@
 #include <arch/unwind.h>
 #include <arch/x86_64/unwind.h>
 #include <arch/x86_64/tss.h>
+#include "../mock/test_cpu_capacity.h"
 
 extern const char x86_unwind_load_next_fp[];
 extern const char x86_unwind_load_ret_pc[];
@@ -40,9 +41,9 @@ __asm__(
     "    .space 8\n"
 );
 
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
-uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 unsigned int TSS64_Table[26] __attribute__((aligned(16)));
 struct tss_struct init_tss;
 static struct x86_ap_boot_state ap_state;

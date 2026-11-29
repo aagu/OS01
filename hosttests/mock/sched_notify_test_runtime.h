@@ -38,6 +38,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <lib/cpumask.h>
+#include "test_cpu_capacity.h"
 #include <errno.h>
 #include <string.h>
 
@@ -554,7 +555,7 @@ void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
     mock_broadcast_mask = m;
     if (m && (m & (m - 1)) == 0) {
         unsigned c = __builtin_ctzll(m);
-        if (c < NR_CPUS)
+        if (c < TEST_MAX_CPUS)
             mock_broadcast_need_at_call = percpu_data[c].need_resched;
     }
 }
@@ -564,7 +565,7 @@ void ipi_send_logical(uint32_t vector, uint32_t cpu)
     mock_ipi_broadcast_calls++;
     mock_broadcast_vector = vector;
     mock_broadcast_mask = (cpu < 64u) ? (1ULL << cpu) : 0ULL;
-    if (cpu < NR_CPUS)
+    if (cpu < TEST_MAX_CPUS)
         mock_broadcast_need_at_call = percpu_data[cpu].need_resched;
 }
 
@@ -592,7 +593,7 @@ void arch_sched_notify_remote(unsigned cpu)
 {
     mock_arch_notify_calls++;
     mock_arch_notified_cpu = cpu;
-    if (cpu < NR_CPUS)
+    if (cpu < TEST_MAX_CPUS)
         mock_arch_notify_need_at_hook = percpu_data[cpu].need_resched;
 }
 bool arch_sched_scan_blockers(void)

@@ -25,7 +25,7 @@
 
 /* ── Production environment doubles ── */
 uint32_t num_cpus = 0;
-uint32_t __boot_percpu_max = 8; /* NR_CPUS during P2 */
+uint32_t __boot_percpu_max = 8; /* the P2 8-core compile-time cap */
 static percpu_t mock_percpu_data[8];
 percpu_t *percpu_data = mock_percpu_data;
 int percpu_alloc_table(uint32_t n) { (void)n; return 0; }

@@ -131,8 +131,8 @@ static uint32_t ipi_vector_to_sgi(uint32_t vector)
 }
 
 /* Logical CPU bitmask → GIC target byte: OR of the cached per-CPU
- * target bytes. Bits beyond the table are dropped (same capacity as
- * NR_CPUS on every current build) and reported via the weak
+ * target bytes. Bits beyond the dynamically allocated table are
+ * dropped and reported via the weak
  * ipi_warn_mask_bit_out_of_range hook (M7.3). */
 static uint8_t logical_to_gic_targets(const cpumask_t *mask)
 {

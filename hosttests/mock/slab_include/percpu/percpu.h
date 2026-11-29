@@ -1,3 +1,4 @@
+#include "../../test_cpu_capacity.h"
 /* test/mock/slab_include/percpu/percpu.h — host shadow of
  * kernel/include/percpu/percpu.h for compiling the REAL
  * kernel/memory/slab.c in the host test suite (test_slab_idempotent_reservation,
@@ -11,7 +12,7 @@
  * The only symbols slab.c consumes from the percpu surface are:
  *   - percpu_t  (with the `online` field — slab.c branches on
  *                percpu_data[0].online to skip locking in early boot)
- *   - percpu_t percpu_data[NR_CPUS]
+ *   - percpu_t percpu_data[TEST_MAX_CPUS]
  *   - uint32_t cpu_id(void)
  *
  * This shadow provides exactly that minimal surface. The host test
@@ -50,7 +51,7 @@ typedef struct percpu {
  * only ever included by the slab test TUs (slab_production.o +
  * test_slab_idempotent_reservation.o + test_slab_basic_x86_count.o),
  * and a single definition across all of them satisfies the link. */
-percpu_t percpu_data[NR_CPUS];
+percpu_t percpu_data[TEST_MAX_CPUS];
 
 /* slab.c only calls cpu_id() under percpu_data[0].online, so the
  * stub return value doesn't matter for the suite's invariants. */

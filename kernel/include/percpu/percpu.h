@@ -64,7 +64,7 @@ typedef struct percpu {
     uint64_t self;              // offset 0: self-pointer (GS:0 loads this)
     uint64_t need_resched;      // offset 8: per-CPU reschedule flag
     // ── C-only fields ──
-    uint32_t cpu_id;            // logical CPU ID (0 .. NR_CPUS-1)
+    uint32_t cpu_id;            // logical CPU ID (0 .. num_cpus-1)
     uint32_t arch_processor_id; // APIC ID (x86) / MPIDR_EL1 (aarch64)
     uint32_t online;            // 1 when CPU is fully initialized
     uint32_t scheduler_ok;      // per-CPU scheduler_initialized guard
@@ -144,11 +144,11 @@ _Static_assert(sizeof(percpu_t) == PERCPU_DATA_SIZE,
 // Dynamic per-CPU table (initially points to static 1-slot bsp_boot_percpu)
 extern percpu_t *percpu_data;
 
-// Number of CPUs actually discovered from MADT (≤ NR_CPUS).
+// Number of CPUs actually discovered from the firmware topology.
 // Published by x86_64_boot_percpu() (kernel/arch/x86_64/smp/boot.c)
 // AFTER percpu_install_gs(0) on the BSP, so num_cpus != 0 doubles as
 // the BSP GS-readiness gate used by kernel/driver/keyboard.c.  All
-// runtime loops should iterate over num_cpus, not NR_CPUS.
+// runtime loops must iterate over num_cpus.
 extern uint32_t num_cpus;
 
 // ── Per-CPU accessors ──────────────────────────────

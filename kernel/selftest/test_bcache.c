@@ -38,6 +38,9 @@
 #define BC_WAIT_TICKS 500                       // 5 s at the 100 Hz tick
 #define BC_SECTORS    (BCACHE_BUFS + 40)
 #define BC_KEY_STALL  30
+/* Instrumentation capacity for the per-CPU gate array; the admitted
+ * topology (num_cpus) is the loop bound. */
+#define SELFTEST_MAX_CPUS 256u
 #define BC_KEY_FLUSH  20
 #define BC_KEY_EXH    BCACHE_BUFS               // first beyond-the-pool key
 
@@ -110,7 +113,7 @@ static struct {
     const volatile int *flag;
     int expected;
     uint64_t deadline;
-} bc_gate[NR_CPUS];
+} bc_gate[SELFTEST_MAX_CPUS];
 
 static bool control_ready(task_t *waiter)
 {
@@ -430,12 +433,12 @@ int test_bcache_smp_coherence(void)
 {
     arch_irq_state_t flags = arch_local_irq_save();
     unsigned hcpu = cpu_id(), peer;
-    for (peer = 0; peer < num_cpus && peer < NR_CPUS; peer++)
+    for (peer = 0; peer < num_cpus; peer++)
         if (peer != hcpu &&
             __atomic_load_n(&percpu_data[peer].online, __ATOMIC_ACQUIRE) &&
             percpu_data[peer].scheduler_ok)
             break;
-    if (peer >= num_cpus || peer >= NR_CPUS) {
+    if (peer >= num_cpus) {
         serial_printk("[selftest] bcache_smp_coherence FAIL (requires two scheduler-ready CPUs)\n");
         arch_local_irq_restore(flags);
         return -1;

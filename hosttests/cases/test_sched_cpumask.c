@@ -38,7 +38,7 @@ static int dummy_prepare(task_t *tsk, void *arg)
 static void setup_env(uint32_t ncpus)
 {
     switch_tail_reset();
-    num_cpus = ncpus;
+    assert_eq(0, mock_set_num_cpus(ncpus));
     percpu_data[0].online = 1;
     percpu_data[0].scheduler_ok = 1;
     init_task_union.task.thread = &init_thread;

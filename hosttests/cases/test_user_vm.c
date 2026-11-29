@@ -33,6 +33,7 @@
 #include <memory/vmm.h>
 #include <memory/shared_backing.h>
 #include <uapi/syscall.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* Host pthread prototypes (avoiding the libc pthread.h shadow) — same
  * pattern as test_usb_msc.c. */
@@ -3554,7 +3555,7 @@ int main(void)
     /* P3 (remove-nr-cpus): the production transaction layer allocates
      * its per-CPU IRQ-depth table at boot; size it once here so the
      * irq_enter/leave cases exercise the REAL nesting counter. */
-    if (aarch64_user_vm_percpu_init(NR_CPUS) != 0)
+    if (aarch64_user_vm_percpu_init(TEST_MAX_CPUS) != 0)
         return 2;
 
     RUN_ALL_TESTS();

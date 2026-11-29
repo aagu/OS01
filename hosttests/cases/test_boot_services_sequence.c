@@ -23,6 +23,7 @@
 #include <core/boot_failure.h>
 #include <setjmp.h>
 #include <string.h>
+#include "../mock/test_cpu_capacity.h"
 
 #define MAX_SEQ_TRACE 32
 static char seq_trace[MAX_SEQ_TRACE][32];
@@ -81,7 +82,7 @@ char _data = 0;
 char _rodata = 0;
 uint64_t _stack_start = 0x600000;
 
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 task_t *host_test_current = &init_task_union.task;
 

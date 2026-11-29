@@ -3,13 +3,12 @@
 
 Validates:
 1. Single source of truth for compile-time capacity limits in kernel/include/config/limits.h.
-2. NR_CPUS defined exclusively in config/limits.h for production code.
-3. AARCH64_BOOT_MAX_CPUS and AARCH64_BOOT_CAPACITY are retired (the AP
-   boot descriptor publishes the admitted CPU count; per-CPU boot-time
-   storage follows the actual topology).
-4. .gitignore does not ignore normal .S assembly source files (verified via --no-index).
-5. Source tree is free of stray build artifacts (.o, .bin, .elf, .d).
-6. kernel/Makefile ALL_DEPS collects C, ASM, and trampoline depfiles.
+2. NR_CPUS is retired: no '#define NR_CPUS' may appear in production
+   (kernel/, boot/) or host mock code. CPU capacity follows the firmware
+   topology at boot (num_cpus), never a compile-time macro.
+3. .gitignore does not ignore normal .S assembly source files (verified via --no-index).
+4. Source tree is free of stray build artifacts (.o, .bin, .elf, .d).
+5. kernel/Makefile ALL_DEPS collects C, ASM, and trampoline depfiles.
 """
 
 from __future__ import annotations
@@ -20,11 +19,6 @@ import re
 import subprocess
 import sys
 from typing import List, Tuple
-
-# Whitelisted mock files permitted to define a custom/single-core NR_CPUS
-ALLOWED_MOCK_NR_CPUS_EXCEPTIONS = {
-    "hosttests/mock/pmm_boot_include/percpu/percpu.h",
-}
 
 # Directories in source tree to check for stray build artifacts
 SOURCE_SCAN_DIRS = [
@@ -64,9 +58,12 @@ def check_config_limits(repo_root: Path) -> List[str]:
 
     content = limits_h.read_text(encoding="utf-8")
 
-    # NR_CPUS single source
-    if not re.search(r"^\s*#\s*define\s+NR_CPUS\s+8\b", content, re.MULTILINE):
-        errors.append(f"{limits_h.relative_to(repo_root)}: must define '#define NR_CPUS 8'")
+    # NR_CPUS is retired: CPU capacity is a boot-time topology property.
+    if re.search(r"^\s*#\s*define\s+NR_CPUS\b", content, re.MULTILINE):
+        errors.append(
+            f"{limits_h.relative_to(repo_root)}: NR_CPUS is retired "
+            "(CPU capacity follows num_cpus at boot); remove the #define"
+        )
 
     # OS01_NOFILE_CAPACITY
     if not re.search(r"^\s*#\s*define\s+OS01_NOFILE_CAPACITY\s+16\b", content, re.MULTILINE):
@@ -79,11 +76,16 @@ def check_config_limits(repo_root: Path) -> List[str]:
     return errors
 
 
-def check_nr_cpus_definitions(repo_root: Path) -> List[str]:
+def check_nr_cpus_retired(repo_root: Path) -> List[str]:
+    """NR_CPUS is retired: forbid '#define NR_CPUS' in production and mocks.
+
+    Kernel capacity is published at boot from the firmware topology
+    (num_cpus). Host fixtures that need a compile-time storage bound must
+    use a test-owned name (TEST_MAX_CPUS), never the retired kernel macro.
+    """
     errors = []
     nr_cpus_pattern = re.compile(r"^\s*#\s*define\s+NR_CPUS\b", re.MULTILINE)
 
-    # 1. Search kernel/ and boot/
     for base_dir in ["kernel", "boot"]:
         search_path = repo_root / base_dir
         if not search_path.is_dir():
@@ -92,27 +94,6 @@ def check_nr_cpus_definitions(repo_root: Path) -> List[str]:
             if not path.is_file() or path.suffix not in (".h", ".c", ".S"):
                 continue
             rel = path.relative_to(repo_root)
-            if rel.as_posix() == "kernel/include/config/limits.h":
-                continue
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError as err:
-                errors.append(f"Failed to read {rel}: {err}")
-                continue
-
-            for match in nr_cpus_pattern.finditer(text):
-                line_no = text.count("\n", 0, match.start()) + 1
-                errors.append(f"{rel}:{line_no}: duplicate/redundant '#define NR_CPUS' in production tree")
-
-    # 2. Search hosttests/mock/
-    mock_dir = repo_root / "hosttests" / "mock"
-    if mock_dir.is_dir():
-        for path in mock_dir.rglob("*"):
-            if not path.is_file() or path.suffix not in (".h", ".c"):
-                continue
-            rel = path.relative_to(repo_root).as_posix()
-            if rel in ALLOWED_MOCK_NR_CPUS_EXCEPTIONS:
-                continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError as err:
@@ -122,36 +103,28 @@ def check_nr_cpus_definitions(repo_root: Path) -> List[str]:
             for match in nr_cpus_pattern.finditer(text):
                 line_no = text.count("\n", 0, match.start()) + 1
                 errors.append(
-                    f"{rel}:{line_no}: unapproved '#define NR_CPUS' in mock. "
-                    "Mocks should #include <config/limits.h> unless listed in ALLOWED_MOCK_NR_CPUS_EXCEPTIONS."
+                    f"{rel}:{line_no}: '#define NR_CPUS' is retired in production "
+                    "(CPU capacity follows num_cpus at boot); remove the #define"
                 )
 
-    return errors
+    mock_dir = repo_root / "hosttests" / "mock"
+    if mock_dir.is_dir():
+        for path in mock_dir.rglob("*"):
+            if not path.is_file() or path.suffix not in (".h", ".c"):
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError as err:
+                errors.append(f"Failed to read {rel}: {err}")
+                continue
 
-
-def check_aarch64_aliases(repo_root: Path) -> List[str]:
-    errors = []
-
-    dtb_h = repo_root / "kernel" / "include" / "arch" / "aarch64" / "dtb.h"
-    if dtb_h.is_file():
-        content = dtb_h.read_text(encoding="utf-8")
-        # P4 Task 12: the compile-time capacity alias is retired.
-        if re.search(r"^\s*#\s*define\s+AARCH64_BOOT_MAX_CPUS\b", content, re.MULTILINE):
-            errors.append(
-                f"{dtb_h.relative_to(repo_root)}: AARCH64_BOOT_MAX_CPUS is retired "
-                "(boot-time storage follows the actual topology); remove the #define"
-            )
-
-    boot_offsets_h = repo_root / "kernel" / "include" / "arch" / "aarch64" / "boot_offsets.h"
-    if boot_offsets_h.is_file():
-        content = boot_offsets_h.read_text(encoding="utf-8")
-        # P4 Task 10: the compile-time capacity alias is retired; the
-        # low-address AP boot descriptor publishes the admitted count.
-        if re.search(r"^\s*#\s*define\s+AARCH64_BOOT_CAPACITY\b", content, re.MULTILINE):
-            errors.append(
-                f"{boot_offsets_h.relative_to(repo_root)}: AARCH64_BOOT_CAPACITY is retired "
-                "(use the aarch64_ap_boot_desc cpu_count); remove the #define"
-            )
+            for match in nr_cpus_pattern.finditer(text):
+                line_no = text.count("\n", 0, match.start()) + 1
+                errors.append(
+                    f"{rel}:{line_no}: '#define NR_CPUS' is retired; "
+                    "host fixtures should use a test-owned capacity bound (TEST_MAX_CPUS)"
+                )
 
     return errors
 
@@ -241,8 +214,7 @@ def run_audit(repo_root: Path) -> int:
     all_errors: List[str] = []
 
     all_errors.extend(check_config_limits(repo_root))
-    all_errors.extend(check_nr_cpus_definitions(repo_root))
-    all_errors.extend(check_aarch64_aliases(repo_root))
+    all_errors.extend(check_nr_cpus_retired(repo_root))
     all_errors.extend(check_gitignore_and_tracking(repo_root))
     all_errors.extend(check_source_tree_hygiene(repo_root))
     all_errors.extend(check_kernel_makefile_deps(repo_root))

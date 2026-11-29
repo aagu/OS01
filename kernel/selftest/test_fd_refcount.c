@@ -336,13 +336,13 @@ int test_fd_refcount(void)
 {
     arch_irq_state_t flags = arch_local_irq_save();
     unsigned reader_cpu = cpu_id(), peer;
-    for (peer = 0; peer < num_cpus && peer < NR_CPUS; peer++) {
+    for (peer = 0; peer < num_cpus; peer++) {
         if (peer != reader_cpu &&
             __atomic_load_n(&percpu_data[peer].online, __ATOMIC_ACQUIRE) &&
             percpu_data[peer].scheduler_ok)
             break;
     }
-    if (peer >= num_cpus || peer >= NR_CPUS) {
+    if (peer >= num_cpus) {
         serial_printk("[selftest] fd_refcount FAIL (requires two scheduler-ready CPUs)\n");
         arch_local_irq_restore(flags);
         return -1;  // never claim SMP coverage on one CPU

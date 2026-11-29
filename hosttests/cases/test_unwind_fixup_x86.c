@@ -22,10 +22,11 @@
 #include <arch/unwind.h>
 #include <arch/x86_64/unwind.h>
 #include <arch/x86_64/tss.h>
+#include "../mock/test_cpu_capacity.h"
 
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
-uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 unsigned int TSS64_Table[26];
 struct tss_struct init_tss;
 union task_union init_task_union;

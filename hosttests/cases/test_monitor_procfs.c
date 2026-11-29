@@ -56,6 +56,7 @@
 /* Included explicitly because the test TU does not preinclude it; the
  * production TUs get it via -include on the Makefile rule. */
 #include "../mock/procfs_test_runtime.h"
+#include "../mock/test_cpu_capacity.h"
 
 /* ── Controlled runtime surface (declared in procfs_test_runtime.h) ── */
 
@@ -67,7 +68,7 @@ uint64_t procfs_test_now_ns_storage;
 /* P3 §3.3.3: build_stat() sizes /proc/stat by the published CPU count.
  * Keep the fixture at the compile-time scale so the existing node-read
  * byte expectations are unchanged. */
-uint32_t num_cpus = NR_CPUS;
+uint32_t num_cpus = 8;
 
 /* Controlled monotonic clock for the production objects (identity.c
  * start_ns, snapshot sample times). */
@@ -114,11 +115,11 @@ void pmm_get_stats(struct pmm_stats *out)
     *out = test_pmm_stats;
 }
 
-static struct cpu_usage_snapshot acct_snap[NR_CPUS];
+static struct cpu_usage_snapshot acct_snap[TEST_MAX_CPUS];
 
 int sched_accounting_read(unsigned cpu, struct cpu_usage_snapshot *out)
 {
-    if (!out || cpu >= NR_CPUS)
+    if (!out || cpu >= num_cpus)
         return -EINVAL;
     *out = acct_snap[cpu];
     return 0;
@@ -459,7 +460,7 @@ static TEST_FUNC(test_status_format)
 /* ── 4. stat format + flexible-tail capacity ─────────────────────────
  * The snapshot tail is a flexible array now (§3.3.3); the fixture owns
  * 65 real trailing slots and checks capacity + buffer boundaries instead
- * of the old "ncpu > NR_CPUS is rejected" rule. */
+ * of the old "ncpu > fixed capacity is rejected" rule. */
 #define STAT_TEST_SLOTS 65u
 
 static struct procfs_stat_snap *stat_snap_alloc(uint32_t slots)
@@ -495,13 +496,13 @@ static TEST_FUNC(test_stat_format)
     assert_true(strstr(buf,
         "cpu1:\tonline=1 valid=0 epoch=0 busy=0 idle=0\n") != NULL);
 
-    /* Every slot up to the compile-time scale renders. */
-    s->ncpu = NR_CPUS;
+    /* Every slot up to the eight-core fixture scale renders. */
+    s->ncpu = 8u;
     n = procfs_fmt_stat(s, buf, sizeof(buf));
     assert_true(n > 0);
     buf[n] = '\0';
     char key[32];
-    snprintf(key, sizeof(key), "cpu%u:", (unsigned)(NR_CPUS - 1));
+    snprintf(key, sizeof(key), "cpu%u:", 7u);
     assert_true(strstr(buf, key) != NULL);
 
     assert_eq(procfs_fmt_stat(s, buf, 8), -EOVERFLOW);
@@ -564,7 +565,7 @@ static TEST_FUNC(test_thermal_weak_defaults_and_reason_table)
     assert_eq(s.sampled_ns, 55555);
 
     /* Out-of-range CPU: weak default, no cache access */
-    thermal_read(NR_CPUS, &s);
+    thermal_read(num_cpus, &s);
     assert_eq(s.state, THERMAL_UNSUPPORTED);
     assert_eq(s.reason, THERMAL_REASON_BACKEND_UNAVAILABLE);
 

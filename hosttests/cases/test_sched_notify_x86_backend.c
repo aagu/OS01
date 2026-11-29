@@ -12,6 +12,7 @@
 #include "test_framework.h"
 #include "../mock/sched_notify_test_runtime.h"
 #include <errno.h>
+#include "../mock/test_cpu_capacity.h"
 
 int mock_ipi_send_calls;
 uint32_t mock_ipi_dest_apic_id;
@@ -27,7 +28,7 @@ int main(void)
 {
     TEST_SUITE("x86 notify backend targets arch_processor_id on 0x41");
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = i;
     num_cpus = 3;
     percpu_data[2].arch_processor_id = 9;   /* APIC id != logical id */
@@ -46,9 +47,9 @@ int main(void)
         num_cpus = 4;
         arch_kthread_default_mask(&out);
         assert_eq(0xFULL, word);
-        num_cpus = NR_CPUS;
+        num_cpus = 8;
         arch_kthread_default_mask(&out);
-        assert_eq(((1ULL << NR_CPUS) - 1ULL), word);
+        assert_eq(0xFFULL, word);
     }
 
     TEST_SUITE("x86 scan policy is unconditional");

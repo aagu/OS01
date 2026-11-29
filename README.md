@@ -5,7 +5,7 @@ Craton (formerly OS01) is a mature hobby x86_64 operating system built entirely 
 ## Quick facts
 
 - **Architecture:** x86_64, UEFI boot, higher-half kernel (`0xffff800000000000`)
-- **SMP:** Symmetric multi-processing (NR_CPUS=8, default `-smp 2`)
+- **SMP:** Symmetric multi-processing (boot-time dynamic CPU count from MADT/DTB; no compile-time cap, default `-smp 2`)
 - **Memory:** 2MB huge pages, PMM+VMM+Slab allocator, COW fork, mmap/mprotect/munmap
 - **Scheduler:** Preemptive round-robin with CPU affinity, global task list
 - **Interrupts:** APIC/IOAPIC/LAPIC timer, IPI (TLB shootdown + resched), 8259A PIC fallback

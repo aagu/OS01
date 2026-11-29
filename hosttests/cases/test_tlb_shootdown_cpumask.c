@@ -18,9 +18,10 @@
 #include <lib/cpumask.h>
 #include <memory/tlb.h>
 #include <arch/aarch64/smp_boot_core.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* ── Production environment doubles ── */
-percpu_t percpu_data[NR_CPUS];
+percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 1;
 uint64_t tlb_mock_cycles = 0;
 uint32_t tlb_mock_local_flushes = 0;
@@ -100,9 +101,9 @@ static void mock_relax(void *ctx)
 static void reset_tlb_env(uint32_t ncpus)
 {
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = i;
-    num_cpus = ncpus;
+    assert_eq(0, mock_set_num_cpus(ncpus));
     tlb_mock_cycles = 0;
     tlb_mock_local_flushes = 0;
     ipi_calls = 0;

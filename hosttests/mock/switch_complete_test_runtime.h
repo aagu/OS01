@@ -38,6 +38,7 @@
 #include <stdbool.h>
 #include <lib/cpumask.h>
 #include <rbtree.h>
+#include "test_cpu_capacity.h"
 
 /* IRQ/scheduler spies for the production kthread_yield() wrapper. */
 #ifndef _ARCH_IRQ_H
@@ -249,7 +250,7 @@ struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
 /* Both TUs must name this type `percpu_t` with the SAME layout. */
 #define percpu_t mock_percpu_t
 
-extern mock_percpu_t percpu_data[NR_CPUS];
+extern mock_percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 extern spinlock_T task_list_lock;
 extern union task_union init_task_union;
@@ -420,7 +421,7 @@ void *mock_kmalloc_live[16];
 size_t mock_kmalloc_live_size[16];
 
 /* percpu / globals the production objects reference. */
-mock_percpu_t percpu_data[NR_CPUS];
+mock_percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 1;
 #ifndef SWITCH_COMPLETE_WITH_PROD_CORE
 spinlock_T task_list_lock;
@@ -496,7 +497,7 @@ void mock_record_lock_op(spinlock_T *l, int is_lock)
     }
 #ifdef SWITCH_COMPLETE_WITH_PROD_CORE
     if (!is_lock && mock_poison_prev_on_rq_unlock) {
-        for (uint32_t i = 0; i < NR_CPUS; i++) {
+        for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
             if (l == &percpu_data[i].rq_lock) {
                 task_t *p = mock_poison_prev_on_rq_unlock;
                 mock_poison_prev_on_rq_unlock = NULL;
@@ -796,7 +797,7 @@ void switch_tail_reset(void)
     sched_bsp_early_cpumask_word = 1ULL;
     init_task_union.task.allowed_cpus.bits = &sched_bsp_early_cpumask_word;
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (int i = 0; i < NR_CPUS; i++)
+    for (int i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = (uint32_t)i;
 
     mock_kmalloc_calls = 0;

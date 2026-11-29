@@ -1,3 +1,4 @@
+#include "../mock/test_cpu_capacity.h"
 /* hosttests/cases/test_tlb_serial_protocol.c — M2/M3 Task 12 Step 1 (TDD).
  *
  * Compiles the PRODUCTION kernel/memory/tlb.c against the host with the
@@ -23,7 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Shared mock surface (NR_CPUS, percpu_t, spinlock/cycle/flush stubs).
+/* Shared mock surface (TEST_MAX_CPUS, percpu_t, spinlock/cycle/flush stubs).
  * Included explicitly here because the test TU does not preinclude it;
  * the production TU gets it via -include on the Makefile rule. */
 #include "../mock/tlb_test_runtime.h"
@@ -33,7 +34,7 @@
 void tlb_shootdown(void);
 
 /* ── Test-supplied mock state (tlb.c references these symbols) ── */
-percpu_t percpu_data[NR_CPUS];
+percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 1;
 uint64_t tlb_mock_cycles = 0;
 uint32_t tlb_mock_local_flushes = 0;
@@ -57,7 +58,7 @@ void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
         /* Emulates IPI delivery + per-target handler (unconditional
          * flush + gen bump).  The gen snapshot inside tlb_shootdown is
          * taken BEFORE this call, so host-side this is race-free. */
-        for (uint32_t cpu = 0; cpu < NR_CPUS; cpu++)
+        for (uint32_t cpu = 0; cpu < 64u; cpu++)  /* single-word mask */
             if (m & (1UL << cpu))
                 __atomic_fetch_add(&percpu_data[cpu].tlb_ack_gen, 1,
                                    __ATOMIC_RELEASE);
@@ -275,7 +276,7 @@ static void case_timeout_fatal(void)
 
 int main(void)
 {
-    assert_eq(0, tlb_shootdown_init(NR_CPUS));
+    assert_eq(0, tlb_shootdown_init(TEST_MAX_CPUS));
     case_ok_two_targets();
     case_mask_excludes_unready_offline_self();
     case_offline_ready_excluded();

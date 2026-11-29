@@ -8,6 +8,7 @@
  * scenarios: [sched.cpumask.basic]
  */
 #include "test_framework.h"
+#include "../mock/test_cpu_capacity.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -51,7 +52,7 @@ void kfree(void *ptr)
 
 static void reset_env(uint32_t ncpus)
 {
-    num_cpus = ncpus;
+    assert_eq(0, mock_set_num_cpus(ncpus));
     fail_kzalloc = 0;
     alloc_count = 0;
     free_count = 0;

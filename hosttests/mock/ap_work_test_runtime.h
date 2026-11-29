@@ -23,6 +23,7 @@
 #include <stdbool.h>
 
 #include <config/limits.h>
+#include "test_cpu_capacity.h"
 
 /* Short-circuit the heavy kernel headers ap_work.c pulls in. */
 #define _ARCH_CPU_H                 /* <arch/cpu.h> */
@@ -55,7 +56,7 @@ typedef struct ap_work_mock_percpu {
     uint32_t ipi_ready;
 } ap_work_mock_percpu_t;
 #define percpu_t ap_work_mock_percpu_t
-extern ap_work_mock_percpu_t percpu_data[NR_CPUS];
+extern ap_work_mock_percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 
 /* P2: the post-READY kick spy (defined in the test case TU). */

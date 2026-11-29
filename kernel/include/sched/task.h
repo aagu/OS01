@@ -165,11 +165,10 @@ typedef struct task_struct
 
     // ── CPU mask (thermal plan Task 2) ─────────────────────────
     // Bit N == 1: this task is eligible to run on percpu_data[N].
-    // 64-bit bitmap; NR_CPUS ≤ 8 leaves the upper 56 bits as zero.
-    // Idle tasks seed only their own bit (BSP idle → 1, AP idle →
-    // (1 << ap_cpu_id)).  Normal tasks default to
-    // (1ULL << num_cpus) - 1 — covers every online CPU plus any
-    // future AP that joined after fork.  Pinned kernel services
+    // Dynamically allocated to num_cpus bits; idle tasks seed only
+    // their own bit (BSP idle → 1, AP idle → (1 << ap_cpu_id)).
+    // Normal tasks default to all bits — covers every online CPU
+    // plus any future AP that joined after fork.  Pinned kernel services
     // (e.g. the thermal worker) carry a single-bit mask chosen by
     // kernel_thread_on_cpu().  The mask is set BEFORE the task is
     // published to the task list / runqueue; enqueue_task refuses

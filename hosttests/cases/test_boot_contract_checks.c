@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* Mock state for privileged / hardware boundaries */
 uint64_t mock_x86_gs_base = 0;
@@ -28,12 +29,12 @@ uint64_t mock_x86_rflags = 0;
 uint64_t mock_a64_tpidr_el1 = 0;
 uint64_t mock_a64_daif = 0;
 
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 
 /* The production capacity accessor normally lives in percpu.c; this
  * unit test links only the boot-contract TU, so it supplies the mock. */
-uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 softirq_t softirq_vector[64];
 void do_timer(void *data) { (void)data; }
 

@@ -14,6 +14,7 @@
 #include <arch/x86_64/tss.h>
 #include <sched/task.h>
 #include "../mock/boot_services_mechanisms_runtime.h"
+#include "../mock/test_cpu_capacity.h"
 
 /* Real externs from task_arch.c and sched_boot.c */
 extern void arch_sched_boot_prepare(void);
@@ -34,7 +35,7 @@ jmp_buf g_mechanisms_exit_jmp;
 
 /* Mock percpu */
 union task_union init_task_union;
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 static unsigned mock_cpu = 0;
 void *arch_this_cpu_ptr(void) { return &percpu_data[mock_cpu]; }

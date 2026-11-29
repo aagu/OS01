@@ -31,31 +31,32 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         self.test_root = Path(self.tmp.name)
 
     def test_config_limits_detection(self):
-        """Audit must require kernel/include/config/limits.h with NR_CPUS and OS01_NOFILE_CAPACITY."""
+        """Audit must require limits.h with OS01_NOFILE_CAPACITY and reject NR_CPUS."""
         # 1. Missing limits.h
         errs = arch10_capacity_audit.check_config_limits(self.test_root)
         self.assertTrue(any("Missing required capacity config header" in e for e in errs))
 
-        # 2. Incomplete / invalid limits.h
+        # 2. limits.h still defining the retired NR_CPUS macro
         limits_h = self.test_root / "kernel" / "include" / "config" / "limits.h"
         limits_h.parent.mkdir(parents=True, exist_ok=True)
-        limits_h.write_text("#define NR_CPUS 4\n")
+        limits_h.write_text("#define NR_CPUS 4\n#define OS01_NOFILE_CAPACITY 16\n")
         errs = arch10_capacity_audit.check_config_limits(self.test_root)
-        self.assertTrue(any("must define '#define NR_CPUS 8'" in e for e in errs))
-        self.assertTrue(any("must define '#define OS01_NOFILE_CAPACITY 16'" in e for e in errs))
+        self.assertTrue(any("NR_CPUS is retired" in e for e in errs))
 
         # 3. Non-integer C constructs
-        limits_h.write_text("#define NR_CPUS 8\n#define OS01_NOFILE_CAPACITY 16\ntypedef int my_int;\n")
+        limits_h.write_text("#define OS01_NOFILE_CAPACITY 16\ntypedef int my_int;\n")
         errs = arch10_capacity_audit.check_config_limits(self.test_root)
         self.assertTrue(any("must be a pure integer config header" in e for e in errs))
 
-        # 4. Valid pure integer limits.h
+        # 4. Missing OS01_NOFILE_CAPACITY
+        limits_h.write_text("#define SOMETHING_ELSE 1\n")
+        errs = arch10_capacity_audit.check_config_limits(self.test_root)
+        self.assertTrue(any("must define '#define OS01_NOFILE_CAPACITY 16'" in e for e in errs))
+
+        # 5. Valid pure integer limits.h without NR_CPUS
         limits_h.write_text(
             "#ifndef _OS01_CONFIG_LIMITS_H\n"
             "#define _OS01_CONFIG_LIMITS_H\n"
-            "#ifndef NR_CPUS\n"
-            "#define NR_CPUS 8\n"
-            "#endif\n"
             "#ifndef OS01_NOFILE_CAPACITY\n"
             "#define OS01_NOFILE_CAPACITY 16\n"
             "#endif\n"
@@ -64,46 +65,38 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         errs = arch10_capacity_audit.check_config_limits(self.test_root)
         self.assertEqual(errs, [])
 
-    def test_duplicate_nr_cpus_detected(self):
-        """Audit must reject multiple or redundant #define NR_CPUS in production and unapproved mocks."""
-        # Production duplicate
+    def test_nr_cpus_retired(self):
+        """Audit must reject any #define NR_CPUS in production or host mocks."""
+        # Production definition
         prod_h = self.test_root / "kernel" / "include" / "arch" / "cpu.h"
         prod_h.parent.mkdir(parents=True, exist_ok=True)
         prod_h.write_text("#define NR_CPUS 8\n")
 
-        # Approved mock
-        mock_ok = self.test_root / "hosttests" / "mock" / "pmm_boot_include" / "percpu" / "percpu.h"
-        mock_ok.parent.mkdir(parents=True, exist_ok=True)
-        mock_ok.write_text("#define NR_CPUS 1\n")
+        # Assembly definition in the boot tree
+        boot_s = self.test_root / "boot" / "aarch64" / "head.S"
+        boot_s.parent.mkdir(parents=True, exist_ok=True)
+        boot_s.write_text("#define NR_CPUS 8\n")
 
-        # Unapproved mock
-        mock_bad = self.test_root / "hosttests" / "mock" / "slab_include" / "percpu" / "percpu.h"
-        mock_bad.parent.mkdir(parents=True, exist_ok=True)
-        mock_bad.write_text("#define NR_CPUS 8\n")
+        # Mock definition (the old whitelist exception is gone)
+        mock_h = self.test_root / "hosttests" / "mock" / "pmm_boot_include" / "percpu" / "percpu.h"
+        mock_h.parent.mkdir(parents=True, exist_ok=True)
+        mock_h.write_text("#define NR_CPUS 1\n")
 
-        errs = arch10_capacity_audit.check_nr_cpus_definitions(self.test_root)
-        self.assertTrue(any("kernel/include/arch/cpu.h" in e and "duplicate/redundant" in e for e in errs))
-        self.assertTrue(any("hosttests/mock/slab_include/percpu/percpu.h" in e and "unapproved" in e for e in errs))
-        self.assertFalse(any("pmm_boot_include" in e for e in errs))
+        # Test-owned capacity names are fine
+        test_h = self.test_root / "hosttests" / "mock" / "test_cpu_capacity.h"
+        test_h.write_text("#define TEST_MAX_CPUS 128\n")
 
-    def test_aarch64_aliases(self):
-        """Audit must reject the retired AARCH64_BOOT_MAX_CPUS and AARCH64_BOOT_CAPACITY."""
-        dtb_h = self.test_root / "kernel" / "include" / "arch" / "aarch64" / "dtb.h"
-        dtb_h.parent.mkdir(parents=True, exist_ok=True)
-        boot_offsets_h = self.test_root / "kernel" / "include" / "arch" / "aarch64" / "boot_offsets.h"
-        boot_offsets_h.parent.mkdir(parents=True, exist_ok=True)
+        errs = arch10_capacity_audit.check_nr_cpus_retired(self.test_root)
+        self.assertTrue(any("kernel/include/arch/cpu.h" in e and "retired in production" in e for e in errs))
+        self.assertTrue(any("boot/aarch64/head.S" in e and "retired in production" in e for e in errs))
+        self.assertTrue(any("pmm_boot_include/percpu/percpu.h" in e and "retired" in e for e in errs))
+        self.assertFalse(any("test_cpu_capacity.h" in e for e in errs))
 
-        dtb_h.write_text("#define AARCH64_BOOT_MAX_CPUS NR_CPUS\n")
-        boot_offsets_h.write_text("#define AARCH64_BOOT_CAPACITY 8\n")
-
-        errs = arch10_capacity_audit.check_aarch64_aliases(self.test_root)
-        self.assertTrue(any("AARCH64_BOOT_MAX_CPUS is retired" in e for e in errs))
-        self.assertTrue(any("AARCH64_BOOT_CAPACITY is retired" in e for e in errs))
-
-        dtb_h.write_text("/* descriptor carries the admitted CPU count */\n")
-        boot_offsets_h.write_text("/* descriptor carries the admitted CPU count */\n")
-
-        errs = arch10_capacity_audit.check_aarch64_aliases(self.test_root)
+        # Retired macro spelled in a comment/name is not a definition
+        prod_h.write_text("/* the retired NR_CPUS macro is gone */\n")
+        boot_s.write_text("/* capacity follows num_cpus */\n")
+        mock_h.write_text("/* fixture uses TEST_MAX_CPUS */\n")
+        errs = arch10_capacity_audit.check_nr_cpus_retired(self.test_root)
         self.assertEqual(errs, [])
 
     def test_gitignore_and_tracking(self):
@@ -168,7 +161,7 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         self.assertEqual(errs, [])
 
     def test_current_repo_audit_integration(self):
-        """Run audit CLI directly against current workspace (must exit 0 and pass once Task 1 is implemented)."""
+        """Run audit CLI directly against the workspace (must exit 0 after NR_CPUS removal)."""
         res = subprocess.run(
             ["python3", str(ROOT / "qemutests" / "arch10_capacity_audit.py")],
             cwd=ROOT,

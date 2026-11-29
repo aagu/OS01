@@ -29,7 +29,7 @@ static uint64_t page_b[512] __attribute__((aligned(4096)));
 #define PROBE_VA 0xfffffe0000000000ULL
 #define BUDGET 5000000000ULL
 /* Per-CPU live-probe evidence: bounded by the xAPIC ID space (as with
- * the aarch64 scheduler diagnostics), independent of NR_CPUS. */
+ * the aarch64 scheduler diagnostics), independent of the topology size. */
 #define SELFTEST_X86_INTR_MAX_CPUS 256u
 static uint64_t ticks[SELFTEST_X86_INTR_MAX_CPUS], resched[SELFTEST_X86_INTR_MAX_CPUS];
 uint64_t selftest_x86_intr_returns[SELFTEST_X86_INTR_MAX_CPUS];

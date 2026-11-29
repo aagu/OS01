@@ -310,7 +310,7 @@ TEST_FUNC(test_high_cpu_pull_to_cpu64)
     /* P3 (remove-nr-cpus §3.3.1): sched_balance() consumes a
      * preallocated per-CPU candidate buffer; on a 65-CPU topology the
      * high CPU (64, the second mask word) must still pull work — the
-     * pre-P3 stack cands[NR_CPUS] bounded the topology at 8. */
+     * the pre-P3 stack candidate array bounded the topology at 8. */
     init_ready_cpus(65);
 
     task_t t = make_user_task(50, 0, 1ULL, 10, 30);

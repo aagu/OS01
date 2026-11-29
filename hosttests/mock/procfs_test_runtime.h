@@ -34,7 +34,7 @@
 
 #ifdef TEST_PLATFORM_H
 /* ── Test TU mode: test_platform.h (FRAMEWORK_INC preinclude) already
- * provided NR_CPUS / spinlock_T + spin_* stubs with the
+ * provided the CPU fixture / spinlock_T + spin_* stubs with the
  * poll_test_spinlock_acquire observation hook / container_of.  Only the
  * task surface and control externs are needed here. */
 #else

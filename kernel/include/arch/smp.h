@@ -86,7 +86,7 @@ static inline uint32_t arch_smp_popcount64(uint64_t v)
  *   - online_mask 的置位不得越过 requested 指定的 CPU 范围。
  *
  * requested >= 64 时无法用位掩码表达 CPU 上界（online_mask 只有 64
- * 位），此时跳过第三项检查。NR_CPUS 远小于 64，该分支实际不触发。
+ * 位），此时跳过第三项检查（高位尾字按 requested 掩码单独校验）。
  */
 static inline bool arch_smp_status_consistent(const struct arch_smp_boot_status *st)
 {
@@ -114,7 +114,7 @@ static inline bool arch_smp_status_consistent(const struct arch_smp_boot_status 
 
 /*
  * 单入口 SMP AP 启动（强覆盖，双架构各自实现）：
- * - cpu_count:    逻辑 CPU 总数（含 BSP，必须满足 1 <= cpu_count <= NR_CPUS）
+ * - cpu_count:    逻辑 CPU 总数（含 BSP，必须满足 1 <= cpu_count <= percpu 表容量）
  * - entry:        非空统一 AP C 入口（由公共层传入 smp_ap_common_entry）
  * - per_cpu_data: 指向全局 percpu_data[0..cpu_count-1]
  *

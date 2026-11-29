@@ -38,6 +38,7 @@
 #include <lib/cpumask.h>
 #include <errno.h>
 #include <string.h>
+#include "test_cpu_capacity.h"
 
 /* ── Skip the real kernel headers via their include guards ─────── */
 #define KERNEL_TASK_H
@@ -331,7 +332,7 @@ struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
 
 #define percpu_t mock_percpu_t
 
-extern mock_percpu_t percpu_data[NR_CPUS];
+extern mock_percpu_t percpu_data[TEST_MAX_CPUS];
 extern uint32_t num_cpus;
 extern uint32_t percpu_table_capacity(void);
 extern spinlock_T task_list_lock;
@@ -439,11 +440,11 @@ size_t kfree(void *address);
 #ifdef TEST_PLATFORM_H
 /* ══ Test TU: the whole control/spy layer is DEFINED here ════════ */
 
-mock_percpu_t percpu_data[NR_CPUS];
+mock_percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 1;
 /* percpu.c is not linked here; core.c's OOB clamp consults the table
  * capacity, which the fixed mock array provides. */
-uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 mm_t mock_init_mm = { .lock = { .lock = 1L } };
 thread_t init_thread;
 percpu_t *mock_sched_this_cpu;
@@ -583,7 +584,7 @@ void arch_sched_notify_remote(unsigned cpu)
 {
     mock_arch_notify_calls++;
     mock_arch_notified_cpu = cpu;
-    if (cpu < NR_CPUS)
+    if (cpu < TEST_MAX_CPUS)
         mock_arch_notify_need_at_hook = percpu_data[cpu].need_resched;
 }
 bool arch_sched_scan_blockers(void)
@@ -610,7 +611,7 @@ int mock_sched_lock_ops_at_call;
 void sched_notify_reset(void)
 {
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (uint32_t i = 0; i < NR_CPUS; i++) {
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
         percpu_data[i].cpu_id = i;
         percpu_data[i].arch_processor_id = i;
         spin_init(&percpu_data[i].rq_lock);

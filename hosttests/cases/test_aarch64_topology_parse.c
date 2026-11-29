@@ -392,9 +392,6 @@ static void test_acpi_platform_entry_and_gate(void)
     assert_eq(UINT64_C(0x1000000), dtb_gicr_region_size(0));
     assert_eq(UINT64_C(0x09000000), dtb_pl011_base());
     free(packed);
-
-    /* Over-limit (65 CPUs > NR_CPUS=8) rejected by P2 stage gate */
-    assert_false(65u <= NR_CPUS);
 }
 
 static void test_dtb_65_cpus_and_dup_reject(void)

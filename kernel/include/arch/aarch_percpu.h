@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include <arch/cpu.h>   /* NR_CPUS */
+#include <arch/cpu.h>   /* arch_this_cpu_ptr */
 #include <arch/aarch64/boot_offsets.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/spinlock.h> /* spinlock_T */

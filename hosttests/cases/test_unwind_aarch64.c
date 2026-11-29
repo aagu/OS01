@@ -25,6 +25,7 @@
 #include <arch/aarch64/unwind.h>
 #include <arch/aarch64/sync_fault.h>
 #include <arch/aarch64/boot_layout.h>
+#include "../mock/test_cpu_capacity.h"
 
 extern const char aarch64_unwind_load_next_fp[];
 extern const char aarch64_unwind_load_ret_pc[];
@@ -43,9 +44,9 @@ __asm__(
     "    .space 8\n"
 );
 
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
-uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 
 uint64_t aarch64_boot_stack_top_addr(uint32_t cpu)
 {

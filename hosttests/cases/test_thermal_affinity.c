@@ -121,8 +121,8 @@ static int task2_affinity_default_mask_math(void)
     if (m0 != 0)         return 1;
     if (m1 != 0x1ULL)    return 1;
     if (m4 != 0xFULL)    return 1;
-    /* num_cpus is NR_CPUS-capped in production code — verify the
-     * test math agrees (thermal plan: NR_CPUS == 8). */
+    /* Eight-core fixture scale (thermal plan): the pure mask math
+     * must agree with the publication path. */
     uint64_t m8 = (1ULL << 8) - 1;
     if (m8 != 0xFFULL)   return 1;
     /* Single-bit pin mask is just (1 << cpu). */

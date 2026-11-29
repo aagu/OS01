@@ -7,9 +7,10 @@
  */
 #include "test_framework.h"
 #include "../mock/mbox_interruptible_runtime.h"
+#include "../mock/test_cpu_capacity.h"
 
 uint64_t volatile jiffies = 0;
-percpu_t percpu_data[NR_CPUS];
+percpu_t percpu_data[TEST_MAX_CPUS];
 spinlock_T task_list_lock = { .lock = 1 };
 static task_t test_task;
 task_t *mock_current = &test_task;
@@ -113,7 +114,7 @@ static void reset_mbox_env(void)
     mock_timer_create_calls = 0;
     mock_timer_destroy_calls = 0;
     spin_init(&task_list_lock);
-    for (int i = 0; i < NR_CPUS; i++) {
+    for (int i = 0; i < TEST_MAX_CPUS; i++) {
         spin_init(&percpu_data[i].rq_lock);
         percpu_data[i].cpu_id = (uint32_t)i;
     }

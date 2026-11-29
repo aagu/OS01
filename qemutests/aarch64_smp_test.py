@@ -55,7 +55,6 @@ def check_benchmark(tmp):
 #define _ARCH_AARCH64_GIC_H
 typedef struct { unsigned long lock; } spinlock_T;
 #include <arch/aarch64/boot_offsets.h>
-#define NR_CPUS 8
 static spinlock_T bench_lock;
 static uint32_t benchmark_total, done[8], online[8], commands[8];
 static uint32_t active_count, missing_done, lost_increment, pauses, final_locks;

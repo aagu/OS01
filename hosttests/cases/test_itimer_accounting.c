@@ -11,9 +11,10 @@
 #include <sched/accounting.h>
 #include <time/itimer.h>
 #include <uapi/time.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* Host runtime globals required by accounting_test_runtime.h */
-percpu_t percpu_data[NR_CPUS];
+percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 1;
 volatile uint32_t accounting_test_cpu = 0;
 task_t *accounting_test_current = NULL;

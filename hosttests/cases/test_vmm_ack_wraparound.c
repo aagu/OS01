@@ -1,3 +1,4 @@
+#include "../mock/test_cpu_capacity.h"
 #include <arch/aarch64/vmm_backend.h>
 /*
  * hosttests/cases/test_vmm_ack_wraparound.c — aarch64 M3.3 Task 19
@@ -41,7 +42,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Shared mock surface (NR_CPUS, percpu_t, spinlock/cycle/flush stubs). */
+/* Shared mock surface (TEST_MAX_CPUS, percpu_t, spinlock/cycle/flush stubs). */
 #include "../mock/tlb_test_runtime.h"
 
 /* Production declaration (memory/vmm.h is too heavy for the host
@@ -49,7 +50,7 @@
 void tlb_shootdown(void);
 
 /* ── Test-supplied mock state ─────────────────────────────────── */
-percpu_t percpu_data[NR_CPUS];
+percpu_t percpu_data[TEST_MAX_CPUS];
 uint32_t num_cpus = 1;
 uint64_t tlb_mock_cycles = 0;
 uint32_t tlb_mock_local_flushes = 0;
@@ -74,7 +75,7 @@ void ipi_broadcast(uint32_t vector, const cpumask_t *target_mask)
     mock_ipi_mask = m;
     mock_ipi_calls++;
     if (ack_on_broadcast) {
-        for (uint32_t cpu = 0; cpu < NR_CPUS; cpu++)
+        for (uint32_t cpu = 0; cpu < 64u; cpu++)  /* single-word mask */
             if (m & (1UL << cpu))
                 __atomic_fetch_add(&percpu_data[cpu].tlb_ack_gen, 1,
                                    __ATOMIC_RELEASE);
@@ -122,7 +123,7 @@ static void reset_mock(int ncpus)
     mock_ipi_mask = 0;
     mock_ipi_calls = 0;
     ack_on_broadcast = 0;
-    for (uint32_t i = 0; i < NR_CPUS; i++) {
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
         percpu_data[i].cpu_id = i;
         percpu_data[i].online = 1;
         percpu_data[i].ipi_ready = 1;
@@ -242,7 +243,7 @@ static void case_brief_wraparound_sequence(void)
 
 int main(void)
 {
-    assert_eq(0, tlb_shootdown_init(NR_CPUS));
+    assert_eq(0, tlb_shootdown_init(TEST_MAX_CPUS));
     case_wraparound_happy_path();
     case_wraparound_stuck_handler_times_out();
     case_brief_wraparound_sequence();

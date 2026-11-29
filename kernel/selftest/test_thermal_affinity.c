@@ -7,10 +7,10 @@
  * covers the data-layout / API-shape contract; this body covers
  * the live scheduler paths that only an in-kernel test can:
  *
- *   - sched_pick_cpu_mask returns NR_CPUS on empty mask
+ *   - sched_pick_cpu_mask returns an invalid id (>= num_cpus) on an empty mask
  *   - sched_pick_cpu_mask returns a valid cpu on a single-bit
  *     mask that names an online+scheduler_ok CPU
- *   - kernel_thread_on_cpu rejects cpu >= NR_CPUS, online==0,
+ *   - kernel_thread_on_cpu rejects cpu >= num_cpus, online==0,
  *     scheduler_ok==0
  *   - enqueue_task refuses to place a task whose mask does not
  *     include the target rq's cpu_id

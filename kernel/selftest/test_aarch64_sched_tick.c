@@ -59,6 +59,7 @@
 #include <memory/vmm.h>
 #include <time/timer.h>
 #include <selftest/aarch64_sched_observer.h>
+#include <selftest/aarch64_scheduler.h>
 #include <selftest/aarch64_sched_tick.h>
 #include <selftest/result.h>
 #include <log/log.h>
@@ -96,16 +97,16 @@ enum { TICK_READY = 0, TICK_IDLE = 1, TICK_BUSY = 2, TICK_YIELD = 3,
  * own idle step, the SGI trace in the CPU's own interrupt context).
  * The BSP reads them with acquire loads.  There is no shared
  * increment anywhere. */
-static volatile uint64_t g_local_samples[NR_CPUS];
-static volatile uint64_t g_global_ticks[NR_CPUS];
-static volatile uint64_t g_wfi_enter[NR_CPUS];
-static volatile uint64_t g_wfi_return[NR_CPUS];
-static volatile uint64_t g_sgi_entries[NR_CPUS];
-static volatile uint64_t g_sgi_eois[NR_CPUS];
-static volatile uint64_t g_sgi_bad_iar[NR_CPUS];
-static volatile uint64_t g_irq_switches[NR_CPUS];
-static volatile uint64_t g_irq_nested[NR_CPUS];
-static volatile uint64_t g_self_switches[NR_CPUS];
+static volatile uint64_t g_local_samples[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_global_ticks[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_wfi_enter[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_wfi_return[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_sgi_entries[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_sgi_eois[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_sgi_bad_iar[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_irq_switches[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_irq_nested[AARCH64_SCHED_TEST_MAX_CPUS];
+static volatile uint64_t g_self_switches[AARCH64_SCHED_TEST_MAX_CPUS];
 
 /* The published result of one CPU.  The owner CPU writes the fields
  * and release-stores the ready flag last; the BSP acquire-loads the
@@ -150,13 +151,13 @@ struct tick_slot {
     volatile uint64_t remote_na;
 };
 
-static struct tick_slot g_slot[NR_CPUS];
+static struct tick_slot g_slot[AARCH64_SCHED_TEST_MAX_CPUS];
 
 /* ── the observer hooks (called from the production paths) ───────── */
 
 void aarch64_sched_tick_observe(unsigned cpu, bool global)
 {
-    if (cpu >= NR_CPUS)
+    if (cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     if (global)
         __atomic_add_fetch(&g_global_ticks[cpu], 1, __ATOMIC_RELEASE);
@@ -166,19 +167,19 @@ void aarch64_sched_tick_observe(unsigned cpu, bool global)
 
 void aarch64_sched_tick_wfi_enter(unsigned cpu)
 {
-    if (cpu < NR_CPUS)
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS)
         __atomic_add_fetch(&g_wfi_enter[cpu], 1, __ATOMIC_RELAXED);
 }
 
 void aarch64_sched_tick_wfi_return(unsigned cpu)
 {
-    if (cpu < NR_CPUS)
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS)
         __atomic_add_fetch(&g_wfi_return[cpu], 1, __ATOMIC_RELAXED);
 }
 
 void aarch64_sched_tick_sgi_trace(unsigned cpu, uint32_t iar, bool after_eoi)
 {
-    if (cpu >= NR_CPUS)
+    if (cpu >= AARCH64_SCHED_TEST_MAX_CPUS)
         return;
     if (after_eoi) {
         __atomic_add_fetch(&g_sgi_eois[cpu], 1, __ATOMIC_RELAXED);
@@ -194,19 +195,19 @@ void aarch64_sched_tick_sgi_trace(unsigned cpu, uint32_t iar, bool after_eoi)
 
 void aarch64_sched_tick_irq_switch(unsigned cpu)
 {
-    if (cpu < NR_CPUS)
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS)
         __atomic_add_fetch(&g_irq_switches[cpu], 1, __ATOMIC_RELAXED);
 }
 
 void aarch64_sched_tick_irq_nested(unsigned cpu)
 {
-    if (cpu < NR_CPUS)
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS)
         __atomic_add_fetch(&g_irq_nested[cpu], 1, __ATOMIC_RELAXED);
 }
 
 void aarch64_sched_tick_self_switch(unsigned cpu)
 {
-    if (cpu < NR_CPUS)
+    if (cpu < AARCH64_SCHED_TEST_MAX_CPUS)
         __atomic_add_fetch(&g_self_switches[cpu], 1, __ATOMIC_RELAXED);
 }
 
@@ -685,18 +686,18 @@ static bool tick_wait_rq_empty(unsigned cpu, uint64_t deadline)
 }
 
 /* The remote peer for the BSP: the first ACCEPTED AP (never the BSP
- * itself, never an unadmitted CPU).  NR_CPUS means "no peer". */
+ * itself, never an unadmitted CPU).  UINT32_MAX means "no peer". */
 static unsigned tick_remote_peer(void)
 {
     const cpumask_t *accepted = aarch64_smp_accepted_mask();
     if (!accepted)
-        return NR_CPUS;
+        return UINT32_MAX;
     for (unsigned cpu = 1; cpu < num_cpus; ++cpu) {
         if (!cpumask_test(cpu, accepted))
             continue;
         return cpu;
     }
-    return NR_CPUS;
+    return UINT32_MAX;
 }
 
 static void tick_run_cpu(unsigned cpu)
@@ -781,7 +782,7 @@ static void tick_run_cpu(unsigned cpu)
      * remote peer and says so explicitly. */
     if (cpu == 0) {
         unsigned peer = tick_remote_peer();
-        if (peer == NR_CPUS) {
+        if (peer == UINT32_MAX) {
             slot->remote_sgi_ok = 0;
             slot->remote_tlb_ok = 0;
             slot->remote_wfi_enter = 0;
@@ -840,8 +841,9 @@ static void tick_print_rows(unsigned cpu)
 void test_aarch64_sched_tick_run(void)
 {
     uint32_t cpus = num_cpus;
-    if (cpus > NR_CPUS)
-        cpus = NR_CPUS;
+    /* Instrumentation arena guard only: every admitted CPU fits. */
+    if (cpus > AARCH64_SCHED_TEST_MAX_CPUS)
+        cpus = AARCH64_SCHED_TEST_MAX_CPUS;
 
     memset((void *)g_slot, 0, sizeof(g_slot));
 

@@ -34,18 +34,19 @@
 #include <percpu/percpu.h>
 #include <core/boot_failure.h>
 #include <log/log.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* ── Definitions the production object expects from the environment ── */
 
 int g_log_level = 6;
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 uint32_t num_cpus;
 
 /* arch_boot_aps() validates against the allocated table capacity; the
  * production accessor lives in percpu.c, which this unit test does not
  * link. */
-uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 
 /* ── Log capture ─────────────────────────────────────────────── */
 
@@ -300,7 +301,7 @@ static void test_reset_all(void)
 
 static void test_precondition_rejects_invalid_num_cpus(void)
 {
-    const uint32_t bad_counts[] = { 0u, (uint32_t)NR_CPUS + 1u };
+    const uint32_t bad_counts[] = { 0u, (uint32_t)TEST_MAX_CPUS + 1u };
 
     for (size_t k = 0; k < sizeof(bad_counts) / sizeof(bad_counts[0]); k++) {
         test_reset_all();

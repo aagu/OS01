@@ -607,8 +607,7 @@ void arch_smp_ap_enter_idle(uint32_t cpu_id, struct percpu *cpu)
  * complete marker and before subsys_prepare_cpus(). */
 void arch_smp_post_boot_hook(uint32_t online_cpus)
 {
-    /* P4 Task 12: once the NR_CPUS gate is gone the complete candidate
-     * topology must be admitted.  Above the historical 8-core gate emit
+    /* The complete admitted candidate topology must be admitted.  Above the historical 8-core gate emit
      * an explicit high-core handshake row (including the full-width bit
      * for CPU 64/65) so the acceptance matrix does not infer it from
      * boot-side debug lines. */

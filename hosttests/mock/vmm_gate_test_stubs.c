@@ -13,15 +13,16 @@
  */
 #include "vmm_gate_test_runtime.h"
 #include <stdlib.h>
+#include "test_cpu_capacity.h"
 
 __attribute__((weak)) uint32_t num_cpus = 1;
 __attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
 __attribute__((weak)) void kfree(void *p) { free(p); }
 /* P3: production vmm_gate.o admission bounds read the per-CPU table
  * capacity; the stub fixtures keep the compile-time table size. */
-__attribute__((weak)) uint32_t percpu_table_capacity(void) { return NR_CPUS; }
+__attribute__((weak)) uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 
-static percpu_t mock_percpu_data[NR_CPUS];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 
 uint32_t dtb_cpu_count(void) { return 1; }

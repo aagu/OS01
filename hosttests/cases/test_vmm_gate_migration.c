@@ -18,7 +18,7 @@
  *      table): CPU 64 publishes ipi_ready through the single one-shot
  *      publication site, the user-mm runtime gate admits a CPU-64
  *      caller, and aarch64_user_pick_cpu() selects / affinity-masks
- *      CPU 64 — the pre-P3 NR_CPUS guards rejected all of these.
+ *      CPU 64 — the pre-P3 fixed-capacity guards rejected all of these.
  *
  * The x86-side spawn admission (spawn_boot_target_allowed →
  * sched_pick_cpu_mask) is covered by the additional high-CPU cases in
@@ -191,7 +191,7 @@ static void case_cpu64_runtime_consumers(void)
     smp_starting_enter();
 
     /* Every discovered CPU — CPU 64 included — publishes through the
-     * single one-shot site; the pre-P3 `cpu >= NR_CPUS` guard rejected
+     * single one-shot site; the pre-P3 fixed-capacity guard rejected
      * CPU 64 here. */
     for (uint32_t c = 0; c < MIG_TOPOLOGY_CPUS; c++)
         ipi_ready_publish_and_count(c);
