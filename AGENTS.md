@@ -8,6 +8,12 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 若仓库根目录存在 `.codegraph/`，定位或理解代码时先用 `codegraph_explore` / `codegraph_node`，再用文本搜索或直接读源码。无 MCP 工具时用 `codegraph explore "<符号或问题>"` / `codegraph node <符号或文件>`。若目录不存在，直接使用常规工具，不要自行建立索引。
 <!-- CODEGRAPH_END -->
 
+## Development requirements
+
+- `docs/` 下的文档只描述当前生效的内容，不记录历史状态。`docs/archive/`、`docs/roadmap.md` 和 `docs/changelog.md` 除外。
+- 按需使用 superpowers 技能集合。代码变更少于 100 行的小型修改直接实施。
+- 各内核子系统的代码保持架构中立，仅在逻辑需要操作硬件时使用架构专属实现。
+
 ## Build and test
 
 - `make run` / `make debug`：构建并在 QEMU 启动；依赖、profile、选项和完整目标见 [构建指南](docs/build/build.md) 与 [工具链](docs/build/toolchain.md)。
