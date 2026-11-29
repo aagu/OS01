@@ -44,7 +44,8 @@ static void schedule_charge_regression(void)
     worker.state = TASK_RUNNING;
     worker.pid = 99;
     worker.cpu = 0;
-    worker.allowed_cpus = 1ULL;
+    uint64_t worker_mask = 1ULL;
+    worker.allowed_cpus.bits = &worker_mask;
     worker.thread = &init_thread;
     worker.vruntime = 0;
     worker.deadline = 1000;
@@ -96,7 +97,8 @@ static void aarch64_balance_vetoes_pf_process(void)
     user_proc.pid = 42;
     user_proc.flags = PF_PROCESS;
     user_proc.cpu = 0;
-    user_proc.allowed_cpus = 3ULL;
+    uint64_t user_mask = 3ULL;
+    user_proc.allowed_cpus.bits = &user_mask;
     user_proc.vruntime = 10;
     user_proc.deadline = 20;
     user_proc.on_cpu = 0;

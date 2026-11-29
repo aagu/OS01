@@ -734,6 +734,11 @@ void arch_boot_percpu(void)
     percpu_init(0, mpidr_bsp);
     __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&num_cpus, dtb_cpu_count(), __ATOMIC_RELEASE);
+    {
+        extern int sched_init_bsp_cpumask(uint32_t ncpus);
+        if (sched_init_bsp_cpumask(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate BSP cpumask\n");
+    }
     smp_starting_enter();
 }
 

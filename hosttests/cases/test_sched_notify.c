@@ -40,6 +40,15 @@
 #include "../mock/sched_notify_test_runtime.h"
 #include <errno.h>
 
+static uint64_t _sn_words[16];
+static int _sn_idx;
+static inline cpumask_t _mk_mask(uint64_t v) {
+    uint64_t *w = &_sn_words[(_sn_idx++) % 16];
+    *w = v;
+    return (cpumask_t){ .bits = w };
+}
+
+
 static int cb_calls;
 static bool cb_return;
 static bool cb_check_blocker_type;
@@ -60,7 +69,7 @@ static void install_blocked_task(int cpu)
     blocked_fixture.state = TASK_INTERRUPTIBLE;
     blocked_fixture.pid = 42;
     blocked_fixture.cpu = (uint32_t)cpu;
-    blocked_fixture.allowed_cpus = 1ULL << cpu;
+    blocked_fixture.allowed_cpus = _mk_mask(1ULL << cpu);
     blocked_fixture.blocker.type = BLOCKER_WAITPID;
     blocked_fixture.blocker.check = check_cb;
     blocked_fixture.blocker.signal_can_wake = false;
@@ -246,7 +255,7 @@ static void suite_task_wake_publication(void)
     w.state = TASK_UNINTERRUPTIBLE;
     w.pid = 9;
     w.cpu = 1;
-    w.allowed_cpus = 2ULL;
+    w.allowed_cpus = _mk_mask(2ULL);
 
     task_wake(&w);
     assert_eq(1, mock_enqueue_calls);
@@ -258,7 +267,7 @@ static void suite_task_wake_publication(void)
     /* local target: enqueue, no need_resched write */
     sched_notify_reset();
     w.cpu = 0;
-    w.allowed_cpus = 1ULL;
+    w.allowed_cpus = _mk_mask(1ULL);
     w.on_rq = false;
     w.state = TASK_UNINTERRUPTIBLE;
     task_wake(&w);
@@ -279,7 +288,7 @@ static void suite_finish_switch_reenqueue(void)
     prev.state = TASK_RUNNING;    /* woken while switching out */
     prev.pid = 11;
     prev.cpu = 1;
-    prev.allowed_cpus = 2ULL;
+    prev.allowed_cpus = _mk_mask(2ULL);
     prev.on_rq = false;
     prev.on_cpu = 1;              /* its stack is still in use */
 
@@ -311,7 +320,7 @@ static void suite_blocker_wait_open_flow(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 13;
     sleeper.cpu = 0;
-    sleeper.allowed_cpus = 1ULL;
+    sleeper.allowed_cpus = _mk_mask(1ULL);
     sleeper.thread = &init_thread;
     mock_sched_current = &sleeper;
 

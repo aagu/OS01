@@ -124,6 +124,9 @@ static struct percpu *mock_boot_percpu_arg = 0;
 static int mock_boot_rc = 0;
 static int mock_status_null = 0;
 static struct arch_smp_boot_status mock_status;
+static uint64_t mock_status_mask_word;
+void *kzalloc(size_t sz) { return calloc(1, sz); }
+void kfree(void *p) { free(p); }
 
 int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
                       struct percpu *per_cpu_data)
@@ -263,6 +266,8 @@ static void test_reset_all(void)
     mock_boot_rc = 0;
     mock_status_null = 0;
     memset(&mock_status, 0, sizeof(mock_status));
+    mock_status_mask_word = 0ULL;
+    mock_status.online_mask.bits = &mock_status_mask_word;
     trace_len = 0;
     smp_test_irq_on = 0;
     idle_entered = 0;
@@ -367,7 +372,7 @@ static void test_single_cpu_boot_succeeds(void)
     mock_boot_rc = 0;
     mock_status.requested = 1;
     mock_status.online = 1;
-    mock_status.online_mask = 1u;
+    mock_status_mask_word = 1ULL;
 
     arch_boot_aps();
 
@@ -394,7 +399,7 @@ static void test_multicore_boot_order_and_args(void)
     mock_boot_rc = 0;
     mock_status.requested = 4;
     mock_status.online = 4;
-    mock_status.online_mask = 0xfu;
+    mock_status_mask_word = 0xfULL;
 
     arch_boot_aps();
 
@@ -436,7 +441,7 @@ static void test_postcondition_rejects_null_status_or_mask_mismatch(void)
     mock_boot_rc = 0;
     mock_status.requested = 4;
     mock_status.online = 3;
-    mock_status.online_mask = 0xfu;
+    mock_status_mask_word = 0xfULL;
     DRIVE_BOOT_APS();
 
     assert_eq(1, stop_calls);
@@ -452,7 +457,7 @@ static void test_postcondition_rejects_null_status_or_mask_mismatch(void)
     mock_boot_rc = 0;
     mock_status.requested = 4;
     mock_status.online = 4;
-    mock_status.online_mask = 0xdu;
+    mock_status_mask_word = 0xdULL;
     DRIVE_BOOT_APS();
 
     assert_eq(1, stop_calls);
@@ -558,11 +563,12 @@ static void test_ap_common_entry_strict_order(void)
 static void test_failure_snapshot_records_progress(void)
 {
     struct arch_smp_boot_status st;
+    uint64_t mask_word = 0x3ULL;
 
     memset(&st, 0, sizeof(st));
     st.requested = 4;
     st.online = 2;
-    st.online_mask = 0x3u;
+    st.online_mask.bits = &mask_word;
 
     arch_smp_status_fail(&st, 2, SMP_STAGE_ONLINE, -ETIMEDOUT);
 
@@ -574,26 +580,27 @@ static void test_failure_snapshot_records_progress(void)
     /* The progress trio survives — this IS the defect that was fixed. */
     assert_eq(4, (int)st.requested);
     assert_eq(2, (int)st.online);
-    assert_eq(3, (long)st.online_mask);
+    assert_eq(3, (long)st.online_mask.bits[0]);
     assert_true(arch_smp_status_consistent(&st));
 }
 
 static void test_status_fail_preserves_progress_fields(void)
 {
     struct arch_smp_boot_status st;
+    uint64_t mask_word = 0xfULL;
 
     /* A complete snapshot must come out of the failure record byte-for-
      * byte unchanged: the helper must never rewrite the progress trio. */
     memset(&st, 0, sizeof(st));
     st.requested = 4;
     st.online = 4;
-    st.online_mask = 0xfu;
+    st.online_mask.bits = &mask_word;
 
     arch_smp_status_fail(&st, 3, SMP_STAGE_SCHEDULER, -ETIMEDOUT);
 
     assert_eq(4, (int)st.requested);
     assert_eq(4, (int)st.online);
-    assert_eq(15, (long)st.online_mask);
+    assert_eq(15, (long)st.online_mask.bits[0]);
     assert_eq(3, (int)st.failed_cpu);
     assert_eq((long)SMP_STAGE_SCHEDULER, (long)st.failed_stage);
     assert_eq((long)-ETIMEDOUT, (long)st.arch_rc);
@@ -604,6 +611,7 @@ static void test_status_fail_preserves_progress_fields(void)
 static void test_failure_snapshot_consistency(void)
 {
     struct arch_smp_boot_status st;
+    uint64_t mask_words[2] = {0, 0};
 
     /* NULL is never consistent. */
     assert_false(arch_smp_status_consistent(NULL));
@@ -612,16 +620,17 @@ static void test_failure_snapshot_consistency(void)
     memset(&st, 0, sizeof(st));
     st.requested = 4;
     st.online = 2;
-    st.online_mask = 0x3u;
+    mask_words[0] = 0x3ULL;
+    st.online_mask.bits = mask_words;
     assert_true(arch_smp_status_consistent(&st));
 
     /* Negative 1: the set-bit count disagrees with online. */
-    st.online_mask = 0x1u;
+    mask_words[0] = 0x1ULL;
     assert_false(arch_smp_status_consistent(&st));
 
     /* Negative 2: more CPUs online than were requested. */
     st.online = 5;
-    st.online_mask = 0x1fu;
+    mask_words[0] = 0x1fULL;
     assert_false(arch_smp_status_consistent(&st));
 
     /* Negative 3: a bit set beyond the requested range.  online == 1
@@ -629,26 +638,26 @@ static void test_failure_snapshot_consistency(void)
      * the range check from the count check. */
     st.requested = 4;
     st.online = 1;
-    st.online_mask = 0x10u;
+    mask_words[0] = 0x10ULL;
     assert_false(arch_smp_status_consistent(&st));
 
     /* Boundary positive: the CPUs are not the lowest ones, so the
      * criterion must NOT be mask == (1 << online) - 1. */
     st.requested = 4;
     st.online = 2;
-    st.online_mask = 0x5u;
+    mask_words[0] = 0x5ULL;
     assert_true(arch_smp_status_consistent(&st));
 
     /* requested == 0 with nothing online is vacuously consistent. */
     memset(&st, 0, sizeof(st));
     assert_true(arch_smp_status_consistent(&st));
 
-    /* requested >= 64 cannot be expressed as a mask bound, so only the
-     * count and the online <= requested checks apply. */
+    /* requested >= 64: bit 63 in word 0 is within range. */
     memset(&st, 0, sizeof(st));
     st.requested = 64;
     st.online = 1;
-    st.online_mask = 1ULL << 63;
+    mask_words[0] = 1ULL << 63;
+    st.online_mask.bits = mask_words;
     assert_true(arch_smp_status_consistent(&st));
 }
 
@@ -797,19 +806,19 @@ static void test_x86_arch_progress_fill_source_contract(void)
                  "x86_smp_fail(0, SMP_STAGE_INVARIANT");
     assert_order(src, "x86_smp_status.online = 0",
                  "x86_smp_fail(0, SMP_STAGE_INVARIANT");
-    assert_order(src, "x86_smp_status.online_mask = 0ULL",
+    assert_order(src, "cpumask_zero(&x86_smp_status.online_mask)",
                  "x86_smp_fail(0, SMP_STAGE_INVARIANT");
 
     /* Once the request is accepted the BSP anchors the attempt. */
     assert_order(src, "x86_smp_fail(0, SMP_STAGE_INVARIANT",
                  "x86_smp_status.online = 1");
     assert_order(src, "x86_smp_fail(0, SMP_STAGE_INVARIANT",
-                 "x86_smp_status.online_mask = 1ULL");
+                 "cpumask_set(0, &x86_smp_status.online_mask)");
 
     /* Each AP adds itself once its handshake completed. */
     assert_order(src, "x86_smp_status.online = 1", "x86_smp_status.online++");
-    assert_order(src, "x86_smp_status.online_mask = 1ULL",
-                 "x86_smp_status.online_mask |=");
+    assert_order(src, "cpumask_set(0, &x86_smp_status.online_mask)",
+                 "cpumask_set(i, &x86_smp_status.online_mask)");
 
     free(src);
 }

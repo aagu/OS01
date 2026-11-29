@@ -386,12 +386,16 @@ static bool spawn_boot_target_allowed(unsigned cpu)
 
 int64_t spawn_user_task(const char *path, const char *const *argv)
 {
-    if (vfs_bootstrap_active())
+    if (vfs_bootstrap_active() || num_cpus == 0)
         return -EAGAIN;
 
-    uint64_t mask = (num_cpus >= NR_CPUS) ? ~0ULL : ((1ULL << num_cpus) - 1);
-    unsigned target = sched_pick_cpu_mask(mask);
-    if (target == NR_CPUS) {
+    cpumask_t mask = {0};
+    if (cpumask_alloc(&mask) != 0)
+        return -ENOMEM;
+    cpumask_set_all(&mask);
+    unsigned target = sched_pick_cpu_mask(&mask);
+    cpumask_free(&mask);
+    if (target >= num_cpus) {
         if (spawn_boot_target_allowed(0))
             target = 0;
         else
@@ -463,8 +467,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     tsk->blocked = 0;                        // user tasks start with empty blocked mask
     tsk->priority = 5;                     // 50 ms quantum at 100 Hz
     tsk->cpu = target;                     // determined by placement policy
-    /* Thermal plan Task 2: user tasks default to all-online mask. */
-    tsk->allowed_cpus = mask;
+    /* allowed_cpus is allocated right before publish so early failure paths need no mask cleanup. */
 
     // Inherit fd table from parent (the init task)
     tsk->parent = current;
@@ -649,6 +652,17 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     thd->gs      = KERNEL_DS;
     arch_task_prepare_user_entry(tsk, regs);
 
+    if (cpumask_alloc(&tsk->allowed_cpus) != 0) {
+        if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
+        if (tsk->fpu_save) kfree(tsk->fpu_save);
+        destroy_unpublished_user_mm(mm);
+        kfree(mm);
+        kfree(thd);
+        kfree(raw_alloc);
+        return -ENOMEM;
+    }
+    cpumask_set_all(&tsk->allowed_cpus);
+
     // ── PUBLISH (single release point, spec §5.1) ────────────
     // Every fallible preparation has succeeded; only now do we
     // make tsk visible to other CPUs.  Once listed, the task is
@@ -660,6 +674,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     if (vfs_bootstrap_active() || !spawn_boot_target_allowed(target)) {
         spin_unlock_irqrestore(&percpu_data[target].rq_lock, rq_flags);
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
+        cpumask_free(&tsk->allowed_cpus);
         if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
         if (tsk->fpu_save) kfree(tsk->fpu_save);
         destroy_unpublished_user_mm(mm);

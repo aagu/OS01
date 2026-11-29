@@ -81,8 +81,13 @@ int main(void)
     arch_sched_notify_remote(0);
     assert_eq(0, mock_ipi_broadcast_calls);
 
-    TEST_SUITE("aarch64 default mask is the constant 1");
-    assert_eq(1ULL, arch_kthread_default_mask());
+    TEST_SUITE("aarch64 default mask is CPU 0 only");
+    {
+        uint64_t word = ~0ULL;
+        cpumask_t out = { .bits = &word };
+        arch_kthread_default_mask(&out);
+        assert_eq(1ULL, word);
+    }
 
     TEST_SUITE("aarch64 scan policy is BSP-only");
     mock_sched_this_cpu = &percpu_data[0];

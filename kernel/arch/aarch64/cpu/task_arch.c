@@ -434,9 +434,10 @@ int arch_kthread_prepare(task_t *t, uint64_t (*fn)(uint64_t), uint64_t arg)
      * (bounds, online, scheduler_ok).  The arch hook freezes the
      * single-bit affinity for the verified target — every aarch64
      * kernel thread stays unmigratable. */
-    if (t->cpu >= NR_CPUS)
+    if (t->cpu >= num_cpus)
         return -EINVAL;
-    t->allowed_cpus = 1ULL << t->cpu;
+    cpumask_zero(&t->allowed_cpus);
+    cpumask_set(t->cpu, &t->allowed_cpus);
     thread_t *ctx = t->thread;
     uintptr_t base = (uintptr_t)t;
     uintptr_t top = base + STACK_SIZE;
@@ -524,7 +525,6 @@ void arch_aarch64_bsp_handoff(void)
         }
     }
     idle->cpu = 0;
-    idle->allowed_cpus = 1;
     idle->state = TASK_RUNNING;
     idle->on_cpu = 1;
     idle->on_rq = 0;

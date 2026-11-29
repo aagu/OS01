@@ -84,14 +84,16 @@ void vmm_gate_check(void);
  * window), and -EOPNOTSUPP when the topology/caller CPU is invalid. */
 int aarch64_user_mm_runtime_check(void);
 
+#include <lib/cpumask.h>
+
 /* Pick a target CPU and ready-CPU affinity mask for a new user process:
- * - During BSP boot-5 creation window, returns 0 and writes 1 to *allowed_cpus.
+ * - During BSP boot-5 creation window, returns 0 and sets CPU 0 in allowed_cpus.
  * - At runtime, captures one ready snapshot (online && ipi_ready &&
  *   scheduler_ok), round-robins across it, and writes that snapshot to
- *   *allowed_cpus.
- * - On failure, writes 0 to *allowed_cpus (when non-NULL) and returns
+ *   allowed_cpus.
+ * - On failure, frees/zeroes allowed_cpus (when non-NULL) and returns
  *   a negative errno. */
-int aarch64_user_pick_cpu(uint64_t *allowed_cpus);
+int aarch64_user_pick_cpu(cpumask_t *allowed_cpus);
 
 /* Weak violation hook (see file comment); defined in vmm_gate.c. */
 void vmm_gate_violation(const char *reason);

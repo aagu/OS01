@@ -68,10 +68,32 @@ _Static_assert(sizeof(task_t) + 256 <= STACK_SIZE,
  *     has published scheduler_ok.
  *   - otherwise there is no valid target: -EINVAL.  A runtime
  *     "no eligible target" is NOT a boot-phase case. */
+uint64_t sched_bsp_early_cpumask_word = 1ULL;
+
+int sched_init_bsp_cpumask(uint32_t ncpus)
+{
+    cpumask_t m = {0};
+    int rc = cpumask_alloc_n(&m, ncpus);
+    if (rc != 0)
+        return rc;
+    m.bits[0] = 1ULL;
+    uint64_t *old = init_task_union.task.allowed_cpus.bits;
+    init_task_union.task.allowed_cpus = m;
+    if (old && old != &sched_bsp_early_cpumask_word)
+        kfree(old);
+    return 0;
+}
+
 static int kthread_place_unpinned(unsigned *out_cpu)
 {
-    unsigned c = sched_pick_cpu_mask(arch_kthread_default_mask());
-    if (c == NR_CPUS) {
+    cpumask_t mask = {0};
+    int rc = cpumask_alloc(&mask);
+    if (rc != 0)
+        return rc;
+    arch_kthread_default_mask(&mask);
+    unsigned c = sched_pick_cpu_mask(&mask);
+    cpumask_free(&mask);
+    if (c >= num_cpus) {
         if (!sched_boot_creation_open())
             return -EINVAL;
         if (!__atomic_load_n(&percpu_data[0].online, __ATOMIC_ACQUIRE))
@@ -101,7 +123,7 @@ static int kthread_place_unpinned(unsigned *out_cpu)
  * happens BEFORE the task becomes visible to another CPU, and the
  * publication order is task_list_lock then rq_lock.
  */
-int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
+int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                                   uint64_t flags, const char *name,
                                   int (*prepare)(task_t *, void *),
                                   void (*discard)(task_t *, void *),
@@ -114,11 +136,11 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
         *out_pid = 0;
 
     /* 1. Validate.  Everything before this point is a no-op. */
-    if (!prepare)
+    if (!prepare || !allowed_cpus || !allowed_cpus->bits)
         return -EINVAL;
-    if (cpu >= NR_CPUS || cpu >= num_cpus)
+    if (cpu >= num_cpus)
         return -EINVAL;
-    if ((allowed_cpus & (1ULL << cpu)) == 0)
+    if (!cpumask_test(cpu, allowed_cpus))
         return -EINVAL;
     if (!__atomic_load_n(&percpu_data[cpu].online, __ATOMIC_ACQUIRE))
         return -EINVAL;
@@ -165,6 +187,14 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
 #if defined(OS01_SELFTEST) && defined(__aarch64__)
     aarch64_sched_observe_resource(thd, 2, true);
 #endif
+
+    cpumask_t task_mask = {0};
+    if (cpumask_alloc(&task_mask) != 0) {
+        kthread_observe_free(thd, 2);
+        kthread_observe_free(raw, 1);
+        return -ENOMEM;
+    }
+    cpumask_copy(&task_mask, allowed_cpus);
 
     /* 3. Zero the new task and its thread context. */
     memset(tsk, 0, sizeof(task_t));
@@ -214,8 +244,8 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
     tsk->deadline = tsk->vruntime + EEVDF_MIN_SLICE;
 
     /* Affinity: caller-supplied explicit mask (validated above to contain
-     * the initial CPU). */
-    tsk->allowed_cpus = allowed_cpus;
+     * the initial CPU), copied into task-owned storage. */
+    tsk->allowed_cpus = task_mask;
 
     /* 5. Flags: exactly what the caller asked for.  PF_SELF_REAP and
      *    the on-CPU / on-runqueue / in-schedule flags are never
@@ -229,6 +259,7 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
      *    raw stack. */
     int rc = prepare(tsk, arg);
     if (rc) {
+        cpumask_free(&tsk->allowed_cpus);
         kthread_observe_free(thd, 2);
         kthread_observe_free(raw, 1);
         return rc;
@@ -243,8 +274,10 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
 
     /* Re-validate the placement under the same protected snapshot that
      * publishes the task: the target CPU must still be usable. */
+    bool cpu0_only = cpumask_test(0, allowed_cpus) &&
+                     cpumask_next(0, allowed_cpus) >= num_cpus;
     bool boot_fallback = cpu == 0 && sched_boot_creation_open() &&
-                         (!(flags & PF_PROCESS) || allowed_cpus == 1ULL);
+                         (!(flags & PF_PROCESS) || cpu0_only);
     if (!__atomic_load_n(&rq->online, __ATOMIC_ACQUIRE) ||
         ((flags & PF_PROCESS) &&
          !__atomic_load_n(&rq->ipi_ready, __ATOMIC_ACQUIRE)) ||
@@ -257,6 +290,7 @@ int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
          * rejects the publication. */
         if (discard)
             discard(tsk, arg);
+        cpumask_free(&tsk->allowed_cpus);
         kthread_observe_free(thd, 2);
         kthread_observe_free(raw, 1);
         return -EINVAL;
@@ -347,12 +381,19 @@ int kthread_alloc_and_publish(uint64_t (*fn)(uint64_t), uint64_t arg,
     if (!fn)
         return -EINVAL;
 
-    uint64_t allowed = pinned ? (1ULL << target_cpu)
-                              : arch_kthread_default_mask();
+    cpumask_t allowed = {0};
+    if (cpumask_alloc(&allowed) != 0)
+        return -ENOMEM;
+    if (pinned)
+        cpumask_set(target_cpu, &allowed);
+    else
+        arch_kthread_default_mask(&allowed);
     struct kthread_prepare_ctx ctx = { .fn = fn, .arg = arg };
-    return sched_alloc_and_publish_task(target_cpu, allowed, PF_KTHREAD, name,
-                                         kthread_prepare, kthread_discard,
-                                         &ctx, out_task, out_pid);
+    int rc = sched_alloc_and_publish_task(target_cpu, &allowed, PF_KTHREAD, name,
+                                          kthread_prepare, kthread_discard,
+                                          &ctx, out_task, out_pid);
+    cpumask_free(&allowed);
+    return rc;
 }
 
 /* ── Public kernel-thread API ─────────────────────────────────
@@ -533,6 +574,7 @@ void task_switch_complete(task_t *actual_prev)
     thread_t *thd  = actual_prev->thread;
     void      *fpu  = actual_prev->fpu_save;
     void      *stk  = actual_prev->stack_alloc_base;
+    uint64_t  *mask_bits = actual_prev->allowed_cpus.bits;
 
 #if defined(OS01_SELFTEST) && defined(__aarch64__)
     uintptr_t live_sp;
@@ -562,6 +604,9 @@ void task_switch_complete(task_t *actual_prev)
             aarch64_sched_observe_free_complete(fpu_tok);
 #endif
         }
+        if (mask_bits && mask_bits != &sched_bsp_early_cpumask_word) {
+            kfree(mask_bits);
+        }
         if (stk) {
             kfree(stk);
             __atomic_add_fetch(&g_self_reap_stacks, 1, __ATOMIC_ACQ_REL);
@@ -576,6 +621,12 @@ void sched_free_reaped_task(task_t *child)
 {
     if (!child)
         return;
+    if (child->allowed_cpus.bits &&
+        child->allowed_cpus.bits != &sched_bsp_early_cpumask_word) {
+        cpumask_free(&child->allowed_cpus);
+    } else {
+        child->allowed_cpus.bits = NULL;
+    }
     if (child->thread)
         kthread_observe_free(child->thread, 2);
     if (child->fpu_save)

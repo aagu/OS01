@@ -14,6 +14,7 @@
 #include <uapi/time.h>
 #include <rbtree.h>
 #include <stdbool.h>
+#include <lib/cpumask.h>
 #include <arch/spinlock.h>
 #include <time/timer.h>
 
@@ -174,7 +175,7 @@ typedef struct task_struct
     // published to the task list / runqueue; enqueue_task refuses
     // to place the task on a CPU whose bit is zero (and the
     // balancer refuses to migrate it across the bit boundary).
-    uint64_t allowed_cpus;
+    cpumask_t allowed_cpus;
 
     blocker_t blocker;              // current block state (BLOCKER_NONE = not blocked)
     blocker_data_t blocker_data;    // per-type blocking data
@@ -263,6 +264,7 @@ union task_union
 extern mm_t init_mm;
 extern thread_t init_thread;
 extern union task_union init_task_union;
+extern uint64_t sched_bsp_early_cpumask_word;
 extern task_t *init_task[NR_CPUS];
 
 #define INIT_TASK(task)               \
@@ -283,7 +285,7 @@ extern task_t *init_task[NR_CPUS];
     .ctty_type = CTTY_NONE,           \
     .ctty = NULL,                     \
     .comm = "idle",                   /* monitor spec §5.1: kernel threads are named */ \
-    .allowed_cpus = 1ULL,             /* BSP idle stays on cpu 0 forever */ \
+    .allowed_cpus = { &sched_bsp_early_cpumask_word }, /* BSP idle stays on cpu 0 forever */ \
     .nofile_soft = OS01_NOFILE_CAPACITY, \
     .nofile_hard = OS01_NOFILE_CAPACITY, \
     .nofile_lock = { .lock = 1L }, \

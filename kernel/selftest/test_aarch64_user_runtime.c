@@ -108,7 +108,7 @@ void aarch64_user_runtime_test_explicit_pin_el0(const struct task_struct *tsk)
         idx = 1;
     if (idx >= 0 && !g_comp_first_seen[idx]) {
         g_comp_first_cpu[idx] = cpu_id();
-        g_comp_first_mask[idx] = tsk->allowed_cpus;
+        g_comp_first_mask[idx] = tsk->allowed_cpus.bits ? tsk->allowed_cpus.bits[0] : 0ULL;
         __atomic_store_n(&g_comp_first_seen[idx], true, __ATOMIC_RELEASE);
     }
 #else

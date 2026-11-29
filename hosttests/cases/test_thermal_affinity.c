@@ -99,8 +99,8 @@ static int task2_affinity_layout(void)
         printf("[affinity] allowed_cpus must follow cpu in task_t\n");
         return 1;
     }
-    if (sizeof(((task_t *)0)->allowed_cpus) != sizeof(uint64_t)) {
-        printf("[affinity] allowed_cpus is not uint64_t\n");
+    if (sizeof(((task_t *)0)->allowed_cpus) != sizeof(cpumask_t)) {
+        printf("[affinity] allowed_cpus is not cpumask_t\n");
         return 1;
     }
     return 0;

@@ -125,7 +125,8 @@ static void suite_boot_fallback(void)
     /* published as a plain PF_KTHREAD with the default affinity reach */
     assert_true((tsk->flags & PF_KTHREAD) != 0);
     assert_true((tsk->flags & PF_SELF_REAP) == 0);
-    assert_eq(1ULL, tsk->allowed_cpus);      /* num_cpus == 1 → mask bit 0 */
+    assert_true(tsk->allowed_cpus.bits != NULL);
+    assert_eq(1ULL, tsk->allowed_cpus.bits[0]);      /* num_cpus == 1 → mask bit 0 */
     assert_true(tsk->state == TASK_RUNNING);
 
     /* identity/metadata: comm inherited from the creator under the lock,
@@ -401,7 +402,8 @@ static void suite_runtime_create(void)
     assert_true(pid >= 1);
     assert_eq(1, (int)percpu_data[0].nr_running);
     assert_eq(0, (int)percpu_data[1].nr_running);
-    assert_eq(3ULL, first_created_task()->allowed_cpus); /* x86 reach unchanged */
+    assert_true(first_created_task()->allowed_cpus.bits != NULL);
+    assert_eq(3ULL, first_created_task()->allowed_cpus.bits[0]); /* x86 reach unchanged */
 
     /* named create_kthread publishes the supplied name before
      * publication (not the creator's comm) */
@@ -473,7 +475,8 @@ static void suite_arch_default_mask(void)
     int pid = kernel_thread(ctor_fn, 7, PF_KTHREAD);
     assert_true(pid >= 1);
     assert_eq(0, (int)last_created_task()->cpu);
-    assert_eq(1ULL, last_created_task()->allowed_cpus);
+    assert_true(last_created_task()->allowed_cpus.bits != NULL);
+    assert_eq(1ULL, last_created_task()->allowed_cpus.bits[0]);
     assert_eq(6, (int)percpu_data[0].nr_running);   /* 5 fixture + 1 */
     assert_eq(0, (int)percpu_data[1].nr_running);
 
@@ -483,7 +486,8 @@ static void suite_arch_default_mask(void)
     /* The pinned task is the most recently published one. */
     task_t *pinned_task = last_created_task();
     assert_eq(1, (int)pinned_task->cpu);
-    assert_eq(2ULL, pinned_task->allowed_cpus);
+    assert_true(pinned_task->allowed_cpus.bits != NULL);
+    assert_eq(2ULL, pinned_task->allowed_cpus.bits[0]);
     assert_eq(1, (int)percpu_data[1].nr_running);
     assert_eq(6, (int)percpu_data[0].nr_running);   /* unchanged */
 
@@ -615,7 +619,9 @@ static void suite_publish_explicit_mask_and_gates(void)
     g_publish_revoke_ipi_in_prepare = 0;
 
     /* Missing initial CPU bit: rejected before prepare, nothing queued. */
-    int rc = sched_alloc_and_publish_task(0, 2ULL, PF_PROCESS, "bad-bit",
+    uint64_t m2 = 2ULL, m3 = 3ULL;
+    cpumask_t mask2 = { .bits = &m2 }, mask3 = { .bits = &m3 };
+    int rc = sched_alloc_and_publish_task(0, &mask2, PF_PROCESS, "bad-bit",
                                           publish_test_prepare,
                                           publish_test_discard, NULL,
                                           &tsk, &pid);
@@ -629,7 +635,7 @@ static void suite_publish_explicit_mask_and_gates(void)
 
     /* Runtime gate failure (ipi_ready revoked before lock): discard called, nothing queued. */
     g_publish_revoke_ipi_in_prepare = 1;
-    rc = sched_alloc_and_publish_task(0, 3ULL, PF_PROCESS, "ipi-revoked",
+    rc = sched_alloc_and_publish_task(0, &mask3, PF_PROCESS, "ipi-revoked",
                                       publish_test_prepare,
                                       publish_test_discard, NULL,
                                       &tsk, &pid);
@@ -649,7 +655,7 @@ static void suite_publish_explicit_mask_and_gates(void)
     percpu_data[0].ipi_ready = 1;
     percpu_data[0].scheduler_ok = 0;
     sched_boot_creation_begin();
-    rc = sched_alloc_and_publish_task(0, 3ULL, PF_PROCESS, "boot-multi",
+    rc = sched_alloc_and_publish_task(0, &mask3, PF_PROCESS, "boot-multi",
                                       publish_test_prepare,
                                       publish_test_discard, NULL,
                                       &tsk, &pid);
@@ -662,15 +668,19 @@ static void suite_publish_explicit_mask_and_gates(void)
     assert_eq(0, (int)percpu_data[0].nr_running);
     assert_true((size_t)0 == mock_kmalloc_live_bytes);
 
-    rc = sched_alloc_and_publish_task(0, 1ULL, PF_PROCESS, "boot-one",
-                                      publish_test_prepare,
-                                      publish_test_discard, NULL,
-                                      &tsk, &pid);
+    {
+        uint64_t one = 1ULL;
+        cpumask_t one_mask = { .bits = &one };
+        rc = sched_alloc_and_publish_task(0, &one_mask, PF_PROCESS, "boot-one",
+                                          publish_test_prepare,
+                                          publish_test_discard, NULL,
+                                          &tsk, &pid);
+    }
     assert_eq(0, rc);
     assert_true(tsk != NULL);
     assert_true(pid > 0);
     if (tsk)
-        assert_eq(1ULL, tsk->allowed_cpus);
+        assert_eq(1ULL, tsk->allowed_cpus.bits[0]);
     assert_eq(1, task_list_len());
     assert_eq(1, (int)percpu_data[0].nr_running);
 }

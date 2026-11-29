@@ -9,9 +9,9 @@
 #include <percpu/percpu.h>
 #include <intr/ipi.h>
 
-uint64_t arch_kthread_default_mask(void)
+void arch_kthread_default_mask(cpumask_t *out)
 {
-    return (num_cpus >= NR_CPUS) ? ~0ULL : ((1ULL << num_cpus) - 1);
+    cpumask_set_all(out);
 }
 
 void arch_sched_notify_remote(unsigned cpu)

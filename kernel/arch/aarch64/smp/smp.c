@@ -53,7 +53,13 @@ static void a64_smp_status_progress(uint32_t requested,
 {
     a64_smp_status.requested = requested;
     a64_smp_status.online = online;
-    a64_smp_status.online_mask = online_mask;
+    if (a64_smp_status.online_mask.bits != NULL) {
+        cpumask_zero(&a64_smp_status.online_mask);
+        for (uint32_t id = 0; id < 64u && id < num_cpus; ++id) {
+            if (online_mask & (1ULL << id))
+                cpumask_set(id, &a64_smp_status.online_mask);
+        }
+    }
 }
 
 /* Record a failed AP bring-up and hand the negative errno to the
@@ -197,6 +203,11 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     /* A rejected request brought nothing up: record what was asked for
      * and that zero CPUs came online, so the snapshot never reads as an
      * unexplained zero. */
+    if (a64_smp_status.online_mask.bits == NULL && cpu_count > 0u) {
+        if (cpumask_alloc_n(&a64_smp_status.online_mask, cpu_count) != 0)
+            return a64_smp_fail(0, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+    }
+
     if (!entry || per_cpu_data != percpu_data ||
         cpu_count == 0u || cpu_count > (uint32_t)NR_CPUS ||
         boot_published || !topology || topology->cpu_count != cpu_count ||

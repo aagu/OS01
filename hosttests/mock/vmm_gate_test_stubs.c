@@ -12,6 +12,11 @@
  * so the value is never consulted by these tests.
  */
 #include "vmm_gate_test_runtime.h"
+#include <stdlib.h>
+
+__attribute__((weak)) uint32_t num_cpus = 1;
+__attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
+__attribute__((weak)) void kfree(void *p) { free(p); }
 
 percpu_t percpu_data[NR_CPUS];
 

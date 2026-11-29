@@ -41,6 +41,15 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+static uint64_t _bm_words[32];
+static int _bm_idx;
+static inline cpumask_t _mk_mask(uint64_t v)
+{
+    uint64_t *w = &_bm_words[(_bm_idx++) % 32];
+    *w = v;
+    return (cpumask_t){ .bits = w };
+}
+
 /* --wrap=schedule spy: counts production blocker_wait sleep points.
  * suite bodies that need the REAL schedule() call __real_schedule. */
 extern void __real_schedule(void);
@@ -106,7 +115,7 @@ static void suite_already_true(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 7;
     sleeper.cpu = 0;
-    sleeper.allowed_cpus = 1;
+    sleeper.allowed_cpus = _mk_mask(1);
     mock_sched_current = &sleeper;
     mock_lock_log_count = 0;
 
@@ -144,7 +153,7 @@ static void suite_published_between(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 8;
     sleeper.cpu = 0;
-    sleeper.allowed_cpus = 1;
+    sleeper.allowed_cpus = _mk_mask(1);
     mock_sched_current = &sleeper;
 
     assert_eq(0, blocker_wait(flip_cb, BLOCKER_WAITPID, false));
@@ -167,7 +176,7 @@ static void suite_explicit_wake(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 9;
     sleeper.cpu = 1;                     /* a remote target */
-    sleeper.allowed_cpus = 2;
+    sleeper.allowed_cpus = _mk_mask(2);
     sleeper.thread = &init_thread;
     mock_sched_current = &sleeper;
 
@@ -183,7 +192,7 @@ static void suite_explicit_wake(void)
     blocked.state = TASK_INTERRUPTIBLE;
     blocked.pid = 10;
     blocked.cpu = 1;
-    blocked.allowed_cpus = 2;
+    blocked.allowed_cpus = _mk_mask(2);
     blocked.blocker.type = BLOCKER_WAITPID;
     blocked.blocker.check = check_cb;
     cb_calls = 0;
@@ -217,7 +226,7 @@ static void suite_wake_before_switch(void)
     prev.state = TASK_RUNNING;           /* woken while switching out */
     prev.pid = 11;
     prev.cpu = 1;
-    prev.allowed_cpus = 2;
+    prev.allowed_cpus = _mk_mask(2);
     prev.on_rq = false;
     prev.on_cpu = 1;
     task_finish_switch(&prev);
@@ -232,7 +241,7 @@ static void suite_wake_before_switch(void)
     w.state = TASK_UNINTERRUPTIBLE;
     w.pid = 12;
     w.cpu = 1;
-    w.allowed_cpus = 2;
+    w.allowed_cpus = _mk_mask(2);
     task_wake(&w);
     assert_eq(1, mock_enqueue_calls);
     /* second wake: already on_rq → no double enqueue */
@@ -259,7 +268,7 @@ static void suite_no_read_after_unlock(void)
     blocked.state = TASK_INTERRUPTIBLE;
     blocked.pid = 13;
     blocked.cpu = 0;
-    blocked.allowed_cpus = 1;
+    blocked.allowed_cpus = _mk_mask(1);
     blocked.blocker.type = BLOCKER_WAITPID;
     blocked.blocker.check = check_cb;
     cb_calls = 0;
@@ -284,7 +293,7 @@ static void suite_signal_path(void)
     blocked.state = TASK_INTERRUPTIBLE;
     blocked.pid = 14;
     blocked.cpu = 0;
-    blocked.allowed_cpus = 1;
+    blocked.allowed_cpus = _mk_mask(1);
     blocked.signal = (1ULL << SIGTERM); /* a pending, unblocked fatal signal */
     blocked.blocked = 0;
     blocked.abort_wait_signals = (1ULL << SIGTERM);
@@ -317,7 +326,7 @@ static void suite_ap_can_block(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 15;
     sleeper.cpu = 0;
-    sleeper.allowed_cpus = 1;
+    sleeper.allowed_cpus = _mk_mask(1);
     /* The mock derives the policy from cpu_id() only in P1; the
      * arch hook itself is the production seam — the aarch64 backend
      * tests pin cpu_id()==0 semantics.  Here the P1 refusal removal
@@ -349,7 +358,7 @@ static void suite_signal_resume_callback(void)
     TEST_SUITE("final signal-resume callback keeps task-list ownership");
     sched_notify_reset();
     task_t self = { .state=TASK_RUNNING, .pid=20, .cpu=0,
-                    .allowed_cpus=1, .thread=&init_thread };
+                    .allowed_cpus = _mk_mask(1), .thread=&init_thread };
     mock_sched_current = &self;
     mock_lock_event_hook = inject_sigterm_on_unlock;
     cb_calls=0; cb_return=0;
@@ -370,7 +379,7 @@ static void suite_migrated_snapshot(void)
 {
     TEST_SUITE("snapshot retries if the task moved before rq lock acquisition");
     sched_notify_reset();
-    task_t target={ .state=TASK_INTERRUPTIBLE, .cpu=1, .allowed_cpus=6 };
+    task_t target={ .state=TASK_INTERRUPTIBLE, .cpu=1, .allowed_cpus = _mk_mask(6) };
     target.blocker.type=BLOCKER_NANOSLEEP; target.blocker.check=check_cb;
     migration_target=&target; cb_return=1; cb_rq_acquires=0;
     mock_lock_event_hook=migrate_before_lock;
@@ -400,7 +409,7 @@ static void suite_guarded_lifetime(void)
     if (guard_task==MAP_FAILED) return;
     memset(guard_task,0,sizeof(*guard_task));
     guard_task->state=TASK_INTERRUPTIBLE; guard_task->cpu=1;
-    guard_task->allowed_cpus=2; guard_task->blocker.type=BLOCKER_NANOSLEEP;
+    guard_task->allowed_cpus = _mk_mask(2); guard_task->blocker.type=BLOCKER_NANOSLEEP;
     guard_task->blocker.check=check_cb; cb_return=1;
     mock_enqueue_event_hook=assert_cleared_at_enqueue;
     mock_lock_event_hook=release_at_unlock; guard_released=0;
@@ -427,7 +436,7 @@ static void suite_parent_lifetime(void)
     guard_size=(size_t)sysconf(_SC_PAGESIZE);
     guard_task=mmap(NULL,guard_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     assert_true(guard_task != MAP_FAILED); if(guard_task==MAP_FAILED)return;
-    task_t parent={ .state=TASK_INTERRUPTIBLE,.cpu=1,.allowed_cpus=2 };
+    task_t parent={ .state=TASK_INTERRUPTIBLE,.cpu=1,.allowed_cpus = _mk_mask(2) };
     parent.blocker.type=BLOCKER_NANOSLEEP;parent.blocker.check=check_cb;
     task_t child={ .parent=guard_task };
     reparent_child=&child;replacement_parent=&parent;cb_return=1;
@@ -475,7 +484,7 @@ static void suite_blocker_preserves_entry_irq_state(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 21;
     sleeper.cpu = 0;
-    sleeper.allowed_cpus = 1;
+    sleeper.allowed_cpus = _mk_mask(1);
     sleeper.thread = &init_thread;
     mock_sched_current = &sleeper;
     mock_irq_state = 0;
@@ -491,7 +500,7 @@ static void suite_blocker_preserves_entry_irq_state(void)
     sleeper.state = TASK_RUNNING;
     sleeper.pid = 22;
     sleeper.cpu = 0;
-    sleeper.allowed_cpus = 1;
+    sleeper.allowed_cpus = _mk_mask(1);
     sleeper.thread = &init_thread;
     mock_sched_current = &sleeper;
     mock_irq_state = 1;
@@ -511,7 +520,7 @@ static void suite_signal_already_pending_before_sleep(void)
     self.state = TASK_RUNNING;
     self.pid = 30;
     self.cpu = 0;
-    self.allowed_cpus = 1;
+    self.allowed_cpus = _mk_mask(1);
     self.thread = &init_thread;
     self.signal = (1ULL << SIGTERM);
     mock_sched_current = &self;
@@ -534,7 +543,7 @@ static void suite_signal_and_condition_both_true(void)
     self.state = TASK_RUNNING;
     self.pid = 31;
     self.cpu = 0;
-    self.allowed_cpus = 1;
+    self.allowed_cpus = _mk_mask(1);
     self.thread = &init_thread;
     self.signal = (1ULL << SIGTERM);
     mock_sched_current = &self;
@@ -570,7 +579,7 @@ static void suite_remote_clears_snapshot_owner_still_eintr(void)
     self.state = TASK_RUNNING;
     self.pid = 32;
     self.cpu = 0;
-    self.allowed_cpus = 1;
+    self.allowed_cpus = _mk_mask(1);
     self.thread = &init_thread;
     mock_sched_current = &self;
     list_init(&init_task_union.task.list);
@@ -591,7 +600,7 @@ static void suite_ignored_signal_does_not_wake_or_eintr(void)
     blocked.state = TASK_INTERRUPTIBLE;
     blocked.pid = 33;
     blocked.cpu = 0;
-    blocked.allowed_cpus = 1;
+    blocked.allowed_cpus = _mk_mask(1);
     blocked.signal = (1ULL << SIGCHLD);
     blocked.abort_wait_signals = (1ULL << SIGTERM);
     blocked.blocker.type = BLOCKER_NANOSLEEP;

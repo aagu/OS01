@@ -786,7 +786,7 @@ void aarch64_user_mig_note_el0_svc(const struct task_struct *tsk,
         if (fev) {
             fev->a = tsk->pid;
             fev->b = tsk->cpu;
-            fev->u0 = tsk->allowed_cpus;
+            fev->u0 = tsk->allowed_cpus.bits ? tsk->allowed_cpus.bits[0] : 0ULL;
         }
     } else if (g_main_pid > 0 && g_child2_pid < 0 && pid != g_parent_pid &&
                pid != g_main_pid && tsk->parent &&
@@ -796,7 +796,7 @@ void aarch64_user_mig_note_el0_svc(const struct task_struct *tsk,
         if (fev) {
             fev->a = tsk->pid;
             fev->b = tsk->cpu;
-            fev->u0 = tsk->allowed_cpus;
+            fev->u0 = tsk->allowed_cpus.bits ? tsk->allowed_cpus.bits[0] : 0ULL;
         }
     }
     spin_unlock_irqrestore(&g_mig_lock, mf);
@@ -1012,7 +1012,7 @@ void aarch64_user_mig_note_exec_el0(const struct task_struct *tsk)
         ev->a = tsk->pid;
         ev->b = cpu_id();
         ev->u0 = mig_task_root_pa(tsk);
-        ev->u2 = tsk->allowed_cpus;
+        ev->u2 = tsk->allowed_cpus.bits ? tsk->allowed_cpus.bits[0] : 0ULL;
     }
 }
 
@@ -1441,7 +1441,7 @@ static uint64_t mig_worker(uint64_t arg)
             task_t *t = container_of(p, task_t, list);
             if ((int)t->pid == g_parent_pid) {
                 spawn_cpu = t->cpu;
-                spawn_mask = t->allowed_cpus;
+                spawn_mask = t->allowed_cpus.bits ? t->allowed_cpus.bits[0] : 0ULL;
                 break;
             }
         }
@@ -1471,7 +1471,7 @@ static uint64_t mig_worker(uint64_t arg)
                         if (fev) {
                             fev->a = t->pid;
                             fev->b = t->cpu;
-                            fev->u0 = t->allowed_cpus;
+                            fev->u0 = t->allowed_cpus.bits ? t->allowed_cpus.bits[0] : 0ULL;
                         }
                     } else if ((int)t->pid != g_main_pid && g_child2_pid < 0) {
                         g_child2_pid = (int)t->pid;
@@ -1479,7 +1479,7 @@ static uint64_t mig_worker(uint64_t arg)
                         if (fev) {
                             fev->a = t->pid;
                             fev->b = t->cpu;
-                            fev->u0 = t->allowed_cpus;
+                            fev->u0 = t->allowed_cpus.bits ? t->allowed_cpus.bits[0] : 0ULL;
                         }
                     }
                 }

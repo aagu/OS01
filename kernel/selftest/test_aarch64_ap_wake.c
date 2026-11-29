@@ -107,7 +107,7 @@ static bool condition(task_t *task)
 
 static uint64_t sleeper(uint64_t cpu)
 {
-    if (cpu_id() != cpu || current->allowed_cpus != (1ULL << cpu))
+    if (cpu_id() != cpu || !cpumask_test(cpu, &current->allowed_cpus))
         INC(&fixture.bad);
     STORE(&fixture.target, current);
     int rc = blocker_wait(condition, BLOCKER_NANOSLEEP, false);
@@ -372,7 +372,7 @@ static int blocker_case(unsigned cpu, unsigned kind)
 
 static uint64_t marker(uint64_t target)
 {
-    if (cpu_id() != target || current->allowed_cpus != (1ULL << target))
+    if (cpu_id() != target || !cpumask_test(target, &current->allowed_cpus))
         INC(&fixture.bad);
     INC(&fixture.done);
     return 0;

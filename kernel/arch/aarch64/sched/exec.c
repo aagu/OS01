@@ -79,7 +79,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     if (rc)
         return rc;
 
-    uint64_t picked_mask = 0;
+    cpumask_t picked_mask = {0};
     int target_cpu = aarch64_user_pick_cpu(&picked_mask);
     if (target_cpu < 0)
         return target_cpu;
@@ -90,6 +90,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     vfs_node_t *node = vfs_lookup(path);
     if (!node) {
         debug_task("spawn: cannot open '%s'\n", path);
+        cpumask_free(&picked_mask);
         return -ENOENT;
     }
 
@@ -100,6 +101,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     node = NULL;
     if (rc) {
         debug_task("spawn: ELF read failed for '%s' rc=%d\n", path, rc);
+        cpumask_free(&picked_mask);
         return rc;
     }
 
@@ -109,8 +111,10 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
                                  AARCH64_PRODUCT_STACK_PAGES, &image);
     kfree(bytes);
     bytes = NULL;
-    if (rc)
+    if (rc) {
+        cpumask_free(&picked_mask);
         return rc;
+    }
 
     /* 3. Initial stack: argv (argv[0] = program path), envp NULL,
      * auxv.  The fd table the task inherits is a duplicate of the
@@ -160,10 +164,11 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     task_t *tsk = NULL;
     int pid = 0;
     rc = sched_alloc_and_publish_task((uint32_t)target_cpu,
-                                      picked_mask,
+                                      &picked_mask,
                                       PF_PROCESS, task_basename(path),
                                       user_task_prepare, user_task_discard,
                                       &pctx, &tsk, &pid);
+    cpumask_free(&picked_mask);
     if (rc) {
         /* user_task_discard released the fd table iff prepare ran
          * (files_state); the image and the owner record are still
@@ -176,6 +181,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     return pid;
 
 fail_image:
+    cpumask_free(&picked_mask);
     aarch64_user_image_destroy(image);
     return rc;
 }

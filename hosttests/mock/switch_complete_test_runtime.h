@@ -36,6 +36,8 @@
 #include <errno.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <lib/cpumask.h>
+#include <rbtree.h>
 
 /* IRQ/scheduler spies for the production kthread_yield() wrapper. */
 #ifndef _ARCH_IRQ_H
@@ -165,7 +167,7 @@ typedef struct task_struct {
     char comm[64];
     uint64_t birth_id;
     uint32_t cpu;
-    uint64_t allowed_cpus;
+    cpumask_t allowed_cpus;
 
     blocker_t blocker;
     list_t wait_list;
@@ -181,6 +183,7 @@ typedef struct task_struct {
     int ctty_type;
     void *ctty;
     uint64_t abort_wait_signals;
+    rbtree_node_t rb_node;
 } task_t;
 
 #define KERNEL_SCHED_SIGNAL_H
@@ -230,6 +233,7 @@ typedef struct mock_percpu {
     task_t *idle;
     uint64_t schedule_count;
     uint64_t watchdog_counter;
+    rbtree_root_t run_queue;
 } mock_percpu_t;
 
 /* Both TUs must name this type `percpu_t` with the SAME layout. */
@@ -239,6 +243,7 @@ extern mock_percpu_t percpu_data[NR_CPUS];
 extern uint32_t num_cpus;
 extern spinlock_T task_list_lock;
 extern union task_union init_task_union;
+extern uint64_t sched_bsp_early_cpumask_word;
 
 /* Production interfaces under test (from kernel/include/sched headers;
  * declared here for BOTH modes because those headers are skipped via
@@ -252,7 +257,8 @@ int kthread_alloc_and_publish(uint64_t (*fn)(uint64_t), uint64_t arg,
  * production TU; <sched/internal.h> is skipped in this fixture, so their
  * prototypes are provided here (they must stay in sync with the real
  * header). */
-int sched_alloc_and_publish_task(unsigned cpu, uint64_t allowed_cpus,
+int sched_init_bsp_cpumask(uint32_t ncpus);
+int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                                   uint64_t flags, const char *name,
                                   int (*prepare)(task_t *, void *),
                                   void (*discard)(task_t *, void *),
@@ -281,6 +287,10 @@ extern mm_t init_mm;
 extern task_t *init_task[NR_CPUS];
 extern task_t *user_init_task;
 extern int64_t user_init_pid;
+#ifdef TEST_NO_PICKER_STUB
+#define _ARCH_CPU_H
+static inline uint32_t cpu_id(void) { return 0; }
+#endif
 extern percpu_t *mock_sched_this_cpu;
 static inline percpu_t *mock_sched_this_cpu_ptr(void) { return mock_sched_this_cpu ? mock_sched_this_cpu : &percpu_data[0]; }
 static inline uint32_t mock_sched_cpu_id(void) { return mock_sched_this_cpu ? mock_sched_this_cpu->cpu_id : 0; }
@@ -350,15 +360,21 @@ void task_identity_init(task_t *tsk, const char *name);
 static inline void itimer_task_init(task_t *t) { (void)t; }
 void task_comm_set(task_t *tsk, const char *name);
 void task_comm_inherit(task_t *child, const task_t *parent);
+extern int64_t user_init_pid;
+#ifdef TEST_NO_PICKER_STUB
+#define _ARCH_CPU_H
+static inline uint32_t cpu_id(void) { return 0; }
+#endif
+void dequeue_task(task_t *task, percpu_t *rq);
 void enqueue_task(task_t *task, percpu_t *rq);
-unsigned sched_pick_cpu_mask(uint64_t allowed);
+unsigned sched_pick_cpu_mask(const cpumask_t *allowed);
 void sched_notify_remote(task_t *tsk);
 void sched_notify_remote_cpu(unsigned cpu);
 /* AP cooperative scheduler P1 facade hook (spec §4): the common
  * constructor's default affinity mask source.  Declared for BOTH modes;
  * the test TU defines a controllable spy, the kernel defines the real
  * <arch/sched.h> backend. */
-uint64_t arch_kthread_default_mask(void);
+void arch_kthread_default_mask(cpumask_t *out);
 int arch_kthread_prepare(task_t *t, uint64_t (*fn)(uint64_t), uint64_t arg);
 void arch_kthread_drop_files(task_t *t);
 
@@ -437,11 +453,17 @@ int64_t mock_alloc_pid_next = 1;
  * masks; a non-zero value is returned verbatim (the aarch64 policy
  * is exactly the constant 1). */
 uint64_t mock_arch_default_mask;
-uint64_t arch_kthread_default_mask(void)
+void arch_kthread_default_mask(cpumask_t *out)
 {
-    if (mock_arch_default_mask)
-        return mock_arch_default_mask;
-    return (num_cpus >= NR_CPUS) ? ~0ULL : ((1ULL << num_cpus) - 1);
+    if (mock_arch_default_mask) {
+        cpumask_zero(out);
+        for (uint32_t i = 0; i < 64u && i < num_cpus; i++) {
+            if (mock_arch_default_mask & (1ULL << i))
+                cpumask_set(i, out);
+        }
+        return;
+    }
+    cpumask_set_all(out);
 }
 
 /* Lock-order recorder state (filled from the PRODUCTION spin surface). */
@@ -525,6 +547,14 @@ void *kmalloc(size_t size)
     return NULL;
 }
 
+void *kzalloc(size_t size)
+{
+    void *p = kmalloc(size);
+    if (p)
+        memset(p, 0, size);
+    return p;
+}
+
 size_t kfree(void *address)
 {
     if (spy_kfree_calls < 8) {
@@ -567,7 +597,7 @@ void mock_arch_task_switch(task_t *prev, task_t *next) { (void)prev; (void)next;
 bool arch_sched_scan_blockers(void) { return false; }
 void arch_sched_notify_remote(unsigned cpu) { (void)cpu; }
 void arch_local_irq_enable(void) { }
-uint64_t arch_kthread_default_mask(void);
+void arch_kthread_default_mask(cpumask_t *out);
 #endif
 
 void task_comm_set(task_t *tsk, const char *name)
@@ -600,8 +630,8 @@ void task_identity_init(task_t *tsk, const char *name)
 void enqueue_task(task_t *task, percpu_t *rq)
 {
     mock_enqueue_calls++;
-    if (rq->cpu_id < NR_CPUS &&
-        ((task->allowed_cpus >> rq->cpu_id) & 1ULL) == 0) {
+    if (rq->cpu_id < num_cpus &&
+        !cpumask_test(rq->cpu_id, &task->allowed_cpus)) {
         mock_enqueue_refused++;
         return;
     }
@@ -609,21 +639,20 @@ void enqueue_task(task_t *task, percpu_t *rq)
     rq->nr_running++;
 }
 
+#ifndef TEST_NO_PICKER_STUB
 /* Mirrors balance.c's sched_pick_cpu_mask: online && scheduler_ok &&
  * allowed bit; fewest nr_running wins; deterministic on ties (lowest
- * cpu index).  Returns NR_CPUS when nothing matches. */
-unsigned sched_pick_cpu_mask(uint64_t allowed)
+ * cpu index).  Returns num_cpus when nothing matches. */
+unsigned sched_pick_cpu_mask(const cpumask_t *allowed)
 {
     mock_pick_calls++;
-    if (allowed == 0)
-        return NR_CPUS;
-    unsigned best = NR_CPUS;
+    if (!allowed || !allowed->bits || cpumask_empty(allowed))
+        return num_cpus;
+    unsigned best = num_cpus;
     uint32_t min_nr = UINT32_MAX;
-    for (uint32_t i = 0; i < NR_CPUS; i++) {
-        if (((allowed >> i) & 1ULL) == 0)
+    for (uint32_t i = 0; i < num_cpus; i++) {
+        if (!cpumask_test(i, allowed))
             continue;
-        if (i >= num_cpus)
-            break;
         if (!percpu_data[i].online || !percpu_data[i].scheduler_ok)
             continue;
         if (percpu_data[i].nr_running < min_nr) {
@@ -633,7 +662,9 @@ unsigned sched_pick_cpu_mask(uint64_t allowed)
     }
     return best;
 }
+#endif
 
+#ifndef TEST_NO_PICKER_STUB
 void sched_notify_remote(task_t *tsk)
 {
     mock_notify_remote_task_reads++;
@@ -646,6 +677,7 @@ void sched_notify_remote_cpu(unsigned cpu)
     mock_notified_cpu = cpu;
     mock_notify_remote_calls++;
 }
+#endif
 
 int arch_kthread_prepare(task_t *t, uint64_t (*fn)(uint64_t), uint64_t arg)
 {
@@ -740,11 +772,20 @@ void switch_tail_reset(void)
         list_t *nxt = pos->next;
         task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
         list_del(pos);
+        if (t->allowed_cpus.bits &&
+            t->allowed_cpus.bits != &sched_bsp_early_cpumask_word)
+            free(t->allowed_cpus.bits);
         if (t->thread)
             free(t->thread);
         free(t->stack_alloc_base);
         pos = nxt;
     }
+    if (init_task_union.task.allowed_cpus.bits &&
+        init_task_union.task.allowed_cpus.bits != &sched_bsp_early_cpumask_word) {
+        free(init_task_union.task.allowed_cpus.bits);
+    }
+    sched_bsp_early_cpumask_word = 1ULL;
+    init_task_union.task.allowed_cpus.bits = &sched_bsp_early_cpumask_word;
     memset(percpu_data, 0, sizeof(percpu_data));
     for (int i = 0; i < NR_CPUS; i++)
         percpu_data[i].cpu_id = (uint32_t)i;

@@ -35,6 +35,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <lib/cpumask.h>
 #include <errno.h>
 #include <string.h>
 
@@ -250,7 +251,7 @@ typedef struct task_struct {
 
     char comm[64];
     uint32_t cpu;
-    uint64_t allowed_cpus;
+    cpumask_t allowed_cpus;
 
     blocker_t blocker;
 
@@ -274,6 +275,8 @@ typedef union task_union {
     char stack[STACK_SIZE];
 } task_union_t;
 
+extern uint64_t sched_bsp_early_cpumask_word;
+
 /* INIT_TASK: same field set the real sched/task.h macro initialises. */
 #define INIT_TASK(task)               \
 {                                     \
@@ -293,7 +296,7 @@ typedef union task_union {
     .ctty_type = CTTY_NONE,           \
     .ctty = NULL,                     \
     .comm = "idle",                   \
-    .allowed_cpus = 1ULL,             \
+    .allowed_cpus = { &sched_bsp_early_cpumask_word }, \
 }
 
 /* ── Mock percpu ────────────────────────────────────────────────
@@ -361,7 +364,7 @@ void task_wake(task_t *t);
 bool task_finish_switch(task_t *prev);
 void sched_notify_remote_cpu(unsigned cpu);
 void sched_notify_remote(task_t *tsk);
-unsigned sched_pick_cpu_mask(uint64_t allowed);
+unsigned sched_pick_cpu_mask(const cpumask_t *allowed);
 void sched_balance(percpu_t *rq);
 
 /* fair.c stand-ins (NOT linked in this fixture — the spies are the
@@ -388,7 +391,7 @@ extern task_t *mock_sched_current;
 /* ── Arch facade hooks (P1 spec §4): declared for both modes; the
  *    common binary's test TU defines controllable spies, the backend
  *    binaries link the REAL per-arch backends. ──────────────────── */
-uint64_t arch_kthread_default_mask(void);
+void arch_kthread_default_mask(cpumask_t *out);
 void arch_sched_notify_remote(unsigned cpu);
 bool arch_sched_scan_blockers(void);
 
@@ -425,6 +428,9 @@ mm_t mock_init_mm = { .lock = { .lock = 1L } };
 thread_t init_thread;
 percpu_t *mock_sched_this_cpu;
 task_t *mock_sched_current;
+uint64_t sched_bsp_early_cpumask_word = 1ULL;
+__attribute__((weak)) void *kzalloc(size_t sz) { return calloc(1, sz); }
+__attribute__((weak)) void kfree(void *p) { free(p); }
 
 /* ── Lock-order recorder ── */
 spinlock_T *mock_lock_log_addr[256];
@@ -629,7 +635,8 @@ void sched_notify_reset(void)
     init_task_union.task.state = TASK_RUNNING;
     init_task_union.task.pid = 0;
     init_task_union.task.cpu = 0;
-    init_task_union.task.allowed_cpus = 1ULL;
+    sched_bsp_early_cpumask_word = 1ULL;
+    init_task_union.task.allowed_cpus.bits = &sched_bsp_early_cpumask_word;
     init_task_union.task.on_rq = false;
     init_task_union.task.on_cpu = 1;
     init_task_union.task.in_schedule = 0;

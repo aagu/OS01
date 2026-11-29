@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <lib/cpumask.h>
 
 struct percpu;
 
@@ -34,7 +35,7 @@ enum smp_boot_stage {
 struct arch_smp_boot_status {
     uint32_t requested;              /* 请求的总 CPU 数（含 BSP） */
     uint32_t online;                 /* 确认上线的 CPU 数（含 BSP） */
-    uint64_t online_mask;            /* bit i = 1 表示逻辑 CPU i 已确认上线 */
+    cpumask_t online_mask;           /* bit i = 1 表示逻辑 CPU i 已确认上线 */
     uint32_t failed_cpu;             /* 失败的逻辑 CPU ID（成功时为 0） */
     enum smp_boot_stage failed_stage;/* 失败阶段 */
     int32_t  arch_rc;                /* 架构底层错误码（如 PSCI rc 或 -ETIMEDOUT） */
@@ -91,18 +92,24 @@ static inline bool arch_smp_status_consistent(const struct arch_smp_boot_status 
 {
     if (!st)
         return false;
-    if (arch_smp_popcount64(st->online_mask) != st->online)
-        return false;
     if (st->online > st->requested)
         return false;
-    if (st->requested < 64u) {
-        uint64_t allowed = (st->requested == 0u)
-                         ? 0ULL
-                         : ((1ULL << st->requested) - 1ULL);
-        if (st->online_mask & ~allowed)
-            return false;
+    if (!st->online_mask.bits)
+        return st->online == 0u;
+    if (st->requested == 0u)
+        return st->online == 0u;
+    uint32_t nw = (st->requested + 63u) / 64u;
+    uint32_t count = 0;
+    for (uint32_t w = 0; w + 1u < nw; w++) {
+        count += arch_smp_popcount64(st->online_mask.bits[w]);
     }
-    return true;
+    uint32_t rem = st->requested % 64u;
+    uint64_t tail_mask = (rem == 0u) ? ~0ULL : ((1ULL << rem) - 1ULL);
+    uint64_t tail_word = st->online_mask.bits[nw - 1u];
+    if (tail_word & ~tail_mask)
+        return false;
+    count += arch_smp_popcount64(tail_word & tail_mask);
+    return count == st->online;
 }
 
 /*

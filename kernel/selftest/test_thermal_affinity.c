@@ -39,13 +39,14 @@
 
 static int test_msr_safe_pick_cpu_mask_empty(void)
 {
-    /* Mask == 0 → no eligible cpu → NR_CPUS.  The task-side
-     * picker MUST signal "nowhere to put me" with NR_CPUS, not
-     * 0 — Task 2's plan contract makes that explicit. */
-    unsigned c = sched_pick_cpu_mask(0);
-    if (c != NR_CPUS) {
-        serial_printk("[selftest] affinity.pick_empty: got %u expected NR_CPUS=%u\n",
-                      c, (unsigned)NR_CPUS);
+    cpumask_t empty = {0};
+    if (cpumask_alloc(&empty) != 0)
+        return -1;
+    unsigned c = sched_pick_cpu_mask(&empty);
+    cpumask_free(&empty);
+    if (c < num_cpus) {
+        serial_printk("[selftest] affinity.pick_empty: got %u expected >= num_cpus=%u\n",
+                      c, (unsigned)num_cpus);
         return -1;
     }
     return 0;
@@ -56,14 +57,20 @@ static int test_msr_safe_pick_cpu_mask_bsp(void)
     /* BSP is always online + scheduler_ok after task_init(). */
     percpu_t *rq = this_cpu();
     (void)rq;
-    unsigned c = sched_pick_cpu_mask(1ULL);
-    if (c == NR_CPUS || c >= num_cpus) {
+    cpumask_t bsp = {0};
+    if (cpumask_alloc(&bsp) != 0)
+        return -1;
+    cpumask_set(0, &bsp);
+    unsigned c = sched_pick_cpu_mask(&bsp);
+    bool in_mask = cpumask_test(c, &bsp);
+    cpumask_free(&bsp);
+    if (c >= num_cpus) {
         serial_printk("[selftest] affinity.pick_bsp: got %u (num_cpus=%u)\n",
                       c, (unsigned)num_cpus);
         return -1;
     }
     /* The matching bit must be the one we asked for. */
-    if (((1ULL << c) & 1ULL) == 0) {
+    if (!in_mask) {
         serial_printk("[selftest] affinity.pick_bsp: returned cpu %u not in mask 0x1\n",
                       c);
         return -1;
@@ -74,17 +81,15 @@ static int test_msr_safe_pick_cpu_mask_bsp(void)
 static int test_msr_safe_pick_cpu_mask_offline(void)
 {
     /* Find any bit beyond num_cpus — by construction, no such
-     * cpu is online.  sched_pick_cpu_mask must return NR_CPUS. */
-    uint64_t mask = (uint64_t)1ULL << (NR_CPUS - 1);
+     * cpu is online.  sched_pick_cpu_mask must return >= num_cpus. */
     if (num_cpus >= NR_CPUS) {
-        /* On a machine with NR_CPUS cpus live, this test is
-         * trivially satisfied — return 0 to keep the green
-         * window. */
         return 0;
     }
-    unsigned c = sched_pick_cpu_mask(mask);
-    if (c != NR_CPUS) {
-        serial_printk("[selftest] affinity.pick_offline: got %u expected NR_CPUS\n", c);
+    uint64_t high_word = (uint64_t)1ULL << (NR_CPUS - 1);
+    cpumask_t mask = { .bits = &high_word };
+    unsigned c = sched_pick_cpu_mask(&mask);
+    if (c < num_cpus) {
+        serial_printk("[selftest] affinity.pick_offline: got %u expected >= num_cpus\n", c);
         return -1;
     }
     return 0;
@@ -141,7 +146,8 @@ static int test_enqueue_task_refuses_out_of_mask(void)
     memset(&fake, 0, sizeof(fake));
     fake.pid          = 0xFFFFFFFEU;     /* sentinel */
     fake.state        = TASK_RUNNING;
-    fake.allowed_cpus = (rq->cpu_id == 0) ? 0x2ULL : 0x1ULL;
+    uint64_t fake_mask_word = (rq->cpu_id == 0) ? 0x2ULL : 0x1ULL;
+    fake.allowed_cpus.bits = &fake_mask_word;
     fake.cpu          = rq->cpu_id;
     fake.vruntime     = rq->min_vruntime;
     fake.deadline     = fake.vruntime + EEVDF_MIN_SLICE;

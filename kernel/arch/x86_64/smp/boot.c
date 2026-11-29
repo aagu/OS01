@@ -38,6 +38,7 @@
 #include <arch/thread.h>
 #include <time/clockevent.h>
 #include <sched/accounting.h>
+#include <sched/internal.h>
 #include <subsys/subsys.h>
 #include <arch/subsys.h>
 #include <arch/x86_64/platform/boot_irq.h>
@@ -125,6 +126,8 @@ void x86_64_boot_percpu(void)
     log_info("percpu: %u CPU(s) registered (%u in MADT)\n",
              cpu_idx, apic_info.lapic_count);
     num_cpus = cpu_idx;
+    if (sched_init_bsp_cpumask(num_cpus) != 0)
+        kpanic("SMP: failed to allocate BSP cpumask\n");
 }
 
 void arch_boot_smp_prepare(void)

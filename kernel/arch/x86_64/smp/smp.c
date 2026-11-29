@@ -302,11 +302,15 @@ static task_t *create_idle_task(uint32_t cpu_num)
      * Pre-publication channel ensures the picker can't place it
      * on any other cpu even if the runqueue mask is briefly empty.
      */
-    tsk->allowed_cpus = 1ULL << cpu_num;
+    if (cpumask_alloc(&tsk->allowed_cpus) != 0) {
+        kfree(raw);
+        return NULL;
+    }
+    cpumask_set(cpu_num, &tsk->allowed_cpus);
     tsk->addr_limit = 0xffff800000000000UL;
 
     thread_t *thd = (thread_t *)calloc(1, sizeof(thread_t));
-    if (!thd) { kfree(raw); return NULL; }
+    if (!thd) { cpumask_free(&tsk->allowed_cpus); kfree(raw); return NULL; }
     tsk->thread = thd;
     list_init(&tsk->list);
     return tsk;
@@ -322,7 +326,12 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
      * resets the same way (a64_smp_status_progress(cpu_count, 0, 0)). */
     x86_smp_status.requested = cpu_count;
     x86_smp_status.online = 0;
-    x86_smp_status.online_mask = 0ULL;
+    if (x86_smp_status.online_mask.bits == NULL && cpu_count > 0u) {
+        if (cpumask_alloc_n(&x86_smp_status.online_mask, cpu_count) != 0)
+            return x86_smp_fail(0, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+    }
+    if (x86_smp_status.online_mask.bits != NULL)
+        cpumask_zero(&x86_smp_status.online_mask);
 
     /* The assembly/runtime paths index the global percpu_data[] — a
      * non-global percpu base is a boot protocol error (spec §4.1.2). */
@@ -332,7 +341,7 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
 
     /* BSP counts as online from the start; each AP adds itself. */
     x86_smp_status.online = 1;
-    x86_smp_status.online_mask = 1ULL;
+    cpumask_set(0, &x86_smp_status.online_mask);
 
     boot1_fault_variant_identity();
     ipi_init();
@@ -462,7 +471,7 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
             return x86_smp_fail(i, SMP_STAGE_INVARIANT, -EIO, -EIO);
 
         x86_smp_status.online++;
-        x86_smp_status.online_mask |= (1ULL << i);
+        cpumask_set(i, &x86_smp_status.online_mask);
 
         log_info("[boot-1] ready cpu=%u online=1 ipi_ready=1 scheduler_ok=1\n",
                  i);

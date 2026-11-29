@@ -192,11 +192,11 @@ int aarch64_user_mm_runtime_check(void)
 
 static uint32_t user_pick_rr_cursor = 1;
 
-int aarch64_user_pick_cpu(uint64_t *allowed_cpus)
+int aarch64_user_pick_cpu(cpumask_t *allowed_cpus)
 {
     if (!allowed_cpus)
         return -EINVAL;
-    *allowed_cpus = 0;
+    cpumask_free(allowed_cpus);
 
     if (__atomic_load_n(&smp_starting, __ATOMIC_ACQUIRE) == 0)
         return -EAGAIN;
@@ -208,27 +208,33 @@ int aarch64_user_pick_cpu(uint64_t *allowed_cpus)
     if (ipi_ready_count_get() < ncpus)
         return -EAGAIN;
 
+    if (cpumask_alloc_n(allowed_cpus, ncpus) != 0)
+        return -ENOMEM;
+
     /* BSP boot-5 creation window: only CPU 0 is eligible. */
     if (sched_boot_creation_open() &&
         !__atomic_load_n(&percpu_data[0].scheduler_ok, __ATOMIC_ACQUIRE)) {
         if (!__atomic_load_n(&percpu_data[0].online, __ATOMIC_ACQUIRE) ||
-            !__atomic_load_n(&percpu_data[0].ipi_ready, __ATOMIC_ACQUIRE))
+            !__atomic_load_n(&percpu_data[0].ipi_ready, __ATOMIC_ACQUIRE)) {
+            cpumask_free(allowed_cpus);
             return -EAGAIN;
-        *allowed_cpus = 1ULL;
+        }
+        cpumask_set(0, allowed_cpus);
         return 0;
     }
 
     /* Take a ready snapshot across 0..ncpus-1. */
-    uint64_t ready_mask = 0;
     for (uint32_t c = 0; c < ncpus; c++) {
         if (__atomic_load_n(&percpu_data[c].online, __ATOMIC_ACQUIRE) &&
             __atomic_load_n(&percpu_data[c].ipi_ready, __ATOMIC_ACQUIRE) &&
             __atomic_load_n(&percpu_data[c].scheduler_ok, __ATOMIC_ACQUIRE)) {
-            ready_mask |= (1ULL << c);
+            cpumask_set(c, allowed_cpus);
         }
     }
-    if (!ready_mask)
+    if (cpumask_empty(allowed_cpus)) {
+        cpumask_free(allowed_cpus);
         return -EAGAIN;
+    }
 
     for (;;) {
         uint32_t cur = __atomic_load_n(&user_pick_rr_cursor, __ATOMIC_RELAXED);
@@ -236,18 +242,19 @@ int aarch64_user_pick_cpu(uint64_t *allowed_cpus)
         int picked = -1;
         for (uint32_t off = 0; off < ncpus; off++) {
             uint32_t c = (start + off) % ncpus;
-            if ((ready_mask >> c) & 1ULL) {
+            if (cpumask_test(c, allowed_cpus)) {
                 picked = (int)c;
                 break;
             }
         }
-        if (picked < 0)
+        if (picked < 0) {
+            cpumask_free(allowed_cpus);
             return -EAGAIN;
+        }
 
         uint32_t next = ((uint32_t)picked + 1U) % ncpus;
         if (__atomic_compare_exchange_n(&user_pick_rr_cursor, &cur, next, true,
                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-            *allowed_cpus = ready_mask;
             return picked;
         }
     }

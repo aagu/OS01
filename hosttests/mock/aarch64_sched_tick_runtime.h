@@ -105,13 +105,15 @@ rbtree_node_t *rbtree_first(rbtree_root_t *root);
 #define PF_KTHREAD (1 << 0)
 #endif
 
+#include <lib/cpumask.h>
+
 /* ── Reduced task_t (the fields the exercised code touches) ────── */
 typedef struct task_struct {
     rbtree_node_t rb_node;
     uint64_t vruntime;
     uint64_t deadline;
     uint64_t runtime_ticks;
-    uint64_t allowed_cpus;
+    cpumask_t allowed_cpus;
     int64_t  pid;
     uint32_t on_rq;
     uint32_t state;

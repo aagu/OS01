@@ -4818,6 +4818,19 @@
       "source": "hosttests/cases/test_sched_aarch64_migration.c"
     },
     {
+      "id": "test_sched_cpumask",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.cpumask.task"
+      ],
+      "link": "sched-cpumask",
+      "source": "hosttests/cases/test_sched_cpumask.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_sched_layout_offsets",
       "layer": "host",

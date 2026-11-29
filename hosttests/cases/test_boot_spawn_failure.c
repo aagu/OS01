@@ -118,11 +118,12 @@ void free_pages(uint64_t addr, int order) { (void)addr; (void)order; }
 /* Arch & Sched mocks */
 pid_t alloc_pid(void) { return 1; }
 uint32_t sched_pick_cpu(void) { return 0; }
-unsigned sched_pick_cpu_mask(uint64_t mask) { (void)mask; return 0; }
+unsigned sched_pick_cpu_mask(const cpumask_t *mask) { (void)mask; return 0; }
 bool sched_boot_creation_open(void) { return true; }
 void *arch_this_cpu_ptr(void) { return &percpu_data[0]; }
 
 void *kmalloc(size_t sz) { return malloc(sz); }
+void *kzalloc(size_t sz) { return calloc(1, sz); }
 void kfree(void *p) { free(p); }
 int elf_detect_abi(vfs_node_t *node) { (void)node; return 0; }
 int mm_init_user_heap(mm_t *mm, uint64_t elf_end) { (void)mm; (void)elf_end; return 0; }

@@ -25,18 +25,16 @@ bool aarch64_vm_task_editing(const struct task_struct *task);
  * cpu_id (deterministic for test assertions).  Complexity O(NR_CPUS),
  * acceptable for ≤ 8.
  */
-unsigned sched_pick_cpu_mask(uint64_t allowed)
+static unsigned sched_pick_cpu_internal(const cpumask_t *allowed, bool allow_all)
 {
-    if (allowed == 0)
-        return NR_CPUS;
-    unsigned best = NR_CPUS;
+    if (!allow_all && (!allowed || !allowed->bits || cpumask_empty(allowed)))
+        return num_cpus;
+    unsigned best = num_cpus;
     uint32_t min_nr = UINT32_MAX;
     uint32_t me = cpu_id();
-    for (uint32_t i = 0; i < NR_CPUS; i++) {
-        if (((allowed >> i) & 1ULL) == 0)
+    for (uint32_t i = 0; i < num_cpus; i++) {
+        if (!allow_all && !cpumask_test(i, allowed))
             continue;
-        if (i >= num_cpus)
-            break;  /* mask bit beyond live set — nothing else can match */
         if (!__atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) ||
             !__atomic_load_n(&percpu_data[i].scheduler_ok, __ATOMIC_ACQUIRE))
             continue;
@@ -44,7 +42,7 @@ unsigned sched_pick_cpu_mask(uint64_t allowed)
         /* Tiebreak: lower nr wins; equal nr prefers the caller's CPU
          * to keep the schedule local; further equal prefers lower i. */
         if (nr < min_nr ||
-            (nr == min_nr && (best == NR_CPUS || i == me))) {
+            (nr == min_nr && (best == num_cpus || i == me))) {
             min_nr = nr;
             best = i;
         }
@@ -52,24 +50,15 @@ unsigned sched_pick_cpu_mask(uint64_t allowed)
     return best;
 }
 
-/* ── sched_pick_cpu: choose CPU with fewest nr_running ────
- * Called from do_fork() and spawn_user_task() to place
- * new tasks on the least-loaded CPU.
- * Complexity: O(num_cpus).  Acceptable for NR_CPUS ≤ 8.
- *
- * Back-compat wrapper over sched_pick_cpu_mask(): the "default"
- * mask is (1 << num_cpus) - 1 — every CPU the system could
- * reasonably run a task on RIGHT NOW (online + scheduler_ok).
- * idle pins a subset, normal forks & spawns default to the
- * whole live set.
- */
+unsigned sched_pick_cpu_mask(const cpumask_t *allowed)
+{
+    return sched_pick_cpu_internal(allowed, false);
+}
+
 uint32_t sched_pick_cpu(void)
 {
-    uint64_t mask = num_cpus >= NR_CPUS
-                       ? ~0ULL
-                       : ((1ULL << num_cpus) - 1);
-    unsigned c = sched_pick_cpu_mask(mask);
-    if (c == NR_CPUS)
+    unsigned c = sched_pick_cpu_internal(NULL, true);
+    if (c >= num_cpus)
         c = 0;   /* fallback: BSP, never NULL */
     return (uint32_t)c;
 }
@@ -192,7 +181,7 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
             t->state == TASK_RUNNING &&
             t->on_rq &&
             __atomic_load_n(&t->cpu, __ATOMIC_RELAXED) == src->cpu_id &&
-            ((t->allowed_cpus >> dst->cpu_id) & 1ULL) != 0 &&
+            cpumask_test(dst->cpu_id, &t->allowed_cpus) &&
             !__atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) &&
             t->irq_return_migratable &&
             !aarch64_vm_task_editing(t)) {
@@ -360,7 +349,7 @@ void sched_balance(percpu_t *rq)
              */
             if (t->pid != user_init_pid &&
                 !__atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) &&
-                ((t->allowed_cpus >> rq->cpu_id) & 1ULL)) {
+                cpumask_test(rq->cpu_id, &t->allowed_cpus)) {
                 dequeue_task(t, src_rq);
                 /* Release store: lockless readers (task_wake's target
                  * capture, sched_notify_remote) pair with it. */

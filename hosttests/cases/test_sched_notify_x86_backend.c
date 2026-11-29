@@ -40,10 +40,16 @@ int main(void)
     assert_eq(0x41, (int)mock_ipi_vector);
 
     TEST_SUITE("x86 default mask covers the whole live topology");
-    num_cpus = 4;
-    assert_eq(0xFULL, arch_kthread_default_mask());
-    num_cpus = NR_CPUS;
-    assert_eq(~0ULL, arch_kthread_default_mask());
+    {
+        uint64_t word = 0;
+        cpumask_t out = { .bits = &word };
+        num_cpus = 4;
+        arch_kthread_default_mask(&out);
+        assert_eq(0xFULL, word);
+        num_cpus = NR_CPUS;
+        arch_kthread_default_mask(&out);
+        assert_eq(((1ULL << NR_CPUS) - 1ULL), word);
+    }
 
     TEST_SUITE("x86 scan policy is unconditional");
     assert_true(arch_sched_scan_blockers() == true);

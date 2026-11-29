@@ -131,7 +131,9 @@ static uint64_t ap_entry_worker(uint64_t target)
         ap_entry_bad_cpu[cpu]++;
         ok = false;
     }
-    if (self->allowed_cpus != (1ULL << cpu)) {
+    if (!cpumask_test(cpu, &self->allowed_cpus) ||
+        cpumask_first(&self->allowed_cpus) != cpu ||
+        cpumask_next(cpu, &self->allowed_cpus) < num_cpus) {
         ap_entry_bad_mask[cpu]++;
         ok = false;
     }
@@ -182,7 +184,8 @@ static uint64_t ap_landing_worker(uint64_t unused)
 {
     (void)unused;
     ap_landing_cpu = cpu_id();
-    if (current->allowed_cpus != 1ULL)
+    if (!cpumask_test(0, &current->allowed_cpus) ||
+        cpumask_next(0, &current->allowed_cpus) < num_cpus)
         ap_landing_bad_mask++;
     ap_landing_done++;
     return 0;
@@ -197,9 +200,12 @@ static uint64_t ap_cross_marker(uint64_t plan)
     unsigned target = (unsigned)((plan >> 8) & 0xff);
     bool ok = cpu_id() == target && current->cpu == target;
     if (which == 0)
-        ok = ok && current->allowed_cpus == 1ULL;      /* unpinned */
+        ok = ok && cpumask_test(0, &current->allowed_cpus) &&
+             cpumask_next(0, &current->allowed_cpus) >= num_cpus; /* unpinned */
     else
-        ok = ok && current->allowed_cpus == (1ULL << target);
+        ok = ok && cpumask_test(target, &current->allowed_cpus) &&
+             cpumask_first(&current->allowed_cpus) == target &&
+             cpumask_next(target, &current->allowed_cpus) >= num_cpus;
     if (ok)
         ap_cross_ok[which]++;
     ap_cross_expected[which]++;

@@ -430,11 +430,14 @@ uint64_t do_fork(pt_regs_t *regs, uint64_t clone_flags __attribute__((unused)),
     // kernel_thread_on_cpu() in kernel/sched/kthread.c — the common
     // kthread_alloc_and_publish() constructor takes the pin directly.)
     {
-        uint64_t default_mask = num_cpus >= NR_CPUS
-                                  ? ~0ULL
-                                  : ((1ULL << num_cpus) - 1);
-        tsk->allowed_cpus = default_mask;
-        tsk->cpu          = target_cpu;
+        if (cpumask_alloc(&tsk->allowed_cpus) != 0) {
+            if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
+            kfree(thd);
+            kfree(raw_alloc);
+            return -ENOMEM;
+        }
+        cpumask_set_all(&tsk->allowed_cpus);
+        tsk->cpu = target_cpu;
     }
 
     // Inherit signal handlers (shallow copy of sighand array — values, not pointers)

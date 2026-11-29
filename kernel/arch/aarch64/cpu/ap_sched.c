@@ -91,7 +91,9 @@ void aarch64_ap_sched_prepare(void)
         idle->pid = 0;                   /* idles own no PID */
         idle->flags = PF_KTHREAD;
         idle->cpu = cpu;
-        idle->allowed_cpus = 1ULL << cpu;
+        if (cpumask_alloc(&idle->allowed_cpus) != 0)
+            ap_sched_fatal("prepare: cpumask_alloc failed", cpu);
+        cpumask_set(cpu, &idle->allowed_cpus);
         idle->mm = &init_mm;
         idle->files = NULL;
         idle->fpu_save = NULL;
@@ -170,7 +172,9 @@ void aarch64_ap_idle_handoff(uint32_t cpu)
     rq->idle = idle;
     if (!rbtree_empty(&rq->run_queue) || rq->nr_running)
         ap_sched_fatal("handoff: runqueue not empty", cpu);
-    if (idle->cpu != cpu || idle->allowed_cpus != (1ULL << cpu) ||
+    if (idle->cpu != cpu || !cpumask_test(cpu, &idle->allowed_cpus) ||
+        cpumask_first(&idle->allowed_cpus) != cpu ||
+        cpumask_next(cpu, &idle->allowed_cpus) < num_cpus ||
         !(idle->flags & PF_KTHREAD) || idle->pid != 0 ||
         idle->mm != &init_mm || !idle->thread ||
         idle->thread->sp < idle->thread->usable_low ||

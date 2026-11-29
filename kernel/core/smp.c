@@ -112,12 +112,17 @@ void arch_boot_aps(void)
         smp_boot_fail(failed_cpu, failed_stage, rc);
     }
 
-    uint64_t expected_mask = (num_cpus == 64u)
-        ? ~0ULL
-        : ((1ULL << num_cpus) - 1ULL);
+    cpumask_t expected_mask = {0};
+    if (cpumask_alloc(&expected_mask) != 0) {
+        smp_boot_fail(0, SMP_STAGE_INVARIANT, -ENOMEM);
+    }
+    cpumask_set_all(&expected_mask);
     const struct arch_smp_boot_status *st = arch_smp_last_status();
-    if (st == NULL || st->requested != num_cpus ||
-        st->online != num_cpus || st->online_mask != expected_mask) {
+    bool ok = (st != NULL && st->requested == num_cpus &&
+               st->online == num_cpus &&
+               cpumask_equal(&st->online_mask, &expected_mask));
+    cpumask_free(&expected_mask);
+    if (!ok) {
         smp_boot_fail(0, SMP_STAGE_INVARIANT, -EIO);
     }
 

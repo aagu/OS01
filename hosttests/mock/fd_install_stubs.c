@@ -287,3 +287,5 @@ uint16_t netbuf_fromport(struct netbuf *nb)
     (void)nb;
     return 0;
 }
+
+uint64_t sched_bsp_early_cpumask_word = 1ULL;

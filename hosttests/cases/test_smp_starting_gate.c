@@ -118,7 +118,10 @@ uint32_t g_test_cpu_id = 0;
 /* dtb_cpu_count is settable so case 2/3 can drive the count-vs-cpu
  * mismatch on demand. */
 static uint32_t mock_cpu_count_val = 2;
+uint32_t num_cpus = 2;
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
+void *kzalloc(size_t sz) { return calloc(1, sz); }
+void kfree(void *p) { free(p); }
 
 /* Weak-default vmm_gate_violation override (the kernel default spins
  * forever). Mirrors test_foundational_primitives.c exactly. */
@@ -227,13 +230,14 @@ static void case_post_smp_count_mismatch_then_match(void)
 
     /* C2: during BSP boot-5 creation window, aarch64_user_pick_cpu()
      * only picks 0 even when all DTB IPIs are ready, with mask 1. */
-    uint64_t picked_mask = 0;
+    cpumask_t picked_mask = {0};
+    num_cpus = mock_cpu_count_val;
     percpu_data[0].scheduler_ok = 0;
     mock_boot_creation_open = true;
     assert_eq(0, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(1ULL, picked_mask);
+    assert_true(cpumask_test(0, &picked_mask) && cpumask_next(0, &picked_mask) >= num_cpus);
     assert_eq(0, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(1ULL, picked_mask);
+    assert_true(cpumask_test(0, &picked_mask) && cpumask_next(0, &picked_mask) >= num_cpus);
     mock_boot_creation_open = false;
 
     /* C2: after BSP and AP scheduler_ok are published, two runtime
@@ -242,31 +246,30 @@ static void case_post_smp_count_mismatch_then_match(void)
     percpu_data[1].online = 1;
     percpu_data[1].scheduler_ok = 1;
     assert_eq(1, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(3ULL, picked_mask);
+    assert_true(cpumask_test(0, &picked_mask) && cpumask_test(1, &picked_mask));
     assert_eq(0, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(3ULL, picked_mask);
+    assert_true(cpumask_test(0, &picked_mask) && cpumask_test(1, &picked_mask));
 
     /* Three target gates (online, ipi_ready, scheduler_ok) each exclude
      * CPU0 when cleared, leaving CPU1 (mask 2). */
     percpu_data[0].online = 0;
     assert_eq(1, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(2ULL, picked_mask);
+    assert_true(!cpumask_test(0, &picked_mask) && cpumask_test(1, &picked_mask));
     percpu_data[0].online = 1;
 
     percpu_data[0].ipi_ready = 0;
     assert_eq(1, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(2ULL, picked_mask);
+    assert_true(!cpumask_test(0, &picked_mask) && cpumask_test(1, &picked_mask));
     percpu_data[0].ipi_ready = 1;
 
     percpu_data[0].scheduler_ok = 0;
     assert_eq(1, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(2ULL, picked_mask);
+    assert_true(!cpumask_test(0, &picked_mask) && cpumask_test(1, &picked_mask));
 
-    /* Empty ready set returns -EAGAIN and writes 0 to allowed_cpus. */
+    /* Empty ready set returns -EAGAIN and frees/zeroes allowed_cpus. */
     percpu_data[1].scheduler_ok = 0;
-    picked_mask = 0xffULL;
     assert_eq(-EAGAIN, aarch64_user_pick_cpu(&picked_mask));
-    assert_eq(0ULL, picked_mask);
+    assert_true(picked_mask.bits == NULL);
 
     percpu_data[0].scheduler_ok = 1;
     percpu_data[1].scheduler_ok = 1;

@@ -49,11 +49,11 @@ void enqueue_task(task_t *task, percpu_t *rq)
      * counters.  task_wake / sched_balance / schedule() all
      * re-check via mask on the relevant call sites.
      */
-    if (rq->cpu_id < NR_CPUS &&
-        ((task->allowed_cpus >> rq->cpu_id) & 1ULL) == 0) {
-        log_err("[sched] enqueue_task: pid=%d mask=0x%llx blocked by cpu %u mask\n",
+    if (rq->cpu_id < num_cpus &&
+        !cpumask_test(rq->cpu_id, &task->allowed_cpus)) {
+        log_err("[sched] enqueue_task: pid=%d first_cpu=%u blocked by cpu %u mask\n",
                 (int)task->pid,
-                (unsigned long long)task->allowed_cpus,
+                cpumask_first(&task->allowed_cpus),
                 rq->cpu_id);
         return;
     }

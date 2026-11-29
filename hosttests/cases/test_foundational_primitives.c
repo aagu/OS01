@@ -43,6 +43,9 @@ bool sched_boot_creation_open(void) { return false; }
 uint32_t g_test_cpu_id = 0;
 
 static uint32_t mock_cpu_count_val = 8;
+uint32_t num_cpus = 8;
+void *kzalloc(size_t sz) { return calloc(1, sz); }
+void kfree(void *p) { free(p); }
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
 
 /* 覆盖 vmm_gate.c 的 weak violation hook */

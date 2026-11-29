@@ -211,6 +211,7 @@ void *__wrap_calloc(size_t n, size_t sz)
 }
 
 void *kmalloc(size_t sz) { return __real_malloc(sz ? sz : 1); }
+void *kzalloc(size_t sz) { void *p = __real_malloc(sz ? sz : 1); if (p && sz) memset(p, 0, sz); return p; }
 void kfree(void *p)
 {
     if (!p) return;

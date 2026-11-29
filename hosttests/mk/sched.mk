@@ -426,7 +426,8 @@ $(TEST_BLD)/test_smp_starting_gate.o: $(TEST_CASES)/test_smp_starting_gate.c \
 		$(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/test_smp_starting_gate.elf: $(TEST_BLD)/test_smp_starting_gate.o \
-		$(TEST_BLD)/vmm_gate_production.o
+		$(TEST_BLD)/vmm_gate_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_smp_starting_gate
@@ -501,7 +502,8 @@ $(TEST_BLD)/test_switch_complete.elf: $(TEST_BLD)/test_switch_complete.o \
 		$(TEST_BLD)/switch_complete_tail_production.o \
 		$(TEST_BLD)/switch_complete_core_production.o \
 		$(TEST_BLD)/switch_complete_boot_production.o \
-		$(TEST_BLD)/sched_resource_production.o
+		$(TEST_BLD)/sched_resource_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-switch-complete
@@ -531,7 +533,8 @@ $(TEST_BLD)/test_kthread_ctor.o: $(TEST_CASES)/test_kthread_ctor.c \
 $(TEST_BLD)/test_kthread_ctor.elf: $(TEST_BLD)/test_kthread_ctor.o \
 		$(TEST_BLD)/switch_complete_production.o \
 		$(TEST_BLD)/sched_boot_production.o \
-		$(TEST_BLD)/sched_resource_production.o
+		$(TEST_BLD)/sched_resource_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-kthread-ctor
@@ -566,7 +569,8 @@ $(TEST_BLD)/test_sched_notify.o: $(TEST_CASES)/test_sched_notify.c \
 
 $(TEST_BLD)/test_sched_notify.elf: $(TEST_BLD)/test_sched_notify.o \
 		$(TEST_BLD)/sched_notify_core_production.o \
-		$(TEST_BLD)/sched_notify_balance_production.o
+		$(TEST_BLD)/sched_notify_balance_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 $(TEST_BLD)/sched_notify_x86_backend_production.o: \
@@ -583,7 +587,8 @@ $(TEST_BLD)/test_sched_notify_x86_backend.o: \
 
 $(TEST_BLD)/test_sched_notify_x86_backend.elf: \
 		$(TEST_BLD)/test_sched_notify_x86_backend.o \
-		$(TEST_BLD)/sched_notify_x86_backend_production.o
+		$(TEST_BLD)/sched_notify_x86_backend_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 $(TEST_BLD)/sched_notify_aarch64_backend_production.o: \
@@ -600,7 +605,8 @@ $(TEST_BLD)/test_sched_notify_aarch64_backend.o: \
 
 $(TEST_BLD)/test_sched_notify_aarch64_backend.elf: \
 		$(TEST_BLD)/test_sched_notify_aarch64_backend.o \
-		$(TEST_BLD)/sched_notify_aarch64_backend_production.o
+		$(TEST_BLD)/sched_notify_aarch64_backend_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-sched-notify
@@ -684,7 +690,8 @@ $(TEST_BLD)/blocker_signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
 $(TEST_BLD)/test_blocker_remote_wake.elf: $(TEST_BLD)/test_blocker_remote_wake.o \
 		$(TEST_BLD)/blocker_core_production.o \
 		$(TEST_BLD)/blocker_balance_production.o \
-		$(TEST_BLD)/blocker_signal_production.o
+		$(TEST_BLD)/blocker_signal_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--wrap=schedule -Wl,--gc-sections -o $@ $^
 
 $(TEST_BLD)/test_signal_wait_rules.o: $(TEST_CASES)/test_signal_wait_rules.c \
@@ -839,7 +846,8 @@ $(TEST_BLD)/test_aarch64_sched_charge_aarch64.elf: \
 		$(TEST_BLD)/aarch64_charge_aarch64_fair.o \
 		$(TEST_BLD)/aarch64_charge_aarch64_balance.o \
 		$(TEST_BLD)/aarch64_charge_rbtree.o \
-		$(TEST_BLD)/blocker_signal_production.o
+		$(TEST_BLD)/blocker_signal_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 $(TEST_BLD)/aarch64_charge_x86_core.o: \
@@ -872,7 +880,8 @@ $(TEST_BLD)/test_aarch64_sched_charge_x86.elf: \
 		$(TEST_BLD)/aarch64_charge_x86_fair.o \
 		$(TEST_BLD)/aarch64_charge_x86_balance.o \
 		$(TEST_BLD)/aarch64_charge_rbtree.o \
-		$(TEST_BLD)/blocker_signal_production.o
+		$(TEST_BLD)/blocker_signal_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 .PHONY: test-aarch64-sched-charge-host
@@ -966,7 +975,8 @@ $(TEST_BLD)/boot3_test_spawn_failure.o: $(TEST_CASES)/test_boot_spawn_failure.c
 $(TEST_BLD)/test_boot_spawn_failure.elf: \
 		$(TEST_BLD)/boot3_test_spawn_failure.o \
 		$(TEST_BLD)/boot3_exec_production.o \
-		$(TEST_BLD)/boot3_aslr_production.o
+		$(TEST_BLD)/boot3_aslr_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 .PHONY: test_boot_spawn_failure
@@ -1025,8 +1035,10 @@ $(TEST_BLD)/test_boot_services_spawn.elf: \
 		$(TEST_BLD)/test_boot_services_spawn.o \
 		$(TEST_BLD)/boot3_exec_production.o \
 		$(TEST_BLD)/boot3_aslr_production.o \
+		$(TEST_BLD)/cpumask_production.o \
 		$(TEST_BLD)/boot5_balance_production.o \
-		$(TEST_BLD)/boot5_boot_production.o
+		$(TEST_BLD)/boot5_boot_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=sched_notify_remote -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
 
 # x86_64 ASLR spawn/exec integration tests (isolated non-privileged mmu.h mock)
@@ -1059,6 +1071,7 @@ $(TEST_BLD)/test_x86_aslr_exec.elf: \
 		$(TEST_BLD)/test_x86_aslr_exec.o \
 		$(TEST_BLD)/aslr_exec_exec_production.o \
 		$(TEST_BLD)/aslr_exec_aslr_production.o \
+		$(TEST_BLD)/cpumask_production.o \
 		$(TEST_BLD)/aslr_exec_mm_production.o
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
 
@@ -1232,7 +1245,8 @@ $(TEST_BLD)/smp_boot_unified_production.o: $(TESTS_DIR)/kernel/core/smp.c \
 LINK_CFLAGS_smp-boot-unified = $(BOOT4_HOST_CFLAGS) \
 	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
 	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_smp-boot-unified := $(TEST_BLD)/smp_boot_unified_production.o
+LINK_GROUP_smp-boot-unified := $(TEST_BLD)/smp_boot_unified_production.o \
+	$(TEST_BLD)/cpumask_production.o
 
 .PHONY: test_smp_boot_unified
 test_smp_boot_unified: $(TEST_BLD)/test_smp_boot_unified.elf
@@ -1293,7 +1307,8 @@ LINK_GROUP_sched-aarch64-migration := \
 	$(TEST_BLD)/sched_a64_mig_core.o \
 	$(TEST_BLD)/sched_a64_mig_balance.o \
 	$(TEST_BLD)/sched_a64_mig_fair.o \
-	$(TEST_BLD)/sched_a64_mig_rbtree.o
+	$(TEST_BLD)/sched_a64_mig_rbtree.o \
+	$(TEST_BLD)/cpumask_production.o
 
 # ── itimer syscall dispatch & UAPI host suite (Task 1 / Task 5) ──
 $(TEST_BLD)/itimer_dispatch_stubs.o: $(TEST_MOCK)/itimer_dispatch_stubs.c
@@ -1390,3 +1405,27 @@ $(TEST_BLD)/cpumask_production.o: $(TESTS_DIR)/kernel/lib/cpumask.c
 
 LINK_CFLAGS_cpumask = $(CPUMASK_HOST_CFLAGS)
 LINK_GROUP_cpumask := $(TEST_BLD)/cpumask_production.o
+
+# ── Dynamic sched/SMP cpumask tests (remove-nr-cpus Task 2) ─────
+SCHED_CPUMASK_CFLAGS := $(SWITCH_TAIL_PROD_CFLAGS) -DNR_CPUS=128 -DTEST_NO_PICKER_STUB
+
+$(TEST_BLD)/sched_cpumask_kthread.o: $(TESTS_DIR)/kernel/sched/kthread.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_CPUMASK_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sched_cpumask_boot.o: $(TESTS_DIR)/kernel/sched/boot.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_CPUMASK_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sched_cpumask_balance.o: $(TESTS_DIR)/kernel/sched/balance.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_CPUMASK_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_sched-cpumask = $(SWITCH_TAIL_HOST_CFLAGS) -DNR_CPUS=128 -DTEST_NO_PICKER_STUB \
+	-DOS01_HOST_PERCPU_T_PROVIDED
+LINK_GROUP_sched-cpumask := \
+	$(TEST_BLD)/sched_cpumask_kthread.o \
+	$(TEST_BLD)/sched_cpumask_boot.o \
+	$(TEST_BLD)/sched_cpumask_balance.o \
+	$(TEST_BLD)/sched_resource_production.o \
+	$(TEST_BLD)/cpumask_production.o

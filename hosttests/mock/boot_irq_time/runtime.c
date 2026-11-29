@@ -52,6 +52,7 @@ void serial_poll(void) {}
 int device_boot_result(void) { return 0; }
 /* Fatal boundary: recorded, never returns in a passing test. */
 unsigned long boot2_kpanic_calls;
+int sched_init_bsp_cpumask(uint32_t ncpus) { (void)ncpus; return 0; }
 #include <stdarg.h>
 #include <stdio.h>
 /* glibc _exit — declared directly: <unistd.h> resolves to the OS01

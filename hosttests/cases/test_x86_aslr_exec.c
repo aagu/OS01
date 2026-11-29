@@ -123,6 +123,7 @@ void *__wrap_calloc(size_t n, size_t sz)
     return p;
 }
 
+void *kzalloc(size_t sz) { return calloc(1, sz); }
 void *kmalloc(size_t sz)
 {
     return __real_malloc(sz ? sz : 1);
@@ -252,7 +253,7 @@ void x86_install_current_user_fs(thread_t *thread, uint64_t base)
 void *arch_this_cpu_ptr(void) { return &percpu_data[0]; }
 pid_t alloc_pid(void) { return 42; }
 bool vfs_bootstrap_active(void) { return false; }
-unsigned sched_pick_cpu_mask(uint64_t mask) { (void)mask; return 0; }
+unsigned sched_pick_cpu_mask(const cpumask_t *mask) { (void)mask; return 0; }
 bool sched_boot_creation_open(void) { return true; }
 void sched_notify_remote(task_t *tsk) { (void)tsk; }
 void arch_cpu_halt(void) { abort(); }

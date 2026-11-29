@@ -417,7 +417,9 @@ static uint64_t irq_worker(uint64_t unused)
 static uint64_t ap_cpu_probe_worker(uint64_t target)
 {
     unsigned cpu = (unsigned)target;
-    if (current->allowed_cpus != (1ULL << cpu))
+    if (!cpumask_test(cpu, &current->allowed_cpus) ||
+        cpumask_first(&current->allowed_cpus) != cpu ||
+        cpumask_next(cpu, &current->allowed_cpus) < num_cpus)
         ap_worker_bad_affinity++;
     if (cpu_id() == cpu && current->cpu == cpu)
         ap_worker_on_target++;

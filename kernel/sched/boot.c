@@ -63,7 +63,6 @@ void sched_boot_publish_idle(void)
      * (INIT_TASK: comm "idle", pid 0, pgrp/session 1).  Only the
      * scheduling-visible fields are (re)published here. */
     idle->cpu          = 0;
-    idle->allowed_cpus = 1ULL;      /* CPU0 only */
     idle->on_cpu       = 1;
     idle->on_rq        = 0;
     idle->state        = TASK_RUNNING;

@@ -207,7 +207,7 @@ bool aarch64_user_frame_is_valid(const struct pt_regs *regs)
     /* ... a real process eligible to run on this CPU ... */
     if (!(t->flags & PF_PROCESS))
         return false;
-    if (t->cpu != cpu->cpu_id || ((t->allowed_cpus >> cpu->cpu_id) & 1ULL) == 0)
+    if (t->cpu != cpu->cpu_id || !cpumask_test(cpu->cpu_id, &t->allowed_cpus))
         return false;
     /* ... with a private mm that is the image's own mm ... */
     const struct aarch64_user_task *owner = t->thread->user_task;
@@ -1337,7 +1337,7 @@ static int user_task_fork_publish(void *arg)
         .files_state = &ctx->files_state,
     };
 
-    uint64_t picked_mask = 0;
+    cpumask_t picked_mask = {0};
     int target_cpu = aarch64_user_pick_cpu(&picked_mask);
     if (target_cpu < 0)
         return target_cpu;
@@ -1345,10 +1345,11 @@ static int user_task_fork_publish(void *arg)
     task_t *tsk = NULL;
     int pid = 0;
     int rc = sched_alloc_and_publish_task((uint32_t)target_cpu,
-                                          picked_mask,
+                                          &picked_mask,
                                           PF_PROCESS, ctx->parent->comm,
                                           user_task_prepare, user_task_discard,
                                           &pctx, &tsk, &pid);
+    cpumask_free(&picked_mask);
     if (rc)
         return rc;
     ctx->pid = pid;
@@ -1481,12 +1482,21 @@ int aarch64_user_task_spawn_on_cpu(const struct aarch64_user_elf_source *catalog
         .frame  = NULL,
     };
 
+    cpumask_t allowed = {0};
+    if (cpumask_alloc(&allowed) != 0) {
+        kfree(owner);
+        aarch64_user_image_destroy(image);
+        return -ENOMEM;
+    }
+    cpumask_set(cpu, &allowed);
+
     task_t *tsk = NULL;
     int pid = 0;
-    rc = sched_alloc_and_publish_task(cpu, 1ULL << cpu,
+    rc = sched_alloc_and_publish_task(cpu, &allowed,
                                       PF_PROCESS, name,
                                       user_task_prepare, user_task_discard,
                                       &pctx, &tsk, &pid);
+    cpumask_free(&allowed);
     if (rc) {
         /* The creator still owns the image and the owner record. */
         kfree(owner);

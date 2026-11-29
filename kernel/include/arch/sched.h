@@ -13,15 +13,16 @@
 #ifndef __ASSEMBLER__
 #include <stdint.h>
 #include <stdbool.h>
+#include <lib/cpumask.h>
 
 /* Default affinity mask for an UNPINNED kernel thread.
  *
  *   x86_64:  every CPU up to num_cpus (the historical reach; unchanged).
- *   aarch64: the constant 1 — ordinary kernel threads stay on CPU0;
+ *   aarch64: CPU0 only — ordinary kernel threads stay on CPU0;
  *            explicit kernel_thread_on_cpu() targets carry their own
  *            single-bit mask (spec §4).
  */
-uint64_t arch_kthread_default_mask(void);
+void arch_kthread_default_mask(cpumask_t *out);
 
 /* Remote reschedule notification backend.  Called by
  * sched_notify_remote_cpu() AFTER need_resched was published with a

@@ -13,11 +13,12 @@
 #include <percpu/percpu.h>
 #include <log/log.h>
 
-uint64_t arch_kthread_default_mask(void)
+void arch_kthread_default_mask(cpumask_t *out)
 {
     /* Ordinary kernel threads stay on CPU0; explicit pinned targets
      * carry their own single-bit mask (kernel_thread_on_cpu). */
-    return 1;
+    cpumask_zero(out);
+    cpumask_set(0, out);
 }
 
 void aarch64_sched_kick(unsigned cpu)

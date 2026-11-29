@@ -52,7 +52,9 @@ static task_t make_user_task(int64_t pid, uint32_t cpu, uint64_t allowed,
     t.flags = PF_PROCESS;
     t.pid = pid;
     t.cpu = cpu;
-    t.allowed_cpus = allowed;
+    uint64_t *w = malloc(sizeof(uint64_t));
+    *w = allowed;
+    t.allowed_cpus.bits = w;
     t.vruntime = vr;
     t.deadline = dl;
     t.irq_return_migratable = true;

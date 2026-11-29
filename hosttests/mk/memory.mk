@@ -490,7 +490,7 @@ $(TEST_BLD)/test_page_table_install.o: $(TEST_CASES)/test_page_table_install.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PT_A64_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_install.elf: $(TEST_BLD)/test_page_table_install.o $(TEST_BLD)/page_table_install_production.o $(TEST_BLD)/runtime_tree_production.o $(TEST_BLD)/device_window_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o
+$(TEST_BLD)/test_page_table_install.elf: $(TEST_BLD)/test_page_table_install.o $(TEST_BLD)/page_table_install_production.o $(TEST_BLD)/runtime_tree_production.o $(TEST_BLD)/device_window_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-page-table-install
@@ -509,7 +509,8 @@ $(TEST_BLD)/test_aarch64_pt_root_publish.elf: $(TEST_BLD)/test_aarch64_pt_root_p
 		$(TEST_BLD)/device_window_production.o \
 		$(TEST_BLD)/runtime_tree_production.o \
 		$(TEST_BLD)/vmm_gate_production.o \
-		$(TEST_BLD)/vmm_gate_test_stubs.o
+		$(TEST_BLD)/vmm_gate_test_stubs.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-aarch64-pt-root-publish
@@ -918,7 +919,8 @@ $(TEST_BLD)/test_foundational_primitives.o: $(TEST_CASES)/test_foundational_prim
 	$(HOST_CC) $(VMM_GATE_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/test_foundational_primitives.elf: $(TEST_BLD)/test_foundational_primitives.o \
-		$(TEST_BLD)/vmm_gate_production.o
+		$(TEST_BLD)/vmm_gate_production.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 # Also linked into the four arch_vmm_* backend ELFs (aarch64 M4 plan
@@ -948,7 +950,8 @@ $(TEST_BLD)/test_aarch64_pt_split.o: $(TEST_CASES)/test_aarch64_pt_split.c \
 $(TEST_BLD)/test_aarch64_pt_split.elf: $(TEST_BLD)/test_aarch64_pt_split.o \
 		$(TEST_BLD)/aarch64_pt_production.o \
 		$(TEST_BLD)/vmm_gate_production.o \
-		$(TEST_BLD)/vmm_gate_test_stubs.o
+		$(TEST_BLD)/vmm_gate_test_stubs.o \
+		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-aarch64-pt-split
@@ -973,7 +976,8 @@ LINK_GROUP_aarch64-virtio-mmio-map := \
 	$(TEST_BLD)/aarch64_virtio_mmio_production.o \
 	$(TEST_BLD)/aarch64_pt_production.o \
 	$(TEST_BLD)/vmm_gate_production.o \
-	$(TEST_BLD)/vmm_gate_test_stubs.o
+	$(TEST_BLD)/vmm_gate_test_stubs.o \
+	$(TEST_BLD)/cpumask_production.o
 
 # aarch64 arch_vmm_init
 $(TEST_BLD)/test_aarch64_arch_vmm_init.o: \
@@ -1220,6 +1224,7 @@ LINK_GROUP_aarch64-pcie-ecam := \
 	$(TEST_BLD)/aarch64_pt_production.o \
 	$(TEST_BLD)/vmm_gate_production.o \
 	$(TEST_BLD)/vmm_gate_test_stubs.o \
+	$(TEST_BLD)/cpumask_production.o \
 	$(TEST_BLD)/serial_sink_stub.o \
 	$(LIBC_OBJS)
 
