@@ -1,5 +1,5 @@
 /*
- * kernel/arch/x86_64/cpu/msr_safe.c
+ * kernel/arch/x86_64/cpu/msr_safe.S
  *
  * #GP fixup half of the instruction-scoped safe RDMSR contract
  * (kernel/monitor thermal plan, Task 1).

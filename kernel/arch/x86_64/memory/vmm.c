@@ -584,7 +584,7 @@ uintptr_t arch_virt_to_phys(void *pgtbl, uintptr_t va)
 // not a pin — munmap can race the gap.
 //
 // 2 MiB huge pages do not carry PAGE_COW (huge pages are private from
-// allocation; fork copies them eagerly — see kernel/sched/task.c), so
+// allocation; fork copies them eagerly — see kernel/arch/x86_64/sched/fork.c), so
 // the huge branch keeps its strict RW requirement.
 //
 // addr+len overflow is self-guarded here -- callers may legitimately pass

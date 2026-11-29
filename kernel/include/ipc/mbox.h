@@ -2,7 +2,7 @@
  *
  * ARCH-9 Task 9: replaces the block-scope `extern void sys_mbox_wake(void);`
  * redeclarations that used to live inside kernel/driver/virtio-net.c
- * and kernel/driver/e1000.c's IRQ handlers.  Centralising the prototype
+ * and kernel/arch/x86_64/driver/e1000.c's IRQ handlers.  Centralising the prototype
  * in kernel/include/ipc/mbox.h follows the AGENTS.md source/header
  * symmetry rule (kernel/include/ipc/mbox.h ↔ kernel/ipc/mbox.c) and lets
  * any driver or subsystem wake the tcpip-thread mbox without copying

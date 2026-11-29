@@ -42,7 +42,7 @@
 // Failure handling: if the VMA allocation fails, mm is left
 // unchanged.  The caller (spawn_user_task / sys_exec) destroys the
 // unpublished mm via destroy_unpublished_user_mm — see
-// kernel/sched/task.c — which calls vma_free_all() then
+// kernel/arch/x86_64/sched/exec.c — which calls vma_free_all() then
 // vmm_free_user_map().  Nothing has been added to mm yet, so on the
 // failure path vma_free_all() walks an empty list and the user-page
 // tables are torn down as usual.

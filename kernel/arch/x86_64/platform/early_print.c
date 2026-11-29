@@ -1,4 +1,4 @@
-// kernel/arch/x86_64/early_print.c — strong override for the
+// kernel/arch/x86_64/platform/early_print.c — strong override for the
 // arch_early_putc / arch_early_puts facade in
 // kernel/include/arch/early_print.h.
 //

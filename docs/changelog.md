@@ -1,7 +1,31 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-11-28）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-11-29）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+---
+
+## 2026-11-29
+
+- fix(smp): **统一 SMP 启动评审 deferred minors 闭环——失败路径状态快照补全 + 退役路径注释全树清理**（spec：[`docs/superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md`](superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md)）：
+  - **根因**：两架构的失败路径只写 `failed_cpu` / `failed_stage` / `arch_rc`，`requested` / `online` / `online_mask` 三个进度字段停在 BSS 零值——诊断面读起来像「一个 CPU 都没请求」，而真实情况可能是「四核里两核已上线、CPU 2 超时」。x86 见 `x86_smp_fail()`、aarch64 见 `a64_smp_fail()`。
+  - **架构中立 helper**：`kernel/include/arch/smp.h` 新增三个 `static inline`——`arch_smp_status_fail()`（**只写失败三元组，绝不触碰进度字段**）、`arch_smp_popcount64()`（逐位清点）、`arch_smp_status_consistent()`（校验置位数 == online、online <= requested、置位不越界）。两架构的 `*_smp_fail()` 改为调用同一份 helper，语义由构造保证一致。
+  - **进度字段按失败点填真实值**：x86_64 把 `requested = cpu_count` 上移到参数校验之前（原在校验之后，校验失败时该字段仍为零）；aarch64 新增本地 `a64_smp_status_progress()`——前置校验失败填 `(cpu_count, 0, 0)`、校验通过后填 BSP-anchored `(cpu_count, 1, 1ULL)`、`smp_boot_run()` 返回后填 `result.online` / `(uint64_t)result.online_mask`（`smp_boot_run()` 返回负值时不填 `result`，该分支不读）。
+  - **刻意不用 `__builtin_popcountll`**：x86_64 内核 freestanding 且无 `-mpopcnt`，clang 会降级成 `__popcountdi2` libcall，而 compiler-rt 对内核是 opt-in、`runtime/builtins/` 无 popcount——那会是链接期事故。改用逐位清点，两架构同时 freestanding 安全。
+  - **不动 `[boot-1] FATAL` 日志行格式**：该行是 5 个 QEMU 套件共享的行锚定严格正则契约（`qemutests/boot_lifecycle.py:98`、`aarch64_uefi_smp.py:98,110,188`、`test_boot_lifecycle.py:389`、`test_boot_irq_time.py:143`），改动会把一个 deferred minor 升级成跨套件变更。快照字段暴露到日志属独立任务。
+  - **退役路径注释全树清理**：原 parked 条目只记了 3 处，全树复扫后共清 **110 处**失效路径引用（HEAD 141 处 → 现存 31 处），横跨 **83 个文件**——两架构、公共头、libc、hosttests 与 `hosttests/mk/*.mk` 构建脚本；每处新路径均逐条核实存在。**有意保留 31 处**：明确叙述历史迁移的注释（`Extracted from` / `formerly` / `moved from` / `used to live at` 等）、非文件的概念名（`kernel/monitor` / `kernel/image` / `kernel/user` / `kernel/handoff`）、省略写法的文档路径（`docs/.../`）、通配符（`kernel/driver/xhci*.c`）、指向未来计划新增文件的 `kernel/include/arch/rtc.h:16`（`rtc_pl031.c`），以及 `kernel/include/arch/{x86_64,aarch64}/atomic_bitops.h:7`（注释已明说「deleted in this task」，是有意的历史记录）。
+  - **验证**：`hosttests/cases/test_smp_boot_unified.c` 新增 4 组快照语义用例 + 2 组架构侧源码契约用例（审查轮追加，**最终 206 断言全通**；helper 用例直接调用生产头里的同一份 inline 实现，不是复刻）；`make PROFILE=x86_64-clang test-host` **275 个宿主测试二进制全绿、0 失败**；`make PROFILE=x86_64-clang test-static` 静态审计全绿；x86_64 与 aarch64 内核均编译链接通过（两架构新告警均为 HEAD 既有，已用 `git show HEAD:<file>` 逐条比对确认）。**按用户决策未跑 QEMU 套件**。
+  - **文档**：`docs/smp/smp.md` 新增「统一 SMP 启动状态快照契约」小节；`docs/arch.md` 的 `arch/smp.h` facade 行补记失败路径语义；`docs/roadmap.md` 的 parked 条目已消除并入近期闭环索引。
+
+- fix(smp): **统一 SMP 快照修复的提交前审查轮**（1 个真实缺陷 + 4 个文档/证据链问题全部处置，详见 [spec §7.5](superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md#75-审查轮2026-11-29提交前)）：
+  - **x86_64 入口复位（真实缺陷，潜伏）**：此前只把 `requested = cpu_count` 上移到前置校验之前，**没有复位** `online` / `online_mask`——`arch_smp_boot_aps()` 若被第二次调用，失败快照会继承上一次尝试的进度并自相矛盾，且与 aarch64 的 `(cpu_count, 0, 0)` 语义不对称。现入口处把三元组整体复位为 `(cpu_count, 0, 0)`，两架构完全对称。当前 `arch_boot_aps()` 只被调用一次，故该问题潜伏、不影响现有行为。
+  - **补上架构侧填充点的可执行验证**：架构侧填充逻辑原本**没有任何可执行验证**——宿主测试里 `arch_smp_boot_aps()` 是 mock，真实两架构 TU 依赖 APIC / MSR / trampoline / 调度器，无法链进宿主二进制；原定的缓解手段（QEMU 套件回归）按用户决策未跑，且 QEMU 套件只断言未改动的 `[boot-1] FATAL` 行，覆盖不到这三个字段。现新增 2 组**源码契约**宿主用例（沿用仓库既有的 source-contract 惯用法，`OS01_KERNEL_SRC` + `slurp_file` + 顺序断言），钉住 x86_64 的入口复位 / BSP anchor / AP 递增与 aarch64 的零进度填充 / BSP anchor / `result` 派生填充相对各自失败分支与 `status < 0` 守卫的位置，并断言两架构的失败三元组都走公共 helper。
+  - **变异测试**：公共 helper 3 个变异（helper 清零进度字段 / `consistent()` 恒真 / `popcount64` 破坏）与源码契约 4 个变异（x86 `requested` 下移 / aarch64 前置校验填 1-1 / 删掉 `result` 派生填充 / 把 `result` 填充挪到 `status<0` 守卫之前）**全部被用例捕获**，确认断言非平凡。
+  - **文档对齐**：`docs/smp/smp.md` 字段表不再把失败路径的 `online` / `online_mask` 一律写成「不是 0」（前置校验被拒时合法取值就是 0），并补「每次尝试都从零重置」小节；spec §3.3 的规范段改为与落地实现一致。
+  - **既有缺陷备案（未改）**：`qemutests/header_object_audit.py` 不检查编译返回码，单编失败的头文件不会产生 `.o`、审计会静默通过——因此它作为 sysroot 风险证据是弱证据。改为在 spec 记录独立验证结论（`arch/smp.h` 只依赖 `<stdint.h>` + `<stdbool.h>`，不定义全局符号，结构体布局未变）。
+  - 宿主用例断言数由 151 增至 **206**，`test_smp_boot_unified` 单独跑全通。
+
+- fix(docs): **全树退役路径注释清理**——见上一条的「退役路径注释全树清理」子项（110 处 / 83 个文件，含内核、两架构、公共头、libc、hosttests 与 `hosttests/mk/*.mk` 构建脚本）。除路径失真外，另修正三处**事实性错误**的注释：`kernel/include/memory/vm_area.h` 仍称 `vma_find` / `vma_insert` / `vma_remove` 为「kernel/memory/vma.c 的薄封装」（三个符号全树已无定义）、`kernel/arch/x86_64/memory/pmm_arch.c` 两处仍称存在 weak 默认 `kernel/memory/pmm_arch.c`（该文件不存在且两架构均强定义）、`kernel/selftest/test_aarch64_page_table_selftest.c` 称 aarch64 `serial_printk` 不做格式替换（实际实现在 `kernel/core/printk.c` 且走 `vsprintf`）。
 
 ---
 

@@ -1,4 +1,4 @@
-/* kernel/arch/x86_64/driver/xhci_hid_desc.c — xHCI Boot HID config descriptor scanner */
+/* kernel/driver/xhci_hid_desc.c — xHCI Boot HID config descriptor scanner */
 #include <driver/xhci.h>
 #include <driver/xhci_hid.h>
 #include <errno.h>

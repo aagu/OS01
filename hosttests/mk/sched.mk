@@ -1227,8 +1227,11 @@ $(TEST_BLD)/smp_boot_unified_production.o: $(TESTS_DIR)/kernel/core/smp.c \
 # The test TU links the REAL percpu.h/spinlock.h layouts, so the
 # force-included test_platform.h stubs are skipped via the same guard
 # mechanism their comments document.
+# OS01_KERNEL_SRC lets the case read the two arch SMP TUs and pin the
+# position of their snapshot-fill statements (source-contract check).
 LINK_CFLAGS_smp-boot-unified = $(BOOT4_HOST_CFLAGS) \
-	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED
+	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
+	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
 LINK_GROUP_smp-boot-unified := $(TEST_BLD)/smp_boot_unified_production.o
 
 .PHONY: test_smp_boot_unified

@@ -6,7 +6,7 @@
  * programme LCR_H + CR because (a) the reset value of TXFF in FR may
  * vary, and (b) Phase 2 (RPi3) requires correct programming.
  *
- * Per controller ruling R2 we do NOT reuse kernel/printk.c — it pulls
+ * Per controller ruling R2 we do NOT reuse kernel/core/printk.c — it pulls
  * in x86 serial headers.  A tiny `kputs(char*)` lives here instead;
  * main.c calls it directly.
  */

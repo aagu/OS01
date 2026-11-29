@@ -1,7 +1,7 @@
 /*
  * kernel/fs/elf_layout.c — Pure-validator for the ELF load layout.
  *
- * Companion to kernel/fs/elf.c (the loader).  Task 2 (loader rewrite)
+ * Companion to kernel/arch/x86_64/fs/elf.c (the loader).  Task 2 (loader rewrite)
  * and Task 3 (process image lifecycle) both depend on a single source
  * of truth that decides whether an ELF's PT_LOAD set is loadable
  * before the loader commits any page-table state.  This file is that

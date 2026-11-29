@@ -1,4 +1,4 @@
-/* kernel/arch/x86_64/pmm_arch.c — strong overrides for x86_64.
+/* kernel/arch/x86_64/memory/pmm_arch.c — strong overrides for x86_64.
  *
  * Translates E820 entries to MEMORY_RANGE[] with kernel-LMA
  * (Virt_To_Phy(_text/_edata)), boot handoff (0x60000..0x64000),
@@ -26,9 +26,9 @@ static uint64_t round_down(uint64_t v, uint64_t a) {
     return v & ~(a - 1);
 }
 
-/* Strong override of the weak default in kernel/memory/pmm_arch.c.
- * No attribute: the linker resolves by symbol-name match against the
- * weak default, and a strong definition automatically wins. */
+/* x86_64's own pmm_arch_normalize(): E820 → MEMORY_RANGE[].
+ * No attribute: each architecture defines the hook strongly — there is
+ * no weak default left (see kernel/include/memory/pmm_arch.h). */
 size_t pmm_arch_normalize(const struct boot_context *ctx,
                           struct MEMORY_RANGE *out)
 {
@@ -159,7 +159,7 @@ size_t pmm_arch_normalize(const struct boot_context *ctx,
     return w;
 }
 
-/* Strong override of the weak default in kernel/memory/pmm_arch.c. */
+/* x86_64's own pmm_arch_zone_split(): no weak default left. */
 uint64_t pmm_arch_zone_split(void)
 {
     return 0x100000000ULL;   /* 4 GiB threshold */

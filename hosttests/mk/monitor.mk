@@ -161,7 +161,8 @@ $(TEST_BLD)/thermal_production.o: $(TESTS_DIR)/kernel/arch/thermal.c \
 
 # ── monitor thermal plan, Task 1: instruction-scoped safe RDMSR ──
 # Host fixture test_thermal_fixup.elf links the REAL production
-# kernel/arch/x86_64/cpu/msr_safe.{S,c} — there is no host-side
+# kernel/arch/x86_64/cpu/msr_safe.S and
+# kernel/arch/x86_64/cpu/msr_safe_fixup.c — there is no host-side
 # clone.  The preprocessor needs KERNEL_INC so .S can pull
 # <arch/x86_64/linkage.h>; the C side needs the same plus the host
 # mock surface so spinlock/clocksource/... stubs are visible.

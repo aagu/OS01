@@ -39,15 +39,35 @@ const struct arch_smp_boot_status *arch_smp_last_status(void)
     return &a64_smp_status;
 }
 
+/* Fill the progress fields (requested / online / online_mask) with the
+ * real state observed at this point.  The failure triple is written by
+ * arch_smp_status_fail() and never resets these three.
+ *
+ * online counts the CPUs this bring-up attempt confirmed online: the
+ * BSP anchors the attempt (online=1, bit 0) once the request passed
+ * validation, and each AP is counted once its boot ACK is observed by
+ * the BSP.  A request rejected before the attempt started reports
+ * online=0 — nothing was brought up by it. */
+static void a64_smp_status_progress(uint32_t requested,
+                                    uint32_t online, uint64_t online_mask)
+{
+    a64_smp_status.requested = requested;
+    a64_smp_status.online = online;
+    a64_smp_status.online_mask = online_mask;
+}
+
 /* Record a failed AP bring-up and hand the negative errno to the
  * caller; the unified Fail-Closed stop (log + boot_failure_stop) is
- * owned by kernel/core/smp.c::smp_boot_fail. */
+ * owned by kernel/core/smp.c::smp_boot_fail.
+ *
+ * The three progress fields keep the values the caller observed at the
+ * failure point — they already carry the real state.  The failure
+ * triple goes through the arch-neutral helper so both architectures
+ * record a failure the same way. */
 static int a64_smp_fail(uint32_t cpu, enum smp_boot_stage stage,
                         int32_t arch_rc, int ret)
 {
-    a64_smp_status.failed_cpu = cpu;
-    a64_smp_status.failed_stage = stage;
-    a64_smp_status.arch_rc = arch_rc;
+    arch_smp_status_fail(&a64_smp_status, cpu, stage, arch_rc);
     return ret;
 }
 
@@ -173,11 +193,21 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
      * precondition family as kernel/core/smp.c::arch_boot_aps. */
     const struct aarch64_topology *topology = dtb_topology();
     uint64_t hz = cntfrq_el0();
+
+    /* A rejected request brought nothing up: record what was asked for
+     * and that zero CPUs came online, so the snapshot never reads as an
+     * unexplained zero. */
     if (!entry || per_cpu_data != percpu_data ||
         cpu_count == 0u || cpu_count > (uint32_t)NR_CPUS ||
         boot_published || !topology || topology->cpu_count != cpu_count ||
-        !hz || hz > UINT64_MAX / 2)
+        !hz || hz > UINT64_MAX / 2) {
+        a64_smp_status_progress(cpu_count, 0, 0ULL);
         return a64_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
+    }
+
+    /* From here on the BSP anchors the attempt: it is online before any
+     * AP is started, so every failure below reports at least the BSP. */
+    a64_smp_status_progress(cpu_count, 1, 1ULL);
 
     /* Before the one-shot publication, initialize all shared test data.
      * Nothing may reset slots, stacks or test state after CPU_ON. */
@@ -223,8 +253,17 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     };
     struct smp_boot_result result;
     int status = smp_boot_run(topology, secondary_start_addr(), hz, &ops, &result);
-    if (status < 0)
+    if (status < 0) {
+        /* smp_boot_run() rejects invalid input before it fills @result,
+         * so the only state known here is the BSP-anchored attempt. */
         return a64_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
+    }
+
+    /* @result is filled from here on: it carries the CPUs whose boot
+     * ACK the BSP actually observed.  Publish that as the attempt's
+     * progress before any failure below is reported. */
+    a64_smp_status_progress(cpu_count, result.online,
+                            (uint64_t)result.online_mask);
 
     for (uint32_t id = 0; id < result.requested; ++id) {
         log_info("[smp] cpu=");
@@ -264,9 +303,6 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
     }
 
     boot_result = result;
-    a64_smp_status.requested = cpu_count;
-    a64_smp_status.online = result.online;
-    a64_smp_status.online_mask = result.online_mask;
     aarch64_page_table_probe_finish(true);
     log_summary(cpu_count, result.online);
     return 0;

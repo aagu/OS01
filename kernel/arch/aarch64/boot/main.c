@@ -58,7 +58,7 @@ void pl011_init(void);
 extern char exception_vectors[];
 
 /* Forward declarations for boot_log helpers + GIC dispatch probes
- * (Task 2.2).  Defined in kernel/arch/aarch64/boot_log.h / irq_probe.c
+ * (Task 2.2).  Defined in kernel/include/arch/aarch64/boot_log.h / irq_probe.c
  * (the latter is OS01_SELFTEST-gated). */
 void kputs(const char *s);
 void kputu(uint64_t v);

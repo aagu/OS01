@@ -1,5 +1,5 @@
 /*
- * kernel/fs/elf.c — x86_64 per-4 KiB ELF loader (Task 2 of the user
+ * kernel/arch/x86_64/fs/elf.c — x86_64 per-4 KiB ELF loader (Task 2 of the user
  * heap / ELF isolation plan, plan 2026-10-01).
  *
  * Behavior contract:

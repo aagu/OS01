@@ -58,7 +58,7 @@ int       fork_vma_copy(mm_t *child_mm, mm_t *parent_mm);
 // (heap data pages are NX; the leaf word is derived on demand).
 // Returns 0 on success, -ENOMEM if the VMA allocation fails.
 // On failure: mm is unchanged (caller owns it; will destroy via
-// destroy_unpublished_user_mm from kernel/sched/task.c).
+// destroy_unpublished_user_mm from kernel/arch/x86_64/sched/exec.c).
 int mm_init_user_heap(mm_t *mm, uint64_t elf_end);
 
 // ── mm_set_brk — program-break owner (Task 4) ─────────────

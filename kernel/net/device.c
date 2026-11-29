@@ -100,7 +100,7 @@ int net_device_register(struct net_device *dev)
              dev->link_up ? "up" : "down");
     /* ARCH-9 Task 11: per-BDF observation.  Drivers attribute the
      * adapter_registrations counter to their device's BDF (see
-     * kernel/driver/e1000.c and kernel/driver/virtio-net.c), so this
+     * kernel/arch/x86_64/driver/e1000.c and kernel/driver/virtio-net.c), so this
      * site is intentionally a no-op for observation. */
     return 0;
 }

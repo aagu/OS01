@@ -15,10 +15,10 @@ static inline void     arch_cpu_pause(void)     { __asm__ __volatile__("pause");
 static inline void     arch_nop(void)           { __asm__ __volatile__("nop"); }
 static inline uint64_t arch_cycle_counter(void) { return rdtsc(); }
 
-// TSC 频率（Hz）。实现见 kernel/arch/x86_64/time.c（CPUID 15h → RTC PIE → 0）。
+// TSC 频率（Hz）。实现见 kernel/arch/x86_64/platform/time.c（CPUID 15h → RTC PIE → 0）。
 uint64_t arch_cycle_freq(void);
 
-// 启动 arch tick 源（x86: LAPIC 周期模式）。实现见 kernel/arch/x86_64/time.c。
+// 启动 arch tick 源（x86: LAPIC 周期模式）。实现见 kernel/arch/x86_64/platform/time.c。
 // 返回是否启动成功；失败由 clockevent 层回退 PIT。
 bool arch_tick_start(void);
 

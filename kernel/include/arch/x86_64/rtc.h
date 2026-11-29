@@ -9,7 +9,7 @@
 //  The arch-neutral wall-clock API lives in
 //  kernel/include/driver/rtc.h. This header adds platform glue
 //  that exists only on the x86_64 PC-AT (CMOS RTC + LAPIC +
-//  IRQ8), used by kernel/arch/x86_64/time.c to calibrate the
+//  IRQ8), used by kernel/arch/x86_64/platform/time.c to calibrate the
 //  TSC+LAPIC frequencies when CPUID 0x15 reports zero.
 //
 //  AArch64 (and any future arch) doesn't see this header.

@@ -1,10 +1,10 @@
-// kernel/memory/uaccess.c — syscall-boundary DoS hardening: fault-tolerant
+// kernel/arch/x86_64/memory/uaccess.c — syscall-boundary DoS hardening: fault-tolerant
 // user-memory copy primitives.  See kernel/include/memory/uaccess.h for the
 // contract and docs/superpowers/specs/2026-08-23-syscall-boundary-audit-design.md
 // for the rationale.
 //
 // The primitives rely on a small shim in do_page_fault (kernel-mode branch,
-// see kernel/arch/x86_64/trap.c): when a user-range address faults while a
+// see kernel/arch/x86_64/intr/trap.c): when a user-range address faults while a
 // task has a non-NULL fault_jmp, the #PF handler longjmps back to the
 // primitive (value 1, compile-time constant per Clang) instead of panicking.
 // do_page_fault uses `current` (= task_from_ist0 / rsp & ~(STACK_SIZE-1)),

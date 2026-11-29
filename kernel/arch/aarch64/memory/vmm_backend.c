@@ -25,7 +25,7 @@
  * test_smp_starting_gate.c's prepare_4k_root rules).
  *
  * kernel_map is the single address-space root for aarch64 (M1 root).
- * The x86 backend owns its own kernel_map in kernel/memory/vmm.c; the
+ * The x86 backend owns its own kernel_map in kernel/arch/x86_64/memory/vmm.c; the
  * aarch64 build never compiles that file (kernel/Makefile whitelist),
  * so no symbol clash.
  *
@@ -54,7 +54,7 @@
 #include <arch/aarch64/mmu.h>   /* AARCH64_USER_MIN/LIMIT */
 
 /* kernel_map — sole definer for the aarch64 build.  The x86 backend
- * owns its own definition in kernel/memory/vmm.c.  arch_vmm_init()
+ * owns its own definition in kernel/arch/x86_64/memory/vmm.c.  arch_vmm_init()
  * pins it on first call; before that it is NULL and any
  * arch_vmm_* entry returns -EINVAL (a check_kernel_map helper). */
 ptbl_t kernel_map = NULL;

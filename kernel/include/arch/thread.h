@@ -14,7 +14,7 @@
 //  • Archs with task_arch.c (x86_64): extern declarations here, real
 //    definitions in kernel/arch/<arch>/task_arch.c.
 //  • Archs without task_arch.c (aarch64 phase 1): static-inline no-op
-//    stubs. Keeps kernel/sched/task.c etc. linkable while aarch64
+//    stubs. Keeps kernel/sched/core.c etc. linkable while aarch64
 //    grows TSS / signal-delivery support incrementally.
 //
 // Adding a new arch: if it ships its own task_arch.c, add it to the

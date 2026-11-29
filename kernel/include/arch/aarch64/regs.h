@@ -13,7 +13,7 @@
 
 // ── pt_regs_t: exception/interrupt stack frame ──────────
 // Layout pushed by the aarch64 exception vector handler
-// (kernel/arch/aarch64/entry.S). x0-x30 (31 GPRs), plus
+// (kernel/arch/aarch64/intr/entry.S). x0-x30 (31 GPRs), plus
 // SP_EL0, ELR_EL1, SPSR_EL1. Must match the push order in entry.S.
 // 31 GPR × 8 + 3 sysreg × 8 = 272 bytes (34 slots × 8).
 //

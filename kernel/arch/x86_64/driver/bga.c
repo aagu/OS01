@@ -1,5 +1,5 @@
 /*
- * kernel/driver/bga.c
+ * kernel/arch/x86_64/driver/bga.c
  *
  * PCI Bochs Graphic Adapter (BGA) Backend Driver for QEMU Standard VGA.
  * (Spec §2.1, §2.2, §2.3, §4)

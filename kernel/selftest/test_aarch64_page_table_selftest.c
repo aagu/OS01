@@ -92,10 +92,12 @@
 #define AARCH64_PT_PMD_IDX_2M        1u
 #define AARCH64_PT_DESC_PA_MASK      UINT64_C(0x000000fffffff000)
 
-/* Print a section-FAIL line and return the negative errno. serial_printk
- * on aarch64 is verbatim (no format substitution — see
- * kernel/arch/aarch64/runtime/serial_printk.c), so use kputs for the
- * literal parts and kputu for the signed rc value. */
+/* Print a section-FAIL line and return the negative errno.
+ * serial_printk() lives in kernel/core/printk.c and does run vsprintf,
+ * but this helper deliberately formats the signed rc with its own
+ * decimal converter and uses kputs for the literal parts, so the FAIL
+ * line stays byte-stable without depending on serial_printk's format
+ * handling. */
 static int section_fail(const char *section, int rc)
 {
     /* Render rc as signed decimal. AARCH64_PT_ codes are negative

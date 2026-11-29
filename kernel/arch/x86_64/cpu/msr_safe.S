@@ -67,7 +67,7 @@ arch_rdmsr_safe_try:
 /*
  * arch_rdmsr_safe_fail — the fixup redirection target.
  *
- * arch_msr_gp_fixup() in kernel/arch/x86_64/cpu/msr_safe.c
+ * arch_msr_gp_fixup() in kernel/arch/x86_64/cpu/msr_safe_fixup.c
  * overwrites regs->rip with this label's address when a #GP
  * fires at arch_rdmsr_safe_try; iretq resumes the interrupted
  * task here, so we MUST be a valid tail-call continuation of

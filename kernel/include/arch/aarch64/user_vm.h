@@ -3,8 +3,9 @@
 
 /* AArch64 M4 user-VM transaction layer.
  *
- * The anonymous-VM policy in kernel/memory/user_vm.c is arch-neutral
- * and assumes an mm whose root is already detached.  This layer owns
+ * The anonymous-VM policy lives in
+ * kernel/arch/aarch64/memory/user_vm_policy.c and assumes an mm whose
+ * root is already detached.  This layer owns
  * the three things that make that true:
  *
  *   1. authorization — a native SVC that will RETURN, or one short

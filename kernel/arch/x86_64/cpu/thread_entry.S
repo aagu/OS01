@@ -1,4 +1,4 @@
-# kernel/arch/x86_64/thread_entry.S
+# kernel/arch/x86_64/cpu/thread_entry.S
 # Thread entry trampoline for kernel threads (x86_64).
 # Called by kernel_thread() — pops saved register state from
 # the fake pt_regs frame, loads data segments, and calls fn(arg).

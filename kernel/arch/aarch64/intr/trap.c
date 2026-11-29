@@ -25,8 +25,9 @@
  * (`far=n/a` when FAR is invalid), and parks the CPU in `wfi`.
  *
  * `arch_install_exception_vectors()` stays no-op: VBAR_EL1 is installed
- * by main.c (msr vbar_el1, ...) immediately after pl011_init, which is
- * why this file does not touch the system register.
+ * by kernel/arch/aarch64/boot/main.c (msr vbar_el1, ...) immediately
+ * after pl011_init, which is why this file does not touch the system
+ * register.
  */
 
 #include <stdint.h>

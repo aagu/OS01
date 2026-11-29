@@ -8,8 +8,8 @@
  * TU supplies the aarch64 implementation backed by the PL011 UART
  * driver in kernel/arch/aarch64/platform/pl011.c.
  *
- * Used by libc/printk/printk.c::serial_printk (via libk's link), which
- * is the canonical kernel console on aarch64.
+ * Used by kernel/core/printk.c::serial_printk (a kernel TU, not a
+ * libk member), which is the canonical kernel console on aarch64.
  */
 
 #include <arch/spinlock.h>

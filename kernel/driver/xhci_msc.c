@@ -1,4 +1,4 @@
-/* kernel/arch/x86_64/driver/xhci_msc.c — xHCI USB Mass Storage adapter */
+/* kernel/driver/xhci_msc.c — xHCI USB Mass Storage adapter */
 #include <driver/usb_msc.h>
 #include <driver/xhci.h>
 #include <errno.h>

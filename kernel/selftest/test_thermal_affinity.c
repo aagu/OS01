@@ -17,7 +17,7 @@
  *
  * Gated behind OS01_SELFTEST (KERNEL_SELFTEST=1 build only) so
  * production kernels do not emit this code at all.  Does NOT
- * spawn real workers (those are owned by kernel/init.c) — the
+ * spawn real workers (those are owned by kernel/init/services.c) — the
  * check is structural + planner-side.
  */
 

@@ -8,7 +8,7 @@
  * hosttest harness (and from any future pure-data ELF consumer). The
  * function prototypes below only need opaque pointers to vfs_node_t
  * and mm_t; their full definitions are required only by the actual
- * implementations in kernel/fs/elf.c, which include the heavy
+ * implementations in kernel/arch/x86_64/fs/elf.c, which include the heavy
  * headers themselves. */
 
 #define EI_NIDENT 16

@@ -111,13 +111,17 @@ static struct arch_smp_boot_status x86_smp_status;
 
 /* Record a failed AP bring-up and hand the negative errno to the
  * caller; the unified Fail-Closed stop (log + boot_failure_stop) is
- * owned by kernel/core/smp.c::smp_boot_fail. */
+ * owned by kernel/core/smp.c::smp_boot_fail.
+ *
+ * The three progress fields (requested / online / online_mask) are
+ * left exactly as the caller observed them — they already carry the
+ * real state at the failure point.  The failure triple goes through
+ * the arch-neutral helper so both architectures record a failure the
+ * same way. */
 static int x86_smp_fail(uint32_t cpu, enum smp_boot_stage stage,
                         int32_t arch_rc, int ret)
 {
-    x86_smp_status.failed_cpu = cpu;
-    x86_smp_status.failed_stage = stage;
-    x86_smp_status.arch_rc = arch_rc;
+    arch_smp_status_fail(&x86_smp_status, cpu, stage, arch_rc);
     return ret;
 }
 
@@ -311,6 +315,15 @@ static task_t *create_idle_task(uint32_t cpu_num)
 int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
                       struct percpu *per_cpu_data)
 {
+    /* The attempt is described from its very first statement: `requested`
+     * says how many CPUs were asked for, and a request that never starts
+     * reports zero CPUs online.  Both are reset here so a second call
+     * cannot inherit the previous attempt's progress — the aarch64 side
+     * resets the same way (a64_smp_status_progress(cpu_count, 0, 0)). */
+    x86_smp_status.requested = cpu_count;
+    x86_smp_status.online = 0;
+    x86_smp_status.online_mask = 0ULL;
+
     /* The assembly/runtime paths index the global percpu_data[] — a
      * non-global percpu base is a boot protocol error (spec §4.1.2). */
     if (!entry || per_cpu_data != percpu_data ||
@@ -318,7 +331,6 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
         return x86_smp_fail(0, SMP_STAGE_INVARIANT, -EINVAL, -EINVAL);
 
     /* BSP counts as online from the start; each AP adds itself. */
-    x86_smp_status.requested = cpu_count;
     x86_smp_status.online = 1;
     x86_smp_status.online_mask = 1ULL;
 

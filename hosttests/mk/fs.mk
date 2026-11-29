@@ -599,7 +599,7 @@ test-nofile-limits: $(TEST_BLD)/test_nofile_limits.elf
 # pci_devfs.c pulls in fs/devfs.h -> fs/vfs.h -> arch/spinlock.h, and that
 # header is only excluded by the -D__SPINLOCK_H__ that VFS_HOST_CFLAGS
 # carries.  The object gets its own name so it does not collide with the
-# PCI_HOST_CFLAGS build of the same source in mk/drivers.mk.
+# PCI_HOST_CFLAGS build of the same source in hosttests/mk/drivers.mk.
 #
 # pci core is compiled with -ffunction-sections (VFS_HOST_CFLAGS) and the
 # binary is linked with --gc-sections: only pci_enumerate() reaches

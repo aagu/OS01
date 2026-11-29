@@ -1,4 +1,4 @@
-/* kernel/arch/aarch64/page_table.c
+/* kernel/arch/aarch64/memory/page_table.c
  *
  * AArch64 stage-1 translation-table primitive layer (see header for
  * the public contract and scope). Owns every descriptor bit value in

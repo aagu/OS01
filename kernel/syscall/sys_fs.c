@@ -22,7 +22,7 @@
 // Returns the string length (>=0) on success.
 // Returns -EFAULT on bad user pointer (strnlen_user < 0).
 // Returns -ENAMETOOLONG when strnlen_user returns `max` (no NUL within max).
-// strnlen_user semantics (kernel/memory/uaccess.c:91-105): returns [0, max]
+// strnlen_user semantics (kernel/arch/x86_64/memory/uaccess.c:377 and kernel/arch/aarch64/memory/uaccess.c:463): returns [0, max]
 // where _l==max means the string had no NUL within `max` bytes (over-long),
 // or -EFAULT on fault.
 static inline int64_t copy_user_path(char *kbuf, const char *uptr, size_t max)

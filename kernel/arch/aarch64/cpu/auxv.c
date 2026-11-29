@@ -1,4 +1,4 @@
-// kernel/arch/aarch64/auxv.c — aarch64 AT_PLATFORM payload.
+// kernel/arch/aarch64/cpu/auxv.c — aarch64 AT_PLATFORM payload.
 // Strong override of arch_auxv_* declared in <arch/auxv.h>.
 #include <arch/auxv.h>
 

@@ -142,7 +142,7 @@ void poll_table_cleanup(poll_table_t *pt);
 // not be provided).
 int poll_wait_capacity(uint64_t nfds, int *entries);
 
-// Forward-declared in kernel/fs/file.h; implementation in kernel/fs/poll.c.
+// Forward-declared in kernel/include/fs/file.h; implementation in kernel/fs/poll.c.
 struct file;
 uint32_t fd_poll(struct file *f, uint32_t requested,
                  struct poll_table *pt);

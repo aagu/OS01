@@ -15,7 +15,7 @@
 // recover-then-panic shape for UBSan — the handler itself turns every
 // violation into kpanic, so execution never actually continues.
 //
-// 本文件与 kernel/kasan/kasan.h 一起构成内核插桩运行时 ABI（roadmap P1
+// 本文件与 kernel/include/kasan/kasan.h 一起构成内核插桩运行时 ABI（roadmap P1
 // UBSan + KASan）。
 #ifndef _KERNEL_UBSAN_H
 #define _KERNEL_UBSAN_H

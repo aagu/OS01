@@ -8,7 +8,7 @@
 //  arch/rtc.h — arch-neutral facade for the RTC wall-clock hooks.
 //
 //  Each arch provides strong overrides:
-//    • x86_64: kernel/arch/x86_64/rtc_cmos.c
+//    • x86_64: kernel/arch/x86_64/platform/rtc_cmos.c
 //      (CMOS RTC, ports 0x70/0x71, BCD-encoded registers)
 //
 //  Weak defaults (kernel/driver/rtc.c): both return `false`,

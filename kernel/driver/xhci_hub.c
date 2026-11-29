@@ -1,4 +1,4 @@
-/* kernel/arch/x86_64/driver/xhci_hub.c — xHCI USB Hub protocol and tiered enumeration */
+/* kernel/driver/xhci_hub.c — xHCI USB Hub protocol and tiered enumeration */
 #include <driver/xhci_hub.h>
 #include <arch/clocksource.h>
 #include <log/log.h>

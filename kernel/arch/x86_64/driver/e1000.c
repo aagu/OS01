@@ -1,4 +1,4 @@
-// kernel/driver/e1000.c — Intel 82540EM (e1000) NIC driver
+// kernel/arch/x86_64/driver/e1000.c — Intel 82540EM (e1000) NIC driver
 #include <driver/e1000.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>

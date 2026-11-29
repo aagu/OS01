@@ -11,7 +11,7 @@
 static inline uint16_t os01_ntohs(uint16_t n) { return __builtin_bswap16(n); }
 static inline uint16_t os01_htons(uint16_t n) { return __builtin_bswap16(n); }
 
-// socket_t is defined in kernel/file.h
+// socket_t is defined in kernel/include/fs/file.h
 
 // Socket type values (shared with the userspace socket ABI).
 #define SOCK_STREAM  1  // TCP

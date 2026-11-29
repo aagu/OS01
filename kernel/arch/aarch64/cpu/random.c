@@ -1,4 +1,4 @@
-// kernel/arch/aarch64/random.c — aarch64 facade 实现
+// kernel/arch/aarch64/cpu/random.c — aarch64 facade 实现
 //
 // STRONG / WEAK / NONE 定义在 kernel/include/arch/random.h 一处（spec §0.2.1）。
 // 本文件只列"我能产出哪个 quality + 试/退顺序"，不重述定义（spec §4.2）。
@@ -9,11 +9,11 @@
 //
 // aarch64 phase-2 没有 libc 链接（kernel/Makefile:103+ 关闭 -isystem
 // 与 libc 链入），所以 memcpy 不可用；memset 由
-// kernel/arch/aarch64/memset.c 提供。这里只调 byte copy 避免
+// libc/string/memset.c 提供。这里只调 byte copy 避免
 // 引入新依赖；32B 复制对 RNDRRS/RNDR 系统寄存器延迟可忽略。
 #include <arch/random.h>
 #include <arch/aarch64/regs.h>   // ID_AA64ISAR0_EL1_RNDR_*
-#include <string.h>              // memset (provided by kernel/arch/aarch64/memset.c)
+#include <string.h>              // memset (provided by libc/string/memset.c)
 
 #define RNDR_RETRY_MAX 10   // ARM ARM D17.1.5
 

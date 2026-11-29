@@ -6,7 +6,7 @@
 #include <list.h>
 #include <arch/spinlock.h>
 #include <tty/canon.h>
-struct poll_table;  /* forward declaration — full definition in kernel/poll.h */
+struct poll_table;  /* forward declaration — full definition in kernel/include/fs/poll.h */
 struct vfs_node;    /* forward declaration — full definition in fs/vfs.h */
 #include <termios.h>
 
@@ -23,7 +23,7 @@ typedef struct tty_struct {
     volatile int   tail;           // consumer index
 
     // ── Canonical line discipline (ICANON mode) ──
-    // Pure-logic buffer (kernel/canon.h); host-testable.
+    // Pure-logic buffer (kernel/include/tty/canon.h); host-testable.
     canon_buf_t canon;
 
     // ── termios (honest storage) ─────────────────

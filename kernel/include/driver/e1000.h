@@ -1,4 +1,4 @@
-// kernel/driver/e1000.h — Intel 82540EM (e1000) register definitions
+// kernel/include/driver/e1000.h — Intel 82540EM (e1000) register definitions
 #ifndef _DRIVER_E1000_H
 #define _DRIVER_E1000_H
 

@@ -26,7 +26,7 @@
 /* Legacy BIOS E820 entry — 20 bytes, packed.
  * Still produced by the x86_64 UEFI loader (boot/uefi/arch/x86_64/boot.c)
  * and consumed by the x86_64 physical memory manager
- * (kernel/arch/x86_64/pmm_arch.c). AArch64 uses the arch-neutral
+ * (kernel/arch/x86_64/memory/pmm_arch.c). AArch64 uses the arch-neutral
  * BOOT_MEMORY_FORMAT_UEFI_RAW path instead. */
 struct E820_ENTRY {
     uint64_t address;

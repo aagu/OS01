@@ -1,4 +1,4 @@
-// kernel/arch/x86_64/subsys.c
+// kernel/arch/x86_64/platform/subsys.c
 
 #include <stdint.h>
 #include <subsys/subsys.h>

@@ -1,4 +1,4 @@
-/* kernel/driver/ps2_kbd.c — x86 PS/2 (i8042) keyboard producer */
+/* kernel/arch/x86_64/driver/ps2_kbd.c — x86 PS/2 (i8042) keyboard producer */
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>

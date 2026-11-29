@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`409b02ee`（master，2026-11-28）　**日期**：2026-11-28
+> **基准**：`03a71ae8`（master，2026-11-29）　**日期**：2026-11-29
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)（含最近 2 天的闭环索引），文档全景见 [`README.md`](README.md)。
 
@@ -148,10 +148,6 @@
   - **验证强度缺口**：⑥ monitor QEMU 双核绑核验证弱（亚 0.2s 迁移漏检可被 epoch 探测错过；需补受限内核 spin 自测）。
   - **语义/契约选择备案**：⑪ `monitor_collect` 在 `opendir("/proc")` 失败时返回 0 + 空进程列表，与"无进程"不可区分；⑫ thermal `stale` 标记与进程 `stale` 字段等待独立 thermal 计划激活。
 
-- **统一 SMP 启动评审 deferred minors（2026-11-20，待用户决定是否拾起）**：
-  - `arch_smp_last_status()` 校验失败路径的 requested/online/online_mask 快照为零值（纯诊断面，无读取方——x86 `x86_smp_fail()` 只写 failed_cpu/failed_stage/arch_rc，`kernel/arch/x86_64/smp/smp.c:113-120`）。
-  - 退役名陈旧注释：原记录的三处中，**aarch64 侧两处仍在**——`kernel/arch/aarch64/runtime/early_print.c:1` 把自身路径写成 `kernel/arch/aarch64/early_print.c`、`:8` 引用已删除的 `kernel/arch/aarch64/main.c`（**2026-11-26 bring-up 后 `:6` 的 `kernel/arch/aarch64/pl011.c` 也已迁到 `kernel/arch/aarch64/platform/pl011.c`，变为第三处退役名**）；x86 侧原 `kernel/arch/x86_64/smp/boot.c:67` 一行随文件变动移位，`boot.c:19` 的 `arch_boot_aps()` 引用经核对属实（该函数仍在 `kernel/core/smp.c:84`）、非退役名。
-
 - **x86 PTE 权限评审 deferred minors（2026-11-13，4 项，均 Minor）**：
   - ① `kernel/selftest/{test_uaccess,test_deep_copy_argv}.c` 中间表 PA 仍用 `PAGE_4K_MASK`（如 `kernel/selftest/test_uaccess.c:257,268,303,321`）；② `kernel/include/arch/x86_64/pte.h:22` 遗留含糊 `PAGE_PAT` 别名（零用户——`pte_bits.h:30-32` 已用 `PAGE_PAT_LARGE` 取代含糊名，但旧别名仍在）；③ `hosttests/cases/test_x86_vmm_backend.c` 缺文件尾换行。
   - ~~原第 ③ 项「`trap.c` 无 VMA COW resolve 未走 `x86_pte_4k_make`」已闭环~~：VMA COW resolve 的 privatize 与 in-place upgrade 两个分支现均走 `x86_pte_4k_make`（`kernel/arch/x86_64/intr/trap.c:622,628`）。
@@ -165,12 +161,13 @@
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
 
 
-## 近期闭环索引（最近 2 天：2026-11-27 ~ 2026-11-28）
+## 近期闭环索引（最近 2 天：2026-11-27 ~ 2026-11-29）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **统一 SMP 启动评审 deferred minors 闭环**（失败路径 `requested`/`online`/`online_mask` 快照补全为真实进度 + 两架构共用架构中立 helper + 全树退役路径注释清理） | 11-29 | [changelog](changelog.md#2026-11-29) · [smp](smp/smp.md#统一-smp-启动状态快照契约) · [spec](superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md) |
 | **POSIX 间隔定时器（`alarm` / `setitimer` / `getitimer`）**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF` 跨 x86_64 与 aarch64 闭环，支持可中断等待 `EINTR` 与 BusyBox `wget -T`） | 11-28 | [changelog](changelog.md#2026-11-28) · [signal](signal/signal.md) |
 | **aarch64 USB 引导 + xHCI 核心跨架构共用**（QEMU `virt` 的 `qemu-xhci` + `usb-storage` 引导；`usba` 发布与 ESP GUID 选盘；`test-aarch64-usb-boot` 三组含 GUID 不匹配闭门负例） | 11-28 | [changelog](changelog.md#2026-11-28) · [driver](driver/driver.md#aarch64-usb--hid--显示接入2026-11-28) |
 | **RPi5 RP1 PCIe RC 接管 + xHCI 主机 + MSI-X 控制台 RX**（RC 间接配置与 Outbound ATU；真机 `source=25 intid=160 probe=ok`；真机 USB 根盘 → `init` → BusyBox ash） | 11-28 | [changelog](changelog.md#2026-11-28) · [USB 引导](driver/aarch64-usb-boot-qualification.md) · [RP1 IRQ](testing/aarch64-rp1-irq.md) |

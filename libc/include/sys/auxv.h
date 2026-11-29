@@ -2,7 +2,10 @@
 #define _SYS_AUXV_H
 
 /* ── Auxiliary vector types (spec 2026-09-17 §6.3) ────────────────────────
- * User-space mirror of kernel/include/uapi/auxv.h. __libc_start_main stores
+ * This header IS the shared definition of the auxv vector layout: the
+ * AT_* numbers below are the wire values the kernel writes in
+ * kernel/arch/x86_64/sched/exec.c, and the AT_PLATFORM payload comes
+ * from kernel/include/arch/auxv.h.  __libc_start_main stores
  * the auxv pointer in __libc_auxv; getauxval() walks up to 64 pairs (same
  * bound the kernel emits) and returns 0/ENOENT on miss. */
 

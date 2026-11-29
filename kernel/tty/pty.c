@@ -1,4 +1,4 @@
-// kernel/driver/pty.c — PTY master/slave implementation
+// kernel/tty/pty.c — PTY master/slave implementation
 //
 // Architecture:
 //   /dev/ptmx → ptmx_open allocates a pty_t, registers /dev/pts{N},

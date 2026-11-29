@@ -8,13 +8,13 @@ OS01 supports up to `NR_CPUS=8` CPUs (compile-time limit in `kernel/include/sche
 
 ```
 Phase 0: per-CPU data (GS base)               kernel/include/percpu/percpu.h
-Phase 1: AP enumeration (MADT LAPIC/x2APIC)    kernel/intr/apic/acpi.c
+Phase 1: AP enumeration (MADT LAPIC/x2APIC)    kernel/arch/x86_64/intr/apic/acpi.c
 Phase 2: AP trampoline + INIT-SIPI-SIPI        kernel/arch/x86_64/trampoline.S, kernel/arch/x86_64/smp/smp.c
 Phase 3: interrupt controllers (APIC, PIC)     kernel/arch/x86_64/platform/subsys.c (subsys phase 3)
 Phase 4: timers (timer, PIT, LAPIC timer)      kernel/arch/x86_64/platform/subsys.c (subsys phase 4)
 Phase 5: device IRQs (keyboard, serial)         kernel/arch/x86_64/platform/subsys.c (subsys phase 5)
 Phase 6: storage (AHCI)                        kernel/arch/x86_64/platform/subsys.c (subsys phase 6)
-Phase 7: CPU affinity + per-CPU idle           kernel/sched/task.c, kernel/arch/x86_64/smp/smp.c
+Phase 7: CPU affinity + per-CPU idle           kernel/sched/core.c, kernel/arch/x86_64/smp/smp.c
 Phase 8: TSC sync and warp check               cpu.h rdtsc(), smp.c comparison
 
 ## Per-CPU data
@@ -296,6 +296,50 @@ Called by `schedule()` **before** `pick_eevdf()` on the local CPU:
 ## Clean-build requirement
 
 The Makefile does NOT track header dependencies. After changing any struct definition (`percpu_t`, `task_t`, `tss_struct`, etc.), a full `make clean && make` is required. Stale `.o` files with mismatched `sizeof()` produce silent ABI mismatches that manifest as cryptic crashes.
+
+## 统一 SMP 启动状态快照契约
+
+> 2026-11-29 闭环（roadmap parked 项「统一 SMP 启动评审 deferred minors」）。设计底账：[`docs/superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md`](../superpowers/specs/2026-11-29-smp-boot-status-failure-snapshot-design.md)。
+
+### 快照结构
+
+`kernel/include/arch/smp.h` 的 `struct arch_smp_boot_status` 由 `arch_smp_last_status()` 只读暴露。**成功路径与失败路径都完整填充**：
+
+| 字段 | 语义 | 失败路径的取值 |
+|------|------|----------------|
+| `requested` | 本次请求的 CPU 总数（含 BSP） | 失败瞬间真实请求数，**不是 0** |
+| `online` | 已完成**该架构握手契约**并确认上线的 CPU 数（含 BSP） | 失败瞬间真实上线数；**前置校验被拒时为 0**（该请求一个 CPU 都没拉起） |
+| `online_mask` | 上述 CPU 的位图（bit i = 逻辑 CPU i 已确认上线） | 失败瞬间真实位图；**前置校验被拒时为 0** |
+| `failed_cpu` | 失败的逻辑 CPU ID | 失败核 |
+| `failed_stage` | 失败阶段（`SMP_STAGE_*`） | 失败阶段 |
+| `arch_rc` | 架构底层错误码（如 PSCI rc 或 `-ETIMEDOUT`） | 底层错误码 |
+
+跨架构一致语义：**`online` = 完成该架构握手契约的 CPU 数（含 BSP）**——x86_64 要求 `online` + `ipi_ready` + `scheduler_ok` 全部满足；aarch64 要求 boot ACK 被 BSP 观测到。
+
+### 失败记录的两段式
+
+失败记录拆成两段，两架构共用同一份实现：
+
+1. **架构层填进度**：在失败发生的当刻，把当时的真实 `requested` / `online` / `online_mask` 写进快照。
+2. **公共 helper 写失败三元组**：`arch_smp_status_fail(&st, cpu, stage, arch_rc)` **只写** `failed_cpu` / `failed_stage` / `arch_rc`，**绝不触碰**三个进度字段。
+
+把失败记录收敛到公共 helper 是为了让两架构的失败路径形状一致、语义由构造保证相同；进度字段由架构层填是因为 helper 无从替架构推导当时的真实进度。
+
+**每次尝试都从零重置**：两架构在 `arch_smp_boot_aps()` 入口就把三元组整体复位（x86_64 直接赋 `requested` / `online = 0` / `online_mask = 0`，aarch64 调 `a64_smp_status_progress(cpu_count, 0, 0ULL)`），再按失败点填真实值。这样第二次调用不会继承上一次尝试的进度，两架构在前置校验被拒时都报告 `(cpu_count, 0, 0)`——语义完全对称。
+
+### 自洽性检查
+
+`arch_smp_status_consistent()` 校验快照是否自洽：置位数 == `online`、`online` <= `requested`、置位不越过 `requested` 指定的 CPU 范围。`requested >= 64` 时位掩码无法表达 CPU 上界，该项检查跳过（`NR_CPUS` = 8，实际不触发）。
+
+**刻意不使用 `__builtin_popcountll`**：x86_64 内核 freestanding 且无 `-mpopcnt`，clang 会把 popcount 降级成 `__popcountdi2` libcall，而 compiler-rt 对内核是 opt-in、`runtime/builtins/` 不含 popcount——那是链接期事故。改用逐位清点的 `arch_smp_popcount64()`，对两架构同时 freestanding 安全。
+
+### 读取方与日志
+
+`kernel/core/smp.c` 是快照的唯一读取方：失败分支只读 `failed_cpu` / `failed_stage`；成功分支才校验三个进度字段（不匹配则 `smp_boot_fail(0, SMP_STAGE_INVARIANT, -EIO)`）。**快照字段暴露到 `[boot-1] FATAL` 日志行是独立任务**——该行是 5 个 QEMU 套件共享的行锚定严格正则契约，改动会升级成跨套件变更。
+
+### 宿主验证
+
+`hosttests/cases/test_smp_boot_unified.c` 直接 `#include <arch/smp.h>` 调用上述 inline——测的是生产代码里的**同一份实现**，不是复刻。覆盖：失败记录保留进度字段、进度字段不被失败记录改写、自洽性判据的正反例、popcount helper 的边界值。
 
 ---
 

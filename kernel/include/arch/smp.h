@@ -2,6 +2,7 @@
 #define ARCH_SMP_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 struct percpu;
 
@@ -18,7 +19,18 @@ enum smp_boot_stage {
     SMP_STAGE_SCHEDULER,     /* AP 未在有界预算内发布 scheduler_ok（x86_64） */
 };
 
-/* 最近一次 arch_smp_boot_aps() 的只读诊断快照 */
+/* 最近一次 arch_smp_boot_aps() 的只读诊断快照。
+ *
+ * 成功与失败路径都完整填充：失败瞬间的 requested / online /
+ * online_mask 记录的是失败发生当刻的真实状态，而不是零值。
+ *
+ * 跨架构一致语义：
+ * - requested: 本次请求的 CPU 总数（含 BSP）。失败时亦填。
+ * - online:    已完成「该架构握手契约」并确认上线的 CPU 数（含 BSP）。
+ *              x86_64 = online + ipi_ready + scheduler_ok 全部满足；
+ *              aarch64 = boot ACK 被 BSP 观测到。
+ * - online_mask: 上述 CPU 的位图（bit i = 逻辑 CPU i 已确认上线）。
+ */
 struct arch_smp_boot_status {
     uint32_t requested;              /* 请求的总 CPU 数（含 BSP） */
     uint32_t online;                 /* 确认上线的 CPU 数（含 BSP） */
@@ -27,6 +39,71 @@ struct arch_smp_boot_status {
     enum smp_boot_stage failed_stage;/* 失败阶段 */
     int32_t  arch_rc;                /* 架构底层错误码（如 PSCI rc 或 -ETIMEDOUT） */
 };
+
+/*
+ * 记录一次失败：失败核、失败阶段与底层错误码。
+ *
+ * requested / online / online_mask 由调用方在失败瞬间按真实状态
+ * 填好后保持不变 —— 本函数绝不触碰这三个进度字段（历史缺陷：
+ * 失败路径把它们留成零值，读起来像「一个 CPU 都没请求」）。
+ *
+ * 两架构共用这一份实现，保证失败路径快照语义一致。
+ */
+static inline void arch_smp_status_fail(struct arch_smp_boot_status *st,
+                                         uint32_t failed_cpu,
+                                         enum smp_boot_stage stage,
+                                         int32_t arch_rc)
+{
+    st->failed_cpu = failed_cpu;
+    st->failed_stage = stage;
+    st->arch_rc = arch_rc;
+}
+
+/*
+ * 逐位清点 64 位掩码的置位数。
+ *
+ * 刻意不使用 __builtin_popcountll：x86_64 内核是 freestanding 且
+ * 未启用 -mpopcnt，clang 会把 popcount 降级成 __popcountdi2 libcall，
+ * 而 compiler-rt 对内核是 opt-in（见 mk/profiles/x86_64-clang.mk），
+ * runtime/builtins/ 也不含 popcount —— 那会是链接期事故。逐位清点
+ * 虽慢，但只在诊断/自检路径调用，且对两架构都完全 freestanding 安全。
+ */
+static inline uint32_t arch_smp_popcount64(uint64_t v)
+{
+    uint32_t n = 0;
+    while (v) {
+        n += (uint32_t)(v & 1u);
+        v >>= 1;
+    }
+    return n;
+}
+
+/*
+ * 快照自洽性检查：
+ *   - online_mask 的置位数必须等于 online；
+ *   - online 不得超过 requested；
+ *   - online_mask 的置位不得越过 requested 指定的 CPU 范围。
+ *
+ * requested >= 64 时无法用位掩码表达 CPU 上界（online_mask 只有 64
+ * 位），此时跳过第三项检查。NR_CPUS 远小于 64，该分支实际不触发。
+ */
+static inline bool arch_smp_status_consistent(const struct arch_smp_boot_status *st)
+{
+    if (!st)
+        return false;
+    if (arch_smp_popcount64(st->online_mask) != st->online)
+        return false;
+    if (st->online > st->requested)
+        return false;
+    if (st->requested < 64u) {
+        uint64_t allowed = (st->requested == 0u)
+                         ? 0ULL
+                         : ((1ULL << st->requested) - 1ULL);
+        if (st->online_mask & ~allowed)
+            return false;
+    }
+    return true;
+}
 
 /*
  * 单入口 SMP AP 启动（强覆盖，双架构各自实现）：
@@ -43,7 +120,11 @@ int arch_smp_boot_aps(uint32_t cpu_count,
                       arch_smp_ap_entry_t entry,
                       struct percpu *per_cpu_data);
 
-/* 只读查询最近一次 arch_smp_boot_aps() 的状态快照（强覆盖） */
+/* 只读查询最近一次 arch_smp_boot_aps() 的状态快照（强覆盖）。
+ *
+ * 返回的是该次调用结束时的快照：成功与失败路径均完整填充
+ * requested / online / online_mask（失败时为失败瞬间的真实状态），
+ * 失败路径另填 failed_cpu / failed_stage / arch_rc。 */
 const struct arch_smp_boot_status *arch_smp_last_status(void);
 
 /* 公共 AP C 入口状态机（由 kernel/core/smp.c 实现，暴露原型以供宿主单测直接驱动） */

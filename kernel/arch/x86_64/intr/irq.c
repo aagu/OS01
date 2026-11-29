@@ -1,4 +1,4 @@
-// kernel/arch/x86_64/irq.c -- x86-specific IRQ gate installation
+// kernel/arch/x86_64/intr/irq.c -- x86-specific IRQ gate installation
 //
 // Build_IRQ expansions and arch_irq_install() — one per IRQ line.
 
@@ -7,8 +7,8 @@
 #include <arch/irq.h>      // arch_irq_dispatch (arch-neutral hook)
 
 extern void ret_from_intr(void);
-// do_IRQ used to live in kernel/intr/pic/8259A.c. It now lives as
-// `arch_irq_dispatch` in kernel/arch/x86_64/irq_hooks.c (alongside
+// do_IRQ used to live in kernel/arch/x86_64/intr/pic_8259a.c. It now lives as
+// `arch_irq_dispatch` in kernel/arch/x86_64/intr/irq_hooks.c (alongside
 // the rest of the x86_64 IRQ-hook strong overrides).
 
 #define Build_IRQ(nr, vector)                                              \

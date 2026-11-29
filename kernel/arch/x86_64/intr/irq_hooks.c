@@ -1,11 +1,11 @@
-/* kernel/arch/x86_64/irq_hooks.c — strong overrides for the
+/* kernel/arch/x86_64/intr/irq_hooks.c — strong overrides for the
  * arch-neutral IRQ dispatch hooks (kernel/include/arch/irq.h).
  *
  * Provides the x86_64-specific implementations of:
  *   • arch_irq_select_controller  → IOAPIC / PIC fallback
  *   • arch_irq_gsi_to_vector      → gsi + 0x20 (IDT base)
  *   • arch_irq_vector_to_gsi      → vector - 0x20
- *   • arch_irq_dispatch           → moved from kernel/intr/pic/8259A.c
+ *   • arch_irq_dispatch           → moved from kernel/arch/x86_64/intr/pic_8259a.c
  *
  * The linker's strong-vs-weak resolution makes these override the
  * weak defaults in kernel/intr/arch_irq_hooks.c.
@@ -83,8 +83,8 @@ uint32_t arch_irq_isa_to_gsi(uint8_t source)
     return (uint32_t)source;
 }
 
-// Body lifted from the old kernel/intr/pic/8259A.c::do_IRQ. The IDT
-// entry stubs (kernel/arch/x86_64/irq.c: Build_IRQ) `jmp do_IRQ`,
+// Body lifted from the old kernel/arch/x86_64/intr/pic_8259a.c::do_IRQ. The IDT
+// entry stubs (kernel/arch/x86_64/intr/irq.c: Build_IRQ) `jmp do_IRQ`,
 // which used to live in 8259A.c; now we route through this hook so
 // kernel/intr/irq.c and the platform drivers (8259A, IOAPIC) are
 // free of dispatch logic. The `nr & 0x80` spurious check is x86_64

@@ -4,11 +4,12 @@
 /* Shared VMA linked-list primitives (x86_64 + aarch64).
  *
  * The list and the vma_t layout are arch-neutral (see <memory/vma.h>),
- * so the three operations the anonymous-VM policy needs live here and
- * are compiled on both architectures.  The legacy x86 vma_find /
- * vma_insert / vma_remove entry points remain in kernel/memory/vma.c
- * as thin wrappers; vma_remove keeps the x86-only file-reference drop
- * and node free on top of vm_area_unlink().
+ * so the operations the anonymous-VM policy needs live here and are
+ * compiled on both architectures.  The x86_64 owner
+ * (kernel/arch/x86_64/memory/vma.c) calls these primitives directly;
+ * there are no legacy vma_find / vma_insert / vma_remove wrappers left
+ * — the x86-only file-reference drop and node free now happen in
+ * x86_vma_destroy_node() on top of vm_area_unlink().
  */
 
 #include <stdint.h>

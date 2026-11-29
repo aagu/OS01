@@ -1,11 +1,11 @@
-// kernel/arch/aarch64/early_print.c — strong override for the
+// kernel/arch/aarch64/runtime/early_print.c — strong override for the
 // arch_early_putc / arch_early_puts facade in
 // kernel/include/arch/early_print.h.
 //
 // aarch64 implementation: thin shim over the existing PL011 driver
-// (kernel/arch/aarch64/pl011.c).  pl011_init() must have run before
+// (kernel/arch/aarch64/platform/pl011.c).  pl011_init() must have run before
 // any output is emitted — aarch64 phase 1 invokes it from
-// kernel/arch/aarch64/main.c well before user code can trip the
+// kernel/arch/aarch64/boot/main.c well before user code can trip the
 // canary, so the precondition holds for the only call site today
 // (core/stack_chk.c::__stack_chk_fail).
 //

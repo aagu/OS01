@@ -1,7 +1,8 @@
-/* kernel/arch/aarch64/memcpy.c — freestanding memcpy.
+/* kernel/arch/aarch64/runtime/memcpy.c — freestanding memcpy.
  *
  * AArch64 kernel links with -nostdlib, so provide the byte-copy helper
- * in-tree (mirror of kernel/arch/aarch64/memset.c).
+ * in-tree (the memset counterpart comes from libc/string/memset.c, which
+ * the aarch64 kernel links through -lk).
  *
  * Overlapping regions: behaviour is unspecified per ISO C — we go
  * forwards, matching libc; callers that need overlap semantics must

@@ -5,7 +5,7 @@
  *   (kernel/include/ipc/mbox.h ↔ kernel/ipc/mbox.c).
  *
  * sys_mbox_wake() is the ISR-safe entry point used by every NIC
- * driver (kernel/driver/e1000.c, kernel/driver/virtio-net.c) to
+ * driver (kernel/arch/x86_64/driver/e1000.c, kernel/driver/virtio-net.c) to
  * wake the tcpip thread after RX has filled the ring.  It must
  * be safe to call from any IRQ context and a no-op before
  * tcpip_init() has created the core mailbox.

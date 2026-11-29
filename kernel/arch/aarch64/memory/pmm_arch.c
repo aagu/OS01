@@ -1,4 +1,4 @@
-/* kernel/arch/aarch64/pmm_arch.c — strong override for aarch64.
+/* kernel/arch/aarch64/memory/pmm_arch.c — strong override for aarch64.
  *
  * Reads the already-published aarch64_ram_map (single source of truth;
  * aarch64_ram_init published it before pmm_init is called). Each emitted

@@ -41,7 +41,7 @@ struct aarch64_ram_map {
 };
 
 /* Forward declaration of the handoff layout owned by
- * <kernel/bootinfo.h>. The full type is not required here because the
+ * <core/bootinfo.h>. The full type is not required here because the
  * public surface only takes its pointer; downstream translation units
  * that need the fields can include bootinfo.h themselves. */
 struct boot_context;

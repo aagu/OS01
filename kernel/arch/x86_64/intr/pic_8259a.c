@@ -32,8 +32,8 @@ void pic_init()
 }
 
 // NOTE: The hardware-IRQ dispatch path (formerly `do_IRQ`) lives in
-// kernel/arch/x86_64/irq_hooks.c as `arch_irq_dispatch`. The IDT
-// assembly stubs in kernel/arch/x86_64/irq.c `jmp arch_irq_dispatch`
+// kernel/arch/x86_64/intr/irq_hooks.c as `arch_irq_dispatch`. The IDT
+// assembly stubs in kernel/arch/x86_64/intr/irq.c `jmp arch_irq_dispatch`
 // directly. The PIC controller implementation stays here because it
 // is a x86_64 platform driver, not arch-neutral plumbing.
 

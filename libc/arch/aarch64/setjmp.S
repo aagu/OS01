@@ -1,6 +1,6 @@
 /* libc/arch/aarch64/setjmp.S — AAPCS64 setjmp / longjmp override.
  *
- * Layout (matches libc/include/arch/aarch64/setjmp.h, 22 x 8B = 176B):
+ * Layout (matches libc/include/libc_arch/aarch64/setjmp.h, 22 x 8B = 176B):
  *     0(%x0)  x19, x20
  *    16(%x0)  x21, x22
  *    32(%x0)  x23, x24

@@ -1,6 +1,6 @@
 /* libc/arch/x86_64/setjmp.S — System V AMD64 setjmp / longjmp override.
  *
- * Layout (matches libc/include/arch/x86_64/setjmp.h):
+ * Layout (matches libc/include/libc_arch/x86_64/setjmp.h):
  *   0(%rdi)  rbx
  *   8(%rdi)  rbp
  *  16(%rdi)  r12

@@ -1,4 +1,4 @@
-/* kernel/driver/ps2_mouse.c — x86 PS/2 (i8042 aux) mouse producer */
+/* kernel/arch/x86_64/driver/ps2_mouse.c — x86 PS/2 (i8042 aux) mouse producer */
 #include <stdbool.h>
 #include <stdint.h>
 #include <driver/i8042.h>

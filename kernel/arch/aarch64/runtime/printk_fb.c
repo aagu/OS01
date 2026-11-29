@@ -3,8 +3,8 @@
 //
 // Per-arch TU supplying frame_buffer_init/early_init for the aarch64
 // build. The shared console logic (color_printk, putchark, putchar_at,
-// Pos) lives in libk (libc/printk/printk.c) and is linked into both
-// arches via -lk — there is intentionally no aarch64-side copy of those
+// Pos) lives in kernel/core/printk.c and is compiled into both
+// arches — there is intentionally no aarch64-side copy of those
 // symbols, to avoid the duplication the redirect request called out.
 //
 // QEMU virt + -device ramfb (and edk2 RamfbDxe) places the framebuffer

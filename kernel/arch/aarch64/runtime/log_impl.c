@@ -1,4 +1,4 @@
-/* kernel/arch/aarch64/log_impl.c — _log_*_impl implementations.
+/* kernel/arch/aarch64/runtime/log_impl.c — _log_*_impl implementations.
  *
  * AArch64 kernel links with -nostdlib; no vsnprintf.  This file
  * provides a hand-rolled mini-formatter supporting the conversion
@@ -19,7 +19,7 @@
  */
 
 /* boot_log.h must come first: it defines static-inline log_err/warn/info
- * that would conflict with the kernel/log.h macros if those were already
+ * that would conflict with the kernel/include/log/log.h macros if those were already
  * defined when boot_log.h is parsed. */
 #include <arch/aarch64/boot_log.h>   /* kputs / kputu / kputx */
 #include <stdarg.h>
@@ -147,10 +147,10 @@ void _log_info_impl(const char *fmt, ...)
 }
 
 /* g_log_level is required by the gate-wrapped log_err/log_warn/log_info
- * macros in kernel/log.h. The x86_64 build defines it in kernel/log.c;
- * on aarch64 kernel/log.c is not linked (it pulls libc via vsnprintf),
+ * macros in kernel/include/log/log.h. The x86_64 build defines it in kernel/log/log.c;
+ * on aarch64 kernel/log/log.c is not linked (it pulls libc via vsnprintf),
  * so the symbol must live here. Default to LOG_INFO — matches the
- * production release intent of the new kernel/log.h API. */
+ * production release intent of the new kernel/include/log/log.h API. */
 int g_log_level = LOG_INFO;
 
 /* ── DEBUG builds (make DEBUG=1) ──────────────────────────────

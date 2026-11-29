@@ -471,7 +471,7 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
     arch9_fault_on_adapter_register_bdf(vnet_bdf);
 
 #ifdef OS01_TEST_FAULT
-    /* ARCH-9 whole-branch final review: see kernel/driver.e1000.c.
+    /* ARCH-9 whole-branch final review: see kernel/arch/x86_64/driver/e1000.c.
      * Same per-NIC mode line so the matrix's irq-conflict case can
      * grep `arch9-irq-mode: ... nic=eth0 mode=INTX` and
      * `... nic=eth1 mode=POLL` as the second-card POLL marker. */

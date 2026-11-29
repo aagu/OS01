@@ -1,4 +1,4 @@
-/* kernel/memory/user_vm.c — AArch64 M4 anonymous-VM policy.
+/* kernel/arch/aarch64/memory/user_vm_policy.c — AArch64 M4 anonymous-VM policy.
  *
  * This unit owns the semantic side of the first AArch64 user-VM
  * increment: VMA reservation (mmap/brk/mprotect/munmap), the sparse

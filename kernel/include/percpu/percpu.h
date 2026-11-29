@@ -38,7 +38,7 @@
 //  GS segment base (IA32_GS_BASE MSR).
 //
 //  IMPORTANT: field offsets 0 and 8 are
-//  hardcoded in kernel/arch/x86_64/entry.S:
+//  hardcoded in kernel/arch/x86_64/intr/entry.S:
 //    offset 0  → self pointer (GS:0)
 //    offset 8  → need_resched (GS:8)
 //  Do NOT reorder or insert fields before these

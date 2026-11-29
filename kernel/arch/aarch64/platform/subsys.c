@@ -1,4 +1,4 @@
-// ── kernel/arch/aarch64/subsys.c ──────────────────────────────
+// ── kernel/arch/aarch64/platform/subsys.c ──────────────────────────────
 //
 // arch_register_subsys() iterator — byte-mirror of x86_64 subsys.c
 // minus arch_boot_rsdp (RSDP is x86 ACPI concept; not referenced

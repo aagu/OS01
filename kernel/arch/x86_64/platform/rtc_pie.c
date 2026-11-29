@@ -1,4 +1,4 @@
-/* kernel/arch/x86_64/rtc_pie.c -- BOOT-2 RTC PIE calibration transaction
+/* kernel/arch/x86_64/platform/rtc_pie.c -- BOOT-2 RTC PIE calibration transaction
  * (spec §4).  Splits the TSC+LAPIC joint measurement from the old
  * kernel/driver/rtc.c so the arch-neutral rtc core stays clean.
  *

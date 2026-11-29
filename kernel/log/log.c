@@ -109,7 +109,7 @@ void _log_write(int level, const char *fmt, ...)
     va_end(args);
 }
 
-// ── Per-level wrappers (referenced by kernel/log.h macros) ──
+// ── Per-level wrappers (referenced by kernel/include/log/log.h macros) ──
 // Each is a thin forwarder to _log_writev with the level baked
 // in. The gate in the calling macro means these are only entered
 // when the message would actually be emitted.

@@ -11,7 +11,7 @@
 // Fix: wrap the asm + helper in #ifdef __aarch64__. On x86_64 the file
 // becomes a no-op (just the include guard), so it compiles cleanly
 // alongside the rest of selftest/. The asm helper below mirrors
-// kernel/arch/aarch64/random.c rndr_one()/rndrrs_one() — any drift
+// kernel/arch/aarch64/cpu/random.c rndr_one()/rndrrs_one() — any drift
 // between them is caught at KERNEL_SELFTEST=1 build time (CI's
 // `aarch64 checks` job already runs llvm-objdump on the rebuilt
 // arch/aarch64/random.o and verifies `mrs RNDR` / `mrs RNDRRS`
@@ -31,7 +31,7 @@
  * $(wildcard selftest/*.c) stays happy on every profile. */
 #if defined(__aarch64__)
 
-// Mirror of kernel/arch/aarch64/random.c rndr_one() — kept in sync to
+// Mirror of kernel/arch/aarch64/cpu/random.c rndr_one() — kept in sync to
 // catch regressions if either side drifts.
 static int selftest_rndr_asm_ok(uint64_t *out)
 {

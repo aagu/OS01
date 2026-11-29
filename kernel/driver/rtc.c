@@ -10,7 +10,7 @@
  * 1, before PL031 lands).
  *
  * Strong overrides registered so far:
- *   - kernel/arch/x86_64/rtc_cmos.c: CMOS port-I/O RTC.
+ *   - kernel/arch/x86_64/platform/rtc_cmos.c: CMOS port-I/O RTC.
  *
  * Per-arch source discovery:
  *   - kernel/Makefile's wildcard rule automatically pulls in the

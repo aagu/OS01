@@ -17,7 +17,7 @@
  * would lose the synchronisation — the brief explicitly required this.
  *
  * IRQ-safe variants use arch_local_irq_save/restore() from
- * kernel/arch/irq.h (already inline for aarch64); they save the full
+ * kernel/include/arch/irq.h (already inline for aarch64); they save the full
  * DAIF as a uint64_t and restore it verbatim.  We do NOT use any
  * x86-specific pushfq/popfq here — that would be an arch-port bug.
  */
@@ -52,7 +52,7 @@ inline void __attribute__((always_inline)) spin_lock(spinlock_T *lock)
      * prior release-store (from the matching spin_unlock) is
      * ordered-before the loads/stores that follow. */
     while (!arch_atomic_cas((volatile uint64_t *)&lock->lock, 1UL, 0UL)) {
-        arch_cpu_pause();   /* `yield` — see kernel/arch/cpu.h */
+        arch_cpu_pause();   /* `yield` — see kernel/include/arch/cpu.h */
     }
 }
 
@@ -78,7 +78,7 @@ inline long __attribute__((always_inline)) spin_trylock(spinlock_T *lock)
 
 /* Lock with IRQs disabled.  Returns the previous DAIF value, which
  * MUST be passed to spin_unlock_irqrestore() to restore IRQ state.
- * (See kernel/arch/irq.h: arch_local_irq_save returns the full DAIF
+ * (See kernel/include/arch/irq.h: arch_local_irq_save returns the full DAIF
  * as uint64_t, and arch_local_irq_restore writes it back verbatim.) */
 inline uint64_t __attribute__((always_inline))
 spin_lock_irqsave(spinlock_T *lock)

@@ -1,4 +1,4 @@
-// kernel/arch/x86_64/random.c — x86_64 facade 实现
+// kernel/arch/x86_64/cpu/random.c — x86_64 facade 实现
 //
 // STRONG / WEAK / NONE 定义在 kernel/include/arch/random.h 一处（spec §0.2.1）。
 // 本文件只列"我能产出哪个 quality + 试/退顺序"，不重述定义（spec §4.1）。

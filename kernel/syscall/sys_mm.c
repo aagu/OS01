@@ -52,7 +52,7 @@ int64_t sys_mm_dispatch(syscall_ctx_t *ctx)
     switch (ctx->nr) {
     case SYS_brk: {
         // brk(void *addr) — set program break, return new break.
-        // Delegated to mm_set_brk (kernel/memory/vma.c, Task 4) so
+        // Delegated to mm_set_brk (kernel/arch/x86_64/memory/brk.c, Task 4) so
         // the syscall stays in lockstep with the page-owner logic:
         // query returns 0/*result=current, bounds errors return
         // -EINVAL/-ENOMEM with *result unchanged, grow/shrink only

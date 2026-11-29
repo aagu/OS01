@@ -544,6 +544,310 @@ static void test_ap_common_entry_strict_order(void)
     assert_eq(1, (int)percpu_data[1].online);
 }
 
+/* ── 9. failure snapshot records the real progress ────────────── */
+/*
+ * The two architectures fill the progress trio (requested / online /
+ * online_mask) with the state observed AT THE MOMENT OF FAILURE and
+ * then record the failure triple.  Before the shared helper existed,
+ * the failure path left the trio at its BSS zero value, so a reader
+ * saw "one CPU was never requested" instead of "two of four CPUs were
+ * already online when CPU 2 timed out".  These cases pin the shared
+ * semantics both architectures now rely on.
+ */
+
+static void test_failure_snapshot_records_progress(void)
+{
+    struct arch_smp_boot_status st;
+
+    memset(&st, 0, sizeof(st));
+    st.requested = 4;
+    st.online = 2;
+    st.online_mask = 0x3u;
+
+    arch_smp_status_fail(&st, 2, SMP_STAGE_ONLINE, -ETIMEDOUT);
+
+    /* The failure triple is recorded. */
+    assert_eq(2, (int)st.failed_cpu);
+    assert_eq((long)SMP_STAGE_ONLINE, (long)st.failed_stage);
+    assert_eq((long)-ETIMEDOUT, (long)st.arch_rc);
+
+    /* The progress trio survives — this IS the defect that was fixed. */
+    assert_eq(4, (int)st.requested);
+    assert_eq(2, (int)st.online);
+    assert_eq(3, (long)st.online_mask);
+    assert_true(arch_smp_status_consistent(&st));
+}
+
+static void test_status_fail_preserves_progress_fields(void)
+{
+    struct arch_smp_boot_status st;
+
+    /* A complete snapshot must come out of the failure record byte-for-
+     * byte unchanged: the helper must never rewrite the progress trio. */
+    memset(&st, 0, sizeof(st));
+    st.requested = 4;
+    st.online = 4;
+    st.online_mask = 0xfu;
+
+    arch_smp_status_fail(&st, 3, SMP_STAGE_SCHEDULER, -ETIMEDOUT);
+
+    assert_eq(4, (int)st.requested);
+    assert_eq(4, (int)st.online);
+    assert_eq(15, (long)st.online_mask);
+    assert_eq(3, (int)st.failed_cpu);
+    assert_eq((long)SMP_STAGE_SCHEDULER, (long)st.failed_stage);
+    assert_eq((long)-ETIMEDOUT, (long)st.arch_rc);
+}
+
+/* ── 10. snapshot self-consistency ─────────────────────────────── */
+
+static void test_failure_snapshot_consistency(void)
+{
+    struct arch_smp_boot_status st;
+
+    /* NULL is never consistent. */
+    assert_false(arch_smp_status_consistent(NULL));
+
+    /* Positive: a consistent mid-flight snapshot. */
+    memset(&st, 0, sizeof(st));
+    st.requested = 4;
+    st.online = 2;
+    st.online_mask = 0x3u;
+    assert_true(arch_smp_status_consistent(&st));
+
+    /* Negative 1: the set-bit count disagrees with online. */
+    st.online_mask = 0x1u;
+    assert_false(arch_smp_status_consistent(&st));
+
+    /* Negative 2: more CPUs online than were requested. */
+    st.online = 5;
+    st.online_mask = 0x1fu;
+    assert_false(arch_smp_status_consistent(&st));
+
+    /* Negative 3: a bit set beyond the requested range.  online == 1
+     * keeps the set-bit count equal to online, so this case isolates
+     * the range check from the count check. */
+    st.requested = 4;
+    st.online = 1;
+    st.online_mask = 0x10u;
+    assert_false(arch_smp_status_consistent(&st));
+
+    /* Boundary positive: the CPUs are not the lowest ones, so the
+     * criterion must NOT be mask == (1 << online) - 1. */
+    st.requested = 4;
+    st.online = 2;
+    st.online_mask = 0x5u;
+    assert_true(arch_smp_status_consistent(&st));
+
+    /* requested == 0 with nothing online is vacuously consistent. */
+    memset(&st, 0, sizeof(st));
+    assert_true(arch_smp_status_consistent(&st));
+
+    /* requested >= 64 cannot be expressed as a mask bound, so only the
+     * count and the online <= requested checks apply. */
+    memset(&st, 0, sizeof(st));
+    st.requested = 64;
+    st.online = 1;
+    st.online_mask = 1ULL << 63;
+    assert_true(arch_smp_status_consistent(&st));
+}
+
+/* ── 11. popcount helper (no __builtin_popcountll: freestanding) ── */
+
+static void test_popcount64_counts_set_bits(void)
+{
+    assert_eq(0, (int)arch_smp_popcount64(0ULL));
+    assert_eq(1, (int)arch_smp_popcount64(1ULL));
+    assert_eq(1, (int)arch_smp_popcount64(1ULL << 63));
+    assert_eq(2, (int)arch_smp_popcount64(0x3ULL));
+    assert_eq(4, (int)arch_smp_popcount64(0xfULL));
+    assert_eq(32, (int)arch_smp_popcount64(0xffffffffULL));
+    assert_eq(64, (int)arch_smp_popcount64(~0ULL));
+}
+
+/* ── 12. arch-side progress fill: source contract ──────────────── */
+/*
+ * The shared header's helpers are exercised above, but the arch-side
+ * "fill the progress fields at each failure point" is NOT reachable
+ * from a host test: arch_smp_boot_aps() is mocked in this TU, and the
+ * real x86_64 / aarch64 TUs pull in the APIC, the MSR helpers, the
+ * trampoline blob and the scheduler, so they cannot be linked into a
+ * host binary.
+ *
+ * Without a check here, moving the x86_64 `requested = cpu_count` back
+ * below the precondition branch — or dropping one of the aarch64
+ * progress calls — would silently restore the zero-value snapshot this
+ * change fixes, and every assertion above would still pass.
+ *
+ * Same idiom as the other source-contract host cases (see
+ * hosttests/cases/test_boot_contract_softirq.c): read the source and
+ * assert the ORDER of the relevant statements.
+ */
+
+#ifndef OS01_KERNEL_SRC
+#define OS01_KERNEL_SRC ".."
+#endif
+
+static char *smp_src_slurp(const char *relpath)
+{
+    char path[512];
+    const char *prefixes[] = { OS01_KERNEL_SRC, "..", "." };
+    FILE *f = NULL;
+
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]) && !f; i++) {
+        snprintf(path, sizeof(path), "%s/%s", prefixes[i], relpath);
+        f = fopen(path, "r");
+    }
+    if (!f)
+        return NULL;
+
+    size_t cap = 1 << 16, len = 0;
+    char *buf = malloc(cap);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    for (;;) {
+        if (len + 4096 + 1 > cap) {
+            char *bigger = realloc(buf, cap * 2);
+            if (!bigger) {
+                free(buf);
+                fclose(f);
+                return NULL;
+            }
+            buf = bigger;
+            cap *= 2;
+        }
+        size_t got = fread(buf + len, 1, 4096, f);
+        len += got;
+        if (got < 4096)
+            break;
+    }
+    buf[len] = '\0';
+    fclose(f);
+    return buf;
+}
+
+/* Assert that `earlier` occurs in `hay` AND strictly before `later`. */
+static void assert_order(const char *hay, const char *earlier, const char *later)
+{
+    assert_true(hay != NULL);
+    if (!hay)
+        return;
+
+    char *e = strstr(hay, earlier);
+    char *l = strstr(hay, later);
+
+    assert_true(e != NULL);
+    assert_true(l != NULL);
+    if (!e || !l)
+        return;
+    assert_true(e < l);
+}
+
+/* Assert that `needle` occurs strictly BETWEEN `start` and `end`. */
+static void assert_between(const char *hay, const char *start, const char *end,
+                           const char *needle)
+{
+    assert_true(hay != NULL);
+    if (!hay)
+        return;
+
+    char *s = strstr(hay, start);
+    char *e = strstr(hay, end);
+
+    assert_true(s != NULL);
+    assert_true(e != NULL);
+    if (!s || !e)
+        return;
+    assert_true(s < e);
+    if (!(s < e))
+        return;
+
+    /* The needle must sit inside the (start, end) window. */
+    size_t window = (size_t)(e - s);
+    char *found = NULL;
+    for (char *p = s; (size_t)(p - s) < window; p++) {
+        if (strncmp(p, needle, strlen(needle)) == 0) {
+            found = p;
+            break;
+        }
+    }
+    assert_true(found != NULL);
+}
+
+static void test_x86_arch_progress_fill_source_contract(void)
+{
+    char *src = smp_src_slurp("kernel/arch/x86_64/smp/smp.c");
+    assert_true(src != NULL);
+    if (!src)
+        return;
+
+    /* The failure triple goes through the shared helper — the arch TU
+     * must not write failed_cpu / failed_stage / arch_rc itself. */
+    assert_true(strstr(src, "arch_smp_status_fail(") != NULL);
+    assert_true(strstr(src, "x86_smp_status.failed_cpu =") == NULL);
+    assert_true(strstr(src, "x86_smp_status.failed_stage =") == NULL);
+    assert_true(strstr(src, "x86_smp_status.arch_rc =") == NULL);
+
+    /* The attempt is described BEFORE the precondition check rejects
+     * it: `requested` says how many CPUs were asked for, and a request
+     * that never starts reports zero CPUs online. */
+    assert_order(src, "x86_smp_status.requested = cpu_count",
+                 "x86_smp_fail(0, SMP_STAGE_INVARIANT");
+    assert_order(src, "x86_smp_status.online = 0",
+                 "x86_smp_fail(0, SMP_STAGE_INVARIANT");
+    assert_order(src, "x86_smp_status.online_mask = 0ULL",
+                 "x86_smp_fail(0, SMP_STAGE_INVARIANT");
+
+    /* Once the request is accepted the BSP anchors the attempt. */
+    assert_order(src, "x86_smp_fail(0, SMP_STAGE_INVARIANT",
+                 "x86_smp_status.online = 1");
+    assert_order(src, "x86_smp_fail(0, SMP_STAGE_INVARIANT",
+                 "x86_smp_status.online_mask = 1ULL");
+
+    /* Each AP adds itself once its handshake completed. */
+    assert_order(src, "x86_smp_status.online = 1", "x86_smp_status.online++");
+    assert_order(src, "x86_smp_status.online_mask = 1ULL",
+                 "x86_smp_status.online_mask |=");
+
+    free(src);
+}
+
+static void test_aarch64_arch_progress_fill_source_contract(void)
+{
+    char *src = smp_src_slurp("kernel/arch/aarch64/smp/smp.c");
+    assert_true(src != NULL);
+    if (!src)
+        return;
+
+    /* The failure triple goes through the shared helper. */
+    assert_true(strstr(src, "arch_smp_status_fail(") != NULL);
+    assert_true(strstr(src, "a64_smp_status.failed_cpu =") == NULL);
+    assert_true(strstr(src, "a64_smp_status.failed_stage =") == NULL);
+    assert_true(strstr(src, "a64_smp_status.arch_rc =") == NULL);
+
+    /* A rejected request brought nothing up: the zero-progress fill
+     * must come BEFORE the precondition reject. */
+    assert_order(src, "a64_smp_status_progress(cpu_count, 0, 0ULL)",
+                 "a64_smp_fail(0, SMP_STAGE_INVARIANT");
+
+    /* The BSP anchors the attempt once validation passed. */
+    assert_order(src, "a64_smp_fail(0, SMP_STAGE_INVARIANT",
+                 "a64_smp_status_progress(cpu_count, 1, 1ULL)");
+
+    /* The result-derived fill must come AFTER the `status < 0` guard:
+     * smp_boot_run() leaves @result untouched on its -1 return, so the
+     * guard must return before @result is ever read. */
+    assert_order(src, "if (status < 0)",
+                 "a64_smp_status_progress(cpu_count, result.online");
+    assert_between(src, "if (status < 0)",
+                   "a64_smp_status_progress(cpu_count, result.online",
+                   "return a64_smp_fail(");
+
+    free(src);
+}
+
 int main(void)
 {
     TEST_SUITE("unified-smp-boot test_smp_boot_unified");
@@ -556,6 +860,12 @@ int main(void)
     test_postcondition_rejects_null_status_or_mask_mismatch();
     test_fail_closed_propagates_all_stages();
     test_ap_common_entry_strict_order();
+    test_failure_snapshot_records_progress();
+    test_status_fail_preserves_progress_fields();
+    test_failure_snapshot_consistency();
+    test_popcount64_counts_set_bits();
+    test_x86_arch_progress_fill_source_contract();
+    test_aarch64_arch_progress_fill_source_contract();
 
     TEST_RESULTS();
     return 0;

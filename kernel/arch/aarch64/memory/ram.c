@@ -1,4 +1,4 @@
-/* kernel/arch/aarch64/ram.c
+/* kernel/arch/aarch64/memory/ram.c
  *
  * AArch64-target-only wrapper that turns the raw UEFI memory map in
  * `boot_context` into the published, immutable, 2 MiB-aligned

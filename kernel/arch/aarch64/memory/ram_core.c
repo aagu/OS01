@@ -1,4 +1,4 @@
-/* kernel/arch/aarch64/ram_core.c
+/* kernel/arch/aarch64/memory/ram_core.c
  *
  * Pure, host-linkable normalizer for the AArch64 UEFI raw memory
  * map. Implemented in Task 2 of the AArch64 UEFI RAM normalization
@@ -51,12 +51,11 @@
 
 #include <core/bootinfo.h>
 
-/* ram_core.h is kernel-internal (kernel/arch/aarch64/), not in
- * kernel/include/, so the kernel's `-Iinclude` search path does not
- * find it under `<kernel/arch/aarch64/ram_core.h>`. Include it
- * relative to this file (matching the style of boot_percpu.c, smp.c,
- * and the other aarch64 C files). The header itself pulls in
- * kernel/include/arch/aarch64/ram.h. */
+/* ram_core.h is a public arch header under
+ * kernel/include/arch/aarch64/, so the kernel's `-Iinclude` search path
+ * finds it as <arch/aarch64/ram_core.h> (same include style as
+ * boot_percpu.c, smp.c, and the other aarch64 C files). The header
+ * itself pulls in kernel/include/arch/aarch64/ram.h. */
 #include <arch/aarch64/ram_core.h>
 
 /* ── Constants local to this TU ──────────────────────────────── */

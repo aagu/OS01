@@ -1,4 +1,4 @@
-/* kernel/arch/x86_64/rtc_cmos.c -- x86_64 strong override for the
+/* kernel/arch/x86_64/platform/rtc_cmos.c -- x86_64 strong override for the
  * arch-neutral RTC wall-clock hooks (kernel/include/arch/rtc.h).
  *
  * Implements arch_rtc_read / arch_rtc_write on top of the legacy

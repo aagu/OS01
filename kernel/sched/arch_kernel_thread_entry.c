@@ -2,7 +2,7 @@
 //
 // arch-neutral default for arch_kernel_thread_entry.
 //
-// On x86_64, kernel/arch/x86_64/thread_entry.S provides a strong
+// On x86_64, kernel/arch/x86_64/cpu/thread_entry.S provides a strong
 // override that pops the saved pt_regs frame and calls fn(arg).
 // On other arches, this weak default catches the symbol so the
 // linker resolves; the trampoline will be replaced once kthread
