@@ -108,13 +108,13 @@ int procfs_fmt_status(const struct procfs_task_snap *s,
 /* ── /proc/stat ──────────────────────────────────────────────────────
  * OS01's own key-value format, not the Linux fixed-column ABI (§6).
  * Cores whose tick source never started carry valid=0 — the snapshot
- * never fabricates per-CPU zeros for them. */
+ * never fabricates per-CPU zeros for them.  ncpu is bounded only by the
+ * snapshot the caller allocated (§3.3.3: one line per published CPU);
+ * a buffer too small for any line fails with -EOVERFLOW. */
 int procfs_fmt_stat(const struct procfs_stat_snap *s,
                     char *buf, size_t bufsz)
 {
     if (!s || !buf || bufsz == 0)
-        return -EINVAL;
-    if (s->ncpu > NR_CPUS)
         return -EINVAL;
 
     uint32_t tick_hz = 0;

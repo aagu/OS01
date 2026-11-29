@@ -269,6 +269,15 @@ $(TEST_BLD)/test_monitor_procfs.elf: $(TEST_BLD)/test_monitor_procfs.o \
 test-monitor-procfs: $(TEST_BLD)/test_monitor_procfs.elf
 	$<
 
+# ── /proc/stat dynamic snapshot (remove-nr-cpus P3 Task 8) ──────────
+# Host-compiles the REAL procfs_snap.c / procfs_fmt.c producers exactly
+# like test_monitor_procfs.c; the case owns its 65-CPU accounting ledger
+# and drives procfs_generate_node() plus the pure formatter.
+LINK_CFLAGS_procfs-stat-dynamic := $(PROCFS_HOST_CFLAGS)
+LINK_GROUP_procfs-stat-dynamic := \
+	$(TEST_BLD)/procfs_snap_production.o \
+	$(TEST_BLD)/procfs_fmt_production.o
+
 # Monitor plan Task 6: user-space collection + strict parsing.  The
 # fixture drives the REAL user/monitor/collect.c (freestanding userland
 # code, OS01 libc headers) against a fixture-owned fake procfs.  The

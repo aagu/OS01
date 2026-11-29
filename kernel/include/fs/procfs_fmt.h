@@ -17,11 +17,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <config/limits.h>
-
-/* Consistency check against common limits configuration (ARCH-10). */
-_Static_assert(NR_CPUS > 0,
-               "NR_CPUS must be positive for procfs cpu[] sizing");
 
 /* task_t comm is NUL-terminated and holds at most 63 bytes + NUL. */
 #define PROCFS_COMM_MAX 64
@@ -47,8 +42,17 @@ struct procfs_task_snap {
     char     comm[PROCFS_COMM_MAX];
 };
 
-/* /proc/stat — one per-CPU entry per NR_CPUS slot, always preallocated
- * at the maximum scale (spec: "CPU 用 NR_CPUS 最大规模预分配"). */
+/* /proc/stat text budget (remove-nr-cpus §3.3.3): the header (Version +
+ * SampleNs + TickHz) fits PROCFS_STAT_HDR_CAP, and one cpuN: line —
+ * "cpu<u32>:\tonline=1 valid=1 epoch=<u64> busy=<u64> idle=<u64>\n" —
+ * is at most PROCFS_STAT_LINE_CAP bytes even with every field at its
+ * u32/u64 maximum (112 bytes).  build_stat() allocates
+ * PROCFS_STAT_HDR_CAP + num_cpus * PROCFS_STAT_LINE_CAP so any
+ * approved CPU count formats in one pass without -EOVERFLOW. */
+#define PROCFS_STAT_HDR_CAP   128u
+#define PROCFS_STAT_LINE_CAP  128u
+
+/* /proc/stat — one per-CPU entry per published CPU. */
 struct procfs_stat_cpu {
     uint32_t online;
     uint32_t valid;
@@ -61,7 +65,7 @@ struct procfs_stat_cpu {
 struct procfs_stat_snap {
     uint64_t sample_ns;
     uint32_t ncpu;                      /* number of valid cpu[] entries */
-    struct procfs_stat_cpu cpu[NR_CPUS];
+    struct procfs_stat_cpu cpu[];       /* flexible: ncpu entries */
 };
 
 /* /proc/thermal — group copy of the thermal cache entry. */

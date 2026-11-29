@@ -109,9 +109,8 @@ typedef union {
 extern procfs_test_task_union_t procfs_test_init_task_union;
 #define init_task_union procfs_test_init_task_union
 
-/* P3 §3.3.1/§3.3.3: thermal.c sizes its per-CPU cache and
- * procfs_snap.c its /proc/stat snapshot by the published CPU count.
- * The test TU defines it. */
+/* P3 §3.3.3: build_stat() sizes the /proc/stat snapshot and text
+ * buffer by the published CPU count.  The test TU defines it. */
 extern uint32_t num_cpus;
 
 extern spinlock_T task_list_lock;

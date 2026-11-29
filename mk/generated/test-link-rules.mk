@@ -198,6 +198,12 @@ $(TEST_BLD)/test_poll_signal_classification.o: $(TEST_CASES)/test_poll_signal_cl
 $(TEST_BLD)/test_poll_signal_classification.elf: $(TEST_BLD)/test_poll_signal_classification.o $(LINK_GROUP_poll)
 	$(HOST_CC) $(LINK_LDFLAGS_poll) -o $@ $^
 
+$(TEST_BLD)/test_procfs_stat_dynamic.o: $(TEST_CASES)/test_procfs_stat_dynamic.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-stat-dynamic)),$(LINK_CFLAGS_procfs-stat-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_procfs_stat_dynamic.elf: $(TEST_BLD)/test_procfs_stat_dynamic.o $(LINK_GROUP_procfs-stat-dynamic)
+	$(HOST_CC) $(LINK_LDFLAGS_procfs-stat-dynamic) -o $@ $^
+
 $(TEST_BLD)/test_sched_aarch64_migration.o: $(TEST_CASES)/test_sched_aarch64_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-aarch64-migration)),$(LINK_CFLAGS_sched-aarch64-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

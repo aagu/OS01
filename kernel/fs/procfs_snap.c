@@ -28,11 +28,11 @@
  *     happens after unlock.  No runqueue lock is ever taken here —
  *     State/CPU are single-field reads compatible with their rq-lock
  *     writers and are allowed to be mutually inconsistent.
- *   - stat: one sched_accounting_read() per CPU, each copying under its
- *     own per-CPU lock and unlocking immediately; never nested with
- *     task_list_lock.  NR_CPUS slots are always preallocated (maximum
- *     scale), so the output never fabricates per-CPU zeros for cores
- *     whose snapshot read fails or that report valid=0.
+ *   - stat: one sched_accounting_read() per published CPU, each copying
+ *     under its own per-CPU lock and unlocking immediately; never nested
+ *     with task_list_lock.  The snapshot tail and text buffer are sized
+ *     by num_cpus (§3.3.3), so the output never fabricates per-CPU
+ *     zeros for cores whose snapshot read fails or that report valid=0.
  *   - thermal: one thermal_read(0) group copy under the BSP cache lock.
  *   - meminfo: one pmm_get_stats() locked snapshot (Task 3).
  *
@@ -52,6 +52,7 @@
 #include <arch/spinlock.h>
 #include <memory/pmm.h>
 #include <memory/slab.h>
+#include <percpu/percpu.h>      /* num_cpus: /proc/stat scales with it */
 
 #include <errno.h>
 #include <kernel.h>      /* container_of */
@@ -62,7 +63,6 @@
 /* Fixed open-time capacities.  status reserves >= 4096 bytes (brief
  * Step 4); the encoded Name alone can need 63*4+1. */
 #define PROCFS_STATUS_CAP  4096
-#define PROCFS_STAT_CAP    1024
 #define PROCFS_THERMAL_CAP 512
 #define PROCFS_MEMINFO_CAP 512
 
@@ -149,31 +149,47 @@ static int build_status(uint32_t pid, struct procfs_snapshot **out)
 // ── /proc/stat ────────────────────────────────────────────────────
 static int build_stat(struct procfs_snapshot **out)
 {
-    struct procfs_snapshot *s =
-        kmalloc(sizeof(*s) + PROCFS_STAT_CAP);
+    uint32_t ncpu = num_cpus;
+
+    /* §3.3.3: header + one maximum-width line per published CPU.  The
+     * size math is checked once here; for any real topology it cannot
+     * overflow (ncpu is u32). */
+    if ((size_t)ncpu > (SIZE_MAX - PROCFS_STAT_HDR_CAP) / PROCFS_STAT_LINE_CAP)
+        return -EOVERFLOW;
+    size_t text_cap = (size_t)PROCFS_STAT_HDR_CAP +
+                      (size_t)ncpu * PROCFS_STAT_LINE_CAP;
+    size_t snap_sz = sizeof(struct procfs_stat_snap) +
+                     (size_t)ncpu * sizeof(struct procfs_stat_cpu);
+
+    struct procfs_snapshot *s = kmalloc(sizeof(*s) + text_cap);
     if (!s)
         return -ENOMEM;
 
-    struct procfs_stat_snap ss;
-    memset(&ss, 0, sizeof(ss));
-    ss.sample_ns = arch_clocksource_read_ns();
-    ss.ncpu = NR_CPUS;   /* preallocate at maximum scale */
+    struct procfs_stat_snap *ss = kmalloc(snap_sz);
+    if (!ss) {
+        kfree(s);
+        return -ENOMEM;
+    }
+    memset(ss, 0, snap_sz);
+    ss->sample_ns = arch_clocksource_read_ns();
+    ss->ncpu = ncpu;
 
-    for (unsigned cpu = 0; cpu < NR_CPUS; cpu++) {
+    for (uint32_t cpu = 0; cpu < ncpu; cpu++) {
         struct cpu_usage_snapshot cs;
         /* Per-CPU lock copy, unlocked immediately — never nested with
          * task_list_lock or any other lock (spec §2.4). */
         if (sched_accounting_read(cpu, &cs) != 0)
             continue;   /* slot stays zeroed; never fabricate a CPU */
-        ss.cpu[cpu].online      = cs.online;
-        ss.cpu[cpu].valid       = cs.valid;
-        ss.cpu[cpu].tick_hz     = cs.tick_hz;
-        ss.cpu[cpu].epoch       = cs.epoch;
-        ss.cpu[cpu].busy_ticks  = cs.busy_ticks;
-        ss.cpu[cpu].idle_ticks  = cs.idle_ticks;
+        ss->cpu[cpu].online      = cs.online;
+        ss->cpu[cpu].valid       = cs.valid;
+        ss->cpu[cpu].tick_hz     = cs.tick_hz;
+        ss->cpu[cpu].epoch       = cs.epoch;
+        ss->cpu[cpu].busy_ticks  = cs.busy_ticks;
+        ss->cpu[cpu].idle_ticks  = cs.idle_ticks;
     }
 
-    int n = procfs_fmt_stat(&ss, s->data, PROCFS_STAT_CAP);
+    int n = procfs_fmt_stat(ss, s->data, text_cap);
+    kfree(ss);
     if (n < 0) {
         kfree(s);
         return n;

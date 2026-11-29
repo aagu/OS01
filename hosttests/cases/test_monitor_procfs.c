@@ -64,8 +64,9 @@ spinlock_T task_list_lock = { 1 };
 task_t *procfs_test_current;
 uint64_t procfs_test_now_ns_storage;
 
-/* P3 §3.3.1: thermal_subsys_init() sizes its per-CPU cache by the
- * published CPU count.  Keep the fixture at the compile-time scale. */
+/* P3 §3.3.3: build_stat() sizes /proc/stat by the published CPU count.
+ * Keep the fixture at the compile-time scale so the existing node-read
+ * byte expectations are unchanged. */
 uint32_t num_cpus = NR_CPUS;
 
 /* Controlled monotonic clock for the production objects (identity.c
@@ -455,22 +456,35 @@ static TEST_FUNC(test_status_format)
     assert_eq(procfs_fmt_status(NULL, buf, sizeof(buf)), -EINVAL);
 }
 
-/* ── 4. stat format + NR_CPUS preallocation ────────────────────────── */
+/* ── 4. stat format + flexible-tail capacity ─────────────────────────
+ * The snapshot tail is a flexible array now (§3.3.3); the fixture owns
+ * 65 real trailing slots and checks capacity + buffer boundaries instead
+ * of the old "ncpu > NR_CPUS is rejected" rule. */
+#define STAT_TEST_SLOTS 65u
+
+static struct procfs_stat_snap *stat_snap_alloc(uint32_t slots)
+{
+    return calloc(1, sizeof(struct procfs_stat_snap) +
+                     (size_t)slots * sizeof(struct procfs_stat_cpu));
+}
 
 static TEST_FUNC(test_stat_format)
 {
     test_setup();
 
-    struct procfs_stat_snap s;
-    memset(&s, 0, sizeof(s));
-    s.sample_ns = 23500000000ULL;
-    s.ncpu = 2;
-    s.cpu[0].online = 1; s.cpu[0].valid = 1; s.cpu[0].tick_hz = 100;
-    s.cpu[0].epoch = 1; s.cpu[0].busy_ticks = 1200; s.cpu[0].idle_ticks = 1150;
-    s.cpu[1].online = 1; /* valid=0: timer never started — unavailable */
+    struct procfs_stat_snap *s = stat_snap_alloc(STAT_TEST_SLOTS);
+    assert_true(s != NULL);
+    if (!s)
+        return;
+
+    s->sample_ns = 23500000000ULL;
+    s->ncpu = 2;
+    s->cpu[0].online = 1; s->cpu[0].valid = 1; s->cpu[0].tick_hz = 100;
+    s->cpu[0].epoch = 1; s->cpu[0].busy_ticks = 1200; s->cpu[0].idle_ticks = 1150;
+    s->cpu[1].online = 1; /* valid=0: timer never started — unavailable */
 
     char buf[1024];
-    int n = procfs_fmt_stat(&s, buf, sizeof(buf));
+    int n = procfs_fmt_stat(s, buf, sizeof(buf));
     assert_true(n > 0);
     buf[n] = '\0';
     assert_true(strstr(buf, "Version:\t1\n") == buf);
@@ -481,18 +495,48 @@ static TEST_FUNC(test_stat_format)
     assert_true(strstr(buf,
         "cpu1:\tonline=1 valid=0 epoch=0 busy=0 idle=0\n") != NULL);
 
-    /* NR_CPUS-scale preallocation: all slots render */
-    s.ncpu = NR_CPUS;
-    n = procfs_fmt_stat(&s, buf, sizeof(buf));
+    /* Every slot up to the compile-time scale renders. */
+    s->ncpu = NR_CPUS;
+    n = procfs_fmt_stat(s, buf, sizeof(buf));
     assert_true(n > 0);
     buf[n] = '\0';
     char key[32];
     snprintf(key, sizeof(key), "cpu%u:", (unsigned)(NR_CPUS - 1));
     assert_true(strstr(buf, key) != NULL);
 
-    assert_eq(procfs_fmt_stat(&s, buf, 8), -EOVERFLOW);
-    s.ncpu = NR_CPUS + 1;
-    assert_eq(procfs_fmt_stat(&s, buf, sizeof(buf)), -EINVAL);
+    assert_eq(procfs_fmt_stat(s, buf, 8), -EOVERFLOW);
+
+    /* 65-core capacity: the formatter has no compile-time upper bound;
+     * the caller's buffer is the only limit. */
+    s->ncpu = STAT_TEST_SLOTS;
+    s->cpu[STAT_TEST_SLOTS - 1].online = 1;
+    s->cpu[STAT_TEST_SLOTS - 1].valid = 1;
+    s->cpu[STAT_TEST_SLOTS - 1].epoch = 65;
+    size_t cap = PROCFS_STAT_HDR_CAP +
+                 (size_t)STAT_TEST_SLOTS * PROCFS_STAT_LINE_CAP;
+    char *big = malloc(cap);
+    assert_true(big != NULL);
+    if (big) {
+        n = procfs_fmt_stat(s, big, cap);
+        assert_true(n > 0);
+        if (n > 0) {
+            big[n] = '\0';
+            snprintf(key, sizeof(key), "cpu%u:", STAT_TEST_SLOTS - 1);
+            assert_true(strstr(big, key) != NULL);
+            assert_true(strstr(big, "epoch=65") != NULL);
+        }
+        free(big);
+    }
+
+    /* A buffer sized exactly to the text is one byte short (no room for
+     * the terminator): still -EOVERFLOW, never silent truncation. */
+    s->ncpu = 1;
+    n = procfs_fmt_stat(s, buf, sizeof(buf));
+    assert_true(n > 0);
+    if (n > 0)
+        assert_eq(-EOVERFLOW, procfs_fmt_stat(s, buf, (size_t)n));
+
+    free(s);
 }
 
 /* ── 5. thermal weak defaults + fixed reason table ─────────────────── */
