@@ -178,6 +178,11 @@ $(ROOTFS_MANIFEST): $(ROOTFS_MANIFEST_DEPS)
 	  rest=$${item#*=}; \
 	  src=$${rest%%:*}; \
 	  mode=$${rest#*:}; \
+	  if [ ! -f "$$src" ]; then \
+	    echo "ERROR: rootfs input $$src (for $$dest) does not exist"; \
+	    echo "       the manifest and the artifact set disagree - the image would ship a broken $$dest"; \
+	    exit 1; \
+	  fi; \
 	  mkdir -p "$(ROOTFS_STAGING)/$$(dirname "$$dest")"; \
 	  cp "$$src" "$(ROOTFS_STAGING)/$$dest"; \
 	  chmod "$$mode" "$(ROOTFS_STAGING)/$$dest"; \

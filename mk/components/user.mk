@@ -33,10 +33,19 @@ USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-u
 # its SYSTEST/DYNLIBC gate - dynamic mains benefit, static programs
 # lose nothing).  OS01_USER_DYNLIBC survives only as the dynlibc
 # IMAGE_VARIANT slug isolating the test scenario's image directory.
-# Gated on the sysroot carrying libc.so: real builds always do
-# (install-libs publishes it ahead of the user build); hand-rolled
-# bare trees (test_user_build fixture) skip gracefully.
-USER_INTERP_RUNTIME := $(if $(and $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(wildcard $(SYSROOT)/usr/lib/libc.so)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so))
+#
+# The libc.so probe MUST NOT be a parse-time $(wildcard) here.  The
+# sysroot generation is published by $(SYSROOT_STAMP) during the
+# RECIPE phase, so a fresh build parses this file while the sysroot
+# is still empty: the wildcard then misses and the runtime silently
+# drops out of the artifact set, even though config/rootfs.mk still
+# lists /lib/ld.so for every x86 image.  The staging copy later dies
+# with "cp: cannot stat .../artifacts/user/ldso.elf" and the image
+# build fails far from the cause.  The presence check therefore runs
+# at recipe time (see the copy loop below): real builds always carry
+# libc.so (install-libs publishes it ahead of the user build), and
+# hand-rolled bare trees (test_user_build fixture) skip gracefully.
+USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),
@@ -79,10 +88,18 @@ $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_
 	    cmp -s "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f" || cp "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f"; \
 	    test -f "$$f" || { echo "ERROR: missing PT_TLS fixture $$f"; exit 1; }; \
 	  done; \
-	  for f in $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME); do \
+	  for f in $(USER_INTERP_FIXTURES); do \
 	    cmp -s "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f" || cp "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f"; \
-	    test -f "$$f" || { echo "ERROR: missing PT_INTERP fixture/runtime $$f"; exit 1; }; \
+	    test -f "$$f" || { echo "ERROR: missing PT_INTERP fixture $$f"; exit 1; }; \
 	  done; \
+	  if [ -f "$(SYSROOT)/usr/lib/libc.so" ]; then \
+	    for f in $(USER_INTERP_RUNTIME); do \
+	      cmp -s "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f" || cp "$(USER_BUILD_DIR)/$$(basename $$f)" "$$f"; \
+	      test -f "$$f" || { echo "ERROR: missing PT_INTERP runtime $$f"; exit 1; }; \
+	    done; \
+	  else \
+	    echo "  [user] sysroot carries no libc.so - the interpreter runtime is skipped"; \
+	  fi; \
 	  test -f "$(USER_BUILD_DIR)/obj/doom-engine/libdoom-engine.a" || { \
 	    echo "ERROR: missing the doom engine archive (D03)"; \
 	    echo "       Expected: $(USER_BUILD_DIR)/obj/doom-engine/libdoom-engine.a"; \
