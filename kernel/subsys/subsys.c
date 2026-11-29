@@ -174,7 +174,7 @@ int register_subsys_cpu_prepare(const char *name,
     e->flags           = flags;
     e->initialized     = 0;
     e->raw_result      = 0;
-    e->failed_mask     = 0;
+    e->failed_mask.bits = NULL;   /* allocated at subsys_prepare_cpus() */
     subsys_cpu_prepare_count++;
     return 0;
 }
@@ -414,7 +414,12 @@ void subsys_prepare_cpus(void)
             continue;
 
         int first_fail_rc = 0;
-        uint64_t fail_mask = 0;
+
+        /* The failure set is a cpumask_t because num_cpus can exceed 64 on
+         * x86 (up to 255); a uint64_t bitmap bit-shift was UB above 63. */
+        if (cpumask_alloc(&e->failed_mask) != 0) {
+            boot_failure_stop("percpu", e->name, -ENOMEM, -1, -1);
+        }
 
         for (uint32_t cpu = 0; cpu < num_cpus; cpu++) {
             int ret = e->prepare_for_cpu((int)cpu);
@@ -429,7 +434,7 @@ void subsys_prepare_cpus(void)
             } else if (ret != 0) {
                 if (first_fail_rc == 0)
                     first_fail_rc = ret;
-                fail_mask |= (1ULL << cpu);
+                cpumask_set(cpu, &e->failed_mask);
                 boot_failure_warn("percpu", e->name, ret, -1, (int)cpu);
                 log_warn("subsys: cpu-prepare %s target=%u executor=bsp ... SKIP (optional, ret=%d)\n",
                          e->name, cpu, ret);
@@ -439,8 +444,7 @@ void subsys_prepare_cpus(void)
             }
         }
 
-        e->failed_mask = fail_mask;
-        if (fail_mask != 0) {
+        if (!cpumask_empty(&e->failed_mask)) {
             e->raw_result = first_fail_rc;
             e->initialized = -1;
         } else {
@@ -478,24 +482,30 @@ int subsys_result(const char *name)
     return -ENOENT;
 }
 
-int subsys_cpu_prepare_result(const char *name, uint64_t *failed_mask)
+int subsys_cpu_prepare_result(const char *name, cpumask_t *failed_mask)
 {
     if (!name) {
-        if (failed_mask) *failed_mask = 0;
+        if (failed_mask) cpumask_zero(failed_mask);
         return -ENOENT;
     }
     for (int i = 0; i < subsys_cpu_prepare_count; i++) {
         if (strcmp(subsys_cpu_prepare_table[i].name, name) == 0) {
-            if (failed_mask)
-                *failed_mask = subsys_cpu_prepare_table[i].failed_mask;
+            if (failed_mask) {
+                /* Clear the caller's set first so an unrun entry (no
+                 * allocated bits) reports an empty failure set rather than
+                 * leaving the caller's previous value in place. */
+                cpumask_zero(failed_mask);
+                cpumask_copy(failed_mask,
+                             &subsys_cpu_prepare_table[i].failed_mask);
+            }
             return subsys_cpu_prepare_table[i].raw_result;
         }
     }
-    if (failed_mask) *failed_mask = 0;
+    if (failed_mask) cpumask_zero(failed_mask);
     return -ENOENT;
 }
 
-int subsys_percpu_result(const char *name, uint64_t *failed_mask)
+int subsys_percpu_result(const char *name, cpumask_t *failed_mask)
 {
     return subsys_cpu_prepare_result(name, failed_mask);
 }
@@ -521,6 +531,8 @@ int subsys_require_ready(const char *name)
 #if defined(OS01_HOST_TEST)
 void subsys_test_reset(void)
 {
+    for (int i = 0; i < subsys_cpu_prepare_count; i++)
+        cpumask_free(&subsys_cpu_prepare_table[i].failed_mask);
     subsys_count = 0;
     subsys_cpu_prepare_count = 0;
     memset(subsys_table, 0, sizeof(subsys_table));

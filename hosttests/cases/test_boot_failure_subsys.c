@@ -196,10 +196,13 @@ static void test_percpu_optional_failure(void)
     assert_eq(-1, last_warn_phase);
     assert_eq(1, last_warn_cpu);
 
-    uint64_t mask = 0;
+    cpumask_t mask;
+    assert_eq(0, cpumask_alloc(&mask));
     int res = subsys_percpu_result("percpu_opt", &mask);
     assert_eq(-EIO, res);
-    assert_eq((1ULL << 1), mask);
+    assert_true(cpumask_test(1, &mask));
+    assert_false(cpumask_test(0, &mask));
+    cpumask_free(&mask);
 
     /* Must NOT be marked 1 (success) when a cpu failed */
     int st = subsys_status("percpu_opt");

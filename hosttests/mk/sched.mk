@@ -907,7 +907,9 @@ $(TEST_BLD)/boot3_test_subsys.o: $(TEST_CASES)/test_boot_failure_subsys.c
 
 $(TEST_BLD)/test_boot_failure_subsys.elf: \
 		$(TEST_BLD)/boot3_test_subsys.o \
-		$(TEST_BLD)/boot3_subsys_production.o
+		$(TEST_BLD)/boot3_subsys_production.o \
+		$(TEST_BLD)/cpumask_production.o \
+		$(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_boot_failure_subsys
@@ -1140,7 +1142,9 @@ $(TEST_BLD)/boot4_test_subsys.o: $(TEST_CASES)/test_boot_contract_subsys.c
 
 $(TEST_BLD)/test_boot_contract_subsys.elf: \
 		$(TEST_BLD)/boot4_test_subsys.o \
-		$(TEST_BLD)/boot3_subsys_production.o
+		$(TEST_BLD)/boot3_subsys_production.o \
+		$(TEST_BLD)/cpumask_production.o \
+		$(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_boot_contract_subsys
@@ -1153,7 +1157,9 @@ $(TEST_BLD)/boot4_test_cpu_prepare.o: $(TEST_CASES)/test_boot_contract_cpu_prepa
 
 $(TEST_BLD)/test_boot_contract_cpu_prepare.elf: \
 		$(TEST_BLD)/boot4_test_cpu_prepare.o \
-		$(TEST_BLD)/boot3_subsys_production.o
+		$(TEST_BLD)/boot3_subsys_production.o \
+		$(TEST_BLD)/cpumask_production.o \
+		$(TEST_BLD)/cpumask_alloc_stub.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_boot_contract_cpu_prepare

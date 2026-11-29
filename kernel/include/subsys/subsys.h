@@ -3,6 +3,7 @@
 #define _KERNEL_SUBSYS_H
 
 #include <stdint.h>
+#include <lib/cpumask.h>   /* cpumask_t for the per-CPU failure set */
 
 // ── Phase 编号 ────────────────────────────────────────────
 // Phase 1-2（CPU 基础设施 / 内存）和 Phase 7-9（TTY / SMP / 调度器）
@@ -43,7 +44,10 @@ typedef struct {
     // private:
     int initialized;
     int raw_result;
-    uint64_t failed_mask;
+    /* Logical CPUs whose per-CPU prepare failed.  A cpumask_t (not a
+     * uint64_t) so cores >= 64 are representable; allocated by
+     * subsys_prepare_cpus() once num_cpus is published. */
+    cpumask_t failed_mask;
 } subsys_cpu_prepare_entry_t;
 
 typedef subsys_cpu_prepare_entry_t subsys_percpu_entry_t;
@@ -60,7 +64,9 @@ int  register_subsys_cpu_prepare(const char *name,
                                  int (*prepare_for_cpu)(int target_cpu),
                                  uint32_t flags);
 void subsys_prepare_cpus(void);
-int  subsys_cpu_prepare_result(const char *name, uint64_t *failed_mask);
+/* Copy the failed-CPU set into caller-allocated `failed_mask` (allocated
+ * with cpumask_alloc for the current num_cpus).  A NULL pointer is ignored. */
+int  subsys_cpu_prepare_result(const char *name, cpumask_t *failed_mask);
 
 /* Deprecated wrappers (retained for compatibility) */
 int  register_subsys_percpu(const char *name,
@@ -72,7 +78,7 @@ void subsys_init_percpu(void);
 int  subsys_status(const char *name);
 void subsys_register_initcalls(subsys_initcall_t *begin, subsys_initcall_t *end);
 int  subsys_result(const char *name);
-int  subsys_percpu_result(const char *name, uint64_t *failed_mask);
+int  subsys_percpu_result(const char *name, cpumask_t *failed_mask);
 int  subsys_require_ready(const char *name);
 
 #if defined(OS01_HOST_TEST)

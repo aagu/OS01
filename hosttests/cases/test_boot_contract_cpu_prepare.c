@@ -236,11 +236,51 @@ static void test_cpu_prepare_optional_failure_continues(void)
     assert_eq(-1, last_warn_phase);
     assert_eq(2, last_warn_cpu);
 
-    uint64_t failed_mask = 0;
+    cpumask_t failed_mask;
+    assert_eq(0, cpumask_alloc(&failed_mask));
     int res = subsys_cpu_prepare_result("prep_opt", &failed_mask);
     assert_eq(-EIO, res);
-    assert_eq((1ULL << 1) | (1ULL << 2), failed_mask);
+    assert_true(cpumask_test(1, &failed_mask));
+    assert_true(cpumask_test(2, &failed_mask));
+    assert_false(cpumask_test(0, &failed_mask));
+    assert_false(cpumask_test(3, &failed_mask));
+    cpumask_free(&failed_mask);
     assert_eq(-1, subsys_status("prep_opt"));
+}
+
+/* Test 3b (final review A2): a failed optional prepare on a CPU above 63
+ * must be representable.  The old uint64_t bit-shift (1ULL << cpu) was UB at
+ * cpu == 64 and could not encode the failure; the cpumask_t set records it. */
+static int fail_optional_high_cpu(int target_cpu)
+{
+    if (target_cpu == 64) return -EIO;
+    return 0;
+}
+
+static void test_cpu_prepare_failure_mask_above_64(void)
+{
+    test_reset_all();
+    num_cpus = 65;
+
+    assert_eq(0, register_subsys_cpu_prepare("prep_high",
+                                             fail_optional_high_cpu,
+                                             SUBSYS_FLAG_OPTIONAL));
+    subsys_prepare_cpus();
+
+    /* Optional failure must not halt boot. */
+    assert_eq(0, stop_calls);
+    assert_eq(1, warn_calls);
+    assert_eq(64, last_warn_cpu);
+
+    cpumask_t failed_mask;
+    assert_eq(0, cpumask_alloc(&failed_mask));
+    int res = subsys_cpu_prepare_result("prep_high", &failed_mask);
+    assert_eq(-EIO, res);
+    assert_true(cpumask_test(64, &failed_mask));
+    assert_false(cpumask_test(63, &failed_mask));
+    assert_false(cpumask_test(0, &failed_mask));
+    cpumask_free(&failed_mask);
+    assert_eq(-1, subsys_status("prep_high"));
 }
 
 /* Test 4: Deprecated wrappers operate on same table and do not rerun */
@@ -267,16 +307,20 @@ static void test_cpu_prepare_deprecated_api_compatibility_and_idempotence(void)
     assert_eq(2, deprecation_counter);
 
     /* Query with old API */
-    uint64_t mask_old = 0xFF;
+    cpumask_t mask_old;
+    assert_eq(0, cpumask_alloc(&mask_old));
     int res_old = subsys_percpu_result("compat_entry", &mask_old);
     assert_eq(0, res_old);
-    assert_eq(0ULL, mask_old);
+    assert_true(cpumask_empty(&mask_old));
 
     /* Query with new API */
-    uint64_t mask_new = 0xFF;
+    cpumask_t mask_new;
+    assert_eq(0, cpumask_alloc(&mask_new));
     int res_new = subsys_cpu_prepare_result("compat_entry", &mask_new);
     assert_eq(0, res_new);
-    assert_eq(0ULL, mask_new);
+    assert_true(cpumask_empty(&mask_new));
+    cpumask_free(&mask_old);
+    cpumask_free(&mask_new);
 
     /* Dispatch again with old API: must NOT rerun */
     subsys_init_percpu();
@@ -348,23 +392,26 @@ static void test_cpu_prepare_result_corner_cases(void)
     test_reset_all();
     num_cpus = 2;
 
-    uint64_t mask = 0xAA;
+    cpumask_t mask;
+    assert_eq(0, cpumask_alloc(&mask));
+    cpumask_set_all(&mask);
     assert_eq(-ENOENT, subsys_cpu_prepare_result(NULL, &mask));
-    assert_eq(0ULL, mask);
+    assert_true(cpumask_empty(&mask));
 
-    mask = 0xAA;
+    cpumask_set_all(&mask);
     assert_eq(-ENOENT, subsys_cpu_prepare_result("unknown", &mask));
-    assert_eq(0ULL, mask);
+    assert_true(cpumask_empty(&mask));
 
     assert_eq(0, register_subsys_cpu_prepare("unrun", mock_prep_cb1, 0));
-    mask = 0xAA;
+    cpumask_set_all(&mask);
     assert_eq(0, subsys_cpu_prepare_result("unrun", &mask));
-    assert_eq(0ULL, mask);
+    assert_true(cpumask_empty(&mask));
 
     subsys_prepare_cpus();
 
     /* NULL failed_mask pointer handled gracefully */
     assert_eq(0, subsys_cpu_prepare_result("unrun", NULL));
+    cpumask_free(&mask);
 }
 
 /* Test 8: Source/Symbol contract check (Step 2) */
@@ -448,6 +495,7 @@ int main(void)
     test_cpu_prepare_executor_and_targets();
     test_cpu_prepare_required_failure_halts();
     test_cpu_prepare_optional_failure_continues();
+    test_cpu_prepare_failure_mask_above_64();
     test_cpu_prepare_deprecated_api_compatibility_and_idempotence();
     test_cpu_prepare_capacity_and_seal();
     test_cpu_prepare_namespace_and_status();

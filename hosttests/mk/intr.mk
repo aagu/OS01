@@ -721,6 +721,7 @@ $(TEST_BLD)/test_irq_capacity.elf: $(TEST_BLD)/test_irq_capacity.o \
         $(TEST_BLD)/arch_irq_hooks.o \
         $(TEST_BLD)/irq_route_production.o \
         $(TEST_BLD)/subsys_production.o \
+        $(TEST_BLD)/cpumask_production.o \
         $(TEST_BLD)/lapic_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $(filter %.o,$^)
 
