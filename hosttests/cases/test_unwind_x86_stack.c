@@ -44,7 +44,9 @@ static percpu_t mock_percpu_data[NR_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 uint32_t percpu_table_capacity(void) { return NR_CPUS; }
 unsigned int TSS64_Table[26] __attribute__((aligned(16)));
-struct tss_struct init_tss[NR_CPUS];
+struct tss_struct init_tss;
+static struct x86_ap_boot_state ap_state;
+static uint64_t mock_bsp_gdt[X86_AP_TSS_INDEX];
 union task_union init_task_union __attribute__((aligned(32768)));
 
 bool x86_unwind_load_pair(uintptr_t addr, struct unwind_frame *out)
@@ -59,7 +61,10 @@ static void reset_fixtures(void)
     memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
     percpu_data = mock_percpu_data;
     memset(TSS64_Table, 0, sizeof(TSS64_Table));
-    memset(init_tss, 0, sizeof(init_tss));
+    memset(&init_tss, 0, sizeof(init_tss));
+    memset(&ap_state, 0, sizeof(ap_state));
+    memset(mock_bsp_gdt, 0, sizeof(mock_bsp_gdt));
+    x86_ap_boot_state_build(&ap_state, 1, mock_bsp_gdt, &init_tss);
     memset(&init_task_union, 0, sizeof(init_task_union));
 }
 
@@ -97,8 +102,9 @@ TEST_FUNC(test_x86_published_ap_and_ist_and_invalid_tss)
     reset_fixtures();
     const uint64_t ap_rsp0 = UINT64_C(0xffff800020008000);
     percpu_data[1].cpu_id = 1;
-    percpu_data[1].tss_hw = &init_tss[1];
-    init_tss[1].rsp0 = ap_rsp0;
+    percpu_data[1].tss = &ap_state.tss;
+    percpu_data[1].tss_hw = &ap_state.tss;
+    ap_state.tss.rsp0 = ap_rsp0;
     __atomic_store_n(&percpu_data[1].online, 1, __ATOMIC_RELEASE);
 
     struct pt_regs regs;
@@ -131,8 +137,8 @@ TEST_FUNC(test_x86_published_ap_and_ist_and_invalid_tss)
     assert_eq(c.stack_low, c.stack_high);
 
     /* Invalid TSS rsp0 (non-canonical / misaligned) -> PC-only */
-    percpu_data[1].tss_hw = &init_tss[1];
-    init_tss[1].rsp0 = ap_rsp0 + 16; /* not STACK_SIZE aligned */
+    percpu_data[1].tss_hw = &ap_state.tss;
+    ap_state.tss.rsp0 = ap_rsp0 + 16; /* not STACK_SIZE aligned */
     x86_unwind_init_with_gs(&c, &regs, true, (uintptr_t)&percpu_data[1]);
     assert_eq(c.stack_low, c.stack_high);
 }

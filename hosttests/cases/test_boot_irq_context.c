@@ -87,14 +87,8 @@ void set_tss_descriptor(int sel, void *tss) { (void)sel; (void)tss; boot2_tss_de
 /* arch_task_boot_state (legacy TSS base) — machine boundary. */
 void *boot2_fake_boot_tss;
 void *arch_task_boot_state(void) { return &boot2_fake_boot_tss; }
-/* init_tss array (tss.c is not linked). */
-char boot2_init_tss_storage[8][128];
-void *init_tss[8] = {
-    boot2_init_tss_storage[0], boot2_init_tss_storage[1],
-    boot2_init_tss_storage[2], boot2_init_tss_storage[3],
-    boot2_init_tss_storage[4], boot2_init_tss_storage[5],
-    boot2_init_tss_storage[6], boot2_init_tss_storage[7],
-};
+/* BSP TSS shadow (task_arch.c is not linked); only its address is used. */
+char init_tss[128];
 void kpanic(const char *msg, ...);
 
 /* ── orchestrator trace ────────────────────────────────────────── */

@@ -5767,6 +5767,19 @@
       }
     },
     {
+      "id": "test_x86_ap_gdt_tss",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "intr.x86_ap_gdt_tss.unit"
+      ],
+      "link": "x86-ap-gdt-tss",
+      "source": "hosttests/cases/test_x86_ap_gdt_tss.c"
+    },
+    {
       "id": "test_x86_aslr_exec",
       "layer": "host",
       "subsystem": "sched",

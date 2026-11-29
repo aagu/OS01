@@ -69,8 +69,8 @@ typedef struct percpu {
     uint32_t online;            // 1 when CPU is fully initialized
     uint32_t scheduler_ok;      // per-CPU scheduler_initialized guard
     struct tss_struct *tss;     // this CPU's TSS (in GDT slot 7)
-    void *tss_hw;               // architecture task-state base (legacy TSS for BSP,
-                                // init_tss[cpu_id] for APs)
+    void *tss_hw;               // architecture task-state base (TSS64_Table for BSP,
+                                // the AP's dynamic x86_ap_boot_state::tss for APs)
     // ── IPI / TLB shootdown ──
     // (the legacy shootdown flag+ack counter pair was REMOVED in M3
     // Task 12 — superseded by the tlb_ack_gen generation counter in the

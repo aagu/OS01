@@ -30,7 +30,7 @@ static percpu_t mock_percpu_data[8];
 percpu_t *percpu_data = mock_percpu_data;
 int percpu_alloc_table(uint32_t n) { (void)n; return 0; }
 uint32_t percpu_table_capacity(void) { return 8; }
-struct tss_struct init_tss[8];
+struct tss_struct init_tss;
 
 static uint64_t mock_apic_base_msr = DEFAULT_LAPIC_BASE | APIC_BASE_ENABLE;
 static uint32_t mock_mmio_page[0x1000 / 4];

@@ -2,7 +2,7 @@
  *
  * Verifies arch_sched_boot_prepare and arch_sched_boot_idle mechanisms:
  *   - arch_sched_boot_prepare calls set_tss64 with TSS64_Table and 10 params,
- *     and updates init_tss[0].rsp0.
+ *     and updates init_tss.rsp0.
  *   - arch_sched_boot_idle:
  *     need_resched == 0 halts without schedule;
  *     need_resched == 1 halts -> schedule -> IRQ-enable -> halts again.
@@ -18,7 +18,7 @@
 /* Real externs from task_arch.c and sched_boot.c */
 extern void arch_sched_boot_prepare(void);
 extern void arch_sched_boot_idle(void) __attribute__((noreturn));
-extern struct tss_struct init_tss[NR_CPUS];
+extern struct tss_struct init_tss;
 extern thread_t init_thread;
 
 /* Mock TSS64 table */
@@ -97,17 +97,17 @@ void idle_resume(void) {}
 static void test_arch_sched_boot_prepare(void)
 {
     memset(&g_set_tss64_rec, 0, sizeof(g_set_tss64_rec));
-    memset(&init_tss[0], 0, sizeof(init_tss[0]));
+    memset(&init_tss, 0, sizeof(init_tss));
     init_thread.rsp0 = 0x9000;
-    init_tss[0].rsp1 = 0x1111;
-    init_tss[0].rsp2 = 0x2222;
-    init_tss[0].ist1 = 0x1001;
-    init_tss[0].ist2 = 0x1002;
-    init_tss[0].ist3 = 0x1003;
-    init_tss[0].ist4 = 0x1004;
-    init_tss[0].ist5 = 0x1005;
-    init_tss[0].ist6 = 0x1006;
-    init_tss[0].ist7 = 0x1007;
+    init_tss.rsp1 = 0x1111;
+    init_tss.rsp2 = 0x2222;
+    init_tss.ist1 = 0x1001;
+    init_tss.ist2 = 0x1002;
+    init_tss.ist3 = 0x1003;
+    init_tss.ist4 = 0x1004;
+    init_tss.ist5 = 0x1005;
+    init_tss.ist6 = 0x1006;
+    init_tss.ist7 = 0x1007;
 
     arch_sched_boot_prepare();
 
@@ -123,7 +123,7 @@ static void test_arch_sched_boot_prepare(void)
     assert_eq(0x1005, g_set_tss64_rec.ist5);
     assert_eq(0x1006, g_set_tss64_rec.ist6);
     assert_eq(0x1007, g_set_tss64_rec.ist7);
-    assert_eq(0x9000, init_tss[0].rsp0);
+    assert_eq(0x9000, init_tss.rsp0);
 }
 
 static void test_arch_sched_boot_idle(void)

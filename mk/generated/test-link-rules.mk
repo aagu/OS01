@@ -258,6 +258,12 @@ $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 $(TEST_BLD)/test_vmm_gate_migration.elf: $(TEST_BLD)/test_vmm_gate_migration.o $(LINK_GROUP_vmm-gate-migration)
 	$(HOST_CC) $(LINK_LDFLAGS_vmm-gate-migration) -o $@ $^
 
+$(TEST_BLD)/test_x86_ap_gdt_tss.o: $(TEST_CASES)/test_x86_ap_gdt_tss.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-ap-gdt-tss)),$(LINK_CFLAGS_x86-ap-gdt-tss),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_x86_ap_gdt_tss.elf: $(TEST_BLD)/test_x86_ap_gdt_tss.o $(LINK_GROUP_x86-ap-gdt-tss)
+	$(HOST_CC) $(LINK_LDFLAGS_x86-ap-gdt-tss) -o $@ $^
+
 $(TEST_BLD)/test_x86_madt_parse.o: $(TEST_CASES)/test_x86_madt_parse.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-madt-parse)),$(LINK_CFLAGS_x86-madt-parse),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

@@ -120,7 +120,7 @@ void x86_64_boot_percpu(void)
     }
 
     percpu_init(0, apic_info.lapics[bsp_idx].apic_id);
-    percpu_data[0].tss = &init_tss[0];
+    percpu_data[0].tss = &init_tss;
     percpu_data[0].tss_hw = arch_task_boot_state();
     /* percpu_alloc_table() above already installed the BSP GS base at
      * the table switch — the single install of BOOT-1 construction

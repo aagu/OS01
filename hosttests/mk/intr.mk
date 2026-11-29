@@ -889,3 +889,12 @@ LINK_GROUP_x86-madt-parse := \
 	$(TEST_BLD)/x86_madt_nmi.o \
 	$(TEST_BLD)/x86_madt_lapic.o \
 	$(TEST_BLD)/x86_madt_boot.o
+
+# ── x86 per-AP GDT/TSS/IST builder (remove-nr-cpus Task 9) ─────
+# Pure header-inline construction (kernel/include/arch/x86_64/tss.h):
+# the test needs the kernel headers and nothing else.  The link group is
+# intentionally empty — the UUT is compiled into the case TU.
+X86_AP_GDT_TSS_CFLAGS := $(HOST_CFLAGS) -I$(TEST_MOCK)/boot_irq_time \
+	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(KERNEL_INC) $(LIBC_INC)
+LINK_CFLAGS_x86-ap-gdt-tss = $(X86_AP_GDT_TSS_CFLAGS)
+LINK_GROUP_x86-ap-gdt-tss :=

@@ -27,7 +27,7 @@ int boot2_if_flag = 0;
 void *arch_this_cpu_ptr(void) { return boot2_test_percpu_base; }
 void boot2_test_install_gs(void *ptr) { boot2_test_percpu_base = ptr; }
 struct tss_struct TSS64_Table;
-struct tss_struct init_tss[8];
+struct tss_struct init_tss;
 bool x86_unwind_load_next_fp(uintptr_t fp, uintptr_t *out) { (void)fp; (void)out; return false; }
 bool x86_unwind_load_ret_pc(uintptr_t fp, uintptr_t *out) { (void)fp; (void)out; return false; }
 bool x86_unwind_load_fail(void) { return false; }

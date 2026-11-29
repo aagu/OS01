@@ -140,10 +140,21 @@ bool x86_unwind_resolve_stack(uintptr_t gs_base, uintptr_t sp,
         if (slot->cpu_id != cpu) {
             return false;
         }
-        const void *expected_tss = (cpu == 0) ? (const void *)TSS64_Table
-                                              : (const void *)&init_tss[cpu];
-        if (slot->tss_hw == NULL || slot->tss_hw != expected_tss) {
-            return false;
+        /* BSP owns the static hardware TSS; every AP must carry the
+         * magic-tagged dynamic GDT/TSS/IST block built for exactly this
+         * logical CPU (remove-nr-cpus P4 Task 9).  A TSS from another
+         * CPU, the BSP's TSS or a stale pointer fails closed. */
+        if (cpu == 0) {
+            if (slot->tss_hw == NULL || slot->tss_hw != (const void *)TSS64_Table) {
+                return false;
+            }
+        } else {
+            const struct x86_ap_boot_state *apst =
+                x86_ap_boot_state_from_tss(slot->tss_hw);
+            if (apst == NULL || apst->cpu_id != cpu ||
+                slot->tss != slot->tss_hw) {
+                return false;
+            }
         }
         uint64_t rsp0 = ((const struct tss_struct *)slot->tss_hw)->rsp0;
         if (x86_valid_task_rsp0(rsp0)) {

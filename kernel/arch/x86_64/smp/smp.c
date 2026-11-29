@@ -148,17 +148,21 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
     }
     ap_init_lapic();
 
-    // ── Load the kernel's GDT and IDT ──────────────────
-    // The trampoline loaded its own local GDT and never set
-    // up IDTR.  We must switch to the kernel descriptor tables
-    // before enabling interrupts, or the CPU will fault on the
-    // first interrupt delivery.
+    // ── Load this AP's own GDT and the shared IDT ──────
+    // The trampoline loaded its own local GDT and never set up IDTR.
+    // Each AP owns an independent GDT/TSS/IST block (allocated by the
+    // BSP before the SIPI), so no shared-GDT slot budget exists and no
+    // two CPUs share a TSS or IST stack.
+    struct x86_ap_boot_state *apst =
+        x86_ap_boot_state_from_tss(cpu->tss);
+    if (!apst || apst->cpu_id != cpu_id || cpu->tss != cpu->tss_hw) {
+        kpanic("SMP: AP %u has no valid per-CPU GDT/TSS state\n", cpu_id);
+    }
     {
         struct { uint16_t limit; uint64_t base; }
             __attribute__((packed)) gdtr;
-        extern struct desc_struct GDT_Table[];
-        gdtr.limit = 0x367;   // GDT size - 1
-        gdtr.base  = (uint64_t)GDT_Table;
+        gdtr.limit = sizeof(apst->gdt) - 1;
+        gdtr.base  = (uint64_t)(uintptr_t)apst->gdt;
         __asm__ __volatile__("lgdt %0" :: "m"(gdtr) : "memory");
     }
     {
@@ -186,9 +190,6 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
         :: "r"((uint16_t)KERNEL_DS) : "memory", "rax"
     );
 
-    // TSS — per-CPU, installed by arch_smp_boot_aps via set_tss_descriptor.
-    cpu->tss = &init_tss[cpu_id];
-
     // Initialise the idle task's thread (allocated by arch_smp_boot_aps).
     // current = idle task (get_current_task via RSP masking).
     memset(cpu->idle->thread, 0, sizeof(thread_t));
@@ -198,23 +199,19 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
     cpu->idle->thread->gs   = KERNEL_DS;
     cpu->idle->thread->cr3  = (uint64_t)init_mm.pgdir;
 
-    // Seed the per-CPU TSS with idle-task ring-0 stack + IST values
-    // copied from the BSP template.
-    cpu->tss->rsp0 = cpu->idle->thread->rsp0;
-    cpu->tss->rsp1 = init_tss[0].rsp1;
-    cpu->tss->rsp2 = init_tss[0].rsp2;
-    set_tss64(cpu->tss_hw,
-              cpu->tss->rsp0, cpu->tss->rsp1, cpu->tss->rsp2,
-              init_tss[0].ist1, init_tss[0].ist2, init_tss[0].ist3,
-              init_tss[0].ist4, init_tss[0].ist5, init_tss[0].ist6,
-              init_tss[0].ist7);
+    // Seed this AP's TSS with its idle-task ring-0 stack.  rsp1/rsp2 are
+    // the unused ring-1/ring-2 stacks; IST1..7 already point at this AP's
+    // dedicated stacks from x86_ap_boot_state_build().
+    /* Publish the TSS fields through the same writer the context-switch
+     * path uses.  The argument MUST be &apst->tss (the hardware TSS base,
+     * offset 8 inside the state block), never apst — set_tss64() writes
+     * raw TSS offsets from the pointer it is given. */
+    x86_ap_tss_install(apst, cpu->idle->thread->rsp0);
 
-    // Load the per-CPU Task Register.  Each CPU has its own TSS
-    // descriptor in the shared GDT at slot 8+2*cpu_id (installed by
-    // arch_smp_boot_aps).  Without this, the CPU would use the BSP's TSS
-    // and corrupt the BSP's ring-0 stack pointer on every context
-    // switch.
-    load_TR((8 + cpu_id * 2));
+    // Load this AP's Task Register: its own TSS descriptor sits at the
+    // fixed index 8 of the AP GDT (same selector 0x40 as the BSP), so
+    // every CPU's context switches write only its own ring-0 stack.
+    load_TR(X86_AP_TSS_INDEX);
 
     // NMI ignores IF. Keep LINT inputs masked until the kernel GDT/IDT,
     // selectors and per-CPU TSS/IST are usable (GS was set by trampoline).
@@ -389,12 +386,19 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
         // and scanning this list concurrently.
         task_list_add(idle);
 
-        // ── Per-CPU TSS descriptor in the shared GDT ──────────
-        // CPU i uses GDT entries [8+2i, 9+2i] → selector (8+2i)<<3.
-        // Without per-CPU TSS areas each core's context-switch path
-        // would overwrite every other core's ring-0 stack pointer.
-        set_tss_descriptor(8 + i * 2, &init_tss[i]);
-        per_cpu_data[i].tss_hw = &init_tss[i];   // AP uses its own TSS
+        // ── Independent per-AP GDT + TSS + IST stacks ─────────
+        // Mirrors the BSP's first eight descriptors and places this
+        // AP's own TSS at the fixed selector 0x40.  Allocation happens
+        // BEFORE the SIPI, so the AP always finds a complete descriptor
+        // set; failure stops the boot before any CPU_ON.
+        struct x86_ap_boot_state *apst = calloc(1, sizeof(*apst));
+        if (!apst)
+            return x86_smp_fail(i, SMP_STAGE_PREPARE, -ENOMEM, -ENOMEM);
+        x86_ap_boot_state_build(apst, i,
+                                (const uint64_t *)(const void *)GDT_Table,
+                                &init_tss);
+        per_cpu_data[i].tss = &apst->tss;
+        per_cpu_data[i].tss_hw = &apst->tss;
 
         /* Trampoline data fill — the ONLY fill site.  BOOT-1: the next
          * AP's fill happens at the top of the next iteration, i.e. only

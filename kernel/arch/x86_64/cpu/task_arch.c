@@ -34,7 +34,10 @@
 extern void arch_kernel_thread_entry(void);
 extern void ret_from_intr(void);
 
-struct tss_struct init_tss[NR_CPUS] = { [0 ... NR_CPUS - 1] = INIT_TSS };
+/* BSP TSS shadow/template.  APs allocate their own independent
+ * GDT+TSS+IST state (remove-nr-cpus P4 Task 9); there is no static
+ * per-CPU TSS array any more. */
+struct tss_struct init_tss = INIT_TSS;
 
 /* The idle task's saved context — architecture-shaped initialiser
  * (names rsp/rip/fs), moved out of kernel/sched/core.c in Phase 2 so
@@ -75,12 +78,12 @@ void arch_task_init_platform(void)
     // Program BSP TSS with kernel stack pointers and IST entries.
     // BSP uses the legacy global TSS64_Table as its hardware TSS.
     set_tss64(TSS64_Table,
-              init_thread.rsp0, init_tss[0].rsp1, init_tss[0].rsp2,
-              init_tss[0].ist1, init_tss[0].ist2, init_tss[0].ist3,
-              init_tss[0].ist4, init_tss[0].ist5, init_tss[0].ist6,
-              init_tss[0].ist7);
+              init_thread.rsp0, init_tss.rsp1, init_tss.rsp2,
+              init_tss.ist1, init_tss.ist2, init_tss.ist3,
+              init_tss.ist4, init_tss.ist5, init_tss.ist6,
+              init_tss.ist7);
 
-    init_tss[0].rsp0 = init_thread.rsp0;
+    init_tss.rsp0 = init_thread.rsp0;
 }
 
 void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)

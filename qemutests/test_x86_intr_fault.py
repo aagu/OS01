@@ -475,7 +475,7 @@ class ApNmiOrderingTests(unittest.TestCase):
         entry = source.split("void arch_smp_ap_cpu_init(", 1)[1].split(
             "void arch_smp_ap_post_online(", 1)[0]
         ordered = ["ap_init_lapic();", "lgdt %0", "lidt %0", "lretq",
-                   "set_tss64(", "load_TR(", "lapic_configure_nmi();",
+                   "x86_ap_tss_install(", "load_TR(", "lapic_configure_nmi();",
                    # BOOT-1 fault injection ends cpu_init; the online
                    # publication itself belongs to the common entry.
                    "boot1_fault_before_online(cpu_id)"]

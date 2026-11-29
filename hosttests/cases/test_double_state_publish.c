@@ -265,8 +265,8 @@ static const order_check_t k_x86_boot_percpu_checks[] = {
 /* BOOT-1: x86 AP hook bodies (smp.c). */
 static const order_check_t k_x86_cpu_init_checks[] = {
     {
-        "x86 cpu_init: lapic_configure_nmi after set_tss64/load_TR",
-        "set_tss64(",
+        "x86 cpu_init: lapic_configure_nmi after AP TSS install/load_TR",
+        "x86_ap_tss_install(",
         "lapic_configure_nmi();",
     },
     {

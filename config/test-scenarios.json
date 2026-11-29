@@ -10579,6 +10579,105 @@
         "action": "retain",
         "reason": "Harness unittest validates runner parser and trace gates while QEMU E2E exercises real AArch64 product image itimer delivery"
       }
+    },
+    {
+      "id": "intr.x86_ap_gdt_tss.unit",
+      "owner": "host",
+      "component": "intr",
+      "behavior": "x86_ap_gdt_tss",
+      "trigger": "host runner invokes test_x86_ap_gdt_tss.elf",
+      "assertions": [
+        "CPU 64's per-AP GDT mirrors the BSP selectors and its TSS descriptor resolves to the AP TSS at fixed selector 0x40",
+        "IST1..7 tops are 16-byte aligned, unique and never alias the BSP static stacks or another AP",
+        "x86_ap_tss_install() writes only the TSS base and leaves the state magic/cpu_id intact while the wrong-pointer form corrupts them",
+        "identity lookup rejects non-AP and forged-magic TSS pointers"
+      ],
+      "failure_modes": [
+        "shared GDT/TSS slot reuse, IST stack aliasing, or a TSS install whose base pointer corrupts the per-AP control block"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_x86_ap_gdt_tss.c",
+        "selector": "test_x86_ap_gdt_tss",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Sole host contract test for x86_64 per-AP GDT/TSS/IST independence and the TSS install pointer seam"
+      }
+    },
+    {
+      "id": "fs.poll.signal_classification",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "poll",
+      "trigger": "host runner invokes test_poll_signal_classification.elf",
+      "assertions": [
+        "test_poll_signal_classification passes all internal assertions for interruptible wait signal classification"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_poll_signal_classification"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_poll_signal_classification.c",
+        "selector": "test_poll_signal_classification",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Sole host contract test for poll/select interruptible-wait signal classification"
+      }
+    },
+    {
+      "id": "fs.procfs.stat.dynamic",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "procfs_stat_dynamic",
+      "trigger": "host runner invokes test_procfs_stat_dynamic.elf",
+      "assertions": [
+        "test_procfs_stat_dynamic passes all internal assertions for procfs /proc/stat dynamic snapshot sizing and 65-core text output"
+      ],
+      "failure_modes": [
+        "dynamic /proc/stat snapshot allocation or text-buffer sizing regressions"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_procfs_stat_dynamic.c",
+        "selector": "test_procfs_stat_dynamic",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Sole host contract test for procfs /proc/stat dynamic snapshot sizing and 65-core text output"
+      }
+    },
+    {
+      "id": "sched.vmm_gate.migration",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "vmm_gate_migration",
+      "trigger": "host runner invokes test_vmm_gate_migration.elf",
+      "assertions": [
+        "test_vmm_gate_migration passes all internal assertions for AArch64 early page-table root registry migration preserving published M1 roots"
+      ],
+      "failure_modes": [
+        "early root lost across aarch64_pt_registry_init() growth or gate-order regressions"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_vmm_gate_migration.c",
+        "selector": "test_vmm_gate_migration",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Sole host contract test for AArch64 early page-table root registry migration preserving published M1 roots"
+      }
     }
   ]
 }
