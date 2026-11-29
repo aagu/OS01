@@ -17,6 +17,7 @@ Run with:
 from __future__ import annotations
 
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -457,21 +458,30 @@ class GfxMakeDryRunTests(unittest.TestCase):
         # Both `if` conditions that gate the sha256 sandwich must
         # exclude BOTH phase-0 AND gfx (not just phase-0).  Spec: a gfx
         # rebuild of the normal image is allowed.
-        # We assert: (a) at least two `if [ "$(SUITE)" != ... ]` lines
-        # exist (the sandwich bookends); and (b) both phase-0 and gfx
-        # are excluded by the AND chain in BOTH conditions.
-        phase0_and_gfx_excluded = (
-            '$(SUITE)" != "phase-0"' in self.text
-            and '$(SUITE)" != "gfx"' in self.text
-            and self.text.count('$(SUITE)" != "phase-0"') >= 2
-            and self.text.count('$(SUITE)" != "gfx"') >= 2
-        )
-        self.assertTrue(
-            phase0_and_gfx_excluded,
-            "normal-image hash guard must exclude BOTH phase-0 and gfx in both 'if' conditions "
-            f"(saw {self.text.count('$(SUITE)\" != \"phase-0\"')} phase-0 and "
-            f"{self.text.count('$(SUITE)\" != \"gfx\"')} gfx exclusions; need >=2 of each)",
-        )
+        #
+        # The excluded set lives in the TEST_QEMU_SKIP_HASH_SUITES list:
+        # the per-suite inline AND-chains were consolidated into it
+        # (4ccef0d7) without changing the set.  The contract is therefore
+        # pinned on THAT list plus the fact that BOTH sandwich bookends
+        # consult it — pinning the retired inline spelling would make the
+        # test a hostage to the spelling, not to the contract.
+        skip_match = re.search(
+            r"(?m)^TEST_QEMU_SKIP_HASH_SUITES\s*:=\s*(.*)$", self.text)
+        self.assertIsNotNone(
+            skip_match,
+            "TEST_QEMU_SKIP_HASH_SUITES must be defined in mk/components/run.mk")
+        skip_suites = skip_match.group(1).split()
+        self.assertIn("phase-0", skip_suites,
+                      "the normal-image hash guard must exclude phase-0")
+        self.assertIn("gfx", skip_suites,
+                      "the normal-image hash guard must exclude gfx")
+        # Both bookends of the sandwich (the "before" hash and the "after"
+        # hash comparison) must consult the same skip set — one bookend
+        # alone would leave the guard open for one of the two directions.
+        self.assertGreaterEqual(
+            self.text.count("$(filter $(SUITE),$(TEST_QEMU_SKIP_HASH_SUITES)"),
+            2,
+            "both hash-guard conditions must consult TEST_QEMU_SKIP_HASH_SUITES")
 
 
 if __name__ == "__main__":
