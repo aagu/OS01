@@ -22,14 +22,23 @@
 #include <arch/x86_64/regs.h>
 #include <arch/x86_64/tss.h>
 #include <arch/irq.h>
+#include "../mock/test_cpu_capacity.h"
 
 /* ── Production environment doubles ── */
 uint32_t num_cpus = 0;
-uint32_t __boot_percpu_max = 8; /* the P2 8-core compile-time cap */
-static percpu_t mock_percpu_data[8];
+static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
-int percpu_alloc_table(uint32_t n) { (void)n; return 0; }
-uint32_t percpu_table_capacity(void) { return 8; }
+
+/* The production allocator sizes percpu_data from the discovered CPU count.
+ * This fixture owns a fixed TEST_MAX_CPUS arena; fail closed above it so a
+ * case can never advertise a topology larger than its storage. */
+int percpu_alloc_table(uint32_t n)
+{
+    if (n == 0u || n > TEST_MAX_CPUS)
+        return -EINVAL;
+    return 0;
+}
+uint32_t percpu_table_capacity(void) { return TEST_MAX_CPUS; }
 struct tss_struct init_tss;
 
 static uint64_t mock_apic_base_msr = DEFAULT_LAPIC_BASE | APIC_BASE_ENABLE;
@@ -378,12 +387,15 @@ static void test_nine_cpus_and_independent_nmi_capacity(void)
     assert_eq(9, (int)apic_info.lapic_count);
     assert_eq(20, (int)apic_info.nmi_count);
 
-    /* P2 boot gate caps num_cpus at 8, while keeping apic_info.lapic_count == 9 */
+    /* P4 unlocked: x86_64_boot_percpu() admits the complete bootable MADT
+     * set (9 CPUs) rather than the retired 8-core gate. */
     apic_info.lapic_base = (uint64_t)(uintptr_t)mock_mmio_page;
     mock_mmio_page[LAPIC_ID / 4] = 0;
     x86_64_boot_percpu();
-    assert_eq(8, (int)num_cpus);
+    assert_eq(9, (int)num_cpus);
     assert_eq(9, (int)apic_info.lapic_count);
+    assert_eq(8, (int)percpu_data[8].cpu_id);
+    assert_eq(8, (int)percpu_data[8].arch_processor_id);
 
     /* NMI configure on CPU 8 (apic_id=8, acpi_id=42): both specific LINT0 and wildcard LINT1 */
     mock_mmio_page[LAPIC_ID / 4] = 8U << 24;
@@ -412,5 +424,6 @@ int main(void)
     test_duplicate_and_unaddressable_apic_ids();
     test_nine_cpus_and_independent_nmi_capacity();
     test_x2apic_msr_rejected_before_mmio();
-    return 0;
+    TEST_RESULTS();
+    return __test_stats.failed > 0 ? 1 : 0;
 }
