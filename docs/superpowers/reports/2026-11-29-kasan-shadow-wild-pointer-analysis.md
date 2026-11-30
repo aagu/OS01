@@ -310,6 +310,8 @@ kasan: shadow bytes: fc 00 00 00 fc 00 00 00
 
 因此它们是 BOOT-2 IRQ/time 子系统的既有问题（`kernel/arch/x86_64/platform/boot_irq.c` 的状态机前置条件在动态 percpu 表重构 `1d0581d6` 之后未同步），本轮不处理。
 
+**后续（2026-11-30 晚）**：这 3 个失败已被独立定位并修复，根因不在 BOOT-2 逻辑，而在宿主构建的**依赖文件枚举按深度截断**——`hosttests/mk/depfiles.mk` 的通配符只覆盖 3 层，`arch/x86_64/**` 树（4–8 层）的 `.d` 从未被 include，导致 `boot_irq.o` 在 `percpu.h` 改动后仍按**旧的静态数组** `percpu_data` 布局编译并与新 `percpu.o` 混链（gdb 现场：代码读到 `online == 0`，gdb 按 DWARF 读同一地址得到 `1`）。修复后 3 个用例分别 5/5、6/6、8/8 全绿，`make test-host` 的 287 个宿主二进制 `overall exit 0`；同批还补上了 kernel 构建里 `LWIP_OBJECTS` 未进 `ALL_DEPS` 的同类缺口。
+
 ### 9.8 结论
 
 - 6.1 已实施并通过 V1–V4、V7 的全部适用判据；KASan 镜像的 triple fault 根因闭环。

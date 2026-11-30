@@ -1528,7 +1528,12 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 # ── Auto-dependency tracking ───────────────────────────────
-ALL_DEPS := $(patsubst %.o,%.d,$(C_OBJECTS) $(ASM_OBJECTS))
+# The lwip objects are built from a separate source list (LWIP_OBJECTS),
+# not from ALL_C_SOURCES, but they include kernel headers
+# (kernel/include/net/arch/cc.h, .../sys_arch.h, .../net/lwipopts.h) — so
+# their .d files must be included too, or a change to those headers leaves
+# stale lwip objects in the link.
+ALL_DEPS := $(patsubst %.o,%.d,$(C_OBJECTS) $(ASM_OBJECTS) $(LWIP_OBJECTS))
 ifeq ($(ARCH):$(AARCH64_EL0_TEST),aarch64:1)
 ALL_DEPS += $(BUILD_DIR)/selftest/fixtures/aarch64_el0.d
 endif
