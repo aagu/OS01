@@ -109,8 +109,14 @@ class SanitizerBuildContract(unittest.TestCase):
         self.assertIn(".quad\tkasan_boot_entry", head)
         boot = read(ROOT / "kernel" / "kasan" / "kasan_boot.c")
         self.assertIn("#if defined(OS01_KASAN) || defined(OS01_UBSAN)", boot)
-        self.assertIn("arch_set_percpu_base(&percpu_data[0]);", boot)
-        self.assertIn("percpu_data[0].self = (uint64_t)&percpu_data[0];", boot)
+        # The sanitizer boot entry must seed the BSP percpu base before ANY
+        # instrumented C runs (the pre-seed lives in the dynamic-percpu-table
+        # API since commit 1d0581d6).
+        self.assertIn("percpu_init_bsp_early();", boot)
+        # ... and that seed must still reach arch_set_percpu_base(), so the
+        # GS base is installed before the first shadow check.
+        percpu = read(ROOT / "kernel" / "percpu" / "percpu.c")
+        self.assertIn("arch_set_percpu_base(&bsp_boot_percpu);", percpu)
 
     def test_shadow_geometry_single_source(self):
         header = read(ROOT / "kernel" / "include" / "kasan" / "kasan.h")
@@ -169,9 +175,13 @@ class SanitizerLiveProbe(unittest.TestCase):
         )
         for name, knob, needles in cases:
             with self.subTest(probe=name):
-                image = (BUILD_DIR / "image" / f"san-{name}" / "disk.img")
-                if not image.exists():
-                    self._build_probe(name, knob)
+                # Always (re)build the probe image: the image directory is
+                # shared with the no-probe variant, so an already existing
+                # disk.img may carry the plain (probe-free) kernel and the
+                # armed marker would never appear.  KERNEL_SANITIZER_TEST
+                # folds into ALL_CFLAGS, so the flags stamp invalidates and
+                # the fixture is rebuilt.
+                self._build_probe(name, knob)
                 log = self._run_probe(name, knob)
                 for needle in needles:
                     self.assertIn(needle, log, needle)

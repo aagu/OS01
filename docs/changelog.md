@@ -1,7 +1,21 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-11-29）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-11-30）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+---
+
+## 2026-11-30
+
+- fix(build,kasan): **x86_64 KASan 镜像启动 triple fault 的根因闭环——KASan 构建把栈保护 guard 切成 linux-gnu 三元组的 TLS guard，内核态没有 FS base，序言读 `%fs:0x28` 触发递归 `#PF`/`#GP` 并以 `#DF → triple fault` 收场**：
+  - **症状**：`KERNEL_KASAN=1` 镜像 13/13 次启动在 DHCP 阶段 triple fault（QEMU `-no-reboot` 下 guest 复位、退出码 0），串口止于 `dhcp_start(): mallocing new DHCP client`，**无 panic、无 KASan 报告**；同条件普通镜像 8/8 正常存活。
+  - **根因**：KASan 构建必须把 kernel 编译重定向到 `x86_64-unknown-linux-gnu`（clang 对 `x86_64-unknown-none` 拒收 `-fsanitize=kernel-address`），而 linux-gnu 三元组把 `-fstack-protector-strong` 的默认 guard 切成 **TLS guard**（`%fs:0x28`）。实测原 KASan `kernel.elf` 有 **778 处 `%fs:` 访问**，普通内核 **0 处**；内核态既没有 FS base 也没有 TLS canary，只有一个全局 `__stack_chk_guard`（`kernel/core/stack_chk.c`，由 `kernel/core/main.c:71-75` 的 `no_stack_protector` 函数重播种）。于是每个受保护函数的序言读未映射线性地址 `0x28`（`CR2=0x28` 即此），尾声读到的又是上下文切换后可能已变的 TLS 值——**实测 R14 被破坏成 `0x00ffff8000076200`（非规范）**，KASan 内联影子检查把它算成非规范影子地址 `0xE01FFFBF00000EC41` → `#GP(0)` → 异常处理程序自己再 `#GP` → `#DF` → triple fault。**这不是链表写坏**：影子值 `0xff` 在当前树根本不可产生（毒化词表无 `0xff`，所有影子帧整帧清零，phase-1 零帧是镜像内 2 MiB PROGBITS 零）。
+  - **修复**：`kernel/Makefile` 的 `KERNEL_KASAN=1` 编译块新增 `-mstack-protector-guard=global`（排在 `-fsanitize=kernel-address` 之前），恢复普通构建的契约：直接的 `__stack_chk_guard` 重定位 + 全局 `__stack_chk_fail` 符号。
+  - **顺带修掉的构建缺陷**：`kernel/Makefile` 里 `intr/irq.o` 有一条覆盖 `%.o` 模式规则的专用规则，**缺 `$(FLAGS_STAMP)` 依赖**——flags 变化时 make 只看到 `intr/irq.c` 比目标旧，旧对象被静默沿用。首次修复后 `%fs:` 仍剩 2 处（`register_irq`），根因就是这个（`irq.o` 时间戳停在改动前，其余对象已按新 flags 重建）。补上依赖后归零。
+  - **验证**：① 构建期 `llvm-objdump -d san-kasan/kernel.elf | grep -c "%fs:"` 由 **778 → 0**；② 无探针 KASan 镜像 `-smp 1` ×20 与 `-smp 2` ×20 **各 20/20 PASS**（到 BusyBox `ash` + DHCP ACK + 绑定地址 + 无异常复位）；③ 普通镜像 `-smp 2` ×20 20/20 PASS，且 `kernel.bin` / `kernel.elf` / `disk.img` 三项 sha256 与改动前**逐字节一致**；④ `qemutests/stack_canary_audit.py` 对 KASan 产物通过，`do_system_call` / `x86_handle_page_fault` / `_log_err_impl` 三个代表性函数的序言均从全局地址 `0xFFFF8000005E7528` 取 canary；⑤ `make test-kernel-sanitizers` 全绿，KASan 探针仍报 `WRITE of 1 byte(s) at 0xffff800000800b7c: shadow=0xfc (heap redzone (past requested size))` 随后 `[kernel panic] kasan: invalid memory access detected`。
+  - **顺带修掉的两个既有缺陷**：① `qemutests/test_kernel_sanitizers.py` 的静态契约仍断言旧 API `arch_set_percpu_base(&percpu_data[0]);`，而提交 `1d0581d6` 已把 sanitizer 启动入口改成 `percpu_init_bsp_early();`——断言未同步，**该失败在本次改动前已存在于 HEAD**，现改为断言新入口，并额外断言 `kernel/percpu/percpu.c` 仍调用 `arch_set_percpu_base(&bsp_boot_percpu)`（契约端到端不变）；② live probe 只在镜像文件不存在时才构建，而镜像目录与无探针变体共享 → 已有镜像时会拿无探针内核去跑探针，armed 标记永不出现（实测 `[san-probe] armed:kasan` 缺失）。现改为**每次都重建**（`KERNEL_SANITIZER_TEST` 折进 `ALL_CFLAGS`，flags stamp 会失效并重编 fixture）。
+  - **既有环境问题（与本次改动无关，已在 pristine HEAD 复现）**：`make test-host` 有 3 个失败——`test_boot_irq_context` / `test_boot_tick_handoff` / `test_rtc_pie_calibration`，全部止于 `[boot-2] FATAL stage=context`（BOOT-2 IRQ/time 状态机，与 sanitizer 子系统无关）。已用 `git stash` 对照实验确认：**把本次改动 stash 后同样失败**；且这 3 个测试的构建输入只有 `kernel/*.c` + `hosttests/mock/boot_irq_time/`，不含本次改动的任何文件。
+  - **文档**：roadmap P1 原第 ④ 项「偶发 LAPIC 影子 `0xff` 待诊断」关闭——`0xff` 在当前树不可产生，此前 KASan 镜像的 triple fault 实际根因是上面的 guard 选型，已修。构建指南补充 KASan 的 global guard 约定与构建卫生条目。详见 [x86_64 KASan 启动 triple fault 定位报告](superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
 
 ---
 

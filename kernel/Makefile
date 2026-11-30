@@ -614,6 +614,21 @@ ifeq ($(KERNEL_KASAN),1)
 # CR2 in [0xffffec0000000000, ...) with error code 3).  Heap-only coverage
 # for v1; stack instrumentation needs a Linux-style early-boot exclusion
 # list (roadmap follow-up).  Globals stay off too (no .init_array scan).
+# -mstack-protector-guard=global: the KASan build retargets the triple to
+# x86_64-unknown-linux-gnu (clang rejects -fsanitize=kernel-address on the
+# freestanding x86_64-unknown-none triple).  That triple defaults the stack
+# protector to the TLS guard at %fs:0x28, but the kernel runs WITHOUT an FS
+# base in kernel mode and owns a single global guard instead
+# (kernel/core/stack_chk.c: __stack_chk_guard, reseeded by kernel_main).
+# With the TLS guard every protected function reads %fs:0x28 — an unmapped
+# linear address (0x28) in the prologue, and a DIFFERENT value in the
+# epilogue once a context switch changed FS — which corrupted kernel state
+# (observed: a register holding a non-canonical pointer, ending in
+# #GP -> #DF -> triple fault with no diagnostic).  -mstack-protector-guard=
+# global restores the normal build's contract: a direct __stack_chk_guard
+# relocation plus the global __stack_chk_fail the stack-canary audit
+# (qemutests/stack_canary_audit.py) requires.
+KERNEL_SANITIZER_CFLAGS += -mstack-protector-guard=global
 KERNEL_SANITIZER_CFLAGS += -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=0 -DOS01_KASAN=1
 endif
 ALL_CFLAGS += $(KERNEL_SANITIZER_CFLAGS)
@@ -1333,7 +1348,11 @@ $(BUILD_DIR)/$(ARCHDIR)/trampoline_bin.o: $(BUILD_DIR)/$(ARCHDIR)/trampoline.bin
 endif
 
 # ── Temporary: irq.o avoids .bss section issue ─────────────
-$(BUILD_DIR)/intr/irq.o: intr/irq.c
+# NB: keep the $(FLAGS_STAMP) prerequisite — without it this override rule
+# silently keeps a stale object when the compile flags change (e.g. the
+# sanitizer variant switching the stack-protector guard), because make sees
+# only intr/irq.c as newer than the object.
+$(BUILD_DIR)/intr/irq.o: intr/irq.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(ALL_CFLAGS) -MD -MP -c $< -o $@
 
