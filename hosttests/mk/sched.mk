@@ -1469,3 +1469,20 @@ LINK_GROUP_percpu-dynamic := \
 	$(TEST_BLD)/percpu_dyn_percpu.o \
 	$(TEST_BLD)/percpu_dyn_rbtree.o \
 	$(TEST_BLD)/percpu_dyn_unwind.o
+
+# ── Common sched_fork() orchestration unit tests (lifecycle-1 Task 2) ──
+SCHED_FORK_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
+	-DOS01_SELFTEST=1
+SCHED_FORK_PROD_CFLAGS := $(SCHED_FORK_HOST_CFLAGS) \
+	-include $(TEST_MOCK)/sched_fork_test_runtime.h
+
+$(TEST_BLD)/sched_fork_production.o: $(TESTS_DIR)/kernel/sched/fork.c \
+		$(TESTS_DIR)/kernel/include/sched/fork.h \
+		$(TESTS_DIR)/kernel/include/arch/fork.h \
+		$(TESTS_DIR)/kernel/include/selftest/fork.h \
+		$(TEST_MOCK)/sched_fork_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_FORK_PROD_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_sched-fork = $(SCHED_FORK_HOST_CFLAGS) $(FRAMEWORK_INC)
+LINK_GROUP_sched-fork := $(TEST_BLD)/sched_fork_production.o

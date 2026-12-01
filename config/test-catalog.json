@@ -4992,6 +4992,19 @@
       "source": "hosttests/cases/test_sched_cpumask.c"
     },
     {
+      "id": "test_sched_fork",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.fork.orchestration"
+      ],
+      "link": "sched-fork",
+      "source": "hosttests/cases/test_sched_fork.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_sched_layout_offsets",
       "layer": "host",

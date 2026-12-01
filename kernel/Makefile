@@ -271,7 +271,7 @@ KERNEL_C_SOURCES := \
     $(wildcard net/*.c) \
     $(wildcard memory/*.c) \
     $(wildcard fs/*.c) \
-    $(wildcard sched/*.c) \
+    $(filter-out sched/fork.c,$(wildcard sched/*.c)) \
     $(wildcard sync/*.c) \
     $(wildcard init/*.c) \
     $(filter-out driver/fb_test.c,$(wildcard driver/*.c)) \
@@ -1002,7 +1002,8 @@ SCHED_COMMON_COMPILE_TUS := \
     sched/balance.c \
     sched/identity.c \
     sched/diag.c \
-    sched/accounting.c
+    sched/accounting.c \
+    sched/fork.c
 # Objects are flat (core.o, boot.o, ...) so the pattern rule's stem maps
 # 1:1 back onto sched/<name>.c.
 SCHED_COMPILE_CHECK_OBJS := $(foreach t,$(SCHED_COMMON_COMPILE_TUS),$(BUILD_DIR)/sched-compile-check/$(notdir $(t:.c=.o)))
