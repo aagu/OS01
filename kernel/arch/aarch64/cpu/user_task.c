@@ -1356,7 +1356,7 @@ static int user_task_fork_publish(void *arg)
     int rc = sched_alloc_and_publish_task((uint32_t)target_cpu,
                                           &picked_mask,
                                           PF_PROCESS, ctx->parent->comm,
-                                          user_task_prepare, user_task_discard,
+                                          user_task_prepare, NULL, user_task_discard,
                                           &pctx, &tsk, &pid);
     cpumask_free(&picked_mask);
     if (rc)
@@ -1503,7 +1503,7 @@ int aarch64_user_task_spawn_on_cpu(const struct aarch64_user_elf_source *catalog
     int pid = 0;
     rc = sched_alloc_and_publish_task(cpu, &allowed,
                                       PF_PROCESS, name,
-                                      user_task_prepare, user_task_discard,
+                                      user_task_prepare, NULL, user_task_discard,
                                       &pctx, &tsk, &pid);
     cpumask_free(&allowed);
     if (rc) {

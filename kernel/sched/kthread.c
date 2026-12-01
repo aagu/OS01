@@ -25,6 +25,9 @@
 #include <memory/slab.h>
 #include <string.h>
 #include <errno.h>
+#ifdef OS01_SELFTEST
+#include <selftest/fork.h>
+#endif
 #if defined(OS01_SELFTEST) && defined(__aarch64__)
 #include <selftest/aarch64_scheduler.h>
 #include <selftest/aarch64_sched_observer.h>
@@ -104,17 +107,106 @@ static int kthread_place_unpinned(unsigned *out_cpu)
     return 0;
 }
 
+#ifdef OS01_SELFTEST
+static struct {
+    uint32_t armed;
+    pid_t parent_pid;
+    pid_t child_pid;
+    enum sched_fork_test_point point;
+    unsigned nth;
+    unsigned point_seen;
+    unsigned hit_count;
+    unsigned event_counts[SCHED_FORK_EVENT_COUNT];
+    int resource_delta[SCHED_FORK_RES_COUNT];
+} g_fork_test;
+
+void sched_fork_test_arm(pid_t parent_pid, enum sched_fork_test_point point, unsigned nth)
+{
+    __atomic_store_n(&g_fork_test.armed, 0, __ATOMIC_RELEASE);
+    g_fork_test.parent_pid = parent_pid;
+    g_fork_test.child_pid = 0;
+    g_fork_test.point = point;
+    g_fork_test.nth = nth;
+    g_fork_test.point_seen = 0;
+    g_fork_test.hit_count = 0;
+    for (unsigned i = 0; i < SCHED_FORK_EVENT_COUNT; i++)
+        g_fork_test.event_counts[i] = 0;
+    for (unsigned i = 0; i < SCHED_FORK_RES_COUNT; i++)
+        g_fork_test.resource_delta[i] = 0;
+    __atomic_store_n(&g_fork_test.armed, 1, __ATOMIC_RELEASE);
+}
+
+bool sched_fork_test_hit(pid_t parent_pid, enum sched_fork_test_point point)
+{
+    if (!__atomic_load_n(&g_fork_test.armed, __ATOMIC_ACQUIRE))
+        return false;
+    if (parent_pid <= 0 || parent_pid != g_fork_test.parent_pid)
+        return false;
+    if (point == SCHED_FORK_TEST_NONE || point != g_fork_test.point)
+        return false;
+    unsigned seq = __atomic_add_fetch(&g_fork_test.point_seen, 1, __ATOMIC_RELAXED);
+    if (g_fork_test.nth > 0 && seq == g_fork_test.nth) {
+        __atomic_add_fetch(&g_fork_test.hit_count, 1, __ATOMIC_RELAXED);
+        return true;
+    }
+    return false;
+}
+
+void sched_fork_test_record(pid_t parent_pid, enum sched_fork_test_event event, pid_t child_pid)
+{
+    if (!__atomic_load_n(&g_fork_test.armed, __ATOMIC_ACQUIRE))
+        return;
+    if (parent_pid <= 0 || parent_pid != g_fork_test.parent_pid)
+        return;
+    if ((unsigned)event >= SCHED_FORK_EVENT_COUNT)
+        return;
+    __atomic_add_fetch(&g_fork_test.event_counts[event], 1, __ATOMIC_RELAXED);
+    if (event == SCHED_FORK_EVENT_PID_ALLOCATED && child_pid > 0)
+        __atomic_store_n(&g_fork_test.child_pid, child_pid, __ATOMIC_RELAXED);
+}
+
+void sched_fork_test_resource_delta(pid_t parent_pid, enum sched_fork_test_resource kind, int delta)
+{
+    if (!__atomic_load_n(&g_fork_test.armed, __ATOMIC_ACQUIRE))
+        return;
+    if (parent_pid <= 0 || parent_pid != g_fork_test.parent_pid)
+        return;
+    if ((unsigned)kind >= SCHED_FORK_RES_COUNT)
+        return;
+    __atomic_add_fetch(&g_fork_test.resource_delta[kind], delta, __ATOMIC_RELAXED);
+}
+
+void sched_fork_test_disarm(struct sched_fork_test_observation *out)
+{
+    __atomic_store_n(&g_fork_test.armed, 0, __ATOMIC_ACQ_REL);
+    if (!out)
+        return;
+    out->parent_pid = g_fork_test.parent_pid;
+    out->child_pid = __atomic_load_n(&g_fork_test.child_pid, __ATOMIC_RELAXED);
+    out->point = g_fork_test.point;
+    out->nth = g_fork_test.nth;
+    out->hit_count = __atomic_load_n(&g_fork_test.hit_count, __ATOMIC_RELAXED);
+    for (unsigned i = 0; i < SCHED_FORK_EVENT_COUNT; i++)
+        out->event_counts[i] = __atomic_load_n(&g_fork_test.event_counts[i], __ATOMIC_RELAXED);
+    for (unsigned i = 0; i < SCHED_FORK_RES_COUNT; i++)
+        out->resource_delta[i] = __atomic_load_n(&g_fork_test.resource_delta[i], __ATOMIC_RELAXED);
+}
+#endif
+
 /* ── The generic task publisher ────────────────────────────────
  * Allocates, initialises and publishes a task.
  *
  * The architecture half of the resource set is delegated to the
- * caller through two hooks:
+ * caller through three hooks:
  *
  *   prepare(tsk, arg)  attach the task's architecture resources.  It
  *                      runs after the identity exists and before the
  *                      task becomes visible to another CPU.  A
  *                      non-zero return aborts the publication and the
  *                      hook owns the cleanup of what it acquired.
+ *   commit(tsk, arg)   optional final commit under task_list_lock and
+ *                      the destination rq_lock, after the eligibility
+ *                      re-check passes and before list insertion.
  *   discard(tsk, arg)  undo what prepare attached.  It runs ONLY when
  *                      prepare succeeded but the locked eligibility
  *                      re-check refused the publication.
@@ -126,10 +218,15 @@ static int kthread_place_unpinned(unsigned *out_cpu)
 int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                                   uint64_t flags, const char *name,
                                   int (*prepare)(task_t *, void *),
+                                  void (*commit)(task_t *, void *),
                                   void (*discard)(task_t *, void *),
                                   void *arg,
                                   task_t **out_task, int *out_pid)
 {
+#ifdef OS01_SELFTEST
+    bool is_fork_publish = (commit != NULL);
+    pid_t fork_parent_pid = (is_fork_publish && current) ? current->pid : 0;
+#endif
     if (out_task)
         *out_task = NULL;
     if (out_pid)
@@ -166,6 +263,10 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     void *raw = kmalloc(sizeof(union task_union) + STACK_SIZE);
     if (!raw)
         return -ENOMEM;
+#ifdef OS01_SELFTEST
+    if (is_fork_publish)
+        sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, 1);
+#endif
 #if defined(OS01_SELFTEST) && defined(__aarch64__)
     aarch64_sched_observe_resource(raw, 1, true);
 #endif
@@ -176,24 +277,46 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
      * it checks the geometry used by this allocation path itself. */
     if (sizeof(task_t) > STACK_SIZE ||
         (size_t)256 > STACK_SIZE - sizeof(task_t)) {
+#ifdef OS01_SELFTEST
+        if (is_fork_publish)
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, -1);
+#endif
         kthread_observe_free(raw, 1);
         return -EINVAL;
     }
     thread_t *thd = kmalloc(sizeof(thread_t));
     if (!thd) {
+#ifdef OS01_SELFTEST
+        if (is_fork_publish)
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, -1);
+#endif
         kthread_observe_free(raw, 1);
         return -ENOMEM;
     }
+#ifdef OS01_SELFTEST
+    if (is_fork_publish)
+        sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_THREAD, 1);
+#endif
 #if defined(OS01_SELFTEST) && defined(__aarch64__)
     aarch64_sched_observe_resource(thd, 2, true);
 #endif
 
     cpumask_t task_mask = {0};
     if (cpumask_alloc(&task_mask) != 0) {
+#ifdef OS01_SELFTEST
+        if (is_fork_publish) {
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_THREAD, -1);
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, -1);
+        }
+#endif
         kthread_observe_free(thd, 2);
         kthread_observe_free(raw, 1);
         return -ENOMEM;
     }
+#ifdef OS01_SELFTEST
+    if (is_fork_publish)
+        sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_MASK, 1);
+#endif
     cpumask_copy(&task_mask, allowed_cpus);
 
     /* 3. Zero the new task and its thread context. */
@@ -207,6 +330,10 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     itimer_task_init(tsk);
     task_nofile_init(tsk);
     tsk->pid        = alloc_pid();
+#ifdef OS01_SELFTEST
+    if (is_fork_publish)
+        sched_fork_test_record(fork_parent_pid, SCHED_FORK_EVENT_PID_ALLOCATED, tsk->pid);
+#endif
     tsk->parent     = current;
     tsk->pgrp       = current->pgrp;
     tsk->session    = current->session;
@@ -259,6 +386,13 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
      *    raw stack. */
     int rc = prepare(tsk, arg);
     if (rc) {
+#ifdef OS01_SELFTEST
+        if (is_fork_publish) {
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_MASK, -1);
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_THREAD, -1);
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, -1);
+        }
+#endif
         cpumask_free(&tsk->allowed_cpus);
         kthread_observe_free(thd, 2);
         kthread_observe_free(raw, 1);
@@ -278,7 +412,14 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                      cpumask_next(0, allowed_cpus) >= num_cpus;
     bool boot_fallback = cpu == 0 && sched_boot_creation_open() &&
                          (!(flags & PF_PROCESS) || cpu0_only);
-    if (!__atomic_load_n(&rq->online, __ATOMIC_ACQUIRE) ||
+    bool inject_reject = false;
+#ifdef OS01_SELFTEST
+    if (is_fork_publish &&
+        sched_fork_test_hit(fork_parent_pid, SCHED_FORK_TEST_PUBLISH_B))
+        inject_reject = true;
+#endif
+    if (inject_reject ||
+        !__atomic_load_n(&rq->online, __ATOMIC_ACQUIRE) ||
         ((flags & PF_PROCESS) &&
          !__atomic_load_n(&rq->ipi_ready, __ATOMIC_ACQUIRE)) ||
         (!__atomic_load_n(&rq->scheduler_ok, __ATOMIC_ACQUIRE) &&
@@ -290,10 +431,24 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
          * rejects the publication. */
         if (discard)
             discard(tsk, arg);
+#ifdef OS01_SELFTEST
+        if (is_fork_publish) {
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_MASK, -1);
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_THREAD, -1);
+            sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, -1);
+        }
+#endif
         cpumask_free(&tsk->allowed_cpus);
         kthread_observe_free(thd, 2);
         kthread_observe_free(raw, 1);
         return -EINVAL;
+    }
+
+    if (commit) {
+#ifdef OS01_SELFTEST
+        sched_fork_test_record(fork_parent_pid, SCHED_FORK_EVENT_COMMIT, tsk->pid);
+#endif
+        commit(tsk, arg);
     }
 
     /* The comm protocol (spec §8.1 / monitor spec §5.1): a NAMED
@@ -312,8 +467,16 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     if (out_pid)
         *out_pid = (int)tsk->pid;
 
+#ifdef OS01_SELFTEST
+    if (is_fork_publish)
+        sched_fork_test_record(fork_parent_pid, SCHED_FORK_EVENT_LIST_INSERT, tsk->pid);
+#endif
     list_add_to_before(&init_task_union.task.list, &tsk->list);
     tsk->state = TASK_RUNNING;
+#ifdef OS01_SELFTEST
+    if (is_fork_publish)
+        sched_fork_test_record(fork_parent_pid, SCHED_FORK_EVENT_RQ_ENQUEUE, tsk->pid);
+#endif
     enqueue_task(tsk, rq);
 
     spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
@@ -390,7 +553,7 @@ int kthread_alloc_and_publish(uint64_t (*fn)(uint64_t), uint64_t arg,
         arch_kthread_default_mask(&allowed);
     struct kthread_prepare_ctx ctx = { .fn = fn, .arg = arg };
     int rc = sched_alloc_and_publish_task(target_cpu, &allowed, PF_KTHREAD, name,
-                                          kthread_prepare, kthread_discard,
+                                          kthread_prepare, NULL, kthread_discard,
                                           &ctx, out_task, out_pid);
     cpumask_free(&allowed);
     return rc;

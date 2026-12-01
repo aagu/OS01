@@ -272,6 +272,7 @@ int sched_init_bsp_cpumask(uint32_t ncpus);
 int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                                   uint64_t flags, const char *name,
                                   int (*prepare)(task_t *, void *),
+                                  void (*commit)(task_t *, void *),
                                   void (*discard)(task_t *, void *),
                                   void *arg,
                                   task_t **out_task, int *out_pid);

@@ -90,7 +90,7 @@ static void test_alloc_oom_rollback_and_reap_free(void)
     size_t live_before = mock_kmalloc_live_bytes;
     mock_kmalloc_fail_at = mock_kmalloc_calls + 3; /* 1: task_union, 2: thd, 3: allowed_cpus.bits */
     int rc = sched_alloc_and_publish_task(0, &allowed, PF_KTHREAD, "oom-mask",
-                                          dummy_prepare, NULL, NULL,
+                                          dummy_prepare, NULL, NULL, NULL,
                                           &out_tsk, &out_pid);
     assert_eq(-ENOMEM, rc);
     assert_true(out_tsk == NULL);
@@ -99,7 +99,7 @@ static void test_alloc_oom_rollback_and_reap_free(void)
     /* Succeed and then free via sched_free_reaped_task */
     mock_kmalloc_fail_at = 0;
     rc = sched_alloc_and_publish_task(64, &allowed, PF_KTHREAD, "ok-64",
-                                      dummy_prepare, NULL, NULL,
+                                      dummy_prepare, NULL, NULL, NULL,
                                       &out_tsk, &out_pid);
     assert_eq(0, rc);
     assert_true(out_tsk != NULL);

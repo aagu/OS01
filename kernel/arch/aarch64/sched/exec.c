@@ -166,7 +166,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     rc = sched_alloc_and_publish_task((uint32_t)target_cpu,
                                       &picked_mask,
                                       PF_PROCESS, task_basename(path),
-                                      user_task_prepare, user_task_discard,
+                                      user_task_prepare, NULL, user_task_discard,
                                       &pctx, &tsk, &pid);
     cpumask_free(&picked_mask);
     if (rc) {

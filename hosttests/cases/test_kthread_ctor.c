@@ -580,8 +580,20 @@ static void suite_picker_qualification_three_states(void)
 }
 
 static int g_publish_prepare_calls;
+static int g_publish_commit_calls;
 static int g_publish_discard_calls;
 static int g_publish_revoke_ipi_in_prepare;
+
+static int mock_lock_is_held(spinlock_T *target)
+{
+    int held = 0;
+    int limit = mock_lock_log_count < 16 ? mock_lock_log_count : 16;
+    for (int i = 0; i < limit; i++) {
+        if (mock_lock_log_addr[i] == target)
+            held = mock_lock_log_is_lock[i];
+    }
+    return held;
+}
 
 static int publish_test_prepare(task_t *tsk, void *arg)
 {
@@ -593,11 +605,24 @@ static int publish_test_prepare(task_t *tsk, void *arg)
     return 0;
 }
 
+static void publish_test_commit(task_t *tsk, void *arg)
+{
+    (void)tsk;
+    (void)arg;
+    g_publish_commit_calls++;
+    assert_eq(1, mock_lock_is_held(&task_list_lock));
+    assert_eq(1, mock_lock_is_held(&percpu_data[0].rq_lock));
+    assert_eq(0, task_list_len());
+    assert_eq(0, (int)percpu_data[0].nr_running);
+}
+
 static void publish_test_discard(task_t *tsk, void *arg)
 {
     (void)tsk;
     (void)arg;
     g_publish_discard_calls++;
+    assert_eq(0, mock_lock_is_held(&task_list_lock));
+    assert_eq(0, mock_lock_is_held(&percpu_data[0].rq_lock));
 }
 
 static void suite_publish_explicit_mask_and_gates(void)
@@ -615,6 +640,7 @@ static void suite_publish_explicit_mask_and_gates(void)
     task_t *tsk = (task_t *)1;
     int pid = 99;
     g_publish_prepare_calls = 0;
+    g_publish_commit_calls = 0;
     g_publish_discard_calls = 0;
     g_publish_revoke_ipi_in_prepare = 0;
 
@@ -623,33 +649,40 @@ static void suite_publish_explicit_mask_and_gates(void)
     cpumask_t mask2 = { .bits = &m2 }, mask3 = { .bits = &m3 };
     int rc = sched_alloc_and_publish_task(0, &mask2, PF_PROCESS, "bad-bit",
                                           publish_test_prepare,
+                                          publish_test_commit,
                                           publish_test_discard, NULL,
                                           &tsk, &pid);
     assert_eq(-EINVAL, rc);
     assert_true(tsk == NULL);
     assert_eq(0, pid);
     assert_eq(0, g_publish_prepare_calls);
+    assert_eq(0, g_publish_commit_calls);
     assert_eq(0, g_publish_discard_calls);
     assert_eq(0, task_list_len());
     assert_eq(0, (int)percpu_data[0].nr_running);
 
     /* Runtime gate failure (ipi_ready revoked before lock): discard called, nothing queued. */
+    mock_lock_log_count = 0;
     g_publish_revoke_ipi_in_prepare = 1;
     rc = sched_alloc_and_publish_task(0, &mask3, PF_PROCESS, "ipi-revoked",
                                       publish_test_prepare,
+                                      publish_test_commit,
                                       publish_test_discard, NULL,
                                       &tsk, &pid);
     assert_eq(-EINVAL, rc);
     assert_true(tsk == NULL);
     assert_eq(0, pid);
     assert_eq(1, g_publish_prepare_calls);
+    assert_eq(0, g_publish_commit_calls);
     assert_eq(1, g_publish_discard_calls);
     assert_eq(0, task_list_len());
     assert_eq(0, (int)percpu_data[0].nr_running);
     assert_true((size_t)0 == mock_kmalloc_live_bytes);
 
     /* Boot window open, CPU0 scheduler_ok == 0: multi-bit mask rejected, single-bit accepted. */
+    mock_lock_log_count = 0;
     g_publish_prepare_calls = 0;
+    g_publish_commit_calls = 0;
     g_publish_discard_calls = 0;
     g_publish_revoke_ipi_in_prepare = 0;
     percpu_data[0].ipi_ready = 1;
@@ -657,12 +690,14 @@ static void suite_publish_explicit_mask_and_gates(void)
     sched_boot_creation_begin();
     rc = sched_alloc_and_publish_task(0, &mask3, PF_PROCESS, "boot-multi",
                                       publish_test_prepare,
+                                      publish_test_commit,
                                       publish_test_discard, NULL,
                                       &tsk, &pid);
     assert_eq(-EINVAL, rc);
     assert_true(tsk == NULL);
     assert_eq(0, pid);
     assert_eq(1, g_publish_prepare_calls);
+    assert_eq(0, g_publish_commit_calls);
     assert_eq(1, g_publish_discard_calls);
     assert_eq(0, task_list_len());
     assert_eq(0, (int)percpu_data[0].nr_running);
@@ -671,12 +706,18 @@ static void suite_publish_explicit_mask_and_gates(void)
     {
         uint64_t one = 1ULL;
         cpumask_t one_mask = { .bits = &one };
+        mock_lock_log_count = 0;
+        g_publish_commit_calls = 0;
+        g_publish_discard_calls = 0;
         rc = sched_alloc_and_publish_task(0, &one_mask, PF_PROCESS, "boot-one",
                                           publish_test_prepare,
+                                          publish_test_commit,
                                           publish_test_discard, NULL,
                                           &tsk, &pid);
     }
     assert_eq(0, rc);
+    assert_eq(1, g_publish_commit_calls);
+    assert_eq(0, g_publish_discard_calls);
     assert_true(tsk != NULL);
     assert_true(pid > 0);
     if (tsk)

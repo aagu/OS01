@@ -105,6 +105,10 @@ int kthread_alloc_and_publish(uint64_t (*fn)(uint64_t), uint64_t arg,
  *   runs after the identity exists and BEFORE the task becomes visible
  *   to another CPU.  A non-zero return aborts the publication and the
  *   hook owns the cleanup of whatever it already acquired.
+ * commit(tsk, arg): optional final commit hook.  It runs ONLY after
+ *   the locked eligibility re-check passes, under task_list_lock and
+ *   the destination rq_lock, right before list insertion.  It must
+ *   not fail, allocate, block, or trigger cross-CPU waits.
  * discard(tsk, arg): undo what prepare attached.  It runs ONLY when
  *   prepare succeeded but the locked eligibility re-check refused the
  *   publication.
@@ -120,6 +124,7 @@ int kthread_alloc_and_publish(uint64_t (*fn)(uint64_t), uint64_t arg,
 int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                                   uint64_t flags, const char *name,
                                   int (*prepare)(task_t *, void *),
+                                  void (*commit)(task_t *, void *),
                                   void (*discard)(task_t *, void *),
                                   void *arg,
                                   task_t **out_task, int *out_pid);
