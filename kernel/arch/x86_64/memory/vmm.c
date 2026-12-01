@@ -12,6 +12,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <driver/serial.h>
+#ifdef OS01_SELFTEST
+#include <selftest/fork.h>
+#endif
 
 // kernel map
 ptbl_t kernel_map;
@@ -171,10 +174,27 @@ ptbl_t vmm_alloc_map() {
     return calloc(1, PAGE_4K_SIZE);
 }
 
+#ifdef OS01_SELFTEST
+static uint64_t *g_watch_free_root;
+static pid_t g_watch_parent_pid;
+
+void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid)
+{
+    __atomic_store_n(&g_watch_parent_pid, parent_pid, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_watch_free_root, pgdir, __ATOMIC_RELEASE);
+}
+#endif
+
 void vmm_free_user_map(ptbl_t pgdir)
 {
     if (!pgdir)
         return;
+
+#ifdef OS01_SELFTEST
+    uint64_t *watch_root = __atomic_load_n(&g_watch_free_root, __ATOMIC_ACQUIRE);
+    pid_t watch_pid = __atomic_load_n(&g_watch_parent_pid, __ATOMIC_ACQUIRE);
+    bool watched = (watch_root != NULL && pgdir == watch_root && watch_pid > 0);
+#endif
 
     // Walk PGD entries 0-255 (user half). Entries 256-511 are
     // shared kernel entries and must not be freed.
@@ -204,6 +224,11 @@ void vmm_free_user_map(ptbl_t pgdir)
                     struct Page *page = Phy_to_2M_Page(phys);
                     page_clean(page);
                     free_pages(page, 1);
+#ifdef OS01_SELFTEST
+                    if (watched)
+                        sched_fork_test_resource_delta(watch_pid,
+                                                       SCHED_FORK_RES_X86_PRIVATE_2M, -1);
+#endif
                 } else {
                     uint64_t *pt = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
                     for (int l3 = 0; l3 < 512; l3++) {
@@ -216,19 +241,44 @@ void vmm_free_user_map(ptbl_t pgdir)
                                 free_4k_page(phys);
                         } else {
                             free_4k_page(phys);
+#ifdef OS01_SELFTEST
+                            if (watched)
+                                sched_fork_test_resource_delta(watch_pid,
+                                                               SCHED_FORK_RES_X86_PRIVATE_4K, -1);
+#endif
                         }
                     }
                     kfree(pt);
+#ifdef OS01_SELFTEST
+                    if (watched)
+                        sched_fork_test_resource_delta(watch_pid,
+                                                       SCHED_FORK_RES_X86_CHILD_PT, -1);
+#endif
                 }
             }
 
             kfree(pmd);
+#ifdef OS01_SELFTEST
+            if (watched)
+                sched_fork_test_resource_delta(watch_pid,
+                                               SCHED_FORK_RES_X86_CHILD_PT, -1);
+#endif
         }
 
         kfree(pud);
+#ifdef OS01_SELFTEST
+        if (watched)
+            sched_fork_test_resource_delta(watch_pid,
+                                           SCHED_FORK_RES_X86_CHILD_PT, -1);
+#endif
     }
 
     kfree(pgdir);
+#ifdef OS01_SELFTEST
+    if (watched)
+        sched_fork_test_resource_delta(watch_pid,
+                                       SCHED_FORK_RES_X86_CHILD_PT, -1);
+#endif
 }
 
 // Walk PGD->PUD->PMD->PTE, return pointer to PTE[level3] entry.
@@ -356,6 +406,13 @@ void x86_vmm_release_owned_4k(uint64_t old_pte)
         if (page_cow_put(phys))
             free_4k_page(phys);
     } else {
+#ifdef OS01_SELFTEST
+        if (__atomic_load_n(&g_watch_free_root, __ATOMIC_ACQUIRE) != NULL) {
+            pid_t wp = __atomic_load_n(&g_watch_parent_pid, __ATOMIC_ACQUIRE);
+            if (wp > 0)
+                sched_fork_test_resource_delta(wp, SCHED_FORK_RES_X86_PRIVATE_4K, -1);
+        }
+#endif
         free_4k_page(phys);
     }
 }

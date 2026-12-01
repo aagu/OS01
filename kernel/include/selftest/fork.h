@@ -73,6 +73,39 @@ void sched_fork_test_resource_delta(pid_t parent_pid, enum sched_fork_test_resou
 /* 解除武装并提取本次观测快照（out 可为 NULL）。 */
 void sched_fork_test_disarm(struct sched_fork_test_observation *out);
 
+struct sched_fork_x86_shared_slot_obs {
+    uint64_t va;
+    bool pre_publish_present;
+    uint64_t pre_publish_pte;
+    bool commit_seen;
+    bool commit_written;
+    uint64_t commit_pa;
+};
+
+struct sched_fork_x86_shared_obs {
+    bool armed;
+    pid_t parent_pid;
+    bool paused;
+    bool released;
+    bool timed_out;
+    struct sched_fork_x86_shared_slot_obs slots[2];
+};
+
+/* 为 x86_64 fork 暂停/共享页观测武装两个受测 VA（仅 OS01_SELFTEST）。 */
+void sched_fork_test_x86_arm_shared_watch(pid_t parent_pid, uint64_t va0, uint64_t va1);
+
+/* 控制端等待父核到达 X86_BEFORE_PUBLISH 暂停点（返回 true 表示已暂停）。 */
+bool sched_fork_test_x86_wait_paused(uint64_t timeout_iters);
+
+/* 控制端完成截断后释放父核继续 publish。 */
+void sched_fork_test_x86_release_pause(void);
+
+/* 读取共享页观测快照并清零观测状态。 */
+void sched_fork_test_x86_disarm_shared(struct sched_fork_x86_shared_obs *out);
+
+/* 登记/撤销 vmm_free_user_map 的单次测试回滚子根观测（仅 OS01_SELFTEST）。 */
+void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid);
+
 #endif /* OS01_SELFTEST */
 
 #endif /* KERNEL_SELFTEST_FORK_H */

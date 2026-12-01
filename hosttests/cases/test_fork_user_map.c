@@ -1327,6 +1327,75 @@ static void test_fork_mm_copy_fail_keeps_cow_share_intact(void)
     (void)end;
 }
 
+static void test_x86_arch_fork_clone_ownership_and_order(void)
+{
+    TEST_SUITE("x86_64 arch_fork_* / x86_fork_clone_mm — ownership & rollback order");
+
+    size_t len;
+    char *src = slurp_task_c(&len);
+    assert_not_null(src);
+    const char *end = src + len;
+
+    const char *clone_mm = strstr(src, "static int x86_fork_clone_mm(");
+    assert_not_null(clone_mm);
+    const char *clone_mm_end = strstr(clone_mm, "\n}\n");
+    assert_not_null(clone_mm_end);
+
+    const char *val = strstr(src, "int arch_fork_validate(");
+    const char *pick = strstr(src, "int arch_fork_pick_cpu(");
+    const char *clone = strstr(src, "int arch_fork_clone(");
+    const char *prep = strstr(src, "int arch_fork_prepare_child(");
+    const char *commit = strstr(src, "void arch_fork_commit_child(");
+    const char *discard = strstr(src, "void arch_fork_discard_child(");
+    assert_not_null(val);
+    assert_not_null(pick);
+    assert_not_null(clone);
+    assert_not_null(prep);
+    assert_not_null(commit);
+    assert_not_null(discard);
+
+    /* No early task-list insertion in any new arch_fork_* / clone_mm path. */
+    assert_null(find_from(clone_mm, clone_mm_end, "list_add_to_before"));
+    const char *prep_end = strstr(prep, "\n}\n");
+    assert_not_null(prep_end);
+    assert_null(find_from(prep, prep_end, "list_add_to_before"));
+    const char *commit_end = strstr(commit, "\n}\n");
+    assert_not_null(commit_end);
+    assert_null(find_from(commit, commit_end, "list_add_to_before"));
+
+    /* child_mm->pgdir is set to Virt_To_Phy(child_pgd) right after copying parent_mm. */
+    const char *mm_copy = find_from(clone_mm, clone_mm_end,
+                                    "memcpy(child_mm, parent_mm, sizeof(mm_t));");
+    assert_not_null(mm_copy);
+    const char *pgdir_set = find_from(mm_copy, clone_mm_end,
+                                      "child_mm->pgdir = (uint64_t *)Virt_To_Phy((uint64_t)child_pgd);");
+    assert_not_null(pgdir_set);
+    const char *vma_copy = find_from(clone_mm, clone_mm_end,
+                                     "fork_vma_copy(child_mm, parent_mm)");
+    assert_not_null(vma_copy);
+    assert_true(mm_copy < pgdir_set);
+    assert_true(pgdir_set < vma_copy);
+
+    /* 3-step COW uses pmm_cow_acquire. */
+    assert_not_null(find_from(clone_mm, clone_mm_end, "pmm_cow_acquire("));
+
+    /* Rollback revokes borrowed pages via vma_free_all(child_mm) BEFORE
+     * vmm_free_user_map(child_pgd), and passes the independent child_pgd KVA. */
+    const char *rollback_fn = strstr(src, "static void x86_fork_rollback_mm(");
+    assert_not_null(rollback_fn);
+    const char *rollback_end = strstr(rollback_fn, "\n}\n");
+    assert_not_null(rollback_end);
+    const char *vfa = find_from(rollback_fn, rollback_end, "vma_free_all(");
+    const char *vfu = find_from(rollback_fn, rollback_end, "vmm_free_user_map(");
+    assert_not_null(vfa);
+    assert_not_null(vfu);
+    assert_true(vfa < vfu);
+    assert_not_null(find_from(vfu, rollback_end, "child->pgd"));
+
+    free(src);
+    (void)end;
+}
+
 /* ────────────────────────────────────────────────────────────────
  *  Test list
  * ──────────────────────────────────────────────────────────────── */
@@ -1354,6 +1423,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_fork_mm_copy_fail_keeps_cow_share_intact),
     TEST_ENTRY(test_do_fork_no_whole_mm_share_fallback),
     TEST_ENTRY(test_do_fork_releases_task_on_oom),
+    TEST_ENTRY(test_x86_arch_fork_clone_ownership_and_order),
 TEST_LIST_END
 
 int main(void)
