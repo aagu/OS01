@@ -29,6 +29,9 @@
 #include <arch/aarch64/user_vm_internal.h>   /* root/resident/free_vmas */
 #include <arch/aarch64/user_vm_leaf.h>       /* leaf adapter tri-state */
 #include <arch/aarch64/vmm_backend.h>        /* arch_vmm_map_4k_new/update_4k */
+#ifdef OS01_SELFTEST
+#include <selftest/fork.h>
+#endif
 
 /* ── fork clone transaction ─────────────────────────────────────── */
 
@@ -299,6 +302,14 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
         if (rc)
             goto fail;
         st->child_mapped = true;
+
+#ifdef OS01_SELFTEST
+        if (sched_fork_test_hit(current ? current->pid : 0,
+                                SCHED_FORK_TEST_CLONE_A)) {
+            rc = -ENOMEM;
+            goto fail;
+        }
+#endif
 
         if (st->parent_leaf.state == USER_VM_STASHED) {
             rc = arch_vmm_update_4k(child_root, pr->pa, pr->va,
