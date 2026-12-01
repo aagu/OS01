@@ -132,6 +132,12 @@ $(TEST_BLD)/test_cpumask.o: $(TEST_CASES)/test_cpumask.c
 $(TEST_BLD)/test_cpumask.elf: $(TEST_BLD)/test_cpumask.o $(LINK_GROUP_cpumask)
 	$(HOST_CC) $(LINK_LDFLAGS_cpumask) -o $@ $^
 
+$(TEST_BLD)/test_ext2_bcache_chain.o: $(TEST_CASES)/test_ext2_bcache_chain.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ext2-bcache)),$(LINK_CFLAGS_ext2-bcache),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_ext2_bcache_chain.elf: $(TEST_BLD)/test_ext2_bcache_chain.o $(LINK_GROUP_ext2-bcache)
+	$(HOST_CC) $(LINK_LDFLAGS_ext2-bcache) -o $@ $^
+
 $(TEST_BLD)/test_ext2_bmap.o: $(TEST_CASES)/test_ext2_bmap.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-prod)),$(LINK_CFLAGS_fs-prod),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

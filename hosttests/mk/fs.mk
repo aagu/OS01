@@ -672,6 +672,21 @@ LINK_GROUP_fs-prod := \
 	$(TEST_BLD)/rwlock.o \
 	$(LIBC_OBJS) $(MOCK_OBJS)
 
+# Full VFS + ext2 + blockdev + bcache chain (no stubbed block_device_read/write).
+LINK_CFLAGS_ext2-bcache = $(VFS_HOST_CFLAGS) -I$(TEST_MOCK)
+LINK_LDFLAGS_ext2-bcache = -Wl,--gc-sections
+LINK_GROUP_ext2-bcache := \
+	$(TEST_BLD)/vfs_production.o \
+	$(TEST_BLD)/dcache_production.o \
+	$(TEST_BLD)/ext2_production.o \
+	$(TEST_BLD)/blockdev_production.o \
+	$(TEST_BLD)/bcache_production.o \
+	$(TEST_BLD)/bcache_wait.o \
+	$(TEST_BLD)/arch6_bcache_runtime.o \
+	$(TEST_BLD)/serial_sink_stub.o \
+	$(TEST_BLD)/rwlock.o \
+	$(LIBC_OBJS) $(MOCK_OBJS)
+
 .PHONY: test-ext2-bmap
 test-ext2-bmap: $(TEST_BLD)/test_ext2_bmap.elf
 	$<
