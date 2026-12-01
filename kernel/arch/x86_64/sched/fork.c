@@ -265,12 +265,8 @@ static void x86_fork_free_logs(pid_t parent_pid, struct arch_fork_child *child)
     child->shared_tail = NULL;
 }
 
-static void x86_fork_rollback_mm(mm_t *parent_mm, pid_t parent_pid,
-                                 struct arch_fork_child *child, bool parent_locked)
+static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child)
 {
-    if (!parent_locked)
-        spin_lock(&parent_mm->lock);
-
     bool any_demoted = false;
     for (struct x86_fork_first_cow_block *blk = child->first_cow_head;
          blk != NULL; blk = blk->next) {
@@ -291,7 +287,6 @@ static void x86_fork_rollback_mm(mm_t *parent_mm, pid_t parent_pid,
     }
     if (any_demoted)
         flush_tlb();
-    spin_unlock(&parent_mm->lock);
 
     for (struct x86_fork_existing_cow_block *blk = child->existing_cow_head;
          blk != NULL; blk = blk->next) {
@@ -346,8 +341,6 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
     child->pgd = child_pgd;
     child->parent_pid = parent_pid;
 
-    spin_lock(&parent_mm->lock);
-
     memcpy(child_mm, parent_mm, sizeof(mm_t));
     list_init(&child_mm->vma_list);
     spin_init(&child_mm->lock);
@@ -355,7 +348,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 
     int rc = fork_vma_copy(child_mm, parent_mm);
     if (rc != 0)
-        goto fail_locked;
+        goto fail;
 
     uint64_t *parent_pgd = (uint64_t *)Phy_To_Virt((uint64_t)parent_mm->pgdir);
     uint64_t *kernel_pgd = (uint64_t *)Phy_To_Virt((uint64_t)init_mm.pgdir);
@@ -372,7 +365,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
         uint64_t *child_pud = (uint64_t *)calloc(1, PAGE_4K_SIZE);
         if (!child_pud) {
             rc = -ENOMEM;
-            goto fail_locked;
+            goto fail;
         }
 #ifdef OS01_SELFTEST
         sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
@@ -388,7 +381,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
             uint64_t *child_pmd = (uint64_t *)calloc(1, PAGE_4K_SIZE);
             if (!child_pmd) {
                 rc = -ENOMEM;
-                goto fail_locked;
+                goto fail;
             }
 #ifdef OS01_SELFTEST
             sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
@@ -412,7 +405,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                     struct Page *s = alloc_pages(ZONE_NORMAL, 1, 0);
                     if (!s) {
                         rc = -ENOMEM;
-                        goto fail_locked;
+                        goto fail;
                     }
 #ifdef OS01_SELFTEST
                     sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_PRIVATE_2M, 1);
@@ -432,7 +425,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 #ifdef OS01_SELFTEST
                     if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_CLONE_A)) {
                         rc = -ENOMEM;
-                        goto fail_locked;
+                        goto fail;
                     }
 #endif
                     continue;
@@ -442,7 +435,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                 uint64_t *child_pte = (uint64_t *)calloc(1, PAGE_4K_SIZE);
                 if (!child_pte) {
                     rc = -ENOMEM;
-                    goto fail_locked;
+                    goto fail;
                 }
 #ifdef OS01_SELFTEST
                 sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
@@ -451,12 +444,12 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 #ifdef OS01_SELFTEST
                 if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_CLONE_A)) {
                     rc = -ENOMEM;
-                    goto fail_locked;
+                    goto fail;
                 }
 #endif
 
                 for (int l1 = 0; l1 < 512; l1++) {
-                    uint64_t pte = parent_pte[l1];
+                    uint64_t pte = __atomic_load_n(&parent_pte[l1], __ATOMIC_RELAXED);
                     if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
                         continue;
 
@@ -470,11 +463,17 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                         continue;
                     }
                     if (vma && vma->vm_shared_backing != NULL) {
+                        uint64_t irq_flags = spin_lock_irqsave(&parent_mm->lock);
+                        pte = parent_pte[l1];
+                        spin_unlock_irqrestore(&parent_mm->lock, irq_flags);
+                        if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
+                            continue;
+
                         struct x86_fork_shared_entry *se =
                             x86_fork_alloc_shared_entry(parent_pid, child);
                         if (!se) {
                             rc = -ENOMEM;
-                            goto fail_locked;
+                            goto fail;
                         }
                         se->va = vaddr;
                         se->parent_pte = &parent_pte[l1];
@@ -488,18 +487,18 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                             x86_fork_reserve_existing_cow(parent_pid, child);
                         if (!ec) {
                             rc = -ENOMEM;
-                            goto fail_locked;
+                            goto fail;
                         }
 #ifdef OS01_SELFTEST
                         if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_X86_EXISTING_COW)) {
                             rc = -EOVERFLOW;
-                            goto fail_locked;
+                            goto fail;
                         }
 #endif
                         uint64_t pa = x86_pte_4k_pa(pte);
                         rc = pmm_cow_acquire(pa, false);
                         if (rc < 0)
-                            goto fail_locked;
+                            goto fail;
 #ifdef OS01_SELFTEST
                         sched_fork_test_resource_delta(parent_pid,
                                                        SCHED_FORK_RES_X86_EXISTING_COW, 1);
@@ -514,7 +513,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                             x86_fork_alloc_first_cow(parent_pid, child);
                         if (!fc) {
                             rc = -ENOMEM;
-                            goto fail_locked;
+                            goto fail;
                         }
                         fc->va = vaddr;
                         fc->parent_pte = &parent_pte[l1];
@@ -527,7 +526,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                         uint64_t new_phys = alloc_4k_page();
                         if (!new_phys) {
                             rc = -ENOMEM;
-                            goto fail_locked;
+                            goto fail;
                         }
 #ifdef OS01_SELFTEST
                         sched_fork_test_resource_delta(parent_pid,
@@ -553,12 +552,12 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 #ifdef OS01_SELFTEST
             if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_X86_FIRST_COW)) {
                 rc = -EINVAL;
-                goto fail_locked;
+                goto fail;
             }
 #endif
             rc = pmm_cow_acquire(fc->pa, true);
             if (rc < 0)
-                goto fail_locked;
+                goto fail;
 #ifdef OS01_SELFTEST
             sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_FIRST_COW, 1);
 #endif
@@ -572,11 +571,10 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 
     if (any_demoted)
         flush_tlb();
-    spin_unlock(&parent_mm->lock);
     return 0;
 
-fail_locked:
-    x86_fork_rollback_mm(parent_mm, parent_pid, child, true);
+fail:
+    x86_fork_rollback_mm(parent_pid, child);
     return rc;
 }
 
@@ -597,10 +595,10 @@ int arch_fork_pick_cpu(cpumask_t *allowed_out)
     if (cpumask_alloc(allowed_out) != 0)
         return -ENOMEM;
     cpumask_set_all(allowed_out);
-    uint32_t target_cpu = sched_pick_cpu();
+    uint32_t target_cpu = sched_pick_cpu_mask(allowed_out);
     if (target_cpu >= num_cpus) {
         cpumask_free(allowed_out);
-        return -EINVAL;
+        return -EAGAIN;
     }
     return (int)target_cpu;
 }
@@ -623,7 +621,7 @@ int arch_fork_clone(task_t *parent, void *arch_frame,
     if (sched_fork_test_hit(parent->pid, SCHED_FORK_TEST_X86_BEFORE_PUBLISH)) {
         rc = x86_fork_test_pause_before_publish(parent->pid, child.pgd);
         if (rc != 0) {
-            x86_fork_rollback_mm(parent->mm, parent->pid, &child, false);
+            x86_fork_rollback_mm(parent->pid, &child);
             return rc;
         }
     }
@@ -631,7 +629,7 @@ int arch_fork_clone(task_t *parent, void *arch_frame,
 
     rc = publish(ctx, &child);
     if (rc != 0) {
-        x86_fork_rollback_mm(parent->mm, parent->pid, &child, false);
+        x86_fork_rollback_mm(parent->pid, &child);
         return rc;
     }
 

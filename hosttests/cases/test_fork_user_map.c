@@ -964,7 +964,7 @@ static void test_do_fork_releases_task_on_oom(void)
     assert_not_null(clone_mm);
     const char *clone_mm_end = strstr(clone_mm, "\n}\n");
     assert_not_null(clone_mm_end);
-    assert_not_null(find_from(clone_mm, clone_mm_end, "fail_locked:"));
+    assert_not_null(find_from(clone_mm, clone_mm_end, "fail:"));
     assert_not_null(find_from(clone_mm, clone_mm_end, "x86_fork_rollback_mm("));
 
     const char *clone = strstr(src, "int arch_fork_clone(");
