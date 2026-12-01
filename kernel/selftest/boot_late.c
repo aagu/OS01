@@ -21,6 +21,8 @@ extern int test_bcache_smp_coherence(void);
 extern int test_pgrp_signal(void);
 extern int test_tty_vintr(void);
 extern int test_x86_intr(void);
+extern int test_x86_fork_rollback(void);
+extern int test_x86_fork_truncate(void);
 
 void selftest_boot_creation_probe(void)
 {
@@ -38,6 +40,9 @@ void selftest_boot_run_late(void)
     selftest_record_late("pgrp_signal", test_pgrp_signal());
     selftest_record_late("tty_vintr", test_tty_vintr());
     selftest_record_late("x86_intr", test_x86_intr());
+    selftest_record_late("x86_fork_rollback", test_x86_fork_rollback());
+    if (num_cpus >= 2U)
+        selftest_record_late("x86_fork_truncate", test_x86_fork_truncate());
     /* P4 Task 12b: registered by selftest_register_builtin_tests() only
      * when the admitted topology exceeds 8 CPUs; record it under the
      * same condition so the declared selection is exact. */

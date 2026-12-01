@@ -13,6 +13,9 @@
 #include <arch/syscall.h>
 #include <kernel.h>
 #include <log/log.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+#include <selftest/x86_fork_lifecycle.h>
+#endif
 
 #ifndef SIG_BLOCK
 #define SIG_BLOCK   0
@@ -46,7 +49,13 @@ int64_t sys_native_fork(syscall_ctx_t *ctx)
     // fork() → child PID in the parent, 0 in the child's saved frame.
     // The architecture owns the frame fix-up; this handler keeps the
     // historical x86 trace line and return value.
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+    x86_fork_lifecycle_on_syscall_enter();
+#endif
     int64_t pid = sched_fork(ctx ? ctx->arch_frame : NULL);
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+    x86_fork_lifecycle_on_syscall_return(pid);
+#endif
     log_info("fork: pid=%d returned %d\n", (int)current->pid, (int)pid);
     return pid;
 }

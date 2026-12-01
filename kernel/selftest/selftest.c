@@ -346,6 +346,9 @@ void selftest_register_builtin_tests(void)
     selftest_register_late("pgrp_signal");
     selftest_register_late("tty_vintr");
     selftest_register_late("x86_intr");
+    selftest_register_late("x86_fork_rollback");
+    if (num_cpus >= 2U)
+        selftest_register_late("x86_fork_truncate");
     /* P4 Task 12b (spec §4.1 rows 1-3): the last-CPU resched/TLB/procstat
      * producer exists only above the historical 8-core gate, so the
      * low-core selection stays unchanged.  The expected late count

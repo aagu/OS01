@@ -5,6 +5,9 @@ USER_APP_MAKEFILES := $(sort $(wildcard $(USER_SOURCE_DIR)/*/app.mk))
 ifeq ($(filter 1,$(DOOM_TEST))$(filter doom-diag,$(USER_VARIANT)),)
 USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/doom_testctl/app.mk,$(USER_APP_MAKEFILES))
 endif
+ifneq ($(KERNEL_SELFTEST)-$(RUNTIME_TARGET_user),1-x86_64-unknown-none)
+USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/x86_fork_probe/app.mk,$(USER_APP_MAKEFILES))
+endif
 USER_FLAT_SOURCES := $(notdir $(wildcard $(USER_SOURCE_DIR)/*.c))
 ifneq ($(FB_RESOLUTION_TEST),1)
 USER_FLAT_SOURCES := $(filter-out test_resolution.c,$(USER_FLAT_SOURCES))

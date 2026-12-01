@@ -220,6 +220,8 @@ void arch_post_smp_selftest(void)
     /* P4 Task 12b: the last-CPU producer registers itself only above the
      * historical 8-core gate; the declared selection must follow. */
     unsigned int expected_late = arch_selftest_expected_late();
+    if (num_cpus >= 2U)
+        expected_late++;
     if (num_cpus > 8U)
         expected_late++;
     selftest_begin_run(expected_late);

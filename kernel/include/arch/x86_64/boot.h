@@ -41,7 +41,7 @@ void x86_64_boot_controllers(const struct boot_context *bootctx);
 void x86_64_boot_devices(const struct boot_context *bootctx);
 
 #ifndef ARCH_SELFTEST_EXPECTED_LATE
-#define ARCH_SELFTEST_EXPECTED_LATE 9U
+#define ARCH_SELFTEST_EXPECTED_LATE 10U
 #endif
 
 static inline unsigned int arch_selftest_expected_late(void) {
