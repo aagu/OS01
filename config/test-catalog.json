@@ -792,6 +792,16 @@
       "runner_module": "qemutests.gui_desktop_test"
     },
     {
+      "id": "init-backoff",
+      "layer": "qemu_e2e",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_init_backoff.py"
+    },
+    {
       "kind": "suite",
       "id": "inittab-phase",
       "layer": "qemu_e2e",
@@ -3555,6 +3565,17 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_init_backoff",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "init-backoff",
+      "source": "hosttests/cases/test_init_backoff.c"
     },
     {
       "kind": "host_test",

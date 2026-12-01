@@ -162,6 +162,12 @@ $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 $(TEST_BLD)/test_gpt_bootdev.elf: $(TEST_BLD)/test_gpt_bootdev.o $(LINK_GROUP_gpt-bootdev)
 	$(HOST_CC) $(LINK_LDFLAGS_gpt-bootdev) -o $@ $^
 
+$(TEST_BLD)/test_init_backoff.o: $(TEST_CASES)/test_init_backoff.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_init-backoff)),$(LINK_CFLAGS_init-backoff),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_init_backoff.elf: $(TEST_BLD)/test_init_backoff.o $(LINK_GROUP_init-backoff)
+	$(HOST_CC) $(LINK_LDFLAGS_init-backoff) -o $@ $^
+
 $(TEST_BLD)/test_itimer_dispatch.o: $(TEST_CASES)/test_itimer_dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch)),$(LINK_CFLAGS_itimer-dispatch),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

@@ -18,6 +18,7 @@
 #include <time.h>
 #include <fcntl.h>
 #include <poll.h>
+#include "init_backoff.h"
 
 // ── Action types ────────────────────────────────────────────
 // MUST be powers of 2: run_actions() uses bitmask matching.
@@ -36,6 +37,7 @@
 struct child {
     int pid;
     int action;
+    int action_idx;
     char command[128];
     int restart_count;
 };
@@ -50,6 +52,7 @@ struct init_action {
     int action;
     char tty[16];
     char process[128];
+    struct init_backoff backoff;
 };
 
 static struct init_action actions[MAX_ACTIONS];
@@ -99,14 +102,23 @@ static void remove_child(int pid)
     }
 }
 
+static uint64_t init_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
 // ── Track a new child ───────────────────────────────────────
-static struct child *add_child(int pid, int action, const char *command)
+static struct child *add_child(int pid, int action, int action_idx, const char *command)
 {
     if (child_count >= MAX_PROCS)
         return NULL;
     struct child *c = &children[child_count++];
     c->pid = pid;
     c->action = action;
+    c->action_idx = action_idx;
     c->restart_count = 0;
     // Truncate command safely
     size_t len = strlen(command);
@@ -129,6 +141,17 @@ static int reap_children(void)
         if (c) {
             printf("init: pid %d (%s) exited, status=%d, restarts=%d\n",
                    (int)pid, c->command, status, c->restart_count);
+            if (c->action_idx >= 0 && c->action_idx < action_count) {
+                struct init_action *a = &actions[c->action_idx];
+                uint32_t prev_backoff = a->backoff.backoff_ms;
+                uint32_t delay = init_backoff_on_exit(&a->backoff, init_now_ms());
+                if (delay > 0) {
+                    printf("init: throttling '%s' for %u ms (short_exits=%u)\n",
+                           c->command, delay, a->backoff.short_exits);
+                } else if (prev_backoff > 0) {
+                    printf("init: reset backoff for '%s'\n", c->command);
+                }
+            }
         } else {
             printf("init: untracked child pid %d exited, status=%d\n",
                    (int)pid, status);
@@ -212,8 +235,7 @@ static void run_actions(int action_mask)
             // Check if already running
             int running = 0;
             for (int j = 0; j < child_count; j++) {
-                if (children[j].action == a->action &&
-                    strcmp(children[j].command, a->process) == 0) {
+                if (children[j].action_idx == i) {
                     running = 1;
                     break;
                 }
@@ -221,16 +243,22 @@ static void run_actions(int action_mask)
             if (running)
                 continue;
 
+            uint64_t now_ms = init_now_ms();
+            if (!init_backoff_can_start(&a->backoff, now_ms))
+                continue;
+
             // ASKFIRST: prompt before first spawn
             if (a->action == ACT_ASKFIRST) {
                 printf("\ninit: press Enter to start '%s'", a->process);
                 char buf[2];
                 read(0, buf, 1);  // wait for any key
+                now_ms = init_now_ms();
             }
 
             int pid = spawn(a->process, a->tty);
             if (pid > 0) {
-                add_child(pid, a->action, a->process);
+                init_backoff_on_start(&a->backoff, now_ms);
+                add_child(pid, a->action, i, a->process);
                 printf("init: started pid %d: '%s' (respawn)\n",
                        pid, a->process);
             }

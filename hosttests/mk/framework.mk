@@ -152,3 +152,5 @@ LINK_GROUP_timekeeping := $(TEST_BLD)/timekeeping_production.o
 # itimer pure math helpers (header-only)
 LINK_CFLAGS_itimer-math = -I$(TESTS_DIR)/kernel/include $(LIBC_INC) $(FRAMEWORK_INC)
 LINK_GROUP_itimer-math :=
+
+LINK_GROUP_init-backoff :=
