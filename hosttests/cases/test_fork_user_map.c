@@ -422,20 +422,19 @@ static const char *find_from(const char *start, const char *end,
                              const char *needle);
 static void test_fork_rejections_and_vma_copy_order(void)
 {
-    TEST_SUITE("do_fork source — ring0/no-root rejected, VMA copy before tables");
+    TEST_SUITE("arch_fork source — ring0/no-root rejected, VMA copy before tables");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
     const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");
     assert_not_null(fn_end);
 
-    /* fork_mm_copy copies the VMA metadata BEFORE pass 1 — the
+    /* x86_fork_clone_mm copies the VMA metadata BEFORE pass 1 — the
      * failable metadata phases all run before any leaf work or
      * parent PTE mutation. */
     const char *vma_copy = find_from(fn, fn_end,
@@ -451,27 +450,27 @@ static void test_fork_rejections_and_vma_copy_order(void)
     assert_not_null(layout);
     assert_true(layout < vma_copy);
 
-    /* do_fork: no post-hoc VMA copy (the old call site is gone). */
-    const char *dofork = strstr(src, "uint64_t do_fork(");
-    assert_not_null(dofork);
-    const char *dofork_end = find_from(dofork, end,
-        "\n// ── Kernel-thread API");
-    assert_not_null(dofork_end);
-    assert_null(find_from(dofork, dofork_end, "fork_vma_copy("));
+    /* arch_fork_validate: ring0 fork rejected; user fork without a valid
+     * parent root rejected with -EINVAL. */
+    const char *val = strstr(src, "int arch_fork_validate(");
+    assert_not_null(val);
+    const char *val_end = strstr(val, "\n}\n");
+    assert_not_null(val_end);
+    assert_not_null(find_from(val, val_end, "(regs->cs & 3) != 3"));
+    assert_not_null(find_from(val, val_end, "!parent->mm || !parent->mm->pgdir"));
+    assert_not_null(find_from(val, val_end, "return -EINVAL;"));
 
-    /* ring0 fork rejected; user fork without a valid parent root
-     * rejected — both land in the shared unpublished-task rollback. */
-    assert_not_null(find_from(dofork, dofork_end,
-                              "rejected — ring0 fork"));
-    assert_not_null(find_from(dofork, dofork_end,
-                              "rejected — no valid user root"));
-    assert_not_null(find_from(dofork, dofork_end, "fail_unpublished:"));
-
-    /* No shared-mm fallback wording left in do_fork. */
-    assert_null(find_from(dofork, dofork_end, "sharing mm"));
+    /* arch_fork_clone: delegates to x86_fork_clone_mm, no post-hoc VMA copy,
+     * and no shared-mm fallback wording anywhere in fork.c. */
+    const char *clone = strstr(src, "int arch_fork_clone(");
+    assert_not_null(clone);
+    const char *clone_end = strstr(clone, "\n}\n");
+    assert_not_null(clone_end);
+    assert_not_null(find_from(clone, clone_end, "x86_fork_clone_mm("));
+    assert_null(find_from(clone, clone_end, "fork_vma_copy("));
+    assert_null(find_from(src, end, "sharing mm"));
 
     free(src);
-    (void)end;
 }
 
 /* ── Source scan: retirement and fatal-signal ordering contracts
@@ -749,7 +748,7 @@ static const char *find_from(const char *start, const char *end,
 
 static void test_fork_mm_copy_source_layout(void)
 {
-    TEST_SUITE("task.c source — fork_mm_copy / do_fork are reachable");
+    TEST_SUITE("fork.c source — x86_fork_clone_mm / sched_fork are reachable");
 
     /* Smoke test: the production functions exist at the expected
      * signature. */
@@ -757,45 +756,35 @@ static void test_fork_mm_copy_source_layout(void)
     char *src = slurp_task_c(&len);
     assert_not_null(src);
 
-    assert_not_null(strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)"));
-    assert_not_null(strstr(src,
-        "uint64_t do_fork(pt_regs_t *regs, uint64_t clone_flags"));
+    assert_not_null(strstr(src, "static int x86_fork_clone_mm("));
+    assert_not_null(strstr(src, "int arch_fork_validate("));
+    assert_not_null(strstr(src, "int arch_fork_clone("));
 
+    char *common = slurp_kernel_source("kernel/sched/fork.c");
+    assert_not_null(common);
+    assert_not_null(strstr(common, "int64_t sched_fork(void *arch_frame)"));
+
+    free(common);
     free(src);
 }
 
 static void test_fork_mm_copy_no_pmd_share_fallback(void)
 {
-    TEST_SUITE("fork_mm_copy — no PMD-share fallback (child_pmd[l2] = pmde)");
+    TEST_SUITE("x86_fork_clone_mm — no PMD-share fallback (child_pmd[l2] = pmde)");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
 
-    /* Bounded to the fork_mm_copy body. */
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    /* Bounded to the x86_fork_clone_mm body. */
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");   /* matches the body's closing brace */
     assert_not_null(fn_end);
 
-    /* The PMD-share fallback used to be the OOM response for the
-     * 4 KiB PTE alloc — explicitly:
-     *   child_pmd[l2] = pmde;  // OOM: share PDE
-     * It must NOT appear inside fork_mm_copy anymore (brief:
-     *   "remove the child_pmd[l2] = pmde; fallback").  The
-     * genuine VMA_IO-huge-page share at line 2041 (no OOM
-     * context, just `if (vm && (vm->vm_flags & VMA_IO))`) is
-     * correct and must remain — the search below keys on the
-     * OOM-comment marker. */
     const char *hit = find_from(fn, fn_end,
                                 "child_pmd[l2] = pmde;  // OOM: share PDE");
     assert_null(hit);
-    /* Defence-in-depth: a generic `child_pmd[l2] = pmde;` line
-     * inside an `if (!child_pte)` block (the 4 KiB OOM context)
-     * must NOT appear.  The VMA_IO huge-page branch is gated on
-     * VMA_IO, not on !child_pte, so this discriminates correctly. */
     const char *four_k_block = find_from(fn, fn_end, "if (!child_pte)");
     if (four_k_block) {
         assert_null(find_from(four_k_block, fn_end,
@@ -807,524 +796,279 @@ static void test_fork_mm_copy_no_pmd_share_fallback(void)
 
 static void test_fork_mm_copy_huge_leaf_codec_callsites(void)
 {
-    TEST_SUITE("fork_mm_copy — 2 MiB copy/rollback go through x86_pte_2m codecs");
+    TEST_SUITE("x86_fork_clone_mm — 2 MiB copy goes through x86_pte_2m codecs");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");
     assert_not_null(fn_end);
 
-    /* PTE permissions plan Task 1: the huge-page eager copy must
-     * build the child leaf with the 2 MiB codec (PA + full attribute
-     * half, NX/PAT preserved), and the rollback path must extract
-     * the child leaf's PA with x86_pte_2m_pa — never PAGE_2M_MASK,
-     * which lets NX (bit 63) ride along with the PA. */
     assert_not_null(find_from(fn, fn_end,
                               "x86_pte_2m_make(s->phy_address"));
     assert_not_null(find_from(fn, fn_end,
                               "x86_pte_2m_flags(pmde)"));
     assert_not_null(find_from(fn, fn_end,
-                              "uint64_t phys = x86_pte_2m_pa(pmde);"));
-    /* The raw-mask forms are banned inside fork_mm_copy. */
+                              "x86_pte_2m_pa(pmde)"));
+    /* The raw-mask forms are banned inside x86_fork_clone_mm. */
     assert_null(find_from(fn, fn_end, "pmde & PAGE_2M_MASK"));
     assert_null(find_from(fn, fn_end, "pmde & ~PAGE_2M_MASK"));
 
-    (void)end;
     free(src);
 }
 
 static void test_fork_mm_copy_elf_leaf_private_copy(void)
 {
-    TEST_SUITE("fork_mm_copy — ELF/RO 4 KiB leaf path: alloc + copy (no COW)");
+    TEST_SUITE("x86_fork_clone_mm — ELF/RO 4 KiB leaf path: alloc + copy (no COW)");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");
     assert_not_null(fn_end);
 
-    /* The 4 KiB leaf path (non-PAGE_HUGE) must do an alloc +
-     * memcpy to give the child a PRIVATE physical page (the
-     * brief mandates "private physical pages" for 4 KiB leaves
-     * whose source PTE is not writable).  Without alloc +
-     * memcpy the child would inherit the parent's phys via a
-     * shared PTE — exactly the bug the brief is hardening
-     * against.  We accept either libc memcpy or inline asm. */
     const char *alloc_4k = find_from(fn, fn_end, "alloc_4k_page");
     assert_not_null(alloc_4k);
-    /* The 4 KiB alloc must come AFTER the page-table calloc
-     * block (calloc for the PTE table, alloc_4k_page for the
-     * phys).  The first calloc within fork_mm_copy is the PTE
-     * table; alloc_4k_page must appear at least once after
-     * that. */
     const char *first_calloc = find_from(fn, fn_end, "calloc(1, PAGE_4K_SIZE)");
     assert_not_null(first_calloc);
-    /* Find alloc_4k_page AFTER first_calloc. */
     const char *alloc_after = find_from(first_calloc, fn_end, "alloc_4k_page");
     assert_not_null(alloc_after);
 
-    /* alloc_4k_page is followed by a copy of the parent's phys
-     * into the child's phys (memcpy or inline rep movsb). */
     const char *copy = find_from(alloc_after, fn_end, "memcpy(");
     const char *inline_copy = find_from(alloc_after, fn_end, "rep movsb");
     assert_true(copy != NULL || inline_copy != NULL);
 
     free(src);
-    (void)end;
 }
 
 static void test_fork_mm_copy_writable_leaf_uses_cow(void)
 {
-    TEST_SUITE("fork_mm_copy — writable VMA 4 KiB leaf: COW on both parent + child");
+    TEST_SUITE("x86_fork_clone_mm — writable VMA 4 KiB leaf: COW on both parent + child");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");
     assert_not_null(fn_end);
 
-    /* The writable-leaf path mutates the parent PTE (R/W → R/O
-     * + PAGE_COW) and adds a cow ref for the child. */
     assert_not_null(find_from(fn, fn_end, "PAGE_COW"));
-    assert_not_null(find_from(fn, fn_end, "page_cow_get"));
+    assert_not_null(find_from(fn, fn_end, "pmm_cow_acquire"));
 
     free(src);
-    (void)end;
 }
 
 static void test_fork_mm_copy_stack_eager_huge(void)
 {
-    TEST_SUITE("fork_mm_copy — stack eager huge-page copy retained");
+    TEST_SUITE("x86_fork_clone_mm — stack eager huge-page copy retained");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");
     assert_not_null(fn_end);
 
-    /* The PAGE_HUGE branch is preserved (eager copy of the user
-     * stack 2 MiB page) — PAGE_HUGE must be referenced, and the
-     * alloc_pages/ZONE_NORMAL/1 path (the 2 MiB huge-page alloc)
-     * must still appear. */
     assert_not_null(find_from(fn, fn_end, "PAGE_HUGE"));
     assert_not_null(find_from(fn, fn_end, "alloc_pages"));
     assert_not_null(find_from(fn, fn_end, "ZONE_NORMAL"));
 
     free(src);
-    (void)end;
 }
 
 static void test_fork_mm_copy_staged_ordering(void)
 {
-    TEST_SUITE("fork_mm_copy — staged ordering: child allocs first, parent changes second");
+    TEST_SUITE("x86_fork_clone_mm — staged ordering: child allocs first, parent changes second");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
+    const char *fn = strstr(src, "static int x86_fork_clone_mm(");
     assert_not_null(fn);
     const char *fn_end = strstr(fn, "\n}\n");
     assert_not_null(fn_end);
 
-    /* The brief mandates:
-     *   "Stage child VMA/page tables and all failing allocations
-     *    BEFORE changing parent writable PTEs or adding COW refs.
-     *    Commit parent changes in a bounded no-failure phase.
-     *    Flush affected TLB entries."
-     *
-     * Operational proxies:
-     *   - The local CR3 reload (flush_tlb) must run inside
-     *     fork_mm_copy, AFTER the parent PTE changes (the
-     *     parent root is single-task owned — a local reload is
-     *     the complete sync; unmap/TLB ownership plan).
-     *   - The body's first call to page_cow_get (which mutates
-     *     the parent refcount) must come AFTER at least one
-     *     child allocation (calloc for PTE tables / PUD / PMD,
-     *     or alloc_4k_page for 4 KiB leaves, or alloc_pages
-     *     for the eager huge-page).  All "child phys" allocs
-     *     come before any parent PTE mutation / COW ref bump. */
-    const char *tlb = strstr(fn, "flush_tlb");
+    const char *tlb = find_from(fn, fn_end, "flush_tlb");
     assert_not_null(tlb);
     assert_true(tlb < fn_end);
 
-    /* Find the FIRST page_cow_get (parent PTE mutation). */
-    const char *first_cow_get = find_from(fn, fn_end, "page_cow_get");
-    assert_not_null(first_cow_get);
+    /* Pass 2 first-share parent PTE demotion + pmm_cow_acquire(fc->pa, true)
+     * must follow Pass 1 child allocations and precede flush_tlb. */
+    const char *pass2 = find_from(fn, fn_end, "Pass 2");
+    assert_not_null(pass2);
+    const char *first_cow_acquire = find_from(pass2, fn_end, "pmm_cow_acquire");
+    assert_not_null(first_cow_acquire);
 
-    /* Find ANY child allocation before first_cow_get.  Either:
-     *   - calloc(1, PAGE_4K_SIZE) (PUD / PMD / PTE tables), or
-     *   - alloc_4k_page (4 KiB leaf — added in Task 6), or
-     *   - alloc_pages (2 MiB stack — eager huge-page copy).
-     * The first child allocation MUST be strictly before the
-     * first parent PTE mutation. */
-    const char *first_calloc = find_from(fn, first_cow_get, "calloc(1, PAGE_4K_SIZE)");
-    const char *first_4k = find_from(fn, first_cow_get, "alloc_4k_page");
-    const char *first_2m = find_from(fn, first_cow_get, "alloc_pages");
+    const char *first_calloc = find_from(fn, first_cow_acquire, "calloc(1, PAGE_4K_SIZE)");
+    const char *first_4k = find_from(fn, first_cow_acquire, "alloc_4k_page");
+    const char *first_2m = find_from(fn, first_cow_acquire, "alloc_pages");
     assert_true(first_calloc != NULL ||
                 first_4k != NULL ||
                 first_2m != NULL);
 
-    /* The flush runs AFTER any parent PTE mutation
-     * (page_cow_get on the parent's PTE — i.e. after the
-     * "commit parent changes" phase, reloading CR3 locally). */
-    assert_true(first_cow_get < tlb);
+    assert_true(first_cow_acquire < tlb);
 
     free(src);
-    (void)end;
 }
 
 static void test_do_fork_no_whole_mm_share_fallback(void)
 {
-    TEST_SUITE("do_fork — no whole-mm-share fallback (only on !tsk->mm branch)");
+    TEST_SUITE("arch_fork — no whole-mm-share fallback");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
     const char *end = src + len;
 
-    /* The pre-existing fallback (brief: "remove the fork: ...
-     * falling back to shared mm fallback in do_fork") lived
-     * INSIDE the `if (!tsk->mm)` branch (the post-fork_mm_copy
-     * failure branch).  It used to do:
-     *   tsk->mm = current->mm;
-     *   thd->cr3 = current->thread->cr3;
-     * After removal, the failure branch must contain a clean
-     * release path and a -ENOMEM return.  The initial
-     * `tsk->mm = current->mm;` (BEFORE fork_mm_copy is called)
-     * is legitimate and stays. */
-    const char *fn = strstr(src,
-        "uint64_t do_fork(pt_regs_t *regs, uint64_t clone_flags");
-    assert_not_null(fn);
-    const char *fn_end = strstr(fn, "\n}\n");
-    assert_not_null(fn_end);
+    const char *clone = strstr(src, "int arch_fork_clone(");
+    assert_not_null(clone);
+    const char *clone_end = strstr(clone, "\n}\n");
+    assert_not_null(clone_end);
 
-    /* Bounded search: the `if (!tsk->mm)` block — the post-
-     * fork_mm_copy failure branch.  Neither the share-the-mm
-     * writes nor the legacy debug print must appear in this
-     * block.  The null_branch ends at the next `}` at the same
-     * indentation as the `if (!tsk->mm) {` opening.  In the
-     * source the `if (!tsk->mm)` line is indented 12 spaces,
-     * so its closing `}` is also at 12 spaces.  We accept any
-     * of 8/12/20-space close braces to be tolerant of future
-     * re-formatting. */
-    const char *null_branch = find_from(fn, fn_end, "if (!tsk->mm)");
-    assert_not_null(null_branch);
-    const char *candidates[] = {
-        "\n            }\n",   /* 12-space close — current code */
-        "\n        }\n",      /* 8-space close  — alt format  */
-        "\n                    }\n", /* 20-space — alt */
-    };
-    const char *null_branch_end = NULL;
-    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
-        null_branch_end = find_from(null_branch, fn_end, candidates[i]);
-        if (null_branch_end) break;
-    }
-    if (!null_branch_end) null_branch_end = fn_end;
+    assert_null(find_from(clone, clone_end, "tsk->mm = parent->mm"));
+    assert_null(find_from(clone, clone_end, "tsk->mm = current->mm"));
+    assert_null(find_from(clone, clone_end, "cr3 = current->thread->cr3"));
 
-    const char *hit;
-    /* Search for the EXACT code form (newline-terminated, no
-     * `* ` comment prefix) — comments in the surrounding doc
-     * may legitimately quote the pattern (e.g. "the pre-existing
-     * tsk->mm = current->mm; thd->cr3 = ...").  The real code
-     * forms are bare statements on their own line. */
-    hit = find_from(null_branch, null_branch_end,
-                   "\n            tsk->mm = current->mm;");
-    if (!hit) hit = find_from(null_branch, null_branch_end,
-                              "\n        tsk->mm = current->mm;");
-    assert_null(hit);
-    hit = find_from(null_branch, null_branch_end,
-                    "\n            thd->cr3 = current->thread->cr3;");
-    if (!hit) hit = find_from(null_branch, null_branch_end,
-                              "\n        thd->cr3 = current->thread->cr3;");
-    assert_null(hit);
-    /* (The legacy `debug_task("fork: ... falling back to shared
-     * mm")` print is gone too — the doc comment quotes the
-     * legacy pattern for context, so we don't assert on the
-     * exact string here; the two bare-statement checks above
-     * are sufficient.) */
+    const char *prep = strstr(src, "int arch_fork_prepare_child(");
+    assert_not_null(prep);
+    const char *prep_end = strstr(prep, "\n}\n");
+    assert_not_null(prep_end);
+    assert_not_null(find_from(prep, prep_end, "tsk->mm = child->mm;"));
+    assert_not_null(find_from(prep, prep_end, "tsk->thread->cr3 = (uint64_t)child->mm->pgdir;"));
+    assert_null(find_from(prep, prep_end, "parent->mm"));
 
-    free(src);
     (void)end;
+    free(src);
 }
 
 static void test_do_fork_releases_task_on_oom(void)
 {
-    TEST_SUITE("do_fork — on fork_mm_copy NULL return: -ENOMEM, task released");
+    TEST_SUITE("sched_fork / arch_fork — OOM & publish-failure rollback");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    const char *fn = strstr(src,
-        "uint64_t do_fork(pt_regs_t *regs, uint64_t clone_flags");
-    assert_not_null(fn);
-    const char *fn_end = strstr(fn, "\n}\n");
-    assert_not_null(fn_end);
+    const char *clone_mm = strstr(src, "static int x86_fork_clone_mm(");
+    assert_not_null(clone_mm);
+    const char *clone_mm_end = strstr(clone_mm, "\n}\n");
+    assert_not_null(clone_mm_end);
+    assert_not_null(find_from(clone_mm, clone_mm_end, "fail_locked:"));
+    assert_not_null(find_from(clone_mm, clone_mm_end, "x86_fork_rollback_mm("));
 
-    /* The brief mandates: "child OOM returns NULL → do_fork
-     * releases task resources → returns -ENOMEM".  The rollback is
-     * the shared fail_unpublished path: every rejection (ring0,
-     * root-less parent, fork_mm_copy OOM) lands there, and it frees
-     * the task union / kernel stack (raw_alloc = ... = tsk->
-     * stack_alloc_base) and the thread struct (thd), then returns
-     * the negative error.  do_fork MUST NOT touch tsk->mm =
-     * current->mm after the fork_mm_copy call point. */
+    const char *clone = strstr(src, "int arch_fork_clone(");
+    assert_not_null(clone);
+    const char *clone_end = strstr(clone, "\n}\n");
+    assert_not_null(clone_end);
+    const char *pub = find_from(clone, clone_end, "publish(ctx, &child)");
+    assert_not_null(pub);
+    assert_not_null(find_from(pub, clone_end, "x86_fork_rollback_mm("));
+    assert_not_null(find_from(pub, clone_end, "return rc;"));
 
-    /* The rollback is bounded from the fail_unpublished label to
-     * the end of do_fork. */
-    const char *null_branch = find_from(fn, fn_end, "fail_unpublished:");
-    assert_not_null(null_branch);
-    const char *null_branch_end = fn_end;
+    const char *discard = strstr(src, "void arch_fork_discard_child(");
+    assert_not_null(discard);
+    const char *discard_end = strstr(discard, "\n}\n");
+    assert_not_null(discard_end);
+    assert_not_null(find_from(discard, discard_end, "kfree(tsk->fpu_save);"));
+    assert_not_null(find_from(discard, discard_end, "tsk->mm = NULL;"));
 
-    /* The branch must free every resource do_fork allocated:
-     * tsk->stack_alloc_base (the raw_alloc buffer holding the
-     * task union + kernel stack — the canonical owner), thd,
-     * the fpu_save area, and any files-table reference. */
-    assert_not_null(find_from(null_branch, null_branch_end,
-                              "kfree(tsk->stack_alloc_base)"));
-    assert_not_null(find_from(null_branch, null_branch_end, "kfree(thd)"));
-    assert_not_null(find_from(null_branch, null_branch_end,
-                              "kfree(tsk->fpu_save)"));
-    assert_not_null(find_from(null_branch, null_branch_end,
-                              "files_unpin"));
-    /* And it must remove the child from the task list (so
-     * init's waitpid loop cannot reach it). */
-    assert_not_null(find_from(null_branch, null_branch_end, "list_del"));
+    char *common = slurp_kernel_source("kernel/sched/fork.c");
+    assert_not_null(common);
+    const char *sched_pub = strstr(common, "static int sched_fork_publish(");
+    assert_not_null(sched_pub);
+    const char *sched_pub_end = strstr(sched_pub, "\n}\n");
+    assert_not_null(sched_pub_end);
+    assert_not_null(find_from(sched_pub, sched_pub_end, "files_unpin(child_files);"));
+    assert_not_null(find_from(sched_pub, sched_pub_end, "sched_fork_release_mask("));
 
-    /* The negative error is returned on the failure path (fork_err
-     * carries -EINVAL for the rejections, -ENOMEM for OOM). */
-    assert_not_null(find_from(null_branch, null_branch_end,
-                              "return (uint64_t)fork_err;"));
-    assert_not_null(find_from(fn, null_branch, "int fork_err = -ENOMEM;"));
-
-    /* The branch MUST NOT silently fall back to a shared parent
-     * mm (already covered by test_do_fork_no_whole_mm_share_
-     * fallback, but pinned here too — and now bounded to the
-     * failure block, so the legitimate initial
-     * `tsk->mm = current->mm;` outside doesn't trip us).  Same
-     * newline-terminated form as the no-fallback check above —
-     * the surrounding doc-comment quotes the legacy form
-     * explicitly, so plain substring matching trips us. */
-    const char *hit2;
-    hit2 = find_from(null_branch, null_branch_end,
-                     "\n            tsk->mm = current->mm;");
-    if (!hit2) hit2 = find_from(null_branch, null_branch_end,
-                                "\n        tsk->mm = current->mm;");
-    assert_null(hit2);
-    hit2 = find_from(null_branch, null_branch_end,
-                     "\n            thd->cr3 = current->thread->cr3;");
-    if (!hit2) hit2 = find_from(null_branch, null_branch_end,
-                                "\n        thd->cr3 = current->thread->cr3;");
-    assert_null(hit2);
-
+    free(common);
     free(src);
-    (void)end;
 }
-
-/* ────────────────────────────────────────────────────────────────
- *  Suite 4: fork_mm_copy rollback invariants (Task 6 review)
- *
- *  The `fail:` rollback in fork_mm_copy must:
- *    - Bug A1: NOT free huge-page phys when the entry was a
- *      VMA_IO share (parent's MMIO PMD; pass 1 set
- *      child_pmd[l2] = pmde without alloc).
- *    - Bug A2: NOT free 4 KiB phys for an already-COW PTE
- *      (fork-of-fork shape); must instead balance the pass-1
- *      page_cow_get with page_cow_put so the shared phys
- *      stays alive for parent + any siblings.
- *
- *  Verified via source-level inspection of kernel/sched/task.c
- *  (same Strategy C as the rest of the fork_mm_copy tests —
- *  fork_mm_copy is `static`, and its rollback references
- *  Phy_to_2M_Page / free_pages which the host can't link).
- * ──────────────────────────────────────────────────────────────── */
 
 static void test_fork_mm_copy_fail_keeps_vmio_huge_intact(void)
 {
-    TEST_SUITE("fork_mm_copy rollback — VMA_IO huge PMD is not freed (Bug A1)");
+    TEST_SUITE("x86_fork_clone_mm / rollback — VMA_IO huge PMD is not freed");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    /* The rollback lives inside the `fail:` block of
-     * fork_mm_copy.  Locate it by the unique "fail:" label
-     * that follows the staging pass 2. */
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
-    assert_not_null(fn);
-    const char *fn_end = strstr(fn, "\n}\n");
-    assert_not_null(fn_end);
-    /* The `fail:` label appears after the staged success
-     * path; locate it directly to bound the rollback walk. */
-    const char *fail_label = strstr(fn, "\nfail:");
-    assert_not_null(fail_label);
-    const char *fail_block_end = fn_end;
-    /* Sub-region: from fail_label to fn_end. */
+    const char *clone_mm = strstr(src, "static int x86_fork_clone_mm(");
+    assert_not_null(clone_mm);
+    const char *clone_mm_end = strstr(clone_mm, "\n}\n");
+    assert_not_null(clone_mm_end);
 
-    /* Bug A1: the rollback's huge-page branch must consult
-     * the parent's VMA flags for the 2 MiB VA and SKIP the
-     * free_pages call when the region is VMA_IO.  Pass 1's
-     * huge-page branch shares the parent's MMIO PMD with
-     * child_pmd[l2] = pmde — no allocation.  The rollback
-     * must not free that phys.
-     *
-     * Concrete check (textual, in the rollback's huge-page
-     * branch): vm_area_lookup must be called, and the VMA_IO check
-     * must appear BEFORE the free_pages call. */
-    const char *huge = find_from(fail_label, fail_block_end,
-        "if (pmde & PAGE_HUGE) {");
+    /* VMA_IO 2 MiB and 4 KiB leaves are borrowed without allocating private
+     * pages or recording COW/private-2M entries. */
+    const char *huge = find_from(clone_mm, clone_mm_end, "if (pmde & PAGE_HUGE) {");
     assert_not_null(huge);
-    const char *free_pages_call = find_from(huge, fail_block_end,
-        "free_pages(p, 1)");
-    assert_not_null(free_pages_call);
-    /* vm_area_lookup must appear inside the huge-page branch and
-     * BEFORE the free_pages call. */
-    const char *vm_find = find_from(huge, free_pages_call,
-        "vm_area_lookup(parent_mm, vaddr_2m)");
-    assert_not_null(vm_find);
-    /* VMA_IO must be checked BEFORE the free_pages call too. */
-    const char *vm_io_check = find_from(huge, free_pages_call,
-        "vm_flags & VMA_IO");
-    assert_not_null(vm_io_check);
-    /* And vm_find must be checked before free_pages. */
-    assert_true(vm_find < free_pages_call);
-    assert_true(vm_io_check < free_pages_call);
+    const char *vmio_2m = find_from(huge, clone_mm_end, "vm->vm_flags & VMA_IO");
+    assert_not_null(vmio_2m);
+    const char *alloc_2m = find_from(huge, clone_mm_end, "alloc_pages(ZONE_NORMAL, 1, 0)");
+    assert_not_null(alloc_2m);
+    assert_true(vmio_2m < alloc_2m);
 
-    /* Defence-in-depth: the rollback must NOT have an
-     * unconditional `free_pages(p, 1)` directly under
-     * `if (pmde & PAGE_HUGE)` without a VMA_IO guard.  We
-     * verify by looking for the exact pattern that would be
-     * a regression — if VMIO wasn't special-cased, the huge
-     * branch would look like:
-     *     if (pmde & PAGE_HUGE) {
-     *         free_pages(p, 1);    <-- this is OK only when guarded
-     *     }
-     * We accept the call as long as the vm_area_lookup + VMA_IO check
-     * precede it (already checked above). */
-
-    /* Also: the parent's 2 MiB VA computation
-     * `vaddr_2m = ((uint64_t)l4 << 39) | ((uint64_t)l3 << 30) |
-     * ((uint64_t)l2 << 21)` must appear inside the huge-page
-     * branch so the vm_area_lookup lookup targets the right VA. */
-    const char *vaddr_calc = find_from(huge, free_pages_call,
-        "vaddr_2m = ((uint64_t)l4 << 39)");
-    assert_not_null(vaddr_calc);
+    /* Rollback frees child->mm VMAs and child->pgd via vmm_free_user_map. */
+    const char *rb = strstr(src, "static void x86_fork_rollback_mm(");
+    assert_not_null(rb);
+    const char *rb_end = strstr(rb, "\n}\n");
+    assert_not_null(rb_end);
+    assert_not_null(find_from(rb, rb_end, "vma_free_all(child->mm)"));
+    assert_not_null(find_from(rb, rb_end, "vmm_free_user_map(child->pgd)"));
 
     free(src);
-    (void)end;
 }
 
 static void test_fork_mm_copy_fail_keeps_cow_share_intact(void)
 {
-    TEST_SUITE("fork_mm_copy rollback — already-COW 4 KiB leaf: page_cow_put (Bug A2)");
+    TEST_SUITE("x86_fork_rollback_mm — COW shares restored/released before pgd free");
 
     size_t len;
     char *src = slurp_task_c(&len);
     assert_not_null(src);
-    const char *end = src + len;
 
-    /* Locate the rollback block. */
-    const char *fn = strstr(src,
-        "static mm_t *fork_mm_copy(mm_t *parent_mm, uint64_t *cr3_out)");
-    assert_not_null(fn);
-    const char *fn_end = strstr(fn, "\n}\n");
-    assert_not_null(fn_end);
-    const char *fail_label = strstr(fn, "\nfail:");
-    assert_not_null(fail_label);
-    const char *fail_block_end = fn_end;
+    const char *rb = strstr(src, "static void x86_fork_rollback_mm(");
+    assert_not_null(rb);
+    const char *rb_end = strstr(rb, "\n}\n");
+    assert_not_null(rb_end);
 
-    /* Bug A2: the rollback's 4 KiB leaf branch (else of the
-     * huge-page if) must check PAGE_COW BEFORE the
-     * free_4k_page call.  For an already-COW PTE (fork-of-fork
-     * shape), pass 1 added one ref via page_cow_get; the
-     * rollback must balance that with page_cow_put and skip
-     * the free (the shared phys stays alive for parent +
-     * siblings).  Without the PAGE_COW check, the rollback
-     * frees the shared phys out from under every other
-     * reference holder and leaves the refcount unbalanced.
-     *
-     * Concrete check (textual): inside the `else` branch
-     * (4 KiB PTE table path), the `page_cow_put` call must
-     * appear, AND the
-     *   `if ((pte & PAGE_VALID) && ... && !is_vmio)`
-     * guard must include a `is_cow` (PAGE_COW) branch that
-     * routes to page_cow_put instead of free_4k_page. */
-    const char *non_huge = find_from(fail_label, fail_block_end,
-        "} else {");
-    assert_not_null(non_huge);
-    /* The first `} else {` after fail_label is the inner
-     * 4 KiB branch (the huge/else at the PMD level). */
-    const char *inner_else = non_huge;
-    /* The PAGE_COW check must appear inside the 4 KiB
-     * branch BEFORE any free_4k_page. */
-    const char *cow_check = find_from(inner_else, fail_block_end,
-        "PAGE_COW");
-    assert_not_null(cow_check);
-    /* page_cow_put must appear inside the 4 KiB branch. */
-    const char *cow_put = find_from(inner_else, fail_block_end,
-        "page_cow_put");
-    assert_not_null(cow_put);
-    /* The structure: the rollback branches on PAGE_COW to
-     * either page_cow_put (balance the ref) or free_4k_page
-     * (genuinely private copy).  The branching pattern must
-     * be: PAGE_COW < page_cow_put (so the COW branch uses
-     * page_cow_put) and PAGE_COW < free_4k_page (so the
-     * non-COW branch uses free_4k_page).  The current order
-     * also has the PAGE_COW check before the free. */
-    const char *free_4k = find_from(inner_else, fail_block_end,
-        "free_4k_page(");
+    const char *first_loop = find_from(rb, rb_end, "child->first_cow_head");
+    assert_not_null(first_loop);
+    const char *restore_parent = find_from(first_loop, rb_end, "*e->parent_pte = e->orig_parent_pte;");
+    assert_not_null(restore_parent);
+    const char *clear_child1 = find_from(first_loop, rb_end, "*e->child_pte = 0;");
+    assert_not_null(clear_child1);
+    const char *rel1 = find_from(first_loop, rb_end, "pmm_cow_release(e->pa, &last)");
+    assert_not_null(rel1);
+
+    const char *exist_loop = find_from(rb, rb_end, "child->existing_cow_head");
+    assert_not_null(exist_loop);
+    const char *clear_child2 = find_from(exist_loop, rb_end, "*e->child_pte = 0;");
+    assert_not_null(clear_child2);
+    const char *rel2 = find_from(exist_loop, rb_end, "pmm_cow_release(e->pa, &last)");
+    assert_not_null(rel2);
+    const char *free_4k = find_from(exist_loop, rb_end, "free_4k_page(e->pa)");
     assert_not_null(free_4k);
-    assert_true(cow_check < cow_put);
-    assert_true(cow_check < free_4k);
+    assert_true(clear_child2 < rel2);
+    assert_true(rel2 < free_4k);
 
-    /* Defence-in-depth: free_4k_page MUST be inside an
-     * `else` (or equivalent) of the PAGE_COW branch so the
-     * COW case can never hit it.  The simplest check:
-     * between cow_check and free_4k the string "if (is_cow)"
-     * (or equivalent) must appear. */
-    const char *is_cow_branch = find_from(cow_check, free_4k,
-                                        "is_cow");
-    assert_not_null(is_cow_branch);
-
-    /* Also: the placeholder (pte == PAGE_VALID) and VMA_IO
-     * guards are still in place from the original Task 6
-     * rollback — keep them pinned too. */
-    const char *placeholder_check = find_from(inner_else, fail_block_end,
-        "is_placeholder");
-    assert_not_null(placeholder_check);
-    const char *vmio_check = find_from(inner_else, fail_block_end,
-        "is_vmio");
-    assert_not_null(vmio_check);
+    const char *free_pgd = find_from(rb, rb_end, "vmm_free_user_map(child->pgd)");
+    assert_not_null(free_pgd);
+    assert_true(rel1 < free_pgd);
+    assert_true(rel2 < free_pgd);
 
     free(src);
-    (void)end;
 }
 
 static void test_x86_arch_fork_clone_ownership_and_order(void)

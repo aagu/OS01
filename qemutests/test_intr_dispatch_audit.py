@@ -397,7 +397,7 @@ ffff000040097600 T aarch64_user_vm_fault
 ffff000040097640 T arch_syscall_user_vm
 ffff000040097680 T sys_mm_dispatch
 ffff0000400976a0 T sys_native_fork
-ffff0000400976e0 T arch_syscall_fork
+ffff0000400976e0 T sched_fork
 ffff000040097720 T user_vm_cow_fault
 ffff000040097760 T user_vm_prepare_copy
 ffff0000400977a0 T arch_user_vm_replace_cow
@@ -559,10 +559,10 @@ ffff000040097680 <sys_mm_dispatch>:
 ffff000040097684: 17ffffef     	b	0xffff000040097640 <arch_syscall_user_vm>
 
 ffff0000400976a0 <sys_native_fork>:
-ffff0000400976a4: 9400000f     	bl	0xffff0000400976e0 <arch_syscall_fork>
+ffff0000400976a4: 9400000f     	bl	0xffff0000400976e0 <sched_fork>
 ffff0000400976a8: d65f03c0     	ret
 
-ffff0000400976e0 <arch_syscall_fork>:
+ffff0000400976e0 <sched_fork>:
 ffff0000400976e4: d65f03c0     	ret
 
 ffff000040097720 <user_vm_cow_fault>:
@@ -758,7 +758,7 @@ def _phase2_world():
     block("ret_from_exception", [branch("jmp", "RESTORE_ALL")])
     block("arch_task_prepare_user_entry", ["retq"])
     block("spawn_user_task", [branch("callq", "arch_task_prepare_user_entry"), "retq"])
-    block("do_fork", [branch("callq", "arch_task_prepare_user_entry"), "retq"])
+    block("arch_fork_prepare_child", [branch("callq", "arch_task_prepare_user_entry"), "retq"])
     block("arch_context_run_deferred_work", ["retq"])
     block("arch_context_reschedule_return", ["retq"])
     block("arch_do_signal_delivery", ["retq"])
@@ -1714,10 +1714,10 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
     def test_sys_native_fork_edge_missing_fails(self):
         self.stage_a64(disasm_text=_mutate(
             A64_DISASM, 0xFFFF0000400976A4,
-            "bl\t0xffff0000400976e0 <arch_syscall_fork>", "ret"))
+            "bl\t0xffff0000400976e0 <sched_fork>", "ret"))
         errors = self.audit()
         self.assertTrue(any("sys_native_fork" in e and
-                            "arch_syscall_fork" in e for e in errors),
+                            "sched_fork" in e for e in errors),
                         errors)
 
     def test_copy_prepare_to_cow_edge_missing_fails(self):

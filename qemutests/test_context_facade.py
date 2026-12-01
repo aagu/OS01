@@ -131,23 +131,22 @@ class ContextFacadeTests(unittest.TestCase):
         fork_src = (ROOT / "kernel" / "arch" / "x86_64" / "sched" / "fork.c").read_text(
             encoding="utf-8"
         )
-        fork_fn = _extract_c_function(fork_src, "do_fork")
+        fork_fn = _extract_c_function(fork_src, "arch_fork_prepare_child")
         fork_call_idx = fork_fn.find("arch_task_prepare_user_entry(")
         self.assertNotEqual(
             fork_call_idx,
             -1,
-            "do_fork must call arch_task_prepare_user_entry",
+            "arch_fork_prepare_child must call arch_task_prepare_user_entry",
         )
         rax_zero_idx = fork_fn.find("child_regs->rax = 0")
         self.assertNotEqual(rax_zero_idx, -1)
         self.assertLess(
             rax_zero_idx,
             fork_call_idx,
-            "do_fork must zero child_regs->rax before calling arch_task_prepare_user_entry",
+            "arch_fork_prepare_child must zero child_regs->rax before calling arch_task_prepare_user_entry",
         )
         self.assertIn("PF_KTHREAD", fork_fn)
-        self.assertIn("thd->rip = regs->rip", fork_fn)
-        self.assertIn("thd->rsp =", fork_fn)
+        self.assertIn("tsk->thread->rsp0", fork_fn)
         self.assertNotIn("ret_from_intr", fork_fn)
 
         user_task_src = (

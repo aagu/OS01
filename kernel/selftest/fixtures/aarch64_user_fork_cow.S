@@ -38,6 +38,7 @@
 #define FC_MODE_CLEANUP 1
 #define FC_MODE_ILLEGAL 2
 #define FC_MODE_SHORT   3
+#define FC_MODE_ERRPATH 4
 
 #define FC_MMAP_BASE  0x40000000
 #define FC_HEAP_BASE  0x00402000
@@ -76,7 +77,7 @@
 1:
     svc     #FC_SVC_STAGE
     cmp     x0, #\target
-    b.hs    2f
+    b.ge    2f
     svc     #FC_SVC_YIELD
     add     x24, x24, #1
     FC_LDR64 x25, 200000
@@ -145,6 +146,93 @@ _start:
 
 .Lshort_child:
     FC_EXIT 0x44
+
+#elif USER_FORK_COW_MODE == FC_MODE_ERRPATH
+    /* Wait for kernel worker to bind parent PID, install files_t, and
+     * publish ready stage >= 1.  Unbound callers get -1 (-ENOSYS) which
+     * FC_WAIT rejects via signed b.ge. */
+    FC_WAIT 1
+
+    /* Open an existing file in the selftest rootfs so files_dup() has a
+     * real file_t reference to track across normal/A/B forks. */
+    adr     x0, .Lerr_vfs_path
+    mov     x1, #0
+    FC_SYSCALL SYS_open
+    cmp     x0, #0
+    b.lt    .Lfail
+
+    /* Map two RW private anonymous pages:
+     *   +0x0000: becomes existing-COW after Round 1 normal fork
+     *   +0x1000: written after Round 1 to stay first-share private RW */
+    FC_LDR64 x0, FC_MMAP_BASE
+    mov     x1, #0x2000
+    mov     x2, #FC_PROT_RW
+    mov     x3, #FC_MAP_PRIVATE_ANON
+    mvn     x4, xzr
+    mov     x5, #0
+    FC_SYSCALL SYS_mmap
+    FC_LDR64 x20, FC_MMAP_BASE
+    cmp     x0, x20
+    b.ne    .Lfail
+
+    mov     w1, #0x11
+    str     w1, [x20]
+
+    /* Round 1: normal control fork + witness child */
+    FC_SYSCALL SYS_fork
+    mov     x23, x0
+    cbz     x23, .Lerr_witness
+    cmp     x23, #0
+    b.le    .Lfail
+
+    /* Establish first-share private writable page at +0x1000 */
+    mov     w1, #0x22
+    str     w1, [x20, #0x1000]
+
+    /* Round 2: Fault A (CLONE_A) -> expect -ENOMEM (-12) */
+    FC_SYSCALL SYS_fork
+    mov     x1, #-12
+    cmp     x0, x1
+    b.ne    .Lfail
+    mov     w1, #0x33
+    str     w1, [x20, #0x1000]
+    ldr     w2, [x20, #0x1000]
+    cmp     w2, w1
+    b.ne    .Lfail
+    ldr     w2, [x20]
+    mov     w1, #0x11
+    cmp     w2, w1
+    b.ne    .Lfail
+
+    /* Round 3: Fault B (PUBLISH_B) -> expect -EINVAL (-22) */
+    FC_SYSCALL SYS_fork
+    mov     x1, #-22
+    cmp     x0, x1
+    b.ne    .Lfail
+    mov     w1, #0x44
+    str     w1, [x20, #0x1000]
+    ldr     w2, [x20, #0x1000]
+    cmp     w2, w1
+    b.ne    .Lfail
+    ldr     w2, [x20]
+    mov     w1, #0x11
+    cmp     w2, w1
+    b.ne    .Lfail
+
+    FC_EXIT 0x66
+
+.Lerr_witness:
+    FC_WAIT 2
+    ldr     w1, [x20]
+    mov     w2, #0x11
+    cmp     w1, w2
+    b.ne    .Lfail
+    FC_EXIT 0x55
+
+    .balign 4
+.Lerr_vfs_path:
+    .asciz "/etc/vfs-selftest.txt"
+    .balign 4
 
 #else /* FC_MODE_MAIN */
 

@@ -64,11 +64,6 @@ void arch_syscall_reboot(int cmd)
     while (1) __asm__ __volatile__("hlt");
 }
 
-int64_t arch_syscall_fork(void *arch_frame)
-{
-    return do_fork((pt_regs_t *)arch_frame, 0, 0, 0);
-}
-
 int64_t arch_syscall_exec(void *arch_frame, const char *path,
                           const char *const *argv, const char *const *envp)
 {

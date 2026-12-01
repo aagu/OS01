@@ -51,11 +51,14 @@
 #include <memory/memory.h>
 #include <memory/pmm.h>
 #include <arch/aarch64/user_vm_leaf.h>
+#include <arch/spinlock.h>
+#include <fs/file.h>
 #include <percpu/percpu.h>
 #include <sched/internal.h>
 #include <sched/task.h>
 #include <selftest/aarch64_scheduler.h>
 #include <selftest/aarch64_user_fork_cow.h>
+#include <selftest/fork.h>
 #include <time/timer.h>
 #include <uapi/syscall.h>
 
@@ -67,6 +70,8 @@ extern const char _binary_aarch64_user_fork_cow_illegal_elf_start[];
 extern const char _binary_aarch64_user_fork_cow_illegal_elf_end[];
 extern const char _binary_aarch64_user_fork_cow_short_elf_start[];
 extern const char _binary_aarch64_user_fork_cow_short_elf_end[];
+extern const char _binary_aarch64_user_fork_cow_errpath_elf_start[];
+extern const char _binary_aarch64_user_fork_cow_errpath_elf_end[];
 
 /* The fixture layout (must match aarch64_user_fork_cow.S). */
 #define FC_VA_A UINT64_C(0x40000000)
@@ -80,6 +85,8 @@ extern const char _binary_aarch64_user_fork_cow_short_elf_end[];
 #define FC_STATUS_CLEANUP (UINT64_C(0x33) << 8)
 #define FC_STATUS_SHORT_P (UINT64_C(0x22) << 8)
 #define FC_STATUS_SHORT_C (UINT64_C(0x44) << 8)
+#define FC_STATUS_ERR_P   (UINT64_C(0x66) << 8)
+#define FC_STATUS_ERR_W   (UINT64_C(0x55) << 8)
 #define FC_STATUS_FAULT   ((uint64_t)-EFAULT)
 
 /* ── Observation state ────────────────────────────────────────── */
@@ -109,6 +116,34 @@ static uint64_t g_fork_elr, g_fork_sp, g_parent_root;
 static uint64_t g_child_expected_elr;
 static uint64_t g_parent_A_pa, g_parent_F_pa, g_parent_E_pa;
 static uint64_t g_child_B_pa, g_child_D_pa;
+
+/* Case 4 (errpath A/B + normal control) observation state. */
+struct fc_page_snap {
+    bool present;
+    uint64_t pa;
+    uint64_t flags;
+    int share;
+    uint32_t cow_refs;
+};
+
+static int g_err_parent_pid = -1;
+static int g_err_witness_pid = -1;
+static volatile uint64_t g_err_stage;
+static volatile bool g_err_saw_wait;
+static volatile bool g_err_saw_ready;
+static volatile bool g_err_parent_reaped, g_err_witness_reaped;
+static volatile uint64_t g_err_parent_status, g_err_witness_status;
+static int g_err_round;
+static bool g_err_open_checked;
+static bool g_err_normal_checked;
+static bool g_err_clone_a_checked;
+static bool g_err_publish_b_checked;
+static file_t *g_err_obs_file;
+static uint64_t g_err_snap_root;
+static uint64_t g_err_snap_ttbr0;
+static uint32_t g_err_snap_file_refs;
+static struct fc_page_snap g_err_snap_A;
+static struct fc_page_snap g_err_snap_B;
 
 static void fc_fail(const char *why)
 {
@@ -146,6 +181,64 @@ void aarch64_user_fork_cow_test_reset(void)
     g_child_expected_elr = 0;
     g_parent_A_pa = g_parent_F_pa = g_parent_E_pa = 0;
     g_child_B_pa = g_child_D_pa = 0;
+
+    g_err_parent_pid = g_err_witness_pid = -1;
+    g_err_stage = 0;
+    g_err_saw_wait = g_err_saw_ready = false;
+    g_err_parent_reaped = g_err_witness_reaped = false;
+    g_err_parent_status = g_err_witness_status = 0;
+    g_err_round = 0;
+    g_err_open_checked = false;
+    g_err_normal_checked = false;
+    g_err_clone_a_checked = false;
+    g_err_publish_b_checked = false;
+    g_err_obs_file = NULL;
+    g_err_snap_root = g_err_snap_ttbr0 = 0;
+    g_err_snap_file_refs = 0;
+    memset(&g_err_snap_A, 0, sizeof(g_err_snap_A));
+    memset(&g_err_snap_B, 0, sizeof(g_err_snap_B));
+}
+
+static void fc_snap_page(mm_t *mm, uint64_t va, struct fc_page_snap *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!mm || !mm->pgdir)
+        return;
+    struct user_vm_leaf leaf;
+    if (arch_user_vm_query((uint64_t *)Phy_To_Virt((uintptr_t)mm->pgdir),
+                           va, &leaf) == 0 &&
+        leaf.state == USER_VM_PRESENT) {
+        out->present = true;
+        out->pa = leaf.pa;
+        out->flags = leaf.flags;
+        user_vm_page_t *r = NULL;
+        for (list_t *p = mm->resident_list.next; p; p = p->next) {
+            user_vm_page_t *cand = container_of(p, user_vm_page_t, list);
+            if (cand->va == va) {
+                r = cand;
+                break;
+            }
+        }
+        out->share = r ? (int)r->share : -1;
+        out->cow_refs = page_cow_refs(leaf.pa);
+    }
+}
+
+static bool fc_snap_matches(const struct fc_page_snap *a,
+                            const struct fc_page_snap *b)
+{
+    return a->present == b->present &&
+           a->pa == b->pa &&
+           a->flags == b->flags &&
+           a->share == b->share &&
+           a->cow_refs == b->cow_refs;
+}
+
+static uint64_t fc_read_ttbr0(void)
+{
+    uint64_t v = 0;
+    __asm__ __volatile__("mrs %0, ttbr0_el1" : "=r"(v));
+    return v;
 }
 
 static uint64_t *fc_root(mm_t *mm)
@@ -175,6 +268,26 @@ void aarch64_user_fork_cow_test_syscall_enter(struct pt_regs *regs,
                                               uint64_t nr)
 {
     int pid = fc_task_pid();
+
+    if (nr == SYS_fork && pid == g_err_parent_pid) {
+        mm_t *mm = aarch64_user_current_mm();
+        g_err_snap_root = mm ? (uint64_t)(uintptr_t)mm->pgdir : 0;
+        g_err_snap_ttbr0 = fc_read_ttbr0();
+        fc_snap_page(mm, FC_VA_A, &g_err_snap_A);
+        fc_snap_page(mm, FC_VA_B, &g_err_snap_B);
+        g_err_snap_file_refs = g_err_obs_file
+            ? __atomic_load_n(&g_err_obs_file->refcount, __ATOMIC_ACQUIRE)
+            : 0;
+#ifdef OS01_SELFTEST
+        enum sched_fork_test_point pt = SCHED_FORK_TEST_NONE;
+        if (g_err_round == 1)
+            pt = SCHED_FORK_TEST_CLONE_A;
+        else if (g_err_round == 2)
+            pt = SCHED_FORK_TEST_PUBLISH_B;
+        sched_fork_test_arm((pid_t)pid, pt, 1);
+#endif
+        return;
+    }
 
     if (nr == SYS_fork && pid == g_parent_pid) {
         g_fork_elr = regs->elr_el1;
@@ -237,7 +350,109 @@ void aarch64_user_fork_cow_test_syscall_ret(struct pt_regs *regs,
     (void)regs;
     int pid = fc_task_pid();
 
+    if (pid == g_err_parent_pid && nr == SYS_open) {
+        if (!g_err_saw_wait || !g_err_saw_ready)
+            fc_fail("errpath executed SYS_open before wait+ready stage");
+        if (rc < 0) {
+            fc_fail("errpath SYS_open failed");
+            return;
+        }
+        task_t *cur = current;
+        file_t *f = (cur && cur->files) ? files_get_file(cur->files, (int)rc) : NULL;
+        if (!f) {
+            fc_fail("errpath SYS_open returned fd without file_t");
+            return;
+        }
+        g_err_obs_file = f;
+        g_err_open_checked = true;
+        return;
+    }
+
     if (nr == SYS_fork) {
+        if (pid == g_err_parent_pid) {
+#ifdef OS01_SELFTEST
+            struct sched_fork_test_observation obs;
+            sched_fork_test_disarm(&obs);
+#endif
+            mm_t *mm = aarch64_user_current_mm();
+            uint64_t cur_root = mm ? (uint64_t)(uintptr_t)mm->pgdir : 0;
+            uint64_t cur_ttbr0 = fc_read_ttbr0();
+            if (cur_root != g_err_snap_root || cur_ttbr0 != g_err_snap_ttbr0)
+                fc_fail("errpath parent root/TTBR0 changed across fork");
+
+            struct fc_page_snap post_A, post_B;
+            fc_snap_page(mm, FC_VA_A, &post_A);
+            fc_snap_page(mm, FC_VA_B, &post_B);
+            uint32_t cur_refs = g_err_obs_file
+                ? __atomic_load_n(&g_err_obs_file->refcount, __ATOMIC_ACQUIRE)
+                : 0;
+
+            if (g_err_round == 0) {
+                if (rc <= 0) {
+                    fc_fail("errpath normal control fork failed");
+                } else {
+                    g_err_witness_pid = (int)rc;
+                    if (!post_A.present || post_A.pa != g_err_snap_A.pa ||
+                        post_A.share == USER_VM_PAGE_PRIVATE ||
+                        post_A.cow_refs != 2)
+                        fc_fail("errpath normal control did not establish COW A");
+                    else if (!g_err_obs_file || cur_refs != g_err_snap_file_refs + 1)
+                        fc_fail("errpath normal control did not bump file refcount");
+#ifdef OS01_SELFTEST
+                    else if (obs.hit_count != 0 ||
+                             obs.event_counts[SCHED_FORK_EVENT_COMMIT] != 1 ||
+                             obs.event_counts[SCHED_FORK_EVENT_LIST_INSERT] != 1 ||
+                             obs.event_counts[SCHED_FORK_EVENT_RQ_ENQUEUE] != 1)
+                        fc_fail("errpath normal control publish events mismatch");
+#endif
+                    else
+                        g_err_normal_checked = true;
+                }
+                g_err_round = 1;
+            } else if (g_err_round == 1) {
+                if (rc != -ENOMEM)
+                    fc_fail("errpath fault A did not return -ENOMEM");
+                else if (!fc_snap_matches(&post_A, &g_err_snap_A) ||
+                         !fc_snap_matches(&post_B, &g_err_snap_B))
+                    fc_fail("errpath fault A mutated parent page state");
+                else if (!g_err_obs_file || cur_refs != g_err_snap_file_refs)
+                    fc_fail("errpath fault A leaked file refcount");
+#ifdef OS01_SELFTEST
+                else if (obs.hit_count != 1 ||
+                         obs.event_counts[SCHED_FORK_EVENT_PUBLISH_ENTER] != 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_PID_ALLOCATED] != 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_COMMIT] != 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_LIST_INSERT] != 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_RQ_ENQUEUE] != 0)
+                    fc_fail("errpath fault A publish/event counts non-zero");
+#endif
+                else
+                    g_err_clone_a_checked = true;
+                g_err_round = 2;
+            } else if (g_err_round == 2) {
+                if (rc != -EINVAL)
+                    fc_fail("errpath fault B did not return -EINVAL");
+                else if (!fc_snap_matches(&post_A, &g_err_snap_A) ||
+                         !fc_snap_matches(&post_B, &g_err_snap_B))
+                    fc_fail("errpath fault B mutated parent page state");
+                else if (!g_err_obs_file || cur_refs != g_err_snap_file_refs)
+                    fc_fail("errpath fault B leaked file refcount");
+#ifdef OS01_SELFTEST
+                else if (obs.hit_count != 1 ||
+                         obs.child_pid <= 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_PID_ALLOCATED] != 1 ||
+                         obs.event_counts[SCHED_FORK_EVENT_COMMIT] != 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_LIST_INSERT] != 0 ||
+                         obs.event_counts[SCHED_FORK_EVENT_RQ_ENQUEUE] != 0)
+                    fc_fail("errpath fault B publish/event counts mismatch");
+#endif
+                else
+                    g_err_publish_b_checked = true;
+                g_err_round = 3;
+                g_err_stage = 2;
+            }
+            return;
+        }
         if (pid == g_parent_pid && rc > 0) {
             g_child_pid = (int)rc;
             mm_t *mm = aarch64_user_current_mm();
@@ -415,6 +630,12 @@ void aarch64_user_fork_cow_test_reap(struct task_struct *prev)
     } else if (pid == g_illegal_pid) {
         g_illegal_reaped = true;
         g_illegal_status = status;
+    } else if (pid == g_err_parent_pid) {
+        g_err_parent_reaped = true;
+        g_err_parent_status = status;
+    } else if (g_err_witness_pid >= 0 && pid == g_err_witness_pid) {
+        g_err_witness_reaped = true;
+        g_err_witness_status = status;
     }
 }
 
@@ -424,6 +645,17 @@ int64_t aarch64_user_fork_cow_test_stage_query(void)
     if (pid == g_parent_pid || pid == g_child_pid ||
         pid == g_short_parent_pid || pid == g_short_child_pid)
         return (int64_t)g_stage;
+    if (pid == g_err_parent_pid ||
+        (g_err_witness_pid >= 0 && pid == g_err_witness_pid)) {
+        uint64_t s = __atomic_load_n(&g_err_stage, __ATOMIC_ACQUIRE);
+        if (pid == g_err_parent_pid) {
+            if (s == 0)
+                g_err_saw_wait = true;
+            else
+                g_err_saw_ready = true;
+        }
+        return (int64_t)s;
+    }
     return -1;
 }
 
@@ -467,6 +699,11 @@ static uint64_t fc_worker(uint64_t arg)
         { _binary_aarch64_user_fork_cow_short_elf_start,
           (size_t)(_binary_aarch64_user_fork_cow_short_elf_end -
                    _binary_aarch64_user_fork_cow_short_elf_start) },
+    };
+    const struct aarch64_user_elf_source errpath_catalog[1] = {
+        { _binary_aarch64_user_fork_cow_errpath_elf_start,
+          (size_t)(_binary_aarch64_user_fork_cow_errpath_elf_end -
+                   _binary_aarch64_user_fork_cow_errpath_elf_start) },
     };
 
     aarch64_user_fork_cow_test_reset();
@@ -577,6 +814,93 @@ static uint64_t fc_worker(uint64_t arg)
     else if (g_illegal_status != FC_STATUS_FAULT)
         fc_fail("the illegal write did not exit with -EFAULT");
 
+    /* ── Case 4: error-path A/B + normal control + file ref baseline ─ */
+    g_illegal_pid = -1;
+    g_err_parent_pid = g_err_witness_pid = -1;
+    g_err_stage = 0;
+    g_err_saw_wait = g_err_saw_ready = false;
+    g_err_parent_reaped = g_err_witness_reaped = false;
+    g_err_parent_status = g_err_witness_status = 0;
+    g_err_round = 0;
+    g_err_open_checked = false;
+    g_err_normal_checked = false;
+    g_err_clone_a_checked = false;
+    g_err_publish_b_checked = false;
+    g_err_obs_file = NULL;
+
+    pid = aarch64_user_task_spawn(errpath_catalog, 1, 0, "fork_errpath");
+    if (pid < 0) {
+        fc_fail("spawning the errpath fixture failed");
+        goto done;
+    }
+    __atomic_store_n(&g_err_parent_pid, pid, __ATOMIC_RELEASE);
+
+    /* Observe the pre-release wait before installing files_t and releasing. */
+    {
+        uint64_t wait_dl = jiffies + 500;
+        while (!g_err_saw_wait && jiffies < wait_dl)
+            kthread_yield();
+    }
+
+    files_t *err_files = files_alloc();
+    if (!err_files) {
+        fc_fail("files_alloc failed for errpath");
+        goto done;
+    }
+    bool installed = false;
+    {
+        uint64_t tf = spin_lock_irqsave(&task_list_lock);
+        for (list_t *p = init_task_union.task.list.next;
+             p != &init_task_union.task.list; p = p->next) {
+            task_t *t = container_of(p, task_t, list);
+            if ((int)t->pid == pid && t->state != TASK_ZOMBIE && !t->files) {
+                t->files = err_files;
+                installed = true;
+                break;
+            }
+        }
+        spin_unlock_irqrestore(&task_list_lock, tf);
+    }
+    if (!installed) {
+        files_unpin(err_files);
+        fc_fail("could not install files_t on errpath task");
+        goto done;
+    }
+    if (__atomic_load_n(&g_err_parent_pid, __ATOMIC_ACQUIRE) > 0)
+        __atomic_store_n(&g_err_stage, 1, __ATOMIC_RELEASE);
+
+    {
+        uint64_t deadline = jiffies + 4000;
+        while ((!g_err_parent_reaped || !g_err_witness_reaped) && !g_fail &&
+               jiffies < deadline)
+            kthread_yield();
+    }
+    if (!g_err_parent_reaped || !g_err_witness_reaped) {
+        fc_fail("the errpath case did not finish in time");
+    } else if (g_err_parent_status != FC_STATUS_ERR_P) {
+        fc_fail("the errpath parent exit status is wrong");
+    } else if (g_err_witness_status != FC_STATUS_ERR_W) {
+        fc_fail("the errpath witness exit status is wrong");
+    } else if (!g_err_saw_wait || !g_err_saw_ready) {
+        fc_fail("the errpath stage wait/ready handshake was not observed");
+    } else if (!g_err_open_checked) {
+        fc_fail("the errpath SYS_open was not observed");
+    } else if (!g_err_normal_checked) {
+        fc_fail("the errpath normal control fork was not observed");
+    } else if (!g_err_clone_a_checked) {
+        fc_fail("the errpath CLONE_A fault was not observed");
+    } else if (!g_err_publish_b_checked) {
+        fc_fail("the errpath PUBLISH_B fault was not observed");
+    } else if (!g_err_obs_file ||
+               __atomic_load_n(&g_err_obs_file->refcount, __ATOMIC_ACQUIRE) != 1) {
+        fc_fail("the errpath file_t refcount did not return to observation pin");
+    }
+    if (g_err_obs_file) {
+        file_put(g_err_obs_file);
+        g_err_obs_file = NULL;
+    }
+    g_err_parent_pid = g_err_witness_pid = -1;
+
     /* ── Global baseline ──────────────────────────────────────── */
     run->pmm_after = pmm_probe_4k_allocated_count();
     if (run->pmm_after != run->pmm_before)
@@ -585,6 +909,10 @@ static uint64_t fc_worker(uint64_t arg)
         fc_fail("a user root stayed published");
 
 done:
+    if (g_err_obs_file) {
+        file_put(g_err_obs_file);
+        g_err_obs_file = NULL;
+    }
     aarch64_sched_set_reap_observer(NULL);
     if (g_fail)
         log_err("[fork-cow] FAIL: %s\n",

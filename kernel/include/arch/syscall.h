@@ -18,7 +18,6 @@ __attribute__((noreturn)) void arch_syscall_exit(uint64_t status);
  * aarch64 branch of sys_mm.c calls it. */
 int64_t arch_syscall_user_vm(uint64_t nr, const uint64_t args[6]);
 
-int64_t arch_syscall_fork(void *arch_frame);
 int64_t arch_syscall_exec(void *arch_frame, const char *path,
                           const char *const *argv, const char *const *envp);
 int64_t arch_syscall_sigreturn(void *arch_frame);

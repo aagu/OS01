@@ -135,7 +135,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    time/itimer.c time/timekeeping.c \
                    driver/rtc.c \
                    intr/softirq.c \
-                   sched/core.c sched/boot.c sched/kthread.c sched/diag.c \
+                   sched/core.c sched/boot.c sched/kthread.c sched/fork.c sched/diag.c \
                    sched/context_return.c \
                    sched/wait.c sched/signal.c \
                    sched/identity.c sched/resource.c \
@@ -271,7 +271,7 @@ KERNEL_C_SOURCES := \
     $(wildcard net/*.c) \
     $(wildcard memory/*.c) \
     $(wildcard fs/*.c) \
-    $(filter-out sched/fork.c,$(wildcard sched/*.c)) \
+    $(wildcard sched/*.c) \
     $(wildcard sync/*.c) \
     $(wildcard init/*.c) \
     $(filter-out driver/fb_test.c,$(wildcard driver/*.c)) \
@@ -469,6 +469,7 @@ KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_main_image.
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_cleanup_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_illegal_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_short_image.o
+KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_errpath_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_waitpid_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_exec_main_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_exec_child_image.o
@@ -1194,6 +1195,9 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_illegal.o: selftest/fixture
 $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_short.o: selftest/fixtures/aarch64_user_fork_cow.S
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(ALL_CFLAGS) -DUSER_FORK_COW_MODE=3 -MD -MP -c $< -o $@
+$(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_errpath.o: selftest/fixtures/aarch64_user_fork_cow.S
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(ALL_CFLAGS) -DUSER_FORK_COW_MODE=4 -MD -MP -c $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_main.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_main.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
@@ -1207,6 +1211,9 @@ $(BUILD_DIR)/generated/aarch64_user_fork_cow_illegal.elf: $(BUILD_DIR)/selftest/
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_short.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_short.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
 	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+$(BUILD_DIR)/generated/aarch64_user_fork_cow_errpath.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_errpath.o $(AARCH64_USER_FORK_COW_LD)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_main_image.o: $(BUILD_DIR)/generated/aarch64_user_fork_cow_main.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1215,6 +1222,8 @@ $(BUILD_DIR)/generated/aarch64_user_fork_cow_cleanup_image.o: $(BUILD_DIR)/gener
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_illegal_image.o: $(BUILD_DIR)/generated/aarch64_user_fork_cow_illegal.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_short_image.o: $(BUILD_DIR)/generated/aarch64_user_fork_cow_short.elf
+	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
+$(BUILD_DIR)/generated/aarch64_user_fork_cow_errpath_image.o: $(BUILD_DIR)/generated/aarch64_user_fork_cow_errpath.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
 
 $(BUILD_DIR)/selftest/fixtures/aarch64_user_waitpid.o: selftest/fixtures/aarch64_user_waitpid.S

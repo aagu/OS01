@@ -521,7 +521,7 @@ _X86_DISASM_SYMS = (
        "do_system_call", "context_run_return_work",
        "arch_context_run_deferred_work", "arch_context_reschedule_return",
        "arch_context_deliver_return_signals", "arch_do_signal_delivery"]
-    + ["arch_task_prepare_user_entry", "spawn_user_task", "do_fork"]
+    + ["arch_task_prepare_user_entry", "spawn_user_task", "arch_fork_prepare_child"]
     + [name for name, _ in _X86_IRQ.values()]
     + list(_X86_EARLY_CHAIN) + list(_X86_IRQ_BUSINESS)
     + ["sys_vector_install", "arch_irq_install", "lapic_timer_init", "ipi_init", "lapic_init"]
@@ -558,7 +558,7 @@ _A64_DISASM_SYMS = (
     + ["sys_mm_dispatch", "arch_syscall_user_vm",
        "aarch64_user_vm_fault", "aarch64_vm_native_enter",
        "aarch64_vm_native_leave", "aarch64_user_vm_prepare_copy"]
-    + ["sys_native_fork", "arch_syscall_fork", "user_vm_cow_fault",
+    + ["sys_native_fork", "sched_fork", "user_vm_cow_fault",
        "user_vm_prepare_copy", "arch_user_vm_replace_cow"]
     + ["sys_native_waitpid", "do_waitpid"]
     + ["sys_native_exec", "arch_syscall_exec"]
@@ -1216,7 +1216,7 @@ def _audit_x86_context_facade(symtab, blocks, errors, notes):
             ):
                 errors.append(f"ret_from_exception: unexpected transfer {e.target}")
 
-    for caller in ("spawn_user_task", "do_fork"):
+    for caller in ("spawn_user_task", "arch_fork_prepare_child"):
         ins = _block(blocks, caller, errors, "x86 user entry prepare")
         if ins is not None:
             es = x86_edges(ins, symtab)
@@ -1632,7 +1632,7 @@ _A64_VM_EDGES = (
     # M4 Task 3+4: the shared fork handler reaches the architecture
     # fork, the formal fault entry reaches the COW policy, and the
     # copy-to-user preparation reaches the checked COW replacement.
-    ("sys_native_fork", "arch_syscall_fork",
+    ("sys_native_fork", "sched_fork",
      "the shared fork handler must reach the architecture fork entry"),
     ("aarch64_user_vm_fault", "user_vm_cow_fault",
      "a formal write-permission fault must reach the COW policy"),
