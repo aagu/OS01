@@ -63,9 +63,24 @@ void arch_task_init_early(void)
     init_thread.cr3 = (uint64_t)init_mm.pgdir;
 
     load_TR(8);
+#if defined(OS01_KASAN)
+    // KASan's inline checks compute shadow = (addr >> 3) + 0xdffffc0000000000.
+    // These boot stacks are identity-mapped low linear addresses here, and
+    // that shadow is non-canonical, so the first instrumented access to the
+    // exception frame in the #GP entry path re-faults before the diagnostic
+    // can print anything.  Point the same physical
+    // stack pages at through the kernel direct map instead; the normal
+    // build keeps the identity addresses.
+    set_tss64(TSS64_Table,
+              0xffff800000007c00UL, 0xffff800000007c00UL,
+              0xffff800000007c00UL, 0xffff800000007c00UL,
+              0xffff800000007800UL, 0xffff800000007400UL,
+              0, 0, 0, 0);
+#else
     set_tss64(TSS64_Table,
               0x7c00, 0x7c00, 0x7c00, 0x7c00, 0x7800, 0x7400,
               0, 0, 0, 0);
+#endif
 }
 
 void *arch_task_boot_state(void)

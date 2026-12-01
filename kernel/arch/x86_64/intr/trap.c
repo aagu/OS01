@@ -404,6 +404,80 @@ void x86_handle_stack_segment_fault(pt_regs_t * regs, uint64_t error_code)
     x86_fatal_exception("do_stack_segment_fault", 12U, regs, error_code, TRACE_FULL);
 }
 
+#if defined(OS01_KASAN)
+/* KASan's inline shadow check, as clang emits it:
+ *
+ *     80 3c 10 00     cmpb $0x0, (%rax,%rdx)   ; (addr >> 3) + offset
+ *
+ * A #GP(0) on that byte load means the computed shadow address is
+ * non-canonical — KASan has no shadow for the checked pointer.  #GP keeps
+ * no fault address (CR2 is stale), so decode the saved instruction and
+ * rebuild the effective address from the saved registers.  Without this
+ * the generic fatal path — itself instrumented — re-faults on the same
+ * shadow and triple-faults with no diagnostic.
+ */
+static uint64_t x86_gp_reg(const struct pt_regs *regs, unsigned reg)
+{
+	switch (reg) {
+	case 0: return regs->rax;
+	case 1: return regs->rcx;
+	case 2: return regs->rdx;
+	case 3: return regs->rbx;
+	case 4: return regs->rsp;
+	case 5: return regs->rbp;
+	case 6: return regs->rsi;
+	case 7: return regs->rdi;
+	case 8: return regs->r8;
+	case 9: return regs->r9;
+	case 10: return regs->r10;
+	case 11: return regs->r11;
+	case 12: return regs->r12;
+	case 13: return regs->r13;
+	case 14: return regs->r14;
+	default: return regs->r15;
+	}
+}
+
+static bool x86_kasan_shadow_gp(const struct pt_regs *regs, uint64_t *shadow)
+{
+	uintptr_t rip = (uintptr_t)regs->rip;
+	const uint8_t *ip = (const uint8_t *)rip;
+	uint8_t rex = 0;
+
+	if (!trace_kernel_text_contains(rip))
+		return false;
+
+	if ((ip[0] & 0xf0) == 0x40)		/* REX prefix */
+		rex = *ip++;
+	if (*ip++ != 0x80)			/* group-1 imm8, r/m8 */
+		return false;
+
+	uint8_t modrm = *ip++;
+	if ((modrm & 0xf8) != 0x38)		/* mod=00, reg=7 (/7 = cmp) */
+		return false;
+
+	if ((modrm & 0x07) != 0x04)		/* only clang's SIB form */
+		return false;
+
+	uint8_t sib = *ip++;
+	unsigned index = ((sib >> 3) & 0x07) | (((rex >> 1) & 0x01) << 3);
+	if ((sib & 0xc0) != 0)			/* scale must be 1 */
+		return false;
+	if ((sib & 0x07) == 0x05)		/* base=rbp/r13 is disp32 */
+		return false;
+
+	uint64_t ea = x86_gp_reg(regs, (sib & 0x07) | ((rex & 0x01) << 3));
+	if (index != 4)				/* index=100 means "none" */
+		ea += x86_gp_reg(regs, index);
+
+	/* Only a non-canonical effective address is the KASan shadow fault. */
+	if (((int64_t)ea >> 47) == 0 || ((int64_t)ea >> 47) == -1)
+		return false;
+	*shadow = ea;
+	return true;
+}
+#endif
+
 void x86_handle_general_protection(pt_regs_t * regs, uint64_t error_code)
 {
 	// Instruction-scoped safe RDMSR fixup (thermal plan Task 1).
@@ -426,6 +500,18 @@ void x86_handle_general_protection(pt_regs_t * regs, uint64_t error_code)
 	{
 		uint64_t gp_cr2 = 0;
 		__asm__ __volatile__("movq %%cr2, %0" : "=r"(gp_cr2) :: "memory");
+#if defined(OS01_KASAN)
+		uint64_t shadow = 0;
+		if (x86_kasan_shadow_gp(regs, &shadow)) {
+			x86_fatal_begin("do_general_protection", 13U, regs, error_code);
+			arch_early_puts("kasan: possible non-canonical shadow address=");
+			x86_fatal_put_hex64(shadow);
+			arch_early_putc('\n');
+			for (;;) {
+				hlt();
+			}
+		}
+#endif
 		x86_fatal_begin("do_general_protection", 13U, regs, error_code);
 		arch_early_puts(" CS=");
 		x86_fatal_put_hex64(regs->cs);

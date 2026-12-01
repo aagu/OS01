@@ -48,6 +48,23 @@ static void sanitizer_probe_kasan(void)
     log_info("[san-probe] kasan did not trip\n");
 }
 
+#if defined(KERNEL_SANITIZER_TEST_KASAN) && defined(KASAN_GP_PROBE)
+// ── KASan case: non-canonical shadow read (#GP probe) ─────────
+// The wild pointer below makes the inline shadow check compute the
+// non-canonical shadow address from the 2026-11-29 report
+// (0xe01ffbf00000ec41).  The B3 diagnostic in
+// x86_handle_general_protection() must decode the faulting cmpb and report
+// the shadow address instead of recursing into #DF.
+static void sanitizer_probe_kasan_gp(void)
+{
+    volatile unsigned long wild = 0x00ffff8000076200UL;
+
+    log_info("[san-probe] armed:kasan-gp\n");
+    unsigned long value = *(volatile unsigned long *)(wild + 8);
+    log_info("[san-probe] kasan-gp did not trip (value=%#lx)\n", value);
+}
+#endif
+
 // Dispatched from kernel_main under the KERNEL_SANITIZER_TEST_* macros.
 void sanitizer_probe_run(void)
 {
@@ -55,6 +72,10 @@ void sanitizer_probe_run(void)
     sanitizer_probe_ubsan();
 #endif
 #if defined(KERNEL_SANITIZER_TEST_KASAN)
+#if defined(KASAN_GP_PROBE)
+    sanitizer_probe_kasan_gp();
+#else
     sanitizer_probe_kasan();
+#endif
 #endif
 }

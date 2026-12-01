@@ -203,7 +203,7 @@ GDB 观察点 `watch *(u64*)0xffff8000005e8000` 覆盖 `init_task_union.task.lis
 
 - **B1 取消。** 当前地址公式产生的非规范地址在页表遍历前即触发异常，给影子缺口补映射无法改变这一点。对可映射的影子填零只会使内联检查通过。Linux x86 的影子布局覆盖内核虚拟地址范围，不能据此推导用户地址或任意指针的影子可映射。 [Linux x86 KASAN 影子范围](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/kasan.h)
 - **B2 仅适用于确实需要访问低半区的代码。** 当前的 `uaccess.c` 和 `pmm_arch.c` 具有这个约束。调度链表保持插桩，以便捕捉其有效覆盖范围内的真实内存错误。 [去插桩规则](../../../kernel/Makefile#L944)
-- **B3 可单独评估。** `#GP` 的事件记录没有本次访存地址，`CR2` 可能是上一次 `#PF` 留下的值。若需要识别影子读，可从保存的 RIP 安全读取并解码故障指令，再用寄存器计算有效地址。先确保异常入口和最小输出路径可用，并避免报告函数重新读取不可访问的影子。页表诊断或完整回溯可按可用性追加。 [OS01 #GP 入口](../../../kernel/arch/x86_64/intr/trap.c#L446) · [OS01 KASan 报告函数](../../../kernel/kasan/kasan.c#L146) · [Linux x86 #GP 诊断](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/traps.c)
+- **B3 已作为诊断实施（2026-12-01，见第 10 节），不改变根因结论。** `#GP` 的事件记录没有本次访存地址，`CR2` 可能是上一次 `#PF` 留下的值；实施时从保存的 RIP 读取并解码 clang 的影子字节检查（`cmpb $imm8, (base,index)`），再用保存的寄存器重建影子地址，仅对非规范地址输出一行诊断后停机。为使该路径可用，早启动 BSP 的异常栈在 KASan 构建中改用直映高半区别名。 [OS01 #GP 入口](../../../kernel/arch/x86_64/intr/trap.c#L407) · [OS01 KASan 报告函数](../../../kernel/kasan/kasan.c#L146) · [Linux x86 #GP 诊断](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/traps.c)
 
 ### 6.4 C 档：修复确认的指针来源
 
@@ -217,7 +217,7 @@ GDB 观察点 `watch *(u64*)0xffff8000005e8000` 覆盖 `init_task_union.task.lis
 | V2 | 普通镜像启动和同条件 `kernel.bin` SHA-256 对照 | 普通构建继续到 shell，核对仅启用在 KASan 变体中的修复不会改变普通镜像。**2026-11-30：普通镜像 `-smp 2` 20/20 PASS；`kernel.bin` / `kernel.elf` / `disk.img` 三项 sha256 与改动前逐字节一致** |
 | V3 | `KERNEL_KASAN=1 KERNEL_SANITIZER_TEST=kasan` | 仍报告 `WRITE of 1 byte(s)`、`shadow=0xfc` 和 heap redzone，随后 panic。**2026-11-30：`make test-kernel-sanitizers` 全绿，串口实测 `WRITE of 1 byte(s) at 0xffff800000800b7c: shadow=0xfc (heap redzone (past requested size))` + `[kernel panic] kasan: invalid memory access detected`** |
 | V4 | 检查 KASan ELF 代表性函数 | `do_system_call`、`x86_handle_page_fault`、`_log_err_impl` 继续有栈保护并读取 `__stack_chk_guard`。**2026-11-30：三个函数均从全局 `0xFFFF8000005E7528` 取 canary；`stack_canary_audit.py` 对 KASan 产物通过** |
-| V5 | 若另做 A 或 B3，验证调度守卫和异常诊断 | 宿主测试可验证纯地址判据与链表检查，x86 异常递送和输出行为由 QEMU 验证。**本轮未做 A / B3** |
+| V5 | 若另做 A 或 B3，验证调度守卫和异常诊断 | 宿主测试可验证纯地址判据与链表检查，x86 异常递送和输出行为由 QEMU 验证。**A 档未做；B3 已实施：QEMU 探针输出 `kasan: possible non-canonical shadow address=0xe01ffbf00000ec41` 且无 `#DF`/triple fault；关闭早启动 IST 别名后 15 秒内出现约 187 万次 `#GP` 且无诊断（2026-12-01）** |
 | V6 | 把无探针启动和既有堆红区探针接入回归 | 启动以 shell 和 DHCP 标记为准，探针以 KASan 报告和 panic 为准。可独立于链表后续定位。**2026-11-30：`qemutests/test_kernel_sanitizers.py` 的 live probe 已能自举构建（不再复用无探针镜像），但尚未接入 nightly 生成式 SUITE** |
 | V7 | 常规回归 | 从仓库根目录运行 `make test-host`、`make test-static`、`make test-qemu SUITE=phase-0`、`make OS01_SYSTEST=1 test-syscall`。**2026-11-30 结果见第 9.6 节；`test-host` 的 3 个失败已在 pristine HEAD 复现，与本次改动无关** |
 
@@ -315,9 +315,64 @@ kasan: shadow bytes: fc 00 00 00 fc 00 00 00
 ### 9.8 结论
 
 - 6.1 已实施并通过 V1–V4、V7 的全部适用判据；KASan 镜像的 triple fault 根因闭环。
-- 第 6.2（A 档调度链表诊断加固）与 6.3（B 档）**不需要实施**：40 次无探针启动（`-smp 1` / `-smp 2` 各 20 次）零异常复位，原先被怀疑的链表写坏路径没有再现——原崩溃链（第 3.3 节）已由 guard 选型解释完毕，不需要再引入链表不变量校验或影子诊断补丁。
+- 第 6.2（A 档调度链表诊断加固）**不需要实施**：40 次无探针启动（`-smp 1` / `-smp 2` 各 20 次）零异常复位，原先被怀疑的链表写坏路径没有再现——原崩溃链（第 3.3 节）已由 guard 选型解释完毕，不需要再引入链表不变量校验。
+- 第 6.3（B 档）中的 B3 于 2026-12-01 作为**独立诊断**实施（第 10 节）：它只把「影子地址非规范导致的 `#GP`」从无诊断的 `#GP` 风暴变成一行可读报告，不参与根因判定，也不改变本节对 6.1 已闭环的结论。
 - 第 6.4（修复确认的指针来源）随之关闭。
 - 剩余待办：V6 的 nightly 生成式 SUITE 接入（本轮未做，属 CI 层工作）。
+## 10. B3 的实施与验证（2026-12-01）
+
+### 10.1 范围与改动
+
+B3 只做诊断：当内核态 `#GP` 由 clang 内联影子读（`cmpb $imm8, (base,index)`）引起时，解码保存的 RIP，用保存的寄存器重建影子地址；若该地址非规范，打印一行 `kasan: possible non-canonical shadow address=0x...` 后停机。其他 `#GP` 路径不变；`#GP` 不携带本次故障地址，CR2 仍不参与判定。
+
+| 文件 | 改动 | 理由 |
+|---|---|---|
+| `kernel/arch/x86_64/intr/trap.c` | 新增 `x86_gp_reg` / `x86_kasan_shadow_gp`（仅 `OS01_KASAN`）；在 `x86_handle_general_protection` 的内核分支、通用致命输出之前插入诊断 | clang 23 把影子检查编译成 `80 /7` 的 `cmpb imm8`（SIB `base+index` 形式）；解码后仅对非规范有效地址接管输出，命中时先打印标准致命头 |
+| `kernel/arch/x86_64/cpu/task_arch.c` | `arch_task_init_early()` 在 `OS01_KASAN` 下把 rsp0/rsp1/rsp2/ist1..3 改为同一物理栈的直映高半别名（`0xffff800000007c00/7800/7400`） | 该函数在 `arch_sched_boot_prepare()` 之前运行；低线性地址会让异常入口的插桩访问算出非规范影子（`0xdffffc...`），诊断路径尚未打印就再次 `#GP` |
+| `kernel/selftest/test_kernel_sanitizers.c` | 新增 `KASAN_GP_PROBE` 探针：`wild = 0x00ffff8000076200`，读 `wild + 8` | 确定性复现第 3 节的影子地址 `0xe01ffbf00000ec41`；仅在 `KERNEL_SANITIZER_TEST=kasan` 且 `-DKASAN_GP_PROBE` 时编译，正常构建无该符号 |
+
+### 10.2 构建期证据
+
+探针被内联进 `sanitizer_probe_run`，故障点：
+
+```
+ffff800000560292: 42 80 3c 38 00   cmpb $0x0, (%rax,%r15)
+```
+
+REX.X 选择 `r15 = 0xDFFFFC0000000000`，`rax = 0x1FFFF00000EC41`，有效地址 `= 0xe01ffbf00000ec41`。KASan ELF 中 `%fs:` 引用保持 0 处。
+
+### 10.3 QEMU 验证
+
+构建：`make -j24 PROFILE=x86_64-clang KERNEL_KASAN=1 KERNEL_SANITIZER_TEST=kasan KERNEL_EXTRA_CFLAGS=-DKASAN_GP_PROBE image`；`-M q35 -smp 2`，15 秒观察窗。串口输出：
+
+```
+[san-probe] armed:kasan-gp
+do_general_protection(13),ERROR_CODE:0x0000000000000000,RSP:0xffff8000005f7f58,RIP:0xffff800000560292
+kasan: possible non-canonical shadow address=0xe01ffbf00000ec41
+```
+
+QEMU 异常 trace 中只有一次 `v=0d`（`RIP=...560292`），没有 `v=08`，也没有 `Triple fault`。
+
+### 10.4 必要性（变异验证）
+
+临时把 `arch_task_init_early()` 的 IST 选择改回恒等低地址（其余改动不变）并重建：串口停在 `armed:kasan-gp`，15 秒内 QEMU 记录约 1,879,024 次 `v=0d`（无 `#DF`、无 triple fault），诊断行始终不出现。恢复高半别名后同一探针通过。这钉死了「早启动 IST 高半别名」是该诊断可用的前置条件。
+
+### 10.5 回归
+
+| 项目 | 结果 |
+|---|---|
+| 无探针 KASan 启动 `-smp 1` / `-smp 2` | 各 1 次：到达 BusyBox shell、DHCP 绑定；25 秒窗口内 0 次 `#GP` / `#DF` / triple fault |
+| 普通构建产物 | `make PROFILE=x86_64-clang image` 后 `kernel.elf` / `kernel.bin` / `disk.img` 的 SHA-256 与改动前逐字节一致（`ed5a86a1…` / `2578f6a0…` / `a82c814b…`） |
+| `make test-static` | 16 项审计全部 PASS |
+| `make test-kernel-sanitizers-contract` | 10 项 OK（live 用例按设计 skip） |
+| `make test-kernel-sanitizers` | 静态部分通过；live 阶段首次在 UBSan 镜像构建处 `exit 2`（测试抑制了输出，原因未定位），随后 `make PROFILE=x86_64-clang KERNEL_SANITIZER_TEST=ubsan KERNEL_UBSAN=1 image` 重建成功；整轮 live 未重跑 |
+
+### 10.6 边界
+
+- 只识别 clang 当前的影子检查形态（`80 /7 ib`，`mod=00`，SIB `base+index`，scale 必须为 1，无位移）。其他 `#GP`（`wrmsr`、栈段、真正的非规范访存）仍走原致命路径。
+- 诊断先打印标准致命头（RSP/RIP/ERROR_CODE），再输出一行影子地址并 `hlt`，不打印回溯——避免在异常现场再调用可能触碰不可访问影子的报告函数。
+- 该诊断不会让非规范影子变得可读；第 6.3 节 B1 的结论不变。
+
 ## 附录 A：复现命令
 
 ```bash
@@ -353,6 +408,14 @@ make -j"$(nproc)" PROFILE=x86_64-clang KERNEL_KASAN=1 \
   KERNEL_EXTRA_CFLAGS=-mstack-protector-guard=global image
 make -j"$(nproc)" PROFILE=x86_64-clang KERNEL_KASAN=1 KERNEL_SANITIZER_TEST=kasan \
   KERNEL_EXTRA_CFLAGS=-mstack-protector-guard=global image
+
+# 6) B3 #GP diagnostic probe (deterministic non-canonical shadow read)
+make -j"$(nproc)" PROFILE=x86_64-clang KERNEL_KASAN=1 KERNEL_SANITIZER_TEST=kasan \
+  KERNEL_EXTRA_CFLAGS=-DKASAN_GP_PROBE image
+# serial must contain:
+#   [san-probe] armed:kasan-gp
+#   kasan: possible non-canonical shadow address=0xe01ffbf00000ec41
+# and the QEMU trace must show no v=08 / Triple fault.
 ```
 
 三次构建共用 `san-kasan` 产物路径。每次重建前先完成当前镜像的启动取证，并分别保留日志。退出码 137 表示达到外部超时，启动成功须以串口的 shell 和 DHCP 标记确认。
