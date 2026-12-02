@@ -209,17 +209,35 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
                 continue;
             *e->parent_pte = e->orig_parent_pte;
             *e->child_pte = 0;
-            bool last = false;
-            pmm_cow_release(e->pa, &last);
-            pmm_cow_release(e->pa, &last);
             any_demoted = true;
-#ifdef OS01_SELFTEST
-            sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_FIRST_COW, -1);
-#endif
         }
     }
-    if (any_demoted)
+    if (any_demoted) {
         flush_tlb();
+        for (struct x86_fork_log_block *blk = child->first_cow.head;
+             blk != NULL; blk = blk->next) {
+            struct x86_fork_first_cow_entry *entries =
+                (struct x86_fork_first_cow_entry *)blk->data;
+            for (size_t i = 0; i < blk->count; i++) {
+                struct x86_fork_first_cow_entry *e = &entries[i];
+                if (!e->demoted)
+                    continue;
+                struct user_resident_leaf child_leaf = {
+                    .va    = 0,
+                    .pa    = e->pa,
+                    .span  = USER_RESIDENT_SPAN_4K,
+                    .state = USER_RESIDENT_PRESENT,
+                    .owner = USER_RESIDENT_COW,
+                };
+                x86_user_resident_finish(&child_leaf);
+                if (user_resident_cow_keep(e->pa) < 0)
+                    x86_user_resident_invariant("fork rollback first_cow keep failed");
+#ifdef OS01_SELFTEST
+                sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_FIRST_COW, -1);
+#endif
+            }
+        }
+    }
 
     for (struct x86_fork_log_block *blk = child->existing_cow.head;
          blk != NULL; blk = blk->next) {
@@ -228,9 +246,14 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
         for (size_t i = 0; i < blk->count; i++) {
             struct x86_fork_existing_cow_entry *e = &entries[i];
             *e->child_pte = 0;
-            bool last = false;
-            if (pmm_cow_release(e->pa, &last) == 0 && last)
-                free_4k_page(e->pa);
+            struct user_resident_leaf leaf = {
+                .va    = 0,
+                .pa    = e->pa,
+                .span  = USER_RESIDENT_SPAN_4K,
+                .state = USER_RESIDENT_PRESENT,
+                .owner = USER_RESIDENT_COW,
+            };
+            x86_user_resident_finish(&leaf);
 #ifdef OS01_SELFTEST
             sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_EXISTING_COW, -1);
 #endif

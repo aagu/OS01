@@ -621,9 +621,19 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					 * visible until then; only the
 					 * privatized leaf's OLD PA is
 					 * released after the flush. */
-					bool last = page_cow_put(old_phys);
-					if (privatized && last)
-						free_4k_page(old_phys);
+					if (privatized) {
+						struct user_resident_leaf old_leaf = {
+							.va    = cr2 & PAGE_4K_MASK,
+							.pa    = old_phys,
+							.span  = USER_RESIDENT_SPAN_4K,
+							.state = USER_RESIDENT_PRESENT,
+							.owner = USER_RESIDENT_COW,
+						};
+						x86_user_resident_finish(&old_leaf);
+					} else {
+						if (user_resident_cow_keep(old_phys) < 0)
+							x86_user_resident_invariant("trap cow_keep failed");
+					}
 					return;
 				}
 			}
@@ -723,9 +733,19 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					flush_tlb();
 				/* The put runs after the sync (see the
 				 * no-VMA branch above). */
-				bool last = page_cow_put(old_phys);
-				if (privatized && last)
-					free_4k_page(old_phys);
+				if (privatized) {
+					struct user_resident_leaf old_leaf = {
+						.va    = cr2 & PAGE_4K_MASK,
+						.pa    = old_phys,
+						.span  = USER_RESIDENT_SPAN_4K,
+						.state = USER_RESIDENT_PRESENT,
+						.owner = USER_RESIDENT_COW,
+					};
+					x86_user_resident_finish(&old_leaf);
+				} else {
+					if (user_resident_cow_keep(old_phys) < 0)
+						x86_user_resident_invariant("trap vma cow_keep failed");
+				}
 				return;
 			}
 		}

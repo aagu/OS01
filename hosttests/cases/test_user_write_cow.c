@@ -978,6 +978,50 @@ static void test_begin_end_owns_lock(void)
     assert_eq(0, fixture_mm.lock.lock);
 }
 
+static void test_replace_cow_order(void)
+{
+    TEST_SUITE("prepare_user_write_range — replace -> sync -> put/keep order and OOM preservation");
+
+    /* 1. Shared (refs=2): replace -> local sync (refs still 2 at sync) -> put -> no free. */
+    uw_stubs_reset();
+    memset(&fixture_mm, 0, sizeof(fixture_mm));
+    list_init(&fixture_mm.vma_list);
+    fixture_mm.pgdir = fixture_pgd;
+    uw_set_current(&fixture_mm, PROD_ADDR_LIMIT);
+    build_anon_vma(0x400000, 0x403000);
+    uint64_t pa = commit_leaf(0x400000, PAGE_USER_PTE);
+    mark_cow(0x400000, 2);
+    uw_sync_check_phys = pa;
+    int frees_before = uw_state.total_frees;
+    assert_eq(0, prepare_user_write_range(&fixture_mm, 0x400000, 4096));
+    assert_eq(2, uw_refs_at_sync);
+    assert_eq(1, (int)page_cow_refs(pa));
+    assert_eq(frees_before, uw_state.total_frees);
+    assert_true(x86_pte_4k_pa(uw_find_mapping(0x400000)->pte) != pa);
+
+    /* 2. In-place upgrade (refs=1): keeps PA, refs -> 0, frees unchanged. */
+    uint64_t pa_keep = commit_leaf(0x401000, PAGE_USER_PTE);
+    mark_cow(0x401000, 1);
+    uw_sync_check_phys = pa_keep;
+    frees_before = uw_state.total_frees;
+    assert_eq(0, prepare_user_write_range(&fixture_mm, 0x401000, 4096));
+    assert_eq(1, uw_refs_at_sync);
+    assert_eq(0, (int)page_cow_refs(pa_keep));
+    assert_eq(frees_before, uw_state.total_frees);
+    assert_eq(pa_keep, x86_pte_4k_pa(uw_find_mapping(0x401000)->pte));
+    assert_true((uw_find_mapping(0x401000)->pte & PAGE_WRITE) != 0);
+    assert_false(uw_find_mapping(0x401000)->pte & PAGE_COW);
+
+    /* 3. New page alloc failure: old PTE, refs, and permissions preserved. */
+    uint64_t pa_oom = commit_leaf(0x402000, PAGE_USER_PTE);
+    mark_cow(0x402000, 2);
+    uint64_t orig_pte = uw_find_mapping(0x402000)->pte;
+    uw_state.inject_alloc_fail_at = uw_state.total_allocs + 1;
+    assert_eq(-ENOMEM, prepare_user_write_range(&fixture_mm, 0x402000, 4096));
+    assert_eq(2, (int)page_cow_refs(pa_oom));
+    assert_eq(orig_pte, uw_find_mapping(0x402000)->pte);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_staging_oom_and_non_cow_fast_path, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_begin_end_owns_lock, mock_reset_all, NULL),
@@ -1005,6 +1049,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_ft_res_callback_fires_once_on_efault, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_ft_res_no_callback_on_success, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_ft_res_no_callback_with_null_on_fault, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_replace_cow_order, mock_reset_all, NULL),
 TEST_LIST_END
 
 int main(void)

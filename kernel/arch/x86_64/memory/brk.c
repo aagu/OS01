@@ -276,8 +276,8 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
      *    The COW puts are DEFERRED to after the flush (they are
      *    recorded below and run once the replaced leaf's stale
      *    translation is gone). */
-    uint64_t free_old_phys = 0;
     uint64_t tail_put_phys = 0;
+    uint64_t tail_put_va   = 0;
     bool tail_put_privatized = false;
     if (requested < aligned_new) {
         /* The page containing 'requested' is the aligned_new page
@@ -304,6 +304,7 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
                            PAGE_4K_SIZE);
                     *pte = x86_pte_4k_make(new_phys, page_prot);
                     tail_put_phys = old_phys;
+                    tail_put_va = tail_va;
                     tail_put_privatized = true;
                     old_phys = new_phys;
                 } else {
@@ -312,6 +313,7 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
                      * free the page. */
                     *pte = x86_pte_4k_make(old_phys, page_prot);
                     tail_put_phys = old_phys;
+                    tail_put_va = tail_va;
                 }
             }
             /* Zero the retained-tail range [requested - tail_va,
@@ -354,12 +356,20 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
      * the privatized leaf's OLD PA is releasable — the in-place
      * upgrade keeps mapping it. */
     if (tail_put_phys) {
-        bool last = page_cow_put(tail_put_phys);
-        if (tail_put_privatized && last)
-            free_old_phys = tail_put_phys;
+        if (tail_put_privatized) {
+            struct user_resident_leaf old_leaf = {
+                .va    = tail_put_va,
+                .pa    = tail_put_phys,
+                .span  = USER_RESIDENT_SPAN_4K,
+                .state = USER_RESIDENT_PRESENT,
+                .owner = USER_RESIDENT_COW,
+            };
+            x86_user_resident_finish(&old_leaf);
+        } else {
+            if (user_resident_cow_keep(tail_put_phys) < 0)
+                x86_user_resident_invariant("brk shrink tail cow_keep failed");
+        }
     }
-    if (free_old_phys)
-        free_4k_page(free_old_phys);
     if (result) *result = requested;
     spin_unlock(&mm->lock);
     return 0;

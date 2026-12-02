@@ -629,8 +629,18 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
         return -1;
     }
     uint64_t stack_base = mm->start_stack;
-    x86_vmm_map_2m(user_pgd, stack_page->phy_address,
-                 stack_base, PAGE_USER_PMD | PAGE_NO_EXEC);
+    int map_rc = x86_vmm_map_user_stack_2m(user_pgd, stack_page->phy_address,
+                                           stack_base);
+    if (map_rc != 0) {
+        free_pages(stack_page, 1);
+        if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
+        if (tsk->fpu_save) kfree(tsk->fpu_save);
+        destroy_unpublished_user_mm(mm);
+        kfree(mm);
+        kfree(thd);
+        kfree(raw_alloc);
+        return map_rc;
+    }
 
     // ── 6.5 Construct the SysV initial stack (argc/argv/envp/auxv) ──
     uint8_t *kstack = (uint8_t *)Phy_To_Virt(stack_page->phy_address);

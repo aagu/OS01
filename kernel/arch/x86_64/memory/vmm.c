@@ -107,10 +107,18 @@ int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
 {
     if (!pgdir)
         return -EINVAL;
+    if (((pa | va) & (PAGE_2M_SIZE - 1)) != 0)
+        return -EINVAL;
+    if (va >= 0x0000800000000000ULL || va > UINT64_MAX - PAGE_2M_SIZE)
+        return -EINVAL;
 
     size_t pgd_idx = (size_t)(va >> PAGE_PGD_SHIFT) & 0x1ff;
     size_t pud_idx = (size_t)(va >> PAGE_1G_SHIFT)  & 0x1ff;
     size_t pmd_idx = (size_t)(va >> PAGE_2M_SHIFT)  & 0x1ff;
+    if (pgd_idx >= 256)
+        return -EINVAL;
+    if ((pgdir[pgd_idx] & (PAGE_VALID | PAGE_HUGE)) == (PAGE_VALID | PAGE_HUGE))
+        return -EINVAL;
 
     uint64_t pud_pa = 0;
     int rc = vmm_get_next_level_checked(pgdir, pgd_idx, PAGE_USER_PGD, &pud_pa);
@@ -118,12 +126,17 @@ int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
         return rc;
 
     uint64_t *pud = (uint64_t *)Phy_To_Virt(pud_pa);
+    if ((pud[pud_idx] & (PAGE_VALID | PAGE_HUGE)) == (PAGE_VALID | PAGE_HUGE))
+        return -EINVAL;
+
     uint64_t pmd_pa = 0;
     rc = vmm_get_next_level_checked(pud, pud_idx, PAGE_USER_PUD, &pmd_pa);
     if (rc != 0)
         return rc;
 
     uint64_t *pmd = (uint64_t *)Phy_To_Virt(pmd_pa);
+    if (pmd[pmd_idx] != 0)
+        return -EEXIST;
     pmd[pmd_idx] = x86_pte_2m_make(pa, PAGE_USER_PMD | PAGE_NO_EXEC);
     kasan_shadow_note_mapping(va, 0x200000UL);
     return 0;

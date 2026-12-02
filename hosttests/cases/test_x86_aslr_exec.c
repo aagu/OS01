@@ -567,11 +567,31 @@ TEST_FUNC(test_spawn_at_random_fail_after_aslr)
 
     assert_eq(1, files_unpin_calls);
     assert_eq(1, fpu_free_calls);
+    assert_eq(1, stack_map_calls);
+    assert_eq(0, free_pages_calls);
     assert_eq(1, vma_free_all_calls);
     assert_eq(1, vmm_free_user_map_calls);
     assert_eq(1, kfree_mm_calls);
     assert_eq(1, kfree_thd_calls);
     assert_eq(1, kfree_raw_calls);
+}
+
+TEST_FUNC(test_spawn_stack_pmd_oom)
+{
+    reset_exec_fixture();
+    reset_rng_seq3(true, 0x1234ULL, true, 0x0000000012345678ULL, true, 0x9999ULL);
+    stack_map_fail_rc = -ENOMEM;
+
+    const char *argv[] = { "/bin/init", NULL };
+    int64_t pid = spawn_user_task("/bin/init", argv);
+    assert_true(pid < 0);
+    assert_eq(0, enqueue_calls);
+    assert_null(user_init_task);
+    assert_eq(1, stack_map_calls);
+    assert_eq(1, free_pages_calls);
+    assert_eq(1, vma_free_all_calls);
+    assert_eq(1, vmm_free_user_map_calls);
+    assert_eq(alloc_pages_calls, free_pages_calls);
 }
 
 static mm_t *make_old_user_mm(uint64_t mmap_base)
@@ -996,6 +1016,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_spawn_aslr_strong_success),
     TEST_ENTRY(test_spawn_aslr_entropy_fail_closed),
     TEST_ENTRY(test_spawn_at_random_fail_after_aslr),
+    TEST_ENTRY(test_spawn_stack_pmd_oom),
     TEST_ENTRY(test_exec_aslr_strong_success),
     TEST_ENTRY(test_exec_aslr_entropy_fail_preserves_old_mm),
     TEST_ENTRY(test_exec_at_random_fail_preserves_old_mm),

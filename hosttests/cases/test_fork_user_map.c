@@ -999,19 +999,20 @@ static void test_fork_mm_copy_fail_keeps_cow_share_intact(void)
     assert_not_null(restore_parent);
     const char *clear_child1 = find_from(first_loop, rb_end, "*e->child_pte = 0;");
     assert_not_null(clear_child1);
-    const char *rel1 = find_from(first_loop, rb_end, "pmm_cow_release(e->pa, &last)");
+    const char *flush1 = find_from(clear_child1, rb_end, "flush_tlb();");
+    assert_not_null(flush1);
+    const char *rel1 = find_from(flush1, rb_end, "x86_user_resident_finish(&child_leaf)");
     assert_not_null(rel1);
+    const char *keep1 = find_from(rel1, rb_end, "user_resident_cow_keep(e->pa)");
+    assert_not_null(keep1);
 
     const char *exist_loop = find_from(rb, rb_end, "child->existing_cow.head");
     assert_not_null(exist_loop);
     const char *clear_child2 = find_from(exist_loop, rb_end, "*e->child_pte = 0;");
     assert_not_null(clear_child2);
-    const char *rel2 = find_from(exist_loop, rb_end, "pmm_cow_release(e->pa, &last)");
+    const char *rel2 = find_from(exist_loop, rb_end, "x86_user_resident_finish(&leaf)");
     assert_not_null(rel2);
-    const char *free_4k = find_from(exist_loop, rb_end, "free_4k_page(e->pa)");
-    assert_not_null(free_4k);
     assert_true(clear_child2 < rel2);
-    assert_true(rel2 < free_4k);
 
     const char *free_pgd = find_from(rb, rb_end, "vmm_free_user_map(child->pgd)");
     assert_not_null(free_pgd);

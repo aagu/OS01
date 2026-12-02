@@ -235,7 +235,7 @@ typedef struct {
     uint64_t *pte;
     uint64_t old_pte;
     uint64_t new_phys; // zero means the final COW owner can promote in place
-    bool free_old;
+    uint64_t va;
 } user_write_cow_t;
 
 int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
@@ -259,6 +259,7 @@ int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
             va = (va & PAGE_2M_MASK) + PAGE_2M_SIZE;
             continue;
         }
+        uint64_t leaf_va = va;
         va += PAGE_4K_SIZE;
         if (!(*pte & PAGE_COW)) continue;
         uint64_t phys = x86_pte_4k_pa(*pte);
@@ -271,7 +272,7 @@ int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
             memcpy((void *)Phy_To_Virt(new_phys),
                    (void *)Phy_To_Virt(phys), PAGE_4K_SIZE);
         }
-        staged[used++] = (user_write_cow_t){pte, *pte, new_phys, false};
+        staged[used++] = (user_write_cow_t){pte, *pte, new_phys, leaf_va};
     }
 
     // Replace the leaves first — no COW ref is touched yet, so an
@@ -292,9 +293,19 @@ int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
     flush_tlb();
     for (size_t i = 0; i < used; ++i) {
         uint64_t old_phys = x86_pte_4k_pa(staged[i].old_pte);
-        bool last = page_cow_put(old_phys);
-        if (last && staged[i].new_phys)
-            free_4k_page(old_phys);
+        if (staged[i].new_phys) {
+            struct user_resident_leaf old_leaf = {
+                .va    = staged[i].va,
+                .pa    = old_phys,
+                .span  = USER_RESIDENT_SPAN_4K,
+                .state = USER_RESIDENT_PRESENT,
+                .owner = USER_RESIDENT_COW,
+            };
+            x86_user_resident_finish(&old_leaf);
+        } else {
+            if (user_resident_cow_keep(old_phys) < 0)
+                x86_user_resident_invariant("uaccess cow_keep failed");
+        }
     }
     kfree(staged);
     return 0;
