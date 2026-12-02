@@ -513,9 +513,10 @@ def check_elf(path, boot_base=0x40000000, enforce_handoff=True):
     # instruction at each offset using the same PT_LOAD file offset used to
     # read instructions, not an objdump string match.
     check_vector_branches(path, symbols["exception_vectors"][0], symbols)
-    # Source-order check: stores for x0-x30 at PT_REGS_* offsets must precede
-    # any reuse of x0-x2 for ESR/FAR/ELR/SPSR/sysreg snapshot or a `bl` into C.
-    check_sync_entry_source_order(ROOT / "kernel/arch/aarch64/intr/entry.S")
+    # Frame-order check: the stores for x0-x30 into the pt_regs frame must
+    # precede any reuse of x0-x2 for the ESR/FAR/ELR/SPSR/sysreg snapshot or
+    # a `bl` into C.  The sequence is read from the COMPILED kernel.
+    check_sync_entry_frame_order(path)
 
 
 def _decode_aarch64_b32(insn):
@@ -639,152 +640,132 @@ def check_serror_disassembly(path, symbols):
                     "%s branches to restore path 0x%x: %s" % (sym, tgt, insn))
 
 
-def _save_pt_regs_macro_body(lines):
-    in_macro = False
-    body = []
-    for line in lines:
-        if in_macro:
-            if re.match(r"^\s*\.endm\b", line):
-                return body
-            body.append(line)
-        elif re.match(r"^\s*\.macro\s+save_pt_regs\b", line):
-            in_macro = True
-    return None
+def _symbol_words(path, loads, symbols, name, count):
+    """The 32-bit instruction words of a symbol, read from the ELF.
 
-
-def _extract_pt_regs_stores(lines):
-    """Even-indexed PT_REGS_X{n} store line indices + the PT_REGS_X30
-    store index, from a list of assembly lines."""
-    pt_offset_re = re.compile(r"#\s*PT_REGS_X(\d+)\b")
-    stp_re = re.compile(r"\bstp\s+")
-    str_re = re.compile(r"^\s*str\s+")
-    store_lines = {}
-    x30_line = None
-    for idx, line in enumerate(lines):
-        if "PT_REGS_" not in line:
-            continue
-        if not (stp_re.search(line) or str_re.match(line)):
-            continue
-        for m in pt_offset_re.finditer(line):
-            n = int(m.group(1))
-            if n == 30 and str_re.match(line):
-                x30_line = idx
-            if n % 2 == 0 and n not in store_lines and n < 31:
-                store_lines[n] = idx
-    return store_lines, x30_line
-
-
-def check_sync_entry_source_order(entry_path):
-    """Verify that stores to PT_REGS_X0..PT_REGS_X30 in el1_sync_entry come
-    before the first reuse of x0-x2 for the C-ABI parameter passing (any
-    `mrs ... esr_el1/far_el1/sp_el0/elr_el1/spsr_el1` or `bl <C symbol>`
-    that consumes x0-x2 for AAPCS64 params).
-
-    This guards the source-level invariant: aarch64 EL1h sync must capture
-    the FULL 31-GPR pt_regs frame before any of those registers are
-    clobbered for the fatal-diagnostic parameter passing.
+    The ELF symbol table gives the address; the PT_LOAD segment that
+    covers it gives the file offset.  The symbol size is not trusted:
+    assembly symbols carry no size in the symbol table, so the caller
+    states how many words it wants.
     """
-    import re
-    text = entry_path.read_text()
-    lines = text.splitlines()
-    # Locate el1_sync_entry: label and the next label (or end of file).
-    start = None
-    end = len(lines)
-    label_re = re.compile(r"^\s*\.?globl\s+(\w+)\s*$|^\s*(\w+)\s*:\s*$")
-    for i, line in enumerate(lines):
-        m = label_re.match(line)
-        if not m:
+    data = path.read_bytes()
+    start = symbols[name][0]
+    for seg in loads:
+        if seg["va"] <= start < seg["va"] + seg["filesz"]:
+            offset = seg["offset"] + (start - seg["va"])
+            return struct.unpack_from(f"<{count}I", data, offset)
+    raise AssertionError(name + " is not file-backed executable code")
+
+
+# The frame save of the exception entries: the stores that write the
+# general-purpose registers into the pt_regs frame.
+_FRAME_STORE_RE = re.compile(r"^(stp|str)\s+x(\d+)(?:,\s*x(\d+))?,\s*\[")
+# The diagnostic system registers whose read clobbers x0-x2.
+_DIAG_SYSREGS = ("esr_el1", "far_el1", "sp_el0", "elr_el1", "spsr_el1")
+_MRS_RE = re.compile(
+    r"^mrs\s+x\d+,\s*(" + "|".join(_DIAG_SYSREGS) + r")\b")
+
+
+def check_sync_entry_frame_order(path):
+    """Verify that el1_sync_entry saves the whole pt_regs frame before it
+    reuses x0-x2.
+
+    The check reads the COMPILED kernel: the instruction sequence of
+    el1_sync_entry comes from the ELF (the symbol table for its address,
+    llvm-objdump for the mnemonics, the ELF bytes for the branch
+    targets).  The frame save -- the stores of x0..x30 into the pt_regs
+    frame -- must come before
+
+      * any read of the diagnostic system registers (esr_el1, far_el1,
+        sp_el0, elr_el1, spsr_el1), which clobbers x1 and then x0, and
+      * any call into C (a 'bl' consumes x0-x2 for the AAPCS64
+        parameters).
+
+    The whole frame (all 31 general-purpose registers) must be saved:
+    a dropped store would leave the diagnostics reading a clobbered
+    register.  The driver's source text is never read -- an ELF and
+    disassembly contract is what the testing policy allows
+    (docs/testing/testing-policy.md §7).
+    """
+    loads, symbols = elf_layout(path)
+    assert "el1_sync_entry" in symbols, \
+        "el1_sync_entry is not exported by the kernel ELF"
+    entry = symbols["el1_sync_entry"][0]
+    texts = _objdump_symbol_insns(path, "el1_sync_entry")
+    assert texts, "el1_sync_entry disassembly empty"
+    words = _symbol_words(path, loads, symbols, "el1_sync_entry", len(texts))
+    assert len(words) == len(texts), \
+        "el1_sync_entry disassembly and ELF bytes disagree"
+
+    # The frame save: the run of stores that writes the general-purpose
+    # registers x0, x1, x2, ... in order.  The system-register snapshot
+    # stores that follow reuse x1 as a scratch register, so they do not
+    # continue the sequence and are not part of the frame save.
+    frame_stores = []
+    saved = []
+    next_reg = 0
+    for index, text in enumerate(texts):
+        match = _FRAME_STORE_RE.match(text)
+        if match is None:
             continue
-        name = m.group(1) or m.group(2)
-        if start is None and name == "el1_sync_entry":
-            start = i
+        first = int(match.group(2))
+        second = match.group(3)
+        if second is not None:
+            if first != next_reg or int(second) != next_reg + 1:
+                continue
+            next_reg += 2
+            saved.extend((first, int(second)))
+        else:
+            if first != next_reg:
+                continue
+            next_reg += 1
+            saved.append(first)
+        frame_stores.append(index)
+
+    assert frame_stores, \
+        "el1_sync_entry does not store any general-purpose register"
+    assert sorted(saved) == list(range(31)), (
+        "el1_sync_entry does not save the whole pt_regs frame: saved "
+        f"{sorted(saved)}")
+
+    # The reuse points: the diagnostic system-register reads and the
+    # calls into C (a BL consumes x0-x2 for the AAPCS64 parameters).
+    sysreg_reads = [index for index, text in enumerate(texts)
+                    if _MRS_RE.match(text)]
+    assert sysreg_reads, (
+        "el1_sync_entry never reads ESR/ELR/SPSR/FAR -- it must snapshot "
+        "the diagnostic system registers before calling into C")
+    calls = []
+    for index, word in enumerate(words):
+        if (word >> 26) != 0b100101:      # BL (branch with link)
             continue
-        if start is not None and name not in ("el1_sync_entry",) and ":" in line:
-            end = i
-            break
-    assert start is not None, "el1_sync_entry label missing in entry.S"
-    block = lines[start:end]
+        offset = _decode_aarch64_b32(word & 0x7fffffff)
+        assert offset is not None, \
+            "el1_sync_entry has an undecodable call instruction"
+        calls.append((index, entry + index * 4 + offset))
+    assert calls, (
+        "el1_sync_entry never calls into C -- it must hand the diagnostic "
+        "registers to the C handler")
+    by_address = {}
+    for name, (value, _size) in symbols.items():
+        by_address.setdefault(value, set()).add(name)
+    for index, target in calls:
+        assert target in by_address, (
+            "el1_sync_entry calls 0x%x, which is not a symbol of the kernel "
+            "ELF" % target)
 
-    # Identify line indices for each required PT_REGS_* store for x0..x30.
-    # x0/x1 are stored as a pair via "stp x0, x1" but the offset constant is
-    # PT_REGS_X0. Match either "stp ..., x0, x1" or "stp x0, x1" anchored
-    # to a "#PT_REGS_X0" operand in the same line.
-    pt_offset_re = re.compile(r"#\s*PT_REGS_X(\d+)\b")
-    stp_re = re.compile(r"\bstp\s+")
-    str_re = re.compile(r"^\s*str\s+")
-    store_lines = {}  # even-indexed PT_REGS_X{n} → first line index in block
-    for idx, line in enumerate(block):
-        if "PT_REGS_" not in line:
-            continue
-        if not (stp_re.search(line) or str_re.match(line)):
-            continue
-        for m in pt_offset_re.finditer(line):
-            n = int(m.group(1))
-            if n % 2 == 0 and n not in store_lines and n < 31:
-                store_lines[n] = idx
-
-    missing = [n for n in (0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20,
-                           22, 24, 26, 28) if n not in store_lines]
-    x30_line = next((idx for idx, line in enumerate(block)
-                     if "PT_REGS_X30" in line
-                     and (str_re.match(line) or stp_re.search(line))), None)
-    if missing and x30_line is None:
-        # The frame save may be wrapped in the save_pt_regs macro (one
-        # whole-file definition): its body carries the PT_REGS_* stores,
-        # and the invocation site's position replaces each store's. A
-        # macro invocation must precede the first x0-x2 reuse exactly
-        # like the inline stores would.
-        macro_body = _save_pt_regs_macro_body(lines)
-        assert macro_body is not None, (
-            "el1_sync_entry has neither inline PT_REGS stores nor a "
-            "save_pt_regs macro definition in entry.S")
-        macro_stores, macro_x30 = _extract_pt_regs_stores(macro_body)
-        invocations = [idx for idx, line in enumerate(block)
-                       if re.search(r"\bsave_pt_regs\b", line)]
-        assert invocations, (
-            "el1_sync_entry missing PT_REGS stores and no save_pt_regs "
-            "invocation")
-        assert macro_x30 is not None, (
-            "save_pt_regs macro missing PT_REGS_X30 store")
-        missing = [n for n in (0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20,
-                               22, 24, 26, 28) if n not in macro_stores]
-        assert not missing, (
-            "save_pt_regs macro missing PT_REGS store(s) for x-pair "
-            "starting at: " + ", ".join("PT_REGS_X%d" % n for n in missing))
-        x30_line = invocations[0]
-        for n in macro_stores:
-            store_lines[n] = invocations[0]
-
-    # The earliest reuse of x0-x2 for C-ABI parameter passing is the first
-    # `mrs ... esr_el1/far_el1/sp_el0/elr_el1/spsr_el1` (clobbers x1 then
-    # possibly x0) OR any `bl <symbol>` other than a known trampoline.
-    def is_reuse(idx, line):
-        s = line.strip()
-        if s.startswith("mrs "):
-            for reg in ("esr_el1", "far_el1", "sp_el0",
-                        "elr_el1", "spsr_el1"):
-                if reg in s:
-                    return True
-        if s.startswith("bl ") and "el1_irq_entry" not in s:
-            return True
-        return False
-
-    first_reuse = None
-    for idx, line in enumerate(block):
-        if is_reuse(idx, line):
-            first_reuse = idx
-            break
-    assert first_reuse is not None, (
-        "el1_sync_entry never reads ESR/ELR/SPSR/FAR or `bl`s into C — "
-        "Task 1 must snapshot sysregs before calling aarch64_el1_sync_fatal")
-    for n, ln in sorted(store_lines.items()):
-        assert ln < first_reuse, (
-            "PT_REGS_X%d store on line %d runs AFTER first x0-x2 reuse on "
-            "line %d — regs would be clobbered before being saved"
-            % (n, ln + 1, first_reuse + 1))
-    assert x30_line < first_reuse, (
-        "PT_REGS_X30 store runs AFTER first x0-x2 reuse")
-
+    last_store = max(frame_stores)
+    first_read = min(sysreg_reads)
+    first_call = min(index for index, _target in calls)
+    assert last_store < first_read, (
+        "el1_sync_entry reads a diagnostic system register before the "
+        f"pt_regs frame is saved (store at {last_store}, read at "
+        f"{first_read}) -- the registers would be clobbered before being "
+        "saved")
+    assert last_store < first_call, (
+        "el1_sync_entry calls into C before the pt_regs frame is saved "
+        f"(store at {last_store}, call at {first_call}) -- the registers "
+        "would be clobbered before being saved")
 
 def check_layout_compile(tmp, clang):
     # Literal expectations describe the assembly/C boundary independently of

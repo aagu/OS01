@@ -17,9 +17,11 @@ logo       : the Craton wordmark is drawn with the EXACT expected pixel
 no-fb      : without ramfb the kernel skips the logo instead of crashing,
               and still reaches its idle loop.
 
-Every expected pixel count is DERIVED from the repo at test time — the
-wordmark bitmaps from kernel/driver/logo.c, the caption glyphs from
-kernel/driver/font.psf — so a changed or misspelled caption cannot pass.
+Every expected pixel count is DERIVED from the build artefacts at test
+time — the wordmark bitmaps and the wordmark shape from the COMPILED
+driver object (build/<profile>/kernel/driver/logo.o), the caption glyphs
+from kernel/driver/font.psf — so a changed or misspelled caption cannot
+pass, and the driver's source text is never read.
 
 Exit codes: 0 = PASS, 1 = FAIL, 2 = configuration/environment ERROR.
 
@@ -65,19 +67,27 @@ except ImportError:  # pragma: no cover — archiving is optional evidence
 
 SUITE = "aarch64-boot-logo"
 
-# ── Logo constants mirrored from kernel/driver/logo.c ──────────
+# ── Logo colours (the wordmark palette the driver paints) ────
 LOGO_INK = (0xE8, 0xF0, 0xF7)       # 0x00e8f0f7
 LOGO_ACCENT = (0x3B, 0xD6, 0xC6)    # 0x003bd6c6
 LOGO_MUTED = (0x68, 0x78, 0x86)     # 0x00687886
 BANNER_BLUE = (0x00, 0x00, 0xFF)    # color_printk(WHITE, BLUE, ...) background
 
-# The wordmark is drawn from the driver's OWN 5x7 bitmaps in
-# kernel/driver/logo.c — NOT from the PSF2 font ("drawn as solid geometry,
-# without font assets").  The per-glyph set-bit counts AND the colour
-# split (the leading LOGO_INK_GLYPHS letters draw in LOGO_INK, the rest
-# in LOGO_ACCENT) are parsed from that source at test time (see
-# ``logo_glyph_bits`` / ``logo_ink_glyphs``), so the expected ink and
-# accent pixel counts cannot drift away from the drawing.
+# The same colours as the 32-bit words the driver materialises them as:
+# the compiled driver object selects between exactly these two, and the
+# ink/accent split of the wordmark is the bound of that select.
+LOGO_INK_WORD = 0x00E8F0F7
+LOGO_ACCENT_WORD = 0x003BD6C6
+
+# The wordmark is drawn from the driver's OWN bitmaps — NOT from the PSF2
+# font ("drawn as solid geometry, without font assets").  The per-glyph
+# set-bit counts AND the colour split (the leading letters draw in
+# LOGO_INK, the rest in LOGO_ACCENT) are recovered from the COMPILED
+# driver object at test time (see ``logo_glyph_bits`` /
+# ``logo_ink_glyphs``), so the expected ink and accent pixel counts
+# cannot drift away from the drawing.  The driver's SOURCE TEXT is never
+# read: a compile-artefact pin is what the testing policy allows
+# (docs/testing/testing-policy.md §7).
 
 FONT_W, FONT_H = 8, 16              # PSF2 metrics of kernel/driver/font.psf
 # The caption the kernel draws under the wordmark (the aarch64 kernel's
@@ -87,9 +97,22 @@ FONT_W, FONT_H = 8, 16              # PSF2 metrics of kernel/driver/font.psf
 LOGO_LABEL = "aarch64  /  KERNEL"
 LABEL_LEN = len(LOGO_LABEL)
 
-# The repo files the expectations are derived from.
+# The artefacts the expectations are derived from: the caption font (a
+# BINARY font, read as bytes) and the compiled driver object that holds
+# the wordmark bitmaps.
 FONT_PATH = _ROOT / "kernel" / "driver" / "font.psf"
-LOGO_SOURCE_PATH = _ROOT / "kernel" / "driver" / "logo.c"
+LOGO_OBJECT_RELPATH = ("kernel", "driver", "logo.o")
+LOGO_DRIVER_SYMBOL = "boot_logo_show"
+
+# The LLVM tools that read the compiled artefact.  The profile exports its
+# own; the defaults are the plain tool names.
+LLVM_NM = os.environ.get("LLVM_NM", "llvm-nm")
+LLVM_OBJDUMP = os.environ.get("LLVM_OBJDUMP", "llvm-objdump")
+LLVM_OBJCOPY = os.environ.get("LLVM_OBJCOPY", "llvm-objcopy")
+
+# The profile build directory the driver object is taken from; the CLI
+# sets it (--build-dir), the default is the aarch64 profile's build dir.
+_logo_build_dir: Path | None = None
 
 LOGO_DRAWN_MARKER = "[logo] boot logo drawn"
 LOGO_SKIPPED_MARKER = "[logo] skipped: no framebuffer"
@@ -173,73 +196,385 @@ def load_font() -> Psf2Font:
     return Psf2Font(data)
 
 
-def _logo_define(source: str, name: str) -> int:
-    """The value of a ``#define`` in kernel/driver/logo.c."""
-    match = re.search(rf"#define\s+{name}\s+(\d+)\b", source)
+def _run_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def logo_object_path() -> Path:
+    """The compiled driver object the wordmark geometry is read from."""
+    base = _logo_build_dir if _logo_build_dir is not None else (
+        _ROOT / "build" / "aarch64-clang")
+    return base.joinpath(*LOGO_OBJECT_RELPATH)
+
+
+def set_logo_build_dir(path: Path | None) -> None:
+    """Point the wordmark derivation at a profile build directory."""
+    global _logo_build_dir
+    _logo_build_dir = Path(path) if path is not None else None
+    _logo_wordmark_from_object.cache_clear()
+
+
+def _object_glyph_bytes(obj: Path) -> bytes:
+    """The wordmark glyph table, read from the COMPILED driver object.
+
+    The table is the object's 'glyphs' symbol: llvm-nm gives its offset
+    and its size inside .rodata, llvm-objcopy dumps the section bytes.
+    """
+    if not obj.is_file():
+        raise RuntimeError(
+            f"the compiled driver object is missing: {obj} -- build the "
+            "aarch64 kernel before running the boot-logo suite")
+    res = _run_tool([LLVM_NM, "-S", str(obj)])
+    if res.returncode != 0:
+        raise RuntimeError(f"{LLVM_NM} failed on {obj}: {res.stderr.strip()}")
+    offset = size = None
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[-1] == "glyphs":
+            offset = int(parts[0], 16)
+            size = int(parts[1], 16)
+            break
+    if offset is None or size is None:
+        raise RuntimeError(
+            f"the compiled driver object {obj} exports no 'glyphs' symbol")
+    with tempfile.TemporaryDirectory(prefix="os01-logo-obj-") as td:
+        dump = Path(td) / "rodata.bin"
+        res = _run_tool(
+            [LLVM_OBJCOPY, "--dump-section", f".rodata={dump}", str(obj)])
+        if res.returncode != 0 or not dump.is_file():
+            raise RuntimeError(
+                f"cannot dump .rodata from {obj}: {res.stderr.strip()}")
+        data = dump.read_bytes()
+    if offset + size > len(data):
+        raise RuntimeError(
+            f"the 'glyphs' symbol of {obj} does not fit into .rodata "
+            f"({offset}+{size} > {len(data)})")
+    return data[offset:offset + size]
+
+
+_INSN_RE = re.compile(
+    r"^\s*([0-9a-f]+):\s+[0-9a-f]{4,}\s+([a-z][a-z0-9.]*)\s*(.*)$")
+_RELOC_RE = re.compile(r"^\s*[0-9a-f]+:\s+(R_AARCH64_\S+)\s+(\S+)")
+_MEM_RE = re.compile(r"\[([^\]]*)\]")
+
+
+def _disassemble_symbol(obj: Path, symbol: str) -> list[tuple[int, str, str, str]]:
+    """(address, mnemonic, operands, relocation target) of every instruction.
+
+    The relocation target is the symbol the instruction refers to ("" when
+    it has none): the glyph table is found through the relocation that
+    points at the object's .rodata section.
+    """
+    res = _run_tool(
+        [LLVM_OBJDUMP, "-dr", f"--disassemble-symbols={symbol}", str(obj)])
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"{LLVM_OBJDUMP} failed on {obj}: {res.stderr.strip()}")
+    out: list[tuple[int, str, str, str]] = []
+    for line in res.stdout.splitlines():
+        match = _INSN_RE.match(line)
+        if match:
+            out.append((int(match.group(1), 16), match.group(2),
+                        match.group(3).strip(), ""))
+            continue
+        reloc = _RELOC_RE.match(line)
+        if reloc and out:
+            addr, mnemonic, operands, _ = out[-1]
+            out[-1] = (addr, mnemonic, operands, reloc.group(2))
+    return out
+
+
+def _operands(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",")]
+
+
+def _immediate(text: str) -> int | None:
+    text = text.strip()
+    if not text.startswith("#"):
+        return None
+    try:
+        return int(text[1:].strip(), 0)
+    except ValueError:
+        return None
+
+
+def _memory_operands(text: str) -> tuple[str, str | None]:
+    """(base register, index register) of a memory operand."""
+    match = _MEM_RE.search(text)
     if match is None:
-        raise RuntimeError(f"{name} is not defined in kernel/driver/logo.c")
-    return int(match.group(1))
+        return "", None
+    parts = [part.strip() for part in match.group(1).split(",")]
+    base = parts[0] if parts else ""
+    index = parts[1] if len(parts) > 1 else None
+    return base, index
+
+
+def _materialised_constant(insns, index: int, reg: str) -> int | None:
+    """The 32-bit constant a register holds just before instruction 'index'.
+
+    The compiler materialises the wordmark colours with a 'mov'/'movk'
+    pair; this recombines such a pair into the value the colour select
+    actually chooses between.
+    """
+    base = None
+    pieces: dict[int, int] = {}
+    for _addr, mnemonic, operands, _target in reversed(insns[:index]):
+        parts = _operands(operands)
+        if not parts or parts[0] != reg:
+            continue
+        if mnemonic == "mov" and len(parts) > 1:
+            imm = _immediate(parts[1])
+            if imm is None:
+                continue
+            base = imm
+            break
+        if mnemonic == "movk" and len(parts) > 1:
+            imm = _immediate(parts[1])
+            if imm is None:
+                continue
+            shift_match = re.search(r"lsl\s+#(\d+)", operands)
+            shift = int(shift_match.group(1)) if shift_match else 0
+            pieces[shift] = imm
+    if base is None:
+        return None
+    value = base
+    for shift, imm in pieces.items():
+        value = (value & ~(0xFFFF << shift)) | ((imm & 0xFFFF) << shift)
+    return value
+
+
+def _logo_shape_from_object(obj: Path, table_size: int) -> tuple[int, int, int, int]:
+    """(glyphs, rows, cols, ink) of the wordmark, from the COMPILED driver.
+
+    The driver draws the wordmark from its 'glyphs' table with three
+    nested loops, so the compiled code carries the shape as immediate
+    operands:
+
+      * the row bound is the immediate the row index register is compared
+        against (the row index is the index of the 'ldrb' that loads a
+        glyph row byte out of the table);
+      * the column bound is the bit index of the 'tbz' that tests the
+        shifted row byte -- the kernel draws bits GLYPH_COLS-1 .. 0, so
+        the tested bit index is GLYPH_COLS-1;
+      * the glyph count is the table size divided by the row count;
+      * the ink split is the other immediate the letter index is compared
+        against: the driver colours 'letter < split' with LOGO_INK and
+        the rest with LOGO_ACCENT.
+
+    Every value is cross-checked -- the table size must divide by the row
+    count, the column loop's own bound must agree with the tested bit,
+    and the colour select must be the one the ink split feeds.  A
+    mismatch raises: a changed driver has to fail loudly instead of
+    silently changing the expected pixel counts.
+    """
+    insns = _disassemble_symbol(obj, LOGO_DRIVER_SYMBOL)
+    if not insns:
+        raise RuntimeError(
+            f"the compiled driver object {obj} has no {LOGO_DRIVER_SYMBOL} "
+            "disassembly")
+
+    # The glyph table base: the adrp that refers to the .rodata section.
+    base_reg = ""
+    for _addr, mnemonic, operands, target in insns:
+        if mnemonic == "adrp" and target == ".rodata":
+            base_reg = _operands(operands)[0]
+            break
+    if not base_reg:
+        raise RuntimeError(
+            f"the compiled driver object {obj} does not refer to its .rodata "
+            "glyph table")
+
+    # The glyph row byte load: ldrb <byte>, [<base>, <row index>].
+    byte_reg = ""
+    row_reg = ""
+    for _addr, mnemonic, operands, _target in insns:
+        if mnemonic != "ldrb":
+            continue
+        base, index = _memory_operands(operands)
+        if base != base_reg or index is None:
+            continue
+        byte_reg = _operands(operands)[0]
+        row_reg = index
+        break
+    if not byte_reg:
+        raise RuntimeError(
+            f"the compiled driver object {obj} does not load the glyph table "
+            "row bytes")
+
+    # The row bound: the immediate the row index is compared against.
+    rows = None
+    for _addr, mnemonic, operands, _target in insns:
+        if mnemonic != "cmp":
+            continue
+        parts = _operands(operands)
+        if len(parts) != 2 or parts[0] != row_reg:
+            continue
+        imm = _immediate(parts[1])
+        if imm is not None:
+            rows = imm
+            break
+    if not rows:
+        raise RuntimeError(
+            f"the compiled driver object {obj} does not bound the glyph rows")
+
+    # The column bound: the bit the shifted row byte is tested against.
+    shifted_reg = ""
+    col_reg = ""
+    for _addr, mnemonic, operands, _target in insns:
+        if mnemonic != "lsl":
+            continue
+        parts = _operands(operands)
+        if len(parts) != 3 or parts[1] != byte_reg:
+            continue
+        shifted_reg = parts[0]
+        col_reg = parts[2]
+        break
+    if not shifted_reg:
+        raise RuntimeError(
+            f"the compiled driver object {obj} does not shift the glyph row "
+            "bytes")
+    bit = None
+    for _addr, mnemonic, operands, _target in insns:
+        if mnemonic not in ("tbz", "tbnz"):
+            continue
+        parts = _operands(operands)
+        if len(parts) < 2 or parts[0] != shifted_reg:
+            continue
+        imm = _immediate(parts[1])
+        if imm is not None:
+            bit = imm
+            break
+    if bit is None:
+        raise RuntimeError(
+            f"the compiled driver object {obj} does not test the glyph row "
+            "bits")
+    cols = bit + 1
+    for _addr, mnemonic, operands, _target in insns:
+        if mnemonic != "cmp":
+            continue
+        parts = _operands(operands)
+        if len(parts) != 2 or parts[0] != col_reg:
+            continue
+        imm = _immediate(parts[1])
+        if imm is not None:
+            if imm != cols:
+                raise RuntimeError(
+                    "the compiled driver object disagrees about the glyph "
+                    f"column count ({imm} vs {cols})")
+            break
+
+    # The glyph count: the table size divided by the row count.
+    if table_size % rows:
+        raise RuntimeError(
+            f"the glyph table of the compiled driver ({table_size} bytes) is "
+            f"not a whole number of {rows}-row glyphs")
+    glyphs = table_size // rows
+    if glyphs < 2:
+        raise RuntimeError(
+            f"the compiled driver wordmark has only {glyphs} glyphs")
+
+    # The letter index: the register compared against the glyph count AND
+    # against the ink/accent split.
+    compares: dict[str, set[int]] = {}
+    for _addr, mnemonic, operands, _target in insns:
+        if mnemonic != "cmp":
+            continue
+        parts = _operands(operands)
+        if len(parts) != 2:
+            continue
+        imm = _immediate(parts[1])
+        if imm is None:
+            continue
+        compares.setdefault(parts[0], set()).add(imm)
+    ink = None
+    for _reg, immediates in compares.items():
+        if glyphs not in immediates or len(immediates) != 2:
+            continue
+        others = sorted(value for value in immediates if value != glyphs)
+        if others and 0 < others[0] < glyphs:
+            ink = others[0]
+            break
+    if ink is None:
+        raise RuntimeError(
+            "the compiled driver object does not expose the ink/accent split "
+            "of the wordmark")
+
+    # Cross-check: the ink split is the one the colour select consumes.
+    for index, (_addr, mnemonic, operands, _target) in enumerate(insns):
+        if mnemonic != "csel":
+            continue
+        parts = _operands(operands)
+        if len(parts) < 3:
+            continue
+        values = [
+            _materialised_constant(insns, index, parts[1]),
+            _materialised_constant(insns, index, parts[2]),
+        ]
+        if LOGO_INK_WORD not in values or LOGO_ACCENT_WORD not in values:
+            continue
+        for back in range(index - 1, -1, -1):
+            _addr, back_mnemonic, back_operands, _t = insns[back]
+            if back_mnemonic != "cmp":
+                continue
+            back_parts = _operands(back_operands)
+            if len(back_parts) != 2:
+                continue
+            imm = _immediate(back_parts[1])
+            if imm is None:
+                continue
+            if imm != ink:
+                raise RuntimeError(
+                    "the compiled driver wordmark colour select disagrees "
+                    f"about the ink split ({imm} vs {ink})")
+            break
+        break
+    return glyphs, rows, cols, ink
 
 
 @lru_cache(maxsize=1)
-def logo_glyph_bits() -> tuple[int, ...]:
-    """The set-bit count of every wordmark glyph, parsed from the driver.
+def _logo_wordmark_from_object() -> tuple[tuple[int, ...], int, int, int]:
+    """(per-glyph set-bit counts, ink glyphs, rows, cols) of the wordmark.
 
-    The wordmark is drawn from the driver's own 5x7 bitmaps (NOT from the
-    PSF2 font), so the expected ink/accent pixel counts are derived from
-    kernel/driver/logo.c instead of being hard-coded in this suite.
+    The wordmark is drawn from the driver's OWN bitmaps (NOT from the PSF2
+    font), so the expected ink/accent pixel counts are derived from the
+    COMPILED driver object instead of being hard-coded in this suite (and
+    instead of being read from the driver's source text).
     """
-    try:
-        source = LOGO_SOURCE_PATH.read_text()
-    except OSError as error:
-        raise RuntimeError(
-            f"cannot read {LOGO_SOURCE_PATH}: {error}") from error
-
-    glyphs = _logo_define(source, "LOGO_GLYPHS")
-    rows = _logo_define(source, "GLYPH_ROWS")
-    cols = _logo_define(source, "GLYPH_COLS")
-
-    match = re.search(
-        r"static\s+const\s+unsigned\s+char\s+glyphs\s*\[[^\]]*\]\s*"
-        r"\[[^\]]*\]\s*=\s*\{(.*?)\n\};", source, re.S)
-    if match is None:
-        raise RuntimeError(
-            "the glyphs[] table is not found in kernel/driver/logo.c")
-
-    groups = re.findall(r"\{([^{}]*)\}", match.group(1))
-    if len(groups) != glyphs:
-        raise RuntimeError(
-            f"expected {glyphs} glyph bitmaps in kernel/driver/logo.c, "
-            f"found {len(groups)}")
-
+    obj = logo_object_path()
+    table = _object_glyph_bytes(obj)
+    glyphs, rows, cols, ink = _logo_shape_from_object(obj, len(table))
     # The kernel draws bits GLYPH_COLS-1 .. 0 of every row byte.
     mask = (1 << cols) - 1
     counts = []
-    for group in groups:
-        values = re.findall(r"0x([0-9a-fA-F]+)", group)
-        if len(values) != rows:
-            raise RuntimeError(
-                f"expected {rows} rows per glyph bitmap in "
-                f"kernel/driver/logo.c, found {len(values)}")
-        counts.append(
-            sum(bin(int(value, 16) & mask).count("1") for value in values))
-    return tuple(counts)
+    for index in range(glyphs):
+        chunk = table[index * rows:(index + 1) * rows]
+        counts.append(sum(bin(byte & mask).count("1") for byte in chunk))
+    return tuple(counts), ink, rows, cols
 
 
-@lru_cache(maxsize=1)
+def logo_glyph_bits() -> tuple[int, ...]:
+    """The set-bit count of every wordmark glyph, from the COMPILED driver."""
+    return _logo_wordmark_from_object()[0]
+
+
 def logo_ink_glyphs() -> int:
-    """The leading wordmark glyph count drawn in LOGO_INK (parsed from the driver).
+    """The leading wordmark glyph count drawn in LOGO_INK (from the driver).
 
-    logo_draw() colours ``letter < LOGO_INK_GLYPHS`` with LOGO_INK and the
-    rest with LOGO_ACCENT; this parses the split from kernel/driver/logo.c
-    so it cannot drift away from the drawing either.
+    The driver colours the leading letters with LOGO_INK and the rest with
+    LOGO_ACCENT; the split is recovered from the compiled driver object so
+    it cannot drift away from the drawing either.
     """
-    try:
-        source = LOGO_SOURCE_PATH.read_text()
-    except OSError as error:
-        raise RuntimeError(
-            f"cannot read {LOGO_SOURCE_PATH}: {error}") from error
-    return _logo_define(source, "LOGO_INK_GLYPHS")
+    return _logo_wordmark_from_object()[1]
+
+
+def logo_glyph_rows() -> int:
+    """The row count of one wordmark glyph (from the COMPILED driver)."""
+    return _logo_wordmark_from_object()[2]
+
+
+def logo_glyph_cols() -> int:
+    """The column count of one wordmark glyph (from the COMPILED driver)."""
+    return _logo_wordmark_from_object()[3]
 
 
 def logo_scale(xres: int, yres: int) -> int:
@@ -250,16 +585,21 @@ def logo_scale(xres: int, yres: int) -> int:
     return scale
 
 
-def logo_geometry(xres: int, yres: int) -> dict:
-    """Expected geometry and pixel counts for a framebuffer of this size."""
+def logo_geometry(xres: int, yres: int, wordmark=None) -> dict:
+    """Expected geometry and pixel counts for a framebuffer of this size.
+
+    "wordmark" is the (glyph bits, ink glyphs, rows, cols) tuple; it
+    defaults to the geometry recovered from the COMPILED driver object.
+    """
+    if wordmark is None:
+        wordmark = _logo_wordmark_from_object()
+    glyph_bits, ink_glyphs, rows, cols = wordmark
     scale = logo_scale(xres, yres)
     left = 32 if xres >= 400 else 16
     top = 24
     advance = 7 * scale
-    glyph_bits = logo_glyph_bits()
-    ink_glyphs = logo_ink_glyphs()
-    width = (len(glyph_bits) - 1) * advance + 5 * scale
-    line_y = top + 7 * scale + 14
+    width = (len(glyph_bits) - 1) * advance + cols * scale
+    line_y = top + rows * scale + 14
     label_row = (line_y + 12 + FONT_H - 1) // FONT_H
     label_col = left // FONT_W
     ink_bits = sum(glyph_bits[:ink_glyphs])
@@ -280,7 +620,7 @@ def logo_geometry(xres: int, yres: int) -> dict:
         # glyph cell is 5*scale wide, so the boundary sits exactly at
         # left + ink_glyphs*advance.
         "ink_x1": left + ink_glyphs * advance,
-        "wordmark_y1": top + 7 * scale,
+        "wordmark_y1": top + rows * scale,
         "ink_px": ink_bits * scale * scale,
         "accent_glyph_px": accent_bits * scale * scale,
         "accent_underline_px": 3 * scale * 2,
@@ -822,28 +1162,31 @@ def self_test() -> None:
     assert logo_scale(800, 299) == 7      # a short screen shrinks the scale
     assert logo_scale(320, 240) == 7
 
-    # The glyph set-bit counts come from the driver's own bitmaps
-    # (kernel/driver/logo.c), not from a hard-coded tuple: the wordmark is
-    # CRATON (6 glyphs) and its leading LOGO_INK_GLYPHS letters are ink.
-    bits = logo_glyph_bits()
-    ink_glyphs = logo_ink_glyphs()
-    assert len(bits) == 6 and ink_glyphs == 3
-    assert all(count > 0 for count in bits)
-    geo = logo_geometry(800, 600)
+    # The wordmark geometry is recovered from the COMPILED driver
+    # object, so it exists only in a profile build.  The pure geometry
+    # math is checked here against a synthetic wordmark (the self-test
+    # stays build-free); the DERIVED geometry is checked against the
+    # compiled artefact whenever the artefact is there.
+    synth_bits = (3, 4, 5, 2, 6, 1)
+    synth_ink = 3
+    synth_rows = 7
+    synth_cols = 5
+    synth = (synth_bits, synth_ink, synth_rows, synth_cols)
+    geo = logo_geometry(800, 600, synth)
     assert geo["scale"] == 14
     assert geo["left"] == 32
     assert geo["top"] == 24
     assert geo["advance"] == 7 * 14
-    assert geo["width"] == (len(bits) - 1) * geo["advance"] + 5 * 14
-    assert geo["line_y"] == 24 + 7 * 14 + 14
+    assert geo["width"] == (len(synth_bits) - 1) * geo["advance"] + synth_cols * 14
+    assert geo["line_y"] == 24 + synth_rows * 14 + 14
     assert geo["label_row"] == 10
     assert geo["label_x0"] == 32
     assert geo["label_y0"] == 160
     assert geo["label_y1"] == 176
-    assert geo["ink_x1"] == geo["left"] + ink_glyphs * geo["advance"]
-    assert geo["wordmark_y1"] == geo["top"] + 7 * geo["scale"]
-    assert geo["ink_px"] == sum(bits[:ink_glyphs]) * 14 * 14
-    assert geo["accent_glyph_px"] == sum(bits[ink_glyphs:]) * 14 * 14
+    assert geo["ink_x1"] == geo["left"] + synth_ink * geo["advance"]
+    assert geo["wordmark_y1"] == geo["top"] + synth_rows * geo["scale"]
+    assert geo["ink_px"] == sum(synth_bits[:synth_ink]) * 14 * 14
+    assert geo["accent_glyph_px"] == sum(synth_bits[synth_ink:]) * 14 * 14
     assert geo["accent_underline_px"] == 3 * 14 * 2
     # The caption band spans LABEL_LEN character cells (18 cells, not 17).
     assert geo["label_x0"] + LABEL_LEN * FONT_W == 32 + 18 * 8
@@ -852,10 +1195,30 @@ def self_test() -> None:
     assert geo["banner_y0"] == 192 and geo["banner_y1"] == 208
 
     # A small framebuffer uses the smaller scale and the smaller left.
-    small = logo_geometry(320, 240)
+    small = logo_geometry(320, 240, synth)
     assert small["scale"] == 7
     assert small["left"] == 16
     assert small["advance"] == 7 * 7
+
+    # The DERIVED wordmark: the glyph set-bit counts and the ink/accent
+    # split come from the compiled driver object, not from a hard-coded
+    # tuple and not from the driver's source text.  The wordmark is
+    # CRATON (6 glyphs) and its leading letters are ink.
+    if logo_object_path().is_file():
+        bits = logo_glyph_bits()
+        ink_glyphs = logo_ink_glyphs()
+        assert len(bits) == 6 and ink_glyphs == 3
+        assert all(count > 0 for count in bits)
+        derived = logo_geometry(800, 600)
+        assert derived["width"] == (len(bits) - 1) * derived["advance"] + 5 * 14
+        assert derived["ink_x1"] == derived["left"] + ink_glyphs * derived["advance"]
+        assert derived["ink_px"] == sum(bits[:ink_glyphs]) * 14 * 14
+        assert derived["accent_glyph_px"] == sum(bits[ink_glyphs:]) * 14 * 14
+    else:
+        print(
+            "aarch64_boot_logo: the compiled driver object is absent -- the "
+            "artefact-derived wordmark checks were skipped"
+        )
 
     # -- caption font (parsed from the repo) -------------------------
     font = load_font()
@@ -953,6 +1316,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ram-mib", type=int, default=512)
     parser.add_argument("--diagnostic-dtb", default="auto")
     args = parser.parse_args(argv)
+
+    # The wordmark geometry is derived from the COMPILED driver object,
+    # so the suite has to know which profile build it is auditing.
+    if args.build_dir:
+        set_logo_build_dir(Path(args.build_dir))
 
     if args.self_test:
         self_test()

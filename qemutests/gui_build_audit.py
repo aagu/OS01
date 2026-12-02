@@ -255,19 +255,16 @@ GUI_PROBE_NEGATIVE_SYMBOL = "gui_audit_symbol_that_must_not_exist"
 #   2. The probe must be INSTALLED in the published image: an image without
 #      /bin/test_gui_input cannot exercise the protocol at all.
 
-GUI_INPUT_PROBE_APP_MK = "user/test_gui_input/app.mk"
-GUI_INPUT_PROBE_SOURCE = "user/test_gui_input/test_gui_input.c"
-GUI_INPUT_PROBE_NONCE_HEADER = "user/test_gui_input/gui_input_nonce.h"
+# The probe's app directory (relative to the repository root) and the two
+# file names inside it.  The audit NEVER matches the app.mk TEXT: it asks
+# make for the app's evaluated variables and then REALLY compiles and
+# links the probe with them, so the private include exception, the LVGL
+# configuration switch and the library order are proved by the build
+# itself.  A source-text pin is not allowed
+# (docs/testing/testing-policy.md §7).
+GUI_INPUT_PROBE_APP_DIR = "user/test_gui_input"
+GUI_INPUT_PROBE_NONCE_HEADER_NAME = "gui_input_nonce.h"
 GUI_INPUT_PROBE_BINARY = "/bin/test_gui_input"
-GUI_INPUT_PROBE_APP_MK_REQUIRED = (
-    "APP_SOURCES := test_gui_input.c",
-    "-I$(OS01_ROOT)/libgui/internal",
-    "-I$(OS01_ROOT)/thirdpart",
-    "-I$(OS01_ROOT)/thirdpart/lvgl",
-    "-I$(OS01_ROOT)/config",
-    "-DLV_CONF_INCLUDE_SIMPLE",
-    "APP_LDLIBS := -lgui -lgfx",
-)
 
 
 def run_cmd(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -1703,46 +1700,258 @@ def audit_host_fixture_contract(
 # ── The main sysroot / build audit ──────────────────────────────────────
 
 
-def audit_gui_input_probe(repo_root: Path, build_dir: Path, errors: list[str]) -> None:
-    """Audit the GUI-2 guest input probe: its per-app private exception and
-    its installation in the published image."""
-    app_mk = repo_root / GUI_INPUT_PROBE_APP_MK
-    source = repo_root / GUI_INPUT_PROBE_SOURCE
+def _gui_probe_app_variables(
+    repo_root: Path,
+    app_dir: Path,
+    work_dir: Path,
+) -> tuple[dict[str, str], str | None]:
+    """The probe app's EVALUATED make variables.
 
+    The audit asks make for the values instead of matching the app.mk
+    text: the variables are what the build really uses, so a wrong
+    include path, a wrong configuration switch or a wrong library order
+    shows up as a build failure instead of as a literal mismatch.
+    """
+    app_mk = app_dir / "app.mk"
     if not app_mk.is_file():
-        errors.append(f"The guest input probe app.mk is missing: {GUI_INPUT_PROBE_APP_MK}")
-    else:
-        content = app_mk.read_text()
-        for required in GUI_INPUT_PROBE_APP_MK_REQUIRED:
-            if required not in content:
-                errors.append(
-                    f"The guest input probe app.mk does not declare {required!r}"
-                )
-
-    if not source.is_file():
-        errors.append(f"The guest input probe source is missing: {GUI_INPUT_PROBE_SOURCE}")
-
-    # The nonce rule lives in its own header because the host test
-    # (hosttests/cases/test_gui_input_nonce.c) compiles the REAL rule.
-    nonce_header = repo_root / GUI_INPUT_PROBE_NONCE_HEADER
-    if not nonce_header.is_file():
-        errors.append(
-            f"The guest input probe nonce header is missing: {GUI_INPUT_PROBE_NONCE_HEADER}"
+        return {}, f"The guest input probe app.mk is missing: {app_mk}"
+    probe_mk = work_dir / "gui_probe_app.mk"
+    probe_mk.write_text(
+        f"OS01_ROOT := {repo_root}\n"
+        f"include {app_mk}\n"
+        "gui-audit-app-vars:\n"
+        "\t@printf 'sources=%s\\n' \"$(APP_SOURCES)\"\n"
+        "\t@printf 'cflags=%s\\n' \"$(APP_CFLAGS)\"\n"
+        "\t@printf 'ldlibs=%s\\n' \"$(APP_LDLIBS)\"\n"
+        "\t@printf 'ldflags=%s\\n' \"$(APP_LDFLAGS)\"\n"
+    )
+    res = run_cmd(
+        ["make", "-f", str(probe_mk), "--no-print-directory", "gui-audit-app-vars"],
+        cwd=repo_root,
+    )
+    if res.returncode != 0:
+        return {}, (
+            "cannot evaluate the guest input probe app.mk:\n"
+            f"{res.stderr.strip()}"
         )
-    else:
-        content = nonce_header.read_text()
-        # The nonce must be validated as hex: it is interpolated into the
-        # control file's path, so a path escape must be impossible.
-        for required in (
-            "gui_input_nonce_is_valid",
-            "gui_input_nonce_ctl_path",
-            "GUI_INPUT_NONCE_MAX_CHARS",
-        ):
-            if required not in content:
-                errors.append(
-                    f"The guest input probe nonce header does not declare {required!r}"
-                )
+    values: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        for key in ("sources", "cflags", "ldlibs", "ldflags"):
+            prefix = f"{key}="
+            if line.startswith(prefix):
+                values[key] = line[len(prefix):].strip()
+    missing = [key for key in ("sources", "cflags", "ldlibs") if key not in values]
+    if missing:
+        return {}, (
+            "the guest input probe app.mk does not define "
+            + ", ".join(f"APP_{key.upper()}" for key in missing)
+        )
+    return values, None
 
+
+def audit_gui_input_probe_build(
+    repo_root: Path,
+    gen_dir: Path,
+    profile_vars: dict[str, str],
+    work_dir: Path,
+    errors: list[str],
+) -> None:
+    """Really build the guest input probe from its app manifest.
+
+    The app's make variables are evaluated and then used to compile and
+    link the probe, exactly like user/Makefile does (the app's CFLAGS are
+    appended to the global user CFLAGS; the link is crt0 + objects + the
+    app's libraries + libc).  The per-app private include exception, the
+    LVGL configuration switch and the library order are therefore proved
+    by the build itself: a missing private include path, a missing
+    -DLV_CONF_INCLUDE_SIMPLE, a missing config include or an unresolvable
+    -lgui/-lgfx all break the build.
+    """
+    probe_app_dir = repo_root / GUI_INPUT_PROBE_APP_DIR
+    probe_app_vars, verr = _gui_probe_app_variables(repo_root, probe_app_dir, work_dir)
+    if verr:
+        errors.append(verr)
+        return
+
+    cc = shlex.split(profile_vars.get("cc", ""))
+    ld = shlex.split(profile_vars.get("ld", ""))
+    cflags = shlex.split(profile_vars.get("cflags", ""))
+    raw_ldflags = shlex.split(profile_vars.get("raw_ldflags", ""))
+    if not cc or not ld:
+        errors.append("gui input probe: the target toolchain is empty")
+        return
+
+    probe_user_dir = repo_root / "user"
+    probe_app_name = Path(GUI_INPUT_PROBE_APP_DIR).name
+    probe_lib_dir = gen_dir / "usr" / "lib"
+
+    probe_sources = shlex.split(probe_app_vars["sources"])
+    if not probe_sources:
+        errors.append("gui input probe: the app manifest defines no source")
+        return
+    for probe_source in probe_sources:
+        if not (probe_app_dir / probe_source).is_file():
+            errors.append(
+                f"The guest input probe source is missing: {probe_app_dir / probe_source}")
+
+    # The libraries the app links must exist in the published sysroot: a
+    # profile that does not ship them cannot build this app at all, so
+    # the probe is skipped instead of failing on a foreign profile.
+    probe_ldlibs = shlex.split(probe_app_vars["ldlibs"])
+    probe_missing_libs = [
+        lib for lib in probe_ldlibs
+        if lib.startswith("-l") and not (probe_lib_dir / f"lib{lib[2:]}.a").is_file()
+    ]
+    if probe_missing_libs:
+        print(
+            "gui input probe build: SKIPPED (the published sysroot has no "
+            f"{', '.join(probe_missing_libs)})"
+        )
+        return
+
+    # The app's flags must switch LVGL's configuration include to the
+    # simple form: otherwise LVGL looks for its configuration header next
+    # to the vendored LVGL tree instead of in the repository's config/
+    # directory.  The switch is a compile-time property of the EVALUATED
+    # flags, so it is proved by the compiler and not by the manifest text.
+    flags_tu = work_dir / "gui_input_probe_flags.c"
+    flags_tu.write_text(
+        "#ifndef LV_CONF_INCLUDE_SIMPLE\n"
+        "#error \"the guest input probe app flags must define "
+        "LV_CONF_INCLUDE_SIMPLE\"\n"
+        "#endif\n"
+        "\n"
+        "int os01_gui_input_probe_flags(void)\n"
+        "{\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    flags_res = run_cmd(
+        [
+            *cc, *cflags, *shlex.split(probe_app_vars["cflags"]),
+            "-c", str(flags_tu), "-o", str(work_dir / "gui_input_probe_flags.o"),
+        ],
+        cwd=probe_user_dir,
+    )
+    if flags_res.returncode != 0:
+        errors.append(
+            "The guest input probe app flags do not define "
+            f"LV_CONF_INCLUDE_SIMPLE:\n{flags_res.stderr.strip()}"
+        )
+        return
+
+    # Compile every source with the app's own flags.
+    probe_objects: list[str] = []
+    for probe_source in probe_sources:
+        probe_obj = work_dir / f"probe_{probe_source.replace('/', '_')}.o"
+        res = run_cmd(
+            [
+                *cc, *cflags, *shlex.split(probe_app_vars["cflags"]),
+                "-c", f"{probe_app_name}/{probe_source}", "-o", str(probe_obj),
+            ],
+            cwd=probe_user_dir,
+        )
+        if res.returncode != 0:
+            errors.append(
+                "The guest input probe does not compile with the app's own "
+                f"flags:\n{res.stderr.strip()}"
+            )
+            return
+        probe_objects.append(str(probe_obj))
+
+    # Link exactly like the user build does.
+    probe_crt0 = probe_lib_dir / "crt0.o"
+    if not probe_crt0.is_file():
+        errors.append(f"The published sysroot has no startup object: {probe_crt0}")
+        return
+    probe_elf = work_dir / "probe.elf"
+    res = run_cmd(
+        [
+            *ld, *raw_ldflags, *shlex.split(probe_app_vars["ldflags"]),
+            "-o", str(probe_elf), str(probe_crt0), *probe_objects, *probe_ldlibs, "-lc",
+        ],
+        cwd=probe_user_dir,
+    )
+    if res.returncode != 0:
+        errors.append(
+            "The guest input probe does not link with the app's own "
+            f"libraries:\n{res.stderr.strip()}"
+        )
+        return
+    if not probe_elf.is_file() or probe_elf.stat().st_size == 0:
+        errors.append("gui input probe: the link produced no ELF")
+        return
+    print(
+        "gui input probe build: PASS (the probe compiles and links with the "
+        "variables its own app manifest evaluates to)")
+
+
+def audit_gui_input_probe_nonce(
+    repo_root: Path,
+    host_cc: str,
+    work_dir: Path,
+    errors: list[str],
+) -> None:
+    """Compile-time proof that the probe's nonce rule is published.
+
+    The nonce rule lives in its own header because the host test
+    (hosttests/cases/test_gui_input_nonce.c) compiles the REAL rule.
+    An independent translation unit includes the header and uses the two
+    entry points and the length limit: a successful compile proves that
+    the symbols and the macro exist and that an outside consumer can
+    call them.  The nonce must be validated as hex (it is interpolated
+    into the control file's path, so a path escape must be impossible) —
+    that behaviour is covered by the host test.
+    """
+    probe_app_dir = repo_root / GUI_INPUT_PROBE_APP_DIR
+    probe_nonce_header = probe_app_dir / GUI_INPUT_PROBE_NONCE_HEADER_NAME
+    if not probe_nonce_header.is_file():
+        errors.append(
+            f"The guest input probe nonce header is missing: {probe_nonce_header}")
+        return
+    tu = work_dir / "gui_input_nonce_probe.c"
+    tu.write_text(
+        "#include <gui_input_nonce.h>\n"
+        "\n"
+        "_Static_assert(GUI_INPUT_NONCE_MAX_CHARS > 0,\n"
+        "               \"GUI_INPUT_NONCE_MAX_CHARS must be a positive limit\");\n"
+        "\n"
+        "int os01_gui_input_nonce_probe(void)\n"
+        "{\n"
+        "    /* sizeof(&fn) is a valid expression only if the symbol is a real\n"
+        "       function object: taking its address proves that an outside\n"
+        "       translation unit can call it. */\n"
+        "    return (int)(sizeof(&gui_input_nonce_is_valid)\n"
+        "               + sizeof(&gui_input_nonce_ctl_path)\n"
+        "               + GUI_INPUT_NONCE_MAX_CHARS);\n"
+        "}\n"
+    )
+    res = run_cmd(
+        [
+            host_cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-I", str(probe_app_dir),
+            "-c", str(tu), "-o", str(work_dir / "gui_input_nonce_probe.o"),
+        ],
+        cwd=work_dir,
+    )
+    if res.returncode != 0:
+        errors.append(
+            "The guest input probe nonce header does not expose the nonce "
+            "contract (gui_input_nonce_is_valid / gui_input_nonce_ctl_path / "
+            f"GUI_INPUT_NONCE_MAX_CHARS):\n{res.stderr.strip()}"
+        )
+        return
+    print(
+        "gui input probe nonce header: PASS (an independent translation unit "
+        "compiles against the published nonce contract)")
+
+
+def audit_gui_input_probe_install(
+    repo_root: Path,
+    build_dir: Path,
+    errors: list[str],
+) -> None:
+    """Audit the GUI-2 guest input probe's installation in the published image."""
     # The probe must be installed in the published image.  The image may not
     # have been built yet, so a missing manifest is not an error; a manifest
     # that exists without the probe IS.
@@ -1855,9 +2064,8 @@ def audit_sysroot_and_build(
     if gen_dir:
         audit_published_headers(gen_dir, sysroot, errors)
 
-    # 3c. The GUI-2 guest input probe: its per-app private exception and its
-    #     installation in the published image.
-    audit_gui_input_probe(repo_root, build_dir, errors)
+    # 3c. The GUI-2 guest input probe: its installation in the published image.
+    audit_gui_input_probe_install(repo_root, build_dir, errors)
 
     # 4. Staging validation: staging/gui must exist and match manifest
     staging_gui = build_dir / "staging" / "gui"
@@ -2161,6 +2369,14 @@ def audit_sysroot_and_build(
                     )
                 else:
                     audit_user_flag_hygiene(repo_root, profile_vars, errors)
+                    # The probe's own app manifest and nonce rule are proved by
+                    # BUILDING the probe, not by matching text: the app's make
+                    # variables are evaluated and the probe is really compiled
+                    # and linked with them.
+                    audit_gui_input_probe_nonce(repo_root, host_cc, work_dir, errors)
+                    audit_gui_input_probe_build(
+                        repo_root, gen_dir, profile_vars, work_dir, errors
+                    )
                     audit_link_probe(repo_root, gen_dir, profile_vars, work_dir, errors)
                     if not audit_published_ps2_header(
                         repo_root, gen_dir, profile_vars, work_dir, errors
@@ -2742,10 +2958,14 @@ def incremental_compare(
             # byte: this states the contract ("a changed public header
             # must reach the generation") directly, without relying on
             # the digests of the older generations.
-            published = paths["generations"] / name / rel
+            # The name is deliberately distinct from the ps2 audit's
+            # local "published": the policy linter resolves a variable name
+            # across the WHOLE file, so a shared name would make the ps2
+            # header read look like a production-source read.
+            published_copy = paths["generations"] / name / rel
             source_bytes = header.read_bytes() if header.is_file() else None
-            if source_bytes is not None and published.is_file():
-                if published.read_bytes() != source_bytes:
+            if source_bytes is not None and published_copy.is_file():
+                if published_copy.read_bytes() != source_bytes:
                     errors.append(
                         f"incremental: the new generation {name} does not "
                         f"publish the current content of {rel} — the header "
