@@ -62,6 +62,11 @@ int shared_backing_page(struct shared_backing *backing, uint64_t index,
  * anonymous or absent pages). */
 void shared_backing_mark_dirty(struct shared_backing *backing, uint64_t index);
 
+/* Atomically verify under registry lock that `index` still maps to `pa`
+ * and optionally mark it dirty. Returns false if `pa` is stale. */
+bool shared_backing_confirm_page(struct shared_backing *backing,
+                                 uint64_t index, uint64_t pa, bool mark_dirty);
+
 /* Write back dirty pages in [start_index, end_index) to the backing
  * file, clamped to node->size.  No-op for anonymous objects. */
 int shared_backing_writeback_range(struct shared_backing *backing,

@@ -52,6 +52,7 @@ void      x86_vma_destroy_node(vma_t *vma);
 void      vma_free_all(mm_t *mm);
 void      x86_user_mm_release(mm_t *mm);
 int       fork_vma_copy(mm_t *child_mm, mm_t *parent_mm);
+int       x86_map_shared_fault(mm_t *mm, uint64_t addr);
 
 // ── mm_init_user_heap — heap-VMA initializer ────────────────
 // Must be called after a successful elf_load() on the new mm.

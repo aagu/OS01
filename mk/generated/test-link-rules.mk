@@ -6,6 +6,12 @@ $(TEST_BLD)/test_aarch64_aslr.o: $(TEST_CASES)/test_aarch64_aslr.c
 $(TEST_BLD)/test_aarch64_aslr.elf: $(TEST_BLD)/test_aarch64_aslr.o $(LINK_GROUP_aarch64-aslr)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-aslr) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_backing_invalidation.o: $(TEST_CASES)/test_aarch64_backing_invalidation.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-backing-invalidation)),$(LINK_CFLAGS_aarch64-backing-invalidation),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_backing_invalidation.elf: $(TEST_BLD)/test_aarch64_backing_invalidation.o $(LINK_GROUP_aarch64-backing-invalidation)
+	$(HOST_CC) $(LINK_LDFLAGS_aarch64-backing-invalidation) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_bcm2712_mip.o: $(TEST_CASES)/test_aarch64_bcm2712_mip.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-mip)),$(LINK_CFLAGS_rp1-mip),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -305,6 +311,12 @@ $(TEST_BLD)/test_x86_ap_gdt_tss.o: $(TEST_CASES)/test_x86_ap_gdt_tss.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-ap-gdt-tss)),$(LINK_CFLAGS_x86-ap-gdt-tss),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_ap_gdt_tss.elf: $(TEST_BLD)/test_x86_ap_gdt_tss.o $(LINK_GROUP_x86-ap-gdt-tss)
 	$(HOST_CC) $(LINK_LDFLAGS_x86-ap-gdt-tss) -o $@ $^
+
+$(TEST_BLD)/test_x86_backing_residency.o: $(TEST_CASES)/test_x86_backing_residency.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-backing-residency)),$(LINK_CFLAGS_x86-backing-residency),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_x86_backing_residency.elf: $(TEST_BLD)/test_x86_backing_residency.o $(LINK_GROUP_x86-backing-residency)
+	$(HOST_CC) $(LINK_LDFLAGS_x86-backing-residency) -o $@ $^
 
 $(TEST_BLD)/test_x86_madt_parse.o: $(TEST_CASES)/test_x86_madt_parse.c
 	@mkdir -p $(TEST_BLD)

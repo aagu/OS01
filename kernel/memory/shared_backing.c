@@ -422,6 +422,20 @@ void shared_backing_mark_dirty(struct shared_backing *backing, uint64_t index)
     REGISTRY_UNLOCK(flags);
 }
 
+bool shared_backing_confirm_page(struct shared_backing *backing,
+                                 uint64_t index, uint64_t pa, bool mark_dirty)
+{
+    if (!backing || pa == 0)
+        return false;
+    uint64_t flags = REGISTRY_LOCK();
+    struct shared_page_node *hit = page_find_locked(backing, index);
+    bool ok = (hit != NULL && hit->pa == pa);
+    if (ok && mark_dirty && !backing->anon)
+        hit->dirty = true;
+    REGISTRY_UNLOCK(flags);
+    return ok;
+}
+
 int shared_backing_writeback_range(struct shared_backing *backing,
                                    uint64_t start_index,
                                    uint64_t end_index)

@@ -306,7 +306,7 @@ int64_t arch_syscall_user_vm(uint64_t nr, const uint64_t args[6])
     return ret;
 }
 
-#ifndef OS01_HOST_TEST
+#if !defined(OS01_HOST_TEST) || defined(OS01_BACKING_INVALIDATION_HOST_TEST)
 bool arch_shared_backing_invalidate(struct shared_backing *backing,
                                     uint64_t first_dead_index)
 {
@@ -316,11 +316,13 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
     struct aarch64_user_task *cur_owner =
         aarch64_user_task_owner(aarch64_user_current_task());
     mm_t *cur_mm = cur_owner ? cur_owner->vm.auth_mm : NULL;
+    mm_t *edited_mm = NULL;
     if (cur_mm) {
         if (aarch64_vm_edit_begin(cur_mm) != 0)
             return false;
         user_vm_invalidate_backing(cur_mm, backing, first_dead_index);
         aarch64_vm_edit_end();
+        edited_mm = cur_mm;
     }
 
     bool other_holders = false;
@@ -329,17 +331,22 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
     for (list_t *pos = task_list_next(head); pos && pos != head;
          pos = task_list_next(pos)) {
         task_t *t = container_of(pos, task_t, list);
-        struct aarch64_user_task *own = aarch64_user_task_owner(t);
-        mm_t *m = own ? own->vm.auth_mm : NULL;
-        if (!m || m == cur_mm)
+        mm_t *m = t->mm;
+        if (!m || m == &init_mm || m == edited_mm)
             continue;
-        for (list_t *vp = m->vma_list.next; vp != &m->vma_list; vp = vp->next) {
-            vma_t *v = container_of(vp, vma_t, list);
-            if (v->vm_shared_backing == backing) {
-                other_holders = true;
-                break;
+        spin_lock(&m->lock);
+        if (m->maps_edit_active) {
+            other_holders = true;
+        } else {
+            for (list_t *vp = m->vma_list.next; vp != &m->vma_list; vp = vp->next) {
+                vma_t *v = container_of(vp, vma_t, list);
+                if (v->vm_shared_backing == backing) {
+                    other_holders = true;
+                    break;
+                }
             }
         }
+        spin_unlock(&m->lock);
         if (other_holders)
             break;
     }

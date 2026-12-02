@@ -142,7 +142,80 @@ fail:
     return -ENOMEM;
 }
 
-#ifndef OS01_HOST_TEST
+int x86_map_shared_fault(mm_t *mm, uint64_t addr)
+{
+    if (!mm || !mm->pgdir)
+        return -EINVAL;
+
+    uint64_t page_va = addr & PAGE_4K_MASK;
+
+    spin_lock(&mm->lock);
+    vma_t *vma = vm_area_lookup(mm, page_va);
+    if (!vma || !vma->vm_shared_backing) {
+        spin_unlock(&mm->lock);
+        return -EFAULT;
+    }
+    struct shared_backing *backing = vma->vm_shared_backing;
+    shared_backing_get(backing);
+    uint64_t index = vma->vm_pgoff +
+                     ((page_va - vma->vm_start) >> PAGE_4K_SHIFT);
+    spin_unlock(&mm->lock);
+
+    uint64_t phys = 0;
+    int rc = shared_backing_page(backing, index, &phys);
+    if (rc != 0) {
+        shared_backing_put(backing);
+        return rc;
+    }
+
+    spin_lock(&mm->lock);
+    vma = vm_area_lookup(mm, page_va);
+    if (!vma || vma->vm_shared_backing != backing) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return -EFAULT;
+    }
+    uint64_t cur_index = vma->vm_pgoff +
+                         ((page_va - vma->vm_start) >> PAGE_4K_SHIFT);
+    if (cur_index != index) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return -EAGAIN;
+    }
+
+    uint64_t *user_pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
+    struct user_resident_leaf existing = {0};
+    if (x86_user_resident_query(user_pgd, page_va, vma, &existing) < 0) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return -EFAULT;
+    }
+    if (existing.state == USER_RESIDENT_STASHED) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return -EFAULT;
+    }
+    if (existing.state == USER_RESIDENT_PRESENT) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return 0;
+    }
+
+    bool want_dirty = (vma->vm_flags & VMA_PROT_WRITE) != 0;
+    if (!shared_backing_confirm_page(backing, index, phys, want_dirty)) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return -EAGAIN;
+    }
+
+    int map_rc = x86_vmm_map_4k(user_pgd, phys, page_va,
+                                x86_vma_pte_flags(vma->vm_flags));
+    spin_unlock(&mm->lock);
+    shared_backing_put(backing);
+    return (map_rc == 0) ? 0 : -ENOMEM;
+}
+
+#if !defined(OS01_HOST_TEST) || defined(OS01_BACKING_INVALIDATION_HOST_TEST)
 static bool x86_invalidate_mm_backing(mm_t *mm, struct shared_backing *backing,
                                       uint64_t first_dead_index)
 {
@@ -164,8 +237,14 @@ static bool x86_invalidate_mm_backing(mm_t *mm, struct shared_backing *backing,
                                   : 0;
         for (uint64_t va = v->vm_start + (start_page << PAGE_4K_SHIFT);
              va < v->vm_end; va += PAGE_4K_SIZE) {
-            if (x86_vmm_take_4k(pgd, va) != 0)
-                changed = true;
+            struct user_resident_leaf leaf = {0};
+            if (x86_user_resident_take(pgd, va, v, &leaf, NULL) < 0)
+                x86_user_resident_invariant("x86_invalidate_mm_backing: take failed");
+            if (leaf.state == USER_RESIDENT_ABSENT)
+                continue;
+            if (leaf.owner != USER_RESIDENT_BACKING)
+                x86_user_resident_invariant("x86_invalidate_mm_backing: non-backing leaf");
+            changed = true;
         }
     }
     spin_unlock(&mm->lock);
@@ -178,7 +257,6 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
     if (!backing)
         return true;
 
-    bool any_changed = false;
     mm_t *seen[32];
     size_t n_seen = 0;
 
@@ -200,8 +278,7 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
             continue;
         if (n_seen < 32)
             seen[n_seen++] = t->mm;
-        if (x86_invalidate_mm_backing(t->mm, backing, first_dead_index))
-            any_changed = true;
+        (void)x86_invalidate_mm_backing(t->mm, backing, first_dead_index);
     }
     spin_unlock_irqrestore(&task_list_lock, tl_flags);
 
@@ -213,14 +290,15 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
                 break;
             }
         }
-        if (!dup && x86_invalidate_mm_backing(current->mm, backing,
-                                              first_dead_index)) {
-            any_changed = true;
-        }
+        if (!dup)
+            (void)x86_invalidate_mm_backing(current->mm, backing,
+                                            first_dead_index);
     }
 
-    if (any_changed)
-        tlb_shootdown();
+    /* Always shoot down TLBs after releasing task_list_lock and all mm locks:
+     * even an empty scan may race a concurrent invalidator that cleared the
+     * PTE slot without having completed its shootdown yet. */
+    tlb_shootdown();
     return true;
 }
 #endif

@@ -486,9 +486,6 @@ static int      g_tls_restores;
 static int      g_quiesce_error;
 
 #define USER_VM_MOCK_TASKS 4
-struct task_struct {
-    struct aarch64_user_task owner;
-};
 static struct task_struct g_mock_tasks[USER_VM_MOCK_TASKS];
 struct task_struct *current = &g_mock_tasks[0];
 

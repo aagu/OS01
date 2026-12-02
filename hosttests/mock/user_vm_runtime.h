@@ -206,8 +206,27 @@ struct files_struct {
     file_t *fd[NOFILE];
 };
 
-struct task_struct;
+#include <arch/aarch64/user_task.h>
+
+typedef struct task_struct {
+    struct aarch64_user_task owner;
+    mm_t  *mm;
+    list_t list;
+} task_t;
 extern struct task_struct *current;
+
+#ifdef OS01_BACKING_INVALIDATION_HOST_TEST
+union task_union {
+    task_t task;
+};
+extern union task_union init_task_union;
+extern spinlock_T task_list_lock;
+extern mm_t init_mm;
+static inline list_t *task_list_next(list_t *p)
+{
+    return p ? p->next : NULL;
+}
+#endif
 
 files_t *user_vm_test_files(void);
 file_t  *files_get_file(files_t *fs, int fd);

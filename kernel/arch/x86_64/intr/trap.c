@@ -779,23 +779,10 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			    (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);
 
 			if (vma->vm_shared_backing) {
-				uint64_t page_va = cr2 & PAGE_4K_MASK;
-				uint64_t index = vma->vm_pgoff +
-				    ((page_va - vma->vm_start) >> PAGE_4K_SHIFT);
-				uint64_t phys = 0;
-				if (shared_backing_page(vma->vm_shared_backing,
-				                        index, &phys) != 0) {
-					kill_current_user_task(regs, SIGSEGV);
+				int s_rc = x86_map_shared_fault(t->mm, cr2);
+				if (s_rc == 0 || s_rc == -EAGAIN)
 					return;
-				}
-				if (vma->vm_flags & VMA_PROT_WRITE)
-					shared_backing_mark_dirty(
-					    vma->vm_shared_backing, index);
-				if (x86_vmm_map_4k(user_pgd, phys, page_va,
-				                   x86_vma_pte_flags(vma->vm_flags)) != 0) {
-					kill_current_user_task(regs, SIGSEGV);
-					return;
-				}
+				kill_current_user_task(regs, SIGSEGV);
 				return;
 			}
 

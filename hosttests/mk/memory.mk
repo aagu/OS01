@@ -1292,3 +1292,62 @@ $(TEST_BLD)/user_resident_production.o: $(TESTS_DIR)/kernel/memory/user_resident
 
 LINK_CFLAGS_user-resident = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
 LINK_GROUP_user-resident := $(TEST_BLD)/user_resident_production.o
+
+# ── Shared backing installation & cross-mm invalidation (User VM 1 Task 5) ──
+X86_BACKING_RES_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
+	-DOS01_HOST_SPINLOCK_T_PROVIDED \
+	-I$(TESTS_DIR)/kernel/include \
+	-include $(TEST_MOCK)/backing_inval/x86_backing_runtime.h \
+	-I$(TEST_MOCK) -I$(TEST_INC) -I$(TEST_MOCK)/backing_inval
+
+$(TEST_BLD)/vma_backing_inval_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/vma.c \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TESTS_DIR)/kernel/include/memory/shared_backing.h \
+		$(TEST_MOCK)/backing_inval/x86_backing_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_BACKING_RES_CFLAGS) -DOS01_BACKING_INVALIDATION_HOST_TEST -c $< -o $@
+
+$(TEST_BLD)/uaccess_backing_inval_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/uaccess.c \
+		$(TESTS_DIR)/kernel/include/memory/uaccess.h \
+		$(TEST_MOCK)/backing_inval/x86_backing_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_BACKING_RES_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/vm_area_backing_inval_production.o: $(TESTS_DIR)/kernel/memory/vm_area.c \
+		$(TEST_MOCK)/backing_inval/x86_backing_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_BACKING_RES_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/shared_backing_x86_inval_production.o: $(TESTS_DIR)/kernel/memory/shared_backing.c \
+		$(TEST_MOCK)/backing_inval/x86_backing_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_BACKING_RES_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_x86-backing-residency = $(X86_BACKING_RES_CFLAGS) $(FRAMEWORK_INC) -pthread
+LINK_LDFLAGS_x86-backing-residency = -pthread
+LINK_GROUP_x86-backing-residency := \
+	$(TEST_BLD)/vma_backing_inval_production.o \
+	$(TEST_BLD)/uaccess_backing_inval_production.o \
+	$(TEST_BLD)/vm_area_backing_inval_production.o \
+	$(TEST_BLD)/shared_backing_x86_inval_production.o \
+	$(TEST_BLD)/user_resident_production.o
+
+$(TEST_BLD)/user_vm_backing_inval_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/memory/user_vm.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/user_vm.h \
+		$(TESTS_DIR)/kernel/include/memory/shared_backing.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -DOS01_BACKING_INVALIDATION_HOST_TEST -pthread -c $< -o $@
+
+LINK_CFLAGS_aarch64-backing-invalidation = $(USER_VM_HOST_CFLAGS) -DOS01_BACKING_INVALIDATION_HOST_TEST -pthread
+LINK_LDFLAGS_aarch64-backing-invalidation = -pthread
+LINK_GROUP_aarch64-backing-invalidation := \
+	$(TEST_BLD)/user_vm_policy_production.o \
+	$(TEST_BLD)/user_vm_fork_production.o \
+	$(TEST_BLD)/vm_area_user_vm_production.o \
+	$(TEST_BLD)/user_vm_backing_inval_production.o \
+	$(TEST_BLD)/user_vm_leaf_production.o \
+	$(TEST_BLD)/shared_backing_production.o \
+	$(TEST_BLD)/user_resident_production.o \
+	$(TEST_BLD)/user_vm_runtime.o

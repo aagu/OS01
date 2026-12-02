@@ -1342,6 +1342,19 @@
       }
     },
     {
+      "id": "test_aarch64_backing_invalidation",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.shared_backing.aarch64_invalidation"
+      ],
+      "link": "aarch64-backing-invalidation",
+      "source": "hosttests/cases/test_aarch64_backing_invalidation.c"
+    },
+    {
       "id": "test_aarch64_bcm2712_mip",
       "layer": "host",
       "subsystem": "intr",
@@ -6244,6 +6257,19 @@
         "memory.aslr.x86_mmap"
       ],
       "source": "hosttests/cases/test_x86_aslr_mmap.c"
+    },
+    {
+      "id": "test_x86_backing_residency",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.shared_backing.x86_residency"
+      ],
+      "link": "x86-backing-residency",
+      "source": "hosttests/cases/test_x86_backing_residency.c"
     },
     {
       "id": "test_x86_intr_fault",
