@@ -100,7 +100,9 @@ def assert_failure_atomic(build: Path, result: subprocess.CompletedProcess[str],
 
 
 def fresh_fixture(base: Path, source_runtime: Path) -> tuple[Path, Path, Path, Path]:
-    build = base / "kernel"
+    # The name must not shadow the repository's kernel/ directory: the
+    # fixture tree is a runtime directory, not a source tree.
+    build = base / "kernel-build"
     providers = base / "providers"
     providers.mkdir(parents=True)
     runtime = base / "runtime" / "libos01-builtins.a"

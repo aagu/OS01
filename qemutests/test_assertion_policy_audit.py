@@ -187,5 +187,77 @@ class AssertionPolicyAuditTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
+    def test_ignores_build_artifact_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_repo(
+                root,
+                "qemutests/artifact_audit.py",
+                (
+                    "import re\n"
+                    "from pathlib import Path\n"
+                    "def check(root: Path) -> None:\n"
+                    "    receipt = (root / 'build/x86_64-clang/runtime/kernel-link.receipt').read_text()\n"
+                    "    assert 'runtime/kernel' in receipt\n"
+                ),
+            )
+            proc = _run_audit(root)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_ignores_test_source_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_repo(
+                root,
+                "qemutests/testsrc_audit.py",
+                (
+                    "import re\n"
+                    "from pathlib import Path\n"
+                    "def check(root: Path) -> None:\n"
+                    "    src = (root / 'hosttests/cases/test_x.c').read_text()\n"
+                    "    assert 'TEST_ENTRY' in src\n"
+                    "    src2 = (root / 'kernel/selftest/test_y.c').read_text()\n"
+                    "    assert re.search(r'PASS', src2)\n"
+                ),
+            )
+            proc = _run_audit(root)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_ignores_byte_identity_comparison_on_prod_header(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_repo(
+                root,
+                "qemutests/staged_header.py",
+                (
+                    "from pathlib import Path\n"
+                    "def check(root: Path) -> None:\n"
+                    "    staged = (root / 'build/x/headers/manifest').read_text()\n"
+                    "    assert 'usr/include/uapi/fb.h' not in staged\n"
+                    "    same = (root / 'kernel/include/uapi/fb_test.h').read_bytes()\n"
+                    "    assert same == same\n"
+                ),
+            )
+            proc = _run_audit(root)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_flags_prod_read_and_assert_in_same_function(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_repo(
+                root,
+                "qemutests/pin_audit.py",
+                (
+                    "import re\n"
+                    "from pathlib import Path\n"
+                    "def check(root: Path) -> None:\n"
+                    "    src = (root / 'kernel/mm/pmm.c').read_text()\n"
+                    "    assert re.search(r'pmm_alloc', src)\n"
+                ),
+            )
+            proc = _run_audit(root)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("qemutests/pin_audit.py:4", proc.stdout + proc.stderr)
+
 if __name__ == "__main__":
     unittest.main()
