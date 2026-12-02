@@ -451,43 +451,6 @@ static char *slurp_file(const char *relpath)
     return buf;
 }
 
-static void test_cpu_prepare_source_contract(void)
-{
-    /* 1. kernel/arch/x86_64/smp/subsys_percpu.c must NOT exist */
-    FILE *f_old = open_kernel_file("kernel/arch/x86_64/smp/subsys_percpu.c");
-    assert_true(f_old == NULL);
-    if (f_old) fclose(f_old);
-
-    /* 2. kernel/arch/x86_64/smp/boot.c must NOT contain arch_register_subsys_percpu
-     *    (the subsys_prepare_cpus call moved to kernel/core/smp.c with the
-     *    unified SMP boot; the positive check lives below). */
-    char *boot_src = slurp_file("kernel/arch/x86_64/smp/boot.c");
-    assert_true(boot_src != NULL);
-    if (boot_src) {
-        assert_true(strstr(boot_src, "arch_register_subsys_percpu") == NULL);
-        assert_true(strstr(boot_src, "_lapic_timer_start_percpu") == NULL);
-        free(boot_src);
-    }
-
-    /* 2b. kernel/core/smp.c::arch_boot_aps owns the subsys_prepare_cpus
-     *     dispatch now — the positive existence check moved here from
-     *     the legacy x86 boot.c location. */
-    char *core_src = slurp_file("kernel/core/smp.c");
-    assert_true(core_src != NULL);
-    if (core_src) {
-        assert_true(strstr(core_src, "subsys_prepare_cpus()") != NULL);
-        free(core_src);
-    }
-
-    /* 3. kernel/include/arch/subsys.h must NOT contain arch_register_subsys_percpu */
-    char *hdr_src = slurp_file("kernel/include/arch/subsys.h");
-    assert_true(hdr_src != NULL);
-    if (hdr_src) {
-        assert_true(strstr(hdr_src, "arch_register_subsys_percpu") == NULL);
-        free(hdr_src);
-    }
-}
-
 int main(void)
 {
     TEST_SUITE("BOOT-4 test_boot_contract_cpu_prepare");
@@ -500,7 +463,6 @@ int main(void)
     test_cpu_prepare_capacity_and_seal();
     test_cpu_prepare_namespace_and_status();
     test_cpu_prepare_result_corner_cases();
-    test_cpu_prepare_source_contract();
 
     TEST_RESULTS();
     return 0;

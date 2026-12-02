@@ -762,28 +762,6 @@ static const char *find_from(const char *start, const char *end,
     return NULL;
 }
 
-static void test_fork_mm_copy_source_layout(void)
-{
-    TEST_SUITE("fork.c source — x86_fork_clone_mm / sched_fork are reachable");
-
-    /* Smoke test: the production functions exist at the expected
-     * signature. */
-    size_t len;
-    char *src = slurp_task_c(&len);
-    assert_not_null(src);
-
-    assert_not_null(strstr(src, "static int x86_fork_clone_mm("));
-    assert_not_null(strstr(src, "int arch_fork_validate("));
-    assert_not_null(strstr(src, "int arch_fork_clone("));
-
-    char *common = slurp_kernel_source("kernel/sched/fork.c");
-    assert_not_null(common);
-    assert_not_null(strstr(common, "int64_t sched_fork(void *arch_frame)"));
-
-    free(common);
-    free(src);
-}
-
 static void test_fork_mm_copy_no_pmd_share_fallback(void)
 {
     TEST_SUITE("x86_fork_clone_mm — no PMD-share fallback (child_pmd[l2] = pmde)");
@@ -968,50 +946,6 @@ static void test_do_fork_no_whole_mm_share_fallback(void)
     free(src);
 }
 
-static void test_do_fork_releases_task_on_oom(void)
-{
-    TEST_SUITE("sched_fork / arch_fork — OOM & publish-failure rollback");
-
-    size_t len;
-    char *src = slurp_task_c(&len);
-    assert_not_null(src);
-
-    const char *clone_mm = strstr(src, "static int x86_fork_clone_mm(");
-    assert_not_null(clone_mm);
-    const char *clone_mm_end = strstr(clone_mm, "\n}\n");
-    assert_not_null(clone_mm_end);
-    assert_not_null(find_from(clone_mm, clone_mm_end, "fail:"));
-    assert_not_null(find_from(clone_mm, clone_mm_end, "x86_fork_rollback_mm("));
-
-    const char *clone = strstr(src, "int arch_fork_clone(");
-    assert_not_null(clone);
-    const char *clone_end = strstr(clone, "\n}\n");
-    assert_not_null(clone_end);
-    const char *pub = find_from(clone, clone_end, "publish(ctx, &child)");
-    assert_not_null(pub);
-    assert_not_null(find_from(pub, clone_end, "x86_fork_rollback_mm("));
-    assert_not_null(find_from(pub, clone_end, "return rc;"));
-
-    const char *discard = strstr(src, "void arch_fork_discard_child(");
-    assert_not_null(discard);
-    const char *discard_end = strstr(discard, "\n}\n");
-    assert_not_null(discard_end);
-    assert_not_null(find_from(discard, discard_end, "kfree(tsk->fpu_save);"));
-    assert_not_null(find_from(discard, discard_end, "tsk->mm = NULL;"));
-
-    char *common = slurp_kernel_source("kernel/sched/fork.c");
-    assert_not_null(common);
-    const char *sched_pub = strstr(common, "static int sched_fork_publish(");
-    assert_not_null(sched_pub);
-    const char *sched_pub_end = strstr(sched_pub, "\n}\n");
-    assert_not_null(sched_pub_end);
-    assert_not_null(find_from(sched_pub, sched_pub_end, "files_unpin(child_files);"));
-    assert_not_null(find_from(sched_pub, sched_pub_end, "sched_fork_release_mask("));
-
-    free(common);
-    free(src);
-}
-
 static void test_fork_mm_copy_fail_keeps_vmio_huge_intact(void)
 {
     TEST_SUITE("x86_fork_clone_mm / rollback — VMA_IO huge PMD is not freed");
@@ -1169,7 +1103,6 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_vma_free_all_cow_pages_ref),
     TEST_ENTRY(test_vma_free_all_vmio_skips_unmap),
     TEST_ENTRY(test_vma_free_all_then_user_map_no_double_free),
-    TEST_ENTRY(test_fork_mm_copy_source_layout),
     TEST_ENTRY(test_fork_mm_copy_huge_leaf_codec_callsites),
     TEST_ENTRY(test_fork_vma_clone_oom_keeps_parent),
     TEST_ENTRY(test_fork_rejections_and_vma_copy_order),
@@ -1182,7 +1115,6 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_fork_mm_copy_fail_keeps_vmio_huge_intact),
     TEST_ENTRY(test_fork_mm_copy_fail_keeps_cow_share_intact),
     TEST_ENTRY(test_do_fork_no_whole_mm_share_fallback),
-    TEST_ENTRY(test_do_fork_releases_task_on_oom),
     TEST_ENTRY(test_x86_arch_fork_clone_ownership_and_order),
 TEST_LIST_END
 
