@@ -1,6 +1,8 @@
 #include <memory/memory.h>
 #include <kasan/kasan.h>
 #include <memory/vmm.h>        // tlb_shootdown (shared broadcast)
+#include <memory/vma.h>        // vma_t, VMA_IO
+#include <memory/user_resident.h>
 #include <arch/x86_64/vmm.h>   // raw x86 page-table API + kernel_map
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <percpu/percpu.h>
@@ -209,6 +211,31 @@ void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid)
     __atomic_store_n(&g_watch_parent_pid, parent_pid, __ATOMIC_RELEASE);
     __atomic_store_n(&g_watch_free_root, pgdir, __ATOMIC_RELEASE);
 }
+
+void x86_fork_test_note_reclaim(uint64_t *root,
+                                  const struct user_resident_leaf *leaf)
+{
+    if (!root || !leaf || leaf->state == USER_RESIDENT_ABSENT)
+        return;
+    uint64_t *watch_root = __atomic_load_n(&g_watch_free_root, __ATOMIC_ACQUIRE);
+    pid_t watch_pid = __atomic_load_n(&g_watch_parent_pid, __ATOMIC_ACQUIRE);
+    if (watch_root == NULL || root != watch_root || watch_pid <= 0)
+        return;
+    if (leaf->owner != USER_RESIDENT_EXCLUSIVE)
+        return;
+    if (leaf->span == USER_RESIDENT_SPAN_2M) {
+        sched_fork_test_resource_delta(watch_pid, SCHED_FORK_RES_X86_PRIVATE_2M, -1);
+    } else if (leaf->span == USER_RESIDENT_SPAN_4K) {
+        sched_fork_test_resource_delta(watch_pid, SCHED_FORK_RES_X86_PRIVATE_4K, -1);
+    }
+}
+#else
+void x86_fork_test_note_reclaim(uint64_t *root,
+                                  const struct user_resident_leaf *leaf)
+{
+    (void)root;
+    (void)leaf;
+}
 #endif
 
 void vmm_free_user_map(ptbl_t pgdir)
@@ -246,33 +273,29 @@ void vmm_free_user_map(ptbl_t pgdir)
                     continue;
 
                 if (pmde & PAGE_HUGE) {
-                    uintptr_t phys = x86_pte_2m_pa(pmde);
-                    struct Page *page = Phy_to_2M_Page(phys);
-                    page_clean(page);
-                    free_pages(page, 1);
-#ifdef OS01_SELFTEST
-                    if (watched)
-                        sched_fork_test_resource_delta(watch_pid,
-                                                       SCHED_FORK_RES_X86_PRIVATE_2M, -1);
-#endif
+                    uint64_t va = ((uint64_t)l0 << PAGE_PGD_SHIFT) |
+                                  ((uint64_t)l1 << PAGE_1G_SHIFT)  |
+                                  ((uint64_t)l2 << PAGE_2M_SHIFT);
+                    struct user_resident_leaf leaf = {0};
+                    if (x86_user_resident_take(pgdir, va, NULL, &leaf, NULL) < 0)
+                        x86_user_resident_invariant("vmm_free_user_map: bad 2M leaf");
+                    x86_fork_test_note_reclaim(pgdir, &leaf);
+                    x86_user_resident_finish(&leaf);
                 } else {
                     uint64_t *pt = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
                     for (int l3 = 0; l3 < 512; l3++) {
                         uint64_t pte = pt[l3];
                         if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
                             continue;
-                        uintptr_t phys = x86_pte_4k_pa(pte);
-                        if (pte & PAGE_COW) {
-                            if (page_cow_put(phys))
-                                free_4k_page(phys);
-                        } else {
-                            free_4k_page(phys);
-#ifdef OS01_SELFTEST
-                            if (watched)
-                                sched_fork_test_resource_delta(watch_pid,
-                                                               SCHED_FORK_RES_X86_PRIVATE_4K, -1);
-#endif
-                        }
+                        uint64_t va = ((uint64_t)l0 << PAGE_PGD_SHIFT) |
+                                      ((uint64_t)l1 << PAGE_1G_SHIFT)  |
+                                      ((uint64_t)l2 << PAGE_2M_SHIFT)  |
+                                      ((uint64_t)l3 << PAGE_4K_SHIFT);
+                        struct user_resident_leaf leaf = {0};
+                        if (x86_user_resident_take(pgdir, va, NULL, &leaf, NULL) < 0)
+                            x86_user_resident_invariant("vmm_free_user_map: bad 4K leaf");
+                        x86_fork_test_note_reclaim(pgdir, &leaf);
+                        x86_user_resident_finish(&leaf);
                     }
                     kfree(pt);
 #ifdef OS01_SELFTEST
@@ -421,26 +444,174 @@ uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va)
     return old;
 }
 
-// release: ownership transfer for one withdrawn descriptor.  This is
-// the ONLY place a munmap-style withdraw hands a page back.
-void x86_vmm_release_owned_4k(uint64_t old_pte)
+// ── Resident leaf query / take / finish ────────────────────────
+static void x86_user_resident_free_2m(uint64_t pa)
 {
-    if (!(old_pte & (PAGE_VALID | PAGE_PROTNONE)))
-        return;
-    uint64_t phys = x86_pte_4k_pa(old_pte);
-    if (old_pte & PAGE_COW) {
-        if (page_cow_put(phys))
-            free_4k_page(phys);
-    } else {
-#ifdef OS01_SELFTEST
-        if (__atomic_load_n(&g_watch_free_root, __ATOMIC_ACQUIRE) != NULL) {
-            pid_t wp = __atomic_load_n(&g_watch_parent_pid, __ATOMIC_ACQUIRE);
-            if (wp > 0)
-                sched_fork_test_resource_delta(wp, SCHED_FORK_RES_X86_PRIVATE_4K, -1);
-        }
+    struct Page *page = Phy_to_2M_Page(pa);
+    page_clean(page);
+    free_pages(page, 1);
+}
+
+#ifdef OS01_HOST_TEST
+__attribute__((weak))
 #endif
-        free_4k_page(phys);
+_Noreturn void x86_user_resident_invariant(const char *reason)
+{
+#ifdef OS01_HOST_TEST
+    (void)reason;
+    __builtin_trap();
+#else
+    log_err("x86_user_resident_invariant: %s\n", reason ? reason : "unknown");
+    for (;;)
+        __asm__ __volatile__("cli; hlt");
+#endif
+}
+
+static int x86_user_resident_inspect(uint64_t *root, uint64_t va,
+                                     const struct vm_area_struct *vma,
+                                     struct user_resident_leaf *out,
+                                     uint64_t **slot_out)
+{
+    if (slot_out)
+        *slot_out = NULL;
+    if (!root || !out)
+        return -EINVAL;
+
+    *out = (struct user_resident_leaf){0};
+
+    size_t l0 = (size_t)(va >> PAGE_PGD_SHIFT) & 0x1ff;
+    size_t l1 = (size_t)(va >> PAGE_1G_SHIFT)  & 0x1ff;
+    size_t l2 = (size_t)(va >> PAGE_2M_SHIFT)  & 0x1ff;
+    size_t l3 = (size_t)(va >> PAGE_4K_SHIFT)  & 0x1ff;
+
+    if (l0 >= 256)
+        return -EINVAL;
+
+    uint64_t pgde = root[l0];
+    if (!(pgde & PAGE_VALID))
+        return 0;
+
+    uint64_t *pud = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pgde));
+    uint64_t pude = pud[l1];
+    if (!(pude & PAGE_VALID))
+        return 0;
+    if (pude & PAGE_HUGE)
+        return -EINVAL;
+
+    uint64_t *pmd = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pude));
+    uint64_t pmde = pmd[l2];
+
+    if ((pmde & PAGE_VALID) && (pmde & PAGE_HUGE)) {
+        if (!(pmde & PAGE_USER) || (pmde & (PAGE_COW | PAGE_PROTNONE)))
+            return -EINVAL;
+        uint64_t base_va = va & PAGE_2M_MASK;
+        enum user_resident_owner owner = USER_RESIDENT_EXCLUSIVE;
+        if (vma) {
+            if (vma->vm_start > base_va || vma->vm_end < base_va + PAGE_2M_SIZE)
+                return -EINVAL;
+            if (vma->vm_shared_backing != NULL)
+                return -EINVAL;
+            if (vma->vm_flags & VMA_IO)
+                owner = USER_RESIDENT_DEVICE;
+        }
+        struct user_resident_leaf cand = {
+            .va    = base_va,
+            .pa    = x86_pte_2m_pa(pmde),
+            .span  = USER_RESIDENT_SPAN_2M,
+            .state = USER_RESIDENT_PRESENT,
+            .owner = owner,
+        };
+        int rc = user_resident_validate(&cand);
+        if (rc < 0)
+            return rc;
+        *out = cand;
+        if (slot_out)
+            *slot_out = &pmd[l2];
+        return 0;
     }
+
+    if (!(pmde & PAGE_VALID))
+        return 0;
+
+    uint64_t *pt = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
+    uint64_t pte = pt[l3];
+    if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
+        return 0;
+    if ((pte & PAGE_VALID) && (pte & PAGE_PROTNONE))
+        return -EINVAL;
+
+    uint64_t base_va = va & PAGE_4K_MASK;
+    bool is_cow = (pte & PAGE_COW) != 0;
+    enum user_resident_owner owner;
+    if (vma) {
+        if (vma->vm_start > base_va || vma->vm_end <= base_va)
+            return -EINVAL;
+        bool is_io = (vma->vm_flags & VMA_IO) != 0;
+        bool is_backing = (vma->vm_shared_backing != NULL);
+        if ((is_io && is_backing) || ((is_io || is_backing) && is_cow))
+            return -EINVAL;
+        if (is_io)
+            owner = USER_RESIDENT_DEVICE;
+        else if (is_backing)
+            owner = USER_RESIDENT_BACKING;
+        else if (is_cow)
+            owner = USER_RESIDENT_COW;
+        else
+            owner = USER_RESIDENT_EXCLUSIVE;
+    } else {
+        owner = is_cow ? USER_RESIDENT_COW : USER_RESIDENT_EXCLUSIVE;
+    }
+
+    struct user_resident_leaf cand = {
+        .va    = base_va,
+        .pa    = x86_pte_4k_pa(pte),
+        .span  = USER_RESIDENT_SPAN_4K,
+        .state = (pte & PAGE_VALID) ? USER_RESIDENT_PRESENT : USER_RESIDENT_STASHED,
+        .owner = owner,
+    };
+    int rc = user_resident_validate(&cand);
+    if (rc < 0)
+        return rc;
+    *out = cand;
+    if (slot_out)
+        *slot_out = &pt[l3];
+    return 0;
+}
+
+int x86_user_resident_query(uint64_t *root, uint64_t va,
+                            const struct vm_area_struct *vma,
+                            struct user_resident_leaf *out)
+{
+    return x86_user_resident_inspect(root, va, vma, out, NULL);
+}
+
+int x86_user_resident_take(uint64_t *root, uint64_t va,
+                           const struct vm_area_struct *vma,
+                           struct user_resident_leaf *out, uint64_t *old_word)
+{
+    uint64_t *slot = NULL;
+    int rc = x86_user_resident_inspect(root, va, vma, out, &slot);
+    if (rc < 0)
+        return rc;
+    if (out->state == USER_RESIDENT_ABSENT) {
+        if (old_word)
+            *old_word = 0;
+        return 0;
+    }
+    uint64_t old = *slot;
+    *slot = 0;
+    if (old_word)
+        *old_word = old;
+    return 0;
+}
+
+void x86_user_resident_finish(struct user_resident_leaf *leaf)
+{
+    if (!leaf || leaf->state == USER_RESIDENT_ABSENT)
+        return;
+    int rc = user_resident_release(leaf, x86_user_resident_free_2m);
+    if (rc < 0)
+        x86_user_resident_invariant("x86_user_resident_finish: release failed");
 }
 
 // PMD slot for va (2 MiB-aligned callers).  NULL when any level is

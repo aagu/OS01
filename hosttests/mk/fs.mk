@@ -274,6 +274,7 @@ $(TEST_BLD)/test_elf_load_4k.elf: $(TEST_BLD)/test_elf_load_4k.o \
 		$(TEST_BLD)/elf_load_stubs.o \
 		$(TEST_BLD)/elf_load_vm_area.o \
 		$(TEST_BLD)/elf_layout.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_OBJS)
 	$(HOST_CC) -o $@ $^
 

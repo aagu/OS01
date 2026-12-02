@@ -898,6 +898,165 @@ static void test_wiring_order_in_vma_c(void)
     free(src);
 }
 
+static void test_borrowed_only_batch_syncs_and_late_puts(void)
+{
+    TEST_SUITE("unmap — borrowed-only batch syncs and last VMA/object put is after sync");
+
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    uint64_t base = 0x30000000UL;
+    assert_eq(base, (uint64_t)fixed_mmap(base, 0x2000));
+    vma_t *v = find_vma(base);
+    assert_not_null(v);
+    /* Attach a fake backing and VMA_FILE ref so x86_vma_destroy_node drops them. */
+    v->vm_shared_backing = (struct shared_backing *)(uintptr_t)0x1234;
+    v->vm_file = (vfs_node_t *)(uintptr_t)0x5678;
+
+    uint64_t p0 = alloc_4k_page();
+    assert_true(p0 != 0);
+    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p0, base, PAGE_USER_PTE));
+
+    pr_events_reset();
+    int frees_before = pr_state.total_frees;
+    assert_eq(0, (int)do_munmap(base, 0x2000));
+    assert_eq(frees_before, pr_state.total_frees);
+    assert_null(pr_find_mapping(base));
+
+    const char *ev = pr_event_log();
+    int n = pr_event_count();
+    int last_c = -1, first_sync = -1, first_put = -1;
+    for (int i = 0; i < n; i++) {
+        if (ev[i] == 'c') last_c = i;
+        if (ev[i] == 'F' && first_sync < 0) first_sync = i;
+        if ((ev[i] == 'O' || ev[i] == 'V') && first_put < 0) first_put = i;
+    }
+    assert_true(last_c >= 0);
+    assert_true(first_sync > last_c);
+    assert_true(first_put > first_sync);
+
+    /* Second munmap over the same range: zero releases, zero puts. */
+    pr_events_reset();
+    frees_before = pr_state.total_frees;
+    assert_eq(0, (int)do_munmap(base, 0x2000));
+    assert_eq(frees_before, pr_state.total_frees);
+    assert_eq(0, pr_state.backing_puts - 1);
+}
+
+static void test_partial_2m_rejected_and_stash_lifecycle(void)
+{
+    TEST_SUITE("unmap/mprotect — partial 2M rejected, 4K stash restore/revoke & absent PROT_NONE");
+
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    uint64_t base_2m = 0x30200000UL; /* 2 MiB-aligned */
+    assert_eq(base_2m, (uint64_t)fixed_mmap(base_2m, 0x200000UL));
+    uint64_t pmd_val = 0x800000UL | PAGE_VALID | PAGE_HUGE | PAGE_USER | PAGE_WRITE;
+    pr_set_pmd_2m(base_2m, pmd_val);
+
+    pr_events_reset();
+    unsigned long flushes_before = pr_arch_tlb_flushes;
+    assert_eq(-EINVAL, (int)do_munmap(base_2m, 0x1000));
+    assert_eq(pmd_val, pr_get_pmd_2m(base_2m));
+    assert_eq(flushes_before, pr_arch_tlb_flushes);
+    assert_eq(0, pr_event_count());
+
+    /* 4K stash restore (PROT_NONE -> RW), exclusive & COW stash revoke, absent PROT_NONE. */
+    uint64_t va_excl = 0x31000000UL;
+    uint64_t va_cow  = 0x31001000UL;
+    uint64_t va_abs  = 0x31002000UL;
+    assert_eq(va_excl, (uint64_t)fixed_mmap(va_excl, 0x3000));
+
+    uint64_t p_excl = alloc_4k_page();
+    uint64_t p_cow  = alloc_4k_page();
+    assert_true(p_excl && p_cow);
+    page_cow_get(p_cow);
+    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p_excl, va_excl, PAGE_USER_PTE));
+    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p_cow,  va_cow,  PAGE_USER | PAGE_VALID | PAGE_COW));
+
+    /* Stash both via mprotect(PROT_NONE); va_abs remains unmapped (absent PROT_NONE). */
+    assert_eq(0, do_mprotect(va_excl, 0x3000, PROT_NONE));
+    uint64_t *pte_excl = vmm_pt_walk(fixture_mm.pgdir, va_excl, 0, 0);
+    assert_not_null(pte_excl);
+    assert_true((*pte_excl & PAGE_PROTNONE) != 0);
+    assert_false(*pte_excl & PAGE_VALID);
+    assert_null(pr_find_mapping(va_abs));
+
+    /* Restore va_excl to PROT_RW, then re-stash it. */
+    assert_eq(0, do_mprotect(va_excl, 0x1000, PROT_RW));
+    pr_pte_record_t *r_excl = pr_find_mapping(va_excl);
+    assert_not_null(r_excl);
+    assert_true((r_excl->pte & PAGE_VALID) != 0);
+    assert_eq(p_excl, x86_pte_4k_pa(r_excl->pte));
+    assert_eq(0, do_mprotect(va_excl, 0x1000, PROT_NONE));
+
+    /* Munmap all 3 pages: exclusive stash freed, COW stash put+freed, absent no-op. */
+    int frees_before = pr_state.total_frees;
+    assert_eq(0, (int)do_munmap(va_excl, 0x3000));
+    assert_eq(frees_before + 2, pr_state.total_frees);
+    assert_eq(0, (int)page_cow_refs(p_cow));
+    assert_null(pr_find_mapping(va_excl));
+    assert_null(pr_find_mapping(va_cow));
+    assert_null(pr_find_mapping(va_abs));
+}
+
+static void test_device_fixed_table_oom_preserves_owner(void)
+{
+    TEST_SUITE("do_mmap(dev MAP_FIXED) — table OOM preserves owner and full device PMD rejects 4K");
+
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    uint64_t old_base = 0x32000000UL;
+    assert_eq(old_base, (uint64_t)fixed_mmap(old_base, 0x2000));
+    vma_t *old_v = find_vma(old_base);
+    assert_not_null(old_v);
+    old_v->vm_shared_backing = (struct shared_backing *)(uintptr_t)0xBEEF;
+
+    uint64_t p_back = alloc_4k_page();
+    assert_true(p_back != 0);
+    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p_back, old_base + 0x1000, PAGE_USER_PTE));
+
+    /* Device MAP_FIXED partially overlapping old VMA + trailing unmapped page: fail prepare_4k_range. */
+    pr_set_device_fd(3, 0x90000000UL, VM_DEVICE_CACHE_UC);
+    pr_state.fail_prepare_4k_range = 1;
+    pr_events_reset();
+    int frees_before = pr_state.total_frees;
+    int puts_before = pr_state.backing_puts;
+    unsigned long flushes_before = pr_arch_tlb_flushes;
+
+    int64_t rc = do_mmap(old_base + 0x1000, 0x2000, PROT_RW,
+                         MAP_SHARED | MAP_FIXED, 3, 0);
+    assert_eq(-ENOMEM, (int)rc);
+    assert_eq(1, pr_state.dev_mmap_calls);
+    assert_eq(1, pr_state.prepare_4k_calls);
+    /* Old PTE, VMA boundaries, and backing refcount unchanged; zero revoke/sync/PMM. */
+    pr_pte_record_t *r = pr_find_mapping(old_base + 0x1000);
+    assert_not_null(r);
+    assert_eq(p_back, x86_pte_4k_pa(r->pte));
+    assert_eq(old_base, old_v->vm_start);
+    assert_eq(old_base + 0x2000, old_v->vm_end);
+    assert_eq(puts_before, pr_state.backing_puts);
+    assert_eq(frees_before, pr_state.total_frees);
+    assert_eq(flushes_before, pr_arch_tlb_flushes);
+    for (int i = 0; i < pr_event_count(); i++) {
+        char c = pr_event_log()[i];
+        assert_true(c != 'c' && c != 'F' && c != 'f' && c != 'P' && c != 'O');
+    }
+
+    /* Full device PMD also refuses to be overwritten by a 4K MAP_FIXED device mapping. */
+    pr_state.fail_prepare_4k_range = 0;
+    uint64_t pmd_va = 0x33000000UL; /* 2 MiB-aligned? 0x33000000 % 0x200000 == 0 */
+    assert_eq(0UL, pmd_va & (PAGE_2M_SIZE - 1));
+    assert_eq(pmd_va, (uint64_t)fixed_mmap(pmd_va, 0x200000UL));
+    vma_t *dev_v = find_vma(pmd_va);
+    assert_not_null(dev_v);
+    dev_v->vm_flags |= VMA_IO;
+    uint64_t pmd_val = 0x91000000UL | PAGE_VALID | PAGE_HUGE | PAGE_USER | PAGE_WRITE;
+    pr_set_pmd_2m(pmd_va, pmd_val);
+
+    int prep_before = pr_state.prepare_4k_calls;
+    rc = do_mmap(pmd_va, 0x1000, PROT_RW, MAP_SHARED | MAP_FIXED, 3, 0);
+    assert_eq(-EINVAL, (int)rc);
+    assert_eq(prep_before, pr_state.prepare_4k_calls);
+    assert_eq(pmd_val, pr_get_pmd_2m(pmd_va));
+}
+
 /* ── Test list ──────────────────────────────────────────────── */
 
 TEST_LIST_BEGIN
@@ -917,6 +1076,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_munmap_rejects_protected_ranges, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_mprotect_rejects_protected_ranges, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_wiring_order_in_vma_c, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_borrowed_only_batch_syncs_and_late_puts, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_partial_2m_rejected_and_stash_lifecycle, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_device_fixed_table_oom_preserves_owner, mock_reset_all, NULL),
 TEST_LIST_END
 
 int main(void)

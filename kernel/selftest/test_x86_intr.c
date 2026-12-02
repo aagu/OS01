@@ -598,12 +598,16 @@ static int root_transfer(void)
         current->in_schedule = 1;
         uint64_t *bsp_old = arch_get_page_table();
         arch_switch_mm((uint64_t *)((uint64_t)xfer_root - ARCH_PAGE_OFFSET));
-        uint64_t old = x86_vmm_take_4k(xfer_root, XFER_VA);
+        struct user_resident_leaf leaf = {0};
+        if (x86_user_resident_take(xfer_root, XFER_VA, NULL, &leaf, NULL) < 0)
+            x86_user_resident_invariant("x86_intr xfer: take failed");
         arch_switch_mm(bsp_old);
         current->in_schedule = guard;
-        if (old && x86_pte_4k_pa(old) == xfer_pa_a) {
-            x86_vmm_release_owned_4k(old);   /* A is dead: PA freed */
+        if (leaf.state != USER_RESIDENT_ABSENT && leaf.pa == xfer_pa_a) {
+            x86_user_resident_finish(&leaf);   /* A is dead: PA freed */
             xfer_released_a = 1;
+        } else {
+            x86_user_resident_finish(&leaf);
         }
         /* Remap the same VA to B. */
         xfer_pt[(XFER_VA >> 12) & 511] = xfer_pa_b | 3;

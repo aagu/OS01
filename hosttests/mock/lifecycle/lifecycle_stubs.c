@@ -173,18 +173,6 @@ uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va)
     return old;
 }
 
-void x86_vmm_release_owned_4k(uint64_t old_pte)
-{
-    if (!(old_pte & (PAGE_VALID | PAGE_PROTNONE))) return;
-    uint64_t phys = x86_pte_4k_pa(old_pte);
-    if (old_pte & PAGE_COW) {
-        if (page_cow_put(phys))
-            free_4k_page(phys);
-    } else {
-        free_4k_page(phys);
-    }
-}
-
 bool x86_vmm_has_2m(uint64_t *root, uint64_t va)
 {
     (void)root;
@@ -211,6 +199,22 @@ uint64_t x86_vmm_take_2m(uint64_t *root, uint64_t va)
     }
     return 0;
 }
+
+static bool mock_peek_2m(uint64_t *root, uint64_t va, uint64_t *entry_out)
+{
+    (void)root;
+    if (has_2m_block != 0 && (va & PAGE_2M_MASK) == has_2m_block) {
+        if (test_user_pmd_stack && (va & PAGE_2M_MASK) == 0x200000UL) {
+            *entry_out = test_user_pmd_stack[0];
+            return *entry_out != 0;
+        }
+        *entry_out = 0x800000UL | PAGE_VALID | PAGE_HUGE | PAGE_USER;
+        return true;
+    }
+    return false;
+}
+static void mock_free_2m(uint64_t pa) { (void)pa; }
+#include "x86_user_resident_mock.h"
 
 /* Model intermediate-table preparation by registering an empty slot
  * for every VA in the range; the transaction's later direct PTE write

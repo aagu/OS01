@@ -303,6 +303,7 @@ $(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lif
 		$(TEST_BLD)/vma_production.o \
 		$(TEST_BLD)/vm_area_lifecycle_production.o \
 		$(TEST_BLD)/mm_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/lifecycle_stubs.o
 	$(HOST_CC) -Wl,--wrap=kmalloc,--wrap=kfree -o $@ $^
 
@@ -357,6 +358,7 @@ $(TEST_BLD)/test_fork_user_map.elf: $(TEST_BLD)/test_fork_user_map.o \
 		$(TEST_BLD)/vma_fork_user_map_production.o \
 		$(TEST_BLD)/vm_area_fork_user_map_production.o \
 		$(TEST_BLD)/mm_fork_user_map_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/fork_user_map_stubs.o
 	$(HOST_CC) -o $@ $^
 

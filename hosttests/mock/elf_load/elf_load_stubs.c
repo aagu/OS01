@@ -316,14 +316,15 @@ uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va)
     return old;
 }
 
-void x86_vmm_release_owned_4k(uint64_t old_pte)
+static bool mock_peek_2m(uint64_t *root, uint64_t va, uint64_t *entry_out)
 {
-    if (!(old_pte & (PAGE_VALID | PAGE_PROTNONE))) return;
-    uint64_t phys = x86_pte_4k_pa(old_pte);
-    if (old_pte & PAGE_COW) {
-        if (page_cow_put(phys))
-            free_4k_page(phys);
-    } else {
-        free_4k_page(phys);
-    }
+    (void)root;
+    elf_load_pte_record_t *rec = sparse_lookup(va & ~0x1FFFFFULL, false);
+    if (!rec)
+        return false;
+    *entry_out = rec->pte;
+    return true;
 }
+static uint64_t x86_vmm_take_2m(uint64_t *root, uint64_t va) { (void)root; (void)va; return 0; }
+static void mock_free_2m(uint64_t pa) { (void)pa; }
+#include "x86_user_resident_mock.h"

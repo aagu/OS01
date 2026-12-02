@@ -284,19 +284,11 @@ uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va)
     fk_state.total_unmaps++;
     return old;
 }
-void x86_vmm_release_owned_4k(uint64_t old_pte)
-{
-    if (!(old_pte & (PAGE_VALID | PAGE_PROTNONE))) return;
-    uint64_t phys = x86_pte_4k_pa(old_pte);
-    if (old_pte & PAGE_COW) {
-        if (page_cow_put(phys))
-            free_4k_page(phys);
-    } else {
-        free_4k_page(phys);
-    }
-}
 bool x86_vmm_has_2m(uint64_t *root, uint64_t va) { (void)root; (void)va; return false; }
 uint64_t x86_vmm_take_2m(uint64_t *root, uint64_t va) { (void)root; (void)va; return 0; }
+static bool mock_peek_2m(uint64_t *root, uint64_t va, uint64_t *entry_out) { (void)root; (void)va; (void)entry_out; return false; }
+static void mock_free_2m(uint64_t pa) { (void)pa; }
+#include "x86_user_resident_mock.h"
 void vmm_free_user_map(uint64_t *pgdir) { (void)pgdir; }
 
 /* The device transaction is not exercised by this harness. */

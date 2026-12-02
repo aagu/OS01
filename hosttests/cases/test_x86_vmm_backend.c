@@ -36,6 +36,12 @@
 #include <string.h>
 
 #include <memory/vmm.h>
+#ifndef _ARCH_SPINLOCK_H
+#define _ARCH_SPINLOCK_H
+#endif
+#include <memory/vma.h>
+#include <memory/pmm.h>
+#include <memory/user_resident.h>
 #include <arch/x86_64/pte.h>   /* PAGE_* x86 hardware PTE bits */
 #include <arch/mmu.h>          /* arch_virt_to_phys — the real walker */
 
@@ -114,12 +120,44 @@ static int g_cow_put_calls;
 static int g_cow_put_should_return_true;  /* 1 = return true (last ref) */
 static int g_free_calls;
 static uint64_t g_last_phys;
+static int g_free_2m_calls;
+static uint64_t g_last_2m_phys;
+static int g_page_clean_calls;
+
+static struct Page g_mock_pages[16];
+struct Physical_Memory_Manager PMMngr = {
+    .pages_struct = g_mock_pages,
+};
+
+uint64_t page_clean(struct Page *page)
+{
+    (void)page;
+    g_page_clean_calls++;
+    return 0;
+}
+
+void free_pages(struct Page *page, int32_t number)
+{
+    (void)number;
+    g_free_2m_calls++;
+    if (page)
+        g_last_2m_phys = page->phy_address;
+}
 
 bool page_cow_put(uint64_t phys)
 {
     g_cow_put_calls++;
     g_last_phys = phys;
     return g_cow_put_should_return_true ? true : false;
+}
+
+int pmm_cow_release(uint64_t phys, bool *last)
+{
+    g_cow_put_calls++;
+    g_last_phys = phys;
+    if (last)
+        *last = g_cow_put_should_return_true ? true : false;
+    return 0;
 }
 
 void free_4k_page(uint64_t phys)
@@ -164,32 +202,32 @@ static void reset_chain(void)
 TEST_FUNC(test_x86_vmm_backend_api_exists)
 {
     /* Pin the API signatures: taking these addresses fails to
-     * compile if the prototypes are not declared in the public
-     * headers (memory/vmm.h for map/unmap + arch/x86_64/pte.h for
-     * the new helpers — see Task 15 commit). */
+     * compile if the prototypes are not declared in the headers. */
     int  (*m)(uint64_t *, uint64_t, uint64_t, uint64_t) = x86_vmm_map_4k;
     uint64_t (*t)(uint64_t *, uint64_t)                = x86_vmm_take_4k;
-    void  (*r)(uint64_t)                               = x86_vmm_release_owned_4k;
+    int  (*rt)(uint64_t *, uint64_t, const struct vm_area_struct *,
+               struct user_resident_leaf *, uint64_t *) = x86_user_resident_take;
+    void (*rf)(struct user_resident_leaf *)             = x86_user_resident_finish;
     int  (*q)(uint64_t *, uint64_t, uint64_t *,
               uint64_t *)                              = x86_vmm_query_4k_page;
-    (void)m; (void)t; (void)r; (void)q;
+    (void)m; (void)t; (void)rt; (void)rf; (void)q;
     assert_true(1);  /* compiles = passes */
 }
 
 TEST_FUNC(test_cow_shared_page_does_not_free)
 {
-    /* COW shared: page_cow_put returns false (refs > 0) → exactly
-     * one page_cow_put, ZERO free_4k_page ("single free per
-     * branch" — shared = no free).  The release contract lives in
-     * x86_vmm_release_owned_4k; withdraw first via take. */
+    /* COW shared: pmm_cow_release reports non-last → exactly
+     * one pmm_cow_release, ZERO free_4k_page. */
     reset_chain();
     g_cow_put_should_return_true = 0;
     pt_tbl[0] = 0x1000UL | PAGE_VALID | PAGE_COW | PAGE_USER;
 
-    uint64_t old = x86_vmm_take_4k(pgd_root, TEST_VA_A);
-    assert_true(old);
+    struct user_resident_leaf leaf = {0};
+    assert_eq(0, x86_user_resident_take(pgd_root, TEST_VA_A, NULL, &leaf, NULL));
+    assert_eq(USER_RESIDENT_PRESENT, leaf.state);
+    assert_eq(USER_RESIDENT_COW, leaf.owner);
     assert_eq(0, g_cow_put_calls);
-    x86_vmm_release_owned_4k(old);
+    x86_user_resident_finish(&leaf);
     assert_eq(1, g_cow_put_calls);
     assert_eq(0, g_free_calls);
     assert_eq(0x1000UL, g_last_phys);
@@ -199,15 +237,16 @@ TEST_FUNC(test_cow_shared_page_does_not_free)
 
 TEST_FUNC(test_cow_last_ref_frees_phys)
 {
-    /* COW last-ref: page_cow_put returns true → exactly one
-     * page_cow_put, exactly ONE free_4k_page. */
+    /* COW last-ref: pmm_cow_release reports last → exactly one
+     * pmm_cow_release, exactly ONE free_4k_page. */
     reset_chain();
     g_cow_put_should_return_true = 1;
     pt_tbl[1] = 0x2000UL | PAGE_VALID | PAGE_COW | PAGE_USER;
 
-    uint64_t old = x86_vmm_take_4k(pgd_root, TEST_VA_B);
-    assert_true(old);
-    x86_vmm_release_owned_4k(old);
+    struct user_resident_leaf leaf = {0};
+    assert_eq(0, x86_user_resident_take(pgd_root, TEST_VA_B, NULL, &leaf, NULL));
+    assert_eq(USER_RESIDENT_COW, leaf.owner);
+    x86_user_resident_finish(&leaf);
     assert_eq(1, g_cow_put_calls);
     assert_eq(1, g_free_calls);
     assert_eq(0x2000UL, g_last_phys);
@@ -215,14 +254,15 @@ TEST_FUNC(test_cow_last_ref_frees_phys)
 
 TEST_FUNC(test_plain_page_frees_phys)
 {
-    /* Plain (no PAGE_COW): ZERO page_cow_put, exactly ONE
+    /* Plain (no PAGE_COW): ZERO pmm_cow_release, exactly ONE
      * free_4k_page — the non-COW branch. */
     reset_chain();
     pt_tbl[2] = 0x3000UL | PAGE_VALID | PAGE_USER | PAGE_WRITE;
 
-    uint64_t old = x86_vmm_take_4k(pgd_root, TEST_VA_C);
-    assert_true(old);
-    x86_vmm_release_owned_4k(old);
+    struct user_resident_leaf leaf = {0};
+    assert_eq(0, x86_user_resident_take(pgd_root, TEST_VA_C, NULL, &leaf, NULL));
+    assert_eq(USER_RESIDENT_EXCLUSIVE, leaf.owner);
+    x86_user_resident_finish(&leaf);
     assert_eq(0, g_cow_put_calls);
     assert_eq(1, g_free_calls);
     assert_eq(0x3000UL, g_last_phys);
@@ -463,9 +503,10 @@ TEST_FUNC(test_x86_nx_cow_stash_roundtrip)
 
     g_cow_put_should_return_true = 1;
     {
-        uint64_t old = x86_vmm_take_4k(pgd_root, TEST_VA_A);
-        assert_true(old);
-        x86_vmm_release_owned_4k(old);
+        struct user_resident_leaf leaf = {0};
+        assert_eq(0, x86_user_resident_take(pgd_root, TEST_VA_A, NULL, &leaf, NULL));
+        assert_eq(USER_RESIDENT_PRESENT, leaf.state);
+        x86_user_resident_finish(&leaf);
     }
     assert_eq(1, g_cow_put_calls);
     assert_eq(1, g_free_calls);
@@ -490,9 +531,10 @@ TEST_FUNC(test_x86_nx_cow_stash_roundtrip)
 
     g_cow_put_should_return_true = 1;
     {
-        uint64_t old = x86_vmm_take_4k(pgd_root, TEST_VA_B);
-        assert_true(old);
-        x86_vmm_release_owned_4k(old);
+        struct user_resident_leaf leaf = {0};
+        assert_eq(0, x86_user_resident_take(pgd_root, TEST_VA_B, NULL, &leaf, NULL));
+        assert_eq(USER_RESIDENT_STASHED, leaf.state);
+        x86_user_resident_finish(&leaf);
     }
     assert_eq(ROUNDTRIP_PA, g_last_phys);
 
@@ -566,6 +608,93 @@ TEST_FUNC(test_x86_large_leaf_pa)
     assert_eq(NEW_PA, x86_pte_2m_pa(child));
 }
 
+TEST_FUNC(test_user_resident_2m_span)
+{
+    const uint64_t PA2M = 0x800000UL; /* 2 MiB-aligned */
+    g_mock_pages[0].phy_address = 0x0;
+    g_mock_pages[4].phy_address = PA2M;
+
+    reset_chain();
+    g_free_2m_calls = 0;
+    g_last_2m_phys = 0;
+    g_page_clean_calls = 0;
+    pmd_tbl[TEST_PMD_IDX] = PA2M | PAGE_HUGE | PAGE_USER | PAGE_VALID | PAGE_WRITE;
+
+    struct user_resident_leaf q_base = {0};
+    struct user_resident_leaf q_tail = {0};
+    assert_eq(0, x86_user_resident_query(pgd_root, TEST_USER_BASE, NULL, &q_base));
+    assert_eq(0, x86_user_resident_query(pgd_root, TEST_USER_BASE + 0x1ff000UL, NULL, &q_tail));
+    assert_eq(TEST_USER_BASE, q_base.va);
+    assert_eq(PA2M, q_base.pa);
+    assert_eq(USER_RESIDENT_SPAN_2M, q_base.span);
+    assert_eq(USER_RESIDENT_PRESENT, q_base.state);
+    assert_eq(USER_RESIDENT_EXCLUSIVE, q_base.owner);
+    assert_true(memcmp(&q_base, &q_tail, sizeof(q_base)) == 0);
+
+    struct user_resident_leaf taken = {0};
+    uint64_t old_word = 0;
+    assert_eq(0, x86_user_resident_take(pgd_root, TEST_USER_BASE, NULL, &taken, &old_word));
+    assert_eq(0UL, pmd_tbl[TEST_PMD_IDX]);
+    assert_true((old_word & PAGE_HUGE) != 0);
+    assert_eq(0, g_free_2m_calls);
+
+    x86_user_resident_finish(&taken);
+    assert_eq(1, g_page_clean_calls);
+    assert_eq(1, g_free_2m_calls);
+    assert_eq(PA2M, g_last_2m_phys);
+    assert_eq(USER_RESIDENT_ABSENT, taken.state);
+
+    /* VMA_IO 2 MiB block: cleared, zero put/free. */
+    reset_chain();
+    g_free_2m_calls = 0;
+    g_page_clean_calls = 0;
+    pmd_tbl[TEST_PMD_IDX] = PA2M | PAGE_HUGE | PAGE_USER | PAGE_VALID;
+    vma_t io_vma = {
+        .vm_start = TEST_USER_BASE,
+        .vm_end = TEST_USER_BASE + USER_RESIDENT_SPAN_2M,
+        .vm_flags = VMA_IO | VMA_PROT_READ | VMA_PROT_WRITE,
+    };
+    struct user_resident_leaf io_taken = {0};
+    assert_eq(0, x86_user_resident_take(pgd_root, TEST_USER_BASE, &io_vma, &io_taken, NULL));
+    assert_eq(0UL, pmd_tbl[TEST_PMD_IDX]);
+    assert_eq(USER_RESIDENT_DEVICE, io_taken.owner);
+    assert_eq(USER_RESIDENT_SPAN_2M, io_taken.span);
+    x86_user_resident_finish(&io_taken);
+    assert_eq(0, g_page_clean_calls);
+    assert_eq(0, g_free_2m_calls);
+    assert_eq(0, g_free_calls);
+    assert_eq(0, g_cow_put_calls);
+}
+
+TEST_FUNC(test_retired_root_clears_before_release)
+{
+    const uint64_t PA2M = 0x800000UL;
+    g_mock_pages[0].phy_address = 0x0;
+    g_mock_pages[4].phy_address = PA2M;
+
+    uint64_t *r_pgd = __wrap_calloc(1, 4096);
+    uint64_t *r_pud = __wrap_calloc(1, 4096);
+    uint64_t *r_pmd = __wrap_calloc(1, 4096);
+    uint64_t *r_pt  = __wrap_calloc(1, 4096);
+    assert_true(r_pgd && r_pud && r_pmd && r_pt);
+
+    r_pgd[0] = (uint64_t)(uintptr_t)r_pud | PAGE_USER_PGD;
+    r_pud[0] = (uint64_t)(uintptr_t)r_pmd | PAGE_USER_PUD;
+    r_pmd[2] = PA2M | PAGE_HUGE | PAGE_USER | PAGE_VALID | PAGE_WRITE;
+    r_pmd[3] = (uint64_t)(uintptr_t)r_pt  | PAGE_USER_PUD;
+    r_pt[0]  = 0x3000UL | PAGE_VALID | PAGE_USER | PAGE_WRITE;
+
+    g_free_calls = 0;
+    g_free_2m_calls = 0;
+    g_cow_put_calls = 0;
+    vmm_free_user_map(r_pgd);
+    assert_eq(1, g_free_2m_calls);
+    assert_eq(PA2M, g_last_2m_phys);
+    assert_eq(0, g_cow_put_calls);
+    assert_eq(0x3000UL, g_last_phys);
+    assert_eq(4, g_table_frees);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_x86_vmm_backend_api_exists),
     TEST_ENTRY(test_cow_shared_page_does_not_free),
@@ -580,6 +709,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_x86_nx_cow_stash_roundtrip),
     TEST_ENTRY(test_x86_walker_leaf_pa_per_granularity),
     TEST_ENTRY(test_x86_large_leaf_pa),
+    TEST_ENTRY(test_user_resident_2m_span),
+    TEST_ENTRY(test_retired_root_clears_before_release),
 TEST_LIST_END
 
 int main(void)

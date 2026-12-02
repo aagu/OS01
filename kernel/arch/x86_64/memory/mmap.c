@@ -130,49 +130,41 @@ static void split_vma_locked(mm_t *mm, vma_t *left, uint64_t at,
 static void unmap_vma_leaves(uint64_t *root, const vma_t *vma,
                              uint64_t start, uint64_t end)
 {
-    bool borrowed = (vma->vm_flags & VMA_IO) != 0 ||
-                    vma->vm_shared_backing != NULL;
-    uint64_t old_ptes[UNMAP_LEAF_BATCH];
+    struct user_resident_leaf batch[UNMAP_LEAF_BATCH];
     int n = 0;
-    bool changed = false;
+    bool need_sync = false;
 
     uint64_t va = start;
     while (va < end) {
-        if ((va & (PAGE_2M_SIZE - 1)) == 0 &&
-            va + PAGE_2M_SIZE <= end) {
-            uint64_t old2m = x86_vmm_take_2m(root, va);
-            if (old2m) {
-                changed = true;
-                va += PAGE_2M_SIZE;
-                continue;
-            }
+        struct user_resident_leaf leaf = {0};
+        uint64_t old = 0;
+        if (x86_user_resident_take(root, va, vma, &leaf, &old) < 0)
+            x86_user_resident_invariant("unmap_vma_leaves: resident take failed");
+        if (leaf.state == USER_RESIDENT_ABSENT) {
+            va += PAGE_4K_SIZE;
+            continue;
         }
-
-        uint64_t old = x86_vmm_take_4k(root, va);
-        if (old) {
-            changed = true;
-            if (vma->vm_shared_backing && (old & PAGE_DIRTY)) {
-                uint64_t idx = vma->vm_pgoff +
-                               ((va - vma->vm_start) >> PAGE_4K_SHIFT);
-                shared_backing_mark_dirty(vma->vm_shared_backing, idx);
-            }
-            if (!borrowed) {
-                old_ptes[n++] = old;
-                if (n == UNMAP_LEAF_BATCH) {
-                    flush_tlb();
-                    for (int i = 0; i < n; i++)
-                        x86_vmm_release_owned_4k(old_ptes[i]);
-                    n = 0;
-                }
-            }
+        need_sync = true;
+        if (vma->vm_shared_backing && (old & PAGE_DIRTY)) {
+            uint64_t idx = vma->vm_pgoff +
+                           ((leaf.va - vma->vm_start) >> PAGE_4K_SHIFT);
+            shared_backing_mark_dirty(vma->vm_shared_backing, idx);
         }
-        va += PAGE_4K_SIZE;
+        batch[n++] = leaf;
+        if (n == UNMAP_LEAF_BATCH) {
+            flush_tlb();
+            for (int i = 0; i < n; i++)
+                x86_user_resident_finish(&batch[i]);
+            n = 0;
+            need_sync = false;
+        }
+        va += leaf.span;
     }
 
-    if (changed)
+    if (need_sync)
         flush_tlb();
     for (int i = 0; i < n; i++)
-        x86_vmm_release_owned_4k(old_ptes[i]);
+        x86_user_resident_finish(&batch[i]);
 }
 
 // prepare_unmap_locked — all fallible work for one munmap/MAP_FIXED
@@ -190,23 +182,26 @@ static int prepare_unmap_locked(mm_t *mm, uint64_t start, uint64_t end,
 {
     *right = NULL;
 
-    // Borrowed 2 MiB blocks must be covered completely: taking part of
+    // 2 MiB blocks must be covered completely: taking part of
     // a stack/device huge leaf is not a supported edit.
     uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
     for (uint64_t block = start & PAGE_2M_MASK; block < end;
          block += PAGE_2M_SIZE) {
-        uint64_t block_end = block + PAGE_2M_SIZE;
-        if (!x86_vmm_has_2m(root, block))
+        struct user_resident_leaf leaf = {0};
+        if (x86_user_resident_query(root, block, NULL, &leaf) < 0)
+            return -EINVAL;
+        if (leaf.state == USER_RESIDENT_ABSENT ||
+            leaf.span != USER_RESIDENT_SPAN_2M)
             continue;
-        if (start > block || end < block_end)
-            return -EINVAL;     // partial coverage of a borrowed block
+        if (start > leaf.va || end < leaf.va + leaf.span)
+            return -EINVAL;     // partial coverage of a 2 MiB block
         // A fully covered block can only be withdrawn by ONE VMA
         // fragment enclosing it.  If a VMA boundary falls inside the
         // block, unmap_vma_leaves would leave the huge translation
         // live while the VMA metadata retires -> reject up front.
-        vma_t *owner = vm_area_lookup(mm, block);
-        if (!owner || owner->vm_start > block ||
-            owner->vm_end < block_end)
+        vma_t *owner = vm_area_lookup(mm, leaf.va);
+        if (!owner || owner->vm_start > leaf.va ||
+            owner->vm_end < leaf.va + leaf.span)
             return -EINVAL;
     }
 
@@ -413,13 +408,19 @@ static int mmap_dev_commit(void *ctxp, uint64_t first_pa,
     // its old-page ownership decides whether the commit reclaims or
     // merely withdraws it.  Huge leaves are a conflict.
     for (uint64_t va = start; va < end; va += PAGE_4K_SIZE) {
-        if (x86_vmm_has_2m(root, va & PAGE_2M_MASK)) {
+        struct user_resident_leaf leaf = {0};
+        if (x86_user_resident_query(root, va, NULL, &leaf) < 0) {
             spin_unlock(&mm->lock);
             return -EINVAL;
         }
-        uint64_t *pte = vmm_pt_walk(root, va, 0, 0);
-        if (pte && (*pte & (PAGE_VALID | PAGE_PROTNONE)) &&
-            !vm_area_lookup(mm, va)) {
+        if (leaf.state == USER_RESIDENT_ABSENT)
+            continue;
+        if (leaf.span == USER_RESIDENT_SPAN_2M) {
+            spin_unlock(&mm->lock);
+            return -EINVAL;
+        }
+        vma_t *owner = vm_area_lookup(mm, va);
+        if (!owner || x86_user_resident_query(root, va, owner, &leaf) < 0) {
             spin_unlock(&mm->lock);
             return -EINVAL;
         }

@@ -22,7 +22,7 @@
 #include <arch/spinlock.h>      // mm->lock
 #include <arch/x86_64/pte.h>    // PAGE_* hardware bits, x86_pte_4k_*
 #include <arch/x86_64/user_layout.h>  // X86_USER_HEAP_LIMIT
-#include <arch/x86_64/vmm.h>    // x86_vmm_take_4k / x86_vmm_release_owned_4k
+#include <arch/x86_64/vmm.h>    // x86_user_resident_*
 #include <arch/x86_64/vma.h>    // this TU's API + x86_vma_pte_flags (inline)
 
 
@@ -195,8 +195,9 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
              * subsequent shrink then unmaps and releases the
              * interpreter's leaves (corrupting it through an
              * ordinary heap operation). */
-            uint64_t *existing = vmm_pt_walk(pgd, va, 0, 0);
-            if (existing && (*existing & PAGE_VALID)) {
+            struct user_resident_leaf existing_leaf = {0};
+            if (x86_user_resident_query(pgd, va, NULL, &existing_leaf) < 0 ||
+                existing_leaf.state != USER_RESIDENT_ABSENT) {
                 rc = -ENOMEM;
                 break;
             }
@@ -221,18 +222,27 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
         }
 
         if (rc != 0) {
-            /* Roll back only THIS call's installed leaves, in two
-             * rounds (unmap/TLB ownership plan): round 1 withdraws
-             * each logged leaf and writes the taken old descriptor
-             * back over its VA slot — no allocation, no release.
-             * The local flush between the rounds is the full sync
-             * of the active root.  Round 2 releases the withdrawn
-             * descriptors and the log itself. */
-            for (int i = 0; i < log_count; i++)
-                log_va[i] = x86_vmm_take_4k(pgd, log_va[i]);
-            flush_tlb();
-            for (int i = 0; i < log_count; i++)
-                x86_vmm_release_owned_4k(log_va[i]);
+            /* Roll back only THIS call's installed leaves in bounded
+             * batches (withdraw -> local sync -> finish) without
+             * expanding the heap log into per-page snapshots. */
+            int idx = 0;
+            while (idx < log_count) {
+                struct user_resident_leaf batch[32];
+                int n = 0;
+                for (; idx < log_count && n < 32; idx++) {
+                    struct user_resident_leaf leaf = {0};
+                    if (x86_user_resident_take(pgd, log_va[idx], NULL,
+                                               &leaf, NULL) < 0)
+                        x86_user_resident_invariant("brk grow rollback: take failed");
+                    if (leaf.state != USER_RESIDENT_ABSENT)
+                        batch[n++] = leaf;
+                }
+                if (n > 0) {
+                    flush_tlb();
+                    for (int i = 0; i < n; i++)
+                        x86_user_resident_finish(&batch[i]);
+                }
+            }
             kfree(log_va);
             /* *result unchanged on failure (caller's contract). */
             spin_unlock(&mm->lock);
@@ -316,20 +326,22 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
 
     /* 2. Unmap released leaves [aligned_new, aligned_old): fixed
      * batches of withdrawn descriptors — clear the batch, sync the
-     * active root, then release (unmap/TLB ownership plan). */
+     * active root, then finish. */
     {
-        uint64_t batch[32];
+        struct user_resident_leaf batch[32];
         uint64_t va = aligned_new;
         while (va < aligned_old) {
             int n = 0;
             for (; va < aligned_old && n < 32; va += PAGE_4K_SIZE) {
-                uint64_t old = x86_vmm_take_4k(pgd, va);
-                if (old)
-                    batch[n++] = old;
+                struct user_resident_leaf leaf = {0};
+                if (x86_user_resident_take(pgd, va, heap_vma, &leaf, NULL) < 0)
+                    x86_user_resident_invariant("brk shrink: take failed");
+                if (leaf.state != USER_RESIDENT_ABSENT)
+                    batch[n++] = leaf;
             }
             flush_tlb();
             for (int i = 0; i < n; i++)
-                x86_vmm_release_owned_4k(batch[i]);
+                x86_user_resident_finish(&batch[i]);
         }
     }
 

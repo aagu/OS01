@@ -17,6 +17,9 @@
 #include <errno.h>
 
 #include <memory/vmm.h>
+#include <memory/pmm.h>
+#include <fs/vfs.h>
+#include <fs/file.h>
 #include <arch/x86_64/pte.h>
 #include <arch/x86_64/pte_bits.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)   /* PAGE_VALID, PAGE_COW, PAGE_PROTNONE ... */
 
@@ -47,6 +50,9 @@ static void pr_page_pool_init(void)
     }
 }
 
+static task_t pr_task = { 0 };
+static int g_fake_dev_fd = -1;
+
 void pr_stubs_reset(void)
 {
     pr_page_pool_init();
@@ -56,6 +62,8 @@ void pr_stubs_reset(void)
         pr_pool[i].cow_refs = 0;
     }
     pr_arch_tlb_flushes = 0;
+    g_fake_dev_fd = -1;
+    pr_task.files = NULL;
 }
 
 pr_page_record_t *pr_find_page(uint64_t phys)
@@ -68,7 +76,6 @@ pr_page_record_t *pr_find_page(uint64_t phys)
 }
 
 /* ── Stub `current` ─────────────────────────────────────────── */
-static task_t pr_task = { 0 };
 task_t *pr_current_task(void) { return &pr_task; }
 
 void pr_set_current(mm_t *mm, uint64_t addr_limit)
@@ -85,9 +92,54 @@ void pr_clear_current(void)
 
 /* kmalloc / kfree are provided by libmock-core.a (mock_alloc.c). */
 
-/* ── VFS stub ───────────────────────────────────────────────── */
+/* ── VFS & fake device FD stub ─────────────────────────────── */
+static uint64_t g_fake_dev_pa = 0;
+static enum vm_device_cache g_fake_dev_cache = VM_DEVICE_CACHE_UC;
+
+static int pr_fake_dev_mmap(struct vfs_node *node, struct vma *vma,
+                            vfs_mmap_commit_fn commit, void *ctx)
+{
+    (void)node;
+    (void)vma;
+    pr_state.dev_mmap_calls++;
+    return commit(ctx, g_fake_dev_pa, g_fake_dev_cache);
+}
+
+static vfs_file_ops_t g_fake_dev_fops = {
+    .mmap = pr_fake_dev_mmap,
+};
+static vfs_node_t g_fake_dev_node = {
+    .f_ops = &g_fake_dev_fops,
+};
+static file_t g_fake_dev_file = {
+    .type = FD_VFS,
+    .node = &g_fake_dev_node,
+    .flags = 2,
+};
+
+void pr_set_device_fd(int fd, uint64_t first_pa, enum vm_device_cache cache)
+{
+    g_fake_dev_fd = fd;
+    g_fake_dev_pa = first_pa;
+    g_fake_dev_cache = cache;
+    pr_task.files = (files_t *)(uintptr_t)0x1;
+}
+
+void pr_set_pmd_2m(uint64_t base_va, uint64_t entry)
+{
+    pr_state.pmd_2m_base = base_va & PAGE_2M_MASK;
+    pr_state.pmd_2m_entry = entry;
+}
+
+uint64_t pr_get_pmd_2m(uint64_t base_va)
+{
+    if ((base_va & PAGE_2M_MASK) == pr_state.pmd_2m_base)
+        return pr_state.pmd_2m_entry;
+    return 0;
+}
+
 vfs_node_t *vfs_node_get(vfs_node_t *node) { return node; }
-void        vfs_node_put(vfs_node_t *node) { (void)node; }
+void        vfs_node_put(vfs_node_t *node) { (void)node; pr_state.vfs_puts++; pr_record_event('V'); }
 
 /* ── tlb_shootdown (mm_set_brk references it; not driven here) ─ */
 void tlb_shootdown(void) { pr_state.total_tlb_shootdowns++; pr_record_event('S'); }
@@ -231,7 +283,8 @@ void vmm_unmap_4k_page(uint64_t *pgdir, uint64_t virt)
  * harnesses never drive a file mmap, so the pin is a no-op. */
 struct file *files_get_file(files_t *fs, int fd)
 {
-    (void)fs; (void)fd;
+    if (fs && g_fake_dev_fd >= 0 && fd == g_fake_dev_fd)
+        return &g_fake_dev_file;
     return 0;
 }
 void files_put_file(struct file *f) { (void)f; }
@@ -248,25 +301,45 @@ uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va)
     pr_record_event('c');
     return old;
 }
-void x86_vmm_release_owned_4k(uint64_t old_pte)
+bool x86_vmm_has_2m(uint64_t *root, uint64_t va)
 {
-    if (!(old_pte & (PAGE_VALID | PAGE_PROTNONE))) return;
-    uint64_t phys = x86_pte_4k_pa(old_pte);
-    if (old_pte & PAGE_COW) {
-        if (page_cow_put(phys))
-            free_4k_page(phys);
-    } else {
-        free_4k_page(phys);
-    }
+    (void)root;
+    uint64_t base = va & PAGE_2M_MASK;
+    return pr_state.pmd_2m_entry != 0 &&
+           pr_state.pmd_2m_base == base &&
+           (pr_state.pmd_2m_entry & (PAGE_VALID | PAGE_HUGE | PAGE_USER)) ==
+               (PAGE_VALID | PAGE_HUGE | PAGE_USER);
 }
-bool x86_vmm_has_2m(uint64_t *root, uint64_t va) { (void)root; (void)va; return false; }
-uint64_t x86_vmm_take_2m(uint64_t *root, uint64_t va) { (void)root; (void)va; return 0; }
+uint64_t x86_vmm_take_2m(uint64_t *root, uint64_t va)
+{
+    (void)root;
+    if ((va & (PAGE_2M_SIZE - 1)) != 0) return 0;
+    if (!x86_vmm_has_2m(root, va)) return 0;
+    uint64_t old = pr_state.pmd_2m_entry;
+    pr_state.pmd_2m_entry = 0;
+    pr_state.total_unmaps++;
+    pr_record_event('c');
+    return old;
+}
+static bool mock_peek_2m(uint64_t *root, uint64_t va, uint64_t *entry_out)
+{
+    (void)root;
+    uint64_t entry = pr_get_pmd_2m(va);
+    if (!entry)
+        return false;
+    *entry_out = entry;
+    return true;
+}
+static void mock_free_2m(uint64_t pa) { (void)pa; }
+#include "x86_user_resident_mock.h"
 void vmm_free_user_map(uint64_t *pgdir) { (void)pgdir; }
 
-/* The device transaction is not exercised by this harness. */
 int x86_vmm_prepare_4k_range(uint64_t *root, uint64_t start, uint64_t end)
 {
     (void)root; (void)start; (void)end;
+    pr_state.prepare_4k_calls++;
+    if (pr_state.fail_prepare_4k_range)
+        return -ENOMEM;
     return 0;
 }
 
@@ -275,7 +348,7 @@ struct vfs_node;
 __attribute__((weak)) int shared_backing_open_file(struct vfs_node *n, struct shared_backing **o) { (void)n; (void)o; return -EOPNOTSUPP; }
 __attribute__((weak)) int shared_backing_create_anon(struct shared_backing **o) { (void)o; return -ENOMEM; }
 __attribute__((weak)) void shared_backing_get(struct shared_backing *b) { (void)b; }
-__attribute__((weak)) void shared_backing_put(struct shared_backing *b) { (void)b; }
+__attribute__((weak)) void shared_backing_put(struct shared_backing *b) { (void)b; pr_state.backing_puts++; pr_record_event('O'); }
 __attribute__((weak)) void shared_backing_mark_dirty(struct shared_backing *b, uint64_t idx) { (void)b; (void)idx; }
 __attribute__((weak)) int shared_backing_writeback_range(struct shared_backing *b, uint64_t s, uint64_t e) { (void)b; (void)s; (void)e; return 0; }
 

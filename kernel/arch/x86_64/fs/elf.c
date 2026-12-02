@@ -421,9 +421,10 @@ static int x86_elf_tls_map(mm_t *mm, uint64_t bias, uint64_t stack_end,
 
 undo:
     for (int i = 0; i < n_mapped; i++) {
-        uint64_t old = x86_vmm_take_4k(pgd, mapped[i]);
-        if (old)
-            x86_vmm_release_owned_4k(old);
+        struct user_resident_leaf leaf = {0};
+        if (x86_user_resident_take(pgd, mapped[i], NULL, &leaf, NULL) < 0)
+            x86_user_resident_invariant("elf tls undo: take failed");
+        x86_user_resident_finish(&leaf);
     }
     kfree(vma);
     return rc;
@@ -704,9 +705,10 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
                 }
                 if (rollback_count >= MAX_LOAD_LEAVES) {
                     debug_fs("elf_load: too many leaves (>MAX_LOAD_LEAVES)\n");
-                    uint64_t old = x86_vmm_take_4k(pgd, pg);
-                    if (old)
-                        x86_vmm_release_owned_4k(old);
+                    struct user_resident_leaf leaf = {0};
+                    if (x86_user_resident_take(pgd, pg, NULL, &leaf, NULL) < 0)
+                        x86_user_resident_invariant("elf_load cap: take failed");
+                    x86_user_resident_finish(&leaf);
                     rc = -ENOMEM;
                     goto rollback;
                 }
@@ -807,9 +809,11 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
 
 rollback:
     for (int j = 0; j < rollback_count; j++) {
-        uint64_t old = x86_vmm_take_4k(pgd, rollback_vaddr[j]);
-        if (old)
-            x86_vmm_release_owned_4k(old);
+        struct user_resident_leaf leaf = {0};
+        if (x86_user_resident_take(pgd, rollback_vaddr[j], NULL,
+                                   &leaf, NULL) < 0)
+            x86_user_resident_invariant("elf_load rollback: take failed");
+        x86_user_resident_finish(&leaf);
     }
     if (is_pie)
         x86_elf_pie_dispose(&pie);

@@ -16,6 +16,9 @@
 #include <arch/x86_64/mmu.h>       /* arch_get_page_table / arch_switch_mm
                                     * / walkers (arch_virt_to_phys,
                                     * arch_user_range_accessible) */
+#include <memory/user_resident.h>
+
+struct vm_area_struct;
 
 // Top-level page-table index shift (39 on x86_64).
 #define PAGE_PGD_SHIFT 39
@@ -67,10 +70,8 @@ int  vmm_get_next_level_checked(uint64_t *current_level, size_t entry,
                                 uint64_t flags, uint64_t *out_pa);
 
 /* ── x86 4 KiB PTE backend helpers (aarch64 M3.2 Task 15).  These own
- * the PAGE_* hardware bit layout and the free/COW ownership
- * semantics.  Leaf release ownership lives in
- * x86_vmm_release_owned_4k: withdraw with x86_vmm_take_4k, sync,
- * then release — never free inline. */
+ * the PAGE_* hardware bit layout.  Leaf release ownership lives in
+ * x86_user_resident_take + sync + x86_user_resident_finish. */
 int  x86_vmm_map_4k(uint64_t *pgdir, uint64_t phys,
                     uint64_t virt, uint64_t flags);
 int  x86_vmm_query_4k_page(uint64_t *pgdir, uint64_t virt,
@@ -80,21 +81,29 @@ int  x86_vmm_query_4k_page(uint64_t *pgdir, uint64_t virt,
  *
  * x86_vmm_take_4k saves the full old descriptor (PRESENT or PROTNONE)
  * and clears the slot.  It NEVER frees the data page or changes a COW
- * count — the caller must synchronize the TLB first and then call
- * x86_vmm_release_owned_4k for leaves it owns.
+ * count.
  *
- * x86_vmm_release_owned_4k performs the ownership transfer for one
- * old descriptor: non-COW pages are freed once; COW pages are put
- * once and freed only by the last holder.  Borrowed device leaves
- * must never reach this function.
+ * x86_user_resident_{query,take,finish} classify leaves against an
+ * optional VMA, clear the slot before returning ownership, and release
+ * owned resources via the shared user_resident_release contract.
  *
  * x86_vmm_has_2m reports a user 2 MiB block leaf covering va;
  * x86_vmm_take_2m (2 MiB-aligned va only) clears and returns it.
  * The 2 MiB pages themselves stay with their current owner. */
 uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va);
-void     x86_vmm_release_owned_4k(uint64_t old_pte);
 bool     x86_vmm_has_2m(uint64_t *root, uint64_t va);
 uint64_t x86_vmm_take_2m(uint64_t *root, uint64_t va);
+
+int  x86_user_resident_query(uint64_t *root, uint64_t va,
+                             const struct vm_area_struct *vma,
+                             struct user_resident_leaf *out);
+int  x86_user_resident_take(uint64_t *root, uint64_t va,
+                            const struct vm_area_struct *vma,
+                            struct user_resident_leaf *out, uint64_t *old_word);
+void x86_user_resident_finish(struct user_resident_leaf *leaf);
+_Noreturn void x86_user_resident_invariant(const char *reason);
+void x86_fork_test_note_reclaim(uint64_t *root,
+                                  const struct user_resident_leaf *leaf);
 
 /* ── Intermediate-table preparation for a range (device MAP_FIXED) ──
  *

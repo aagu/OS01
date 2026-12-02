@@ -317,6 +317,34 @@ static void test_brk_grow_rejects_foreign_page(void)
     assert_eq(0x5A, (int)((unsigned char *)(uintptr_t)foreign_phys)[0]);
 }
 
+static void test_grow_rejects_foreign_stash(void)
+{
+    TEST_SUITE("mm_set_brk — grow rejects foreign PROTNONE stash");
+
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    uint64_t base = fixture_mm.start_brk;
+    uint64_t foreign_va = base + 2 * PAGE_4K_SIZE;
+    uint64_t foreign_phys = alloc_4k_page();
+    assert_true(foreign_phys != 0);
+    uint64_t stash_pte = foreign_phys | PAGE_USER_BIT | PAGE_PROTNONE_BIT;
+    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, foreign_phys, foreign_va,
+                                 PAGE_USER_BIT | PAGE_PROTNONE_BIT));
+
+    int frees_before = brk_state.total_frees;
+    int puts_before  = brk_state.total_cow_puts;
+    uint64_t result  = 0xCAFEBABEUL;
+    assert_eq(-ENOMEM, mm_set_brk(&fixture_mm, base + 4 * PAGE_4K_SIZE, &result));
+    assert_eq((uint64_t)0xCAFEBABEUL, result);
+    assert_eq(base, fixture_mm.end_brk);
+    /* Pages 0 and 1 were staged and rolled back; foreign stash at page 2 was never touched. */
+    assert_eq(frees_before + 2, brk_state.total_frees);
+    assert_eq(puts_before, brk_state.total_cow_puts);
+    assert_eq(1, brk_find_page(foreign_phys)->in_use);
+    uint64_t *pte = vmm_pt_walk(fixture_mm.pgdir, foreign_va, 0, 0);
+    assert_not_null(pte);
+    assert_eq(stash_pte, *pte);
+}
+
 static void test_brk_multipage_growth_flushes_tlb(void)
 {
     TEST_SUITE("mm_set_brk — multi-page growth flushes TLB");
@@ -823,6 +851,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_brk_same_page_growth_no_new_pte, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_multipage_growth_each_page_zeroed, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_grow_rejects_foreign_page, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_grow_rejects_foreign_stash, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_multipage_growth_flushes_tlb, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_shrink_release_after_flush, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_shrink_tail_ref_until_sync, mock_reset_all, NULL),

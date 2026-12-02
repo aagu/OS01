@@ -29,6 +29,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
+#include <memory/vm_device.h>
 
 /* ── Page-pool record (test assertion visibility) ───────────── */
 #define PR_PAGE_POOL_SIZE 64
@@ -55,6 +56,13 @@ typedef struct {
 
 typedef struct {
     pr_pte_record_t  ptes[PR_PTE_TABLE_SIZE];
+    uint64_t pmd_2m_base;
+    uint64_t pmd_2m_entry;
+    int fail_prepare_4k_range;
+    int prepare_4k_calls;
+    int dev_mmap_calls;
+    int backing_puts;
+    int vfs_puts;
     int total_allocs, total_frees;
     int total_maps, total_unmaps;
     int total_tlb_shootdowns;
@@ -64,6 +72,9 @@ extern pr_state_t pr_state;
 extern unsigned long pr_arch_tlb_flushes;
 
 void pr_stubs_reset(void);
+void pr_set_pmd_2m(uint64_t base_va, uint64_t entry);
+uint64_t pr_get_pmd_2m(uint64_t base_va);
+void pr_set_device_fd(int fd, uint64_t first_pa, enum vm_device_cache cache);
 pr_page_record_t *pr_find_page(uint64_t phys);
 pr_pte_record_t *pr_find_mapping(uint64_t va);
 int pr_pte_index_for(uint64_t va);

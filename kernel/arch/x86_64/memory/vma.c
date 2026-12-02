@@ -72,28 +72,26 @@ void vma_free_all(mm_t *mm)
          * and full 2 MiB PMD blocks alike — are cleared but NEVER
          * released: the device keeps owning their pages. */
         if (user_pgd) {
-            bool borrowed = (v->vm_flags & VMA_IO) != 0 ||
-                            v->vm_shared_backing != NULL;
             uint64_t va = v->vm_start;
             while (va < v->vm_end) {
-                if ((va & (PAGE_2M_SIZE - 1)) == 0 &&
-                    va + PAGE_2M_SIZE <= v->vm_end &&
-                    x86_vmm_has_2m(user_pgd, va)) {
-                    x86_vmm_take_2m(user_pgd, va);   /* clear only */
-                    va += PAGE_2M_SIZE;
+                struct user_resident_leaf leaf = {0};
+                uint64_t old = 0;
+                if (x86_user_resident_take(user_pgd, va, v, &leaf, &old) < 0)
+                    x86_user_resident_invariant("vma_free_all: resident take failed");
+                if (leaf.state == USER_RESIDENT_ABSENT) {
+                    va += PAGE_4K_SIZE;
                     continue;
                 }
-                uint64_t old = x86_vmm_take_4k(user_pgd, va);
-                if (old) {
-                    if (v->vm_shared_backing && (old & PAGE_DIRTY)) {
-                        uint64_t idx = v->vm_pgoff +
-                                       ((va - v->vm_start) >> PAGE_4K_SHIFT);
-                        shared_backing_mark_dirty(v->vm_shared_backing, idx);
-                    }
-                    if (!borrowed)
-                        x86_vmm_release_owned_4k(old);
+                if (v->vm_shared_backing && (old & PAGE_DIRTY)) {
+                    uint64_t idx = v->vm_pgoff +
+                                   ((leaf.va - v->vm_start) >> PAGE_4K_SHIFT);
+                    shared_backing_mark_dirty(v->vm_shared_backing, idx);
                 }
-                va += PAGE_4K_SIZE;
+#ifdef OS01_SELFTEST
+                x86_fork_test_note_reclaim(user_pgd, &leaf);
+#endif
+                x86_user_resident_finish(&leaf);
+                va += leaf.span;
             }
         }
 

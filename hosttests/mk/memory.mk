@@ -119,6 +119,7 @@ $(TEST_BLD)/test_brk_pages.o: $(TEST_CASES)/test_brk_pages.c \
 $(TEST_BLD)/test_brk_pages.elf: $(TEST_BLD)/test_brk_pages.o \
 		$(TEST_BLD)/brk_brk_production.o \
 		$(TEST_BLD)/vm_area_brk_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_PROFILE_mm-brk)
 	$(HOST_CC) -o $@ $^
 
@@ -199,6 +200,7 @@ $(TEST_BLD)/test_user_protected_ranges.elf: $(TEST_BLD)/test_user_protected_rang
 		$(TEST_BLD)/mmap_pranges_production.o \
 		$(TEST_BLD)/vma_pranges_production.o \
 		$(TEST_BLD)/vm_area_pranges_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_PROFILE_mm-pranges)
 	$(HOST_CC) -o $@ $^
 
@@ -237,6 +239,7 @@ $(TEST_BLD)/test_user_write_cow.o: $(TEST_CASES)/test_user_write_cow.c \
 $(TEST_BLD)/test_user_write_cow.elf: $(TEST_BLD)/test_user_write_cow.o \
 		$(TEST_BLD)/uaccess_uwrite_cow_production.o \
 		$(TEST_BLD)/vm_area_uwrite_cow_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_PROFILE_mm-uwrite-cow)
 	$(HOST_CC) -o $@ $^
 
@@ -638,7 +641,8 @@ $(TEST_BLD)/test_x86_vmm_backend.o: $(TEST_CASES)/test_x86_vmm_backend.c \
 
 $(TEST_BLD)/test_x86_vmm_backend.elf: \
 		$(TEST_BLD)/test_x86_vmm_backend.o \
-		$(TEST_BLD)/x86_vmm_backend_production.o
+		$(TEST_BLD)/x86_vmm_backend_production.o \
+		$(TEST_BLD)/user_resident_production.o
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=calloc -o $@ $^
 
 # aarch64 page table primitives & backend
@@ -1195,6 +1199,7 @@ $(TEST_BLD)/test_x86_aslr_mmap.elf: $(TEST_BLD)/test_x86_aslr_mmap.o \
 		$(TEST_BLD)/vma_production.o \
 		$(TEST_BLD)/vm_area_lifecycle_production.o \
 		$(TEST_BLD)/mm_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/lifecycle_stubs.o
 	$(HOST_CC) -o $@ $^
 
