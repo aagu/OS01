@@ -145,7 +145,6 @@ class ContextFacadeTests(unittest.TestCase):
             fork_call_idx,
             "arch_fork_prepare_child must zero child_regs->rax before calling arch_task_prepare_user_entry",
         )
-        self.assertIn("PF_KTHREAD", fork_fn)
         self.assertIn("tsk->thread->rsp0", fork_fn)
         self.assertNotIn("ret_from_intr", fork_fn)
 

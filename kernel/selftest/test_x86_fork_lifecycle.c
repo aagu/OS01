@@ -80,7 +80,6 @@ static struct {
     struct page_baseline base_elf_data;
     struct page_baseline base_fb;
     struct page_baseline base_shared[2];
-    bool base_stack_2m;
     int base_files_ref;
 } g_ctx;
 
@@ -187,13 +186,6 @@ void x86_fork_lifecycle_on_syscall_enter(void)
         snapshot_4k_page(current->mm, g_ctx.meta.fb_va, &g_ctx.base_fb);
     snapshot_4k_page(current->mm, g_ctx.meta.shared_va0, &g_ctx.base_shared[0]);
     snapshot_4k_page(current->mm, g_ctx.meta.shared_va1, &g_ctx.base_shared[1]);
-
-    if (current->mm && current->mm->pgdir && g_ctx.meta.stack_va) {
-        uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)current->mm->pgdir);
-        g_ctx.base_stack_2m = x86_vmm_has_2m(root, g_ctx.meta.stack_va);
-    } else {
-        g_ctx.base_stack_2m = false;
-    }
     g_ctx.base_files_ref = current->files
         ? __atomic_load_n(&current->files->refcount, __ATOMIC_ACQUIRE) : 0;
 

@@ -47,21 +47,9 @@ struct x86_fork_first_cow_entry {
     bool demoted;
 };
 
-struct x86_fork_first_cow_block {
-    struct x86_fork_first_cow_block *next;
-    size_t count;
-    struct x86_fork_first_cow_entry entries[X86_FORK_LOG_CAP];
-};
-
 struct x86_fork_existing_cow_entry {
     uint64_t *child_pte;
     uint64_t pa;
-};
-
-struct x86_fork_existing_cow_block {
-    struct x86_fork_existing_cow_block *next;
-    size_t count;
-    struct x86_fork_existing_cow_entry entries[X86_FORK_LOG_CAP];
 };
 
 struct x86_fork_shared_entry {
@@ -70,22 +58,24 @@ struct x86_fork_shared_entry {
     uint64_t *child_pte;
 };
 
-struct x86_fork_shared_block {
-    struct x86_fork_shared_block *next;
+struct x86_fork_log_block {
+    struct x86_fork_log_block *next;
     size_t count;
-    struct x86_fork_shared_entry entries[X86_FORK_LOG_CAP];
+    uint8_t data[];
+};
+
+struct x86_fork_log_list {
+    struct x86_fork_log_block *head;
+    struct x86_fork_log_block *tail;
 };
 
 struct arch_fork_child {
     mm_t *mm;
     uint64_t *pgd;
     pid_t parent_pid;
-    struct x86_fork_first_cow_block *first_cow_head;
-    struct x86_fork_first_cow_block *first_cow_tail;
-    struct x86_fork_existing_cow_block *existing_cow_head;
-    struct x86_fork_existing_cow_block *existing_cow_tail;
-    struct x86_fork_shared_block *shared_head;
-    struct x86_fork_shared_block *shared_tail;
+    struct x86_fork_log_list first_cow;
+    struct x86_fork_log_list existing_cow;
+    struct x86_fork_log_list shared;
 };
 
 #ifdef OS01_SELFTEST
@@ -158,120 +148,63 @@ static int x86_fork_test_pause_before_publish(pid_t parent_pid, uint64_t *child_
 }
 #endif
 
-static struct x86_fork_first_cow_entry *
-x86_fork_alloc_first_cow(pid_t parent_pid, struct arch_fork_child *child)
+static void *x86_fork_log_slot(pid_t parent_pid, struct x86_fork_log_list *list,
+                                 size_t elem_size, bool advance)
 {
-    struct x86_fork_first_cow_block *blk = child->first_cow_tail;
+    struct x86_fork_log_block *blk = list->tail;
     if (!blk || blk->count >= X86_FORK_LOG_CAP) {
-        blk = (struct x86_fork_first_cow_block *)kmalloc(sizeof(*blk));
+        blk = (struct x86_fork_log_block *)kmalloc(sizeof(*blk) +
+                                                   X86_FORK_LOG_CAP * elem_size);
         if (!blk)
             return NULL;
         blk->next = NULL;
         blk->count = 0;
-        if (child->first_cow_tail)
-            child->first_cow_tail->next = blk;
+        if (list->tail)
+            list->tail->next = blk;
         else
-            child->first_cow_head = blk;
-        child->first_cow_tail = blk;
+            list->head = blk;
+        list->tail = blk;
 #ifdef OS01_SELFTEST
         sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, 1);
 #else
         (void)parent_pid;
 #endif
     }
-    return &blk->entries[blk->count++];
+    size_t idx = advance ? blk->count++ : blk->count;
+    return blk->data + idx * elem_size;
 }
 
-static struct x86_fork_existing_cow_entry *
-x86_fork_reserve_existing_cow(pid_t parent_pid, struct arch_fork_child *child)
+static void x86_fork_log_free_list(pid_t parent_pid, struct x86_fork_log_list *list)
 {
-    struct x86_fork_existing_cow_block *blk = child->existing_cow_tail;
-    if (!blk || blk->count >= X86_FORK_LOG_CAP) {
-        blk = (struct x86_fork_existing_cow_block *)kmalloc(sizeof(*blk));
-        if (!blk)
-            return NULL;
-        blk->next = NULL;
-        blk->count = 0;
-        if (child->existing_cow_tail)
-            child->existing_cow_tail->next = blk;
-        else
-            child->existing_cow_head = blk;
-        child->existing_cow_tail = blk;
+    while (list->head) {
+        struct x86_fork_log_block *next = list->head->next;
+        kfree(list->head);
+        list->head = next;
 #ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, 1);
+        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, -1);
 #else
         (void)parent_pid;
 #endif
     }
-    return &blk->entries[blk->count];
-}
-
-static struct x86_fork_shared_entry *
-x86_fork_alloc_shared_entry(pid_t parent_pid, struct arch_fork_child *child)
-{
-    struct x86_fork_shared_block *blk = child->shared_tail;
-    if (!blk || blk->count >= X86_FORK_LOG_CAP) {
-        blk = (struct x86_fork_shared_block *)kmalloc(sizeof(*blk));
-        if (!blk)
-            return NULL;
-        blk->next = NULL;
-        blk->count = 0;
-        if (child->shared_tail)
-            child->shared_tail->next = blk;
-        else
-            child->shared_head = blk;
-        child->shared_tail = blk;
-#ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, 1);
-#else
-        (void)parent_pid;
-#endif
-    }
-    return &blk->entries[blk->count++];
+    list->tail = NULL;
 }
 
 static void x86_fork_free_logs(pid_t parent_pid, struct arch_fork_child *child)
 {
-    while (child->first_cow_head) {
-        struct x86_fork_first_cow_block *next = child->first_cow_head->next;
-        kfree(child->first_cow_head);
-        child->first_cow_head = next;
-#ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, -1);
-#else
-        (void)parent_pid;
-#endif
-    }
-    child->first_cow_tail = NULL;
-
-    while (child->existing_cow_head) {
-        struct x86_fork_existing_cow_block *next = child->existing_cow_head->next;
-        kfree(child->existing_cow_head);
-        child->existing_cow_head = next;
-#ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, -1);
-#endif
-    }
-    child->existing_cow_tail = NULL;
-
-    while (child->shared_head) {
-        struct x86_fork_shared_block *next = child->shared_head->next;
-        kfree(child->shared_head);
-        child->shared_head = next;
-#ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, -1);
-#endif
-    }
-    child->shared_tail = NULL;
+    x86_fork_log_free_list(parent_pid, &child->first_cow);
+    x86_fork_log_free_list(parent_pid, &child->existing_cow);
+    x86_fork_log_free_list(parent_pid, &child->shared);
 }
 
 static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child)
 {
     bool any_demoted = false;
-    for (struct x86_fork_first_cow_block *blk = child->first_cow_head;
+    for (struct x86_fork_log_block *blk = child->first_cow.head;
          blk != NULL; blk = blk->next) {
+        struct x86_fork_first_cow_entry *entries =
+            (struct x86_fork_first_cow_entry *)blk->data;
         for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_first_cow_entry *e = &blk->entries[i];
+            struct x86_fork_first_cow_entry *e = &entries[i];
             if (!e->demoted)
                 continue;
             *e->parent_pte = e->orig_parent_pte;
@@ -288,10 +221,12 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
     if (any_demoted)
         flush_tlb();
 
-    for (struct x86_fork_existing_cow_block *blk = child->existing_cow_head;
+    for (struct x86_fork_log_block *blk = child->existing_cow.head;
          blk != NULL; blk = blk->next) {
+        struct x86_fork_existing_cow_entry *entries =
+            (struct x86_fork_existing_cow_entry *)blk->data;
         for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_existing_cow_entry *e = &blk->entries[i];
+            struct x86_fork_existing_cow_entry *e = &entries[i];
             *e->child_pte = 0;
             bool last = false;
             if (pmm_cow_release(e->pa, &last) == 0 && last)
@@ -470,7 +405,8 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                             continue;
 
                         struct x86_fork_shared_entry *se =
-                            x86_fork_alloc_shared_entry(parent_pid, child);
+                            x86_fork_log_slot(parent_pid, &child->shared,
+                                              sizeof(*se), true);
                         if (!se) {
                             rc = -ENOMEM;
                             goto fail;
@@ -484,7 +420,8 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 
                     if (vma && (pte & PAGE_COW)) {
                         struct x86_fork_existing_cow_entry *ec =
-                            x86_fork_reserve_existing_cow(parent_pid, child);
+                            x86_fork_log_slot(parent_pid, &child->existing_cow,
+                                              sizeof(*ec), false);
                         if (!ec) {
                             rc = -ENOMEM;
                             goto fail;
@@ -505,12 +442,13 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 #endif
                         ec->child_pte = &child_pte[l1];
                         ec->pa = pa;
-                        child->existing_cow_tail->count++;
+                        child->existing_cow.tail->count++;
                         child_pte[l1] = pte;
                     } else if (vma && (vma->vm_flags & VMA_PROT_WRITE) &&
                                (pte & PAGE_WRITE)) {
                         struct x86_fork_first_cow_entry *fc =
-                            x86_fork_alloc_first_cow(parent_pid, child);
+                            x86_fork_log_slot(parent_pid, &child->first_cow,
+                                              sizeof(*fc), true);
                         if (!fc) {
                             rc = -ENOMEM;
                             goto fail;
@@ -545,10 +483,12 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
 
     /* Pass 2: acquire first-share COW refs and demote parent PTEs. */
     bool any_demoted = false;
-    for (struct x86_fork_first_cow_block *blk = child->first_cow_head;
+    for (struct x86_fork_log_block *blk = child->first_cow.head;
          blk != NULL; blk = blk->next) {
+        struct x86_fork_first_cow_entry *entries =
+            (struct x86_fork_first_cow_entry *)blk->data;
         for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_first_cow_entry *fc = &blk->entries[i];
+            struct x86_fork_first_cow_entry *fc = &entries[i];
 #ifdef OS01_SELFTEST
             if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_X86_FIRST_COW)) {
                 rc = -EINVAL;
@@ -651,7 +591,6 @@ int arch_fork_prepare_child(task_t *tsk, task_t *parent,
 #endif
     tsk->fpu_save = fpu;
 
-    tsk->flags &= ~PF_KTHREAD;
     tsk->addr_limit = X86_USER_ADDR_LIMIT;
     tsk->mm = child->mm;
     tsk->thread->cr3 = (uint64_t)child->mm->pgdir;
@@ -664,7 +603,6 @@ int arch_fork_prepare_child(task_t *tsk, task_t *parent,
     x86_snapshot_user_fs(tsk->thread);
     tsk->thread->gs = KERNEL_DS;
     arch_task_prepare_user_entry(tsk, child_regs);
-    task_comm_inherit(tsk, parent);
 
     return 0;
 }
@@ -680,10 +618,12 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
                  child->parent_pid == g_x86_shared_obs.parent_pid;
 #endif
 
-    for (struct x86_fork_shared_block *blk = child->shared_head;
+    for (struct x86_fork_log_block *blk = child->shared.head;
          blk != NULL; blk = blk->next) {
+        struct x86_fork_shared_entry *entries =
+            (struct x86_fork_shared_entry *)blk->data;
         for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_shared_entry *se = &blk->entries[i];
+            struct x86_fork_shared_entry *se = &entries[i];
             uint64_t pte = __atomic_load_n(se->parent_pte, __ATOMIC_ACQUIRE);
             bool written = false;
             if (pte & (PAGE_VALID | PAGE_PROTNONE)) {

@@ -1429,12 +1429,7 @@ int arch_fork_prepare_child(task_t *tsk, task_t *parent,
         .files       = NULL,
         .files_state = NULL,
     };
-    int rc = user_task_prepare(tsk, &pctx);
-    if (rc != 0)
-        return rc;
-
-    memcpy(tsk->comm, parent->comm, sizeof(tsk->comm));
-    return 0;
+    return user_task_prepare(tsk, &pctx);
 }
 
 void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)

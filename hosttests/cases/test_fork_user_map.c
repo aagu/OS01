@@ -1043,7 +1043,7 @@ static void test_fork_mm_copy_fail_keeps_cow_share_intact(void)
     const char *rb_end = strstr(rb, "\n}\n");
     assert_not_null(rb_end);
 
-    const char *first_loop = find_from(rb, rb_end, "child->first_cow_head");
+    const char *first_loop = find_from(rb, rb_end, "child->first_cow.head");
     assert_not_null(first_loop);
     const char *restore_parent = find_from(first_loop, rb_end, "*e->parent_pte = e->orig_parent_pte;");
     assert_not_null(restore_parent);
@@ -1052,7 +1052,7 @@ static void test_fork_mm_copy_fail_keeps_cow_share_intact(void)
     const char *rel1 = find_from(first_loop, rb_end, "pmm_cow_release(e->pa, &last)");
     assert_not_null(rel1);
 
-    const char *exist_loop = find_from(rb, rb_end, "child->existing_cow_head");
+    const char *exist_loop = find_from(rb, rb_end, "child->existing_cow.head");
     assert_not_null(exist_loop);
     const char *clear_child2 = find_from(exist_loop, rb_end, "*e->child_pte = 0;");
     assert_not_null(clear_child2);

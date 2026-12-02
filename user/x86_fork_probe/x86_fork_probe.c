@@ -122,14 +122,14 @@ static int run_rollback_scenario(const char *mode)
     if (mprotect(prot_none_p, PAGE_4K, PROT_NONE) != 0)
         return 1;
 
-    uint64_t fb_va = 0;
     int fb_fd = open("/dev/fb", O_RDONLY);
-    if (fb_fd >= 0) {
-        void *fb_p = mmap(NULL, PAGE_4K, PROT_READ, MAP_SHARED, fb_fd, 0);
-        if (fb_p != MAP_FAILED)
-            fb_va = (uint64_t)(uintptr_t)fb_p;
-        close(fb_fd);
-    }
+    if (fb_fd < 0)
+        return 1;
+    void *fb_p = mmap(NULL, PAGE_4K, PROT_READ, MAP_SHARED, fb_fd, 0);
+    close(fb_fd);
+    if (fb_p == MAP_FAILED)
+        return 1;
+    uint64_t fb_va = (uint64_t)(uintptr_t)fb_p;
 
     int sfd = open(PATH_SHARED_RB, O_RDWR | O_CREAT | O_TRUNC, 0644);
     if (sfd < 0 || ftruncate(sfd, 2 * PAGE_4K) != 0)
