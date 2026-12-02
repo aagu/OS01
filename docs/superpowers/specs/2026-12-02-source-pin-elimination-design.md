@@ -99,7 +99,7 @@
 
 1. **生产路径判定排除**：build 产物目录（`build/**`）与测试源目录（`hosttests/`、`kernel/selftest/`、`user/systest/`）不算生产源码。
 2. **断言消费判定**：只有当文本断言消费的是**该生产源码读取的结果**（同一函数内的数据流）才命中；同一文件里的无关文本断言不再连带命中。
-3. **保持 fail-closed**：豁免清单缺失/格式错误、`structural-invariant` 缺 `policy_ref`、未豁免的命中 → 一律 exit 1。
+4. **保持 fail-closed**：豁免清单缺失/格式错误、`structural-invariant` 缺 `policy_ref`、未豁免的命中 → 一律 exit 1。
 
 ### 4.2 裁决结果
 
