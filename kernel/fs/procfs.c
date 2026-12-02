@@ -3,7 +3,9 @@
 #include <errno.h>
 #include <core/debug.h>
 #include <sched/task.h>
+#include <memory/mm.h>
 #include <memory/vma.h>
+#include <arch/spinlock.h>
 #include <percpu/percpu.h>
 #include <memory/pmm.h>
 #include <memory/memory.h>
@@ -107,21 +109,25 @@ static int gen_fd_target(file_t *f, char *buf, int bufsz)
 // (ELF < brk < stack), which holds for ≤4MB binaries.  vma_list is
 // already sorted by vm_start.  No allocation needed.
 //
-// Concurrency: find_task_by_pid should be called with a lock, but
-// procfs_read does not hold one.  Two TOCTOU windows exist:
-//   1. vma_list traversal while another CPU x86_vma_destroy_node()s
-//   2. mm teardown after the t->mm NULL check
-// Accepted risk — same as existing gen_status().  Proper mm locking
-// depends on rwlock (roadmap P1).
+// Concurrency: procfs_generate_maps() pins mm via task_mm_get_by_pid(),
+// gen_maps_mm() holds mm->lock across the entire walk (and returns
+// -EAGAIN if AArch64 maps_edit_active is set), and mm_put() runs outside
+// all locks.
 //
-// Returns bytes written (excluding NUL).  Buffer should be >= 4096.
-static int gen_maps(task_t *t, char *buf, int bufsz)
+// Returns bytes written (excluding NUL, at most bufsz - 1) or -EAGAIN.
+static int gen_maps_mm(mm_t *mm, char *buf, int bufsz)
 {
-    if (!t || !t->mm || t->mm == &init_mm || bufsz <= 0)
+    if (!mm || mm == &init_mm || !buf || bufsz <= 0)
         return 0;
 
-    mm_t *mm = t->mm;
+    uint64_t vm_flags = spin_lock_irqsave(&mm->lock);
+    if (mm->maps_edit_active) {
+        spin_unlock_irqrestore(&mm->lock, vm_flags);
+        return -EAGAIN;
+    }
+
     int off = 0;
+    buf[0] = '\0';
 
     // Buffer for vfs_resolve_path — call with pathsz - 4 to
     // reserve room for possible "...\0" truncation marker.
@@ -130,14 +136,27 @@ static int gen_maps(task_t *t, char *buf, int bufsz)
 
     // ── Helper: emit one maps line ─────────────────────────
     #define EMIT(s, e, pstr, off_val, dev_str, ino_val, path_str) do {  \
-        int _n = snprintf(buf + off, (size_t)(bufsz - off),              \
+        int _rem = bufsz - off;                                           \
+        if (_rem <= 1) {                                                  \
+            off = bufsz - 1;                                              \
+            buf[off] = '\0';                                              \
+            goto out_unlock;                                              \
+        }                                                                 \
+        int _n = snprintf(buf + off, (size_t)_rem,                        \
             "%012lx-%012lx %s %08lx %s %8x %s\n",                        \
             (unsigned long)(s), (unsigned long)(e),                       \
             pstr, (unsigned long)(off_val),                               \
             dev_str, (unsigned)(ino_val), path_str);                      \
-        if (_n < 0) return off;                                           \
+        if (_n < 0) {                                                     \
+            buf[off] = '\0';                                              \
+            goto out_unlock;                                              \
+        }                                                                 \
+        if (_n >= _rem) {                                                 \
+            off = bufsz - 1;                                              \
+            buf[off] = '\0';                                              \
+            goto out_unlock;                                              \
+        }                                                                 \
         off += _n;                                                        \
-        if (off >= bufsz) { buf[bufsz - 1] = '\0'; return off; }          \
     } while (0)
 
     int code_done  = 0;
@@ -258,8 +277,25 @@ static int gen_maps(task_t *t, char *buf, int bufsz)
         }
     }
 
+out_unlock:
     #undef EMIT
+    #undef PATH_RESOLVE_BUF
+    spin_unlock_irqrestore(&mm->lock, vm_flags);
     return off;
+}
+
+int procfs_generate_maps(int pid, char *buf, int bufsz)
+{
+    if (!buf || bufsz <= 0)
+        return -EINVAL;
+
+    mm_t *mm = task_mm_get_by_pid(pid);
+    if (!mm)
+        return 0;
+
+    int ret = gen_maps_mm(mm, buf, bufsz);
+    mm_put(mm);
+    return ret;
 }
 
 // ── procfs_read: generate file content on-the-fly ────────────
@@ -312,11 +348,13 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
         if (len < 0)
             len = 0;
         break;
-    case PROCFS_TYPE_MAPS: {
-        task_t *t = find_task_by_pid((int)pid);
-        if (t) len = gen_maps(t, local, 4096);
+    case PROCFS_TYPE_MAPS:
+        len = procfs_generate_maps((int)pid, local, 4096);
+        if (len < 0) {
+            ret = len;
+            len = 0;
+        }
         break;
-    }
     case PROCFS_TYPE_FD_ENTRY: {
         uint32_t p = pid;
         if (p == PROCFS_PID_SELF) { if (!current) break; p = (uint32_t)current->pid; }

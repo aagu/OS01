@@ -68,4 +68,10 @@ int procfs_readdir_tasks(uint64_t index, struct vfs_dirent *entry,
 // when text length > cap); procfs_read maps failures to an empty read.
 int procfs_generate_node(uint32_t type, uint32_t pid, char *buf, size_t cap);
 
+// Generate /proc/<pid>/maps text into buf (at most bufsz - 1 bytes + NUL).
+// Returns bytes written (>= 0; 0 if task or user mm is absent), or a
+// negative errno (-EINVAL for invalid args, -EAGAIN when AArch64 VM edit
+// is active).
+int procfs_generate_maps(int pid, char *buf, int bufsz);
+
 #endif // _FS_PROCFS_H

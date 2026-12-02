@@ -179,6 +179,12 @@ int aarch64_vm_edit_begin(mm_t *mm)
     if (!aarch64_user_vm_root_published(live))
         return -EPERM;
 
+    {
+        uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
+        mm->maps_edit_active = true;
+        spin_unlock_irqrestore(&mm->lock, mlock_flags);
+    }
+
     owner->vm.edit_root_pa = live;
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
     aarch64_user_mig_note_vm_begin(aarch64_user_current_task());
@@ -199,6 +205,11 @@ int aarch64_vm_edit_begin(mm_t *mm)
         aarch64_user_install_mm(mm);
         aarch64_user_vm_restore_tls(owner->vm.edit_tpidr_el0,
                                     owner->vm.edit_tpidrro_el0);
+        {
+            uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
+            mm->maps_edit_active = false;
+            spin_unlock_irqrestore(&mm->lock, mlock_flags);
+        }
         arch_irq_state_t entry_irq = (arch_irq_state_t)owner->vm.edit_irq;
         owner->vm.edit_active = false;
         owner->vm.edit_irq = 0;
@@ -224,6 +235,11 @@ void aarch64_vm_edit_end(void)
 
     arch_local_irq_disable();
     aarch64_user_install_mm(owner->vm.auth_mm); /* publish + install */
+    if (owner->vm.auth_mm) {
+        uint64_t mlock_flags = spin_lock_irqsave(&owner->vm.auth_mm->lock);
+        owner->vm.auth_mm->maps_edit_active = false;
+        spin_unlock_irqrestore(&owner->vm.auth_mm->lock, mlock_flags);
+    }
     aarch64_user_vm_restore_tls(owner->vm.edit_tpidr_el0,
                                 owner->vm.edit_tpidrro_el0);
     owner->vm.edit_active = false;

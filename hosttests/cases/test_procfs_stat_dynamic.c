@@ -121,6 +121,14 @@ int vfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
     return -EIO;
 }
 
+int procfs_generate_maps(int pid, char *buf, int bufsz)
+{
+    (void)pid;
+    (void)buf;
+    (void)bufsz;
+    return 0;
+}
+
 static void ledger_seed(void)
 {
     for (uint32_t c = 0; c < LEDGER_CPUS; c++) {

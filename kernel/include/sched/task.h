@@ -111,6 +111,9 @@ typedef struct mm_struct
     uint32_t refcount;
     void (*release)(struct mm_struct *);
     void *release_ctx;
+
+    // ── AArch64 maps/VM-edit synchronization (lifecycle-2 §4) ──
+    bool maps_edit_active;
 } mm_t;
 
 // thread_t is architecture-specific and lives in the per-arch context

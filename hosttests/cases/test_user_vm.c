@@ -73,6 +73,7 @@ static mm_t *new_mm(uint64_t heap_base)
     mm_t *mm = calloc(1, sizeof(*mm));
     assert_not_null(mm);
     list_init(&mm->vma_list);
+    spin_init(&mm->lock);
     mm->mmap_base = BASE;
     /* The fake M3 backend keys only on the VA; the root pointer is
      * never dereferenced. */
@@ -687,10 +688,13 @@ TEST_FUNC(test_transaction_irq_depth_and_nesting_refused)
     assert_eq(0, user_vm_test_root_switches());
 
     /* A second transaction while the first is detached is refused. */
+    assert_false(mm->maps_edit_active);
     assert_eq(0, aarch64_vm_edit_begin(mm));
+    assert_true(mm->maps_edit_active);
     assert_eq(-EBUSY, aarch64_vm_edit_begin(mm));
     assert_eq(-EBUSY, arch_syscall_user_vm(SYS_brk, args));
     aarch64_vm_edit_end();
+    assert_false(mm->maps_edit_active);
     assert_eq(1, user_vm_test_root_switches());
     assert_eq(1, user_vm_test_tls_restores());
 
@@ -775,6 +779,7 @@ TEST_FUNC(edit_quiesce_error_restores_context)
     assert_eq(0x2222, user_vm_test_live_tls(1));
     assert_eq(0, user_vm_test_irq_masked());
     assert_false(aarch64_vm_task_editing(tsk));
+    assert_false(mm->maps_edit_active);
     assert_eq(0ULL, owner->vm.edit_irq);
     assert_eq(0ULL, owner->vm.edit_tpidr_el0);
     assert_eq(0ULL, owner->vm.edit_tpidrro_el0);
@@ -786,6 +791,10 @@ TEST_FUNC(edit_quiesce_error_restores_context)
 
     /* Reset fault and retry with the same native authorization. */
     user_vm_test_set_quiesce_error(0);
+    assert_eq(0, aarch64_vm_edit_begin(mm));
+    assert_true(mm->maps_edit_active);
+    aarch64_vm_edit_end();
+    assert_false(mm->maps_edit_active);
     assert_eq(0, arch_syscall_user_vm(SYS_munmap, args));
     assert_eq(0, user_vm_test_leaf_state(BASE));
     assert_null(vm_area_lookup(mm, BASE));
@@ -1129,6 +1138,7 @@ static mm_t *new_child_mm(uint64_t root)
     mm_t *mm = calloc(1, sizeof(*mm));
     assert_not_null(mm);
     list_init(&mm->vma_list);
+    spin_init(&mm->lock);
     mm->pgdir = (uint64_t *)(uintptr_t)root;
     return mm;
 }

@@ -136,6 +136,31 @@ int vfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
     return -EIO;
 }
 
+static const char *mock_maps_text;
+static int mock_maps_rc;
+static int mock_maps_calls;
+static int mock_maps_last_pid;
+
+int procfs_generate_maps(int pid, char *buf, int bufsz)
+{
+    mock_maps_calls++;
+    mock_maps_last_pid = pid;
+    if (mock_maps_rc < 0)
+        return mock_maps_rc;
+    if (!buf || bufsz <= 0)
+        return -EINVAL;
+    if (!mock_maps_text) {
+        buf[0] = '\0';
+        return 0;
+    }
+    size_t len = strlen(mock_maps_text);
+    if (len >= (size_t)bufsz)
+        len = (size_t)(bufsz - 1);
+    memcpy(buf, mock_maps_text, len);
+    buf[len] = '\0';
+    return (int)len;
+}
+
 /* ── Lock observation + simulated concurrent delete ─────────────────
  * Fires on EVERY irqsave acquisition (weak hook from the spinlock
  * stub).  When lock_delete_target is set, the "other CPU" wins the
@@ -264,6 +289,10 @@ static void test_setup(void)
     lock_acquires = 0;
     memset(&test_pmm_stats, 0, sizeof(test_pmm_stats));
     memset(acct_snap, 0, sizeof(acct_snap));
+    mock_maps_text = NULL;
+    mock_maps_rc = 0;
+    mock_maps_calls = 0;
+    mock_maps_last_pid = 0;
     balance_at_test_start = 0;
 }
 
@@ -924,6 +953,69 @@ static TEST_FUNC(test_readdir_zombie_and_concurrent_delete)
     assert_eq(entname[0], '\0');
 }
 
+static TEST_FUNC(test_maps_per_open_snapshot_and_eagain)
+{
+    test_setup();
+
+    static const char old_text[] =
+        "000000400000-000000401000 r-xp 00000000 00        0 /bin/old\n";
+    static const char new_text[] =
+        "000000500000-000000502000 rw-p 00000000 00        0 /bin/new\n";
+
+    struct vfs_node node;
+    file_t f1;
+    test_node_init(&node, PROCFS_TYPE_MAPS, 42);
+    test_file_init(&f1, &node);
+
+    mock_maps_text = old_text;
+    mock_maps_rc = 0;
+    assert_eq(procfs_open_file(&f1), 0);
+    assert_not_null(f1.fs_private);
+    assert_eq(mock_maps_calls, 1);
+    assert_eq(mock_maps_last_pid, 42);
+
+    /* Switch underlying generator output before reading f1: f1 must keep
+     * the open-time snapshot across two partial reads + EOF. */
+    mock_maps_text = new_text;
+
+    char combined[256];
+    memset(combined, 0, sizeof(combined));
+    int64_t n1 = procfs_read_file(&f1, 0, 19, combined);
+    assert_eq(n1, 19);
+    int64_t n2 = procfs_read_file(&f1, 19, sizeof(combined) - 19 - 1, combined + 19);
+    assert_eq((size_t)(n1 + n2), strlen(old_text));
+    assert_eq(procfs_read_file(&f1, (uint64_t)(n1 + n2), 16, combined), 0);
+    combined[n1 + n2] = '\0';
+    assert_str_eq(combined, old_text);
+    assert_eq(mock_maps_calls, 1);
+
+    procfs_release_file(&f1);
+    assert_null(f1.fs_private);
+
+    /* Second open samples the new text. */
+    file_t f2;
+    test_file_init(&f2, &node);
+    assert_eq(procfs_open_file(&f2), 0);
+    assert_not_null(f2.fs_private);
+    assert_eq(mock_maps_calls, 2);
+    char buf2[256];
+    int64_t m2 = snapshot_read_all(&f2, buf2, sizeof(buf2) - 1);
+    assert_eq((size_t)m2, strlen(new_text));
+    buf2[m2] = '\0';
+    assert_str_eq(buf2, new_text);
+    procfs_release_file(&f2);
+
+    /* -EAGAIN from producer fails open without attaching fs_private. */
+    file_t f3;
+    test_file_init(&f3, &node);
+    mock_maps_rc = -EAGAIN;
+    assert_eq(procfs_open_file(&f3), -EAGAIN);
+    assert_null(f3.fs_private);
+    procfs_release_file(&f3);
+    assert_eq(kmalloc_balance, balance_at_test_start);
+    assert_eq(vfs_read_calls, 0);
+}
+
 static TEST_FUNC(test_malloc_balance_zero)
 {
     test_setup();
@@ -947,6 +1039,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_open_rollback_oom),
     TEST_ENTRY(test_stat_thermal_meminfo_open_paths),
     TEST_ENTRY(test_readdir_zombie_and_concurrent_delete),
+    TEST_ENTRY(test_maps_per_open_snapshot_and_eagain),
     TEST_ENTRY(test_malloc_balance_zero),
 TEST_LIST_END
 

@@ -63,6 +63,7 @@
 /* Fixed open-time capacities.  status reserves >= 4096 bytes (brief
  * Step 4); the encoded Name alone can need 63*4+1. */
 #define PROCFS_STATUS_CAP  4096
+#define PROCFS_MAPS_CAP    4096
 #define PROCFS_THERMAL_CAP 512
 #define PROCFS_MEMINFO_CAP 512
 
@@ -137,6 +138,24 @@ static int build_status(uint32_t pid, struct procfs_snapshot **out)
     /* Formatting runs OUTSIDE task_list_lock (spec §5.1: no formatting
      * under the task lock). */
     int n = procfs_fmt_status(&ts, s->data, PROCFS_STATUS_CAP);
+    if (n < 0) {
+        kfree(s);
+        return n;
+    }
+    s->len = (size_t)n;
+    *out = s;
+    return 0;
+}
+
+// ── /proc/<pid>/maps ──────────────────────────────────────────────
+static int build_maps(uint32_t pid, struct procfs_snapshot **out)
+{
+    struct procfs_snapshot *s =
+        kmalloc(sizeof(*s) + PROCFS_MAPS_CAP);
+    if (!s)
+        return -ENOMEM;
+
+    int n = procfs_generate_maps((int)pid, s->data, PROCFS_MAPS_CAP);
     if (n < 0) {
         kfree(s);
         return n;
@@ -328,6 +347,9 @@ int procfs_open_file(struct file *f)
     case PROCFS_TYPE_STATUS:
         rc = build_status(pid, &s);
         break;
+    case PROCFS_TYPE_MAPS:
+        rc = build_maps(pid, &s);
+        break;
     case PROCFS_TYPE_STAT:
         rc = build_stat(&s);
         break;
@@ -338,7 +360,7 @@ int procfs_open_file(struct file *f)
         rc = build_meminfo(&s);
         break;
     default:
-        /* maps / fd entries keep the legacy regenerate-per-read path. */
+        /* fd entries keep the legacy regenerate-per-read path. */
         return 0;
     }
 

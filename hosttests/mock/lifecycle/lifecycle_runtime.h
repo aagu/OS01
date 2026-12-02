@@ -152,6 +152,7 @@ typedef struct mm_struct {
     uint32_t refcount;
     void (*release)(struct mm_struct *);
     void *release_ctx;
+    bool maps_edit_active;
 } mm_t;
 
 /* ── Minimal task_t (only the fields vma.c dereferences) ───

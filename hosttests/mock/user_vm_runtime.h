@@ -144,6 +144,7 @@ typedef struct mm_struct {
     uint64_t mmap_base;
     spinlock_T lock;
     list_t   resident_list;
+    bool     maps_edit_active;
 } mm_t;
 
 /* ── Allocation surface used by the policy ────────────────── */
