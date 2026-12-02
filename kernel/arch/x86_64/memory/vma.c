@@ -6,6 +6,7 @@
 // lives in brk.c; the mmap/munmap/mprotect transactions live in
 // mmap.c; the kernel→user write lock pair lives in uaccess.c.
 #include <memory/vma.h>        // VMA_* logical flags
+#include <memory/mm.h>         // mm_get / mm_put
 #include <memory/vm_area.h>    // shared list primitives
 #include <memory/shared_backing.h>
 #include <memory/vmm.h>        // tlb_shootdown
@@ -168,6 +169,10 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
         return rc;
     }
 
+#ifdef OS01_BACKING_INVALIDATION_HOST_TEST
+    x86_backing_fault_after_page_hook();
+#endif
+
     spin_lock(&mm->lock);
     vma = vm_area_lookup(mm, page_va);
     if (!vma || vma->vm_shared_backing != backing) {
@@ -222,7 +227,10 @@ static bool x86_invalidate_mm_backing(mm_t *mm, struct shared_backing *backing,
     if (!mm || !mm->pgdir)
         return false;
     bool changed = false;
-    spin_lock(&mm->lock);
+#ifdef OS01_BACKING_INVALIDATION_HOST_TEST
+    x86_backing_inval_before_lock_hook(mm);
+#endif
+    uint64_t mm_flags = spin_lock_irqsave(&mm->lock);
     uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
     for (list_t *pos = mm->vma_list.next; pos != &mm->vma_list;
          pos = pos->next) {
@@ -247,7 +255,7 @@ static bool x86_invalidate_mm_backing(mm_t *mm, struct shared_backing *backing,
             changed = true;
         }
     }
-    spin_unlock(&mm->lock);
+    spin_unlock_irqrestore(&mm->lock, mm_flags);
     return changed;
 }
 
@@ -257,35 +265,57 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
     if (!backing)
         return true;
 
-    mm_t *seen[32];
-    size_t n_seen = 0;
+    mm_t *stack_mms[32];
+    mm_t **mms = stack_mms;
+    size_t cap = sizeof(stack_mms) / sizeof(stack_mms[0]);
+    size_t count = 0;
 
-    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-    list_t *head = &init_task_union.task.list;
-    for (list_t *pos = task_list_next(head); pos && pos != head;
-         pos = task_list_next(pos)) {
-        task_t *t = container_of(pos, task_t, list);
-        if (!t->mm)
-            continue;
-        bool dup = false;
-        for (size_t i = 0; i < n_seen; i++) {
-            if (seen[i] == t->mm) {
-                dup = true;
-                break;
+    for (;;) {
+        count = 0;
+        size_t needed = 0;
+        uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+        list_t *head = &init_task_union.task.list;
+        for (list_t *pos = task_list_next(head); pos && pos != head;
+             pos = task_list_next(pos)) {
+            task_t *t = container_of(pos, task_t, list);
+            mm_t *mm = t->mm;
+            if (!mm || mm == &init_mm)
+                continue;
+            bool dup = false;
+            for (size_t i = 0; i < count; i++) {
+                if (mms[i] == mm) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup)
+                continue;
+            needed++;
+            if (count < cap) {
+                mm_get(mm);
+                mms[count++] = mm;
             }
         }
-        if (dup)
-            continue;
-        if (n_seen < 32)
-            seen[n_seen++] = t->mm;
-        (void)x86_invalidate_mm_backing(t->mm, backing, first_dead_index);
-    }
-    spin_unlock_irqrestore(&task_list_lock, tl_flags);
+        spin_unlock_irqrestore(&task_list_lock, tl_flags);
 
-    if (current && current->mm) {
+        if (needed <= cap)
+            break;
+
+        for (size_t i = 0; i < count; i++)
+            mm_put(mms[i]);
+        if (mms != stack_mms)
+            kfree(mms);
+
+        cap = needed + 16;
+        mms = (mm_t **)kmalloc(cap * sizeof(*mms));
+        if (!mms)
+            return false;
+    }
+
+    if (current && current->mm && current->mm != &init_mm) {
         bool dup = false;
-        for (size_t i = 0; i < n_seen; i++) {
-            if (seen[i] == current->mm) {
+        for (size_t i = 0; i < count; i++) {
+            if (mms[i] == current->mm) {
                 dup = true;
                 break;
             }
@@ -294,6 +324,13 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
             (void)x86_invalidate_mm_backing(current->mm, backing,
                                             first_dead_index);
     }
+
+    for (size_t i = 0; i < count; i++) {
+        (void)x86_invalidate_mm_backing(mms[i], backing, first_dead_index);
+        mm_put(mms[i]);
+    }
+    if (mms != stack_mms)
+        kfree(mms);
 
     /* Always shoot down TLBs after releasing task_list_lock and all mm locks:
      * even an empty scan may race a concurrent invalidator that cleared the

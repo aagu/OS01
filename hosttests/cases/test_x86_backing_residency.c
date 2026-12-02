@@ -106,10 +106,23 @@ void *kmalloc(size_t size) { return calloc(1, size ? size : 1); }
 size_t kfree(void *ptr) { free(ptr); return 1; }
 
 /* ── Task list & fake PTEs ───────────────────────────────────────── */
+mm_t init_mm;
 union task_union init_task_union;
 spinlock_T task_list_lock = { .lock = 1UL };
 static task_t g_cur_task;
 task_t *x86_backing_current_task(void) { return &g_cur_task; }
+
+void mm_get(mm_t *mm)
+{
+    if (mm)
+        __atomic_add_fetch(&mm->refcount, 1, __ATOMIC_RELAXED);
+}
+
+void mm_put(mm_t *mm)
+{
+    if (mm)
+        __atomic_sub_fetch(&mm->refcount, 1, __ATOMIC_ACQ_REL);
+}
 
 #define TEST_VA_BASE 0x40000000UL
 #define TEST_NPAGES  16
@@ -124,11 +137,37 @@ uint64_t *vmm_pt_walk(uint64_t *pgdir, uint64_t virt, uint64_t flags, int alloca
 }
 
 /* Pause hooks for deterministic concurrency windows */
+static volatile int g_pause_after_page = 0;
+static volatile int g_fault_paused_after_page = 0;
+static volatile int g_release_after_page = 0;
+
 static volatile int g_pause_after_confirm = 0;
 static volatile int g_fault_paused_in_map = 0;
 static volatile int g_release_map_pause   = 0;
 
+static volatile int g_signal_before_inval_lock = 0;
+static volatile int g_inval_before_lock = 0;
+static volatile int g_inval_saw_task_list_locked = 0;
+
 static volatile int g_fail_vfs_read_from_off = -1;
+
+void x86_backing_fault_after_page_hook(void)
+{
+    if (__atomic_load_n(&g_pause_after_page, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&g_fault_paused_after_page, 1, __ATOMIC_RELEASE);
+        while (!__atomic_load_n(&g_release_after_page, __ATOMIC_ACQUIRE))
+            ;
+    }
+}
+
+void x86_backing_inval_before_lock_hook(mm_t *mm)
+{
+    (void)mm;
+    if (__atomic_load_n(&task_list_lock.lock, __ATOMIC_RELAXED) != 1UL)
+        __atomic_store_n(&g_inval_saw_task_list_locked, 1, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&g_signal_before_inval_lock, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&g_inval_before_lock, 1, __ATOMIC_RELEASE);
+}
 
 int x86_vmm_map_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt, uint64_t flags)
 {
@@ -223,9 +262,15 @@ static void setup_fixture(uint64_t size, uint64_t vma_flags)
     g_pause_in_vfs_read = 0;
     g_vfs_read_paused = 0;
     g_release_vfs_read = 0;
+    g_pause_after_page = 0;
+    g_fault_paused_after_page = 0;
+    g_release_after_page = 0;
     g_pause_after_confirm = 0;
     g_fault_paused_in_map = 0;
     g_release_map_pause = 0;
+    g_signal_before_inval_lock = 0;
+    g_inval_before_lock = 0;
+    g_inval_saw_task_list_locked = 0;
     g_fail_vfs_read_from_off = -1;
 
     g_mount.fs_type = &g_fstype;
@@ -277,34 +322,30 @@ static void *trunc_thread_fn(void *arg)
     return NULL;
 }
 
+static void *fault_thread_fn(void *arg)
+{
+    uint64_t va = *(uint64_t *)arg;
+    int rc = x86_map_shared_fault(&g_mm, va);
+    return (void *)(intptr_t)rc;
+}
+
 /* 1. Fault fetches old PA, pauses before confirm/install; truncate runs;
  *    fault resumes and returns -EAGAIN without installing old PA. */
 TEST_FUNC(test_fault_stale_candidate_retry)
 {
     setup_fixture(PAGE_4K_SIZE, VMA_SHARED | VMA_PROT_READ | VMA_PROT_WRITE);
 
-    /* Pre-publish page 0 as old PA, then unmap PTE so fault will fetch it,
-     * OR pause inside vfs_read during fault's fill and truncate while paused. */
-    g_pause_in_vfs_read = 1;
-    /* Wait: if fault fills index 0 in shared_backing_page, it hasn't published yet
-     * until vfs_read finishes. So instead: pre-publish old_pa? No, if old_pa is
-     * published, shared_backing_page returns it without vfs_read.
-     * Instead, let's test BOTH:
-     * (a) shared_backing_confirm_page directly on a truncated PA returns false
-     *     and does not mark dirty on a new version of the same index;
-     * (b) fault pauses before mm->lock (via a pre-faulted stale PA? No: in
-     *     x86_map_shared_fault, shared_backing_page returns old_pa, then we
-     *     pause before mm->lock? We can pause in x86_vmm_map_4k? No, that's
-     *     inside mm->lock!).
-     * Even better: pre-populate index 0, pause in vfs_read on index 0? No, if
-     * truncate runs after shared_backing_page returns old_pa and before
-     * mm->lock, we can test that via a second thread truncating while thread 1
-     * is paused, OR we can test confirm_page + fault retry directly! */
-    g_pause_in_vfs_read = 0;
-
     uint64_t old_pa = 0;
     assert_eq(0, shared_backing_page(g_backing, 0, &old_pa));
     assert_true(page_is_live(old_pa));
+
+    g_pause_after_page = 1;
+    host_pthread_t th;
+    uint64_t va = TEST_VA_BASE;
+    assert_eq(0, pthread_create(&th, NULL, fault_thread_fn, &va));
+
+    while (!__atomic_load_n(&g_fault_paused_after_page, __ATOMIC_ACQUIRE))
+        ;
 
     /* Truncate removes old_pa; new page at index 0 gets new_pa != old_pa. */
     g_file_node.size = 0;
@@ -316,22 +357,19 @@ TEST_FUNC(test_fault_stale_candidate_retry)
     assert_eq(0, shared_backing_page(g_backing, 0, &new_pa));
     assert_true(new_pa != 0);
 
-    /* Stale old_pa must be rejected by confirm_page and must NOT mark new_pa dirty. */
-    assert_false(shared_backing_confirm_page(g_backing, 0, old_pa, true));
-    assert_true(shared_backing_confirm_page(g_backing, 0, new_pa, false));
+    __atomic_store_n(&g_release_after_page, 1, __ATOMIC_RELEASE);
 
-    /* Now fault maps new_pa cleanly. */
+    void *frc = NULL;
+    assert_eq(0, pthread_join(th, &frc));
+    assert_eq(-EAGAIN, (int)(intptr_t)frc);
+    assert_eq(0UL, g_ptes[0]);
+
+    /* Retry after -EAGAIN maps new_pa cleanly. */
+    g_pause_after_page = 0;
     assert_eq(0, x86_map_shared_fault(&g_mm, TEST_VA_BASE));
     assert_eq(new_pa, x86_pte_4k_pa(g_ptes[0]));
 
     teardown_fixture();
-}
-
-static void *fault_thread_fn(void *arg)
-{
-    uint64_t va = *(uint64_t *)arg;
-    int rc = x86_map_shared_fault(&g_mm, va);
-    return (void *)(intptr_t)rc;
 }
 
 TEST_FUNC(test_invalidate_waits_for_fault_install_concurrent)
@@ -349,14 +387,17 @@ TEST_FUNC(test_invalidate_waits_for_fault_install_concurrent)
     while (!__atomic_load_n(&g_fault_paused_in_map, __ATOMIC_ACQUIRE))
         ;
 
-    /* Launch truncate while fault holds mm->lock: truncate must block on mm->lock
-     * until fault finishes installing and unlocks, then scan sees the PTE! */
+    /* Launch truncate while fault holds mm->lock: wait until truncate actually
+     * reaches x86_invalidate_mm_backing's pre-lock hook, then verify pa is
+     * still live while truncate blocks on mm->lock before releasing fault. */
+    g_signal_before_inval_lock = 1;
     host_pthread_t tth;
     uint64_t trunc_sz = 0;
     assert_eq(0, pthread_create(&tth, NULL, trunc_thread_fn, &trunc_sz));
 
-    /* Give truncate a moment to reach mm->lock, then release fault. */
-    for (volatile int i = 0; i < 100000; i++)
+    while (!__atomic_load_n(&g_inval_before_lock, __ATOMIC_ACQUIRE))
+        ;
+    for (volatile int i = 0; i < 10000; i++)
         ;
     assert_true(page_is_live(pa));
     __atomic_store_n(&g_release_map_pause, 1, __ATOMIC_RELEASE);
@@ -422,11 +463,56 @@ TEST_FUNC(test_shared_uaccess_keeps_committed_prefix)
     teardown_fixture();
 }
 
+/* 5. arch_shared_backing_invalidate skips &init_mm, drops task_list_lock
+ *    before taking mm->lock, and handles >32 distinct mms with balanced refs. */
+TEST_FUNC(test_invalidate_skips_init_mm_and_unlocks_task_list)
+{
+    setup_fixture(PAGE_4K_SIZE, VMA_SHARED | VMA_PROT_READ | VMA_PROT_WRITE);
+
+    memset(&init_mm, 0, sizeof(init_mm));
+    init_mm.pgdir = (uint64_t *)0x100000ULL;
+    list_init(&init_mm.vma_list);
+    /* Hold init_mm.lock: if arch_shared_backing_invalidate touches init_mm it will deadlock. */
+    init_mm.lock.lock = 0UL;
+
+    task_t kthread;
+    memset(&kthread, 0, sizeof(kthread));
+    kthread.mm = &init_mm;
+    list_init(&kthread.list);
+    list_add_to_before(&init_task_union.task.list, &kthread.list);
+
+    enum { EXTRA_MMS = 40 };
+    mm_t extra_mms[EXTRA_MMS];
+    task_t extra_tasks[EXTRA_MMS];
+    for (int i = 0; i < EXTRA_MMS; i++) {
+        memset(&extra_mms[i], 0, sizeof(extra_mms[i]));
+        spin_init(&extra_mms[i].lock);
+        list_init(&extra_mms[i].vma_list);
+        extra_mms[i].pgdir = (uint64_t *)0x100000ULL;
+        extra_mms[i].refcount = 1;
+
+        memset(&extra_tasks[i], 0, sizeof(extra_tasks[i]));
+        extra_tasks[i].mm = &extra_mms[i];
+        list_init(&extra_tasks[i].list);
+        list_add_to_before(&init_task_union.task.list, &extra_tasks[i].list);
+    }
+    g_mm.refcount = 1;
+
+    assert_true(arch_shared_backing_invalidate(g_backing, 0));
+    assert_eq(0, (int)g_inval_saw_task_list_locked);
+    assert_eq(1, g_mm.refcount);
+    for (int i = 0; i < EXTRA_MMS; i++)
+        assert_eq(1, extra_mms[i].refcount);
+
+    teardown_fixture();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_fault_stale_candidate_retry),
     TEST_ENTRY(test_invalidate_waits_for_fault_install_concurrent),
     TEST_ENTRY(test_empty_scan_still_shoots_down),
     TEST_ENTRY(test_shared_uaccess_keeps_committed_prefix),
+    TEST_ENTRY(test_invalidate_skips_init_mm_and_unlocks_task_list),
 TEST_LIST_END
 
 int main(void)

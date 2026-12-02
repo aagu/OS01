@@ -113,7 +113,10 @@ typedef struct mm_struct {
     list_t   vma_list;
     uint64_t mmap_base;
     spinlock_T lock;
+    int      refcount;
 } mm_t;
+
+extern mm_t init_mm;
 
 struct files_struct;
 typedef struct files_struct files_t;
@@ -148,6 +151,9 @@ extern void x86_backing_flush_tlb_hook(void);
 static inline void arch_flush_tlb_all(void) { x86_backing_flush_tlb_hook(); }
 static inline void arch_flush_tlb_page(uintptr_t v) { (void)v; x86_backing_flush_tlb_hook(); }
 static inline void arch_switch_mm(uint64_t *pgdir) { (void)pgdir; }
+
+extern void x86_backing_fault_after_page_hook(void);
+extern void x86_backing_inval_before_lock_hook(mm_t *mm);
 static inline uintptr_t arch_virt_to_phys(void *pgtbl, uintptr_t va) { (void)pgtbl; (void)va; return 0; }
 extern bool x86_backing_range_accessible(void *pgtbl, uint64_t addr, uint64_t len, bool writable);
 static inline bool arch_user_range_accessible(void *pgtbl, uint64_t addr, uint64_t len, bool writable)
