@@ -43,6 +43,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import qemutests.arch10_capacity as cap
+from qemutests.harness.build_probe import make_dry_run
 
 
 VALID_SAMPLE_LOG = """
@@ -202,11 +203,17 @@ class TestBuildVariantIsolation(unittest.TestCase):
         self.assertIn("arch10-capacity", str(paths["image_dir"]))
         self.assertIn("arch10-capacity", str(paths["disk_img"]))
 
-    def test_normal_build_excludes_fixture(self):
-        kernel_mk = (ROOT / "kernel" / "Makefile").read_text()
-        self.assertIn("arch10_capacity_fixture.c", kernel_mk)
-        # Normal sources wildcard should filter out arch10_capacity_fixture.c
-        self.assertRegex(kernel_mk, r"filter-out.*arch10_capacity_fixture\.c")
+        # The capacity fixture only enters the CAPACITY_TEST object list:
+        # the normal kernel build must not compile it at all.  The check
+        # reads the build graph, not the text of kernel/Makefile.
+        normal = make_dry_run(ROOT, "-B", "kernel.bin",
+                              extra=["PROFILE=x86_64-clang"])
+        self.assertNotIn("arch10_capacity_fixture", normal,
+                         "the normal build must not compile the capacity fixture")
+        variant = make_dry_run(ROOT, "-B", "kernel.bin",
+                               extra=["PROFILE=x86_64-clang", "CAPACITY_TEST=1"])
+        self.assertIn("arch10_capacity_fixture", variant,
+                      "the CAPACITY_TEST build must compile the capacity fixture")
 
 
 if __name__ == "__main__":

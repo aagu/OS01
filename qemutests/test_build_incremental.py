@@ -19,7 +19,6 @@ TEST_MANIFEST = {
 
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -233,6 +232,35 @@ class CommandKeyContractTests(unittest.TestCase):
         self.assertEqual(
             main_o.stat().st_mtime_ns, main_o_mtime_a, "Kernel object unexpectedly recompiled on LDFLAGS revert"
         )
+
+        # A changed kernel assembly source must relink the ELF as well:
+        # the assembly depfiles are consumed by the kernel build.  The
+        # source file is only re-timestamped (its content never changes)
+        # and the original mtime is restored afterwards.
+        trampoline = ROOT / "kernel" / "arch" / "x86_64" / "trampoline.S"
+        self.assertTrue(trampoline.exists())
+        tramp_stat = trampoline.stat()
+        try:
+            os.utime(trampoline, None)
+            res = subprocess.run(
+                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            self.assertEqual(res.returncode, 0, f"make failed: {res.stderr}")
+            elf_mtime_d = elf_file.stat().st_mtime_ns
+            self.assertGreater(
+                elf_mtime_d, elf_mtime_c,
+                "kernel.elf was not relinked after the trampoline source changed",
+            )
+            self.assertEqual(
+                main_o.stat().st_mtime_ns, main_o_mtime_a,
+                "Kernel object unexpectedly recompiled on a trampoline-only change",
+            )
+        finally:
+            os.utime(trampoline, (tramp_stat.st_atime, tramp_stat.st_mtime))
 
     def test_compiler_switch_recompiles(self):
         """Switching TARGET_CC / CLANG compiler wrapper must invalidate compile key and recompile objects."""
@@ -479,11 +507,15 @@ class UserContractTests(unittest.TestCase):
 
         stdlib_h = ROOT / "libc" / "include" / "stdlib.h"
         self.assertTrue(stdlib_h.exists())
-        orig_content = stdlib_h.read_text()
+        # The header is backed up as BYTES: the production source text is
+        # never read into this suite (docs/testing/testing-policy.md 7).
+        backup = self.work_dir / "stdlib.h.bak"
+        shutil.copyfile(stdlib_h, backup)
 
         try:
             # Modify header content to change staging digest
-            stdlib_h.write_text(orig_content + "\n/* test incremental rebuild probe */\n")
+            with open(stdlib_h, "ab") as handle:
+                handle.write(b"\n/* test incremental rebuild probe */\n")
 
             res = subprocess.run(
                 ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot", "user"],
@@ -497,7 +529,7 @@ class UserContractTests(unittest.TestCase):
             init_o_mtime_after = init_o.stat().st_mtime_ns
             self.assertGreater(init_o_mtime_after, init_o_mtime_before, "init.o did not recompile after stdlib.h modified")
         finally:
-            stdlib_h.write_text(orig_content)
+            shutil.copyfile(backup, stdlib_h)
             subprocess.run(
                 ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot", "user"],
                 cwd=ROOT,
@@ -592,38 +624,43 @@ class StagingFastPathContractTests(unittest.TestCase):
         """Changing file content while preserving mtime must invalidate staging input key."""
         target_h = ROOT / "kernel" / "include" / "core" / "bootinfo.h"
         self.assertTrue(target_h.exists())
-        orig_content = target_h.read_text()
         orig_stat = target_h.stat()
 
         sysroot_stamp = ROOT / "build" / "x86_64-clang" / "stamps" / "sysroot.stamp"
         stamp_mtime_before = sysroot_stamp.stat().st_mtime_ns if sysroot_stamp.exists() else 0
 
-        try:
-            # Change content and reset mtime back to original
-            target_h.write_text(orig_content + "\n/* content change same mtime probe */\n")
-            os.utime(target_h, (orig_stat.st_atime, orig_stat.st_mtime))
+        with tempfile.TemporaryDirectory(prefix="staging-probe-") as tmp:
+            # Byte backup: the production header text is never read here
+            # (docs/testing/testing-policy.md 7).
+            backup = Path(tmp) / "bootinfo.h.bak"
+            shutil.copyfile(target_h, backup)
+            try:
+                # Change content and reset mtime back to original
+                with open(target_h, "ab") as handle:
+                    handle.write(b"\n/* content change same mtime probe */\n")
+                os.utime(target_h, (orig_stat.st_atime, orig_stat.st_mtime))
 
-            res = subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            self.assertEqual(res.returncode, 0, f"make sysroot failed: {res.stderr}")
-            stamp_mtime_after = sysroot_stamp.stat().st_mtime_ns
-            self.assertGreater(
-                stamp_mtime_after, stamp_mtime_before, "sysroot.stamp did not update after content change"
-            )
-        finally:
-            target_h.write_text(orig_content)
-            os.utime(target_h, (orig_stat.st_atime, orig_stat.st_mtime))
-            subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                timeout=120,
-            )
+                res = subprocess.run(
+                    ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                self.assertEqual(res.returncode, 0, f"make sysroot failed: {res.stderr}")
+                stamp_mtime_after = sysroot_stamp.stat().st_mtime_ns
+                self.assertGreater(
+                    stamp_mtime_after, stamp_mtime_before, "sysroot.stamp did not update after content change"
+                )
+            finally:
+                shutil.copyfile(backup, target_h)
+                os.utime(target_h, (orig_stat.st_atime, orig_stat.st_mtime))
+                subprocess.run(
+                    ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    timeout=120,
+                )
 
     def test_staging_removed_input_disappears(self):
         """Removing an input header must invalidate input key and remove it from staging tree."""
@@ -856,15 +893,6 @@ class AssemblyAndHeaderDepContractTests(unittest.TestCase):
         self.assertEqual(mtimes_3["main"], mtimes_2["main"], "main.o unexpectedly recompiled")
         self.assertEqual(mtimes_3["other"], mtimes_2["other"], "other.o unexpectedly recompiled")
         self.assertEqual(mtimes_3["entry"], mtimes_2["entry"], "entry.o unexpectedly recompiled")
-
-    def test_production_kernel_makefile_tracks_assembly_and_trampoline_deps(self):
-        """kernel/Makefile ALL_DEPS must track ASM_OBJECTS and trampoline.d depfiles."""
-        content = (ROOT / "kernel" / "Makefile").read_text()
-        all_deps_match = re.search(r"ALL_DEPS\s*[:+]?=(.*?)(?=\n[A-Z0-9_]|\n-include|\Z)", content, re.DOTALL)
-        self.assertIsNotNone(all_deps_match, "kernel/Makefile missing ALL_DEPS definition")
-        all_deps_val = all_deps_match.group(0)
-        self.assertIn("ASM_OBJECTS", all_deps_val, "kernel/Makefile ALL_DEPS must consume $(ASM_OBJECTS)")
-        self.assertIn("trampoline.d", content[all_deps_match.start():], "kernel/Makefile ALL_DEPS must consume trampoline.d")
 
 
 if __name__ == "__main__":

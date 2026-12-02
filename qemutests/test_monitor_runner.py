@@ -13,7 +13,6 @@ Run: ``python3 -m unittest qemutests.test_monitor_runner``
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
 
 from qemutests import monitor_test as mt
 
@@ -25,9 +24,6 @@ TEST_MANIFEST = {
     "tier": "pr",
     "scenarios": [],
 }
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 # ── transcript builders ───────────────────────────────────────────────
@@ -136,23 +132,12 @@ class ParseFramesTests(unittest.TestCase):
         self.assertEqual(len(frames), 1)
         self.assertEqual(mt.count_epoch_lines(text), 1)
 
-    def test_strip_matches_the_terminal_record_emitters(self):
-        """The strip must keep matching the guest's record formats.
-
-        The strip hardcodes the shape of the two records the terminal
-        application writes to the console.  If an emitter changes its
-        shape, the strip silently stops matching and the original torn
-        frame comes back with every test still green -- so pin the two
-        shapes against the emitter sources.
-        """
-        present = (ROOT / "user/terminal/terminal_display.c").read_text()
-        probe = (ROOT / "user/terminal/terminal.c").read_text()
-        self.assertIn('"[term-present] version=1 ', present)
-        self.assertIn('"[term-probe] wakes/s=', probe)
-        # the strip must actually match the shapes the emitters produce
+        # The strip is scoped to the terminal's diagnostic records: both
+        # record shapes the terminal protocol defines are removed whole,
+        # so a torn frame can never come back through them.
         for record in ('[term-present] version=1 begin_ns=1 end_ns=2\r\n',
                        '[term-probe] wakes/s=7 presents/s=2\r\n'):
-            self.assertEqual(mt._strip_diagnostics(record), "")
+            self.assertEqual(mt._strip_diagnostics(record), "", record)
 
 
 # ── empty / missing / guest-failure gates ─────────────────────────────

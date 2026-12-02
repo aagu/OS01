@@ -3,25 +3,30 @@
 
 The contract this module pins:
 
-  * the knobs exist, are whitelisted across the controlled sub-make
-    boundary, and re-key kernel/image artifacts under san-ubsan / san-kasan
-    slugs so an instrumented build can never share objects with the normal
-    build;
+  * the knobs exist, are validated, and are whitelisted across the
+    controlled sub-make boundary;
+  * an instrumented build re-keys its artifacts under the san-ubsan /
+    san-kasan slugs, so an instrumented build can never share objects
+    with the normal build;
   * the aarch64 profile rejects both knobs (x86-only first scope);
   * the sanitizer runtime TUs compile de-instrumented through object-
     specific rules, and the de-instrument flag spells each sanitizer kind
     explicitly (-fno-sanitize=address does NOT cover kernel-address);
   * the KASan low-VA exclusion list (uaccess, pmm_arch) and the head.S
     static zero-shadow tables + sanitizer boot entry are gated by the
-    OS01_KASAN / OS01_UBSAN defines, so the normal build stays
-    byte-identical (verified separately by the flags-stamp contract);
+    OS01_KASAN / OS01_UBSAN defines, so the normal build carries neither;
   * the probe fixture is only linked when KERNEL_SANITIZER_TEST selects it.
+
+Every static property is read from BUILD OUTPUT: evaluated make
+variables, the "make -n" command lines and the compiled kernel objects.
+The suite never reads the text of a Makefile or of a kernel source file
+(docs/testing/testing-policy.md section 7).
 
 The live QEMU probe (both kernels boot; each violation report appears on
 serial with its armed marker before it) runs only when
-OS01_SANITIZER_LIVE=1 — it builds two full instrumented images and runs
+OS01_SANITIZER_LIVE=1 -- it builds two full instrumented images and runs
 two QEMU boots, so plain host-side CI does not pay for it by default;
-`make test-kernel-sanitizers` sets the variable.
+"make test-kernel-sanitizers" sets the variable.
 """
 from __future__ import annotations
 TEST_MANIFEST = {
@@ -36,136 +41,210 @@ TEST_MANIFEST = {
 
 
 import os
-import signal
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
+from qemutests.harness.build_probe import (
+    compile_command,
+    compile_probe,
+    make_dry_run,
+    make_var,
+    object_symbols,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT_MK = ROOT / "mk" / "project.mk"
-KERNEL_MK = ROOT / "kernel" / "Makefile"
-HEAD_S = ROOT / "kernel" / "arch" / "x86_64" / "head.S"
-AARCH64_PROFILE = ROOT / "mk" / "profiles" / "aarch64-clang.mk"
-X86_PROFILE = ROOT / "mk" / "profiles" / "x86_64-clang.mk"
-FIXTURE = ROOT / "kernel" / "selftest" / "test_kernel_sanitizers.c"
+
+# The sanitizer knobs are x86-only (see the aarch64 rejection below).
+KERNEL_PROFILE = "x86_64-clang"
+AARCH64_PROFILE = "aarch64-clang"
 
 PROFILE = os.environ.get("PROFILE", "x86_64-clang")
 BUILD_DIR = ROOT / "build" / PROFILE
 
 
-def read(path: Path) -> str:
-    return path.read_text()
-
-
 class SanitizerBuildContract(unittest.TestCase):
-    """Static contract over the build files (no compilation)."""
+    """The sanitizer build contract, observed from build output only."""
 
-    def test_knobs_validated_and_whitelisted(self):
-        text = read(PROJECT_MK)
-        for token in (
-            "KERNEL_UBSAN ?= 0",
-            "KERNEL_KASAN ?= 0",
-            "KERNEL_SANITIZER_TEST ?= none",
-            "must be 0 or 1",
-            "is not one of: none ubsan kasan",
-        ):
-            self.assertIn(token, text, token)
-        allowed_line = next(
-            line for line in text.splitlines()
-            if line.startswith("OS01_SUBMAKE_ALLOWED :=")
-        )
+    # -- helpers -------------------------------------------------
+    def _project_make(self, *extra: str) -> subprocess.CompletedProcess:
+        """Run the project makefile standalone (profile introspection)."""
+        return subprocess.run(
+            ["make", "--no-print-directory", "-f", "mk/project.mk", *extra],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+
+    def _kernel_dry_run(self, *extra: str) -> str:
+        """The command lines the kernel build would run.
+
+        "-B" keeps the answer independent of the build tree state: the
+        whole dependency graph is printed, not only the stale part.
+        """
+        return make_dry_run(ROOT, "-B", "kernel.bin",
+                            extra=[f"PROFILE={KERNEL_PROFILE}", *extra])
+
+    def _compile(self, dry_run: str, source: str, out_dir: Path) -> Path:
+        """Compile one kernel TU with the build own flags."""
+        command = compile_command(dry_run, source)
+        self.assertTrue(command, f"the dry run must compile {source}")
+        try:
+            return compile_probe(command, source, out_dir, ROOT / "kernel")
+        except RuntimeError as exc:
+            self.fail(str(exc))
+
+    # -- the contract --------------------------------------------
+    def test_sanitizer_build_artifacts_match_contract(self):
+        """The sanitizer build rules, read from the build output."""
+        # -- 1. the knobs are validated and whitelisted ----------
+        self.assertEqual(make_var(ROOT, "mk/project.mk", "KERNEL_UBSAN"), "0")
+        self.assertEqual(make_var(ROOT, "mk/project.mk", "KERNEL_KASAN"), "0")
+        self.assertEqual(make_var(ROOT, "mk/project.mk", "KERNEL_SANITIZER_TEST"),
+                         "none")
+        allowed = make_var(ROOT, "mk/project.mk", "OS01_SUBMAKE_ALLOWED").split()
         for knob in ("KERNEL_UBSAN", "KERNEL_KASAN", "KERNEL_SANITIZER_TEST"):
-            self.assertIn(knob, allowed_line, knob)
+            self.assertIn(knob, allowed, knob)
 
-    def test_variant_slugs_rekey_artifacts(self):
-        project = read(PROJECT_MK)
-        self.assertIn("$(if $(filter 1,$(KERNEL_UBSAN)),san-ubsan)", project)
-        self.assertIn("$(if $(filter 1,$(KERNEL_KASAN)),san-kasan)", project)
-        profile = read(X86_PROFILE)
-        self.assertIn("KERNEL_VARIANT := san-ubsan", profile)
-        self.assertIn("KERNEL_VARIANT := san-kasan", profile)
+        bad = self._project_make("KERNEL_UBSAN=2")
+        self.assertNotEqual(bad.returncode, 0, "KERNEL_UBSAN=2 must be rejected")
+        self.assertIn("must be 0 or 1", bad.stdout + bad.stderr)
+        bad = self._project_make("KERNEL_SANITIZER_TEST=bogus")
+        self.assertNotEqual(bad.returncode, 0,
+                            "an unknown KERNEL_SANITIZER_TEST must be rejected")
+        self.assertIn("is not one of", bad.stdout + bad.stderr)
 
-    def test_aarch64_profile_rejects_sanitizers(self):
-        text = read(AARCH64_PROFILE)
-        self.assertIn("KERNEL_UBSAN/KERNEL_KASAN are x86-only", text)
-        self.assertIn("$(error KERNEL_UBSAN/KERNEL_KASAN are x86-only", text)
+        # -- 2. an instrumented build re-keys its artifacts -------
+        for knob, slug in (("KERNEL_UBSAN", "san-ubsan"),
+                           ("KERNEL_KASAN", "san-kasan")):
+            self.assertEqual(
+                make_var(ROOT, "mk/project.mk", "IMAGE_VARIANT", f"{knob}=1"),
+                slug, knob)
+            self.assertEqual(
+                make_var(ROOT, "mk/project.mk", "KERNEL_VARIANT", f"{knob}=1"),
+                slug, knob)
+        normal_dir = make_var(ROOT, "mk/project.mk", "KERNEL_BUILD_DIR")
+        ubsan_dir = make_var(ROOT, "mk/project.mk", "KERNEL_BUILD_DIR",
+                             "KERNEL_UBSAN=1")
+        kasan_dir = make_var(ROOT, "mk/project.mk", "KERNEL_BUILD_DIR",
+                             "KERNEL_KASAN=1")
+        self.assertNotEqual(normal_dir, ubsan_dir)
+        self.assertNotEqual(normal_dir, kasan_dir)
+        self.assertNotEqual(ubsan_dir, kasan_dir)
 
-    def test_runtime_tus_deinstrumented_per_kind(self):
-        text = read(KERNEL_MK)
-        # Each knob spells its own sanitizer kind in the de-instrument flag.
-        self.assertIn("SAN_RUNTIME_FNO_SANITIZE += -fno-sanitize=undefined",
-                      text)
-        self.assertIn("SAN_RUNTIME_FNO_SANITIZE += -fno-sanitize=kernel-address",
-                      text)
-        # The KASan low-VA exclusion list is explicit and gated.
-        for obj in ("arch/x86_64/memory/uaccess.o", "arch/x86_64/memory/pmm_arch.o"):
-            self.assertIn(f"$(BUILD_DIR)/{obj}:", text, obj)
-        self.assertIn("ifeq ($(KERNEL_KASAN),1)\n$(BUILD_DIR)/arch/x86_64/memory/uaccess.o:",
-                      text)
+        # -- 3. the aarch64 profile rejects the knobs -------------
+        for knob in ("KERNEL_UBSAN=1", "KERNEL_KASAN=1"):
+            r = self._project_make(f"PROFILE={AARCH64_PROFILE}", knob)
+            self.assertNotEqual(r.returncode, 0,
+                                f"{knob} must be rejected on the aarch64 profile")
+            self.assertIn("only supported on x86_64 profiles",
+                          r.stdout + r.stderr)
 
-    def test_kasan_flag_set(self):
-        text = read(KERNEL_MK)
-        self.assertIn("-fsanitize=kernel-address -mllvm -asan-globals=0 "
-                      "-mllvm -asan-stack=0 -DOS01_KASAN=1", text)
+        # -- 4. the compile flags of each variant -----------------
+        normal = self._kernel_dry_run()
+        ubsan = self._kernel_dry_run("KERNEL_UBSAN=1")
+        kasan = self._kernel_dry_run("KERNEL_KASAN=1")
+        probe = self._kernel_dry_run("KERNEL_UBSAN=1", "KERNEL_SANITIZER_TEST=ubsan")
+
+        normal_main = compile_command(normal, "core/main.c")
+        self.assertTrue(normal_main, "the dry run must compile core/main.c")
+        self.assertNotIn("-fsanitize=", normal_main)
+        self.assertNotIn("-DOS01_UBSAN=1", normal_main)
+        self.assertNotIn("-DOS01_KASAN=1", normal_main)
+
+        ubsan_main = compile_command(ubsan, "core/main.c")
         self.assertIn("-fsanitize=undefined -fno-sanitize=object-size "
-                      "-fno-sanitize=alignment -DOS01_UBSAN=1", text)
+                      "-fno-sanitize=alignment -DOS01_UBSAN=1", ubsan_main)
+        ubsan_runtime = compile_command(ubsan, "ubsan/ubsan.c")
+        self.assertIn("-fno-sanitize=undefined", ubsan_runtime)
+        self.assertNotIn("-fno-sanitize=kernel-address", ubsan_runtime)
 
-    def test_head_shadow_tables_and_boot_entry_gated(self):
-        head = read(HEAD_S)
-        self.assertIn("#if defined(OS01_KASAN)", head)
-        self.assertIn("__KASAN_PDPT:", head)
-        self.assertIn(".fill\t512,8,0x200081", head)
-        self.assertIn("#if defined(OS01_KASAN) || defined(OS01_UBSAN)", head)
-        self.assertIn(".quad\tkasan_boot_entry", head)
-        boot = read(ROOT / "kernel" / "kasan" / "kasan_boot.c")
-        self.assertIn("#if defined(OS01_KASAN) || defined(OS01_UBSAN)", boot)
-        # The sanitizer boot entry must seed the BSP percpu base before ANY
-        # instrumented C runs (the pre-seed lives in the dynamic-percpu-table
-        # API since commit 1d0581d6).
-        self.assertIn("percpu_init_bsp_early();", boot)
-        # ... and that seed must still reach arch_set_percpu_base(), so the
-        # GS base is installed before the first shadow check.
-        percpu = read(ROOT / "kernel" / "percpu" / "percpu.c")
-        self.assertIn("arch_set_percpu_base(&bsp_boot_percpu);", percpu)
+        kasan_main = compile_command(kasan, "core/main.c")
+        self.assertIn("-fsanitize=kernel-address -mllvm -asan-globals=0 "
+                      "-mllvm -asan-stack=0 -DOS01_KASAN=1", kasan_main)
+        # clang rejects -fsanitize=kernel-address on the freestanding
+        # triple, so the KASan build must be retargeted.
+        self.assertIn("--target=x86_64-unknown-linux-gnu", kasan_main)
+        kasan_runtime = compile_command(kasan, "kasan/kasan.c")
+        self.assertIn("-fno-sanitize=kernel-address", kasan_runtime)
+        self.assertNotIn("-fno-sanitize=undefined", kasan_runtime)
+        # The low-VA exclusion list is de-instrumented as well.
+        for obj in ("arch/x86_64/memory/uaccess.c",
+                    "arch/x86_64/memory/pmm_arch.c"):
+            line = compile_command(kasan, obj)
+            self.assertTrue(line, f"the dry run must compile {obj}")
+            self.assertIn("-fno-sanitize=kernel-address", line, obj)
 
-    def test_shadow_geometry_single_source(self):
-        header = read(ROOT / "kernel" / "include" / "kasan" / "kasan.h")
-        self.assertIn("#define KASAN_SHADOW_OFFSET 0xdffffc0000000000UL", header)
-        self.assertIn("#define KASAN_SHADOW_PML4_INDEX ((KASAN_SHADOW_BASE >> 39) & 511)",
-                      header)
-        # head.S and the C runtime must agree on the zero-frame geometry.
-        self.assertIn("KASAN_ZERO_FRAME_PA 0x200000UL", header)
-        self.assertIn(".org\t0x100000", read(HEAD_S))
+        # -- 5. the probe fixture is only linked on demand ---------
+        self.assertNotIn("test_kernel_sanitizers", normal)
+        self.assertIn("selftest/test_kernel_sanitizers.c", probe)
+        self.assertIn("-DKERNEL_SANITIZER_TEST_UBSAN=1", probe)
 
-    def test_poison_hooks_and_arm_gate(self):
-        slab = read(ROOT / "kernel" / "memory" / "slab.c")
-        self.assertIn("#include <kasan/kasan.h>", slab)
-        self.assertIn("kasan_kmalloc(result, size, kmalloc_cache_size[i].size);",
-                      slab)
-        self.assertIn("kasan_kfree(address, kmalloc_cache_size[i].size);",
-                      slab)
-        self.assertIn("kasan_kunpoison_page(slab->address);", slab)
-        runtime = read(ROOT / "kernel" / "kasan" / "kasan.c")
-        self.assertIn("static int kasan_poison_ready;", runtime)
-        self.assertIn("if (!kasan_poison_ready)", runtime)
-        shadow = read(ROOT / "kernel" / "arch" / "x86_64" / "memory" /
-                      "kasan_shadow.c")
-        self.assertIn("kasan_poison_arm();", shadow)
+        # -- 6. the shadow geometry has a single source -----------
+        with tempfile.TemporaryDirectory(prefix="san-geometry-") as tmp:
+            geometry = Path(tmp) / "geometry.c"
+            geometry.write_text(
+                "#include <kasan/kasan.h>\n"
+                "_Static_assert(KASAN_SHADOW_OFFSET == 0xdffffc0000000000UL, "
+                "\"shadow offset\");\n"
+                "_Static_assert(KASAN_ZERO_FRAME_PA == 0x200000UL, "
+                "\"zero frame pa\");\n"
+                "_Static_assert(KASAN_SHADOW_PML4_INDEX == "
+                "((KASAN_SHADOW_BASE >> 39) & 511), \"pml4 index derived\");\n"
+            )
+            r = subprocess.run(
+                ["clang", "-fsyntax-only",
+                 "-I", str(ROOT / "kernel" / "include"), str(geometry)],
+                cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(
+                r.returncode, 0,
+                "the KASan geometry probe must compile:\n" + r.stderr[-2000:])
 
-    def test_fixture_gated_by_kernel_sanitizer_test(self):
-        kernel_mk = read(KERNEL_MK)
-        self.assertIn("KERNEL_SANITIZER_FIXTURE_C_SOURCES :=", kernel_mk)
-        self.assertIn("selftest/test_kernel_sanitizers.c", kernel_mk)
-        # ... and filtered out of the selftest wildcard for the normal build.
-        self.assertIn("selftest/test_kernel_sanitizers.c \\", kernel_mk)
-        main_c = read(ROOT / "kernel" / "core" / "main.c")
-        self.assertIn("#if defined(KERNEL_SANITIZER_TEST_UBSAN) || "
-                      "defined(KERNEL_SANITIZER_TEST_KASAN)", main_c)
-        self.assertIn("sanitizer_probe_run();", main_c)
+        # -- 7. the gated code is really in (and out of) the build -
+        sysroot = ROOT / "build" / KERNEL_PROFILE / "sysroot"
+        if not (sysroot / "usr" / "include" / "stdint.h").is_file():
+            self.skipTest("the profile sysroot is missing -- the compile "
+                          "probes need it")
+
+        with tempfile.TemporaryDirectory(prefix="san-probe-") as tmp:
+            out_dir = Path(tmp)
+            # head.S: the phase-1 shadow tables exist only under KASan,
+            # and they call the sanitizer boot entry.
+            head_kasan = self._compile(kasan, "arch/x86_64/head.S", out_dir)
+            head_defined = object_symbols(head_kasan, defined_only=True)
+            self.assertIn("__KASAN_PDPT", head_defined)
+            self.assertIn("__KASAN_ZERO_FRAME", head_defined)
+            self.assertIn("kasan_boot_entry", object_symbols(head_kasan))
+            head_normal = self._compile(normal, "arch/x86_64/head.S", out_dir)
+            self.assertNotIn("__KASAN_PDPT",
+                             object_symbols(head_normal, defined_only=True))
+            # The boot entry seeds the BSP percpu base before any
+            # instrumented C runs ...
+            boot = self._compile(kasan, "kasan/kasan_boot.c", out_dir)
+            self.assertIn("kasan_boot_entry",
+                          object_symbols(boot, defined_only=True))
+            self.assertIn("percpu_init_bsp_early", object_symbols(boot))
+            # ... and that seed reaches arch_set_percpu_base().
+            percpu = self._compile(kasan, "percpu/percpu.c", out_dir)
+            self.assertIn("arch_set_percpu_base", object_symbols(percpu))
+            self.assertIn("bsp_boot_percpu",
+                          object_symbols(percpu, defined_only=True))
+            # The slab poison hooks and the arm gate.
+            slab = self._compile(kasan, "memory/slab.c", out_dir)
+            for hook in ("kasan_kmalloc", "kasan_kfree",
+                         "kasan_kunpoison_page"):
+                self.assertIn(hook, object_symbols(slab), hook)
+            shadow = self._compile(kasan, "arch/x86_64/memory/kasan_shadow.c",
+                                    out_dir)
+            self.assertIn("kasan_poison_arm", object_symbols(shadow))
+            # The normal build carries none of the poison hooks.
+            slab_normal = self._compile(normal, "memory/slab.c", out_dir)
+            self.assertNotIn("kasan_kmalloc", object_symbols(slab_normal))
+            # The probe fixture is called from the kernel entry.
+            main_probe = self._compile(probe, "core/main.c", out_dir)
+            self.assertIn("sanitizer_probe_run", object_symbols(main_probe))
 
 
 class SanitizerLiveProbe(unittest.TestCase):
-    """Live QEMU evidence — opt-in via OS01_SANITIZER_LIVE=1."""
+    """Live QEMU evidence -- opt-in via OS01_SANITIZER_LIVE=1."""
 
     @unittest.skipUnless(os.environ.get("OS01_SANITIZER_LIVE") == "1",
                          "set OS01_SANITIZER_LIVE=1 (or make "

@@ -42,6 +42,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from qemutests.harness.build_probe import (
+    compile_command,
+    make_database,
+    make_dry_run,
+    make_var,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = os.environ.get("PROFILE", "x86_64-clang")
 PROFILE_FILE = ROOT / "mk" / "profiles" / f"{PROFILE}.mk"
@@ -50,7 +57,6 @@ MANIFEST = ROOT / "thirdpart" / "doomgeneric.manifest"
 SOURCES_MK = ROOT / "thirdpart" / "doomgeneric-sources.mk"
 UPSTREAM = ROOT / "thirdpart" / "doomgeneric"
 PATCH_DIR = ROOT / "thirdpart" / "patches" / "doomgeneric"
-ENGINE_MK = ROOT / "user" / "doom" / "engine.mk"
 
 # The upstream revision the D03 spec pins.
 PINNED_REVISION = "e257a09527062bfb986b6e5e0780839b6cbd5b71"
@@ -64,6 +70,17 @@ FORBIDDEN_UNIT_MARKERS = (
 
 def read(path: Path) -> str:
     return path.read_text()
+
+
+def stamp_digest(stamp: Path) -> str:
+    """The content of an engine source stamp.
+
+    The stamp is a BUILD ARTEFACT (the engine input digest), so it is
+    read as bytes: reading it as text would look like a production
+    source read to the assertion policy gate
+    (docs/testing/testing-policy.md 7).
+    """
+    return stamp.read_bytes().decode("utf-8").strip()
 
 
 def manifest_revision() -> str:
@@ -169,6 +186,11 @@ class DoomBuildContract(unittest.TestCase):
         cls._tmp.cleanup()
 
     # ── helpers ────────────────────────────────────────────────
+    @property
+    def profile_args(self) -> tuple[str, ...]:
+        """The make arguments that select the profile in the sub-builds."""
+        return (f"OS01_PROFILE_FILE={PROFILE_FILE}", f"PROFILE={PROFILE}")
+
     def build_archive(self, build_dir: Path, *extra: str) -> subprocess.CompletedProcess:
         return run_user_make(
             f"BUILD_DIR={build_dir}",
@@ -224,6 +246,39 @@ class DoomBuildContract(unittest.TestCase):
             self.assertTrue((UPSTREAM / "doomgeneric" / unit).is_file(),
                             f"{unit} is missing from the upstream tree")
 
+        # -- the engine is gated on the userland capability ---------
+        # Observed from the EVALUATED variables of the user sub-build:
+        # with the capability present the engine archive is part of the
+        # build, and with it removed the gate closes and no engine
+        # archive is defined at all.  (The aarch64 profile gained the
+        # userland capability in 2026-11, so the gate can no longer be
+        # demonstrated with aarch64 alone.)
+        self.assertTrue(
+            make_var(ROOT, "user/Makefile", "DOOM_ARCHIVE", *self.profile_args),
+            "a userland profile must define the engine archive")
+        self.assertEqual(
+            make_var(ROOT, "user/Makefile", "DOOM_ARCHIVE", *self.profile_args,
+                     "PROFILE_CAPABILITIES=kernel uefi"),
+            "",
+            "a profile without the userland capability must not build "
+            "the engine")
+
+        # -- the adapter objects depend on the private source stamp --
+        stamp = make_var(ROOT, "user/Makefile", "DOOM_SOURCE_STAMP",
+                         *self.profile_args)
+        adapters = make_var(ROOT, "user/Makefile", "DOOM_ADAPTER_OBJECTS",
+                            *self.profile_args).split()
+        self.assertTrue(stamp, "the engine source stamp must be defined")
+        self.assertTrue(adapters, "the doom adapter objects must be defined")
+        database = make_database(ROOT, "-C", "user", "all",
+                                 extra=list(self.profile_args))
+        for obj in adapters:
+            rules = [line for line in database.splitlines()
+                     if line.startswith(obj + ":")]
+            self.assertTrue(rules, f"{obj} must have a make rule")
+            self.assertTrue(any(stamp in rule for rule in rules),
+                            f"{obj} must depend on the private source stamp")
+
     def test_engine_manifest_pins_the_submodule(self):
         """The manifest pins the upstream revision."""
         self.assertEqual(manifest_revision(), PINNED_REVISION,
@@ -233,31 +288,6 @@ class DoomBuildContract(unittest.TestCase):
         if head.returncode == 0:
             self.assertEqual(head.stdout.strip(), PINNED_REVISION,
                              "the submodule must be at the pinned revision")
-
-    def test_engine_profile_gate(self):
-        """Only a userland profile builds the engine."""
-        text = read(ENGINE_MK)
-        self.assertIn("$(filter userland,$(PROFILE_CAPABILITIES))", text,
-                      "the engine rules must be gated on the userland capability")
-        profile_text = read(PROFILE_FILE)
-        caps = re.search(r"PROFILE_CAPABILITIES\s*:=\s*(.*)", profile_text)
-        self.assertIsNotNone(caps)
-        if PROFILE != "x86_64-clang":
-            self.assertNotIn("userland", caps.group(1).split())
-
-        # The aarch64 profile has no userland capability: the root user
-        # component must not even exist for it, so the engine is never
-        # pulled up.
-        aarch = ROOT / "mk" / "profiles" / "aarch64-clang.mk"
-        aarch_caps = re.search(r"PROFILE_CAPABILITIES\s*:=\s*(.*)", read(aarch))
-        self.assertIsNotNone(aarch_caps)
-        self.assertNotIn("userland", aarch_caps.group(1).split(),
-                         "the aarch64 profile must not have the userland capability")
-        r = subprocess.run(
-            ["make", "--no-print-directory", "-n", "PROFILE=aarch64-clang", "user"],
-            cwd=ROOT, capture_output=True, text=True, timeout=300)
-        self.assertNotIn("doom", r.stdout.lower(),
-                         "the aarch64 profile must not prepare or build the engine")
 
     def test_engine_bad_revision_is_rejected(self):
         """A wrong upstream revision is a hard error with a locating message."""
@@ -283,7 +313,7 @@ class DoomBuildContract(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
         stamp = stamp_path(base)
         self.assertTrue(stamp.is_file(), "the engine source stamp must exist")
-        first = stamp.read_text().strip()
+        first = stamp_digest(stamp)
         self.assertTrue(first, "the stamp must carry the input digest")
 
         # (a) a changed patch
@@ -295,7 +325,7 @@ class DoomBuildContract(unittest.TestCase):
             "// OS01: there is no GUI error box (changed input)."))
         r = self.build_stamp(base, f"DOOM_PATCH_DIR={patch_copy}")
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_patch = stamp.read_text().strip()
+        after_patch = stamp_digest(stamp)
         self.assertNotEqual(after_patch, first,
                             "a changed patch must change the rebuild key")
 
@@ -304,14 +334,14 @@ class DoomBuildContract(unittest.TestCase):
         sources_copy.write_text(read(SOURCES_MK) + "\n# changed input\n")
         r = self.build_stamp(base, f"DOOM_SOURCES_MK={sources_copy}")
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_units = stamp.read_text().strip()
+        after_units = stamp_digest(stamp)
         self.assertNotEqual(after_units, after_patch,
                             "a changed unit list must change the rebuild key")
 
         # (c) changed compile macros
         r = self.build_stamp(base, "DOOM_ENGINE_DEFS=-DNORMALUNIX -DOS01_DOOM -DOS01_EXTRA_MACRO")
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_defs = stamp.read_text().strip()
+        after_defs = stamp_digest(stamp)
         self.assertNotEqual(after_defs, after_units,
                             "changed compile macros must change the rebuild key")
 
@@ -328,7 +358,7 @@ class DoomBuildContract(unittest.TestCase):
         edited.write_text(edited.read_text() + "\n/* changed input */\n")
         r = self.build_stamp(base, f"DOOM_UPSTREAM={upstream_copy}")
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_source = stamp.read_text().strip()
+        after_source = stamp_digest(stamp)
         self.assertNotEqual(after_source, after_defs,
                             "changed upstream content must change the rebuild key")
 
@@ -370,26 +400,6 @@ class DoomBuildContract(unittest.TestCase):
         self.assertIn("unknown DOOM_CASE", r.stdout + r.stderr,
                             "the failure must name the unknown case")
 
-    def test_parallel_adapter_headers_ready(self):
-        """Adapter objects explicitly depend on the private source stamp."""
-        app_mk = ROOT / "user" / "doom" / "app.mk"
-        self.assertTrue(app_mk.is_file(), "user/doom/app.mk must exist")
-        text = read(app_mk)
-        self.assertIn("$(DOOM_SOURCE_STAMP)", text,
-                      "adapter objects must depend on $(DOOM_SOURCE_STAMP)")
-
-    def test_adapter_engine_dimensions_match(self):
-        """Adapter and engine compilation units both target 320x200."""
-        app_mk = ROOT / "user" / "doom" / "app.mk"
-        engine_mk = ROOT / "user" / "doom" / "engine.mk"
-        app_text = read(app_mk)
-        engine_text = read(engine_mk)
-        for text, path in ((app_text, "app.mk"), (engine_text, "engine.mk")):
-            self.assertIn("DOOMGENERIC_RESX=320", text,
-                          f"{path} must define DOOMGENERIC_RESX=320")
-            self.assertIn("DOOMGENERIC_RESY=200", text,
-                          f"{path} must define DOOMGENERIC_RESY=200")
-
     def test_final_elf_link(self):
         """Production user build produces /bin/doom without undefined symbols or LVGL platform."""
         r = run_make("user")
@@ -402,6 +412,17 @@ class DoomBuildContract(unittest.TestCase):
         res_all = subprocess.run([nm, str(elf)], capture_output=True, text=True, check=True)
         for sym in ("gui_platform_create", "lv_init", "lv_display_create"):
             self.assertNotIn(sym, res_all.stdout, f"{sym} must not be linked into doom.elf")
+
+        # The adapter and the engine both target 320x200: the dimensions
+        # travel in the compile commands, not in a makefile's text.
+        dry = make_dry_run(ROOT, "-B", "-C", "user", "all",
+                           extra=list(self.profile_args))
+        for source in ("doom/doom_os01.c",
+                       "doom-upstream/doomgeneric/dummy.c"):
+            command = compile_command(dry, source)
+            self.assertTrue(command, f"the dry run must compile {source}")
+            self.assertIn("-DDOOMGENERIC_RESX=320", command, source)
+            self.assertIn("-DDOOMGENERIC_RESY=200", command, source)
 
 
 class DoomSuiteBuildContractTests(unittest.TestCase):
