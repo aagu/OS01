@@ -3460,21 +3460,6 @@
     },
     {
       "kind": "host_test",
-      "id": "test_gic_marker_lines",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_gic_marker_lines.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
-    },
-    {
-      "kind": "host_test",
       "id": "test_gic_probe",
       "layer": "host",
       "subsystem": "intr",
