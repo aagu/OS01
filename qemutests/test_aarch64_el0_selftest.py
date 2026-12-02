@@ -91,6 +91,7 @@ class Aarch64El0SelftestTest(unittest.TestCase):
         trace = _make_trace({
             "aarch64_user_vm": "PASS",
             "aarch64_user_exec": "PASS",
+            "aarch64_user_waitpid": "PASS",
             "exec_retire": "PASS",
         })
         ok, msg = self._run_with_fake(_FakeSession(trace))
@@ -101,25 +102,49 @@ class Aarch64El0SelftestTest(unittest.TestCase):
         trace = _make_trace({
             "aarch64_user_vm": "PASS",
             "aarch64_user_exec": "PASS",
+            "aarch64_user_waitpid": "PASS",
         })
         ok, msg = self._run_with_fake(_FakeSession(trace))
         self.assertFalse(ok)
         self.assertIn("exec_retire", msg)
 
+    def test_missing_waitpid_case_fails(self) -> None:
+        trace = _make_trace({
+            "aarch64_user_vm": "PASS",
+            "aarch64_user_exec": "PASS",
+            "exec_retire": "PASS",
+        })
+        ok, msg = self._run_with_fake(_FakeSession(trace))
+        self.assertFalse(ok)
+        self.assertIn("aarch64_user_waitpid", msg)
+
     def test_failed_case_fails(self) -> None:
         trace = _make_trace({
             "aarch64_user_vm": "PASS",
             "aarch64_user_exec": "PASS",
+            "aarch64_user_waitpid": "PASS",
             "exec_retire": "FAIL",
         })
         ok, msg = self._run_with_fake(_FakeSession(trace))
         self.assertFalse(ok)
         self.assertIn("FAIL:", msg)
 
+    def test_failed_waitpid_case_fails(self) -> None:
+        trace = _make_trace({
+            "aarch64_user_vm": "PASS",
+            "aarch64_user_exec": "PASS",
+            "aarch64_user_waitpid": "FAIL",
+            "exec_retire": "PASS",
+        })
+        ok, msg = self._run_with_fake(_FakeSession(trace))
+        self.assertFalse(ok)
+        self.assertIn("aarch64_user_waitpid=FAIL", msg)
+
     def test_timeout_fails(self) -> None:
         trace = _make_trace({
             "aarch64_user_vm": "PASS",
             "aarch64_user_exec": "PASS",
+            "aarch64_user_waitpid": "PASS",
             "exec_retire": "PASS",
         }, include_end=False)
         ok, msg = self._run_with_fake(_FakeSession(trace, timed_out=True))

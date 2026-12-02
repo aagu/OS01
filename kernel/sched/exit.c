@@ -35,6 +35,7 @@ _Noreturn void sched_process_exit(uint64_t status)
     spin_unlock_irqrestore(&task_list_lock, tl_flags);
 
     arch_local_irq_enable();
+    exec_retire_test_after_detach(self);
     if (fs)
         files_unpin(fs);
     if (old_mm) {

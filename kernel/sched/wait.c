@@ -5,6 +5,7 @@
 #include <memory/uaccess.h>
 #include <core/debug.h>
 #include <log/log.h>
+#include <selftest/exec.h>
 #include <kernel.h>
 #include <errno.h>
 
@@ -80,13 +81,16 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
     if (wait_caller_is_idle(current) && !(options & WNOHANG))
         return -EINVAL;
 
+    exec_retire_test_before_wait(current, pid);
+
     bool interrupted = false;
 
     for (;;) {
-        task_t   *child      = NULL;
-        int64_t   child_pid  = -1;
-        int64_t   exit_code  = 0;
-        bool      exists     = false;
+        task_t   *child          = NULL;
+        int64_t   child_pid      = -1;
+        uint64_t  child_birth_id = 0;
+        int64_t   exit_code      = 0;
+        bool      exists         = false;
 
         // Single lock-protected scan: determine existence and detach the
         // first reapable ZOMBIE child (on_cpu == 0).
@@ -114,9 +118,10 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
                 // Capture pid/exit_code BEFORE detaching and freeing
                 // (kfree(stack_alloc_base) frees the task_union holding
                 // the task_t, so t->pid is invalid after free below).
-                child      = t;
-                child_pid  = t->pid;
-                exit_code  = t->exit_code;
+                child          = t;
+                child_pid      = t->pid;
+                child_birth_id = t->birth_id;
+                exit_code      = t->exit_code;
                 list_del(&t->list);
                 t->list.next = NULL;
                 t->list.prev = NULL;
@@ -140,6 +145,7 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
             // Order: free the two standalone slabs first, then the
             // task_union (which contains the task_t itself).
             sched_free_reaped_task(child);
+            exec_retire_test_task_freed(child_pid, child_birth_id);
 
             debug_task("waitpid: pid=%d reaped child %d (exit=%d)\n",
                           (int)current->pid, (int)child_pid, (int)exit_code);

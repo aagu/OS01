@@ -143,6 +143,11 @@ void aarch64_user_task_test_note_image(bool ok)
 /* Shared immutable zero-entry runtime ASID-0 TTBR0 root initialized by
  * BSP aarch64_user_runtime_init() and published before APs enable. */
 static uint64_t g_kernel_root_pa;
+
+uint64_t aarch64_user_kernel_root_pa(void)
+{
+    return __atomic_load_n(&g_kernel_root_pa, __ATOMIC_ACQUIRE);
+}
 /* P3 (remove-nr-cpus §3.3.1): the per-CPU live TTBR0_EL1 state moved
  * into percpu_t (user_live_ttbr0 / user_live_root_pa / user_live_asid
  * / user_live_root_is_user), so address-space switching works on any
@@ -1371,7 +1376,10 @@ int arch_fork_validate(task_t *parent, void *arch_frame)
 
 int arch_fork_pick_cpu(cpumask_t *allowed_out)
 {
-    return aarch64_user_pick_cpu(allowed_out);
+    int selected = aarch64_user_pick_cpu(allowed_out);
+    if (selected < 0)
+        return selected;
+    return exec_retire_test_fork_cpu(arch_current_task(), allowed_out, selected);
 }
 
 int arch_fork_clone(task_t *parent, void *arch_frame,

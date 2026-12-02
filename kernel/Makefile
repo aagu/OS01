@@ -472,6 +472,7 @@ KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_illegal_ima
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_short_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_fork_cow_errpath_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_waitpid_image.o
+KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_exit_retire_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_exec_main_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_exec_child_image.o
 KERNEL_EXTRA_OBJECTS += $(BUILD_DIR)/generated/aarch64_user_signal_image.o
@@ -1239,6 +1240,17 @@ $(BUILD_DIR)/generated/aarch64_user_waitpid.elf: $(BUILD_DIR)/selftest/fixtures/
 	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_waitpid_image.o: $(BUILD_DIR)/generated/aarch64_user_waitpid.elf
+	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
+
+$(BUILD_DIR)/selftest/fixtures/aarch64_exit_retire.o: selftest/fixtures/aarch64_exit_retire.S
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(ALL_CFLAGS) -MD -MP -c $< -o $@
+
+$(BUILD_DIR)/generated/aarch64_exit_retire.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_exit_retire.o $(AARCH64_USER_FORK_COW_LD)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+
+$(BUILD_DIR)/generated/aarch64_exit_retire_image.o: $(BUILD_DIR)/generated/aarch64_exit_retire.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
 
 $(BUILD_DIR)/selftest/fixtures/aarch64_user_exec_main.o: selftest/fixtures/aarch64_user_exec.S

@@ -15,7 +15,12 @@ from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.harness.process import ProcessSession  # noqa: E402
 from qemutests.harness.result import parse_v1  # noqa: E402
 
-REQUIRED_CASES = ("aarch64_user_exec", "aarch64_user_vm", "exec_retire")
+REQUIRED_CASES = (
+    "aarch64_user_exec",
+    "aarch64_user_vm",
+    "aarch64_user_waitpid",
+    "exec_retire",
+)
 END_RE = re.compile(r"\[TEST\] END suite=kernel-selftest [^\n]*\n")
 
 

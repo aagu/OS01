@@ -214,4 +214,7 @@ void aarch64_user_install_mm(const struct mm_struct *mm);
 /* Install the kernel root again and revoke the live user root. */
 void aarch64_user_restore_kernel_root(void);
 
+/* Physical address of the shared empty kernel TTBR0 root. */
+uint64_t aarch64_user_kernel_root_pa(void);
+
 #endif /* OS01_AARCH64_USER_TASK_H */
