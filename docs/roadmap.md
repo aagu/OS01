@@ -140,6 +140,13 @@ x86_64 早期为简化用户映像装载和页表管理，使用 2 MiB 页。后
 
 当前仍挂起项（均不阻塞主线）：
 
+- **生命周期 1 · fork 与子任务发布统一评审 deferred minors（2026-12-02，均 Minor，不阻塞主线）**：
+  - `hosttests/cases/test_sched_fork.c`：`g_discard_files_at_discard` 类型为 `task_t *` 而非 `files_t *`（纯测试变量类型瑕疵，断言仍校验指针值）。
+  - `kernel/arch/x86_64/memory/vmm.c`：`OS01_SELFTEST` 下 `x86_vmm_release_owned_4k` 在 `g_watch_free_root != NULL` 时未按 `pgdir` 过滤即扣减 `SCHED_FORK_RES_X86_PRIVATE_4K`（串行 `boot_late` 自测下安全，若并发进程退出与 x86 fork 回滚自测重叠才可能多扣）。
+  - `kernel/selftest/test_aarch64_user_fork_cow.c`：`fc_snap_page()` 重复了 `fc_record()` 的 `resident_list` 遍历。
+  - `kernel/selftest/test_x86_fork_lifecycle.c`：`check_rollback_observation()` 在成功对照路径检查了 `base_fb` 的 `page_cow_refs` 不变性，未显式检查 `base_shared[0..1]`（共享后备页不使用 PMM COW 引用，且失败回滚路径均已核对）。
+  - `hosttests/cases/test_fork_user_map.c`：文件头部与注释中仍保留 `kernel/sched/task.c` / `task.c` 旧路径描述（断言本身已迁至 `kernel/arch/x86_64/sched/fork.c`）。
+
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - `kernel/arch/x86_64/mm/kasan_boot.c`：x86_64 既有文件（本分支未改动）。
   - `aarch64` 既有函数栈帧超 512 B：`aarch64_pcie_prepare`（896 B）与 `aarch64_uart_select_from_handoff`（608 B）在 `aarch64-clang` `kernel.elf` 上超出 `qemutests/stack_frame_audit.py` 512 B 上限（源自 `master` 既有实现，未纳入 `BASELINE_EXCEPTIONS`，本分支未引入；`dtb_init` 已压回 `720 B <= 768 B` 基线）。
