@@ -106,6 +106,11 @@ typedef struct mm_struct
     // committed anonymous page.  Zero-initialised (NULL links, not a
     // circular list); the x86 build leaves it empty forever.
     list_t   resident_list;
+
+    // ── Reference counting & teardown (lifecycle-2 §2.2) ──
+    uint32_t refcount;
+    void (*release)(struct mm_struct *);
+    void *release_ctx;
 } mm_t;
 
 // thread_t is architecture-specific and lives in the per-arch context

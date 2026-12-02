@@ -36,6 +36,10 @@
 #endif
 #ifndef _ARCH_IRQ_H
 #define _ARCH_IRQ_H
+typedef uint64_t arch_irq_state_t;
+static inline arch_irq_state_t arch_local_irq_save(void) { return 0; }
+static inline void arch_local_irq_enable(void) {}
+static inline void arch_local_irq_restore(arch_irq_state_t flags) { (void)flags; }
 #endif
 #ifndef _KERNEL_PERCPU_H
 #define _KERNEL_PERCPU_H
@@ -101,6 +105,9 @@ typedef struct mm_struct {
     list_t   vma_list;
     uint64_t mmap_base;
     spinlock_T lock;
+    uint32_t refcount;
+    void (*release)(struct mm_struct *);
+    void *release_ctx;
 } mm_t;
 
 /* ── task_struct: only the fields vma.c dereferences ────────── */

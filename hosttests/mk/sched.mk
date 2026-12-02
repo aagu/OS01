@@ -1486,3 +1486,17 @@ $(TEST_BLD)/sched_fork_production.o: $(TESTS_DIR)/kernel/sched/fork.c \
 
 LINK_CFLAGS_sched-fork = $(SCHED_FORK_HOST_CFLAGS) $(FRAMEWORK_INC)
 LINK_GROUP_sched-fork := $(TEST_BLD)/sched_fork_production.o
+
+# ── mm_t refcount / IRQ release contract (lifecycle-2 Task 1) ────
+SCHED_EXEC_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) -D__SPINLOCK_H__ \
+	-D__KERNEL_ARCH_CPU_H__ -I$(TEST_MOCK)/sched_exec $(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/sched_exec_mm_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
+		$(TESTS_DIR)/kernel/include/memory/mm.h \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TEST_MOCK)/sched_exec/arch/irq.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_EXEC_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_sched-exec = $(SCHED_EXEC_HOST_CFLAGS)
+LINK_GROUP_sched-exec := $(TEST_BLD)/sched_exec_mm_production.o

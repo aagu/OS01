@@ -240,6 +240,12 @@ $(TEST_BLD)/test_sched_cpumask.o: $(TEST_CASES)/test_sched_cpumask.c
 $(TEST_BLD)/test_sched_cpumask.elf: $(TEST_BLD)/test_sched_cpumask.o $(LINK_GROUP_sched-cpumask)
 	$(HOST_CC) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
 
+$(TEST_BLD)/test_sched_exec.o: $(TEST_CASES)/test_sched_exec.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-exec)),$(LINK_CFLAGS_sched-exec),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sched_exec.elf: $(TEST_BLD)/test_sched_exec.o $(LINK_GROUP_sched-exec)
+	$(HOST_CC) $(LINK_LDFLAGS_sched-exec) -o $@ $^
+
 $(TEST_BLD)/test_sched_fork.o: $(TEST_CASES)/test_sched_fork.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-fork)),$(LINK_CFLAGS_sched-fork),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
