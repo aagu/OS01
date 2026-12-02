@@ -44,6 +44,12 @@ void     brk_page_pool_init(void);
 void     brk_stubs_reset(void);
 brk_page_record_t *brk_find_page(uint64_t phys);
 
+/* Point the mock current task's address space at the fixture.  The
+ * production dispatcher reaches the current task through
+ * brk_stub_current(), so a host test that exercises a dispatcher must be
+ * able to hand it an mm (or NULL). */
+void     brk_stub_set_mm(mm_t *mm);
+
 /* ── Flat PTE table for the heap range ─────────────────────
  *
  * The PTE table covers [USER_CODE_ADDR, USER_CODE_ADDR+USER_PAGE_SIZE).

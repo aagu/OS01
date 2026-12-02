@@ -62,12 +62,16 @@ void brk_page_pool_init(void)
     }
 }
 
+/* ── Stub `current` ───────────────────────────────────────── */
+static task_t brk_stub_task = {0};
+
 void brk_stubs_reset(void)
 {
     brk_page_pool_init();
     memset(&brk_state, 0, sizeof(brk_state));
     brk_arch_flushes = 0;
     brk_events_reset();
+    brk_stub_task.mm = NULL;
     brk_sync_check_phys = 0;
     brk_refs_at_sync = -1;
     for (int i = 0; i < BRK_PAGE_POOL_SIZE; i++) {
@@ -85,9 +89,9 @@ brk_page_record_t *brk_find_page(uint64_t phys)
     return NULL;
 }
 
-/* ── Stub `current` ───────────────────────────────────────── */
-static task_t brk_stub_task = {0};
 task_t *brk_stub_current(void) { return &brk_stub_task; }
+
+void brk_stub_set_mm(mm_t *mm) { brk_stub_task.mm = mm; }
 
 /* kmalloc / kfree are provided by libmock-core.a (mock_alloc.c). */
 

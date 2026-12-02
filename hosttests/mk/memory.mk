@@ -122,6 +122,29 @@ $(TEST_BLD)/test_brk_pages.elf: $(TEST_BLD)/test_brk_pages.o \
 		$(MOCK_PROFILE_mm-brk)
 	$(HOST_CC) -o $@ $^
 
+# SYS_brk dispatcher: the production syscall TU is linked so the
+# delegation contract is observed by running it, not by grepping it.
+$(TEST_BLD)/sys_mm_production.o: $(TESTS_DIR)/kernel/syscall/sys_mm.c \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/vma.h \
+		$(TESTS_DIR)/kernel/include/uapi/syscall.h \
+		$(TEST_MOCK)/brk/brk_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BRK_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_sys_brk_dispatch.o: $(TEST_CASES)/test_sys_brk_dispatch.c \
+		$(TEST_MOCK)/brk/brk_stubs.h \
+		$(TEST_INC)/mock_core.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BRK_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
+
+$(TEST_BLD)/test_sys_brk_dispatch.elf: $(TEST_BLD)/test_sys_brk_dispatch.o \
+		$(TEST_BLD)/sys_mm_production.o \
+		$(TEST_BLD)/brk_brk_production.o \
+		$(TEST_BLD)/vm_area_brk_production.o \
+		$(MOCK_PROFILE_mm-brk)
+	$(HOST_CC) -o $@ $^
+
 # Protected ranges
 PRANGES_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
                        -I$(TESTS_DIR)/kernel/include \

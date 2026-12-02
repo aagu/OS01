@@ -2506,16 +2506,6 @@
       "source": "hosttests/cases/test_brk_pages.c"
     },
     {
-      "id": "test_brk_source_scan",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "qemutests/test_brk_source_scan.py"
-    },
-    {
       "id": "test_build_flag_names",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -5530,6 +5520,17 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_sys_brk_dispatch",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "mock": "mm-brk",
+      "source": "hosttests/cases/test_sys_brk_dispatch.c"
     },
     {
       "kind": "host_test",

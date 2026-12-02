@@ -13,7 +13,7 @@
  * ownership contract (Task 4, user heap/ELF isolation plan).
  *
  * Strategy C (Hybrid) — production-linked mm_set_brk via
- * hosttests/mock/brk/ + source-level inspection of trap.c.
+ * hosttests/mock/brk/.
  *
  * Production-linked coverage compiles the REAL
  * kernel/memory/vma.c against a flat indexed PTE table that
@@ -22,10 +22,10 @@
  * alloc/free/map/unmap/COW-decrement is counted, every flush_tlb
  * call is recorded.
  *
- * Source-level inspection of kernel/arch/x86_64/intr/trap.c covers:
- *   - SYS_brk delegates to mm_set_brk and returns the right value;
- *   - do_page_fault heap path may privately resolve an already-
- *     mapped COW leaf but must NOT demand-map an absent heap leaf.
+ * The SYS_brk DISPATCHER contract (delegation to mm_set_brk, the
+ * published result, the rejection paths) lives in the sibling
+ * test_sys_brk_dispatch.c, which links the production
+ * kernel/syscall/sys_mm.c and observes it by running it.
  *
  * Brief Step 1 coverage (test list below mirrors the brief
  * checklist — query / lower / upper bound / same-page growth /
@@ -813,266 +813,6 @@ static void test_brk_result_set_on_success(void)
     assert_eq(new_brk, heap_vma->vm_end);
 }
 
-/* ── Source-level inspection: SYS_brk delegation ───────────
- *
- * trap.c is too heavy to host-link (2200-line file with arch
- * dependency tree).  The brief accepts source-level inspection
- * for the syscall delegation; the end-to-end behavior is
- * covered by `make OS01_SYSTEST=1 test-qemu SUITE=systest`.
- */
-
-/* Locate a kernel source file relative to THIS test file
- * (__FILE__), never a hardcoded absolute path: the suite must pass in
- * any checkout/worktree/CI.  __FILE__ is derived from how the Makefile
- * compiles this TU (TEST_CASES is $(realpath ..)/hosttests/cases, so
- * it is absolute and contains "/hosttests/").  Fallbacks cover a
- * relative __FILE__ (resolve via getcwd()) and a cwd inside the
- * hosttests directory.  Returns NULL if the layout is unrecognized. */
-static const char *kernel_source_path(const char *relative_path)
-{
-    static char buf[1024];
-    char full[1024];
-    const char *f = __FILE__;
-    const char *marker;
-
-    if (f[0] == '/') {
-        snprintf(full, sizeof(full), "%s", f);
-    } else {
-        char cwd[512];
-        if (getcwd(cwd, sizeof(cwd)) == NULL) cwd[0] = '\0';
-        snprintf(full, sizeof(full), "%s/%s", cwd, f);
-    }
-
-    marker = strstr(full, "/hosttests/");
-    if (marker) {
-        snprintf(buf, sizeof(buf),
-                 "%.*s/%s",
-                 (int)(marker - full), full, relative_path);
-        return buf;
-    }
-    /* Relative __FILE__ ("hosttests/cases/...") with cwd == repo root:
-     * the repo root is the current directory. */
-    if (strncmp(full, "hosttests/", 10) == 0)
-        return relative_path;
-    return NULL;
-}
-
-#define TRAP_C_BUDGET (8 * 1024)
-
-static char *slurp_file(const char *path, size_t *out_len)
-{
-    int fd = open(path, 0 /* O_RDONLY */, 0);
-    if (fd < 0) return NULL;
-    size_t cap = 4096, len = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) { close(fd); return NULL; }
-    for (;;) {
-        if (len + 4096 > cap) {
-            cap *= 2;
-            char *nb = (char *)realloc(buf, cap);
-            if (!nb) { free(buf); close(fd); return NULL; }
-            buf = nb;
-        }
-        int64_t got = read(fd, buf + len, 4096);
-        if (got < 0) { free(buf); close(fd); return NULL; }
-        if (got == 0) break;
-        len += (size_t)got;
-    }
-    close(fd);
-    buf[len] = '\0';
-    if (out_len) *out_len = len;
-    return buf;
-}
-
-static int source_contains(char *haystack, size_t haystack_len,
-                           const char *needle)
-{
-    size_t n = strlen(needle);
-    for (size_t i = 0; i + n <= haystack_len; i++) {
-        if (memcmp(haystack + i, needle, n) == 0) return 1;
-    }
-    return 0;
-}
-
-static int source_contains_in_case(char *haystack, size_t haystack_len,
-                                   const char *case_label, const char *needle)
-{
-    char *p = strstr(haystack, case_label);
-    if (!p) return 0;
-    size_t span = haystack_len - (size_t)(p - haystack);
-    if (span > TRAP_C_BUDGET) span = TRAP_C_BUDGET;
-    return source_contains(p, span, needle);
-}
-
-/* Bounded forward search: first occurrence of `needle` at or after
- * `start`, no further than `max_off` bytes away.  NULL if absent. */
-static char *find_within(const char *start, size_t max_off,
-                         const char *needle)
-{
-    size_t n = strlen(needle);
-    const char *end = start + max_off;
-    for (const char *p = start; p + n <= end; p++) {
-        if (memcmp(p, needle, n) == 0) return (char *)p;
-    }
-    return NULL;
-}
-
-/* True if the source line containing `at` is ACTIVE code, i.e. not a
- * preprocessor line and not a comment line (leading non-space
- * characters are checked against the comment introducers). */
-static int line_is_active_code(const char *src, const char *at)
-{
-    const char *line = at;
-    while (line > src && line[-1] != '\n') line--;
-    const char *p = line;
-    while (*p == ' ' || *p == '\t') p++;
-    if (*p == '#' || *p == '/' || *p == '*') return 0;
-    return 1;
-}
-
-static void test_sys_brk_calls_mm_set_brk(void)
-{
-    TEST_SUITE("SYS_brk — delegates to mm_set_brk (old direct writeback absent)");
-
-    size_t len;
-    char *src = slurp_file(kernel_source_path("kernel/syscall/sys_mm.c"), &len);
-    assert_not_null(src);
-    if (!src) goto out;
-
-    /* Bound the case body by the next case label so the checks cannot
-     * be satisfied by code elsewhere in the dispatcher. */
-    char *brk_case = strstr(src, "case SYS_brk: {");
-    assert_not_null(brk_case);
-    if (!brk_case) goto out;
-    char *brk_end = strstr(brk_case, "case SYS_mmap");
-    assert_not_null(brk_end);
-    if (!brk_end) goto out;
-    size_t body_len = (size_t)(brk_end - brk_case);
-
-    /* The SYS_brk case body must call mm_set_brk(mm, addr, &result). */
-    assert_true(source_contains(brk_case, body_len, "mm_set_brk("));
-
-    /* Smoking gun for the old (pre-Task-4) handler: the direct
-     * `mm->end_brk = addr` writeback.  Delegation must have replaced
-     * it entirely. */
-    assert_true(!source_contains(brk_case, body_len, "mm->end_brk = addr"));
-
-    /* Success returns *result, not the raw requested address. */
-    assert_true(source_contains(brk_case, body_len, "syscall_result = result"));
-
-    /* Must include <memory/vma.h> so the prototype is visible. */
-    assert_true(source_contains(src, len, "#include <memory/vma.h>"));
-
-out:
-    free(src);
-}
-
-static void test_sys_brk_returns_result_on_success(void)
-{
-    TEST_SUITE("SYS_brk — returns *result on success");
-
-    size_t len;
-    char *src = slurp_file(kernel_source_path("kernel/syscall/sys_mm.c"), &len);
-    assert_not_null(src);
-    if (!src) goto out;
-
-    /* SYS_brk must store the result value (not raw end_brk) so
-     * that the mm_set_brk contract — "on failure *result unchanged" —
-     * holds.  Pattern: syscall_result = result; (after a successful
-     * mm_set_brk call). */
-    int has_pattern = source_contains_in_case(
-        src, len,
-        "case SYS_brk: {",
-        "syscall_result = result;");
-    assert_true(has_pattern);
-
-out:
-    free(src);
-}
-
-static void test_heap_fault_does_not_demand_map(void)
-{
-    TEST_SUITE("do_page_fault — heap absent-leaf guard ACTIVE, precedes demand mapping");
-
-    size_t len;
-    char *src = slurp_file(kernel_source_path("kernel/arch/x86_64/intr/trap.c"), &len);
-    assert_not_null(src);
-    if (!src) goto out;
-
-    /* Locate the P=0 demand-allocation block inside the #PF business
-     * handler (intr-dispatch phase 1 moved the original do_page_fault
-     * body into x86_handle_page_fault; the public do_page_fault is now
-     * a thin entry that builds the event and dispatches). */
-    char *fn = strstr(src, "void x86_handle_page_fault(pt_regs_t *");
-    assert_not_null(fn);
-    if (!fn) goto out;
-    char *demand = strstr(fn, "if (!(error_code & 0x01)) {");
-    assert_not_null(demand);
-    if (!demand) goto out;
-
-    size_t tail = (size_t)(src + len - demand);
-    char *first_map = find_within(demand, tail, "alloc_4k_page");
-    assert_not_null(first_map);   /* the demand block does map pages */
-    if (!first_map) goto out;
-
-    /* Contract 1: an explicit VMA_HEAP guard sits between the start of
-     * the demand block and the first demand-mapping attempt. */
-    char *guard = find_within(demand, (size_t)(first_map - demand), "VMA_HEAP");
-    assert_not_null(guard);
-    if (!guard) goto out;
-
-    /* Contract 2: the guard is ACTIVE code — the in-flight regression
-     * was `#if 0`-disabling this exact block, whose text still
-     * matched plain string searches. */
-    assert_true(find_within(demand, (size_t)(guard - demand), "#if 0") == NULL);
-    assert_true(line_is_active_code(src, guard));
-
-    /* Contract 3: the guard kills before it can fall through —
-     * kill_current_user_task then return, both ahead of first_map. */
-    char *kill = find_within(guard, (size_t)(first_map - guard),
-                             "kill_current_user_task");
-    assert_not_null(kill);
-    if (!kill) goto out;
-    char *ret = find_within(kill, (size_t)(first_map - kill), "return");
-    assert_not_null(ret);
-    if (!ret) goto out;
-
-out:
-    free(src);
-}
-
-static void test_heap_fault_resolves_cow_for_committed_range(void)
-{
-    TEST_SUITE("do_page_fault — heap VMA COW leaf resolves under mm->lock");
-
-    size_t len;
-    char *src = slurp_file(kernel_source_path("kernel/arch/x86_64/intr/trap.c"), &len);
-    assert_not_null(src);
-    if (!src) goto out;
-
-    /* The COW resolution path (PAGE_COW check) must still be
-     * present — heap VMA faults on an ALREADY-MAPPED COW leaf
-     * must be privately resolved.  The #PF business body lives in
-     * x86_handle_page_fault since intr-dispatch phase 1. */
-    char *fn = strstr(src, "void x86_handle_page_fault(pt_regs_t *");
-    assert_not_null(fn);
-    if (!fn) goto out;
-    size_t span = len - (size_t)(fn - src);
-    if (span > 16 * 1024) span = 16 * 1024;
-
-    int has_cow_branch = 0;
-    for (size_t i = 0; i + strlen("PAGE_COW") <= span; i++) {
-        if (memcmp(fn + i, "PAGE_COW", strlen("PAGE_COW")) == 0) {
-            has_cow_branch = 1;
-            break;
-        }
-    }
-    assert_true(has_cow_branch);
-
-out:
-    free(src);
-}
-
 /* ── Test list ─────────────────────────────────────────────── */
 
 TEST_LIST_BEGIN
@@ -1096,10 +836,6 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_brk_regrowth_returns_zeroed_pages, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_grow_then_shrink_preserves_cow_refs, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_result_set_on_success, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_sys_brk_calls_mm_set_brk, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_sys_brk_returns_result_on_success, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_heap_fault_does_not_demand_map, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_heap_fault_resolves_cow_for_committed_range, mock_reset_all, NULL),
 TEST_LIST_END
 
 /* NOTE: we intentionally do NOT call setbuf(stdout, NULL) — the
