@@ -1319,8 +1319,9 @@ def main():
     parser.add_argument("--timeout", type=int, default=TIMEOUT, help="Timeout in seconds")
     parser.add_argument("test_name", nargs="?", default="boot", help="Test to run")
     args = parser.parse_args()
+    args.serial_case = os.environ.get("OS01_QEMU_CASE")
 
-    tester = TestRunner(args.disk, args.timeout, suite=args.test_name)
+    tester = TestRunner(args.disk, args.timeout, suite=args.serial_case or args.test_name)
 
     # ``result`` is assigned only inside the branches below; initialize it
     # so ``finally`` never sees an unbound name if a suite function raises
@@ -1329,7 +1330,19 @@ def main():
     error = None
     interrupted = False
     try:
-        if args.test_name == "boot" or args.test_name == "phase-0":
+        if args.serial_case:
+            from qemutests.harness.serial_case import judge_serial, load_case
+
+            case = load_case(_ROOT, args.test_name, args.serial_case)
+            tester.start_qemu(serial_stdio=True)
+            reasons = judge_serial(tester.process, case)
+            args.serial_errors = reasons
+            for reason in reasons:
+                print(f"FAIL: {reason}")
+            if not reasons:
+                print(f"PASS: {args.serial_case}")
+            result = not reasons
+        elif args.test_name == "boot" or args.test_name == "phase-0":
             result = test_boot(tester)
         elif args.test_name == "dynamic-smp":
             from qemutests.dynamic_smp_test import test_dynamic_smp
@@ -1431,6 +1444,8 @@ def main():
             tester, args, result, error=error, session=session,
             interrupted=interrupted,
         )
+        if args.serial_case and tester.run_archive is not None:
+            print(f"QEMU archive: {tester.run_archive.run_dir}")
 
     if interrupted:
         sys.exit(130)
@@ -1495,7 +1510,7 @@ def _write_run_report(tester, args, result, error=None, session=None,
             git_revision=git_rev,
             git_dirty=git_dirty,
             profile=os.environ.get("OS01_PROFILE", "default"),
-            suite=args.test_name,
+            suite=getattr(args, "serial_case", None) or args.test_name,
             request=None,
             declared_ids=None,
             observed_ids=None,
@@ -1525,11 +1540,11 @@ def _write_run_report(tester, args, result, error=None, session=None,
                 "ERROR" if (error is not None or interrupted)
                 else ("PASS" if result else "FAIL")
             ),
-            # run_test.py publishes no per-case records (outcomes=[],
-            # declared_ids=observed_ids=None), so the count unit describes
-            # the suite aggregate, not individual cases.
+            # Each invocation reports its aggregate verdict. Serial checks
+            # can also attach diagnostics for that verdict.
             count_unit="suite",
-            outcomes=[],
+            outcomes=([{"errors": args.serial_errors}]
+                      if hasattr(args, "serial_errors") else []),
             stdout_log=str(archive.run_dir / "stdout.log"),
             stderr_log=str(archive.run_dir / "stderr.log"),
         )

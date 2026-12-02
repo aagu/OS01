@@ -280,4 +280,11 @@ typedef struct {
                HOSTTEST_SUITE_ID, __table_size, __case_passed, __case_failed, 0); \
     } while(0)
 
+#define TEST_MAIN() \
+    int main(void) \
+    { \
+        RUN_ALL_TESTS(); \
+        return __test_stats.failed ? 1 : 0; \
+    }
+
 #endif /* TEST_FRAMEWORK_H */

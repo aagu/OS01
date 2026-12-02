@@ -44,6 +44,7 @@ ALLOWED_FIELDS = frozenset({
     "mock",
     "link",
     "isolation",
+    "suite",
     "scenarios",
     "source",
 })
@@ -213,6 +214,13 @@ def _validate_manifest(raw: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw["source"], str) or not raw["source"].strip():
             raise ManifestError("source must be a non-empty string")
         entry["source"] = raw["source"].strip()
+    if "suite" in raw:
+        parent = raw["suite"]
+        if layer != "qemu_e2e" or parent != "phase-0":
+            raise ManifestError("'suite' currently supports phase-0 QEMU serial cases")
+        if not re.fullmatch(r"phase-0\.[a-z][a-z0-9-]*", test_id):
+            raise ManifestError("serial case ID must be phase-0.<lowercase-kebab-name>")
+        entry["suite"] = parent
     if "timing-note" in raw and raw["timing-note"] is not None:
         if not isinstance(raw["timing-note"], str) or not raw["timing-note"].strip():
             raise ManifestError("timing-note must be a non-empty string")
@@ -404,8 +412,15 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
             )
 
     merged_entries = sorted(bridge_entries + scanned_entries, key=lambda e: e["id"])
+    suite_ids = {entry["id"] for entry in bridge_entries if entry.get("kind") == "suite"}
     for item in merged_entries:
         _validate_entry_timing(item, root_path)
+        if "suite" in item and item["suite"] not in suite_ids:
+            raise ScanError(f"{item['source']}: unknown parent suite {item['suite']!r}")
+        if "suite" in item and not re.fullmatch(
+            r"qemutests/serial_case_[a-z][a-z0-9_]*\.py", item["source"]
+        ):
+            raise ScanError(f"{item['source']}: serial cases belong in qemutests/serial_case_<name>.py")
     catalog = {
         "schema_version": 2,
         "entries": merged_entries,

@@ -1,5 +1,7 @@
 # ── Framework Subsystem Host Tests (spec §5) ───────────────────
 
+# A fixture-only test needs no extra objects beyond its own translation unit.
+LINK_GROUP_standalone :=
 
 
 

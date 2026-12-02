@@ -5,6 +5,7 @@
  * timing: strict
  * tier: pr
  * link: sched-exec
+ * scenarios: [sched.exec.image_replace]
  */
 #include "test_framework.h"
 #include <arch/exec.h>

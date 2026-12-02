@@ -561,6 +561,7 @@ $(TEST_BLD)/test_libc_integer.elf: $(TEST_BLD)/test_libc_integer.o \
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-libc-integer
+$(TEST_BLD)/test_libc_integer.elf: | $(TEST_BLD)/strtox_oracle
 test-libc-integer: $(TEST_BLD)/test_libc_integer.elf $(TEST_BLD)/strtox_oracle
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
@@ -622,6 +623,7 @@ $(TEST_BLD)/test_libc_float_parse.elf: $(TEST_BLD)/test_libc_float_parse.o \
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-libc-float-parse
+$(TEST_BLD)/test_libc_float_parse.elf: | $(TEST_BLD)/floatscan_oracle
 test-libc-float-parse: $(TEST_BLD)/test_libc_float_parse.elf $(TEST_BLD)/floatscan_oracle
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
@@ -678,6 +680,7 @@ $(TEST_BLD)/test_libc_scan.elf: $(TEST_BLD)/test_libc_scan.o \
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-libc-scan
+$(TEST_BLD)/test_libc_scan.elf: | $(TEST_BLD)/scanf_oracle
 test-libc-scan: $(TEST_BLD)/test_libc_scan.elf $(TEST_BLD)/scanf_oracle
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
@@ -769,6 +772,7 @@ $(TEST_BLD)/test_libc_time.elf: $(TEST_BLD)/test_libc_time.o \
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-libc-time
+$(TEST_BLD)/test_libc_time.elf: | $(TEST_BLD)/time_oracle
 test-libc-time: $(TEST_BLD)/test_libc_time.elf $(TEST_BLD)/time_oracle
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \

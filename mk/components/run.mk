@@ -805,6 +805,12 @@ test-host: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	python3 tools/tests/check_ptls_fixture.py --selftest
 	python3 tools/tests/test_kernel_headers.py
 	python3 tools/tests/test_cursor_icon.py
+
+.PHONY: test-host-case
+test-host-case: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
+	$(call require_capability,rootfs)
+	@$(call os01_submake,hosttests,run-selected HOST_TEST_BINARIES="$(HOST_TEST_BINARIES)" HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
+
 test-pmm-boot-reservation:
 	python3 qemutests/pmm_boot_reservation_test.py
 
@@ -1403,7 +1409,13 @@ SYSTEST_TIMEOUT ?= 120
 
 test-qemu: SUITE ?= phase-0
 test-qemu: SUITE := $(SUITE)
+test-qemu: export OS01_QEMU_CASE := $(OS01_QEMU_CASE)
 ifneq ($(filter test-qemu,$(MAKECMDGOALS)),)
+ifneq ($(strip $(OS01_QEMU_CASE)),)
+ifneq ($(SUITE),phase-0)
+$(error OS01_QEMU_CASE requires SUITE=phase-0)
+endif
+endif
 ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS)),)
 $(error ERROR: SUITE must be one of: $(TEST_QEMU_SUITE_IDS), got '$(SUITE)')
 endif
@@ -1492,7 +1504,8 @@ test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	  set -e; \
 	  image="$(TEST_QEMU_IMG_$(SUITE))"; \
 	  matrix="$(strip $(QEMU_SMP_MATRIX))"; \
-	  if [ -n "$$matrix" ]; then \
+	  run_dir=; \
+	  if [ -n "$$matrix" ] || [ -n "$$OS01_QEMU_CASE" ]; then \
 	    run_dir=$$(mktemp -d "$$(dirname -- "$$image")/.qemu-smp.XXXXXX"); \
 	    trap 'rm -f -- "$$run_dir"/smp-*.img; rmdir -- "$$run_dir"' EXIT; \
 	    trap 'exit 130' INT; \
@@ -1500,9 +1513,11 @@ test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	  fi; \
 	  for cpus in $${matrix:-default}; do \
 	    disk="$$image"; \
-	    if [ -n "$$matrix" ]; then \
+	    if [ -n "$$run_dir" ]; then \
 	      disk="$$run_dir/smp-$$cpus.img"; \
 	      cp --reflink=auto --sparse=always -- "$$image" "$$disk"; \
+	    fi; \
+	    if [ -n "$$matrix" ]; then \
 	      export QEMU_SMP="$$cpus"; \
 	      echo "  [test-qemu] $(SUITE) @ $$cpus CPU(s)"; \
 	    fi; \
@@ -1513,11 +1528,12 @@ test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	    FB_RESOLUTION_TEST="$(FB_RESOLUTION_TEST)" \
 	    TERMINAL_PRESENT_BASELINE_LOG="$(TERMINAL_PRESENT_BASELINE_LOG)" \
 	    OS01_BUILD_DIR="$(abspath $(BUILD_DIR))" \
+	    OS01_PROFILE="$(PROFILE)" \
 	    OS01_RESOLUTION_RESULT_DIR="$(abspath $(BUILD_DIR)/test-results/resolution)" \
 	    SYSTEST_CASE="$(CASE)" \
 	    SYSTEST_TIMEOUT="$(SYSTEST_TIMEOUT)" \
 	    python3 qemutests/run_test.py $(SUITE) || exit $$?; \
-	    if [ -n "$$matrix" ]; then rm -f -- "$$disk"; fi; \
+	    if [ -n "$$run_dir" ]; then rm -f -- "$$disk"; fi; \
 	  done; \
 	fi
 

@@ -140,6 +140,25 @@ OS01 实行多层防护策略，每一层有明确的证明目标与局限性，
 
 ## 8. 生成式测试目录与派发表（2026-11-14 闭环）
 
+### 本地编写与执行
+
+从仓库内运行 `tools/tests/os01-test`。CLI 只依赖 Python 3 标准库。
+
+```sh
+tools/tests/os01-test list --layer host --subsystem fs
+tools/tests/os01-test show drivers.usb.boot.readonly
+tools/tests/os01-test new host ext2_sparse_read --like test_ext2_bmap
+tools/tests/os01-test new qemu init_banner --suite phase-0
+make regen-test-catalog
+tools/tests/os01-test check
+tools/tests/os01-test run test_ext2_bmap
+tools/tests/os01-test run phase-0.init-pid1
+```
+
+宿主骨架从 `--like` 继承子系统、链接组和可用的 mock / 隔离设置。接着填写断言和测试专用 fixture。QEMU 串口骨架支持 `phase-0`，在 `COMPLETION` 中填写完成标记，在 `check_evidence(text)` 中返回失败原因列表，空列表表示证据成立。共享 runner 负责截止时间、进程清理、panic 检查和归档。串口子用例通过自己的 ID 单独执行，复用父 suite 的构建配置和每次运行的私有镜像。两个骨架的占位断言默认失败。
+
+`run` 按目录 ID 执行。使用场景 ID 时，`show` 会列出对应的入口和执行粒度。宿主单测只构建选中二进制及其依赖。QEMU suite 沿用其顶层 Make 入口。`--dry-run` 只打印计划执行的命令。`list`、`show` 和 `run` 支持 `--json`，实际执行的命令、退出码和输出记录在 `test-results/os01-test/` 下的当次目录。
+
 > 规范 [2026-11-14-test-framework-design.md](../superpowers/specs/2026-11-14-test-framework-design.md)，
 > 计划 [2026-11-14-test-framework-redesign.md](../superpowers/plans/2026-11-14-test-framework-redesign.md)。
 > 闭环记录见 `docs/changelog.md` 2026-11-14 条目。
@@ -151,7 +170,7 @@ OS01 实行多层防护策略，每一层有明确的证明目标与局限性，
 
 | 产物 | 内容 |
 |------|------|
-| `config/test-catalog.json` | `schema_version=2`，346 条 entry（`host_test` 227 + `suite` 41 + 78 条 legacy 桥条目）+ 9 条 `ignored` |
+| `config/test-catalog.json` | `schema_version=2`，合并源码元数据、legacy 桥条目及忽略清单 |
 | `mk/generated/test-dispatch.mk` | SUITE ID 表 + 每个 SUITE 的 flavor 与镜像映射 |
 | `mk/generated/test-harness-modules.mk` | harness 模块清单（点分模块路径） |
 | `mk/generated/test-link-rules.mk` | 宿主测试的链接规则（按元数据驱动，`ext2_bmap` 作为模板） |

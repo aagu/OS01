@@ -5,7 +5,7 @@
  * timing: strict
  * tier: pr
  * link: ext2-bcache
- * scenarios: []
+ * scenarios: [fs.ext2.bcache_chain]
  */
 /*
  * test_ext2_bcache_chain.c — Full VFS + ext2 + blockdev + bcache host chain.

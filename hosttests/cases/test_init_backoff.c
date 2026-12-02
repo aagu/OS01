@@ -5,7 +5,7 @@
  * timing: strict
  * tier: pr
  * link: init-backoff
- * scenarios: []
+ * scenarios: [sched.init.restart_backoff]
  */
 #include "test_framework.h"
 #include <string.h>

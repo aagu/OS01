@@ -1312,6 +1312,135 @@
       }
     },
     {
+      "id": "sched.fork.orchestration",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "fork",
+      "trigger": "host fixture drives native and Linux ABI forks and injects failures at the orchestration boundaries",
+      "assertions": [
+        "successful forks prepare and publish the child for both ABIs",
+        "failed forks discard prepared resources and release pins exactly once"
+      ],
+      "failure_modes": [
+        "child is published after a failed preparation",
+        "failure cleanup loses or repeats a discard or unpin"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sched_fork.c",
+        "selector": "test_sched_fork",
+        "evidence": "host fixture reports all registered cases passing"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Injects scheduler fork orchestration failures at host fixture boundaries"
+      }
+    },
+    {
+      "id": "fs.ext2.bcache_chain",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "ext2",
+      "trigger": "host fixture mounts ext2 on a RAM disk through VFS, blockdev, and bcache",
+      "assertions": [
+        "indirect data survives write, sync, and remount",
+        "injected read I/O errors are returned and reads recover"
+      ],
+      "failure_modes": [
+        "lost data across remount",
+        "swallowed or persistent read failure"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_ext2_bcache_chain.c",
+        "selector": "test_ext2_bcache_chain",
+        "evidence": "host fixture reports all registered cases passing"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Exercises the production filesystem and buffer cache together"
+      }
+    },
+    {
+      "id": "sched.init.restart_backoff",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "init",
+      "trigger": "host fixture drives the init restart policy with synthetic timestamps",
+      "assertions": [
+        "short-lived processes back off exponentially up to the cap",
+        "a stable run resets the penalty"
+      ],
+      "failure_modes": [
+        "rapid restart loop",
+        "restart delay remains elevated after a stable run"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_init_backoff.c",
+        "selector": "test_init_backoff",
+        "evidence": "host fixture reports all registered cases passing"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Drives the init restart policy without booting a guest"
+      }
+    },
+    {
+      "id": "sched.exec.image_replace",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "exec",
+      "trigger": "host fixture exercises image replacement with a pinned reader and injected preparation failures",
+      "assertions": [
+        "successful exec publishes the new image while the old mm remains pinned",
+        "failed exec preserves the original process state"
+      ],
+      "failure_modes": [
+        "premature mm release",
+        "partial image replacement on failure"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sched_exec.c",
+        "selector": "test_sched_exec",
+        "evidence": "host fixture reports all registered cases passing"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Verifies host-visible lifetime and rollback invariants at the exec boundary"
+      }
+    },
+    {
+      "id": "boot.init.pid1_handoff",
+      "owner": "qemu_e2e",
+      "component": "boot",
+      "behavior": "init",
+      "trigger": "x86_64 firmware boots the phase-0 image and starts guest init",
+      "assertions": [
+        "the OS01 PID 1 banner precedes the running-as-PID-1 marker"
+      ],
+      "failure_modes": [
+        "missing PID 1 marker or banner",
+        "kernel panic or early exit during observation"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/serial_case_init_pid1.py",
+        "selector": "phase-0.init-pid1",
+        "evidence": "serial evidence and the case RunReport show PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Runs the PID 1 handoff assertion independently using phase-0 boot inputs"
+      }
+    },
+    {
       "id": "memory.foundational.primitives",
       "owner": "host",
       "component": "memory",
