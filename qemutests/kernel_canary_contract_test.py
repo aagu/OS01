@@ -2,6 +2,16 @@
 """Focused Make-contract tests for the destructive kernel canary variant."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "kernel_canary_contract_test",
+    "layer": "static",
+    "subsystem": "kernel",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-kernel-canary-contract",
+}
+
 
 import subprocess
 from pathlib import Path

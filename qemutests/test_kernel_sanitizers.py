@@ -24,6 +24,16 @@ two QEMU boots, so plain host-side CI does not pay for it by default;
 `make test-kernel-sanitizers` sets the variable.
 """
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_kernel_sanitizers",
+    "layer": "contract",
+    "subsystem": "kernel",
+    "timing": "strict",
+    "tier": "nightly",
+    "scenarios": [],
+    "entrypoint": "test-kernel-sanitizers-contract",
+}
+
 
 import os
 import signal

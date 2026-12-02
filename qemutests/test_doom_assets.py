@@ -8,6 +8,16 @@ Covers:
   - T2: (extended in T2) rootfs integration, stamp stability, and provenance tracking.
 """
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_doom_assets",
+    "layer": "contract",
+    "subsystem": "games",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-doom-assets",
+}
+
 
 import hashlib
 import os

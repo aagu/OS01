@@ -2,6 +2,16 @@
 """Audit stack-canary guard relocation and failure-call code generation."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "stack_canary_audit",
+    "layer": "static",
+    "subsystem": "kernel",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-stack-canary-audit",
+}
+
 
 import argparse
 import subprocess

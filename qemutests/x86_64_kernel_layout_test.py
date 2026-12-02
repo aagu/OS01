@@ -4,6 +4,16 @@
 Catches orphan large-model sections beyond _end (PMM overwrites globals),
 and code/rodata omitted from the boundaries used for page permissions.
 """
+TEST_MANIFEST = {
+    "id": "x86_64_kernel_layout_test",
+    "layer": "static",
+    "subsystem": "memory",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-kernel-layout",
+}
+
 import argparse
 import re
 import subprocess

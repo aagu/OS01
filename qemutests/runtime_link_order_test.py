@@ -1,3 +1,13 @@
+TEST_MANIFEST = {
+    "id": "runtime_link_order_test",
+    "layer": "static",
+    "subsystem": "runtime",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-runtime-link-order",
+}
+
 #!/usr/bin/env python3
 import os
 import subprocess

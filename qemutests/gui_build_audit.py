@@ -2,6 +2,16 @@
 """Audit LVGL build and assertion configurations for OS01 GUI."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "gui_build_audit",
+    "layer": "static",
+    "subsystem": "gui",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-gui-build-audit",
+}
+
 
 import argparse
 import json

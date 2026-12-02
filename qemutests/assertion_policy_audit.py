@@ -14,6 +14,16 @@ Fail-closed:
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "assertion_policy_audit",
+    "layer": "static",
+    "subsystem": "test-framework",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-assertion-policy",
+}
+
 
 import argparse
 import ast

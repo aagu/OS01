@@ -62,6 +62,16 @@ aarch64:
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "intr_dispatch_audit",
+    "layer": "static",
+    "subsystem": "intr",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-intr-dispatch-audit",
+}
+
 
 import argparse
 import re

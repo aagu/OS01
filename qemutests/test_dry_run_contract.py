@@ -6,6 +6,16 @@ or touch build artifacts.
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_dry_run_contract",
+    "layer": "contract",
+    "subsystem": "build",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-contract",
+}
+
 
 import os
 from pathlib import Path

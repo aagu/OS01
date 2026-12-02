@@ -24,6 +24,33 @@ VALID_LAYERS = frozenset({
     "harness",
 })
 VALID_TIMINGS = frozenset({"strict", "tolerant"})
+# Execution metadata.  ``entrypoint`` is the Make target (plus its
+# arguments) that runs the case and ``profile`` the build profile it
+# needs — both are usable by any non-host layer.  The remaining fields
+# describe HOW a *suite* is dispatched (capability / cpu matrix / image
+# policy / ...) and are required exactly when ``kind: suite`` is
+# declared.  These replace the legacy suite rows that used to live in
+# config/test-bridge.json — the bridge only shrinks.
+SUITE_FIELDS = (
+    "capability",
+    "variant",
+    "cpus",
+    "memory_mib",
+    "timeout_s",
+    "image_policy",
+    "resource",
+    "prepare_target",
+    "run_target",
+)
+OPTIONAL_SUITE_FIELDS = ("flavor", "image_var", "runner_module")
+SUITE_INT_FIELDS = frozenset({"memory_mib", "timeout_s"})
+# Fields whose empty value is meaningful: the suite declares that NO
+# dedicated prepare/run Make target exists for it.
+SUITE_MAY_BE_EMPTY_FIELDS = frozenset({"prepare_target", "run_target"})
+# The only kind a scanned manifest may declare.  ``suite`` marks a
+# dispatch root that owns a Make entrypoint; every other layer is a
+# plain case.
+VALID_KINDS = frozenset({"suite"})
 TOLERANT_ALLOWLIST = frozenset({
     "terminal-present",
     "gui",
@@ -47,7 +74,10 @@ ALLOWED_FIELDS = frozenset({
     "suite",
     "scenarios",
     "source",
-})
+    "kind",
+    "entrypoint",
+    "profile",
+}) | frozenset(SUITE_FIELDS) | frozenset(OPTIONAL_SUITE_FIELDS)
 
 _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
 _PY_HEADER_RE = re.compile(r"^\s*#\s*@os01-test\s*$")
@@ -107,7 +137,7 @@ def _parse_py_hash_block(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _parse_py_dict_manifest(text: str) -> dict[str, Any] | None:
+def _parse_py_dict_manifest(text: str) -> list[dict[str, Any]] | None:
     if "TEST_MANIFEST" not in text:
         return None
     try:
@@ -128,10 +158,14 @@ def _parse_py_dict_manifest(text: str) -> dict[str, Any] | None:
             try:
                 parsed = ast.literal_eval(value_node)
             except (ValueError, SyntaxError) as exc:
-                raise ManifestError(f"TEST_MANIFEST must be a literal dict: {exc}") from exc
-            if not isinstance(parsed, dict):
-                raise ManifestError("TEST_MANIFEST must evaluate to a dict")
-            return parsed
+                raise ManifestError(
+                    f"TEST_MANIFEST must be a literal dict or list of dicts: {exc}"
+                ) from exc
+            if isinstance(parsed, dict):
+                return [parsed]
+            if isinstance(parsed, list) and all(isinstance(item, dict) for item in parsed):
+                return list(parsed)
+            raise ManifestError("TEST_MANIFEST must evaluate to a dict or a list of dicts")
     return None
 
 
@@ -202,6 +236,65 @@ def _validate_manifest(raw: dict[str, Any]) -> dict[str, Any]:
         "isolation": isolation,
         "scenarios": _normalize_scenarios(raw.get("scenarios")),
     }
+    # Execution metadata.
+    kind = raw.get("kind")
+    if kind is not None:
+        if not isinstance(kind, str) or kind not in VALID_KINDS:
+            raise ManifestError(
+                f"invalid kind {kind!r}; expected one of {sorted(VALID_KINDS)}"
+            )
+        entry["kind"] = kind
+    for field in ("profile", "entrypoint"):
+        if field in raw and raw[field] is not None:
+            value = raw[field]
+            if not isinstance(value, str) or not value.strip():
+                raise ManifestError(f"{field} must be a non-empty string")
+            entry[field] = value.strip()
+
+    # Suite rows — validated as a group so a half-declared suite can
+    # never reach the catalog.
+    if kind == "suite":
+        missing = [f for f in SUITE_FIELDS if f not in raw]
+        if "entrypoint" not in entry:
+            missing.append("entrypoint")
+        if missing:
+            raise ManifestError(
+                f"suite {test_id!r} is missing required field(s): {missing}"
+            )
+        for field in SUITE_FIELDS:
+            value = raw[field]
+            if field in SUITE_INT_FIELDS:
+                if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                    raise ManifestError(
+                        f"suite {test_id!r} field {field!r} must be a positive integer"
+                    )
+                entry[field] = value
+            elif not isinstance(value, str):
+                raise ManifestError(
+                    f"suite {test_id!r} field {field!r} must be a string"
+                )
+            elif field in SUITE_MAY_BE_EMPTY_FIELDS:
+                # prepare_target / run_target name the Make targets that
+                # prepare and run the suite; a suite driven entirely by
+                # its entrypoint leaves them empty on purpose.
+                entry[field] = value.strip()
+            elif not value.strip():
+                raise ManifestError(
+                    f"suite {test_id!r} field {field!r} must be a non-empty string"
+                )
+            else:
+                entry[field] = value.strip()
+        for field in OPTIONAL_SUITE_FIELDS:
+            if field in raw and raw[field] is not None:
+                value = raw[field]
+                if not isinstance(value, str):
+                    raise ManifestError(
+                        f"suite {test_id!r} field {field!r} must be a string"
+                    )
+                # An empty override is meaningful: the key's PRESENCE tells
+                # the generator to emit the variable, the value says what
+                # the suite overrides (empty = no override).
+                entry[field] = value.strip()
     if "mock" in raw and raw["mock"] is not None:
         if not isinstance(raw["mock"], str) or not raw["mock"].strip():
             raise ManifestError("mock must be a non-empty string")
@@ -247,16 +340,30 @@ def _validate_entry_timing(entry: dict[str, Any], root_path: Path) -> None:
             )
 
 
+def parse_manifests(text: str) -> list[dict[str, Any]]:
+    """Parse every @os01-test manifest carried by one source file.
+
+    A file may declare a single manifest (the usual case) or a list of
+    them via ``TEST_MANIFEST = [...]`` — the suite table uses the list
+    form because one runner dispatches many suites.
+    """
+    raw_manifests = _parse_py_dict_manifest(text)
+    if raw_manifests is None:
+        raw_manifests = []
+        c_block = _parse_c_block(text)
+        if c_block is not None:
+            raw_manifests = [c_block]
+        else:
+            py_block = _parse_py_hash_block(text)
+            if py_block is not None:
+                raw_manifests = [py_block]
+    return [_validate_manifest(raw) for raw in raw_manifests]
+
+
 def parse_manifest(text: str) -> dict[str, Any] | None:
-    """Parse @os01-test C/Python comment block or TEST_MANIFEST dict from source text."""
-    raw = _parse_py_dict_manifest(text)
-    if raw is None:
-        raw = _parse_c_block(text)
-    if raw is None:
-        raw = _parse_py_hash_block(text)
-    if raw is None:
-        return None
-    return _validate_manifest(raw)
+    """Parse the first @os01-test manifest in source text (single-manifest callers)."""
+    manifests = parse_manifests(text)
+    return manifests[0] if manifests else None
 
 
 def _load_bridge(root_path: Path, bridge_path: str | None) -> tuple[set[str], set[str]]:
@@ -317,11 +424,12 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
         for path in sorted(host_dir.glob("test_*.c")):
             rel = path.relative_to(root_path).as_posix()
             try:
-                manifest = parse_manifest(path.read_text(encoding="utf-8"))
+                manifests = parse_manifests(path.read_text(encoding="utf-8"))
             except ManifestError as exc:
                 raise ScanError(f"{rel}: {exc}") from exc
-            if manifest is not None:
-                _record(manifest, rel)
+            if manifests:
+                for manifest in manifests:
+                    _record(manifest, rel)
             elif rel not in bridge_sources:
                 raise ScanError(f"unregistered host test without @os01-test or bridge entry: {rel}")
 
@@ -331,11 +439,12 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
         for path in sorted(qemu_dir.glob("*.py")):
             rel = path.relative_to(root_path).as_posix()
             try:
-                manifest = parse_manifest(path.read_text(encoding="utf-8"))
+                manifests = parse_manifests(path.read_text(encoding="utf-8"))
             except ManifestError as exc:
                 raise ScanError(f"{rel}: {exc}") from exc
-            if manifest is not None:
-                _record(manifest, rel)
+            if manifests:
+                for manifest in manifests:
+                    _record(manifest, rel)
             elif path.name.startswith("test_"):
                 if rel not in bridge_sources and rel not in ignored_sources:
                     raise ScanError(
@@ -348,11 +457,12 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
         for path in sorted(ks_dir.glob("test_*.c")):
             rel = path.relative_to(root_path).as_posix()
             try:
-                manifest = parse_manifest(path.read_text(encoding="utf-8"))
+                manifests = parse_manifests(path.read_text(encoding="utf-8"))
             except ManifestError as exc:
                 raise ScanError(f"{rel}: {exc}") from exc
-            if manifest is not None:
-                _record(manifest, rel)
+            if manifests:
+                for manifest in manifests:
+                    _record(manifest, rel)
 
     return entries
 
@@ -412,7 +522,10 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
             )
 
     merged_entries = sorted(bridge_entries + scanned_entries, key=lambda e: e["id"])
-    suite_ids = {entry["id"] for entry in bridge_entries if entry.get("kind") == "suite"}
+    # A suite parent may live in the legacy bridge OR in a scanned
+    # manifest — the phase-0 serial cases point at the scanned suite
+    # table, so the id set must span the merged catalog.
+    suite_ids = {entry["id"] for entry in merged_entries if entry.get("kind") == "suite"}
     for item in merged_entries:
         _validate_entry_timing(item, root_path)
         if "suite" in item and item["suite"] not in suite_ids:

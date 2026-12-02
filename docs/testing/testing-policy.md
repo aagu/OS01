@@ -207,7 +207,8 @@ parse-time 校验，缺失生成片段即硬错误。
 
 ### 8.4 legacy 桥只减不增
 
-`config/test-bridge.json` 收录历史条目（268 条），供尚未迁移的旧引用继续解析。
+`config/test-bridge.json` 收录历史条目，**当前只剩 227 条宿主条目**——QEMU suite 与
+`qemutests/` 下的模块都已迁到 `@os01-test` 源码元数据，桥里不再有任何 suite 行。
 **桥只减不增**——新测试必须直接进 `@os01-test` 元数据，不得再往桥里加。
 
 ### 8.5 共享测试设施
@@ -275,6 +276,30 @@ make test-flake-report MERGE=<downloaded fragment> UPDATE_LEDGER=1
 | 本地日常 | `make test`：完整宿主回归、目录漂移、框架退出码及断言规范检查。调试单个子系统优先用定点目标；涉及客体行为时另跑对应套件。 |
 | PR / 推送 | 框架回归及独立目录漂移检查；x86 宿主和静态审计、`phase-0` / `systest` 各跑 1/2 核、内核自测跑 8 核；AArch64 SMP 冒烟。会执行清理的构建契约留在独立 job。 |
 | 夜间 / 手动 | 加跑 `full-matrix`：x86 `phase-0` / `systest` 各跑 1/2/4/8 核，并保留 RAM、设备和故障套件。夜间 syscall 基础超时仍为 240 秒；重试仅限日程的宽容白名单。 |
+
+### 8.9 suite 表与执行入口
+
+**suite 表是一等元数据。** `qemutests/suites.py` 用 `TEST_MANIFEST = [...]` 承载全部
+QEMU suite 的派发元数据（profile / capability / cpu 矩阵 / 镜像策略 / Make 入口），
+由 `tools/tests/scan_tests.py` 扫描后生成 `mk/generated/test-dispatch.mk` 与
+`config/test-ci-schedule.json`。一个文件可以声明多条 manifest（列表形式），一个
+runner 派发多个 suite 时不必拆散元数据。
+
+**manifest 的执行字段。** 除 `host` 层外，每条记录可用下列字段说明「怎么跑」：
+
+| 字段 | 含义 |
+|---|---|
+| `kind: suite` | 该记录是一条派发根，拥有自己的 Make 入口；同时必须给出下表的 suite 字段 |
+| `entrypoint` | 运行该用例的 Make 目标（可带参数），CLI 拼成 `make PROFILE=<p> <entrypoint>` |
+| `profile` | 该用例要求的构建 profile；与 `--profile` 冲突时直接报错 |
+
+`kind: suite` 额外要求 `capability` / `variant` / `cpus` / `memory_mib` / `timeout_s` /
+`image_policy` / `resource` / `prepare_target` / `run_target`，可选
+`flavor` / `image_var` / `runner_module`。缺一半的 suite 会被 fail-closed 拒绝。
+
+**harness 层自带执行入口。** `layer: harness` 的记录是框架回归里的 unittest 模块，
+CLI 直接按 `source` 推出单模块入口（`make test-harness HARNESS_MODULE=<模块>`），
+不需要在 manifest 里重复写 `entrypoint`。
 
 **保留的测试桩。** 宿主侧优先替换硬件边界或用链接包装注入，不给普通内核新增可切换的测试状态。
 `dcache_test_set_gen()` 保留用于正常测试不可达的计数器溢出；宿主平台兼容分支也有独立用途。

@@ -8,6 +8,16 @@ limit using an explicit baseline ceiling to prevent regressions.
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "stack_frame_audit",
+    "layer": "static",
+    "subsystem": "build",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-stack-frame-audit",
+}
+
 
 import argparse
 from pathlib import Path

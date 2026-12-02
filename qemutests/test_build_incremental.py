@@ -6,6 +6,16 @@ isolation, and atomic receipt publishing.
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_build_incremental",
+    "layer": "contract",
+    "subsystem": "build",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-contract",
+}
+
 
 import os
 from pathlib import Path

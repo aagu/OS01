@@ -6,6 +6,16 @@ Enforces uniqueness, valid profiles/capabilities, tier assignment, and resource 
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_catalog",
+    "layer": "contract",
+    "subsystem": "test-framework",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-catalog-check",
+}
+
 
 import argparse
 import json

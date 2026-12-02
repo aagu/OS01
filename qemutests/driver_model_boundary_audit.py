@@ -39,6 +39,16 @@ Exit status:
       stderr)
 """
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "driver_model_boundary_audit",
+    "layer": "static",
+    "subsystem": "drivers",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-driver-model-boundary",
+}
+
 
 import argparse
 import re

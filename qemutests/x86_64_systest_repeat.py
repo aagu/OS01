@@ -30,6 +30,17 @@ Run directly::
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "x86_64_systest_repeat",
+    "layer": "qemu_e2e",
+    "subsystem": "syscall",
+    "timing": "strict",
+    "tier": "nightly",
+    "scenarios": [],
+    "entrypoint": "test-syscall-repeat",
+    "profile": "x86_64-clang",
+}
+
 
 import argparse
 import hashlib

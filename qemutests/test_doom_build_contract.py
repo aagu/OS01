@@ -22,6 +22,16 @@ user sub-make, in an isolated BUILD_DIR, against the profile's leased
 sysroot generation.
 """
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_doom_build_contract",
+    "layer": "contract",
+    "subsystem": "games",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-doom-build-contract",
+}
+
 
 import os
 import json

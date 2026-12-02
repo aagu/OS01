@@ -7,6 +7,19 @@ SIGKILL, dup-close, and close-before-exec.
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    # Distinct from the host test test_display_owner (hosttests/cases/):
+    # this one is the QEMU end-to-end display-ownership runner.
+    "id": "test_display_owner_e2e",
+    "layer": "qemu_e2e",
+    "subsystem": "drivers",
+    "timing": "strict",
+    "tier": "nightly",
+    "scenarios": [],
+    "entrypoint": "test-display-owner-e2e",
+    "profile": "x86_64-clang",
+}
+
 
 import argparse
 import json

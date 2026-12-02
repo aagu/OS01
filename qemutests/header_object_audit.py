@@ -2,6 +2,16 @@
 """Audit that kernel headers contain no global object definitions or strong symbols."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "header_object_audit",
+    "layer": "static",
+    "subsystem": "build",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-header-object-audit",
+}
+
 
 import argparse
 import os

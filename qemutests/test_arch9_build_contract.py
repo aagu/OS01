@@ -21,6 +21,16 @@ Each test invokes `make -n` (dry-run) or `make --question` so the
 harness never rebuilds artifacts.
 """
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "test_arch9_build_contract",
+    "layer": "contract",
+    "subsystem": "build",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-contract",
+}
+
 
 import os
 import subprocess

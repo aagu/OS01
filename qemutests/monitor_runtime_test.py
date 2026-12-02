@@ -25,6 +25,16 @@ test-monitor-runtime`.
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "monitor_runtime_test",
+    "layer": "contract",
+    "subsystem": "monitor",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-monitor-runtime",
+}
+
 
 import argparse
 import subprocess

@@ -59,6 +59,12 @@ def execution(entry, entries, profile):
         return "binary", argv + ["test-host-case", f"HOST_TEST_BINARIES={binaries}"]
 
     entrypoint = suite.get("entrypoint")
+    if not entrypoint and layer == "harness":
+        # A harness entry IS a unittest module in the generated harness
+        # list, so its execution entry is that one module — no manifest
+        # field needed to point at it.
+        module = entry["source"][:-3].replace("/", ".")
+        entrypoint = f"test-harness HARNESS_MODULE={module}"
     if not entrypoint:
         return None, None
     if suite["id"] == "systest":
@@ -72,9 +78,15 @@ def execution(entry, entries, profile):
         word.startswith("-") or not TOKEN.fullmatch(word) for word in words
     ):
         raise ValueError(f"unsupported Make entrypoint for {test_id}: {entrypoint!r}")
+    if layer == "harness":
+        return "case", argv + words
     if suite is not entry:
         return "case", argv + words + [f"OS01_QEMU_CASE={test_id}"]
-    return "suite", argv + words
+    if entry.get("kind") == "suite":
+        return "suite", argv + words
+    # A single case with its own Make entrypoint (a static audit, a
+    # contract check, a standalone E2E runner) is not a suite.
+    return "case", argv + words
 
 
 def scaffold(root, kind, name, reference, entries=()):

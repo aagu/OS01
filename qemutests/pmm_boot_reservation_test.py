@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
 """Host regression for real PMM/slab initialization and physical-page ownership."""
+TEST_MANIFEST = {
+    "id": "pmm_boot_reservation_test",
+    "layer": "static",
+    "subsystem": "memory",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-pmm-boot-reservation",
+}
+
 import os
 from pathlib import Path
 import subprocess

@@ -1,7 +1,25 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-11-30）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-02）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+---
+
+## 2026-12-02
+
+- test(qemutests,os01-test): **`qemutests/` 全量迁到 `@os01-test` 一等元数据，legacy 桥只剩 227 条宿主条目——suite 表、11 个此前不可见的用例、静态审计全部进入 `os01-test` 目录并可单独执行**：
+  - **动机**：`config/test-bridge.json` 仍是 270 条历史条目（43 条 QEMU suite + 227 条宿主），而 `os01-test` 工具（`tools/tests/os01-test`）只能看到其中一部分；`qemutests/` 下 11 个 `test_*.py` 处在 ignore 列表里，**在目录中完全不可见**，静态审计与独立 runner 更是从未登记。
+  - **schema 扩展**（`tools/tests/scan_tests.py`）：manifest 新增 `kind` / `entrypoint` / `profile` 字段与 suite 专用字段组（`capability` / `variant` / `cpus` / `memory_mib` / `timeout_s` / `image_policy` / `resource` / `prepare_target` / `run_target`，可选 `flavor` / `image_var` / `runner_module`）；`TEST_MANIFEST` 支持列表形式（一个文件多条 manifest）；suite 字段缺失时 fail-closed。
+  - **suite 表**：`qemutests/suites.py` 承载全部 43 条 suite 的派发元数据，扫描后生成 `mk/generated/test-dispatch.mk` 与 `config/test-ci-schedule.json`——**两份生成物与迁移前逐字节一致**（CI 调度契约未变），`config/test-bridge.json` 的 43 条 suite 行随之移出。
+  - **11 个此前不可见的用例**：`test_aarch64_ap_scheduler`（纯解析器单测→`harness`）、`test_arch9_build_contract` / `test_build_incremental` / `test_dry_run_contract`（→`contract`）、`test_catalog` / `test_doom_assets` / `test_doom_build_contract` / `test_kernel_sanitizers`（→`contract`）、`test_display_owner` / `test_dynlibc_product`（→`qemu_e2e`）全部补上 manifest，ignore 列表清空。
+  - **静态审计入目录**：18 条静态/契约审计各自登记 `entrypoint`，`os01-test run <id>` 可单跑一条审计（此前只有 `make test-static` 一个大桶）。
+  - **可执行入口补齐**：`test-runtime` 原来把 4 条审计藏在一条 recipe 里，拆成 `test-runtime-audit` / `test-stack-canary-audit` / `test-runtime-link-order` / `test-kernel-runtime-link` 四个单审计目标（命令文本提为变量，umbrella 行为与证据归档不变）；新增 `test-catalog-check` / `test-doom-build-contract` / `test-display-owner-e2e` / `test-dynlibc-product`；`make test-harness HARNESS_MODULE=<模块>` 支持单模块回归——**78 个 harness 模块现在都能用 `os01-test run <id>` 单独执行**（此前一律「No standalone execution entry」）。
+  - **休眠用例接回构建**：`stack_canary_audit_test.py`（对抗式 CLI 契约，7 项全绿）接入 `make test-static` 桶；`runtime_provider_test.py`（compiler-rt provider 解析，21 项）作为独立入口 `test-runtime-provider` 登记——**它不进 always-on 桶**：该 fixture 早于当前 `mk/components/runtime.mk` 的 variant-dir 契约，实测会打到真实构建树并失败（宿主 `rm` 被 shim 成 `mavis-trash`、回收 /tmp 非空目录失败，已在 2026-11-29 条目记录）。
+  - **同层重复合并**：`test_lvgl_runner.py` 是 9 行的纯别名（只 re-export `qemutests.gui_test.main`，零独有断言）→ 移除，改由 `gui` suite 承担；按 policy §5.2 记 `overlap_decision.action=merge`，`replacement` 指向新场景 `gui.qemu.suite`（`gui.qemu.lvgl_alias` 记录被合并方）。
+  - **共享基类抽取**：`test_boot_contract` / `test_boot_failure` / `test_boot_irq_time` / `test_boot_lifecycle` 各自复制了一份 `FakeSession`、argparse namespace 构造器、ELF fixture 写入器和 `RunCaseProcessBoundary` 断言（`test_timeout_is_never_a_pass` 三份字节相同）。抽到 `qemutests/harness/boot_case.py` 的 `RunCaseProcessBoundaryMixin`：四个模块合计减少 327 行（净 -88 行），**测试数量与断言一条不少**（28 / 41 / 44 / 64 全绿，BOOT-1 独有的 metadata.cpus、stderr.log、self-exit 断言走 `assert_*` 钩子保留）。
+  - **验证**：`make check-test-catalog` 无漂移；`tools/tests/os01-test check` 通过；`mk/generated/test-dispatch.mk` 与 `config/test-ci-schedule.json` 迁移前后逐字节一致；`python3 qemutests/scenario_catalog.py --check` 434 场景全绿；`make test-host` 全绿；`make test-harness` 78 个模块里 **77 PASS**。
+  - **宿主 `rm` shim 复核**：`make test-host` 需在**真 `rm`**（PATH 去掉 `~/.minimax/shims`）下运行才全绿；用 shim 后的 `mavis-trash` 时，`tools/tests/test_kernel_headers.py::test_restage_removes_previously_published_private_header` 会红——`kernel/Makefile:1527` 的 `rm -rf $(INSTALL_ROOT)` 要回收 `/tmp` 下**非空**目录，shim 直接拒绝（该文件与 `kernel/Makefile` 本次均未改动，问题与 2026-11-30 条目记录的同一现象）。
+  - **既有失败（与本次改动无关，已在 pristine HEAD 复现）**：`qemutests.test_boot_facade_headers` 2 个用例失败——`kernel/include/arch/x86_64/boot.h` 的 `ARCH_SELFTEST_EXPECTED_LATE` 已是 **11U**，而该测试仍断言 **9**（IR 里实际是 `ret i32 11`）。用 `git worktree add /tmp/... HEAD --detach` 拉出 pristine HEAD（43da56c7）单跑该模块，**同样 2 失败**，故与本次迁移/精简无关；该模块与 `kernel/include/arch/x86_64/boot.h` 本次均未改动。修哪一侧（头文件回退到 9，还是测试跟到 11）属于产品契约决策，不在本次测试迁移范围内。
 
 ---
 

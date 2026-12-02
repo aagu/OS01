@@ -2,6 +2,16 @@
 """Behavior tests for compiler-runtime provider parsing and validation."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "runtime_provider_test",
+    "layer": "static",
+    "subsystem": "runtime",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-runtime-provider",
+}
+
 
 import os
 from pathlib import Path

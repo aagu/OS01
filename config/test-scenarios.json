@@ -9215,7 +9215,7 @@
         "layout-only builds never write the default build root"
       ],
       "failure_modes": [
-        "layout -D lost across the controlled sub-make boundary, generated linker script stale after A\u2192B\u2192A flips, or invalid configurations accepted"
+        "layout -D lost across the controlled sub-make boundary, generated linker script stale after A→B→A flips, or invalid configurations accepted"
       ],
       "primary": {
         "layer": "static",
@@ -9288,10 +9288,10 @@
       "behavior": "lma",
       "trigger": "make PROFILE=aarch64-clang test-aarch64 MODE=lma-layout",
       "assertions": [
-        "runner exits 0 with the default\u2192relocated\u2192default sequence completing in a private build root",
+        "runner exits 0 with the default→relocated→default sequence completing in a private build root",
         "each round's FAT contents match the published kernel.elf/BOOTAA64.EFI byte-for-byte and each ELF entry matches its configured base",
         "the relocated pairing boots once with kernel-side layout evidence for 0x42000000, boot-map OK, full M1/PRUNE/AP evidence and no M1 ZONE intersecting B",
-        "the restored default pairing boots once after the A\u2192B\u2192A cycle",
+        "the restored default pairing boots once after the A→B→A cycle",
         "the restored default FAT with the relocated kernel swapped in fails with the dedicated mismatch diagnostic, the generic loader failure and no kernel takeover",
         "the default build tree is byte-identical before and after; no new paths are created"
       ],
@@ -9307,7 +9307,7 @@
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Sole QEMU E2E acceptance of the configured UEFI boot block pairing, the A\u2192B\u2192A build isolation and the mixed-loader rejection"
+        "reason": "Sole QEMU E2E acceptance of the configured UEFI boot block pairing, the A→B→A build isolation and the mixed-loader rejection"
       }
     },
     {
@@ -9421,7 +9421,7 @@
         "shadow geometry single-sourced in kasan.h; slab poison hooks and the poison-arm gate present"
       ],
       "failure_modes": [
-        "Knob drifts off the whitelist or variant slugs stop re-keying \u2014 instrumented builds share objects with the normal build",
+        "Knob drifts off the whitelist or variant slugs stop re-keying — instrumented builds share objects with the normal build",
         "Runtime re-entering its own instrumentation, or low-VA accesses #GP in instrumented builds"
       ],
       "primary": {
@@ -10833,6 +10833,55 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Sole host contract test for AArch64 early page-table root registry migration preserving published M1 roots"
+      }
+    },
+    {
+      "id": "gui.qemu.suite",
+      "owner": "qemu_e2e",
+      "component": "gui",
+      "behavior": "qemu",
+      "trigger": "make test-qemu SUITE=gui boots the product image and drives the LVGL GUI suite",
+      "assertions": [
+        "the GUI suite boots the product image, drives the LVGL backend and archives its evidence"
+      ],
+      "failure_modes": [
+        "the GUI suite exits nonzero or its archived evidence is missing"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/gui_test.py",
+        "selector": "gui",
+        "evidence": "SUITE_EXIT_0_AND_ARCHIVED_RESULT"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU entry for the GUI suite; it absorbs the former test_lvgl_runner.py alias, which delegated 100% to this runner."
+      }
+    },
+    {
+      "id": "gui.qemu.lvgl_alias",
+      "owner": "qemu_e2e",
+      "component": "gui",
+      "behavior": "qemu",
+      "trigger": "python3 qemutests/test_lvgl_runner.py delegated straight to the GUI QEMU suite",
+      "assertions": [
+        "the delegated GUI suite runs and archives the same evidence as the GUI suite entry"
+      ],
+      "failure_modes": [
+        "the delegated GUI suite fails or its evidence is missing"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/test_lvgl_runner.py",
+        "selector": "gui",
+        "evidence": "SUITE_EXIT_0_AND_ARCHIVED_RESULT"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "merge",
+        "reason": "test_lvgl_runner.py was a 9-line alias that only re-exported qemutests.gui_test.main — it carried no assertion of its own, so its coverage is absorbed by the GUI suite entry.",
+        "replacement": "gui.qemu.suite"
       }
     }
   ]

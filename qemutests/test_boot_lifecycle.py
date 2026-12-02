@@ -27,10 +27,8 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -48,6 +46,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests import boot_lifecycle as bl  # noqa: E402
+from qemutests.harness.boot_case import RunCaseProcessBoundaryMixin  # noqa: E402
 
 
 # ── Synthetic stream helpers ────────────────────────────────────────
@@ -412,77 +411,8 @@ class CheckEvidenceFatal(unittest.TestCase):
 
 # ── Process-boundary tests (FakeSession) ────────────────────────────
 
-class FakeSession:
-    """Minimal ProcessSession stand-in driven by a canned stream."""
-
-    def __init__(self, stream: str, *, wait_matches: int = 1,
-                 observe_seconds: float | None = None,
-                 self_exit: bool = False):
-        self._stream = stream
-        self._wait_matches = wait_matches
-        self.argv: list[str] = []
-        self.run_dir: Path | None = None
-        self.timeout_s = 0.0
-        self.text = ""
-        self.returncode: int | None = None
-        self.stopped_by_runner = False
-        self.timed_out = False
-        self.deadline = float("inf")
-        self.observe_log: list[float] = []
-        self.stopped = False
-        self._self_exit = self_exit
-        self._observe_seconds_spy = observe_seconds
-
-    def start(self) -> None:
-        self.text = ""
-        if self.run_dir is not None:
-            # Mirror ProcessSession's incremental stdout/stderr logs.
-            (Path(self.run_dir) / "stdout.log").write_text(self._stream)
-            (Path(self.run_dir) / "stderr.log").write_text("")
-        if self._self_exit:
-            # QEMU exited on its own before producing anything more.
-            self.returncode = 0
-            self.text = self._stream
-            self._exited = True
-        self._cursor = 0
-
-    def _drain_all(self) -> None:
-        self.text = self._stream
-
-    def wait_for(self, predicate) -> str:
-        self._drain_all()
-        if not predicate(self.text[self._cursor:]):
-            self.timed_out = True
-        self._cursor = len(self.text)
-        return self.text
-
-    def observe(self, seconds: float) -> str:
-        self.observe_log.append(seconds)
-        return self.text
-
-    def stop(self) -> int | None:
-        self.stopped = True
-        if not self._self_exit:
-            # A live child is terminated by the runner.
-            self.stopped_by_runner = True
-            self.returncode = -15
-        # An already-exited child: stop() reaps it without a terminate.
-        return self.returncode
-
-    def close(self) -> None:
-        pass
 
 
-def _args(tmp: Path, case: str, cpus: int, stream: str, *,
-          self_exit: bool = False, timeout: float = 90.0):
-    import argparse
-    return argparse.Namespace(
-        case=case, cpus=cpus, timeout=timeout,
-        qemu="qemu-system-x86_64", firmware=str(tmp / "fw"),
-        image=str(tmp / "img"), kernel_elf=_write_elf(tmp, case),
-        log_dir=str(tmp / "run"), build_dir=None, profile="x86_64-clang",
-        _stream=stream, _self_exit=self_exit,
-    )
 
 
 _ELF_MARKERS = {
@@ -493,80 +423,45 @@ _ELF_MARKERS = {
 }
 
 
-def _write_elf(tmp: Path, case: str) -> str:
-    p = tmp / f"kernel-{case}.elf"
-    p.write_bytes(_ELF_MARKERS[case] + b"\x00")
-    return str(p)
 
 
-class RunCaseProcessBoundary(unittest.TestCase):
+class RunCaseProcessBoundary(RunCaseProcessBoundaryMixin, unittest.TestCase):
     """The runner owns the stop, observes >= 1 s after a fatal, and
-    archives raw output + result; weak evidence never passes."""
+    archives raw output + result; weak evidence never passes.
 
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="boot1-test-"))
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+    The shared contract lives in RunCaseProcessBoundaryMixin; this class
+    supplies the BOOT-1 cases, streams and ELF markers, plus the two
+    fields BOOT-1 records and the other runners do not.
+    """
 
-    def _run(self, case: str, cpus: int, stream: str, *,
-             self_exit: bool = False):
-        args = _args(self.tmp, case, cpus, stream, self_exit=self_exit)
-        session = FakeSession(stream, self_exit=self_exit)
+    RUNNER = bl
+    ELF_MARKERS = _ELF_MARKERS
+    TMP_PREFIX = "boot1-test-"
+    FATAL_CASE = "no-online"
+    FATAL_CPUS = 2
 
-        def factory(*, argv, run_dir, timeout_s):  # noqa: ARG001
-            session.argv = argv
-            session.run_dir = run_dir
-            session.timeout_s = timeout_s
-            return session
+    def normal_case_stream(self, cpus: int) -> str:
+        return normal_stream(cpus)
 
-        rc = bl.run_case(args, session_factory=factory)
-        return rc, session, args
-
-    def test_fatal_case_passes_and_archives(self) -> None:
-        stream = self._fatal_stream("no-online", "online")
-        rc, session, args = self._run("no-online", 2, stream)
-        self.assertEqual(rc, 0)
-        self.assertTrue(session.stopped, "runner must stop QEMU itself")
-        self.assertGreaterEqual(min(session.observe_log), 1.0)
-        run_dir = Path(args.log_dir)
-        self.assertTrue((run_dir / "stdout.log").is_file())
-        self.assertTrue((run_dir / "stderr.log").is_file())
-        metadata = json.loads((run_dir / "metadata.json").read_text())
-        self.assertEqual(metadata["result"], "PASS")
-        self.assertEqual(metadata["case"], "no-online")
-        self.assertEqual(metadata["cpus"], 2)
+    def fatal_case_stream(self) -> str:
+        return self._fatal_stream("no-online", "online")
 
     def _fatal_stream(self, case: str, stage: str) -> str:
         return "\n".join([variant_line(case), *BOOT_NOISE,
                           fatal_line(1, stage), boot3_line(stage)]) + "\n"
 
-    def test_normal_case_passes_and_archives(self) -> None:
-        stream = normal_stream(2)
-        rc, session, args = self._run("normal", 2, stream)
-        self.assertEqual(rc, 0)
-        self.assertTrue(session.stopped)
+    # ── BOOT-1 records two fields the shared contract does not require ──
+    def assert_normal_archived(self, session, args) -> None:
         metadata = json.loads((Path(args.log_dir) / "metadata.json").read_text())
         self.assertEqual(metadata["result"], "PASS")
 
-    def test_qemu_self_exit_is_weak_evidence(self) -> None:
-        stream = normal_stream(2)
-        rc, session, _ = self._run("normal", 2, stream, self_exit=True)
-        self.assertEqual(rc, 1)
+    def assert_self_exit_rejected(self, session) -> None:
         self.assertFalse(session.stopped_by_runner)
 
-    def test_timeout_is_never_a_pass(self) -> None:
-        # A stream that never satisfies the normal-case evidence.
-        rc, _, args = self._run("normal", 2, "hello world\n")
-        self.assertEqual(rc, 1)
-        metadata = json.loads((Path(args.log_dir) / "metadata.json").read_text())
-        self.assertEqual(metadata["result"], "FAIL")
+    def assert_fatal_archived(self, session, args, metadata) -> None:
+        self.assertTrue((Path(args.log_dir) / "stderr.log").is_file())
+        self.assertEqual(metadata["cpus"], 2)
 
-    def test_elf_identity_audit(self) -> None:
-        # A normal-case run against a FAULT ELF must fail the audit.
-        stream = normal_stream(2)
-        args = _args(self.tmp, "normal", 2, stream)
-        args.kernel_elf = _write_elf(self.tmp, "no-online")
-        rc = bl.run_case(args, session_factory=lambda **kw: FakeSession(stream))
-        self.assertEqual(rc, 2)
 
 
 # ── Build contract ──────────────────────────────────────────────────

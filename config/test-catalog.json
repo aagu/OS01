@@ -2,14 +2,16 @@
   "schema_version": 2,
   "entries": [
     {
-      "kind": "suite",
       "id": "aarch64-boot-contract",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=boot-contract",
       "capability": "uefi",
       "variant": "boot-contract",
       "cpus": "1,2,4",
@@ -17,13 +19,9 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-aarch64 MODE=boot-contract",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
       "id": "aarch64-boot-lma-layout",
@@ -38,14 +36,16 @@
       "source": "qemutests/aarch64_smp_test.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-gic-spi",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=gic-spi",
       "capability": "uefi",
       "variant": "selftest",
       "cpus": "2",
@@ -53,13 +53,9 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=gic-spi",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
       "id": "aarch64-lma-layout",
@@ -74,14 +70,16 @@
       "source": "qemutests/aarch64_lma_layout.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-m1-ap-bad-root",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=m1-ap-bad-root",
       "capability": "uefi",
       "variant": "m1-ap-bad-root",
       "cpus": "2",
@@ -89,23 +87,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=m1-ap-bad-root",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-m1-arena-exhaust",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=m1-arena-exhaust",
       "capability": "uefi",
       "variant": "m1-arena-exhaust",
       "cpus": "2",
@@ -113,23 +109,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=m1-arena-exhaust",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-m1-ram",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=m1-ram",
       "capability": "uefi",
       "variant": "m1-ram",
       "cpus": "2",
@@ -137,23 +131,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=m1-ram",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-m1-sparse",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=m1-sparse",
       "capability": "uefi",
       "variant": "m1-sparse",
       "cpus": "2",
@@ -161,23 +153,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=m1-sparse",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-m1-table-exhaust",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=m1-table-exhaust",
       "capability": "uefi",
       "variant": "m1-table-exhaust",
       "cpus": "2",
@@ -185,23 +175,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=m1-table-exhaust",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-m3-probe",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=m3-probe",
       "capability": "uefi",
       "variant": "selftest",
       "cpus": "2",
@@ -209,23 +197,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=m3-probe",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-no-ack",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=no-ack",
       "capability": "uefi",
       "variant": "no-ack",
       "cpus": "2",
@@ -233,23 +219,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=no-ack",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-sched",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=sched",
       "capability": "uefi",
       "variant": "sched",
       "cpus": "1,2,4,8",
@@ -257,23 +241,21 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=sched",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-sched-ap",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "tolerant",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=sched-ap",
       "capability": "uefi",
       "variant": "sched-ap",
       "cpus": "1,2,4,8",
@@ -281,23 +263,21 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=sched-ap",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-sched-ap-fatal",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner",
       "capability": "uefi",
       "variant": "sched-ap-fatal-owner",
       "cpus": "2",
@@ -305,23 +285,21 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-sched-tick",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=sched-tick",
       "capability": "uefi",
       "variant": "sched-tick",
       "cpus": "1,2,4,8",
@@ -329,23 +307,21 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=sched-tick",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-sched-wake",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=sched-wake",
       "capability": "uefi",
       "variant": "sched-wake",
       "cpus": "1,2,4,8",
@@ -353,13 +329,9 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=sched-wake",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
       "id": "aarch64-serror",
@@ -372,14 +344,16 @@
       "source": "qemutests/aarch64_serror.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-smp",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "pr",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=smp",
       "capability": "uefi",
       "variant": "selftest",
       "cpus": "1,2,4",
@@ -387,23 +361,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=smp",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "aarch64-sync-fault",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=sync-fault",
       "capability": "uefi",
       "variant": "sync-fault",
       "cpus": "2",
@@ -411,23 +383,21 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-aarch64 MODE=sync-fault",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "arch10-capacity",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "make CAPACITY_TEST=1 test-qemu SUITE=arch10-capacity",
       "capability": "rootfs",
       "variant": "arch10-capacity",
       "cpus": "1,2",
@@ -435,26 +405,35 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "make CAPACITY_TEST=1 test-qemu SUITE=arch10-capacity",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "CAPACITY_TEST=1",
       "image_var": "$(TEST_ARCH10_CAPACITY_IMAGE)",
-      "runner_module": "qemutests.arch10_capacity"
+      "runner_module": "qemutests.arch10_capacity",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "arch10_capacity_audit",
+      "layer": "static",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-arch10-capacity-audit",
+      "source": "qemutests/arch10_capacity_audit.py"
+    },
+    {
       "id": "arch6-fsstress",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "make ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress",
       "capability": "rootfs",
       "variant": "arch6-fsstress",
       "cpus": "4",
@@ -462,26 +441,35 @@
       "timeout_s": 180,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "make ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "ARCH6_FSSTRESS_TEST=1",
       "image_var": "$(TEST_ARCH6_FSSTRESS_IMAGE)",
-      "runner_module": "qemutests.arch6_fsstress"
+      "runner_module": "qemutests.arch6_fsstress",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "assertion_policy_audit",
+      "layer": "static",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-assertion-policy",
+      "source": "qemutests/assertion_policy_audit.py"
+    },
+    {
       "id": "boot-contract",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=boot-contract",
       "capability": "rootfs",
       "variant": "boot-contract",
       "cpus": "1,2,4",
@@ -489,25 +477,23 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=boot-contract",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)"
+      "image_var": "$(NORMAL_IMAGE)",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "boot-failure",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=boot-failure",
       "capability": "rootfs",
       "variant": "boot-failure",
       "cpus": "1,2,4",
@@ -515,25 +501,23 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=boot-failure",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)"
+      "image_var": "$(NORMAL_IMAGE)",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "boot-irq-time",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=boot-irq-time",
       "capability": "rootfs",
       "variant": "boot-irq-time",
       "cpus": "1,2,4,8",
@@ -541,25 +525,23 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=boot-irq-time",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)"
+      "image_var": "$(NORMAL_IMAGE)",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "boot-lifecycle",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=boot-lifecycle",
       "capability": "rootfs",
       "variant": "boot-lifecycle",
       "cpus": "1,2,4,8",
@@ -567,25 +549,23 @@
       "timeout_s": 90,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=boot-lifecycle",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)"
+      "image_var": "$(NORMAL_IMAGE)",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "boot-services",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=boot-services",
       "capability": "rootfs",
       "variant": "boot-services",
       "cpus": "1,2,4,8",
@@ -593,25 +573,23 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=boot-services",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)"
+      "image_var": "$(NORMAL_IMAGE)",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "doom",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=doom",
       "capability": "rootfs",
       "variant": "doom-test",
       "cpus": "1,2",
@@ -619,26 +597,24 @@
       "timeout_s": 240,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=doom",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "DOOM_TEST=1",
       "image_var": "$(TEST_DOOM_IMAGE)",
-      "runner_module": "qemutests.doom_test"
+      "runner_module": "qemutests.doom_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "driver-model",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=driver-model",
       "capability": "rootfs",
       "variant": "driver-model",
       "cpus": "1,2,4",
@@ -646,25 +622,34 @@
       "timeout_s": 180,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=driver-model",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)"
+      "image_var": "$(NORMAL_IMAGE)",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "driver_model_boundary_audit",
+      "layer": "static",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-driver-model-boundary",
+      "source": "qemutests/driver_model_boundary_audit.py"
+    },
+    {
       "id": "dynamic-smp",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=dynamic-smp",
       "capability": "rootfs",
       "variant": "selftest",
       "cpus": "16,65",
@@ -672,26 +657,24 @@
       "timeout_s": 240,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=dynamic-smp",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "KERNEL_SELFTEST=1",
       "image_var": "$(TEST_SELFTEST_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "dynamic-smp-product",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=dynamic-smp-product",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "16,65",
@@ -699,26 +682,24 @@
       "timeout_s": 300,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=dynamic-smp-product",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "gfx",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=gfx",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1",
@@ -726,26 +707,26 @@
       "timeout_s": 60,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=gfx",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "gui",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "tolerant",
       "tier": "nightly",
-      "scenarios": [],
+      "isolation": "none",
+      "scenarios": [
+        "gui.qemu.suite"
+      ],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=gui",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1,2",
@@ -753,26 +734,24 @@
       "timeout_s": 60,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=gui",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.gui_test"
+      "runner_module": "qemutests.gui_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "gui-desktop",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "tolerant",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=gui-desktop",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1",
@@ -780,16 +759,34 @@
       "timeout_s": 60,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=gui-desktop",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.gui_desktop_test"
+      "runner_module": "qemutests.gui_desktop_test",
+      "source": "qemutests/suites.py"
+    },
+    {
+      "id": "gui_build_audit",
+      "layer": "static",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-gui-build-audit",
+      "source": "qemutests/gui_build_audit.py"
+    },
+    {
+      "id": "header_object_audit",
+      "layer": "static",
+      "subsystem": "build",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-header-object-audit",
+      "source": "qemutests/header_object_audit.py"
     },
     {
       "id": "init-backoff",
@@ -802,14 +799,16 @@
       "source": "qemutests/test_init_backoff.py"
     },
     {
-      "kind": "suite",
       "id": "inittab-phase",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=inittab-phase",
       "capability": "rootfs",
       "variant": "inittab-test",
       "cpus": "1",
@@ -817,26 +816,24 @@
       "timeout_s": 60,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=inittab-phase",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "INITTAB_FILE=config/inittab.test",
       "image_var": "$(TEST_INITTAB_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "intr-x86",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=intr-x86",
       "capability": "rootfs",
       "variant": "intr-x86",
       "cpus": "1",
@@ -844,25 +841,34 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=intr-x86",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
-      "image_var": "$(BUILD_DIR)/image/intr-x86-fault-bp/disk.img"
+      "image_var": "$(BUILD_DIR)/image/intr-x86-fault-bp/disk.img",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "intr_dispatch_audit",
+      "layer": "static",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-intr-dispatch-audit",
+      "source": "qemutests/intr_dispatch_audit.py"
+    },
+    {
       "id": "kernel-selftest",
       "layer": "kernel_selftest",
       "subsystem": "general",
       "timing": "strict",
       "tier": "pr",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-kernel-selftest",
       "capability": "rootfs",
       "variant": "selftest",
       "cpus": "8",
@@ -870,23 +876,43 @@
       "timeout_s": 75,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-kernel-selftest",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "kernel_canary_contract_test",
+      "layer": "static",
+      "subsystem": "kernel",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-kernel-canary-contract",
+      "source": "qemutests/kernel_canary_contract_test.py"
+    },
+    {
+      "id": "kernel_runtime_link_test",
+      "layer": "static",
+      "subsystem": "runtime",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-kernel-runtime-link",
+      "source": "qemutests/kernel_runtime_link_test.py"
+    },
+    {
       "id": "monitor",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=monitor",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1,2,8",
@@ -894,26 +920,35 @@
       "timeout_s": 90,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=monitor",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.monitor_test"
+      "runner_module": "qemutests.monitor_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "monitor_runtime_test",
+      "layer": "contract",
+      "subsystem": "monitor",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-monitor-runtime",
+      "source": "qemutests/monitor_runtime_test.py"
+    },
+    {
       "id": "network",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=network",
       "capability": "rootfs",
       "variant": "nettest",
       "cpus": "1",
@@ -921,26 +956,24 @@
       "timeout_s": 60,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=network",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "OS01_NETTEST=1",
       "image_var": "$(TEST_NETTEST_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "phase-0",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "pr",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=phase-0",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1,2",
@@ -948,16 +981,12 @@
       "timeout_s": 60,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=phase-0",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
       "id": "phase-0.init-pid1",
@@ -971,6 +1000,17 @@
       ],
       "suite": "phase-0",
       "source": "qemutests/serial_case_init_pid1.py"
+    },
+    {
+      "id": "pmm_boot_reservation_test",
+      "layer": "static",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-pmm-boot-reservation",
+      "source": "qemutests/pmm_boot_reservation_test.py"
     },
     {
       "id": "qemutests.test_aarch64_el0_selftest",
@@ -1033,14 +1073,16 @@
       "source": "qemutests/test_serial_case.py"
     },
     {
-      "kind": "suite",
       "id": "resolution",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=resolution",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1",
@@ -1048,26 +1090,24 @@
       "timeout_s": 60,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=resolution",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(DISK_IMG)",
-      "runner_module": "test_resolution_switcher"
+      "runner_module": "test_resolution_switcher",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "resolution-fault",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution",
       "capability": "rootfs",
       "variant": "resolution-test",
       "cpus": "1",
@@ -1075,23 +1115,98 @@
       "timeout_s": 60,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
+      "id": "runtime_audit",
+      "layer": "static",
+      "subsystem": "runtime",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-runtime-audit",
+      "source": "qemutests/runtime_audit.py"
+    },
+    {
+      "id": "runtime_link_order_test",
+      "layer": "static",
+      "subsystem": "runtime",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-runtime-link-order",
+      "source": "qemutests/runtime_link_order_test.py"
+    },
+    {
+      "id": "runtime_provider_test",
+      "layer": "static",
+      "subsystem": "runtime",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-runtime-provider",
+      "source": "qemutests/runtime_provider_test.py"
+    },
+    {
+      "id": "stack_canary_audit",
+      "layer": "static",
+      "subsystem": "kernel",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-stack-canary-audit",
+      "source": "qemutests/stack_canary_audit.py"
+    },
+    {
+      "id": "stack_canary_audit_test",
+      "layer": "static",
+      "subsystem": "kernel",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-stack-canary-audit-cli",
+      "source": "qemutests/stack_canary_audit_test.py"
+    },
+    {
+      "id": "stack_frame_audit",
+      "layer": "static",
+      "subsystem": "build",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-stack-frame-audit",
+      "source": "qemutests/stack_frame_audit.py"
+    },
+    {
+      "id": "syscall_boundary_audit",
+      "layer": "static",
+      "subsystem": "syscall",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-syscall-boundary",
+      "source": "qemutests/syscall_boundary_audit.py"
+    },
+    {
       "id": "systest",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "pr",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=systest",
       "capability": "rootfs",
       "variant": "systest",
       "cpus": "1,2",
@@ -1099,26 +1214,24 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "shared",
-      "entrypoint": "test-qemu SUITE=systest",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "OS01_SYSTEST=1",
       "image_var": "$(TEST_SYSTEST_IMAGE)",
-      "runner_module": "qemutests.run_test"
+      "runner_module": "qemutests.run_test",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "systest-repeat",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-syscall-repeat",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1",
@@ -1126,23 +1239,21 @@
       "timeout_s": 180,
       "image_policy": "read-only",
       "resource": "shared",
-      "entrypoint": "test-syscall-repeat",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      }
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "terminal-present",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "tolerant",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=terminal-present",
       "capability": "rootfs",
       "variant": "terminal-present",
       "cpus": "1",
@@ -1150,16 +1261,12 @@
       "timeout_s": 60,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=terminal-present",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "TERM_PRESENT_TEST=1",
       "image_var": "$(TEST_TERMINAL_PRESENT_IMAGE)",
-      "runner_module": "qemutests.terminal_present_test"
+      "runner_module": "qemutests.terminal_present_test",
+      "source": "qemutests/suites.py"
     },
     {
       "id": "test_aarch64_ap_boot_contract",
@@ -1170,6 +1277,16 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_aarch64_ap_boot_contract.py"
+    },
+    {
+      "id": "test_aarch64_ap_scheduler",
+      "layer": "harness",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_aarch64_ap_scheduler.py"
     },
     {
       "kind": "host_test",
@@ -1772,6 +1889,17 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_arch6_fsstress.py"
+    },
+    {
+      "id": "test_arch9_build_contract",
+      "layer": "contract",
+      "subsystem": "build",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-contract",
+      "source": "qemutests/test_arch9_build_contract.py"
     },
     {
       "kind": "host_test",
@@ -2398,6 +2526,17 @@
       "source": "qemutests/test_build_flag_names.py"
     },
     {
+      "id": "test_build_incremental",
+      "layer": "contract",
+      "subsystem": "build",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-contract",
+      "source": "qemutests/test_build_incremental.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_canon",
       "layer": "host",
@@ -2411,6 +2550,17 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_catalog",
+      "layer": "contract",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-catalog-check",
+      "source": "qemutests/test_catalog.py"
     },
     {
       "id": "test_catalog_gen",
@@ -2649,6 +2799,40 @@
       }
     },
     {
+      "id": "test_display_owner_e2e",
+      "layer": "qemu_e2e",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "profile": "x86_64-clang",
+      "entrypoint": "test-display-owner-e2e",
+      "source": "qemutests/test_display_owner.py"
+    },
+    {
+      "id": "test_doom_assets",
+      "layer": "contract",
+      "subsystem": "games",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-doom-assets",
+      "source": "qemutests/test_doom_assets.py"
+    },
+    {
+      "id": "test_doom_build_contract",
+      "layer": "contract",
+      "subsystem": "games",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-doom-build-contract",
+      "source": "qemutests/test_doom_build_contract.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_doom_config",
       "layer": "host",
@@ -2809,6 +2993,17 @@
       "source": "qemutests/test_driver_model_matrix.py"
     },
     {
+      "id": "test_dry_run_contract",
+      "layer": "contract",
+      "subsystem": "build",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-contract",
+      "source": "qemutests/test_dry_run_contract.py"
+    },
+    {
       "id": "test_dynamic_smp_runner",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -2817,6 +3012,18 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_dynamic_smp_runner.py"
+    },
+    {
+      "id": "test_dynlibc_product",
+      "layer": "qemu_e2e",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "profile": "x86_64-clang",
+      "entrypoint": "test-dynlibc-product",
+      "source": "qemutests/test_dynlibc_product.py"
     },
     {
       "kind": "host_test",
@@ -3853,6 +4060,17 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_kallsyms_trace.py"
+    },
+    {
+      "id": "test_kernel_sanitizers",
+      "layer": "contract",
+      "subsystem": "kernel",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-kernel-sanitizers-contract",
+      "source": "qemutests/test_kernel_sanitizers.py"
     },
     {
       "id": "test_kernel_selftest_result",
@@ -6179,16 +6397,18 @@
       }
     },
     {
-      "kind": "suite",
       "id": "usb-boot",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [
         "drivers.usb.boot.readonly"
       ],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=usb-boot",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1,2",
@@ -6196,28 +6416,26 @@
       "timeout_s": 120,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=usb-boot",
       "prepare_target": "",
       "run_target": "",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.usb_boot"
+      "runner_module": "qemutests.usb_boot",
+      "source": "qemutests/suites.py"
     },
     {
-      "kind": "suite",
       "id": "usb-hid",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
+      "isolation": "none",
       "scenarios": [
         "drivers.usb.hid.input"
       ],
+      "kind": "suite",
       "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=usb-hid",
       "capability": "rootfs",
       "variant": "none",
       "cpus": "1,2",
@@ -6225,62 +6443,36 @@
       "timeout_s": 180,
       "image_policy": "isolated",
       "resource": "exclusive",
-      "entrypoint": "test-qemu SUITE=usb-hid",
       "prepare_target": "",
       "run_target": "",
-      "source": "mk/tests/catalog.mk",
-      "origin": {
-        "from": "mk/tests/catalog.mk"
-      },
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.usb_hid"
+      "runner_module": "qemutests.usb_hid",
+      "source": "qemutests/suites.py"
+    },
+    {
+      "id": "x86_64_kernel_layout_test",
+      "layer": "static",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "entrypoint": "test-kernel-layout",
+      "source": "qemutests/x86_64_kernel_layout_test.py"
+    },
+    {
+      "id": "x86_64_systest_repeat",
+      "layer": "qemu_e2e",
+      "subsystem": "syscall",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "profile": "x86_64-clang",
+      "entrypoint": "test-syscall-repeat",
+      "source": "qemutests/x86_64_systest_repeat.py"
     }
   ],
-  "ignored": [
-    {
-      "source": "qemutests/test_aarch64_ap_scheduler.py",
-      "reason": "standalone aarch64 AP scheduler test script"
-    },
-    {
-      "source": "qemutests/test_arch9_build_contract.py",
-      "reason": "requires prepared sysroot; owned by test-contract bucket"
-    },
-    {
-      "source": "qemutests/test_build_incremental.py",
-      "reason": "standalone incremental build contract script"
-    },
-    {
-      "source": "qemutests/test_catalog.py",
-      "reason": "standalone catalog verification script"
-    },
-    {
-      "source": "qemutests/test_display_owner.py",
-      "reason": "standalone display owner test script"
-    },
-    {
-      "source": "qemutests/test_doom_assets.py",
-      "reason": "standalone doom assets verification script"
-    },
-    {
-      "source": "qemutests/test_doom_build_contract.py",
-      "reason": "standalone doom build contract script"
-    },
-    {
-      "source": "qemutests/test_dry_run_contract.py",
-      "reason": "standalone dry-run contract script"
-    },
-    {
-      "source": "qemutests/test_lvgl_runner.py",
-      "reason": "executable QEMU driver script, not a unittest module"
-    },
-    {
-      "source": "qemutests/test_kernel_sanitizers.py",
-      "reason": "standalone sanitizer contract and live-probe script; invoked via test-kernel-sanitizers-contract and test-kernel-sanitizers"
-    },
-    {
-      "source": "qemutests/test_dynlibc_product.py",
-      "reason": "standalone dynlibc product image runtime acceptance script"
-    }
-  ]
+  "ignored": []
 }

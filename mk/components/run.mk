@@ -880,9 +880,13 @@ $(error test-harness-modules.mk missing; run 'make regen-test-catalog')
 endif
 include $(TEST_HARNESS_MODULES_GEN)
 .PHONY: test-harness test-framework-contract
+# HARNESS_MODULE=<dotted.module> runs exactly ONE harness module — the
+# os01-test catalog points at a single module through it.  Unset (the
+# default) keeps running the whole generated list.
+HARNESS_MODULES_RUN := $(if $(strip $(HARNESS_MODULE)),$(HARNESS_MODULE),$(TEST_HARNESS_MODULES))
 test-harness: test-framework-contract check-ci-schedule
-	@echo "  [test-harness] running $(words $(TEST_HARNESS_MODULES)) unittest module(s): $(TEST_HARNESS_MODULES)"
-	python3 qemutests/run_framework_tests.py $(if $(HARNESS_MODULE_TIMEOUT),--module-timeout $(HARNESS_MODULE_TIMEOUT)) $(if $(HARNESS_TOTAL_TIMEOUT),--total-timeout $(HARNESS_TOTAL_TIMEOUT)) $(TEST_HARNESS_MODULES)
+	@echo "  [test-harness] running $(words $(HARNESS_MODULES_RUN)) unittest module(s): $(HARNESS_MODULES_RUN)"
+	python3 qemutests/run_framework_tests.py $(if $(HARNESS_MODULE_TIMEOUT),--module-timeout $(HARNESS_MODULE_TIMEOUT)) $(if $(HARNESS_TOTAL_TIMEOUT),--total-timeout $(HARNESS_TOTAL_TIMEOUT)) $(HARNESS_MODULES_RUN)
 
 # Negative-contract hosttest: builds test_framework_contract.elf and
 # asserts exit code exactly 1 (assertion exit-code propagation, macro
@@ -1043,6 +1047,41 @@ _test-doom-host-run-build:
 test-doom-assets:
 	$(call require_capability,rootfs)
 	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 -m unittest qemutests.test_doom_assets -v
+
+# Runtime-provider contract test (compiler-rt provider parsing and the
+# eligibility manifest).  It drives the real runtime.mk recipe, so it
+# needs the build tree — it is a standalone entry point, deliberately
+# NOT part of the always-on test-static bucket.
+.PHONY: test-runtime-provider
+test-runtime-provider:
+	$(call require_capability,rootfs)
+	@cd $(OS01_ROOT) && python3 qemutests/runtime_provider_test.py
+
+# ── Single-case entry points ────────────────────────────────────────
+# Each target below owns exactly ONE case, so the os01-test catalog can
+# point at a single entry instead of an umbrella bucket.  The umbrella
+# buckets (test-static / test-contract / test-harness) keep their shape.
+.PHONY: test-catalog-check test-doom-build-contract test-display-owner-e2e test-dynlibc-product
+# Validates the generated suite catalog TSV (the table qemutests/suites.py
+# produces) against its own schema and CI tier assignment.
+test-catalog-check:
+	@cd $(OS01_ROOT) && python3 qemutests/test_catalog.py --check
+
+test-doom-build-contract:
+	$(call require_capability,rootfs)
+	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 -m unittest qemutests.test_doom_build_contract -v
+
+# QEMU display-ownership end-to-end runner (handover, PTY drain and
+# fallback recovery across close / release / fault / SIGKILL).
+test-display-owner-e2e: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE))
+	$(call require_capability,rootfs)
+	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 qemutests/test_display_owner.py
+
+# Knob-only dynamic-libc product image acceptance: builds the OS01_USER_DYNLIBC=1
+# product image and proves /bin/date really execs through the interpreter.
+test-dynlibc-product:
+	$(call require_capability,rootfs)
+	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 qemutests/test_dynlibc_product.py --profile $(PROFILE)
 
 # Sanitizer instrumentation contract + live probe (roadmap P1 UBSan+KASan).
 # Static contract always runs; the live QEMU probe builds both instrumented
@@ -1738,6 +1777,7 @@ STATIC_AUDIT_TARGETS = \
   test-intr-dispatch-audit \
   test-arch10-capacity-audit \
   test-assertion-policy \
+  test-stack-canary-audit-cli \
   test-user-canary
 
 .PHONY: $(STATIC_AUDIT_TARGETS) test-static test-static-prereqs
@@ -1764,6 +1804,9 @@ STATIC_AUDIT_ARG_gui-build-audit = python3 qemutests/gui_build_audit.py --sysroo
 STATIC_AUDIT_ARG_intr-dispatch-audit = python3 qemutests/intr_dispatch_audit.py --profile "$(PROFILE)" --elf "$(KERNEL_BUILD_DIR)/kernel.elf" --llvm-nm "$(LLVM_NM)" --llvm-objdump "$(LLVM_OBJDUMP)" --repo-root "$(OS01_ROOT)"
 STATIC_AUDIT_ARG_arch10-capacity-audit = python3 qemutests/arch10_capacity_audit.py --repo-root "$(OS01_ROOT)"
 STATIC_AUDIT_ARG_assertion-policy = python3 qemutests/assertion_policy_audit.py --repo-root "$(OS01_ROOT)" --exemptions "$(OS01_ROOT)/config/assertion-exemptions.json"
+# The adversarial CLI contract of the stack-canary audit: it drives the
+# audit with stub readelf/objdump binaries, so it needs no build tree.
+STATIC_AUDIT_ARG_stack-canary-audit-cli = python3 qemutests/stack_canary_audit_test.py
 $(eval $(call _static_audit_rule,syscall-boundary,rootfs,))
 $(eval $(call _static_audit_rule,header-object-audit,rootfs,))
 $(eval $(call _static_audit_rule,stack-frame-audit,kernel,))
@@ -1772,6 +1815,7 @@ $(eval $(call _static_audit_rule,gui-build-audit,rootfs,))
 $(eval $(call _static_audit_rule,intr-dispatch-audit,rootfs,))
 $(eval $(call _static_audit_rule,arch10-capacity-audit,rootfs,))
 $(eval $(call _static_audit_rule,assertion-policy,,))
+$(eval $(call _static_audit_rule,stack-canary-audit-cli,,))
 test-static-prereqs:
 	$(call require_capability,rootfs)
 	$(MAKE) --no-print-directory $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))
@@ -1914,33 +1958,55 @@ test-gui-incremental: $(SYSROOT_STAMP)
 	  $(GUI_INCREMENTAL_AUDIT) --header gui_input_ps2.h --incremental-compare "$(BUILD_DIR)/incr-ps2rekey.json" --incremental-phase ps2rekey'
 	@echo "  [test-gui-incremental] all five incremental assertions PASS"
 
-# ── test-runtime: original recipe (lines 364-385 of run.mk) ──
+# ── test-runtime: the runtime-audit bundle ─────────────────────────
+# The four runtime audits keep their exact command lines in the *_CMD
+# variables below; the per-audit targets run exactly ONE of them, so the
+# os01-test catalog can point at a single audit instead of the whole
+# bundle.  test-runtime stays the umbrella the test-static bucket calls
+# and runs the same audits in the same order, archiving the same
+# evidence (validate-kernel still sits between the canary audit and the
+# link-order audits, because it may relink the kernel).
+RUNTIME_AUDIT_CMD = python3 qemutests/runtime_audit.py \
+  --stage1 "$(KERNEL_BUILD_DIR)/kernel.elf.stage1" \
+  --final "$(KERNEL_ELF)" \
+  --link-receipt "$(KERNEL_RUNTIME_LINK_RECEIPT)" \
+  --runtime-input "$(KERNEL_RUNTIME_INPUTS)" \
+  --llvm-nm "$(LLVM_NM)" \
+  --llvm-readobj "$(LLVM_READOBJ)"
+STACK_CANARY_AUDIT_CMD = python3 qemutests/stack_canary_audit.py \
+  --object "$(KERNEL_BUILD_DIR)/sched/core.o" \
+  --elf "$(KERNEL_ELF)" \
+  --llvm-readelf "$(LLVM_READELF)" \
+  --llvm-objdump "$(LLVM_OBJDUMP)"
+RUNTIME_LINK_ORDER_CMD = python3 qemutests/runtime_link_order_test.py
+KERNEL_RUNTIME_LINK_CMD = python3 qemutests/kernel_runtime_link_test.py \
+  --source-receipt "$(KERNEL_RUNTIME_LINK_RECEIPT)" \
+  --sysroot "$(SYSROOT)" \
+  --profile-file "$(OS01_PROFILE_FILE)" \
+  --profile "$(PROFILE)"
+
+.PHONY: test-runtime-audit test-stack-canary-audit test-runtime-link-order test-kernel-runtime-link
+test-runtime-audit: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,rootfs)
+	$(RUN_STATIC_AUDIT) runtime-audit -- $(RUNTIME_AUDIT_CMD)
+
+test-stack-canary-audit: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,rootfs)
+	$(RUN_STATIC_AUDIT) stack-canary-audit -- $(STACK_CANARY_AUDIT_CMD)
+
+test-runtime-link-order:
+	$(RUN_STATIC_AUDIT) runtime-link-order -- $(RUNTIME_LINK_ORDER_CMD)
+
+test-kernel-runtime-link: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,rootfs)
+	$(RUN_STATIC_AUDIT) kernel-runtime-link -- $(KERNEL_RUNTIME_LINK_CMD)
+
 test-runtime: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
 	$(call require_capability,rootfs)
-	$(RUN_STATIC_AUDIT) runtime-audit -- \
-	  python3 qemutests/runtime_audit.py \
-	  --stage1 "$(KERNEL_BUILD_DIR)/kernel.elf.stage1" \
-	  --final "$(KERNEL_ELF)" \
-	  --link-receipt "$(KERNEL_RUNTIME_LINK_RECEIPT)" \
-	  --runtime-input "$(KERNEL_RUNTIME_INPUTS)" \
-	  --llvm-nm "$(LLVM_NM)" \
-	  --llvm-readobj "$(LLVM_READOBJ)"
-	$(RUN_STATIC_AUDIT) stack-canary-audit -- \
-	  python3 qemutests/stack_canary_audit.py \
-	  --object "$(KERNEL_BUILD_DIR)/sched/core.o" \
-	  --elf "$(KERNEL_ELF)" \
-	  --llvm-readelf "$(LLVM_READELF)" \
-	  --llvm-objdump "$(LLVM_OBJDUMP)"
+	+$(MAKE) --no-print-directory test-runtime-audit test-stack-canary-audit
 	$(RUN_STATIC_AUDIT_VALIDATE) validate-kernel -- \
 	  $(MAKE) --no-print-directory validate-kernel
-	$(RUN_STATIC_AUDIT) runtime-link-order -- \
-	  python3 qemutests/runtime_link_order_test.py
-	$(RUN_STATIC_AUDIT) kernel-runtime-link -- \
-	  python3 qemutests/kernel_runtime_link_test.py \
-	  --source-receipt "$(KERNEL_RUNTIME_LINK_RECEIPT)" \
-	  --sysroot "$(SYSROOT)" \
-	  --profile-file "$(OS01_PROFILE_FILE)" \
-	  --profile "$(PROFILE)"
+	+$(MAKE) --no-print-directory test-runtime-link-order test-kernel-runtime-link
 
 # ── test-kernel-layout: original recipe (line 485-488) ──────
 test-kernel-layout: kernel.bin

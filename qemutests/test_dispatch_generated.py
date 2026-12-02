@@ -23,15 +23,18 @@ TEST_MANIFEST = {
 
 class DispatchGeneratedTests(unittest.TestCase):
     @staticmethod
-    def _load_bridge_suites() -> list[dict]:
-        data = json.loads((ROOT / "config" / "test-bridge.json").read_text(encoding="utf-8"))
+    def _load_catalog_suites() -> list[dict]:
+        # The suite table is @os01-test source metadata now
+        # (qemutests/suites.py); the generated catalog is its published
+        # form, so the catalog — not the legacy bridge — is the oracle.
+        data = json.loads((ROOT / "config" / "test-catalog.json").read_text(encoding="utf-8"))
         return [e for e in data.get("entries", []) if e.get("kind") == "suite"]
 
-    def test_flavors_and_images_match_bridge(self):
-        suites = self._load_bridge_suites()
+    def test_flavors_and_images_match_catalog(self):
+        suites = self._load_catalog_suites()
         expected_flavors = {s["id"]: s["flavor"] for s in suites if "flavor" in s}
         expected_images = {s["id"]: s["image_var"] for s in suites if "image_var" in s}
-        # No hardcoded count: the bridge is the source of truth and the
+        # No hardcoded count: the catalog is the source of truth and the
         # equality checks below compare every entry.  The count went
         # 20 -> 21 (usb-boot) -> 22 (usb-hid) and the pin broke on master
         # both times without any real drift.

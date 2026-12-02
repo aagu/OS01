@@ -40,6 +40,11 @@ class BridgeExportTests(unittest.TestCase):
         for item in cls.entries:
             cls.by_kind.setdefault(item["kind"], []).append(item)
 
+    @staticmethod
+    def _catalog_suites() -> dict[str, dict]:
+        catalog = json.loads((ROOT / "config" / "test-catalog.json").read_text(encoding="utf-8"))
+        return {e["id"]: e for e in catalog["entries"] if e.get("kind") == "suite"}
+
     def test_schema_uniqueness_and_sources(self) -> None:
         self.assertEqual(self.bridge["schema_version"], 1)
         seen_ids: set[str] = set()
@@ -90,13 +95,25 @@ class BridgeExportTests(unittest.TestCase):
             check=True,
         )
         tsv_rows = [line.split("\t") for line in cat_proc.stdout.splitlines() if line.strip()]
-        suite_entries = {e["id"]: e for e in self.by_kind["suite"]}
+        suite_entries = self._catalog_suites()
         self.assertEqual(len(suite_entries), len(tsv_rows))
         for row in tsv_rows:
             sid = row[0]
             self.assertIn(sid, suite_entries)
             self.assertEqual(suite_entries[sid]["tier"], row[9])
             self.assertEqual(suite_entries[sid]["timeout_s"], int(row[6]))
+
+    def test_bridge_holds_no_suite_rows(self) -> None:
+        # The suite table moved into @os01-test source metadata
+        # (qemutests/suites.py).  The bridge only shrinks, so it must not
+        # carry a suite row any more, and every suite the catalog exposes
+        # must be a scanned entry.
+        self.assertNotIn("suite", self.by_kind)
+        suite_entries = self._catalog_suites()
+        self.assertTrue(suite_entries, "catalog must carry the migrated suite rows")
+        for sid, entry in suite_entries.items():
+            self.assertNotIn("origin", entry, msg=sid)
+            self.assertEqual(entry["source"], "qemutests/suites.py", msg=sid)
 
     def test_harness_modules_migrated_to_manifests(self) -> None:
         harness_entries = self.by_kind.get("harness_module", [])

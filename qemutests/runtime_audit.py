@@ -2,6 +2,16 @@
 """Audit the actual two-stage kernel links and their resulting ELF files."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "runtime_audit",
+    "layer": "static",
+    "subsystem": "runtime",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-runtime-audit",
+}
+
 
 import argparse
 import shlex

@@ -12,6 +12,16 @@ Validates:
 """
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "arch10_capacity_audit",
+    "layer": "static",
+    "subsystem": "memory",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-arch10-capacity-audit",
+}
+
 
 import argparse
 from pathlib import Path

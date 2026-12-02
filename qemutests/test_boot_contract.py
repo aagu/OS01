@@ -24,6 +24,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests import boot_contract as bc
+from qemutests.harness.boot_case import (  # noqa: E402
+    FakeSession,
+    make_case_args,
+    write_variant_elf,
+)
 
 
 def make_x86_normal_stream(cpus: int = 1) -> str:
@@ -275,75 +280,16 @@ class TestBootContractParser(unittest.TestCase):
         self.assertTrue(any("rc" in e.lower() for e in res3.errors))
 
 
-class FakeSession:
-    def __init__(self, stream: str, *, self_exit: bool = False, delay_fatal: bool = False):
-        self._stream = stream
-        self.argv: list[str] = []
-        self.run_dir: Path | None = None
-        self.timeout_s = 0.0
-        self.text = ""
-        self.returncode: int | None = None
-        self.stopped_by_runner = False
-        self.timed_out = False
-        self.deadline = float("inf")
-        self.observe_log: list[float] = []
-        self.stopped = False
-        self._self_exit = self_exit
-
-    def start(self) -> None:
-        self.text = ""
-        if self.run_dir is not None:
-            (Path(self.run_dir) / "stdout.log").write_text(self._stream)
-            (Path(self.run_dir) / "stderr.log").write_text("")
-        if self._self_exit:
-            self.returncode = 0
-            self.text = self._stream
-        self._cursor = 0
-
-    def wait_for(self, predicate) -> str:
-        self.text = self._stream
-        if not predicate(self.text[self._cursor:]):
-            self.timed_out = True
-        self._cursor = len(self.text)
-        return self.text
-
-    def observe(self, seconds: float) -> str:
-        self.observe_log.append(seconds)
-        return self.text
-
-    def stop(self) -> int | None:
-        self.stopped = True
-        if not self._self_exit:
-            self.stopped_by_runner = True
-            self.returncode = -15
-        return self.returncode
-
-    def close(self) -> None:
-        pass
 
 
-def _write_elf(tmp: Path, case: str) -> str:
-    markers = {
-        "normal": b"OS01 normal kernel binary with no fixtures",
-        "reverse": b"[boot-4-test] variant=boot-contract-reverse",
-        "missing": b"[boot-4-test] variant=boot-contract-missing",
-        "cycle": b"[boot-4-test] variant=boot-contract-cycle",
-    }
-    p = tmp / f"kernel-{case}.elf"
-    p.write_bytes(markers[case] + b"\x00")
-    return str(p)
+_ELF_MARKERS = {
+    "normal": b"OS01 normal kernel binary with no fixtures",
+    "reverse": b"[boot-4-test] variant=boot-contract-reverse",
+    "missing": b"[boot-4-test] variant=boot-contract-missing",
+    "cycle": b"[boot-4-test] variant=boot-contract-cycle",
+}
 
 
-def _make_args(tmp: Path, arch: str, case: str, cpus: int, stream: str, *, self_exit: bool = False):
-    import argparse
-    return argparse.Namespace(
-        arch=arch, case=case, cpus=cpus, timeout=90.0,
-        qemu="qemu-system-x86_64" if arch == bc.ARCH_X86_64 else "qemu-system-aarch64",
-        firmware=str(tmp / "fw"),
-        image=str(tmp / "img"),
-        kernel_elf=_write_elf(tmp, case),
-        log_dir=str(tmp / "run"),
-    )
 
 
 class TestBootContractRunner(unittest.TestCase):
@@ -354,8 +300,16 @@ class TestBootContractRunner(unittest.TestCase):
         (self.tmp / "img").write_text("dummy img")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
+    def _args(self, arch: str, case: str, cpus: int, stream: str, *,
+              self_exit: bool = False):
+        return make_case_args(
+            self.tmp, case, cpus, _ELF_MARKERS,
+            extra={"arch": arch,
+                   "qemu": ("qemu-system-x86_64"
+                            if arch == bc.ARCH_X86_64 else "qemu-system-aarch64")})
+
     def _run(self, arch: str, case: str, cpus: int, stream: str, *, self_exit: bool = False):
-        args = _make_args(self.tmp, arch, case, cpus, stream, self_exit=self_exit)
+        args = self._args(arch, case, cpus, stream, self_exit=self_exit)
         session = FakeSession(stream, self_exit=self_exit)
 
         def factory(*, argv, run_dir, timeout_s):
@@ -415,16 +369,16 @@ class TestBootContractRunner(unittest.TestCase):
         self.assertEqual(meta["result"], "FAIL")
 
     def test_elf_identity_audit_normal_leaks(self) -> None:
-        args = _make_args(self.tmp, bc.ARCH_X86_64, bc.CASE_NORMAL, 1, make_x86_normal_stream(1))
+        args = self._args(bc.ARCH_X86_64, bc.CASE_NORMAL, 1, make_x86_normal_stream(1))
         # Point to a variant ELF
-        args.kernel_elf = _write_elf(self.tmp, bc.CASE_REVERSE)
+        args.kernel_elf = write_variant_elf(self.tmp, bc.CASE_REVERSE, _ELF_MARKERS)
         rc = bc.run_case(args, session_factory=lambda **kw: FakeSession(""))
         self.assertEqual(rc, 2)
 
     def test_elf_identity_audit_variant_missing(self) -> None:
-        args = _make_args(self.tmp, bc.ARCH_X86_64, bc.CASE_REVERSE, 1, make_reverse_stream(bc.ARCH_X86_64, 1))
+        args = self._args(bc.ARCH_X86_64, bc.CASE_REVERSE, 1, make_reverse_stream(bc.ARCH_X86_64, 1))
         # Point to a normal ELF
-        args.kernel_elf = _write_elf(self.tmp, bc.CASE_NORMAL)
+        args.kernel_elf = write_variant_elf(self.tmp, bc.CASE_NORMAL, _ELF_MARKERS)
         rc = bc.run_case(args, session_factory=lambda **kw: FakeSession(""))
         self.assertEqual(rc, 2)
 

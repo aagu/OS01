@@ -2,6 +2,16 @@
 """Exercise kernel runtime identity switching and failure-atomic publication."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "kernel_runtime_link_test",
+    "layer": "static",
+    "subsystem": "runtime",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-kernel-runtime-link",
+}
+
 
 import argparse
 import shlex

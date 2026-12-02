@@ -2,6 +2,15 @@
 frozen schema, per-CPU completeness, and the negative contract (a
 missing CPU, a duplicate, a wrong mask, a resource over-count or a
 half-finished release can never pass)."""
+TEST_MANIFEST = {
+    "id": "test_aarch64_ap_scheduler",
+    "layer": "harness",
+    "subsystem": "sched",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+}
+
 from pathlib import Path
 import importlib.util
 import unittest

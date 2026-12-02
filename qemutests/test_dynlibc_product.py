@@ -23,6 +23,17 @@ root):
 Exit 0 iff the shape gate passes AND the booted knob-only image prints
 a plausible date line from /bin/date.
 """
+TEST_MANIFEST = {
+    "id": "test_dynlibc_product",
+    "layer": "qemu_e2e",
+    "subsystem": "libc",
+    "timing": "strict",
+    "tier": "nightly",
+    "scenarios": [],
+    "entrypoint": "test-dynlibc-product",
+    "profile": "x86_64-clang",
+}
+
 
 import argparse
 import os

@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
 """Static checks for the ARCH-1 syscall boundary and table coverage."""
+TEST_MANIFEST = {
+    "id": "syscall_boundary_audit",
+    "layer": "static",
+    "subsystem": "syscall",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-syscall-boundary",
+}
+
 
 from pathlib import Path
 import re

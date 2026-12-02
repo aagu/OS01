@@ -2,6 +2,16 @@
 """Adversarial CLI tests for the kernel stack-canary audit."""
 
 from __future__ import annotations
+TEST_MANIFEST = {
+    "id": "stack_canary_audit_test",
+    "layer": "static",
+    "subsystem": "kernel",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+    "entrypoint": "test-stack-canary-audit-cli",
+}
+
 
 import shlex
 import subprocess

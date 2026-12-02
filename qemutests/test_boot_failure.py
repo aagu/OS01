@@ -13,12 +13,9 @@ Three test families mirroring BOOT-1 and BOOT-2:
 
 from __future__ import annotations
 
-import json
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -36,6 +33,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests import boot_failure as bf  # noqa: E402
+from qemutests.harness.boot_case import RunCaseProcessBoundaryMixin  # noqa: E402
 
 
 def variant_line(case: str) -> str:
@@ -281,131 +279,43 @@ class CheckEvidenceOptional(unittest.TestCase):
 
 # ── Process-boundary tests (FakeSession) ────────────────────────────
 
-class FakeSession:
-    def __init__(self, stream: str, *, self_exit: bool = False):
-        self._stream = stream
-        self.argv: list[str] = []
-        self.run_dir: Path | None = None
-        self.timeout_s = 0.0
-        self.text = ""
-        self.returncode: int | None = None
-        self.stopped_by_runner = False
-        self.timed_out = False
-        self.deadline = float("inf")
-        self.observe_log: list[float] = []
-        self.stopped = False
-        self._self_exit = self_exit
-
-    def start(self) -> None:
-        self.text = ""
-        if self.run_dir is not None:
-            (Path(self.run_dir) / "stdout.log").write_text(self._stream)
-            (Path(self.run_dir) / "stderr.log").write_text("")
-        if self._self_exit:
-            self.returncode = 0
-            self.text = self._stream
-        self._cursor = 0
-
-    def wait_for(self, predicate) -> str:
-        self.text = self._stream
-        if not predicate(self.text[self._cursor:]):
-            self.timed_out = True
-        self._cursor = len(self.text)
-        return self.text
-
-    def observe(self, seconds: float) -> str:
-        self.observe_log.append(seconds)
-        return self.text
-
-    def stop(self) -> int | None:
-        self.stopped = True
-        if not self._self_exit:
-            self.stopped_by_runner = True
-            self.returncode = -15
-        return self.returncode
-
-    def close(self) -> None:
-        pass
 
 
-def _write_elf(tmp: Path, case: str) -> str:
-    markers = {
-        "normal": b"OS01 kernel",
-        "required-subsys": b"[boot-3-test] variant=boot-failure-required-subsys",
-        "optional-subsys": b"[boot-3-test] variant=boot-failure-optional-subsys",
-        "registration": b"[boot-3-test] variant=boot-failure-registration",
-        "root": b"[boot-3-test] variant=boot-failure-root",
-        "tty": b"[boot-3-test] variant=boot-failure-tty",
-        "pty": b"[boot-3-test] variant=boot-failure-pty",
-        "stdio": b"[boot-3-test] variant=boot-failure-stdio",
-        "init": b"[boot-3-test] variant=boot-failure-init",
-        "child-fds": b"[boot-3-test] variant=boot-failure-child-fds",
-    }
-    p = tmp / f"kernel-{case}.elf"
-    p.write_bytes(markers[case] + b"\x00")
-    return str(p)
+_ELF_MARKERS = {
+    "normal": b"OS01 kernel",
+    "required-subsys": b"[boot-3-test] variant=boot-failure-required-subsys",
+    "optional-subsys": b"[boot-3-test] variant=boot-failure-optional-subsys",
+    "registration": b"[boot-3-test] variant=boot-failure-registration",
+    "root": b"[boot-3-test] variant=boot-failure-root",
+    "tty": b"[boot-3-test] variant=boot-failure-tty",
+    "pty": b"[boot-3-test] variant=boot-failure-pty",
+    "stdio": b"[boot-3-test] variant=boot-failure-stdio",
+    "init": b"[boot-3-test] variant=boot-failure-init",
+    "child-fds": b"[boot-3-test] variant=boot-failure-child-fds",
+}
 
 
-def _args(tmp: Path, case: str, cpus: int, stream: str, *, self_exit: bool = False):
-    import argparse
-    return argparse.Namespace(
-        case=case, cpus=cpus, timeout=90.0,
-        qemu="qemu-system-x86_64", firmware=str(tmp / "fw"),
-        image=str(tmp / "img"), kernel_elf=_write_elf(tmp, case),
-        log_dir=str(tmp / "run"), build_dir=None, profile="x86_64-clang",
-    )
 
 
-class RunCaseProcessBoundary(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="boot3t-test-"))
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+class RunCaseProcessBoundary(RunCaseProcessBoundaryMixin, unittest.TestCase):
+    """BOOT-3 startup-failure runner process boundary.
 
-    def _run(self, case: str, cpus: int, stream: str, *, self_exit: bool = False):
-        args = _args(self.tmp, case, cpus, stream, self_exit=self_exit)
-        session = FakeSession(stream, self_exit=self_exit)
+    The shared contract (runner-owned stop, >= 1 s post-fatal observation,
+    timeout-never-PASS, archiving) lives in RunCaseProcessBoundaryMixin;
+    this class supplies only the BOOT-3 cases, streams and ELF markers.
+    """
 
-        def factory(*, argv, run_dir, timeout_s):  # noqa: ARG001
-            session.argv = argv
-            session.run_dir = run_dir
-            session.timeout_s = timeout_s
-            return session
+    RUNNER = bf
+    ELF_MARKERS = _ELF_MARKERS
+    TMP_PREFIX = "boot3t-test-"
+    FATAL_CASE = "root"
 
-        rc = bf.run_case(args, session_factory=factory)
-        return rc, session, args
+    def normal_case_stream(self, cpus: int) -> str:
+        return normal_stream(cpus)
 
-    def test_fatal_case_passes_and_archives(self) -> None:
-        rc, session, args = self._run("root", 1, fatal_stream("root"))
-        self.assertEqual(rc, 0)
-        self.assertTrue(session.stopped, "runner must stop QEMU itself")
-        self.assertGreaterEqual(min(session.observe_log), 1.0)
-        run_dir = Path(args.log_dir)
-        self.assertTrue((run_dir / "stdout.log").is_file())
-        metadata = json.loads((run_dir / "metadata.json").read_text())
-        self.assertEqual(metadata["result"], "PASS")
-        self.assertEqual(metadata["case"], "root")
+    def fatal_case_stream(self) -> str:
+        return fatal_stream("root")
 
-    def test_normal_case_passes_and_archives(self) -> None:
-        rc, session, args = self._run("normal", 2, normal_stream(2))
-        self.assertEqual(rc, 0)
-        self.assertTrue(session.stopped)
-
-    def test_qemu_self_exit_is_weak_evidence(self) -> None:
-        rc, _, _ = self._run("normal", 2, normal_stream(2), self_exit=True)
-        self.assertEqual(rc, 1)
-
-    def test_timeout_is_never_a_pass(self) -> None:
-        rc, _, args = self._run("normal", 2, "hello world\n")
-        self.assertEqual(rc, 1)
-        metadata = json.loads((Path(args.log_dir) / "metadata.json").read_text())
-        self.assertEqual(metadata["result"], "FAIL")
-
-    def test_elf_identity_audit(self) -> None:
-        stream = normal_stream(2)
-        args = _args(self.tmp, "normal", 2, stream)
-        args.kernel_elf = _write_elf(self.tmp, "root")
-        rc = bf.run_case(args, session_factory=lambda **kw: FakeSession(stream))
-        self.assertEqual(rc, 2)
 
 
 # ── Build contract ──────────────────────────────────────────────────
