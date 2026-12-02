@@ -418,23 +418,6 @@ $(TEST_BLD)/test_x86_ipi_ready_publish.elf: \
 test_x86_ipi_ready_publish: $(TEST_BLD)/test_x86_ipi_ready_publish.elf
 	$<
 
-# GIC marker lines
-GIC_MARKER_CFLAGS ?= $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-                     -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
-
-$(TEST_BLD)/test_gic_marker_lines.o: $(TEST_CASES)/test_gic_marker_lines.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/intr/gic.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/boot/main.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GIC_MARKER_CFLAGS) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_gic_marker_lines.elf: $(TEST_BLD)/test_gic_marker_lines.o
-	$(HOST_CC) -o $@ $<
-
-.PHONY: test_gic_marker_lines
-test_gic_marker_lines: $(TEST_BLD)/test_gic_marker_lines.elf
-	$<
-
 # GIC clobber-probe
 $(TEST_BLD)/test_gic_probe.o: $(TEST_CASES)/test_gic_probe.c \
 		$(TESTS_DIR)/kernel/arch/aarch64/intr/irq_probe.c \

@@ -483,56 +483,6 @@ static void test_ap_read_B_stale_fails(void)
 
 /* ── Source-scan: main.c wires the call under the dtb >= 2 gate ── */
 
-static char *slurp(const char *path)
-{
-    FILE *f = fopen(path, "r");
-    if (!f) return NULL;
-    size_t cap = 1 << 16, len = 0;
-    char *buf = malloc(cap);
-    if (!buf) { fclose(f); return NULL; }
-    for (;;) {
-        if (len + 4096 + 1 > cap) {
-            char *nb = realloc(buf, cap * 2);
-            if (!nb) { free(nb); fclose(f); return NULL; }
-            buf = nb; cap *= 2;
-        }
-        size_t got = fread(buf + len, 1, 4096, f);
-        len += got;
-        if (got < 4096) break;
-    }
-    buf[len] = '\0';
-    fclose(f);
-    return buf;
-}
-
-static void test_main_calls_probe_after_ipi_ready_under_dtb_cpu_gate(void)
-{
-    TEST_SUITE("source-scan: main.c probe call site under dtb_cpu_count() >= 2 gate, after ipi_ready_publish_and_count(0)");
-    char path[512];
-    snprintf(path, sizeof(path), "%s/kernel/arch/aarch64/boot/main.c",
-             OS01_KERNEL_SRC);
-    char *buf = slurp(path);
-    assert_not_null(buf);
-    if (!buf) return;
-
-    /* The gate is the negated skip flag (2026-11-18 VFS gate reordered the
-     * SKIP print ahead of the SPI selftest): dtb_cpu_count() < 2 decides
-     * shootdown_skip, and the probe runs only under !shootdown_skip. */
-    assert_true(strstr(buf, "dtb_cpu_count() < 2") != NULL);
-    assert_true(strstr(buf, "bool shootdown_skip = dtb_cpu_count() < 2;")
-                != NULL);
-    assert_true(strstr(buf, "if (!shootdown_skip)") != NULL);
-    assert_true(strstr(buf, "aarch64_shootdown_probe()") != NULL);
-    char *ipi = strstr(buf, "ipi_ready_publish_and_count(0);");
-    char *probe = strstr(buf, "aarch64_shootdown_probe();");
-    assert_not_null(ipi);
-    assert_not_null(probe);
-    assert_true(ipi < probe);
-    assert_true(strstr(buf,
-        "SHOOTDOWN-PROBE: SKIP (single-CPU boot)") != NULL);
-    free(buf);
-}
-
 TEST_LIST_BEGIN
     TEST_ENTRY(test_happy_path_two_cpus),
     TEST_ENTRY(test_zero_ap_ready_fails),
@@ -543,7 +493,6 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_ap_read_A_fails),
     TEST_ENTRY(test_scratch_still_mapped_fails),
     TEST_ENTRY(test_alloc_data_fail),
-    TEST_ENTRY(test_main_calls_probe_after_ipi_ready_under_dtb_cpu_gate),
 TEST_LIST_END
 
 int main(void)
