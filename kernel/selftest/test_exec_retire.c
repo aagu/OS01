@@ -184,199 +184,97 @@ static bool er_wait_reap(int64_t pid, int *out_st)
     return false;
 }
 
-static int run_x86_exec_subtest(void)
+static int run_x86_retire_subtest(bool is_exec)
 {
+    const char *mode = is_exec ? "exec" : "exit";
+    enum exec_retire_event sw_ev = is_exec ? EXEC_SWITCH : EXIT_SWITCH;
+    mm_t *pinned_old = NULL;
+    int rc = -1;
+
     er_cleanup_files();
     rec_reset();
 
-    const char *argv[] = { "/bin/spin", "--exec-retire-probe", "exec", NULL };
+    const char *argv[] = { "/bin/spin", "--exec-retire-probe", mode, NULL };
     int64_t pid = spawn_user_task("/bin/spin", argv);
     if (pid <= 0) {
-        serial_printk("[selftest] exec_retire(exec): spawn failed %ld\n", (long)pid);
-        rec_disarm();
-        return -1;
+        serial_printk("[selftest] exec_retire(%s): spawn failed %ld\n",
+                      mode, (long)pid);
+        goto out;
     }
 
     if (!er_wait_file(PATH_ER_READY)) {
-        serial_printk("[selftest] exec_retire(exec): ready timeout\n");
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+        serial_printk("[selftest] exec_retire(%s): ready timeout\n", mode);
+        goto out;
     }
 
     uintptr_t old_root = 0;
     if (!check_task_tuple((int32_t)pid, "spin", &old_root) || old_root == 0) {
-        serial_printk("[selftest] exec_retire(exec): bad initial tuple\n");
+        serial_printk("[selftest] exec_retire(%s): bad initial tuple\n", mode);
         er_touch_file(PATH_ER_GO);
         er_wait_reap(pid, NULL);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+        goto out;
     }
 
-    mm_t *pinned_old = task_mm_get_by_pid((int)pid);
+    pinned_old = task_mm_get_by_pid((int)pid);
     if (!pinned_old || (uintptr_t)pinned_old->pgdir != old_root) {
-        serial_printk("[selftest] exec_retire(exec): task_mm_get_by_pid failed\n");
-        if (pinned_old) mm_put(pinned_old);
+        serial_printk("[selftest] exec_retire(%s): task_mm_get_by_pid failed\n",
+                      mode);
         er_touch_file(PATH_ER_GO);
         er_wait_reap(pid, NULL);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+        goto out;
     }
 
-    if (!er_touch_file(PATH_ER_GO)) {
-        mm_put(pinned_old);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
+    if (!er_touch_file(PATH_ER_GO))
+        goto out;
 
     int st = 0;
-    if (!er_wait_reap(pid, &st)) {
-        serial_printk("[selftest] exec_retire(exec): waitpid timeout\n");
-        mm_put(pinned_old);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+    if (!er_wait_reap(pid, &st) || (!is_exec && ((st >> 8) & 0xff) != 42)) {
+        serial_printk("[selftest] exec_retire(%s): waitpid bad/timeout st=0x%x\n",
+                      mode, st);
+        goto out;
     }
 
     struct exec_retire_rec sw = { 0 };
-    if (!rec_find((int32_t)pid, EXEC_SWITCH, old_root, &sw) ||
-        sw.active_root == 0 || sw.active_root == old_root) {
-        serial_printk("[selftest] exec_retire(exec): missing/bad EXEC_SWITCH\n");
-        mm_put(pinned_old);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+    bool sw_ok = rec_find((int32_t)pid, sw_ev, old_root, &sw) &&
+                 (is_exec ? (sw.active_root != 0 && sw.active_root != old_root)
+                          : (sw.active_root == (uintptr_t)init_mm.pgdir));
+    if (!sw_ok) {
+        serial_printk("[selftest] exec_retire(%s): missing/bad %s\n",
+                      mode, is_exec ? "EXEC_SWITCH" : "EXIT_SWITCH");
+        goto out;
     }
     if (rec_count((int32_t)pid, OWNER_PUT, old_root) != 1) {
-        serial_printk("[selftest] exec_retire(exec): missing OWNER_PUT for old_root\n");
-        mm_put(pinned_old);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+        serial_printk("[selftest] exec_retire(%s): missing OWNER_PUT\n", mode);
+        goto out;
     }
     if (rec_count(-1, FINAL_RELEASE, old_root) != 0) {
-        serial_printk("[selftest] exec_retire(exec): premature FINAL_RELEASE while pinned\n");
-        mm_put(pinned_old);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+        serial_printk("[selftest] exec_retire(%s): premature FINAL_RELEASE while pinned\n",
+                      mode);
+        goto out;
     }
 
     mm_put(pinned_old);
+    pinned_old = NULL;
     if (rec_count(-1, FINAL_RELEASE, old_root) != 1) {
-        serial_printk("[selftest] exec_retire(exec): FINAL_RELEASE != 1 after mm_put\n");
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
+        serial_printk("[selftest] exec_retire(%s): FINAL_RELEASE != 1 after mm_put\n",
+                      mode);
+        goto out;
     }
 
+    rc = 0;
+out:
+    if (pinned_old)
+        mm_put(pinned_old);
     rec_disarm();
     er_cleanup_files();
-    return 0;
-}
-
-static int run_x86_exit_subtest(void)
-{
-    er_cleanup_files();
-    rec_reset();
-
-    const char *argv[] = { "/bin/spin", "--exec-retire-probe", "exit", NULL };
-    int64_t pid = spawn_user_task("/bin/spin", argv);
-    if (pid <= 0) {
-        serial_printk("[selftest] exec_retire(exit): spawn failed %ld\n", (long)pid);
-        rec_disarm();
-        return -1;
-    }
-
-    if (!er_wait_file(PATH_ER_READY)) {
-        serial_printk("[selftest] exec_retire(exit): ready timeout\n");
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    uintptr_t exit_root = 0;
-    if (!check_task_tuple((int32_t)pid, "spin", &exit_root) || exit_root == 0) {
-        serial_printk("[selftest] exec_retire(exit): bad initial tuple\n");
-        er_touch_file(PATH_ER_GO);
-        er_wait_reap(pid, NULL);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    mm_t *pinned = task_mm_get_by_pid((int)pid);
-    if (!pinned || (uintptr_t)pinned->pgdir != exit_root) {
-        serial_printk("[selftest] exec_retire(exit): task_mm_get_by_pid failed\n");
-        if (pinned) mm_put(pinned);
-        er_touch_file(PATH_ER_GO);
-        er_wait_reap(pid, NULL);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    if (!er_touch_file(PATH_ER_GO)) {
-        mm_put(pinned);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    int st = 0;
-    if (!er_wait_reap(pid, &st) || ((st >> 8) & 0xff) != 42) {
-        serial_printk("[selftest] exec_retire(exit): waitpid bad st=0x%x\n", st);
-        mm_put(pinned);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    struct exec_retire_rec sw = { 0 };
-    if (!rec_find((int32_t)pid, EXIT_SWITCH, exit_root, &sw) ||
-        sw.active_root != (uintptr_t)init_mm.pgdir) {
-        serial_printk("[selftest] exec_retire(exit): missing/bad EXIT_SWITCH\n");
-        mm_put(pinned);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-    if (rec_count((int32_t)pid, OWNER_PUT, exit_root) != 1) {
-        serial_printk("[selftest] exec_retire(exit): missing OWNER_PUT\n");
-        mm_put(pinned);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-    if (rec_count(-1, FINAL_RELEASE, exit_root) != 0) {
-        serial_printk("[selftest] exec_retire(exit): premature FINAL_RELEASE while pinned\n");
-        mm_put(pinned);
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    mm_put(pinned);
-    if (rec_count(-1, FINAL_RELEASE, exit_root) != 1) {
-        serial_printk("[selftest] exec_retire(exit): FINAL_RELEASE != 1 after mm_put\n");
-        rec_disarm();
-        er_cleanup_files();
-        return -1;
-    }
-
-    rec_disarm();
-    er_cleanup_files();
-    return 0;
+    return rc;
 }
 
 int test_exec_retire(void)
 {
-    if (run_x86_exec_subtest() != 0)
+    if (run_x86_retire_subtest(true) != 0)
         return -1;
-    if (run_x86_exit_subtest() != 0)
+    if (run_x86_retire_subtest(false) != 0)
         return -1;
     return 0;
 }

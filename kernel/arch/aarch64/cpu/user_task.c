@@ -751,6 +751,21 @@ struct arch_exec_image {
     uint64_t old_root_pa;
 };
 
+static inline void aarch64_el0_record_exec_fail(int rc, size_t index,
+                                                struct aarch64_user_task *owner)
+{
+#if AARCH64_EL0_TEST
+    aarch64_user_vm_test_exec(rc, aarch64_user_image_root_pa(owner->image));
+    g_stats.execs++;
+    g_stats.last_exec_index = index;
+    g_stats.last_exec_rc = rc;
+#else
+    (void)rc;
+    (void)index;
+    (void)owner;
+#endif
+}
+
 static void aarch64_user_task_exec(pt_regs_t *regs)
 {
     task_t *t = arch_current_task();
@@ -779,13 +794,7 @@ static void aarch64_user_task_exec(pt_regs_t *regs)
         /* Only the old frame's x0 changes: the old image stays
          * installed and the task continues where it was. */
         regs->x0 = (uint64_t)rc;
-#if AARCH64_EL0_TEST
-        aarch64_user_vm_test_exec(rc,
-                                  aarch64_user_image_root_pa(owner->image));
-        g_stats.execs++;
-        g_stats.last_exec_index = index;
-        g_stats.last_exec_rc = rc;
-#endif
+        aarch64_el0_record_exec_fail(rc, index, owner);
         return;
     }
 
@@ -796,13 +805,7 @@ static void aarch64_user_task_exec(pt_regs_t *regs)
         aarch64_user_image_destroy(image);
         arch_local_irq_restore(d_irq);
         regs->x0 = (uint64_t)-ENOMEM;
-#if AARCH64_EL0_TEST
-        aarch64_user_vm_test_exec(-ENOMEM,
-                                  aarch64_user_image_root_pa(owner->image));
-        g_stats.execs++;
-        g_stats.last_exec_index = index;
-        g_stats.last_exec_rc = -ENOMEM;
-#endif
+        aarch64_el0_record_exec_fail(-ENOMEM, index, owner);
         return;
     }
     pkg->image = image;
@@ -919,13 +922,7 @@ int arch_exec_prepare(task_t *tsk, const char *path,
 
     if (rc < 0) {
         kfree(pkg);
-#if AARCH64_EL0_TEST
-        aarch64_user_vm_test_exec(rc,
-                                  aarch64_user_image_root_pa(owner->image));
-        g_stats.execs++;
-        g_stats.last_exec_index = index;
-        g_stats.last_exec_rc = rc;
-#endif
+        aarch64_el0_record_exec_fail(rc, index, owner);
         return rc;
     }
 
