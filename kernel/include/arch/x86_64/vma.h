@@ -46,8 +46,12 @@ static inline uint64_t x86_vma_pte_flags(uint64_t vm_flags)
 // The file reference and the node stay x86-owned; the list unlinking
 // is the shared vm_area_unlink() primitive.  Address lookups and
 // inserts use the shared vm_area_lookup()/vm_area_insert_sorted().
+struct task_struct;
+
 void      x86_vma_destroy_node(vma_t *vma);
 void      vma_free_all(mm_t *mm);
+void      x86_user_mm_release(mm_t *mm);
+void      x86_exit_user_mm(struct task_struct *tsk);
 int       fork_vma_copy(mm_t *child_mm, mm_t *parent_mm);
 
 // ── mm_init_user_heap — heap-VMA initializer ────────────────

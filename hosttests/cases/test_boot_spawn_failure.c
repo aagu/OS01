@@ -108,6 +108,12 @@ int x86_vmm_map_2m(uint64_t *pgd, uint64_t vaddr, uint64_t paddr, uint64_t flags
     return 0;
 }
 void vma_free_all(mm_t *mm) { (void)mm; vma_free_all_calls++; }
+void x86_user_mm_release(mm_t *mm) { (void)mm; }
+int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
+{
+    (void)pgdir; (void)pa; (void)va;
+    return 0;
+}
 int vma_init(mm_t *mm, uint64_t start, uint64_t end, uint32_t flags)
 {
     (void)mm; (void)start; (void)end; (void)flags;

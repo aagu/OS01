@@ -2,6 +2,8 @@
 #include <sched/internal.h>
 #include <sched/resource.h>
 #include <sched/boot.h>
+#include <arch/exec.h>
+#include <memory/mm.h>
 #include <percpu/percpu.h>
 #include <arch/cpu.h>
 #include <arch/spinlock.h>
@@ -684,6 +686,9 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
         return -EAGAIN;
     }
 
+    mm->release = x86_user_mm_release;
+    mm->release_ctx = NULL;
+
     tsk->cpu = target;
     tsk->state = TASK_RUNNING;
     list_add_to_before(&init_task_union.task.list, &tsk->list);
@@ -706,36 +711,57 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     return tsk->pid;
 }
 
-// ── sys_exec(path, regs, argv, envp) ────────────────────────
+// ── x86_64 exec backend (lifecycle-2 spec §2.1, §3.1) ───────
+//
 // Replaces the current process image with a new ELF loaded from
-// the filesystem. Called from do_system_call (SYS_exec).
-// regs is the pt_regs frame on the kernel stack that will be
-// restored by RESTORE_ALL → iretq.
-//
-// argv/envp are optional: NULL entries count as empty lists, and
-// setup_user_stack() always builds a full minimal SysV layout
-// (argc=0, argv[0]=NULL, envp terminator) when given no strings.
-// An over-cap argv/envp is rejected up front by startup_args_count()
-// + setup_user_stack_check_capacity() with -E2BIG. The child's _start
-// reads argc from (rsp) and argv from 8(rsp) — that contract lives in
-// libc/arch/<arch>/crt0.S.
-//
-// Task 3 lifecycle (spec §5.1): keep the old image live until the
-// new image is fully prepared.  Every fallible step runs against
-// new_mm only; if any step fails, we destroy_unpublished_user_mm
-// and return — the old mm + CR3 stay active.  Only when setup_user_stack
-// succeeds do we commit: switch mm + CR3 in a single IRQ-disabled
-// window, then clean up the old image.
-int64_t sys_exec(const char *path, pt_regs_t *regs,
-                 const char *const *argv, const char *const *envp)
+// the filesystem via the common sched_exec() transaction:
+//   - arch_exec_validate: checks user task/frame and non-NULL path;
+//   - arch_exec_prepare:  performs all fallible preparation on a
+//     private new_mm (lookup, ELF load, ABI/interp gate, heap, ASLR,
+//     checked 2 MiB stack PMD, SysV initial stack), preserving the
+//     old mm/CR3/FS/frame on any error;
+//   - arch_exec_commit:   runs under task_list_lock + IRQs off;
+//     publishes new_mm, switches CR3, installs FS, resets sighand,
+//     overwrites pt_regs, and returns old_mm for deferred mm_put;
+//   - arch_exec_finish:   frees the transient arch_exec_image shell.
+
+struct arch_exec_image {
+    mm_t *new_mm;
+    x86_elf_image_t elf_img;
+    uint64_t entry_point;
+    uint64_t user_rsp;
+    uint64_t user_arg_ptr;
+    uint64_t user_env_ptr;
+    int s_argc;
+    uint64_t abi_flag;
+};
+
+int arch_exec_validate(task_t *tsk, void *arch_frame, const char *path)
 {
-    debug_task("sys_exec: pid=%d path=%s argv=%p\n", current->pid, path ? path : "(null)", (void*)argv);
+    const pt_regs_t *regs = (const pt_regs_t *)arch_frame;
+    if (!regs || (regs->cs & 3) != 3)
+        return -EFAULT;
+    if (!tsk || (tsk->flags & PF_KTHREAD) || !path)
+        return -EINVAL;
+    return 0;
+}
+
+int arch_exec_prepare(task_t *tsk, const char *path,
+                      const char *const *argv, const char *const *envp,
+                      struct arch_exec_image **out)
+{
+    if (!tsk || !path || !out)
+        return -EINVAL;
+    *out = NULL;
+
+    debug_task("sys_exec: pid=%d path=%s argv=%p\n",
+               tsk->pid, path, (void *)argv);
     int s_argc = 0, s_envc = 0;
     if (startup_args_count((char *const *)argv, (char *const *)envp,
                            &s_argc, &s_envc) != 0)
         return -E2BIG;
     /* P1-4: enforce byte budget + stack-fit preconditions on the kernel-
-     * side argv/envp that sys_exec will hand to setup_user_stack().
+     * side argv/envp that arch_exec_prepare will hand to setup_user_stack().
      * deep_copy_argv() in the syscall path already bounded each string
      * and the total, but the explicit check makes setup_user_stack's
      * contract self-contained (no transitive trust in callers). */
@@ -747,7 +773,8 @@ int64_t sys_exec(const char *path, pt_regs_t *regs,
     // 1. Look up the ELF file (support relative paths)
     vfs_node_t *node = NULL;
     int lookup_rc = vfs_lookup_at(AT_FDCWD, path, LOOKUP_FOLLOW, &node);
-    if (lookup_rc < 0) return lookup_rc;
+    if (lookup_rc < 0)
+        return lookup_rc;
     if (node->type != VFS_FILE) {
         vfs_node_put(node);
         return -EACCES;
@@ -759,63 +786,72 @@ int64_t sys_exec(const char *path, pt_regs_t *regs,
         return -ENOEXEC;
     }
 
+    struct arch_exec_image *img =
+        (struct arch_exec_image *)calloc(1, sizeof(*img));
+    if (!img) {
+        vfs_node_put(node);
+        return -ENOMEM;
+    }
+
     // 3. Create a fresh page table for the new process image
     uint64_t *new_pgd = (uint64_t *)vmm_alloc_map();
     if (!new_pgd) {
+        kfree(img);
         vfs_node_put(node);
         return -ENOMEM;
     }
     uint64_t *kernel_pgd = (uint64_t *)Phy_To_Virt((uint64_t)init_mm.pgdir);
     memcpy(&new_pgd[256], &kernel_pgd[256], 256 * sizeof(uint64_t));
 
-    // 4. Create new mm_struct
+    // 4. Create new mm_struct and bind the shared x86 user release callback
     mm_t *new_mm = mm_alloc();
     if (!new_mm) {
         vmm_free_user_map(new_pgd);
+        kfree(img);
         vfs_node_put(node);
         return -ENOMEM;
     }
     new_mm->pgdir = (uint64_t *)Virt_To_Phy((uint64_t)new_pgd);
+    new_mm->release = x86_user_mm_release;
+    new_mm->release_ctx = NULL;
 
     int stack_aslr_rc = x86_aslr_init_stack_base(new_mm);
     if (stack_aslr_rc != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         vfs_node_put(node);
         return stack_aslr_rc;
     }
 
     // 5. Load ELF segments into the new address space
-    x86_elf_image_t elf_img = {0};
-    int load_rc = elf_load(node, new_mm, &elf_img);
+    int load_rc = elf_load(node, new_mm, &img->elf_img);
     if (load_rc != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         vfs_node_put(node);
         return load_rc;
     }
-    uint64_t entry_point = elf_img.has_interp ? elf_img.interp_entry
-                                              : elf_img.entry;
+    uint64_t entry_point = img->elf_img.has_interp ? img->elf_img.interp_entry
+                                                   : img->elf_img.entry;
     uint32_t abi_flag = elf_detect_abi(node);
     /* T2 ABI gate: interpreted mains are native-only (see
      * x86_exec_interp_abi_ok in elf_image.h). */
-    if (!x86_exec_interp_abi_ok(elf_img.has_interp, abi_flag)) {
+    if (!x86_exec_interp_abi_ok(img->elf_img.has_interp, abi_flag)) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         vfs_node_put(node);
         return -ENOEXEC;
     }
     vfs_node_put(node);
 
-    // Set up the heap.  mm_init_user_heap installs the unique
-    // zero-length VMA_HEAP VMA and sets start_brk = end_brk =
-    // ALIGN_UP(end_code, 4096).  -ENOMEM means the VMA alloc
-    // failed; mm is unchanged so destroy_unpublished_user_mm
-    // walks an empty list and frees the ELF pages via
-    // vmm_free_user_map.
+    // Set up the heap.
     if (mm_init_user_heap(new_mm, new_mm->end_code) != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         return -ENOMEM;
     }
 
@@ -823,103 +859,98 @@ int64_t sys_exec(const char *path, pt_regs_t *regs,
     if (aslr_rc != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         return aslr_rc;
     }
 
-    // 6. Map the user stack page
+    // 6. Map the user stack page via checked intermediate-table allocation
     struct Page *stack_page = alloc_pages(ZONE_NORMAL, 1, 0);
     if (!stack_page) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         return -ENOMEM;
     }
     uint64_t stack_base = new_mm->start_stack;
-    x86_vmm_map_2m(new_pgd, stack_page->phy_address,
-                 stack_base, PAGE_USER_PMD | PAGE_NO_EXEC);
+    int map_rc = x86_vmm_map_user_stack_2m(new_pgd, stack_page->phy_address,
+                                           stack_base);
+    if (map_rc != 0) {
+        /* stack_page was not attached to new_pgd yet; free it explicitly
+         * while destroy_unpublished_user_mm tears down any already-allocated
+         * intermediate tables and ELF/heap mappings. */
+        free_pages(stack_page, 1);
+        destroy_unpublished_user_mm(new_mm);
+        kfree(new_mm);
+        kfree(img);
+        return map_rc;
+    }
 
-    // ── 6.5 Construct the SysV initial stack (argc/argv/envp/auxv) ──
+    // 6.5 Construct the SysV initial stack (argc/argv/envp/auxv)
     uint8_t *kstack = (uint8_t *)Phy_To_Virt(stack_page->phy_address);
     uint64_t user_rsp = 0, user_arg_ptr = 0, user_env_ptr = 0;
 
     if (setup_user_stack(kstack, stack_base, (char *const *)argv, (char *const *)envp,
-                         s_argc, s_envc, &elf_img,
+                         s_argc, s_envc, &img->elf_img,
                          &user_arg_ptr, &user_env_ptr, &user_rsp) != 0) {
-        /* AT_RANDOM STRONG-only 失败 — 走 staged 失败路径：
-         * destroy_unpublished_user_mm 释放 stack_page + new_pgd；
-         * 我们不需要单独 free_pages(stack_page)（single-owner
-         * release，vmm_free_user_map 已经走那条路）。 */
+        /* stack_page is now owned by new_pgd; destroy_unpublished_user_mm
+         * frees it via vmm_free_user_map. */
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
+        kfree(img);
         return -EAGAIN;
     }
 
-    // 7. Commit the new address space before releasing the old one.
-    // All fallible preparation and user argument copies are complete.
-    // Capture the old_mm/CR3 reference NOW (still pointing at the
-    // live old image), then switch the current task's mm + CR3 in a
-    // single IRQ-disabled window.  After this point, any failure is
-    // fatal — but no fallible step remains, so this is the spec's
-    // single commit point.
-    mm_t *old_mm = current->mm;
-    arch_irq_state_t irq_flags = arch_local_irq_save();
-    current->mm = new_mm;
-    current->thread->cr3 = (uint64_t)new_mm->pgdir;
-    arch_switch_mm(new_mm->pgdir);
-    /* Same IRQ-disabled window: install the new image's FS state (a
-     * null selector plus the static-TLS TP, or 0 for no TLS).  A
-     * failed exec never reaches this point, so the old FS base,
-     * selector and TLS bytes survive. */
-    x86_install_current_user_fs(current->thread, elf_img.fs_base);
-    arch_local_irq_restore(irq_flags);
+    img->new_mm = new_mm;
+    img->entry_point = entry_point;
+    img->user_rsp = user_rsp;
+    img->user_arg_ptr = user_arg_ptr;
+    img->user_env_ptr = user_env_ptr;
+    img->s_argc = s_argc;
+    img->abi_flag = abi_flag;
+    *out = img;
+    return 0;
+}
 
-    // The old hierarchy is private and is no longer active on this CPU.
-    if (old_mm) {
-        uint64_t *old_pml4 = (uint64_t *)Phy_To_Virt((uint64_t)old_mm->pgdir);
+mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
+                       struct arch_exec_image *image, uint64_t *out_abi_flag)
+{
+    pt_regs_t *regs = (pt_regs_t *)arch_frame;
+    mm_t *old_mm = tsk->mm;
 
-        vma_free_all(old_mm);            // free VMA-tracked 4KB pages + VMA nodes
-        vmm_free_user_map(old_pml4);     // free page tables + remaining 2MB pages
+    tsk->mm = image->new_mm;
+    tsk->thread->cr3 = (uint64_t)image->new_mm->pgdir;
+    arch_switch_mm(image->new_mm->pgdir);
+    x86_install_current_user_fs(tsk->thread, image->elf_img.fs_base);
 
-        kfree(old_mm);
-    }
-
-    // 7.5 POSIX: exec() resets caught signal handlers to SIG_DFL.
-    // SIG_IGN is supposed to survive exec, but shells (ash) set
-    // SIGINT to SIG_IGN to protect themselves from Ctrl-C.  A
-    // forked child inherits SIG_IGN, and with POSIX-correct exec
-    // SIG_IGN survives — leaving the new process immune to Ctrl-C.
-    //
-    // Reset ALL handlers to SIG_DFL unconditionally.  This is what
-    // Linux does for several signals (SIGCHLD is always reset on
-    // exec, even if SIG_IGN), and it's the pragmatic fix for the
-    // shell-child-signal-inheritance problem.
     for (int sig = 1; sig < NSIG; sig++)
-        current->sighand[sig].sa_handler = SIG_DFL;
-    current->flags = (current->flags & ~PF_LINUX_ABI) | abi_flag;
+        tsk->sighand[sig].sa_handler = SIG_DFL;
 
-    // Monitor plan Task 4 (spec §5.1): the exec commit renames comm to
-    // the new image's basename, under task_list_lock.  Every failure
-    // path above returned long before this point, so the old comm
-    // survives any failed exec.  exec is NOT a new process — birth_id,
-    // start_ns and runtime_ticks are intentionally untouched.
-    task_comm_apply_exec(current, path);
+    if (out_abi_flag)
+        *out_abi_flag = image->abi_flag;
 
-    // 8. Overwrite pt_regs for RESTORE_ALL → iretq to the new process
-    regs->cs      = USER_CS;
-    regs->ss      = USER_DS;
-    regs->ds      = USER_DS;
-    regs->es      = USER_DS;
-    regs->rsp     = user_rsp;              // SysV initial stack (argc at lowest slot)
-    regs->rip     = entry_point;
-    regs->rax     = 0;
-    regs->rflags  = (1 << 9);              // IF=1
-    regs->rdi     = (uint64_t)s_argc;      // argc
-    regs->rsi     = user_arg_ptr;          // argv
-    regs->rdx     = user_env_ptr;          // envp
+    regs->cs     = USER_CS;
+    regs->ss     = USER_DS;
+    regs->ds     = USER_DS;
+    regs->es     = USER_DS;
+    regs->rsp    = image->user_rsp;
+    regs->rip    = image->entry_point;
+    regs->rax    = 0;
+    regs->rflags = (1 << 9);
+    regs->rdi    = (uint64_t)image->s_argc;
+    regs->rsi    = image->user_arg_ptr;
+    regs->rdx    = image->user_env_ptr;
 
     debug_task("exec: pid=%d entry=%p rsp=%p argc=%d cr3=%p\n",
-                  current->pid, entry_point, regs->rsp, s_argc, current->thread->cr3);
+               tsk->pid, image->entry_point, regs->rsp,
+               image->s_argc, tsk->thread->cr3);
 
-    return 0;
+    return old_mm;
+}
+
+void arch_exec_finish(struct arch_exec_image *image)
+{
+    if (image)
+        kfree(image);
 }
 
 #ifdef OS01_SELFTEST

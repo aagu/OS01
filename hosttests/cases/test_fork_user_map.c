@@ -514,24 +514,28 @@ static void test_retirement_and_signal_source_contract(void)
 {
     TEST_SUITE("source — retirement precedes release; CPL0 pending; ring3 IF");
 
-    /* exit.c: the old root is destroyed only after the IRQ-off
-     * retirement window (detach published + CR3 switched). */
+    /* exit.c: the old root is retired inside x86_exit_user_mm (detach
+     * published + CR3 switched) before mm_put(dead_mm) drops the
+     * task's owner reference outside the lock. */
     {
-        size_t len;
         char *src = slurp_kernel_source("kernel/arch/x86_64/sched/exit.c");
         assert_not_null(src);
-        const char *retire = strstr(src,
-            "Retire the old user root before any teardown");
-        assert_not_null(retire);
-        const char *release = find_from(retire, src + len,
-                                        "vmm_free_user_map");
+        size_t len = strlen(src);
+        const char *exit_fn = strstr(src, "void x86_exit_user_mm(");
+        assert_not_null(exit_fn);
+        const char *release = find_from(exit_fn, src + len,
+                                        "mm_put(dead_mm)");
         assert_not_null(release);
-        /* The CR3 switch (retirement) is textually before the first
-         * release point. */
-        const char *switch_mm = find_from(retire, src + len,
+        /* The CR3 switch (retirement) is textually before mm_put. */
+        const char *switch_mm = find_from(exit_fn, src + len,
                                           "arch_switch_mm(init_mm.pgdir)");
         assert_not_null(switch_mm);
         assert_true(switch_mm < release);
+        const char *retire = strstr(src,
+            "Retire the old user root before any teardown");
+        assert_not_null(retire);
+        assert_not_null(find_from(retire, src + len,
+                                  "x86_exit_user_mm(current)"));
         /* The parent-comparison sharing guess is gone. */
         assert_null(strstr(src, "mm_is_shared"));
         free(src);
@@ -541,9 +545,9 @@ static void test_retirement_and_signal_source_contract(void)
      * exits on a fatal signal; ring3 fatal restores the saved user
      * IF before entering do_exit. */
     {
-        size_t len;
         char *src = slurp_kernel_source("kernel/arch/x86_64/intr/trap.c");
         assert_not_null(src);
+        size_t len = strlen(src);
         const char *nullpath = strstr(src, "NULL regs path");
         assert_not_null(nullpath);
         const char *nullpath_end = find_from(nullpath, src + len,

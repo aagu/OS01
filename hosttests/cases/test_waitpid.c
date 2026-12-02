@@ -190,8 +190,8 @@ static char g_exec_argv[8][64];
 static int g_exec_envc = 0;
 static char g_exec_envp[8][64];
 
-int64_t arch_syscall_exec(void *arch_frame, const char *path,
-                          const char *const *argv, const char *const *envp)
+int64_t sched_exec(void *arch_frame, const char *path,
+                   const char *const *argv, const char *const *envp)
 {
     g_exec_calls++;
     g_exec_frame = arch_frame;
@@ -504,7 +504,7 @@ static void test_sys_native_exec(void)
     assert_false(ctx.suppress_writeback);
     assert_eq(0, g_exec_calls);
 
-    /* Valid path + argv + envp -> deep copied and passed to arch_syscall_exec. */
+    /* Valid path + argv + envp -> deep copied and passed to sched_exec. */
     const char *argv[] = { "/bin/exec_child", "cow_arg", "tail", NULL };
     const char *envp[] = { "K=V", NULL };
     ctx = (syscall_ctx_t){
@@ -530,7 +530,7 @@ static void test_sys_native_exec(void)
     assert_eq(1, g_exec_envc);
     assert_true(strcmp(g_exec_envp[0], "K=V") == 0);
 
-    /* Failed arch_syscall_exec (-ENOENT) must NOT set suppress_writeback. */
+    /* Failed sched_exec (-ENOENT) must NOT set suppress_writeback. */
     ctx.suppress_writeback = false;
     g_exec_rc = -ENOENT;
     assert_eq(-ENOENT, sys_native_exec(&ctx));

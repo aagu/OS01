@@ -35,6 +35,16 @@ void x86_vma_destroy_node(vma_t *vma)
     kfree(vma);
 }
 
+void x86_user_mm_release(mm_t *mm)
+{
+    if (!mm)
+        return;
+    vma_free_all(mm);
+    if (mm->pgdir)
+        vmm_free_user_map((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir));
+    kfree(mm);
+}
+
 // Free ALL VMAs and their physical pages.  Called by exec/exit.
 // Does NOT touch 2MB ELF pages (those are tracked outside VMA).
 // Both anonymous and file-backed pages are freed via free_4k_page —

@@ -332,8 +332,6 @@ static inline void itimer_task_init(struct task_struct *t)
 
 
 int64_t spawn_user_task(const char *path, const char *const *argv);
-int64_t sys_exec(const char *path, pt_regs_t *regs,
-                 const char *const *argv, const char *const *envp);
 void schedule(void);
 uint64_t do_exit(uint64_t exit_code);
 int64_t do_waitpid(int64_t pid, int *user_status, int options);
@@ -425,6 +423,12 @@ int signal_pgrp(pid_t target, int sig);
 // Caller does NOT touch task_t after return.
 files_t *task_files_pin_by_pid(int pid);
 
+// ── SMP-safe user mm pinning ─────────────────────────────
+// Finds task by pid under task_list_lock, pins its user mm (not NULL,
+// not &init_mm), returns it (or NULL).  Caller owns a reference and
+// must mm_put() it outside task_list_lock.
+mm_t *task_mm_get_by_pid(int pid);
+
 // ── Task identity (monitor plan Task 4, spec §5.1) ─────────
 // Implemented in kernel/sched/identity.c; host harness CASE=procfs
 // drives these directly.  See identity.c for the full protocol.
@@ -438,6 +442,9 @@ void task_comm_set(task_t *tsk, const char *name);
 // fork: copy the parent's comm ONLY (never runtime/birth_id/start_ns).
 // Caller holds task_list_lock.
 void task_comm_inherit(task_t *child, const task_t *parent);
+// exec commit: pre-copy basename(path) to out[TASK_COMM_LEN]; returns
+// false on NULL or empty basename.
+bool task_comm_prepare_exec(const char *path, char out[TASK_COMM_LEN]);
 // exec commit: rename to basename(path) under task_list_lock.  Takes
 // the lock itself; returns 0 or -EINVAL (comm untouched on failure).
 int task_comm_apply_exec(task_t *tsk, const char *path);

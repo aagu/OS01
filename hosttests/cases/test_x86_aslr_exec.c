@@ -22,8 +22,11 @@
 #include <string.h>
 
 #include <arch/irq.h>
+#include <arch/segment.h>
 #include <arch/x86_64/aslr.h>
 #include <arch/x86_64/elf_image.h>
+#include <arch/x86_64/vma.h>
+#include <arch/x86_64/vmm.h>
 #include <sys/auxv.h>
 #include <arch/x86_64/mmu.h>
 #include <arch/x86_64/user_layout.h>
@@ -32,14 +35,13 @@
 #include <memory/mm.h>
 #include <memory/pmm.h>
 #include <sched/task.h>
+#include <sched/exec.h>
 #include <sched/internal.h>
 #include <sched/boot.h>
 #include "../mock/test_cpu_capacity.h"
 
 /* ── Production entry points under test ── */
 int64_t spawn_user_task(const char *path, const char *const *argv);
-int64_t sys_exec(const char *path, pt_regs_t *regs,
-                 const char *const *argv, const char *const *envp);
 
 /* ── Allocation & rollback ledger ── */
 extern void *__real_malloc(size_t sz);
@@ -61,8 +63,11 @@ static int files_unpin_calls = 0;
 static int vma_free_all_calls = 0;
 static int vmm_free_user_map_calls = 0;
 static int alloc_pages_calls = 0;
+static int free_pages_calls = 0;
+static int stack_page_balance = 0;
+static int stack_map_calls = 0;
+static int stack_map_fail_rc = 0;
 static int enqueue_calls = 0;
-static int task_comm_apply_exec_calls = 0;
 static int switch_mm_calls = 0;
 static uint64_t *switch_mm_last_pgdir = NULL;
 
@@ -103,6 +108,9 @@ void arch_host_test_irq_restore(arch_irq_state_t flags)
     (void)flags;
     record_event(EV_IRQ_RESTORE);
 }
+
+void arch_local_irq_enable(void) {}
+void arch_local_irq_disable(void) {}
 
 void *__wrap_malloc(size_t sz)
 {
@@ -355,6 +363,7 @@ struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_fla
     (void)number;
     (void)page_flags;
     alloc_pages_calls++;
+    stack_page_balance++;
     if (!g_stack_backing)
         g_stack_backing = __real_calloc(1, 0x210000);
     else
@@ -363,7 +372,15 @@ struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_fla
     return &g_fake_stack_page;
 }
 
-void x86_vmm_map_2m(uint64_t *pgdir, uint64_t phy_addr, uint64_t virt_addr, uint64_t flags)
+void free_pages(struct Page *page, int32_t number)
+{
+    (void)page;
+    (void)number;
+    free_pages_calls++;
+    stack_page_balance--;
+}
+
+void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t phy_addr, uintptr_t virt_addr, uint64_t flags)
 {
     (void)pgdir;
     (void)phy_addr;
@@ -371,19 +388,31 @@ void x86_vmm_map_2m(uint64_t *pgdir, uint64_t phy_addr, uint64_t virt_addr, uint
     g_last_stack_base = virt_addr;
 }
 
+int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
+{
+    (void)pgdir;
+    (void)pa;
+    stack_map_calls++;
+    if (stack_map_fail_rc != 0)
+        return stack_map_fail_rc;
+    g_last_stack_base = va;
+    return 0;
+}
+
+void x86_user_mm_release(mm_t *mm)
+{
+    if (!mm)
+        return;
+    vma_free_all(mm);
+    if (mm->pgdir)
+        vmm_free_user_map(mm->pgdir);
+    kfree(mm);
+}
+
 files_t *files_dup(files_t *src) { return src; }
 void files_unpin(files_t *f) { (void)f; files_unpin_calls++; }
 void task_nofile_init(task_t *task) { (void)task; }
-void task_identity_init(task_t *task, const char *comm) { (void)task; (void)comm; }
-const char *task_basename(const char *path) { return path; }
-
-int task_comm_apply_exec(task_t *task, const char *path)
-{
-    (void)task;
-    (void)path;
-    task_comm_apply_exec_calls++;
-    return 0;
-}
+uint64_t arch_clocksource_read_ns(void) { return 1000ULL; }
 
 void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)
 {
@@ -423,6 +452,7 @@ static void reset_exec_fixture(void)
     g_fake_node.type = VFS_FILE;
     g_current.files = &g_fake_files;
     g_current.thread = &g_current_thread;
+    snprintf(g_current.comm, sizeof(g_current.comm), "oldcomm");
 
     user_init_task = NULL;
     user_init_pid = 0;
@@ -443,8 +473,11 @@ static void reset_exec_fixture(void)
     vma_free_all_calls = 0;
     vmm_free_user_map_calls = 0;
     alloc_pages_calls = 0;
+    free_pages_calls = 0;
+    stack_page_balance = 0;
+    stack_map_calls = 0;
+    stack_map_fail_rc = 0;
     enqueue_calls = 0;
-    task_comm_apply_exec_calls = 0;
     switch_mm_calls = 0;
     switch_mm_last_pgdir = NULL;
     fs_install_calls = 0;
@@ -521,12 +554,21 @@ TEST_FUNC(test_spawn_at_random_fail_after_aslr)
     assert_eq(1, kfree_raw_calls);
 }
 
+static mm_t *make_old_user_mm(uint64_t mmap_base)
+{
+    mm_t *mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
+    mm->mmap_base = mmap_base;
+    mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    mm->refcount = 1;
+    mm->release = x86_user_mm_release;
+    mm->release_ctx = NULL;
+    return mm;
+}
+
 TEST_FUNC(test_exec_aslr_strong_success)
 {
     reset_exec_fixture();
-    mm_t *old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-    old_mm->mmap_base = 0x40000000ULL;
-    old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    mm_t *old_mm = make_old_user_mm(0x40000000ULL);
     g_old_mm = old_mm;
     g_current.mm = old_mm;
 
@@ -538,15 +580,17 @@ TEST_FUNC(test_exec_aslr_strong_success)
 
     pt_regs_t regs;
     memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
     const char *argv[] = { "/bin/sh", NULL };
     const char *envp[] = { NULL };
 
-    int64_t rc = sys_exec("/bin/sh", &regs, argv, envp);
+    int64_t rc = sched_exec(&regs, "/bin/sh", argv, envp);
     assert_eq(0, rc);
     assert_eq(3, g_rng_calls);
     assert_true(g_current.mm != old_mm);
     assert_eq(x86_aslr_derive_stack_base(r0), g_current.mm->start_stack);
     assert_eq(x86_aslr_derive_mmap_base(r1), g_current.mm->mmap_base);
+    assert_str_eq("sh", g_current.comm);
     assert_eq(1, switch_mm_calls);
     assert_true(switch_mm_last_pgdir == g_current.mm->pgdir);
     assert_eq(1, vma_free_all_calls);
@@ -561,21 +605,21 @@ TEST_FUNC(test_exec_aslr_strong_success)
     assert_eq(0, (int)g_current_thread.fs);
     assert_eq(0x20600040ULL, g_current_thread.fs_base);
     /* The FS install must be inside the IRQ-disabled commit window:
-     * irq_save -> CR3 switch -> FS install -> irq_restore.  A FS
-     * install moved after the restore changes this exact sequence. */
-    assert_eq(4, g_event_count);
+     * irq_save -> CR3 switch -> FS install -> irq_restore, followed by
+     * mm_put(old_mm)'s IRQ-enabled release window. */
+    assert_eq(6, g_event_count);
     assert_eq(EV_IRQ_SAVE, g_events[0]);
     assert_eq(EV_SWITCH_MM, g_events[1]);
     assert_eq(EV_FS_INSTALL, g_events[2]);
     assert_eq(EV_IRQ_RESTORE, g_events[3]);
+    assert_eq(EV_IRQ_SAVE, g_events[4]);
+    assert_eq(EV_IRQ_RESTORE, g_events[5]);
 }
 
 TEST_FUNC(test_exec_aslr_entropy_fail_preserves_old_mm)
 {
     reset_exec_fixture();
-    mm_t *old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-    old_mm->mmap_base = 0x0000401234500000ULL;
-    old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    mm_t *old_mm = make_old_user_mm(0x0000401234500000ULL);
     g_old_mm = old_mm;
     g_current.mm = old_mm;
 
@@ -583,16 +627,17 @@ TEST_FUNC(test_exec_aslr_entropy_fail_preserves_old_mm)
 
     pt_regs_t regs;
     memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
     const char *argv[] = { "/bin/sh", NULL };
     const char *envp[] = { NULL };
 
-    int64_t rc = sys_exec("/bin/sh", &regs, argv, envp);
+    int64_t rc = sched_exec(&regs, "/bin/sh", argv, envp);
     assert_eq(-EAGAIN, rc);
     assert_eq(0, switch_mm_calls);
     assert_eq(0, fs_install_calls);
     assert_true(g_current.mm == old_mm);
     assert_eq(0x0000401234500000ULL, old_mm->mmap_base);
-    assert_eq(0, task_comm_apply_exec_calls);
+    assert_str_eq("oldcomm", g_current.comm);
     assert_eq(1, kfree_mm_calls);
     assert_eq(0, kfree_old_mm_calls);
 
@@ -603,9 +648,7 @@ TEST_FUNC(test_exec_aslr_entropy_fail_preserves_old_mm)
 TEST_FUNC(test_exec_at_random_fail_preserves_old_mm)
 {
     reset_exec_fixture();
-    mm_t *old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-    old_mm->mmap_base = 0x000040abcdef0000ULL;
-    old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    mm_t *old_mm = make_old_user_mm(0x000040abcdef0000ULL);
     g_old_mm = old_mm;
     g_current.mm = old_mm;
 
@@ -613,15 +656,16 @@ TEST_FUNC(test_exec_at_random_fail_preserves_old_mm)
 
     pt_regs_t regs;
     memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
     const char *argv[] = { "/bin/sh", NULL };
     const char *envp[] = { NULL };
 
-    int64_t rc = sys_exec("/bin/sh", &regs, argv, envp);
+    int64_t rc = sched_exec(&regs, "/bin/sh", argv, envp);
     assert_eq(-EAGAIN, rc);
     assert_eq(0, switch_mm_calls);
     assert_true(g_current.mm == old_mm);
     assert_eq(0x000040abcdef0000ULL, old_mm->mmap_base);
-    assert_eq(0, task_comm_apply_exec_calls);
+    assert_str_eq("oldcomm", g_current.comm);
     assert_eq(1, kfree_mm_calls);
     assert_eq(0, kfree_old_mm_calls);
 
@@ -714,9 +758,7 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
     g_mock_elf_phdr = 0x40ULL;
     g_mock_elf_phnum = 4ULL;
 
-    mm_t *old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-    old_mm->mmap_base = 0x40000000ULL;
-    old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    mm_t *old_mm = make_old_user_mm(0x40000000ULL);
     g_old_mm = old_mm;
     g_current.mm = old_mm;
 
@@ -728,10 +770,11 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
 
     pt_regs_t regs;
     memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
     const char *argv[] = { "/bin/pie", "arg1", NULL };
     const char *envp[] = { "A=1", NULL };
 
-    int64_t rc = sys_exec("/bin/pie", &regs, argv, envp);
+    int64_t rc = sched_exec(&regs, "/bin/pie", argv, envp);
     assert_eq(0, rc);
     assert_eq(4, g_rng_calls);
     assert_eq(x86_aslr_derive_stack_base(r0), g_last_stack_base);
@@ -752,16 +795,15 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
     (void)g_prepared_rsp;
     (void)g_prepared_rip;
 
-    /* ET_EXEC sys_exec: 3 RNG calls and 3 auxv pairs */
+    /* ET_EXEC sched_exec: 3 RNG calls and 3 auxv pairs */
     reset_exec_fixture();
-    old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-    old_mm->mmap_base = 0x40000000ULL;
-    old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    old_mm = make_old_user_mm(0x40000000ULL);
     g_old_mm = old_mm;
     g_current.mm = old_mm;
     reset_rng_seq3(true, r0, true, r2, true, r3);
     memset(&regs, 0, sizeof(regs));
-    rc = sys_exec("/bin/exec", &regs, argv, envp);
+    regs.cs = USER_CS;
+    rc = sched_exec(&regs, "/bin/exec", argv, envp);
     assert_eq(0, rc);
     assert_eq(3, g_rng_calls);
     assert_eq(0x401000ULL, regs.rip);
@@ -791,20 +833,19 @@ TEST_FUNC(test_pie_three_stage_eagain_and_error_propagation)
         assert_eq(1, kfree_raw_calls);
     }
 
-    /* 4 stages of -EAGAIN on sys_exec */
+    /* 4 stages of -EAGAIN on sched_exec */
     for (int stage = 0; stage < 4; stage++) {
         reset_exec_fixture();
         g_mock_elf_is_pie = true;
-        mm_t *old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-        old_mm->mmap_base = 0x0000401234000000ULL;
-        old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+        mm_t *old_mm = make_old_user_mm(0x0000401234000000ULL);
         g_old_mm = old_mm;
         g_current.mm = old_mm;
         reset_rng_seq4(stage != 0, 1, stage != 1, 2, stage != 2, 3, stage != 3, 4);
 
         pt_regs_t regs;
         memset(&regs, 0, sizeof(regs));
-        int64_t rc = sys_exec("/bin/pie", &regs, argv, envp);
+        regs.cs = USER_CS;
+        int64_t rc = sched_exec(&regs, "/bin/pie", argv, envp);
         assert_eq(-EAGAIN, rc);
         assert_eq(stage + 1, g_rng_calls);
         assert_eq(0, switch_mm_calls);
@@ -827,17 +868,93 @@ TEST_FUNC(test_pie_three_stage_eagain_and_error_propagation)
         reset_exec_fixture();
         reset_rng_seq(true, 1, true, 2);
         g_mock_elf_rc = errs[i];
-        mm_t *old_mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
-        old_mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+        mm_t *old_mm = make_old_user_mm(0x40000000ULL);
         g_old_mm = old_mm;
         g_current.mm = old_mm;
         pt_regs_t regs;
         memset(&regs, 0, sizeof(regs));
-        assert_eq(errs[i], sys_exec("/bin/bad", &regs, argv, envp));
+        regs.cs = USER_CS;
+        assert_eq(errs[i], sched_exec(&regs, "/bin/bad", argv, envp));
         assert_eq(0, switch_mm_calls);
         free(old_mm->pgdir);
         free(old_mm);
     }
+}
+
+TEST_FUNC(test_exec_stack_pmd_oom_preserves_state)
+{
+    reset_exec_fixture();
+    mm_t *old_mm = make_old_user_mm(0x0000405555000000ULL);
+    g_old_mm = old_mm;
+    g_current.mm = old_mm;
+    g_current_thread.cr3 = (uint64_t)(uintptr_t)old_mm->pgdir;
+    g_current_thread.fs = 0;
+    g_current_thread.fs_base = 0x12345678ULL;
+    reset_rng_seq3(true, 0x1111ULL, true, 0x2222ULL, true, 0x3333ULL);
+    stack_map_fail_rc = -ENOMEM;
+
+    pt_regs_t regs;
+    memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
+    regs.rip = 0x401234ULL;
+    regs.rsp = 0x9FFFE0ULL;
+    regs.rax = 0x77ULL;
+    pt_regs_t orig_regs = regs;
+
+    const char *argv[] = { "/bin/next", NULL };
+    const char *envp[] = { NULL };
+    int64_t rc = sched_exec(&regs, "/bin/next", argv, envp);
+    assert_eq(-ENOMEM, rc);
+    assert_eq(1, stack_map_calls);
+    assert_true(g_current.mm == old_mm);
+    assert_eq(0, memcmp(&orig_regs, &regs, sizeof(regs)));
+    assert_eq((uint64_t)(uintptr_t)old_mm->pgdir, g_current_thread.cr3);
+    assert_eq(0x12345678ULL, g_current_thread.fs_base);
+    assert_eq(0, (int)g_current_thread.fs);
+    assert_eq(0, switch_mm_calls);
+    assert_eq(0, fs_install_calls);
+    assert_eq(1, free_pages_calls);
+    assert_eq(0, stack_page_balance);
+    assert_eq(1, vmm_free_user_map_calls);
+    assert_null(g_user_pgd_backing);
+    assert_eq(1, kfree_mm_calls);
+    assert_eq(0, kfree_old_mm_calls);
+    assert_str_eq("oldcomm", g_current.comm);
+
+    free(old_mm->pgdir);
+    free(old_mm);
+}
+
+TEST_FUNC(test_x86_exit_user_mm_pin_and_detach)
+{
+    reset_exec_fixture();
+    mm_t *user_mm = make_old_user_mm(0x40000000ULL);
+    g_old_mm = user_mm;
+    g_current.pid = 77;
+    g_current.flags = PF_PROCESS;
+    g_current.mm = user_mm;
+    g_current_thread.cr3 = (uint64_t)(uintptr_t)user_mm->pgdir;
+    list_init(&g_current.list);
+    list_add_to_before(&init_task_union.task.list, &g_current.list);
+
+    mm_t *reader = task_mm_get_by_pid(77);
+    assert_true(reader == user_mm);
+    assert_eq(2U, user_mm->refcount);
+
+    x86_exit_user_mm(&g_current);
+    assert_null(task_mm_get_by_pid(77));
+    assert_null(g_current.mm);
+    assert_eq((uint64_t)(uintptr_t)init_mm.pgdir, g_current_thread.cr3);
+    assert_eq(1, switch_mm_calls);
+    assert_true(switch_mm_last_pgdir == init_mm.pgdir);
+    assert_eq(0, vma_free_all_calls);
+    assert_eq(0, vmm_free_user_map_calls);
+    assert_eq(0, kfree_old_mm_calls);
+
+    mm_put(reader);
+    assert_eq(1, vma_free_all_calls);
+    assert_eq(1, vmm_free_user_map_calls);
+    assert_eq(1, kfree_old_mm_calls);
 }
 
 TEST_LIST_BEGIN
@@ -849,6 +966,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_exec_at_random_fail_preserves_old_mm),
     TEST_ENTRY(test_pie_spawn_and_exec_auxv_3rng_success),
     TEST_ENTRY(test_pie_three_stage_eagain_and_error_propagation),
+    TEST_ENTRY(test_exec_stack_pmd_oom_preserves_state),
+    TEST_ENTRY(test_x86_exit_user_mm_pin_and_detach),
 TEST_LIST_END
 
 int main(void)

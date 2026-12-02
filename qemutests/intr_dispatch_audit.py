@@ -561,7 +561,9 @@ _A64_DISASM_SYMS = (
     + ["sys_native_fork", "sched_fork", "user_vm_cow_fault",
        "user_vm_prepare_copy", "arch_user_vm_replace_cow"]
     + ["sys_native_waitpid", "do_waitpid"]
-    + ["sys_native_exec", "arch_syscall_exec"]
+    + ["sys_native_exec", "sched_exec", "sched_exec_commit_prepared",
+       "arch_exec_validate", "arch_exec_prepare", "arch_exec_commit",
+       "arch_exec_finish"]
     + ["sys_native_kill", "task_send_signal", "signal_pgrp",
        "sys_native_signal", "sys_native_sigprocmask",
        "sys_native_sigreturn", "arch_syscall_sigreturn",
@@ -1640,8 +1642,18 @@ _A64_VM_EDGES = (
      "copy-to-user preparation must reach the checked COW replacement"),
     ("sys_native_waitpid", "do_waitpid",
      "the shared waitpid handler must reach do_waitpid"),
-    ("sys_native_exec", "arch_syscall_exec",
-     "the shared exec handler must reach the architecture exec entry"),
+    ("sys_native_exec", "sched_exec",
+     "the shared exec handler must reach sched_exec"),
+    ("sched_exec", "arch_exec_validate",
+     "sched_exec must validate via arch_exec_validate"),
+    ("sched_exec", "arch_exec_prepare",
+     "sched_exec must prepare via arch_exec_prepare"),
+    ("sched_exec", "sched_exec_commit_prepared",
+     "sched_exec must commit via sched_exec_commit_prepared"),
+    ("sched_exec_commit_prepared", "arch_exec_commit",
+     "sched_exec_commit_prepared must commit via arch_exec_commit"),
+    ("sched_exec_commit_prepared", "arch_exec_finish",
+     "sched_exec_commit_prepared must finish via arch_exec_finish"),
     ("sys_native_kill", "task_send_signal",
      "the shared kill handler must reach task_send_signal"),
     ("sys_native_sigreturn", "arch_syscall_sigreturn",

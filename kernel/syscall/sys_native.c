@@ -4,6 +4,7 @@
 #include <uapi/syscall.h>
 #include <uapi/time.h>
 #include <sched/task.h>
+#include <sched/exec.h>
 #include <sched/fork.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
@@ -293,9 +294,9 @@ int64_t sys_native_exec(syscall_ctx_t *ctx)
         }
     }
 
-    int64_t rc = arch_syscall_exec(ctx->arch_frame, path_copy,
-                                   (const char *const *)kargv,
-                                   (const char *const *)kenvp);
+    int64_t rc = sched_exec(ctx->arch_frame, path_copy,
+                            (const char *const *)kargv,
+                            (const char *const *)kenvp);
     free_deep_argv(kargv, kenvp);
     kfree(path_copy);
 

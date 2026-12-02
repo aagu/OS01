@@ -91,6 +91,15 @@ static uint32_t user_image_perm(uint32_t p_flags)
     return VM_USER_RO | VM_NO_EXEC;
 }
 
+static void aarch64_image_mm_release(mm_t *mm)
+{
+    if (!mm)
+        return;
+    struct aarch64_user_image *image =
+        (struct aarch64_user_image *)mm->release_ctx;
+    aarch64_user_image_destroy(image);
+}
+
 int aarch64_user_image_load(const void *bytes, size_t size,
                              unsigned stack_pages,
                              struct aarch64_user_image **out)
@@ -127,6 +136,8 @@ int aarch64_user_image_load(const void *bytes, size_t size,
         aarch64_elf_view_release(&view);
         return rc;
     }
+    image->mm->release = aarch64_image_mm_release;
+    image->mm->release_ctx = image;
     rc = aarch64_aslr_init_mmap_base(image->mm);
     if (rc)
         goto fail;
@@ -304,6 +315,8 @@ int aarch64_user_image_fork_shell(const struct aarch64_user_image *parent,
         kfree(image);
         return rc;
     }
+    image->mm->release = aarch64_image_mm_release;
+    image->mm->release_ctx = image;
     image->root_pa = (uint64_t)(uintptr_t)image->mm->pgdir;
     image->entry = parent->entry;
     image->initial_sp = parent->initial_sp ? parent->initial_sp : AARCH64_USER_STACK_TOP;

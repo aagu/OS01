@@ -37,6 +37,7 @@ extern ptbl_t kernel_map;
 
 void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address,
                     uintptr_t virtual_address, uint64_t flags);
+int  x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va);
 ptbl_t vmm_alloc_map(void);
 void vmm_free_user_map(ptbl_t pgdir);
 

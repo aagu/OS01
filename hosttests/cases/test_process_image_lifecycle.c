@@ -736,9 +736,19 @@ static void test_spawn_user_task_uses_destroy_helper(void)
     free(src);
 }
 
+static const char *sched_exec_c_path(void)
+{
+    static char path[1024];
+    const char *marker = strstr(__FILE__, "/hosttests/");
+    if (!marker) return "../kernel/sched/exec.c";
+    snprintf(path, sizeof(path), "%.*s/kernel/sched/exec.c",
+             (int)(marker - __FILE__), __FILE__);
+    return path;
+}
+
 static void test_sys_exec_calls_mm_init_user_heap(void)
 {
-    TEST_SUITE("sys_exec — uses mm_init_user_heap");
+    TEST_SUITE("arch_exec_prepare — uses mm_init_user_heap");
 
     size_t len;
     char *src = slurp_file(task_c_path(), &len);
@@ -747,15 +757,15 @@ static void test_sys_exec_calls_mm_init_user_heap(void)
 
     int has_call = source_contains_in_function(
         src, len,
-        "int64_t sys_exec(const char *path",
+        "int arch_exec_prepare(task_t *tsk",
         "mm_init_user_heap(");
     assert_true(has_call);
 
     /* The legacy inline heap-VMA setup must NOT be present in the
-     * new sys_exec path either. */
+     * new arch_exec_prepare path either. */
     int has_legacy = source_contains_in_function(
         src, len,
-        "int64_t sys_exec(const char *path",
+        "int arch_exec_prepare(task_t *tsk",
         "vma_t *hv = (vma_t *)kmalloc(sizeof(vma_t))");
     assert_false(has_legacy);
 
@@ -764,84 +774,127 @@ static void test_sys_exec_calls_mm_init_user_heap(void)
 
 static void test_sys_exec_old_mm_retained_until_switch(void)
 {
-    TEST_SUITE("sys_exec — old mm + CR3 retained until new image is ready");
+    TEST_SUITE("exec — prepare builds heap/stack, commit switches root, common retires outside lock");
 
     size_t len;
     char *src = slurp_file(task_c_path(), &len);
     assert_not_null(src);
     if (!src) return;
 
-    /* Find the sys_exec body. */
-    char *fn = strstr(src, "int64_t sys_exec(const char *path");
-    assert_not_null(fn);
-    char *fn_end = fn + 8 * 1024;
-    if (fn_end > src + len) fn_end = src + len;
-    size_t span = (size_t)(fn_end - fn);
-    assert_true(span > 0);
+    /* 1. In arch_exec_prepare: elf_load -> mm_init_user_heap ->
+     * alloc_pages -> x86_vmm_map_user_stack_2m -> setup_user_stack. */
+    char *prep = strstr(src, "int arch_exec_prepare(task_t *tsk");
+    assert_not_null(prep);
+    char *commit = strstr(src, "mm_t *arch_exec_commit(task_t *tsk");
+    assert_not_null(commit);
+    assert_true(prep < commit);
 
-    /* Order: elf_load → mm_init_user_heap → alloc_pages(stack) →
-     * setup_user_stack → old_mm = current->mm → current->mm = new_mm →
-     * arch_switch_mm(...).
-     *
-     * The `old_mm = current->mm` assignment must come AFTER all the
-     * fallible preparation; only then is the new image ready and
-     * the switch safe. */
-    char *p_elf    = NULL;
-    char *p_heap   = NULL;
-    char *p_stack  = NULL;
-    char *p_setup  = NULL;
-    char *p_oldmm  = NULL;
-    char *p_switch = NULL;
-    for (size_t i = 0; i < span; i++) {
-        char *cur = fn + i;
-        if (!p_elf    && i + strlen("elf_load(") <= span &&
+    size_t prep_span = (size_t)(commit - prep);
+    char *p_elf   = NULL;
+    char *p_heap  = NULL;
+    char *p_stack = NULL;
+    char *p_map   = NULL;
+    char *p_setup = NULL;
+    for (size_t i = 0; i < prep_span; i++) {
+        char *cur = prep + i;
+        if (!p_elf   && i + strlen("elf_load(") <= prep_span &&
             memcmp(cur, "elf_load(", strlen("elf_load(")) == 0) p_elf = cur;
-        if (!p_heap   && i + strlen("mm_init_user_heap(") <= span &&
+        if (!p_heap  && i + strlen("mm_init_user_heap(") <= prep_span &&
             memcmp(cur, "mm_init_user_heap(", strlen("mm_init_user_heap(")) == 0) p_heap = cur;
-        if (!p_stack  && i + strlen("alloc_pages(") <= span &&
+        if (!p_stack && i + strlen("alloc_pages(") <= prep_span &&
             memcmp(cur, "alloc_pages(", strlen("alloc_pages(")) == 0) p_stack = cur;
-        if (!p_setup  && i + strlen("setup_user_stack(") <= span &&
-            memcmp(cur, "setup_user_stack(", strlen("setup_user_stack(")) == 0) p_setup = cur;
-        if (!p_oldmm  && i + strlen("old_mm = current->mm") <= span &&
-            memcmp(cur, "old_mm = current->mm",
-                   strlen("old_mm = current->mm")) == 0) p_oldmm = cur;
-        if (!p_switch && i + strlen("arch_switch_mm(") <= span &&
-            memcmp(cur, "arch_switch_mm(", strlen("arch_switch_mm(")) == 0) p_switch = cur;
+        if (!p_map   && i + strlen("x86_vmm_map_user_stack_2m(") <= prep_span &&
+            memcmp(cur, "x86_vmm_map_user_stack_2m(", strlen("x86_vmm_map_user_stack_2m(")) == 0) p_map = cur;
+        if (!p_setup && i + strlen("setup_user_stack(kstack") <= prep_span &&
+            memcmp(cur, "setup_user_stack(kstack", strlen("setup_user_stack(kstack")) == 0) p_setup = cur;
     }
-
     assert_not_null((void *)p_elf);
     assert_not_null((void *)p_heap);
     assert_not_null((void *)p_stack);
+    assert_not_null((void *)p_map);
     assert_not_null((void *)p_setup);
+    assert_true(p_elf < p_heap);
+    assert_true(p_heap < p_stack);
+    assert_true(p_stack < p_map);
+    assert_true(p_map < p_setup);
+
+    /* 2. In arch_exec_commit: old_mm = tsk->mm precedes arch_switch_mm. */
+    char *finish = strstr(commit, "void arch_exec_finish(");
+    assert_not_null(finish);
+    size_t commit_span = (size_t)(finish - commit);
+    char *p_oldmm  = NULL;
+    char *p_switch = NULL;
+    for (size_t i = 0; i < commit_span; i++) {
+        char *cur = commit + i;
+        if (!p_oldmm && i + strlen("old_mm = tsk->mm") <= commit_span &&
+            memcmp(cur, "old_mm = tsk->mm", strlen("old_mm = tsk->mm")) == 0) p_oldmm = cur;
+        if (!p_switch && i + strlen("arch_switch_mm(") <= commit_span &&
+            memcmp(cur, "arch_switch_mm(", strlen("arch_switch_mm(")) == 0) p_switch = cur;
+    }
     assert_not_null((void *)p_oldmm);
     assert_not_null((void *)p_switch);
-
-    /* All fallible prep precedes the old_mm snapshot. */
-    assert_true(p_elf   < p_oldmm);
-    assert_true(p_heap  < p_oldmm);
-    assert_true(p_stack < p_oldmm);
-    assert_true(p_setup < p_oldmm);
-    /* The old_mm snapshot precedes the switch. */
     assert_true(p_oldmm < p_switch);
 
     free(src);
+
+    /* 3. In common sched_exec_commit_prepared: lock -> arch_exec_commit ->
+     * unlock -> mm_put(old_mm) -> arch_exec_finish. */
+    size_t slen;
+    char *ssrc = slurp_file(sched_exec_c_path(), &slen);
+    assert_not_null(ssrc);
+    if (!ssrc) return;
+
+    char *cprep = strstr(ssrc, "void sched_exec_commit_prepared(");
+    assert_not_null(cprep);
+    char *sexec = strstr(cprep, "int64_t sched_exec(");
+    assert_not_null(sexec);
+    size_t cspan = (size_t)(sexec - cprep);
+    char *p_lock   = NULL;
+    char *p_acomm  = NULL;
+    char *p_unlock = NULL;
+    char *p_mmput  = NULL;
+    char *p_afin   = NULL;
+    for (size_t i = 0; i < cspan; i++) {
+        char *cur = cprep + i;
+        if (!p_lock   && i + strlen("spin_lock_irqsave(&task_list_lock)") <= cspan &&
+            memcmp(cur, "spin_lock_irqsave(&task_list_lock)", strlen("spin_lock_irqsave(&task_list_lock)")) == 0) p_lock = cur;
+        if (!p_acomm  && i + strlen("arch_exec_commit(") <= cspan &&
+            memcmp(cur, "arch_exec_commit(", strlen("arch_exec_commit(")) == 0) p_acomm = cur;
+        if (!p_unlock && i + strlen("spin_unlock_irqrestore(&task_list_lock") <= cspan &&
+            memcmp(cur, "spin_unlock_irqrestore(&task_list_lock", strlen("spin_unlock_irqrestore(&task_list_lock")) == 0) p_unlock = cur;
+        if (!p_mmput  && i + strlen("mm_put(old_mm)") <= cspan &&
+            memcmp(cur, "mm_put(old_mm)", strlen("mm_put(old_mm)")) == 0) p_mmput = cur;
+        if (!p_afin   && i + strlen("arch_exec_finish(") <= cspan &&
+            memcmp(cur, "arch_exec_finish(", strlen("arch_exec_finish(")) == 0) p_afin = cur;
+    }
+    assert_not_null((void *)p_lock);
+    assert_not_null((void *)p_acomm);
+    assert_not_null((void *)p_unlock);
+    assert_not_null((void *)p_mmput);
+    assert_not_null((void *)p_afin);
+    assert_true(p_lock < p_acomm);
+    assert_true(p_acomm < p_unlock);
+    assert_true(p_unlock < p_mmput);
+    assert_true(p_mmput < p_afin);
+
+    free(ssrc);
 }
 
 static void test_sys_exec_uses_destroy_helper(void)
 {
-    TEST_SUITE("sys_exec — destroy_unpublished_user_mm on failure");
+    TEST_SUITE("arch_exec_prepare — destroy_unpublished_user_mm on failure");
 
     size_t len;
     char *src = slurp_file(task_c_path(), &len);
     assert_not_null(src);
     if (!src) return;
 
-    /* sys_exec failure paths (after new mm is built, before switch)
+    /* arch_exec_prepare failure paths (after new mm is built, before commit)
      * must use destroy_unpublished_user_mm to release the new image
      * before returning -ENOMEM/-EAGAIN. */
     int called_in_exec = source_contains_in_function(
         src, len,
-        "int64_t sys_exec(const char *path",
+        "int arch_exec_prepare(task_t *tsk",
         "destroy_unpublished_user_mm(");
     assert_true(called_in_exec);
 

@@ -9,6 +9,7 @@
 #include <core/panic.h>
 #include <log/log.h>
 #include <memory/memory.h>
+#include <memory/mm.h>
 #include <memory/vmm.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <memory/vma.h>
@@ -28,6 +29,26 @@
 // current->thread, and we're running on the kernel stack inside
 // task_union).
 //
+void x86_exit_user_mm(task_t *tsk)
+{
+    if (!tsk || (tsk->flags & PF_KTHREAD))
+        return;
+
+    mm_t *dead_mm = NULL;
+    uint64_t flags = spin_lock_irqsave(&task_list_lock);
+    dead_mm = tsk->mm;
+    if (dead_mm == &init_mm)
+        dead_mm = NULL;
+    tsk->mm = NULL;   /* publish detachment first */
+    if (tsk->thread)
+        tsk->thread->cr3 = (uint64_t)init_mm.pgdir;
+    arch_switch_mm(init_mm.pgdir);
+    spin_unlock_irqrestore(&task_list_lock, flags);
+
+    if (dead_mm)
+        mm_put(dead_mm);
+}
+
 uint64_t do_exit(uint64_t exit_code)
 {
     // ── Kernel-thread fast path ─────────────────────────────
@@ -98,26 +119,10 @@ uint64_t do_exit(uint64_t exit_code)
     // Retire the old user root before any teardown (unmap/TLB
     // ownership plan Task 1).  One IRQ-off critical section — with
     // the existing task_list_lock publication order — saves the old
-    // mm, publishes the detachment, and switches BOTH the saved CR3
-    // and the hardware CR3 to init_mm.  User roots are single-task
-    // owned, so once this task has switched away nothing can ever
-    // install the old root again; only then is it destroyed.
-    if (!(current->flags & PF_KTHREAD) && current->mm) {
-        mm_t *dead_mm = current->mm;
-        uint64_t flags = spin_lock_irqsave(&task_list_lock);
-        current->mm = NULL;   /* publish detachment first */
-        current->thread->cr3 = (uint64_t)init_mm.pgdir;
-        arch_switch_mm(init_mm.pgdir);
-        spin_unlock_irqrestore(&task_list_lock, flags);
-
-        // Free VMA-managed pages (anon + file-backed unmaps, not 2MB
-        // ELF pages), then the page tables themselves.
-        vma_free_all(dead_mm);
-        if (dead_mm->pgdir)
-            vmm_free_user_map(
-                (uint64_t *)Phy_To_Virt((uint64_t)dead_mm->pgdir));
-        kfree(dead_mm);
-    }
+    // mm, publishes the detachment, switches BOTH the saved CR3
+    // and the hardware CR3 to init_mm, and then drops the task's
+    // owner reference outside the lock.
+    x86_exit_user_mm(current);
 
     // Detach our fd-table under task_list_lock (serializes against
     // task_files_pin_by_pid), then drop the reference outside the lock

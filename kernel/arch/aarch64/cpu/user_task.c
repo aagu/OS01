@@ -36,10 +36,13 @@
 #include <time/itimer.h>
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/cpu.h>
+#include <arch/exec.h>
 #include <arch/fork.h>
 #include <arch/syscall.h>
 #include <arch/irq.h>
 #include <arch/spinlock.h>
+#include <sched/exec.h>
+#include <memory/mm.h>
 #include <errno.h>
 #include <fs/file.h>               /* files_dup / files_unpin (fd inheritance) */
 #include <fs/vfs.h>                /* vfs_lookup / vfs_node_put (product exec) */
@@ -741,6 +744,12 @@ void aarch64_user_task_sync(pt_regs_t *regs, const struct intr_event *event)
 
 /* ── Replace the image of the running task ────────────────────── */
 
+struct arch_exec_image {
+    struct aarch64_user_image *image;
+    size_t catalog_index;
+    uint64_t old_root_pa;
+};
+
 static void aarch64_user_task_exec(pt_regs_t *regs)
 {
     task_t *t = arch_current_task();
@@ -756,13 +765,14 @@ static void aarch64_user_task_exec(pt_regs_t *regs)
     /* The image is constructed with interrupts enabled: the M3 write
      * entries require that.  The window contains no scheduling point,
      * so the task keeps running while the new image is built. */
+    arch_irq_state_t irq_state = arch_local_irq_save();
     arch_local_irq_enable();
     struct aarch64_user_image *image = NULL;
     int rc = aarch64_user_image_load(owner->catalog[index].bytes,
                                       owner->catalog[index].size,
                                       AARCH64_USER_STACK_PAGES_SELFTEST,
                                       &image);
-    arch_local_irq_disable();
+    arch_local_irq_restore(irq_state);
 
     if (rc) {
         /* Only the old frame's x0 changes: the old image stays
@@ -771,8 +781,6 @@ static void aarch64_user_task_exec(pt_regs_t *regs)
 #if AARCH64_EL0_TEST
         aarch64_user_vm_test_exec(rc,
                                   aarch64_user_image_root_pa(owner->image));
-#endif
-#if AARCH64_EL0_TEST
         g_stats.execs++;
         g_stats.last_exec_index = index;
         g_stats.last_exec_rc = rc;
@@ -780,75 +788,54 @@ static void aarch64_user_task_exec(pt_regs_t *regs)
         return;
     }
 
-    /* ── Commit region ──
-     * Nothing below is recoverable: the new root is published and
-     * installed, the old one is revoked, and the task metadata and the
-     * exception frame follow.  An IRQ can never observe a state in
-     * which the hardware root and the task metadata disagree. */
-    struct aarch64_user_image *old_image = owner->image;
-    uint64_t old_root_pa = aarch64_user_image_root_pa(old_image);
-
-    aarch64_user_install_mm(aarch64_user_image_mm(image));
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-    aarch64_user_mig_note_exec_commit(
-        t, old_root_pa, aarch64_user_image_root_pa(image),
-        t->allowed_cpus, t->allowed_cpus);
-#else
-    (void)old_root_pa;
+    struct arch_exec_image *pkg = kmalloc(sizeof(*pkg));
+    if (!pkg) {
+        arch_irq_state_t d_irq = arch_local_irq_save();
+        arch_local_irq_enable();
+        aarch64_user_image_destroy(image);
+        arch_local_irq_restore(d_irq);
+        regs->x0 = (uint64_t)-ENOMEM;
+#if AARCH64_EL0_TEST
+        aarch64_user_vm_test_exec(-ENOMEM,
+                                  aarch64_user_image_root_pa(owner->image));
+        g_stats.execs++;
+        g_stats.last_exec_index = index;
+        g_stats.last_exec_rc = -ENOMEM;
 #endif
-
-    owner->image = image;
-    owner->catalog_index = index;
-    owner->tpidr_el0 = 0;
-    owner->tpidrro_el0 = 0;
-    memset(&owner->vm, 0, sizeof(owner->vm));
-    t->mm = aarch64_user_image_mm(image);
-    memset(t->sighand, 0, sizeof(t->sighand));
-
-    /* The task continues at the new entry with a new stack and a fresh
-     * register file. */
-    aarch64_user_image_init_regs(image, regs);
-    aarch64_user_clear_tls();
-    if (t->fpu_save) {
-        uintptr_t aligned = ((uintptr_t)t->fpu_save + 15) & ~(uintptr_t)15;
-        memset((void *)aligned, 0, AARCH64_FP_STATE_SIZE);
+        return;
     }
-    aarch64_fp_zero();
+    pkg->image = image;
+    pkg->catalog_index = index;
+    pkg->old_root_pa = 0;
 
-#if AARCH64_EL0_TEST
-    g_stats.execs++;
-    g_stats.last_exec_index = index;
-    g_stats.last_exec_rc = 0;
-#endif
-
-    /* The old image is released outside the commit region, with
-     * interrupts enabled. */
-    arch_local_irq_enable();
-    aarch64_user_image_destroy(old_image);
-#if AARCH64_EL0_TEST
-    aarch64_user_vm_test_exec(0, old_root_pa);
-#endif
-    arch_local_irq_disable();
+    sched_exec_commit_prepared(t, regs, pkg, NULL);
 }
 
-int64_t arch_syscall_exec(void *arch_frame, const char *path,
-                          const char *const *argv, const char *const *envp)
+int arch_exec_validate(task_t *tsk, void *arch_frame, const char *path)
 {
     pt_regs_t *regs = (pt_regs_t *)arch_frame;
     if (!aarch64_user_frame_is_valid(regs))
         return -EFAULT;
-
-    task_t *t = arch_current_task();
-    if (!aarch64_user_task_is_user(t))
+    if (!aarch64_user_task_is_user(tsk))
         return -EINVAL;
-    struct aarch64_user_task *owner = t->thread->user_task;
-    if (!owner)
+    if (!tsk->thread || !tsk->thread->user_task)
         return -EINVAL;
-
     if (!path)
         return -EINVAL;
     if (path[0] == '\0')
         return -ENOENT;
+    return 0;
+}
+
+int arch_exec_prepare(task_t *tsk, const char *path,
+                      const char *const *argv, const char *const *envp,
+                      struct arch_exec_image **out)
+{
+    if (!tsk || !tsk->thread || !tsk->thread->user_task || !path || !out)
+        return -EINVAL;
+    *out = NULL;
+
+    struct aarch64_user_task *owner = tsk->thread->user_task;
 
     /* The image bytes source differs per build: the selftest variants
      * exec against the kernel-provided in-memory catalog; the product
@@ -898,9 +885,20 @@ int64_t arch_syscall_exec(void *arch_frame, const char *path,
         return rc;
     }
 
+    struct arch_exec_image *pkg = kmalloc(sizeof(*pkg));
+    if (!pkg) {
+        if (owned_bytes)
+            kfree(owned_bytes);
+        return -ENOMEM;
+    }
+    pkg->image = NULL;
+    pkg->catalog_index = index;
+    pkg->old_root_pa = 0;
+
     /* The image is constructed with interrupts enabled: the M3 write
-     * entries require that.  The window contains no scheduling point,
-     * so the task keeps running while the new image is built. */
+     * entries require that.  The window preserves the caller's entry
+     * IRQ state on exit. */
+    arch_irq_state_t irq_state = arch_local_irq_save();
     arch_local_irq_enable();
     struct aarch64_user_image *image = NULL;
     rc = aarch64_user_image_load(bytes, size, stack_pages, &image);
@@ -911,13 +909,14 @@ int64_t arch_syscall_exec(void *arch_frame, const char *path,
             image = NULL;
         }
     }
-    arch_local_irq_disable();
+    arch_local_irq_restore(irq_state);
 
     if (owned_bytes)
         kfree(owned_bytes);
     owned_bytes = NULL;
 
     if (rc < 0) {
+        kfree(pkg);
 #if AARCH64_EL0_TEST
         aarch64_user_vm_test_exec(rc,
                                   aarch64_user_image_root_pa(owner->image));
@@ -928,48 +927,63 @@ int64_t arch_syscall_exec(void *arch_frame, const char *path,
         return rc;
     }
 
+    pkg->image = image;
+    *out = pkg;
+    return 0;
+}
+
+mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
+                       struct arch_exec_image *pkg, uint64_t *out_abi_flag)
+{
+    pt_regs_t *regs = (pt_regs_t *)arch_frame;
+    struct aarch64_user_task *owner = tsk->thread->user_task;
     struct aarch64_user_image *old_image = owner->image;
+    mm_t *old_mm = tsk->mm;
     uint64_t old_root_pa = aarch64_user_image_root_pa(old_image);
 
-    aarch64_user_install_mm(aarch64_user_image_mm(image));
+    pkg->old_root_pa = old_root_pa;
+
+    aarch64_user_install_mm(aarch64_user_image_mm(pkg->image));
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
     aarch64_user_mig_note_exec_commit(
-        t, old_root_pa, aarch64_user_image_root_pa(image),
-        t->allowed_cpus, t->allowed_cpus);
-#else
-    (void)old_root_pa;
+        tsk, old_root_pa, aarch64_user_image_root_pa(pkg->image),
+        tsk->allowed_cpus, tsk->allowed_cpus);
 #endif
 
-    owner->image = image;
-    owner->catalog_index = index;
+    owner->image = pkg->image;
+    owner->catalog_index = pkg->catalog_index;
     owner->tpidr_el0 = 0;
     owner->tpidrro_el0 = 0;
     memset(&owner->vm, 0, sizeof(owner->vm));
-    t->mm = aarch64_user_image_mm(image);
-    memset(t->sighand, 0, sizeof(t->sighand));
+    tsk->mm = aarch64_user_image_mm(pkg->image);
+    memset(tsk->sighand, 0, sizeof(tsk->sighand));
+    if (out_abi_flag)
+        *out_abi_flag = 0;
 
-    task_comm_apply_exec(t, path);
-    aarch64_user_image_init_regs(image, regs);
+    aarch64_user_image_init_regs(pkg->image, regs);
     aarch64_user_clear_tls();
-    if (t->fpu_save) {
-        uintptr_t aligned = ((uintptr_t)t->fpu_save + 15) & ~(uintptr_t)15;
+    if (tsk->fpu_save) {
+        uintptr_t aligned = ((uintptr_t)tsk->fpu_save + 15) & ~(uintptr_t)15;
         memset((void *)aligned, 0, AARCH64_FP_STATE_SIZE);
     }
     aarch64_fp_zero();
 
 #if AARCH64_EL0_TEST
     g_stats.execs++;
-    g_stats.last_exec_index = index;
+    g_stats.last_exec_index = pkg->catalog_index;
     g_stats.last_exec_rc = 0;
 #endif
+    return old_mm;
+}
 
-    arch_local_irq_enable();
-    aarch64_user_image_destroy(old_image);
+void arch_exec_finish(struct arch_exec_image *pkg)
+{
+    if (!pkg)
+        return;
 #if AARCH64_EL0_TEST
-    aarch64_user_vm_test_exec(0, old_root_pa);
+    aarch64_user_vm_test_exec(0, pkg->old_root_pa);
 #endif
-    arch_local_irq_disable();
-    return 0;
+    kfree(pkg);
 }
 
 /* ── Terminate the running task ───────────────────────────────── */
@@ -979,40 +993,39 @@ static void aarch64_user_task_exit(uint64_t status)
 {
     task_t *t = arch_current_task();
     struct aarch64_user_task *owner = t->thread->user_task;
-    struct aarch64_user_image *image = owner ? owner->image : NULL;
 
-    /* Switch back to the kernel root and revoke the user root BEFORE
-     * anything is released: a page that is still mapped must never be
-     * freed. */
+    /* Switch back to the kernel root and detach both mm and owner under
+     * task_list_lock with IRQs masked: any concurrent task_mm_get_by_pid
+     * reader either pinned old_mm before this window or sees NULL after. */
     arch_local_irq_disable();
-    aarch64_user_restore_kernel_root();
-
-    if (owner) {
-        memset(&owner->vm, 0, sizeof(owner->vm));
-        owner->tpidr_el0 = 0;
-        owner->tpidrro_el0 = 0;
-        owner->image = NULL;
-        t->mm = NULL;
-        t->thread->user_task = NULL;
-    }
-    aarch64_user_clear_tls();
-
-    /* Detach our fd-table under task_list_lock, then drop the reference
-     * outside the lock (files_unpin drop-to-zero may free/close files). */
+    mm_t *old_mm = NULL;
     files_t *fs = NULL;
     {
         uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+        aarch64_user_restore_kernel_root();
+        old_mm = t->mm;
+        if (old_mm == &init_mm)
+            old_mm = NULL;
+        t->mm = NULL;
+        if (owner) {
+            memset(&owner->vm, 0, sizeof(owner->vm));
+            owner->tpidr_el0 = 0;
+            owner->tpidrro_el0 = 0;
+            owner->image = NULL;
+            t->thread->user_task = NULL;
+        }
         fs = t->files;
         t->files = NULL;
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
     }
+    aarch64_user_clear_tls();
 
-    /* The files table, image, and private state are released with
-     * interrupts enabled. */
+    /* The files table, owner mm ref, and private state are released
+     * with interrupts enabled. */
     arch_local_irq_enable();
     if (fs)
         files_unpin(fs);
-    aarch64_user_image_destroy(image);
+    mm_put(old_mm);
     if (owner)
         kfree(owner);
     arch_local_irq_disable();

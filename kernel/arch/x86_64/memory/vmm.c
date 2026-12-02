@@ -101,6 +101,32 @@ void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address, uintptr_t virtu
         tlb_shootdown();
 }
 
+int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
+{
+    if (!pgdir)
+        return -EINVAL;
+
+    size_t pgd_idx = (size_t)(va >> PAGE_PGD_SHIFT) & 0x1ff;
+    size_t pud_idx = (size_t)(va >> PAGE_1G_SHIFT)  & 0x1ff;
+    size_t pmd_idx = (size_t)(va >> PAGE_2M_SHIFT)  & 0x1ff;
+
+    uint64_t pud_pa = 0;
+    int rc = vmm_get_next_level_checked(pgdir, pgd_idx, PAGE_USER_PGD, &pud_pa);
+    if (rc != 0)
+        return rc;
+
+    uint64_t *pud = (uint64_t *)Phy_To_Virt(pud_pa);
+    uint64_t pmd_pa = 0;
+    rc = vmm_get_next_level_checked(pud, pud_idx, PAGE_USER_PUD, &pmd_pa);
+    if (rc != 0)
+        return rc;
+
+    uint64_t *pmd = (uint64_t *)Phy_To_Virt(pmd_pa);
+    pmd[pmd_idx] = x86_pte_2m_make(pa, PAGE_USER_PMD | PAGE_NO_EXEC);
+    kasan_shadow_note_mapping(va, 0x200000UL);
+    return 0;
+}
+
 int vmm_init()
 {
     kernel_map = (uint64_t *)Phy_To_Virt(0x101000);

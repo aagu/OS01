@@ -143,6 +143,12 @@ int vma_init(mm_t *mm, uint64_t start, uint64_t end, uint32_t flags)
     return 0;
 }
 void vma_free_all(mm_t *mm) { (void)mm; }
+void x86_user_mm_release(mm_t *mm) { (void)mm; }
+int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
+{
+    (void)pgdir; (void)pa; (void)va;
+    return 0;
+}
 int mm_init_user_heap(mm_t *mm, uint64_t elf_end)
 {
     (void)mm; (void)elf_end;

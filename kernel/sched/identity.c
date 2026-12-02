@@ -85,23 +85,33 @@ void task_identity_init(task_t *tsk, const char *name)
     task_comm_set(tsk, name);
 }
 
+/* Prepare comm on the stack from path's basename without taking any lock.
+ * Truncates to TASK_COMM_LEN - 1 (63) bytes and NUL-terminates.
+ * Returns false if path/out is NULL or basename is empty. */
+bool task_comm_prepare_exec(const char *path, char out[TASK_COMM_LEN])
+{
+    if (!path || !out)
+        return false;
+    const char *base = task_basename(path);
+    if (!*base)
+        return false;
+
+    size_t i;
+    for (i = 0; i + 1 < TASK_COMM_LEN && base[i]; i++)
+        out[i] = base[i];
+    out[i] = '\0';
+    return true;
+}
+
 /* exec commit: rename to basename(path) under task_list_lock.  The
  * basename is copied to the stack BEFORE the lock so no caller-supplied
  * (possibly user) pointer is dereferenced with IRQs off.  Returns 0 or
  * -EINVAL; on failure comm is untouched. */
 int task_comm_apply_exec(task_t *tsk, const char *path)
 {
-    if (!tsk || !path)
-        return -EINVAL;
-    const char *base = task_basename(path);
-    if (!*base)
-        return -EINVAL;
-
     char local[sizeof(tsk->comm)];
-    size_t i;
-    for (i = 0; i + 1 < sizeof(local) && base[i]; i++)
-        local[i] = base[i];
-    local[i] = '\0';
+    if (!tsk || !task_comm_prepare_exec(path, local))
+        return -EINVAL;
 
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
     task_comm_set(tsk, local);

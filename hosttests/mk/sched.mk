@@ -1045,7 +1045,7 @@ $(TEST_BLD)/test_boot_services_spawn.elf: \
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=sched_notify_remote -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
 
 # x86_64 ASLR spawn/exec integration tests (isolated non-privileged mmu.h mock)
-ASLR_EXEC_HOST_CFLAGS := -I$(TEST_MOCK)/aslr_exec $(BOOT3_HOST_CFLAGS)
+ASLR_EXEC_HOST_CFLAGS := -I$(TEST_MOCK)/aslr_exec -DOS01_HOST_SPINLOCK_T_PROVIDED $(BOOT3_HOST_CFLAGS)
 
 $(TEST_BLD)/aslr_exec_exec_production.o: $(TESTS_DIR)/kernel/arch/x86_64/sched/exec.c \
 		$(TEST_MOCK)/aslr_exec/arch/x86_64/mmu.h \
@@ -1064,6 +1064,27 @@ $(TEST_BLD)/aslr_exec_mm_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
+$(TEST_BLD)/aslr_exec_sched_exec_production.o: $(TESTS_DIR)/kernel/sched/exec.c \
+		$(TESTS_DIR)/kernel/include/sched/exec.h \
+		$(TESTS_DIR)/kernel/include/arch/exec.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_task_mm_production.o: $(TESTS_DIR)/kernel/sched/task_mm.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_identity_production.o: $(TESTS_DIR)/kernel/sched/identity.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_exit_production.o: $(TESTS_DIR)/kernel/arch/x86_64/sched/exit.c \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/vma.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/test_x86_aslr_exec.o: $(TEST_CASES)/test_x86_aslr_exec.c \
 		$(TEST_MOCK)/aslr_exec/arch/x86_64/mmu.h \
 		$(TEST_MOCK)/aslr_exec/arch/irq.h
@@ -1075,7 +1096,11 @@ $(TEST_BLD)/test_x86_aslr_exec.elf: \
 		$(TEST_BLD)/aslr_exec_exec_production.o \
 		$(TEST_BLD)/aslr_exec_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o \
-		$(TEST_BLD)/aslr_exec_mm_production.o
+		$(TEST_BLD)/aslr_exec_mm_production.o \
+		$(TEST_BLD)/aslr_exec_sched_exec_production.o \
+		$(TEST_BLD)/aslr_exec_task_mm_production.o \
+		$(TEST_BLD)/aslr_exec_identity_production.o \
+		$(TEST_BLD)/aslr_exec_exit_production.o
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
 
 $(TEST_BLD)/test_boot_services_sequence.o: $(TEST_CASES)/test_boot_services_sequence.c
@@ -1487,9 +1512,11 @@ $(TEST_BLD)/sched_fork_production.o: $(TESTS_DIR)/kernel/sched/fork.c \
 LINK_CFLAGS_sched-fork = $(SCHED_FORK_HOST_CFLAGS) $(FRAMEWORK_INC)
 LINK_GROUP_sched-fork := $(TEST_BLD)/sched_fork_production.o
 
-# ── mm_t refcount / IRQ release contract (lifecycle-2 Task 1) ────
-SCHED_EXEC_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) -D__SPINLOCK_H__ \
-	-D__KERNEL_ARCH_CPU_H__ -I$(TEST_MOCK)/sched_exec $(KERNEL_INC) $(LIBC_INC)
+# ── mm_t refcount / IRQ release contract + sched_exec (lifecycle-2) ──
+SCHED_EXEC_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) \
+	-DOS01_HOST_SPINLOCK_T_PROVIDED \
+	-D__KERNEL_ARCH_CPU_H__ -I$(TEST_MOCK)/sched_exec $(KERNEL_INC) $(LIBC_INC) \
+	-ffunction-sections -fdata-sections
 
 $(TEST_BLD)/sched_exec_mm_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
 		$(TESTS_DIR)/kernel/include/memory/mm.h \
@@ -1498,5 +1525,32 @@ $(TEST_BLD)/sched_exec_mm_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_EXEC_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/sched_exec_exec_production.o: $(TESTS_DIR)/kernel/sched/exec.c \
+		$(TESTS_DIR)/kernel/include/sched/exec.h \
+		$(TESTS_DIR)/kernel/include/arch/exec.h \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TEST_MOCK)/sched_exec/arch/irq.h \
+		$(TEST_MOCK)/sched_exec/arch/spinlock.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_EXEC_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sched_exec_identity_production.o: $(TESTS_DIR)/kernel/sched/identity.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TEST_MOCK)/sched_exec/arch/irq.h \
+		$(TEST_MOCK)/sched_exec/arch/spinlock.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_EXEC_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sched_exec_task_mm_production.o: $(TESTS_DIR)/kernel/sched/task_mm.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TEST_MOCK)/sched_exec/arch/irq.h \
+		$(TEST_MOCK)/sched_exec/arch/spinlock.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_EXEC_HOST_CFLAGS) -c $< -o $@
+
 LINK_CFLAGS_sched-exec = $(SCHED_EXEC_HOST_CFLAGS)
-LINK_GROUP_sched-exec := $(TEST_BLD)/sched_exec_mm_production.o
+LINK_LDFLAGS_sched-exec = -Wl,--gc-sections
+LINK_GROUP_sched-exec := $(TEST_BLD)/sched_exec_mm_production.o \
+	$(TEST_BLD)/sched_exec_exec_production.o \
+	$(TEST_BLD)/sched_exec_identity_production.o \
+	$(TEST_BLD)/sched_exec_task_mm_production.o

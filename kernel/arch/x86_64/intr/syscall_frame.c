@@ -64,12 +64,6 @@ void arch_syscall_reboot(int cmd)
     while (1) __asm__ __volatile__("hlt");
 }
 
-int64_t arch_syscall_exec(void *arch_frame, const char *path,
-                          const char *const *argv, const char *const *envp)
-{
-    return sys_exec(path, (pt_regs_t *)arch_frame, argv, envp);
-}
-
 int64_t arch_syscall_sigreturn(void *arch_frame)
 {
     pt_regs_t *regs = (pt_regs_t *)arch_frame;

@@ -279,6 +279,10 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
     memcpy(child_mm, parent_mm, sizeof(mm_t));
     list_init(&child_mm->vma_list);
     spin_init(&child_mm->lock);
+    list_init(&child_mm->resident_list);
+    child_mm->refcount = 1;
+    child_mm->release = NULL;
+    child_mm->release_ctx = NULL;
     child_mm->pgdir = (uint64_t *)Virt_To_Phy((uint64_t)child_pgd);
 
     int rc = fork_vma_copy(child_mm, parent_mm);
@@ -592,6 +596,8 @@ int arch_fork_prepare_child(task_t *tsk, task_t *parent,
     tsk->fpu_save = fpu;
 
     tsk->addr_limit = X86_USER_ADDR_LIMIT;
+    child->mm->release = x86_user_mm_release;
+    child->mm->release_ctx = NULL;
     tsk->mm = child->mm;
     tsk->thread->cr3 = (uint64_t)child->mm->pgdir;
 

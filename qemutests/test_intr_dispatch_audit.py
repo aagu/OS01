@@ -404,7 +404,12 @@ ffff0000400977a0 T arch_user_vm_replace_cow
 ffff0000400977c0 T sys_native_waitpid
 ffff000040097800 T do_waitpid
 ffff000040097820 T sys_native_exec
-ffff000040097860 T arch_syscall_exec
+ffff000040097860 T sched_exec
+ffff0000400978a0 T sched_exec_commit_prepared
+ffff0000400978e0 T arch_exec_validate
+ffff000040097920 T arch_exec_prepare
+ffff000040097960 T arch_exec_commit
+ffff0000400979a0 T arch_exec_finish
 ffff000040097b00 T sys_native_kill
 ffff000040097b40 T task_send_signal
 ffff000040097b80 T signal_pgrp
@@ -583,11 +588,30 @@ ffff000040097800 <do_waitpid>:
 ffff000040097804: d65f03c0     	ret
 
 ffff000040097820 <sys_native_exec>:
-ffff000040097824: 9400000f     	bl	0xffff000040097860 <arch_syscall_exec>
+ffff000040097824: 9400000f     	bl	0xffff000040097860 <sched_exec>
 ffff000040097828: d65f03c0     	ret
 
-ffff000040097860 <arch_syscall_exec>:
-ffff000040097864: d65f03c0     	ret
+ffff000040097860 <sched_exec>:
+ffff000040097864: 9400001f     	bl	0xffff0000400978e0 <arch_exec_validate>
+ffff000040097868: 9400002e     	bl	0xffff000040097920 <arch_exec_prepare>
+ffff00004009786c: 1400000d     	b	0xffff0000400978a0 <sched_exec_commit_prepared>
+
+ffff0000400978a0 <sched_exec_commit_prepared>:
+ffff0000400978a4: 9400002f     	bl	0xffff000040097960 <arch_exec_commit>
+ffff0000400978a8: 9400003e     	bl	0xffff0000400979a0 <arch_exec_finish>
+ffff0000400978ac: d65f03c0     	ret
+
+ffff0000400978e0 <arch_exec_validate>:
+ffff0000400978e4: d65f03c0     	ret
+
+ffff000040097920 <arch_exec_prepare>:
+ffff000040097924: d65f03c0     	ret
+
+ffff000040097960 <arch_exec_commit>:
+ffff000040097964: d65f03c0     	ret
+
+ffff0000400979a0 <arch_exec_finish>:
+ffff0000400979a4: d65f03c0     	ret
 
 ffff000040097b00 <sys_native_kill>:
 ffff000040097b04: 9400000f     	bl	0xffff000040097b40 <task_send_signal>
@@ -1898,13 +1922,29 @@ class IntrDispatchAuditScenarioTests(IntrDispatchAuditFixture):
         self.assertTrue(any("syscall_prepare_user_write" in e for e in errors),
                         errors)
 
-    def test_sys_native_exec_missing_arch_syscall_exec_edge_fails(self):
+    def test_sys_native_exec_missing_sched_exec_edge_fails(self):
         self.stage_a64(disasm_text=_mutate(
             A64_DISASM, 0xFFFF000040097824,
-            "bl\t0xffff000040097860 <arch_syscall_exec>",
+            "bl\t0xffff000040097860 <sched_exec>",
             "nop"))
         errors = self.audit()
-        self.assertTrue(any("arch_syscall_exec" in e for e in errors), errors)
+        self.assertTrue(any("sched_exec" in e for e in errors), errors)
+
+    def test_sched_exec_missing_arch_exec_prepare_edge_fails(self):
+        self.stage_a64(disasm_text=_mutate(
+            A64_DISASM, 0xFFFF000040097868,
+            "bl\t0xffff000040097920 <arch_exec_prepare>",
+            "nop"))
+        errors = self.audit()
+        self.assertTrue(any("arch_exec_prepare" in e for e in errors), errors)
+
+    def test_sched_exec_commit_missing_arch_exec_commit_edge_fails(self):
+        self.stage_a64(disasm_text=_mutate(
+            A64_DISASM, 0xFFFF0000400978a4,
+            "bl\t0xffff000040097960 <arch_exec_commit>",
+            "nop"))
+        errors = self.audit()
+        self.assertTrue(any("arch_exec_commit" in e for e in errors), errors)
 
     def test_sys_native_sigreturn_missing_arch_syscall_sigreturn_edge_fails(self):
         self.stage_a64(disasm_text=_mutate(
