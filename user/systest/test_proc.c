@@ -74,71 +74,326 @@ void test_devfs_open_inherited_fg_pgrp(void) {
 }
 
 
-// ── orphan reparent: child dies while its own child is alive ──
-// The grandchild becomes an orphan, reparented to init (PID 1) by the
-// child's do_exit; init's supervision loop (waitpid(-1, WNOHANG)) reaps
-// it. Verify: (1) the direct child is reaped normally, and (2) the
-// orphaned grandchild is actually reaped by init — it must disappear from
-// /proc (a leaked ZOMBIE would still be on the task list and listed under
-// /proc/<pid>).
+static int proc_remaining_ms(const struct timespec *deadline)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    int64_t diff_ms = ((int64_t)deadline->tv_sec - (int64_t)now.tv_sec) * 1000 +
+                      ((int64_t)deadline->tv_nsec - (int64_t)now.tv_nsec) / 1000000;
+    if (diff_ms <= 0)
+        return 0;
+    return diff_ms > INT_MAX ? INT_MAX : (int)diff_ms;
+}
+
+static void proc_set_deadline(struct timespec *deadline, int timeout_ms)
+{
+    clock_gettime(CLOCK_MONOTONIC, deadline);
+    deadline->tv_sec += timeout_ms / 1000;
+    deadline->tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline->tv_nsec >= 1000000000L) {
+        deadline->tv_sec += 1;
+        deadline->tv_nsec -= 1000000000L;
+    }
+}
+
+static int proc_poll_read_exact(int rfd, void *buf, size_t len, int timeout_ms)
+{
+    struct timespec deadline;
+    proc_set_deadline(&deadline, timeout_ms);
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    while (got < len) {
+        int rem = proc_remaining_ms(&deadline);
+        if (rem <= 0)
+            return -1;
+        struct pollfd pfd = { .fd = rfd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, rem);
+        if (pr <= 0 || !(pfd.revents & POLLIN))
+            return -1;
+        ssize_t n = read(rfd, p + got, len - got);
+        if (n <= 0)
+            return -1;
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+static int proc_waitpid_bounded(int64_t pid, int *status_out, int timeout_ms)
+{
+    struct timespec deadline;
+    proc_set_deadline(&deadline, timeout_ms);
+    for (;;) {
+        int st = 0;
+        int64_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) {
+            if (status_out)
+                *status_out = st;
+            return 0;
+        }
+        if (w < 0)
+            return -1;
+        if (proc_remaining_ms(&deadline) <= 0)
+            return -1;
+        poll(NULL, 0, 10);
+    }
+}
+
+static void proc_reap_direct_bounded(int64_t pid)
+{
+    if (pid <= 0)
+        return;
+    if (proc_waitpid_bounded(pid, NULL, 1000) == 0)
+        return;
+    kill((pid_t)pid, SIGKILL);
+    (void)proc_waitpid_bounded(pid, NULL, 2000);
+}
+
+static int proc_read_status(int pid, char *buf, size_t cap)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", pid);
+    for (int attempt = 0; attempt < 20; attempt++) {
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) {
+            if (errno == EAGAIN) {
+                poll(NULL, 0, 5);
+                continue;
+            }
+            return -1;
+        }
+        size_t off = 0;
+        int retry = 0;
+        while (off + 1 < cap) {
+            ssize_t n = read(fd, buf + off, cap - 1 - off);
+            if (n > 0) {
+                off += (size_t)n;
+                continue;
+            }
+            if (n == 0)
+                break;
+            if (errno == EAGAIN) {
+                retry = 1;
+                break;
+            }
+            close(fd);
+            return -1;
+        }
+        close(fd);
+        if (retry) {
+            poll(NULL, 0, 5);
+            continue;
+        }
+        buf[off] = '\0';
+        return 0;
+    }
+    return -1;
+}
+
+// ── exit_waitpid: exit status encoding, WNOHANG, SIGKILL, repeat wait ──
+void test_exit_waitpid(void)
+{
+    int go[2] = { -1, -1 };
+    if (pipe(go) < 0) {
+        FAIL("exit_waitpid", "pipe failed");
+        return;
+    }
+    int64_t pid1 = fork();
+    if (pid1 < 0) {
+        close(go[0]);
+        close(go[1]);
+        FAIL("exit_waitpid", "fork 1 failed");
+        return;
+    }
+    if (pid1 == 0) {
+        close(go[1]);
+        char ch = 0;
+        int rc = proc_poll_read_exact(go[0], &ch, 1, 5000);
+        close(go[0]);
+        _exit(rc == 0 ? 42 : 99);
+    }
+    close(go[0]);
+
+    int st1 = 0;
+    int64_t w0 = waitpid(pid1, &st1, WNOHANG);
+    CHECK3(w0 == 0, "exit_waitpid", "WNOHANG before exit returns 0");
+
+    char go_ch = 'G';
+    (void)write(go[1], &go_ch, 1);
+    close(go[1]);
+
+    int wrc1 = proc_waitpid_bounded(pid1, &st1, 5000);
+    if (wrc1 != 0)
+        proc_reap_direct_bounded(pid1);
+    CHECK3(wrc1 == 0 && WIFEXITED(st1) && WEXITSTATUS(st1) == 42,
+           "exit_waitpid", "child _exit(42) observed");
+
+    errno = 0;
+    int64_t w_rep1 = waitpid(pid1, &st1, 0);
+    CHECK3(w_rep1 == -1 && errno == ECHILD,
+           "exit_waitpid", "repeat wait after exit returns -ECHILD");
+
+    int ack[2] = { -1, -1 };
+    int hold[2] = { -1, -1 };
+    if (pipe(ack) < 0 || pipe(hold) < 0) {
+        if (ack[0] >= 0) { close(ack[0]); close(ack[1]); }
+        if (hold[0] >= 0) { close(hold[0]); close(hold[1]); }
+        FAIL("exit_waitpid", "pipe 2 failed");
+        return;
+    }
+    int64_t pid2 = fork();
+    if (pid2 < 0) {
+        close(ack[0]); close(ack[1]);
+        close(hold[0]); close(hold[1]);
+        FAIL("exit_waitpid", "fork 2 failed");
+        return;
+    }
+    if (pid2 == 0) {
+        close(ack[0]);
+        close(hold[1]);
+        char rdy = 'R';
+        (void)write(ack[1], &rdy, 1);
+        close(ack[1]);
+        char ch = 0;
+        (void)proc_poll_read_exact(hold[0], &ch, 1, 5000);
+        close(hold[0]);
+        _exit(99);
+    }
+    close(ack[1]);
+    close(hold[0]);
+
+    char rdy = 0;
+    int hrc = proc_poll_read_exact(ack[0], &rdy, 1, 5000);
+    close(ack[0]);
+    if (hrc != 0) {
+        close(hold[1]);
+        proc_reap_direct_bounded(pid2);
+        FAIL("exit_waitpid", "sigkill child handshake failed");
+        return;
+    }
+
+    int krc = kill((pid_t)pid2, SIGKILL);
+    close(hold[1]);
+
+    int st2 = 0;
+    int wrc2 = proc_waitpid_bounded(pid2, &st2, 5000);
+    if (wrc2 != 0)
+        proc_reap_direct_bounded(pid2);
+    CHECK3(krc == 0 && wrc2 == 0 && WIFSIGNALED(st2) && WTERMSIG(st2) == SIGKILL,
+           "exit_waitpid", "SIGKILL observed via WIFSIGNALED/WTERMSIG");
+
+    errno = 0;
+    int64_t w_rep2 = waitpid(pid2, &st2, 0);
+    CHECK3(w_rep2 == -1 && errno == ECHILD,
+           "exit_waitpid", "repeat wait after SIGKILL returns -ECHILD");
+}
+
+
+// ── orphan reparent: middle parent dies while grandchild is alive ──
+// Grandparent waits for middle parent first, verifies grandchild's
+// /proc/<pid>/status shows PPid:\t1 and waitpid(gpid) returns -ECHILD,
+// then signals grandchild to exit and polls /proc/<pid>/status until
+// open() fails with ENOENT (reaped by init).
 void test_orphan_reparent(void)
 {
-    int fds[2];
-    if (pipe(fds) < 0) { FAIL("orphan_reparent", "pipe failed"); return; }
+    int pid_pipe[2] = { -1, -1 };
+    int go_pipe[2] = { -1, -1 };
+    if (pipe(pid_pipe) < 0 || pipe(go_pipe) < 0) {
+        if (pid_pipe[0] >= 0) { close(pid_pipe[0]); close(pid_pipe[1]); }
+        if (go_pipe[0] >= 0) { close(go_pipe[0]); close(go_pipe[1]); }
+        FAIL("orphan_reparent", "pipe failed");
+        return;
+    }
 
     int64_t c = fork();
-    if (c < 0) { close(fds[0]); close(fds[1]); FAIL("orphan_reparent", "fork failed"); return; }
+    if (c < 0) {
+        close(pid_pipe[0]); close(pid_pipe[1]);
+        close(go_pipe[0]); close(go_pipe[1]);
+        FAIL("orphan_reparent", "fork failed");
+        return;
+    }
     if (c == 0) {
-        // child: fork grandchild, report its pid up the pipe, exit.
-        close(fds[0]);
+        close(pid_pipe[0]);
         int64_t g = fork();
-        if (g == 0) { close(fds[1]); _exit(0); }       // grandchild: orphaned
-        if (g < 0)  { close(fds[1]); _exit(1); }       // grandchild fork failed
-        char buf[32];
-        int n = snprintf(buf, sizeof(buf), "%d", (int)g);
-        write(fds[1], buf, (size_t)n + 1);
-        close(fds[1]);
-        _exit(0);
+        if (g == 0) {
+            close(pid_pipe[1]);
+            close(go_pipe[1]);
+            char ch = 0;
+            (void)proc_poll_read_exact(go_pipe[0], &ch, 1, 5000);
+            close(go_pipe[0]);
+            _exit(0);
+        }
+        close(go_pipe[0]);
+        close(go_pipe[1]);
+        if (g < 0) {
+            close(pid_pipe[1]);
+            _exit(1);
+        }
+        int32_t g32 = (int32_t)g;
+        ssize_t wn = write(pid_pipe[1], &g32, sizeof(g32));
+        close(pid_pipe[1]);
+        _exit(wn == (ssize_t)sizeof(g32) ? 0 : 2);
     }
-    close(fds[1]);
+    close(pid_pipe[1]);
+    close(go_pipe[0]);
 
-    // Read grandchild pid, then reap the direct child.
-    char gbuf[32] = {0};
-    read(fds[0], gbuf, sizeof(gbuf) - 1);
-    close(fds[0]);
-    int gpid = 0;
-    sscanf(gbuf, "%d", &gpid);
-
-    int status = 0;
-    int64_t w = waitpid(c, &status, 0);
-    CHECK3(w == c && WIFEXITED(status), "orphan_reparent", "child reaped");
-
-    // Poll for init's supervision loop to reap the orphan, then probe
-    // /proc/<gpid>: open resolves via procfs_readdir enumeration, so it
-    // returns <0 once the task is off the task list (reaped). A leaked
-    // ZOMBIE would still resolve (fd >= 0) and read 0 bytes (mm already
-    // freed). Poll rather than a single fixed sleep: init's reap_children
-    // cadence is ~100ms and races tty respawn / scheduler jitter, so a
-    // one-shot probe could catch the grandchild still-ZOMBIE and false-fail.
-    //
-    // Sleep via poll(NULL, 0, 20): nanosleep() is NOT usable here — it
-    // spins on jiffies which stall in a fork child (see test_proc_fd's
-    // comment), hanging the suite. poll()'s per-poll timeout registry
-    // (kernel/fs/poll.c) is reliable and doesn't clobber init's own
-    // concurrent poll() sleep in its supervision loop.
-    char path[32];
-    snprintf(path, sizeof(path), "/proc/%d/maps", gpid);
-
-    int probe = -1;
-    int tries = 0;
-    for (; tries < 50; tries++) {
-        probe = open(path, O_RDONLY);
-        if (probe < 0) break;          // reaped — gone from the task list
-        close(probe);
-        poll(NULL, 0, 20);             // 20ms sleep; init reaps between probes
+    int32_t gpid = 0;
+    int prc = proc_poll_read_exact(pid_pipe[0], &gpid, sizeof(gpid), 5000);
+    close(pid_pipe[0]);
+    if (prc != 0 || gpid <= 0) {
+        close(go_pipe[1]);
+        proc_reap_direct_bounded(c);
+        FAIL("orphan_reparent", "failed to receive grandchild pid");
+        return;
     }
-    if (probe >= 0) close(probe);
-    CHECK3(gpid > 0 && probe < 0, "orphan_reparent", "grandchild reaped by init");
+
+    int cst = 0;
+    int crc = proc_waitpid_bounded(c, &cst, 5000);
+    if (crc != 0) {
+        close(go_pipe[1]);
+        proc_reap_direct_bounded(c);
+        FAIL("orphan_reparent", "middle parent wait timed out");
+        return;
+    }
+    CHECK3(WIFEXITED(cst) && WEXITSTATUS(cst) == 0,
+           "orphan_reparent", "middle parent reaped with exit 0");
+    if (!WIFEXITED(cst) || WEXITSTATUS(cst) != 0) {
+        close(go_pipe[1]);
+        return;
+    }
+
+    char sbuf[1024];
+    int src = proc_read_status((int)gpid, sbuf, sizeof(sbuf));
+    CHECK3(src == 0 && strstr(sbuf, "PPid:\t1\n") != NULL,
+           "orphan_reparent", "grandchild PPid reparented to 1");
+
+    int gst = 0;
+    errno = 0;
+    int64_t gw = waitpid(gpid, &gst, WNOHANG);
+    CHECK3(gw == -1 && errno == ECHILD,
+           "orphan_reparent", "grandparent waitpid on orphan returns -ECHILD");
+
+    char go_ch = 'G';
+    (void)write(go_pipe[1], &go_ch, 1);
+    close(go_pipe[1]);
+
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", (int)gpid);
+    int reaped_enoent = 0;
+    for (int tries = 0; tries < 100; tries++) {
+        errno = 0;
+        int probe = open(path, O_RDONLY);
+        if (probe >= 0) {
+            close(probe);
+        } else if (errno == ENOENT) {
+            reaped_enoent = 1;
+            break;
+        } else if (errno != EAGAIN) {
+            break;
+        }
+        poll(NULL, 0, 20);
+    }
+    CHECK3(reaped_enoent, "orphan_reparent", "grandchild reaped by init (ENOENT)");
 }
 
 
