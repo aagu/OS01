@@ -3,8 +3,8 @@
  * Verifies spawn_user_task:
  *   - When current->files is non-NULL and files_dup fails (returns NULL):
  *     spawn_user_task returns -ENOMEM and DOES NOT publish the task.
- *   - Verifies task_add_to_list, sched_enqueue, sched_notify_task_new,
- *     and user_init_task are NOT called.
+ *   - Verifies task_add_to_list, sched_enqueue, and sched_notify_task_new
+ *     are NOT called.
  *   - Verifies clean unwind of private mm, thread, raw task, and vfs node.
  */
 
@@ -31,8 +31,6 @@ static int vmm_free_user_map_calls = 0;
 static task_t g_current;
 task_t *host_test_current = &g_current;
 mm_t init_mm;
-task_t *user_init_task = NULL;
-int64_t user_init_pid = 0;
 uint32_t num_cpus = 2;
 spinlock_T task_list_lock = {1};
 
@@ -184,8 +182,6 @@ int64_t spawn_user_task(const char *path, const char *const *argv);
 static void reset_spawn_test_state(void)
 {
     memset(&g_current, 0, sizeof(g_current));
-    user_init_task = NULL;
-    user_init_pid = 0;
     task_add_to_list_calls = 0;
     sched_enqueue_calls = 0;
     sched_notify_calls = 0;
@@ -230,8 +226,6 @@ static void test_spawn_files_dup_failure(void)
     assert_eq(0, task_add_to_list_calls);
     assert_eq(0, sched_enqueue_calls);
     assert_eq(0, sched_notify_calls);
-    assert_null(user_init_task);
-    assert_eq(0, user_init_pid);
 
     /* Must have freed node */
     assert_eq(1, vfs_node_put_calls);

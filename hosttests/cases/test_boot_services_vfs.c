@@ -77,11 +77,9 @@ task_t *vfs_test_current = &host_current_task;
 task_t *host_test_current = &host_current_task;
 union task_union init_task_union;
 percpu_t percpu_data[2];
-task_t *user_init_task = NULL;
 
 uint32_t num_cpus = 2;
 spinlock_T task_list_lock = {1};
-int64_t user_init_pid = 0;
 
 int procfs_register_fs(void) { return 0; }
 

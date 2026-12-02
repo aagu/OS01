@@ -5,7 +5,8 @@
  *     and DOES NOT call spawn_user_task.
  *   - spawn_user_task negative return halts immediately via boot_failure_stop("init", "/bin/init", rc, -1, -1)
  *     and DOES NOT call probe_create, net_lwip_init, sched_boot_start, or thermal worker.
- *   - Success calls spawn_user_task(1) and proceeds through net/sched startup.
+ *   - Success calls spawn_user_task(1), registers PID 1 init, and proceeds
+ *     through net/sched_boot_start/thermal startup.
  */
 
 #include "test_framework.h"
@@ -64,7 +65,6 @@ static int last_stop_phase = 0;
 static int last_stop_cpu = 0;
 static jmp_buf test_exit_jmp;
 static int jump_on_stop = 0;
-static int jump_on_net = 0;
 
 __attribute__((noreturn))
 void boot_failure_stop(const char *stage, const char *component,
@@ -167,9 +167,6 @@ void boot_services_prepare(void)
 {
     record_ev(EV_NET_INIT);
     net_lwip_init_calls++;
-    if (jump_on_net) {
-        longjmp(test_exit_jmp, 2);
-    }
 }
 
 void sched_boot_start(void)
@@ -217,7 +214,6 @@ static void reset_task_init_state(void)
     last_stop_phase = 0;
     last_stop_cpu = 0;
     jump_on_stop = 1;
-    jump_on_net = 0;
 }
 
 static void test_task_init_stdio_failure(void)
@@ -327,7 +323,6 @@ static void test_task_init_success_path(void)
     mock_stdio_rc = 0;
     mock_spawn_rc = 1;
     mock_reg_rc = 0;
-    jump_on_net = 1; /* Stop at net_lwip_init so we don't enter hlt idle loop */
 
     if (setjmp(test_exit_jmp) == 0) {
         kernel_start_userspace();
@@ -341,13 +336,17 @@ static void test_task_init_success_path(void)
     assert_eq(1, reg_init_calls);
     assert_eq(1, (int)last_reg_pid);
     assert_eq(1, net_lwip_init_calls);
+    assert_eq(1, sched_boot_start_calls);
+    assert_eq(1, thermal_worker_calls);
 
-    /* Assert sequence: stdio -> vfs_end_bootstrap -> spawn_user_task -> register_user_init -> net */
+    /* Assert sequence: stdio -> vfs_end_bootstrap -> spawn_user_task -> register_user_init -> net -> sched_boot_start -> thermal */
     assert_eq(EV_STDIO_PREPARE, recorded_events[0]);
     assert_eq(EV_VFS_END_BOOTSTRAP, recorded_events[1]);
     assert_eq(EV_SPAWN_USER_TASK, recorded_events[2]);
     assert_eq(EV_REG_INIT, recorded_events[3]);
     assert_eq(EV_NET_INIT, recorded_events[4]);
+    assert_eq(EV_SCHED_BOOT_START, recorded_events[5]);
+    assert_eq(EV_THERMAL, recorded_events[6]);
 }
 
 int main(void)
