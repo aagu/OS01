@@ -3,6 +3,7 @@
 #include <sched/resource.h>
 #include <sched/boot.h>
 #include <arch/exec.h>
+#include <selftest/process_exit.h>
 #include <memory/mm.h>
 #include <percpu/percpu.h>
 #include <arch/cpu.h>
@@ -387,25 +388,47 @@ static bool spawn_boot_target_allowed(unsigned cpu)
     return false;
 }
 
-int64_t spawn_user_task(const char *path, const char *const *argv)
+static bool spawn_ready_cpu_allowed(unsigned cpu)
 {
+    if (num_cpus == 0 || cpu >= num_cpus)
+        return false;
+    if (!__atomic_load_n(&percpu_data[cpu].online, __ATOMIC_ACQUIRE))
+        return false;
+    if (!__atomic_load_n(&percpu_data[cpu].ipi_ready, __ATOMIC_ACQUIRE))
+        return false;
+    return __atomic_load_n(&percpu_data[cpu].scheduler_ok, __ATOMIC_ACQUIRE) != 0;
+}
+
+static inline __attribute__((always_inline)) int64_t
+x86_spawn_user_task_common(const char *path, const char *const *argv,
+                           uint64_t extra_flags, int directed_cpu)
+{
+    if (directed_cpu < -1)
+        return -EINVAL;
     if (vfs_bootstrap_active() || num_cpus == 0)
         return -EAGAIN;
 
-    cpumask_t mask = {0};
-    if (cpumask_alloc(&mask) != 0)
-        return -ENOMEM;
-    cpumask_set_all(&mask);
-    unsigned target = sched_pick_cpu_mask(&mask);
-    cpumask_free(&mask);
-    if (target >= num_cpus) {
-        if (spawn_boot_target_allowed(0))
-            target = 0;
-        else
+    unsigned target;
+    if (directed_cpu >= 0) {
+        if (!spawn_ready_cpu_allowed((unsigned)directed_cpu))
+            return -EINVAL;
+        target = (unsigned)directed_cpu;
+    } else {
+        cpumask_t mask = {0};
+        if (cpumask_alloc(&mask) != 0)
+            return -ENOMEM;
+        cpumask_set_all(&mask);
+        target = sched_pick_cpu_mask(&mask);
+        cpumask_free(&mask);
+        if (target >= num_cpus) {
+            if (spawn_boot_target_allowed(0))
+                target = 0;
+            else
+                return -EAGAIN;
+        }
+        if (!spawn_boot_target_allowed(target))
             return -EAGAIN;
     }
-    if (!spawn_boot_target_allowed(target))
-        return -EAGAIN;
 
     int s_argc = 0, s_envc = 0;
     if (startup_args_count((char *const *)argv, NULL, &s_argc, &s_envc) != 0)
@@ -461,7 +484,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     tsk->stack_alloc_base = raw_alloc;
 
     tsk->state = TASK_UNINTERRUPTIBLE;
-    tsk->flags = 0;                        // NOT PF_KTHREAD → user task
+    tsk->flags = PF_PROCESS | extra_flags;
     tsk->addr_limit = X86_USER_ADDR_LIMIT;
     tsk->pid = alloc_pid();
     tsk->blocked = 0;                        // child starts with empty blocked mask
@@ -472,8 +495,9 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     tsk->cpu = target;                     // determined by placement policy
     /* allowed_cpus is allocated right before publish so early failure paths need no mask cleanup. */
 
-    // Inherit fd table from parent (the init task)
-    tsk->parent = current;
+    // Standalone spawn parents directly to permanent BSP idle while
+    // inheriting session/pgrp/fd context from the creator.
+    tsk->parent = percpu_data[0].idle;
 
     // v2: inherit caller's pgrp/session (init task sets pgrp=1 in task_init)
     tsk->pgrp = current->pgrp;
@@ -664,7 +688,12 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
         kfree(raw_alloc);
         return -ENOMEM;
     }
-    cpumask_set_all(&tsk->allowed_cpus);
+    if (directed_cpu >= 0) {
+        cpumask_zero(&tsk->allowed_cpus);
+        cpumask_set(target, &tsk->allowed_cpus);
+    } else {
+        cpumask_set_all(&tsk->allowed_cpus);
+    }
 
     // ── PUBLISH (single release point, spec §5.1) ────────────
     // Every fallible preparation has succeeded; only now do we
@@ -674,7 +703,10 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
     uint64_t rq_flags = spin_lock_irqsave(&percpu_data[target].rq_lock);
 
-    if (vfs_bootstrap_active() || !spawn_boot_target_allowed(target)) {
+    bool target_ok = (directed_cpu >= 0)
+        ? spawn_ready_cpu_allowed(target)
+        : spawn_boot_target_allowed(target);
+    if (vfs_bootstrap_active() || !target_ok) {
         spin_unlock_irqrestore(&percpu_data[target].rq_lock, rq_flags);
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
         cpumask_free(&tsk->allowed_cpus);
@@ -700,17 +732,26 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
 
     sched_notify_remote(tsk);
 
-    // The first user task we create is "init" — track it globally.
-    if (!user_init_task) {
-        user_init_task = tsk;
-        user_init_pid  = tsk->pid;
-    }
-
     debug_task("spawn: pid=%d '%s' entry=%p rsp=%p cr3=%p\n",
                   tsk->pid, path, entry_point, regs->rsp, thd->cr3);
 
     return tsk->pid;
 }
+
+int64_t spawn_user_task(const char *path, const char *const *argv)
+{
+    return x86_spawn_user_task_common(path, argv, 0, -1);
+}
+
+#if defined(OS01_SELFTEST) || defined(OS01_HOST_TEST)
+int64_t x86_spawn_waitable_selftest(const char *path, const char *const *argv,
+                                    int cpu)
+{
+    if (!percpu_data[0].idle || current != percpu_data[0].idle || cpu < -1)
+        return -EINVAL;
+    return x86_spawn_user_task_common(path, argv, PF_KERNEL_WAIT, cpu);
+}
+#endif
 
 // ── x86_64 exec backend (lifecycle-2 spec §2.1, §3.1) ───────
 //

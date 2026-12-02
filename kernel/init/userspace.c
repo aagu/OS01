@@ -86,6 +86,10 @@ void kernel_start_userspace(void)
     if (init_pid != 1) {
         boot_failure_stop("init", "/bin/init", init_pid, 1, init_pid);
     }
+    int reg_rc = sched_boot_register_user_init(init_pid);
+    if (reg_rc < 0) {
+        boot_failure_stop("init", "/bin/init", reg_rc, -1, -1);
+    }
     log_info("init: spawned user-space init, pid=%d\n", (int)init_pid);
     log_info("[boot-5] init-created pid=1\n");
     boot5_test_after_init();

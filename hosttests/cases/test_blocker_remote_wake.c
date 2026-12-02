@@ -422,57 +422,125 @@ static void suite_guarded_lifetime(void)
     assert_eq(0,munmap(guard_task,guard_size));
 }
 
-extern void task_signal_parent(task_t *child, uint64_t signals);
-extern void task_wake_parent(task_t *child);
-static task_t *reparent_child, *replacement_parent;
-static void reparent_at_lock(spinlock_T *lock, int acquire)
-{
-    if (acquire && lock==&task_list_lock) {
-        mock_lock_event_hook=NULL;
-        reparent_child->parent=replacement_parent;
-        assert_eq(0,mprotect(guard_task,guard_size,PROT_NONE));
-    }
-}
-static void suite_parent_lifetime(void)
-{
-    TEST_SUITE("parent is resolved after acquiring lifetime ownership");
-    sched_notify_reset();
-    guard_size=(size_t)sysconf(_SC_PAGESIZE);
-    guard_task=mmap(NULL,guard_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    assert_true(guard_task != MAP_FAILED); if(guard_task==MAP_FAILED)return;
-    task_t parent={ .state=TASK_INTERRUPTIBLE,.cpu=1,.allowed_cpus = _mk_mask(2) };
-    parent.blocker.type=BLOCKER_NANOSLEEP;parent.blocker.check=check_cb;
-    task_t child={ .parent=guard_task };
-    reparent_child=&child;replacement_parent=&parent;cb_return=1;
-    mock_lock_event_hook=reparent_at_lock;
-    task_signal_parent(&child,1ULL<<17);
-    assert_eq(1ULL<<17,parent.signal);
-    assert_eq(TASK_RUNNING,parent.state);
-    task_wake_parent(&child);
-    assert_eq(1,mock_enqueue_calls); /* second helper caller cannot double enqueue */
-    assert_eq(0,munmap(guard_task,guard_size));
-}
-
-extern void task_exit_zombie(void);
 static void resume_on_next_cpu(void)
 {
-    mock_irq_mask_hook=NULL;
-    mock_sched_this_cpu=&percpu_data[1];
-    mock_sched_current->cpu=1;
+    mock_irq_mask_hook = NULL;
+    mock_sched_this_cpu = &percpu_data[1];
+    mock_sched_current->cpu = 1;
 }
+
+static void suite_finish_switch_notifies_waitable_parent_only(void)
+{
+    TEST_SUITE("task_finish_switch notifies waitable parent after rq unlock and skips idle");
+    sched_notify_reset();
+    cb_return = 1;
+    num_cpus = 2;
+    percpu_data[1].online = 1;
+    percpu_data[1].scheduler_ok = 1;
+
+    task_t parent;
+    memset(&parent, 0, sizeof(parent));
+    list_init(&parent.list);
+    parent.pid = 10;
+    parent.flags = PF_PROCESS;
+    parent.state = TASK_INTERRUPTIBLE;
+    parent.cpu = 1;
+    parent.allowed_cpus = _mk_mask(2);
+    parent.blocker.type = BLOCKER_WAITPID;
+    parent.blocker.check = check_cb;
+    task_list_add(&parent);
+
+    task_t child;
+    memset(&child, 0, sizeof(child));
+    list_init(&child.list);
+    child.pid = 11;
+    child.flags = PF_PROCESS;
+    child.state = TASK_ZOMBIE;
+    child.cpu = 0;
+    child.on_cpu = 1;
+    child.allowed_cpus = _mk_mask(1);
+    child.parent = &parent;
+    task_list_add(&child);
+
+    mock_lock_log_count = 0;
+    assert_false(task_finish_switch(&child));
+    assert_eq(0, (int)child.on_cpu);
+    assert_true((parent.signal & (1ULL << SIGCHLD)) != 0);
+    assert_eq(TASK_RUNNING, (int)parent.state);
+    assert_eq(BLOCKER_NONE, parent.blocker.type);
+    assert_eq(1, mock_enqueue_calls);
+    assert_true(mock_enqueue_last == &parent);
+
+    /* Verify task_list_lock acquired before rq_lock, rq_lock released before
+     * parent state snapshot / wake under task_list_lock, then task_list_unlock. */
+    assert_true(mock_lock_log_count >= 6);
+    assert_true(mock_lock_log_addr[0] == &task_list_lock);
+    assert_eq(1, mock_lock_log_is_lock[0]);
+    assert_true(mock_lock_log_addr[1] == &percpu_data[0].rq_lock);
+    assert_eq(1, mock_lock_log_is_lock[1]);
+    assert_true(mock_lock_log_addr[2] == &percpu_data[0].rq_lock);
+    assert_eq(0, mock_lock_log_is_lock[2]);
+    assert_true(mock_lock_log_addr[mock_lock_log_count - 1] == &task_list_lock);
+    assert_eq(0, mock_lock_log_is_lock[mock_lock_log_count - 1]);
+
+    /* Waitable idle child (PF_KERNEL_WAIT) clears on_cpu without waking or signaling idle. */
+    sched_notify_reset();
+    task_t *idle = percpu_data[0].idle;
+    idle->state = TASK_INTERRUPTIBLE;
+    idle->signal = 0;
+    idle->blocker.type = BLOCKER_WAITPID;
+    idle->blocker.check = check_cb;
+
+    task_t kwait_child;
+    memset(&kwait_child, 0, sizeof(kwait_child));
+    list_init(&kwait_child.list);
+    kwait_child.pid = 12;
+    kwait_child.flags = PF_PROCESS | PF_KERNEL_WAIT;
+    kwait_child.state = TASK_ZOMBIE;
+    kwait_child.cpu = 0;
+    kwait_child.on_cpu = 1;
+    kwait_child.allowed_cpus = _mk_mask(1);
+    kwait_child.parent = idle;
+    task_list_add(&kwait_child);
+
+    assert_false(task_finish_switch(&kwait_child));
+    assert_eq(0, (int)kwait_child.on_cpu);
+    assert_eq(0, mock_enqueue_calls);
+    assert_eq(0ULL, (uint64_t)idle->signal);
+    assert_eq(BLOCKER_WAITPID, idle->blocker.type);
+}
+
 static void suite_exit_masks_before_cpu_lookup(void)
 {
-    TEST_SUITE("exit masks IRQs before choosing and caching the rq lock");
+    TEST_SUITE("publish exit masks IRQs before choosing and caching the rq lock");
     sched_notify_reset();
-    task_t self={.state=TASK_RUNNING,.cpu=0};
-    mock_sched_current=&self;
-    mock_irq_mask_hook=resume_on_next_cpu;
-    task_exit_zombie();
-    assert_eq(TASK_ZOMBIE,self.state);
-    assert_eq(2,mock_lock_log_count);
-    assert_true(mock_lock_log_addr[0] == &percpu_data[1].rq_lock);
-    assert_true(mock_lock_log_addr[1] == mock_lock_log_addr[0]);
-    assert_eq(0,mock_irq_state);
+    task_t self = {
+        .state = TASK_RUNNING,
+        .flags = PF_PROCESS,
+        .pid = 25,
+        .cpu = 0,
+        .parent = percpu_data[0].idle,
+    };
+    list_init(&self.list);
+    task_list_add(&self);
+    mock_lock_log_count = 0;
+    mock_sched_current = &self;
+    mock_irq_mask_hook = resume_on_next_cpu;
+    list_t reap;
+    list_init(&reap);
+    task_publish_process_exit(&self, 7, &reap);
+    assert_eq(TASK_ZOMBIE, self.state);
+    assert_eq(7, (int)self.exit_code);
+    assert_eq(4, mock_lock_log_count);
+    assert_true(mock_lock_log_addr[0] == &task_list_lock);
+    assert_eq(1, mock_lock_log_is_lock[0]);
+    assert_true(mock_lock_log_addr[1] == &percpu_data[1].rq_lock);
+    assert_eq(1, mock_lock_log_is_lock[1]);
+    assert_true(mock_lock_log_addr[2] == &percpu_data[1].rq_lock);
+    assert_eq(0, mock_lock_log_is_lock[2]);
+    assert_true(mock_lock_log_addr[3] == &task_list_lock);
+    assert_eq(0, mock_lock_log_is_lock[3]);
+    assert_eq(0, mock_irq_state);
 }
 
 static void suite_blocker_preserves_entry_irq_state(void)
@@ -632,7 +700,7 @@ int main(void)
     suite_signal_resume_callback();
     suite_migrated_snapshot();
     suite_guarded_lifetime();
-    suite_parent_lifetime();
+    suite_finish_switch_notifies_waitable_parent_only();
     suite_exit_masks_before_cpu_lookup();
     suite_blocker_preserves_entry_irq_state();
     suite_signal_already_pending_before_sleep();

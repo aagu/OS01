@@ -135,7 +135,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    time/itimer.c time/timekeeping.c \
                    driver/rtc.c \
                    intr/softirq.c \
-                   sched/core.c sched/boot.c sched/kthread.c sched/fork.c sched/exec.c sched/task_mm.c sched/diag.c \
+                   sched/core.c sched/boot.c sched/kthread.c sched/fork.c sched/exec.c sched/exit.c sched/task_mm.c sched/diag.c \
                    sched/context_return.c \
                    sched/wait.c sched/signal.c \
                    sched/identity.c sched/resource.c \
@@ -1007,7 +1007,8 @@ SCHED_COMMON_COMPILE_TUS := \
     sched/diag.c \
     sched/accounting.c \
     sched/fork.c \
-    sched/exec.c
+    sched/exec.c \
+    sched/exit.c
 # Objects are flat (core.o, boot.o, ...) so the pattern rule's stem maps
 # 1:1 back onto sched/<name>.c.
 SCHED_COMPILE_CHECK_OBJS := $(foreach t,$(SCHED_COMMON_COMPILE_TUS),$(BUILD_DIR)/sched-compile-check/$(notdir $(t:.c=.o)))

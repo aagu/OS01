@@ -2,6 +2,7 @@
 #define KERNEL_SCHED_BOOT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Public scheduler-boot interface (aarch64 EL1 kernel-thread scheduler,
  * spec §6 / §8.1).
@@ -48,5 +49,11 @@ bool sched_boot_creation_open(void);
  * stack and the CPU0 runqueue, and before any boot-service kthread
  * creation.  aarch64 never calls it. */
 void sched_boot_creation_begin(void);
+
+/* Explicitly register the spawned PID 1 process as user_init_task after
+ * kernel_start_userspace() creates /bin/init.  Rejects pid != 1 or non-process
+ * tasks with -EINVAL and missing PID 1 with -ESRCH; repeated calls for the
+ * already-registered PID 1 task are idempotent and return 0. */
+int sched_boot_register_user_init(int64_t pid);
 
 #endif /* KERNEL_SCHED_BOOT_H */

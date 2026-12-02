@@ -66,9 +66,14 @@
 #endif
 
 /* Same values as sched/task.h. */
-#define PF_SELF_REAP  (1 << 5)
-#define PF_KTHREAD    (1 << 0)
-#define PF_PROCESS    (1 << 2)
+#define PF_SELF_REAP   (1 << 5)
+#define PF_KTHREAD     (1 << 0)
+#define PF_PROCESS     (1 << 1)
+#define PF_THREAD      (1 << 2)
+#define PF_KERNEL_WAIT (1 << 6)
+#ifndef SIGCHLD
+#define SIGCHLD        17
+#endif
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)
@@ -354,6 +359,7 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake);
 void blocker_wake(task_t *task);
 void task_wake(task_t *t);
 bool task_finish_switch(task_t *prev);
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head);
 void sched_notify_remote_cpu(unsigned cpu);
 void sched_notify_remote(task_t *tsk);
 unsigned sched_pick_cpu_mask(const cpumask_t *allowed);

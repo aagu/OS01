@@ -24,6 +24,8 @@
 /* Trackers */
 static int stdio_prepare_calls = 0;
 static int spawn_user_task_calls = 0;
+static int reg_init_calls = 0;
+static int64_t last_reg_pid = -1;
 static int net_lwip_init_calls = 0;
 static int sched_boot_start_calls = 0;
 static int vfs_end_bootstrap_calls = 0;
@@ -34,10 +36,11 @@ enum {
     EV_STDIO_PREPARE = 1,
     EV_VFS_END_BOOTSTRAP = 2,
     EV_SPAWN_USER_TASK = 3,
-    EV_NET_INIT = 4,
-    EV_SCHED_BOOT_START = 5,
-    EV_THERMAL = 6,
-    EV_BOOT_STOP = 7,
+    EV_REG_INIT = 4,
+    EV_NET_INIT = 5,
+    EV_SCHED_BOOT_START = 6,
+    EV_THERMAL = 7,
+    EV_BOOT_STOP = 8,
 };
 static int recorded_events[32];
 static int recorded_event_count = 0;
@@ -50,6 +53,7 @@ static void record_ev(int ev)
 static int mock_stdio_rc = 0;
 static const char *mock_stdio_component = "none";
 static int64_t mock_spawn_rc = 1;
+static int mock_reg_rc = 0;
 
 /* boot_failure interception */
 static int stop_calls = 0;
@@ -147,6 +151,14 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     return mock_spawn_rc;
 }
 
+int sched_boot_register_user_init(int64_t pid)
+{
+    record_ev(EV_REG_INIT);
+    reg_init_calls++;
+    last_reg_pid = pid;
+    return mock_reg_rc;
+}
+
 void sched_boot_probe_create(void) {}
 void selftest_boot_creation_probe(void) {}
 void selftest_boot_run_late(void) {}
@@ -186,6 +198,8 @@ static void reset_task_init_state(void)
     memset(&init_task_union, 0, sizeof(init_task_union));
     stdio_prepare_calls = 0;
     spawn_user_task_calls = 0;
+    reg_init_calls = 0;
+    last_reg_pid = -1;
     net_lwip_init_calls = 0;
     sched_boot_start_calls = 0;
     vfs_end_bootstrap_calls = 0;
@@ -195,6 +209,7 @@ static void reset_task_init_state(void)
     mock_stdio_rc = 0;
     mock_stdio_component = "none";
     mock_spawn_rc = 1;
+    mock_reg_rc = 0;
     stop_calls = 0;
     last_stop_stage[0] = '\0';
     last_stop_component[0] = '\0';
@@ -277,11 +292,41 @@ static void test_task_init_spawn_negative_failure(void)
     assert_eq(EV_BOOT_STOP, recorded_events[3]);
 }
 
+static void test_task_init_register_failure(void)
+{
+    reset_task_init_state();
+    mock_stdio_rc = 0;
+    mock_spawn_rc = 1;
+    mock_reg_rc = -ESRCH;
+
+    if (setjmp(test_exit_jmp) == 0) {
+        kernel_start_userspace();
+        assert_true(false); /* Should not be reached */
+    }
+
+    assert_eq(1, stop_calls);
+    assert_str_eq("init", last_stop_stage);
+    assert_str_eq("/bin/init", last_stop_component);
+    assert_eq(-ESRCH, last_stop_rc);
+    assert_eq(1, spawn_user_task_calls);
+    assert_eq(1, reg_init_calls);
+    assert_eq(1, (int)last_reg_pid);
+    assert_eq(0, net_lwip_init_calls);
+    assert_eq(0, sched_boot_start_calls);
+
+    assert_eq(EV_STDIO_PREPARE, recorded_events[0]);
+    assert_eq(EV_VFS_END_BOOTSTRAP, recorded_events[1]);
+    assert_eq(EV_SPAWN_USER_TASK, recorded_events[2]);
+    assert_eq(EV_REG_INIT, recorded_events[3]);
+    assert_eq(EV_BOOT_STOP, recorded_events[4]);
+}
+
 static void test_task_init_success_path(void)
 {
     reset_task_init_state();
     mock_stdio_rc = 0;
     mock_spawn_rc = 1;
+    mock_reg_rc = 0;
     jump_on_net = 1; /* Stop at net_lwip_init so we don't enter hlt idle loop */
 
     if (setjmp(test_exit_jmp) == 0) {
@@ -293,13 +338,16 @@ static void test_task_init_success_path(void)
     assert_eq(1, stdio_prepare_calls);
     assert_eq(1, vfs_end_bootstrap_calls);
     assert_eq(1, spawn_user_task_calls);
+    assert_eq(1, reg_init_calls);
+    assert_eq(1, (int)last_reg_pid);
     assert_eq(1, net_lwip_init_calls);
 
-    /* Assert sequence: stdio -> vfs_end_bootstrap -> spawn_user_task -> net */
+    /* Assert sequence: stdio -> vfs_end_bootstrap -> spawn_user_task -> register_user_init -> net */
     assert_eq(EV_STDIO_PREPARE, recorded_events[0]);
     assert_eq(EV_VFS_END_BOOTSTRAP, recorded_events[1]);
     assert_eq(EV_SPAWN_USER_TASK, recorded_events[2]);
-    assert_eq(EV_NET_INIT, recorded_events[3]);
+    assert_eq(EV_REG_INIT, recorded_events[3]);
+    assert_eq(EV_NET_INIT, recorded_events[4]);
 }
 
 int main(void)
@@ -308,6 +356,7 @@ int main(void)
 
     test_task_init_stdio_failure();
     test_task_init_spawn_negative_failure();
+    test_task_init_register_failure();
     test_task_init_success_path();
 
     TEST_RESULTS();

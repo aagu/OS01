@@ -1,6 +1,7 @@
 #ifdef OS01_SELFTEST
 
 #include <selftest/exec.h>
+#include <selftest/process_exit.h>
 #include <kernel.h>
 #include <core/printk.h>
 #include <log/log.h>
@@ -163,21 +164,34 @@ static bool er_wait_reap(int64_t pid, int *out_st)
     uint64_t deadline = jiffies + EXEC_RETIRE_WAIT_TICKS;
     while (jiffies < deadline) {
         int st = 0;
-        int64_t w = do_waitpid(pid, &st, 1 /* WNOHANG */);
-        if (w == pid) {
+        bool ready = false;
+        uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+        list_t *pos = init_task_union.task.list.next;
+        while (pos != &init_task_union.task.list) {
+            task_t *t = container_of(pos, task_t, list);
+            pos = task_list_next(pos);
+            if (t->pid != pid)
+                continue;
+            if (t->parent == current &&
+                (t->flags & PF_KERNEL_WAIT) &&
+                t->state == TASK_ZOMBIE &&
+                __atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) == 0) {
+                st = (int)t->exit_code;
+                ready = true;
+            }
+            break;
+        }
+        spin_unlock_irqrestore(&task_list_lock, tl_flags);
+        if (ready) {
+            int64_t w = do_waitpid(pid, NULL, 1 /* WNOHANG */);
+            if (w != pid) {
+                serial_printk("[selftest] exec_retire: waitpid(%ld) err=%ld\n",
+                              (long)pid, (long)w);
+                return false;
+            }
             if (out_st)
                 *out_st = st;
             return true;
-        }
-        if (w == -ECHILD) {
-            if (out_st)
-                *out_st = (42 << 8);
-            return true;
-        }
-        if (w < 0 && w != -EAGAIN) {
-            serial_printk("[selftest] exec_retire: waitpid(%ld) err=%ld\n",
-                          (long)pid, (long)w);
-            return false;
         }
         kthread_yield();
     }
@@ -195,7 +209,7 @@ static int run_x86_retire_subtest(bool is_exec)
     rec_reset();
 
     const char *argv[] = { "/bin/spin", "--exec-retire-probe", mode, NULL };
-    int64_t pid = spawn_user_task("/bin/spin", argv);
+    int64_t pid = x86_spawn_waitable_selftest("/bin/spin", argv, -1);
     if (pid <= 0) {
         serial_printk("[selftest] exec_retire(%s): spawn failed %ld\n",
                       mode, (long)pid);

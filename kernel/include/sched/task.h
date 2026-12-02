@@ -75,7 +75,8 @@ extern void idle_resume(void);
 #define PF_PROCESS (1 << 1)
 #define PF_THREAD (1 << 2)
 #define PF_LINUX_ABI (1 << 3)
-#define PF_SELF_REAP (1 << 5)   // kthread exited; __switch_to epilogue frees it
+#define PF_SELF_REAP   (1 << 5)   // kthread exited; __switch_to epilogue frees it
+#define PF_KERNEL_WAIT (1 << 6)   // idle-parented test child may be reaped via kernel WNOHANG wait
 
 // task_struct.comm length (monitor spec §5.1): 63 name bytes + NUL.
 #define TASK_COMM_LEN 64
@@ -336,7 +337,7 @@ static inline void itimer_task_init(struct task_struct *t)
 
 int64_t spawn_user_task(const char *path, const char *const *argv);
 void schedule(void);
-uint64_t do_exit(uint64_t exit_code);
+_Noreturn void do_exit(uint64_t status);
 int64_t do_waitpid(int64_t pid, int *user_status, int options);
 
 // ── Kernel thread API ──────────────────────────────────────

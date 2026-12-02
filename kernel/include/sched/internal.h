@@ -8,11 +8,8 @@
 extern task_t *user_init_task;
 extern int64_t  user_init_pid;
 pid_t alloc_pid(void);
-/* Caller owns the live child; parent resolution/wake is under task_list_lock. */
-void task_signal_parent(task_t *child, uint64_t signals);
-void task_wake_parent(task_t *child);
-/* Current task only: IRQ masking precedes per-CPU lookup. */
-void task_exit_zombie(void);
+/* Common process exit teardown and orphan/waitable publication tail. */
+_Noreturn void sched_process_exit(uint64_t status);
 
 /* ── EEVDF algorithm constants & interface (fair.c) ── */
 #define EEVDF_MIN_SLICE  10   // time slice = 10 ticks = 100ms
@@ -157,11 +154,11 @@ void kthread_exit(uint64_t code);
 void sched_free_reaped_task(task_t *child);
 
 /* Atomically publish process exit under task_list_lock -> rq_lock:
- * reparent surviving children to reparent_to (collecting off-CPU orphan
- * zombies onto reap_head and marking on-CPU orphan zombies PF_SELF_REAP),
- * then mark self TASK_ZOMBIE (and PF_SELF_REAP + detached if no waitable
- * parent remains). */
-void task_publish_process_exit(task_t *self, task_t *reparent_to,
-                               uint64_t status, list_t *reap_head);
+ * reparent surviving children to registered user_init_task (or BSP idle
+ * when none is registered, collecting off-CPU orphan zombies onto reap_head
+ * and marking on-CPU orphan zombies PF_SELF_REAP), notify init when it adopts
+ * an already off-CPU zombie, then mark self TASK_ZOMBIE (and PF_SELF_REAP +
+ * detached if no waitable parent remains). */
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head);
 
 #endif /* KERNEL_SCHED_INTERNAL_H */

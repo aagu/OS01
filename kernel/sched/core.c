@@ -2,6 +2,7 @@
 #include <sched/signal.h>
 #include <sched/internal.h>
 #include <sched/diag.h>
+#include <sched/boot.h>
 #include <arch/sched.h>
 #include <percpu/percpu.h>
 #include <kernel.h>
@@ -85,6 +86,7 @@ void task_list_add(task_t *tsk)
 
 __attribute__((noreturn)) static void idle_task_resume(void);
 static int64_t blocker_state_snapshot(task_t *task);
+static void notify_wait_parent_locked(task_t *parent);
 
 /* Called on the incoming stack, after the architecture has stopped using
  * prev. A wake between schedule's dequeue and this point observes on_cpu
@@ -126,18 +128,16 @@ bool task_finish_switch(task_t *prev)
     }
     __atomic_store_n(&prev->on_cpu, 0, __ATOMIC_RELEASE);
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-    aarch64_user_mig_note_tail(prev);
+    if (!self_reap)
+        aarch64_user_mig_note_tail(prev);
 #endif
     spin_unlock_irqrestore(&rq->rq_lock, flags);
 
     if (is_zombie) {
-        /* Wake waiting parent after prev->on_cpu == 0 (reapable), while
-         * task_list_lock still protects wake_parent from concurrent reap. */
-        if (wake_parent) {
-            int64_t pstate = blocker_state_snapshot(wake_parent);
-            if (pstate == TASK_INTERRUPTIBLE || pstate == TASK_RUNNING)
-                task_wake(wake_parent);
-        }
+        /* Wake waiting user parent after prev->on_cpu == 0 (reapable),
+         * while task_list_lock still protects wake_parent from reap. */
+        if (wake_parent)
+            notify_wait_parent_locked(wake_parent);
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
     }
 
@@ -230,10 +230,43 @@ pid_t alloc_pid(void)
 }
 
 // ── User-space init task pointer ─────────────────────────
-// Set by spawn_user_task() the first time it creates a user task.
-// do_exit() uses this to reparent orphans and protect the init process.
+// Explicitly registered once after PID 1 /bin/init spawns via
+// sched_boot_register_user_init(); used for orphan adoption and init
+// exit protection.
 task_t *user_init_task = NULL;
 int64_t  user_init_pid = 0;
+
+int sched_boot_register_user_init(int64_t pid)
+{
+    if (pid != 1)
+        return -EINVAL;
+
+    int rc = -ESRCH;
+    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    task_t *found = NULL;
+    list_t *pos = init_task_union.task.list.next;
+    while (pos != &init_task_union.task.list) {
+        task_t *t = container_of(pos, task_t, list);
+        pos = task_list_next(pos);
+        if (t->pid == pid) {
+            found = t;
+            break;
+        }
+    }
+    if (!found) {
+        rc = -ESRCH;
+    } else if (!(found->flags & PF_PROCESS)) {
+        rc = -EINVAL;
+    } else if (user_init_task && user_init_task != found) {
+        rc = -EINVAL;
+    } else {
+        user_init_task = found;
+        user_init_pid = pid;
+        rc = 0;
+    }
+    spin_unlock_irqrestore(&task_list_lock, tl_flags);
+    return rc;
+}
 
 // Per-CPU scheduler guard — set to 1 by task_init() on each CPU.
 // schedule() returns immediately before this point (ticks before
@@ -333,69 +366,69 @@ void blocker_wake(task_t *task)
     spin_unlock_irqrestore(&task_list_lock, flags);
 }
 
-/* The child is live; resolve the changing parent only under list ownership. */
-void task_signal_parent(task_t *child, uint64_t signals)
+static bool task_parent_waitable_locked(const task_t *self, const task_t *parent)
 {
-    uint64_t flags = spin_lock_irqsave(&task_list_lock);
-    task_t *parent = child->parent;
-    if (parent && !(parent->flags & PF_KTHREAD)) {
-        __atomic_fetch_or(&parent->signal, signals, __ATOMIC_RELEASE);
-        blocker_wake_locked(parent);
+    if (!self || !parent || parent == self)
+        return false;
+    task_t *bsp_idle = percpu_data[0].idle;
+    if (bsp_idle && parent == bsp_idle)
+        return (self->flags & PF_KERNEL_WAIT) != 0;
+    return (parent->flags & PF_PROCESS) != 0 &&
+           __atomic_load_n(&parent->state, __ATOMIC_ACQUIRE) != TASK_ZOMBIE;
+}
+
+static void notify_wait_parent_locked(task_t *parent)
+{
+    task_t *bsp_idle = percpu_data[0].idle;
+    if (!parent || parent == bsp_idle ||
+        !(parent->flags & PF_PROCESS) ||
+        __atomic_load_n(&parent->state, __ATOMIC_ACQUIRE) == TASK_ZOMBIE) {
+        return;
     }
-    spin_unlock_irqrestore(&task_list_lock, flags);
+    __atomic_fetch_or(&parent->signal, (1ULL << SIGCHLD), __ATOMIC_RELEASE);
+    blocker_wake_locked(parent);
 }
 
-void task_wake_parent(task_t *child)
-{
-    uint64_t flags = spin_lock_irqsave(&task_list_lock);
-    task_t *parent = child->parent;
-    if (parent) {
-        int64_t state = blocker_state_snapshot(parent);
-        if (state == TASK_INTERRUPTIBLE || state == TASK_RUNNING)
-            task_wake(parent);
-    }
-    spin_unlock_irqrestore(&task_list_lock, flags);
-}
-
-void task_exit_zombie(void)
-{
-    uint64_t flags = arch_local_irq_save();
-    percpu_t *rq = this_cpu();
-    spin_lock(&rq->rq_lock);
-    current->state = TASK_ZOMBIE;
-    spin_unlock(&rq->rq_lock);
-    arch_local_irq_restore(flags);
-}
-
-void task_publish_process_exit(task_t *self, task_t *reparent_to,
-                               uint64_t status, list_t *reap_head)
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
 {
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    task_t *bsp_idle = percpu_data[0].idle;
+    task_t *init_target = (user_init_task && self != user_init_task)
+        ? user_init_task : NULL;
+    task_t *reparent_to = init_target ? init_target : bsp_idle;
+    bool notify_init_orphan = false;
+
     if (reparent_to) {
         list_t *p = init_task_union.task.list.next;
         while (p != &init_task_union.task.list) {
             task_t *child = container_of(p, task_t, list);
-            p = p->next;
+            p = task_list_next(p);
             if (child->parent != self)
                 continue;
             child->parent = reparent_to;
             if (child->state == TASK_ZOMBIE) {
-                list_del(&child->list);
-                if (__atomic_load_n(&child->on_cpu, __ATOMIC_ACQUIRE) == 0) {
-                    list_add_to_before(reap_head, &child->list);
+                if (init_target) {
+                    if (__atomic_load_n(&child->on_cpu, __ATOMIC_ACQUIRE) == 0)
+                        notify_init_orphan = true;
                 } else {
-                    child->list.next = NULL;
-                    child->list.prev = NULL;
-                    child->flags |= PF_SELF_REAP;
+                    list_del(&child->list);
+                    if (__atomic_load_n(&child->on_cpu, __ATOMIC_ACQUIRE) == 0) {
+                        list_add_to_before(reap_head, &child->list);
+                    } else {
+                        child->list.next = NULL;
+                        child->list.prev = NULL;
+                        child->flags |= PF_SELF_REAP;
+                    }
                 }
             }
         }
     }
 
+    if (notify_init_orphan)
+        notify_wait_parent_locked(init_target);
+
     task_t *parent = self->parent;
-    bool waitable_parent = (parent && parent != reparent_to &&
-                            (parent->flags & PF_PROCESS) &&
-                            parent->state != TASK_ZOMBIE);
+    bool waitable_parent = task_parent_waitable_locked(self, parent);
 
     percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu, __ATOMIC_ACQUIRE)];
     uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);

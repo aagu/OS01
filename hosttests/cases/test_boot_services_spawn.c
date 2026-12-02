@@ -288,6 +288,19 @@ void _log_debug_impl(const char *f, ...) { (void)f; }
 
 /* Real exec.c calls */
 int64_t spawn_user_task(const char *path, const char *const *argv);
+int64_t x86_spawn_waitable_selftest(const char *path, const char *const *argv, int cpu);
+
+static task_t *find_published_task_by_pid(int64_t pid)
+{
+    list_t *pos = init_task_union.task.list.next;
+    while (pos && pos != &init_task_union.task.list) {
+        task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
+        if (t->pid == pid)
+            return t;
+        pos = pos->next;
+    }
+    return NULL;
+}
 
 /* Wrap or override enqueue / list / notify / locks to observe publication atomicity */
 void enqueue_task(task_t *task, percpu_t *rq)
@@ -312,6 +325,7 @@ static void reset_spawn_fixture(void)
 {
     memset(&g_current, 0, sizeof(g_current));
     g_current.files = &mock_files_obj;
+    host_test_current = &g_current;
     user_init_task = NULL;
     user_init_pid = 0;
     files_unpin_calls = 0;
@@ -346,6 +360,10 @@ static void reset_spawn_fixture(void)
     }
     spin_init(&task_list_lock);
     list_init(&init_task_union.task.list);
+    memset(&init_task_union.task, 0, sizeof(init_task_union.task));
+    list_init(&init_task_union.task.list);
+    init_task_union.task.flags = PF_KTHREAD;
+    percpu_data[0].idle = &init_task_union.task;
     init_mm.pgdir = (uint64_t *)&mock_pgd[0];
 }
 
@@ -365,13 +383,18 @@ static void test_target_eligibility(void)
     assert_eq(1, enqueue_task_calls);
     assert_eq(1, prepare_user_entry_calls);
     assert_eq(1, prepare_calls_at_enqueue);
-    assert_eq(1, user_init_pid);
-    assert_true(user_init_task != NULL);
-    if (user_init_task) {
-        assert_eq(0, user_init_task->cpu);
-        assert_true(last_prepared_task == user_init_task);
+    assert_null(user_init_task);
+    assert_eq(0, (int)user_init_pid);
+    task_t *pub = find_published_task_by_pid(1);
+    assert_true(pub != NULL);
+    if (pub) {
+        assert_eq(0, pub->cpu);
+        assert_true((pub->flags & PF_PROCESS) != 0);
+        assert_true((pub->flags & PF_KERNEL_WAIT) == 0);
+        assert_true(pub->parent == percpu_data[0].idle);
+        assert_true(last_prepared_task == pub);
         assert_true((void *)last_prepared_frame ==
-                    (void *)((uintptr_t)user_init_task + STACK_SIZE - sizeof(pt_regs_t)));
+                    (void *)((uintptr_t)pub + STACK_SIZE - sizeof(pt_regs_t)));
         assert_eq(0x400000ULL, last_prepared_frame_rip);
         assert_eq(3ULL, last_prepared_frame_cs & 3ULL);
         assert_eq((uint64_t)(uintptr_t)last_prepared_frame, enqueue_observed_rsp);
@@ -404,10 +427,14 @@ static void test_target_eligibility(void)
     ret = spawn_user_task("/bin/init", NULL);
     assert_eq(1, ret);
     assert_eq(1, enqueue_task_calls);
-    assert_eq(1, user_init_pid);
-    assert_true(user_init_task != NULL);
-    if (user_init_task) {
-        assert_eq(1, user_init_task->cpu);
+    assert_null(user_init_task);
+    assert_eq(0, (int)user_init_pid);
+    pub = find_published_task_by_pid(1);
+    assert_true(pub != NULL);
+    if (pub) {
+        assert_eq(1, pub->cpu);
+        assert_true((pub->flags & PF_PROCESS) != 0);
+        assert_true(pub->parent == percpu_data[0].idle);
     }
     /* FS state was written before the child became visible: null
      * selector plus the image's TP (the creator's MSR is untouched). */
@@ -469,12 +496,71 @@ static void test_locked_recheck_failure(void)
     assert_eq(1, kfree_raw_calls);
 }
 
+static void test_waitable_selftest_spawn_and_cpu_pinning(void)
+{
+    reset_spawn_fixture();
+    num_cpus = 2;
+    percpu_data[0].online = 1;
+    percpu_data[0].ipi_ready = 1;
+    percpu_data[0].scheduler_ok = 1;
+    percpu_data[1].online = 1;
+    percpu_data[1].ipi_ready = 0; /* not yet ready */
+    percpu_data[1].scheduler_ok = 1;
+
+    /* 1. Non-idle caller refused */
+    host_test_current = &g_current;
+    assert_eq(-EINVAL, x86_spawn_waitable_selftest("/bin/spin", NULL, -1));
+    assert_eq(0, enqueue_task_calls);
+
+    /* 2. Directed to unready CPU (ipi_ready == 0) refused */
+    host_test_current = percpu_data[0].idle;
+    assert_eq(-EINVAL, x86_spawn_waitable_selftest("/bin/spin", NULL, 1));
+    assert_eq(0, enqueue_task_calls);
+
+    /* 3. Directed to ready CPU 1: sets PF_PROCESS | PF_KERNEL_WAIT and pins allowed_cpus */
+    percpu_data[1].ipi_ready = 1;
+    int64_t pid = x86_spawn_waitable_selftest("/bin/spin", NULL, 1);
+    assert_eq(1, (int)pid);
+    task_t *pub = find_published_task_by_pid(1);
+    assert_true(pub != NULL);
+    if (pub) {
+        assert_eq(1, (int)pub->cpu);
+        assert_true((pub->flags & (PF_PROCESS | PF_KERNEL_WAIT)) ==
+                    (PF_PROCESS | PF_KERNEL_WAIT));
+        assert_true(pub->parent == percpu_data[0].idle);
+        assert_false(cpumask_test(0, &pub->allowed_cpus));
+        assert_true(cpumask_test(1, &pub->allowed_cpus));
+    }
+
+    /* 4. cpu == -1 uses normal CPU selection with PF_KERNEL_WAIT */
+    reset_spawn_fixture();
+    num_cpus = 2;
+    percpu_data[0].online = 1;
+    percpu_data[0].ipi_ready = 1;
+    percpu_data[0].scheduler_ok = 1;
+    percpu_data[1].online = 1;
+    percpu_data[1].ipi_ready = 1;
+    percpu_data[1].scheduler_ok = 1;
+    host_test_current = percpu_data[0].idle;
+    pid = x86_spawn_waitable_selftest("/bin/spin", NULL, -1);
+    assert_eq(1, (int)pid);
+    pub = find_published_task_by_pid(1);
+    assert_true(pub != NULL);
+    if (pub) {
+        assert_true((pub->flags & (PF_PROCESS | PF_KERNEL_WAIT)) ==
+                    (PF_PROCESS | PF_KERNEL_WAIT));
+        assert_true(cpumask_test(0, &pub->allowed_cpus));
+        assert_true(cpumask_test(1, &pub->allowed_cpus));
+    }
+}
+
 int main(void)
 {
     TEST_SUITE("BOOT-5 test_boot_services_spawn");
 
     test_target_eligibility();
     test_locked_recheck_failure();
+    test_waitable_selftest_spawn_and_cpu_pinning();
 
     TEST_RESULTS();
     return 0;

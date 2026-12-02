@@ -63,6 +63,7 @@ void boot_failure_stop(const char *stage, const char *comp, int64_t rc, int phas
 /* Stubs & flags */
 static int mock_stdio_rc = 0;
 static int64_t mock_spawn_rc = 1;
+static int mock_reg_rc = 0;
 static bool net_saw_window_open = false;
 static bool net_saw_scheduler_ok = false;
 static bool thermal_saw_window_closed = false;
@@ -115,6 +116,12 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     record_seq("spawn");
     return mock_spawn_rc;
 }
+int sched_boot_register_user_init(int64_t pid)
+{
+    (void)pid;
+    record_seq("reginit");
+    return mock_reg_rc;
+}
 void boot3_test_spawn_leave(void) {}
 
 void selftest_boot_creation_probe(void) { record_seq("probe"); }
@@ -160,6 +167,7 @@ static void reset_sequence_state(void)
     seq_trace_count = 0;
     mock_stdio_rc = 0;
     mock_spawn_rc = 1;
+    mock_reg_rc = 0;
     net_saw_window_open = false;
     net_saw_scheduler_ok = false;
     thermal_saw_window_closed = false;
@@ -192,6 +200,7 @@ static void test_normal_sequence(void)
     int idx_stdio = find_seq("stdio");
     int idx_end = find_seq("end");
     int idx_spawn = find_seq("spawn");
+    int idx_reginit = find_seq("reginit");
     int idx_probe = find_seq("probe");
     int idx_net = find_seq("net");
     int idx_schedstart = find_seq("schedstart");
@@ -207,7 +216,8 @@ static void test_normal_sequence(void)
     assert_true(idx_stdio > idx_pubidle);
     assert_true(idx_end > idx_stdio);
     assert_true(idx_spawn > idx_end);
-    assert_true(idx_probe > idx_spawn);
+    assert_true(idx_reginit > idx_spawn);
+    assert_true(idx_probe > idx_reginit);
     assert_true(idx_net > idx_probe);
     assert_true(idx_schedstart > idx_net);
     assert_true(idx_thermal > idx_schedstart);
@@ -292,6 +302,29 @@ static void test_spawn_failure_positive_stops(void)
     assert_eq(-1, find_seq("net"));
 }
 
+static void test_register_init_failure_stops(void)
+{
+    reset_sequence_state();
+    mock_spawn_rc = 1;
+    mock_reg_rc = -22; /* -EINVAL */
+
+    int val = setjmp(g_seq_jmp);
+    if (val == 0) {
+        kernel_start_userspace();
+    }
+
+    assert_eq(1, val);
+    assert_str_eq("init", last_fail_stage);
+    assert_str_eq("/bin/init", last_fail_comp);
+    assert_eq(-22, last_fail_rc);
+
+    assert_true(find_seq("spawn") >= 0);
+    assert_true(find_seq("reginit") >= find_seq("spawn"));
+    assert_eq(-1, find_seq("probe"));
+    assert_eq(-1, find_seq("net"));
+    assert_eq(-1, find_seq("schedstart"));
+}
+
 int main(void)
 {
     TEST_SUITE("BOOT-5 test_boot_services_sequence");
@@ -300,6 +333,7 @@ int main(void)
     test_stdio_failure_stops();
     test_spawn_failure_negative_stops();
     test_spawn_failure_positive_stops();
+    test_register_init_failure_stops();
 
     TEST_RESULTS();
     return 0;

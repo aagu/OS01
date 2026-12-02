@@ -6,6 +6,7 @@
 
 #include <selftest/x86_fork_lifecycle.h>
 #include <selftest/fork.h>
+#include <selftest/process_exit.h>
 #include <kernel.h>
 #include <core/printk.h>
 #include <sched/task.h>
@@ -438,9 +439,9 @@ static bool wait_and_reap_probe(pid_t pid)
     uint64_t start = jiffies;
     while (jiffies - start < FORK_WAIT_TICKS) {
         int64_t r = do_waitpid(pid, NULL, 1 /* WNOHANG */);
-        if (r == pid || r == -ECHILD)
+        if (r == pid)
             return true;
-        if (r < 0 && r != -EAGAIN)
+        if (r < 0)
             return false;
         arch_local_irq_enable();
         schedule();
@@ -457,7 +458,7 @@ static int run_rollback_case(const char *mode,
     memset(&g_ctx, 0, sizeof(g_ctx));
 
     const char *argv[] = { PROBE_BIN_PATH, mode, NULL };
-    int64_t pid = spawn_user_task(PROBE_BIN_PATH, argv);
+    int64_t pid = x86_spawn_waitable_selftest(PROBE_BIN_PATH, argv, -1);
     if (pid <= 0) {
         serial_printk("[selftest] x86_fork_rollback(%s): spawn failed (%lld)\n",
                       mode, (long long)pid);
@@ -604,7 +605,7 @@ static int run_truncate_case(bool publish_first)
     memset(&g_ctx, 0, sizeof(g_ctx));
 
     const char *argv[] = { PROBE_BIN_PATH, mode, NULL };
-    int64_t pid = spawn_user_task(PROBE_BIN_PATH, argv);
+    int64_t pid = x86_spawn_waitable_selftest(PROBE_BIN_PATH, argv, -1);
     if (pid <= 0) {
         serial_printk("[selftest] x86_fork_truncate(%s): spawn failed\n", mode);
         return -1;

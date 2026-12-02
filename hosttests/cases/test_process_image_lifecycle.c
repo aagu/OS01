@@ -633,9 +633,13 @@ static void test_spawn_user_task_calls_mm_init_user_heap(void)
 
     int has_call = source_contains_in_function(
         src, len,
-        "int64_t spawn_user_task(const char *path",
+        "x86_spawn_user_task_common(const char *path",
         "mm_init_user_heap(");
     assert_true(has_call);
+    assert_true(source_contains_in_function(
+        src, len,
+        "int64_t spawn_user_task(const char *path",
+        "x86_spawn_user_task_common("));
 
     /* The legacy inline heap-VMA setup (the anonymous vma_t
      * allocated with vm_start..USER_CODE_ADDR+USER_PAGE_SIZE) must
@@ -643,7 +647,7 @@ static void test_spawn_user_task_calls_mm_init_user_heap(void)
      * single mm_init_user_heap() call above. */
     int has_legacy = source_contains_in_function(
         src, len,
-        "int64_t spawn_user_task(const char *path",
+        "x86_spawn_user_task_common(const char *path",
         "vma_t *hv = (vma_t *)kmalloc(sizeof(vma_t))");
     assert_false(has_legacy);
 
@@ -668,7 +672,7 @@ static void test_spawn_user_task_no_early_task_list_insert(void)
      *   setup_user_stack → [task_list_lock] → [enqueue_task] → sched_notify_remote
      *
      * We check each prerequisite precedes the task_list_lock site. */
-    char *fn = strstr(src, "int64_t spawn_user_task(const char *path");
+    char *fn = strstr(src, "x86_spawn_user_task_common(const char *path");
     assert_not_null(fn);
     char *fn_end = fn + 16 * 1024;
     if (fn_end > src + len) fn_end = src + len;
@@ -726,10 +730,10 @@ static void test_spawn_user_task_uses_destroy_helper(void)
     int has_def = (strstr(src, "static void destroy_unpublished_user_mm(") != NULL);
     assert_true(has_def);
 
-    /* spawn_user_task must call it on the failure cleanup paths. */
+    /* spawn common helper must call it on the failure cleanup paths. */
     int called_in_spawn = source_contains_in_function(
         src, len,
-        "int64_t spawn_user_task(const char *path",
+        "x86_spawn_user_task_common(const char *path",
         "destroy_unpublished_user_mm(");
     assert_true(called_in_spawn);
 

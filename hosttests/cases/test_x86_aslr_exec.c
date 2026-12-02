@@ -42,6 +42,20 @@
 
 /* ── Production entry points under test ── */
 int64_t spawn_user_task(const char *path, const char *const *argv);
+mm_t *arch_exit_detach_mm(task_t *tsk, void **arch_retired);
+void arch_exit_finish(task_t *tsk, void *arch_retired, uint64_t status);
+
+static task_t *find_published_task_by_pid(int64_t pid)
+{
+    list_t *pos = init_task_union.task.list.next;
+    while (pos && pos != &init_task_union.task.list) {
+        task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
+        if (t->pid == pid)
+            return t;
+        pos = pos->next;
+    }
+    return NULL;
+}
 
 /* ── Allocation & rollback ledger ── */
 extern void *__real_malloc(size_t sz);
@@ -437,9 +451,11 @@ static void reset_exec_fixture(void)
 {
     memset(&init_task_union, 0, sizeof(init_task_union));
     list_init(&init_task_union.task.list);
+    init_task_union.task.flags = PF_KTHREAD;
     spin_init(&task_list_lock);
     memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
     percpu_data = mock_percpu_data;
+    percpu_data[0].idle = &init_task_union.task;
     num_cpus = 1;
     percpu_data[0].online = 1;
     percpu_data[0].scheduler_ok = 1;
@@ -507,10 +523,14 @@ TEST_FUNC(test_spawn_aslr_strong_success)
     int64_t pid = spawn_user_task("/bin/init", argv);
     assert_true(pid > 0);
     assert_eq(3, g_rng_calls);
-    assert_not_null(user_init_task);
-    assert_eq(x86_aslr_derive_stack_base(r0), user_init_task->mm->start_stack);
-    assert_eq(x86_aslr_derive_mmap_base(r1), user_init_task->mm->mmap_base);
-    assert_eq(X86_USER_ADDR_LIMIT, user_init_task->addr_limit);
+    assert_null(user_init_task);
+    assert_eq(0, (int)user_init_pid);
+    task_t *pub = find_published_task_by_pid(pid);
+    assert_not_null(pub);
+    assert_true((pub->flags & PF_PROCESS) != 0);
+    assert_eq(x86_aslr_derive_stack_base(r0), pub->mm->start_stack);
+    assert_eq(x86_aslr_derive_mmap_base(r1), pub->mm->mmap_base);
+    assert_eq(X86_USER_ADDR_LIMIT, pub->addr_limit);
 }
 
 TEST_FUNC(test_spawn_aslr_entropy_fail_closed)
@@ -925,7 +945,7 @@ TEST_FUNC(test_exec_stack_pmd_oom_preserves_state)
     free(old_mm);
 }
 
-TEST_FUNC(test_x86_exit_user_mm_pin_and_detach)
+TEST_FUNC(test_arch_exit_detach_mm_pin_and_finish)
 {
     reset_exec_fixture();
     mm_t *user_mm = make_old_user_mm(0x40000000ULL);
@@ -941,12 +961,27 @@ TEST_FUNC(test_x86_exit_user_mm_pin_and_detach)
     assert_true(reader == user_mm);
     assert_eq(2U, user_mm->refcount);
 
-    x86_exit_user_mm(&g_current);
+    void *arch_retired = (void *)0xdeadbeefULL;
+    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    mm_t *detached = arch_exit_detach_mm(&g_current, &arch_retired);
+    spin_unlock_irqrestore(&task_list_lock, tl_flags);
+
+    assert_true(detached == user_mm);
     assert_null(task_mm_get_by_pid(77));
     assert_null(g_current.mm);
     assert_eq((uint64_t)(uintptr_t)init_mm.pgdir, g_current_thread.cr3);
     assert_eq(1, switch_mm_calls);
     assert_true(switch_mm_last_pgdir == init_mm.pgdir);
+    assert_eq(0, vma_free_all_calls);
+    assert_eq(0, vmm_free_user_map_calls);
+    assert_eq(0, kfree_old_mm_calls);
+
+    mm_put(detached);
+    assert_eq(0, vma_free_all_calls);
+    assert_eq(0, vmm_free_user_map_calls);
+    assert_eq(0, kfree_old_mm_calls);
+
+    arch_exit_finish(&g_current, arch_retired, 0);
     assert_eq(0, vma_free_all_calls);
     assert_eq(0, vmm_free_user_map_calls);
     assert_eq(0, kfree_old_mm_calls);
@@ -967,7 +1002,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_pie_spawn_and_exec_auxv_3rng_success),
     TEST_ENTRY(test_pie_three_stage_eagain_and_error_propagation),
     TEST_ENTRY(test_exec_stack_pmd_oom_preserves_state),
-    TEST_ENTRY(test_x86_exit_user_mm_pin_and_detach),
+    TEST_ENTRY(test_arch_exit_detach_mm_pin_and_finish),
 TEST_LIST_END
 
 int main(void)

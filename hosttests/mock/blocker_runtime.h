@@ -103,9 +103,11 @@ struct sigaction {
 #endif
 
 /* Same values as sched/task.h. */
-#define PF_SELF_REAP  (1 << 5)
-#define PF_KTHREAD    (1 << 0)
-#define PF_PROCESS    (1 << 2)
+#define PF_SELF_REAP   (1 << 5)
+#define PF_KTHREAD     (1 << 0)
+#define PF_PROCESS     (1 << 1)
+#define PF_THREAD      (1 << 2)
+#define PF_KERNEL_WAIT (1 << 6)
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)
@@ -374,6 +376,7 @@ list_t *task_list_next(list_t *pos);
 void sched_unblock_blocked(void);
 void task_wake(task_t *t);
 bool task_finish_switch(task_t *prev);
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head);
 void sched_notify_remote_cpu(unsigned cpu);
 void sched_notify_remote(task_t *tsk);
 unsigned sched_pick_cpu_mask(const cpumask_t *allowed);
@@ -668,6 +671,8 @@ void sched_notify_reset(void)
     percpu_data[0].idle = &init_task_union.task;
     percpu_data[0].online = 1;
     percpu_data[0].scheduler_ok = 1;
+    user_init_task = NULL;
+    user_init_pid = 0;
     mock_sched_current = &init_task_union.task;
 #ifndef BLOCKER_RUNTIME_REAL_FAIR
     mock_idle_task = &init_task_union.task;

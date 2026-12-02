@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sched/task.h>
 #include <sched/internal.h>
+#include <percpu/percpu.h>
 #include <memory/uaccess.h>
 #include <syscall/dispatch.h>
 #include <arch/syscall.h>
@@ -17,6 +18,8 @@
 /* ── Controlled host-test runtime for real wait.c + sys_native.c ── */
 
 union task_union init_task_union;
+static percpu_t mock_percpu_data[4];
+percpu_t *percpu_data = mock_percpu_data;
 spinlock_T task_list_lock;
 static task_t g_parent;
 task_t *host_test_current = &g_parent;
@@ -229,7 +232,12 @@ static void reset_env(void)
 {
     memset(&init_task_union, 0, sizeof(init_task_union));
     list_init(&init_task_union.task.list);
+    init_task_union.task.flags = PF_KTHREAD;
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    percpu_data = mock_percpu_data;
+    percpu_data[0].idle = &init_task_union.task;
     spin_init(&task_list_lock);
+    host_test_current = &g_parent;
 
     memset(&g_parent, 0, sizeof(g_parent));
     g_parent.pid = 10;
@@ -668,6 +676,48 @@ static void test_sys_native_signal_syscalls(void)
     assert_false(ctx.suppress_writeback);
 }
 
+static void test_waitpid_idle_filtering_and_blocking_einval(void)
+{
+    TEST_SUITE("waitpid rejects idle blocking with -EINVAL and requires PF_KERNEL_WAIT for idle");
+    reset_env();
+
+    /* 1. BSP idle must never block in do_waitpid. */
+    host_test_current = percpu_data[0].idle;
+    assert_eq(-EINVAL, do_waitpid(-1, NULL, 0));
+    assert_eq(-EINVAL, do_waitpid(101, NULL, 0));
+    assert_eq(0, g_blocker_calls);
+
+    /* 2. BSP idle with WNOHANG skips unmarked child and returns -ECHILD if no PF_KERNEL_WAIT. */
+    task_t c_unmarked;
+    init_child(&c_unmarked, 201, 0x12 << 8, TASK_ZOMBIE, 0);
+    c_unmarked.parent = percpu_data[0].idle;
+    assert_eq(-ECHILD, do_waitpid(-1, NULL, WNOHANG));
+    assert_eq(-ECHILD, do_waitpid(201, NULL, WNOHANG));
+    assert_eq(0, g_free_calls);
+    assert_not_null(c_unmarked.list.next);
+
+    /* 3. BSP idle with WNOHANG reaps PF_KERNEL_WAIT child only. */
+    task_t c_waitable;
+    init_child(&c_waitable, 202, 0x34 << 8, TASK_ZOMBIE, 0);
+    c_waitable.parent = percpu_data[0].idle;
+    c_waitable.flags = PF_PROCESS | PF_KERNEL_WAIT;
+    assert_eq(202, do_waitpid(-1, NULL, WNOHANG));
+    assert_eq(1, g_free_calls);
+    assert_true(g_freed_tasks[0] == &c_waitable);
+    assert_null(c_waitable.list.next);
+    assert_not_null(c_unmarked.list.next);
+    assert_eq(-ECHILD, do_waitpid(-1, NULL, WNOHANG));
+
+    /* 4. Normal user init (PF_PROCESS, pid 1) reaps adopted PF_PROCESS without PF_KERNEL_WAIT. */
+    reset_env();
+    g_parent.pid = 1;
+    g_parent.flags = PF_PROCESS;
+    host_test_current = &g_parent;
+    init_child(&c_unmarked, 203, 0x56 << 8, TASK_ZOMBIE, 0);
+    assert_eq(203, do_waitpid(-1, NULL, WNOHANG));
+    assert_eq(1, g_free_calls);
+}
+
 int main(void)
 {
     test_waitpid_reap_specific_and_any();
@@ -676,6 +726,7 @@ int main(void)
     test_waitpid_blocking_wakeup_and_eintr_retry();
     test_waitpid_echild_cases();
     test_waitpid_bad_status_preserves_zombie_and_rejects_without_children();
+    test_waitpid_idle_filtering_and_blocking_einval();
     test_sys_native_exec();
     test_sys_native_signal_syscalls();
     printf("\n%s: %d total, %d passed, %d failed\n",

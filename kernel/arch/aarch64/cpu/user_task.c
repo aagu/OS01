@@ -18,6 +18,8 @@
  */
 
 #include <arch/context.h>          /* STACK_SIZE + the aarch64 thread_t */
+#include <arch/exit.h>
+#include <sched/internal.h>
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/mmu.h>
 #include <arch/aarch64/regs.h>
@@ -994,90 +996,72 @@ void arch_exec_finish(struct arch_exec_image *pkg)
 
 /* ── Terminate the running task ───────────────────────────────── */
 
-__attribute__((noreturn))
-static void aarch64_user_task_exit(uint64_t status)
+mm_t *arch_exit_detach_mm(task_t *tsk, void **arch_retired)
 {
-    task_t *t = arch_current_task();
-    struct aarch64_user_task *owner = t->thread->user_task;
+    if (arch_retired)
+        *arch_retired = NULL;
+    if (!tsk)
+        return NULL;
 
-    exec_retire_a64_on_exit_lock(t);
+    struct aarch64_user_task *owner =
+        tsk->thread ? tsk->thread->user_task : NULL;
 
     /* Switch back to the kernel root and detach both mm and owner under
      * task_list_lock with IRQs masked: any concurrent task_mm_get_by_pid
      * reader either pinned old_mm before this window or sees NULL after. */
-    arch_local_irq_disable();
-    mm_t *old_mm = NULL;
-    uintptr_t old_root = 0;
-    files_t *fs = NULL;
-    {
-        uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-        aarch64_user_restore_kernel_root();
-        old_mm = t->mm;
-        if (old_mm == &init_mm)
-            old_mm = NULL;
-        old_root = old_mm ? (uintptr_t)old_mm->pgdir : 0;
-        t->mm = NULL;
+    aarch64_user_restore_kernel_root();
+    mm_t *old_mm = tsk->mm;
+    if (old_mm == &init_mm)
+        old_mm = NULL;
+    uintptr_t old_root = old_mm ? (uintptr_t)old_mm->pgdir : 0;
+    tsk->mm = NULL;
 #ifdef OS01_SELFTEST
-        exec_retire_test_record(t, EXIT_SWITCH, old_root,
-                                (uintptr_t)aarch64_user_vm_read_ttbr0());
+    exec_retire_test_record(tsk, EXIT_SWITCH, old_root,
+                            (uintptr_t)aarch64_user_vm_read_ttbr0());
+#else
+    (void)old_root;
 #endif
-        if (owner) {
-            memset(&owner->vm, 0, sizeof(owner->vm));
-            owner->tpidr_el0 = 0;
-            owner->tpidrro_el0 = 0;
-            owner->image = NULL;
-            t->thread->user_task = NULL;
-        }
-        fs = t->files;
-        t->files = NULL;
-        spin_unlock_irqrestore(&task_list_lock, tl_flags);
+    if (owner) {
+        memset(&owner->vm, 0, sizeof(owner->vm));
+        owner->tpidr_el0 = 0;
+        owner->tpidrro_el0 = 0;
+        owner->image = NULL;
+        tsk->thread->user_task = NULL;
     }
     aarch64_user_clear_tls();
+    if (arch_retired)
+        *arch_retired = owner;
+    return old_mm;
+}
 
-    /* The files table, owner mm ref, and private state are released
-     * with interrupts enabled. */
-    arch_local_irq_enable();
-    if (fs)
-        files_unpin(fs);
-    mm_put(old_mm);
-    if (old_mm)
-        exec_retire_test_record(t, OWNER_PUT, old_root, 0);
+void arch_exit_finish(task_t *tsk, void *arch_retired, uint64_t status)
+{
+    struct aarch64_user_task *owner = (struct aarch64_user_task *)arch_retired;
     if (owner)
         kfree(owner);
-    arch_local_irq_disable();
 
 #if AARCH64_EL0_TEST
-    g_stats.exits++;
-    g_stats.last_exit_pid = (int)t->pid;
-    g_stats.last_exit_status = status;
-    if (g_stats.exits_recorded < 4) {
-        g_stats.exit_pid[g_stats.exits_recorded] = (int)t->pid;
-        g_stats.exit_status[g_stats.exits_recorded] = status;
-        g_stats.exits_recorded++;
+    if (tsk) {
+        g_stats.exits++;
+        g_stats.last_exit_pid = (int)tsk->pid;
+        g_stats.last_exit_status = status;
+        if (g_stats.exits_recorded < 4) {
+            g_stats.exit_pid[g_stats.exits_recorded] = (int)tsk->pid;
+            g_stats.exit_status[g_stats.exits_recorded] = status;
+            g_stats.exits_recorded++;
+        }
     }
+#else
+    (void)tsk;
+    (void)status;
 #endif
+}
 
-    /* Atomically publish ZOMBIE, reparent surviving children to idle,
-     * and determine reap destination before switching away. */
-    task_t *idle = percpu_data[0].idle;
-    list_t reap_head;
-    list_init(&reap_head);
-
-    itimer_task_exit(t);
-    task_publish_process_exit(t, idle, status, &reap_head);
-
-    while (!list_is_empty(&reap_head)) {
-        list_t *node = reap_head.next;
-        list_del(node);
-        node->next = NULL;
-        node->prev = NULL;
-        task_t *orphan = container_of(node, task_t, list);
-        sched_free_reaped_task(orphan);
-    }
-
-    schedule();
-    for (;;)
-        arch_cpu_halt();
+__attribute__((noreturn))
+static void aarch64_user_task_exit(uint64_t status)
+{
+    exec_retire_a64_on_exit_lock(arch_current_task());
+    sched_process_exit(status);
 }
 
 /* ── Signal delivery and sigreturn ────────────────────────────── */

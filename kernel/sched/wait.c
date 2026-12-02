@@ -1,11 +1,35 @@
 #include <sched/task.h>
 #include <sched/internal.h>
+#include <percpu/percpu.h>
 #include <arch/spinlock.h>
 #include <memory/uaccess.h>
 #include <core/debug.h>
 #include <log/log.h>
 #include <kernel.h>
 #include <errno.h>
+
+static inline bool wait_caller_is_idle(const task_t *waiter)
+{
+    if (!waiter)
+        return false;
+    if (percpu_data && percpu_data[0].idle && waiter == percpu_data[0].idle)
+        return true;
+    return (waiter->flags & PF_KTHREAD) != 0;
+}
+
+static inline bool wait_child_matches_locked(const task_t *waiter,
+                                             const task_t *child,
+                                             int64_t target_pid,
+                                             bool caller_is_idle)
+{
+    if (child->parent != waiter)
+        return false;
+    if (caller_is_idle && !(child->flags & PF_KERNEL_WAIT))
+        return false;
+    if (target_pid != -1 && child->pid != target_pid)
+        return false;
+    return true;
+}
 
 /*
  * Blocker condition callback for do_waitpid.
@@ -16,6 +40,7 @@
 static bool waitpid_should_unblock(task_t *waiter)
 {
     int64_t target_pid = waiter->blocker_data.waited_pid;
+    bool caller_is_idle = wait_caller_is_idle(waiter);
     list_t *pos = init_task_union.task.list.next;
 
     while (pos != &init_task_union.task.list) {
@@ -26,9 +51,7 @@ static bool waitpid_should_unblock(task_t *waiter)
         task_t *t = container_of(pos, task_t, list);
         pos = task_list_next(pos);
 
-        if (t->parent != waiter)
-            continue;
-        if (target_pid != -1 && t->pid != target_pid)
+        if (!wait_child_matches_locked(waiter, t, target_pid, caller_is_idle))
             continue;
         // Reapable only once the child fully left the CPU. A ZOMBIE
         // child still on_cpu==1 is mid-final-schedule — skip it and
@@ -51,6 +74,10 @@ static bool waitpid_should_unblock(task_t *waiter)
 // Returns child PID on success, -ECHILD if no such child, -EINTR if interrupted.
 int64_t do_waitpid(int64_t pid, int *user_status, int options)
 {
+    bool caller_is_idle = wait_caller_is_idle(current);
+    if (caller_is_idle && !(options & WNOHANG))
+        return -EINVAL;
+
     bool interrupted = false;
 
     for (;;) {
@@ -70,11 +97,9 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
                 task_t *t = container_of(pos, task_t, list);
                 pos = task_list_next(pos);
 
-                if (t->parent != current)
+                if (!wait_child_matches_locked(current, t, pid, caller_is_idle))
                     continue;
                 if (t->state != TASK_ZOMBIE)
-                    continue;
-                if (pid != -1 && t->pid != pid)
                     continue;
                 // Gate on on_cpu==0: __switch_to's RELEASE store
                 // guarantees the child's stack/thread/exit_code are no
@@ -144,7 +169,7 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
                 }
                 task_t *t = container_of(pos, task_t, list);
                 pos = task_list_next(pos);
-                if (t->parent == current && (pid == -1 || t->pid == pid)) {
+                if (wait_child_matches_locked(current, t, pid, caller_is_idle)) {
                     child_exists = 1;
                     break;
                 }

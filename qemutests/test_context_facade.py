@@ -112,21 +112,23 @@ class ContextFacadeTests(unittest.TestCase):
         exec_src = (ROOT / "kernel" / "arch" / "x86_64" / "sched" / "exec.c").read_text(
             encoding="utf-8"
         )
-        spawn_fn = _extract_c_function(exec_src, "spawn_user_task")
-        spawn_call_idx = spawn_fn.find("arch_task_prepare_user_entry(")
+        spawn_common_fn = _extract_c_function(exec_src, "x86_spawn_user_task_common")
+        spawn_call_idx = spawn_common_fn.find("arch_task_prepare_user_entry(")
         self.assertNotEqual(
             spawn_call_idx,
             -1,
-            "spawn_user_task must call arch_task_prepare_user_entry",
+            "x86_spawn_user_task_common must call arch_task_prepare_user_entry",
         )
-        spawn_rdx_idx = spawn_fn.find("regs->rdx")
+        spawn_rdx_idx = spawn_common_fn.find("regs->rdx")
         self.assertNotEqual(spawn_rdx_idx, -1)
         self.assertLess(
             spawn_rdx_idx,
             spawn_call_idx,
-            "spawn_user_task must populate pt_regs before calling arch_task_prepare_user_entry",
+            "x86_spawn_user_task_common must populate pt_regs before calling arch_task_prepare_user_entry",
         )
-        self.assertNotIn("ret_from_intr", spawn_fn)
+        self.assertNotIn("ret_from_intr", spawn_common_fn)
+        spawn_fn = _extract_c_function(exec_src, "spawn_user_task")
+        self.assertIn("x86_spawn_user_task_common(", spawn_fn)
 
         fork_src = (ROOT / "kernel" / "arch" / "x86_64" / "sched" / "fork.c").read_text(
             encoding="utf-8"

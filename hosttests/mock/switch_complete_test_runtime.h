@@ -62,9 +62,11 @@ void kthread_yield(void);
 #include <config/limits.h>
 
 /* Same values as sched/task.h. */
-#define PF_SELF_REAP  (1 << 5)
-#define PF_KTHREAD    (1 << 0)
-#define PF_PROCESS    (1 << 2)
+#define PF_SELF_REAP   (1 << 5)
+#define PF_KTHREAD     (1 << 0)
+#define PF_PROCESS     (1 << 1)
+#define PF_THREAD      (1 << 2)
+#define PF_KERNEL_WAIT (1 << 6)
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)
@@ -72,6 +74,7 @@ void kthread_yield(void);
 #define BLOCKER_NONE  0
 #define BLOCKER_WAITPID 1
 #define NSIG          32
+#define SIGCHLD       17
 
 /* Same value as sched/internal.h. */
 #define EEVDF_MIN_SLICE 10
@@ -260,6 +263,7 @@ extern uint64_t sched_bsp_early_cpumask_word;
  * declared here for BOTH modes because those headers are skipped via
  * their include guards below). */
 void task_switch_complete(task_t *actual_prev);
+void sched_free_reaped_task(task_t *child);
 uint64_t sched_self_reap_stack_count(void);
 int kthread_alloc_and_publish(uint64_t (*fn)(uint64_t), uint64_t arg,
                               const char *name, unsigned target_cpu,
@@ -309,12 +313,11 @@ static inline uint32_t mock_sched_cpu_id(void) { return mock_sched_this_cpu ? mo
 #define cpu_id() mock_sched_cpu_id()
 void schedule(void);
 bool task_finish_switch(task_t *prev);
-void task_publish_process_exit(task_t *self, task_t *reparent_to,
-                               uint64_t status, list_t *reap_head);
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head);
 void task_wake(task_t *t);
-void task_wake_parent(task_t *child);
-void task_exit_zombie(void);
 void sched_free_reaped_task(task_t *child);
+extern bool mock_task_list_lock_held;
+extern int mock_rq_lock_held_count;
 static inline void sched_balance(percpu_t *rq) { (void)rq; }
 static inline void hang_dump_all(void) { }
 void dequeue_task(task_t *task, percpu_t *rq);
@@ -478,17 +481,29 @@ void arch_kthread_default_mask(cpumask_t *out)
 }
 
 /* Lock-order recorder state (filled from the PRODUCTION spin surface). */
-spinlock_T *mock_lock_log_addr[16];
-int mock_lock_log_is_lock[16];
+spinlock_T *mock_lock_log_addr[64];
+int mock_lock_log_is_lock[64];
 int mock_lock_log_count;
+bool mock_task_list_lock_held;
+int mock_rq_lock_held_count;
 
 void mock_record_lock_op(spinlock_T *l, int is_lock)
 {
-    if (mock_lock_log_count < 16) {
+    if (mock_lock_log_count < 64) {
         mock_lock_log_addr[mock_lock_log_count] = l;
         mock_lock_log_is_lock[mock_lock_log_count] = is_lock;
     }
     mock_lock_log_count++;
+    if (l == &task_list_lock) {
+        mock_task_list_lock_held = (is_lock != 0);
+    } else {
+        for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
+            if (l == &percpu_data[i].rq_lock) {
+                mock_rq_lock_held_count += is_lock ? 1 : -1;
+                break;
+            }
+        }
+    }
     if (!is_lock && mock_poison_task_after_publish &&
         l == &task_list_lock && mock_arch_prepared_task) {
         /* Model an immediate remote self-reap after the final publication
@@ -597,7 +612,6 @@ int64_t alloc_pid(void)
     return mock_alloc_pid_next++;
 }
 #else
-void blocker_wake_locked(task_t *task) { (void)task; }
 int64_t blocker_state_snapshot(task_t *task) { return task ? task->state : 0; }
 void dequeue_task(task_t *task, percpu_t *rq) { (void)task; (void)rq; }
 task_t *pick_eevdf(percpu_t *rq) { return rq->idle; }
@@ -826,11 +840,15 @@ void switch_tail_reset(void)
     mock_arch_default_mask = 0;
 
     mock_lock_log_count = 0;
+    mock_task_list_lock_held = false;
+    mock_rq_lock_held_count = 0;
     memset(mock_lock_log_addr, 0, sizeof(mock_lock_log_addr));
     memset(mock_lock_log_is_lock, 0, sizeof(mock_lock_log_is_lock));
 #ifdef SWITCH_COMPLETE_WITH_PROD_CORE
     mock_poison_prev_on_rq_unlock = NULL;
     mock_on_before_task_list_lock = NULL;
+    user_init_task = NULL;
+    user_init_pid = 0;
 #endif
 
     /* creator fixture: a plain running task on CPU0. */
