@@ -288,6 +288,12 @@ $(TEST_BLD)/test_usb_msc.o: $(TEST_CASES)/test_usb_msc.c
 $(TEST_BLD)/test_usb_msc.elf: $(TEST_BLD)/test_usb_msc.o $(LINK_GROUP_usb-msc)
 	$(HOST_CC) $(LINK_LDFLAGS_usb-msc) -o $@ $^
 
+$(TEST_BLD)/test_user_resident.o: $(TEST_CASES)/test_user_resident.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-resident)),$(LINK_CFLAGS_user-resident),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_user_resident.elf: $(TEST_BLD)/test_user_resident.o $(LINK_GROUP_user-resident)
+	$(HOST_CC) $(LINK_LDFLAGS_user-resident) -o $@ $^
+
 $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-gate-migration)),$(LINK_CFLAGS_vmm-gate-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

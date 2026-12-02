@@ -5947,6 +5947,19 @@
       "source": "hosttests/cases/test_user_protected_ranges.c"
     },
     {
+      "id": "test_user_resident",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.user_resident.ownership"
+      ],
+      "link": "user-resident",
+      "source": "hosttests/cases/test_user_resident.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_user_vm",
       "layer": "host",

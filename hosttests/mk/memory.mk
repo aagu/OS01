@@ -1276,3 +1276,13 @@ LINK_GROUP_tlb-shootdown-cpumask := \
 	$(TEST_BLD)/tlb_cpumask_tlb.o \
 	$(TEST_BLD)/tlb_cpumask_smp_boot_core.o \
 	$(TEST_BLD)/cpumask_production.o
+
+# ── Shared user resident leaf ownership (User VM 1 Task 1) ──────
+$(TEST_BLD)/user_resident_production.o: $(TESTS_DIR)/kernel/memory/user_resident.c \
+		$(TESTS_DIR)/kernel/include/memory/user_resident.h \
+		$(TESTS_DIR)/kernel/include/memory/pmm.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
+LINK_CFLAGS_user-resident = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_user-resident := $(TEST_BLD)/user_resident_production.o
