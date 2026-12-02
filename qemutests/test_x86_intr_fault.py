@@ -35,7 +35,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
-import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -461,47 +461,50 @@ class EvidenceTests(unittest.TestCase):
 
 
 class ApNmiOrderingTests(unittest.TestCase):
-    """NMI ignores IF: enabling its LVT route requires usable IDT and IST."""
+    """NMI ignores IF: enabling its LVT route requires usable IDT and IST.
 
-    def test_ap_unmasks_nmi_only_after_descriptor_and_ist_setup(self):
-        source = (ROOT / "kernel/arch/x86_64/smp/smp.c").read_text()
-        # Ignore comments so documentation cannot satisfy an ordering check.
-        source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
-        early = source.split("static void ap_init_lapic(void)", 1)[1].split(
-            "void arch_smp_ap_cpu_init(", 1)[0]
-        self.assertIn("lapic_write(LAPIC_LVT_LINT0,   LVT_MASK | LVT_DELIVERY_EXTINT)", early)
-        self.assertIn("lapic_write(LAPIC_LVT_LINT1, LVT_MASK)", early)
-        self.assertNotIn("lapic_configure_nmi()", early)
-        entry = source.split("void arch_smp_ap_cpu_init(", 1)[1].split(
-            "void arch_smp_ap_post_online(", 1)[0]
-        ordered = ["ap_init_lapic();", "lgdt %0", "lidt %0", "lretq",
-                   "x86_ap_tss_install(", "load_TR(", "lapic_configure_nmi();",
-                   # BOOT-1 fault injection ends cpu_init; the online
-                   # publication itself belongs to the common entry.
-                   "boot1_fault_before_online(cpu_id)"]
-        positions = [entry.index(token) for token in ordered]
-        self.assertEqual(positions, sorted(positions))
-        self.assertEqual(entry.count("lapic_configure_nmi();"), 1)
-        # The unified common entry publishes online and ipi_ready in the
-        # BOOT-1 order AFTER cpu_init completes.
-        core = (ROOT / "kernel/core/smp.c").read_text()
-        core = re.sub(r"/\*.*?\*/|//[^\n]*", "", core, flags=re.S)
-        common = core.split("void smp_ap_common_entry(", 1)[1].split(
-            "arch_smp_ap_enter_idle(cpu_id, cpu);", 1)[0]
-        core_ordered = ["arch_smp_ap_cpu_init(cpu_id, cpu);",
-                        "&cpu->online, 1u, __ATOMIC_RELEASE",
-                        "arch_smp_ap_publish_ipi_ready(cpu_id, cpu)"]
-        core_positions = [common.index(token) for token in core_ordered]
-        self.assertEqual(core_positions, sorted(core_positions))
-        # GS is established by the trampoline before its entry call, and
-        # the unified args are loaded before the call.
-        trampoline = (ROOT / "kernel/arch/x86_64/trampoline.S").read_text()
-        gs = trampoline.index("$IA32_GS_BASE")
-        self.assertLess(gs, trampoline.index("wrmsr", gs))
-        call_at = trampoline.index("call", gs)
-        self.assertLess(trampoline.index("trampoline_data + 36(%rip), %edi"),
-                        call_at)
-        self.assertLess(call_at, trampoline.index("hlt", call_at))
+    The AP start path itself - the GDT/IDT/TSS loads before the NMI
+    route is unmasked, and the online publication before the IPI-ready
+    flag - is judged from the PRODUCTION IMAGE by
+    qemutests/intr_dispatch_audit.py: the compiled order, never the
+    source order.
+
+    What stays here is the AP trampoline, which is ASSEMBLY.  Its
+    instruction order is decided by the source, not by the optimiser, so
+    assembling the production file and reading the emitted instructions
+    proves the order without reading a line of production source text.
+    """
+
+    def _assembled_trampoline(self) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            obj = Path(tmp) / "trampoline.o"
+            compiled = subprocess.run(
+                ["clang", "-c", "-I", str(ROOT / "kernel/include"),
+                 "-o", str(obj),
+                 str(ROOT / "kernel/arch/x86_64/trampoline.S")],
+                capture_output=True, text=True)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            disasm = subprocess.run(
+                ["llvm-objdump", "-d", "--no-show-raw-insn", str(obj)],
+                capture_output=True, text=True)
+            self.assertEqual(disasm.returncode, 0, disasm.stderr)
+            return disasm.stdout
+
+    def test_trampoline_establishes_gs_base_before_the_entry_call(self):
+        world = self._assembled_trampoline()
+        # Only the 64-bit half of the trampoline matters: the per-CPU GS
+        # base is written through IA32_GS_BASE before the entry call, and
+        # the unified arguments are loaded before that call.
+        body = world[world.index("<trampoline_long>:"):]
+        gs_msr = body.index("$0xc0000101")
+        wrmsr = body.index("wrmsr", gs_msr)
+        cpu_id = body.index("), %edi", wrmsr)
+        entry_call = body.index("callq", cpu_id)
+        hlt = body.index("hlt", entry_call)
+        self.assertLess(gs_msr, wrmsr)
+        self.assertLess(wrmsr, cpu_id)
+        self.assertLess(cpu_id, entry_call)
+        self.assertLess(entry_call, hlt)
 
 
 class QmpTransportTests(unittest.TestCase):

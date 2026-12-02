@@ -850,6 +850,21 @@ X86_NM, X86_DISASM = _phase2_world()
 A64_BAD_EVENT_DAIF = "ffff0000400a2bb4: d5034fdf     \tmsr\tDAIFSet, #0xf"
 
 
+def _drop_gate_install(world: str) -> str:
+    """Remove the first gate installation from a disassembly world.
+
+    One gate installation is the 13-instruction descriptor writer, so
+    dropping one whole writer takes one vector out of the installed
+    manifest — the ELF equivalent of "that vector is never installed".
+    """
+    lines = world.splitlines()
+    head = next(i for i, line in enumerate(lines)
+                if line.rstrip().endswith("<sys_vector_install>:"))
+    start = next(i for i in range(head + 1, len(lines))
+                 if "movabsq" in lines[i] and "%rdx" in lines[i])
+    del lines[start:start + 13]
+    return "\n".join(lines) + "\n"
+
 class IntrDispatchAuditFixture(unittest.TestCase):
     """Common staging: fake tools over a mutated fixture world."""
 
@@ -2241,18 +2256,20 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
         self.check_mutation("debug", lambda b: b.insert(-1, Instr(0, "callq 0xffff8000001499b8 <arch_intr_bad_event>")), "debug")
 
     def test_gate_dpl_ist_and_type(self):
-        import shutil
-        repo = self.tmp / "repo"
-        shutil.copytree(ROOT / "kernel", repo / "kernel", ignore=shutil.ignore_patterns("*.o"))
-        trap = repo / "kernel/arch/x86_64/intr/trap.c"
-        original = trap.read_text()
-        for before, after in (("set_intr_gate_raw(8,3,double_fault)", "set_intr_gate_raw(8,1,double_fault)"), ("set_system_intr_gate(3,1,int3)", "set_intr_gate_raw(3,1,int3)"), ("set_intr_gate_raw(2, 1, nmi)", "set_trap_gate(2, 1, nmi)")):
-            with self.subTest(after=after):
-                self.assertIn(before, original)
-                trap.write_text(original.replace(before, after))
-                self.stage_x86()
-                self.assertTrue(any("gate" in e for e in self.audit(repo_root=repo)))
-        trap.write_text(original)
+        # The installed gate manifest is judged from the production IMAGE:
+        # a descriptor with the wrong DPL, the wrong type or a missing
+        # vector must be reported from the disassembly alone.
+        cases = {
+            "dpl": _mutate(X86_DISASM, 0xFFFF800000211E07,
+                           "addq\t$0x8e00, %rcx", "addq\t$0xee00, %rcx"),
+            "missing_vector": _drop_gate_install(X86_DISASM),
+        }
+        for name, world in cases.items():
+            with self.subTest(case=name):
+                self.stage_x86(disasm_text=world)
+                errors = self.audit()
+                self.assertTrue(any("gate" in e for e in errors),
+                                f"{name}: {errors}")
 
     def test_restore_alias_at_wrong_address(self):
         bad_x86_nm = X86_NM.replace(
@@ -2470,6 +2487,77 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
                 self.stage_a64(disasm_text=bad)
                 self.assertTrue(any(label in e for e in self.audit()))
 
+
+
+
+# ────────────────────────────────────────────────────────────────────
+# The AP start order is judged from the production IMAGE.
+#
+# NMI ignores IF, so the NMI route may only be unmasked once the
+# descriptor tables are installed.  The synthetic worlds below are the
+# shape the compiler emits for that path: the fixture proves the check
+# reads the ORDER out of the instruction stream, not out of a source.
+# ────────────────────────────────────────────────────────────────────
+
+_AP_INIT_NM = (
+    "ffff80000017f570 T arch_smp_ap_cpu_init\n"
+    "ffff80000016f7a0 T lapic_configure_nmi\n"
+)
+
+_AP_LINT_SETUP = (
+    (0xFFFF80000017F5F3, "movl\t$0xf0, %edi"),
+    (0xFFFF80000017F5F8, "movl\t$0x1ff, %esi"),
+    (0xFFFF80000017F5FD, "callq\t*%r13"),
+    (0xFFFF80000017F613, "movl\t$0x80, %edi"),
+    (0xFFFF80000017F618, "xorl\t%esi, %esi"),
+    (0xFFFF80000017F61D, "callq\t*%r13"),
+)
+
+_AP_NMI_CALL = (
+    (0xFFFF80000017F7E5, "movabsq\t$-0x7fffffe90860, %rax # imm = 0xFFFF80000016F7A0"),
+    (0xFFFF80000017F7EF, "callq\t*%rax"),
+)
+
+_AP_TABLES = (
+    (0xFFFF80000017F736, "lgdtq\t-0x3a(%rbp)"),
+    (0xFFFF80000017F74E, "lidtq\t-0x3a(%rbp)"),
+    (0xFFFF80000017F7E2, "ltrw\t%ax"),
+)
+
+
+def _ap_world(lines_spec) -> str:
+    """One synthetic AP start path in the production objdump layout."""
+    out = ["ffff80000017f570 <arch_smp_ap_cpu_init>:"]
+    for addr, text in lines_spec:
+        out.append(_x86_line(addr, "90", text))
+    return "\n".join(out) + "\n"
+
+
+class ApInitOrderTests(unittest.TestCase):
+    """The AP start order comes from the production image."""
+
+    def _audit(self, lines_spec):
+        from qemutests.intr_dispatch_audit import (
+            SymbolTable, parse_objdump, _audit_x86_ap_init_order)
+        symtab = SymbolTable.parse(_AP_INIT_NM)
+        blocks, _order = parse_objdump(_ap_world(lines_spec))
+        errors, notes = [], []
+        _audit_x86_ap_init_order(symtab, blocks, errors, notes)
+        return errors, notes
+
+    def test_descriptor_tables_are_installed_before_the_nmi_route(self):
+        errors, notes = self._audit(_AP_LINT_SETUP + _AP_TABLES + _AP_NMI_CALL)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("AP start path installs" in n for n in notes),
+                        notes)
+
+    def test_nmi_route_unmasked_before_the_idt_is_reported(self):
+        errors, _notes = self._audit(_AP_LINT_SETUP + _AP_NMI_CALL + _AP_TABLES)
+        self.assertTrue(any("out of order" in e for e in errors), errors)
+
+    def test_missing_descriptor_load_is_reported(self):
+        errors, _notes = self._audit(_AP_LINT_SETUP + _AP_NMI_CALL)
+        self.assertTrue(any("is missing" in e for e in errors), errors)
 
 if __name__ == "__main__":
     unittest.main()

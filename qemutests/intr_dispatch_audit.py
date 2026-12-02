@@ -537,6 +537,9 @@ _X86_DISASM_SYMS = (
     + ["sys_vector_install", "arch_irq_install", "lapic_timer_init", "ipi_init", "lapic_init"]
     + ["x86_dispatch_irq", "x86_event_matches", "x86_handle_page_fault",
        "x86_handle_general_protection"]
+    # The AP start path and the uaccess failure return are judged from the
+    # image, so their code has to be part of the disassembly.
+    + ["arch_smp_ap_cpu_init", "smp_ap_common_entry", "copy_from_user_ft_res"]
 )
 
 _X86_PF_CHAIN = ("arch_intr_dispatch", "arch_intr_handle_sync",
@@ -698,14 +701,6 @@ def _check_chain(funcs, edges_of, errors, notes, cross_isa_prefix):
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") \
         if path.is_file() else ""
-
-
-def _function_body(src: str, signature: str) -> str:
-    i = src.find(signature)
-    if i == -1:
-        return ""
-    j = src.find("\n}", i)
-    return src[i:j if j != -1 else len(src)]
 
 
 def _audit_x86(symtab, blocks, order, repo: Path,
@@ -911,22 +906,16 @@ def _audit_x86(symtab, blocks, order, repo: Path,
             early.append(helper)
     _check_chain(early, edges_of, errors, notes, "aarch64")
 
-    # 8. source invariants through --repo-root.
-    trap = _read(repo / "kernel/arch/x86_64/intr/trap.c")
-    gp = _function_body(trap, "void x86_handle_general_protection")
-    if "%%cr2" not in gp:
-        errors.append("source: the retained #GP fatal diagnostic CR2 "
-                      "read is missing from x86_handle_general_protection")
-    pf = _function_body(trap, "void x86_handle_page_fault")
-    if "%%cr2" in pf:
-        errors.append("source: x86_handle_page_fault re-reads CR2 — "
-                      "the private handler must consume the snapshot")
-    uac = _read(repo / "kernel/arch/x86_64/memory/uaccess.c")
-    res = _function_body(uac, "copy_from_user_ft_res")
-    if "fault_cleanup" not in res or "-EFAULT" not in res:
-        errors.append("source: copy_from_user_ft_res no longer shows "
-                      "the real copy-failure branch (fault_cleanup arm "
-                      "+ -EFAULT return)")
+    # 8. ELF-observed invariants.  The production IMAGE carries the
+    #    evidence (the CR2 discipline and the uaccess failure return),
+    #    never the production source text: a refactor that keeps the
+    #    behaviour keeps the check green, and a behaviour change cannot
+    #    hide behind a comment or a renamed local.
+    _audit_x86_cr2_discipline(blocks, errors, notes)
+    _audit_x86_uaccess_failure_return(blocks, errors, notes)
+
+    #    The uaccess probe is a TEST source, so the audit only checks that
+    #    the probe still drives the production copy path.
     probe = _read(repo / "kernel/selftest/test_uaccess.c")
     if "[selftest] uaccess: dispatch longjmp restore OK" not in probe:
         errors.append("source: Task 5's probe marker is missing from "
@@ -935,9 +924,9 @@ def _audit_x86(symtab, blocks, order, repo: Path,
         errors.append("source: the Task 5 probe no longer drives the "
                       "production copy_from_user_ft_res path")
     else:
-        notes.append("source: #GP retained CR2 diagnostic, "
-                     "copy_from_user_ft_res failure branch and the "
-                     "Task 5 probe path all present")
+        notes.append("ELF: the #GP retained CR2 diagnostic and the "
+                     "copy_from_user_ft_res failure return are pinned by "
+                     "the production image; the Task 5 probe path is present")
 
 
 
@@ -1078,9 +1067,10 @@ def _audit_x86_installed(symtab, blocks, repo, errors, notes):
                 errors.append(f"{name}: adapter bypasses common dispatch/owns ACK: {e.target}")
 
     _audit_x86_gate_elf(symtab, blocks, errors)
-    _audit_x86_gate_sources(repo, errors)
+    _audit_x86_ap_init_order(symtab, blocks, errors, notes)
+    _audit_x86_ap_publication_order(symtab, blocks, errors, notes)
     _audit_x86_context_facade(symtab, blocks, errors, notes)
-    notes.append("installed surface: 20 exceptions + 28 IRQs, gate source evidence; runtime IDT snapshots and dynamic controller tables require runtime/host tests")
+    notes.append("installed surface: 20 exceptions + 28 IRQs, gate ELF evidence; runtime IDT snapshots and dynamic controller tables require runtime/host tests")
 
 
 def _check_unique_global_text(symtab, name, errors, notes, label="context facade"):
@@ -1247,6 +1237,234 @@ def _restore_edge(edges, symtab):
     return any(e.kind == "branch" and e.target in present for e in edges)
 
 
+# ────────────────────────────────────────────────────────────────────
+# ELF-observed invariants
+#
+# These checks read the PRODUCTION IMAGE's instruction stream, never a
+# production source file.  The compiled code is the evidence: a refactor
+# that keeps the behaviour keeps the check green, and a behaviour change
+# cannot hide behind a comment, a renamed local or a reworded string.
+# ────────────────────────────────────────────────────────────────────
+
+
+def _imm32(instr: Instr) -> List[int]:
+    """Every immediate carried by one instruction, normalised to 32 bits."""
+    out: List[int] = []
+    for m in re.finditer(r"\$(-?(?:0x[0-9a-fA-F]+|\d+))", instr.text):
+        out.append(int(m.group(1), 0) & 0xFFFFFFFF)
+    return out
+
+
+def _same_addr(value: Optional[int], target: int) -> bool:
+    """Compare two addresses modulo the 64-bit sign extension."""
+    if value is None:
+        return False
+    return (value & 0xFFFFFFFFFFFFFFFF) == (target & 0xFFFFFFFFFFFFFFFF)
+
+
+def _symbol_addr(symtab: SymbolTable, name: str) -> Optional[int]:
+    """The address of a symbol's single strong definition."""
+    defs = symtab.strong_defs(name)
+    return defs[0][0] if defs else None
+
+
+def _indirect_call_index(instrs: List[Instr], target: int) -> Optional[int]:
+    """Index of the indirect call that transfers to the given target.
+
+    The kernel is built -mcmodel=large -fno-pic, so an external call is a
+    "movabsq <address>, %reg" followed by "callq *%reg".  The address is
+    read from llvm-objdump's own "# imm = 0x..." annotation when present
+    and from the textual immediate otherwise.
+    """
+    for index, instr in enumerate(instrs):
+        m = re.match(r"^movabsq \$([^,]+), %(\w+)$", instr.text)
+        if not m:
+            continue
+        if not _same_addr(_parse_imm(m.group(1), instr.comment), target):
+            continue
+        for follow in range(index + 1, min(index + 4, len(instrs))):
+            if instrs[follow].text.startswith("call"):
+                return follow
+    return None
+
+
+def _audit_x86_cr2_discipline(blocks, errors, notes):
+    """The retained #GP diagnostic still reads CR2; the #PF handler must
+    consume the snapshot instead of reading CR2 a second time.
+
+    Observed from the production ELF: "%cr2" appears in an instruction
+    stream exactly when the image really executes the read.
+    """
+    gp = blocks.get("x86_handle_general_protection")
+    pf = blocks.get("x86_handle_page_fault")
+    if gp is None and pf is None:
+        notes.append("ELF: the #GP/#PF handlers are not in this image "
+                     "(the CR2 discipline is not checked here)")
+        return
+    if gp is None or pf is None:
+        errors.append("ELF: the #GP/#PF handler pair is incomplete in the "
+                      "production image")
+        return
+    gp_reads = [i for i in gp if "%cr2" in i.text]
+    pf_reads = [i for i in pf if "%cr2" in i.text]
+    if not gp_reads:
+        errors.append("ELF: the retained #GP fatal diagnostic CR2 read is "
+                      "missing from x86_handle_general_protection")
+    if pf_reads:
+        errors.append("ELF: x86_handle_page_fault re-reads CR2 — the "
+                      "private handler must consume the snapshot")
+    if gp_reads and not pf_reads:
+        notes.append("ELF: #GP keeps its retained CR2 diagnostic and the "
+                     "#PF handler consumes the snapshot")
+
+
+def _audit_x86_uaccess_failure_return(blocks, errors, notes):
+    """copy_from_user_ft_res must still return -EFAULT on the copy-failure
+    branch: the errno immediate is visible in the production image."""
+    instrs = blocks.get("copy_from_user_ft_res")
+    if instrs is None:
+        notes.append("ELF: copy_from_user_ft_res is not in this image "
+                     "(the uaccess failure return is not checked here)")
+        return
+    if not any(0xFFFFFFF2 in _imm32(i) for i in instrs):
+        errors.append("ELF: copy_from_user_ft_res no longer returns "
+                      "-EFAULT on the copy-failure branch")
+    else:
+        notes.append("ELF: copy_from_user_ft_res returns -EFAULT on the "
+                     "copy-failure branch")
+
+
+def _audit_x86_ap_init_order(symtab, blocks, errors, notes):
+    """The AP start path must install the descriptors before it unmasks
+    the NMI route.
+
+    NMI ignores IF, so a route unmasked before the GDT/IDT (and the IST
+    descriptor) are installed would land on a table that is not there.
+    The production image carries the order:
+    "lgdt" < "lidt" < "load_TR" < "lapic_configure_nmi()".
+    """
+    init = blocks.get("arch_smp_ap_cpu_init")
+    if init is None:
+        notes.append("ELF: arch_smp_ap_cpu_init is not in this image "
+                     "(the AP start order is not checked here)")
+        return
+    nmi_addr = _symbol_addr(symtab, "lapic_configure_nmi")
+    if nmi_addr is None:
+        errors.append("ELF: lapic_configure_nmi is not defined in the "
+                      "production image")
+        return
+    positions: Dict[str, int] = {}
+    for index, instr in enumerate(init):
+        if "lgdt" not in positions and re.match(r"^lgdt", instr.text):
+            positions["lgdt"] = index
+        elif "lidt" not in positions and re.match(r"^lidt", instr.text):
+            positions["lidt"] = index
+        elif "load_tr" not in positions and re.match(r"^ltr", instr.text):
+            positions["load_tr"] = index
+    nmi_call = _indirect_call_index(init, nmi_addr)
+    order = [positions.get("lgdt"), positions.get("lidt"),
+             positions.get("load_tr"), nmi_call]
+    names = ("lgdt", "lidt", "load_TR", "lapic_configure_nmi")
+    missing = [name for name, value in zip(names, order) if value is None]
+    if missing:
+        errors.append("ELF: the AP start path is missing " +
+                      ", ".join(missing))
+        return
+    if order != sorted(order):
+        errors.append("ELF: the AP start path installs the descriptors out "
+                      "of order (lgdt/lidt/load_TR/lapic_configure_nmi at "
+                      f"{[hex(init[i].addr) for i in order]}) — the NMI route "
+                      "must be unmasked last")
+        return
+    # The LINT0/LINT1 routes stay masked until the descriptors are in:
+    # the LINT0 vector number (0xf0) and the masked delivery value
+    # (0x1ff) are materialised before the GDT is loaded.
+    lint0 = lint1 = mask = None
+    for index, instr in enumerate(init):
+        for value in _imm32(instr):
+            if value == 0x1FF:
+                mask = index if mask is None else mask
+            elif value & 0xFF == 0xF0:
+                lint0 = index if lint0 is None else lint0
+            elif value & 0xFF == 0x80:
+                lint1 = index if lint1 is None else lint1
+    if lint0 is None or lint1 is None or mask is None:
+        errors.append("ELF: the masked LINT0/LINT1 setup is missing from "
+                      "the AP start path")
+    elif max(lint0, lint1, mask) > positions["lgdt"]:
+        errors.append("ELF: the AP start path unmasks the LINT routes "
+                      "before the descriptor tables are installed")
+    else:
+        notes.append("ELF: the AP start path installs lgdt/lidt/load_TR "
+                     "before it unmasks the NMI route")
+
+
+def _audit_x86_ap_publication_order(symtab, blocks, errors, notes):
+    """The common AP entry publishes "online" only after cpu_init
+    finished and before the IPI-ready flag is raised."""
+    entry = blocks.get("smp_ap_common_entry")
+    if entry is None:
+        notes.append("ELF: smp_ap_common_entry is not in this image "
+                     "(the AP publication order is not checked here)")
+        return
+    init_addr = _symbol_addr(symtab, "arch_smp_ap_cpu_init")
+    ready_addr = _symbol_addr(symtab, "arch_smp_ap_publish_ipi_ready")
+    if init_addr is None or ready_addr is None:
+        errors.append("ELF: the AP entry symbols are missing from the "
+                      "production image")
+        return
+    init_call = _indirect_call_index(entry, init_addr)
+    ready_call = _indirect_call_index(entry, ready_addr)
+    if init_call is None or ready_call is None:
+        errors.append("ELF: the AP entry no longer calls "
+                      "arch_smp_ap_cpu_init / arch_smp_ap_publish_ipi_ready")
+        return
+    publish = None
+    for index in range(init_call + 1, ready_call):
+        if re.match(r"^movl \$0x1, .*\(%\w+\)$", entry[index].text):
+            publish = index
+    if publish is None:
+        errors.append("ELF: the AP entry no longer publishes the online "
+                      "flag between cpu_init and the IPI-ready flag")
+    else:
+        notes.append("ELF: the AP entry publishes online after cpu_init "
+                     "and before the IPI-ready flag")
+
+
+def _audit_aarch64_frame_layout(symtab, blocks, errors, notes):
+    """The EL1 sync entry must reserve the 272-byte (34 * 8) PT_REGS
+    frame and the vector table must stay 2 KiB aligned — both are visible
+    in the production image."""
+    entry = blocks.get("el1_sync_entry")
+    if entry is None:
+        notes.append("ELF: el1_sync_entry is not in this image (the EL1 "
+                     "frame layout is not checked here)")
+    else:
+        sizes = set()
+        for instr in entry:
+            m = re.match(r"^sub\s+sp, sp, #(0x[0-9a-fA-F]+|\d+)$", instr.text)
+            if m:
+                sizes.add(int(m.group(1), 0))
+        if 272 not in sizes:
+            errors.append("ELF: the EL1 sync entry reserves "
+                          f"{sorted(sizes)} bytes — the 272-byte (34 * 8) "
+                          "PT_REGS frame layout changed")
+        else:
+            notes.append("ELF: the EL1 sync entry reserves the 272-byte "
+                         "PT_REGS frame")
+    vectors = symtab.strong_defs("exception_vectors")
+    if not vectors:
+        notes.append("ELF: exception_vectors is not in this image (the "
+                     "vector-table alignment is not checked here)")
+    elif len(vectors) != 1:
+        errors.append("ELF: exception_vectors must have one strong "
+                      "definition")
+    elif vectors[0][0] % 0x800:
+        errors.append(f"ELF: exception_vectors at 0x{vectors[0][0]:x} is "
+                      "not 2 KiB aligned — the vector-table alignment changed")
+    else:
+        notes.append("ELF: the vector table keeps its 2 KiB alignment")
+
 def _audit_x86_gate_elf(symtab, blocks, errors):
     """Recognize the actual inline _set_gate descriptor writer.
 
@@ -1329,42 +1547,6 @@ def _audit_x86_gate_elf(symtab, blocks, errors):
         if actual != expected:
             differences = {v: (expected.get(v), actual.get(v)) for v in expected.keys() | actual.keys() if expected.get(v) != actual.get(v)}
             errors.append(f"gate ELF {installer}: vector/target/IST/DPL/type/selector/store mismatch {differences}")
-
-
-def _audit_x86_gate_sources(repo, errors):
-    def source(relative):
-        return re.sub(r"/\*.*?\*/|//[^\n]*", "", _read(repo / relative), flags=re.S)
-    trap = source("kernel/arch/x86_64/intr/trap.c")
-    installs = re.findall(r"(set_\w+_gate(?:_raw)?)\(\s*(0x[0-9a-f]+|\d+)\s*,\s*(\d+)\s*,\s*(\w+)\s*\)", trap)
-    actual = {int(v, 0): (setter, int(ist), name) for setter, v, ist, name in installs if int(v,0) != 0x80}
-    expected = {v: ("set_trap_gate" if v == 14 else "set_system_intr_gate" if v in (3,4,5) else "set_intr_gate_raw", 3 if v == 8 else 0 if v == 14 else 1, n) for v,n in _X86_SYNC.items()}
-    if actual != expected or len([x for x in installs if int(x[1],0) != 0x80]) != 20:
-        errors.append("gate source: installed sync vector/type/DPL/IST/target manifest differs")
-    gate = source("kernel/include/arch/x86_64/gate.h")
-    for setter, attr in (("set_intr_gate_raw", "0x8E"), ("set_trap_gate", "0x8F"), ("set_system_gate", "0xEF"), ("set_system_intr_gate", "0xEE")):
-        body = _function_body(gate, " " + setter + "(")
-        if not re.search(r"_set_gate\(IDT_Table\s*\+\s*n\s*,\s*" + attr + r"\s*,\s*ist\s*,\s*addr\)", body):
-            errors.append(f"gate source: {setter} type/DPL encoding changed")
-    irq = source("kernel/arch/x86_64/intr/irq.c")
-    pairs = [(int(n), int(v,0)) for n,v in re.findall(r"Build_IRQ\(\s*(\d+)\s*,\s*(0x[0-9a-f]+)\s*\)", irq)]
-    expected_pairs = [(n, n+32) for n in range(24)] + [(25, 57)] + [(n, n+32) for n in range(34, 96)]
-    if pairs != expected_pairs or not re.search(r"set_intr_gate_raw\(vector,\s*0,", irq):
-        errors.append("gate source: Build_IRQ installed vector/type/IST manifest differs")
-    expected_installs = set(range(24)) | {25} | set(range(34, 96))
-    if set(map(int,re.findall(r"_irq_install_(\d+)\(\)", _function_body(irq,"void arch_irq_install")))) != expected_installs:
-        errors.append("gate source: arch_irq_install omits an installed vector")
-    for relative, text in (("kernel/arch/x86_64/intr/apic/lapic.c", r"set_intr_gate_raw\(SPURIOUS_VECTOR,\s*0,\s*lapic_spurious_stub\)"), ("kernel/arch/x86_64/intr/apic/lapic_timer.c", r"set_intr_gate_raw\(LAPIC_TIMER_VECTOR,\s*0,\s*lapic_timer_stub\)")):
-        if not re.search(text,source(relative)):
-            errors.append(f"gate source: wrong installed IRQ gate in {relative}")
-    ipi = source("kernel/arch/x86_64/intr/apic/ipi.c")
-    for name, vector, handler in (("tlb",0x40,"ipi_tlb_handler"),("resched",0x41,"ipi_resched_handler")):
-        for macro, suffix in (("DEFINE_INTR_STUB", ""), ("REGISTER_INTR_HANDLER", r",\s*"+handler)):
-            if not re.search(macro + r"\(\s*"+name+r",\s*0x"+f"{vector:x}"+suffix+r"\s*\)", ipi):
-                errors.append(f"gate source: wrong IPI {name} installed target/vector")
-
-
-_PT_REGS_RE = re.compile(
-    r"#define\s+PT_REGS_SIZE\s+\(34\s*\*\s*8\)")
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -1864,25 +2046,14 @@ def _audit_aarch64(symtab, blocks, order, repo: Path,
         errors.append("cross-ISA dependency: x86_intr_decode is "
                       "strongly defined in the aarch64 kernel ELF")
 
-    # 8. source invariants through --repo-root.
-    regs = _read(repo / "kernel/include/arch/aarch64/regs.h")
-    if not _PT_REGS_RE.search(regs):
-        errors.append("source: PT_REGS_SIZE is no longer (34 * 8) — "
-                      "the 272-byte frame layout changed")
-    entry_s = _read(repo / "kernel/arch/aarch64/intr/entry.S")
-    if ".balign 0x800" not in entry_s:
-        errors.append("source: entry.S lost the 2 KiB vector-table "
-                      "alignment (.balign 0x800)")
-    if re.search(r"bl\s+aarch64_el1_sync_fatal", entry_s):
-        errors.append("source: entry.S still calls the old "
-                      "aarch64_el1_sync_fatal target")
-    elif not re.search(r"bl\s+aarch64_el1_sync\b", entry_s):
-        errors.append("source: entry.S no longer calls "
-                      "aarch64_el1_sync")
-    else:
-        notes.append("source: PT_REGS_SIZE (34*8), .balign 0x800 and "
-                     "the el1_sync_entry -> aarch64_el1_sync call "
-                     "pinned")
+    # 8. ELF-observed invariants.  The 272-byte (34 * 8) PT_REGS
+    #    frame and the 2 KiB vector-table alignment are both visible in
+    #    the production image: the entry reserves the frame, the vector
+    #    table symbol carries the alignment.  The el1_sync_entry ->
+    #    aarch64_el1_sync route is already proven from the disassembly
+    #    (section 1 / the aarch64_el1_sync_fatal ban), so no source text
+    #    is read here.
+    _audit_aarch64_frame_layout(symtab, blocks, errors, notes)
 
     # 9. the lower-EL (EL0) routing chain: the EL0 vector slots are
     #    wired in section 1; the route itself must reach the formal
