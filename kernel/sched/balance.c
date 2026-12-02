@@ -219,6 +219,7 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
     if (dst_nr > 0 && src_nr <= dst_nr + 1)
         goto out_unlock;
 
+    int64_t init_pid = __atomic_load_n(&user_init_pid, __ATOMIC_ACQUIRE);
     rbtree_node_t *node = rbtree_last(&src->run_queue);
     while (node) {
         task_t *t = container_of(node, task_t, rb_node);
@@ -226,7 +227,7 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
 
         if (t != src->idle &&
             t->pid != 1 &&
-            t->pid != user_init_pid &&
+            t->pid != init_pid &&
             (t->flags & PF_PROCESS) != 0 &&
             t->state == TASK_RUNNING &&
             t->on_rq &&
@@ -391,6 +392,7 @@ void sched_balance(percpu_t *rq)
     if (lo != hi) spin_lock(hi);
 
     /* 5. Steal from tail */
+    int64_t init_pid = __atomic_load_n(&user_init_pid, __ATOMIC_ACQUIRE);
     rbtree_node_t *node = rbtree_last(&src_rq->run_queue);
     int taken = 0;
 
@@ -416,7 +418,7 @@ void sched_balance(percpu_t *rq)
              * load-balancer's view would prefer to move it; the
              * plan explicitly forbids the silent fallback.
              */
-            if (t->pid != user_init_pid &&
+            if (t->pid != init_pid &&
                 !__atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) &&
                 cpumask_test(rq->cpu_id, &t->allowed_cpus)) {
                 dequeue_task(t, src_rq);

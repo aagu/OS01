@@ -15,8 +15,9 @@
 _Noreturn void sched_process_exit(uint64_t status)
 {
     task_t *self = current;
+    task_t *init_task = __atomic_load_n(&user_init_task, __ATOMIC_ACQUIRE);
 
-    if (user_init_task && self == user_init_task) {
+    if (init_task && self == init_task) {
         kpanic("init (pid=%ld) attempted to exit with status=%#lx",
                (long)self->pid, (unsigned long)status);
         for (;;)

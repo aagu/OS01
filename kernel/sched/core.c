@@ -253,15 +253,16 @@ int sched_boot_register_user_init(int64_t pid)
             break;
         }
     }
+    task_t *cur_init = __atomic_load_n(&user_init_task, __ATOMIC_ACQUIRE);
     if (!found) {
         rc = -ESRCH;
     } else if (!(found->flags & PF_PROCESS)) {
         rc = -EINVAL;
-    } else if (user_init_task && user_init_task != found) {
+    } else if (cur_init && cur_init != found) {
         rc = -EINVAL;
     } else {
-        user_init_task = found;
-        user_init_pid = pid;
+        __atomic_store_n(&user_init_pid, pid, __ATOMIC_RELEASE);
+        __atomic_store_n(&user_init_task, found, __ATOMIC_RELEASE);
         rc = 0;
     }
     spin_unlock_irqrestore(&task_list_lock, tl_flags);
@@ -393,8 +394,9 @@ void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
 {
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
     task_t *bsp_idle = percpu_data[0].idle;
-    task_t *init_target = (user_init_task && self != user_init_task)
-        ? user_init_task : NULL;
+    task_t *init_task = __atomic_load_n(&user_init_task, __ATOMIC_ACQUIRE);
+    task_t *init_target = (init_task && self != init_task)
+        ? init_task : NULL;
     task_t *reparent_to = init_target ? init_target : bsp_idle;
     bool notify_init_orphan = false;
 
