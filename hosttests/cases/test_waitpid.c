@@ -480,6 +480,92 @@ static void test_waitpid_bad_status_preserves_zombie_and_rejects_without_childre
     assert_true(g_freed_tasks[0] == &c1);
 }
 
+static void test_waitpid_late_copy_fault_still_frees_once(void)
+{
+    TEST_SUITE("waitpid late copy_to_user_ft -EFAULT frees child once and next wait is -ECHILD");
+    reset_env();
+
+    task_t c1;
+    init_child(&c1, 108, 0x33 << 8, TASK_ZOMBIE, 0);
+
+    int status = -1;
+    g_prepare_rc = 0;
+    g_copy_to_user_rc = -EFAULT;
+    syscall_ctx_t ctx = {
+        .nr = SYS_waitpid,
+        .args = { 108, (uint64_t)(uintptr_t)&status, 0 }
+    };
+    assert_eq(-EFAULT, sys_native_waitpid(&ctx));
+    assert_eq(1, g_copy_to_user_calls);
+    assert_eq(1, g_free_calls);
+    assert_true(g_freed_tasks[0] == &c1);
+    assert_null(c1.list.next);
+    assert_null(c1.list.prev);
+    assert_eq(-1, status);
+
+    /* Child is already detached & freed; retrying must return -ECHILD without double-free. */
+    g_copy_to_user_rc = 0;
+    assert_eq(-ECHILD, sys_native_waitpid(&ctx));
+    assert_eq(1, g_free_calls);
+}
+
+static void test_waitpid_any_child_skips_on_cpu_zombie_for_ready_sibling(void)
+{
+    TEST_SUITE("waitpid(-1) skips ZOMBIE on_cpu==1 and reaps second ready ZOMBIE");
+    reset_env();
+
+    task_t c_oncpu, c_ready;
+    init_child(&c_oncpu, 109, 0x21 << 8, TASK_ZOMBIE, 1);
+    init_child(&c_ready, 110, 0x66 << 8, TASK_ZOMBIE, 0);
+
+    int status = 0;
+    assert_eq(110, do_waitpid(-1, &status, 0));
+    assert_eq(0x66 << 8, status);
+    assert_eq(1, g_free_calls);
+    assert_true(g_freed_tasks[0] == &c_ready);
+    assert_null(c_ready.list.next);
+    assert_not_null(c_oncpu.list.next);
+
+    /* Remaining on_cpu==1 zombie still yields 0 under WNOHANG, then reaps once off CPU. */
+    assert_eq(0, do_waitpid(-1, &status, WNOHANG));
+    c_oncpu.on_cpu = 0;
+    assert_eq(109, do_waitpid(-1, &status, 0));
+    assert_eq(0x21 << 8, status);
+    assert_eq(2, g_free_calls);
+    assert_true(g_freed_tasks[1] == &c_oncpu);
+}
+
+static void eintr_child_becomes_ready_hook(int call_idx, blocker_check_t check)
+{
+    if (call_idx == 0 && g_hook_child) {
+        g_unblock_on_call0 = check(&g_parent);
+        g_hook_child->state = TASK_ZOMBIE;
+        g_hook_child->on_cpu = 0;
+        g_hook_child->exit_code = 0x44 << 8;
+    }
+}
+
+static void test_waitpid_eintr_rescan_reaps_newly_ready_child(void)
+{
+    TEST_SUITE("waitpid blocker -EINTR re-scans and reaps child that left CPU before rescan");
+    reset_env();
+
+    task_t c1;
+    init_child(&c1, 111, 0, TASK_ZOMBIE, 1);
+    g_hook_child = &c1;
+    g_unblock_on_call0 = true;
+    g_blocker_rcs[0] = -EINTR;
+    g_blocker_hook = eintr_child_becomes_ready_hook;
+
+    int status = 0;
+    assert_eq(111, do_waitpid(111, &status, 0));
+    assert_eq(0x44 << 8, status);
+    assert_eq(1, g_blocker_calls);
+    assert_false(g_unblock_on_call0);
+    assert_eq(1, g_free_calls);
+    assert_true(g_freed_tasks[0] == &c1);
+}
+
 static void test_sys_native_exec(void)
 {
     TEST_SUITE("sys_native_exec marshals path/argv/envp and sets suppress_writeback");
@@ -726,6 +812,9 @@ int main(void)
     test_waitpid_blocking_wakeup_and_eintr_retry();
     test_waitpid_echild_cases();
     test_waitpid_bad_status_preserves_zombie_and_rejects_without_children();
+    test_waitpid_late_copy_fault_still_frees_once();
+    test_waitpid_any_child_skips_on_cpu_zombie_for_ready_sibling();
+    test_waitpid_eintr_rescan_reaps_newly_ready_child();
     test_waitpid_idle_filtering_and_blocking_einval();
     test_sys_native_exec();
     test_sys_native_signal_syscalls();
