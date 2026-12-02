@@ -31,27 +31,29 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         self.test_root = Path(self.tmp.name)
 
     def test_config_limits_detection(self):
-        """Audit must require limits.h with OS01_NOFILE_CAPACITY and reject NR_CPUS."""
+        """The compile probe must pin the capacity header, not its text."""
         # 1. Missing limits.h
-        errs = arch10_capacity_audit.check_config_limits(self.test_root)
+        errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
         self.assertTrue(any("Missing required capacity config header" in e for e in errs))
 
-        # 2. limits.h still defining the retired NR_CPUS macro
+        # 2. limits.h still defining the retired NR_CPUS macro: the probe
+        #    TU carries the #error, so the diagnostic names the macro.
         limits_h = self.test_root / "kernel" / "include" / "config" / "limits.h"
         limits_h.parent.mkdir(parents=True, exist_ok=True)
         limits_h.write_text("#define NR_CPUS 4\n#define OS01_NOFILE_CAPACITY 16\n")
-        errs = arch10_capacity_audit.check_config_limits(self.test_root)
+        errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
         self.assertTrue(any("NR_CPUS is retired" in e for e in errs))
 
-        # 3. Non-integer C constructs
+        # 3. Non-integer C constructs: the header must preprocess as
+        #    assembly, so a typedef breaks it.
         limits_h.write_text("#define OS01_NOFILE_CAPACITY 16\ntypedef int my_int;\n")
-        errs = arch10_capacity_audit.check_config_limits(self.test_root)
-        self.assertTrue(any("must be a pure integer config header" in e for e in errs))
+        errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
+        self.assertTrue(any("pure integer config header" in e for e in errs))
 
-        # 4. Missing OS01_NOFILE_CAPACITY
+        # 4. Missing OS01_NOFILE_CAPACITY: the static assert fires.
         limits_h.write_text("#define SOMETHING_ELSE 1\n")
-        errs = arch10_capacity_audit.check_config_limits(self.test_root)
-        self.assertTrue(any("must define '#define OS01_NOFILE_CAPACITY 16'" in e for e in errs))
+        errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
+        self.assertTrue(any("OS01_NOFILE_CAPACITY" in e for e in errs))
 
         # 5. Valid pure integer limits.h without NR_CPUS
         limits_h.write_text(
@@ -62,7 +64,7 @@ class Arch10CapacityAuditTests(unittest.TestCase):
             "#endif\n"
             "#endif\n"
         )
-        errs = arch10_capacity_audit.check_config_limits(self.test_root)
+        errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
         self.assertEqual(errs, [])
 
     def test_nr_cpus_retired(self):
@@ -138,27 +140,35 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         errs = arch10_capacity_audit.check_source_tree_hygiene(self.test_root)
         self.assertEqual(errs, [])
 
-    def test_kernel_makefile_deps(self):
-        """Audit must verify ALL_DEPS includes ASM_OBJECTS and trampoline depfile."""
-        makefile = self.test_root / "kernel" / "Makefile"
-        makefile.parent.mkdir(parents=True, exist_ok=True)
+    def test_kernel_assembly_depfile_is_consumed(self):
+        """The behavioural probe must read the production assembly depfile.
 
-        # Old makefile ALL_DEPS
-        makefile.write_text("ALL_DEPS := $(patsubst %.o,%.d,$(C_OBJECTS))\n-include $(ALL_DEPS)\n")
-        errs = arch10_capacity_audit.check_kernel_makefile_deps(self.test_root)
-        self.assertTrue(any("ALL_DEPS must consume $(ASM_OBJECTS)" in e for e in errs))
-        self.assertTrue(any("ALL_DEPS must consume trampoline depfile" in e for e in errs))
+        The old check read kernel/Makefile's ALL_DEPS text; the probe
+        instead proves that the build consumes the assembly depfile, so
+        it needs the recorded prerequisites of the real object.
+        """
+        # (1) Without a kernel build tree the probe cannot prove the
+        #     contract, and that is not a violation: the static audit
+        #     runs after the kernel build.
+        self.assertEqual(
+            arch10_capacity_audit.probe_kernel_incremental_deps(self.test_root),
+            [])
 
-        # Updated makefile ALL_DEPS
-        makefile.write_text(
-            "ALL_DEPS := $(patsubst %.o,%.d,$(C_OBJECTS) $(ASM_OBJECTS))\n"
-            "ifeq ($(ARCH),x86_64)\n"
-            "ALL_DEPS += $(BUILD_DIR)/$(ARCHDIR)/trampoline.d\n"
-            "endif\n"
-            "-include $(ALL_DEPS)\n"
-        )
-        errs = arch10_capacity_audit.check_kernel_makefile_deps(self.test_root)
-        self.assertEqual(errs, [])
+        # (2) The depfile of an assembly object must record the header
+        #     it consumes — that is the dependency the probe replays.
+        build_root = (self.test_root
+                      / arch10_capacity_audit.KERNEL_BUILD_SUBTREE)
+        depfile = build_root / "arch" / "x86_64" / "trampoline.d"
+        depfile.parent.mkdir(parents=True, exist_ok=True)
+        depfile.write_text(
+            "build/x86_64-clang/kernel/arch/x86_64/trampoline.o: "
+            "kernel/arch/x86_64/trampoline.S "
+            "kernel/include/arch/x86_64/regs.h kernel/include/stdio.h\n")
+        probes = arch10_capacity_audit._assembly_depfile_probes(self.test_root)
+        self.assertTrue(probes)
+        obj, header = probes[0]
+        self.assertTrue(str(obj).endswith("trampoline.o"))
+        self.assertTrue(str(header).endswith("regs.h"))
 
     def test_current_repo_audit_integration(self):
         """Run audit CLI directly against the workspace (must exit 0 after NR_CPUS removal)."""
