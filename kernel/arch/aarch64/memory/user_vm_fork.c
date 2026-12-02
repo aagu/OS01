@@ -86,15 +86,28 @@ static void clone_release_refs(struct clone_stage *s)
     for (; s; s = s->next) {
         if (!s->acquired)
             continue;
-        bool last = false;
         if (s->first_share) {
-            if (pmm_cow_release(s->parent->pa, &last) != 0 || last)
+            struct user_resident_leaf child_leaf = {
+                .va    = s->parent->va,
+                .pa    = s->parent->pa,
+                .span  = USER_RESIDENT_SPAN_4K,
+                .state = USER_RESIDENT_PRESENT,
+                .owner = USER_RESIDENT_COW,
+            };
+            if (user_resident_release(&child_leaf, NULL) < 0)
                 arch_user_vm_invariant("fork rollback first share");
-            if (pmm_cow_release(s->parent->pa, &last) != 0 || !last)
+            if (user_resident_cow_keep(s->parent->pa) < 0)
                 arch_user_vm_invariant("fork rollback first share");
             s->parent->share = USER_VM_PAGE_PRIVATE;
         } else {
-            if (pmm_cow_release(s->parent->pa, &last) != 0)
+            struct user_resident_leaf leaf = {
+                .va    = s->parent->va,
+                .pa    = s->parent->pa,
+                .span  = USER_RESIDENT_SPAN_4K,
+                .state = USER_RESIDENT_PRESENT,
+                .owner = USER_RESIDENT_COW,
+            };
+            if (user_resident_release(&leaf, NULL) < 0)
                 arch_user_vm_invariant("fork rollback shared");
         }
         s->acquired = false;

@@ -35,6 +35,7 @@
 #include <memory/pmm.h>         /* alloc_4k_page / free_4k_page / PAGE_4K_* */
 #include <memory/shared_backing.h>  /* inode MAP_SHARED object registry */
 #include <memory/slab.h>        /* kmalloc / kfree */
+#include <memory/user_resident.h>
 #include <arch/aarch64/user_elf.h>     /* aarch64_elf_clean_code_page / sync_icache */
 #include <arch/aarch64/user_vm_leaf.h>    /* leaf adapter (arch_user_vm_*) */
 #include <arch/aarch64/user_vm_policy.h>  /* this TU's policy API */
@@ -228,52 +229,72 @@ static void resident_verify(mm_t *mm, uint64_t *root, user_vm_page_t *r)
         arch_user_vm_invariant("resident leaf/PA mismatch");
 }
 
-/* Drop one reference to a shared PA and free it only when that was the
- * last one.  A private record owns the page outright. */
-static void resident_drop_pa(uint64_t pa, uint32_t share)
+static enum user_resident_owner classify_resident_owner(const user_vm_page_t *rec)
 {
-    if (share == USER_VM_PAGE_SHARED) {
-        bool last = false;
-        if (pmm_cow_release(pa, &last) != 0)
-            arch_user_vm_invariant("shared record release mismatch");
-        if (!last)
-            return;
+    if (!rec)
+        arch_user_vm_invariant("aarch64_user_resident_take: null record");
+
+    switch (rec->source) {
+    case USER_VM_PAGE_IO:
+        if (rec->share != USER_VM_PAGE_PRIVATE)
+            arch_user_vm_invariant("aarch64_user_resident_take: shared IO");
+        return USER_RESIDENT_DEVICE;
+    case USER_VM_PAGE_BACKING:
+        if (rec->share != USER_VM_PAGE_PRIVATE)
+            arch_user_vm_invariant("aarch64_user_resident_take: shared backing");
+        return USER_RESIDENT_BACKING;
+    case USER_VM_PAGE_ANON:
+    case USER_VM_PAGE_ELF:
+    case USER_VM_PAGE_STACK:
+        if (rec->share == USER_VM_PAGE_SHARED)
+            return USER_RESIDENT_COW;
+        if (rec->share == USER_VM_PAGE_PRIVATE)
+            return USER_RESIDENT_EXCLUSIVE;
+        arch_user_vm_invariant("aarch64_user_resident_take: invalid share");
+    default:
+        arch_user_vm_invariant("aarch64_user_resident_take: invalid source");
     }
-    free_4k_page(pa);
 }
 
-/* Borrowed-leaf removal (device window / shared-object page): unmap
- * and verify only — the PA belongs to the device or to the shared
- * backing object, not to this mm. */
-static void io_remove_leaf(mm_t *mm, user_vm_page_t *r, uint64_t *root)
+struct user_resident_leaf aarch64_user_resident_take(uint64_t *root,
+                                                     const user_vm_page_t *rec)
 {
+    if (!root || !rec)
+        arch_user_vm_invariant("aarch64_user_resident_take: null argument");
+
+    enum user_resident_owner owner = classify_resident_owner(rec);
     struct user_vm_leaf leaf;
-    int rc = arch_user_vm_remove(root, r->va, &leaf);
-    if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != r->pa)
-        arch_user_vm_invariant("borrowed leaf remove mismatch");
-    aarch64_user_vm_resident_unlink(mm, r);
-    kfree(r);
+    int rc = arch_user_vm_remove(root, rec->va, &leaf);
+    if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != rec->pa)
+        arch_user_vm_invariant("aarch64_user_resident_take: leaf/PA mismatch");
+
+    struct user_resident_leaf snap = {
+        .va    = rec->va,
+        .pa    = leaf.pa,
+        .span  = USER_RESIDENT_SPAN_4K,
+        .state = (leaf.state == USER_VM_STASHED)
+                     ? USER_RESIDENT_STASHED : USER_RESIDENT_PRESENT,
+        .owner = owner,
+    };
+    if (user_resident_validate(&snap) < 0)
+        arch_user_vm_invariant("aarch64_user_resident_take: invalid snapshot");
+    return snap;
 }
 
-/* Commit-time removal: remove the leaf, verify the PA the adapter
- * hands back, drop the record's reference (freeing on the last one),
- * then unlink and free the record.  Borrowed leaves (device window,
- * shared-object pages) unmap without freeing: their PA belongs to the
- * device or to the shared backing object. */
+/* Commit-time removal: take the leaf via resident ownership, release it
+ * once through the shared contract, then unlink and free the record. */
 static void resident_remove_leaf(mm_t *mm, user_vm_page_t *r, uint64_t *root)
 {
-    if (r->source == USER_VM_PAGE_IO ||
-        r->source == USER_VM_PAGE_BACKING) {
-        io_remove_leaf(mm, r, root);
-        return;
-    }
-    struct user_vm_leaf leaf;
-    int rc = arch_user_vm_remove(root, r->va, &leaf);
-    if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != r->pa)
-        arch_user_vm_invariant("resident remove mismatch");
-    resident_drop_pa(leaf.pa, r->share);
+    struct user_resident_leaf snap = aarch64_user_resident_take(root, r);
+    if (user_resident_release(&snap, NULL) < 0)
+        arch_user_vm_invariant("resident release failed");
     aarch64_user_vm_resident_unlink(mm, r);
     kfree(r);
+}
+
+static void io_remove_leaf(mm_t *mm, user_vm_page_t *r, uint64_t *root)
+{
+    resident_remove_leaf(mm, r, root);
 }
 
 /* ── COW privatization ─────────────────────────────────────────── */
@@ -322,8 +343,7 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
             old_vm != (VM_USER_RO | VM_NO_EXEC))
             arch_user_vm_invariant("cow upgrade mismatch");
 
-        bool last = false;
-        if (pmm_cow_release(r->pa, &last) != 0 || !last)
+        if (user_resident_cow_keep(r->pa) < 0)
             arch_user_vm_invariant("cow unique release mismatch");
         r->share = USER_VM_PAGE_PRIVATE;
         return 0;
@@ -348,15 +368,19 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
     /* Release the old PA only after the leaf swap and TLB invalidation
      * have completed; if a concurrent owner dropped its reference first,
      * this is the last reference and we free old_pa here. */
-    bool last = false;
-    if (pmm_cow_release(old_pa, &last) != 0)
+    struct user_resident_leaf old_leaf = {
+        .va    = r->va,
+        .pa    = old_pa,
+        .span  = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT,
+        .owner = USER_RESIDENT_COW,
+    };
+    if (user_resident_release(&old_leaf, NULL) < 0)
         arch_user_vm_invariant("cow copy release mismatch");
-    if (last) {
 #ifdef AARCH64_USER_RUNTIME_TEST
+    if (!pmm_4k_page_allocated(old_pa))
         aarch64_user_runtime_test_cow_last_free(old_pa);
 #endif
-        free_4k_page(old_pa);
-    }
 
     r->pa = new_pa;
     r->share = USER_VM_PAGE_PRIVATE;
@@ -1527,12 +1551,9 @@ static void staged_rollback(uint64_t *root, list_t *head)
         else
             head->prev = NULL;
 
-        struct user_vm_leaf leaf;
-        int rc = arch_user_vm_remove(root, r->va, &leaf);
-        if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != r->pa)
-            arch_user_vm_invariant("copy rollback mismatch");
-        if (r->source != USER_VM_PAGE_BACKING)
-            free_4k_page(leaf.pa);
+        struct user_resident_leaf snap = aarch64_user_resident_take(root, r);
+        if (user_resident_release(&snap, NULL) < 0)
+            arch_user_vm_invariant("copy rollback release mismatch");
         kfree(r);
     }
 }
@@ -1711,11 +1732,15 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             if (arch_user_vm_replace_cow(root, r->va, cow[i].old_pa,
                                          cow[i].new_pa) != 0)
                 arch_user_vm_invariant("copy replace mismatch");
-            bool last = false;
-            if (pmm_cow_release(cow[i].old_pa, &last) != 0)
+            struct user_resident_leaf old_leaf = {
+                .va    = r->va,
+                .pa    = cow[i].old_pa,
+                .span  = USER_RESIDENT_SPAN_4K,
+                .state = USER_RESIDENT_PRESENT,
+                .owner = USER_RESIDENT_COW,
+            };
+            if (user_resident_release(&old_leaf, NULL) < 0)
                 arch_user_vm_invariant("copy replace release mismatch");
-            if (last)
-                free_4k_page(cow[i].old_pa);
             r->pa = cow[i].new_pa;
             r->share = USER_VM_PAGE_PRIVATE;
         } else {
@@ -1727,8 +1752,7 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
                 old_pa != r->pa ||
                 old_vm != (VM_USER_RO | VM_NO_EXEC))
                 arch_user_vm_invariant("copy upgrade mismatch");
-            bool last = false;
-            if (pmm_cow_release(r->pa, &last) != 0 || !last)
+            if (user_resident_cow_keep(r->pa) < 0)
                 arch_user_vm_invariant("copy unique release mismatch");
             r->share = USER_VM_PAGE_PRIVATE;
         }

@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 
+#include <memory/user_resident.h>
 #include <memory/vma.h>   /* complete vma_t for the ref helpers */
 
 struct mm_struct;
@@ -39,5 +40,11 @@ void aarch64_user_vm_free_vmas(mm_t *mm);
  * helper.  NULL members are skipped. */
 void aarch64_user_vm_vma_get_refs(vma_t *v);
 void aarch64_user_vm_vma_put_refs(vma_t *v);
+
+/* Withdraw one committed resident leaf via the checked adapter, verify
+ * its PA/state against rec, and return a 4 KiB user_resident_leaf
+ * snapshot classified by rec->source and rec->share. */
+struct user_resident_leaf aarch64_user_resident_take(uint64_t *root,
+                                                     const user_vm_page_t *rec);
 
 #endif /* _ARCH_AARCH64_USER_VM_INTERNAL_H */

@@ -6,8 +6,9 @@
  * backend's return shapes and the policy's three semantic states; the
  * policy never sees -ENOENT or the AARCH64_PT_EPROT_NONE sentinel.
  * It performs no root switching, no IRQ control and no allocation —
- * the caller owns the mm, has detached the root from TTBR0, and is
- * the one that frees a PA returned by a successful remove.
+ * the caller owns the mm, has detached the root from TTBR0, and holds
+ * release responsibility for any PA returned by a successful remove
+ * (borrowed types keep their PA with the original owner).
  *
  * The transaction layer (authorization, IRQ/TLS registration, root
  * detach/restore, syscall/fault navigation) lives in user_vm.c.

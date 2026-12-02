@@ -26,8 +26,10 @@
 #include <arch/aarch64/user_image.h>
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/user_vm.h>
+#include <arch/aarch64/user_vm_internal.h>
 #include <intr/dispatch.h>
 #include <arch/aarch64/user_vm_leaf.h>
+#include <memory/user_resident.h>
 #include <memory/vm_area.h>
 #include <memory/vma.h>
 #include <memory/vmm.h>
@@ -3490,6 +3492,104 @@ TEST_FUNC(test_shared_backing_writeback_and_overlays)
     assert_eq(user_vm_test_page_allocs(), user_vm_test_free_count());
 }
 
+TEST_FUNC(test_resident_retire_by_source)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    uint64_t *root = aarch64_user_vm_root_va(mm);
+
+    /* 1. Exclusive ANON (PRESENT + STASHED) */
+    uint64_t pa_excl = fault_private_page(mm, HEAP_BASE);
+    user_vm_page_t *r_excl = resident_at(mm, HEAP_BASE);
+    assert_not_null(r_excl);
+    struct user_resident_leaf snap = aarch64_user_resident_take(root, r_excl);
+    assert_eq(USER_RESIDENT_PRESENT, snap.state);
+    assert_eq(USER_RESIDENT_EXCLUSIVE, snap.owner);
+    assert_eq(USER_RESIDENT_SPAN_4K, snap.span);
+    assert_eq(pa_excl, snap.pa);
+    assert_eq(0, user_resident_release(&snap, NULL));
+    assert_eq(1, user_vm_test_free_count());
+    aarch64_user_vm_resident_unlink(mm, r_excl);
+    kfree(r_excl);
+
+    /* 2. COW STASHED (PROT_NONE -> restore -> PROT_NONE -> take/release) */
+    int64_t m_cow = test_mmap_call(mm, 0, PAGE_4K_SIZE, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS);
+    assert_true(m_cow > 0);
+    uint64_t va_cow = (uint64_t)m_cow;
+    assert_eq(0, user_vm_fault(mm, va_cow, true));
+    uint64_t pa_cow = user_vm_test_leaf_pa(va_cow);
+    user_vm_page_t *r_cow = make_shared_page(mm, va_cow, 2, VM_USER_RW | VM_NO_EXEC);
+    assert_eq(0, user_vm_mprotect(mm, va_cow, PAGE_4K_SIZE, PROT_NONE));
+    assert_eq(2, user_vm_test_leaf_state(va_cow));
+    assert_eq(0, user_vm_mprotect(mm, va_cow, PAGE_4K_SIZE, PROT_READ | PROT_WRITE));
+    assert_eq(1, user_vm_test_leaf_state(va_cow));
+    assert_eq(0, user_vm_mprotect(mm, va_cow, PAGE_4K_SIZE, PROT_NONE));
+
+    int frees_before = user_vm_test_free_count();
+    snap = aarch64_user_resident_take(root, r_cow);
+    assert_eq(USER_RESIDENT_STASHED, snap.state);
+    assert_eq(USER_RESIDENT_COW, snap.owner);
+    assert_eq(0, user_resident_release(&snap, NULL));
+    assert_eq(1, user_vm_test_cow_refs(pa_cow));
+    assert_eq(frees_before, user_vm_test_free_count());
+    aarch64_user_vm_resident_unlink(mm, r_cow);
+    kfree(r_cow);
+
+    /* 3. IO: zero PMM actions */
+    uint64_t va_io = va_cow + PAGE_4K_SIZE;
+    uint64_t io_pa = 0x08000000ULL;
+    assert_eq(0, user_vm_map_io_page(mm, va_io, io_pa, VM_USER_RW | VM_NO_EXEC));
+    user_vm_page_t *r_io = resident_at(mm, va_io);
+    assert_not_null(r_io);
+    frees_before = user_vm_test_free_count();
+    snap = aarch64_user_resident_take(root, r_io);
+    assert_eq(USER_RESIDENT_DEVICE, snap.owner);
+    assert_eq(0, user_resident_release(&snap, NULL));
+    assert_eq(frees_before, user_vm_test_free_count());
+    aarch64_user_vm_resident_unlink(mm, r_io);
+    kfree(r_io);
+
+    /* 4. Duplicate munmap on absent VA is a no-op */
+    assert_eq(0, user_vm_munmap(mm, va_cow, PAGE_4K_SIZE));
+    assert_eq(0, user_vm_munmap(mm, va_cow, PAGE_4K_SIZE));
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_staged_copy_second_map_failure)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    uint64_t adj_va = HEAP_BASE;
+    uint64_t adj_pa = fault_private_page(mm, adj_va);
+    assert_true(adj_pa != 0);
+
+    int64_t m_copy = test_mmap_call(mm, 0, 2 * PAGE_4K_SIZE,
+                                    PROT_READ | PROT_WRITE,
+                                    MAP_PRIVATE | MAP_ANONYMOUS);
+    assert_true(m_copy > 0);
+    uint64_t copy_va = (uint64_t)m_copy;
+
+    int frees_before = user_vm_test_free_count();
+    int allocs_before = user_vm_test_page_allocs();
+    user_vm_test_fail_map_after(1); /* fail 2nd map in prepare_copy */
+    int rc = user_vm_prepare_copy(mm, copy_va, 2 * PAGE_4K_SIZE, false);
+    assert_true(rc < 0);
+
+    /* Both pages allocated during failed copy were freed (1st via staged rollback, 2nd by caller). */
+    int alloced = user_vm_test_page_allocs() - allocs_before;
+    assert_eq(2, alloced);
+    assert_eq(frees_before + 2, user_vm_test_free_count());
+    assert_eq(0, user_vm_test_leaf_state(copy_va));
+    assert_eq(0, user_vm_test_leaf_state(copy_va + PAGE_4K_SIZE));
+    /* Adjacent existing leaf untouched */
+    assert_eq(1, user_vm_test_leaf_state(adj_va));
+    assert_eq(adj_pa, user_vm_test_leaf_pa(adj_va));
+
+    destroy_mm(mm);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
@@ -3558,6 +3658,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_shared_file_protect_ceiling),
     TEST_ENTRY(test_range_accessible_cow_and_absent),
     TEST_ENTRY(test_shared_backing_writeback_and_overlays),
+    TEST_ENTRY(test_resident_retire_by_source),
+    TEST_ENTRY(test_staged_copy_second_map_failure),
 TEST_LIST_END
 
 int main(void)

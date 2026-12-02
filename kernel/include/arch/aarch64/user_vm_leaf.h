@@ -52,9 +52,11 @@ int arch_user_vm_query(uint64_t *root, uint64_t va, struct user_vm_leaf *out);
 
 /* Remove one leaf.  Returns 0 when a PRESENT or STASHED leaf was
  * removed and fills *out with the state it had plus the PA that was
- * removed (the caller always owns and must free that PA exactly
- * once).  An ABSENT leaf returns 0 with *out->state == USER_VM_ABSENT
- * and pa == 0.  Other failures pass through unchanged. */
+ * removed.  The caller holds release responsibility (borrowed types
+ * keep the PA with the original owner; staging-only callers must not
+ * free a PA still owned by another root).  An ABSENT leaf returns 0
+ * with *out->state == USER_VM_ABSENT and pa == 0.  Other failures
+ * pass through unchanged. */
 int arch_user_vm_remove(uint64_t *root, uint64_t va, struct user_vm_leaf *out);
 
 /* Checked replacement of one shared COW leaf with a private copy.

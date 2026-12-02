@@ -46,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <setjmp.h>
 #include <sys/mman.h>
 
 #include <arch/mmu.h>
@@ -104,12 +105,39 @@ bool aarch64_pt_root_is_published(const uint64_t *root)
  * violation fails the test instead of hanging. */
 static int g_violation_count;
 static const char *g_violation_reason;
+static int g_catch_violation;
+static jmp_buf g_violation_jmp;
+
 void vmm_gate_violation(const char *reason)
 {
     g_violation_count++;
     g_violation_reason = reason;
-    /* Stop the test runner cleanly — host single-threaded, no
-     * concurrency to worry about. */
+    if (g_catch_violation)
+        longjmp(g_violation_jmp, 1);
+}
+
+/* --wrap=aarch64_pt_replace_4k fault injector for COW replace tests */
+extern int __real_aarch64_pt_replace_4k(uint64_t *pgdir, uint64_t virt,
+                                        uint64_t new_pa, uint32_t new_perm,
+                                        uint64_t new_sw, uint64_t *prev_pa,
+                                        uint32_t *prev_perm, uint64_t *prev_sw);
+static int g_replace_prewrite_rc;
+static int g_replace_tamper_postwrite;
+
+int __wrap_aarch64_pt_replace_4k(uint64_t *pgdir, uint64_t virt,
+                                 uint64_t new_pa, uint32_t new_perm,
+                                 uint64_t new_sw, uint64_t *prev_pa,
+                                 uint32_t *prev_perm, uint64_t *prev_sw)
+{
+    if (g_replace_prewrite_rc != 0)
+        return g_replace_prewrite_rc;
+    int rc = __real_aarch64_pt_replace_4k(pgdir, virt, new_pa, new_perm,
+                                          new_sw, prev_pa, prev_perm, prev_sw);
+    if (rc == AARCH64_PT_OK && g_replace_tamper_postwrite) {
+        if (prev_perm)
+            *prev_perm = AARCH64_PT_USER_RW;
+    }
+    return rc;
 }
 
 /* arch_vmm_init() calls aarch64_pt_root_publish() from vmm_gate.c;
@@ -1169,6 +1197,77 @@ TEST_FUNC(test_user_vm_replace_cow_contract)
     vmm_test_pmm_reset();
 }
 
+TEST_FUNC(test_cow_replace_prewrite_failure)
+{
+    mock_pool_reset();
+    vmm_test_pmm_reset();
+    g_violation_count = 0;
+    g_free_calls = 0;
+    g_replace_prewrite_rc = 0;
+    g_replace_tamper_postwrite = 0;
+
+    uint64_t *root = fresh_managed_user_root();
+    assert_not_null(root);
+
+    uint64_t old_pa = 0x5000ULL;
+    uint64_t new_pa = 0x7000ULL;
+    vmm_test_pmm_mark(old_pa);
+    vmm_test_pmm_mark(new_pa);
+    assert_eq(0, arch_vmm_map_4k_new(root, old_pa, TEST_USER_VA,
+                                     VM_USER_RO | VM_NO_EXEC));
+
+    g_replace_prewrite_rc = AARCH64_PT_ENOMEM;
+    int rc = aarch64_user_vm_replace_cow(root, TEST_USER_VA, old_pa, new_pa);
+    g_replace_prewrite_rc = 0;
+
+    assert_eq(-ENOMEM, rc);
+    assert_eq(0, g_violation_count);
+    assert_eq(0, g_free_calls);
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    assert_eq(0, arch_vmm_query_4k(root, TEST_USER_VA, &qpa, &qvm));
+    assert_eq(old_pa, qpa);
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), qvm);
+
+    vmm_test_pmm_reset();
+}
+
+TEST_FUNC(test_cow_replace_postwrite_mismatch)
+{
+    mock_pool_reset();
+    vmm_test_pmm_reset();
+    g_violation_count = 0;
+    g_free_calls = 0;
+    g_replace_prewrite_rc = 0;
+    g_replace_tamper_postwrite = 0;
+
+    uint64_t *root = fresh_managed_user_root();
+    assert_not_null(root);
+
+    uint64_t old_pa = 0x5000ULL;
+    uint64_t new_pa = 0x7000ULL;
+    vmm_test_pmm_mark(old_pa);
+    vmm_test_pmm_mark(new_pa);
+    assert_eq(0, arch_vmm_map_4k_new(root, old_pa, TEST_USER_VA,
+                                     VM_USER_RO | VM_NO_EXEC));
+
+    g_replace_tamper_postwrite = 1;
+    g_catch_violation = 1;
+    int returned_normally = 0;
+    if (setjmp(g_violation_jmp) == 0) {
+        (void)aarch64_user_vm_replace_cow(root, TEST_USER_VA, old_pa, new_pa);
+        returned_normally = 1;
+    }
+    g_catch_violation = 0;
+    g_replace_tamper_postwrite = 0;
+
+    assert_eq(0, returned_normally);
+    assert_eq(1, g_violation_count);
+    assert_eq(0, g_free_calls);
+
+    vmm_test_pmm_reset();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_backend_4k_kernel_rw_normal),
     TEST_ENTRY(test_backend_4k_kernel_ro_normal),
@@ -1201,6 +1300,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_backend_user_root_busy_rejects_writes),
     TEST_ENTRY(test_user_vm_leaf_adapter_states),
     TEST_ENTRY(test_user_vm_replace_cow_contract),
+    TEST_ENTRY(test_cow_replace_prewrite_failure),
+    TEST_ENTRY(test_cow_replace_postwrite_mismatch),
 TEST_LIST_END
 
 int main(void)

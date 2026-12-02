@@ -644,10 +644,19 @@ int aarch64_user_vm_replace_cow(uint64_t *pgdir, uint64_t virt,
                                &prev_pa, &prev_perm, &prev_sw);
     if (rc != AARCH64_PT_OK)
         return pt_err_to_linux(rc);
-    /* Serialized by the detached-root holder: the pre-queried leaf is
-     * the one the replacement consumed. */
-    if (prev_pa != old_pa)
-        return -EINVAL;
+    /* Serialized by the detached-root holder: the pre-queried leaf must
+     * match what the replacement consumed; any post-write mismatch is
+     * an unrecoverable invariant violation. */
+    if (prev_pa != old_pa || prev_perm != AARCH64_PT_USER_RO || prev_sw != 0) {
+        vmm_gate_violation("aarch64_user_vm_replace_cow: post-write mismatch");
+        for (;;) {
+#ifdef OS01_HOST_TEST
+            __builtin_trap();
+#else
+            __asm__ __volatile__("msr daifset, #0xf; wfi");
+#endif
+        }
+    }
     return 0;
 }
 

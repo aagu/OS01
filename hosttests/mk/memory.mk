@@ -751,7 +751,7 @@ $(TEST_BLD)/test_aarch64_backend_4k.elf: \
 		$(TEST_BLD)/vmm_backend_production.o \
 		$(TEST_BLD)/user_vm_leaf_backend_production.o \
 		$(TEST_BLD)/vmm_gate_test_stubs.o
-	$(HOST_CC) -o $@ $^
+	$(HOST_CC) -Wl,--wrap=aarch64_pt_replace_4k -o $@ $^
 
 .PHONY: test_aarch64_backend_4k
 test_aarch64_backend_4k: $(TEST_BLD)/test_aarch64_backend_4k.elf
@@ -855,6 +855,7 @@ $(TEST_BLD)/test_user_vm.elf: \
 		$(TEST_BLD)/user_vm_transaction_production.o \
 		$(TEST_BLD)/user_vm_leaf_production.o \
 		$(TEST_BLD)/shared_backing_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/user_vm_runtime.o
 	$(HOST_CC) -pthread -o $@ $^
 
