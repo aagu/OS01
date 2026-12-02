@@ -288,6 +288,7 @@ void selftest_register_builtin_tests(void)
     selftest_register_late("aarch64_user_waitpid");
     selftest_register_late("aarch64_user_exec");
     selftest_register_late("aarch64_user_signal");
+    selftest_register_late("exec_retire");
 #endif
     /* aarch64 VFS gate acceptance (2026-11-18): runs from the late
      * (post-scheduler) context, after the FS bring-up has mounted the
@@ -347,6 +348,7 @@ void selftest_register_builtin_tests(void)
     selftest_register_late("tty_vintr");
     selftest_register_late("x86_intr");
     selftest_register_late("x86_fork_rollback");
+    selftest_register_late("exec_retire");
     if (num_cpus >= 2U)
         selftest_register_late("x86_fork_truncate");
     /* P4 Task 12b (spec §4.1 rows 1-3): the last-CPU resched/TLB/procstat

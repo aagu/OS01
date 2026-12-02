@@ -115,6 +115,10 @@ def main() -> int:
         )
         return 1
 
+    if not re.search(r"^\[TEST\] PASS exec_replace\b", text.replace("\r", ""), re.MULTILINE):
+        print("FAIL: aarch64 systest missing explicit [TEST] PASS exec_replace", file=sys.stderr)
+        return 1
+
     print(
         f"PASS: aarch64 systest total={total} passed={passed} failed={failed} skipped={skipped}"
     )

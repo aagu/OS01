@@ -23,6 +23,7 @@ extern int test_tty_vintr(void);
 extern int test_x86_intr(void);
 extern int test_x86_fork_rollback(void);
 extern int test_x86_fork_truncate(void);
+extern int test_exec_retire(void);
 
 void selftest_boot_creation_probe(void)
 {
@@ -41,6 +42,7 @@ void selftest_boot_run_late(void)
     selftest_record_late("tty_vintr", test_tty_vintr());
     selftest_record_late("x86_intr", test_x86_intr());
     selftest_record_late("x86_fork_rollback", test_x86_fork_rollback());
+    selftest_record_late("exec_retire", test_exec_retire());
     if (num_cpus >= 2U)
         selftest_record_late("x86_fork_truncate", test_x86_fork_truncate());
     /* P4 Task 12b: registered by selftest_register_builtin_tests() only

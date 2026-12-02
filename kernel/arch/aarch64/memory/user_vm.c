@@ -24,6 +24,7 @@
 #include <memory/vma.h>
 #include <memory/slab.h>          /* P3: aarch64_user_vm_percpu_init kzalloc */
 #include <sched/task.h>
+#include <selftest/exec.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -184,6 +185,7 @@ int aarch64_vm_edit_begin(mm_t *mm)
         mm->maps_edit_active = true;
         spin_unlock_irqrestore(&mm->lock, mlock_flags);
     }
+    exec_retire_a64_on_vm_edit_active(mm);
 
     owner->vm.edit_root_pa = live;
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
@@ -240,10 +242,12 @@ void aarch64_vm_edit_end(void)
         owner->vm.auth_mm->maps_edit_active = false;
         spin_unlock_irqrestore(&owner->vm.auth_mm->lock, mlock_flags);
     }
+    mm_t *done_mm = owner->vm.auth_mm;
     aarch64_user_vm_restore_tls(owner->vm.edit_tpidr_el0,
                                 owner->vm.edit_tpidrro_el0);
     owner->vm.edit_active = false;
     arch_local_irq_restore((arch_irq_state_t)owner->vm.edit_irq);
+    exec_retire_a64_on_vm_edit_done(done_mm);
 }
 
 int64_t arch_syscall_user_vm(uint64_t nr, const uint64_t args[6])

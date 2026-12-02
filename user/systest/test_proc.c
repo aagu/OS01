@@ -1207,3 +1207,392 @@ void test_fatal_signal_exit(void)
            WEXITSTATUS(st2) == 42, "fatal_signal_exit_fork_exec",
            "parent fork+exec after child death");
 }
+
+static int er_wait_byte(int rfd, char *out)
+{
+    struct pollfd pfd = { .fd = rfd, .events = POLLIN, .revents = 0 };
+    int pr = poll(&pfd, 1, 5000);
+    if (pr <= 0 || !(pfd.revents & POLLIN))
+        return -1;
+    if (read(rfd, out, 1) != 1)
+        return -1;
+    return 0;
+}
+
+static int er_wait_u32(int rfd, uint32_t *out)
+{
+    uint8_t *p = (uint8_t *)out;
+    size_t got = 0;
+    while (got < sizeof(*out)) {
+        struct pollfd pfd = { .fd = rfd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, 5000);
+        if (pr <= 0 || !(pfd.revents & POLLIN))
+            return -1;
+        ssize_t n = read(rfd, p + got, sizeof(*out) - got);
+        if (n <= 0)
+            return -1;
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+static int er_send_byte(int wfd, char ch)
+{
+    return write(wfd, &ch, 1) == 1 ? 0 : -1;
+}
+
+static int er_read_all_eagain(const char *path, char *buf, size_t cap, int *out_len)
+{
+    for (int attempt = 0; attempt < 2000; attempt++) {
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) {
+            if (errno == EAGAIN) {
+                struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000L };
+                nanosleep(&ts, NULL);
+                continue;
+            }
+            return -1;
+        }
+        size_t off = 0;
+        int retry = 0;
+        while (off + 1 < cap) {
+            ssize_t n = read(fd, buf + off, cap - 1 - off);
+            if (n > 0) {
+                off += (size_t)n;
+                continue;
+            }
+            if (n == 0)
+                break;
+            if (errno == EAGAIN) {
+                retry = 1;
+                break;
+            }
+            close(fd);
+            return -1;
+        }
+        close(fd);
+        if (retry) {
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000L };
+            nanosleep(&ts, NULL);
+            continue;
+        }
+        buf[off] = '\0';
+        *out_len = (int)off;
+        return 0;
+    }
+    return -1;
+}
+
+static int er_parse_status(int64_t pid, char *name_out, size_t name_cap,
+                           uint64_t *birth_out)
+{
+    char path[64], buf[1024];
+    snprintf(path, sizeof(path), "/proc/%ld/status", (long)pid);
+    int len = 0;
+    if (er_read_all_eagain(path, buf, sizeof(buf), &len) != 0)
+        return -1;
+    char *np = strstr(buf, "Name:\t");
+    char *bp = strstr(buf, "BirthId:\t");
+    if (!np || !bp)
+        return -1;
+    np += 6;
+    size_t i = 0;
+    while (np[i] && np[i] != '\n' && i + 1 < name_cap) {
+        name_out[i] = np[i];
+        i++;
+    }
+    name_out[i] = '\0';
+    *birth_out = strtoull(bp + 9, NULL, 10);
+    return 0;
+}
+
+static int er_maps_lines_complete(const char *buf, int len)
+{
+    if (len <= 0 || len >= 4095)
+        return 0;
+    if (buf[len - 1] != '\n')
+        return 0;
+    const char *p = buf;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        if (!nl || nl - p < 20)
+            return 0;
+        if (!strchr(p, '-') || strchr(p, '-') > nl)
+            return 0;
+        p = nl + 1;
+    }
+    return 1;
+}
+
+void test_exec_replace(void)
+{
+    const char *not_elf_path = "/tmp/os01-exec-replace-not-elf";
+    int p2c[2] = { -1, -1 };
+    int c2p[2] = { -1, -1 };
+    if (pipe(p2c) != 0 || pipe(c2p) != 0) {
+        if (p2c[0] >= 0) { close(p2c[0]); close(p2c[1]); }
+        if (c2p[0] >= 0) { close(c2p[0]); close(c2p[1]); }
+        FAIL("exec_replace", "pipe failed");
+        return;
+    }
+
+    int64_t pid = fork();
+    if (pid < 0) {
+        close(p2c[0]); close(p2c[1]);
+        close(c2p[0]); close(c2p[1]);
+        FAIL("exec_replace", "fork failed");
+        return;
+    }
+
+    if (pid == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        void *mark = mmap((void *)0x42000000UL, 4096, PROT_READ | PROT_WRITE,
+                          MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mark != (void *)0x42000000UL)
+            _exit(10);
+        volatile uint32_t *mp = (volatile uint32_t *)mark;
+        *mp = 0x42420001U;
+
+        if (er_send_byte(c2p[1], 'B') != 0)
+            _exit(11);
+        char ack = 0;
+        if (er_wait_byte(p2c[0], &ack) != 0 || ack != 'g')
+            _exit(12);
+
+        /* Failure 1: ENOENT */
+        const char *av_miss[] = { "/bin/__os01_exec_replace_missing__", NULL };
+        errno = 0;
+        int rc1 = execve(av_miss[0], (char *const *)av_miss, NULL);
+        int ok1 = (rc1 == -1 && errno == ENOENT && *mp == 0x42420001U);
+        if (ok1)
+            *mp = 0x42420002U;
+        if (er_send_byte(c2p[1], ok1 ? 'O' : 'F') != 0)
+            _exit(13);
+        if (er_wait_byte(p2c[0], &ack) != 0 || ack != 'g')
+            _exit(14);
+
+        /* Failure 2: ENOEXEC */
+        int nfd = open(not_elf_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        int ok2 = 0;
+        if (nfd >= 0) {
+            (void)write(nfd, "plain text not elf\n", 19);
+            close(nfd);
+            const char *av_ne[] = { not_elf_path, NULL };
+            errno = 0;
+            int rc2 = execve(not_elf_path, (char *const *)av_ne, NULL);
+            ok2 = (rc2 == -1 && errno == ENOEXEC && *mp == 0x42420002U);
+            if (ok2)
+                *mp = 0x42420003U;
+        }
+        if (er_send_byte(c2p[1], ok2 ? 'O' : 'F') != 0)
+            _exit(15);
+        if (er_wait_byte(p2c[0], &ack) != 0 || ack != 'g')
+            _exit(16);
+
+        /* Failure 3: E2BIG */
+        static char big_arg[4104];
+        memset(big_arg, 'A', sizeof(big_arg) - 1);
+        big_arg[sizeof(big_arg) - 1] = '\0';
+        const char *av_big[] = { "/bin/spin", big_arg, NULL };
+        errno = 0;
+        int rc3 = execve("/bin/spin", (char *const *)av_big, NULL);
+        int ok3 = (rc3 == -1 && errno == E2BIG && *mp == 0x42420003U);
+        if (ok3)
+            *mp = 0x42420004U;
+        if (er_send_byte(c2p[1], ok3 ? 'O' : 'F') != 0)
+            _exit(17);
+        if (er_wait_byte(p2c[0], &ack) != 0 || ack != 'g')
+            _exit(18);
+
+        /* Replace with /bin/spin --exec-replace <rfd> <wfd> */
+        char rbuf[16], wbuf[16];
+        snprintf(rbuf, sizeof(rbuf), "%d", p2c[0]);
+        snprintf(wbuf, sizeof(wbuf), "%d", c2p[1]);
+        const char *av_spin[] = { "/bin/spin", "--exec-replace", rbuf, wbuf, NULL };
+        exec("/bin/spin", (char *const *)av_spin, NULL);
+        _exit(19);
+    }
+
+    close(p2c[0]);
+    close(c2p[1]);
+
+    int held_fd = -1;
+    int child_reaped = 0;
+    int all_ok = 1;
+    char ch = 0;
+
+    if (er_wait_byte(c2p[0], &ch) != 0 || ch != 'B') {
+        FAIL("exec_replace: before handshake failed (ch=%#x)", (unsigned)(unsigned char)ch);
+        all_ok = 0;
+        goto cleanup;
+    }
+
+    char old_name[64] = { 0 };
+    uint64_t old_birth = 0;
+    if (er_parse_status(pid, old_name, sizeof(old_name), &old_birth) != 0 ||
+        old_name[0] == '\0' || old_birth == 0) {
+        FAIL("exec_replace: old status parse failed (name='%s' birth=%llu)",
+             old_name, (unsigned long long)old_birth);
+        all_ok = 0;
+        goto cleanup;
+    }
+
+    char maps_path[64];
+    snprintf(maps_path, sizeof(maps_path), "/proc/%ld/maps", (long)pid);
+    char old_maps[4096];
+    int old_maps_len = 0;
+    if (er_read_all_eagain(maps_path, old_maps, sizeof(old_maps), &old_maps_len) != 0 ||
+        !strstr(old_maps, "000042000000-000042001000")) {
+        FAIL("exec_replace: old maps missing 0x42000000 (len=%d)", old_maps_len);
+        all_ok = 0;
+        goto cleanup;
+    }
+
+    held_fd = open(maps_path, O_RDONLY);
+    char held_buf[4096];
+    ssize_t held_pre = (held_fd >= 0) ? read(held_fd, held_buf, 32) : -1;
+    if (held_pre <= 0) {
+        FAIL("exec_replace: held maps prefix read failed (fd=%d pre=%zd)", held_fd, held_pre);
+        all_ok = 0;
+        goto cleanup;
+    }
+
+    if (er_send_byte(p2c[1], 'g') != 0) {
+        FAIL("exec_replace: send go failed");
+        all_ok = 0;
+        goto cleanup;
+    }
+
+    for (int f = 0; f < 3; f++) {
+        if (er_wait_byte(c2p[0], &ch) != 0 || ch != 'O') {
+            FAIL("exec_replace: failed-exec phase %d child error (ch=%#x)",
+                 f, (unsigned)(unsigned char)ch);
+            all_ok = 0;
+            goto cleanup;
+        }
+        char cur_name[64] = { 0 };
+        uint64_t cur_birth = 0;
+        char cur_maps[4096];
+        int cur_len = 0;
+        if (er_parse_status(pid, cur_name, sizeof(cur_name), &cur_birth) != 0 ||
+            strcmp(cur_name, old_name) != 0 || cur_birth != old_birth ||
+            er_read_all_eagain(maps_path, cur_maps, sizeof(cur_maps), &cur_len) != 0 ||
+            !strstr(cur_maps, "000042000000-000042001000")) {
+            FAIL("exec_replace: failed-exec phase %d mutated identity/maps", f);
+            all_ok = 0;
+            goto cleanup;
+        }
+        if (er_send_byte(p2c[1], 'g') != 0) {
+            FAIL("exec_replace: failed-exec phase %d send go failed", f);
+            all_ok = 0;
+            goto cleanup;
+        }
+    }
+
+    if (er_wait_byte(c2p[0], &ch) != 0 || ch != 'R') {
+        FAIL("exec_replace: replaced ready handshake failed (ch=%#x)",
+             (unsigned)(unsigned char)ch);
+        all_ok = 0;
+        goto cleanup;
+    }
+
+    size_t held_off = (size_t)held_pre;
+    while (held_off + 1 < sizeof(held_buf)) {
+        ssize_t n = read(held_fd, held_buf + held_off,
+                         sizeof(held_buf) - 1 - held_off);
+        if (n <= 0)
+            break;
+        held_off += (size_t)n;
+    }
+    close(held_fd);
+    held_fd = -1;
+    held_buf[held_off] = '\0';
+    CHECK3((int)held_off == old_maps_len &&
+           memcmp(held_buf, old_maps, (size_t)old_maps_len) == 0,
+           "exec_replace_held_fd", "old maps FD tail matches pre-exec snapshot");
+
+    char new_name[64] = { 0 };
+    uint64_t new_birth = 0;
+    char new_maps[4096];
+    int new_len = 0;
+    int id_ok = (er_parse_status(pid, new_name, sizeof(new_name), &new_birth) == 0 &&
+                 strcmp(new_name, "spin") == 0 && new_birth == old_birth);
+    int maps_ok = (er_read_all_eagain(maps_path, new_maps, sizeof(new_maps), &new_len) == 0 &&
+                   er_maps_lines_complete(new_maps, new_len) &&
+                   strstr(new_maps, "000044000000-000044001000") != NULL &&
+                   strstr(new_maps, "000042000000-000042001000") == NULL);
+    CHECK3(id_ok, "exec_replace_identity", "PID/BirthId preserved and Name=spin");
+    CHECK3(maps_ok, "exec_replace_maps", "fresh maps has 0x44000000 only");
+
+    /* Phase: VM edit interleaving */
+    if (er_send_byte(p2c[1], 'E') != 0 ||
+        er_wait_byte(c2p[0], &ch) != 0 || ch != 'S') {
+        FAIL("exec_replace", "vm-edit start handshake failed");
+        all_ok = 0;
+        goto cleanup;
+    }
+    char edit_maps[4096];
+    int edit_len = 0;
+    int edit_snap_ok = (er_read_all_eagain(maps_path, edit_maps, sizeof(edit_maps), &edit_len) == 0 &&
+                        er_maps_lines_complete(edit_maps, edit_len) &&
+                        strstr(edit_maps, "000044000000-000044001000") != NULL);
+    if (er_send_byte(p2c[1], 'Q') != 0) {
+        FAIL("exec_replace", "vm-edit stop send failed");
+        all_ok = 0;
+        goto cleanup;
+    }
+    uint32_t edits = 0;
+    if (er_wait_u32(c2p[0], &edits) != 0) {
+        FAIL("exec_replace", "vm-edit count read failed");
+        all_ok = 0;
+        goto cleanup;
+    }
+    CHECK3(edit_snap_ok && edits > 0, "exec_replace_vm_edit",
+           "complete maps snapshot during concurrent mmap/munmap");
+
+    /* Phase: 4095-byte truncation */
+    if (er_send_byte(p2c[1], 'T') != 0 ||
+        er_wait_byte(c2p[0], &ch) != 0 || ch != 'D') {
+        FAIL("exec_replace", "truncation handshake failed");
+        all_ok = 0;
+        goto cleanup;
+    }
+    char trunc_maps[4100];
+    int trunc_len = 0;
+    int trunc_ok = (er_read_all_eagain(maps_path, trunc_maps, sizeof(trunc_maps), &trunc_len) == 0 &&
+                    trunc_len == 4095);
+    CHECKF(trunc_ok, "exec_replace_truncation",
+           "len=%d", "expected len=4095, got %d", trunc_len);
+
+    if (er_send_byte(p2c[1], 'X') != 0) {
+        FAIL("exec_replace", "exit signal failed");
+        all_ok = 0;
+        goto cleanup;
+    }
+    int st = -1;
+    int64_t w = waitpid(pid, &st, 0);
+    child_reaped = (w == pid);
+    CHECKF(child_reaped && WIFEXITED(st) && WEXITSTATUS(st) == 0 && all_ok,
+           "exec_replace", "reaped exit=0", "w=%ld st=%#x", (long)w, st);
+
+cleanup:
+    if (held_fd >= 0) close(held_fd);
+    close(p2c[1]);
+    close(c2p[0]);
+    unlink(not_elf_path);
+    if (!child_reaped) {
+        int st = 0;
+        int64_t w = 0;
+        for (int i = 0; i < 50; i++) {
+            w = waitpid(pid, &st, WNOHANG);
+            if (w == pid) break;
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L };
+            nanosleep(&ts, NULL);
+        }
+        if (w != pid) {
+            kill((int)pid, SIGKILL);
+            (void)waitpid(pid, &st, 0);
+        }
+    }
+}

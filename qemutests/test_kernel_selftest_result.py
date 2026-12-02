@@ -875,8 +875,8 @@ class KernelSelftestCoordinatorContractTests(unittest.TestCase):
         records = [m.start() for m in
                    re.finditer(r"selftest_record_late\(", src)]
         self.assertEqual(
-            len(records), 12,
-            f"{X86_SCHED_BOOT_SRC} must record all twelve scheduled (late) "
+            len(records), 13,
+            f"{X86_SCHED_BOOT_SRC} must record all thirteen scheduled (late) "
             "cases")
         # Scope to the real CALL site: the file also mentions
         # selftest_end_run() in its header comment and in a comment above

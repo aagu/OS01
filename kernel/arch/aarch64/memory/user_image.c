@@ -32,6 +32,7 @@
 #include <memory/vmm.h>
 #include <random/random.h>                  /* get_random_bytes (AT_RANDOM) */
 #include <sched/task.h>                     /* mm_t layout */
+#include <selftest/exec.h>
 #include <string.h>
 #include <arch/aarch64/user_vm_policy.h>
 
@@ -95,9 +96,11 @@ static void aarch64_image_mm_release(mm_t *mm)
 {
     if (!mm)
         return;
+    uintptr_t root = (uintptr_t)mm->pgdir;
     struct aarch64_user_image *image =
         (struct aarch64_user_image *)mm->release_ctx;
     aarch64_user_image_destroy(image);
+    exec_retire_test_record(NULL, FINAL_RELEASE, root, 0);
 }
 
 int aarch64_user_image_load(const void *bytes, size_t size,

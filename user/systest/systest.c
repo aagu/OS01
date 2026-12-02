@@ -385,6 +385,7 @@ static const test_case_t tests[] = {
     {"brk",               "brk heap",          test_brk,                     1, 0},
     {"getpid_getppid",    "getpid getppid",    test_getpid_getppid,          1, 1},
     {"fork_exec_waitpid", "fork exec waitpid", test_fork_exec_waitpid,       1, 0},
+    {"exec_replace",      "exec replace",      test_exec_replace,            1, 0},
     {"exec_hostile_argv", "exec hostile argv", test_exec_hostile_argv,       1, 0},
     {"exec_hostile_envp", "exec hostile envp", test_exec_hostile_envp,       1, 0},
     {"hostile",           "hostile syscalls",  test_hostile,                 1, 0},

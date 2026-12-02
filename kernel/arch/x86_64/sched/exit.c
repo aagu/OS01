@@ -21,6 +21,7 @@
 #include <kernel.h>
 #include <arch/x86_64/vmm.h>
 #include <arch/x86_64/vma.h>
+#include <selftest/exec.h>
 
 // do_exit() frees user page tables and physical pages, then
 // marks the task ZOMBIE. thread_t and task_union are freed by
@@ -35,18 +36,29 @@ void x86_exit_user_mm(task_t *tsk)
         return;
 
     mm_t *dead_mm = NULL;
+    uintptr_t dead_root = 0;
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
     dead_mm = tsk->mm;
     if (dead_mm == &init_mm)
         dead_mm = NULL;
+    dead_root = dead_mm ? (uintptr_t)dead_mm->pgdir : 0;
     tsk->mm = NULL;   /* publish detachment first */
     if (tsk->thread)
         tsk->thread->cr3 = (uint64_t)init_mm.pgdir;
     arch_switch_mm(init_mm.pgdir);
+#ifdef OS01_SELFTEST
+    {
+        uint64_t hw_cr3 = 0;
+        __asm__ __volatile__("mov %%cr3, %0" : "=r"(hw_cr3));
+        exec_retire_test_record(tsk, EXIT_SWITCH, dead_root, (uintptr_t)hw_cr3);
+    }
+#endif
     spin_unlock_irqrestore(&task_list_lock, flags);
 
-    if (dead_mm)
+    if (dead_mm) {
         mm_put(dead_mm);
+        exec_retire_test_record(tsk, OWNER_PUT, dead_root, 0);
+    }
 }
 
 uint64_t do_exit(uint64_t exit_code)

@@ -1268,6 +1268,8 @@ void test_aarch64_scheduler_run(void)
     extern int test_aarch64_user_signal(void);
     selftest_record_late("aarch64_user_signal",
                          test_aarch64_user_signal());
+    extern int test_exec_retire(void);
+    selftest_record_late("exec_retire", test_exec_retire());
 #endif
 #if OS01_HAS_VFS
     extern int test_aarch64_vfs(void);

@@ -9,7 +9,8 @@
 #include <memory/vm_area.h>    // shared list primitives
 #include <memory/shared_backing.h>
 #include <memory/vmm.h>        // tlb_shootdown
-#include <arch/x86_64/vma.h>   // owner surface (declares this TU's API)
+#include <arch/x86_64/vma.h>
+#include <selftest/exec.h>   // owner surface (declares this TU's API)
 #include <kernel.h>            // container_of
 #include <sched/task.h>        // complete mm_t (vma_list)
 #include <memory/slab.h>       // kmalloc / kfree
@@ -39,10 +40,12 @@ void x86_user_mm_release(mm_t *mm)
 {
     if (!mm)
         return;
+    uintptr_t root = (uintptr_t)mm->pgdir;
     vma_free_all(mm);
     if (mm->pgdir)
         vmm_free_user_map((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir));
     kfree(mm);
+    exec_retire_test_record(NULL, FINAL_RELEASE, root, 0);
 }
 
 // Free ALL VMAs and their physical pages.  Called by exec/exit.

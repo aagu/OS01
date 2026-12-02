@@ -3,6 +3,7 @@
 #include <sched/task.h>
 #include <memory/mm.h>
 #include <arch/spinlock.h>
+#include <selftest/exec.h>
 #include <errno.h>
 
 void sched_exec_commit_prepared(task_t *tsk, void *arch_frame,
@@ -12,12 +13,15 @@ void sched_exec_commit_prepared(task_t *tsk, void *arch_frame,
     uint64_t abi_flag = 0;
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
     mm_t *old_mm = arch_exec_commit(tsk, arch_frame, image, &abi_flag);
+    uintptr_t old_root = old_mm ? (uintptr_t)old_mm->pgdir : 0;
     tsk->flags = (tsk->flags & ~PF_LINUX_ABI) | abi_flag;
     if (prepared_comm)
         task_comm_set(tsk, prepared_comm);
     spin_unlock_irqrestore(&task_list_lock, flags);
 
     mm_put(old_mm);
+    if (old_mm)
+        exec_retire_test_record(tsk, OWNER_PUT, old_root, 0);
     arch_exec_finish(image);
 }
 

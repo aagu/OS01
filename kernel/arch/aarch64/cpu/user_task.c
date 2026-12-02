@@ -33,6 +33,7 @@
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/exec.h>
 #include <arch/aarch64/user_vm.h>
+#include <selftest/exec.h>
 #include <time/itimer.h>
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/cpu.h>
@@ -860,6 +861,7 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     }
     if (index >= owner->catalog_count)
         return -ENOENT;
+    exec_retire_a64_on_prepare(tsk, path);
     bytes = owner->catalog[index].bytes;
     size = owner->catalog[index].size;
 #else
@@ -944,10 +946,17 @@ mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
     pkg->old_root_pa = old_root_pa;
 
     aarch64_user_install_mm(aarch64_user_image_mm(pkg->image));
+#ifdef OS01_SELFTEST
+    exec_retire_test_record(tsk, EXEC_SWITCH, (uintptr_t)old_root_pa,
+                            (uintptr_t)aarch64_user_vm_read_ttbr0());
+#endif
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-    aarch64_user_mig_note_exec_commit(
-        tsk, old_root_pa, aarch64_user_image_root_pa(pkg->image),
-        tsk->allowed_cpus, tsk->allowed_cpus);
+    {
+        uint64_t mask = tsk->allowed_cpus.bits ? tsk->allowed_cpus.bits[0] : 0;
+        aarch64_user_mig_note_exec_commit(
+            tsk, old_root_pa, aarch64_user_image_root_pa(pkg->image),
+            mask, mask);
+    }
 #endif
 
     owner->image = pkg->image;
@@ -994,11 +1003,14 @@ static void aarch64_user_task_exit(uint64_t status)
     task_t *t = arch_current_task();
     struct aarch64_user_task *owner = t->thread->user_task;
 
+    exec_retire_a64_on_exit_lock(t);
+
     /* Switch back to the kernel root and detach both mm and owner under
      * task_list_lock with IRQs masked: any concurrent task_mm_get_by_pid
      * reader either pinned old_mm before this window or sees NULL after. */
     arch_local_irq_disable();
     mm_t *old_mm = NULL;
+    uintptr_t old_root = 0;
     files_t *fs = NULL;
     {
         uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
@@ -1006,7 +1018,12 @@ static void aarch64_user_task_exit(uint64_t status)
         old_mm = t->mm;
         if (old_mm == &init_mm)
             old_mm = NULL;
+        old_root = old_mm ? (uintptr_t)old_mm->pgdir : 0;
         t->mm = NULL;
+#ifdef OS01_SELFTEST
+        exec_retire_test_record(t, EXIT_SWITCH, old_root,
+                                (uintptr_t)aarch64_user_vm_read_ttbr0());
+#endif
         if (owner) {
             memset(&owner->vm, 0, sizeof(owner->vm));
             owner->tpidr_el0 = 0;
@@ -1026,6 +1043,8 @@ static void aarch64_user_task_exit(uint64_t status)
     if (fs)
         files_unpin(fs);
     mm_put(old_mm);
+    if (old_mm)
+        exec_retire_test_record(t, OWNER_PUT, old_root, 0);
     if (owner)
         kfree(owner);
     arch_local_irq_disable();

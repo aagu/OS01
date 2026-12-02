@@ -96,6 +96,7 @@ void test_dup_dup2(void);
 void test_environ_mutation(void);
 void test_exec_hostile_argv(void);
 void test_exec_hostile_envp(void);
+void test_exec_replace(void);
 void test_ext2_write(void);
 void test_fcntl(void);
 void test_float_precision(void);

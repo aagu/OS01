@@ -34,6 +34,7 @@
 #include <kernel.h>
 #include <arch/x86_64/vmm.h>
 #include <arch/x86_64/vma.h>
+#include <selftest/exec.h>
 
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR / stack window
 #include <arch/x86_64/aslr.h>
@@ -921,6 +922,15 @@ mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
     tsk->thread->cr3 = (uint64_t)image->new_mm->pgdir;
     arch_switch_mm(image->new_mm->pgdir);
     x86_install_current_user_fs(tsk->thread, image->elf_img.fs_base);
+#ifdef OS01_SELFTEST
+    {
+        uint64_t hw_cr3 = 0;
+        __asm__ __volatile__("mov %%cr3, %0" : "=r"(hw_cr3));
+        exec_retire_test_record(tsk, EXEC_SWITCH,
+                                (uintptr_t)(old_mm ? old_mm->pgdir : NULL),
+                                (uintptr_t)hw_cr3);
+    }
+#endif
 
     for (int sig = 1; sig < NSIG; sig++)
         tsk->sighand[sig].sa_handler = SIG_DFL;
