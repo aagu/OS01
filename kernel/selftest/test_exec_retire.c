@@ -335,20 +335,35 @@ static int er_proc_read_once(uint32_t type, int64_t pid, char *buf,
     return rc;
 }
 
+static bool er_status_has_line(const char *status_buf, const char *line)
+{
+    size_t len = strlen(line);
+    const char *p = status_buf;
+    while (p && *p) {
+        if (strncmp(p, line, len) == 0)
+            return true;
+        const char *nl = strchr(p, '\n');
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    return false;
+}
+
 static bool er_status_matches(const char *status_buf, int64_t pid,
                               uint64_t birth_id, const char *comm)
 {
     char line[128];
-    if (!strstr(status_buf, "State:\tZ\n"))
+    if (!er_status_has_line(status_buf, "State:\tZ\n"))
         return false;
     snprintf(line, sizeof(line), "Pid:\t%lu\n", (unsigned long)pid);
-    if (!strstr(status_buf, line))
+    if (!er_status_has_line(status_buf, line))
         return false;
     snprintf(line, sizeof(line), "BirthId:\t%lu\n", (unsigned long)birth_id);
-    if (!strstr(status_buf, line))
+    if (!er_status_has_line(status_buf, line))
         return false;
     snprintf(line, sizeof(line), "Name:\t%s\n", comm);
-    if (!strstr(status_buf, line))
+    if (!er_status_has_line(status_buf, line))
         return false;
     return true;
 }
@@ -401,6 +416,38 @@ static bool er_verify_retired_snapshots(int64_t pid, uint64_t birth_id,
     }
     if (freed_count(pid, birth_id) != 0) {
         serial_printk("[selftest] exec_retire: premature task_freed before wait\n");
+        return false;
+    }
+    return true;
+}
+
+static bool er_verify_reaped_and_release(int64_t pid, uint64_t birth_id,
+                                         uintptr_t old_root,
+                                         mm_t **pinned_old_p)
+{
+    if (!er_wait_freed(pid, birth_id)) {
+        serial_printk("[selftest] exec_retire: task_freed count != 1\n");
+        return false;
+    }
+
+    size_t dead_len = 0;
+    int dead_rc = er_proc_read_once(PROCFS_TYPE_STATUS, pid, g_snap_cur,
+                                    sizeof(g_snap_cur), &dead_len);
+    if (dead_rc != -ENOENT) {
+        serial_printk("[selftest] exec_retire: expected -ENOENT after reap, got %d\n",
+                      dead_rc);
+        return false;
+    }
+
+    if (rec_count(-1, FINAL_RELEASE, old_root) != 0U) {
+        serial_printk("[selftest] exec_retire: premature FINAL_RELEASE before mm_put\n");
+        return false;
+    }
+
+    mm_put(*pinned_old_p);
+    *pinned_old_p = NULL;
+    if (rec_count(-1, FINAL_RELEASE, old_root) != 1U) {
+        serial_printk("[selftest] exec_retire: FINAL_RELEASE != 1 after mm_put\n");
         return false;
     }
     return true;
@@ -681,31 +728,8 @@ static int run_x86_smp_exit_subtest(void)
     }
     reaped = true;
 
-    if (!er_wait_freed(pid, birth_id)) {
-        serial_printk("[selftest] exec_retire(smp-exit): task_freed count != 1\n");
+    if (!er_verify_reaped_and_release(pid, birth_id, old_root, &pinned_old))
         goto out;
-    }
-
-    size_t dead_len = 0;
-    int dead_rc = er_proc_read_once(PROCFS_TYPE_STATUS, pid, g_snap_cur,
-                                    sizeof(g_snap_cur), &dead_len);
-    if (dead_rc != -ENOENT) {
-        serial_printk("[selftest] exec_retire(smp-exit): expected -ENOENT after reap, got %d\n",
-                      dead_rc);
-        goto out;
-    }
-
-    if (rec_count(-1, FINAL_RELEASE, old_root) != 0U) {
-        serial_printk("[selftest] exec_retire(smp-exit): premature FINAL_RELEASE before mm_put\n");
-        goto out;
-    }
-
-    mm_put(pinned_old);
-    pinned_old = NULL;
-    if (rec_count(-1, FINAL_RELEASE, old_root) != 1U) {
-        serial_printk("[selftest] exec_retire(smp-exit): FINAL_RELEASE != 1 after mm_put\n");
-        goto out;
-    }
 
     rc = 0;
 
@@ -1492,31 +1516,8 @@ static int run_a64_exit_retire_test(void)
 
     __atomic_store_n(&g_ex_wait_release, 1, __ATOMIC_RELEASE);
 
-    if (!er_wait_freed(cpid, cbirth)) {
-        log_err("[exec_retire] a64 smp task_freed count != 1\n");
+    if (!er_verify_reaped_and_release(cpid, cbirth, old_root, &pinned_old))
         goto out;
-    }
-
-    size_t dead_len = 0;
-    int dead_rc = er_proc_read_once(PROCFS_TYPE_STATUS, cpid, g_snap_cur,
-                                    sizeof(g_snap_cur), &dead_len);
-    if (dead_rc != -ENOENT) {
-        log_err("[exec_retire] a64 expected -ENOENT after reap, got %d\n",
-                dead_rc);
-        goto out;
-    }
-
-    if (rec_count(-1, FINAL_RELEASE, old_root) != 0U) {
-        log_err("[exec_retire] a64 premature FINAL_RELEASE before mm_put\n");
-        goto out;
-    }
-
-    mm_put(pinned_old);
-    pinned_old = NULL;
-    if (rec_count(-1, FINAL_RELEASE, old_root) != 1U) {
-        log_err("[exec_retire] a64 FINAL_RELEASE != 1 after mm_put\n");
-        goto out;
-    }
 
     __atomic_store_n(&g_ex_detach_stop, 1, __ATOMIC_RELEASE);
     if (!wait_flag(&g_ex_detach_helper_done)) {
