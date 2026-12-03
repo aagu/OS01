@@ -40,7 +40,7 @@
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
 | 网络栈接入（`OS01_HAS_NET` 0→1） | ① lwIP 纳入 aarch64 profile ② virtio-net 传输层（现为 x86 PCI legacy IO-port，需 MMIO transport 或先抽公共 virtio 核心）③ 翻门解锁 `kernel/fs/file.c` 的 4 处 FD_SOCKET 块与 13 项 socket syscall 隐藏 | 独立 |
-| 输入设备 | **大部分已闭环（2026-11-28）**——xHCI Boot HID 已跨架构，aarch64 无条件注册 `/dev/keyboard` 与 `/dev/mouse`；**USB 设备节点面已补齐（2026-11-29）**——`OS01_HAS_USB=1` 已在 aarch64 翻开，`driver/usb_devfs.c` 进入 aarch64 源表，`/dev/usb` 属性树与用户态 `/bin/lsusb` 两架构齐平（证据：`qemutests/aarch64_pcie_test.py` 的 `usb-devfs` 检查）。**剩余**：① **无 aarch64 HID E2E 证据**——`test-aarch64-usb-hid` 已就位但未进 CI、无实跑产物 ② 若改走 virtio-input 路线需新写生产者（全树无 virtio-input 代码） | 独立 |
+| 输入设备 | **xHCI Boot HID 已闭环（2026-12-03）**——xHCI Boot HID 已跨架构，aarch64 无条件注册 `/dev/keyboard` 与 `/dev/mouse`，`OS01_HAS_USB=1` 已翻开，`/dev/usb` 与 `/bin/lsusb` 两架构齐平，`test-aarch64-usb-hid` 已实跑通过（`case=direct smp=1 result=PASS errors=0`）并接入 CI `full-matrix`。**剩余**：若改走 virtio-input 路线需新写生产者（全树无 virtio-input 代码） | 独立 |
 | PCIe 总线二期 | 一期已闭环。**剩余**：① Type 1 桥（`pcie-root-port`）INTx swizzle ② Dragon Q8B ACPI `MCFG` 接入 ③ 更多 PCIe 驱动跨架构（`virtio-pci` 未接）与 **`dma-ranges` 翻译**（全树零命中）。**RPi5 `brcm,bcm2712-pcie` RC 间接配置与 Outbound ATU 已闭环**（真机实测通过） | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **25 个 x86-only 套件**全部未解禁；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 20 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` 16 项 + `test-contract`。**`systest` 已接入**（UP `--cpus 1`：`total=122 passed=121 failed=0 skipped=1`）；**SMP `--cpus 2` 下 `poll` 偶发挂起待排查**；其余套件逐个跟进 | 无硬前置 |
 

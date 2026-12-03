@@ -463,6 +463,9 @@ jobs:
       - name: AArch64 boot stage contracts
         run: make PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
 
+      - name: AArch64 USB HID E2E
+        run: make PROFILE=aarch64-clang test-aarch64-usb-hid
+
       - name: Upload run logs
         if: always()
         uses: actions/upload-artifact@v4
