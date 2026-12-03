@@ -38,6 +38,7 @@ REPO = Path(__file__).resolve().parent.parent
 PUBLIC_HEADERS = [
     "vmm", "memory", "vma", "uaccess",
     "user_vm_range", "user_vm_fault", "user_vm_cow", "user_vm_heap",
+    "user_stack",
 ]
 
 # Names that must not be visible after including only the public
@@ -168,6 +169,21 @@ uintptr_t check_probe(void) {{ return (uintptr_t)sizeof(&syscall_check_user_rang
 int type_probe(void) {{ return (int)sizeof(vma_t); }}
 """, expect_ok=True,
        what="public surface: copy_*_ft_res / syscall_check_user_range / vma_t")
+
+    # 4b. Positive: the shared product stack capacity stays equivalent to
+    #     512 x 4 KiB leaves, and the bounded writer is part of the public
+    #     surface (User VM 3 Task 1).
+    tu("positive_user_stack_capacity", f"""{include_lines}
+#include <stdint.h>
+_Static_assert(USER_PRODUCT_STACK_BYTES == 512u * 4096u,
+               "product stack capacity must be 512 x 4 KiB");
+_Static_assert(USER_PRODUCT_STACK_BYTES ==
+               (uint64_t)USER_PRODUCT_STACK_PAGES * 4096u,
+               "capacity and leaf count must agree");
+_Static_assert(VMA_STACK == 0x400, "stack VMA type must stay 0x400");
+int stack_probe(void) {{ return (int)sizeof(&user_stack_write); }}
+""", expect_ok=True,
+       what="public surface: product stack capacity == 512 x 4 KiB")
 
     if failures:
         print(f"mm-header-boundary[{args.arch}]: {len(failures)} failure(s)")

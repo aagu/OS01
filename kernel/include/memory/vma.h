@@ -42,6 +42,11 @@ typedef struct mm_struct mm_t;
                             // mode at mmap time.  mprotect may never
                             // widen past it across splits, fork, fd
                             // close or permission downgrades.
+#define VMA_STACK     0x400  // the unique user stack VMA — private anonymous
+                            // RW/NX, committed eagerly as resident 4 KiB
+                            // leaves; one per mm.  Ordinary mmap/fault
+                            // policy excludes it even though it also
+                            // carries VMA_ANON.
 
 // ── PROT_* constants (kernel-accessible copy of libc mman.h) ─
 #define PROT_NONE  0x0

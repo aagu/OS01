@@ -5973,6 +5973,19 @@
       "source": "hosttests/cases/test_user_resident.c"
     },
     {
+      "id": "test_user_stack_writer",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.user_stack.writer"
+      ],
+      "link": "user-stack-writer",
+      "source": "hosttests/cases/test_user_stack_writer.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_user_vm",
       "layer": "host",

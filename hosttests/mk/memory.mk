@@ -1506,3 +1506,21 @@ LINK_GROUP_user-vm-range := \
 	$(TEST_BLD)/shared_backing_production.o \
 	$(TEST_BLD)/user_resident_production.o \
 	$(TEST_BLD)/user_vm_runtime.o
+
+# ── Bounded user stack writer (User VM 3 Task 1) ──────────────
+# The REAL shared TU, compiled with ARCH_PAGE_OFFSET=0 so a fixture
+# "physical" address is the host address of a page image and the
+# production Phy_To_Virt() collapses to the identity map.
+USER_STACK_HOST_CFLAGS := $(HOST_CFLAGS) -DARCH_PAGE_OFFSET=0 \
+                          $(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/user_stack_production.o: $(TESTS_DIR)/kernel/memory/user_stack.c \
+		$(TESTS_DIR)/kernel/include/memory/user_stack.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TESTS_DIR)/kernel/include/memory/memory.h \
+		$(TESTS_DIR)/kernel/include/memory/pmm.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_STACK_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_user-stack-writer = $(USER_STACK_HOST_CFLAGS)
+LINK_GROUP_user-stack-writer := $(TEST_BLD)/user_stack_production.o
