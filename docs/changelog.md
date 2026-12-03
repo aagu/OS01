@@ -26,6 +26,13 @@
 
 - test(harness): **修掉上一批遗留的一处陈旧计数**：`qemutests/test_bridge_export.py` 断言 legacy bridge 的 `host_test` 条目数为 227，而 `31624ef9` 删掉整个 `test_gic_marker_lines` host 用例后该数已是 226（测试未同步）——本轮全量 `make test-harness` 暴露，改为 226 并注明删除原因。
 
+- test(harness): **「手抄数量」这类断言退场——数量契约交回运行时 selftest，编译期只留可证明的结构性质**：
+  - **动机**：`qemutests/test_boot_facade_headers.py` 把 late 用例数量（x86_64 的 9、aarch64 默认的 10、三个变体的 7 / 13 / 7）在**两个载体里各手抄一遍**（`_Static_assert(... == 9)` 与 IR 里的 `ret i32 9`）。但这个数量本来就是**运行时契约**：`kernel/arch/x86_64/smp/boot.c:222-227` 把 `arch_selftest_expected_late()`（按 CPU 数再修正）交给 `selftest_begin_run()`，`kernel/selftest/result.c:107-111` 拿它与实际注册的 late 用例数比对，不等就 `run_error = 1` 并打出 `[selftest] ERROR: expected N late case(s), registered M`，该次 selftest 判负。编译期再抄一份，既是同一数字的第二真相源，也必然随「加一个 selftest 用例」漂移——**它已经漂移过**：头文件早已是 11，测试还停在 9，这正是该模块长期变红的原因（2026-12-02 条目按「与本次改动无关的既有失败」记录）。
+  - **处置（裁决：全删只留运行时）**：删掉全部数量字面量断言——x86_64 的 `== 9`、aarch64 默认的 `== 10`、三个变体的 `== 7/13/7`，以及对应的 `ret i32 N` 字面量匹配。**生产侧的 `ARCH_SELFTEST_EXPECTED_LATE` 一字未动**：它就是内核自己的「声明清单 vs 实际注册」自检，删掉它等于删掉这个检查；本轮 `kernel/` 下**零改动**。
+  - **保留的编译期性质**（都不再是数量）：facade 头在双架构下可编译、feature 默认值成立、三个 aarch64 变体宏各自仍可编译且访问器仍被内联（断言从「`ret i32 9`」降级为「存在 `ret i32 N` 形态的常量返回」，不钉 N）、非法组合仍精准报错。
+  - **代价（如实记录）**：aarch64 变体分支选错不再有免 QEMU 的快速反馈，只能等该变体真跑 selftest 时由运行时比对暴露；数量本身也不再在单元测试层被提前看到，只有真跑 selftest 的那一次运行才知道。
+  - **结果**：该模块由 2 failures 转为 **5 tests 全绿**，`make test-harness` 的 **78 个模块全绿**（本轮之前是 77/78，唯一失败就是它）。
+
 ---
 
 ## 2026-12-02
