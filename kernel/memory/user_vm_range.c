@@ -148,17 +148,22 @@ int user_vm_edit_prepare(struct user_vm_edit *edit)
     return 0;
 }
 
-void user_vm_edit_cancel(struct user_vm_edit *edit)
+static void free_spares(struct user_vm_edit *edit)
 {
-    if (!edit)
-        return;
-
     for (int i = 0; i < 2; i++) {
         if (edit->spare[i]) {
             kfree(edit->spare[i]);
             edit->spare[i] = NULL;
         }
     }
+}
+
+void user_vm_edit_cancel(struct user_vm_edit *edit)
+{
+    if (!edit)
+        return;
+
+    free_spares(edit);
     edit->prepared = false;
     edit->checked = false;
 }
@@ -213,12 +218,7 @@ static void commit_remove_or_replace(struct user_vm_edit *edit, list_t *retired)
         interior->vm_end = interior_start;
     }
 
-    for (int i = 0; i < 2; i++) {
-        if (edit->spare[i]) {
-            kfree(edit->spare[i]);
-            edit->spare[i] = NULL;
-        }
-    }
+    free_spares(edit);
 }
 
 static void commit_protect(struct user_vm_edit *edit)
@@ -281,12 +281,7 @@ static void commit_protect(struct user_vm_edit *edit)
     if (ops->protect)
         ops->protect(edit->ctx, start, end, edit->prot);
 
-    for (int i = 0; i < 2; i++) {
-        if (edit->spare[i]) {
-            kfree(edit->spare[i]);
-            edit->spare[i] = NULL;
-        }
-    }
+    free_spares(edit);
 }
 
 void user_vm_edit_commit(struct user_vm_edit *edit, list_t *retired)

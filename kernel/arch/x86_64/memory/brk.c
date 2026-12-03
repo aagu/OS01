@@ -101,9 +101,20 @@ struct x86_heap_grow_log {
     int count;
 };
 
+static vma_t *x86_heap_ensure_vma(struct x86_heap_ctx *ctx)
+{
+    if (!ctx->heap_vma) {
+        ctx->heap_vma = vm_area_find_heap(ctx->mm);
+        if (ctx->heap_vma)
+            ctx->page_prot = x86_vma_pte_flags(ctx->heap_vma->vm_flags);
+    }
+    return ctx->heap_vma;
+}
+
 static int x86_heap_alloc_log(void *ctxp, uint64_t pages, void **log_out)
 {
-    (void)ctxp;
+    if (!x86_heap_ensure_vma((struct x86_heap_ctx *)ctxp))
+        return -ENOMEM;
     struct x86_heap_grow_log *log = kmalloc(sizeof(*log));
     if (!log)
         return -ENOMEM;
@@ -197,6 +208,8 @@ static int x86_heap_install_tail_cow(void *ctxp, uint64_t tail_va,
                                      const struct user_vm_cow *staged)
 {
     struct x86_heap_ctx *ctx = (struct x86_heap_ctx *)ctxp;
+    if (!x86_heap_ensure_vma(ctx))
+        return -ENOMEM;
     uint64_t *pte = vmm_pt_walk(ctx->pgd, tail_va, 0, 0);
     if (!pte || !(*pte & PAGE_VALID))
         return -EFAULT;
@@ -226,13 +239,14 @@ static void x86_heap_withdraw_suffix(void *ctxp, uint64_t drop_start,
                                      uint64_t drop_end)
 {
     struct x86_heap_ctx *ctx = (struct x86_heap_ctx *)ctxp;
+    vma_t *heap_vma = x86_heap_ensure_vma(ctx);
     struct user_resident_leaf batch[32];
     uint64_t va = drop_start;
     while (va < drop_end) {
         int n = 0;
         for (; va < drop_end && n < 32; va += PAGE_4K_SIZE) {
             struct user_resident_leaf leaf = {0};
-            if (x86_user_resident_take(ctx->pgd, va, ctx->heap_vma,
+            if (x86_user_resident_take(ctx->pgd, va, heap_vma,
                                        &leaf, NULL) < 0)
                 x86_user_resident_invariant("brk shrink: take failed");
             if (leaf.state != USER_RESIDENT_ABSENT)
@@ -278,18 +292,10 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
 
     spin_lock(&mm->lock);
 
-    vma_t *heap_vma = vm_area_find_heap(mm);
-    if (!heap_vma) {
-        spin_unlock(&mm->lock);
-        return -ENOMEM;
-    }
-
     uint64_t old_end = mm->end_brk;
     struct x86_heap_ctx ctx = {
         .mm = mm,
         .pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir),
-        .page_prot = x86_vma_pte_flags(heap_vma->vm_flags),
-        .heap_vma = heap_vma,
     };
 
     int rc = user_vm_heap_resize(mm, requested, result, &x86_heap_ops, &ctx);

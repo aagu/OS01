@@ -3784,6 +3784,7 @@ TEST_FUNC(test_private_fault_offset_alignment_and_overflow)
 
     assert_eq(-EFAULT, user_vm_fault(mm, BASE + 0x11000, false));
     assert_eq(0, g_private_vfs_reads);
+    assert_eq(UINT64_MAX, g_private_last_read_off);
     assert_eq(0, user_vm_test_leaf_state(BASE + 0x11000));
 
     user_vm_test_set_vfs_read(NULL);

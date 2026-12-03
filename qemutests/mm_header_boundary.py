@@ -35,7 +35,10 @@ REPO = Path(__file__).resolve().parent.parent
 
 # The public memory headers whose boundary this case pins (Task 3
 # appended memory/uaccess.h with its own probes).
-PUBLIC_HEADERS = ["vmm", "memory", "vma", "uaccess"]
+PUBLIC_HEADERS = [
+    "vmm", "memory", "vma", "uaccess",
+    "user_vm_range", "user_vm_fault", "user_vm_cow", "user_vm_heap",
+]
 
 # Names that must not be visible after including only the public
 # headers.  Macros are checked with #ifdef/#error (compile must

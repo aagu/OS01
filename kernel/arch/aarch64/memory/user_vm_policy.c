@@ -214,7 +214,7 @@ void aarch64_user_vm_free_vmas(mm_t *mm)
     }
 }
 
-static void resident_verify(mm_t *mm, uint64_t *root, user_vm_page_t *r)
+static void resident_verify(uint64_t *root, user_vm_page_t *r)
 {
     struct user_vm_leaf leaf;
     int rc = arch_user_vm_query(root, r->va, &leaf);
@@ -719,7 +719,7 @@ static void a64_heap_zero_tail_bytes(void *ctxp, uint64_t tail_va,
     user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
     if (!tail)
         return;
-    resident_verify(ctx->mm, ctx->root, tail);
+    resident_verify(ctx->root, tail);
     memset((unsigned char *)Phy_To_Virt(tail->pa) + keep_bytes, 0,
            (size_t)((uint64_t)PAGE_4K_SIZE - keep_bytes));
 }
@@ -789,7 +789,7 @@ static int a64_edit_check_range(void *ctxp, enum user_vm_edit_kind kind,
         user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
         if (r->va < start) continue;
         if (r->va >= end) break;
-        resident_verify(ctx->mm, ctx->root, r);
+        resident_verify(ctx->root, r);
     }
     return 0;
 }
