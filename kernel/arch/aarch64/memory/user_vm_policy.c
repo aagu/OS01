@@ -36,6 +36,7 @@
 #include <memory/shared_backing.h>  /* inode MAP_SHARED object registry */
 #include <memory/slab.h>        /* kmalloc / kfree */
 #include <memory/user_resident.h>
+#include <memory/user_vm_range.h>
 #include <arch/aarch64/user_elf.h>     /* aarch64_elf_clean_code_page / sync_icache */
 #include <arch/aarch64/user_vm_leaf.h>    /* leaf adapter (arch_user_vm_*) */
 #include <arch/aarch64/user_vm_policy.h>  /* this TU's policy API */
@@ -105,17 +106,6 @@ static vma_t *first_overlap(mm_t *mm, uint64_t start, uint64_t end)
         return v;
     }
     return NULL;
-}
-
-static vma_t *last_overlap(mm_t *mm, uint64_t start, uint64_t end)
-{
-    vma_t *last = NULL;
-    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
-        vma_t *v = container_of(p, vma_t, list);
-        if (v->vm_start >= end) break;
-        if (v->vm_end > start) last = v;
-    }
-    return last;
 }
 
 static bool range_free(mm_t *mm, uint64_t start, uint64_t end)
@@ -511,23 +501,6 @@ static int authorize_absent(mm_t *mm, uint64_t va, bool write,
 
 /* ── VMA split ─────────────────────────────────────────────────── */
 
-/* Split v at `at` using the caller's preallocated right node.  The
- * caller has already verified `v->vm_start < at < v->vm_end`. */
-static void split_policy_vma(mm_t *mm, vma_t *v, uint64_t at, vma_t *right)
-{
-    list_init(&right->list);
-    right->vm_start     = at;
-    right->vm_end       = v->vm_end;
-    right->vm_flags     = v->vm_flags;
-    right->vm_pgoff     = v->vm_pgoff +
-        ((at - v->vm_start) >> PAGE_4K_SHIFT);
-    right->vm_file      = v->vm_file;
-    right->vm_shared_backing = v->vm_shared_backing;
-    aarch64_user_vm_vma_get_refs(right);   /* each fragment holds refs */
-    v->vm_end = at;
-    vm_area_insert_sorted(mm, right);
-}
-
 /* ── init / destroy ────────────────────────────────────────────── */
 
 int user_vm_init_heap(mm_t *mm, uint64_t heap_base)
@@ -742,6 +715,129 @@ int64_t user_vm_brk(mm_t *mm, uint64_t addr)
     heap->vm_end = aligned_new;
     return (int64_t)addr;
 }
+
+/* ── Shared VMA range edit callbacks ───────────────────────────── */
+
+struct a64_vm_edit_ctx {
+    mm_t *mm;
+    uint64_t *root;
+    list_t *cursor;
+    uint64_t prot;
+};
+
+static int a64_edit_check_range(void *ctxp, enum user_vm_edit_kind kind,
+                                uint64_t start, uint64_t end)
+{
+    (void)kind;
+    struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
+    for (list_t *lp = ctx->mm->resident_list.next; lp; lp = lp->next) {
+        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
+        if (r->va < start) continue;
+        if (r->va >= end) break;
+        resident_verify(ctx->mm, ctx->root, r);
+    }
+    return 0;
+}
+
+static int a64_edit_check_vma(void *ctxp, enum user_vm_edit_kind kind,
+                              const vma_t *vma, uint64_t prot)
+{
+    (void)ctxp;
+    if (kind == USER_VM_REPLACE) {
+        if (!policy_vma_is_mmap(vma))
+            return -EINVAL;
+        return 0;
+    }
+    if (kind == USER_VM_PROTECT) {
+        if (!policy_vma_is_mmap(vma))
+            return -ENOMEM;
+        if ((prot & VMA_PROT_WRITE) && (vma->vm_flags & VMA_SHARED) &&
+            vma->vm_shared_backing && !(vma->vm_flags & VMA_SHARED_MAYWRITE))
+            return -EACCES;
+        return 0;
+    }
+    return 0;
+}
+
+static bool a64_edit_advance_split_offset(void *ctxp, const vma_t *vma)
+{
+    (void)ctxp;
+    return vma->vm_file != NULL || vma->vm_shared_backing != NULL;
+}
+
+static void a64_edit_withdraw(void *ctxp, const vma_t *old,
+                              uint64_t lo, uint64_t hi)
+{
+    (void)old;
+    struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
+    while (ctx->cursor) {
+        user_vm_page_t *r = container_of(ctx->cursor, user_vm_page_t, list);
+        if (r->va >= hi)
+            break;
+        list_t *next = ctx->cursor->next;
+        if (r->va >= lo)
+            resident_remove_leaf(ctx->mm, r, ctx->root);
+        ctx->cursor = next;
+    }
+}
+
+static void a64_edit_removed(void *ctxp, enum user_vm_edit_kind kind,
+                             const vma_t *old, uint64_t lo, uint64_t hi)
+{
+    (void)ctxp;
+    if (kind == USER_VM_REMOVE && old->vm_shared_backing &&
+        (old->vm_flags & VMA_SHARED_MAYWRITE) && old->vm_file) {
+        uint64_t idx_lo = 0, idx_hi = 0;
+        if (user_vm_vma_index(old, lo, &idx_lo) == 0 &&
+            user_vm_vma_index(old, hi, &idx_hi) == 0 &&
+            idx_lo < idx_hi) {
+            shared_backing_writeback_range(old->vm_shared_backing,
+                                           idx_lo, idx_hi);
+        }
+    }
+}
+
+static void a64_edit_protect(void *ctxp, uint64_t start, uint64_t end,
+                             uint64_t new_flags)
+{
+    (void)new_flags;
+    struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
+    uint32_t logical = target_vm(ctx->prot);
+    bool need_icache_sync = false;
+
+    for (list_t *lp = ctx->mm->resident_list.next; lp; lp = lp->next) {
+        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
+        if (r->va < start) continue;
+        if (r->va >= end) break;
+
+        uint32_t hw = logical;
+        if (r->share == USER_VM_PAGE_SHARED && ctx->prot != PROT_NONE &&
+            (ctx->prot & PROT_WRITE))
+            hw = VM_USER_RO | VM_NO_EXEC;
+
+        uint32_t old_vm = 0;
+        if (arch_vmm_update_4k(ctx->root, r->pa, r->va, hw,
+                               NULL, &old_vm) != 0)
+            arch_user_vm_invariant("mprotect leaf update failed");
+        if (!(hw & VM_NO_EXEC) && (old_vm & VM_NO_EXEC)) {
+            aarch64_elf_clean_code_page(
+                (const unsigned char *)Phy_To_Virt(r->pa));
+            need_icache_sync = true;
+        }
+        r->logical = logical;
+    }
+    if (need_icache_sync)
+        aarch64_elf_sync_icache();
+}
+
+static const struct user_vm_edit_ops a64_vm_edit_ops = {
+    .check_range = a64_edit_check_range,
+    .check_vma = a64_edit_check_vma,
+    .advance_split_offset = a64_edit_advance_split_offset,
+    .withdraw = a64_edit_withdraw,
+    .protect = a64_edit_protect,
+    .removed = a64_edit_removed,
+};
 
 /* ── mmap ──────────────────────────────────────────────────────── */
 
@@ -993,6 +1089,44 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
         cand = cursor;
     }
 
+    if (!fixed) {
+        vma_t *v = kmalloc(sizeof(*v));
+        if (!v) {
+            mmap_release_transient(file_node, backing);
+            MMAP_RETURN(-ENOMEM);
+        }
+        list_init(&v->list);
+        v->vm_start     = cand;
+        v->vm_end       = cand + alen;
+        v->vm_flags     = vma_flags |
+                          (file_backed ? 0 : VMA_ANON) |
+                          (shared_map ? VMA_SHARED : 0) |
+                          (shared_map && maywrite ? VMA_SHARED_MAYWRITE : 0);
+        v->vm_pgoff     = file_backed ? (off >> PAGE_4K_SHIFT) : 0;
+        v->vm_file      = file_node;            /* the VMA owns the reference */
+        v->vm_shared_backing = backing;         /* and the object reference */
+        vm_area_insert_sorted(mm, v);
+        MMAP_RETURN((int64_t)cand);
+    }
+
+    /* ── MAP_FIXED replace transaction ────────────────────────────
+     * Check all overlapping VMA types first, then allocate the
+     * replacement VMA, then prepare any retained-fragment node. */
+    uint64_t end = cand + alen;
+    struct a64_vm_edit_ctx ectx = {
+        .mm = mm,
+        .root = aarch64_user_vm_root_va(mm),
+        .cursor = mm->resident_list.next,
+        .prot = 0,
+    };
+    struct user_vm_edit edit;
+    int erc = user_vm_edit_check(mm, cand, end, USER_VM_REPLACE, 0,
+                                 &a64_vm_edit_ops, &ectx, &edit);
+    if (erc != 0) {
+        mmap_release_transient(file_node, backing);
+        MMAP_RETURN(erc);
+    }
+
     vma_t *v = kmalloc(sizeof(*v));
     if (!v) {
         mmap_release_transient(file_node, backing);
@@ -1000,7 +1134,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     }
     list_init(&v->list);
     v->vm_start     = cand;
-    v->vm_end       = cand + alen;
+    v->vm_end       = end;
     v->vm_flags     = vma_flags |
                       (file_backed ? 0 : VMA_ANON) |
                       (shared_map ? VMA_SHARED : 0) |
@@ -1009,99 +1143,19 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     v->vm_file      = file_node;            /* the VMA owns the reference */
     v->vm_shared_backing = backing;         /* and the object reference */
 
-    if (!fixed) {
-        vm_area_insert_sorted(mm, v);
-        MMAP_RETURN((int64_t)cand);
-    }
-
-    /* ── MAP_FIXED replace transaction ────────────────────────────
-     * Mirrors user_vm_munmap: preallocate the two split nodes
-     * together with the new VMA node, then commit — after the
-     * preallocation nothing below can fail with -ENOMEM, so the
-     * caller never observes a half-released window.  The new mapping's
-     * node and object references were taken above, so a replace that
-     * overlaps the SAME object never loses its cached pages. */
-    uint64_t end = cand + alen;
-    vma_t *first = first_overlap(mm, cand, end);
-    vma_t *last  = last_overlap(mm, cand, end);
-    bool need_start = first && first->vm_start < cand;
-    bool need_end   = last && last->vm_end > end;
-    int need = (need_start ? 1 : 0) + (need_end ? 1 : 0);
-
-    vma_t *split[2] = { NULL, NULL };
-    for (int i = 0; i < need; i++) {
-        split[i] = kmalloc(sizeof(vma_t));
-        if (!split[i]) {
-            for (int j = 0; j < i; j++)
-                kfree(split[j]);
-            kfree(v);
-            mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-ENOMEM);
-        }
-    }
-
-    /* Policy guard: only mmap-window VMAs may be replaced (heap, IO
-     * and image metadata live outside the window; the guard is
-     * defense against a future VMA kind entering it).  Holes inside
-     * the fixed range are legal; the walk covers the WHOLE overlap
-     * span — a lookup-based walk would stop at the first hole and let
-     * the commit below destroy a VMA the guard never saw (final
-     * review 2026-11-19). */
-    for (list_t *gp = mm->vma_list.next; gp != &mm->vma_list;
-         gp = gp->next) {
-        vma_t *o = container_of(gp, vma_t, list);
-        if (o->vm_end <= cand)
-            continue;
-        if (o->vm_start >= end)
-            break;
-        if (!policy_vma_is_mmap(o)) {
-            for (int j = 0; j < need; j++)
-                kfree(split[j]);
-            kfree(v);
+    erc = user_vm_edit_prepare(&edit);
+    if (erc != 0) {
+        kfree(v);
         mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-EINVAL);
-        }
+        MMAP_RETURN(erc);
     }
 
-    uint64_t *root = aarch64_user_vm_root_va(mm);
-    for (list_t *lp = mm->resident_list.next; lp; lp = lp->next) {
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va < cand) continue;
-        if (r->va >= end) break;
-        resident_verify(mm, root, r);
-    }
-
-    /* Commit: leaves first (mirrors munmap), then the VMA surgery. */
-    list_t *lp = mm->resident_list.next;
-    while (lp) {
-        list_t *next = lp->next;
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va >= cand && r->va < end)
-            resident_remove_leaf(mm, r, root);
-        lp = next;
-    }
-
-    int si = 0;
-    first = first_overlap(mm, cand, end);
-    if (first && first->vm_start < cand)
-        split_policy_vma(mm, first, cand, split[si++]);
-    last = last_overlap(mm, cand, end);
-    if (last && last->vm_end > end)
-        split_policy_vma(mm, last, end, split[si++]);
-
-    lp = mm->vma_list.next;
-    while (lp != &mm->vma_list) {
-        list_t *next = lp->next;
-        vma_t *o = container_of(lp, vma_t, list);
-        if (o->vm_end > cand && o->vm_start < end) {
-            aarch64_user_vm_vma_put_refs(o);
-            vm_area_unlink(o);
-            kfree(o);
-        }
-        lp = next;
-    }
-
+    list_t retired;
+    list_init(&retired);
+    ectx.cursor = mm->resident_list.next;
+    user_vm_edit_commit(&edit, &retired);
     vm_area_insert_sorted(mm, v);
+    user_vm_retired_put(&retired);
     MMAP_RETURN((int64_t)cand);
 
 #undef MMAP_RETURN
@@ -1130,110 +1184,23 @@ int64_t user_vm_mprotect(mm_t *mm, uint64_t addr, uint64_t len,
     if (rc)
         return rc;
 
-    /* Shared-file ceiling (inode MAP_SHARED): a request that adds
-     * write permission is validated against EVERY covered VMA before
-     * any split allocation or leaf change — one segment without the
-     * recorded maximum-write permission refuses the whole range
-     * atomically. */
-    if (new_flags & VMA_PROT_WRITE) {
-        uint64_t cp = addr;
-        while (cp < end) {
-            vma_t *v = vm_area_lookup(mm, cp);
-            if (!v || !policy_vma_is_mmap(v) || v->vm_end <= cp)
-                return -ENOMEM;
-            if ((v->vm_flags & VMA_SHARED) && v->vm_shared_backing &&
-                !(v->vm_flags & VMA_SHARED_MAYWRITE))
-                return -EACCES;
-            cp = v->vm_end;
-        }
-    }
+    struct a64_vm_edit_ctx ectx = {
+        .mm = mm,
+        .root = aarch64_user_vm_root_va(mm),
+        .cursor = mm->resident_list.next,
+        .prot = prot,
+    };
+    struct user_vm_edit edit;
+    rc = user_vm_edit_check(mm, addr, end, USER_VM_PROTECT, new_flags,
+                            &a64_vm_edit_ops, &ectx, &edit);
+    if (rc != 0)
+        return rc;
 
-    /* Preflight: the whole range must be covered contiguously by
-     * anonymous mmap VMAs (holes are -ENOMEM). */
-    uint64_t p = addr;
-    while (p < end) {
-        vma_t *v = vm_area_lookup(mm, p);
-        if (!v || !policy_vma_is_mmap(v) || v->vm_end <= p)
-            return -ENOMEM;
-        p = v->vm_end;
-    }
+    rc = user_vm_edit_prepare(&edit);
+    if (rc != 0)
+        return rc;
 
-    vma_t *first = first_overlap(mm, addr, end);
-    vma_t *last  = last_overlap(mm, addr, end);
-    if (!first || !last)
-        return -ENOMEM;
-
-    bool need_start = first->vm_start < addr;
-    bool need_end   = last->vm_end > end;
-    int need = (need_start ? 1 : 0) + (need_end ? 1 : 0);
-
-    vma_t *split[2] = { NULL, NULL };
-    for (int i = 0; i < need; i++) {
-        split[i] = kmalloc(sizeof(vma_t));
-        if (!split[i]) {
-            for (int j = 0; j < i; j++)
-                kfree(split[j]);
-            return -ENOMEM;
-        }
-    }
-
-    /* Every resident record inside the range must already agree with
-     * its leaf before the first mutation. */
-    uint64_t *root = aarch64_user_vm_root_va(mm);
-    for (list_t *lp = mm->resident_list.next; lp; lp = lp->next) {
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va < addr) continue;
-        if (r->va >= end) break;
-        resident_verify(mm, root, r);
-    }
-
-    /* Commit. */
-    int si = 0;
-    if (need_start)
-        split_policy_vma(mm, first, addr, split[si++]);
-    last = last_overlap(mm, addr, end);
-    if (need_end)
-        split_policy_vma(mm, last, end, split[si++]);
-
-    for (list_t *lp = mm->vma_list.next; lp != &mm->vma_list;
-         lp = lp->next) {
-        vma_t *v = container_of(lp, vma_t, list);
-        if (v->vm_end <= addr) continue;
-        if (v->vm_start >= end) break;
-        v->vm_flags &= ~(uint64_t)USER_VM_PROT_MASK;
-        v->vm_flags |= new_flags;
-    }
-
-    /* The logical permission is committed with the VMA: a PROT_NONE
-     * request keeps the PA in a stash, a read-only request is RO/NX,
-     * and a restored write permission on a still-shared page keeps the
-     * hardware RO/NX — the first real write does the COW.  A private
-     * page takes the requested hardware word directly. */
-    uint32_t logical = target_vm(prot);
-    bool need_icache_sync = false;
-    for (list_t *lp = mm->resident_list.next; lp; lp = lp->next) {
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va < addr) continue;
-        if (r->va >= end) break;
-
-        uint32_t hw = logical;
-        if (r->share == USER_VM_PAGE_SHARED && prot != PROT_NONE &&
-            (prot & PROT_WRITE))
-            hw = VM_USER_RO | VM_NO_EXEC;
-
-        uint32_t old_vm = 0;
-        if (arch_vmm_update_4k(root, r->pa, r->va, hw,
-                               NULL, &old_vm) != 0)
-            arch_user_vm_invariant("mprotect leaf update failed");
-        if (!(hw & VM_NO_EXEC) && (old_vm & VM_NO_EXEC)) {
-            aarch64_elf_clean_code_page(
-                (const unsigned char *)Phy_To_Virt(r->pa));
-            need_icache_sync = true;
-        }
-        r->logical = logical;
-    }
-    if (need_icache_sync)
-        aarch64_elf_sync_icache();
+    user_vm_edit_commit(&edit, NULL);
     return 0;
 }
 
@@ -1254,68 +1221,27 @@ int64_t user_vm_munmap(mm_t *mm, uint64_t addr, uint64_t len)
         return -EINVAL;
     uint64_t end = addr + alen;
 
-    vma_t *first = first_overlap(mm, addr, end);
-    vma_t *last  = last_overlap(mm, addr, end);
+    struct a64_vm_edit_ctx ectx = {
+        .mm = mm,
+        .root = aarch64_user_vm_root_va(mm),
+        .cursor = mm->resident_list.next,
+        .prot = 0,
+    };
+    struct user_vm_edit edit;
+    int rc = user_vm_edit_check(mm, addr, end, USER_VM_REMOVE, 0,
+                                &a64_vm_edit_ops, &ectx, &edit);
+    if (rc != 0)
+        return rc;
 
-    bool need_start = first && first->vm_start < addr;
-    bool need_end   = last && last->vm_end > end;
-    int need = (need_start ? 1 : 0) + (need_end ? 1 : 0);
+    rc = user_vm_edit_prepare(&edit);
+    if (rc != 0)
+        return rc;
 
-    vma_t *split[2] = { NULL, NULL };
-    for (int i = 0; i < need; i++) {
-        split[i] = kmalloc(sizeof(vma_t));
-        if (!split[i]) {
-            for (int j = 0; j < i; j++)
-                kfree(split[j]);
-            return -ENOMEM;
-        }
-    }
-
-    uint64_t *root = aarch64_user_vm_root_va(mm);
-    for (list_t *lp = mm->resident_list.next; lp; lp = lp->next) {
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va < addr) continue;
-        if (r->va >= end) break;
-        resident_verify(mm, root, r);
-    }
-
-    /* Commit leaves first: the VMA split preallocation is already
-     * done, so nothing below can fail with -ENOMEM. */
-    list_t *lp = mm->resident_list.next;
-    while (lp) {
-        list_t *next = lp->next;
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va >= addr && r->va < end)
-            resident_remove_leaf(mm, r, root);
-        lp = next;
-    }
-
-    int si = 0;
-    first = first_overlap(mm, addr, end);
-    if (first && first->vm_start < addr)
-        split_policy_vma(mm, first, addr, split[si++]);
-    last = last_overlap(mm, addr, end);
-    if (last && last->vm_end > end)
-        split_policy_vma(mm, last, end, split[si++]);
-
-    lp = mm->vma_list.next;
-    while (lp != &mm->vma_list) {
-        list_t *next = lp->next;
-        vma_t *v = container_of(lp, vma_t, list);
-        if (v->vm_end > addr && v->vm_start < end) {
-            if (v->vm_shared_backing &&
-                (v->vm_flags & VMA_SHARED_MAYWRITE) && v->vm_file) {
-                uint64_t pages = (v->vm_end - v->vm_start) >> PAGE_4K_SHIFT;
-                shared_backing_writeback_range(v->vm_shared_backing,
-                                               v->vm_pgoff,
-                                               v->vm_pgoff + pages);
-            }
-            aarch64_user_vm_vma_put_refs(v);
-            vm_area_unlink(v);
-            kfree(v);
-        }
-        lp = next;
-    }
+    list_t retired;
+    list_init(&retired);
+    ectx.cursor = mm->resident_list.next;
+    user_vm_edit_commit(&edit, &retired);
+    user_vm_retired_put(&retired);
     return 0;
 }
 

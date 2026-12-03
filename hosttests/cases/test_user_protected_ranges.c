@@ -843,7 +843,7 @@ static void test_wiring_order_in_vma_c(void)
     /* do_munmap: predicate before the prepare/commit transaction. */
     const char *fn = strstr(src, "int64_t do_munmap(uint64_t addr");
     assert_not_null(fn);
-    const char *txn = find_from(fn, end, "prepare_unmap_locked(");
+    const char *txn = find_from(fn, end, "user_vm_edit_check(");
     assert_not_null(txn);
     const char *chk = find_from(fn, txn, "mm_user_range_protected(");
     assert_not_null(chk);
@@ -852,7 +852,7 @@ static void test_wiring_order_in_vma_c(void)
      * the device callback invocation. */
     fn = strstr(src, "int64_t do_mmap(uint64_t addr");
     assert_not_null(fn);
-    const char *fixed_prep = find_from(fn, end, "prepare_unmap_locked(");
+    const char *fixed_prep = find_from(fn, end, "user_vm_edit_check(");
     assert_not_null(fixed_prep);
     chk = find_from(fn, fixed_prep, "mm_user_range_protected(");
     assert_not_null(chk);

@@ -5988,6 +5988,19 @@
       }
     },
     {
+      "id": "test_user_vm_range",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.user_vm.range_edit"
+      ],
+      "link": "user-vm-range",
+      "source": "hosttests/cases/test_user_vm_range.c"
+    },
+    {
       "id": "test_user_write_cow",
       "layer": "host",
       "subsystem": "memory",

@@ -18,6 +18,7 @@
 #include <memory/vm_area.h>     // shared list primitives
 #include <memory/vm_device.h>   // enum vm_device_cache
 #include <memory/shared_backing.h>
+#include <memory/user_vm_range.h>
 #include <fs/file.h>            // files_get_file / files_put_file
 #include <arch/spinlock.h>      // mm->lock
 #include <arch/x86_64/pte.h>    // PAGE_* hardware bits, x86_pte_4k_*
@@ -167,23 +168,31 @@ static void unmap_vma_leaves(uint64_t *root, const vma_t *vma,
         x86_user_resident_finish(&batch[i]);
 }
 
-// prepare_unmap_locked — all fallible work for one munmap/MAP_FIXED
-// range, before the first visible change.  Returns the preallocated
-// right-hand boundary node this commit needs (NULL when no VMA is
-// split in the middle), or a negative errno with *right untouched.
-//
-// Rejections:
-//   - a retained file fragment whose existing offset window cannot be
-//     represented in uint64_t (spec: only *retained* fragments matter);
-//   - a partially covered user 2 MiB block (borrowed huge PMD);
-//   - -ENOMEM when the one possible new node cannot be allocated.
-static int prepare_unmap_locked(mm_t *mm, uint64_t start, uint64_t end,
-                                vma_t **right)
-{
-    *right = NULL;
+struct x86_vm_edit_ctx {
+    mm_t *mm;
+    uint64_t start;
+    uint64_t end;
+};
 
-    // 2 MiB blocks must be covered completely: taking part of
-    // a stack/device huge leaf is not a supported edit.
+static bool vma_file_window_valid(const vma_t *v)
+{
+    if (!v->vm_file)
+        return true;
+    if (v->vm_pgoff > (UINT64_MAX >> PAGE_4K_SHIFT))
+        return false;
+    uint64_t off = v->vm_pgoff << PAGE_4K_SHIFT;
+    uint64_t len = v->vm_end - v->vm_start;
+    return off <= UINT64_MAX - len;
+}
+
+static int x86_edit_check_range(void *ctxp, enum user_vm_edit_kind kind,
+                                uint64_t start, uint64_t end)
+{
+    if (kind == USER_VM_PROTECT)
+        return 0;
+
+    struct x86_vm_edit_ctx *ctx = (struct x86_vm_edit_ctx *)ctxp;
+    mm_t *mm = ctx->mm;
     uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
     for (uint64_t block = start & PAGE_2M_MASK; block < end;
          block += PAGE_2M_SIZE) {
@@ -195,100 +204,113 @@ static int prepare_unmap_locked(mm_t *mm, uint64_t start, uint64_t end,
             continue;
         if (start > leaf.va || end < leaf.va + leaf.span)
             return -EINVAL;     // partial coverage of a 2 MiB block
-        // A fully covered block can only be withdrawn by ONE VMA
-        // fragment enclosing it.  If a VMA boundary falls inside the
-        // block, unmap_vma_leaves would leave the huge translation
-        // live while the VMA metadata retires -> reject up front.
         vma_t *owner = vm_area_lookup(mm, leaf.va);
         if (!owner || owner->vm_start > leaf.va ||
             owner->vm_end < leaf.va + leaf.span)
             return -EINVAL;
     }
-
-    bool need_right = false;
-    list_t *pos = mm->vma_list.next;
-    while (pos != &mm->vma_list) {
-        vma_t *v = container_of(pos, vma_t, list);
-        if (v->vm_end <= start) { pos = pos->next; continue; }
-        if (v->vm_start >= end) break;
-
-        bool full = (start <= v->vm_start && end >= v->vm_end);
-        if (!full) {
-            // At least one fragment (left or right) is retained.
-            if (v->vm_file && !vma_file_window_valid(v))
-                return -EINVAL;
-            if (start > v->vm_start && end < v->vm_end)
-                need_right = true;      // interior hole: one new node
-        }
-        pos = pos->next;
-    }
-
-    if (need_right) {
-        *right = (vma_t *)kmalloc(sizeof(vma_t));
-        if (!*right)
-            return -ENOMEM;
-    }
     return 0;
 }
 
-// commit_unmap_locked — no failure paths.  Leaves are withdrawn (and
-// reclaimed after their sync) before the VMA metadata is adjusted.
-// Fully covered nodes are unlinked into `retired`; their file
-// references are dropped by the caller after mm->lock is released.
-// The one new right-hand node is inserted as the last commit step.
-static void commit_unmap_locked(mm_t *mm, uint64_t start, uint64_t end,
-                                vma_t *right, list_t *retired)
+static int x86_edit_check_vma(void *ctxp, enum user_vm_edit_kind kind,
+                              const vma_t *vma, uint64_t prot)
 {
-    uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
-    vma_t *interior = NULL;
-    uint64_t interior_start = 0, interior_end = 0;
+    struct x86_vm_edit_ctx *ctx = (struct x86_vm_edit_ctx *)ctxp;
+    if (kind == USER_VM_PROTECT) {
+        if (vma->vm_flags & VMA_IO)
+            return -EPERM;
+        if ((vma->vm_flags & VMA_SHARED) && vma->vm_shared_backing &&
+            (prot & VMA_PROT_WRITE) &&
+            !(vma->vm_flags & VMA_SHARED_MAYWRITE))
+            return -EACCES;
+        if ((vma->vm_start < ctx->start || vma->vm_end > ctx->end) &&
+            vma->vm_file && !vma_file_window_valid(vma))
+            return -EINVAL;
+        return 0;
+    }
 
-    list_t *pos = mm->vma_list.next;
-    while (pos != &mm->vma_list) {
+    bool full = (ctx->start <= vma->vm_start && ctx->end >= vma->vm_end);
+    if (!full && vma->vm_file && !vma_file_window_valid(vma))
+        return -EINVAL;
+    return 0;
+}
+
+static bool x86_edit_advance_split_offset(void *ctxp, const vma_t *vma)
+{
+    (void)ctxp;
+    return vma->vm_file != NULL || vma->vm_shared_backing != NULL;
+}
+
+static void x86_edit_withdraw(void *ctxp, const vma_t *old,
+                              uint64_t lo, uint64_t hi)
+{
+    struct x86_vm_edit_ctx *ctx = (struct x86_vm_edit_ctx *)ctxp;
+    uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)ctx->mm->pgdir);
+    unmap_vma_leaves(root, (vma_t *)old, lo, hi);
+}
+
+static void x86_edit_protect(void *ctxp, uint64_t start, uint64_t end,
+                             uint64_t new_vm_flags)
+{
+    struct x86_vm_edit_ctx *ctx = (struct x86_vm_edit_ctx *)ctxp;
+    mm_t *mm = ctx->mm;
+    uint64_t *user_pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
+    uint64_t new_page_prot = x86_vma_pte_flags(new_vm_flags);
+
+    for (list_t *pos = mm->vma_list.next; pos != &mm->vma_list;
+         pos = pos->next) {
         vma_t *v = container_of(pos, vma_t, list);
-        pos = pos->next;
         if (v->vm_end <= start) continue;
         if (v->vm_start >= end) break;
 
-        uint64_t u_start = (start > v->vm_start) ? start : v->vm_start;
-        uint64_t u_end   = (end   < v->vm_end)   ? end   : v->vm_end;
+        for (uint64_t va = v->vm_start; va < v->vm_end;
+             va += PAGE_4K_SIZE) {
+            uint64_t *pte = vmm_pt_walk(user_pgd, va, 0, 0);
+            if (!pte) continue;
+            if (!(*pte & (PAGE_VALID | PAGE_PROTNONE))) continue;
 
-        unmap_vma_leaves(root, v, u_start, u_end);
+            uint64_t phys = x86_pte_4k_pa(*pte);
+            uint64_t cache = x86_pte_4k_flags(*pte) &
+                             (PAGE_CACHE_DISABLE | PAGE_WRITE_THROUGH |
+                              PAGE_PAT_4K);
 
-        if (u_start <= v->vm_start && u_end >= v->vm_end) {
-            // Fully covered: retire the node (released after unlock).
-            vm_area_unlink(v);
-            list_add_to_before(retired, &v->list);
-        } else if (u_start > v->vm_start && u_end < v->vm_end) {
-            interior = v;
-            interior_start = u_start;
-            interior_end = u_end;
-        } else if (u_start > v->vm_start) {
-            v->vm_end = u_start;            // left truncation
-        } else {
-            // Right truncation: the retained segment now starts at
-            // u_end, so its file offset advances with it.
-            v->vm_pgoff += (u_end - v->vm_start) >> PAGE_4K_SHIFT;
-            v->vm_start = u_end;
+            if (new_vm_flags == 0) {
+                uint64_t stash = phys | PAGE_USER | PAGE_PROTNONE | cache;
+                if (*pte & PAGE_COW)
+                    stash |= PAGE_COW;
+                *pte = stash;
+            } else if (*pte & PAGE_COW) {
+                *pte = x86_pte_4k_make(
+                    phys, (new_page_prot & ~PAGE_WRITE) | PAGE_COW | cache);
+            } else {
+                if (v->vm_shared_backing &&
+                    ((*pte & PAGE_DIRTY) || (new_vm_flags & VMA_PROT_WRITE))) {
+                    uint64_t idx = v->vm_pgoff +
+                                   ((va - v->vm_start) >> PAGE_4K_SHIFT);
+                    shared_backing_mark_dirty(v->vm_shared_backing, idx);
+                }
+                *pte = x86_pte_4k_make(phys, new_page_prot | cache);
+            }
         }
     }
 
-    if (interior) {
-        // split_vma_locked turns the original node into the left
-        // fragment and appends the right fragment; trim the hole.
-        split_vma_locked(mm, interior, interior_end, right);
-        interior->vm_end = interior_start;
-    } else if (right) {
-        kfree(right);       // defensive: preparer said no split
-    }
+    flush_tlb();
 }
+
+static const struct user_vm_edit_ops x86_vm_edit_ops = {
+    .check_range = x86_edit_check_range,
+    .check_vma = x86_edit_check_vma,
+    .advance_split_offset = x86_edit_advance_split_offset,
+    .withdraw = x86_edit_withdraw,
+    .protect = x86_edit_protect,
+};
 
 // Release VMA nodes retired by a commit.  Must run with no lock held:
 // vfs_node_put may block in VFS eviction.
 static void release_retired_vmas(list_t *retired)
 {
-    while (!list_is_empty(retired)) {
-        vma_t *v = container_of(retired->next, vma_t, list);
+    for (list_t *pos = retired->next; pos != retired; pos = pos->next) {
+        vma_t *v = container_of(pos, vma_t, list);
         if (v->vm_shared_backing && (v->vm_flags & VMA_SHARED_MAYWRITE) &&
             v->vm_file) {
             uint64_t pages = (v->vm_end - v->vm_start) >> PAGE_4K_SHIFT;
@@ -296,8 +318,8 @@ static void release_retired_vmas(list_t *retired)
                                            v->vm_pgoff,
                                            v->vm_pgoff + pages);
         }
-        x86_vma_destroy_node(v);
     }
+    user_vm_retired_put(retired);
 }
 
 static inline uint64_t mmap_effective_limit(uint64_t addr_limit)
@@ -336,8 +358,15 @@ int64_t do_munmap(uint64_t addr, uint64_t length)
     mm_t *mm = current->mm;
     spin_lock(&mm->lock);
 
-    vma_t *right = NULL;
-    int rc = prepare_unmap_locked(mm, addr, end, &right);
+    struct x86_vm_edit_ctx ectx = { .mm = mm, .start = addr, .end = end };
+    struct user_vm_edit edit;
+    int rc = user_vm_edit_check(mm, addr, end, USER_VM_REMOVE, 0,
+                                &x86_vm_edit_ops, &ectx, &edit);
+    if (rc != 0) {
+        spin_unlock(&mm->lock);
+        return rc;
+    }
+    rc = user_vm_edit_prepare(&edit);
     if (rc != 0) {
         spin_unlock(&mm->lock);
         return rc;
@@ -345,7 +374,7 @@ int64_t do_munmap(uint64_t addr, uint64_t length)
 
     list_t retired;
     list_init(&retired);
-    commit_unmap_locked(mm, addr, end, right, &retired);
+    user_vm_edit_commit(&edit, &retired);
     spin_unlock(&mm->lock);
 
     release_retired_vmas(&retired);
@@ -427,8 +456,15 @@ static int mmap_dev_commit(void *ctxp, uint64_t first_pa,
     }
 
     // Boundary node + retained-file-window validation.
-    vma_t *right = NULL;
-    int rc = prepare_unmap_locked(mm, start, end, &right);
+    struct x86_vm_edit_ctx ectx = { .mm = mm, .start = start, .end = end };
+    struct user_vm_edit edit;
+    int rc = user_vm_edit_check(mm, start, end, USER_VM_REPLACE, 0,
+                                &x86_vm_edit_ops, &ectx, &edit);
+    if (rc != 0) {
+        spin_unlock(&mm->lock);
+        return rc;
+    }
+    rc = user_vm_edit_prepare(&edit);
     if (rc != 0) {
         spin_unlock(&mm->lock);
         return rc;
@@ -437,7 +473,7 @@ static int mmap_dev_commit(void *ctxp, uint64_t first_pa,
     // Every table the replacement needs, before the first leaf moves.
     rc = x86_vmm_prepare_4k_range(root, start, end);
     if (rc != 0) {
-        if (right) kfree(right);
+        user_vm_edit_cancel(&edit);
         spin_unlock(&mm->lock);
         return rc;
     }
@@ -445,7 +481,7 @@ static int mmap_dev_commit(void *ctxp, uint64_t first_pa,
     // Withdraw old leaves (owned pages are reclaimed after their
     // sync; VMA_IO leaves are borrowed and only withdrawn), adjust or
     // retire the old VMAs, and insert the residual right node.
-    commit_unmap_locked(mm, start, end, right, &ctx->retired);
+    user_vm_edit_commit(&edit, &ctx->retired);
 
     // Install the device leaves.  The prepared tables make this
     // allocation-free; the old mapping is already fully withdrawn.
@@ -735,9 +771,21 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         }
     }
 
-    vma_t *right = NULL;
+    struct x86_vm_edit_ctx ectx = {
+        .mm = mm, .start = addr, .end = addr + length
+    };
+    struct user_vm_edit edit;
     if (flags & MAP_FIXED) {
-        rc = prepare_unmap_locked(mm, addr, addr + length, &right);
+        rc = user_vm_edit_check(mm, addr, addr + length, USER_VM_REPLACE, 0,
+                                &x86_vm_edit_ops, &ectx, &edit);
+        if (rc != 0) {
+            spin_unlock(&mm->lock);
+            if (backing) shared_backing_put(backing);
+            if (file_node) vfs_node_put(file_node);
+            if (file) files_put_file(file);
+            return rc;
+        }
+        rc = user_vm_edit_prepare(&edit);
         if (rc != 0) {
             spin_unlock(&mm->lock);
             if (backing) shared_backing_put(backing);
@@ -749,7 +797,8 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
 
     vma_t *vma = (vma_t *)kmalloc(sizeof(vma_t));
     if (!vma) {
-        if (right) kfree(right);
+        if (flags & MAP_FIXED)
+            user_vm_edit_cancel(&edit);
         spin_unlock(&mm->lock);
         if (backing) shared_backing_put(backing);
         if (file_node) vfs_node_put(file_node);
@@ -760,7 +809,7 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     list_t retired;
     list_init(&retired);
     if (flags & MAP_FIXED)
-        commit_unmap_locked(mm, addr, addr + length, right, &retired);
+        user_vm_edit_commit(&edit, &retired);
 
     list_init(&vma->list);
     vma->vm_start     = addr;
@@ -777,50 +826,6 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     if (file) files_put_file(file);
     return (int64_t)addr;
 }
-// ── do_mprotect helpers ───────────────────────────────────────
-
-// A file-backed VMA's offset window must be representable in uint64_t
-// before the mapping is split: the right segment derives its pgoff
-// from the original start, and the demand-fault path turns that pgoff
-// back into a byte offset.
-static bool vma_file_window_valid(const vma_t *v)
-{
-    if (!v->vm_file)
-        return true;
-    if (v->vm_pgoff > (UINT64_MAX >> PAGE_4K_SHIFT))
-        return false;
-    uint64_t off = v->vm_pgoff << PAGE_4K_SHIFT;
-    uint64_t len = v->vm_end - v->vm_start;
-    return off <= UINT64_MAX - len;
-}
-
-// Split `left` at `at` (left->vm_start < at < left->vm_end).
-// `right` is preallocated by the caller; on success it joins mm and
-// owns one file reference.  This routine allocates nothing and cannot
-// fail, so the caller may run both boundary splits only AFTER every
-// fallible preparation step succeeded.
-static void split_vma_locked(mm_t *mm, vma_t *left, uint64_t at,
-                             vma_t *right)
-{
-    /* Field-for-field copy: vm_shared_backing propagates from the
-     * left fragment (always NULL on x86 — every construction site
-     * initialises it; see vma.h's invariant). */
-    memcpy(right, left, sizeof(vma_t));
-    list_init(&right->list);
-    right->vm_start = at;
-    right->vm_end   = left->vm_end;
-    if (left->vm_file || left->vm_shared_backing) {
-        right->vm_pgoff = left->vm_pgoff +
-                          ((at - left->vm_start) >> PAGE_4K_SHIFT);
-    }
-    if (right->vm_file)
-        vfs_node_get(right->vm_file);
-    if (right->vm_shared_backing)
-        shared_backing_get(right->vm_shared_backing);
-    left->vm_end = at;
-    vm_area_insert_sorted(mm, right);
-}
-
 // ── do_mprotect ───────────────────────────────────────────────
 // Half-open range [addr, addr+length).  Only VMAs/leaves inside the
 // range change; interior boundaries are split so neighbours keep
@@ -828,12 +833,6 @@ static void split_vma_locked(mm_t *mm, vma_t *left, uint64_t at,
 // coverage, node allocation, file-window validation) precedes the
 // first visible modification, so a failure leaves VMA nodes, file
 // references, PTEs, PAs, COW counts and contents untouched.
-//
-// COW leaves keep their PA and COW marker.  A logical write grant
-// still leaves the shared leaf hardware read-only: the first write
-// takes the existing #PF (or kernel write-preparation) privatization
-// path.  mprotect itself never allocates a private copy and never
-// drops a COW reference.
 int64_t do_mprotect(uint64_t addr, uint64_t length, uint64_t prot)
 {
     // ── Argument validation (no mutation before all pass) ──
@@ -865,148 +864,26 @@ int64_t do_mprotect(uint64_t addr, uint64_t length, uint64_t prot)
     uint64_t new_vm_flags;
     int rc = prot_to_vma_flags(prot, &new_vm_flags);
     if (rc) return rc;
-    /* The leaf word for every resident leaf of the range.  The cache
-     * bits and COW state of each old leaf are overlaid in place below
-     * (PTE permissions plan: mprotect keeps cache attributes). */
-    uint64_t new_page_prot = x86_vma_pte_flags(new_vm_flags);
 
     mm_t *mm = current->mm;
     spin_lock(&mm->lock);
 
-    // Pre-scan: verify no holes and no VMA_IO across the whole target
-    // range before modifying any VMA or PTE.
-    uint64_t scan_addr = addr;
-    list_t *scan_pos = mm->vma_list.next;
-    while (scan_pos != &mm->vma_list) {
-        vma_t *v = container_of(scan_pos, vma_t, list);
-        if (v->vm_end <= scan_addr) { scan_pos = scan_pos->next; continue; }
-        if (v->vm_start >= end) break;
-        if (v->vm_start > scan_addr) {
-            spin_unlock(&mm->lock);
-            return -ENOMEM;
-        }
-        if (v->vm_flags & VMA_IO) {
-            spin_unlock(&mm->lock);
-            return -EPERM;
-        }
-        if ((v->vm_flags & VMA_SHARED) && v->vm_shared_backing &&
-            (new_vm_flags & VMA_PROT_WRITE) &&
-            !(v->vm_flags & VMA_SHARED_MAYWRITE)) {
-            spin_unlock(&mm->lock);
-            return -EACCES;
-        }
-        scan_addr = v->vm_end;
-        if (scan_addr >= end) break;
-        scan_pos = scan_pos->next;
-    }
-    if (scan_addr < end) {
+    struct x86_vm_edit_ctx ectx = { .mm = mm, .start = addr, .end = end };
+    struct user_vm_edit edit;
+    rc = user_vm_edit_check(mm, addr, end, USER_VM_PROTECT, new_vm_flags,
+                            &x86_vm_edit_ops, &ectx, &edit);
+    if (rc != 0) {
         spin_unlock(&mm->lock);
-        return -ENOMEM;
+        return rc;
     }
 
-    // ── Fallible preparation (nothing visible yet) ──
-    // At most two new boundary nodes.  A node holding both requested
-    // boundaries is split at addr first; the resulting right segment
-    // is then split again at end.
-    vma_t *first = vm_area_lookup(mm, addr);
-    vma_t *last  = vm_area_lookup(mm, end - 1);
-    bool need_start = first && first->vm_start < addr;
-    bool need_end   = last && last->vm_end > end;
-
-    // Existing file mappings must have a representable offset window
-    // before they can be split.  A node that owns both boundaries is
-    // validated once by each condition (harmless duplicate).
-    if (need_start && !vma_file_window_valid(first)) {
+    rc = user_vm_edit_prepare(&edit);
+    if (rc != 0) {
         spin_unlock(&mm->lock);
-        return -EINVAL;
-    }
-    if (need_end && !vma_file_window_valid(last)) {
-        spin_unlock(&mm->lock);
-        return -EINVAL;
+        return rc;
     }
 
-    vma_t *start_node = need_start ? (vma_t *)kmalloc(sizeof(vma_t)) : NULL;
-    if (need_start && !start_node) {
-        spin_unlock(&mm->lock);
-        return -ENOMEM;
-    }
-    vma_t *end_node = need_end ? (vma_t *)kmalloc(sizeof(vma_t)) : NULL;
-    if (need_end && !end_node) {
-        if (start_node) kfree(start_node);
-        spin_unlock(&mm->lock);
-        return -ENOMEM;
-    }
-
-    // ── Commit: splits, then VMA/PTE permissions ──
-    if (need_start)
-        split_vma_locked(mm, first, addr, start_node);
-    if (need_end) {
-        vma_t *tail = vm_area_lookup(mm, end - 1);
-        if (tail && tail->vm_end > end)
-            split_vma_locked(mm, tail, end, end_node);
-        else
-            kfree(end_node);     // defensive: coverage scan said otherwise
-    }
-
-    uint64_t *user_pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
-
-    list_t *pos = mm->vma_list.next;
-    while (pos != &mm->vma_list) {
-        vma_t *v = container_of(pos, vma_t, list);
-        pos = pos->next;
-        if (v->vm_end <= addr)  continue;
-        if (v->vm_start >= end) break;
-
-        // The boundary splits above guarantee every overlapping VMA
-        // now lies entirely inside [addr, end).
-        v->vm_flags &= ~(VMA_PROT_READ | VMA_PROT_WRITE | VMA_PROT_EXEC);
-        v->vm_flags |= new_vm_flags;
-
-        for (uint64_t va = v->vm_start; va < v->vm_end;
-             va += PAGE_4K_SIZE) {
-            uint64_t *pte = vmm_pt_walk(user_pgd, va, 0, 0);
-            if (!pte) continue;                      // empty slot stays empty
-            if (!(*pte & (PAGE_VALID | PAGE_PROTNONE))) continue;
-
-            uint64_t phys = x86_pte_4k_pa(*pte);
-            /* Preserve the leaf's cache attributes across the
-             * permission update, the stash and the restore alike
-             * (PTE permissions plan: mprotect keeps cache bits). */
-            uint64_t cache = x86_pte_4k_flags(*pte) &
-                             (PAGE_CACHE_DISABLE | PAGE_WRITE_THROUGH |
-                              PAGE_PAT_4K);
-
-            if (prot == PROT_NONE) {
-                // Stash the PA for later restore.  Keep the COW
-                // marker, the cache bits and our reference — no
-                // private copy here.
-                uint64_t stash = phys | PAGE_USER | PAGE_PROTNONE | cache;
-                if (*pte & PAGE_COW)
-                    stash |= PAGE_COW;
-                *pte = stash;
-            } else if (*pte & PAGE_COW) {
-                // Shared leaf: keep COW and force hardware read-only,
-                // regardless of the logical write grant.  The first
-                // write privatizes through the #PF path.
-                *pte = x86_pte_4k_make(
-                    phys, (new_page_prot & ~PAGE_WRITE) | PAGE_COW | cache);
-            } else {
-                if (v->vm_shared_backing &&
-                    ((*pte & PAGE_DIRTY) || (new_vm_flags & VMA_PROT_WRITE))) {
-                    uint64_t idx = v->vm_pgoff +
-                                   ((va - v->vm_start) >> PAGE_4K_SHIFT);
-                    shared_backing_mark_dirty(v->vm_shared_backing, idx);
-                }
-                *pte = x86_pte_4k_make(phys, new_page_prot | cache);
-            }
-        }
-    }
-
-    // Synchronize before releasing mm->lock: all PTE writes are
-    // visible and stale translations are gone before the new VMA
-    // permissions can be observed.
-    flush_tlb();
-
+    user_vm_edit_commit(&edit, NULL);
     spin_unlock(&mm->lock);
     return 0;
 }

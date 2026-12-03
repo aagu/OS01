@@ -300,6 +300,12 @@ $(TEST_BLD)/test_user_resident.o: $(TEST_CASES)/test_user_resident.c
 $(TEST_BLD)/test_user_resident.elf: $(TEST_BLD)/test_user_resident.o $(LINK_GROUP_user-resident)
 	$(HOST_CC) $(LINK_LDFLAGS_user-resident) -o $@ $^
 
+$(TEST_BLD)/test_user_vm_range.o: $(TEST_CASES)/test_user_vm_range.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-vm-range)),$(LINK_CFLAGS_user-vm-range),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_user_vm_range.elf: $(TEST_BLD)/test_user_vm_range.o $(LINK_GROUP_user-vm-range)
+	$(HOST_CC) $(LINK_LDFLAGS_user-vm-range) -o $@ $^
+
 $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-gate-migration)),$(LINK_CFLAGS_vmm-gate-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

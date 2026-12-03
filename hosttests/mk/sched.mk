@@ -276,6 +276,14 @@ $(TEST_BLD)/vm_area_lifecycle_production.o: $(TESTS_DIR)/kernel/memory/vm_area.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/user_vm_range_lifecycle_production.o: $(TESTS_DIR)/kernel/memory/user_vm_range.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_range.h \
+		$(TESTS_DIR)/kernel/include/memory/vm_area.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TEST_MOCK)/lifecycle/lifecycle_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) -c $< -o $@
+
 # mm_alloc moved out of vma.c (aarch64 M4 user-mm plan Task 1) — the
 # lifecycle suite links the production mm.c object so the mm_t lifecycle
 # stays covered by the same harness.
@@ -302,6 +310,7 @@ $(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lif
 		$(TEST_BLD)/mmap_lifecycle_production.o \
 		$(TEST_BLD)/vma_production.o \
 		$(TEST_BLD)/vm_area_lifecycle_production.o \
+		$(TEST_BLD)/user_vm_range_lifecycle_production.o \
 		$(TEST_BLD)/mm_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/lifecycle_stubs.o

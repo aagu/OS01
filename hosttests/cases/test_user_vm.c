@@ -2234,9 +2234,9 @@ TEST_FUNC(test_mmap_fixed_split_node_failure_changes_nothing)
     assert_eq((int64_t)BASE,
               test_mmap_call(mm, 0, 0x3000, PROT_RW, MAP_ANON_PRIVATE));
 
-    /* The middle-page replace needs two split nodes + one new VMA
-     * node; failing any preallocation must leave the old mapping
-     * intact (no half-released window). */
+    /* The middle-page replace needs one new VMA node + one right
+     * retained node; failing either preallocation must leave the old
+     * mapping intact (no half-released window). */
     user_vm_test_fail_node_after(0);
     assert_eq(-ENOMEM,
               test_mmap_call(mm, BASE + 0x1000, 0x1000, PROT_READ,
@@ -2247,7 +2247,7 @@ TEST_FUNC(test_mmap_fixed_split_node_failure_changes_nothing)
     assert_eq(BASE + 0x3000, whole->vm_end);
     assert_true((whole->vm_flags & VMA_PROT_WRITE) != 0);
 
-    user_vm_test_fail_node_after(2);
+    user_vm_test_fail_node_after(1);
     assert_eq(-ENOMEM,
               test_mmap_call(mm, BASE + 0x1000, 0x1000, PROT_READ,
                              MAP_ANON_PRIVATE | MAP_FIXED));
@@ -2494,7 +2494,11 @@ TEST_FUNC(test_mmap_fixed_guard_across_hole_rejects_device_overlap)
 
     uint64_t fargs[6] = { BASE, 0x3000, PROT_RW,
                           MAP_ANON_PRIVATE | MAP_FIXED };
+    int allocs_before = user_vm_test_node_allocs();
+    user_vm_test_fail_node_after(0);
     assert_eq(-EINVAL, user_vm_mmap(mm, fargs));
+    assert_eq(allocs_before, user_vm_test_node_allocs());
+    user_vm_test_fail_node_after(-1);
 
     /* Both original mappings intact. */
     assert_eq(3, vma_count(mm));
@@ -3260,10 +3264,9 @@ TEST_FUNC(test_shared_vma_retire)
                                            B + PAGE_4K_SIZE));
     assert_eq(0xD1, *(const unsigned char *)Phy_To_Virt(pa1));
 
-    /* Split-preparation failure: the new VMA is allocated, the split
-     * node is not — the fixed replace aborts with the old VA, PA and
-     * data untouched. */
-    user_vm_test_fail_node_after(1);
+    /* Replacement-VMA allocation failure on boundary trim: the replace
+     * aborts with the old VA, PA and data untouched. */
+    user_vm_test_fail_node_after(0);
     assert_eq(-ENOMEM,
               test_mmap_file_call(mm1, B + PAGE_4K_SIZE, PAGE_4K_SIZE,
                                   PROT_RW, MAP_SHARED | MAP_FIXED, 0,
@@ -3677,6 +3680,67 @@ TEST_FUNC(test_staged_copy_second_map_failure)
     destroy_mm(mm);
 }
 
+TEST_FUNC(test_shared_munmap_downgraded_fragment_writeback)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    struct vfs_mount *m = user_vm_test_make_mount("tmpfs");
+    static unsigned char disk_buf[8192];
+    memset(disk_buf, 0x11, sizeof(disk_buf));
+    struct vfs_node *n = user_vm_test_make_mount_node(m, 888, disk_buf, 8192);
+    user_vm_test_set_node_writable(n, disk_buf);
+
+    file_t f = { .type = FD_VFS, .node = n, .flags = O_RDWR };
+    user_vm_test_set_files(&f);
+
+    /* Second reference keeps the shared_backing object alive across partial munmap. */
+    struct shared_backing *keep_obj = NULL;
+    assert_eq(0, shared_backing_open_file(n, &keep_obj));
+    assert_not_null(keep_obj);
+
+    uint64_t args[6] = { BASE, 0x2000, PROT_RW, MAP_SHARED, 0, 0 };
+    assert_eq((int64_t)BASE, user_vm_mmap(mm, args));
+
+    assert_eq(0, user_vm_fault(mm, BASE, true));
+    assert_eq(0, user_vm_fault(mm, BASE + 0x1000, true));
+    ((unsigned char *)Phy_To_Virt(user_vm_test_leaf_pa(BASE)))[0] = 0xAA;
+    ((unsigned char *)Phy_To_Virt(user_vm_test_leaf_pa(BASE + 0x1000)))[0] = 0xBB;
+
+    /* Downgrade second page to PROT_NONE, then partially munmap it. */
+    assert_eq(0, user_vm_mprotect(mm, BASE + 0x1000, 0x1000, PROT_NONE));
+    assert_eq(0, user_vm_munmap(mm, BASE + 0x1000, 0x1000));
+
+    /* Only the unmapped fragment [1, 2) is written back; page 0 stays untouched on disk. */
+    assert_eq(0x11, disk_buf[0]);
+    assert_eq(0xBB, disk_buf[4096]);
+
+    shared_backing_put(keep_obj);
+    user_vm_test_set_files(NULL);
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_sparse_munmap_and_mprotect_across_large_hole)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    uint64_t len = 64 * PAGE_4K_SIZE;
+    assert_eq((int64_t)BASE,
+              test_mmap_call(mm, 0, len, PROT_RW, MAP_ANON_PRIVATE));
+
+    assert_eq(0, user_vm_fault(mm, BASE, true));
+    assert_eq(0, user_vm_fault(mm, BASE + 63 * PAGE_4K_SIZE, true));
+    assert_eq(2, user_vm_test_leaf_count());
+    assert_eq(2, user_vm_test_map_calls());
+
+    assert_eq(0, user_vm_mprotect(mm, BASE, len, PROT_READ));
+    assert_eq(2, user_vm_test_leaf_count());
+    assert_eq(0, user_vm_munmap(mm, BASE, len));
+    assert_eq(0, user_vm_test_leaf_count());
+    assert_eq(2, user_vm_test_free_count());
+
+    destroy_mm(mm);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
@@ -3749,6 +3813,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_shared_backing_writeback_and_overlays),
     TEST_ENTRY(test_resident_retire_by_source),
     TEST_ENTRY(test_staged_copy_second_map_failure),
+    TEST_ENTRY(test_shared_munmap_downgraded_fragment_writeback),
+    TEST_ENTRY(test_sparse_munmap_and_mprotect_across_large_hole),
 TEST_LIST_END
 
 int main(void)
