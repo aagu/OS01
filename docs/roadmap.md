@@ -19,7 +19,7 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 10 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 根设备诊断快照、权限收紧与事件队列 |
-| **P2** | [host 侧剩余源码钉](#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放) | 2 | arch SMP 快照 2 |
+| **P2** | [host 侧剩余源码钉](#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放) | 0 | 组 A–E（18 项）已于 2026-12-03 全部闭环 |
 
 推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
 
@@ -193,7 +193,7 @@ x86_64 早期为简化用户映像装载和页表管理，使用 2 MiB 页。后
 |---|---|---|---|---|
 | A | ~~`test_fork_user_map.c` 的 12 个 `test_fork_*` / `test_x86_arch_fork_*`~~ | `kernel/arch/x86_64/sched/fork.c`（**已链接**） | **已闭环（2026-12-03）** | 在 `test_arch_fork_validate`（链接真实 `fork.c` + `-DARCH_PAGE_OFFSET=0` + `-Wl,--wrap=calloc`）新增 4 组行为用例：`test_arch_fork_clone_success_leaf_policies`（2 MiB 私有副本、RO/ELF 4K 私有副本、可写页双端 COW、既有 COW 引用递增、`VMA_IO` 借用与 `arch_fork_prepare_child`）、`test_arch_fork_clone_vma_oom_before_table_work`、`test_arch_fork_clone_2m_oom_no_fallback`、`test_arch_fork_clone_publish_fail_restores_parent_and_cow`；已从 `test_fork_user_map.c` 删除全部 11 个 `fork.c` 源码钉及 `slurp_task_c` |
 | B | ~~`test_fork_user_map.c::test_retirement_and_signal_source_contract`~~ | `kernel/arch/x86_64/intr/trap.c` + `kernel/sched/exit.c` + `kernel/arch/x86_64/sched/exit.c` | **已闭环（2026-12-03）** | `trap.c` 侧由 `test_arch_signal_delivery` 覆盖（CPL0/ring3/NULL 帧；ring3 特权 `sti` 为 host 不可观测边界）；`exit.c` 侧已在 `test_x86_aslr_exec` 链接真实 `kernel/sched/exit.c` 与 `kernel/arch/x86_64/sched/exit.c`，新增 `test_sched_process_exit_retirement_order` 验证 `task_list_lock` 持有下先清 `tsk->mm` 再 `arch_switch_mm(init_mm.pgdir)`、解锁后再 `mm_put(old_mm)`；已删除 `test_fork_user_map.c` 中的 `test_retirement_and_signal_source_contract` 及源码扫描辅助函数 |
-| C | `test_smp_boot_unified.c` 的 2 个 `test_*_arch_progress_fill_source_contract` | `kernel/arch/x86_64/smp/smp.c`、`kernel/arch/aarch64/smp/smp.c`（**仅 Make 依赖，未被链接**） | GAP | 用 **booted-kernel selftest** 打印 `failed_stage` / `arch_rc` 快照替代源码扫描（core 层已有同形覆盖） |
+| C | ~~`test_smp_boot_unified.c` 的 2 个 `test_*_arch_progress_fill_source_contract`~~ | `kernel/arch/x86_64/smp/smp.c`、`kernel/arch/aarch64/smp/smp.c` | **已闭环（2026-12-03）** | 在 `kernel/core/smp.c` 启动验收中追加 `st->arch_rc == 0` 与 `arch_smp_status_consistent(st)` 校验，并在 `OS01_SELFTEST` 下打印 `[boot-1] smp_status requested=... online=... failed_stage=... arch_rc=...`；已从 `test_smp_boot_unified.c` 删除 2 个源码扫描用例及 `smp_src_slurp` / `assert_order` / `assert_between` |
 | D | ~~`test_process_image_lifecycle.c` 的 2 个 `*_calls_mm_init_user_heap`~~ | `kernel/arch/x86_64/sched/exec.c`（spawn/exec 路径） | **已闭环（2026-12-03）** | `test_x86_aslr_exec` 已链接真实 `kernel/arch/x86_64/memory/brk.c` 与 `kernel/memory/vm_area.c` 并移除 `mm_init_user_heap` 桩，改为 `assert_single_zero_heap_vma` 行为断言（`sched_exec` PIE/ET_EXEC 与 `spawn_user_task` 后恰好一个零长 `VMA_HEAP` 落在 `ALIGN_UP(end_code, 4096)`）；已删除 `test_process_image_lifecycle.c` 的 2 个源码钉 |
 | E | ~~`test_user_protected_ranges.c::test_wiring_order_in_vma_c`（device 分支）~~ | `kernel/arch/x86_64/memory/mmap.c`（**已链接**） | **已闭环（2026-12-03）** | 已替换为行为测试 `test_device_mmap_rejects_protected_ranges_before_callback`：覆盖 `MAP_FIXED` 受保护区间拒接、非 fixed 跳过保留区及 `-ENOMEM` 路径下 `_dev_mmap` 回调零调用 |
 

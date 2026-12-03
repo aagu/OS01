@@ -120,11 +120,18 @@ void arch_boot_aps(void)
     const struct arch_smp_boot_status *st = arch_smp_last_status();
     bool ok = (st != NULL && st->requested == num_cpus &&
                st->online == num_cpus &&
+               st->arch_rc == 0 &&
+               arch_smp_status_consistent(st) &&
                cpumask_equal(&st->online_mask, &expected_mask));
     cpumask_free(&expected_mask);
     if (!ok) {
         smp_boot_fail(0, SMP_STAGE_INVARIANT, -EIO);
     }
+
+#ifdef OS01_SELFTEST
+    log_info("[boot-1] smp_status requested=%u online=%u failed_stage=%d arch_rc=%d\n",
+             st->requested, st->online, (int)st->failed_stage, (int)st->arch_rc);
+#endif
 
     /* 4. Success marker, optional post-boot hook, then the shared
      * CPU-preparation phase. */
