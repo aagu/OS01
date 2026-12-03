@@ -27,6 +27,11 @@ void exec_retire_test_task_freed(int64_t pid, uint64_t birth_id);
 int exec_retire_test_fork_cpu(task_t *parent, cpumask_t *allowed, int selected);
 int test_exec_retire(void);
 
+/* vma_free_all() 在真实 take/finish 之后登记该 root 的一次 4 KiB 栈叶
+ * 归还（仅自测观测）。  owner 镜像 enum user_resident_owner。 */
+void exec_retire_test_note_stack_reclaim(uintptr_t root, uint64_t va,
+                                         uint64_t pa, int owner);
+
 #if defined(__aarch64__) && AARCH64_EL0_TEST
 void exec_retire_a64_on_prepare(task_t *tsk, const char *path);
 void exec_retire_a64_on_exit_lock(task_t *tsk);
@@ -91,6 +96,16 @@ static inline int exec_retire_test_fork_cpu(task_t *parent, cpumask_t *allowed,
 }
 
 static inline int test_exec_retire(void) { return 0; }
+
+static inline void exec_retire_test_note_stack_reclaim(uintptr_t root,
+                                                       uint64_t va,
+                                                       uint64_t pa, int owner)
+{
+    (void)root;
+    (void)va;
+    (void)pa;
+    (void)owner;
+}
 static inline void exec_retire_a64_on_prepare(task_t *tsk, const char *path)
 {
     (void)tsk;

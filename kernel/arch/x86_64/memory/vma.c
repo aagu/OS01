@@ -96,8 +96,21 @@ void vma_free_all(mm_t *mm)
                 }
 #ifdef OS01_SELFTEST
                 x86_fork_test_note_reclaim(user_pgd, &leaf);
+                /* finish 会清空 leaf，所以先把观测值存下来，等真实
+                 * take/finish 完成之后再登记这次 4 KiB 栈叶归还。 */
+                uint64_t obs_va = leaf.va;
+                uint64_t obs_pa = leaf.pa;
+                int obs_owner = (int)leaf.owner;
+                bool obs_stack = (v->vm_flags & VMA_STACK) != 0 &&
+                                 leaf.span == USER_RESIDENT_SPAN_4K;
 #endif
                 x86_user_resident_finish(&leaf);
+#ifdef OS01_SELFTEST
+                if (obs_stack)
+                    exec_retire_test_note_stack_reclaim((uintptr_t)mm->pgdir,
+                                                        obs_va, obs_pa,
+                                                        obs_owner);
+#endif
                 va += leaf.span;
             }
         }

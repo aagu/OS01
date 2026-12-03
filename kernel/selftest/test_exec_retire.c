@@ -11,6 +11,13 @@
 #include <memory/mm.h>
 #include <memory/pmm.h>
 #include <memory/slab.h>
+#include <memory/user_stack.h>
+#if !defined(__aarch64__)
+#include <memory/memory.h>
+#include <memory/vma.h>
+#include <arch/x86_64/pte.h>
+#include <arch/x86_64/vmm.h>
+#endif
 #include <fs/procfs.h>
 #include <fs/vfs.h>
 #include <fs/file.h>
@@ -79,6 +86,87 @@ void exec_retire_test_task_freed(int64_t pid, uint64_t birth_id)
         fr->birth_id = birth_id;
     }
     spin_unlock_irqrestore(&g_rec_lock, flags);
+}
+
+/* ── vma_free_all 栈叶归还观测（仅自测） ───────────────────────
+ *
+ * 生产侧唯一钩子在 x86 vma_free_all()：真实 take/finish 之后登记该
+ * root 的 4 KiB 栈叶归还。  这里按受控旧 root 过滤并记录，去重 VA 由
+ * 校验侧统计——不读取任何可能已被复用的 PA 内容。 */
+
+#define ER_STACK_PAGES USER_PRODUCT_STACK_PAGES
+
+static spinlock_T g_er_stack_lock = { 1L };
+static uintptr_t g_er_stack_root;
+static bool g_er_stack_armed;
+static bool g_er_stack_ranged;      /* VA 窗口与受控旧 root 的 PA 基线已就位 */
+static uint64_t g_er_stack_vma_start;
+static uint64_t g_er_stack_vma_end;
+static uint64_t g_er_stack_pa[ER_STACK_PAGES];
+static uint8_t g_er_stack_seen[ER_STACK_PAGES];
+static unsigned g_er_stack_records;
+static unsigned g_er_stack_unique;
+static unsigned g_er_stack_pa_match;
+static unsigned g_er_stack_out_of_range;
+static unsigned g_er_stack_early;   /* 窗口就位之前的归还：必须为 0 */
+
+void exec_retire_test_note_stack_reclaim(uintptr_t root, uint64_t va,
+                                         uint64_t pa, int owner)
+{
+    (void)owner;
+    /* 未武装时只是一次原子读：退休路径不能因为自测观测而变慢。 */
+    if (!__atomic_load_n(&g_er_stack_armed, __ATOMIC_ACQUIRE))
+        return;
+    if (root != g_er_stack_root)
+        return;
+
+    uint64_t flags = spin_lock_irqsave(&g_er_stack_lock);
+    if (!g_er_stack_ranged) {
+        g_er_stack_early++;
+    } else if (va < g_er_stack_vma_start || va >= g_er_stack_vma_end) {
+        g_er_stack_out_of_range++;
+    } else {
+        uint64_t idx = (va - g_er_stack_vma_start) >> PAGE_4K_SHIFT;
+        g_er_stack_records++;
+        if (idx < ER_STACK_PAGES && !g_er_stack_seen[idx]) {
+            g_er_stack_seen[idx] = 1;       /* 去重 VA 计数 */
+            g_er_stack_unique++;
+            if (g_er_stack_pa[idx] == pa)
+                g_er_stack_pa_match++;
+        }
+    }
+    spin_unlock_irqrestore(&g_er_stack_lock, flags);
+}
+
+static void er_stack_watch_arm(uintptr_t root)
+{
+    uint64_t flags = spin_lock_irqsave(&g_er_stack_lock);
+    g_er_stack_root = root;
+    g_er_stack_ranged = false;
+    g_er_stack_records = 0;
+    g_er_stack_unique = 0;
+    g_er_stack_pa_match = 0;
+    g_er_stack_out_of_range = 0;
+    g_er_stack_early = 0;
+    memset(g_er_stack_seen, 0, sizeof(g_er_stack_seen));
+    g_er_stack_armed = true;
+    spin_unlock_irqrestore(&g_er_stack_lock, flags);
+}
+
+static void er_stack_watch_disarm(void)
+{
+    uint64_t flags = spin_lock_irqsave(&g_er_stack_lock);
+    g_er_stack_armed = false;
+    spin_unlock_irqrestore(&g_er_stack_lock, flags);
+}
+
+/* 窗口就位之前（pinned 期间）的归还条数：必须为 0。 */
+static unsigned er_stack_watch_early(void)
+{
+    uint64_t flags = spin_lock_irqsave(&g_er_stack_lock);
+    unsigned n = g_er_stack_early;
+    spin_unlock_irqrestore(&g_er_stack_lock, flags);
+    return n;
 }
 
 #if !defined(__aarch64__) || (defined(AARCH64_EL0_TEST) && AARCH64_EL0_TEST)
@@ -455,6 +543,79 @@ static bool er_verify_reaped_and_release(int64_t pid, uint64_t birth_id,
 
 #endif /* !__aarch64__ || AARCH64_EL0_TEST */
 
+/* ── 受控旧 root 的栈叶 VA/PA 观测 ────────────────────────────
+ *
+ * 观测全部栈叶（VA 由窗口推导，PA 逐页记录），并把窗口交给归还钩子。
+ * 只读 PTE 字，绝不读取 PA 内容：末引用归还之后该 PA 可能已被复用，
+ * 读内容无法判定回收。  归还证据完全来自钩子记录。 */
+static bool er_snapshot_stack(mm_t *mm)
+{
+    if (!mm || !mm->pgdir)
+        return false;
+
+    uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
+    uint64_t flags = spin_lock_irqsave(&mm->lock);
+
+    vma_t *sv = NULL;
+    for (list_t *pos = mm->vma_list.next; pos != &mm->vma_list;
+         pos = pos->next) {
+        vma_t *v = container_of(pos, vma_t, list);
+        if (v->vm_flags & VMA_STACK) {
+            sv = v;
+            break;
+        }
+    }
+    if (!sv) {
+        spin_unlock_irqrestore(&mm->lock, flags);
+        return false;
+    }
+
+    uint64_t vm_start = sv->vm_start;
+    uint64_t vm_end = sv->vm_end;
+    uint64_t pages = (vm_end - vm_start) >> PAGE_4K_SHIFT;
+    if (pages != ER_STACK_PAGES) {
+        spin_unlock_irqrestore(&mm->lock, flags);
+        return false;
+    }
+    for (uint64_t i = 0; i < pages; i++) {
+        uint64_t va = vm_start + (i << PAGE_4K_SHIFT);
+        uint64_t *pte = vmm_pt_walk(root, va, 0, 0);
+        if (!pte || !(*pte & (PAGE_VALID | PAGE_PROTNONE))) {
+            spin_unlock_irqrestore(&mm->lock, flags);
+            return false;
+        }
+        g_er_stack_pa[i] = x86_pte_4k_pa(*pte);
+    }
+    spin_unlock_irqrestore(&mm->lock, flags);
+
+    uint64_t sflags = spin_lock_irqsave(&g_er_stack_lock);
+    g_er_stack_vma_start = vm_start;
+    g_er_stack_vma_end = vm_end;
+    g_er_stack_ranged = true;
+    spin_unlock_irqrestore(&g_er_stack_lock, sflags);
+    return true;
+}
+
+static bool er_verify_stack_reclaim(void)
+{
+    uint64_t flags = spin_lock_irqsave(&g_er_stack_lock);
+    unsigned records = g_er_stack_records;
+    unsigned unique = g_er_stack_unique;
+    unsigned pa_match = g_er_stack_pa_match;
+    unsigned out_of_range = g_er_stack_out_of_range;
+    spin_unlock_irqrestore(&g_er_stack_lock, flags);
+
+    if (out_of_range != 0 || records != ER_STACK_PAGES ||
+        unique != ER_STACK_PAGES || pa_match != ER_STACK_PAGES) {
+        serial_printk("[selftest] exec_retire: stack reclaim records=%u "
+                      "unique=%u pa_match=%u out_of_range=%u want=%u\n",
+                      records, unique, pa_match, out_of_range,
+                      (unsigned)ER_STACK_PAGES);
+        return false;
+    }
+    return true;
+}
+
 #if !defined(__aarch64__)
 
 void exec_retire_test_after_detach(task_t *tsk)
@@ -588,6 +749,10 @@ static int run_x86_retire_subtest(bool is_exec)
         goto out;
     }
 
+    /* 从摘根之前就开始记录：受控旧 root 上的任何 4 KiB 栈叶归还都会
+     * 被抓到，pinned 窗口内必须一条都没有。 */
+    er_stack_watch_arm(old_root);
+
     if (!er_touch_file(PATH_ER_GO))
         goto out;
 
@@ -617,6 +782,19 @@ static int run_x86_retire_subtest(bool is_exec)
                       mode);
         goto out;
     }
+    /* exec/exit 已摘除根，但只要还持有旧 mm 引用，就没有任何栈叶归还。 */
+    if (er_stack_watch_early() != 0) {
+        serial_printk("[selftest] exec_retire(%s): stack leaves returned while pinned\n",
+                      mode);
+        goto out;
+    }
+
+    /* 受控旧 root：按 VA 和 PA 观测全部栈叶，然后放掉最后一个引用。 */
+    if (!er_snapshot_stack(pinned_old)) {
+        serial_printk("[selftest] exec_retire(%s): old root stack snapshot failed\n",
+                      mode);
+        goto out;
+    }
 
     mm_put(pinned_old);
     pinned_old = NULL;
@@ -625,11 +803,18 @@ static int run_x86_retire_subtest(bool is_exec)
                       mode);
         goto out;
     }
+    /* 512 条唯一的 4 KiB 栈叶归还，PA 与受控旧 root 的观测一致。 */
+    if (!er_verify_stack_reclaim()) {
+        serial_printk("[selftest] exec_retire(%s): stack reclaim evidence mismatch\n",
+                      mode);
+        goto out;
+    }
 
     rc = 0;
 out:
     if (pinned_old)
         mm_put(pinned_old);
+    er_stack_watch_disarm();
     rec_disarm();
     er_cleanup_files();
     return rc;

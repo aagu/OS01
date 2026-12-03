@@ -41,5 +41,7 @@ extern struct afv_mock_state g_afv;
 void afv_mock_reset(void);
 void afv_cow_seed(uint64_t pa, int refs);
 int afv_cow_refs(uint64_t pa);
+/* How many SUCCESSFUL pmm_cow_acquire() calls this PA saw. */
+int afv_cow_acquires(uint64_t pa);
 
 #endif /* OS01_ARCH_FORK_VALIDATE_MOCK_H */

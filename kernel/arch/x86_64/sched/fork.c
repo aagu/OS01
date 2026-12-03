@@ -651,6 +651,13 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
         return;
 
 #ifdef OS01_SELFTEST
+    /* 只读自测快照：此刻 child 仍未挂链、未入队，栈顶还没有被用户态
+     * 写私有化，是唯一能观察到 fork 刚完成时首尾栈叶的窗口。 */
+    x86_fork_test_snapshot_child_stack(tsk ? tsk->mm : NULL,
+                                        child->parent_pid);
+#endif
+
+#ifdef OS01_SELFTEST
     bool watch = __atomic_load_n(&g_x86_shared_obs.armed, __ATOMIC_ACQUIRE) &&
                  child->parent_pid == g_x86_shared_obs.parent_pid;
 #endif

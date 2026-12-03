@@ -35,7 +35,9 @@
 #include <arch/x86_64/pte.h>
 #include <arch/x86_64/vma.h>
 #include <memory/vma.h>
+#include <memory/vm_area.h>
 #include <memory/pmm.h>
+#include <memory/user_resident.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +54,9 @@ int arch_fork_prepare_child(task_t *tsk, task_t *parent,
 #define CS_RING3 0x23ULL
 /* A ring0 code selector: RPL 0 with the kernel code segment. */
 #define CS_RING0 0x08ULL
+
+/* The VA of the product-stack 4 KiB leaf added to the fork fixture. */
+#define AFV_STACK4K_VA 0x200000ULL
 
 static task_t g_parent;
 static mm_t g_mm;
@@ -126,14 +131,17 @@ struct afv_pt_fixture {
     uint64_t *pud0;
     uint64_t *pmd0;
     uint64_t *pt_4k; /* covers VA [0x400000, 0x600000) -> pmd0[2] */
+    uint64_t *pt_stack; /* covers VA [0x200000, 0x400000) -> pmd0[1] */
     void *ro_page;
     void *rw_page;
     void *cow_page;
     void *stack_2m;
+    void *stack_4k; /* one product-stack leaf: eager 4 KiB RW/NX */
     vma_t vma_ro;
     vma_t vma_rw;
     vma_t vma_cow;
     vma_t vma_stack;
+    vma_t vma_stack4k;
     vma_t vma_io;
 };
 
@@ -163,16 +171,28 @@ static void setup_pt_fixture(struct afv_pt_fixture *f)
     f->pud0       = (uint64_t *)alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0);
     f->pmd0       = (uint64_t *)alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0);
     f->pt_4k      = (uint64_t *)alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0);
+    f->pt_stack   = (uint64_t *)alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0);
     f->ro_page    = alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0x5A);
     f->rw_page    = alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0x3C);
     f->cow_page   = alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0x7E);
     f->stack_2m   = alloc_aligned_buf(PAGE_2M_SIZE, PAGE_2M_SIZE, 0xA5);
+    f->stack_4k   = alloc_aligned_buf(PAGE_4K_SIZE, PAGE_4K_SIZE, 0xC3);
 
     init_mm.pgdir = f->kernel_pgd;
     g_mm.pgdir = f->parent_pgd;
 
     f->parent_pgd[0] = (uint64_t)(uintptr_t)f->pud0 | PAGE_USER_PGD;
     f->pud0[0]       = (uint64_t)(uintptr_t)f->pmd0 | PAGE_USER_PUD;
+
+    /* pmd0[1] -> 4K table covering VA 0x200000..0x3fffff.  Its first
+     * slot holds ONE product-stack leaf: the migrated x86_64 stack is
+     * 512 eager 4 KiB RW/NX leaves, never a 2 MiB PMD leaf.  It sits at
+     * a LOWER l2 index than pt_4k so the fork passes stage and demote
+     * it before every other writable leaf. */
+    f->pmd0[1] = (uint64_t)(uintptr_t)f->pt_stack | PAGE_USER_PUD;
+    f->pt_stack[0] = x86_pte_4k_make((uint64_t)(uintptr_t)f->stack_4k,
+                                     PAGE_VALID | PAGE_USER | PAGE_WRITE |
+                                     PAGE_NO_EXEC);
 
     /* pmd0[2] -> 4K table covering VA 0x400000..0x5fffff */
     f->pmd0[2] = (uint64_t)(uintptr_t)f->pt_4k | PAGE_USER_PUD;
@@ -195,6 +215,8 @@ static void setup_pt_fixture(struct afv_pt_fixture *f)
     add_vma(&g_mm, &f->vma_rw,    0x401000ULL, 0x402000ULL, VMA_PROT_READ | VMA_PROT_WRITE | VMA_ANON);
     add_vma(&g_mm, &f->vma_cow,   0x402000ULL, 0x403000ULL, VMA_PROT_READ | VMA_PROT_WRITE | VMA_ANON);
     add_vma(&g_mm, &f->vma_stack, 0x600000ULL, 0x800000ULL, VMA_PROT_READ | VMA_PROT_WRITE | VMA_ANON);
+    add_vma(&g_mm, &f->vma_stack4k, AFV_STACK4K_VA, AFV_STACK4K_VA + PAGE_4K_SIZE,
+            VMA_STACK | VMA_ANON | VMA_PROT_READ | VMA_PROT_WRITE);
     add_vma(&g_mm, &f->vma_io,    0x800000ULL, 0xA00000ULL, VMA_PROT_READ | VMA_PROT_WRITE | VMA_IO);
 }
 
@@ -356,6 +378,216 @@ static void test_arch_fork_clone_publish_fail_restores_parent_and_cow(void)
     assert_eq(2, afv_cow_refs((uint64_t)(uintptr_t)f.cow_page));
 }
 
+/* ── Product-stack 4 KiB leaf: COW share, rollback, last reference ── */
+
+static void afv_child_stack_tables(uint64_t *child_pgd, uint64_t **pmd_out,
+                                   uint64_t **pt_stack_out)
+{
+    uint64_t *cpud = (uint64_t *)(uintptr_t)x86_pte_4k_pa(child_pgd[0]);
+    uint64_t *cpmd = (uint64_t *)(uintptr_t)x86_pte_4k_pa(cpud[0]);
+    *pmd_out = cpmd;
+    *pt_stack_out = (uint64_t *)(uintptr_t)x86_pte_4k_pa(cpmd[1]);
+}
+
+static void test_stack_4k_leaf_shares_then_second_fork_adds_one(void)
+{
+    TEST_SUITE("arch_fork_clone — VMA_STACK 4K leaf: 0 → 2 shared, second fork adds one");
+    struct afv_pt_fixture f;
+    setup_pt_fixture(&f);
+
+    uint64_t stack_pa = (uint64_t)(uintptr_t)f.stack_4k;
+    uint64_t orig_pte = f.pt_stack[0];
+    assert_eq(stack_pa, x86_pte_4k_pa(orig_pte));
+    assert_true((orig_pte & PAGE_WRITE) != 0);
+    assert_eq(0ULL, orig_pte & PAGE_COW);
+    assert_eq(0ULL, f.pmd0[1] & PAGE_HUGE);
+    /* 父原独占：还没有任何 COW 引用。 */
+    assert_eq(0, afv_cow_refs(stack_pa));
+
+    void *tsk_buf = calloc(1, STACK_SIZE);
+    task_t *child_tsk = (task_t *)tsk_buf;
+    thread_t child_thd;
+    memset(&child_thd, 0, sizeof(child_thd));
+    child_tsk->thread = &child_thd;
+
+    struct afv_publish_capture cap = {
+        .calls = 0,
+        .return_rc = 0,
+        .prepare_tsk = child_tsk,
+        .prepare_rc = -1,
+    };
+    int rc = arch_fork_clone(&g_parent, &g_regs, capture_publish, &cap);
+    assert_eq(0, rc);
+    assert_eq(1, cap.calls);
+    assert_eq(0, cap.prepare_rc);
+    assert_true(cap.child_pgd != NULL);
+    if (!cap.child_pgd || !cap.child_mm) {
+        free(tsk_buf);
+        return;
+    }
+
+    uint64_t *cpmd = NULL;
+    uint64_t *cpt_stack = NULL;
+    afv_child_stack_tables(cap.child_pgd, &cpmd, &cpt_stack);
+    if (!cpmd || !cpt_stack) {
+        free(tsk_buf);
+        return;
+    }
+
+    /* PMD 非大页：产品栈是 4 KiB 驻留叶。 */
+    assert_eq(0ULL, cpmd[1] & PAGE_HUGE);
+    /* 父子映射同一 PA，双方都是 COW 只读。 */
+    assert_eq(stack_pa, x86_pte_4k_pa(f.pt_stack[0]));
+    assert_eq(stack_pa, x86_pte_4k_pa(cpt_stack[0]));
+    assert_eq(f.pt_stack[0], cpt_stack[0]);
+    assert_true((f.pt_stack[0] & PAGE_COW) != 0);
+    assert_eq(0ULL, f.pt_stack[0] & PAGE_WRITE);
+    assert_true(f.pt_stack[0] != orig_pte);
+    /* 父原独占 0 → 2 共享。 */
+    assert_eq(2, afv_cow_refs(stack_pa));
+
+    /* 同 VA 的子 VMA 仍是显式栈节点。 */
+    vma_t *cv = vm_area_lookup(cap.child_mm, AFV_STACK4K_VA);
+    assert_not_null(cv);
+    if (cv) {
+        assert_true((cv->vm_flags & VMA_STACK) != 0);
+        assert_true((cv->vm_flags & VMA_PROT_WRITE) != 0);
+    }
+
+    /* 第二次 fork：既有 COW 只加一份引用，父 PTE 不再变化。 */
+    uint64_t demoted_pte = f.pt_stack[0];
+    struct afv_publish_capture cap2 = {
+        .calls = 0,
+        .return_rc = 0,
+        .prepare_tsk = child_tsk,
+        .prepare_rc = -1,
+    };
+    rc = arch_fork_clone(&g_parent, &g_regs, capture_publish, &cap2);
+    assert_eq(0, rc);
+    assert_eq(1, cap2.calls);
+    assert_true(cap2.child_pgd != NULL);
+    if (!cap2.child_pgd) {
+        free(tsk_buf);
+        return;
+    }
+    uint64_t *cpmd2 = NULL;
+    uint64_t *cpt_stack2 = NULL;
+    afv_child_stack_tables(cap2.child_pgd, &cpmd2, &cpt_stack2);
+    if (!cpmd2 || !cpt_stack2) {
+        free(tsk_buf);
+        return;
+    }
+    assert_eq(0ULL, cpmd2[1] & PAGE_HUGE);
+    assert_eq(demoted_pte, f.pt_stack[0]);
+    assert_eq(stack_pa, x86_pte_4k_pa(cpt_stack2[0]));
+    assert_eq(f.pt_stack[0], cpt_stack2[0]);
+    assert_eq(3, afv_cow_refs(stack_pa));
+
+    free(tsk_buf);
+}
+
+static void test_stack_4k_cow_acquire_failure_restores_parent(void)
+{
+    TEST_SUITE("arch_fork_clone — child COW acquire failure restores the stack leaf");
+    struct afv_pt_fixture f;
+    setup_pt_fixture(&f);
+
+    uint64_t stack_pa = (uint64_t)(uintptr_t)f.stack_4k;
+    uint64_t orig_pte = f.pt_stack[0];
+    memset(f.stack_4k, 0xC3, PAGE_4K_SIZE);
+
+    /* Acquire #1 is the pre-existing COW leaf, #2 is the stack leaf (it
+     * demotes), #3 is the RW leaf — fail #3 so the rollback has to undo
+     * a demotion that already happened. */
+    g_afv.fail_cow_acquire = 3;
+
+    struct afv_publish_capture cap = { .calls = 0, .return_rc = 0 };
+    int rc = arch_fork_clone(&g_parent, &g_regs, capture_publish, &cap);
+    assert_eq((int)-ENOMEM, rc);
+    assert_eq(0, cap.calls);
+    /* 恰好三次 acquire 尝试，且栈页那一次成功了：它确实先被降权，
+     * 回滚必须把它恢复回来（否则本用例就是空过）。 */
+    assert_eq(3, g_afv.cow_acquire_calls);
+    assert_eq(1, afv_cow_acquires(stack_pa));
+
+    /* 父的原 PTE / PA / ref / 数据全部恢复。 */
+    assert_eq(orig_pte, f.pt_stack[0]);
+    assert_eq(stack_pa, x86_pte_4k_pa(f.pt_stack[0]));
+    assert_true((f.pt_stack[0] & PAGE_WRITE) != 0);
+    assert_eq(0ULL, f.pt_stack[0] & PAGE_COW);
+    assert_eq(0, afv_cow_refs(stack_pa));
+    assert_eq(0xC3, ((uint8_t *)f.stack_4k)[0]);
+    assert_eq(0xC3, ((uint8_t *)f.stack_4k)[PAGE_4K_SIZE - 1]);
+    /* 无 child 资源残留：栈 PA 从未被释放，子根先于子元数据回收。 */
+    assert_eq(0, g_afv.free_4k_calls);
+    assert_true(g_afv.vma_free_all_seq > 0);
+    assert_true(g_afv.vma_free_all_seq < g_afv.vmm_free_user_map_seq);
+}
+
+static void test_stack_4k_publish_failure_restores_parent(void)
+{
+    TEST_SUITE("arch_fork_clone — publish failure after demotion restores the stack leaf");
+    struct afv_pt_fixture f;
+    setup_pt_fixture(&f);
+
+    uint64_t stack_pa = (uint64_t)(uintptr_t)f.stack_4k;
+    uint64_t orig_pte = f.pt_stack[0];
+    memset(f.stack_4k, 0xC3, PAGE_4K_SIZE);
+
+    struct afv_publish_capture cap = { .calls = 0, .return_rc = -EAGAIN };
+    int rc = arch_fork_clone(&g_parent, &g_regs, capture_publish, &cap);
+    assert_eq((int)-EAGAIN, rc);
+    assert_eq(1, cap.calls);
+
+    assert_eq(orig_pte, f.pt_stack[0]);
+    assert_eq(stack_pa, x86_pte_4k_pa(f.pt_stack[0]));
+    assert_true((f.pt_stack[0] & PAGE_WRITE) != 0);
+    assert_eq(0ULL, f.pt_stack[0] & PAGE_COW);
+    assert_eq(0, afv_cow_refs(stack_pa));
+    assert_eq(0xC3, ((uint8_t *)f.stack_4k)[0]);
+    assert_eq(0xC3, ((uint8_t *)f.stack_4k)[PAGE_4K_SIZE - 1]);
+    assert_eq(0, g_afv.free_4k_calls);
+    assert_true(g_afv.vma_free_all_seq > 0);
+    assert_true(g_afv.vma_free_all_seq < g_afv.vmm_free_user_map_seq);
+}
+
+static void test_stack_page_released_only_on_last_reference(void)
+{
+    TEST_SUITE("fork remaining holder — a shared stack PA is freed only by the last reference");
+    struct afv_pt_fixture f;
+    setup_pt_fixture(&f);
+
+    uint64_t stack_pa = (uint64_t)(uintptr_t)f.stack_4k;
+    memset(f.stack_4k, 0xC3, PAGE_4K_SIZE);
+
+    struct afv_publish_capture cap = { .calls = 0, .return_rc = 0 };
+    assert_eq(0, arch_fork_clone(&g_parent, &g_regs, capture_publish, &cap));
+    struct afv_publish_capture cap2 = { .calls = 0, .return_rc = 0 };
+    assert_eq(0, arch_fork_clone(&g_parent, &g_regs, capture_publish, &cap2));
+    assert_eq(3, afv_cow_refs(stack_pa));
+
+    int frees_before = g_afv.free_4k_calls;
+    for (int holders = 3; holders >= 1; holders--) {
+        struct user_resident_leaf leaf = {
+            .va = AFV_STACK4K_VA,
+            .pa = stack_pa,
+            .span = USER_RESIDENT_SPAN_4K,
+            .state = USER_RESIDENT_PRESENT,
+            .owner = USER_RESIDENT_COW,
+        };
+        assert_eq(0, user_resident_release(&leaf, NULL));
+        assert_eq(holders - 1, afv_cow_refs(stack_pa));
+        if (holders > 1) {
+            /* 仍有持有者：单份引用归还，PA 与内容都不变。 */
+            assert_eq(frees_before, g_afv.free_4k_calls);
+            assert_eq(0xC3, ((uint8_t *)f.stack_4k)[0]);
+            assert_eq(0xC3, ((uint8_t *)f.stack_4k)[PAGE_4K_SIZE - 1]);
+        }
+    }
+    /* 只有末引用才真正释放 PA。 */
+    assert_eq(frees_before + 1, g_afv.free_4k_calls);
+}
+
 /* ── Test list ─────────────────────────────────────────────── */
 
 TEST_LIST_BEGIN
@@ -369,6 +601,10 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_arch_fork_clone_vma_oom_before_table_work, reset_fixture, NULL),
     TEST_ENTRY_EX(test_arch_fork_clone_2m_oom_no_fallback, reset_fixture, NULL),
     TEST_ENTRY_EX(test_arch_fork_clone_publish_fail_restores_parent_and_cow, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_stack_4k_leaf_shares_then_second_fork_adds_one, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_stack_4k_cow_acquire_failure_restores_parent, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_stack_4k_publish_failure_restores_parent, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_stack_page_released_only_on_last_reference, reset_fixture, NULL),
 TEST_LIST_END
 
 int main(void)

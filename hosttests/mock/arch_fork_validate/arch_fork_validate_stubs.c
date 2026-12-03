@@ -78,6 +78,12 @@ int afv_cow_refs(uint64_t pa)
     return s ? s->refs : 0;
 }
 
+int afv_cow_acquires(uint64_t pa)
+{
+    struct afv_cow_slot *s = find_or_alloc_cow_slot(pa, false);
+    return s ? s->acquire_calls : 0;
+}
+
 /* ── Globals the production TU expects ─────────────────────── */
 
 /* The kernel-wide init address space.  Nothing in the validated
@@ -354,6 +360,13 @@ void sched_fork_test_resource_delta(pid_t parent_pid,
 void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid)
 {
     (void)pgdir;
+    (void)parent_pid;
+}
+
+void x86_fork_test_snapshot_child_stack(struct mm_struct *child_mm,
+                                         pid_t parent_pid)
+{
+    (void)child_mm;
     (void)parent_pid;
 }
 

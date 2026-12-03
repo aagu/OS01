@@ -32,6 +32,7 @@
 #include <sched/task.h>
 #include <arch/x86_64/regs.h>
 #include <uapi/time.h>
+#include <errno.h>
 #include <string.h>
 
 /* The production delivery path under test
@@ -60,6 +61,7 @@ static void reset_fixture(void)
     host_test_current = &g_task;
     arch_signal_exit_calls = 0;
     arch_signal_exit_status = 0;
+    arch_signal_stubs_reset();
 }
 
 static void test_cpl0_frame_keeps_the_signal_pending(void)
@@ -138,6 +140,69 @@ static void test_null_frame_clears_a_fatal_signal_for_pid1(void)
     assert_eq(0, rc);
 }
 
+static void test_frame_segment_failure_keeps_signal_pending_and_regs_intact(void)
+{
+    TEST_SUITE("arch_do_signal_delivery — a failing frame segment keeps the signal pending and regs intact");
+    reset_fixture();
+
+    static const uint64_t restorer = 0x7FFFF7A0BEEF1234ULL;
+    g_task.signal = (int64_t)(1ULL << SIGUSR1);
+    g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))(uintptr_t)0x400100ULL;
+    g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))(uintptr_t)restorer;
+    g_task.sighand[SIGUSR1].sa_mask = 0;
+    g_task.sighand[SIGUSR1].sa_flags = 0;
+    g_task.blocked = 0;
+
+    g_regs.cs = CS_RING3;
+    g_regs.ss = 0x33ULL;
+    g_regs.ds = 0x33ULL;
+    g_regs.es = 0x33ULL;
+    g_regs.rflags = 0x202ULL;
+    g_regs.rip = 0x401000ULL;
+    g_regs.rsp = 0x7FFFFFFFE000ULL;
+    g_regs.rax = 0x1111111111111111ULL;
+    g_regs.rbx = 0x2222222222222222ULL;
+    g_regs.rcx = 0x3333333333333333ULL;
+    g_regs.rdx = 0x4444444444444444ULL;
+    g_regs.rsi = 0x5555555555555555ULL;
+    g_regs.rdi = 0x6666666666666666ULL;
+    g_regs.rbp = 0x7777777777777777ULL;
+    g_regs.r8  = 0x8888888888888888ULL;
+    g_regs.r9  = 0x9999999999999999ULL;
+    g_regs.r10 = 0xAAAAAAAAAAAAAAAAULL;
+    g_regs.r11 = 0xBBBBBBBBBBBBBBBBULL;
+    g_regs.r12 = 0xCCCCCCCCCCCCCCCCULL;
+    g_regs.r13 = 0xDDDDDDDDDDDDDDDDULL;
+    g_regs.r14 = 0xEEEEEEEEEEEEEEEEULL;
+    g_regs.r15 = 0xFFFFFFFFFFFFFFFFULL;
+
+    /* 第一段 restorer 成功，第二段 frame 的替身返回 -ENOMEM。 */
+    arch_signal_range_ok = true;
+    arch_signal_copy_fail_at = 2;
+    arch_signal_copy_fail_rc = -ENOMEM;
+
+    pt_regs_t before = g_regs;
+    int rc = arch_do_signal_delivery(&g_regs);
+
+    assert_eq(0, rc);
+    assert_eq(0, arch_signal_exit_calls);
+    /* 待处理位与 blocked 原样。 */
+    assert_eq((int64_t)(1ULL << SIGUSR1), (int64_t)g_task.signal);
+    assert_eq(0ULL, (uint64_t)g_task.blocked);
+    /* 完整 pt_regs 原样。 */
+    assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
+    /* 写入次数为 2。 */
+    assert_eq(1, arch_signal_range_calls);
+    assert_eq(2, arch_signal_copy_calls);
+    /* 已完成的 8 B restorer 保留。 */
+    assert_eq(8, (int)arch_signal_copy_len[0]);
+    assert_eq(0, memcmp(arch_signal_copy_bytes[0], &restorer, 8));
+    /* 第二段一个字节都没写。 */
+    assert_eq(0, (int)arch_signal_copy_len[1]);
+    /* 两段落在同一个用户帧上：第二段紧跟第一段。 */
+    assert_eq(arch_signal_copy_dst[0] + 8, arch_signal_copy_dst[1]);
+}
+
 /* ── Test list ─────────────────────────────────────────────── */
 
 TEST_LIST_BEGIN
@@ -147,6 +212,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_null_frame_keeps_a_fatal_signal_pending, reset_fixture, NULL),
     TEST_ENTRY_EX(test_null_frame_clears_a_default_ignored_signal, reset_fixture, NULL),
     TEST_ENTRY_EX(test_null_frame_clears_a_fatal_signal_for_pid1, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_frame_segment_failure_keeps_signal_pending_and_regs_intact, reset_fixture, NULL),
 TEST_LIST_END
 
 int main(void)

@@ -16,6 +16,8 @@
 #include <memory/pmm.h>
 #include <memory/vmm.h>
 #include <memory/vma.h>
+#include <memory/vm_area.h>
+#include <memory/user_stack.h>
 #include <arch/x86_64/vmm.h>
 #include <arch/x86_64/pte.h>
 #include <arch/irq.h>
@@ -83,6 +85,10 @@ static struct {
     struct page_baseline base_elf_data;
     struct page_baseline base_fb;
     struct page_baseline base_shared[2];
+    struct page_baseline base_stack[2];
+    uint64_t stack_va0;
+    uint64_t stack_va1;
+    bool stack_baseline_ok;
     int base_files_ref;
 } g_ctx;
 
@@ -128,6 +134,153 @@ static bool verify_4k_baseline(mm_t *mm, uint64_t va,
                       (int)base->present, (unsigned long long)base->pte,
                       (unsigned long long)base->pa, (unsigned)base->cow_refs);
         return false;
+    }
+    return true;
+}
+
+/* ── Product-stack commit snapshot (arch_fork_commit_child) ────
+ *
+ * The child is still unpublished at commit time, so the first and
+ * last stack leaf are observed here and nowhere later: once the child
+ * runs in user mode it may privatize its own stack top. */
+static struct sched_fork_x86_stack_obs g_stack_obs;
+
+void sched_fork_test_x86_arm_stack_watch(pid_t parent_pid)
+{
+    memset(&g_stack_obs, 0, sizeof(g_stack_obs));
+    g_stack_obs.parent_pid = parent_pid;
+    __atomic_store_n(&g_stack_obs.armed, true, __ATOMIC_RELEASE);
+}
+
+void sched_fork_test_x86_disarm_stack(struct sched_fork_x86_stack_obs *out)
+{
+    __atomic_store_n(&g_stack_obs.armed, false, __ATOMIC_RELEASE);
+    if (out)
+        *out = g_stack_obs;
+}
+
+void x86_fork_test_snapshot_child_stack(struct mm_struct *child_mm,
+                                         pid_t parent_pid)
+{
+    if (!__atomic_load_n(&g_stack_obs.armed, __ATOMIC_ACQUIRE))
+        return;
+    if (parent_pid != g_stack_obs.parent_pid)
+        return;
+    if (!child_mm || !child_mm->pgdir)
+        return;
+
+    g_stack_obs.captured = true;
+    uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)child_mm->pgdir);
+
+    vma_t *sv = NULL;
+    for (list_t *pos = child_mm->vma_list.next; pos != &child_mm->vma_list;
+         pos = pos->next) {
+        vma_t *v = container_of(pos, vma_t, list);
+        if (v->vm_flags & VMA_STACK) {
+            sv = v;
+            break;
+        }
+    }
+    if (!sv)
+        return;
+
+    g_stack_obs.stack_vma_found = true;
+    g_stack_obs.vma_start = sv->vm_start;
+    g_stack_obs.vma_end = sv->vm_end;
+    g_stack_obs.vma_flags = sv->vm_flags;
+    g_stack_obs.pages = (sv->vm_end - sv->vm_start) >> PAGE_4K_SHIFT;
+
+    uint64_t vas[2] = { sv->vm_start, sv->vm_end - PAGE_4K_SIZE };
+    for (int i = 0; i < 2; i++) {
+        struct sched_fork_x86_stack_slot_obs *s = &g_stack_obs.slots[i];
+        s->va = vas[i];
+        vma_t *at = vm_area_lookup(child_mm, vas[i]);
+        s->vma_found = (at != NULL);
+        s->vma_flags = at ? at->vm_flags : 0;
+        s->huge_2m = x86_vmm_has_2m(root, vas[i]);
+        uint64_t *pte = vmm_pt_walk(root, vas[i], 0, 0);
+        s->pte = pte ? *pte : 0;
+        s->present = (s->pte & (PAGE_VALID | PAGE_PROTNONE)) != 0;
+        s->pa = s->present ? x86_pte_4k_pa(s->pte) : 0;
+        s->cow = (s->pte & PAGE_COW) != 0;
+        s->writable = (s->pte & PAGE_WRITE) != 0;
+        s->cow_refs = s->present ? page_cow_refs(s->pa) : 0;
+    }
+}
+
+static bool find_stack_vma(mm_t *mm, uint64_t *va0, uint64_t *va1)
+{
+    if (!mm)
+        return false;
+    for (list_t *pos = mm->vma_list.next; pos != &mm->vma_list;
+         pos = pos->next) {
+        vma_t *v = container_of(pos, vma_t, list);
+        if (v->vm_flags & VMA_STACK) {
+            *va0 = v->vm_start;
+            *va1 = v->vm_end - PAGE_4K_SIZE;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool check_stack_commit_snapshot(
+    const struct sched_fork_x86_stack_obs *sobs)
+{
+    if (!g_ctx.stack_baseline_ok) {
+        serial_printk("[selftest] x86_fork: no parent stack baseline\n");
+        return false;
+    }
+    if (!sobs->captured || !sobs->stack_vma_found) {
+        serial_printk("[selftest] x86_fork: commit stack snapshot missing "
+                      "(cap=%d vma=%d)\n",
+                      (int)sobs->captured, (int)sobs->stack_vma_found);
+        return false;
+    }
+    if (!(sobs->vma_flags & VMA_STACK) ||
+        sobs->pages != USER_PRODUCT_STACK_PAGES) {
+        serial_printk("[selftest] x86_fork: child stack VMA flags=0x%llx "
+                      "pages=%llu\n",
+                      (unsigned long long)sobs->vma_flags,
+                      (unsigned long long)sobs->pages);
+        return false;
+    }
+    if (sobs->vma_start != g_ctx.stack_va0 ||
+        sobs->vma_end != g_ctx.stack_va1 + PAGE_4K_SIZE) {
+        serial_printk("[selftest] x86_fork: child stack VMA range mismatch\n");
+        return false;
+    }
+
+    for (int i = 0; i < 2; i++) {
+        const struct sched_fork_x86_stack_slot_obs *s = &sobs->slots[i];
+        if (!s->present || s->huge_2m) {
+            serial_printk("[selftest] x86_fork: stack[%d] not a resident 4K "
+                          "leaf (present=%d huge=%d)\n",
+                          i, (int)s->present, (int)s->huge_2m);
+            return false;
+        }
+        if (!s->vma_found || !(s->vma_flags & VMA_STACK)) {
+            serial_printk("[selftest] x86_fork: stack[%d] same-VA VMA missing\n",
+                          i);
+            return false;
+        }
+        if (!s->cow || s->writable) {
+            serial_printk("[selftest] x86_fork: stack[%d] not COW read-only "
+                          "(pte=0x%llx)\n", i,
+                          (unsigned long long)s->pte);
+            return false;
+        }
+        if (s->pa != g_ctx.base_stack[i].pa) {
+            serial_printk("[selftest] x86_fork: stack[%d] PA 0x%llx != parent "
+                          "0x%llx\n", i, (unsigned long long)s->pa,
+                          (unsigned long long)g_ctx.base_stack[i].pa);
+            return false;
+        }
+        if (s->cow_refs != 2) {
+            serial_printk("[selftest] x86_fork: stack[%d] refs=%u (want 2)\n",
+                          i, (unsigned)s->cow_refs);
+            return false;
+        }
     }
     return true;
 }
@@ -189,6 +342,15 @@ void x86_fork_lifecycle_on_syscall_enter(void)
         snapshot_4k_page(current->mm, g_ctx.meta.fb_va, &g_ctx.base_fb);
     snapshot_4k_page(current->mm, g_ctx.meta.shared_va0, &g_ctx.base_shared[0]);
     snapshot_4k_page(current->mm, g_ctx.meta.shared_va1, &g_ctx.base_shared[1]);
+
+    /* 产品栈首尾页：fork 前的父基线，用来和 commit 快照比 PA。 */
+    if (find_stack_vma(current->mm, &g_ctx.stack_va0, &g_ctx.stack_va1)) {
+        snapshot_4k_page(current->mm, g_ctx.stack_va0, &g_ctx.base_stack[0]);
+        snapshot_4k_page(current->mm, g_ctx.stack_va1, &g_ctx.base_stack[1]);
+        g_ctx.stack_baseline_ok = true;
+    }
+    sched_fork_test_x86_arm_stack_watch(current->pid);
+
     g_ctx.base_files_ref = current->files
         ? __atomic_load_n(&current->files->refcount, __ATOMIC_ACQUIRE) : 0;
 
@@ -196,7 +358,8 @@ void x86_fork_lifecycle_on_syscall_enter(void)
 }
 
 static bool check_rollback_observation(int64_t ret,
-                                       const struct sched_fork_test_observation *obs)
+                                       const struct sched_fork_test_observation *obs,
+                                       const struct sched_fork_x86_stack_obs *sobs)
 {
     bool ok = true;
 
@@ -232,6 +395,9 @@ static bool check_rollback_observation(int64_t ret,
             serial_printk("[selftest] x86_fork: fb borrowed page refs changed\n");
             ok = false;
         }
+        /* 产品栈：4 KiB / 同 PA / COW / refs==2，且同 VA 仍是显式栈 VMA。 */
+        if (!check_stack_commit_snapshot(sobs))
+            ok = false;
         return ok;
     }
 
@@ -380,7 +546,9 @@ void x86_fork_lifecycle_on_syscall_return(int64_t ret)
         sched_fork_test_x86_disarm_shared(&sobs);
         ok = check_truncate_observation(ret, &obs, &sobs);
     } else {
-        ok = check_rollback_observation(ret, &obs);
+        struct sched_fork_x86_stack_obs stobs;
+        sched_fork_test_x86_disarm_stack(&stobs);
+        ok = check_rollback_observation(ret, &obs, &stobs);
     }
 
     g_ctx.kernel_check_ok = ok;

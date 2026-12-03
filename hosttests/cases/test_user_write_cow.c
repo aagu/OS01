@@ -110,6 +110,23 @@ static vma_t *build_vmio_vma(uint64_t start, uint64_t end)
     return v;
 }
 
+/* Build an explicit product-stack VMA [start, end): the migrated x86_64
+ * stack is published as VMA_STACK | VMA_ANON | RW with 4 KiB leaves. */
+static vma_t *build_stack_vma(uint64_t start, uint64_t end)
+{
+    vma_t *v = (vma_t *)kmalloc(sizeof(vma_t));
+    if (!v) abort();
+    memset(v, 0, sizeof(*v));
+    list_init(&v->list);
+    v->vm_start     = start;
+    v->vm_end       = end;
+    v->vm_flags     = VMA_STACK | VMA_PROT_READ | VMA_PROT_WRITE | VMA_ANON;
+    v->vm_pgoff     = 0;
+    v->vm_file      = NULL;
+    vm_area_insert_sorted(&fixture_mm, v);
+    return v;
+}
+
 /* Helper: assign a 4 KiB leaf to the user VA.  With identity
  * Phy_To_Virt, the slot whose phys equals va is the one whose
  * host backing is at host-VA va.  Mark that slot in_use so a
@@ -1057,6 +1074,66 @@ static void test_prepare_batch_unique_first_last_oom_no_side_effects(void)
     assert_eq(puts_before, uw_state.total_cow_puts);
 }
 
+/* Task 4: a two-page VMA_STACK span whose SECOND private copy OOMs must
+ * hand the unpublished new PA back, and leave the old PTE/ref plus both
+ * the caller's and the peer's data untouched. */
+static void test_stack_span_oom_on_second_copy_rolls_back(void)
+{
+    TEST_SUITE("prepare_user_write_range — VMA_STACK two-page span, OOM on the second private copy");
+
+    uw_stubs_reset();
+    memset(&fixture_mm, 0, sizeof(fixture_mm));
+    list_init(&fixture_mm.vma_list);
+    fixture_mm.pgdir = fixture_pgd;
+    fixture_mm.mmap_base = 0x40000000UL;
+    uw_set_current(&fixture_mm, PROD_ADDR_LIMIT);
+
+    uint64_t va1 = 0x412000UL;
+    uint64_t va2 = va1 + 0x1000;
+    build_stack_vma(va1, va2 + 0x1000);
+    uint64_t p1 = commit_leaf(va1, PAGE_USER_PTE | PAGE_NO_EXEC);
+    uint64_t p2 = commit_leaf(va2, PAGE_USER_PTE | PAGE_NO_EXEC);
+    mark_cow(va1, 2);
+    mark_cow(va2, 2);
+    memset(uw_find_page(p1)->backing, 0x51, 4096);
+    memset(uw_find_page(p2)->backing, 0x62, 4096);
+
+    uint64_t pte1_before = uw_find_mapping(va1)->pte;
+    uint64_t pte2_before = uw_find_mapping(va2)->pte;
+    uint16_t refs1_before = uw_find_page(p1)->cow_refs;
+    uint16_t refs2_before = uw_find_page(p2)->cow_refs;
+    int allocs_before = uw_state.total_allocs;
+    int frees_before = uw_state.total_frees;
+    int puts_before = uw_state.total_cow_puts;
+    int in_use_before = uw_in_use_count();
+
+    /* 第二次私有副本分配 OOM。 */
+    uw_state.inject_alloc_fail_at = uw_state.total_allocs + 2;
+
+    int rc = prepare_user_write_range(&fixture_mm, va1, 0x2000);
+    assert_eq(-ENOMEM, rc);
+
+    /* 未发布的新 PA 已归还：一次分配、一次归还，池占用回到原值。 */
+    assert_eq(1, uw_state.total_allocs - allocs_before);
+    assert_eq(1, uw_state.total_frees - frees_before);
+    assert_eq(in_use_before, uw_in_use_count());
+    /* 旧 PTE / ref 不变。 */
+    assert_eq(pte1_before, uw_find_mapping(va1)->pte);
+    assert_eq(pte2_before, uw_find_mapping(va2)->pte);
+    assert_eq(refs1_before, uw_find_page(p1)->cow_refs);
+    assert_eq(refs2_before, uw_find_page(p2)->cow_refs);
+    assert_eq(puts_before, uw_state.total_cow_puts);
+    /* 调用者与 peer 的数据都不变（两者仍映射同一批原页）。 */
+    assert_eq(0x51, ((uint8_t *)uw_find_page(p1)->backing)[0]);
+    assert_eq(0x51, ((uint8_t *)uw_find_page(p1)->backing)[4095]);
+    assert_eq(0x62, ((uint8_t *)uw_find_page(p2)->backing)[0]);
+    assert_eq(0x62, ((uint8_t *)uw_find_page(p2)->backing)[4095]);
+    /* 锁已释放。 */
+    assert_eq(0, fixture_mm.lock.lock);
+
+    uw_clear_current();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_staging_oom_and_non_cow_fast_path, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_begin_end_owns_lock, mock_reset_all, NULL),
@@ -1086,6 +1163,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_ft_res_no_callback_with_null_on_fault, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_replace_cow_order, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_prepare_batch_unique_first_last_oom_no_side_effects, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_stack_span_oom_on_second_copy_rolls_back, mock_reset_all, NULL),
 TEST_LIST_END
 
 int main(void)

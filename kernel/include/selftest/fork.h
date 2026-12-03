@@ -14,6 +14,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+struct mm_struct;
+
 enum sched_fork_test_point {
     SCHED_FORK_TEST_NONE = 0,
     SCHED_FORK_TEST_CLONE_A,
@@ -103,6 +105,47 @@ void sched_fork_test_x86_release_pause(void);
 
 /* 读取共享页观测快照并清零观测状态。 */
 void sched_fork_test_x86_disarm_shared(struct sched_fork_x86_shared_obs *out);
+
+/* ── x86_64 fork commit 时的子栈首尾叶只读快照 ──────────────
+ *
+ * arch_fork_commit_child() 在 child 仍未挂链、未入队时调用
+ * x86_fork_test_snapshot_child_stack()。  这一刻之后 child 可能已经
+ * 返回用户态并把栈顶写私有化，所以首尾叶只能在 commit 窗口内观测。
+ * 快照只读：不改 PTE、不改引用计数、不取任何 mm 锁。 */
+struct sched_fork_x86_stack_slot_obs {
+    uint64_t va;
+    bool vma_found;        /* 同 VA 在子 mm 里仍有 VMA */
+    uint64_t vma_flags;
+    bool huge_2m;          /* 覆盖该 VA 的是 2 MiB 块叶（产品栈必须为 false） */
+    bool present;
+    uint64_t pte;
+    uint64_t pa;
+    bool cow;
+    bool writable;
+    uint16_t cow_refs;
+};
+
+struct sched_fork_x86_stack_obs {
+    bool armed;
+    bool captured;
+    bool stack_vma_found;
+    pid_t parent_pid;
+    uint64_t vma_start;
+    uint64_t vma_end;
+    uint64_t vma_flags;
+    uint64_t pages;
+    struct sched_fork_x86_stack_slot_obs slots[2]; /* [0]=首叶 [1]=尾叶 */
+};
+
+/* 按父 PID 武装一次 commit 窗口的子栈快照。 */
+void sched_fork_test_x86_arm_stack_watch(pid_t parent_pid);
+
+/* 读取并清零子栈快照（out 可为 NULL）。 */
+void sched_fork_test_x86_disarm_stack(struct sched_fork_x86_stack_obs *out);
+
+/* 生产侧唯一观测点：commit 时由 arch_fork_commit_child() 调用。 */
+void x86_fork_test_snapshot_child_stack(struct mm_struct *child_mm,
+                                         pid_t parent_pid);
 
 /* 登记/撤销 vmm_free_user_map 的单次测试回滚子根观测（仅 OS01_SELFTEST）。 */
 void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid);
