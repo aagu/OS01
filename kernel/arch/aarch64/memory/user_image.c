@@ -29,6 +29,9 @@
 #include <memory/pmm.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
+#include <memory/user_stack.h>
+#include <memory/vm_area.h>
+#include <memory/vma.h>
 #include <memory/vmm.h>
 #include <random/random.h>                  /* get_random_bytes (AT_RANDOM) */
 #include <sched/task.h>                     /* mm_t layout */
@@ -57,9 +60,7 @@ struct aarch64_user_image {
     uint64_t entry;
     uint64_t phdr_addr;
     uint64_t phnum;
-    uint64_t stack_pa;       /* first (lowest) stack page PA */
-    uint64_t stack_pas[AARCH64_PRODUCT_STACK_PAGES];
-    unsigned stack_pages;
+    unsigned stack_pages;    /* eager leaves inside the one VMA_STACK */
     uint64_t initial_sp;
     uint64_t argc;
     uint64_t argv_ptr;
@@ -90,6 +91,25 @@ static uint32_t user_image_perm(uint32_t p_flags)
     if (p_flags & PF_X)
         return VM_USER_RO;
     return VM_USER_RO | VM_NO_EXEC;
+}
+
+/* True iff any non-empty VMA of mm covers a byte of [start, end).
+ * The list is sorted by vm_start, so the walk stops at the first VMA
+ * that starts at or above end.  A zero-length VMA (the initial heap
+ * node) occupies no address range and never counts. */
+static bool image_vma_overlaps(mm_t *mm, uint64_t start, uint64_t end)
+{
+    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+        vma_t *v = (vma_t *)((char *)p - offsetof(vma_t, list));
+        if (v->vm_end <= v->vm_start)
+            continue;
+        if (v->vm_end <= start)
+            continue;
+        if (v->vm_start >= end)
+            break;
+        return true;
+    }
+    return false;
 }
 
 static void aarch64_image_mm_release(mm_t *mm)
@@ -228,7 +248,8 @@ int aarch64_user_image_load(const void *bytes, size_t size,
 
             int map_rc = user_vm_map_image_page(image->mm,
                                                 bias + ph->p_vaddr + off,
-                                                pa, perm);
+                                                pa, perm,
+                                                USER_VM_PAGE_ELF);
             if (map_rc) {
                 /* The mm rejected ownership: the PA is still ours. */
                 free_4k_page(pa);
@@ -247,14 +268,37 @@ int aarch64_user_image_load(const void *bytes, size_t size,
         }
     }
 
-    /* stack_pages RW/NX stack pages growing up from STACK_BASE; the
-     * page below the base stays unmapped as the guard.  One 4 KiB page
-     * per stack page: the user-mm map primitive only accepts PAs from
-     * the 4 KiB allocator (pmm_4k_page_allocated), so a buddy run is
-     * not eligible.  setup_stack writes the argv / auxv payload
-     * page-by-page through each page's own kernel VA (the PAs are
-     * recorded on the image; they are not assumed contiguous). */
+    /* `stack_pages` eager private RW/NX leaves growing up from the
+     * stack base; the page below the base stays unmapped as the guard.
+     * One 4 KiB page per stack page: the user-mm map primitive only
+     * accepts PAs from the 4 KiB allocator (pmm_4k_page_allocated), so
+     * a buddy run is not eligible.
+     *
+     * The whole window — guard included — is preflighted before a
+     * single page is allocated, so a conflicting image can never be
+     * half-overwritten.  The image records NO stack PA: setup_stack
+     * reaches each leaf through the detached root's checked 4 KiB
+     * query. */
     uint64_t stack_base = user_image_stack_base(image);
+    uint64_t stack_top = user_image_stack_top(stack_base, stack_pages);
+    uint64_t guard_va = stack_base - PAGE_4K_SIZE;
+    {
+        uint64_t *root =
+            (uint64_t *)Phy_To_Virt((uintptr_t)image->mm->pgdir);
+        if (image_vma_overlaps(image->mm, guard_va, stack_top)) {
+            rc = -EEXIST;
+            goto fail;
+        }
+        for (uint64_t va = guard_va; va < stack_top; va += PAGE_4K_SIZE) {
+            uint64_t qpa = 0;
+            uint32_t qvm = 0;
+            if (arch_vmm_query_4k(root, va, &qpa, &qvm) != -ENOENT) {
+                rc = -EEXIST;
+                goto fail;
+            }
+        }
+    }
+
     image->stack_pages = stack_pages;
     for (unsigned si = 0; si < stack_pages; si++) {
         uint64_t pa = alloc_4k_page();
@@ -264,25 +308,46 @@ int aarch64_user_image_load(const void *bytes, size_t size,
         }
         __builtin_memset((unsigned char *)Phy_To_Virt(pa), 0,
                          PAGE_4K_SIZE);
-        image->stack_pas[si] = pa;
         int map_rc = user_vm_map_image_page(image->mm,
                                             stack_base +
                                                 (uint64_t)si * PAGE_4K_SIZE,
                                             pa,
-                                            VM_USER_RW | VM_NO_EXEC);
+                                            VM_USER_RW | VM_NO_EXEC,
+                                            USER_VM_PAGE_STACK);
         if (map_rc) {
             /* This page is still ours (map failed before ownership);
              * the si pages already handed to the mm roll back through
              * the image destroy below. */
             free_4k_page(pa);
-            image->stack_pas[si] = 0;
             rc = (map_rc == -ENOMEM) ? -ENOMEM : -ENOEXEC;
             goto fail;
         }
-        if (si == 0)
-            image->stack_pa = pa;
     }
-    image->initial_sp = user_image_stack_top(stack_base, stack_pages);
+
+    /* The single VMA_STACK node is published only after every leaf
+     * exists, so a VMA can never describe a partially installed
+     * window. */
+    {
+        vma_t *sv = kmalloc(sizeof(*sv));
+        if (!sv) {
+            rc = -ENOMEM;
+            goto fail;
+        }
+        list_init(&sv->list);
+        sv->vm_start = stack_base;
+        sv->vm_end = stack_top;
+        sv->vm_flags = VMA_STACK | VMA_ANON | VMA_PROT_READ |
+                       VMA_PROT_WRITE;
+        sv->vm_pgoff = 0;
+        sv->vm_file = NULL;
+        sv->vm_shared_backing = NULL;
+        rc = vm_area_insert_sorted(image->mm, sv);
+        if (rc) {
+            kfree(sv);
+            goto fail;
+        }
+    }
+    image->initial_sp = stack_top;
 
     aarch64_elf_sync_icache();
     aarch64_elf_view_release(&view);
@@ -390,24 +455,35 @@ static int compute_stack_layout(uint64_t stack_base,
     if (argc + envc > MAX_ARGV)
         return -E2BIG;
 
-    const size_t max_payload =
-        (size_t)stack_pages * PAGE_4K_SIZE - AARCH64_USER_STACK_HEADROOM;
-    /* argv/envp strings plus the 16 AT_RANDOM payload bytes. */
-    size_t str_bytes = AARCH64_USER_AT_RANDOM_BYTES;
+    const size_t window = (size_t)stack_pages * PAGE_4K_SIZE;
+    if (window <= AARCH64_USER_STACK_HEADROOM)
+        return -E2BIG;
+    const size_t max_payload = window - AARCH64_USER_STACK_HEADROOM;
+
+    /* The same caps the syscall path enforces: one string may not
+     * exceed MAX_ARG_STRLEN and argv+envp together may not exceed
+     * MAX_ARG_TOTAL, both counting the terminating NUL. */
+    size_t str_bytes = 0;
     for (size_t i = 0; i < argc; i++) {
         size_t len = strlen(argv[i]) + 1;
-        if (len > max_payload - str_bytes)
+        if (len > MAX_ARG_STRLEN)
+            return -E2BIG;
+        if (len > (size_t)MAX_ARG_TOTAL - str_bytes)
             return -E2BIG;
         str_bytes += len;
     }
     for (size_t j = 0; j < envc; j++) {
         size_t len = strlen(envp[j]) + 1;
-        if (len > max_payload - str_bytes)
+        if (len > MAX_ARG_STRLEN)
+            return -E2BIG;
+        if (len > (size_t)MAX_ARG_TOTAL - str_bytes)
             return -E2BIG;
         str_bytes += len;
     }
 
-    size_t str_aligned = (str_bytes + 7UL) & ~7UL;
+    /* argv/envp strings plus the 16 AT_RANDOM payload bytes. */
+    size_t str_aligned =
+        (str_bytes + AARCH64_USER_AT_RANDOM_BYTES + 7UL) & ~7UL;
     /* argc slot + argv vector + NULL + envp vector + NULL, then the
      * AT_RANDOM / AT_PAGESZ / AT_NULL auxv pairs (csu.c contract). */
     size_t meta_bytes =
@@ -439,15 +515,66 @@ int aarch64_user_image_check_stack_args(const char *const *argv,
                                 &argc, &envc, &initial_sp);
 }
 
+/* One page of the image's stack, validated for the bounded writer:
+ * the VA must lie inside the installed window, be covered by the
+ * published VMA_STACK, and its leaf must be present with the exact
+ * private RW/NX word.  Only that page's own base PA comes back. */
+static int image_stack_lookup(void *ctx, uint64_t page_va,
+                              uint64_t *pa_out)
+{
+    const struct aarch64_user_image *image =
+        (const struct aarch64_user_image *)ctx;
+    mm_t *mm = image ? image->mm : NULL;
+    if (!mm || !pa_out)
+        return -EFAULT;
+
+    uint64_t base = user_image_stack_base(image);
+    uint64_t top = user_image_stack_top(base, image->stack_pages);
+    if (page_va < base || page_va >= top)
+        return -EFAULT;
+    if (page_va & ((uint64_t)PAGE_4K_SIZE - 1))
+        return -EFAULT;
+
+    vma_t *v = vm_area_lookup(mm, page_va);
+    if (!v || !(v->vm_flags & VMA_STACK) ||
+        !(v->vm_flags & VMA_PROT_WRITE))
+        return -EFAULT;
+
+    uint64_t *root = (uint64_t *)Phy_To_Virt((uintptr_t)mm->pgdir);
+    uint64_t pa = 0;
+    uint32_t vm = 0;
+    if (arch_vmm_query_4k(root, page_va, &pa, &vm) != 0)
+        return -EFAULT;
+    if (vm != (uint32_t)(VM_USER_RW | VM_NO_EXEC))
+        return -EFAULT;
+    if (!pa || (pa & ((uint64_t)PAGE_4K_SIZE - 1)))
+        return -EFAULT;
+
+    *pa_out = pa;
+    return 0;
+}
+
+/* One word through the bounded writer: the value travels by value,
+ * so no pointer into the user stack is ever formed. */
+static int image_put_word(struct aarch64_user_image *image,
+                          uint64_t base, uint64_t top, uint64_t dst,
+                          uint64_t value)
+{
+    return user_stack_write(base, top, dst, &value, sizeof(value),
+                            image_stack_lookup, image);
+}
+
 int aarch64_user_image_setup_stack(struct aarch64_user_image *image,
                                    const char *const *argv,
                                    const char *const *envp,
                                    unsigned stack_pages)
 {
-    if (!image || !image->stack_pa || stack_pages != image->stack_pages)
+    if (!image || !image->mm || !image->stack_pages ||
+        stack_pages != image->stack_pages)
         return -EINVAL;
 
     uint64_t stack_base = user_image_stack_base(image);
+    uint64_t stack_top = user_image_stack_top(stack_base, stack_pages);
     size_t argc = 0;
     size_t envc = 0;
     uint64_t initial_sp = 0;
@@ -456,66 +583,89 @@ int aarch64_user_image_setup_stack(struct aarch64_user_image *image,
     if (rc)
         return rc;
 
-    /* Build the whole payload in a kernel-side scratch buffer (one
-     * byte per stack VA), then copy page-by-page: the stack pages are
-     * separate 4 KiB allocations and are NOT physically contiguous, so
-     * a base-VA + offset kernel view does not exist. */
-    size_t window = (size_t)stack_pages * PAGE_4K_SIZE;
-    uint8_t *scratch = kmalloc(window);
-    if (!scratch)
-        return -ENOMEM;
-    __builtin_memset(scratch, 0, window);
+    /* Every byte below reaches the leaves through the bounded
+     * per-page writer: no kernel-side image of the stack window
+     * exists, and consecutive stack pages are never assumed to be
+     * physically adjacent. */
+    uint64_t frame = initial_sp;
+    uint64_t cursor = stack_top;
 
-    size_t top_off = window;   /* cursor descends from the stack top */
+    rc = image_put_word(image, stack_base, stack_top, frame,
+                         (uint64_t)argc);
+    if (rc)
+        return rc;
+    rc = image_put_word(image, stack_base, stack_top,
+                         frame + (1 + argc) * sizeof(uint64_t), 0);
+    if (rc)
+        return rc;
+    rc = image_put_word(image, stack_base, stack_top,
+                         frame + (argc + 2 + envc) * sizeof(uint64_t), 0);
+    if (rc)
+        return rc;
 
-    uint64_t *frame = (uint64_t *)(scratch +
-                                   (size_t)(initial_sp - stack_base));
-    frame[0] = (uint64_t)argc;
-    frame[1 + argc] = 0;
-    frame[argc + 2 + envc] = 0;
-
+    /* Strings descend from the stack top: envp first, then argv.
+     * Each vector slot sits below the strings, so it is written as
+     * soon as its string's VA is known — no pointer table is kept. */
     for (size_t j = envc; j > 0; j--) {
         const char *s = envp[j - 1];
         size_t len = strlen(s) + 1;
-        top_off -= len;
-        __builtin_memcpy(scratch + top_off, s, len);
-        frame[argc + 2 + (j - 1)] = stack_base + top_off;
+        cursor -= len;
+        rc = user_stack_write(stack_base, stack_top, cursor, s, len,
+                              image_stack_lookup, image);
+        if (rc)
+            return rc;
+        rc = image_put_word(image, stack_base, stack_top,
+                             frame + (argc + 2 + (j - 1)) * sizeof(uint64_t),
+                             cursor);
+        if (rc)
+            return rc;
     }
     for (size_t i = argc; i > 0; i--) {
         const char *s = argv[i - 1];
         size_t len = strlen(s) + 1;
-        top_off -= len;
-        __builtin_memcpy(scratch + top_off, s, len);
-        frame[1 + (i - 1)] = stack_base + top_off;
+        cursor -= len;
+        rc = user_stack_write(stack_base, stack_top, cursor, s, len,
+                              image_stack_lookup, image);
+        if (rc)
+            return rc;
+        rc = image_put_word(image, stack_base, stack_top,
+                             frame + (1 + (i - 1)) * sizeof(uint64_t),
+                             cursor);
+        if (rc)
+            return rc;
     }
 
     /* The 16 AT_RANDOM payload bytes sit above the pointer vectors; the
      * auxv pairs follow the envp NULL directly (csu.c reads them right
      * after the envp terminator). */
-    top_off -= AARCH64_USER_AT_RANDOM_BYTES;
-    uint64_t random_ptr = stack_base + top_off;
-    get_random_bytes(scratch + top_off, AARCH64_USER_AT_RANDOM_BYTES);
+    uint8_t at_random[AARCH64_USER_AT_RANDOM_BYTES];
+    __builtin_memset(at_random, 0, sizeof(at_random));
+    get_random_bytes(at_random, sizeof(at_random));
+    cursor -= sizeof(at_random);
+    uint64_t random_ptr = cursor;
+    rc = user_stack_write(stack_base, stack_top, random_ptr, at_random,
+                          sizeof(at_random), image_stack_lookup, image);
+    if (rc)
+        return rc;
 
-    uint64_t *auxv = frame + argc + 3 + envc;
-    auxv[0] = 3;                /* AT_PHDR */
-    auxv[1] = image->phdr_addr;
-    auxv[2] = 4;                /* AT_PHENT */
-    auxv[3] = sizeof(elf64_phdr_t);
-    auxv[4] = 5;                /* AT_PHNUM */
-    auxv[5] = image->phnum;
-    auxv[6] = 25;               /* AT_RANDOM */
-    auxv[7] = random_ptr;
-    auxv[8] = 6;                /* AT_PAGESZ */
-    auxv[9] = PAGE_4K_SIZE;
-    auxv[10] = 0;               /* AT_NULL */
-    auxv[11] = 0;
-
-    for (unsigned si = 0; si < stack_pages; si++) {
-        __builtin_memcpy((uint8_t *)Phy_To_Virt(image->stack_pas[si]),
-                         scratch + (size_t)si * PAGE_4K_SIZE, PAGE_4K_SIZE);
+    uint64_t auxv = frame + (argc + 3 + envc) * sizeof(uint64_t);
+    const uint64_t pairs[2 * AARCH64_USER_AUXV_PAIRS] = {
+        3,  image->phdr_addr,          /* AT_PHDR */
+        4,  sizeof(elf64_phdr_t),      /* AT_PHENT */
+        5,  image->phnum,              /* AT_PHNUM */
+        25, random_ptr,                /* AT_RANDOM */
+        6,  PAGE_4K_SIZE,              /* AT_PAGESZ */
+        0,  0,                         /* AT_NULL */
+    };
+    for (unsigned k = 0; k < 2 * AARCH64_USER_AUXV_PAIRS; k++) {
+        rc = image_put_word(image, stack_base, stack_top,
+                             auxv + (uint64_t)k * sizeof(uint64_t),
+                             pairs[k]);
+        if (rc)
+            return rc;
     }
-    kfree(scratch);
 
+    /* The entry frame is published only after every write landed. */
     image->initial_sp = initial_sp;
     image->argc = (uint64_t)argc;
     image->argv_ptr = initial_sp + sizeof(uint64_t);

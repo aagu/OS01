@@ -1001,9 +1001,11 @@ TEST_FUNC(test_map_image_page_records_source_and_ownership)
     assert_true(elf_pa != 0 && stk_pa != 0);
 
     assert_eq(0, user_vm_map_image_page(mm, 0x400000, elf_pa,
-                                        VM_USER_RO | VM_NO_EXEC));
+                                        VM_USER_RO | VM_NO_EXEC,
+                                        USER_VM_PAGE_ELF));
     assert_eq(0, user_vm_map_image_page(mm, AARCH64_USER_STACK_BASE, stk_pa,
-                                        VM_USER_RW | VM_NO_EXEC));
+                                        VM_USER_RW | VM_NO_EXEC,
+                                        USER_VM_PAGE_STACK));
 
     assert_eq(2, user_vm_test_leaf_count());
     assert_eq(elf_pa, user_vm_test_leaf_pa(0x400000));
@@ -1046,28 +1048,45 @@ TEST_FUNC(test_map_image_page_failure_keeps_pa_with_caller)
     /* Record allocation failure: nothing mapped, PA untouched. */
     user_vm_test_fail_node_after(0);
     assert_eq(-ENOMEM, user_vm_map_image_page(mm, 0x400000, pa,
-                                              VM_USER_RW | VM_NO_EXEC));
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_ELF));
     assert_eq(0, user_vm_test_leaf_count());
     assert_eq(0, user_vm_test_free_count());
 
     /* Leaf-map failure: the record is released, PA still the caller's. */
     user_vm_test_fail_map_after(0);
     assert_eq(-ENOMEM, user_vm_map_image_page(mm, 0x400000, pa,
-                                              VM_USER_RW | VM_NO_EXEC));
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_ELF));
     assert_eq(0, user_vm_test_leaf_count());
     assert_eq(0, user_vm_test_free_count());
 
     /* Arguments are checked before anything is allocated or mapped. */
-    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa, 0));
+    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa, 0,
+                                              USER_VM_PAGE_ELF));
     assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400001, pa,
-                                              VM_USER_RW | VM_NO_EXEC));
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_ELF));
     assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, 0,
-                                              VM_USER_RW | VM_NO_EXEC));
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_ELF));
     assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa + 1,
-                                              VM_USER_RW | VM_NO_EXEC));
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_ELF));
+    /* Only the two image sources are accepted. */
+    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa,
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_ANON));
+    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa,
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_IO));
+    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa,
+                                              VM_USER_RW | VM_NO_EXEC,
+                                              USER_VM_PAGE_BACKING));
 
     assert_eq(0, user_vm_map_image_page(mm, 0x400000, pa,
-                                        VM_USER_RW | VM_NO_EXEC));
+                                        VM_USER_RW | VM_NO_EXEC,
+                                        USER_VM_PAGE_ELF));
     assert_eq(1, user_vm_test_leaf_count());
 
     destroy_mm(mm);
@@ -1187,7 +1206,8 @@ TEST_FUNC(test_clone_fork_shares_and_downgrades)
     uint64_t ro_pa = alloc_4k_page();
     assert_true(ro_pa != 0);
     assert_eq(0, user_vm_map_image_page(parent, 0x400000, ro_pa,
-                                        VM_USER_RO | VM_NO_EXEC));
+                                        VM_USER_RO | VM_NO_EXEC,
+                                        USER_VM_PAGE_ELF));
 
     struct clone_publish_probe probe = { 0, 0 };
     assert_eq(0, user_vm_clone_fork(parent, child, clone_publish_ok, &probe));
@@ -1321,7 +1341,8 @@ TEST_FUNC(test_clone_fork_publish_failure_mixed_refs)
     uint64_t shared_pa = alloc_4k_page();
     assert_true(shared_pa != 0);
     assert_eq(0, user_vm_map_image_page(parent, 0x400000, shared_pa,
-                                        VM_USER_RO | VM_NO_EXEC));
+                                        VM_USER_RO | VM_NO_EXEC,
+                                        USER_VM_PAGE_ELF));
     user_vm_page_t *shared = resident_at(parent, 0x400000);
     assert_not_null(shared);
     shared->share = USER_VM_PAGE_SHARED;
@@ -3459,7 +3480,8 @@ TEST_FUNC(test_range_accessible_cow_and_absent)
     uint64_t stack_pa = alloc_4k_page();
     assert_true(stack_pa != 0);
     assert_eq(0, user_vm_map_image_page(parent, stack_va, stack_pa,
-                                        VM_USER_RW | VM_NO_EXEC));
+                                        VM_USER_RW | VM_NO_EXEC,
+                                        USER_VM_PAGE_STACK));
 
     uint64_t ro_va = BASE;
     assert_eq((int64_t)ro_va,
@@ -3878,8 +3900,139 @@ TEST_FUNC(test_prepare_copy_unique_first_last_oom_no_side_effects)
     destroy_mm(mm);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
+/* ── Resident chain: ascending fast path (User VM 3 Task 3) ────
+ *
+ * The production lookup and insert report how many records they
+ * actually touched through the host-only hooks.  An ascending
+ * workload — the image constructor and the fork publish stage — must
+ * stay constant per item instead of walking the whole chain. */
+
+static void ascending_sweep(unsigned count, uint64_t first_va)
+{
+    mm_t *mm = new_mm(HEAP_BASE);
+    user_vm_test_reset_resident_touches();
+
+    for (unsigned i = 0; i < count; i++) {
+        uint64_t va = first_va + (uint64_t)i * PAGE_4K_SIZE;
+        uint64_t pa = alloc_4k_page();
+        assert_true(pa != 0);
+        assert_eq(0, user_vm_map_image_page(mm, va, pa,
+                                            VM_USER_RW | VM_NO_EXEC,
+                                            USER_VM_PAGE_ELF));
+    }
+
+    /* One -EEXIST preflight lookup and one insert per item. */
+    assert_eq(count, user_vm_test_lookup_calls());
+    assert_eq(count, user_vm_test_insert_calls());
+    assert_true(user_vm_test_lookup_touches() <= 2 * count);
+    assert_true(user_vm_test_insert_touches() <= 2 * count);
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_resident_chain_ascending_touches_are_constant)
+{
+    user_vm_test_reset();
+    ascending_sweep(8, 0x1000000);
+    user_vm_test_reset();
+    ascending_sweep(512, 0x1000000);
+}
+
+static user_vm_page_t *chain_rec(uint64_t va)
+{
+    user_vm_page_t *r = kmalloc(sizeof(*r));
+    assert_not_null(r);
+    r->va = va;
+    r->pa = 0;
+    r->source = USER_VM_PAGE_ELF;
+    r->logical = VM_USER_RW | VM_NO_EXEC;
+    r->share = USER_VM_PAGE_PRIVATE;
+    r->list.prev = NULL;
+    r->list.next = NULL;
+    return r;
+}
+
+TEST_FUNC(test_resident_chain_middle_insert_and_tail_unlink)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+
+    user_vm_page_t *lo = chain_rec(0x2000000);
+    user_vm_page_t *hi = chain_rec(0x2002000);
+    user_vm_page_t *mid = chain_rec(0x2001000);
+
+    aarch64_user_vm_resident_insert(mm, lo);
+    aarch64_user_vm_resident_insert(mm, hi);
+    /* A middle VA takes the original positioning walk. */
+    aarch64_user_vm_resident_insert(mm, mid);
+
+    user_vm_page_t *first = (user_vm_page_t *)mm->resident_list.next;
+    user_vm_page_t *last = (user_vm_page_t *)mm->resident_list.prev;
+    assert_eq(lo->va, first->va);
+    assert_eq(hi->va, last->va);
+    assert_eq(&mid->list, first->list.next);
+    assert_eq(&first->list, mid->list.prev);
+    assert_eq(&hi->list, mid->list.next);
+    assert_eq(&mid->list, hi->list.prev);
+    assert_null(first->list.prev);
+    assert_null(last->list.next);
+
+    /* Removing the tail keeps head->prev on the new last record. */
+    aarch64_user_vm_resident_unlink(mm, hi);
+    assert_eq(&mid->list, mm->resident_list.prev);
+    assert_null(mid->list.next);
+    assert_null(hi->list.prev);
+    assert_null(hi->list.next);
+    kfree(hi);
+
+    aarch64_user_vm_resident_unlink(mm, mid);
+    assert_eq(&lo->list, mm->resident_list.prev);
+    kfree(mid);
+
+    aarch64_user_vm_resident_unlink(mm, lo);
+    assert_null(mm->resident_list.next);
+    assert_null(mm->resident_list.prev);
+    kfree(lo);
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_resident_chain_links_after_failed_clone)
+{
+    user_vm_test_reset();
+    mm_t *parent = new_mm(HEAP_BASE);
+    mm_t *child = new_child_mm(0x9000);
+
+    uint64_t pa0 = fault_private_page(parent, HEAP_BASE);
+    assert_true(pa0 != 0);
+    for (unsigned i = 0; i < 4; i++) {
+        uint64_t va = 0x3000000 + (uint64_t)i * PAGE_4K_SIZE;
+        uint64_t pa = alloc_4k_page();
+        assert_true(pa != 0);
+        assert_eq(0, user_vm_map_image_page(parent, va, pa,
+                                            VM_USER_RW | VM_NO_EXEC,
+                                            USER_VM_PAGE_ELF));
+    }
+
+    struct clone_publish_probe probe = { 0, 0 };
+    assert_eq(-ENOMEM, user_vm_clone_fork(parent, child,
+                                          clone_publish_fail, &probe));
+    assert_eq(1, probe.calls);
+
+    /* The rollback leaves the child chain empty with NULL head links
+     * — never a stale pointer into freed staging records. */
+    assert_null(child->resident_list.next);
+    assert_null(child->resident_list.prev);
+    assert_false(user_vm_has_metadata(child));
+
+    destroy_mm(child);
+    destroy_mm(parent);
+    assert_eq(user_vm_test_page_allocs() - user_vm_test_page_alloc_fails(),
+              user_vm_test_free_count());
+    assert_eq(0, user_vm_test_double_frees());
+}
+
+TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
     TEST_ENTRY(test_munmap_across_holes_and_fragments),
     TEST_ENTRY(test_demand_fault_allocates_zero_page_and_oom),
@@ -3950,6 +4103,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_shared_backing_writeback_and_overlays),
     TEST_ENTRY(test_resident_retire_by_source),
     TEST_ENTRY(test_staged_copy_second_map_failure),
+    TEST_ENTRY(test_resident_chain_ascending_touches_are_constant),
+    TEST_ENTRY(test_resident_chain_middle_insert_and_tail_unlink),
+    TEST_ENTRY(test_resident_chain_links_after_failed_clone),
     TEST_ENTRY(test_shared_munmap_downgraded_fragment_writeback),
     TEST_ENTRY(test_sparse_munmap_and_mprotect_across_large_hole),
     TEST_ENTRY(test_private_fault_offset_alignment_and_overflow),

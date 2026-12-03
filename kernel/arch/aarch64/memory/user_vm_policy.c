@@ -24,7 +24,6 @@
  */
 
 #include <arch/mmu.h>           /* AARCH64_USER_MIN / AARCH64_USER_LIMIT */
-#include <arch/aarch64/user_image.h>  /* AARCH64_USER_STACK_BASE */
 #include <errno.h>
 #include <fs/file.h>                    /* files_get_file (mmap fd) */
 #include <kernel.h>             /* container_of */
@@ -93,7 +92,10 @@ uint64_t *aarch64_user_vm_root_va(mm_t *mm)
  * shape check. */
 static bool policy_vma_is_mmap(const vma_t *v)
 {
-    if (v->vm_flags & (VMA_HEAP | VMA_IO))
+    /* The eagerly committed stack VMA also carries VMA_ANON, but it
+     * is never an mmap target: mmap/mprotect/munmap must leave it
+     * alone. */
+    if (v->vm_flags & (VMA_HEAP | VMA_IO | VMA_STACK))
         return false;
     if (v->vm_file != NULL)
         return true;                     /* file-backed mmap */
@@ -121,24 +123,77 @@ static bool range_free(mm_t *mm, uint64_t start, uint64_t end)
  * The head lives in mm_t and is zero-initialised by calloc; links are
  * NULL at the ends, unlike the circular vma_list. */
 
+#ifdef OS01_HOST_TEST
+/* Host-only observability (User VM 3 Task 3): how many records one
+ * lookup / insert actually touched. */
+#define RESIDENT_NOTE_LOOKUP(n) aarch64_user_vm_test_note_lookup(n)
+#define RESIDENT_NOTE_INSERT(n) aarch64_user_vm_test_note_insert(n)
+#else
+#define RESIDENT_NOTE_LOOKUP(n) ((void)(n))
+#define RESIDENT_NOTE_INSERT(n) ((void)(n))
+#endif
+
 static user_vm_page_t *resident_lookup(mm_t *mm, uint64_t va)
 {
+    /* An ascending workload (image construction, the fork publish
+     * stage) asks for a VA at or above the chain tail: that one
+     * record already decides hit or definite miss. */
+    list_t *tail_link = mm->resident_list.prev;
+    if (tail_link) {
+        user_vm_page_t *tail = container_of(tail_link, user_vm_page_t,
+                                            list);
+        if (va >= tail->va) {
+            RESIDENT_NOTE_LOOKUP(1);
+            return (va == tail->va) ? tail : NULL;
+        }
+    }
+
+    unsigned touched = 0;
     for (list_t *p = mm->resident_list.next; p; p = p->next) {
         user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        if (r->va == va)
+        touched++;
+        if (r->va == va) {
+            RESIDENT_NOTE_LOOKUP(touched);
             return r;
+        }
         if (r->va > va)
             break;
     }
+    RESIDENT_NOTE_LOOKUP(touched);
     return NULL;
 }
 
 void aarch64_user_vm_resident_insert(mm_t *mm, user_vm_page_t *node)
 {
+    list_t *tail_link = mm->resident_list.prev;
+    if (!tail_link) {
+        /* Empty chain: the node becomes both ends. */
+        node->list.prev = NULL;
+        node->list.next = NULL;
+        mm->resident_list.next = &node->list;
+        mm->resident_list.prev = &node->list;
+        RESIDENT_NOTE_INSERT(0);
+        return;
+    }
+
+    user_vm_page_t *tail = container_of(tail_link, user_vm_page_t, list);
+    if (node->va > tail->va) {
+        /* Strictly above the tail: a constant-time append.  Every
+         * other order keeps the original positioning walk. */
+        node->list.prev = tail_link;
+        node->list.next = NULL;
+        tail_link->next = &node->list;
+        mm->resident_list.prev = &node->list;
+        RESIDENT_NOTE_INSERT(1);
+        return;
+    }
+
     list_t *prev = NULL;
     list_t *p = mm->resident_list.next;
+    unsigned touched = 0;
     while (p) {
         user_vm_page_t *r = container_of(p, user_vm_page_t, list);
+        touched++;
         if (node->va < r->va)
             break;
         prev = p;
@@ -154,6 +209,7 @@ void aarch64_user_vm_resident_insert(mm_t *mm, user_vm_page_t *node)
         p->prev = &node->list;
     else
         mm->resident_list.prev = &node->list;
+    RESIDENT_NOTE_INSERT(touched);
 }
 
 void aarch64_user_vm_resident_unlink(mm_t *mm, user_vm_page_t *node)
@@ -579,7 +635,9 @@ int user_vm_map_io_page(mm_t *mm, uint64_t va, uint64_t pa,
     return 0;
 }
 
-int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa, uint32_t flags)
+int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa,
+                           uint32_t flags,
+                           enum user_vm_page_source source)
 {
     if (!mm)
         return -EINVAL;
@@ -590,6 +648,10 @@ int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa, uint32_t flags)
         return -EINVAL;
     if (!image_perm_legal(flags))
         return -EINVAL;
+    /* The caller names the source; only the two image sources exist
+     * and the policy never derives one from the address. */
+    if (source != USER_VM_PAGE_ELF && source != USER_VM_PAGE_STACK)
+        return -EINVAL;
     if (resident_lookup(mm, va))
         return -EEXIST;
 
@@ -599,10 +661,7 @@ int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa, uint32_t flags)
         return -ENOMEM;
     rec->va      = va;
     rec->pa      = pa;
-    uint64_t stk_base = mm->start_stack ? mm->start_stack : AARCH64_USER_STACK_BASE;
-    uint64_t stk_end  = stk_base + (uint64_t)AARCH64_PRODUCT_STACK_PAGES * PAGE_4K_SIZE;
-    rec->source  = (va >= stk_base && va < stk_end)
-                       ? USER_VM_PAGE_STACK : USER_VM_PAGE_ELF;
+    rec->source  = (uint32_t)source;
     rec->logical = flags;
     rec->share   = USER_VM_PAGE_PRIVATE;
     rec->list.prev = NULL;

@@ -54,6 +54,7 @@
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/vmm_backend.h>
 #include <memory/vmm.h>
+#include <memory/user_stack.h>
 #include <arch/aarch64/user_vm_leaf.h>
 
 #ifndef OS01_KERNEL_SRC
@@ -1268,8 +1269,111 @@ TEST_FUNC(test_cow_replace_postwrite_mismatch)
     vmm_test_pmm_reset();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_backend_4k_kernel_rw_normal),
+/* ── Bounded writer across an L2 boundary (User VM 3 Task 3) ────
+ *
+ * The highest aarch64 ASLR stack base puts the 2 MiB product stack
+ * across two L2 entries, so the two boundary pages live in two
+ * different L3 tables.  Install one page on each side with scattered
+ * (non-adjacent) PAs and drive the REAL shared writer across the
+ * boundary: the bytes must land in the two real slots at the right
+ * offsets and nothing else in either page may change. */
+
+struct writer_ctx {
+    uint64_t *root;
+    uint64_t base;
+    uint64_t end;
+    int lookups;
+};
+
+static int writer_lookup(void *ctx, uint64_t page_va, uint64_t *pa_out)
+{
+    struct writer_ctx *c = (struct writer_ctx *)ctx;
+    uint64_t pa = 0;
+    uint32_t vm = 0;
+    if (page_va < c->base || page_va >= c->end)
+        return -EFAULT;
+    if (arch_vmm_query_4k(c->root, page_va, &pa, &vm) != 0)
+        return -EFAULT;
+    if (vm != (uint32_t)(VM_USER_RW | VM_NO_EXEC))
+        return -EFAULT;
+    c->lookups++;
+    *pa_out = pa;
+    return 0;
+}
+
+#define DIRECT_MAP(pa) ((uint8_t *)(uintptr_t)((pa) + ARCH_PAGE_OFFSET))
+
+TEST_FUNC(test_user_stack_writer_across_l2_boundary)
+{
+    mock_pool_reset();
+    vmm_test_pmm_reset();
+
+    uint64_t *root = fresh_managed_user_root();
+    assert_not_null(root);
+
+    /* Two adjacent 4 KiB pages straddling an L2 (2 MiB) boundary. */
+    uint64_t boundary = UINT64_C(0x00600000);
+    uint64_t lo_va = boundary - 0x1000;
+    uint64_t hi_va = boundary;
+    /* The low page closes L2 entry 2, the high page opens entry 3:
+     * two different L3 tables. */
+    assert_eq((boundary >> 21) - 1, lo_va >> 21);
+    assert_eq(boundary >> 21, hi_va >> 21);
+
+    uint64_t lo_pa = 0x5000ULL;
+    uint64_t hi_pa = 0x9000ULL;   /* scattered: never physically adjacent */
+    vmm_test_pmm_mark(lo_pa);
+    vmm_test_pmm_mark(hi_pa);
+
+    assert_eq(0, arch_vmm_map_4k_new(root, lo_pa, lo_va,
+                                     VM_USER_RW | VM_NO_EXEC));
+    assert_eq(0, arch_vmm_map_4k_new(root, hi_pa, hi_va,
+                                     VM_USER_RW | VM_NO_EXEC));
+
+    /* Poison both pages so a stray write is visible. */
+    memset(DIRECT_MAP(lo_pa), 0xA5, 0x1000);
+    memset(DIRECT_MAP(hi_pa), 0xA5, 0x1000);
+
+    /* The two real slots, read back from the page tables. */
+    uint64_t qlo = 0, qhi = 0;
+    uint32_t qvm = 0;
+    assert_eq(0, arch_vmm_query_4k(root, lo_va, &qlo, &qvm));
+    assert_eq(lo_pa, qlo);
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC), qvm);
+    assert_eq(0, arch_vmm_query_4k(root, hi_va, &qhi, &qvm));
+    assert_eq(hi_pa, qhi);
+    assert_true(qlo + 0x1000 != qhi);
+
+    struct writer_ctx ctx = { root, lo_va, hi_va + 0x1000, 0 };
+    uint8_t payload[24];
+    for (unsigned i = 0; i < sizeof(payload); i++)
+        payload[i] = (uint8_t)(0x10 + i);
+
+    /* 8 bytes in the low page, 16 in the high page. */
+    uint64_t dst = hi_va - 8;
+    assert_eq(0, user_stack_write(ctx.base, ctx.end, dst, payload,
+                                  sizeof(payload), writer_lookup, &ctx));
+    assert_eq(2, ctx.lookups);
+
+    const uint8_t *lo = DIRECT_MAP(lo_pa);
+    const uint8_t *hi = DIRECT_MAP(hi_pa);
+    assert_mem_eq(payload, lo + 0x1000 - 8, 8);
+    assert_mem_eq(payload + 8, hi, 16);
+    for (unsigned i = 0; i < 0x1000 - 8; i++)
+        assert_eq(0xA5, lo[i]);
+    for (unsigned i = 16; i < 0x1000; i++)
+        assert_eq(0xA5, hi[i]);
+
+    /* A page the root does not own refuses the write. */
+    uint64_t absent = hi_va + 0x1000;
+    assert_eq(-EFAULT, user_stack_write(ctx.base, absent + 0x1000, absent,
+                                        payload, 8, writer_lookup, &ctx));
+
+    vmm_test_user_mm_set_owned_root(NULL);
+    vmm_test_pmm_reset();
+}
+
+TEST_LIST_BEGIN    TEST_ENTRY(test_backend_4k_kernel_rw_normal),
     TEST_ENTRY(test_backend_4k_kernel_ro_normal),
     TEST_ENTRY(test_backend_4k_user_rw_normal),
     TEST_ENTRY(test_backend_4k_user_ro_normal),
@@ -1302,6 +1406,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_user_vm_replace_cow_contract),
     TEST_ENTRY(test_cow_replace_prewrite_failure),
     TEST_ENTRY(test_cow_replace_postwrite_mismatch),
+    TEST_ENTRY(test_user_stack_writer_across_l2_boundary),
 TEST_LIST_END
 
 int main(void)

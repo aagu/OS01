@@ -75,6 +75,10 @@ static bool aarch64_elf_segments_ok(const elf64_ehdr_t *ehdr,
     return entry_file_backed;
 }
 
+/* The two cache-maintenance entries below are AArch64 assembly; a
+ * host fixture that links this parser for its format checks excludes
+ * exactly these two definitions and supplies its own stubs. */
+#ifndef OS01_AARCH64_USER_ELF_HOST_NO_CACHE_ASM
 void aarch64_elf_clean_code_page(const unsigned char *page)
 {
     uint64_t ctr;
@@ -90,6 +94,7 @@ void aarch64_elf_sync_icache(void)
      * populated or newly executable pages cleaned to PoU. */
     __asm__ volatile("dsb ish\n\tic ialluis\n\tdsb ish\n\tisb" ::: "memory");
 }
+#endif /* OS01_AARCH64_USER_ELF_HOST_NO_CACHE_ASM */
 
 static bool aarch64_elf_pie_find_file_range(const elf64_phdr_t *phdrs,
                                             unsigned phnum,

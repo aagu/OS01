@@ -434,8 +434,14 @@ void test_proc_maps(void)
             volatile unsigned long stack_probe = 0;
 #if defined(__aarch64__)
             unsigned long sp_addr = (unsigned long)(uintptr_t)&stack_probe;
+            // The product stack is the shared 2 MiB capacity committed
+            // as eager 4 KiB leaves inside one VMA_STACK; its base is an
+            // ASLR slot in [0x20400000, 0x30400000).  The old 32 KiB
+            // upper bound is gone.
             if (start <= sp_addr && sp_addr < end &&
-                start >= 0x20400000UL && end <= 0x30408000UL)
+                (start & 0xFFFUL) == 0 && (end & 0xFFFUL) == 0 &&
+                end - start == 0x200000UL &&
+                start >= 0x20400000UL && start < 0x30400000UL)
                 stack_at_right_addr = 1;
 #else
             unsigned long sp_base = (unsigned long)(uintptr_t)&stack_probe & ~0x1FFFFFUL;

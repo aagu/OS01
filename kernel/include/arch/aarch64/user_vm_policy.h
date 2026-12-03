@@ -76,6 +76,11 @@ typedef struct user_vm_page {
 /* Take ownership of one already-populated image page and map it at va
  * with the exact VM_* permission `flags` (RO/X, RO/NX or RW/NX).
  *
+ * `source` is the caller's own classification and must be one of the
+ * two image sources — USER_VM_PAGE_ELF or USER_VM_PAGE_STACK; anything
+ * else is rejected with -EINVAL.  The policy never guesses a source
+ * from the address.
+ *
  * The record is allocated first, then the leaf mapped; on failure
  * nothing is recorded and `pa` is still the caller's to free.  On
  * success the mm owns both the record and the PA: user_vm_destroy()
@@ -83,7 +88,8 @@ typedef struct user_vm_page {
  * once.  Callers must have a detached root and an initialised heap
  * VMA (the same contract as user_vm_init_heap). */
 int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa,
-                           uint32_t flags);
+                           uint32_t flags,
+                           enum user_vm_page_source source);
 
 /* Device mapping (M4-remaining): map one device-window page at va
  * with the VM_DEVICE attribute.  The record tracks the PA for

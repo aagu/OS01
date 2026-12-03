@@ -827,11 +827,23 @@ $(TEST_BLD)/test_aarch64_backend_4k.o: $(TEST_CASES)/test_aarch64_backend_4k.c \
 		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
 		$(FRAMEWORK_INC) -c $< -o $@
 
+# The shared bounded writer, compiled against THIS fixture's
+# ARCH_PAGE_OFFSET so Phy_To_Virt() lands in the same direct-map
+# window the mock PMM pool is mapped into.
+$(TEST_BLD)/user_stack_backend_4k_production.o: \
+		$(TESTS_DIR)/kernel/memory/user_stack.c \
+		$(TESTS_DIR)/kernel/include/memory/user_stack.h \
+		$(TESTS_DIR)/kernel/include/memory/pmm.h \
+		$(TESTS_DIR)/kernel/include/arch/mmu.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/test_aarch64_backend_4k.elf: \
 		$(TEST_BLD)/test_aarch64_backend_4k.o \
 		$(TEST_BLD)/aarch64_pt_production.o \
 		$(TEST_BLD)/vmm_backend_production.o \
 		$(TEST_BLD)/user_vm_leaf_backend_production.o \
+		$(TEST_BLD)/user_stack_backend_4k_production.o \
 		$(TEST_BLD)/vmm_gate_test_stubs.o
 	$(HOST_CC) -Wl,--wrap=aarch64_pt_replace_4k -o $@ $^
 
@@ -1566,3 +1578,59 @@ LINK_GROUP_x86-user-stack := \
 	$(TEST_BLD)/x86_user_stack_vm_area_production.o \
 	$(TEST_BLD)/user_resident_production.o \
 	$(TEST_BLD)/user_stack_production.o
+
+# ── aarch64 product user stack (User VM 3 Task 3) ──────────────
+# REAL image constructor + REAL ELF parser + REAL shared layout
+# validator + REAL resident policy / fork transaction + the shared
+# bounded writer.  Only the two AArch64 cache-maintenance assembly
+# entries of user_elf.c are excluded from THIS host build; the
+# runtime supplies the aarch64_elf_clean_code_page /
+# aarch64_elf_sync_icache stubs.
+$(TEST_BLD)/aarch64_user_image_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/memory/user_image.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/user_image.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/user_elf.h \
+		$(TESTS_DIR)/kernel/include/memory/user_stack.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/aarch64_user_elf_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/memory/user_elf.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/user_elf.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) \
+		-DOS01_AARCH64_USER_ELF_HOST_NO_CACHE_ASM -c $< -o $@
+
+$(TEST_BLD)/elf_layout_a64_production.o: \
+		$(TESTS_DIR)/kernel/fs/elf_layout.c \
+		$(TESTS_DIR)/kernel/include/fs/elf_layout.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/user_stack_a64_production.o: \
+		$(TESTS_DIR)/kernel/memory/user_stack.c \
+		$(TESTS_DIR)/kernel/include/memory/user_stack.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_aarch64-user-image-stack = $(USER_VM_HOST_CFLAGS) -pthread
+LINK_LDFLAGS_aarch64-user-image-stack = -pthread
+LINK_GROUP_aarch64-user-image-stack := \
+	$(TEST_BLD)/aarch64_user_image_production.o \
+	$(TEST_BLD)/aarch64_user_elf_production.o \
+	$(TEST_BLD)/elf_layout_a64_production.o \
+	$(TEST_BLD)/user_stack_a64_production.o \
+	$(TEST_BLD)/user_vm_policy_production.o \
+	$(TEST_BLD)/user_vm_fork_production.o \
+	$(TEST_BLD)/vm_area_user_vm_production.o \
+	$(TEST_BLD)/user_vm_range_production.o \
+	$(TEST_BLD)/user_vm_fault_production.o \
+	$(TEST_BLD)/user_vm_cow_production.o \
+	$(TEST_BLD)/user_vm_heap_production.o \
+	$(TEST_BLD)/user_vm_leaf_production.o \
+	$(TEST_BLD)/shared_backing_production.o \
+	$(TEST_BLD)/user_resident_production.o \
+	$(TEST_BLD)/user_vm_runtime.o

@@ -13,6 +13,7 @@
 
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/user_vm.h>
+#include <arch/aarch64/user_vm_internal.h>
 #include <arch/aarch64/vmm_backend.h>
 #include <errno.h>
 #include <log/log.h>
@@ -58,6 +59,7 @@ uint32_t shared_backing_test_lock_depth(void);
 static int g_lock_violations;
 static int g_kmalloc_count;
 static int g_kfree_count;
+static size_t g_kmalloc_max;   /* largest single request seen */
 
 static void check_no_registry_lock(const char *what)
 {
@@ -76,12 +78,12 @@ static int g_node_allocs;
 static int g_page_allocs;
 static int g_map_calls;
 
-#define MAX_LIVE_PAGES 256
+#define MAX_LIVE_PAGES 2048
 static uint64_t g_live[MAX_LIVE_PAGES];       /* page-aligned fake PAs */
 static void    *g_live_raw[MAX_LIVE_PAGES];   /* malloc base behind each */
 static int      g_live_count;
 
-#define MAX_FREES 256
+#define MAX_FREES 2048
 static uint64_t g_freed[MAX_FREES];
 static int      g_free_count;
 static int      g_double_frees;
@@ -101,6 +103,8 @@ void *kmalloc(size_t size)
     check_no_registry_lock("kmalloc");
     __atomic_add_fetch(&g_node_allocs, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_kmalloc_count, 1, __ATOMIC_RELAXED);
+    if (size > g_kmalloc_max)
+        g_kmalloc_max = size;
     if (budget_fail(&g_node_budget)) {
         __atomic_add_fetch(&g_node_alloc_fails, 1, __ATOMIC_RELAXED);
         return NULL;
@@ -193,7 +197,7 @@ uint64_t user_vm_test_free_pa_at(int index)
  * PMM COW reference contract (production: kernel/memory/pmm.c)
  * ══════════════════════════════════════════════════════════════ */
 
-#define MAX_COW_PAGES 256
+#define MAX_COW_PAGES 2048
 static struct {
     uint64_t pa;
     uint16_t refs;
@@ -265,10 +269,44 @@ int pmm_cow_release(uint64_t pa, bool *last)
 }
 
 /* ══════════════════════════════════════════════════════════════
+ * Resident-chain touch accounting (User VM 3 Task 3)
+ * ══════════════════════════════════════════════════════════════ */
+
+static unsigned g_lookup_touches;
+static unsigned g_lookup_calls;
+static unsigned g_insert_touches;
+static unsigned g_insert_calls;
+
+void aarch64_user_vm_test_note_lookup(unsigned nodes)
+{
+    g_lookup_touches += nodes;
+    g_lookup_calls++;
+}
+
+void aarch64_user_vm_test_note_insert(unsigned nodes)
+{
+    g_insert_touches += nodes;
+    g_insert_calls++;
+}
+
+void user_vm_test_reset_resident_touches(void)
+{
+    g_lookup_touches = 0;
+    g_lookup_calls = 0;
+    g_insert_touches = 0;
+    g_insert_calls = 0;
+}
+
+unsigned user_vm_test_lookup_touches(void) { return g_lookup_touches; }
+unsigned user_vm_test_lookup_calls(void)   { return g_lookup_calls; }
+unsigned user_vm_test_insert_touches(void) { return g_insert_touches; }
+unsigned user_vm_test_insert_calls(void)   { return g_insert_calls; }
+
+/* ══════════════════════════════════════════════════════════════
  * Fake M3 leaf store
  * ══════════════════════════════════════════════════════════════ */
 
-#define MAX_LEAVES 256
+#define MAX_LEAVES 2048
 
 struct fake_leaf {
     int       used;
@@ -868,6 +906,11 @@ int user_vm_test_kfrees(void)
     return __atomic_load_n(&g_kfree_count, __ATOMIC_RELAXED);
 }
 
+size_t user_vm_test_kmalloc_max_size(void)
+{
+    return g_kmalloc_max;
+}
+
 /* ── Injectable backend read ────────────────────────────────── */
 
 static user_vm_test_read_fn g_injected_read;
@@ -1024,8 +1067,10 @@ void user_vm_test_reset(void)
     g_lock_violations = 0;
     g_kmalloc_count = 0;
     g_kfree_count = 0;
+    g_kmalloc_max = 0;
     g_fd_gets = 0;
     g_fd_puts = 0;
+    user_vm_test_reset_resident_touches();
     spin_init(&g_alloc_lock);
 }
 

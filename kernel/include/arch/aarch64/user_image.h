@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #include <arch/regs.h>     /* pt_regs_t */
+#include <memory/user_stack.h>  /* shared product capacity */
 
 struct mm_struct;
 typedef struct mm_struct mm_t;
@@ -35,11 +36,12 @@ struct aarch64_user_image;
  *
  * The selftest image keeps the historical single-page stack
  * (AARCH64_USER_STACK_PAGES_SELFTEST, so [BASE, STACK_TOP)); the
- * product spawn path builds 8-page stacks for libc programs (init/sh
- * printf and malloc need more than one page of headroom). */
+ * product spawn/exec path commits the shared product capacity —
+ * USER_PRODUCT_STACK_PAGES eager 4 KiB leaves inside one VMA_STACK,
+ * i.e. the same 2 MiB the x86_64 port builds. */
 #define AARCH64_USER_STACK_BASE  UINT64_C(0x20400000)
 #define AARCH64_USER_STACK_PAGES_SELFTEST 1u
-#define AARCH64_PRODUCT_STACK_PAGES       8u
+#define AARCH64_PRODUCT_STACK_PAGES       USER_PRODUCT_STACK_PAGES
 #define AARCH64_USER_STACK_TOP \
     (AARCH64_USER_STACK_BASE + AARCH64_USER_STACK_PAGES_SELFTEST * 0x1000)
 #define AARCH64_USER_STACK_GUARD UINT64_C(0x203ff000)

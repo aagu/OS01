@@ -47,4 +47,12 @@ void aarch64_user_vm_vma_put_refs(vma_t *v);
 struct user_resident_leaf aarch64_user_resident_take(uint64_t *root,
                                                      const user_vm_page_t *rec);
 
+#ifdef OS01_HOST_TEST
+/* Host-only observability (User VM 3 Task 3): the number of resident
+ * records one production lookup / insert actually touched.  The host
+ * runtime implements both; the production build never declares them. */
+void aarch64_user_vm_test_note_lookup(unsigned nodes);
+void aarch64_user_vm_test_note_insert(unsigned nodes);
+#endif
+
 #endif /* _ARCH_AARCH64_USER_VM_INTERNAL_H */

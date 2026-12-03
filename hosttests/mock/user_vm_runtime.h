@@ -72,12 +72,13 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t flags)
 /* ── Skip heavy production headers ─────────────────────────── */
 #ifndef KERNEL_TASK_H
 #define KERNEL_TASK_H
-#ifndef OS01_AARCH64_USER_ELF_H
-#define OS01_AARCH64_USER_ELF_H
-void aarch64_elf_clean_code_page(const unsigned char *page);
-void aarch64_elf_sync_icache(void);
 #endif
-#endif
+/* <arch/aarch64/user_elf.h> is data-only (it pulls <fs/elf.h> and
+ * nothing else), so the REAL header stays in play: the image
+ * constructor and the ELF parser need the view type and the page
+ * caps.  Its two cache-maintenance entries resolve to the host
+ * stubs in user_vm_runtime.c. */
+#include <arch/aarch64/user_elf.h>
 #ifndef _ARCH_CPU_H
 #define _ARCH_CPU_H
 #endif
@@ -144,8 +145,19 @@ typedef struct mm_struct {
     uint64_t mmap_base;
     spinlock_T lock;
     list_t   resident_list;
+    uint32_t refcount;
+    void (*release)(struct mm_struct *);
+    void *release_ctx;
     bool     maps_edit_active;
 } mm_t;
+
+/* <memory/uaccess.h> is skipped above; the image constructor enforces
+ * the same argv/envp caps as the syscall path. */
+#ifndef MAX_ARGV
+#define MAX_ARGV       128
+#define MAX_ARG_STRLEN 4096
+#define MAX_ARG_TOTAL  65536
+#endif
 
 /* ── Allocation surface used by the policy ────────────────── */
 #include <stddef.h>
@@ -286,6 +298,10 @@ int user_vm_test_lock_violations(void);
 int user_vm_test_kmallocs(void);
 int user_vm_test_kfrees(void);
 
+/* Largest single kmalloc request since the last reset — a
+ * whole-stack scratch buffer would show up here. */
+size_t user_vm_test_kmalloc_max_size(void);
+
 /* Temporary fd-reference accounting: one get per mmap entry, one put
  * at every exit. */
 int user_vm_test_fd_gets(void);
@@ -305,6 +321,15 @@ struct vfs_node *user_vm_test_make_file_node(const unsigned char *bytes,
 void user_vm_test_set_node_writable(struct vfs_node *node, unsigned char *buf);
 void user_vm_test_set_file_bytes(const unsigned char *bytes, uint64_t size);
 void user_vm_test_set_files(file_t *f);
+
+/* Resident-chain touch accounting (User VM 3 Task 3): the
+ * production lookup / insert report how many records they actually
+ * touched, so an ascending workload can be bounded per item. */
+void     user_vm_test_reset_resident_touches(void);
+unsigned user_vm_test_lookup_touches(void);
+unsigned user_vm_test_lookup_calls(void);
+unsigned user_vm_test_insert_touches(void);
+unsigned user_vm_test_insert_calls(void);
 
 /* ── Test controls (implemented in user_vm_runtime.c) ────── */
 /* Reset the fake leaf store, allocators, counters and fault
