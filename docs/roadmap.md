@@ -19,7 +19,7 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 10 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 根设备诊断快照、权限收紧与事件队列 |
-| **P2** | [host 侧剩余源码钉](#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放) | 18 | arch fork 链接档 12 · trap.c 1 · arch SMP 快照 2 · brk 接线 2 · device-mmap 1 |
+| **P2** | [host 侧剩余源码钉](#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放) | 17 | arch fork 链接档 12 · trap.c 1 · arch SMP 快照 2 · brk 接线 2 |
 
 推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
 
@@ -195,7 +195,7 @@ x86_64 早期为简化用户映像装载和页表管理，使用 2 MiB 页。后
 | B | `test_fork_user_map.c::test_retirement_and_signal_source_contract`（trap.c 半边） | `kernel/arch/x86_64/intr/trap.c` + `kernel/sched/exit.c`（**trap.c 链接档已建；exit.c 仍缺**） | **部分闭合** | **2026-12-03 已建 trap.c 链接档**：`hosttests/mock/arch_signal_delivery/` + `hosttests/cases/test_arch_signal_delivery.c` 链接**真实** `kernel/arch/x86_64/intr/trap.c`（`x86_trap_production.o`）。用 `-ffunction-sections` + `-Wl,--gc-sections` 丢弃与本用例无关的 trap.c 函数，只需桩住交付路径真正用到的 6 个符号（4 个函数 `_log_err_impl` / `do_exit` / `syscall_check_user_range` / `copy_to_user_ft_res`，加 2 个数据符号 `host_test_current` / `g_log_level`）。已覆盖： CPL0 帧**保持 pending**、CPL3 帧**交付并终止**（`do_exit(SIGTERM)`）、NULL 帧三条分支（致命信号保持 pending / 默认忽略信号清除 / PID 1 清除）。**剩余**：ring3 致命路径的 **IF 恢复**（生产代码执行特权 `sti`，host 用户态不可观测）与 `kernel/sched/exit.c` + `kernel/arch/x86_64/sched/exit.c` 的**退役顺序**（detach → unlock → `mm_put`） |
 | C | `test_smp_boot_unified.c` 的 2 个 `test_*_arch_progress_fill_source_contract` | `kernel/arch/x86_64/smp/smp.c`、`kernel/arch/aarch64/smp/smp.c`（**仅 Make 依赖，未被链接**） | GAP | 用 **booted-kernel selftest** 打印 `failed_stage` / `arch_rc` 快照替代源码扫描（core 层已有同形覆盖） |
 | D | `test_process_image_lifecycle.c` 的 2 个 `*_calls_mm_init_user_heap` | `kernel/arch/x86_64/sched/exec.c`（spawn/exec 路径） | GAP | `test_x86_aslr_exec.c` 已链接 arch `exec.c`，但自带 `mm_init_user_heap` 桩（第 346 行）；把 `kernel/arch/x86_64/memory/brk.c` 加进该链接组、去掉桩，改为断言「spawn/exec 后恰好一个零长 `VMA_HEAP` 落在 `elf_end`」 |
-| E | `test_user_protected_ranges.c::test_wiring_order_in_vma_c`（device 分支） | `kernel/arch/x86_64/memory/mmap.c`（**已链接**） | GAP（其余 4 个顺序断言已由同文件行为测试覆盖） | 生产代码已把 kernel-half 指针启发式在 `OS01_HOST_TEST` 下编译掉，device 分支**在 host 可达**；需要在 `pranges` mock 里补一个带 `f_ops->mmap` 的 device 节点（当前 `struct file` 在该 mock TU 不完整，需一并补齐），断言「受保护区间的 device mmap 在回调之前被拒」 |
+| E | ~~`test_user_protected_ranges.c::test_wiring_order_in_vma_c`（device 分支）~~ | `kernel/arch/x86_64/memory/mmap.c`（**已链接**） | **已闭环（2026-12-03）** | 已替换为行为测试 `test_device_mmap_rejects_protected_ranges_before_callback`：覆盖 `MAP_FIXED` 受保护区间拒接、非 fixed 跳过保留区及 `-ENOMEM` 路径下 `_dev_mmap` 回调零调用 |
 
 > 处置依据与逐项裁决见 [`testing/audit-dispositions.md`](testing/audit-dispositions.md)；本表只记录**状态与闭合方案**，不复制证据。
 

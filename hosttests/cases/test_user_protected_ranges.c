@@ -32,14 +32,10 @@
  *
  * The device-mmap callback itself is NOT reachable on the host —
  * do_mmap gates it on `ops >= 0xffff800000000000` (kernel-half
- * heuristic), which no host-heap pointer satisfies.  The
- * "rejected request must skip the device callback" contract is
- * therefore covered by SOURCE-LEVEL INSPECTION of
- * kernel/arch/x86_64/memory/mmap.c (same strategy the brk/lifecycle tests use
- * for trap.c/task.c), asserting the predicate check textually
- * precedes the _dev_mmap invocation, the MAP_FIXED
- * do_munmap_locked call, the first VMA-flag write in do_mprotect
- * and the first PTE unmap in do_munmap_locked.
+ * heuristic under OS01_HOST_TEST), so the device mmap branch is
+ * directly exercised in host tests. The "rejected request must
+ * skip the device callback" contract is verified behaviorally via
+ * pr_set_device_fd() and pr_state.dev_mmap_calls.
  */
 #include "test_framework.h"
 #include "pranges_stubs.h"
@@ -767,135 +763,58 @@ static void test_mprotect_rejects_protected_ranges(void)
     }
 }
 
-/* ── Source-level inspection: wiring order inside mmap.c ────── */
+/* ── Behavioral test: device mmap rejects protected ranges before callback ── */
 
-static const char *vma_c_path(void)
+static void test_device_mmap_rejects_protected_ranges_before_callback(void)
 {
-    static char buf[1024];
-    char full[1024];
-    const char *f = __FILE__;
-    const char *marker;
+    TEST_SUITE("do_mmap(dev) — rejects protected ranges before _dev_mmap callback");
 
-    if (f[0] == '/') {
-        snprintf(full, sizeof(full), "%s", f);
-    } else {
-        char cwd[512];
-        if (getcwd(cwd, sizeof(cwd)) == NULL) cwd[0] = '\0';
-        snprintf(full, sizeof(full), "%s/%s", cwd, f);
+    struct { uint64_t addr, len; const char *what; } fixed_cases[] = {
+        { USER_CODE_ADDR,          0x1000, "ELF envelope exact" },
+        { HEAP_LIMIT - 0x1000,     0x2000, "heap tail + guard straddle" },
+        { HEAP_LIMIT,              0x1000, "guard exact" },
+        { USER_STACK_BASE,         0x1000, "stack first page" },
+        { USER_STACK_END - 0x1000, 0x1000, "stack last page" },
+    };
+
+    for (size_t i = 0; i < sizeof(fixed_cases) / sizeof(fixed_cases[0]); i++) {
+        setup_mm(USER_CODE_ADDR + 0x1000);
+        pr_set_device_fd(3, 0x90000000UL, VM_DEVICE_CACHE_UC);
+        int64_t rc = do_mmap(fixed_cases[i].addr, fixed_cases[i].len,
+                             PROT_RW, MAP_SHARED | MAP_FIXED, 3, 0);
+        assert_eq(-EINVAL, (int)rc);          /* fixed_cases[i].what */
+        assert_eq(0, pr_state.dev_mmap_calls);
+        assert_eq(0, pr_state.total_maps);
+        assert_eq(1, vma_count());
+        assert_eq(0, (int)pr_arch_tlb_flushes);
     }
 
-    marker = strstr(full, "/hosttests/");
-    if (marker) {
-        snprintf(buf, sizeof(buf),
-                 "%.*s/kernel/arch/x86_64/memory/mmap.c",
-                 (int)(marker - full), full);
-        return buf;
-    }
-    if (strncmp(full, "hosttests/", 10) == 0)
-        return "kernel/arch/x86_64/memory/mmap.c";
-    return NULL;
-}
+    /* Non-fixed device mmap when mmap_base or hint sits inside the reserve:
+     * gap search skips past USER_STACK_END and never maps inside the reserve. */
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    fixture_mm.mmap_base = HEAP_LIMIT;
+    pr_set_device_fd(3, 0x90000000UL, VM_DEVICE_CACHE_UC);
+    int64_t rc_nonfixed = do_mmap(HEAP_LIMIT, 0x1000, PROT_RW, MAP_SHARED, 3, 0);
+    assert_true(rc_nonfixed >= (int64_t)USER_STACK_END);
+    assert_eq(1, pr_state.dev_mmap_calls);
+    assert_eq(2, vma_count());
 
-static char *slurp(const char *path, size_t *out_len)
-{
-    int fd = open(path, 0 /* O_RDONLY */, 0);
-    if (fd < 0) return NULL;
-    size_t cap = 16384, len = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) { close(fd); return NULL; }
-    for (;;) {
-        if (len + 4096 > cap) {
-            cap *= 2;
-            char *nb = (char *)realloc(buf, cap);
-            if (!nb) { free(buf); close(fd); return NULL; }
-            buf = nb;
-        }
-        int64_t got = read(fd, buf + len, 4096);
-        if (got < 0) { free(buf); close(fd); return NULL; }
-        if (got == 0) break;
-        len += (size_t)got;
-    }
-    close(fd);
-    buf[len] = '\0';
-    if (out_len) *out_len = len;
-    return buf;
-}
+    /* Non-fixed device mmap with no room above mmap_base fails (-ENOMEM)
+     * before calling _dev_mmap. */
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    pr_set_device_fd(3, 0x90000000UL, VM_DEVICE_CACHE_UC);
+    int64_t rc_oom = do_mmap(0, PROD_ADDR_LIMIT, PROT_RW, MAP_SHARED, 3, 0);
+    assert_eq(-ENOMEM, (int)rc_oom);
+    assert_eq(0, pr_state.dev_mmap_calls);
+    assert_eq(1, vma_count());
 
-static const char *find_from(const char *start, const char *end,
-                             const char *needle)
-{
-    size_t n = strlen(needle);
-    for (const char *p = start; p + n <= end; p++) {
-        if (memcmp(p, needle, n) == 0) return p;
-    }
-    return NULL;
-}
-
-static void test_wiring_order_in_vma_c(void)
-{
-    TEST_SUITE("mmap.c source — predicate precedes every mutation/callback");
-
-    size_t len;
-    char *src = slurp(vma_c_path(), &len);
-    assert_not_null(src);
-    const char *end = src + len;
-
-    /* do_munmap: predicate before the prepare/commit transaction. */
-    const char *fn = strstr(src, "int64_t do_munmap(uint64_t addr");
-    assert_not_null(fn);
-    const char *txn = find_from(fn, end, "user_vm_edit_check(");
-    assert_not_null(txn);
-    const char *chk = find_from(fn, txn, "mm_user_range_protected(");
-    assert_not_null(chk);
-
-    /* do_mmap: predicate before the MAP_FIXED transaction and before
-     * the device callback invocation. */
-    fn = strstr(src, "int64_t do_mmap(uint64_t addr");
-    assert_not_null(fn);
-    const char *fixed_prep = find_from(fn, end, "user_vm_edit_check(");
-    assert_not_null(fixed_prep);
-    chk = find_from(fn, fixed_prep, "mm_user_range_protected(");
-    assert_not_null(chk);
-
-    const char *dev_call = find_from(fn, end, "_dev_mmap(file_node");
-    assert_not_null(dev_call);
-    chk = find_from(fn, dev_call, "mm_user_range_protected(");
-    assert_not_null(chk);
-
-    /* Device branch, stronger: the predicate check must sit at the
-     * TOP of the `if (_dev_mmap)` block — before the VMA
-     * pre-allocation the handler fills PTEs through (i.e. before
-     * ANY work in that branch, not just before the call itself). */
-    const char *dev_branch = find_from(fn, end, "if (_dev_mmap) {");
-    assert_not_null(dev_branch);
-    const char *dev_alloc = find_from(dev_branch, end, "kmalloc(sizeof(vma_t))");
-    assert_not_null(dev_alloc);
-    chk = find_from(dev_branch, dev_alloc, "mm_user_range_protected(");
-    assert_not_null(chk);
-    /* ...and before the callback invocation too. */
-    chk = find_from(dev_branch, dev_call, "mm_user_range_protected(");
-    assert_not_null(chk);
-
-    /* do_mprotect: predicate before the shared range-edit check. */
-    fn = strstr(src, "int64_t do_mprotect(uint64_t addr");
-    assert_not_null(fn);
-    const char *mprotect_edit = find_from(fn, end, "user_vm_edit_check(");
-    assert_not_null(mprotect_edit);
-    chk = find_from(fn, mprotect_edit, "mm_user_range_protected(");
-    assert_not_null(chk);
-
-    /* Auto-search skip: the non-fixed branch must reference the
-     * predicate (defensive skip past the whole window). */
-    fn = strstr(src, "int64_t do_mmap(uint64_t addr");
-    assert_not_null(fn);
-    const char *nonfixed = strstr(fn, "if (!(flags & MAP_FIXED)) {");
-    assert_not_null(nonfixed);
-    const char *fixed_branch = find_from(nonfixed, end, "if (flags & MAP_FIXED) {");
-    assert_not_null(fixed_branch);
-    chk = find_from(nonfixed, fixed_branch, "mm_user_range_protected(");
-    assert_not_null(chk);
-
-    free(src);
+    /* Positive control: non-fixed device mmap above the reserve invokes callback. */
+    setup_mm(USER_CODE_ADDR + 0x1000);
+    pr_set_device_fd(3, 0x90000000UL, VM_DEVICE_CACHE_UC);
+    int64_t rc_ok = do_mmap(0, 0x1000, PROT_RW, MAP_SHARED, 3, 0);
+    assert_eq((int64_t)0x40000000, rc_ok);
+    assert_eq(1, pr_state.dev_mmap_calls);
+    assert_eq(2, vma_count());
 }
 
 static void test_borrowed_only_batch_syncs_and_late_puts(void)
@@ -1075,7 +994,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_mmap_overflow_and_above_limit_no_mutation, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_munmap_rejects_protected_ranges, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_mprotect_rejects_protected_ranges, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_wiring_order_in_vma_c, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_device_mmap_rejects_protected_ranges_before_callback, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_borrowed_only_batch_syncs_and_late_puts, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_partial_2m_rejected_and_stash_lifecycle, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_device_fixed_table_oom_preserves_owner, mock_reset_all, NULL),
