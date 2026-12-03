@@ -881,6 +881,16 @@
       "source": "qemutests/suites.py"
     },
     {
+      "id": "kernel_build_probe",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/kernel_build_probe.py"
+    },
+    {
       "id": "kernel_canary_contract_test",
       "layer": "static",
       "subsystem": "kernel",

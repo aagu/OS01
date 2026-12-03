@@ -1,13 +1,29 @@
 """P1 Task 3 AP cooperative-scheduler boot contract.
 
-Source-level checks (no prebuilt ELF required) pin the frozen spec §3.2
-structure of the AP handoff, and mock-tool-output checks drive the
-aarch64_ap_scheduler runner's fatal-owner evidence parser and ELF audit
-exactly as `make ... MODE=sched-ap AP_SCHED_CASE=fatal-owner` will.
+冻结的 §3.2 AP handoff 结构现在由**编译产物**证明，不再读源码文本
+（docs/testing/testing-policy.md §7）：每个参与契约的生产 TU 都用
+aarch64 profile 的**真实构建旗标**编译，再从目标文件里取证——
+
+* 规范要求的调用 = 编译后调用图里的一条调用边；
+* 规范要求的先后 = 编译后指令流里的先后（源码文本先后会被优化器重排，
+  指令流先后才是真实语义）；
+* 规范要求的字段 = 一个恰好落在该字段偏移上的访存，而偏移由**同一目标
+  ABI** 上的编译期常量给出。
+
+mock-tool-output 检查仍然驱动 aarch64_ap_scheduler runner 的
+fatal-owner 证据解析器与 ELF 审计，与
+`make ... MODE=sched-ap AP_SCHED_CASE=fatal-owner` 一致。
 """
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from qemutests import kernel_build_probe as kbp  # noqa: E402
 
 TEST_MANIFEST = {
     "id": "test_aarch64_ap_boot_contract",
@@ -18,208 +34,518 @@ TEST_MANIFEST = {
     "scenarios": [],
 }
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = _ROOT
 
+AARCH64 = 'aarch64-clang'
+RUNNER = 'qemutests/aarch64_ap_scheduler.py'
+
+# 参与契约的生产 TU：全部用生产构建旗标编译，再从目标文件取证。
 AP_SCHED_C = 'kernel/arch/aarch64/cpu/ap_sched.c'
 AP_SCHED_H = 'kernel/include/arch/aarch64/ap_sched.h'
 SMP_C = 'kernel/arch/aarch64/smp/smp.c'
 SMP_H = 'kernel/include/arch/aarch64/smp.h'
 TASK_ARCH_C = 'kernel/arch/aarch64/cpu/task_arch.c'
+SCHED_BOOT_C = 'kernel/arch/aarch64/cpu/sched_boot.c'
+USERSPC_C = 'kernel/init/userspace.c'
 THREAD_ENTRY_S = 'kernel/arch/aarch64/cpu/thread_entry.S'
 IDLE_C = 'kernel/arch/aarch64/cpu/idle.c'
+IDLE_WAIT_S = 'kernel/arch/aarch64/cpu/idle_wait.S'
 BOOT_MAIN_C = 'kernel/arch/aarch64/boot/main.c'
 KTHREAD_C = 'kernel/sched/kthread.c'
-RUNNER = 'qemutests/aarch64_ap_scheduler.py'
+CORE_SMP_C = 'kernel/core/smp.c'
+SHOOTDOWN_C = 'kernel/arch/aarch64/boot/shootdown_probe.c'
+
+# 参与契约的编译单元（.S 汇编单元一并编译：汇编同样只能取编译证据）。
+PRODUCTION_UNITS = (
+    AP_SCHED_C, SMP_C, TASK_ARCH_C, SCHED_BOOT_C, USERSPC_C, THREAD_ENTRY_S,
+    IDLE_C, IDLE_WAIT_S, BOOT_MAIN_C, KTHREAD_C, CORE_SMP_C, SHOOTDOWN_C,
+)
+
+# -fno-inline 只是诊断旗标：它不改变语义，只让被内联掉的 helper 变成
+# 目标文件里可见的调用边，于是「谁调用了谁」成为可观测事实。
+DIAG_FLAGS = ('-fno-inline',)
+
+_PROBE_DIR = None
+_UNITS = None
+_LAYOUT = None
 
 
-def src(rel):
-    return (ROOT / rel).read_text()
+def probe_dir():
+    """探针的临时输出目录（进程内只建一次）。"""
+    global _PROBE_DIR
+    if _PROBE_DIR is None:
+        _PROBE_DIR = tempfile.mkdtemp(prefix='ap-contract-probe-')
+    return _PROBE_DIR
 
 
-class ApHandoffSourceContract(unittest.TestCase):
-    """The frozen §3.2 interface exists and is wired in the right order."""
+def probe_units():
+    """按生产构建旗标编译全部参与契约的生产 TU（进程内只做一次）。"""
+    global _PROBE_DIR, _UNITS
+    if _UNITS is not None:
+        return _UNITS
+    if not kbp.toolchain_available():
+        return None
+    probe_dir()
+    units = {}
+    for rel in PRODUCTION_UNITS:
+        obj = kbp.compile_probe(AARCH64, rel, _PROBE_DIR,
+                                extra_flags=DIAG_FLAGS)
+        if obj is None:
+            return None
+        units[rel] = kbp.ObjectFacts(obj)
+    _UNITS = units
+    return _UNITS
 
-    def test_ap_sched_module_exists_with_frozen_interface(self):
-        header = src(AP_SCHED_H)
-        for decl in (
-            'void aarch64_ap_sched_prepare(void);',
-            'void aarch64_ap_sched_release(void);',
-            'bool aarch64_ap_sched_released(uint32_t cpu);',
-            'void aarch64_ap_sched_enter(uint32_t cpu)',
-            'void aarch64_ap_idle_handoff(uint32_t cpu)',
-            'void aarch64_ap_stack_enter(uint64_t sp, thread_t *ctx, '
-            'uint32_t cpu)',
-        ):
-            self.assertIn(decl, header, decl)
 
-    def test_release_gate_checks_frozen_admission_bit(self):
-        body = src(AP_SCHED_C)
-        self.assertIn('aarch64_smp_accepted_mask', body)
-        # a released(cpu) that ignores admission would admit a late or
-        # failed AP — both must read the frozen mask.
-        self.assertIn('aarch64_ap_sched_released', body)
-        released = body.split('bool aarch64_ap_sched_released', 1)[1]
-        released = released.split('}', 1)[0]
-        self.assertIn('aarch64_smp_accepted_mask', released)
+def probe_layout():
+    """在目标 ABI 上求值 percpu_t 的字段偏移与 SMP 阶段枚举值。"""
+    global _PROBE_DIR, _LAYOUT
+    if _LAYOUT is not None:
+        return _LAYOUT
+    if not kbp.toolchain_available():
+        return None
+    source = (
+        '#include <stddef.h>\n'
+        '#include <percpu/percpu.h>\n'
+        '#include <arch/smp.h>\n'
+        '#include <errno.h>\n'
+    )
+    exprs = {
+        'os01_probe_off_scheduler_ok': 'offsetof(percpu_t, scheduler_ok)',
+        'os01_probe_off_idle': 'offsetof(percpu_t, idle)',
+        'os01_probe_off_online': 'offsetof(percpu_t, online)',
+        'os01_probe_stage_online': 'SMP_STAGE_ONLINE',
+        'os01_probe_etimeout': 'ETIMEDOUT',
+    }
+    _LAYOUT = kbp.probe_constants(AARCH64, CORE_SMP_C, probe_dir(), source,
+                                  exprs)
+    return _LAYOUT
+
+
+def signed64(value: int) -> int:
+    """把探针里的 unsigned long 常量还原成有符号 64 位值。"""
+    if value >= (1 << 63):
+        return value - (1 << 64)
+    return value
+
+
+# 冻结接口的编译期探针：把每个入口绑到**精确**的函数指针类型上。
+# 签名一旦漂移，这段 TU 就编译不过（clang 对不兼容的函数指针赋值报错）。
+FROZEN_SIGNATURE_PROBE = """
+#include <arch/aarch64/ap_sched.h>
+#include <arch/aarch64/smp.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+__attribute__((used)) static void (*const p_prepare)(void) =
+    aarch64_ap_sched_prepare;
+__attribute__((used)) static void (*const p_release)(void) =
+    aarch64_ap_sched_release;
+__attribute__((used)) static bool (*const p_released)(uint32_t) =
+    aarch64_ap_sched_released;
+__attribute__((used)) static void (*const p_enter)(uint32_t) =
+    aarch64_ap_sched_enter;
+__attribute__((used)) static void (*const p_handoff)(uint32_t) =
+    aarch64_ap_idle_handoff;
+__attribute__((used)) static void (*const p_stack)(uint64_t, thread_t *,
+                                                  uint32_t) =
+    aarch64_ap_stack_enter;
+__attribute__((used)) static const cpumask_t *(*const p_mask)(void) =
+    aarch64_smp_accepted_mask;
+"""
+
+# 反向对照：把 released() 绑到错误签名上，编译必须失败——否则上面的
+# 正向探针证明不了任何东西。
+FROZEN_SIGNATURE_NEGATIVE = """
+#include <arch/aarch64/ap_sched.h>
+#include <stdint.h>
+
+__attribute__((used)) static uint32_t (*const p_bad)(uint64_t) =
+    aarch64_ap_sched_released;
+"""
+
+
+def _ack_gates(events, ack):
+    """ACK 调用之前的「闸门」事件（与 NO_ACK_CPU 有关的比较/条件分支）。
+
+    编译产物里这道闸门有两种形态：NO_ACK_CPU 为 0 时是一条 cbz，
+    为非 0 时是 cmp + 条件分支；两种都算数。
+    """
+    gates = []
+    for event in events[:ack]:
+        if event[0] == 'imm' and event[1][0].startswith('cmp'):
+            gates.append(event)
+        elif event[0] == 'other' and event[1] in ('cbz', 'cbnz', 'tbz',
+                                                  'tbnz'):
+            gates.append(event)
+    return gates
+
+
+class ApHandoffCompileContract(unittest.TestCase):
+    """冻结的 §3.2 接口与接线：由**编译产物**证明。
+
+    每条断言都落在编译后的事实上：
+
+    * 接口存在且签名精确 → 探针 TU 能否编译；
+    * 谁调用了谁 → 目标文件里的调用边；
+    * 先后顺序 → 目标文件里的指令流顺序；
+    * 字段访问 → 落在该字段偏移上的访存指令。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.units = probe_units()
+        cls.layout = probe_layout()
+        if cls.units is None or cls.layout is None:
+            raise unittest.SkipTest(
+                '编译探针不可用：需要 clang/llvm 工具链与生产构建旗标')
+
+    def unit(self, rel):
+        return self.units[rel]
+
+    def test_frozen_interface_signatures_are_compile_checked(self):
+        """冻结接口必须以**精确签名**存在（由编译器裁决）。
+
+        正向探针把六个入口绑到精确的函数指针类型上；反向对照证明这个
+        探针确实敏感——错误签名必须编译失败。
+        """
+        flags = ('-fno-inline',
+                 '-Werror=incompatible-function-pointer-types')
+        good = kbp.compile_probe_source(
+            AARCH64, AP_SCHED_C, probe_dir(), FROZEN_SIGNATURE_PROBE,
+            extra_flags=flags)
+        self.assertIsNotNone(good, '冻结接口的签名探针必须编译通过')
+        bad = kbp.compile_probe_source(
+            AARCH64, AP_SCHED_C, probe_dir(), FROZEN_SIGNATURE_NEGATIVE,
+            extra_flags=flags)
+        self.assertIsNone(bad,
+                          '反向对照：错误签名必须编译失败，'
+                          '否则正向探针证明不了任何东西')
+
+    def test_release_gate_reads_the_frozen_accepted_mask(self):
+        """放行闸门必须读冻结的准入位（§3.2）。"""
+        unit = self.unit(AP_SCHED_C)
+        for func in ('aarch64_ap_sched_released',
+                     'aarch64_ap_sched_prepare',
+                     'aarch64_ap_sched_release'):
+            with self.subTest(func=func):
+                self.assertTrue(
+                    unit.has_call(func, 'aarch64_smp_accepted_mask'),
+                    f'{func} 必须调用 aarch64_smp_accepted_mask')
+        # 闸门本身还必须带获取语义（acquire load）。
+        self.assertIn('ldar',
+                      unit.mnemonics('aarch64_ap_sched_released'),
+                      '放行闸门必须用 acquire 语义读取')
+
+    def test_bsp_release_waits_on_scheduler_ok_with_a_cycle_deadline(self):
+        """BSP 必须等 AP 的 scheduler_ok，并用硬件计数器兜底。"""
+        unit = self.unit(AP_SCHED_C)
+        release = 'aarch64_ap_sched_release'
+        self.assertTrue(unit.has_call(release, 'arch_cycle_counter'))
+        self.assertTrue(unit.has_call(release, 'arch_cycle_freq'))
+        # 等的是 percpu_data[cpu].scheduler_ok：偏移取自目标 ABI。
+        off = self.layout['os01_probe_off_scheduler_ok']
+        self.assertTrue(unit.refs_symbol(release, 'percpu_data'))
+        acquires = [offset for mnemonic, offset in unit.access_offsets(release)
+                    if mnemonic.startswith('ldar')]
+        self.assertIn(off, acquires,
+                      '放行路径必须 acquire 读取 '
+                      'percpu_data[cpu].scheduler_ok')
 
     def test_prepare_constructs_permanent_idles_without_current(self):
-        body = src(AP_SCHED_C)
-        self.assertIn('aarch64_ap_sched_prepare', body)
-        # prepare initialises independent list/rb nodes and inserts the
-        # idle once under the global task-list lock.
-        self.assertIn('list_init', body)
-        self.assertIn('task_list_lock', body)
-        self.assertIn('idle_resume', body)
-        prepare = body.split('void aarch64_ap_sched_prepare', 1)[1]
-        prepare = prepare.split('\n}', 1)[0]
-        # The boot stack has no current and the constructor owns PID
-        # allocation — neither may appear in prepare.
-        for banned in ('arch_current_task', 'get_current_task',
-                       'alloc_pid', 'current->'):
-            self.assertNotIn(banned, prepare, banned)
+        """prepare 构造永久 idle，且不碰 current / 不分配 PID。"""
+        unit = self.unit(AP_SCHED_C)
+        prepare = 'aarch64_ap_sched_prepare'
+        # 独立的链表节点 + 挂到全局任务链表（持全局锁）。
+        self.assertTrue(unit.has_call(prepare, 'list_init'))
+        self.assertTrue(unit.has_call(prepare, 'list_add_to_before'))
+        self.assertTrue(unit.refs_symbol(prepare, 'task_list_lock'))
+        self.assertTrue(unit.refs_symbol(prepare, 'idle_resume'))
+        # 启动栈没有 current，构造器也不拥有 PID 分配。
+        for banned in ('arch_current_task', 'get_current_task', 'alloc_pid'):
+            with self.subTest(banned=banned):
+                self.assertFalse(unit.has_call(prepare, banned),
+                                 f'prepare 不得调用 {banned}')
 
     def test_ap_enter_idle_polls_the_release_gate(self):
-        # Unified SMP boot (spec 2026-11-19): the release-gate poll lives
-        # in the arch_smp_ap_enter_idle hook (secondary_idle is gone).
-        body = src(SMP_C)
-        loop = body.split('void arch_smp_ap_enter_idle', 1)[1]
-        loop = loop.split('\n}', 1)[0]
-        self.assertIn('aarch64_ap_sched_released', loop)
-        self.assertIn('aarch64_ap_sched_enter', loop)
+        """AP 的空闲循环必须轮询放行闸门。"""
+        unit = self.unit(SMP_C)
+        idle = 'arch_smp_ap_enter_idle'
+        self.assertTrue(unit.has_call(idle, 'aarch64_ap_sched_released'))
+        self.assertTrue(unit.has_call(idle, 'aarch64_ap_sched_enter'))
 
     def test_bsp_releases_after_publishing_own_readiness(self):
-        body = src(TASK_ARCH_C)
-        handoff = body.split('void arch_aarch64_bsp_handoff', 1)[1]
-        handoff = handoff.split('\n}', 1)[0]
-        start = handoff.index('sched_boot_start')
-        release = handoff.index('aarch64_ap_sched_release')
-        self.assertLess(start, release,
-                        'AP gate must open only after BSP scheduler_ok')
+        """AP 闸门只能在 BSP 发布自己的 scheduler_ok 之后打开。
+
+        产品构建（OS01_HAS_USERSPACE=1）把这条序列放在
+        kernel/init/userspace.c → kernel/arch/aarch64/cpu/sched_boot.c：
+        userspace 入口先 sched_boot_start()（发布 BSP 的 scheduler_ok），
+        再进 arch_sched_boot_idle()，后者才调用 aarch64_ap_sched_release()。
+        """
+        userspace = self.unit(USERSPC_C)
+        boot = self.unit(SCHED_BOOT_C)
+        start = userspace.call_index('kernel_start_userspace',
+                                     'sched_boot_start')
+        idle = userspace.call_index('kernel_start_userspace',
+                                    'arch_sched_boot_idle')
+        self.assertIsNotNone(start, 'userspace 入口必须调用 sched_boot_start')
+        self.assertIsNotNone(idle, 'userspace 入口必须调用 arch_sched_boot_idle')
+        self.assertLess(start, idle,
+                        'AP 闸门只能在 BSP 发布 scheduler_ok 之后打开')
+        self.assertTrue(boot.has_call('arch_sched_boot_idle',
+                                      'aarch64_ap_sched_release'))
 
     def test_bsp_prepare_runs_before_the_stack_switch(self):
-        body = src(BOOT_MAIN_C)
-        prepare = body.index('aarch64_ap_sched_prepare')
-        bsp_prep = body.index('arch_aarch64_prepare_bsp_handoff')
-        self.assertLess(prepare, bsp_prep,
-                        'AP idle construction happens on the boot stack')
-
-    def test_bsp_waits_for_accepted_ap_readiness(self):
-        body = src(AP_SCHED_C)
-        release = body.split('void aarch64_ap_sched_release', 1)[1]
-        release = release.split('\n}', 1)[0]
-        self.assertIn('scheduler_ok', release)
-        self.assertIn('arch_cycle_counter', release)
-        self.assertIn('arch_cycle_freq', body)
+        """AP idle 的构造必须发生在切换到 BSP 任务栈之前。"""
+        unit = self.unit(BOOT_MAIN_C)
+        func = 'arch_start_kernel_idle'
+        prepare = unit.call_index(func, 'aarch64_ap_sched_prepare')
+        switch = unit.call_index(func, 'arch_aarch64_prepare_bsp_handoff')
+        self.assertIsNotNone(prepare)
+        self.assertIsNotNone(switch)
+        self.assertLess(prepare, switch,
+                        'AP idle 的构造必须发生在栈切换之前')
 
     def test_handoff_installs_idle_and_publishes_scheduler_ok(self):
-        body = src(AP_SCHED_C)
-        handoff = body.split('void aarch64_ap_idle_handoff', 1)[1]
-        handoff = handoff.split('\n}', 1)[0]
-        self.assertIn('rq->idle', handoff.replace(' ', '') or handoff)
-        self.assertIn('scheduler_ok', handoff)
-
-    def test_ap_trampoline_validates_stack_geometry(self):
-        body = src(THREAD_ENTRY_S)
-        self.assertIn('aarch64_ap_stack_enter', body)
-        tramp = body.split('aarch64_ap_stack_enter:', 1)[1]
-        tramp = tramp.split('.size', 1)[0]
-        self.assertIn('aarch64_ap_idle_handoff', tramp)
-        self.assertIn('b.ne', tramp)
+        """handoff 必须装上 rq->idle，并以 release 语义发布 scheduler_ok。"""
+        unit = self.unit(AP_SCHED_C)
+        handoff = 'aarch64_ap_idle_handoff'
+        self.assertTrue(unit.refs_symbol(handoff, 'percpu_data'))
+        idle_off = self.layout['os01_probe_off_idle']
+        ok_off = self.layout['os01_probe_off_scheduler_ok']
+        stores = [off for m, off in unit.access_offsets(handoff)
+                  if m.startswith('str') and not m.startswith('stlr')]
+        self.assertIn(idle_off, stores,
+                      'handoff 必须把 idle 写进 percpu_data[cpu].idle')
+        releases = [off for m, off in unit.access_offsets(handoff)
+                    if m.startswith('stlr')]
+        self.assertIn(ok_off, releases,
+                      'handoff 必须以 release 语义发布 scheduler_ok')
+        self.assertTrue(unit.has_call(handoff, 'arch_current_task'),
+                        'handoff 必须核对当前任务')
 
     def test_arm_idle_uses_the_masked_wait_helper(self):
-        # P2 (spec §5.3): the idle sleeps through the audited helper —
-        # no inline wfi and no IRQ state change around it in C.
-        body = src(IDLE_C)
-        self.assertIn('ap_work_run_one', body)
-        self.assertIn('aarch64_idle_wait_irq', body)
-        import re as _re
-        no_comments = _re.sub(r'/\*.*?\*/', '', body, flags=_re.S)
-        # Guard the INSTRUCTION, not every identifier that happens to
-        # contain the letters "wfi" (e.g. the migration telemetry hook
-        # aarch64_user_mig_idle_pre_wfi).  Word boundaries keep an
-        # inline `wfi` (asm string or mnemonic) fatal while leaving
-        # legitimate helper names alone.
-        self.assertIsNone(
-            _re.search(r'\bwfi\b', no_comments),
-            "inline wfi found in the aarch64 idle C file: the idle must "
-            "sleep through the audited aarch64_idle_wait_irq helper")
-        # The wait helper is entered only AFTER the rq_lock release.
-        step = body.split('void arch_aarch64_idle_step', 1)[1]
-        step = step.split('\n}', 1)[0]
-        unlock = step.index('spin_unlock_irqrestore')
-        wait = step.index('aarch64_idle_wait_irq')
-        self.assertLess(unlock, wait)
+        """aarch64 空闲必须走被审计的等待 helper（P2 §5.3）。"""
+        unit = self.unit(IDLE_C)
+        step = 'arch_aarch64_idle_step'
+        self.assertTrue(unit.has_call(step, 'ap_work_run_one'))
+        self.assertTrue(unit.has_call(step, 'aarch64_idle_wait_irq'))
+        # 目标文件里根本没有 wfi 指令（源码文本扫描证明不了这一点）。
+        self.assertNotIn('wfi', unit.all_mnemonics(),
+                         'aarch64 空闲 C 代码里不得出现内联 wfi')
+        # 等待之前必须已经释放 rq 锁：等待调用前一条调用即解锁。
+        calls = unit.call_targets(step)
+        wait = calls.index('aarch64_idle_wait_irq')
+        self.assertGreater(wait, 0)
+        self.assertEqual(calls[wait - 1], 'arch_local_irq_restore',
+                         '等待 helper 之前必须先释放 rq 锁')
 
     def test_kthread_prepare_accepts_verified_ap_targets(self):
-        body = src(KTHREAD_C)
-        # The aarch64 arch hook relaxes the CPU0-only rejection in T3;
-        # the COMMON constructor still validates online + scheduler_ok.
-        self.assertIn('__atomic_load_n(&percpu_data[cpu].scheduler_ok',
-                      body)
+        """通用构造器必须同时校验 online 与 scheduler_ok。"""
+        unit = self.unit(KTHREAD_C)
+        on_off = self.layout['os01_probe_off_online']
+        ok_off = self.layout['os01_probe_off_scheduler_ok']
+        hits = []
+        for func in unit.func_order:
+            if not unit.refs_symbol(func, 'percpu_data'):
+                continue
+            loads = [off for m, off in unit.access_offsets(func)
+                     if m.startswith('ldar')]
+            if on_off in loads and ok_off in loads:
+                hits.append(func)
+        self.assertTrue(hits,
+                        '通用构造器必须 acquire 读取 percpu_data[cpu].online '
+                        '与 percpu_data[cpu].scheduler_ok')
+
+    def test_ap_trampoline_validates_stack_geometry(self):
+        """汇编跳板必须校验栈几何后再交给 C handoff。"""
+        unit = self.unit(THREAD_ENTRY_S)
+        tramp = 'aarch64_ap_stack_enter'
+        self.assertTrue(unit.has_function(tramp))
+        self.assertIn('b.ne', unit.mnemonics(tramp),
+                      '跳板必须用条件分支校验栈几何')
+        self.assertIn('aarch64_ap_idle_handoff', unit.call_targets(tramp),
+                      '跳板必须转交给 C handoff')
 
 
-class Boot1RuntimePublicationContract(unittest.TestCase):
-    """BOOT-1: the ARM AP publishes its own runtime online through the
-    unified common entry (online=1 RELEASE strictly before the
-    post-online handshake, whose aarch64 hook issues the boot-slot ACK),
-    and a NO_ACK AP fails closed in stage 8 — no degraded observation
-    survives it."""
+class Boot1PublicationCompileContract(unittest.TestCase):
+    """BOOT-1：AP 通过统一 common entry 发布自己的 runtime online。
+
+    online=1 必须以 release 语义**严格早于** post-online 握手；aarch64
+    的握手钩子负责 boot-slot ACK，NO_ACK 注入只关掉 ACK、绝不动发布；
+    NO_ACK 的 AP 在 stage 8 fail-closed，不再有降级观测。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.units = probe_units()
+        cls.layout = probe_layout()
+        if cls.units is None or cls.layout is None:
+            raise unittest.SkipTest(
+                '编译探针不可用：需要 clang/llvm 工具链与生产构建旗标')
+
+    def unit(self, rel):
+        return self.units[rel]
 
     def test_ap_publishes_runtime_online_before_boot_ack(self):
-        core_src = src("kernel/core/smp.c")
-        entry = core_src.split("void smp_ap_common_entry(", 1)[1].split(
-            "arch_smp_ap_enter_idle(cpu_id, cpu);", 1)[0]
-        # The common entry is the single online publisher: the release
-        # store strictly precedes the post-online handshake call.
-        online = entry.index("__atomic_store_n(&cpu->online, 1u, __ATOMIC_RELEASE)")
-        post = entry.index("arch_smp_ap_post_online(cpu_id, cpu)")
-        self.assertLess(online, post)
-        # The aarch64 handshake hook issues the boot-slot ACK; the
-        # NO_ACK injection gates only the ACK, never the publication.
-        smp_src = src("kernel/arch/aarch64/smp/smp.c")
-        post_fn = smp_src.split("void arch_smp_ap_post_online(", 1)[1].split(
-            "\n}", 1)[0]
-        ack = post_fn.index("boot_online_set(cpu_id)")
-        self.assertLess(post_fn.index("AARCH64_SMP_TEST_NO_ACK_CPU"), ack)
+        """common entry 是唯一的 online 发布点，且严格早于握手。"""
+        unit = self.unit(CORE_SMP_C)
+        entry = 'smp_ap_common_entry'
+        off = self.layout['os01_probe_off_online']
+        events = unit.events(entry)
+        store = None
+        post = None
+        for idx, event in enumerate(events):
+            if (store is None and event[0] == 'mem'
+                    and event[1][0].startswith('stlr')
+                    and event[1][1] == off):
+                store = idx
+            if (post is None and event[0] == 'call'
+                    and event[1] == 'arch_smp_ap_post_online'):
+                post = idx
+        self.assertIsNotNone(store,
+                             'common entry 必须以 release 语义发布 online')
+        self.assertIsNotNone(post, 'common entry 必须调用 post-online 握手')
+        self.assertLess(store, post,
+                        'online 的 release 发布必须严格早于 post-online 握手')
+
+    def test_no_ack_injection_gates_only_the_ack(self):
+        """NO_ACK 注入只关掉 ACK，绝不动 online 的发布。"""
+        unit = self.unit(SMP_C)
+        post = 'arch_smp_ap_post_online'
+        events = unit.events(post)
+        ack = None
+        for idx, event in enumerate(events):
+            if event[0] == 'call' and event[1] == 'boot_online_set':
+                ack = idx
+                break
+        self.assertIsNotNone(ack, 'post-online 钩子必须发出 boot-slot ACK')
+        gates = _ack_gates(events, ack)
+        self.assertTrue(gates, 'ACK 之前必须有 NO_ACK 闸门')
+        # 差分探针：换一个 NO_ACK_CPU 值，闸门必须跟着变——这才证明
+        # 这道闸门真的由那个宏驱动（而不是别的巧合分支）。
+        alt = kbp.compile_probe(
+            AARCH64, SMP_C, probe_dir(), extra_flags=DIAG_FLAGS,
+            replace=(('-DAARCH64_SMP_TEST_NO_ACK_CPU=0',
+                      '-DAARCH64_SMP_TEST_NO_ACK_CPU=1'),))
+        self.assertIsNotNone(alt, '差分探针必须编译通过')
+        alt_events = kbp.ObjectFacts(alt).events(post)
+        alt_ack = None
+        for idx, ev in enumerate(alt_events):
+            if ev[0] == 'call' and ev[1] == 'boot_online_set':
+                alt_ack = idx
+                break
+        self.assertIsNotNone(alt_ack)
+        alt_gates = _ack_gates(alt_events, alt_ack)
+        self.assertNotEqual(gates, alt_gates,
+                            'NO_ACK_CPU 必须真的驱动 ACK 闸门')
+        self.assertTrue(
+            any(gate[0] == 'imm' and gate[1][0].startswith('cmp')
+                and gate[1][1] == 1 for gate in alt_gates),
+            'NO_ACK_CPU=1 时闸门必须比较那个立即数')
 
     def test_no_ack_fails_closed_at_stage_online(self):
-        # boot1_no_ack_observation is retired with the DEGRADED path:
-        # a NO_ACK AP now stops the boot in stage 8 with
-        # SMP_STAGE_ONLINE / -ETIMEDOUT through boot_failure_stop, and
-        # the page-table probe downgrade is gone with it.
-        main_src = src(BOOT_MAIN_C)
-        self.assertNotIn("boot1_no_ack_observation", main_src)
-        self.assertNotIn("a64-no-ack", main_src)
-        smp_src = src(SMP_C)
-        boot_fn = smp_src.split("int arch_smp_boot_aps(", 1)[1]
-        self.assertIn("SMP_STAGE_ONLINE", boot_fn)
-        self.assertIn("-ETIMEDOUT", boot_fn)
-        self.assertNotIn("aarch64_page_table_probe_finish(false)", smp_src)
-        core_src = src("kernel/core/smp.c")
-        self.assertIn('boot_failure_stop("smp"', core_src)
+        """NO_ACK 的 AP 在 stage 8 fail-closed，没有降级观测。"""
+        main = self.unit(BOOT_MAIN_C)
+        blob = main.raw_bytes()
+        self.assertNotIn(b'boot1_no_ack_observation', blob)
+        self.assertNotIn(b'a64-no-ack', blob)
+        unit = self.unit(SMP_C)
+        stage = self.layout['os01_probe_stage_online']
+        etimeout = signed64(self.layout['os01_probe_etimeout'])
+        boot = 'arch_smp_boot_aps'
+        events = unit.events(boot)
+        timeout_imm = -abs(etimeout)
+        failed = False
+        for idx, event in enumerate(events):
+            if event != ('imm', ('mov', stage)):
+                continue
+            window = events[idx:idx + 4]
+            if ('imm', ('mov', timeout_imm)) not in window:
+                continue
+            if any(ev[0] == 'other' and ev[1].startswith('b') for ev in window):
+                failed = True
+                break
+        self.assertTrue(failed,
+                        'arch_smp_boot_aps 必须以 SMP_STAGE_ONLINE / '
+                        '-ETIMEDOUT fail-closed')
+        self.assertTrue(unit.has_call(boot, 'a64_smp_fail'))
+        # 页表探针的降级调用已经退役：只能以 true 收尾。
+        probe = None
+        for idx, event in enumerate(events):
+            if (event[0] == 'call'
+                    and event[1] == 'aarch64_page_table_probe_finish'):
+                probe = idx
+                break
+        self.assertIsNotNone(probe, 'boot_aps 必须收尾页表探针')
+        window = [ev[1][1] for ev in events[max(0, probe - 4):probe]
+                  if ev[0] == 'imm']
+        self.assertTrue(window, '页表探针收尾必须带参数')
+        self.assertEqual(window[-1], 1, '页表探针只能以 true 收尾')
+        # 统一失败出口带着 "smp" 组件标签。
+        core = self.unit(CORE_SMP_C)
+        self.assertTrue(
+            any(core.has_call(func, 'boot_failure_stop')
+                for func in core.func_order),
+            'core/smp.c 必须走 boot_failure_stop')
+        self.assertIn(b'\x00smp\x00', core.raw_bytes(),
+                      'core/smp.c 必须带 "smp" 组件标签调用 boot_failure_stop')
 
     def test_probe_gate_waits_for_all_ipi_ready_before_runtime_reads(self):
-        probe_src = src("kernel/arch/aarch64/boot/shootdown_probe.c")
-        # The construction-before-runtime-reader barrier: the probe must
-        # wait for ipi_ready_count to reach the discovered CPU count
-        # before it reads runtime online / starts page-table changes.
-        self.assertIn("ipi_ready_count", probe_src)
-        self.assertIn("dtb_cpu_count", probe_src)
+        """探针必须先等 ipi_ready 计数到达发现的核心数。"""
+        unit = self.unit(SHOOTDOWN_C)
+        relocs = unit.relocation_symbols()
+        self.assertIn('ipi_ready_count_get', relocs,
+                      '探针必须接上 ipi_ready 计数器')
+        self.assertIn('dtb_cpu_count', relocs,
+                      '探针必须读发现的核心数')
+        self.assertTrue(
+            any(unit.has_call(func, 'dtb_cpu_count')
+                for func in unit.func_order),
+            '探针必须调用发现的核心数')
 
 
-class AcceptedMaskContract(unittest.TestCase):
+class AcceptedMaskCompileContract(unittest.TestCase):
+    """冻结的 boot ACK 掩码：发布一次、按 acquire 读取、来自 boot 结果。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.units = probe_units()
+        if cls.units is None:
+            raise unittest.SkipTest(
+                '编译探针不可用：需要 clang/llvm 工具链与生产构建旗标')
+
+    def unit(self, rel):
+        return self.units[rel]
+
     def test_smp_header_declares_accepted_mask(self):
-        self.assertIn('const cpumask_t *aarch64_smp_accepted_mask(void);', src(SMP_H))
+        """掩码入口必须在公开头文件里以精确签名声明。
+
+        签名探针只 include 公开头文件，并把入口绑到精确的函数指针类型
+        上：签名漂移会让探针 TU 编译失败。
+        """
+        self.assertIn('#include <arch/aarch64/smp.h>', FROZEN_SIGNATURE_PROBE)
+        self.assertIn('aarch64_smp_accepted_mask', FROZEN_SIGNATURE_PROBE)
+        self.assertIn('cpumask_t *(*const p_mask)(void)', FROZEN_SIGNATURE_PROBE)
 
     def test_frozen_from_boot_result_in_all_paths(self):
-        body = src(SMP_C)
-        fn = body.split('const cpumask_t *aarch64_smp_accepted_mask', 1)[1]
-        fn = fn.split('\n}', 1)[0]
-        self.assertIn('a64_accepted_mask_published', fn)
-        self.assertIn('__ATOMIC_ACQUIRE', fn)
-        # UP / PSCI-unavailable: a static result that was never written
-        # must never be returned.
-        self.assertIn('boot_result.online', body)
+        """掩码来自 boot 结果，发布后只读，且带 acquire 语义。"""
+        unit = self.unit(SMP_C)
+        getter = 'aarch64_smp_accepted_mask'
+        self.assertTrue(unit.has_function(getter))
+        # 读取已发布的掩码指针：acquire load + 指向那个静态槽位。
+        self.assertTrue(unit.refs_local(getter, 'a64_accepted_mask_published'),
+                        '掩码读取必须来自已发布的槽位')
+        self.assertIn('ldar', unit.mnemonics(getter),
+                      '掩码读取必须带 acquire 语义')
+        # 掩码来自 boot 结果（UP / PSCI 不可用时结果从未被写入）。
+        self.assertTrue(unit.refs_local('arch_smp_boot_aps', 'boot_result'),
+                        '掩码必须来自 boot 结果')
+        # 发布只发生一次，且是 release 语义。
+        self.assertTrue(
+            [m for m in unit.mnemonics('arch_smp_boot_aps')
+             if m.startswith('stlr')],
+            '掩码发布必须带 release 语义')
 
 
 class FatalOwnerEvidenceContract(unittest.TestCase):
@@ -447,18 +773,27 @@ class IdleWaitHelperAudit(unittest.TestCase):
     """P2 Task 3: the REAL aarch64_idle_wait_irq body must be exactly
     dsb sy / wfi / ret with NO DAIF-setting instruction (opening IRQs
     before the WFI would consume a pending SGI and sleep with work
-    pending).  The source pins it; the harness audits the real ELF
-    after prepare — here with simulated objdump output."""
+    pending).  The ASSEMBLED body pins it; the harness audits the real
+    ELF after prepare — here with simulated objdump output."""
 
-    def test_source_is_exactly_the_three_instructions(self):
-        body = src('kernel/arch/aarch64/cpu/idle_wait.S')
-        fn = body.split('aarch64_idle_wait_irq:', 1)[1]
-        fn = fn.split('.size', 1)[0]
-        mnemonics = [ln.strip() for ln in fn.splitlines()
-                     if ln.strip() and not ln.strip().startswith('/*')]
-        self.assertEqual(mnemonics, ['dsb sy', 'wfi', 'ret'])
-        self.assertNotIn('daifclr', fn.lower())
-        self.assertNotIn('msr daif', fn.lower())
+    def test_helper_is_exactly_the_three_instructions(self):
+        """等待 helper 必须恰好是 dsb sy / wfi / ret，且不动 DAIF。
+
+        证据来自**汇编产物**：.S 用生产旗标汇编后，目标文件里的机器码
+        就是那三条指令——比读汇编源码文本强得多。
+        """
+        obj = kbp.compile_probe(AARCH64, IDLE_WAIT_S, probe_dir(),
+                                extra_flags=DIAG_FLAGS)
+        self.assertIsNotNone(obj, 'idle_wait.S 必须能用生产旗标汇编')
+        facts = kbp.ObjectFacts(obj)
+        helper = 'aarch64_idle_wait_irq'
+        self.assertTrue(facts.has_function(helper))
+        pairs = [(mnemonic, ops) for _addr, mnemonic, ops
+                 in facts.instructions(helper)]
+        self.assertEqual([m for m, _ops in pairs], ['dsb', 'wfi', 'ret'])
+        self.assertEqual(pairs[0][1], 'sy')
+        for _mnemonic, ops in pairs:
+            self.assertNotIn('daif', ops.lower())
 
     def test_simulated_objdump_audit(self):
         import importlib.util

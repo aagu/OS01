@@ -136,7 +136,10 @@ X86_SMP_BOOT_CASE := $(if $(findstring X86_SMP_BOOT_TEST_DELAY_ONLINE,$(KERNEL_E
 ifneq ($(strip $(X86_SMP_BOOT_CASE)),)
 $(error X86_SMP_BOOT_TEST=$(X86_SMP_BOOT_CASE) is x86-only; the aarch64 profile must not select a boot-lifecycle fault variant)
 endif
-X86_BOOT_IRQ_TIME_CASE := $(if $(findstring X86_BOOT_IRQ_TIME_TEST=1,$(KERNEL_EXTRA_CFLAGS)),boot-irq-time,)
+# The selector contributes a single -DX86_BOOT_IRQ_TIME_TEST=<case>
+# token (mk/project.mk), so the guard must match the NAME of the macro,
+# not a literal "=1" value that the selector never produces.
+X86_BOOT_IRQ_TIME_CASE := $(if $(findstring X86_BOOT_IRQ_TIME_TEST=,$(KERNEL_EXTRA_CFLAGS)),boot-irq-time,)
 ifneq ($(strip $(X86_BOOT_IRQ_TIME_CASE)),)
 $(error X86_BOOT_IRQ_TIME_TEST is x86-only; the aarch64 profile must not select a boot-irq-time fault variant)
 endif

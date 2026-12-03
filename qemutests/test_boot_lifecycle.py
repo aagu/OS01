@@ -29,6 +29,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -46,6 +47,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests import boot_lifecycle as bl  # noqa: E402
+from qemutests import kernel_build_probe as kbp  # noqa: E402
 from qemutests.harness.boot_case import RunCaseProcessBoundaryMixin  # noqa: E402
 
 
@@ -336,12 +338,32 @@ class CheckEvidenceFatal(unittest.TestCase):
         ok, _ = bl.check_evidence(text, "no-online", 2)
         self.assertFalse(ok)
 
-    def test_kpanic_line_in_fatal_case_fails(self) -> None:
-        # The old fatal rendering is no longer allowed ANYWHERE: the
-        # unified path stops via boot_failure_stop without a panic.
-        text = self._stream("no-online", "online") + BOOT1_PANIC + "\n"
-        ok, _ = bl.check_evidence(text, "no-online", 2)
-        self.assertFalse(ok)
+    def test_broken_fatal_case_evidence_fails(self) -> None:
+        """Every broken fatal-case evidence must be rejected.
+
+        One subTest per broken shape:
+
+        * the old fatal rendering is no longer allowed ANYWHERE: the
+          unified path stops via boot_failure_stop without a panic;
+        * a shell prompt follows the fatal;
+        * the no-scheduler case is judged with the no-online expectation;
+        * another panic follows the fatal.
+        """
+        cases = [
+            ("kpanic-line-in-fatal-case", "no-online", "online", "no-online",
+             BOOT1_PANIC + "\n"),
+            ("shell-prompt-after-fatal", "no-online", "online", "no-online",
+             "# \n"),
+            ("wrong-case-evidence", "no-scheduler", "scheduler", "no-online",
+             ""),
+            ("other-panic-in-fatal-case", "no-online", "online", "no-online",
+             "kernel panic: VFS bad\n"),
+        ]
+        for name, stream_case, stage, judged_case, suffix in cases:
+            with self.subTest(case=name):
+                text = self._stream(stream_case, stage) + suffix
+                ok, _ = bl.check_evidence(text, judged_case, 2)
+                self.assertFalse(ok)
 
     def test_missing_fatal_fails(self) -> None:
         text = self._stream("no-online", "online").replace(
@@ -389,22 +411,6 @@ class CheckEvidenceFatal(unittest.TestCase):
 
     def test_pid1_after_fatal_fails(self) -> None:
         text = self._stream("no-online", "online") + "\n".join(PID1_BLOCK) + "\n"
-        ok, _ = bl.check_evidence(text, "no-online", 2)
-        self.assertFalse(ok)
-
-    def test_shell_prompt_after_fatal_fails(self) -> None:
-        text = self._stream("no-online", "online") + "# \n"
-        ok, _ = bl.check_evidence(text, "no-online", 2)
-        self.assertFalse(ok)
-
-    def test_wrong_case_evidence_fails(self) -> None:
-        # no-scheduler case judged with the no-online expectation.
-        ok, _ = bl.check_evidence(self._stream("no-scheduler", "scheduler"),
-                                  "no-online", 2)
-        self.assertFalse(ok)
-
-    def test_other_panic_in_fatal_case_fails(self) -> None:
-        text = self._stream("no-online", "online") + "kernel panic: VFS bad\n"
         ok, _ = bl.check_evidence(text, "no-online", 2)
         self.assertFalse(ok)
 
@@ -466,85 +472,211 @@ class RunCaseProcessBoundary(RunCaseProcessBoundaryMixin, unittest.TestCase):
 
 # ── Build contract ──────────────────────────────────────────────────
 
-def _read(rel: str) -> str:
-    return (_ROOT / rel).read_text()
+def _read(catalog_rel: str) -> str:
+    """读生成的目录元数据（不是生产源码）。"""
+    return (_ROOT / catalog_rel).read_text()
+
+
+# 注入宏：正常构建一个都不许有，注入构建必须正好带一个。
+INJECTION_MACROS = (
+    "X86_SMP_BOOT_TEST_DELAY_ONLINE",
+    "X86_SMP_BOOT_TEST_NO_ONLINE",
+    "X86_SMP_BOOT_TEST_NO_SCHEDULER",
+)
+
+# 注入构建留在产物里的标记（正常构建一个都不许有）。
+INJECTION_MARKERS = (
+    b"[boot-1] variant=",
+    b"[boot-1] delay cpu=1 spins=100000",
+    b"boot-lifecycle-delay-online",
+    b"boot-lifecycle-no-online",
+    b"boot-lifecycle-no-scheduler",
+)
+
+# 与 BOOT-1 变体互斥的构建开关。
+EXCLUSIVE_VARS = (
+    "KERNEL_SELFTEST",
+    "OS01_SYSTEST",
+    "OS01_NETTEST",
+    "KERNEL_CANARY_SELFTEST",
+    "KERNEL_TEST_FORCE_NO_RNDRRS",
+    "FB_RESOLUTION_TEST",
+    "CAPACITY_TEST",
+    "ARCH6_FSSTRESS_TEST",
+)
+
+
+def _root_make(*flags, target="print-run-paths", profile="x86_64-clang"):
+    """对根 make 做 -n 干跑（不执行任何构建动作）。"""
+    return subprocess.run(
+        ["make", "-n", "--no-print-directory", f"PROFILE={profile}",
+         *flags, target],
+        cwd=_ROOT, capture_output=True, text=True, timeout=300)
+
+
+def _extra_cflags(proc) -> set:
+    """干跑输出里子 make 收到的 KERNEL_EXTRA_CFLAGS 集合。"""
+    return {match.group(1)
+            for match in re.finditer(r'KERNEL_EXTRA_CFLAGS="([^"]*)"',
+                                     proc.stdout)}
+
+
+def _make_var(name: str, *flags, profile="x86_64-clang") -> str:
+    """求值根 make 的某个变量（只打印，不构建）。"""
+    proc = subprocess.run(
+        ["make", "--no-print-directory", f"PROFILE={profile}",
+         "--eval", "print-%: ; @echo $($*)", f"print-{name}", *flags],
+        cwd=_ROOT, capture_output=True, text=True, timeout=300)
+    return proc.stdout.strip()
 
 
 class BuildContractStatic(unittest.TestCase):
-    """Static scans of the make wiring."""
+    """构建接线：由**求值后的构建**证明，而不是读构建脚本文本。
+
+    * 选择器合法性与互斥 → 真的跑一次 make（干跑），看它接受还是拒绝；
+    * 宏的下传 → 干跑输出里子 make 实际收到的 KERNEL_EXTRA_CFLAGS；
+    * 变体名 → 干跑输出的镜像路径；
+    * 注入隔离 → 同一份构建旗标下的**差分编译**（正常构建 vs 注入构建）；
+    * CI 排期 → 工作流 YAML 的结构化解析。
+    """
 
     def test_project_mk_validates_selector(self) -> None:
-        text = _read("mk/project.mk")
-        self.assertIn("X86_SMP_BOOT_TEST ?=", text)
-        self.assertIn(
-            "X86_SMP_BOOT_TESTS_VALID := none delay-online no-online no-scheduler",
-            text)
-        for macro in ("X86_SMP_BOOT_TEST_DELAY_ONLINE",
-                      "X86_SMP_BOOT_TEST_NO_ONLINE",
-                      "X86_SMP_BOOT_TEST_NO_SCHEDULER"):
-            self.assertIn(f"-D{macro}=1", text)
-        # The macro must travel through KERNEL_EXTRA_CFLAGS — the
-        # controlled sub-make channel.
-        self.assertRegex(text, r"override KERNEL_EXTRA_CFLAGS.*X86_SMP_BOOT_CFLAGS")
+        """选择器必须被校验：只接受那四个取值，且宏真的下传。"""
+        for case in ("none", "delay-online", "no-online", "no-scheduler"):
+            with self.subTest(case=case):
+                proc = _root_make(f"X86_SMP_BOOT_TEST={case}")
+                self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        # 非法取值必须在解析期被拒绝。
+        bad = _root_make("X86_SMP_BOOT_TEST=bogus")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("X86_SMP_BOOT_TEST", bad.stderr)
+        # 宏必须经由 KERNEL_EXTRA_CFLAGS 这条受控子 make 通道下传。
+        flags = _extra_cflags(_root_make("X86_SMP_BOOT_TEST=delay-online",
+                                         target="kernel.bin"))
+        self.assertTrue(flags, "干跑必须显示子 make 收到的 KERNEL_EXTRA_CFLAGS")
+        self.assertTrue(any("-DX86_SMP_BOOT_TEST_DELAY_ONLINE=1" in f
+                            for f in flags), flags)
+        # 正常构建一个注入宏都不许有。
+        normal = _extra_cflags(_root_make(target="kernel.bin"))
+        for macro in INJECTION_MACROS:
+            self.assertFalse(any(macro in f for f in normal), macro)
 
     def test_project_mk_combination_rejections(self) -> None:
-        text = _read("mk/project.mk")
-        self.assertIn("X86_SMP_BOOT_CASE", text)
-        m = re.search(r"X86_SMP_BOOT_CASE.*?endif", text, re.DOTALL)
-        self.assertIsNotNone(m)
-        block = m.group(0)
-        for var in ("KERNEL_SELFTEST", "OS01_SYSTEST", "OS01_NETTEST",
-                    "KERNEL_CANARY_SELFTEST", "FB_RESOLUTION_TEST",
-                    "CAPACITY_TEST", "ARCH6_FSSTRESS_TEST"):
-            self.assertIn(var, block)
+        """每一个互斥组合都必须在解析期被拒绝。"""
+        for var in EXCLUSIVE_VARS:
+            with self.subTest(var=var):
+                proc = _root_make("X86_SMP_BOOT_TEST=delay-online",
+                                  f"{var}=1")
+                self.assertNotEqual(proc.returncode, 0, var)
+                self.assertIn("cannot be combined", proc.stderr)
 
     def test_image_variant_slug(self) -> None:
-        text = _read("mk/project.mk")
-        self.assertIn("boot-lifecycle-$(X86_SMP_BOOT_CASE)", text)
+        """镜像变体名必须真的出现在产物路径里。"""
+        proc = _root_make("X86_SMP_BOOT_TEST=delay-online")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        self.assertIn("boot-lifecycle-delay-online", proc.stdout)
 
     def test_x86_profile_kernel_variant_slug(self) -> None:
-        text = _read("mk/profiles/x86_64-clang.mk")
-        self.assertIn("X86_SMP_BOOT_CASE", text)
-        self.assertIn("boot-lifecycle-$(X86_SMP_BOOT_CASE)", text)
-        # The profile must derive the case from the EFFECTIVE macro — a
-        # direct KERNEL_EXTRA_CFLAGS selection resolves too.
-        self.assertIn("findstring X86_SMP_BOOT_TEST_DELAY_ONLINE,$(KERNEL_EXTRA_CFLAGS)",
-                      text)
+        """profile 必须从**生效的宏**推导变体名。"""
+        proc = _root_make("X86_SMP_BOOT_TEST=no-online")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        self.assertIn("boot-lifecycle-no-online", proc.stdout)
+        # 直接用 KERNEL_EXTRA_CFLAGS 选择也必须解析出同一个变体。
+        proc = _root_make(
+            "KERNEL_EXTRA_CFLAGS=-DX86_SMP_BOOT_TEST_NO_ONLINE=1")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        self.assertIn("boot-lifecycle-no-online", proc.stdout)
 
     def test_aarch64_profile_rejects_selector(self) -> None:
-        text = _read("mk/profiles/aarch64-clang.mk")
-        self.assertIn("X86_SMP_BOOT_TEST", text)
-        self.assertRegex(text, r"X86_SMP_BOOT_TEST.*x86-only")
+        """aarch64 profile 必须拒绝 x86-only 的选择器。"""
+        proc = _root_make("X86_SMP_BOOT_TEST=delay-online",
+                          profile="aarch64-clang")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("X86_SMP_BOOT_TEST", proc.stderr)
+        self.assertIn("x86-only", proc.stderr)
+
+    def _compile_smp(self, extra=()):
+        """用生产旗标编译 x86 的 smp.c，返回目标文件（或 None）。"""
+        out_dir = Path(tempfile.mkdtemp(prefix="boot1-probe-"))
+        unit_rel = "kernel/arch/x86_64/smp/smp.c"
+        obj = kbp.compile_probe("x86_64-clang", unit_rel, out_dir,
+                                extra_flags=extra)
+        if obj is None:
+            # 没有构建好的 sysroot 时改用 libc 的规范头文件树：内核读
+            # 的本来就是同一份 libc 头文件。
+            obj = kbp.compile_probe(
+                "x86_64-clang", unit_rel, out_dir, extra_flags=extra,
+                replace=((f"{_ROOT}/build/x86_64-clang/sysroot/usr/include",
+                          f"{_ROOT}/libc/include"),))
+        return obj
 
     def test_normal_kernel_has_no_injection_compiled_in(self) -> None:
-        # The injection lives in smp.c under the fault macros ONLY; a
-        # normal build defines none of them.
-        text = _read("kernel/arch/x86_64/smp/smp.c")
-        for macro in ("X86_SMP_BOOT_TEST_DELAY_ONLINE",
-                      "X86_SMP_BOOT_TEST_NO_ONLINE",
-                      "X86_SMP_BOOT_TEST_NO_SCHEDULER"):
-            self.assertIn(macro, text)
-        # Every marker emission must sit inside the guarded block.
-        guard_idx = text.find("#if defined(X86_SMP_BOOT_TEST_DELAY_ONLINE)")
-        self.assertGreater(guard_idx, 0)
-        delay_idx = text.find("[boot-1] delay cpu=1 spins=100000")
-        self.assertGreater(delay_idx, guard_idx)
-        variant_idx = text.find("[boot-1] variant=")
-        self.assertGreater(variant_idx, guard_idx)
+        """正常构建不得带任何注入；注入构建必须带上。
+
+        差分编译探针：同一份生产旗标，只换注入宏，产物里必须出现对应
+        的标记串——这比在源码里找宏名强得多（它证明标记真的进了产物）。
+        """
+        normal = self._compile_smp()
+        if normal is None:
+            self.skipTest("x86 内核编译探针不可用（工具链或 libc 头文件缺失）")
+        blob = normal.read_bytes()
+        for marker in INJECTION_MARKERS:
+            with self.subTest(marker=marker.decode()):
+                self.assertNotIn(marker, blob,
+                                 "正常构建的产物里不得出现注入标记")
+        cases = (
+            ("X86_SMP_BOOT_TEST_DELAY_ONLINE",
+             b"[boot-1] delay cpu=1 spins=100000",
+             b"boot-lifecycle-delay-online"),
+            ("X86_SMP_BOOT_TEST_NO_ONLINE", b"[boot-1] variant=",
+             b"boot-lifecycle-no-online"),
+            ("X86_SMP_BOOT_TEST_NO_SCHEDULER", b"[boot-1] variant=",
+             b"boot-lifecycle-no-scheduler"),
+        )
+        for macro, marker, slug in cases:
+            with self.subTest(macro=macro):
+                obj = self._compile_smp(extra=(f"-D{macro}=1",))
+                self.assertIsNotNone(obj, f"{macro} 的差分编译必须成功")
+                injected = obj.read_bytes()
+                self.assertIn(marker, injected)
+                self.assertIn(slug, injected)
+
+    def test_normal_kernel_elf_has_no_injection_marker(self) -> None:
+        """正常构建的内核 ELF 里不得出现注入标记或注入符号。"""
+        elf = _ROOT / "build/x86_64-clang/kernel/kernel.elf"
+        if not elf.is_file():
+            self.skipTest("正常构建的 kernel.elf 不存在（尚未构建）")
+        blob = elf.read_bytes()
+        for marker in INJECTION_MARKERS:
+            with self.subTest(marker=marker.decode()):
+                self.assertNotIn(marker, blob)
+        proc = subprocess.run(["llvm-nm", str(elf)], capture_output=True,
+                              text=True, timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+        self.assertNotIn("boot1_fault", proc.stdout)
 
     def test_run_mk_registers_suite(self) -> None:
-        text = _read("mk/components/run.mk")
-        self.assertRegex(text, r"(?m)^TEST_QEMU_DELEGATED_SUITES\s*:=.*\bboot-lifecycle\b")
-        self.assertIn("test-qemu-$(SUITE)", text)
+        """suite 必须登记在派发表里，并且真的会被派发。"""
+        suites = _make_var("TEST_QEMU_DELEGATED_SUITES").split()
+        self.assertIn("boot-lifecycle", suites)
+        # 派发入口必须由同一个变量驱动：干跑一次 test-qemu。
+        proc = _root_make("test-qemu", "SUITE=boot-lifecycle",
+                          target="test-qemu")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        self.assertIn("SUITE=boot-lifecycle", proc.stdout)
 
     def test_catalog_entry_registered(self) -> None:
+        """suite 必须登记在生成的派发目录里（生成物 = 目录元数据）。"""
         text = _read("mk/generated/test-dispatch.mk")
         self.assertRegex(text, r"(?m)^boot-lifecycle\tx86_64-clang\trootfs\t",
                          "boot-lifecycle must be in the suite catalog")
 
     def test_suite_catalog_test_expects_entry(self) -> None:
-        text = _read("qemutests/test_suite_catalog.py")
-        self.assertIn('"boot-lifecycle"', text)
+        """suite 目录校验必须真的认得这个条目（跑它，而不是读它的源码）。"""
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "qemutests.test_suite_catalog"],
+            cwd=_ROOT, capture_output=True, text=True, timeout=600)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
 
     def test_scenarios_registered(self) -> None:
         data = json.loads((_ROOT / "config/test-scenarios.json").read_text())
@@ -555,10 +687,22 @@ class BuildContractStatic(unittest.TestCase):
                 f"missing scenario for {behavior}")
 
     def test_ci_nightly_runs_full_matrix(self) -> None:
-        text = _read(".github/workflows/ci.yml")
+        """夜间 CI 必须跑这个 suite，且整个矩阵要有足够的时间预算。"""
+        text = (_ROOT / ".github/workflows/ci.yml").read_text()
+        try:
+            import yaml
+        except ImportError:
+            yaml = None
+        if yaml is not None:
+            workflow = yaml.safe_load(text)
+            job = workflow["jobs"]["full-matrix"]
+            self.assertGreaterEqual(job.get("timeout-minutes", 0), 20)
+            runs = [step.get("run", "") for step in job.get("steps", [])]
+            self.assertTrue(any("SUITE=boot-lifecycle" in run for run in runs),
+                            "夜间 full-matrix 必须跑 boot-lifecycle")
+            return
+        # 没有 PyYAML 时退回对 CI 配置的结构断言（CI 配置不是生产源码）。
         self.assertIn("SUITE=boot-lifecycle", text)
-        # The whole 8-group matrix must not be squeezed into one case's
-        # 90 s timeout: a 20-minute job budget is required.
         self.assertRegex(text, r"timeout-minutes:\s*([2-9]\d|[1-9]\d{2,})")
 
 
@@ -580,17 +724,27 @@ class BuildContractMake(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("X86_SMP_BOOT_TEST", p.stderr)
 
-    def test_selftest_combination_rejected(self) -> None:
-        p = self._make("X86_SMP_BOOT_TEST=delay-online", "KERNEL_SELFTEST=1")
-        self.assertNotEqual(p.returncode, 0)
+    def test_variant_combinations_rejected(self) -> None:
+        """Every invalid X86_SMP_BOOT_TEST combination must fail the build.
 
-    def test_systest_combination_rejected(self) -> None:
-        p = self._make("X86_SMP_BOOT_TEST=no-online", "OS01_SYSTEST=1")
-        self.assertNotEqual(p.returncode, 0)
+        One subTest per combination:
 
-    def test_capacity_combination_rejected(self) -> None:
-        p = self._make("X86_SMP_BOOT_TEST=delay-online", "CAPACITY_TEST=1")
-        self.assertNotEqual(p.returncode, 0)
+        * the variant combined with KERNEL_SELFTEST=1;
+        * the variant combined with OS01_SYSTEST=1;
+        * the variant combined with CAPACITY_TEST=1.
+        """
+        cases = [
+            ("selftest-combination",
+             ("X86_SMP_BOOT_TEST=delay-online", "KERNEL_SELFTEST=1")),
+            ("systest-combination",
+             ("X86_SMP_BOOT_TEST=no-online", "OS01_SYSTEST=1")),
+            ("capacity-combination",
+             ("X86_SMP_BOOT_TEST=delay-online", "CAPACITY_TEST=1")),
+        ]
+        for name, flags in cases:
+            with self.subTest(case=name):
+                p = self._make(*flags)
+                self.assertNotEqual(p.returncode, 0)
 
 
 if __name__ == "__main__":

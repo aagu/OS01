@@ -19,6 +19,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -36,6 +37,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests import boot_irq_time as bit  # noqa: E402
+from qemutests import kernel_build_probe as kbp  # noqa: E402
 from qemutests.harness.boot_case import RunCaseProcessBoundaryMixin  # noqa: E402
 
 
@@ -179,19 +181,29 @@ class CheckEvidenceFixture(unittest.TestCase):
                                    "rtc-timeout", 2)
         self.assertFalse(ok)
 
-    def test_force_rtc_requires_256_pf(self) -> None:
-        ok, _ = bit.check_evidence(
-            fixture_stream("force-rtc").replace(rtc_record("ok"),
-                                                rtc_record("ok", pf=200)),
-            "force-rtc", 2)
-        self.assertFalse(ok)
+    def test_rtc_record_violations_rejected(self) -> None:
+        """Every illegal RTC record shape must be rejected.
 
-    def test_rtc_window_jiffies_must_not_advance(self) -> None:
-        ok, _ = bit.check_evidence(
-            fixture_stream("force-rtc").replace(
-                rtc_record("ok"), rtc_record("ok", delta=5)),
-            "force-rtc", 2)
-        self.assertFalse(ok)
+        One subTest per broken shape:
+
+        * the force-RTC fixture does not run on a 256-page frame;
+        * the RTC window advances the jiffies counter;
+        * a non-PF RTC record counts returns.
+        """
+        cases = [
+            ("force-rtc-requires-256-pf",
+             rtc_record("ok"), rtc_record("ok", pf=200), "force-rtc", 2),
+            ("rtc-window-jiffies-must-not-advance",
+             rtc_record("ok"), rtc_record("ok", delta=5), "force-rtc", 2),
+            ("non-pf-rtc-counting-rejected",
+             rtc_record("ok"), rtc_record("ok", pf=10, returns=10),
+             "force-rtc", 2),
+        ]
+        for name, old, new, case, cpus in cases:
+            with self.subTest(case=name):
+                ok, _ = bit.check_evidence(
+                    fixture_stream(case).replace(old, new), case, cpus)
+                self.assertFalse(ok)
 
     def test_bsp_lapic_fail_may_carry_rtc_record(self) -> None:
         # bsp-lapic-fail doesn't bypass CPUID; if CPUID fails the RTC
@@ -202,13 +214,6 @@ class CheckEvidenceFixture(unittest.TestCase):
                 rtc_record("ok") + "\n" + bootstrap_record()),
             "bsp-lapic-fail", 2)
         self.assertTrue(ok, errs)
-
-    def test_non_pf_rtc_counting_rejected(self) -> None:
-        ok, _ = bit.check_evidence(
-            fixture_stream("force-rtc").replace(
-                rtc_record("ok"), rtc_record("ok", pf=10, returns=10)),
-            "force-rtc", 2)
-        self.assertFalse(ok)
 
     def test_rtc_timeout_shape(self) -> None:
         ok, errs = bit.check_evidence(fixture_stream("rtc-timeout"),
@@ -351,104 +356,222 @@ class RunCaseProcessBoundary(RunCaseProcessBoundaryMixin, unittest.TestCase):
 
 # ── Build contract ──────────────────────────────────────────────────
 
-def _read(rel: str) -> str:
-    return (_ROOT / rel).read_text()
+def _read(catalog_rel: str) -> str:
+    """读生成的目录元数据（不是生产源码）。"""
+    return (_ROOT / catalog_rel).read_text()
+
+
+# BOOT-2 的选择器取值。
+BOOT2_CASES = ("none", "force-rtc", "rtc-timeout", "bsp-lapic-fail",
+               "unsafe-open")
+
+# BOOT-2 夹具的源与目标文件。
+BOOT2_FIXTURE_SRC = "selftest/boot_irq_time_fixture.c"
+BOOT2_FIXTURE_OBJ = "boot_irq_time_fixture.o"
+
+
+def _root_make(*flags, target="print-run-paths", profile="x86_64-clang"):
+    """对根 make 做 -n 干跑（不执行任何构建动作）。"""
+    return subprocess.run(
+        ["make", "-n", "--no-print-directory", f"PROFILE={profile}",
+         *flags, target],
+        cwd=_ROOT, capture_output=True, text=True, timeout=300)
+
+
+def _extra_cflags(proc) -> set:
+    """干跑输出里子 make 收到的 KERNEL_EXTRA_CFLAGS 集合。"""
+    return {match.group(1)
+            for match in re.finditer(r'KERNEL_EXTRA_CFLAGS="([^"]*)"',
+                                     proc.stdout)}
+
+
+def _kernel_make_var(name: str, extra_cflags=None, profile="x86_64-clang",
+                     arch="x86_64") -> str:
+    """求值 kernel 子 make 的某个变量（只打印，不构建）。"""
+    args = [
+        "make", "-C", "kernel", "--no-print-directory",
+        f"OS01_PROFILE_FILE={_ROOT}/mk/profiles/{profile}.mk",
+        f"PROFILE={profile}", f"ARCH={arch}", "DRIVER_MODEL_FAULT=none",
+    ]
+    if extra_cflags:
+        args.append(f"KERNEL_EXTRA_CFLAGS={extra_cflags}")
+    args.extend(["--eval", "print-%: ; @echo $($*)", f"print-{name}"])
+    proc = subprocess.run(args, cwd=_ROOT, capture_output=True, text=True,
+                          timeout=300)
+    return proc.stdout.strip()
 
 
 class BuildContractStatic(unittest.TestCase):
+    """BOOT-2 构建接线：由**求值后的构建**与**编译产物**证明。
+
+    * 选择器合法性与下传 → 真的跑一次 make（干跑）；
+    * 变体名 → 干跑输出的镜像路径；
+    * 夹具隔离 → kernel 子 make 求值出来的构建图；
+    * 汇编测试尾巴 → 同一份旗标的**差分汇编**；
+    * CI 排期 → 工作流 YAML 的结构化解析。
+    """
+
     def test_project_mk_validates_selector(self) -> None:
-        text = _read("mk/project.mk")
-        self.assertIn("X86_BOOT_IRQ_TIME_TEST ?=", text)
-        self.assertIn("X86_BOOT_IRQ_TIME_TESTS_VALID := none force-rtc "
-                      "rtc-timeout bsp-lapic-fail unsafe-open", text)
-        self.assertRegex(text,
-                         r"override KERNEL_EXTRA_CFLAGS.*X86_BOOT_IRQ_TIME_CFLAGS")
-        self.assertIn("boot-irq-time-$(X86_BOOT_IRQ_TIME_CASE)", text)
+        """选择器必须被校验，并且宏真的下传。"""
+        for case in BOOT2_CASES:
+            with self.subTest(case=case):
+                proc = _root_make(f"X86_BOOT_IRQ_TIME_TEST={case}")
+                self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+        bad = _root_make("X86_BOOT_IRQ_TIME_TEST=bogus")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("X86_BOOT_IRQ_TIME_TEST", bad.stderr)
+        # 宏必须经由 KERNEL_EXTRA_CFLAGS 这条受控子 make 通道下传。
+        flags = _extra_cflags(_root_make("X86_BOOT_IRQ_TIME_TEST=force-rtc",
+                                         target="kernel.bin"))
+        self.assertTrue(flags, "干跑必须显示子 make 收到的 KERNEL_EXTRA_CFLAGS")
+        self.assertTrue(any("-DX86_BOOT_IRQ_TIME_TEST=force-rtc" in f
+                            for f in flags), flags)
+        # 正常构建不得带任何 BOOT-2 注入宏。
+        normal = _extra_cflags(_root_make(target="kernel.bin"))
+        self.assertFalse(any("X86_BOOT_IRQ_TIME_TEST" in f for f in normal),
+                         normal)
 
-    def test_profile_kernel_variant_slug(self) -> None:
-        text = _read("mk/profiles/x86_64-clang.mk")
-        self.assertIn("boot-irq-time-$(X86_BOOT_IRQ_TIME_CASE)", text)
+    def test_build_contract_files_pin_the_variant(self) -> None:
+        """变体名、aarch64 拒绝与 CI 排期：由构建与工作流结构证明。
 
-    def test_aarch64_profile_rejects_selector(self) -> None:
-        text = _read("mk/profiles/aarch64-clang.mk")
-        self.assertIn("X86_BOOT_IRQ_TIME_TEST", text)
+        One subTest per contract:
+
+        * the x86_64 profile owns the boot-irq-time kernel variant slug;
+        * the aarch64 profile rejects the x86-only BOOT-2 macro;
+        * the CI nightly workflow runs the boot-irq-time suite.
+        """
+        # 1) profile 必须从生效的宏推导出变体名。
+        with self.subTest(case="profile-kernel-variant-slug"):
+            proc = _root_make("X86_BOOT_IRQ_TIME_TEST=force-rtc")
+            self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+            self.assertIn("boot-irq-time-force-rtc", proc.stdout)
+        # 2) aarch64 profile 必须拒绝带 BOOT-2 宏的构建，并说清是 x86-only。
+        with self.subTest(case="aarch64-profile-rejects-selector"):
+            proc = _root_make(
+                "KERNEL_EXTRA_CFLAGS=-DX86_BOOT_IRQ_TIME_TEST=1",
+                profile="aarch64-clang")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("X86_BOOT_IRQ_TIME_TEST", proc.stderr)
+            self.assertIn("x86-only", proc.stderr)
+        # 3) 夜间 CI 必须跑这个 suite。
+        with self.subTest(case="ci-nightly-runs-full-matrix"):
+            text = (_ROOT / ".github/workflows/ci.yml").read_text()
+            try:
+                import yaml
+            except ImportError:
+                yaml = None
+            if yaml is not None:
+                workflow = yaml.safe_load(text)
+                job = workflow["jobs"]["full-matrix"]
+                runs = [step.get("run", "") for step in job.get("steps", [])]
+                self.assertTrue(
+                    any("SUITE=boot-irq-time" in run for run in runs),
+                    "夜间 full-matrix 必须跑 boot-irq-time")
+            else:
+                # 没有 PyYAML 时退回对 CI 配置的结构断言（CI 配置不是
+                # 生产源码，属于允许的「配置元数据」）。
+                self.assertIn("SUITE=boot-irq-time", text)
 
     def test_fixture_only_in_variants(self) -> None:
-        km = _read("kernel/Makefile")
-        self.assertIn("KERNEL_BOOT2_FIXTURE_C_SOURCES", km)
-        self.assertIn("selftest/boot_irq_time_fixture.c", km)
-        # The fixture must be EXCLUDED from the selftest wildcard: it has
-        # to be an entry of the $(filter-out ...) list that guards
-        # $(wildcard selftest/*.c).  GNU make separates the patterns with
-        # whitespace and the list wraps over several lines, so the guard
-        # checks list membership instead of one exact source line (the
-        # fixture is no longer the last entry of that list).
-        excluded = self._filter_out_entries(km, "selftest/*.c")
-        self.assertIn("selftest/boot_irq_time_fixture.c", excluded,
-                      "boot_irq_time_fixture.c must stay filtered out of "
-                      "the selftest wildcard: the normal build must never "
-                      "link the boot-irq-time fixture")
+        """BOOT-2 夹具只能出现在夹具变体里（由构建图证明）。
 
-    @staticmethod
-    def _filter_out_entries(makefile_text: str, wildcard: str) -> set[str]:
-        """Patterns of the $(filter-out ...) list guarding $(wildcard ...).
-
-        The body of the filter-out call must not contain a nested make
-        call ("$"), so a match always belongs to the filter-out that
-        actually guards the requested wildcard.
+        正常构建既不挂夹具源、也不把夹具目标文件链进内核；夹具变体
+        两者都必须有。
         """
-        entries: set[str] = set()
-        pattern = re.compile(
-            r"\$\(filter-out\s+(?P<body>[^$]*?),\s*\$\(wildcard\s+"
-            + re.escape(wildcard) + r"\s*\)\s*\)")
-        for match in pattern.finditer(makefile_text):
-            body = re.sub(r"\\\s*\n", " ", match.group("body"))
-            entries.update(body.split())
-        return entries
+        normal_sources = _kernel_make_var("KERNEL_BOOT2_FIXTURE_C_SOURCES")
+        self.assertEqual(normal_sources, "",
+                         "正常构建不得挂 BOOT-2 夹具源")
+        normal_objects = _kernel_make_var("KERNEL_OBJECTS")
+        self.assertNotIn(BOOT2_FIXTURE_OBJ, normal_objects,
+                         "正常构建不得链接 BOOT-2 夹具目标文件")
+        fixture_sources = _kernel_make_var(
+            "KERNEL_BOOT2_FIXTURE_C_SOURCES",
+            extra_cflags="-DX86_BOOT_IRQ_TIME_TEST=force-rtc")
+        self.assertIn(BOOT2_FIXTURE_SRC, fixture_sources)
+        fixture_objects = _kernel_make_var(
+            "KERNEL_OBJECTS",
+            extra_cflags="-DX86_BOOT_IRQ_TIME_TEST=force-rtc")
+        self.assertIn(BOOT2_FIXTURE_OBJ, fixture_objects)
 
     def test_entry_s_test_tail_gated(self) -> None:
-        text = _read("kernel/arch/x86_64/intr/entry.S")
-        self.assertIn("boot2_test_restore", text)
-        self.assertIn("X86_BOOT_IRQ_TIME_TEST", text)
+        """entry.S 的测试尾巴必须由编译宏守住（差分汇编探针）。
+
+        正常构建里不得有 boot2_test_restore；夹具构建里必须有，而且它
+        必须真的调用 boot2_test_irq_return。
+        """
+        out_dir = Path(tempfile.mkdtemp(prefix="boot2-entry-"))
+        unit_rel = "kernel/arch/x86_64/intr/entry.S"
+        normal = kbp.compile_probe("x86_64-clang", unit_rel, out_dir)
+        self.assertIsNotNone(normal, "entry.S 必须能用生产旗标汇编")
+        normal_facts = kbp.ObjectFacts(normal)
+        self.assertFalse(normal_facts.has_function("boot2_test_restore"),
+                         "正常构建不得包含 BOOT-2 测试尾巴")
+        fixture = kbp.compile_probe("x86_64-clang", unit_rel, out_dir,
+                                    extra_flags=("-DX86_BOOT_IRQ_TIME_TEST=1",))
+        self.assertIsNotNone(fixture, "夹具构建必须能用生产旗标汇编")
+        fixture_facts = kbp.ObjectFacts(fixture)
+        self.assertTrue(fixture_facts.has_function("boot2_test_restore"),
+                        "夹具构建必须包含 BOOT-2 测试尾巴")
+        self.assertTrue(
+            fixture_facts.has_call("boot2_test_restore",
+                                   "boot2_test_irq_return"),
+            "测试尾巴必须调用 boot2_test_irq_return")
 
     def test_catalog_and_scenarios_registered(self) -> None:
         self.assertRegex(_read("mk/generated/test-dispatch.mk"),
                          r"(?m)^boot-irq-time\tx86_64-clang\trootfs\t")
-        self.assertIn('"boot-irq-time"', _read("qemutests/test_suite_catalog.py"))
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "qemutests.test_suite_catalog"],
+            cwd=_ROOT, capture_output=True, text=True, timeout=600)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         data = json.loads((_ROOT / "config/test-scenarios.json").read_text())
         ids = {s["id"] for s in data["scenarios"]}
         for behavior in ("normal", "force_rtc", "fatal"):
             self.assertTrue(any(f"smp.boot2.{behavior}" in i for i in ids),
                             f"missing scenario for {behavior}")
 
-    def test_ci_nightly_runs_full_matrix(self) -> None:
-        text = _read(".github/workflows/ci.yml")
-        self.assertIn("SUITE=boot-irq-time", text)
-
 
 class BuildContractMake(unittest.TestCase):
-    def _make(self, *flags: str) -> subprocess.CompletedProcess:
+    def _make(self, *flags: str, profile: str = "x86_64-clang",
+              target: str = "print-run-paths") -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["make", "-n", *flags, "print-run-paths"],
+            ["make", "-n", "--no-print-directory", f"PROFILE={profile}",
+             *flags, target],
             cwd=_ROOT, capture_output=True, text=True, timeout=120)
 
-    def test_invalid_selector_rejected(self) -> None:
-        p = self._make("X86_BOOT_IRQ_TIME_TEST=bogus")
-        self.assertNotEqual(p.returncode, 0)
+    def test_invalid_selector_combinations_rejected(self) -> None:
+        """Every invalid X86_BOOT_IRQ_TIME_TEST combination must fail.
 
-    def test_aarch64_rejects_selector(self) -> None:
-        p = self._make("PROFILE=aarch64-clang",
-                       "X86_BOOT_IRQ_TIME_TEST=force-rtc")
-        self.assertNotEqual(p.returncode, 0)
+        One subTest per combination:
 
-    def test_selftest_combination_rejected(self) -> None:
-        p = self._make("X86_BOOT_IRQ_TIME_TEST=force-rtc", "KERNEL_SELFTEST=1")
-        self.assertNotEqual(p.returncode, 0)
-
-    def test_boot1_matrix_combination_rejected(self) -> None:
-        p = self._make("X86_BOOT_IRQ_TIME_TEST=force-rtc",
-                       "X86_SMP_BOOT_TEST=delay-online")
-        self.assertNotEqual(p.returncode, 0)
+        * an invalid case selector;
+        * the aarch64 profile, which does not support the variant;
+        * the variant combined with KERNEL_SELFTEST=1;
+        * the variant combined with the boot-1 SMP matrix.
+        """
+        cases = [
+            ("invalid-selector", ("X86_BOOT_IRQ_TIME_TEST=bogus",), "x86_64-clang"),
+            # The aarch64 profile must reject the x86-only BOOT-2 selector.
+            # The target has to be one the aarch64 profile can actually
+            # reach ("print-run-paths" is not), otherwise the case would
+            # pass for an unrelated capability error.
+            ("aarch64-rejects-selector",
+             ("X86_BOOT_IRQ_TIME_TEST=force-rtc",), "aarch64-clang"),
+            ("selftest-combination",
+             ("X86_BOOT_IRQ_TIME_TEST=force-rtc", "KERNEL_SELFTEST=1"),
+             "x86_64-clang"),
+            ("boot1-matrix-combination",
+             ("X86_BOOT_IRQ_TIME_TEST=force-rtc",
+              "X86_SMP_BOOT_TEST=delay-online"), "x86_64-clang"),
+        ]
+        for name, flags, profile in cases:
+            with self.subTest(case=name):
+                p = self._make(*flags, profile=profile, target="kernel.bin")
+                self.assertNotEqual(p.returncode, 0)
+                if profile == "aarch64-clang":
+                    # 必须是 x86-only 这条闸门拒绝，而不是别的错误。
+                    self.assertIn("X86_BOOT_IRQ_TIME_TEST", p.stderr)
+                    self.assertIn("x86-only", p.stderr)
 
 
 if __name__ == "__main__":
