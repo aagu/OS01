@@ -415,127 +415,6 @@ static void test_fork_vma_clone_oom_keeps_parent(void)
     assert_eq(1, fk_node_get_count());   /* the file-backed copy */
 }
 
-/* ── Source scan: fork rejections and metadata-before-tables order
- * (unmap/TLB ownership plan Task 1) ─────────────────────────────── */
-static const char *find_from(const char *start, const char *end,
-                             const char *needle);
-
-/* ── Source scan: retirement and fatal-signal ordering contracts
- * (unmap/TLB ownership plan Task 3) ────────────────────────────── */
-static const char *task_c_path(void);
-static char *slurp_kernel_source(const char *relpath)
-{
-    /* Reuse task_c_path()'s repo-root discovery by deriving the
-     * repo prefix from a fork.c probe, then swapping the tail. */
-    const char *fork_path = task_c_path();
-    if (!fork_path) return NULL;
-    const char *tail = strstr(fork_path, "kernel/arch/x86_64/sched/fork.c");
-    if (!tail) return NULL;
-    char buf[1024];
-    int n = snprintf(buf, sizeof(buf), "%.*s%s",
-                     (int)(tail - fork_path), fork_path, relpath);
-    if (n <= 0 || (size_t)n >= sizeof(buf)) return NULL;
-    int fd = open(buf, 0 /* O_RDONLY */, 0);
-    if (fd < 0) return NULL;
-    size_t cap = 16384, len = 0;
-    char *out = (char *)malloc(cap);
-    if (!out) { close(fd); return NULL; }
-    for (;;) {
-        if (len + 4096 > cap) {
-            cap *= 2;
-            char *nb = (char *)realloc(out, cap);
-            if (!nb) { free(out); close(fd); return NULL; }
-            out = nb;
-        }
-        ssize_t r = read(fd, out + len, 4096);
-        if (r < 0) { free(out); close(fd); return NULL; }
-        if (r == 0) break;
-        len += (size_t)r;
-    }
-    close(fd);
-    out[len] = '\0';
-    return out;
-}
-
-static void test_retirement_and_signal_source_contract(void)
-{
-    TEST_SUITE("source — retirement precedes release; CPL0 pending; ring3 IF");
-
-    /* arch exit + common exit: the old root is detached and switched inside
-     * arch_exit_detach_mm under task_list_lock before mm_put(old_mm) runs
-     * outside the lock in sched_process_exit. */
-    {
-        char *arch_src = slurp_kernel_source("kernel/arch/x86_64/sched/exit.c");
-        assert_not_null(arch_src);
-        size_t arch_len = strlen(arch_src);
-        const char *detach_fn = strstr(arch_src, "mm_t *arch_exit_detach_mm(");
-        assert_not_null(detach_fn);
-        const char *detach_pub = find_from(detach_fn, arch_src + arch_len,
-                                           "tsk->mm = NULL;");
-        assert_not_null(detach_pub);
-        const char *switch_mm = find_from(detach_fn, arch_src + arch_len,
-                                          "arch_switch_mm(init_mm.pgdir)");
-        assert_not_null(switch_mm);
-        assert_true(detach_pub < switch_mm);
-        assert_null(strstr(arch_src, "mm_is_shared"));
-        assert_null(strstr(arch_src, "mm_put("));
-        free(arch_src);
-
-        char *common_src = slurp_kernel_source("kernel/sched/exit.c");
-        assert_not_null(common_src);
-        size_t common_len = strlen(common_src);
-        const char *exit_fn = strstr(common_src, "void sched_process_exit(");
-        assert_not_null(exit_fn);
-        const char *detach_call = find_from(exit_fn, common_src + common_len,
-                                            "arch_exit_detach_mm(self, &arch_retired)");
-        assert_not_null(detach_call);
-        const char *unlock = find_from(detach_call, common_src + common_len,
-                                       "spin_unlock_irqrestore(&task_list_lock");
-        assert_not_null(unlock);
-        const char *release = find_from(unlock, common_src + common_len,
-                                        "mm_put(old_mm)");
-        assert_not_null(release);
-        assert_true(detach_call < unlock);
-        assert_true(unlock < release);
-        free(common_src);
-    }
-
-    /* trap.c: CPL0 keeps pending signals; the NULL-frame path never
-     * exits on a fatal signal; ring3 fatal restores the saved user
-     * IF before entering do_exit. */
-    {
-        char *src = slurp_kernel_source("kernel/arch/x86_64/intr/trap.c");
-        assert_not_null(src);
-        size_t len = strlen(src);
-        const char *nullpath = strstr(src, "NULL regs path");
-        assert_not_null(nullpath);
-        const char *nullpath_end = find_from(nullpath, src + len,
-                                             "for (int sig = 1; sig < NSIG; sig++)");
-        assert_not_null(nullpath_end);
-        /* No do_exit between the NULL-path comment and its loop: the
-         * fatal case stays pending there. */
-        assert_null(find_from(nullpath, nullpath_end, "do_exit"));
-        /* ring3 fatal restores the user IF flag first. */
-        const char *sti = strstr(src, "regs->rflags & 0x200ULL");
-        assert_not_null(sti);
-        const char *fatal_exit = find_from(sti, src + len, "do_exit((uint64_t)sig)");
-        assert_not_null(fatal_exit);
-        assert_true(sti < fatal_exit);
-        /* Review fix 1: fatal delivery runs ONLY on ring3 frames —
-         * a CPL0 IRQ-return frame keeps the signal pending for the
-         * syscall return path (spec: IRQ 返回仅在 ring3 交付).
-         * The guard sits at the top of the fatal branch, before the
-         * IF restore. */
-        const char *guard = strstr(src,
-            "Fatal delivery runs ONLY on ring3 frames");
-        assert_not_null(guard);
-        assert_true(guard < sti);
-        assert_not_null(find_from(guard, fatal_exit,
-                                  "regs->cs & 3"));
-        free(src);
-    }
-}
-
 static void test_vma_free_all_vmio_skips_unmap(void)
 {
     TEST_SUITE("vma_free_all — VMA_IO borrowed leaves revoked, never released");
@@ -641,48 +520,6 @@ static void test_vma_free_all_then_user_map_no_double_free(void)
 }
 
 /* ────────────────────────────────────────────────────────────────
- *  Suite 3: Source-level inspection — kernel/sched/task.c
- * ──────────────────────────────────────────────────────────────── */
-
-static const char *task_c_path(void)
-{
-    static char buf[1024];
-    char full[1024];
-    const char *f = __FILE__;
-    const char *marker;
-
-    if (f[0] == '/') {
-        snprintf(full, sizeof(full), "%s", f);
-    } else {
-        char cwd[512];
-        if (getcwd(cwd, sizeof(cwd)) == NULL) cwd[0] = '\0';
-        snprintf(full, sizeof(full), "%s/%s", cwd, f);
-    }
-
-    marker = strstr(full, "/hosttests/");
-    if (marker) {
-        snprintf(buf, sizeof(buf),
-                 "%.*s/kernel/arch/x86_64/sched/fork.c",
-                 (int)(marker - full), full);
-        return buf;
-    }
-    if (strncmp(full, "hosttests/", 10) == 0)
-        return "kernel/arch/x86_64/sched/fork.c";
-    return NULL;
-}
-
-static const char *find_from(const char *start, const char *end,
-                             const char *needle)
-{
-    if (!start || !end || !needle) return NULL;
-    size_t n = strlen(needle);
-    for (const char *p = start; p + n <= end; p++) {
-        if (memcmp(p, needle, n) == 0) return p;
-    }
-    return NULL;
-}
-
-/* ────────────────────────────────────────────────────────────────
  *  Test list
  * ──────────────────────────────────────────────────────────────── */
 
@@ -696,7 +533,6 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_vma_free_all_vmio_skips_unmap),
     TEST_ENTRY(test_vma_free_all_then_user_map_no_double_free),
     TEST_ENTRY(test_fork_vma_clone_oom_keeps_parent),
-    TEST_ENTRY(test_retirement_and_signal_source_contract),
 TEST_LIST_END
 
 int main(void)

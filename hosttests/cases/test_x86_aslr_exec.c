@@ -16,6 +16,7 @@
 #include "test_framework.h"
 
 #include <errno.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -44,6 +45,7 @@
 int64_t spawn_user_task(const char *path, const char *const *argv);
 mm_t *arch_exit_detach_mm(task_t *tsk, void **arch_retired);
 void arch_exit_finish(task_t *tsk, void *arch_retired, uint64_t status);
+_Noreturn void sched_process_exit(uint64_t status);
 
 static task_t *find_published_task_by_pid(int64_t pid)
 {
@@ -257,10 +259,19 @@ static void *g_user_pgd_backing = NULL;
 static bool g_root_has_stack = false;
 static uint64_t g_last_stack_base = X86_USER_STACK_BASE;
 
+static jmp_buf g_exit_jmp;
+static bool g_exit_jmp_armed = false;
+static bool switch_mm_task_lock_held = false;
+static bool switch_mm_tsk_mm_was_null = false;
+static bool vma_free_task_lock_held = false;
+static int publish_exit_calls = 0;
+
 void aslr_exec_record_switch_mm(uint64_t *pgdir)
 {
     switch_mm_calls++;
     switch_mm_last_pgdir = pgdir;
+    switch_mm_task_lock_held = (task_list_lock.lock == 0L);
+    switch_mm_tsk_mm_was_null = (g_current.mm == NULL);
     record_event(EV_SWITCH_MM);
 }
 
@@ -369,6 +380,7 @@ void vmm_free_user_map(uint64_t *pgd)
 void vma_free_all(mm_t *mm)
 {
     (void)mm;
+    vma_free_task_lock_held = (task_list_lock.lock == 0L);
     vma_free_all_calls++;
 }
 
@@ -449,6 +461,25 @@ void _log_info_impl(const char *f, ...) { (void)f; }
 void _log_warn_impl(const char *f, ...) { (void)f; }
 void _log_debug_impl(const char *f, ...) { (void)f; }
 
+void kpanic(const char *fmt, ...) { (void)fmt; abort(); }
+void exec_retire_test_after_detach(task_t *tsk) { (void)tsk; }
+void itimer_task_exit(task_t *tsk) { (void)tsk; }
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
+{
+    (void)self;
+    (void)status;
+    (void)reap_head;
+    publish_exit_calls++;
+}
+void sched_free_reaped_task(task_t *tsk) { (void)tsk; }
+void schedule(void)
+{
+    if (g_exit_jmp_armed) {
+        g_exit_jmp_armed = false;
+        longjmp(g_exit_jmp, 1);
+    }
+}
+
 static void reset_exec_fixture(void)
 {
     memset(&init_task_union, 0, sizeof(init_task_union));
@@ -498,6 +529,11 @@ static void reset_exec_fixture(void)
     enqueue_calls = 0;
     switch_mm_calls = 0;
     switch_mm_last_pgdir = NULL;
+    g_exit_jmp_armed = false;
+    switch_mm_task_lock_held = false;
+    switch_mm_tsk_mm_was_null = false;
+    vma_free_task_lock_held = false;
+    publish_exit_calls = 0;
     fs_install_calls = 0;
     fs_install_base = 0;
     fs_install_thread = NULL;
@@ -1041,6 +1077,41 @@ TEST_FUNC(test_arch_exit_detach_mm_pin_and_finish)
     assert_eq(1, kfree_old_mm_calls);
 }
 
+TEST_FUNC(test_sched_process_exit_retirement_order)
+{
+    reset_exec_fixture();
+    mm_t *user_mm = make_old_user_mm(0x40000000ULL);
+    g_old_mm = user_mm;
+    g_current.pid = 88;
+    g_current.flags = PF_PROCESS;
+    g_current.mm = user_mm;
+    g_current_thread.cr3 = (uint64_t)(uintptr_t)user_mm->pgdir;
+    list_init(&g_current.list);
+    list_add_to_before(&init_task_union.task.list, &g_current.list);
+
+    g_exit_jmp_armed = true;
+    if (setjmp(g_exit_jmp) == 0)
+        sched_process_exit(42);
+
+    /* 1. arch_exit_detach_mm cleared tsk->mm BEFORE arch_switch_mm(init_mm.pgdir),
+     *    both while task_list_lock was held. */
+    assert_true(switch_mm_task_lock_held);
+    assert_true(switch_mm_tsk_mm_was_null);
+    assert_eq(1, switch_mm_calls);
+    assert_true(switch_mm_last_pgdir == init_mm.pgdir);
+    assert_null(g_current.mm);
+    assert_null(g_current.files);
+    assert_eq(1, files_unpin_calls);
+
+    /* 2. mm_put(old_mm) released VMAs/pgdir/mm AFTER task_list_lock was unlocked. */
+    assert_false(vma_free_task_lock_held);
+    assert_eq(1L, task_list_lock.lock);
+    assert_eq(1, vma_free_all_calls);
+    assert_eq(1, vmm_free_user_map_calls);
+    assert_eq(1, kfree_old_mm_calls);
+    assert_eq(1, publish_exit_calls);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_spawn_aslr_strong_success),
     TEST_ENTRY(test_spawn_aslr_entropy_fail_closed),
@@ -1053,6 +1124,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_pie_three_stage_eagain_and_error_propagation),
     TEST_ENTRY(test_exec_stack_pmd_oom_preserves_state),
     TEST_ENTRY(test_arch_exit_detach_mm_pin_and_finish),
+    TEST_ENTRY(test_sched_process_exit_retirement_order),
 TEST_LIST_END
 
 int main(void)
