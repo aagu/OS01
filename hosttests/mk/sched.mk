@@ -1637,7 +1637,7 @@ LINK_GROUP_sched-exec := $(TEST_BLD)/sched_exec_mm_production.o \
 # of grepping kernel/arch/x86_64/sched/fork.c.  The production object
 # and the test TU share the real kernel headers, so task_t / mm_t /
 # pt_regs_t have the production layout on both sides.
-ARCH_FORK_VALIDATE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
+ARCH_FORK_VALIDATE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 -DARCH_PAGE_OFFSET=0 \
 	$(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
 
 $(TEST_BLD)/arch_fork_production.o: \
@@ -1665,4 +1665,4 @@ $(TEST_BLD)/test_arch_fork_validate.elf: \
 		$(TEST_BLD)/arch_fork_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/arch_fork_validate_stubs.o
-	$(HOST_CC) -o $@ $^
+	$(HOST_CC) -Wl,--wrap=calloc -o $@ $^

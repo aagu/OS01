@@ -29,8 +29,10 @@
 
 // Reload CR3 to flush entire TLB
 static inline void arch_flush_tlb_all(void) {
+#ifndef OS01_HOST_TEST
     uint64_t cr3;
     __asm__ __volatile__("movq %%cr3, %0; movq %0, %%cr3" : "=r"(cr3) :: "memory");
+#endif
 }
 
 #elif defined(__aarch64__)
