@@ -75,6 +75,12 @@ def _is_prod_string(s: str) -> bool:
         for start in range(len(parts) - width + 1):
             if tuple(parts[start:start + width]) == excluded:
                 return False
+    # Build wiring is NOT production source: policy §7.1 allows pinning
+    # "Makefile 构建规则" and build metadata.  kernel/Makefile lives
+    # under a production directory but describes the BUILD, not the
+    # product's behaviour.
+    if parts and (parts[-1] == "Makefile" or parts[-1].endswith(".mk")):
+        return False
     norm = s.replace("\\", "/").lstrip("./")
     for d in PROD_DIRS:
         if norm == d or norm.startswith(d + "/") or ("/" + d + "/") in norm:
@@ -301,6 +307,18 @@ def _collect_read_helpers(tree: ast.AST) -> dict[str, tuple[int, bool]]:
             if isinstance(target_expr, ast.Name) and target_expr.id in params:
                 helpers[node.name] = (params.index(target_expr.id), is_text)
                 break
+            # A path built by division may carry the parameter:
+            #     (ROOT / rel).read_text()
+            # The concrete path still arrives at the CALL SITE, so the
+            # helper must be recognised here or the call site is never
+            # judged.
+            if isinstance(target_expr, ast.BinOp):
+                for part in ast.walk(target_expr):
+                    if isinstance(part, ast.Name) and part.id in params:
+                        helpers[node.name] = (params.index(part.id), is_text)
+                        break
+                if node.name in helpers:
+                    break
     return helpers
 
 

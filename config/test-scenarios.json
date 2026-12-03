@@ -1657,30 +1657,6 @@
       }
     },
     {
-      "id": "intr.gic.marker_lines",
-      "owner": "host",
-      "component": "intr",
-      "behavior": "gic",
-      "trigger": "host runner invokes test_gic_marker_lines.elf",
-      "assertions": [
-        "test_gic_marker_lines passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gic_marker_lines"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gic_marker_lines.c",
-        "selector": "test_gic_marker_lines",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying intr module marker_lines behavior"
-      }
-    },
-    {
       "id": "intr.gic.probe",
       "owner": "host",
       "component": "intr",
@@ -10882,6 +10858,35 @@
         "action": "merge",
         "reason": "test_lvgl_runner.py was a 9-line alias that only re-exported qemutests.gui_test.main — it carried no assertion of its own, so its coverage is absorbed by the GUI suite entry.",
         "replacement": "gui.qemu.suite"
+      }
+    },
+    {
+      "id": "memory.brk.dispatcher",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "brk",
+      "trigger": "host runner links the production SYS_brk dispatcher TU and invokes sys_mm_dispatch()",
+      "assertions": [
+        "the SYS_brk case delegates to mm_set_brk() instead of writing mm->end_brk behind mm_set_brk's back",
+        "the SYS_brk case publishes the break mm_set_brk() stored, not the requested address",
+        "a rejected request propagates mm_set_brk()'s error code and leaves the break untouched",
+        "a task without an address space is rejected instead of dereferenced"
+      ],
+      "failure_modes": [
+        "the SYS_brk case writes mm->end_brk directly and bypasses mm_set_brk()",
+        "the SYS_brk case echoes the requested address and loses the brk query",
+        "the SYS_brk case dereferences a task without an address space"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sys_brk_dispatch.c",
+        "selector": "test_sys_brk_dispatch",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test observing the SYS_brk dispatcher contract in the linked production TU; memory.brk.pages covers the page allocator, not the syscall dispatch path"
       }
     }
   ]

@@ -61,203 +61,199 @@ def _run_audit(root: Path) -> subprocess.CompletedProcess[str]:
 
 
 class AssertionPolicyAuditTests(unittest.TestCase):
-    def test_detects_unexempted_read_text_and_regex_on_prod_source(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/bad_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    src = (root / 'kernel/mm/pmm.c').read_text()\n"
-                    "    assert re.search(r'pmm_alloc', src)\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            combined = proc.stdout + proc.stderr
-            self.assertIn("qemutests/bad_audit.py:4", combined)
+    def test_allowed_reads_and_exemptions_pass(self) -> None:
+        """Every read the audit allows must let the audit pass.
 
-    def test_detects_unexempted_open_and_in_on_prod_source(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/bad_open_audit.py",
-                (
-                    "def check() -> None:\n"
-                    "    with open('user/init.c', 'r', encoding='utf-8') as f:\n"
-                    "        text = f.read()\n"
-                    "    assert 'parse_inittab' in text\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            combined = proc.stdout + proc.stderr
-            self.assertIn("qemutests/bad_open_audit.py:2", combined)
+        One subTest per allowed shape:
 
-    def test_passes_with_structural_invariant_and_policy_ref(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/struct_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    src = (root / 'kernel/core/main.c').read_text()\n"
-                    "    assert re.search(r'kernel_main', src)\n"
-                ),
-                exemptions=[
-                    {
-                        "path": "qemutests/struct_audit.py",
-                        "reason_class": "structural-invariant",
-                        "policy_ref": "AGENTS.md#Directory organization",
-                    }
-                ],
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        * a structural-invariant exemption that carries a policy_ref;
+        * a pending exemption;
+        * a read of a non-production file (config/test-catalog.json);
+        * a read of a build artifact (a link receipt);
+        * a read of test sources (hosttests/ and kernel/selftest/);
+        * a byte-identity comparison against a production header.
+        """
+        cases = [
+            ("structural-invariant-with-policy-ref",
+             "qemutests/struct_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    src = (root / 'kernel/core/main.c').read_text()\n"
+                 "    assert re.search(r'kernel_main', src)"
+             ),
+             [
+                 {
+                     "path": "qemutests/struct_audit.py",
+                     "reason_class": "structural-invariant",
+                     "policy_ref": "AGENTS.md#Directory organization"
+                 }
+             ]),
+            ("pending-exemption",
+             "qemutests/pending_audit.py",
+             (
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    src = (root / 'libc/stdio.c').read_text()\n"
+                 "    assert 'printf' in src"
+             ),
+             [
+                 {
+                     "path": "qemutests/pending_audit.py",
+                     "reason_class": "pending"
+                 }
+             ]),
+            ("non-production-file-reads",
+             "qemutests/good_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    cfg = (root / 'config/test-catalog.json').read_text()\n"
+                 "    assert 'schema_version' in cfg\n"
+                 "    assert re.search(r'\"tests\"', cfg)"
+             ),
+             None),
+            ("build-artifact-reads",
+             "qemutests/artifact_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    receipt = (root / 'build/x86_64-clang/runtime/kernel-link.receipt').read_text()\n"
+                 "    assert 'runtime/kernel' in receipt"
+             ),
+             None),
+            ("test-source-reads",
+             "qemutests/testsrc_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    src = (root / 'hosttests/cases/test_x.c').read_text()\n"
+                 "    assert 'TEST_ENTRY' in src\n"
+                 "    src2 = (root / 'kernel/selftest/test_y.c').read_text()\n"
+                 "    assert re.search(r'PASS', src2)"
+             ),
+             None),
+            ("byte-identity-comparison-on-prod-header",
+             "qemutests/staged_header.py",
+             (
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    staged = (root / 'build/x/headers/manifest').read_text()\n"
+                 "    assert 'usr/include/uapi/fb.h' not in staged\n"
+                 "    same = (root / 'kernel/include/uapi/fb_test.h').read_bytes()\n"
+                 "    assert same == same"
+             ),
+             None),
+            ("makefile-build-rules-are-not-production-source",
+             "qemutests/makefile_audit.py",
+             (
+                 "from pathlib import Path\n"
+                 "ROOT = Path('.')\n"
+                 "def _read(rel: str) -> str:\n"
+                 "    return (ROOT / rel).read_text()\n"
+                 "def check() -> None:\n"
+                 "    text = _read('kernel/Makefile')\n"
+                 "    assert 'KERNEL_SOURCES' in text"
+             ),
+             None),
+        ]
+        for name, py_rel, py_code, exemptions in cases:
+            with self.subTest(case=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_fake_repo(root, py_rel, py_code, exemptions)
+                    proc = _run_audit(root)
+                    self.assertEqual(proc.returncode, 0,
+                                     proc.stdout + proc.stderr)
 
-    def test_fails_when_structural_invariant_missing_policy_ref(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/struct_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    src = (root / 'kernel/core/main.c').read_text()\n"
-                    "    assert re.search(r'kernel_main', src)\n"
-                ),
-                exemptions=[
-                    {
-                        "path": "qemutests/struct_audit.py",
-                        "reason_class": "structural-invariant",
-                    }
-                ],
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            self.assertIn("policy_ref", proc.stdout + proc.stderr)
+    def test_violations_are_reported(self) -> None:
+        """Every audited violation must be reported and rejected.
 
-    def test_passes_with_pending_exemption(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/pending_audit.py",
-                (
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    src = (root / 'libc/stdio.c').read_text()\n"
-                    "    assert 'printf' in src\n"
-                ),
-                exemptions=[
-                    {
-                        "path": "qemutests/pending_audit.py",
-                        "reason_class": "pending",
-                    }
-                ],
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        One subTest per violation:
 
-    def test_ignores_non_production_file_reads(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/good_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    cfg = (root / 'config/test-catalog.json').read_text()\n"
-                    "    assert 'schema_version' in cfg\n"
-                    "    assert re.search(r'\"tests\"', cfg)\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-
-    def test_ignores_build_artifact_reads(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/artifact_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    receipt = (root / 'build/x86_64-clang/runtime/kernel-link.receipt').read_text()\n"
-                    "    assert 'runtime/kernel' in receipt\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-    def test_ignores_test_source_reads(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/testsrc_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    src = (root / 'hosttests/cases/test_x.c').read_text()\n"
-                    "    assert 'TEST_ENTRY' in src\n"
-                    "    src2 = (root / 'kernel/selftest/test_y.c').read_text()\n"
-                    "    assert re.search(r'PASS', src2)\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-    def test_ignores_byte_identity_comparison_on_prod_header(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/staged_header.py",
-                (
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    staged = (root / 'build/x/headers/manifest').read_text()\n"
-                    "    assert 'usr/include/uapi/fb.h' not in staged\n"
-                    "    same = (root / 'kernel/include/uapi/fb_test.h').read_bytes()\n"
-                    "    assert same == same\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-    def test_flags_prod_read_and_assert_in_same_function(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write_fake_repo(
-                root,
-                "qemutests/pin_audit.py",
-                (
-                    "import re\n"
-                    "from pathlib import Path\n"
-                    "def check(root: Path) -> None:\n"
-                    "    src = (root / 'kernel/mm/pmm.c').read_text()\n"
-                    "    assert re.search(r'pmm_alloc', src)\n"
-                ),
-            )
-            proc = _run_audit(root)
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            self.assertIn("qemutests/pin_audit.py:4", proc.stdout + proc.stderr)
+        * an unexempted read_text() + re.search() on production source;
+        * an unexempted open() + "in" on production source;
+        * a structural-invariant exemption without a policy_ref;
+        * a production read and its assertion in the same function.
+        """
+        cases = [
+            ("unexempted-read-text-and-regex-on-prod-source",
+             "qemutests/bad_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    src = (root / 'kernel/mm/pmm.c').read_text()\n"
+                 "    assert re.search(r'pmm_alloc', src)"
+             ),
+             None,
+             "qemutests/bad_audit.py:4"),
+            ("unexempted-open-and-in-on-prod-source",
+             "qemutests/bad_open_audit.py",
+             (
+                 "def check() -> None:\n"
+                 "    with open('user/init.c', 'r', encoding='utf-8') as f:\n"
+                 "        text = f.read()\n"
+                 "    assert 'parse_inittab' in text"
+             ),
+             None,
+             "qemutests/bad_open_audit.py:2"),
+            ("structural-invariant-missing-policy-ref",
+             "qemutests/struct_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    src = (root / 'kernel/core/main.c').read_text()\n"
+                 "    assert re.search(r'kernel_main', src)"
+             ),
+             [
+                 {
+                     "path": "qemutests/struct_audit.py",
+                     "reason_class": "structural-invariant"
+                 }
+             ],
+             "policy_ref"),
+            ("prod-read-and-assert-in-same-function",
+             "qemutests/pin_audit.py",
+             (
+                 "import re\n"
+                 "from pathlib import Path\n"
+                 "def check(root: Path) -> None:\n"
+                 "    src = (root / 'kernel/mm/pmm.c').read_text()\n"
+                 "    assert re.search(r'pmm_alloc', src)"
+             ),
+             None,
+             "qemutests/pin_audit.py:4"),
+            ("divided-path-helper-reading-production-source",
+             "qemutests/div_helper_audit.py",
+             (
+                 "from pathlib import Path\n"
+                 "ROOT = Path('.')\n"
+                 "def src(rel: str) -> str:\n"
+                 "    return (ROOT / rel).read_text()\n"
+                 "def check() -> None:\n"
+                 "    text = src('kernel/arch/x86_64/smp/smp.c')\n"
+                 "    assert 'X86_SMP_BOOT_TEST' in text"
+             ),
+             None,
+             "qemutests/div_helper_audit.py"),
+        ]
+        for (name, py_rel, py_code, exemptions,
+             expected_substring) in cases:
+            with self.subTest(case=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_fake_repo(root, py_rel, py_code, exemptions)
+                    proc = _run_audit(root)
+                    self.assertEqual(proc.returncode, 1,
+                                     proc.stdout + proc.stderr)
+                    combined = proc.stdout + proc.stderr
+                    self.assertIn(expected_substring, combined)
 
 if __name__ == "__main__":
     unittest.main()
