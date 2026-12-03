@@ -10861,6 +10861,62 @@
       }
     },
     {
+      "id": "sched.fork.arch_validate",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "fork",
+      "trigger": "host runner links the production x86_64 arch fork TU and invokes arch_fork_validate()",
+      "assertions": [
+        "a ring0 caller is rejected with -EINVAL",
+        "a task without an address space or without a page table is rejected with -EINVAL",
+        "a ring3 caller with a real address space is accepted"
+      ],
+      "failure_modes": [
+        "arch_fork_validate accepts a ring0 caller",
+        "arch_fork_validate accepts a task without an address space",
+        "arch_fork_validate rejects a valid ring3 caller"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_arch_fork_validate.c",
+        "selector": "test_arch_fork_validate",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test observing the arch fork validation gate in the linked production TU"
+      }
+    },
+    {
+      "id": "intr.signal.delivery_cpl",
+      "owner": "host",
+      "component": "intr",
+      "behavior": "signal",
+      "trigger": "host runner links the production x86_64 trap TU and invokes arch_do_signal_delivery()",
+      "assertions": [
+        "a CPL0 frame keeps a fatal signal pending instead of delivering it",
+        "a CPL3 frame delivers the fatal signal and terminates the task with its number",
+        "a NULL frame keeps a fatal signal pending but clears default-ignored signals and PID 1 signals"
+      ],
+      "failure_modes": [
+        "a CPL0 frame delivers a fatal signal and kills the task mid-syscall",
+        "a CPL3 frame leaves the fatal signal pending",
+        "the NULL frame drops a fatal signal that must survive to the ring3 return"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_arch_signal_delivery.c",
+        "selector": "test_arch_signal_delivery",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test observing the x86_64 signal delivery CPL gate in the linked production TU"
+      }
+    },
+    {
       "id": "memory.brk.dispatcher",
       "owner": "host",
       "component": "memory",

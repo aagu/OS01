@@ -1554,3 +1554,39 @@ LINK_GROUP_sched-exec := $(TEST_BLD)/sched_exec_mm_production.o \
 	$(TEST_BLD)/sched_exec_exec_production.o \
 	$(TEST_BLD)/sched_exec_identity_production.o \
 	$(TEST_BLD)/sched_exec_task_mm_production.o
+
+
+# ── arch fork validation (x86_64) ──────────────────────────────
+# The PRODUCTION arch fork TU is linked into the host binary so the
+# validation gate is observed by RUNNING arch_fork_validate() instead
+# of grepping kernel/arch/x86_64/sched/fork.c.  The production object
+# and the test TU share the real kernel headers, so task_t / mm_t /
+# pt_regs_t have the production layout on both sides.
+ARCH_FORK_VALIDATE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
+	$(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+
+$(TEST_BLD)/arch_fork_production.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/sched/fork.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TESTS_DIR)/kernel/include/arch/fork.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_FORK_VALIDATE_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/arch_fork_validate_stubs.o: \
+		$(TEST_MOCK)/arch_fork_validate/arch_fork_validate_stubs.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_FORK_VALIDATE_HOST_CFLAGS) -c $< -o $@
+
+# NOTE: no $(FRAMEWORK_INC) here — it force-includes
+# hosttests/mock/test_platform.h, whose minimal rdtsc/spinlock_T clash
+# with the real kernel headers this test deliberately uses.
+$(TEST_BLD)/test_arch_fork_validate.o: \
+		$(TEST_CASES)/test_arch_fork_validate.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_FORK_VALIDATE_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_arch_fork_validate.elf: \
+		$(TEST_BLD)/test_arch_fork_validate.o \
+		$(TEST_BLD)/arch_fork_production.o \
+		$(TEST_BLD)/arch_fork_validate_stubs.o
+	$(HOST_CC) -o $@ $^

@@ -1912,6 +1912,26 @@
       "source": "qemutests/test_arch9_build_contract.py"
     },
     {
+      "id": "test_arch_fork_validate",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_arch_fork_validate.c"
+    },
+    {
+      "id": "test_arch_signal_delivery",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_arch_signal_delivery.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_arena_2gib_boundary",
       "layer": "host",

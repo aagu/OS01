@@ -920,3 +920,40 @@ AARCH64_BOOT_DESC_CFLAGS := $(HOST_CFLAGS) -I$(TEST_MOCK)/boot_irq_time \
 	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(KERNEL_INC) $(LIBC_INC)
 LINK_CFLAGS_aarch64-boot-desc = $(AARCH64_BOOT_DESC_CFLAGS)
 LINK_GROUP_aarch64-boot-desc :=
+
+
+# ── x86_64 signal delivery CPL gate ───────────────────────────
+# The PRODUCTION trap TU is linked into the host binary so the CPL
+# guard is observed by RUNNING arch_do_signal_delivery() instead of
+# grepping kernel/arch/x86_64/intr/trap.c.  --gc-sections drops the
+# trap.c functions the test never calls, so only the handful of symbols
+# the delivery path needs have to be stubbed.
+ARCH_SIGNAL_DELIVERY_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
+	$(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
+	-I$(TEST_MOCK)/arch_signal_delivery \
+	-ffunction-sections -fdata-sections
+
+$(TEST_BLD)/x86_trap_production.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/intr/trap.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/trap.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/arch_signal_delivery_stubs.o: \
+		$(TEST_MOCK)/arch_signal_delivery/arch_signal_delivery_stubs.c \
+		$(TEST_MOCK)/arch_signal_delivery/arch_signal_delivery_stubs.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_arch_signal_delivery.o: \
+		$(TEST_CASES)/test_arch_signal_delivery.c \
+		$(TEST_MOCK)/arch_signal_delivery/arch_signal_delivery_stubs.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_arch_signal_delivery.elf: \
+		$(TEST_BLD)/test_arch_signal_delivery.o \
+		$(TEST_BLD)/x86_trap_production.o \
+		$(TEST_BLD)/arch_signal_delivery_stubs.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
