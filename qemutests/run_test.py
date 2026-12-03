@@ -716,6 +716,33 @@ def test_systest(tester):
                 print(f"FAIL: systest case {cid}: {reason}")
         return False
 
+    # ── Unified product stack capacity (plan 2026-12-03-x86-user-stack-4k) ──
+    # ``parse_v1`` already enforces SELECT/BEGIN/terminal set equality, so a
+    # case that never ran cannot reach here.  These gates additionally demand
+    # an *independent* PASS terminal: the two dual-arch stack cases must be
+    # selected on every architecture, and whichever of the three the table
+    # selected must carry its own PASS record instead of riding on the
+    # suite's count arithmetic.  Skipped entirely when SYSTEST_CASE narrowed
+    # the run to a single case.
+    if requested_case is None:
+        normalized = output.replace("\r", "")
+        for stack_case in ("user_stack_bounds_cow",
+                           "user_stack_exec_payload"):
+            if not re.search(rf"^\[TEST\] SELECT {stack_case}\b",
+                             normalized, re.MULTILINE):
+                print(f"FAIL: systest did not select {stack_case}")
+                return False
+        for stack_case in ("user_stack_bounds_cow",
+                           "user_stack_exec_payload",
+                           "user_stack_signal_cow"):
+            if not re.search(rf"^\[TEST\] SELECT {stack_case}\b",
+                             normalized, re.MULTILINE):
+                continue          # x86-only row on a non-x86 table
+            if not re.search(rf"^\[TEST\] PASS {stack_case}\b",
+                             normalized, re.MULTILINE):
+                print(f"FAIL: systest missing explicit [TEST] PASS {stack_case}")
+                return False
+
     # ── T2 serial-window gates ─────────────────────────────────
     # The exit codes prove the exec layer and ld.so agreed on the
     # outcome; these windows additionally pin WHERE each failure came

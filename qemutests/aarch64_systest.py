@@ -122,6 +122,8 @@ def main() -> int:
         "orphan_reparent",
         "user_vm_mapping_policy",
         "user_vm_shared_independent",
+        "user_stack_bounds_cow",
+        "user_stack_exec_payload",
     ):
         if not re.search(rf"^\[TEST\] PASS {required_case}\b", normalized, re.MULTILINE):
             print(f"FAIL: aarch64 systest missing explicit [TEST] PASS {required_case}", file=sys.stderr)

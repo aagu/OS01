@@ -389,6 +389,11 @@ static const test_case_t tests[] = {
     {"exec_replace",      "exec replace",      test_exec_replace,            1, 0},
     {"user_vm_mapping_policy", "user vm mapping policy", test_user_vm_mapping_policy, 1, 0},
     {"user_vm_shared_independent", "user vm shared independent", test_user_vm_shared_independent, 1, 0},
+    {"user_stack_bounds_cow", "user stack bounds cow", test_user_stack_bounds_cow, 1, 0},
+    {"user_stack_exec_payload", "user stack exec payload", test_user_stack_exec_payload, 1, 0},
+#if defined(__x86_64__)
+    {"user_stack_signal_cow", "user stack signal cow", test_user_stack_signal_cow, 1, 0},
+#endif
     {"exec_hostile_argv", "exec hostile argv", test_exec_hostile_argv,       1, 0},
     {"exec_hostile_envp", "exec hostile envp", test_exec_hostile_envp,       1, 0},
     {"hostile",           "hostile syscalls",  test_hostile,                 1, 0},
@@ -553,11 +558,11 @@ static int print_case_list(void)
 
 int main(int argc, char **argv, char **envp)
 {
-    (void)envp;
     startup_probe(argc, argv);
     aslr_probe(argc, argv);
     aslr_pie_probe(argc, argv);
     itimer_exec_probe(argc, argv);
+    stack_payload_probe(argc, argv, envp);
     g_argc = argc;
     g_argv = argv;
 

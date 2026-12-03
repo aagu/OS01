@@ -138,6 +138,11 @@ void exec_retire_test_note_stack_reclaim(uintptr_t root, uint64_t va,
     spin_unlock_irqrestore(&g_er_stack_lock, flags);
 }
 
+/* 下面三个 watch 助手只被 x86 的 run_x86_retire_subtest 使用；aarch64
+ * 只需要上面的钩子定义与状态（selftest/exec.h 无条件声明钩子，且
+ * 唯一生产调用点是 x86 的 vma_free_all）。 */
+#if !defined(__aarch64__)
+
 static void er_stack_watch_arm(uintptr_t root)
 {
     uint64_t flags = spin_lock_irqsave(&g_er_stack_lock);
@@ -168,6 +173,8 @@ static unsigned er_stack_watch_early(void)
     spin_unlock_irqrestore(&g_er_stack_lock, flags);
     return n;
 }
+
+#endif /* !__aarch64__ */
 
 #if !defined(__aarch64__) || (defined(AARCH64_EL0_TEST) && AARCH64_EL0_TEST)
 
@@ -543,6 +550,11 @@ static bool er_verify_reaped_and_release(int64_t pid, uint64_t birth_id,
 
 #endif /* !__aarch64__ || AARCH64_EL0_TEST */
 
+/* 栈叶 VA/PA 观测与归还校验依赖 x86 的 vmm_pt_walk / x86_pte_4k_pa /
+ * PAGE_VALID / PAGE_PROTNONE，并且只被 x86 的 run_x86_retire_subtest
+ * 调用，所以整块只在 x86_64 上编译。 */
+#if !defined(__aarch64__)
+
 /* ── 受控旧 root 的栈叶 VA/PA 观测 ────────────────────────────
  *
  * 观测全部栈叶（VA 由窗口推导，PA 逐页记录），并把窗口交给归还钩子。
@@ -615,6 +627,8 @@ static bool er_verify_stack_reclaim(void)
     }
     return true;
 }
+
+#endif /* !__aarch64__ */
 
 #if !defined(__aarch64__)
 

@@ -42,3 +42,9 @@ aarch64 栈页按升序安装。驻留查询可在 VA 高于当前链尾时确�
 - 注入 VMA、第一/中间/最后一个数据页、中间页表及栈就绪后的启动帧失败。每次核对未安装 PA 与已安装前缀各归还一次，新根及原有映像叶子由正确的持有者清理。另用 guard 已映射、坏上级和 supervisor/只读祖先夹具验证失败无改写。真实 spawn/exec 入口证明无半发布进程，失败 exec 的旧栈仍可用。
 - fork 夹具和 QEMU 在 child 可调度前观察栈首尾为 4 KiB COW、父子起点相同且初始共享 PA，随后观察用户写和首次由内核写出的隔离。覆盖尚未提交 child 的 fork 资源失败、已降权后的发布失败和多页 COW 写准备 OOM。用旧根/叶子和 PA 的局部观察证明确认 exec 旧根退休、exit/reap 后引用净回归。生产栈 fork 观察要求专用 2 MiB 数据副本数为零，真实大页兼容夹具继续覆盖借用和整块复制。
 - 双架构产品 syscall E2E 验证 2 MiB 实际栈范围、guard、端点、`argv/envp/auxv`、fork 私有写、exec 和退出。以接近 64 KiB 的合法字符串验证 aarch64 产品扩容并核对逐页内容。验证 aarch64 catalog 小栈实际边界、中段安装失败回滚，以及构造无按栈大小申请的 scratch。x86_64 另验 ASLR、NX、保护 syscall、跨两张 fork 后 COW 栈页的真实信号 frame 与 sigreturn，核对 peer 隔离。保留现有 PT_INTERP 和栈金丝雀用例。宿主套件和内核自测独立运行。
+
+### 夹具证据
+
+aarch64 产品栈由 32 KiB（8 个 4 KiB 页）提到 2 MiB（512 页），每个新 mm 多提交 504 个数据页，即 2016 KiB；驻留记录与中间页表开销另计。`hosttests/cases/test_aarch64_user_image_stack.c` 把两端都钉住：`test_raw_single_page_stack_load` 走显式小栈，`test_product_stack_capacity_at_window_end` 断言 `count_source(mm, USER_VM_PAGE_STACK) == PRODUCT_PAGES`（512）、512 个 present 的私有 RW/NX 叶子、`base - PAGE_BYTES` 仍未映射、唯一 `VMA_STACK` 覆盖 `[base, base + 2 MiB)`，并让最高 ASLR 基址跨 L2 表边界。
+
+构造不再申请整栈 scratch 的证据在同一文件的 `test_product_stack_entry_frame_payload`：它先记下 `aarch64_user_image_setup_stack` 之前的 `user_vm_test_kmallocs()`，调用后断言计数不变，并断言整轮最大的 kmalloc 请求小于 1024 B。启动帧的字符串、参数表、AT_RANDOM 与 auxv 全部经有界逐页 writer 直接写入已安装叶子，因此不存在按栈大小申请的缓冲或 PA 数组。

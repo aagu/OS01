@@ -2283,3 +2283,490 @@ void test_user_vm_shared_independent(void)
     CHECK3(saw_child && waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
            name, "independent open MAP_SHARED visible across processes");
 }
+
+/* ── 用户 VM 3 · 产品栈：容量、guard、COW 与 exec 启动帧 ────────────
+ *
+ * 两架构的产品主栈都是 2 MiB = 512 个 eager 4 KiB 私有 RW/NX 叶子，
+ * 栈下紧跟一张 4 KiB guard。  这三个用例从用户态把该契约钉死：
+ *
+ *   user_stack_bounds_cow   —— /proc/self/maps 报告的范围、首尾可访问、
+ *                              下 guard 拒绝访问、保护调用不能编辑栈，
+ *                              以及 fork 后 child 的用户写隔离；
+ *   user_stack_exec_payload —— 约 64 KiB 的 argv/envp 真的从 exec 启动帧
+ *                              逐串读回；
+ *   user_stack_signal_cow   —— （仅 x86_64）信号 frame 跨两张 COW 栈页
+ *                              写入，child 恢复执行而父侧原值保持。
+ */
+
+/* 读整份 /proc/self/maps；返回字节数（<0 失败）。 */
+static int usp_read_self_maps(char *buf, size_t cap)
+{
+    int fd = open("/proc/self/maps", O_RDONLY);
+    if (fd < 0) return -1;
+    size_t n = 0;
+    while (n + 1 < cap) {
+        ssize_t r = read(fd, buf + n, cap - 1 - n);
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    close(fd);
+    buf[n] = '\0';
+    return (int)n;
+}
+
+/* 取包含 sp 的唯一 [stack] 行。
+ * 返回 0 且填好 start/end/count；没有命中返回 -1（count 仍被填好）。 */
+static int usp_find_stack_line(uint64_t sp, uint64_t *start_out,
+                               uint64_t *end_out, int *count_out)
+{
+    static char buf[65536];
+    if (usp_read_self_maps(buf, sizeof(buf)) <= 0) return -1;
+
+    int count = 0, hit = 0;
+    uint64_t s = 0, e = 0;
+    char *p = buf;
+    while (*p) {
+        char *line = p;
+        char *nl = strchr(p, '\n');
+        if (nl) { *nl = '\0'; p = nl + 1; }
+        else    { p = line + strlen(line); }
+        if (strstr(line, "[stack]") == NULL) continue;
+        unsigned long a = 0, b = 0;
+        if (sscanf(line, "%lx-%lx", &a, &b) != 2) continue;
+        count++;
+        if ((uint64_t)a <= sp && sp < (uint64_t)b) {
+            s = (uint64_t)a;
+            e = (uint64_t)b;
+            hit = 1;
+        }
+    }
+    *count_out = count;
+    if (!hit) return -1;
+    *start_out = s;
+    *end_out = e;
+    return 0;
+}
+
+void test_user_stack_bounds_cow(void)
+{
+    const char *name = "user_stack_bounds_cow";
+    volatile unsigned char probe = 0;
+    uint64_t sp = (uint64_t)(uintptr_t)&probe;
+
+    uint64_t start = 0, end = 0;
+    int count = 0;
+    int rc = usp_find_stack_line(sp, &start, &end, &count);
+    CHECKF(rc == 0 && count == 1, name, "unique [stack] line contains SP",
+           "want exactly one [stack] line containing SP=%#lx, got count=%d rc=%d",
+           (unsigned long)sp, count, rc);
+    if (rc != 0) return;
+
+    CHECKF(end - start == 2097152UL, name, "length=2097152",
+           "stack length %#lx != 2097152",
+           (unsigned long)(end - start));
+    CHECKF((start & 0xFFFUL) == 0 && (end & 0xFFFUL) == 0, name,
+           "4 KiB aligned ends",
+           "unaligned stack range %#lx-%#lx",
+           (unsigned long)start, (unsigned long)end);
+
+    /* 首尾可访问：栈底首字节，以及栈顶保留区里的最后一字节。 */
+    volatile unsigned char *lo = (volatile unsigned char *)(uintptr_t)start;
+    volatile unsigned char *hi = (volatile unsigned char *)(uintptr_t)(end - 1);
+    unsigned char save_lo = lo[0], save_hi = hi[0];
+    lo[0] = 0xC3;
+    hi[0] = 0x5A;
+    int ends_ok = (lo[0] == 0xC3) && (hi[0] == 0x5A);
+    lo[0] = save_lo;
+    hi[0] = save_hi;
+    CHECK3(ends_ok, name, "first and last stack byte are accessible");
+
+    /* 栈下 guard：隔离子进程触碰，必须拿到现有的故障结果。 */
+    uint64_t guard = start - 0x1000UL;
+    int64_t gpid = fork();
+    if (gpid < 0) {
+        FAIL("%s: fork for guard probe failed", name);
+        return;
+    }
+    if (gpid == 0) {
+        volatile unsigned char *g = (volatile unsigned char *)(uintptr_t)guard;
+        unsigned char c = g[0];
+        (void)c;
+        _exit(0);                       /* 不可达：guard 必须拒绝访问 */
+    }
+    int gst = 0;
+    int64_t gwaited = waitpid(gpid, &gst, 0);
+#if defined(__x86_64__)
+    /* x86_64 的现有故障结果：未映射 guard 的读取经 #PF 变成 SIGSEGV。 */
+    int guard_ok = (gwaited == gpid && WIFSIGNALED(gst) &&
+                    WTERMSIG(gst) == SIGSEGV);
+#else
+    /* aarch64 的现有故障结果不同：未恢复的 EL0 同步故障走
+     * aarch64_user_task_exit(-EFAULT)，waitpid 拿到的就是原始
+     * exit_code，既不是 SIGSEGV 也不是干净的退出码。 契约是
+     * "guard 拒绝访问"，所以这里只钉"子进程没有以 0 正常退出"。 */
+    int guard_ok = (gwaited == gpid &&
+                    (WIFSIGNALED(gst) ||
+                     (WIFEXITED(gst) && WEXITSTATUS(gst) != 0)));
+#endif
+    CHECKF(guard_ok, name, "guard below the stack refuses the access",
+           "want waited==pid && refused, waited=%ld status=%#x",
+           (long)gwaited, gst);
+
+    /* 保护调用不能编辑栈：MAP_FIXED / mprotect / munmap 全部被拒，
+     * 且栈上的哨兵字节不变。 */
+    uint64_t mid_va = start + 0x1000UL;
+    volatile unsigned char *mid = (volatile unsigned char *)(uintptr_t)mid_va;
+    mid[0] = 0x7E;
+    void *m = mmap((void *)(uintptr_t)mid_va, 0x1000,
+                   PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    int ok_fixed = (m == MAP_FAILED);
+    int ok_mprot = (mprotect((void *)(uintptr_t)mid_va, 0x1000,
+                             PROT_READ) != 0);
+    int ok_mun = (munmap((void *)(uintptr_t)mid_va, 0x1000) != 0);
+    int ok_keep = (mid[0] == 0x7E);
+    CHECKF(ok_fixed && ok_mprot && ok_mun && ok_keep, name,
+           "MAP_FIXED/mprotect/munmap on the stack rejected, sentinel intact",
+           "fixed=%d mprotect=%d munmap=%d keep=%d",
+           ok_fixed, ok_mprot, ok_mun, ok_keep);
+
+    /* fork：低页哨兵验证 child 用户写隔离；另一张低页由 child 首次写入
+     * 管道字节（COW 首次写），父侧原值必须保持。 */
+    enum { SENT_A = 0x51, SENT_B = 0x62, SENT_B1 = 0xB1, SENT_B2 = 0xB2,
+           SENT_B3 = 0xB3 };
+    volatile unsigned char *low0 = (volatile unsigned char *)(uintptr_t)start;
+    volatile unsigned char *low1 = (volatile unsigned char *)(uintptr_t)mid_va;
+    low0[0] = SENT_A;
+    low1[0] = SENT_B;
+    low1[1] = SENT_B1;
+    low1[2] = SENT_B2;
+    low1[3] = SENT_B3;
+
+    int p2c[2];
+    if (pipe(p2c) < 0) {
+        FAIL("%s: pipe failed errno=%d", name, errno);
+        return;
+    }
+    int64_t cpid = fork();
+    if (cpid < 0) {
+        FAIL("%s: fork failed errno=%d", name, errno);
+        close(p2c[0]);
+        close(p2c[1]);
+        return;
+    }
+    if (cpid == 0) {
+        close(p2c[1]);
+        if (low0[0] != SENT_A) _exit(10);
+        low0[0] = 0xEE;                 /* child 用户写 → 私有化 */
+        if (low0[0] != 0xEE) _exit(11);
+        unsigned char got[4];
+        if (read(p2c[0], got, sizeof(got)) != (ssize_t)sizeof(got)) _exit(12);
+        if (low1[0] != SENT_B) _exit(13);   /* 只读：仍是父的值 */
+        low1[0] = got[0];                   /* 该页在 child 的首次写入 */
+        low1[1] = got[1];
+        low1[2] = got[2];
+        low1[3] = got[3];
+        if (low1[0] != got[0] || low1[3] != got[3]) _exit(14);
+        close(p2c[0]);
+        _exit(0);
+    }
+    close(p2c[0]);
+    static const unsigned char payload[4] = { 'P', 'I', 'P', 'E' };
+    ssize_t wn = write(p2c[1], payload, sizeof(payload));
+    close(p2c[1]);
+    int cst = 0;
+    int64_t cwaited = waitpid(cpid, &cst, 0);
+    int parent_ok = (low0[0] == SENT_A) && (low1[0] == SENT_B) &&
+                    (low1[1] == SENT_B1) && (low1[2] == SENT_B2) &&
+                    (low1[3] == SENT_B3);
+    CHECKF(cwaited == cpid && WIFEXITED(cst) && WEXITSTATUS(cst) == 0 &&
+           wn == (ssize_t)sizeof(payload) && parent_ok,
+           name, "child COW writes never reach the parent stack",
+           "waited=%ld status=%#x wn=%ld parent_ok=%d low0=%#x low1=%#x,%#x,%#x,%#x",
+           (long)cwaited, cst, (long)wn, parent_ok,
+           low0[0], low1[0], low1[1], low1[2], low1[3]);
+}
+
+
+/* ── user_stack_exec_payload ───────────────────────────────────────
+ *
+ * 期望布局（父与探针共用同一套生成器）：
+ *   argv[0]      = 探针角色名（20 字节含 NUL）
+ *   argv[1..8]   = 各 4095 字符（4096 字节含 NUL）
+ *   envp[0..6]   = 各 4095 字符（4096 字节含 NUL）
+ *   envp[7]      = 4075 字符（4076 字节含 NUL）
+ * 合计 20 + 8*4096 + 7*4096 + 4076 = 65536 字节，正好等于 MAX_ARG_TOTAL。
+ * envp[7] 的 4076 字节不是 4096 的整数倍，所以这批字符串不可能全部恰好
+ * 落在各自的页内——至少一串必然跨 4 KiB 边界。 */
+#define USP_PROBE_NAME "stack-payload-probe"
+#define USP_ARGC       9
+#define USP_ENVC       8
+#define USP_FILL_LEN   4095
+#define USP_LAST_LEN   4075
+#define USP_TOTAL      65536
+
+static unsigned char usp_fill(int seed, size_t off)
+{
+    return (unsigned char)('A' + ((seed * 7 + (int)(off % 26)) % 26));
+}
+
+static size_t usp_arg_len(int i)
+{
+    return (i == 0) ? (sizeof(USP_PROBE_NAME) - 1) : (size_t)USP_FILL_LEN;
+}
+
+static size_t usp_env_len(int j)
+{
+    return (j == USP_ENVC - 1) ? (size_t)USP_LAST_LEN : (size_t)USP_FILL_LEN;
+}
+
+static void usp_arg_byte(int i, size_t off, unsigned char *out)
+{
+    if (i == 0) {
+        *out = (unsigned char)USP_PROBE_NAME[off];
+        return;
+    }
+    *out = usp_fill(i, off);
+}
+
+static void usp_env_byte(int j, size_t off, unsigned char *out)
+{
+    char head[8];
+    int hl = sprintf(head, "E%02d=", j);
+    if (off < (size_t)hl) {
+        *out = (unsigned char)head[off];
+        return;
+    }
+    *out = usp_fill(64 + j, off - (size_t)hl);
+}
+
+/* 在堆上构造一整块 argv 或 envp（字符串连续存放 + NULL 结尾的指针表）。 */
+static char *usp_build(int is_env, char ***vec_out)
+{
+    int n = is_env ? USP_ENVC : USP_ARGC;
+    size_t bytes = 0;
+    for (int i = 0; i < n; i++)
+        bytes += (is_env ? usp_env_len(i) : usp_arg_len(i)) + 1;
+
+    char *buf = (char *)malloc(bytes);
+    char **vec = (char **)malloc(((size_t)n + 1) * sizeof(char *));
+    if (!buf || !vec) {
+        free(buf);
+        free(vec);
+        return NULL;
+    }
+    size_t off = 0;
+    for (int i = 0; i < n; i++) {
+        size_t len = is_env ? usp_env_len(i) : usp_arg_len(i);
+        vec[i] = buf + off;
+        for (size_t k = 0; k < len; k++) {
+            unsigned char c;
+            if (is_env) usp_env_byte(i, k, &c);
+            else        usp_arg_byte(i, k, &c);
+            buf[off + k] = (char)c;
+        }
+        off += len;
+        buf[off++] = '\0';
+    }
+    vec[n] = NULL;
+    *vec_out = vec;
+    return buf;
+}
+
+/* exec 早期探针：re-exec 后的 /bin/systest 在测试表之前落到这里。
+ * 逐串核对内容、NULL 终止、auxv 可用性与跨页事实，再用退出码交差。 */
+void stack_payload_probe(int argc, char **argv, char **envp)
+{
+    if (argc != USP_ARGC || argv == NULL || argv[0] == NULL ||
+        strcmp(argv[0], USP_PROBE_NAME) != 0)
+        return;
+
+    if (argv[argc] != NULL) _exit(31);
+    if (envp == NULL) _exit(32);
+    int envc = 0;
+    while (envp[envc] != NULL) envc++;
+    if (envc != USP_ENVC) _exit(33);
+    if (envp[envc] != NULL) _exit(34);
+
+    size_t total = 0;
+    int crosses = 0;
+    for (int i = 0; i < USP_ARGC; i++) {
+        if (argv[i] == NULL) _exit(35);
+        size_t len = strlen(argv[i]);
+        if (len != usp_arg_len(i)) _exit(36);
+        for (size_t k = 0; k < len; k++) {
+            unsigned char want;
+            usp_arg_byte(i, k, &want);
+            if ((unsigned char)argv[i][k] != want) _exit(37);
+        }
+        if (((uintptr_t)argv[i] & 0xFFFUL) + len + 1 > 0x1000UL) crosses = 1;
+        total += len + 1;
+    }
+    for (int j = 0; j < USP_ENVC; j++) {
+        if (envp[j] == NULL) _exit(38);
+        size_t len = strlen(envp[j]);
+        if (len != usp_env_len(j)) _exit(39);
+        for (size_t k = 0; k < len; k++) {
+            unsigned char want;
+            usp_env_byte(j, k, &want);
+            if ((unsigned char)envp[j][k] != want) _exit(40);
+        }
+        if (((uintptr_t)envp[j] & 0xFFFUL) + len + 1 > 0x1000UL) crosses = 1;
+        total += len + 1;
+    }
+    if (total != (size_t)USP_TOTAL) _exit(41);
+    if (!crosses) _exit(42);
+
+    /* auxv 必须可用。 两架构共同发布的项是页大小、程序头、程序头数量
+     * 和 AT_RANDOM；AT_ENTRY 只由 x86_64 的 PIE/PT_INTERP 映像发布，
+     * aarch64 沿用既有 auxv 内容（user_image.c 的 pairs[]），所以
+     * 入口项只在 x86_64 上核对。 */
+    if (getauxval(AT_PAGESZ) != 4096UL) _exit(43);
+    if (getauxval(AT_PHDR) == 0) _exit(44);
+    if (getauxval(AT_PHNUM) == 0) _exit(45);
+    if (getauxval(AT_RANDOM) == 0) _exit(46);
+#if defined(__x86_64__)
+    if (getauxval(AT_ENTRY) == 0) _exit(47);
+#endif
+    _exit(0);
+}
+
+void test_user_stack_exec_payload(void)
+{
+    const char *name = "user_stack_exec_payload";
+    char **av = NULL, **ev = NULL;
+    char *abuf = usp_build(0, &av);
+    char *ebuf = usp_build(1, &ev);
+    if (!abuf || !ebuf) {
+        FAIL("%s: heap build failed", name);
+        free(abuf);
+        free(ebuf);
+        free(av);
+        free(ev);
+        return;
+    }
+
+    int64_t pid = fork();
+    if (pid < 0) {
+        FAIL("%s: fork failed errno=%d", name, errno);
+        goto out;
+    }
+    if (pid == 0) {
+        execve("/bin/systest", av, ev);
+        _exit(127);                     /* execve 返回即失败 */
+    }
+    int st = 0;
+    int64_t waited = waitpid(pid, &st, 0);
+    CHECKF(waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0, name,
+           "64 KiB argv/envp read back byte-exact from the exec frame",
+           "want waited==pid && exit 0, waited=%ld status=%#x",
+           (long)waited, st);
+out:
+    free(abuf);
+    free(ebuf);
+    free(av);
+    free(ev);
+}
+
+
+#if defined(__x86_64__)
+/* ── user_stack_signal_cow（仅 x86_64）───────────────────────────────
+ *
+ * 父进程在两张远离真实 RSP 的低页上预填哨兵，取两页边界 B。  child 用
+ * 不写目标页的汇编把 RSP 置成 B+0x70，再用原始 SYS_kill 触发信号：
+ * 内核把 8 B restorer 写在 [B-104, B-96)、200 B frame 写在
+ * [B-96, B+104)，两侧的哨兵因此都被 frame 改写。  handler 记录收到
+ * 信号，已有 sigreturn_trampoline 完成 sigreturn，汇编恢复正常 RSP。
+ * child 恢复执行，而父侧两张页仍是原值——frame 写入落在了 child 的
+ * 私有副本上。 */
+static volatile int g_usc_sig_seen;
+
+static void usc_sig_handler(int sig)
+{
+    (void)sig;
+    g_usc_sig_seen = 1;
+}
+
+void test_user_stack_signal_cow(void)
+{
+    const char *name = "user_stack_signal_cow";
+    volatile unsigned char probe = 0;
+    uint64_t sp = (uint64_t)(uintptr_t)&probe;
+
+    uint64_t start = 0, end = 0;
+    int count = 0;
+    if (usp_find_stack_line(sp, &start, &end, &count) != 0 || count != 1) {
+        FAIL("%s: no unique [stack] line containing SP", name);
+        return;
+    }
+
+    const uint64_t B = start + 0x1000UL;
+    enum { SENT_LO = 0x51, SENT_HI = 0x62 };
+    enum { FRAME_LO = 96, FRAME_HI = 104 };
+
+    volatile unsigned char *below = (volatile unsigned char *)(uintptr_t)(B - FRAME_LO);
+    volatile unsigned char *above = (volatile unsigned char *)(uintptr_t)B;
+    for (int i = 0; i < FRAME_LO; i++) below[i] = SENT_LO;
+    for (int i = 0; i < FRAME_HI; i++) above[i] = SENT_HI;
+
+    int64_t pid = fork();
+    if (pid < 0) {
+        FAIL("%s: fork failed errno=%d", name, errno);
+        return;
+    }
+    if (pid == 0) {
+        struct sigaction sa = {0};
+        sa.sa_handler = usc_sig_handler;
+        sa.sa_flags = 0;
+        sa.sa_restorer = (void (*)(void))sigreturn_trampoline;
+        sa.sa_mask = 0;
+        if (syscall(SYS_signal, (uint64_t)SIGUSR1, (uint64_t)&sa, 0) != 0)
+            _exit(3);
+        g_usc_sig_seen = 0;
+
+        uint64_t saved_rsp;
+        int64_t kr;
+        asm volatile(
+            "mov %%rsp, %[saved]\n\t"
+            "mov %[pend], %%rsp\n\t"
+            "mov %[self], %%rdi\n\t"
+            "mov %[sig], %%rsi\n\t"
+            "mov $38, %%rax\n\t"      /* SYS_kill */
+            "int $0x80\n\t"
+            "mov %%rax, %[ret]\n\t"
+            "mov %[saved], %%rsp\n\t"
+            : [ret] "=&a"(kr), [saved] "=&r"(saved_rsp)
+            : [pend] "r"(B + 0x70UL),
+              [self] "r"((int64_t)getpid()),
+              [sig] "r"((int64_t)SIGUSR1)
+            : "rdi", "rsi", "memory", "cc");
+
+        int err = 0;
+        if (kr != 0) err = 4;
+        if (g_usc_sig_seen != 1) err = 5;
+        /* frame 覆盖 [B-96, B+104)：两侧哨兵都必须已被改写。 */
+        int lo_intact = 1, hi_intact = 1;
+        for (int i = 0; i < FRAME_LO; i++)
+            if (below[i] != SENT_LO) { lo_intact = 0; break; }
+        for (int i = 0; i < FRAME_HI; i++)
+            if (above[i] != SENT_HI) { hi_intact = 0; break; }
+        if (lo_intact) err = 6;
+        if (hi_intact) err = 7;
+        _exit(err);
+    }
+
+    int st = 0;
+    int64_t waited = waitpid(pid, &st, 0);
+    int parent_ok = 1;
+    for (int i = 0; i < FRAME_LO; i++)
+        if (below[i] != SENT_LO) { parent_ok = 0; break; }
+    for (int i = 0; i < FRAME_HI; i++)
+        if (above[i] != SENT_HI) { parent_ok = 0; break; }
+    CHECKF(waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0 && parent_ok,
+           name,
+           "child resumed after sigreturn; frame rewrote both sides; parent intact",
+           "want waited==pid && exit 0 && parent intact, waited=%ld status=%#x parent_ok=%d",
+           (long)waited, st, parent_ok);
+}
+#endif /* __x86_64__ */
+
