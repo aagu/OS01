@@ -38,6 +38,8 @@
 #include <memory/user_resident.h>
 #include <memory/user_vm_range.h>
 #include <memory/user_vm_fault.h>
+#include <memory/user_vm_cow.h>
+#include <memory/user_vm_heap.h>
 #include <arch/aarch64/user_elf.h>     /* aarch64_elf_clean_code_page / sync_icache */
 #include <arch/aarch64/user_vm_leaf.h>    /* leaf adapter (arch_user_vm_*) */
 #include <arch/aarch64/user_vm_policy.h>  /* this TU's policy API */
@@ -320,11 +322,21 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
         leaf.flags != (VM_USER_RO | VM_NO_EXEC))
         return -EFAULT;
 
-    uint16_t refs = page_cow_refs(r->pa);
-    if (refs == 0)
+    struct user_resident_leaf old_leaf = {
+        .va = r->va,
+        .pa = r->pa,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT,
+        .owner = USER_RESIDENT_COW,
+    };
+    struct user_vm_cow staged;
+    int crc = user_vm_cow_prepare(&old_leaf, &staged);
+    if (crc == -EINVAL)
         arch_user_vm_invariant("shared record without a reference");
+    if (crc != 0)
+        return crc;
 
-    if (refs == 1) {
+    if (staged.new_pa == 0) {
         uint64_t old_pa = 0;
         uint32_t old_vm = 0;
         int rc = arch_vmm_update_4k(root, r->pa, r->va,
@@ -334,21 +346,17 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
             old_vm != (VM_USER_RO | VM_NO_EXEC))
             arch_user_vm_invariant("cow upgrade mismatch");
 
-        if (user_resident_cow_keep(r->pa) < 0)
+        if (user_vm_cow_finish(&staged) < 0)
             arch_user_vm_invariant("cow unique release mismatch");
         r->share = USER_VM_PAGE_PRIVATE;
         return 0;
     }
 
-    uint64_t new_pa = alloc_4k_page();
-    if (!new_pa)
-        return -ENOMEM;
-    memcpy(Phy_To_Virt(new_pa), Phy_To_Virt(r->pa), PAGE_4K_SIZE);
-
     uint64_t old_pa = r->pa;
+    uint64_t new_pa = staged.new_pa;
     int rc = arch_user_vm_replace_cow(root, r->va, old_pa, new_pa);
     if (rc != 0) {
-        free_4k_page(new_pa);
+        user_vm_cow_cancel(&staged);
         return (rc == -ENOMEM) ? -ENOMEM : -EFAULT;
     }
 
@@ -356,17 +364,7 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
     aarch64_user_runtime_test_cow_barrier(r->va, old_pa);
 #endif
 
-    /* Release the old PA only after the leaf swap and TLB invalidation
-     * have completed; if a concurrent owner dropped its reference first,
-     * this is the last reference and we free old_pa here. */
-    struct user_resident_leaf old_leaf = {
-        .va    = r->va,
-        .pa    = old_pa,
-        .span  = USER_RESIDENT_SPAN_4K,
-        .state = USER_RESIDENT_PRESENT,
-        .owner = USER_RESIDENT_COW,
-    };
-    if (user_resident_release(&old_leaf, NULL) < 0)
+    if (user_vm_cow_finish(&staged) < 0)
         arch_user_vm_invariant("cow copy release mismatch");
 #ifdef AARCH64_USER_RUNTIME_TEST
     if (!pmm_4k_page_allocated(old_pa))
@@ -648,73 +646,124 @@ void user_vm_destroy(mm_t *mm)
 
 /* ── brk ───────────────────────────────────────────────────────── */
 
+struct a64_heap_ctx {
+    mm_t *mm;
+    uint64_t *root;
+};
+
+static int a64_heap_query_tail(void *ctxp, uint64_t tail_va,
+                               struct user_resident_leaf *leaf_out,
+                               bool *present_out)
+{
+    struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
+    user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
+    if (!tail) {
+        *present_out = false;
+        return 0;
+    }
+    struct user_vm_leaf leaf;
+    if (arch_user_vm_query(ctx->root, tail->va, &leaf) != 0 ||
+        leaf.state != USER_VM_PRESENT || leaf.pa != tail->pa)
+        return -EFAULT;
+    *present_out = true;
+    *leaf_out = (struct user_resident_leaf){
+        .va = tail->va,
+        .pa = tail->pa,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT,
+        .owner = (tail->share == USER_VM_PAGE_SHARED)
+               ? USER_RESIDENT_COW
+               : USER_RESIDENT_EXCLUSIVE,
+    };
+    return 0;
+}
+
+static int a64_heap_install_tail_cow(void *ctxp, uint64_t tail_va,
+                                     const struct user_vm_cow *staged)
+{
+    struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
+    user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
+    if (!tail || tail->share != USER_VM_PAGE_SHARED ||
+        !(tail->logical & VM_WRITE))
+        return -EFAULT;
+
+    if (staged->new_pa == 0) {
+        uint64_t old_pa = 0;
+        uint32_t old_vm = 0;
+        int rc = arch_vmm_update_4k(ctx->root, tail->pa, tail->va,
+                                    VM_USER_RW | VM_NO_EXEC,
+                                    &old_pa, &old_vm);
+        if (rc != 0 || old_pa != tail->pa ||
+            old_vm != (VM_USER_RO | VM_NO_EXEC))
+            arch_user_vm_invariant("brk cow upgrade mismatch");
+    } else {
+        int rc = arch_user_vm_replace_cow(ctx->root, tail->va,
+                                          staged->old.pa, staged->new_pa);
+        if (rc != 0)
+            return (rc == -ENOMEM) ? -ENOMEM : -EFAULT;
+        tail->pa = staged->new_pa;
+    }
+    tail->share = USER_VM_PAGE_PRIVATE;
+    return 0;
+}
+
+static void a64_heap_zero_tail_bytes(void *ctxp, uint64_t tail_va,
+                                     uint64_t keep_bytes)
+{
+    struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
+    user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
+    if (!tail)
+        return;
+    resident_verify(ctx->mm, ctx->root, tail);
+    memset((unsigned char *)Phy_To_Virt(tail->pa) + keep_bytes, 0,
+           (size_t)((uint64_t)PAGE_4K_SIZE - keep_bytes));
+}
+
+static void a64_heap_withdraw_suffix(void *ctxp, uint64_t drop_start,
+                                     uint64_t drop_end)
+{
+    struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
+    list_t *p = ctx->mm->resident_list.next;
+    while (p) {
+        list_t *next = p->next;
+        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
+        if (r->va >= drop_start && r->va < drop_end)
+            resident_remove_leaf(ctx->mm, r, ctx->root);
+        p = next;
+    }
+}
+
+static void a64_heap_invariant_fail(void *ctxp, const char *reason)
+{
+    (void)ctxp;
+    arch_user_vm_invariant(reason);
+}
+
+static const struct user_vm_heap_ops a64_heap_ops = {
+    .mode = USER_VM_DEMAND,
+    .heap_limit = USER_VM_HEAP_LIMIT,
+    .vma_end_page_aligned = true,
+    .query_tail = a64_heap_query_tail,
+    .install_tail_cow = a64_heap_install_tail_cow,
+    .zero_tail_bytes = a64_heap_zero_tail_bytes,
+    .withdraw_suffix = a64_heap_withdraw_suffix,
+    .invariant_fail = a64_heap_invariant_fail,
+};
+
 int64_t user_vm_brk(mm_t *mm, uint64_t addr)
 {
     if (!mm || mm->start_brk == 0)
         return -ENOMEM;
 
-    uint64_t old_end = mm->end_brk;
-    if (addr == 0)
-        return (int64_t)old_end;
-    if (addr < mm->start_brk)
-        return -EINVAL;
-    if (addr > USER_VM_HEAP_LIMIT)
-        return -ENOMEM;
-    if (addr == old_end)
-        return (int64_t)addr;
-
-    vma_t *heap = vm_area_find_heap(mm);
-    if (!heap)
-        return -ENOMEM;
-
-    if (addr > old_end) {
-        /* Growth commits metadata only; pages appear on demand. */
-        mm->end_brk  = addr;
-        heap->vm_end = page_align_up(addr);
-        return (int64_t)addr;
-    }
-
-    /* Shrink.  Pages wholly outside the new aligned boundary are
-     * released; the page containing an unaligned break keeps its PA
-     * and has its tail zeroed through the direct-map alias. */
-    uint64_t aligned_new = page_align_up(addr);
-    uint64_t aligned_old = page_align_up(old_end);
-    uint64_t *root = aarch64_user_vm_root_va(mm);
-
-    /* The retained tail must be exclusively ours before it is zeroed:
-     * writing a shared page would corrupt the peer.  This is the first
-     * fallible step and it runs BEFORE the break, any released page or
-     * the tail bytes change; failure leaves the whole shrink undone. */
-    user_vm_page_t *tail = NULL;
-    if (addr != aligned_new) {
-        tail = resident_lookup(mm, aligned_new - (uint64_t)PAGE_4K_SIZE);
-        if (tail && tail->share == USER_VM_PAGE_SHARED) {
-            int prc = cow_private_page(mm, tail, root);
-            if (prc)
-                return prc;
-        }
-    }
-
-    list_t *p = mm->resident_list.next;
-    while (p) {
-        list_t *next = p->next;
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        if (r->va >= aligned_new && r->va < aligned_old)
-            resident_remove_leaf(mm, r, root);
-        p = next;
-    }
-
-    if (tail) {
-        resident_verify(mm, root, tail);
-        size_t off = (size_t)(addr -
-                              (aligned_new - (uint64_t)PAGE_4K_SIZE));
-        memset((unsigned char *)Phy_To_Virt(tail->pa) + off, 0,
-               (size_t)((uint64_t)PAGE_4K_SIZE - off));
-    }
-
-    mm->end_brk  = addr;
-    heap->vm_end = aligned_new;
-    return (int64_t)addr;
+    uint64_t res = 0;
+    struct a64_heap_ctx ctx = {
+        .mm = mm,
+        .root = aarch64_user_vm_root_va(mm),
+    };
+    int rc = user_vm_heap_resize(mm, addr, &res, &a64_heap_ops, &ctx);
+    if (rc != 0)
+        return rc;
+    return (int64_t)res;
 }
 
 /* ── Shared VMA range edit callbacks ───────────────────────────── */
@@ -1442,8 +1491,7 @@ static void staged_rollback(uint64_t *root, list_t *head)
 
 struct copy_cow_stage {
     user_vm_page_t *rec;
-    uint64_t        old_pa;
-    uint64_t        new_pa;   /* 0: unique-reference same-PA upgrade */
+    struct user_vm_cow cow;
 };
 
 static int user_vm_validate_copy_range(mm_t *mm, uint64_t addr, size_t len,
@@ -1561,20 +1609,21 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             goto fail;
         }
 
-        uint16_t refs = page_cow_refs(r->pa);
-        if (refs == 0)
+        struct user_resident_leaf old_leaf = {
+            .va = r->va,
+            .pa = r->pa,
+            .span = USER_RESIDENT_SPAN_4K,
+            .state = USER_RESIDENT_PRESENT,
+            .owner = USER_RESIDENT_COW,
+        };
+        int crc = user_vm_cow_prepare(&old_leaf, &cow[ncow].cow);
+        if (crc == -EINVAL)
             arch_user_vm_invariant("copy COW without a reference");
-
-        uint64_t new_pa = 0;
-        if (refs > 1) {
-            new_pa = alloc_4k_page();
-            if (!new_pa) {
-                rc = -ENOMEM;
-                goto fail;
-            }
-            memcpy(Phy_To_Virt(new_pa), Phy_To_Virt(r->pa), PAGE_4K_SIZE);
+        if (crc != 0) {
+            rc = crc;
+            goto fail;
         }
-        cow[ncow++] = (struct copy_cow_stage){ r, r->pa, new_pa };
+        cow[ncow++].rec = r;
     }
 
     /* Pass 3 — create the absent pages on the rollback chain
@@ -1610,20 +1659,14 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
     for (size_t i = 0; i < ncow; i++) {
         user_vm_page_t *r = cow[i].rec;
 
-        if (cow[i].new_pa) {
-            if (arch_user_vm_replace_cow(root, r->va, cow[i].old_pa,
-                                         cow[i].new_pa) != 0)
+        if (cow[i].cow.new_pa) {
+            if (arch_user_vm_replace_cow(root, r->va, cow[i].cow.old.pa,
+                                         cow[i].cow.new_pa) != 0)
                 arch_user_vm_invariant("copy replace mismatch");
-            struct user_resident_leaf old_leaf = {
-                .va    = r->va,
-                .pa    = cow[i].old_pa,
-                .span  = USER_RESIDENT_SPAN_4K,
-                .state = USER_RESIDENT_PRESENT,
-                .owner = USER_RESIDENT_COW,
-            };
-            if (user_resident_release(&old_leaf, NULL) < 0)
+            uint64_t new_pa = cow[i].cow.new_pa;
+            if (user_vm_cow_finish(&cow[i].cow) < 0)
                 arch_user_vm_invariant("copy replace release mismatch");
-            r->pa = cow[i].new_pa;
+            r->pa = new_pa;
             r->share = USER_VM_PAGE_PRIVATE;
         } else {
             uint64_t old_pa = 0;
@@ -1634,7 +1677,7 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
                 old_pa != r->pa ||
                 old_vm != (VM_USER_RO | VM_NO_EXEC))
                 arch_user_vm_invariant("copy upgrade mismatch");
-            if (user_resident_cow_keep(r->pa) < 0)
+            if (user_vm_cow_finish(&cow[i].cow) < 0)
                 arch_user_vm_invariant("copy unique release mismatch");
             r->share = USER_VM_PAGE_PRIVATE;
         }
@@ -1658,8 +1701,7 @@ fail:
     /* Free only this call's preallocated copies and temporary leaves;
      * the original COW leaves and counts are exactly as they were. */
     for (size_t i = 0; i < ncow; i++)
-        if (cow[i].new_pa)
-            free_4k_page(cow[i].new_pa);
+        user_vm_cow_cancel(&cow[i].cow);
     staged_rollback(root, &staged);
     kfree(cow);
     return rc;

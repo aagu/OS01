@@ -345,3 +345,10 @@ int x86_vmm_prepare_4k_range(uint64_t *root, uint64_t start, uint64_t end)
     (void)root; (void)start; (void)end;
     return 0;
 }
+
+struct shared_backing;
+struct vfs_node;
+__attribute__((weak)) int shared_backing_page(struct shared_backing *b, uint64_t idx, uint64_t *pa) { (void)b; (void)idx; (void)pa; return -EFAULT; }
+__attribute__((weak)) int shared_backing_create_anon(struct shared_backing **o) { (void)o; return -ENOMEM; }
+__attribute__((weak)) int shared_backing_open_file(struct vfs_node *n, struct shared_backing **o) { (void)n; (void)o; return -EOPNOTSUPP; }
+__attribute__((weak)) int vfs_read(struct vfs_node *n, uint64_t o, uint64_t s, void *b) { (void)n; (void)o; (void)s; (void)b; return -EIO; }

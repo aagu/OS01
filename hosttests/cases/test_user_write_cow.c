@@ -1022,6 +1022,41 @@ static void test_replace_cow_order(void)
     assert_eq(orig_pte, uw_find_mapping(0x402000)->pte);
 }
 
+static void test_prepare_batch_unique_first_last_oom_no_side_effects(void)
+{
+    TEST_SUITE("prepare_user_write_range — unique first + last OOM leaves first COW");
+
+    uw_stubs_reset();
+    memset(&fixture_mm, 0, sizeof(fixture_mm));
+    list_init(&fixture_mm.vma_list);
+    fixture_mm.pgdir = fixture_pgd;
+    fixture_mm.mmap_base = 0x40000000UL;
+    uw_set_current(&fixture_mm, PROD_ADDR_LIMIT);
+
+    uint64_t va1 = 0x404000UL;
+    uint64_t va2 = va1 + 0x1000;
+    build_anon_vma(va1, va2 + 0x1000);
+    uint64_t p1 = commit_leaf(va1, PAGE_USER_PTE);
+    uint64_t p2 = commit_leaf(va2, PAGE_USER_PTE);
+    mark_cow(va1, 1);
+    mark_cow(va2, 2);
+
+    uint64_t pte1_before = uw_find_mapping(va1)->pte;
+    uint64_t pte2_before = uw_find_mapping(va2)->pte;
+    int frees_before = uw_state.total_frees;
+    int puts_before = uw_state.total_cow_puts;
+
+    uw_state.inject_alloc_fail_at = uw_state.total_allocs + 1;
+    assert_eq(-ENOMEM, prepare_user_write_range(&fixture_mm, va1, 0x2000));
+
+    assert_eq(pte1_before, uw_find_mapping(va1)->pte);
+    assert_eq(pte2_before, uw_find_mapping(va2)->pte);
+    assert_eq(1, (int)uw_find_page(p1)->cow_refs);
+    assert_eq(2, (int)uw_find_page(p2)->cow_refs);
+    assert_eq(frees_before, uw_state.total_frees);
+    assert_eq(puts_before, uw_state.total_cow_puts);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_staging_oom_and_non_cow_fast_path, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_begin_end_owns_lock, mock_reset_all, NULL),
@@ -1050,6 +1085,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_ft_res_no_callback_on_success, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_ft_res_no_callback_with_null_on_fault, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_replace_cow_order, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_prepare_batch_unique_first_last_oom_no_side_effects, mock_reset_all, NULL),
 TEST_LIST_END
 
 int main(void)

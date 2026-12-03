@@ -292,6 +292,21 @@ $(TEST_BLD)/user_vm_fault_lifecycle_production.o: $(TESTS_DIR)/kernel/memory/use
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/user_vm_cow_lifecycle_production.o: $(TESTS_DIR)/kernel/memory/user_vm_cow.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_cow.h \
+		$(TESTS_DIR)/kernel/include/memory/user_resident.h \
+		$(TEST_MOCK)/lifecycle/lifecycle_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/user_vm_heap_lifecycle_production.o: $(TESTS_DIR)/kernel/memory/user_vm_heap.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_heap.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_cow.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TEST_MOCK)/lifecycle/lifecycle_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) -c $< -o $@
+
 # mm_alloc moved out of vma.c (aarch64 M4 user-mm plan Task 1) — the
 # lifecycle suite links the production mm.c object so the mm_t lifecycle
 # stays covered by the same harness.
@@ -320,6 +335,8 @@ $(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lif
 		$(TEST_BLD)/vm_area_lifecycle_production.o \
 		$(TEST_BLD)/user_vm_range_lifecycle_production.o \
 		$(TEST_BLD)/user_vm_fault_lifecycle_production.o \
+		$(TEST_BLD)/user_vm_cow_lifecycle_production.o \
+		$(TEST_BLD)/user_vm_heap_lifecycle_production.o \
 		$(TEST_BLD)/mm_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/lifecycle_stubs.o
@@ -354,6 +371,29 @@ $(TEST_BLD)/vm_area_fork_user_map_production.o: $(TESTS_DIR)/kernel/memory/vm_ar
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FORK_USER_MAP_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/user_vm_fault_fork_user_map_production.o: $(TESTS_DIR)/kernel/memory/user_vm_fault.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_range.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TEST_MOCK)/fork_user_map/fork_user_map_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FORK_USER_MAP_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/user_vm_cow_fork_user_map_production.o: $(TESTS_DIR)/kernel/memory/user_vm_cow.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_cow.h \
+		$(TESTS_DIR)/kernel/include/memory/user_resident.h \
+		$(TEST_MOCK)/fork_user_map/fork_user_map_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FORK_USER_MAP_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/user_vm_heap_fork_user_map_production.o: $(TESTS_DIR)/kernel/memory/user_vm_heap.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_heap.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_cow.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TEST_MOCK)/fork_user_map/fork_user_map_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FORK_USER_MAP_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/mm_fork_user_map_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
 		$(TESTS_DIR)/kernel/include/memory/mm.h \
 		$(TEST_MOCK)/fork_user_map/fork_user_map_runtime.h
@@ -375,6 +415,9 @@ $(TEST_BLD)/test_fork_user_map.elf: $(TEST_BLD)/test_fork_user_map.o \
 		$(TEST_BLD)/brk_fork_user_map_production.o \
 		$(TEST_BLD)/vma_fork_user_map_production.o \
 		$(TEST_BLD)/vm_area_fork_user_map_production.o \
+		$(TEST_BLD)/user_vm_fault_fork_user_map_production.o \
+		$(TEST_BLD)/user_vm_cow_fork_user_map_production.o \
+		$(TEST_BLD)/user_vm_heap_fork_user_map_production.o \
 		$(TEST_BLD)/mm_fork_user_map_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/fork_user_map_stubs.o

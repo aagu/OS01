@@ -308,5 +308,6 @@ __attribute__((weak)) void shared_backing_mark_dirty(struct shared_backing *b, u
 __attribute__((weak)) int shared_backing_page(struct shared_backing *b, uint64_t idx, uint64_t *pa) { (void)b; (void)idx; (void)pa; return -EFAULT; }
 __attribute__((weak)) bool shared_backing_confirm_page(struct shared_backing *b, uint64_t idx, uint64_t pa, bool d) { (void)b; (void)idx; (void)pa; (void)d; return false; }
 __attribute__((weak)) int shared_backing_writeback_range(struct shared_backing *b, uint64_t s, uint64_t e) { (void)b; (void)s; (void)e; return 0; }
+__attribute__((weak)) int vfs_read(struct vfs_node *n, uint64_t o, uint64_t s, void *b) { (void)n; (void)o; (void)s; (void)b; return -EIO; }
 
 

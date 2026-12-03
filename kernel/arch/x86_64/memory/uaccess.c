@@ -29,6 +29,7 @@
 #include <sched/task.h>       // current, fault_jmp, fault_cleanup, fault_cleanup_arg, addr_limit
 #include <memory/memory.h>     // Phy_To_Virt
 #include <memory/user_vm_fault.h>
+#include <memory/user_vm_cow.h>
 #include <memory/vma.h>        // vma_t, VMA_* logical flags
 #include <memory/shared_backing.h>
 #include <arch/x86_64/vma.h>   // fork_vma_copy
@@ -242,8 +243,7 @@ bool syscall_check_user_range(uint64_t addr, uint64_t len, bool writable)
 typedef struct {
     uint64_t *pte;
     uint64_t old_pte;
-    uint64_t new_phys; // zero means the final COW owner can promote in place
-    uint64_t va;
+    struct user_vm_cow cow;
 } user_write_cow_t;
 
 int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
@@ -270,57 +270,44 @@ int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
         uint64_t leaf_va = va;
         va += PAGE_4K_SIZE;
         if (!(*pte & PAGE_COW)) continue;
-        uint64_t phys = x86_pte_4k_pa(*pte);
-        uint16_t refs = page_cow_refs(phys);
-        if (refs == 0) goto rollback;
-        uint64_t new_phys = 0;
-        if (refs > 1) {
-            new_phys = alloc_4k_page();
-            if (!new_phys) { rc = -ENOMEM; goto rollback; }
-            memcpy((void *)Phy_To_Virt(new_phys),
-                   (void *)Phy_To_Virt(phys), PAGE_4K_SIZE);
+        struct user_resident_leaf leaf = {
+            .va = leaf_va,
+            .pa = x86_pte_4k_pa(*pte),
+            .span = USER_RESIDENT_SPAN_4K,
+            .state = USER_RESIDENT_PRESENT,
+            .owner = USER_RESIDENT_COW,
+        };
+        int crc = user_vm_cow_prepare(&leaf, &staged[used].cow);
+        if (crc != 0) {
+            rc = (crc == -ENOMEM) ? -ENOMEM : -EFAULT;
+            goto rollback;
         }
-        staged[used++] = (user_write_cow_t){pte, *pte, new_phys, leaf_va};
+        staged[used].pte = pte;
+        staged[used].old_pte = *pte;
+        used++;
     }
 
     // Replace the leaves first — no COW ref is touched yet, so an
     // owner on another CPU still sees a consistent refcount while
     // the stale translations die.
     for (size_t i = 0; i < used; ++i) {
-        uint64_t old_phys = x86_pte_4k_pa(staged[i].old_pte);
-        uint64_t phys = staged[i].new_phys ? staged[i].new_phys : old_phys;
+        uint64_t old_phys = staged[i].cow.old.pa;
+        uint64_t phys = staged[i].cow.new_pa ? staged[i].cow.new_pa : old_phys;
         uint64_t flags = (x86_pte_4k_flags(staged[i].old_pte) & ~PAGE_COW) |
                          PAGE_WRITE;
         *staged[i].pte = x86_pte_4k_make(phys, flags);
     }
-    // The active root is single-task owned: a local CR3 reload is
-    // the complete sync.  The COW put runs only after the sync so
-    // another owner's reference is visible until then; the last
-    // holder frees the PA after the flush (unmap/TLB ownership
-    // plan — a freed PA is never reachable through a stale TLB).
     flush_tlb();
     for (size_t i = 0; i < used; ++i) {
-        uint64_t old_phys = x86_pte_4k_pa(staged[i].old_pte);
-        if (staged[i].new_phys) {
-            struct user_resident_leaf old_leaf = {
-                .va    = staged[i].va,
-                .pa    = old_phys,
-                .span  = USER_RESIDENT_SPAN_4K,
-                .state = USER_RESIDENT_PRESENT,
-                .owner = USER_RESIDENT_COW,
-            };
-            x86_user_resident_finish(&old_leaf);
-        } else {
-            if (user_resident_cow_keep(old_phys) < 0)
-                x86_user_resident_invariant("uaccess cow_keep failed");
-        }
+        if (user_vm_cow_finish(&staged[i].cow) < 0)
+            x86_user_resident_invariant("uaccess cow finish failed");
     }
     kfree(staged);
     return 0;
 
 rollback:
     for (size_t i = 0; i < used; ++i)
-        if (staged[i].new_phys) free_4k_page(staged[i].new_phys);
+        user_vm_cow_cancel(&staged[i].cow);
     kfree(staged);
     return rc;
 }

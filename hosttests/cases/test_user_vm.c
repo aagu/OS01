@@ -3836,6 +3836,40 @@ TEST_FUNC(test_readonly_backing_write_fault_refused)
     destroy_mm(mm);
 }
 
+TEST_FUNC(test_prepare_copy_unique_first_last_oom_no_side_effects)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    assert_eq((int64_t)BASE,
+              test_mmap_call(mm, 0, 2 * PAGE_4K_SIZE, PROT_RW,
+                             MAP_ANON_PRIVATE));
+    assert_eq(0, user_vm_fault(mm, BASE, true));
+    assert_eq(0, user_vm_fault(mm, BASE + PAGE_4K_SIZE, true));
+
+    user_vm_page_t *r1 = make_shared_page(mm, BASE, 1, VM_USER_RW | VM_NO_EXEC);
+    user_vm_page_t *r2 = make_shared_page(mm, BASE + PAGE_4K_SIZE, 2,
+                                          VM_USER_RW | VM_NO_EXEC);
+    uint64_t pa1 = r1->pa;
+    uint64_t pa2 = r2->pa;
+
+    user_vm_test_fail_page_after(0);
+    assert_eq(-ENOMEM, user_vm_prepare_copy(mm, BASE, 2 * PAGE_4K_SIZE, true));
+
+    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r1->share);
+    assert_eq(pa1, r1->pa);
+    assert_eq(1, user_vm_test_cow_refs(pa1));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), user_vm_test_leaf_vm(BASE));
+
+    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r2->share);
+    assert_eq(pa2, r2->pa);
+    assert_eq(2, user_vm_test_cow_refs(pa2));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+              user_vm_test_leaf_vm(BASE + PAGE_4K_SIZE));
+
+    user_vm_test_set_cow_refs(pa2, 1);
+    destroy_mm(mm);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
@@ -3912,6 +3946,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_sparse_munmap_and_mprotect_across_large_hole),
     TEST_ENTRY(test_private_fault_offset_alignment_and_overflow),
     TEST_ENTRY(test_readonly_backing_write_fault_refused),
+    TEST_ENTRY(test_prepare_copy_unique_first_last_oom_no_side_effects),
 TEST_LIST_END
 
 int main(void)

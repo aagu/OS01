@@ -25,6 +25,7 @@
 #include <memory/slab.h>
 #include <memory/shared_backing.h>
 #include <memory/user_vm_fault.h>
+#include <memory/user_vm_cow.h>
 #include <driver/serial.h>
 #include <errno.h>
 #include <uapi/syscall.h>
@@ -595,49 +596,30 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					    x86_pte_4k_flags(*upte) |
 					    PAGE_WRITE;
 					new_flags &= ~(uint64_t)PAGE_COW;
-					uint16_t cow_refs =
-					    page_cow_refs(old_phys);
-					if (cow_refs == 0)
+					struct user_resident_leaf old_leaf = {
+						.va    = cr2 & PAGE_4K_MASK,
+						.pa    = old_phys,
+						.span  = USER_RESIDENT_SPAN_4K,
+						.state = USER_RESIDENT_PRESENT,
+						.owner = USER_RESIDENT_COW,
+					};
+					struct user_vm_cow staged;
+					int crc = user_vm_cow_prepare(&old_leaf,
+					                              &staged);
+					if (crc == -EINVAL)
 						x86_user_resident_invariant("trap cow: zero refs");
-					bool privatized = cow_refs > 1;
-					if (privatized) {
-						uint64_t nphys =
-						    alloc_4k_page();
-						if (!nphys) {
-							kill_current_user_task(
-							    regs, SIGSEGV);
-							return;
-						}
-						memcpy(
-						    (void *)Phy_To_Virt(nphys),
-						    (void *)Phy_To_Virt(old_phys),
-						    PAGE_4K_SIZE);
-						*upte = nphys | new_flags;
-					} else {
-						/* In-place upgrade: the leaf
-						 * keeps this PA, so the put
-						 * must NEVER free it. */
-						*upte = old_phys | new_flags;
+					if (crc != 0) {
+						kill_current_user_task(
+						    regs, SIGSEGV);
+						return;
 					}
+					uint64_t dst_phys = staged.new_pa
+					                  ? staged.new_pa
+					                  : old_phys;
+					*upte = dst_phys | new_flags;
 					flush_tlb();
-					/* The put runs after the sync so
-					 * another owner's reference is
-					 * visible until then; only the
-					 * privatized leaf's OLD PA is
-					 * released after the flush. */
-					if (privatized) {
-						struct user_resident_leaf old_leaf = {
-							.va    = cr2 & PAGE_4K_MASK,
-							.pa    = old_phys,
-							.span  = USER_RESIDENT_SPAN_4K,
-							.state = USER_RESIDENT_PRESENT,
-							.owner = USER_RESIDENT_COW,
-						};
-						x86_user_resident_finish(&old_leaf);
-					} else {
-						if (user_resident_cow_keep(old_phys) < 0)
-							x86_user_resident_invariant("trap cow_keep failed");
-					}
+					if (user_vm_cow_finish(&staged) < 0)
+						x86_user_resident_invariant("trap cow_finish failed");
 					return;
 				}
 			}
@@ -705,54 +687,38 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 				}
 
 				uint64_t old_phys = x86_pte_4k_pa(*pte);
-				uint64_t new_phys = 0;
-				int resolved = 0;
-				uint16_t cow_refs = page_cow_refs(old_phys);
-				if (cow_refs == 0)
+				struct user_resident_leaf old_leaf = {
+					.va    = cr2 & PAGE_4K_MASK,
+					.pa    = old_phys,
+					.span  = USER_RESIDENT_SPAN_4K,
+					.state = USER_RESIDENT_PRESENT,
+					.owner = USER_RESIDENT_COW,
+				};
+				struct user_vm_cow staged;
+				int crc = user_vm_cow_prepare(&old_leaf,
+				                              &staged);
+				if (crc == -EINVAL)
 					x86_user_resident_invariant("trap vma cow: zero refs");
-				bool privatized = cow_refs > 1;
-				if (privatized) {
-					new_phys = alloc_4k_page();
-					if (!new_phys) {
-						if (heap_vma)
-							spin_unlock_irqrestore(
-							    &t->mm->lock,
-							    lock_flags);
-						kill_current_user_task(regs, SIGSEGV);
-						return;
-					}
-					memcpy((void *)Phy_To_Virt(new_phys),
-					       (void *)Phy_To_Virt(old_phys),
-					       PAGE_4K_SIZE);
-					*pte = x86_pte_4k_make(new_phys, x86_vma_pte_flags(vma->vm_flags));
-					resolved = 1;
-				} else {
-					/* In-place upgrade: the leaf keeps
-					 * this PA — put without free. */
-					*pte = x86_pte_4k_make(old_phys, x86_vma_pte_flags(vma->vm_flags));
-					resolved = 1;
+				if (crc != 0) {
+					if (heap_vma)
+						spin_unlock_irqrestore(
+						    &t->mm->lock,
+						    lock_flags);
+					kill_current_user_task(regs, SIGSEGV);
+					return;
 				}
+				uint64_t dst_phys = staged.new_pa
+				                  ? staged.new_pa
+				                  : old_phys;
+				*pte = x86_pte_4k_make(
+				    dst_phys, x86_vma_pte_flags(vma->vm_flags));
 
 				if (heap_vma)
 					spin_unlock_irqrestore(
 					    &t->mm->lock, lock_flags);
-				if (resolved)
-					flush_tlb();
-				/* The put runs after the sync (see the
-				 * no-VMA branch above). */
-				if (privatized) {
-					struct user_resident_leaf old_leaf = {
-						.va    = cr2 & PAGE_4K_MASK,
-						.pa    = old_phys,
-						.span  = USER_RESIDENT_SPAN_4K,
-						.state = USER_RESIDENT_PRESENT,
-						.owner = USER_RESIDENT_COW,
-					};
-					x86_user_resident_finish(&old_leaf);
-				} else {
-					if (user_resident_cow_keep(old_phys) < 0)
-						x86_user_resident_invariant("trap vma cow_keep failed");
-				}
+				flush_tlb();
+				if (user_vm_cow_finish(&staged) < 0)
+					x86_user_resident_invariant("trap vma cow_finish failed");
 				return;
 			}
 		}
