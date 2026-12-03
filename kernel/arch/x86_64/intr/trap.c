@@ -744,9 +744,13 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			}
 
 			uint64_t page_va = cr2 & PAGE_4K_MASK;
+			/* The heap and the stack are committed eagerly: an
+			 * absent leaf in either range is a fault, never a
+			 * demand allocation. */
 			enum user_vm_commit_mode mode =
-			    (vma->vm_flags & VMA_HEAP) ? USER_VM_EAGER
-			                               : USER_VM_DEMAND;
+			    (vma->vm_flags & (VMA_HEAP | VMA_STACK))
+			        ? USER_VM_EAGER
+			        : USER_VM_DEMAND;
 			enum user_vm_access access =
 			    (error_code & 0x02) ? USER_VM_ACCESS_WRITE :
 			    ((error_code & 0x10) ? USER_VM_ACCESS_EXEC :

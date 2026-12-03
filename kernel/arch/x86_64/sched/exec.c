@@ -35,6 +35,7 @@
 #include <kernel.h>
 #include <arch/x86_64/vmm.h>
 #include <arch/x86_64/vma.h>
+#include <arch/x86_64/user_stack.h>
 #include <selftest/exec.h>
 
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR / stack window
@@ -153,7 +154,7 @@ static int setup_user_stack_check_capacity(char *const argv[], char *const envp[
      * a new public macro, which is out of scope for this fix. */
 #define X86_EXEC_MAX_AUXV_PAIRS 9U
 
-    const size_t user_stack_size = 0x200000UL - 16;
+    const size_t user_stack_size = X86_USER_STACK_SIZE - 16;
     const size_t meta_overhead =
         (size_t)(argc + envc + 3) * 8 +           /* argc + argv + envp ptrs */
         16 + 16 + X86_EXEC_MAX_AUXV_PAIRS * 16 +  /* AT_RANDOM + AT_PLATFORM + auxv + pad */
@@ -171,34 +172,61 @@ static int setup_user_stack_check_capacity(char *const argv[], char *const envp[
  * setup_user_stack_check_capacity() for the per-string + total-byte +
  * stack-fit contract (P1-4).
  *
- * Returns 0 on success, -1 if AT_RANDOM STRONG-only entropy is
- * unavailable (rejects WEAK/NONE per spec §6, AAGU-5 §交付物 3).
- * Stack layout itself stays infallible — -1 sources ONLY from AT_RANDOM. */
-static int setup_user_stack(uint8_t *kstack, uint64_t stack_base,
+ * Every destination byte goes through the caller's bounded writer, so
+ * the builder never forms a pointer into the user stack and never needs
+ * a stack-sized kernel scratch image.  The three outputs are published
+ * only after every write landed.
+ *
+ * Returns 0 on success, -EAGAIN when the builder scratch or AT_RANDOM
+ * STRONG-only entropy is unavailable (rejects WEAK/NONE per spec §6,
+ * AAGU-5 §交付物 3), and -EFAULT when the writer refuses a destination
+ * page. */
+typedef int (*user_stack_write_fn)(void *ctx, uint64_t dst,
+                                   const void *src, size_t len);
+
+/* One word through the caller's writer: the value travels by value, so
+ * no pointer into the user stack is ever taken. */
+static int stack_put_word(user_stack_write_fn write, void *ctx,
+                          uint64_t dst, uint64_t value)
+{
+    return write(ctx, dst, &value, sizeof(value));
+}
+
+static int setup_user_stack(user_stack_write_fn write, void *ctx,
+                            uint64_t stack_base,
                             char *const argv[], char *const envp[],
                             int s_argc, int s_envc,
                             const x86_elf_image_t *image,
                             uint64_t *out_argv_ptr, uint64_t *out_envp_ptr,
                             uint64_t *out_rsp)
 {
-#define KSTACK(va) (kstack + ((va) - stack_base))
     ASSERT(s_argc + s_envc <= STARTUP_STR_MAX);
     uint64_t *str_offset = (uint64_t *)kmalloc(STARTUP_STR_MAX * sizeof(uint64_t));
-    if (!str_offset) return -1;
+    if (!str_offset) return -EAGAIN;      /* builder scratch */
     int si = 0;
+    int rc = 0;
     uint64_t rsp = stack_base + X86_USER_STACK_SIZE - 16;
+
+#define PUT_WORD(dst, value)                             \
+    do {                                                 \
+        rc = stack_put_word(write, ctx, (dst), (value)); \
+        if (rc != 0)                                     \
+            goto fail;                                   \
+    } while (0)
 
     /* strings, descending */
     for (int i = 0; i < s_argc; i++) {
         size_t len = strlen(argv[i]) + 1;
         rsp -= len;
-        memcpy(KSTACK(rsp), argv[i], len);
+        rc = write(ctx, rsp, argv[i], len);
+        if (rc != 0) goto fail;
         str_offset[si++] = rsp;
     }
     for (int i = 0; i < s_envc; i++) {
         size_t len = strlen(envp[i]) + 1;
         rsp -= len;
-        memcpy(KSTACK(rsp), envp[i], len);
+        rc = write(ctx, rsp, envp[i], len);
+        if (rc != 0) goto fail;
         str_offset[si++] = rsp;
     }
     rsp &= ~15ULL;
@@ -223,21 +251,23 @@ static int setup_user_stack(uint8_t *kstack, uint64_t stack_base,
      * arch_random_get_strong()（纯硬件 RDSEED/RNDRRS 探测）。这样
      * qemu64+virtio-rng CI 环境下 pool 由 UEFI 种子 STRONG 而 arch 硬件
      * 无 RDSEED，AT_RANDOM 仍可工作（不误判 fail-closed）。
-     * 写入 32B（facade 契约 — spec §3.1），取前 16B 写到 KSTACK；
+     * 写入 32B（facade 契约 — spec §3.1），取前 16B 经回调写入栈；
      * 剩余 16B 立即 memset 0 不残留栈。失败时整个 setup_user_stack() 返 -1。 */
     uint8_t at_random_buf[32];
     if (!kernel_random_get_strong(at_random_buf)) {
         memset(at_random_buf, 0, 32);
         kfree(str_offset);
-        return -1;
+        return -EAGAIN;
     }
     rsp = (rsp - 16) & ~15ULL;
-    memcpy(KSTACK(rsp), at_random_buf, 16);
-    memset(at_random_buf, 0, 32);
+    rc = write(ctx, rsp, at_random_buf, 16);
+    memset(at_random_buf, 0, 32);       /* never leave entropy behind */
+    if (rc != 0) goto fail;
     uint64_t at_random_addr = rsp;
     /* AT_PLATFORM payload（arch-neutral, NUL-terminated by facade） */
     rsp -= platform_size;
-    memcpy(KSTACK(rsp), platform_str, platform_size);
+    rc = write(ctx, rsp, platform_str, platform_size);
+    if (rc != 0) goto fail;
     uint64_t at_platform_addr = rsp;
     /* R9 BLOCKER 修正: 真 fixed + meta 公式(替换 R8 的 total_descending 简化版) */
     const bool is_pie = (image && image->is_pie);
@@ -246,73 +276,81 @@ static int setup_user_stack(uint8_t *kstack, uint64_t stack_base,
     const size_t meta  = (s_argc + s_envc + 3) * 8;
     const size_t pad   = (16 - ((fixed + meta) & 15)) & 15;
     if (pad > 0) {
+        static const uint8_t zeros[16] = {0};
         rsp -= pad;
-        memset(KSTACK(rsp), 0, pad);
+        rc = write(ctx, rsp, zeros, pad);   /* explicit fill, same callback */
+        if (rc != 0) goto fail;
     }
     /* auxv pairs (pushed descending; low->high in memory):
      * PIE: AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_BASE, AT_PAGESZ,
      *      AT_PLATFORM, AT_RANDOM, AT_NULL.
      * ET_EXEC: AT_PLATFORM, AT_RANDOM, AT_NULL. */
     rsp -= 16;
-    *(uint64_t *)KSTACK(rsp)      = AT_NULL;
-    *(uint64_t *)KSTACK(rsp + 8)  = 0;
+    PUT_WORD(rsp, AT_NULL);
+    PUT_WORD(rsp + 8, 0);
     rsp -= 16;
-    *(uint64_t *)KSTACK(rsp)      = AT_RANDOM;
-    *(uint64_t *)KSTACK(rsp + 8)  = at_random_addr;
+    PUT_WORD(rsp, AT_RANDOM);
+    PUT_WORD(rsp + 8, at_random_addr);
     rsp -= 16;
-    *(uint64_t *)KSTACK(rsp)      = AT_PLATFORM;
-    *(uint64_t *)KSTACK(rsp + 8)  = at_platform_addr;
+    PUT_WORD(rsp, AT_PLATFORM);
+    PUT_WORD(rsp + 8, at_platform_addr);
     if (is_pie) {
         rsp -= 16;
-        *(uint64_t *)KSTACK(rsp)      = AT_PAGESZ;
-        *(uint64_t *)KSTACK(rsp + 8)  = 4096ULL;
+        PUT_WORD(rsp, AT_PAGESZ);
+        PUT_WORD(rsp + 8, 4096ULL);
         rsp -= 16;
-        *(uint64_t *)KSTACK(rsp)      = AT_BASE;
+        PUT_WORD(rsp, AT_BASE);
         /* Interpreter load bias (0 for a static PIE — the auxv bytes
          * of pre-T1 images are unchanged). */
-        *(uint64_t *)KSTACK(rsp + 8)  = image->interp_base;
+        PUT_WORD(rsp + 8, image->interp_base);
         rsp -= 16;
-        *(uint64_t *)KSTACK(rsp)      = AT_ENTRY;
-        *(uint64_t *)KSTACK(rsp + 8)  = image->entry;
+        PUT_WORD(rsp, AT_ENTRY);
+        PUT_WORD(rsp + 8, image->entry);
         rsp -= 16;
-        *(uint64_t *)KSTACK(rsp)      = AT_PHNUM;
-        *(uint64_t *)KSTACK(rsp + 8)  = image->phnum;
+        PUT_WORD(rsp, AT_PHNUM);
+        PUT_WORD(rsp + 8, image->phnum);
         rsp -= 16;
-        *(uint64_t *)KSTACK(rsp)      = AT_PHENT;
-        *(uint64_t *)KSTACK(rsp + 8)  = 56ULL;
+        PUT_WORD(rsp, AT_PHENT);
+        PUT_WORD(rsp + 8, 56ULL);
         rsp -= 16;
-        *(uint64_t *)KSTACK(rsp)      = AT_PHDR;
-        *(uint64_t *)KSTACK(rsp + 8)  = image->phdr;
+        PUT_WORD(rsp, AT_PHDR);
+        PUT_WORD(rsp + 8, image->phdr);
     }
     /* 末尾 ASSERT((rsp & 0xF)==0) 自动成立: fixed + meta + pad 是 16 倍数。 */
     /* envp[] + terminator NULL (pushed descending: terminator first,
      * then entries below it — the array START is rsp after the loop) */
     rsp -= 8;
-    *(uint64_t *)KSTACK(rsp) = 0;
+    PUT_WORD(rsp, 0);
     for (int i = s_envc - 1; i >= 0; i--) {
         rsp -= 8;
-        *(uint64_t *)KSTACK(rsp) = str_offset[s_argc + i];
+        PUT_WORD(rsp, str_offset[s_argc + i]);
     }
     uint64_t envp_arr = rsp;              /* &envp[0] (== terminator slot when envc==0) */
     /* argv[] + terminator NULL */
     rsp -= 8;
-    *(uint64_t *)KSTACK(rsp) = 0;
+    PUT_WORD(rsp, 0);
     for (int i = s_argc - 1; i >= 0; i--) {
         rsp -= 8;
-        *(uint64_t *)KSTACK(rsp) = str_offset[i];
+        PUT_WORD(rsp, str_offset[i]);
     }
     uint64_t argv_arr = rsp;              /* &argv[0] (== terminator slot when argc==0) */
     /* argc */
     rsp -= 8;
-    *(uint64_t *)KSTACK(rsp) = (uint64_t)s_argc;
+    PUT_WORD(rsp, (uint64_t)s_argc);
 
     ASSERT((rsp & 0xF) == 0);
+    /* Published only after every write landed. */
     *out_argv_ptr = argv_arr;
     *out_envp_ptr = envp_arr;
     *out_rsp = rsp;
-#undef KSTACK
+#undef PUT_WORD
     kfree(str_offset);
     return 0;
+
+fail:
+#undef PUT_WORD
+    kfree(str_offset);
+    return -EFAULT;                      /* the writer refused a page */
 }
 
 // ── destroy_unpublished_user_mm ─────────────────────────────
@@ -323,15 +361,12 @@ static int setup_user_stack(uint8_t *kstack, uint64_t stack_base,
 // other CPU can have a pointer to it, so vma_free_all + free the
 // user page tables is sufficient.
 //
-// Order matters: vma_free_all walks the VMA list and unmaps the
-// 4 KiB pages tracked by each VMA.  The user stack page was
-// mapped via x86_vmm_map_2m (PMD entry, separate 2 MiB page) and
-// is NOT covered by any VMA — but vmm_free_user_map walks the
-// entire user page table and releases every leaf it finds,
-// including the stack page.  So we deliberately do NOT call
-// free_pages(stack_page) separately: vmm_free_user_map owns that
-// path.  Calling it twice would double-free the struct Page and
-// trip the PMM bitmap integrity check.
+// Order matters: vma_free_all walks the VMA list and releases the
+// VMA nodes.  The product stack's 512 resident 4 KiB leaves are
+// released by vmm_free_user_map, which walks the entire user page
+// table and takes/finishes every leaf it finds — so no caller ever
+// frees a stack page separately.  Releasing it twice would
+// double-free the page and trip the PMM bitmap integrity check.
 //
 // The caller owns the heap VMA, the stack page, and the mm itself;
 // destroy_unpublished_user_mm handles VMAs + page tables.  Caller
@@ -368,10 +403,10 @@ static void destroy_unpublished_user_mm(mm_t *mm)
 //                   (must NOT be called under task_list_lock / rq_lock —
 //                   see kernel/include/fs/file.h:140-142)
 //   - fpu_save:     tsk->fpu_save owns one malloc; release via kfree
-//   - stack_page:   mapped via x86_vmm_map_2m (PMD); released by
+//   - user stack:   512 resident 4 KiB leaves installed by
+//                   x86_user_stack_install; released by
 //                   vmm_free_user_map walking the user page table.
-//                   destroy_unpublished_user_mm owns this path — do
-//                   NOT also free_pages(stack_page).
+//                   destroy_unpublished_user_mm owns this path.
 //   - mm:           caller (this function) kfree's the struct mm
 //   - thread:       kfree(thd)
 //   - task stack:   kfree(raw_alloc)
@@ -617,52 +652,43 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
         return aslr_rc;
     }
 
-    // 6. Map the user stack page (separate 2MB page at 0x600000)
-    struct Page *stack_page = alloc_pages(ZONE_NORMAL, 1, 0);
-    if (!stack_page) {
+    // 6. Install the product user stack: 512 resident 4 KiB leaves under
+    //    one VMA_STACK node, guard page directly below left unmapped.
+    int install_rc = x86_user_stack_install(mm);
+    if (install_rc != 0) {
+        debug_task("spawn: user stack install failed (%d) for '%s'\n",
+                   install_rc, path);
         if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
         if (tsk->fpu_save) kfree(tsk->fpu_save);
         destroy_unpublished_user_mm(mm);
         kfree(mm);
         kfree(thd);
         kfree(raw_alloc);
-        return -1;
-    }
-    uint64_t stack_base = mm->start_stack;
-    int map_rc = x86_vmm_map_user_stack_2m(user_pgd, stack_page->phy_address,
-                                           stack_base);
-    if (map_rc != 0) {
-        free_pages(stack_page, 1);
-        if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
-        if (tsk->fpu_save) kfree(tsk->fpu_save);
-        destroy_unpublished_user_mm(mm);
-        kfree(mm);
-        kfree(thd);
-        kfree(raw_alloc);
-        return map_rc;
+        return install_rc;
     }
 
     // ── 6.5 Construct the SysV initial stack (argc/argv/envp/auxv) ──
-    uint8_t *kstack = (uint8_t *)Phy_To_Virt(stack_page->phy_address);
     uint64_t user_rsp = 0, user_arg_ptr = 0, user_env_ptr = 0;
-
-    if (setup_user_stack(kstack, stack_base, (char *const *)argv, NULL, s_argc, s_envc,
-                         &elf_img, &user_arg_ptr, &user_env_ptr, &user_rsp) != 0) {
-        /* AT_RANDOM STRONG-only 失败 — 清理已分配资源后返回 -EAGAIN。
+    int stack_rc = setup_user_stack(x86_user_stack_write, mm, mm->start_stack,
+                                    (char *const *)argv, NULL, s_argc, s_envc,
+                                    &elf_img, &user_arg_ptr, &user_env_ptr,
+                                    &user_rsp);
+    if (stack_rc != 0) {
+        /* -EAGAIN: builder scratch / AT_RANDOM STRONG-only entropy。
+         * -EFAULT: writer 拒绝了某个栈叶子。
          * 顺序与现有 elf_load 失败路径一致，**外加** task_list_lock
          * 已不再持锁（我们采用 staged 生命周期，task_list_insert
          * 推迟到这里之后），所以 files_unpin/files_put_file 直接
          * 调用即可——见 `kernel/include/fs/file.h:140-142`。 */
         if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
         if (tsk->fpu_save) kfree(tsk->fpu_save);
-        /* destroy_unpublished_user_mm frees the stack page via
-         * vmm_free_user_map — do NOT call free_pages(stack_page)
-         * separately (single-owner release). */
+        /* destroy_unpublished_user_mm releases every installed stack
+         * page through the root destructor — no separate page free. */
         destroy_unpublished_user_mm(mm);
         kfree(mm);
         kfree(thd);
         kfree(raw_alloc);
-        return -EAGAIN;
+        return stack_rc;
     }
 
     // 7. Set up pt_regs for iretq to ring 3
@@ -915,41 +941,29 @@ int arch_exec_prepare(task_t *tsk, const char *path,
         return aslr_rc;
     }
 
-    // 6. Map the user stack page via checked intermediate-table allocation
-    struct Page *stack_page = alloc_pages(ZONE_NORMAL, 1, 0);
-    if (!stack_page) {
+    // 6. Install the product user stack on the unpublished root
+    int install_rc = x86_user_stack_install(new_mm);
+    if (install_rc != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
         kfree(img);
-        return -ENOMEM;
-    }
-    uint64_t stack_base = new_mm->start_stack;
-    int map_rc = x86_vmm_map_user_stack_2m(new_pgd, stack_page->phy_address,
-                                           stack_base);
-    if (map_rc != 0) {
-        /* stack_page was not attached to new_pgd yet; free it explicitly
-         * while destroy_unpublished_user_mm tears down any already-allocated
-         * intermediate tables and ELF/heap mappings. */
-        free_pages(stack_page, 1);
-        destroy_unpublished_user_mm(new_mm);
-        kfree(new_mm);
-        kfree(img);
-        return map_rc;
+        return install_rc;
     }
 
     // 6.5 Construct the SysV initial stack (argc/argv/envp/auxv)
-    uint8_t *kstack = (uint8_t *)Phy_To_Virt(stack_page->phy_address);
     uint64_t user_rsp = 0, user_arg_ptr = 0, user_env_ptr = 0;
-
-    if (setup_user_stack(kstack, stack_base, (char *const *)argv, (char *const *)envp,
-                         s_argc, s_envc, &img->elf_img,
-                         &user_arg_ptr, &user_env_ptr, &user_rsp) != 0) {
-        /* stack_page is now owned by new_pgd; destroy_unpublished_user_mm
-         * frees it via vmm_free_user_map. */
+    int stack_rc = setup_user_stack(x86_user_stack_write, new_mm,
+                                    new_mm->start_stack,
+                                    (char *const *)argv, (char *const *)envp,
+                                    s_argc, s_envc, &img->elf_img,
+                                    &user_arg_ptr, &user_env_ptr, &user_rsp);
+    if (stack_rc != 0) {
+        /* Every installed stack page is released by
+         * destroy_unpublished_user_mm through the root destructor. */
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
         kfree(img);
-        return -EAGAIN;
+        return stack_rc;
     }
 
     img->new_mm = new_mm;
@@ -1016,10 +1030,21 @@ void arch_exec_finish(struct arch_exec_image *image)
 
 #ifdef OS01_SELFTEST
 /* ── selftest 专用 auxv 探针（spec 2026-09-17 §7 Layer 2）──────────
- * 在静态 2MB 镜像缓冲里构建完整初始栈（KSTACK 偏移以 X86_USER_STACK_TOP
- * =0x9FFFF0 计，缓冲必须整幅），walk auxv 并把 AT_RANDOM / AT_PLATFORM
- * 的 a_val 换算成缓冲内内核地址一并返回。仅 selftest 变体存在。 */
-static uint8_t task_selftest_stack_img[0x200000] __attribute__((aligned(16)));
+ * 走同一个 builder，但目的地换成线性测试 sink：回调按 (dst - base) 落到
+ * 静态缓冲，探针因此不再依赖"整幅栈映像"的前提，builder 的写入契约由
+ * 真实回调边界验证。仅 selftest 变体存在。 */
+static uint8_t task_selftest_stack_img[X86_USER_STACK_SIZE] __attribute__((aligned(16)));
+
+static int task_selftest_stack_sink(void *ctx, uint64_t dst,
+                                    const void *src, size_t len)
+{
+    const uint64_t base = *(const uint64_t *)ctx;
+    if (dst < base || dst - base > sizeof(task_selftest_stack_img) ||
+        len > sizeof(task_selftest_stack_img) - (dst - base))
+        return -EFAULT;
+    memcpy(task_selftest_stack_img + (dst - base), src, len);
+    return 0;
+}
 
 int task_selftest_auxv_probe(char *const argv[], char *const envp[],
                              uint64_t *out_rsp, uint64_t *out_auxv_kptr,
@@ -1035,8 +1060,9 @@ int task_selftest_auxv_probe(char *const argv[], char *const envp[],
 
     uint64_t argp, envpp, rsp;
     x86_elf_image_t exec_img = {0};
+    uint64_t base = X86_USER_STACK_BASE;
     memset(task_selftest_stack_img, 0, sizeof(task_selftest_stack_img));
-    if (setup_user_stack(task_selftest_stack_img, X86_USER_STACK_BASE,
+    if (setup_user_stack(task_selftest_stack_sink, &base, base,
                          argv, envp, argc, envc,
                          &exec_img, &argp, &envpp, &rsp) != 0) {
         return -1;   /* selftest 中 AT_RANDOM 失败 → probe 失败 */

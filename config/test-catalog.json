@@ -6366,6 +6366,19 @@
       }
     },
     {
+      "id": "test_x86_user_stack",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.user_stack.x86_install"
+      ],
+      "link": "x86-user-stack",
+      "source": "hosttests/cases/test_x86_user_stack.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_x86_vmm_backend",
       "layer": "host",

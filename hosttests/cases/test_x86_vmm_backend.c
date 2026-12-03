@@ -695,44 +695,6 @@ TEST_FUNC(test_retired_root_clears_before_release)
     assert_eq(4, g_table_frees);
 }
 
-TEST_FUNC(test_stack_2m_checked_failure)
-{
-    const uint64_t STACK_PA = 0x800000UL;
-    uint64_t fresh_pgd[512] __attribute__((aligned(4096)));
-    memset(fresh_pgd, 0, sizeof(fresh_pgd));
-
-    g_alloc_calls = 0;
-    g_alloc_fail_at = 2; /* fail PMD allocation */
-    g_free_2m_calls = 0;
-    g_table_allocs = 0;
-    g_table_frees = 0;
-
-    int rc = x86_vmm_map_user_stack_2m(fresh_pgd, STACK_PA, TEST_USER_BASE);
-    assert_eq(-ENOMEM, rc);
-    struct user_resident_leaf q = {0};
-    assert_eq(0, x86_user_resident_query(fresh_pgd, TEST_USER_BASE, NULL, &q));
-    assert_eq(USER_RESIDENT_ABSENT, q.state);
-    assert_eq(0, g_free_2m_calls);
-
-    g_alloc_fail_at = 0;
-    /* Clean up PUD allocated before PMD OOM. */
-    if (fresh_pgd[0] & PAGE_VALID)
-        kfree((void *)(uintptr_t)x86_pte_4k_pa(fresh_pgd[0]));
-}
-
-TEST_FUNC(test_stack_2m_refuses_occupied_slot)
-{
-    const uint64_t OLD_PA   = 0x600000UL;
-    const uint64_t STACK_PA = 0x800000UL;
-    reset_chain();
-    uint64_t orig_pmd = OLD_PA | PAGE_HUGE | PAGE_USER | PAGE_VALID | PAGE_WRITE;
-    pmd_tbl[TEST_PMD_IDX] = orig_pmd;
-
-    int rc = x86_vmm_map_user_stack_2m(pgd_root, STACK_PA, TEST_USER_BASE);
-    assert_eq(-EEXIST, rc);
-    assert_eq(orig_pmd, pmd_tbl[TEST_PMD_IDX]);
-}
-
 TEST_FUNC(test_query_rejects_malformed_nonvalid_pmd)
 {
     reset_chain();
@@ -763,8 +725,6 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_x86_large_leaf_pa),
     TEST_ENTRY(test_user_resident_2m_span),
     TEST_ENTRY(test_retired_root_clears_before_release),
-    TEST_ENTRY(test_stack_2m_checked_failure),
-    TEST_ENTRY(test_stack_2m_refuses_occupied_slot),
     TEST_ENTRY(test_query_rejects_malformed_nonvalid_pmd),
 TEST_LIST_END
 

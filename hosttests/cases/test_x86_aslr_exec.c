@@ -35,6 +35,11 @@
 #include <fs/vfs.h>
 #include <memory/mm.h>
 #include <memory/pmm.h>
+#include <memory/user_resident.h>
+#include <memory/user_stack.h>
+#include <memory/vm_area.h>
+#include <arch/x86_64/pte.h>
+#include <arch/x86_64/user_stack.h>
 #include <sched/task.h>
 #include <sched/exec.h>
 #include <sched/internal.h>
@@ -80,10 +85,14 @@ static int vma_free_all_calls = 0;
 static int vmm_free_user_map_calls = 0;
 static int alloc_pages_calls = 0;
 static int free_pages_calls = 0;
-static int stack_page_balance = 0;
-static int stack_map_calls = 0;
-static int stack_map_fail_rc = 0;
 static int enqueue_calls = 0;
+
+/* Frame captured by the arch_task_prepare_user_entry double. */
+static uint64_t g_prepared_rsp = 0;
+static uint64_t g_prepared_rip = 0;
+
+/* Expected AT_BASE value for verify_stack_auxv (interp load bias). */
+static uint64_t g_exp_at_base = 0;
 static int switch_mm_calls = 0;
 static uint64_t *switch_mm_last_pgdir = NULL;
 
@@ -256,8 +265,90 @@ static vfs_node_t g_fake_node;
 static struct Page g_fake_stack_page;
 static void *g_stack_backing = NULL;
 static void *g_user_pgd_backing = NULL;
-static bool g_root_has_stack = false;
-static uint64_t g_last_stack_base = X86_USER_STACK_BASE;
+static uint64_t g_last_stack_base = 0;
+
+/* ── Per-page stack slots ────────────────────────────────────
+ * The REAL x86 installer and writer are linked in; only the 4 KiB
+ * page allocator and the leaf backend are doubles.  A "physical"
+ * address is the host address of one 4 KiB page image, and the leaf
+ * table records which VA each image is installed at.  There is no
+ * 2 MiB background buffer anywhere: every stack page owns a slot.
+ */
+#define SLOT_CAP 600
+static uint8_t *g_slot_mem[SLOT_CAP];
+static bool     g_slot_taken[SLOT_CAP];
+static uint64_t g_slot_va[SLOT_CAP];
+static uint64_t g_slot_word[SLOT_CAP];
+static uint64_t *g_slot_root[SLOT_CAP];   /* owning root, NULL while free */
+
+static int      g_alloc4k_calls;
+static int      g_alloc4k_fail_at;   /* 1-based; 0 = never */
+static int      g_free4k_calls;
+static int      g_double_free4k;
+static int      g_map4k_calls;
+static int      g_map4k_fail_at;     /* 1-based; 0 = never */
+static int      g_slot_lookups;
+static int      g_installed_leaves;
+static uint64_t g_bad_leaf_va;       /* page VA whose leaf is refused once installed */
+
+static int slot_index_of_pa(uint64_t pa)
+{
+    for (int i = 0; i < SLOT_CAP; i++)
+        if (g_slot_mem[i] && (uint64_t)(uintptr_t)g_slot_mem[i] == pa)
+            return i;
+    return -1;
+}
+
+static int slot_index_of_va(uint64_t va)
+{
+    for (int i = 0; i < SLOT_CAP; i++)
+        if (g_slot_va[i] != 0 && g_slot_va[i] == va)
+            return i;
+    return -1;
+}
+
+static int slot_taken_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < SLOT_CAP; i++)
+        if (g_slot_taken[i])
+            n++;
+    return n;
+}
+
+static int slot_installed_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < SLOT_CAP; i++)
+        if (g_slot_va[i] != 0)
+            n++;
+    return n;
+}
+
+static uint64_t slot_page_pa(uint64_t va)
+{
+    int i = slot_index_of_va(va & ~0xFFFULL);
+    return (i < 0) ? 0 : (uint64_t)(uintptr_t)g_slot_mem[i];
+}
+
+static void reset_slots(void)
+{
+    for (int i = 0; i < SLOT_CAP; i++) {
+        g_slot_taken[i] = false;
+        g_slot_va[i] = 0;
+        g_slot_word[i] = 0;
+        g_slot_root[i] = NULL;
+    }
+    g_alloc4k_calls = 0;
+    g_alloc4k_fail_at = 0;
+    g_free4k_calls = 0;
+    g_double_free4k = 0;
+    g_map4k_calls = 0;
+    g_map4k_fail_at = 0;
+    g_slot_lookups = 0;
+    g_installed_leaves = 0;
+    g_bad_leaf_va = 0;
+}
 
 static jmp_buf g_exit_jmp;
 static bool g_exit_jmp_armed = false;
@@ -326,6 +417,9 @@ static uint64_t g_mock_elf_entry = 0x401000UL;
 static uint64_t g_mock_elf_phdr = 0;
 static uint64_t g_mock_elf_phnum = 0;
 static uint64_t g_mock_elf_fs_base = 0;
+static bool g_mock_elf_has_interp = false;
+static uint64_t g_mock_elf_interp_entry = 0;
+static uint64_t g_mock_elf_interp_base = 0;
 
 int elf_validate(vfs_node_t *node) { (void)node; return 0; }
 uint32_t elf_detect_abi(vfs_node_t *node) { (void)node; return 0; }
@@ -351,6 +445,9 @@ int elf_load(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image)
         out_image->phnum = g_mock_elf_phnum;
         out_image->is_pie = g_mock_elf_is_pie;
         out_image->fs_base = g_mock_elf_fs_base;
+        out_image->has_interp = g_mock_elf_has_interp;
+        out_image->interp_entry = g_mock_elf_interp_entry;
+        out_image->interp_base = g_mock_elf_interp_base;
     }
     return 0;
 }
@@ -359,29 +456,45 @@ uint64_t *vmm_alloc_map(void)
 {
     void *p = __real_calloc(1, 4096);
     g_user_pgd_backing = p;
-    g_root_has_stack = false;
     return (uint64_t *)p;
 }
 
 void vmm_free_user_map(uint64_t *pgd)
 {
     vmm_free_user_map_calls++;
-    if (pgd && pgd == g_user_pgd_backing) {
-        if (g_root_has_stack) {
-            g_root_has_stack = false;
-            stack_page_balance--;
-            free_pages_calls++;
-        }
-        g_user_pgd_backing = NULL;
+    /* The root destructor releases every leaf it still finds in THIS
+     * root — the stack's resident 4 KiB pages included.  Leaves owned
+     * by another root are untouched. */
+    for (int i = 0; i < SLOT_CAP; i++) {
+        if (g_slot_va[i] == 0 || g_slot_root[i] != pgd)
+            continue;
+        uint64_t pa = (uint64_t)(uintptr_t)g_slot_mem[i];
+        g_slot_va[i] = 0;
+        g_slot_word[i] = 0;
+        g_slot_root[i] = NULL;
+        g_installed_leaves--;
+        free_4k_page(pa);
     }
+    if (pgd && pgd == g_user_pgd_backing)
+        g_user_pgd_backing = NULL;
     free(pgd);
 }
 
 void vma_free_all(mm_t *mm)
 {
-    (void)mm;
     vma_free_task_lock_held = (task_list_lock.lock == 0L);
     vma_free_all_calls++;
+    if (!mm)
+        return;
+    /* Leaves belong to the root destructor above, so this double only
+     * releases the VMA nodes themselves. */
+    while (mm->vma_list.next != &mm->vma_list) {
+        vma_t *v = (vma_t *)((char *)mm->vma_list.next -
+                             __builtin_offsetof(vma_t, list));
+        vm_area_unlink(v);
+        kfree(v);
+    }
+    list_init(&mm->vma_list);
 }
 
 struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_flags)
@@ -390,7 +503,6 @@ struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_fla
     (void)number;
     (void)page_flags;
     alloc_pages_calls++;
-    stack_page_balance++;
     if (!g_stack_backing)
         g_stack_backing = __real_calloc(1, 0x210000);
     else
@@ -404,7 +516,6 @@ void free_pages(struct Page *page, int32_t number)
     (void)page;
     (void)number;
     free_pages_calls++;
-    stack_page_balance--;
 }
 
 void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t phy_addr, uintptr_t virt_addr, uint64_t flags)
@@ -415,16 +526,120 @@ void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t phy_addr, uintptr_t virt_addr, ui
     g_last_stack_base = virt_addr;
 }
 
-int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
+uint64_t alloc_4k_page(void)
+{
+    g_alloc4k_calls++;
+    if (g_alloc4k_fail_at > 0 && g_alloc4k_calls == g_alloc4k_fail_at)
+        return 0;
+    for (int i = 0; i < SLOT_CAP; i++) {
+        if (g_slot_taken[i])
+            continue;
+        g_slot_taken[i] = true;
+        g_slot_va[i] = 0;
+        g_slot_word[i] = 0;
+        g_slot_root[i] = NULL;
+        /* Poisoned on handout: the installer must zero every page. */
+        memset(g_slot_mem[i], 0xA5, 4096);
+        return (uint64_t)(uintptr_t)g_slot_mem[i];
+    }
+    return 0;
+}
+
+void free_4k_page(uint64_t phys)
+{
+    g_free4k_calls++;
+    int i = slot_index_of_pa(phys);
+    if (i < 0 || !g_slot_taken[i]) {
+        g_double_free4k++;
+        return;
+    }
+    g_slot_taken[i] = false;
+    g_slot_va[i] = 0;
+    g_slot_word[i] = 0;
+    g_slot_root[i] = NULL;
+}
+
+int x86_vmm_map_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt, uint64_t flags)
 {
     (void)pgdir;
-    (void)pa;
-    stack_map_calls++;
-    if (stack_map_fail_rc != 0)
-        return stack_map_fail_rc;
-    g_root_has_stack = true;
-    g_last_stack_base = va;
+    g_map4k_calls++;
+    if (g_map4k_fail_at > 0 && g_map4k_calls == g_map4k_fail_at)
+        return -ENOMEM;
+    int i = slot_index_of_pa(phys);
+    if (i < 0 || !g_slot_taken[i])
+        return -EINVAL;
+    if (slot_index_of_va(virt) >= 0)
+        return -EEXIST;
+    g_slot_va[i] = virt;
+    g_slot_word[i] = (phys & ~0xFFFULL) | flags;
+    g_slot_root[i] = pgdir;
+    g_installed_leaves++;
+    if (g_last_stack_base == 0 || virt < g_last_stack_base)
+        g_last_stack_base = virt;
     return 0;
+}
+
+int x86_vmm_user_stack_slot(uint64_t *root, uint64_t va, uint64_t *leaf_word)
+{
+    (void)root;
+    g_slot_lookups++;
+    if (!leaf_word)
+        return -EINVAL;
+    if ((va & 0xFFFULL) != 0 || va >= 0x800000000000ULL)
+        return -EINVAL;
+    int i = slot_index_of_va(va);
+    /* A leaf belongs to exactly one root: another root sees an empty
+     * slot, exactly like the real walker. */
+    if (i < 0 || g_slot_root[i] != root) {
+        *leaf_word = 0;
+        return 0;
+    }
+    uint64_t word = g_slot_word[i];
+    /* Armed only after the whole stack is resident, so the installer's
+     * own precheck still sees a legal empty/clean range. */
+    if (g_bad_leaf_va != 0 &&
+        g_installed_leaves == (int)USER_PRODUCT_STACK_PAGES &&
+        (va & ~0xFFFULL) == g_bad_leaf_va)
+        word &= ~PAGE_NO_EXEC;
+    *leaf_word = word;
+    return 0;
+}
+
+int x86_user_resident_take(uint64_t *root, uint64_t va,
+                           const struct vm_area_struct *vma,
+                           struct user_resident_leaf *out, uint64_t *old_word)
+{
+    (void)root;
+    (void)vma;
+    if (!out)
+        return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    out->va = va;
+    out->span = USER_RESIDENT_SPAN_4K;
+    out->state = USER_RESIDENT_ABSENT;
+
+    int i = slot_index_of_va(va);
+    if (i < 0 || g_slot_root[i] != root)
+        return 0;
+    if (old_word)
+        *old_word = g_slot_word[i];
+    out->pa = (uint64_t)(uintptr_t)g_slot_mem[i];
+    out->state = USER_RESIDENT_PRESENT;
+    out->owner = USER_RESIDENT_EXCLUSIVE;
+    /* Descriptor cleared; the page itself is still the caller's. */
+    g_slot_va[i] = 0;
+    g_slot_word[i] = 0;
+    g_slot_root[i] = NULL;
+    g_installed_leaves--;
+    return 0;
+}
+
+void x86_user_resident_finish(struct user_resident_leaf *leaf)
+{
+    if (!leaf || leaf->state == USER_RESIDENT_ABSENT)
+        return;
+    free_4k_page(leaf->pa);
+    leaf->state = USER_RESIDENT_ABSENT;
 }
 
 void x86_user_mm_release(mm_t *mm)
@@ -445,7 +660,10 @@ uint64_t arch_clocksource_read_ns(void) { return 1000ULL; }
 void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)
 {
     (void)task;
-    (void)frame;
+    if (frame) {
+        g_prepared_rsp = frame->rsp;
+        g_prepared_rip = frame->rip;
+    }
 }
 
 const char *arch_auxv_platform(void)
@@ -511,7 +729,11 @@ static void reset_exec_fixture(void)
     g_last_thd = NULL;
     g_last_raw = NULL;
     g_last_fpu = NULL;
-    g_last_stack_base = X86_USER_STACK_BASE;
+    g_last_stack_base = 0;
+    g_prepared_rsp = 0;
+    g_prepared_rip = 0;
+    g_exp_at_base = 0;
+    reset_slots();
 
     kfree_mm_calls = 0;
     kfree_old_mm_calls = 0;
@@ -523,9 +745,6 @@ static void reset_exec_fixture(void)
     vmm_free_user_map_calls = 0;
     alloc_pages_calls = 0;
     free_pages_calls = 0;
-    stack_page_balance = 0;
-    stack_map_calls = 0;
-    stack_map_fail_rc = 0;
     enqueue_calls = 0;
     switch_mm_calls = 0;
     switch_mm_last_pgdir = NULL;
@@ -545,6 +764,9 @@ static void reset_exec_fixture(void)
     g_mock_elf_phdr = 0;
     g_mock_elf_phnum = 0;
     g_mock_elf_fs_base = 0;
+    g_mock_elf_has_interp = false;
+    g_mock_elf_interp_entry = 0;
+    g_mock_elf_interp_base = 0;
 }
 
 /* ── Tests ── */
@@ -569,6 +791,34 @@ TEST_FUNC(test_spawn_aslr_strong_success)
     assert_eq(x86_aslr_derive_stack_base(r0), pub->mm->start_stack);
     assert_eq(x86_aslr_derive_mmap_base(r1), pub->mm->mmap_base);
     assert_eq(X86_USER_ADDR_LIMIT, pub->addr_limit);
+
+    /* The product stack is 512 resident 4 KiB leaves under exactly one
+     * VMA_STACK node; the guard page below it stays unmapped. */
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, slot_installed_count());
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, slot_taken_count());
+    assert_eq(0, g_double_free4k);
+    assert_eq(pub->mm->start_stack, g_last_stack_base);
+    /* The installer's precheck probes the guard plus every stack page. */
+    assert_true(g_slot_lookups >= (int)USER_PRODUCT_STACK_PAGES + 1);
+    /* No 2 MiB page is allocated for the stack any more. */
+    assert_eq(0, alloc_pages_calls);
+    assert_eq(0, free_pages_calls);
+
+    int stack_vmas = 0;
+    vma_t *stack_vma = NULL;
+    for (list_t *p = pub->mm->vma_list.next; p != &pub->mm->vma_list; p = p->next) {
+        vma_t *v = (vma_t *)((char *)p - __builtin_offsetof(vma_t, list));
+        if (v->vm_flags & VMA_STACK) {
+            stack_vmas++;
+            stack_vma = v;
+        }
+    }
+    assert_eq(1, stack_vmas);
+    assert_eq(pub->mm->start_stack, stack_vma->vm_start);
+    assert_eq(pub->mm->start_stack + USER_PRODUCT_STACK_BYTES, stack_vma->vm_end);
+    assert_eq((uint64_t)(VMA_STACK | VMA_ANON | VMA_PROT_READ | VMA_PROT_WRITE),
+              stack_vma->vm_flags);
+    assert_true(slot_index_of_va(pub->mm->start_stack - 4096) < 0);
 }
 
 TEST_FUNC(test_spawn_aslr_entropy_fail_closed)
@@ -579,7 +829,8 @@ TEST_FUNC(test_spawn_aslr_entropy_fail_closed)
     const char *argv[] = { "/bin/init", NULL };
     int64_t pid = spawn_user_task("/bin/init", argv);
     assert_eq(-EAGAIN, pid);
-    assert_eq(0, alloc_pages_calls);
+    assert_eq(0, g_alloc4k_calls);
+    assert_eq(0, slot_taken_count());
     assert_eq(0, enqueue_calls);
     assert_null(user_init_task);
 
@@ -605,9 +856,13 @@ TEST_FUNC(test_spawn_at_random_fail_after_aslr)
 
     assert_eq(1, files_unpin_calls);
     assert_eq(1, fpu_free_calls);
-    assert_eq(1, stack_map_calls);
-    assert_eq(1, free_pages_calls);
-    assert_eq(0, stack_page_balance);
+    /* The stack was fully installed before AT_RANDOM failed, so the
+     * staged teardown must hand every page back exactly once. */
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, g_alloc4k_calls);
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, g_free4k_calls);
+    assert_eq(0, g_double_free4k);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
     assert_eq(1, vma_free_all_calls);
     assert_eq(1, vmm_free_user_map_calls);
     assert_eq(1, kfree_mm_calls);
@@ -615,22 +870,61 @@ TEST_FUNC(test_spawn_at_random_fail_after_aslr)
     assert_eq(1, kfree_raw_calls);
 }
 
-TEST_FUNC(test_spawn_stack_pmd_oom)
+TEST_FUNC(test_spawn_stack_install_failure_stages)
 {
+    const char *argv[] = { "/bin/init", NULL };
+
+    /* early: the very first data page cannot be allocated */
     reset_exec_fixture();
     reset_rng_seq3(true, 0x1234ULL, true, 0x0000000012345678ULL, true, 0x9999ULL);
-    stack_map_fail_rc = -ENOMEM;
-
-    const char *argv[] = { "/bin/init", NULL };
+    g_alloc4k_fail_at = 1;
     int64_t pid = spawn_user_task("/bin/init", argv);
-    assert_true(pid < 0);
+    assert_eq(-ENOMEM, pid);
     assert_eq(0, enqueue_calls);
     assert_null(user_init_task);
-    assert_eq(1, stack_map_calls);
-    assert_eq(1, free_pages_calls);
+    assert_eq(1, g_alloc4k_calls);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
     assert_eq(1, vma_free_all_calls);
     assert_eq(1, vmm_free_user_map_calls);
-    assert_eq(alloc_pages_calls, free_pages_calls);
+
+    /* mid: leaf 257 cannot be installed — the prefix comes back once */
+    reset_exec_fixture();
+    reset_rng_seq3(true, 0x1234ULL, true, 0x0000000012345678ULL, true, 0x9999ULL);
+    g_map4k_fail_at = 257;
+    pid = spawn_user_task("/bin/init", argv);
+    assert_eq(-ENOMEM, pid);
+    assert_eq(0, enqueue_calls);
+    assert_null(user_init_task);
+    assert_eq(257, g_alloc4k_calls);
+    assert_eq(257, g_free4k_calls);
+    assert_eq(0, g_double_free4k);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
+    assert_eq(1, vma_free_all_calls);
+    assert_eq(1, vmm_free_user_map_calls);
+
+    /* late frame: learn the argc slot from a good spawn, then refuse
+     * that leaf so the last builder write fails */
+    reset_exec_fixture();
+    reset_rng_seq3(true, 0x1234ULL, true, 0x0000000012345678ULL, true, 0x9999ULL);
+    pid = spawn_user_task("/bin/init", argv);
+    assert_true(pid > 0);
+    uint64_t argc_page = g_prepared_rsp & ~0xFFFULL;
+    assert_true(argc_page >= g_last_stack_base);
+
+    reset_exec_fixture();
+    reset_rng_seq3(true, 0x1234ULL, true, 0x0000000012345678ULL, true, 0x9999ULL);
+    g_bad_leaf_va = argc_page;
+    pid = spawn_user_task("/bin/init", argv);
+    assert_eq(-EFAULT, pid);
+    assert_eq(0, enqueue_calls);
+    assert_null(user_init_task);
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, g_alloc4k_calls);
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, g_free4k_calls);
+    assert_eq(0, g_double_free4k);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
 }
 
 static mm_t *make_old_user_mm(uint64_t mmap_base)
@@ -638,6 +932,10 @@ static mm_t *make_old_user_mm(uint64_t mmap_base)
     mm_t *mm = (mm_t *)__real_calloc(1, sizeof(mm_t));
     mm->mmap_base = mmap_base;
     mm->pgdir = (uint64_t *)__real_calloc(1, 4096);
+    /* Mirror mm_alloc(): an mm always owns an initialized VMA list and
+     * an unlocked spinlock — vma_free_all walks that list. */
+    list_init(&mm->vma_list);
+    spin_init(&mm->lock);
     mm->refcount = 1;
     mm->release = x86_user_mm_release;
     mm->release_ctx = NULL;
@@ -719,6 +1017,9 @@ TEST_FUNC(test_exec_aslr_entropy_fail_preserves_old_mm)
     assert_str_eq("oldcomm", g_current.comm);
     assert_eq(1, kfree_mm_calls);
     assert_eq(0, kfree_old_mm_calls);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
+    assert_eq(0, g_double_free4k);
 
     free(old_mm->pgdir);
     free(old_mm);
@@ -752,20 +1053,44 @@ TEST_FUNC(test_exec_at_random_fail_preserves_old_mm)
     free(old_mm);
 }
 
-static const void *stack_va_ptr(uint64_t va)
+/* Decode a stack VA through the leaf table: the byte lives in the
+ * page image that is actually installed at that VA. */
+static const uint8_t *stack_va_ptr(uint64_t va)
 {
-    return (const void *)((const uint8_t *)g_stack_backing + (va - g_last_stack_base));
+    int i = slot_index_of_va(va & ~0xFFFULL);
+    if (i < 0)
+        return NULL;
+    return (const uint8_t *)g_slot_mem[i] + (va & 0xFFFULL);
 }
 
 static uint64_t stack_read_u64(uint64_t va)
 {
+    const uint8_t *p = stack_va_ptr(va);
+    if (!p) {
+        assert_true(p != NULL);
+        return 0;
+    }
     uint64_t v = 0;
-    memcpy(&v, stack_va_ptr(va), sizeof(v));
+    memcpy(&v, p, sizeof(v));
     return v;
 }
 
-static uint64_t g_prepared_rsp = 0;
-static uint64_t g_prepared_rip = 0;
+/* Reads across page boundaries, one resident page at a time. */
+static void stack_read_bytes(uint64_t va, uint8_t *out, size_t len)
+{
+    for (size_t done = 0; done < len; ) {
+        const uint8_t *p = stack_va_ptr(va + done);
+        if (!p) {
+            assert_true(p != NULL);
+            return;
+        }
+        size_t chunk = 4096 - (size_t)((va + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        memcpy(out + done, p, chunk);
+        done += chunk;
+    }
+}
 
 static void verify_stack_auxv(uint64_t rsp, int exp_argc, bool is_pie,
                               uint64_t exp_entry, uint64_t exp_phdr,
@@ -805,7 +1130,7 @@ static void verify_stack_auxv(uint64_t rsp, int exp_argc, bool is_pie,
         else if (tag == AT_PHENT) { seen_phent = true; assert_eq(56ULL, val); }
         else if (tag == AT_PHNUM) { seen_phnum = true; assert_eq(exp_phnum, val); }
         else if (tag == AT_ENTRY) { seen_entry = true; assert_eq(exp_entry, val); }
-        else if (tag == AT_BASE) { seen_base = true; assert_eq(0ULL, val); }
+        else if (tag == AT_BASE) { seen_base = true; assert_eq(g_exp_at_base, val); }
         else if (tag == AT_PAGESZ) { seen_pagesz = true; assert_eq(4096ULL, val); }
         else if (tag == AT_PLATFORM) { seen_plat = true; assert_true(val >= g_last_stack_base && val < g_last_stack_base + X86_USER_STACK_SIZE); }
         else if (tag == AT_RANDOM) {
@@ -936,6 +1261,9 @@ TEST_FUNC(test_pie_three_stage_eagain_and_error_propagation)
         assert_eq(1, kfree_mm_calls);
         assert_eq(1, kfree_thd_calls);
         assert_eq(1, kfree_raw_calls);
+        assert_eq(0, slot_taken_count());
+        assert_eq(0, slot_installed_count());
+        assert_eq(0, g_double_free4k);
     }
 
     /* 4 stages of -EAGAIN on sched_exec */
@@ -958,6 +1286,9 @@ TEST_FUNC(test_pie_three_stage_eagain_and_error_propagation)
         assert_eq(0x0000401234000000ULL, old_mm->mmap_base);
         assert_eq(1, kfree_mm_calls);
         assert_eq(0, kfree_old_mm_calls);
+        assert_eq(0, slot_taken_count());
+        assert_eq(0, slot_installed_count());
+        assert_eq(0, g_double_free4k);
         free(old_mm->pgdir);
         free(old_mm);
     }
@@ -986,8 +1317,14 @@ TEST_FUNC(test_pie_three_stage_eagain_and_error_propagation)
     }
 }
 
-TEST_FUNC(test_exec_stack_pmd_oom_preserves_state)
+TEST_FUNC(test_exec_stack_install_and_frame_failure_preserves_state)
 {
+    const char *argv[] = { "/bin/next", NULL };
+    const char *envp[] = { NULL };
+    pt_regs_t regs;
+    pt_regs_t orig_regs;
+
+    /* mid install failure */
     reset_exec_fixture();
     mm_t *old_mm = make_old_user_mm(0x0000405555000000ULL);
     g_old_mm = old_mm;
@@ -996,21 +1333,17 @@ TEST_FUNC(test_exec_stack_pmd_oom_preserves_state)
     g_current_thread.fs = 0;
     g_current_thread.fs_base = 0x12345678ULL;
     reset_rng_seq3(true, 0x1111ULL, true, 0x2222ULL, true, 0x3333ULL);
-    stack_map_fail_rc = -ENOMEM;
+    g_map4k_fail_at = 257;
 
-    pt_regs_t regs;
     memset(&regs, 0, sizeof(regs));
     regs.cs = USER_CS;
     regs.rip = 0x401234ULL;
     regs.rsp = 0x9FFFE0ULL;
     regs.rax = 0x77ULL;
-    pt_regs_t orig_regs = regs;
+    orig_regs = regs;
 
-    const char *argv[] = { "/bin/next", NULL };
-    const char *envp[] = { NULL };
     int64_t rc = sched_exec(&regs, "/bin/next", argv, envp);
     assert_eq(-ENOMEM, rc);
-    assert_eq(1, stack_map_calls);
     assert_true(g_current.mm == old_mm);
     assert_eq(0, memcmp(&orig_regs, &regs, sizeof(regs)));
     assert_eq((uint64_t)(uintptr_t)old_mm->pgdir, g_current_thread.cr3);
@@ -1018,8 +1351,11 @@ TEST_FUNC(test_exec_stack_pmd_oom_preserves_state)
     assert_eq(0, (int)g_current_thread.fs);
     assert_eq(0, switch_mm_calls);
     assert_eq(0, fs_install_calls);
-    assert_eq(1, free_pages_calls);
-    assert_eq(0, stack_page_balance);
+    assert_eq(257, g_alloc4k_calls);
+    assert_eq(257, g_free4k_calls);
+    assert_eq(0, g_double_free4k);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
     assert_eq(1, vmm_free_user_map_calls);
     assert_null(g_user_pgd_backing);
     assert_eq(1, kfree_mm_calls);
@@ -1028,6 +1364,145 @@ TEST_FUNC(test_exec_stack_pmd_oom_preserves_state)
 
     free(old_mm->pgdir);
     free(old_mm);
+
+    /* learn the argc slot from a good exec */
+    reset_exec_fixture();
+    old_mm = make_old_user_mm(0x0000405555000000ULL);
+    g_old_mm = old_mm;
+    g_current.mm = old_mm;
+    g_current_thread.cr3 = (uint64_t)(uintptr_t)old_mm->pgdir;
+    reset_rng_seq3(true, 0x1111ULL, true, 0x2222ULL, true, 0x3333ULL);
+    memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
+    rc = sched_exec(&regs, "/bin/next", argv, envp);
+    assert_eq(0, rc);
+    uint64_t argc_page = regs.rsp & ~0xFFFULL;
+
+    /* late frame failure: the writer refuses that leaf */
+    reset_exec_fixture();
+    old_mm = make_old_user_mm(0x0000405555000000ULL);
+    g_old_mm = old_mm;
+    g_current.mm = old_mm;
+    g_current_thread.cr3 = (uint64_t)(uintptr_t)old_mm->pgdir;
+    g_current_thread.fs = 0;
+    g_current_thread.fs_base = 0x12345678ULL;
+    reset_rng_seq3(true, 0x1111ULL, true, 0x2222ULL, true, 0x3333ULL);
+    g_bad_leaf_va = argc_page;
+
+    memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
+    regs.rip = 0x401234ULL;
+    regs.rsp = 0x9FFFE0ULL;
+    regs.rax = 0x77ULL;
+    orig_regs = regs;
+
+    rc = sched_exec(&regs, "/bin/next", argv, envp);
+    assert_eq(-EFAULT, rc);
+    assert_true(g_current.mm == old_mm);
+    assert_eq(0, memcmp(&orig_regs, &regs, sizeof(regs)));
+    assert_eq((uint64_t)(uintptr_t)old_mm->pgdir, g_current_thread.cr3);
+    assert_eq(0x12345678ULL, g_current_thread.fs_base);
+    assert_eq(0, switch_mm_calls);
+    assert_eq(0, fs_install_calls);
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, g_alloc4k_calls);
+    assert_eq((int)USER_PRODUCT_STACK_PAGES, g_free4k_calls);
+    assert_eq(0, g_double_free4k);
+    assert_eq(0, slot_taken_count());
+    assert_eq(0, slot_installed_count());
+    assert_eq(1, vmm_free_user_map_calls);
+    assert_eq(1, kfree_mm_calls);
+    assert_eq(0, kfree_old_mm_calls);
+    assert_str_eq("oldcomm", g_current.comm);
+
+    free(old_mm->pgdir);
+    free(old_mm);
+}
+
+TEST_FUNC(test_stack_cross_page_strings_and_interp_auxv)
+{
+    /* 4095 chars + NUL == MAX_ARG_STRLEN.  The top anchor sits 16 B
+     * below a page boundary, so this string straddles two resident
+     * pages and the writer must reach both of them. */
+    static char big[4096];
+    static char small[120];
+    static uint8_t buf[4096];
+
+    memset(big, 'A', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    memset(small, 'B', sizeof(small) - 1);
+    small[sizeof(small) - 1] = '\0';
+
+    const char *argv[] = { big, small, NULL };
+    const char *envp[] = { small, big, NULL };
+
+    uint64_t r0 = 0x0005ULL;
+    uint64_t r1 = 0x0002ULL;
+    uint64_t r2 = 0x0000000012345678ULL;
+    uint64_t r3 = 0xCAFEBABEDEADBEEFULL;
+
+    reset_exec_fixture();
+    mm_t *old_mm = make_old_user_mm(0x40000000ULL);
+    g_old_mm = old_mm;
+    g_current.mm = old_mm;
+    reset_rng_seq3(true, r0, true, r2, true, r3);
+
+    pt_regs_t regs;
+    memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
+    int64_t rc = sched_exec(&regs, "/bin/big", argv, envp);
+    assert_eq(0, rc);
+
+    assert_eq(2ULL, stack_read_u64(regs.rsp));
+    uint64_t arg0 = stack_read_u64(regs.rsp + 8);
+    uint64_t arg1 = stack_read_u64(regs.rsp + 16);
+    assert_eq(0ULL, stack_read_u64(regs.rsp + 24));
+    uint64_t env0 = stack_read_u64(regs.rsp + 32);
+    uint64_t env1 = stack_read_u64(regs.rsp + 40);
+    assert_eq(0ULL, stack_read_u64(regs.rsp + 48));
+
+    /* Both 4 KiB strings really span two distinct resident pages. */
+    assert_true(slot_page_pa(arg0) != 0);
+    assert_true(slot_page_pa(arg0) != slot_page_pa(arg0 + 4095));
+    assert_true(slot_page_pa(env1) != slot_page_pa(env1 + 4095));
+    /* Descending layout: argv[0] is the highest string. */
+    assert_true(arg0 > arg1);
+    assert_true(env0 > env1);
+
+    stack_read_bytes(arg0, buf, sizeof(big));
+    assert_mem_eq(big, buf, sizeof(big));
+    stack_read_bytes(arg1, buf, sizeof(small));
+    assert_mem_eq(small, buf, sizeof(small));
+    stack_read_bytes(env0, buf, sizeof(small));
+    assert_mem_eq(small, buf, sizeof(small));
+    stack_read_bytes(env1, buf, sizeof(big));
+    assert_mem_eq(big, buf, sizeof(big));
+
+    verify_stack_auxv(regs.rsp, 2, false, 0, 0, 0, r3);
+
+    /* PT_INTERP on a PIE main: the interpreter owns RIP, while
+     * AT_ENTRY/AT_PHDR still describe the main image and AT_BASE is
+     * the interpreter load bias. */
+    reset_exec_fixture();
+    g_mock_elf_is_pie = true;
+    g_mock_elf_has_interp = true;
+    g_mock_elf_entry = 0x1234ULL;
+    g_mock_elf_phdr = 0x40ULL;
+    g_mock_elf_phnum = 4ULL;
+    g_mock_elf_interp_entry = 0x7F1234560000ULL;
+    g_mock_elf_interp_base = 0x7F1234000000ULL;
+    old_mm = make_old_user_mm(0x40000000ULL);
+    g_old_mm = old_mm;
+    g_current.mm = old_mm;
+    g_exp_at_base = g_mock_elf_interp_base;
+    reset_rng_seq4(true, r0, true, r1, true, r2, true, r3);
+
+    memset(&regs, 0, sizeof(regs));
+    regs.cs = USER_CS;
+    rc = sched_exec(&regs, "/bin/interp", argv, envp);
+    assert_eq(0, rc);
+    uint64_t B = X86_USER_PIE_BIAS_BASE + ((r1 & 0xFFFFULL) << 12);
+    assert_eq(g_mock_elf_interp_entry, regs.rip);
+    verify_stack_auxv(regs.rsp, 2, true, B + 0x1234ULL, B + 0x40ULL, 4ULL, r3);
 }
 
 TEST_FUNC(test_arch_exit_detach_mm_pin_and_finish)
@@ -1116,20 +1591,31 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_spawn_aslr_strong_success),
     TEST_ENTRY(test_spawn_aslr_entropy_fail_closed),
     TEST_ENTRY(test_spawn_at_random_fail_after_aslr),
-    TEST_ENTRY(test_spawn_stack_pmd_oom),
+    TEST_ENTRY(test_spawn_stack_install_failure_stages),
     TEST_ENTRY(test_exec_aslr_strong_success),
     TEST_ENTRY(test_exec_aslr_entropy_fail_preserves_old_mm),
     TEST_ENTRY(test_exec_at_random_fail_preserves_old_mm),
     TEST_ENTRY(test_pie_spawn_and_exec_auxv_3rng_success),
     TEST_ENTRY(test_pie_three_stage_eagain_and_error_propagation),
-    TEST_ENTRY(test_exec_stack_pmd_oom_preserves_state),
+    TEST_ENTRY(test_exec_stack_install_and_frame_failure_preserves_state),
+    TEST_ENTRY(test_stack_cross_page_strings_and_interp_auxv),
     TEST_ENTRY(test_arch_exit_detach_mm_pin_and_finish),
     TEST_ENTRY(test_sched_process_exit_retirement_order),
 TEST_LIST_END
 
 int main(void)
 {
+    for (int i = 0; i < SLOT_CAP; i++) {
+        void *p = NULL;
+        if (posix_memalign(&p, 4096, 4096) != 0 || !p) {
+            printf("  [FAIL] slot allocation %d\n", i);
+            return 1;
+        }
+        g_slot_mem[i] = (uint8_t *)p;
+    }
     RUN_ALL_TESTS();
     TEST_RESULTS();
+    for (int i = 0; i < SLOT_CAP; i++)
+        free(g_slot_mem[i]);
     return 0;
 }

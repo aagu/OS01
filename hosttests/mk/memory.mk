@@ -1524,3 +1524,45 @@ $(TEST_BLD)/user_stack_production.o: $(TESTS_DIR)/kernel/memory/user_stack.c \
 
 LINK_CFLAGS_user-stack-writer = $(USER_STACK_HOST_CFLAGS)
 LINK_GROUP_user-stack-writer := $(TEST_BLD)/user_stack_production.o
+
+# ── x86 user stack installer / writer (User VM 3 Task 2) ─────────
+# Real mapper (vmm.c) + real VMA list + real installer/writer + the
+# shared bounded writer.  The installer/writer/VMA TUs need a complete
+# mm_t, which the force-included runtime header provides; the page-table
+# TUs compile against the real headers with ARCH_PAGE_OFFSET=0.
+X86_USTACK_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
+                          -I$(TESTS_DIR)/kernel/include \
+                          -include $(TEST_MOCK)/x86_user_stack/x86_user_stack_runtime.h \
+                          -I$(TEST_MOCK) -I$(TEST_INC) \
+                          -DARCH_PAGE_OFFSET=0
+X86_USTACK_PT_CFLAGS := $(PT_CONTRACT_HOST_CFLAGS) $(LIBC_INC) \
+                       -DARCH_PAGE_OFFSET=0
+
+$(TEST_BLD)/x86_user_stack_production.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/memory/user_stack.c \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/user_stack.h \
+		$(TESTS_DIR)/kernel/include/memory/user_stack.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_USTACK_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/x86_user_stack_vmm_production.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/memory/vmm.c \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/vmm.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_USTACK_PT_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/x86_user_stack_vm_area_production.o: \
+		$(TESTS_DIR)/kernel/memory/vm_area.c \
+		$(TESTS_DIR)/kernel/include/memory/vm_area.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_USTACK_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_x86-user-stack = $(X86_USTACK_HOST_CFLAGS) \
+                             -ffunction-sections -fdata-sections
+LINK_LDFLAGS_x86-user-stack = -Wl,--gc-sections -Wl,--wrap=calloc
+LINK_GROUP_x86-user-stack := \
+	$(TEST_BLD)/x86_user_stack_production.o \
+	$(TEST_BLD)/x86_user_stack_vmm_production.o \
+	$(TEST_BLD)/x86_user_stack_vm_area_production.o \
+	$(TEST_BLD)/user_resident_production.o \
+	$(TEST_BLD)/user_stack_production.o

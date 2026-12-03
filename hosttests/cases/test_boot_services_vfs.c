@@ -142,9 +142,17 @@ int vma_init(mm_t *mm, uint64_t start, uint64_t end, uint32_t flags)
 }
 void vma_free_all(mm_t *mm) { (void)mm; }
 void x86_user_mm_release(mm_t *mm) { (void)mm; }
-int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
+/* User-stack installer/writer boundary stand-ins: the real image
+ * shape is proven by the production-linked fixtures. */
+int x86_user_stack_install(mm_t *mm)
 {
-    (void)pgdir; (void)pa; (void)va;
+    (void)mm;
+    return 0;
+}
+
+int x86_user_stack_write(void *ctx, uint64_t dst, const void *src, size_t len)
+{
+    (void)ctx; (void)dst; (void)src; (void)len;
     return 0;
 }
 int mm_init_user_heap(mm_t *mm, uint64_t elf_end)

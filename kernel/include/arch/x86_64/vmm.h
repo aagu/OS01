@@ -40,7 +40,6 @@ extern ptbl_t kernel_map;
 
 void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address,
                     uintptr_t virtual_address, uint64_t flags);
-int  x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va);
 ptbl_t vmm_alloc_map(void);
 void vmm_free_user_map(ptbl_t pgdir);
 
@@ -76,6 +75,25 @@ int  x86_vmm_map_4k(uint64_t *pgdir, uint64_t phys,
                     uint64_t virt, uint64_t flags);
 int  x86_vmm_query_4k_page(uint64_t *pgdir, uint64_t virt,
                            uint64_t *phys_out, uint64_t *flags_out);
+
+/* ── Checked user-stack slot probe (User VM 3 Task 2) ─────────────
+ *
+ * Answers one question for an UNPUBLISHED user root: what does the
+ * 4 KiB leaf slot of this stack VA hold?  Every level is validated
+ * BEFORE the next table is dereferenced:
+ *   - user half only, page-aligned VA, non-NULL root;
+ *   - a reserved form (PAGE_HUGE on a PGD entry, PAGE_HUGE or
+ *     PAGE_PROTNONE on a non-present PUD/PMD entry) is -EINVAL;
+ *   - a present ancestor must be a table pointer with a legal
+ *     (non-zero, page-aligned, representable) PA and must carry
+ *     PAGE_USER | PAGE_WRITE;
+ *   - a legal 2 MiB / 1 GiB leaf covering the VA is -EEXIST — the
+ *     installer treats it as a conflict and never overwrites it.
+ *
+ * Returns 0 with *leaf_word set: 0 for an empty slot, or the raw word
+ * of a PRESENT leaf / PROTNONE stash for the caller to judge. */
+int  x86_vmm_user_stack_slot(uint64_t *root, uint64_t va,
+                             uint64_t *leaf_word);
 
 /* ── Allocation-free leaf withdraw / release (munmap transaction) ──
  *

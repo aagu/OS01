@@ -1163,6 +1163,20 @@ $(TEST_BLD)/aslr_exec_vm_area_production.o: $(TESTS_DIR)/kernel/memory/vm_area.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
+# The REAL user-stack installer/writer and the REAL shared bounded
+# writer: the exec entry points must build the frame through them.
+$(TEST_BLD)/aslr_exec_user_stack_production.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/memory/user_stack.c \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/user_stack.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_shared_user_stack_production.o: \
+		$(TESTS_DIR)/kernel/memory/user_stack.c \
+		$(TESTS_DIR)/kernel/include/memory/user_stack.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/test_x86_aslr_exec.o: $(TEST_CASES)/test_x86_aslr_exec.c \
 		$(TEST_MOCK)/aslr_exec/arch/x86_64/mmu.h \
 		$(TEST_MOCK)/aslr_exec/arch/irq.h
@@ -1181,7 +1195,9 @@ $(TEST_BLD)/test_x86_aslr_exec.elf: \
 		$(TEST_BLD)/aslr_exec_exit_production.o \
 		$(TEST_BLD)/aslr_exec_common_exit_production.o \
 		$(TEST_BLD)/aslr_exec_brk_production.o \
-		$(TEST_BLD)/aslr_exec_vm_area_production.o
+		$(TEST_BLD)/aslr_exec_vm_area_production.o \
+		$(TEST_BLD)/aslr_exec_user_stack_production.o \
+		$(TEST_BLD)/aslr_exec_shared_user_stack_production.o
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
 
 $(TEST_BLD)/test_boot_services_sequence.o: $(TEST_CASES)/test_boot_services_sequence.c

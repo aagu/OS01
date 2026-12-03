@@ -103,45 +103,6 @@ void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address, uintptr_t virtu
         tlb_shootdown();
 }
 
-int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
-{
-    if (!pgdir)
-        return -EINVAL;
-    if (((pa | va) & (PAGE_2M_SIZE - 1)) != 0)
-        return -EINVAL;
-    if (va >= 0x0000800000000000ULL || va > UINT64_MAX - PAGE_2M_SIZE)
-        return -EINVAL;
-
-    size_t pgd_idx = (size_t)(va >> PAGE_PGD_SHIFT) & 0x1ff;
-    size_t pud_idx = (size_t)(va >> PAGE_1G_SHIFT)  & 0x1ff;
-    size_t pmd_idx = (size_t)(va >> PAGE_2M_SHIFT)  & 0x1ff;
-    if (pgd_idx >= 256)
-        return -EINVAL;
-    if ((pgdir[pgd_idx] & (PAGE_VALID | PAGE_HUGE)) == (PAGE_VALID | PAGE_HUGE))
-        return -EINVAL;
-
-    uint64_t pud_pa = 0;
-    int rc = vmm_get_next_level_checked(pgdir, pgd_idx, PAGE_USER_PGD, &pud_pa);
-    if (rc != 0)
-        return rc;
-
-    uint64_t *pud = (uint64_t *)Phy_To_Virt(pud_pa);
-    if ((pud[pud_idx] & (PAGE_VALID | PAGE_HUGE)) == (PAGE_VALID | PAGE_HUGE))
-        return -EINVAL;
-
-    uint64_t pmd_pa = 0;
-    rc = vmm_get_next_level_checked(pud, pud_idx, PAGE_USER_PUD, &pmd_pa);
-    if (rc != 0)
-        return rc;
-
-    uint64_t *pmd = (uint64_t *)Phy_To_Virt(pmd_pa);
-    if (pmd[pmd_idx] != 0)
-        return -EEXIST;
-    pmd[pmd_idx] = x86_pte_2m_make(pa, PAGE_USER_PMD | PAGE_NO_EXEC);
-    kasan_shadow_note_mapping(va, 0x200000UL);
-    return 0;
-}
-
 int vmm_init()
 {
     kernel_map = (uint64_t *)Phy_To_Virt(0x101000);
@@ -455,6 +416,114 @@ uint64_t x86_vmm_take_4k(uint64_t *root, uint64_t va)
     if (!(old & (PAGE_VALID | PAGE_PROTNONE)))
         return 0;               // empty slot: nothing was installed
     return old;
+}
+
+// ── Checked user-stack slot probe (User VM 3 Task 2) ──────────────
+//
+// Every level is validated before the next table is dereferenced, so a
+// corrupted or supervisor-only ancestor can never be walked into.  See
+// <arch/x86_64/vmm.h> for the full contract.
+
+// A table pointer must be present, carry no leaf/stash form, and name a
+// legal physical page (non-zero, 4 KiB aligned, representable through
+// the direct map).
+static bool x86_vmm_table_ptr_ok(uint64_t entry)
+{
+    if (!(entry & PAGE_VALID))
+        return false;
+    if (entry & (PAGE_HUGE | PAGE_PROTNONE))
+        return false;
+    uint64_t pa = x86_pte_4k_pa(entry);
+    if (pa == 0)
+        return false;
+    if ((pa & (PAGE_4K_SIZE - 1)) != 0)
+        return false;
+    if (pa > UINT64_MAX - (uint64_t)ARCH_PAGE_OFFSET)
+        return false;
+    return true;
+}
+
+// A user-writable ancestor: any level without USER or WRITE makes the
+// whole subtree supervisor-only or read-only.
+static bool x86_vmm_ancestor_user_rw(uint64_t entry)
+{
+    return (entry & (PAGE_USER | PAGE_WRITE)) == (PAGE_USER | PAGE_WRITE);
+}
+
+// A legal huge leaf: user-writable, no software stash/COW markers, and a
+// base aligned to its own granularity.
+static bool x86_vmm_huge_leaf_ok(uint64_t entry, uint64_t pa, uint64_t span)
+{
+    if (!x86_vmm_ancestor_user_rw(entry))
+        return false;
+    if (entry & (PAGE_COW | PAGE_PROTNONE))
+        return false;
+    return (pa & (span - 1)) == 0;
+}
+
+int x86_vmm_user_stack_slot(uint64_t *root, uint64_t va, uint64_t *leaf_word)
+{
+    if (leaf_word)
+        *leaf_word = 0;
+    if (!root)
+        return -EINVAL;
+    if ((va & (PAGE_4K_SIZE - 1)) != 0)
+        return -EINVAL;
+
+    size_t l0 = (size_t)(va >> PAGE_PGD_SHIFT) & 0x1ff;
+    size_t l1 = (size_t)(va >> PAGE_1G_SHIFT)  & 0x1ff;
+    size_t l2 = (size_t)(va >> PAGE_2M_SHIFT)  & 0x1ff;
+    size_t l3 = (size_t)(va >> PAGE_4K_SHIFT)  & 0x1ff;
+
+    if (l0 >= 256)
+        return -EINVAL;                 // kernel half is never edited
+
+    uint64_t pgde = root[l0];
+    if (!(pgde & PAGE_VALID)) {
+        if (pgde & (PAGE_HUGE | PAGE_PROTNONE))
+            return -EINVAL;             // reserved form
+        return 0;                       // no table yet: empty slot
+    }
+    if (pgde & PAGE_HUGE)
+        return -EINVAL;                 // a PGD has no leaf form
+    if (!x86_vmm_ancestor_user_rw(pgde) || !x86_vmm_table_ptr_ok(pgde))
+        return -EINVAL;
+
+    uint64_t *pud = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pgde));
+    uint64_t pude = pud[l1];
+    if (!(pude & PAGE_VALID)) {
+        if (pude & (PAGE_HUGE | PAGE_PROTNONE))
+            return -EINVAL;
+        return 0;
+    }
+    if (pude & PAGE_HUGE) {
+        if (!x86_vmm_huge_leaf_ok(pude, x86_pte_1g_pa(pude),
+                                  (uint64_t)1 << PAGE_1G_SHIFT))
+            return -EINVAL;
+        return -EEXIST;                 // legal 1 GiB leaf covers va
+    }
+    if (!x86_vmm_ancestor_user_rw(pude) || !x86_vmm_table_ptr_ok(pude))
+        return -EINVAL;
+
+    uint64_t *pmd = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pude));
+    uint64_t pmde = pmd[l2];
+    if (!(pmde & PAGE_VALID)) {
+        if (pmde & (PAGE_HUGE | PAGE_PROTNONE))
+            return -EINVAL;
+        return 0;
+    }
+    if (pmde & PAGE_HUGE) {
+        if (!x86_vmm_huge_leaf_ok(pmde, x86_pte_2m_pa(pmde), PAGE_2M_SIZE))
+            return -EINVAL;
+        return -EEXIST;                 // legal 2 MiB leaf covers va
+    }
+    if (!x86_vmm_ancestor_user_rw(pmde) || !x86_vmm_table_ptr_ok(pmde))
+        return -EINVAL;
+
+    uint64_t *pt = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
+    if (leaf_word)
+        *leaf_word = pt[l3];
+    return 0;
 }
 
 // ── Resident leaf query / take / finish ────────────────────────

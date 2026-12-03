@@ -164,6 +164,17 @@ static int gen_maps_mm(mm_t *mm, char *buf, int bufsz)
     int stack_done = 0;
     list_t *vma_pos = mm->vma_list.next;
 
+    /* An explicit VMA_STACK node reports the real stack range, so the
+     * synthetic row is suppressed and exactly one [stack] line is
+     * emitted, in normal address order. */
+    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+        vma_t *v = container_of(p, vma_t, list);
+        if (v->vm_flags & VMA_STACK) {
+            stack_done = 1;
+            break;
+        }
+    }
+
     // ── Two-way merge: synthetic rows + vma_list rows ──────
 
     for (;;) {
@@ -243,7 +254,10 @@ static int gen_maps_mm(mm_t *mm, char *buf, int bufsz)
             unsigned    ino_val  = 0;
             const char *path_str = "";
 
-            if (next_vma->vm_file) {
+            if (next_vma->vm_flags & VMA_STACK) {
+                path_str = "[stack]";
+                pgoff = 0;
+            } else if (next_vma->vm_file) {
                 ino_val = (unsigned)(uintptr_t)next_vma->vm_file->fs_data;
                 int pn = vfs_resolve_path(next_vma->vm_file, path_buf,
                                           PATH_RESOLVE_BUF);

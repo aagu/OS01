@@ -221,7 +221,7 @@ static bool check_rollback_observation(int64_t ret,
             obs->resource_delta[SCHED_FORK_RES_FILES] != 1 ||
             obs->resource_delta[SCHED_FORK_RES_X86_FPU] != 1 ||
             obs->resource_delta[SCHED_FORK_RES_X86_ROLLBACK_BLOCK] != 0 ||
-            obs->resource_delta[SCHED_FORK_RES_X86_PRIVATE_2M] < 1 ||
+            obs->resource_delta[SCHED_FORK_RES_X86_PRIVATE_2M] != 0 ||
             obs->resource_delta[SCHED_FORK_RES_X86_EXISTING_COW] < 2 ||
             obs->resource_delta[SCHED_FORK_RES_X86_FIRST_COW] < 2) {
             serial_printk("[selftest] x86_fork: success resource delta mismatch\n");
