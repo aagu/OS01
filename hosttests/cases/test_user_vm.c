@@ -1712,7 +1712,9 @@ TEST_FUNC(test_brk_shrink_shared_tail_oom_preserves_state)
     user_vm_test_reset();
     mm_t *mm = new_mm(HEAP_BASE);
     fault_private_page(mm, HEAP_BASE);
-    fault_private_page(mm, HEAP_BASE + PAGE_4K_SIZE);
+    uint64_t page1_pa = fault_private_page(mm, HEAP_BASE + PAGE_4K_SIZE);
+    memset(Phy_To_Virt(page1_pa), 0x5A, PAGE_4K_SIZE);
+    uint16_t page1_refs = user_vm_test_cow_refs(page1_pa);
 
     user_vm_page_t *tail = resident_at(mm, HEAP_BASE);
     assert_not_null(tail);
@@ -1731,12 +1733,88 @@ TEST_FUNC(test_brk_shrink_shared_tail_oom_preserves_state)
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(old_pa));
     assert_eq(1, user_vm_test_leaf_state(HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq(page1_pa, user_vm_test_leaf_pa(HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
+              user_vm_test_leaf_vm(HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq(page1_refs, user_vm_test_cow_refs(page1_pa));
+    unsigned char *p1 = Phy_To_Virt(page1_pa);
+    for (size_t i = 0; i < PAGE_4K_SIZE; i++)
+        if (p1[i] != 0x5A) { assert_true(0); break; }
     unsigned char *peer = Phy_To_Virt(old_pa);
     for (size_t i = 0; i < PAGE_4K_SIZE; i++)
         if (peer[i] != 0xA5) { assert_true(0); break; }
     assert_eq(0, user_vm_test_free_count());
 
     user_vm_test_set_cow_refs(old_pa, 1);
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_brk_demand_oom_after_publish)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+
+    int allocs_before = user_vm_test_page_allocs();
+    int maps_before = user_vm_test_map_calls();
+    uint64_t target = HEAP_BASE + 4096 + 73;
+
+    user_vm_test_fail_page_after(0);
+    assert_eq((int64_t)target, user_vm_brk(mm, target));
+
+    assert_eq(allocs_before, user_vm_test_page_allocs());
+    assert_eq(maps_before, user_vm_test_map_calls());
+    assert_eq(target, mm->end_brk);
+
+    vma_t *heap = NULL;
+    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+        vma_t *v = container_of(p, vma_t, list);
+        if (v->vm_flags & VMA_HEAP) {
+            heap = v;
+            break;
+        }
+    }
+    assert_not_null(heap);
+    assert_eq(HEAP_BASE + 8192, heap->vm_end);
+    assert_eq(0, user_vm_test_leaf_state(HEAP_BASE));
+    assert_eq(0, user_vm_test_leaf_state(HEAP_BASE + 4096));
+
+    assert_eq(-ENOMEM, user_vm_fault(mm, HEAP_BASE + 4096 + 16, true));
+    assert_eq((int64_t)target, user_vm_brk(mm, 0));
+
+    assert_eq(0, user_vm_fault(mm, HEAP_BASE + 4096 + 16, true));
+    assert_eq(1, user_vm_test_leaf_state(HEAP_BASE + 4096));
+    uint64_t pa = user_vm_test_leaf_pa(HEAP_BASE + 4096);
+    assert_true(pa != 0);
+    unsigned char *bytes = Phy_To_Virt(pa);
+    for (size_t i = 0; i < PAGE_4K_SIZE; i++) {
+        if (bytes[i] != 0) {
+            assert_true(0);
+            break;
+        }
+    }
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_brk_absent_tail_shrink_no_alloc)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+
+    assert_eq((int64_t)(HEAP_BASE + 2 * PAGE_4K_SIZE),
+              user_vm_brk(mm, HEAP_BASE + 2 * PAGE_4K_SIZE));
+    assert_eq(0, user_vm_test_leaf_state(HEAP_BASE));
+    assert_eq(0, user_vm_test_leaf_state(HEAP_BASE + PAGE_4K_SIZE));
+
+    int allocs_before = user_vm_test_page_allocs();
+    int maps_before = user_vm_test_map_calls();
+    assert_eq((int64_t)(HEAP_BASE + 0x100),
+              user_vm_brk(mm, HEAP_BASE + 0x100));
+    assert_eq(allocs_before, user_vm_test_page_allocs());
+    assert_eq(maps_before, user_vm_test_map_calls());
+    assert_eq(0, user_vm_test_leaf_state(HEAP_BASE));
+    assert_eq(0, user_vm_test_leaf_state(HEAP_BASE + PAGE_4K_SIZE));
+
     destroy_mm(mm);
 }
 
@@ -3641,6 +3719,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_mprotect_shared_keeps_hardware_readonly),
     TEST_ENTRY(test_brk_shrink_privatizes_shared_tail),
     TEST_ENTRY(test_brk_shrink_shared_tail_oom_preserves_state),
+    TEST_ENTRY(test_brk_demand_oom_after_publish),
+    TEST_ENTRY(test_brk_absent_tail_shrink_no_alloc),
     TEST_ENTRY(test_prepare_copy_rejects_hole_without_allocating),
     TEST_ENTRY(test_prepare_copy_map_failure_preserves_three_sources),
     TEST_ENTRY(test_prepare_copy_second_cow_alloc_failure),

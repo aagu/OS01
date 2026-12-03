@@ -336,6 +336,7 @@ static void test_grow_rejects_foreign_stash(void)
     assert_eq(-ENOMEM, mm_set_brk(&fixture_mm, base + 4 * PAGE_4K_SIZE, &result));
     assert_eq((uint64_t)0xCAFEBABEUL, result);
     assert_eq(base, fixture_mm.end_brk);
+    assert_eq(base, heap_vma->vm_end);
     /* Pages 0 and 1 were staged and rolled back; foreign stash at page 2 was never touched. */
     assert_eq(frees_before + 2, brk_state.total_frees);
     assert_eq(puts_before, brk_state.total_cow_puts);
@@ -706,6 +707,70 @@ static void test_brk_shrink_partial_tail_privatizes_cow(void)
     assert_eq(1, rec->cow_refs);
 }
 
+static void test_brk_shrink_shared_tail_oom_preserves_state(void)
+{
+    TEST_SUITE("mm_set_brk — shared tail OOM preserves state and subsequent page");
+
+    setup_mm(USER_CODE_ADDR + 0x1000);
+
+    uint64_t base = fixture_mm.start_brk;
+    uint64_t old_brk = base + 2 * PAGE_4K_SIZE;
+    uint64_t result = 0;
+    assert_eq(0, mm_set_brk(&fixture_mm, old_brk, &result));
+
+    brk_pte_record_t *m0 = brk_find_mapping(base);
+    brk_pte_record_t *m1 = brk_find_mapping(base + PAGE_4K_SIZE);
+    assert_not_null(m0);
+    assert_not_null(m1);
+
+    uint64_t tail_phys = m0->phys;
+    uint64_t page1_phys = m1->phys;
+    uint64_t page1_pte = m1->pte;
+    brk_page_record_t *rec0 = brk_find_page(tail_phys);
+    brk_page_record_t *rec1 = brk_find_page(page1_phys);
+    assert_not_null(rec0);
+    assert_not_null(rec1);
+
+    memset(rec0->backing, 0xA5, PAGE_4K_SIZE);
+    memset(rec1->backing, 0x5A, PAGE_4K_SIZE);
+
+    m0->pte = (m0->pte & ~PAGE_WRITE) | PAGE_COW;
+    m0->flags = (m0->flags & ~PAGE_WRITE) | PAGE_COW;
+    uint64_t tail_pte = m0->pte;
+    rec0->cow_refs = 2;
+    uint16_t page1_refs = rec1->cow_refs;
+
+    int frees_before = brk_state.total_frees;
+    brk_state.inject_alloc_fail_at = brk_state.total_allocs + 1;
+
+    result = 0xDEADBEEFUL;
+    assert_eq(-ENOMEM, mm_set_brk(&fixture_mm, base + 0x800, &result));
+    assert_eq((uint64_t)0xDEADBEEFUL, result);
+    assert_eq(old_brk, fixture_mm.end_brk);
+    assert_eq(old_brk, heap_vma->vm_end);
+
+    brk_pte_record_t *m0_after = brk_find_mapping(base);
+    brk_pte_record_t *m1_after = brk_find_mapping(base + PAGE_4K_SIZE);
+    assert_not_null(m0_after);
+    assert_not_null(m1_after);
+    assert_eq(tail_pte, m0_after->pte);
+    assert_eq(tail_phys, x86_pte_4k_pa(m0_after->pte));
+    assert_eq(2, (int)rec0->cow_refs);
+    assert_eq(page1_pte, m1_after->pte);
+    assert_eq(page1_phys, x86_pte_4k_pa(m1_after->pte));
+    assert_eq((int)page1_refs, (int)rec1->cow_refs);
+    assert_eq(frees_before, brk_state.total_frees);
+
+    unsigned char *b0 = (unsigned char *)rec0->backing;
+    unsigned char *b1 = (unsigned char *)rec1->backing;
+    for (size_t i = 0; i < PAGE_4K_SIZE; i++) {
+        if (b0[i] != 0xA5 || b1[i] != 0x5A) {
+            assert_true(0);
+            break;
+        }
+    }
+}
+
 static void test_brk_shrink_release_cow_last_ref_frees(void)
 {
     TEST_SUITE("mm_set_brk — shrink releasing a COW leaf drops COW ref");
@@ -861,6 +926,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_brk_shrink_across_page_releases_leaves, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_shrink_partial_tail_zeros, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_shrink_partial_tail_privatizes_cow, mock_reset_all, NULL),
+    TEST_ENTRY_EX(test_brk_shrink_shared_tail_oom_preserves_state, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_shrink_release_cow_last_ref_frees, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_regrowth_returns_zeroed_pages, mock_reset_all, NULL),
     TEST_ENTRY_EX(test_brk_grow_then_shrink_preserves_cow_refs, mock_reset_all, NULL),
