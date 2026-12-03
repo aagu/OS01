@@ -114,6 +114,17 @@ void vmm_free_user_map(ptbl_t pgdir)
     (void)pgdir;
 }
 
+void x86_user_resident_finish(struct user_resident_leaf *leaf)
+{
+    (void)leaf;
+}
+
+void x86_user_resident_invariant(const char *msg)
+{
+    (void)msg;
+    abort();
+}
+
 uint64_t *vmm_pt_walk(uint64_t *pgdir, uint64_t virt, uint64_t flags,
                        int allocate)
 {

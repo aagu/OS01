@@ -143,6 +143,7 @@ $(TEST_BLD)/test_sys_brk_dispatch.elf: $(TEST_BLD)/test_sys_brk_dispatch.o \
 		$(TEST_BLD)/sys_mm_production.o \
 		$(TEST_BLD)/brk_brk_production.o \
 		$(TEST_BLD)/vm_area_brk_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_PROFILE_mm-brk)
 	$(HOST_CC) -o $@ $^
 

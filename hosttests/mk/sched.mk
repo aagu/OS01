@@ -1590,5 +1590,6 @@ $(TEST_BLD)/test_arch_fork_validate.o: \
 $(TEST_BLD)/test_arch_fork_validate.elf: \
 		$(TEST_BLD)/test_arch_fork_validate.o \
 		$(TEST_BLD)/arch_fork_production.o \
+		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/arch_fork_validate_stubs.o
 	$(HOST_CC) -o $@ $^
