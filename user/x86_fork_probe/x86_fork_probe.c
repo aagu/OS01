@@ -272,7 +272,10 @@ static int run_rollback_scenario(const char *mode)
 static int run_truncate_scenario(const char *mode)
 {
     int publish_first = (strcmp(mode, "publish_first") == 0);
-    if (!publish_first && strcmp(mode, "trunc_first") != 0)
+    int snapshot_present = (strcmp(mode, "snapshot_first_present") == 0);
+    int snapshot_stash = (strcmp(mode, "snapshot_first_stash") == 0);
+    int use_barriers = publish_first || snapshot_present || snapshot_stash;
+    if (!use_barriers && strcmp(mode, "trunc_first") != 0)
         return 1;
 
     int fd = open(PATH_TRUNC_FILE, O_RDWR | O_CREAT | O_TRUNC, 0644);
@@ -288,6 +291,8 @@ static int run_truncate_scenario(const char *mode)
     volatile uint64_t *va1 = (volatile uint64_t *)((char *)shared_p + PAGE_4K);
     *va0 = 0x1111111111111111ULL;
     *va1 = 0x2222222222222222ULL;
+    if (snapshot_stash && mprotect((void *)va1, PAGE_4K, PROT_NONE) != 0)
+        return 1;
 
     struct x86_fork_probe_meta meta = {
         .magic = PROBE_META_MAGIC,
@@ -309,7 +314,7 @@ static int run_truncate_scenario(const char *mode)
         return 1;
     }
 
-    if (!publish_first) {
+    if (!use_barriers) {
         if (pid == 0) {
             if (*va0 != 0x1111111111111111ULL)
                 _exit(2);
@@ -327,7 +332,7 @@ static int run_truncate_scenario(const char *mode)
         return ok ? 0 : 1;
     }
 
-    /* publish_first: both parent and child stay alive and avoid va1 until truncate completes. */
+    /* publish_first / snapshot_first_*: both parent and child stay alive and avoid va1 until truncate completes. */
     if (pid == 0) {
         if (touch_file(PATH_CHILD_READY, "1", 1) != 0)
             _exit(2);
@@ -363,7 +368,9 @@ int main(int argc, char **argv)
     if (argc < 2)
         return 1;
     if (strcmp(argv[1], "trunc_first") == 0 ||
-        strcmp(argv[1], "publish_first") == 0)
+        strcmp(argv[1], "publish_first") == 0 ||
+        strcmp(argv[1], "snapshot_first_present") == 0 ||
+        strcmp(argv[1], "snapshot_first_stash") == 0)
         return run_truncate_scenario(argv[1]);
     return run_rollback_scenario(argv[1]);
 }

@@ -13,12 +13,16 @@
 #include <memory/memory.h>
 #include <memory/pmm.h>
 #include <memory/vma.h>
+#include <memory/vm_area.h>
+#include <memory/user_vm_range.h>
+#include <memory/shared_backing.h>
 #include <memory/vmm.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <memory/slab.h>
 #include <fs/file.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time/timer.h>
 #include <errno.h>
 #include <kernel.h>
 #include <arch/x86_64/vmm.h>
@@ -124,6 +128,9 @@ void sched_fork_test_x86_disarm_shared(struct sched_fork_x86_shared_obs *out)
         out->timed_out = __atomic_load_n(&g_x86_shared_obs.timed_out, __ATOMIC_RELAXED);
     }
     g_x86_shared_obs.parent_pid = 0;
+    __atomic_store_n(&g_x86_shared_obs.paused, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_x86_shared_obs.released, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_x86_shared_obs.timed_out, false, __ATOMIC_RELEASE);
 }
 
 static int x86_fork_test_pause_before_publish(pid_t parent_pid, uint64_t *child_pgd)
@@ -138,7 +145,8 @@ static int x86_fork_test_pause_before_publish(pid_t parent_pid, uint64_t *child_
         }
     }
     __atomic_store_n(&g_x86_shared_obs.paused, true, __ATOMIC_RELEASE);
-    for (uint64_t iter = 0; iter < 50000000ULL; iter++) {
+    uint64_t start_j = jiffies;
+    while (jiffies - start_j < 500ULL) {
         if (__atomic_load_n(&g_x86_shared_obs.released, __ATOMIC_ACQUIRE))
             return 0;
         __asm__ __volatile__("pause" ::: "memory");
@@ -656,8 +664,17 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
             uint64_t pte = __atomic_load_n(se->parent_pte, __ATOMIC_ACQUIRE);
             bool written = false;
             if (pte & (PAGE_VALID | PAGE_PROTNONE)) {
-                *se->child_pte = pte;
-                written = true;
+                vma_t *cvma = (tsk && tsk->mm) ? vm_area_lookup(tsk->mm, se->va) : NULL;
+                uint64_t idx = 0;
+                if (cvma && cvma->vm_shared_backing &&
+                    user_vm_vma_index(cvma, se->va, &idx) == 0 &&
+                    shared_backing_confirm_page(cvma->vm_shared_backing, idx,
+                                                x86_pte_4k_pa(pte), false)) {
+                    *se->child_pte = pte;
+                    written = true;
+                } else {
+                    *se->child_pte = 0;
+                }
             } else {
                 *se->child_pte = 0;
             }
@@ -669,6 +686,7 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
                         g_x86_shared_obs.slots[s].commit_written = written;
                         g_x86_shared_obs.slots[s].commit_pa =
                             written ? x86_pte_4k_pa(pte) : 0;
+                        g_x86_shared_obs.slots[s].commit_parent_pte = pte;
                     }
                 }
             }

@@ -80,6 +80,7 @@ struct sched_fork_x86_shared_slot_obs {
     bool commit_seen;
     bool commit_written;
     uint64_t commit_pa;
+    uint64_t commit_parent_pte;
 };
 
 struct sched_fork_x86_shared_obs {
@@ -105,6 +106,12 @@ void sched_fork_test_x86_disarm_shared(struct sched_fork_x86_shared_obs *out);
 
 /* 登记/撤销 vmm_free_user_map 的单次测试回滚子根观测（仅 OS01_SELFTEST）。 */
 void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid);
+
+/* Truncate-snapshot pause hooks in arch_shared_backing_invalidate (OS01_SELFTEST). */
+void x86_backing_test_arm_trunc_pause(uint64_t first_dead_index);
+bool x86_backing_test_wait_trunc_paused(uint64_t timeout_iters);
+void x86_backing_test_release_trunc_pause(void);
+void x86_backing_test_disarm_trunc_pause(bool *paused_out, bool *timed_out_out);
 
 #endif /* OS01_SELFTEST */
 

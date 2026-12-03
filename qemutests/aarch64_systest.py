@@ -116,7 +116,13 @@ def main() -> int:
         return 1
 
     normalized = text.replace("\r", "")
-    for required_case in ("exec_replace", "exit_waitpid", "orphan_reparent"):
+    for required_case in (
+        "exec_replace",
+        "exit_waitpid",
+        "orphan_reparent",
+        "user_vm_mapping_policy",
+        "user_vm_shared_independent",
+    ):
         if not re.search(rf"^\[TEST\] PASS {required_case}\b", normalized, re.MULTILINE):
             print(f"FAIL: aarch64 systest missing explicit [TEST] PASS {required_case}", file=sys.stderr)
             return 1

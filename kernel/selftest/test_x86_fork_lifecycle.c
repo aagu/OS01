@@ -65,6 +65,8 @@ static struct {
     bool armed;
     bool is_truncate;
     bool publish_first;
+    bool is_snapshot_first;
+    bool snapshot_stash;
     pid_t target_parent_pid;
     pid_t observed_child_pid;
     enum sched_fork_test_point point;
@@ -324,6 +326,16 @@ static bool check_truncate_observation(int64_t ret,
                           (unsigned long long)sobs->slots[0].pre_publish_pte,
                           (unsigned long long)sobs->slots[1].pre_publish_pte);
             ok = false;
+        }
+        if (g_ctx.is_snapshot_first) {
+            uint64_t expected_bit = g_ctx.snapshot_stash ? PAGE_PROTNONE : PAGE_VALID;
+            if ((sobs->slots[1].commit_parent_pte & (PAGE_VALID | PAGE_PROTNONE)) != expected_bit ||
+                x86_pte_4k_pa(sobs->slots[1].commit_parent_pte) != g_ctx.base_shared[1].pa) {
+                serial_printk("[selftest] x86_fork_truncate: snapshot_first parent pte mismatch (0x%llx, exp_pa=0x%llx)\n",
+                              (unsigned long long)sobs->slots[1].commit_parent_pte,
+                              (unsigned long long)g_ctx.base_shared[1].pa);
+                ok = false;
+            }
         }
         if (!sobs->slots[0].commit_seen || !sobs->slots[0].commit_written ||
             sobs->slots[0].commit_pa != g_ctx.base_shared[0].pa) {
@@ -752,6 +764,159 @@ static int run_truncate_case(bool publish_first)
     return 0;
 }
 
+static int run_snapshot_truncate_case(bool stash)
+{
+    const char *mode = stash ? "snapshot_first_stash" : "snapshot_first_present";
+    cleanup_probe_files();
+    memset(&g_ctx, 0, sizeof(g_ctx));
+
+    const char *argv[] = { PROBE_BIN_PATH, mode, NULL };
+    int64_t pid = x86_spawn_waitable_selftest(PROBE_BIN_PATH, argv, -1);
+    if (pid <= 0) {
+        serial_printk("[selftest] x86_fork_truncate(%s): spawn failed\n", mode);
+        return -1;
+    }
+
+    if (!wait_vfs_file(PATH_READY) ||
+        !read_vfs_exact(PATH_META, &g_ctx.meta, sizeof(g_ctx.meta)) ||
+        g_ctx.meta.magic != PROBE_META_MAGIC ||
+        g_ctx.meta.pid != (int32_t)pid) {
+        serial_printk("[selftest] x86_fork_truncate(%s): ready/meta failed\n", mode);
+        wait_and_reap_probe((pid_t)pid);
+        cleanup_probe_files();
+        return -1;
+    }
+
+    vfs_node_t *node = vfs_lookup(PATH_TRUNC_FILE);
+    if (!node) {
+        serial_printk("[selftest] x86_fork_truncate(%s): vfs_lookup failed\n", mode);
+        wait_and_reap_probe((pid_t)pid);
+        cleanup_probe_files();
+        return -1;
+    }
+
+    g_ctx.is_truncate = true;
+    g_ctx.publish_first = false;
+    g_ctx.is_snapshot_first = true;
+    g_ctx.snapshot_stash = stash;
+    g_ctx.target_parent_pid = (pid_t)pid;
+    g_ctx.point = SCHED_FORK_TEST_X86_BEFORE_PUBLISH;
+    g_ctx.nth = 1;
+    g_ctx.syscall_return_seen = false;
+    g_ctx.kernel_check_ok = false;
+    __atomic_store_n(&g_ctx.armed, true, __ATOMIC_RELEASE);
+    x86_backing_test_arm_trunc_pause(1);
+
+    if (!write_vfs_flag(PATH_GO)) {
+        __atomic_store_n(&g_ctx.armed, false, __ATOMIC_RELEASE);
+        x86_backing_test_disarm_trunc_pause(NULL, NULL);
+        vfs_node_put(node);
+        wait_and_reap_probe((pid_t)pid);
+        cleanup_probe_files();
+        return -1;
+    }
+
+    bool parent_paused = false;
+    uint64_t start = jiffies;
+    while (jiffies - start < FORK_WAIT_TICKS) {
+        if (sched_fork_test_x86_wait_paused(100000)) {
+            parent_paused = true;
+            break;
+        }
+        arch_local_irq_enable();
+        schedule();
+    }
+
+    struct trunc_worker_ctx wctx = {
+        .node = node,
+        .check_ptes = true,
+        .parent_pid = (pid_t)pid,
+        .child_pid = 0,
+        .va1 = g_ctx.meta.shared_va1,
+        .trunc_rc = -1,
+        .pte_ok = false,
+        .done = 0,
+    };
+
+    bool trunc_paused = false;
+    if (parent_paused) {
+        unsigned pcpu = __atomic_load_n(&g_ctx.parent_cpu, __ATOMIC_ACQUIRE);
+        unsigned scpu = cpu_id();
+        unsigned wcpu = (pcpu == 0) ? 1U : 0U;
+        for (unsigned c = 0; c < num_cpus; c++) {
+            if (c != pcpu && c != scpu) {
+                wcpu = c;
+                break;
+            }
+        }
+        if (kernel_thread_on_cpu(trunc_worker_fn,
+                                 (uint64_t)(uintptr_t)&wctx,
+                                 wcpu) >= 0) {
+            uint64_t tstart = jiffies;
+            while (jiffies - tstart < FORK_WAIT_TICKS) {
+                if (x86_backing_test_wait_trunc_paused(100000)) {
+                    trunc_paused = true;
+                    break;
+                }
+                arch_local_irq_enable();
+                schedule();
+            }
+        }
+    }
+
+    sched_fork_test_x86_release_pause();
+
+    if (parent_paused && trunc_paused) {
+        start = jiffies;
+        while (!__atomic_load_n(&g_ctx.syscall_return_seen, __ATOMIC_ACQUIRE) &&
+               jiffies - start < FORK_WAIT_TICKS) {
+            arch_local_irq_enable();
+            schedule();
+        }
+        if (__atomic_load_n(&g_ctx.syscall_return_seen, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&g_ctx.observed_child_pid, __ATOMIC_ACQUIRE) > 0 &&
+            wait_vfs_file(PATH_PARENT_READY) &&
+            wait_vfs_file(PATH_CHILD_READY)) {
+            wctx.child_pid = __atomic_load_n(&g_ctx.observed_child_pid,
+                                             __ATOMIC_ACQUIRE);
+        }
+    }
+
+    x86_backing_test_release_trunc_pause();
+
+    start = jiffies;
+    while (!__atomic_load_n(&wctx.done, __ATOMIC_ACQUIRE) &&
+           jiffies - start < FORK_WAIT_TICKS) {
+        arch_local_irq_enable();
+        schedule();
+    }
+
+    bool t_paused = false, t_to = false;
+    x86_backing_test_disarm_trunc_pause(&t_paused, &t_to);
+    write_vfs_flag(PATH_TRUNC_DONE);
+
+    uint8_t user_ok = 0;
+    bool read_ok = wait_read_vfs_exact(PATH_DONE, &user_ok, sizeof(user_ok));
+    bool reaped = wait_and_reap_probe((pid_t)pid);
+    vfs_node_put(node);
+    cleanup_probe_files();
+
+    if (!parent_paused || !t_paused || t_to ||
+        !__atomic_load_n(&wctx.done, __ATOMIC_ACQUIRE) ||
+        wctx.trunc_rc != 0 || !wctx.pte_ok ||
+        !__atomic_load_n(&g_ctx.syscall_return_seen, __ATOMIC_ACQUIRE) ||
+        !g_ctx.kernel_check_ok || !read_ok || user_ok != 1 || !reaped) {
+        serial_printk("[selftest] x86_fork_truncate(%s): FAIL "
+                      "(pp=%d tp=%d tto=%d wdone=%d trc=%d pte=%d seen=%d k_ok=%d u_ok=%d reap=%d b1p=%d)\n",
+                      mode, (int)parent_paused, (int)t_paused, (int)t_to,
+                      wctx.done, wctx.trunc_rc, (int)wctx.pte_ok,
+                      (int)g_ctx.syscall_return_seen, (int)g_ctx.kernel_check_ok,
+                      (int)user_ok, (int)reaped, (int)g_ctx.base_shared[1].present);
+        return -1;
+    }
+    return 0;
+}
+
 int test_x86_fork_truncate(void)
 {
     if (num_cpus < 2U)
@@ -759,6 +924,10 @@ int test_x86_fork_truncate(void)
     if (run_truncate_case(false) != 0)
         return -1;
     if (run_truncate_case(true) != 0)
+        return -1;
+    if (run_snapshot_truncate_case(false) != 0)
+        return -1;
+    if (run_snapshot_truncate_case(true) != 0)
         return -1;
     return 0;
 }

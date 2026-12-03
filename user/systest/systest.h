@@ -225,5 +225,7 @@ void test_wrap_rbtree_prev_null(void);
 void test_wrap_rbtree_prev_traversal(void);
 void test_wrap_rbtree_stress_100(void);
 void test_write(void);
+void test_user_vm_mapping_policy(void);
+void test_user_vm_shared_independent(void);
 
 #endif /* OS01_USER_SYSTEST_H */

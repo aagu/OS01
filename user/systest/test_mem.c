@@ -2115,3 +2115,171 @@ void test_mmap_private_file_prot_none_guard(void)
     }
     unlink(path);
 }
+
+void test_user_vm_mapping_policy(void)
+{
+    const char *name = "user_vm_mapping_policy";
+    unsigned char *p = (unsigned char *)mmap(NULL, 3 * 4096,
+                                             PROT_READ | PROT_WRITE,
+                                             MAP_PRIVATE | MAP_ANONYMOUS,
+                                             -1, 0);
+    if (p == MAP_FAILED) {
+        FAIL("user_vm_mapping_policy", "mmap failed errno=%d", errno);
+        return;
+    }
+
+    p[0] = 0x11;
+    p[4096] = 0x22;
+    p[8192] = 0x33;
+
+    if (mprotect(p + 4096, 4096, PROT_NONE) != 0) {
+        FAIL("user_vm_mapping_policy", "mprotect NONE failed");
+        munmap(p, 3 * 4096);
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        volatile unsigned char v = p[4096];
+        (void)v;
+        _exit(0);
+    }
+    int st = 0;
+    int64_t waited = waitpid(pid, &st, 0);
+    CHECK3(waited == pid && (WIFSIGNALED(st) || WEXITSTATUS(st) != 0),
+           name, "PROT_NONE middle page read refused");
+
+    if (mprotect(p + 4096, 4096, PROT_READ | PROT_WRITE) != 0) {
+        FAIL("user_vm_mapping_policy", "mprotect RW restore failed");
+        munmap(p, 3 * 4096);
+        return;
+    }
+    CHECK3(p[4096] == 0x22, name, "restored middle page keeps sentinel");
+
+    pid_t c2 = fork();
+    if (c2 == 0) {
+        p[0] = 0xAA;
+        _exit(p[0] == 0xAA ? 0 : 1);
+    }
+    st = 0;
+    waited = waitpid(c2, &st, 0);
+    CHECK3(waited == c2 && WIFEXITED(st) && WEXITSTATUS(st) == 0 && p[0] == 0x11,
+           name, "fork private write keeps parent value");
+
+    if (munmap(p + 4096, 4096) != 0) {
+        FAIL("user_vm_mapping_policy", "partial munmap failed");
+        munmap(p, 3 * 4096);
+        return;
+    }
+    CHECK3(p[0] == 0x11 && p[8192] == 0x33, name, "partial munmap keeps neighbors");
+    munmap(p, 4096);
+    munmap(p + 8192, 4096);
+
+    int64_t orig_brk = syscall(SYS_brk, 0, 0, 0);
+    int64_t grown = syscall(SYS_brk, orig_brk + 8192, 0, 0);
+    if (grown != orig_brk + 8192) {
+        FAIL("user_vm_mapping_policy", "brk grow failed");
+        return;
+    }
+    unsigned char *hp = (unsigned char *)(uintptr_t)orig_brk;
+    hp[100] = 0x5A;
+    hp[4096 + 100] = 0x5A;
+
+    int64_t shrunk = syscall(SYS_brk, orig_brk + 64, 0, 0);
+    int64_t regrown = syscall(SYS_brk, orig_brk + 8192, 0, 0);
+    int zero_ok = (shrunk == orig_brk + 64 && regrown == orig_brk + 8192 &&
+                   hp[100] == 0 && hp[4096 + 100] == 0);
+    (void)syscall(SYS_brk, orig_brk, 0, 0);
+    CHECK3(zero_ok, name, "brk shrink and regrow zeroes tail");
+}
+
+void test_user_vm_shared_independent(void)
+{
+    const char *name = "user_vm_shared_independent";
+    const char *path = "/tmp/uvm_shared_indep";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) {
+        FAIL("user_vm_shared_independent", "create failed errno=%d", errno);
+        return;
+    }
+    unsigned char z[4096];
+    memset(z, 0, sizeof(z));
+    if (write(fd, z, sizeof(z)) != (ssize_t)sizeof(z)) {
+        close(fd);
+        unlink(path);
+        FAIL("user_vm_shared_independent", "write failed");
+        return;
+    }
+    close(fd);
+
+    int c2p[2], p2c[2];
+    if (pipe(c2p) != 0 || pipe(p2c) != 0) {
+        unlink(path);
+        FAIL("user_vm_shared_independent", "pipe failed");
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(c2p[0]); close(c2p[1]);
+        close(p2c[0]); close(p2c[1]);
+        unlink(path);
+        FAIL("user_vm_shared_independent", "fork failed");
+        return;
+    }
+
+    if (pid == 0) {
+        close(c2p[0]);
+        close(p2c[1]);
+        int cfd = open(path, O_RDWR);
+        if (cfd < 0) _exit(2);
+        volatile uint64_t *cm = (volatile uint64_t *)mmap(
+            NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, cfd, 0);
+        close(cfd);
+        if (cm == MAP_FAILED) _exit(3);
+        cm[0] = 0xDEADBEEFCAFEBABEULL;
+        char b = 'R';
+        if (write(c2p[1], &b, 1) != 1) _exit(4);
+        if (read(p2c[0], &b, 1) != 1) _exit(5);
+        int ok = (cm[1] == 0x123456789ABCDEF0ULL);
+        munmap((void *)(uintptr_t)cm, 4096);
+        close(c2p[1]);
+        close(p2c[0]);
+        _exit(ok ? 0 : 6);
+    }
+
+    close(c2p[1]);
+    close(p2c[0]);
+    int pfd = open(path, O_RDWR);
+    if (pfd < 0) {
+        close(c2p[0]); close(p2c[1]);
+        waitpid(pid, NULL, 0);
+        unlink(path);
+        FAIL("user_vm_shared_independent", "parent open failed");
+        return;
+    }
+    volatile uint64_t *pm = (volatile uint64_t *)mmap(
+        NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, pfd, 0);
+    close(pfd);
+
+    char b = 0;
+    int got_ready = (read(c2p[0], &b, 1) == 1);
+    int saw_child = (pm != MAP_FAILED && got_ready &&
+                     pm[0] == 0xDEADBEEFCAFEBABEULL);
+    if (pm != MAP_FAILED)
+        pm[1] = 0x123456789ABCDEF0ULL;
+    b = 'G';
+    (void)write(p2c[1], &b, 1);
+
+    int st = 0;
+    int64_t waited = waitpid(pid, &st, 0);
+    if (pm != MAP_FAILED)
+        munmap((void *)(uintptr_t)pm, 4096);
+    close(c2p[0]);
+    close(p2c[1]);
+    unlink(path);
+
+    CHECK3(saw_child && waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+           name, "independent open MAP_SHARED visible across processes");
+}

@@ -228,3 +228,16 @@ void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid)
     (void)pgdir;
     (void)parent_pid;
 }
+
+struct shared_backing;
+bool shared_backing_confirm_page(struct shared_backing *backing,
+                                 uint64_t index, uint64_t pa, bool mark_dirty)
+{
+    (void)backing;
+    (void)index;
+    (void)pa;
+    (void)mark_dirty;
+    return false;
+}
+
+uint64_t volatile jiffies = 0;
