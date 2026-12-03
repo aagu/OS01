@@ -24,6 +24,7 @@
 #include <intr/apic.h>
 #include <memory/slab.h>
 #include <memory/shared_backing.h>
+#include <memory/user_vm_fault.h>
 #include <driver/serial.h>
 #include <errno.h>
 #include <uapi/syscall.h>
@@ -768,22 +769,6 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		// where a stale VMA_HEAP VMA or a leftover 2 MiB huge
 		// leaf could re-expose unmapped heap as writable.
 		if (!(error_code & 0x01)) {
-			/* Heap VMA absent-leaf guard: mm_set_brk pre-maps
-			 * every committed leaf before publishing end_brk,
-			 * so a P=0 fault inside the heap VMA can only be a
-			 * stale/foreign access — never demand-map it (the
-			 * kernel has no kernel-side demand paging for the
-			 * heap; see isolation-design.md §5.2). */
-			if (vma->vm_flags & VMA_HEAP) {
-				log_debug("PF: pid=%d cr2=%p heap absent-leaf -> EFAULT\n",
-				          t->pid, cr2);
-				kill_current_user_task(regs, SIGSEGV);
-				return;
-			}
-
-			uint64_t *user_pgd =
-			    (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);
-
 			if (vma->vm_shared_backing) {
 				int s_rc = x86_map_shared_fault(t->mm, cr2);
 				if (s_rc == 0 || s_rc == -EAGAIN)
@@ -792,61 +777,40 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 				return;
 			}
 
-			if (vma->vm_flags & VMA_ANON) {
-				uint64_t phys = alloc_4k_page();
-				if (!phys) {
-					log_debug("PF: pid=%d OOM\n", t->pid);
-					kill_current_user_task(regs, SIGSEGV);
-					return;
-				}
-				memset((void *)Phy_To_Virt(phys), 0, PAGE_4K_SIZE);
-				int rc = x86_vmm_map_4k(user_pgd, phys,
-							     cr2 & PAGE_4K_MASK,
-							     x86_vma_pte_flags(vma->vm_flags));
-				if (rc != 0) {
-					free_4k_page(phys);
-					kill_current_user_task(regs, SIGSEGV);
-					return;
-				}
+			uint64_t page_va = cr2 & PAGE_4K_MASK;
+			enum user_vm_commit_mode mode =
+			    (vma->vm_flags & VMA_HEAP) ? USER_VM_EAGER
+			                               : USER_VM_DEMAND;
+			enum user_vm_access access =
+			    (error_code & 0x02) ? USER_VM_ACCESS_WRITE :
+			    ((error_code & 0x10) ? USER_VM_ACCESS_EXEC :
+			     ((vma->vm_flags & VMA_PROT_READ) ? USER_VM_ACCESS_READ :
+			      ((vma->vm_flags & VMA_PROT_EXEC) ? USER_VM_ACCESS_EXEC :
+			       USER_VM_ACCESS_WRITE)));
+			enum user_vm_fill_source source;
+			if (user_vm_demand_source(vma, page_va, mode,
+			                          USER_RESIDENT_ABSENT,
+			                          access, &source) != 0) {
+				kill_current_user_task(regs, SIGSEGV);
 				return;
 			}
 
-			if (vma->vm_file && !(vma->vm_flags & VMA_IO)) {
-				uint64_t phys = alloc_4k_page();
-				if (!phys) {
-					kill_current_user_task(regs, SIGSEGV);
-					return;
-				}
-				/* File reads are page-granular: the page
-				 * base VA (cr2 aligned down) minus the
-				 * VMA start, never the faulting byte
-				 * offset — otherwise the whole page is
-				 * loaded shifted by (cr2 & 0xFFF). */
-				uint64_t file_off =
-				    ((cr2 & PAGE_4K_MASK) - vma->vm_start)
-				    + (vma->vm_pgoff << PAGE_4K_SHIFT);
-				int n = vfs_read(vma->vm_file, file_off,
-						  PAGE_4K_SIZE,
-						  (void *)Phy_To_Virt(phys));
-				if (n < 0) {
-					free_4k_page(phys);
-					kill_current_user_task(regs, SIGSEGV);
-					return;
-				}
-				// Zero-fill tail to avoid leaking kernel data
-				if ((size_t)n < PAGE_4K_SIZE)
-				    memset((char *)Phy_To_Virt(phys) + n, 0,
-				           PAGE_4K_SIZE - (size_t)n);
-				int rc = x86_vmm_map_4k(user_pgd, phys,
-							     cr2 & PAGE_4K_MASK,
-							     x86_vma_pte_flags(vma->vm_flags));
-				if (rc != 0) {
-					free_4k_page(phys);
-					kill_current_user_task(regs, SIGSEGV);
-					return;
-				}
+			struct user_vm_candidate cand;
+			if (user_vm_prepare_page(vma, page_va, source,
+			                         &cand) != 0) {
+				kill_current_user_task(regs, SIGSEGV);
 				return;
 			}
+
+			uint64_t *user_pgd =
+			    (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);
+			if (x86_vmm_map_4k(user_pgd, cand.pa, page_va,
+			                   x86_vma_pte_flags(vma->vm_flags)) != 0) {
+				user_vm_cancel_page(&cand);
+				kill_current_user_task(regs, SIGSEGV);
+				return;
+			}
+			return;
 		}
 
 		// Unhandled -> SIGSEGV

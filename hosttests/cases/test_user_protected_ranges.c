@@ -890,7 +890,7 @@ static void test_wiring_order_in_vma_c(void)
     assert_not_null(fn);
     const char *nonfixed = strstr(fn, "if (!(flags & MAP_FIXED)) {");
     assert_not_null(nonfixed);
-    const char *fixed_branch = find_from(nonfixed, end, "} else {");
+    const char *fixed_branch = find_from(nonfixed, end, "if (flags & MAP_FIXED) {");
     assert_not_null(fixed_branch);
     chk = find_from(nonfixed, fixed_branch, "mm_user_range_protected(");
     assert_not_null(chk);

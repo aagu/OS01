@@ -356,3 +356,15 @@ __attribute__((weak)) void shared_backing_mark_dirty(
 {
     (void)b; (void)idx;
 }
+__attribute__((weak)) int shared_backing_create_anon(struct shared_backing **o)
+{
+    (void)o;
+    return -ENOMEM;
+}
+__attribute__((weak)) int shared_backing_open_file(
+    struct vfs_node *n, struct shared_backing **o)
+{
+    (void)n; (void)o;
+    return -EOPNOTSUPP;
+}
+__attribute__((weak)) int vfs_read(struct vfs_node *n, uint64_t o, uint64_t s, void *b) { (void)n; (void)o; (void)s; (void)b; return -EIO; }

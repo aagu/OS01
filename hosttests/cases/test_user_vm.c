@@ -3741,6 +3741,101 @@ TEST_FUNC(test_sparse_munmap_and_mprotect_across_large_hole)
     destroy_mm(mm);
 }
 
+static int g_private_vfs_reads = 0;
+static uint64_t g_private_last_read_off = UINT64_MAX;
+static int private_counting_read(struct vfs_node *node, uint64_t offset,
+                                 uint64_t size, void *buffer)
+{
+    (void)node;
+    g_private_vfs_reads++;
+    g_private_last_read_off = offset;
+    memset(buffer, 0x7E, (size_t)size);
+    return (int)size;
+}
+
+TEST_FUNC(test_private_fault_offset_alignment_and_overflow)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    static const unsigned char bytes[8192] = { [4096] = 0x42 };
+    struct vfs_node *node = user_vm_test_make_file_node(bytes, sizeof(bytes));
+    file_t f = { .type = FD_VFS, .node = node, .flags = O_RDONLY };
+    user_vm_test_set_files(&f);
+    user_vm_test_set_file_bytes(bytes, sizeof(bytes));
+
+    /* AArch64 private file-backed mmap rounds down 4096 + 17 to 4096. */
+    uint64_t args1[6] = { BASE, PAGE_4K_SIZE, PROT_READ, MAP_PRIVATE, 0,
+                          4096 + 17 };
+    assert_eq((int64_t)BASE, user_vm_mmap(mm, args1));
+    assert_eq(0, user_vm_fault(mm, BASE, false));
+    assert_eq(0x42, ((const unsigned char *)Phy_To_Virt(
+                         user_vm_test_leaf_pa(BASE)))[0]);
+
+    /* Mapping 2 pages from UINT64_MAX & ~4095ULL: second page overflows
+     * byte offset and must fail with -EFAULT, no VFS read, no new leaf. */
+    uint64_t high_off = UINT64_MAX & ~(uint64_t)4095ULL;
+    uint64_t args2[6] = { BASE + 0x10000, 2 * PAGE_4K_SIZE, PROT_READ,
+                          MAP_PRIVATE, 0, high_off };
+    assert_eq((int64_t)(BASE + 0x10000), user_vm_mmap(mm, args2));
+
+    g_private_vfs_reads = 0;
+    g_private_last_read_off = UINT64_MAX;
+    user_vm_test_set_vfs_read(private_counting_read);
+
+    assert_eq(-EFAULT, user_vm_fault(mm, BASE + 0x11000, false));
+    assert_eq(0, g_private_vfs_reads);
+    assert_eq(0, user_vm_test_leaf_state(BASE + 0x11000));
+
+    user_vm_test_set_vfs_read(NULL);
+    user_vm_test_set_files(NULL);
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_readonly_backing_write_fault_refused)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    struct vfs_mount *m = user_vm_test_make_mount("tmpfs");
+    static unsigned char disk_buf[4096];
+    memset(disk_buf, 0x22, sizeof(disk_buf));
+    struct vfs_node *n = user_vm_test_make_mount_node(m, 999, disk_buf, 4096);
+    user_vm_test_set_node_writable(n, disk_buf);
+
+    file_t f = { .type = FD_VFS, .node = n, .flags = O_RDWR };
+    user_vm_test_set_files(&f);
+
+    uint64_t args[6] = { BASE, PAGE_4K_SIZE, PROT_READ, MAP_SHARED, 0, 0 };
+    assert_eq((int64_t)BASE, user_vm_mmap(mm, args));
+
+    /* RO read fill must not pre-mark dirty. */
+    assert_eq(0, user_vm_fault(mm, BASE, false));
+    assert_eq(1, user_vm_test_leaf_state(BASE));
+    uint64_t pa = user_vm_test_leaf_pa(BASE);
+    uint16_t refs_before = user_vm_test_cow_refs(pa);
+
+    /* Write fault on RO shared backing page: -EFAULT, no update, no dirty, no COW put. */
+    assert_eq(-EFAULT, user_vm_fault(mm, BASE, true));
+    assert_eq(pa, user_vm_test_leaf_pa(BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), user_vm_test_leaf_vm(BASE));
+    assert_eq(refs_before, user_vm_test_cow_refs(pa));
+
+    /* Modify PA in memory; if it were marked dirty, sync_file would flush it. */
+    ((unsigned char *)Phy_To_Virt(pa))[0] = 0xEE;
+    assert_eq(0, shared_backing_sync_file(n));
+    assert_eq(0x22, disk_buf[0]);
+
+    /* PROT_NONE write fault: -EFAULT, no update, no dirty, no COW put. */
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_NONE));
+    assert_eq(-EFAULT, user_vm_fault(mm, BASE, true));
+    assert_eq(2, user_vm_test_leaf_state(BASE));
+    assert_eq(refs_before, user_vm_test_cow_refs(pa));
+    assert_eq(0, shared_backing_sync_file(n));
+    assert_eq(0x22, disk_buf[0]);
+
+    user_vm_test_set_files(NULL);
+    destroy_mm(mm);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
@@ -3815,6 +3910,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_staged_copy_second_map_failure),
     TEST_ENTRY(test_shared_munmap_downgraded_fragment_writeback),
     TEST_ENTRY(test_sparse_munmap_and_mprotect_across_large_hole),
+    TEST_ENTRY(test_private_fault_offset_alignment_and_overflow),
+    TEST_ENTRY(test_readonly_backing_write_fault_refused),
 TEST_LIST_END
 
 int main(void)

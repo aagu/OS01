@@ -28,6 +28,7 @@
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR
 #include <sched/task.h>       // current, fault_jmp, fault_cleanup, fault_cleanup_arg, addr_limit
 #include <memory/memory.h>     // Phy_To_Virt
+#include <memory/user_vm_fault.h>
 #include <memory/vma.h>        // vma_t, VMA_* logical flags
 #include <memory/shared_backing.h>
 #include <arch/x86_64/vma.h>   // fork_vma_copy
@@ -103,23 +104,30 @@ static int prepare_shared_range_locked(mm_t *mm, uint64_t addr, size_t len,
         vma_t *vma = vm_area_lookup(mm, va);
         if (!vma || !vma->vm_shared_backing)
             continue;
-        if (writable && !(vma->vm_flags & VMA_PROT_WRITE))
-            return -EFAULT;
-        if (!writable && !(vma->vm_flags & VMA_PROT_READ))
+        enum user_vm_access access = writable ? USER_VM_ACCESS_WRITE
+                                              : USER_VM_ACCESS_READ;
+        enum user_vm_fill_source source;
+        if (user_vm_demand_source(vma, va, USER_VM_DEMAND,
+                                  USER_RESIDENT_ABSENT, access, &source) != 0)
             return -EFAULT;
 
-        uint64_t index = vma->vm_pgoff + ((va - vma->vm_start) >> PAGE_4K_SHIFT);
         uint64_t *pte = vmm_pt_walk(pgd, va, 0, 0);
+        uint64_t index = 0;
         if (!pte || !(*pte & PAGE_VALID)) {
             if (pte && (*pte & PAGE_PROTNONE))
                 return -EFAULT;
-            uint64_t phys = 0;
-            int rc = shared_backing_page(vma->vm_shared_backing, index, &phys);
+            struct user_vm_candidate cand;
+            int rc = user_vm_prepare_page(vma, va, source, &cand);
             if (rc != 0)
                 return rc;
-            if (x86_vmm_map_4k(pgd, phys, va,
-                               x86_vma_pte_flags(vma->vm_flags)) != 0)
+            index = cand.object_index;
+            if (x86_vmm_map_4k(pgd, cand.pa, va,
+                               x86_vma_pte_flags(vma->vm_flags)) != 0) {
+                user_vm_cancel_page(&cand);
                 return -ENOMEM;
+            }
+        } else {
+            index = vma->vm_pgoff + ((va - vma->vm_start) >> PAGE_4K_SHIFT);
         }
         if (writable)
             shared_backing_mark_dirty(vma->vm_shared_backing, index);

@@ -37,6 +37,7 @@
 #include <memory/slab.h>        /* kmalloc / kfree */
 #include <memory/user_resident.h>
 #include <memory/user_vm_range.h>
+#include <memory/user_vm_fault.h>
 #include <arch/aarch64/user_elf.h>     /* aarch64_elf_clean_code_page / sync_icache */
 #include <arch/aarch64/user_vm_leaf.h>    /* leaf adapter (arch_user_vm_*) */
 #include <arch/aarch64/user_vm_policy.h>  /* this TU's policy API */
@@ -996,47 +997,17 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
 
     struct shared_backing *backing = NULL;
     bool maywrite = false;
-    if (shared_map && file_backed && !device_map) {
-        /* File shared ceiling: the fd's access mode is the maximum
-         * write permission for the whole mapping lifetime.  A
-         * non-readable fd or a write request without O_RDWR is
-         * refused whole. */
-        uint32_t mode = (uint32_t)f->flags & 3u;
-        if (mode == O_WRONLY) {
-            mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-EACCES);
-        }
-        if ((vma_flags & VMA_PROT_WRITE) && mode != O_RDWR) {
-            mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-EACCES);
-        }
-        /* Offset window: a negative off_t, a non-page-aligned offset,
-         * or a mapping whose last byte would exceed INT64_MAX is
-         * refused before anything is published. */
-        if ((int64_t)off < 0) {
-            mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-EINVAL);
-        }
-        if (off & ((uint64_t)PAGE_4K_SIZE - 1)) {
-            mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-EINVAL);
-        }
-        if (alen - PAGE_4K_SIZE > (uint64_t)INT64_MAX - off) {
-            mmap_release_transient(file_node, backing);
-            MMAP_RETURN(-EINVAL);
-        }
-        int orc = shared_backing_open_file(f->node, &backing);
+    if (shared_map && !device_map) {
+        uint64_t cap_flags = vma_flags;
+        int orc = user_vm_open_backing(
+            file_backed ? f->node : NULL,
+            file_backed ? (uint32_t)f->flags : 0,
+            off, alen, &cap_flags, &backing);
         if (orc != 0) {
             mmap_release_transient(file_node, backing);
             MMAP_RETURN(orc);
         }
-        maywrite = (mode == O_RDWR);
-    } else if (shared_map) {
-        /* Anonymous shared: a fresh zero-filled object per mmap; fork
-         * inherits the reference, independent mmaps stay separate. */
-        if (shared_backing_create_anon(&backing) != 0)
-            MMAP_RETURN(-ENOMEM);
-        maywrite = true;
+        maywrite = (cap_flags & VMA_SHARED_MAYWRITE) != 0;
     }
 
     uint64_t cand = 0;
@@ -1322,64 +1293,49 @@ int64_t user_vm_msync(mm_t *mm, uint64_t addr, uint64_t len, uint64_t flags)
  * *out is written only on success and the record is NOT on any chain
  * yet (the fault path inserts it into the resident chain, copy
  * pre-instantiation hangs it on the rollback chain). */
-static int instantiate_absent(mm_t *mm, uint64_t va, uint32_t map_vm,
-                              user_vm_page_t **out)
+static int instantiate_absent(mm_t *mm, uint64_t va, bool write,
+                              uint32_t map_vm, user_vm_page_t **out)
 {
     uint64_t *root = aarch64_user_vm_root_va(mm);
     vma_t *v = vm_area_lookup(mm, va);
+    if (!v)
+        return -EFAULT;
+
+    enum user_vm_access access = write ? USER_VM_ACCESS_WRITE
+                                      : USER_VM_ACCESS_READ;
+    enum user_vm_fill_source source;
+    if (user_vm_demand_source(v, va, USER_VM_DEMAND, USER_RESIDENT_ABSENT,
+                              access, &source) != 0)
+        return -EFAULT;
+
+    struct user_vm_candidate cand;
+    int rc = user_vm_prepare_page(v, va, source, &cand);
+    if (rc != 0)
+        return rc;
 
     user_vm_page_t *rec = kmalloc(sizeof(*rec));
-    if (!rec)
+    if (!rec) {
+        user_vm_cancel_page(&cand);
         return -ENOMEM;
-    rec->va      = va;
-    rec->logical = map_vm;
-    rec->share   = USER_VM_PAGE_PRIVATE;
+    }
+    rec->va        = va;
+    rec->logical   = map_vm;
+    rec->share     = USER_VM_PAGE_PRIVATE;
     rec->list.prev = NULL;
     rec->list.next = NULL;
-
-    if (v && v->vm_shared_backing) {
-        uint64_t index = v->vm_pgoff +
-                         ((va - v->vm_start) >> PAGE_4K_SHIFT);
-        uint64_t pa = 0;
-        int rc = shared_backing_page(v->vm_shared_backing, index, &pa);
-        if (rc != 0) {
-            kfree(rec);
-            return rc;
-        }
-        rec->source = USER_VM_PAGE_BACKING;
-        rec->pa = pa;
-        if (map_vm & VM_USER_RW)
-            shared_backing_mark_dirty(v->vm_shared_backing, index);
-    } else {
-        uint64_t pa = alloc_4k_page();
-        if (!pa) {
-            kfree(rec);
-            return -ENOMEM;
-        }
-        memset(Phy_To_Virt(pa), 0, PAGE_4K_SIZE);
-        if (v && v->vm_file) {
-            uint64_t file_off = (v->vm_pgoff << PAGE_4K_SHIFT) +
-                                (va - v->vm_start);
-            int n = vfs_read(v->vm_file, file_off, PAGE_4K_SIZE,
-                             Phy_To_Virt(pa));
-            if (n < 0) {
-                free_4k_page(pa);
-                kfree(rec);
-                return -EFAULT;
-            }
-        }
-        rec->source = USER_VM_PAGE_ANON;
-        rec->pa = pa;
-    }
+    rec->source    = (cand.source == USER_VM_FILL_OBJECT)
+                   ? USER_VM_PAGE_BACKING
+                   : USER_VM_PAGE_ANON;
+    rec->pa        = cand.pa;
 
     if (arch_vmm_map_4k_new(root, rec->pa, va, map_vm) != 0) {
-        /* The published object page keeps serving other mappings —
-         * only this temporary record is released. */
-        if (rec->source == USER_VM_PAGE_ANON)
-            free_4k_page(rec->pa);
+        user_vm_cancel_page(&cand);
         kfree(rec);
         return -ENOMEM;
     }
+
+    if (cand.source == USER_VM_FILL_OBJECT && (map_vm & VM_WRITE))
+        shared_backing_mark_dirty(v->vm_shared_backing, cand.object_index);
 
     /* First wiring of an executable leaf (kept for parity with the
      * original CPU-fault fill; the current policy never grants X). */
@@ -1442,7 +1398,7 @@ int user_vm_fault(mm_t *mm, uint64_t far, bool write)
         return -EFAULT;
 
     user_vm_page_t *rec = NULL;
-    int rc = instantiate_absent(mm, va, map_vm, &rec);
+    int rc = instantiate_absent(mm, va, write, map_vm, &rec);
     if (rc != 0)
         return rc;
 
@@ -1641,7 +1597,7 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
         }
 
         user_vm_page_t *rec = NULL;
-        int irc = instantiate_absent(mm, va, map_vm, &rec);
+        int irc = instantiate_absent(mm, va, write, map_vm, &rec);
         if (irc != 0) {
             rc = irc;
             goto fail;

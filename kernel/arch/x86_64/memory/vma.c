@@ -9,6 +9,8 @@
 #include <memory/mm.h>         // mm_get / mm_put
 #include <memory/vm_area.h>    // shared list primitives
 #include <memory/shared_backing.h>
+#include <memory/user_vm_range.h>
+#include <memory/user_vm_fault.h>
 #include <memory/vmm.h>        // tlb_shootdown
 #include <arch/x86_64/vma.h>
 #include <selftest/exec.h>   // owner surface (declares this TU's API)
@@ -156,18 +158,24 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
         spin_unlock(&mm->lock);
         return -EFAULT;
     }
+    vma_t vma_copy = *vma;
     struct shared_backing *backing = vma->vm_shared_backing;
     shared_backing_get(backing);
-    uint64_t index = vma->vm_pgoff +
-                     ((page_va - vma->vm_start) >> PAGE_4K_SHIFT);
+    uint64_t index = 0;
+    if (user_vm_vma_index(vma, page_va, &index) != 0) {
+        spin_unlock(&mm->lock);
+        shared_backing_put(backing);
+        return -EFAULT;
+    }
     spin_unlock(&mm->lock);
 
-    uint64_t phys = 0;
-    int rc = shared_backing_page(backing, index, &phys);
+    struct user_vm_candidate cand;
+    int rc = user_vm_prepare_page(&vma_copy, page_va, USER_VM_FILL_OBJECT, &cand);
     if (rc != 0) {
         shared_backing_put(backing);
         return rc;
     }
+    uint64_t phys = cand.pa;
 
 #ifdef OS01_BACKING_INVALIDATION_HOST_TEST
     x86_backing_fault_after_page_hook();
@@ -177,13 +185,15 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
     vma = vm_area_lookup(mm, page_va);
     if (!vma || vma->vm_shared_backing != backing) {
         spin_unlock(&mm->lock);
+        user_vm_cancel_page(&cand);
         shared_backing_put(backing);
         return -EFAULT;
     }
-    uint64_t cur_index = vma->vm_pgoff +
-                         ((page_va - vma->vm_start) >> PAGE_4K_SHIFT);
-    if (cur_index != index) {
+    uint64_t cur_index = 0;
+    if (user_vm_vma_index(vma, page_va, &cur_index) != 0 ||
+        cur_index != index) {
         spin_unlock(&mm->lock);
+        user_vm_cancel_page(&cand);
         shared_backing_put(backing);
         return -EAGAIN;
     }

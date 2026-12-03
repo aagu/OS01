@@ -192,6 +192,14 @@ $(TEST_BLD)/user_vm_range_pranges_production.o: $(TESTS_DIR)/kernel/memory/user_
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PRANGES_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/user_vm_fault_pranges_production.o: $(TESTS_DIR)/kernel/memory/user_vm_fault.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_range.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TEST_MOCK)/pranges/pranges_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PRANGES_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/pranges_stubs.o: $(TEST_MOCK)/pranges/pranges_stubs.c \
 		$(TEST_MOCK)/pranges/pranges_stubs.h \
 		$(TEST_MOCK)/pranges/pranges_runtime.h
@@ -210,6 +218,7 @@ $(TEST_BLD)/test_user_protected_ranges.elf: $(TEST_BLD)/test_user_protected_rang
 		$(TEST_BLD)/vma_pranges_production.o \
 		$(TEST_BLD)/vm_area_pranges_production.o \
 		$(TEST_BLD)/user_vm_range_pranges_production.o \
+		$(TEST_BLD)/user_vm_fault_pranges_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_PROFILE_mm-pranges)
 	$(HOST_CC) -o $@ $^
@@ -234,6 +243,14 @@ $(TEST_BLD)/vm_area_uwrite_cow_production.o: $(TESTS_DIR)/kernel/memory/vm_area.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UWRITE_COW_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/user_vm_fault_uwrite_cow_production.o: $(TESTS_DIR)/kernel/memory/user_vm_fault.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_range.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TEST_MOCK)/uwrite_cow/uwrite_cow_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UWRITE_COW_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/uwrite_cow_stubs.o: $(TEST_MOCK)/uwrite_cow/uwrite_cow_stubs.c \
 		$(TEST_MOCK)/uwrite_cow/uwrite_cow_stubs.h \
 		$(TEST_MOCK)/uwrite_cow/uwrite_cow_runtime.h
@@ -249,6 +266,7 @@ $(TEST_BLD)/test_user_write_cow.o: $(TEST_CASES)/test_user_write_cow.c \
 $(TEST_BLD)/test_user_write_cow.elf: $(TEST_BLD)/test_user_write_cow.o \
 		$(TEST_BLD)/uaccess_uwrite_cow_production.o \
 		$(TEST_BLD)/vm_area_uwrite_cow_production.o \
+		$(TEST_BLD)/user_vm_fault_uwrite_cow_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(MOCK_PROFILE_mm-uwrite-cow)
 	$(HOST_CC) -o $@ $^
@@ -857,12 +875,22 @@ $(TEST_BLD)/test_user_vm.o: $(TEST_CASES)/test_user_vm.c \
 		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
 		$(FRAMEWORK_INC) -c $< -o $@
 
+$(TEST_BLD)/user_vm_fault_production.o: $(TESTS_DIR)/kernel/memory/user_vm_fault.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_range.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/test_user_vm.elf: \
 		$(TEST_BLD)/test_user_vm.o \
 		$(TEST_BLD)/user_vm_policy_production.o \
 		$(TEST_BLD)/user_vm_fork_production.o \
 		$(TEST_BLD)/vm_area_user_vm_production.o \
 		$(TEST_BLD)/user_vm_range_production.o \
+	$(TEST_BLD)/user_vm_fault_production.o \
+		$(TEST_BLD)/user_vm_fault_production.o \
 		$(TEST_BLD)/user_vm_transaction_production.o \
 		$(TEST_BLD)/user_vm_leaf_production.o \
 		$(TEST_BLD)/shared_backing_production.o \
@@ -1211,6 +1239,7 @@ $(TEST_BLD)/test_x86_aslr_mmap.elf: $(TEST_BLD)/test_x86_aslr_mmap.o \
 		$(TEST_BLD)/vma_production.o \
 		$(TEST_BLD)/vm_area_lifecycle_production.o \
 		$(TEST_BLD)/user_vm_range_lifecycle_production.o \
+		$(TEST_BLD)/user_vm_fault_lifecycle_production.o \
 		$(TEST_BLD)/mm_production.o \
 		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/lifecycle_stubs.o
@@ -1335,6 +1364,14 @@ $(TEST_BLD)/shared_backing_x86_inval_production.o: $(TESTS_DIR)/kernel/memory/sh
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(X86_BACKING_RES_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/user_vm_fault_x86_inval_production.o: $(TESTS_DIR)/kernel/memory/user_vm_fault.c \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
+		$(TESTS_DIR)/kernel/include/memory/user_vm_range.h \
+		$(TESTS_DIR)/kernel/include/memory/vma.h \
+		$(TEST_MOCK)/backing_inval/x86_backing_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(X86_BACKING_RES_CFLAGS) -c $< -o $@
+
 LINK_CFLAGS_x86-backing-residency = $(X86_BACKING_RES_CFLAGS) $(FRAMEWORK_INC) -pthread
 LINK_LDFLAGS_x86-backing-residency = -pthread
 LINK_GROUP_x86-backing-residency := \
@@ -1342,6 +1379,7 @@ LINK_GROUP_x86-backing-residency := \
 	$(TEST_BLD)/uaccess_backing_inval_production.o \
 	$(TEST_BLD)/vm_area_backing_inval_production.o \
 	$(TEST_BLD)/shared_backing_x86_inval_production.o \
+	$(TEST_BLD)/user_vm_fault_x86_inval_production.o \
 	$(TEST_BLD)/user_resident_production.o
 
 $(TEST_BLD)/user_vm_backing_inval_production.o: \
@@ -1359,6 +1397,7 @@ LINK_GROUP_aarch64-backing-invalidation := \
 	$(TEST_BLD)/user_vm_fork_production.o \
 	$(TEST_BLD)/vm_area_user_vm_production.o \
 	$(TEST_BLD)/user_vm_range_production.o \
+	$(TEST_BLD)/user_vm_fault_production.o \
 	$(TEST_BLD)/user_vm_backing_inval_production.o \
 	$(TEST_BLD)/user_vm_leaf_production.o \
 	$(TEST_BLD)/shared_backing_production.o \
@@ -1378,6 +1417,7 @@ LINK_CFLAGS_user-vm-range = $(USER_VM_HOST_CFLAGS) -pthread
 LINK_LDFLAGS_user-vm-range = -pthread
 LINK_GROUP_user-vm-range := \
 	$(TEST_BLD)/user_vm_range_production.o \
+	$(TEST_BLD)/user_vm_fault_production.o \
 	$(TEST_BLD)/vm_area_user_vm_production.o \
 	$(TEST_BLD)/shared_backing_production.o \
 	$(TEST_BLD)/user_resident_production.o \

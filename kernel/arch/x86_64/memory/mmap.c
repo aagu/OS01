@@ -19,6 +19,7 @@
 #include <memory/vm_device.h>   // enum vm_device_cache
 #include <memory/shared_backing.h>
 #include <memory/user_vm_range.h>
+#include <memory/user_vm_fault.h>
 #include <fs/file.h>            // files_get_file / files_put_file
 #include <arch/spinlock.h>      // mm->lock
 #include <arch/x86_64/pte.h>    // PAGE_* hardware bits, x86_pte_4k_*
@@ -114,11 +115,6 @@ static void map_flags_to_vm(int flags, uint64_t *vm_flags)
     if (flags & MAP_ANONYMOUS) *vm_flags |= VMA_ANON;
 }
 // ── munmap / MAP_FIXED transaction helpers ───────────────────
-// Defined later in this file (mprotect section) but needed here.
-static bool vma_file_window_valid(const vma_t *v);
-static void split_vma_locked(mm_t *mm, vma_t *left, uint64_t at,
-                             vma_t *right);
-
 #define UNMAP_LEAF_BATCH 32
 
 // Withdraw the leaves of one VMA fragment, synchronize, then release.
@@ -718,42 +714,21 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
 
     // ── 5. Ordinary mapping: prepare shared backing, then commit ──
     struct shared_backing *backing = NULL;
-    bool maywrite = false;
     if (flags & MAP_SHARED) {
-        if (!(flags & MAP_ANONYMOUS)) {
-            if (!file || file->type != FD_VFS || !file_node) {
-                if (file_node) vfs_node_put(file_node);
-                if (file) files_put_file(file);
-                return -EBADF;
-            }
-            uint32_t mode = (uint32_t)file->flags & 3u;
-            if (mode == O_WRONLY) {
-                vfs_node_put(file_node);
-                files_put_file(file);
-                return -EACCES;
-            }
-            if ((vm_flags_base & VMA_PROT_WRITE) && mode != O_RDWR) {
-                vfs_node_put(file_node);
-                files_put_file(file);
-                return -EACCES;
-            }
-            if ((int64_t)offset < 0 ||
-                length - PAGE_4K_SIZE > (uint64_t)INT64_MAX - offset) {
-                vfs_node_put(file_node);
-                files_put_file(file);
-                return -EINVAL;
-            }
-            int orc = shared_backing_open_file(file_node, &backing);
-            if (orc != 0) {
-                vfs_node_put(file_node);
-                files_put_file(file);
-                return orc;
-            }
-            maywrite = (mode == O_RDWR);
-        } else {
-            if (shared_backing_create_anon(&backing) != 0)
-                return -ENOMEM;
-            maywrite = true;
+        if (!(flags & MAP_ANONYMOUS) &&
+            (!file || file->type != FD_VFS || !file_node)) {
+            if (file_node) vfs_node_put(file_node);
+            if (file) files_put_file(file);
+            return -EBADF;
+        }
+        int orc = user_vm_open_backing(
+            (flags & MAP_ANONYMOUS) ? NULL : file_node,
+            file ? (uint32_t)file->flags : 0,
+            offset, length, &vm_flags_base, &backing);
+        if (orc != 0) {
+            if (file_node) vfs_node_put(file_node);
+            if (file) files_put_file(file);
+            return orc;
         }
     }
 
@@ -814,7 +789,7 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     list_init(&vma->list);
     vma->vm_start     = addr;
     vma->vm_end       = addr + length;
-    vma->vm_flags     = vm_flags_base | (maywrite ? VMA_SHARED_MAYWRITE : 0);
+    vma->vm_flags     = vm_flags_base;
     vma->vm_pgoff     = offset >> PAGE_4K_SHIFT;
     vma->vm_file      = file_node;
     vma->vm_shared_backing = backing;
