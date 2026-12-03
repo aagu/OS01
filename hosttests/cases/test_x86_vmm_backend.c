@@ -733,6 +733,20 @@ TEST_FUNC(test_stack_2m_refuses_occupied_slot)
     assert_eq(orig_pmd, pmd_tbl[TEST_PMD_IDX]);
 }
 
+TEST_FUNC(test_query_rejects_malformed_nonvalid_pmd)
+{
+    reset_chain();
+    struct user_resident_leaf leaf = {0};
+
+    pmd_tbl[TEST_PMD_IDX] = PAGE_HUGE;
+    assert_eq(-EINVAL, x86_user_resident_query(pgd_root, TEST_USER_BASE,
+                                               NULL, &leaf));
+
+    pmd_tbl[TEST_PMD_IDX] = PAGE_PROTNONE;
+    assert_eq(-EINVAL, x86_user_resident_query(pgd_root, TEST_USER_BASE,
+                                               NULL, &leaf));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_x86_vmm_backend_api_exists),
     TEST_ENTRY(test_cow_shared_page_does_not_free),
@@ -751,6 +765,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_retired_root_clears_before_release),
     TEST_ENTRY(test_stack_2m_checked_failure),
     TEST_ENTRY(test_stack_2m_refuses_occupied_slot),
+    TEST_ENTRY(test_query_rejects_malformed_nonvalid_pmd),
 TEST_LIST_END
 
 int main(void)

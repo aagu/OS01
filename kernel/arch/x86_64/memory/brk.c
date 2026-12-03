@@ -293,7 +293,10 @@ int mm_set_brk(mm_t *mm, uint64_t requested, uint64_t *result)
                  * so another owner's reference stays visible until
                  * the stale translation is gone (same protocol as
                  * uaccess/trap COW). */
-                if (page_cow_refs(old_phys) > 1) {
+                uint16_t cow_refs = page_cow_refs(old_phys);
+                if (cow_refs == 0)
+                    x86_user_resident_invariant("brk cow: zero refs");
+                if (cow_refs > 1) {
                     uint64_t new_phys = alloc_4k_page();
                     if (!new_phys) {
                         spin_unlock(&mm->lock);

@@ -1607,6 +1607,15 @@ TEST_FUNC(test_cow_write_fault_rejections)
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(pa));
 
+    /* A multi-reference replace_cow failure preserves shared state and frees new_pa. */
+    user_vm_test_fail_replace_cow(-ENOMEM);
+    assert_eq(-ENOMEM, user_vm_cow_fault(mm, HEAP_BASE));
+    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r->share);
+    assert_eq(pa, user_vm_test_leaf_pa(HEAP_BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+              user_vm_test_leaf_vm(HEAP_BASE));
+    assert_eq(2, user_vm_test_cow_refs(pa));
+
     /* Leave the mock reference count at zero so destroy frees the page. */
     user_vm_test_set_cow_refs(pa, 1);
     destroy_mm(mm);

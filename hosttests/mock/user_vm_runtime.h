@@ -316,6 +316,7 @@ void user_vm_test_reset(void);
 void user_vm_test_fail_node_after(int ok_count);
 void user_vm_test_fail_page_after(int ok_count);
 void user_vm_test_fail_map_after(int ok_count);
+void user_vm_test_fail_replace_cow(int rc);
 
 /* Accounting visible to assertions. */
 uint16_t user_vm_test_cow_refs(uint64_t pa);

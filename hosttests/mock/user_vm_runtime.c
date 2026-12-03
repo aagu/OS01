@@ -42,9 +42,12 @@ static int budget_fail(int *budget)
     return 0;
 }
 
+static int g_replace_cow_fail_rc = 0;
+
 void user_vm_test_fail_node_after(int ok_count) { g_node_budget = ok_count; }
 void user_vm_test_fail_page_after(int ok_count) { g_page_budget = ok_count; }
 void user_vm_test_fail_map_after(int ok_count)  { g_map_budget  = ok_count; }
+void user_vm_test_fail_replace_cow(int rc)      { g_replace_cow_fail_rc = rc; }
 
 /* ══════════════════════════════════════════════════════════════
  * Registry-lock discipline (shared-backing race tests)
@@ -378,6 +381,11 @@ int aarch64_user_vm_replace_cow(uint64_t *root, uint64_t va,
                                 uint64_t old_pa, uint64_t new_pa)
 {
     g_replace_cow_calls++;
+    if (g_replace_cow_fail_rc != 0) {
+        int fail_rc = g_replace_cow_fail_rc;
+        g_replace_cow_fail_rc = 0;
+        return fail_rc;
+    }
     if (!root)
         return -EINVAL;
     if ((va & ((uint64_t)PAGE_4K_SIZE - 1)) ||
@@ -977,6 +985,7 @@ void user_vm_test_reset(void)
     memset(g_leaves, 0, sizeof(g_leaves));
     g_leaf_count = 0;
     g_replace_cow_calls = 0;
+    g_replace_cow_fail_rc = 0;
     g_cow_n = 0;
     g_node_budget = -1;
     g_page_budget = -1;

@@ -594,8 +594,11 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					    x86_pte_4k_flags(*upte) |
 					    PAGE_WRITE;
 					new_flags &= ~(uint64_t)PAGE_COW;
-					bool privatized =
-					    page_cow_refs(old_phys) > 1;
+					uint16_t cow_refs =
+					    page_cow_refs(old_phys);
+					if (cow_refs == 0)
+						x86_user_resident_invariant("trap cow: zero refs");
+					bool privatized = cow_refs > 1;
 					if (privatized) {
 						uint64_t nphys =
 						    alloc_4k_page();
@@ -703,7 +706,10 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 				uint64_t old_phys = x86_pte_4k_pa(*pte);
 				uint64_t new_phys = 0;
 				int resolved = 0;
-				bool privatized = page_cow_refs(old_phys) > 1;
+				uint16_t cow_refs = page_cow_refs(old_phys);
+				if (cow_refs == 0)
+					x86_user_resident_invariant("trap vma cow: zero refs");
+				bool privatized = cow_refs > 1;
 				if (privatized) {
 					new_phys = alloc_4k_page();
 					if (!new_phys) {

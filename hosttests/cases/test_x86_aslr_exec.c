@@ -254,6 +254,7 @@ static vfs_node_t g_fake_node;
 static struct Page g_fake_stack_page;
 static void *g_stack_backing = NULL;
 static void *g_user_pgd_backing = NULL;
+static bool g_root_has_stack = false;
 static uint64_t g_last_stack_base = X86_USER_STACK_BASE;
 
 void aslr_exec_record_switch_mm(uint64_t *pgdir)
@@ -354,14 +355,21 @@ uint64_t *vmm_alloc_map(void)
 {
     void *p = __real_calloc(1, 4096);
     g_user_pgd_backing = p;
+    g_root_has_stack = false;
     return (uint64_t *)p;
 }
 
 void vmm_free_user_map(uint64_t *pgd)
 {
     vmm_free_user_map_calls++;
-    if (pgd && pgd == g_user_pgd_backing)
+    if (pgd && pgd == g_user_pgd_backing) {
+        if (g_root_has_stack) {
+            g_root_has_stack = false;
+            stack_page_balance--;
+            free_pages_calls++;
+        }
         g_user_pgd_backing = NULL;
+    }
     free(pgd);
 }
 
@@ -409,6 +417,7 @@ int x86_vmm_map_user_stack_2m(uint64_t *pgdir, uintptr_t pa, uintptr_t va)
     stack_map_calls++;
     if (stack_map_fail_rc != 0)
         return stack_map_fail_rc;
+    g_root_has_stack = true;
     g_last_stack_base = va;
     return 0;
 }
@@ -568,7 +577,8 @@ TEST_FUNC(test_spawn_at_random_fail_after_aslr)
     assert_eq(1, files_unpin_calls);
     assert_eq(1, fpu_free_calls);
     assert_eq(1, stack_map_calls);
-    assert_eq(0, free_pages_calls);
+    assert_eq(1, free_pages_calls);
+    assert_eq(0, stack_page_balance);
     assert_eq(1, vma_free_all_calls);
     assert_eq(1, vmm_free_user_map_calls);
     assert_eq(1, kfree_mm_calls);

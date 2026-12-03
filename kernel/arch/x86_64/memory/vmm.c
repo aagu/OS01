@@ -543,8 +543,11 @@ static int x86_user_resident_inspect(uint64_t *root, uint64_t va,
         return 0;
     }
 
-    if (!(pmde & PAGE_VALID))
+    if (!(pmde & PAGE_VALID)) {
+        if (pmde & (PAGE_HUGE | PAGE_PROTNONE))
+            return -EINVAL;
         return 0;
+    }
 
     uint64_t *pt = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
     uint64_t pte = pt[l3];
