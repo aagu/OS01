@@ -519,37 +519,32 @@ class Phase0SuiteTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
-    def test_phase0_negative_marker_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_NEGATIVE_MARKER)
-        try:
-            self.assertFalse(self.rt.test_boot(tester))
-        finally:
-            tester.cleanup()
+    def test_the_phase0_negative_markers_are_rejected(self) -> None:
+        """Every malformed phase-0 transcript must be rejected.
 
-    def test_phase0_old_pass_replay_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_OLD_PASS_REPLAY)
-        try:
-            # The old PASS is from a different run; phase-0 must
-            # still require its ordered markers.
-            self.assertFalse(self.rt.test_boot(tester))
-        finally:
-            tester.cleanup()
-
-    def test_phase0_late_panic_in_observe_window(self) -> None:
-        # The runner calls ``observe(1.0)`` after the prompt; a panic
-        # arriving in that window FAILs the run.
-        tester = self._runner_with(self.CHUNKS_LATE_PANIC)
-        try:
-            self.assertFalse(self.rt.test_boot(tester))
-        finally:
-            tester.cleanup()
-
-    def test_phase0_early_qemu_exit(self) -> None:
-        tester = self._runner_with(self.CHUNKS_EARLY_EXIT)
-        try:
-            self.assertFalse(self.rt.test_boot(tester))
-        finally:
-            tester.cleanup()
+        One subTest per transcript: the transcript that carries the
+        suite's FAIL marker, the transcript that replays an OLD PASS
+        from a different run (phase-0 must still require its ordered
+        markers), the transcript whose late kernel panic arrives inside
+        the runner's ``observe(1.0)`` window after the prompt, the
+        transcript in which QEMU exits before writing any marker, and
+        the transcript in which QEMU exits non-zero BEFORE producing
+        markers (the runner must treat this as FAIL).
+        """
+        cases = [
+            ("negative-marker", self.CHUNKS_NEGATIVE_MARKER, 0),
+            ("old-pass-replay", self.CHUNKS_OLD_PASS_REPLAY, 0),
+            ("late-panic-in-observe-window", self.CHUNKS_LATE_PANIC, 0),
+            ("early-qemu-exit", self.CHUNKS_EARLY_EXIT, 0),
+            ("nonzero-child-status", self.CHUNKS_EARLY_EXIT, 1),
+        ]
+        for name, chunks, returncode in cases:
+            with self.subTest(case=name):
+                tester = self._runner_with(chunks, returncode=returncode)
+                try:
+                    self.assertFalse(self.rt.test_boot(tester))
+                finally:
+                    tester.cleanup()
 
     def test_phase0_startup_failure(self) -> None:
         tester = self._runner_with(
@@ -557,15 +552,6 @@ class Phase0SuiteTests(unittest.TestCase):
         try:
             with self.assertRaises((FileNotFoundError, OSError)):
                 tester.start_qemu()
-        finally:
-            tester.cleanup()
-
-    def test_phase0_nonzero_child_status(self) -> None:
-        # QEMU exits non-zero BEFORE producing markers — runner must
-        # treat this as FAIL.
-        tester = self._runner_with(self.CHUNKS_EARLY_EXIT, returncode=1)
-        try:
-            self.assertFalse(self.rt.test_boot(tester))
         finally:
             tester.cleanup()
 
@@ -912,39 +898,33 @@ class SystestSuiteTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
-    def test_systest_negative_marker_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_NEGATIVE)
-        try:
-            self.assertFalse(self.rt.test_systest(tester))
-        finally:
-            tester.cleanup()
+    def test_the_systest_negative_markers_are_rejected(self) -> None:
+        """Every malformed systest transcript must be rejected.
 
-    def test_systest_old_pass_replay_rejected(self) -> None:
-        # A historical PASS (legacy string or a bare [TEST] terminal
-        # with no START/BEGIN) must not be accepted as this run's
-        # result.  parse_v1 requires an anchored START..END trace, so
-        # the replayed PASS is a protocol error.
-        tester = self._runner_with(self.CHUNKS_OLD_PASS_REPLAY)
-        try:
-            self.assertFalse(self.rt.test_systest(tester))
-        finally:
-            tester.cleanup()
-
-    def test_systest_late_panic_in_observe_window(self) -> None:
-        # The runner observes the post-completion tail for 1 second
-        # after the RESULT line; a kernel panic in that window FAILs.
-        tester = self._runner_with(self.CHUNKS_LATE_PANIC)
-        try:
-            self.assertFalse(self.rt.test_systest(tester))
-        finally:
-            tester.cleanup()
-
-    def test_systest_early_qemu_exit(self) -> None:
-        tester = self._runner_with([], returncode=0)
-        try:
-            self.assertFalse(self.rt.test_systest(tester))
-        finally:
-            tester.cleanup()
+        One subTest per transcript: the transcript that carries the
+        suite's FAIL marker, the transcript that replays a historical
+        PASS (a legacy string or a bare [TEST] terminal with no
+        START/BEGIN must not be accepted as this run's result -- parse_v1
+        requires an anchored START..END trace, so the replayed PASS is a
+        protocol error), the transcript whose late kernel panic arrives
+        in the one-second post-completion observation window after the
+        RESULT line, the transcript in which QEMU exits before writing
+        any marker, and the transcript in which QEMU exits non-zero.
+        """
+        cases = [
+            ("negative-marker", self.CHUNKS_NEGATIVE, 0),
+            ("old-pass-replay", self.CHUNKS_OLD_PASS_REPLAY, 0),
+            ("late-panic-in-observe-window", self.CHUNKS_LATE_PANIC, 0),
+            ("early-qemu-exit", [], 0),
+            ("nonzero-child-status", [], 1),
+        ]
+        for name, chunks, returncode in cases:
+            with self.subTest(case=name):
+                tester = self._runner_with(chunks, returncode=returncode)
+                try:
+                    self.assertFalse(self.rt.test_systest(tester))
+                finally:
+                    tester.cleanup()
 
     def test_systest_startup_failure(self) -> None:
         def factory(argv, run_dir, timeout_s, *, writable_stdin=False):
@@ -960,13 +940,6 @@ class SystestSuiteTests(unittest.TestCase):
         try:
             with self.assertRaises((FileNotFoundError, OSError)):
                 tester.start_qemu()
-        finally:
-            tester.cleanup()
-
-    def test_systest_nonzero_child_status(self) -> None:
-        tester = self._runner_with([], returncode=1)
-        try:
-            self.assertFalse(self.rt.test_systest(tester))
         finally:
             tester.cleanup()
 
@@ -1048,33 +1021,31 @@ class InittabPhaseSuiteTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
-    def test_inittab_negative_marker_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_NEGATIVE)
-        try:
-            self.assertFalse(self.rt.test_inittab_phase(tester))
-        finally:
-            tester.cleanup()
+    def test_the_inittab_negative_markers_are_rejected(self) -> None:
+        """Every malformed inittab-phase transcript must be rejected.
 
-    def test_inittab_old_pass_replay_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_OLD_PASS_REPLAY)
-        try:
-            self.assertFalse(self.rt.test_inittab_phase(tester))
-        finally:
-            tester.cleanup()
-
-    def test_inittab_late_panic_in_observe_window(self) -> None:
-        tester = self._runner_with(self.CHUNKS_LATE_PANIC)
-        try:
-            self.assertFalse(self.rt.test_inittab_phase(tester))
-        finally:
-            tester.cleanup()
-
-    def test_inittab_early_qemu_exit(self) -> None:
-        tester = self._runner_with([], returncode=0)
-        try:
-            self.assertFalse(self.rt.test_inittab_phase(tester))
-        finally:
-            tester.cleanup()
+        One subTest per transcript: the transcript whose ONCE_DONE marker
+        never arrives (phase dispatch out of order or incomplete), the
+        transcript that replays an OLD PASS from a different
+        inittab-phase run, the transcript whose late kernel panic
+        arrives in the one-second observation window, the transcript in
+        which QEMU exits before writing any marker, and the transcript
+        in which QEMU exits non-zero.
+        """
+        cases = [
+            ("negative-marker", self.CHUNKS_NEGATIVE, 0),
+            ("old-pass-replay", self.CHUNKS_OLD_PASS_REPLAY, 0),
+            ("late-panic-in-observe-window", self.CHUNKS_LATE_PANIC, 0),
+            ("early-qemu-exit", [], 0),
+            ("nonzero-child-status", [], 2),
+        ]
+        for name, chunks, returncode in cases:
+            with self.subTest(case=name):
+                tester = self._runner_with(chunks, returncode=returncode)
+                try:
+                    self.assertFalse(self.rt.test_inittab_phase(tester))
+                finally:
+                    tester.cleanup()
 
     def test_inittab_startup_failure(self) -> None:
         def factory(argv, run_dir, timeout_s, *, writable_stdin=False):
@@ -1087,13 +1058,6 @@ class InittabPhaseSuiteTests(unittest.TestCase):
         try:
             with self.assertRaises(OSError):
                 tester.start_qemu()
-        finally:
-            tester.cleanup()
-
-    def test_inittab_nonzero_child_status(self) -> None:
-        tester = self._runner_with([], returncode=2)
-        try:
-            self.assertFalse(self.rt.test_inittab_phase(tester))
         finally:
             tester.cleanup()
 
@@ -1206,108 +1170,58 @@ class NetworkSuiteTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
-    def test_network_negative_marker_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_NEGATIVE)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
+    def test_the_network_negative_markers_are_rejected(self) -> None:
+        """Every malformed network transcript must be rejected.
 
-    def test_network_old_pass_replay_rejected(self) -> None:
-        # Cursor-restart semantics: a historical PASS that arrives
-        # BEFORE the current run's first [NET TEST] RESULT line is
-        # discarded — only the current run's RESULT counts.
-        tester = self._runner_with(self.CHUNKS_OLD_PASS_REPLAY)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_missing_shutdown_case_rejected(self) -> None:
-        # The shutdown case is required explicitly: a summary that does
-        # not carry this run's shutdown PASS marker is rejected even
-        # when the counts look right.
-        tester = self._runner_with(self.CHUNKS_MISSING_SHUTDOWN)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_stale_shutdown_marker_rejected(self) -> None:
-        # A shutdown marker that arrived BEFORE this run's DHCP evidence
-        # belongs to an older run and must not satisfy the gate.
-        tester = self._runner_with(self.CHUNKS_STALE_SHUTDOWN)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_failed_summary_rejected(self) -> None:
-        # The guest reported the shutdown case as failed (the service
-        # timed out): failed must be 0 for the run to pass.
-        tester = self._runner_with(self.CHUNKS_FAILED_SUMMARY)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_missing_accept_ready_rejected(self) -> None:
-        chunks = [c for c in self.CHUNKS_POSITIVE if b"accept_ready" not in c]
-        tester = self._runner_with(chunks)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_missing_stalled_request_event_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_POSITIVE)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub(stalled_requested=False)
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_missing_download_timed_out_rejected(self) -> None:
-        chunks = [c for c in self.CHUNKS_POSITIVE if b"download timed out" not in c]
-        tester = self._runner_with(chunks)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_missing_sock_eintr_marker_rejected(self) -> None:
-        chunks = [c for c in self.CHUNKS_POSITIVE if b"sock_eintr" not in c]
-        tester = self._runner_with(chunks)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_late_panic_in_observe_window(self) -> None:
-        # The runner observes the post-RESULT tail for 1 second and
-        # FAILs if a panic arrives in that window.
-        tester = self._runner_with(self.CHUNKS_LATE_PANIC)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
-
-    def test_network_early_qemu_exit(self) -> None:
-        tester = self._runner_with([], returncode=0)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
-        finally:
-            tester.cleanup()
+        One subTest per transcript shape: the summary that carries the
+        suite's failed cases, the transcript that replays a historical
+        PASS (cursor-restart semantics: a historical PASS that arrives
+        BEFORE the current run's first [NET TEST] RESULT line is
+        discarded -- only the current run's RESULT counts), the summary
+        without this run's shutdown PASS marker (the shutdown case is
+        required explicitly: a summary that does not carry it is
+        rejected even when the counts look right), the transcript whose
+        shutdown marker arrived BEFORE this run's DHCP evidence (it
+        belongs to an older run and must not satisfy the gate), the
+        summary that reports the shutdown case as failed (failed must be
+        0 for the run to pass), the summary without the accept_ready
+        marker, the run whose stalled request event never arrived, the
+        summary without the download-timeout line, the summary without
+        the sock_eintr marker, the transcript whose late kernel panic
+        arrives in the one-second post-RESULT observation window, the
+        transcript in which QEMU exits before writing any marker, and
+        the transcript in which QEMU exits non-zero.
+        """
+        cases = [
+            ("negative-marker", self.CHUNKS_NEGATIVE, 0, {}),
+            ("old-pass-replay", self.CHUNKS_OLD_PASS_REPLAY, 0, {}),
+            ("missing-shutdown-case", self.CHUNKS_MISSING_SHUTDOWN, 0, {}),
+            ("stale-shutdown-marker", self.CHUNKS_STALE_SHUTDOWN, 0, {}),
+            ("failed-summary", self.CHUNKS_FAILED_SUMMARY, 0, {}),
+            ("missing-accept-ready",
+             [c for c in self.CHUNKS_POSITIVE if b"accept_ready" not in c],
+             0, {}),
+            ("missing-stalled-request-event",
+             self.CHUNKS_POSITIVE, 0, {"stalled_requested": False}),
+            ("missing-download-timed-out",
+             [c for c in self.CHUNKS_POSITIVE if b"download timed out" not in c],
+             0, {}),
+            ("missing-sock-eintr-marker",
+             [c for c in self.CHUNKS_POSITIVE if b"sock_eintr" not in c],
+             0, {}),
+            ("late-panic-in-observe-window", self.CHUNKS_LATE_PANIC, 0, {}),
+            ("early-qemu-exit", [], 0, {}),
+            ("nonzero-child-status", [], 1, {}),
+        ]
+        for name, chunks, returncode, stub_kwargs in cases:
+            with self.subTest(case=name):
+                tester = self._runner_with(chunks, returncode=returncode)
+                stub = _NetworkStub(**stub_kwargs)
+                try:
+                    self.rt.NetworkServices = lambda: stub
+                    self.assertFalse(self.rt.test_network(tester))
+                finally:
+                    tester.cleanup()
 
     def test_network_startup_failure(self) -> None:
         def factory(argv, run_dir, timeout_s, *, writable_stdin=False):
@@ -1320,14 +1234,6 @@ class NetworkSuiteTests(unittest.TestCase):
         try:
             with self.assertRaises(OSError):
                 tester.start_qemu(network=True)
-        finally:
-            tester.cleanup()
-
-    def test_network_nonzero_child_status(self) -> None:
-        tester = self._runner_with([], returncode=1)
-        try:
-            self.rt.NetworkServices = lambda: _NetworkStub()
-            self.assertFalse(self.rt.test_network(tester))
         finally:
             tester.cleanup()
 
@@ -1435,39 +1341,32 @@ class GfxSuiteTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
-    def test_gfx_negative_marker_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_NEGATIVE)
-        try:
-            tester.start_qemu(serial_stdio=True)
-            self.assertFalse(self.rt.test_gfx(tester))
-        finally:
-            tester.cleanup()
+    def test_the_gfx_negative_markers_are_rejected(self) -> None:
+        """Every malformed gfx transcript must be rejected.
 
-    def test_gfx_old_pass_replay_rejected(self) -> None:
-        tester = self._runner_with(self.CHUNKS_OLD_PASS_REPLAY)
-        try:
-            tester.start_qemu(serial_stdio=True)
-            self.assertFalse(self.rt.test_gfx(tester))
-        finally:
-            tester.cleanup()
-
-    def test_gfx_late_panic_in_observe_window(self) -> None:
-        # The runner observes the post-completion tail for 1 second
-        # after each PASS marker and FAILs if a panic arrives.
-        tester = self._runner_with(self.CHUNKS_LATE_PANIC)
-        try:
-            tester.start_qemu(serial_stdio=True)
-            self.assertFalse(self.rt.test_gfx(tester))
-        finally:
-            tester.cleanup()
-
-    def test_gfx_early_qemu_exit(self) -> None:
-        tester = self._runner_with(self.CHUNKS_EARLY_EXIT, returncode=0)
-        try:
-            tester.start_qemu(serial_stdio=True)
-            self.assertFalse(self.rt.test_gfx(tester))
-        finally:
-            tester.cleanup()
+        One subTest per transcript: the transcript that carries the
+        suite's FAIL marker, the transcript that replays an OLD PASS
+        from a previous run, the transcript whose late kernel panic
+        arrives in the one-second post-completion observation window
+        after each PASS marker, the transcript in which QEMU exits before
+        writing any marker, and the transcript in which QEMU exits
+        non-zero.
+        """
+        cases = [
+            ("negative-marker", self.CHUNKS_NEGATIVE, 0),
+            ("old-pass-replay", self.CHUNKS_OLD_PASS_REPLAY, 0),
+            ("late-panic-in-observe-window", self.CHUNKS_LATE_PANIC, 0),
+            ("early-qemu-exit", self.CHUNKS_EARLY_EXIT, 0),
+            ("nonzero-child-status", self.CHUNKS_EARLY_EXIT, 1),
+        ]
+        for name, chunks, returncode in cases:
+            with self.subTest(case=name):
+                tester = self._runner_with(chunks, returncode=returncode)
+                try:
+                    tester.start_qemu(serial_stdio=True)
+                    self.assertFalse(self.rt.test_gfx(tester))
+                finally:
+                    tester.cleanup()
 
     def test_gfx_startup_failure(self) -> None:
         def factory(argv, run_dir, timeout_s, *, writable_stdin=False):
@@ -1480,14 +1379,6 @@ class GfxSuiteTests(unittest.TestCase):
         try:
             with self.assertRaises((FileNotFoundError, OSError)):
                 tester.start_qemu(serial_stdio=True)
-        finally:
-            tester.cleanup()
-
-    def test_gfx_nonzero_child_status(self) -> None:
-        tester = self._runner_with(self.CHUNKS_EARLY_EXIT, returncode=1)
-        try:
-            tester.start_qemu(serial_stdio=True)
-            self.assertFalse(self.rt.test_gfx(tester))
         finally:
             tester.cleanup()
 
@@ -1753,45 +1644,45 @@ class ResolutionSuiteTests(unittest.TestCase):
         return True (the round-trip surface/pid/generation checks pass)."""
         self.assertTrue(self._drive_resolution({}))
 
-    def test_resolution_negative_marker_rejected(self) -> None:
-        """A boot screendump with wrong dimensions (the guest's negative
-        evidence) must make ``test_resolution`` return False — the
-        surface check in ``evaluate_round_trip`` is a real gate."""
-        self.assertFalse(self._drive_resolution({"fail_boot": True}))
+    def test_the_resolution_negative_markers_are_rejected(self) -> None:
+        """Every malformed resolution session must be rejected.
 
-    def test_resolution_old_pass_replay_rejected(self) -> None:
-        """A stale historical PASS line cannot stand in for a fresh boot:
-        a session that never reaches a shell prompt makes
-        ``test_resolution`` return False.  (The resolution suite has no
-        dedicated old-PASS marker; the fresh-prompt requirement is the
-        gate that rejects a replayed transcript.)"""
-        self.assertFalse(self._drive_resolution({
-            "prompt": False,
-            "serial": "PASS: 2025-09-30 old resolution run completed\n",
-        }))
+        One subTest per session script:
 
-    def test_resolution_late_panic_in_observe_window(self) -> None:
-        """A kernel panic arriving in the 1-second observation window
-        after the cases complete must FAIL the run (Fix 3)."""
-        self.assertFalse(self._drive_resolution({
-            "panic_tail": "Kernel panic: late fault\n"}))
-
-    def test_resolution_early_qemu_exit(self) -> None:
-        """A session that exits before the shell prompt must NOT produce
-        a PASS (``_boot_session`` requires a fresh prompt)."""
-        self.assertFalse(self._drive_resolution({"prompt": False}))
+        * A boot screendump with wrong dimensions (the guest's negative
+          evidence) must make ``test_resolution`` return False — the
+          surface check in ``evaluate_round_trip`` is a real gate.
+        * A stale historical PASS line cannot stand in for a fresh boot:
+          a session that never reaches a shell prompt makes
+          ``test_resolution`` return False.  (The resolution suite has no
+          dedicated old-PASS marker; the fresh-prompt requirement is the
+          gate that rejects a replayed transcript.)
+        * A kernel panic arriving in the 1-second observation window
+          after the cases complete must FAIL the run (Fix 3).
+        * A session that exits before the shell prompt must NOT produce
+          a PASS (``_boot_session`` requires a fresh prompt).
+        * A session that never reaches the prompt exits FAIL regardless
+          of child status; the run must not be reported as PASS.
+        """
+        cases = [
+            ("negative-marker", {"fail_boot": True}),
+            ("old-pass-replay",
+             {"prompt": False,
+              "serial": "PASS: 2025-09-30 old resolution run completed\n"}),
+            ("late-panic-in-observe-window",
+             {"panic_tail": "Kernel panic: late fault\n"}),
+            ("early-qemu-exit", {"prompt": False}),
+            ("nonzero-child-status", {"prompt": False, "returncode": 2}),
+        ]
+        for name, script in cases:
+            with self.subTest(case=name):
+                self.assertFalse(self._drive_resolution(script))
 
     def test_resolution_startup_failure(self) -> None:
         """A QEMU launch failure must propagate as an ``OSError`` rather
         than be swallowed."""
         with self.assertRaises(OSError):
             self._drive_resolution({"start_exc": OSError("qemu missing")})
-
-    def test_resolution_nonzero_child_status(self) -> None:
-        """A session that never reaches the prompt exits FAIL regardless
-        of child status; the run must not be reported as PASS."""
-        self.assertFalse(self._drive_resolution({
-            "prompt": False, "returncode": 2}))
 
     def test_resolution_qmp_image_isolation_pinned(self) -> None:
         """ResolutionSession must (a) call prepare_resolution_image,
@@ -2130,12 +2021,24 @@ class SMPCheckTests(unittest.TestCase):
     popped the env var here is no longer needed.
     """
 
-    def test_smp_and_qemu_smp_matching_is_fine(self) -> None:
-        self.rt = _import_run_test()
-        tester = self.rt.TestRunner(
-            disk_img="/tmp/fake-disk.img", timeout=2, smp=2, qemu_smp=2)
-        # 2 == 2: no exception.
-        self.assertEqual(tester._effective_smp, "2")
+    def test_the_effective_smp_follows_the_source_that_is_set(self) -> None:
+        """The effective SMP count comes from the source that is set.
+
+        One subTest per source combination: ``smp`` and ``qemu_smp``
+        that agree (2 == 2: no exception), ``smp`` alone, and
+        ``qemu_smp`` alone.
+        """
+        cases = [
+            ("smp-and-qemu-smp-matching", {"smp": 2, "qemu_smp": 2}, "2"),
+            ("smp-only", {"smp": 4}, "4"),
+            ("qemu-smp-only", {"qemu_smp": "3"}, "3"),
+        ]
+        for name, kwargs, expected in cases:
+            with self.subTest(case=name):
+                self.rt = _import_run_test()
+                tester = self.rt.TestRunner(
+                    disk_img="/tmp/fake-disk.img", timeout=2, **kwargs)
+                self.assertEqual(tester._effective_smp, expected)
 
     def test_smp_and_qemu_smp_mismatch_rejected(self) -> None:
         self.rt = _import_run_test()
@@ -2144,18 +2047,6 @@ class SMPCheckTests(unittest.TestCase):
                 disk_img="/tmp/fake-disk.img",
                 timeout=2, smp=1, qemu_smp=2,
             )
-
-    def test_smp_only_uses_smp(self) -> None:
-        self.rt = _import_run_test()
-        tester = self.rt.TestRunner(
-            disk_img="/tmp/fake-disk.img", timeout=2, smp=4)
-        self.assertEqual(tester._effective_smp, "4")
-
-    def test_qemu_smp_only_uses_qemu_smp(self) -> None:
-        self.rt = _import_run_test()
-        tester = self.rt.TestRunner(
-            disk_img="/tmp/fake-disk.img", timeout=2, qemu_smp="3")
-        self.assertEqual(tester._effective_smp, "3")
 
     def test_smp_vs_env_qemu_smp_mismatch_rejected(self) -> None:
         """``smp=4`` plus ``QEMU_SMP=2`` env var must raise SystemExit

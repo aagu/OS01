@@ -93,26 +93,31 @@ class EnumerationEvidenceTests(unittest.TestCase):
     def test_positive_in_order(self) -> None:
         self.assertTrue(ub._xhci_enumeration_evidence(SPEED + CONFIG))
 
-    def test_ovmf_only_text_is_not_evidence(self) -> None:
+    def test_non_evidence_streams_rejected(self) -> None:
+        """Every stream that is not enumeration evidence must be rejected.
+
+        One subTest per non-evidence stream:
+
+        * only OVMF boot-manager text;
+        * the config and speed markers in the wrong order;
+        * a speed that is not exactly 3;
+        * an empty stream.
+        """
         ovmf = (
             "BdsDxe: loading Boot0001 \"UEFI QEMU HARDDISK\"\n"
             "BdsDxe: starting Boot0001 \"UEFI QEMU HARDDISK\"\n"
             "UEFI Interactive Shell v2.2\n"
         )
-        self.assertFalse(ub._xhci_enumeration_evidence(ovmf))
-
-    def test_markers_out_of_order_are_rejected(self) -> None:
-        self.assertFalse(ub._xhci_enumeration_evidence(CONFIG + SPEED))
-
-    def test_speed_must_be_exactly_3(self) -> None:
-        self.assertFalse(
-            ub._xhci_enumeration_evidence(
-                "[xhci] port 1: connected, reset complete, speed=30\n" + CONFIG
-            )
-        )
-
-    def test_empty_stream_is_not_evidence(self) -> None:
-        self.assertFalse(ub._xhci_enumeration_evidence(""))
+        cases = [
+            ("ovmf-only-text-is-not-evidence", ovmf),
+            ("markers-out-of-order-are-rejected", CONFIG + SPEED),
+            ("speed-must-be-exactly-3",
+             "[xhci] port 1: connected, reset complete, speed=30\n" + CONFIG),
+            ("empty-stream-is-not-evidence", ""),
+        ]
+        for name, stream in cases:
+            with self.subTest(case=name):
+                self.assertFalse(ub._xhci_enumeration_evidence(stream))
 
 
 class UsbArgvTests(unittest.TestCase):
@@ -432,26 +437,28 @@ class RunnerTests(unittest.TestCase):
             (Path(args.log_dir) / "serial.log").read_text(), stream
         )
 
-    def test_absent_firmware_fails_before_spawn(self) -> None:
-        args = _write_runner_args(self.tmp, firmware_exists=False)
-        calls: list[dict] = []
-        rc = ub.run_case(args, session_factory=lambda **kw: calls.append(kw))
-        self.assertEqual(rc, 2)
-        self.assertEqual(calls, [])
+    def test_pre_spawn_errors_fail_before_spawn(self) -> None:
+        """Every pre-spawn configuration error must fail before spawning.
 
-    def test_absent_disk_fails_before_spawn(self) -> None:
-        args = _write_runner_args(self.tmp, disk_exists=False)
-        calls: list[dict] = []
-        rc = ub.run_case(args, session_factory=lambda **kw: calls.append(kw))
-        self.assertEqual(rc, 2)
-        self.assertEqual(calls, [])
+        One subTest per broken input:
 
-    def test_unknown_case_fails_before_spawn(self) -> None:
-        args = _write_runner_args(self.tmp, case="bogus")
-        calls: list[dict] = []
-        rc = ub.run_case(args, session_factory=lambda **kw: calls.append(kw))
-        self.assertEqual(rc, 2)
-        self.assertEqual(calls, [])
+        * the firmware file is absent;
+        * the disk image is absent;
+        * the requested case does not exist.
+        """
+        cases = [
+            ("absent-firmware", {"firmware_exists": False}),
+            ("absent-disk", {"disk_exists": False}),
+            ("unknown-case", {"case": "bogus"}),
+        ]
+        for name, runner_kwargs in cases:
+            with self.subTest(case=name):
+                args = _write_runner_args(self.tmp, **runner_kwargs)
+                calls: list[dict] = []
+                rc = ub.run_case(
+                    args, session_factory=lambda **kw: calls.append(kw))
+                self.assertEqual(rc, 2)
+                self.assertEqual(calls, [])
 
     def _assert_pre_spawn_error(self, mutate) -> None:
         args = _write_runner_args(self.tmp)

@@ -496,21 +496,79 @@ class ParserGateTests(unittest.TestCase):
         self.assertEqual(res.bytes_per_frame, 100_000)
         self.assertEqual(res.ns_per_frame, 3_000_000)
 
-    def test_exact_300000_bytes_fails_strict_less_than(self):
-        # Spec §8 rule 1 is strict less-than; the exact 300000 B
-        # value MUST fail.
-        rec = _record(
-            begin_ns=0,
-            end_ns=GATE_STEADY_WINDOW_NS,
-            full_frames=1,
-            success_ns=3_000_000,
-            success_bytes=GATE_BYTES_PER_FRAME_LIMIT,
-        )
-        res = evaluate_present_window([rec])
-        self.assertFalse(res.ok)
-        self.assertTrue(
-            any("bytes/frame" in r for r in res.reasons),
-            msg=f"reasons: {res.reasons}")
+    def test_rejected_present_windows_fail(self):
+        """Every present window that breaks a gate must be rejected.
+
+        One subTest per broken window:
+
+        * spec §8 rule 1 is strict less-than; the exact 300000 B value
+          MUST fail;
+        * one ns above the 10M ns per-frame limit fails;
+        * the observation window is shorter than 30 s;
+        * the window is long enough but every frame is a failure;
+        * the failed prefix is not the expected "unknown" value;
+        * the record carries the wrong protocol version.
+        """
+        cases = [
+            ("exact-300000-bytes-fails-strict-less-than",
+             {"begin_ns": 0,
+              "end_ns": GATE_STEADY_WINDOW_NS,
+              "full_frames": 1,
+              "success_ns": 3_000_000,
+              "success_bytes": GATE_BYTES_PER_FRAME_LIMIT},
+             "bytes/frame", True),
+            ("one-ns-above-10000000-ns-fails",
+             {"begin_ns": 0,
+              "end_ns": GATE_STEADY_WINDOW_NS,
+              "full_frames": 1,
+              "success_ns": GATE_NS_PER_FRAME_LIMIT + 1,
+              "success_bytes": 10_000},
+             "ns/frame", False),
+            ("window-under-30s-fails",
+             {"begin_ns": 0,
+              "end_ns": 10 * 1_000_000_000,
+              "full_frames": 1,
+              "success_ns": 3_000_000,
+              "success_bytes": 10_000},
+             "window", False),
+            ("no-success-frames-with-long-window-fails",
+             {"begin_ns": 0,
+              "end_ns": GATE_STEADY_WINDOW_NS,
+              "full_frames": 0,
+              "partial_frames": 0,
+              "success_ns": 0,
+              "success_bytes": 0,
+              "failed_attempts": 5,
+              "failed_ns": 10_000_000},
+             "no successful logical frame", False),
+            ("failed-prefix-must-be-unknown",
+             {"begin_ns": 0,
+              "end_ns": GATE_STEADY_WINDOW_NS,
+              "full_frames": 1,
+              "success_ns": 3_000_000,
+              "success_bytes": 10_000,
+              "failed_prefix": "bogus"},
+             "failed_prefix", False),
+            ("wrong-version-rejected",
+             {"version": 2,
+              "begin_ns": 0,
+              "end_ns": GATE_STEADY_WINDOW_NS,
+              "full_frames": 1,
+              "success_ns": 3_000_000,
+              "success_bytes": 10_000},
+             "version", False),
+        ]
+        for (name, record_kwargs, expected_substring,
+             with_reasons_msg) in cases:
+            with self.subTest(case=name):
+                rec = _record(**record_kwargs)
+                res = evaluate_present_window([rec])
+                self.assertFalse(res.ok)
+                msg = None
+                if with_reasons_msg:
+                    msg = f"reasons: {res.reasons}"
+                self.assertTrue(
+                    any(expected_substring in r for r in res.reasons), msg)
 
     def test_exact_10000000_ns_passes(self):
         # Spec §8 rule 2 is less-or-equal; the exact 10M ns MUST pass.
@@ -525,46 +583,10 @@ class ParserGateTests(unittest.TestCase):
         self.assertTrue(res.ok, msg=f"reasons: {res.reasons}")
         self.assertEqual(res.ns_per_frame, GATE_NS_PER_FRAME_LIMIT)
 
-    def test_one_ns_above_10000000_ns_fails(self):
-        rec = _record(
-            begin_ns=0,
-            end_ns=GATE_STEADY_WINDOW_NS,
-            full_frames=1,
-            success_ns=GATE_NS_PER_FRAME_LIMIT + 1,
-            success_bytes=10_000,
-        )
-        res = evaluate_present_window([rec])
-        self.assertFalse(res.ok)
-        self.assertTrue(any("ns/frame" in r for r in res.reasons))
-
     def test_empty_records_fail(self):
         res = evaluate_present_window([])
         self.assertFalse(res.ok)
         self.assertTrue(any("no [term-present]" in r
-                            for r in res.reasons))
-
-    def test_window_under_30s_fails(self):
-        rec = _record(
-            begin_ns=0, end_ns=10 * 1_000_000_000,
-            full_frames=1,
-            success_ns=3_000_000,
-            success_bytes=10_000,
-        )
-        res = evaluate_present_window([rec])
-        self.assertFalse(res.ok)
-        self.assertTrue(any("window" in r for r in res.reasons))
-
-    def test_no_success_frames_with_long_window_fails(self):
-        # Window >= 30s but every frame is a failure.
-        rec = _record(
-            begin_ns=0, end_ns=GATE_STEADY_WINDOW_NS,
-            full_frames=0, partial_frames=0,
-            success_ns=0, success_bytes=0,
-            failed_attempts=5, failed_ns=10_000_000,
-        )
-        res = evaluate_present_window([rec])
-        self.assertFalse(res.ok)
-        self.assertTrue(any("no successful logical frame" in r
                             for r in res.reasons))
 
     def test_non_monotonic_time_does_not_inflate_window(self):
@@ -586,17 +608,6 @@ class ParserGateTests(unittest.TestCase):
         self.assertEqual(res.bytes_per_frame, 10_000)
         self.assertEqual(res.ns_per_frame, 3_000_000)
         self.assertTrue(res.ok)
-
-    def test_failed_prefix_must_be_unknown(self):
-        rec = _record(
-            begin_ns=0, end_ns=GATE_STEADY_WINDOW_NS,
-            full_frames=1, success_ns=3_000_000,
-            success_bytes=10_000,
-            failed_prefix="bogus",
-        )
-        res = evaluate_present_window([rec])
-        self.assertFalse(res.ok)
-        self.assertTrue(any("failed_prefix" in r for r in res.reasons))
 
     def test_ansi_and_probe_interleaving_tolerated(self):
         # `[term-present]` records must be extractable from a
@@ -636,15 +647,6 @@ class ParserGateTests(unittest.TestCase):
         res = evaluate_present_window([bad])
         self.assertFalse(res.ok)
         self.assertTrue(any("missing field" in r for r in res.reasons))
-
-    def test_wrong_version_rejected(self):
-        rec = _record(version=2,
-                      begin_ns=0, end_ns=GATE_STEADY_WINDOW_NS,
-                      full_frames=1, success_ns=3_000_000,
-                      success_bytes=10_000)
-        res = evaluate_present_window([rec])
-        self.assertFalse(res.ok)
-        self.assertTrue(any("version" in r for r in res.reasons))
 
     def test_overlapping_windows_accumulate_counters(self):
         # 3 records, all in a 35s steady window.  Per-record counts

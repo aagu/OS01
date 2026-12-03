@@ -139,39 +139,40 @@ class Aarch64UsbCheckerTests(unittest.TestCase):
             [],
         )
 
-    def test_adjacent_second_guid_mismatch_fails(self) -> None:
-        serial = _positive_serial(
-            guid_line=f"UEFI: ESP GUID=UEFI: ESP GUID={ESP_GUID}{OTHER_GUID}"
-        )
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
+    def test_broken_usb_only_serial_fails(self):
+        """Every broken usb-only serial must be rejected.
 
-    def test_trailing_junk_on_guid_line_fails(self) -> None:
-        serial = _positive_serial(
-            guid_line=f"UEFI: ESP GUID=UEFI: ESP GUID={ESP_GUID}{ESP_GUID}junk"
-        )
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
+        One subTest per broken shape:
 
-    def test_separate_line_different_guid_fails(self) -> None:
-        serial = _positive_serial(
-            guid_line=f"UEFI: ESP GUID={ESP_GUID}\nUEFI: ESP GUID={OTHER_GUID}"
-        )
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
-
-    def test_missing_msc_fails(self) -> None:
-        serial = _positive_serial(include_msc=False)
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
-
-    def test_markers_only_in_command_echo_fails(self) -> None:
-        serial = _positive_serial(include_echo_only=True)
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
-
-    def test_missing_second_prompt_fails(self) -> None:
-        serial = _positive_serial(include_second_prompt=False)
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
-
-    def test_late_fatal_after_prompt_fails(self) -> None:
-        serial = _positive_serial(late_fatal="[kernel panic] late failure")
-        self.assertTrue(aub.check_case("usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
+        * the second, adjacent GUID differs from the expected one;
+        * the GUID line carries trailing junk;
+        * a separate line carries a different GUID;
+        * the MSC disk lines are missing;
+        * the markers appear only in the echoed command;
+        * the second shell prompt is missing;
+        * a fatal error arrives after the prompt.
+        """
+        cases = [
+            ("adjacent-second-guid-mismatch",
+             {"guid_line":
+              f"UEFI: ESP GUID=UEFI: ESP GUID={ESP_GUID}{OTHER_GUID}"}),
+            ("trailing-junk-on-guid-line",
+             {"guid_line":
+              f"UEFI: ESP GUID=UEFI: ESP GUID={ESP_GUID}{ESP_GUID}junk"}),
+            ("separate-line-different-guid",
+             {"guid_line":
+              f"UEFI: ESP GUID={ESP_GUID}\nUEFI: ESP GUID={OTHER_GUID}"}),
+            ("missing-msc", {"include_msc": False}),
+            ("markers-only-in-command-echo", {"include_echo_only": True}),
+            ("missing-second-prompt", {"include_second_prompt": False}),
+            ("late-fatal-after-prompt",
+             {"late_fatal": "[kernel panic] late failure"}),
+        ]
+        for name, kwargs in cases:
+            with self.subTest(case=name):
+                serial = _positive_serial(**kwargs)
+                self.assertTrue(aub.check_case(
+                    "usb-only", serial, ESP_GUID, ROOT_MARKER, ESP_MARKER))
 
     def test_wrong_esp_type_negative_case_passes(self) -> None:
         serial = _wrong_esp_serial()

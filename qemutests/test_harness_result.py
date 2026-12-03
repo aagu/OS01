@@ -201,46 +201,50 @@ class ProtocolStartLineTests(unittest.TestCase):
             msg=f"expected {expected_substring!r} in errors: {pr.errors}",
         )
 
-    def test_missing_start_fails(self) -> None:
-        trace = (
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "START")
+    def test_broken_start_lines_fail(self) -> None:
+        """Every broken START line must FAIL the parse.
 
-    def test_duplicate_start_fails(self) -> None:
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "duplicate START")
+        One subTest per broken START shape:
 
-    def test_unknown_version_fails(self) -> None:
-        trace = (
-            "[TEST] START v=99 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "version")
-
-    def test_start_with_malformed_expected_fails(self) -> None:
-        # expected must be an integer count.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=abc\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "expected")
+        * a missing START line;
+        * a duplicated START line;
+        * an unknown protocol version;
+        * a non-integer "expected" count (expected must be an integer
+          count).
+        """
+        cases = [
+            ("missing-start", (
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "START"),
+            ("duplicate-start", (
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "duplicate START"),
+            ("unknown-version", (
+                "[TEST] START v=99 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "version"),
+            ("malformed-expected", (
+                "[TEST] START v=1 suite=systest expected=abc\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "expected"),
+        ]
+        for name, trace, expected_substring in cases:
+            with self.subTest(case=name):
+                self._assert_fail(trace, expected_substring)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -355,58 +359,69 @@ class ProtocolBeginTerminalEndTests(unittest.TestCase):
             msg=f"expected {expected_substring!r} in errors: {pr.errors}",
         )
 
-    def test_duplicate_begin_fails(self) -> None:
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] BEGIN alpha\n"  # duplicate
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "duplicate BEGIN")
+    def test_broken_begin_terminal_end_lines_fail(self) -> None:
+        """Every broken BEGIN / terminal / END line must FAIL the parse.
 
-    def test_undeclared_begin_fails(self) -> None:
-        # ghost was never SELECTed.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN ghost\n"
-            "[TEST] PASS ghost\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "undeclared")
+        One subTest per broken shape:
 
-    def test_missing_begin_for_case_fails(self) -> None:
-        # alpha is SELECTed but never BEGUN.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "BEGIN")
-
-    def test_missing_terminal_fails(self) -> None:
-        # BEGIN alpha with no PASS/FAIL/SKIP.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "terminal")
-
-    def test_duplicate_terminal_fails(self) -> None:
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] PASS alpha\n"  # duplicate
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "duplicate")
+        * a duplicated BEGIN line;
+        * a BEGIN for a case that was never SELECTed;
+        * a SELECTed case that is never BEGUN;
+        * a BEGIN without any terminal record (PASS / FAIL / SKIP);
+        * a duplicated terminal record;
+        * a duplicated END line.
+        """
+        cases = [
+            ("duplicate-begin", (
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] BEGIN alpha\n"  # duplicate
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "duplicate BEGIN"),
+            ("undeclared-begin", (
+                # ghost was never SELECTed.
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN ghost\n"
+                "[TEST] PASS ghost\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "undeclared"),
+            ("missing-begin-for-case", (
+                # alpha is SELECTed but never BEGUN.
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "BEGIN"),
+            ("missing-terminal", (
+                # BEGIN alpha with no PASS/FAIL/SKIP.
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "terminal"),
+            ("duplicate-terminal", (
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] PASS alpha\n"  # duplicate
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "duplicate"),
+            ("duplicate-end", (
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "duplicate END"),
+        ]
+        for name, trace, expected_substring in cases:
+            with self.subTest(case=name):
+                self._assert_fail(trace, expected_substring)
 
     def test_missing_end_fails(self) -> None:
         trace = (
@@ -423,17 +438,6 @@ class ProtocolBeginTerminalEndTests(unittest.TestCase):
             any("END" in e for e in pr.errors),
             msg=f"errors: {pr.errors}",
         )
-
-    def test_duplicate_end_fails(self) -> None:
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "duplicate END")
 
     def test_half_line_end_is_not_protocol(self) -> None:
         # A truncated "[TEST] END su" must be ignored as ordinary log,
@@ -473,86 +477,103 @@ class ProtocolTotalsAndRulesTests(unittest.TestCase):
             msg=f"expected {expected_substring!r} in errors: {pr.errors}",
         )
 
-    def test_mismatched_totals_fails(self) -> None:
-        # total=3 but actually 1 PASS recorded.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=3\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] SELECT beta required=1\n"
-            "[TEST] SELECT gamma required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] BEGIN beta\n"
-            "[TEST] PASS beta\n"
-            "[TEST] BEGIN gamma\n"
-            "[TEST] PASS gamma\n"
-            "[TEST] END suite=systest total=3 passed=99 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "passed")
+    def test_broken_totals_fail(self) -> None:
+        """Every inconsistent total must FAIL the parse.
 
-    def test_total_must_equal_passed_plus_failed_plus_skipped(self) -> None:
-        # Arithmetic check: 1 PASS, 0 FAIL, 0 SKIP, but END says total=2.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] END suite=systest total=2 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "total")
+        One subTest per broken shape:
 
-    def test_total_must_equal_expected(self) -> None:
-        # 2 cases actually run but END says total=1.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=2\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] SELECT beta required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] PASS alpha\n"
-            "[TEST] BEGIN beta\n"
-            "[TEST] PASS beta\n"
-            "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
-        )
-        self._assert_fail(trace, "expected")
+        * the END totals disagree with the recorded results (total=3 but
+          actually 1 PASS recorded);
+        * "total" must equal passed + failed + skipped (arithmetic check:
+          1 PASS, 0 FAIL, 0 SKIP, but END says total=2);
+        * "total" must equal the expected case count (2 cases actually run
+          but END says total=1).
+        """
+        cases = [
+            ("mismatched-totals", (
+                # total=3 but actually 1 PASS recorded.
+                "[TEST] START v=1 suite=systest expected=3\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] SELECT beta required=1\n"
+                "[TEST] SELECT gamma required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] BEGIN beta\n"
+                "[TEST] PASS beta\n"
+                "[TEST] BEGIN gamma\n"
+                "[TEST] PASS gamma\n"
+                "[TEST] END suite=systest total=3 passed=99 failed=0 skipped=0\n"
+            ), "passed"),
+            ("total-must-equal-passed-plus-failed-plus-skipped", (
+                # Arithmetic check: 1 PASS, 0 FAIL, 0 SKIP, but END says total=2.
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] END suite=systest total=2 passed=1 failed=0 skipped=0\n"
+            ), "total"),
+            ("total-must-equal-expected", (
+                # 2 cases actually run but END says total=1.
+                "[TEST] START v=1 suite=systest expected=2\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] SELECT beta required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] PASS alpha\n"
+                "[TEST] BEGIN beta\n"
+                "[TEST] PASS beta\n"
+                "[TEST] END suite=systest total=1 passed=1 failed=0 skipped=0\n"
+            ), "expected"),
+        ]
+        for name, trace, expected_substring in cases:
+            with self.subTest(case=name):
+                self._assert_fail(trace, expected_substring)
 
-    def test_all_skip_fails_without_allow_flag(self) -> None:
-        # 2 selected, both SKIP with reasons — no PASS.  Default policy:
-        # at least one PASS is required, so this must fail.
-        trace = (
-            "[TEST] START v=1 suite=systest expected=2\n"
-            "[TEST] SELECT alpha required=0\n"
-            "[TEST] SELECT beta required=0\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] SKIP alpha reason=platform_unsupported\n"
-            "[TEST] BEGIN beta\n"
-            "[TEST] SKIP beta reason=platform_unsupported\n"
-            "[TEST] END suite=systest total=2 passed=0 failed=0 skipped=2\n"
-        )
+    def test_all_skip_and_missing_reason_fail(self) -> None:
+        """Every trace without the required records must FAIL the parse.
+
+        One subTest per broken shape:
+
+        * 2 selected, both SKIP with reasons — no PASS.  Default policy:
+          at least one PASS is required, so this must fail;
+        * a SKIP record without a "reason=" field;
+        * a FAIL record without a "reason=" field.
+        """
         from qemutests.harness import result as res
 
-        pr = res.parse_v1(trace, suite="systest")
-        self.assertFalse(pr.ok)
-        self.assertTrue(
-            any("PASS" in e for e in pr.errors),
-            msg=f"errors: {pr.errors}",
-        )
-
-    def test_skip_missing_reason_fails(self) -> None:
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=0\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] SKIP alpha\n"  # no reason=
-            "[TEST] END suite=systest total=1 passed=0 failed=0 skipped=1\n"
-        )
-        from qemutests.harness import result as res
-
-        pr = res.parse_v1(trace, suite="systest")
-        self.assertFalse(pr.ok)
-        self.assertTrue(
-            any("reason" in e for e in pr.errors),
-            msg=f"errors: {pr.errors}",
-        )
+        cases = [
+            ("all-skip-without-allow-flag", (
+                "[TEST] START v=1 suite=systest expected=2\n"
+                "[TEST] SELECT alpha required=0\n"
+                "[TEST] SELECT beta required=0\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] SKIP alpha reason=platform_unsupported\n"
+                "[TEST] BEGIN beta\n"
+                "[TEST] SKIP beta reason=platform_unsupported\n"
+                "[TEST] END suite=systest total=2 passed=0 failed=0 skipped=2\n"
+            ), "PASS"),
+            ("skip-missing-reason", (
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=0\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] SKIP alpha\n"  # no reason=
+                "[TEST] END suite=systest total=1 passed=0 failed=0 skipped=1\n"
+            ), "reason"),
+            ("fail-missing-reason", (
+                "[TEST] START v=1 suite=systest expected=1\n"
+                "[TEST] SELECT alpha required=1\n"
+                "[TEST] BEGIN alpha\n"
+                "[TEST] FAIL alpha\n"  # no reason=
+                "[TEST] END suite=systest total=1 passed=0 failed=1 skipped=0\n"
+            ), "reason"),
+        ]
+        for name, trace, expected_substring in cases:
+            with self.subTest(case=name):
+                pr = res.parse_v1(trace, suite="systest")
+                self.assertFalse(pr.ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in pr.errors),
+                    msg=f"errors: {pr.errors}",
+                )
 
     def test_skip_of_required_case_fails(self) -> None:
         # alpha is required=1 but the runner SKIPs it.
@@ -603,23 +624,6 @@ class ProtocolTotalsAndRulesTests(unittest.TestCase):
         # terminal_status distinguishes PASS / FAIL / SKIP per id.
         self.assertEqual(pr.terminal_status.get("alpha"), "FAIL")
         self.assertEqual(pr.terminal_status.get("beta"), "PASS")
-
-    def test_fail_missing_reason_fails(self) -> None:
-        trace = (
-            "[TEST] START v=1 suite=systest expected=1\n"
-            "[TEST] SELECT alpha required=1\n"
-            "[TEST] BEGIN alpha\n"
-            "[TEST] FAIL alpha\n"  # no reason=
-            "[TEST] END suite=systest total=1 passed=0 failed=1 skipped=0\n"
-        )
-        from qemutests.harness import result as res
-
-        pr = res.parse_v1(trace, suite="systest")
-        self.assertFalse(pr.ok)
-        self.assertTrue(
-            any("reason" in e for e in pr.errors),
-            msg=f"errors: {pr.errors}",
-        )
 
 
 # ────────────────────────────────────────────────────────────────────

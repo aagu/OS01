@@ -706,53 +706,38 @@ class DesktopProbeRunnerTests(unittest.TestCase):
         for o in outcomes:
             self.assertEqual(o["status"], "PASS")
 
-    def test_probe_bad_combo_key_rejected(self) -> None:
-        """Negative model: bad combo key fails the reverse navigation scenario."""
-        runner, session = self._make_runner()
-        session.fault_bad_combo_key = True
-        ok, reasons, outcomes = runner.run_all()
-        self.assertFalse(ok)
-        self.assertTrue(any("desktop_keyboard_reverse" in r for r in reasons))
+    def test_broken_probe_scenarios_rejected(self) -> None:
+        """Every broken probe scenario must be rejected.
 
-    def test_probe_focus_never_moves_rejected(self) -> None:
-        """Negative model: focus never moves across Tab fails the gate."""
-        runner, session = self._make_runner()
-        session.fault_focus_never_moves = True
-        ok, reasons, outcomes = runner.run_all()
-        self.assertFalse(ok)
-        self.assertTrue(any("Tab" in r or "focus" in r for r in reasons))
+        One subTest per injected fault:
 
-    def test_probe_skip_intermediate_item_rejected(self) -> None:
-        """Negative model: skipping an intermediate item in 96 items fails."""
-        runner, session = self._make_runner()
-        session.fault_skip_intermediate_item = True
-        ok, reasons, outcomes = runner.run_all()
-        self.assertFalse(ok)
-        self.assertTrue(any("desktop_files_97_focus_items" in r for r in reasons))
-
-    def test_probe_always_same_app_rejected(self) -> None:
-        """Negative model: opening settings yields files fails."""
-        runner, session = self._make_runner()
-        session.fault_always_same_app = True
-        ok, reasons, outcomes = runner.run_all()
-        self.assertFalse(ok)
-        self.assertTrue(any("settings" in r for r in reasons))
-
-    def test_probe_stale_nonce_seq_rejected(self) -> None:
-        """Negative model: stale nonce or non-advancing seq fails."""
-        runner, session = self._make_runner()
-        session.fault_stale_nonce_seq = True
-        ok, reasons, outcomes = runner.run_all()
-        self.assertFalse(ok)
-        self.assertTrue(any("probe" in r or "timeout" in r for r in reasons))
-
-    def test_probe_wrong_cwd_rejected(self) -> None:
-        """Negative model: wrong cwd during directory navigation fails."""
-        runner, session = self._make_runner()
-        session.fault_wrong_cwd = True
-        ok, reasons, outcomes = runner.run_all()
-        self.assertFalse(ok)
-        self.assertTrue(any("cwd" in r or "fixture" in r for r in reasons))
+        * bad combo key fails the reverse navigation scenario;
+        * focus never moves across Tab fails the gate;
+        * skipping an intermediate item in 96 items fails;
+        * opening settings yields files fails;
+        * stale nonce or non-advancing seq fails;
+        * wrong cwd during directory navigation fails.
+        """
+        cases = [
+            ("bad-combo-key", "fault_bad_combo_key",
+             ("desktop_keyboard_reverse",)),
+            ("focus-never-moves", "fault_focus_never_moves",
+             ("Tab", "focus")),
+            ("skip-intermediate-item", "fault_skip_intermediate_item",
+             ("desktop_files_97_focus_items",)),
+            ("always-same-app", "fault_always_same_app", ("settings",)),
+            ("stale-nonce-seq", "fault_stale_nonce_seq",
+             ("probe", "timeout")),
+            ("wrong-cwd", "fault_wrong_cwd", ("cwd", "fixture")),
+        ]
+        for name, fault, expected in cases:
+            with self.subTest(case=name):
+                runner, session = self._make_runner()
+                setattr(session, fault, True)
+                ok, reasons, outcomes = runner.run_all()
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(any(sub in r for sub in expected) for r in reasons))
 
     def test_probe_no_render_or_exit_rejected(self) -> None:
         """Negative model: no screen render / diff fails takeover."""

@@ -414,17 +414,28 @@ class BuildContractMake(unittest.TestCase):
             ["make", "-n", *flags, "print-run-paths"],
             cwd=_ROOT, capture_output=True, text=True, timeout=120)
 
-    def test_invalid_selector_rejected(self) -> None:
-        p = self._make("BOOT_CONTRACT_TEST=bogus")
-        self.assertNotEqual(p.returncode, 0)
+    def test_invalid_combinations_rejected(self) -> None:
+        """Every invalid BOOT_CONTRACT_TEST combination must be refused.
 
-    def test_selftest_combination_rejected(self) -> None:
-        p = self._make("BOOT_CONTRACT_TEST=reverse", "KERNEL_SELFTEST=1")
-        self.assertNotEqual(p.returncode, 0)
+        One subTest per combination:
 
-    def test_boot_failure_combination_rejected(self) -> None:
-        p = self._make("BOOT_CONTRACT_TEST=reverse", "BOOT_FAILURE_TEST=root")
-        self.assertNotEqual(p.returncode, 0)
+        * ``invalid_selector_rejected`` — an unknown case selector;
+        * ``selftest_combination_rejected`` — the variant combined
+          with KERNEL_SELFTEST=1;
+        * ``boot_failure_combination_rejected`` — the variant combined
+          with BOOT_FAILURE_TEST=root.
+        """
+        cases = [
+            ("invalid_selector_rejected", ("BOOT_CONTRACT_TEST=bogus",)),
+            ("selftest_combination_rejected",
+             ("BOOT_CONTRACT_TEST=reverse", "KERNEL_SELFTEST=1")),
+            ("boot_failure_combination_rejected",
+             ("BOOT_CONTRACT_TEST=reverse", "BOOT_FAILURE_TEST=root")),
+        ]
+        for name, flags in cases:
+            with self.subTest(case=name):
+                p = self._make(*flags)
+                self.assertNotEqual(p.returncode, 0)
 
 
 if __name__ == "__main__":

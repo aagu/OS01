@@ -113,37 +113,39 @@ class PositiveGateTests(unittest.TestCase):
         ok, errors = self._ok(text, 2)
         self.assertNotEqual(ok, 0)
 
-    def test_half_release_rejected(self):
-        # a worker that returned but whose stack was never released
-        text = build_trace(1).replace("stack_free=256", "stack_free=255")
-        ok, errors = self._ok(text, 1)
-        self.assertNotEqual(ok, 0)
+    def test_broken_positive_evidence_rejected(self):
+        """Every broken positive-gate trace must be rejected.
 
-    def test_resource_overcount_rejected(self):
-        text = build_trace(1).replace("ctx_alloc=256", "ctx_alloc=257")
-        ok, errors = self._ok(text, 1)
-        self.assertNotEqual(ok, 0)
+        One subTest per broken shape:
 
-    def test_mask_error_rejected(self):
-        text = build_trace(2).replace("bad_mask=0", "bad_mask=1")
-        ok, errors = self._ok(text, 2)
-        self.assertNotEqual(ok, 0)
+        * a worker that returned but whose stack was never released
+          (half release);
+        * the context allocation count is over-counted;
+        * a bad admission mask was published;
+        * the END record is missing;
+        * the END record reports a failure;
+        * the framework END record is missing.
+        """
+        cases = [
+            ("half-release", 1, "stack_free=256", "stack_free=255"),
+            ("resource-overcount", 1, "ctx_alloc=256", "ctx_alloc=257"),
+            ("mask-error", 2, "bad_mask=0", "bad_mask=1"),
+            ("missing-end", 1, "[ap-sched] END phase=ap failed=0\n", ""),
+            ("failed-end", 1, "[ap-sched] END phase=ap failed=0",
+             "[ap-sched] END phase=ap failed=1"),
+            ("missing-framework-end", 1,
+             "[TEST] END suite=kernel-selftest total=12 passed=12 "
+             "failed=0 skipped=0\n",
+             ""),
+        ]
+        for name, cpus, old, new in cases:
+            with self.subTest(case=name):
+                text = build_trace(cpus).replace(old, new)
+                ok, errors = self._ok(text, cpus)
+                self.assertNotEqual(ok, 0)
 
     def test_wrong_cpu_count_rejected(self):
         ok, errors = self._ok(build_trace(2), 4)
-        self.assertNotEqual(ok, 0)
-
-    def test_missing_end_rejected(self):
-        text = build_trace(1).replace("[ap-sched] END phase=ap failed=0\n",
-                                      "")
-        ok, errors = self._ok(text, 1)
-        self.assertNotEqual(ok, 0)
-
-    def test_failed_end_rejected(self):
-        text = build_trace(1).replace(
-            "[ap-sched] END phase=ap failed=0",
-            "[ap-sched] END phase=ap failed=1")
-        ok, errors = self._ok(text, 1)
         self.assertNotEqual(ok, 0)
 
     def test_admission_on_nonzero_cpu_rejected(self):
@@ -185,11 +187,6 @@ class PositiveGateTests(unittest.TestCase):
         ok, _ = self._ok(base.replace("yields=64", "yields=abc"), 1)
         self.assertNotEqual(ok, 0)
         ok, _ = self._ok(base.replace("tasks=2", "tasks=2 tasks=2"), 1)
-        self.assertNotEqual(ok, 0)
-
-    def test_missing_framework_end_rejected(self):
-        text = build_trace(1).replace("[TEST] END suite=kernel-selftest total=12 passed=12 failed=0 skipped=0\n", "")
-        ok, errors = self._ok(text, 1)
         self.assertNotEqual(ok, 0)
 
 
@@ -264,11 +261,29 @@ class WakeGateTests(unittest.TestCase):
             ok, errors = self._ok(self._wake_trace(cpus), cpus)
             self.assertEqual((ok, errors), (0, []), f"cpus={cpus}")
 
-    def test_wrong_phase_rejected(self):
-        text = self._wake_trace(2).replace(
-            "phase=wake", "phase=ap")
-        ok, errors = self._ok(text, 2)
-        self.assertNotEqual(ok, 0)
+    def test_broken_wake_evidence_rejected(self):
+        """Every broken wake-gate trace must be rejected.
+
+        One subTest per broken shape:
+
+        * the trace carries the ap phase instead of the wake phase;
+        * the masked-window field is missing;
+        * an explicit wake is backed by a scan fallback;
+        * a completed count is short by one;
+        * the EOI count does not match the handler count.
+        """
+        cases = [
+            ("wrong-phase", "phase=wake", "phase=ap"),
+            ("missing-mask-field", " masked=300", ""),
+            ("explicit-backed-by-scan", "scan=0", "scan=50"),
+            ("completed-short-by-one", "completed=100", "completed=99"),
+            ("eoi-mismatch", "eoi=3", "eoi=2"),
+        ]
+        for name, old, new in cases:
+            with self.subTest(case=name):
+                text = self._wake_trace(2).replace(old, new)
+                ok, errors = self._ok(text, 2)
+                self.assertNotEqual(ok, 0)
 
     def test_unprotected_window_rejected(self):
         """A window that was not masked (or not restored) is a hard
@@ -282,32 +297,11 @@ class WakeGateTests(unittest.TestCase):
                 ok, errors = self._ok(text, 2)
                 self.assertNotEqual(ok, 0)
 
-    def test_missing_mask_field_rejected(self):
-        text = self._wake_trace(2).replace(' masked=300', '')
-        ok, errors = self._ok(text, 2)
-        self.assertNotEqual(ok, 0)
-
-    def test_explicit_backed_by_scan_rejected(self):
-        text = self._wake_trace(2).replace("scan=0", "scan=50")
-        ok, errors = self._ok(text, 2)
-        self.assertNotEqual(ok, 0)
-
-    def test_completed_short_by_one_rejected(self):
-        text = self._wake_trace(2).replace("completed=100",
-                                           "completed=99")
-        ok, errors = self._ok(text, 2)
-        self.assertNotEqual(ok, 0)
-
     def test_missing_ap_sgi_row_rejected(self):
         text = self._wake_trace(2).replace(
             case_line("sgi", 1, {"handler": 3, "eoi": 3, "bad_iar": 0,
                                  "irq_switches": 0,
                                  "tlb_ack_ok": 1}).replace("phase=ap", "phase=wake") + "\n", "")
-        ok, errors = self._ok(text, 2)
-        self.assertNotEqual(ok, 0)
-
-    def test_eoi_mismatch_rejected(self):
-        text = self._wake_trace(2).replace("eoi=3", "eoi=2")
         ok, errors = self._ok(text, 2)
         self.assertNotEqual(ok, 0)
 

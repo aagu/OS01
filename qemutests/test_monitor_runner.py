@@ -185,20 +185,29 @@ class DualCoreTests(unittest.TestCase):
     def test_pass_within_tolerance(self):
         self.assertEqual(mt.evaluate_transcript(2, _dual_pass()), [])
 
-    def test_fail_over_tolerance(self):
-        bad = _dual_pass(totals=["--"] + ["70.0%"] * 5)
-        rs = mt.evaluate_transcript(2, bad)
-        self.assertTrue(any("tolerance" in r for r in rs))
+    def test_dual_core_gates_reject(self):
+        """Every dual-core tolerance gate must reject its bad transcript.
 
-    def test_fail_too_few_valid_samples(self):
-        bad = _dual_pass(totals=["--", "55.0%", "55.0%"])  # only 2 valid
-        rs = mt.evaluate_transcript(2, bad)
-        self.assertTrue(any("valid sample" in r for r in rs))
+        One subTest per rejected transcript:
 
-    def test_fail_spin_below_80(self):
-        bad = _dual_pass(spin="50.0%")
-        rs = mt.evaluate_transcript(2, bad)
-        self.assertTrue(any("spin process only" in r for r in rs))
+        * ``fail_over_tolerance`` — a sample outside the tolerance
+          window;
+        * ``fail_too_few_valid_samples`` — only two valid samples;
+        * ``fail_spin_below_80`` — the spin process stays below 80%.
+        """
+        cases = [
+            ("fail_over_tolerance",
+             {"totals": ["--"] + ["70.0%"] * 5}, "tolerance"),
+            ("fail_too_few_valid_samples",
+             {"totals": ["--", "55.0%", "55.0%"]}, "valid sample"),
+            ("fail_spin_below_80",
+             {"spin": "50.0%"}, "spin process only"),
+        ]
+        for name, kwargs, needle in cases:
+            with self.subTest(case=name):
+                bad = _dual_pass(**kwargs)
+                rs = mt.evaluate_transcript(2, bad)
+                self.assertTrue(any(needle in r for r in rs))
 
 
 # ── 8-core coverage gate ──────────────────────────────────────────────

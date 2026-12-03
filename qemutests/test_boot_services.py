@@ -220,20 +220,31 @@ class BootServicesParserTests(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertTrue(any("preceded vfs-runtime" in e for e in res.errors))
 
-    def test_missing_marker_rejected(self):
-        stream = make_normal_stream(1).replace("[boot-5] vfs-runtime\n", "")
-        res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("vfs-runtime" in e for e in res.errors))
+    def test_broken_normal_stream_rejected(self):
+        """Every broken normal-case serial stream must be rejected.
 
-    def test_duplicate_marker_rejected(self):
-        stream = make_normal_stream(1).replace(
-            "[boot-5] vfs-runtime\n",
-            "[boot-5] vfs-runtime\n[boot-5] vfs-runtime\n"
-        )
-        res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("appeared 2 times" in e for e in res.errors))
+        One subTest per broken shape:
+
+        * the vfs-runtime marker is missing;
+        * the vfs-runtime marker appears twice;
+        * the shell prompt is missing.
+        """
+        cases = [
+            ("missing-marker", "[boot-5] vfs-runtime\n", "",
+             "vfs-runtime"),
+            ("duplicate-marker", "[boot-5] vfs-runtime\n",
+             "[boot-5] vfs-runtime\n[boot-5] vfs-runtime\n",
+             "appeared 2 times"),
+            ("missing-shell-prompt", "# \n", "",
+             "Missing shell prompt"),
+        ]
+        for name, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                stream = make_normal_stream(1).replace(old, new)
+                res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
+                self.assertFalse(res.ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in res.errors))
 
     def test_reordered_marker_rejected(self):
         stream = make_normal_stream(1)
@@ -245,11 +256,35 @@ class BootServicesParserTests(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertTrue(any("Marker order violation" in e for e in res.errors))
 
-    def test_fatal_marker_rejected(self):
-        stream = make_normal_stream(1) + "[boot-3] FATAL stage=init component=/bin/init rc=-2 phase=-1 cpu=0\n"
-        res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("Unexpected fatal error" in e for e in res.errors))
+    def test_normal_case_with_foreign_tokens_rejected(self):
+        """Every foreign token in a normal-case stream must be rejected.
+
+        One subTest per broken shape:
+
+        * a FATAL marker appears in the normal case;
+        * a variant marker appears in the normal case;
+        * an overlap observation token appears in the normal case.
+        """
+        cases = [
+            ("fatal-marker", "",
+             "[boot-3] FATAL stage=init component=/bin/init rc=-2 phase=-1 "
+             "cpu=0\n",
+             "Unexpected fatal error"),
+            ("variant-marker",
+             "[boot-5-test] variant=boot-services-overlap\n", "",
+             "variant marker"),
+            ("overlap-token", "",
+             "[boot-5-test] overlap pid=1 cpu=1 bootstrap=0 locked=1 "
+             "bsp_scheduler_ok=0 window=open\n",
+             "[boot-5-test]"),
+        ]
+        for name, prefix, suffix, expected_substring in cases:
+            with self.subTest(case=name):
+                stream = prefix + make_normal_stream(1) + suffix
+                res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
+                self.assertFalse(res.ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in res.errors))
 
     def test_overlap_cpu0_rejected(self):
         stream = make_overlap_stream(2, target_cpu=0)
@@ -263,29 +298,31 @@ class BootServicesParserTests(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertTrue(any("cpu in 1..1" in e for e in res.errors))
 
-    def test_overlap_bootstrap_active_rejected(self):
-        stream = make_overlap_stream(2, target_cpu=1).replace("bootstrap=0", "bootstrap=1")
-        res = bs.parse_serial(stream, bs.CASE_OVERLAP, 2)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("bootstrap=0" in e for e in res.errors))
+    def test_broken_overlap_observation_rejected(self):
+        """Every illegal overlap observation field must be rejected.
 
-    def test_overlap_not_locked_rejected(self):
-        stream = make_overlap_stream(2, target_cpu=1).replace("locked=1", "locked=0")
-        res = bs.parse_serial(stream, bs.CASE_OVERLAP, 2)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("locked=1" in e for e in res.errors))
+        One subTest per broken shape:
 
-    def test_overlap_bsp_sched_ok_not_zero_rejected(self):
-        stream = make_overlap_stream(2, target_cpu=1).replace("bsp_scheduler_ok=0", "bsp_scheduler_ok=1")
-        res = bs.parse_serial(stream, bs.CASE_OVERLAP, 2)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("bsp_scheduler_ok=0" in e for e in res.errors))
-
-    def test_overlap_window_closed_rejected(self):
-        stream = make_overlap_stream(2, target_cpu=1).replace("window=open", "window=closed")
-        res = bs.parse_serial(stream, bs.CASE_OVERLAP, 2)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("window=open" in e for e in res.errors))
+        * the bootstrap phase is still active;
+        * the lock was not taken;
+        * the BSP scheduler is not idle;
+        * the observation window is closed.
+        """
+        cases = [
+            ("bootstrap-active", "bootstrap=0", "bootstrap=1",
+             "bootstrap=0"),
+            ("not-locked", "locked=1", "locked=0", "locked=1"),
+            ("bsp-sched-ok-not-zero", "bsp_scheduler_ok=0",
+             "bsp_scheduler_ok=1", "bsp_scheduler_ok=0"),
+            ("window-closed", "window=open", "window=closed", "window=open"),
+        ]
+        for name, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                stream = make_overlap_stream(2, target_cpu=1).replace(old, new)
+                res = bs.parse_serial(stream, bs.CASE_OVERLAP, 2)
+                self.assertFalse(res.ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in res.errors))
 
     def test_overlap_missing_observation_rejected(self):
         stream = make_overlap_stream(2, target_cpu=1)
@@ -295,29 +332,11 @@ class BootServicesParserTests(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertTrue(any("missing [boot-5-test] overlap observation line" in e for e in res.errors))
 
-    def test_normal_with_variant_rejected(self):
-        stream = "[boot-5-test] variant=boot-services-overlap\n" + make_normal_stream(1)
-        res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("variant marker" in e for e in res.errors))
-
-    def test_normal_with_overlap_token_rejected(self):
-        stream = make_normal_stream(1) + "[boot-5-test] overlap pid=1 cpu=1 bootstrap=0 locked=1 bsp_scheduler_ok=0 window=open\n"
-        res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("[boot-5-test]" in e for e in res.errors))
-
     def test_no_net_missing_skip_msg_rejected(self):
         stream = make_no_net_stream(1).replace("net: no network devices registered, skipping stack start\n", "")
         res = bs.parse_serial(stream, bs.CASE_NO_NET, 1)
         self.assertFalse(res.ok)
         self.assertTrue(any("missing expected skip message" in e for e in res.errors))
-
-    def test_missing_shell_prompt_rejected(self):
-        stream = make_normal_stream(1).replace("# \n", "")
-        res = bs.parse_serial(stream, bs.CASE_NORMAL, 1)
-        self.assertFalse(res.ok)
-        self.assertTrue(any("Missing shell prompt" in e for e in res.errors))
 
     def test_empty_stream_rejected(self):
         res = bs.parse_serial("", bs.CASE_NORMAL, 1)

@@ -56,16 +56,32 @@ class ParseFsStressLogTests(unittest.TestCase):
         res = parse_fsstress_log(log, expected_smp=4)
         self.assertFalse(res.passed)
 
-    def test_duplicate_worker_result_fails(self):
-        log = _full_log() + "[arch6-fsstress] ext2 worker2 PASS\n"
-        res = parse_fsstress_log(log, expected_smp=4)
-        self.assertFalse(res.passed)
+    def test_rejected_logs_fail(self):
+        """Every log shape the ARCH-6 parser must refuse must fail.
 
-    def test_any_fail_marker_fails(self):
-        log = (_full_log()
-               + "[arch6-fsstress] vfat worker4 FAIL(checksum)\n")
-        res = parse_fsstress_log(log, expected_smp=4)
-        self.assertFalse(res.passed)
+        One subTest per rejected shape:
+
+        * ``duplicate_worker_result_fails`` — a worker result printed
+          twice is not a single result;
+        * ``any_fail_marker_fails`` — any FAIL marker fails the run;
+        * ``kernel_panic_fails`` — a kernel panic fails the run;
+        * ``non_four_cpu_boot_fails`` — the boot must have brought up
+          the expected four CPUs.
+        """
+        cases = [
+            ("duplicate_worker_result_fails",
+             _full_log() + "[arch6-fsstress] ext2 worker2 PASS\n"),
+            ("any_fail_marker_fails",
+             _full_log() + "[arch6-fsstress] vfat worker4 FAIL(checksum)\n"),
+            ("kernel_panic_fails",
+             _full_log() + "Kernel Panic: something\n"),
+            ("non_four_cpu_boot_fails",
+             _full_log(smp=2)),
+        ]
+        for name, log in cases:
+            with self.subTest(case=name):
+                res = parse_fsstress_log(log, expected_smp=4)
+                self.assertFalse(res.passed)
 
     def test_missing_final_pass_fails(self):
         log = _full_log().replace("[arch6-fsstress] PASS\n", "")
@@ -76,15 +92,6 @@ class ParseFsStressLogTests(unittest.TestCase):
         res = parse_fsstress_log(
             "percpu: 4 CPU(s) registered (4 in MADT)\n"
             "[arch6-fsstress] PASS\n", expected_smp=4)
-        self.assertFalse(res.passed)
-
-    def test_kernel_panic_fails(self):
-        log = _full_log() + "Kernel Panic: something\n"
-        res = parse_fsstress_log(log, expected_smp=4)
-        self.assertFalse(res.passed)
-
-    def test_non_four_cpu_boot_fails(self):
-        res = parse_fsstress_log(_full_log(smp=2), expected_smp=4)
         self.assertFalse(res.passed)
 
     def test_missing_cpu_evidence_fails(self):

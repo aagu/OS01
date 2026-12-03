@@ -226,25 +226,32 @@ class SelectionTests(unittest.TestCase):
         # The runner must reject before running anything.
         self.assertEqual(_archives(self.build), {})
 
-    def test_empty_binary_selection_is_config_error(self) -> None:
-        rc = _run_main([
-            "--build-dir", str(self.build), "--binary", "", str(self.a),
-        ])
-        self.assertEqual(rc, 2)
+    def test_invalid_binary_selection_is_config_error(self) -> None:
+        """Every invalid --binary selection must be a configuration error.
 
-    def test_duplicate_binary_selection_is_config_error(self) -> None:
-        rc = _run_main([
-            "--build-dir", str(self.build),
-            "--binary", "alpha", "--binary", "alpha", str(self.a),
-        ])
-        self.assertEqual(rc, 2)
+        One subTest per broken selection:
+
+        * an empty --binary id;
+        * the same --binary id given twice;
+        * a selected binary whose file does not exist.
+        """
+        cases = [
+            ("empty-binary-id",
+             ["--build-dir", str(self.build), "--binary", "", str(self.a)]),
+            ("duplicate-binary-id",
+             ["--build-dir", str(self.build),
+              "--binary", "alpha", "--binary", "alpha", str(self.a)]),
+            ("missing-binary-file",
+             ["--build-dir", str(self.build),
+              str(self.bins / "ghost.elf")]),
+        ]
+        for name, argv in cases:
+            with self.subTest(case=name):
+                rc = _run_main(argv)
+                self.assertEqual(rc, 2)
 
     def test_duplicate_binary_path_is_config_error(self) -> None:
         rc = _run_main(["--build-dir", str(self.build), str(self.a), str(self.a)])
-        self.assertEqual(rc, 2)
-
-    def test_missing_binary_file_is_config_error(self) -> None:
-        rc = _run_main(["--build-dir", str(self.build), str(self.bins / "ghost.elf")])
         self.assertEqual(rc, 2)
 
     def test_selection_runs_only_the_selected_binary(self) -> None:
@@ -277,45 +284,45 @@ class AcceptanceTests(unittest.TestCase):
         ])
         return path
 
-    def test_valid_legacy_binary_passes(self) -> None:
-        self._one("legacy.elf", SCRIPT_LEGACY_PASS)
-        self.assertEqual(self._last_rc, 0)
-        self.assertEqual(_archives(self.build)["legacy"]["status"], "PASS")
+    def test_acceptance_verdicts_are_archived(self) -> None:
+        """Every acceptance fixture must produce the documented verdict.
 
-    def test_valid_migrated_binary_passes(self) -> None:
-        self._one("mig.elf", SCRIPT_V1_PASS)
-        self.assertEqual(self._last_rc, 0)
-        self.assertEqual(_archives(self.build)["mig"]["status"], "PASS")
+        One subTest per fixture:
 
-    def test_masked_failure_summary_with_zero_rc_fails(self) -> None:
-        self._one("masked.elf", SCRIPT_MASKED_FAILURE)
-        self.assertEqual(self._last_rc, 1)
-        self.assertEqual(_archives(self.build)["masked"]["status"], "FAIL")
-
-    def test_empty_output_with_zero_rc_fails(self) -> None:
-        self._one("silent.elf", SCRIPT_EMPTY_OUTPUT)
-        self.assertEqual(self._last_rc, 1)
-        self.assertEqual(_archives(self.build)["silent"]["status"], "FAIL")
-
-    def test_crash_fails(self) -> None:
-        self._one("crash.elf", SCRIPT_CRASH)
-        self.assertEqual(self._last_rc, 1)
-        self.assertEqual(_archives(self.build)["crash"]["status"], "FAIL")
-
-    def test_hang_times_out(self) -> None:
-        self._one("hang.elf", SCRIPT_HANG, timeout=1.0)
-        self.assertEqual(self._last_rc, 1)
-        self.assertEqual(_archives(self.build)["hang"]["status"], "TIMEOUT")
-
-    def test_migrated_id_substitution_fails(self) -> None:
-        self._one("subst.elf", SCRIPT_V1_ID_SUBSTITUTION)
-        self.assertEqual(self._last_rc, 1)
-        self.assertEqual(_archives(self.build)["subst"]["status"], "FAIL")
-
-    def test_migrated_failure_record_fails(self) -> None:
-        self._one("failrec.elf", SCRIPT_V1_FAILURE_RECORD)
-        self.assertEqual(self._last_rc, 1)
-        self.assertEqual(_archives(self.build)["failrec"]["status"], "FAIL")
+        * a valid legacy binary passes;
+        * a valid migrated (protocol-v1) binary passes;
+        * a masked failure summary with exit code 0 fails;
+        * empty output with exit code 0 fails;
+        * a crash fails;
+        * a hang times out;
+        * a migrated id substitution fails;
+        * a migrated failure record fails.
+        """
+        cases = [
+            ("valid-legacy-binary", "legacy.elf", "legacy",
+             SCRIPT_LEGACY_PASS, {}, 0, "PASS"),
+            ("valid-migrated-binary", "mig.elf", "mig",
+             SCRIPT_V1_PASS, {}, 0, "PASS"),
+            ("masked-failure-summary-with-zero-rc", "masked.elf", "masked",
+             SCRIPT_MASKED_FAILURE, {}, 1, "FAIL"),
+            ("empty-output-with-zero-rc", "silent.elf", "silent",
+             SCRIPT_EMPTY_OUTPUT, {}, 1, "FAIL"),
+            ("crash", "crash.elf", "crash",
+             SCRIPT_CRASH, {}, 1, "FAIL"),
+            ("hang-times-out", "hang.elf", "hang",
+             SCRIPT_HANG, {"timeout": 1.0}, 1, "TIMEOUT"),
+            ("migrated-id-substitution", "subst.elf", "subst",
+             SCRIPT_V1_ID_SUBSTITUTION, {}, 1, "FAIL"),
+            ("migrated-failure-record", "failrec.elf", "failrec",
+             SCRIPT_V1_FAILURE_RECORD, {}, 1, "FAIL"),
+        ]
+        for (name, binary, key, body, kwargs,
+             expected_rc, expected_status) in cases:
+            with self.subTest(case=name):
+                self._one(binary, body, **kwargs)
+                self.assertEqual(self._last_rc, expected_rc)
+                self.assertEqual(_archives(self.build)[key]["status"],
+                                 expected_status)
 
     def test_legacy_report_count_unit_is_suite(self) -> None:
         self._one("legacy.elf", SCRIPT_LEGACY_PASS)
@@ -363,8 +370,10 @@ class ExitStatusTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _run(self, binaries, exit_status=(), *, timeout: float = 10.0) -> int:
-        argv = ["--build-dir", str(self.build), "--timeout", str(timeout)]
+    def _run(self, binaries, exit_status=(), *, timeout: float = 10.0,
+             build=None) -> int:
+        argv = ["--build-dir", str(build or self.build),
+                "--timeout", str(timeout)]
         for eid in exit_status:
             argv += ["--exit-status", eid]
         argv += [str(b) for b in binaries]
@@ -379,17 +388,40 @@ class ExitStatusTests(unittest.TestCase):
         self.assertEqual(data["count_unit"], "suite")
         self.assertEqual(data["child_exit_code"], 0)
 
-    def test_listed_binary_with_nonzero_exit_fails(self) -> None:
-        bad = _write_script(self.tmp, "bad.elf", SCRIPT_EMPTY_FAILURE)
-        rc = self._run([bad], exit_status=["bad"])
-        self.assertEqual(rc, 1)
-        self.assertEqual(_archives(self.build)["bad"]["status"], "FAIL")
+    def test_listed_binary_verdicts_are_enforced(self) -> None:
+        """A binary named via --exit-status keeps the strict verdict rules.
 
-    def test_listed_binary_still_gets_the_per_binary_timeout(self) -> None:
-        hang = _write_script(self.tmp, "hang.elf", SCRIPT_HANG)
-        rc = self._run([hang], exit_status=["hang"], timeout=1.0)
-        self.assertEqual(rc, 1)
-        self.assertEqual(_archives(self.build)["hang"]["status"], "TIMEOUT")
+        One subTest per case:
+
+        * a listed binary that exits non-zero still fails;
+        * a listed binary still gets the per-binary timeout;
+        * an unknown --exit-status id is a configuration error that must
+          not run (or archive) anything.
+        """
+        cases = [
+            ("listed-binary-with-nonzero-exit", "bad.elf", "bad",
+             SCRIPT_EMPTY_FAILURE, ["bad"], {}, 1, "FAIL"),
+            ("listed-binary-still-gets-the-per-binary-timeout", "hang.elf",
+             "hang", SCRIPT_HANG, ["hang"], {"timeout": 1.0}, 1, "TIMEOUT"),
+            ("unknown-exit-status-id", "quiet.elf", None,
+             SCRIPT_EMPTY_OUTPUT, ["nope"], {}, 2, None),
+        ]
+        for (name, binary, key, body, exit_status, kwargs,
+             expected_rc, expected_status) in cases:
+            with self.subTest(case=name):
+                # Every case gets its own archive tree: the
+                # configuration-error case must observe an empty archive
+                # and cannot share one with the cases that ran a binary.
+                build = self.tmp / ("build-" + name)
+                path = _write_script(self.tmp, binary, body)
+                rc = self._run([path], exit_status=exit_status,
+                               build=build, **kwargs)
+                self.assertEqual(rc, expected_rc)
+                if key is None:
+                    self.assertEqual(_archives(build), {})
+                else:
+                    self.assertEqual(_archives(build)[key]["status"],
+                                     expected_status)
 
     def test_unlisted_silent_binary_still_fails(self) -> None:
         """The regression guard: with an allowlist in force, a *different*
@@ -413,12 +445,6 @@ class ExitStatusTests(unittest.TestCase):
             (self.build / "logs" / "tests" / rh.SUITE).glob("*/result.json")
         )
         self.assertEqual(len(results), 1, f"no archive written: {results}")
-
-    def test_unknown_exit_status_id_is_config_error(self) -> None:
-        silent = _write_script(self.tmp, "quiet.elf", SCRIPT_EMPTY_OUTPUT)
-        rc = self._run([silent], exit_status=["nope"])
-        self.assertEqual(rc, 2)
-        self.assertEqual(_archives(self.build), {})
 
     def test_empty_exit_status_id_is_config_error(self) -> None:
         silent = _write_script(self.tmp, "quiet.elf", SCRIPT_EMPTY_OUTPUT)

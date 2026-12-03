@@ -332,113 +332,136 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(xif.fault_evidence(
             log, case=xif.CASE_BP, resume_addr=BP_RESUME))
 
-    def test_malformed_fatal_rejected(self):
-        # A truncated field width is not a complete diagnostic.
-        log = BP_LOG.replace("RIP:0xffffffff81001234",
-                             "RIP:0xffffffff8100123")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
+    def test_rejected_evidence_variants(self):
+        """A tampered #BP evidence line must never be accepted.
 
-    def test_malformed_second_fatal_rejected(self):
-        # A second, corrupt fatal record is still a second fatal.
-        log = BP_LOG + "do_int3(3),ERROR_CODE:garbage\n"
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
+        One subTest per tampered line of the otherwise valid #BP log:
 
-    def test_late_fatal_rejected(self):
-        # The guest continued (a boot marker) and only then hit the
-        # fatal: the diagnostic is too late to be the boundary.
-        log = ("[x86-intr-fault] variant=intr-x86-fault-bp\n"
-               "[x86-intr-fault] stage=post-percpu\n"
-               "[x86-intr-fault] bp armed\n"
-               "tty: console TTY created\n"
-               "do_int3(3),ERROR_CODE:0x0000000000000000,"
-               "RSP:0xffffffffffffe000,RIP:0xffffffff81001234\n")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
+        * ``malformed_fatal_rejected`` — a truncated field width is
+          not a complete diagnostic;
+        * ``returned_marker_rejected`` — a "bp returned" marker
+          proves the guest survived the trap;
+        * ``missing_armed_rejected`` — without the armed marker the
+          arm-before-fatal order is unproven;
+        * ``precondition_failure_rejected`` — a failed precondition
+          is not an armed marker;
+        * ``wrong_variant_marker_rejected`` — the guest must be the
+          ISOLATED variant, not the normal build;
+        * ``nonzero_error_code_rejected`` — a nonzero error code is
+          not the expected fatal.
+        """
+        cases = [
+            ("malformed_fatal_rejected",
+             BP_LOG.replace("RIP:0xffffffff81001234",
+                            "RIP:0xffffffff8100123")),
+            ("returned_marker_rejected",
+             BP_LOG.replace(
+                 "====================== Kernel Stack Backtrace",
+                 "[x86-intr-fault] bp returned\n"
+                 "====================== Kernel Stack Backtrace")),
+            ("missing_armed_rejected",
+             BP_LOG.replace("[x86-intr-fault] bp armed\n", "")),
+            ("precondition_failure_rejected",
+             BP_LOG.replace("[x86-intr-fault] bp armed",
+                            "[x86-intr-fault] precondition FAIL")),
+            ("wrong_variant_marker_rejected",
+             BP_LOG.replace("[x86-intr-fault] variant=intr-x86-fault-bp",
+                            "[x86-intr-fault] variant=default")),
+            ("nonzero_error_code_rejected",
+             BP_LOG.replace("ERROR_CODE:0x0000000000000000",
+                            "ERROR_CODE:0x0000000000000010")),
+        ]
+        for name, log in cases:
+            with self.subTest(case=name):
+                self.assertFalse(xif.fault_evidence(
+                    log, case=xif.CASE_BP, resume_addr=BP_RESUME))
 
-    def test_returned_marker_rejected(self):
-        log = BP_LOG.replace(
-            "====================== Kernel Stack Backtrace",
-            "[x86-intr-fault] bp returned\n"
-            "====================== Kernel Stack Backtrace")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
+    def test_rejected_evidence_shapes(self):
+        """Every evidence shape the runner must refuse must be refused.
 
-    def test_heartbeat_after_diagnostic_rejected(self):
-        log = NMI_LOG + "[x86-intr-fault] nmi heartbeat 2\n"
-        self.assertFalse(xif.fault_evidence(log, case=xif.CASE_NMI))
+        One subTest per refused shape:
 
-    def test_continuation_marker_after_diagnostic_rejected(self):
-        log = NMI_LOG + "OS01 Init v1.0\n"
-        self.assertFalse(xif.fault_evidence(log, case=xif.CASE_NMI))
-
-    def test_second_fatal_after_diagnostic_rejected(self):
-        log = NMI_LOG + ("do_nmi(2),ERROR_CODE:0x0000000000000000,"
-                         "RSP:0xffffffffffffe000,RIP:0xffffffff8100abcd\n")
-        self.assertFalse(xif.fault_evidence(log, case=xif.CASE_NMI))
-
-    def test_panic_rejected(self):
-        log = NMI_LOG + "Kernel panic - not syncing: boom\n"
-        self.assertFalse(xif.fault_evidence(log, case=xif.CASE_NMI))
-
-    def test_missing_armed_rejected(self):
-        log = BP_LOG.replace("[x86-intr-fault] bp armed\n", "")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
-
-    def test_duplicate_armed_rejected(self):
-        log = BP_LOG + "[x86-intr-fault] bp armed\n"
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
-
-    def test_armed_after_fatal_rejected(self):
-        log = ("do_int3(3),ERROR_CODE:0x0000000000000000,"
-               "RSP:0xffffffffffffe000,RIP:0xffffffff81001234\n"
-               "[x86-intr-fault] variant=intr-x86-fault-bp\n"
-               "[x86-intr-fault] bp armed\n")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
-
-    def test_precondition_failure_rejected(self):
-        log = BP_LOG.replace("[x86-intr-fault] bp armed",
-                             "[x86-intr-fault] precondition FAIL")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
-
-    def test_wrong_variant_marker_rejected(self):
-        # The guest must be the ISOLATED variant, not the normal build.
-        log = BP_LOG.replace("[x86-intr-fault] variant=intr-x86-fault-bp",
-                             "[x86-intr-fault] variant=default")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
-
-    def test_nonzero_error_code_rejected(self):
-        log = BP_LOG.replace("ERROR_CODE:0x0000000000000000",
-                             "ERROR_CODE:0x0000000000000010")
-        self.assertFalse(xif.fault_evidence(
-            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
-
-    def test_bp_rip_must_match_elf_resume_label(self):
-        self.assertFalse(xif.fault_evidence(
-            BP_LOG, case=xif.CASE_BP, resume_addr=BP_RESUME + 1))
-
-    def test_bp_rip_must_not_be_the_int3_address(self):
-        # The saved RIP is the address AFTER the int3 — the int3's own
-        # address must not satisfy the check.
-        self.assertFalse(xif.fault_evidence(
-            BP_LOG, case=xif.CASE_BP, resume_addr=BP_RESUME - 1))
-
-    def test_bp_requires_a_resume_address(self):
-        self.assertFalse(xif.fault_evidence(
-            BP_LOG, case=xif.CASE_BP, resume_addr=None))
-
-    def test_bp_log_rejected_for_the_nmi_case(self):
-        self.assertFalse(xif.fault_evidence(BP_LOG, case=xif.CASE_NMI))
-
-    def test_nmi_log_rejected_for_the_bp_case(self):
-        self.assertFalse(xif.fault_evidence(
-            NMI_LOG, case=xif.CASE_BP, resume_addr=BP_RESUME))
+        * ``malformed_second_fatal_rejected`` — a second, corrupt
+          fatal record is still a second fatal;
+        * ``late_fatal_rejected`` — the guest continued (a boot
+          marker) and only then hit the fatal, so the diagnostic is too
+          late to be the boundary;
+        * ``heartbeat_after_diagnostic_rejected`` — a heartbeat after
+          the diagnostic means the guest survived;
+        * ``continuation_marker_after_diagnostic_rejected`` — a
+          continuation marker after the diagnostic means the guest
+          survived;
+        * ``second_fatal_after_diagnostic_rejected`` — a second fatal
+          after the diagnostic is still a second fatal;
+        * ``panic_rejected`` — a kernel panic after the diagnostic is
+          not a clean fatal;
+        * ``duplicate_armed_rejected`` — exactly one armed marker;
+        * ``armed_after_fatal_rejected`` — the arm must precede the
+          fatal;
+        * ``bp_rip_must_match_elf_resume_label`` — the saved RIP must
+          equal the ELF-resolved resume label;
+        * ``bp_rip_must_not_be_the_int3_address`` — the saved RIP is
+          the address AFTER the int3, so the int3's own address must not
+          satisfy the check;
+        * ``bp_requires_a_resume_address`` — the #BP case needs a
+          resume address;
+        * ``bp_log_rejected_for_the_nmi_case`` — a #BP log proves
+          nothing for the NMI case;
+        * ``nmi_log_rejected_for_the_bp_case`` — an NMI log proves
+          nothing for the #BP case;
+        * ``empty_log_rejected`` — an empty log proves nothing.
+        """
+        cases = [
+            ("malformed_second_fatal_rejected",
+             BP_LOG + "do_int3(3),ERROR_CODE:garbage\n",
+             xif.CASE_BP, BP_RESUME),
+            ("late_fatal_rejected",
+             ("[x86-intr-fault] variant=intr-x86-fault-bp\n"
+              "[x86-intr-fault] stage=post-percpu\n"
+              "[x86-intr-fault] bp armed\n"
+              "tty: console TTY created\n"
+              "do_int3(3),ERROR_CODE:0x0000000000000000,"
+              "RSP:0xffffffffffffe000,RIP:0xffffffff81001234\n"),
+             xif.CASE_BP, BP_RESUME),
+            ("heartbeat_after_diagnostic_rejected",
+             NMI_LOG + "[x86-intr-fault] nmi heartbeat 2\n",
+             xif.CASE_NMI, None),
+            ("continuation_marker_after_diagnostic_rejected",
+             NMI_LOG + "OS01 Init v1.0\n",
+             xif.CASE_NMI, None),
+            ("second_fatal_after_diagnostic_rejected",
+             NMI_LOG + ("do_nmi(2),ERROR_CODE:0x0000000000000000,"
+                        "RSP:0xffffffffffffe000,RIP:0xffffffff8100abcd\n"),
+             xif.CASE_NMI, None),
+            ("panic_rejected",
+             NMI_LOG + "Kernel panic - not syncing: boom\n",
+             xif.CASE_NMI, None),
+            ("duplicate_armed_rejected",
+             BP_LOG + "[x86-intr-fault] bp armed\n",
+             xif.CASE_BP, BP_RESUME),
+            ("armed_after_fatal_rejected",
+             ("do_int3(3),ERROR_CODE:0x0000000000000000,"
+              "RSP:0xffffffffffffe000,RIP:0xffffffff81001234\n"
+              "[x86-intr-fault] variant=intr-x86-fault-bp\n"
+              "[x86-intr-fault] bp armed\n"),
+             xif.CASE_BP, BP_RESUME),
+            ("bp_rip_must_match_elf_resume_label",
+             BP_LOG, xif.CASE_BP, BP_RESUME + 1),
+            ("bp_rip_must_not_be_the_int3_address",
+             BP_LOG, xif.CASE_BP, BP_RESUME - 1),
+            ("bp_requires_a_resume_address",
+             BP_LOG, xif.CASE_BP, None),
+            ("bp_log_rejected_for_the_nmi_case",
+             BP_LOG, xif.CASE_NMI, None),
+            ("nmi_log_rejected_for_the_bp_case",
+             NMI_LOG, xif.CASE_BP, BP_RESUME),
+            ("empty_log_rejected",
+             "", xif.CASE_NMI, None),
+        ]
+        for name, log, case, resume in cases:
+            with self.subTest(case=name):
+                self.assertFalse(xif.fault_evidence(
+                    log, case=case, resume_addr=resume))
 
     def test_missing_or_late_stage_rejected(self):
         marker = "[x86-intr-fault] stage=post-percpu\n"
@@ -455,9 +478,6 @@ class EvidenceTests(unittest.TestCase):
             "[x86-intr-fault] nmi heartbeat 1\n",
             "[x86-intr-fault] nmi heartbe")
         self.assertTrue(xif.fault_evidence(log, case=xif.CASE_NMI))
-
-    def test_empty_log_rejected(self):
-        self.assertFalse(xif.fault_evidence("", case=xif.CASE_NMI))
 
 
 class ApNmiOrderingTests(unittest.TestCase):

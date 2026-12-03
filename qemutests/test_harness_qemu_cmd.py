@@ -158,25 +158,33 @@ class BuildQemuX86Tests(unittest.TestCase):
         self.assertFalse(any(a.startswith("-boot") for a in argv))
         self._assert_rng_pair(argv)
 
-    def test_x86_dual_requires_ahci_image(self) -> None:
-        with self.assertRaises(ValueError):
-            build_qemu_x86(
-                firmware="/fw/OVMF.fd",
-                image="/img/usb.img",
-                smp=2,
-                serial="stdio",
-                storage="dual",
-            )
+    def test_invalid_x86_arguments_rejected(self) -> None:
+        """Every invalid x86 QEMU argument combination must be refused.
 
-    def test_x86_rejects_unknown_storage(self) -> None:
-        with self.assertRaises(ValueError):
-            build_qemu_x86(
-                firmware="/fw/OVMF.fd",
-                image="/img/disk.img",
-                smp=1,
-                serial="stdio",
-                storage="scsi",
-            )
+        One subTest per rejected combination:
+
+        * ``x86_dual_requires_ahci_image`` — the dual-storage topology
+          needs a second AHCI image;
+        * ``x86_rejects_unknown_storage`` — an unknown storage backend
+          is refused;
+        * ``x86_rejects_unknown_usb_speed`` — an unknown USB speed is
+          refused.
+        """
+        cases = [
+            ("x86_dual_requires_ahci_image",
+             dict(firmware="/fw/OVMF.fd", image="/img/usb.img", smp=2,
+                  serial="stdio", storage="dual")),
+            ("x86_rejects_unknown_storage",
+             dict(firmware="/fw/OVMF.fd", image="/img/disk.img", smp=1,
+                  serial="stdio", storage="scsi")),
+            ("x86_rejects_unknown_usb_speed",
+             dict(firmware="/fw/OVMF.fd", image="/img/usb.img", smp=2,
+                  serial="stdio", storage="usb", usb_speed="9.9")),
+        ]
+        for name, kwargs in cases:
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError):
+                    build_qemu_x86(**kwargs)
 
     def test_x86_usb_superspeed(self) -> None:
         argv = build_qemu_x86(
@@ -209,17 +217,6 @@ class BuildQemuX86Tests(unittest.TestCase):
         self.assertNotIn(
             "file=/img/usb.img,format=raw,if=none,id=usbdisk,readonly=on", argv
         )
-
-    def test_x86_rejects_unknown_usb_speed(self) -> None:
-        with self.assertRaises(ValueError):
-            build_qemu_x86(
-                firmware="/fw/OVMF.fd",
-                image="/img/usb.img",
-                smp=2,
-                serial="stdio",
-                storage="usb",
-                usb_speed="9.9",
-            )
 
     def test_x86_usb_hub(self) -> None:
         argv = build_qemu_x86(

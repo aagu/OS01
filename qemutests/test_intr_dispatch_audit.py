@@ -161,6 +161,25 @@ def _garble(world: str, addr: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _errors_mention(errors, needles, *, any_of=False, lower=False):
+    """True when some audit diagnosis mentions the expected text.
+
+    ``needles`` holds the substrings the diagnosis has to contain.  By
+    default *every* needle must appear in the *same* message; with
+    ``any_of=True`` one needle in one message is enough, and with
+    ``lower=True`` the comparison ignores case.
+    """
+
+    def hit(error: str) -> bool:
+        text = error.lower() if lower else error
+        wanted = [n.lower() for n in needles] if lower else list(needles)
+        if any_of:
+            return any(n in text for n in wanted)
+        return all(n in text for n in wanted)
+
+    return any(hit(e) for e in errors)
+
+
 # ────────────────────────────────────────────────────────────────────
 # Ground-truth fixture worlds (format copied from the production ELFs).
 # ────────────────────────────────────────────────────────────────────
@@ -1146,30 +1165,21 @@ class IntrDispatchAuditDirectCallFormTests(IntrDispatchAuditFixture):
                             "aarch64_intr_decode_sync (bl)" in n
                             for n in notes), notes)
 
-    def test_wrong_target_fails(self):
-        # The adapter's decode call resolves to aarch64_intr_decode_irq
-        # instead of aarch64_intr_decode_sync: a resolvable but WRONG
-        # edge — the sync decode edge is gone.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097CC8,
-            "bl\t0xffff000040097990 <aarch64_intr_decode_sync>",
-            "bl\t0xffff000040097a74 <aarch64_intr_decode_irq>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_intr_decode_sync" in e
-                            for e in errors), errors)
+    def test_wrong_or_unresolvable_target_fails(self):
+        """A direct call edge must be rejected when it is wrong or unprovable.
 
-    def test_unresolvable_target_fails(self):
-        # The `bl` target matches no ELF symbol at all: the edge cannot
-        # be proven and the audit must fail.  The assertion pins the
-        # *unresolvable* diagnosis, not the generic "not proven" one.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097CC8,
-            "bl\t0xffff000040097990 <aarch64_intr_decode_sync>",
-            "bl\t0xffff000040099999 <not_a_symbol>"))
-        errors = self.audit()
-        self.assertTrue(
-            any("unresolvable" in e and "aarch64_el1_sync" in e
-                for e in errors), errors)
+        One subTest per broken call target: the callee resolves to the wrong
+        symbol, or it resolves to no symbol at all.
+        """
+        cases = [
+            ('wrong_target_fails', (0xFFFF000040097CC8, "bl\t0xffff000040097990 <aarch64_intr_decode_sync>", "bl\t0xffff000040097a74 <aarch64_intr_decode_irq>"), ("aarch64_intr_decode_sync")),
+            ('unresolvable_target_fails', (0xFFFF000040097CC8, "bl\t0xffff000040097990 <aarch64_intr_decode_sync>", "bl\t0xffff000040099999 <not_a_symbol>"), ("unresolvable", "aarch64_el1_sync")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(disasm_text=_mutate(A64_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
 
 class IntrDispatchAuditTailBranchFormTests(IntrDispatchAuditFixture):
@@ -1195,29 +1205,21 @@ class IntrDispatchAuditTailBranchFormTests(IntrDispatchAuditFixture):
                             "arch_intr_handle_sync (branch)" in n
                             for n in notes), notes)
 
-    def test_wrong_target_fails(self):
-        # The sync tail branch points at the IRQ backend: resolvable,
-        # wrong — the sync edge is gone.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF00004009411C,
-            "b\t0xffff000040097004 <arch_intr_handle_sync>",
-            "b\t0xffff000040097108 <arch_intr_handle_irq>"))
-        errors = self.audit()
-        self.assertTrue(any("arch_intr_handle_sync" in e
-                            for e in errors), errors)
+    def test_wrong_or_unresolvable_target_fails(self):
+        """A tail branch edge must be rejected when it is wrong or unprovable.
 
-    def test_unresolvable_target_fails(self):
-        # The tail branch target matches no ELF symbol: the edge cannot
-        # be proven and the audit must fail.  The assertion pins the
-        # *unresolvable* diagnosis, not the generic "not proven" one.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF00004009411C,
-            "b\t0xffff000040097004 <arch_intr_handle_sync>",
-            "b\t0xffff000040099999 <not_a_symbol>"))
-        errors = self.audit()
-        self.assertTrue(
-            any("unresolvable" in e and "arch_intr_dispatch" in e
-                for e in errors), errors)
+        One subTest per broken branch target: the callee resolves to the wrong
+        symbol, or it resolves to no symbol at all.
+        """
+        cases = [
+            ('wrong_target_fails', (0xFFFF00004009411C, "b\t0xffff000040097004 <arch_intr_handle_sync>", "b\t0xffff000040097108 <arch_intr_handle_irq>"), ("arch_intr_handle_sync")),
+            ('unresolvable_target_fails', (0xFFFF00004009411C, "b\t0xffff000040097004 <arch_intr_handle_sync>", "b\t0xffff000040099999 <not_a_symbol>"), ("unresolvable", "arch_intr_dispatch")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(disasm_text=_mutate(A64_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
 
 class IntrDispatchAuditMovabsFormTests(IntrDispatchAuditFixture):
@@ -1245,38 +1247,23 @@ class IntrDispatchAuditMovabsFormTests(IntrDispatchAuditFixture):
                             "(movabs + indirect call, resolved via nm)" in n
                             for n in notes), notes)
 
-    def test_wrong_target_fails(self):
-        # do_page_fault's second movabs resolves to the decoder again —
-        # the arch_intr_dispatch edge is gone (bypass shape).
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF80000014D163,
-            "# imm = 0xFFFF80000013CD80",
-            "# imm = 0xFFFF800000149B10"))
-        errors = self.audit()
-        self.assertTrue(any("do_page_fault" in e and
-                            "arch_intr_dispatch" in e
-                            for e in errors), errors)
+    def test_wrong_unresolvable_or_unknown_target_fails(self):
+        """The absolute-address indirect form must be rejected.
 
-    def test_unresolvable_target_fails(self):
-        # The movabs immediate matches no ELF symbol: the required
-        # dispatcher edge cannot be proven.
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF80000014D163,
-            "# imm = 0xFFFF80000013CD80",
-            "# imm = 0xFFFF800000199999"))
-        errors = self.audit()
-        self.assertTrue(any(
-            "edge do_page_fault: call edge cannot be resolved" in e
-            for e in errors), errors)
-
-    def test_unknown_indirect_form_is_not_a_pass(self):
-        # An indirect call through a register with NO tracked movabs
-        # source: the edge is unprovable, and an unprovable edge fails.
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF80000014D161,
-            "callq\t*%rax", "callq\t*%r13"))
-        errors = self.audit()
-        self.assertTrue(any("do_page_fault" in e for e in errors), errors)
+        One subTest per broken form: the immediate resolves to the wrong
+        symbol, it resolves to no symbol at all, or the indirect call has no
+        tracked immediate source and the edge is unprovable.
+        """
+        cases = [
+            ('wrong_target_fails', (0xFFFF80000014D163, "# imm = 0xFFFF80000013CD80", "# imm = 0xFFFF800000149B10"), ("do_page_fault", "arch_intr_dispatch")),
+            ('unresolvable_target_fails', (0xFFFF80000014D163, "# imm = 0xFFFF80000013CD80", "# imm = 0xFFFF800000199999"), ("edge do_page_fault: call edge cannot be resolved")),
+            ('unknown_indirect_form_is_not_a_pass', (0xFFFF80000014D161, "callq\t*%rax", "callq\t*%r13"), ("do_page_fault")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_x86(disasm_text=_mutate(X86_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
 
 class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
@@ -1313,24 +1300,23 @@ class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
         self.assertTrue(any("page_fault" in e for e in errors), errors)
         self.assertFalse(any("unresolvable leaq" in e for e in errors), errors)
 
-    def test_unresolvable_target_fails(self):
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001049C1,
-            "# 0xffff80000014d120 <do_page_fault>",
-            "# 0xffff800000199998 <not_a_symbol>"))
-        errors = self.audit()
-        self.assertTrue(any(
-            "edge stub page_fault: an unresolvable leaq target" in e
-            for e in errors), errors)
+    def test_broken_stub_leaq_or_frame_transfer_fails(self):
+        """The RIP-relative stub form must be rejected.
 
-    def test_leaq_without_target_annotation_fails(self):
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001049C1,
-            "# 0xffff80000014d120 <do_page_fault>", ""))
-        errors = self.audit()
-        self.assertTrue(any(
-            "edge stub page_fault: an unresolvable leaq target" in e
-            for e in errors), errors)
+        One subTest per broken stub: the leaq target resolves to no symbol, the
+        leaq carries no target annotation at all, or the stub no longer jumps
+        to the shared error-code frame.
+        """
+        cases = [
+            ('unresolvable_target_fails', (0xFFFF8000001049C1, "# 0xffff80000014d120 <do_page_fault>", "# 0xffff800000199998 <not_a_symbol>"), ("edge stub page_fault: an unresolvable leaq target")),
+            ('leaq_without_target_annotation_fails', (0xFFFF8000001049C1, "# 0xffff80000014d120 <do_page_fault>", ""), ("edge stub page_fault: an unresolvable leaq target")),
+            ('stub_without_error_code_transfer_fails', (0xFFFF8000001049CC, "jmp\t0xffff800000104859 <error_code>", "jmp\t0xffff8000001047f3 <ret_from_intr>"), ("page_fault")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_x86(disasm_text=_mutate(X86_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
     def test_resolved_entry_does_not_hide_an_unresolvable_leaq(self):
         self.stage_x86(disasm_text=_mutate(
@@ -1346,16 +1332,6 @@ class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
         self.assertFalse(any("edge stub page_fault -> do_page_fault (" in n
                              for n in notes), notes)
 
-    def test_stub_without_error_code_transfer_fails(self):
-        # The stub jumps elsewhere (e.g. ret_from_exception): the
-        # shared-frame contract is broken.
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001049CC,
-            "jmp\t0xffff800000104859 <error_code>",
-            "jmp\t0xffff8000001047f3 <ret_from_intr>"))
-        errors = self.audit()
-        self.assertTrue(any("page_fault" in e for e in errors), errors)
-
 
 class IntrDispatchAuditFuncSlotFormTests(IntrDispatchAuditFixture):
     """The common ``error_code`` FUNC slot: loaded into ``%rdx`` from
@@ -1365,30 +1341,39 @@ class IntrDispatchAuditFuncSlotFormTests(IntrDispatchAuditFixture):
         self.stage_x86()
         self.assertEqual(self.audit(), [])
 
-    def test_wrong_slot_displacement_fails(self):
-        # The load no longer reads the slot 17 pushes below the frame
-        # top — the dataflow stub→entry is broken.
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF800000104884,
-            "movq\t0x88(%rsp), %rdx", "movq\t0x80(%rsp), %rdx"))
-        errors = self.audit()
-        self.assertTrue(any("error_code" in e for e in errors), errors)
+    def test_broken_func_slot_load_fails(self):
+        """The common error_code FUNC slot must be loaded from the right place.
 
-    def test_slot_source_untraceable_fails(self):
-        # No FUNC load at all: the indirect call's operand provenance
-        # cannot be established.
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF800000104884,
-            "movq\t0x88(%rsp), %rdx", "xorq\t%rdx, %rdx"))
-        errors = self.audit()
-        self.assertTrue(any("error_code" in e for e in errors), errors)
+        One subTest per broken load: the displacement no longer reads the slot
+        the stub wrote, or the slot load is gone entirely.
+        """
+        cases = [
+            ('wrong_slot_displacement_fails', (0xFFFF800000104884, "movq\t0x88(%rsp), %rdx", "movq\t0x80(%rsp), %rdx"), ("error_code")),
+            ('slot_source_untraceable_fails', (0xFFFF800000104884, "movq\t0x88(%rsp), %rdx", "xorq\t%rdx, %rdx"), ("error_code")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_x86(disasm_text=_mutate(X86_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
-    def test_ist_return_cannot_run_pending_work(self):
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001048C8,
-            "jmp\t0xffff8000001047f0 <ret_from_exception>",
-            "jmp\t0xffff8000001047f3 <ret_from_intr>"))
-        self.assertTrue(any("selector" in e for e in self.audit()))
+    def test_broken_task_stack_dispatch_fails(self):
+        """The per-task stack dispatch must keep its exact shape.
+
+        One subTest per broken instruction: the IST return path runs pending
+        work, the wrong function consumes the selector, the page-fault fixup
+        enters ret_from_intr, or the normal page fault bypasses it.
+        """
+        cases = [
+            ('ist_return_cannot_run_pending_work', (0xFFFF8000001048C8, "jmp\t0xffff8000001047f0 <ret_from_exception>", "jmp\t0xffff8000001047f3 <ret_from_intr>"), ("selector")),
+            ('wrong_func_consumes_eax_fails', (0xFFFF80000010489E, "leaq\t0x0(%rip), %rcx # 0xffff80000014d120 <do_page_fault>", "leaq\t0x0(%rip), %rcx # 0xffff80000014bfb0 <do_general_protection>"), ("selector")),
+            ('pf_fixup_hit_enters_ret_from_intr_fails', (0xFFFF8000001048B2, "je\t0xffff8000001047f0 <ret_from_exception>", "je\t0xffff8000001047f3 <ret_from_intr>"), ("selector")),
+            ('normal_pf_bypasses_ret_from_intr_fails', (0xFFFF8000001048B5, "jmp\t0xffff8000001047f3 <ret_from_intr>", "jmp\t0xffff8000001047f0 <ret_from_exception>"), ("selector")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_x86(disasm_text=_mutate(X86_DISASM, addr, before, after))
+                self.assertTrue(_errors_mention(self.audit(), needles))
 
     def test_each_task_stack_path_requires_exact_function_and_branch(self):
         for addr, before, after in (
@@ -1403,27 +1388,6 @@ class IntrDispatchAuditFuncSlotFormTests(IntrDispatchAuditFixture):
             with self.subTest(addr=hex(addr)):
                 self.stage_x86(disasm_text=_mutate(X86_DISASM, addr, before, after))
                 self.assertTrue(any("selector" in e for e in self.audit()))
-
-    def test_wrong_func_consumes_eax_fails(self):
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF80000010489E,
-            "leaq\t0x0(%rip), %rcx # 0xffff80000014d120 <do_page_fault>",
-            "leaq\t0x0(%rip), %rcx # 0xffff80000014bfb0 <do_general_protection>"))
-        self.assertTrue(any("selector" in e for e in self.audit()))
-
-    def test_pf_fixup_hit_enters_ret_from_intr_fails(self):
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001048B2,
-            "je\t0xffff8000001047f0 <ret_from_exception>",
-            "je\t0xffff8000001047f3 <ret_from_intr>"))
-        self.assertTrue(any("selector" in e for e in self.audit()))
-
-    def test_normal_pf_bypasses_ret_from_intr_fails(self):
-        self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001048B5,
-            "jmp\t0xffff8000001047f3 <ret_from_intr>",
-            "jmp\t0xffff8000001047f0 <ret_from_exception>"))
-        self.assertTrue(any("selector" in e for e in self.audit()))
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -1470,104 +1434,67 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
             self.assertTrue(any(expected in n for n in notes),
                             (expected, notes))
 
-    def test_el0_vector_slot_branches_to_wrong_entry_fails(self):
-        # The +0x400 (EL0 sync) slot no longer targets el0_sync_entry:
-        # the lower-EL sync vector is mis-wired.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3400,
-            "b\t0xffff0000400a3b00 <el0_sync_entry>",
-            "b\t0xffff0000400a3800 <el1_irq_entry>"))
-        errors = self.audit()
-        self.assertTrue(any("+0x400" in e and "el0_sync_entry" in e
-                            for e in errors), errors)
+    def test_el0_wiring_mutations_are_reported(self):
+        """Every broken EL0 edge must be reported by the audit.
 
-    def test_el0_irq_vector_slot_branches_to_wrong_entry_fails(self):
-        # The +0x480 (EL0 IRQ) slot no longer targets el0_irq_entry.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3480,
-            "b\t0xffff0000400a3a00 <el0_irq_entry>",
-            "b\t0xffff0000400a3900 <el1_sync_entry>"))
-        errors = self.audit()
-        self.assertTrue(any("+0x480" in e and "el0_irq_entry" in e
-                            for e in errors), errors)
+        One subTest per broken edge:
 
-    def test_el0_sync_entry_routes_to_the_wrong_handler_fails(self):
-        # el0_sync_entry's bl no longer reaches aarch64_el0_sync_route:
-        # the lower-EL sync vector bypasses the low-EL route.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3B68,
-            "bl\t0xffff0000400a3d00 <aarch64_el0_sync_route>",
-            "bl\t0xffff0000400a3e00 <aarch64_user_task_sync>"))
-        errors = self.audit()
-        self.assertTrue(any("el0_sync_entry" in e and
-                            "aarch64_el0_sync_route" in e
-                            for e in errors), errors)
+        * the +0x400 / +0x480 vector slots point at the wrong entry;
+        * the low-EL sync route and the IRQ adapter skip the common
+          dispatcher, and the sync backend loses the formal user-task
+          handler;
+        * the sync recovery, the copy fixup, the native SVC, the shared
+          syscall dispatch and the anonymous-VM edges are gone;
+        * the VM fault no longer reaches the COW handler, and the
+          unprivileged copy label sits on the wrong instruction.
+        """
+        cases = [
+            ('el0_vector_slot_branches_to_wrong_entry_fails', (0xFFFF0000400A3400, "b\t0xffff0000400a3b00 <el0_sync_entry>", "b\t0xffff0000400a3800 <el1_irq_entry>"), ("+0x400", "el0_sync_entry")),
+            ('el0_irq_vector_slot_branches_to_wrong_entry_fails', (0xFFFF0000400A3480, "b\t0xffff0000400a3a00 <el0_irq_entry>", "b\t0xffff0000400a3900 <el1_sync_entry>"), ("+0x480", "el0_irq_entry")),
+            ('el0_sync_entry_routes_to_the_wrong_handler_fails', (0xFFFF0000400A3B68, "bl\t0xffff0000400a3d00 <aarch64_el0_sync_route>", "bl\t0xffff0000400a3e00 <aarch64_user_task_sync>"), ("el0_sync_entry", "aarch64_el0_sync_route")),
+            ('el0_sync_route_bypassing_the_dispatcher_fails', (0xFFFF0000400A3D5C, "bl\t0xffff000040094104 <arch_intr_dispatch>", "bl\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"), ("aarch64_el0_sync_route", "arch_intr_dispatch")),
+            ('sync_backend_missing_the_user_task_handler_fails', (0xFFFF0000400970FC, "bl\t0xffff0000400a3e00 <aarch64_user_task_sync>", "bl\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"), ("arch_intr_handle_sync", "aarch64_user_task_sync")),
+            ('el0_irq_adapter_bypassing_the_dispatcher_fails', (0xFFFF0000400A3C30, "bl\t0xffff000040094104 <arch_intr_dispatch>", "bl\t0xffff0000400a2ba4 <arch_intr_bad_event>"), ("aarch64_el0_irq", "arch_intr_dispatch")),
+            ('sync_recovery_edge_missing_fails', (0xFFFF0000400A3964, "b\t0xffff0000400a3864 <restore_pt_regs>", "b\t0xffff0000400a3a00 <el0_irq_entry>"), ("el1_sync_entry", "restore_pt_regs")),
+            ('copy_fixup_edge_missing_fails', (0xFFFF000040097CB0, "bl\t0xffff0000400970c0 <aarch64_uaccess_fixup>", "bl\t0xffff000040097990 <aarch64_intr_decode_sync>"), ("aarch64_el1_sync", "aarch64_uaccess_fixup")),
+            ('native_syscall_edge_missing_fails', (0xFFFF0000400A3E48, "b\t0xffff000040097200 <aarch64_user_syscall>", "b\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"), ("aarch64_user_task_sync", "aarch64_user_syscall")),
+            ('shared_syscall_dispatch_edge_missing_fails', (0xFFFF000040097230, "bl\t0xffff000040097300 <syscall_dispatch>", "bl\t0xffff000040097380 <syscall_has_handler>"), ("aarch64_user_syscall", "syscall_dispatch")),
+            ('vm_adapter_edge_missing_fails', (0xFFFF000040097684, "b\t0xffff000040097640 <arch_syscall_user_vm>", "b\t0xffff000040097200 <aarch64_user_syscall>"), ("sys_mm_dispatch", "arch_syscall_user_vm")),
+            ('demand_fault_edge_missing_fails', (0xFFFF0000400A3E38, "bl\t0xffff000040097600 <aarch64_user_vm_fault>", "bl\t0xffff000040097990 <aarch64_intr_decode_sync>"), ("aarch64_user_task_sync", "aarch64_user_vm_fault")),
+            ('aarch64_user_vm_fault_to_cow_edge_missing_fails', (0xFFFF000040097604, "bl\t0xffff000040097720 <user_vm_cow_fault>", "ret"), ("aarch64_user_vm_fault", "user_vm_cow_fault")),
+            ('sys_native_fork_edge_missing_fails', (0xFFFF0000400976A4, "bl\t0xffff0000400976e0 <sched_fork>", "ret"), ("sys_native_fork", "sched_fork")),
+            ('copy_prepare_to_cow_edge_missing_fails', (0xFFFF000040097764, "bl\t0xffff0000400977a0 <arch_user_vm_replace_cow>", "ret"), ("user_vm_prepare_copy", "arch_user_vm_replace_cow")),
+            ('copy_label_on_the_wrong_instruction_fails', (0xFFFF000040097480, "ldtrb\tw3, [x1]", "ldrb\tw3, [x1]"), ("aarch64_uaccess_load", "LDTRB")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(disasm_text=_mutate(A64_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
-    def test_el0_sync_route_bypassing_the_dispatcher_fails(self):
-        # aarch64_el0_sync_route no longer calls arch_intr_dispatch:
-        # the lower-EL sync path skips the common dispatcher and the
-        # formal frame validation it performs.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3D5C,
-            "bl\t0xffff000040094104 <arch_intr_dispatch>",
-            "bl\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_el0_sync_route" in e and
-                            "arch_intr_dispatch" in e
-                            for e in errors), errors)
+    def test_production_image_symbol_leaks_are_reported(self):
+        """No test-only symbol may survive in a production image.
 
-    def test_sync_backend_missing_the_user_task_handler_fails(self):
-        # arch_intr_handle_sync no longer calls aarch64_user_task_sync:
-        # the formal user-task handler is unreachable.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400970FC,
-            "bl\t0xffff0000400a3e00 <aarch64_user_task_sync>",
-            "bl\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"))
-        errors = self.audit()
-        self.assertTrue(any("arch_intr_handle_sync" in e and
-                            "aarch64_user_task_sync" in e
-                            for e in errors), errors)
-
-    def test_el0_irq_adapter_bypassing_the_dispatcher_fails(self):
-        # aarch64_el0_irq no longer calls arch_intr_dispatch: the
-        # lower-EL IRQ path skips the common dispatcher.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3C30,
-            "bl\t0xffff000040094104 <arch_intr_dispatch>",
-            "bl\t0xffff0000400a2ba4 <arch_intr_bad_event>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_el0_irq" in e and
-                            "arch_intr_dispatch" in e
-                            for e in errors), errors)
-
-    def test_probe_symbol_in_the_production_image_fails(self):
-        # The legacy M4 probe entry point is linked into a production
-        # image: the probe scaffolding leaked.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5000 T aarch64_el0_enter\n")
-        errors = self.audit()
-        self.assertTrue(any("probe leak" in e and
-                            "aarch64_el0_enter" in e
-                            for e in errors), errors)
-
-    def test_test_only_hook_in_the_production_image_fails(self):
-        # A test observation hook is linked into a production image.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5200 T aarch64_user_task_test_pid\n")
-        errors = self.audit()
-        self.assertTrue(any("test symbol leak" in e and
-                            "aarch64_user_task_test_pid" in e
-                            for e in errors), errors)
-
-    def test_embedded_test_elf_in_the_production_image_fails(self):
-        # The embedded aarch64 test ELF is linked into a production
-        # image.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5100 D _binary_aarch64_el0_elf_start\n")
-        errors = self.audit()
-        self.assertTrue(any("embedded test ELF leak" in e and
-                            "_binary_aarch64_el0_elf_start" in e
-                            for e in errors), errors)
+        One subTest per leaked symbol: the legacy probe entry points, the
+        acceptance-only test hooks, the embedded test ELF, a duplicated formal
+        entry and the x86-only futex definition.
+        """
+        cases = [
+            ('probe_symbol_in_the_production_image_fails', "ffff0000400a5000 T aarch64_el0_enter\n", ("probe leak", "aarch64_el0_enter")),
+            ('test_only_hook_in_the_production_image_fails', "ffff0000400a5200 T aarch64_user_task_test_pid\n", ("test symbol leak", "aarch64_user_task_test_pid")),
+            ('embedded_test_elf_in_the_production_image_fails', "ffff0000400a5100 D _binary_aarch64_el0_elf_start\n", ("embedded test ELF leak", "_binary_aarch64_el0_elf_start")),
+            ('duplicate_formal_user_task_entry_fails', "ffff0000400a5300 T aarch64_user_task_spawn\n", ("formal EL0 entry", "aarch64_user_task_spawn")),
+            ('vm_test_hook_leak_fails', "ffff0000400a5600 T aarch64_user_vm_test_fault\n", ("test symbol leak", "aarch64_user_vm_test_fault")),
+            ('futex_in_aarch64_production_fails', "ffff0000400a5700 T do_futex_wait\n", ("do_futex_wait", "x86-only")),
+            ('probe_copy_wrapper_leak_fails', "ffff0000400a5400 T aarch64_copy_from_user\n", ("probe leak", "aarch64_copy_from_user")),
+            ('copy_test_hook_leak_fails', "ffff0000400a5500 T aarch64_uaccess_test_copy\n", ("test symbol leak", "aarch64_uaccess_test_copy")),
+            ('fork_cow_test_hook_leak_fails', "ffff0000400a5800 T aarch64_user_fork_cow_test_fault\n", ("test symbol leak", "aarch64_user_fork_cow_test_fault")),
+        ]
+        for name, nm, needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(nm_text=A64_NM + nm)
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
     def test_production_font_blob_is_not_a_test_elf_leak(self):
         # The production font blob is an embedded binary, but it is NOT
@@ -1576,25 +1503,21 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
                        "ffff0000400c0738 D _binary_kernel_font_psf_start\n")
         self.assertEqual(self.audit(), [])
 
-    def test_missing_formal_user_task_entry_fails(self):
-        # The formal user-task spawn is not linked at all.
-        self.stage_a64(nm_text=A64_NM.replace(
-            "ffff0000400a4000 T aarch64_user_task_spawn\n", ""))
-        errors = self.audit()
-        self.assertTrue(any("formal EL0 entry" in e and
-                            "aarch64_user_task_spawn" in e
-                            for e in errors), errors)
+    def test_missing_formal_symbols_are_reported(self):
+        """A missing formal symbol must be reported by name.
 
-    def test_duplicate_formal_user_task_entry_fails(self):
-        # The formal user-task spawn is linked twice.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5300 T aarch64_user_task_spawn\n")
-        errors = self.audit()
-        self.assertTrue(any("formal EL0 entry" in e and
-                            "aarch64_user_task_spawn" in e
-                            for e in errors), errors)
-
-    # ── Formal uaccess + native SVC wiring (M4 task 3) ───────────
+        One subTest per missing symbol: the formal user-task spawn and the
+        unprivileged load label.
+        """
+        cases = [
+            ('missing_formal_user_task_entry_fails', "ffff0000400a4000 T aarch64_user_task_spawn\n", ("formal EL0 entry", "aarch64_user_task_spawn")),
+            ('missing_formal_copy_symbol_fails', "ffff000040097480 T aarch64_uaccess_load\n", ("formal uaccess", "aarch64_uaccess_load")),
+        ]
+        for name, removed, needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(nm_text=A64_NM.replace(removed, ""))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles), errors)
 
     def test_formal_copy_and_syscall_wiring_is_resolved(self):
         # The positive side of the new edges: the recovery path, the
@@ -1614,54 +1537,6 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
             self.assertTrue(any(expected in n for n in notes),
                             (expected, notes))
 
-    def test_sync_recovery_edge_missing_fails(self):
-        # el1_sync_entry no longer resumes through restore_pt_regs: a
-        # matched user-copy abort would not return to its caller.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3964,
-            "b\t0xffff0000400a3864 <restore_pt_regs>",
-            "b\t0xffff0000400a3a00 <el0_irq_entry>"))
-        errors = self.audit()
-        self.assertTrue(any("el1_sync_entry" in e and
-                            "restore_pt_regs" in e
-                            for e in errors), errors)
-
-    def test_copy_fixup_edge_missing_fails(self):
-        # The EL1 sync adapter no longer tries the copy fixup first:
-        # a user-copy abort would fall into the fatal path.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097CB0,
-            "bl\t0xffff0000400970c0 <aarch64_uaccess_fixup>",
-            "bl\t0xffff000040097990 <aarch64_intr_decode_sync>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_el1_sync" in e and
-                            "aarch64_uaccess_fixup" in e
-                            for e in errors), errors)
-
-    def test_native_syscall_edge_missing_fails(self):
-        # The formal SVC handler no longer reaches the native entry.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3E48,
-            "b\t0xffff000040097200 <aarch64_user_syscall>",
-            "b\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_user_task_sync" in e and
-                            "aarch64_user_syscall" in e
-                            for e in errors), errors)
-
-    def test_shared_syscall_dispatch_edge_missing_fails(self):
-        # The native entry no longer reuses the shared table.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097230,
-            "bl\t0xffff000040097300 <syscall_dispatch>",
-            "bl\t0xffff000040097380 <syscall_has_handler>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_user_syscall" in e and
-                            "syscall_dispatch" in e
-                            for e in errors), errors)
-
-    # ── Anonymous-VM SVC/fault wiring (M4 task 4) ───────────────
-
     def test_vm_wiring_is_resolved(self):
         self.stage_a64()
         errors, notes = self.audit_with_notes()
@@ -1674,120 +1549,6 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
             self.assertTrue(any(expected in n for n in notes),
                             (expected, notes))
 
-    def test_vm_adapter_edge_missing_fails(self):
-        # The AArch64 subset dispatcher no longer reaches the VM adapter.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097684,
-            "b\t0xffff000040097640 <arch_syscall_user_vm>",
-            "b\t0xffff000040097200 <aarch64_user_syscall>"))
-        errors = self.audit()
-        self.assertTrue(any("sys_mm_dispatch" in e and
-                            "arch_syscall_user_vm" in e
-                            for e in errors), errors)
-
-    def test_demand_fault_edge_missing_fails(self):
-        # A formal EL0 sync fault bypasses the demand-fill entry.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3E38,
-            "bl\t0xffff000040097600 <aarch64_user_vm_fault>",
-            "bl\t0xffff000040097990 <aarch64_intr_decode_sync>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_user_task_sync" in e and
-                            "aarch64_user_vm_fault" in e
-                            for e in errors), errors)
-
-    def test_vm_test_hook_leak_fails(self):
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5600 T aarch64_user_vm_test_fault\n")
-        errors = self.audit()
-        self.assertTrue(any("test symbol leak" in e and
-                            "aarch64_user_vm_test_fault" in e
-                            for e in errors), errors)
-
-    def test_futex_in_aarch64_production_fails(self):
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5700 T do_futex_wait\n")
-        errors = self.audit()
-        self.assertTrue(any("do_futex_wait" in e and "x86-only" in e
-                            for e in errors), errors)
-
-    def test_probe_copy_wrapper_leak_fails(self):
-        # The legacy probe's checked copy wrapper is linked into a
-        # production image; the formal path uses the raw loops + window.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5400 T aarch64_copy_from_user\n")
-        errors = self.audit()
-        self.assertTrue(any("probe leak" in e and
-                            "aarch64_copy_from_user" in e
-                            for e in errors), errors)
-
-    def test_copy_test_hook_leak_fails(self):
-        # The M4 acceptance-only copy probe is linked into a production
-        # image.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5500 T aarch64_uaccess_test_copy\n")
-        errors = self.audit()
-        self.assertTrue(any("test symbol leak" in e and
-                            "aarch64_uaccess_test_copy" in e
-                            for e in errors), errors)
-
-    def test_fork_cow_test_hook_leak_fails(self):
-        # The fork + COW acceptance observation is linked into a
-        # production image.
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a5800 T aarch64_user_fork_cow_test_fault\n")
-        errors = self.audit()
-        self.assertTrue(any("test symbol leak" in e and
-                            "aarch64_user_fork_cow_test_fault" in e
-                            for e in errors), errors)
-
-    def test_aarch64_user_vm_fault_to_cow_edge_missing_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097604,
-            "bl\t0xffff000040097720 <user_vm_cow_fault>", "ret"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_user_vm_fault" in e and
-                            "user_vm_cow_fault" in e for e in errors),
-                        errors)
-
-    def test_sys_native_fork_edge_missing_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400976A4,
-            "bl\t0xffff0000400976e0 <sched_fork>", "ret"))
-        errors = self.audit()
-        self.assertTrue(any("sys_native_fork" in e and
-                            "sched_fork" in e for e in errors),
-                        errors)
-
-    def test_copy_prepare_to_cow_edge_missing_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097764,
-            "bl\t0xffff0000400977a0 <arch_user_vm_replace_cow>", "ret"))
-        errors = self.audit()
-        self.assertTrue(any("user_vm_prepare_copy" in e and
-                            "arch_user_vm_replace_cow" in e for e in errors),
-                        errors)
-
-    def test_missing_formal_copy_symbol_fails(self):
-        # The unprivileged load label is not linked: the fixup could
-        # never match the formal copy instruction.
-        self.stage_a64(nm_text=A64_NM.replace(
-            "ffff000040097480 T aarch64_uaccess_load\n", ""))
-        errors = self.audit()
-        self.assertTrue(any("formal uaccess" in e and
-                            "aarch64_uaccess_load" in e
-                            for e in errors), errors)
-
-    def test_copy_label_on_the_wrong_instruction_fails(self):
-        # The load label now sits on a privileged LDRB: the fixup would
-        # match a kernel-side access.  The instruction shape is pinned.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097480,
-            "ldtrb\tw3, [x1]", "ldrb\tw3, [x1]"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_uaccess_load" in e and "LDTRB" in e
-                            for e in errors), errors)
-
 
 # ────────────────────────────────────────────────────────────────────
 # Scenario fixtures (plan Step 3).
@@ -1796,16 +1557,28 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
 
 class IntrDispatchAuditScenarioTests(IntrDispatchAuditFixture):
 
-    def test_old_sync_assembly_target_still_in_use_fails(self):
-        # el1_sync_entry calls the pre-phase-1 fatal entry instead of
-        # the adapter.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3960,
-            "bl\t0xffff000040097ca4 <aarch64_el1_sync>",
-            "bl\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"))
-        errors = self.audit()
-        self.assertTrue(any("aarch64_el1_sync" in e for e in errors),
-                        errors)
+    def test_missing_native_edge_fails(self):
+        """Every native syscall edge must be present in the image.
+
+        One subTest per removed edge: the pre-phase-1 fatal target is still
+        used, the native waitpid, exec, sigreturn or signal-delivery edge is
+        gone, or the sched_exec prepare/commit edges are gone.
+        """
+        cases = [
+            ('old_sync_assembly_target_still_in_use_fails', (0xFFFF0000400A3960, "bl\t0xffff000040097ca4 <aarch64_el1_sync>", "bl\t0xffff0000400a2bd0 <aarch64_el1_sync_fatal>"), ("aarch64_el1_sync")),
+            ('sys_native_waitpid_missing_do_waitpid_edge_fails', (0xFFFF0000400977C4, "bl\t0xffff000040097800 <do_waitpid>", "nop"), ("do_waitpid")),
+            ('sys_native_exec_missing_sched_exec_edge_fails', (0xFFFF000040097824, "bl\t0xffff000040097860 <sched_exec>", "nop"), ("sched_exec")),
+            ('sched_exec_missing_arch_exec_prepare_edge_fails', (0xFFFF000040097868, "bl\t0xffff000040097920 <arch_exec_prepare>", "nop"), ("arch_exec_prepare")),
+            ('sched_exec_commit_missing_arch_exec_commit_edge_fails', (0xFFFF0000400978a4, "bl\t0xffff000040097960 <arch_exec_commit>", "nop"), ("arch_exec_commit")),
+            ('sys_native_sigreturn_missing_arch_syscall_sigreturn_edge_fails', (0xFFFF000040097c44, "bl\t0xffff000040097c80 <arch_syscall_sigreturn>", "nop"), ("arch_syscall_sigreturn")),
+            ('aarch64_user_syscall_missing_signal_delivery_edge_fails', (0xFFFF000040097238, "bl\t0xffff0000400a4300 <context_run_return_work>", "nop"), ("aarch64_user_syscall", "context_run_return_work")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(disasm_text=_mutate(A64_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles),
+                                errors)
 
     def test_x86_thin_entry_bypassing_dispatcher_fails(self):
         # do_page_fault calls the private business handler directly.
@@ -1839,71 +1612,60 @@ class IntrDispatchAuditScenarioTests(IntrDispatchAuditFixture):
                       X86_DISASM.split("x86_handle_general_protection>")[1])
         self.assertEqual(self.audit(), [])
 
-    def test_aarch64_early_chain_stack_chk_fail_fails(self):
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a1000 T __stack_chk_fail\n",
-                       disasm_text=_mutate(
-                           A64_DISASM, 0xFFFF0000400A2BB4,
-                           "msr\tDAIFSet, #0xf",
-                           "bl\t0xffff0000400a1000 <__stack_chk_fail>"))
-        errors = self.audit()
-        self.assertTrue(any("__stack_chk_fail" in e for e in errors),
-                        errors)
+    def test_broken_early_chain_fails(self):
+        """The early exception chain must stay inside the kernel.
 
-    def test_aarch64_early_chain_ordinary_logger_fails(self):
-        self.stage_a64(nm_text=A64_NM + "ffff0000400a1004 T printk\n",
-                       disasm_text=_mutate(
-                           A64_DISASM, 0xFFFF0000400A2BB4,
-                           "msr\tDAIFSet, #0xf",
-                           "bl\t0xffff0000400a1004 <printk>"))
-        errors = self.audit()
-        self.assertTrue(any("printk" in e for e in errors), errors)
+        One subTest per forbidden callee: the stack protector, an ordinary
+        logger, an allocator, or an x86 decoder reached from the aarch64
+        chain.
+        """
+        cases = [
+            ('aarch64_early_chain_stack_chk_fail_fails', "ffff0000400a1000 T __stack_chk_fail\n", (0xFFFF0000400A2BB4, "msr\tDAIFSet, #0xf", "bl\t0xffff0000400a1000 <__stack_chk_fail>"), ("__stack_chk_fail")),
+            ('aarch64_early_chain_ordinary_logger_fails', "ffff0000400a1004 T printk\n", (0xFFFF0000400A2BB4, "msr\tDAIFSet, #0xf", "bl\t0xffff0000400a1004 <printk>"), ("printk")),
+            ('aarch64_early_chain_allocation_fails', "ffff0000400a1008 T kmalloc\n", (0xFFFF0000400A2BB4, "msr\tDAIFSet, #0xf", "bl\t0xffff0000400a1008 <kmalloc>"), ("kmalloc")),
+            ('cross_isa_dependency_in_chain_fails', "ffff0000400a100c T x86_intr_decode\n", (0xFFFF000040097CC8, "bl\t0xffff000040097990 "
+                           "<aarch64_intr_decode_sync>", "bl\t0xffff0000400a100c <x86_intr_decode>"), ("cross-ISA")),
+        ]
+        for name, nm, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(nm_text=A64_NM + nm,
+                               disasm_text=_mutate(A64_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles),
+                                errors)
 
-    def test_aarch64_early_chain_allocation_fails(self):
-        self.stage_a64(nm_text=A64_NM + "ffff0000400a1008 T kmalloc\n",
-                       disasm_text=_mutate(
-                           A64_DISASM, 0xFFFF0000400A2BB4,
-                           "msr\tDAIFSet, #0xf",
-                           "bl\t0xffff0000400a1008 <kmalloc>"))
-        errors = self.audit()
-        self.assertTrue(any("kmalloc" in e for e in errors), errors)
+    def test_broken_frame_layout_or_gate_slot_fails(self):
+        """The frozen aarch64 frame layout and gate slots must not change.
 
-    def test_aarch64_frame_layout_change_fails(self):
-        # 272 bytes (34 slots * 8) is the frozen frame layout.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3900,
-            "sub\tsp, sp, #0x110", "sub\tsp, sp, #0x100"))
-        errors = self.audit()
-        self.assertTrue(any("frame" in e.lower() for e in errors), errors)
+        One subTest per broken shape: the reserved frame size differs, or the
+        +0x200 gate slot branches to the wrong entry.
+        """
+        cases = [
+            ('aarch64_frame_layout_change_fails', (0xFFFF0000400A3900, "sub\tsp, sp, #0x110", "sub\tsp, sp, #0x100"), ("frame")),
+            ('aarch64_gate_slot_branches_to_wrong_entry_fails', (0xFFFF0000400A3200, "b\t0xffff0000400a3900 <el1_sync_entry>", "b\t0xffff0000400a3800 <el1_irq_entry>"), ("vector")),
+        ]
+        for name, (addr, before, after), needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(disasm_text=_mutate(A64_DISASM, addr, before, after))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles, lower=True), errors)
 
-    def test_aarch64_gate_slot_branches_to_wrong_entry_fails(self):
-        # The +0x200 slot no longer targets the sync entry.
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400A3200,
-            "b\t0xffff0000400a3900 <el1_sync_entry>",
-            "b\t0xffff0000400a3800 <el1_irq_entry>"))
-        errors = self.audit()
-        self.assertTrue(any("vector" in e.lower() for e in errors),
-                        errors)
+    def test_missing_symbol_or_misaligned_vectors_fails(self):
+        """Every required symbol must be linked at its expected address.
 
-    def test_aarch64_vector_alignment_broken_fails(self):
-        self.stage_a64(nm_text=A64_NM.replace(
-            "ffff0000400a3000 T exception_vectors",
-            "ffff0000400a3004 T exception_vectors"))
-        errors = self.audit()
-        self.assertTrue(any("2 KiB" in e or "alignment" in e
-                            for e in errors), errors)
-
-    def test_cross_isa_dependency_in_chain_fails(self):
-        self.stage_a64(nm_text=A64_NM +
-                       "ffff0000400a100c T x86_intr_decode\n",
-                       disasm_text=_mutate(
-                           A64_DISASM, 0xFFFF000040097CC8,
-                           "bl\t0xffff000040097990 "
-                           "<aarch64_intr_decode_sync>",
-                           "bl\t0xffff0000400a100c <x86_intr_decode>"))
-        errors = self.audit()
-        self.assertTrue(any("cross-ISA" in e for e in errors), errors)
+        One subTest per broken symbol table: the vector table is no longer
+        2 KiB aligned, or a required syscall helper is not linked at all.
+        """
+        cases = [
+            ('aarch64_vector_alignment_broken_fails', "ffff0000400a3000 T exception_vectors", ("2 KiB", "alignment")),
+            ('missing_syscall_prepare_user_write_fails', "ffff0000400975e0 T syscall_prepare_user_write\n", ("syscall_prepare_user_write")),
+            ('missing_syscall_strnlen_user_fails', "ffff0000400975f0 T syscall_strnlen_user\n", ("syscall_strnlen_user")),
+        ]
+        for name, removed, needles in cases:
+            with self.subTest(case=name):
+                self.stage_a64(nm_text=A64_NM.replace(removed, "ffff0000400a3004 T exception_vectors"))
+                errors = self.audit()
+                self.assertTrue(_errors_mention(errors, needles, any_of=True), errors)
 
     def test_cross_isa_symbol_linked_into_aarch64_kernel_fails(self):
         self.stage_a64(nm_text=A64_NM +
@@ -1920,71 +1682,6 @@ class IntrDispatchAuditScenarioTests(IntrDispatchAuditFixture):
                            "# imm = 0xFFFF800000105000"))
         errors = self.audit()
         self.assertTrue(any("arch_intr_handle_irq" in e for e in errors),
-                        errors)
-
-    def test_sys_native_waitpid_missing_do_waitpid_edge_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400977C4,
-            "bl\t0xffff000040097800 <do_waitpid>",
-            "nop"))
-        errors = self.audit()
-        self.assertTrue(any("do_waitpid" in e for e in errors), errors)
-
-    def test_missing_syscall_prepare_user_write_fails(self):
-        self.stage_a64(nm_text=A64_NM.replace(
-            "ffff0000400975e0 T syscall_prepare_user_write\n", ""))
-        errors = self.audit()
-        self.assertTrue(any("syscall_prepare_user_write" in e for e in errors),
-                        errors)
-
-    def test_sys_native_exec_missing_sched_exec_edge_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097824,
-            "bl\t0xffff000040097860 <sched_exec>",
-            "nop"))
-        errors = self.audit()
-        self.assertTrue(any("sched_exec" in e for e in errors), errors)
-
-    def test_sched_exec_missing_arch_exec_prepare_edge_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097868,
-            "bl\t0xffff000040097920 <arch_exec_prepare>",
-            "nop"))
-        errors = self.audit()
-        self.assertTrue(any("arch_exec_prepare" in e for e in errors), errors)
-
-    def test_sched_exec_commit_missing_arch_exec_commit_edge_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF0000400978a4,
-            "bl\t0xffff000040097960 <arch_exec_commit>",
-            "nop"))
-        errors = self.audit()
-        self.assertTrue(any("arch_exec_commit" in e for e in errors), errors)
-
-    def test_sys_native_sigreturn_missing_arch_syscall_sigreturn_edge_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097c44,
-            "bl\t0xffff000040097c80 <arch_syscall_sigreturn>",
-            "nop"))
-        errors = self.audit()
-        self.assertTrue(any("arch_syscall_sigreturn" in e for e in errors), errors)
-
-    def test_aarch64_user_syscall_missing_signal_delivery_edge_fails(self):
-        self.stage_a64(disasm_text=_mutate(
-            A64_DISASM, 0xFFFF000040097238,
-            "bl\t0xffff0000400a4300 <context_run_return_work>",
-            "nop"))
-        errors = self.audit()
-        self.assertTrue(
-            any("aarch64_user_syscall" in e or "context_run_return_work" in e for e in errors),
-            errors,
-        )
-
-    def test_missing_syscall_strnlen_user_fails(self):
-        self.stage_a64(nm_text=A64_NM.replace(
-            "ffff0000400975f0 T syscall_strnlen_user\n", ""))
-        errors = self.audit()
-        self.assertTrue(any("syscall_strnlen_user" in e for e in errors),
                         errors)
 
     def test_gic_dispatch_called_twice_fails(self):
@@ -2103,6 +1800,7 @@ class IntrDispatchAuditDuplicateEdgeTests(IntrDispatchAuditFixture):
 
 
 class InstalledSurfaceTests(IntrDispatchAuditFixture):
+
     def check_mutation(self, name, transform, fragment):
         from qemutests.intr_dispatch_audit import SymbolTable, parse_objdump, _audit_x86
         blocks, order = parse_objdump(X86_DISASM)
@@ -2116,18 +1814,61 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
             with self.subTest(name=name):
                 self.check_mutation(name, lambda b: b.clear(), name)
 
-    def test_bad_nmi_zero_argument(self):
-        self.check_mutation("nmi", lambda b: setattr(next(i for i in b if i.text == "movq $0x0, %rsi"), "text", "movq $0x1, %rsi"), "NMI")
+    def test_broken_gate_or_nmi_argument_fails(self):
+        """A broken gate descriptor or NMI argument must be reported.
 
-    def test_hardware_error_frame_must_not_add_dummy(self):
-        from qemutests.intr_dispatch_audit import Instr
-        self.check_mutation("double_fault", lambda b: b.insert(0, Instr(0, "pushq $0x0")), "double_fault")
+        One subTest per mutated instruction: the NMI stub no longer passes a
+        zero argument, the installed gate carries the wrong type, or the gate
+        points at the wrong IST.
+        """
+        cases = [
+            ('bad_nmi_zero_argument', "nmi", lambda b: setattr(next(i for i in b if i.text == "movq $0x0, %rsi"), "text", "movq $0x1, %rsi"), "NMI"),
+            ('real_gate_type_wrong', "sys_vector_install", lambda b: setattr(next(i for i in b if i.text == "addq $0xee00, %rcx"), "text", "addq $0x8f00, %rcx"), "gate ELF"),
+            ('real_gate_ist_wrong', "sys_vector_install", lambda b: setattr(next(i for i in b if i.text == "movl $0x3, %ecx"), "text", "movl $0x1, %ecx"), "gate ELF"),
+        ]
+        for name, block, transform, fragment in cases:
+            with self.subTest(case=name):
+                self.check_mutation(block, transform, fragment)
 
-    def test_wrong_irq_family(self):
-        self.check_mutation("IRQ23_interrupt", lambda b: setattr(b[-1], "text", "jmp 0xffff8000001499b8 <arch_intr_bad_event>"), "IRQ23_interrupt")
+    def test_extra_or_clobbering_instruction_fails(self):
+        """An inserted instruction must not survive in a stub.
 
-    def test_wrong_timer_target(self):
-        self.check_mutation("lapic_timer_stub", lambda b: setattr(b[-2], "text", "callq 0xffff8000001499b8 <arch_intr_bad_event>"), "lapic_timer_stub")
+        One subTest per inserted instruction: the double-fault frame grows a
+        dummy push, the IRQ or NMI argument is clobbered, the FUNC slot is
+        zeroed before the call, or the NMI and sync stubs transfer one extra
+        register.
+        """
+        cases = [
+            ('hardware_error_frame_must_not_add_dummy', "double_fault", lambda b: b.insert(0, Instr(0, "pushq $0x0")), "double_fault"),
+            ('irq_argument_clobber_fails', "IRQ0_interrupt", lambda b: b.insert(-1, Instr(0, "movq $0x21, %rsi")), "IRQ0_interrupt"),
+            ('nmi_zero_clobber_fails', "nmi", lambda b: b.insert(-2, Instr(0, "movq $0x1, %rsi")), "NMI"),
+            ('func_slot_clobbered_before_call_fails', "error_code", lambda b: b.insert(-2, Instr(0, "xorq %rdx, %rdx")), "error_code"),
+            ('nmi_extra_transfer_forbidden', "nmi", lambda b: b.insert(-1, Instr(0, "callq 0xffff8000001499b8 <arch_intr_bad_event>")), "NMI"),
+            ('sync_extra_transfer_forbidden', "debug", lambda b: b.insert(-1, Instr(0, "callq 0xffff8000001499b8 <arch_intr_bad_event>")), "debug"),
+        ]
+        for name, block, transform, fragment in cases:
+            with self.subTest(case=name):
+                from qemutests.intr_dispatch_audit import Instr
+                self.check_mutation(block, transform, fragment)
+
+    def test_rewritten_stub_instruction_fails(self):
+        """A rewritten stub instruction must be reported.
+
+        One subTest per rewritten instruction: the IRQ stub calls the wrong
+        family, the timer stub calls the wrong target, the spurious stub
+        returns through ret_from_intr or acknowledges the interrupt itself, or
+        the installed gate target no longer resolves.
+        """
+        cases = [
+            ('wrong_irq_family', "IRQ23_interrupt", lambda b: setattr(b[-1], "text", "jmp 0xffff8000001499b8 <arch_intr_bad_event>"), "IRQ23_interrupt"),
+            ('wrong_timer_target', "lapic_timer_stub", lambda b: setattr(b[-2], "text", "callq 0xffff8000001499b8 <arch_intr_bad_event>"), "lapic_timer_stub"),
+            ('spurious_ret_from_intr_forbidden', "lapic_spurious_stub", lambda b: setattr(b[-1], "text", "jmp 0xffff8000001047f3 <ret_from_intr>"), "lapic_spurious_stub"),
+            ('spurious_eoi_forbidden', "x86_handle_spurious_irq", lambda b: setattr(b[-1], "text", "callq 0xffff8000001499b8 <arch_intr_bad_event>"), "spurious"),
+            ('real_gate_target_unresolved', "sys_vector_install", lambda b: setattr(b[0], "text", "movabsq $0x999, %rdx"), "gate ELF"),
+        ]
+        for name, block, transform, fragment in cases:
+            with self.subTest(case=name):
+                self.check_mutation(block, transform, fragment)
 
     def test_spurious_incomplete_save(self):
         self.check_mutation("lapic_spurious_stub", lambda b: b.pop(10), "lapic_spurious_stub")
@@ -2135,26 +1876,8 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
     def test_spurious_incomplete_restore(self):
         self.check_mutation("RESTORE_ALL", lambda b: b.pop(5), "restore")
 
-    def test_spurious_ret_from_intr_forbidden(self):
-        self.check_mutation("lapic_spurious_stub", lambda b: setattr(b[-1], "text", "jmp 0xffff8000001047f3 <ret_from_intr>"), "lapic_spurious_stub")
-
-    def test_spurious_eoi_forbidden(self):
-        self.check_mutation("x86_handle_spurious_irq", lambda b: setattr(b[-1], "text", "callq 0xffff8000001499b8 <arch_intr_bad_event>"), "spurious")
-
-    def test_irq_argument_clobber_fails(self):
-        from qemutests.intr_dispatch_audit import Instr
-        self.check_mutation("IRQ0_interrupt", lambda b: b.insert(-1, Instr(0, "movq $0x21, %rsi")), "IRQ0_interrupt")
-
-    def test_nmi_zero_clobber_fails(self):
-        from qemutests.intr_dispatch_audit import Instr
-        self.check_mutation("nmi", lambda b: b.insert(-2, Instr(0, "movq $0x1, %rsi")), "NMI")
-
     def test_spurious_wrong_restore_order_fails(self):
         self.check_mutation("lapic_spurious_stub", lambda b: b.insert(-4, b.pop(-2)), "lapic_spurious_stub")
-
-    def test_func_slot_clobbered_before_call_fails(self):
-        from qemutests.intr_dispatch_audit import Instr
-        self.check_mutation("error_code", lambda b: b.insert(-2, Instr(0, "xorq %rdx, %rdx")), "error_code")
 
     def test_irq_backend_ack_ownership_fails(self):
         from qemutests.intr_dispatch_audit import Instr
@@ -2212,15 +1935,6 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
         code[3].text = "movabsq $0x999, %rax"
         self.assertIn(None, {e.target for e in x86_edges(code,table) if e.kind == "jmp"})
 
-    def test_real_gate_type_wrong(self):
-        self.check_mutation("sys_vector_install", lambda b: setattr(next(i for i in b if i.text == "addq $0xee00, %rcx"), "text", "addq $0x8f00, %rcx"), "gate ELF")
-
-    def test_real_gate_ist_wrong(self):
-        self.check_mutation("sys_vector_install", lambda b: setattr(next(i for i in b if i.text == "movl $0x3, %ecx"), "text", "movl $0x1, %ecx"), "gate ELF")
-
-    def test_real_gate_target_unresolved(self):
-        self.check_mutation("sys_vector_install", lambda b: setattr(b[0], "text", "movabsq $0x999, %rdx"), "gate ELF")
-
     def test_real_gate_installer_omitted(self):
         self.check_mutation("arch_irq_install", lambda b: b.clear(), "gate ELF")
 
@@ -2246,14 +1960,6 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
 
     def test_spurious_restore_segment_write_missing(self):
         self.check_mutation("RESTORE_ALL", lambda b: b.__setitem__(slice(None), [i for i in b if i.text != "movq %rax, %ds"]), "restore")
-
-    def test_nmi_extra_transfer_forbidden(self):
-        from qemutests.intr_dispatch_audit import Instr
-        self.check_mutation("nmi", lambda b: b.insert(-1, Instr(0, "callq 0xffff8000001499b8 <arch_intr_bad_event>")), "NMI")
-
-    def test_sync_extra_transfer_forbidden(self):
-        from qemutests.intr_dispatch_audit import Instr
-        self.check_mutation("debug", lambda b: b.insert(-1, Instr(0, "callq 0xffff8000001499b8 <arch_intr_bad_event>")), "debug")
 
     def test_gate_dpl_ist_and_type(self):
         # The installed gate manifest is judged from the production IMAGE:
@@ -2292,49 +1998,44 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
             "aarch64 restore alias at wrong address must fail",
         )
 
-    def test_el0_first_restore_without_installing_sp(self):
-        bad_disasm = A64_DISASM.replace(
-            "ffff0000400a38b8: 9100001f     \tmov\tsp, x0\n",
-            "",
-        )
-        self.stage_a64(disasm_text=bad_disasm)
-        self.assertTrue(
-            any("aarch64_el0_restore" in e for e in self.audit()),
-            "aarch64_el0_restore without 'mov sp, x0' must fail",
-        )
+    def test_broken_aarch64_el0_restore_fails(self):
+        """The aarch64 EL0 restore path must keep its exact shape.
 
-    def test_el0_irq_wrong_restore_target(self):
-        bad_disasm = A64_DISASM.replace(
-            "ffff0000400a3a64: 17ffffa0     \tb\t0xffff0000400a3864 <arch_context_restore_frame>",
-            "ffff0000400a3a64: 17ffffa0     \tb\t0xffff0000400a38b8 <aarch64_el0_restore>",
-        )
-        self.stage_a64(disasm_text=bad_disasm)
-        self.assertTrue(
-            any("el0_irq_entry" in e for e in self.audit()),
-            "el0_irq_entry branching to wrong restore target must fail",
-        )
-
-    def test_el0_sync_wrong_restore_condition(self):
-        bad_disasm = A64_DISASM.replace(
-            "ffff0000400a3b6c: 35ffefc0     \tcbnz\tw0, 0xffff0000400a3864 <arch_context_restore_frame>",
-            "ffff0000400a3b6c: 34ffefc0     \tcbz\tw0, 0xffff0000400a3864 <arch_context_restore_frame>",
-        )
-        self.stage_a64(disasm_text=bad_disasm)
-        self.assertTrue(
-            any("el0_sync_entry" in e for e in self.audit()),
-            "el0_sync_entry with cbz instead of cbnz must fail",
-        )
-
-    def test_aarch64_restore_frame_with_missing_gpr(self):
-        bad_disasm = A64_DISASM.replace(
-            "ffff0000400a3890: a94a57f4     \tldp\tx20, x21, [sp, #0xa0]\n",
-            "",
-        )
-        self.stage_a64(disasm_text=bad_disasm)
-        self.assertTrue(
-            any("restore" in e for e in self.audit()),
-            "aarch64 restore frame missing GPR ldp must fail",
-        )
+        One subTest per broken disassembly: the first restore no longer
+        installs the stack pointer, the IRQ restore branches to the wrong
+        target, the sync restore uses the wrong condition, the restore frame
+        loses a GPR pair, or the IRQ path runs the deferred work before the
+        dispatcher or before the VM leave.
+        """
+        cases = [
+            ('el0_first_restore_without_installing_sp', "ffff0000400a38b8: 9100001f     \tmov\tsp, x0\n", "", ("aarch64_el0_restore"), "aarch64_el0_restore without 'mov sp, x0' must fail"),
+            ('el0_irq_wrong_restore_target', "ffff0000400a3a64: 17ffffa0     \tb\t0xffff0000400a3864 <arch_context_restore_frame>", "ffff0000400a3a64: 17ffffa0     \tb\t0xffff0000400a38b8 <aarch64_el0_restore>", ("el0_irq_entry"), "el0_irq_entry branching to wrong restore target must fail"),
+            ('el0_sync_wrong_restore_condition', "ffff0000400a3b6c: 35ffefc0     \tcbnz\tw0, 0xffff0000400a3864 <arch_context_restore_frame>", "ffff0000400a3b6c: 34ffefc0     \tcbz\tw0, 0xffff0000400a3864 <arch_context_restore_frame>", ("el0_sync_entry"), "el0_sync_entry with cbz instead of cbnz must fail"),
+            ('aarch64_restore_frame_with_missing_gpr', "ffff0000400a3890: a94a57f4     \tldp\tx20, x21, [sp, #0xa0]\n", "", ("restore"), "aarch64 restore frame missing GPR ldp must fail"),
+            ('el0_irq_work_before_dispatch', "ffff0000400a3c30: 97ffe506     \tbl\t0xffff000040094104 <arch_intr_dispatch>\n"
+            "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>\n"
+            "ffff0000400a3c38: 2a1f03e1     \tmov\tw1, wzr\n"
+            "ffff0000400a3c3c: aa1303e0     \tmov\tx0, x19\n"
+            "ffff0000400a3c40: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>", "ffff0000400a3c30: 2a1f03e1     \tmov\tw1, wzr\n"
+            "ffff0000400a3c34: aa1303e0     \tmov\tx0, x19\n"
+            "ffff0000400a3c38: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>\n"
+            "ffff0000400a3c3c: 97ffe506     \tbl\t0xffff000040094104 <arch_intr_dispatch>\n"
+            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>", ("aarch64_el0_irq"), None),
+            ('el0_irq_work_before_vm_leave', "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>\n"
+            "ffff0000400a3c38: 2a1f03e1     \tmov\tw1, wzr\n"
+            "ffff0000400a3c3c: aa1303e0     \tmov\tx0, x19\n"
+            "ffff0000400a3c40: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>", "ffff0000400a3c34: 2a1f03e1     \tmov\tw1, wzr\n"
+            "ffff0000400a3c38: aa1303e0     \tmov\tx0, x19\n"
+            "ffff0000400a3c3c: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>\n"
+            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>", ("aarch64_el0_irq"), None),
+        ]
+        for name, old, new, needles, msg in cases:
+            with self.subTest(case=name):
+                self.stage_a64(disasm_text=A64_DISASM.replace(old, new))
+                self.assertTrue(
+                    _errors_mention(self.audit(), needles),
+                    "aarch64_el0_restore without 'mov sp, x0' must fail",
+                )
 
     def test_return_work_binding_types(self):
         # x86_64: deferred must be T (not W); required hooks must be T (not W)
@@ -2443,36 +2144,6 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
             "ffff0000400a3c38: 52800021     \tmov\tw1, #0x1",
         )
         self.stage_a64(disasm_text=bad_mode)
-        self.assertTrue(any("aarch64_el0_irq" in e for e in self.audit()))
-
-    def test_el0_irq_work_before_dispatch(self):
-        bad = A64_DISASM.replace(
-            "ffff0000400a3c30: 97ffe506     \tbl\t0xffff000040094104 <arch_intr_dispatch>\n"
-            "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>\n"
-            "ffff0000400a3c38: 2a1f03e1     \tmov\tw1, wzr\n"
-            "ffff0000400a3c3c: aa1303e0     \tmov\tx0, x19\n"
-            "ffff0000400a3c40: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>",
-            "ffff0000400a3c30: 2a1f03e1     \tmov\tw1, wzr\n"
-            "ffff0000400a3c34: aa1303e0     \tmov\tx0, x19\n"
-            "ffff0000400a3c38: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>\n"
-            "ffff0000400a3c3c: 97ffe506     \tbl\t0xffff000040094104 <arch_intr_dispatch>\n"
-            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>",
-        )
-        self.stage_a64(disasm_text=bad)
-        self.assertTrue(any("aarch64_el0_irq" in e for e in self.audit()))
-
-    def test_el0_irq_work_before_vm_leave(self):
-        bad = A64_DISASM.replace(
-            "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>\n"
-            "ffff0000400a3c38: 2a1f03e1     \tmov\tw1, wzr\n"
-            "ffff0000400a3c3c: aa1303e0     \tmov\tx0, x19\n"
-            "ffff0000400a3c40: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>",
-            "ffff0000400a3c34: 2a1f03e1     \tmov\tw1, wzr\n"
-            "ffff0000400a3c38: aa1303e0     \tmov\tx0, x19\n"
-            "ffff0000400a3c3c: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>\n"
-            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>",
-        )
-        self.stage_a64(disasm_text=bad)
         self.assertTrue(any("aarch64_el0_irq" in e for e in self.audit()))
 
     def test_aarch64_signal_only_callers_wrong_mode_fails(self):

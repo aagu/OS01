@@ -190,29 +190,38 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(_archives(self.build, self.suite)[0]["status"], "FAIL")
 
-    def test_silent_nonzero_exit_fails(self) -> None:
-        rc = self._audit("silent.sh", AUDIT_SILENT_FAILURE)
-        self.assertEqual(rc, 1)
-        self.assertEqual(_archives(self.build, self.suite)[0]["status"], "FAIL")
+    def test_failed_audits_are_rejected(self) -> None:
+        """Every failing audit shape must be rejected by the adapter.
 
-    def test_loud_nonzero_exit_fails(self) -> None:
-        rc = self._audit("loud.sh", AUDIT_LOUD_FAILURE)
-        self.assertEqual(rc, 1)
-        self.assertEqual(_archives(self.build, self.suite)[0]["status"], "FAIL")
+        One subTest per shape; the adapter exit code and the archived
+        status must agree (the gates the adapter owns):
 
-    # ── G2a: killed by a signal is a FAIL (a crashed test is a failed test) ──
-
-    def test_signal_is_fail(self) -> None:
-        rc = self._audit("crash.sh", AUDIT_CRASH)
-        self.assertEqual(rc, 1)
-        self.assertEqual(_archives(self.build, self.suite)[0]["status"], "FAIL")
-
-    # ── G3: a hang is a TIMEOUT ──
-
-    def test_hang_times_out(self) -> None:
-        rc = self._audit("hang.sh", AUDIT_HANG, timeout=1.0)
-        self.assertEqual(rc, 1)
-        self.assertEqual(_archives(self.build, self.suite)[0]["status"], "TIMEOUT")
+        * ``silent_nonzero_exit_fails`` — G2b: a nonzero exit is a
+          FAIL even when the audit printed nothing;
+        * ``loud_nonzero_exit_fails`` — G2b: the same verdict for an
+          audit that also printed a diagnostic;
+        * ``signal_is_fail`` — G2a: an audit killed by a signal (a
+          crashed test) is a FAIL, not a configuration ERROR;
+        * ``hang_times_out`` — G3: an audit that never finishes is a
+          TIMEOUT.
+        """
+        cases = [
+            ("silent_nonzero_exit_fails", "silent.sh", AUDIT_SILENT_FAILURE,
+             10.0, "FAIL"),
+            ("loud_nonzero_exit_fails", "loud.sh", AUDIT_LOUD_FAILURE,
+             10.0, "FAIL"),
+            ("signal_is_fail", "crash.sh", AUDIT_CRASH, 10.0, "FAIL"),
+            ("hang_times_out", "hang.sh", AUDIT_HANG, 1.0, "TIMEOUT"),
+        ]
+        for name, script, body, timeout, status in cases:
+            with self.subTest(case=name):
+                # Every case archives under its own suite: one adapter
+                # run per suite keeps the archived report unambiguous.
+                suite = f"{self.suite}-{name}"
+                rc = self._audit(script, body, suite=suite, timeout=timeout)
+                self.assertEqual(rc, 1)
+                self.assertEqual(
+                    _archives(self.build, suite)[0]["status"], status)
 
     # ── G1: a program that cannot start is an environment ERROR ──
 

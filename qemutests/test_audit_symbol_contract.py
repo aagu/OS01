@@ -48,22 +48,44 @@ class AuditSymbolContractTests(unittest.TestCase):
         ok, msg = audit_symbol_output(syms)
         self.assertTrue(ok, f"Expected PASS, got: {msg}")
 
-    def test_missing_kernel_main(self) -> None:
-        syms = """
+    def test_rejected_symbol_tables(self) -> None:
+        """Every symbol table the ELF audit must refuse must be refused.
+
+        One subTest per refused table:
+
+        * ``missing_kernel_main`` — kernel_main is absent entirely, so
+          the message must name the missing definition;
+        * ``undefined_kernel_main`` — kernel_main is an UND symbol,
+          not a definition, so the message must name the missing
+          definition;
+        * ``obsolete_aarch64_main_rejected`` — the retired
+          aarch64_main symbol is still present, so the message must name
+          it.
+        """
+        cases = [
+            ("missing_kernel_main",
+             """
     10: 0000000000000000     0 FILE    LOCAL  DEFAULT  ABS main.c
     50: ffff000040082000    64 FUNC    GLOBAL DEFAULT    2 other_func
-"""
-        ok, msg = audit_symbol_output(syms)
-        self.assertFalse(ok)
-        self.assertIn("kernel_main must be defined", msg)
-
-    def test_undefined_kernel_main(self) -> None:
-        syms = """
+""",
+             "kernel_main must be defined"),
+            ("undefined_kernel_main",
+             """
     42: 0000000000000000     0 NOTYPE  GLOBAL DEFAULT  UND kernel_main
-"""
-        ok, msg = audit_symbol_output(syms)
-        self.assertFalse(ok)
-        self.assertIn("kernel_main must be defined", msg)
+""",
+             "kernel_main must be defined"),
+            ("obsolete_aarch64_main_rejected",
+             """
+    42: ffff000040081234   120 FUNC    GLOBAL DEFAULT    2 kernel_main
+    43: ffff000040081400    80 FUNC    GLOBAL DEFAULT    2 aarch64_main
+""",
+             "obsolete symbol aarch64_main found"),
+        ]
+        for name, syms, needle in cases:
+            with self.subTest(case=name):
+                ok, msg = audit_symbol_output(syms)
+                self.assertFalse(ok)
+                self.assertIn(needle, msg)
 
     def test_wrong_suffix_rejected(self) -> None:
         for bad_name in ["kernel_main.extra", "kernel_main_alt", "kernel_main2"]:
@@ -73,14 +95,6 @@ class AuditSymbolContractTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertIn("kernel_main must be defined", msg)
 
-    def test_obsolete_aarch64_main_rejected(self) -> None:
-        syms = """
-    42: ffff000040081234   120 FUNC    GLOBAL DEFAULT    2 kernel_main
-    43: ffff000040081400    80 FUNC    GLOBAL DEFAULT    2 aarch64_main
-"""
-        ok, msg = audit_symbol_output(syms)
-        self.assertFalse(ok)
-        self.assertIn("obsolete symbol aarch64_main found", msg)
 
     def test_shell_recipe_semantics(self) -> None:
         # Simulate shell audit logic

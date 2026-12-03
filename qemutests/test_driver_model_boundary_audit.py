@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RED unit tests for the ARCH-9 driver model boundary audit.
 
-Five named tests covering the brief's RED phase:
+The brief's RED phase, kept whole:
 
   * ``test_syscall_compat_entry`` — ``make -n OS01_SYSTEST=1 test-syscall``
     must succeed and pass through to
@@ -9,18 +9,22 @@ Five named tests covering the brief's RED phase:
     ``OS01_SYSTEST=1`` or mixing ``KERNEL_SELFTEST=1`` must exit
     non-zero at parse time.
 
-  * ``test_detects_ahci_dependency`` — injecting a forbidden
-    ``port_num`` reference in a temporary ``kernel/block/`` fixture
-    must make the auditor exit non-zero.
+  * ``test_detects_forbidden_dependencies`` — one table-driven
+    method with one subTest per violation rule, each on its own fixture
+    root:
 
-  * ``test_detects_legacy_nic_globals`` — injecting
-    ``os01_netif`` in a temporary ``kernel/net/`` fixture (a file that
-    is NOT the whitelisted historical shim) must make the auditor
-    exit non-zero.
+    - ``detects_ahci_dependency`` — injecting a forbidden
+      ``port_num`` reference in a temporary ``kernel/block/`` fixture
+      must make the auditor exit non-zero.
 
-  * ``test_detects_x86_pci_leak`` — injecting an x86 inline
-    (``outb``/``outl``/...) in a temporary ``kernel/bus/pci/``
-    fixture must make the auditor exit non-zero.
+    - ``detects_legacy_nic_globals`` — injecting
+      ``os01_netif`` in a temporary ``kernel/net/`` fixture (a file
+      that is NOT the whitelisted historical shim) must make the auditor
+      exit non-zero.
+
+    - ``detects_x86_pci_leak`` — injecting an x86 inline
+      (``outb``/``outl``/...) in a temporary ``kernel/bus/pci/``
+      fixture must make the auditor exit non-zero.
 
   * ``test_allows_arch_backend`` — valid arch-backend code and normal
     strings pass.
@@ -86,74 +90,76 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _write(self, rel: str, content: str) -> None:
-        full = self.tmp / rel
+    def _write(self, rel: str, content: str,
+               root: Path | None = None) -> None:
+        base = self.tmp if root is None else root
+        full = base / rel
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(textwrap.dedent(content))
 
-    def test_detects_ahci_dependency(self):
-        # Inject a `port_num` reference in the generic block layer.
-        # The generic block layer must stay AHCI-agnostic;
-        # `port_num` belongs to the AHCI driver only.
-        self._write("kernel/block/blockdev.c", """
-            #include <block/blockdev.h>
-            int ahci_probe(void) {
-                int port_num = 0;
-                return port_num;
-            }
-        """)
-        r = run_audit(root=self.tmp)
-        self.assertNotEqual(
-            r.returncode, 0,
-            f"auditor must reject port_num in kernel/block/\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}",
-        )
-        self.assertIn("ahci_port_num_in_block", r.stderr,
-                       "violation must name the rule that fired")
-        self.assertIn("kernel/block/blockdev.c", r.stderr,
-                       "violation must name the offending file")
+    def test_detects_forbidden_dependencies(self):
+        """Every forbidden dependency must be detected by the auditor.
 
-    def test_detects_legacy_nic_globals(self):
-        # Inject os01_netif in a file that is NOT the whitelisted
-        # historical shim — kernel/net/lwip.c is generic and must
-        # not use the legacy symbol.
-        self._write("kernel/net/lwip.c", """
-            #include <net/lwip.h>
-            static struct netif os01_netif;
-            int lwip_init(void) { return 0; }
-        """)
-        r = run_audit(root=self.tmp)
-        self.assertNotEqual(
-            r.returncode, 0,
-            f"auditor must reject os01_netif in kernel/net/lwip.c\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}",
-        )
-        self.assertIn("legacy_os01_netif", r.stderr,
-                       "violation must name the rule that fired")
-        self.assertIn("kernel/net/lwip.c", r.stderr,
-                       "violation must name the offending file")
+        One subTest per violation rule; the auditor must exit non-zero
+        and name both the rule that fired and the offending file:
 
-    def test_detects_x86_pci_leak(self):
-        # Inject an x86 inline (`outb`) in generic PCI bus code.
-        # Generic PCI must not use x86 port-IO primitives.
-        self._write("kernel/bus/pci/core.c", """
-            #include <bus/pci/pci.h>
-            int pci_config_read(struct pci_device *pdev, int off, uint32_t *out) {
-                outb(0x80, 0x00);  /* x86 debug port; should not appear here */
-                *out = 0;
-                return 0;
-            }
-        """)
-        r = run_audit(root=self.tmp)
-        self.assertNotEqual(
-            r.returncode, 0,
-            f"auditor must reject x86 inlines in kernel/bus/\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}",
-        )
-        self.assertIn("x86_leak_in_generic_pci", r.stderr,
-                       "violation must name the rule that fired")
-        self.assertIn("kernel/bus/pci/core.c", r.stderr,
-                       "violation must name the offending file")
+        * ``detects_ahci_dependency`` — the generic block layer must
+          stay AHCI-agnostic; `port_num` belongs to the AHCI driver
+          only;
+        * ``detects_legacy_nic_globals`` — `os01_netif` in a file
+          that is NOT the whitelisted historical shim (kernel/net/lwip.c
+          is generic) is a violation;
+        * ``detects_x86_pci_leak`` — generic PCI bus code must not
+          use x86 port-IO primitives.
+        """
+        cases = [
+            ("detects_ahci_dependency", "kernel/block/blockdev.c",
+             """
+                #include <block/blockdev.h>
+                int ahci_probe(void) {
+                    int port_num = 0;
+                    return port_num;
+                }
+            """,
+             "ahci_port_num_in_block", "kernel/block/blockdev.c",
+             "port_num in kernel/block/"),
+            ("detects_legacy_nic_globals", "kernel/net/lwip.c",
+             """
+                #include <net/lwip.h>
+                static struct netif os01_netif;
+                int lwip_init(void) { return 0; }
+            """,
+             "legacy_os01_netif", "kernel/net/lwip.c",
+             "os01_netif in kernel/net/lwip.c"),
+            ("detects_x86_pci_leak", "kernel/bus/pci/core.c",
+             """
+                #include <bus/pci/pci.h>
+                int pci_config_read(struct pci_device *pdev, int off, uint32_t *out) {
+                    outb(0x80, 0x00);  /* x86 debug port; should not appear here */
+                    *out = 0;
+                    return 0;
+                }
+            """,
+             "x86_leak_in_generic_pci", "kernel/bus/pci/core.c",
+             "x86 inlines in kernel/bus/"),
+        ]
+        for name, rel, content, rule, offender, hint in cases:
+            with self.subTest(case=name):
+                # Each case gets its own fixture root: a violation from
+                # an earlier case must not make the later ones pass.
+                root = self.tmp / name
+                root.mkdir(parents=True, exist_ok=True)
+                self._write(rel, content, root=root)
+                r = run_audit(root=root)
+                self.assertNotEqual(
+                    r.returncode, 0,
+                    f"auditor must reject {hint}\n"
+                    f"stdout: {r.stdout}\nstderr: {r.stderr}",
+                )
+                self.assertIn(rule, r.stderr,
+                               "violation must name the rule that fired")
+                self.assertIn(offender, r.stderr,
+                               "violation must name the offending file")
 
     def test_allows_arch_backend(self):
         # Valid backend code in the generic block / net / bus paths

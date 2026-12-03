@@ -98,58 +98,61 @@ class Aarch64El0SelftestTest(unittest.TestCase):
         self.assertTrue(ok, msg)
         self.assertIn("PASS:", msg)
 
-    def test_missing_required_case_fails(self) -> None:
-        trace = _make_trace({
-            "aarch64_user_vm": "PASS",
-            "aarch64_user_exec": "PASS",
-            "aarch64_user_waitpid": "PASS",
-        })
-        ok, msg = self._run_with_fake(_FakeSession(trace))
-        self.assertFalse(ok)
-        self.assertIn("exec_retire", msg)
+    def test_failure_modes_fail(self) -> None:
+        """Every failing EL0 self-test transcript must be rejected.
 
-    def test_missing_waitpid_case_fails(self) -> None:
-        trace = _make_trace({
-            "aarch64_user_vm": "PASS",
-            "aarch64_user_exec": "PASS",
-            "exec_retire": "PASS",
-        })
-        ok, msg = self._run_with_fake(_FakeSession(trace))
-        self.assertFalse(ok)
-        self.assertIn("aarch64_user_waitpid", msg)
+        One subTest per failure mode; the verdict must be a failure and
+        the message must name the offending case:
 
-    def test_failed_case_fails(self) -> None:
-        trace = _make_trace({
-            "aarch64_user_vm": "PASS",
-            "aarch64_user_exec": "PASS",
-            "aarch64_user_waitpid": "PASS",
-            "exec_retire": "FAIL",
-        })
-        ok, msg = self._run_with_fake(_FakeSession(trace))
-        self.assertFalse(ok)
-        self.assertIn("FAIL:", msg)
-
-    def test_failed_waitpid_case_fails(self) -> None:
-        trace = _make_trace({
-            "aarch64_user_vm": "PASS",
-            "aarch64_user_exec": "PASS",
-            "aarch64_user_waitpid": "FAIL",
-            "exec_retire": "PASS",
-        })
-        ok, msg = self._run_with_fake(_FakeSession(trace))
-        self.assertFalse(ok)
-        self.assertIn("aarch64_user_waitpid=FAIL", msg)
-
-    def test_timeout_fails(self) -> None:
-        trace = _make_trace({
-            "aarch64_user_vm": "PASS",
-            "aarch64_user_exec": "PASS",
-            "aarch64_user_waitpid": "PASS",
-            "exec_retire": "PASS",
-        }, include_end=False)
-        ok, msg = self._run_with_fake(_FakeSession(trace, timed_out=True))
-        self.assertFalse(ok)
-        self.assertIn("timed out", msg)
+        * ``missing_required_case_fails`` — the trace never selects
+          ``exec_retire``, so the message must name that missing case;
+        * ``missing_waitpid_case_fails`` — the trace never selects
+          ``aarch64_user_waitpid``, so the message must name it;
+        * ``failed_case_fails`` — a selected case reports FAIL, so the
+          message must carry the "FAIL:" summary;
+        * ``failed_waitpid_case_fails`` — the waitpid case reports
+          FAIL, so the message must name it as
+          ``aarch64_user_waitpid=FAIL``;
+        * ``timeout_fails`` — the suite never printed its END record
+          and the session timed out, so the message must say so.
+        """
+        cases = [
+            ("missing_required_case_fails",
+             {"aarch64_user_vm": "PASS",
+              "aarch64_user_exec": "PASS",
+              "aarch64_user_waitpid": "PASS"},
+             True, False, "exec_retire"),
+            ("missing_waitpid_case_fails",
+             {"aarch64_user_vm": "PASS",
+              "aarch64_user_exec": "PASS",
+              "exec_retire": "PASS"},
+             True, False, "aarch64_user_waitpid"),
+            ("failed_case_fails",
+             {"aarch64_user_vm": "PASS",
+              "aarch64_user_exec": "PASS",
+              "aarch64_user_waitpid": "PASS",
+              "exec_retire": "FAIL"},
+             True, False, "FAIL:"),
+            ("failed_waitpid_case_fails",
+             {"aarch64_user_vm": "PASS",
+              "aarch64_user_exec": "PASS",
+              "aarch64_user_waitpid": "FAIL",
+              "exec_retire": "PASS"},
+             True, False, "aarch64_user_waitpid=FAIL"),
+            ("timeout_fails",
+             {"aarch64_user_vm": "PASS",
+              "aarch64_user_exec": "PASS",
+              "aarch64_user_waitpid": "PASS",
+              "exec_retire": "PASS"},
+             False, True, "timed out"),
+        ]
+        for name, selected, include_end, timed_out, needle in cases:
+            with self.subTest(case=name):
+                trace = _make_trace(selected, include_end=include_end)
+                ok, msg = self._run_with_fake(
+                    _FakeSession(trace, timed_out=timed_out))
+                self.assertFalse(ok)
+                self.assertIn(needle, msg)
 
 
 if __name__ == "__main__":

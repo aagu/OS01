@@ -71,8 +71,19 @@ class BootFacadeHeadersTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, f"LLVM IR emission failed:\nstdout: {res.stdout}\nstderr: {res.stderr}")
         return res.stdout
 
-    def test_x86_64_defaults(self) -> None:
-        src = """
+    def test_facade_headers_compile(self) -> None:
+        """The facade headers must compile for both architectures.
+
+        One subTest per facade probe:
+
+        * ``x86_64_defaults`` — the x86_64 feature defaults must hold
+          at compile time;
+        * ``arch_smp_header_x86_64`` — the shared ``arch/smp.h``
+          contract must hold for x86_64;
+        * ``arch_smp_header_aarch64`` — the same shared contract must
+          hold for aarch64.
+        """
+        x86_defaults = """
         #include <arch/features.h>
         #include <arch/boot.h>
 
@@ -80,8 +91,32 @@ class BootFacadeHeadersTests(unittest.TestCase):
         _Static_assert(OS01_HAS_USERSPACE == 1, "x86_64 must have OS01_HAS_USERSPACE == 1");
         _Static_assert(ARCH_SELFTEST_EXPECTED_LATE == 9, "x86_64 expected late count must be 9");
         """
-        res = self._run_clang("x86_64-none-elf", src, ["-fsyntax-only"])
-        self.assertEqual(res.returncode, 0, f"x86_64 syntax test failed:\nstdout: {res.stdout}\nstderr: {res.stderr}")
+        smp_header = """
+        #include <arch/smp.h>
+
+        static arch_smp_ap_entry_t smp_test_entry = smp_ap_common_entry;
+
+        _Static_assert(SMP_STAGE_INVARIANT == 0, "SMP_STAGE_INVARIANT must be 0");
+        _Static_assert(SMP_STAGE_SCHEDULER == 4, "SMP_STAGE_SCHEDULER must be 4");
+
+        int smp_header_probe(void) { return smp_test_entry != 0; }
+        """
+        cases = [
+            ("x86_64_defaults", "x86_64-none-elf", x86_defaults,
+             ["-fsyntax-only"], "x86_64 syntax test failed"),
+            ("arch_smp_header_x86_64", "x86_64-none-elf", smp_header,
+             ["-fsyntax-only", "-Werror"],
+             "x86_64 arch/smp.h syntax test failed"),
+            ("arch_smp_header_aarch64", "aarch64-none-elf", smp_header,
+             ["-fsyntax-only", "-Werror"],
+             "aarch64 arch/smp.h syntax test failed"),
+        ]
+        for name, target, source, extra_flags, label in cases:
+            with self.subTest(case=name):
+                res = self._run_clang(target, source, extra_flags)
+                self.assertEqual(
+                    res.returncode, 0,
+                    f"{label}:\nstdout: {res.stdout}\nstderr: {res.stderr}")
 
     def test_x86_64_inline_return_ir(self) -> None:
         src = """
@@ -170,33 +205,6 @@ class BootFacadeHeadersTests(unittest.TestCase):
         self.assertNotEqual(res3.returncode, 0, "Expected failure for OS01_HAS_USERSPACE=2")
         self.assertIn("OS01_HAS_USERSPACE must be explicitly defined as 0 or 1", res3.stderr)
 
-    def test_arch_smp_header_x86_64(self) -> None:
-        src = """
-        #include <arch/smp.h>
-
-        static arch_smp_ap_entry_t smp_test_entry = smp_ap_common_entry;
-
-        _Static_assert(SMP_STAGE_INVARIANT == 0, "SMP_STAGE_INVARIANT must be 0");
-        _Static_assert(SMP_STAGE_SCHEDULER == 4, "SMP_STAGE_SCHEDULER must be 4");
-
-        int smp_header_probe(void) { return smp_test_entry != 0; }
-        """
-        res = self._run_clang("x86_64-none-elf", src, ["-fsyntax-only", "-Werror"])
-        self.assertEqual(res.returncode, 0, f"x86_64 arch/smp.h syntax test failed:\nstdout: {res.stdout}\nstderr: {res.stderr}")
-
-    def test_arch_smp_header_aarch64(self) -> None:
-        src = """
-        #include <arch/smp.h>
-
-        static arch_smp_ap_entry_t smp_test_entry = smp_ap_common_entry;
-
-        _Static_assert(SMP_STAGE_INVARIANT == 0, "SMP_STAGE_INVARIANT must be 0");
-        _Static_assert(SMP_STAGE_SCHEDULER == 4, "SMP_STAGE_SCHEDULER must be 4");
-
-        int smp_header_probe(void) { return smp_test_entry != 0; }
-        """
-        res = self._run_clang("aarch64-none-elf", src, ["-fsyntax-only", "-Werror"])
-        self.assertEqual(res.returncode, 0, f"aarch64 arch/smp.h syntax test failed:\nstdout: {res.stdout}\nstderr: {res.stderr}")
 
 
 if __name__ == "__main__":

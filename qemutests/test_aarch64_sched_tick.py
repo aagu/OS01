@@ -77,109 +77,110 @@ class EvidenceParserTests(unittest.TestCase):
             self.assertTrue(ok, errors)
             self.assertEqual(errors, [], f"cpus={cpus}")
 
-    def test_missing_ap_row_rejected(self):
-        self._bad(self._good().replace(
-            "[sched-tick] case=tick-busy cpu=1 samples=7 busy=7 idle=0 "
-            "runtime=7 vruntime=7\n", ""))
+    def test_broken_traces_rejected(self):
+        """Every broken per-CPU tick trace must be rejected by the gate.
 
-    def test_duplicate_cpu_row_rejected(self):
-        self._bad(self._good().replace(
-            "[sched-tick] case=tick-busy cpu=1 samples=7 busy=7 idle=0 "
-            "runtime=7 vruntime=7\n",
-            "[sched-tick] case=tick-busy cpu=1 samples=7 busy=7 idle=0 "
-            "runtime=7 vruntime=7\n"
-            "[sched-tick] case=tick-busy cpu=1 samples=9 busy=9 idle=0 "
-            "runtime=9 vruntime=9\n"))
+        One subTest per broken trace shape.  Each case rewrites one line
+        of the good fixture and asserts that the evidence parser refuses
+        the result (ok is false and the error list is non-empty):
 
-    def test_mixed_round_rows_rejected(self):
-        """A row of one case carrying another case's fields is rejected
-        by the frozen per-case schema."""
-        self._bad(self._good().replace(
-            "[sched-tick] case=tick-busy cpu=0 samples=7 busy=7 idle=0 "
-            "runtime=7 vruntime=7",
-            "[sched-tick] case=tick-busy cpu=0 started=1 valid=1 hz=100"))
-
-    def test_ap_global_tick_rejected(self):
-        self._bad(self._good().replace(
-            "case=tick-global cpu=1 local_samples=10 busy=7 idle=3 "
-            "global_ticks=0",
-            "case=tick-global cpu=1 local_samples=10 busy=7 idle=3 "
-            "global_ticks=4"))
-
-    def test_empty_global_window_rejected(self):
-        """An empty window (0 == 0 + 0) proves nothing and is rejected."""
-        self._bad(self._good().replace(
-            "case=tick-global cpu=1 local_samples=10 busy=7 idle=3 "
-            "global_ticks=0",
-            "case=tick-global cpu=1 local_samples=0 busy=0 idle=0 "
-            "global_ticks=0"))
-
-    def test_bsp_local_samples_must_match_global_ticks(self):
-        """Every BSP tick IS a global tick: the local samples of the
-        window and the global tick count must be equal."""
-        self._bad(self._good().replace(
-            "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
-            "global_ticks=10 jiffies_delta=10",
-            "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
-            "global_ticks=4 jiffies_delta=4"))
-
-    def test_bsp_jiffies_delta_must_match_global_ticks(self):
-        self._bad(self._good().replace(
-            "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
-            "global_ticks=10 jiffies_delta=10",
-            "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
-            "global_ticks=10 jiffies_delta=9"))
-
-    def test_busy_runtime_mismatch_rejected(self):
-        self._bad(self._good().replace(
-            "case=tick-busy cpu=0 samples=7 busy=7 idle=0 runtime=7 vruntime=7",
-            "case=tick-busy cpu=0 samples=7 busy=7 idle=0 runtime=8 vruntime=7"))
-
-    def test_irq_switches_rejected(self):
-        self._bad(self._good().replace(
-            "case=tick-deadline cpu=0 need=1 irq_switches=0",
-            "case=tick-deadline cpu=0 need=1 irq_switches=1"))
-
-    def test_missing_end_rejected(self):
-        self._bad(self._good().replace("[sched-tick] END failed=0\n", ""))
-
-    def test_failed_end_rejected(self):
-        self._bad(self._good().replace("[sched-tick] END failed=0",
-                                       "[sched-tick] END failed=1"))
-
-    def test_unknown_case_id_rejected(self):
-        self._bad(self._good().replace("[sched-tick] case=tick-ready cpu=0",
-                                       "[sched-tick] case=tick-ghost cpu=0"))
+        * a dropped AP row and a duplicated CPU row;
+        * a mixed-round row -- a row of one case carrying another case's
+          fields is rejected by the frozen per-case schema;
+        * an AP that claims a global tick, and an empty window
+          (0 == 0 + 0) which proves nothing and is rejected;
+        * a BSP whose local samples, or whose jiffies delta, disagree with
+          the global tick count -- every BSP tick IS a global tick;
+        * busy and runtime that disagree;
+        * a switch inside the deadline IRQ window;
+        * a missing END and a failed END;
+        * an unknown case ID;
+        * the wrong SMP count;
+        * a missing field, an unknown field and a negative field value;
+        * a CPU index outside the range.
+        """
+        cases = [
+            ("missing-ap-row",
+             "[sched-tick] case=tick-busy cpu=1 samples=7 busy=7 idle=0 "
+             "runtime=7 vruntime=7\n",
+             ""),
+            ("duplicate-cpu-row",
+             "[sched-tick] case=tick-busy cpu=1 samples=7 busy=7 idle=0 "
+             "runtime=7 vruntime=7\n",
+             "[sched-tick] case=tick-busy cpu=1 samples=7 busy=7 idle=0 "
+             "runtime=7 vruntime=7\n"
+             "[sched-tick] case=tick-busy cpu=1 samples=9 busy=9 idle=0 "
+             "runtime=9 vruntime=9\n"),
+            ("mixed-round-rows",
+             "[sched-tick] case=tick-busy cpu=0 samples=7 busy=7 idle=0 "
+             "runtime=7 vruntime=7",
+             "[sched-tick] case=tick-busy cpu=0 started=1 valid=1 hz=100"),
+            ("ap-global-tick",
+             "case=tick-global cpu=1 local_samples=10 busy=7 idle=3 "
+             "global_ticks=0",
+             "case=tick-global cpu=1 local_samples=10 busy=7 idle=3 "
+             "global_ticks=4"),
+            ("empty-global-window",
+             "case=tick-global cpu=1 local_samples=10 busy=7 idle=3 "
+             "global_ticks=0",
+             "case=tick-global cpu=1 local_samples=0 busy=0 idle=0 "
+             "global_ticks=0"),
+            ("bsp-local-samples-must-match-global-ticks",
+             "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
+             "global_ticks=10 jiffies_delta=10",
+             "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
+             "global_ticks=4 jiffies_delta=4"),
+            ("bsp-jiffies-delta-must-match-global-ticks",
+             "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
+             "global_ticks=10 jiffies_delta=10",
+             "case=tick-global cpu=0 local_samples=10 busy=7 idle=3 "
+             "global_ticks=10 jiffies_delta=9"),
+            ("busy-runtime-mismatch",
+             "case=tick-busy cpu=0 samples=7 busy=7 idle=0 runtime=7 "
+             "vruntime=7",
+             "case=tick-busy cpu=0 samples=7 busy=7 idle=0 runtime=8 "
+             "vruntime=7"),
+            ("irq-switches",
+             "case=tick-deadline cpu=0 need=1 irq_switches=0",
+             "case=tick-deadline cpu=0 need=1 irq_switches=1"),
+            ("missing-end",
+             "[sched-tick] END failed=0\n",
+             ""),
+            ("failed-end",
+             "[sched-tick] END failed=0",
+             "[sched-tick] END failed=1"),
+            ("unknown-case-id",
+             "[sched-tick] case=tick-ready cpu=0",
+             "[sched-tick] case=tick-ghost cpu=0"),
+            ("wrong-smp-count",
+             "[sched-tick] START cpus=2",
+             "[sched-tick] START cpus=4"),
+            ("missing-field",
+             " started=1 valid=1 hz=100",
+             " valid=1 hz=100"),
+            ("unknown-field",
+             " started=1 valid=1 hz=100",
+             " started=1 valid=1 hz=100 invented=1"),
+            ("negative-value",
+             " started=1 valid=1 hz=100",
+             " started=1 valid=1 hz=-100"),
+            ("out-of-range-cpu",
+             "case=tick-busy cpu=1",
+             "case=tick-busy cpu=9"),
+        ]
+        for name, old, new in cases:
+            with self.subTest(case=name):
+                self._bad(self._good().replace(old, new))
 
     def test_duplicate_case_line_rejected(self):
         self._bad(self._good() +
                   "[sched-tick] case=tick-ready cpu=0 started=1 valid=1 hz=100\n")
-
-    def test_wrong_smp_count_rejected(self):
-        self._bad(self._good().replace("[sched-tick] START cpus=2",
-                                       "[sched-tick] START cpus=4"))
 
     def test_wrong_admission_mask_rejected(self):
         for mask in ("1", "7"):
             with self.subTest(mask=mask):
                 self._bad(self._good().replace("accepted_mask=3",
                                                f"accepted_mask={mask}"))
-
-    def test_missing_field_rejected(self):
-        self._bad(self._good().replace(" started=1 valid=1 hz=100",
-                                       " valid=1 hz=100"))
-
-    def test_unknown_field_rejected(self):
-        self._bad(self._good().replace(" started=1 valid=1 hz=100",
-                                       " started=1 valid=1 hz=100 invented=1"))
-
-    def test_negative_value_rejected(self):
-        self._bad(self._good().replace(" started=1 valid=1 hz=100",
-                                       " started=1 valid=1 hz=-100"))
-
-    def test_out_of_range_cpu_rejected(self):
-        self._bad(self._good().replace("case=tick-busy cpu=1",
-                                       "case=tick-busy cpu=9"))
 
     def test_fatal_and_panic_rejected(self):
         for marker in ("[aarch64] context fatal code=1 sp=0x1 base=0x2 top=0x3\n",
@@ -417,15 +418,28 @@ class SelectorMatrixTests(unittest.TestCase):
         # The variant owns an ISOLATED kernel tree.
         self.assertIn("kernel/sched-tick", proc.stdout)
 
-    def test_tick_selector_requires_kernel_selftest(self):
-        proc = self._make("AARCH64_SCHED_TICK_TEST=1")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("AARCH64_SCHED_TICK_TEST", proc.stderr)
+    def test_invalid_tick_selector_combinations_rejected(self):
+        """Every invalid combination of the tick selector must fail the
+        build gate and name the selector in the error output.
 
-    def test_invalid_tick_selector_value_rejected(self):
-        proc = self._make("KERNEL_SELFTEST=1", "AARCH64_SCHED_TICK_TEST=2")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("AARCH64_SCHED_TICK_TEST", proc.stderr)
+        * the tick variant without its mandatory KERNEL_SELFTEST=1;
+        * an invalid selector value (AARCH64_SCHED_TICK_TEST=2);
+        * the x86_64 profile, which does not know the aarch64 variant.
+        """
+        cases = [
+            ("missing-kernel-selftest",
+             ("AARCH64_SCHED_TICK_TEST=1",), {}),
+            ("invalid-selector-value",
+             ("KERNEL_SELFTEST=1", "AARCH64_SCHED_TICK_TEST=2"), {}),
+            ("x86-profile",
+             ("KERNEL_SELFTEST=1", "AARCH64_SCHED_TICK_TEST=1"),
+             {"profile": "x86_64-clang", "target": "kernel.bin"}),
+        ]
+        for name, args, kwargs in cases:
+            with self.subTest(case=name):
+                proc = self._make(*args, **kwargs)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("AARCH64_SCHED_TICK_TEST", proc.stderr)
 
     def test_tick_selector_conflicts_with_every_other_variant(self):
         conflicts = (
@@ -443,12 +457,6 @@ class SelectorMatrixTests(unittest.TestCase):
                                   "AARCH64_SCHED_TICK_TEST=1", conflict)
                 self.assertNotEqual(proc.returncode, 0, proc.stdout)
                 self.assertIn("AARCH64_SCHED_TICK_TEST", proc.stderr)
-
-    def test_x86_profile_rejects_the_aarch64_tick_selector(self):
-        proc = self._make("KERNEL_SELFTEST=1", "AARCH64_SCHED_TICK_TEST=1",
-                          profile="x86_64-clang", target="kernel.bin")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("AARCH64_SCHED_TICK_TEST", proc.stderr)
 
     def test_mode_sched_tick_sets_its_own_selector(self):
         proc = subprocess.run(

@@ -139,29 +139,33 @@ class CheckEvidenceNormal(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("fixture sentinels" in e for e in errs))
 
-    def test_normal_missing_init_created_fails(self) -> None:
-        stream = normal_stream(1).replace(NORMAL_INIT_CREATED + "\n", "")
-        ok, errs = bf.check_evidence(stream, bf.CASE_NORMAL, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("init: spawned user-space init" in e for e in errs))
+    def test_normal_missing_evidence_fails(self) -> None:
+        """Every missing normal-case evidence marker must FAIL the check.
 
-    def test_normal_missing_pid1_fails(self) -> None:
-        stream = normal_stream(1).replace(NORMAL_PID1 + "\n", "")
-        ok, errs = bf.check_evidence(stream, bf.CASE_NORMAL, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("missing PID 1" in e for e in errs))
+        One subTest per broken shape:
 
-    def test_normal_missing_shell_fails(self) -> None:
-        stream = normal_stream(1).replace(NORMAL_SHELL + "\n", "")
-        ok, errs = bf.check_evidence(stream, bf.CASE_NORMAL, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("missing shell prompt" in e for e in errs))
-
-    def test_normal_wrong_complete_counts_fail(self) -> None:
-        stream = normal_stream(2).replace("discovered=2 ready=2", "discovered=3 ready=2")
-        ok, errs = bf.check_evidence(stream, bf.CASE_NORMAL, 2)
-        self.assertFalse(ok)
-        self.assertTrue(any("complete counts" in e for e in errs))
+        * the "init: spawned user-space init" sentinel is missing;
+        * the PID 1 sentinel is missing;
+        * the shell prompt sentinel is missing;
+        * the discovered/ready complete counts disagree.
+        """
+        cases = [
+            ("missing-init-created", 1, NORMAL_INIT_CREATED + "\n", "",
+             "init: spawned user-space init"),
+            ("missing-pid1", 1, NORMAL_PID1 + "\n", "",
+             "missing PID 1"),
+            ("missing-shell", 1, NORMAL_SHELL + "\n", "",
+             "missing shell prompt"),
+            ("wrong-complete-counts", 2, "discovered=2 ready=2",
+             "discovered=3 ready=2", "complete counts"),
+        ]
+        for name, cpus, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                stream = normal_stream(cpus).replace(old, new)
+                ok, errs = bf.check_evidence(stream, bf.CASE_NORMAL, cpus)
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in errs))
 
     def test_normal_unrelated_panic_fails(self) -> None:
         stream = normal_stream(1) + "Kernel Panic: out of memory\n"
@@ -183,23 +187,28 @@ class CheckEvidenceFatal(unittest.TestCase):
                     ok, errs = bf.check_evidence(stream, case, cpus)
                     self.assertTrue(ok, errs)
 
-    def test_fatal_case_rejects_wrong_component(self) -> None:
-        stream = fatal_stream(bf.CASE_ROOT).replace("component=root", "component=rootfs")
-        ok, errs = bf.check_evidence(stream, bf.CASE_ROOT, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("FATAL component=" in e for e in errs))
+    def test_fatal_case_rejects_wrong_identity(self) -> None:
+        """Every wrong FATAL identity field must FAIL the check.
 
-    def test_fatal_case_rejects_wrong_stage(self) -> None:
-        stream = fatal_stream(bf.CASE_ROOT).replace("stage=fs", "stage=subsys")
-        ok, errs = bf.check_evidence(stream, bf.CASE_ROOT, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("FATAL stage=" in e for e in errs))
+        One subTest per broken shape:
 
-    def test_fatal_case_rejects_wrong_rc(self) -> None:
-        stream = fatal_stream(bf.CASE_ROOT).replace("rc=-5", "rc=-1")
-        ok, errs = bf.check_evidence(stream, bf.CASE_ROOT, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("FATAL rc=" in e for e in errs))
+        * the FATAL component is not the expected one;
+        * the FATAL stage is not the expected one;
+        * the FATAL return code is not the expected one.
+        """
+        cases = [
+            ("wrong-component", "component=root", "component=rootfs",
+             "FATAL component="),
+            ("wrong-stage", "stage=fs", "stage=subsys", "FATAL stage="),
+            ("wrong-rc", "rc=-5", "rc=-1", "FATAL rc="),
+        ]
+        for name, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                stream = fatal_stream(bf.CASE_ROOT).replace(old, new)
+                ok, errs = bf.check_evidence(stream, bf.CASE_ROOT, 1)
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in errs))
 
     def test_fatal_case_rejects_missing_injected(self) -> None:
         stream = fatal_stream(bf.CASE_ROOT).replace(injected_line(bf.CASE_ROOT, "root") + "\n", "")
@@ -258,23 +267,31 @@ class CheckEvidenceOptional(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("FATAL lines in optional case:" in e for e in errs))
 
-    def test_optional_subsys_rejects_missing_continuation(self) -> None:
-        stream = optional_stream(1).replace("[boot-3-test] optional-subsys-continued status=-1 raw=-5\n", "")
-        ok, errs = bf.check_evidence(stream, bf.CASE_OPTIONAL_SUBSYS, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("optional continuation sentinels:" in e for e in errs))
+    def test_optional_subsys_rejects_missing_evidence(self) -> None:
+        """Every missing optional-case evidence marker must FAIL the check.
 
-    def test_optional_subsys_rejects_missing_root_ready(self) -> None:
-        stream = optional_stream(1).replace("[boot-3-test] root-ready\n", "")
-        ok, errs = bf.check_evidence(stream, bf.CASE_OPTIONAL_SUBSYS, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("missing root-ready sentinel" in e for e in errs))
+        One subTest per broken shape:
 
-    def test_optional_subsys_rejects_early_halt(self) -> None:
-        stream = optional_stream(1).replace(NORMAL_SHELL + "\n", "")
-        ok, errs = bf.check_evidence(stream, bf.CASE_OPTIONAL_SUBSYS, 1)
-        self.assertFalse(ok)
-        self.assertTrue(any("missing shell prompt" in e for e in errs))
+        * the optional continuation sentinel is missing;
+        * the root-ready sentinel is missing;
+        * the boot stopped before the shell prompt.
+        """
+        cases = [
+            ("missing-continuation",
+             "[boot-3-test] optional-subsys-continued status=-1 raw=-5\n",
+             "", "optional continuation sentinels:"),
+            ("missing-root-ready", "[boot-3-test] root-ready\n", "",
+             "missing root-ready sentinel"),
+            ("early-halt", NORMAL_SHELL + "\n", "",
+             "missing shell prompt"),
+        ]
+        for name, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                stream = optional_stream(1).replace(old, new)
+                ok, errs = bf.check_evidence(stream, bf.CASE_OPTIONAL_SUBSYS, 1)
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in errs))
 
 
 # ── Process-boundary tests (FakeSession) ────────────────────────────
@@ -353,21 +370,29 @@ class BuildContractMake(unittest.TestCase):
             ["make", "-n", *flags, "print-run-paths"],
             cwd=_ROOT, capture_output=True, text=True, timeout=120)
 
-    def test_invalid_selector_rejected(self) -> None:
-        p = self._make("BOOT_FAILURE_TEST=bogus")
-        self.assertNotEqual(p.returncode, 0)
+    def test_invalid_selector_combinations_rejected(self) -> None:
+        """Every invalid BOOT_FAILURE_TEST combination must fail the build.
 
-    def test_aarch64_rejects_selector(self) -> None:
-        p = self._make("PROFILE=aarch64-clang", "BOOT_FAILURE_TEST=root")
-        self.assertNotEqual(p.returncode, 0)
+        One subTest per combination:
 
-    def test_selftest_combination_rejected(self) -> None:
-        p = self._make("BOOT_FAILURE_TEST=root", "KERNEL_SELFTEST=1")
-        self.assertNotEqual(p.returncode, 0)
-
-    def test_systest_combination_rejected(self) -> None:
-        p = self._make("BOOT_FAILURE_TEST=root", "OS01_SYSTEST=1")
-        self.assertNotEqual(p.returncode, 0)
+        * an invalid case selector;
+        * the aarch64 profile, which does not support the variant;
+        * the variant combined with KERNEL_SELFTEST=1;
+        * the variant combined with OS01_SYSTEST=1.
+        """
+        cases = [
+            ("invalid-selector", ("BOOT_FAILURE_TEST=bogus",)),
+            ("aarch64-rejects-selector",
+             ("PROFILE=aarch64-clang", "BOOT_FAILURE_TEST=root")),
+            ("selftest-combination",
+             ("BOOT_FAILURE_TEST=root", "KERNEL_SELFTEST=1")),
+            ("systest-combination",
+             ("BOOT_FAILURE_TEST=root", "OS01_SYSTEST=1")),
+        ]
+        for name, flags in cases:
+            with self.subTest(case=name):
+                p = self._make(*flags)
+                self.assertNotEqual(p.returncode, 0)
 
 
 if __name__ == "__main__":

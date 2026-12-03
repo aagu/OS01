@@ -76,11 +76,35 @@ class TestSerrorEvidence(unittest.TestCase):
                 f"expected valid evidence for {origin}",
             )
 
-    def test_missing_cpu1_daif_fails(self):
-        log = _make_log(daif1="")
-        self.assertFalse(runner.serror_evidence(
-            log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-        ))
+    def test_broken_serror_evidence_fails(self):
+        """Every broken SError evidence shape must be rejected.
+
+        One subTest per broken shape:
+
+        * the CPU 1 DAIF line is missing;
+        * the origin does not match the armed origin;
+        * the armed MPIDR does not match the fatal MPIDR;
+        * the FATAL line precedes the armed line;
+        * a second FATAL line follows the backtrace.
+        """
+        duplicate_fatal = (
+            "[aarch64-serror] FATAL origin=el1h mpidr=0x0000000080000000 "
+            f"ec=0x2f esr=0x00000000be000055 elr=0x{self.ELR:016x} "
+            "spsr=0x0000000000000245 far=n/a"
+        )
+        cases = [
+            ("missing-cpu1-daif", {"daif1": ""}),
+            ("wrong-origin", {"origin": "el1t", "spsr": 0x245}),
+            ("mismatched-mpidr", {"armed_mpidr": "0000000080000001"}),
+            ("fatal-before-armed", {"fatal_first": True}),
+            ("duplicate-fatal", {"extra_after": duplicate_fatal}),
+        ]
+        for name, kwargs in cases:
+            with self.subTest(case=name):
+                log = _make_log(**kwargs)
+                self.assertFalse(runner.serror_evidence(
+                    log, "el1h", self.ELR, self.PARK_START,
+                    self.PARK_START, self.PARK_SIZE))
 
     def test_extra_or_missing_backtrace_frame_fails(self):
         base = _make_log(origin="el1h", spsr=0x245, elr=self.ELR)
@@ -100,74 +124,55 @@ class TestSerrorEvidence(unittest.TestCase):
             two_frames, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
         ))
 
-    def test_daif_a_set_or_i_clear_fails(self):
-        for bad in (
-            "[aarch64-serror-test] daif cpu=0 a=1 i=1",
-            "[aarch64-serror-test] daif cpu=1 a=0 i=0",
-        ):
-            log = _make_log(daif0=bad if "cpu=0" in bad else "[aarch64-serror-test] daif cpu=0 a=0 i=1",
-                            daif1=bad if "cpu=1" in bad else "[aarch64-serror-test] daif cpu=1 a=0 i=1")
-            self.assertFalse(runner.serror_evidence(
-                log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-            ))
+    def test_broken_serror_variants_fail(self):
+        """Every broken SError variant must be rejected.
 
-    def test_wrong_origin_fails(self):
-        log = _make_log(origin="el1t", spsr=0x245)
-        self.assertFalse(runner.serror_evidence(
-            log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-        ))
+        One subTest per broken shape:
 
-    def test_mismatched_mpidr_fails(self):
-        log = _make_log(armed_mpidr="0000000080000001")
-        self.assertFalse(runner.serror_evidence(
-            log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-        ))
-
-    def test_wrong_esr_elr_spsr_far_fail(self):
-        for kwargs in (
-            {"esr": "00000000be000056"},
-            {"elr": self.ELR + 4},
-            {"spsr": 0x345},
-            {"far": "0x0000000000000000"},
-        ):
-            log = _make_log(**kwargs)
-            self.assertFalse(runner.serror_evidence(
-                log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-            ), f"expected failure for {kwargs}")
-
-    def test_fatal_before_armed_fails(self):
-        log = _make_log(fatal_first=True)
-        self.assertFalse(runner.serror_evidence(
-            log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-        ))
-
-    def test_duplicate_fatal_fails(self):
-        extra = (
-            "[aarch64-serror] FATAL origin=el1h mpidr=0x0000000080000000 "
-            f"ec=0x2f esr=0x00000000be000055 elr=0x{self.ELR:016x} "
-            "spsr=0x0000000000000245 far=n/a"
-        )
-        log = _make_log(extra_after=extra)
-        self.assertFalse(runner.serror_evidence(
-            log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-        ))
-
-    def test_continuation_or_sync_fatal_fails(self):
-        for extra in (
-            "[aarch64-serror-test] returned",
-            "[aarch64-sync] FATAL mpidr=0x0000000080000000 ec=0x25 esr=0x0000000096000007 elr=0x0000000000000000 spsr=0x00000000000003c5 far=n/a",
-        ):
-            log = _make_log(extra_after=extra)
-            self.assertFalse(runner.serror_evidence(
-                log, "el1h", self.ELR, self.PARK_START, self.PARK_START, self.PARK_SIZE
-            ))
-
-    def test_park_pc_outside_range_fails(self):
-        log = _make_log()
-        for bad_pc in (self.PARK_START - 4, self.PARK_START + self.PARK_SIZE):
-            self.assertFalse(runner.serror_evidence(
-                log, "el1h", self.ELR, bad_pc, self.PARK_START, self.PARK_SIZE
-            ))
+        * the DAIF line has A set or I clear on either CPU;
+        * the ESR, ELR, SPSR or FAR value does not match the fatal line;
+        * a continuation or a synchronous FATAL follows the backtrace;
+        * the parked PC lies outside the park range.
+        """
+        cases = [
+            ("daif-a-set",
+             {"daif0": "[aarch64-serror-test] daif cpu=0 a=1 i=1",
+              "daif1": "[aarch64-serror-test] daif cpu=1 a=0 i=1"},
+             self.PARK_START, None),
+            ("daif-i-clear",
+             {"daif0": "[aarch64-serror-test] daif cpu=0 a=0 i=1",
+              "daif1": "[aarch64-serror-test] daif cpu=1 a=0 i=0"},
+             self.PARK_START, None),
+            ("wrong-esr", {"esr": "00000000be000056"}, self.PARK_START,
+             "expected failure for {kwargs}"),
+            ("wrong-elr", {"elr": self.ELR + 4}, self.PARK_START,
+             "expected failure for {kwargs}"),
+            ("wrong-spsr", {"spsr": 0x345}, self.PARK_START,
+             "expected failure for {kwargs}"),
+            ("wrong-far", {"far": "0x0000000000000000"}, self.PARK_START,
+             "expected failure for {kwargs}"),
+            ("continuation-after-backtrace",
+             {"extra_after": "[aarch64-serror-test] returned"},
+             self.PARK_START, None),
+            ("sync-fatal-after-backtrace",
+             {"extra_after":
+              "[aarch64-sync] FATAL mpidr=0x0000000080000000 ec=0x25 "
+              "esr=0x0000000096000007 elr=0x0000000000000000 "
+              "spsr=0x00000000000003c5 far=n/a"},
+             self.PARK_START, None),
+            ("park-pc-below-range", {}, self.PARK_START - 4, None),
+            ("park-pc-above-range", {}, self.PARK_START + self.PARK_SIZE,
+             None),
+        ]
+        for name, kwargs, pc, msg_template in cases:
+            with self.subTest(case=name):
+                log = _make_log(**kwargs)
+                msg = None
+                if msg_template is not None:
+                    msg = msg_template.format(kwargs=kwargs)
+                self.assertFalse(runner.serror_evidence(
+                    log, "el1h", self.ELR, pc,
+                    self.PARK_START, self.PARK_SIZE), msg)
 
 
 class TestSerrorRunnerFailures(unittest.TestCase):

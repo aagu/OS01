@@ -63,31 +63,32 @@ class DynamicSmpRowsTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(errors, [])
 
-    def test_rejects_missing_resched(self):
-        text = _kernel_rows(65).replace(
-            "[dynamic-smp] resched cpus=65 target=64 handler=1 task_cpu=64\n",
-            "")
-        ok, errors = parse_dynamic_smp_rows(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("resched" in e for e in errors))
+    def test_broken_kernel_rows_rejected(self):
+        """Every broken dynamic-SMP kernel row set must be rejected.
 
-    def test_rejects_wrong_last_cpu(self):
-        text = _kernel_rows(65).replace("target=64", "target=63")
-        ok, errors = parse_dynamic_smp_rows(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("target" in e for e in errors))
+        One subTest per broken shape:
 
-    def test_rejects_zero_tlb_advance(self):
-        text = _kernel_rows(65).replace("advanced=1", "advanced=0")
-        ok, errors = parse_dynamic_smp_rows(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("advancement" in e for e in errors))
-
-    def test_rejects_truncated_procstat(self):
-        text = _kernel_rows(65).replace("last_line=cpu64:", "last_line=cpu63:")
-        ok, errors = parse_dynamic_smp_rows(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("/proc/stat" in e for e in errors))
+        * the resched row is missing;
+        * the resched target is not the last CPU;
+        * the TLB advancement counter did not advance;
+        * the /proc/stat line belongs to another CPU.
+        """
+        cases = [
+            ("missing-resched",
+             "[dynamic-smp] resched cpus=65 target=64 handler=1 task_cpu=64\n",
+             "", "resched"),
+            ("wrong-last-cpu", "target=64", "target=63", "target"),
+            ("zero-tlb-advance", "advanced=1", "advanced=0", "advancement"),
+            ("truncated-procstat", "last_line=cpu64:", "last_line=cpu63:",
+             "/proc/stat"),
+        ]
+        for name, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                text = _kernel_rows(65).replace(old, new)
+                ok, errors = parse_dynamic_smp_rows(text, 65)
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in errors))
 
     def test_rejects_duplicate_rows(self):
         text = _kernel_rows(65) + _kernel_rows(65)
@@ -111,23 +112,28 @@ class UserTaskEvidenceTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("user-task row" in e for e in errors))
 
-    def test_rejects_wrong_status_cpu(self):
-        text = _user_rows(65).replace("status_cpu=64", "status_cpu=0")
-        ok, errors = parse_user_task_evidence(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("last CPU" in e for e in errors))
+    def test_broken_user_task_rows_rejected(self):
+        """Every broken dynamic-SMP user-task row set must be rejected.
 
-    def test_rejects_zero_hits(self):
-        text = _user_rows(65).replace("hits=1", "hits=0")
-        ok, errors = parse_user_task_evidence(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("no last-CPU hit" in e for e in errors))
+        One subTest per broken shape:
 
-    def test_rejects_failed_children(self):
-        text = _user_rows(65).replace("failed=0", "failed=2")
-        ok, errors = parse_user_task_evidence(text, 65)
-        self.assertFalse(ok)
-        self.assertTrue(any("failing child" in e for e in errors))
+        * the status CPU is not the last CPU;
+        * the last CPU recorded no hit;
+        * a child failed.
+        """
+        cases = [
+            ("wrong-status-cpu", "status_cpu=64", "status_cpu=0",
+             "last CPU"),
+            ("zero-hits", "hits=1", "hits=0", "no last-CPU hit"),
+            ("failed-children", "failed=0", "failed=2", "failing child"),
+        ]
+        for name, old, new, expected_substring in cases:
+            with self.subTest(case=name):
+                text = _user_rows(65).replace(old, new)
+                ok, errors = parse_user_task_evidence(text, 65)
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(expected_substring in e for e in errors))
 
     def test_rejects_boot_only_output(self):
         ok, errors = parse_user_task_evidence(

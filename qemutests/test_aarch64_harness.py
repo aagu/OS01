@@ -260,21 +260,30 @@ class SyncFaultEvidenceTests(unittest.TestCase):
     def test_valid_log_alt_registers_accepted(self):
         self.assertTrue(sflt.sync_fault_evidence(sflt.valid_log_alt_regs))
 
-    def test_missing_armed_rejected(self):
-        self.assertFalse(sflt.sync_fault_evidence(
-            sflt.valid_log.replace("[aarch64-sync-test] armed\n", "")))
+    def test_the_malformed_sync_fault_logs_are_rejected(self):
+        """A log whose armed marker, FAR or EC is wrong must be rejected.
+
+        One subTest per log shape: the ``armed`` marker removed, a FAR
+        that is not the fault's own FAR, and an EC that is not the
+        fault's own EC.  Each is the recorded-log evidence fixture for
+        one field of the sync-fault record.
+        """
+        cases = [
+            ("missing-armed",
+             sflt.valid_log.replace("[aarch64-sync-test] armed\n", "")),
+            ("wrong-far",
+             sflt.valid_log.replace("far=0xffff800000000000",
+                                    "far=0xdeadbeef")),
+            ("wrong-ec",
+             sflt.valid_log.replace("ec=0x25", "ec=0x24")),
+        ]
+        for name, text in cases:
+            with self.subTest(case=name):
+                self.assertFalse(sflt.sync_fault_evidence(text))
 
     def test_duplicate_armed_rejected(self):
         self.assertFalse(sflt.sync_fault_evidence(
             sflt.valid_log + "[aarch64-sync-test] armed\n"))
-
-    def test_wrong_far_rejected(self):
-        self.assertFalse(sflt.sync_fault_evidence(
-            sflt.valid_log.replace("far=0xffff800000000000", "far=0xdeadbeef")))
-
-    def test_wrong_ec_rejected(self):
-        self.assertFalse(sflt.sync_fault_evidence(
-            sflt.valid_log.replace("ec=0x25", "ec=0x24")))
 
     def test_armed_after_fatal_rejected(self):
         reordered = (
@@ -369,47 +378,72 @@ class UefiSmpEvidenceTests(unittest.TestCase):
         self.assertTrue(smp.acceptance_evidence(
             _ns(expect_no_ack=1), smp.current_degraded_log, 2))
 
-    def test_missing_second_cpu_ack_rejected(self):
-        broken = smp.current_log_for_2_cpus.replace(
-            "[smp] cpu=1 online mpidr=0x1\n", "")
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=None), broken, 2))
-
-    def test_wrong_spinlock_total_rejected(self):
-        broken = smp.current_log_for_2_cpus.replace(
-            "total=2000000", "total=1999999")
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=None), broken, 2))
-
-    def test_no_ack_banner_only_rejected(self):
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=1), "UEFI: booting OS01\n", 2))
-
     # ── Unified SMP boot: the NO_ACK Fail-Closed evidence pair ───
     FATAL = "[boot-1] FATAL cpu=1 stage=online"
     BOOT3 = "[boot-3] FATAL stage=smp component=online rc=-110 phase=-1 cpu=1"
 
-    def test_no_ack_without_boot3_stop_rejected(self):
-        broken = smp.current_degraded_log.replace(self.BOOT3 + "\n", "")
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=1), broken, 2))
+    def test_the_broken_two_cpu_and_no_ack_logs_are_rejected(self):
+        """A broken two-CPU log, or a broken degraded No-Ack log, is rejected.
 
-    def test_no_ack_without_fatal_line_rejected(self):
-        broken = smp.current_degraded_log.replace(self.FATAL + "\n", "")
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=1), broken, 2))
+        One subTest per broken log: the ordinary two-CPU log with the
+        second CPU's acknowledgement removed, the ordinary two-CPU log
+        with the spinlock total wrong, the degraded No-Ack log without
+        its BOOT3 stop, the degraded No-Ack log without its FATAL line,
+        and the degraded No-Ack log whose BOOT3 stop arrives before its
+        FATAL line.
+        """
+        cases = [
+            ("missing-second-cpu-ack",
+             smp.current_log_for_2_cpus.replace(
+                 "[smp] cpu=1 online mpidr=0x1\n", ""),
+             None),
+            ("wrong-spinlock-total",
+             smp.current_log_for_2_cpus.replace(
+                 "total=2000000", "total=1999999"),
+             None),
+            ("no-ack-without-boot3-stop",
+             smp.current_degraded_log.replace(self.BOOT3 + "\n", ""),
+             1),
+            ("no-ack-without-fatal-line",
+             smp.current_degraded_log.replace(self.FATAL + "\n", ""),
+             1),
+            ("no-ack-boot3-before-fatal",
+             smp.current_degraded_log.replace(
+                 self.FATAL + "\n" + self.BOOT3,
+                 self.BOOT3 + "\n" + self.FATAL),
+             1),
+        ]
+        for name, text, expect_no_ack in cases:
+            with self.subTest(case=name):
+                self.assertFalse(smp.acceptance_evidence(
+                    _ns(expect_no_ack=expect_no_ack), text, 2))
 
-    def test_no_ack_duplicate_boot3_rejected(self):
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=1),
-            smp.current_degraded_log + self.BOOT3 + "\n", 2))
+    def test_the_stray_and_missing_no_ack_records_are_rejected(self):
+        """A degraded No-Ack stream with a stray record is rejected, and so is a normal-mode stream carrying the fault-image-only record.
 
-    def test_no_ack_boot3_before_fatal_rejected(self):
-        stream = smp.current_degraded_log.replace(
-            self.FATAL + "\n" + self.BOOT3,
-            self.BOOT3 + "\n" + self.FATAL)
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=1), stream, 2))
+        One subTest per stream: the banner-only stream, the degraded log
+        with a duplicated BOOT3 record, the degraded log carrying the
+        retired a64-no-ack runtime-qualification record (its appearance
+        anywhere is continuation evidence the Fail-Closed stop must
+        never be accompanied by), and the ordinary two-CPU log carrying
+        that same fault-image-only record (a normal-mode stream that
+        carries it is running the wrong image).
+        """
+        record = ("[boot-1] a64-no-ack cpu=1 online=1 ipi_ready=1 "
+                  "scheduler_ok=0 accepted=0")
+        cases = [
+            ("no-ack-banner-only", "UEFI: booting OS01\n", 1),
+            ("no-ack-duplicate-boot3",
+             smp.current_degraded_log + self.BOOT3 + "\n", 1),
+            ("no-ack-retired-record",
+             smp.current_degraded_log + record + "\n", 1),
+            ("normal-mode-rejects-no-ack-record",
+             smp.current_log_for_2_cpus + record + "\n", None),
+        ]
+        for name, text, expect_no_ack in cases:
+            with self.subTest(case=name):
+                self.assertFalse(smp.acceptance_evidence(
+                    _ns(expect_no_ack=expect_no_ack), text, 2))
 
     def test_no_ack_wrong_field_values_rejected(self):
         for old, new in (
@@ -429,16 +463,6 @@ class UefiSmpEvidenceTests(unittest.TestCase):
         self.assertFalse(smp.acceptance_evidence(
             _ns(expect_no_ack=1), broken, 2))
 
-    def test_no_ack_retired_record_rejected(self):
-        # The a64-no-ack runtime-qualification record is retired: its
-        # appearance anywhere is continuation evidence the Fail-Closed
-        # stop must never be accompanied by.
-        RECORD = ("[boot-1] a64-no-ack cpu=1 online=1 ipi_ready=1 "
-                  "scheduler_ok=0 accepted=0")
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=1),
-            smp.current_degraded_log + RECORD + "\n", 2))
-
     def test_no_ack_any_continuation_rejected(self):
         for extra in ("[spinlock] status=SKIP\n", "SHOOTDOWN-PROBE: OK\n",
                       "[tick] 1\n"):
@@ -446,15 +470,6 @@ class UefiSmpEvidenceTests(unittest.TestCase):
                 self.assertFalse(smp.acceptance_evidence(
                     _ns(expect_no_ack=1),
                     smp.current_degraded_log + extra, 2))
-
-    def test_normal_mode_rejects_no_ack_record(self):
-        # The record is fault-image-only evidence: a normal-mode stream
-        # carrying it is running the wrong image.
-        RECORD = ("[boot-1] a64-no-ack cpu=1 online=1 ipi_ready=1 "
-                  "scheduler_ok=0 accepted=0")
-        self.assertFalse(smp.acceptance_evidence(
-            _ns(expect_no_ack=None),
-            smp.current_log_for_2_cpus + RECORD + "\n", 2))
 
 
 class UefiSmpLifecycleTests(SuiteUnitAdapterTests):
@@ -528,22 +543,26 @@ class UefiSmpLifecycleTests(SuiteUnitAdapterTests):
 
 
 class GicSpiVerdictTests(unittest.TestCase):
-    def test_armed_then_handled_passes(self):
-        self.assertEqual(gspi.spi_verdict(gspi.ARMED_HANDLED, injected=True)[0],
-                         "pass")
+    def test_the_spi_verdicts_are_exact(self):
+        """Every SPI verdict shape must be exact.
 
-    def test_armed_only_opens_injection_window(self):
-        self.assertEqual(gspi.spi_verdict(gspi.ARMED_ONLY, injected=False),
-                         (None, True))
-
-    def test_handled_only_rejected(self):
-        self.assertEqual(gspi.spi_verdict(gspi.HANDLED_ONLY, injected=False),
-                         (None, False))
-
-    def test_wrong_intid_fails(self):
+        One subTest per verdict: the armed-then-handled sequence passes,
+        the armed-only sequence opens the injection window, the
+        handled-only sequence is rejected, and a stream that reports the
+        wrong INTID fails.
+        """
         wrong = gspi.ARMED_ONLY + "[gic-spi] intid=40 handled count=1\n"
-        self.assertEqual(gspi.spi_verdict(wrong, injected=True)[0], "fail")
-
+        cases = [
+            ("armed-then-handled", gspi.ARMED_HANDLED, True, "first", "pass"),
+            ("armed-only", gspi.ARMED_ONLY, False, "all", (None, True)),
+            ("handled-only", gspi.HANDLED_ONLY, False, "all", (None, False)),
+            ("wrong-intid", wrong, True, "first", "fail"),
+        ]
+        for name, log, injected, pick, expected in cases:
+            with self.subTest(case=name):
+                verdict = gspi.spi_verdict(log, injected=injected)
+                self.assertEqual(
+                    verdict[0] if pick == "first" else verdict, expected)
 
 class _SpiServer(threading.Thread):
     """A tiny AF_UNIX peer that feeds a PL011 marker sequence to the
@@ -682,15 +701,21 @@ class M3ProbeEvidenceTests(unittest.TestCase):
     def test_valid_log_accepted(self):
         self.assertTrue(m3p.probe_evidence(m3p.valid_log))
 
-    def test_fail_line_rejected(self):
-        self.assertFalse(m3p.probe_evidence(m3p.fail_ap_not_ready))
+    def test_the_invalid_probe_logs_are_rejected(self):
+        """A FAIL line, a single-CPU SKIP and an OK before START are rejected.
 
-    def test_skip_single_cpu_rejected(self):
-        self.assertFalse(m3p.probe_evidence(m3p.skip_single_cpu))
-
-    def test_ok_before_start_rejected(self):
-        self.assertFalse(m3p.probe_evidence(m3p.ok_before_start))
-
+        One subTest per recorded log: the AP-not-ready FAIL log, the
+        single-CPU SKIP log, and the log whose OK arrives before its
+        START.
+        """
+        cases = [
+            ("fail-line", m3p.fail_ap_not_ready),
+            ("skip-single-cpu", m3p.skip_single_cpu),
+            ("ok-before-start", m3p.ok_before_start),
+        ]
+        for name, text in cases:
+            with self.subTest(case=name):
+                self.assertFalse(m3p.probe_evidence(text))
 
 class M3ProbeProducerTests(unittest.TestCase):
     """Feed logs from the compiled production probe body to the parser."""
@@ -965,22 +990,30 @@ class RunnerExitCodeScriptTests(SuiteUnitAdapterTests):
         self.assert_suite_unit(data)
         self.assert_exit_code_matches_status(data, 2)
 
-    def test_uefi_smp_missing_qemu_exits_2(self):
-        self._env_error("aarch64_uefi_smp.py", smp.SUITE,
-                        ["--cpus", "1", "--repeat", "1", "--timeout", "5"])
+    def test_the_scripts_exit_2_on_a_missing_qemu(self):
+        """Each script must exit 2 and archive status=ERROR on a missing QEMU.
+
+        One subTest per script entry: the uefi_smp, the sync_fault and
+        the m3_probe script.  The fixture uses a bogus ``--qemu`` so
+        ``ProcessSession.start()`` raises ``FileNotFoundError`` through
+        the production code path.
+        """
+        cases = [
+            ("uefi-smp", "aarch64_uefi_smp.py", smp.SUITE,
+             ["--cpus", "1", "--repeat", "1", "--timeout", "5"]),
+            ("sync-fault", "aarch64_sync_fault.py", sflt.SUITE,
+             ["--timeout", "5"]),
+            ("m3-probe", "aarch64_m3_probe.py", m3p.SUITE,
+             ["--timeout", "5"]),
+        ]
+        for name, script, suite, extra in cases:
+            with self.subTest(case=name):
+                self._env_error(script, suite, extra)
 
     def test_gic_spi_missing_qemu_exits_2(self):
         self._env_error("aarch64_gic_spi.py", gspi.SUITE,
                         ["--cpus", "1", "--timeout", "5",
                          "--diagnostic-dtb", str(self.dtb)])
-
-    def test_sync_fault_missing_qemu_exits_2(self):
-        self._env_error("aarch64_sync_fault.py", sflt.SUITE,
-                        ["--timeout", "5"])
-
-    def test_m3_probe_missing_qemu_exits_2(self):
-        self._env_error("aarch64_m3_probe.py", m3p.SUITE,
-                        ["--timeout", "5"])
 
     def test_m1_matrix_missing_qemu_exits_2(self):
         # ``--variant`` takes the m1 expected-failure path; an explicit
@@ -1157,18 +1190,63 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
         ok, errors = self._ok(text)
         self.assertFalse(ok, "a missing case must fail")
 
-    def test_duplicated_case_rejected(self):
-        ok, errors = self._ok(
-            self.log + "[TEST] PASS aarch64_sched_yield\n")
-        self.assertFalse(ok, "a duplicated terminal must fail")
+    def test_the_duplicated_and_empty_traces_are_rejected(self):
+        """A duplicated terminal, an empty trace and a late fatal are rejected.
 
-    def test_duplicate_evidence_record_rejected(self):
+        One subTest per broken trace: the trace with the yield case's
+        terminal duplicated, the empty trace (a timeout with no evidence
+        at all), and the trace with a fatal arriving after the END.
+        """
+        cases = [
+            ("duplicated-case",
+             self.log + "[TEST] PASS aarch64_sched_yield\n",
+             "a duplicated terminal must fail"),
+            ("empty-trace", "", "timeout with no evidence must fail"),
+            ("fatal-after-end",
+             self.log + "[aarch64] context fatal code=9 sp=0x1 base=0x2 "
+                       "top=0x3\n",
+             "a fatal arriving after END must fail"),
+        ]
+        for name, text, message in cases:
+            with self.subTest(case=name):
+                ok, errors = self._ok(text, cpus=2)
+                self.assertFalse(ok, message)
+
+    def test_the_duplicate_and_late_records_are_rejected(self):
+        """A duplicated evidence record, a coordinator ERROR and a fatal are rejected.
+
+        One subTest per broken trace: the trace whose yield case carries
+        its evidence record twice, the trace whose END is preceded by a
+        coordinator ERROR diagnostic, the trace whose END is preceded by
+        a PANIC, and the trace whose AP case is preceded by an unknown
+        evidence record.
+        """
         dup = ("[sched-evidence] id=aarch64_sched_yield "
                "a_yields=10000 b_yields=10000 switches=1\n")
-        ok, errors = self._ok(
-            self.log.replace("[TEST] BEGIN aarch64_sched_yield\n",
-                             dup + "[TEST] BEGIN aarch64_sched_yield\n"))
-        self.assertFalse(ok, "a duplicated evidence record must fail")
+        cases = [
+            ("duplicate-evidence-record",
+             self.log.replace("[TEST] BEGIN aarch64_sched_yield\n",
+                              dup + "[TEST] BEGIN aarch64_sched_yield\n"),
+             "a duplicated evidence record must fail"),
+            ("coordinator-error",
+             self.log.replace("[TEST] END",
+                              "[selftest] ERROR: duplicate late record\n"
+                              "[TEST] END"),
+             "coordinator ERROR diagnostics must fail"),
+            ("fatal-anywhere",
+             self.log.replace("[TEST] END", "PANIC: kernel bug\n[TEST] END"),
+             None),
+            ("unknown-late-record",
+             self.log.replace(
+                 "[TEST] BEGIN aarch64_sched_ap\n",
+                 "[sched-evidence] id=aarch64_sched_bogus x=1\n"
+                 "[TEST] BEGIN aarch64_sched_ap\n"),
+             None),
+        ]
+        for name, text, message in cases:
+            with self.subTest(case=name):
+                ok, errors = self._ok(text, cpus=2)
+                self.assertFalse(ok, message)
 
     def test_reordered_select_rejected(self):
         ids = list(asched.EXPECTED_IDS)
@@ -1214,102 +1292,101 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
         ok, errors = self._ok(text)
         self.assertFalse(ok, errors or "a reduced manifest must fail")
 
-    def test_fail_record_rejected(self):
-        text = self.log.replace(
+    def test_the_failed_skipped_and_duplicated_cases_are_rejected(self):
+        """A FAIL record, a SKIP record and a duplicated AP record are rejected.
+
+        One subTest per broken trace: the trace whose blocker case
+        reports FAIL, the structurally valid trace whose early case
+        reports FAIL (Even a self-consistent early-case FAIL is a
+        failure (§10.2).), the trace whose timer case reports SKIP, and
+        the two-CPU trace whose AP observation is duplicated.
+        """
+        failed = self.log.replace(
             "[TEST] PASS aarch64_sched_blocker\n",
             "[TEST] FAIL aarch64_sched_blocker reason=rc_-1\n")
-        text = text.replace("total=15 passed=15", "total=15 passed=14")
-        text = text.replace("failed=0 skipped=0", "failed=1 skipped=0")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok, "a FAIL record must fail")
-
-    def test_structurally_valid_early_fail_rejected(self):
-        """Even a self-consistent early-case FAIL is a failure (§10.2)."""
-        text = self.log.replace(
+        failed = failed.replace("total=15 passed=15", "total=15 passed=14")
+        failed = failed.replace("failed=0 skipped=0", "failed=1 skipped=0")
+        early = self.log.replace(
             "[TEST] PASS slab_alloc_free\n",
             "[TEST] FAIL slab_alloc_free reason=rc_-1\n")
-        text = text.replace("total=15 passed=15", "total=15 passed=14")
-        text = text.replace("failed=0 skipped=0", "failed=1 skipped=0")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok)
-
-    def test_skip_record_rejected(self):
-        text = self.log.replace(
+        early = early.replace("total=15 passed=15", "total=15 passed=14")
+        early = early.replace("failed=0 skipped=0", "failed=1 skipped=0")
+        skipped = self.log.replace(
             "[TEST] PASS aarch64_sched_timer\n",
             "[TEST] SKIP aarch64_sched_timer reason=1-cpu-shootdown\n")
-        text = text.replace("total=15 passed=15", "total=15 passed=14")
-        text = text.replace("failed=0 skipped=0", "failed=0 skipped=1")
-        ok, errors = self._ok(text, cpus=2)
-        self.assertFalse(ok, "a scheduler-case SKIP must fail")
+        skipped = skipped.replace("total=15 passed=15", "total=15 passed=14")
+        skipped = skipped.replace("failed=0 skipped=0", "failed=0 skipped=1")
+        dup = ("[sched-evidence] id=aarch64_sched_ap cpu=1 scheduler_ok=1 "
+               "nr_running=0 work_ok=1\n")
+        duplicated = self.log.replace("cpu_count=2", dup + "cpu_count=2")
+        cases = [
+            ("fail-record", failed, "a FAIL record must fail"),
+            ("structurally-valid-early-fail", early, None),
+            ("skip-record", skipped, "a scheduler-case SKIP must fail"),
+            ("ap-duplicate-cpu", duplicated, "duplicate AP cpu ids must fail"),
+        ]
+        for name, text, message in cases:
+            with self.subTest(case=name):
+                ok, errors = self._ok(text, cpus=2)
+                self.assertFalse(ok, message)
 
-    def test_trace_without_end_rejected(self):
-        text = self.log.replace(
-            "[TEST] END suite=kernel-selftest total=15 passed=15 "
-            "failed=0 skipped=0\n", "")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok, "a crashed/truncated trace must fail")
+    def test_the_malformed_scheduler_traces_are_rejected(self):
+        """A truncated trace, a wrong total and a wrong or missing field are rejected.
 
-    def test_partial_pass_totals_rejected(self):
-        text = self.log.replace("total=15 passed=15", "total=15 passed=14")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok, "END totals fewer than expected must fail")
+        One subTest per broken trace: the trace without its END record,
+        the trace whose END totals fewer than expected, the trace whose
+        reclaim record lost its frozen ``next_stack`` field (the spec:
+        the observation must be present), the trace without the per-case
+        timer record, the trace with a duplicated field inside one
+        record, the trace whose AP ``cpu_count`` does not match the QEMU
+        ``-smp`` value, the two-CPU trace without its one AP observation,
+        and the trace whose AP ``cpu_count`` is zero.
+        """
+        cases = [
+            ("trace-without-end",
+             self.log.replace(
+                 "[TEST] END suite=kernel-selftest total=15 passed=15 "
+                 "failed=0 skipped=0\n", ""),
+             "a crashed/truncated trace must fail"),
+            ("partial-pass-totals",
+             self.log.replace("total=15 passed=15", "total=15 passed=14"),
+             "END totals fewer than expected must fail"),
+            ("missing-evidence-field",
+             self.log.replace(
+                 "[sched-evidence] id=aarch64_sched_reclaim created=1000 "
+                 "stack_live=0 thread_live=0 fpu_live=0 next_stack=1 "
+                 "list_delta=0 rq_delta=0",
+                 "[sched-evidence] id=aarch64_sched_reclaim created=1000 "
+                 "stack_live=0 thread_live=0 fpu_live=0 list_delta=0 rq_delta=0"),
+             "a missing frozen field must fail"),
+            ("missing-timer-record",
+             self.log.replace(
+                 "[sched-evidence] id=aarch64_sched_timer tick_delta=4 "
+                 "irq_frame_ok=1 nested_schedule=0 irq_switches=0\n", ""),
+             "a missing per-case record must fail"),
+            ("duplicate-field-in-record",
+             self.log.replace("switches=20003", "switches=20003 switches=1"),
+             "duplicate fields in one record must fail"),
+            ("ap-cpu-count-mismatch",
+             self.log.replace("cpu_count=2", "cpu_count=4"),
+             "cpu_count must match the QEMU -smp value"),
+            ("ap-observation-count-mismatch",
+             self.log.replace(
+                 "[sched-evidence] id=aarch64_sched_ap cpu=1 scheduler_ok=1 "
+                 "nr_running=0 work_ok=1\n", ""),
+             "cpus=2 requires exactly one AP observation"),
+            ("ap-zero-cpu-count",
+             self.log.replace("cpu_count=2", "cpu_count=0"),
+             None),
+        ]
+        for name, text, message in cases:
+            with self.subTest(case=name):
+                ok, errors = self._ok(text, cpus=2)
+                self.assertFalse(ok, message)
 
     def test_extra_end_rejected(self):
         ok, errors = self._ok(self.log + self.log.splitlines()[-1] + "\n")
         self.assertFalse(ok, "a second END must fail")
-
-    def test_empty_trace_rejected(self):
-        ok, errors = self._ok("")
-        self.assertFalse(ok, "timeout with no evidence must fail")
-
-    def test_coordinator_error_rejected(self):
-        ok, errors = self._ok(
-            self.log.replace("[TEST] END",
-                             "[selftest] ERROR: duplicate late record\n"
-                             "[TEST] END"))
-        self.assertFalse(ok, "coordinator ERROR diagnostics must fail")
-
-    def test_fatal_after_end_rejected(self):
-        ok, errors = self._ok(
-            self.log + "[aarch64] context fatal code=9 sp=0x1 base=0x2 "
-                       "top=0x3\n")
-        self.assertFalse(ok, "a fatal arriving after END must fail")
-
-    def test_fatal_anywhere_rejected(self):
-        ok, errors = self._ok(
-            self.log.replace("[TEST] END", "PANIC: kernel bug\n[TEST] END"))
-        self.assertFalse(ok)
-
-    def test_unknown_late_record_rejected(self):
-        ok, errors = self._ok(self.log.replace(
-            "[TEST] BEGIN aarch64_sched_ap\n",
-            "[sched-evidence] id=aarch64_sched_bogus x=1\n"
-            "[TEST] BEGIN aarch64_sched_ap\n"))
-        self.assertFalse(ok)
-
-    def test_missing_evidence_field_rejected(self):
-        # reclaim without next_stack=1 (spec: observation must be present)
-        text = self.log.replace(
-            "[sched-evidence] id=aarch64_sched_reclaim created=1000 "
-            "stack_live=0 thread_live=0 fpu_live=0 next_stack=1 "
-            "list_delta=0 rq_delta=0",
-            "[sched-evidence] id=aarch64_sched_reclaim created=1000 "
-            "stack_live=0 thread_live=0 fpu_live=0 list_delta=0 rq_delta=0")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok, "a missing frozen field must fail")
-
-    def test_missing_whole_timer_record_rejected(self):
-        text = self.log.replace(
-            "[sched-evidence] id=aarch64_sched_timer tick_delta=4 "
-            "irq_frame_ok=1 nested_schedule=0 irq_switches=0\n", "")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok, "a missing per-case record must fail")
-
-    def test_duplicate_field_in_record_rejected(self):
-        text = self.log.replace(
-            "switches=20003", "switches=20003 switches=1")
-        ok, errors = self._ok(text)
-        self.assertFalse(ok, "duplicate fields in one record must fail")
 
     def test_predicate_violations_rejected(self):
         mutations = (
@@ -1347,36 +1424,6 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
                 self.assertIn(old, self.log)
                 ok, errors = self._ok(self.log.replace(old, new))
                 self.assertFalse(ok, errors or f"{new} must fail")
-
-    def test_ap_cpu_count_mismatch_rejected(self):
-        text = self.log.replace("cpu_count=2", "cpu_count=4")
-        ok, errors = self._ok(text, cpus=2)
-        self.assertFalse(ok, "cpu_count must match the QEMU -smp value")
-
-    def test_ap_observation_count_mismatch_rejected(self):
-        text = self.log.replace(
-            "[sched-evidence] id=aarch64_sched_ap cpu=1 scheduler_ok=1 "
-            "nr_running=0 work_ok=1\n", "")
-        ok, errors = self._ok(text, cpus=2)
-        self.assertFalse(ok, "cpus=2 requires exactly one AP observation")
-
-    def test_ap_duplicate_cpu_rejected(self):
-        text = self.log.replace(
-            "cpu=1 scheduler_ok=0",
-            "cpu=1 scheduler_ok=0")  # anchor only
-        text = text.replace(
-            "cpu_count=2",
-            "cpu_count=2")  # anchor only
-        dup = ("[sched-evidence] id=aarch64_sched_ap cpu=1 scheduler_ok=1 "
-               "nr_running=0 work_ok=1\n")
-        text = self.log.replace("cpu_count=2", dup + "cpu_count=2")
-        ok, errors = self._ok(text, cpus=2)
-        self.assertFalse(ok, "duplicate AP cpu ids must fail")
-
-    def test_ap_zero_cpu_count_rejected(self):
-        text = self.log.replace("cpu_count=2", "cpu_count=0")
-        ok, errors = self._ok(text, cpus=2)
-        self.assertFalse(ok)
 
     def test_single_cpu_has_zero_ap_lines(self):
         ok, errors = self._ok(_sched_wire_log(cpus=1), cpus=1)
@@ -1500,55 +1547,77 @@ class SchedulerFaultEvidenceTests(unittest.TestCase):
             self._fault_log("sp-top"), case="sp-top", cpus=1)
         self.assertTrue(ok, errors)
 
-    def test_wrong_reason_rejected(self):
-        ok, errors = asched.parse_sched_fault(
-            self._fault_log("sp-top").replace(
-                asched.FAULT_REASONS["sp-top"], "valid"),
-            case="sp-top", cpus=2)
-        self.assertFalse(ok, "the production fatal reason must match")
+    def test_the_wrong_fault_records_are_rejected(self):
+        """A fault record with the wrong reason, case or fatal kind is rejected.
+
+        One subTest per broken fault log: the sp-top record whose reason
+        is not the production fatal reason, the pc-low record that names
+        the wrong case, and the sp-top log whose fatal is an unrelated
+        exception rather than the expected context reject.
+        """
+        cases = [
+            ("wrong-reason",
+             self._fault_log("sp-top").replace(
+                 asched.FAULT_REASONS["sp-top"], "valid"),
+             "sp-top",
+             "the production fatal reason must match"),
+            ("wrong-case-in-record",
+             self._fault_log("pc-low").replace("case=pc-low", "case=sp-top"),
+             "pc-low",
+             None),
+            ("unrelated-exception",
+             self._fault_log("sp-top").replace(
+                 "[aarch64] context reject code=6",
+                 "[aarch64] context fatal code=4"),
+             "sp-top",
+             "an unrelated fatal must fail"),
+        ]
+        for name, text, case, message in cases:
+            with self.subTest(case=name):
+                ok, errors = asched.parse_sched_fault(
+                    text, case=case, cpus=2)
+                self.assertFalse(ok, message)
 
     def test_missing_fault_record_rejected(self):
         ok, errors = asched.parse_sched_fault(
             "UEFI: booting OS01\nnothing here\n", case="pc-low", cpus=2)
         self.assertFalse(ok, "timeout/no evidence must fail")
 
-    def test_wrong_case_in_record_rejected(self):
-        ok, errors = asched.parse_sched_fault(
-            self._fault_log("pc-low").replace("case=pc-low", "case=sp-top"),
-            case="pc-low", cpus=2)
-        self.assertFalse(ok)
+    def test_the_fault_continuation_records_are_rejected(self):
+        """A committed switch, or any record after the expected fatal, is rejected.
 
-    def test_nonzero_switch_counter_rejected(self):
-        ok, errors = asched.parse_sched_fault(
-            self._fault_log("sp-low", switches="2"), case="sp-low", cpus=2)
-        self.assertFalse(ok, "a committed switch to the victim must fail")
-
-    def test_continuation_after_fatal_rejected(self):
-        ok, errors = asched.parse_sched_fault(
-            self._fault_log("pc-data",
-                            extra_after="[TEST] END suite=kernel-selftest "
-                                        "total=14 passed=14 failed=0 "
-                                        "skipped=0\n"),
-            case="pc-data", cpus=2)
-        self.assertFalse(ok, "records after the expected fatal must fail")
-
-    def test_victim_entry_after_fatal_rejected(self):
-        ok, errors = asched.parse_sched_fault(
-            self._fault_log("pc-data",
-                            extra_after="[sched-evidence] "
-                                        "id=aarch64_sched_entry entries=1 "
-                                        "arg_ok=1 pre_c_sp_ok=1 "
-                                        "irq_enabled=1 current_ok=1\n"),
-            case="pc-data", cpus=2)
-        self.assertFalse(ok)
-
-    def test_unrelated_exception_rejected(self):
-        ok, errors = asched.parse_sched_fault(
-            self._fault_log("sp-top").replace(
-                "[aarch64] context reject code=6",
-                "[aarch64] context fatal code=4"),
-            case="sp-top", cpus=2)
-        self.assertFalse(ok, "an unrelated fatal must fail")
+        One subTest per broken fault log: the sp-low log whose switch
+        counter to the victim is not zero (the fault fires at the FIRST
+        switch to the victim kthread), the pc-data log followed by the
+        suite END record, and the pc-data log followed by the victim's
+        own entry evidence.
+        """
+        cases = [
+            ("nonzero-switch-counter",
+             self._fault_log("sp-low", switches="2"),
+             "sp-low",
+             "a committed switch to the victim must fail"),
+            ("continuation-after-fatal",
+             self._fault_log("pc-data",
+                             extra_after="[TEST] END suite=kernel-selftest "
+                                         "total=14 passed=14 failed=0 "
+                                         "skipped=0\n"),
+             "pc-data",
+             "records after the expected fatal must fail"),
+            ("victim-entry-after-fatal",
+             self._fault_log("pc-data",
+                             extra_after="[sched-evidence] "
+                                         "id=aarch64_sched_entry entries=1 "
+                                         "arg_ok=1 pre_c_sp_ok=1 "
+                                         "irq_enabled=1 current_ok=1\n"),
+             "pc-data",
+             None),
+        ]
+        for name, text, case, message in cases:
+            with self.subTest(case=name):
+                ok, errors = asched.parse_sched_fault(
+                    text, case=case, cpus=2)
+                self.assertFalse(ok, message)
 
     def test_duplicate_fault_record_rejected(self):
         ok, errors = asched.parse_sched_fault(

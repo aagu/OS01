@@ -257,11 +257,34 @@ class LdsoSerialWindowGateTests(unittest.TestCase):
 
     # ── positive control ──
 
-    def test_two_complete_execs_pass(self):
-        out, eol = self._dyn_link_output(
-            ["[LDSO-RELOC]", "[DYN-T2]"], ["[LDSO-RELOC]", "[DYN-T2]"])
-        text = eol.join(out) + eol
-        assert self.gate(text, None) is True
+    def test_ldso_window_gate_verdicts(self):
+        """The ld.so serial-window gate must judge every exec window.
+
+        One subTest per window shape:
+
+        * two complete execs pass;
+        * the first exec has no [LDSO-RELOC] and cannot borrow the
+          marker of a later exec;
+        * a CRLF log with the reloc marker deleted fails;
+        * single-case mode checks only the requested case.
+        """
+        complete = ["[LDSO-RELOC]", "[DYN-T2]"]
+        cases = [
+            ("two-complete-execs", complete, complete, "\n", None, True),
+            ("first-exec-missing-reloc", ["[DYN-T2]"],
+             ["[LDSO-RELOC]", "[DYN-T2]"], "\n", None, False),
+            ("crlf-log-with-deleted-reloc", ["[DYN-T2]"], ["[DYN-T2]"],
+             "\r\n", None, False),
+            ("single-case-mode-checks-only-that-case", complete, complete,
+             "\n", "exec_dyn_link", True),
+        ]
+        for (name, first_markers, second_markers, join_eol,
+             requested_case, expected) in cases:
+            with self.subTest(case=name):
+                out, eol = self._dyn_link_output(first_markers,
+                                                 second_markers)
+                text = join_eol.join(out) + join_eol
+                assert self.gate(text, requested_case) is expected
 
     def test_guest_noise_before_first_enter_is_no_group(self):
         out, eol = self._dyn_link_output(
@@ -275,20 +298,7 @@ class LdsoSerialWindowGateTests(unittest.TestCase):
 
     # ── the defect: markers borrowed from a later exec ──
 
-    def test_first_exec_missing_reloc_fails(self):
-        out, eol = self._dyn_link_output(
-            ["[DYN-T2]"],                 # group 1: no [LDSO-RELOC]
-            ["[LDSO-RELOC]", "[DYN-T2]"])  # group 2 lends its marker
-        text = eol.join(out) + eol
-        assert self.gate(text, None) is False
-
     # ── the defect: CRLF log silently skips the windows ──
-
-    def test_crlf_log_with_deleted_reloc_fails(self):
-        out, _ = self._dyn_link_output(
-            ["[DYN-T2]"], ["[DYN-T2]"])    # no LDSO-RELOC anywhere
-        text = "\r\n".join(out) + "\r\n"
-        assert self.gate(text, None) is False
 
     # ── the defect: BEGIN without a terminal skips silently ──
 
@@ -326,14 +336,6 @@ class LdsoSerialWindowGateTests(unittest.TestCase):
                 "[TEST] PASS exec_dyn_link_gnuabi"]
         text = "\n".join(self._protocol_scaffold(body)) + "\n"
         assert self.gate(text, None) is False
-
-    def test_single_case_mode_checks_only_that_case(self):
-        # requested_case=exec_dyn_link: the other cases' windows are
-        # not gate inputs (they did not run in this invocation).
-        out, eol = self._dyn_link_output(
-            ["[LDSO-RELOC]", "[DYN-T2]"], ["[LDSO-RELOC]", "[DYN-T2]"])
-        text = eol.join(out) + eol
-        assert self.gate(text, "exec_dyn_link") is True
 
 
 class SystestRunnerProtocolTests(unittest.TestCase):
@@ -409,14 +411,35 @@ class SystestRunnerProtocolTests(unittest.TestCase):
 
     # ── negatives ──
 
-    def test_failed_record_rejected(self) -> None:
-        # The legacy RESULT line misreports success (4 passed, 0 failed)
-        # so a gate still keying on it would accept the run; only the v1
-        # FAIL record may reject it.
-        trace = _v1_trace(
-            FULL_IDS, failed=["write"],
-            result_line="[SYS TEST] RESULT: 4 passed, 0 failed")
-        self.assertFalse(self._run(self._cow_then(trace)))
+    def test_rejected_protocol_runs(self) -> None:
+        """Every run whose protocol evidence must be rejected is rejected.
+
+        One subTest per rejected run:
+
+        * the legacy RESULT line misreports success (4 passed, 0 failed)
+          so a gate still keying on it would accept the run; only the v1
+          FAIL record may reject it;
+        * a stale [TEST] PASS from a previous run precedes this run's
+          START.  parse_v1 anchors terminals to an open BEGIN, so the
+          stale PASS is a protocol error even though RESULT is happy;
+        * the guest ran the whole table; the host asked for a case that
+          does not exist -> requested_case set-equality fails.
+        """
+        result_line = "[SYS TEST] RESULT: 4 passed, 0 failed"
+        cases = [
+            ("failed-record", {"failed": ["write"], "result_line": result_line},
+             None),
+            ("historical-pass-replay",
+             {"prefix": "[TEST] PASS stale_case", "result_line": result_line},
+             None),
+            ("unknown-requested-case", {"result_line": result_line},
+             "not_a_case"),
+        ]
+        for name, trace_kwargs, case in cases:
+            with self.subTest(case=name):
+                trace = _v1_trace(FULL_IDS, **trace_kwargs)
+                self.assertFalse(
+                    self._run(self._cow_then(trace), case=case))
 
     def test_pass_text_inside_failed_case_not_read_as_pass(self) -> None:
         # The failed case's own body prints a diagnostic containing the
@@ -433,17 +456,6 @@ class SystestRunnerProtocolTests(unittest.TestCase):
             result_line="[SYS TEST] RESULT: 1 passed, 0 failed",
         )
         self.assertFalse(self._run([trace.encode("utf-8")], case="write"))
-
-    def test_historical_pass_replay_rejected(self) -> None:
-        # A stale [TEST] PASS from a previous run precedes this run's
-        # START.  parse_v1 anchors terminals to an open BEGIN, so the
-        # stale PASS is a protocol error even though RESULT is happy.
-        trace = _v1_trace(
-            FULL_IDS,
-            prefix="[TEST] PASS stale_case",
-            result_line="[SYS TEST] RESULT: 4 passed, 0 failed",
-        )
-        self.assertFalse(self._run(self._cow_then(trace)))
 
     def test_late_panic_in_observe_window_fails(self) -> None:
         trace = _v1_trace(
@@ -475,14 +487,6 @@ class SystestRunnerProtocolTests(unittest.TestCase):
             self.assertFalse(self.rt.test_systest(tester))
         finally:
             tester.cleanup()
-
-    def test_unknown_requested_case_rejected(self) -> None:
-        # The guest ran the whole table; the host asked for a case that
-        # does not exist -> requested_case set-equality fails.
-        trace = _v1_trace(
-            FULL_IDS,
-            result_line="[SYS TEST] RESULT: 4 passed, 0 failed")
-        self.assertFalse(self._run(self._cow_then(trace), case="not_a_case"))
 
     def test_duplicate_selected_case_rejected(self) -> None:
         # A case that runs twice is a duplicate SELECT/BEGIN — the

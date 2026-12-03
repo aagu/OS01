@@ -1694,27 +1694,60 @@ class GuiRunnerUnitTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("boot" in r.lower() or "shell" in r.lower() or "timeout" in r.lower() for r in reasons[1]))
 
-    def test_canary_echo_only_rejected(self):
-        """Canary command echoed back without independent output line fails."""
-        factory, qmp = self._make_session_factory()
+    def test_the_runner_rejects_each_bad_outcome(self) -> None:
+        """Every bad runner outcome must fail the matrix.
 
-        def echo_only_factory(argv, run_dir, timeout_s, writable_stdin=True):
-            sess = FakeProcessSession(argv, run_dir, timeout_s, writable_stdin)
-            sess.canary_echo_only = True
-            sess.qmp = qmp
-            return sess
+        One subTest per outcome:
 
-        ok, reasons = self.gt.run_matrix(
-            image=self.image,
-            firmware=self.firmware,
-            build_dir=self.build_dir,
-            cpus=(1,),
-            session_factory=echo_only_factory,
-            qmp_factory=lambda sock: qmp,
-            timeout=0.2,
-        )
-        self.assertFalse(ok)
-        self.assertTrue(any("canary" in r.lower() or "handshake" in r.lower() for r in reasons[1]))
+        * Canary command echoed back without independent output line
+          fails.
+        * Smoke test timeout fails.
+        * Normal exit returning non-zero fails.
+        * If test_lvgl does not get EBUSY when hold is active, test
+          fails.
+        * Fatal owner exit code other than 1 fails.
+        * Fatal owner missing acquired marker fails.
+        """
+        cases = [
+            ("canary-echo-only", "canary_echo_only", True, 0.2,
+             ("canary", "handshake")),
+            ("smoke-timeout", "smoke_timeout", True, 0.2,
+             ("smoke", "timeout")),
+            ("normal-exit-nonzero", "normal_exit_rc", 1, None,
+             ("normal_exit", "exit")),
+            ("busy-owner-not-busy", "busy_no_ebusy", True, None,
+             ("busy", "ebusy")),
+            ("fatal-owner-wrong-exit-code", "fatal_rc", 2, None,
+             ("fatal", "exit")),
+            ("fatal-owner-missing-acquired", "fatal_no_acquire", True, None,
+             ("fatal", "acquired")),
+        ]
+        for name, attr, value, timeout, needles in cases:
+            with self.subTest(case=name):
+                factory, qmp = self._make_session_factory()
+
+                def session_factory(argv, run_dir, timeout_s,
+                                   writable_stdin=True):
+                    sess = FakeProcessSession(argv, run_dir, timeout_s,
+                                              writable_stdin)
+                    setattr(sess, attr, value)
+                    sess.qmp = qmp
+                    return sess
+
+                extra = {} if timeout is None else {"timeout": timeout}
+                ok, reasons = self.gt.run_matrix(
+                    image=self.image,
+                    firmware=self.firmware,
+                    build_dir=self.build_dir,
+                    cpus=(1,),
+                    session_factory=session_factory,
+                    qmp_factory=lambda sock: qmp,
+                    **extra,
+                )
+                self.assertFalse(ok)
+                self.assertTrue(any(
+                    any(needle in r.lower() for needle in needles)
+                    for r in reasons[1]))
 
     def test_smoke_failure(self):
         """Smoke test non-zero exit or assertion failure fails."""
@@ -1736,91 +1769,6 @@ class GuiRunnerUnitTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertTrue(any("smoke" in r.lower() for r in reasons[1]))
-
-    def test_smoke_timeout(self):
-        """Smoke test timeout fails."""
-        factory, qmp = self._make_session_factory()
-
-        def smoke_timeout_factory(argv, run_dir, timeout_s, writable_stdin=True):
-            sess = FakeProcessSession(argv, run_dir, timeout_s, writable_stdin)
-            sess.smoke_timeout = True
-            sess.qmp = qmp
-            return sess
-
-        ok, reasons = self.gt.run_matrix(
-            image=self.image,
-            firmware=self.firmware,
-            build_dir=self.build_dir,
-            cpus=(1,),
-            session_factory=smoke_timeout_factory,
-            qmp_factory=lambda sock: qmp,
-            timeout=0.2,
-        )
-        self.assertFalse(ok)
-        self.assertTrue(any("smoke" in r.lower() or "timeout" in r.lower() for r in reasons[1]))
-
-    def test_normal_exit_nonzero(self):
-        """Normal exit returning non-zero fails."""
-        factory, qmp = self._make_session_factory()
-
-        def normal_fail_factory(argv, run_dir, timeout_s, writable_stdin=True):
-            sess = FakeProcessSession(argv, run_dir, timeout_s, writable_stdin)
-            sess.normal_exit_rc = 1
-            sess.qmp = qmp
-            return sess
-
-        ok, reasons = self.gt.run_matrix(
-            image=self.image,
-            firmware=self.firmware,
-            build_dir=self.build_dir,
-            cpus=(1,),
-            session_factory=normal_fail_factory,
-            qmp_factory=lambda sock: qmp,
-        )
-        self.assertFalse(ok)
-        self.assertTrue(any("normal_exit" in r.lower() or "exit" in r.lower() for r in reasons[1]))
-
-    def test_busy_owner_not_busy(self):
-        """If test_lvgl does not get EBUSY when hold is active, test fails."""
-        factory, qmp = self._make_session_factory()
-
-        def busy_fail_factory(argv, run_dir, timeout_s, writable_stdin=True):
-            sess = FakeProcessSession(argv, run_dir, timeout_s, writable_stdin)
-            sess.busy_no_ebusy = True
-            sess.qmp = qmp
-            return sess
-
-        ok, reasons = self.gt.run_matrix(
-            image=self.image,
-            firmware=self.firmware,
-            build_dir=self.build_dir,
-            cpus=(1,),
-            session_factory=busy_fail_factory,
-            qmp_factory=lambda sock: qmp,
-        )
-        self.assertFalse(ok)
-        self.assertTrue(any("busy" in r.lower() or "ebusy" in r.lower() for r in reasons[1]))
-
-    def test_fatal_owner_wrong_exit_code(self):
-        """Fatal owner exit code other than 1 fails."""
-        factory, qmp = self._make_session_factory()
-
-        def fatal_fail_factory(argv, run_dir, timeout_s, writable_stdin=True):
-            sess = FakeProcessSession(argv, run_dir, timeout_s, writable_stdin)
-            sess.fatal_rc = 2  # Not 1
-            sess.qmp = qmp
-            return sess
-
-        ok, reasons = self.gt.run_matrix(
-            image=self.image,
-            firmware=self.firmware,
-            build_dir=self.build_dir,
-            cpus=(1,),
-            session_factory=fatal_fail_factory,
-            qmp_factory=lambda sock: qmp,
-        )
-        self.assertFalse(ok)
-        self.assertTrue(any("fatal" in r.lower() or "exit" in r.lower() for r in reasons[1]))
 
     def test_qmp_screendump_error(self):
         """QMP screendump exception fails the run."""
@@ -1871,27 +1819,6 @@ class GuiRunnerUnitTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertTrue(any("wait" in r.lower() for r in reasons[1]))
-
-    def test_fatal_owner_missing_acquired(self):
-        """Fatal owner missing acquired marker fails."""
-        factory, qmp = self._make_session_factory()
-
-        def fatal_no_acq_factory(argv, run_dir, timeout_s, writable_stdin=True):
-            sess = FakeProcessSession(argv, run_dir, timeout_s, writable_stdin)
-            sess.fatal_no_acquire = True
-            sess.qmp = qmp
-            return sess
-
-        ok, reasons = self.gt.run_matrix(
-            image=self.image,
-            firmware=self.firmware,
-            build_dir=self.build_dir,
-            cpus=(1,),
-            session_factory=fatal_no_acq_factory,
-            qmp_factory=lambda sock: qmp,
-        )
-        self.assertFalse(ok)
-        self.assertTrue(any("fatal" in r.lower() or "acquired" in r.lower() for r in reasons[1]))
 
     def test_surface_helpers(self):
         """Pure helper tests for PPM parser and surface predicates."""
@@ -1945,10 +1872,26 @@ class GuiInputShellBlockTests(unittest.TestCase):
         with patch.object(git.time, "monotonic", side_effect=lambda: session.now):
             return runner._shell_block("cat /proc/7/status", "TSTART", "TEND")
 
-    def test_echo_only_does_not_complete_shell_block(self):
+    def test_the_shell_block_rejects_each_malformed_transcript(self) -> None:
+        """A command echo and a partial output line cannot complete a block.
+
+        One subTest per transcript shape: the transcript that carries
+        only the command echo, the transcript whose output markers are
+        embedded in the output, and the transcript whose end line never
+        arrives complete.
+        """
         from qemutests.gui_input_test import GuiInputScenarioError
-        with self.assertRaises(GuiInputScenarioError):
-            self._run_block(lambda begin, end: [])
+        cases = [
+            ("echo-only", lambda begin, end: []),
+            ("embedded-output-markers",
+             lambda begin, end: [f"prefix {begin}\nPid:\t7\nprefix {end}\n"]),
+            ("incomplete-end-line",
+             lambda begin, end: [f"{begin}\nPid:\t7\n{end}"]),
+        ]
+        for name, chunks in cases:
+            with self.subTest(case=name):
+                with self.assertRaises(GuiInputScenarioError):
+                    self._run_block(chunks)
 
     def test_delayed_crlf_output_and_split_end_marker(self):
         result = self._run_block(lambda begin, end: [
@@ -1958,19 +1901,6 @@ class GuiInputShellBlockTests(unittest.TestCase):
             "\n# ",
         ])
         self.assertEqual("Pid:\t7\r\n", result)
-
-    def test_embedded_output_markers_do_not_complete_shell_block(self):
-        from qemutests.gui_input_test import GuiInputScenarioError
-        with self.assertRaises(GuiInputScenarioError):
-            self._run_block(lambda begin, end: [
-                f"prefix {begin}\nPid:\t7\nprefix {end}\n",
-            ])
-
-    def test_incomplete_end_line_does_not_complete_shell_block(self):
-        from qemutests.gui_input_test import GuiInputScenarioError
-        with self.assertRaises(GuiInputScenarioError):
-            self._run_block(lambda begin, end: [f"{begin}\nPid:\t7\n{end}"])
-
 
 class GuiInputRunnerTests(unittest.TestCase):
     """The Task 11 runner contracts.
@@ -2135,82 +2065,359 @@ class GuiInputRunnerTests(unittest.TestCase):
         self.assertEqual(btn[0] - centre[0], dx)
         self.assertEqual(btn[1] - centre[1], dy)
 
-    def test_a_solid_colour_that_is_not_the_console_is_rejected(self):
-        """A solid red screen is not the terminal, even if it changed.
+    # ── the fault fixtures (one row per case) ─────────────────────
+    #
+    # Every row is ONE fault injected into the host simulation.  The
+    # runner must REJECT it, and it must reject it with the SPECIFIC
+    # diagnostic of the check that names it: a fixture that passed (or
+    # that failed for another reason) would prove nothing.
+    #
+    # Columns:
+    #   name        -- the subTest label of the case.
+    #   make_kwargs -- the keyword arguments for _make: the fake probe's
+    #                  fault switches, or the fake QMP's failure switches.
+    #   needle      -- the substring the run's reason must carry.
+    #   note        -- what the fixture pins and why.
+    FAULT_FIXTURES = (
+        (
+            "solid-colour",
+            {"session_kwargs": {"probe_fault_terminal_red": True}},
+            "solid colour",
+            "A solid red screen is not the terminal, even if it "
+            "changed. The old rule rejected only the fault's colour "
+            "family, so a DIFFERENT solid colour passed as the "
+            "terminal.",
+        ),
+        (
+            "fatal-without-the-assert-report",
+            {"session_kwargs": {"probe_fault_fatal_no_assert_report": True}},
+            "lvgl_assert",
+            "A fatal that does not report the LVGL assertion is a FAIL. "
+            "The scenario must assert a POSITIVE fact (the assertion "
+            "fired), not the mere absence of an exit record: any crash "
+            "would pass the weaker check.",
+        ),
+        (
+            "wrong-pointer-position",
+            {"session_kwargs": {"probe_fault_pointer_wrong": True}},
+            "the probe reported the pointer at",
+            "A probe that reports the wrong pointer position is a FAIL. "
+            "The pointer path is otherwise unasserted end to end: the "
+            "widget state (the click counter) does not say WHERE the "
+            "pointer was. The needle is the POSITION report, not the "
+            "word \"pointer\": a \"the state field 'pointer_x' changed\" "
+            "message would also match a loose needle, and that failure "
+            "is a symptom of a different defect.  Only the runner's own "
+            "position report proves that the wrong position was "
+            "detected where it must be.",
+        ),
+        (
+            "probe-ready-is-only-a-command-echo",
+            {"session_kwargs": {"probe_fault_no_ready": True}},
+            "READY",
+            "A command echo without a newline prompt is not a READY.",
+        ),
+        (
+            "marker-in-the-wrong-block",
+            {"session_kwargs": {"probe_fault_no_ppid": True}},
+            "PPid",
+            "A /proc block without the PPid field is a FAIL.",
+        ),
+        (
+            "stale-nonce",
+            {"session_kwargs": {"probe_fault_stale_nonce": True}},
+            "nonce",
+            "A record with a foreign nonce is a protocol error.",
+        ),
+        (
+            "missing-key-up",
+            {"session_kwargs": {"probe_fault_drop_key_up": True}},
+            "UP edge",
+            "A key-up that never reaches the guest is a FAIL.",
+        ),
+        (
+            "qmp-error",
+            {"qmp_kwargs": {"fail_input": True}},
+            "QMP",
+            "A QMP error on input-send-event is a FAIL.",
+        ),
+        (
+            "duplicate-or-out-of-order-phase",
+            {"session_kwargs": {"probe_fault_seq_gap": True}},
+            "seq",
+            "A record with a broken sequence is a protocol error.",
+        ),
+        (
+            "silent-timeout",
+            {"session_kwargs": {"probe_fault_silent": True}},
+            "timeout",
+            "A probe that stops answering is a FAIL, never a silent "
+            "PASS.",
+        ),
+        (
+            "sigint-seen",
+            {"session_kwargs": {"probe_fault_sigint": True}},
+            "SIGINT during the lease",
+            "A probe that saw a SIGINT during the lease is a FAIL. The "
+            "specific diagnostic of the check AFTER the Ctrl+C: the "
+            "pre-check ('sigint_seen=1 before the Ctrl+C') must not be "
+            "able to satisfy this fixture.",
+        ),
+        (
+            "probe-pid-change",
+            {"session_kwargs": {"probe_fault_pid_change": True}},
+            "pid",
+            "A control answer from another process is a FAIL.",
+        ),
+        (
+            "right-modifier-recognised-as-left",
+            {"session_kwargs": {"probe_fault_right_is_left": True}},
+            "modifiers",
+            "A right Shift that reports the left bit is a FAIL.",
+        ),
+        (
+            "modifier-bit-not-cleared-after-up",
+            {"session_kwargs": {"probe_fault_sticky_modifier": True}},
+            "UP edge reported modifiers",
+            "A modifier bit that survives its UP is a FAIL. The "
+            "specific diagnostic of the check that rejects it: the UP "
+            "edge must report exactly the expected modifier snapshot.",
+        ),
+        (
+            "caps-flipping-again-on-a-repeated-make",
+            {"session_kwargs": {"probe_fault_caps_reflip": True}},
+            "the modifier snapshot changed",
+            "A repeated Caps make must not flip the latch again. The "
+            "specific diagnostic of the 'the state must not change "
+            "inside the settle window' check.",
+        ),
+        (
+            "missing-control-answer",
+            {"session_kwargs": {"probe_fault_no_ack": True}},
+            "control answer",
+            "A control command that is only echoed is a FAIL.",
+        ),
+        (
+            "textarea-does-not-take-the-newline",
+            {"session_kwargs": {"probe_fault_no_multiline": True}},
+            "multi-line edit",
+            "A one-line textarea must not pass the multi-line step.",
+        ),
+        (
+            "control-character-in-the-one-line-textarea",
+            {"session_kwargs": {"probe_fault_control_char": True}},
+            "after the Ctrl+C: the textarea holds the control character 0x01 at offset",
+            "The 3b check: the one-line textarea must hold no control "
+            "character. The fault makes the guest's TTY write a control "
+            "character into the one-line textarea during the Ctrl+C. "
+            "The run must fail AT the 3b check -- not incidentally at "
+            "some other comparison. The specific diagnostic of the 3b "
+            "check (its own 'what' string and its own message): the "
+            "second, later check cannot satisfy it.",
+        ),
+        (
+            "transcript-writer-fails",
+            {"qmp_kwargs": {"fail_transcript": True}},
+            "the QMP transcript could not be enabled",
+            "An error INSIDE the transcript writer must not be "
+            "swallowed. The runner tolerates a QMP client that has no "
+            "transcript at all, but an error inside the writer is a "
+            "real failure: it must be reported, never swallowed (a "
+            "swallowed error would silently disable the required "
+            "evidence).",
+        ),
+        (
+            "wrong-physical-key",
+            {"session_kwargs": {"probe_fault_wrong_physical_key": True}},
+            "timeout",
+            "The native physical identity is load-bearing. The runner "
+            "matches the key edge on the reported physical key. If that "
+            "check were dropped, a guest that reports the wrong "
+            "identity would pass the whole matrix.",
+        ),
+        (
+            "extra-textarea-content",
+            {"session_kwargs": {"probe_fault_textarea_extra": True}},
+            "the textarea holds",
+            "The textarea comparison is EXACT: extra content is a FAIL. "
+            "A prefix comparison would accept the extra byte, so the "
+            "exact comparison must be the load-bearing one.",
+        ),
+        (
+            "wheel-leaks-into-the-click-counter",
+            {"session_kwargs": {"probe_fault_wheel_leak": True}},
+            "the wheel: the state field 'click_count' changed",
+            "The wheel must not leak into the click counter. The leak "
+            "check compares every state field except the scroll offset: "
+            "if the wheel changed the click counter, the comparison "
+            "must catch it. The click counter is the right target, "
+            "because it is the ONLY field the later checks compare "
+            "RELATIVE to the value they read before their own click -- "
+            "so only the wheel's own comparison can witness this leak. "
+            "(A focus or a textarea leak would be caught by an EARLIER "
+            "check instead: the click step times out waiting for the "
+            "click counter to advance, so the fixture would never reach "
+            "the wheel's own comparison.)",
+        ),
+        (
+            "wheel-with-the-wrong-step",
+            {"session_kwargs": {"probe_fault_wheel_wrong_step": True}},
+            "the wheel-down detent moved the scroll offset by",
+            "One detent must move the container by exactly 32 px. The "
+            "plan pins the vertical wheel step to 32 px, so a guest "
+            "that scrolls by any other distance must fail the run "
+            "instead of being reported as an observation.",
+        ),
+        (
+            "caps-latch-checked-against-the-guest",
+            {"session_kwargs": {"probe_fault_caps_no_flip": True}},
+            "reported modifiers",
+            "The Caps latch is verified against the GUEST's report. The "
+            "five guards that only compared the runner's own model with "
+            "itself are gone; this fixture pins the surviving check: "
+            "the guest must report the CAPS bit the runner asked for.",
+        ),
+        (
+            "second-gfx-client-must-report-the-acquired-marker",
+            {"session_kwargs": {"probe_fault_hold_no_acquired": True}},
+            "never reported the acquired marker",
+            "A second gfx client that never says 'acquired' is a FAIL.",
+        ),
+        (
+            "guest-must-hold-the-input-when-it-is-killed",
+            {"session_kwargs": {"probe_fault_no_lease": True}},
+            "does not hold the input",
+            "A guest that does not hold the input at the kill is a "
+            "FAIL. The held key's DOWN edge must reach the GUI: if the "
+            "lease was not held, the key went to the shell instead and "
+            "the guest never saw it.",
+        ),
+        (
+            "fatal-that-returns-zero",
+            {"session_kwargs": {"probe_fault_fatal_zero": True}},
+            "must not report a clean exit",
+            "A fatal that reports a clean exit is a FAIL.",
+        ),
+        (
+            "ps2-canary-that-never-answers",
+            {"session_kwargs": {"probe_fault_no_ps2_recovery": True}},
+            "produced no output line of its own",
+            "A screen that recovered but a dead keyboard is a FAIL.",
+        ),
+        (
+            "held-key-that-is-never-released",
+            {"session_kwargs": {"probe_fault_key_not_released": True}},
+            "changed the letter case",
+            "A modifier that stayed held changes the canary's case.",
+        ),
+        (
+            "canary-that-only-echoes",
+            {"session_kwargs": {"probe_fault_canary_echo_only": True}},
+            "only the command echo",
+            "The command echo is not the canary's output.",
+        ),
+        (
+            "overflow-that-is-not-an-eoverflow",
+            {"session_kwargs": {"probe_fault_overflow_wrong_errno": True}},
+            "expected EOVERFLOW",
+            "The overflow must carry the latched EOVERFLOW.",
+        ),
+        (
+            "control-answer-with-a-wrong-ctl-seq",
+            {"session_kwargs": {"probe_fault_owner_wrong_ctl_seq": True}},
+            "carries ctl_seq=",
+            "The control answer must carry the ctl_seq of its command.",
+        ),
+        (
+            "second-owner-started-before-the-release",
+            {"session_kwargs": {"probe_fault_owner_still_holds": True}},
+            "refused (EBUSY)",
+            "The second owner must not be started while the first holds "
+            "on. The old owner answers RELEASED but keeps the view, so "
+            "the second gfx client is refused with EBUSY: the handover "
+            "never happened.",
+        ),
+        (
+            "lost-batches-without-an-overflow",
+            {"session_kwargs": {"probe_fault_overflow_dropped": True}},
+            "did not overflow",
+            "A burst that the guest never saw is not an overflow. The "
+            "upstream lost the batches: the guest's queue never filled "
+            "up, so there is no EOVERFLOW to report. A successful QMP "
+            "return and the number of bytes sent are NOT the enqueue "
+            "count.",
+        ),
+        (
+            "leak-that-appears-after-the-lease",
+            {"session_kwargs": {"probe_fault_leak_after_lease": True}},
+            "after the lease ended",
+            "The post-lease leak check must have teeth. The command "
+            "typed during the lease reaches the shell AFTER the lease "
+            "ended, so the file exists when the lease is over. The "
+            "in-lease check cannot see it (the file does not exist "
+            "yet), so only the post-lease check can catch it.",
+        ),
+        (
+            "second-client-that-acquires",
+            {"session_kwargs": {"probe_fault_owner_no_ebusy": True}},
+            "the exclusivity is broken",
+            "The exclusivity must hold while the owner holds the view.",
+        ),
+        (
+            "unanswered-release",
+            {"session_kwargs": {"probe_fault_owner_no_release": True}},
+            "the RELEASE_VIEW control answer",
+            "A RELEASE_VIEW that is never answered is a FAIL.",
+        ),
+        (
+            "owner-close-that-releases-the-new-view",
+            {"session_kwargs": {"probe_fault_owner_close_releases": True}},
+            "died when the old probe closed",
+            "The old owner's close must not release the new view.",
+        ),
+        (
+            "owner-that-never-detects-the-loss",
+            {"session_kwargs": {"probe_fault_owner_no_loss": True}},
+            "the old probe's EXIT record",
+            "An owner that never notices the loss of the view is a "
+            "FAIL.",
+        ),
+        (
+            "overflow-that-never-happens",
+            {"session_kwargs": {"probe_fault_overflow_never": True}},
+            "did not overflow",
+            "A queue that never overflows is a FAIL.",
+        ),
+        (
+            "owner-that-leaves-the-gui-on-the-screen",
+            {"session_kwargs": {"probe_fault_owner_screen_stays_gui": True}},
+            "the screen did not change from the GUI state",
+            "The terminal must come back, not just \"a changed screen\". "
+            "The owner scenario's \"before\" frame is the fault tool's "
+            "SOLID colour, so a changed screen would not prove that the "
+            "terminal is back. The killed hold client does not give the "
+            "display back here, so the screen keeps the fault colour: "
+            "the scenario must fail.",
+        ),
+    )
 
-        The old rule rejected only the fault's colour family, so a
-        DIFFERENT solid colour passed as the terminal.
+    def test_the_runner_rejects_every_fault_fixture(self) -> None:
+        """Every injected fault must be rejected with its own diagnostic.
+
+        One subTest per row of FAULT_FIXTURES: each row injects ONE
+        fault into the host simulation and asserts that the run FAILS
+        and that the reason carries the diagnostic of the check that
+        names the fault.  Each row's note records what that fixture
+        pins.
         """
-        factory, qmp = self._make({"probe_fault_terminal_red": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "solid colour")
-
-    def test_a_fatal_without_the_assert_report_is_rejected(self):
-        """A fatal that does not report the LVGL assertion is a FAIL.
-
-        The scenario must assert a POSITIVE fact (the assertion fired),
-        not the mere absence of an exit record: any crash would pass the
-        weaker check.
-        """
-        factory, qmp = self._make({"probe_fault_fatal_no_assert_report": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "lvgl_assert")
-
-    def test_a_wrong_pointer_position_is_rejected(self):
-        """A probe that reports the wrong pointer position is a FAIL.
-
-        The pointer path is otherwise unasserted end to end: the widget
-        state (the click counter) does not say WHERE the pointer was.
-
-        The needle is the POSITION report, not the word "pointer": a
-        "the state field 'pointer_x' changed" message would also match a
-        loose needle, and that failure is a symptom of a different
-        defect.  Only the runner's own position report proves that the
-        wrong position was detected where it must be.
-        """
-        factory, qmp = self._make({"probe_fault_pointer_wrong": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the probe reported the pointer at")
+        for name, make_kwargs, needle, _note in self.FAULT_FIXTURES:
+            with self.subTest(case=name):
+                factory, qmp = self._make(**make_kwargs)
+                ok, reasons = self._run(factory, qmp)
+                self.assertFalse(ok)
+                self._assert_failed(reasons, needle)
 
     # ── the runner negatives ──────────────────────────────────────
-
-    def test_probe_ready_is_only_a_command_echo(self):
-        """A command echo without a newline prompt is not a READY."""
-        factory, qmp = self._make({"probe_fault_no_ready": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "READY")
-
-    def test_marker_in_the_wrong_block(self):
-        """A /proc block without the PPid field is a FAIL."""
-        factory, qmp = self._make({"probe_fault_no_ppid": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "PPid")
-
-    def test_stale_nonce_is_rejected(self):
-        """A record with a foreign nonce is a protocol error."""
-        factory, qmp = self._make({"probe_fault_stale_nonce": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "nonce")
-
-    def test_missing_key_up_is_rejected(self):
-        """A key-up that never reaches the guest is a FAIL."""
-        factory, qmp = self._make({"probe_fault_drop_key_up": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "UP edge")
-
-    def test_qmp_error_is_rejected(self):
-        """A QMP error on input-send-event is a FAIL."""
-        factory, qmp = self._make(qmp_kwargs={"fail_input": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "QMP")
 
     def test_screenshot_mismatch_is_rejected(self):
         """A recovery screenshot that does not match is a FAIL."""
@@ -2227,20 +2434,6 @@ class GuiInputRunnerTests(unittest.TestCase):
         ok, reasons = self._run(factory, qmp)
         self.assertFalse(ok)
         self._assert_failed(reasons, "screen did not change")
-
-    def test_duplicate_or_out_of_order_phase_is_rejected(self):
-        """A record with a broken sequence is a protocol error."""
-        factory, qmp = self._make({"probe_fault_seq_gap": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "seq")
-
-    def test_silent_timeout_is_rejected(self):
-        """A probe that stops answering is a FAIL, never a silent PASS."""
-        factory, qmp = self._make({"probe_fault_silent": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "timeout")
 
     def test_one_smp_run_failing_does_not_merge_into_a_pass(self):
         """SMP 1 and SMP 2 are separate runs: one failure is a FAIL."""
@@ -2264,23 +2457,6 @@ class GuiInputRunnerTests(unittest.TestCase):
 
     # ── the additional failure fixtures ──────────────────────────
 
-    def test_sigint_seen_is_rejected(self):
-        """A probe that saw a SIGINT during the lease is a FAIL."""
-        factory, qmp = self._make({"probe_fault_sigint": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        # The specific diagnostic of the check *after* the Ctrl+C: the
-        # pre-check ("sigint_seen=1 before the Ctrl+C") must not be able
-        # to satisfy this fixture.
-        self._assert_failed(reasons, "SIGINT during the lease")
-
-    def test_probe_pid_change_is_rejected(self):
-        """A control answer from another process is a FAIL."""
-        factory, qmp = self._make({"probe_fault_pid_change": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "pid")
-
     def test_terminal_restart_is_rejected(self):
         """A terminal that restarted during the lease is a FAIL."""
         factory, qmp = self._make()
@@ -2301,38 +2477,6 @@ class GuiInputRunnerTests(unittest.TestCase):
             FakeProcessSession._status_block = original
         self.assertFalse(ok)
         self._assert_failed(reasons, "restarted")
-
-    def test_right_modifier_recognised_as_left_is_rejected(self):
-        """A right Shift that reports the left bit is a FAIL."""
-        factory, qmp = self._make({"probe_fault_right_is_left": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "modifiers")
-
-    def test_modifier_bit_not_cleared_after_up_is_rejected(self):
-        """A modifier bit that survives its UP is a FAIL."""
-        factory, qmp = self._make({"probe_fault_sticky_modifier": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        # The specific diagnostic of the check that rejects it: the UP
-        # edge must report exactly the expected modifier snapshot.
-        self._assert_failed(reasons, "UP edge reported modifiers")
-
-    def test_caps_flipping_again_on_a_repeated_make_is_rejected(self):
-        """A repeated Caps make must not flip the latch again."""
-        factory, qmp = self._make({"probe_fault_caps_reflip": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        # The specific diagnostic of the "the state must not change inside
-        # the settle window" check.
-        self._assert_failed(reasons, "the modifier snapshot changed")
-
-    def test_a_missing_control_answer_is_rejected(self):
-        """A control command that is only echoed is a FAIL."""
-        factory, qmp = self._make({"probe_fault_no_ack": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "control answer")
 
     # ── the budgets ───────────────────────────────────────────────
 
@@ -2539,13 +2683,6 @@ class GuiInputRunnerTests(unittest.TestCase):
                 if e["type"] == "key" and e["data"]["key"]["data"] == "ret"]
         self.assertTrue(rets, "the runner must press the Enter key")
 
-    def test_a_textarea_that_does_not_take_the_newline_is_rejected(self):
-        """A one-line textarea must not pass the multi-line step."""
-        factory, qmp = self._make({"probe_fault_no_multiline": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "multi-line edit")
-
     def test_the_multi_line_step_waits_for_the_newline_record(self):
         """The multi-line evidence is the record that CARRIES the newline.
 
@@ -2615,24 +2752,6 @@ class GuiInputRunnerTests(unittest.TestCase):
         factory, qmp = self._make()
         ok, reasons = self._run(factory, qmp)
         self.assertTrue(ok, self._reasons(reasons))
-
-    def test_a_control_character_in_the_one_line_textarea_is_rejected(self):
-        """The 3b check: the one-line textarea must hold no control character.
-
-        The fault makes the guest's TTY write a control character into the
-        one-line textarea during the Ctrl+C.  The run must fail AT the 3b
-        check -- not incidentally at some other comparison.
-        """
-        factory, qmp = self._make({"probe_fault_control_char": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        # The specific diagnostic of the 3b check (its own "what" string
-        # and its own message): the second, later check cannot satisfy it.
-        self._assert_failed(
-            reasons,
-            "after the Ctrl+C: the textarea holds the control character "
-            "0x01 at offset",
-        )
 
     def test_the_outcome_surfaces_the_skipped_records(self):
         """The dropped records are observable, not only kept.
@@ -2712,19 +2831,6 @@ class GuiInputRunnerTests(unittest.TestCase):
         # And the summary is bounded: the cap holds.
         self.assertLessEqual(summary.count("seq="), limit)
 
-    def test_a_transcript_writer_that_fails_is_reported(self):
-        """An error INSIDE the transcript writer must not be swallowed.
-
-        The runner tolerates a QMP client that has no transcript at all,
-        but an error inside the writer is a real failure: it must be
-        reported, never swallowed (a swallowed error would silently
-        disable the required evidence).
-        """
-        factory, qmp = self._make(qmp_kwargs={"fail_transcript": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the QMP transcript could not be enabled")
-
     def test_the_transcript_is_not_truncated_when_it_is_reopened(self):
         """Re-opening the transcript must not destroy the evidence.
 
@@ -2761,72 +2867,6 @@ class GuiInputRunnerTests(unittest.TestCase):
 
     # ── the load-bearing checks (M-1 / M-3) ────────────────────────
 
-    def test_a_wrong_physical_key_is_rejected(self):
-        """The native physical identity is load-bearing.
-
-        The runner matches the key edge on the reported physical key.  If
-        that check were dropped, a guest that reports the wrong identity
-        would pass the whole matrix.
-        """
-        factory, qmp = self._make({"probe_fault_wrong_physical_key": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "timeout")
-
-    def test_extra_textarea_content_is_rejected(self):
-        """The textarea comparison is EXACT: extra content is a FAIL.
-
-        A prefix comparison would accept the extra byte, so the exact
-        comparison must be the load-bearing one.
-        """
-        factory, qmp = self._make({"probe_fault_textarea_extra": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the textarea holds")
-
-    def test_a_wheel_that_leaks_into_the_click_counter_is_rejected(self):
-        """The wheel must not leak into the click counter.
-
-        The leak check compares every state field except the scroll
-        offset: if the wheel changed the click counter, the comparison
-        must catch it.  The click counter is the right target, because it
-        is the ONLY field the later checks compare RELATIVE to the value
-        they read before their own click -- so only the wheel's own
-        comparison can witness this leak.  (A focus or a textarea leak
-        would be caught by an EARLIER check instead: the click step
-        times out waiting for the click counter to advance, so the
-        fixture would never reach the wheel's own comparison.)
-        """
-        factory, qmp = self._make({"probe_fault_wheel_leak": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(
-            reasons, "the wheel: the state field 'click_count' changed")
-
-    def test_a_wheel_with_the_wrong_step_is_rejected(self):
-        """One detent must move the container by exactly 32 px.
-
-        The plan pins the vertical wheel step to 32 px, so a guest that
-        scrolls by any other distance must fail the run instead of being
-        reported as an observation.
-        """
-        factory, qmp = self._make({"probe_fault_wheel_wrong_step": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the wheel-down detent moved the scroll offset by")
-
-    def test_the_caps_latch_is_checked_against_the_guest(self):
-        """The Caps latch is verified against the GUEST's report.
-
-        The five guards that only compared the runner's own model with
-        itself are gone; this fixture pins the surviving check: the guest
-        must report the CAPS bit the runner asked for.
-        """
-        factory, qmp = self._make({"probe_fault_caps_no_flip": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "reported modifiers")
-
     def test_the_type_helpers_have_no_dead_parameter(self):
         """The typing helpers must not carry an unused parameter."""
         import inspect
@@ -2837,166 +2877,6 @@ class GuiInputRunnerTests(unittest.TestCase):
             )
             self.assertEqual(["self", "qcode"], params,
                              f"{name} must take only the key code")
-
-    # ── Task 12: the ten negative contracts ──────────────────────────
-    #
-    # Each fixture injects ONE fault into the host simulation and
-    # asserts that the runner REJECTS it with the SPECIFIC diagnostic of
-    # the check that names it.  A fixture that passed (or that failed
-    # for another reason) would prove nothing.
-
-    def test_the_second_gfx_client_must_report_the_acquired_marker(self):
-        """A second gfx client that never says 'acquired' is a FAIL."""
-        factory, qmp = self._make({"probe_fault_hold_no_acquired": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "never reported the acquired marker")
-
-    def test_the_guest_must_hold_the_input_when_it_is_killed(self):
-        """A guest that does not hold the input at the kill is a FAIL.
-
-        The held key's DOWN edge must reach the GUI: if the lease was
-        not held, the key went to the shell instead and the guest never
-        saw it.
-        """
-        factory, qmp = self._make({"probe_fault_no_lease": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "does not hold the input")
-
-    def test_a_fatal_that_returns_zero_is_rejected(self):
-        """A fatal that reports a clean exit is a FAIL."""
-        factory, qmp = self._make({"probe_fault_fatal_zero": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "must not report a clean exit")
-
-    def test_a_ps2_canary_that_never_answers_is_rejected(self):
-        """A screen that recovered but a dead keyboard is a FAIL."""
-        factory, qmp = self._make({"probe_fault_no_ps2_recovery": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "produced no output line of its own")
-
-    def test_a_held_key_that_is_never_released_is_rejected(self):
-        """A modifier that stayed held changes the canary's case."""
-        factory, qmp = self._make({"probe_fault_key_not_released": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "changed the letter case")
-
-    def test_a_canary_that_only_echoes_is_rejected(self):
-        """The command echo is not the canary's output."""
-        factory, qmp = self._make({"probe_fault_canary_echo_only": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "only the command echo")
-
-    def test_an_overflow_that_is_not_an_eoverflow_is_rejected(self):
-        """The overflow must carry the latched EOVERFLOW."""
-        factory, qmp = self._make({"probe_fault_overflow_wrong_errno": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "expected EOVERFLOW")
-
-    def test_a_control_answer_with_a_wrong_ctl_seq_is_rejected(self):
-        """The control answer must carry the ctl_seq of its command."""
-        factory, qmp = self._make({"probe_fault_owner_wrong_ctl_seq": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "carries ctl_seq=")
-
-    def test_a_second_owner_started_before_the_release_is_rejected(self):
-        """The second owner must not be started while the first holds on.
-
-        The old owner answers RELEASED but keeps the view, so the second
-        gfx client is refused with EBUSY: the handover never happened.
-        """
-        factory, qmp = self._make({"probe_fault_owner_still_holds": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "refused (EBUSY)")
-
-    def test_lost_batches_without_an_overflow_are_rejected(self):
-        """A burst that the guest never saw is not an overflow.
-
-        The upstream lost the batches: the guest's queue never filled
-        up, so there is no EOVERFLOW to report.  A successful QMP return
-        and the number of bytes sent are NOT the enqueue count.
-        """
-        factory, qmp = self._make({"probe_fault_overflow_dropped": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "did not overflow")
-
-    # ── Task 12: the added tripwires ────────────────────────────────
-    #
-    # Each of these faults models a behaviour that the runner's checks
-    # must catch.  Without a fixture, removing the corresponding check
-    # would go unnoticed, so every switch that the fake implements has
-    # one.
-
-    def test_a_leak_that_appears_after_the_lease_is_rejected(self):
-        """The post-lease leak check must have teeth.
-
-        The command typed during the lease reaches the shell AFTER the
-        lease ended, so the file exists when the lease is over.  The
-        in-lease check cannot see it (the file does not exist yet), so
-        only the post-lease check can catch it.
-        """
-        factory, qmp = self._make({"probe_fault_leak_after_lease": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "after the lease ended")
-
-    def test_a_second_client_that_acquires_is_rejected(self):
-        """The exclusivity must hold while the owner holds the view."""
-        factory, qmp = self._make({"probe_fault_owner_no_ebusy": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the exclusivity is broken")
-
-    def test_an_unanswered_release_is_rejected(self):
-        """A RELEASE_VIEW that is never answered is a FAIL."""
-        factory, qmp = self._make({"probe_fault_owner_no_release": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the RELEASE_VIEW control answer")
-
-    def test_an_owner_close_that_releases_the_new_view_is_rejected(self):
-        """The old owner's close must not release the new view."""
-        factory, qmp = self._make({"probe_fault_owner_close_releases": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "died when the old probe closed")
-
-    def test_an_owner_that_never_detects_the_loss_is_rejected(self):
-        """An owner that never notices the loss of the view is a FAIL."""
-        factory, qmp = self._make({"probe_fault_owner_no_loss": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the old probe's EXIT record")
-
-    def test_an_overflow_that_never_happens_is_rejected(self):
-        """A queue that never overflows is a FAIL."""
-        factory, qmp = self._make({"probe_fault_overflow_never": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "did not overflow")
-
-    def test_an_owner_that_leaves_the_gui_on_the_screen_is_rejected(self):
-        """The terminal must come back, not just "a changed screen".
-
-        The owner scenario's "before" frame is the fault tool's SOLID
-        colour, so a changed screen would not prove that the terminal is
-        back.  The killed hold client does not give the display back
-        here, so the screen keeps the fault colour: the scenario must
-        fail.
-        """
-        factory, qmp = self._make({"probe_fault_owner_screen_stays_gui": True})
-        ok, reasons = self._run(factory, qmp)
-        self.assertFalse(ok)
-        self._assert_failed(reasons, "the screen did not change from the GUI state")
 
     # ── the budget import failure (M-5) ────────────────────────────
 

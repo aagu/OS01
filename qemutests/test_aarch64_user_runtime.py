@@ -222,30 +222,40 @@ class MapSharedRuntimeTests(unittest.TestCase):
         self.assertTrue(ok, errors)
         self.assertEqual(errors, [])
 
-    def test_map_shared_missing_pass_fails(self):
-        text = _good_map_shared_trace().replace("test_map_shared: PASS\n", "")
-        ok, errors = runner.parse_map_shared_evidence(text)
-        self.assertFalse(ok)
-        self.assertTrue(any("test_map_shared: PASS" in e for e in errors), errors)
+    def test_broken_map_shared_evidence_fails(self):
+        """Every broken map-shared trace must be rejected.
 
-    def test_map_shared_duplicate_pass_fails(self):
-        text = _good_map_shared_trace().replace(
-            "# exit\n",
-            "test_map_shared: PASS\n# exit\n",
-        )
-        ok, errors = runner.parse_map_shared_evidence(text)
-        self.assertFalse(ok)
-        self.assertTrue(any("duplicate" in e for e in errors), errors)
+        One subTest per broken shape:
 
-    def test_map_shared_fail_line_fails(self):
-        text = _good_map_shared_trace().replace(
-            "test_map_shared: PASS\n",
-            "test_map_shared: FAIL p1-uaccess-visible\n",
-        )
-        ok, errors = runner.parse_map_shared_evidence(text)
-        self.assertFalse(ok)
-        self.assertTrue(
-            any("FAIL line observed" in e for e in errors), errors)
+        * the "test_map_shared: PASS" line is missing;
+        * the PASS line is duplicated;
+        * the PASS line is replaced by a FAIL line;
+        * the shell prompt is not respawned after the probe;
+        * the boot evidence (init-created pid=1) is missing.
+        """
+        cases = [
+            ("missing-pass", "test_map_shared: PASS\n", "", -1,
+             ("test_map_shared: PASS",)),
+            ("duplicate-pass", "# exit\n", "test_map_shared: PASS\n# exit\n",
+             -1, ("duplicate",)),
+            ("fail-line", "test_map_shared: PASS\n",
+             "test_map_shared: FAIL p1-uaccess-visible\n", -1,
+             ("FAIL line observed",)),
+            ("respawn-required",
+             "BusyBox v1.36.1 (2026-11-22 00:00:00 CST) built-in shell (ash)\n"
+             "# ",
+             "", -1, ("respawn",)),
+            ("boot-evidence-required", "init-created pid=1\n", "", -1,
+             ("pid 1", "init-created")),
+        ]
+        for name, old, new, count, expected in cases:
+            with self.subTest(case=name):
+                text = _good_map_shared_trace().replace(old, new, count)
+                ok, errors = runner.parse_map_shared_evidence(text)
+                self.assertFalse(ok)
+                self.assertTrue(
+                    any(any(sub in e for sub in expected) for e in errors),
+                    errors)
 
     def test_map_shared_command_echo_only_fails(self):
         # The shell echo of the typed command is NOT evidence: a trace
@@ -271,22 +281,6 @@ class MapSharedRuntimeTests(unittest.TestCase):
         ok, errors = runner.parse_map_shared_evidence(text)
         self.assertFalse(ok)
         self.assertTrue(any("prompt" in e for e in errors), errors)
-
-    def test_map_shared_respawn_required(self):
-        text = _good_map_shared_trace().replace(
-            "BusyBox v1.36.1 (2026-11-22 00:00:00 CST) built-in shell (ash)\n# ",
-            "",
-        )
-        ok, errors = runner.parse_map_shared_evidence(text)
-        self.assertFalse(ok)
-        self.assertTrue(any("respawn" in e for e in errors), errors)
-
-    def test_map_shared_boot_evidence_required(self):
-        text = _good_map_shared_trace().replace("init-created pid=1\n", "")
-        ok, errors = runner.parse_map_shared_evidence(text)
-        self.assertFalse(ok)
-        self.assertTrue(any("pid 1" in e or "init-created" in e
-                            for e in errors), errors)
 
     def test_map_shared_runs_on_two_cpus(self):
         self.assertEqual(runner.boot_cpus_for("map-shared"), 2)
@@ -448,10 +442,30 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
         ok, errors = runner.parse_user_runtime_evidence(text, "migration")
         self.assertFalse(ok)
 
-    def test_migration_wrong_direction_fails(self):
-        text = _good_migration_trace().replace("src=0 dst=1", "src=1 dst=0")
-        ok, errors = runner.parse_user_runtime_evidence(text, "migration")
-        self.assertFalse(ok)
+    def test_broken_migration_trace_fails(self):
+        """Every broken migration trace must be rejected.
+
+        One subTest per broken shape:
+
+        * the migration runs in the wrong direction;
+        * an SGI is taken inside the idle window;
+        * the software uaccess path is used instead of the hardware fault;
+        * the migrated data does not match.
+        """
+        cases = [
+            ("wrong-direction", "src=0 dst=1", "src=1 dst=0", -1),
+            ("sgi-in-idle-window",
+             "kind=idle_take cpu=1 sgi=0", "kind=idle_take cpu=1 sgi=1", -1),
+            ("software-uaccess-instead-of-hw-fault",
+             "ec=0x24 fsc=0xf", "ec=0x15 fsc=0x0", -1),
+            ("data-mismatch", "data=0x3333", "data=0x1111", 1),
+        ]
+        for name, old, new, count in cases:
+            with self.subTest(case=name):
+                text = _good_migration_trace().replace(old, new, count)
+                ok, errors = runner.parse_user_runtime_evidence(
+                    text, "migration")
+                self.assertFalse(ok)
 
     def test_migration_pa_or_tag_mismatch_fails(self):
         text = _good_migration_trace().replace(
@@ -464,14 +478,6 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
         text_tag0 = _good_migration_trace().replace("asid=2", "asid=0")
         ok2, _ = runner.parse_user_runtime_evidence(text_tag0, "migration")
         self.assertFalse(ok2)
-
-    def test_migration_sgi_in_idle_window_fails(self):
-        text = _good_migration_trace().replace(
-            "kind=idle_take cpu=1 sgi=0",
-            "kind=idle_take cpu=1 sgi=1",
-        )
-        ok, errors = runner.parse_user_runtime_evidence(text, "migration")
-        self.assertFalse(ok)
 
     def test_migration_delayed_tlbi_or_full_flush_fails(self):
         lines = _good_migration_trace().splitlines()
@@ -486,22 +492,12 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
         ok2, _ = runner.parse_user_runtime_evidence("\n".join(lines2) + "\n", "migration")
         self.assertFalse(ok2)
 
-    def test_migration_software_uaccess_instead_of_hw_fault_fails(self):
-        text = _good_migration_trace().replace("ec=0x24 fsc=0xf", "ec=0x15 fsc=0x0")
-        ok, _ = runner.parse_user_runtime_evidence(text, "migration")
-        self.assertFalse(ok)
-
     def test_migration_pass_before_final_fails(self):
         lines = _good_migration_trace().splitlines()
         i_fin = next(i for i, l in enumerate(lines) if "kind=final" in l)
         i_pass = next(i for i, l in enumerate(lines) if "PASS case=migration" in l)
         lines[i_fin], lines[i_pass] = lines[i_pass], lines[i_fin]
         ok, _ = runner.parse_user_runtime_evidence("\n".join(lines) + "\n", "migration")
-        self.assertFalse(ok)
-
-    def test_migration_data_mismatch_fails(self):
-        text = _good_migration_trace().replace("data=0x3333", "data=0x1111", 1)
-        ok, _ = runner.parse_user_runtime_evidence(text, "migration")
         self.assertFalse(ok)
 
     def test_product_audit_forbids_mig_prefixes(self):

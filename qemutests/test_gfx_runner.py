@@ -272,93 +272,69 @@ class GfxRunnerShellFlowTests(unittest.TestCase):
         finally:
             tester.cleanup()
 
-    def test_gfx_suite_rejects_missing_tetris_marker(self) -> None:
-        """gfx marker present but no [TETRIS] SMOKE PASS → test_gfx
-        returns False and stops before the terminal/desktop stages.
+    def test_gfx_suite_rejects_missing_stage_marker(self) -> None:
+        """Every gfx-suite stage marker is required, in sequence.
 
-        This pins the gfx→tetris→terminal→desktop sequence: the
-        runner must not declare PASS when the tetris smoke step
-        fails to print its marker, regardless of any later markers
-        in the log.
+        One subTest per missing stage marker:
+
+        * ``gfx_suite_rejects_missing_tetris_marker`` — the gfx marker
+          is present but no [TETRIS] SMOKE PASS: the runner must stop
+          before the terminal/desktop stages and must not declare PASS
+          when the tetris smoke step fails to print its marker,
+          regardless of any later markers in the log;
+        * ``gfx_suite_rejects_missing_terminal_marker`` — gfx and
+          tetris markers are present but no [TERM SCREEN TEST] PASS: the
+          terminal stage is a separate visual-screen E2E binary
+          (``/bin/test_terminal_screen``), so a silent regression to
+          the older two-stage suite must not be accepted;
+        * ``gfx_suite_rejects_missing_desktop_marker`` — gfx, tetris
+          and terminal markers are present but no [DESKTOP] SMOKE PASS:
+          the desktop stage is the final visual E2E, so a regression
+          that lets the suite pass after the terminal step would mask a
+          real desktop failure.
         """
-
-        tester = self._make_tester()
-        # gfx PASS is present, tetris marker is NOT — the runner
-        # should fail at step B.
-        self._stage_chunks(
-            b"OS01 boot ... done\n"
-            b"login: root\n"
-            b"# "
-            b"OS01-PIE-APPLET-OK\n"
-            b"[GFX TEST] PASS\n"
-            b"[TERM SCREEN TEST] PASS\n"
-            b"[DESKTOP] SMOKE PASS\n",
-        )
-        try:
-            tester.start_qemu(serial_stdio=True)
-            ok = self.runner_mod.test_gfx(tester)
-            self.assertFalse(ok)
-            # Verify the runner typed /bin/tetris smoke before failing.
-            self.assertIn("/bin/tetris smoke", tester.process.sent_text())
-        finally:
-            tester.cleanup()
-
-    def test_gfx_suite_rejects_missing_terminal_marker(self) -> None:
-        """gfx + tetris markers present but no [TERM SCREEN TEST] PASS
-        → test_gfx returns False.
-
-        The terminal stage is a separate visual-screen E2E binary
-        (``/bin/test_terminal_screen``); this fixture pins that the
-        runner treats its marker as required and does not accept a
-        silent regression to the older two-stage suite.
-        """
-
-        tester = self._make_tester()
-        # gfx + tetris PASS, but no terminal marker.
-        self._stage_chunks(
-            b"OS01 boot ... done\n"
-            b"login: root\n"
-            b"# "
-            b"OS01-PIE-APPLET-OK\n"
-            b"[GFX TEST] PASS\n"
-            b"[TETRIS] SMOKE PASS\n"
-            b"[DESKTOP] SMOKE PASS\n",
-        )
-        try:
-            tester.start_qemu(serial_stdio=True)
-            ok = self.runner_mod.test_gfx(tester)
-            self.assertFalse(ok)
-            self.assertIn(
-                "/bin/test_terminal_screen", tester.process.sent_text())
-        finally:
-            tester.cleanup()
-
-    def test_gfx_suite_rejects_missing_desktop_marker(self) -> None:
-        """gfx + tetris + terminal markers present but no
-        [DESKTOP] SMOKE PASS → test_gfx returns False.
-
-        The desktop stage is the final visual E2E in the gfx suite;
-        a regression that lets the suite pass after the terminal
-        step would mask a real desktop failure.
-        """
-
-        tester = self._make_tester()
-        self._stage_chunks(
-            b"OS01 boot ... done\n"
-            b"login: root\n"
-            b"# "
-            b"OS01-PIE-APPLET-OK\n"
-            b"[GFX TEST] PASS\n"
-            b"[TETRIS] SMOKE PASS\n"
-            b"[TERM SCREEN TEST] PASS\n",
-        )
-        try:
-            tester.start_qemu(serial_stdio=True)
-            ok = self.runner_mod.test_gfx(tester)
-            self.assertFalse(ok)
-            self.assertIn("/bin/desktop smoke", tester.process.sent_text())
-        finally:
-            tester.cleanup()
+        cases = [
+            ("gfx_suite_rejects_missing_tetris_marker",
+             b"OS01 boot ... done\n"
+             b"login: root\n"
+             b"# "
+             b"OS01-PIE-APPLET-OK\n"
+             b"[GFX TEST] PASS\n"
+             b"[TERM SCREEN TEST] PASS\n"
+             b"[DESKTOP] SMOKE PASS\n",
+             "/bin/tetris smoke"),
+            ("gfx_suite_rejects_missing_terminal_marker",
+             b"OS01 boot ... done\n"
+             b"login: root\n"
+             b"# "
+             b"OS01-PIE-APPLET-OK\n"
+             b"[GFX TEST] PASS\n"
+             b"[TETRIS] SMOKE PASS\n"
+             b"[DESKTOP] SMOKE PASS\n",
+             "/bin/test_terminal_screen"),
+            ("gfx_suite_rejects_missing_desktop_marker",
+             b"OS01 boot ... done\n"
+             b"login: root\n"
+             b"# "
+             b"OS01-PIE-APPLET-OK\n"
+             b"[GFX TEST] PASS\n"
+             b"[TETRIS] SMOKE PASS\n"
+             b"[TERM SCREEN TEST] PASS\n",
+             "/bin/desktop smoke"),
+        ]
+        for name, chunks, expected_cmd in cases:
+            with self.subTest(case=name):
+                tester = self._make_tester()
+                self._stage_chunks(chunks)
+                try:
+                    tester.start_qemu(serial_stdio=True)
+                    ok = self.runner_mod.test_gfx(tester)
+                    self.assertFalse(ok)
+                    # The runner must have typed the failing stage's
+                    # command before it gave up.
+                    self.assertIn(expected_cmd, tester.process.sent_text())
+                finally:
+                    tester.cleanup()
 
     def test_run_test_dispatches_gfx_suite(self) -> None:
         """``python3 run_test.py gfx`` routes to test_gfx()."""

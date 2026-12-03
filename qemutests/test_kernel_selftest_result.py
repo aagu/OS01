@@ -90,14 +90,26 @@ class KernelSelftestResult(unittest.TestCase):
     def test_boot_success_cannot_hide_stalled_task_tests(self):
         self.assertTrue(failures(COMPLETE.replace('[selftest] task tests done', '')))
 
-    def test_late_crash_after_passing_markers_is_failure(self):
-        self.assertTrue(failures(COMPLETE + 'do_general_protection(13),ERROR_CODE:0'))
+    def test_late_failures_are_detected(self):
+        """Every late failure signal must be reported by `failures`.
 
-    def test_interleaved_failure_is_not_lost(self):
-        self.assertTrue(failures(COMPLETE + '\n# FAIL (no slot interaction)'))
+        One subTest per late failure shape:
 
-    def test_later_failure_summary_cannot_be_hidden(self):
-        self.assertTrue(failures(COMPLETE + '[selftest] 2 total: 1 passed, 1 failed'))
+        * a crash after the passing markers;
+        * an interleaved failure comment;
+        * a later failure summary.
+        """
+        cases = [
+            ("late-crash-after-passing-markers",
+             "do_general_protection(13),ERROR_CODE:0"),
+            ("interleaved-failure",
+             "\n# FAIL (no slot interaction)"),
+            ("later-failure-summary",
+             "[selftest] 2 total: 1 passed, 1 failed"),
+        ]
+        for name, suffix in cases:
+            with self.subTest(case=name):
+                self.assertTrue(failures(COMPLETE + suffix))
 
     def test_summary_must_count_every_test(self):
         self.assertTrue(failures(COMPLETE.replace('31 passed', '30 passed')))
@@ -230,43 +242,49 @@ class KernelSelftestRunnerTests(unittest.TestCase):
 
     # ── negative: boot summary passes, task marker absent ───────
 
-    def test_missing_task_marker_fails(self) -> None:
-        chunks = [c for c in GOOD_LOG if b"task tests done" not in c
-                  and b"mutex_basic" not in c]
-        rc = self._run(chunks)
-        self.assertEqual(rc, 1)
+    # ── negative: runner must reject a broken run -----------------
 
-    # ── negative: a scheduled task reports failure ──────────────
+    def test_runner_failures_return_one(self) -> None:
+        """Every failing runner scenario must exit with status 1.
 
-    def test_task_failure_marker_fails(self) -> None:
-        # A scheduled (late) case reports failure through the protocol-v1
-        # FAIL record.  (Before Task 9 this staged a legacy
-        # ``[selftest] mutex_basic... FAIL`` diagnostic; the runner now
-        # carries the failure in the v1 record instead — same assertion,
-        # same behaviour, v1 evidence.)
-        chunks = [
-            b"[selftest] running built-in tests...\n",
-            b"[TEST] START v=1 suite=kernel-selftest expected=2\n",
-            b"[TEST] SELECT deep_copy_argv_empty required=1\n",
-            b"[TEST] SELECT mutex_basic required=1\n",
-            b"[TEST] BEGIN deep_copy_argv_empty\n",
-            b"[TEST] PASS deep_copy_argv_empty\n",
-            b"[selftest] done\n",
-            b"[TEST] BEGIN mutex_basic\n",
-            b"[TEST] FAIL mutex_basic reason=assertion_failure\n",
-            b"[TEST] END suite=kernel-selftest total=2 passed=1 failed=1 skipped=0\n",
-            b"[selftest] task tests done\n",
+        One subTest per scenario:
+
+        * the boot summary passes but the task marker is absent;
+        * a scheduled (late) case reports failure through the protocol-v1
+          FAIL record.  (Before Task 9 this staged a legacy
+          ``[selftest] mutex_basic... FAIL`` diagnostic; the runner now
+          carries the failure in the v1 record instead — same assertion,
+          same behaviour, v1 evidence.);
+        * QEMU produced neither a boot summary nor the markers, then died.
+        """
+        cases = [
+            ("missing-task-marker",
+             [c for c in GOOD_LOG if b"task tests done" not in c
+              and b"mutex_basic" not in c],
+             {}),
+            ("task-failure-marker",
+             [
+                 b"[selftest] running built-in tests...\n",
+                 b"[TEST] START v=1 suite=kernel-selftest expected=2\n",
+                 b"[TEST] SELECT deep_copy_argv_empty required=1\n",
+                 b"[TEST] SELECT mutex_basic required=1\n",
+                 b"[TEST] BEGIN deep_copy_argv_empty\n",
+                 b"[TEST] PASS deep_copy_argv_empty\n",
+                 b"[selftest] done\n",
+                 b"[TEST] BEGIN mutex_basic\n",
+                 b"[TEST] FAIL mutex_basic reason=assertion_failure\n",
+                 b"[TEST] END suite=kernel-selftest total=2 passed=1 failed=1 skipped=0\n",
+                 b"[selftest] task tests done\n",
+             ],
+             {}),
+            ("early-qemu-exit",
+             [b"random junk\n", b"more junk\n"],
+             {"returncode": 1, "mark_exited": True}),
         ]
-        rc = self._run(chunks)
-        self.assertEqual(rc, 1)
-
-    # ── negative: QEMU exits early ──────────────────────────────
-
-    def test_early_qemu_exit_fails(self) -> None:
-        # QEMU produced neither a boot summary nor the markers, then died.
-        chunks = [b"random junk\n", b"more junk\n"]
-        rc = self._run(chunks, returncode=1, mark_exited=True)
-        self.assertEqual(rc, 1)
+        for name, chunks, kwargs in cases:
+            with self.subTest(case=name):
+                rc = self._run(chunks, **kwargs)
+                self.assertEqual(rc, 1)
 
     # ── negative: panic after the summary (1s window) ───────────
 
@@ -541,19 +559,43 @@ class KernelSelftestRunnerGateTests(unittest.TestCase):
             cpu=4, memory="512M", timeout_s=timeout_s, session_factory=wrap,
         )
 
-    def test_valid_v1_trace_passes(self) -> None:
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty", "uaccess",
-                                         "msr_safe", "x86_intr"],
-                                        ["mutex_basic"]))
-        self.assertEqual(rc, 0)
+    def test_runner_gate_accepts_and_rejects_v1_traces(self) -> None:
+        """The runner gate must accept only a complete protocol-v1 trace.
 
-    def test_v1_trace_without_legacy_summary_passes(self) -> None:
-        # The historical `[selftest] N total: ...` boot summary is a
-        # diagnostic now, not a gate: a run that emits only v1 must pass.
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty", "uaccess",
-                                         "msr_safe", "x86_intr"],
-                                        ["mutex_basic"], summary=False))
-        self.assertEqual(rc, 0)
+        One subTest per trace shape:
+
+        * a valid v1 trace passes (exit 0);
+        * a valid v1 trace without the legacy `[selftest] N total: ...`
+          boot summary also passes — the summary is a diagnostic now, not
+          a gate: a run that emits only v1 must pass;
+        * a scheduled case that never terminates cannot produce END; the
+          boot summary alone must not pass the run;
+        * the late case hangs: no END *and* no `task tests done` marker;
+        * the v1 FAIL record is the only failure signal (the legacy
+          summary still reports success);
+        * a *fully valid* protocol-v1 trace that lacks the
+          uaccess/msr_safe selection and the recovery marker must fail:
+          the real x86 gate passes require_intr_dispatch=True
+          (intr-dispatch Task 6).
+        """
+        valid = ["deep_copy_argv_empty", "uaccess", "msr_safe", "x86_intr"]
+        cases = [
+            ("valid-v1-trace-passes", valid, ["mutex_basic"], {}, 0),
+            ("v1-trace-without-legacy-summary-passes", valid,
+             ["mutex_basic"], {"summary": False}, 0),
+            ("missing-end", ["deep_copy_argv_empty"], ["mutex_basic"],
+             {"end": False}, 1),
+            ("scheduled-hang-missing-task-marker", ["deep_copy_argv_empty"],
+             ["mutex_basic"], {"end": False, "task_marker": False}, 1),
+            ("failed-scheduled-case", ["deep_copy_argv_empty"],
+             ["mutex_basic"], {"failed": ["mutex_basic"]}, 1),
+            ("valid-v1-trace-without-intr-dispatch-evidence",
+             ["deep_copy_argv_empty"], ["mutex_basic"], {}, 1),
+        ]
+        for name, early, late, kwargs, expected in cases:
+            with self.subTest(case=name):
+                rc = self._run(_kernel_v1_trace(early, late, **kwargs))
+                self.assertEqual(rc, expected)
 
     def test_legacy_only_log_is_rejected(self) -> None:
         # A *complete* legacy log (boot summary + markers, no v1) used to
@@ -566,34 +608,12 @@ class KernelSelftestRunnerGateTests(unittest.TestCase):
         ]
         self.assertEqual(self._run(chunks), 1)
 
-    def test_missing_end_rejected(self) -> None:
-        # A scheduled case that never terminates cannot produce END; the
-        # boot summary alone must not pass the run.
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty"],
-                                        ["mutex_basic"], end=False))
-        self.assertEqual(rc, 1)
-
-    def test_scheduled_hang_missing_task_marker_rejected(self) -> None:
-        # The late case hangs: no END *and* no `task tests done` marker.
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty"],
-                                        ["mutex_basic"], end=False,
-                                        task_marker=False))
-        self.assertEqual(rc, 1)
-
     def test_duplicate_late_id_rejected(self) -> None:
         # A scheduled case declared twice is a duplicate SELECT.
         chunks = _kernel_v1_trace(["deep_copy_argv_empty"], ["mutex_basic"])
         sel = b"[TEST] SELECT mutex_basic required=1\n"
         chunks.insert(chunks.index(sel), sel)
         self.assertEqual(self._run(chunks), 1)
-
-    def test_failed_scheduled_case_rejected(self) -> None:
-        # The v1 FAIL record is the only failure signal (the legacy
-        # summary still reports success).
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty"],
-                                        ["mutex_basic"],
-                                        failed=["mutex_basic"]))
-        self.assertEqual(rc, 1)
 
     def test_extra_legacy_fail_word_does_not_fail_a_valid_run(self) -> None:
         # Review Focus: a bare "FAIL" in a diagnostic (not a v1 record)
@@ -604,14 +624,6 @@ class KernelSelftestRunnerGateTests(unittest.TestCase):
         self.assertEqual(self._run(chunks), 0)
 
     # ── Task 6: the runner enforces the intr-dispatch evidence ──
-
-    def test_valid_v1_trace_without_intr_dispatch_evidence_rejected(self) -> None:
-        # A *fully valid* protocol-v1 trace that lacks the uaccess/msr_safe
-        # selection and the recovery marker must fail: the real x86 gate
-        # passes require_intr_dispatch=True (intr-dispatch Task 6).
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty"],
-                                        ["mutex_basic"]))
-        self.assertEqual(rc, 1)
 
     def test_marker_straddling_stream_chunks_is_still_found_once(self) -> None:
         # The production runner reads the log in streaming chunks; the
@@ -971,16 +983,28 @@ class KernelSelftestIntrDispatchGateTests(unittest.TestCase):
         self.assertTrue(errors)
         self.assertTrue(any("marker" in e for e in errors), errors)
 
-    def test_duplicated_marker_fails(self):
-        errors = self._gate(self._trace(marker_count=2))
-        self.assertTrue(any("exactly once" in e for e in errors), errors)
+    def test_broken_intr_dispatch_marker_is_reported(self):
+        """Every broken intr-dispatch marker must be reported by the gate.
 
-    def test_marker_in_wrong_case_fails(self):
-        # Emitted between msr_safe's BEGIN and PASS — outside the uaccess
-        # interval, so the gate must reject it even though it appears
-        # exactly once in a fully passing trace.
-        errors = self._gate(self._trace(marker_case="msr_safe"))
-        self.assertTrue(any("uaccess" in e for e in errors), errors)
+        One subTest per broken shape:
+
+        * a duplicated marker — it must appear exactly once;
+        * a marker emitted between msr_safe's BEGIN and PASS — outside
+          the uaccess interval, so the gate must reject it even though it
+          appears exactly once in a fully passing trace;
+        * a uaccess case that fails instead of passing.
+        """
+        cases = [
+            ("duplicated-marker", {"marker_count": 2}, "exactly once"),
+            ("marker-in-wrong-case", {"marker_case": "msr_safe"}, "uaccess"),
+            ("uaccess-fail-terminal",
+             {"uaccess_pass": False, "marker_count": 0}, "uaccess"),
+        ]
+        for name, kwargs, expected_substring in cases:
+            with self.subTest(case=name):
+                errors = self._gate(self._trace(**kwargs))
+                self.assertTrue(any(expected_substring in e for e in errors),
+                                errors)
 
     def test_marker_with_wrong_letter_case_fails(self):
         # The marker is matched case-sensitively: a mangled letter case
@@ -1037,10 +1061,6 @@ class KernelSelftestIntrDispatchGateTests(unittest.TestCase):
         errors = self._gate(chunks)
         self.assertTrue(any("SELECT" in e or "uaccess" in e
                             for e in errors), errors)
-
-    def test_uaccess_fail_terminal_fails(self):
-        errors = self._gate(self._trace(uaccess_pass=False, marker_count=0))
-        self.assertTrue(any("uaccess" in e for e in errors), errors)
 
     def test_missing_end_fails(self):
         errors = self._gate(self._trace(end=False))

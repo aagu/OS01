@@ -94,59 +94,55 @@ class CIArtifactContractTests(unittest.TestCase):
             )
         self.assertIn("size mismatch", str(ctx.exception))
 
-    def test_verify_commit_mismatch(self) -> None:
-        ci_artifact.create_manifest(
-            image_path=self.image,
-            profile="x86_64-clang",
-            variant="normal",
-            commit="commit_AAA",
-            output_path=self.manifest,
-        )
-        with self.assertRaises(ci_artifact.ArtifactVerificationError) as ctx:
-            ci_artifact.verify_artifact(
-                manifest_path=self.manifest,
-                image_path=self.image,
-                expected_commit="commit_BBB",
-                expected_profile="x86_64-clang",
-                expected_variant="normal",
-            )
-        self.assertIn("commit mismatch", str(ctx.exception))
+    def test_verify_identity_mismatches(self) -> None:
+        """A manifest whose identity fields differ must be rejected.
 
-    def test_verify_profile_mismatch(self) -> None:
-        ci_artifact.create_manifest(
-            image_path=self.image,
-            profile="x86_64-clang",
-            variant="normal",
-            commit="abcdef1234567890",
-            output_path=self.manifest,
-        )
-        with self.assertRaises(ci_artifact.ArtifactVerificationError) as ctx:
-            ci_artifact.verify_artifact(
-                manifest_path=self.manifest,
-                image_path=self.image,
-                expected_commit="abcdef1234567890",
-                expected_profile="aarch64-clang",
-                expected_variant="normal",
-            )
-        self.assertIn("profile mismatch", str(ctx.exception))
+        One subTest per mismatched field:
 
-    def test_verify_variant_mismatch(self) -> None:
-        ci_artifact.create_manifest(
-            image_path=self.image,
-            profile="x86_64-clang",
-            variant="normal",
-            commit="abcdef1234567890",
-            output_path=self.manifest,
-        )
-        with self.assertRaises(ci_artifact.ArtifactVerificationError) as ctx:
-            ci_artifact.verify_artifact(
-                manifest_path=self.manifest,
-                image_path=self.image,
-                expected_commit="abcdef1234567890",
-                expected_profile="x86_64-clang",
-                expected_variant="systest",
-            )
-        self.assertIn("variant mismatch", str(ctx.exception))
+        * ``verify_commit_mismatch`` — the manifest was built from
+          another commit;
+        * ``verify_profile_mismatch`` — the manifest was built for
+          another profile;
+        * ``verify_variant_mismatch`` — the manifest was built for
+          another variant.
+        """
+        cases = [
+            ("verify_commit_mismatch",
+             {"commit": "commit_AAA"},
+             {"expected_commit": "commit_BBB"},
+             "commit mismatch"),
+            ("verify_profile_mismatch",
+             {},
+             {"expected_profile": "aarch64-clang"},
+             "profile mismatch"),
+            ("verify_variant_mismatch",
+             {},
+             {"expected_variant": "systest"},
+             "variant mismatch"),
+        ]
+        for name, manifest_overrides, expect_overrides, needle in cases:
+            with self.subTest(case=name):
+                manifest_args = dict(
+                    image_path=self.image,
+                    profile="x86_64-clang",
+                    variant="normal",
+                    commit="abcdef1234567890",
+                    output_path=self.manifest,
+                )
+                manifest_args.update(manifest_overrides)
+                ci_artifact.create_manifest(**manifest_args)
+                verify_args = dict(
+                    manifest_path=self.manifest,
+                    image_path=self.image,
+                    expected_commit="abcdef1234567890",
+                    expected_profile="x86_64-clang",
+                    expected_variant="normal",
+                )
+                verify_args.update(expect_overrides)
+                with self.assertRaises(
+                        ci_artifact.ArtifactVerificationError) as ctx:
+                    ci_artifact.verify_artifact(**verify_args)
+                self.assertIn(needle, str(ctx.exception))
 
     def test_verify_missing_manifest(self) -> None:
         missing_manifest = self.dir / "nonexistent.json"
