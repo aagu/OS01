@@ -24,6 +24,8 @@
     - 新增公共工具 `qemutests/kernel_build_probe.py`（`@os01-test` manifest）：`kernel_compile_argv()`（干跑取真实构建命令）、`compile_probe()`（用真实旗标编译探针 TU，支持 `replace=` 做差分编译）、`ObjectFacts`（调用图 / 数据引用图 / 有效偏移 / 助记符序列）、`probe_constants()`（把布局常量编译成目标文件里的常量）。
   - **顺带修掉一个被旧文本钉掩盖的真实构建缺口**：`mk/profiles/aarch64-clang.mk:139` 的 BOOT-2 闸门用 `findstring X86_BOOT_IRQ_TIME_TEST=1` 匹配**字面量 `=1`**，而真实选择器经 `mk/project.mk` 产生的是 `-DX86_BOOT_IRQ_TIME_TEST=<case>`——闸门**从未生效**，`make PROFILE=aarch64-clang X86_BOOT_IRQ_TIME_TEST=force-rtc` 一直被放行。改为匹配宏名（与同文件 `BOOT_FAILURE_CASE` 的写法一致）后：aarch64 + x86-only 选择器**被拒**（报 `x86-only`）、aarch64 正常构建与 x86_64 带选择器构建**均不受影响**。同时把该用例从**空过**（它此前因 `print-run-paths` 在 aarch64 profile 下不可达而「因为无关错误而通过」）改为断言闸门**自己的**报错文本。
 
+- test(harness): **修掉上一批遗留的一处陈旧计数**：`qemutests/test_bridge_export.py` 断言 legacy bridge 的 `host_test` 条目数为 227，而 `31624ef9` 删掉整个 `test_gic_marker_lines` host 用例后该数已是 226（测试未同步）——本轮全量 `make test-harness` 暴露，改为 226 并注明删除原因。
+
 ---
 
 ## 2026-12-02
