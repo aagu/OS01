@@ -1,68 +1,60 @@
 # 静态审计处置表 (Audit Dispositions)
 
-本文档依据 [`docs/testing/testing-policy.md`](testing-policy.md) 第 7 节「断言分层与源码断言治理」与「最弱充分断言」原则，对全量 14 项静态审计（以及相关源码扫描测试）逐项登记处置结论（`替换` / `豁免` / `降级`）、技术依据及 `config/assertion-exemptions.json` 中的对应豁免条目。用户按批次评审推进。
+本文档依据 [`docs/testing/testing-policy.md`](testing-policy.md) 第 7 节「断言分层与源码断言治理」与「最弱充分断言」原则，登记**当前生效**的处置结论：每个静态审计 / 源码扫描测试用什么证据证明自己的不变量，以及它在 `config/assertion-exemptions.json` 中的登记状态。
+
+门禁：`qemutests/assertion_policy_audit.py`（`make test-assertion-policy`，并入 `make test-static`）对 `qemutests/` 与 `tools/` 做 fail-closed 检查——命中「读生产源码 + 文本断言」且未登记有效豁免的文件一律退出 `1`。
+
+**当前豁免清单：3 条，全部为 `structural-invariant`，`pending` 已清零。**
 
 ---
 
-## 1. 14 项静态审计处置总表
+## 1. 静态审计处置总表
 
-| # | 审计名称 | 脚本 / 目标 | 处置分类 | 依据 | 对应豁免条目 (`config/assertion-exemptions.json`) | 批次 / 优先级 |
-|---|---|---|---|---|---|---|
-| 1 | `runtime-audit` | `qemutests/runtime_audit.py` | **豁免**（无需登记：允许钉） | 仅检查 `llvm-nm` / `llvm-readobj` ELF 符号与链接回执，不读取生产源码做文本匹配 | 无（不触发 lint） | 无需处理 |
-| 2 | `stack-canary-audit` | `qemutests/stack_canary_audit.py` | **豁免**（无需登记：允许钉） | 仅检查 `.o` 与 `kernel.elf` 的 `llvm-readelf` / `llvm-objdump` 反汇编与重定位 | 无（不触发 lint） | 无需处理 |
-| 3 | `validate-kernel` | `make validate-kernel` | **豁免**（无需登记：允许钉） | 校验构建产物 `kernel.elf` / `kernel.bin` 节区与引导签名，不涉及 Python 源码正则断言 | 无（不触发 lint） | 无需处理 |
-| 4 | `runtime-link-order` | `qemutests/runtime_link_order_test.py` | **豁免**（无需登记：允许钉） | 检查构建链接顺序契约与 `clang` 链接产物，不读取生产源码 | 无（不触发 lint） | 无需处理 |
-| 5 | `kernel-runtime-link` | `qemutests/kernel_runtime_link_test.py` | **替换**（待执行） | 除检查链接回执外还读取源码校验引用；应完全收敛为 `kernel-link.receipt` + `llvm-nm` 未定义符号检查 | `qemutests/kernel_runtime_link_test.py` (`pending`) | Batch 2 / P2 (`runtime`) |
-| 6 | `syscall-boundary` | `qemutests/syscall_boundary_audit.py` | **豁免**（待裁决结构不变量或替换为编译探针） | 检查 `uapi/syscall.h` 与内核/用户态 syscall 边界；需核实是否可转为独立 TU 编译探针 | `qemutests/syscall_boundary_audit.py` (`pending`) | Batch 2 / P1 (`syscall`) |
-| 7 | `kernel-layout` | `qemutests/x86_64_kernel_layout_test.py` | **豁免**（无需登记：允许钉） | 仅使用 `llvm-nm` / `llvm-readelf` 检查内核虚拟地址与段布局 | 无（不触发 lint） | 无需处理 |
-| 8 | `kernel-canary-contract` | `qemutests/kernel_canary_contract_test.py` | **豁免**（无需登记：允许钉） | 检查 stack canary 运行时契约，不读取生产源码 | 无（不触发 lint） | 无需处理 |
-| 9 | `header-object-audit` | `qemutests/header_object_audit.py` | **豁免**（无需登记：允许钉） | 对 `kernel/include` 头文件做独立 `clang` 编译与 `llvm-nm` 零符号定义检查 | 无（不触发 lint） | 无需处理 |
-| 10 | `stack-frame-audit` | `qemutests/stack_frame_audit.py` | **豁免**（无需登记：允许钉） | 仅解析 `llvm-objdump` 反汇编栈帧大小（<= 512B） | 无（不触发 lint） | 无需处理 |
-| 11 | `driver-model-boundary` | `qemutests/driver_model_boundary_audit.py` | **豁免**（待裁决结构不变量） | 扫描 `kernel/` 禁止驱动直接绕过子系统注册边界；待核实 `docs/subsys/subsys.md` 指针后裁决 | `qemutests/driver_model_boundary_audit.py` (`pending`) | Batch 2 / P1 (`drivers`) |
-| 12 | `gui-build-audit` | `qemutests/gui_build_audit.py` | **替换**（样板已落地 1 项，其余待替换） | 公共头文件 LVGL 措辞 grep 已替换为 `clang` `#ifdef LVGL_H` + `typedef` 编译探针；其余源码/Makefile grep 子检查按批次替换为符号/链接检查 | `qemutests/gui_build_audit.py` (`pending`) | Batch 1 样板 / P1 (`gui`) |
-| 13 | `intr-dispatch-audit` | `qemutests/intr_dispatch_audit.py` | **豁免**（结构不变量，已裁决） | 结合 `llvm-nm`/`llvm-objdump` 与汇编/C 入口表校验 `set_intr_gate_raw` / `DEFINE_INTR_STUB` + `REGISTER_INTR_HANDLER` 跨文件结构不变量 | `qemutests/intr_dispatch_audit.py` (`structural-invariant`) | **Batch 1 已裁决** (`intr`) |
-| 14 | `arch10-capacity-audit` | `qemutests/arch10_capacity_audit.py` | **降级 / 替换**（待执行） | 通过源码正则读取容量与 SMP 常量；应降级或替换为编译期 `sizeof`/`_Static_assert` 或运行时 selftest 校验 | `qemutests/arch10_capacity_audit.py` (`pending`) | Batch 2 / P1 (`sched/mm`) |
+| # | 审计名称 | 脚本 / 目标 | 处置 | 证明载体 | 豁免登记 |
+|---|---|---|---|---|---|
+| 1 | `runtime-audit` | `qemutests/runtime_audit.py` | 允许钉 | `llvm-nm` / `llvm-readobj` 的 ELF 符号与链接回执 | 无（不触发门禁） |
+| 2 | `stack-canary-audit` | `qemutests/stack_canary_audit.py` | 允许钉 | `llvm-readelf` / `llvm-objdump` 的重定位与反汇编 | 无（不触发门禁） |
+| 3 | `validate-kernel` | `make validate-kernel` | 允许钉 | 构建产物 `kernel.elf` / `kernel.bin` 的节区与引导签名 | 无（不触发门禁） |
+| 4 | `runtime-link-order` | `qemutests/runtime_link_order_test.py` | 允许钉 | 链接顺序契约 + `clang` 链接产物 | 无（不触发门禁） |
+| 5 | `kernel-runtime-link` | `qemutests/kernel_runtime_link_test.py` | 允许钉 | `kernel-link.receipt` + `llvm-nm` 未定义符号 | 无（不触发门禁） |
+| 6 | `syscall-boundary` | `qemutests/syscall_boundary_audit.py` | **替换** | **重定位探针**：`llvm-objdump -r` 读 `trap.o` 的 `do_system_call` 段，重定位里不得出现任何 `do_*` handler 符号；**双架构编译探针**：每个 `kernel/syscall/*.c` 分别用 x86_64 / aarch64 的 `-fsyntax-only -Werror` 编译一次；**UAPI 编译期探针**：临时 TU `#include <uapi/syscall.h>` + 每个 `SYS_*` 的 `_Static_assert` | 无（已清零） |
+| 7 | `kernel-layout` | `qemutests/x86_64_kernel_layout_test.py` | 允许钉 | `llvm-nm` / `llvm-readelf` 的地址与段布局 | 无（不触发门禁） |
+| 8 | `kernel-canary-contract` | `qemutests/kernel_canary_contract_test.py` | 允许钉 | canary 运行时契约（产物与运行时输出） | 无（不触发门禁） |
+| 9 | `header-object-audit` | `qemutests/header_object_audit.py` | 允许钉 | `kernel/include` 的独立 `clang` 编译 + `llvm-nm` 零符号检查 | 无（不触发门禁） |
+| 10 | `stack-frame-audit` | `qemutests/stack_frame_audit.py` | 允许钉 | `llvm-objdump` 反汇编的栈帧大小（<= 512B） | 无（不触发门禁） |
+| 11 | `driver-model-boundary` | `qemutests/driver_model_boundary_audit.py` | **结构不变量** | ARCH-9 驱动模型的 5 条禁止模式是**全树否定式约束**，单次编译/链接无法证明「不存在」 | `structural-invariant` · `policy_ref`: `docs/driver/driver.md#审计 (ARCH-9 驱动模型)` |
+| 12 | `gui-build-audit` | `qemutests/gui_build_audit.py` | **替换** | **求值后的构建变量探针**（`make` 展开 `APP_SOURCES` / `APP_LDLIBS` / `APP_CFLAGS`）+ **真实编译与链接探针**（探针 TU 用求值后的标志编译，缺 `-I`/宏即失败；缺库即链接失败）+ **独立 TU 编译探针**（nonce 头文件的 `_Static_assert`） | 无（已清零） |
+| 13 | `intr-dispatch-audit` | `qemutests/intr_dispatch_audit.py` | **替换（ELF 化）** | **生产镜像的指令流**：门描述符写入器的数据流（向量/目标/IST/DPL/类型/selector）、`#GP` 保留的 CR2 诊断与 `#PF` 不复读 CR2、`copy_from_user_ft_res` 的 `-EFAULT` 返回、AP 启动序 `lgdt` < `lidt` < `load_TR` < `lapic_configure_nmi()`、AP 发布序、aarch64 的 272 字节 PT_REGS 帧与 2 KiB 向量表对齐 | 无（已清零） |
+| 14 | `arch10-capacity-audit` | `qemutests/arch10_capacity_audit.py` | **替换 + 结构不变量** | **编译期探针**：`#include <config/limits.h>` 的 `_Static_assert(OS01_NOFILE_CAPACITY == 16)` + `#ifdef NR_CPUS` → `#error`；「纯整数头」由 `assembler-with-cpp` 预处理证明；**行为探针**：`make -n -W <header>` 的 what-if 干跑证明汇编 depfile 被消费并触发重链接 | `structural-invariant`（仅 `#define NR_CPUS` 全树不得复现）· `policy_ref`: `docs/smp/smp.md`（boot-time dynamic CPU count, no compile-time CPU cap） |
 
 > 注：`test-static` 另包含 `user-canary`（shell 片段，检查 ELF canary 符号）与 `assertion-policy`（本政策门禁自身），均不涉及业务源码文本断言。
 
 ---
 
-## 2. Batch 1 首批裁决与样板落地
+## 2. 已删除的源码扫描测试与源码钉用例
 
-1. **`mm_header_boundary` (`qemutests/mm_header_boundary.py`, `CASE=mm-header-boundary`)**：
-   - 处置：**无需源码豁免（已符合允许钉 / 结构不变量规范）**。
-   - 依据：该审计通过真实目标编译器对独立临时 TU 执行 `#include <memory/<h>.h>` + `#ifdef` 禁止宏 `#error` 探针 + `sizeof` 未声明符号 compile-fail 探针，完全不读取生产源码做文本匹配；其所守护的公共/私有内存头文件边界见 `AGENTS.md#Directory organization` 与 `docs/arch.md`。
-2. **`intr_dispatch_audit` (`qemutests/intr_dispatch_audit.py`)**：
-   - 处置：**豁免 (`structural-invariant`)**。
-   - `policy_ref`：`AGENTS.md#Critical gotchas (set_intr_gate_raw / DEFINE_INTR_STUB + REGISTER_INTR_HANDLER)`。
-   - 依据：在 `llvm-nm` / `llvm-objdump` 二进制分析之外，还需交叉核对汇编 stub 宏与 C 注册表之间的一致性，单次编译期 TU 无法独立表达该跨文件调度契约。
-3. **`test_brk_source_scan` (`qemutests/test_brk_source_scan.py`)**：
-   - 处置：**保持 `pending`（不予结构不变量豁免）**。
-   - 依据：该测试校验 `hosttests/cases/test_brk_pages.c` 对 `kernel/syscall/sys_mm.c` 与 `kernel/arch/x86_64/intr/trap.c` 的字面量锚点（如 `case SYS_brk: {`、`if (!(error_code & 0x01)) {`）扫描，属于脆弱的实现细节文本匹配，而非全局结构不变量；后续批次应由 `host` / `systest` 行为测试替代。
-4. **`gui_build_audit` (`qemutests/gui_build_audit.py`) 首个「替换」样板**：
-   - 将第 6 节公共头文件检查中的纯措辞 grep（`if "lvgl" in code.lower():`）替换为 `consumer.c` 编译期探针（`#ifdef LVGL_H` -> `#error` 与 `typedef int lv_obj_t; typedef int lv_display_t;` 冲突声明检查），由 `host_cc -fsyntax-only -Wall -Wextra -Werror` 直接验证头文件隔离性；其余子检查暂保持 `pending`。
+下列测试原先对生产源码做文本匹配，现已由更强的证据载体取代：
+
+| 原件 | 处置 | 取代者 |
+|---|---|---|
+| `qemutests/test_brk_source_scan.py` | **删除** | `hosttests/cases/test_sys_brk_dispatch.c`：链接真实 `kernel/syscall/sys_mm.c`，观察派发器发布的 break |
+| `hosttests/cases/test_brk_pages.c` 的 4 个源码扫描函数 | **删除** | 同上（同一 host 二进制内） |
+| `hosttests/cases/test_boot_contract_cpu_prepare.c` / `test_boot_contract_softirq.c` / `test_fork_user_map.c` 的 4 个源码契约函数 | **删除** | 既有行为测试已覆盖 |
+| `hosttests/cases/test_process_image_lifecycle.c` 的 4 个源码契约函数 | **删除** | `hosttests/cases/test_x86_aslr_exec.c` 的失败路径断言（spawn/exec 的 `enqueue_calls == 0`、`vma_free_all_calls`、`switch_mm_calls`）与 `kernel/selftest/test_exec_retire.c` 的实机证据 |
+| `hosttests/cases/test_gic_marker_lines.c`（整文件） | **删除** | `qemutests/aarch64_uefi_smp.py` 的 `gic_evidence_ok()`：真实 serial 里 4 个 marker 各恰好出现一次 |
+| `hosttests/cases/test_aarch64_scratch_probe_logic.c` 的 `main.c` 调用点扫描 | **删除** | `qemutests/boot_contract.py` 的实机 serial 证据（cpus>=2 出 `SHOOTDOWN-PROBE: OK`，cpus==1 出 `SKIP`） |
+| `hosttests/cases/test_elf_load_4k.c` 的 `elf.c` over-cap 扫描 | **替换为行为测试** | 同文件新增 `test_elf_overcap_releases_every_leaf_once`：8193 叶子的 PT_LOAD 必须返回 `-ENOMEM`，且 `total_frees == total_allocs`（泄漏与重复释放都被计数捕获） |
+| `kernel/arch/x86_64/sched/fork.c` 的 `arch_fork_validate` 入参契约 | **替换为行为测试** | 新增 `hosttests/cases/test_arch_fork_validate.c`：链接**真实生产 TU** `kernel/arch/x86_64/sched/fork.c`，运行 `arch_fork_validate()` 观察 ring0 拒绝、`mm == NULL` 拒绝、`mm->pgdir == NULL` 拒绝，以及 ring3 + 有效地址空间的**正向对照**（证明前面的拒绝不是恒真） |
+| `kernel/arch/x86_64/intr/trap.c` 的 `arch_do_signal_delivery` CPL 守卫 | **替换为行为测试** | 新增 `hosttests/cases/test_arch_signal_delivery.c`：链接**真实生产 TU** `kernel/arch/x86_64/intr/trap.c`（`--gc-sections` 丢弃与本用例无关的函数，只需桩住交付路径真正用到的符号），运行 `arch_do_signal_delivery()` 观察 CPL0 帧**保持 pending**、CPL3 帧**交付并终止**（`do_exit(SIGTERM)`）、以及 NULL 帧的三条分支（致命信号保持 pending / 默认忽略信号清除 / PID 1 清除） |
 
 ---
 
-## 3. 其余 `pending` 条目清单 (`config/assertion-exemptions.json`)
+## 3. 当前豁免清单（`config/assertion-exemptions.json`）
 
-以下条目已登记 `owner` 与 `priority`，将在后续批次中逐一评审为「替换 / 豁免 / 降级」：
-
-| 文件路径 | `owner` | 优先级 | 说明 |
+| 文件路径 | `reason_class` | `policy_ref` | 说明 |
 |---|---|---|---|
-| `qemutests/aarch64_smp_test.py` | `arch/aarch64` | P1 | 校验 `kernel/arch/aarch64/` `sync_entry` 源码顺序 |
-| `qemutests/syscall_boundary_audit.py` | `syscall` | P1 | 校验 UAPI syscall 边界 |
-| `qemutests/driver_model_boundary_audit.py` | `drivers` | P1 | 扫描 `kernel/` 驱动模型边界 |
-| `qemutests/arch10_capacity_audit.py` | `sched/mm` | P1 | 扫描容量与 SMP 常量 |
-| `qemutests/gui_build_audit.py` | `gui` | P1 | 样板已替换 1 项，其余子检查待清理 |
-| `qemutests/test_brk_source_scan.py` | `memory` | P1 | `brk` 源码锚点扫描测试，待替换为行为测试 |
-| `qemutests/test_x86_intr_fault.py` | `arch/x86_64` | P1 | 校验 `smp.c` / `trampoline.S` AP NMI 顺序 |
-| `qemutests/aarch64_boot_logo.py` | `drivers/fb` | P2 | 读取 `logo.c` 与字库派生预期像素计数 |
-| `qemutests/kernel_runtime_link_test.py` | `runtime` | P2 | 检查链接回执与 runtime 引用 |
-| `qemutests/test_arch10_capacity_runner.py` | `test-framework` | P2 | capacity runner 单元测试 |
-| `qemutests/test_build_incremental.py` | `build` | P2 | 增量构建测试 |
-| `qemutests/test_doom_build_contract.py` | `user/doom` | P2 | Doom 构建契约测试 |
-| `qemutests/test_intr_dispatch_audit.py` | `intr` | P2 | `intr_dispatch_audit.py` 单元测试 |
-| `qemutests/test_monitor_runner.py` | `test-framework` | P2 | 对齐 `user/terminal/*.c` 诊断日志格式 |
-| `tools/tests/scan_tests.py` | `test-framework` | P2 | 扫描 `@os01-test` 元数据块 |
-| `tools/tests/test_kernel_headers.py` | `build` | P2 | `kernel/include` 头文件依赖检查 |
+| `qemutests/arch10_capacity_audit.py` | `structural-invariant` | `docs/smp/smp.md` | 退休的 `#define NR_CPUS` 不得在 `kernel/` 或 `boot/` 任意位置复现；否定式全树约束无法用单次编译证明 |
+| `qemutests/driver_model_boundary_audit.py` | `structural-invariant` | `docs/driver/driver.md#审计 (ARCH-9 驱动模型)` | ARCH-9 的 5 条禁止模式是全树否定式约束 |
+| `qemutests/test_context_facade.py` | `structural-invariant` | `docs/superpowers/plans/2026-11-20-user-context-facade.md` | context facade 跨汇编/C 边界的 `arch_task_prepare_user_entry` 调用方与 `ARCH_CONTEXT_RESTORE_FRAME` 布局 |
+
+清单中**没有** `pending` 条目：历史过渡登记已全部裁决为「替换」或「结构不变量」。

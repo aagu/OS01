@@ -1,12 +1,43 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-02）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-03）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-03
+
+- test(qemutests): **表驱动合并收口——35 个文件的同形用例簇合并成参数表 + `subTest`，测试方法数 1781 → 1415（−366，−20.6%），运行时断言次数一条不少**：
+  - **动机**：上一批把「钉源码文本」的用例清掉之后，剩下的用例里仍有大量**同形**——同一个 class 内断言调用序列完全一致的方法各写一遍，只换一两个参数。方法数虚增，失败粒度却更碎。
+  - **合并规则**：只合并同 class 内**断言调用序列完全相同**的方法簇；差异收敛到一张参数表，每个原用例对应一个 `with self.subTest(case=...)`，**原方法名保留在场景名里**以便追溯；原注释承载的信息迁进合并后方法的 docstring，不丢语义。
+  - **守恒判据**：静态 AST 里的 `assert*` 调用数会下降（断言搬进了循环），但**运行时执行的断言次数必须完全不变**——每个 subTest 仍执行原来那一条断言。核验方式是把 `unittest.TestCase` 的断言方法打桩计数，统计每个模块**实际执行**的断言次数，HEAD 与合并后逐模块对账。
+  - **降幅最大**：`test_gui_runner.py`（85 → 38）、`test_aarch64_harness.py`（127 → 92）、`test_run_test_harness.py`（93 → 60）、`test_intr_dispatch_audit.py`（150 → 88）、`test_x86_intr_fault.py`（57 → 39）、`test_harness_result.py`（53 → 41）、`test_kernel_selftest_result.py`（61 → 50）、`test_boot_failure.py`（36 → 26）。
+  - **代价**：失败粒度变粗——一个方法里某个场景失败时报错指向 `subTest(case=...)` 而不是独立的方法名；场景名保留原方法名，信息不丢。
+- test(host): **C 侧两个 arch 缺口改用真实生产 TU 的行为测试闭合——`arch_fork_validate` 与 `arch_do_signal_delivery` 不再靠读源码判定**：
+  - **`arch_fork_validate`**（`kernel/arch/x86_64/sched/fork.c`）：该 TU **此前没有被任何 host 测试链接**，其 ring0 / 地址空间守卫只能靠读源码判定。新增 `hosttests/cases/test_arch_fork_validate.c`（id `test_arch_fork_validate`）与 `hosttests/mock/arch_fork_validate/`：链接**真实生产 TU**（`arch_fork_production.o`），运行 `arch_fork_validate()` 观察——ring0 调用者（`cs & 3 != 3`）返回 `-EINVAL`、无地址空间（`mm == NULL`）返回 `-EINVAL`、无页表（`mm->pgdir == NULL`）返回 `-EINVAL`、**ring3 + 有效地址空间返回 0**（正向对照，证明前面的拒绝不是恒真）。26 个桩（25 个函数 + `init_mm` 数据符号）按**生产声明**编写，签名漂移即编译错而不是运行期 UB。
+  - **`arch_do_signal_delivery`**（`kernel/arch/x86_64/intr/trap.c`）：同样**此前没有被任何 host 测试链接**。新增 `hosttests/cases/test_arch_signal_delivery.c`（id `test_arch_signal_delivery`）与 `hosttests/mock/arch_signal_delivery/`：链接**真实生产 TU**（`x86_trap_production.o`），用 `-ffunction-sections` + `-Wl,--gc-sections` 丢弃与本用例无关的 trap.c 函数，只需桩住交付路径真正用到的 6 个符号（4 个函数 `_log_err_impl` / `do_exit` / `syscall_check_user_range` / `copy_to_user_ft_res`，加 2 个数据符号 `host_test_current` / `g_log_level`）。行为断言覆盖——CPL0 帧**保持 pending**（任务在系统调用里被打断，交付必须等到正常返回用户态）、CPL3 帧**交付并终止**（`do_exit(SIGTERM)`）、NULL 帧三条分支（致命信号保持 pending / 默认忽略信号清除 / PID 1 清除）。
+  - **仍未闭合**：ring3 致命路径的 **IF 恢复**（生产代码执行特权 `sti`，host 用户态不可观测）与 `kernel/sched/exit.c` + `kernel/arch/x86_64/sched/exit.c` 的**退役顺序**（detach → unlock → `mm_put`）仍缺链接档，已连同闭合方案记入 [`roadmap.md`](roadmap.md#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放)。
+- test(policy): **断言门禁补上一个盲区，并因此多揪出 3 个真实源码钉——它们全部换成编译/构建探针**：
+  - **盲区**：`_collect_read_helpers()` 原先只认「读的目标**就是**参数」的 helper（`def _read(rel): return Path(rel).read_text()`），不认「读的目标**由参数除法拼成**」的 helper（`def _read(rel): return (ROOT / rel).read_text()`）——后者的具体路径只在**调用点**才知道，helper 层认不出就等于整条调用点永远不被判定。补齐后门禁从 3 个命中文件变成 6 个。
+  - **同时按政策收窄**：§7.1 的 allowed 列表明确允许「`Makefile` 构建规则」断言，故 `kernel/Makefile` 与 `*.mk` 不再计入生产源码路径（否则会误报构建接线）。
+  - **新揪出的 3 个真实源码钉**（全部换成**当场按真实构建旗标的编译探针**，不依赖任何预构建 ELF，因此不存在钉在陈旧产物上的问题）：
+    - `qemutests/test_aarch64_ap_boot_contract.py`：原本对 `ap_sched.c` / `smp.c` / `thread_entry.S` 等 9 个生产文件做文本断言，现改为——用 aarch64 profile 的**真实构建旗标**编译参与契约的生产 TU，再从目标文件取证：**编译后调用图**（规范要求的调用 = 一条调用边）、**指令流先后**（源码文本先后会被优化器重排）、**访存有效偏移恰为 `offsetof(...)`**（字段访问精确到字节）。「没调用」在产物里是确定缺席。头文件声明改用**探针 TU 绑定精确函数指针类型 + 反向对照**（错签名必须编译失败）。
+    - `qemutests/test_boot_lifecycle.py` / `qemutests/test_boot_irq_time.py`：`BuildContractStatic` 全部改为**构建探针**——求值后的 make 变量、`make -n` 干跑出的**真实镜像路径**、子 make **实际收到**的 `KERNEL_EXTRA_CFLAGS`、**差分编译**（正常产物无注入标记、注入构建必须有）与 CI 工作流结构化解析。
+    - 新增公共工具 `qemutests/kernel_build_probe.py`（`@os01-test` manifest）：`kernel_compile_argv()`（干跑取真实构建命令）、`compile_probe()`（用真实旗标编译探针 TU，支持 `replace=` 做差分编译）、`ObjectFacts`（调用图 / 数据引用图 / 有效偏移 / 助记符序列）、`probe_constants()`（把布局常量编译成目标文件里的常量）。
+  - **顺带修掉一个被旧文本钉掩盖的真实构建缺口**：`mk/profiles/aarch64-clang.mk:139` 的 BOOT-2 闸门用 `findstring X86_BOOT_IRQ_TIME_TEST=1` 匹配**字面量 `=1`**，而真实选择器经 `mk/project.mk` 产生的是 `-DX86_BOOT_IRQ_TIME_TEST=<case>`——闸门**从未生效**，`make PROFILE=aarch64-clang X86_BOOT_IRQ_TIME_TEST=force-rtc` 一直被放行。改为匹配宏名（与同文件 `BOOT_FAILURE_CASE` 的写法一致）后：aarch64 + x86-only 选择器**被拒**（报 `x86-only`）、aarch64 正常构建与 x86_64 带选择器构建**均不受影响**。同时把该用例从**空过**（它此前因 `print-run-paths` 在 aarch64 profile 下不可达而「因为无关错误而通过」）改为断言闸门**自己的**报错文本。
 
 ---
 
 ## 2026-12-02
 
+- test(policy,intr,gui,build,host): **「消除源码文本钉」批次收口——Python 侧门禁从 19 个命中文件降到 3 条结构不变量豁免（`pending` 清零），C 侧删掉 10 个已被行为测试覆盖的源码钉并新增 1 个真行为测试**：
+  - **动机**：用例里大量断言钉的是**源码文本**而不是**功能**——Python 审计脚本读生产源码做 `re.search` / `in` 断言，C 侧 host 用例读生产 `.c` / `.S` 做 `strstr` / `memcmp` 断言。源码一改就红、注释一改就绿，两头都不验证行为。处置依据见 [`testing/testing-policy.md`](testing/testing-policy.md) §7 与 [`testing/audit-dispositions.md`](testing/audit-dispositions.md)。
+  - **门禁判定精度修复**（`qemutests/assertion_policy_audit.py`）：排除构建产物与测试源路径（`build/` / `hosttests/` / `qemutests/` / `usr/` / `kernel/selftest` / `user/systest` / `runtime/selftest`），路径判定按**整条路径重建**（裸片段 `"kernel"` 不得推翻 `root/"kernel"/"selftest"`），区分**文本读**与**字节读**（字节比对属构建产物一致性契约，允许钉），helper 参数中转只按窄口径计。**门禁报告文件数 19 → 16**，3 条误报豁免自然消失。
+  - **`SYS_brk` 源码扫描链整体删除**：`qemutests/test_brk_source_scan.py`（3 用例）与 `hosttests/cases/test_brk_pages.c` 的 4 个扫描函数（-274 行）删除，改由新建的 `hosttests/cases/test_sys_brk_dispatch.c` **链接真实 `kernel/syscall/sys_mm.c`** 观察派发器发布的 break（query 发布当前 break、grow 发布新 break、越界返回 `-EINVAL` / `-ENOMEM` 且 break 不变、无地址空间返回 `-ENOMEM`）。
+  - **`intr_dispatch_audit.py` 全量 ELF 化**：5 处生产源码读取全部换成**生产镜像的指令流**证据——门描述符写入器的数据流（向量/目标/IST/DPL/类型/selector）、`#GP` 保留的 CR2 诊断与 `#PF` 不复读 CR2、`copy_from_user_ft_res` 的 `-EFAULT` 返回、**AP 启动序** `lgdt` < `lidt` < `load_TR` < `lapic_configure_nmi()`、**AP 发布序**（`cpu_init` → online 发布 → `ipi_ready`）、aarch64 的 272 字节 PT_REGS 帧与 2 KiB 向量表对齐。`_audit_x86_gate_sources()` 的源码清单检查**整体删除**（`_audit_x86_gate_elf()` 已从 ELF 覆盖同一份清单）。
+  - **AP 启动顺序判定落到 ELF**（`qemutests/test_x86_intr_fault.py`）：原用例读 `kernel/arch/x86_64/smp/smp.c` / `kernel/core/smp.c` / `trampoline.S` 做文本顺序断言，现改为 ① ELF 判序（在 `intr_dispatch_audit.py` 里，对**真实生产镜像**生效）② **汇编探针**（trampoline 是汇编，指令序由源码决定而非优化器决定：独立汇编生产 `.S` 后读发出的指令，断言 `IA32_GS_BASE` 写 < `wrmsr` < cpu_id 载入 < 入口 `call` < `hlt`）。
+  - **其余 Python 侧钉全部替换为构建/编译探针**：`test_kernel_sanitizers.py`（10 → 2：求值后的 make 变量 + 真实编译命令 + `llvm-nm` 产物符号 + `_Static_assert` 探针）、`test_doom_build_contract.py`（18 → 15）、`test_build_incremental.py`（19 → 18：改为 `shutil.copyfile` 备份还原 + 二进制追加，`kernel/Makefile` 的 `ALL_DEPS` 文本钉换成「touch trampoline.S → `make kernel.bin` 必须重链接」的行为检查）、`test_monitor_runner.py`（23 → 22）、`test_arch10_capacity_runner.py`、`gui_build_audit.py`（求值后的 `APP_SOURCES` / `APP_LDLIBS` / `APP_CFLAGS` + 真实编译链接探针）、`aarch64_boot_logo.py`（字形几何从**编译产物**派生）、`aarch64_smp_test.py`（ELF 判序）、`syscall_boundary_audit.py`（重定位探针 + 双架构编译探针 + UAPI 编译期探针）、`arch10_capacity_audit.py`（`_Static_assert` + `assembler-with-cpp` 纯整数头探针 + `make -n -W` what-if 干跑证明汇编 depfile 被消费）。
+  - **C 侧删除与替换**：删掉 `test_process_image_lifecycle.c` 的 4 个源码契约函数（spawn/exec 的「不提前入队」「用 destroy helper」「旧 mm 保留到切换」「exec 用 destroy helper」已由 `test_x86_aslr_exec.c` 的失败路径断言与 `kernel/selftest/test_exec_retire.c` 的实机证据覆盖）、整个 `hosttests/cases/test_gic_marker_lines.c`（真实 serial 里 4 个 marker 各恰好一次，比源码扫描更强）、`test_aarch64_scratch_probe_logic.c` 的 `main.c` 调用点扫描（实机 serial 的 `SHOOTDOWN-PROBE: OK` / `SKIP` 更强）、以及先前批次已删的 4 个。**新增真行为测试**：`test_elf_load_4k.c::test_elf_overcap_releases_every_leaf_once`——8193 叶子的 PT_LOAD 必须返回 `-ENOMEM`，且 `total_frees == total_allocs`（泄漏与重复释放都被计数捕获），取代原先对 `elf.c` over-cap 分支的源码扫描。
+  - **豁免清单收口**：`config/assertion-exemptions.json` 从 19 条降到 **3 条，全部 `structural-invariant`，`pending` 清零**——`arch10_capacity_audit.py`（退休的 `#define NR_CPUS` 不得在全树复现，`policy_ref` → `docs/smp/smp.md`）、`driver_model_boundary_audit.py`（ARCH-9 的 5 条禁止模式是全树否定式约束，`policy_ref` → `docs/driver/driver.md#审计`）、`test_context_facade.py`（context facade 跨汇编/C 边界的布局不变量）。
+  - **仍然开放的 C 侧缺口**：arch `fork.c` 链接档等 18 项（钉住的代码**没有被任何 host 测试链接**，单次编译证明不了）连同**闭合方案**（已验证 `kernel/arch/x86_64/sched/fork.c` 能干净编到 host、外部符号面只有 33 个）记入 [`roadmap.md`](roadmap.md#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放)。
 - test(qemutests,os01-test): **`qemutests/` 全量迁到 `@os01-test` 一等元数据，legacy 桥只剩 227 条宿主条目——suite 表、11 个此前不可见的用例、静态审计全部进入 `os01-test` 目录并可单独执行**：
   - **动机**：`config/test-bridge.json` 仍是 270 条历史条目（43 条 QEMU suite + 227 条宿主），而 `os01-test` 工具（`tools/tests/os01-test`）只能看到其中一部分；`qemutests/` 下 11 个 `test_*.py` 处在 ignore 列表里，**在目录中完全不可见**，静态审计与独立 runner 更是从未登记。
   - **schema 扩展**（`tools/tests/scan_tests.py`）：manifest 新增 `kind` / `entrypoint` / `profile` 字段与 suite 专用字段组（`capability` / `variant` / `cpus` / `memory_mib` / `timeout_s` / `image_policy` / `resource` / `prepare_target` / `run_target`，可选 `flavor` / `image_var` / `runner_module`）；`TEST_MANIFEST` 支持列表形式（一个文件多条 manifest）；suite 字段缺失时 fail-closed。

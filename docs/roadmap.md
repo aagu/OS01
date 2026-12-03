@@ -19,6 +19,7 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 10 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer` 已闭环） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 根设备诊断快照、权限收紧与事件队列 |
+| **P2** | [host 侧剩余源码钉](#-p2-测试治理host-侧剩余源码钉2026-12-02-裁决后仍开放) | 18 | arch fork 链接档 12 · trap.c 1 · arch SMP 快照 2 · brk 接线 2 · device-mmap 1 |
 
 推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
 
@@ -183,6 +184,20 @@ x86_64 早期为简化用户映像装载和页表管理，使用 2 MiB 页。后
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
 
+
+## 🔧 P2 测试治理：host 侧剩余源码钉（2026-12-02 裁决后仍开放）
+
+2026-12-02 的「消除源码文本钉」批次已把 **Python 侧**钉清零（门禁从 19 个文件降到 3 个结构不变量豁免），并把 C 侧已覆盖的 10 个源码钉删除、1 个换成行为测试（`test_elf_load_4k.c` 的 ELF over-cap）。下表是**仍然开放**的 C 侧源码钉：它们钉住的代码**没有被任何 host 测试链接**，因此单次编译/链接证明不了，需要新建 host 链接档或实机行为测试。
+
+| 组 | 用例 | 钉住的生产 TU | 现状 | 闭合方案 |
+|---|---|---|---|---|
+| A | `test_fork_user_map.c` 的 12 个 `test_fork_*` / `test_x86_arch_fork_*` | `kernel/arch/x86_64/sched/fork.c`（**链接档已建，扫描面待改写**） | **部分闭合** | **2026-12-03 已建链接档**：`hosttests/mock/arch_fork_validate/` + `hosttests/cases/test_arch_fork_validate.c` 链接**真实** `kernel/arch/x86_64/sched/fork.c`（`arch_fork_production.o`），外部符号面 33 个（`alloc_pages` / `pmm_cow_acquire` / `pmm_cow_release` / `fork_vma_copy` / `vmm_alloc_map` / `vmm_free_user_map` / `vmm_pt_walk` / `mm_alloc` / `init_mm` / `x86_snapshot_user_fs` / `x86_user_mm_release` / `fpu_area_alloc` / `arch_task_prepare_user_entry` / `sched_pick_cpu_mask` / `cpumask_alloc` / `cpumask_free` / `cpumask_set_all` / `num_cpus` + selftest 钩子），桩按**生产声明**编写（签名漂移即编译错）。`arch_fork_validate` 已由行为测试覆盖（ring0 拒绝 / `mm == NULL` 拒绝 / `mm->pgdir == NULL` 拒绝 / ring3 正向对照）。**剩余**：把 12 个扫描用例按钉的原意改写为行为断言——子进程 2 MiB 叶是**私有副本**而非别名、可写叶走 **COW**、分配失败时**父进程 COW 份额不被破坏**、回滚后**无整表共享回退** |
+| B | `test_fork_user_map.c::test_retirement_and_signal_source_contract`（trap.c 半边） | `kernel/arch/x86_64/intr/trap.c` + `kernel/sched/exit.c`（**trap.c 链接档已建；exit.c 仍缺**） | **部分闭合** | **2026-12-03 已建 trap.c 链接档**：`hosttests/mock/arch_signal_delivery/` + `hosttests/cases/test_arch_signal_delivery.c` 链接**真实** `kernel/arch/x86_64/intr/trap.c`（`x86_trap_production.o`）。用 `-ffunction-sections` + `-Wl,--gc-sections` 丢弃与本用例无关的 trap.c 函数，只需桩住交付路径真正用到的 6 个符号（4 个函数 `_log_err_impl` / `do_exit` / `syscall_check_user_range` / `copy_to_user_ft_res`，加 2 个数据符号 `host_test_current` / `g_log_level`）。已覆盖： CPL0 帧**保持 pending**、CPL3 帧**交付并终止**（`do_exit(SIGTERM)`）、NULL 帧三条分支（致命信号保持 pending / 默认忽略信号清除 / PID 1 清除）。**剩余**：ring3 致命路径的 **IF 恢复**（生产代码执行特权 `sti`，host 用户态不可观测）与 `kernel/sched/exit.c` + `kernel/arch/x86_64/sched/exit.c` 的**退役顺序**（detach → unlock → `mm_put`） |
+| C | `test_smp_boot_unified.c` 的 2 个 `test_*_arch_progress_fill_source_contract` | `kernel/arch/x86_64/smp/smp.c`、`kernel/arch/aarch64/smp/smp.c`（**仅 Make 依赖，未被链接**） | GAP | 用 **booted-kernel selftest** 打印 `failed_stage` / `arch_rc` 快照替代源码扫描（core 层已有同形覆盖） |
+| D | `test_process_image_lifecycle.c` 的 2 个 `*_calls_mm_init_user_heap` | `kernel/arch/x86_64/sched/exec.c`（spawn/exec 路径） | GAP | `test_x86_aslr_exec.c` 已链接 arch `exec.c`，但自带 `mm_init_user_heap` 桩（第 346 行）；把 `kernel/arch/x86_64/memory/brk.c` 加进该链接组、去掉桩，改为断言「spawn/exec 后恰好一个零长 `VMA_HEAP` 落在 `elf_end`」 |
+| E | `test_user_protected_ranges.c::test_wiring_order_in_vma_c`（device 分支） | `kernel/arch/x86_64/memory/mmap.c`（**已链接**） | GAP（其余 4 个顺序断言已由同文件行为测试覆盖） | 生产代码已把 kernel-half 指针启发式在 `OS01_HOST_TEST` 下编译掉，device 分支**在 host 可达**；需要在 `pranges` mock 里补一个带 `f_ops->mmap` 的 device 节点（当前 `struct file` 在该 mock TU 不完整，需一并补齐），断言「受保护区间的 device mmap 在回调之前被拒」 |
+
+> 处置依据与逐项裁决见 [`testing/audit-dispositions.md`](testing/audit-dispositions.md)；本表只记录**状态与闭合方案**，不复制证据。
 
 ## 近期闭环索引（最近 2 天：2026-11-27 ~ 2026-11-29）
 

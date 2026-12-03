@@ -135,6 +135,10 @@ OS01 实行多层防护策略，每一层有明确的证明目标与局限性，
   - `reason_class`：仅允许 `"structural-invariant"` 或 `"pending"`。
   - `policy_ref`：当 `reason_class == "structural-invariant"` 时**必须提供且非空**；缺失或为空时审计必须退出 `1`（fail-closed）。
   - `"pending"` 仅用于存量历史条目的过渡登记，需配合 `docs/testing/audit-dispositions.md` 逐步完成替换、豁免裁决或降级清理。
+- **当前状态**：清单共 3 条，全部为 `structural-invariant`，`pending` 已清零；逐项依据见 [`audit-dispositions.md`](audit-dispositions.md)。
+- **门禁判定的两处补强（2026-12-03）**：
+  - **中转读的识别**：`_collect_read_helpers()` 原先只认「读的目标**就是**参数」的 helper（`def _read(rel): return Path(rel).read_text()`），不认「读的目标**由参数除法拼成**」的 helper（`def _read(rel): return (ROOT / rel).read_text()`）——后者的具体路径只在**调用点**才知道，helper 层认不出就等于整条调用点永远不被判定。现已补齐这类 helper 的识别（路径仍在调用点裁决，不在 helper 层猜）。
+  - **构建接线不算生产源码**：`kernel/Makefile` 与 `*.mk` 描述的是**构建规则**，按 §7.1 的 allowed 列表（「`Makefile` 构建规则」）可以钉，故不再计入生产源码路径。
 
 ---
 
