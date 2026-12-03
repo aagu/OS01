@@ -109,8 +109,13 @@ int user_vm_heap_resize(mm_t *mm, uint64_t requested, uint64_t *result,
             if (tail_leaf.owner == USER_RESIDENT_COW) {
                 struct user_vm_cow staged;
                 rc = user_vm_cow_prepare(&tail_leaf, &staged);
-                if (rc != 0)
-                    return (rc == -ENOMEM) ? -ENOMEM : -EFAULT;
+                if (rc != 0) {
+                    if (rc == -ENOMEM)
+                        return -ENOMEM;
+                    if (rc == -EINVAL && ops->invariant_fail)
+                        ops->invariant_fail(ctx, "heap shrink tail cow: zero refs");
+                    return -EFAULT;
+                }
                 rc = ops->install_tail_cow(ctx, new_page_base, &staged);
                 if (rc != 0) {
                     user_vm_cow_cancel(&staged);

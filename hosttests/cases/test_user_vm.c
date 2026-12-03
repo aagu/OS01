@@ -3815,6 +3815,7 @@ TEST_FUNC(test_readonly_backing_write_fault_refused)
 
     /* Write fault on RO shared backing page: -EFAULT, no update, no dirty, no COW put. */
     assert_eq(-EFAULT, user_vm_fault(mm, BASE, true));
+    assert_eq(-EFAULT, user_vm_cow_fault(mm, BASE));
     assert_eq(pa, user_vm_test_leaf_pa(BASE));
     assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), user_vm_test_leaf_vm(BASE));
     assert_eq(refs_before, user_vm_test_cow_refs(pa));
@@ -3827,10 +3828,16 @@ TEST_FUNC(test_readonly_backing_write_fault_refused)
     /* PROT_NONE write fault: -EFAULT, no update, no dirty, no COW put. */
     assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_NONE));
     assert_eq(-EFAULT, user_vm_fault(mm, BASE, true));
+    assert_eq(-EFAULT, user_vm_cow_fault(mm, BASE));
     assert_eq(2, user_vm_test_leaf_state(BASE));
     assert_eq(refs_before, user_vm_test_cow_refs(pa));
     assert_eq(0, shared_backing_sync_file(n));
     assert_eq(0x22, disk_buf[0]);
+
+    /* mprotect(RO -> RW) on an already-mapped shared backing page must mark it dirty. */
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_READ | PROT_WRITE));
+    assert_eq(0, shared_backing_sync_file(n));
+    assert_eq(0xEE, disk_buf[0]);
 
     user_vm_test_set_files(NULL);
     destroy_mm(mm);

@@ -876,12 +876,12 @@ static void test_wiring_order_in_vma_c(void)
     chk = find_from(dev_branch, dev_call, "mm_user_range_protected(");
     assert_not_null(chk);
 
-    /* do_mprotect: predicate before the first VMA-flag write. */
+    /* do_mprotect: predicate before the shared range-edit check. */
     fn = strstr(src, "int64_t do_mprotect(uint64_t addr");
     assert_not_null(fn);
-    const char *flag_write = find_from(fn, end, "v->vm_flags");
-    assert_not_null(flag_write);
-    chk = find_from(fn, flag_write, "mm_user_range_protected(");
+    const char *mprotect_edit = find_from(fn, end, "user_vm_edit_check(");
+    assert_not_null(mprotect_edit);
+    chk = find_from(fn, mprotect_edit, "mm_user_range_protected(");
     assert_not_null(chk);
 
     /* Auto-search skip: the non-fixed branch must reference the

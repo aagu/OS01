@@ -279,6 +279,8 @@ int prepare_user_write_range_locked(mm_t *mm, uint64_t addr, size_t len)
         };
         int crc = user_vm_cow_prepare(&leaf, &staged[used].cow);
         if (crc != 0) {
+            if (crc == -EINVAL)
+                x86_user_resident_invariant("uaccess cow: zero refs");
             rc = (crc == -ENOMEM) ? -ENOMEM : -EFAULT;
             goto rollback;
         }

@@ -397,18 +397,23 @@ int user_vm_cow_fault(mm_t *mm, uint64_t far)
      * owns the PA.  A write fault on a logically read-only leaf is a
      * real access violation. */
     if (r->source == USER_VM_PAGE_BACKING) {
-        if (!(r->logical & VM_USER_RW))
+        if (!(r->logical & VM_WRITE))
+            return -EFAULT;
+        uint64_t *root = aarch64_user_vm_root_va(mm);
+        struct user_vm_leaf leaf;
+        if (arch_user_vm_query(root, r->va, &leaf) != 0 ||
+            leaf.state != USER_VM_PRESENT || leaf.pa != r->pa)
             return -EFAULT;
         vma_t *v = vm_area_lookup(mm, r->va);
-        if (v && v->vm_shared_backing) {
-            uint64_t idx = v->vm_pgoff +
-                           ((r->va - v->vm_start) >> PAGE_4K_SHIFT);
-            shared_backing_mark_dirty(v->vm_shared_backing, idx);
-        }
-        uint64_t *root = aarch64_user_vm_root_va(mm);
+        uint64_t idx = 0;
+        if (!v || !v->vm_shared_backing || !(v->vm_flags & VMA_PROT_WRITE) ||
+            user_vm_vma_index(v, r->va, &idx) != 0)
+            return -EFAULT;
         if (arch_vmm_update_4k(root, r->pa, r->va, r->logical,
                                NULL, NULL) != 0)
             return -EFAULT;
+        (void)shared_backing_confirm_page(v->vm_shared_backing, idx,
+                                          r->pa, true);
         return 0;
     }
 
@@ -875,6 +880,15 @@ static void a64_edit_protect(void *ctxp, uint64_t start, uint64_t end,
             need_icache_sync = true;
         }
         r->logical = logical;
+        if (r->source == USER_VM_PAGE_BACKING && (logical & VM_WRITE)) {
+            vma_t *v = vm_area_lookup(ctx->mm, r->va);
+            uint64_t idx = 0;
+            if (v && v->vm_shared_backing &&
+                user_vm_vma_index(v, r->va, &idx) == 0) {
+                (void)shared_backing_confirm_page(v->vm_shared_backing, idx,
+                                                  r->pa, true);
+            }
+        }
     }
     if (need_icache_sync)
         aarch64_elf_sync_icache();
