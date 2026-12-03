@@ -1148,6 +1148,16 @@ $(TEST_BLD)/aslr_exec_exit_production.o: $(TESTS_DIR)/kernel/arch/x86_64/sched/e
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
+$(TEST_BLD)/aslr_exec_brk_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/brk.c \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/vma.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_vm_area_production.o: $(TESTS_DIR)/kernel/memory/vm_area.c \
+		$(TESTS_DIR)/kernel/include/memory/vm_area.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/test_x86_aslr_exec.o: $(TEST_CASES)/test_x86_aslr_exec.c \
 		$(TEST_MOCK)/aslr_exec/arch/x86_64/mmu.h \
 		$(TEST_MOCK)/aslr_exec/arch/irq.h
@@ -1163,7 +1173,9 @@ $(TEST_BLD)/test_x86_aslr_exec.elf: \
 		$(TEST_BLD)/aslr_exec_sched_exec_production.o \
 		$(TEST_BLD)/aslr_exec_task_mm_production.o \
 		$(TEST_BLD)/aslr_exec_identity_production.o \
-		$(TEST_BLD)/aslr_exec_exit_production.o
+		$(TEST_BLD)/aslr_exec_exit_production.o \
+		$(TEST_BLD)/aslr_exec_brk_production.o \
+		$(TEST_BLD)/aslr_exec_vm_area_production.o
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
 
 $(TEST_BLD)/test_boot_services_sequence.o: $(TEST_CASES)/test_boot_services_sequence.c

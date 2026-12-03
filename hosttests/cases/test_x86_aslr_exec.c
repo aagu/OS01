@@ -344,13 +344,6 @@ int elf_load(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image)
     return 0;
 }
 
-int mm_init_user_heap(mm_t *mm, uint64_t brk)
-{
-    mm->start_brk = brk;
-    mm->end_brk = brk;
-    return 0;
-}
-
 uint64_t *vmm_alloc_map(void)
 {
     void *p = __real_calloc(1, 4096);
@@ -798,6 +791,27 @@ static void verify_stack_auxv(uint64_t rsp, int exp_argc, bool is_pie,
     }
 }
 
+static void assert_single_zero_heap_vma(mm_t *mm)
+{
+    assert_not_null(mm);
+    uint64_t expected = (mm->end_code + 4095ULL) & ~4095ULL;
+    assert_eq(expected, mm->start_brk);
+    assert_eq(expected, mm->end_brk);
+
+    int heap_vmas = 0;
+    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+        vma_t *v = (vma_t *)((char *)p - __builtin_offsetof(vma_t, list));
+        if (v->vm_flags & VMA_HEAP) {
+            heap_vmas++;
+            assert_eq(expected, v->vm_start);
+            assert_eq(expected, v->vm_end);
+            assert_eq((uint64_t)(VMA_PROT_READ | VMA_PROT_WRITE | VMA_ANON | VMA_HEAP),
+                      v->vm_flags);
+        }
+    }
+    assert_eq(1, heap_vmas);
+}
+
 TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
 {
     /* Intercept arch_task_prepare_user_entry via g_prepared_*? Let's check exec.c
@@ -831,6 +845,7 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
     uint64_t B = X86_USER_PIE_BIAS_BASE + ((r1 & 0xFFFFULL) << 12);
     assert_eq(B + 0x1234ULL, regs.rip);
     verify_stack_auxv(regs.rsp, 2, true, B + 0x1234ULL, B + 0x40ULL, 4ULL, r3);
+    assert_single_zero_heap_vma(g_current.mm);
 
     /* Now spawn_user_task with PIE */
     reset_exec_fixture();
@@ -842,6 +857,9 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
     int64_t pid = spawn_user_task("/bin/pie", argv);
     assert_true(pid > 0);
     assert_eq(4, g_rng_calls);
+    task_t *child = find_published_task_by_pid(pid);
+    assert_not_null(child);
+    assert_single_zero_heap_vma(child->mm);
     (void)g_prepared_rsp;
     (void)g_prepared_rip;
 
@@ -858,6 +876,7 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
     assert_eq(3, g_rng_calls);
     assert_eq(0x401000ULL, regs.rip);
     verify_stack_auxv(regs.rsp, 2, false, 0, 0, 0, r3);
+    assert_single_zero_heap_vma(g_current.mm);
 }
 
 TEST_FUNC(test_pie_three_stage_eagain_and_error_propagation)
