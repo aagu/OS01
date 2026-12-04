@@ -1,0 +1,16 @@
+# OS01 /etc/inittab (kernel-selftest mode)
+# Format: id:action:process
+#
+# The kernel-selftest harness owns the serial console: it parses the
+# protocol-v1 trace case by case, and parse_v1 only accepts a record on a
+# line that STARTS with "[TEST] ".  A login shell on the same console
+# prints an unterminated "# " prompt, so a prompt that lands at the start
+# of a record line ("# [TEST] BEGIN exec_retire") silently drops that
+# record and the run fails with "PASS appeared without an open BEGIN" and
+# "cases declared but never started".
+#
+# The in-kernel selftest needs no user process at all, so this mode runs
+# one silent, immediately-exiting action instead of a shell.  The action
+# list must not be empty: init falls back to its built-in default
+# (respawn /bin/terminal) when /etc/inittab yields no action at all.
+selftest:once:/bin/busybox true

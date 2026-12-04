@@ -31,6 +31,15 @@ endif
 ifeq ($(ARCH6_FSSTRESS_TEST),1)
 INITTAB_FILE := config/inittab.arch6-fsstress
 endif
+# The kernel-selftest harness owns the serial console and parses the
+# protocol-v1 trace line by line, so the selftest image must not put a
+# login shell on that console: an unterminated shell prompt can swallow a
+# "[TEST] ..." record line and make the run fail with "cases declared but
+# never started".  The aarch64 selftest keeps its own inittab; the x86
+# selftest gets a shell-free one.
+ifeq ($(KERNEL_SELFTEST),1)
+INITTAB_FILE := $(if $(filter aarch64-clang,$(PROFILE)),config/inittab.aarch64,config/inittab.selftest)
+endif
 
 include $(base)/mk/project.mk
 # Cross-component dependency graph (spec: mk/components/*.mk is the only

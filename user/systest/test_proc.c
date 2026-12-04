@@ -1294,6 +1294,17 @@ void test_hostile(void)
             if (sr != 0) _exit(3);
             h11_sig_called = 0;
 
+            // Discard the pending SIGUSR1 while RSP is STILL the invalid
+            // page end.  The kernel retries the delivery on every return to
+            // user space — an interrupt return included — and once RSP is a
+            // valid stack the delivery legitimately succeeds and runs the
+            // handler.  Installing SIG_IGN through a second raw SYS_signal
+            // inside the same asm block keeps RSP invalid across the whole
+            // window, so the delivery gate is exercised exactly once and
+            // the handler can never be entered.
+            struct sigaction ign = {0};
+            ign.sa_handler = SIG_IGN;
+
             uint64_t saved_rsp;
             int64_t kr;
             asm volatile(
@@ -1304,17 +1315,18 @@ void test_hostile(void)
                 "mov $38, %%rax\n\t"   // SYS_kill
                 "int $0x80\n\t"
                 "mov %%rax, %[ret]\n\t"
+                "mov %[sig], %%rdi\n\t"
+                "mov %[ign], %%rsi\n\t"
+                "xor %%edx, %%edx\n\t"
+                "mov $39, %%rax\n\t"   // SYS_signal
+                "int $0x80\n\t"
                 "mov %[saved], %%rsp\n\t"
-                : [ret] "=&a"(kr), [saved] "=&r"(saved_rsp)
+                : [ret] "=&r"(kr), [saved] "=&r"(saved_rsp)
                 : [pend] "r"(page_end),
                   [self] "r"((int64_t)getpid()),
-                  [sig] "r"((int64_t)SIGUSR1)
-                : "rdi", "rsi", "memory", "cc");
-
-            // kill succeeded; signal stayed pending.  Clear pending
-            // bit by setting handler to SIG_IGN so the next syscall's
-            // signal-delivery step won't retry with valid rsp.
-            signal(SIGUSR1, SIG_IGN);
+                  [sig] "r"((int64_t)SIGUSR1),
+                  [ign] "r"((uint64_t)(uintptr_t)&ign)
+                : "rax", "rcx", "rdi", "rsi", "rdx", "r11", "memory", "cc");
 
             int err = 0;
             if (kr != 0) err = 4;
