@@ -131,9 +131,9 @@ aarch64_sigframe` 816 B，含 16 字节对齐的 `fp[528]@288`，见
 
 | 项 | 现状 | 剩余范围 |
 |----|------|----------|
-| `rt_sigaction` | 兼容层只做转发（`kernel/syscall/compat/proc.c:11-19` → `SYS_signal`）；内核无原生 `SYS_sigaction` | `SA_RESTART`、`si_value`、实时信号 |
-| x86_64 signal 帧 FPU 区 | 帧仅 200 B，无 x87/SSE 状态（`kernel/include/uapi/time.h:95-106`） | 对齐 aarch64 的 816 B 帧 |
-| SIGTSTP / SIGCONT 作业控制 | `TASK_STOPPED` 有定义（`kernel/include/sched/task.h:70`）但**内核无任何置位点**；`kernel/tty/tty.c:169-170` 明确「SIGTSTP not implemented: just drop the char.」 | stop/continue 状态机 + bg/fg/jobs + 控制终端语义 |
+| `rt_sigaction` | 兼容层只做转发（`kernel/syscall/compat/proc.c:11-19` → `SYS_signal`）；内核无原生 `SYS_sigaction`。**载体已有**（`sys_native.c` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**三项语义 0/3** | `SA_RESTART`（内核零消费）、`si_value`（字段不存在）、实时信号（`NSIG 32`，`kernel/include/uapi/time.h:87`） |
+| x86_64 signal 帧 FPU 区 | 帧仅 200 B，无 x87/SSE 状态（`kernel/include/uapi/time.h:104-115`）。**注意区分**：任务切换路径**已有** FP 保存/恢复（`kernel/arch/x86_64/cpu/switch.c:220-245`），缺的是**信号投递时**的保存/恢复 | 对齐 aarch64 的 816 B 帧 |
+| SIGTSTP / SIGCONT 作业控制 | `TASK_STOPPED` 有定义（`kernel/include/sched/task.h:72`）但**内核无任何置位点**；`kernel/tty/tty.c:167-171` 明确「SIGTSTP not implemented: just drop the char.」。**控制终端与前台进程组语义已具备**（`fg_pgrp` / `tcsetpgrp` / `SYS_setpgid` 自动同步） | 只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs |
 | SIGWINCH 默认动作 | **已显式派发**到前台进程组（`kernel/tty/pty.c` 的 `TIOCSWINSZ` 分支 → `signal_pgrp`），但**未收到时的默认动作仍是忽略**（`SIG_DFL` ignore，见上文 Signal numbers 表） | — |
 
 ## Signal handler return

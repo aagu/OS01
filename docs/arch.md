@@ -214,21 +214,21 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 
 **完成条件**：aarch64 上 `SUITE=network` 等价 E2E 跑通。
 
-### 缺口 2：输入设备（键盘/鼠标）——**2026-11-28 大部分已闭环**
+### 缺口 2：输入设备（键盘/鼠标）——**2026-12-03 闭环**
 
 **已闭环**：
 
 - xHCI Boot HID 运行时服务升为架构中立（`kernel/arch/x86_64/driver/xhci_hid.c` → `kernel/driver/xhci_hid.c`，提交 `fb585dfb`），`driver/usb_hid_report.c` 一并进入架构中立源表（`kernel/Makefile:171-172`）。
 - aarch64 PCI 前端 `kernel/driver/xhci_pci.c`（`xhci_pci_probe_aarch64()`）、aarch64 DWC3 接入 `kernel/arch/aarch64/driver/rp1_xhci.c`、aarch64 DMA 层 `kernel/arch/aarch64/driver/xhci_dma.c`。
 - HID 子系统依赖：aarch64 为 `{"device-boot", "rp1-xhci"}`（`kernel/driver/xhci_hid.c:813`）；无 RP1 配置时 `rp1_xhci_init` 返回 0，QEMU `virt` 的 `qemu-xhci` 路径可用。
-- **节点面**：`kernel/arch/aarch64/boot/main.c:943-950` 无条件注册 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`，`kernel/arch/x86_64/platform/boot.c:205-219`）。`usb_hid_probe` 用户程序在 aarch64 解禁。
+- **节点面**：`kernel/arch/aarch64/boot/main.c:996-1001` 无条件注册 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`，`kernel/arch/x86_64/platform/boot.c:205-219`）。`usb_hid_probe` 用户程序在 aarch64 解禁。
 - 物理输入的独占租约与唯一权威仍在架构中立的 `kernel/driver/input_route.c`（物理键态、Caps 锁存、NORMAL/ACTIVE 双路路由）；消费端 `kernel/driver/keyboard.c` / `mouse.c` 只读 route 快照，x86 的 i8042 demux 与 PS/2 生产者已下沉到 `kernel/arch/x86_64/driver/{i8042.c,ps2_kbd.c,ps2_mouse.c}`。
 - **USB 设备节点面（`/dev/usb`，2026-11-29 闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`（`kernel/include/arch/features.h`），`usb_devfs_register_all()` 随 `kernel/core/main.c:131-133` 的 `#if OS01_HAS_USB` 分支进入 aarch64 产品内核；`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile` 的 aarch64 显式列表，x86_64 侧本就由 `$(wildcard driver/*.c)` 收入）。此前只翻门会在链接期报 `undefined symbol: usb_devfs_register_all`。结果：aarch64 发布与 x86_64 同构的 `/dev/usb/<bus>-<port>/<attr>` 属性树，用户态 `/bin/lsusb`（`user/lsusb.c`，aarch64 产品 rootfs 早已随 29 项程序清单上盘）两架构齐平。证据：`make PROFILE=aarch64-clang test-aarch64-pcie` 的 `usb-devfs` 检查（`qemutests/aarch64_pcie_test.py`）断言 `[usb_devfs] registered N USB device(s)`、`ls -d /dev/usb` rc=0、`lsusb` / `lsusb -v` / `lsusb -s 1:1` 均 rc=0 且输出 `Bus 001 Device NNN: ID 0627:0001` 与描述符树；契约测试 `qemutests/test_boot_facade_headers.py` 钉住 `OS01_HAS_USB == 1`。
 
-**仍缺**：
+**闭环取证（2026-12-03）**：
 
-- **无 aarch64 HID E2E 套件**：`test-aarch64-usb-hid` 目标已就位（`mk/components/run.mk:685-696`，`qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`），但**未进 CI，也无本地实跑产物**——HID 运行时绑定尚无端到端证据。x86 侧的 `drivers.usb.hid.input` 场景仍是唯一 HID E2E。
-- virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）——若走 virtio-input 路线而非 xHCI Boot HID，需新写生产者。
+- **aarch64 HID E2E 已进 CI**：`test-aarch64-usb-hid`（`mk/components/run.mk:685-696`，`qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`）已并入 CI `full-matrix` 并实跑通过（`case=direct smp=1 result=PASS errors=0`，提交 `1a39f4b2`）。HID 运行时绑定自此有端到端证据，aarch64 输入设备能力与 x86_64 齐平。
+- **备注（非缺口）**：virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）。xHCI Boot HID 路线已闭环且无 virtio-input 代码，因此该路线仅作为「若将来改选总线才触发」的备注保留，不再作为待办跟踪。
 
 ### 缺口 3：PCIe 总线二期与设备生态
 

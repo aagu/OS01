@@ -300,9 +300,8 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 **仍缺**：
 
-- `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk:2`）——aarch64 无 GUI E2E 证据。
+- `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk:82-84`）——aarch64 无 GUI E2E 证据。
 - 真机分辨率仍受 TF 卡 VideoCore `config.txt` 约束（aarch64 显示设备基础 ≠ 真机分辨率可配）。
-- `mk/profiles/aarch64-clang.mk:385-387` 的注释仍写「no libgfx/libgui/mbedTLS on this arch yet」，与同文件 `:389` 的 `SYSROOT_STAGES := kernel-headers libc libgfx gui compat-libs` 矛盾（注释过期）。
 
 ### 依赖链
 

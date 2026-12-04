@@ -396,7 +396,7 @@ kernel.elf 中不得出现 `vma_*`/`uaccess_*`/`fork_*` 的 T/t 符号）共同�
 | `arch/x86_64/memory/brk.c:mm_set_brk`（grow 提交） | `mm->lock` (plain spin, 非 irqsave) | 是（本地 `flush_tlb`；用户根单任务拥有） | OK — 见排序规则 R1 |
 | `arch/x86_64/memory/brk.c:mm_set_brk`（shrink 提交） | `mm->lock` (plain spin) | 是（本地 `flush_tlb` + COW-aware 释放） | OK — 见 R1 |
 | `arch/x86_64/memory/uaccess.c:prepare_user_write_range_locked`（COW 写授权提交） | `mm->lock` (调用方 `prepare_user_write_range` 持锁) | 是 (`tlb_shootdown`) | OK — 见 R1 |
-| `sched/task.c:fork_mm_copy`（fork COW 防护提交） | 无（PTE 改动后、无锁尾部调用） | 是 (`tlb_shootdown`) | OK |
+| `arch/x86_64/sched/fork.c`（fork COW 防护提交） | 无（PTE 改动后、无锁尾部调用） | 否（本地 `flush_tlb()`，见 `fork.c:216`、`:540`） | OK |
 | `core/printk.c:frame_buffer_init`（boot 期一次性映射） | 无 | 是 (`tlb_shootdown`) | OK（boot 期单 CPU） |
 | `arch/x86_64/intr/trap.c:659`（heap COW #PF 解析） | `mm->lock` (**irqsave**，仅 heap VMA COW 路径) | 否（锁内只改 PTE；`flush_tlb()` 在解锁**之后**） | OK（本行自身不违 I1）——但见下方 R1 例外与死锁场景 |
 
@@ -467,14 +467,20 @@ PTE 位与 MMU 指令——两个架构的语义因此互相渗透。
 
 | 目录 | 归属 | 内容 |
 |------|------|------|
-| `kernel/memory/` | **架构中立** | `pmm.c` / `pmm_boot.c` / `slab.c` / `tlb.c` / `mm.c` / `vm_area.c` / `dump.c`。共享的只有 TLB shootdown 广播协议、VMA 链表与元数据辅助、PMM 核心 |
+| `kernel/memory/` | **架构中立** | `pmm.c` / `pmm_boot.c` / `slab.c` / `tlb.c` / `mm.c` / `vm_area.c` / `dump.c`，以及 2026-12-02 ~ 12-03 落地的用户内存统一层 `user_resident.c` / `user_vm_range.c` / `user_vm_fault.c` / `user_vm_cow.c` / `user_vm_heap.c` / `user_stack.c` / `shared_backing.c`。共享的只有 TLB shootdown 广播协议、VMA 链表与元数据辅助、PMM 核心，以及用户页所有权与映射策略 |
 | `kernel/arch/x86_64/memory/` | **x86_64 独占** | `vmm.c` / `vma.c` / `mmap.c` / `brk.c` / `uaccess.c` / `boot.c` / `boot_direct_map.c` / `fb_map.c` / `fb_mtrr.c` / `pmm_arch.c` / `pmm_reserve.c` |
 | `kernel/arch/aarch64/memory/` | **aarch64 独占** | `page_table.c` / `user_root.c` / `user_mm.c` / `user_vm*.c` / `user_image.c` / `user_elf.c` / `uaccess.c` / `vmm_backend.c` / `vmm_gate.c` / `ram*.c` / `pmm_arch.c` 等 |
 
-同样的下沉也应用到其他目录（`kernel/sched/{fork,exec,exit}.c` → `kernel/arch/x86_64/sched/`，
-`kernel/fs/{elf,devfs}.c` → `kernel/arch/x86_64/fs/`，`kernel/sync/futex.c` → `kernel/arch/x86_64/sync/`，
-`kernel/syscall/{sys_fs,sys_misc,sys_proc}.c` → `kernel/arch/x86_64/syscall/`，
-`kernel/driver/{ahci,e1000,xhci,gfx,bga}.c` → `kernel/arch/x86_64/driver/`）。
+同样的下沉也应用到其他目录（`kernel/fs/elf.c` → `kernel/arch/x86_64/fs/`，
+`kernel/sync/futex.c` → `kernel/arch/x86_64/sync/`，
+`kernel/syscall/sys_misc.c` → `kernel/arch/x86_64/syscall/`，
+`kernel/driver/{e1000,bga}.c` → `kernel/arch/x86_64/driver/`）。
+
+**下沉方向在 2026-12-02 ~ 12-03 反转过一次**：`kernel/sched/{fork,exec,exit}.c`
+起初下沉到 `kernel/arch/x86_64/sched/`，但「进程生命周期与用户 VM 统一」落地后这三个文件
+**回到架构中立的 `kernel/sched/`**（`fork.c` / `exec.c` / `exit.c` / `wait.c` / `task_mm.c`），
+架构侧只保留后端实现 `kernel/arch/x86_64/sched/{fork,exec,exit}.c` 与
+`kernel/arch/aarch64/sched/exec.c`（aarch64 的 fork 后端在 `kernel/arch/aarch64/cpu/user_task.c`）。
 
 ### 公共面收窄
 
@@ -500,3 +506,67 @@ PTE 位与 MMU 指令——两个架构的语义因此互相渗透。
 `VM_USER` / `VM_NO_EXEC` / `PAGE_PRESENT` / `PAGE_NO_EXEC` / `PAGE_COW` / `get_cr3` /
 `flush_tlb` / `switch_tlb` / `USER_MIN_ADDR` 等硬件位与符号；`make mm-header-boundary`
 逐架构执行。
+
+---
+
+## 用户内存统一层（2026-12-02 ~ 2026-12-03 闭环）
+
+> 设计与计划：[lifecycle-1](../superpowers/specs/2026-12-02-lifecycle-1-fork-publish-design.md) ·
+> [lifecycle-2](../superpowers/specs/2026-12-02-lifecycle-2-exec-replace-design.md) ·
+> [lifecycle-3](../superpowers/specs/2026-12-02-lifecycle-3-exit-waitpid-design.md) ·
+> [resident ownership](../superpowers/specs/2026-12-02-user-vm-resident-ownership-design.md) ·
+> [mapping policy](../superpowers/specs/2026-12-03-user-vm-mapping-policy-design.md) ·
+> [x86 user stack](../superpowers/specs/2026-12-03-x86-user-stack-4k-design.md)；
+> 闭环记录见 `docs/changelog.md` 2026-12-02 / 12-03 条目。
+
+x86_64 早期为简化用户映像装载与页表管理使用 2 MiB 大页，ELF 与堆后来切到 4 KiB，
+用户栈却仍以 2 MiB 大页建立和复制；aarch64 走 4 KiB 用户映射与显式驻留记录。
+统一后的公共层负责进程发布、地址空间生命周期、映射所有权与页大小语义；
+寄存器帧、页表描述符、异常解码、CR3 / TTBR0 与 TLB 同步仍由架构后端实现。
+
+### 驻留页所有权（`kernel/memory/user_resident.c`）
+
+`struct user_resident_leaf`（`kernel/include/memory/user_resident.h`）统一描述一个用户页叶：
+
+| 维度 | 取值 |
+|------|------|
+| 状态 `state` | `USER_RESIDENT_ABSENT` / `PRESENT` / `STASHED`（COW 暂存） |
+| 所有者 `owner` | `NO_OWNER` / `EXCLUSIVE` / `COW` / `BACKING` / `DEVICE` |
+| 跨度 `span` | `USER_RESIDENT_SPAN_4K`（0x1000）/ `USER_RESIDENT_SPAN_2M`（0x200000） |
+
+- **校验**：`user_resident_validate()` 在入口检查 VA/PA 对齐、加法溢出与跨度合法性——2 MiB 跨度只在 `PRESENT` 且属 `EXCLUSIVE` / `DEVICE` 时成立。
+- **释放分流**：`user_resident_release()` 按所有者分流——独占页按跨度释放一次；COW 页经 `pmm_cow_release()` 在末引用时释放；**共享后备页与设备页只撤销映射，不动物理页**。
+- **COW 引用**：`user_resident_cow_keep()` 递增既有 COW 引用。
+- **架构适配**：x86_64 `x86_user_resident_take()` / `x86_user_resident_finish()`（`kernel/arch/x86_64/memory/vma.c`），aarch64 `kernel/arch/aarch64/memory/user_vm_leaf.c` 三态叶适配器。
+- **宿主测试**：`hosttests/cases/test_user_resident.c`。
+
+### 统一映射策略（`kernel/memory/user_vm_*.c`）
+
+| 模块 | 职责 | 入口 |
+|------|------|------|
+| `user_vm_range.c` | VMA 区间编辑事务 | `user_vm_edit_check()` / `_prepare()` / `_cancel()` / `_commit()`；退休列表经 `user_vm_retired_put()` 归还。编辑种类 `USER_VM_REMOVE` / `REPLACE` / `PROTECT`，架构差异收敛到 `struct user_vm_edit_ops` 钩子 |
+| `user_vm_fault.c` | 缺页提交与页来源 | `user_vm_demand_source()` / `user_vm_prepare_page()` / `user_vm_open_backing()`；提交模式 `USER_VM_EAGER` / `USER_VM_DEMAND`，填充来源 `USER_VM_FILL_ZERO` / `_FILE` / `_OBJECT` |
+| `user_vm_cow.c` | 私有写时复制 | `user_vm_cow_prepare()` / `user_vm_cow_cancel()` |
+| `user_vm_heap.c` | `brk` 堆调整 | `user_vm_heap_resize()` |
+| `shared_backing.c` | `MAP_SHARED` 后备注册表 | `shared_backing_open_file()` / `_create_anon()` / `_page()` / `_confirm_page()` / `_writeback_range()` / `_truncate()` |
+
+`shared_backing` 原本是 aarch64 计划产物，现已下沉为架构中立模块。
+x86_64 侧接入点在 `kernel/arch/x86_64/memory/mmap.c`（`REMOVE` / `REPLACE` /
+`MAP_FIXED REPLACE` / `PROTECT`）、`brk.c`、`uaccess.c` 与 `intr/trap.c`；
+aarch64 侧集中在 `kernel/arch/aarch64/memory/user_vm_policy.c`。
+两架构的 `mmap` / `mprotect` / `munmap` / `brk` 走同一套策略。
+
+### 用户栈（`kernel/memory/user_stack.c`）
+
+产品用户栈容量固定为 `USER_PRODUCT_STACK_BYTES = 0x200000`，即 **512 × 4 KiB**
+（`USER_PRODUCT_STACK_PAGES = 512`，头文件内有 `_Static_assert` 锁定两者一致）。
+
+- **建栈**：x86_64 `x86_user_stack_install()`（`kernel/arch/x86_64/memory/user_stack.c`）建立单一私有匿名 RW/NX `VMA_STACK` VMA，**eager 提交 512 个 4 KiB 驻留叶**，其下保留一个未映射 4 KiB guard 页；回滚走 `x86_user_resident_take()` / `_finish()`。aarch64 在 `kernel/arch/aarch64/memory/user_image.c` 对齐到同一容量。
+- **写入**：`user_stack_write(base, end, dst, src, len, lookup, ctx)` 是架构中立的有界写入器——区间用减法校验防回绕，按页边界切分请求，**逐页向架构回调查询各自的物理地址**，因此从不假设相邻栈页物理连续，也不存在整栈暂存缓冲。
+- **宿主测试**：`test_user_stack_writer.c` / `test_x86_user_stack.c` / `test_aarch64_user_image_stack.c`。
+
+### `mm` 引用契约（`kernel/memory/mm.c`）
+
+- `mm_get()`（`__ATOMIC_RELAXED` 递增，NULL 安全）与 `mm_put()`（`__ATOMIC_ACQ_REL` 递减）：引用归零时若有 `mm->release` 回调则在**开中断**下执行并精确恢复入口 IRQ 状态，否则 `kfree(mm)`；非零递减不改变 IRQ 状态。
+- `task_mm_get_by_pid(int pid)`（`kernel/sched/task_mm.c`）：在 `task_list_lock` 内找到任务后**于锁内 `mm_get()`**，返回带引用的 mm 供锁外使用——这是并发读取进程状态的唯一入口契约。
+- `sched_exec()` 的退休阶段与 `sched_process_exit()` 的引用退休都走 `mm_put()`，因此**旧根切离之后**才回收。

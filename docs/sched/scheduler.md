@@ -147,7 +147,7 @@ When a task wakes from blocking, its `vruntime` is raised to `min_vruntime - EEV
 5. Allocates `task_union` (32KB-aligned malloc) + `thread_t` + `mm_t` via malloc/calloc
 6. Creates fresh PML4 (vmm_alloc_map), copies kernel entries from init PML4 (slots 256-511)
 7. Loads ELF segments into new address space via `elf_load()`
-8. Maps user stack page (2MB) at `USER_STACK_BASE` (0x800000); the 2MB page at 0x600000 is left unmapped as a stack guard
+8. Maps the user stack at `X86_USER_STACK_BASE` (0x20400000) as **512 × 4 KiB resident leaves** inside one private anonymous RW/NX `VMA_STACK` VMA, with a single unmapped 4 KiB guard page directly below (the VMM still supports 2 MiB pages elsewhere — see [`../memory/memory.md`](../memory/memory.md)「用户栈」)
 9. Sets up `pt_regs` on kernel stack: CS=USER_CS, SS/DS/ES=USER_DS, RSP=USER_STACK_TOP, RIP=entry_point, RFLAGS IF=1
 10. Sets `thd->rip = ret_from_intr` → first entry through RESTORE_ALL → iretq to ring 3
 11. Acquires `task_list_lock -> rq_lock` in strict lock hierarchy and re-verifies placement eligibility and VFS runtime state. On failure: unlocks, rolls back unpublished task memory/mappings, and returns `-EAGAIN`.
@@ -155,13 +155,19 @@ When a task wakes from blocking, its `vruntime` is raised to `min_vruntime - EEV
 13. Sends IPI reschedule to target CPU if different from current
 14. Tracks `/bin/init` globally on first publication, returns PID on success (PID 1 for init), -errno on error.
 
-### do_fork(regs, clone_flags, stack_start, stack_size)
-- Allocates task_union + thread_t
-- Copies current task struct to child
-- Deep-copies address space: PML4 + page tables via COW (4KB pages: parent PTE marked R/O+COW, child shares; 2MB pages: copy)
-- Copies pt_regs from parent to child kernel stack
-- For user tasks (`regs->cs & 3`): sets `thd->rip = ret_from_intr`
-- Enqueues on current CPU
+### sched_fork(arch_frame) — 统一的子任务发布事务
+
+fork 的全部编排收敛到架构中立的 `sched_fork()`（`kernel/sched/fork.c`），
+唯一 syscall 入口是 `sys_native_fork()`（`kernel/syscall/sys_native.c`）。
+
+1. **校验与选核**：`arch_fork_validate()` 校验父任务与用户态帧；`arch_fork_pick_cpu()` 选核并填 `allowed_cpus`。
+2. **构造子地址空间**：`arch_fork_clone()` 由各架构后端实现，构造完成后经 `publish` 回调交回公共层。
+3. **发布**：`sched_alloc_and_publish_task()`（`kernel/sched/kthread.c`）统一分配 PID、建立父子关系、在 `task_list_lock → rq_lock` 内插入任务表并入队运行队列。
+4. **三段钩子**：`prepare`（`arch_fork_prepare_child()`：挂 mm/cr3、初始化内核栈与用户返回帧，**用户返回帧的返回值置 0**）→ `commit`（`arch_fork_commit_child()`：在 `task_list_lock` 与目标 `rq_lock` 下提交，**不可失败、不分配、不阻塞**）→ `discard`（`arch_fork_discard_child()`：锁内拒绝发布后撤销 prepare 挂载的架构状态）。
+
+**回滚契约**：子地址空间构造失败、prepare 失败与发布失败三条路径都必须让父进程的映射、引用数、
+任务表与运行队列恢复原状——文件表在 prepare 成功之后才挂到子任务上（避免 prepare 失败留下悬空
+`files` 指针），discard 路径负责撤销，父进程文件表引用由 `files_unpin()` 归还。
 
 ### kernel_thread(fn, arg, flags)
 - Creates a synthetic pt_regs with `rbx=fn`, `rdx=arg`, `rip=kernel_thread_func`
@@ -172,21 +178,26 @@ When a task wakes from blocking, its `vruntime` is raised to `min_vruntime - EEV
 - Returns `task_t*` (or NULL on malloc failure) — lower-level than kernel_thread, no synthetic pt_regs needed
 - Used for background kernel services (e.g. deferred-free reaper, mutex test threads)
 
-### sys_exec(path, regs, argv, envp)
-- Opens and validates new ELF
-- Creates fresh PML4 + mm + loads ELF + maps user stack
-- Frees old user address space
-- Installs new mm, switches CR3
-- Overwrites current pt_regs frame (so iretq lands in new process)
-- Copies argv and envp strings to user stack, sets RDI/RSI in pt_regs
+### sched_exec(arch_frame, path, argv, envp) — 统一的地址空间替换
+
+exec 的准备、提交与退休边界收敛到架构中立的 `sched_exec()`（`kernel/sched/exec.c`）。
+
+1. **准备**：`arch_exec_validate()` 校验后，架构后端 `arch_exec_prepare()` 装载新映像（ELF 校验与段映射、用户栈建立、argv/envp 写入并设置入口寄存器），**所有可能失败的动作都在这一步完成**。
+2. **提交**：`sched_exec_commit_prepared()` 在 `task_list_lock`（IRQ off）内换根（`arch_exec_commit()`）、更新 `comm` 与 `PF_LINUX_ABI` 标志，然后解锁。
+3. **退休**：解锁后 `mm_put(old_mm)` 释放旧地址空间——**旧根切离之后**才回收。
+
+因此并发读取进程状态时，每个快照只对应旧映像或新映像。读取方应使用
+`task_mm_get_by_pid()`（见下「mm 引用契约」）：它在 `task_list_lock` 内取 `mm` 引用，锁外使用。
+x86_64 的 `PT_INTERP` 路径仍走同一套提交 / 退休边界。
 
 ### do_waitpid(pid, user_status, options)
 
+- 匹配与就绪判定是**退出侧与等待侧共用**的 helper（`kernel/sched/wait.c`）：`waitpid_matches()` / `waitpid_is_ready()` / `waitpid_should_unblock()`
 - Scans global task list for children of current matching `pid`
 - If a child is `TASK_ZOMBIE` without `PF_REAPED`: copies `exit_code` to `user_status`, sets `PF_REAPED`, frees `thread_t*` and `stack_alloc_base`, returns child PID
 - If `TASK_ZOMBIE` with `PF_REAPED` already set: returns -ECHILD (already reaped by a prior waiter)
 - With `WNOHANG`: returns 0 if no child has exited (does not block)
-- Without `WNOHANG`: sets `blocker` to `BLOCKER_WAITPID` and calls `schedule()` — task re-wakes when a child exits (blocker_check_t callback returns true)
+- Without `WNOHANG`: sets `blocker` to `BLOCKER_WAITPID` and calls `schedule()` — task re-wakes when a child exits (blocker_check_t callback returns true). 等待走 `blocker_wait()` 的**先查后挂 + 双重复查**，消除 lost-wakeup 窗口
 
 ### Blocker framework
 
@@ -201,16 +212,27 @@ Tasks register a blocking condition instead of busy-waiting:
 
 ## Task exit
 
-- `do_exit(exit_code)`: frees user page tables (`vmm_free_user_map` + `kfree(mm)`), marks task `TASK_ZOMBIE`, wakes parent via blocker, calls `schedule()` — never returns
-- **Zombie reaping**: `schedule()` scans the global list for `TASK_ZOMBIE` with `PF_REAPED` set (skipping current — "we're on its stack"), frees `thread_t*` and `stack_alloc_base`. Tasks with `TASK_ZOMBIE` but not yet `PF_REAPED` are visible to `do_waitpid` and are not freed until reaped.
-- **Deferred free**: a dedicated kthread (`df-reaper`) handles async freeing for tasks that exited on a remote CPU or during complex teardown paths where direct free isn't safe.
+- `sched_process_exit(status)`（`kernel/sched/exit.c`）：统一的进程退出路径，顺序是**摘除地址空间 → 退休引用 → 收尾 → 发布僵尸 → 接管孤儿**
+  - `arch_exit_detach_mm()` 在 `task_list_lock` 内摘除地址空间（架构后端：`kernel/arch/x86_64/sched/exit.c` / `kernel/arch/aarch64/cpu/user_task.c`）
+  - `mm_put(old_mm)` 在锁外退休引用
+  - `arch_exit_finish()` 收尾架构状态
+  - `task_publish_process_exit()`（`kernel/sched/core.c`）发布僵尸：孤儿改挂 init / idle，`PF_SELF_REAP` 路径就地回收，并向等待的父进程发 SIGCHLD
+  - `sched_free_reaped_task()` 释放已回收的任务
+- **僵尸可见性**：已摘除地址空间的僵尸**仍可读取身份**（PID / 父进程 / 出生 ID），页表根与任务资源各回收一次
+- **等待复用同一套判定**：`waitpid_matches()` / `waitpid_is_ready()` / `waitpid_should_unblock()` 被退出侧与等待侧共用
 
 ## Key files
 
 | File | Purpose |
 |------|---------|
-| `kernel/sched/task.c` | EEVDF core, fork/exec/exit, zombie reaper, sched_balance, blocker framework |
-| `kernel/sched/deferred_free.c` | Async deferred-free kthread for remote-CPU task teardown |
+| `kernel/sched/core.c` | EEVDF core, task list, zombie publication, blocker framework |
+| `kernel/sched/fork.c` | `sched_fork()` — unified child-task publication transaction |
+| `kernel/sched/exec.c` | `sched_exec()` — unified address-space replacement (prepare / commit / retire) |
+| `kernel/sched/exit.c` | `sched_process_exit()` — unified exit + orphan adoption |
+| `kernel/sched/wait.c` | `do_waitpid()` + shared matching / readiness predicates |
+| `kernel/sched/task_mm.c` | `task_mm_get_by_pid()` — take the mm reference under the lock, use it outside |
+| `kernel/sched/balance.c` | `sched_balance` load balancing |
+| `kernel/include/arch/fork.h` | The six `arch_fork_*` backend hooks |
 | `kernel/arch/x86_64/smp/smp.c` | `ap_entry()`, `smp_boot_aps()` — AP bringup and idle loop |
 | `kernel/arch/x86_64/intr/entry.S` | `ret_from_intr` → need_resched check → schedule() |
 | `kernel/include/sched/task.h` | `task_t` definition with EEVDF fields |
