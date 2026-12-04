@@ -650,7 +650,7 @@ static void pipe_read_release_cb(void *arg)
     pipe_read_release(r->p);           // idempotent: only clears when set
 }
 
-int64_t pipe_read_internal(pipe_t *p, void *buf, uint64_t size)
+static int64_t pipe_read_flags(pipe_t *p, void *buf, uint64_t size, int nonblock)
 {
     if (!p) return -1;
     if (!buf || size == 0) return -1;
@@ -679,6 +679,12 @@ int64_t pipe_read_internal(pipe_t *p, void *buf, uint64_t size)
         if (p->writers == 0) {
             spin_unlock_irqrestore(&p->lock, flags);
             result = 0;                       // EOF
+            goto out_release;
+        }
+
+        if (nonblock) {
+            spin_unlock_irqrestore(&p->lock, flags);
+            result = -EAGAIN;
             goto out_release;
         }
 
@@ -837,6 +843,11 @@ void vfs_file_release(file_t *f)
 //
 // Returns bytes read, 0 for EOF (pipe with no writers), or negative
 // on error.
+int64_t pipe_read_internal(pipe_t *p, void *buf, uint64_t size)
+{
+    return pipe_read_flags(p, buf, size, 0);
+}
+
 int64_t fd_read(file_t *f, void *buf, uint64_t size)
 {
     if (!f || !buf || size == 0) return -1;
@@ -936,13 +947,13 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
         return (int64_t)committed;
     }
     case FD_PIPE:
-        return pipe_read_internal(f->pipe, buf, size);
+        return pipe_read_flags(f->pipe, buf, size, (f->flags & O_NONBLOCK) != 0);
     case FD_PTY_MASTER:
         if (!f->pty || !f->pty->slave_to_master) return -1;
-        return pipe_read_internal(f->pty->slave_to_master, buf, size);
+        return pipe_read_flags(f->pty->slave_to_master, buf, size, (f->flags & O_NONBLOCK) != 0);
     case FD_PTY_SLAVE:
         if (!f->pty || !f->pty->master_to_slave) return -1;
-        return pipe_read_internal(f->pty->master_to_slave, buf, size);
+        return pipe_read_flags(f->pty->master_to_slave, buf, size, (f->flags & O_NONBLOCK) != 0);
 #if OS01_HAS_NET
     case FD_SOCKET: {
         socket_t *s = f->sock;
@@ -1319,16 +1330,23 @@ int64_t fd_write(file_t *f, const void *buf, uint64_t size)
                 break;
             }
 
+            size_t written = 0;
             err_t err = netconn_write_partly(
                 (struct netconn *)s->conn, kbuf, (size_t)chunk,
-                NETCONN_COPY, NULL);
+                NETCONN_COPY, &written);
             if (err != ERR_OK) {
-                if (committed == 0) ret = -EIO;
-                else ret = (int64_t)committed;     // short count
+                if (committed == 0) {
+                    if (err == ERR_WOULDBLOCK) ret = -EAGAIN;
+                    else if (err == ERR_OS01_INTERRUPTED) ret = -EINTR;
+                    else ret = -EIO;
+                } else {
+                    ret = (int64_t)committed;     // short count
+                }
                 break;
             }
-            committed += chunk;
-            f->offset += chunk;
+            committed += written;
+            f->offset += written;
+            if (written < chunk) break;
             if (arch_signal_pending_fatal()) {
                 ret = (committed == 0) ? -EINTR : (int64_t)committed;
                 break;

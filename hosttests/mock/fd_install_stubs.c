@@ -233,6 +233,8 @@ err_t netconn_shutdown(struct netconn *conn, uint8_t shut_rx, uint8_t shut_tx)
     return ERR_OK;
 }
 
+void netconn_set_nonblocking(struct netconn *conn, int val) { (void)conn; (void)val; }
+
 err_t netconn_getaddr(struct netconn *conn, ip_addr_t *addr, uint16_t *port,
                       int local)
 {

@@ -130,6 +130,7 @@ err_t netconn_write_partly(struct netconn *conn, const void *buf, size_t len,
 err_t netconn_sendto(struct netconn *conn, struct netbuf *nb, ip4_addr_t *ip,
                      uint16_t port);
 err_t netconn_shutdown(struct netconn *conn, uint8_t shut_rx, uint8_t shut_tx);
+void netconn_set_nonblocking(struct netconn *conn, int val);
 err_t netconn_getaddr(struct netconn *conn, ip_addr_t *addr, uint16_t *port,
                       int local);
 

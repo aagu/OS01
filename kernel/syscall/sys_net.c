@@ -133,7 +133,36 @@ int64_t sys_net_dispatch(syscall_ctx_t *ctx)
         break;
     }
     case SYS_accept: {
-        syscall_result = do_accept((int)ctx->args[0], NULL, NULL);
+        uint32_t ip = 0;
+        uint16_t port = 0;
+        int64_t ret = do_accept((int)ctx->args[0], &ip, &port);
+        if (ret >= 0 && ctx->args[1] && ctx->args[2]) {
+            uint32_t ulen = 0;
+            if (!syscall_check_user_range(ctx->args[2], sizeof(uint32_t), true) ||
+                copy_from_user_ft(&ulen, (void *)ctx->args[2], sizeof(ulen)) < 0) {
+                syscall_result = -EFAULT;
+                break;
+            }
+            struct sockaddr_in kaddr;
+            memset(&kaddr, 0, sizeof(kaddr));
+            kaddr.sin_family = AF_INET;
+            kaddr.sin_port = os01_htons(port);
+            kaddr.sin_addr = ip;
+            uint32_t copy_len = ulen < sizeof(kaddr) ? ulen : (uint32_t)sizeof(kaddr);
+            if (copy_len > 0) {
+                if (!syscall_check_user_range(ctx->args[1], copy_len, true) ||
+                    copy_to_user_ft((void *)ctx->args[1], &kaddr, copy_len) < 0) {
+                    syscall_result = -EFAULT;
+                    break;
+                }
+            }
+            uint32_t out_len = (uint32_t)sizeof(kaddr);
+            if (copy_to_user_ft((void *)ctx->args[2], &out_len, sizeof(out_len)) < 0) {
+                syscall_result = -EFAULT;
+                break;
+            }
+        }
+        syscall_result = ret;
         break;
     }
     case SYS_setsockopt: {
@@ -169,6 +198,22 @@ int64_t sys_net_dispatch(syscall_ctx_t *ctx)
         struct sockaddr_in kaddr;
         uint32_t klen = sizeof(kaddr);
         int64_t ret = do_getsockname((int)ctx->args[0], &kaddr, &klen);
+        if (ret < 0) { syscall_result = ret; break; }
+        ssize_t wr = copy_to_user_ft((void *)ctx->args[1], &kaddr, sizeof(kaddr));
+        if (wr >= 0) wr = copy_to_user_ft((void *)ctx->args[2], &klen, sizeof(klen));
+        if (wr < 0) { syscall_result = wr; break; }
+        syscall_result = ret;
+        break;
+    }
+    case SYS_getpeername: {
+        if (!syscall_check_user_range(ctx->args[1],
+                                      sizeof(struct sockaddr_in), true) ||
+            !syscall_check_user_range(ctx->args[2], sizeof(uint32_t), true)) {
+            syscall_result = -EFAULT; break;
+        }
+        struct sockaddr_in kaddr;
+        uint32_t klen = sizeof(kaddr);
+        int64_t ret = do_getpeername((int)ctx->args[0], &kaddr, &klen);
         if (ret < 0) { syscall_result = ret; break; }
         ssize_t wr = copy_to_user_ft((void *)ctx->args[1], &kaddr, sizeof(kaddr));
         if (wr >= 0) wr = copy_to_user_ft((void *)ctx->args[2], &klen, sizeof(klen));

@@ -39,6 +39,8 @@ int64_t do_accept(int fd, uint32_t *out_ip, uint16_t *out_port);
 int64_t do_setsockopt(int fd, int level, int optname,
                       const void *optval, uint64_t optlen);
 int64_t do_getsockname(int fd, void *addr, uint32_t *addrlen);
+int64_t do_getpeername(int fd, void *addr, uint32_t *addrlen);
+void    socket_set_nonblocking(socket_t *s, int nonblock);
 int64_t do_getsockopt(int fd, int level, int optname,
                       void *optval, uint32_t *optlen);
 int64_t do_shutdown(int fd, int how);

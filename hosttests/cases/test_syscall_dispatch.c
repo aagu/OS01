@@ -219,7 +219,7 @@ int main(void)
     /* ── Full x86 table ─────────────────────────────────────────
      * The x86 port keeps the complete set: every registered number
      * still reaches a handler and the context survives untouched. */
-    if (syscall_has_handler(SYS_getpeername) || syscall_has_handler(62) ||
+    if (!syscall_has_handler(SYS_getpeername) || syscall_has_handler(62) ||
         syscall_has_handler(UINT64_MAX) ||
         !syscall_name(SYS_getpeername) ||
         strcmp(syscall_name(SYS_getpeername), "getpeername") != 0)
@@ -251,7 +251,7 @@ int main(void)
         SYS_putchar, SYS_getrandom, SYS_sync, SYS_reboot, SYS_uname,
         SYS_socket, SYS_connect, SYS_sendto, SYS_recvfrom, SYS_bind,
         SYS_listen, SYS_accept, SYS_setsockopt, SYS_getsockname,
-        SYS_getifaddr, SYS_getsockopt, SYS_shutdown,
+        SYS_getpeername, SYS_getifaddr, SYS_getsockopt, SYS_shutdown,
         SYS_exit, SYS_getpid, SYS_exec, SYS_fork, SYS_waitpid, SYS_getppid,
         SYS_umask, SYS_kill, SYS_signal, SYS_sigprocmask, SYS_sigreturn,
         SYS_setpgid, SYS_getpgid, SYS_setsid, SYS_getsid,
