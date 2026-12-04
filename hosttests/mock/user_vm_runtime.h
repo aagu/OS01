@@ -149,6 +149,7 @@ typedef struct mm_struct {
     void (*release)(struct mm_struct *);
     void *release_ctx;
     bool     maps_edit_active;
+    uint64_t resident_bytes;
 } mm_t;
 
 /* <memory/uaccess.h> is skipped above; the image constructor enforces

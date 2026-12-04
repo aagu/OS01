@@ -2770,3 +2770,174 @@ void test_user_stack_signal_cow(void)
 }
 #endif /* __x86_64__ */
 
+
+/* ── RSS 1: /proc/<pid>/status VmRSS accounting E2E ────────────── */
+static int read_proc_vmrss_kb(const char *path, uint64_t *out_kb)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    char buf[2048];
+    ssize_t total = 0;
+    for (;;) {
+        ssize_t n = read(fd, buf + total, sizeof(buf) - 1 - (size_t)total);
+        if (n <= 0)
+            break;
+        total += n;
+        if ((size_t)total >= sizeof(buf) - 1)
+            break;
+    }
+    close(fd);
+    buf[total] = '\0';
+
+    const char *p = strstr(buf, "VmRSS:\t");
+    if (!p)
+        return -2;
+    p += 7;
+    uint64_t val = 0;
+    int digits = 0;
+    while (*p >= '0' && *p <= '9') {
+        val = val * 10 + (uint64_t)(*p - '0');
+        p++;
+        digits = 1;
+    }
+    if (!digits || strncmp(p, " kB\n", 4) != 0)
+        return -3;
+    *out_kb = val;
+    return 0;
+}
+
+void test_proc_status_vmrss(void)
+{
+    const char *name = "proc_status_vmrss";
+    uint64_t base_kb = 0;
+    int rc = read_proc_vmrss_kb("/proc/self/status", &base_kb);
+    CHECKF(rc == 0 && base_kb > 0, name,
+           "/proc/self/status reports positive VmRSS",
+           "read_proc_vmrss_kb failed rc=%d base_kb=%lu",
+           rc, (unsigned long)base_kb);
+    if (rc != 0)
+        return;
+
+    /* 1. Demand mmap: untouched +0 kB, touched +16 kB, PROT_NONE +0 kB, munmap -16 kB */
+    size_t len = 4 * 4096;
+    char *mem = (char *)mmap(NULL, len, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) {
+        CHECKF(0, name, "mmap 4 pages succeeded", "mmap failed");
+        return;
+    }
+
+    uint64_t after_mmap = 0;
+    rc = read_proc_vmrss_kb("/proc/self/status", &after_mmap);
+    CHECKF(rc == 0 && after_mmap == base_kb, name,
+           "untouched demand mmap leaves VmRSS unchanged",
+           "want=%lu got=%lu rc=%d",
+           (unsigned long)base_kb, (unsigned long)after_mmap, rc);
+
+    for (size_t off = 0; off < len; off += 4096)
+        mem[off] = (char)(0x41 + (off >> 12));
+
+    uint64_t after_touch = 0;
+    rc = read_proc_vmrss_kb("/proc/self/status", &after_touch);
+    CHECKF(rc == 0 && after_touch == base_kb + 16, name,
+           "touching 4 anon pages increases VmRSS by 16 kB",
+           "want=%lu got=%lu rc=%d",
+           (unsigned long)(base_kb + 16), (unsigned long)after_touch, rc);
+
+    int mprc = mprotect(mem, 2 * 4096, PROT_NONE);
+    uint64_t after_none = 0;
+    rc = read_proc_vmrss_kb("/proc/self/status", &after_none);
+    CHECKF(mprc == 0 && rc == 0 && after_none == base_kb + 16, name,
+           "mprotect(PROT_NONE) on resident pages preserves VmRSS",
+           "mprc=%d rc=%d want=%lu got=%lu",
+           mprc, rc, (unsigned long)(base_kb + 16), (unsigned long)after_none);
+
+    /* 2. Fork + COW + zombie exit: child counts COW pages; COW write keeps RSS;
+     * zombie (detached mm) reports 0 kB. */
+    int p2c[2], c2p[2];
+    if (pipe(p2c) == 0 && pipe(c2p) == 0) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(p2c[1]);
+            close(c2p[0]);
+            uint64_t child_before_cow = 0;
+            uint64_t child_after_cow = 0;
+            int r1 = read_proc_vmrss_kb("/proc/self/status", &child_before_cow);
+            /* Trigger COW on the 2 writable pages (pages 2 and 3) */
+            mem[2 * 4096] = 'X';
+            mem[3 * 4096] = 'Y';
+            int r2 = read_proc_vmrss_kb("/proc/self/status", &child_after_cow);
+            int ok = (r1 == 0 && r2 == 0 &&
+                      child_before_cow == child_after_cow &&
+                      child_before_cow >= 16);
+            char msg = ok ? '1' : '0';
+            (void)write(c2p[1], &msg, 1);
+            char go = 0;
+            (void)read(p2c[0], &go, 1);
+            close(p2c[0]);
+            close(c2p[1]);
+            _exit(ok ? 0 : 1);
+        } else if (pid > 0) {
+            close(p2c[0]);
+            close(c2p[1]);
+            char msg = 0;
+            ssize_t nr = read(c2p[0], &msg, 1);
+            uint64_t parent_after_cow = 0;
+            int prc = read_proc_vmrss_kb("/proc/self/status", &parent_after_cow);
+            CHECKF(nr == 1 && msg == '1' && prc == 0 &&
+                   parent_after_cow == base_kb + 16,
+                   name,
+                   "fork + COW write preserves parent & child VmRSS",
+                   "nr=%ld msg=%c prc=%d want=%lu got=%lu",
+                   (long)nr, msg ? msg : '?', prc,
+                   (unsigned long)(base_kb + 16),
+                   (unsigned long)parent_after_cow);
+
+            char go = 'G';
+            (void)write(p2c[1], &go, 1);
+            close(p2c[1]);
+            close(c2p[0]);
+
+            /* Wait briefly for child to become a zombie, then check VmRSS == 0 */
+            char cpath[64];
+            snprintf(cpath, sizeof(cpath), "/proc/%d/status", (int)pid);
+            uint64_t zombie_kb = 9999;
+            int zrc = -1;
+            for (int tries = 0; tries < 50; tries++) {
+                int fd = open(cpath, O_RDONLY);
+                if (fd >= 0) {
+                    char sbuf[1024];
+                    ssize_t sn = read(fd, sbuf, sizeof(sbuf) - 1);
+                    close(fd);
+                    if (sn > 0) {
+                        sbuf[sn] = '\0';
+                        if (strstr(sbuf, "State:\tZ\n") != NULL) {
+                            zrc = read_proc_vmrss_kb(cpath, &zombie_kb);
+                            break;
+                        }
+                    }
+                }
+                struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L };
+                nanosleep(&ts, NULL);
+            }
+            int st = 0;
+            (void)waitpid(pid, &st, 0);
+            CHECKF(zrc == 0 && zombie_kb == 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+                   name,
+                   "zombie process reports VmRSS 0 kB",
+                   "zrc=%d zombie_kb=%lu st=%#x",
+                   zrc, (unsigned long)zombie_kb, st);
+        } else {
+            close(p2c[0]); close(p2c[1]); close(c2p[0]); close(c2p[1]);
+        }
+    }
+
+    int urc = munmap(mem, len);
+    uint64_t after_unmap = 0;
+    rc = read_proc_vmrss_kb("/proc/self/status", &after_unmap);
+    CHECKF(urc == 0 && rc == 0 && after_unmap == base_kb, name,
+           "munmap restores VmRSS to baseline",
+           "urc=%d rc=%d want=%lu got=%lu",
+           urc, rc, (unsigned long)base_kb, (unsigned long)after_unmap);
+}

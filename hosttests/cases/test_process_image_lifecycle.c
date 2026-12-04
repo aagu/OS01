@@ -29,6 +29,7 @@
  */
 #include "test_framework.h"
 #include "lifecycle_stubs.h"
+#include <memory/mm_rss.h>
 
 #include <errno.h>
 #include <stdint.h>
@@ -658,8 +659,11 @@ static void test_mprotect_split_range(void)
     uint64_t p2 = alloc_4k_page();
     assert_true(p0 && p1 && p2);
     lifecycle_pte_set(MPROTECT_BASE,            p0 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MPROTECT_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MPROTECT_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
 
     vma_t *orig = install_mprotect_vma(MPROTECT_BASE, 0x3000, 7);
     int allocs_before = lifecycle_state.total_allocs;
@@ -790,8 +794,11 @@ static void test_mprotect_split_oom(void)
         uint64_t p2 = alloc_4k_page();
         assert_true(p0 && p1 && p2);
         lifecycle_pte_set(MPROTECT_BASE,            p0 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         lifecycle_pte_set(MPROTECT_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         lifecycle_pte_set(MPROTECT_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
 
         vma_t *orig = install_mprotect_vma(MPROTECT_BASE, 0x3000, 7);
         uint64_t orig_end    = orig->vm_end;
@@ -840,7 +847,9 @@ static void test_mprotect_cow_stash_restore(void)
     assert_true(cow_phys && norm_phys);
     lifecycle_cow_set(cow_phys, 2);     /* shared with one other owner */
     lifecycle_pte_set(MPROTECT_BASE, cow_phys | PAGE_USER_PTE | PAGE_COW);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MPROTECT_BASE + 0x1000UL, norm_phys | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     /* The third page stays an empty (never faulted) slot. */
 
     vma_t *v = install_mprotect_vma(MPROTECT_BASE, 0x3000, 0);
@@ -1022,9 +1031,13 @@ static void test_munmap_preserves_file_offsets(void)
     uint64_t p3 = alloc_4k_page();
     assert_true(p0 && p1 && p2 && p3);
     lifecycle_pte_set(MUNMAP_BASE,            p0 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x3000UL, p3 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
 
     vma_t *v = install_mprotect_vma(MUNMAP_BASE, 0x4000, 7);
     int gets_before  = lifecycle_state.vfs_get_calls;
@@ -1112,6 +1125,7 @@ static void test_munmap_invalid_file_window(void)
     vma_t *v = install_mprotect_vma(MUNMAP_BASE, 0x4000, 7);
     v->vm_pgoff = (UINT64_MAX >> PAGE_4K_SHIFT) + 1;
     lifecycle_pte_set(MUNMAP_BASE, 0x12345000UL | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     map_snapshot_t snap;
     take_snapshot(&snap, v);
 
@@ -1161,6 +1175,7 @@ static void test_munmap_borrowed_and_stashed_leaves(void)
     lifecycle_cow_set(cow_phys, 2);
     lifecycle_pte_set(MUNMAP_BASE,
                       cow_phys | PAGE_USER | PAGE_PROTNONE | PAGE_COW);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     install_anon_vma(MUNMAP_BASE, 0x1000);
     int frees0 = lifecycle_state.total_frees;
     assert_eq(0, do_munmap(MUNMAP_BASE, 0x1000UL));
@@ -1173,6 +1188,7 @@ static void test_munmap_borrowed_and_stashed_leaves(void)
     assert_true(last != 0);
     lifecycle_cow_set(last, 1);
     lifecycle_pte_set(MUNMAP_BASE, last | PAGE_USER_PTE | PAGE_COW);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     install_anon_vma(MUNMAP_BASE, 0x1000);
     frees0 = lifecycle_state.total_frees;
     assert_eq(0, do_munmap(MUNMAP_BASE, 0x1000UL));
@@ -1200,9 +1216,13 @@ static void test_munmap_fixed_failure_preserves_state(void)
         uint64_t p3 = alloc_4k_page();
         assert_true(p0 && p1 && p2 && p3);
         lifecycle_pte_set(MUNMAP_BASE,            p0 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         lifecycle_pte_set(MUNMAP_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         lifecycle_pte_set(MUNMAP_BASE + 0x3000UL, p3 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         vma_t *v = install_anon_vma(MUNMAP_BASE, 0x4000);
 
         map_snapshot_t snap;
@@ -1225,7 +1245,9 @@ static void test_munmap_fixed_failure_preserves_state(void)
     uint64_t q1 = alloc_4k_page();
     assert_true(q0 && q1);
     lifecycle_pte_set(MUNMAP_BASE, q0 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, q1 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     vma_t *v = install_anon_vma(MUNMAP_BASE, 0x2000);
     map_snapshot_t snap;
     take_snapshot(&snap, v);
@@ -1267,9 +1289,13 @@ static void test_munmap_fixed_failure_preserves_state(void)
     uint64_t r3 = alloc_4k_page();
     assert_true(r0 && r1 && r2 && r3);
     lifecycle_pte_set(MUNMAP_BASE,            r0 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, r1 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x2000UL, r2 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x3000UL, r3 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     v = install_anon_vma(MUNMAP_BASE, 0x4000);
     int frees_before = lifecycle_state.total_frees;
     assert_eq((int64_t)(MUNMAP_BASE + 0x1000UL),
@@ -1374,9 +1400,13 @@ static void test_device_map_fixed_commit(void)
     uint64_t p3 = alloc_4k_page();
     assert_true(p0 && p1 && p2 && p3);
     lifecycle_pte_set(MUNMAP_BASE,            p0 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x3000UL, p3 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     install_anon_vma(MUNMAP_BASE, 0x4000);
 
     int frees_before = lifecycle_state.total_frees;
@@ -1501,9 +1531,13 @@ static void test_device_map_fixed_cache_contract(void)
             uint64_t p3 = alloc_4k_page();
             assert_true(p0 && p1 && p2 && p3);
             lifecycle_pte_set(MUNMAP_BASE,            p0 | PAGE_USER_PTE);
+            mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
             lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+            mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
             lifecycle_pte_set(MUNMAP_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+            mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
             lifecycle_pte_set(MUNMAP_BASE + 0x3000UL, p3 | PAGE_USER_PTE);
+            mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
             vma_t *old = install_anon_vma(MUNMAP_BASE, 0x4000);
 
             map_snapshot_t snap;
@@ -1569,7 +1603,9 @@ static void test_device_map_fixed_cache_contract(void)
         uint64_t p1 = alloc_4k_page();
         assert_true(p0 && p1);
         lifecycle_pte_set(MUNMAP_BASE,            p0 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+        mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
         vma_t *old = install_anon_vma(MUNMAP_BASE, 0x2000);
 
         map_snapshot_t snap;
@@ -1604,8 +1640,11 @@ static void test_device_map_fixed_prepare_failure(void)
     uint64_t p2 = alloc_4k_page();
     assert_true(p0 && p1 && p2);
     lifecycle_pte_set(MUNMAP_BASE,            p0 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x1000UL, p1 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     lifecycle_pte_set(MUNMAP_BASE + 0x2000UL, p2 | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     vma_t *v = install_anon_vma(MUNMAP_BASE, 0x3000);
 
     map_snapshot_t snap;
@@ -1652,6 +1691,7 @@ static void test_device_map_fixed_prepare_failure(void)
     setup_munmap();
     install_fake_device();
     lifecycle_pte_set(MUNMAP_BASE, 0x40000000UL | PAGE_USER_PTE);
+    mm_rss_add(&fixture_mm, PAGE_4K_SIZE);
     int frees0 = lifecycle_state.total_frees;
     assert_eq(-EINVAL,
               do_mmap(MUNMAP_BASE, 0x1000UL, PROT_READ,
@@ -1704,6 +1744,7 @@ static void test_munmap_huge_block_split_rejected(void)
     /* One VMA covering the whole block is accepted. */
     setup_munmap();
     lifecycle_set_has_2m(MUNMAP_BASE);
+    mm_rss_add(&fixture_mm, USER_RESIDENT_SPAN_2M);
     install_anon_vma(MUNMAP_BASE, 0x200000);
     assert_eq(0, do_munmap(MUNMAP_BASE, 0x200000UL));
     assert_eq(0, vma_list_count(&fixture_mm.vma_list));

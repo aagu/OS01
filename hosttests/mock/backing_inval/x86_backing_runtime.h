@@ -114,6 +114,7 @@ typedef struct mm_struct {
     uint64_t mmap_base;
     spinlock_T lock;
     int      refcount;
+    uint64_t resident_bytes;
 } mm_t;
 
 extern mm_t init_mm;

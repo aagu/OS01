@@ -480,6 +480,18 @@ void vmm_free_user_map(uint64_t *pgd)
     free(pgd);
 }
 
+void x86_mm_free_user_map(mm_t *mm)
+{
+    if (mm && mm->pgdir)
+        vmm_free_user_map((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir));
+}
+
+_Noreturn void x86_user_resident_invariant(const char *reason)
+{
+    fprintf(stderr, "x86_user_resident_invariant: %s\n", reason ? reason : "unknown");
+    abort();
+}
+
 void vma_free_all(mm_t *mm)
 {
     vma_free_task_lock_held = (task_list_lock.lock == 0L);

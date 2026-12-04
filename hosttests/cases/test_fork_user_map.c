@@ -31,6 +31,7 @@
  */
 #include "test_framework.h"
 #include "fork_user_map_stubs.h"
+#include <arch/x86_64/mm_rss.h>
 
 #include <errno.h>
 #include <stdint.h>
@@ -284,11 +285,11 @@ static void test_vma_free_all_unmaps_vma_owned_pages(void)
     uint64_t phys2 = alloc_4k_page();
     uint64_t phys3 = alloc_4k_page();
     assert_true(phys1 && phys2 && phys3);
-    assert_eq(0, x86_vmm_map_4k(parent_mm.pgdir, phys1, 0x401000,
+    assert_eq(0, x86_mm_map_4k(&parent_mm, parent_mm.pgdir, phys1, 0x401000,
                                   PAGE_USER | PAGE_WRITE | PAGE_VALID));
-    assert_eq(0, x86_vmm_map_4k(parent_mm.pgdir, phys2, 0x402000,
+    assert_eq(0, x86_mm_map_4k(&parent_mm, parent_mm.pgdir, phys2, 0x402000,
                                   PAGE_USER | PAGE_WRITE | PAGE_VALID));
-    assert_eq(0, x86_vmm_map_4k(parent_mm.pgdir, phys3, 0x403000,
+    assert_eq(0, x86_mm_map_4k(&parent_mm, parent_mm.pgdir, phys3, 0x403000,
                                   PAGE_USER | PAGE_WRITE | PAGE_VALID));
     int allocs_before = fk_state.total_allocs;
     int unmaps_before = fk_state.total_unmaps;
@@ -324,7 +325,7 @@ static void test_vma_free_all_cow_pages_ref(void)
 
     uint64_t phys = alloc_4k_page();
     assert_true(phys);
-    assert_eq(0, x86_vmm_map_4k(parent_mm.pgdir, phys, 0x401000,
+    assert_eq(0, x86_mm_map_4k(&parent_mm, parent_mm.pgdir, phys, 0x401000,
                                   PAGE_USER | PAGE_VALID | PAGE_COW));
     /* COW refcount > 0 simulates a fork-shared leaf. */
     page_cow_get(phys);
@@ -489,9 +490,9 @@ static void test_vma_free_all_then_user_map_no_double_free(void)
 
     uint64_t phys1 = alloc_4k_page();
     uint64_t phys2 = alloc_4k_page();
-    assert_eq(0, x86_vmm_map_4k(parent_mm.pgdir, phys1, 0x401000,
+    assert_eq(0, x86_mm_map_4k(&parent_mm, parent_mm.pgdir, phys1, 0x401000,
                                   PAGE_USER | PAGE_WRITE | PAGE_VALID));
-    assert_eq(0, x86_vmm_map_4k(parent_mm.pgdir, phys2, 0x402000,
+    assert_eq(0, x86_mm_map_4k(&parent_mm, parent_mm.pgdir, phys2, 0x402000,
                                   PAGE_USER | PAGE_WRITE | PAGE_VALID));
     int allocs_before = fk_state.total_allocs;
 

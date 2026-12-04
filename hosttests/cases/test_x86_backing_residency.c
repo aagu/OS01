@@ -309,6 +309,12 @@ static void setup_fixture(uint64_t size, uint64_t vma_flags)
     spin_init(&task_list_lock);
 }
 
+void x86_mm_free_user_map(mm_t *mm)
+{
+    if (mm && mm->pgdir)
+        vmm_free_user_map((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir));
+}
+
 static void teardown_fixture(void)
 {
     vma_free_all(&g_mm);

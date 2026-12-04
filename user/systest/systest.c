@@ -388,6 +388,7 @@ static const test_case_t tests[] = {
     {"exit_waitpid",      "exit waitpid",      test_exit_waitpid,            1, 0},
     {"exec_replace",      "exec replace",      test_exec_replace,            1, 0},
     {"user_vm_mapping_policy", "user vm mapping policy", test_user_vm_mapping_policy, 1, 0},
+    {"proc_status_vmrss",      "procfs status VmRSS accounting", test_proc_status_vmrss, 1, 0},
     {"user_vm_shared_independent", "user vm shared independent", test_user_vm_shared_independent, 1, 0},
     {"user_stack_bounds_cow", "user stack bounds cow", test_user_stack_bounds_cow, 1, 0},
     {"user_stack_exec_payload", "user stack exec payload", test_user_stack_exec_payload, 1, 0},

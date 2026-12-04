@@ -39,6 +39,7 @@
  */
 #include "test_framework.h"
 #include "pranges_stubs.h"
+#include <arch/x86_64/mm_rss.h>
 #include <mock_core.h>
 
 #include <errno.h>
@@ -148,7 +149,7 @@ static int fill_pte(uint64_t va, unsigned char pattern)
 {
     uint64_t phys = alloc_4k_page();
     if (phys == 0) return -1;
-    if (x86_vmm_map_4k(fixture_mm.pgdir, phys, va,
+    if (x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, phys, va,
                         PAGE_USER | PAGE_WRITE | PAGE_VALID) != 0)
         return -1;
     pr_page_record_t *rec = pr_find_page(phys);
@@ -269,12 +270,12 @@ static void test_active_leaf_release_order(void)
     uint64_t p0 = alloc_4k_page();
     uint64_t p1 = alloc_4k_page();
     assert_true(p0 && p1);
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p0, base,
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p0, base,
                                  PAGE_USER_PTE));
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p1, base + 0x1000,
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p1, base + 0x1000,
                                  PAGE_USER_PTE | PAGE_NO_EXEC));
     /* Stashed leaf: PROTNONE, no PRESENT. */
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p0, base + 0x2000,
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p0, base + 0x2000,
                                  PAGE_USER | PAGE_PROTNONE));
 
     pr_events_reset();
@@ -832,7 +833,7 @@ static void test_borrowed_only_batch_syncs_and_late_puts(void)
 
     uint64_t p0 = alloc_4k_page();
     assert_true(p0 != 0);
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p0, base, PAGE_USER_PTE));
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p0, base, PAGE_USER_PTE));
 
     pr_events_reset();
     int frees_before = pr_state.total_frees;
@@ -887,8 +888,8 @@ static void test_partial_2m_rejected_and_stash_lifecycle(void)
     uint64_t p_cow  = alloc_4k_page();
     assert_true(p_excl && p_cow);
     page_cow_get(p_cow);
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p_excl, va_excl, PAGE_USER_PTE));
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p_cow,  va_cow,  PAGE_USER | PAGE_VALID | PAGE_COW));
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p_excl, va_excl, PAGE_USER_PTE));
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p_cow,  va_cow,  PAGE_USER | PAGE_VALID | PAGE_COW));
 
     /* Stash both via mprotect(PROT_NONE); va_abs remains unmapped (absent PROT_NONE). */
     assert_eq(0, do_mprotect(va_excl, 0x3000, PROT_NONE));
@@ -929,7 +930,7 @@ static void test_device_fixed_table_oom_preserves_owner(void)
 
     uint64_t p_back = alloc_4k_page();
     assert_true(p_back != 0);
-    assert_eq(0, x86_vmm_map_4k(fixture_mm.pgdir, p_back, old_base + 0x1000, PAGE_USER_PTE));
+    assert_eq(0, x86_mm_map_4k(&fixture_mm, fixture_mm.pgdir, p_back, old_base + 0x1000, PAGE_USER_PTE));
 
     /* Device MAP_FIXED partially overlapping old VMA + trailing unmapped page: fail prepare_4k_range. */
     pr_set_device_fd(3, 0x90000000UL, VM_DEVICE_CACHE_UC);

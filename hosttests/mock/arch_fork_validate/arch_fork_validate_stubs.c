@@ -221,6 +221,12 @@ void vmm_free_user_map(ptbl_t pgdir)
     free(pgdir);
 }
 
+void x86_mm_free_user_map(struct mm_struct *mm)
+{
+    if (mm && mm->pgdir)
+        vmm_free_user_map((ptbl_t)Phy_To_Virt((uint64_t)mm->pgdir));
+}
+
 void x86_user_resident_finish(struct user_resident_leaf *leaf)
 {
     if (!leaf)
