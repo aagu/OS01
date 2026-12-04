@@ -136,6 +136,8 @@ struct monitor_process_sample {
     /* R / S / D / T / Z, or '?' — the kernel's defensive fallback
      * (snap_state_char) for state bits matching none of the five; the
      * row is kept and display decides how to render it. */
+    int rss_valid;           /* 1 when /proc/<pid>/status carried VmRSS */
+    uint64_t rss_bytes;      /* resident RAM in bytes (0 is valid) */
     char state;
     char comm[MONITOR_COMM_MAX];
 };

@@ -326,6 +326,8 @@ static void model_compute(struct monitor_model *m,
         row->state = p->state;
         memcpy(row->comm, p->comm, sizeof(row->comm));
         row->stale = false;
+        row->rss_valid = p->rss_valid != 0;
+        row->rss_bytes = p->rss_valid ? p->rss_bytes : 0;
         nproc_rows++;
 
         /* same pid AND same birth_id with a known tick_hz and a
