@@ -38,6 +38,8 @@ struct procfs_task_snap {
     uint64_t sample_ns;
     uint32_t last_cpu;
     int32_t  priority;
+    uint64_t vm_rss_kb;                  /* resident user RAM in KiB */
+    uint8_t  has_vm_rss;                 /* 1 => emit optional VmRSS line */
     char     state_c;                    /* mapped from task state flags */
     char     comm[PROCFS_COMM_MAX];
 };
