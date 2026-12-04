@@ -938,6 +938,70 @@ static TEST_FUNC(test_model_reset)
     free_sample(&s);
 }
 
+
+static TEST_FUNC(test_process_rss_propagation)
+{
+    struct monitor_model m;
+    struct monitor_sample a = mk_sample();
+    struct monitor_sample b = mk_sample();
+
+    monitor_model_init(&m);
+    a.stat.sampled_ns = 1000000000ULL;
+    set_cpu(&a, 0, 1, 100, 100);
+    set_proc(&a, 10, 100, 1000000000ULL, 10, "missing_rss");
+    a.processes[0].rss_valid = 0;
+    a.processes[0].rss_bytes = 0;
+    set_proc(&a, 11, 101, 1000000000ULL, 20, "zero_rss");
+    a.processes[1].rss_valid = 1;
+    a.processes[1].rss_bytes = 0;
+    set_proc(&a, 12, 102, 1000000000ULL, 30, "nonzero_rss");
+    a.processes[2].rss_valid = 1;
+    a.processes[2].rss_bytes = 512ULL * 1024;
+
+    assert_eq(monitor_model_update(&m, &a), 0);
+    assert_eq(m.nproc_rows, 3);
+    /* First round has invalid CPU% so rows sort by PID ascending */
+    assert_eq(m.proc_rows[0].pid, 10);
+    assert_false(m.proc_rows[0].rss_valid);
+    assert_eq(m.proc_rows[0].rss_bytes, 0);
+    assert_eq(m.proc_rows[1].pid, 11);
+    assert_true(m.proc_rows[1].rss_valid);
+    assert_eq(m.proc_rows[1].rss_bytes, 0);
+    assert_eq(m.proc_rows[2].pid, 12);
+    assert_true(m.proc_rows[2].rss_valid);
+    assert_eq(m.proc_rows[2].rss_bytes, 512ULL * 1024);
+
+    /* Second round: RSS updates instantaneously while CPU% sorts desc */
+    b.stat.sampled_ns = 2000000000ULL;
+    set_cpu(&b, 0, 1, 200, 100);
+    set_proc(&b, 10, 100, 2000000000ULL, 60, "missing_rss");
+    b.processes[0].rss_valid = 0;
+    b.processes[0].rss_bytes = 9999; /* ignored when !rss_valid */
+    set_proc(&b, 11, 101, 2000000000ULL, 30, "zero_rss");
+    b.processes[1].rss_valid = 1;
+    b.processes[1].rss_bytes = 0;
+    set_proc(&b, 12, 102, 2000000000ULL, 50, "nonzero_rss");
+    b.processes[2].rss_valid = 1;
+    b.processes[2].rss_bytes = 1024ULL * 1024;
+
+    assert_eq(monitor_model_update(&m, &b), 0);
+    assert_eq(m.nproc_rows, 3);
+    /* PID 10 (50%) > PID 12 (20%) > PID 11 (10%) */
+    assert_eq(m.proc_rows[0].pid, 10);
+    assert_false(m.proc_rows[0].rss_valid);
+    assert_eq(m.proc_rows[0].rss_bytes, 0);
+    assert_eq(m.proc_rows[1].pid, 12);
+    assert_true(m.proc_rows[1].rss_valid);
+    assert_eq(m.proc_rows[1].rss_bytes, 1024ULL * 1024);
+    assert_eq(m.proc_rows[2].pid, 11);
+    assert_true(m.proc_rows[2].rss_valid);
+    assert_eq(m.proc_rows[2].rss_bytes, 0);
+
+    monitor_model_destroy(&m);
+    free_sample(&a);
+    free_sample(&b);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_dual_core_deltas),
     TEST_ENTRY(test_rounding),
@@ -956,6 +1020,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_offline_cpu_skipped),
     TEST_ENTRY(test_model_init_on_garbage_memory),
     TEST_ENTRY(test_model_reset),
+    TEST_ENTRY(test_process_rss_propagation),
 TEST_LIST_END
 
 int main(void)

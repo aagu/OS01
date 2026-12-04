@@ -607,13 +607,22 @@ static void test_narrow_truncation_keeps_ansi(void)
     g_rows[0].comm[40] = '\0';
 
     cap_reset();
-    assert_eq(monitor_render(stdout, &m, 24, 30), 0);   /* ANSI, narrow */
+    assert_eq(monitor_render(stdout, &m, 24, 34), 0);   /* ANSI, narrow */
     int seqs = 0;
     assert_true(ansi_wellformed(cap(), &seqs));         /* no split sequences */
     assert_true(seqs > 0);                              /* ANSI mode active */
     assert_not_null(strstr(cap(), "\x1b[0m"));          /* attribute closed */
     assert_true(max_run(cap(), 'A') < 40);              /* name truncated */
     assert_true(max_run(cap(), 'A') >= 4);              /* ...but visible */
+
+    /* ultra-narrow: even the fixed prefix (PID/CPU%/RSS/S) must clamp cleanly */
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 20), 0);
+    seqs = 0;
+    assert_true(ansi_wellformed(cap(), &seqs));
+    assert_true(seqs > 0);
+    assert_not_null(strstr(cap(), "\x1b[0m"));
+    assert_eq(max_run(cap(), 'A'), 0);
 
     /* plain layout does NOT truncate and emits no ANSI at all */
     cap_reset();
@@ -879,6 +888,44 @@ static void test_three_second_delay_one_catchup(void)
     assert_true(termios_restored && cursor_restored);
 }
 
+
+static void test_process_rss_column_and_overflow(void)
+{
+    struct monitor_model m;
+    base_model(&m);
+    m.nproc_rows = 6;
+    memset(g_rows, 0, sizeof(g_rows[0]) * 6);
+
+    g_rows[0].pid = 1;  g_rows[0].state = 'S'; strcpy(g_rows[0].comm, "absent");
+    g_rows[0].rss_valid = false; g_rows[0].rss_bytes = 0;
+
+    g_rows[1].pid = 2;  g_rows[1].state = 'Z'; strcpy(g_rows[1].comm, "zero");
+    g_rows[1].rss_valid = true;  g_rows[1].rss_bytes = 0;
+
+    g_rows[2].pid = 3;  g_rows[2].state = 'R'; strcpy(g_rows[2].comm, "kib");
+    g_rows[2].rss_valid = true;  g_rows[2].rss_bytes = 4096;
+
+    g_rows[3].pid = 4;  g_rows[3].state = 'S'; strcpy(g_rows[3].comm, "mib");
+    g_rows[3].rss_valid = true;  g_rows[3].rss_bytes = 1536ULL * 1024;
+
+    g_rows[4].pid = 5;  g_rows[4].state = 'S'; strcpy(g_rows[4].comm, "gib");
+    g_rows[4].rss_valid = true;  g_rows[4].rss_bytes = 2ULL * 1024 * 1024 * 1024;
+
+    g_rows[5].pid = 6;  g_rows[5].state = 'S'; strcpy(g_rows[5].comm, "huge");
+    g_rows[5].rss_valid = true;  g_rows[5].rss_bytes = UINT64_MAX;
+
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "  PID    CPU%     RSS  S  NAME\n"));
+    assert_not_null(strstr(cap(), "     1      --      --  S  absent\n"));
+    assert_not_null(strstr(cap(), "     2      --       0  Z  zero\n"));
+    assert_not_null(strstr(cap(), "     3      --      4K  R  kib\n"));
+    assert_not_null(strstr(cap(), "     4      --    1.5M  S  mib\n"));
+    assert_not_null(strstr(cap(), "     5      --    2.0G  S  gib\n"));
+    /* UINT64_MAX must not overflow or corrupt the row */
+    assert_not_null(strstr(cap(), "G  S  huge\n"));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_percent_and_invalid),
     TEST_ENTRY(test_pmm_label),
@@ -899,6 +946,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_init_failure_after_terminal_setup),
     TEST_ENTRY(test_tcgetattr_failure_no_restore),
     TEST_ENTRY(test_three_second_delay_one_catchup),
+    TEST_ENTRY(test_process_rss_column_and_overflow),
 TEST_LIST_END
 
 int main(void)
