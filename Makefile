@@ -52,6 +52,7 @@ include $(base)/mk/components/sysroot.mk
 include $(base)/mk/components/runtime.mk
 include $(base)/mk/components/kernel.mk
 include $(base)/mk/components/user.mk
+include $(base)/mk/components/dropbear.mk
 include $(base)/mk/components/uefi.mk
 include $(base)/mk/components/image.mk
 
@@ -117,5 +118,5 @@ sysroot: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 # built against the leased immutable sysroot generation. Only defined for
 # userland-capable profiles; on others the recipe fires the capability gate.
 .PHONY: user
-user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf)
+user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf)
 	$(call require_capability,userland)

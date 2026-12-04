@@ -16,3 +16,6 @@
 [submodule "thirdpart/doomgeneric"]
 	path = thirdpart/doomgeneric
 	url = https://github.com/ozkl/doomgeneric
+[submodule "thirdpart/dropbear"]
+	path = thirdpart/dropbear
+	url = https://github.com/mkj/dropbear.git
