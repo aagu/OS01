@@ -140,6 +140,10 @@
 
 当前仍挂起项（均不阻塞主线）：
 
+- **Dropbear SSH 后续优化（2026-12-04）**：
+  - ① **终端窗口宽度未对齐**：SSH 会话中的终端窗口宽度没有对齐客户端窗口实际宽度。
+  - ② **CPU 占用 100%**：`dropbear` 进程长期占用一个核心 100% 利用率。
+
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - RPi5 实机 `rp1_irq_probe` A/B 诊断计数对比（可选）：标准镜像已完成 RPi5 实机冷启动 `PL011 console RX armed via RP1 source=25 intid=160` 与 `ash` 交互验证；如需留存 `irq` vs `poll` 字节计数对比，可再重编诊断镜像执行 `tools/tests/aarch64_rp1_irq_board.py`（详见 `testing/aarch64-rp1-irq.md`）。
 

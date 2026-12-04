@@ -406,6 +406,7 @@ int main(int argc, char **argv)
     add_dir("/bin");
     add_dir("/home");
     add_dir("/etc");
+    add_dir("/etc/dropbear");
     add_dir("/opt");
     add_dir("/opt/test");
     for (int i = 0; i < nentries; i++)

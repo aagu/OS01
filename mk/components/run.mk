@@ -75,6 +75,19 @@ QEMU_STORAGE_ARGS = -drive file=$(QEMU_IMAGE),format=raw,if=none,id=disk \
   -device usb-tablet,bus=xhci.0
 endif
 
+# SSH port forwarding for `run` / `run-kvm` / `run-virtio` / `debug`:
+#   SSH=off (default) — standard user-mode networking
+#   SSH=on            — forward host 127.0.0.1:2222 -> guest :22
+SSH ?= off
+ifeq ($(filter $(SSH),on off),)
+$(error ERROR: invalid SSH='$(SSH)' (expected 'on' or 'off'))
+endif
+ifeq ($(SSH),on)
+QEMU_NETDEV_USER_ARGS = user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22
+else
+QEMU_NETDEV_USER_ARGS = user,id=net0
+endif
+
 .PHONY: run run-kvm run-virtio run-usb debug
 
 # Shared x86 QEMU launch helper: keeps the exact argument order across
@@ -83,7 +96,7 @@ endif
 define _x86_run_rule
 $(1): $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(2) $(OVMF_FIRMWARE))
 	$$(call require_capability,rootfs)
-	$$(RUN_QEMU_BASE) $(3)-netdev user,id=net0 -device $(4),netdev=net0 $$(QEMU_STORAGE_ARGS) $$(QEMU_RNG_ARGS) $$(QEMU_COMMON_ARGS)$(5)
+	$$(RUN_QEMU_BASE) $(3)-netdev $$(QEMU_NETDEV_USER_ARGS) -device $(4),netdev=net0 $$(QEMU_STORAGE_ARGS) $$(QEMU_RNG_ARGS) $$(QEMU_COMMON_ARGS)$(5)
 endef
 
 # Capability-gated prerequisites reproduce the original

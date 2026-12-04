@@ -33,3 +33,6 @@ tools/qemu-mouse/xdrive
 test-results/
 __pycache__/
 .ua
+config/dropbear/id_ed25519
+config/dropbear/id_ed25519.pub
+config/dropbear/dropbear_ed25519_host_key

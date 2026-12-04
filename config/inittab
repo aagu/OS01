@@ -2,4 +2,6 @@
 # Format: id:action:process
 # Actions: sysinit, wait, once, respawn, askfirst
 
+dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
+sshd:once:/bin/dropbear -R -F
 tty1:respawn:/bin/terminal
