@@ -90,15 +90,14 @@ struct sched_fork_x86_shared_obs {
     pid_t parent_pid;
     bool paused;
     bool released;
-    bool timed_out;
     struct sched_fork_x86_shared_slot_obs slots[2];
 };
 
 /* 为 x86_64 fork 暂停/共享页观测武装两个受测 VA（仅 OS01_SELFTEST）。 */
 void sched_fork_test_x86_arm_shared_watch(pid_t parent_pid, uint64_t va0, uint64_t va1);
 
-/* 控制端等待父核到达 X86_BEFORE_PUBLISH 暂停点（返回 true 表示已暂停）。 */
-bool sched_fork_test_x86_wait_paused(uint64_t timeout_iters);
+/* 控制端检查父进程是否已到达 X86_BEFORE_PUBLISH 暂停点。 */
+bool sched_fork_test_x86_is_paused(void);
 
 /* 控制端完成截断后释放父核继续 publish。 */
 void sched_fork_test_x86_release_pause(void);
@@ -152,9 +151,9 @@ void x86_fork_test_watch_free_root(uint64_t *pgdir, pid_t parent_pid);
 
 /* Truncate-snapshot pause hooks in arch_shared_backing_invalidate (OS01_SELFTEST). */
 void x86_backing_test_arm_trunc_pause(uint64_t first_dead_index);
-bool x86_backing_test_wait_trunc_paused(uint64_t timeout_iters);
+bool x86_backing_test_trunc_is_paused(void);
 void x86_backing_test_release_trunc_pause(void);
-void x86_backing_test_disarm_trunc_pause(bool *paused_out, bool *timed_out_out);
+void x86_backing_test_disarm_trunc_pause(void);
 
 #endif /* OS01_SELFTEST */
 

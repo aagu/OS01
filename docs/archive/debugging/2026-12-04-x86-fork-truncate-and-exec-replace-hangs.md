@@ -1,5 +1,7 @@
 # 两个内核 flaky 的定位报告：`x86_fork_truncate` 的 -ETIMEDOUT 与 `exec_replace` 的挂死
 
+本文保留修复前的调查记录。处置结果见 [2026-12-04 变更记录](../../changelog.md#2026-12-04)。
+
 2026-12-04，基线 master `84f4ac93`（PR #38 已合入；`c9cff1e7` 的两个 master 级 flaky 修复
 ——selftest 专用 inittab 与 `h11_signal_e2e` 信号竞态窗口——已在上游）。
 
@@ -87,7 +89,7 @@ guest 串口给出的真实失败形态（本地复现同样命中，输出逐�
 
 1. **超卖**：CI runner 是 `ubuntu-24.04`（4 vCPU，`.github/workflows/ci.yml:68`），
    而内核自测步骤固定 `-smp 8`（`ci.yml:192`）——8 个 guest vCPU 线程跑在 4 个 host CPU 上。
-   同一超卖结论在 [`2026-11-29-tty-short-read-systest-cow.md`](2026-11-29-tty-short-read-systest-cow.md)
+   同一超卖结论在 [`2026-11-29-tty-short-read-systest-cow.md`](../../debug/2026-11-29-tty-short-read-systest-cow.md)
    里已有先例记录。
 2. **忙等**：子进程的暂停循环是 `pause` 指令自旋（`fork.c:148-152`），**不 `schedule()`**，
    在整个 5 秒窗口里占死一个 vCPU；协调者的等待循环每轮是「10 万次自旋 + `schedule()`」，

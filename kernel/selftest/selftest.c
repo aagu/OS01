@@ -93,7 +93,16 @@ static int test_spinlock_basic(void)
     spin_init(&lock);
     uint64_t flags;
     flags = spin_lock_irqsave(&lock);
+    bool acquired_while_held = spin_trylock(&lock);
+#if defined(__x86_64__)
+    /* An x86 spin_lock waiter decrements the held lock word below zero. */
+    lock.lock = (unsigned long)-1;
+    acquired_while_held |= spin_trylock(&lock) != 0;
+#endif
     spin_unlock_irqrestore(&lock, flags);
+    if (acquired_while_held || !spin_trylock(&lock))
+        return -1;
+    spin_unlock(&lock);
     return 0;
 }
 

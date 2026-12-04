@@ -22,7 +22,6 @@
 #include <fs/file.h>
 #include <string.h>
 #include <stdlib.h>
-#include <time/timer.h>
 #include <errno.h>
 #include <kernel.h>
 #include <arch/x86_64/vmm.h>
@@ -91,7 +90,6 @@ void sched_fork_test_x86_arm_shared_watch(pid_t parent_pid, uint64_t va0, uint64
     g_x86_shared_obs.parent_pid = parent_pid;
     __atomic_store_n(&g_x86_shared_obs.paused, false, __ATOMIC_RELAXED);
     __atomic_store_n(&g_x86_shared_obs.released, false, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_x86_shared_obs.timed_out, false, __ATOMIC_RELAXED);
     for (int i = 0; i < 2; i++) {
         g_x86_shared_obs.slots[i].va = (i == 0) ? va0 : va1;
         g_x86_shared_obs.slots[i].pre_publish_present = false;
@@ -103,14 +101,9 @@ void sched_fork_test_x86_arm_shared_watch(pid_t parent_pid, uint64_t va0, uint64
     __atomic_store_n(&g_x86_shared_obs.armed, true, __ATOMIC_RELEASE);
 }
 
-bool sched_fork_test_x86_wait_paused(uint64_t timeout_iters)
+bool sched_fork_test_x86_is_paused(void)
 {
-    for (uint64_t i = 0; i < timeout_iters; i++) {
-        if (__atomic_load_n(&g_x86_shared_obs.paused, __ATOMIC_ACQUIRE))
-            return true;
-        __asm__ __volatile__("pause" ::: "memory");
-    }
-    return false;
+    return __atomic_load_n(&g_x86_shared_obs.paused, __ATOMIC_ACQUIRE);
 }
 
 void sched_fork_test_x86_release_pause(void)
@@ -125,34 +118,33 @@ void sched_fork_test_x86_disarm_shared(struct sched_fork_x86_shared_obs *out)
         *out = g_x86_shared_obs;
         out->paused = __atomic_load_n(&g_x86_shared_obs.paused, __ATOMIC_RELAXED);
         out->released = __atomic_load_n(&g_x86_shared_obs.released, __ATOMIC_RELAXED);
-        out->timed_out = __atomic_load_n(&g_x86_shared_obs.timed_out, __ATOMIC_RELAXED);
     }
     g_x86_shared_obs.parent_pid = 0;
     __atomic_store_n(&g_x86_shared_obs.paused, false, __ATOMIC_RELEASE);
     __atomic_store_n(&g_x86_shared_obs.released, false, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_x86_shared_obs.timed_out, false, __ATOMIC_RELEASE);
 }
 
-static int x86_fork_test_pause_before_publish(pid_t parent_pid, uint64_t *child_pgd)
+static bool x86_fork_test_pause_released(task_t *waiter)
 {
-    if (__atomic_load_n(&g_x86_shared_obs.armed, __ATOMIC_ACQUIRE) &&
-        g_x86_shared_obs.parent_pid == parent_pid) {
-        for (int i = 0; i < 2; i++) {
-            uint64_t va = g_x86_shared_obs.slots[i].va;
-            uint64_t *pte = (va && child_pgd) ? vmm_pt_walk(child_pgd, va, 0, 0) : NULL;
-            g_x86_shared_obs.slots[i].pre_publish_present = (pte != NULL);
-            g_x86_shared_obs.slots[i].pre_publish_pte = pte ? *pte : 0;
-        }
+    (void)waiter;
+    return __atomic_load_n(&g_x86_shared_obs.released, __ATOMIC_ACQUIRE);
+}
+
+static void x86_fork_test_pause_before_publish(pid_t parent_pid, uint64_t *child_pgd)
+{
+    if (!__atomic_load_n(&g_x86_shared_obs.armed, __ATOMIC_ACQUIRE) ||
+        g_x86_shared_obs.parent_pid != parent_pid)
+        return;
+    for (int i = 0; i < 2; i++) {
+        uint64_t va = g_x86_shared_obs.slots[i].va;
+        uint64_t *pte = (va && child_pgd) ? vmm_pt_walk(child_pgd, va, 0, 0) : NULL;
+        g_x86_shared_obs.slots[i].pre_publish_present = (pte != NULL);
+        g_x86_shared_obs.slots[i].pre_publish_pte = pte ? *pte : 0;
     }
     __atomic_store_n(&g_x86_shared_obs.paused, true, __ATOMIC_RELEASE);
-    uint64_t start_j = jiffies;
-    while (jiffies - start_j < 500ULL) {
-        if (__atomic_load_n(&g_x86_shared_obs.released, __ATOMIC_ACQUIRE))
-            return 0;
-        __asm__ __volatile__("pause" ::: "memory");
-    }
-    __atomic_store_n(&g_x86_shared_obs.timed_out, true, __ATOMIC_RELEASE);
-    return -ETIMEDOUT;
+    /* The coordinator runs as BSP idle. Block even if we share its CPU. */
+    while (!x86_fork_test_pause_released(NULL))
+        blocker_wait(x86_fork_test_pause_released, BLOCKER_NANOSLEEP, false);
 }
 #endif
 
@@ -593,13 +585,8 @@ int arch_fork_clone(task_t *parent, void *arch_frame,
         return rc;
 
 #ifdef OS01_SELFTEST
-    if (sched_fork_test_hit(parent->pid, SCHED_FORK_TEST_X86_BEFORE_PUBLISH)) {
-        rc = x86_fork_test_pause_before_publish(parent->pid, child.pgd);
-        if (rc != 0) {
-            x86_fork_rollback_mm(parent->pid, &child);
-            return rc;
-        }
-    }
+    if (sched_fork_test_hit(parent->pid, SCHED_FORK_TEST_X86_BEFORE_PUBLISH))
+        x86_fork_test_pause_before_publish(parent->pid, child.pgd);
 #endif
 
     rc = publish(ctx, &child);

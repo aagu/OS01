@@ -1,7 +1,13 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-03）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-04）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-04
+
+- 修复 `kernel-selftest` 的 `x86_fork_truncate`。协调者在放行探针前初始化暂停状态，并负责唤醒 fork 与截断线程。两个线程阻塞等待，使同核的 BSP idle 协调者能够运行。协调者在释放截断线程借用的栈和 VFS 引用前等待它完成，并在 `trunc_first` 页表检查结束后才放行子进程退出。
+- 修复 `systest` 的 `exec_replace`。读取 `/proc/<pid>/maps` 时尝试获取 `mm->lock`，锁忙时恢复中断并返回 `EAGAIN`，由用例已有的重试接续。x86_64 的 `spin_trylock` 只在锁字为 1 时取锁。`spinlock_basic` 覆盖锁已被占用且有自旋等待者的情况。
+- 两项均按修复结案，继续纳入原有必过门禁。4 个宿主 CPU 跑 8 vCPU 的内核自测，修复前 12 轮失败 4 次（3 次 fork 超时，1 次 `trunc_first` 子进程页表检查失败），修复后 20 轮全过。单核 syscall 基线复现了 `exec_replace` 挂起，修复后 x86_64 的 1 核和 2 核 syscall 套件各通过 8 轮。AArch64 syscall 套件、宿主测试、静态审计均通过。 [修复前的调查记录](archive/debugging/2026-12-04-x86-fork-truncate-and-exec-replace-hangs.md)
 
 ## 2026-12-03
 

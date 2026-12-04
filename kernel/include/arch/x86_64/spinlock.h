@@ -43,13 +43,10 @@ inline void __attribute__((always_inline)) spin_unlock(spinlock_T * lock)
 
 inline long __attribute__((always_inline)) spin_trylock(spinlock_T * lock)
 {
-	unsigned long tmp_value = 0;
-	__asm__	__volatile__	(	"xchgq	%0,	%1	\n\t"
-				:"=q"(tmp_value),"=m"(lock->lock)
-				:"0"(0)
-				:"memory"
-			);
-	return tmp_value;
+	/* spin_lock() decrements the word even when another CPU owns it. */
+	unsigned long unlocked = 1;
+	return __atomic_compare_exchange_n(&lock->lock, &unlocked, 0, 0,
+	                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 
 // ── Interrupt-safe variants ────────────────────────────

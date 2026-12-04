@@ -381,4 +381,10 @@ bool shared_backing_confirm_page(struct shared_backing *backing,
     return false;
 }
 
-uint64_t volatile jiffies = 0;
+int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
+{
+    (void)check;
+    (void)type;
+    (void)signal_can_wake;
+    abort();
+}

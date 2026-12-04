@@ -5,6 +5,7 @@
 #include <sched/task.h>
 #include <memory/mm.h>
 #include <memory/vma.h>
+#include <arch/irq.h>
 #include <arch/spinlock.h>
 #include <percpu/percpu.h>
 #include <memory/pmm.h>
@@ -110,9 +111,8 @@ static int gen_fd_target(file_t *f, char *buf, int bufsz)
 // already sorted by vm_start.  No allocation needed.
 //
 // Concurrency: procfs_generate_maps() pins mm via task_mm_get_by_pid(),
-// gen_maps_mm() holds mm->lock across the entire walk (and returns
-// -EAGAIN if AArch64 maps_edit_active is set), and mm_put() runs outside
-// all locks.
+// gen_maps_mm() holds mm->lock across the walk and returns -EAGAIN if
+// the lock is busy or maps_edit_active is set. mm_put() runs outside all locks.
 //
 // Returns bytes written (excluding NUL, at most bufsz - 1) or -EAGAIN.
 static int gen_maps_mm(mm_t *mm, char *buf, int bufsz)
@@ -120,7 +120,12 @@ static int gen_maps_mm(mm_t *mm, char *buf, int bufsz)
     if (!mm || mm == &init_mm || !buf || bufsz <= 0)
         return 0;
 
-    uint64_t vm_flags = spin_lock_irqsave(&mm->lock);
+    /* A preempted lock owner may need this CPU to finish editing. */
+    arch_irq_state_t vm_flags = arch_local_irq_save();
+    if (!spin_trylock(&mm->lock)) {
+        arch_local_irq_restore(vm_flags);
+        return -EAGAIN;
+    }
     if (mm->maps_edit_active) {
         spin_unlock_irqrestore(&mm->lock, vm_flags);
         return -EAGAIN;

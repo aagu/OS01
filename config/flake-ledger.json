@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T14:15:00Z",
+  "updated_at": "2026-12-04T14:25:33Z",
   "runs": [],
   "decisions": {
     "aarch64-sched-ap": {
@@ -22,14 +22,14 @@
       "decided_by": ""
     },
     "kernel-selftest": {
-      "decision": "open",
-      "note": "x86_fork_truncate 的 -ETIMEDOUT：协调者与子进程两个独立起算的 500 jiffies 预算互不重叠，CI 超卖下探针 fork 迟到即触发；已定位未修。",
+      "decision": "fix",
+      "note": "x86_fork_truncate 由协调者在 GO 前初始化暂停状态，按用例顺序放行阻塞等待的 fork 与截断线程；trunc_first 子进程在页表检查后退出。",
       "decided_at": "2026-12-04",
       "decided_by": ""
     },
     "systest": {
-      "decision": "open",
-      "note": "exec_replace 挂死：父进程读 /proc/<pid>/maps 与子进程 mmap/munmap 并发时的 mm->lock 死锁（x86_64 读者关中断自旋，OS01 spin_lock 不关抢占）；已定位未修。",
+      "decision": "fix",
+      "note": "exec_replace 并发读 maps 在 mm 锁忙时返回 EAGAIN，由已有重试处理；x86_64 trylock 只在锁字为 1 时取锁。",
       "decided_at": "2026-12-04",
       "decided_by": ""
     },

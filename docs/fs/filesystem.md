@@ -363,6 +363,7 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 | `/proc/meminfo` | File | Memory statistics (total/free/used via PMM zones) |
 | `/proc/<pid>/` | Directory | Per-process directory (user tasks only, skips kernel threads) |
 | `/proc/<pid>/status` | File | Name, Pid, PPid, State, CPU, Priority |
+| `/proc/<pid>/maps` | File | Mapping snapshot captured at open. Open returns `EAGAIN` if the address-space lock is busy or a multi-step VM edit is active. |
 
 `fs_data` encodes both type and PID via `PROCFS_ENCODE(type, pid)` macros. The task list is traversed locklessly via `find_task_by_pid()`.
 

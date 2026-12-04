@@ -10,7 +10,7 @@
 
 | 优先级 | 主题 | 未完成项 | 备注 |
 |-------|------|---------|------|
-| **P0** | 工程与测试基础设施 | 2 | flake 账本已于 2026-11-21 闭环；两个内核 flaky 已定位未修（`kernel-selftest` / `systest`，见 [专题文档](debug/2026-12-04-x86-fork-truncate-and-exec-replace-hangs.md)） |
+| **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（v1 已闭环；原 ④「偶发 LAPIC 影子 `0xff`」已于 2026-11-30 关闭） |
 | **P2** | aarch64 适配 | 7 | 能力齐平 4（网络 / 输入设备 / PCIe 二期 / E2E 套件）· 真机阻断 3 |
 | **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
@@ -140,11 +140,6 @@ x86_64 早期为简化用户映像装载和页表管理，使用 2 MiB 页。后
 ## Parked（未闭环 follow-on，随时可拾起）
 
 当前仍挂起项（均不阻塞主线）：
-
-- **两个内核 flaky 待裁决（2026-12-04，均未修、未声称已修）**：
-  - `kernel-selftest` 的 `x86_fork_truncate`：协调者与子进程各持一个**独立起算**的 500 jiffies 预算（协调者从写 GO 起算，子进程从抵达暂停点起算），CI 超卖（4 vCPU host 跑 `-smp 8` guest）下探针 fork 迟到即让子进程自行超时，`fork()` 返回 `-ETIMEDOUT`。
-  - `systest` 的 `exec_replace`：父进程读 `/proc/<pid>/maps` 与子进程 `mmap`/`munmap` 循环并发时硬死锁——x86_64 的 maps 读者用 `spin_lock_irqsave(&mm->lock)` **关中断**自旋整段遍历，而 OS01 的 `spin_lock()` **不关抢占**，持锁的子进程在单核上再也拿不到 CPU。
-  - 症状、CI 证据、复现率与候选修复方向见 [专题文档](debug/2026-12-04-x86-fork-truncate-and-exec-replace-hangs.md)；两条已在 `config/flake-ledger.json` 登记为 `open`，等待裁决（修 / 降级 / 豁免）。
 
 - **生命周期 1 · fork 与子任务发布统一评审 deferred minors（2026-12-02，均 Minor，不阻塞主线）**：
   - `hosttests/cases/test_sched_fork.c`：`g_discard_files_at_discard` 类型为 `task_t *` 而非 `files_t *`（纯测试变量类型瑕疵，断言仍校验指针值）。

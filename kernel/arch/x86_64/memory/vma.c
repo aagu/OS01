@@ -20,7 +20,6 @@
 #include <fs/file.h>           // vfs_node_get / vfs_node_put
 #include <memory/pmm.h>        // PAGE_2M_SIZE / PAGE_4K_SIZE
 #include <memory/memory.h>     // Phy_To_Virt
-#include <time/timer.h>        // jiffies
 #include <errno.h>             // -EINVAL / -ENOMEM
 #include <string.h>            // memcpy
 #include <arch/x86_64/vmm.h>   // x86_vmm_has_2m / take_* / release_owned_4k
@@ -254,7 +253,6 @@ static struct {
     uint64_t first_dead_index;
     bool paused;
     bool released;
-    bool timed_out;
 } g_x86_trunc_pause;
 
 void x86_backing_test_arm_trunc_pause(uint64_t first_dead_index)
@@ -263,18 +261,12 @@ void x86_backing_test_arm_trunc_pause(uint64_t first_dead_index)
     g_x86_trunc_pause.first_dead_index = first_dead_index;
     __atomic_store_n(&g_x86_trunc_pause.paused, false, __ATOMIC_RELAXED);
     __atomic_store_n(&g_x86_trunc_pause.released, false, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_x86_trunc_pause.timed_out, false, __ATOMIC_RELAXED);
     __atomic_store_n(&g_x86_trunc_pause.armed, true, __ATOMIC_RELEASE);
 }
 
-bool x86_backing_test_wait_trunc_paused(uint64_t timeout_iters)
+bool x86_backing_test_trunc_is_paused(void)
 {
-    for (uint64_t i = 0; i < timeout_iters; i++) {
-        if (__atomic_load_n(&g_x86_trunc_pause.paused, __ATOMIC_ACQUIRE))
-            return true;
-        __asm__ __volatile__("pause" ::: "memory");
-    }
-    return false;
+    return __atomic_load_n(&g_x86_trunc_pause.paused, __ATOMIC_ACQUIRE);
 }
 
 void x86_backing_test_release_trunc_pause(void)
@@ -282,13 +274,15 @@ void x86_backing_test_release_trunc_pause(void)
     __atomic_store_n(&g_x86_trunc_pause.released, true, __ATOMIC_RELEASE);
 }
 
-void x86_backing_test_disarm_trunc_pause(bool *paused_out, bool *timed_out_out)
+void x86_backing_test_disarm_trunc_pause(void)
 {
     __atomic_store_n(&g_x86_trunc_pause.armed, false, __ATOMIC_RELEASE);
-    if (paused_out)
-        *paused_out = __atomic_load_n(&g_x86_trunc_pause.paused, __ATOMIC_RELAXED);
-    if (timed_out_out)
-        *timed_out_out = __atomic_load_n(&g_x86_trunc_pause.timed_out, __ATOMIC_RELAXED);
+}
+
+static bool x86_backing_test_trunc_released(task_t *waiter)
+{
+    (void)waiter;
+    return __atomic_load_n(&g_x86_trunc_pause.released, __ATOMIC_ACQUIRE);
 }
 #endif
 
@@ -387,17 +381,8 @@ bool arch_shared_backing_invalidate(struct shared_backing *backing,
     if (__atomic_load_n(&g_x86_trunc_pause.armed, __ATOMIC_ACQUIRE) &&
         first_dead_index == g_x86_trunc_pause.first_dead_index) {
         __atomic_store_n(&g_x86_trunc_pause.paused, true, __ATOMIC_RELEASE);
-        bool done = false;
-        uint64_t start_j = jiffies;
-        while (jiffies - start_j < 500ULL) {
-            if (__atomic_load_n(&g_x86_trunc_pause.released, __ATOMIC_ACQUIRE)) {
-                done = true;
-                break;
-            }
-            __asm__ __volatile__("pause" ::: "memory");
-        }
-        if (!done)
-            __atomic_store_n(&g_x86_trunc_pause.timed_out, true, __ATOMIC_RELEASE);
+        while (!x86_backing_test_trunc_released(NULL))
+            blocker_wait(x86_backing_test_trunc_released, BLOCKER_NANOSLEEP, false);
     }
 #endif
 

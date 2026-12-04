@@ -316,6 +316,8 @@ static int run_truncate_scenario(const char *mode)
 
     if (!use_barriers) {
         if (pid == 0) {
+            if (wait_for_file(PATH_TRUNC_DONE, 5000) != 0)
+                _exit(3);
             if (*va0 != 0x1111111111111111ULL)
                 _exit(2);
             *va0 = 0xAAAABBBBCCCCDDDDULL;
