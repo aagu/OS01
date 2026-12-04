@@ -560,7 +560,14 @@ void test_sigreturn_saved_frame(void)
     act.sa_handler = on_deliver;
     act.sa_restorer = restore_nonzero_rax;
     sigusr1_delivered = 0;
-    if (sigaction(SIGUSR1, &act, &old) != 0) {
+    /* Install through the raw SYS_signal.  libc's sigaction() always points
+     * sa_restorer at its own sigreturn trampoline: POSIX callers leave that
+     * field uninitialized (dropbear declares `struct sigaction sa_chld;` and
+     * only fills sa_handler/sa_flags/sa_mask), and the kernel rejects a signal
+     * frame whose restorer is stack garbage.  The restorer below has to patch
+     * the saved rax itself, so it must reach the kernel without the wrapper. */
+    if (syscall(SYS_signal, (uint64_t)SIGUSR1, (uint64_t)(uintptr_t)&act,
+                (uint64_t)(uintptr_t)&old) != 0) {
         FAIL("sigreturn saved rax: install handler");
         return;
     }
