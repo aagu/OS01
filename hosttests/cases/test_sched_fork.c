@@ -61,7 +61,7 @@ static int g_nofile_inherit_calls;
 static uint64_t g_captured_flags;
 static unsigned g_captured_cpu;
 static const char *g_captured_name;
-static task_t *g_discard_files_at_discard;
+static files_t *g_discard_files_at_discard;
 
 #ifdef OS01_SELFTEST
 static unsigned g_selftest_events[SCHED_FORK_EVENT_COUNT];
@@ -112,7 +112,7 @@ static void reset_env(void)
     g_captured_flags = 0;
     g_captured_cpu = 0;
     g_captured_name = (const char *)0x1;
-    g_discard_files_at_discard = (task_t *)0x1;
+    g_discard_files_at_discard = (files_t *)0x1;
 
 #ifdef OS01_SELFTEST
     memset(g_selftest_events, 0, sizeof(g_selftest_events));
@@ -214,7 +214,7 @@ void arch_fork_discard_child(task_t *tsk, struct arch_fork_child *child)
 {
     (void)child;
     g_discard_calls++;
-    g_discard_files_at_discard = (task_t *)tsk->files;
+    g_discard_files_at_discard = tsk->files;
 }
 
 int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,

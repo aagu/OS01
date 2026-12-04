@@ -1,33 +1,33 @@
 /*
- * test/cases/test_fork_user_map.c — Host tests for the fork /
+ * hosttests/cases/test_fork_user_map.c — Host tests for the fork /
  * teardown 4 KiB ownership hardening (Task 6, user heap/ELF
  * isolation plan).
  *
- * Coverage:
+ * Coverage (all behaviour-based, against the REAL production TUs):
  *   - fork_vma_copy: deep-copies the unique VMA_HEAP VMA (zero
  *     length and grown) and file-backed VMAs (vfs_node_get).
  *   - vma_free_all: order check — clears owned leaf PTEs before
  *     vmm_free_user_map handles the rest (no double-free of
- *     VMA-owned phys).
- *   - Source-level inspection of kernel/sched/task.c fork_mm_copy:
- *     staged ordering (child allocs first, parent changes
- *     second), ELF/RO 4 KiB leaves private-copied, writable
- *     VMA 4 KiB leaves use COW, stack retains eager huge-page
- *     copy, no PMD-share OOM fallback.
- *   - Source-level inspection of do_fork: no whole-mm-share
- *     fallback; on fork_mm_copy failure releases task resources
- *     and returns -ENOMEM.
+ *     VMA-owned phys); COW refcount is honoured; VMA_IO borrowed
+ *     leaves are revoked but never released.
+ *   - fork_vma_copy failure (kmalloc injection): the parent's
+ *     metadata, refs and pages stay byte-for-byte untouched and the
+ *     partial child metadata is destroyed (net-zero node refs).
  *
- * PRODUCTION-LINKED: compiles the REAL kernel/memory/vma.c
- * against hosttests/mock/fork_user_map/ (flat indexed PTE
- * table, 4 KiB page pool, COW refcounts, vfs_node refcounts).
+ * PRODUCTION-LINKED: compiles the REAL
+ * kernel/arch/x86_64/memory/vma.c (fork_vma_copy / vma_free_all)
+ * plus the arch-neutral memory TUs it needs (vm_area, brk,
+ * user_vm_fault, user_vm_cow, user_vm_heap, mm, user_resident)
+ * against hosttests/mock/fork_user_map/ (flat indexed PTE table,
+ * 4 KiB page pool, COW refcounts, vfs_node refcounts).
  *
- * `fork_mm_copy` is `static` in task.c (Strategy C — same as
- * Task 3 / Task 5): we cannot host-link task.c (its dependency
- * tree — percpu, ipi, fpu, irq, slab, ... — is too heavy), so
- * the staging invariants are verified by SOURCE-LEVEL
- * INSPECTION.  The end-to-end fork/exec/exit invariants are
- * covered by `make OS01_SYSTEST=1 test-qemu SUITE=systest`.
+ * The earlier source-level inspection cases for the removed
+ * kernel/sched/task.c (fork_mm_copy / do_fork) were removed in the
+ * 2026-12-03 batch — the invariants they pinned are now covered by
+ * the behaviour cases above and by the kernel selftest suites
+ * (x86_fork_lifecycle, aarch64_user_fork_cow).  The end-to-end
+ * fork/exec/exit invariants are covered by
+ * `make OS01_SYSTEST=1 test-syscall`.
  */
 #include "test_framework.h"
 #include "fork_user_map_stubs.h"
@@ -80,9 +80,10 @@ static void setup_child(void)
     child_mm.pgdir = (uint64_t *)0x200000ULL;  /* identity Phy_To_Virt */
     child_mm.mmap_base = 0x40000000UL;
     /* Mirror the parent's start_brk / end_brk — production
-     * fork_vma_copy is called AFTER fork_mm_copy copied the
-     * struct, so by the time we exercise fork_vma_copy the
-     * child already has the parent's break fields. */
+     * x86_fork_clone_mm() copies the whole mm struct and only then
+     * calls fork_vma_copy(), so by the time we exercise
+     * fork_vma_copy the child already has the parent's break
+     * fields. */
     child_mm.start_brk = parent_mm.start_brk;
     child_mm.end_brk   = parent_mm.end_brk;
 }

@@ -140,12 +140,6 @@
 
 当前仍挂起项（均不阻塞主线）：
 
-- **生命周期 1 · fork 与子任务发布统一评审 deferred minors（2026-12-02，均 Minor，不阻塞主线）**：
-  - `hosttests/cases/test_sched_fork.c`：`g_discard_files_at_discard` 类型为 `task_t *` 而非 `files_t *`（纯测试变量类型瑕疵，断言仍校验指针值）。
-  - `kernel/selftest/test_aarch64_user_fork_cow.c`：`fc_snap_page()` 重复了 `fc_record()` 的 `resident_list` 遍历。
-  - `kernel/selftest/test_x86_fork_lifecycle.c`：`check_rollback_observation()` 在**成功对照路径**只检查了 `base_fb` 的 `page_cow_refs` 不变性，未显式检查 `base_shared[0..1]`（失败回滚路径已核对）。
-  - `hosttests/cases/test_fork_user_map.c`：文件头部与注释仍保留 `kernel/sched/task.c` / `task.c` 旧路径描述——该文件已不存在，其描述的源码扫描用例也在 2026-12-03 批次中删除了，**注释比代码更旧**。
-
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - RPi5 实机 `rp1_irq_probe` A/B 诊断计数对比（可选）：标准镜像已完成 RPi5 实机冷启动 `PL011 console RX armed via RP1 source=25 intid=160` 与 `ash` 交互验证；如需留存 `irq` vs `poll` 字节计数对比，可再重编诊断镜像执行 `tools/tests/aarch64_rp1_irq_board.py`（详见 `testing/aarch64-rp1-irq.md`）。
 
@@ -194,3 +188,4 @@
 | **aarch64 xHCI Boot HID 进 CI**（`test-aarch64-usb-hid` 并入 CI `full-matrix` 并实跑通过；aarch64 输入设备能力与 x86_64 齐平） | 12-03 | [changelog](changelog.md#2026-12-03) · [driver](driver/driver.md#aarch64-usb--hid--显示接入2026-11-28) |
 | **内核自测 / systest 两个挂起修复**（`x86_fork_truncate` 协调者放行序；`exec_replace` 读 `/proc/<pid>/maps` 时 `mm->lock` 忙则回 `EAGAIN`） | 12-04 | [changelog](changelog.md#2026-12-04) · [排障记录](archive/debugging/2026-12-04-x86-fork-truncate-and-exec-replace-hangs.md) |
 | **「消除源码文本钉」批次收口**（Python 侧门禁 19 → 3 条结构不变量豁免；C 侧删 10 个源码钉并新增 2 个真行为测试） | 12-02 | [changelog](changelog.md#2026-12-02) · [处置裁决](testing/audit-dispositions.md) |
+| **生命周期 1 · fork 与子任务发布统一评审 deferred minors 闭环**（4 项 Minor 全部处置：测试变量类型纠正、`resident_list` 遍历去重、成功对照路径补齐 `base_shared[0..1]` 核对、`test_fork_user_map.c` 陈旧路径注释按当前实际覆盖重写） | 12-04 | [changelog](changelog.md#2026-12-04) |

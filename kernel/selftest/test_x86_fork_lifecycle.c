@@ -393,6 +393,16 @@ static bool check_rollback_observation(int64_t ret,
             serial_printk("[selftest] x86_fork: fb borrowed page refs changed\n");
             ok = false;
         }
+        /* 共享页（MAP_SHARED 文件映射）在 fork 里走 shared_backing 分支：
+         * 父进程映射保持同一物理页，且不进入 COW 引用计数——若被私有化，
+         * cow_refs 会从 0 变 2。失败回滚路径已核对同一组基线，成功路径
+         * 此前只核对 base_fb，这里补齐 shared[0..1]。 */
+        if (!verify_4k_baseline(current->mm, g_ctx.meta.shared_va0,
+                                &g_ctx.base_shared[0], "shared[0]") ||
+            !verify_4k_baseline(current->mm, g_ctx.meta.shared_va1,
+                                &g_ctx.base_shared[1], "shared[1]")) {
+            ok = false;
+        }
         /* 产品栈：4 KiB / 同 PA / COW / refs==2，且同 VA 仍是显式栈 VMA。 */
         if (!check_stack_commit_snapshot(sobs))
             ok = false;

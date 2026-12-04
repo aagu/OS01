@@ -199,6 +199,17 @@ void aarch64_user_fork_cow_test_reset(void)
     memset(&g_err_snap_B, 0, sizeof(g_err_snap_B));
 }
 
+/* Locate the resident leaf for `va` in the mm's resident list. */
+static user_vm_page_t *fc_record(mm_t *mm, uint64_t va)
+{
+    for (list_t *p = mm->resident_list.next; p; p = p->next) {
+        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
+        if (r->va == va)
+            return r;
+    }
+    return NULL;
+}
+
 static void fc_snap_page(mm_t *mm, uint64_t va, struct fc_page_snap *out)
 {
     memset(out, 0, sizeof(*out));
@@ -211,14 +222,7 @@ static void fc_snap_page(mm_t *mm, uint64_t va, struct fc_page_snap *out)
         out->present = true;
         out->pa = leaf.pa;
         out->flags = leaf.flags;
-        user_vm_page_t *r = NULL;
-        for (list_t *p = mm->resident_list.next; p; p = p->next) {
-            user_vm_page_t *cand = container_of(p, user_vm_page_t, list);
-            if (cand->va == va) {
-                r = cand;
-                break;
-            }
-        }
+        user_vm_page_t *r = fc_record(mm, va);
         out->share = r ? (int)r->share : -1;
         out->cow_refs = page_cow_refs(leaf.pa);
     }
@@ -244,16 +248,6 @@ static uint64_t fc_read_ttbr0(void)
 static uint64_t *fc_root(mm_t *mm)
 {
     return (uint64_t *)Phy_To_Virt((uintptr_t)mm->pgdir);
-}
-
-static user_vm_page_t *fc_record(mm_t *mm, uint64_t va)
-{
-    for (list_t *p = mm->resident_list.next; p; p = p->next) {
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        if (r->va == va)
-            return r;
-    }
-    return NULL;
 }
 
 static int fc_task_pid(void)

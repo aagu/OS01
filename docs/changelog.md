@@ -5,6 +5,14 @@
 
 ## 2026-12-04
 
+- test(sched,mm): **生命周期 1 · fork 与子任务发布统一评审 deferred minors 闭环——4 项 Minor 全部处置**：
+  - **类型瑕疵（`hosttests/cases/test_sched_fork.c`）**：`g_discard_files_at_discard` 原本声明为 `task_t *`，实际存的是 `tsk->files`（`files_t *`）——变量类型与承载值不符，断言虽仍校验指针值，但读者会按 `task_t *` 理解。改为 `files_t *`，两处赋值（哨兵 `(files_t *)0x1` 与 `tsk->files`）同步去掉了多余强转。
+  - **遍历重复（`kernel/selftest/test_aarch64_user_fork_cow.c`）**：`fc_snap_page()` 内联了一份 `mm->resident_list` 查找，与 `fc_record()` 的实现逐字重复。将 `fc_record()` 上移到 `fc_snap_page()` 之前，`fc_snap_page()` 改为直接复用它，两处查找从此只有一份实现。
+  - **断言缺口（`kernel/selftest/test_x86_fork_lifecycle.c`）**：`check_rollback_observation()` 的**成功对照路径**此前只核对 `base_fb` 的 `page_cow_refs` 不变性，`base_shared[0..1]` 只在失败回滚路径被核对。成功路径上父进程的共享页（`MAP_SHARED` 文件映射）本应保持**同一物理页**且**不进入 COW 引用计数**——若被私有化，`cow_refs` 会从 0 变 2。成功路径补上 `verify_4k_baseline(current->mm, shared_va0/shared_va1, base_shared[0..1])`，与失败回滚路径对称。
+  - **注释比代码更旧（`hosttests/cases/test_fork_user_map.c`）**：文件头部仍描述 `kernel/sched/task.c` 的 `fork_mm_copy` / `do_fork` 源码扫描用例——该文件已不存在，这些用例也在 2026-12-03 批次删除。头部改为按**当前实际覆盖**书写（`fork_vma_copy` / `vma_free_all` / `fork_vma_copy` 失败注入，全部行为型、链接真实生产 TU），并注明被删用例的替代证据与端到端归属；`setup_child()` 里引用 `fork_mm_copy` 的注释同步订正为当前的 `x86_fork_clone_mm()` → `fork_vma_copy()` 顺序。
+  - **验证**：`make PROFILE=x86_64-clang test-host` 退出码 0（全绿，276 个宿主测试二进制）；`test_sched_fork` **75/75**、`test_fork_user_map` **107/107** 单独复跑全绿；`make PROFILE=x86_64-clang KERNEL_SELFTEST=1 test-kernel-selftest` **PASS**（`x86_fork_rollback` 与 `x86_fork_truncate` 均 PASS，新断言已实际生效）；`make PROFILE=x86_64-clang OS01_SYSTEST=1 test-syscall` **166/166 PASS**；`make PROFILE=x86_64-clang test-static` 全绿；`make check-test-catalog` 无漂移；aarch64 侧 `KERNEL_SELFTEST=1 AARCH64_EL0_TEST=1` 镜像编译链接通过。
+  - **如实记录（既有失败，未修、未声称已修）**：`make PROFILE=aarch64-clang test-aarch64 MODE=el0-selftest` 报 `total=29 passed=24 failed=5`，失败集为 `aarch64_el0_irq` / `aarch64_el0_preempt` / `aarch64_el0_task` / `aarch64_user_mm` / `aarch64_user_fork_cow`。**在 pristine HEAD（本次改动 stash 后重新构建同一镜像）复跑，失败集完全相同**——与本次改动无因果关系，属既有失败。该 MODE 的门禁只要求 `aarch64_user_exec` / `aarch64_user_vm` / `aarch64_user_waitpid` / `exec_retire` 四项，这四项均 PASS。
+  - **文档**：`docs/roadmap.md` 的 Parked 段「生命周期 1 · fork 与子任务发布统一评审 deferred minors」条目移除。
 - docs(roadmap): **路线图与代码状态对齐——按 HEAD 逐项复核后移除已闭环任务，并把内容落到专题文档与本表**：
   - **复核方式**：以 `a519543e` 为基准逐条核对每一个未完成项的生产代码（不是核对文档说法）。P1 / P3 / P4 的 14 项、P5 的 10 项、「其他 OS 设计借鉴」的 3 项**全部仍然开放**，逐项保留并刷新了已漂移的描述（如 P5 的「控制终端与前台进程组语义」实已具备、「`MODE=systest` 未进任何 CI job」、aarch64 x86-only 套件 25 → 27、MODE 20 → 21）。
   - **移除的已闭环项**：P2「进程生命周期与用户 VM 统一」的 6 项（生命周期 1/2/3、用户 VM 1/2/3，落地于 2026-12-02 ~ 12-03）、P2「aarch64 输入设备」（xHCI Boot HID 跨架构闭环，2026-12-03）、「P2 测试治理：host 侧剩余源码钉」整节（组 A–E 全部闭环，2026-12-03），以及 Parked 段中 7 个已闭环子项。
