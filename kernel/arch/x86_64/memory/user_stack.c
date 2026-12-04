@@ -23,7 +23,8 @@
 #include <memory/user_resident.h>
 #include <memory/user_stack.h>    /* shared capacity + bounded writer */
 #include <arch/x86_64/pte.h>      /* PAGE_* hardware bits */
-#include <arch/x86_64/vmm.h>      /* checked slot probe, map_4k, VM 1 */
+#include <arch/x86_64/vmm.h>
+#include <arch/x86_64/mm_rss.h>      /* checked slot probe, map_4k, VM 1 */
 #include <arch/x86_64/user_stack.h>
 
 #define STACK_PAGE_BYTES ((uint64_t)PAGE_4K_SIZE)
@@ -106,7 +107,7 @@ int x86_user_stack_install(mm_t *mm)
         }
         memset((void *)Phy_To_Virt(pa), 0, STACK_PAGE_BYTES);
 
-        if (x86_vmm_map_4k(root, pa, va, STACK_LEAF_FLAGS) != 0) {
+        if (x86_mm_map_4k(mm, root, pa, va, STACK_LEAF_FLAGS) != 0) {
             /* The leaf was never installed: this call still owns it. */
             free_4k_page(pa);
             rc = -ENOMEM;
@@ -127,8 +128,8 @@ rollback:
      * tables stay for the outer root destructor. */
     for (uint64_t i = 0; i < installed; i++) {
         struct user_resident_leaf leaf = {0};
-        if (x86_user_resident_take(root, base + i * STACK_PAGE_BYTES,
-                                   NULL, &leaf, NULL) < 0)
+        if (x86_mm_resident_take(mm, root, base + i * STACK_PAGE_BYTES,
+                                 NULL, &leaf, NULL) < 0)
             continue;
         if (leaf.state == USER_RESIDENT_ABSENT)
             continue;

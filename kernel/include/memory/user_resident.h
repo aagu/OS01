@@ -1,6 +1,7 @@
 #ifndef _KERNEL_MEMORY_USER_RESIDENT_H
 #define _KERNEL_MEMORY_USER_RESIDENT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define USER_RESIDENT_SPAN_4K  0x1000u
@@ -32,5 +33,24 @@ int user_resident_validate(const struct user_resident_leaf *leaf);
 int user_resident_release(struct user_resident_leaf *leaf,
                           void (*free_2m)(uint64_t pa));
 int user_resident_cow_keep(uint64_t pa);
+
+static inline bool user_resident_leaf_is_rss(
+    const struct user_resident_leaf *leaf)
+{
+    if (!leaf)
+        return false;
+    if (leaf->state != USER_RESIDENT_PRESENT &&
+        leaf->state != USER_RESIDENT_STASHED)
+        return false;
+    return leaf->owner == USER_RESIDENT_EXCLUSIVE ||
+           leaf->owner == USER_RESIDENT_COW ||
+           leaf->owner == USER_RESIDENT_BACKING;
+}
+
+static inline uint64_t user_resident_leaf_rss_bytes(
+    const struct user_resident_leaf *leaf)
+{
+    return user_resident_leaf_is_rss(leaf) ? (uint64_t)leaf->span : 0ULL;
+}
 
 #endif /* _KERNEL_MEMORY_USER_RESIDENT_H */

@@ -378,10 +378,8 @@ static void destroy_unpublished_user_mm(mm_t *mm)
 {
     if (!mm) return;
     vma_free_all(mm);
-    if (mm->pgdir) {
-        uint64_t *user_pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
-        vmm_free_user_map(user_pgd);
-    }
+    if (mm->pgdir)
+        x86_mm_free_user_map(mm);
 }
 
 // ── spawn_user_task(path) ──────────────────────────────────

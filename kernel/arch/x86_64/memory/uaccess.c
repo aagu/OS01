@@ -42,6 +42,7 @@
 #include <errno.h>
 #include <string.h>            // memcpy (kernel-side stage copy)
 #include <arch/x86_64/vmm.h>
+#include <arch/x86_64/mm_rss.h>
 
 // ── Fault-tolerant user copy with optional on-fault cleanup ──
 // Longjmp value MUST be a compile-time constant (Clang constraint).
@@ -122,8 +123,8 @@ static int prepare_shared_range_locked(mm_t *mm, uint64_t addr, size_t len,
             if (rc != 0)
                 return rc;
             index = cand.object_index;
-            if (x86_vmm_map_4k(pgd, cand.pa, va,
-                               x86_vma_pte_flags(vma->vm_flags)) != 0) {
+            if (x86_mm_map_4k(mm, pgd, cand.pa, va,
+                              x86_vma_pte_flags(vma->vm_flags)) != 0) {
                 user_vm_cancel_page(&cand);
                 return -ENOMEM;
             }

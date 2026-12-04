@@ -25,7 +25,8 @@
 #include <arch/x86_64/pte.h>    // PAGE_* hardware bits, x86_pte_4k_*
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR / stack window
 #include <arch/x86_64/fb_pte.h> // x86_fb_cache_bits: device cache request
-#include <arch/x86_64/vmm.h>    // vmm_pt_walk / x86_vmm_has_2m / take_*
+#include <arch/x86_64/vmm.h>
+#include <arch/x86_64/mm_rss.h>    // vmm_pt_walk / x86_vmm_has_2m / take_*
 #include <arch/x86_64/vma.h>    // this TU's API + x86_vma_pte_flags (inline)
 
 // ── mm_user_range_protected — reserved-window predicate (Task 5) ──
@@ -128,7 +129,7 @@ static void map_flags_to_vm(int flags, uint64_t *vm_flags)
 // borrowed from the device: the slot is cleared, nothing is released.
 // A fully covered user 2 MiB block is taken as a block (its pages stay
 // with their owner); partial coverage is rejected by the preparer.
-static void unmap_vma_leaves(uint64_t *root, const vma_t *vma,
+static void unmap_vma_leaves(mm_t *mm, uint64_t *root, const vma_t *vma,
                              uint64_t start, uint64_t end)
 {
     struct user_resident_leaf batch[UNMAP_LEAF_BATCH];
@@ -139,7 +140,7 @@ static void unmap_vma_leaves(uint64_t *root, const vma_t *vma,
     while (va < end) {
         struct user_resident_leaf leaf = {0};
         uint64_t old = 0;
-        if (x86_user_resident_take(root, va, vma, &leaf, &old) < 0)
+        if (x86_mm_resident_take(mm, root, va, vma, &leaf, &old) < 0)
             x86_user_resident_invariant("unmap_vma_leaves: resident take failed");
         if (leaf.state == USER_RESIDENT_ABSENT) {
             va += PAGE_4K_SIZE;
@@ -246,7 +247,7 @@ static void x86_edit_withdraw(void *ctxp, const vma_t *old,
 {
     struct x86_vm_edit_ctx *ctx = (struct x86_vm_edit_ctx *)ctxp;
     uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)ctx->mm->pgdir);
-    unmap_vma_leaves(root, (vma_t *)old, lo, hi);
+    unmap_vma_leaves(ctx->mm, root, (vma_t *)old, lo, hi);
 }
 
 static void x86_edit_protect(void *ctxp, uint64_t start, uint64_t end,

@@ -26,7 +26,8 @@
 #include <memory/vm_area.h>                  /* vm_area_insert_sorted,
                                               * list_is_empty */
 #include <arch/aarch64/user_vm_policy.h>     /* user_vm_page_t, public fork API */
-#include <arch/aarch64/user_vm_internal.h>   /* root/resident/free_vmas */
+#include <arch/aarch64/user_vm_internal.h>
+#include <memory/mm_rss.h>   /* root/resident/free_vmas */
 #include <arch/aarch64/user_vm_leaf.h>       /* leaf adapter tri-state */
 #include <arch/aarch64/vmm_backend.h>        /* arch_vmm_map_4k_new/update_4k */
 #ifdef OS01_SELFTEST
@@ -174,6 +175,8 @@ static void clone_child_clear(mm_t *child)
     aarch64_user_vm_free_vmas(child);
     child->resident_list.next = NULL;
     child->resident_list.prev = NULL;
+    if (mm_rss_bytes(child) != 0)
+        arch_user_vm_invariant("clone_child_clear: non-zero rss");
     child->start_code   = child->end_code   = 0;
     child->start_data   = child->end_data   = 0;
     child->start_rodata = child->end_rodata = 0;

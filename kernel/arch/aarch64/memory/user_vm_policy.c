@@ -46,7 +46,8 @@
 #include <memory/vm_area.h>
 #include <memory/vma.h>         /* vma_t, VMA_*, MAP_*, PROT_* */
 #include <memory/vmm.h>         /* VM_*, arch_vmm_* */
-#include <sched/task.h>         /* mm_t */
+#include <sched/task.h>
+#include <memory/mm_rss.h>         /* mm_t */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -165,6 +166,9 @@ static user_vm_page_t *resident_lookup(mm_t *mm, uint64_t va)
 
 void aarch64_user_vm_resident_insert(mm_t *mm, user_vm_page_t *node)
 {
+    if (node->source != USER_VM_PAGE_IO)
+        mm_rss_add(mm, PAGE_4K_SIZE);
+
     list_t *tail_link = mm->resident_list.prev;
     if (!tail_link) {
         /* Empty chain: the node becomes both ends. */
@@ -214,6 +218,10 @@ void aarch64_user_vm_resident_insert(mm_t *mm, user_vm_page_t *node)
 
 void aarch64_user_vm_resident_unlink(mm_t *mm, user_vm_page_t *node)
 {
+    if (node->source != USER_VM_PAGE_IO &&
+        !mm_rss_sub_checked(mm, PAGE_4K_SIZE))
+        arch_user_vm_invariant("aarch64_user_vm_resident_unlink: rss underflow");
+
     list_t *prev = node->list.prev;
     list_t *next = node->list.next;
 
@@ -701,6 +709,8 @@ void user_vm_destroy(mm_t *mm)
     }
     mm->resident_list.next = NULL;
     mm->resident_list.prev = NULL;
+    if (mm_rss_bytes(mm) != 0)
+        arch_user_vm_invariant("user_vm_destroy: non-zero rss");
 
     aarch64_user_vm_free_vmas(mm);
 

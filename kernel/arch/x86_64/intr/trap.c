@@ -44,6 +44,7 @@
 #include <arch/x86_64/intr_dispatch.h>
 #include <arch/x86_64/intr_vectors.h> // private business handler handoff
 #include <arch/x86_64/vmm.h>
+#include <arch/x86_64/mm_rss.h>
 // ── Helper: find the current task from TSS.rsp0 ──────────────
 // Safe to call from IST exception stacks where get_current_task()
 // (RSP masking) returns garbage.
@@ -774,8 +775,8 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 
 			uint64_t *user_pgd =
 			    (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);
-			if (x86_vmm_map_4k(user_pgd, cand.pa, page_va,
-			                   x86_vma_pte_flags(vma->vm_flags)) != 0) {
+			if (x86_mm_map_4k(t->mm, user_pgd, cand.pa, page_va,
+			                  x86_vma_pte_flags(vma->vm_flags)) != 0) {
 				user_vm_cancel_page(&cand);
 				kill_current_user_task(regs, SIGSEGV);
 				return;

@@ -3,6 +3,7 @@
 #include <memory/vmm.h>        // tlb_shootdown (shared broadcast)
 #include <memory/vma.h>        // vma_t, VMA_IO
 #include <memory/user_resident.h>
+#include <arch/x86_64/mm_rss.h>
 #include <arch/x86_64/vmm.h>   // raw x86 page-table API + kernel_map
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <percpu/percpu.h>
@@ -212,7 +213,7 @@ void x86_fork_test_note_reclaim(uint64_t *root,
 }
 #endif
 
-void vmm_free_user_map(ptbl_t pgdir)
+static void vmm_free_user_map_impl(mm_t *mm, ptbl_t pgdir)
 {
     if (!pgdir)
         return;
@@ -251,7 +252,7 @@ void vmm_free_user_map(ptbl_t pgdir)
                                   ((uint64_t)l1 << PAGE_1G_SHIFT)  |
                                   ((uint64_t)l2 << PAGE_2M_SHIFT);
                     struct user_resident_leaf leaf = {0};
-                    if (x86_user_resident_take(pgdir, va, NULL, &leaf, NULL) < 0)
+                    if (x86_mm_resident_take(mm, pgdir, va, NULL, &leaf, NULL) < 0)
                         x86_user_resident_invariant("vmm_free_user_map: bad 2M leaf");
                     x86_fork_test_note_reclaim(pgdir, &leaf);
                     x86_user_resident_finish(&leaf);
@@ -266,7 +267,7 @@ void vmm_free_user_map(ptbl_t pgdir)
                                       ((uint64_t)l2 << PAGE_2M_SHIFT)  |
                                       ((uint64_t)l3 << PAGE_4K_SHIFT);
                         struct user_resident_leaf leaf = {0};
-                        if (x86_user_resident_take(pgdir, va, NULL, &leaf, NULL) < 0)
+                        if (x86_mm_resident_take(mm, pgdir, va, NULL, &leaf, NULL) < 0)
                             x86_user_resident_invariant("vmm_free_user_map: bad 4K leaf");
                         x86_fork_test_note_reclaim(pgdir, &leaf);
                         x86_user_resident_finish(&leaf);
@@ -302,6 +303,23 @@ void vmm_free_user_map(ptbl_t pgdir)
         sched_fork_test_resource_delta(watch_pid,
                                        SCHED_FORK_RES_X86_CHILD_PT, -1);
 #endif
+}
+
+void vmm_free_user_map(ptbl_t pgdir)
+{
+    vmm_free_user_map_impl(NULL, pgdir);
+}
+
+void x86_mm_free_user_map(mm_t *mm)
+{
+    if (!mm)
+        return;
+    if (mm->pgdir) {
+        ptbl_t pgdir = (ptbl_t)Phy_To_Virt((uint64_t)mm->pgdir);
+        vmm_free_user_map_impl(mm, pgdir);
+    }
+    if (mm_rss_bytes(mm) != 0)
+        x86_user_resident_invariant("x86_mm_free_user_map: non-zero rss");
 }
 
 // Walk PGD->PUD->PMD->PTE, return pointer to PTE[level3] entry.
