@@ -62,13 +62,13 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 53 | `SYS_bind` | rdi=fd, rsi=sockaddr, rdx=addrlen | Bind socket (addrlen ≥ sizeof(sockaddr_in)) |
 | 54 | `SYS_connect` | rdi=fd, rsi=sockaddr, rdx=addrlen | Connect socket (sin_port network byte order → host byte order) |
 | 55 | `SYS_listen` | rdi=fd, rsi=backlog | Listen for connections |
-| 56 | `SYS_accept` | rdi=fd | Accept connection (simplified: does not return client address) |
+| 56 | `SYS_accept` | rdi=fd, rsi=sockaddr, rdx=addrlen(ptr) | Accept connection; when both out-pointers are non-null, copies min(`*addrlen`, `sizeof(sockaddr_in)`) bytes of the client address and writes `sizeof(sockaddr_in)` to `*addrlen`; `-EFAULT` for bad user pointers |
 | 57 | `SYS_sendto` | rdi=fd, rsi=buf, rdx=len, r10=flags, r8=addr, r9=addrlen | Send UDP data (addr may be null for a connected socket) |
 | 58 | `SYS_recvfrom` | rdi=fd, rsi=buf, rdx=len, r10=flags, r8=addr, r9=addrlen | Receive UDP data (copies source address and addrlen out) |
 | 59 | `SYS_setsockopt` | rdi=fd, rsi=level, rdx=optname, r10=optval, r8=optlen | Set socket option |
 | 60 | `SYS_getsockopt` | rdi=fd, rsi=level, rdx=optname, r10=optval, r8=optlen(ptr) | Get socket option |
 | 61 | `SYS_getsockname` | rdi=fd, rsi=sockaddr, rdx=addrlen(ptr) | Get bound address |
-| 62 | `SYS_getpeername` | — | Defined but unimplemented; returns `-EINVAL` |
+| 62 | `SYS_getpeername` | rdi=fd, rsi=sockaddr, rdx=addrlen(ptr) | Get the connected peer address (AF_INET); writes a full `sockaddr_in` and sets `*addrlen` to it. `-EBADF` for a bad fd, `-ENOTCONN` for an unconnected socket or when lwIP cannot report the peer, `-EFAULT` for bad user pointers |
 | 63 | `SYS_getifaddr` | — | OS01 extension: return the local interface address (lwIP netif IP) |
 | 64 | `SYS_shutdown` | rdi=fd, rsi=how | Shutdown socket |
 | 65 | `SYS_clock_gettime` | rdi=clk_id, rsi=timespec | Nanosecond time; supports CLOCK_REALTIME/MONOTONIC with the same value (no RTC wall clock; gettimeofday returns 0) |
@@ -128,7 +128,7 @@ Higher-level libc functions (`read()`, `exec()`, etc.) call these wrappers.
 
 The adapter writes the handler result to `rax` unless `sigreturn` successfully restored a saved frame and set `suppress_writeback`. After the syscall, it delivers pending signals only when the saved frame has user CPL=3. Return goes through `ret_from_exception` → `RESTORE_ALL` → `iretq`.
 
-Unimplemented and out-of-range numbers return `-EINVAL`, including defined-but-unimplemented `SYS_getpeername` (62). The UAPI table covers 0..76; 76 numbers have handlers. Changing the Linux ABI translation table, its signed 8-bit representation, or unknown-number conventions is deferred to ARCH-2.
+Out-of-range numbers return `-EINVAL`; every number the UAPI defines now has a handler. The UAPI table covers 0..87; all 88 numbers have handlers. Changing the Linux ABI translation table, its signed 8-bit representation, or unknown-number conventions is deferred to ARCH-2.
 
 ## 跨架构共享 syscall 表（2026-11-12）
 
@@ -184,8 +184,8 @@ static const syscall_entry_t syscall_table[SYS_setrlimit + 1] = {
     `readv` / `writev` / `openat` / `dup3` / `pipe2`
   - **合计 71 项**（2026-11-28 复核）。net 组 13 项与 `arch_prctl` 1 项仍隐藏
     （`kernel/syscall/dispatch.c:132-153`）。
-- **x86_64 全表 85 项**（`kernel/include/uapi/syscall.h` 定义 `SYS_*` 0..84 无空洞），
-  其中 `SYS_getpeername` 的 handler 为 `0`（`kernel/syscall/dispatch.c:149`），**实际可达 84 项**；
+- **x86_64 全表 88 项**（`kernel/include/uapi/syscall.h` 定义 `SYS_*` 0..87 无空洞），
+  全部表项都有 handler，**实际可达 88 项**；
   与 aarch64 的缺口恒为 **14 项** = 网络 13 + `arch_prctl` 1。
 - **arch-neutral 的 native handler**：`exit` / `getpid` / `getppid` / `clock_gettime`
   抽到 `kernel/syscall/sys_native.c`，它们不访问寄存器帧（参数由 `syscall_ctx_t` 携带），

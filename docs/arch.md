@@ -155,7 +155,7 @@ M4 把 aarch64 从「只有 EL1 内核」推进到「单核 BSP 上跑得起来�
 
 **跨架构 syscall 表**：AArch64 不维护第二张分派表，而是用 `OS01_SYSCALL_A64_SUBSET=1`
 编译 `kernel/syscall/dispatch.c` 的**同一张** `syscall_table`，只隐藏未编入的表项。
-**2026-11-28 复核**：x86_64 侧表项 **88 项**（`SYS_getpeername` 的 handler 为 0，实际可达 **87** 项）；
+**2026-11-28 复核**：x86_64 侧表项 **88 项**；`SYS_getpeername` 已随 dropbear SSH 落地实现，**实际可达 88 项**；
 aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` / `getppid` / `clock_gettime`
 + 4 项 VM `brk` / `mmap` / `mprotect` / `munmap` + 7 项进程/信号 `fork` / `waitpid` /
 `exec` / `kill` / `signal` / `sigprocmask` / `sigreturn`）+ 6 项 misc/msync（`putchar` /
