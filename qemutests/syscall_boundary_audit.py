@@ -54,8 +54,11 @@ ARCH_HANDLER_DIR = "kernel/arch/x86_64/syscall"
 UAPI_HEADER = "uapi/syscall.h"
 
 EXPECTED_SYSCALLS = 88
-NULL_HANDLER_NAME = "getpeername"
-NULL_HANDLER_NUMBER = 62
+# SYS_getpeername used to be the one defined-but-unimplemented slot.  The Dropbear
+# SSH server landed a real do_getpeername() behind it, so every slot in the table
+# must now dispatch; the number itself stays pinned so the UAPI cannot drift.
+GETPEERNAME_NAME = "getpeername"
+GETPEERNAME_NUMBER = 62
 
 # ── Production compiler flags ──
 # x86_64: mk/toolchains/clang.mk (EFFECTIVE_CC), kernel/arch/x86_64/make.config
@@ -490,17 +493,14 @@ def probe_dispatch_table(
     null_slots = sorted(
         number for number in range(EXPECTED_SYSCALLS) if "handler" not in slots.get(number, {})
     )
-    if null_slots != [NULL_HANDLER_NUMBER]:
-        errors.append(
-            f"only SYS_{NULL_HANDLER_NAME}={NULL_HANDLER_NUMBER} may have a null "
-            f"handler; null slots: {null_slots}"
-        )
-    if numbers.get(NULL_HANDLER_NAME) != NULL_HANDLER_NUMBER:
-        errors.append(f"SYS_{NULL_HANDLER_NAME} must be number {NULL_HANDLER_NUMBER}")
+    if null_slots:
+        errors.append(f"every syscall slot must have a handler; null slots: {null_slots}")
+    if numbers.get(GETPEERNAME_NAME) != GETPEERNAME_NUMBER:
+        errors.append(f"SYS_{GETPEERNAME_NAME} must be number {GETPEERNAME_NUMBER}")
     implemented = len(range(EXPECTED_SYSCALLS)) - len(null_slots)
-    if implemented != EXPECTED_SYSCALLS - 1:
+    if implemented != EXPECTED_SYSCALLS:
         errors.append(
-            f"expected {EXPECTED_SYSCALLS - 1} implemented syscall handlers; found {implemented}"
+            f"expected {EXPECTED_SYSCALLS} implemented syscall handlers; found {implemented}"
         )
 
     errors.extend(probe_handler_symbols_link(repo_root, tmpdir, slots))
@@ -603,7 +603,7 @@ def run_audit(repo_root: Path) -> int:
     print(
         "syscall boundary audit: PASS (entry delegates to the shared dispatch table, "
         "generic handlers stay arch-neutral, docs/UAPI 0..87 aligned, "
-        "87 handlers, named absent 62)"
+        "88 handlers, no null slot)"
     )
     return 0
 
