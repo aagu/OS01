@@ -16,6 +16,9 @@
 #include <errno.h>
 #include <log/log.h>
 #include <arch/features.h>
+#if OS01_HAS_NET
+#include <net/socket.h>
+#endif
 #include <arch/mmu.h>            // ARCH_PAGE_OFFSET (kernel VA lower bound)    // OS01_HAS_VFS gate on the fs syscall group
 
 // ── COPY_USER_STR macro (Task 7, symlink support) ───────────
@@ -773,11 +776,17 @@ rwv_done:
         case F_GETFL:
             syscall_result = (int64_t)f->flags;
             break;
-        case F_SETFL:
-            // Only O_APPEND modifiable
-            f->flags = (f->flags & ~O_APPEND) | (int)(arg & O_APPEND);
+        case F_SETFL: {
+            int modifiable = O_APPEND | O_NONBLOCK;
+            f->flags = (f->flags & ~modifiable) | (int)(arg & modifiable);
+#if OS01_HAS_NET
+            if (f->type == FD_SOCKET && f->sock) {
+                socket_set_nonblocking(f->sock, (f->flags & O_NONBLOCK) != 0);
+            }
+#endif
             syscall_result = 0;
             break;
+        }
         default:
             syscall_result = -EINVAL;
             break;

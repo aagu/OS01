@@ -205,6 +205,17 @@ int pty_master_ioctl(pty_t *pty, int cmd, void *arg)
     if (!pty) return -ENODEV;
     if (cmd == TCGETS)
         return pty_get_termios(pty, arg);
+    if ((unsigned int)cmd == TIOCGPTN) {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(unsigned int), true))
+            return -EFAULT;
+        unsigned int idx = (unsigned int)pty->index;
+        ssize_t rc = copy_to_user_ft(arg, &idx, sizeof(idx));
+        return rc < 0 ? (int)rc : 0;
+    }
+    if ((unsigned int)cmd == TIOCSPTLCK) {
+        return 0;
+    }
     return pty_ioctl(pty, cmd, arg);
 }
 
@@ -224,7 +235,8 @@ int pty_slave_ioctl(pty_t *pty, int cmd, void *arg)
     case TCGETS:
         return pty_get_termios(pty, arg);
     case TCSETS:
-    case TCSETSW: {
+    case TCSETSW:
+    case TCSETSF: {
         if (!arg) return -EFAULT;
         if (!syscall_check_user_range((uint64_t)arg,
                                       sizeof(struct termios), false))
@@ -319,9 +331,26 @@ static int ptsN_open(const char *name, file_t **out_file)
             break;
         }
     }
-    // Mark the slave end as opened: a master released without a slave
-    // reclaims the pty slot (see the PTY branch of file_free()).
-    if (pty) pty->slave_opened = true;
+    // Mark the slave end as opened: the first open claims the initial
+    // pipe_alloc() counts (readers=1 on master_to_slave, writers=1 on
+    // slave_to_master); every additional open creates a new file_t whose
+    // close will decrement those counts, so bump them here.
+    if (pty) {
+        if (pty->slave_opened) {
+            if (pty->master_to_slave) {
+                uint64_t pfl = spin_lock_irqsave(&pty->master_to_slave->lock);
+                pty->master_to_slave->readers++;
+                spin_unlock_irqrestore(&pty->master_to_slave->lock, pfl);
+            }
+            if (pty->slave_to_master) {
+                uint64_t pfl = spin_lock_irqsave(&pty->slave_to_master->lock);
+                pty->slave_to_master->writers++;
+                spin_unlock_irqrestore(&pty->slave_to_master->lock, pfl);
+            }
+        } else {
+            pty->slave_opened = true;
+        }
+    }
     spin_unlock_irqrestore(&pty_lock, fl);
 
     if (!pty) {

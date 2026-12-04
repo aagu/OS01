@@ -337,7 +337,7 @@ uint32_t fd_poll(file_t *f, uint32_t requested, poll_table_t *pt)
         // netconn reports queued datagrams on unconnected UDP sockets too.
         // Connected sockets may also use rx_pending to report peer closure;
         // listeners use it for queued connections.
-        if (s->rx_pending &&
+        if ((s->rx_pending || s->rx_nb != NULL) &&
             (s->state == SOCK_CONNECTED || s->state == SOCK_LISTENING ||
              (s->state == SOCK_UNCONNECTED && s->type == SOCK_DGRAM)))
             revents |= POLLIN | POLLRDNORM;

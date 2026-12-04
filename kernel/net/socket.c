@@ -37,9 +37,22 @@ static void socket_netconn_cb(struct netconn *conn, enum netconn_evt evt, u16_t 
         return;
 
     // Find the socket owning this conn via callback_arg (set in
-    // socket_alloc with netconn_set_callback_arg).
-    socket_t *s = (socket_t *)netconn_get_callback_arg(conn);
-    if (!s) return;
+    // socket_alloc / do_accept with netconn_set_callback_arg).
+    // Newly accepted netconns start with callback_arg.socket = -1 (low 32 bits
+    // set, upper 32 bits 0 on 64-bit) until do_accept binds a socket_t*.
+    // Data arriving before do_accept finishes fires this callback early: track
+    // early RCVPLUS count in callback_arg.socket (same pattern as lwIP sockets.c).
+    void *arg = netconn_get_callback_arg(conn);
+#ifndef OS01_HOST_TEST
+    if (!arg || (((uintptr_t)arg & ~0xFFFFFFFFULL) == 0)) {
+        if (arg && evt == NETCONN_EVT_RCVPLUS && conn->callback_arg.socket < 0)
+            conn->callback_arg.socket--;
+        return;
+    }
+#else
+    if (!arg) return;
+#endif
+    socket_t *s = (socket_t *)arg;
 
     uint64_t flags = spin_lock_irqsave(&s->lock);
     if (evt == NETCONN_EVT_RCVPLUS)
@@ -97,7 +110,10 @@ void socket_free(socket_t *s)
 {
     if (!s) return;
     if (s->rx_nb) netbuf_delete((struct netbuf *)s->rx_nb);
-    if (s->conn) netconn_delete((struct netconn *)s->conn);
+    if (s->conn) {
+        netconn_set_callback_arg((struct netconn *)s->conn, NULL);
+        netconn_delete((struct netconn *)s->conn);
+    }
     kfree(s);
 }
 
@@ -204,15 +220,22 @@ int64_t do_sendto(int fd, const void *buf, uint64_t len, int flags,
                 else ret = (int64_t)committed;
                 break;
             }
+            size_t written = 0;
             err_t err = netconn_write_partly(
                 (struct netconn *)s->conn, kbuf, (size_t)chunk,
-                NETCONN_COPY, NULL);
+                NETCONN_COPY, &written);
             if (err != ERR_OK) {
-                if (committed == 0) ret = -EIO;
-                else ret = (int64_t)committed;
+                if (committed == 0) {
+                    if (err == ERR_WOULDBLOCK) ret = -EAGAIN;
+                    else if (err == ERR_OS01_INTERRUPTED) ret = -EINTR;
+                    else ret = -EIO;
+                } else {
+                    ret = (int64_t)committed;
+                }
                 break;
             }
-            committed += chunk;
+            committed += written;
+            if (written < chunk) break;
             if (arch_signal_pending_fatal()) {
                 ret = (committed == 0) ? -EINTR : (int64_t)committed;
                 break;
@@ -277,6 +300,7 @@ int64_t do_recvfrom(int fd, void *buf, uint64_t len, int flags,
             // poll(POLLIN) returns and read() surfaces 0 (EOF).
             return 0;
         }
+        if (err == ERR_WOULDBLOCK) return -EAGAIN;
         if (err == ERR_TIMEOUT) return -ETIMEDOUT;
         return -EIO;
     }
@@ -355,13 +379,22 @@ int64_t do_accept(int fd, uint32_t *out_ip, uint16_t *out_port)
     err_t err = netconn_accept((struct netconn *)listen_sock->conn, &new_conn);
     if (err != ERR_OK) {
         if (err == ERR_OS01_INTERRUPTED) return -EINTR;
+        if (err == ERR_WOULDBLOCK) return -EAGAIN;
         if (err == ERR_TIMEOUT) return -ETIMEDOUT;
         return -EIO;
     }
 
-    // source address not easily available in netconn_accept
-    if (out_ip) *out_ip = 0;
-    if (out_port) *out_port = 0;
+    if (out_ip || out_port) {
+        ip_addr_t peer_addr;
+        u16_t peer_port = 0;
+        if (netconn_getaddr(new_conn, &peer_addr, &peer_port, 0) == ERR_OK) {
+            if (out_ip) *out_ip = ip4_addr_get_u32(&peer_addr);
+            if (out_port) *out_port = peer_port;
+        } else {
+            if (out_ip) *out_ip = 0;
+            if (out_port) *out_port = 0;
+        }
+    }
 
     // Create new socket + fd for the accepted connection
     socket_t *new_sock = (socket_t *)kmalloc(sizeof(socket_t));
@@ -377,7 +410,20 @@ int64_t do_accept(int fd, uint32_t *out_ip, uint16_t *out_port)
     new_sock->rx_off = 0;
     spin_init(&new_sock->lock);
     list_init(&new_sock->poll_list);
-    netconn_set_callback_arg(new_conn, new_sock);
+    {
+        uint64_t irq_flags = spin_lock_irqsave(&new_sock->lock);
+        int early_rx = 0;
+#ifndef OS01_HOST_TEST
+        void *cur_arg = netconn_get_callback_arg(new_conn);
+        if (cur_arg && (((uintptr_t)cur_arg & ~0xFFFFFFFFULL) == 0) &&
+            new_conn->callback_arg.socket < -1) {
+            early_rx = -1 - new_conn->callback_arg.socket;
+        }
+#endif
+        new_sock->rx_pending = (uint32_t)early_rx;
+        netconn_set_callback_arg(new_conn, new_sock);
+        spin_unlock_irqrestore(&new_sock->lock, irq_flags);
+    }
 
     file_t *new_f = file_alloc();
     if (!new_f) { socket_free(new_sock); return -ENOMEM; }
@@ -430,6 +476,40 @@ int64_t do_getsockname(int fd, void *addr_ptr, uint32_t *addrlen_ptr)
     memcpy(addr_ptr, &sin, sizeof(sin));
     *addrlen_ptr = sizeof(sin);
     return 0;
+}
+
+// ── SYS_getpeername ──
+
+int64_t do_getpeername(int fd, void *addr_ptr, uint32_t *addrlen_ptr)
+{
+    socket_t *s = socket_get(fd);
+    if (!s) return -EBADF;
+    if (!s->conn) return -ENOTCONN;
+
+    ip_addr_t lwip_addr;
+    u16_t port = 0;
+    err_t err = netconn_getaddr((struct netconn *)s->conn, &lwip_addr, &port, 0);
+    if (err != ERR_OK)
+        return -ENOTCONN;
+
+    uint32_t usr_addrlen = *addrlen_ptr;
+    if (usr_addrlen < sizeof(struct sockaddr_in))
+        return -EINVAL;
+
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = os01_htons(port);
+    sin.sin_addr = ip4_addr_get_u32(&lwip_addr);
+    memcpy(addr_ptr, &sin, sizeof(sin));
+    *addrlen_ptr = sizeof(sin);
+    return 0;
+}
+
+void socket_set_nonblocking(socket_t *s, int nonblock)
+{
+    if (!s || !s->conn) return;
+    netconn_set_nonblocking((struct netconn *)s->conn, nonblock ? 1 : 0);
 }
 
 // ── SYS_setsockopt / SYS_getsockopt — minimal stubs ────────────
