@@ -305,6 +305,12 @@ void vmm_free_user_map(uint64_t *pgdir)
     }
 }
 
+void x86_mm_free_user_map(mm_t *mm)
+{
+    if (mm && mm->pgdir)
+        vmm_free_user_map((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir));
+}
+
 /* ── Global state ─────────────────────────────────────────── */
 lifecycle_state_t lifecycle_state;
 lifecycle_page_record_t lifecycle_page_pool[LIFECYCLE_PAGE_POOL_SIZE];

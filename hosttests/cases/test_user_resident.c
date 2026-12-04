@@ -299,10 +299,76 @@ TEST_FUNC(test_keep_last_cow_reference) {
     assert_eq(g_free_4k_calls, 0);
 }
 
+
+static void test_rss_classification(void) {
+    struct user_resident_leaf l_absent = {0};
+    assert_false(user_resident_leaf_is_rss(&l_absent));
+    assert_eq(user_resident_leaf_rss_bytes(&l_absent), 0ULL);
+    assert_false(user_resident_leaf_is_rss(NULL));
+    assert_eq(user_resident_leaf_rss_bytes(NULL), 0ULL);
+
+    struct user_resident_leaf l_excl4k = {
+        .va = 0x400000ULL, .pa = 0x100000ULL,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT, .owner = USER_RESIDENT_EXCLUSIVE,
+    };
+    assert_true(user_resident_leaf_is_rss(&l_excl4k));
+    assert_eq(user_resident_leaf_rss_bytes(&l_excl4k), 4096ULL);
+
+    struct user_resident_leaf l_excl2m = {
+        .va = 0x200000ULL, .pa = 0x400000ULL,
+        .span = USER_RESIDENT_SPAN_2M,
+        .state = USER_RESIDENT_PRESENT, .owner = USER_RESIDENT_EXCLUSIVE,
+    };
+    assert_true(user_resident_leaf_is_rss(&l_excl2m));
+    assert_eq(user_resident_leaf_rss_bytes(&l_excl2m), 0x200000ULL);
+
+    struct user_resident_leaf l_cow = {
+        .va = 0x401000ULL, .pa = 0x101000ULL,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT, .owner = USER_RESIDENT_COW,
+    };
+    assert_true(user_resident_leaf_is_rss(&l_cow));
+    assert_eq(user_resident_leaf_rss_bytes(&l_cow), 4096ULL);
+
+    struct user_resident_leaf l_backing = {
+        .va = 0x402000ULL, .pa = 0x102000ULL,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT, .owner = USER_RESIDENT_BACKING,
+    };
+    assert_true(user_resident_leaf_is_rss(&l_backing));
+    assert_eq(user_resident_leaf_rss_bytes(&l_backing), 4096ULL);
+
+    struct user_resident_leaf l_stashed = {
+        .va = 0x403000ULL, .pa = 0x103000ULL,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_STASHED, .owner = USER_RESIDENT_EXCLUSIVE,
+    };
+    assert_true(user_resident_leaf_is_rss(&l_stashed));
+    assert_eq(user_resident_leaf_rss_bytes(&l_stashed), 4096ULL);
+
+    struct user_resident_leaf l_dev4k = {
+        .va = 0x404000ULL, .pa = 0x90000000ULL,
+        .span = USER_RESIDENT_SPAN_4K,
+        .state = USER_RESIDENT_PRESENT, .owner = USER_RESIDENT_DEVICE,
+    };
+    assert_false(user_resident_leaf_is_rss(&l_dev4k));
+    assert_eq(user_resident_leaf_rss_bytes(&l_dev4k), 0ULL);
+
+    struct user_resident_leaf l_dev2m = {
+        .va = 0x600000ULL, .pa = 0x90200000ULL,
+        .span = USER_RESIDENT_SPAN_2M,
+        .state = USER_RESIDENT_PRESENT, .owner = USER_RESIDENT_DEVICE,
+    };
+    assert_false(user_resident_leaf_is_rss(&l_dev2m));
+    assert_eq(user_resident_leaf_rss_bytes(&l_dev2m), 0ULL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_release_by_owner),
     TEST_ENTRY(test_invalid_snapshot_does_not_release),
     TEST_ENTRY(test_keep_last_cow_reference),
+    TEST_ENTRY(test_rss_classification),
 TEST_LIST_END
 
 int main(void) {

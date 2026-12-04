@@ -184,6 +184,7 @@ static int line_value(const char *ls, const char *le, const char *key,
 #define F_CPUID     0x8000
 #define F_REASON    0x10000
 #define F_SOURCE    0x20000
+#define F_VMRSS     0x40000
 
 static unsigned seen_field(unsigned *have, unsigned bit)
 {
@@ -562,6 +563,12 @@ int monitor_parse_status(const char *text, size_t len,
                 return -EINVAL;
             if (span_u64_line(vs, le, &out->runtime_ticks) != 0)
                 return -EINVAL;
+        } else if (line_value(p, le, "VmRSS", &vs)) {
+            if (seen_field(&have, F_VMRSS))
+                return -EINVAL;
+            if (span_kb_to_bytes(vs, le, &out->rss_bytes) != 0)
+                return -EINVAL;
+            out->rss_valid = 1;
         }
         /* Priority and anything else: unknown field, ignored; a
          * non-blank line without any ':' is not a field -> invalid */

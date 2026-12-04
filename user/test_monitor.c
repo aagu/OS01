@@ -879,6 +879,234 @@ static int pty_mode(void)
     return g_fail ? 1 : 0;
 }
 
+/* ── rss mode ─────────────────────────────────────────────────────── */
+
+static int read_pid_vmrss_kb(pid_t pid, uint64_t *kb_out)
+{
+    char path[48];
+    char val[64];
+    snprintf(path, sizeof path, "/proc/%ld/status", (long)pid);
+    if (read_status_field(path, "VmRSS", val, sizeof val) != 0)
+        return -1;
+    char *end = NULL;
+    unsigned long long kb = strtoull(val, &end, 10);
+    if (end == val || !end || strcmp(end, " kB") != 0)
+        return -1;
+    *kb_out = (uint64_t)kb;
+    return 0;
+}
+
+static void format_expected_rss_kb(uint64_t kb, char *buf, size_t cap)
+{
+    uint64_t bytes = kb * 1024ULL;
+    if (bytes == 0) {
+        snprintf(buf, cap, "0");
+    } else if (bytes < 1024ULL * 1024ULL) {
+        snprintf(buf, cap, "%lluK", (unsigned long long)(bytes / 1024ULL));
+    } else if (bytes < 1024ULL * 1024ULL * 1024ULL) {
+        uint64_t mib = 1024ULL * 1024ULL;
+        uint64_t tenths = (bytes * 10ULL + mib / 2ULL) / mib;
+        snprintf(buf, cap, "%llu.%lluM",
+                 (unsigned long long)(tenths / 10ULL),
+                 (unsigned long long)(tenths % 10ULL));
+    } else {
+        uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+        uint64_t tenths = (bytes / gib) * 10ULL
+                        + (((bytes % gib) * 10ULL + gib / 2ULL) / gib);
+        snprintf(buf, cap, "%llu.%lluG",
+                 (unsigned long long)(tenths / 10ULL),
+                 (unsigned long long)(tenths % 10ULL));
+    }
+}
+
+static int capture_monitor_pid_rss(pid_t target_pid, char *rss_tok, size_t cap)
+{
+    const char *tmp_path = "/tmp/monitor_rss.out";
+    int fd = open(tmp_path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0)
+        return -1;
+
+    pid_t p = fork();
+    if (p == 0) {
+        dup2(fd, 1);
+        dup2(fd, 2);
+        if (fd > 2)
+            close(fd);
+        char *args[] = { "monitor", "--samples", "1", NULL };
+        execve("/bin/monitor", args, environ);
+        _exit(127);
+    }
+    close(fd);
+    if (p < 0) {
+        unlink(tmp_path);
+        return -1;
+    }
+
+    int st = 0;
+    waitpid(p, &st, 0);
+    char out[8192];
+    long used = read_file(tmp_path, out, sizeof out);
+    unlink(tmp_path);
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || used <= 0)
+        return -1;
+
+    const char *line = out;
+    while (*line) {
+        const char *nl = strchr(line, '\n');
+        char lbuf[256];
+        size_t len = nl ? (size_t)(nl - line) : strlen(line);
+        if (len >= sizeof lbuf)
+            len = sizeof lbuf - 1;
+        memcpy(lbuf, line, len);
+        lbuf[len] = '\0';
+
+        unsigned long row_pid = 0;
+        char cpu[32], rss[32], state[8], name[64];
+        if (sscanf(lbuf, " %lu %31s %31s %7s %63s",
+                   &row_pid, cpu, rss, state, name) == 5 &&
+            row_pid == (unsigned long)target_pid) {
+            snprintf(rss_tok, cap, "%s", rss);
+            return 0;
+        }
+        if (!nl)
+            break;
+        line = nl + 1;
+    }
+    return -1;
+}
+
+static int rss_mode(void)
+{
+    int baseline_fds = count_fds();
+    int p2c[2], c2p[2];
+    if (pipe(p2c) != 0 || pipe(c2p) != 0) {
+        check("rss_pipe", 0, "pipe failed");
+        finish("rss");
+        return 1;
+    }
+
+    const size_t touch_bytes = 512u * 1024u;
+    const uint64_t touch_kb = 512u;
+
+    pid_t child = fork();
+    if (child == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        char *buf = NULL;
+        char cmd = 0;
+        while (read(p2c[0], &cmd, 1) == 1) {
+            if (cmd == 'T') {
+                buf = mmap(NULL, touch_bytes, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (buf != MAP_FAILED) {
+                    for (size_t off = 0; off < touch_bytes; off += 4096)
+                        buf[off] = (char)((off >> 12) & 0xff);
+                    char ack = 't';
+                    (void)!write(c2p[1], &ack, 1);
+                } else {
+                    char ack = 'e';
+                    (void)!write(c2p[1], &ack, 1);
+                }
+            } else if (cmd == 'U') {
+                if (buf && buf != MAP_FAILED) {
+                    munmap(buf, touch_bytes);
+                    buf = NULL;
+                }
+                char ack = 'u';
+                (void)!write(c2p[1], &ack, 1);
+            } else if (cmd == 'Q') {
+                break;
+            }
+        }
+        close(p2c[0]);
+        close(c2p[1]);
+        _exit(0);
+    }
+
+    close(p2c[0]);
+    close(c2p[1]);
+    if (child < 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        check("rss_fork", 0, "fork failed");
+        finish("rss");
+        return 1;
+    }
+
+    uint64_t kb_base = 0, kb_touch = 0, kb_unmap = 0;
+    char tok_base[32] = "", tok_touch[32] = "", tok_unmap[32] = "";
+    char exp_base[32] = "", exp_touch[32] = "", exp_unmap[32] = "";
+    char why[160];
+
+    /* 1. Baseline: child is idle blocked on read(); /proc and monitor agree. */
+    int base_ok = (read_pid_vmrss_kb(child, &kb_base) == 0 && kb_base > 0 &&
+                   capture_monitor_pid_rss(child, tok_base, sizeof tok_base) == 0);
+    if (base_ok) {
+        format_expected_rss_kb(kb_base, exp_base, sizeof exp_base);
+        base_ok = (strcmp(tok_base, exp_base) == 0);
+    }
+    snprintf(why, sizeof why, "kb=%llu exp=%s got=%s",
+             (unsigned long long)kb_base, exp_base, tok_base);
+    check("rss_baseline_match", base_ok, why);
+
+    /* 2. Touch 512 KiB anonymous pages in child. */
+    char ack = 0;
+    char cmd = 'T';
+    int touch_ack = (write(p2c[1], &cmd, 1) == 1 &&
+                     read(c2p[0], &ack, 1) == 1 && ack == 't');
+    int touch_proc_ok = touch_ack &&
+                        (read_pid_vmrss_kb(child, &kb_touch) == 0) &&
+                        (kb_touch >= kb_base + touch_kb);
+    snprintf(why, sizeof why, "ack=%c base=%llu touch=%llu",
+             ack ? ack : '?', (unsigned long long)kb_base,
+             (unsigned long long)kb_touch);
+    check("rss_touch_increase", touch_proc_ok, why);
+
+    int touch_mon_ok = touch_proc_ok &&
+                       (capture_monitor_pid_rss(child, tok_touch, sizeof tok_touch) == 0);
+    if (touch_mon_ok) {
+        format_expected_rss_kb(kb_touch, exp_touch, sizeof exp_touch);
+        touch_mon_ok = (strcmp(tok_touch, exp_touch) == 0) &&
+                       (strcmp(tok_touch, tok_base) != 0);
+    }
+    snprintf(why, sizeof why, "exp=%s got=%s base=%s", exp_touch, tok_touch, tok_base);
+    check("rss_touch_monitor_match", touch_mon_ok, why);
+
+    /* 3. Unmap 512 KiB anonymous pages in child. */
+    ack = 0;
+    cmd = 'U';
+    int unmap_ack = (write(p2c[1], &cmd, 1) == 1 &&
+                     read(c2p[0], &ack, 1) == 1 && ack == 'u');
+    int unmap_proc_ok = unmap_ack &&
+                        (read_pid_vmrss_kb(child, &kb_unmap) == 0) &&
+                        (kb_unmap + touch_kb <= kb_touch);
+    snprintf(why, sizeof why, "ack=%c touch=%llu unmap=%llu",
+             ack ? ack : '?', (unsigned long long)kb_touch,
+             (unsigned long long)kb_unmap);
+    check("rss_unmap_decrease", unmap_proc_ok, why);
+
+    int unmap_mon_ok = unmap_proc_ok &&
+                       (capture_monitor_pid_rss(child, tok_unmap, sizeof tok_unmap) == 0);
+    if (unmap_mon_ok) {
+        format_expected_rss_kb(kb_unmap, exp_unmap, sizeof exp_unmap);
+        unmap_mon_ok = (strcmp(tok_unmap, exp_unmap) == 0) &&
+                       (strcmp(tok_unmap, tok_touch) != 0);
+    }
+    snprintf(why, sizeof why, "exp=%s got=%s touch=%s", exp_unmap, tok_unmap, tok_touch);
+    check("rss_unmap_monitor_match", unmap_mon_ok, why);
+
+    /* 4. Tear down child and verify no fd leak. */
+    cmd = 'Q';
+    (void)!write(p2c[1], &cmd, 1);
+    close(p2c[1]);
+    close(c2p[0]);
+    waitpid(child, NULL, 0);
+    check("rss_fd_stable", count_fds() == baseline_fds, "fd count changed");
+
+    finish("rss");
+    return g_fail ? 1 : 0;
+}
+
 /* ── main ─────────────────────────────────────────────────────────── */
 
 int main(int argc, char **argv)
@@ -897,6 +1125,7 @@ int main(int argc, char **argv)
         return churn_mode(rounds);
     }
     if (strcmp(mode, "pty") == 0)        return pty_mode();
+    if (strcmp(mode, "rss") == 0)        return rss_mode();
 
     printf("[MONITOR TEST] unknown mode: %s\n", mode);
     return 2;

@@ -107,6 +107,7 @@ typedef struct mm_struct {
     list_t   vma_list;
     uint64_t mmap_base;
     spinlock_T lock;
+    uint64_t resident_bytes;
 } mm_t;
 
 /* ── task_struct: only the fields vma.c dereferences ────────── */

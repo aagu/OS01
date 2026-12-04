@@ -115,7 +115,17 @@ typedef struct mm_struct
 
     // ── AArch64 maps/VM-edit synchronization (lifecycle-2 §4) ──
     bool maps_edit_active;
+
+    // ── Resident RAM accounting (RSS 1) ───────────────────────
+    // Total resident user RAM in bytes (4 KiB / 2 MiB normal pages,
+    // including COW, shared backing, and stashed PROT_NONE leaves;
+    // excluding device-window VMA_IO / USER_VM_PAGE_IO mappings).
+    // Maintained atomically so /proc/<pid>/status can read under
+    // task_list_lock without taking mm->lock.
+    uint64_t resident_bytes;
 } mm_t;
+
+#include <memory/mm_rss.h>
 
 // thread_t is architecture-specific and lives in the per-arch context
 // header selected by <arch/context.h> (x86_64 keeps the exact pre-facade

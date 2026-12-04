@@ -46,6 +46,7 @@
 #include <fs/file.h>
 #include <fs/vfs.h>
 #include <sched/task.h>
+#include <memory/mm_rss.h>
 #include <sched/accounting.h>
 #include <arch/thermal.h>
 #include <arch/clocksource.h>
@@ -125,6 +126,9 @@ static int build_status(uint32_t pid, struct procfs_snapshot **out)
         /* runtime is tick-accumulated on any CPU — atomic read (§2.4) */
         ts.runtime_ticks =
             __atomic_load_n(&t->runtime_ticks, __ATOMIC_RELAXED);
+        mm_t *mm = t->mm;
+        ts.has_vm_rss = 1;
+        ts.vm_rss_kb = (mm && mm != &init_mm) ? (mm_rss_bytes(mm) >> 10) : 0;
         ts.sample_ns = arch_clocksource_read_ns();
         found = 1;
     }

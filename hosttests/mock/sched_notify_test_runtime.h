@@ -172,6 +172,7 @@ void mock_on_spin_lock(spinlock_T *l);
 
 typedef struct mm_struct {
     spinlock_T lock;
+    uint64_t resident_bytes;
 } mm_t;
 
 /* ── Fixture thread context / blocker / task_t ──────────────────

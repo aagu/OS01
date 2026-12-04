@@ -78,6 +78,12 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t f)
 
 #define TASK_COMM_LEN 64
 
+typedef struct mm_struct {
+    uint64_t resident_bytes;
+} mm_t;
+
+static mm_t init_mm __attribute__((unused));
+
 typedef struct task_struct {
     list_t list;                 /* must be first — container_of(list) */
     volatile int64_t state;
@@ -86,6 +92,7 @@ typedef struct task_struct {
     uint32_t cpu;
     int64_t priority;
     struct task_struct *parent;
+    mm_t     *mm;
     uint64_t birth_id;
     uint64_t start_ns;
     uint64_t runtime_ticks;

@@ -29,10 +29,10 @@ TEST_MANIFEST = {
 # ── transcript builders ───────────────────────────────────────────────
 
 
-def _guest_results(snapshot=(7, 0), churn=(3, 0), pty=(6, 0)):
+def _guest_results(snapshot=(7, 0), churn=(3, 0), pty=(6, 0), rss=(6, 0)):
     out = []
     for mode, (p, f) in (("snapshot", snapshot), ("churn", churn),
-                         ("pty", pty)):
+                         ("pty", pty), ("rss", rss)):
         out.append(f"[MONITOR TEST] RESULT: mode={mode} pass={p} fail={f}")
     return "\n".join(out) + "\n"
 
@@ -45,10 +45,10 @@ def _frame(total="55.0%", nproc_rows=1, spin="100.0%",
         suffix = " (offline)" if offline else ""
         lines.append(f"CPU{i}: {v}{suffix}")
     lines += ["PMM 占用: 40.0 MiB / 504.0 MiB (7.9%)", temp,
-              "CPU hist: ++", "  PID    CPU%  S  NAME"]
+              "CPU hist: ++", "  PID    CPU%     RSS  S  NAME"]
     if spin is not None:
-        lines.append(f"     4 {spin}  R  test_monitor")
-    lines.append("     2  27.0%  S  terminal")
+        lines.append(f"     4 {spin}    256K  R  test_monitor")
+    lines.append("     2  27.0%    1.5M  S  terminal")
     return "\n".join(lines) + "\n"
 
 
@@ -77,7 +77,23 @@ class ParseFramesTests(unittest.TestCase):
         self.assertEqual(f.cpus, {0: 10000, 1: 900})
         self.assertTrue(f.temp_unsupported)
         self.assertEqual(f.procs["test_monitor"], 9950)
+        self.assertEqual(f.proc_rss[4], "256K")
+        self.assertEqual(f.proc_rss_by_name["terminal"], "1.5M")
         self.assertEqual(f.ncpu_rows, 2)
+
+    def test_proc_rss_special_tokens_and_legacy_4col(self):
+        text = ("OS01 monitor\n"
+                "  PID    CPU%     RSS  S  NAME\n"
+                "     1    0.0%      --  S  init\n"
+                "     2    0.0%       0  Z  zombie\n"
+                "     3   10.0%  S  legacy\n")
+        frames = mt.parse_frames(text)
+        self.assertEqual(len(frames), 1)
+        f = frames[0]
+        self.assertEqual(f.proc_rss[1], "--")
+        self.assertEqual(f.proc_rss[2], "0")
+        self.assertIsNone(f.proc_rss[3])
+        self.assertEqual(f.procs["legacy"], 1000)
 
     def test_baseline_round_is_invalid(self):
         frames = mt.parse_frames(_frame(total="--"))
@@ -302,6 +318,8 @@ class RunnerDriverTests(unittest.TestCase):
                 "[MONITOR TEST] RESULT: mode=churn pass=3 fail=0\n",
             "test_monitor pty":
                 "[MONITOR TEST] RESULT: mode=pty pass=6 fail=0\n",
+            "test_monitor rss":
+                "[MONITOR TEST] RESULT: mode=rss pass=6 fail=0\n",
             "monitor --samples": "".join(
                 _frame() for _ in range(nframes)),
         }

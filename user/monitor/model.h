@@ -82,6 +82,8 @@ struct monitor_process_row {
      * are always fresh; the flag exists so the renderer can treat the
      * case explicitly rather than by absence. */
     bool stale;
+    bool rss_valid;          /* false => "--" (old kernel without VmRSS) */
+    uint64_t rss_bytes;      /* resident RAM in bytes; 0 is valid when rss_valid */
     struct monitor_pct cpu;
 };
 

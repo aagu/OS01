@@ -60,19 +60,22 @@ def _pct_to_10000(tok: str):
 class Frame:
     """One parsed monitor dashboard frame."""
 
-    __slots__ = ("total_10000", "cpus", "procs", "temp_unsupported",
-                 "ncpu_rows")
+    __slots__ = ("total_10000", "cpus", "procs", "proc_rss", "proc_rss_by_name",
+                 "temp_unsupported", "ncpu_rows")
 
     def __init__(self):
         self.total_10000 = None          # None => invalid ("--")
         self.cpus = {}                   # cpu_id -> value_10000 or None
         self.procs = {}                  # name -> value_10000 or None
+        self.proc_rss = {}               # pid -> rss token or None
+        self.proc_rss_by_name = {}       # name -> rss token or None
         self.temp_unsupported = False
         self.ncpu_rows = 0
 
 
 _CPU_RE = re.compile(r"^CPU(\d+):\s+(\S+)")
-_PROC_RE = re.compile(r"^\s*(\d+)\s+(\S+)\s+(\S)\s+(\S+)\s*$")
+_PROC_RE = re.compile(
+    r"^\s*(\d+)\s+(\S+)(?:\s+(\S+))?\s+([RSDTZ?])\s+(\S+)\s*$")
 
 # Terminal diagnostic records share the console with the monitor's own
 # output.  The terminal application writes them to the same UART the
@@ -136,7 +139,11 @@ def parse_frames(text: str) -> list[Frame]:
         else:
             m = _PROC_RE.match(line)
             if m and not line.startswith("  PID"):
-                cur.procs[m.group(4)] = _pct_to_10000(m.group(2))
+                pid = int(m.group(1))
+                name = m.group(5)
+                cur.procs[name] = _pct_to_10000(m.group(2))
+                cur.proc_rss[pid] = m.group(3)
+                cur.proc_rss_by_name[name] = m.group(3)
     return frames
 
 
@@ -176,7 +183,7 @@ def valid_total_samples(frames: list[Frame]) -> list[int]:
 
 
 def _guest_gate(text: str, reasons: list[str]) -> None:
-    for mode in ("snapshot", "churn", "pty"):
+    for mode in ("snapshot", "churn", "pty", "rss"):
         res = parse_guest_result(text, mode)
         if res is None:
             reasons.append(f"guest {mode}: no RESULT line (did not run)")
@@ -379,7 +386,7 @@ class MonitorCaseRunner:
 
     def _run_guest_helpers(self):
         self._wait_prompt()
-        for mode in ("snapshot", "churn 9", "pty"):
+        for mode in ("snapshot", "churn 9", "pty", "rss"):
             self._send(f"/bin/test_monitor {mode}")
             self._wait(
                 lambda s, m=mode.split()[0]: (

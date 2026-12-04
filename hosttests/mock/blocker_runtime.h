@@ -206,6 +206,7 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t f) { mock_reco
 
 typedef struct mm_struct {
     spinlock_T lock;
+    uint64_t resident_bytes;
 } mm_t;
 
 /* ── Fixture thread context / blocker / task_t ──────────────────

@@ -102,6 +102,10 @@ int procfs_fmt_status(const struct procfs_task_snap *s,
                    (unsigned long)s->sample_ns)) < 0) return rc;
     if ((rc = emit(buf, bufsz, &off, "RuntimeTicks:\t%lu\n",
                    (unsigned long)s->runtime_ticks)) < 0) return rc;
+    if (s->has_vm_rss) {
+        if ((rc = emit(buf, bufsz, &off, "VmRSS:\t%lu kB\n",
+                       (unsigned long)s->vm_rss_kb)) < 0) return rc;
+    }
     return (int)off;
 }
 

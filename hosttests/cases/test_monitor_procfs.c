@@ -1016,6 +1016,81 @@ static TEST_FUNC(test_maps_per_open_snapshot_and_eagain)
     assert_eq(vfs_read_calls, 0);
 }
 
+
+static TEST_FUNC(test_status_vm_rss_format_and_snapshot)
+{
+    test_setup();
+
+    /* Formatter: has_vm_rss=1 appends VmRSS in kB under Version 1. */
+    struct procfs_task_snap s;
+    memset(&s, 0, sizeof(s));
+    s.pid = 42;
+    s.ppid = 1;
+    s.state_c = 'R';
+    s.last_cpu = 0;
+    s.priority = 5;
+    s.birth_id = 77;
+    s.start_ns = 1000;
+    s.sample_ns = 2000;
+    s.runtime_ticks = 9;
+    s.has_vm_rss = 1;
+    s.vm_rss_kb = 256;
+    strcpy(s.comm, "rss_app");
+
+    char buf[512];
+    int n = procfs_fmt_status(&s, buf, sizeof(buf));
+    assert_true(n > 0);
+    assert_true(strstr(buf, "Version:\t1\n") != NULL);
+    assert_true(strstr(buf, "VmRSS:\t256 kB\n") != NULL);
+    assert_eq(count_bytes(buf, (size_t)n, '\n'), 12);
+
+    /* Explicit zero RSS formats as 0 kB (not omitted). */
+    s.vm_rss_kb = 0;
+    n = procfs_fmt_status(&s, buf, sizeof(buf));
+    assert_true(n > 0);
+    assert_true(strstr(buf, "VmRSS:\t0 kB\n") != NULL);
+
+    /* Snapshot producer: live mm reports resident_bytes / 1024;
+     * detached zombie (mm == NULL) reports 0 kB. */
+    mm_t live_mm;
+    memset(&live_mm, 0, sizeof(live_mm));
+    live_mm.resident_bytes = 24ULL * 1024ULL;
+
+    task_t *live = fixture_task_add(88, "live_rss", TASK_RUNNING);
+    live->mm = &live_mm;
+    task_t *zombie = fixture_task_add(89, "zombie_rss", TASK_ZOMBIE);
+    zombie->mm = NULL;
+
+    struct file f;
+    struct vfs_node node;
+    char out[T_STATUS_CAP];
+
+    memset(&node, 0, sizeof(node));
+    memset(&f, 0, sizeof(f));
+    node.fs_data = PROCFS_ENCODE(PROCFS_TYPE_STATUS, 88);
+    f.node = &node;
+    assert_eq(procfs_open_file(&f), 0);
+    int64_t got = snapshot_read_all(&f, out, sizeof(out) - 1);
+    assert_true(got > 0);
+    out[got] = '\0';
+    assert_true(strstr(out, "VmRSS:\t24 kB\n") != NULL);
+    procfs_release_file(&f);
+
+    memset(&node, 0, sizeof(node));
+    memset(&f, 0, sizeof(f));
+    node.fs_data = PROCFS_ENCODE(PROCFS_TYPE_STATUS, 89);
+    f.node = &node;
+    assert_eq(procfs_open_file(&f), 0);
+    got = snapshot_read_all(&f, out, sizeof(out) - 1);
+    assert_true(got > 0);
+    out[got] = '\0';
+    assert_true(strstr(out, "State:\tZ\n") != NULL);
+    assert_true(strstr(out, "VmRSS:\t0 kB\n") != NULL);
+    procfs_release_file(&f);
+
+    fixture_task_list_reset();
+}
+
 static TEST_FUNC(test_malloc_balance_zero)
 {
     test_setup();
@@ -1031,6 +1106,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_exec_comm_lifecycle),
     TEST_ENTRY(test_name_encoding),
     TEST_ENTRY(test_status_format),
+    TEST_ENTRY(test_status_vm_rss_format_and_snapshot),
     TEST_ENTRY(test_stat_format),
     TEST_ENTRY(test_thermal_weak_defaults_and_reason_table),
     TEST_ENTRY(test_meminfo_format),

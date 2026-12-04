@@ -98,6 +98,35 @@ static int run_exec_replace_mode(int rfd, int wfd)
     return 0;
 }
 
+/* Report this process's VmRSS (kB) to wfd, then exit.  Used by the
+ * systest exec check: the post-exec image must not inherit the parent's
+ * address-space pages. */
+static int run_rss_probe(int wfd)
+{
+    int fd = open("/proc/self/status", O_RDONLY);
+    if (fd < 0)
+        return 20;
+    char buf[1024];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0)
+        return 21;
+    buf[n] = '\0';
+
+    const char *p = strstr(buf, "VmRSS:\t");
+    if (!p)
+        return 22;
+    p += 7;
+    if (*p < '0' || *p > '9')
+        return 23;
+    uint64_t kb = 0;
+    while (*p >= '0' && *p <= '9')
+        kb = kb * 10 + (uint64_t)(*p++ - '0');
+    if (write(wfd, &kb, sizeof(kb)) != (ssize_t)sizeof(kb))
+        return 24;
+    return 0;
+}
+
 static int run_exec_retire_probe(const char *mode)
 {
     int rfd = open("/tmp/os01-exec-retire-ready",
@@ -143,6 +172,12 @@ int main(int argc, char **argv)
     }
     if (argc == 3 && strcmp(argv[1], "--exec-retire-probe") == 0)
         return run_exec_retire_probe(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "--rss-probe") == 0) {
+        int wfd = atoi(argv[2]);
+        if (wfd < 0)
+            return 1;
+        return run_rss_probe(wfd);
+    }
 
     return 42;  // exit immediately — no printf, no syscall except exit
 }

@@ -23,6 +23,7 @@
 #include <arch/x86_64/pte.h>    // PAGE_* hardware bits, x86_pte_4k_*
 #include <arch/x86_64/user_layout.h>  // X86_USER_HEAP_LIMIT
 #include <arch/x86_64/vmm.h>    // x86_user_resident_*
+#include <arch/x86_64/mm_rss.h>
 #include <arch/x86_64/vma.h>    // this TU's API + x86_vma_pte_flags (inline)
 #include <memory/user_vm_heap.h>
 
@@ -158,7 +159,7 @@ static int x86_heap_map_new_page(void *ctxp, void *logp, uint64_t va, uint64_t p
 {
     struct x86_heap_ctx *ctx = (struct x86_heap_ctx *)ctxp;
     struct x86_heap_grow_log *log = (struct x86_heap_grow_log *)logp;
-    if (x86_vmm_map_4k(ctx->pgd, pa, va, ctx->page_prot) != 0)
+    if (x86_mm_map_4k(ctx->mm, ctx->pgd, pa, va, ctx->page_prot) != 0)
         return -ENOMEM;
     log->vas[log->count++] = va;
     return 0;
@@ -174,8 +175,8 @@ static void x86_heap_rollback_grow(void *ctxp, void *logp)
         int n = 0;
         for (; idx < log->count && n < X86_HEAP_LEAF_BATCH; idx++) {
             struct user_resident_leaf leaf = {0};
-            if (x86_user_resident_take(ctx->pgd, log->vas[idx], NULL,
-                                       &leaf, NULL) < 0)
+            if (x86_mm_resident_take(ctx->mm, ctx->pgd, log->vas[idx], NULL,
+                                     &leaf, NULL) < 0)
                 x86_user_resident_invariant("brk grow rollback: take failed");
             if (leaf.state != USER_RESIDENT_ABSENT)
                 batch[n++] = leaf;
@@ -252,8 +253,8 @@ static void x86_heap_withdraw_suffix(void *ctxp, uint64_t drop_start,
         int n = 0;
         for (; va < drop_end && n < X86_HEAP_LEAF_BATCH; va += PAGE_4K_SIZE) {
             struct user_resident_leaf leaf = {0};
-            if (x86_user_resident_take(ctx->pgd, va, heap_vma,
-                                       &leaf, NULL) < 0)
+            if (x86_mm_resident_take(ctx->mm, ctx->pgd, va, heap_vma,
+                                     &leaf, NULL) < 0)
                 x86_user_resident_invariant("brk shrink: take failed");
             if (leaf.state != USER_RESIDENT_ABSENT)
                 batch[n++] = leaf;

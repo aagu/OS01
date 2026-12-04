@@ -333,6 +333,7 @@ static bool mock_peek_2m(uint64_t *root, uint64_t va, uint64_t *entry_out)
 static void mock_free_2m(uint64_t pa) { (void)pa; }
 #include "x86_user_resident_mock.h"
 void vmm_free_user_map(uint64_t *pgdir) { (void)pgdir; }
+void x86_mm_free_user_map(mm_t *mm) { if (mm && mm->pgdir) vmm_free_user_map(mm->pgdir); }
 
 int x86_vmm_prepare_4k_range(uint64_t *root, uint64_t start, uint64_t end)
 {

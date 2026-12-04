@@ -189,6 +189,39 @@ static void tw_pct(struct tw *w, const struct monitor_pct *p)
     tw_ansi(w, C_RESET);
 }
 
+/* ── Process RSS column formatting ───────────────────────────────── */
+
+static void rss_to_str(char *buf, size_t n, bool valid, uint64_t bytes)
+{
+    if (!valid) {
+        snprintf(buf, n, "--");
+        return;
+    }
+    if (bytes == 0) {
+        snprintf(buf, n, "0");
+        return;
+    }
+    if (bytes < 1024ULL * 1024ULL) {
+        uint64_t kb = (bytes + 512ULL) >> 10;
+        if (kb == 0)
+            kb = 1;
+        snprintf(buf, n, "%lluK", (unsigned long long)kb);
+        return;
+    }
+    if (bytes < 1024ULL * 1024ULL * 1024ULL) {
+        uint64_t m10 = (bytes * 10ULL + (1ULL << 19)) >> 20;
+        snprintf(buf, n, "%llu.%lluM",
+                 (unsigned long long)(m10 / 10ULL),
+                 (unsigned long long)(m10 % 10ULL));
+        return;
+    }
+    uint64_t mib = bytes >> 20;
+    uint64_t g10 = (mib * 10ULL + 512ULL) >> 10;
+    snprintf(buf, n, "%llu.%lluG",
+             (unsigned long long)(g10 / 10ULL),
+             (unsigned long long)(g10 % 10ULL));
+}
+
 /* ── Memory (MiB, one decimal) ───────────────────────────────────── */
 
 static void tw_mib(struct tw *w, uint64_t bytes)
@@ -368,7 +401,7 @@ int monitor_render(FILE *out, const struct monitor_model *m,
     }
 
     if (!(budget && line >= budget)) {
-        tw_str(&w, "  PID    CPU%  S  NAME");
+        tw_str(&w, "  PID    CPU%     RSS  S  NAME");
         tw_newline(&w);
         line++;
     }
@@ -378,10 +411,13 @@ int monitor_render(FILE *out, const struct monitor_model *m,
             break;
         const struct monitor_process_row *r = &m->proc_rows[i];
         char ps[12];
-        char b[64];
+        char rs[24];
+        char b[96];
         pct_to_str(ps, sizeof ps, &r->cpu);
-        snprintf(b, sizeof b, "%6llu %7s  %c  ",
-                 (unsigned long long)r->pid, ps, r->state ? r->state : '?');
+        rss_to_str(rs, sizeof rs, r->rss_valid, r->rss_bytes);
+        snprintf(b, sizeof b, "%6llu %7s %7s  %c  ",
+                 (unsigned long long)r->pid, ps, rs,
+                 r->state ? r->state : '?');
         tw_str(&w, b);
         tw_ansi(&w, C_WHITE);
         tw_escape(&w, r->comm);

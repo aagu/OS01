@@ -226,6 +226,7 @@ void test_wrap_rbtree_prev_traversal(void);
 void test_wrap_rbtree_stress_100(void);
 void test_write(void);
 void test_user_vm_mapping_policy(void);
+void test_proc_status_vmrss(void);
 void test_user_vm_shared_independent(void);
 void test_user_stack_bounds_cow(void);
 void test_user_stack_exec_payload(void);

@@ -47,6 +47,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <arch/x86_64/vmm.h>
+#include <arch/x86_64/mm_rss.h>
 #include <arch/x86_64/user_layout.h>
 #include <memory/vma.h>
 #include <memory/vm_area.h>
@@ -383,8 +384,8 @@ static int x86_elf_tls_map(mm_t *mm, uint64_t bias, uint64_t stack_end,
             goto undo;
         }
         memset((void *)Phy_To_Virt(phys), 0, PAGE_4K_SIZE);
-        if (x86_vmm_map_4k(pgd, phys, pg,
-                           PAGE_USER_PTE | PAGE_NO_EXEC) != 0) {
+        if (x86_mm_map_4k(mm, pgd, phys, pg,
+                          PAGE_USER_PTE | PAGE_NO_EXEC) != 0) {
             free_4k_page(phys);
             rc = -ENOMEM;
             goto undo;
@@ -422,7 +423,7 @@ static int x86_elf_tls_map(mm_t *mm, uint64_t bias, uint64_t stack_end,
 undo:
     for (int i = 0; i < n_mapped; i++) {
         struct user_resident_leaf leaf = {0};
-        if (x86_user_resident_take(pgd, mapped[i], NULL, &leaf, NULL) < 0)
+        if (x86_mm_resident_take(mm, pgd, mapped[i], NULL, &leaf, NULL) < 0)
             x86_user_resident_invariant("elf tls undo: take failed");
         x86_user_resident_finish(&leaf);
     }
@@ -696,7 +697,7 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
                 }
                 memset((void *)Phy_To_Virt(page_phys), 0, PAGE_4K_SIZE);
 
-                if (x86_vmm_map_4k(pgd, page_phys, pg, seg_flags) != 0) {
+                if (x86_mm_map_4k(mm, pgd, page_phys, pg, seg_flags) != 0) {
                     debug_fs("elf_load: x86_vmm_map_4k failed at %p\n",
                                   (void *)pg);
                     free_4k_page(page_phys);
@@ -706,7 +707,7 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
                 if (rollback_count >= MAX_LOAD_LEAVES) {
                     debug_fs("elf_load: too many leaves (>MAX_LOAD_LEAVES)\n");
                     struct user_resident_leaf leaf = {0};
-                    if (x86_user_resident_take(pgd, pg, NULL, &leaf, NULL) < 0)
+                    if (x86_mm_resident_take(mm, pgd, pg, NULL, &leaf, NULL) < 0)
                         x86_user_resident_invariant("elf_load cap: take failed");
                     x86_user_resident_finish(&leaf);
                     rc = -ENOMEM;
@@ -810,8 +811,8 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
 rollback:
     for (int j = 0; j < rollback_count; j++) {
         struct user_resident_leaf leaf = {0};
-        if (x86_user_resident_take(pgd, rollback_vaddr[j], NULL,
-                                   &leaf, NULL) < 0)
+        if (x86_mm_resident_take(mm, pgd, rollback_vaddr[j], NULL,
+                                 &leaf, NULL) < 0)
             x86_user_resident_invariant("elf_load rollback: take failed");
         x86_user_resident_finish(&leaf);
     }

@@ -22,7 +22,8 @@
 #include <memory/memory.h>     // Phy_To_Virt
 #include <errno.h>             // -EINVAL / -ENOMEM
 #include <string.h>            // memcpy
-#include <arch/x86_64/vmm.h>   // x86_vmm_has_2m / take_* / release_owned_4k
+#include <arch/x86_64/vmm.h>
+#include <arch/x86_64/mm_rss.h>   // x86_vmm_has_2m / take_* / release_owned_4k
 #ifdef OS01_SELFTEST
 #include <selftest/fork.h>
 #endif
@@ -49,7 +50,7 @@ void x86_user_mm_release(mm_t *mm)
     uintptr_t root = (uintptr_t)mm->pgdir;
     vma_free_all(mm);
     if (mm->pgdir)
-        vmm_free_user_map((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir));
+        x86_mm_free_user_map(mm);
     kfree(mm);
     exec_retire_test_record(NULL, FINAL_RELEASE, root, 0);
 }
@@ -82,7 +83,7 @@ void vma_free_all(mm_t *mm)
             while (va < v->vm_end) {
                 struct user_resident_leaf leaf = {0};
                 uint64_t old = 0;
-                if (x86_user_resident_take(user_pgd, va, v, &leaf, &old) < 0)
+                if (x86_mm_resident_take(mm, user_pgd, va, v, &leaf, &old) < 0)
                     x86_user_resident_invariant("vma_free_all: resident take failed");
                 if (leaf.state == USER_RESIDENT_ABSENT) {
                     va += PAGE_4K_SIZE;
@@ -239,8 +240,8 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
         return -EAGAIN;
     }
 
-    int map_rc = x86_vmm_map_4k(user_pgd, phys, page_va,
-                                x86_vma_pte_flags(vma->vm_flags));
+    int map_rc = x86_mm_map_4k(mm, user_pgd, phys, page_va,
+                               x86_vma_pte_flags(vma->vm_flags));
     spin_unlock(&mm->lock);
     shared_backing_put(backing);
     return (map_rc == 0) ? 0 : -ENOMEM;
@@ -311,7 +312,7 @@ static bool x86_invalidate_mm_backing(mm_t *mm, struct shared_backing *backing,
         for (uint64_t va = v->vm_start + (start_page << PAGE_4K_SHIFT);
              va < v->vm_end; va += PAGE_4K_SIZE) {
             struct user_resident_leaf leaf = {0};
-            if (x86_user_resident_take(pgd, va, v, &leaf, NULL) < 0)
+            if (x86_mm_resident_take(mm, pgd, va, v, &leaf, NULL) < 0)
                 x86_user_resident_invariant("x86_invalidate_mm_backing: take failed");
             if (leaf.state == USER_RESIDENT_ABSENT)
                 continue;

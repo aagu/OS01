@@ -1193,6 +1193,60 @@ static TEST_FUNC(test_sample_init_on_garbage_memory)
     assert_eq(s.thermal_valid, 0);
 }
 
+
+static TEST_FUNC(test_status_vmrss_parse)
+{
+    struct monitor_process_sample pr;
+    const char *base =
+        "Version:\t1\n"
+        "Name:\tworker\n"
+        "Pid:\t42\n"
+        "PPid:\t1\n"
+        "State:\tS\n"
+        "CPU:\t0\n"
+        "Priority:\t2\n"
+        "BirthId:\t9\n"
+        "StartNs:\t100\n"
+        "SampleNs:\t500\n"
+        "RuntimeTicks:\t10\n";
+    char buf[512];
+
+    /* Optional field absent (older kernel) -> valid=0, bytes=0 */
+    assert_eq(monitor_parse_status(base, strlen(base), &pr), 0);
+    assert_eq(pr.rss_valid, 0);
+    assert_eq(pr.rss_bytes, 0);
+
+    /* True zero -> valid=1, bytes=0 */
+    snprintf(buf, sizeof(buf), "%sVmRSS:\t0 kB\n", base);
+    assert_eq(monitor_parse_status(buf, strlen(buf), &pr), 0);
+    assert_eq(pr.rss_valid, 1);
+    assert_eq(pr.rss_bytes, 0);
+
+    /* Normal non-zero value */
+    snprintf(buf, sizeof(buf), "%sVmRSS:\t256 kB\n", base);
+    assert_eq(monitor_parse_status(buf, strlen(buf), &pr), 0);
+    assert_eq(pr.rss_valid, 1);
+    assert_eq(pr.rss_bytes, 256ULL * 1024);
+
+    /* Boundary: UINT64_MAX / 1024 kB is representable */
+    snprintf(buf, sizeof(buf), "%sVmRSS:\t18014398509481983 kB\n", base);
+    assert_eq(monitor_parse_status(buf, strlen(buf), &pr), 0);
+    assert_eq(pr.rss_valid, 1);
+    assert_eq(pr.rss_bytes, 18014398509481983ULL * 1024);
+
+    /* Overflow: (UINT64_MAX / 1024) + 1 kB -> -EINVAL */
+    snprintf(buf, sizeof(buf), "%sVmRSS:\t18014398509481984 kB\n", base);
+    assert_eq(monitor_parse_status(buf, strlen(buf), &pr), -EINVAL);
+
+    /* Duplicate VmRSS -> -EINVAL */
+    snprintf(buf, sizeof(buf), "%sVmRSS:\t4 kB\nVmRSS:\t8 kB\n", base);
+    assert_eq(monitor_parse_status(buf, strlen(buf), &pr), -EINVAL);
+
+    /* Bad unit suffix -> -EINVAL */
+    snprintf(buf, sizeof(buf), "%sVmRSS:\t4 MB\n", base);
+    assert_eq(monitor_parse_status(buf, strlen(buf), &pr), -EINVAL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_stat_parse),
     TEST_ENTRY(test_meminfo_parse),
@@ -1207,6 +1261,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_collect_zero_tick_hz),
     TEST_ENTRY(test_collect_null_and_pid_validation),
     TEST_ENTRY(test_sample_init_on_garbage_memory),
+    TEST_ENTRY(test_status_vmrss_parse),
 TEST_LIST_END
 
 int main(void)

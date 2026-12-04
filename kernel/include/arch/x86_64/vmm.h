@@ -123,6 +123,9 @@ _Noreturn void x86_user_resident_invariant(const char *reason);
 void x86_fork_test_note_reclaim(uint64_t *root,
                                   const struct user_resident_leaf *leaf);
 
+struct mm_struct;
+void x86_mm_free_user_map(struct mm_struct *mm);
+
 /* ── Intermediate-table preparation for a range (device MAP_FIXED) ──
  *
  * Allocate every missing PGD/PUD/PMD/PT table covering the 4 KiB

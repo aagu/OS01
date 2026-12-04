@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <kernel.h>
 #include <arch/x86_64/vmm.h>
+#include <memory/mm_rss.h>
 #include <arch/x86_64/vma.h>
 #include <arch/x86_64/user_layout.h>
 #include <arch/fork.h>
@@ -209,6 +210,8 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
                 continue;
             *e->parent_pte = e->orig_parent_pte;
             *e->child_pte = 0;
+            if (!mm_rss_sub_checked(child->mm, USER_RESIDENT_SPAN_4K))
+                x86_user_resident_invariant("fork rollback first_cow: rss underflow");
             any_demoted = true;
         }
     }
@@ -246,6 +249,8 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
         for (size_t i = 0; i < blk->count; i++) {
             struct x86_fork_existing_cow_entry *e = &entries[i];
             *e->child_pte = 0;
+            if (!mm_rss_sub_checked(child->mm, USER_RESIDENT_SPAN_4K))
+                x86_user_resident_invariant("fork rollback existing_cow: rss underflow");
             struct user_resident_leaf leaf = {
                 .va    = 0,
                 .pa    = e->pa,
@@ -263,10 +268,17 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
 #ifdef OS01_SELFTEST
     x86_fork_test_watch_free_root(child->pgd, parent_pid);
 #endif
-    if (child->mm)
+    if (child->mm) {
         vma_free_all(child->mm);
-    if (child->pgd)
+        if (child->pgd) {
+            if (child->mm->pgdir)
+                x86_mm_free_user_map(child->mm);
+            else
+                vmm_free_user_map(child->pgd);
+        }
+    } else if (child->pgd) {
         vmm_free_user_map(child->pgd);
+    }
 #ifdef OS01_SELFTEST
     x86_fork_test_watch_free_root(NULL, 0);
 #endif
@@ -306,6 +318,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
     child_mm->refcount = 1;
     child_mm->release = NULL;
     child_mm->release_ctx = NULL;
+    child_mm->resident_bytes = 0;
     child_mm->pgdir = (uint64_t *)Virt_To_Phy((uint64_t)child_pgd);
 
     int rc = fork_vma_copy(child_mm, parent_mm);
@@ -384,6 +397,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                     );
                     child_pmd[l2] = x86_pte_2m_make(s->phy_address,
                                                     x86_pte_2m_flags(pmde));
+                    mm_rss_add(child_mm, USER_RESIDENT_SPAN_2M);
 #ifdef OS01_SELFTEST
                     if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_CLONE_A)) {
                         rc = -ENOMEM;
@@ -471,6 +485,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                         ec->pa = pa;
                         child->existing_cow.tail->count++;
                         child_pte[l1] = pte;
+                        mm_rss_add(child_mm, USER_RESIDENT_SPAN_4K);
                     } else if (vma && (vma->vm_flags & VMA_PROT_WRITE) &&
                                (pte & PAGE_WRITE)) {
                         struct x86_fork_first_cow_entry *fc =
@@ -502,6 +517,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                                PAGE_4K_SIZE);
                         child_pte[l1] = x86_pte_4k_make(
                             new_phys, x86_pte_4k_flags(pte) & ~PAGE_COW);
+                        mm_rss_add(child_mm, USER_RESIDENT_SPAN_4K);
                     }
                 }
             }
@@ -531,6 +547,7 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
             uint64_t new_pte = (fc->orig_parent_pte & ~PAGE_WRITE) | PAGE_COW;
             *fc->parent_pte = new_pte;
             *fc->child_pte = new_pte;
+            mm_rss_add(child_mm, USER_RESIDENT_SPAN_4K);
             fc->demoted = true;
             any_demoted = true;
         }
@@ -665,6 +682,7 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
                     shared_backing_confirm_page(cvma->vm_shared_backing, idx,
                                                 x86_pte_4k_pa(pte), false)) {
                     *se->child_pte = pte;
+                    mm_rss_add(tsk->mm, USER_RESIDENT_SPAN_4K);
                     written = true;
                 } else {
                     *se->child_pte = 0;
