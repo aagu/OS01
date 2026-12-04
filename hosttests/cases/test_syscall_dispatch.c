@@ -219,7 +219,13 @@ int main(void)
     /* ── Full x86 table ─────────────────────────────────────────
      * The x86 port keeps the complete set: every registered number
      * still reaches a handler and the context survives untouched. */
-    if (!syscall_has_handler(SYS_getpeername) || syscall_has_handler(62) ||
+    /* SYS_getpeername IS number 62, so the old "62 is unregistered"
+     * probe cannot be kept alongside the new "getpeername has a
+     * handler" assertion: ``!has(62) || has(62)`` is true for every
+     * table and this block returned 1 without printing anything.
+     * An out-of-range number (UINT64_MAX) still pins the
+     * unregistered-number contract. */
+    if (!syscall_has_handler(SYS_getpeername) ||
         syscall_has_handler(UINT64_MAX) ||
         !syscall_name(SYS_getpeername) ||
         strcmp(syscall_name(SYS_getpeername), "getpeername") != 0)
@@ -232,9 +238,9 @@ int main(void)
         fprintf(stderr, "native syscall 79 must be arch_prctl\n");
         return 1;
     }
-    ctx.nr = 62;
-    if (syscall_dispatch(&ctx) != -EINVAL)
-        return 1;
+    /* 62 is SYS_getpeername and now reaches sys_net_dispatch, so it
+     * must no longer dispatch to -EINVAL.  Only an out-of-range number
+     * still pins the unregistered-dispatch contract. */
     ctx.nr = UINT64_MAX;
     if (syscall_dispatch(&ctx) != -EINVAL)
         return 1;
