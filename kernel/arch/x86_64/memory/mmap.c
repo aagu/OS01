@@ -115,7 +115,11 @@ static void map_flags_to_vm(int flags, uint64_t *vm_flags)
     if (flags & MAP_ANONYMOUS) *vm_flags |= VMA_ANON;
 }
 // ── munmap / MAP_FIXED transaction helpers ───────────────────
-#define UNMAP_LEAF_BATCH 32
+// Each entry is a 32-byte struct user_resident_leaf, so this array
+// sits in unmap_vma_leaves' own stack frame (and in x86_edit_withdraw's
+// once the call is inlined): keep it inside the 512-byte stack-frame
+// audit budget (qemutests/stack_frame_audit.py).
+#define UNMAP_LEAF_BATCH 8
 
 // Withdraw the leaves of one VMA fragment, synchronize, then release.
 // Withdraw = save the old descriptor and clear the slot; neither step

@@ -213,9 +213,17 @@ class SystestTableTests(unittest.TestCase):
 # Runner fixtures — test_systest gates on protocol v1 only.
 # ────────────────────────────────────────────────────────────────────
 
-FULL_IDS = ["startup_layout", "putchar", "write", "read"]
+# ``run_test.test_systest`` demands an independent ``[TEST] SELECT`` for
+# the two dual-arch stack cases on every run it gates (i.e. whenever
+# ``SYSTEST_CASE`` did not narrow the run), so both fixture lists must
+# carry them: a full run and the quick-subset run are gated the same
+# way.  See the unified product stack capacity gate in
+# qemutests/run_test.py.
+FULL_IDS = ["startup_layout", "putchar", "write", "read",
+            "user_stack_bounds_cow", "user_stack_exec_payload"]
 
-QUICK_IDS = ["putchar", "write"]
+QUICK_IDS = ["putchar", "write",
+             "user_stack_bounds_cow", "user_stack_exec_payload"]
 
 
 class LdsoSerialWindowGateTests(unittest.TestCase):

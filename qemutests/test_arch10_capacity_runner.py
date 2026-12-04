@@ -22,6 +22,7 @@ Tests cover:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -208,10 +209,26 @@ class TestBuildVariantIsolation(unittest.TestCase):
         # reads the build graph, not the text of kernel/Makefile.
         normal = make_dry_run(ROOT, "-B", "kernel.bin",
                               extra=["PROFILE=x86_64-clang"])
-        self.assertNotIn("arch10_capacity_fixture", normal,
-                         "the normal build must not compile the capacity fixture")
         variant = make_dry_run(ROOT, "-B", "kernel.bin",
                                extra=["PROFILE=x86_64-clang", "CAPACITY_TEST=1"])
+        # A bare tree makes the root kernel.bin recipe skip the kernel
+        # sub-make outright (it needs the runtime receipt and libk.a a
+        # real build produces), so the dry run never reaches the object
+        # list this probe reads.  The framework regression job runs with
+        # no build prerequisites by design; test_boot_lifecycle already
+        # skips for the same missing-build reason.
+        #
+        # Match the guard's echo as an executed output line: GNU make
+        # runs recipe lines that contain ``make`` even under ``-n``, so
+        # the skip really is echoed, while the same text also appears
+        # inside the *printed* recipe body (``echo "  [dry-run] ...``)
+        # in every tree.  Anchoring at line start separates the two.
+        if re.search(r"^[ \t]*\[dry-run\] kernel\.bin: skipped",
+                     variant, re.MULTILINE):
+            self.skipTest(
+                "bare tree: the kernel.bin dry run cannot reach the object list")
+        self.assertNotIn("arch10_capacity_fixture", normal,
+                         "the normal build must not compile the capacity fixture")
         self.assertIn("arch10_capacity_fixture", variant,
                       "the CAPACITY_TEST build must compile the capacity fixture")
 

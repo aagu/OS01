@@ -643,7 +643,12 @@ class SystestSuiteTests(unittest.TestCase):
     only.
     """
 
-    _IDS = ["startup_layout", "putchar", "write", "read"]
+    # The two dual-arch stack cases are mandatory for every run
+    # ``run_test.test_systest`` gates (``SYSTEST_CASE`` unset): the
+    # unified product stack capacity gate rejects a transcript that does
+    # not SELECT them.
+    _IDS = ["startup_layout", "putchar", "write", "read",
+            "user_stack_bounds_cow", "user_stack_exec_payload"]
 
     CHUNKS_POSITIVE = [
         b"[COW TTY READY 0]\n",
@@ -704,7 +709,7 @@ class SystestSuiteTests(unittest.TestCase):
     # happens in the 1-second observation window, AFTER the runner
     # snapshots the trace (see the regression this pins below).
     _TRACE_WITHOUT_END = (
-        b"[TEST] START v=1 suite=systest expected=4\n"
+        b"[TEST] START v=1 suite=systest expected=%d\n" % len(_IDS)
         + b"".join(b"[TEST] SELECT %s required=1\n" % cid.encode() for cid in _IDS)
         + b"".join(b"[TEST] BEGIN %s\n[TEST] PASS %s\n" % (cid.encode(), cid.encode()) for cid in _IDS)
         + b"\n[SYS TEST] RESULT: 32 passed, 0 failed\n"
@@ -715,7 +720,8 @@ class SystestSuiteTests(unittest.TestCase):
         b"[COW TTY READY 2]\n",
         b"[COW TTY READY 3]\n",
         _TRACE_WITHOUT_END,
-        b"[TEST] END suite=systest total=4 passed=4 failed=0 skipped=0\n",
+        b"[TEST] END suite=systest total=%d passed=%d failed=0 skipped=0\n"
+        % (len(_IDS), len(_IDS)),
     ]
 
     CHUNKS_NOT_SYSTEST_BUILD = [

@@ -101,6 +101,12 @@ struct x86_heap_grow_log {
     int count;
 };
 
+// Leaves withdrawn per synchronisation batch.  Each entry is a
+// 32-byte struct user_resident_leaf, so this array sits in the
+// function's own stack frame: keep the frame inside the 512-byte
+// stack-frame audit budget (qemutests/stack_frame_audit.py).
+#define X86_HEAP_LEAF_BATCH 8
+
 static vma_t *x86_heap_ensure_vma(struct x86_heap_ctx *ctx)
 {
     if (!ctx->heap_vma) {
@@ -164,9 +170,9 @@ static void x86_heap_rollback_grow(void *ctxp, void *logp)
     struct x86_heap_grow_log *log = (struct x86_heap_grow_log *)logp;
     int idx = 0;
     while (idx < log->count) {
-        struct user_resident_leaf batch[32];
+        struct user_resident_leaf batch[X86_HEAP_LEAF_BATCH];
         int n = 0;
-        for (; idx < log->count && n < 32; idx++) {
+        for (; idx < log->count && n < X86_HEAP_LEAF_BATCH; idx++) {
             struct user_resident_leaf leaf = {0};
             if (x86_user_resident_take(ctx->pgd, log->vas[idx], NULL,
                                        &leaf, NULL) < 0)
@@ -240,11 +246,11 @@ static void x86_heap_withdraw_suffix(void *ctxp, uint64_t drop_start,
 {
     struct x86_heap_ctx *ctx = (struct x86_heap_ctx *)ctxp;
     vma_t *heap_vma = x86_heap_ensure_vma(ctx);
-    struct user_resident_leaf batch[32];
+    struct user_resident_leaf batch[X86_HEAP_LEAF_BATCH];
     uint64_t va = drop_start;
     while (va < drop_end) {
         int n = 0;
-        for (; va < drop_end && n < 32; va += PAGE_4K_SIZE) {
+        for (; va < drop_end && n < X86_HEAP_LEAF_BATCH; va += PAGE_4K_SIZE) {
             struct user_resident_leaf leaf = {0};
             if (x86_user_resident_take(ctx->pgd, va, heap_vma,
                                        &leaf, NULL) < 0)

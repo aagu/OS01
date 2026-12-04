@@ -10944,6 +10944,202 @@
         "action": "unique",
         "reason": "Primary host unit test observing the SYS_brk dispatcher contract in the linked production TU; memory.brk.pages covers the page allocator, not the syscall dispatch path"
       }
+    },
+    {
+      "id": "memory.shared_backing.aarch64_invalidation",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "shared_backing",
+      "trigger": "host runner invokes test_aarch64_backing_invalidation.elf against the linked aarch64 user-VM and shared-backing TUs",
+      "assertions": [
+        "invalidating a shared backing object withdraws every aarch64 VMA leaf that borrows it",
+        "a withdrawn leaf is released only after the synchronisation that made its old translation unreachable",
+        "a VMA that no longer references the backing object survives the invalidation"
+      ],
+      "failure_modes": [
+        "a borrowed leaf keeps its translation after the backing object is invalidated",
+        "a leaf is released before the flush that made its old translation unreachable",
+        "invalidation drops an unrelated VMA that never referenced the backing object"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_backing_invalidation.c",
+        "selector": "test_aarch64_backing_invalidation",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the aarch64 side of shared-backing invalidation; memory.shared_backing.x86_residency covers the x86_64 residency path, not the aarch64 invalidation path"
+      }
+    },
+    {
+      "id": "memory.user_stack.aarch64_image",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "user_stack",
+      "trigger": "host runner invokes test_aarch64_user_image_stack.elf with the real aarch64 image constructor, ELF parser, layout validator and bounded stack writer linked in",
+      "assertions": [
+        "the aarch64 product user stack reports the unified product capacity",
+        "the entry frame is written into resident stack pages through the bounded writer",
+        "every stack page the image installs is resident rather than a stack-sized scratch buffer"
+      ],
+      "failure_modes": [
+        "the aarch64 product stack capacity diverges from the unified product capacity",
+        "the entry frame is written outside the resident stack pages",
+        "the image constructor stages the stack in a stack-sized scratch buffer instead of resident pages"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_user_image_stack.c",
+        "selector": "test_aarch64_user_image_stack",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the aarch64 product user stack; memory.user_stack.x86_install covers the x86_64 installer and memory.user_stack.writer covers the arch-neutral writer"
+      }
+    },
+    {
+      "id": "memory.user_resident.ownership",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "user_resident",
+      "trigger": "host runner invokes test_user_resident.elf against the linked arch-neutral resident-ownership TU",
+      "assertions": [
+        "releasing a resident leaf frees exactly the physical page its ownership says it owns",
+        "a COW leaf keeps its reference instead of being freed on release",
+        "a 2 MiB leaf is handed to the 2 MiB release path rather than the 4 KiB one"
+      ],
+      "failure_modes": [
+        "a leaf is released through the wrong ownership path and frees a page it does not own",
+        "a COW leaf loses its reference on release",
+        "a 2 MiB leaf is released as 4 KiB pages"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_user_resident.c",
+        "selector": "test_user_resident",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the arch-neutral resident-ownership release contract; the per-arch residency tests cover the take/finish paths, not the ownership release rules"
+      }
+    },
+    {
+      "id": "memory.user_stack.writer",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "user_stack",
+      "trigger": "host runner invokes test_user_stack_writer.elf against the real shared kernel/memory/user_stack.c compiled with ARCH_PAGE_OFFSET=0",
+      "assertions": [
+        "the bounded writer fills only the resident stack pages it was given, across non-adjacent physical slots",
+        "a write past the bounded window is refused instead of corrupting the neighbouring page",
+        "the writer never assumes the next stack page is physically adjacent to the previous one"
+      ],
+      "failure_modes": [
+        "the writer assumes pa + 4096 adjacency and corrupts a poison slot instead of the second stack page",
+        "a write past the bounded window is accepted",
+        "the writer writes outside the resident stack pages it was handed"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_user_stack_writer.c",
+        "selector": "test_user_stack_writer",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the arch-neutral bounded stack writer; the per-arch stack tests cover the installers that call it, not the writer's own bounds"
+      }
+    },
+    {
+      "id": "memory.user_vm.range_edit",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "user_vm",
+      "trigger": "host runner invokes test_user_vm_range.elf against the linked arch-neutral VMA range edit transaction",
+      "assertions": [
+        "a range edit splits and trims the VMA list exactly at the requested boundaries",
+        "a rejected edit leaves the VMA list untouched",
+        "retired VMA nodes are released only after the transaction commits"
+      ],
+      "failure_modes": [
+        "a range edit leaves a VMA boundary at the wrong offset",
+        "a rejected edit still mutates the VMA list",
+        "a retired VMA node is released before the transaction commits"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_user_vm_range.c",
+        "selector": "test_user_vm_range",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the arch-neutral VMA range edit transaction; memory.user_vm.host covers the wider user-VM surface, not the range edit transaction itself"
+      }
+    },
+    {
+      "id": "memory.shared_backing.x86_residency",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "shared_backing",
+      "trigger": "host runner invokes test_x86_backing_residency.elf against the linked x86_64 user-VM, resident and shared-backing TUs",
+      "assertions": [
+        "a shared-backing leaf is instantiated on demand and marked dirty when written through the user range",
+        "the resident state of a shared-backing leaf matches the backing object it borrows",
+        "a write range that touches a shared backing records the dirty page index"
+      ],
+      "failure_modes": [
+        "a shared-backing leaf is treated as exclusive and loses its dirty accounting",
+        "the resident state disagrees with the backing object the leaf borrows",
+        "a dirty shared page is not recorded against the right page index"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_x86_backing_residency.c",
+        "selector": "test_x86_backing_residency",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the x86_64 shared-backing residency path; memory.shared_backing.aarch64_invalidation covers the aarch64 invalidation path"
+      }
+    },
+    {
+      "id": "memory.user_stack.x86_install",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "user_stack",
+      "trigger": "host runner invokes test_x86_user_stack.elf with the real x86_64 mapper, VMA list, installer and shared writer linked in",
+      "assertions": [
+        "the x86_64 installer builds the user stack from resident 4 KiB pages handed out in scrambled physical order",
+        "the installed stack reports the unified product capacity",
+        "the bounded writer fills the installed pages without assuming physical adjacency"
+      ],
+      "failure_modes": [
+        "the installer maps a stack-sized scratch buffer instead of resident 4 KiB pages",
+        "the installed stack capacity diverges from the unified product capacity",
+        "the installer assumes physically adjacent stack pages and corrupts the wrong page"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_x86_user_stack.c",
+        "selector": "test_x86_user_stack",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for the x86_64 user-stack installer; memory.user_stack.aarch64_image covers the aarch64 image constructor and memory.user_stack.writer covers the arch-neutral writer"
+      }
     }
   ]
 }
