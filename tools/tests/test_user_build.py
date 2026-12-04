@@ -147,10 +147,15 @@ class UserBuildTest(unittest.TestCase):
         shutil.copy(ROOT / 'config/rootfs.mk', config / 'rootfs.mk')
         artifacts = self.root / 'artifacts'
         artifacts.mkdir()
-        for name in ('hello', 'demo', 'busybox'):
+        # busybox.elf and dropbear.elf are the two artifacts image.mk requires
+        # outside USER_PROGRAMS (ROOTFS_MANIFEST_DEPS names both explicitly), and
+        # config/rootfs.mk ships /etc/passwd from $(OS01_ROOT)/config/passwd — the
+        # manifest recipe rejects a missing input, so the fixture mirrors both.
+        for name in ('hello', 'demo', 'busybox', 'dropbear'):
             (artifacts / f'{name}.elf').write_bytes(b'fixture')
         for name in ('kernel.bin', 'inittab'):
             (self.root / name).write_bytes(b'fixture')
+        (config / 'passwd').write_bytes(b'fixture')
         wrapper = self.root / 'root.mk'
         wrapper.write_text(f'OS01_ROOT := {self.root}\nPROFILE_CAPABILITIES := rootfs\nPROFILE := fixture\nBUILD_DIR := {self.root}/build\nUSER_ARTIFACT_DIR := {artifacts}\nKERNEL_ARTIFACT := {self.root}/kernel.bin\nINITTAB_FILE := {self.root}/inittab\ninclude {self.user}/apps.mk\nUSER_ARTIFACTS := $(addprefix $(USER_ARTIFACT_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))\ninclude {ROOT}/mk/components/image.mk\n.PHONY: FORCE\nFORCE:\n')
         manifest = self.root / 'build/image/rootfs.manifest'
