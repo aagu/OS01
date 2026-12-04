@@ -5,7 +5,9 @@
 ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(ARCH6_FSSTRESS_TEST)),$(filter-out sh test_arch10_capacity usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(if $(filter 1,$(CAPACITY_TEST)),$(filter-out sh test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(filter-out sh test_arch10_capacity test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS))))
 ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DIR)/$(p).elf:0755) \
                 /bin/busybox=$(USER_ARTIFACT_DIR)/busybox.elf:0755 \
-                /etc/inittab=$(INITTAB_FILE):0644
+                /bin/dropbear=$(USER_ARTIFACT_DIR)/dropbear.elf:0755 \
+                /etc/inittab=$(INITTAB_FILE):0644 \
+                /etc/passwd=$(OS01_ROOT)/config/passwd:0644
 # Interpreter RUNTIME: ships in every x86 image (2026-11-28: dynamic
 # mains need it, static programs lose nothing).
 ifneq ($(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),)
@@ -53,3 +55,11 @@ ROOTFS_FILES += /usr/share/licenses/doom/LICENSE=$(DOOM_NOTICE_DIR)/LICENSE:0644
 endif
 
 
+
+# Optional Dropbear SSH keys (never commit private keys to git; pass at build/test time)
+ifneq ($(strip $(DROPBEAR_HOST_KEY)),)
+ROOTFS_FILES += /etc/dropbear/dropbear_ed25519_host_key=$(DROPBEAR_HOST_KEY):0600
+endif
+ifneq ($(strip $(DROPBEAR_AUTH_KEYS)),)
+ROOTFS_FILES += /root/.ssh/authorized_keys=$(DROPBEAR_AUTH_KEYS):0600
+endif

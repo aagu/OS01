@@ -1,0 +1,5 @@
+# Dropbear SSH input manifest (spec: third-party source manifests).
+# Make-parseable record of where the Dropbear source lives and which commit
+# the adapter expects.
+DROPBEAR_SOURCE   := thirdpart/dropbear
+DROPBEAR_REVISION := 28216cd9af822732a1549b78621c2ea9a76a0fe5
