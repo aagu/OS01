@@ -37,9 +37,13 @@ int getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
     return (int)ret;
 }
 
+#include <stdio.h>
+#include <netinet/in.h>
+
 int getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
-    (void)sockfd; (void)addr; (void)addrlen;
-    return -1;
+    int64_t ret = syscall(SYS_getpeername, sockfd, (uint64_t)addr, (uint64_t)addrlen);
+    if (ret < 0) { errno = (int)(-ret); return -1; }
+    return (int)ret;
 }
 
 int socketpair(int domain, int type, int protocol, int sv[2]) {
@@ -50,7 +54,31 @@ int socketpair(int domain, int type, int protocol, int sv[2]) {
 int getnameinfo(const struct sockaddr *sa, socklen_t salen,
                 char *host, socklen_t hostlen,
                 char *serv, socklen_t servlen, int flags) {
-    (void)sa; (void)salen; (void)host; (void)hostlen;
-    (void)serv; (void)servlen; (void)flags;
-    return -1;
+    (void)flags;
+    if (!sa || salen < (socklen_t)sizeof(struct sockaddr_in)) {
+        return EAI_FAIL;
+    }
+    if (sa->sa_family != AF_INET) {
+        return EAI_FAIL;
+    }
+    const struct sockaddr_in *sin = (const struct sockaddr_in *)sa;
+    if (host && hostlen > 0) {
+        uint32_t ip = sin->sin_addr.s_addr;
+        int n = snprintf(host, hostlen, "%u.%u.%u.%u",
+                         (unsigned)(ip & 0xff),
+                         (unsigned)((ip >> 8) & 0xff),
+                         (unsigned)((ip >> 16) & 0xff),
+                         (unsigned)((ip >> 24) & 0xff));
+        if (n < 0 || (socklen_t)n >= hostlen) {
+            return EAI_FAIL;
+        }
+    }
+    if (serv && servlen > 0) {
+        uint16_t port = ntohs(sin->sin_port);
+        int n = snprintf(serv, servlen, "%u", (unsigned)port);
+        if (n < 0 || (socklen_t)n >= servlen) {
+            return EAI_FAIL;
+        }
+    }
+    return 0;
 }

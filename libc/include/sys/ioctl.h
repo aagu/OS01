@@ -2,7 +2,6 @@
 #define _SYS_IOCTL_H 1
 
 #include <sys/cdefs.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +20,8 @@ int ioctl(int fd, unsigned long request, ...);
 #define TIOCNOTTY   0x5422
 #define TIOCSCTTY   0x540E
 #define FIONREAD    0x541B
+#define TIOCSPTLCK  0x40045431
+#define TIOCGPTN    0x80045430
 
 #ifdef __cplusplus
 }

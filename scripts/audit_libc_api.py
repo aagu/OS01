@@ -291,6 +291,14 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "pthread_mutex_trylock",
         "pthread_mutex_destroy",
     ],
+    "pty.h": [
+        "posix_openpt",
+        "grantpt",
+        "unlockpt",
+        "ptsname",
+        "ptsname_r",
+        "openpty",
+    ],
     "pwd.h": [
         "getpwnam",
         "getpwuid",
