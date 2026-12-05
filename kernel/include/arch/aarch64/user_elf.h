@@ -23,6 +23,7 @@
  * production image constructor (M4 design §映像构造与所有权: "限制 32 个
  * 程序头和 16 个装载页"). */
 #define AARCH64_ELF_MAX_PHDRS 32
+#define AARCH64_ELF_INTERP_PATH_MAX 128
 
 /* A parsed, bounded ELF view.
  *
@@ -41,8 +42,10 @@ struct aarch64_elf_view {
      * (+ bias for ET_DYN). Reset to 0 on parse failure and on release. */
     uint64_t heap_base;
     bool is_pie;
+    bool has_interp;
     uint64_t rela_off;
     uint32_t rela_count;
+    char interp_path[AARCH64_ELF_INTERP_PATH_MAX];
 };
 
 /* Parse and validate a memory-resident ET_EXEC image.
@@ -61,6 +64,9 @@ struct aarch64_elf_view {
  * program-header array). */
 int aarch64_elf_view_parse(const void *bytes, size_t size, bool reject_tls,
                             unsigned max_pages, struct aarch64_elf_view *out);
+int aarch64_elf_view_parse_ex(const void *bytes, size_t size, bool reject_tls,
+                               bool allow_interp, unsigned max_pages,
+                               struct aarch64_elf_view *out);
 
 /* Release the program-header array owned by a parsed view.  Safe on a
  * zeroed or already-released view. */

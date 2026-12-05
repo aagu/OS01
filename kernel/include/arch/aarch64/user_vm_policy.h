@@ -181,6 +181,7 @@ void user_vm_invalidate_backing(mm_t *mm, struct shared_backing *backing,
  * (guard/hole/permission/leaf already present), -ENOMEM on
  * allocation failure. */
 int user_vm_fault(mm_t *mm, uint64_t far, bool write);
+int user_vm_fault_ex(mm_t *mm, uint64_t far, bool write, bool exec);
 
 /* CoW write fault on a shared resident page (EL0 FSC 0x0f, WnR=1).
  *

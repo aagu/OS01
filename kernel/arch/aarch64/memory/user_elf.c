@@ -29,6 +29,8 @@
 enum { ELF_CURRENT_VERSION = 1 };
 #define AARCH64_PIE_MAX_LOADS 32U
 #define AARCH64_PIE_MAX_RELA  65536U
+#define AARCH64_PIE_MAX_DYN   256U
+#define AARCH64_PIE_MAX_NEEDED 8U
 
 /* Segment-level rules shared by both loaders.  `reject_tls` adds the
  * PT_TLS rejection the production loader needs; the legacy probe keeps
@@ -100,14 +102,15 @@ static bool aarch64_elf_pie_find_file_range(const elf64_phdr_t *phdrs,
                                             unsigned phnum,
                                             uint64_t va, uint64_t len,
                                             uint64_t *out_off,
-                                            bool require_rw_nx)
+                                            bool require_rw_nx,
+                                            const elf64_phdr_t **out_ph)
 {
     if (len > UINT64_MAX - va)
         return false;
     uint64_t end = va + len;
     for (unsigned i = 0; i < phnum; i++) {
         const elf64_phdr_t *ph = &phdrs[i];
-        if (ph->p_type != PT_LOAD)
+        if (ph->p_type != PT_LOAD || ph->p_filesz == 0)
             continue;
         if (va >= ph->p_vaddr && end <= ph->p_vaddr + ph->p_filesz) {
             if (require_rw_nx &&
@@ -115,16 +118,83 @@ static bool aarch64_elf_pie_find_file_range(const elf64_phdr_t *phdrs,
                 return false;
             if (out_off)
                 *out_off = ph->p_offset + (va - ph->p_vaddr);
+            if (out_ph)
+                *out_ph = ph;
             return true;
         }
     }
     return false;
 }
 
+static bool aarch64_elf_pie_target_in_rw_nx(const elf64_phdr_t *phdrs,
+                                            unsigned phnum,
+                                            uint64_t va)
+{
+    if (va > UINT64_MAX - 8)
+        return false;
+    uint64_t end = va + 8;
+    for (unsigned i = 0; i < phnum; i++) {
+        const elf64_phdr_t *ph = &phdrs[i];
+        if (ph->p_type != PT_LOAD)
+            continue;
+        if (!(ph->p_flags & PF_W) || (ph->p_flags & PF_X))
+            continue;
+        if (va >= ph->p_vaddr && end <= ph->p_vaddr + ph->p_memsz)
+            return true;
+    }
+    return false;
+}
+
+static bool aarch64_pie_dyn_tables_in_ro(const unsigned char *bytes,
+                                         size_t size,
+                                         const elf64_phdr_t *phdrs,
+                                         unsigned phnum,
+                                         uint64_t hash_va,
+                                         uint64_t symtab_va,
+                                         uint64_t syment_val)
+{
+    if (hash_va == 0 || symtab_va == 0 || syment_val != 24)
+        return false;
+    uint64_t hash_off = 0;
+    if (!aarch64_elf_pie_find_file_range(phdrs, phnum, hash_va, 16,
+                                         &hash_off, false, NULL))
+        return false;
+    if (hash_off > size || 16 > size - hash_off)
+        return false;
+    uint32_t hh[4];
+    __builtin_memcpy(hh, bytes + hash_off, sizeof(hh));
+    uint64_t nbucket = hh[0];
+    uint64_t nchain = hh[1];
+    if (nbucket == 0 || nchain == 0 ||
+        nbucket > AARCH64_PIE_MAX_RELA || nchain > AARCH64_PIE_MAX_RELA)
+        return false;
+    if (nbucket > UINT64_MAX - 2 || nchain > UINT64_MAX - (2 + nbucket))
+        return false;
+    uint64_t entries = 2 + nbucket + nchain;
+    if (entries > UINT64_MAX / 4)
+        return false;
+    uint64_t hash_sz = entries * 4;
+    const elf64_phdr_t *cov = NULL;
+    if (!aarch64_elf_pie_find_file_range(phdrs, phnum, hash_va, hash_sz,
+                                         NULL, false, &cov) ||
+        !cov || (cov->p_flags & PF_W))
+        return false;
+    if (nchain > UINT64_MAX / syment_val)
+        return false;
+    uint64_t symtab_sz = nchain * syment_val;
+    cov = NULL;
+    if (!aarch64_elf_pie_find_file_range(phdrs, phnum, symtab_va, symtab_sz,
+                                         NULL, false, &cov) ||
+        !cov || (cov->p_flags & PF_W))
+        return false;
+    return true;
+}
+
 static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
                                      const elf64_ehdr_t *ehdr,
                                      const elf64_phdr_t *phdrs,
-                                     bool reject_tls, unsigned max_pages,
+                                     bool reject_tls, bool allow_interp,
+                                     unsigned max_pages,
                                      struct aarch64_elf_view *out)
 {
     if (ehdr->e_ident[EI_MAG0] != ELFMAG0 ||
@@ -142,19 +212,46 @@ static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
     bool entry_file_backed = false;
     uint64_t max_end = 0;
     const elf64_phdr_t *dyn_ph = NULL;
+    const elf64_phdr_t *interp_ph = NULL;
+    const elf64_phdr_t *pt_phdr = NULL;
+    uint64_t ph_table_sz = (uint64_t)ehdr->e_phnum * sizeof(elf64_phdr_t);
 
     for (unsigned i = 0; i < ehdr->e_phnum; i++) {
         const elf64_phdr_t *ph = &phdrs[i];
-        if (ph->p_type == PT_INTERP)
+        if (ph->p_type == PT_INTERP) {
+            if (!allow_interp || interp_ph)
+                return false;
+            if (ph->p_filesz < 2 ||
+                ph->p_filesz > AARCH64_ELF_INTERP_PATH_MAX ||
+                ph->p_filesz != ph->p_memsz ||
+                ph->p_offset > size || ph->p_filesz > size - ph->p_offset)
+                return false;
+            interp_ph = ph;
+            continue;
+        }
+        if (ph->p_type == PT_GNU_RELRO)
             return false;
+        if (ph->p_type == PT_GNU_STACK) {
+            if (ph->p_flags & PF_X)
+                return false;
+            continue;
+        }
+        if (ph->p_type == PT_PHDR) {
+            if (pt_phdr)
+                return false;
+            pt_phdr = ph;
+            continue;
+        }
         if (reject_tls && ph->p_type == PT_TLS)
             return false;
         if (ph->p_type == PT_DYNAMIC) {
             if (dyn_ph)
                 return false;
-            if ((ph->p_offset & 7U) || ph->p_filesz > ph->p_memsz ||
+            if ((ph->p_offset & 7U) || ph->p_filesz != ph->p_memsz ||
+                ph->p_filesz < sizeof(elf64_dyn_t) ||
                 ph->p_filesz > size || ph->p_offset > size - ph->p_filesz ||
-                (ph->p_filesz % sizeof(elf64_dyn_t)) != 0)
+                (ph->p_filesz % sizeof(elf64_dyn_t)) != 0 ||
+                ph->p_filesz / sizeof(elf64_dyn_t) > AARCH64_PIE_MAX_DYN)
                 return false;
             dyn_ph = ph;
             continue;
@@ -166,36 +263,46 @@ static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
         if (ph->p_memsz == 0 || ph->p_filesz > ph->p_memsz ||
             ph->p_filesz > size || ph->p_offset > size - ph->p_filesz)
             return false;
-        if ((ph->p_vaddr & (PAGE_4K_SIZE - 1)) ||
-            (ph->p_flags & ~(PF_R | PF_W | PF_X)) ||
+        if ((ph->p_flags & ~(PF_R | PF_W | PF_X)) ||
             !(ph->p_flags & PF_R) ||
             (ph->p_flags & (PF_W | PF_X)) == (PF_W | PF_X))
+            return false;
+        if ((ph->p_vaddr & (PAGE_4K_SIZE - 1)) !=
+            (ph->p_offset & (PAGE_4K_SIZE - 1)))
             return false;
         if (ph->p_align > 1 &&
             ((ph->p_align & (ph->p_align - 1)) ||
              ((ph->p_vaddr ^ ph->p_offset) & (ph->p_align - 1))))
             return false;
+        uint64_t page_lo = ph->p_vaddr & ~((uint64_t)PAGE_4K_SIZE - 1);
         if (ph->p_vaddr > AARCH64_USER_PIE_LINK_END ||
             ph->p_memsz > AARCH64_USER_PIE_LINK_END - ph->p_vaddr)
             return false;
-
         uint64_t vaddr_end = ph->p_vaddr + ph->p_memsz;
+        uint64_t page_hi = (vaddr_end + PAGE_4K_SIZE - 1) &
+                           ~((uint64_t)PAGE_4K_SIZE - 1);
+        if (page_hi > AARCH64_USER_PIE_LINK_END)
+            return false;
+
         for (unsigned j = 0; j < i; j++) {
             const elf64_phdr_t *prev = &phdrs[j];
             if (prev->p_type != PT_LOAD)
                 continue;
-            uint64_t prev_end = prev->p_vaddr + prev->p_memsz;
-            if (ph->p_vaddr < prev_end && prev->p_vaddr < vaddr_end)
+            uint64_t prev_lo = prev->p_vaddr & ~((uint64_t)PAGE_4K_SIZE - 1);
+            uint64_t prev_hi = (prev->p_vaddr + prev->p_memsz +
+                                PAGE_4K_SIZE - 1) &
+                               ~((uint64_t)PAGE_4K_SIZE - 1);
+            if (page_lo < prev_hi && prev_lo < page_hi)
                 return false;
         }
 
-        uint64_t pages = (ph->p_memsz + PAGE_4K_SIZE - 1) / PAGE_4K_SIZE;
+        uint64_t pages = (page_hi - page_lo) / PAGE_4K_SIZE;
         if (pages > max_pages - page_count)
             return false;
         page_count += pages;
         load_count++;
-        if (vaddr_end > max_end)
-            max_end = vaddr_end;
+        if (page_hi > max_end)
+            max_end = page_hi;
 
         if ((ph->p_flags & PF_X) && ph->p_filesz >= 4 &&
             ehdr->e_entry >= ph->p_vaddr &&
@@ -205,50 +312,154 @@ static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
 
     if (load_count == 0 || !entry_file_backed || !dyn_ph)
         return false;
+    if (pt_phdr) {
+        if (pt_phdr->p_offset != ehdr->e_phoff ||
+            pt_phdr->p_vaddr != ehdr->e_phoff ||
+            pt_phdr->p_filesz != ph_table_sz ||
+            pt_phdr->p_memsz != ph_table_sz)
+            return false;
+    }
+    uint64_t dyn_file_off = 0;
     if (!aarch64_elf_pie_find_file_range(phdrs, ehdr->e_phnum, dyn_ph->p_vaddr,
-                                         dyn_ph->p_filesz, NULL, true))
+                                         dyn_ph->p_filesz, &dyn_file_off,
+                                         true, NULL) ||
+        dyn_file_off != dyn_ph->p_offset)
         return false;
 
-    uint64_t image_page_end = (max_end + PAGE_4K_SIZE - 1) & ~(uint64_t)(PAGE_4K_SIZE - 1);
+    if (interp_ph) {
+        const unsigned char *ip = bytes + interp_ph->p_offset;
+        size_t ilen = (size_t)interp_ph->p_filesz;
+        if (ip[0] != '/' || ip[ilen - 1] != '\0')
+            return false;
+        for (size_t k = 1; k + 1 < ilen; k++) {
+            if (ip[k] == '\0')
+                return false;
+        }
+        __builtin_memcpy(out->interp_path, ip, ilen);
+        out->has_interp = true;
+    }
+
+    const bool interp_dyn = (interp_ph != NULL);
+    uint64_t image_page_end = max_end;
+    bool seen_null = false;
     bool has_rela = false, has_relasz = false, has_relaent = false;
+    bool has_relacount = false;
     bool has_pie_flag = false;
-    uint64_t rela_va = 0, rela_sz = 0, rela_ent = 0;
+    uint64_t rela_va = 0, rela_sz = 0, rela_ent = 0, rela_count_tag = 0;
+    uint64_t needed_count = 0;
+    uint64_t hash_va = 0, symtab_va = 0, syment_val = 0;
+    uint64_t strtab_va = 0, strsz_val = 0;
+    uint64_t jmprel_va = 0, pltrelsz_val = 0, pltgot_va = 0;
+    bool has_pltrel = false;
 
     for (uint64_t off = 0; off < dyn_ph->p_filesz; off += sizeof(elf64_dyn_t)) {
         elf64_dyn_t dyn;
         __builtin_memcpy(&dyn, bytes + dyn_ph->p_offset + off, sizeof(dyn));
-        if (dyn.d_tag == DT_NULL)
+        if (dyn.d_tag == DT_NULL) {
+            seen_null = true;
             break;
+        }
         switch (dyn.d_tag) {
-        case DT_NEEDED:
         case DT_REL:
-        case DT_JMPREL:
         case DT_TEXTREL:
         case DT_RELR:
             return false;
+        case DT_NEEDED:
+            if (!interp_dyn || needed_count >= AARCH64_PIE_MAX_NEEDED)
+                return false;
+            needed_count++;
+            break;
+        case DT_JMPREL:
+            if (!interp_dyn || jmprel_va != 0)
+                return false;
+            jmprel_va = dyn.d_val;
+            break;
+        case DT_PLTRELSZ:
+            if (!interp_dyn || pltrelsz_val != 0)
+                return false;
+            pltrelsz_val = dyn.d_val;
+            break;
+        case DT_PLTGOT:
+            if (!interp_dyn || pltgot_va != 0)
+                return false;
+            pltgot_va = dyn.d_val;
+            break;
+        case DT_PLTREL:
+            if (!interp_dyn || has_pltrel || dyn.d_val != DT_RELA)
+                return false;
+            has_pltrel = true;
+            break;
+        case DT_FLAGS:
+            if ((dyn.d_val & ~DF_BIND_NOW) != 0)
+                return false;
+            break;
         case DT_FLAGS_1:
             if (dyn.d_val & DF_1_PIE)
                 has_pie_flag = true;
+            if ((dyn.d_val & ~(DF_1_PIE | DF_1_NOW)) != 0)
+                return false;
             break;
         case DT_RELA:
+            if (has_rela)
+                return false;
             has_rela = true;
             rela_va = dyn.d_val;
             break;
         case DT_RELASZ:
+            if (has_relasz)
+                return false;
             has_relasz = true;
             rela_sz = dyn.d_val;
             break;
         case DT_RELAENT:
+            if (has_relaent)
+                return false;
             has_relaent = true;
             rela_ent = dyn.d_val;
             break;
-        default:
+        case DT_RELACOUNT:
+            if (has_relacount)
+                return false;
+            has_relacount = true;
+            rela_count_tag = dyn.d_val;
             break;
+        case DT_HASH:
+            if (hash_va != 0)
+                return false;
+            hash_va = dyn.d_val;
+            break;
+        case DT_SYMTAB:
+            if (symtab_va != 0)
+                return false;
+            symtab_va = dyn.d_val;
+            break;
+        case DT_SYMENT:
+            if (syment_val != 0)
+                return false;
+            syment_val = dyn.d_val;
+            break;
+        case DT_STRTAB:
+            if (strtab_va != 0)
+                return false;
+            strtab_va = dyn.d_val;
+            break;
+        case DT_STRSZ:
+            if (strsz_val != 0)
+                return false;
+            strsz_val = dyn.d_val;
+            break;
+        case DT_GNU_HASH:
+        case DT_DEBUG:
+            break;
+        default:
+            return false;
         }
     }
 
-    if (!has_pie_flag)
+    if (!seen_null || !has_pie_flag)
         return false;
+
+    bool has_symbolic_rela = false;
     if (has_rela || has_relasz || has_relaent) {
         if (!has_rela || !has_relasz || !has_relaent)
             return false;
@@ -259,33 +470,86 @@ static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
         uint64_t n_rela = rela_sz / sizeof(elf64_rela_t);
         if (n_rela > AARCH64_PIE_MAX_RELA)
             return false;
+        if (has_relacount) {
+            if (interp_dyn) {
+                if (rela_count_tag > n_rela)
+                    return false;
+            } else if (rela_count_tag != n_rela) {
+                return false;
+            }
+        }
         if (n_rela > 0) {
             uint64_t rela_off = 0;
             if (!aarch64_elf_pie_find_file_range(phdrs, ehdr->e_phnum, rela_va,
-                                                 rela_sz, &rela_off, false))
+                                                 rela_sz, &rela_off,
+                                                 false, NULL))
                 return false;
+            uint64_t dyn_lo = dyn_ph->p_vaddr;
+            uint64_t dyn_hi = dyn_ph->p_vaddr + dyn_ph->p_filesz;
+            uint64_t rela_lo = rela_va;
+            uint64_t rela_hi = rela_va + rela_sz;
             for (uint64_t ri = 0; ri < n_rela; ri++) {
                 elf64_rela_t rela;
                 __builtin_memcpy(&rela, bytes + rela_off + ri * sizeof(elf64_rela_t),
                                  sizeof(rela));
                 uint32_t rtype = ELF64_R_TYPE(rela.r_info);
-                if (ELF64_R_SYM(rela.r_info) != 0)
-                    return false;
-                if (rtype == R_AARCH64_NONE)
+                uint32_t rsym = ELF64_R_SYM(rela.r_info);
+                if (rtype == R_AARCH64_NONE) {
+                    if (rsym != 0)
+                        return false;
+                    if (has_relacount && ri < rela_count_tag)
+                        return false;
                     continue;
-                if (rtype != R_AARCH64_RELATIVE)
+                }
+                if ((rela.r_offset & 7U) != 0)
                     return false;
-                if ((rela.r_offset & 7U) != 0 ||
-                    rela.r_addend < 0 ||
-                    (uint64_t)rela.r_addend > image_page_end)
+                if (!aarch64_elf_pie_target_in_rw_nx(phdrs, ehdr->e_phnum,
+                                                     rela.r_offset))
                     return false;
-                if (!aarch64_elf_pie_find_file_range(phdrs, ehdr->e_phnum,
-                                                     rela.r_offset, 8, NULL, true))
+                uint64_t tlo = rela.r_offset;
+                uint64_t thi = tlo + 8;
+                if ((tlo < dyn_hi && dyn_lo < thi) ||
+                    (tlo < rela_hi && rela_lo < thi))
                     return false;
+                if (interp_dyn) {
+                    if (pltrelsz_val > 0 &&
+                        tlo < jmprel_va + pltrelsz_val && jmprel_va < thi)
+                        return false;
+                    if (strsz_val > 0 &&
+                        tlo < strtab_va + strsz_val && strtab_va < thi)
+                        return false;
+                    if (pltgot_va != 0 &&
+                        tlo < pltgot_va + 24 && pltgot_va < thi)
+                        return false;
+                }
+                if (rtype == R_AARCH64_RELATIVE) {
+                    if (rsym != 0 || rela.r_addend < 0 ||
+                        (uint64_t)rela.r_addend > image_page_end)
+                        return false;
+                } else if (interp_dyn &&
+                           (rtype == R_AARCH64_GLOB_DAT ||
+                            rtype == R_AARCH64_JUMP_SLOT)) {
+                    if (rsym == 0 || rela.r_addend != 0)
+                        return false;
+                    if (has_relacount && ri < rela_count_tag)
+                        return false;
+                    has_symbolic_rela = true;
+                } else {
+                    return false;
+                }
             }
             out->rela_off = rela_off;
             out->rela_count = (uint32_t)n_rela;
         }
+    } else if (has_relacount) {
+        return false;
+    }
+
+    if (interp_dyn &&
+        (needed_count > 0 || has_symbolic_rela || pltrelsz_val > 0)) {
+        if (!aarch64_pie_dyn_tables_in_ro(bytes, size, phdrs, ehdr->e_phnum,
+                                          hash_va, symtab_va, syment_val))
+            return false;
     }
 
     out->is_pie = true;
@@ -293,18 +557,13 @@ static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
     return true;
 }
 
-int aarch64_elf_view_parse(const void *bytes, size_t size, bool reject_tls,
-                            unsigned max_pages, struct aarch64_elf_view *out)
+int aarch64_elf_view_parse_ex(const void *bytes, size_t size, bool reject_tls,
+                               bool allow_interp, unsigned max_pages,
+                               struct aarch64_elf_view *out)
 {
     if (!out || max_pages == 0)
         return -EINVAL;
-    out->ehdr = (elf64_ehdr_t){0};
-    out->phdrs = NULL;
-    out->phnum = 0;
-    out->heap_base = 0;
-    out->is_pie = false;
-    out->rela_off = 0;
-    out->rela_count = 0;
+    __builtin_memset(out, 0, sizeof(*out));
 
     if (!bytes || size < sizeof(elf64_ehdr_t))
         return -ENOEXEC;
@@ -336,7 +595,8 @@ int aarch64_elf_view_parse(const void *bytes, size_t size, bool reject_tls,
 
     if (ehdr.e_type == ET_DYN) {
         if (!aarch64_elf_pie_validate((const unsigned char *)bytes, size,
-                                      &ehdr, phdrs, reject_tls, max_pages, out)) {
+                                      &ehdr, phdrs, reject_tls, allow_interp,
+                                      max_pages, out)) {
             aarch64_elf_view_release(out);
             return -ENOEXEC;
         }
@@ -353,18 +613,20 @@ int aarch64_elf_view_parse(const void *bytes, size_t size, bool reject_tls,
     return 0;
 }
 
+int aarch64_elf_view_parse(const void *bytes, size_t size, bool reject_tls,
+                            unsigned max_pages, struct aarch64_elf_view *out)
+{
+    return aarch64_elf_view_parse_ex(bytes, size, reject_tls, false,
+                                     max_pages, out);
+}
+
 void aarch64_elf_view_release(struct aarch64_elf_view *view)
 {
     if (!view)
         return;
     if (view->phdrs)
         kfree(view->phdrs);
-    view->phdrs = NULL;
-    view->phnum = 0;
-    view->heap_base = 0;
-    view->is_pie = false;
-    view->rela_off = 0;
-    view->rela_count = 0;
+    __builtin_memset(view, 0, sizeof(*view));
 }
 
 #if AARCH64_EL0_TEST

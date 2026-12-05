@@ -56,25 +56,41 @@ struct task_struct;
  * and read permission faults are never demand-filled and never COW.
  *
  * Inputs only: no runtime state, no system register. */
-static inline bool aarch64_user_vm_fault_classify(uint64_t esr,
-                                                  bool far_valid,
-                                                  bool *write_out,
-                                                  bool *cow_out)
+static inline bool aarch64_user_vm_fault_classify_ex(uint64_t esr,
+                                                     bool far_valid,
+                                                     bool *write_out,
+                                                     bool *cow_out,
+                                                     bool *exec_out)
 {
     if (write_out)
         *write_out = false;
     if (cow_out)
         *cow_out = false;
+    if (exec_out)
+        *exec_out = false;
     if (!far_valid)
         return false;
-    if (esr & (AARCH64_ESR_ISS_S1PTW | AARCH64_ESR_ISS_CM |
-               AARCH64_ESR_FNV_BIT))
-        return false;
-    if (((esr & AARCH64_ESR_EC_MASK) >> AARCH64_ESR_EC_SHIFT) !=
-        AARCH64_EC_DATA_ABORT_LOWER)
+    if (esr & (AARCH64_ESR_ISS_S1PTW | AARCH64_ESR_FNV_BIT))
         return false;
 
+    uint64_t ec = (esr & AARCH64_ESR_EC_MASK) >> AARCH64_ESR_EC_SHIFT;
     uint64_t fsc = esr & AARCH64_ESR_ISS_FSC_MASK;
+
+    if (ec == AARCH64_EC_INSN_ABORT_LOWER) {
+        if (fsc >= AARCH64_FSC_TRANSLATION_FIRST &&
+            fsc <= AARCH64_FSC_TRANSLATION_LAST) {
+            if (exec_out)
+                *exec_out = true;
+            return true;
+        }
+        return false;
+    }
+
+    if (esr & AARCH64_ESR_ISS_CM)
+        return false;
+    if (ec != AARCH64_EC_DATA_ABORT_LOWER)
+        return false;
+
     bool write = (esr & AARCH64_ESR_ISS_WNR) != 0;
 
     if (fsc >= AARCH64_FSC_TRANSLATION_FIRST &&
@@ -94,6 +110,15 @@ static inline bool aarch64_user_vm_fault_classify(uint64_t esr,
     }
 
     return false;
+}
+
+static inline bool aarch64_user_vm_fault_classify(uint64_t esr,
+                                                  bool far_valid,
+                                                  bool *write_out,
+                                                  bool *cow_out)
+{
+    return aarch64_user_vm_fault_classify_ex(esr, far_valid,
+                                             write_out, cow_out, NULL);
 }
 
 /* ── Native SVC authorization ───────────────────────────────────

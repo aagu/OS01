@@ -117,8 +117,10 @@ typedef struct {
 #define R_X86_64_GLOB_DAT   6U
 #define R_X86_64_JUMP_SLOT  7U
 #define R_X86_64_RELATIVE   8U
-#define R_AARCH64_NONE     0U
-#define R_AARCH64_RELATIVE 1027U
+#define R_AARCH64_NONE      0U
+#define R_AARCH64_GLOB_DAT  1025U
+#define R_AARCH64_JUMP_SLOT 1026U
+#define R_AARCH64_RELATIVE  1027U
 #define ELF64_R_SYM(info)  ((uint32_t)((info) >> 32))
 #define ELF64_R_TYPE(info) ((uint32_t)((info) & 0xffffffffU))
 

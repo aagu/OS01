@@ -375,9 +375,10 @@ int aarch64_user_vm_fault(pt_regs_t *regs, const struct intr_event *event)
 
     bool write = false;
     bool cow = false;
-    if (!aarch64_user_vm_fault_classify(event->native_status,
-                                        event->fault_addr_valid,
-                                        &write, &cow))
+    bool exec = false;
+    if (!aarch64_user_vm_fault_classify_ex(event->native_status,
+                                           event->fault_addr_valid,
+                                           &write, &cow, &exec))
         return -EFAULT;
 
     const struct task_struct *tsk = aarch64_user_current_task();
@@ -406,7 +407,7 @@ int aarch64_user_vm_fault(pt_regs_t *regs, const struct intr_event *event)
         uint64_t old_pte = user_vm_mig_query_pte(mm, event->fault_addr, &old_absent);
 #endif
         rc = cow ? user_vm_cow_fault(mm, event->fault_addr)
-                 : user_vm_fault(mm, event->fault_addr, write);
+                 : user_vm_fault_ex(mm, event->fault_addr, write, exec);
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
         bool new_absent = false;
         uint64_t new_pte = user_vm_mig_query_pte(mm, event->fault_addr, &new_absent);

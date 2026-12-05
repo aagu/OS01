@@ -578,9 +578,20 @@ TEST_FUNC(test_fault_classification_pure)
     assert_false(aarch64_user_vm_fault_classify(
         ESR_LOWER_DATA(0x0f, true, AARCH64_ESR_ISS_S1PTW), true, NULL, NULL));
 
-    /* Instruction abort and a same-EL data abort are not EL0 faults. */
-    assert_false(aarch64_user_vm_fault_classify(
-        (UINT64_C(0x20) << AARCH64_ESR_EC_SHIFT) | 0x04, true, NULL, NULL));
+    /* EL0 instruction translation aborts demand-fill RX pages; EL0
+     * instruction permission faults and same-EL aborts are rejected. */
+    {
+        bool w = true, c = true, x = false;
+        assert_true(aarch64_user_vm_fault_classify_ex(
+            (UINT64_C(0x20) << AARCH64_ESR_EC_SHIFT) | 0x04, true, &w, &c, &x));
+        assert_false(w);
+        assert_false(c);
+        assert_true(x);
+    }
+    assert_false(aarch64_user_vm_fault_classify_ex(
+        (UINT64_C(0x20) << AARCH64_ESR_EC_SHIFT) | 0x0f, true, NULL, NULL, NULL));
+    assert_false(aarch64_user_vm_fault_classify_ex(
+        (UINT64_C(0x21) << AARCH64_ESR_EC_SHIFT) | 0x04, true, NULL, NULL, NULL));
     assert_false(aarch64_user_vm_fault_classify(
         (UINT64_C(0x25) << AARCH64_ESR_EC_SHIFT) | 0x04, true, NULL, NULL));
 }

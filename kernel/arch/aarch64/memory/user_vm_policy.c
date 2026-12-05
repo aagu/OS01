@@ -504,18 +504,23 @@ static int prot_to_vma_flags(uint64_t prot, uint64_t *out)
     case PROT_READ | PROT_WRITE:
         *out = VMA_PROT_READ | VMA_PROT_WRITE;
         return 0;
+    case PROT_READ | PROT_EXEC:
+        *out = VMA_PROT_READ | VMA_PROT_EXEC;
+        return 0;
     default:
-        /* Write-only is impossible on AArch64; EXEC is out of scope. */
+        /* Write-only is impossible on AArch64; W+X is always refused. */
         return -EINVAL;
     }
 }
 
-/* VM_* word for a newly allocated present leaf.  The policy never
- * grants execute permission to anonymous memory. */
+/* VM_* word for a newly allocated present leaf (W+X is refused by
+ * prot_to_vma_flags, so an executable VMA is always RO/X). */
 static uint32_t present_vm(uint64_t vma_flags)
 {
     if (vma_flags & VMA_PROT_WRITE)
         return VM_USER_RW | VM_NO_EXEC;
+    if (vma_flags & VMA_PROT_EXEC)
+        return VM_USER_RO;
     return VM_USER_RO | VM_NO_EXEC;
 }
 
@@ -526,6 +531,8 @@ static uint32_t target_vm(uint64_t prot)
         return VM_PROTNONE;
     if (prot & PROT_WRITE)
         return VM_USER_RW | VM_NO_EXEC;
+    if (prot & PROT_EXEC)
+        return VM_USER_RO;
     return VM_USER_RO | VM_NO_EXEC;
 }
 
@@ -544,8 +551,8 @@ static bool leaf_writable(uint32_t vm)
  * mmap VMA covers it with the requested permission.  ELF/stack pages
  * are never absent-authorized here — they exist as manifested leaves
  * or they are not accessible. */
-static int authorize_absent(mm_t *mm, uint64_t va, bool write,
-                            uint32_t *map_vm_out)
+static int authorize_absent_ex(mm_t *mm, uint64_t va, bool write, bool exec,
+                               uint32_t *map_vm_out)
 {
     vma_t *v = vm_area_lookup(mm, va);
     if (!v)
@@ -558,13 +565,20 @@ static int authorize_absent(mm_t *mm, uint64_t va, bool write,
     if (heap && va >= USER_VM_HEAP_LIMIT)
         return -EFAULT;
 
-    uint64_t need = write ? VMA_PROT_WRITE : VMA_PROT_READ;
+    uint64_t need = exec ? (VMA_PROT_READ | VMA_PROT_EXEC)
+                         : (write ? VMA_PROT_WRITE : VMA_PROT_READ);
     if ((v->vm_flags & need) != need)
         return -EFAULT;
 
     if (map_vm_out)
         *map_vm_out = present_vm(v->vm_flags);
     return 0;
+}
+
+static int authorize_absent(mm_t *mm, uint64_t va, bool write,
+                            uint32_t *map_vm_out)
+{
+    return authorize_absent_ex(mm, va, write, false, map_vm_out);
 }
 
 /* ── VMA split ─────────────────────────────────────────────────── */
@@ -1506,7 +1520,7 @@ void user_vm_invalidate_backing(mm_t *mm, struct shared_backing *backing,
     }
 }
 
-int user_vm_fault(mm_t *mm, uint64_t far, bool write)
+int user_vm_fault_ex(mm_t *mm, uint64_t far, bool write, bool exec)
 {
     if (!mm)
         return -EFAULT;
@@ -1516,7 +1530,7 @@ int user_vm_fault(mm_t *mm, uint64_t far, bool write)
         return -EFAULT;
 
     uint32_t map_vm = 0;
-    if (authorize_absent(mm, va, write, &map_vm) != 0)
+    if (authorize_absent_ex(mm, va, write, exec, &map_vm) != 0)
         return -EFAULT;
 
     uint64_t *root = aarch64_user_vm_root_va(mm);
@@ -1536,6 +1550,11 @@ int user_vm_fault(mm_t *mm, uint64_t far, bool write)
 
     aarch64_user_vm_resident_insert(mm, rec);
     return 0;
+}
+
+int user_vm_fault(mm_t *mm, uint64_t far, bool write)
+{
+    return user_vm_fault_ex(mm, far, write, false);
 }
 
 /* ── Copy pre-instantiation ────────────────────────────────────── */
