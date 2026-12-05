@@ -1,7 +1,7 @@
 /* @os01-test
  * id: test_q8b_xhci_resources
  * layer: host
- * subsystem: driver
+ * subsystem: drivers
  * timing: strict
  * tier: nightly
  * link: q8b-xhci-resources

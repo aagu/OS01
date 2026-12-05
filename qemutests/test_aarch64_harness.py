@@ -745,6 +745,7 @@ class M3ProbeProducerTests(unittest.TestCase):
                    f'-DOS01_KERNEL_SRC="{ROOT}"',
                    '-I', str(ROOT / 'hosttests/include'),
                    '-I', str(ROOT / 'kernel/include'),
+                   '-I', str(ROOT / 'shared/include'),
                    '-I', str(ROOT / 'hosttests/mock/page_table_aarch64_include'),
                    '-I', str(ROOT / 'libc/include'),
                    str(wrapper), '-o', str(cls.binary)]

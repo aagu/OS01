@@ -5379,6 +5379,54 @@
       }
     },
     {
+      "id": "driver.aarch64.q8b_xhci_attach",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "q8b_xhci_attach",
+      "trigger": "host runner invokes test_q8b_xhci_attach.elf",
+      "assertions": [
+        "Q8B xHCI attach validates prepared q8b_usb_profile, maps MMIO/ECAM windows, and registers USB MSC device on success"
+      ],
+      "failure_modes": [
+        "Missing or invalid Q8B USB profile or MMIO mapping failure during attach"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_q8b_xhci_attach.c",
+        "selector": "test_q8b_xhci_attach",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying Dragon Q8B xHCI attach and USB MSC probing"
+      }
+    },
+    {
+      "id": "driver.aarch64.q8b_xhci_resources",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "q8b_xhci_resources",
+      "trigger": "host runner invokes test_q8b_xhci_resources.elf",
+      "assertions": [
+        "Q8B xHCI resource validator checks MMIO/DMA windows, alignment, and boot_context profile bounds"
+      ],
+      "failure_modes": [
+        "Out-of-bounds or unaligned Q8B xHCI resource window accepted"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_q8b_xhci_resources.c",
+        "selector": "test_q8b_xhci_resources",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying Dragon Q8B xHCI resource validation"
+      }
+    },
+    {
       "id": "drivers.usb.hid.input",
       "owner": "qemu_e2e",
       "component": "drivers",
