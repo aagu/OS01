@@ -83,6 +83,11 @@
   - 更新 `s_pcie_topology.root_count = limit`。
   - **容量说明**：SC8280XP（Dragon Q8B）最多提供 4 个 PCIe 控制器（≤ 4 个 Segment），因此保持 `AARCH64_PCIE_MAX_ROOTS = 4U`（不额外增大内核静态拓扑与后端表内存占用）；共享解析器保留 `AARCH64_ACPI_MAX_MCFG_ALLOCS = 8u` 作为解析缓冲上限。若 `acpi->mcfg_count > AARCH64_PCIE_MAX_ROOTS`，通过 `kputs` 输出截断提示并截断至 `AARCH64_PCIE_MAX_ROOTS`，不触发 panic。
 
+3. **UEFI PCI BDF 白名单机制（`boot/uefi/arch/aarch64/boot.c` & `shared/include/arch/aarch64/boot_ext.h`）**：
+   - Qualcomm SC8280XP（Q8B）固件 `MCFG` 声明了 7 个 Segment（`0..6`），但部分控制器未上电或仅挂载虚拟平台句柄（如 `0000:ff:82.0`），直接对未上电 Segment 或空槽读 ECAM 会触发硬件/TZ 保护关机；
+   - UEFI 阶段在 `ExitBootServices()` 前通过 `EFI_PCI_IO_PROTOCOL` 收集所有合法 PCIe 设备 BDF（过滤 `dev >= 32` 虚拟句柄），通过可选 `BOOT_EXT_A64_PCI_ALLOWLIST` TLV 传给内核；
+   - `acpi_init_platform()` 仅将白名单中出现过的 `segment`（Q8B 上为 `seg 4` 与 `seg 6`）填入 `s_pcie_topology`，`aarch64_pci_read32()`/`write32()` 对不在白名单内的 BDF 直接返回 `0xFFFFFFFFU`/忽略写入，不触碰 ECAM MMIO；无该 TLV 的平台（如 QEMU virt / DTB）沿用原全量行为。
+
 ### 3.4 ECAM 映射与设备枚举（现有路径复用与预期行为）
 - `aarch64_pcie_prepare()`（[pci.c](../../../kernel/arch/aarch64/bus/pci.c)）自动消费 `aarch64_pcie_topology_get()`：
   - 通过 `pcie_map_device_window_2m()` → `aarch64_boot_mmio_map()`（[boot_mmio.h](../../../kernel/include/arch/aarch64/boot_mmio.h)）按 2 MiB 块粒度（`PAGE_2M_SIZE`）将 `[r->reg_cpu_base, r->reg_cpu_base + active_size)` 向上/向下对齐后的完整 2 MiB 包络映射到 TTBR1 为 `Device-nGnRnE`，同时校验 `map_end <= AARCH64_PT_PA_LIMIT`、不与 Boot Block 冲突、且不与任何 UEFI RAM 描述符重叠；
