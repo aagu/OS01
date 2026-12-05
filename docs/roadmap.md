@@ -157,6 +157,14 @@
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
 
+- **aarch64 审计门与 EL0 自测的既有失败（2026-12-05 网络任务 2 验收时复核，均未修、未声称已修）**：
+  - `make PROFILE=aarch64-clang test-aarch64-audit` 失败于 `intr-dispatch-audit` 的 3 条错误：aarch64 **产品**镜像里 `do_futex_wait` / `do_futex_wake` 为强定义（`SYS_futex` 应留在 x86-only 块）、`arch_context_run_deferred_work` 非弱定义。**与本轮网络改动无因果关系**：任务 1 前的基线产品内核（= 改动前 master）与合并后的 master 各自复跑，得到的 3 条错误完全相同。该失败使目标在 intr-dispatch 之后中止、后续套件不执行；同目标里的 `stack-frame-audit` 单独跑为 `PASS (limit=512B, audited 2123 functions, 2 baseline exceptions tracked, 0 new violations)`。
+  - `make PROFILE=aarch64-clang test-aarch64 MODE=el0-selftest` 报 `total=29 passed=24 failed=5`，失败集为 `aarch64_el0_irq` / `aarch64_el0_preempt` / `aarch64_el0_task` / `aarch64_user_mm` / `aarch64_user_fork_cow`；用主仓库未改动的 m4-1 镜像对照，失败集完全相同。既有记录见 [changelog](changelog.md#2026-12-05)，此处补状态指针。
+
+- **构建变量透传缺口：`ARCH_ENABLE_LWIP` 无法从命令行覆盖（2026-12-05 发现）**：
+  - `make PROFILE=aarch64-clang AARCH64_NET_BOOT_TEST=1 ARCH_ENABLE_LWIP=0 aarch64-uefi` **不会**关掉产品内核的网络构建——实测产物 `kernel/.cflags` 仍是 `-DOS01_HAS_NET=1`，`net_lwip_start` / `tcpip_init` / `sys_net_dispatch` / `virtio_net_mmio_init` 四符号齐全。`mk/project.mk:322` 的 `OS01_SUBMAKE_ALLOWED` 白名单未含 `ARCH_ENABLE_LWIP`，推断覆盖在子 make 处被丢弃（未进一步定位丢弃点）。
+  - 影响：无法用该变量构造「探针在、内核无网络」的负向控制镜像。**当前可用替代**：把任务 1 前的产品镜像复制一份，`dd` 抽出 133120 扇区起的 ext2 rootfs，`debugfs -w -R "write <probe.elf> /bin/aarch64_net_boot_probe"` + `sif … mode 0100755`，再 `dd … conv=notrunc` 写回（探针是 static-pie，无 `PT_INTERP` 依赖）。若要把该变量做成正式 knob，需先加入白名单。
+
 ## 近期闭环索引（2026-12-02 ~ 2026-12-05）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。
