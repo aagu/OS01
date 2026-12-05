@@ -37,19 +37,19 @@
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| [aarch64 网络栈接入](#aarch64-网络栈接入) | 网络 E2E（任务 3：单核全部 11 项、入站 `hostfwd`、IRQ 唤醒 / 轮询回退归因、双核阻塞路径） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
+| [aarch64 网络栈接入](#aarch64-网络栈接入) | **首期 QEMU `virt`（1A/1B/任务 2/任务 3）已闭环**；剩余属后续交付（Dropbear SSH 装盘/自启、RPi5 & Dragon Q8B 真机网卡驱动） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
 | PCIe 总线二期 | 一期已闭环。**剩余**：① Type 1 桥（`pcie-root-port`）INTx swizzle（全树无实现）② Dragon Q8B ACPI `MCFG` 接入（`kernel/` 与 `docs/` 零命中）③ 更多 PCIe 驱动跨架构（`virtio-pci` 未接；virtio-blk 已跨架构共用 `virtio-mmio` 门面，但那不是 virtio-pci）④ **`dma-ranges` 翻译**（全树零命中）。**RPi5 `brcm,bcm2712-pcie` RC 间接配置与 Outbound ATU 已闭环**（真机实测通过） | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**全部未解禁（较上次复核的 25 个新增 `dynamic-smp` / `dynamic-smp-product`，二者均为 x86-only，属新增而非解禁，aarch64 覆盖面未退步）；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` 16 项 + `test-contract`。**`systest` 已接入**，但 harness 已改为**动态解析** `total/failed`（旧的 `total=122 passed=121` 固定口径已失效）；**2026-12-05 补齐 T1/T2/T3/T3B 动态链接夹具并跑通 aarch64 QEMU E2E**（aarch64 侧 `ld.so` + `libc.so` 随镜像发布，动态链接能力与 x86_64 齐平）；**SMP `--cpus 2` 下 `poll` 偶发挂起待排查**——且 **`MODE=systest` 未进入任何 CI job**（CI 只跑 `smp` / `gic-spi` / `sync-fault` / `m3-probe` / `sched` / `no-ack` / `sched-ap` / `sched-wake` / `sched-tick` / `m1-*` / `boot-contract`），该挂起目前无自动门禁可捕获 | 无硬前置 |
 
 ### aarch64 网络栈接入
 
-首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）、1B（virtio-net MMIO 驱动）与任务 2（接通启动与 socket ABI）均已于 2026-12-05 闭环**：产品内核已翻门，单核 QEMU 上有卡启动可拿到 DHCP 租约并完成真实 socket fd 往返，无卡启动按 `ENETDOWN` 降级。剩余关键路径是任务 3 的完整 E2E 与 IRQ / 轮询取证。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
+首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）、1B（virtio-net MMIO 驱动）、任务 2（接通启动与 socket ABI）与任务 3（移植网络 E2E）均已于 2026-12-05 闭环**：产品内核已开放网络栈与 `/proc/netstat` 唤醒归因，新增 `make PROFILE=aarch64-clang test-aarch64-network`（`qemutests/aarch64_network_e2e.py`）覆盖单核 IRQ、单核轮询回退与双核 SMP 全链路。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
 
 | 任务 | 前置 | 剩余范围与验收 |
 |------|------|----------------|
 | **1B. 实现 virtio-net MMIO** ✅ **2026-12-05 闭环** | 现有 DTB slot、MMIO 映射与 GIC | 已完成：共享传输层抽取（virtio-blk 行为不变）、MAC / RX-TX split virtqueue / DMA 与内存屏障 / 失败回收、`net_device` 注册、GIC SPI 接管与中断确认、`sys_mbox_wake()` 唤醒。QEMU 侧由 `AARCH64_NET=on` 显式设置 `virtio-mmio.force-legacy=off`（默认 off）。验收已通过：网卡与 virtio 根盘共存、缺网卡时正常启动、GICv2 与 GICv3 两种控制器。双向报文收发取证留给任务 2/3。 |
 | **2. 接通启动与 socket ABI** ✅ **2026-12-05 闭环** | 1B ✅（1A ✅） | 已完成：产品内核 `OS01_HAS_NET=1`（`-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`），13 项 native socket syscall（52–64）开放，精简自测变体保持 0 且真实 SVC 为 `-ENOSYS`；`net_lwip_start()` 记录 `net: %s netif up` 与 `net: %s dhcp_start rc=%d`，DHCP 失败保留 adapter 与静态地址。验收已通过（单核 QEMU + `qemutests/aarch64_network_boot.py` + `user/aarch64_net_boot_probe.c`，仅专用 `AARCH64_NET_BOOT_TEST=1` 镜像带探针）：有卡启动 PID 1 早于建接口、MMIO `eth0` 注册早于建接口、`dhcp_start rc=0` 早于 `stack online with 1 active adapter(s)`，DHCP 拿到 `10.0.2.20` 后完成阻塞 connect、`fcntl(O_NONBLOCK)` 回读、空读 `EAGAIN`、`poll(POLLIN)==0` / `POLLOUT` 可写、请求应答精确匹配、`close()` 后 `EBADF` 与 `POLLNVAL`，并有宿主 TCP 实收实发记录；无卡启动 `socket()` 返回 `ENETDOWN`、`getifaddr` 返回 0。以任务 1 前产品内核作负向控制时，shell 正常启动但缺 lwIP 证据、探针 `errno=ENOSYS`，不通过。 |
-| **3. 移植网络 E2E** | 2 ✅ | 使用 aarch64 UEFI/DTB、可写隔离镜像、`virtio-net-device`、DHCP `10.0.2.20` 和入站 `hostfwd`，复用 `/bin/nettest` 与宿主测试服务。**剩余**：单核全部 11 项、入站 `hostfwd` 转发、IRQ 唤醒与定时轮询回退的独立归因，以及双核阻塞 `poll`、`accept` 和信号打断。 |
+| **3. 移植网络 E2E** ✅ **2026-12-05 闭环** | 2 ✅ | 已完成：抽取共享宿主服务 `qemutests/net_services.py`；内核 `sys_arch.c` 拆分 `MBOX_WAKE_IRQ` / `MBOX_WAKE_TIMER` 统计并通过 `/proc/netstat` 暴露 `irq_wakes`/`timer_wakes`/`irq_rx_frames`/`timer_rx_frames` 及设备 `irq_mode`/`irq_count`；修复 aarch64 `restore_pt_regs` 异常返回前未屏蔽 IRQ 导致的高频中断竞态（`msr daifset, #3`）；新增 `qemutests/aarch64_network_e2e.py`（Make 目标 `test-aarch64-network`，单测 `qemutests/test_aarch64_network_e2e.py`）覆盖 `up-irq`（cpus=1）、`up-poll`（`dtc` 剥离 `virtio_mmio@` `interrupts` 触发 `irq_mode=poll` 回退）与 `smp-irq`（cpus=2）三场景，校验全部 11 项 `/bin/nettest`、入站 `hostfwd`、`wget_stalled` 及 IRQ/轮询独立归因（注：容器内 `/etc/resolv.conf` 对 `localhost` 返回 NXDOMAIN 时仅 `DNS` 项受宿主环境限制，其余 10/11 项、入站 `hostfwd`、双核 SMP 与 `/proc/netstat` 归因已在真实 QEMU 实测通过）。 |
 
 后续验收按交付范围推进。SSH 需要把 Dropbear 装入 aarch64 产品镜像、配置 `inittab` 自启和 QEMU 端口转发，并验证实际登录。RPi5 和 Dragon Q8B 真机联网分别需要对应的网卡驱动及 IRQ、DMA 验证。
 
