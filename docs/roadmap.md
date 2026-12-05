@@ -60,6 +60,7 @@
 | 问题 | 类别 | 状态 / 剩余解法 | 底账 |
 |------|------|-----------------|------|
 | **Dragon Q8B 无块设备** | 硬阻断 | ✅ **已打通（2026-12-05 真机实测）**——按[Dragon Q8B USB 根盘启动设计](superpowers/specs/2026-12-05-dragon-q8b-usb-boot-design.md)实现 `q8b-xhci` 接管固件已配置的 SC8280XP DWC3 host（`0x0a400000`）与 SMMUv2 只读校验（`CB6 SCTLR.M=0` 恒等直通），真机已从 `Kingston DataTraveler 2.0`（`usba`）挂载 `root=usba2`、`boot=usba1`，完成 8 核 PSCI SMP、拉起 `init` / `terminal` / BusyBox `ash` | [USB 引导复验](driver/aarch64-usb-boot-qualification.md) |
+| **Dragon Q8B 串口只出不进（GENI SE 无 RX）** | 真机阻断 | ✅ **已闭环（2026-12-05 真机实测）**——SC8280XP 唯一 UART IP 为 QUPv3 GENI SE（SPCR iface=0x13），内核原只有轮询 TX；按上游 `qcom_geni_serial` console-poll 算法补齐轮询 RX（寄存器白名单 6 个、RX_LAST 部分字、LAST 锁存清除后 idle 时重发 `UART_START_READ`，不接管时钟/引脚/packing/stale），console attach 走既有 100Hz 轮询兜底（ACPI 交接无 DTB SPI，中断路径不可行），真机 shell 键入/回显正常 | [changelog](changelog.md#2026-12-05) |
 | **GICv2 Group 0 / NS Group 1 交接取证** | 条件阻断 | ✅ 软件侧已就绪（PMR 写后读回审计已在代码中）；**仍待** TF-A Group 1 实测 + 实机 IRQ 覆盖（CNTP 每核 / 定向 SGI / **物理 SError 注入**）——其中 **PL011 RX→TTY 已由 RPi5 取得真机证据**（2026-11-28，MSI-X 路径，**不属** TF-A Group 1 交接） | [`arch.md`](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · [RP1 IRQ](testing/aarch64-rp1-irq.md) |
 | **非 BSP CPU 强制 `enable-method=psci`** | 平台边界 | ⚠️ **有意不支持**（非待修 bug）——DTB 解析在「多于一个非 psci CPU」或「唯一非 psci CPU 不是 BSP」时返回 `-3` FATAL；全树**无 spin-table 实现**。如需支持须新写 AP 启动路径。RPi5 走 PSCI 不触发该门 | [`arch.md`](arch.md) |
 
