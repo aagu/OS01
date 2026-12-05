@@ -12,7 +12,7 @@
 |-------|------|---------|------|
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（v1 已闭环；原 ④「偶发 LAPIC 影子 `0xff`」已于 2026-11-30 关闭） |
-| **P2** | aarch64 适配 | 6 | 能力齐平 3（[网络栈](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 3 |
+| **P2** | aarch64 适配 | 6 | 能力齐平 3（[网络栈](#aarch64-网络栈接入)（任务 1A/1B/2 已闭环，仅剩任务 3 网络 E2E）/ PCIe 二期 / E2E 套件）· 真机阻断 3 |
 | **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
@@ -37,19 +37,19 @@
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| [aarch64 网络栈接入](#aarch64-网络栈接入) | lwIP 构建、virtio-net MMIO、启动与 socket ABI、网络 E2E | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
+| [aarch64 网络栈接入](#aarch64-网络栈接入) | 网络 E2E（任务 3：单核全部 11 项、入站 `hostfwd`、IRQ 唤醒 / 轮询回退归因、双核阻塞路径） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
 | PCIe 总线二期 | 一期已闭环。**剩余**：① Type 1 桥（`pcie-root-port`）INTx swizzle（全树无实现）② Dragon Q8B ACPI `MCFG` 接入（`kernel/` 与 `docs/` 零命中）③ 更多 PCIe 驱动跨架构（`virtio-pci` 未接；virtio-blk 已跨架构共用 `virtio-mmio` 门面，但那不是 virtio-pci）④ **`dma-ranges` 翻译**（全树零命中）。**RPi5 `brcm,bcm2712-pcie` RC 间接配置与 Outbound ATU 已闭环**（真机实测通过） | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**全部未解禁（较上次复核的 25 个新增 `dynamic-smp` / `dynamic-smp-product`，二者均为 x86-only，属新增而非解禁，aarch64 覆盖面未退步）；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` 16 项 + `test-contract`。**`systest` 已接入**，但 harness 已改为**动态解析** `total/failed`（旧的 `total=122 passed=121` 固定口径已失效）；**2026-12-05 补齐 T1/T2/T3/T3B 动态链接夹具并跑通 aarch64 QEMU E2E**（aarch64 侧 `ld.so` + `libc.so` 随镜像发布，动态链接能力与 x86_64 齐平）；**SMP `--cpus 2` 下 `poll` 偶发挂起待排查**——且 **`MODE=systest` 未进入任何 CI job**（CI 只跑 `smp` / `gic-spi` / `sync-fault` / `m3-probe` / `sched` / `no-ack` / `sched-ap` / `sched-wake` / `sched-tick` / `m1-*` / `boot-contract`），该挂起目前无自动门禁可捕获 | 无硬前置 |
 
 ### aarch64 网络栈接入
 
-首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）与 1B（virtio-net MMIO 驱动）均已于 2026-12-05 闭环**，网卡双向收发取证仍是关键路径。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
+首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）、1B（virtio-net MMIO 驱动）与任务 2（接通启动与 socket ABI）均已于 2026-12-05 闭环**：产品内核已翻门，单核 QEMU 上有卡启动可拿到 DHCP 租约并完成真实 socket fd 往返，无卡启动按 `ENETDOWN` 降级。剩余关键路径是任务 3 的完整 E2E 与 IRQ / 轮询取证。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
 
 | 任务 | 前置 | 剩余范围与验收 |
 |------|------|----------------|
 | **1B. 实现 virtio-net MMIO** ✅ **2026-12-05 闭环** | 现有 DTB slot、MMIO 映射与 GIC | 已完成：共享传输层抽取（virtio-blk 行为不变）、MAC / RX-TX split virtqueue / DMA 与内存屏障 / 失败回收、`net_device` 注册、GIC SPI 接管与中断确认、`sys_mbox_wake()` 唤醒。QEMU 侧由 `AARCH64_NET=on` 显式设置 `virtio-mmio.force-legacy=off`（默认 off）。验收已通过：网卡与 virtio 根盘共存、缺网卡时正常启动、GICv2 与 GICv3 两种控制器。双向报文收发取证留给任务 2/3。 |
-| **2. 接通启动与 socket ABI** | 1B ✅（1A ✅） | 通过子系统注册在 `boot_services_prepare()` 前发布网卡（1B 已发布 MMIO `eth0`，注册顺序由 `virtio-net-mmio` 对 `device-boot` 的依赖保证）。产品内核打开 `OS01_HAS_NET`，开放 13 项网络 syscall，保留精简自测变体的 syscall 契约。**阻塞验收项**：翻 `OS01_HAS_NET=1` 并调用 `net_lwip_start()` 后，串口必须看到 MMIO `eth0` 的 `netif` 建立与 `dhcp_start()`；`net_device_init()` 改幂等作为顺序依赖之外的可选加固。验收 `init` 仍为 PID 1、tcpip 线程和网卡接口上线，以及 socket 的读写、关闭、`fcntl(O_NONBLOCK)` 和 `poll` 行为。双向报文、IRQ 唤醒与轮询回退取证在本任务与任务 3 承接。 |
-| **3. 移植网络 E2E** | 2 | 使用 aarch64 UEFI/DTB、可写隔离镜像、`virtio-net-device`、DHCP `10.0.2.20` 和入站 `hostfwd`，复用 `/bin/nettest` 与宿主测试服务。先跑通单核全部 11 项，再重复验证双核阻塞 `poll`、`accept` 和信号打断。 |
+| **2. 接通启动与 socket ABI** ✅ **2026-12-05 闭环** | 1B ✅（1A ✅） | 已完成：产品内核 `OS01_HAS_NET=1`（`-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`），13 项 native socket syscall（52–64）开放，精简自测变体保持 0 且真实 SVC 为 `-ENOSYS`；`net_lwip_start()` 记录 `net: %s netif up` 与 `net: %s dhcp_start rc=%d`，DHCP 失败保留 adapter 与静态地址。验收已通过（单核 QEMU + `qemutests/aarch64_network_boot.py` + `user/aarch64_net_boot_probe.c`，仅专用 `AARCH64_NET_BOOT_TEST=1` 镜像带探针）：有卡启动 PID 1 早于建接口、MMIO `eth0` 注册早于建接口、`dhcp_start rc=0` 早于 `stack online with 1 active adapter(s)`，DHCP 拿到 `10.0.2.20` 后完成阻塞 connect、`fcntl(O_NONBLOCK)` 回读、空读 `EAGAIN`、`poll(POLLIN)==0` / `POLLOUT` 可写、请求应答精确匹配、`close()` 后 `EBADF` 与 `POLLNVAL`，并有宿主 TCP 实收实发记录；无卡启动 `socket()` 返回 `ENETDOWN`、`getifaddr` 返回 0。以任务 1 前产品内核作负向控制时，shell 正常启动但缺 lwIP 证据、探针 `errno=ENOSYS`，不通过。 |
+| **3. 移植网络 E2E** | 2 ✅ | 使用 aarch64 UEFI/DTB、可写隔离镜像、`virtio-net-device`、DHCP `10.0.2.20` 和入站 `hostfwd`，复用 `/bin/nettest` 与宿主测试服务。**剩余**：单核全部 11 项、入站 `hostfwd` 转发、IRQ 唤醒与定时轮询回退的独立归因，以及双核阻塞 `poll`、`accept` 和信号打断。 |
 
 后续验收按交付范围推进。SSH 需要把 Dropbear 装入 aarch64 产品镜像、配置 `inittab` 自启和 QEMU 端口转发，并验证实际登录。RPi5 和 Dragon Q8B 真机联网分别需要对应的网卡驱动及 IRQ、DMA 验证。
 
@@ -165,6 +165,7 @@
 |--------|------|------|
 | **x86_64 signal 帧 FPU 区闭环**（`struct sigframe` 200→720 B 含 16B 对齐 `fp[512]@208`；交付堆上 `fxsave64` 保存、sigreturn 两段复制 + `MXCSR` 保留位清洗 + `fxrstor64` 恢复；双架构对齐） | 12-05 | [changelog](changelog.md#2026-12-05) · [signal](signal/signal.md) |
 | **aarch64 网络栈 1A · 接入 lwIP 构建**（产品内核纳入 `kernel/net/` + `ipc/mbox.c` + `syscall/sys_net.c` 与 45 个 lwIP 对象；端口头 `SSIZE_MAX` 宏重定义消除；自测变体仍关闭网络；`OS01_HAS_NET` 仍为 0） | 12-05 | [changelog](changelog.md#2026-12-05) · [arch](arch.md#缺口-1网络栈接入os01_has_net-01) |
+| **aarch64 网络栈任务 2 · 接通启动与 socket ABI**（产品内核 `OS01_HAS_NET=1`、13 项 native socket syscall 52–64 开放、自测仍 0；`net_lwip_start()` 记录 netif up 与 `dhcp_start` 结果；单核 QEMU 有卡 / 无卡产品态探针双模式通过，含宿主 TCP 实收实发与负向控制） | 12-05 | [arch](arch.md#缺口-1网络栈接入os01_has_net-01) |
 | **RSS 1 + RSS 2 闭环**（`mm` 驻留字节记账 + `/proc/<pid>/status` 可选 `VmRSS` + monitor 进程内存列；宿主契约 + 双架构 QEMU/systest 差值覆盖） | 12-04 ~ 12-05 | [changelog](changelog.md#2026-12-05) · [memory](memory/memory.md#rss-记账与进程内存列2026-12-04--2026-12-05-闭环) |
 | **动态链接器 T4 aarch64 对齐闭环**（aarch64 `PT_INTERP` 装载 + `libc.so` / `ld.so` 随镜像发布 + T1/T2/T3/T3B systest 夹具跑通 QEMU E2E；标准用户程序改动态链接 `libc.so`） | 12-05 | [changelog](changelog.md#2026-12-05) · [syscall](syscall/syscall.md#动态链接器t1t2t3t4-已闭环双架构) |
 | **Dropbear SSH 运行选项**（`SSH=on/off` 端口转发 + 随镜像自启 + 本地开发密钥生成） | 12-04 | [changelog](changelog.md#2026-12-04) |

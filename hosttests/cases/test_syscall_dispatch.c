@@ -17,7 +17,11 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
 int64_t sys_mm_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
 int64_t sys_time_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
 int64_t sys_misc_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
-int64_t sys_net_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
+/* The socket group is the entry set the aarch64 product kernel opens
+ * here, so its stand-in reports a dedicated sentinel: a row wired to the
+ * wrong family can no longer hide behind the shared -EBADF value. */
+#define NET_DISPATCH_MARK (-1012)
+int64_t sys_net_dispatch(syscall_ctx_t *ctx) { received = ctx; return NET_DISPATCH_MARK; }
 int64_t sys_proc_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
 int64_t sys_resource_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
 
@@ -119,8 +123,96 @@ static int64_t expected_return(uint64_t nr)
     case SYS_getpid:        return NATIVE_GETPID_MARK;
     case SYS_getppid:       return NATIVE_GETPPID_MARK;
     case SYS_clock_gettime: return NATIVE_CLOCK_GETTIME_MARK;
+    case SYS_socket:        return NET_DISPATCH_MARK;
+    case SYS_bind:          return NET_DISPATCH_MARK;
+    case SYS_connect:       return NET_DISPATCH_MARK;
+    case SYS_listen:        return NET_DISPATCH_MARK;
+    case SYS_accept:        return NET_DISPATCH_MARK;
+    case SYS_sendto:        return NET_DISPATCH_MARK;
+    case SYS_recvfrom:      return NET_DISPATCH_MARK;
+    case SYS_setsockopt:    return NET_DISPATCH_MARK;
+    case SYS_getsockopt:    return NET_DISPATCH_MARK;
+    case SYS_getsockname:   return NET_DISPATCH_MARK;
+    case SYS_getpeername:   return NET_DISPATCH_MARK;
+    case SYS_getifaddr:     return NET_DISPATCH_MARK;
+    case SYS_shutdown:      return NET_DISPATCH_MARK;
     default:                return -EBADF;
     }
+}
+
+/* The 13 socket numbers are pinned literally AND through their SYS_*
+ * macro, so a renumbered UAPI header or a drifted table row fails here
+ * instead of silently moving an ABI contract.  The full x86 table and
+ * the aarch64 product configuration walk the very same rows. */
+struct net_syscall_row {
+    uint64_t nr;
+    uint64_t macro;
+    const char *name;
+};
+
+static const struct net_syscall_row net_rows[] = {
+    { 52, SYS_socket,      "socket" },
+    { 53, SYS_bind,        "bind" },
+    { 54, SYS_connect,     "connect" },
+    { 55, SYS_listen,      "listen" },
+    { 56, SYS_accept,      "accept" },
+    { 57, SYS_sendto,      "sendto" },
+    { 58, SYS_recvfrom,    "recvfrom" },
+    { 59, SYS_setsockopt,  "setsockopt" },
+    { 60, SYS_getsockopt,  "getsockopt" },
+    { 61, SYS_getsockname, "getsockname" },
+    { 62, SYS_getpeername, "getpeername" },
+    { 63, SYS_getifaddr,   "getifaddr" },
+    { 64, SYS_shutdown,    "shutdown" },
+};
+
+static int check_net_rows(void)
+{
+    for (unsigned i = 0; i < sizeof(net_rows) / sizeof(net_rows[0]); i++) {
+        const struct net_syscall_row *row = &net_rows[i];
+
+        if (row->macro != row->nr) {
+            fprintf(stderr, "net syscall %llu drifted from its SYS_* macro (%llu)\n",
+                    (unsigned long long)row->nr, (unsigned long long)row->macro);
+            return 1;
+        }
+        if (!syscall_has_handler(row->nr)) {
+            fprintf(stderr, "net syscall %llu must have a handler\n",
+                    (unsigned long long)row->nr);
+            return 1;
+        }
+        const char *name = syscall_name(row->nr);
+        if (!name || strcmp(name, row->name) != 0) {
+            fprintf(stderr, "net syscall %llu must be named \"%s\"\n",
+                    (unsigned long long)row->nr, row->name);
+            return 1;
+        }
+
+        syscall_ctx_t ctx = { .nr = row->nr,
+            .args = { 11, 22, 33, 44, 55, 66 }, .arch_frame = NULL };
+        ctx.arch_frame = &ctx;
+        received = NULL;
+        int64_t ret = syscall_dispatch(&ctx);
+        if (ret != NET_DISPATCH_MARK || received != &ctx) {
+            fprintf(stderr, "net syscall %llu did not reach sys_net_dispatch\n",
+                    (unsigned long long)row->nr);
+            return 1;
+        }
+        if (received->nr != row->nr || received->arch_frame != &ctx ||
+            received->suppress_writeback) {
+            fprintf(stderr, "net syscall %llu did not preserve its context\n",
+                    (unsigned long long)row->nr);
+            return 1;
+        }
+        for (unsigned j = 0; j < 6; j++) {
+            if (received->args[j] != 11 * (j + 1)) {
+                fprintf(stderr, "net syscall %llu dropped argument %u\n",
+                        (unsigned long long)row->nr, j);
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 int main(void)
@@ -191,20 +283,21 @@ int main(void)
         return 1;
     }
 
-    /* Numbers the AArch64 port does not serve: a socket call (the
-     * socket group lives in the x86-only OS01_SYSCALL_A64_SUBSET
-     * block; OS01_HAS_NET=0 is why aarch64 could not serve it anyway),
-     * the unimplemented getpeername slot, arch_prctl, an
-     * out-of-range number, and a high-bit polluted number. */
-    if (syscall_has_handler(SYS_socket) || syscall_has_handler(SYS_getpeername) ||
-        syscall_has_handler(SYS_arch_prctl) ||
+    /* The socket group is served on the aarch64 product kernel
+     * (OS01_HAS_NET=1); the shared 13 rows above prove every number
+     * reaches sys_net_dispatch.  Numbers the port still does not
+     * serve: arch_prctl, an out-of-range number, and a high-bit
+     * polluted number. */
+    if (check_net_rows())
+        return 1;
+    if (syscall_has_handler(SYS_arch_prctl) ||
         syscall_has_handler(UINT64_MAX) ||
         syscall_has_handler((1ULL << 32) | SYS_getpid)) {
         fprintf(stderr, "AArch64 subset exposes an unsupported syscall\n");
         return 1;
     }
     const uint64_t hidden[] = {
-        SYS_socket, SYS_getpeername, SYS_arch_prctl, UINT64_MAX,
+        SYS_arch_prctl, UINT64_MAX,
         (1ULL << 32) | SYS_getpid,
     };
     for (unsigned i = 0; i < sizeof(hidden) / sizeof(hidden[0]); i++) {
@@ -243,6 +336,8 @@ int main(void)
      * still pins the unregistered-dispatch contract. */
     ctx.nr = UINT64_MAX;
     if (syscall_dispatch(&ctx) != -EINVAL)
+        return 1;
+    if (check_net_rows())
         return 1;
     const uint64_t calls[] = {
         SYS_write, SYS_read, SYS_open, SYS_close, SYS_dup, SYS_dup2,

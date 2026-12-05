@@ -44,9 +44,11 @@ int main(void)
     syscall_ctx_t c_alm = { .nr = SYS_alarm, .args = { 0 } };
     assert_eq(3LL, syscall_dispatch(&c_alm));
 
-    assert_false(syscall_has_handler(SYS_socket));
+    /* The product configuration serves the socket group (OS01_HAS_NET=1);
+     * arch_prctl stays an x86-only misc entry. */
+    assert_true(syscall_has_handler(SYS_socket));
     assert_false(syscall_has_handler(SYS_arch_prctl));
-    assert_false(syscall_has_handler(SYS_getpeername));
+    assert_true(syscall_has_handler(SYS_getpeername));
 
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;

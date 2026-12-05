@@ -41,8 +41,15 @@
 #ifndef log_info
 #define log_info(...) do {} while (0)
 #endif
+/* Optional capture hook: only hosttests/cases/test_net_lwip.c defines
+ * arch9_net_test_warn(), so every other fixture that pulls this header in
+ * keeps the previous no-op behaviour (an undefined weak symbol resolves to
+ * NULL and the call site tests for it). */
 #ifndef log_warn
-#define log_warn(...) do {} while (0)
+#define log_warn(...) do { \
+    if (arch9_net_test_warn) \
+        arch9_net_test_warn(__VA_ARGS__); \
+} while (0)
 #endif
 #ifndef log_err
 #define log_err(...) do {} while (0)
@@ -252,10 +259,18 @@ static inline void netif_set_addr(struct netif *netif,
     if (gw) netif->gw = *gw;
 }
 
+/* Test-only injection points, defined by test_net_lwip.c alone. */
+err_t arch9_net_test_dhcp_result(void) __attribute__((weak));
+void arch9_net_test_warn(const char *fmt, ...) __attribute__((weak));
+
 static inline err_t dhcp_start(struct netif *netif)
 {
     fake_dhcp_start_calls++;
     fake_dhcp_last_netif = netif;
+    /* Default success; only a test that provides the hook injects a
+     * different lwIP result. */
+    if (arch9_net_test_dhcp_result)
+        return arch9_net_test_dhcp_result();
     return ERR_OK;
 }
 

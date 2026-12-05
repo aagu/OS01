@@ -50,6 +50,28 @@ int main(void)
         }
     }
 
+    /* The socket group stays hidden on the frozen (OS01_HAS_NET=0)
+     * configuration: every native number 52..64 must have no handler, no
+     * trace name, and dispatch straight to -EINVAL. */
+    for (uint64_t nr = 52; nr <= 64; nr++) {
+        if (syscall_has_handler(nr)) {
+            fprintf(stderr, "FAIL: frozen subset exposed socket syscall %llu\n",
+                    (unsigned long long)nr);
+            return 1;
+        }
+        if (syscall_name(nr)) {
+            fprintf(stderr, "FAIL: frozen subset named socket syscall %llu\n",
+                    (unsigned long long)nr);
+            return 1;
+        }
+        syscall_ctx_t ctx = { .nr = nr };
+        if (syscall_dispatch(&ctx) != -EINVAL) {
+            fprintf(stderr, "FAIL: frozen socket syscall %llu must return -EINVAL\n",
+                    (unsigned long long)nr);
+            return 1;
+        }
+    }
+
     puts("test_itimer_dispatch_frozen: PASS");
     return 0;
 }

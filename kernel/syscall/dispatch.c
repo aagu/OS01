@@ -140,6 +140,12 @@ static const syscall_entry_t syscall_table[SYS_getitimer + 1] = {
     [SYS_reboot] = { sys_misc_dispatch, "reboot" },
     [SYS_uname] = { sys_misc_dispatch, "uname" },
     [SYS_arch_prctl] = { sys_misc_dispatch, "arch_prctl" },
+#endif
+/* The socket group is served by the arch-neutral kernel/syscall/sys_net.c.
+ * x86 serves it unconditionally; aarch64 serves it together with the
+ * network gate (OS01_HAS_NET=1 in the product kernel), so the selftest
+ * variants keep their frozen subset contract. */
+#if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_NET
     [SYS_socket] = { sys_net_dispatch, "socket" },
     [SYS_connect] = { sys_net_dispatch, "connect" },
     [SYS_sendto] = { sys_net_dispatch, "sendto" },

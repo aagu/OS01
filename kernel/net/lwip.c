@@ -243,7 +243,19 @@ void net_lwip_start(void)
             netif_set_link_up(nif);
         }
 
-        dhcp_start(nif);
+        /* Report what actually happened for THIS adapter: the interface
+         * is up under its registered name, and dhcp_start() really ran
+         * with the result lwIP returned.  A failed DHCP start keeps the
+         * adapter published and the static fallback address in place —
+         * it only degrades address acquisition, not the interface. */
+        log_info("net: %s netif up\n", ndev->name);
+
+        err_t rc = dhcp_start(nif);
+        if (rc == ERR_OK) {
+            log_info("net: %s dhcp_start rc=%d\n", ndev->name, (int)rc);
+        } else {
+            log_warn("net: %s dhcp_start rc=%d\n", ndev->name, (int)rc);
+        }
 
         ndev->adapter = nif;
         adapter->active = true;

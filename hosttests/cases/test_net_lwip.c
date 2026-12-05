@@ -4,6 +4,8 @@
 #include <net/device.h>
 #include <net/lwip.h>
 #include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -34,6 +36,43 @@ int fake_pbuf_free_calls = 0;
  * spin_lock_irqsave / spin_unlock_irqrestore (see net_runtime.h).
  * Recorded here at the moment the sweep reaches ops->poll_rx. */
 int fake_mailbox_lock_held = 0;
+
+/* ── Task 2 hooks: DHCP result injection + warning capture ───────
+ * Both hooks are declared weak in net_runtime.h, so this case is the
+ * only fixture that provides them; every other consumer of the shared
+ * runtime keeps the default ERR_OK / no-op behaviour. */
+#define NET_TEST_WARN_CAP 8
+#define NET_TEST_WARN_LEN 160
+
+static err_t s_injected_dhcp_result = ERR_OK;
+static char s_warn_records[NET_TEST_WARN_CAP][NET_TEST_WARN_LEN];
+static int s_warn_count = 0;
+
+err_t arch9_net_test_dhcp_result(void)
+{
+    return s_injected_dhcp_result;
+}
+
+void arch9_net_test_warn(const char *fmt, ...)
+{
+    if (s_warn_count >= NET_TEST_WARN_CAP)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s_warn_records[s_warn_count], NET_TEST_WARN_LEN, fmt, ap);
+    va_end(ap);
+    s_warn_count++;
+}
+
+/* The shared fixture reset plus this case's capture state, so a later
+ * test never observes an earlier test's injected result or warnings. */
+static void net_test_reset(void)
+{
+    fake_net_runtime_reset();
+    s_injected_dhcp_result = ERR_OK;
+    s_warn_count = 0;
+    memset(s_warn_records, 0, sizeof(s_warn_records));
+}
 
 err_t ethernet_input(struct pbuf *p, struct netif *netif)
 {
@@ -115,7 +154,7 @@ uint64_t device_alloc_id(void) { return s_next_device_id++; }
 TEST_FUNC(test_no_nic_and_failed_adapters)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     /* Subtest A: No NIC present -> OFF, ready=false, ip=0, no tcpip_init */
@@ -127,10 +166,12 @@ TEST_FUNC(test_no_nic_and_failed_adapters)
     assert_eq(false, net_service_ready());
     assert_eq(0, net_default_ipv4());
     assert_eq(0, fake_tcpip_init_calls);
+    /* No device means no interface and therefore no DHCP attempt. */
+    assert_eq(0, fake_dhcp_start_calls);
 
     /* Subtest B: Registered device, but adapter setup fails -> FAILED */
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev;
@@ -149,6 +190,8 @@ TEST_FUNC(test_no_nic_and_failed_adapters)
     assert_eq(1, fake_tcpip_init_calls);
     assert_eq(false, net_service_ready());
     assert_eq(0, net_default_ipv4());
+    /* A failed netif_add must not reach dhcp_start(). */
+    assert_eq(0, fake_dhcp_start_calls);
 
     /* Subtest C: No duplicate tcpip_init call once FAILED */
     net_lwip_start();
@@ -162,7 +205,7 @@ TEST_FUNC(test_readiness_callback_order)
 {
     /* Subtest A: Adapters complete before tcpip callback */
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev;
@@ -191,7 +234,7 @@ TEST_FUNC(test_readiness_callback_order)
 
     /* Subtest B: tcpip callback completes before/during adapter registration */
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev_b;
@@ -213,7 +256,7 @@ TEST_FUNC(test_readiness_callback_order)
 TEST_FUNC(test_default_addresses)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev0, dev1;
@@ -256,7 +299,7 @@ TEST_FUNC(test_default_addresses)
 TEST_FUNC(test_adapter_input_in_core)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev;
@@ -319,7 +362,7 @@ TEST_FUNC(test_adapter_input_in_core)
 TEST_FUNC(test_nonempty_core_mailbox_polls)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev;
@@ -352,7 +395,7 @@ TEST_FUNC(test_nonempty_core_mailbox_polls)
 TEST_FUNC(test_application_mailbox_no_poll)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev;
@@ -382,7 +425,7 @@ TEST_FUNC(test_application_mailbox_no_poll)
 TEST_FUNC(test_bounded_rx_and_no_lock)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     struct net_device dev0, dev1;
@@ -471,7 +514,7 @@ TEST_FUNC(test_no_duplicate_driver_init)
 TEST_FUNC(test_two_cards_real_matcher)
 {
     net_device_init();
-    fake_net_runtime_reset();
+    net_test_reset();
     net_lwip_reset_state();
 
     /* Stage two fake net_devices through the production registry.
@@ -499,6 +542,41 @@ TEST_FUNC(test_two_cards_real_matcher)
     assert_eq(2, fake_dhcp_start_calls);
 }
 
+/* ── Task 2: a failed dhcp_start() keeps the adapter usable ────── */
+TEST_FUNC(test_dhcp_failure_keeps_adapter)
+{
+    net_device_init();
+    net_test_reset();
+    net_lwip_reset_state();
+
+    struct net_device dev;
+    memset(&dev, 0, sizeof(dev));
+    uint8_t mac[6] = {0x52, 0x54, 0x00, 0xDE, 0xAD, 0x01};
+    memcpy(dev.mac, mac, 6);
+    dev.ops = &fake_ops;
+    assert_eq(0, net_device_register(&dev));
+
+    /* eth0 is the first slot, so the production path keeps the static
+     * 10.0.2.15 fallback when DHCP cannot start. */
+    s_injected_dhcp_result = ERR_MEM;
+    fake_tcpip_auto_callback = true;
+
+    net_lwip_start();
+
+    assert_eq(1, fake_dhcp_start_calls);
+    assert_true(dev.adapter != NULL);
+    assert_eq(true, net_service_ready());
+
+    ip4_addr_t expected_ip;
+    IP4_ADDR(&expected_ip, 10, 0, 2, 15);
+    assert_eq(expected_ip.addr, net_default_ipv4());
+
+    /* The failure is reported once, naming the real adapter and the
+     * actual lwIP result. */
+    assert_eq(1, s_warn_count);
+    assert_str_eq("net: eth0 dhcp_start rc=-1\n", s_warn_records[0]);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_no_nic_and_failed_adapters),
     TEST_ENTRY(test_readiness_callback_order),
@@ -509,6 +587,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_bounded_rx_and_no_lock),
     TEST_ENTRY(test_no_duplicate_driver_init),
     TEST_ENTRY(test_two_cards_real_matcher),
+    TEST_ENTRY(test_dhcp_failure_keeps_adapter),
 TEST_LIST_END
 
 int main(void)

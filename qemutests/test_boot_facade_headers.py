@@ -171,6 +171,21 @@ class BootFacadeHeadersTests(unittest.TestCase):
         res = self._run_clang("aarch64-none-elf", src, ["-fsyntax-only"])
         self.assertEqual(res.returncode, 0, f"aarch64 default syntax test failed:\nstdout: {res.stdout}\nstderr: {res.stderr}")
 
+        # The aarch64 PRODUCT kernel opens the network gate through its Kbuild
+        # flags (-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)); the bare header default
+        # asserted above stays 0, so the product configuration needs its own
+        # probe: an explicit -D must win over the per-architecture default.
+        net_src = """
+        #include <arch/features.h>
+
+        _Static_assert(OS01_HAS_NET == 1, "explicit -DOS01_HAS_NET=1 must win");
+        """
+        res = self._run_clang("aarch64-none-elf", net_src,
+                              ["-fsyntax-only", "-DOS01_HAS_NET=1"])
+        self.assertEqual(
+            res.returncode, 0,
+            f"aarch64 product net gate probe failed:\nstdout: {res.stdout}\nstderr: {res.stderr}")
+
         ir = self._compile_llvm_ir("aarch64-none-elf", """
         #include <arch/features.h>
         #include <arch/boot.h>
