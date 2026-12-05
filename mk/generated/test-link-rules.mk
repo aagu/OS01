@@ -54,6 +54,12 @@ $(TEST_BLD)/test_aarch64_fdt_early.o: $(TEST_CASES)/test_aarch64_fdt_early.c
 $(TEST_BLD)/test_aarch64_fdt_early.elf: $(TEST_BLD)/test_aarch64_fdt_early.o $(LINK_GROUP_aarch64-fdt-early)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-fdt-early) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_geni_console.o: $(TEST_CASES)/test_aarch64_geni_console.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_geni-console)),$(LINK_CFLAGS_geni-console),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_geni_console.elf: $(TEST_BLD)/test_aarch64_geni_console.o $(LINK_GROUP_geni-console)
+	$(HOST_CC) $(LINK_LDFLAGS_geni-console) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_handoff_cache.o: $(TEST_CASES)/test_aarch64_handoff_cache.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

@@ -328,6 +328,40 @@ LINK_GROUP_rp1-console := \
 test-aarch64-rp1-console: $(TEST_BLD)/test_aarch64_rp1_console.elf $(TEST_BLD)/rp1_console_selftest_check.o
 	$(TEST_BLD)/test_aarch64_rp1_console.elf
 
+# GENI (Dragon Q8B) console polled RX (SPCR iface 0x13; no DTB SPI)
+GENI_CON_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/geni_console_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/console.c \
+		$(TESTS_DIR)/kernel/include/arch/console.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/console.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/uart.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_irq.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/geni_pl011_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/pl011.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/uart.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/geni_uart_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/geni_uart.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/uart.h \
+		$(TESTS_DIR)/kernel/include/log/log.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_geni-console = $(GENI_CON_HOST_CFLAGS) $(FRAMEWORK_INC)
+LINK_GROUP_geni-console := \
+    $(TEST_BLD)/geni_console_production.o \
+    $(TEST_BLD)/geni_pl011_production.o \
+    $(TEST_BLD)/geni_uart_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-aarch64-geni-console
+test-aarch64-geni-console: $(TEST_BLD)/test_aarch64_geni_console.elf
+	$(TEST_BLD)/test_aarch64_geni_console.elf
+
 # aarch64 ipi_broadcast
 AARCH64_IPI_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)
 

@@ -5427,6 +5427,30 @@
       }
     },
     {
+      "id": "driver.aarch64.geni_console",
+      "owner": "host",
+      "component": "driver",
+      "behavior": "geni_console",
+      "trigger": "host runner invokes test_aarch64_geni_console.elf",
+      "assertions": [
+        "QCOM GENI SE UART polled RX drains FIFO words LSB-first into the TTY, honors RX_LAST partial words, and re-arms UART_START_READ after the transfer completes"
+      ],
+      "failure_modes": [
+        "GENI FIFO drain drops or reorders bytes, misses partial last-word lengths, or fails to re-arm the read command"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_geni_console.c",
+        "selector": "test_aarch64_geni_console",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying Dragon Q8B GENI console RX: SPCR selection, FIFO byte extraction, RX_LAST re-arm, and the 100 Hz poll console attach path"
+      }
+    },
+    {
       "id": "drivers.usb.hid.input",
       "owner": "qemu_e2e",
       "component": "drivers",

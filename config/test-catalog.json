@@ -1461,6 +1461,19 @@
       "source": "hosttests/cases/test_aarch64_fdt_early.c"
     },
     {
+      "id": "test_aarch64_geni_console",
+      "layer": "host",
+      "subsystem": "driver",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "driver.aarch64.geni_console"
+      ],
+      "link": "geni-console",
+      "source": "hosttests/cases/test_aarch64_geni_console.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_aarch64_gic_target_probe",
       "layer": "host",
