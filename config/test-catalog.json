@@ -5162,6 +5162,19 @@
       }
     },
     {
+      "id": "test_q8b_xhci_attach",
+      "layer": "host",
+      "subsystem": "driver",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "driver.aarch64.q8b_xhci_attach"
+      ],
+      "link": "q8b-xhci-attach",
+      "source": "hosttests/cases/test_q8b_xhci_attach.c"
+    },
+    {
       "id": "test_q8b_xhci_resources",
       "layer": "host",
       "subsystem": "driver",

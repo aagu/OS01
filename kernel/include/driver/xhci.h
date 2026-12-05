@@ -680,7 +680,7 @@ int xhci_tt_clear_locked(struct xhci_controller *ctrl, const struct xhci_locatio
 bool xhci_slot_transport_usable(const struct xhci_controller *ctrl, uint8_t slot_id);
 
 #ifdef OS01_HOST_TEST
-void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk);
+int xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk);
 #endif
 
 int xhci_control_no_data(struct xhci_controller *c, uint8_t slot, uint8_t type,
