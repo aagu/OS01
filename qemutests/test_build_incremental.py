@@ -622,7 +622,7 @@ class StagingFastPathContractTests(unittest.TestCase):
 
     def test_same_mtime_changed_content_invalidates(self):
         """Changing file content while preserving mtime must invalidate staging input key."""
-        target_h = ROOT / "kernel" / "include" / "core" / "bootinfo.h"
+        target_h = ROOT / "shared" / "include" / "core" / "bootinfo.h"
         self.assertTrue(target_h.exists())
         orig_stat = target_h.stat()
 

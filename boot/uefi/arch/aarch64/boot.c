@@ -13,7 +13,7 @@
 #include "../arch.h"
 #include "loader.h"
 #include "rp1_pci.h"
-#include "../../../../kernel/include/arch/aarch64/q8b_usb_profile.h"
+#include <arch/aarch64/q8b_usb_profile.h>
 
 #define AARCH64_MMAP_SLACK_ENTRIES 32u
 #define AARCH64_MMAP_MIN_PAGES     8u

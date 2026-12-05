@@ -200,7 +200,7 @@ $(TEST_BLD)/test_elf_validate.elf: $(TEST_BLD)/test_elf_validate.o $(LIBC_OBJS) 
 
 # ELF layout validator
 ELF_LAYOUT_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-                          -I$(TESTS_DIR)/kernel/include
+                          $(KERNEL_INC)
 
 $(TEST_BLD)/elf_layout.o: $(TESTS_DIR)/kernel/fs/elf_layout.c \
 		$(TESTS_DIR)/kernel/include/fs/elf.h \
@@ -219,7 +219,7 @@ $(TEST_BLD)/test_elf_layout.elf: $(TEST_BLD)/test_elf_layout.o $(TEST_BLD)/elf_l
 
 # Per-4 KiB ELF loader test
 ELF_LOAD_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                        -I$(TESTS_DIR)/kernel/include \
+                        $(KERNEL_INC) \
                         -include $(TEST_MOCK)/elf_load/elf_load_runtime.h \
                         -I$(TEST_MOCK) -I$(TEST_INC) \
                         -I$(TEST_MOCK)/elf_load
@@ -281,11 +281,11 @@ $(TEST_BLD)/test_elf_load_4k.elf: $(TEST_BLD)/test_elf_load_4k.o \
 # Canon line discipline test
 $(TEST_BLD)/canon.o: $(TESTS_DIR)/kernel/tty/canon.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -c $< -o $@
 
 $(TEST_BLD)/test_canon.o: $(TEST_CASES)/test_canon.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -c $< -o $@
 
 $(TEST_BLD)/test_canon.elf: $(TEST_BLD)/test_canon.o $(TEST_BLD)/canon.o
 	$(HOST_CC) -o $@ $^
@@ -777,7 +777,7 @@ $(TEST_BLD)/gpt_bootdev_production.o: $(TESTS_DIR)/kernel/fs/gpt.c \
 $(TEST_BLD)/gpt_bootdev_fs_boot.o: $(TESTS_DIR)/kernel/fs/boot.c \
 		$(TESTS_DIR)/kernel/include/fs/boot.h \
 		$(TESTS_DIR)/kernel/include/fs/gpt.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GPT_BOOTDEV_HOST_CFLAGS) -c $< -o $@
 

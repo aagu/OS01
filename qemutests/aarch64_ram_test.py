@@ -698,7 +698,7 @@ def build(tmp):
     executable = tmp / 'runner'
     cmd = [
         os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
-        '-I.', '-Ikernel/include',
+        '-I.', '-Ikernel/include', '-Ishared/include',
         str(ROOT / 'kernel' / 'arch' / 'aarch64' / 'memory' / 'ram_core.c'),
         str(runner_c),
         '-o', str(executable),

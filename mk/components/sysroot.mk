@@ -76,7 +76,7 @@ $(STAMPS_DIR)/kernel-headers-install.stamp: FORCE
 	@# publishes uapi/fb_test.h only in the test configuration: without it
 	@# a normal -> resolution-test flip in one build dir would skip the
 	@# staging sub-make and the sysroot would keep missing the UAPI header.
-	@in_key=$$( { find $(OS01_ROOT)/kernel/include -type f -exec sha256sum {} + 2>/dev/null | sort; printf 'arch: %s\n' "$(SYSROOT_ARCH)"; printf 'fb_resolution_test: %s\n' "$(FB_RESOLUTION_TEST)"; } | sha256sum | cut -d' ' -f1 ); \
+	@in_key=$$( { find $(OS01_ROOT)/kernel/include $(OS01_ROOT)/shared/include -type f -exec sha256sum {} + 2>/dev/null | sort; printf 'arch: %s\n' "$(SYSROOT_ARCH)"; printf 'fb_resolution_test: %s\n' "$(FB_RESOLUTION_TEST)"; } | sha256sum | cut -d' ' -f1 ); \
 	$(call staging_stamp_tail,kernel-headers,kernel,install-headers,ARCH=$(SYSROOT_ARCH))
 
 $(STAMPS_DIR)/libc-install.stamp: FORCE

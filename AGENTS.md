@@ -34,7 +34,7 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 
 ## Critical gotchas
 
-- 两套 UEFI 引导器与内核共用 `boot_context` ABI（`kernel/include/core/bootinfo.h`）；整数用固定宽度类型，不用 `unsigned long`（LLP64 与 LP64 宽度不同）。修改此 ABI 后，用 `make test-host` 运行包含 `hosttests/cases/test_bootinfo_abi.c` 的宿主测试；改动其他结构体或寄存器布局时，运行对应布局检查。
+- 两套 UEFI 引导器与内核共用 `boot_context` ABI（`shared/include/core/bootinfo.h`）；`boot/` 不得引用 `kernel/` 头文件或源文件。整数用固定宽度类型，不用 `unsigned long`（LLP64 与 LP64 宽度不同）。修改此 ABI 后，用 `make test-host` 运行包含 `hosttests/cases/test_bootinfo_abi.c` 的宿主测试；改动其他结构体或寄存器布局时，运行对应布局检查。
 - x86_64 的 `set_intr_gate_raw` 只能接汇编桩；C 中断处理程序用 `DEFINE_INTR_STUB` + `REGISTER_INTR_HANDLER`。不要重载 GS 选择子。`set_tss64` 写入传入的 TSS，而不是 GDT；BSP 用 `TSS64_Table`，AP 用各自的 TSS，上下文切换通过 `cpu->tss_hw` 更新。
 - `alloc_pages` 返回物理地址，解引用前先用 `Phy_To_Virt`。`vmm_unmap_4k_page` 必须在清除 PTE 前识别 `PAGE_COW` 并保留释放引用所需的物理地址。
 - x86_64 的 `arch_do_signal_delivery` 只在返回用户态时交付信号（检查 `regs->cs & 3`）；TTY 调用的 `NULL` 路径只清理部分挂起信号，不向用户态交付。排查 Ctrl-C 时区分 `/dev/tty` 和 ash 所在的 PTY；`terminal.elf` 在 `exec` 后必须显式忽略 `SIGINT`。

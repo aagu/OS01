@@ -4,14 +4,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* boot/uefi has no -Ikernel/include, so include the shared handoff
- * layout via a relative path that resolves from this header's location.
+/* boot/uefi consumes the shared handoff layout via -I$(ROOT)/shared/include.
  * The layout constants (AARCH64_KERNEL_ENTRY, AARCH64_HANDOFF_*,
  * AARCH64_TRAMPOLINE_BASE, AARCH64_PAGE_OFFSET) are bare build-time
  * constants: the profile forwards -DAARCH64_BOOT_BLOCK_BASE to this
  * compile, and boot_layout.h derives everything else — one build loads
  * exactly the kernel that was linked for the same value. */
-#include "../../../../kernel/include/arch/aarch64/handoff_layout.h"
+#include <arch/aarch64/handoff_layout.h>
 
 #define AARCH64_PAGE_SIZE          UINT64_C(0x1000)
 
@@ -129,7 +128,7 @@ enum aarch64_fdt_scan_result aarch64_fdt_boot_scan(
     const void *blob, uint32_t size, const char *required_compatible,
     uint64_t firmware_console_pa, struct aarch64_early_mmio_handoff *out);
 
-#include "../../../../kernel/include/arch/aarch64/acpi.h"
+#include <arch/aarch64/acpi.h>
 
 int aarch64_acpi_measure_handoff(uint64_t rsdp_phys, uint32_t *total_bytes_out,
                                  uint32_t *pages_out,

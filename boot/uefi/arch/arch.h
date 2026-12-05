@@ -18,7 +18,7 @@ typedef efi_status_t EFI_STATUS;
 #define UINT64_C(value) value##ULL
 #endif
 
-#include "../../../kernel/include/core/bootinfo.h"
+#include <core/bootinfo.h>
 #include "../boot_config.h"
 #include "../boot_device.h"
 

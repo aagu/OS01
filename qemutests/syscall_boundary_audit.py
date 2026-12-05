@@ -137,6 +137,8 @@ def arch_flags(repo_root: Path, arch: str) -> List[str]:
         "-I",
         str(kernel_inc),
         "-I",
+        str(repo_root / "shared" / "include"),
+        "-I",
         str(repo_root / "runtime" / "include"),
         "-I",
         str(repo_root / "thirdpart" / "lwip" / "src" / "include"),

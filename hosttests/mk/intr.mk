@@ -241,7 +241,7 @@ LINK_GROUP_aarch64-gicv3-ipi := \
 
 # BCM2712 MIP + RP1 inbound window (Task 3)
 RP1_MIP_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -DOS01_HOST_GIC_MMIO_READ_TRACE=1 \
-                       -I$(TESTS_DIR)/kernel/include $(LIBC_INC)
+                       $(KERNEL_INC) $(LIBC_INC)
 
 $(TEST_BLD)/rp1_mip_pcie_production.o: $(TESTS_DIR)/kernel/arch/aarch64/bus/rp1_pcie.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h \
@@ -298,7 +298,7 @@ test-aarch64-rp1-irq: $(TEST_BLD)/test_aarch64_rp1_irq.elf
 
 # RP1 console IRQ attach (Task 5)
 RP1_CON_HOST_CFLAGS := $(HOST_CFLAGS) -DAARCH64_RP1_IRQ_DIAGNOSTIC=1 \
-                       -I$(TESTS_DIR)/kernel/include $(LIBC_INC)
+                       $(KERNEL_INC) $(LIBC_INC)
 
 $(TEST_BLD)/rp1_console_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/console.c \
 		$(TESTS_DIR)/kernel/include/arch/console.h \

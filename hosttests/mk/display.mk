@@ -147,12 +147,12 @@ test-gfx-device: $(TEST_BLD)/test_gfx_device.elf
 # (EPERM, ENOENT, ENODEV, ...) come from hosttests/include and the
 # `errno` reference itself still expands to glibc's TLS accessor.
 GFX_CLIENT_PROD_CFLAGS := $(HOST_CFLAGS) \
-    -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include \
+    -I$(TESTS_DIR)/libgfx $(KERNEL_INC) \
     -D'errno=(*__errno_location())' \
     -include $(TEST_INC)/gfx_client_errno.h
 
 GFX_CLIENT_TEST_CFLAGS := $(HOST_CFLAGS) \
-    -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include \
+    -I$(TESTS_DIR)/libgfx $(KERNEL_INC) \
     -I$(TEST_INC) \
     -D'errno=(*__errno_location())' \
     -include $(TEST_INC)/gfx_client_errno.h

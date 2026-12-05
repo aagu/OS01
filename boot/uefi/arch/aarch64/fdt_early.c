@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #include "loader.h"
-#include "../../../../kernel/include/arch/aarch64/fdt_address.h"
+#include <arch/aarch64/fdt_address.h>
 
 #define FDT_MAGIC           UINT32_C(0xd00dfeed)
 #define FDT_BEGIN_NODE      UINT32_C(0x00000001)

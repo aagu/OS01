@@ -84,7 +84,7 @@ $(TEST_BLD)/test_slab_lock_path.elf: $(TEST_BLD)/test_slab_lock_path.o \
 
 # Brk pages
 BRK_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                   -I$(TESTS_DIR)/kernel/include \
+                   $(KERNEL_INC) \
                    -include $(TEST_MOCK)/brk/brk_runtime.h \
                    -I$(TEST_MOCK) -I$(TEST_INC) \
                    -I$(TEST_MOCK)/brk
@@ -178,7 +178,7 @@ $(TEST_BLD)/test_sys_brk_dispatch.elf: $(TEST_BLD)/test_sys_brk_dispatch.o \
 
 # Protected ranges
 PRANGES_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                       -I$(TESTS_DIR)/kernel/include \
+                       $(KERNEL_INC) \
                        -include $(TEST_MOCK)/pranges/pranges_runtime.h \
                        -I$(TEST_MOCK) -I$(TEST_INC) \
                        -I$(TEST_MOCK)/pranges
@@ -271,7 +271,7 @@ $(TEST_BLD)/test_user_protected_ranges.elf: $(TEST_BLD)/test_user_protected_rang
 
 # User write COW
 UWRITE_COW_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                              -I$(TESTS_DIR)/kernel/include \
+                              $(KERNEL_INC) \
                               -include $(TEST_MOCK)/uwrite_cow/uwrite_cow_runtime.h \
                               -I$(TEST_MOCK) -I$(TEST_INC) \
                               -I$(TEST_MOCK)/uwrite_cow
@@ -388,7 +388,7 @@ $(TEST_BLD)/early_arena_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/ea
 $(TEST_BLD)/device_window_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/device_window.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/device_window.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) -c $< -o $@
 
@@ -854,7 +854,7 @@ test_aarch64_backend_4k: $(TEST_BLD)/test_aarch64_backend_4k.elf
 # ── AArch64 M4 anonymous-VM policy (real policy + vm_area + adapter) ──
 USER_VM_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
                        -I$(TEST_MOCK)/page_table_aarch64_include \
-                       -I$(TESTS_DIR)/kernel/include \
+                       $(KERNEL_INC) \
                        -DOS01_HOST_SPINLOCK_T_PROVIDED \
                        -include $(TEST_MOCK)/user_vm_runtime.h \
                        -I$(TEST_MOCK) -I$(TEST_INC)
@@ -1113,9 +1113,9 @@ $(TEST_BLD)/aarch64_virtio_mmio_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/virtio_mmio.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/virtio_mmio.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/uefi_memory_map.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/uefi_memory_map.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
 
@@ -1243,7 +1243,7 @@ BOOT_LAYOUT_HOST_CFLAGS := $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(KERNEL_INC) \
 $(TEST_BLD)/boot_layout_arena_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/early_arena.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h \
 		$(TESTS_DIR)/kernel/include/memory/pmm.h \
 		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
 		$(TESTS_DIR)/kernel/include/memory/memory_map.h
@@ -1255,7 +1255,7 @@ $(TEST_BLD)/boot_layout_tree_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/runtime_tree.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/runtime_tree.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
 		$(TESTS_DIR)/kernel/include/memory/memory_map.h
 	@mkdir -p $(TEST_BLD)
@@ -1265,8 +1265,8 @@ $(TEST_BLD)/boot_layout_tree_production.o: \
 $(TEST_BLD)/boot_layout_ram_core_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/ram_core.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/ram_core.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT_LAYOUT_HOST_CFLAGS) \
 	  -DAARCH64_BOOT_BLOCK_BASE=0x02000000 -c $< -o $@
@@ -1295,7 +1295,7 @@ test-aarch64-boot-layout: $(TEST_BLD)/test_aarch64_boot_layout.elf
 
 # x86_64 ASLR mmap_base tests
 ASLR_MMAP_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                         -I$(TESTS_DIR)/kernel/include \
+                         $(KERNEL_INC) \
                          -include $(TEST_MOCK)/lifecycle/lifecycle_runtime.h \
                          -I$(TEST_MOCK) -I$(TEST_INC) \
                          -I$(TEST_MOCK)/lifecycle
@@ -1333,7 +1333,7 @@ $(TEST_BLD)/test_x86_aslr_mmap.elf: $(TEST_BLD)/test_x86_aslr_mmap.o \
 $(TEST_BLD)/aarch64_dtb_pcie_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_parse_pcie.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/fdt_address.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/fdt_address.h \
 		$(TESTS_DIR)/kernel/include/arch/pci.h \
 		$(TESTS_DIR)/kernel/include/log/log.h
 	@mkdir -p $(TEST_BLD)
@@ -1356,10 +1356,10 @@ $(TEST_BLD)/aarch64_pcie_production.o: \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_direct_map.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/uefi_memory_map.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/handoff_layout.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/uefi_memory_map.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/handoff_layout.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h \
 		$(TESTS_DIR)/kernel/include/memory/pmm.h \
 		$(TESTS_DIR)/kernel/include/log/log.h
 	@mkdir -p $(TEST_BLD)
@@ -1421,7 +1421,7 @@ LINK_GROUP_user-resident := $(TEST_BLD)/user_resident_production.o
 # ── Shared backing installation & cross-mm invalidation (User VM 1 Task 5) ──
 X86_BACKING_RES_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
 	-DOS01_HOST_SPINLOCK_T_PROVIDED \
-	-I$(TESTS_DIR)/kernel/include \
+	$(KERNEL_INC) \
 	-include $(TEST_MOCK)/backing_inval/x86_backing_runtime.h \
 	-I$(TEST_MOCK) -I$(TEST_INC) -I$(TEST_MOCK)/backing_inval
 
@@ -1543,7 +1543,7 @@ LINK_GROUP_user-stack-writer := $(TEST_BLD)/user_stack_production.o
 # mm_t, which the force-included runtime header provides; the page-table
 # TUs compile against the real headers with ARCH_PAGE_OFFSET=0.
 X86_USTACK_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                          -I$(TESTS_DIR)/kernel/include \
+                          $(KERNEL_INC) \
                           -include $(TEST_MOCK)/x86_user_stack/x86_user_stack_runtime.h \
                           -I$(TEST_MOCK) -I$(TEST_INC) \
                           -DARCH_PAGE_OFFSET=0

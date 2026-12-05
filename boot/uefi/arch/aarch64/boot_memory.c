@@ -1,6 +1,6 @@
 #include "loader.h"
-#include "../../../../kernel/include/core/bootinfo.h"
-#include "../../../../kernel/include/arch/aarch64/uefi_memory_map.h"
+#include <core/bootinfo.h>
+#include <arch/aarch64/uefi_memory_map.h>
 
 #define AARCH64_RPI5_FW_DTB_BASE  UINT64_C(0x1f0000)
 #define AARCH64_RPI5_FW_DTB_END   UINT64_C(0x210000)

@@ -168,7 +168,7 @@ int main(void)
     runner.write_text(source)
     executable = tmp / "benchmark_runner"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
-                    "-Werror", "-I.", "-Ikernel/include", "-Ilibc/include", str(runner),
+                    "-Werror", "-I.", "-Ikernel/include", "-Ishared/include", "-Ilibc/include", str(runner),
                     "-o", str(executable)], cwd=ROOT, check=True)
     subprocess.run([str(executable)], check=True)
 
@@ -425,7 +425,7 @@ int main(void)
     runner.write_text(source)
     executable = tmp / "boot_runner"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
-                    "-Werror", "-Ikernel/include",
+                    "-Werror", "-Ikernel/include", "-Ishared/include",
                     "kernel/arch/aarch64/smp/smp_boot_core.c", str(runner),
                     "-o", str(executable)], cwd=ROOT, check=True)
     subprocess.run([str(executable)], check=True)
@@ -781,7 +781,7 @@ _Static_assert(AARCH64_BOOT_ONLINE_OFFSET == 32, "assembly ACK offset");
 _Static_assert(AARCH64_BOOT_GO_OFFSET == 36, "assembly command offset");
 '''
     subprocess.run([clang, "--target=aarch64-none-elf", "-ffreestanding",
-                    "-Wall", "-Wextra", "-Werror", "-Ikernel/include",
+                    "-Wall", "-Wextra", "-Werror", "-Ikernel/include", "-Ishared/include",
                     "-Ikernel/arch/aarch64", "-x", "c", "-c", "-",
                     "-o", str(tmp / "layout.o")], input=source, text=True,
                    cwd=ROOT, check=True)
@@ -791,7 +791,7 @@ def generate_linker_script(out_path):
     """Mirror kernel/Makefile's linker.generated.ld rule exactly: same
     preprocessor flags, same -I, same layout -D (default values)."""
     subprocess.run([os.environ.get("CLANG", "clang"), "-E", "-P", "-undef",
-                    "-nostdinc", "-x", "c", "-I", "kernel/include",
+                    "-nostdinc", "-x", "c", "-I", "kernel/include", "-I", "shared/include",
                     "kernel/arch/aarch64/linker.ld", "-o", str(out_path)],
                    cwd=ROOT, check=True)
 

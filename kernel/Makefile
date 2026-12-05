@@ -182,6 +182,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    random/random.c \
                    ../libc/random/chacha20.c \
                    ../runtime/builtins/udivti3.c \
+                   ../shared/src/acpi_parse.c \
                    selftest/selftest.c \
                    selftest/result.c \
                    selftest/test_slab_selftest.c \
@@ -497,7 +498,7 @@ endif
 KERNEL_OBJECTS := $(C_OBJECTS) $(ASM_OBJECTS) $(KERNEL_EXTRA_OBJECTS)
 
 # ── Flags ──────────────────────────────────────────────────
-ALL_CFLAGS   := $(CFLAGS) $(ARCH_CFLAGS)   -I$(KERNEL_HEADERS)
+ALL_CFLAGS   := $(CFLAGS) $(ARCH_CFLAGS)   -I$(KERNEL_HEADERS) -I$(CURDIR)/../shared/include
 ifeq ($(ARCH),x86_64)
 # The kernel consumes libc headers (<string.h>, <stdlib.h>, ...) through
 # the STABLE $(SYSROOT) symlink, not a resolved generation path: -isystem
@@ -909,9 +910,9 @@ $(AARCH64_LINKER_CFG_STAMP): LINKER_CFG_STAMP_FORCE
 	@mkdir -p $(dir $@)
 	@printf '%s\n' 'base=$(AARCH64_BOOT_BLOCK_BASE)' > $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
-$(LINKER_SCRIPT): $(ARCHDIR)/linker.ld include/arch/aarch64/boot_layout.h $(AARCH64_LINKER_CFG_STAMP)
+$(LINKER_SCRIPT): $(ARCHDIR)/linker.ld ../shared/include/arch/aarch64/boot_layout.h $(AARCH64_LINKER_CFG_STAMP)
 	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) -E -P -undef -nostdinc -x c -I$(CURDIR)/include $(AARCH64_LAYOUT_CFLAGS) $< -o $@.new
+	$(EFFECTIVE_CC) -E -P -undef -nostdinc -x c -I$(CURDIR)/include -I$(CURDIR)/../shared/include $(AARCH64_LAYOUT_CFLAGS) $< -o $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
 else
 LINKER_SCRIPT := $(ARCHDIR)/$(ARCH_LINKER)
@@ -1529,6 +1530,7 @@ install-headers:
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include
 	cp -R --preserve=timestamps include/. $(INSTALL_ROOT)/usr/include/.
+	cp -R --preserve=timestamps ../shared/include/. $(INSTALL_ROOT)/usr/include/.
 	@# kernel/include/errno.h is resolved by the kernel build through its own
 	@# -Iinclude; in the SHARED sysroot, errno.h is owned by libc (userspace
 	@# ABI). Exclude it from the staged kernel headers so the generation

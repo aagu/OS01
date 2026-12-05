@@ -16,11 +16,11 @@ $(TEST_BLD)/test_terminal_core.elf: $(TEST_BLD)/test_terminal_core.o $(TEST_BLD)
 # Terminal render test — compiles REAL user/terminal/terminal_render.c + terminal_core.c + libgfx
 $(TEST_BLD)/terminal_render.o: $(TESTS_DIR)/user/terminal/terminal_render.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -c $< -o $@
 
 $(TEST_BLD)/test_terminal_render.o: $(TEST_CASES)/test_terminal_render.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include -DREPO_ROOT=\"$(TESTS_DIR)\" -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -DREPO_ROOT=\"$(TESTS_DIR)\" -c $< -o $@
 
 $(TEST_BLD)/test_terminal_render.elf: $(TEST_BLD)/test_terminal_render.o \
 		$(TEST_BLD)/terminal_render.o \

@@ -17,7 +17,7 @@ HOST_CXX     := $(if $(strip $(COMPILER_LAUNCHER)),$(strip $(COMPILER_LAUNCHER))
 # table (the libc api group checks the C linkage of the declarations).
 NM_TOOL ?= $(shell command -v nm 2>/dev/null || command -v llvm-nm 2>/dev/null)
 
-KERNEL_INC := -I$(TESTS_DIR)/kernel/include
+KERNEL_INC := -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include
 LIBC_INC_DIR := $(TESTS_DIR)/libc/include
 LIBC_INC := -I$(LIBC_INC_DIR)
 FRAMEWORK_INC := -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h

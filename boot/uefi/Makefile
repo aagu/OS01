@@ -44,17 +44,17 @@ SRCS := $(ROOT)/boot/uefi/main.c \
         $(ROOT)/boot/uefi/arch/aarch64/fdt_early.c \
         $(ROOT)/boot/uefi/arch/aarch64/acpi_early.c \
         $(ROOT)/boot/uefi/arch/aarch64/rp1_pci.c \
-        $(ROOT)/kernel/arch/aarch64/platform/acpi_parse.c \
+        $(ROOT)/shared/src/acpi_parse.c \
         $(ROOT)/boot/uefi/arch/aarch64/handoff.S
 # LMA Task 2: the boot block base travels into the posix-uefi compile
 # via the environment CFLAGS contract. The inner make cannot see a
 # command-line flag change, so the .aarch64_layout_cfg key below
 # (cmp-guarded, deletes the inner objects on change) is what actually
 # invalidates the app objects and the EFI.
-UEFI_LAYOUT_HEADERS := $(ROOT)/kernel/include/arch/aarch64/boot_layout.h \
-                       $(ROOT)/kernel/include/arch/aarch64/handoff_layout.h \
-                       $(ROOT)/kernel/include/arch/aarch64/fdt_address.h \
-                       $(ROOT)/kernel/include/arch/aarch64/uefi_memory_map.h \
+UEFI_LAYOUT_HEADERS := $(ROOT)/shared/include/arch/aarch64/boot_layout.h \
+                       $(ROOT)/shared/include/arch/aarch64/handoff_layout.h \
+                       $(ROOT)/shared/include/arch/aarch64/fdt_address.h \
+                       $(ROOT)/shared/include/arch/aarch64/uefi_memory_map.h \
                        $(ROOT)/boot/uefi/arch/aarch64/loader.h \
                        $(ROOT)/boot/uefi/arch/aarch64/rp1_pci.h
 override UEFI_RUNTIME_CFLAGS += $(AARCH64_LAYOUT_CFLAGS)
@@ -81,7 +81,7 @@ endif
 # /usr/include/x86_64-linux-gnu/bits/ — a path clang does not search —
 # so the build dies with "bits/libc-header-start.h file not found" unless
 # OS01's freestanding headers are searched first.
-UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(ROOT)/libc/include
+UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(ROOT)/libc/include -I$(ROOT)/shared/include
 UEFI_RUNTIME_MAKE ?= $(MAKE) OUTDIR=
 
 # ── UEFI Clang/COFF contract (spec §6) ────────────────────────
@@ -152,7 +152,7 @@ endif
 $(OUTDIR)/$(TARGET): $(SRCS) $(ROOT)/boot/uefi/arch/arch.h \
 		$(ROOT)/boot/uefi/boot_config.h \
 		$(ROOT)/boot/uefi/boot_device.h \
-		$(ROOT)/kernel/include/core/bootinfo.h \
+		$(ROOT)/shared/include/core/bootinfo.h \
 		$(UEFI_LAYOUT_HEADERS) \
 		$(AARCH64_LAYOUT_KEY) \
 		$(UEFI_RUNTIME_STAMP)

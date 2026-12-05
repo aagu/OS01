@@ -21,6 +21,13 @@
       "policy_ref": "docs/superpowers/plans/2026-11-20-user-context-facade.md",
       "owner": "sched/arch",
       "notes": "The context facade spans the assembler/C boundary: arch_task_prepare_user_entry callers and the ARCH_CONTEXT_RESTORE_FRAME layout are pinned across translation units, which no single compile or link can prove."
+    },
+    {
+      "path": "qemutests/boot_boundary_audit.py",
+      "reason_class": "structural-invariant",
+      "policy_ref": "docs/arch/cross-boundary-symbols.md §2.5 (boot must not reference kernel/)",
+      "owner": "boot/arch",
+      "notes": "Negative global boundary constraint: boot/ must never include kernel/ headers or compile kernel/ sources; shared boot-kernel ABI belongs in shared/."
     }
   ]
 }

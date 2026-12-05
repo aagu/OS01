@@ -508,7 +508,7 @@ test-usb-msc: $(TEST_BLD)/test_usb_msc.elf
 # UEFI boot device path parser
 $(TEST_BLD)/uefi_boot_device.o: $(TESTS_DIR)/boot/uefi/boot_device.c \
     $(TESTS_DIR)/boot/uefi/boot_device.h \
-    $(TESTS_DIR)/kernel/include/core/bootinfo.h
+    $(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
@@ -640,7 +640,7 @@ $(TEST_BLD)/rp1_pcie_hw_production.o: \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_xhci.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_mmio.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
@@ -658,10 +658,10 @@ test-aarch64-rp1-topology: $(TEST_BLD)/test_aarch64_rp1_topology.elf
 $(TEST_BLD)/q8b_xhci_resources_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_xhci_resources.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_usb_profile.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_mmio.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -DAARCH64_PCIE_HOST_TEST=1 -c $< -o $@
 
@@ -675,7 +675,7 @@ LINK_GROUP_q8b-xhci-resources := \
 $(TEST_BLD)/q8b_xhci_attach_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_xhci.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_usb_profile.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
 		$(TESTS_DIR)/kernel/include/driver/xhci.h
 	@mkdir -p $(TEST_BLD)
@@ -701,15 +701,15 @@ LINK_GROUP_q8b-xhci-attach := \
 # side into one binary (LMA Task 2).
 $(TEST_BLD)/aarch64_boot_elf_default.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/elf.c \
     $(TESTS_DIR)/boot/uefi/arch/aarch64/loader.h \
-    $(TESTS_DIR)/kernel/include/arch/aarch64/handoff_layout.h \
-    $(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h
+    $(TESTS_DIR)/shared/include/arch/aarch64/handoff_layout.h \
+    $(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
 $(TEST_BLD)/aarch64_boot_elf_alt.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/elf.c \
     $(TESTS_DIR)/boot/uefi/arch/aarch64/loader.h \
-    $(TESTS_DIR)/kernel/include/arch/aarch64/handoff_layout.h \
-    $(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h
+    $(TESTS_DIR)/shared/include/arch/aarch64/handoff_layout.h \
+    $(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) \
 	  -DAARCH64_BOOT_BLOCK_BASE=0x42000000 \
@@ -726,8 +726,8 @@ LINK_GROUP_aarch64-boot-elf := \
 $(TEST_BLD)/aarch64_fdt_early_production.o: \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/fdt_early.c \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/loader.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/handoff_layout.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_layout.h
+		$(TESTS_DIR)/shared/include/arch/aarch64/handoff_layout.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/boot_layout.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
@@ -748,8 +748,8 @@ LINK_GROUP_uefi-boot-config := $(TEST_BLD)/uefi_boot_config.o
 $(TEST_BLD)/aarch64_uefi_boot_memory.o: \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/boot_memory.c \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/loader.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/uefi_memory_map.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/arch/aarch64/uefi_memory_map.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
@@ -775,7 +775,7 @@ test-aarch64-boot-elf: $(TEST_BLD)/test_aarch64_boot_elf.elf
 $(TEST_BLD)/rp1_uefi_pci.o: \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/rp1_pci.c \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/rp1_pci.h \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) -c $< -o $@
 
@@ -795,7 +795,7 @@ $(TEST_BLD)/a64_topo_dtb_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/a64_topo_acpi_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/acpi_parse.c
+$(TEST_BLD)/a64_topo_acpi_parse.o: $(TESTS_DIR)/shared/src/acpi_parse.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 

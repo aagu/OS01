@@ -7,8 +7,8 @@
 #define UINT64_C(value) value##ULL
 #endif
 
-#include "../../kernel/include/core/bootinfo.h"
-#include "../../kernel/include/arch/aarch64/q8b_usb_profile.h"
+#include <core/bootinfo.h>
+#include <arch/aarch64/q8b_usb_profile.h>
 
 #define UEFI_DP_TYPE_MESSAGING  0x03u
 #define UEFI_DP_SUBTYPE_USB     0x05u

@@ -240,7 +240,7 @@ test_percpu_layout: $(TEST_BLD)/test_percpu_layout.elf
 
 # Process-image lifecycle test
 LIFECYCLE_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                         -I$(TESTS_DIR)/kernel/include \
+                         $(KERNEL_INC) \
                          -include $(TEST_MOCK)/lifecycle/lifecycle_runtime.h \
                          -I$(TEST_MOCK) -I$(TEST_INC) \
                          -I$(TEST_MOCK)/lifecycle
@@ -344,7 +344,7 @@ $(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lif
 
 # Fork / teardown 4 KiB ownership test
 FORK_USER_MAP_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
-                              -I$(TESTS_DIR)/kernel/include \
+                              $(KERNEL_INC) \
                               -include $(TEST_MOCK)/fork_user_map/fork_user_map_runtime.h \
                               -I$(TEST_MOCK) -I$(TEST_INC) \
                               -I$(TEST_MOCK)/fork_user_map

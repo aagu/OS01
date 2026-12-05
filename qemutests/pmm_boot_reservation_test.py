@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='os01-pmm-boot-', dir='/tmp') as td:
     cmd = [os.environ.get('HOST_CC', 'clang'), '-O2', '-DNDEBUG', '-ffunction-sections',
            '-fdata-sections', '-Wl,--gc-sections',
            '-Ihosttests/mock/pmm_boot_include', '-Ihosttests/mock/pmm_include',
-           '-Ikernel/include', '-idirafter', 'libc/include',
+           '-Ikernel/include', '-Ishared/include', '-idirafter', 'libc/include',
            'hosttests/cases/test_pmm_boot_reservation.c', 'kernel/memory/pmm.c',
            'kernel/arch/x86_64/memory/pmm_reserve.c', 'kernel/memory/pmm_boot.c',
            'kernel/memory/slab.c',

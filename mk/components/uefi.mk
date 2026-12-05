@@ -56,7 +56,7 @@ UEFI_PATCHES         := $(UEFI_PATCH_DIR)/0001-clang-int8.patch
 # dies with "bits/libc-header-start.h file not found".
 # -D__need_wchar_t makes clang's stddef.h define wchar_t (the EFI
 # efibind.h does `typedef wchar_t CHAR16;`).
-UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(OS01_ROOT)/libc/include
+UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(OS01_ROOT)/libc/include -I$(OS01_ROOT)/shared/include
 UEFI_RUNTIME_MAKE ?= $(MAKE) OUTDIR=
 UEFI_RUNTIME_ADAPTER_INPUT ?= $(OS01_ROOT)/mk/components/uefi.mk
 UEFI_RUNTIME_WRAPPER_INPUT ?= $(OS01_ROOT)/boot/uefi/Makefile
@@ -95,12 +95,12 @@ UEFI_EFI_ARTIFACT := $(BUILD_DIR)/artifacts/uefi/$(UEFI_TARGET_EFI)
 UEFI_BOOT_INPUTS := $(UEFI_BOOT_SRCS) boot/uefi/arch/arch.h \
                     boot/uefi/boot_config.h \
                     boot/uefi/boot_device.h \
-                    kernel/include/core/bootinfo.h
+                    shared/include/core/bootinfo.h
 # LMA Task 2: the AArch64 loader consumes the shared layout constants
 # through loader.h -> handoff_layout.h -> boot_layout.h, so every link
 # in that chain (plus the configured boot block value itself) re-keys
 # the runtime receipt and the EFI artifact.
-UEFI_BOOT_INPUTS += $(if $(filter aarch64,$(UEFI_ARCH_FAMILY)),kernel/include/arch/aarch64/handoff_layout.h kernel/include/arch/aarch64/boot_layout.h kernel/include/arch/aarch64/fdt_address.h kernel/include/arch/aarch64/uefi_memory_map.h boot/uefi/arch/aarch64/loader.h boot/uefi/arch/aarch64/rp1_pci.h)
+UEFI_BOOT_INPUTS += $(if $(filter aarch64,$(UEFI_ARCH_FAMILY)),shared/include/arch/aarch64/handoff_layout.h shared/include/arch/aarch64/boot_layout.h shared/include/arch/aarch64/fdt_address.h shared/include/arch/aarch64/uefi_memory_map.h boot/uefi/arch/aarch64/loader.h boot/uefi/arch/aarch64/rp1_pci.h)
 
 # ── Runtime adapter (FORCE: digest-gated, always checks) ──────────
 # ONE shell line: verify submodule initialized + HEAD == gitlink + worktree

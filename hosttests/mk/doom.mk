@@ -145,7 +145,7 @@ DOOM_VIDEO_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/user \
     -I$(TESTS_DIR)/user/common \
     -I$(TESTS_DIR)/libgfx \
-    -I$(TESTS_DIR)/kernel/include \
+    $(KERNEL_INC) \
     -iquote $(TEST_INC) -iquote $(TEST_MOCK) \
     -D'errno=(*__errno_location())' \
     -include $(TEST_INC)/gfx_client_errno.h
@@ -183,7 +183,7 @@ DOOM_INPUT_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/user \
     -I$(TESTS_DIR)/libgui/include \
     -I$(TESTS_DIR)/libgfx \
-    -I$(TESTS_DIR)/kernel/include \
+    $(KERNEL_INC) \
     -I$(DOOM_ENGINE_SRC) \
     -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE \
     -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -DOS01_DOOM \
@@ -246,7 +246,7 @@ DOOM_RUNTIME_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/user/common \
     -I$(TESTS_DIR)/libgui/include \
     -I$(TESTS_DIR)/libgfx \
-    -I$(TESTS_DIR)/kernel/include \
+    $(KERNEL_INC) \
     -I$(DOOM_ENGINE_SRC) \
     -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE \
     -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -DOS01_DOOM \

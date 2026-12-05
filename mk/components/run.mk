@@ -1791,6 +1791,7 @@ STATIC_AUDIT_TARGETS = \
   test-arch10-capacity-audit \
   test-assertion-policy \
   test-stack-canary-audit-cli \
+  test-boot-boundary \
   test-user-canary
 
 .PHONY: $(STATIC_AUDIT_TARGETS) test-static test-static-prereqs
@@ -1820,6 +1821,7 @@ STATIC_AUDIT_ARG_assertion-policy = python3 qemutests/assertion_policy_audit.py 
 # The adversarial CLI contract of the stack-canary audit: it drives the
 # audit with stub readelf/objdump binaries, so it needs no build tree.
 STATIC_AUDIT_ARG_stack-canary-audit-cli = python3 qemutests/stack_canary_audit_test.py
+STATIC_AUDIT_ARG_boot-boundary = python3 qemutests/boot_boundary_audit.py --repo-root "$(OS01_ROOT)"
 $(eval $(call _static_audit_rule,syscall-boundary,rootfs,))
 $(eval $(call _static_audit_rule,header-object-audit,rootfs,))
 $(eval $(call _static_audit_rule,stack-frame-audit,kernel,))
@@ -1829,6 +1831,7 @@ $(eval $(call _static_audit_rule,intr-dispatch-audit,rootfs,))
 $(eval $(call _static_audit_rule,arch10-capacity-audit,rootfs,))
 $(eval $(call _static_audit_rule,assertion-policy,,))
 $(eval $(call _static_audit_rule,stack-canary-audit-cli,,))
+$(eval $(call _static_audit_rule,boot-boundary,,))
 test-static-prereqs:
 	$(call require_capability,rootfs)
 	$(MAKE) --no-print-directory $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))

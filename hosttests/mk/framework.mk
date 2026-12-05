@@ -79,9 +79,9 @@ $(TEST_BLD)/test_page_table_runner.elf: $(TEST_BLD)/test_page_table_runner.o
 
 # bootinfo ABI
 $(TEST_BLD)/test_bootinfo_abi.o: $(TEST_CASES)/test_bootinfo_abi.c \
-		$(TESTS_DIR)/kernel/include/core/bootinfo.h
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/shared/include -c $< -o $@
 
 $(TEST_BLD)/test_bootinfo_abi.elf: $(TEST_BLD)/test_bootinfo_abi.o
 	$(HOST_CC) -o $@ $^
@@ -127,16 +127,16 @@ $(TEST_BLD)/x86_cpu_features_production.o: $(TESTS_DIR)/kernel/arch/x86_64/cpu/f
 		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
 		$(TESTS_DIR)/kernel/include/arch/cpuid.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
 $(TEST_BLD)/aarch64_cpu_features_production.o: $(TESTS_DIR)/kernel/arch/aarch64/cpu/features.c \
 		$(TESTS_DIR)/kernel/include/arch/cpu_features.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/cpu_features.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) -c $< -o $@
 
-LINK_CFLAGS_cpu-features = -I$(TESTS_DIR)/kernel/include $(FRAMEWORK_INC)
+LINK_CFLAGS_cpu-features = $(KERNEL_INC) $(FRAMEWORK_INC)
 LINK_GROUP_cpu-features := $(TEST_BLD)/x86_cpu_features_production.o \
                            $(TEST_BLD)/aarch64_cpu_features_production.o
 
@@ -146,13 +146,13 @@ $(TEST_BLD)/timekeeping_production.o: $(TESTS_DIR)/kernel/time/timekeeping.c \
 		$(TESTS_DIR)/kernel/include/driver/rtc.h \
 		$(TESTS_DIR)/kernel/include/arch/clocksource.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/kernel/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
-LINK_CFLAGS_timekeeping = -I$(TESTS_DIR)/kernel/include $(FRAMEWORK_INC)
+LINK_CFLAGS_timekeeping = $(KERNEL_INC) $(FRAMEWORK_INC)
 LINK_GROUP_timekeeping := $(TEST_BLD)/timekeeping_production.o
 
 # itimer pure math helpers (header-only)
-LINK_CFLAGS_itimer-math = -I$(TESTS_DIR)/kernel/include $(LIBC_INC) $(FRAMEWORK_INC)
+LINK_CFLAGS_itimer-math = $(KERNEL_INC) $(LIBC_INC) $(FRAMEWORK_INC)
 LINK_GROUP_itimer-math :=
 
 LINK_GROUP_init-backoff :=

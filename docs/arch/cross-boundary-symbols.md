@@ -90,6 +90,13 @@ OS01 现有 `docs/arch.md` 已经定义了**多 arch 抽象层**的总体模式�
 - 头注释里出现 "FROZEN, do not modify without updating both" 之类**人工同步约定**（这是违例的活证据）
 - 新增镜像时既不写「单一来源」也未写「安装机制」
 
+### 2.5 boot ↔ kernel 共享 ABI（`shared/`）
+
+**规则**：
+- 引导器（`boot/`）与内核（`kernel/`）共享的 ABI 头文件（`boot_context`、handoff/memory layout、早期固件/平台数据结构）与跨边界纯 freestanding 源码统一放在仓库顶层 **`shared/`**（`shared/include/` 与 `shared/src/`）。
+- **单向隔离**：`boot/` 仅通过 `-I$(ROOT)/shared/include` 引用 `shared/`，**禁止** `#include` 任何 `kernel/include/` 头文件或编译 `kernel/` 下的源文件。
+- 静态门禁：`make test-static` 中的 `test-boot-boundary`（`qemutests/boot_boundary_audit.py`）检查 `boot/` 下无任何 `kernel/` 引用。
+
 ---
 
 ## 3. 现状对照表（截至 2026-09-22，commit `c5e730b`）

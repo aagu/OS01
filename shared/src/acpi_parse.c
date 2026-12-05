@@ -1,4 +1,4 @@
-#include "../../../include/arch/aarch64/acpi.h"
+#include <arch/aarch64/acpi.h>
 #include <stddef.h>
 
 #define ACPI_PTR(addr) ((const uint8_t *)(__UINTPTR_TYPE__)(addr))
