@@ -1,6 +1,7 @@
 #ifndef _UAPI_TIME_H
 #define _UAPI_TIME_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Linux x86_64 time structures — must match userspace ABI exactly */
@@ -100,8 +101,10 @@ struct sigaction {
 
 /* sigframe — saved on user stack by arch_do_signal_delivery,
  * restored by SYS_sigreturn.  Matches pt_regs_t layout for the
- * GPR + iretq-frame portion; blocked is extra. */
-struct sigframe {
+ * GPR + iretq-frame portion; blocked stays at 0xc0, followed by
+ * an 8-byte pad and the 16-byte-aligned 512-byte FXSAVE64/FXRSTOR64
+ * x87/SSE state area at offset 208 (0xd0). */
+struct __attribute__((aligned(16))) sigframe {
     uint64_t r15, r14, r13, r12, r11, r10, r9, r8;  /* 0x00–0x38 */
     uint64_t rbx, rcx, rdx, rsi, rdi;               /* 0x40–0x60 */
     uint64_t rbp;                                     /* 0x68 */
@@ -111,7 +114,17 @@ struct sigframe {
     uint64_t rip, cs, rflags;                        /* 0x98, 0xa0, 0xa8 */
     uint64_t rsp, ss;                                 /* 0xb0, 0xb8 */
     uint64_t blocked;                                 /* 0xc0 — saved mask */
+    uint8_t  reserved[8];                             /* 0xc8 — 16B align pad */
+    uint8_t  fp[512];                                 /* 0xd0 — FXSAVE64 area */
 };
-/* sizeof(struct sigframe) == 200 bytes */
+_Static_assert(offsetof(struct sigframe, rax) == 0x80,
+               "sigframe.rax offset must remain 0x80");
+_Static_assert(offsetof(struct sigframe, blocked) == 0xc0,
+               "sigframe.blocked offset must remain 0xc0");
+_Static_assert(offsetof(struct sigframe, fp) == 208 &&
+               (offsetof(struct sigframe, fp) & 0xf) == 0,
+               "sigframe.fp must be 16-byte aligned at 208");
+_Static_assert(sizeof(struct sigframe) == 720,
+               "struct sigframe must be 720 bytes");
 
 #endif

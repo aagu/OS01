@@ -1,14 +1,19 @@
 #include <arch/syscall.h>
+#include <arch/x86_64/fpu.h>
 #include <arch/x86_64/hw.h>
 #include <arch/irq.h>
 #include <core/printk.h>
 #include <driver/serial.h>
 #include <intr/apic.h>
+#include <memory/slab.h>
 #include <sched/task.h>
 #include <uapi/syscall.h>
 #include <log/log.h>
 #include <memory/uaccess.h>
 #include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 int64_t arch_syscall_putchar(uint64_t ch)
 {
@@ -69,34 +74,70 @@ int64_t arch_syscall_sigreturn(void *arch_frame)
     pt_regs_t *regs = (pt_regs_t *)arch_frame;
     // regs->rsp == sigframe start in user space (handler ret pop'd
     // trampoline, then int $0x80 saved this RSP as pt_regs->rsp).
-    // Read the whole frame via VIRTUAL addresses (per-page walker)
-    // so a frame that crosses a 4KB page boundary is read correctly;
-    // the old user_va_to_phys+Phy_To_Virt only translated the start
-    // and would read junk for the second page under 4KB mappings.
-    struct sigframe frame;
-    if (!syscall_check_user_range(regs->rsp, sizeof(frame), false) ||
-        copy_from_user_ft(&frame, (void *)regs->rsp,
-                          sizeof(frame)) < 0) {
+    //
+    // Heap-allocate the 720-byte staged frame so we stay well within
+    // -Wframe-larger-than=512, and align up to 16 bytes so frame->fp
+    // (offset 208, 16-aligned) satisfies FXRSTOR64's 16-byte requirement
+    // regardless of allocator alignment.
+    void *frame_raw = kmalloc(sizeof(struct sigframe) + 16u);
+    if (!frame_raw)
+        return -ENOMEM;
+    struct sigframe *frame =
+        (struct sigframe *)(((uintptr_t)frame_raw + 15u) & ~(uintptr_t)15u);
+
+    // Two-stage copy (mirrors aarch64): read the 200-byte GPR + iretq +
+    // blocked prefix first so a forged short frame with kernel CS still
+    // fails the ring-3 validation guard with -EINVAL instead of hitting
+    // -EFAULT on the FP tail.  Nothing is restored until both copies
+    // succeed (no partial restore).
+    const size_t gpr_len = offsetof(struct sigframe, reserved);
+    if (!syscall_check_user_range(regs->rsp, gpr_len, false) ||
+        copy_from_user_ft(frame, (void *)regs->rsp, gpr_len) < 0) {
+        kfree(frame_raw);
         return -EFAULT;  // other regs untouched
     }
 
     // Validate sigframe: iretq CS must be ring-3
-    if ((frame.cs & 3) != 3) return -EINVAL;
+    if ((frame->cs & 3) != 3) {
+        kfree(frame_raw);
+        return -EINVAL;
+    }
 
-    // Restore blocked mask
-    current->blocked = frame.blocked;
+    // Probe hardware MXCSR_MASK once using the private aligned fp buffer
+    // before copying user FP bytes into it.
+    uint32_t mxcsr_mask = x86_fpu_probe_mxcsr_mask(frame->fp);
 
-    // Restore all GPRs (from kernel-stack frame only)
-    regs->r15=frame.r15; regs->r14=frame.r14; regs->r13=frame.r13;
-    regs->r12=frame.r12; regs->r11=frame.r11; regs->r10=frame.r10;
-    regs->r9=frame.r9;   regs->r8=frame.r8;
-    regs->rbx=frame.rbx; regs->rcx=frame.rcx; regs->rdx=frame.rdx;
-    regs->rsi=frame.rsi; regs->rdi=frame.rdi; regs->rbp=frame.rbp;
-    regs->ds=frame.ds;   regs->es=frame.es;    regs->rax=frame.rax;
+    const uint64_t fp_uaddr = regs->rsp + offsetof(struct sigframe, fp);
+    if (!syscall_check_user_range(fp_uaddr, sizeof(frame->fp), false) ||
+        copy_from_user_ft(frame->fp, (void *)fp_uaddr,
+                          sizeof(frame->fp)) < 0) {
+        kfree(frame_raw);
+        return -EFAULT;  // no partial restore
+    }
+
+    // Mask out reserved MXCSR bits so forged user frames cannot #GP fxrstor64.
+    x86_fpu_sanitize_mxcsr(frame->fp, mxcsr_mask);
+
+    // Restore blocked mask (SIGKILL and SIGSTOP can never be blocked)
+    current->blocked = (int64_t)((uint64_t)frame->blocked &
+                                 ~((1ULL << (SIGKILL - 1)) |
+                                   (1ULL << (SIGSTOP - 1))));
+
+    // Restore all GPRs (from kernel heap frame only)
+    regs->r15 = frame->r15; regs->r14 = frame->r14; regs->r13 = frame->r13;
+    regs->r12 = frame->r12; regs->r11 = frame->r11; regs->r10 = frame->r10;
+    regs->r9  = frame->r9;  regs->r8  = frame->r8;
+    regs->rbx = frame->rbx; regs->rcx = frame->rcx; regs->rdx = frame->rdx;
+    regs->rsi = frame->rsi; regs->rdi = frame->rdi; regs->rbp = frame->rbp;
+    regs->ds  = frame->ds;  regs->es  = frame->es;  regs->rax = frame->rax;
 
     // Restore iretq frame → RESTORE_ALL → iretq to original context
-    regs->rip=frame.rip; regs->cs=frame.cs; regs->rflags=frame.rflags;
-    regs->rsp=frame.rsp; regs->ss=frame.ss;
+    regs->rip = frame->rip; regs->cs  = frame->cs;  regs->rflags = frame->rflags;
+    regs->rsp = frame->rsp; regs->ss  = frame->ss;
+
+    // Restore x87/SSE state from the sanitized FXSAVE area
+    x86_fpu_restore(frame->fp);
+    kfree(frame_raw);
 
     // Pending signals are delivered by the entry adapter after restoration.
     return 0;

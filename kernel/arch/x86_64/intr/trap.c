@@ -1,4 +1,5 @@
 #include <arch/x86_64/trap.h>
+#include <arch/x86_64/fpu.h>
 #include <arch/irq.h>
 #include <arch/x86_64/gate.h>
 #include <arch/x86_64/hw.h>
@@ -1006,39 +1007,57 @@ int arch_do_signal_delivery(pt_regs_t *regs)
             return 1;  // unreachable
         }
 
-        // 1. Build sigframe on kernel stack
-        struct sigframe frame;
-        memset(&frame, 0, sizeof(frame));
-        frame.r15=regs->r15; frame.r14=regs->r14; frame.r13=regs->r13;
-        frame.r12=regs->r12; frame.r11=regs->r11; frame.r10=regs->r10;
-        frame.r9=regs->r9;   frame.r8=regs->r8;
-        frame.rbx=regs->rbx; frame.rcx=regs->rcx; frame.rdx=regs->rdx;
-        frame.rsi=regs->rsi; frame.rdi=regs->rdi; frame.rbp=regs->rbp;
-        frame.ds=regs->ds;   frame.es=regs->es;   frame.rax=regs->rax;
-        frame.rip=regs->rip; frame.cs=regs->cs;   frame.rflags=regs->rflags;
-        frame.rsp=regs->rsp; frame.ss=regs->ss;
-        frame.blocked = current->blocked;
-
-        // 2. Compute aligned user RSP (SysV ABI: RSP%16==8 after iretq)
-        size_t total = sizeof(frame) + 8;  // 200 + 8 = 208
+        // 1. Compute aligned user RSP (SysV ABI: RSP%16==8 after iretq,
+        //    so sigframe at new_rsp+8 and sigframe.fp at new_rsp+216 are
+        //    both 16-byte aligned).
+        size_t total = sizeof(struct sigframe) + 8;  // 720 + 8 = 728
         uint64_t new_rsp = ((regs->rsp - total - 8) & ~15UL) + 8;
 
-        // 3. Fast-reject + authoritative write via user VIRTUAL addresses.
+        // 2. Fast-reject before allocating the staged frame.
+        if (!syscall_check_user_range(new_rsp, total, true))
+            continue;   // keep pending, retry
+
+        // 3. Build sigframe on heap: 720 bytes would exceed the kernel's
+        //    -Wframe-larger-than=512 stack budget.  Align up to 16 bytes
+        //    so frame->fp (offset 208) satisfies FXSAVE64 alignment, and
+        //    zero first so reserved[8] and unwritten FXSAVE tail bytes
+        //    never leak stale heap contents to user space.
+        void *frame_raw = kmalloc(sizeof(struct sigframe) + 16u);
+        if (!frame_raw)
+            continue;   // transient shortage — keep pending, retry
+        struct sigframe *frame =
+            (struct sigframe *)(((uintptr_t)frame_raw + 15u) & ~(uintptr_t)15u);
+        memset(frame, 0, sizeof(*frame));
+        frame->r15 = regs->r15; frame->r14 = regs->r14; frame->r13 = regs->r13;
+        frame->r12 = regs->r12; frame->r11 = regs->r11; frame->r10 = regs->r10;
+        frame->r9  = regs->r9;  frame->r8  = regs->r8;
+        frame->rbx = regs->rbx; frame->rcx = regs->rcx; frame->rdx = regs->rdx;
+        frame->rsi = regs->rsi; frame->rdi = regs->rdi; frame->rbp = regs->rbp;
+        frame->ds  = regs->ds;  frame->es  = regs->es;  frame->rax = regs->rax;
+        frame->rip = regs->rip; frame->cs  = regs->cs;  frame->rflags = regs->rflags;
+        frame->rsp = regs->rsp; frame->ss  = regs->ss;
+        frame->blocked = current->blocked;
+        // Stash the interrupted task's live x87/SSE state (the kernel never
+        // uses FPU/SSE, so the hardware registers still belong to current).
+        x86_fpu_save(frame->fp);
+
+        // 4. Authoritative write via user VIRTUAL addresses.
         //    copy_to_user_ft walks pgd per page, so a write that crosses
-        //    a 4KB page boundary lands in the correct second page (the
-        //    old Phy_To_Virt+memcpy translated only the start address and
-        //    would corrupt the wrong physical page for 4KB mappings).
+        //    a 4KB page boundary lands in the correct second page.
         //    If either copy fails the signal stays pending and regs are
         //    untouched — the next return-to-userspace retries with a
         //    possibly fixed user stack.
-        if (!syscall_check_user_range(new_rsp, total, true))
-            continue;   // keep pending, retry
         uint64_t tramp = restorer;
-        if (copy_to_user_ft((void *)new_rsp, &tramp, 8) < 0)
+        if (copy_to_user_ft((void *)new_rsp, &tramp, 8) < 0) {
+            kfree(frame_raw);
             continue;   // keep pending — do NOT touch regs
-        if (copy_to_user_ft((void *)(new_rsp + 8), &frame,
-                            sizeof(frame)) < 0)
+        }
+        if (copy_to_user_ft((void *)(new_rsp + 8), frame,
+                            sizeof(*frame)) < 0) {
+            kfree(frame_raw);
             continue;   // keep pending — do NOT touch regs
+        }
+        kfree(frame_raw);
 
         // 4. Rewrite pt_regs → RESTORE_ALL → iretq → handler
         regs->rdi = sig;
