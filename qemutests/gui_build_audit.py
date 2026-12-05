@@ -2620,6 +2620,9 @@ def _compiler_dependency_view(
                     obj = _object_for_source(obj_root, src)
                     if obj is not None:
                         out.add(obj)
+                        pic_obj = obj.with_name(f"{obj.stem}.pic.o")
+                        if pic_obj.is_file():
+                            out.add(_normalise_object_path(pic_obj))
                     break
             except OSError:
                 continue
