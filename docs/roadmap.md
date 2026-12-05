@@ -43,12 +43,12 @@
 
 ### aarch64 网络栈接入
 
-首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）已于 2026-12-05 闭环**，网卡双向收发仍是关键路径。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
+首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）与 1B（virtio-net MMIO 驱动）均已于 2026-12-05 闭环**，网卡双向收发取证仍是关键路径。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
 
 | 任务 | 前置 | 剩余范围与验收 |
 |------|------|----------------|
-| **1B. 实现 virtio-net MMIO** | 现有 DTB slot、MMIO 映射与 GIC | 复用 virtio-blk 的 MMIO 接入基础，补齐 MAC、RX/TX 队列、DMA 与内存屏障、失败回收和 `net_device` 注册。先用轮询验证双向收发，再接 GIC SPI、中断确认与 tcpip 唤醒。若首期只支持 modern MMIO，QEMU 显式设置 `virtio-mmio.force-legacy=off`。验收网卡与 virtio 根盘共存，以及缺网卡时正常启动。 |
-| **2. 接通启动与 socket ABI** | 1B（1A 已闭环） | 通过子系统注册在 `boot_services_prepare()` 前发布网卡。产品内核打开 `OS01_HAS_NET`，开放 13 项网络 syscall，保留精简自测变体的 syscall 契约。验收 `init` 仍为 PID 1、tcpip 线程和网卡接口上线，以及 socket 的读写、关闭、`fcntl(O_NONBLOCK)` 和 `poll` 行为。 |
+| **1B. 实现 virtio-net MMIO** ✅ **2026-12-05 闭环** | 现有 DTB slot、MMIO 映射与 GIC | 已完成：共享传输层抽取（virtio-blk 行为不变）、MAC / RX-TX split virtqueue / DMA 与内存屏障 / 失败回收、`net_device` 注册、GIC SPI 接管与中断确认、`sys_mbox_wake()` 唤醒。QEMU 侧由 `AARCH64_NET=on` 显式设置 `virtio-mmio.force-legacy=off`（默认 off）。验收已通过：网卡与 virtio 根盘共存、缺网卡时正常启动、GICv2 与 GICv3 两种控制器。双向报文收发取证留给任务 2/3。 |
+| **2. 接通启动与 socket ABI** | 1B ✅（1A ✅） | 通过子系统注册在 `boot_services_prepare()` 前发布网卡（1B 已发布 MMIO `eth0`，注册顺序由 `virtio-net-mmio` 对 `device-boot` 的依赖保证）。产品内核打开 `OS01_HAS_NET`，开放 13 项网络 syscall，保留精简自测变体的 syscall 契约。**阻塞验收项**：翻 `OS01_HAS_NET=1` 并调用 `net_lwip_start()` 后，串口必须看到 MMIO `eth0` 的 `netif` 建立与 `dhcp_start()`；`net_device_init()` 改幂等作为顺序依赖之外的可选加固。验收 `init` 仍为 PID 1、tcpip 线程和网卡接口上线，以及 socket 的读写、关闭、`fcntl(O_NONBLOCK)` 和 `poll` 行为。双向报文、IRQ 唤醒与轮询回退取证在本任务与任务 3 承接。 |
 | **3. 移植网络 E2E** | 2 | 使用 aarch64 UEFI/DTB、可写隔离镜像、`virtio-net-device`、DHCP `10.0.2.20` 和入站 `hostfwd`，复用 `/bin/nettest` 与宿主测试服务。先跑通单核全部 11 项，再重复验证双核阻塞 `poll`、`accept` 和信号打断。 |
 
 后续验收按交付范围推进。SSH 需要把 Dropbear 装入 aarch64 产品镜像、配置 `inittab` 自启和 QEMU 端口转发，并验证实际登录。RPi5 和 Dragon Q8B 真机联网分别需要对应的网卡驱动及 IRQ、DMA 验证。

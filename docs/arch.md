@@ -200,7 +200,7 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 | `OS01_HAS_VFS` | 1 | 1 | 2026-11-18 起架构中立 fs 栈接入 aarch64 产品内核 |
 | `OS01_HAS_USERSPACE` | 1 | 1 | 2026-11-19 起 aarch64 产品用户态 |
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
-| `OS01_HAS_NET` | 1 | **0** | **1A 已闭环（2026-12-05）**：aarch64 **产品内核**已纳入 lwIP 构建（`kernel/arch/aarch64/make.config:50` `ARCH_ENABLE_LWIP = $(if $(strip $(KERNEL_SELFTEST)),0,1)` + `kernel/Makefile:229-236` 网络源表），自测变体仍不编译 lwIP。门保持 0：socket fd 路径与 13 项网络 syscall 属任务 2 |
+| `OS01_HAS_NET` | 1 | **0** | **1A 已闭环（2026-12-05）**：aarch64 **产品内核**已纳入 lwIP 构建（`kernel/arch/aarch64/make.config:50` `ARCH_ENABLE_LWIP = $(if $(strip $(KERNEL_SELFTEST)),0,1)` + `kernel/Makefile:229-236` 网络源表），自测变体仍不编译 lwIP。**1B 已闭环（2026-12-05）**：产品内核含 MMIO 网卡驱动并已在 QEMU `virt` 上注册 `eth0`（需 `AARCH64_NET=on`，默认 off）。门保持 0：socket fd 路径与 13 项网络 syscall 属任务 2 |
 | `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs_register_all()`（`kernel/core/main.c:131-133`）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
 
 ### 缺口 1：网络栈接入（`OS01_HAS_NET` 0→1）
@@ -208,7 +208,7 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 三段：
 
 1. **lwIP 纳入 aarch64 profile 构建——✅ 1A 已闭环（2026-12-05）**：产品内核纳入 `kernel/net/{device,lwip,lwip_sys_arch,net,socket,sys_arch}.c`、`ipc/mbox.c`、`syscall/sys_net.c` 与 45 个 lwIP 对象（`kernel/arch/aarch64/make.config:50` + `kernel/Makefile:229-236`）；`KERNEL_SELFTEST=1` 变体仍关闭网络（`ARCH_ENABLE_LWIP=0`，无 `net/` 对象、无 lwIP 符号）。端口头 `kernel/include/net/arch/cc.h:96-98` 的 `SSIZE_MAX` 改为 `#ifndef` 守卫 + `__PTRDIFF_MAX__`，消除与 `libc/include/limits.h:35` 的宏重定义（两架构 LP64 下值同为 `0x7FFFFFFFFFFFFFFF`）。网卡驱动不在此列，见下条。
-2. **virtio-net 传输层**——现驱动是 x86 PCI legacy IO-port 传输（`kernel/driver/virtio-net.c:1-4`，内联 `inl/outl`）；aarch64 需参照 virtio-blk-mmio（`kernel/driver/virtio_blk.c` + `kernel/include/arch/virtio_mmio.h`）实现 MMIO transport，或先抽公共 virtio 设备核心再两架构分接。
+2. **virtio-net 传输层——✅ 1B 已闭环（2026-12-05）**：x86 驱动仍是 PCI legacy IO-port 传输（`kernel/driver/virtio-net.c:1-4`，内联 `inl/outl`）；aarch64 走独立的 modern virtio-mmio 驱动 `kernel/driver/virtio_net_mmio.c`（+ `kernel/include/driver/virtio_net_mmio.h`），共享传输层 `kernel/driver/virtio_mmio.c` / `kernel/include/driver/virtio_mmio.h` 由 virtio-blk 与网卡共用，virtio-blk 的可观察行为不变。当前能力：产品构建含驱动与 lwIP；QEMU `virt` 用 `make PROFILE=aarch64-clang AARCH64_NET=on run-aarch64-uefi` 选择 modern MMIO 网卡（`-global virtio-mmio.force-legacy=off` + `virtio-net-device`），默认 `off` 时 QEMU argv 逐字不变；`OS01_HAS_NET` **仍为 0**，网卡已发布 `net_device`（`eth0`），运行期协议栈（`net_lwip_start()` / `netif`）与 socket 仍未启用。GIC SPI 归属经 `<arch/virtio_mmio.h>` 的 `arch_virtio_mmio_irq_request/_release` 门面，aarch64 强实现为 `kernel/arch/aarch64/driver/virtio_mmio_irq.c`（BSP 屏蔽区内串行安装/释放）。
 3. **翻门解锁** `kernel/fs/file.c` 的 4 处 FD_SOCKET 块（`#if OS01_HAS_NET`：`:31-44` / `:182-183` / `:946-947` / `:1294-1295`）并解除 13 项 socket syscall 隐藏（`kernel/syscall/dispatch.c:140-152`）。
    `kernel/fs/poll.c:328-350` 的 FD_SOCKET 分支**无编译门**，仅因 socket syscall 隐藏而运行时不可达，无需翻门。
 
