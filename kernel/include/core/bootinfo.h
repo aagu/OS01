@@ -189,7 +189,8 @@ static inline void boot_context_init(struct boot_context *ctx)
     ctx->size = BOOT_CONTEXT_V3_SIZE;
 }
 
-static inline bool boot_context_valid(const struct boot_context *ctx)
+static inline __attribute__((always_inline)) bool boot_context_valid(
+    const struct boot_context *ctx)
 {
     if (ctx == (const struct boot_context *)0 ||
         ctx->magic != BOOT_CONTEXT_MAGIC)
