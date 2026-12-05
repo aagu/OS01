@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（v1 已闭环；原 ④「偶发 LAPIC 影子 `0xff`」已于 2026-11-30 关闭） |
 | **P2** | aarch64 适配 | 6 | 能力齐平 3（[网络栈](#aarch64-网络栈接入)（任务 1A/1B/2 已闭环，仅剩任务 3 网络 E2E）/ PCIe 二期 / E2E 套件）· 真机阻断 3 |
-| **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
+| **P2** | 架构治理 / 扩展性 | 2 | [串口与 TTY 链路微重构](#架构治理与统一驱动模型arch-9-二期--udm)（Phase 1 进行中）· ARCH-9 二期统一驱动模型（UDM-1..4 长期演进） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer`、x86_64 signal 帧 FPU 区已闭环） |
@@ -67,6 +67,18 @@
 已闭环的真机推进项（RPi5 4 核 PSCI SMP、串口 RX 中断、Cortex-A76 PAN 异常）已并入 [`changelog.md`](changelog.md#2026-11-28)。
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
+
+### 架构治理与统一驱动模型（ARCH-9 二期 / UDM）
+
+设计底账：[`串口/TTY 微重构与 UDM 设计`](superpowers/specs/2026-12-05-serial-tty-driver-model-design.md) · [`分期实施计划`](superpowers/plans/2026-12-05-serial-tty-driver-model.md) · [`driver/driver.md`](driver/driver.md#arch-9-驱动模型pci-总线--pci_driver--net_device--块层解耦)
+
+| 阶段 / 任务 | 状态 | 剩余范围与目标 | 依赖 |
+|---|---|---|---|
+| **串口与 TTY 链路微重构（Phase 1–4）** | 进行中（Phase 1） | 抽取架构中立 `uart_ops` / `serial_core.c`，拆离纯芯片驱动（`uart_ns16550` / `uart_pl011` / `uart_geni`），收敛 100 Hz 轮询与 RX 排空，解耦 `tty_write()` 对 `serial_lock` 的强绑定与 `tty/console.c` 双架构复用，补齐静态边界审计 | 无硬前置 |
+| **UDM-1 核心对象与资源模型** | 规划中 | 扩展 `kernel/device/device.h` 的 `struct device`（`bus`/`driver`/`class`/`parent`/`children`/引用计数/`struct resource[]`），抽象 `struct bus_type` 与通用 `device_boot_init()` 协调器 | ARCH-9 一期 ✅ |
+| **UDM-2 多总线并网** | 规划中 | 将现有 PCIe 适配为 `bus_type`；新增 Platform 总线（消费 DTB `compatible` + ACPI `HID`/SPCR/MCFG）、USB 总线（`usb_driver` 按 Interface Class/SubClass/Protocol 匹配）、VirtIO 总线（统一 MMIO 与 PCI 传输层） | UDM-1 |
+| **UDM-3 设备类与自动发布** | 规划中 | 规范五大设备类（`tty/serial`、`block`、`net`、`input`、`display/gfx`），由类核心统一向 `devfs` 注册节点并导出只读设备树状态，直接支撑「根设备诊断快照」 | UDM-2 · 串口/TTY 微重构 |
+| **UDM-4 动态热插拔与电源管理** | 规划中 | 基于 `device_quarantine` 演进引用计数 + `remove()` 安全拔出（USB 外设热拔出 fd 优雅降级）；沿设备树调度 `suspend()`/`resume()` 衔接 ACPI S3 | UDM-3 |
 
 ## 🖥 P3 GUI
 
