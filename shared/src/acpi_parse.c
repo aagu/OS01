@@ -3,6 +3,11 @@
 
 #define ACPI_PTR(addr) ((const uint8_t *)(__UINTPTR_TYPE__)(addr))
 
+static uint16_t acpi_rd16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
 static uint32_t acpi_rd32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -127,6 +132,53 @@ static void parse_gtdt(const uint8_t *t, uint32_t len,
     out->cntv_ppi = acpi_rd32(t + 64u);
 }
 
+static void parse_mcfg(const uint8_t *t, uint32_t len,
+                       struct aarch64_acpi_info *out)
+{
+    if (len < 44u)
+        return;
+
+    for (uint32_t off = 44u; off + 16u <= len; off += 16u) {
+        if (out->mcfg_count >= AARCH64_ACPI_MAX_MCFG_ALLOCS)
+            break;
+
+        uint64_t base_addr = acpi_rd64(t + off + 0u);
+        uint16_t segment   = acpi_rd16(t + off + 8u);
+        uint8_t  bus_start = t[off + 10u];
+        uint8_t  bus_end   = t[off + 11u];
+
+        if (base_addr == 0u || (base_addr & UINT64_C(0xFFF)) != 0u)
+            continue;
+        if (bus_start > bus_end)
+            continue;
+
+        uint64_t bus_start_off = (uint64_t)bus_start << 20;
+        if (base_addr > UINT64_MAX - bus_start_off)
+            continue;
+
+        uint64_t eff_base = base_addr + bus_start_off;
+        uint64_t active_size = ((uint64_t)(bus_end - bus_start) + UINT64_C(1)) << 20;
+        if (eff_base > UINT64_MAX - active_size)
+            continue;
+
+        bool dup = false;
+        for (uint32_t i = 0; i < out->mcfg_count; i++) {
+            if (out->mcfg[i].segment == segment) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup)
+            continue;
+
+        out->mcfg[out->mcfg_count].base_addr = base_addr;
+        out->mcfg[out->mcfg_count].segment   = segment;
+        out->mcfg[out->mcfg_count].bus_start = bus_start;
+        out->mcfg[out->mcfg_count].bus_end   = bus_end;
+        out->mcfg_count++;
+    }
+}
+
 int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
                        struct aarch64_acpi_info *out,
                        uint64_t *cpu_mpidr, uint32_t cpu_mpidr_capacity)
@@ -162,6 +214,7 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
     if (xsdt_len < 36u || !acpi_range_ok(xsdt_phys, xsdt_len, max_phys))
         return -1;
 
+    bool seen_mcfg = false;
     for (uint32_t off = 36u; off + 8u <= xsdt_len; off += 8u) {
         uint64_t tp = acpi_rd64(xsdt + off);
         if (!acpi_range_ok(tp, 36u, max_phys))
@@ -177,6 +230,10 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
                 return -1;
         } else if (acpi_sig_eq(t, "GTDT"))
             parse_gtdt(t, tl, out);
+        else if (!seen_mcfg && acpi_sig_eq(t, "MCFG") && tl >= 44u) {
+            parse_mcfg(t, tl, out);
+            seen_mcfg = true;
+        }
     }
 
     return 0;

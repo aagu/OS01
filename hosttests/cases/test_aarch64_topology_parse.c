@@ -86,6 +86,12 @@ int aarch64_acpi_pack_handoff(uint64_t rsdp_phys, void *dst_buf,
                               struct aarch64_acpi_info *out);
 
 /* ── ACPI fixture builder ── */
+static void wr16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
 static void wr32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -102,10 +108,11 @@ static void wr64(uint8_t *p, uint64_t v)
 
 struct acpi_fixture {
     uint8_t rsdp[36];
-    uint8_t xsdt[64];
+    uint8_t xsdt[128];
     uint8_t spcr[80];
     uint8_t gtdt[96];
     uint8_t madt[8192];
+    uint8_t mcfg[3][256];
 };
 
 static uint64_t build_acpi_fixture(struct acpi_fixture *fx,
@@ -167,6 +174,34 @@ static uint64_t build_acpi_fixture(struct acpi_fixture *fx,
     wr64(fx->rsdp + 24, (uint64_t)(uintptr_t)fx->xsdt);
 
     return (uint64_t)(uintptr_t)fx->rsdp;
+}
+
+static void mcfg_init_table(uint8_t *tbl, uint32_t len)
+{
+    memset(tbl, 0, 256u);
+    memcpy(tbl, "MCFG", 4);
+    wr32(tbl + 4, len);
+}
+
+static void mcfg_write_entry(uint8_t *tbl, uint32_t index, uint64_t base_addr,
+                             uint16_t segment, uint8_t bus_start, uint8_t bus_end)
+{
+    uint32_t off = 44u + index * 16u;
+    wr64(tbl + off + 0u, base_addr);
+    wr16(tbl + off + 8u, segment);
+    tbl[off + 10u] = bus_start;
+    tbl[off + 11u] = bus_end;
+    wr32(tbl + off + 12u, 0u);
+}
+
+static void xsdt_append_table(struct acpi_fixture *fx, const uint8_t *tbl)
+{
+    uint32_t xsdt_len = (uint32_t)fx->xsdt[4] |
+                        ((uint32_t)fx->xsdt[5] << 8) |
+                        ((uint32_t)fx->xsdt[6] << 16) |
+                        ((uint32_t)fx->xsdt[7] << 24);
+    wr64(fx->xsdt + xsdt_len, (uint64_t)(uintptr_t)tbl);
+    wr32(fx->xsdt + 4, xsdt_len + 8u);
 }
 
 /* ── Minimal DTB builder ── */
@@ -478,6 +513,109 @@ static void test_dtb_65_cpus_and_dup_reject(void)
     free(blob);
 }
 
+static void test_acpi_parse_mcfg_basic_and_bus_start_nonzero(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_true(fx != NULL);
+    uint64_t mpidrs[2] = { 0x00, 0x01 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    mcfg_init_table(fx->mcfg[0], 44u + 2u * 16u);
+    mcfg_write_entry(fx->mcfg[0], 0u, UINT64_C(0x40000000), 0u, 0u, 7u);
+    mcfg_write_entry(fx->mcfg[0], 1u, UINT64_C(0x50000000), 2u, 4u, 15u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+
+    struct aarch64_acpi_info info;
+    uint64_t parsed[2] = {0};
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, parsed, 2u));
+    assert_eq(2u, info.mcfg_count);
+    assert_eq(UINT64_C(0x40000000), info.mcfg[0].base_addr);
+    assert_eq(0u, info.mcfg[0].segment);
+    assert_eq(0u, info.mcfg[0].bus_start);
+    assert_eq(7u, info.mcfg[0].bus_end);
+    assert_eq(UINT64_C(0x50000000), info.mcfg[1].base_addr);
+    assert_eq(2u, info.mcfg[1].segment);
+    assert_eq(4u, info.mcfg[1].bus_start);
+    assert_eq(15u, info.mcfg[1].bus_end);
+
+    free(fx);
+}
+
+static void test_acpi_parse_mcfg_validation_and_limits(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_true(fx != NULL);
+    uint64_t mpidrs[2] = { 0x00, 0x01 };
+    uint64_t rsdp;
+    struct aarch64_acpi_info info;
+
+    /* 1. Short MCFG header (len = 40) -> returns 0 with mcfg_count == 0 */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 40u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
+    assert_eq(0u, info.mcfg_count);
+
+    /* 2. Non-16B aligned tail (len = 44 + 16 + 8) -> parses first entry only */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 44u + 16u + 8u);
+    mcfg_write_entry(fx->mcfg[0], 0u, UINT64_C(0x40000000), 1u, 0u, 3u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
+    assert_eq(1u, info.mcfg_count);
+    assert_eq(1u, info.mcfg[0].segment);
+
+    /* 3 & 4 & 5. Invalid entries, 3 overflow paths, and duplicate segment */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 44u + 9u * 16u);
+    mcfg_write_entry(fx->mcfg[0], 0u, 0ULL, 0u, 0u, 1u);                        /* base == 0 */
+    mcfg_write_entry(fx->mcfg[0], 1u, UINT64_C(0x40000100), 0u, 0u, 1u);       /* unaligned */
+    mcfg_write_entry(fx->mcfg[0], 2u, UINT64_C(0x40000000), 0u, 5u, 2u);       /* bus_start > bus_end */
+    mcfg_write_entry(fx->mcfg[0], 3u, UINT64_MAX - 0xFFFULL, 0u, 1u, 1u);      /* base + bus_start_off overflow */
+    mcfg_write_entry(fx->mcfg[0], 4u, UINT64_C(0xFFFFFFFFFF000000), 0u, 0u, 31u); /* eff_base + active_size overflow (bus_start==0) */
+    mcfg_write_entry(fx->mcfg[0], 5u, UINT64_C(0xFFFFFFFFFE000000), 0u, 1u, 32u); /* eff_base + active_size overflow (bus_start>0) */
+    mcfg_write_entry(fx->mcfg[0], 6u, UINT64_C(0x60000000), 3u, 0u, 3u);       /* valid seg 3 */
+    mcfg_write_entry(fx->mcfg[0], 7u, UINT64_C(0x70000000), 3u, 4u, 7u);       /* dup seg 3 -> skip */
+    mcfg_write_entry(fx->mcfg[0], 8u, UINT64_C(0x80000000), 4u, 0u, 1u);       /* valid seg 4 */
+    xsdt_append_table(fx, fx->mcfg[0]);
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
+    assert_eq(2u, info.mcfg_count);
+    assert_eq(3u, info.mcfg[0].segment);
+    assert_eq(UINT64_C(0x60000000), info.mcfg[0].base_addr);
+    assert_eq(4u, info.mcfg[1].segment);
+    assert_eq(UINT64_C(0x80000000), info.mcfg[1].base_addr);
+
+    /* 6. Multiple MCFG tables: skip short mcfg[0], take mcfg[1], ignore mcfg[2] */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 40u);
+    mcfg_init_table(fx->mcfg[1], 44u + 16u);
+    mcfg_write_entry(fx->mcfg[1], 0u, UINT64_C(0x90000000), 5u, 0u, 1u);
+    mcfg_init_table(fx->mcfg[2], 44u + 16u);
+    mcfg_write_entry(fx->mcfg[2], 0u, UINT64_C(0xA0000000), 6u, 0u, 1u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+    xsdt_append_table(fx, fx->mcfg[1]);
+    xsdt_append_table(fx, fx->mcfg[2]);
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
+    assert_eq(1u, info.mcfg_count);
+    assert_eq(5u, info.mcfg[0].segment);
+
+    /* 7. Capacity truncation at AARCH64_ACPI_MAX_MCFG_ALLOCS (8) */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 44u + 10u * 16u);
+    for (uint16_t i = 0; i < 10u; i++) {
+        mcfg_write_entry(fx->mcfg[0], i,
+                         UINT64_C(0x40000000) + ((uint64_t)i << 24),
+                         i, 0u, 1u);
+    }
+    xsdt_append_table(fx, fx->mcfg[0]);
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
+    assert_eq((uint32_t)AARCH64_ACPI_MAX_MCFG_ALLOCS, info.mcfg_count);
+    assert_eq(0u, info.mcfg[0].segment);
+    assert_eq(7u, info.mcfg[7].segment);
+
+    free(fx);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
@@ -485,6 +623,8 @@ int main(void)
     test_acpi_parse_ignores_garbage_caller_state();
     test_acpi_platform_entry_and_gate();
     test_dtb_65_cpus_and_dup_reject();
+    test_acpi_parse_mcfg_basic_and_bus_start_nonzero();
+    test_acpi_parse_mcfg_validation_and_limits();
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_aarch64_topology_parse",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

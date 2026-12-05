@@ -8,6 +8,14 @@
 #define AARCH64_ACPI_SPCR_IFACE_SBSA      0x0Eu
 #define AARCH64_ACPI_SPCR_IFACE_QCOM_GENI 0x13u
 #define AARCH64_ACPI_GIC_MAX_REDIST_REGIONS 4u
+#define AARCH64_ACPI_MAX_MCFG_ALLOCS 8u
+
+struct aarch64_acpi_mcfg_alloc {
+    uint64_t base_addr; /* Raw MCFG Bus-0 ECAM physical base address (PCI Firmware Spec §4.1.2) */
+    uint16_t segment;
+    uint8_t  bus_start;
+    uint8_t  bus_end;
+};
 
 struct aarch64_acpi_gic_region {
     uint64_t base;
@@ -32,9 +40,12 @@ struct aarch64_acpi_info {
      * redistributor base (type 0x0B) — spec §3.4.3 point 1. */
     uint32_t gicr_region_count;
     struct aarch64_acpi_gic_region gicr_region[AARCH64_ACPI_GIC_MAX_REDIST_REGIONS];
+    uint32_t mcfg_count;
+    struct aarch64_acpi_mcfg_alloc mcfg[AARCH64_ACPI_MAX_MCFG_ALLOCS];
 };
 
-/* Parse ACPI 2.0 RSDP -> XSDT -> SPCR / MADT(APIC) / GTDT within [0, max_phys).
+/* Parse ACPI 2.0 RSDP -> XSDT -> SPCR / MADT(APIC) / GTDT / optional MCFG
+ * within [0, max_phys).
  * Freestanding & host-linkable. Returns 0 on success, -1 on invalid tables.
  *
  * `*out` is fully zeroed before parsing (an uninitialized caller struct is
