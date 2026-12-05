@@ -161,6 +161,12 @@ el1_irq_entry:
 restore_pt_regs:
 .globl ARCH_CONTEXT_RESTORE_FRAME
 ARCH_CONTEXT_RESTORE_FRAME:
+    /* Mask IRQ/FIQ before touching SP_EL0/ELR_EL1/SPSR_EL1; an unmasked
+     * syscall return taking an EL1 IRQ between msr elr_el1 and eret
+     * would clobber ELR_EL1 with the restore_pt_regs PC and ERET to EL0
+     * on a kernel address. ERET atomically restores PSTATE.DAIF from
+     * SPSR_EL1. */
+    msr     daifset, #3
     ldr     x1,       [sp, #PT_REGS_SP_EL0]
     msr     sp_el0, x1
     ldr     x1,       [sp, #PT_REGS_ELR_EL1]
