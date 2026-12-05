@@ -157,14 +157,14 @@ def check_relocations(readelf_bin: str, path: str, allow_none: bool,
         require(allow_none, f"{path}: unexpected zero-relocation image")
         return
     for line in text.splitlines():
-        m = re.search(r"R_X86_64_(\w+)", line)
+        m = re.search(r"R_(?:X86_64|AARCH64)_(\w+)", line)
         if m:
             require(m.group(1) in allowed,
-                    f"{path}: relocation R_X86_64_{m.group(1)} not in "
+                    f"{path}: relocation {m.group(0)} not in "
                     f"{sorted(allowed)}")
         elif re.search(r"^\s*[0-9a-f]+\s+", line) and \
                 "__" not in line:
-            # reloc row without an R_X86_64 type token: unknown kind
+            # reloc row without a known arch relocation token
             require(False, f"{path}: unrecognised relocation row: {line}")
 
 
@@ -222,7 +222,7 @@ def check_t2_dynamic_main(readelf_bin: str, path: str,
     require("GNU_HASH" not in re.sub(r"\(([^)]*)\)", r"\1", dyn_text),
             f"{path}: GNU hash must be absent (--hash-style=sysv pin)")
     rel = readelf(readelf_bin, path, "-r")
-    types = set(re.findall(r"R_X86_64_(\w+)", rel))
+    types = set(re.findall(r"R_(?:X86_64|AARCH64)_(\w+)", rel))
     if require_imports:
         if require_glob_dat:
             require("GLOB_DAT" in types,
@@ -264,7 +264,7 @@ def check_libt2(readelf_bin: str, path: str) -> None:
     rel = readelf(readelf_bin, path, "-r")
     relative_offsets = []
     for line in rel.splitlines():
-        m = re.match(r"^([0-9a-f]+)\s+\S*\s+R_X86_64_RELATIVE\b", line)
+        m = re.match(r"^([0-9a-f]+)\s+\S*\s+R_(?:X86_64|AARCH64)_RELATIVE\b", line)
         if m:
             relative_offsets.append(int(m.group(1), 16))
     require(add_fn_va in relative_offsets,
@@ -362,7 +362,7 @@ def check_libc_so(readelf_bin: str, path: str) -> None:
     flags = re.sub(r"\(([^)]*)\)", r"\1", dyn_text)
     require("BIND_NOW" in flags, f"{path}: DT_FLAGS BIND_NOW missing")
     rel = readelf(readelf_bin, path, "-r")
-    types = set(re.findall(r"R_X86_64_(\w+)", rel))
+    types = set(re.findall(r"R_(?:X86_64|AARCH64)_(\w+)", rel))
     require("RELATIVE" in types,
             f"{path}: no RELATIVE relocation (initialized global missing)")
     require("COPY" not in types and "TEXTREL" not in types,
@@ -506,7 +506,7 @@ def main() -> int:
         return 0
 
     for req in ("dyn", "dynlink", "dynexport", "dynmissing", "libt2",
-                "dngnuabi", "libbad", "dynbaddyn"):
+                "libbad", "dynbaddyn"):
         if getattr(args, req.replace("-", "_")) is None:
             print(f"check_interp_fixture: FAIL: full mode needs --{req}",
                   file=sys.stderr)
@@ -551,7 +551,8 @@ def main() -> int:
         check_libt2(args.readelf, args.libt2)
         check_t2_dynamic_main(args.readelf, args.dynbaddyn,
                               "/lib/libbad_dyn.so")
-        check_gnu_note_in_pt_note(args.readelf, args.dngnuabi)
+        if args.dngnuabi:
+            check_gnu_note_in_pt_note(args.readelf, args.dngnuabi)
         check_libbad_dyn(args.libbad)
         if args.dynlibc:
             check_dyn_libc(args.readelf, args.dynlibc)

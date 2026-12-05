@@ -10,7 +10,7 @@
 
 #include "systest.h"
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
 
 static int run_user_image(const char *path)
 {
@@ -212,4 +212,4 @@ void test_exec_dyn_link_baddyn(void)
            "dynamic range without DT_NULL exits 98");
 }
 
-#endif /* __x86_64__ */
+#endif /* __x86_64__ || __aarch64__ */

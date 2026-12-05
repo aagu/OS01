@@ -36,10 +36,22 @@ static long sysc3(long n, long a, long b, long c)
 {
     long r;
     /* OS01 native int $0x80 ABI: rax=nr, rdi/rsi/rdx=args. */
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = n;
+    register long x0 __asm__("x0") = a;
+    register long x1 __asm__("x1") = b;
+    register long x2 __asm__("x2") = c;
+    __asm__ __volatile__("svc #0"
+                         : "=r"(x0)
+                         : "0"(x0), "r"(x1), "r"(x2), "r"(x8)
+                         : "memory", "cc");
+    r = x0;
+#else
     __asm__ __volatile__("int $0x80"
                          : "=a"(r)
                          : "a"(n), "D"(a), "S"(b), "d"(c)
                          : "memory");
+#endif
     return r;
 }
 

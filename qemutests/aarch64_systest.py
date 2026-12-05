@@ -53,7 +53,8 @@ def main() -> int:
                 "-smp", str(args.cpus),
                 "-m", str(args.memory),
                 "-drive", f"if=pflash,format=raw,readonly=on,file={args.firmware}",
-                "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
+                "-global", "virtio-mmio.force-legacy=false",
+                "-drive", f"if=none,file={args.image},format=raw,snapshot=on,id=disk",
                 "-device", "virtio-blk-device,drive=disk",
                 "-device", "virtio-rng-device",
                 "-device", "ramfb",
@@ -124,6 +125,13 @@ def main() -> int:
         "user_vm_shared_independent",
         "user_stack_bounds_cow",
         "user_stack_exec_payload",
+        "exec_interp",
+        "exec_dyn_link",
+        "exec_dyn_libc",
+        "exec_dyn_hole",
+        "exec_date_dyn",
+        "exec_dyn_link_missing",
+        "exec_dyn_link_baddyn",
     ):
         if not re.search(rf"^\[TEST\] PASS {required_case}\b", normalized, re.MULTILINE):
             print(f"FAIL: aarch64 systest missing explicit [TEST] PASS {required_case}", file=sys.stderr)
