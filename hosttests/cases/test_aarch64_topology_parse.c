@@ -419,7 +419,7 @@ static void test_acpi_platform_entry_and_gate(void)
     memset(&ctx, 0, sizeof(ctx));
     ctx.magic = BOOT_CONTEXT_MAGIC;
     ctx.version = BOOT_CONTEXT_VERSION;
-    ctx.size = BOOT_CONTEXT_V3_SIZE;
+    ctx.size = BOOT_CONTEXT_SIZE;
     ctx.flags = BOOT_CONTEXT_HAS_ACPI;
     ctx.firmware.acpi_rsdp = (uint64_t)(uintptr_t)packed;
     host_test_mpidr_el1 = 0x00;

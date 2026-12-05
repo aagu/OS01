@@ -93,7 +93,14 @@ void aarch64_rp1_pcie_prepare(const struct boot_context *ctx)
     memset(&s_platform, 0, sizeof(s_platform));
 
     const struct aarch64_rp1_irq_desc *desc = aarch64_rp1_irq_desc_get();
-    const struct boot_rp1_pci_info *pci = boot_context_rp1_pci(ctx);
+    const struct boot_rp1_pci_info *pci = NULL;
+    const void *ext_base = (ctx && (ctx->flags & BOOT_CONTEXT_HAS_EXT))
+        ? (const void *)(uintptr_t)ctx->ext.phys : NULL;
+    int pci_rc = aarch64_rp1_pci_handoff_get(ctx, ext_base, &pci);
+    if (pci_rc != BOOT_EXT_OK) {
+        log_err("[rp1-pcie] invalid boot_ext stream (rc=%d)\n", pci_rc);
+        return;
+    }
     if (!desc || !desc->valid || desc->rc_reg_size < 0x9004ULL ||
         desc->rc_reg_size > UINT32_MAX || desc->mip_span > UINT32_MAX ||
         !pci || pci->entries == 0U || pci->bar0_size == 0ULL) {

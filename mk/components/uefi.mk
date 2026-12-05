@@ -95,12 +95,13 @@ UEFI_EFI_ARTIFACT := $(BUILD_DIR)/artifacts/uefi/$(UEFI_TARGET_EFI)
 UEFI_BOOT_INPUTS := $(UEFI_BOOT_SRCS) boot/uefi/arch/arch.h \
                     boot/uefi/boot_config.h \
                     boot/uefi/boot_device.h \
-                    shared/include/core/bootinfo.h
+                    shared/include/core/bootinfo.h \
+                    shared/include/core/boot_ext.h
 # LMA Task 2: the AArch64 loader consumes the shared layout constants
 # through loader.h -> handoff_layout.h -> boot_layout.h, so every link
 # in that chain (plus the configured boot block value itself) re-keys
 # the runtime receipt and the EFI artifact.
-UEFI_BOOT_INPUTS += $(if $(filter aarch64,$(UEFI_ARCH_FAMILY)),shared/include/arch/aarch64/handoff_layout.h shared/include/arch/aarch64/boot_layout.h shared/include/arch/aarch64/fdt_address.h shared/include/arch/aarch64/uefi_memory_map.h boot/uefi/arch/aarch64/loader.h boot/uefi/arch/aarch64/rp1_pci.h)
+UEFI_BOOT_INPUTS += $(if $(filter aarch64,$(UEFI_ARCH_FAMILY)),shared/include/arch/aarch64/handoff_layout.h shared/include/arch/aarch64/boot_layout.h shared/include/arch/aarch64/fdt_address.h shared/include/arch/aarch64/uefi_memory_map.h boot/uefi/arch/aarch64/loader.h boot/uefi/arch/aarch64/rp1_pci.h shared/include/arch/aarch64/boot_ext.h boot/uefi/arch/aarch64/cache_handoff.h boot/uefi/arch/aarch64/ext_alloc.h)
 
 # ── Runtime adapter (FORCE: digest-gated, always checks) ──────────
 # ONE shell line: verify submodule initialized + HEAD == gitlink + worktree

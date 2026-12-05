@@ -14,6 +14,7 @@
 #include <arch/aarch64/console.h>      // aarch64_console_detect_mode
 #include <arch/aarch64/page_table_selftest.h>
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <log/log.h>      /* for log_err/log_info macros */
 #include <core/printk.h>  /* for serial_printk (selftest markers) */
 #include <arch/fb_write.h>            /* ARCH_NAME (via <arch/identity.h>) */
@@ -988,6 +989,16 @@ static const struct devfs_ops mem_dev_ops = {
     .read  = mem_read,
     .write = mem_write,
 };
+
+int arch_boot_disk_profile_id(const struct boot_context *bootctx,
+                              uint32_t *profile_id_out)
+{
+    const void *ext_base = (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_EXT))
+        ? (const void *)(uintptr_t)bootctx->ext.phys : NULL;
+    int rc = aarch64_boot_disk_profile_id_from_ctx(bootctx, ext_base,
+                                                   profile_id_out);
+    return (rc == BOOT_EXT_OK) ? 0 : -EINVAL;
+}
 
 int arch_boot_device_nodes(void)
 {

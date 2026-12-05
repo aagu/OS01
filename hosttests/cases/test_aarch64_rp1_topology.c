@@ -12,6 +12,7 @@
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/boot_mmio.h>
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -457,23 +458,30 @@ void *aarch64_rp1_test_pa_to_va(uint64_t pa)
     return NULL;
 }
 
+static _Alignas(8) uint8_t s_rp1_topo_ext[128];
+
 static void init_valid_ctx(struct boot_context *ctx)
 {
+    struct boot_rp1_pci_info rp1 = {0};
+    uint32_t ext_sz = 0u;
     boot_context_init(ctx);
-    ctx->version = BOOT_CONTEXT_VERSION_RP1_PCI;
-    ctx->size = BOOT_CONTEXT_V4_SIZE;
-    ctx->flags = BOOT_CONTEXT_HAS_MEMORY_MAP | BOOT_CONTEXT_HAS_RP1_PCI;
-    ctx->rp1_pci.bar0_pci = UINT64_C(0x100000);
-    ctx->rp1_pci.bar0_cpu = UINT64_C(0x1f00100000);
-    ctx->rp1_pci.bar0_size = UINT64_C(0x4000);
-    ctx->rp1_pci.table_offset = 0U;
-    ctx->rp1_pci.pba_offset = 0x2000U;
-    ctx->rp1_pci.segment = 0U;
-    ctx->rp1_pci.entries = 61U;
-    ctx->rp1_pci.bus = 1U;
-    ctx->rp1_pci.device = 0U;
-    ctx->rp1_pci.function = 0U;
-    ctx->rp1_pci.msix_cap = 0x50U;
+    ctx->flags = BOOT_CONTEXT_HAS_MEMORY_MAP;
+    rp1.bar0_pci = UINT64_C(0x100000);
+    rp1.bar0_cpu = UINT64_C(0x1f00100000);
+    rp1.bar0_size = UINT64_C(0x4000);
+    rp1.table_offset = 0U;
+    rp1.pba_offset = 0x2000U;
+    rp1.segment = 0U;
+    rp1.entries = 61U;
+    rp1.bus = 1U;
+    rp1.device = 0U;
+    rp1.function = 0U;
+    rp1.msix_cap = 0x50U;
+    (void)boot_ext_append_raw(s_rp1_topo_ext, sizeof(s_rp1_topo_ext), &ext_sz,
+                              BOOT_EXT_A64_RP1_PCI, 1u, 0u, &rp1, sizeof(rp1));
+    ctx->ext.phys = (uint64_t)(uintptr_t)s_rp1_topo_ext;
+    ctx->ext.size = ext_sz;
+    ctx->flags |= BOOT_CONTEXT_HAS_EXT;
 }
 
 static void test_dtb_irq_topology_and_edges(void)
@@ -628,13 +636,13 @@ static void test_endpoint_and_prepare_boundaries(void)
     /* Handoff mismatch must NOT access table/PBA */
     g_hw.table_pba_accesses = 0;
     init_valid_ctx(&ctx);
-    ctx.rp1_pci.bus = 2u; /* BDF mismatch */
+    ((struct boot_ext_rp1_pci *)(void *)s_rp1_topo_ext)->info.bus = 2u; /* BDF mismatch */
     aarch64_rp1_pcie_prepare(&ctx);
     assert_true(aarch64_rp1_irq_platform_get() == NULL);
     assert_eq(0u, g_hw.table_pba_accesses);
 
     init_valid_ctx(&ctx);
-    ctx.rp1_pci.entries = 60u; /* entries mismatch */
+    ((struct boot_ext_rp1_pci *)(void *)s_rp1_topo_ext)->info.entries = 60u; /* entries mismatch */
     aarch64_rp1_pcie_prepare(&ctx);
     assert_true(aarch64_rp1_irq_platform_get() == NULL);
     assert_eq(0u, g_hw.table_pba_accesses);

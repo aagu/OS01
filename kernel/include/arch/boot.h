@@ -1,6 +1,7 @@
 #ifndef ARCH_BOOT_H
 #define ARCH_BOOT_H
 
+#include <stdint.h>
 #include <arch/features.h>
 
 #if defined(__x86_64__)
@@ -35,6 +36,8 @@ void arch_boot_percpu(void);
 void arch_boot_devices(const struct boot_context *bootctx);
 #if OS01_HAS_VFS
 int arch_boot_device_nodes(void);
+int arch_boot_disk_profile_id(const struct boot_context *bootctx,
+                              uint32_t *profile_id_out);
 #endif
 void arch_boot_smp_prepare(void);
 void arch_boot_aps(void);

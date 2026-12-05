@@ -13,6 +13,8 @@
 #include "../arch.h"
 #include "loader.h"
 #include "rp1_pci.h"
+#include "ext_alloc.h"
+#include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/q8b_usb_profile.h>
 
 #define AARCH64_MMAP_SLACK_ENTRIES 32u
@@ -56,6 +58,7 @@ static uintn_t aarch64_acpi_pages;
 static efi_physical_address_t aarch64_mmap_phys;
 static uintn_t aarch64_mmap_pages;
 static int aarch64_trampoline_reserved;  /* AARCH64_TRAMPOLINE_BASE, 1 page */
+static struct aarch64_ext_alloc_state aarch64_ext_state;
 
 static efi_serial_io_protocol_t *serial_io_protocol(void)
 {
@@ -449,6 +452,8 @@ efi_status_t arch_init_handoff(struct boot_context **ctx_out)
     memset((void *)(uintptr_t)aarch64_ctx_phys, 0, (size_t)AARCH64_PAGE_SIZE);
     ctx = (struct boot_context *)(uintptr_t)aarch64_ctx_phys;
     boot_context_init(ctx);
+    aarch64_ext_alloc_init(&aarch64_ext_state, (uint64_t)aarch64_ctx_phys,
+                           (void *)ctx, (uint32_t)AARCH64_PAGE_SIZE);
     ctx->boot_cpu_id = read_mpidr();
     ctx->flags |= BOOT_CONTEXT_HAS_BOOT_CPU_ID;
 
@@ -793,6 +798,42 @@ static bool q8b_match_smbios(const struct q8b_usb_profile *prof)
     return t0_ok && t1_ok && t2_ok;
 }
 
+static int uefi_ext_alloc_pages_cb(void *opaque, uint32_t pages,
+                                   uint64_t *phys_out, void **ptr_out)
+{
+    efi_physical_address_t addr = 0;
+    EFI_STATUS status;
+    (void)opaque;
+
+    status = alloc_handoff_pages((uintn_t)pages, &addr);
+    if (EFI_ERROR(status))
+        return -1;
+    *phys_out = (uint64_t)addr;
+    *ptr_out = (void *)(uintptr_t)addr;
+    return 0;
+}
+
+static void uefi_ext_free_pages_cb(void *opaque, uint64_t phys, uint32_t pages)
+{
+    (void)opaque;
+    if (phys != 0u && pages != 0u)
+        (void)BS->FreePages((efi_physical_address_t)phys, (uintn_t)pages);
+}
+
+static const struct aarch64_ext_alloc_ops aarch64_uefi_ext_ops = {
+    .alloc_pages = uefi_ext_alloc_pages_cb,
+    .free_pages  = uefi_ext_free_pages_cb,
+};
+
+static int aarch64_boot_ext_append(struct boot_context *ctx,
+                                   uint32_t type, uint16_t rev, uint16_t flags,
+                                   const void *payload, uint32_t payload_size)
+{
+    return aarch64_ext_alloc_append(&aarch64_ext_state, ctx,
+                                    &aarch64_uefi_ext_ops, NULL,
+                                    type, rev, flags, payload, payload_size);
+}
+
 static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
                                          const struct uefi_boot_devpath_view *devpath)
 {
@@ -892,9 +933,18 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
                 return EFI_LOAD_ERROR;
             }
             if (mrc == 0) {
+                struct boot_q8b_usb_info q8b_info = {
+                    .profile_id = prof->profile_id,
+                    .reserved = 0u,
+                };
+                if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_Q8B_USB, 1u,
+                                            BOOT_EXT_FLAG_REQUIRED,
+                                            &q8b_info, sizeof(q8b_info)) != BOOT_EXT_OK) {
+                    uefi_puts("UEFI-Q8B: failed to append Q8B USB boot_ext\r\n");
+                    return EFI_LOAD_ERROR;
+                }
                 ctx->boot_device = hd_info;
                 ctx->flags |= BOOT_CONTEXT_HAS_BOOT_DEVICE;
-                boot_context_set_q8b_usb(ctx, prof->profile_id);
                 uefi_puts("UEFI-Q8B: qualified USB profile=1\r\n");
             }
         }
@@ -963,7 +1013,11 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
         struct boot_rp1_pci_info rp1_tmp;
         ctx->flags |= BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
         if (uefi_rp1_pci_capture(&rp1_tmp) == 0) {
-            boot_context_set_rp1_pci(ctx, &rp1_tmp);
+            if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_RP1_PCI, 1u, 0u,
+                                        &rp1_tmp, sizeof(rp1_tmp)) != BOOT_EXT_OK) {
+                uefi_puts("UEFI-A64: failed to append RP1 PCI boot_ext\r\n");
+                return EFI_LOAD_ERROR;
+            }
         }
     }
 
@@ -1070,8 +1124,18 @@ efi_status_t arch_build_memory(struct boot_context *ctx,
          range_overlaps_mmio((uint64_t)aarch64_acpi_phys,
                              (uint64_t)aarch64_acpi_pages * AARCH64_PAGE_SIZE, ctx)) ||
         range_overlaps_mmio((uint64_t)aarch64_mmap_phys,
-                            (uint64_t)aarch64_mmap_pages * AARCH64_PAGE_SIZE, ctx))
+                            (uint64_t)aarch64_mmap_pages * AARCH64_PAGE_SIZE, ctx) ||
+        (aarch64_ext_state.ext_pages != 0u &&
+         range_overlaps_mmio(aarch64_ext_state.ext_phys,
+                             (uint64_t)aarch64_ext_state.ext_pages * AARCH64_PAGE_SIZE, ctx)))
         return EFI_SECURITY_VIOLATION;
+
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) != 0u &&
+        !boot_ext_validate_stream((const void *)(uintptr_t)ctx->ext.phys,
+                                  ctx->ext.size)) {
+        uefi_puts("UEFI-A64: corrupt boot_ext TLV stream before EBS\r\n");
+        return EFI_LOAD_ERROR;
+    }
 
 #if defined(AARCH64_FIRMWARE_CONSOLE_PA) && AARCH64_FW_CONSOLE_BEACON
     {
@@ -1109,6 +1173,7 @@ void arch_release(void)
         aarch64_acpi_phys = 0;
         aarch64_acpi_pages = 0;
     }
+    aarch64_ext_alloc_release(&aarch64_ext_state, &aarch64_uefi_ext_ops, NULL);
     if (aarch64_ctx_phys) {
         (void)BS->FreePages(aarch64_ctx_phys, 1);
         aarch64_ctx_phys = 0;
@@ -1178,6 +1243,8 @@ static void flush_handoff_caches(void)
         .fdt_pages = (uint64_t)(aarch64_fdt_phys ? aarch64_fdt_pages : aarch64_acpi_pages),
         .mmap_phys = (uint64_t)aarch64_mmap_phys,
         .mmap_pages = (uint64_t)aarch64_mmap_pages,
+        .ext_phys = aarch64_ext_state.ext_phys,
+        .ext_pages = (uint64_t)aarch64_ext_state.ext_pages,
     };
     const struct aarch64_cache_ops hw_ops = {
         .read_ctr = hw_read_ctr,

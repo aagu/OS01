@@ -2,7 +2,7 @@
 #define ARCH_AARCH64_RP1_PCIE_H
 
 #include <arch/aarch64/rp1_xhci.h>
-#include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <stdbool.h>
 #include <stdint.h>
 

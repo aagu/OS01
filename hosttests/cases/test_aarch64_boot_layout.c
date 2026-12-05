@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <memory/memory_map.h>
 #include <memory/slab.h>
 #include <arch/aarch64/ram_core.h>
@@ -408,31 +409,28 @@ static void test_handoff_span_valid_boundaries(void)
     assert_true(boot_context_valid(&ctx) && aarch64_early_mmio_valid(&ctx));
     assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
 
-    ctx.flags |= BOOT_CONTEXT_HAS_RP1_PCI;
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
     assert_false(boot_context_valid(&ctx));
 
-    struct boot_rp1_pci_info rp1 = {
-        .bar0_pci = UINT64_C(0x100000),
-        .bar0_cpu = UINT64_C(0x1f00100000),
-        .bar0_size = UINT64_C(0x4000),
-    };
-    boot_context_set_rp1_pci(&ctx, &rp1);
-    assert_eq(BOOT_CONTEXT_V4_SIZE, ctx.size);
+    ctx.ext.phys = UINT64_C(0x100100);
+    ctx.ext.size = 56u;
+    ctx.ext.reserved = 0u;
+    assert_eq(BOOT_CONTEXT_SIZE, ctx.size);
     assert_true(boot_context_valid(&ctx) && aarch64_early_mmio_valid(&ctx));
     assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
 
-    ctx.flags &= ~BOOT_CONTEXT_HAS_RP1_PCI;
+    ctx.flags &= ~BOOT_CONTEXT_HAS_EXT;
     assert_false(boot_context_valid(&ctx));
 
-    ctx.flags |= BOOT_CONTEXT_HAS_RP1_PCI;
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
     ctx.size = BOOT_CONTEXT_V3_SIZE;
     assert_false(boot_context_valid(&ctx));
 
-    /* q8b_handoff_v5_span: v3 prefix readable, 248 B exceeds M0 end or
-     * overlaps Boot Block -> rejected before reading v5 extension. */
+    /* v6 span: v3 prefix (200 B) fits, but 216 B exceeds M0 end or
+     * overlaps Boot Block -> rejected before reading ext anchor. */
     boot_context_init(&ctx);
     ctx.flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE |
-                 BOOT_CONTEXT_HAS_EARLY_MMIO | BOOT_CONTEXT_HAS_Q8B_USB;
+                 BOOT_CONTEXT_HAS_EARLY_MMIO | BOOT_CONTEXT_HAS_EXT;
     ctx.early_mmio.console_base = UINT64_C(0x09000000);
     ctx.early_mmio.device_base = UINT64_C(0x08000000);
     ctx.early_mmio.device_blocks = 9u;
@@ -440,10 +438,9 @@ static void test_handoff_span_valid_boundaries(void)
     ctx.boot_device.partition_number = 1u;
     ctx.boot_device.partition_size_lba = 2048u;
     ctx.boot_device.signature_type = 2u;
-    ctx.version = BOOT_CONTEXT_VERSION_Q8B_USB;
-    ctx.size = BOOT_CONTEXT_V5_SIZE;
-    ctx.q8b_usb.profile_id = 1u;
-    ctx.q8b_usb.reserved = 0u;
+    ctx.ext.phys = UINT64_C(0x100100);
+    ctx.ext.size = 24u;
+    ctx.ext.reserved = 0u;
     assert_true(boot_context_valid(&ctx));
     assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
     assert_true(aarch64_boot_handoff_span_valid(

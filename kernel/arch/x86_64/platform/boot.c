@@ -273,6 +273,16 @@ int arch_boot_device_nodes(void)
     return x86_64_boot_device_nodes();
 }
 
+int arch_boot_disk_profile_id(const struct boot_context *bootctx,
+                              uint32_t *profile_id_out)
+{
+    (void)bootctx;
+    if (!profile_id_out)
+        return -EINVAL;
+    *profile_id_out = 0u;
+    return 0;
+}
+
 void arch_early_panic(const char *msg)
 {
     (void)msg;

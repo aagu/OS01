@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <core/boot_ext.h>
 
 // All fields use fixed-size types (uint32_t, uint64_t) to ensure
 // identical layout regardless of data model (LP64 vs LLP64).
@@ -11,11 +12,12 @@
 // different toolchain (clang --target=x86_64-pc-win32-coff) that
 // uses 4-byte 'unsigned long', while the kernel uses 8-byte.
 //
-// This header defines the boot_context v3 ABI handed off from the
-// firmware-aware bootloader to the kernel. Pointers are physical
-// addresses. The boot_context itself is fully arch-neutral — no
-// architecture-specific data structure is defined here. x86_64-only
-// E820 bits live in kernel/include/arch/x86_64/bootinfo_x86.h.
+// This header defines the frozen boot_context core ABI (v6, 216 bytes)
+// handed off from the firmware-aware bootloader to the kernel. Pointers
+// are physical addresses. The boot_context core header itself is fully
+// arch-neutral — architecture/device-specific records live in the TLV
+// extension stream referenced by ctx->ext (see <core/boot_ext.h>).
+// x86_64-only E820 bits live in shared/include/arch/x86_64/bootinfo_x86.h.
 
 struct GRAPHICS_INFO
 {
@@ -47,15 +49,16 @@ enum BOOT_CONTEXT_FLAGS {
      * window in boot_layout.h. */
     BOOT_CONTEXT_HAS_EARLY_MMIO   = 1u << 7,
     BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED = 1u << 8,
-    BOOT_CONTEXT_HAS_RP1_PCI      = 1u << 9,
-    BOOT_CONTEXT_HAS_Q8B_USB      = 1u << 10,
+    /* TLV Boot Extension Stream handoff (v6): ctx->ext points to a
+     * non-empty, 8B-aligned sequence of boot_ext_header records. */
+    BOOT_CONTEXT_HAS_EXT          = 1u << 9,
 };
 
 // Memory-map format tags. Values are wire-level: each arch's bootloader
 // writes the corresponding constant into ctx->memory.format, and the
 // kernel-side format dispatch (pmm_arch_normalize, aarch64_ram_init) reads
 // it. BOOT_MEMORY_FORMAT_E820 (value 1) is x86_64-only and is declared in
-// kernel/include/arch/x86_64/bootinfo_x86.h.
+// shared/include/arch/x86_64/bootinfo_x86.h.
 //
 // The enum below intentionally leaves a hole at value 1 so the E820
 // constant keeps its wire-level value without being defined here.
@@ -101,25 +104,6 @@ struct BOOT_EARLY_MMIO
     uint32_t reserved;
 };
 
-struct boot_rp1_pci_info {
-    uint64_t bar0_pci;
-    uint64_t bar0_cpu;
-    uint64_t bar0_size;
-    uint32_t table_offset;
-    uint32_t pba_offset;
-    uint16_t segment;
-    uint16_t entries;
-    uint8_t bus;
-    uint8_t device;
-    uint8_t function;
-    uint8_t msix_cap;
-};
-
-struct boot_q8b_usb_info {
-    uint32_t profile_id;
-    uint32_t reserved;
-};
-
 struct boot_context {
     uint32_t magic;
     uint32_t version;
@@ -141,40 +125,31 @@ struct boot_context {
      * handoff region, so flag-clear + zero reads degrade to the arch
      * fallback constants instead of failing validation. */
     struct BOOT_EARLY_MMIO early_mmio; /* valid iff flags & BOOT_CONTEXT_HAS_EARLY_MMIO */
-    /* Appended fields (v4, flag-gated): RP1 C0 BAR0 + MSI-X handoff. */
-    struct boot_rp1_pci_info rp1_pci;  /* valid iff version==4 && (flags & BOOT_CONTEXT_HAS_RP1_PCI) */
-    /* Appended fields (v5, flag-gated): Dragon Q8B qualified USB boot profile. */
-    struct boot_q8b_usb_info q8b_usb;  /* valid iff version==5 && (flags & BOOT_CONTEXT_HAS_Q8B_USB) */
+    /* Frozen extension stream anchor (v6, flag-gated): all platform and
+     * device-specific handoff data lives in this TLV stream. */
+    struct boot_ext_region ext;        /* valid iff version==6 && (flags & BOOT_CONTEXT_HAS_EXT) */
 };
 
 #define BOOT_CONTEXT_MAGIC           UINT32_C(0x4f533031)
-#define BOOT_CONTEXT_VERSION         3u
-#define BOOT_CONTEXT_VERSION_RP1_PCI 4u
-#define BOOT_CONTEXT_VERSION_Q8B_USB 5u
+#define BOOT_CONTEXT_VERSION_V3      3u
 #define BOOT_CONTEXT_V3_SIZE         200u
-#define BOOT_CONTEXT_V4_SIZE         240u
-#define BOOT_CONTEXT_V5_SIZE         248u
+#define BOOT_CONTEXT_VERSION         6u
+#define BOOT_CONTEXT_SIZE            216u
 
 /* Assembly consumes these fields via boot_offsets.h constants; keep the
  * pinned offsets in lockstep (test_bootinfo_abi.c re-pins them). */
-_Static_assert(offsetof(struct boot_context, early_mmio) == 176,
+_Static_assert(offsetof(struct boot_context, early_mmio) == 176u,
                "early_mmio offset");
-_Static_assert(offsetof(struct BOOT_EARLY_MMIO, console_base) == 0,
+_Static_assert(offsetof(struct BOOT_EARLY_MMIO, console_base) == 0u,
                "early_mmio.console_base offset");
-_Static_assert(offsetof(struct BOOT_EARLY_MMIO, device_base) == 8,
+_Static_assert(offsetof(struct BOOT_EARLY_MMIO, device_base) == 8u,
                "early_mmio.device_base offset");
-_Static_assert(offsetof(struct BOOT_EARLY_MMIO, device_blocks) == 16,
+_Static_assert(offsetof(struct BOOT_EARLY_MMIO, device_blocks) == 16u,
                "early_mmio.device_blocks offset");
-_Static_assert(sizeof(struct boot_rp1_pci_info) == 40,
-               "boot_rp1_pci_info size");
-_Static_assert(offsetof(struct boot_context, rp1_pci) == BOOT_CONTEXT_V3_SIZE,
-               "rp1_pci offset");
-_Static_assert(sizeof(struct boot_q8b_usb_info) == 8,
-               "boot_q8b_usb_info size");
-_Static_assert(offsetof(struct boot_context, q8b_usb) == BOOT_CONTEXT_V4_SIZE,
-               "q8b_usb offset");
-_Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_V5_SIZE,
-               "boot_context v5 size");
+_Static_assert(offsetof(struct boot_context, ext) == BOOT_CONTEXT_V3_SIZE,
+               "ext offset");
+_Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_SIZE,
+               "boot_context v6 frozen size");
 
 /* Keep construction trivial and freestanding so early arch code need not
  * pull in libc or any generic kernel subsystem. */
@@ -186,7 +161,7 @@ static inline void boot_context_init(struct boot_context *ctx)
         p[i] = 0;
     ctx->magic = BOOT_CONTEXT_MAGIC;
     ctx->version = BOOT_CONTEXT_VERSION;
-    ctx->size = BOOT_CONTEXT_V3_SIZE;
+    ctx->size = BOOT_CONTEXT_SIZE;
 }
 
 static inline __attribute__((always_inline)) bool boot_context_valid(
@@ -195,80 +170,26 @@ static inline __attribute__((always_inline)) bool boot_context_valid(
     if (ctx == (const struct boot_context *)0 ||
         ctx->magic != BOOT_CONTEXT_MAGIC)
         return false;
-    if (ctx->version == BOOT_CONTEXT_VERSION) {
+    if (ctx->version == BOOT_CONTEXT_VERSION_V3) {
         return ctx->size == BOOT_CONTEXT_V3_SIZE &&
-               (ctx->flags & (BOOT_CONTEXT_HAS_RP1_PCI |
-                              BOOT_CONTEXT_HAS_Q8B_USB)) == 0u;
+               (ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u;
     }
-    if (ctx->version == BOOT_CONTEXT_VERSION_RP1_PCI) {
-        return ctx->size == BOOT_CONTEXT_V4_SIZE &&
-               (ctx->flags & BOOT_CONTEXT_HAS_RP1_PCI) != 0u &&
-               (ctx->flags & BOOT_CONTEXT_HAS_Q8B_USB) == 0u;
-    }
-    if (ctx->version == BOOT_CONTEXT_VERSION_Q8B_USB) {
-        uint8_t guid_or = 0u;
-        uint32_t i;
-        if (ctx->size != BOOT_CONTEXT_V5_SIZE)
+    if (ctx->version == BOOT_CONTEXT_VERSION) {
+        if (ctx->size != BOOT_CONTEXT_SIZE)
             return false;
-        if ((ctx->flags & BOOT_CONTEXT_HAS_Q8B_USB) == 0u ||
-            (ctx->flags & BOOT_CONTEXT_HAS_RP1_PCI) != 0u ||
-            (ctx->flags & BOOT_CONTEXT_HAS_ACPI) == 0u ||
-            (ctx->flags & BOOT_CONTEXT_HAS_BOOT_DEVICE) == 0u)
-            return false;
-        if (ctx->q8b_usb.profile_id == 0u || ctx->q8b_usb.reserved != 0u)
-            return false;
-        if (ctx->boot_device.signature_type != 2u ||
-            ctx->boot_device.partition_number == 0u ||
-            ctx->boot_device.partition_size_lba == 0u)
-            return false;
-        for (i = 0u; i < 16u; i++)
-            guid_or |= ctx->boot_device.partition_guid[i];
-        return guid_or != 0u;
+        if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u) {
+            return ctx->ext.phys == 0u &&
+                   ctx->ext.size == 0u &&
+                   ctx->ext.reserved == 0u;
+        }
+        return ctx->ext.phys != 0u &&
+               (ctx->ext.phys & UINT64_C(7)) == 0u &&
+               ctx->ext.size >= (uint32_t)sizeof(struct boot_ext_header) &&
+               ctx->ext.size <= BOOT_EXT_MAX_SIZE &&
+               (ctx->ext.size & 7u) == 0u &&
+               ctx->ext.reserved == 0u;
     }
     return false;
-}
-
-static inline void boot_context_set_rp1_pci(struct boot_context *ctx,
-                                            const struct boot_rp1_pci_info *info)
-{
-    if (!ctx || !info)
-        return;
-    ctx->rp1_pci = *info;
-    ctx->version = BOOT_CONTEXT_VERSION_RP1_PCI;
-    ctx->size = BOOT_CONTEXT_V4_SIZE;
-    ctx->flags = (ctx->flags & ~BOOT_CONTEXT_HAS_Q8B_USB) |
-                 BOOT_CONTEXT_HAS_RP1_PCI;
-}
-
-static inline void boot_context_set_q8b_usb(struct boot_context *ctx,
-                                            uint32_t profile_id)
-{
-    if (!ctx)
-        return;
-    ctx->q8b_usb.profile_id = profile_id;
-    ctx->q8b_usb.reserved = 0u;
-    ctx->version = BOOT_CONTEXT_VERSION_Q8B_USB;
-    ctx->size = BOOT_CONTEXT_V5_SIZE;
-    ctx->flags = (ctx->flags & ~BOOT_CONTEXT_HAS_RP1_PCI) |
-                 BOOT_CONTEXT_HAS_Q8B_USB;
-}
-
-static inline const struct boot_rp1_pci_info *boot_context_rp1_pci(
-    const struct boot_context *ctx)
-{
-    if (!boot_context_valid(ctx) ||
-        ctx->version != BOOT_CONTEXT_VERSION_RP1_PCI)
-        return (const struct boot_rp1_pci_info *)0;
-    return &ctx->rp1_pci;
-}
-
-static inline const struct boot_q8b_usb_info *boot_context_q8b_usb(
-    const struct boot_context *ctx)
-{
-    if (!boot_context_valid(ctx) ||
-        ctx->version != BOOT_CONTEXT_VERSION_Q8B_USB)
-        return (const struct boot_q8b_usb_info *)0;
-    return &ctx->q8b_usb;
 }
 
 #endif

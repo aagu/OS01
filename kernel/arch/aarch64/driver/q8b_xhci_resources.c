@@ -4,6 +4,7 @@
 #include <arch/aarch64/boot_mmio.h>
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/q8b_xhci.h>
+#include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/uefi_memory_map.h>
 #include <arch/mmu.h>
 #include <memory/pmm.h>
@@ -108,9 +109,23 @@ int q8b_xhci_prepare_profile(const struct boot_context *boot,
 int aarch64_q8b_xhci_prepare(const struct boot_context *boot)
 {
     s_prepared_profile = NULL;
-    const struct boot_q8b_usb_info *q8b = boot_context_q8b_usb(boot);
-    if (!q8b)
+    const struct boot_q8b_usb_info *q8b = NULL;
+    if (!boot || !boot_context_valid(boot))
+        return -EINVAL;
+    if ((boot->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
         return 0;
+    const void *ext_base = (const void *)(uintptr_t)boot->ext.phys;
+    if (!boot_ext_validate_stream(ext_base, boot->ext.size)) {
+        log_err("[q8b-xhci] corrupt boot_ext stream\n");
+        return -EINVAL;
+    }
+    uint32_t q8b_count = boot_ext_count(ext_base, boot->ext.size, BOOT_EXT_A64_Q8B_USB);
+    if (q8b_count == 0u)
+        return 0;
+    if (aarch64_q8b_usb_handoff_valid(boot, ext_base, &q8b) != BOOT_EXT_OK || !q8b) {
+        log_err("[q8b-xhci] invalid Q8B USB boot_ext record\n");
+        return -EINVAL;
+    }
 
     const struct q8b_usb_profile *profile = q8b_usb_profile_lookup(q8b->profile_id);
     if (!profile) {

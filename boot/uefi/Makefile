@@ -56,7 +56,11 @@ UEFI_LAYOUT_HEADERS := $(ROOT)/shared/include/arch/aarch64/boot_layout.h \
                        $(ROOT)/shared/include/arch/aarch64/fdt_address.h \
                        $(ROOT)/shared/include/arch/aarch64/uefi_memory_map.h \
                        $(ROOT)/boot/uefi/arch/aarch64/loader.h \
-                       $(ROOT)/boot/uefi/arch/aarch64/rp1_pci.h
+                       $(ROOT)/boot/uefi/arch/aarch64/rp1_pci.h \
+                       $(ROOT)/shared/include/core/boot_ext.h \
+                       $(ROOT)/shared/include/arch/aarch64/boot_ext.h \
+                       $(ROOT)/boot/uefi/arch/aarch64/cache_handoff.h \
+                       $(ROOT)/boot/uefi/arch/aarch64/ext_alloc.h
 override UEFI_RUNTIME_CFLAGS += $(AARCH64_LAYOUT_CFLAGS)
 else
 $(error "unsupported ARCH: $(ARCH)")
@@ -154,6 +158,7 @@ $(OUTDIR)/$(TARGET): $(SRCS) $(ROOT)/boot/uefi/arch/arch.h \
 		$(ROOT)/boot/uefi/boot_config.h \
 		$(ROOT)/boot/uefi/boot_device.h \
 		$(ROOT)/shared/include/core/bootinfo.h \
+		$(ROOT)/shared/include/core/boot_ext.h \
 		$(UEFI_LAYOUT_HEADERS) \
 		$(AARCH64_LAYOUT_KEY) \
 		$(UEFI_RUNTIME_STAMP)

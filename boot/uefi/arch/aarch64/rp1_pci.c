@@ -43,7 +43,7 @@ extern struct rp1_host_bs g_rp1_host_bs;
 #endif
 
 #include "rp1_pci.h"
-#include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 
 #define RP1_PCI_VENDOR_ID          0x1de4u
 #define RP1_PCI_DEVICE_ID          0x0001u

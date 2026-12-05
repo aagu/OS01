@@ -344,6 +344,16 @@ static void test_procfs_fails_warns(void)
     assert_eq(1, procfs_init_calls);
 }
 
+
+int arch_boot_disk_profile_id(const struct boot_context *bootctx,
+                              uint32_t *profile_id_out)
+{
+    (void)bootctx;
+    if (profile_id_out)
+        *profile_id_out = 0u;
+    return 0;
+}
+
 int main(void)
 {
     TEST_SUITE("BOOT-3 boot_failure_mounts");

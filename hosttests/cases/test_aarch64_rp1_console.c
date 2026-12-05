@@ -15,6 +15,7 @@
 #include <arch/aarch64/rp1_irq.h>
 #include <arch/aarch64/gic.h>
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -264,9 +265,14 @@ static void make_rp1_ctx(struct boot_context *ctx, bool v4)
     ctx->early_mmio.device_base = UINT64_C(0x1000000000);
     ctx->early_mmio.device_blocks = 1u;
     if (v4) {
-        ctx->version = BOOT_CONTEXT_VERSION_RP1_PCI;
-        ctx->size = BOOT_CONTEXT_V4_SIZE;
-        ctx->flags |= BOOT_CONTEXT_HAS_RP1_PCI;
+        static _Alignas(8) uint8_t s_rp1_con_ext[128];
+        uint32_t ext_sz = 0u;
+        struct boot_rp1_pci_info rp1 = {0};
+        (void)boot_ext_append_raw(s_rp1_con_ext, sizeof(s_rp1_con_ext), &ext_sz,
+                                  BOOT_EXT_A64_RP1_PCI, 1u, 0u, &rp1, sizeof(rp1));
+        ctx->ext.phys = (uint64_t)(uintptr_t)s_rp1_con_ext;
+        ctx->ext.size = ext_sz;
+        ctx->flags |= BOOT_CONTEXT_HAS_EXT;
     }
 }
 

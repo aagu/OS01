@@ -786,6 +786,16 @@ static void test_single_init(void)
 }
 
 /* ── Test Suite Runner ───────────────────────────────────────────── */
+
+int arch_boot_disk_profile_id(const struct boot_context *bootctx,
+                              uint32_t *profile_id_out)
+{
+    (void)bootctx;
+    if (profile_id_out)
+        *profile_id_out = 0u;
+    return 0;
+}
+
 int main(void)
 {
     test_optional_absent_continues();

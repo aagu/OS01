@@ -24,6 +24,7 @@
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/mmu.h>
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -123,7 +124,16 @@ static void init_boot_ctx_with_descs(struct boot_context *ctx,
     ctx->boot_device.partition_number = 1u;
     ctx->boot_device.partition_size_lba = 2048u;
     ctx->boot_device.signature_type = 2u;
-    boot_context_set_q8b_usb(ctx, 1u);
+    static _Alignas(8) uint8_t s_q8b_ext_buf[64];
+    uint32_t ext_sz = 0u;
+    struct boot_q8b_usb_info q8b = { .profile_id = 1u, .reserved = 0u };
+    (void)boot_ext_append_raw(s_q8b_ext_buf, sizeof(s_q8b_ext_buf), &ext_sz,
+                              BOOT_EXT_A64_Q8B_USB, 1u, BOOT_EXT_FLAG_REQUIRED,
+                              &q8b, sizeof(q8b));
+    ctx->ext.phys = (uint64_t)(uintptr_t)s_q8b_ext_buf;
+    ctx->ext.size = ext_sz;
+    ctx->ext.reserved = 0u;
+    ctx->flags |= BOOT_CONTEXT_HAS_EXT;
 }
 
 static struct q8b_usb_profile make_valid_profile(void)
@@ -166,7 +176,17 @@ static void q8b_resources_map_limits(void)
         .num_pages = 16u,
     };
     init_boot_ctx_with_descs(&ctx, descs, 1u);
-    boot_context_set_q8b_usb(&ctx, 999u);
+    {
+        static _Alignas(8) uint8_t s_q8b_bad_ext[64];
+        uint32_t ext_sz = 0u;
+        struct boot_q8b_usb_info q8b = { .profile_id = 999u, .reserved = 0u };
+        (void)boot_ext_append_raw(s_q8b_bad_ext, sizeof(s_q8b_bad_ext), &ext_sz,
+                                  BOOT_EXT_A64_Q8B_USB, 1u, BOOT_EXT_FLAG_REQUIRED,
+                                  &q8b, sizeof(q8b));
+        ctx.ext.phys = (uint64_t)(uintptr_t)s_q8b_bad_ext;
+        ctx.ext.size = ext_sz;
+        ctx.flags |= BOOT_CONTEXT_HAS_EXT;
+    }
     assert_eq(-ENODEV, aarch64_q8b_xhci_prepare(&ctx));
 
     /* 2. Resource arithmetic overflow -> rejected (-EINVAL) */

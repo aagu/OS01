@@ -9,6 +9,7 @@
  */
 #include "test_framework.h"
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include "../../boot/uefi/arch/aarch64/rp1_pci.h"
 #include <stdint.h>
 #include <string.h>

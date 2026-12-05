@@ -10,6 +10,7 @@
 #include "test_framework.h"
 #include <block/blockdev.h>
 #include <core/bootinfo.h>
+#include <arch/aarch64/boot_ext.h>
 #include <fs/boot.h>
 #include <fs/gpt.h>
 #include <errno.h>
@@ -788,7 +789,26 @@ static void init_q8b_boot_ctx(struct boot_context *ctx, const uint8_t esp[16],
     ctx->boot_device.partition_start_lba = 10u;
     ctx->boot_device.partition_size_lba = 11u;
     ctx->boot_device.signature_type = 2u;
-    boot_context_set_q8b_usb(ctx, profile_id);
+    static _Alignas(8) uint8_t s_gpt_q8b_ext[128];
+    uint32_t ext_sz = 0u;
+    struct boot_q8b_usb_info q8b = { .profile_id = profile_id, .reserved = 0u };
+    (void)boot_ext_append_raw(s_gpt_q8b_ext, sizeof(s_gpt_q8b_ext), &ext_sz,
+                              BOOT_EXT_A64_Q8B_USB, 1u, BOOT_EXT_FLAG_REQUIRED,
+                              &q8b, sizeof(q8b));
+    ctx->ext.phys = (uint64_t)(uintptr_t)s_gpt_q8b_ext;
+    ctx->ext.size = ext_sz;
+    ctx->ext.reserved = 0u;
+    ctx->flags |= BOOT_CONTEXT_HAS_EXT;
+}
+
+int arch_boot_disk_profile_id(const struct boot_context *bootctx,
+                              uint32_t *profile_id_out)
+{
+    const void *ext_base = (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_EXT))
+        ? (const void *)(uintptr_t)bootctx->ext.phys : NULL;
+    int rc = aarch64_boot_disk_profile_id_from_ctx(bootctx, ext_base,
+                                                   profile_id_out);
+    return (rc == BOOT_EXT_OK) ? 0 : -EINVAL;
 }
 
 static void boot_guid_filters_wrong_source_before_io(void)
@@ -877,7 +897,42 @@ static void boot_guid_q8b_failures(void)
     assert_eq(-EINVAL, (int)s_stop_rc);
 
     /* 4. Corrupted Q8B handoff (profile_id == 0) must NOT fall back to first disk */
-    ctx.q8b_usb.profile_id = 0u;
+    ((struct boot_ext_q8b_usb *)(uintptr_t)ctx.ext.phys)->info.profile_id = 0u;
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-EINVAL, (int)s_stop_rc);
+    assert_eq(0, b1.read_calls);
+
+    /* 5. Missing BOOT_EXT_FLAG_REQUIRED on Q8B must NOT fall back to first disk */
+    init_q8b_boot_ctx(&ctx, esp, 100u);
+    ((struct boot_ext_q8b_usb *)(uintptr_t)ctx.ext.phys)->hdr.flags = 0u;
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-EINVAL, (int)s_stop_rc);
+    assert_eq(0, b1.read_calls);
+
+    /* 6. Duplicate Q8B record in TLV stream must NOT fall back to first disk */
+    init_q8b_boot_ctx(&ctx, esp, 100u);
+    {
+        uint32_t ext_sz = ctx.ext.size;
+        struct boot_q8b_usb_info dup = { .profile_id = 100u, .reserved = 0u };
+        assert_eq(BOOT_EXT_OK,
+                  boot_ext_append_raw((void *)(uintptr_t)ctx.ext.phys, 128u, &ext_sz,
+                                      BOOT_EXT_A64_Q8B_USB, 1u, BOOT_EXT_FLAG_REQUIRED,
+                                      &dup, sizeof(dup)));
+        ctx.ext.size = ext_sz;
+    }
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-EINVAL, (int)s_stop_rc);
+    assert_eq(0, b1.read_calls);
+
+    /* 7. Corrupt TLV header (reserved != 0) must NOT fall back to first disk */
+    init_q8b_boot_ctx(&ctx, esp, 100u);
+    ((struct boot_ext_header *)(uintptr_t)ctx.ext.phys)->reserved = 1u;
     reset_fake_registry();
     register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
     assert_eq(1, run_mounts_expect_stop(&ctx));

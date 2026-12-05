@@ -9,6 +9,9 @@
  */
 #include "test_framework.h"
 #include <core/boot_ext.h>
+#include <arch/aarch64/boot_ext.h>
+#include "boot/uefi/arch/aarch64/ext_alloc.h"
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -145,10 +148,193 @@ static void test_malformed_stream_and_limits(void)
     assert_false(boot_ext_validate_stream(buf, size + 8u));
 }
 
+
+static void test_aarch64_rp1_and_q8b_coexist_and_singleton(void)
+{
+    _Alignas(8) uint8_t buf[256];
+    uint32_t sz = 0u;
+    struct boot_context ctx;
+    struct boot_rp1_pci_info rp1 = {
+        .bar0_pci = UINT64_C(0x100000),
+        .bar0_cpu = UINT64_C(0x1f00100000),
+        .bar0_size = UINT64_C(0x4000),
+        .entries = 64u,
+    };
+    struct boot_q8b_usb_info q8b = { .profile_id = 1u, .reserved = 0u };
+
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE;
+    ctx.boot_device.partition_guid[0] = 0x42u;
+    ctx.boot_device.partition_number = 1u;
+    ctx.boot_device.partition_size_lba = 2048u;
+    ctx.boot_device.signature_type = 2u;
+
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_RP1_PCI,
+                                  1u, 0u, &rp1, sizeof(rp1)));
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_USB,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &q8b, sizeof(q8b)));
+    ctx.ext.phys = (uint64_t)(uintptr_t)buf;
+    ctx.ext.size = sz;
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
+
+    const struct boot_rp1_pci_info *rp1_out = NULL;
+    const struct boot_q8b_usb_info *q8b_out = NULL;
+    uint32_t prof_id = 0u;
+    assert_eq(BOOT_EXT_OK, aarch64_rp1_pci_handoff_get(&ctx, buf, &rp1_out));
+    assert_true(rp1_out != NULL && rp1_out->bar0_cpu == UINT64_C(0x1f00100000));
+    assert_eq(BOOT_EXT_OK, aarch64_q8b_usb_handoff_valid(&ctx, buf, &q8b_out));
+    assert_true(q8b_out != NULL && q8b_out->profile_id == 1u);
+    assert_eq(BOOT_EXT_OK, aarch64_boot_disk_profile_id_from_ctx(&ctx, buf, &prof_id));
+    assert_eq(1u, prof_id);
+
+    /* Duplicate Q8B record rejected */
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_USB,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &q8b, sizeof(q8b)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_usb_handoff_valid(&ctx, buf, &q8b_out));
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_disk_profile_id_from_ctx(&ctx, buf, &prof_id));
+
+    /* Missing REQUIRED flag on Q8B rejected */
+    sz = 0u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_USB,
+                                  1u, 0u, &q8b, sizeof(q8b)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_usb_handoff_valid(&ctx, buf, &q8b_out));
+}
+
+struct mock_ext_pool {
+    uint32_t alloc_calls;
+    uint32_t free_calls;
+    uint64_t last_freed_phys;
+    void *ptrs[8];
+    uint64_t phys[8];
+    uint32_t count;
+};
+
+static int mock_alloc_pages(void *opaque, uint32_t pages,
+                            uint64_t *phys_out, void **ptr_out)
+{
+    struct mock_ext_pool *p = (struct mock_ext_pool *)opaque;
+    if (p->count >= 8u || pages > 16u)
+        return -1;
+    void *mem = calloc(pages, 4096u);
+    if (!mem)
+        return -1;
+    uint64_t pa = UINT64_C(0x20000000) + (uint64_t)p->count * UINT64_C(0x100000);
+    p->ptrs[p->count] = mem;
+    p->phys[p->count] = pa;
+    p->count++;
+    p->alloc_calls++;
+    *phys_out = pa;
+    *ptr_out = mem;
+    return 0;
+}
+
+static void mock_free_pages(void *opaque, uint64_t phys, uint32_t pages)
+{
+    struct mock_ext_pool *p = (struct mock_ext_pool *)opaque;
+    (void)pages;
+    p->free_calls++;
+    p->last_freed_phys = phys;
+    for (uint32_t i = 0u; i < p->count; i++) {
+        if (p->phys[i] == phys && p->ptrs[i]) {
+            free(p->ptrs[i]);
+            p->ptrs[i] = NULL;
+            break;
+        }
+    }
+}
+
+static void test_ext_alloc_two_tier_and_release(void)
+{
+    static _Alignas(4096) uint8_t ctx_page[4096];
+    struct boot_context *ctx = (struct boot_context *)(void *)ctx_page;
+    struct aarch64_ext_alloc_state st;
+    struct mock_ext_pool pool;
+    const struct aarch64_ext_alloc_ops ops = {
+        .alloc_pages = mock_alloc_pages,
+        .free_pages  = mock_free_pages,
+    };
+    uint8_t big[2000];
+
+    memset(ctx_page, 0, sizeof(ctx_page));
+    memset(&pool, 0, sizeof(pool));
+    memset(big, 0x5a, sizeof(big));
+
+    boot_context_init(ctx);
+    aarch64_ext_alloc_init(&st, UINT64_C(0x10000000), ctx_page, 4096u);
+
+    /* Tier 1: fits in 3840B in-page tail -> zero external allocs */
+    assert_eq(BOOT_EXT_OK,
+              aarch64_ext_alloc_append(&st, ctx, &ops, &pool,
+                                       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 10u),
+                                       1u, 0u, big, sizeof(big)));
+    assert_eq(0u, pool.alloc_calls);
+    assert_eq(0u, st.ext_phys);
+    assert_eq(0u, st.ext_pages);
+    assert_eq(UINT64_C(0x10000100), ctx->ext.phys);
+    assert_eq(2016u, ctx->ext.size);
+
+    /* Release while in-page must NOT free ctx_phys */
+    aarch64_ext_alloc_release(&st, &ops, &pool);
+    assert_eq(0u, pool.free_calls);
+
+    /* Re-init and overflow 3840B -> Tier 2 external 2-page allocation */
+    memset(ctx_page, 0, sizeof(ctx_page));
+    boot_context_init(ctx);
+    aarch64_ext_alloc_init(&st, UINT64_C(0x10000000), ctx_page, 4096u);
+    assert_eq(BOOT_EXT_OK,
+              aarch64_ext_alloc_append(&st, ctx, &ops, &pool,
+                                       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 10u),
+                                       1u, 0u, big, sizeof(big)));
+    assert_eq(BOOT_EXT_OK,
+              aarch64_ext_alloc_append(&st, ctx, &ops, &pool,
+                                       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 11u),
+                                       1u, 0u, big, sizeof(big)));
+    assert_eq(1u, pool.alloc_calls);
+    assert_eq(1u, st.ext_pages); /* 4032B fits in 1 full 4KiB external page */
+    assert_true(st.ext_phys != 0u && ctx->ext.phys == st.ext_phys);
+    assert_eq(4032u, ctx->ext.size);
+    assert_true(boot_ext_validate_stream(st.ext_ptr, ctx->ext.size));
+
+    /* Overflow 1 external page (4096B) -> realloc to 2 pages and free old 1-page ext */
+    uint64_t first_ext_pa = st.ext_phys;
+    assert_eq(BOOT_EXT_OK,
+              aarch64_ext_alloc_append(&st, ctx, &ops, &pool,
+                                       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 12u),
+                                       1u, 0u, big, sizeof(big)));
+    assert_eq(2u, pool.alloc_calls);
+    assert_eq(1u, pool.free_calls);
+    assert_eq(first_ext_pa, pool.last_freed_phys);
+    assert_eq(2u, st.ext_pages);
+    assert_eq(6048u, ctx->ext.size);
+    assert_true(boot_ext_validate_stream(st.ext_ptr, ctx->ext.size));
+
+    /* Exceeding 64 KiB cap returns BOOT_EXT_ERR_NOSPC */
+    assert_eq(BOOT_EXT_ERR_NOSPC,
+              aarch64_ext_alloc_append(&st, ctx, &ops, &pool,
+                                       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 12u),
+                                       1u, 0u, big, BOOT_EXT_MAX_SIZE));
+
+    /* Release frees external page once */
+    uint64_t saved_pa = st.ext_phys;
+    aarch64_ext_alloc_release(&st, &ops, &pool);
+    assert_eq(2u, pool.free_calls);
+    assert_eq(saved_pa, pool.last_freed_phys);
+    assert_eq(0u, st.ext_phys);
+    assert_eq(0u, st.ext_pages);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_empty_and_alignment_rejected),
     TEST_ENTRY(test_append_iterate_find_and_padding_zero),
     TEST_ENTRY(test_malformed_stream_and_limits),
+    TEST_ENTRY(test_aarch64_rp1_and_q8b_coexist_and_singleton),
+    TEST_ENTRY(test_ext_alloc_two_tier_and_release),
 TEST_LIST_END
 
 int main(void)

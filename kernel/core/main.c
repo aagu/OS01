@@ -8,18 +8,16 @@
 #include <arch/boot.h>        // arch_* boot facade hooks and OS01_HAS_* feature gates
 #include <random/random.h>    // random_init
 
-_Static_assert(BOOT_CONTEXT_VERSION == 3u, "boot_context v3");
+_Static_assert(BOOT_CONTEXT_VERSION_V3 == 3u, "boot_context v3");
 _Static_assert(BOOT_CONTEXT_V3_SIZE == 200u, "boot_context v3 wire size");
+_Static_assert(BOOT_CONTEXT_VERSION == 6u, "boot_context v6");
 _Static_assert(sizeof(struct boot_device_info) == 40, "boot_device_info ABI");
 _Static_assert(__builtin_offsetof(struct boot_context, boot_device) == 136,
                "boot_device offset");
-_Static_assert(__builtin_offsetof(struct boot_context, rp1_pci) == BOOT_CONTEXT_V3_SIZE,
-               "rp1_pci offset");
-_Static_assert(BOOT_CONTEXT_V4_SIZE == 240u, "boot_context v4 wire size");
-_Static_assert(__builtin_offsetof(struct boot_context, q8b_usb) == BOOT_CONTEXT_V4_SIZE,
-               "q8b_usb offset");
-_Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_V5_SIZE,
-               "boot_context v5 ABI");
+_Static_assert(__builtin_offsetof(struct boot_context, ext) == BOOT_CONTEXT_V3_SIZE,
+               "ext offset");
+_Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_SIZE,
+               "boot_context v6 frozen ABI");
 
 #if OS01_HAS_VFS
 #include <fs/boot.h>          // fs_boot_prepare / _mounts / _probe_devfs

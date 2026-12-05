@@ -10,6 +10,7 @@
 
 #include <fs/boot.h>
 #include <core/bootinfo.h>
+#include <arch/boot.h>
 #include <fs/vfs.h>
 #include <fs/devfs.h>
 #include <fs/gpt.h>
@@ -317,15 +318,14 @@ void fs_boot_mounts(const struct boot_context *bootctx)
 {
     register_block_devices();
     int root_rc;
-    if (bootctx &&
-        ((bootctx->flags & BOOT_CONTEXT_HAS_Q8B_USB) != 0u ||
-         bootctx->version == BOOT_CONTEXT_VERSION_Q8B_USB)) {
-        const struct boot_q8b_usb_info *q8b = boot_context_q8b_usb(bootctx);
-        if (!q8b) {
-            log_err("fs: invalid Q8B USB boot_context\n");
-            boot_failure_stop("fs", "root", -EINVAL, -1, -1);
-        }
-        root_rc = mount_disk_by_guid(bootctx, q8b->profile_id);
+    uint32_t boot_profile_id = 0u;
+    int prof_rc = arch_boot_disk_profile_id(bootctx, &boot_profile_id);
+    if (prof_rc != 0) {
+        log_err("fs: invalid boot disk profile handoff (rc=%d)\n", prof_rc);
+        boot_failure_stop("fs", "root", prof_rc, -1, -1);
+    }
+    if (boot_profile_id != 0u) {
+        root_rc = mount_disk_by_guid(bootctx, boot_profile_id);
     } else if (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_BOOT_DEVICE)) {
         root_rc = mount_disk_by_guid(bootctx, 0u);
     } else {
