@@ -111,18 +111,15 @@ POSIX 间隔定时器（`SYS_alarm`=85、`SYS_setitimer`=86、`SYS_getitimer`=87
 ### Signal frame layout on user stack
 
 ```
-new_rsp:   [trampoline address (8 bytes)]  ← handler's return address
-new_rsp+8: [struct sigframe (200 bytes)]   ← saved pt_regs + blocked mask
+new_rsp:     [trampoline address (8 bytes)]       ← handler's return address (RSP % 16 == 8)
+new_rsp+8:   [struct sigframe GPR+blocked (200 B)] ← saved pt_regs + blocked@0xc0 (16B aligned)
+new_rsp+208: [reserved (8 bytes)]                  ← 16-byte alignment pad
+new_rsp+216: [FXSAVE64 x87/SSE area (512 bytes)]   ← fp@0xd0 (16B aligned, total frame 720 B)
 ```
 
 The trampoline is `sa_restorer` (set by libc's `sigaction()` to `sigreturn_trampoline`).
 
-**x86_64 帧无 FPU 区。** 上面的 200 字节只存通用寄存器与 blocked 掩码
-（`kernel/include/uapi/time.h:95-106`），**不含 x87/SSE 状态**——signal handler 一旦使用
-浮点，被打断上下文的 FP 状态会被毁掉。aarch64 侧已于 2026-11-21 补齐（`struct
-aarch64_sigframe` 816 B，含 16 字节对齐的 `fp[528]@288`，见
-[`arch.md`](../arch.md) 与 [`changelog.md`](../changelog.md#2026-11-21)）；x86_64 的对齐
-任务是规划项，底账见 [`syscall/syscall.md`](../syscall/syscall.md#信号语义缺口)。
+**双架构 FPU 保存/恢复均已闭环。** x86_64 `struct sigframe`（720 B，见 `kernel/include/uapi/time.h`）在原有 200 B 通用寄存器与 `blocked@0xc0` 之后追加 `reserved[8]` 与 16 字节对齐的 `fp[512]@208`（`FXSAVE64`/`FXRSTOR64` 区域），对齐 aarch64 的 816 B 帧（`fp[528]@288`，2026-11-21）。交付（`arch_do_signal_delivery`）在堆上暂存帧（满足 `-Wframe-larger-than=512`）并调用 `x86_fpu_save()` 保存存活 x87/SSE 状态；`arch_syscall_sigreturn` 两段复制（先 200 B GPR 段过 ring-3 CS 守卫，再复制 512 B FP 区）、用硬件 `MXCSR_MASK` 清洗用户态 `MXCSR` 保留位防 `#GP` 后统一恢复寄存器与 FPU 状态。
 
 ## 信号侧缺口汇总（roadmap P5）
 
@@ -132,7 +129,6 @@ aarch64_sigframe` 816 B，含 16 字节对齐的 `fp[528]@288`，见
 | 项 | 现状 | 剩余范围 |
 |----|------|----------|
 | `rt_sigaction` | 兼容层只做转发（`kernel/syscall/compat/proc.c:11-19` → `SYS_signal`）；内核无原生 `SYS_sigaction`。**载体已有**（`sys_native.c` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**三项语义 0/3** | `SA_RESTART`（内核零消费）、`si_value`（字段不存在）、实时信号（`NSIG 32`，`kernel/include/uapi/time.h:87`） |
-| x86_64 signal 帧 FPU 区 | 帧仅 200 B，无 x87/SSE 状态（`kernel/include/uapi/time.h:104-115`）。**注意区分**：任务切换路径**已有** FP 保存/恢复（`kernel/arch/x86_64/cpu/switch.c:220-245`），缺的是**信号投递时**的保存/恢复 | 对齐 aarch64 的 816 B 帧 |
 | SIGTSTP / SIGCONT 作业控制 | `TASK_STOPPED` 有定义（`kernel/include/sched/task.h:72`）但**内核无任何置位点**；`kernel/tty/tty.c:167-171` 明确「SIGTSTP not implemented: just drop the char.」。**控制终端与前台进程组语义已具备**（`fg_pgrp` / `tcsetpgrp` / `SYS_setpgid` 自动同步） | 只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs |
 | SIGWINCH 默认动作 | **已显式派发**到前台进程组（`kernel/tty/pty.c` 的 `TIOCSWINSZ` 分支 → `signal_pgrp`），但**未收到时的默认动作仍是忽略**（`SIG_DFL` ignore，见上文 Signal numbers 表） | — |
 
@@ -172,7 +168,9 @@ This sets SIGINT pending on the foreground task. On the next return-to-userspace
 |------|---------|
 | `kernel/include/uapi/time.h` | `struct sigaction`, `struct sigframe`, signal number definitions |
 | `kernel/include/sched/task.h` | `task_t` signal/blocked fields, `sighand[]` array |
-| `kernel/arch/x86_64/intr/trap.c` | `do_signal_delivery`, `kill_current_user_task`, syscall dispatch |
+| `kernel/arch/x86_64/intr/trap.c` | `arch_do_signal_delivery`, `kill_current_user_task`, syscall dispatch |
+| `kernel/arch/x86_64/intr/syscall_frame.c` | `arch_syscall_sigreturn` (two-stage copy, MXCSR sanitization, FXRSTOR64) |
+| `kernel/include/arch/x86_64/fpu.h` | x86_64 `FXSAVE64`/`FXRSTOR64` and `MXCSR_MASK` sanitization helpers |
 | `libc/include/signal.h` | Userspace signal API, `sigset_t` macros |
 | `libc/signal/signal.c` | `signal()` — BSD-style wrapper |
 | `libc/signal/sigaction.c` | `sigaction()` wrapper, sets `sa_restorer` |
