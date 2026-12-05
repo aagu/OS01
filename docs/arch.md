@@ -243,10 +243,11 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 
 ### 缺口 4：E2E 套件 aarch64 化
 
-`test-qemu` 的 **25 个 x86-only E2E 套件**（systest / network / gfx / terminal-present / gui / usb-boot 等；`mk/generated/test-dispatch.mk:2` 的 `TEST_QEMU_SUITE_IDS` 共 41 项，其余 16 项为 `aarch64-*`）全部 x86-only；aarch64 侧有 `make test-aarch64 MODE=<...>`（**共 20 种 MODE**）+ `test-aarch64-pcie`（`ecam-virt` / `ahci-virt` / `no-ecam`）+ `SUITE=aarch64-*` 16 项 + `test-contract`（`PROFILE=aarch64-clang`）。
+`test-qemu` 的 **27 个 x86-only E2E 套件**（systest / network / gfx / terminal-present / gui / usb-boot 等；`qemutests/suites.py` 的 suite 表共 43 项，其余 16 项为 `aarch64-*`）全部 x86-only；aarch64 侧有 `make test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie`（`ecam-virt` / `ahci-virt` / `no-ecam`）+ `SUITE=aarch64-*` 16 项 + `test-contract`（`PROFILE=aarch64-clang`）。
 
-- `systest` 已于 2026-11-27 接入 aarch64（UP `--cpus 1` 下 `total=122 passed=121 failed=0 skipped=1`；SMP `--cpus 2` 下 `poll` 阻塞唤醒偶发挂起**待后续排查**）。
-- 其余套件（`terminal-present` 等）随 syscall / 驱动组解禁逐套件跟进——`terminal-present` 当前仍是 `x86_64-clang`（`mk/generated/test-dispatch.mk:89`）。
+- `systest` 已于 2026-11-27 接入 aarch64，harness 已改为**动态解析** `total/failed`（旧的 `total=122 passed=121` 固定口径已失效）。**2026-12-05 补齐 T1/T2/T3/T3B 动态链接夹具**（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）并跑通 aarch64 QEMU E2E——aarch64 侧 `ld.so` + `libc.so` 随镜像发布，动态链接能力与 x86_64 齐平。
+- SMP `--cpus 2` 下 `poll` 阻塞唤醒偶发挂起**待后续排查**；且 **`MODE=systest` 尚未进入任何 CI job**（CI 只跑 `smp` / `gic-spi` / `sync-fault` / `m3-probe` / `sched` / `no-ack` / `sched-ap` / `sched-wake` / `sched-tick` / `m1-*` / `boot-contract`），该挂起目前无自动门禁可捕获。
+- 其余套件（`terminal-present` 等）随 syscall / 驱动组解禁逐套件跟进——`terminal-present` 当前仍是 `x86_64-clang`。
 
 ### 平台能力上限（非阻断，选型需知）
 

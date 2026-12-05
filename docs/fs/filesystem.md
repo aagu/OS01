@@ -374,7 +374,7 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 | 项 | 现状 | 剩余范围 |
 |----|------|----------|
 | `/proc/<pid>/stat` | **不存在**——per-pid 目录 lookup 只解析 `status` / `maps` / `fd`（`kernel/fs/procfs.c:653-666`，`:666` 返回 `-ENOENT`）；`PROCFS_TYPE_*` 枚举里 `PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid | per-pid `stat` |
-| `/proc/<pid>/status` 字段 | 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:73-103`） | signal mask、`utime`/`stime`，以及 RSS 记账落地后的可选 `VmRSS` |
+| `/proc/<pid>/status` 字段 | 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:73-103`）+ **可选 `VmRSS`（`Version: 1` 下由快照的 `has_vm_rss` 门控，`kernel/fs/procfs_fmt.c:106`）**；记账口径见 [`../memory/memory.md`](../memory/memory.md#rss-记账与进程内存列2026-12-04--2026-12-05-闭环) | signal mask、`utime`/`stime` |
 | `/proc/<pid>/cmdline` | **完全缺失**——`kernel/fs/` 全目录零命中 | `cmdline` |
 | `/proc/stat` | ✅ 已就绪，自有 key-value 格式（非 Linux 定长列 ABI），`kernel/fs/procfs_fmt.c:114-146` | — |
 | 用户态挂载入口 | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载 |

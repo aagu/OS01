@@ -10,7 +10,7 @@
   - **PAN 阻断已闭环**：拉起 `init` 后首个 `getrandom` 曾触发 Data Abort（`ec=0x25 esr=0x9600004f` level-3 Permission fault、`spsr=0x204003c5` 的 Cortex-A76 硬件 `ARMv8.1-PAN` 置位 `PAN=1`、`far=0x07af57c0`）——`SYS_getrandom` 已改为经内核栈 256 B 缓冲分块生成 + `copy_to_user_ft()` / `STTRB` 回填（提交 `aca12031`），真机随即恢复并继续拉起 `terminal` 与 BusyBox ash。闭环记录见 `docs/changelog.md` 2026-11-28；
   - **其余待补**：`OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证；
   - 串口原始日志归档：`test-results/rpi5-usb-boot/{serial-live.log,serial-run2.log,serial-run3.log,serial-run4.log}`。
-- **Dragon Q8B**：完成镜像构建（`build/aarch64-clang/image/dragon-q8b/aarch64-uefi.img`），ACPI-only 路径 `rp1-xhci` 安全缺席；物理板仍待存储或内存根方案（停在 `boot-3` `stage=fs component=root rc=-19`）。
+- **Dragon Q8B**：完成镜像构建（`build/aarch64-clang/image/dragon-q8b/aarch64-uefi.img`），ACPI-only 路径 `rp1-xhci` 安全缺席；物理板仍待存储或内存根方案（停在 `boot-3` `stage=fs component=root rc=-19`）。**2026-12-05 已定稿 [Dragon Q8B USB 根盘启动设计](../superpowers/specs/2026-12-05-dragon-q8b-usb-boot-design.md)**（接管固件已准备好的 SC8280XP DWC3 host，复用 xHCI + USB MSC/BOT 路径），实现与真机取证尚未开始。
 
 ## 2. `/etc/usb-boot-check.sh` 验收脚本验证（QEMU `virt`）
 

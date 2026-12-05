@@ -289,13 +289,14 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 > roadmap P5 只保留状态指针；各缺口的现状、证据与剩余范围记在此处。
 > 缺口口径 = syscall 表 + libc 接口面 + 兼容层三处的全量对比（2026-11-28 复核）。
 
-### 动态链接器（T1/T2/T3 已闭环，仅 x86_64）
+### 动态链接器（T1/T2/T3/T4 已闭环，双架构）
 
-依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ **T4 aarch64 对齐（未做）** → Alpine apk/musl`。
+依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ T4 ✅（aarch64 对齐，2026-12-05）→ Alpine apk/musl`。
 
-**剩余范围**：
+**已闭环**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/memory/user_elf.c:221` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
 
-- **T4 aarch64 对齐**：动态链接器整体仅 x86_64。aarch64 目前全静态——`/bin/date` 的动态构建按 `USER_DYNAMIC_PROGRAMS` 分发链接风格（动态 = `-pie --dynamic-linker /lib/ld.so` + 链 `usr/lib/libc.so`），aarch64 至 T4 前仍走静态路径。
+**剩余范围**（两架构同缺）：
+
 - **dlopen / dlsym**：未实现。
 - **GNU hash**：库侧严格拒绝（只支持 SYSV `DT_HASH`），主镜像侧容忍 T1 默认风格产物。
 - **`.so` 内 TLS**：未实现。

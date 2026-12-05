@@ -5,6 +5,19 @@
 
 ## 2026-12-05
 
+- feat(mm,procfs,monitor): **RSS 1 + RSS 2 闭环——`mm` 驻留字节记账、`/proc/<pid>/status` 可选 `VmRSS` 与 monitor 进程内存列**（roadmap P2「进程生命周期与用户 VM 统一」仅剩的两项，commits `98dbfe4c` / `2ac815b8` / `10144acc` / `f65b3a49` / `f158ee23` / `21635627` / `861706af`）：
+  - **RSS 1 · 内核记账**：`mm_t` 新增 `resident_bytes`（`kernel/include/sched/task.h`）；架构中立的原子记账助手是**仅头文件**的 `kernel/include/memory/mm_rss.h`（`mm_rss_bytes()` / `mm_rss_add()` / `mm_rss_sub_checked()`，`__ATOMIC_RELAXED`，下溢不回绕）——生产内核与宿主夹具共用同一份逻辑，记账口径不因夹具漂移。计入规则取自 `user_resident_leaf_is_rss()`：驻留叶 `state ∈ {PRESENT, STASHED}` 且 `owner ∈ {EXCLUSIVE, COW, BACKING}` 时按跨度计入（4 KiB / 2 MiB），**设备页（`owner = DEVICE`）不计入**；COW 与共享后备页**按进程各计一次**（共享同一物理页的父子各记一份）。
+  - **架构接入**：x86_64 薄封装 `kernel/include/arch/x86_64/mm_rss.h` 把记账绑在装/撤叶路径上（`x86_mm_map_4k()` 映射成功后加计、`x86_mm_resident_take()` 撤页时按叶跨度扣减，下溢即触发 `x86_user_resident_invariant()`），页表仍是唯一真相源；aarch64 在 `kernel/arch/aarch64/memory/user_vm_policy.c` 的提交/撤销路径直接记账，`user_vm_fork.c` 断言 fork 后子进程从 0 起算；x86_64 侧 `kernel/arch/x86_64/sched/fork.c:321` 显式清零子 `mm`。
+  - **procfs 暴露**：`/proc/<pid>/status` 在 `Version: 1` 下**可选**输出 `VmRSS:\t<数值> kB`（`kernel/fs/procfs_fmt.c:106`，由快照 `has_vm_rss` 门控，`kernel/fs/procfs_snap.c:130-131` 取 `mm_rss_bytes(mm) >> 10`）。
+  - **RSS 2 · monitor 内存列**：采集（`user/monitor/collect.c:566` 解析 `VmRSS` 行 → `rss_valid` / `rss_bytes`）→ 模型（`model.c:329`）→ 渲染（`render.c:194` 的 `rss_to_str()`）。**旧内核缺字段显示 `--`，真实零值显示 `0`**，两者不混同；列头 `RSS` 落在进程表 `PID CPU% RSS S NAME`。
+  - **验证**：`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_user_resident test_monitor_collect test_monitor_model test_monitor_render test_process_image_lifecycle test_x86_aslr_exec test_user_protected_ranges test_boot_services_spawn"` **8/8 PASS**（`run_hosttests` 退出码 0）；systest 侧 `proc_status_vmrss`（`user/systest/test_mem.c:2774`）覆盖触页 +16 kB、`PROT_NONE` 保留、fork + COW 父子各计一次、僵尸报 0、exec 换映像归零、共享页 `munmap` 后 -4 kB。
+  - **文档**：技术底账落 [`memory/memory.md`](memory/memory.md#rss-记账与进程内存列2026-12-04--2026-12-05-闭环)；roadmap 的「RSS 1 / RSS 2」两行与所在小节随之移除。
+- feat(aarch64,user): **动态链接器 T4 aarch64 对齐闭环——aarch64 侧 `PT_INTERP` 装载、`libc.so` / `ld.so` 随镜像发布，T1/T2/T3/T3B 动态链接夹具跑通 aarch64 QEMU E2E**（roadmap P5「动态链接器」第四片，commits `1a340bd3` / `6c6a035a` / `927cbd86` / `d1522897` / `991e6a95` / `941ca21a` / `80c8eb6a` / `95b009a7`）：
+  - **内核**：`kernel/arch/aarch64/memory/user_elf.c:221` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝）；`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像，demand-fill 支持 `PROT_READ|PROT_EXEC`。
+  - **用户态运行时**：aarch64 profile 开始产出 `libc.so`（`libc/Makefile` 的独立 `-fPIC` pass）与 `ld.so`（`user/ldso/ldso.c`）；`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`——**解释器运行时随每个 aarch64 镜像发布**（此前只对 x86_64 生效）。
+  - **夹具与 E2E**：`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` 与 `interp_entry.S` 在 aarch64 侧启用，`qemutests/aarch64_systest.py` 同步；T1（`PT_INTERP` 交接）/ T2（符号重定位）/ T3（共享 libc）/ T3B（MAP_PRIVATE file-backed 装库）在 aarch64 QEMU 上跑通。
+  - **用户程序改动态链接**：标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`；`qemutests/gui_build_audit.py` 的编译依赖视图纳入 `.pic.o` 对象。
+  - **文档**：P5 技术底账更新于 [`syscall/syscall.md`](syscall/syscall.md#动态链接器t1t2t3t4-已闭环双架构)；roadmap 动态链接器行移除「T4 aarch64 对齐」一项。**剩余缺口**（两架构同缺）：dlopen/dlsym、GNU hash、`.so` 内 TLS、lazy PLT、解释器 ABI 裁决。
 - test(mm,qemutests): **内存管理架构边界评审 deferred minors（M-2..M-5）闭环——四项处置，parked 仅剩目录归位第二轮**（评审记录见 roadmap 2026-11-14 Parked 原条目）：
   - **M-2 夹具注释级旧路径（残留 4 处）**：`test_process_image_lifecycle.c` 头部的「SOURCE-LEVEL INSPECTION — opens kernel/sched/task.c」策略叙述改写为现状（源码钉组已于 2026-12-03 全部换成行为测试；staged fork/exec 生命周期由 2026-12-02 统一层的 `sched_fork` / `sched_exec` 宿主行为测试 + `x86_fork_rollback` 内核自测覆盖），`:414` 与 `:533` 的 `kernel/sched/task.c:1539` 引用改为指向现址 `kernel/arch/x86_64/sched/exec.c::destroy_unpublished_user_mm`；`mock/fork_user_map/fork_user_map_stubs.c` 与 `fork_user_map_runtime.h` 的 task.c 源码检视叙述（含已不存在的 `do_fork` / `fork_mm_copy`）改为指向生命周期统一行为测试；`mock/elf_load/elf_load_runtime.h` 的 kmalloc/kfree 声明缘由订正为 `kernel/arch/x86_64/fs/elf.c` 直接 include `<memory/slab.h>`。（`test_fork_user_map.c` 头部与 `printk_fb.c` 已在 2026-12-04 批次先行更新，属历史性提及的两处不动。）
   - **M-4 `mm_header_boundary.py` flag 传递**：实为比「全 dash 前缀」更实质的接口缺陷——`EFFECTIVE_CC` 本身多 token（`clang --target=... -ffreestanding ...`），旧 `--compiler` 选项只吃掉首 token，其余 option 形 token 落在分隔符之前，全靠 `parse_known_args` 恰好按序 shunt 进 `unknown` 才碰巧工作（严格 argparse 或与已知选项缩写冲突即静默吃掉/重排/直接报错）。重构为：`--` 分隔符手工切分（`split_flag_tail`），argparse 完全不解析尾部，`--` 之后的**整条编译命令 + flags**（`$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)`）逐字按序传给编译器；`--compiler` / `--cc-flags` 删除，头部参数严格解析（未知顶层选项响亮报错）。新增 `qemutests/test_mm_header_boundary.py`（harness 层，3 用例：多 token 命令 + 选项形 token 逐字前缀断言、旧选项响亮拒绝、真实 worktree 门禁跑通），`make regen-test-catalog` 生成物随批入库。
@@ -29,6 +42,11 @@
 
 ## 2026-12-04
 
+- feat(dropbear): **SSH 运行选项与随镜像自启**（commit `cae794bf`）：
+  - **运行选项**：`mk/components/run.mk` 新增 `SSH=on/off`（默认 `off`，非法值直接报错）；`on` 时给 QEMU user 网络加 `hostfwd=tcp:127.0.0.1:2222-:22`，`run` / `run-kvm` / `run-virtio` / `debug` 共用同一套参数。
+  - **随镜像自启**：`config/inittab` 增加 `dropbear_dir:sysinit:/bin/mkdir /etc/dropbear` 与 `sshd:once:/bin/dropbear -R -F`（`-R` 生成主机密钥、`-F` 前台）；`tools/mkdisk.c` 补 `/etc/dropbear` 目录项。
+  - **本地开发密钥**：`config/rootfs.mk` 在未显式传 `DROPBEAR_HOST_KEY` / `DROPBEAR_AUTH_KEYS` 时自动采用 `config/dropbear/` 下的本地密钥；私钥文件加入 `.gitignore`（`id_ed25519` / `id_ed25519.pub` / `dropbear_ed25519_host_key`）。
+  - **文档**：roadmap Parked 段记入两项后续优化（SSH 终端窗口宽度未对齐、dropbear 进程 CPU 占用 100%），二者**未修、未声称已修**。
 - test(sched,mm): **生命周期 1 · fork 与子任务发布统一评审 deferred minors 闭环——4 项 Minor 全部处置**：
   - **类型瑕疵（`hosttests/cases/test_sched_fork.c`）**：`g_discard_files_at_discard` 原本声明为 `task_t *`，实际存的是 `tsk->files`（`files_t *`）——变量类型与承载值不符，断言虽仍校验指针值，但读者会按 `task_t *` 理解。改为 `files_t *`，两处赋值（哨兵 `(files_t *)0x1` 与 `tsk->files`）同步去掉了多余强转。
   - **遍历重复（`kernel/selftest/test_aarch64_user_fork_cow.c`）**：`fc_snap_page()` 内联了一份 `mm->resident_list` 查找，与 `fc_record()` 的实现逐字重复。将 `fc_record()` 上移到 `fc_snap_page()` 之前，`fc_snap_page()` 改为直接复用它，两处查找从此只有一份实现。

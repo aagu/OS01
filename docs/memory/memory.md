@@ -570,3 +570,51 @@ aarch64 侧集中在 `kernel/arch/aarch64/memory/user_vm_policy.c`。
 - `mm_get()`（`__ATOMIC_RELAXED` 递增，NULL 安全）与 `mm_put()`（`__ATOMIC_ACQ_REL` 递减）：引用归零时若有 `mm->release` 回调则在**开中断**下执行并精确恢复入口 IRQ 状态，否则 `kfree(mm)`；非零递减不改变 IRQ 状态。
 - `task_mm_get_by_pid(int pid)`（`kernel/sched/task_mm.c`）：在 `task_list_lock` 内找到任务后**于锁内 `mm_get()`**，返回带引用的 mm 供锁外使用——这是并发读取进程状态的唯一入口契约。
 - `sched_exec()` 的退休阶段与 `sched_process_exit()` 的引用退休都走 `mm_put()`，因此**旧根切离之后**才回收。
+
+---
+
+## RSS 记账与进程内存列（2026-12-04 ~ 2026-12-05 闭环）
+
+> 闭环记录见 [`../changelog.md`](../changelog.md) 2026-12-05 条目。roadmap 的「RSS 1 / RSS 2」两行与所在小节随之移除。
+
+### 内核记账（`kernel/include/memory/mm_rss.h`）
+
+`mm_t` 新增 `resident_bytes`（`kernel/include/sched/task.h`），架构中立的原子记账助手是**仅头文件**的
+`kernel/include/memory/mm_rss.h`——`mm_rss_bytes()` / `mm_rss_add()` / `mm_rss_sub_checked()`
+（`__ATOMIC_RELAXED`；`sub_checked` 下溢时返回 false 而**不回绕**）。生产内核与宿主夹具 include
+同一份逻辑，记账口径不会因夹具而漂移。
+
+**计入规则**（`kernel/include/memory/user_resident.h` 的 `user_resident_leaf_is_rss()`）：
+驻留叶 `state ∈ {PRESENT, STASHED}` 且 `owner ∈ {EXCLUSIVE, COW, BACKING}` 时按跨度计入
+（4 KiB / 2 MiB）；**设备页（`owner = DEVICE`）不计入**。COW 与共享后备页**按进程各计一次**——
+共享同一物理页的父子进程各记一份，与 Linux `VmRSS` 口径一致。
+
+**架构接入**：
+
+- **x86_64**：薄封装 `kernel/include/arch/x86_64/mm_rss.h` 把记账绑在装/撤叶的路径上——
+  `x86_mm_map_4k()` 在页表映射成功后加计，`x86_mm_resident_take()` 撤页时按叶跨度扣减，
+  下溢即触发 `x86_user_resident_invariant()`。页表仍是唯一真相源，薄封装不改变映射语义。
+- **aarch64**：提交/撤销路径在 `kernel/arch/aarch64/memory/user_vm_policy.c` 内直接调 `mm_rss_add()` /
+  `mm_rss_sub_checked()`；`kernel/arch/aarch64/memory/user_vm_fork.c` 断言 fork 后子进程从 0 起算。
+- **fork**：x86_64 侧 `kernel/arch/x86_64/sched/fork.c:321` 显式清零子 `mm` 的 `resident_bytes`，
+  子进程按自己的映射重新累计。
+
+### procfs 暴露（`kernel/fs/procfs_fmt.c`）
+
+`/proc/<pid>/status` 在 `Version: 1` 下**可选**输出 `VmRSS:\t<数值> kB`
+（`kernel/fs/procfs_fmt.c:106`，由快照的 `has_vm_rss` 门控；`kernel/fs/procfs_snap.c:130-131`
+取 `mm_rss_bytes(mm) >> 10`，`init_mm` 记 0）。
+
+### monitor 内存列（`user/monitor/`）
+
+采集（`collect.c:566` 解析 `VmRSS` 行 → `rss_valid` / `rss_bytes`）→ 模型（`model.c:329`）→
+渲染（`render.c:194` 的 `rss_to_str()`）。**旧内核缺该字段显示 `--`，真实零值显示 `0`**，
+两者不混同；列头 `RSS` 落在进程表 `PID CPU% RSS S NAME`。
+
+### 测试
+
+- 宿主：`test_user_resident.c`（记账与释放）、`test_process_image_lifecycle.c`（生命周期快照）、
+  `test_monitor_procfs.c`（status 字段）、`test_monitor_{collect,model,render}.c`
+  （缺字段 / 零值 / 溢出 / 窄终端）。
+- systest（`user/systest/test_mem.c:2774` 的 `proc_status_vmrss`）：触页 +16 kB、`PROT_NONE` 保留、
+  fork + COW 父子各计一次、僵尸报 0、exec 换映像归零、共享页 `munmap` 后 -4 kB。
