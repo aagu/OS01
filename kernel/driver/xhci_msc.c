@@ -110,12 +110,23 @@ void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk)
         ctx->in_dci = slot->msc_iface.in_dci;
         ctx->out_dci = slot->msc_iface.out_dci;
 
+        uint32_t boot_source_id = 0u;
+        if (ctrl->boot_route.profile_id != 0u &&
+            slot->loc.root_port == ctrl->boot_route.root_port &&
+            slot->loc.depth == ctrl->boot_route.depth &&
+            slot->loc.route == ctrl->boot_route.route &&
+            (slot->loc.speed_class == XHCI_PORT_SPEED_HIGH ||
+             xhci_speed_class(ctrl, slot->loc.root_port, slot->loc.speed_id) == XHCI_PORT_SPEED_HIGH)) {
+            boot_source_id = ctrl->boot_route.profile_id;
+        }
+
         struct usb_msc_transport transport = {
             .ctx = ctx,
             .control_no_data = xhci_msc_control_no_data,
             .bulk = xhci_msc_bulk,
             .clear_halt = xhci_msc_clear_halt,
             .recover_timeout = xhci_msc_recover_timeout,
+            .boot_source_id = boot_source_id,
         };
 
         char name[5] = { 'u', 's', 'b', (char)('a' + *next_disk), '\0' };

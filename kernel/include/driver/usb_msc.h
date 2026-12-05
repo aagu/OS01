@@ -13,6 +13,7 @@ struct usb_msc_transport {
     int (*bulk)(void *ctx, uint8_t ep_addr, void *buf, size_t len, size_t *actual);
     int (*clear_halt)(void *ctx, uint8_t ep_addr);
     int (*recover_timeout)(void *ctx, uint8_t ep_addr);
+    uint32_t boot_source_id;
 };
 
 int usb_msc_probe(const struct usb_msc_transport *transport,

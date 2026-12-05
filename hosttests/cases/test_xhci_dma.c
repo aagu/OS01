@@ -218,12 +218,18 @@ static const struct pci_backend s_mock_backend = {
 static bool s_inject_bot_runaway = false;
 static struct xhci_controller *s_bot_ctrl = NULL;
 
+static uint32_t s_usb_msc_probe_boot_ids[16];
+static size_t s_usb_msc_probe_count = 0;
+
 int usb_msc_probe(const struct usb_msc_transport *transport, uint8_t iface_num,
                   uint8_t bulk_in_ep, uint8_t bulk_out_ep,
                   const char *disk_name, block_device_t **out_bdev)
 {
-    (void)transport; (void)iface_num; (void)bulk_in_ep; (void)bulk_out_ep;
+    (void)iface_num; (void)bulk_in_ep; (void)bulk_out_ep;
     (void)disk_name; (void)out_bdev;
+    if (s_usb_msc_probe_count < 16)
+        s_usb_msc_probe_boot_ids[s_usb_msc_probe_count++] =
+            transport ? transport->boot_source_id : 0u;
     if (s_inject_bot_runaway && s_bot_ctrl) {
         s_bot_ctrl->poisoned = true;
         s_bot_ctrl->dma_retained = true;
@@ -484,6 +490,69 @@ static void test_trace_sync_ordering(void)
     assert_eq(0U, s_active_allocs);
 }
 
+static void test_xhci_msc_boot_route_marks_matching_slot_only(void)
+{
+    struct xhci_controller ctrl;
+    struct xhci_slot s1, s2, s3, s4, s5;
+    uint8_t next_disk = 0;
+
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.running = true;
+    ctrl.boot_route.profile_id = 100u;
+    ctrl.boot_route.root_port = 2u;
+    ctrl.boot_route.depth = 1u;
+    ctrl.boot_route.route = 0x3u;
+    /* Custom PSI speed ID 7 mapped to High-Speed on USB2 */
+    ctrl.psi_speed_class[0][7] = XHCI_PORT_SPEED_HIGH;
+    ctrl.port_proto[2] = 0x02u;
+
+    /* Slot 1: exact match (using custom PSI speed_id=7 -> HS) */
+    memset(&s1, 0, sizeof(s1));
+    s1.ctrl = &ctrl;
+    s1.slot_id = 1u;
+    s1.active = true;
+    s1.configured = true;
+    s1.addr_completed = true;
+    s1.speed = 7u;
+    s1.loc.root_port = 2u;
+    s1.loc.depth = 1u;
+    s1.loc.route = 0x3u;
+    s1.loc.speed_id = 7u;
+    s1.loc.speed_class = XHCI_PORT_SPEED_HIGH;
+    s1.msc_iface.active = true;
+    s1.msc_iface.in_addr = 0x81u;
+    s1.msc_iface.out_addr = 0x02u;
+    s1.msc_iface.in_dci = 3u;
+    s1.msc_iface.out_dci = 4u;
+    ctrl.slots[1] = &s1;
+
+    /* Slot 2: wrong root_port */
+    s2 = s1; s2.slot_id = 2u; s2.loc.root_port = 1u;
+    ctrl.slots[2] = &s2;
+
+    /* Slot 3: wrong depth */
+    s3 = s1; s3.slot_id = 3u; s3.loc.depth = 0u;
+    ctrl.slots[3] = &s3;
+
+    /* Slot 4: wrong route */
+    s4 = s1; s4.slot_id = 4u; s4.loc.route = 0x4u;
+    ctrl.slots[4] = &s4;
+
+    /* Slot 5: non-High-Speed (Full-Speed) */
+    s5 = s1; s5.slot_id = 5u; s5.speed = 1u;
+    s5.loc.speed_id = 1u; s5.loc.speed_class = XHCI_PORT_SPEED_FULL;
+    ctrl.slots[5] = &s5;
+
+    s_usb_msc_probe_count = 0;
+    xhci_msc_probe_controller(&ctrl, &next_disk);
+    assert_eq(5u, next_disk);
+    assert_eq(100u, s_usb_msc_probe_boot_ids[0]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[1]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[2]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[3]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[4]);
+}
+
 int main(void)
 {
     TEST_SUITE("xhci_dma");
@@ -491,6 +560,7 @@ int main(void)
     test_dma_bounds_and_mmio_spans();
     test_trace_sync_ordering();
     test_aarch64_pci_probe_safety();
+    test_xhci_msc_boot_route_marks_matching_slot_only();
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

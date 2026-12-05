@@ -134,6 +134,7 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
     entry->dev.private_data = desc->private_data;
     entry->dev.parent       = desc->parent;
     entry->dev.last_error   = 0;
+    entry->dev.boot_source_id = desc->boot_source_id;
     list_init(&entry->node);
 
     // Publish: re-check the duplicate name against the live registry and
