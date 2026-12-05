@@ -200,7 +200,7 @@ bool serial_received(void)
 // Callers that already hold this lock (serial_printk, tty_write)
 // must keep their outer lock — write_serial will spin trying
 // to re-acquire a non-recursive spinlock and deadlock the SMP.
-// See kernel/driver/serial.c comment block above the lock.
+// See kernel/arch/x86_64/driver/serial.c comment block above the lock.
 spinlock_T serial_lock = {1};
 
 static bool is_transmit_empty(void)

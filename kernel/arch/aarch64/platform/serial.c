@@ -2,7 +2,7 @@
  * arch-neutral driver/serial.h surface (write_serial /
  * write_serial_unlocked / serial_lock).
  *
- * The canonical x86_64 definitions live in kernel/driver/serial.c and
+ * The canonical x86_64 definitions live in kernel/arch/x86_64/driver/serial.c and
  * use arch_outb(SERIAL_COM1, ...).  That file is x86_64-only and cannot
  * compile on aarch64 (per the Makefile gate in kernel/Makefile).  This
  * TU supplies the aarch64 implementation backed by the PL011 UART

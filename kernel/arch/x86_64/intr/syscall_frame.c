@@ -25,7 +25,7 @@ int64_t arch_syscall_putchar(uint64_t ch)
         // emitted atomically with respect to other writers.
         // Use write_serial_unlocked to avoid re-locking deadlock
         // (write_serial() now acquires serial_lock internally —
-        // see kernel/driver/serial.c).
+        // see kernel/arch/x86_64/driver/serial.c).
         uint64_t sf = spin_lock_irqsave(&serial_lock);
         write_serial_unlocked(c);  // also echo to serial for interactive shell
         spin_unlock_irqrestore(&serial_lock, sf);

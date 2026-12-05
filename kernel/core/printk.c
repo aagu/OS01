@@ -11,7 +11,7 @@
 // vsprintf comes from -D__is_libk via stdio/vsprintf.c (in libk.a on
 // both arches). serial_printk uses <driver/serial.h>'s write_serial_
 // unlocked + serial_lock; both arches supply those (x86_64 via
-// kernel/driver/serial.c, aarch64 via kernel/arch/aarch64/platform/serial.c).
+// kernel/arch/x86_64/driver/serial.c, aarch64 via kernel/arch/aarch64/platform/serial.c).
 //
 // Geometry (2026-11-15): every framebuffer writer resolves ONE view
 // (width, height, real byte pitch, writable range) and derives all its

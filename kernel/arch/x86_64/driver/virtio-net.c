@@ -1,4 +1,4 @@
-// kernel/driver/virtio-net.c — VirtIO-net driver for OS01
+// kernel/arch/x86_64/driver/virtio-net.c — VirtIO-net driver for OS01
 // Uses LEGACY transport via BAR0 IO ports.
 // Supports per-device instances, INTx with polling fallback, and safe quarantine.
 

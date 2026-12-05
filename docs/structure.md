@@ -71,13 +71,11 @@
 * `subsys_percpu.c` - 每 CPU 子系统 init
 
 #### driver 子目录
-* `keyboard.c` - 键盘驱动
+* `keyboard.c` - 键盘驱动（架构中立消费端；x86 `i8042.c` / `ps2_kbd.c` / `ps2_mouse.c` 位于 `arch/x86_64/driver/`）
 * `input_route.c` / `input_ps2.c` - 输入路由与独占租约（PS/2 与 USB HID 共用）
-* `i8042.c` - i8042 共享控制器层
 * `mouse.c` / `mouse_proto.c` - PS/2 鼠标驱动与包解析
-* `pit.c` - 可编程间隔定时器驱动
 * `rtc.c` - 实时时钟驱动
-* `serial.c` - 串口驱动
+* x86 专属硬件驱动（`serial.c`、`pit.c`、`virtio-net.c`、`e1000.c`、`bga.c`、`i8042.c`、`ps2_kbd.c`、`ps2_mouse.c`）位于 `arch/x86_64/driver/`
 * `fb.c` / `fb_state.c` / `fb_test.c` / `arch_fb_write.c` - 帧缓冲、显示所有权协调器与架构中立宽写 facade
 * `gfx0` — 见 `arch/x86_64/driver/gfx.c`
 * `usb_devfs.c` - USB devfs 属性发布

@@ -231,7 +231,7 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
 # arch/aarch64/make.config 按 KERNEL_SELFTEST 取值，自测变体保持关闭网络。
 # 显式列举（aarch64 源表不用 wildcard）；1B 的 MMIO 网卡驱动
 # （driver/virtio_net_mmio.c）随本块门控，x86 的 PCI 网卡驱动
-# （driver/virtio-net.c、e1000）仍在 x86 源表里。任务 2 起产品内核的
+# （arch/x86_64/driver/virtio-net.c、e1000）在 x86 架构源表里。任务 2 起产品内核的
 # OS01_HAS_NET 与本块同门（见下方 ALL_CFLAGS 的 aarch64 分支）。
 ifneq ($(ARCH_ENABLE_LWIP),0)
 KERNEL_C_SOURCES += net/device.c net/lwip.c net/lwip_sys_arch.c net/net.c \
@@ -317,12 +317,11 @@ KERNEL_C_SOURCES := \
     ../libc/random/chacha20.c \
     ../runtime/builtins/udivti3.c
 
-# Platform devices are selected by arch/<arch>/make.config.  Keep x86-only
-# PIT code out of architecture-neutral source discovery.  driver/input_ps2.c,
-# driver/input_route.c, driver/keyboard.c and driver/mouse.c are
-# architecture-neutral input consumers; i8042/ps2_kbd/ps2_mouse live in
-# arch/x86_64/driver/.
-KERNEL_C_SOURCES := $(filter-out driver/pit.c,$(KERNEL_C_SOURCES))
+# Platform devices are selected by arch/<arch>/make.config.  x86-only
+# hardware drivers (serial, pit, virtio-net, e1000, bga, i8042, ps2_kbd,
+# ps2_mouse) live in arch/x86_64/driver/ and are auto-discovered there.
+# driver/input_ps2.c, driver/input_route.c, driver/keyboard.c and
+# driver/mouse.c are architecture-neutral input consumers.
 KERNEL_C_SOURCES += $(ARCH_PLATFORM_C_SOURCES)
 # Monitor plan Task 4: arch-neutral thermal facade (weak defaults + the
 # per-CPU sample cache procfs/thermal reads).  Listed EXPLICITLY, never

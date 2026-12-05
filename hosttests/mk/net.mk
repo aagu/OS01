@@ -138,7 +138,7 @@ test-e1000: $(TEST_BLD)/test_e1000_instances.elf
 VIRTIO_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
     -include $(TEST_MOCK)/arch9/virtio_runtime.h -DOS01_HOST_TEST
 
-$(TEST_BLD)/virtio_production.o: $(TESTS_DIR)/kernel/driver/virtio-net.c
+$(TEST_BLD)/virtio_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/virtio-net.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
 

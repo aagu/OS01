@@ -532,7 +532,7 @@ class IrqModeAssertionFailed(HarnessError):
     irq-conflict case expects eth0=INTX AND eth1=POLL)."""
 
 
-# Per-NIC IRQ-mode line emitted by kernel/driver/{e1000,virtio-net}.c
+# Per-NIC IRQ-mode line emitted by kernel/arch/x86_64/driver/{e1000,virtio-net}.c
 # immediately after net_device_register would be called.  Format:
 #   arch9-irq-mode: bdf=0000:00:01.0 nic=eth0 mode=INTX
 # Only compiled in under DRIVER_MODEL_FAULT != none (OS01_TEST_FAULT guard).

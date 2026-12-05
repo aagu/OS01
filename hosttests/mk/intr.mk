@@ -528,7 +528,7 @@ BOOT2_CORE_SOURCES := intr/irq.c \
     arch/x86_64/intr/pic_8259a.c arch/x86_64/intr/apic/ioapic.c \
     intr/dispatch.c arch/x86_64/intr/dispatch.c \
     arch/x86_64/intr/bad_event.c arch/x86_64/intr/intr_decode.c \
-    driver/pit.c time/tick.c time/timer.c intr/softirq.c \
+    arch/x86_64/driver/pit.c time/tick.c time/timer.c intr/softirq.c \
     percpu/percpu.c
 BOOT2_CONTEXT_SOURCES := $(BOOT2_CORE_SOURCES) \
     arch/x86_64/platform/boot_irq.c subsys/subsys.c \

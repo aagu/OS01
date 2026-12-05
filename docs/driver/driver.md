@@ -195,7 +195,7 @@ host mock 测试覆盖（可控端口流模拟无响应设备，见
 
 #### 实现
 
-位于 `kernel/driver/serial.c` 中，主要函数包括：
+位于 `kernel/arch/x86_64/driver/serial.c` 中，主要函数包括：
 
 * `init_serial` - 初始化串口
 * `serial_received` - 检查串口是否有数据
@@ -241,7 +241,7 @@ char c = read_serial();
 
 #### 实现
 
-位于 `kernel/driver/pit.c` 中，主要组件包括：
+位于 `kernel/arch/x86_64/driver/pit.c` 中，主要组件包括：
 
 * `pit_controller` - PIT 中断控制器
 * `pit_handler` - PIT 中断处理函数
@@ -808,11 +808,11 @@ typedef struct hw_int_type {
 ### 驱动程序文件
 
 * `kernel/driver/keyboard.c` - 键盘驱动
-* `kernel/driver/i8042.c` - i8042 共享控制器层（键盘/鼠标字节分流）
+* `kernel/arch/x86_64/driver/i8042.c` - i8042 共享控制器层（键盘/鼠标字节分流，x86_64）
 * `kernel/driver/mouse.c` - PS/2 鼠标驱动
 * `kernel/driver/mouse_proto.c` - PS/2 鼠标包解析器
-* `kernel/driver/serial.c` - 串口驱动
-* `kernel/driver/pit.c` - PIT 定时器驱动
+* `kernel/arch/x86_64/driver/serial.c` - 串口驱动（x86_64 COM1）
+* `kernel/arch/x86_64/driver/pit.c` - PIT 定时器驱动（x86_64）
 * `kernel/driver/rtc.c` - RTC 实时时钟驱动
 * `kernel/driver/ahci.c` - AHCI SATA 驱动（架构中立）
 * `kernel/driver/usb_msc.c` - USB 大容量存储 SCSI 命令集与块设备接入
