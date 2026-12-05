@@ -81,7 +81,8 @@ endif
 # /usr/include/x86_64-linux-gnu/bits/ — a path clang does not search —
 # so the build dies with "bits/libc-header-start.h file not found" unless
 # OS01's freestanding headers are searched first.
-UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(ROOT)/libc/include -I$(ROOT)/shared/include
+UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(ROOT)/libc/include
+override UEFI_RUNTIME_CFLAGS += -I$(ROOT)/shared/include
 UEFI_RUNTIME_MAKE ?= $(MAKE) OUTDIR=
 
 # ── UEFI Clang/COFF contract (spec §6) ────────────────────────
