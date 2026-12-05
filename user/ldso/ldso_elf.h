@@ -103,12 +103,29 @@ typedef struct {
 #define DT_FLAGS_1   0x6ffffffbLL
 #define DT_GNU_HASH  0x6ffffef5LL
 
-/* ── relocations (x86_64) ───────────────────────────────────── */
+/* ── relocations (x86_64 & aarch64) ─────────────────────────── */
 
-#define R_X86_64_NONE      0U
-#define R_X86_64_GLOB_DAT  6U
-#define R_X86_64_JUMP_SLOT 7U
-#define R_X86_64_RELATIVE  8U
+#define R_X86_64_NONE       0U
+#define R_X86_64_GLOB_DAT   6U
+#define R_X86_64_JUMP_SLOT  7U
+#define R_X86_64_RELATIVE   8U
+
+#define R_AARCH64_NONE      0U
+#define R_AARCH64_GLOB_DAT  1025U
+#define R_AARCH64_JUMP_SLOT 1026U
+#define R_AARCH64_RELATIVE  1027U
+
+#if defined(__aarch64__)
+#define LDSO_R_NONE      R_AARCH64_NONE
+#define LDSO_R_GLOB_DAT  R_AARCH64_GLOB_DAT
+#define LDSO_R_JUMP_SLOT R_AARCH64_JUMP_SLOT
+#define LDSO_R_RELATIVE  R_AARCH64_RELATIVE
+#else
+#define LDSO_R_NONE      R_X86_64_NONE
+#define LDSO_R_GLOB_DAT  R_X86_64_GLOB_DAT
+#define LDSO_R_JUMP_SLOT R_X86_64_JUMP_SLOT
+#define LDSO_R_RELATIVE  R_X86_64_RELATIVE
+#endif
 
 #define ELF64_R_SYM(info)  ((uint32_t)((info) >> 32))
 #define ELF64_R_TYPE(info) ((uint32_t)((info) & 0xffffffffU))
@@ -125,7 +142,13 @@ typedef struct {
 
 /* ── machine / class ────────────────────────────────────────── */
 
-#define EM_X86_64 0x3eU
+#define EM_X86_64  0x3eU
+#define EM_AARCH64 183U
+#if defined(__aarch64__)
+#define LDSO_EM_MACHINE EM_AARCH64
+#else
+#define LDSO_EM_MACHINE EM_X86_64
+#endif
 #define ELFCLASS64 2U
 #define ELFDATA2LSB 1U
 

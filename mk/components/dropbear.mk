@@ -40,7 +40,7 @@ DROPBEAR_COMMON_CFLAGS := \
 
 DROPBEAR_LDFLAGS := \
 	--target=$(RUNTIME_TARGET_user) -fuse-ld=lld \
-	-static-pie -nostdlib \
+	-static-pie -Wl,-pie -Wl,-Bstatic -nostdlib \
 	-L$(SYSROOT)/usr/lib $(SYSROOT)/usr/lib/crt0.o \
 	-Wl,--no-dynamic-linker \
 	-Wl,-z,max-page-size=4096 -Wl,-z,text -Wl,-z,norelro \

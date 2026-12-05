@@ -115,10 +115,7 @@ include $(OS01_ROOT)/user/apps.mk
 # artifact: the flavor only changes the link line (2026-11-28; date
 # is the first entry).  aarch64 keeps every program static until its
 # own ld.so lands (T4).
-USER_DYNAMIC_PROGRAMS :=
-ifneq ($(USER_ARCH),aarch64)
 USER_DYNAMIC_PROGRAMS := date
-endif
 
 PROGRAMS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))
 COMMON_LINK_DEPS := $(CRT0_OBJ) $(LINKER_SCRIPT) Makefile apps.mk $(USER_LINK_KEY)
@@ -182,14 +179,22 @@ INTERP_DIR        := systest/fixtures
 INTERP_ENTRY_OBJ  := $(OBJ_DIR)/systest/fixtures/interp_entry.o
 INTERP_LDSO_OBJ   := $(OBJ_DIR)/ldso/ldso.o
 INTERP_LDSO_ELF   := $(BUILD_DIR)/ldso.elf
-INTERP_BASE_CFLAGS := --target=x86_64-unknown-none -ffreestanding \
+ifeq ($(USER_ARCH),aarch64)
+INTERP_TARGET_FLAG := --target=aarch64-none-elf
+INTERP_LD_EMUL     := aarch64elf
+INTERP_ENTRY_CFLAGS := $(INTERP_TARGET_FLAG) -ffreestanding -fPIE
+else
+INTERP_TARGET_FLAG := --target=x86_64-unknown-none
+INTERP_LD_EMUL     := elf_x86_64
+INTERP_ENTRY_CFLAGS := $(INTERP_TARGET_FLAG) -ffreestanding -fno-pic -fno-pie
+endif
+INTERP_BASE_CFLAGS := $(INTERP_TARGET_FLAG) -ffreestanding \
                       -fno-stack-protector -fno-asynchronous-unwind-tables \
                       -O2 -Wall -Wextra
 
 $(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) --target=x86_64-unknown-none -ffreestanding \
-		-fno-pic -fno-pie -c $< -o $@
+	$(EFFECTIVE_CC) $(INTERP_ENTRY_CFLAGS) -c $< -o $@
 
 # Debug markers ([LDSO-ENTER]/OS01_LDSO/[LDSO-RELOC]) compile in for
 # systest/USER_DEBUG builds only; separate words again - concatenation
@@ -202,7 +207,7 @@ $(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_el
 
 $(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -static -pie --no-dynamic-linker \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -static -pie --no-dynamic-linker \
 		-z max-page-size=4096 -z text -z norelro --pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ)
 	$(OBJ_CPY) --strip-debug $@
@@ -281,11 +286,12 @@ $(PTLS_PLAIN_ELF): $(PTLS_ENTRY_OBJ) $(PTLS_PLAIN_OBJ) $(OS01_ROOT)/libc/arch/x8
 PTLS_CHECK_STAMP := $(BUILD_DIR)/.ptls-fixtures.checked
 $(PTLS_CHECK_STAMP): $(PTLS_FIXTURES) $(OS01_ROOT)/tools/tests/check_ptls_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_ptls_fixture.py \
-		--readelf "$(LLVM_READELF)" --objdump "$(LLVM_OBJDUMP)" \
+		--readelf "$(or $(LLVM_READELF),llvm-readelf)" --objdump "$(LLVM_OBJDUMP)" \
 		--exec $(PTLS_EXEC_ELF) --pie $(PTLS_PIE_ELF) --plain $(PTLS_PLAIN_ELF)
 	@touch $@
+endif # PTLS_FIXTURES (x86_64 only)
 
-# ── PT_INTERP acceptance fixtures (x86_64 systest only) ───────
+# ── PT_INTERP acceptance fixtures (x86_64 & aarch64 systest) ──
 # interp_probe in two freestanding flavours.  ldso is the /lib/ld.so
 # skeleton the kernel loads as the interpreter (a static-PIE image the
 # existing PIE path accepts); dyn_exec is the ET_DYN main that carries
@@ -303,7 +309,7 @@ $(INTERP_MAIN_OBJ): $(INTERP_DIR)/interp_probe.c $(USER_COMPILE_KEY)
 
 $(INTERP_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_MAIN_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -static -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -static -pie --dynamic-linker /lib/ld.so \
 		-z max-page-size=4096 -z text -z norelro --pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(INTERP_MAIN_OBJ)
 	$(OBJ_CPY) --strip-debug $@
@@ -332,13 +338,13 @@ $(T2_MAIN_OBJ): $(T2_MAIN_SRC) $(USER_COMPILE_KEY)
 
 $(T2_LIBSO): $(T2_LIB_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -shared -nostdlib --hash-style=sysv \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=sysv \
 		-z norelro -z max-page-size=4096 --pack-dyn-relocs=none \
 		-soname /lib/libt2.so -o $@ $(T2_LIB_OBJ)
 	$(OBJ_CPY) --strip-debug $@
 $(T2_ABSENT_SO): $(T2_LIB_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -shared -nostdlib --hash-style=sysv \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=sysv \
 		-z norelro -z max-page-size=4096 --pack-dyn-relocs=none \
 		-soname /lib/libabsent.so -o $@ $(T2_LIB_OBJ)
 	$(OBJ_CPY) --strip-debug $@
@@ -348,14 +354,14 @@ $(T2_ABSENT_SO): $(T2_LIB_OBJ) $(USER_LINK_KEY)
 # which the kernel rejects (entry not inside an executable PT_LOAD).
 $(T2_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_LIBSO) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_LIBSO)
 	$(OBJ_CPY) --strip-debug $@
 $(T2_MISSING_ELF): $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_ABSENT_SO) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_ABSENT_SO)
@@ -369,7 +375,8 @@ T2_GNUABI_ELF  := $(BUILD_DIR)/dyn_link_gnuabi.elf
 T2_BADRAW_SO   := $(BUILD_DIR)/libbad_dyn_raw.so
 T2_BAD_SO      := $(BUILD_DIR)/libbad_dyn.so
 T2_BADDYN_ELF  := $(BUILD_DIR)/dyn_link_baddyn.elf
-T2_NEG_FIXTURES := $(T2_EXPORT_ELF) $(T2_GNUABI_ELF) $(T2_BAD_SO) $(T2_BADDYN_ELF)
+T2_GNUABI_FIXTURE := $(if $(filter aarch64,$(USER_ARCH)),,$(T2_GNUABI_ELF))
+T2_NEG_FIXTURES := $(T2_EXPORT_ELF) $(T2_GNUABI_FIXTURE) $(T2_BAD_SO) $(T2_BADDYN_ELF)
 
 $(T2_EXPORT_OBJ): $(T2_MAIN_SRC) $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
@@ -377,7 +384,7 @@ $(T2_EXPORT_OBJ): $(T2_MAIN_SRC) $(USER_COMPILE_KEY)
 
 $(T2_EXPORT_ELF): $(INTERP_ENTRY_OBJ) $(T2_EXPORT_OBJ) $(T2_LIBSO) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(T2_EXPORT_OBJ) $(T2_LIBSO)
@@ -389,7 +396,7 @@ $(T2_GNUABI_OBJ): $(T2_MAIN_SRC) $(USER_COMPILE_KEY)
 
 $(T2_GNUABI_ELF): $(INTERP_ENTRY_OBJ) $(T2_GNUABI_OBJ) $(T2_LIBSO) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(T2_GNUABI_OBJ) $(T2_LIBSO)
@@ -400,7 +407,7 @@ $(T2_GNUABI_ELF): $(INTERP_ENTRY_OBJ) $(T2_GNUABI_OBJ) $(T2_LIBSO) $(USER_LINK_K
 # patched copy, rebuilt whenever the raw image or the patcher changes.
 $(T2_BADRAW_SO): $(T2_LIB_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -shared -nostdlib --hash-style=sysv \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=sysv \
 		-z norelro -z max-page-size=4096 --pack-dyn-relocs=none \
 		-soname /lib/libbad_dyn.so -o $@ $(T2_LIB_OBJ)
 	$(OBJ_CPY) --strip-debug $@
@@ -409,7 +416,7 @@ $(T2_BAD_SO): $(T2_BADRAW_SO) $(OS01_ROOT)/tools/tests/make_bad_dyn.py
 
 $(T2_BADDYN_ELF): $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_BADRAW_SO) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(T2_MAIN_OBJ) $(T2_BADRAW_SO)
@@ -426,17 +433,13 @@ T3_MAIN_SRC    := systest/fixtures/dyn_libc.c
 T3_MAIN_OBJ    := $(OBJ_DIR)/systest/fixtures/dyn_libc.o
 T3_MAIN_ELF    := $(BUILD_DIR)/dyn_libc.elf
 
-$(T3_LIBC_LOCAL): $(T3_LIBC_SO)
-	@mkdir -p $(dir $@)
-	cmp -s $< $@ || cp $< $@
-
 # Real libc startup: crt0.o walks the SysV initial stack into
 # __libc_start_main (argv -> environ -> __libc_auxv), so the fixture
 # must link crt0.o and NOT the T1 freestanding entry stub (that one
 # hands the raw rsp to interp_probe_main and would break the csu walk).
 $(T3_MAIN_ELF): $(CRT0_OBJ) $(T3_MAIN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(CRT0_OBJ) $(T3_MAIN_OBJ) $(T3_LIBC_LOCAL)
@@ -466,7 +469,7 @@ $(T3B_LIB_OBJ): $(T3B_LIB_SRC) $(USER_COMPILE_KEY)
 
 $(T3B_LIBSO): $(T3B_LIB_OBJ) $(T3B_LIB_LINKSCRIPT) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -shared -nostdlib --hash-style=sysv \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=sysv \
 		-z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none -soname /lib/libholes.so \
 		-T $(T3B_LIB_LINKSCRIPT) -o $@ $(T3B_LIB_OBJ)
@@ -478,7 +481,7 @@ $(T3B_MAIN_OBJ): $(T3B_MAIN_SRC) $(USER_COMPILE_KEY)
 
 $(T3B_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(T3B_MAIN_OBJ) $(T3B_LIBSO) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $@ $(INTERP_ENTRY_OBJ) $(T3B_MAIN_OBJ) $(T3B_LIBSO)
@@ -495,12 +498,11 @@ $(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3
 		--dynlink $(T2_MAIN_ELF) --dynmissing $(T2_MISSING_ELF) \
 		--libt2 $(T2_LIBSO) \
 		--dynexport $(T2_EXPORT_ELF) \
-		--dngnuabi $(T2_GNUABI_ELF) --libbad $(T2_BAD_SO) \
+		$(if $(T2_GNUABI_FIXTURE),--dngnuabi $(T2_GNUABI_FIXTURE)) --libbad $(T2_BAD_SO) \
 		--dynbaddyn $(T2_BADDYN_ELF) \
 		--dynlibc $(T3_MAIN_ELF) --libc $(T3_LIBC_LOCAL) \
 		--dynhole $(T3B_MAIN_ELF) --libholes $(T3B_LIBSO)
 	@touch $@
-endif
 endif
 
 .PHONY: all clean
@@ -530,7 +532,7 @@ $(BUILD_DIR)/$(1).elf: $(OBJ_DIR)/$(1).o $(COMMON_LINK_DEPS) $(TARGET_LIBC)
 else
 $(BUILD_DIR)/$(1).elf: $(OBJ_DIR)/$(1).o $(COMMON_LINK_DEPS) $(TARGET_LIBDIR_LOCAL)/libc.so
 	@mkdir -p $$(dir $$@)
-	$$(TARGET_LD) -m elf_x86_64 -pie --dynamic-linker /lib/ld.so \
+	$$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
 		--hash-style=sysv -z now -z norelro -z max-page-size=4096 \
 		--pack-dyn-relocs=none \
 		-o $$@ $$(CRT0_OBJ) $(OBJ_DIR)/$(1).o $(TARGET_LIBDIR_LOCAL)/libc.so

@@ -63,16 +63,43 @@
 
 static long sysc3(long n, long a, long b, long c)
 {
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = n;
+    register long x0 __asm__("x0") = a;
+    register long x1 __asm__("x1") = b;
+    register long x2 __asm__("x2") = c;
+    __asm__ __volatile__("svc #0"
+                         : "=r"(x0)
+                         : "0"(x0), "r"(x1), "r"(x2), "r"(x8)
+                         : "memory", "cc");
+    return x0;
+#else
     long r;
     __asm__ __volatile__("int $0x80"
                          : "=a"(r)
                          : "a"(n), "D"(a), "S"(b), "d"(c)
                          : "memory");
     return r;
+#endif
 }
 
 static long sysc6(long n, long a, long b, long c, long d, long e, long f)
 {
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = n;
+    register long x0 __asm__("x0") = a;
+    register long x1 __asm__("x1") = b;
+    register long x2 __asm__("x2") = c;
+    register long x3 __asm__("x3") = d;
+    register long x4 __asm__("x4") = e;
+    register long x5 __asm__("x5") = f;
+    __asm__ __volatile__("svc #0"
+                         : "=r"(x0)
+                         : "0"(x0), "r"(x1), "r"(x2), "r"(x3),
+                           "r"(x4), "r"(x5), "r"(x8)
+                         : "memory", "cc");
+    return x0;
+#else
     long r;
     register long r10 __asm__("r10") = d;
     register long r8 __asm__("r8") = e;
@@ -83,6 +110,7 @@ static long sysc6(long n, long a, long b, long c, long d, long e, long f)
                            "r"(r10), "r"(r8), "r"(r9)
                          : "memory");
     return r;
+#endif
 }
 
 static void put_line(const char *s, unsigned len)
@@ -852,16 +880,16 @@ static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
          * any type-specific branch, otherwise a RELATIVE record
          * inside .rela.plt would be silently skipped for the main
          * image and actually WRITTEN for a library. */
-        if (jmprel_mode && rtype != R_X86_64_JUMP_SLOT)
+        if (jmprel_mode && rtype != LDSO_R_JUMP_SLOT)
             return 98;
-        if (rtype == R_X86_64_RELATIVE) {
+        if (rtype == LDSO_R_RELATIVE) {
             if (is_main)
                 continue;
             *(uint64_t *)(d->bias + off) =
                 d->bias + (uint64_t)rel->r_addend;
             continue;
         }
-        if (rtype != R_X86_64_GLOB_DAT && rtype != R_X86_64_JUMP_SLOT)
+        if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT)
             return 97;             /* unknown relocation type */
         /* psABI table 4.2: GLOB_DAT/JUMP_SLOT write S, no addend. */
         if (rel->r_addend != 0)
@@ -1105,7 +1133,7 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
     if (eh.e_ident[0] != 0x7f || eh.e_ident[1] != 'E' ||
         eh.e_ident[2] != 'L' || eh.e_ident[3] != 'F' ||
         eh.e_ident[4] != ELFCLASS64 || eh.e_ident[5] != ELFDATA2LSB ||
-        eh.e_machine != EM_X86_64 || eh.e_type != ET_DYN) {
+        eh.e_machine != LDSO_EM_MACHINE || eh.e_type != ET_DYN) {
         sysc3(SYS_close, fd, 0, 0);
         LDSO_ERR("ELF");
         return 98;
@@ -1413,11 +1441,19 @@ void interp_probe_main(uint64_t orig_rsp)
 
     /* Hand control back to the main image with the original stack.
      * Nothing may sit above rsp in this frame when we jump. */
+#if defined(__aarch64__)
+    __asm__ __volatile__("mov sp, %0\n\t"
+                         "br %1"
+                         :
+                         : "r"(orig_rsp), "r"(entry)
+                         : "memory");
+#else
     __asm__ __volatile__("movq %0, %%rsp\n\t"
                          "jmp *%1"
                          :
                          : "r"(orig_rsp), "r"(entry)
                          : "memory");
+#endif
     LDSO_ERR("ROLE");
     exit_raw(91);
 }

@@ -8,29 +8,33 @@ ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DI
                 /bin/dropbear=$(USER_ARTIFACT_DIR)/dropbear.elf:0755 \
                 /etc/inittab=$(INITTAB_FILE):0644 \
                 /etc/passwd=$(OS01_ROOT)/config/passwd:0644
-# Interpreter RUNTIME: ships in every x86 image (2026-11-28: dynamic
+# Interpreter RUNTIME: ships in every x86_64 and aarch64 image (dynamic
 # mains need it, static programs lose nothing).
-ifneq ($(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),)
-ROOTFS_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
-                /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755
+ROOTFS_INTERP_FILES :=
+ifneq ($(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),)
+ROOTFS_INTERP_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
+                       /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755
 endif
 ifeq ($(filter 1,$(OS01_SYSTEST))$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),1x86_64-unknown-none)
 ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \
                 /bin/ptls_exec=$(USER_ARTIFACT_DIR)/ptls_exec.elf:0755 \
                 /bin/ptls_pie=$(USER_ARTIFACT_DIR)/ptls_pie.elf:0755 \
                 /bin/ptls_plain=$(USER_ARTIFACT_DIR)/ptls_plain.elf:0755 \
-                /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
-                /bin/dyn_link=$(USER_ARTIFACT_DIR)/dyn_link.elf:0755 \
-                /bin/dyn_link_export=$(USER_ARTIFACT_DIR)/dyn_link_export.elf:0755 \
-                /bin/dyn_link_missing=$(USER_ARTIFACT_DIR)/dyn_link_missing.elf:0755 \
-                /bin/dyn_link_gnuabi=$(USER_ARTIFACT_DIR)/dyn_link_gnuabi.elf:0755 \
-                /bin/dyn_link_baddyn=$(USER_ARTIFACT_DIR)/dyn_link_baddyn.elf:0755 \
-                /lib/libt2.so=$(USER_ARTIFACT_DIR)/libt2.so:0755 \
-                /lib/libbad_dyn.so=$(USER_ARTIFACT_DIR)/libbad_dyn.so:0755 \
-                /bin/dyn_libc=$(USER_ARTIFACT_DIR)/dyn_libc.elf:0755 \
-                /bin/dyn_hole=$(USER_ARTIFACT_DIR)/dyn_hole.elf:0755 \
-                /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
+                /bin/dyn_link_gnuabi=$(USER_ARTIFACT_DIR)/dyn_link_gnuabi.elf:0755
 endif
+ifneq ($(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user))),)
+ROOTFS_INTERP_FILES += /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
+                       /bin/dyn_link=$(USER_ARTIFACT_DIR)/dyn_link.elf:0755 \
+                       /bin/dyn_link_export=$(USER_ARTIFACT_DIR)/dyn_link_export.elf:0755 \
+                       /bin/dyn_link_missing=$(USER_ARTIFACT_DIR)/dyn_link_missing.elf:0755 \
+                       /bin/dyn_link_baddyn=$(USER_ARTIFACT_DIR)/dyn_link_baddyn.elf:0755 \
+                       /lib/libt2.so=$(USER_ARTIFACT_DIR)/libt2.so:0755 \
+                       /lib/libbad_dyn.so=$(USER_ARTIFACT_DIR)/libbad_dyn.so:0755 \
+                       /bin/dyn_libc=$(USER_ARTIFACT_DIR)/dyn_libc.elf:0755 \
+                       /bin/dyn_hole=$(USER_ARTIFACT_DIR)/dyn_hole.elf:0755 \
+                       /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
+endif
+ROOTFS_FILES += $(ROOTFS_INTERP_FILES)
 ROOTFS_SYMLINKS := /bin/wget=busybox /bin/sh=busybox /bin/[=busybox /bin/[[=busybox /bin/cat=busybox /bin/head=busybox /bin/tail=busybox /bin/cp=busybox /bin/mv=busybox /bin/rm=busybox /bin/mkdir=busybox /bin/rmdir=busybox /bin/echo=busybox /bin/printf=busybox /bin/sort=busybox /bin/kill=busybox /bin/find=busybox /bin/ln=busybox /bin/clear=busybox
 # A discovered native program takes precedence over an applet symlink.
 ROOTFS_SYMLINKS := $(filter-out $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=%),$(ROOTFS_SYMLINKS))

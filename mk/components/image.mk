@@ -311,8 +311,8 @@ $(AARCH64_UEFI_DISK): $(BUILD_DIR)/artifacts/uefi/BOOTAA64.EFI \
 		$(BUILD_DIR)/artifacts/kernel.elf \
 		$(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE)) \
 		$(AARCH64_ESP_CONFIG) \
-		$(HOST_MKDISK) $(INITTAB_FILE) \
-		$(if $(filter userland,$(PROFILE_CAPABILITIES)),$(AARCH64_ROOTFS_PROGRAM_ELFS) $(USER_ARTIFACT_DIR)/busybox.elf) \
+		$(HOST_MKDISK) $(INITTAB_FILE) $(OS01_ROOT)/config/rootfs.mk \
+		$(if $(filter userland,$(PROFILE_CAPABILITIES)),$(AARCH64_ROOTFS_PROGRAM_ELFS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_INTERP_RUNTIME) $(USER_INTERP_FIXTURES)) \
 		$(if $(filter selftest,$(IMAGE_VARIANT)),$(AARCH64_SELFTEST_MARKER))
 ifeq ($(IMAGE_VARIANT),selftest)
 	@$(MAKE) -C tools check-deps HOST_TOOLS_DIR=$(BUILD_DIR)/host-tools
@@ -337,6 +337,11 @@ else
 	@printf 'file\t/bin/busybox\t$(USER_ARTIFACT_DIR)/busybox.elf\t0755\n' >> $@.tmp
 	@for p in $(AARCH64_ROOTFS_PROGRAMS); do \
 	  printf 'file\t/bin/%s\t$(USER_ARTIFACT_DIR)/%s.elf\t0755\n' "$$p" "$$p" >> $@.tmp; \
+	done
+	@for item in $(ROOTFS_INTERP_FILES); do \
+	  dest=$${item%%=*}; rest=$${item#*=}; \
+	  src=$${rest%:*}; mode=$${rest##*:}; \
+	  printf 'file\t%s\t%s\t%s\n' "$$dest" "$$src" "$$mode" >> $@.tmp; \
 	done
 	@# ext2 enables the real /bin/sh→busybox symlink (FAT had to carry a
 	@# copy); busybox dispatches on argv[0], terminal.elf's /bin/sh

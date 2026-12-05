@@ -28,7 +28,9 @@ USER_ARTIFACTS := $(addprefix $(USER_ARTIFACT_DIR)/,$(addsuffix .elf,$(USER_PROG
 USER_RUNTIME_PROBE := $(USER_ARTIFACT_DIR)/user_udivti3_link_probe.elf
 USER_ASLR_B_EXEC_FIXTURE := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(USER_ARTIFACT_DIR)/aslr_b_exec.elf)
 USER_PTLS_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,ptls_exec.elf ptls_pie.elf ptls_plain.elf))
-USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf dyn_exec.elf dyn_link.elf dyn_link_export.elf dyn_link_missing.elf libt2.so dyn_link_gnuabi.elf dyn_link_baddyn.elf libbad_dyn.so dyn_libc.elf libc.so dyn_hole.elf libholes.so))
+USER_INTERP_FIXTURES_COMMON := dyn_exec.elf dyn_link.elf dyn_link_export.elf dyn_link_missing.elf libt2.so dyn_link_baddyn.elf libbad_dyn.so dyn_libc.elf dyn_hole.elf libholes.so
+USER_INTERP_FIXTURES_X86 := $(if $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),dyn_link_gnuabi.elf)
+USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user))),$(addprefix $(USER_ARTIFACT_DIR)/,$(USER_INTERP_FIXTURES_COMMON) $(USER_INTERP_FIXTURES_X86)))
 # The interpreter RUNTIME ships in EVERY x86 image (2026-11-28: left
 # its SYSTEST/DYNLIBC gate - dynamic mains benefit, static programs
 # lose nothing).  OS01_USER_DYNLIBC survives only as the dynlibc
@@ -45,7 +47,7 @@ USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-u
 # at recipe time (see the copy loop below): real builds always carry
 # libc.so (install-libs publishes it ahead of the user build), and
 # hand-rolled bare trees (test_user_build fixture) skip gracefully.
-USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so))
+USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),
@@ -159,7 +161,7 @@ BUSYBOX_LINK     := $(TARGET_CCLD) -fuse-ld=lld
 BUSYBOX_LINKSCRIPT := $(OS01_ROOT)/libc/arch/$(BUSYBOX_ARCH_DIR)/user-pie.ld
 BUSYBOX_SED_A64  := $(if $(BUSYBOX_A64),-e "s|-fstack-protector-strong|-fstack-protector-strong -fPIE -DBB_ARCH_FIXED_PAGESIZE=4096|" -e "s|CONFIG_EXTRA_LDFLAGS=.*|CONFIG_EXTRA_LDFLAGS=\"\"|" -e "s|CONFIG_EXTRA_LDLIBS=.*|CONFIG_EXTRA_LDLIBS=\"c\"|")
 BUSYBOX_SED_X86  := $(if $(BUSYBOX_A64),,-e "s|-fstack-protector-strong|-fstack-protector-strong -fPIE -mcmodel=small|" -e "s|CONFIG_EXTRA_LDFLAGS=.*|CONFIG_EXTRA_LDFLAGS=\"\"|" -e "s|CONFIG_EXTRA_LDLIBS=.*|CONFIG_EXTRA_LDLIBS=\"c\"|")
-BUSYBOX_MAKE_EXTRA := CFLAGS_busybox="-static-pie -nostdlib -L$$genabs/usr/lib $$genabs/usr/lib/crt0.o -Wl,--no-dynamic-linker -Wl,-z,max-page-size=4096 -Wl,-z,text -Wl,-z,norelro -Wl,--pack-dyn-relocs=none -Wl,--gc-sections -Wl,-T,$(BUSYBOX_LINKSCRIPT)"
+BUSYBOX_MAKE_EXTRA := CFLAGS_busybox="-static-pie -Wl,-pie -Wl,-Bstatic -nostdlib -L$$genabs/usr/lib $$genabs/usr/lib/crt0.o -Wl,--no-dynamic-linker -Wl,-z,max-page-size=4096 -Wl,-z,text -Wl,-z,norelro -Wl,--pack-dyn-relocs=none -Wl,--gc-sections -Wl,-T,$(BUSYBOX_LINKSCRIPT)"
 ifneq ($(strip $(RUNTIME_TARGET_user)),)
 
 BUSYBOX_MANIFEST  := $(OS01_ROOT)/thirdpart/busybox.manifest

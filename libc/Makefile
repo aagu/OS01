@@ -172,7 +172,7 @@ $(LIBM_ARCHIVE): $(LIBM_OBJS)
 # sigreturn_trampoline would kill every dynamic exec that links
 # sigaction (host-verified).  crt0.o stays a separately published
 # startup object and is NOT part of the shared object.
-ifeq ($(HOSTARCH),x86_64)
+ifneq ($(filter x86_64 aarch64,$(HOSTARCH)),)
 
 LIBC_PIC_CFLAGS := $(COMMON_CFLAGS) -D__is_libc -fstack-protector-strong $(subst -fPIE,-fPIC,$(ARCH_CFLAGS))
 
@@ -188,7 +188,8 @@ $(BUILD_DIR)/%.pic.o: %.c $(LIBC_PIC_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(LIBC_PIC_CFLAGS) -MMD -MP -c $< -o $@
 
-LIBC_SO_LDFLAGS := -m elf_x86_64 -shared --hash-style=sysv -z now -z norelro \
+LIBC_SO_LD_EMUL := $(if $(filter aarch64,$(HOSTARCH)),aarch64elf,elf_x86_64)
+LIBC_SO_LDFLAGS := -m $(LIBC_SO_LD_EMUL) -shared --hash-style=sysv -z now -z norelro \
   -z max-page-size=4096 --pack-dyn-relocs=none -z defs
 LIBC_SO := $(LIBC_BUILD_DIR)/lib/libc.so
 SONAME_LIBC := /lib/libc.so
@@ -208,7 +209,7 @@ $(LIBC_SO): $(LIBC_PIC_OBJS) $(LIBC_SO_LINK_KEY)
 	@rm -f $@
 	$(TARGET_LD) $(LIBC_SO_LDFLAGS) -soname $(SONAME_LIBC) -o $@ $(LIBC_PIC_OBJS)
 
-endif # HOSTARCH == x86_64
+endif # HOSTARCH in x86_64 aarch64
 
 # ── Compile keys ───────────────────────────────────────────
 LIBC_COMPILE_KEY := $(BUILD_DIR)/.libc_compile.key
@@ -279,7 +280,7 @@ CRT0_OBJECT := $(BUILD_DIR)/arch/$(HOSTARCH)/crt0.o
 # expanded (=): an immediate := would evaluate $(LIBC_SO) at THIS parse
 # point — before its definition later in the file — and collapse to
 # empty, silently dropping libc.so from install-libs.
-LIBC_SO_PUBLISH = $(if $(filter x86_64,$(HOSTARCH)),$(LIBC_SO))
+LIBC_SO_PUBLISH = $(if $(filter x86_64 aarch64,$(HOSTARCH)),$(LIBC_SO))
 
 install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT) $(LIBC_SO_PUBLISH)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install (profile mode) requires INSTALL_ROOT (staging tree)"; exit 1; }

@@ -414,6 +414,7 @@ TARGET_AR      ?= llvm-ar
 LLVM_AR        ?= llvm-ar
 OBJ_CPY        ?= llvm-objcopy
 LLVM_OBJDUMP   ?= llvm-objdump
+LLVM_READELF   ?= llvm-readelf
 AARCH64_QEMU   ?= qemu-system-aarch64
 AARCH64_UEFI_FIRMWARE_SOURCE ?= https://retrage.github.io/edk2-nightly/bin/RELEASEAARCH64_QEMU_EFI.fd
 RUNTIME_MACHINE_kernel := EM_AARCH64
