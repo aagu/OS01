@@ -1101,7 +1101,7 @@ def _write_suite_report(archive, *, argv, profile, cpu, memory_mib,
 
 
 def generate_diagnostic_dtb(qemu: str, log_dir: str, cpus: int, ram_mib: int = 512,
-                            gic_version: int = 2) -> str:
+                            gic_version: int = 2, extra_qemu_args=()) -> str:
     """Materialize a packed QEMU-generated virt DTB into the run log dir.
 
     Some prebuilt UEFI firmwares do not expose the device tree through the EFI
@@ -1126,7 +1126,7 @@ def generate_diagnostic_dtb(qemu: str, log_dir: str, cpus: int, ram_mib: int = 5
     completed = subprocess.run(
         [qemu, "-M", f"virt,gic-version={gic_version}", "-cpu", "cortex-a53",
          "-smp", str(cpus), "-machine", f"dumpdtb={sparse}",
-         "-display", "none", "-m", str(ram_mib)],
+         "-display", "none", "-m", str(ram_mib), *list(extra_qemu_args)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
     )
     if completed.returncode != 0 or not os.path.exists(sparse):

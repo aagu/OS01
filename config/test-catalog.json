@@ -1529,6 +1529,16 @@
       }
     },
     {
+      "id": "test_aarch64_network_boot",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_aarch64_network_boot.py"
+    },
+    {
       "id": "test_aarch64_pcie",
       "layer": "harness",
       "subsystem": "drivers",

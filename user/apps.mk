@@ -15,6 +15,13 @@ endif
 ifneq ($(ITIMER_ACCEPTANCE),1)
 USER_FLAT_SOURCES := $(filter-out itimer_probe.c,$(USER_FLAT_SOURCES))
 endif
+# aarch64 network boot probe (roadmap P2 task 2): only the dedicated
+# AARCH64_NET_BOOT_TEST=1 aarch64 product image carries it.  The ordinary
+# product image and every x86 image exclude it, so a normal build never
+# ships a probe that expects a NIC.
+ifneq ($(AARCH64_NET_BOOT_TEST)-$(RUNTIME_TARGET_user),1-aarch64-none-elf)
+USER_FLAT_SOURCES := $(filter-out aarch64_net_boot_probe.c,$(USER_FLAT_SOURCES))
+endif
 USER_FLAT_PROGRAMS := $(basename $(USER_FLAT_SOURCES))
 USER_DIRECTORY_PROGRAMS := $(notdir $(patsubst %/,%,$(dir $(USER_APP_MAKEFILES))))
 USER_DUPLICATES := $(filter $(USER_FLAT_PROGRAMS),$(USER_DIRECTORY_PROGRAMS))
