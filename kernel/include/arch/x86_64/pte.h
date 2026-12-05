@@ -18,8 +18,6 @@
 
 //bit 63 Execution Disable:
 #define PAGE_NO_EXEC       (1UL << 63)
-//bit 12 Page Attribute Table:
-#define PAGE_PAT      (1UL << 12)
 //bit 8 Global Page:1,global;0,part
 #define PAGE_GLOBAL   (1UL << 8)
 //bit 7 Page Size:1,big page;0,small page — "this entry is a leaf"

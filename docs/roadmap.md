@@ -158,9 +158,6 @@
   - **验证强度缺口**：⑥ monitor QEMU 双核绑核验证弱（亚 0.2s 迁移漏检可被 epoch 探测错过；需补受限内核 spin 自测）。
   - **语义/契约选择备案**：⑪ `monitor_collect` 在 `opendir("/proc")` 失败时返回 0 + 空进程列表，与"无进程"不可区分。
 
-- **x86 PTE 权限评审 deferred minors（2026-11-13，3 项，均 Minor）**：
-  - ① `kernel/selftest/{test_uaccess,test_deep_copy_argv}.c` 中间表 PA 仍用 `PAGE_4K_MASK`（`test_uaccess.c:263,274,309,327,329`；`test_deep_copy_argv.c:143,155,185,202,204`）；② `kernel/include/arch/x86_64/pte.h:22` 遗留含糊 `PAGE_PAT` 别名（零用户——`pte_bits.h` 已用 `PAGE_PAT_4K` / `PAGE_PAT_LARGE` 取代含糊名，但旧别名仍在）；③ `hosttests/cases/test_x86_vmm_backend.c` 缺文件尾换行。
-
 - **内存管理架构边界评审 deferred minors（2026-11-14，M-2..M-5）**：
   - ② ~9 个夹具 + `printk_fb.c` 注释级旧路径——`printk_fb.c` 自身头部已更新（按架构落在 `kernel/arch/x86_64/runtime/` 与 `kernel/arch/aarch64/runtime/`），但 `hosttests/cases/test_fork_user_map.c`、`hosttests/cases/test_process_image_lifecycle.c`、`hosttests/mock/fork_user_map/*`、`hosttests/mock/elf_load/elf_load_runtime.h` 仍写「opens kernel/sched/task.c」（该文件已不存在）；③ syscall 审计豁免是仓库级非按文件（`qemutests/syscall_boundary_audit.py` 对 0..87 全区间断言）；④ `mm_header_boundary.py` flag 传递依赖全 dash 前缀；⑤ ARM fixture shadow `mmu.h` 用 bool 无 stdbool.h。
   - **中立目录归位第二轮**：`driver/serial.c`（仍 include `intr/apic.h` + `arch/io.h` 等 x86 专属头）等 x86-only 文件仍在原目录；**2026-11-22 输入消费面解耦后已先行清掉一批**——`i8042.c` / `ps2_kbd.c` / `ps2_mouse.c` 下沉到 `kernel/arch/x86_64/driver/`，`kernel/driver/keyboard.c` 与 `mouse.c` 改为只消费 `input_route` / `input_ps2` / `mouse_proto` 中立面。剩余整体迁移可另开一轮。
@@ -177,12 +174,14 @@
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
 
-## 近期闭环索引（最近 2 天：2026-12-02 ~ 2026-12-04）
+## 近期闭环索引（最近 2 天：2026-12-03 ~ 2026-12-05）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **x86 PTE 权限评审 deferred minors 闭环**（selftest 中间表 PA 提取 `PAGE_4K_MASK` → `X86_PTE_4K_PA_MASK` 共 10 处；删除零用户含糊别名 `PAGE_PAT`；`test_x86_vmm_backend.c` 补文件尾换行） | 12-05 | [changelog](changelog.md#2026-12-05) |
+| **进程生命周期统一（生命周期 1/2/3）**（fork 收敛到 `sched_fork()` + `sched_alloc_and_publish_task()` 单一发布点，架构只提供 `arch_fork_*` 六钩子；exec 收敛到 `sched_exec()` 的 prepare/commit/retire 三段，新增 `mm_get`/`mm_put` 引用契约与 `task_mm_get_by_pid()` 读取方契约；exit 收敛到 `sched_process_exit()`，waitpid 复用同一套匹配与就绪判定） | 12-02 | [changelog](changelog.md#2026-12-02) · [sched](sched/scheduler.md) |
 | **进程生命周期统一（生命周期 1/2/3）**（fork 收敛到 `sched_fork()` + `sched_alloc_and_publish_task()` 单一发布点，架构只提供 `arch_fork_*` 六钩子；exec 收敛到 `sched_exec()` 的 prepare/commit/retire 三段，新增 `mm_get`/`mm_put` 引用契约与 `task_mm_get_by_pid()` 读取方契约；exit 收敛到 `sched_process_exit()`，waitpid 复用同一套匹配与就绪判定） | 12-02 | [changelog](changelog.md#2026-12-02) · [sched](sched/scheduler.md) |
 | **用户 VM 统一（用户 VM 1/2）**（`user_resident` 驻留页所有权四分类 + 按所有者分流释放；VMA 区间编辑事务、缺页提交与页来源、私有 COW、`brk` 堆调整上提为架构中立模块，`shared_backing` 下沉为架构中立） | 12-02 ~ 12-03 | [changelog](changelog.md#2026-12-03) · [memory](memory/memory.md#用户内存统一层2026-12-02--2026-12-03-闭环) |
 | **x86_64 用户栈 4 KiB 化（用户 VM 3）**（迁入公共用户页管理：512 × 4 KiB 驻留叶 + 4 KiB guard 页；有界写入器 `user_stack_write()` 逐页查物理地址，不假设物理连续；aarch64 同步对齐容量） | 12-03 | [changelog](changelog.md#2026-12-03) · [memory](memory/memory.md#用户内存统一层2026-12-02--2026-12-03-闭环) |

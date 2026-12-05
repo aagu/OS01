@@ -260,7 +260,7 @@ static uint64_t *ensure_pt(uint64_t *pgd, uint64_t va, struct test_map_ctx *ctx)
         ctx->created_l3 = 1;
     }
     pgd[l4] |= PAGE_USER | PAGE_WRITE;
-    uint64_t *pud = (uint64_t *)Phy_To_Virt(pgd[l4] & PAGE_4K_MASK);
+    uint64_t *pud = (uint64_t *)Phy_To_Virt(pgd[l4] & X86_PTE_4K_PA_MASK);
 
     // ── l3 ──────────────────────────────────────────────────────
     ctx->saved_l3 = pud[l3];
@@ -271,7 +271,7 @@ static uint64_t *ensure_pt(uint64_t *pgd, uint64_t va, struct test_map_ctx *ctx)
         ctx->created_l2 = 1;
     }
     pud[l3] |= PAGE_USER | PAGE_WRITE;
-    uint64_t *pmd = (uint64_t *)Phy_To_Virt(pud[l3] & PAGE_4K_MASK);
+    uint64_t *pmd = (uint64_t *)Phy_To_Virt(pud[l3] & X86_PTE_4K_PA_MASK);
 
     // ── l2: split 2MB huge or create table ──────────────────────
     uint64_t l2val = pmd[l2];
@@ -306,7 +306,7 @@ static uint64_t *ensure_pt(uint64_t *pgd, uint64_t va, struct test_map_ctx *ctx)
         ctx->created_pte = 1;
     }
     pmd[l2] |= PAGE_USER | PAGE_WRITE;
-    uint64_t *pte = (uint64_t *)Phy_To_Virt(pmd[l2] & PAGE_4K_MASK);
+    uint64_t *pte = (uint64_t *)Phy_To_Virt(pmd[l2] & X86_PTE_4K_PA_MASK);
 
     ctx->leaf_slot = &pte[l1];
     return ctx->leaf_slot;
@@ -324,9 +324,9 @@ static void restore_pt(struct test_map_ctx *ctx)
     uint64_t l2 = (ctx->va >> 21) & 0x1ff;
     uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)arch_get_page_table());
     if (pgd[l4] & PAGE_VALID) {
-        uint64_t *pud = (uint64_t *)Phy_To_Virt(pgd[l4] & PAGE_4K_MASK);
+        uint64_t *pud = (uint64_t *)Phy_To_Virt(pgd[l4] & X86_PTE_4K_PA_MASK);
         if (pud[l3] & PAGE_VALID) {
-            uint64_t *pmd = (uint64_t *)Phy_To_Virt(pud[l3] & PAGE_4K_MASK);
+            uint64_t *pmd = (uint64_t *)Phy_To_Virt(pud[l3] & X86_PTE_4K_PA_MASK);
             pmd[l2] = ctx->saved_l2;
         }
         pud[l3] = ctx->saved_l3;

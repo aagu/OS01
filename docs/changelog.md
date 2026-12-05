@@ -1,7 +1,16 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-04）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-05）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-05
+
+- test(mm): **x86 PTE 权限评审 deferred minors 闭环——3 项 Minor 全部处置**（评审记录见 [`superpowers/specs/2026-11-13-x86-pte-permissions-design.md`](superpowers/specs/2026-11-13-x86-pte-permissions-design.md)，Parked 台账见 2026-11-13 roadmap）：
+  - **中间表 PA 提取改用规范掩码（`kernel/selftest/test_uaccess.c`、`kernel/selftest/test_deep_copy_argv.c`，各 5 处）**：`ensure_pt` / `dca_ensure_pt` 及其恢复路径从非叶描述符提取下一级表物理地址原用 `& PAGE_4K_MASK`——该掩码只清低 12 位 flag，描述符 bit 63（XD/NX）会带进指针。改为 `& X86_PTE_4K_PA_MASK`（bits 12..51 描述符地址字段，`pte_bits.h` 编解码族）；普通虚拟/物理地址对齐场景仍按 spec 约定保留 `PAGE_*_MASK`，不在本次范围。
+  - **删除零用户含糊别名（`kernel/include/arch/x86_64/pte.h`）**：遗留 `PAGE_PAT`（bit 12）与 `pte_bits.h` 的 `PAGE_PAT_LARGE` 语义重叠、且在 4 KiB 叶场景会与 bit 7（`PAGE_PAT_4K`）混淆——全仓（kernel/libc/user/hosttests）已无 `PAGE_PAT\b` 引用，删除定义行。
+  - **补文件尾换行（`hosttests/cases/test_x86_vmm_backend.c`）**。
+  - **验证**：`make KERNEL_SELFTEST=1 test-kernel-selftest` **PASS**（`uaccess` / `deep_copy_argv_empty` / `deep_copy_argv_overcap` 逐用例 PASS，NX 保留路径经 `dispatch longjmp restore` 用例实际执行）；`make test-static` 17 项全绿；`make test-host` 退出码 0（`PASS: test_x86_vmm_backend`，全量宿主二进制无回归）。
+  - **文档**：`docs/roadmap.md` Parked 段「x86 PTE 权限评审 deferred minors」条目移除。
 
 ## 2026-12-04
 
