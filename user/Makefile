@@ -113,9 +113,12 @@ include $(OS01_ROOT)/user/apps.mk
 # Programs linked against the shared libc instead of libc.a.  A
 # program is a program - there is no .dyn suffix and no parallel
 # artifact: the flavor only changes the link line (2026-11-28; date
-# is the first entry).  aarch64 keeps every program static until its
-# own ld.so lands (T4).
-USER_DYNAMIC_PROGRAMS := date
+# is the first entry).  Keep init, stack-canary probes, and VM/hardware
+# test probes static.
+USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lspci lsusb \
+                         mousetest netmodeltest nettest poweroff \
+                         reboot sh sigtest smp_stress socktest spin \
+                         timeit udptest
 
 PROGRAMS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))
 COMMON_LINK_DEPS := $(CRT0_OBJ) $(LINKER_SCRIPT) Makefile apps.mk $(USER_LINK_KEY)
