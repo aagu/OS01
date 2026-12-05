@@ -60,6 +60,20 @@ void mock_xhci_write32(volatile void *addr, uint32_t val);
 
 uint64_t alloc_4k_page(void);
 void free_4k_page(uint64_t phys);
+#ifndef ZONE_NORMAL
+#define ZONE_NORMAL 0
+#endif
+#ifndef PG_Kernel
+#define PG_Kernel 0
+#endif
+struct Page {
+    uint64_t phy_address;
+    void *virt_address;
+};
+uint64_t alloc_4k_page_in_range(uint64_t min_pa, uint64_t limit_pa);
+struct Page *alloc_pages_in_range(int zone, int order, uint64_t flags,
+                                  uint64_t min_pa, uint64_t limit_pa);
+void free_pages(struct Page *page, int order);
 void *kmalloc(size_t size);
 size_t kfree(void *ptr);
 void *aligned_alloc(size_t alignment, size_t size);

@@ -143,6 +143,20 @@ size_t kfree(void *ptr)
     return 1;
 }
 
+void device_fail_unsafe(struct device *dev, const char *reason)
+{
+    (void)dev; (void)reason;
+}
+
+int register_subsys_deps(const char *name, int (*init)(void),
+                         int phase, uint32_t flags,
+                         const char *const *requires, unsigned require_count)
+{
+    (void)name; (void)init; (void)phase; (void)flags;
+    (void)requires; (void)require_count;
+    return 0;
+}
+
 void test_xhci_phase3_structs_and_offsets(void)
 {
     TEST_CASE("Descriptor sizes and Input/Device Context endpoint offsets");

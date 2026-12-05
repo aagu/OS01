@@ -1219,6 +1219,34 @@ TEST_FUNC(stop_endpoint_recovery)
     assert_eq(f.step_count, f.step_idx);
 }
 
+TEST_FUNC(usb_msc_publishes_boot_source)
+{
+    block_device_reset_for_test();
+
+    uint8_t *disk = calloc(256, 512);
+    assert_not_null(disk);
+    struct scsi_sim sim;
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+
+    struct usb_msc_transport t = sim_transport(&sim);
+    block_device_t *bdev = NULL;
+
+    t.boot_source_id = 42u;
+    assert_eq(0, usb_msc_probe(&t, 0u, EP_IN, EP_OUT, "usba", &bdev));
+    assert_not_null(bdev);
+    assert_eq(42u, bdev->boot_source_id);
+
+    t.boot_source_id = 0u;
+    assert_eq(0, usb_msc_probe(&t, 0u, EP_IN, EP_OUT, "usbb", &bdev));
+    assert_not_null(bdev);
+    assert_eq(0u, bdev->boot_source_id);
+
+    free(disk);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(bot_wire_and_csw),
     TEST_ENTRY(bot_recovery),
@@ -1228,6 +1256,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(write10_payload_and_flush),
     TEST_ENTRY(write_uncertain_invalidates_window),
     TEST_ENTRY(stop_endpoint_recovery),
+    TEST_ENTRY(usb_msc_publishes_boot_source),
 TEST_LIST_END
 
 int main(void)

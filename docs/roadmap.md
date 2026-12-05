@@ -43,11 +43,11 @@
 
 ### 真机阻断：树莓派 5 & Radxa Dragon Q8B
 
-两块真机的早期内核路径已打通。**RPi5 已跨过根文件系统阻断**（2026-11-28 真机 USB 根盘 → `init` → BusyBox ash）；**Dragon Q8B 仍停在 `boot-3` `stage=fs component=root rc=-19`**。
+两块真机的早期内核路径与 USB 根盘启动均已打通。**RPi5**（2026-11-28）与 **Dragon Q8B**（2026-12-05）均已通过真机 USB 根盘引导至 `init` → BusyBox ash。
 
 | 问题 | 类别 | 状态 / 剩余解法 | 底账 |
 |------|------|-----------------|------|
-| **Dragon Q8B 无块设备** | 硬阻断 | ❌ **仍开放**——该板无 NVMe/USB 块驱动，待存储或内存根方案。构建侧已有 `dragon-q8b` profile 分支，但存储层缺失。**设计已定稿（2026-12-05，[Dragon Q8B USB 根盘启动设计](superpowers/specs/2026-12-05-dragon-q8b-usb-boot-design.md)：接管固件已准备好的 SC8280XP DWC3 host），实现与真机取证尚未开始**。RPi5 同类阻断已于 2026-11-28 用 RP1 xHCI + USB MSC 打通 | [USB 引导复验](driver/aarch64-usb-boot-qualification.md) |
+| **Dragon Q8B 无块设备** | 硬阻断 | ✅ **已打通（2026-12-05 真机实测）**——按[Dragon Q8B USB 根盘启动设计](superpowers/specs/2026-12-05-dragon-q8b-usb-boot-design.md)实现 `q8b-xhci` 接管固件已配置的 SC8280XP DWC3 host（`0x0a400000`）与 SMMUv2 只读校验（`CB6 SCTLR.M=0` 恒等直通），真机已从 `Kingston DataTraveler 2.0`（`usba`）挂载 `root=usba2`、`boot=usba1`，完成 8 核 PSCI SMP、拉起 `init` / `terminal` / BusyBox `ash` | [USB 引导复验](driver/aarch64-usb-boot-qualification.md) |
 | **GICv2 Group 0 / NS Group 1 交接取证** | 条件阻断 | ✅ 软件侧已就绪（PMR 写后读回审计已在代码中）；**仍待** TF-A Group 1 实测 + 实机 IRQ 覆盖（CNTP 每核 / 定向 SGI / **物理 SError 注入**）——其中 **PL011 RX→TTY 已由 RPi5 取得真机证据**（2026-11-28，MSI-X 路径，**不属** TF-A Group 1 交接） | [`arch.md`](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · [RP1 IRQ](testing/aarch64-rp1-irq.md) |
 | **非 BSP CPU 强制 `enable-method=psci`** | 平台边界 | ⚠️ **有意不支持**（非待修 bug）——DTB 解析在「多于一个非 psci CPU」或「唯一非 psci CPU 不是 BSP」时返回 `-3` FATAL；全树**无 spin-table 实现**。如需支持须新写 AP 启动路径。RPi5 走 PSCI 不触发该门 | [`arch.md`](arch.md) |
 

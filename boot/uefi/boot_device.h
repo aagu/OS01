@@ -6,6 +6,11 @@
 
 struct boot_device_info;
 
+struct uefi_boot_devpath_view {
+    const uint8_t *bytes;
+    size_t size;
+};
+
 /* Parse a single-instance UEFI Device Path ending with End Entire (0x7f 0xff)
  * and extract the unique GPT Hard Drive (0x04 0x01) node into *out.
  * Returns 0 on success; leaves *out untouched and returns -1 on any error. */

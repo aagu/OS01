@@ -138,7 +138,8 @@ static const uint8_t k_linux_type_guid[16] = {
     0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4
 };
 
-static int mount_disk_by_guid(const struct boot_context *bootctx)
+static int mount_disk_by_guid(const struct boot_context *bootctx,
+                              uint32_t required_source_id)
 {
     int total = block_device_count();
     if (total <= 0)
@@ -151,8 +152,12 @@ static int mount_disk_by_guid(const struct boot_context *bootctx)
     int disk_count = 0;
     for (int i = 0; i < total; i++) {
         block_device_t *dev = block_device_get(i);
-        if (dev && dev->kind == BLOCK_DISK)
+        if (dev && dev->kind == BLOCK_DISK) {
+            if (required_source_id != 0u &&
+                dev->boot_source_id != required_source_id)
+                continue;
             disks[disk_count++] = dev;
+        }
     }
     if (disk_count == 0) {
         kfree(disks);
@@ -312,8 +317,17 @@ void fs_boot_mounts(const struct boot_context *bootctx)
 {
     register_block_devices();
     int root_rc;
-    if (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_BOOT_DEVICE)) {
-        root_rc = mount_disk_by_guid(bootctx);
+    if (bootctx &&
+        ((bootctx->flags & BOOT_CONTEXT_HAS_Q8B_USB) != 0u ||
+         bootctx->version == BOOT_CONTEXT_VERSION_Q8B_USB)) {
+        const struct boot_q8b_usb_info *q8b = boot_context_q8b_usb(bootctx);
+        if (!q8b) {
+            log_err("fs: invalid Q8B USB boot_context\n");
+            boot_failure_stop("fs", "root", -EINVAL, -1, -1);
+        }
+        root_rc = mount_disk_by_guid(bootctx, q8b->profile_id);
+    } else if (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_BOOT_DEVICE)) {
+        root_rc = mount_disk_by_guid(bootctx, 0u);
     } else {
         log_info("fs: boot device identity absent, using first disk\n");
         root_rc = mount_partitioned_disk();

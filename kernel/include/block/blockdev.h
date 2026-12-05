@@ -36,6 +36,7 @@ struct block_device_desc {
     void *private_data;
     block_device_t *parent;
     enum block_device_kind kind;
+    uint32_t boot_source_id;
 };
 
 // ── Block device structure ────────────────────────────────
@@ -49,6 +50,7 @@ struct block_device {
     void *private_data;
     struct block_device *parent;
     int last_error;
+    uint32_t boot_source_id;
 };
 
 // ── Block device API ──────────────────────────────────────

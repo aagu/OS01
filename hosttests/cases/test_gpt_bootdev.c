@@ -177,6 +177,7 @@ int block_device_register(const struct block_device_desc *desc,
     d->private_data = desc->private_data;
     d->parent = desc->parent;
     d->kind = desc->kind;
+    d->boot_source_id = desc->boot_source_id;
     d->present = true;
     if (out_dev)
         *out_dev = d;
@@ -574,6 +575,7 @@ static void register_test_disk(const char *name, uint64_t sectors,
         .private_data = b,
         .parent = NULL,
         .kind = BLOCK_DISK,
+        .boot_source_id = 0u,
     };
     block_device_t *out = NULL;
     assert_eq(0, block_device_register(&desc, &out));
@@ -754,10 +756,144 @@ static void guid_mount_selection(void)
     free(usb_img);
 }
 
+static void register_test_disk_source(const char *name, uint64_t sectors,
+                                      uint32_t sector_size,
+                                      struct fake_disk_backing *b, uint8_t *buf,
+                                      uint32_t boot_source_id)
+{
+    block_device_t tmp;
+    init_disk(&tmp, b, name, sectors, sector_size, buf);
+    struct block_device_desc desc = {
+        .name = name,
+        .sector_count = sectors,
+        .sector_size = sector_size,
+        .ops = &s_fake_disk_ops,
+        .private_data = b,
+        .parent = NULL,
+        .kind = BLOCK_DISK,
+        .boot_source_id = boot_source_id,
+    };
+    block_device_t *out = NULL;
+    assert_eq(0, block_device_register(&desc, &out));
+    assert_not_null(out);
+}
+
+static void init_q8b_boot_ctx(struct boot_context *ctx, const uint8_t esp[16],
+                              uint32_t profile_id)
+{
+    boot_context_init(ctx);
+    ctx->flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE;
+    memcpy(ctx->boot_device.partition_guid, esp, 16);
+    ctx->boot_device.partition_number = 1u;
+    ctx->boot_device.partition_start_lba = 10u;
+    ctx->boot_device.partition_size_lba = 11u;
+    ctx->boot_device.signature_type = 2u;
+    boot_context_set_q8b_usb(ctx, profile_id);
+}
+
+static void boot_guid_filters_wrong_source_before_io(void)
+{
+    uint8_t *wrong_img = calloc(256, 512);
+    uint8_t *right_img = calloc(256, 512);
+    assert_not_null(wrong_img);
+    assert_not_null(right_img);
+
+    uint8_t esp[16] = { 0xdd,1,2,3,4,5,6,7,8,9,10,11,12,13,14,1 };
+    uint8_t root_g[16] = { 0xdd,1,2,3,4,5,6,7,8,9,10,11,12,13,14,2 };
+    struct fake_disk_backing b_wrong, b_right;
+    struct boot_context ctx;
+
+    write_gpt_entry(wrong_img + 2 * 512, 0, 128, k_esp_type_guid, esp, 10, 20);
+    write_gpt_entry(wrong_img + 2 * 512, 1, 128, k_linux_type_guid, root_g, 21, 100);
+    finalize_gpt_header(wrong_img + 512, 92, 2, 32, 128, 250, wrong_img + 2 * 512);
+
+    write_gpt_entry(right_img + 2 * 512, 0, 128, k_esp_type_guid, esp, 10, 20);
+    write_gpt_entry(right_img + 2 * 512, 1, 128, k_linux_type_guid, root_g, 21, 100);
+    finalize_gpt_header(right_img + 512, 92, 2, 32, 128, 250, right_img + 2 * 512);
+
+    init_q8b_boot_ctx(&ctx, esp, 100u);
+
+    /* Wrong-source disk with identical ESP GUID must have 0 GPT I/O */
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b_wrong, wrong_img, 0u);
+    register_test_disk_source("usbb", 256, 512, &b_right, right_img, 100u);
+    fs_boot_mounts(&ctx);
+    assert_eq(0, s_stop_calls);
+    assert_eq(0, b_wrong.read_calls);
+    assert_eq(2, b_right.read_calls);
+    assert_str_eq("usbb2", s_mounts[0].dev_name);
+    assert_str_eq("usbb1", s_mounts[1].dev_name);
+
+    /* Qualified disk absent, wrong-source disk present -> -ENODEV, 0 I/O */
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b_wrong, wrong_img, 0u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-ENODEV, (int)s_stop_rc);
+    assert_eq(0, b_wrong.read_calls);
+
+    free(wrong_img);
+    free(right_img);
+}
+
+static void boot_guid_q8b_failures(void)
+{
+    uint8_t *img1 = calloc(256, 512);
+    uint8_t *img2 = calloc(256, 512);
+    assert_not_null(img1);
+    assert_not_null(img2);
+
+    uint8_t esp[16] = { 0xee,1,2,3,4,5,6,7,8,9,10,11,12,13,14,1 };
+    uint8_t other_esp[16] = { 0xef,1,2,3,4,5,6,7,8,9,10,11,12,13,14,1 };
+    uint8_t root_g[16] = { 0xee,1,2,3,4,5,6,7,8,9,10,11,12,13,14,2 };
+    struct fake_disk_backing b1, b2;
+    struct boot_context ctx;
+
+    init_q8b_boot_ctx(&ctx, esp, 100u);
+
+    /* 1. No qualified disk -> -ENODEV */
+    reset_fake_registry();
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-ENODEV, (int)s_stop_rc);
+
+    /* 2. Qualified disk present, ESP GUID mismatch -> -ENOENT */
+    write_gpt_entry(img1 + 2 * 512, 0, 128, k_esp_type_guid, other_esp, 10, 20);
+    write_gpt_entry(img1 + 2 * 512, 1, 128, k_linux_type_guid, root_g, 21, 100);
+    finalize_gpt_header(img1 + 512, 92, 2, 32, 128, 250, img1 + 2 * 512);
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-ENOENT, (int)s_stop_rc);
+
+    /* 3. Two qualified disks with same ESP GUID -> -EINVAL */
+    write_gpt_entry(img1 + 2 * 512, 0, 128, k_esp_type_guid, esp, 10, 20);
+    finalize_gpt_header(img1 + 512, 92, 2, 32, 128, 250, img1 + 2 * 512);
+    write_gpt_entry(img2 + 2 * 512, 0, 128, k_esp_type_guid, esp, 10, 20);
+    write_gpt_entry(img2 + 2 * 512, 1, 128, k_linux_type_guid, root_g, 21, 100);
+    finalize_gpt_header(img2 + 512, 92, 2, 32, 128, 250, img2 + 2 * 512);
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
+    register_test_disk_source("usbb", 256, 512, &b2, img2, 100u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-EINVAL, (int)s_stop_rc);
+
+    /* 4. Corrupted Q8B handoff (profile_id == 0) must NOT fall back to first disk */
+    ctx.q8b_usb.profile_id = 0u;
+    reset_fake_registry();
+    register_test_disk_source("usba", 256, 512, &b1, img1, 100u);
+    assert_eq(1, run_mounts_expect_stop(&ctx));
+    assert_eq(-EINVAL, (int)s_stop_rc);
+    assert_eq(0, b1.read_calls);
+
+    free(img1);
+    free(img2);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(gpt_metadata_has_no_side_effects),
     TEST_ENTRY(gpt_bounds),
     TEST_ENTRY(guid_mount_selection),
+    TEST_ENTRY(boot_guid_filters_wrong_source_before_io),
+    TEST_ENTRY(boot_guid_q8b_failures),
 TEST_LIST_END
 
 int main(void)

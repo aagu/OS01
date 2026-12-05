@@ -1,4 +1,6 @@
 /* kernel/driver/xhci_msc.c — xHCI USB Mass Storage adapter */
+#include <device/boot.h>
+#include <device/device.h>
 #include <driver/usb_msc.h>
 #include <driver/xhci.h>
 #include <errno.h>
@@ -73,10 +75,10 @@ static int xhci_msc_recover_timeout(void *ctx, uint8_t ep_addr)
     return xhci_recover_bulk_timeout(c->ctrl, c->slot_id, dci);
 }
 
-void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk)
+int xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk)
 {
     if (!ctrl || !ctrl->running || ctrl->poisoned || !next_disk)
-        return;
+        return 0;
 
     for (uint8_t si = 1; si <= XHCI_MAX_MANAGED_SLOTS; si++) {
         struct xhci_slot *slot = ctrl->slots[si];
@@ -99,7 +101,7 @@ void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk)
 
         if (*next_disk >= XHCI_MSC_MAX_DISKS) {
             log_warn("xhci_msc: disk name limit (usba..usbz) reached\n");
-            return;
+            return 0;
         }
 
         struct xhci_msc_ctx *ctx = &s_msc_ctxs[*next_disk];
@@ -110,12 +112,23 @@ void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk)
         ctx->in_dci = slot->msc_iface.in_dci;
         ctx->out_dci = slot->msc_iface.out_dci;
 
+        uint32_t boot_source_id = 0u;
+        if (ctrl->boot_route.profile_id != 0u &&
+            slot->loc.root_port == ctrl->boot_route.root_port &&
+            slot->loc.depth == ctrl->boot_route.depth &&
+            slot->loc.route == ctrl->boot_route.route &&
+            (slot->loc.speed_class == XHCI_PORT_SPEED_HIGH ||
+             xhci_speed_class(ctrl, slot->loc.root_port, slot->loc.speed_id) == XHCI_PORT_SPEED_HIGH)) {
+            boot_source_id = ctrl->boot_route.profile_id;
+        }
+
         struct usb_msc_transport transport = {
             .ctx = ctx,
             .control_no_data = xhci_msc_control_no_data,
             .bulk = xhci_msc_bulk,
             .clear_halt = xhci_msc_clear_halt,
             .recover_timeout = xhci_msc_recover_timeout,
+            .boot_source_id = boot_source_id,
         };
 
         char name[5] = { 'u', 's', 'b', (char)('a' + *next_disk), '\0' };
@@ -135,17 +148,29 @@ void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk)
             log_warn("[xhci-msc] probe failed disk=%s %s slot=%u rc=%d\n",
                      name, xhci_ctrl_loc(ctrl), (unsigned)slot->slot_id, rc);
         }
+
+        if (ctrl->poisoned) {
+            if (!ctrl->halted_confirmed) {
+                (void)xhci_stop(ctrl);
+                if (!ctrl->halted_confirmed)
+                    ctrl->dma_retained = true;
+            }
+            return DEVICE_UNSAFE;
+        }
     }
+    return 0;
 }
 
-#ifndef OS01_HOST_TEST
 static int xhci_msc_init(void)
 {
     uint8_t next_disk = 0;
     uint8_t nctrl = xhci_controller_count();
 
     for (uint8_t ci = 0; ci < nctrl; ci++) {
-        xhci_msc_probe_controller(xhci_controller_get(ci), &next_disk);
+        if (xhci_msc_probe_controller(xhci_controller_get(ci), &next_disk) == DEVICE_UNSAFE) {
+            device_fail_unsafe(NULL, "xhci-msc: controller poisoned during MSC probe");
+            return DEVICE_UNSAFE;
+        }
         if (next_disk >= XHCI_MSC_MAX_DISKS)
             break;
     }
@@ -153,19 +178,38 @@ static int xhci_msc_init(void)
     return 0;
 }
 
-#ifdef __aarch64__
-static const char *const xhci_msc_requires[] = { "rp1-xhci", "virtio-blk", "device-boot" };
-#define XHCI_MSC_NUM_REQUIRES 3U
-#else
-static const char *const xhci_msc_requires[] = { "device-boot" };
-#define XHCI_MSC_NUM_REQUIRES 1U
-#endif
+static const char *const xhci_msc_requires_aarch64[] = {
+    "q8b-xhci", "rp1-xhci", "virtio-blk", "device-boot"
+};
+static const char *const xhci_msc_requires_x86[] = {
+    "device-boot"
+};
 
-static int xhci_msc_register(void)
+static int xhci_msc_register_for_arch(bool use_aarch64_deps)
 {
+    const char *const *deps = use_aarch64_deps ? xhci_msc_requires_aarch64
+                                               : xhci_msc_requires_x86;
+    unsigned count = use_aarch64_deps
+        ? (unsigned)(sizeof(xhci_msc_requires_aarch64) / sizeof(xhci_msc_requires_aarch64[0]))
+        : (unsigned)(sizeof(xhci_msc_requires_x86) / sizeof(xhci_msc_requires_x86[0]));
     return register_subsys_deps("usb-msc", xhci_msc_init,
                                 SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL,
-                                xhci_msc_requires, XHCI_MSC_NUM_REQUIRES);
+                                deps, count);
+}
+
+#ifdef OS01_HOST_TEST
+int xhci_msc__test_register(bool use_aarch64_deps)
+{
+    return xhci_msc_register_for_arch(use_aarch64_deps);
+}
+#else
+static int xhci_msc_register(void)
+{
+#ifdef __aarch64__
+    return xhci_msc_register_for_arch(true);
+#else
+    return xhci_msc_register_for_arch(false);
+#endif
 }
 SUBSYS_INITCALL(xhci_msc_register);
 #endif

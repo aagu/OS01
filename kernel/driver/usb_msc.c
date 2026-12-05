@@ -472,6 +472,7 @@ int usb_msc_probe(const struct usb_msc_transport *transport,
         .private_data = m,
         .parent = NULL,
         .kind = BLOCK_DISK,
+        .boot_source_id = transport->boot_source_id,
     };
 
     block_device_t *bdev = NULL;

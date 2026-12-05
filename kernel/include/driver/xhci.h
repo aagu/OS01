@@ -464,6 +464,13 @@ struct xhci_proto_cap {
     struct xhci_psi_entry psi[16];
 };
 
+struct xhci_boot_route {
+    uint32_t profile_id;
+    uint32_t route;
+    uint8_t root_port;
+    uint8_t depth;
+};
+
 /* xHCI Controller Instance State */
 struct xhci_controller {
     struct pci_device *pdev;
@@ -537,6 +544,7 @@ struct xhci_controller {
     uint8_t num_proto_caps;
     uint8_t port_cap_idx[256];
     char loc_desc[32];
+    struct xhci_boot_route boot_route;
 };
 
 static inline const char *xhci_ctrl_loc(const struct xhci_controller *ctrl)
@@ -672,7 +680,7 @@ int xhci_tt_clear_locked(struct xhci_controller *ctrl, const struct xhci_locatio
 bool xhci_slot_transport_usable(const struct xhci_controller *ctrl, uint8_t slot_id);
 
 #ifdef OS01_HOST_TEST
-void xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk);
+int xhci_msc_probe_controller(struct xhci_controller *ctrl, uint8_t *next_disk);
 #endif
 
 int xhci_control_no_data(struct xhci_controller *c, uint8_t slot, uint8_t type,

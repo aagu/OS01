@@ -122,12 +122,14 @@ efi_status_t arch_setup_graphics(struct boot_context *ctx,
 }
 
 efi_status_t arch_fill_firmware(struct boot_context *ctx,
-                                const struct uefi_boot_config *config)
+                                const struct uefi_boot_config *config,
+                                const struct uefi_boot_devpath_view *devpath)
 {
     efi_guid_t acpi_guid = ACPI_20_TABLE_GUID;
     uintn_t i;
 
     (void)config;
+    (void)devpath;
 
     for (i = 0; i < ST->NumberOfTableEntries; i++) {
         if (guid_equal(&ST->ConfigurationTable[i].VendorGuid, &acpi_guid)) {

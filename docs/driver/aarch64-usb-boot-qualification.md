@@ -10,7 +10,11 @@
   - **PAN 阻断已闭环**：拉起 `init` 后首个 `getrandom` 曾触发 Data Abort（`ec=0x25 esr=0x9600004f` level-3 Permission fault、`spsr=0x204003c5` 的 Cortex-A76 硬件 `ARMv8.1-PAN` 置位 `PAN=1`、`far=0x07af57c0`）——`SYS_getrandom` 已改为经内核栈 256 B 缓冲分块生成 + `copy_to_user_ft()` / `STTRB` 回填（提交 `aca12031`），真机随即恢复并继续拉起 `terminal` 与 BusyBox ash。闭环记录见 `docs/changelog.md` 2026-11-28；
   - **其余待补**：`OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证；
   - 串口原始日志归档：`test-results/rpi5-usb-boot/{serial-live.log,serial-run2.log,serial-run3.log,serial-run4.log}`。
-- **Dragon Q8B**：完成镜像构建（`build/aarch64-clang/image/dragon-q8b/aarch64-uefi.img`），ACPI-only 路径 `rp1-xhci` 安全缺席；物理板仍待存储或内存根方案（停在 `boot-3` `stage=fs component=root rc=-19`）。**2026-12-05 已定稿 [Dragon Q8B USB 根盘启动设计](../superpowers/specs/2026-12-05-dragon-q8b-usb-boot-design.md)**（接管固件已准备好的 SC8280XP DWC3 host，复用 xHCI + USB MSC/BOT 路径），实现与真机取证尚未开始。
+- **Dragon Q8B 实机实测结果（2026-12-05，`/dev/ttyUSB0` 115200 8N1）**：
+  - 硬件与固件：Radxa Dragon Q8B（`Radxa Computer Co., Ltd.` / `Radxa Dragon Q8B` / `V1.306`，SMBIOS T0 `Qualcomm Technologies, Inc.` `6.0.261015.BOOT.MXF.1.1.c1-00167-MAKENA-1`），测试 U 盘 `Kingston DataTraveler 2.0 1.00`（`0951:1665`，High-Speed `speed=3`，30233588 扇区，512 B 块）直插 USB0 根端口；
+  - **已实测通过**：UEFI 匹配 SMBIOS 与 USB0 DevicePath 后传递 v5 `boot_context`（`UEFI-Q8B: qualified USB profile=1`）→ `q8b-xhci` 接管固件已配置的 SC8280XP DWC3 host（`q8b-usb0 @ 0xa400000 dma=[0x80000000,0xc80000000) (slots=64, ports=6)`）并通过 SMMUv2 `@ 0x15000000` 只读校验（`SMR[8]=0x80000800` → `S2CR[8]=0x00000006` → `CB6 @ 0x15086000 SCTLR.M=0` 恒等直通）→ USB MSC 发布 `usba` → GUID 选盘并挂载 `root=usba2 boot=usba1 (/boot ok)` → 8 核 PSCI SMP（`requested=8 online=8 status=PASS`）→ `SHOOTDOWN-PROBE: OK` → 拉起用户态 `init`（`pid=1`）→ `/bin/terminal`（`pid=3`）→ `BusyBox v1.36.1 (ash)`（`pid=4`）；外接 USB Hub（`1a86:8091`）及 HID 键鼠（`0513:0318`）同步枚举可用；
+  - **`ash` 内实测**：验证 `/boot`、`/dev`（`usba`/`usba1`/`usba2`、`keyboard`/`mouse`/`fb`/`gfx0`）、`lsusb`、`lspci`、`hello`（`pid=9`）、`timeit /bin/hello`（`0.007563`）与 `systest`（产物镜像内未打入 `OS01_SYSTEST=1` 辅助测试二进制，`total=149 passed=140 failed=8 skipped=1`；6 例因辅助文件缺失返回 `rc=127`，另 `pselect_sleep` 与 `53_cow_kernel_outputs` 失败）；
+  - 串口原始日志归档：`test-results/dragon-q8b-usb-boot/{diag-run1.log,diag-run2.log,diag-run3.log,diag-run4.log,live-run1.log,ash-manual.log}`。
 
 ## 2. `/etc/usb-boot-check.sh` 验收脚本验证（QEMU `virt`）
 

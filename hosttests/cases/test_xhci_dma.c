@@ -15,6 +15,8 @@
 #include <driver/xhci_dma.h>
 #include <driver/usb_msc.h>
 #include <arch/pci.h>
+#include <arch/aarch64/xhci_dma.h>
+#include <memory/pmm.h>
 #include <errno.h>
 #include <string.h>
 #include <stdint.h>
@@ -172,6 +174,66 @@ uint64_t alloc_4k_page(void)
     return (uint64_t)(uintptr_t)p;
 }
 void free_4k_page(uint64_t phys) { free((void *)(uintptr_t)phys); }
+
+void device_fail_unsafe(struct device *dev, const char *reason)
+{
+    (void)dev; (void)reason;
+}
+
+int register_subsys_deps(const char *name, int (*init)(void),
+                         int phase, uint32_t flags,
+                         const char *const *requires, unsigned require_count)
+{
+    (void)name; (void)init; (void)phase; (void)flags;
+    (void)requires; (void)require_count;
+    return 0;
+}
+
+uint64_t alloc_4k_page_in_range(uint64_t min_pa, uint64_t limit_pa)
+{
+    uint64_t pa = alloc_4k_page();
+    if (!pa)
+        return 0;
+    if (pa < min_pa || pa >= limit_pa || pa + 4096ULL > limit_pa) {
+        free_4k_page(pa);
+        return 0;
+    }
+    return pa;
+}
+
+struct Page *alloc_pages_in_range(int zone, int order, uint64_t flags,
+                                  uint64_t min_pa, uint64_t limit_pa)
+{
+    (void)zone; (void)flags;
+    size_t sz = (size_t)4096U << (unsigned)order;
+    void *mem = aligned_alloc(sz, sz);
+    if (!mem)
+        return NULL;
+    uint64_t pa = (uint64_t)(uintptr_t)mem;
+    if (pa < min_pa || pa >= limit_pa || pa + sz > limit_pa) {
+        free(mem);
+        return NULL;
+    }
+    struct Page *pg = calloc(1, sizeof(*pg));
+    if (!pg) {
+        free(mem);
+        return NULL;
+    }
+    pg->phy_address = pa;
+    s_active_allocs++;
+    return pg;
+}
+
+void free_pages(struct Page *page, int number)
+{
+    (void)number;
+    if (!page)
+        return;
+    free((void *)(uintptr_t)page->phy_address);
+    free(page);
+    if (s_active_allocs > 0U)
+        s_active_allocs--;
+}
 void *kmalloc(size_t size) { return malloc(size ? size : 1); }
 size_t kfree(void *ptr) { free(ptr); return 1; }
 
@@ -218,12 +280,18 @@ static const struct pci_backend s_mock_backend = {
 static bool s_inject_bot_runaway = false;
 static struct xhci_controller *s_bot_ctrl = NULL;
 
+static uint32_t s_usb_msc_probe_boot_ids[16];
+static size_t s_usb_msc_probe_count = 0;
+
 int usb_msc_probe(const struct usb_msc_transport *transport, uint8_t iface_num,
                   uint8_t bulk_in_ep, uint8_t bulk_out_ep,
                   const char *disk_name, block_device_t **out_bdev)
 {
-    (void)transport; (void)iface_num; (void)bulk_in_ep; (void)bulk_out_ep;
+    (void)iface_num; (void)bulk_in_ep; (void)bulk_out_ep;
     (void)disk_name; (void)out_bdev;
+    if (s_usb_msc_probe_count < 16)
+        s_usb_msc_probe_boot_ids[s_usb_msc_probe_count++] =
+            transport ? transport->boot_source_id : 0u;
     if (s_inject_bot_runaway && s_bot_ctrl) {
         s_bot_ctrl->poisoned = true;
         s_bot_ctrl->dma_retained = true;
@@ -484,6 +552,119 @@ static void test_trace_sync_ordering(void)
     assert_eq(0U, s_active_allocs);
 }
 
+static void test_xhci_msc_boot_route_marks_matching_slot_only(void)
+{
+    struct xhci_controller ctrl;
+    struct xhci_slot s1, s2, s3, s4, s5;
+    uint8_t next_disk = 0;
+
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.running = true;
+    ctrl.boot_route.profile_id = 100u;
+    ctrl.boot_route.root_port = 2u;
+    ctrl.boot_route.depth = 1u;
+    ctrl.boot_route.route = 0x3u;
+    /* Custom PSI speed ID 7 mapped to High-Speed on USB2 */
+    ctrl.psi_speed_class[0][7] = XHCI_PORT_SPEED_HIGH;
+    ctrl.port_proto[2] = 0x02u;
+
+    /* Slot 1: exact match (using custom PSI speed_id=7 -> HS) */
+    memset(&s1, 0, sizeof(s1));
+    s1.ctrl = &ctrl;
+    s1.slot_id = 1u;
+    s1.active = true;
+    s1.configured = true;
+    s1.addr_completed = true;
+    s1.speed = 7u;
+    s1.loc.root_port = 2u;
+    s1.loc.depth = 1u;
+    s1.loc.route = 0x3u;
+    s1.loc.speed_id = 7u;
+    s1.loc.speed_class = XHCI_PORT_SPEED_HIGH;
+    s1.msc_iface.active = true;
+    s1.msc_iface.in_addr = 0x81u;
+    s1.msc_iface.out_addr = 0x02u;
+    s1.msc_iface.in_dci = 3u;
+    s1.msc_iface.out_dci = 4u;
+    ctrl.slots[1] = &s1;
+
+    /* Slot 2: wrong root_port */
+    s2 = s1; s2.slot_id = 2u; s2.loc.root_port = 1u;
+    ctrl.slots[2] = &s2;
+
+    /* Slot 3: wrong depth */
+    s3 = s1; s3.slot_id = 3u; s3.loc.depth = 0u;
+    ctrl.slots[3] = &s3;
+
+    /* Slot 4: wrong route */
+    s4 = s1; s4.slot_id = 4u; s4.loc.route = 0x4u;
+    ctrl.slots[4] = &s4;
+
+    /* Slot 5: non-High-Speed (Full-Speed) */
+    s5 = s1; s5.slot_id = 5u; s5.speed = 1u;
+    s5.loc.speed_id = 1u; s5.loc.speed_class = XHCI_PORT_SPEED_FULL;
+    ctrl.slots[5] = &s5;
+
+    s_usb_msc_probe_count = 0;
+    xhci_msc_probe_controller(&ctrl, &next_disk);
+    assert_eq(5u, next_disk);
+    assert_eq(100u, s_usb_msc_probe_boot_ids[0]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[1]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[2]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[3]);
+    assert_eq(0u, s_usb_msc_probe_boot_ids[4]);
+}
+
+static void test_q8b_dma_backing_ranges(void)
+{
+    const struct xhci_dma_ops *ops = aarch64_xhci_noncoherent_dma_ops();
+    struct aarch64_xhci_dma_window win_a = {
+        .min_pa = 0ULL,
+        .limit_pa = UINT64_MAX,
+    };
+    struct aarch64_xhci_dma_window win_b = {
+        .min_pa = UINT64_C(0x0000000000000000),
+        .limit_pa = UINT64_MAX,
+    };
+    struct aarch64_xhci_dma_window win_4g = {
+        .min_pa = UINT64_C(0x0000000000000000),
+        .limit_pa = UINT64_C(0x100000000),
+    };
+    struct aarch64_xhci_dma_window win_tight = {
+        .min_pa = UINT64_C(0xfffff00000000000),
+        .limit_pa = UINT64_C(0xfffff00000001000),
+    };
+    struct xhci_dma_buf buf4k, buf64k;
+    uint32_t before_allocs;
+
+    assert_not_null(ops);
+
+    before_allocs = s_active_allocs;
+    memset(&buf4k, 0, sizeof(buf4k));
+    assert_eq(0, ops->alloc(&win_a, 4096U, 4096U, &buf4k));
+    assert_eq(buf4k.phys, buf4k.bus);
+    assert_true(buf4k.bus >= win_a.min_pa && buf4k.bus + 4096U <= win_a.limit_pa);
+
+    memset(&buf64k, 0, sizeof(buf64k));
+    assert_eq(0, ops->alloc(&win_b, 65536U, 65536U, &buf64k));
+    assert_eq(buf64k.phys, buf64k.bus);
+    assert_true(buf64k.bus >= win_b.min_pa && buf64k.bus + 65536U <= win_b.limit_pa);
+
+    ops->sync(&win_a, buf4k.cpu, 4096U, XHCI_DMA_TO_DEVICE);
+    ops->sync(&win_b, buf64k.cpu, 65536U, XHCI_DMA_PREPARE_FROM_DEVICE);
+    ops->sync(&win_b, buf64k.cpu, 65536U, XHCI_DMA_COMPLETE_FROM_DEVICE);
+
+    ops->free(&win_a, &buf4k);
+    ops->free(&win_b, &buf64k);
+    assert_eq(before_allocs, s_active_allocs);
+
+    /* Out-of-aperture allocation (both tight window and 4 GiB cap on high host VA) fails cleanly */
+    memset(&buf4k, 0, sizeof(buf4k));
+    assert_true(ops->alloc(&win_tight, 4096U, 4096U, &buf4k) != 0);
+    assert_true(ops->alloc(&win_4g, 65536U, 65536U, &buf64k) != 0);
+    assert_eq(before_allocs, s_active_allocs);
+}
+
 int main(void)
 {
     TEST_SUITE("xhci_dma");
@@ -491,6 +672,8 @@ int main(void)
     test_dma_bounds_and_mmio_spans();
     test_trace_sync_ordering();
     test_aarch64_pci_probe_safety();
+    test_xhci_msc_boot_route_marks_matching_slot_only();
+    test_q8b_dma_backing_ranges();
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

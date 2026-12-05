@@ -8,6 +8,11 @@
 #endif
 
 #include "../../kernel/include/core/bootinfo.h"
+#include "../../kernel/include/arch/aarch64/q8b_usb_profile.h"
+
+#define UEFI_DP_TYPE_MESSAGING  0x03u
+#define UEFI_DP_SUBTYPE_USB     0x05u
+#define UEFI_DP_USB_NODE_LEN    6u
 
 #define UEFI_DP_TYPE_MEDIA      0x04u
 #define UEFI_DP_SUBTYPE_HD      0x01u
@@ -117,5 +122,74 @@ int os01_bootdev_from_devpath(const uint8_t *dp, size_t max_len,
         return -1;
 
     *out = tmp;
+    return 0;
+}
+
+int q8b_usb_match_devpath(const struct q8b_usb_profile *profile,
+                          const struct uefi_boot_devpath_view *view,
+                          struct boot_device_info *hd_out)
+{
+    size_t offset;
+    uint8_t usb_idx = 0u;
+    int saw_end_entire = 0;
+
+    if (!profile || !profile->uefi_prefix || profile->uefi_prefix_len == 0u ||
+        profile->usb_port_count == 0u ||
+        profile->usb_port_count > Q8B_USB_MAX_HUB_PORTS ||
+        !view || !view->bytes || view->size < profile->uefi_prefix_len ||
+        !hd_out)
+        return -19;
+
+    for (size_t i = 0; i < profile->uefi_prefix_len; i++) {
+        if (view->bytes[i] != profile->uefi_prefix[i])
+            return -19;
+    }
+
+    offset = profile->uefi_prefix_len;
+    while (offset < view->size) {
+        size_t rem = view->size - offset;
+        const uint8_t *node = view->bytes + offset;
+        uint8_t type;
+        uint8_t subtype;
+        size_t node_len;
+
+        if (rem < 4u)
+            return -19;
+        type = node[0];
+        subtype = node[1];
+        node_len = (size_t)read_le16(node + 2);
+        if (node_len < 4u || node_len > rem)
+            return -19;
+
+        if (type == UEFI_DP_TYPE_END) {
+            if (subtype != UEFI_DP_SUBTYPE_END_ENT ||
+                node_len != UEFI_DP_END_NODE_LEN ||
+                offset + node_len != view->size)
+                return -19;
+            saw_end_entire = 1;
+            break;
+        }
+
+        if (type == UEFI_DP_TYPE_MESSAGING && subtype == UEFI_DP_SUBTYPE_USB) {
+            if (node_len != UEFI_DP_USB_NODE_LEN ||
+                usb_idx >= profile->usb_port_count ||
+                node[4] != profile->usb_ports[usb_idx])
+                return -19;
+            usb_idx++;
+        } else if (usb_idx < profile->usb_port_count) {
+            /* USB nodes must immediately follow the controller prefix in order */
+            return -19;
+        }
+
+        offset += node_len;
+    }
+
+    if (!saw_end_entire || usb_idx != profile->usb_port_count)
+        return -19;
+
+    /* Target USB route matched; now require a valid GPT HD node before EBS. */
+    if (os01_bootdev_from_devpath(view->bytes, view->size, hd_out) != 0)
+        return -22;
+
     return 0;
 }
