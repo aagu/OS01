@@ -16,6 +16,7 @@
 
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/dtb.h>
+#include <arch/aarch64/pcie.h>
 #include <core/bootinfo.h>
 #include <memory/pmm.h>
 
@@ -62,7 +63,7 @@ void kputx(uint64_t v) { (void)v; }
 uint64_t aarch64_boot_early_console_pa(void) { return 0; }
 bool aarch64_boot_console_firmware_configured(void) { return false; }
 
-int aarch64_dtb_parse_pcie(const void *b, uint32_t s, void *out)
+int aarch64_dtb_parse_pcie(const void *b, uint32_t s, struct aarch64_pcie_topology *out)
 {
     (void)b; (void)s; (void)out;
     return -1;
@@ -702,6 +703,87 @@ static void test_acpi_handoff_pack_mcfg_roundtrip(void)
     free(fx);
 }
 
+static void run_dtb_init_with_packed_acpi(uint64_t rsdp)
+{
+    uint32_t total_bytes = 0, pages = 0;
+    struct aarch64_acpi_info info;
+    assert_eq(0, aarch64_acpi_measure_handoff(rsdp, &total_bytes, &pages, &info));
+    uint8_t *packed = calloc(1, pages * 4096u);
+    assert_true(packed != NULL);
+    assert_eq(0, aarch64_acpi_pack_handoff(rsdp, packed, pages * 4096u,
+                                           (uint64_t)(uintptr_t)packed, &info));
+
+    struct boot_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.magic = BOOT_CONTEXT_MAGIC;
+    ctx.version = BOOT_CONTEXT_VERSION;
+    ctx.size = BOOT_CONTEXT_SIZE;
+    ctx.flags = BOOT_CONTEXT_HAS_ACPI;
+    ctx.firmware.acpi_rsdp = (uint64_t)(uintptr_t)packed;
+    host_test_mpidr_el1 = 0x00;
+    dtb_init(&ctx);
+    free(packed);
+}
+
+static void test_acpi_platform_pcie_topology_handoff(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_true(fx != NULL);
+    uint64_t mpidrs[2] = { 0x00, 0x01 };
+
+    /* 1. Two MCFG entries (one with bus_start = 2, bus_end = 5) */
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 44u + 2u * 16u);
+    mcfg_write_entry(fx->mcfg[0], 0u, UINT64_C(0x30000000), 0u, 0u, 3u);
+    mcfg_write_entry(fx->mcfg[0], 1u, UINT64_C(0x40000000), 1u, 2u, 5u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+    run_dtb_init_with_packed_acpi(rsdp);
+
+    const struct aarch64_pcie_topology *topo = aarch64_pcie_topology_get();
+    assert_true(topo != NULL);
+    assert_eq(2u, topo->root_count);
+    assert_eq(false, topo->v2m.valid);
+    assert_eq(true, topo->roots[0].valid);
+    assert_eq((int)AARCH64_PCIE_CTRL_ECAM_GENERIC, (int)topo->roots[0].kind);
+    assert_eq(0u, topo->roots[0].domain);
+    assert_eq(0u, topo->roots[0].bus_start);
+    assert_eq(3u, topo->roots[0].bus_end);
+    assert_eq(UINT64_C(0x30000000), topo->roots[0].reg_cpu_base);
+    assert_eq(UINT64_C(4) << 20, topo->roots[0].reg_size);
+    assert_eq(0u, topo->roots[0].range_count);
+
+    assert_eq(true, topo->roots[1].valid);
+    assert_eq((int)AARCH64_PCIE_CTRL_ECAM_GENERIC, (int)topo->roots[1].kind);
+    assert_eq(1u, topo->roots[1].domain);
+    assert_eq(2u, topo->roots[1].bus_start);
+    assert_eq(5u, topo->roots[1].bus_end);
+    assert_eq(UINT64_C(0x40200000), topo->roots[1].reg_cpu_base);
+    assert_eq(UINT64_C(4) << 20, topo->roots[1].reg_size);
+    assert_eq(0u, topo->roots[1].range_count);
+
+    /* 2. Six distinct MCFG entries -> truncated to AARCH64_PCIE_MAX_ROOTS (4) */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 44u + 6u * 16u);
+    for (uint16_t i = 0; i < 6u; i++) {
+        mcfg_write_entry(fx->mcfg[0], i,
+                         UINT64_C(0x40000000) + ((uint64_t)i << 24),
+                         i, 0u, 1u);
+    }
+    xsdt_append_table(fx, fx->mcfg[0]);
+    run_dtb_init_with_packed_acpi(rsdp);
+    assert_eq((uint32_t)AARCH64_PCIE_MAX_ROOTS, topo->root_count);
+    assert_eq(3u, topo->roots[3].domain);
+
+    /* 3. Subsequent ACPI without MCFG -> clears stale s_pcie_topology */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    run_dtb_init_with_packed_acpi(rsdp);
+    assert_eq(0u, topo->root_count);
+    assert_eq(false, topo->roots[0].valid);
+    assert_eq(false, topo->v2m.valid);
+
+    free(fx);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
@@ -712,6 +794,7 @@ int main(void)
     test_acpi_parse_mcfg_basic_and_bus_start_nonzero();
     test_acpi_parse_mcfg_validation_and_limits();
     test_acpi_handoff_pack_mcfg_roundtrip();
+    test_acpi_platform_pcie_topology_handoff();
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_aarch64_topology_parse",
            __test_stats.total, __test_stats.passed, __test_stats.failed);
