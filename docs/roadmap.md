@@ -12,7 +12,7 @@
 |-------|------|---------|------|
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（v1 已闭环；原 ④「偶发 LAPIC 影子 `0xff`」已于 2026-11-30 关闭） |
-| **P2** | aarch64 适配 | 6 | 能力齐平 3（网络 / PCIe 二期 / E2E 套件）· 真机阻断 3 |
+| **P2** | aarch64 适配 | 6 | 能力齐平 3（[网络栈](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 3 |
 | **P2** | 架构治理 / 扩展性 | 0 | 新增治理项沿 AAGU 编号追加，先记入 [`decisions.md`](decisions.md) 与 [`changelog.md`](changelog.md) |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
@@ -37,9 +37,22 @@
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| 网络栈接入（`OS01_HAS_NET` 0→1） | ① lwIP 纳入 aarch64 profile（`kernel/arch/aarch64/make.config` 的 `ARCH_ENABLE_LWIP` 仍为 0）② virtio-net 传输层（现为 x86 PCI legacy IO-port，需 MMIO transport 或先抽公共 virtio 核心；aarch64 的 `virtio_mmio.c` 只服务 virtio-blk）③ 翻门解锁 `kernel/fs/file.c` 的 4 处 FD_SOCKET 块与 13 项 socket syscall 隐藏。**x86_64 侧网络栈本身已大幅加固**（Dropbear SSH、非阻塞 accept/poll 竞态修复、`SYS_getpeername` 已实现），但 aarch64 门未开——Dropbear 虽已随镜像自启（`SSH=on/off` 运行选项 + inittab `sshd:once`，2026-12-04），aarch64 侧仍只是构建产物，不能真正提供 SSH 服务 | 独立 |
+| [aarch64 网络栈接入](#aarch64-网络栈接入) | lwIP 构建、virtio-net MMIO、启动与 socket ABI、网络 E2E | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
 | PCIe 总线二期 | 一期已闭环。**剩余**：① Type 1 桥（`pcie-root-port`）INTx swizzle（全树无实现）② Dragon Q8B ACPI `MCFG` 接入（`kernel/` 与 `docs/` 零命中）③ 更多 PCIe 驱动跨架构（`virtio-pci` 未接；virtio-blk 已跨架构共用 `virtio-mmio` 门面，但那不是 virtio-pci）④ **`dma-ranges` 翻译**（全树零命中）。**RPi5 `brcm,bcm2712-pcie` RC 间接配置与 Outbound ATU 已闭环**（真机实测通过） | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**全部未解禁（较上次复核的 25 个新增 `dynamic-smp` / `dynamic-smp-product`，二者均为 x86-only，属新增而非解禁，aarch64 覆盖面未退步）；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` 16 项 + `test-contract`。**`systest` 已接入**，但 harness 已改为**动态解析** `total/failed`（旧的 `total=122 passed=121` 固定口径已失效）；**2026-12-05 补齐 T1/T2/T3/T3B 动态链接夹具并跑通 aarch64 QEMU E2E**（aarch64 侧 `ld.so` + `libc.so` 随镜像发布，动态链接能力与 x86_64 齐平）；**SMP `--cpus 2` 下 `poll` 偶发挂起待排查**——且 **`MODE=systest` 未进入任何 CI job**（CI 只跑 `smp` / `gic-spi` / `sync-fault` / `m3-probe` / `sched` / `no-ack` / `sched-ap` / `sched-wake` / `sched-tick` / `m1-*` / `boot-contract`），该挂起目前无自动门禁可捕获 | 无硬前置 |
+
+### aarch64 网络栈接入
+
+首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。lwIP 构建与 virtio-net MMIO 可并行推进，网卡双向收发是关键路径。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
+
+| 任务 | 前置 | 剩余范围与验收 |
+|------|------|----------------|
+| **1A. 接入 lwIP 构建** | aarch64 profile | 启用 `ARCH_ENABLE_LWIP`，将 `kernel/net/`、`syscall/sys_net.c` 和 `ipc/mbox.c` 纳入网络构建，处理端口头文件的 `SSIZE_MAX` 重定义。产品内核完整编译链接，关闭网络的自测变体仍可构建。 |
+| **1B. 实现 virtio-net MMIO** | 现有 DTB slot、MMIO 映射与 GIC | 复用 virtio-blk 的 MMIO 接入基础，补齐 MAC、RX/TX 队列、DMA 与内存屏障、失败回收和 `net_device` 注册。先用轮询验证双向收发，再接 GIC SPI、中断确认与 tcpip 唤醒。若首期只支持 modern MMIO，QEMU 显式设置 `virtio-mmio.force-legacy=off`。验收网卡与 virtio 根盘共存，以及缺网卡时正常启动。 |
+| **2. 接通启动与 socket ABI** | 1A、1B | 通过子系统注册在 `boot_services_prepare()` 前发布网卡。产品内核打开 `OS01_HAS_NET`，开放 13 项网络 syscall，保留精简自测变体的 syscall 契约。验收 `init` 仍为 PID 1、tcpip 线程和网卡接口上线，以及 socket 的读写、关闭、`fcntl(O_NONBLOCK)` 和 `poll` 行为。 |
+| **3. 移植网络 E2E** | 2 | 使用 aarch64 UEFI/DTB、可写隔离镜像、`virtio-net-device`、DHCP `10.0.2.20` 和入站 `hostfwd`，复用 `/bin/nettest` 与宿主测试服务。先跑通单核全部 11 项，再重复验证双核阻塞 `poll`、`accept` 和信号打断。 |
+
+后续验收按交付范围推进。SSH 需要把 Dropbear 装入 aarch64 产品镜像、配置 `inittab` 自启和 QEMU 端口转发，并验证实际登录。RPi5 和 Dragon Q8B 真机联网分别需要对应的网卡驱动及 IRQ、DMA 验证。
 
 ### 真机阻断：树莓派 5 & Radxa Dragon Q8B
 
