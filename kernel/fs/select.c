@@ -75,18 +75,25 @@ static int64_t do_select_common(int nfds,
         uint32_t r = pfds[i].revents;
         if (r == 0)
             continue;
+        if (r & POLLNVAL) {
+            ret = -EBADF;
+            goto out;
+        }
 
         bool ready = false;
 
-        if (r & (POLLIN | POLLRDNORM | POLLHUP | POLLERR)) {
+        if ((pfds[i].events & (POLLIN | POLLRDNORM)) &&
+            (r & (POLLIN | POLLRDNORM | POLLHUP | POLLERR))) {
             kern_fd_set(fd, kr);
             ready = true;
         }
-        if (r & (POLLOUT | POLLWRNORM | POLLERR)) {
+        if ((pfds[i].events & (POLLOUT | POLLWRNORM)) &&
+            (r & (POLLOUT | POLLWRNORM | POLLERR))) {
             kern_fd_set(fd, kw);
             ready = true;
         }
-        if (r & (POLLPRI | POLLERR)) {
+        if ((pfds[i].events & POLLPRI) &&
+            (r & (POLLPRI | POLLERR))) {
             kern_fd_set(fd, ke);
             ready = true;
         }
@@ -187,6 +194,7 @@ static __attribute__((noinline)) int64_t do_select_fds(int nfds,
     if (!pfds)
         return -ENOMEM;
 
+    int monitored_fds = 0;
     for (int i = 0; i < nfds; i++) {
         pfds[i].fd      = (int)i;
         pfds[i].events  = 0;
@@ -203,17 +211,25 @@ static __attribute__((noinline)) int64_t do_select_fds(int nfds,
             pfds[i].events |= POLLOUT | POLLWRNORM;
         if (kern_fd_isset(i, &ke))
             pfds[i].events |= POLLPRI;
+
+        // Unmonitored descriptors must be ignored by poll_scan(); leaving
+        // fd >= 0 with events == 0 turns closed slots into POLLNVAL and
+        // causes do_poll_core() to return immediately in a 100% busy loop.
+        if (pfds[i].events == 0) {
+            pfds[i].fd = -1;
+            continue;
+        }
+        monitored_fds++;
     }
 
-    // ── Wait capacity for the descriptors actually scanned ──
+    // ── Wait capacity for the descriptors actually monitored ──
     // select keeps its fixed FD_SETSIZE ABI: the wait capacity is
-    // derived from the number of descriptors it really scans (the
-    // ones below NOFILE), through the same helper poll() uses.  The
-    // helper maps a zero-descriptor scan onto one internal wait slot,
-    // so poll_table_setup() never sees an illegal size.
-    int pollable_fds = nfds < NOFILE ? nfds : NOFILE;
+    // derived from the number of descriptors actually present in
+    // readfds/writefds/exceptfds below NOFILE, through the same helper
+    // poll() uses.  The helper maps 0 onto one internal wait slot, so
+    // poll_table_setup() never sees an illegal size.
     int max_entries = 0;
-    if (poll_wait_capacity((uint64_t)pollable_fds, &max_entries) != 0) {
+    if (poll_wait_capacity((uint64_t)monitored_fds, &max_entries) != 0) {
         kfree(pfds);
         return -ENOMEM;
     }

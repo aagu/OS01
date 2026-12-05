@@ -76,9 +76,16 @@ void task_wake(task_t *task)
     (void)task;
 }
 
-void schedule(void) {}
-
 uint64_t volatile jiffies;
+
+static int schedule_calls = 0;
+static uint64_t schedule_jiffies_step = 0;
+
+void schedule(void)
+{
+    schedule_calls++;
+    jiffies += schedule_jiffies_step;
+}
 
 // ── lwIP stubs (Task 2: required because fd_read's FD_SOCKET branch
 // is now reachable via the linker after we call fd_read from the
@@ -634,6 +641,107 @@ TEST_FUNC(test_fd_read_vfs_path_same_contract)
     assert_eq(0, f.offset);
 }
 
+
+TEST_FUNC(test_select_ignores_unmonitored_closed_and_hup_fds)
+{
+    reset_runtime();
+    schedule_calls = 0;
+    schedule_jiffies_step = 5; /* advance 50ms per schedule() */
+    jiffies = 100;
+
+    /* fds 0..2 are closed (NULL); fd 3 is a monitored idle PTY master.
+     * Mirrors Dropbear after closing temporary/listening/slave fds. */
+    pty_t pty;
+    pipe_t master_to_slave, slave_to_master;
+    file_t master = make_blocked_pty_file(&pty, &master_to_slave,
+                                          &slave_to_master);
+    test_files.fd[3] = &master;
+
+    /* fd 1 is an unmonitored open pipe in POLLHUP state (writers == 0). */
+    pipe_t hup_pipe;
+    memset(&hup_pipe, 0, sizeof(hup_pipe));
+    spin_init(&hup_pipe.lock);
+    list_init(&hup_pipe.read_poll);
+    list_init(&hup_pipe.write_poll);
+    hup_pipe.readers = 1;
+    hup_pipe.writers = 0;
+    file_t hup_file;
+    memset(&hup_file, 0, sizeof(hup_file));
+    hup_file.type = FD_PIPE;
+    hup_file.flags = O_RDONLY;
+    hup_file.pipe = &hup_pipe;
+    test_files.fd[1] = &hup_file;
+
+    kernel_fd_set readfds = {0};
+    kern_fd_set(3, &readfds);
+    struct timeval tv = {0, 20000}; /* 20ms timeout */
+
+    int64_t rc = do_select(4, &readfds, NULL, NULL, &tv);
+    assert_eq(0, rc);
+    /* Must actually sleep (not busy-spin on closed fd 0/2 or unmonitored HUP fd 1). */
+    assert_eq(1, schedule_calls);
+    assert_false(kern_fd_isset(0, &readfds));
+    assert_false(kern_fd_isset(1, &readfds));
+    assert_false(kern_fd_isset(2, &readfds));
+    assert_false(kern_fd_isset(3, &readfds));
+    assert_true(list_is_empty(&slave_to_master.read_poll));
+    schedule_jiffies_step = 0;
+}
+
+TEST_FUNC(test_select_monitored_closed_fd_returns_ebadf)
+{
+    reset_runtime();
+    schedule_calls = 0;
+    schedule_jiffies_step = 0;
+
+    kernel_fd_set readfds = {0};
+    kern_fd_set(2, &readfds); /* fd 2 is NULL (closed) */
+    struct timeval tv = {0, 10000};
+
+    int64_t rc = do_select(3, &readfds, NULL, NULL, &tv);
+    assert_eq(-EBADF, rc);
+    assert_eq(0, schedule_calls);
+    /* On error, user fd_set must remain unmodified. */
+    assert_true(kern_fd_isset(2, &readfds));
+}
+
+TEST_FUNC(test_select_reverse_mapping_respects_requested_sets)
+{
+    reset_runtime();
+    schedule_calls = 0;
+    schedule_jiffies_step = 0;
+
+    /* Pipe with readers == 0 and full buffer reports POLLOUT | POLLERR. */
+    pipe_t p;
+    memset(&p, 0, sizeof(p));
+    spin_init(&p.lock);
+    list_init(&p.read_poll);
+    list_init(&p.write_poll);
+    p.readers = 0;
+    p.writers = 1;
+    p.head = PIPE_SIZE - 1;
+    p.tail = 0;
+    file_t f;
+    memset(&f, 0, sizeof(f));
+    f.type = FD_PIPE;
+    f.flags = O_WRONLY;
+    f.pipe = &p;
+    test_files.fd[0] = &f;
+
+    /* Request only writefds (not readfds/exceptfds). */
+    kernel_fd_set readfds = {0};
+    kernel_fd_set writefds = {0};
+    kernel_fd_set exceptfds = {0};
+    kern_fd_set(0, &writefds);
+    struct timeval tv = {0, 0};
+
+    int64_t rc = do_select(1, &readfds, &writefds, &exceptfds, &tv);
+    assert_eq(1, rc);
+    assert_false(kern_fd_isset(0, &readfds));
+    assert_true(kern_fd_isset(0, &writefds));
+    assert_false(kern_fd_isset(0, &exceptfds));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_direction_policy),
     TEST_ENTRY(test_requested_registration_policy),
@@ -648,6 +756,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_fd_read_success_then_errno_returns_short),
     TEST_ENTRY(test_fd_read_success_then_eof_returns_short),
     TEST_ENTRY(test_fd_read_vfs_path_same_contract),
+    TEST_ENTRY(test_select_ignores_unmonitored_closed_and_hup_fds),
+    TEST_ENTRY(test_select_monitored_closed_fd_returns_ebadf),
+    TEST_ENTRY(test_select_reverse_mapping_respects_requested_sets),
 TEST_LIST_END
 
 int main(void)
