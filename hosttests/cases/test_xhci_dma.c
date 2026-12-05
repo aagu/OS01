@@ -15,6 +15,8 @@
 #include <driver/xhci_dma.h>
 #include <driver/usb_msc.h>
 #include <arch/pci.h>
+#include <arch/aarch64/xhci_dma.h>
+#include <memory/pmm.h>
 #include <errno.h>
 #include <string.h>
 #include <stdint.h>
@@ -172,6 +174,52 @@ uint64_t alloc_4k_page(void)
     return (uint64_t)(uintptr_t)p;
 }
 void free_4k_page(uint64_t phys) { free((void *)(uintptr_t)phys); }
+
+uint64_t alloc_4k_page_in_range(uint64_t min_pa, uint64_t limit_pa)
+{
+    uint64_t pa = alloc_4k_page();
+    if (!pa)
+        return 0;
+    if (pa < min_pa || pa >= limit_pa || pa + 4096ULL > limit_pa) {
+        free_4k_page(pa);
+        return 0;
+    }
+    return pa;
+}
+
+struct Page *alloc_pages_in_range(int zone, int order, uint64_t flags,
+                                  uint64_t min_pa, uint64_t limit_pa)
+{
+    (void)zone; (void)flags;
+    size_t sz = (size_t)4096U << (unsigned)order;
+    void *mem = aligned_alloc(sz, sz);
+    if (!mem)
+        return NULL;
+    uint64_t pa = (uint64_t)(uintptr_t)mem;
+    if (pa < min_pa || pa >= limit_pa || pa + sz > limit_pa) {
+        free(mem);
+        return NULL;
+    }
+    struct Page *pg = calloc(1, sizeof(*pg));
+    if (!pg) {
+        free(mem);
+        return NULL;
+    }
+    pg->phy_address = pa;
+    s_active_allocs++;
+    return pg;
+}
+
+void free_pages(struct Page *page, int number)
+{
+    (void)number;
+    if (!page)
+        return;
+    free((void *)(uintptr_t)page->phy_address);
+    free(page);
+    if (s_active_allocs > 0U)
+        s_active_allocs--;
+}
 void *kmalloc(size_t size) { return malloc(size ? size : 1); }
 size_t kfree(void *ptr) { free(ptr); return 1; }
 
@@ -553,6 +601,56 @@ static void test_xhci_msc_boot_route_marks_matching_slot_only(void)
     assert_eq(0u, s_usb_msc_probe_boot_ids[4]);
 }
 
+static void test_q8b_dma_backing_ranges(void)
+{
+    const struct xhci_dma_ops *ops = aarch64_xhci_noncoherent_dma_ops();
+    struct aarch64_xhci_dma_window win_a = {
+        .min_pa = 0ULL,
+        .limit_pa = UINT64_MAX,
+    };
+    struct aarch64_xhci_dma_window win_b = {
+        .min_pa = UINT64_C(0x0000000000000000),
+        .limit_pa = UINT64_MAX,
+    };
+    struct aarch64_xhci_dma_window win_4g = {
+        .min_pa = UINT64_C(0x0000000000000000),
+        .limit_pa = UINT64_C(0x100000000),
+    };
+    struct aarch64_xhci_dma_window win_tight = {
+        .min_pa = UINT64_C(0xfffff00000000000),
+        .limit_pa = UINT64_C(0xfffff00000001000),
+    };
+    struct xhci_dma_buf buf4k, buf64k;
+    uint32_t before_allocs;
+
+    assert_not_null(ops);
+
+    before_allocs = s_active_allocs;
+    memset(&buf4k, 0, sizeof(buf4k));
+    assert_eq(0, ops->alloc(&win_a, 4096U, 4096U, &buf4k));
+    assert_eq(buf4k.phys, buf4k.bus);
+    assert_true(buf4k.bus >= win_a.min_pa && buf4k.bus + 4096U <= win_a.limit_pa);
+
+    memset(&buf64k, 0, sizeof(buf64k));
+    assert_eq(0, ops->alloc(&win_b, 65536U, 65536U, &buf64k));
+    assert_eq(buf64k.phys, buf64k.bus);
+    assert_true(buf64k.bus >= win_b.min_pa && buf64k.bus + 65536U <= win_b.limit_pa);
+
+    ops->sync(&win_a, buf4k.cpu, 4096U, XHCI_DMA_TO_DEVICE);
+    ops->sync(&win_b, buf64k.cpu, 65536U, XHCI_DMA_PREPARE_FROM_DEVICE);
+    ops->sync(&win_b, buf64k.cpu, 65536U, XHCI_DMA_COMPLETE_FROM_DEVICE);
+
+    ops->free(&win_a, &buf4k);
+    ops->free(&win_b, &buf64k);
+    assert_eq(before_allocs, s_active_allocs);
+
+    /* Out-of-aperture allocation (both tight window and 4 GiB cap on high host VA) fails cleanly */
+    memset(&buf4k, 0, sizeof(buf4k));
+    assert_true(ops->alloc(&win_tight, 4096U, 4096U, &buf4k) != 0);
+    assert_true(ops->alloc(&win_4g, 65536U, 65536U, &buf64k) != 0);
+    assert_eq(before_allocs, s_active_allocs);
+}
+
 int main(void)
 {
     TEST_SUITE("xhci_dma");
@@ -561,6 +659,7 @@ int main(void)
     test_trace_sync_ordering();
     test_aarch64_pci_probe_safety();
     test_xhci_msc_boot_route_marks_matching_slot_only();
+    test_q8b_dma_backing_ranges();
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

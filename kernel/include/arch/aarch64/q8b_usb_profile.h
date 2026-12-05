@@ -39,6 +39,7 @@ struct q8b_usb_profile {
     uint64_t smmu_size;
     uint16_t smmu_sid;
     uint16_t smmu_sid_mask;
+    uint16_t smmu_max_readable_smrg;
 
     /* Verified DMA aperture and access contract */
     uint64_t dma_min_pa;

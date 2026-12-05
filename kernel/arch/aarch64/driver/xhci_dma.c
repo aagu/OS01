@@ -1,5 +1,6 @@
-/* kernel/arch/aarch64/driver/xhci_dma.c — Non-coherent RP1 xHCI DMA ops */
+/* kernel/arch/aarch64/driver/xhci_dma.c — Non-coherent AArch64 xHCI DMA ops */
 #include <arch/aarch64/rp1_xhci.h>
+#include <arch/aarch64/xhci_dma.h>
 #include <driver/xhci_dma.h>
 #include <errno.h>
 #include <memory/memory.h>
@@ -7,12 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-struct rp1_dma_ctx {
-    uint64_t min_pa;
-    uint64_t limit_pa;
-};
-
-static struct rp1_dma_ctx s_rp1_dma_ctx;
+static struct aarch64_xhci_dma_window s_rp1_dma_ctx;
 
 static inline size_t aarch64_dcache_line_size(void)
 {
@@ -28,7 +24,7 @@ static inline size_t aarch64_dcache_line_size(void)
 
 static int rp1_dma_alloc(void *ctx, size_t bytes, size_t align, struct xhci_dma_buf *out)
 {
-    const struct rp1_dma_ctx *d = (const struct rp1_dma_ctx *)ctx;
+    const struct aarch64_xhci_dma_window *d = (const struct aarch64_xhci_dma_window *)ctx;
     if (!d || d->min_pa >= d->limit_pa || !out || bytes == 0U)
         return -EINVAL;
 
@@ -110,6 +106,11 @@ static const struct xhci_dma_ops s_rp1_dma_ops = {
     .free = rp1_dma_free,
     .sync = rp1_dma_sync,
 };
+
+const struct xhci_dma_ops *aarch64_xhci_noncoherent_dma_ops(void)
+{
+    return &s_rp1_dma_ops;
+}
 
 void aarch64_rp1_xhci_dma_set_window(uint64_t min_pa, uint64_t limit_pa)
 {
