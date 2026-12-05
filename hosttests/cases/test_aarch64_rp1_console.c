@@ -265,7 +265,7 @@ static void make_rp1_ctx(struct boot_context *ctx, bool v4)
     ctx->early_mmio.device_blocks = 1u;
     if (v4) {
         ctx->version = BOOT_CONTEXT_VERSION_RP1_PCI;
-        ctx->size = sizeof(*ctx);
+        ctx->size = BOOT_CONTEXT_V4_SIZE;
         ctx->flags |= BOOT_CONTEXT_HAS_RP1_PCI;
     }
 }

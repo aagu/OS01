@@ -461,7 +461,7 @@ static void init_valid_ctx(struct boot_context *ctx)
 {
     boot_context_init(ctx);
     ctx->version = BOOT_CONTEXT_VERSION_RP1_PCI;
-    ctx->size = sizeof(*ctx);
+    ctx->size = BOOT_CONTEXT_V4_SIZE;
     ctx->flags = BOOT_CONTEXT_HAS_MEMORY_MAP | BOOT_CONTEXT_HAS_RP1_PCI;
     ctx->rp1_pci.bar0_pci = UINT64_C(0x100000);
     ctx->rp1_pci.bar0_cpu = UINT64_C(0x1f00100000);
