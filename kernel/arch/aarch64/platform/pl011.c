@@ -156,14 +156,41 @@ void pl011_init(void)
 
 /* ── RX interrupt path (GIC Phase 1, spec §7.4) ── Only RXIM is enabled;
  * polled TX continues to drive the console. The helpers below are the
- * narrow surface spi_test.c consumes; nothing else should poke IMSC/ICR. */
+ * narrow surface spi_test.c consumes; nothing else should poke IMSC/ICR.
+ * On QCOM GENI (Q8B) these PL011 primitives forward to the polled GENI RX
+ * surface in geni_uart.c — no PL011 MMIO is touched. */
+
+bool aarch64_uart_is_geni(void)
+{
+    return s_uart_type == AARCH64_UART_QCOM_GENI;
+}
+
+/* Attach-time GENI RX arm (probe + issue START_READ when idle); no-op for
+ * other UART types. */
+void pl011_geni_rx_arm(void)
+{
+    if (!pl011_base() || s_uart_type != AARCH64_UART_QCOM_GENI)
+        return;
+    aarch64_geni_uart_rx_arm(pl011_base());
+}
+
+/* Per-drain tail for GENI RX (clear transfer-complete latch, re-arm);
+ * no-op for other UART types. */
+void pl011_rx_rearm(void)
+{
+    if (!pl011_base() || s_uart_type != AARCH64_UART_QCOM_GENI)
+        return;
+    aarch64_geni_uart_rx_rearm(pl011_base());
+}
 
 /* Read DR: also clears the RX FIFO data + status, which is required
  * before EOI for level-triggered interrupts (spec §2.3). */
 uint32_t pl011_dr_read(void)
 {
-    if (!pl011_base() || s_uart_type == AARCH64_UART_QCOM_GENI)
+    if (!pl011_base())
         return 0;
+    if (s_uart_type == AARCH64_UART_QCOM_GENI)
+        return (uint32_t)(uint8_t)aarch64_geni_uart_rx_get(pl011_base());
     return pl011_r32(PL011_DR);
 }
 
@@ -201,14 +228,16 @@ void pl011_clear_ints(void)
     pl011_w32(PL011_ICR, 0x7FF);
 }
 
-/* True when the RX FIFO holds at least one byte (FR.RXFE == 0).
- * RX-drain loops (console RX IRQ handler, polled read_serial) use this
- * instead of poking FR directly — PL011_BASE and the FR bits stay
- * private to this TU. */
+/* True when the RX FIFO holds at least one byte (FR.RXFE == 0; GENI: a
+ * cached FIFO word is available). RX-drain loops (console RX IRQ handler,
+ * polled read_serial) use this instead of poking FR directly — PL011_BASE
+ * and the FR bits stay private to this TU. */
 bool pl011_rx_pending(void)
 {
-    if (!pl011_base() || s_uart_type == AARCH64_UART_QCOM_GENI)
+    if (!pl011_base())
         return false;
+    if (s_uart_type == AARCH64_UART_QCOM_GENI)
+        return aarch64_geni_uart_rx_pending(pl011_base());
     return (pl011_r32(PL011_FR) & PL011_FR_RXFE) == 0;
 }
 

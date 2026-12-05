@@ -126,6 +126,9 @@ static void pl011_console_drain_rx(bool from_irq)
 #endif
         }
     }
+    /* GENI RX re-arm tail (no-op for PL011): clear the transfer-complete
+     * latch and re-issue UART_START_READ so the next burst lands. */
+    pl011_rx_rearm();
 }
 
 #ifndef OS01_SELFTEST
@@ -248,6 +251,17 @@ void arch_console_input_attach(struct tty_struct *tty)
         log_info("aarch64: PL011 console RX armed via RP1 source=%u intid=%u\n",
                  (unsigned)desc->uart_source,
                  (unsigned)rp1_irq_intid(s_console_rp1_irq));
+        console_irq_restore(irq_flags);
+        return;
+    }
+
+    /* QCOM GENI (Dragon Q8B): the ACPI handoff carries no GIC SPI for the
+     * console SE (MADT never lists it), so RX inherits the firmware-armed
+     * read command and rides the 100 Hz poll fallback, mirroring polled TX. */
+    if (aarch64_uart_is_geni()) {
+        pl011_geni_rx_arm();
+        __atomic_store_n(&console_rx_poll_needed, true, __ATOMIC_RELEASE);
+        log_info("aarch64: GENI console RX armed (polled)\n");
         console_irq_restore(irq_flags);
         return;
     }
