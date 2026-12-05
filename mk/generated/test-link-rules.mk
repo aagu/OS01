@@ -132,6 +132,12 @@ $(TEST_BLD)/test_boot_devpath.o: $(TEST_CASES)/test_boot_devpath.c
 $(TEST_BLD)/test_boot_devpath.elf: $(TEST_BLD)/test_boot_devpath.o $(LINK_GROUP_boot-devpath)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-devpath) -o $@ $^
 
+$(TEST_BLD)/test_boot_ext_tlv.o: $(TEST_CASES)/test_boot_ext_tlv.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-ext-tlv)),$(LINK_CFLAGS_boot-ext-tlv),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_boot_ext_tlv.elf: $(TEST_BLD)/test_boot_ext_tlv.o $(LINK_GROUP_boot-ext-tlv)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-ext-tlv) -o $@ $^
+
 $(TEST_BLD)/test_cpu_features.o: $(TEST_CASES)/test_cpu_features.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpu-features)),$(LINK_CFLAGS_cpu-features),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

@@ -2226,6 +2226,19 @@
       "source": "hosttests/cases/test_boot_devpath.c"
     },
     {
+      "id": "test_boot_ext_tlv",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.ext.tlv_primitives"
+      ],
+      "link": "boot-ext-tlv",
+      "source": "hosttests/cases/test_boot_ext_tlv.c"
+    },
+    {
       "id": "test_boot_facade_headers",
       "layer": "harness",
       "subsystem": "test-framework",

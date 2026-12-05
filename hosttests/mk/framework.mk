@@ -3,6 +3,10 @@
 # A fixture-only test needs no extra objects beyond its own translation unit.
 LINK_GROUP_standalone :=
 
+# Standalone boot_ext TLV unit tests (@os01-test link: boot-ext-tlv)
+LINK_CFLAGS_boot-ext-tlv := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
+LINK_GROUP_boot-ext-tlv :=
+
 
 
 # Negative-contract binary: framework exit-code integrity
