@@ -47,7 +47,7 @@ USER_INTERP_FIXTURES := $(if $(and $(filter 1,$(OS01_SYSTEST)),$(filter x86_64-u
 # at recipe time (see the copy loop below): real builds always carry
 # libc.so (install-libs publishes it ahead of the user build), and
 # hand-rolled bare trees (test_user_build fixture) skip gracefully.
-USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so))
+USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(addprefix $(USER_ARTIFACT_DIR)/,ldso.elf libc.so libm.so libgfx.so libgui.so))
 
 # One grouped rule (GNU make &:, runs once per invocation): under the
 # generation lease the sub-make builds every program into $(USER_BUILD_DIR),

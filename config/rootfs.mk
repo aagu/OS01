@@ -13,7 +13,10 @@ ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DI
 ROOTFS_INTERP_FILES :=
 ifneq ($(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),)
 ROOTFS_INTERP_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
-                       /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755
+                       /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
+                       /lib/libm.so=$(USER_ARTIFACT_DIR)/libm.so:0755 \
+                       /lib/libgfx.so=$(USER_ARTIFACT_DIR)/libgfx.so:0755 \
+                       /lib/libgui.so=$(USER_ARTIFACT_DIR)/libgui.so:0755
 endif
 ifeq ($(filter 1,$(OS01_SYSTEST))$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),1x86_64-unknown-none)
 ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \

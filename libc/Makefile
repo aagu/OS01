@@ -93,6 +93,7 @@ LIBC_C_SOURCES := $(filter-out stdlib/free.c, $(LIBC_C_SOURCES))
 # is never asked to do arithmetic.
 LIBM_C_SOURCES := $(wildcard math/*.c)
 LIBM_OBJS := $(addprefix $(BUILD_DIR)/, $(LIBM_C_SOURCES:.c=.o))
+LIBM_PIC_OBJS := $(addprefix $(BUILD_DIR)/, $(LIBM_C_SOURCES:.c=.pic.o))
 
 # Object files (inside BUILD_DIR)
 # string/memcmp.c → build/x86_64/libc/string/memcmp.o     (libc)
@@ -209,6 +210,19 @@ $(LIBC_SO): $(LIBC_PIC_OBJS) $(LIBC_SO_LINK_KEY)
 	@rm -f $@
 	$(TARGET_LD) $(LIBC_SO_LDFLAGS) -soname $(SONAME_LIBC) -o $@ $(LIBC_PIC_OBJS)
 
+LIBM_SO := $(LIBC_BUILD_DIR)/lib/libm.so
+SONAME_LIBM := /lib/libm.so
+LIBM_SO_LINK_KEY := $(LIBC_BUILD_DIR)/.libm_so_link.key
+$(LIBM_SO_LINK_KEY): LIBC_KEY_FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' 'linker=$(TARGET_LD) objects=$(strip $(LIBM_PIC_OBJS)) ldflags=$(strip $(LIBC_SO_LDFLAGS)) soname=$(SONAME_LIBM)' > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(LIBM_SO): $(LIBM_PIC_OBJS) $(LIBC_SO) $(LIBM_SO_LINK_KEY)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_LD) $(LIBC_SO_LDFLAGS) -soname $(SONAME_LIBM) -o $@ $(LIBM_PIC_OBJS) $(LIBC_SO)
+
 endif # HOSTARCH in x86_64 aarch64
 
 # ── Compile keys ───────────────────────────────────────────
@@ -281,8 +295,9 @@ CRT0_OBJECT := $(BUILD_DIR)/arch/$(HOSTARCH)/crt0.o
 # point — before its definition later in the file — and collapse to
 # empty, silently dropping libc.so from install-libs.
 LIBC_SO_PUBLISH = $(if $(filter x86_64 aarch64,$(HOSTARCH)),$(LIBC_SO))
+LIBM_SO_PUBLISH = $(if $(filter x86_64 aarch64,$(HOSTARCH)),$(LIBM_SO))
 
-install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT) $(LIBC_SO_PUBLISH)
+install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT) $(LIBC_SO_PUBLISH) $(LIBM_SO_PUBLISH)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install (profile mode) requires INSTALL_ROOT (staging tree)"; exit 1; }
 	mkdir -p $(INSTALL_ROOT)/usr/lib
 	cp $(LIBC_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libc.a
@@ -291,6 +306,7 @@ install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT) $(L
 	cp $(CRT0_OBJECT) $(INSTALL_ROOT)/usr/lib/crt0.o
 ifneq ($(strip $(LIBC_SO_PUBLISH)),)
 	cp $(LIBC_SO) $(INSTALL_ROOT)/usr/lib/libc.so
+	cp $(LIBM_SO) $(INSTALL_ROOT)/usr/lib/libm.so
 endif
 
 # ── Clean ──────────────────────────────────────────────────

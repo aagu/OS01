@@ -59,18 +59,30 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
 # up automatically.
 C_SOURCES := $(wildcard $(LIBGFX_DIR)/*.c)
 OBJS := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.o)))
+PIC_OBJS := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.pic.o)))
+PIC_CFLAGS := $(subst -fPIE,-fPIC,$(CFLAGS))
 
 ARCHIVE := $(BUILD_DIR)/lib/libgfx.a
+SHARED  := $(BUILD_DIR)/lib/libgfx.so
+SONAME  := /lib/libgfx.so
+LIBGFX_SO_LD_EMUL := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64elf,elf_x86_64)
+LIBGFX_SO_LDFLAGS := -m $(LIBGFX_SO_LD_EMUL) -shared --hash-style=sysv -z now -z norelro \
+                     -z max-page-size=4096 --pack-dyn-relocs=none -z defs
 
 TARGET_AR ?= $(AR)
 
 .PHONY: all clean install
 
-all: $(ARCHIVE)
+all: $(ARCHIVE) $(SHARED)
 
 $(ARCHIVE): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(TARGET_AR) rcs $@ $^
+
+$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGFX_COMPILE_KEY) $(LOCAL_MAKEFILE)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_LD) $(LIBGFX_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so
 
 LIBGFX_COMPILE_KEY := $(BUILD_DIR)/.compile.key
 
@@ -89,6 +101,13 @@ $(BUILD_DIR)/%.o: $(LIBGFX_DIR)/%.c \
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD_DIR)/%.pic.o: $(LIBGFX_DIR)/%.c \
+		$(LIBGFX_DIR)/gfx.h \
+		$(LIBGFX_DIR)/internal.h \
+		$(LIBGFX_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
+
 # ── Installation (staging tree — spec: single-writer sysroot) ──
 # Rebuilds the staging tree from source (rm -rf then re-install)
 # so removed files do not linger.  Installs ONLY the public header
@@ -104,12 +123,13 @@ $(BUILD_DIR)/%.o: $(LIBGFX_DIR)/%.c \
 # `install` directly, not `all`, so we must declare the build
 # dependency here; otherwise the install recipe copies a
 # not-yet-built archive and the cp fails).
-install: $(ARCHIVE)
+install: $(ARCHIVE) $(SHARED)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include $(INSTALL_ROOT)/usr/lib
 	cp $(LIBGFX_DIR)/gfx.h $(INSTALL_ROOT)/usr/include/gfx.h
 	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libgfx.a
+	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libgfx.so
 	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | sort > $(INSTALL_ROOT)/manifest
 
 # ── Clean (profile-scoped: only our own build dir) ──
@@ -117,5 +137,5 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 # ── Dependency tracking ────────────────────────────────────────
-ALL_DEPS := $(patsubst %.o,%.d,$(OBJS))
+ALL_DEPS := $(patsubst %.o,%.d,$(OBJS)) $(patsubst %.pic.o,%.pic.d,$(PIC_OBJS))
 -include $(ALL_DEPS)

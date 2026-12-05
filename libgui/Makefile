@@ -76,10 +76,17 @@ COMMON_C_SOURCES := $(OS01_ROOT)/user/common/gfx_client_policy.c
 COMMON_OBJS := $(BUILD_DIR)/obj/common/gfx_client_policy.o
 
 OBJS := $(LVGL_OBJS) $(PLATFORM_OBJS) $(THEME_OBJS) $(COMMON_OBJS)
+PIC_OBJS := $(OBJS:.o=.pic.o)
+PIC_CFLAGS := $(subst -fPIE,-fPIC,$(CFLAGS))
 ARCHIVE := $(BUILD_DIR)/lib/libgui.a
+SHARED  := $(BUILD_DIR)/lib/libgui.so
+SONAME  := /lib/libgui.so
+LIBGUI_SO_LD_EMUL := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64elf,elf_x86_64)
+LIBGUI_SO_LDFLAGS := -m $(LIBGUI_SO_LD_EMUL) -shared -Bsymbolic --hash-style=sysv -z now -z norelro \
+                     -z max-page-size=4096 --pack-dyn-relocs=none -z defs
 TARGET_AR ?= $(LLVM_AR)
 
-all: $(ARCHIVE)
+all: $(ARCHIVE) $(SHARED)
 
 # The build audit recomputes the COMPILER's own dependency view to prove
 # the incremental contract (the .d files may be stale or doctored).  It
@@ -101,33 +108,57 @@ $(LIBGUI_COMPILE_KEY): LIBGUI_KEY_FORCE
 
 $(OBJS): | check-version
 $(OBJS): $(LIBGUI_COMPILE_KEY)
+$(PIC_OBJS): | check-version
+$(PIC_OBJS): $(LIBGUI_COMPILE_KEY)
 
 $(BUILD_DIR)/obj/lvgl/%.o: $(LVGL_SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD_DIR)/obj/lvgl/%.pic.o: $(LVGL_SRC_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD_DIR)/obj/platform/%.o: $(LIBGUI_DIR)/src/%.c
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/obj/platform/%.pic.o: $(LIBGUI_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/obj/common/gfx_client_policy.o: $(OS01_ROOT)/user/common/gfx_client_policy.c
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
+$(BUILD_DIR)/obj/common/gfx_client_policy.pic.o: $(OS01_ROOT)/user/common/gfx_client_policy.c
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
+
 $(BUILD_DIR)/obj/theme/%.o: $(LIBGUI_DIR)/src/%.c
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/obj/theme/%.pic.o: $(LIBGUI_DIR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
 
 $(ARCHIVE): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(TARGET_AR) rcs $@ $^
 
-install: $(ARCHIVE)
+$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGUI_COMPILE_KEY) $(LOCAL_MAKEFILE)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_LD) $(LIBGUI_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so
+
+install: $(ARCHIVE) $(SHARED)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }
 	@echo "$(INSTALL_ROOT)" | grep -q '/staging/gui$$' || { echo "ERROR: INSTALL_ROOT must point to staging/gui"; exit 1; }
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include/gui $(INSTALL_ROOT)/usr/lib $(INSTALL_ROOT)/usr/share/licenses/libgui
 	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libgui.a
+	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libgui.so
 	cp $(LIBGUI_DIR)/include/gui/gui.h $(LIBGUI_DIR)/include/gui/gui_platform.h \
 	   $(LIBGUI_DIR)/include/gui/gui_input.h $(LIBGUI_DIR)/include/gui/gui_theme.h \
 	   $(LIBGUI_DIR)/include/gui/gui_widget.h $(LIBGUI_DIR)/include/gui/gui_event.h \
@@ -140,5 +171,5 @@ install: $(ARCHIVE)
 clean:
 	rm -rf $(BUILD_DIR)
 
-ALL_DEPS := $(patsubst %.o,%.d,$(OBJS))
+ALL_DEPS := $(patsubst %.o,%.d,$(OBJS)) $(patsubst %.pic.o,%.pic.d,$(PIC_OBJS))
 -include $(ALL_DEPS)

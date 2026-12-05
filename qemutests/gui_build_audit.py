@@ -2006,6 +2006,7 @@ def audit_sysroot_and_build(
     #    is published.  The same list is the expected staging manifest.
     required_files = [
         "usr/lib/libgui.a",
+        "usr/lib/libgui.so",
         "usr/include/gui/gui.h",
         "usr/include/gui/gui_platform.h",
         "usr/include/gui/gui_input.h",
@@ -2441,6 +2442,7 @@ GUI_STAGED_FILES = (
     "usr/include/gui/gui_focus.h",
     "usr/include/gui/gui_input_ps2.h",
     "usr/lib/libgui.a",
+    "usr/lib/libgui.so",
     "usr/share/licenses/libgui/LVGL-LICENCE.txt",
 )
 

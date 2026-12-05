@@ -119,7 +119,10 @@ USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lspci lsusb \
                          mousetest netmodeltest nettest poweroff \
                          reboot sh sigtest smp_stress socktest spin \
                          timeit udptest \
-                         desktop doom monitor setres terminal tetris
+                         desktop doom monitor setres terminal tetris \
+                         fb_pixel_test test_display_owner test_fp test_gfx \
+                         test_gui_fault test_gui_input test_lvgl \
+                         test_monitor test_terminal_screen tetris_dump
 
 PROGRAMS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))
 COMMON_LINK_DEPS := $(CRT0_OBJ) $(LINKER_SCRIPT) Makefile apps.mk $(USER_LINK_KEY)
@@ -222,7 +225,7 @@ $(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
 
 T3_LIBC_SO     := $(SYSROOT_DIR)/usr/lib/libc.so
 T3_LIBC_LOCAL  := $(BUILD_DIR)/libc.so
-$(T3_LIBC_LOCAL): $(T3_LIBC_SO)
+$(BUILD_DIR)/lib%.so: $(SYSROOT_DIR)/usr/lib/lib%.so
 	@mkdir -p $(dir $@)
 	cmp -s $< $@ || cp $< $@
 
@@ -232,7 +235,8 @@ $(T3_LIBC_LOCAL): $(T3_LIBC_SO)
 # no libc.so) skip the runtime gracefully instead of failing the date
 # link against symbols no stub defines.
 ifneq ($(wildcard $(T3_LIBC_SO)),)
-INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL)
+INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL) \
+	$(foreach lib,m gfx gui,$(if $(wildcard $(SYSROOT_DIR)/usr/lib/lib$(lib).so),$(BUILD_DIR)/lib$(lib).so))
 endif
 
 ifeq ($(OS01_SYSTEST),1)
@@ -531,6 +535,10 @@ $(OBJ_DIR)/%.o: %.S $(USER_COMPILE_KEY)
 user_objects = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(basename $(1))))
 USER_OBJECTS := $(call user_objects,$(USER_FLAT_SOURCES))
 
+USER_SHARED_LIBS := m gfx gui
+user_dyn_lib_dep = $(foreach tok,$(filter -l%,$(1)),$(if $(filter $(patsubst -l%,%,$(tok)),$(USER_SHARED_LIBS)),$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).so,$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).a)) $(filter %.a,$(1))
+user_dyn_ldlibs  = $(foreach tok,$(1),$(if $(filter $(patsubst -l%,%,$(tok)),$(USER_SHARED_LIBS)),$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).so,$(tok)))
+
 define flat_program
 ifeq ($$(filter $(1),$(USER_DYNAMIC_PROGRAMS)),)
 $(BUILD_DIR)/$(1).elf: $(OBJ_DIR)/$(1).o $(COMMON_LINK_DEPS) $(TARGET_LIBC)
@@ -562,9 +570,9 @@ $(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(1)/app.mk
 	$$(TARGET_LD) $$(USER_RAW_LDFLAGS) $(USER_APP_$(1)_LDFLAGS) -o $$@ $$(CRT0_OBJ) $$(USER_APP_$(1)_OBJECTS) $(USER_APP_$(1)_LDLIBS) -lc
 	$$(OBJ_CPY) --strip-debug $$@
 else
-$(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(1)/app.mk $$(call user_lib_dep,$$(USER_APP_$(1)_LDLIBS)) $$(OBJ_DIR)/$(1)/.app_key $(TARGET_LIBDIR_LOCAL)/libc.so
+$(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(1)/app.mk $$(call user_dyn_lib_dep,$$(USER_APP_$(1)_LDLIBS)) $$(OBJ_DIR)/$(1)/.app_key $(TARGET_LIBDIR_LOCAL)/libc.so
 	@mkdir -p $$(dir $$@)
-	$$(TARGET_LD) $$(USER_DYNAMIC_LDFLAGS) $(USER_APP_$(1)_LDFLAGS) -o $$@ $$(CRT0_OBJ) $$(USER_APP_$(1)_OBJECTS) $(USER_APP_$(1)_LDLIBS) $(TARGET_LIBDIR_LOCAL)/libc.so
+	$$(TARGET_LD) $$(USER_DYNAMIC_LDFLAGS) $(USER_APP_$(1)_LDFLAGS) -o $$@ $$(CRT0_OBJ) $$(USER_APP_$(1)_OBJECTS) $$(call user_dyn_ldlibs,$$(USER_APP_$(1)_LDLIBS)) $(TARGET_LIBDIR_LOCAL)/libc.so
 	$$(OBJ_CPY) --strip-debug $$@
 endif
 endef
