@@ -2,9 +2,10 @@
  *
  * Verifies kernel/selftest/boot_late.c:
  *   - selftest_boot_creation_probe() calls sched_boot_probe_create()
- *   - selftest_boot_run_late() runs the 9 late cases in exact sequence:
+ *   - selftest_boot_run_late() runs the late cases in exact sequence:
  *     kernel_mutex, kthread_self_reap, sched_boot_probe, init_pid,
- *     fd_refcount, bcache_smp_coherence, pgrp_signal, tty_vintr, x86_intr.
+ *     fd_refcount, bcache_smp_coherence, sched_accounting, pgrp_signal,
+ *     tty_vintr, x86_intr.
  *   - selftest_end_run() called exactly once at end.
  */
 
@@ -40,6 +41,7 @@ int test_sched_boot_probe(void) { record_late_trace("sched_boot_probe"); return 
 int test_init_pid(void) { record_late_trace("init_pid"); return 0; }
 int test_fd_refcount(void) { record_late_trace("fd_refcount"); return 0; }
 int test_bcache_smp_coherence(void) { record_late_trace("bcache_smp_coherence"); return 0; }
+int test_sched_accounting(void) { record_late_trace("sched_accounting"); return 0; }
 int test_pgrp_signal(void) { record_late_trace("pgrp_signal"); return 0; }
 int test_tty_vintr(void) { record_late_trace("tty_vintr"); return 0; }
 int test_x86_intr(void) { record_late_trace("x86_intr"); return 0; }
@@ -80,19 +82,20 @@ static void test_run_late_sequence(void)
     selftest_boot_run_late();
 
     assert_eq(1, end_run_calls);
-    assert_eq(12, late_trace_count);
+    assert_eq(13, late_trace_count);
     assert_str_eq("kernel_mutex", late_trace[0]);
     assert_str_eq("kthread_self_reap", late_trace[1]);
     assert_str_eq("sched_boot_probe", late_trace[2]);
     assert_str_eq("init_pid", late_trace[3]);
     assert_str_eq("fd_refcount", late_trace[4]);
     assert_str_eq("bcache_smp_coherence", late_trace[5]);
-    assert_str_eq("pgrp_signal", late_trace[6]);
-    assert_str_eq("tty_vintr", late_trace[7]);
-    assert_str_eq("x86_intr", late_trace[8]);
-    assert_str_eq("x86_fork_rollback", late_trace[9]);
-    assert_str_eq("exec_retire", late_trace[10]);
-    assert_str_eq("END", late_trace[11]);
+    assert_str_eq("sched_accounting", late_trace[6]);
+    assert_str_eq("pgrp_signal", late_trace[7]);
+    assert_str_eq("tty_vintr", late_trace[8]);
+    assert_str_eq("x86_intr", late_trace[9]);
+    assert_str_eq("x86_fork_rollback", late_trace[10]);
+    assert_str_eq("exec_retire", late_trace[11]);
+    assert_str_eq("END", late_trace[12]);
 }
 
 /* remove-nr-cpus P4 Task 12b: above the historical 8-core gate the
@@ -106,13 +109,13 @@ static void test_run_late_high_core_sequence(void)
     selftest_boot_run_late();
 
     assert_eq(1, end_run_calls);
-    assert_eq(14, late_trace_count);
-    assert_str_eq("x86_intr", late_trace[8]);
-    assert_str_eq("x86_fork_rollback", late_trace[9]);
-    assert_str_eq("exec_retire", late_trace[10]);
-    assert_str_eq("x86_fork_truncate", late_trace[11]);
-    assert_str_eq("dynamic_smp_last_cpu", late_trace[12]);
-    assert_str_eq("END", late_trace[13]);
+    assert_eq(15, late_trace_count);
+    assert_str_eq("x86_intr", late_trace[9]);
+    assert_str_eq("x86_fork_rollback", late_trace[10]);
+    assert_str_eq("exec_retire", late_trace[11]);
+    assert_str_eq("x86_fork_truncate", late_trace[12]);
+    assert_str_eq("dynamic_smp_last_cpu", late_trace[13]);
+    assert_str_eq("END", late_trace[14]);
     num_cpus = 1;
 }
 

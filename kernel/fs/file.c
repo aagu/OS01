@@ -164,6 +164,18 @@ void file_free(file_t *f)
     // /dev/fb, tty, pty, random, serial, null, zero are unaffected.
     // Also wipe f->dev_private so a buggy re-entry path can't see a
     // dangling pointer; release_file has already freed it.
+    //
+    // Invariant (monitor review parked ②): fs_private is attached
+    // only by the procfs snapshot hook (procfs_snap.c), which runs
+    // after the node is pinned and rolls back its own open failures —
+    // a live fs_private always has f->node != NULL here.  The fs
+    // release hook is looked up through the node's f_ops, so the
+    // theoretical "fs_private without node" state has no generic
+    // cleanup path; the open-side contract keeps it unreachable and
+    // the f->fs_private wipe below runs either way.  The safety
+    // behavior of that state is pinned by
+    // hosttests/cases/test_monitor_file.c
+    // (orphan_fs_private_without_node_is_safe).
     if (f->node) {
         // spec §6: the fs snapshot release fires first, mirroring the
         // devfs order (per-file release BEFORE the node ref goes

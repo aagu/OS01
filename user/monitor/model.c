@@ -391,8 +391,11 @@ int monitor_model_update(struct monitor_model *m,
 
     /* Allocate BOTH round arrays up front; model_compute() below does
      * not allocate, so a failure preserves all committed data. Only
-     * the history rings record that a sampling round was lost. */
-    if (s->nprocesses > 0) {
+     * the history rings record that a sampling round was lost.
+     * procs_valid == 0 (parked ⑪): the /proc scan did not run this
+     * round — keep the previous rows and baselines below instead of
+     * presenting an empty list as "zero processes". */
+    if (s->procs_valid && s->nprocesses > 0) {
         new_rows = malloc(s->nprocesses * sizeof(*new_rows));
         if (!new_rows)
             goto oom;
@@ -407,13 +410,20 @@ int monitor_model_update(struct monitor_model *m,
                   &nbase, new_rows, new_base);
 
     /* ── commit: nothing below can fail ──────────────────────────── */
-    free(m->proc_rows);
-    free(m->proc_base);
-    m->proc_rows = new_rows;
-    m->proc_base = new_base;
-    m->nproc_rows = nproc_rows;
+    if (s->procs_valid) {
+        /* Scan ran (possibly finding zero tasks): commit the round's
+         * process view — records absent from a real scan vanish. */
+        free(m->proc_rows);
+        free(m->proc_base);
+        m->proc_rows = new_rows;
+        m->proc_base = new_base;
+        m->nproc_rows = nproc_rows;
+        m->nproc_base = nbase;
+    }
+    /* procs_valid == 0: scan did not run — the previous rows and
+     * baselines stay committed so a procfs hiccup never renders as
+     * "zero processes" (parked ⑪).  CPU rows below still commit. */
     m->ncpu_rows = ncpu_rows;
-    m->nproc_base = nbase;
 
     m->total_cpu = total;
     m->mem_valid = mem_pct.valid;

@@ -40,8 +40,14 @@ void x86_64_boot_memory(const struct boot_context *bootctx);
 void x86_64_boot_controllers(const struct boot_context *bootctx);
 void x86_64_boot_devices(const struct boot_context *bootctx);
 
+/* Unconditional late selftest cases; conditional registrations
+ * (x86_fork_truncate at num_cpus >= 2, dynamic_smp_last_cpu at
+ * num_cpus > 8) are added by the caller.  Validated at runtime by
+ * selftest_begin_run() against the real registrations — keep it in
+ * step with selftest.c's late block (monitor parked ⑥ added
+ * sched_accounting: 12). */
 #ifndef ARCH_SELFTEST_EXPECTED_LATE
-#define ARCH_SELFTEST_EXPECTED_LATE 11U
+#define ARCH_SELFTEST_EXPECTED_LATE 12U
 #endif
 
 static inline unsigned int arch_selftest_expected_late(void) {

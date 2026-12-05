@@ -1172,6 +1172,44 @@ static TEST_FUNC(test_collect_null_and_pid_validation)
     monitor_sample_destroy(&s);
 }
 
+/* monitor parked ⑪: a failed opendir("/proc") is not a round failure
+ * (rc 0), but it must be distinguishable from a scan that genuinely
+ * found no tasks — procs_valid marks whether the scan ran. */
+static TEST_FUNC(test_collect_opendir_failure_distinguishable)
+{
+    struct monitor_sample s = { 0 };
+
+    /* Exhaust the fake fd table so opendir("/proc") fails with EMFILE:
+     * mark every free slot as an external handle (-2) without touching
+     * the open_fds accounting. */
+    fixture_reset(3);
+    fixture_add("/proc/stat", stat_text);
+    fixture_add("/proc/thermal", thermal_text);
+    fixture_add("/proc/meminfo", meminfo_text);
+    for (int i = 0; i < FAKE_MAX_FD; i++)
+        if (fd_slots[i] == -1)
+            fd_slots[i] = -2;
+
+    assert_eq(monitor_collect(&s), 0);
+    assert_eq(s.procs_valid, 0);      /* scan did NOT run */
+    assert_eq(s.nprocesses, 0);
+    assert_false(s.stat_valid);       /* the reads failed on the same table */
+
+    for (int i = 0; i < FAKE_MAX_FD; i++)
+        if (fd_slots[i] == -2)
+            fd_slots[i] = -1;
+
+    /* Same target with the table healthy: the scan runs and the flag
+     * distinguishes it from the failure round above. */
+    assert_eq(monitor_collect(&s), 0);
+    assert_eq(s.procs_valid, 1);      /* scan ran; the dir has no PIDs */
+    assert_eq(s.nprocesses, 0);
+    assert_true(s.stat_valid);
+    assert_eq(open_fds, baseline_open_fds);
+    monitor_sample_destroy(&s);
+    assert_eq(mon_malloc_balance, 0);
+}
+
 static TEST_FUNC(test_sample_init_on_garbage_memory)
 {
     struct monitor_sample s;
@@ -1260,6 +1298,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_collect_read_cap_boundaries),
     TEST_ENTRY(test_collect_zero_tick_hz),
     TEST_ENTRY(test_collect_null_and_pid_validation),
+    TEST_ENTRY(test_collect_opendir_failure_distinguishable),
     TEST_ENTRY(test_sample_init_on_garbage_memory),
     TEST_ENTRY(test_status_vmrss_parse),
 TEST_LIST_END

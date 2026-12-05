@@ -18,6 +18,7 @@ extern int test_sched_boot_probe(void);
 extern int test_init_pid(void);
 extern int test_fd_refcount(void);
 extern int test_bcache_smp_coherence(void);
+extern int test_sched_accounting(void);
 extern int test_pgrp_signal(void);
 extern int test_tty_vintr(void);
 extern int test_x86_intr(void);
@@ -38,6 +39,7 @@ void selftest_boot_run_late(void)
     selftest_record_late("init_pid", test_init_pid());
     selftest_record_late("fd_refcount", test_fd_refcount());
     selftest_record_late("bcache_smp_coherence", test_bcache_smp_coherence());
+    selftest_record_late("sched_accounting", test_sched_accounting());
     selftest_record_late("pgrp_signal", test_pgrp_signal());
     selftest_record_late("tty_vintr", test_tty_vintr());
     selftest_record_late("x86_intr", test_x86_intr());

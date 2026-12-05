@@ -843,7 +843,12 @@ int monitor_collect(struct monitor_sample *out)
      * most the directory handle plus one status fd are ever held */
     DIR *d = opendir("/proc");
     if (!d)
-        return 0;                /* no process list: not a round failure */
+        return 0;                /* no process list: not a round failure;
+                                 * procs_valid stays 0 so the caller can
+                                 * tell this from "no processes" (parked ⑪) */
+
+    /* The scan ran: an empty process list from here on is real. */
+    out->procs_valid = 1;
 
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {

@@ -85,6 +85,8 @@ static struct monitor_sample mk_sample(void)
     memset(&s, 0, sizeof(s));
     s.stat_valid = 1;
     s.stat.tick_hz = 100;
+    /* hand-built samples model a round whose /proc scan completed */
+    s.procs_valid = 1;
     return s;
 }
 
@@ -396,6 +398,42 @@ static TEST_FUNC(test_process_history)
     free_sample(&d);
     free_sample(&e);
     free_sample(&f);
+}
+
+/* monitor parked ⑪: a round whose /proc scan did not run
+ * (procs_valid == 0) keeps the previous rows and baselines instead of
+ * rendering as "zero processes"; a real empty scan still vanishes. */
+static TEST_FUNC(test_procs_scan_not_run_keeps_rows)
+{
+    struct monitor_model m = { 0 };
+    struct monitor_sample a = mk_sample();
+    struct monitor_sample down = mk_sample();
+    struct monitor_sample empty_scan = mk_sample();
+
+    model_malloc_fail_after = -1;
+    monitor_model_init(&m);
+
+    set_proc(&a, 40, 90, 1000000000ULL, 100, "live");
+    assert_eq(monitor_model_update(&m, &a), 0);
+    assert_eq(m.nproc_rows, 1);
+    assert_eq(m.nproc_base, 1);
+
+    /* scan did not run: rows and baselines must survive the round */
+    down.procs_valid = 0;
+    assert_eq(monitor_model_update(&m, &down), 0);
+    assert_eq(m.nproc_rows, 1);
+    assert_eq(m.nproc_base, 1);
+    assert_not_null(find_proc(&m, 40));
+
+    /* a real scan that found zero tasks still removes them */
+    assert_eq(monitor_model_update(&m, &empty_scan), 0);
+    assert_eq(m.nproc_rows, 0);
+    assert_eq(m.nproc_base, 0);
+
+    monitor_model_destroy(&m);
+    free_sample(&a);
+    free_sample(&down);
+    free_sample(&empty_scan);
 }
 
 /* ── 5. process clamp at 10000, diagnostic raw kept unclamped ────── */
@@ -1008,6 +1046,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_invalid_cases_rebuild_baseline),
     TEST_ENTRY(test_epoch_change_and_tick_hz),
     TEST_ENTRY(test_process_history),
+    TEST_ENTRY(test_procs_scan_not_run_keeps_rows),
     TEST_ENTRY(test_process_clamp_and_raw),
     TEST_ENTRY(test_sorting),
     TEST_ENTRY(test_near_uint64_max),

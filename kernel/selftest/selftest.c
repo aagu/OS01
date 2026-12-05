@@ -180,6 +180,7 @@ int entropy_quality_selftest_current_mode(void);
 int test_msr_safe(void);
 int test_thermal_affinity(void);
 int test_thermal_decode(void);
+int test_sched_accounting(void);
 #endif
 
 // ── Registration ───────────────────────────────────────────
@@ -353,6 +354,10 @@ void selftest_register_builtin_tests(void)
     selftest_register_late("init_pid");
     selftest_register_late("fd_refcount");
     selftest_register_late("bcache_smp_coherence");
+    /* Monitor parked ⑥: per-CPU busy/idle attribution across CPUs plus
+     * the epoch-idempotency contract, at tick granularity (the QEMU
+     * monitor suite's epoch probe can miss sub-0.2 s migrations). */
+    selftest_register_late("sched_accounting");
     selftest_register_late("pgrp_signal");
     selftest_register_late("tty_vintr");
     selftest_register_late("x86_intr");

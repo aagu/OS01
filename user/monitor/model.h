@@ -179,11 +179,14 @@ void monitor_model_reset(struct monitor_model *m);
 
 /* Difference one collected round against the model's baseline and, on
  * success, commit it (new baseline, new sorted rows, one history point
- * per metric — an invalid metric pushes an empty point).  Returns 0,
- * -EINVAL for NULL arguments, or -ENOMEM when a round array could not
- * be allocated; -ENOMEM preserves the previous baseline and display
- * snapshot, but appends one EMPTY point to each history ring. Invalid
- * arguments return -EINVAL without changing any model state. */
+ * per metric — an invalid metric pushes an empty point).  A round with
+ * procs_valid == 0 (the /proc scan did not run) keeps the previous
+ * process rows and baselines; a real scan that found zero tasks
+ * (procs_valid == 1, nprocesses == 0) commits the empty view.
+ * Returns 0, -EINVAL for NULL arguments, or -ENOMEM when a round array
+ * could not be allocated; -ENOMEM preserves the previous baseline and
+ * display snapshot, but appends one EMPTY point to each history ring.
+ * Invalid arguments return -EINVAL without changing any model state. */
 int monitor_model_update(struct monitor_model *m,
                          const struct monitor_sample *s);
 

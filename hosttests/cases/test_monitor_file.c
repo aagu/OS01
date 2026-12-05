@@ -387,6 +387,38 @@ TEST_FUNC(duplicate_release_once) {
     /* f was freed by file_free — do not touch it again. */
 }
 
+/* monitor parked ②: "fs_private without node" is unreachable through
+ * the open contract (the snapshot hook runs after the node pin and
+ * rolls back its own failures), and file_free has no generic cleanup
+ * for it — the release hook is looked up through the node's f_ops.
+ * This pins the safety side of the theoretical state: file_put must
+ * neither crash nor free the orphaned block (no double-free through
+ * any other route), leave the node balance untouched, and not scribble
+ * into the still-owned block. */
+TEST_FUNC(orphan_fs_private_without_node_is_safe) {
+    reset_test_state();
+    file_t *f = file_alloc();
+    assert_not_null(f);
+    f->type = FD_VFS;
+    f->node = NULL;                    /* the theoretical state */
+    char *orphan = malloc(8);
+    assert_not_null(orphan);
+    memset(orphan, 0x5A, 8);
+    f->fs_private = orphan;            /* snapshot with no release path */
+    int balance_before = node_ref_balance;
+
+    file_put(f);                       /* final drop → file_free */
+
+    /* The orphan block was NOT freed by file_free (there is no path
+     * to the release hook without a node) and was not written through
+     * a stale pointer; freeing it here must not be a double-free. */
+    for (int i = 0; i < 8; i++)
+        assert_eq(orphan[i], 0x5A);
+    free(orphan);
+    assert_eq(balance_before, node_ref_balance);
+    /* f was freed by file_free — do not touch it again. */
+}
+
 /* ENOMEM and EOVERFLOW at open time leave zero residue: nothing is
  * attached, nothing is freed twice, the node ref balance is intact,
  * and the devfs/gfx release protocol is untouched. */
@@ -477,6 +509,7 @@ TEST_FUNC(user_copy_fault_preserves_offset) {
 TEST_LIST_BEGIN
     TEST_ENTRY(snapshot_split_read_is_stable),
     TEST_ENTRY(duplicate_release_once),
+    TEST_ENTRY(orphan_fs_private_without_node_is_safe),
     TEST_ENTRY(failed_open_cleanup),
     TEST_ENTRY(user_copy_fault_preserves_offset),
 TEST_LIST_END

@@ -157,6 +157,12 @@ struct monitor_sample {
 
     struct monitor_process_sample *processes;  /* owned array */
     uint32_t nprocesses;
+    /* 1 = the /proc scan actually ran (opendir succeeded), so an
+     * empty `processes` array means the system genuinely has no
+     * visible tasks; 0 = the scan did not run this round (opendir
+     * failed) and nprocesses carries no information.  monitor_parked
+     * ⑪: without this flag the two cases were indistinguishable. */
+    int procs_valid;
     uint32_t process_cap;    /* internal: allocated slots */
 };
 
@@ -172,6 +178,9 @@ static inline void monitor_sample_init(struct monitor_sample *out)
 /* Collect one round.  Each primary metric (stat/mem/thermal) that
  * fails to read or parse is merely marked invalid in *out; the round
  * still succeeds.  Per-PID status problems drop only that process.
+ * A failed opendir("/proc") is likewise not a round failure (rc 0),
+ * but it clears procs_valid so the caller can tell "scan did not
+ * run" from "scan ran and found no tasks".
  * Returns 0, or -ENOMEM when the round's process array could not be
  * provided (the partial array is freed and *out is left empty/valid to
  * destroy).
