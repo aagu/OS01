@@ -20,18 +20,92 @@ bool aarch64_boot_handoff_span_valid(uint64_t pa, uint32_t wire_size)
     return true;
 }
 
-__attribute__((section(".boot.text.early_mmu")))
-bool aarch64_boot_validate_handoff(const struct boot_context *ctx)
+static inline __attribute__((always_inline)) bool aarch64_boot_ranges_overlap(
+    uint64_t a_start, uint64_t a_end, uint64_t b_start, uint64_t b_end)
 {
-    uint64_t addr = (uint64_t)(uintptr_t)ctx;
+    return a_start < b_end && a_end > b_start;
+}
 
-    if (!aarch64_boot_handoff_span_valid(addr, BOOT_CONTEXT_V3_SIZE))
+static inline __attribute__((always_inline)) bool aarch64_boot_validate_handoff_impl(
+    uint64_t ctx_pa, const struct boot_context *ctx,
+    const void *ext_base, bool use_ext_pa)
+{
+    uint32_t ver;
+    uint32_t sz;
+
+    /* 1. Validate 200B v3 prefix span before dereferencing header fields. */
+    if (!ctx || !aarch64_boot_handoff_span_valid(ctx_pa, BOOT_CONTEXT_V3_SIZE))
+        return false;
+
+    /* 2. Inspect only magic/version/size (offsets 0..11) before full span check. */
+    if (ctx->magic != BOOT_CONTEXT_MAGIC)
+        return false;
+    ver = ctx->version;
+    sz = ctx->size;
+    if (!((ver == BOOT_CONTEXT_VERSION_V3 && sz == BOOT_CONTEXT_V3_SIZE) ||
+          (ver == BOOT_CONTEXT_VERSION && sz == BOOT_CONTEXT_SIZE)))
+        return false;
+
+    /* 3. Validate complete core header span BEFORE reading offset 200..215. */
+    if (!aarch64_boot_handoff_span_valid(ctx_pa, sz))
         return false;
     if (!boot_context_valid(ctx))
         return false;
-    if (!aarch64_boot_handoff_span_valid(addr, ctx->size))
+    if (!aarch64_early_mmio_valid(ctx))
         return false;
-    return aarch64_early_mmio_valid(ctx);
+
+    /* 4. Validate TLV extension region span, disjointness, MMIO avoidance, and stream. */
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) != 0u) {
+        uint64_t ext_pa = ctx->ext.phys;
+        uint32_t ext_sz = ctx->ext.size;
+        uint64_t ctx_end = ctx_pa + (uint64_t)sz;
+        uint64_t ext_end;
+        const void *stream_ptr;
+
+        if (!aarch64_boot_handoff_span_valid(ext_pa, ext_sz))
+            return false;
+        ext_end = ext_pa + (uint64_t)ext_sz;
+
+        /* General interval disjointness (covers same-page and cross-page overlap). */
+        if (aarch64_boot_ranges_overlap(ext_pa, ext_end, ctx_pa, ctx_end))
+            return false;
+
+        /* Must not overlap early MMIO device window or firmware console 2 MiB block. */
+        if ((ctx->flags & BOOT_CONTEXT_HAS_EARLY_MMIO) != 0u) {
+            uint64_t dev_base = ctx->early_mmio.device_base;
+            uint64_t dev_end = dev_base + ((uint64_t)ctx->early_mmio.device_blocks << 21);
+            if (aarch64_boot_ranges_overlap(ext_pa, ext_end, dev_base, dev_end))
+                return false;
+            if ((ctx->flags & BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED) != 0u &&
+                ctx->early_mmio.console_base != 0u) {
+                uint64_t cbase = ctx->early_mmio.console_base & ~UINT64_C(0x1fffff);
+                uint64_t cend = cbase + UINT64_C(0x200000);
+                if (aarch64_boot_ranges_overlap(ext_pa, ext_end, cbase, cend))
+                    return false;
+            }
+        }
+
+        stream_ptr = use_ext_pa ? (const void *)(uintptr_t)ext_pa : ext_base;
+        if (!boot_ext_validate_stream(stream_ptr, ext_sz))
+            return false;
+    }
+
+    return true;
+}
+
+__attribute__((section(".boot.text.early_mmu")))
+bool aarch64_boot_validate_handoff_at(uint64_t ctx_pa,
+                                      const struct boot_context *ctx,
+                                      const void *ext_base)
+{
+    return aarch64_boot_validate_handoff_impl(ctx_pa, ctx, ext_base, false);
+}
+
+__attribute__((section(".boot.text.early_mmu")))
+bool aarch64_boot_validate_handoff(const struct boot_context *ctx)
+{
+    return aarch64_boot_validate_handoff_impl((uint64_t)(uintptr_t)ctx,
+                                              ctx, (const void *)0, true);
 }
 
 #define BOOT_INNER_SHAREABLE (UINT64_C(3) << 8)

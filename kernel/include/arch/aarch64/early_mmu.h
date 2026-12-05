@@ -9,6 +9,9 @@ struct boot_context;
 
 bool aarch64_boot_handoff_span_valid(uint64_t pa, uint32_t wire_size);
 bool aarch64_boot_validate_handoff(const struct boot_context *ctx);
+bool aarch64_boot_validate_handoff_at(uint64_t ctx_pa,
+                                      const struct boot_context *ctx,
+                                      const void *ext_base);
 
 /* device_base/device_end: the early Device window (2 MiB-aligned),
  * from the parked boot_context handoff or the compile-time QEMU

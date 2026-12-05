@@ -89,6 +89,14 @@ int kernel_main(const struct boot_context *bootctx)
     // ═══ 1. CPU + interrupt infrastructure ═══════════════════
     arch_early_init(bootctx);
 
+    {
+        int ext_rc = arch_boot_ext_check_required(bootctx);
+        if (ext_rc != 0) {
+            log_err("boot: required boot_ext check failed (rc=%d)\n", ext_rc);
+            boot_failure_stop("boot", "boot-ext", ext_rc, -1, -1);
+        }
+    }
+
     // ═══ 2. Memory subsystem ═════════════════════════════════
     arch_boot_memory(bootctx);
 

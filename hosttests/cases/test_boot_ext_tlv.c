@@ -10,6 +10,7 @@
 #include "test_framework.h"
 #include <core/boot_ext.h>
 #include <arch/aarch64/boot_ext.h>
+#include <arch/x86_64/boot_ext.h>
 #include "boot/uefi/arch/aarch64/ext_alloc.h"
 #include <stdlib.h>
 #include <stdint.h>
@@ -329,12 +330,64 @@ static void test_ext_alloc_two_tier_and_release(void)
     assert_eq(0u, st.ext_pages);
 }
 
+
+static void test_arch_required_boot_ext_gates(void)
+{
+    _Alignas(8) uint8_t buf[256];
+    uint32_t sz = 0u;
+    struct boot_context ctx;
+    const uint32_t unknown_opt = BOOT_EXT_TYPE(BOOT_EXT_NS_COMMON, 0x77u);
+    const uint32_t unknown_req = BOOT_EXT_TYPE(BOOT_EXT_NS_COMMON, 0x78u);
+    uint64_t dummy = UINT64_C(0xdeadbeef);
+
+    boot_context_init(&ctx);
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, unknown_opt, 1u, 0u,
+                                  &dummy, sizeof(dummy)));
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
+    ctx.ext.phys = UINT64_C(0x00060100);
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_OK,
+              x86_64_boot_ext_check_required_at(&ctx, buf, X86_64_EARLY_DIRECT_MAP_LIMIT));
+    assert_eq(BOOT_EXT_OK, aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    ctx.ext.phys = X86_64_EARLY_DIRECT_MAP_LIMIT - 8u;
+    assert_eq(BOOT_EXT_ERR_INVALID,
+              x86_64_boot_ext_check_required_at(&ctx, buf, X86_64_EARLY_DIRECT_MAP_LIMIT));
+    ctx.ext.phys = UINT64_C(0x00060100);
+
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, unknown_req, 1u,
+                                  BOOT_EXT_FLAG_REQUIRED, &dummy, sizeof(dummy)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_UNSUPPORTED,
+              x86_64_boot_ext_check_required_at(&ctx, buf, X86_64_EARLY_DIRECT_MAP_LIMIT));
+    assert_eq(BOOT_EXT_ERR_UNSUPPORTED,
+              aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    sz = 0u;
+    struct boot_q8b_usb_info q8b = { .profile_id = 1u, .reserved = 0u };
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_USB, 1u,
+                                  BOOT_EXT_FLAG_REQUIRED, &q8b, sizeof(q8b)));
+    ctx.flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE;
+    ctx.boot_device.partition_guid[0] = 0x99u;
+    ctx.boot_device.partition_number = 1u;
+    ctx.boot_device.partition_size_lba = 2048u;
+    ctx.boot_device.signature_type = 2u;
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_OK, aarch64_boot_ext_check_required_at(&ctx, buf));
+    assert_eq(BOOT_EXT_ERR_UNSUPPORTED,
+              x86_64_boot_ext_check_required_at(&ctx, buf, X86_64_EARLY_DIRECT_MAP_LIMIT));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_empty_and_alignment_rejected),
     TEST_ENTRY(test_append_iterate_find_and_padding_zero),
     TEST_ENTRY(test_malformed_stream_and_limits),
     TEST_ENTRY(test_aarch64_rp1_and_q8b_coexist_and_singleton),
     TEST_ENTRY(test_ext_alloc_two_tier_and_release),
+    TEST_ENTRY(test_arch_required_boot_ext_gates),
 TEST_LIST_END
 
 int main(void)

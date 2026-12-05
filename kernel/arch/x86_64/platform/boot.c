@@ -46,7 +46,9 @@
 #include <arch/boot.h>
 #include <selftest/boot_contract_fixture.h>
 
-#include <core/bootinfo.h>         /* struct boot_context (graphics,
+#include <core/bootinfo.h>
+#include <arch/x86_64/boot_ext.h>
+#include <memory/memory.h>         /* struct boot_context (graphics,
                                       firmware fields)                   */
 #include <core/printk.h>           /* Pos, frame_buffer_*                */
 #include <driver/serial.h>         /* init_serial, serial_printk,
@@ -271,6 +273,23 @@ void arch_boot_devices(const struct boot_context *bootctx)
 int arch_boot_device_nodes(void)
 {
     return x86_64_boot_device_nodes();
+}
+
+int arch_boot_ext_check_required(const struct boot_context *bootctx)
+{
+    if (!bootctx || !boot_context_valid(bootctx))
+        return -EINVAL;
+    if ((bootctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
+        return 0;
+    if (bootctx->ext.phys > X86_64_EARLY_DIRECT_MAP_LIMIT ||
+        (uint64_t)bootctx->ext.size > X86_64_EARLY_DIRECT_MAP_LIMIT - bootctx->ext.phys)
+        return -EINVAL;
+    const void *ext_va = (const void *)Phy_To_Virt(bootctx->ext.phys);
+    int rc = x86_64_boot_ext_check_required_at(bootctx, ext_va,
+                                               X86_64_EARLY_DIRECT_MAP_LIMIT);
+    if (rc == BOOT_EXT_OK)
+        return 0;
+    return (rc == BOOT_EXT_ERR_UNSUPPORTED) ? -ENOTSUP : -EINVAL;
 }
 
 int arch_boot_disk_profile_id(const struct boot_context *bootctx,

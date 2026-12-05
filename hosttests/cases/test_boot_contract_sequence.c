@@ -103,10 +103,19 @@ void arch_early_panic(const char *msg)
     longjmp(g_test_exit_jmp, 2);
 }
 
+static int fail_boot_ext_required = 0;
+
 void arch_early_init(const struct boot_context *bootctx)
 {
     (void)bootctx;
     trace_record("arch_early_init");
+}
+
+int arch_boot_ext_check_required(const struct boot_context *bootctx)
+{
+    (void)bootctx;
+    trace_record("arch_boot_ext_check_required");
+    return fail_boot_ext_required;
 }
 
 void arch_boot_memory(const struct boot_context *bootctx)

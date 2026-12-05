@@ -455,6 +455,64 @@ static void test_handoff_span_valid_boundaries(void)
         prod_b_base - BOOT_CONTEXT_V3_SIZE, ctx.size));
 }
 
+
+static void test_handoff_validate_at_pre_mmu_bounds(void)
+{
+    _Alignas(8) uint8_t ext_buf[128];
+    uint32_t ext_sz = 0u;
+    struct boot_rp1_pci_info rp1 = {
+        .bar0_pci = UINT64_C(0x100000),
+        .bar0_cpu = UINT64_C(0x1f00100000),
+        .bar0_size = UINT64_C(0x4000),
+        .entries = 64u,
+    };
+    struct boot_context ctx;
+    uint64_t b_base = (uint64_t)AARCH64_BOOT_BLOCK_BASE;
+
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(ext_buf, sizeof(ext_buf), &ext_sz,
+                                  BOOT_EXT_A64_RP1_PCI, 1u, 0u, &rp1, sizeof(rp1)));
+
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO | BOOT_CONTEXT_HAS_EXT;
+    ctx.early_mmio.console_base = UINT64_C(0x09000000);
+    ctx.early_mmio.device_base = UINT64_C(0x08000000);
+    ctx.early_mmio.device_blocks = 9u;
+    ctx.ext.phys = UINT64_C(0x00100100);
+    ctx.ext.size = ext_sz;
+
+    /* 1. Valid in-page and external-page extensions pass */
+    assert_true(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    ctx.ext.phys = UINT64_C(0x00200000);
+    assert_true(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+
+    /* 2. ctx_pa at BOOT_MAP_END - 200 or BOOT_BLOCK_BASE - 200 */
+    assert_false(aarch64_boot_validate_handoff_at(
+        (uint64_t)AARCH64_BOOT_MAP_END - BOOT_CONTEXT_V3_SIZE, &ctx, ext_buf));
+    assert_false(aarch64_boot_validate_handoff_at(
+        b_base - BOOT_CONTEXT_V3_SIZE, &ctx, ext_buf));
+
+    /* 3. Cross-page overlap with ctx */
+    ctx.ext.phys = UINT64_C(0x00100000) - 16u;
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+
+    /* 4. Overlap with early MMIO device window or firmware console 2 MiB block */
+    ctx.ext.phys = UINT64_C(0x08100000);
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+
+    ctx.flags |= BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
+    ctx.early_mmio.console_base = UINT64_C(0x10001000);
+    ctx.ext.phys = UINT64_C(0x10002000);
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    ctx.flags &= ~BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
+    ctx.early_mmio.console_base = UINT64_C(0x09000000);
+
+    /* 5. Corrupt TLV stream rejected */
+    ctx.ext.phys = UINT64_C(0x00200000);
+    ((struct boot_ext_header *)(void *)ext_buf)->reserved = 1u;
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_bootstrap_table_descriptors),
     TEST_ENTRY(test_bootstrap_table_device_window_argument),
@@ -463,6 +521,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_arena_plan_starts_after_b),
     TEST_ENTRY(test_tree_build_validate_maps_b_exec),
     TEST_ENTRY(test_r_covering_b_rejected),
+    TEST_ENTRY(test_handoff_validate_at_pre_mmu_bounds),
 TEST_LIST_END
 
 int main(void)

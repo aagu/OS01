@@ -990,6 +990,16 @@ static const struct devfs_ops mem_dev_ops = {
     .write = mem_write,
 };
 
+int arch_boot_ext_check_required(const struct boot_context *bootctx)
+{
+    const void *ext_base = (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_EXT))
+        ? (const void *)(uintptr_t)bootctx->ext.phys : NULL;
+    int rc = aarch64_boot_ext_check_required_at(bootctx, ext_base);
+    if (rc == BOOT_EXT_OK)
+        return 0;
+    return (rc == BOOT_EXT_ERR_UNSUPPORTED) ? -ENOTSUP : -EINVAL;
+}
+
 int arch_boot_disk_profile_id(const struct boot_context *bootctx,
                               uint32_t *profile_id_out)
 {

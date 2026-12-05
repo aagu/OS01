@@ -22,6 +22,7 @@ struct boot_context;
 /* msg is reserved; implementations emit legacy strings to preserve test harness regex compatibility */
 void arch_early_panic(const char *msg) __attribute__((noreturn));
 void arch_early_init(const struct boot_context *bootctx);
+int arch_boot_ext_check_required(const struct boot_context *bootctx);
 void arch_boot_memory(const struct boot_context *bootctx);
 void arch_pre_subsys_selftest(const struct boot_context *bootctx);
 

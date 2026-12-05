@@ -168,4 +168,40 @@ static inline int aarch64_boot_disk_profile_id_from_ctx(
     return BOOT_EXT_OK;
 }
 
+static inline int aarch64_boot_ext_check_required_at(
+    const struct boot_context *ctx,
+    const void *ext_base)
+{
+    const struct boot_ext_header *cur = (const struct boot_ext_header *)0;
+    uint32_t rp1_count = 0u;
+    uint32_t q8b_count = 0u;
+
+    if (!ctx || !boot_context_valid(ctx))
+        return BOOT_EXT_ERR_INVALID;
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
+        return BOOT_EXT_OK;
+    if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
+        return BOOT_EXT_ERR_INVALID;
+
+    while ((cur = boot_ext_next(ext_base, ctx->ext.size, cur)) !=
+           (const struct boot_ext_header *)0) {
+        if (cur->type == BOOT_EXT_A64_Q8B_USB) {
+            q8b_count++;
+            if (q8b_count > 1u)
+                return BOOT_EXT_ERR_INVALID;
+            if (aarch64_q8b_usb_handoff_valid(ctx, ext_base,
+                                              (const struct boot_q8b_usb_info **)0) != BOOT_EXT_OK)
+                return BOOT_EXT_ERR_INVALID;
+        } else if (cur->type == BOOT_EXT_A64_RP1_PCI) {
+            rp1_count++;
+            if (rp1_count > 1u || cur->rev != 1u ||
+                cur->size != (uint32_t)sizeof(struct boot_ext_rp1_pci))
+                return BOOT_EXT_ERR_INVALID;
+        } else if ((cur->flags & BOOT_EXT_FLAG_REQUIRED) != 0u) {
+            return BOOT_EXT_ERR_UNSUPPORTED;
+        }
+    }
+    return BOOT_EXT_OK;
+}
+
 #endif /* _OS01_AARCH64_BOOT_EXT_H */
