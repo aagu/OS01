@@ -175,6 +175,20 @@ uint64_t alloc_4k_page(void)
 }
 void free_4k_page(uint64_t phys) { free((void *)(uintptr_t)phys); }
 
+void device_fail_unsafe(struct device *dev, const char *reason)
+{
+    (void)dev; (void)reason;
+}
+
+int register_subsys_deps(const char *name, int (*init)(void),
+                         int phase, uint32_t flags,
+                         const char *const *requires, unsigned require_count)
+{
+    (void)name; (void)init; (void)phase; (void)flags;
+    (void)requires; (void)require_count;
+    return 0;
+}
+
 uint64_t alloc_4k_page_in_range(uint64_t min_pa, uint64_t limit_pa)
 {
     uint64_t pa = alloc_4k_page();
