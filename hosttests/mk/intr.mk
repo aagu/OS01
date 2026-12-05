@@ -314,7 +314,24 @@ $(TEST_BLD)/rp1_console_selftest_check.o: $(TESTS_DIR)/kernel/arch/aarch64/platf
 	$(HOST_CC) $(RP1_CON_HOST_CFLAGS) -DOS01_SELFTEST=1 -c $< -o $@
 
 $(TEST_BLD)/rp1_pl011_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/pl011.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/uart.h
+		$(TESTS_DIR)/kernel/include/arch/aarch64/uart.h \
+		$(TESTS_DIR)/kernel/include/driver/uart.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(RP1_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/rp1_serial_core_production.o: $(TESTS_DIR)/kernel/driver/serial_core.c \
+		$(TESTS_DIR)/kernel/include/driver/uart.h \
+		$(TESTS_DIR)/kernel/include/driver/serial.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(RP1_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/rp1_uart_pl011_production.o: $(TESTS_DIR)/kernel/driver/uart_pl011.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_pl011.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(RP1_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/rp1_uart_geni_production.o: $(TESTS_DIR)/kernel/driver/uart_geni.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_geni.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_CON_HOST_CFLAGS) -c $< -o $@
 
@@ -322,6 +339,9 @@ LINK_CFLAGS_rp1-console = $(RP1_CON_HOST_CFLAGS) $(FRAMEWORK_INC)
 LINK_GROUP_rp1-console := \
     $(TEST_BLD)/rp1_console_production.o \
     $(TEST_BLD)/rp1_pl011_production.o \
+    $(TEST_BLD)/rp1_serial_core_production.o \
+    $(TEST_BLD)/rp1_uart_pl011_production.o \
+    $(TEST_BLD)/rp1_uart_geni_production.o \
     $(LIBC_OBJS)
 
 .PHONY: test-aarch64-rp1-console
@@ -345,9 +365,20 @@ $(TEST_BLD)/geni_pl011_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/p
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/geni_uart_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/geni_uart.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/uart.h \
+$(TEST_BLD)/geni_uart_production.o: $(TESTS_DIR)/kernel/driver/uart_geni.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_geni.h \
 		$(TESTS_DIR)/kernel/include/log/log.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/geni_serial_core_production.o: $(TESTS_DIR)/kernel/driver/serial_core.c \
+		$(TESTS_DIR)/kernel/include/driver/uart.h \
+		$(TESTS_DIR)/kernel/include/driver/serial.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/geni_uart_pl011_production.o: $(TESTS_DIR)/kernel/driver/uart_pl011.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_pl011.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GENI_CON_HOST_CFLAGS) -c $< -o $@
 
@@ -355,6 +386,8 @@ LINK_CFLAGS_geni-console = $(GENI_CON_HOST_CFLAGS) $(FRAMEWORK_INC)
 LINK_GROUP_geni-console := \
     $(TEST_BLD)/geni_console_production.o \
     $(TEST_BLD)/geni_pl011_production.o \
+    $(TEST_BLD)/geni_serial_core_production.o \
+    $(TEST_BLD)/geni_uart_pl011_production.o \
     $(TEST_BLD)/geni_uart_production.o \
     $(LIBC_OBJS)
 

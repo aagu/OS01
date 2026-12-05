@@ -158,7 +158,6 @@ int aarch64_acpi_parse(uint64_t rsdp, uint64_t max_phys,
 bool aarch64_boot_console_firmware_configured(void) { return true; }
 uint64_t aarch64_boot_early_console_pa(void) { return UINT64_C(0x0a980000); }
 
-void write_serial_unlocked(char c) { (void)c; }
 
 void tty_push_input(struct tty_struct *tty, char c)
 {

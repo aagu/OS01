@@ -75,12 +75,9 @@ int aarch64_acpi_parse(uint64_t rsdp, uint64_t max_phys, void *out,
 }
 bool aarch64_boot_console_firmware_configured(void) { return true; }
 uint64_t aarch64_boot_early_console_pa(void) { return UINT64_C(0x1f00030000); }
-void aarch64_geni_uart_putc(volatile uint32_t *base, char c) { (void)base; (void)c; }
-/* GENI RX surface is out of scope here; the PL011 paths never call it. */
-bool aarch64_geni_uart_rx_pending(volatile uint32_t *base) { (void)base; return false; }
-char aarch64_geni_uart_rx_get(volatile uint32_t *base) { (void)base; return 0; }
-void aarch64_geni_uart_rx_arm(volatile uint32_t *base) { (void)base; }
-void aarch64_geni_uart_rx_rearm(volatile uint32_t *base) { (void)base; }
+/* GENI MMIO hooks (unused on the PL011 paths). */
+uint32_t geni_host_r32(uint32_t off) { (void)off; return 0u; }
+void geni_host_w32(uint32_t off, uint32_t v) { (void)off; (void)v; }
 
 static void fifo_push(uint8_t c)
 {
@@ -120,7 +117,6 @@ void pl011_host_w32(uint32_t off, uint32_t v)
     }
 }
 
-void write_serial_unlocked(char c) { (void)c; }
 
 void tty_push_input(struct tty_struct *tty, char c)
 {

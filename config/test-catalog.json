@@ -5456,6 +5456,19 @@
       }
     },
     {
+      "id": "test_serial_core",
+      "layer": "host",
+      "subsystem": "driver",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.serial_core"
+      ],
+      "link": "serial-core",
+      "source": "hosttests/cases/test_serial_core.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_setres",
       "layer": "host",

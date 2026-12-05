@@ -813,3 +813,30 @@ LINK_GROUP_aarch64-topology-parse := \
 	$(TEST_BLD)/a64_topo_acpi_parse.o \
 	$(TEST_BLD)/a64_topo_acpi_early.o \
 	$(TEST_BLD)/a64_topo_dtb.o
+
+# Serial core + arch-neutral UART chip drivers (Phase 1)
+SERIAL_CORE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
+    -include $(TEST_MOCK)/test_platform.h -D__SPINLOCK_H__ -D__KERNEL_ARCH_CPU_H__ \
+    -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
+
+$(TEST_BLD)/serial_core_production.o: $(TESTS_DIR)/kernel/driver/serial_core.c \
+		$(TESTS_DIR)/kernel/include/driver/uart.h \
+		$(TESTS_DIR)/kernel/include/driver/serial.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_CORE_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/uart_ns16550_production.o: $(TESTS_DIR)/kernel/driver/uart_ns16550.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_ns16550.h \
+		$(TESTS_DIR)/kernel/include/driver/uart.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_CORE_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_serial-core = $(SERIAL_CORE_HOST_CFLAGS)
+LINK_GROUP_serial-core := \
+    $(TEST_BLD)/serial_core_production.o \
+    $(TEST_BLD)/uart_ns16550_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-serial-core
+test-serial-core: $(TEST_BLD)/test_serial_core.elf
+	$<

@@ -137,6 +137,10 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    time/clocksource.c time/tick.c time/timer.c \
                    time/itimer.c time/timekeeping.c \
                    driver/rtc.c \
+                   driver/serial_core.c \
+                   driver/uart_ns16550.c \
+                   driver/uart_pl011.c \
+                   driver/uart_geni.c \
                    intr/softirq.c \
                    sched/core.c sched/boot.c sched/kthread.c sched/fork.c sched/exec.c sched/exit.c sched/task_mm.c sched/diag.c \
                    sched/context_return.c \
