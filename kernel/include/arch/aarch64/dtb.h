@@ -23,6 +23,8 @@ struct aarch64_topology {
 struct aarch64_virtio_mmio_slot {
     uint64_t base;         /* device register window base (512-byte window) */
     uint32_t spi;          /* GIC SPI INTID (32 + DTB nr), 0 = unknown/poll */
+    uint32_t trigger;      /* DTB interrupt flags (1 = edge, 4 = level), 0 = unknown */
+    bool     dma_coherent; /* node carries a zero-length `dma-coherent` property */
 };
 struct aarch64_platform_info {
     struct aarch64_topology topology;
@@ -42,6 +44,7 @@ struct aarch64_platform_info {
      * consumer probes MAGIC/VERSION/DEVICEID at runtime. */
     struct aarch64_virtio_mmio_slot virtio_mmio[AARCH64_VIRTIO_MMIO_MAX];
     uint32_t virtio_mmio_count;
+    bool qemu_virt;        /* root compatible contains `linux,dummy-virt` */
 };
 
 /* 0 success; -1 malformed blob; -2 topology; -3 PSCI; -4 platform.
@@ -76,6 +79,7 @@ uint32_t dtb_cntp_ppi(void);
 /* virtio-mmio transport slots discovered in the DTB (optional nodes). */
 uint32_t dtb_virtio_mmio_count(void);
 const struct aarch64_virtio_mmio_slot *dtb_virtio_mmio_get(uint32_t i);
+bool dtb_is_qemu_virt(void);
 enum psci_conduit dtb_psci_conduit(void);
 /* Legacy accessor encoding: SMC=0, HVC=1, unavailable=UINT32_MAX. */
 uint32_t dtb_psci_method(void);

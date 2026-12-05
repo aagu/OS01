@@ -94,6 +94,10 @@ int  gic_spi_get_state(struct gic_dev *dev, uint32_t intid, struct gic_spi_state
 int  gic_spi_set_edge(struct gic_dev *dev, uint32_t intid, bool edge);
 int  gic_spi_restore_state(struct gic_dev *dev, uint32_t intid,
                            const struct gic_spi_state *saved);
+/* Mask an SPI and confirm the mask is visible (GICv3 waits for CTLR.RWP);
+ * 0 on success, -EINVAL for a non-SPI / out-of-range INTID, -ETIMEDOUT when
+ * the mask cannot be confirmed. */
+int  gic_spi_disable_sync(struct gic_dev *dev, uint32_t intid);
 uint32_t gic_ack(struct gic_dev *dev);            /* 原始 IAR（含 CPUID 位）+ 记录 dbg_last_iar */
 void gic_eoi(struct gic_dev *dev, uint32_t iar);  /* 原样写回完整 IAR (spec §2.3/D7) */
 void gic_send_sgi(struct gic_dev *dev, uint32_t sgi, uint8_t targets, uint8_t filter);

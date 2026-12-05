@@ -165,6 +165,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    driver/keyboard.c \
                    driver/mouse.c \
                    driver/virtio_blk.c \
+                   driver/virtio_mmio.c \
                    driver/ahci.c \
                    driver/ahci_lifecycle.c \
                    driver/xhci.c \
@@ -227,12 +228,14 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
 # 网络构建（roadmap P2「aarch64 网络栈接入」1A）：产品内核纳入 lwIP 栈、
 # socket syscall 实现与 tcpip 唤醒用的 mbox 原语。  ARCH_ENABLE_LWIP 由
 # arch/aarch64/make.config 按 KERNEL_SELFTEST 取值，自测变体保持关闭网络。
-# 显式列举（aarch64 源表不用 wildcard）；网卡驱动（driver/virtio-net.c、
-# e1000）属 1B「virtio-net MMIO」，此处不含，OS01_HAS_NET 也仍为 0。
+# 显式列举（aarch64 源表不用 wildcard）；1B 的 MMIO 网卡驱动
+# （driver/virtio_net_mmio.c）随本块门控，x86 的 PCI 网卡驱动
+# （driver/virtio-net.c、e1000）仍在 x86 源表里。OS01_HAS_NET 仍为 0。
 ifneq ($(ARCH_ENABLE_LWIP),0)
 KERNEL_C_SOURCES += net/device.c net/lwip.c net/lwip_sys_arch.c net/net.c \
                    net/socket.c net/sys_arch.c \
-                   ipc/mbox.c syscall/sys_net.c
+                   ipc/mbox.c syscall/sys_net.c \
+                   driver/virtio_net_mmio.c
 endif
 # Userspace gate (2026-11-19): kernel_start_userspace (boot-5
 # orchestration) links into the aarch64 product kernel now that the

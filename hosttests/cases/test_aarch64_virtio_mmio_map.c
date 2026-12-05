@@ -81,6 +81,8 @@ const struct aarch64_virtio_mmio_slot *dtb_virtio_mmio_get(uint32_t i)
     return &mock_slots[i];
 }
 
+bool dtb_is_qemu_virt(void) { return true; }
+
 void log_err(const char *fmt, ...) { (void)fmt; }
 
 static void setup_fixture(struct boot_context *ctx,

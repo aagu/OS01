@@ -218,6 +218,22 @@ run-aarch64-uefi_SMP = $(if $(filter-out file undefined,$(origin SMP)),$(SMP),1)
 .PHONY: run-aarch64-uefi
 AARCH64_QEMU_DISPLAY ?= bochs-display
 
+# roadmap P2 1B: opt-in modern virtio-mmio NIC for the aarch64 QEMU run.
+# `off` (the default) leaves the QEMU argv byte-for-byte unchanged; `on`
+# adds the modern transport switch plus a user-mode NIC.  force-legacy is a
+# -global, so the blk device also comes up as modern v2 on this path.
+# AARCH64_NET_SEP keeps the empty (off) expansion from leaving a stray
+# space in the emitted recipe.
+AARCH64_NET ?= off
+AARCH64_NET_SEP := $(subst x,,x x)
+ifeq ("$(AARCH64_NET)","on")
+AARCH64_NET_ARGS := $(AARCH64_NET_SEP)-global virtio-mmio.force-legacy=off -device virtio-net-device,netdev=net0 -netdev user,id=net0
+else ifeq ("$(AARCH64_NET)","off")
+AARCH64_NET_ARGS :=
+else
+$(error AARCH64_NET must be on or off, got '$(AARCH64_NET)')
+endif
+
 # P4 Task 12: controller version and SMP acceptance matrix.  The kernel
 # still detects the controller from the DTB/ACPI at runtime; these select
 # the QEMU machine and the diagnostic DTB that the image boots with.
@@ -247,7 +263,7 @@ run-aarch64-uefi: aarch64-uefi
 	  sparse="$$dtb_dir/qemu-virt.dtb.sparse"; \
 	  packed="$$dtb_dir/qemu-virt.dtb"; \
 	  $(AARCH64_QEMU) -M virt,gic-version=$(AARCH64_GIC_VERSION) -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) \
-	    -machine "dumpdtb=$$sparse" -display $(DISPLAY) -m $(MEMORY); \
+	    -machine "dumpdtb=$$sparse" -display $(DISPLAY) -m $(MEMORY)$(AARCH64_NET_ARGS); \
 	  dtc -I dtb -O dtb -o "$$packed" "$$sparse"; \
 	  rm -f "$$sparse"; \
 	  extra_dtb="-dtb $$packed" ;; \
@@ -262,7 +278,7 @@ run-aarch64-uefi: aarch64-uefi
 	  -device usb-kbd,bus=xhci.0 \
 	  -device usb-mouse,bus=xhci.0 \
 	  $$extra_dtb \
-	  -serial stdio -display $(DISPLAY) -no-reboot
+	  -serial stdio -display $(DISPLAY) -no-reboot$(AARCH64_NET_ARGS)
 
 # The AArch64 PSCI SMP acceptance suite runs the production firmware/image
 # with multiple vCPU counts; the host-only python parser asserts structured

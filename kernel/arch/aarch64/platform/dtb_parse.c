@@ -24,6 +24,14 @@ struct node {
     bool has_redist_regions, has_redist_stride;
     struct property reg, compatible, device_type, status, method, enable, interrupts, clocks;
     struct property ranges;
+    /* interrupt domain bookkeeping: an explicit `interrupt-parent`, this
+     * node's own `#interrupt-cells`, the controller / dma-coherent flags
+     * and `interrupts-extended` (which replaces `interrupts`). */
+    uint32_t interrupt_cells;
+    uint32_t interrupt_parent;
+    bool has_interrupt_cells, has_interrupt_parent;
+    bool interrupt_controller, dma_coherent;
+    struct property interrupts_extended;
 };
 /* One entry per open ancestor, indexed depth-1: the cells its children
  * encode addresses with, and its `ranges` (blob offset + length; a missing
@@ -33,6 +41,7 @@ struct bus {
     uint8_t address_cells, size_cells;
     bool has_ranges;
     bool cpus;
+    uint32_t irq_parent;   /* interrupt domain this node's children default to */
 };
 struct fixed_clock_entry { uint32_t phandle, freq; };
 struct parse_state {
@@ -48,7 +57,18 @@ struct parse_state {
     bool count_only;
     bool psci, gic, uart, timer;
     bool uart_ok;    /* the chosen PL011 is enabled, not a disabled stand-in */
+    uint32_t gic_irq_phandle;  /* phandle of the chosen GIC's interrupt domain */
 };
+
+/* The node walk keeps one open node plus a MAX_DEPTH ancestor stack.  Both
+ * grew with the interrupt-domain bookkeeping and together would push
+ * dtb_parse_internal() past the 512 B stack-frame budget
+ * (qemutests/stack_frame_audit.py), so they live in a file-scope scratch
+ * area.  Parsing is strictly serial: the boot path calls
+ * aarch64_dtb_count_cpus() and then aarch64_dtb_parse*() from the BSP, and
+ * the host tests call them one after another. */
+static struct bus s_bus_stack[MAX_DEPTH];
+static struct node s_current_node;
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -108,6 +128,44 @@ static bool contains(const uint8_t *b, struct property p, const char *s)
         while (d[i++]) { }
     }
     return false;
+}
+
+static bool valid_phandle(uint32_t v)
+{
+    return v != 0u && v != UINT32_MAX;
+}
+
+/* The interrupt domain a node's own `interrupts` cells are encoded for.
+ * An explicit `interrupt-parent` wins; an illegal value parses to 0 and
+ * blocks inheritance instead of silently falling back. */
+static uint32_t node_irq_parent(const struct node *n, uint32_t inherited)
+{
+    if (n->has_interrupt_parent)
+        return valid_phandle(n->interrupt_parent) ? n->interrupt_parent : 0u;
+    return inherited;
+}
+
+/* The interrupt domain a node's children default to: a node that defines an
+ * interrupt domain itself (with a usable phandle and no explicit redirect)
+ * becomes the parent of its children, otherwise children inherit the node's
+ * own parent. */
+static uint32_t node_child_irq_parent(const struct node *n, uint32_t own)
+{
+    if (n->has_interrupt_cells && !n->has_interrupt_parent &&
+        n->has_phandle && valid_phandle(n->phandle))
+        return n->phandle;
+    return own;
+}
+
+/* A usable GIC interrupt domain: zero-length `interrupt-controller`,
+ * `#interrupt-cells = <3>` and a valid phandle. */
+static uint32_t node_irq_domain_phandle(const struct node *n)
+{
+    if (!n->interrupt_controller || !n->has_interrupt_cells ||
+        n->interrupt_cells != 3u || !n->has_phandle ||
+        !valid_phandle(n->phandle))
+        return 0u;
+    return n->phandle;
 }
 
 static uint64_t decode(const uint8_t *p, uint32_t count)
@@ -178,6 +236,8 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
     }
     if (s->count_only)
         return 0;
+    if (depth == 1 && contains(b, n->compatible, "linux,dummy-virt"))
+        s->info->qemu_virt = true;
     if (n->has_phandle && n->clock_frequency > 0) {
         if (s->uart && s->uart_clk_phandle == n->phandle && !s->info->pl011_clock)
             s->info->pl011_clock = n->clock_frequency;
@@ -215,6 +275,7 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
             !to_cpu_pa(b, stack, depth, gicc_size, &gicc_base)) return 0;
         if (gicd_base == 0 || gicc_base == 0) return -4;
         s->gic = true;
+        s->gic_irq_phandle = node_irq_domain_phandle(n);
         s->info->gicd_base = gicd_base;
         s->info->gicd_size = gicd_size;
         s->info->gicc_base = gicc_base;
@@ -253,6 +314,7 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
             regions_out[i].size = size;
         }
         s->gic = true;
+        s->gic_irq_phandle = node_irq_domain_phandle(n);
         s->info->gic_version = 3;
         s->info->gicd_base = gicd_base;
         s->info->gicd_size = gicd_size;
@@ -330,7 +392,11 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
          * validating against fixed QEMU constants (the consumer probes
          * MAGIC/VERSION/DEVICEID at runtime).  reg = <addr size> with the
          * parent's cells; the virtio-mmio window is 512 bytes (0x200).
-         * interrupts, when present, is <GIC_SPI(0) nr LEVEL(4)>. */
+         * interrupts, when present, is <GIC_SPI(0) nr flags>; both
+         * rising-edge (1) and level-high (4) are accepted.  The parent
+         * phandle is staged in `spi` and resolved to an INTID by
+         * dtb_parse_internal() once the chosen GIC is known, so node order
+         * does not matter. */
         if (enabled(b, n)) {
             uint32_t ac = n->parent_address_cells, sc = n->parent_size_cells;
             if ((ac != 1 && ac != 2) || (sc != 1 && sc != 2) ||
@@ -345,12 +411,25 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
             if (s->info->virtio_mmio_count < AARCH64_VIRTIO_MMIO_MAX) {
                 struct aarch64_virtio_mmio_slot *slot =
                     &s->info->virtio_mmio[s->info->virtio_mmio_count++];
+                /* A node at depth D reads its parent's bus entry, which
+                 * the parent wrote into stack[D - 2] (see to_cpu_pa()). */
+                uint32_t irq_parent = node_irq_parent(
+                    n, depth >= 2 ? stack[depth - 2].irq_parent : 0u);
                 slot->base = base;
-                slot->spi = (n->interrupts.off && n->interrupts.len == 12 &&
-                             be32(b + n->interrupts.off) == 0 &&
-                             be32(b + n->interrupts.off + 8) == 4)
-                                ? 32u + be32(b + n->interrupts.off + 4)
-                                : 0;
+                slot->spi = 0;
+                slot->trigger = 0;
+                slot->dma_coherent = n->dma_coherent;
+                if (!n->interrupts_extended.off && irq_parent != 0u &&
+                    n->interrupts.off && n->interrupts.len == 12u) {
+                    uint32_t type = be32(b + n->interrupts.off);
+                    uint32_t raw = be32(b + n->interrupts.off + 4u);
+                    uint32_t flags = be32(b + n->interrupts.off + 8u);
+                    if (type == 0u && raw <= 987u &&
+                        (flags == 1u || flags == 4u)) {
+                        slot->spi = irq_parent;          /* staged phandle */
+                        slot->trigger = (raw << 3) | flags;
+                    }
+                }
             }
         }
     }
@@ -423,6 +502,30 @@ static int property(const uint8_t *b, struct node *n, const uint8_t *name, struc
         }
         return 0;
     }
+    if (equal(name, "#interrupt-cells")) {
+        if (p.len == 4) {
+            n->interrupt_cells = be32(b + p.off);
+            n->has_interrupt_cells = true;
+        }
+        return 0;
+    }
+    if (equal(name, "interrupt-parent")) {
+        n->has_interrupt_parent = true;
+        n->interrupt_parent = (p.len == 4) ? be32(b + p.off) : 0u;
+        return 0;
+    }
+    if (equal(name, "interrupt-controller")) {
+        n->interrupt_controller = (p.len == 0);
+        return 0;
+    }
+    if (equal(name, "dma-coherent")) {
+        n->dma_coherent = (p.len == 0);
+        return 0;
+    }
+    if (equal(name, "interrupts-extended")) {
+        if (!n->interrupts_extended.off) n->interrupts_extended = p;
+        return 0;
+    }
     if (equal(name, "reg")) dst = &n->reg;
     else if (equal(name, "interrupts")) dst = &n->interrupts;
     else if (equal(name, "clocks")) dst = &n->clocks;
@@ -477,8 +580,8 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
     /* Properties precede children in FDT, so finalize each node before its
      * first child and retain only ancestry cells and ranges. A full node
      * per depth exceeds the early BSP's 4 KiB stack. */
-    struct bus stack[MAX_DEPTH];
-    struct node current;
+    struct bus *stack = s_bus_stack;
+    struct node *current = &s_current_node;
     zero(&state, sizeof(state));
     state.info = out;
     state.target_console_pa = console_pa;
@@ -494,14 +597,21 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
         if (token == 1) {
             if (depth == MAX_DEPTH || (!depth && root)) { zero(out, sizeof(*out)); return -1; }
             if (pending) {
-                int rc = finish_node(&state, &current, depth, b, stack);
+                int rc = finish_node(&state, current, depth, b, stack);
                 if (rc) { zero(out, sizeof(*out)); return rc; }
-                stack[depth - 1].address_cells = current.address_cells;
-                stack[depth - 1].size_cells = current.size_cells;
-                stack[depth - 1].cpus = current.cpus;
-                stack[depth - 1].has_ranges = current.ranges.off != 0;
-                stack[depth - 1].ranges_len = current.ranges.len;
-                stack[depth - 1].ranges_off = current.ranges.off;
+                {
+                    uint32_t own = node_irq_parent(
+                        current,
+                        depth >= 2 ? stack[depth - 2].irq_parent : 0u);
+                    stack[depth - 1].irq_parent =
+                        node_child_irq_parent(current, own);
+                }
+                stack[depth - 1].address_cells = current->address_cells;
+                stack[depth - 1].size_cells = current->size_cells;
+                stack[depth - 1].cpus = current->cpus;
+                stack[depth - 1].has_ranges = current->ranges.off != 0;
+                stack[depth - 1].ranges_len = current->ranges.len;
+                stack[depth - 1].ranges_off = current->ranges.off;
             }
             uint32_t start = pos;
             while (pos < ss && st[pos]) ++pos;
@@ -510,7 +620,7 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
             uint32_t pad = (4 - (pos & 3)) & 3;
             if (!range(ss, pos, pad)) { zero(out, sizeof(*out)); return -1; }
             pos += pad;
-            struct node *n = &current;
+            struct node *n = current;
             zero(n, sizeof(*n));
             n->name_off = so + start;
             n->address_cells = 2; n->size_cells = 1;
@@ -528,7 +638,7 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
         } else if (token == 2) {
             if (!depth) { zero(out, sizeof(*out)); return -1; }
             if (pending) {
-                int rc = finish_node(&state, &current, depth, b, stack);
+                int rc = finish_node(&state, current, depth, b, stack);
                 if (rc) { zero(out, sizeof(*out)); return rc; }
                 pending = false;
             }
@@ -542,7 +652,7 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
             while (ni < ns && b[no + ni]) ++ni;
             if (ni == ns) { zero(out, sizeof(*out)); return -1; }
             struct property p = { so + pos, len };
-            int rc = property(b, &current, b + no + nameoff, p);
+            int rc = property(b, current, b + no + nameoff, p);
             if (rc) { zero(out, sizeof(*out)); return rc; }
             pos += len;
             uint32_t pad = (4 - (pos & 3)) & 3;
@@ -580,6 +690,19 @@ static int dtb_parse_internal(const void *blob, uint32_t size,
     } else {
         if (!state.uart) { zero(out, sizeof(*out)); return -4; }
         if (console_pa != 0 && state.uart_matches != 1) { zero(out, sizeof(*out)); return -4; }
+    }
+    /* Turn each staged interrupt-parent phandle into a GIC SPI INTID, but
+     * only when it names the GIC this platform actually selected; anything
+     * else keeps the slot (base + dma-coherent) with an unusable IRQ. */
+    for (uint32_t i = 0; i < state.info->virtio_mmio_count; ++i) {
+        struct aarch64_virtio_mmio_slot *slot = &state.info->virtio_mmio[i];
+        if (slot->spi != 0u && slot->spi == state.gic_irq_phandle) {
+            slot->spi = 32u + (slot->trigger >> 3);
+            slot->trigger &= 7u;
+        } else {
+            slot->spi = 0u;
+            slot->trigger = 0u;
+        }
     }
     return 0;
 }

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <errno.h>
 #include <arch/aarch64/gic.h>
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
 #include <selftest/aarch64_ap_scheduler.h>
@@ -533,18 +534,19 @@ static int gicv3_spi_config(struct gic_dev *dev, uint32_t intid, bool enable,
     uint32_t bit = 1u << (intid % 32u);
     uint32_t pr_off = GICD_IPRIORITYR + (intid / 4u) * 4u;
     uint32_t shift = (intid % 4u) * 8u;
+    if (enable) {
+        /* Affinity routing first: GICD_IROUTER is programmed from the full
+         * MPIDR before anything else, so a routing failure leaves the SPI
+         * without group/priority writes and without an enable (spec §3.4.3
+         * point 4). */
+        if (gicv3_route_spi(dev, intid, cpu) != 0)
+            return -1;
+    }
     w32(g, grp_off, r32(g, grp_off) | bit);
     w32(g, pr_off, (r32(g, pr_off) & ~(0xffu << shift)) |
                    ((uint32_t)prio << shift));
-    if (enable) {
-        /* Affinity routing: program GICD_IROUTER from the full MPIDR
-         * before the enable becomes visible (spec §3.4.3 point 4). */
-        if (gicv3_route_spi(dev, intid, cpu) != 0)
-            return -1;
-        w32(g, GICD_ISENABLER + (intid / 32u) * 4u, bit);
-    } else {
-        w32(g, GICD_ICENABLER + (intid / 32u) * 4u, bit);
-    }
+    if (enable) w32(g, GICD_ISENABLER + (intid / 32u) * 4u, bit);
+    else        w32(g, GICD_ICENABLER + (intid / 32u) * 4u, bit);
     return 0;
 }
 
@@ -616,7 +618,7 @@ int gic_irq_disable(struct gic_dev *dev, uint32_t intid)
 
 int gic_spi_get_state(struct gic_dev *dev, uint32_t intid, struct gic_spi_state *out)
 {
-    if (!dev || !out || dev->is_v3 || !dev->gicd ||
+    if (!dev || !out || !dev->gicd ||
         gic_irq_type(intid) != GIC_IRQ_SPI || intid >= dev->nr_intids)
         return -1;
     volatile uint32_t *g = dev->gicd;
@@ -627,20 +629,30 @@ int gic_spi_get_state(struct gic_dev *dev, uint32_t intid, struct gic_spi_state 
     uint32_t cfg_off = GICD_ICFGR + (intid / 16u) * 4u;
     uint32_t cfg_bit = 1u << (((intid % 16u) * 2u) + 1u);
 
+    /* enable / active / pending / edge / priority / group come from the same
+     * distributor words on GICv2 and GICv3. */
     out->enable = (r32(g, GICD_ISENABLER + word_off) & bit) != 0u;
     out->active = (r32(g, GICD_ISACTIVER + word_off) & bit) != 0u;
     out->pending = (r32(g, GICD_ISPENDR + word_off) & bit) != 0u;
     out->edge = (r32(g, cfg_off) & cfg_bit) != 0u;
     out->priority = (uint8_t)((r32(g, GICD_IPRIORITYR + byte_off) >> shift) & 0xffu);
-    out->target = (uint8_t)((r32(g, GICD_ITARGETSR + byte_off) >> shift) & 0xffu);
     out->group = (uint8_t)((r32(g, GICD_IGROUPR + word_off) & bit) != 0u ? 1u : 0u);
-    out->group_writable = !dev->security_extn;
+    if (dev->is_v3) {
+        /* GICv3 routes SPIs through IROUTER; there is no ITARGETSR byte and
+         * the facade never rewrites the group on this controller. */
+        out->target = 0u;
+        out->group_writable = false;
+    } else {
+        out->target = (uint8_t)((r32(g, GICD_ITARGETSR + byte_off) >> shift) & 0xffu);
+        out->group_writable = !dev->security_extn;
+    }
     return 0;
 }
 
 int gic_spi_set_edge(struct gic_dev *dev, uint32_t intid, bool edge)
 {
-    if (!dev || dev->is_v3 || !dev->gicd ||
+    /* ICFGR and ISENABLER exist with the same layout on GICv2 and GICv3. */
+    if (!dev || !dev->gicd ||
         gic_irq_type(intid) != GIC_IRQ_SPI || intid >= dev->nr_intids)
         return -1;
     volatile uint32_t *g = dev->gicd;
@@ -657,6 +669,26 @@ int gic_spi_set_edge(struct gic_dev *dev, uint32_t intid, bool edge)
     w32(g, cfg_off, v);
     uint32_t rb = r32(g, cfg_off);
     return ((rb & cfg_bit) != 0u) == edge ? 0 : -1;
+}
+
+/* Mask an SPI and confirm the mask took effect before returning.  GICv3
+ * additionally waits for the distributor's RWP bit to clear, so a caller
+ * that releases DMA memory afterwards knows no delivery is in flight. */
+int gic_spi_disable_sync(struct gic_dev *dev, uint32_t intid)
+{
+    if (!dev || !dev->gicd ||
+        gic_irq_type(intid) != GIC_IRQ_SPI || intid >= dev->nr_intids)
+        return -EINVAL;
+    uint32_t off = (intid / 32u) * 4u;
+    uint32_t mask = 1u << (intid % 32u);
+    w32(dev->gicd, GICD_ICENABLER + off, mask);
+    for (uint32_t i = 0; i < 100000u; i++) {
+        if (dev->is_v3 && (r32(dev->gicd, GICD_CTLR) & (1u << 31)) != 0u)
+            continue;   /* distributor still writing */
+        if ((r32(dev->gicd, GICD_ISENABLER + off) & mask) == 0u)
+            return 0;
+    }
+    return -ETIMEDOUT;
 }
 
 int gic_spi_restore_state(struct gic_dev *dev, uint32_t intid,

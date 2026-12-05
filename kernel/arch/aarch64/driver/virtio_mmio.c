@@ -127,5 +127,8 @@ int arch_virtio_mmio_slot_get(uint32_t index,
         return -ENOENT;
     out->base = slot->base;
     out->irq  = slot->spi;
+    out->trigger = slot->trigger;
+    out->dma_coherent = slot->dma_coherent;
+    out->qemu_virt = dtb_is_qemu_virt();
     return 0;
 }
