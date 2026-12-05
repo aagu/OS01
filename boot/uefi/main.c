@@ -17,7 +17,11 @@ _Static_assert(offsetof(struct boot_context, early_mmio) == 176,
                "early_mmio offset");
 _Static_assert(offsetof(struct boot_context, rp1_pci) == BOOT_CONTEXT_V3_SIZE,
                "rp1_pci offset");
-_Static_assert(sizeof(struct boot_context) == 240, "boot_context v4 ABI");
+_Static_assert(BOOT_CONTEXT_V4_SIZE == 240u, "boot_context v4 wire size");
+_Static_assert(offsetof(struct boot_context, q8b_usb) == BOOT_CONTEXT_V4_SIZE,
+               "q8b_usb offset");
+_Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_V5_SIZE,
+               "boot_context v5 ABI");
 
 #ifndef UINT32_MAX
 #define UINT32_MAX UINT32_C(0xffffffff)
@@ -190,7 +194,8 @@ static void format_efi_guid(const uint8_t g[16], char out[37])
     out[pos] = '\0';
 }
 
-static void capture_boot_device(struct boot_context *ctx)
+static void capture_boot_device(struct boot_context *ctx,
+                                struct uefi_boot_devpath_view *dp_view_out)
 {
     efi_guid_t dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
     efi_guid_t dpu_guid = OS01_EFI_DEVICE_PATH_UTILITIES_PROTOCOL_GUID;
@@ -199,6 +204,11 @@ static void capture_boot_device(struct boot_context *ctx)
     struct boot_device_info info;
     size_t dp_size = 0;
     EFI_STATUS status;
+
+    if (dp_view_out) {
+        dp_view_out->bytes = NULL;
+        dp_view_out->size = 0;
+    }
 
     if (!ctx)
         return;
@@ -231,6 +241,11 @@ static void capture_boot_device(struct boot_context *ctx)
             arch_puts("UEFI: boot device absent (devpath walk failed)\r\n");
             return;
         }
+    }
+
+    if (dp_view_out) {
+        dp_view_out->bytes = (const uint8_t *)dp;
+        dp_view_out->size = dp_size;
     }
 
     if (os01_bootdev_from_devpath((const uint8_t *)dp, dp_size, &info) != 0) {
@@ -413,7 +428,8 @@ int main(int argc, char_t **argv)
         goto fail;
     }
 
-    capture_boot_device(ctx);
+    struct uefi_boot_devpath_view dp_view = { NULL, 0 };
+    capture_boot_device(ctx, &dp_view);
 
     status = arch_setup_graphics(ctx, &boot_cfg);
     if (EFI_ERROR(status)) {
@@ -421,7 +437,7 @@ int main(int argc, char_t **argv)
         goto fail;
     }
 
-    status = arch_fill_firmware(ctx, &boot_cfg);
+    status = arch_fill_firmware(ctx, &boot_cfg, &dp_view);
     if (EFI_ERROR(status)) {
         arch_puts("UEFI: firmware tables failed\r\n");
         goto fail;

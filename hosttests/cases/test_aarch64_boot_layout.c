@@ -411,8 +411,13 @@ static void test_handoff_span_valid_boundaries(void)
     ctx.flags |= BOOT_CONTEXT_HAS_RP1_PCI;
     assert_false(boot_context_valid(&ctx));
 
-    ctx.version = BOOT_CONTEXT_VERSION_RP1_PCI;
-    ctx.size = sizeof(ctx);
+    struct boot_rp1_pci_info rp1 = {
+        .bar0_pci = UINT64_C(0x100000),
+        .bar0_cpu = UINT64_C(0x1f00100000),
+        .bar0_size = UINT64_C(0x4000),
+    };
+    boot_context_set_rp1_pci(&ctx, &rp1);
+    assert_eq(BOOT_CONTEXT_V4_SIZE, ctx.size);
     assert_true(boot_context_valid(&ctx) && aarch64_early_mmio_valid(&ctx));
     assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
 
@@ -422,6 +427,35 @@ static void test_handoff_span_valid_boundaries(void)
     ctx.flags |= BOOT_CONTEXT_HAS_RP1_PCI;
     ctx.size = BOOT_CONTEXT_V3_SIZE;
     assert_false(boot_context_valid(&ctx));
+
+    /* q8b_handoff_v5_span: v3 prefix readable, 248 B exceeds M0 end or
+     * overlaps Boot Block -> rejected before reading v5 extension. */
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE |
+                 BOOT_CONTEXT_HAS_EARLY_MMIO | BOOT_CONTEXT_HAS_Q8B_USB;
+    ctx.early_mmio.console_base = UINT64_C(0x09000000);
+    ctx.early_mmio.device_base = UINT64_C(0x08000000);
+    ctx.early_mmio.device_blocks = 9u;
+    ctx.boot_device.partition_guid[0] = 0x11u;
+    ctx.boot_device.partition_number = 1u;
+    ctx.boot_device.partition_size_lba = 2048u;
+    ctx.boot_device.signature_type = 2u;
+    ctx.version = BOOT_CONTEXT_VERSION_Q8B_USB;
+    ctx.size = BOOT_CONTEXT_V5_SIZE;
+    ctx.q8b_usb.profile_id = 1u;
+    ctx.q8b_usb.reserved = 0u;
+    assert_true(boot_context_valid(&ctx));
+    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
+    assert_true(aarch64_boot_handoff_span_valid(
+        (uint64_t)AARCH64_BOOT_MAP_END - BOOT_CONTEXT_V3_SIZE,
+        BOOT_CONTEXT_V3_SIZE));
+    assert_false(aarch64_boot_handoff_span_valid(
+        (uint64_t)AARCH64_BOOT_MAP_END - BOOT_CONTEXT_V3_SIZE,
+        ctx.size));
+    assert_true(aarch64_boot_handoff_span_valid(
+        prod_b_base - BOOT_CONTEXT_V3_SIZE, BOOT_CONTEXT_V3_SIZE));
+    assert_false(aarch64_boot_handoff_span_valid(
+        prod_b_base - BOOT_CONTEXT_V3_SIZE, ctx.size));
 }
 
 TEST_LIST_BEGIN

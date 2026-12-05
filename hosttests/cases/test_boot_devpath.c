@@ -9,6 +9,7 @@
  */
 #include "test_framework.h"
 #include <core/bootinfo.h>
+#include <arch/aarch64/q8b_usb_profile.h>
 #include "../../boot/uefi/boot_device.h"
 #include <stdint.h>
 #include <string.h>
@@ -219,10 +220,92 @@ static void test_boot_devpath_rejections(void)
     assert_rejects_untouched(dp, 88);
 }
 
+static void fill_acpi_hid_node(uint8_t *p, uint32_t hid, uint32_t uid)
+{
+    p[0] = 0x02;
+    p[1] = 0x01;
+    write_le16(p + 2, 12);
+    write_le32(p + 4, hid);
+    write_le32(p + 8, uid);
+}
+
+static void fill_usb_node(uint8_t *p, uint8_t port, uint8_t iface)
+{
+    p[0] = 0x03;
+    p[1] = 0x05;
+    write_le16(p + 2, 6);
+    p[4] = port;
+    p[5] = iface;
+}
+
+static void test_q8b_devpath_boot_source(void)
+{
+    static const uint8_t k_prefix[] = {
+        0x02, 0x01, 0x0c, 0x00, 0x41, 0xd0, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00
+    };
+    static const uint8_t k_other_prefix[] = {
+        0x02, 0x01, 0x0c, 0x00, 0x41, 0xd0, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00
+    };
+    const struct q8b_usb_profile prof = {
+        .profile_id = 100u,
+        .uefi_prefix = k_prefix,
+        .uefi_prefix_len = sizeof(k_prefix),
+        .usb_port_count = 2u,
+        .usb_ports = { 1u, 3u },
+        .root_port = 2u,
+        .depth = 1u,
+        .route = 0x3u,
+    };
+
+    uint8_t dp[128];
+    struct uefi_boot_devpath_view view;
+    struct boot_device_info hd;
+    int rc;
+
+    /* Exact controller prefix + USB(1,0) + USB(3,0) + GPT HD + EndEntire */
+    fill_acpi_hid_node(dp, 0x000ad041u, 0u);
+    fill_usb_node(dp + 12, 1u, 0u);
+    fill_usb_node(dp + 18, 3u, 0u);
+    fill_hd_node(dp + 24, 1u, 2048u, 4096u, k_test_guid, 0x02, 0x02);
+    fill_end_entire(dp + 66);
+    view.bytes = dp;
+    view.size = 70u;
+
+    memset(&hd, 0, sizeof(hd));
+    rc = q8b_usb_match_devpath(&prof, &view, &hd);
+    assert_eq(0, rc);
+    assert_eq(1u, hd.partition_number);
+
+    /* Changed controller prefix -> not eligible (-ENODEV / < 0) */
+    memcpy(dp, k_other_prefix, sizeof(k_other_prefix));
+    assert_true(q8b_usb_match_devpath(&prof, &view, &hd) != 0);
+    memcpy(dp, k_prefix, sizeof(k_prefix));
+
+    /* Changed Hub port -> not eligible */
+    fill_usb_node(dp + 18, 4u, 0u);
+    assert_true(q8b_usb_match_devpath(&prof, &view, &hd) != 0);
+    fill_usb_node(dp + 18, 3u, 0u);
+
+    /* Multi-instance End Instance (0x7f, 0x01) -> rejected */
+    dp[67] = 0x01;
+    assert_true(q8b_usb_match_devpath(&prof, &view, &hd) != 0);
+    dp[67] = 0xff;
+
+    /* Target USB route matched, but GPT HD missing/invalid -> -EINVAL (blocks EBS) */
+    fill_end_entire(dp + 24);
+    view.size = 28u;
+    assert_eq(-22, q8b_usb_match_devpath(&prof, &view, &hd));
+
+    /* Production lookup returns NULL for 0 or unknown ID */
+    assert_true(q8b_usb_profile_lookup(0u) == NULL);
+    assert_true(q8b_usb_profile_lookup(0xdeadbeefu) == NULL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_boot_devpath_wire_unaligned),
     TEST_ENTRY(test_boot_devpath_bare_hd),
     TEST_ENTRY(test_boot_devpath_rejections),
+    TEST_ENTRY(test_q8b_devpath_boot_source),
 TEST_LIST_END
 
 int main(void)

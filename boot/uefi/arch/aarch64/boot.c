@@ -13,6 +13,7 @@
 #include "../arch.h"
 #include "loader.h"
 #include "rp1_pci.h"
+#include "../../../../kernel/include/arch/aarch64/q8b_usb_profile.h"
 
 #define AARCH64_MMAP_SLACK_ENTRIES 32u
 #define AARCH64_MMAP_MIN_PAGES     8u
@@ -686,7 +687,8 @@ static void *find_config_table(const efi_guid_t *target)
     return NULL;
 }
 
-static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx)
+static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
+                                         const struct uefi_boot_devpath_view *devpath)
 {
     void *rsdp = find_config_table(&acpi_20_table_guid);
     efi_physical_address_t acpi_phys = 0;
@@ -772,11 +774,32 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx)
     uefi_put_hex64(acpi.spcr_base);
     uefi_puts("\r\n");
 
+    /* Q8B USB qualification: only activates when a verified profile entry
+     * matches both firmware identity and the current USB devpath. */
+    (void)devpath;
+    {
+        const struct q8b_usb_profile *prof = q8b_usb_profile_lookup(0u);
+        if (prof && devpath && devpath->bytes) {
+            struct boot_device_info hd_info;
+            int mrc = q8b_usb_match_devpath(prof, devpath, &hd_info);
+            if (mrc == -22) {
+                uefi_puts("UEFI-Q8B: USB route matched without valid GPT HD\r\n");
+                return EFI_LOAD_ERROR;
+            }
+            if (mrc == 0) {
+                ctx->boot_device = hd_info;
+                ctx->flags |= BOOT_CONTEXT_HAS_BOOT_DEVICE;
+                boot_context_set_q8b_usb(ctx, prof->profile_id);
+            }
+        }
+    }
+
     return capture_entropy(ctx);
 }
 
 efi_status_t arch_fill_firmware(struct boot_context *ctx,
-                                const struct uefi_boot_config *config)
+                                const struct uefi_boot_config *config,
+                                const struct uefi_boot_devpath_view *devpath)
 {
     efi_physical_address_t fdt_phys = 0;
     uintn_t fdt_pages = 0;
@@ -788,7 +811,7 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
     EFI_STATUS status;
 
     if (config && config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B)
-        return fill_dragon_q8b_acpi(ctx);
+        return fill_dragon_q8b_acpi(ctx, devpath);
 
     status = load_and_copy_fdt(config, &fdt_phys, &fdt_pages, &fdt_size);
     if (EFI_ERROR(status))
@@ -831,11 +854,10 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
             : 0u;
     ctx->flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
     if (fw_console_pa != 0u) {
+        struct boot_rp1_pci_info rp1_tmp;
         ctx->flags |= BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
-        if (uefi_rp1_pci_capture(&ctx->rp1_pci) == 0) {
-            ctx->version = BOOT_CONTEXT_VERSION_RP1_PCI;
-            ctx->size = (uint32_t)sizeof(*ctx);
-            ctx->flags |= BOOT_CONTEXT_HAS_RP1_PCI;
+        if (uefi_rp1_pci_capture(&rp1_tmp) == 0) {
+            boot_context_set_rp1_pci(ctx, &rp1_tmp);
         }
     }
 

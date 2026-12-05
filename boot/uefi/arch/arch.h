@@ -20,6 +20,7 @@ typedef efi_status_t EFI_STATUS;
 
 #include "../../../kernel/include/core/bootinfo.h"
 #include "../boot_config.h"
+#include "../boot_device.h"
 
 /* Shared helpers provided by common main.c, used by arch code. */
 efi_status_t capture_graphics(struct boot_context *ctx);
@@ -34,7 +35,8 @@ efi_status_t arch_load_kernel(const void *image, uint64_t image_size,
 efi_status_t arch_setup_graphics(struct boot_context *ctx,
                                  const struct uefi_boot_config *config);
 efi_status_t arch_fill_firmware(struct boot_context *ctx,
-                                const struct uefi_boot_config *config);
+                                const struct uefi_boot_config *config,
+                                const struct uefi_boot_devpath_view *devpath);
 void arch_memory_buffer(efi_physical_address_t *phys_out,
                         uint64_t *capacity_out);
 efi_status_t arch_build_memory(struct boot_context *ctx,

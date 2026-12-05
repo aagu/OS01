@@ -15,7 +15,11 @@ _Static_assert(__builtin_offsetof(struct boot_context, boot_device) == 136,
                "boot_device offset");
 _Static_assert(__builtin_offsetof(struct boot_context, rp1_pci) == BOOT_CONTEXT_V3_SIZE,
                "rp1_pci offset");
-_Static_assert(sizeof(struct boot_context) == 240, "boot_context v4 ABI");
+_Static_assert(BOOT_CONTEXT_V4_SIZE == 240u, "boot_context v4 wire size");
+_Static_assert(__builtin_offsetof(struct boot_context, q8b_usb) == BOOT_CONTEXT_V4_SIZE,
+               "q8b_usb offset");
+_Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_V5_SIZE,
+               "boot_context v5 ABI");
 
 #if OS01_HAS_VFS
 #include <fs/boot.h>          // fs_boot_prepare / _mounts / _probe_devfs

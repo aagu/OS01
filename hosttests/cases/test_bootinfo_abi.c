@@ -7,11 +7,17 @@ _Static_assert(BOOT_CONTEXT_MAGIC == UINT32_C(0x4f533031),
 _Static_assert(BOOT_CONTEXT_VERSION == 3u, "boot context version");
 _Static_assert(BOOT_CONTEXT_VERSION_RP1_PCI == 4u,
                "boot context rp1 pci version");
+_Static_assert(BOOT_CONTEXT_VERSION_Q8B_USB == 5u,
+               "boot context q8b usb version");
 _Static_assert(BOOT_CONTEXT_V3_SIZE == 200u, "boot context v3 wire size");
+_Static_assert(BOOT_CONTEXT_V4_SIZE == 240u, "boot context v4 wire size");
+_Static_assert(BOOT_CONTEXT_V5_SIZE == 248u, "boot context v5 wire size");
 _Static_assert(BOOT_CONTEXT_HAS_BOOT_DEVICE == (1u << 6),
                "boot device flag");
 _Static_assert(BOOT_CONTEXT_HAS_RP1_PCI == (1u << 9),
                "rp1 pci flag");
+_Static_assert(BOOT_CONTEXT_HAS_Q8B_USB == (1u << 10),
+               "q8b usb flag");
 _Static_assert(BOOT_MEMORY_FORMAT_UEFI_RAW == 3,
                "UEFI raw memory map format");
 _Static_assert(sizeof(struct BOOT_MEMORY_MAP) == 24, "memory map ABI");
@@ -81,7 +87,14 @@ _Static_assert(offsetof(struct boot_rp1_pci_info, msix_cap) == 39,
                "msix_cap offset");
 _Static_assert(offsetof(struct boot_context, rp1_pci) == 200,
                "rp1_pci offset");
-_Static_assert(sizeof(struct boot_context) == 240, "boot context v4 ABI");
+_Static_assert(sizeof(struct boot_q8b_usb_info) == 8, "q8b usb info ABI");
+_Static_assert(offsetof(struct boot_q8b_usb_info, profile_id) == 0,
+               "q8b profile_id offset");
+_Static_assert(offsetof(struct boot_q8b_usb_info, reserved) == 4,
+               "q8b reserved offset");
+_Static_assert(offsetof(struct boot_context, q8b_usb) == 240,
+               "q8b_usb offset");
+_Static_assert(sizeof(struct boot_context) == 248, "boot context v5 ABI");
 
 int main(void)
 {
@@ -141,14 +154,20 @@ int main(void)
     if (boot_context_valid(&ctx) || boot_context_rp1_pci(&ctx) != NULL)
         return 1;
 
-    /* v4 with RP1 flag and full size is valid. */
-    ctx.version = BOOT_CONTEXT_VERSION_RP1_PCI;
-    ctx.size = sizeof(ctx);
-    ctx.rp1_pci.bar0_pci = UINT64_C(0x100000);
-    ctx.rp1_pci.bar0_cpu = UINT64_C(0x1f00100000);
-    ctx.rp1_pci.bar0_size = UINT64_C(0x4000);
-    ctx.rp1_pci.entries = 61u;
-    if (!boot_context_valid(&ctx) || boot_context_rp1_pci(&ctx) != &ctx.rp1_pci)
+    /* v4 with RP1 flag and v4 size via helper is valid. */
+    boot_context_init(&ctx);
+    struct boot_rp1_pci_info rp1 = {
+        .bar0_pci = UINT64_C(0x100000),
+        .bar0_cpu = UINT64_C(0x1f00100000),
+        .bar0_size = UINT64_C(0x4000),
+        .entries = 61u,
+    };
+    boot_context_set_rp1_pci(&ctx, &rp1);
+    if (ctx.version != BOOT_CONTEXT_VERSION_RP1_PCI ||
+        ctx.size != BOOT_CONTEXT_V4_SIZE ||
+        !boot_context_valid(&ctx) ||
+        boot_context_rp1_pci(&ctx) != &ctx.rp1_pci ||
+        boot_context_q8b_usb(&ctx) != NULL)
         return 1;
 
     /* v4 missing RP1 flag is invalid. */
@@ -160,6 +179,83 @@ int main(void)
     ctx.flags |= BOOT_CONTEXT_HAS_RP1_PCI;
     ctx.size = BOOT_CONTEXT_V3_SIZE;
     if (boot_context_valid(&ctx) || boot_context_rp1_pci(&ctx) != NULL)
+        return 1;
+
+    /* v4 with v5 size or Q8B flag is invalid (no mixed extensions). */
+    ctx.size = BOOT_CONTEXT_V5_SIZE;
+    if (boot_context_valid(&ctx) || boot_context_rp1_pci(&ctx) != NULL)
+        return 1;
+    ctx.size = BOOT_CONTEXT_V4_SIZE;
+    ctx.flags |= BOOT_CONTEXT_HAS_Q8B_USB;
+    if (boot_context_valid(&ctx) || boot_context_rp1_pci(&ctx) != NULL)
+        return 1;
+
+    /* q8b_context_wire_compat: valid v5/248 with ACPI + Q8B + boot_device. */
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE;
+    ctx.boot_device.partition_guid[0] = 0x42u;
+    ctx.boot_device.partition_number = 1u;
+    ctx.boot_device.partition_size_lba = 2048u;
+    ctx.boot_device.signature_type = 2u;
+    ctx.version = BOOT_CONTEXT_VERSION_Q8B_USB;
+    ctx.size = BOOT_CONTEXT_V5_SIZE;
+    ctx.flags |= BOOT_CONTEXT_HAS_Q8B_USB;
+    ctx.q8b_usb.profile_id = 1u;
+    ctx.q8b_usb.reserved = 0u;
+    if (!boot_context_valid(&ctx) ||
+        boot_context_q8b_usb(&ctx) != &ctx.q8b_usb ||
+        boot_context_rp1_pci(&ctx) != NULL)
+        return 1;
+
+    /* Reject bad size, zero profile_id, non-zero reserved, mixed RP1 flag,
+     * missing ACPI, missing/invalid boot_device. */
+    ctx.size = BOOT_CONTEXT_V4_SIZE;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.size = BOOT_CONTEXT_V5_SIZE;
+
+    ctx.q8b_usb.profile_id = 0u;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.q8b_usb.profile_id = 1u;
+
+    ctx.q8b_usb.reserved = 1u;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.q8b_usb.reserved = 0u;
+
+    ctx.flags |= BOOT_CONTEXT_HAS_RP1_PCI;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.flags &= ~BOOT_CONTEXT_HAS_RP1_PCI;
+
+    ctx.flags &= ~BOOT_CONTEXT_HAS_ACPI;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.flags |= BOOT_CONTEXT_HAS_ACPI;
+
+    ctx.flags &= ~BOOT_CONTEXT_HAS_BOOT_DEVICE;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.flags |= BOOT_CONTEXT_HAS_BOOT_DEVICE;
+
+    ctx.boot_device.signature_type = 1u;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.boot_device.signature_type = 2u;
+
+    ctx.boot_device.partition_number = 0u;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.boot_device.partition_number = 1u;
+
+    ctx.boot_device.partition_size_lba = 0u;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
+        return 1;
+    ctx.boot_device.partition_size_lba = 2048u;
+
+    ctx.boot_device.partition_guid[0] = 0u;
+    if (boot_context_valid(&ctx) || boot_context_q8b_usb(&ctx) != NULL)
         return 1;
 
     puts("bootinfo ABI: PASS");
