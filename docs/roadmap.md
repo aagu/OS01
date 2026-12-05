@@ -43,13 +43,12 @@
 
 ### aarch64 网络栈接入
 
-首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。lwIP 构建与 virtio-net MMIO 可并行推进，网卡双向收发是关键路径。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
+首期目标是在 QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 的等价验收。**1A（接入 lwIP 构建）已于 2026-12-05 闭环**，网卡双向收发仍是关键路径。首期通过 virtio-mmio 接入，独立于 PCIe 二期。技术底账见 [架构文档](arch.md#缺口-1网络栈接入os01_has_net-01)。
 
 | 任务 | 前置 | 剩余范围与验收 |
 |------|------|----------------|
-| **1A. 接入 lwIP 构建** | aarch64 profile | 启用 `ARCH_ENABLE_LWIP`，将 `kernel/net/`、`syscall/sys_net.c` 和 `ipc/mbox.c` 纳入网络构建，处理端口头文件的 `SSIZE_MAX` 重定义。产品内核完整编译链接，关闭网络的自测变体仍可构建。 |
 | **1B. 实现 virtio-net MMIO** | 现有 DTB slot、MMIO 映射与 GIC | 复用 virtio-blk 的 MMIO 接入基础，补齐 MAC、RX/TX 队列、DMA 与内存屏障、失败回收和 `net_device` 注册。先用轮询验证双向收发，再接 GIC SPI、中断确认与 tcpip 唤醒。若首期只支持 modern MMIO，QEMU 显式设置 `virtio-mmio.force-legacy=off`。验收网卡与 virtio 根盘共存，以及缺网卡时正常启动。 |
-| **2. 接通启动与 socket ABI** | 1A、1B | 通过子系统注册在 `boot_services_prepare()` 前发布网卡。产品内核打开 `OS01_HAS_NET`，开放 13 项网络 syscall，保留精简自测变体的 syscall 契约。验收 `init` 仍为 PID 1、tcpip 线程和网卡接口上线，以及 socket 的读写、关闭、`fcntl(O_NONBLOCK)` 和 `poll` 行为。 |
+| **2. 接通启动与 socket ABI** | 1B（1A 已闭环） | 通过子系统注册在 `boot_services_prepare()` 前发布网卡。产品内核打开 `OS01_HAS_NET`，开放 13 项网络 syscall，保留精简自测变体的 syscall 契约。验收 `init` 仍为 PID 1、tcpip 线程和网卡接口上线，以及 socket 的读写、关闭、`fcntl(O_NONBLOCK)` 和 `poll` 行为。 |
 | **3. 移植网络 E2E** | 2 | 使用 aarch64 UEFI/DTB、可写隔离镜像、`virtio-net-device`、DHCP `10.0.2.20` 和入站 `hostfwd`，复用 `/bin/nettest` 与宿主测试服务。先跑通单核全部 11 项，再重复验证双核阻塞 `poll`、`accept` 和信号打断。 |
 
 后续验收按交付范围推进。SSH 需要把 Dropbear 装入 aarch64 产品镜像、配置 `inittab` 自启和 QEMU 端口转发，并验证实际登录。RPi5 和 Dragon Q8B 真机联网分别需要对应的网卡驱动及 IRQ、DMA 验证。
@@ -165,6 +164,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **aarch64 网络栈 1A · 接入 lwIP 构建**（产品内核纳入 `kernel/net/` + `ipc/mbox.c` + `syscall/sys_net.c` 与 45 个 lwIP 对象；端口头 `SSIZE_MAX` 宏重定义消除；自测变体仍关闭网络；`OS01_HAS_NET` 仍为 0） | 12-05 | [changelog](changelog.md#2026-12-05) · [arch](arch.md#缺口-1网络栈接入os01_has_net-01) |
 | **RSS 1 + RSS 2 闭环**（`mm` 驻留字节记账 + `/proc/<pid>/status` 可选 `VmRSS` + monitor 进程内存列；宿主契约 + 双架构 QEMU/systest 差值覆盖） | 12-04 ~ 12-05 | [changelog](changelog.md#2026-12-05) · [memory](memory/memory.md#rss-记账与进程内存列2026-12-04--2026-12-05-闭环) |
 | **动态链接器 T4 aarch64 对齐闭环**（aarch64 `PT_INTERP` 装载 + `libc.so` / `ld.so` 随镜像发布 + T1/T2/T3/T3B systest 夹具跑通 QEMU E2E；标准用户程序改动态链接 `libc.so`） | 12-05 | [changelog](changelog.md#2026-12-05) · [syscall](syscall/syscall.md#动态链接器t1t2t3t4-已闭环双架构) |
 | **Dropbear SSH 运行选项**（`SSH=on/off` 端口转发 + 随镜像自启 + 本地开发密钥生成） | 12-04 | [changelog](changelog.md#2026-12-04) |

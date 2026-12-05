@@ -86,7 +86,16 @@ typedef uintptr_t mem_ptr_t;
 #define X64_F  "llx"
 // Define SSIZE_MAX so lwIP arch.h takes the #ifdef SSIZE_MAX path
 // (no-ops when LWIP_NO_UNISTD_H=1) instead of typedef'ing ssize_t.
-#define SSIZE_MAX 0x7FFFFFFFFFFFFFFFULL
+//
+// 2026-12-05（aarch64 网络栈接入 1A）：aarch64 的头搜索路径直接
+// `-I ../libc/include`（kernel/Makefile），lwIP arch.h 的 <limits.h> 取到
+// libc/include/limits.h 的 `SSIZE_MAX __PTRDIFF_MAX__`；这里若再无条件
+// 定义另一 token 序列的值就是宏重定义。改为与 libc 同一 token 序列
+// （两架构 LP64 下值同为 0x7FFFFFFFFFFFFFFF，语义不变）并加 #ifndef 守卫：
+// limits.h 先到则不重复定义，cc.h 先到则后续同值重定义无诊断。
+#ifndef SSIZE_MAX
+#define SSIZE_MAX __PTRDIFF_MAX__
+#endif
 // Provide ssize_t ourselves since we blocked all OS headers.
 typedef long ssize_t;
 #ifndef BYTE_ORDER

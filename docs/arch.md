@@ -193,21 +193,21 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 > （`kernel/syscall/dispatch.c`）+ 驱动/设备注册面 + userland 应用与 E2E 套件的全量对比。
 > 差距呈「外设与生态 > syscall > 执行体细节」梯度：执行体核心（fork/exec/信号/SMP 用户调度）已收口。
 
-### 能力门现状（2026-11-29 复核）
+### 能力门现状（2026-11-29 复核，2026-12-05 更新 `OS01_HAS_NET` 行）
 
 | 门 | x86_64 | aarch64 | 说明 |
 |----|--------|---------|------|
 | `OS01_HAS_VFS` | 1 | 1 | 2026-11-18 起架构中立 fs 栈接入 aarch64 产品内核 |
 | `OS01_HAS_USERSPACE` | 1 | 1 | 2026-11-19 起 aarch64 产品用户态 |
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
-| `OS01_HAS_NET` | 1 | **0** | aarch64 不编译 lwIP（`kernel/arch/aarch64/make.config:46` `ARCH_ENABLE_LWIP = 0`；x86 同文件 `:46` = 1） |
+| `OS01_HAS_NET` | 1 | **0** | **1A 已闭环（2026-12-05）**：aarch64 **产品内核**已纳入 lwIP 构建（`kernel/arch/aarch64/make.config:50` `ARCH_ENABLE_LWIP = $(if $(strip $(KERNEL_SELFTEST)),0,1)` + `kernel/Makefile:229-236` 网络源表），自测变体仍不编译 lwIP。门保持 0：socket fd 路径与 13 项网络 syscall 属任务 2 |
 | `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs_register_all()`（`kernel/core/main.c:131-133`）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
 
 ### 缺口 1：网络栈接入（`OS01_HAS_NET` 0→1）
 
 三段：
 
-1. **lwIP 纳入 aarch64 profile 构建**——现 aarch64 不编译 lwIP（`kernel/arch/aarch64/make.config:46`）。
+1. **lwIP 纳入 aarch64 profile 构建——✅ 1A 已闭环（2026-12-05）**：产品内核纳入 `kernel/net/{device,lwip,lwip_sys_arch,net,socket,sys_arch}.c`、`ipc/mbox.c`、`syscall/sys_net.c` 与 45 个 lwIP 对象（`kernel/arch/aarch64/make.config:50` + `kernel/Makefile:229-236`）；`KERNEL_SELFTEST=1` 变体仍关闭网络（`ARCH_ENABLE_LWIP=0`，无 `net/` 对象、无 lwIP 符号）。端口头 `kernel/include/net/arch/cc.h:96-98` 的 `SSIZE_MAX` 改为 `#ifndef` 守卫 + `__PTRDIFF_MAX__`，消除与 `libc/include/limits.h:35` 的宏重定义（两架构 LP64 下值同为 `0x7FFFFFFFFFFFFFFF`）。网卡驱动不在此列，见下条。
 2. **virtio-net 传输层**——现驱动是 x86 PCI legacy IO-port 传输（`kernel/driver/virtio-net.c:1-4`，内联 `inl/outl`）；aarch64 需参照 virtio-blk-mmio（`kernel/driver/virtio_blk.c` + `kernel/include/arch/virtio_mmio.h`）实现 MMIO transport，或先抽公共 virtio 设备核心再两架构分接。
 3. **翻门解锁** `kernel/fs/file.c` 的 4 处 FD_SOCKET 块（`#if OS01_HAS_NET`：`:31-44` / `:182-183` / `:946-947` / `:1294-1295`）并解除 13 项 socket syscall 隐藏（`kernel/syscall/dispatch.c:140-152`）。
    `kernel/fs/poll.c:328-350` 的 FD_SOCKET 分支**无编译门**，仅因 socket syscall 隐藏而运行时不可达，无需翻门。
