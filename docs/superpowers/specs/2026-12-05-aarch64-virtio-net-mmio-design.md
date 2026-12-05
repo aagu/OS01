@@ -1,6 +1,6 @@
 # AArch64 virtio-net MMIO 接入（roadmap P2「aarch64 网络栈接入」1B）设计方案
 
-**状态**：v2（已按评审意见修订，待审阅后进入实施计划）
+**状态**：v3（已按第二轮评审意见修订，待审阅后进入实施计划）
 **日期**：2026-12-05
 **适用架构与目标仓库**：AArch64（`/home/aagu/OS01`，OS01 内核）；x86_64 仅承担编译覆盖，不改变运行期行为
 **关联文档**：[roadmap 1B](../../roadmap.md#aarch64-网络栈接入) · [arch.md 缺口 1](../../arch.md#缺口-1网络栈接入os01_has_net-01) · [subsys 注册规范](../../subsys/subsys.md)
@@ -12,11 +12,22 @@
 | # | 评审意见 | v2 落地位置 | 处置 |
 |---|---|---|---|
 | P1-1 | `-M virt,virtio-mmio.force-legacy=off` 在本机 QEMU 11.1.4 报 `Property 'virt-11.1-machine.virtio-mmio' not found` | §2.6、§5.1、§6 | 改用独立的 `-global virtio-mmio.force-legacy=off`（已实测可启动） |
-| P1-2 | modern 报文头恒为 12 字节（含 `num_buffers`）；v1 §3.4 探测步骤 3 的 `want_hi` 误传位序号 32 | §1.2、§2.2、§3.2、§3.4 | 头结构 / TX 长度 / RX 偏移与长度校验统一 12 字节；TX 写 `num_buffers = 1`、RX 校验 `== 1`；`want_hi = VIRTIO_F_VERSION_1_WORD` |
+| P1-2 | modern 报文头恒为 12 字节（含 `num_buffers`）；v1 §3.4 探测步骤 3 的 `want_hi` 误传位序号 32 | §1.2、§2.2、§3.2、§3.4 | 头结构 / TX 长度 / RX 偏移与长度校验统一 12 字节；`want_hi = VIRTIO_F_VERSION_1_WORD`。TX 的 `num_buffers` 取值见 §0.1 第 2 条（v2 误写为 1，v3 更正为 0） |
 | P1-3 | 失败矩阵先释放环/缓冲/实例再复位设备 | §1.3、§3.2、§3.4、§4、§6 | 停止提交 → 屏蔽并同步已持有 IRQ → 写 `status=0` 并限时等读回 0 → 确认后才释放；超时保留设备可能访问的内存、实例退出服务（1B 自行处置） |
 | P1-4 | split virtqueue 提交/回收规则缺失 | §3.2、§3.4 | 写 `avail->ring` → 屏障 → 发布 `idx` → notify；RX 回补写当前可用环槽；TX 按 `used_elem.id` 回收；队列尺寸取 2 的幂 |
 | P2-1 | GIC handler 的 `param` 只带实例指针，回调存储与所有权不明 | §2.4、§3.3、§3.4 | 门面自建 INTID→通用回调表（含在途同步与所有权位）；仅注销自己取得的 handler；驱动 `irq_owned` + 回滚顺序 |
 | P2-2 | 任务 2 翻开 `OS01_HAS_NET` 后 `net_device_init()` 的 `memset` 可能清掉已注册网卡 | §3.4、§3.6、§5.2、§6 | `register_subsys_deps(..., requires={"device-boot"})` + 启动日志顺序断言；「lwIP 启动仍能看到 MMIO 网卡」列为任务 2 阻塞验收项（1B 不翻 `OS01_HAS_NET`，无法自证） |
+
+### 0.1 修订记录（v2 → v3）
+
+| # | 评审意见 | v3 落地位置 | 处置 |
+|---|---|---|---|
+| P1-1 | `s_irq_lock` 零初始化等于「已加锁」（aarch64 `spinlock_T` 以 1 表示解锁，见 `kernel/include/arch/aarch64/spinlock.h:35-55`），首次 `spin_lock_irqsave()` 会在关中断状态下死等；实例 `tx_lock` 也未显式初始化 | §3.3、§3.4 | `s_irq_lock` 静态初始化为 `{ 1UL }`；探测时在发布实例前显式 `spin_init()` 三个锁（`tx_lock` / `rx_lock` / `op_lock`） |
+| P1-2 | modern 头仍为 12 字节，但 TX 的 `num_buffers` 必须写 0（Virtio §5.1.6.2.1） | §0、§2.2、§3.4 | TX 写 `num_buffers = 0`；只有 RX 才校验设备写入的值 `== 1`。v2 引用的是设备侧（tun）证据，方向用反了，此处更正 |
+| P1-3 | 启动日志顺序：`net: registered eth0` 在子系统 init 内打印，框架在 init 返回后才打 `... ok`（`kernel/subsys/subsys.c:358-370`） | §3.6、§5.2 | 断言改为 `device-boot ... ok` → `net: registered eth0` → `virtio-net-mmio ... ok` |
+| P2-1 | 裸写 `stopped = true` 挡不住已通过检查的在途 `xmit`/`poll_rx`；teardown 返回 `void` 无法把复位超时传给 `stop()`；`poll_rx` 返回 `unsigned`，不能返回 `-ENODEV` | §3.4、§4 | 增加 op 闸门（`stopping` + `active_ops`）与排空；`teardown()` 返回 `int`（0 / `-ETIMEDOUT`），`stop()` 据此返回 `DEVICE_UNSAFE`；`poll_rx` 在闸门关闭时返回 0 帧 |
+| P2-2 | `in_flight` 从 trampoline 入口才开始计数；另一 CPU 已从 GIC 表取到旧 `(fn, param)` 但尚未进入 trampoline 时，release 会看到 0 并回收槽位，同一 INTID 随即重注册就可能让旧派发调到新回调 | §2.4、§3.3 | 引入单调递增、**从不复用**的代次（generation）令牌：trampoline 同时校验 `gen`/`intid`/`live`，不匹配直接丢弃；注册、释放与「使能失败回滚」都遵守同一约束 |
+| P2-3 | 共享 API 只有 32 位访问；MAC/STATUS 读取与 IRQ ACK 契约不完整 | §3.2、§3.4 | 补 `read8`/`read16`/`config_generation`；MAC 用 8 位读、STATUS 用 2 字节对齐读，并用 `ConfigGeneration` 前后比对重试；handler 只 ack 已定义位（`0x3`），未定义位忽略并限频告警 |
 
 ---
 
@@ -70,7 +81,11 @@
 - `kernel/driver/virtio-net.c` 走 **PCI legacy IO-port** 传输（`inl/outl`，:31-38），`virtio_net_setup_hw()`（:93-174）演示了 reset → ACKNOWLEDGE/DRIVER → 特性协商（要求 `VIRTIO_NET_F_MAC`，可选 `VIRTIO_NET_F_STATUS`）→ 建 RX(0)/TX(1) 队列 → 预填 RX 缓冲 → `DRIVER_OK` → 读 MAC → notify 的完整顺序。
 - `net_device_ops` 四回调形状（:242-331）：`poll_rx` 从 `used` 环取帧、剥报文头、`pbuf_alloc(PBUF_RAW,…,PBUF_POOL)` + `pbuf_take` 后 `net_receive(dev, p)`，再回收描述符并在 `count > 0` 时 notify RX；`xmit` 在 `tx_lock` 下先回收已用描述符、分配一页、前置报文头、`pbuf_copy_partial` 拷载荷、`arch_wmb()` 后推进 `avail->idx` 并 notify TX；`get_link` / `stop`（`stop` 写 `status=0` 并在复位失败时 `device_quarantine`）。
 - 中断（:334-344、:430-447）：handler 只做「读 ISR → `sys_mbox_wake()`」，重活留给 tcpip 线程；注册失败则 `NIC_POLL`。
-- **头长度口径（v2 修正）**：x86 驱动走 legacy PCI，`virtio_net_hdr_t` 为 **10 字节**（`kernel/include/driver/virtio-net.h:104-116`，`VIRTIO_NET_HDR_SIZE 10`）。**modern virtio（`VIRTIO_F_VERSION_1`）恒使用 12 字节 `struct virtio_net_hdr_mrg_rxbuf`（`flags/gso_type/hdr_len/gso_size/csum_start/csum_offset` + `num_buffers`），与是否协商 `MRG_RXBUF` 无关**；规范（v1.1/v1.2 §5.1.6）要求未协商 `MRG_RXBUF` 时 `num_buffers` 必须为 1。证据：passt-dev 2026-03 线程「vu_common: Always set num_buffers in virtio-net header」（明确 modern 恒 12 字节并引用规范原文）、QEMU 修复 `c17ad4b11`「virtio-net: Fix num_buffers for version 1」、Linux `tun_vnet_hdr_from_skb()` 在 modern 路径写 `hdr->num_buffers = 1`。**本驱动按 12 字节构造 TX 头、剥离 RX 头**；10 字节是 legacy 专用口径。
+- **头长度口径**：x86 驱动走 legacy PCI，`virtio_net_hdr_t` 为 **10 字节**（`kernel/include/driver/virtio-net.h:104-116`，`VIRTIO_NET_HDR_SIZE 10`）。**modern virtio（`VIRTIO_F_VERSION_1`）恒使用 12 字节 `struct virtio_net_hdr_mrg_rxbuf`（`flags/gso_type/hdr_len/gso_size/csum_start/csum_offset` + `num_buffers`），与是否协商 `MRG_RXBUF` 无关**。**本驱动按 12 字节构造 TX 头、剥离 RX 头**；10 字节是 legacy 专用口径。
+- **`num_buffers` 的方向性（v3 更正）**：
+  - **TX（驱动写）**：规范 Packet Transmission 要求「`num_buffers` is set to zero. This field is unused on transmitted packets.」，驱动规范性条款为「The driver MUST set `num_buffers` to zero」。**驱动在 TX 头里写 0**。
+  - **RX（设备写）**：未协商 `MRG_RXBUF` 时设备「MUST set `num_buffers` to 1」，驱动据此校验 `== 1`，否则丢帧。
+  - v2 曾用 Linux `tun_vnet_hdr_from_skb()` 写 1 作为证据——那是**设备侧**（tun 朝 guest 写头，即 guest 的 RX 方向），不适用于驱动 TX，v3 已更正。证据：virtio-spec `device-types/net/description.tex`（Packet Transmission）、passt-dev 2026-03 线程、QEMU 修复 `c17ad4b11`「virtio-net: Fix num_buffers for version 1」。
 
 ### 2.3 net_device 契约与 lwIP 适配层
 
@@ -84,6 +99,7 @@
 
 - GIC handler 注册：`gic_register_handler(intid, fn, param, name)`（`kernel/include/arch/aarch64/gic.h:132-135`，成功 0 / 越界 -1 / 该 INTID 已被占用 -2）、`gic_unregister_handler()`（成功 0 / 未注册 -3）、`gic_get_handler()`；SPI 使能 `gic_irq_configure(intid, enable, prio, targets)` / `gic_irq_configure_cpu(intid, enable, prio, cpu)`（:144-145，实现 `kernel/arch/aarch64/intr/gic.c:151-164` → `gic_driver.c:551-608`）。handler 签名 `void (*)(uint32_t intid, uint64_t param, pt_regs_t *regs)`（:17）。
 - **屏蔽与所有权语义（v2 新增核实）**：`gic_irq_configure(_cpu)(intid, false, …)` 写 `GICD_ICENABLER` 停止递送（v3 SPI 走 `gicv3_spi_config` 的 ICENABLER 分支），**但屏蔽不等于同步**：已 ack 的 handler 可能仍在其它 CPU 上执行。handler 表 `handlers[intid]` 是**全局按 INTID 索引**（`gic_driver.c:820-870`），`param` 只是 64 位标量——门面必须自建 INTID→通用回调表；且**只有 `gic_register_handler` 返回 0 的路径才允许 `gic_unregister_handler`**，否则会卸掉别的设备的处理程序（`gic_unregister_handler` 成功即清 `fn`，不校验调用者身份）。
+- **派发窗口（v3 新增核实）**：`gic_dev_dispatch()` 先 `gic_get_handler(intid, &param)` 取 `(fn, param)`，再调用 `fn(intid, param, regs)`（`gic_driver.c:891`）。两者之间存在窗口：另一 CPU 可能已取到旧 `(fn, param)` 但尚未进入 trampoline，此时 `in_flight` 仍为 0，`release` 会误判已排空并回收槽位；若同一 INTID 随即重注册，旧派发就可能调到新回调。§3.3 用永不复用的代次令牌关闭该窗口。
 - 既有 SPI 挂载范例：`kernel/arch/aarch64/platform/console.c:255-278`（PL011 RX）——`gic_register_handler` + `gic_irq_configure_cpu(intid, true, 0x00, 0u)`，失败即降级为轮询并 `log_warn`；`gic.c` 里的 `unregister_irq()` 用 `gic_irq_configure(gsi, false, 0x00, 0x00)` 做屏蔽。
 - 唤醒 tcpip 线程的入口是 `sys_mbox_wake()`（`kernel/include/ipc/mbox.h`，实现 `kernel/ipc/mbox.c` → `kernel/net/sys_arch.c`），在 `tcpip_init()` 之前调用是安全 no-op。
 - aarch64 内核日志实现仅支持 `%s/%u/%d/%lu/%lx/%lX/%p`（见 PCIe spec §2.1 第 3 条），**格式化 MAC 时不要用 `%02x`**，逐字节手工拼或用 `%x`。
@@ -164,6 +180,7 @@
 #define VMMIO_QUEUE_USED_LOW      0x0a0
 #define VMMIO_QUEUE_USED_HIGH     0x0a4
 #define VMMIO_CONFIG              0x100
+#define VMMIO_CONFIG_GENERATION   0x0fc
 
 #define VIRTIO_S_ACKNOWLEDGE 1u
 #define VIRTIO_S_DRIVER      2u
@@ -194,6 +211,12 @@ struct virtio_mmio_ring {
 
 uint32_t virtio_mmio_read32(const struct virtio_mmio_dev *d, uint32_t off);
 void     virtio_mmio_write32(struct virtio_mmio_dev *d, uint32_t off, uint32_t v);
+
+/* 配置空间按字节对齐访问（规范：Config 空间 "is accessed with byte alignment"）：
+ * MAC 用 8 位读、status 用 2 字节对齐读；不得用 32 位读覆盖多个字段。 */
+uint8_t  virtio_mmio_read8(const struct virtio_mmio_dev *d, uint32_t off);
+uint16_t virtio_mmio_read16(const struct virtio_mmio_dev *d, uint32_t off);  /* off 须 2 字节对齐 */
+uint32_t virtio_mmio_config_generation(const struct virtio_mmio_dev *d);      /* VMMIO_CONFIG_GENERATION */
 void     virtio_mmio_write_status(struct virtio_mmio_dev *d, uint32_t status);
 uint32_t virtio_mmio_read_status(const struct virtio_mmio_dev *d);
 
@@ -225,7 +248,15 @@ int  virtio_mmio_queue_setup_legacy(struct virtio_mmio_dev *d, uint16_t qidx,
                                     uint16_t min_size);
 void virtio_mmio_ring_free(struct virtio_mmio_ring *r);   /* 释放环页并清零 */
 void virtio_mmio_queue_notify(struct virtio_mmio_dev *d, uint16_t qidx);
+/* 中断位：bit 0 = Used Buffer Notification，bit 1 = Configuration Change Notification。
+ * 规范（MMIO 驱动规范性条款）要求：驱动 MUST ignore undefined bits in InterruptStatus，
+ * 写 InterruptACK 时 MUST NOT set any of the undefined bits。 */
+#define VMMIO_ISR_USED_BUFFER   (1u << 0)
+#define VMMIO_ISR_CONFIG_CHANGE (1u << 1)
+#define VMMIO_ISR_KNOWN_MASK    (VMMIO_ISR_USED_BUFFER | VMMIO_ISR_CONFIG_CHANGE)
+
 uint32_t virtio_mmio_irq_status(struct virtio_mmio_dev *d);
+/* 内部先 status &= VMMIO_ISR_KNOWN_MASK，绝不把原始整字写回 InterruptACK。 */
 void     virtio_mmio_irq_ack(struct virtio_mmio_dev *d, uint32_t status);
 
 /* vring 访问助手（现有 vring_store16 / vring_load32 / vring_load64 提升为公共内联，
@@ -250,6 +281,7 @@ static inline uint64_t vring_load64(const volatile void *p);
 - `virtio_blk.c` 保留自己的 `struct virtio_blk_dev`（含 hdr/status 页与 `legacy_pages`）、日志文案、容量读取、`block_device_register` 顺序、超时上限 `VIRTIO_BLK_POLL_LIMIT`、3 描述符链布局与既有失败处置（失败路径只 `free(d)`、不等 `status` 读回 0）——**1B 不改这些既有行为**，只把寄存器读写、环分配/释放、队列建立、notify/ack 换成共享调用。
 - blk 的 `want_size = 64`（2 的幂）、`min_size = 3`。QEMU 的 `QUEUE_NUM_MAX` 是 2 的幂，故取 2 的幂后实际队列深度不变；仅当设备报非 2 的幂且 < 4 时，blk 会从「接受 3」变成 `-ENODEV`（QEMU 不出现该情形，记入 §6）。
 - blk 是否改用 `virtio_mmio_reset()` 的限时等待（修掉既有「不等读回 0」与失败路径环页泄漏）留作后续项，不在 1B 范围。
+- **唯一有意的寄存器写差异**：blk 原来把 `INTERRUPT_STATUS` 整字写回 `INTERRUPT_ACK`，改用共享 `virtio_mmio_irq_ack()` 后只写已定义位（`0x3`）。规范要求设备「Bits which do not represent events which took place MUST be zero」，QEMU 只置 bit 0/1，因此在 QEMU 上写入值不变；这是修掉既有违反规范之处，记入 §6。
 
 ### 3.3 门面 IRQ 钩子 `<arch/virtio_mmio.h>`
 
@@ -278,23 +310,40 @@ struct aarch64_virtio_mmio_irq_entry {
     bool                     owned;       /* 已成功 gic_register_handler —— 只有它为真才允许注销 */
     bool                     live;        /* 回调仍可被调用（release 里先清） */
     uint32_t                 intid;
+    uint32_t                 gen;         /* 本次注册的代次；0 = 槽位空闲 */
     arch_virtio_mmio_irq_fn  fn;
     uint64_t                 param;
     volatile uint32_t        in_flight;   /* trampoline 正在执行的次数 */
 };
 static struct aarch64_virtio_mmio_irq_entry s_irq[AARCH64_VIRTIO_MMIO_MAX_IRQS];
-static spinlock_T s_irq_lock;
+
+/* aarch64 的 spinlock_T 以 1 表示解锁（kernel/include/arch/aarch64/spinlock.h:35-55）：
+ * 零初始化的静态变量等于「已加锁」，首次 spin_lock_irqsave() 会在关中断状态下死等，
+ * 所以必须静态初始化为 1（或在首次使用前 spin_init()）。 */
+static spinlock_T s_irq_lock = { 1UL };
+
+/* 代次计数器：单调递增、从不复用，用于识别「GIC 表已取到旧 (fn, param)、
+ * 但尚未进入 trampoline」的陈旧派发（见 §2.4 与本节要点）。 */
+static uint32_t s_irq_gen = 1u;
+
+#define AARCH64_VIRTIO_MMIO_IRQ_TOKEN(slot, gen) (((uint64_t)(gen) << 8) | (uint64_t)(slot))
 
 /* gic_handler_fn(intid, param, regs) → arch_virtio_mmio_irq_fn(param)。
  * param 传的是**表槽下标**，trampoline 按下标取回 intid/fn/param 并二次校验。 */
 static void aarch64_virtio_mmio_trampoline(uint32_t intid, uint64_t param, pt_regs_t *regs)
 {
     (void)regs;
-    uint32_t slot = (uint32_t)param;
+    uint32_t slot = (uint32_t)(param & 0xffu);
+    uint32_t gen  = (uint32_t)(param >> 8);
     if (slot >= AARCH64_VIRTIO_MMIO_MAX_IRQS) return;
     struct aarch64_virtio_mmio_irq_entry *e = &s_irq[slot];
+
     __atomic_fetch_add(&e->in_flight, 1u, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&e->live, __ATOMIC_SEQ_CST) && e->intid == intid && e->fn)
+    /* 三重校验：代次（识别陈旧派发）+ live + intid。
+     * gen 由 request 在填好 fn/param 之后才发布且从不复用，
+     * 因此通过 gen 校验即保证读到的 fn/param 属于本次注册。 */
+    if (gen != 0u && __atomic_load_n(&e->gen, __ATOMIC_SEQ_CST) == gen &&
+        __atomic_load_n(&e->live, __ATOMIC_SEQ_CST) && e->intid == intid && e->fn)
         e->fn(e->param);
     __atomic_fetch_sub(&e->in_flight, 1u, __ATOMIC_SEQ_CST);
 }
@@ -314,13 +363,18 @@ int arch_virtio_mmio_irq_request(uint32_t intid, arch_virtio_mmio_irq_fn fn, uin
     if (slot < 0) { spin_unlock_irqrestore(&s_irq_lock, flags); return -ENOSPC; }
 
     struct aarch64_virtio_mmio_irq_entry *e = &s_irq[slot];
+    uint32_t gen = ++s_irq_gen;            /* 单调递增，永不复用 */
+    if (gen == 0u) gen = ++s_irq_gen;      /* 跳过回绕值 0（0 表示槽位空闲） */
     e->intid = intid; e->fn = fn; e->param = param; e->in_flight = 0u;
+    __atomic_store_n(&e->gen, gen, __ATOMIC_SEQ_CST);   /* 先发布代次，再让 handler 可见 */
     __atomic_store_n(&e->live, true, __ATOMIC_SEQ_CST);
 
-    int rc = gic_register_handler(intid, aarch64_virtio_mmio_trampoline, (uint64_t)slot, "virtio-net-mmio");
+    int rc = gic_register_handler(intid, aarch64_virtio_mmio_trampoline,
+                                  AARCH64_VIRTIO_MMIO_IRQ_TOKEN(slot, gen), "virtio-net-mmio");
     if (rc != 0) {
         /* -1 越界 / -2 该 INTID 已被他人占用：绝不能注销别人的 handler，只清本表项 */
         __atomic_store_n(&e->live, false, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&e->gen, 0u, __ATOMIC_SEQ_CST);
         e->fn = NULL; e->param = 0; e->intid = 0;
         spin_unlock_irqrestore(&s_irq_lock, flags);
         return (rc == -2) ? -EBUSY : -EINVAL;
@@ -328,9 +382,10 @@ int arch_virtio_mmio_irq_request(uint32_t intid, arch_virtio_mmio_irq_fn fn, uin
     e->owned = true;                       /* 自此以后才允许注销 */
 
     rc = gic_irq_configure_cpu(intid, true, 0x00, 0u);
-    if (rc != 0) {                         /* 使能失败：回滚我们刚取得的 handler */
+    if (rc != 0) {                         /* 使能失败：回滚我们刚取得的 handler（遵守同一约束） */
         __atomic_store_n(&e->live, false, __ATOMIC_SEQ_CST);
         (void)gic_unregister_handler(intid);
+        __atomic_store_n(&e->gen, 0u, __ATOMIC_SEQ_CST);   /* 让任何陈旧派发失效 */
         e->owned = false; e->fn = NULL; e->param = 0; e->intid = 0;
         spin_unlock_irqrestore(&s_irq_lock, flags);
         return -ENODEV;
@@ -357,6 +412,9 @@ void arch_virtio_mmio_irq_release(uint32_t intid)
     while (__atomic_load_n(&e->in_flight, __ATOMIC_SEQ_CST) != 0u) arch_cpu_pause();
     /* 4) 只有已取得所有权才注销 */
     (void)gic_unregister_handler(intid);
+    /* 5) 作废代次：此后任何携带旧令牌的陈旧派发（无论是否已进入 trampoline）都无法通过
+     *    gen 校验；即使同一槽位/同一 INTID 立即重注册，旧派发也不会调到新回调。 */
+    __atomic_store_n(&e->gen, 0u, __ATOMIC_SEQ_CST);
     e->owned = false; e->fn = NULL; e->param = 0; e->intid = 0;
     spin_unlock_irqrestore(&s_irq_lock, flags);
 }
@@ -368,6 +426,9 @@ void arch_virtio_mmio_irq_release(uint32_t intid)
 - **启用失败回滚**：使能失败时注销本门面刚取得的 handler 并清表项，返回 `-ENODEV`；驱动退回轮询。
 - **屏蔽 ≠ 同步**：`ICENABLER` 只阻止新递送，已 ack 的 handler 可能仍在别的 CPU 上跑，所以必须等 `in_flight` 归零后才能让驱动释放实例内存。
 - trampoline 不取 `s_irq_lock`，因此 `release` 在持锁状态下自旋等待不会与 handler 死锁。
+- **代次令牌（v3 新增）**：`gic_dev_dispatch()` 先 `gic_get_handler(intid, &param)` 再调用 `fn(intid, param, regs)`（`gic_driver.c:891`），存在「已取到旧 `(fn, param)`、尚未进入 trampoline」的窗口，`in_flight` 覆盖不到它。代次令牌关闭该窗口：旧令牌的 `gen` 与当前表项不符即丢弃；`gen` 永不复用，同一槽位/同一 INTID 立即重注册也安全。「使能失败回滚」与 `release` 同样把 `gen` 置 0。
+- **锁初始化（v3 新增）**：`s_irq_lock` 静态初始化为 `{ 1UL }`（1 = 解锁）；驱动实例侧的锁在发布实例前显式 `spin_init()`（§3.4）。
+- **注册/释放串行化**：`request`/`release` 全程持 `s_irq_lock`；`release` 只在进程/探测上下文调用（会自旋等待在途回调）。
 
 ### 3.4 `kernel/driver/virtio_net_mmio.c`（新驱动）
 
@@ -384,7 +445,11 @@ struct virtio_net_mmio_instance {
     uint32_t                intid;
     bool                    irq_owned;        /* 仅 arch_virtio_mmio_irq_request() 返回 0 后置位 */
     enum nic_irq_mode       irq_mode;         /* NIC_POLL / NIC_INTX */
-    spinlock_T              tx_lock;
+    spinlock_T              tx_lock;          /* TX 环 + tx_buf[] */
+    spinlock_T              rx_lock;          /* RX 环 + rx_buf[] + 回补 */
+    spinlock_T              op_lock;          /* op 闸门：stopping + active_ops */
+    uint32_t                active_ops;       /* 已进入闸门、尚未退出的 xmit/poll_rx 数 */
+    bool                    stopping;         /* 闸门已关闭：新的 op 直接返回 */
     /* RX：descriptor i ↔ rx_buf[i] 一一对应；回补时把 used 给的 id 写回当前可用环槽 */
     uint64_t                rx_buf_pa[VIRTIO_NET_MMIO_VQ_SIZE];
     uint8_t                *rx_buf_va[VIRTIO_NET_MMIO_VQ_SIZE];
@@ -397,7 +462,8 @@ struct virtio_net_mmio_instance {
     volatile uint32_t       irq_count;        /* 诊断计数 */
     uint32_t                rx_dropped, rx_bad_id, tx_bad_id;
     bool                    warned_bad_id;    /* 越界 id 每实例只 log_warn 一次 */
-    bool                    ready, stopped, retired;
+    bool                    warned_undef_isr; /* 未定义中断位每实例只 log_warn 一次 */
+    bool                    ready, retired;   /* 「停止」语义由 stopping 闸门承担 */
 };
 ```
 
@@ -410,6 +476,7 @@ struct virtio_net_mmio_instance {
 #define VIRTIO_NET_MMIO_HDR_SIZE         12u        /* modern virtio_net_hdr_mrg_rxbuf */
 #define VIRTIO_NET_MMIO_MAX_FRAME        1600u      /* 与 x86 驱动同口径的收包上限 */
 #define VIRTIO_NET_MMIO_RESET_SPIN_LIMIT 1000000u   /* 等 status 读回 0 的上限 */
+#define VIRTIO_NET_MMIO_CFG_RETRIES      4u         /* ConfigGeneration 前后比对的重试上限 */
 #define VIRTIO_ID_NET                    1u
 #define VIRTIO_NET_F_MAC                 (1u << 5)  /* word 0 */
 #define VIRTIO_NET_F_STATUS              (1u << 16) /* word 0 */
@@ -419,23 +486,29 @@ struct virtio_net_mmio_instance {
 
 **探测与协商顺序**（每槽位独立，失败即 teardown 并继续）
 
-1. `virtio_mmio_probe(d, base, VIRTIO_ID_NET)`；`version != 2` 跳过（`log_warn` 一次；此时未写过任何寄存器，无需 teardown）。
+1. 分配实例后**立即** `spin_init(&inst->tx_lock)`、`spin_init(&inst->rx_lock)`、`spin_init(&inst->op_lock)`——aarch64 `spinlock_T` 以 1 表示解锁（`kernel/include/arch/aarch64/spinlock.h:35-55`），实例来自 `calloc`，零值等于已加锁，不初始化会在首次加锁时死等；必须在发布实例之前完成。`virtio_mmio_probe(d, base, VIRTIO_ID_NET)`；`version != 2` 跳过（`log_warn` 一次；此时未写过任何寄存器，无需 teardown）。
 2. `virtio_mmio_reset_and_ack(d, VIRTIO_NET_MMIO_RESET_SPIN_LIMIT)`（写 `status=0` → 限时等读回 0 → 写 `ACKNOWLEDGE|DRIVER` → 回读校验）。失败 → `log_err`；若失败原因是复位超时，按 §4「复位超时」处置。
 3. 读 `DEVICE_FEATURES` 得 `got_lo/got_hi`；`want_lo = (VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS) & got_lo`（**不得请求设备未提供的特性**），`want_hi = VIRTIO_F_VERSION_1_WORD`（**word 1 的位图，不是位序号 32**）；`got_lo` 缺 `VIRTIO_NET_F_MAC` → 失败；`have_status = (want_lo & VIRTIO_NET_F_STATUS) != 0`；`virtio_mmio_negotiate()` 写 `DRIVER_FEATURES`、置 `FEATURES_OK` 并回读校验。
 4. `virtio_mmio_queue_setup(d, 0, &rx, 64, 4)`、`virtio_mmio_queue_setup(d, 1, &tx, 64, 4)`。
 5. 预填 RX：每槽 `alloc_4k_page()`，`desc[i] = {addr=pa, len=2048, flags=VRING_DESC_F_WRITE, next=0}`；`vring_store16(&avail->ring[i], i)`（`i = 0..rx_qsize-1`）；`arch_wmb()` 后 `__atomic_store_n(&avail->idx, rx_qsize, __ATOMIC_RELEASE)`。任一页失败 → teardown。
-6. `virtio_mmio_set_driver_ok()`；从 `VMMIO_CONFIG` 读 `mac[6]`（0x100..0x105）与 `status`（0x106，u16 LE）。
+6. `virtio_mmio_set_driver_ok()`；读配置快照：`g1 = virtio_mmio_config_generation()` → `mac[i] = virtio_mmio_read8(0x100 + i)`（`i = 0..5`）→ `status = virtio_mmio_read16(0x106)`（2 字节对齐）→ `g2 = virtio_mmio_config_generation()`；`g1 != g2` 则整组重读，最多 `VIRTIO_NET_MMIO_CFG_RETRIES` 次，仍不稳定 → 失败。规范：两次 `ConfigGeneration` 读值不同即表示配置访问非原子，驱动必须重做；`Config` 空间按字节对齐访问，因此 MAC 用 8 位读、status 用对齐的 16 位读。
 7. `virtio_mmio_queue_notify(d, 0)`（RX 就绪）。
 8. `arch_virtio_mmio_irq_request(slot.irq, handler, (uint64_t)inst)`；返回 0 → `irq_owned = true`、`irq_mode = NIC_INTX`；否则 `irq_owned = false`、`irq_mode = NIC_POLL` + `log_warn`，**继续**（未取得所有权时不得调 `irq_release`）。
-9. 构造 `net_device`（`ops` = 四回调、`mac`、`mtu = 1500`、`priv = inst`）→ `net_device_register()`；失败 → `virtio_net_mmio_teardown(inst, free_memory = true)`。
+9. 构造 `net_device`（`ops` = 四回调、`mac`、`mtu = 1500`、`priv = inst`）→ `net_device_register()`；失败 → `virtio_net_mmio_teardown(inst, free_memory = true)`，其返回值按 §4「复位超时」处置。
 
 **失败回收（P1-3 落地）**
 
 ```c
-static void virtio_net_mmio_teardown(struct virtio_net_mmio_instance *inst, bool free_memory)
+/* 返回 0（已复位并确认）或 -ETIMEDOUT（复位未确认：内存保留、实例退役）。 */
+static int virtio_net_mmio_teardown(struct virtio_net_mmio_instance *inst, bool free_memory)
 {
-    /* 1) 停止提交：此后 xmit/poll_rx 直接返回 -ENODEV */
-    inst->stopped = true;
+    /* 1) 关闭 op 闸门并排空在途收发：此后新的 xmit/poll_rx 直接返回，
+     *    已通过闸门的调用必须先跑完，保证复位期间没有 op 再发布描述符或写 notify。 */
+    uint64_t flags = spin_lock_irqsave(&inst->op_lock);
+    inst->stopping = true;
+    spin_unlock_irqrestore(&inst->op_lock, flags);
+    while (__atomic_load_n(&inst->active_ops, __ATOMIC_SEQ_CST) != 0u)
+        arch_cpu_pause();
 
     /* 2) 屏蔽并同步已持有的 IRQ（门面的 release 内部：ICENABLER → 清 live → 等在途归零 → 注销）。
      *    必须在释放实例内存之前完成，因为 handler 的 param 指向 inst。 */
@@ -451,7 +524,7 @@ static void virtio_net_mmio_teardown(struct virtio_net_mmio_instance *inst, bool
         log_err("virtio-net-mmio: %lx reset timeout, retaining %u DMA pages; instance retired\n",
                 (unsigned long)inst->dev.base, (unsigned)virtio_net_mmio_owned_pages(inst));
         inst->retired = true;
-        return;                     /* 不释放环页/缓冲/实例；不注册、不提供服务 */
+        return -ETIMEDOUT;          /* 不释放环页/缓冲/实例；不注册、不提供服务 */
     }
 
     /* 4b) 读回 0 之后才允许释放：缓冲 → 环 → 实例 */
@@ -461,27 +534,50 @@ static void virtio_net_mmio_teardown(struct virtio_net_mmio_instance *inst, bool
         virtio_mmio_ring_free(&inst->tx);
         free(inst);
     }
+    return 0;
+}
+
+/* op 闸门：进入/退出收发路径。stopping 与 active_ops 都在 op_lock 下变更，
+ * 因此 teardown「先关闸门、再读 active_ops」与 op_enter「先读 stopping、再加计数」
+ * 不会互相错过。 */
+static bool virtio_net_mmio_op_enter(struct virtio_net_mmio_instance *inst)
+{
+    uint64_t flags = spin_lock_irqsave(&inst->op_lock);
+    if (inst->stopping) {
+        spin_unlock_irqrestore(&inst->op_lock, flags);
+        return false;
+    }
+    __atomic_fetch_add(&inst->active_ops, 1u, __ATOMIC_SEQ_CST);
+    spin_unlock_irqrestore(&inst->op_lock, flags);
+    return true;
+}
+
+static void virtio_net_mmio_op_exit(struct virtio_net_mmio_instance *inst)
+{
+    __atomic_fetch_sub(&inst->active_ops, 1u, __ATOMIC_SEQ_CST);
 }
 ```
 
 - `free_memory`：探测期失败 = `true`；`stop()` = `false`（实例仍被 `net_device` 引用，1B 没有卸载路径）。
 - 复位超时发生在探测期时：该实例 `retired`，继续探测下一槽位，不阻断启动（OPTIONAL）。
 - 复位超时的处置**在 1B 内完成**，不留给任务 2。
+- **op 闸门（P2-1）**：`xmit`/`poll_rx` 必须先 `op_enter()`、做完再 `op_exit()`；`teardown`/`stop` 先关闸门再自旋等 `active_ops == 0`，之后才屏蔽 IRQ 与复位。进入闸门的 op 必须有界（不等待设备、不阻塞）。
+- **返回值（P2-1）**：`teardown()` 返回 `int`（0 / `-ETIMEDOUT`），`stop()` 据此返回 `0` 或 `DEVICE_UNSAFE`（`kernel/include/device/device.h:9`，值为 1）；`poll_rx` 的返回类型是 `unsigned`，闸门关闭时返回 0 帧而不是负 errno。
 
 **收发路径（P1-2 / P1-4 落地）**
 
-- `xmit(dev, pbuf)`：`spin_lock_irqsave(&tx_lock)` → `stopped` 检查（`-ENODEV`）→ 回收 TX（见下）→ 找空闲槽 `tx_busy[i] == false`，无则 `-ENOMEM`（不阻塞）→ `alloc_4k_page()`（失败 `-ENOMEM`）→ 填 12 字节头：`flags=0, gso_type=0, hdr_len=0, gso_size=0, csum_start=0, csum_offset=0`，**`num_buffers = 1`**（未协商 `MRG_RXBUF`，与规范和 Linux modern 口径一致）→ `pbuf_copy_partial(p, va + 12, p->tot_len, 0)`（`tot_len + 12 > PAGE_4K_SIZE` → 释放并 `-EMSGSIZE`）→ `desc[slot] = {addr=pa, len=12 + tot_len, flags=0, next=0}` → `tx_busy[slot] = true; tx_inflight++` → `vring_store16(&avail->ring[avail->idx % tx_qsize], slot)` → `arch_wmb()` → `__atomic_store_n(&avail->idx, idx + 1, RELEASE)` → `notify(1)` → 解锁。
+- `xmit(dev, pbuf)`：`op_enter()`（闸门已关 → `-ENODEV`）→ `spin_lock_irqsave(&tx_lock)` → 回收 TX（见下）→ 找空闲槽 `tx_busy[i] == false`，无则 `-ENOMEM`（不阻塞）→ `alloc_4k_page()`（失败 `-ENOMEM`）→ 填 12 字节头：`flags=0, gso_type=0, hdr_len=0, gso_size=0, csum_start=0, csum_offset=0`，**`num_buffers = 0`**（规范 Packet Transmission：发送方向该字段未使用，驱动 MUST 置 0；只有 RX 才期望设备写 1）→ `pbuf_copy_partial(p, va + 12, p->tot_len, 0)`（`tot_len + 12 > PAGE_4K_SIZE` → 释放并 `-EMSGSIZE`）→ `desc[slot] = {addr=pa, len=12 + tot_len, flags=0, next=0}` → `tx_busy[slot] = true; tx_inflight++` → `vring_store16(&avail->ring[avail->idx % tx_qsize], slot)` → `arch_wmb()` → `__atomic_store_n(&avail->idx, idx + 1, RELEASE)` → `notify(1)` → 解锁 → `op_exit()`。
 - **TX 回收**：`while (tx_last_used != __atomic_load_n(&used->idx, ACQUIRE))`：`u = tx_last_used % tx_qsize`，`id = vring_load32(&used->elem[u].id)`，`tx_last_used++`；**以 `used_elem.id` 定位槽位**（未协商 `IN_ORDER`，不得用提交序推断）；`id >= tx_qsize` → `tx_bad_id++` + 限频 `log_warn`，跳过；`id < tx_qsize && tx_busy[id]` → `free_4k_page(tx_buf_pa[id])`、`tx_busy[id] = false`、`tx_inflight--`。
-- `poll_rx(dev, budget)`：`budget` 上限 64；`stopped` → `-ENODEV`；循环：`u = rx_last_used % rx_qsize`，`id = used->elem[u].id`，`len = used->elem[u].len`，`rx_last_used++`；
+- `poll_rx(dev, budget)`（返回类型是 `unsigned`）：`op_enter()`（闸门已关 → **返回 0 帧**，不返回负值）→ `spin_lock_irqsave(&rx_lock)` → `budget` 上限 64 → 循环：`u = rx_last_used % rx_qsize`，`id = used->elem[u].id`，`len = used->elem[u].len`，`rx_last_used++`；
   - `id >= rx_qsize` → `rx_bad_id++` + 限频 `log_warn`，**不回补该元素**（设备给的 id 不可信；队列有效深度减 1，绝不越界写）；
   - `len < 12 || len > VIRTIO_NET_MMIO_RX_BUF_SIZE` → `rx_dropped++`，仍回补；
-  - `num_buffers != 1`（`vring_load16(rx_buf_va[id] + 10)`）→ `rx_dropped++`（未协商 `MRG_RXBUF`，规范要求为 1），仍回补；
+  - `num_buffers != 1`（`vring_load16(rx_buf_va[id] + 10)`，**设备写入的 RX 头**）→ `rx_dropped++`（未协商 `MRG_RXBUF` 时设备 MUST 写 1），仍回补；
   - `data_len = len - 12`；`data_len == 0 || data_len > VIRTIO_NET_MMIO_MAX_FRAME` → `rx_dropped++`，仍回补；
   - 否则 `pbuf_alloc(PBUF_RAW, data_len, PBUF_POOL)` + `pbuf_take(p, rx_buf_va[id] + 12, data_len)` + `net_receive(dev, p)`（失败则 `pbuf_free`，只计数不重试）；
   - **回补**：把 `id` 写回**当前可用环槽** `vring_store16(&avail->ring[avail->idx % rx_qsize], id)` → `arch_wmb()` → `__atomic_store_n(&avail->idx, idx + 1, RELEASE)`（必须在把帧拷进 pbuf 之后）；
-  - 循环结束：`refilled > 0` 时 `notify(0)`；最后在 `tx_lock` 下再回收一次 TX。
-- `get_link`：`have_status` 时读 `status & VIRTIO_NET_S_LINK_UP`，否则 `ready && !stopped`。
-- `stop`：`virtio_net_mmio_teardown(inst, free_memory = false)`（置 `stopped` → 屏蔽并同步 IRQ → 写 `status=0` 并限时等读回 0）；读回非 0 → 返回 `DEVICE_UNSAFE` 且**不释放**任何 DMA 内存（与 x86 驱动的隔离语义一致；1B 不接 `device_quarantine`）。
+  - 循环结束：解锁 `rx_lock`；`refilled > 0` 时 `notify(0)`；最后在 `tx_lock` 下再回收一次 TX；`op_exit()`。
+- `get_link`：`have_status` 时读 `status & VIRTIO_NET_S_LINK_UP`，否则 `ready && !stopping && !retired`。
+- `stop`：`rc = virtio_net_mmio_teardown(inst, free_memory = false)`（关 op 闸门并排空在途收发 → 屏蔽并同步 IRQ → 写 `status=0` 并限时等读回 0）；`rc == 0` → 返回 0；`rc == -ETIMEDOUT` → 返回 `DEVICE_UNSAFE` 且**不释放**任何 DMA 内存（与 x86 驱动的隔离语义一致；1B 不接 `device_quarantine`）。
 
 **中断 handler**
 
@@ -489,16 +585,25 @@ static void virtio_net_mmio_teardown(struct virtio_net_mmio_instance *inst, bool
 static void virtio_net_mmio_irq(uint64_t param)
 {
     struct virtio_net_mmio_instance *inst = (void *)(uintptr_t)param;
-    uint32_t st = virtio_mmio_irq_status(&inst->dev);
-    if (st) {
-        virtio_mmio_irq_ack(&inst->dev, st);   /* 先 ack，避免电平重复触发 */
+    uint32_t st    = virtio_mmio_irq_status(&inst->dev);
+    uint32_t known = st & VMMIO_ISR_KNOWN_MASK;      /* 未定义位 MUST ignore */
+    if (st & ~VMMIO_ISR_KNOWN_MASK) {
+        if (!inst->warned_undef_isr) {              /* 限频：每实例只告警一次 */
+            inst->warned_undef_isr = true;
+            log_warn("virtio-net-mmio: %lx undefined interrupt bits %lx ignored\n",
+                     (unsigned long)inst->dev.base,
+                     (unsigned long)(st & ~VMMIO_ISR_KNOWN_MASK));
+        }
+    }
+    if (known) {
+        virtio_mmio_irq_ack(&inst->dev, known);     /* 只 ack 已定义位；先 ack 避免电平重复触发 */
         __atomic_fetch_add(&inst->irq_count, 1, __ATOMIC_RELAXED);
-        sys_mbox_wake();                        /* 唤醒 tcpip 线程去轮询 */
+        sys_mbox_wake();                            /* 唤醒 tcpip 线程去轮询 */
     }
 }
 ```
 
-handler 只做「读状态 → ack → 计数 → 唤醒」，不碰环、不释放内存、不取 `tx_lock`。
+handler 只做「读状态 → 掩码 → ack → 计数 → 唤醒」，不碰环、不释放内存、不取 `tx_lock`。规范要求驱动 MUST ignore undefined bits in `InterruptStatus`，且写回 `InterruptACK` 的值 MUST NOT 置未定义位——因此绝不把原始整字写回（§3.2 的 `virtio_mmio_irq_ack()` 内部也会再掩一次）。
 
 **子系统注册与启动时序（P2-2 落地）**
 
@@ -536,12 +641,12 @@ SUBSYS_INITCALL(virtio_net_mmio_subsys_register);
 1. **顺序保证（1B 已实现）**：`virtio-net-mmio` 声明依赖 `device-boot`，因此 `net_device_init()`（`memset` 清表）一定先于 MMIO 网卡注册执行。
 2. **任务 2 的可选加固**：把 `net_device_init()` 改成幂等（`s_net_devices_initialized` 已为真时直接返回 0，不再 `memset`），作为顺序依赖之外的第二道保险。1B 不改 `kernel/net/*`。
 3. **任务 2 的阻塞验收项**：翻 `OS01_HAS_NET=1` 并调 `net_lwip_start()` 后，串口必须仍能看到 MMIO 注册的 eth0（`net: registered eth0` 之后 lwIP 为其建 `netif` 并 `dhcp_start()`）。
-4. **1B 的可执行断言（自证部分）**：启动日志中 `subsys: init  device-boot ... ok` 必须先于 `subsys: init  virtio-net-mmio ... ok`，且后者之后出现 `net: registered eth0`。
+4. **1B 的可执行断言（自证部分）**：启动日志顺序必须是 `subsys: init  device-boot ... ok` → `virtio-net-mmio: eth0 @ …` 与 `net: registered eth0 (… link up)` → `subsys: init  virtio-net-mmio ... ok`。`net: registered eth0` 由 `net_device_register()` 在本子系统 init 内打印，而框架的 `... ok` 在 init 返回之后才打印（`kernel/subsys/subsys.c:358-370`），所以网卡注册日志必然先于本子系统的 ok 行——v2 把这两者顺序写反了，此处更正。
 5. **1B 无法自证的部分**：`OS01_HAS_NET=0` 下 `net_lwip_start()` 不被调用，lwIP 可见性只能在任务 2 取证——这是对评审第 6 条「验收 lwIP 启动时仍能看到 MMIO 网卡」的落地方式，需要在任务 2 的验收清单里显式承接（§5.2 末）。
 
 ## 4. 失败回收与降级矩阵
 
-所有失败路径统一走 `virtio_net_mmio_teardown()`（§3.4），**顺序固定**：停止提交 → 屏蔽并同步已持有的 IRQ → 写 `status=0` 并限时等读回 0 → 确认后才释放。
+所有失败路径统一走 `virtio_net_mmio_teardown()`（§3.4），**顺序固定**：关闭 op 闸门并排空在途收发 → 屏蔽并同步已持有的 IRQ → 写 `status=0` 并限时等读回 0 → 确认后才释放。`teardown()` 返回 `int`（0 / `-ETIMEDOUT`）。
 
 | 失败点 | 处置 | 启动影响 |
 |---|---|---|
@@ -555,7 +660,7 @@ SUBSYS_INITCALL(virtio_net_mmio_subsys_register);
 | `arch_virtio_mmio_irq_request` 失败（`intid == 0`、非 SPI、已被占用、表满、使能失败） | `irq_owned = false`、`irq_mode = NIC_POLL` + `log_warn`，继续；**不得**对未取得所有权的 INTID 调 `irq_release` | 无（轮询保底） |
 | 复位超时（任意步骤之后） | `log_err`（含 base 与保留页数），实例 `retired`，**保留全部 DMA 内存与实例**，不注册、不提供服务，跳过槽位 | 无（有意保留） |
 | `arch_virtio_mmio_map_early()` 失败 | `log_err`，subsys 返回错误 | OPTIONAL：仅 `[boot-3] WARN` |
-| `stop()` 复位读回非 0 | 返回 `DEVICE_UNSAFE`，**不释放**任何 DMA 内存 | 由调用方（任务 2 的上线流程）决定隔离 |
+| `stop()` 复位未确认（`teardown()` 返回 `-ETIMEDOUT`） | 返回 `DEVICE_UNSAFE`（`kernel/include/device/device.h:9`），实例 `retired`，**不释放**任何 DMA 内存 | 由调用方（任务 2 的上线流程）决定隔离 |
 
 **不变量**
 
@@ -563,6 +668,8 @@ SUBSYS_INITCALL(virtio_net_mmio_subsys_register);
 2. IRQ 一定在释放实例内存之前 `release`（门面的 release 内部保证在途回调已归零）。
 3. 失败后设备回到 `status = 0`（复位超时情形除外：设备状态未知，实例退役且不再触碰该槽位）。
 4. 除复位超时外，任何失败路径都不泄漏环页/缓冲（每个分配点都有配对释放，回收顺序为「缓冲 → 环 → 实例」）。
+5. 复位前不得有在途收发：op 闸门关闭后必须等 `active_ops == 0`；`poll_rx` 在闸门关闭时返回 0 帧（返回类型是 `unsigned`，不得返回负 errno）。
+6. 陈旧 IRQ 派发不得进入已复用槽位：代次令牌永不重复，trampoline 校验不通过即丢弃（§3.3）。
 
 ---
 
@@ -588,7 +695,7 @@ SUBSYS_INITCALL(virtio_net_mmio_subsys_register);
 | 5 | `AARCH64_NET=on` 启动产品镜像 | 串口出现 `virtio-net-mmio: eth0 @ <base> MAC <6 字节> irq=<spi> rxq=<n> txq=<n>` 与 `net: registered eth0 (MAC …, link up)`；`rxq`/`txq` 为 2 的幂；根盘仍挂载并进入 shell（**网卡与 virtio 根盘共存**） |
 | 6 | 默认 `AARCH64_NET=off` 启动 | 与改动前一致（**缺网卡正常启动**） |
 | 7 | 槽位存在但无 net 设备（如仅 virtio-blk） | `log_warn` 一条后正常启动 |
-| 8 | 启动日志顺序（`AARCH64_NET=on`） | `subsys: init  device-boot ... ok` **先于** `subsys: init  virtio-net-mmio ... ok`，其后出现 `net: registered eth0`（顺序依赖自证，见 §3.6） |
+| 8 | 启动日志顺序（`AARCH64_NET=on`） | 依次出现 `subsys: init  device-boot ... ok` → `net: registered eth0 (MAC …, link up)` → `subsys: init  virtio-net-mmio ... ok`（顺序依赖自证，见 §3.6） |
 
 第 5–8 项在本轮以人工/脚本抓串口断言，不新增 QEMU MODE 与宿主测试（用户选择）。报文级双向收发（ARP 往返、DHCP、`hostfwd`）、IRQ 唤醒取证、轮询回退取证留到任务 2/3。
 
@@ -615,6 +722,13 @@ SUBSYS_INITCALL(virtio_net_mmio_subsys_register);
 | 任务 2 未遵守注册顺序约束 | `net_device_init()` 的 `memset` 清掉已注册 eth0 | 1B 已声明依赖 `device-boot`；任务 2 另把 `net_device_init()` 改幂等；lwIP 可见性列为任务 2 阻塞验收项 |
 | aarch64 日志格式化不支持 `%02x` | 编译期/运行期格式问题 | MAC 用逐字节 `%x` 或手工拼串，不用宽度修饰符 |
 | RX/TX 缓冲每包一页（4 KiB） | 内存占用 64×2 页/实例 | 首期可接受（x86 驱动同策略）；后续可换池化 |
+| 静态自旋锁未初始化（v2 伪代码缺陷） | 首次 `spin_lock_irqsave()` 在关中断状态下死等，启动卡死 | `s_irq_lock` 静态初始化 `{ 1UL }`；实例三把锁在发布前 `spin_init()`（§3.3、§3.4） |
+| 陈旧 IRQ 派发进入已复用槽位 | 旧派发可能调到新回调 | 代次令牌（单调递增、从不复用）+ trampoline 三重校验；`release` 与使能失败回滚都把 `gen` 置 0（§3.3） |
+| `stop`/复位与在途收发竞争 | 复位期间仍有 op 发布描述符或写 notify | op 闸门 + `active_ops` 排空后才屏蔽 IRQ 与复位（§3.4） |
+| 配置读取非原子 | MAC/status 快照跨配置变更，读到半新半旧 | `ConfigGeneration` 前后比对 + 重试上限 `VIRTIO_NET_MMIO_CFG_RETRIES`（§3.4） |
+| 未定义中断位被整字写回 `InterruptACK` | 违反规范、可能误清事件 | `virtio_mmio_irq_ack()` 内部掩码到 `0x3`；handler 另做限频告警（§3.2、§3.4） |
+| blk 的 `InterruptACK` 掩码变化 | 唯一有意的寄存器写差异 | QEMU 只置 bit 0/1，写入值不变；修掉既有违反规范之处（§3.2） |
+| TX 头 `num_buffers` 写错（v2 写 1） | 违反 §5.1.6.2.1，设备侧实现可能误判 | TX 写 0、RX 校验设备写 1；方向性依据见 §2.2 |
 
 **1B 明确不修、留作后续的既有项**：`virtio_blk.c` 的失败路径不释放环页、复位后不等 `status` 读回 0（共享层已提供 `virtio_mmio_reset()`，改用需单独评估对根盘回归的影响）。
 
@@ -623,7 +737,7 @@ SUBSYS_INITCALL(virtio_net_mmio_subsys_register);
 ## 7. 变更文件清单
 
 **新增**
-- `kernel/include/driver/virtio_mmio.h` — 共享传输层公共头（含 `virtio_mmio_reset()`、队列取 2 的幂、`vring_load16`）
+- `kernel/include/driver/virtio_mmio.h` — 共享传输层公共头（含 `virtio_mmio_reset()`、队列取 2 的幂、`vring_load16`/`read8`/`read16`/`config_generation`、ISR 掩码常量）
 - `kernel/driver/virtio_mmio.c` — 共享传输层实现 + 弱门面桩（含新 IRQ 钩子弱默认）
 - `kernel/include/driver/virtio_net_mmio.h` — net 驱动公共头（实例结构、12 字节头常量、`virtio_net_mmio_init()`）
 - `kernel/driver/virtio_net_mmio.c` — virtio-net over virtio-mmio 驱动
