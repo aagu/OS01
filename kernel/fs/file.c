@@ -1059,7 +1059,8 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
 // bounce and stage at most one pipe-buffer's worth per call to the
 // ring (the rest stays in the user pointer loop and is staged on
 // retry).  This keeps the lock-held section minimal.
-int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
+static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
+                               bool onlcr)
 {
     if (!p) return -1;
     if (!buf || size == 0) return -1;
@@ -1095,9 +1096,28 @@ int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
         uint64_t written = 0;
         uint64_t flags = spin_lock_irqsave(&p->lock);
 
-        while (written < staged && !pipe_full(p)) {
-            p->buf[p->head] = bounce[written++];
-            p->head = (p->head + 1) % PIPE_SIZE;
+        if (onlcr) {
+            while (written < staged) {
+                uint8_t ch = bounce[written];
+                uint64_t free_sp = pipe_free_space(p);
+                if (ch == '\n') {
+                    if (free_sp < 2) break;
+                    p->buf[p->head] = '\r';
+                    p->head = (p->head + 1) % PIPE_SIZE;
+                    p->buf[p->head] = '\n';
+                    p->head = (p->head + 1) % PIPE_SIZE;
+                } else {
+                    if (free_sp < 1) break;
+                    p->buf[p->head] = (char)ch;
+                    p->head = (p->head + 1) % PIPE_SIZE;
+                }
+                written++;
+            }
+        } else {
+            while (written < staged && !pipe_full(p)) {
+                p->buf[p->head] = bounce[written++];
+                p->head = (p->head + 1) % PIPE_SIZE;
+            }
         }
 
         total += written;
@@ -1113,13 +1133,14 @@ int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
             continue;
         }
 
-        // Pipe is full (written == 0).  Check if any reader still exists.
+        // Pipe cannot accept the next byte.  Check if any reader still exists.
         if (p->readers == 0) {
             spin_unlock_irqrestore(&p->lock, flags);
             ret = -EPIPE;
             goto out;
         }
 
+        uint64_t need = (onlcr && bounce[0] == '\n') ? 2 : 1;
         spin_unlock_irqrestore(&p->lock, flags);
 
         // Double-check after queue registration to
@@ -1136,9 +1157,9 @@ int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
                 if (p->readers == 0) {
                     list_del_init(&current->io_wait_node);
                     do_epipe = 1;
-                } else if (!pipe_full(p)) {
+                } else if (pipe_free_space(p) >= need) {
                     // Reader consumed data between the outer
-                    // pipe_full check and queue registration —
+                    // space check and queue registration —
                     // don't sleep, loop back and write
                     list_del_init(&current->io_wait_node);
                 }
@@ -1177,123 +1198,9 @@ out:
     return ret;
 }
 
-// ── PTY slave write with OPOST|ONLCR (\n → \r\n) ─────────────
-// Mirrors pipe_write_internal's fault-safe staging and blocking semantics,
-// expanding each '\n' into "\r\n" atomically when free space >= 2 while
-// returning the exact number of input (user) bytes consumed.
-static int64_t pty_slave_write_onlcr(pipe_t *p, const void *buf, uint64_t size)
+int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
 {
-    if (!p) return -1;
-    if (!buf || size == 0) return -1;
-
-    uint8_t *bounce = kmalloc(PIPE_SIZE);
-    if (!bounce) return -ENOMEM;
-
-    uint64_t total = 0;
-    int64_t ret = 0;
-
-    for (;;) {
-        uint64_t remaining = size - total;
-        uint64_t want = remaining < PIPE_SIZE ? remaining : PIPE_SIZE;
-
-        ssize_t rc = copy_from_user_ft(bounce,
-                                       (const uint8_t *)buf + total,
-                                       (size_t)want);
-        if (rc < 0) {
-            ret = (total == 0) ? -EFAULT : (int64_t)total;
-            goto out;
-        }
-        uint64_t staged = want;
-
-        uint64_t written = 0;
-        uint64_t flags = spin_lock_irqsave(&p->lock);
-
-        while (written < staged) {
-            uint8_t ch = bounce[written];
-            uint64_t free_sp = pipe_free_space(p);
-            if (ch == '\n') {
-                if (free_sp < 2) break;
-                p->buf[p->head] = '\r';
-                p->head = (p->head + 1) % PIPE_SIZE;
-                p->buf[p->head] = '\n';
-                p->head = (p->head + 1) % PIPE_SIZE;
-            } else {
-                if (free_sp < 1) break;
-                p->buf[p->head] = (char)ch;
-                p->head = (p->head + 1) % PIPE_SIZE;
-            }
-            written++;
-        }
-
-        total += written;
-
-        if (written > 0) {
-            pipe_wake_readers(p);
-            spin_unlock_irqrestore(&p->lock, flags);
-            if (total == size) {
-                ret = (int64_t)total;
-                goto out;
-            }
-            continue;
-        }
-
-        if (p->readers == 0) {
-            spin_unlock_irqrestore(&p->lock, flags);
-            ret = -EPIPE;
-            goto out;
-        }
-
-        uint64_t need = (bounce[0] == '\n') ? 2 : 1;
-        spin_unlock_irqrestore(&p->lock, flags);
-
-        {
-            wait_queue_t *wq = &p->write_wait;
-            int do_epipe = 0;
-
-            uint64_t wq_flags = spin_lock_irqsave(&wq->lock);
-            list_add_to_before(&wq->head, &current->io_wait_node);
-
-            {
-                uint64_t p2_flags = spin_lock_irqsave(&p->lock);
-                if (p->readers == 0) {
-                    list_del_init(&current->io_wait_node);
-                    do_epipe = 1;
-                } else if (pipe_free_space(p) >= need) {
-                    list_del_init(&current->io_wait_node);
-                }
-                spin_unlock_irqrestore(&p->lock, p2_flags);
-            }
-
-            if (do_epipe) {
-                spin_unlock_irqrestore(&wq->lock, wq_flags);
-                ret = -EPIPE;
-                goto out;
-            }
-
-            current->state = TASK_INTERRUPTIBLE;
-            int was_queued = !list_is_empty(&current->io_wait_node);
-            spin_unlock_irqrestore(&wq->lock, wq_flags);
-
-            if (!was_queued) {
-                current->state = TASK_RUNNING;
-            } else {
-                schedule();
-                arch_local_irq_enable();
-                if (!list_is_empty(&current->io_wait_node))
-                    list_del_init(&current->io_wait_node);
-                current->state = TASK_RUNNING;
-            }
-        }
-
-        if (arch_signal_pending_fatal()) {
-            ret = -EINTR;
-            goto out;
-        }
-    }
-
-out:
-    kfree(bounce);
-    return ret;
+    return pipe_write_impl(p, buf, size, false);
 }
 
 // ── Write through a file descriptor ─────────────────────────
@@ -1440,9 +1347,8 @@ int64_t fd_write(file_t *f, const void *buf, uint64_t size)
         uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
         oflag = f->pty->term.c_oflag;
         spin_unlock_irqrestore(&f->pty->state_lock, fl);
-        if ((oflag & (OPOST | ONLCR)) == (OPOST | ONLCR))
-            return pty_slave_write_onlcr(f->pty->slave_to_master, buf, size);
-        return pipe_write_internal(f->pty->slave_to_master, buf, size);
+        return pipe_write_impl(f->pty->slave_to_master, buf, size,
+                               (oflag & (OPOST | ONLCR)) == (OPOST | ONLCR));
     }
 #if OS01_HAS_NET
     case FD_SOCKET: {

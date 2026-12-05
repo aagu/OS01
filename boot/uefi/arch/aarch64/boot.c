@@ -714,8 +714,12 @@ static const char *q8b_smbios_str(const uint8_t *str_start, const uint8_t *end, 
             cur++;
             continue;
         }
-        if (cur == idx)
-            return (const char *)p;
+        if (cur == idx) {
+            const uint8_t *s = p;
+            while (s < end && *s != 0u)
+                s++;
+            return (s < end) ? (const char *)p : NULL;
+        }
         while (p < end && *p != 0u)
             p++;
     }
