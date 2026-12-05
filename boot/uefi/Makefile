@@ -60,7 +60,8 @@ UEFI_LAYOUT_HEADERS := $(ROOT)/shared/include/arch/aarch64/boot_layout.h \
                        $(ROOT)/shared/include/core/boot_ext.h \
                        $(ROOT)/shared/include/arch/aarch64/boot_ext.h \
                        $(ROOT)/boot/uefi/arch/aarch64/cache_handoff.h \
-                       $(ROOT)/boot/uefi/arch/aarch64/ext_alloc.h
+                       $(ROOT)/boot/uefi/arch/aarch64/ext_alloc.h \
+                       $(ROOT)/shared/include/arch/aarch64/acpi.h
 override UEFI_RUNTIME_CFLAGS += $(AARCH64_LAYOUT_CFLAGS)
 else
 $(error "unsupported ARCH: $(ARCH)")

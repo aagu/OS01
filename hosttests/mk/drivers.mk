@@ -795,15 +795,15 @@ $(TEST_BLD)/a64_topo_dtb_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/a64_topo_acpi_parse.o: $(TESTS_DIR)/shared/src/acpi_parse.c
+$(TEST_BLD)/a64_topo_acpi_parse.o: $(TESTS_DIR)/shared/src/acpi_parse.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/a64_topo_acpi_early.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/acpi_early.c
+$(TEST_BLD)/a64_topo_acpi_early.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/acpi_early.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/boot/uefi/arch/aarch64/loader.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c
+$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
