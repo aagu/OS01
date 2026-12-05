@@ -149,14 +149,21 @@ unsigned net_device_count(void)
     return count;
 }
 
-void net_device_poll_all(void)
+unsigned net_device_poll_all_count(void)
 {
+    unsigned total = 0;
     for (int i = 0; i < NET_DEVICE_MAX; i++) {
         struct net_device *dev = s_net_devices[i];
         if (dev && dev->present && dev->ops && dev->ops->poll_rx) {
-            dev->ops->poll_rx(dev, NET_DEVICE_POLL_BUDGET);
+            total += dev->ops->poll_rx(dev, NET_DEVICE_POLL_BUDGET);
         }
     }
+    return total;
+}
+
+void net_device_poll_all(void)
+{
+    (void)net_device_poll_all_count();
 }
 
 int net_receive(struct net_device *dev, struct pbuf *p)

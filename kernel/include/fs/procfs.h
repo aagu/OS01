@@ -24,6 +24,7 @@
 // existing values above are unchanged.
 #define PROCFS_TYPE_STAT      9   // /proc/stat     (per-CPU tick accounting)
 #define PROCFS_TYPE_THERMAL   10  // /proc/thermal  (cached thermal sample)
+#define PROCFS_TYPE_NETSTAT   11  // /proc/netstat  (network IRQ/poll attribution)
 
 #define PROCFS_PID_SELF       0xFFFFFF   // sentinel: resolve to current->pid in read()
 

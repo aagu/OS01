@@ -29,9 +29,14 @@
  * sys_arch_mbox_fetch).  Sweeps every registered card with the agreed
  * 64-packet budget.  Replaces the legacy is_virtio / e1000_poll_rx
  * dispatch. */
+unsigned net_poll_rx_count(void)
+{
+    return net_device_poll_all_count();
+}
+
 void net_poll_rx(void)
 {
-    net_device_poll_all();
+    (void)net_poll_rx_count();
 }
 
 /* Bring up the unified lwIP stack.  Replaces the legacy

@@ -33,12 +33,14 @@ static int virtio_net_mmio_xmit(struct net_device *dev, struct pbuf *p);
 static unsigned virtio_net_mmio_poll_rx(struct net_device *dev, unsigned budget);
 static bool virtio_net_mmio_get_link(struct net_device *dev);
 static int virtio_net_mmio_stop(struct net_device *dev);
+static uint64_t virtio_net_mmio_get_irq_count(const struct net_device *dev);
 
 static const struct net_device_ops virtio_net_mmio_ops = {
     .xmit = virtio_net_mmio_xmit,
     .poll_rx = virtio_net_mmio_poll_rx,
     .get_link = virtio_net_mmio_get_link,
     .stop = virtio_net_mmio_stop,
+    .get_irq_count = virtio_net_mmio_get_irq_count,
 };
 
 static void virtio_net_mmio_irq(uint64_t param);
@@ -348,6 +350,14 @@ static unsigned virtio_net_mmio_poll_rx(struct net_device *dev, unsigned budget)
 
     op_exit(inst);
     return delivered;
+}
+
+static uint64_t virtio_net_mmio_get_irq_count(const struct net_device *dev)
+{
+    if (!dev || !dev->priv)
+        return 0;
+    const struct virtio_net_mmio_instance *inst = dev->priv;
+    return (uint64_t)__atomic_load_n(&inst->irq_count, __ATOMIC_RELAXED);
 }
 
 static bool virtio_net_mmio_get_link(struct net_device *dev)
@@ -702,6 +712,7 @@ static void probe_slot(uint32_t index)
     ndev->mtu = 1500;
     ndev->ops = &virtio_net_mmio_ops;
     ndev->priv = inst;
+    ndev->irq_mode = inst->irq_mode;
     inst->ndev = ndev;
 
     rc = net_device_register(ndev);   /* calls get_link() synchronously */

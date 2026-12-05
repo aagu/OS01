@@ -21,6 +21,7 @@
 #include <time/timer.h>     // jiffies
 #include <string.h>           // strdup
 #include <ipc/mbox.h>         // sys_mbox_wake prototype
+#include <net/net.h>          // struct net_wake_stats
 #include <errno.h>            // for errno extern
 
 // Kernel-side errno — the kernel doesn't have per-thread errno but
@@ -146,6 +147,48 @@ typedef struct {
  */
 static os_mbox_t *g_tcpip_mbox = NULL;
 
+#define MBOX_WAKE_IRQ   (1 << 0)
+#define MBOX_WAKE_TIMER (1 << 1)
+
+static uint64_t g_net_irq_wakes;
+static uint64_t g_net_timer_wakes;
+static uint64_t g_net_irq_rx_frames;
+static uint64_t g_net_timer_rx_frames;
+
+void net_wake_stats_get(struct net_wake_stats *out)
+{
+    if (!out)
+        return;
+    out->irq_wakes       = __atomic_load_n(&g_net_irq_wakes, __ATOMIC_RELAXED);
+    out->timer_wakes     = __atomic_load_n(&g_net_timer_wakes, __ATOMIC_RELAXED);
+    out->irq_rx_frames   = __atomic_load_n(&g_net_irq_rx_frames, __ATOMIC_RELAXED);
+    out->timer_rx_frames = __atomic_load_n(&g_net_timer_rx_frames, __ATOMIC_RELAXED);
+}
+
+static void tcpip_poll_and_attribute_rx(os_mbox_t *mb, int *wake_hint)
+{
+    uint64_t flags = spin_lock_irqsave(&mb->lock);
+    int reason = *wake_hint | mb->idle_wakeup;
+    mb->idle_wakeup = 0;
+    spin_unlock_irqrestore(&mb->lock, flags);
+    *wake_hint = 0;
+
+    extern unsigned net_poll_rx_count(void) __attribute__((weak));
+    unsigned rx = 0;
+    if (net_poll_rx_count) {
+        rx = net_poll_rx_count();
+    } else {
+        extern void net_poll_rx(void);
+        net_poll_rx();
+    }
+    if (rx > 0) {
+        if (reason & MBOX_WAKE_IRQ)
+            __atomic_fetch_add(&g_net_irq_rx_frames, rx, __ATOMIC_RELAXED);
+        else if (reason & MBOX_WAKE_TIMER)
+            __atomic_fetch_add(&g_net_timer_rx_frames, rx, __ATOMIC_RELAXED);
+    }
+}
+
 /* Delegate target for kernel/ipc/mbox.c::sys_mbox_wake().  The actual
  * implementation lives here because g_tcpip_mbox and os_mbox_t are
  * private to this translation unit (ARCH-9 Task 9 plan: source/header
@@ -157,8 +200,9 @@ void sys_arch_mbox_set_idle_and_wake(void)
 {
     os_mbox_t *mb = g_tcpip_mbox;
     if (!mb) return;
+    __atomic_fetch_add(&g_net_irq_wakes, 1, __ATOMIC_RELAXED);
     uint64_t flags = spin_lock_irqsave(&mb->lock);
-    mb->idle_wakeup = 1;
+    mb->idle_wakeup |= MBOX_WAKE_IRQ;
     spin_unlock_irqrestore(&mb->lock, flags);
     wait_queue_wake_one(&mb->wq);
 }
@@ -252,8 +296,10 @@ static void mbox_idle_callback(void *data)
     // fires just before the fetcher enqueues, the wake is lost and
     // tcpip_thread sleeps forever — RX buffers pile up in rxq, RDH
     // catches up to RDT and the NIC stops receiving.)
+    if (mb == g_tcpip_mbox)
+        __atomic_fetch_add(&g_net_timer_wakes, 1, __ATOMIC_RELAXED);
     uint64_t _f = spin_lock_irqsave(&mb->lock);
-    mb->idle_wakeup = 1;
+    mb->idle_wakeup |= MBOX_WAKE_TIMER;
     spin_unlock_irqrestore(&mb->lock, _f);
     wait_queue_wake_one(&mb->wq);
 }
@@ -292,14 +338,13 @@ os01_mbox_fetch_interruptible(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
     uint64_t start_jiffies = jiffies;
     uint64_t timeout_ticks = (timeout > 0) ? mbox_timeout_to_jiffies(timeout) : 0;
+    int wake_hint = 0;
 
     for (;;) {
         timer_rearm_if_idle(idle_timer, MBOX_IDLE_WAKEUP_JIFFIES);
 
-        if (mb == g_tcpip_mbox) {
-            extern void net_poll_rx(void);
-            net_poll_rx();
-        }
+        if (mb == g_tcpip_mbox)
+            tcpip_poll_and_attribute_rx(mb, &wake_hint);
 
         uint64_t flags = spin_lock_irqsave(&mb->lock);
         if (mb->count > 0) {
@@ -338,6 +383,7 @@ os01_mbox_fetch_interruptible(sys_mbox_t *mbox, void **msg, u32_t timeout)
             return OS01_MBOX_TIMEOUT;
         }
         if (mb->idle_wakeup) {
+            wake_hint |= mb->idle_wakeup;
             mb->idle_wakeup = 0;
             spin_unlock(&mb->lock);
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
@@ -408,6 +454,7 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
     uint64_t start_jiffies = jiffies;
     uint64_t timeout_ticks = (timeout > 0) ? mbox_timeout_to_jiffies(timeout) : 0;
+    int wake_hint = 0;
 
     for (;;) {
         if (arch_signal_pending_fatal()) {
@@ -416,10 +463,8 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
         }
         timer_rearm_if_idle(idle_timer, MBOX_IDLE_WAKEUP_JIFFIES);
 
-        if (mb == g_tcpip_mbox) {
-            extern void net_poll_rx(void);
-            net_poll_rx();
-        }
+        if (mb == g_tcpip_mbox)
+            tcpip_poll_and_attribute_rx(mb, &wake_hint);
 
         uint64_t flags = spin_lock_irqsave(&mb->lock);
         if (mb->count > 0) {
@@ -442,7 +487,7 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
         {
             uint64_t _f = spin_lock_irqsave(&mb->lock);
             if (mb->count > 0) { spin_unlock_irqrestore(&mb->lock, _f); continue; }
-            if (mb->idle_wakeup) { mb->idle_wakeup = 0; spin_unlock_irqrestore(&mb->lock, _f); continue; }
+            if (mb->idle_wakeup) { wake_hint |= mb->idle_wakeup; mb->idle_wakeup = 0; spin_unlock_irqrestore(&mb->lock, _f); continue; }
             uint64_t _wf = spin_lock_irqsave(&mb->wq.lock);
             list_add_to_before(&mb->wq.head, &current->io_wait_node);
             current->state = TASK_INTERRUPTIBLE;

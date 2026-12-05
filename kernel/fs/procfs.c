@@ -14,6 +14,10 @@
 #include <kernel.h>
 #include <fs/file.h>   // file_t / files_t full definition
 #include <tty/pty.h>    // pty_struct full definition (file.h only fwd-declares)
+#if OS01_HAS_NET
+#include <net/device.h>
+#include <net/net.h>
+#endif
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -322,6 +326,52 @@ int procfs_generate_maps(int pid, char *buf, int bufsz)
 // Content is always freshly generated per call — no caching.
 // The buffer sizes are small (< 1 KB) so this is cheap.
 
+static int gen_netstat(char *buf, int bufsz)
+{
+    if (!buf || bufsz <= 0)
+        return 0;
+#if OS01_HAS_NET
+    struct net_wake_stats ws = {0};
+    net_wake_stats_get(&ws);
+    int n = snprintf(buf, (size_t)bufsz,
+                     "irq_wakes %lu\n"
+                     "timer_wakes %lu\n"
+                     "irq_rx_frames %lu\n"
+                     "timer_rx_frames %lu\n",
+                     (unsigned long)ws.irq_wakes,
+                     (unsigned long)ws.timer_wakes,
+                     (unsigned long)ws.irq_rx_frames,
+                     (unsigned long)ws.timer_rx_frames);
+    if (n < 0)
+        return 0;
+    if (n >= bufsz)
+        return bufsz - 1;
+    unsigned count = net_device_count();
+    for (unsigned i = 0; i < count && n < bufsz - 1; i++) {
+        struct net_device *dev = net_device_get(i);
+        if (!dev)
+            continue;
+        const char *mode = dev->irq_mode == NIC_MSIX ? "msix" :
+                           dev->irq_mode == NIC_INTX ? "irq" : "poll";
+        uint64_t irqs = (dev->ops && dev->ops->get_irq_count)
+                        ? dev->ops->get_irq_count(dev) : 0;
+        int m = snprintf(buf + n, (size_t)(bufsz - n),
+                         "dev %s irq_mode=%s irq_count=%lu\n",
+                         dev->name, mode, (unsigned long)irqs);
+        if (m < 0)
+            break;
+        if (m >= bufsz - n) {
+            n = bufsz - 1;
+            break;
+        }
+        n += m;
+    }
+    return n;
+#else
+    return snprintf(buf, (size_t)bufsz, "net_disabled 1\n");
+#endif
+}
+
 static int procfs_read(vfs_node_t *node, uint64_t offset,
                        uint64_t size, void *buffer)
 {
@@ -366,6 +416,9 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
         len = procfs_generate_node(type, pid, local, 4096);
         if (len < 0)
             len = 0;
+        break;
+    case PROCFS_TYPE_NETSTAT:
+        len = gen_netstat(local, 4096);
         break;
     case PROCFS_TYPE_MAPS:
         len = procfs_generate_maps((int)pid, local, 4096);
@@ -458,12 +511,19 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 4096;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_THERMAL, 0);
             return 0;
+        case 4:
+            // /proc/netstat → network IRQ/polling attribution counters
+            strcpy(entry->name, "netstat");
+            entry->type = VFS_FILE;
+            entry->size = 4096;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_NETSTAT, 0);
+            return 0;
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 4.
-            return procfs_readdir_tasks(index, entry, 4);
+            // dynamic.  User tasks start at index 5.
+            return procfs_readdir_tasks(index, entry, 5);
         }
     }
 
@@ -625,6 +685,12 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 4096;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_THERMAL, 0);
+            break;
+        }
+        if (strcmp(name, "netstat") == 0) {
+            child_type = VFS_FILE;
+            child_size = 4096;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_NETSTAT, 0);
             break;
         }
         uint32_t target_pid = 0;
