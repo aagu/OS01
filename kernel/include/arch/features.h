@@ -38,15 +38,21 @@
 
 /* OS01_HAS_NET: the lwIP-backed socket fd paths inside kernel/fs/file.c
  * (the lwIP includes + weak socket_free() fallback, the file_free()
- * socket teardown, and the file_read()/file_write() FD_SOCKET cases).
- * aarch64 does not build lwIP yet, so those blocks are compiled out
- * while the fs syscalls stay hidden behind OS01_SYSCALL_A64_SUBSET's
- * non-fs entries.
+ * socket teardown, and the file_read()/file_write() FD_SOCKET cases),
+ * the 13 socket syscall table entries in kernel/syscall/dispatch.c and
+ * the network service bring-up (net_device_init() / net_lwip_init()).
+ *
+ * 2026-12-05 (roadmap P2 task 2): the aarch64 PRODUCT kernel opens this
+ * gate through its Kbuild flags (-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP),
+ * kernel/Makefile's aarch64 ALL_CFLAGS branch).  The bare header default
+ * stays 0, so an aarch64 translation unit compiled without that flag —
+ * the KERNEL_SELFTEST=1 variants and every standalone header probe —
+ * keeps the frozen no-network contract.
  *
  * kernel/fs/poll.c is deliberately NOT gated: its FD_SOCKET branch
- * compiles on both architectures and is only runtime-unreachable on
- * aarch64, where no socket fd can exist because the socket syscalls stay
- * hidden behind OS01_SYSCALL_A64_SUBSET. */
+ * compiles on both architectures and is only runtime-unreachable when
+ * no socket fd can exist (aarch64 selftest variants, where the socket
+ * syscalls stay hidden behind OS01_SYSCALL_A64_SUBSET). */
 #ifndef OS01_HAS_NET
 #if defined(__x86_64__)
 #define OS01_HAS_NET        1

@@ -207,9 +207,10 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
 # from arch/x86_64/fs/ (its x86 references are now arch facades).  console.c
 # stays x86-only (framebuffer VT100 blit); aarch64 console output is the
 # PL011 backend in arch/aarch64/platform/console.c.  init/ (kernel_start_
-# userspace) stays out while OS01_HAS_USERSPACE is 0; net/ (lwIP) stays out
-# behind OS01_HAS_NET=0 and sys_proc/sys_resource/sys_time/sys_misc/sys_net
-# remain hidden behind OS01_SYSCALL_A64_SUBSET.
+# userspace) stays out while OS01_HAS_USERSPACE is 0; net/ (lwIP) follows the
+# OS01_HAS_NET gate below (product 1, selftest 0), and
+# sys_proc/sys_resource/sys_time/sys_misc stay hidden behind
+# OS01_SYSCALL_A64_SUBSET while sys_net follows OS01_HAS_NET.
 KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
                    fs/file.c fs/fat.c fs/ext2.c fs/tmpfs.c \
                    fs/procfs.c fs/procfs_fmt.c fs/procfs_snap.c \
@@ -230,7 +231,8 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
 # arch/aarch64/make.config 按 KERNEL_SELFTEST 取值，自测变体保持关闭网络。
 # 显式列举（aarch64 源表不用 wildcard）；1B 的 MMIO 网卡驱动
 # （driver/virtio_net_mmio.c）随本块门控，x86 的 PCI 网卡驱动
-# （driver/virtio-net.c、e1000）仍在 x86 源表里。OS01_HAS_NET 仍为 0。
+# （driver/virtio-net.c、e1000）仍在 x86 源表里。任务 2 起产品内核的
+# OS01_HAS_NET 与本块同门（见下方 ALL_CFLAGS 的 aarch64 分支）。
 ifneq ($(ARCH_ENABLE_LWIP),0)
 KERNEL_C_SOURCES += net/device.c net/lwip.c net/lwip_sys_arch.c net/net.c \
                    net/socket.c net/sys_arch.c \
@@ -547,6 +549,11 @@ ALL_CFLAGS += -I$(CURDIR)/../libc/include
 # derives every other layout constant. The same flags feed the
 # preprocessed linker script (LINKER_SCRIPT below).
 ALL_CFLAGS += $(AARCH64_LAYOUT_CFLAGS)
+# 网络门（roadmap P2「aarch64 网络栈接入」任务 2）：产品内核的 OS01_HAS_NET
+# 与源表门控共用同一个 ARCH_ENABLE_LWIP（arch/aarch64/make.config 按
+# KERNEL_SELFTEST 取值），自测变体保持 0。kernel/include/arch/features.h 的
+# aarch64 裸编译默认仍为 0，只有产品内核的 Kbuild 参数显式开启。
+ALL_CFLAGS += -DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)
 endif
 # ../runtime/builtins/udivti3.c (single-source __udivti3, see
 # docs/arch/cross-boundary-symbols.md §2.1) includes <os01/compiler_rt.h>
