@@ -128,9 +128,9 @@ $(if $(AARCH64_UEFI_DISK),,$(error ERROR: aarch64-uefi targets require the aarch
 endef
 
 ifdef AARCH64_UEFI_DISK
-ifneq ($(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot,$(MAKECMDGOALS)),)
+ifneq ($(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)),)
 ifneq ($(filter qemu-virt,$(AARCH64_PLATFORM)),qemu-virt)
-$(error ERROR: $(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot,$(MAKECMDGOALS)) is for QEMU virt only; got AARCH64_PLATFORM='$(AARCH64_PLATFORM)')
+$(error ERROR: $(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)) is for QEMU virt only; got AARCH64_PLATFORM='$(AARCH64_PLATFORM)')
 endif
 endif
 endif
@@ -744,6 +744,17 @@ test-aarch64-usb-boot:
 	$(MAKE) --no-print-directory aarch64-uefi
 	python3 qemutests/aarch64_usb_boot.py \
 	  --case "$(AARCH64_USB_BOOT_CASE)" \
+	  --timeout 120 \
+	  $(_aarch64_standalone_tail)
+
+AARCH64_NET_E2E_CASE ?= all
+.PHONY: test-aarch64-network
+test-aarch64-network:
+	$(call require_aarch64_uefi)
+	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory aarch64-uefi
+	python3 qemutests/aarch64_network_e2e.py \
+	  --case "$(AARCH64_NET_E2E_CASE)" \
 	  --timeout 120 \
 	  $(_aarch64_standalone_tail)
 
