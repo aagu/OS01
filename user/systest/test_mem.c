@@ -2674,8 +2674,8 @@ out:
  *
  * 父进程在两张远离真实 RSP 的低页上预填哨兵，取两页边界 B。  child 用
  * 不写目标页的汇编把 RSP 置成 B+0x70，再用原始 SYS_kill 触发信号：
- * 内核把 8 B restorer 写在 [B-104, B-96)、200 B frame 写在
- * [B-96, B+104)，两侧的哨兵因此都被 frame 改写。  handler 记录收到
+ * 内核把 8 B restorer 写在 [B-616, B-608)、720 B frame 写在
+ * [B-608, B+112)，两侧的哨兵 [B-96, B+104) 因此都被 frame 改写。  handler 记录收到
  * 信号，已有 sigreturn_trampoline 完成 sigreturn，汇编恢复正常 RSP。
  * child 恢复执行，而父侧两张页仍是原值——frame 写入落在了 child 的
  * 私有副本上。 */

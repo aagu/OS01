@@ -554,6 +554,29 @@ static void __attribute__((naked)) restore_nonzero_rax(void)
                  "ud2");
 }
 
+static void on_deliver_clobber_fp(int sig)
+{
+    (void)sig;
+    static const uint64_t poison[8] = {
+        0xDEAD0001DEAD0002ULL, 0xDEAD0003DEAD0004ULL,
+        0xDEAD0005DEAD0006ULL, 0xDEAD0007DEAD0008ULL,
+        0xDEAD0009DEAD000AULL, 0xDEAD000BDEAD000CULL,
+        0xDEAD000DDEAD000EULL, 0xDEAD000FDEAD0010ULL,
+    };
+    uint32_t poison_mxcsr = 0x5F80u;
+    uint16_t poison_fcw   = 0x037Fu;
+    asm volatile(
+        "movdqu  0(%0), %%xmm12\n\t"
+        "movdqu 16(%0), %%xmm13\n\t"
+        "movdqu 32(%0), %%xmm14\n\t"
+        "movdqu 48(%0), %%xmm15\n\t"
+        "ldmxcsr %1\n\t"
+        "fldcw   %2\n\t"
+        :: "r"(poison), "m"(poison_mxcsr), "m"(poison_fcw)
+        : "xmm12", "xmm13", "xmm14", "xmm15", "memory");
+    sigusr1_delivered = 1;
+}
+
 void test_sigreturn_saved_frame(void)
 {
     struct sigaction act = {0}, old;
@@ -576,8 +599,70 @@ void test_sigreturn_saved_frame(void)
            "sigreturn saved rax", "resumes with restored nonzero rax");
     sigaction(SIGUSR1, &old, NULL);
 
-    // A readable frame with a kernel CS must fail validation and write
-    // -EINVAL into rax, while leaving the caller's other registers alone.
+    // FP round-trip across signal delivery + sigreturn: load non-default
+    // XMM12..15, MXCSR (round-down 0x3F80), and FCW (53-bit 0x027F), let
+    // the handler poison all of them, and verify every bit survives.
+    struct sigaction fp_act = {0};
+    fp_act.sa_handler = on_deliver_clobber_fp;
+    sigusr1_delivered = 0;
+    if (sigaction(SIGUSR1, &fp_act, &old) != 0) {
+        FAIL("sigreturn FPU roundtrip: install handler");
+        return;
+    }
+    static const uint64_t want_xmm[8] = {
+        0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL,
+        0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL,
+        0xCAFEBABEDEADBEEFULL, 0x0F1E2D3C4B5A6978ULL,
+        0xA5A5A5A55A5A5A5AULL, 0x3C3C3C3CC3C3C3C3ULL,
+    };
+    uint64_t got_xmm[8] = {0};
+    uint32_t orig_mxcsr = 0, want_mxcsr = 0x3F80u, got_mxcsr = 0;
+    uint16_t orig_fcw   = 0, want_fcw   = 0x027Fu, got_fcw   = 0;
+    int64_t self_pid = (int64_t)getpid();
+    int64_t kill_rc = -1;
+    asm volatile(
+        "stmxcsr %[orig_m]\n\t"
+        "fnstcw  %[orig_f]\n\t"
+        "movdqu   0(%[want]), %%xmm12\n\t"
+        "movdqu  16(%[want]), %%xmm13\n\t"
+        "movdqu  32(%[want]), %%xmm14\n\t"
+        "movdqu  48(%[want]), %%xmm15\n\t"
+        "ldmxcsr %[want_m]\n\t"
+        "fldcw   %[want_f]\n\t"
+        "movq    $38, %%rax\n\t"     /* SYS_kill */
+        "movq    %[pid], %%rdi\n\t"
+        "movq    %[sig], %%rsi\n\t"
+        "int     $0x80\n\t"
+        "movq    %%rax, %[krc]\n\t"
+        "movdqu  %%xmm12,  0(%[got])\n\t"
+        "movdqu  %%xmm13, 16(%[got])\n\t"
+        "movdqu  %%xmm14, 32(%[got])\n\t"
+        "movdqu  %%xmm15, 48(%[got])\n\t"
+        "stmxcsr %[got_m]\n\t"
+        "fnstcw  %[got_f]\n\t"
+        "ldmxcsr %[orig_m]\n\t"
+        "fldcw   %[orig_f]\n\t"
+        : [krc] "=&r"(kill_rc),
+          [orig_m] "=m"(orig_mxcsr),
+          [orig_f] "=m"(orig_fcw),
+          [got_m] "=m"(got_mxcsr),
+          [got_f] "=m"(got_fcw)
+        : [want] "r"(want_xmm),
+          [got] "r"(got_xmm),
+          [want_m] "m"(want_mxcsr),
+          [want_f] "m"(want_fcw),
+          [pid] "r"(self_pid),
+          [sig] "r"((int64_t)SIGUSR1)
+        : "rax", "rdi", "rsi", "xmm12", "xmm13", "xmm14", "xmm15", "memory", "cc");
+    sigaction(SIGUSR1, &old, NULL);
+    CHECK3(kill_rc == 0 && sigusr1_delivered == 1 &&
+           memcmp(want_xmm, got_xmm, sizeof(want_xmm)) == 0 &&
+           got_mxcsr == want_mxcsr && got_fcw == want_fcw,
+           "sigreturn FPU roundtrip", "XMM12..15, MXCSR, FCW preserved across handler");
+
+    // A readable 200-byte frame with a kernel CS must fail validation and write
+    // -EINVAL into rax (before touching the FP tail), while leaving the
+    // caller's other registers alone.
     uint64_t bad_frame[25] = {0};
     uint64_t saved_rsp;
     asm volatile("mov %%rsp, %[saved]\n\t"

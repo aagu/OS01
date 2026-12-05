@@ -8,41 +8,45 @@
  * scenarios: []
  */
 /*
- * test/cases/test_arch_signal_delivery.c — the x86_64 signal delivery
- * CPL gate.
+ * test/cases/test_arch_signal_delivery.c — x86_64 signal delivery CPL gate,
+ * 720-byte sigframe FPU save/restore, and two-stage sigreturn validation.
  *
- * Replaces the source-text pins that used to grep
- * kernel/arch/x86_64/intr/trap.c for the "regs->cs & 3" CPL guard.
- * The PRODUCTION translation unit is linked into this binary
- * (x86_trap_production.o), so the contract is observed by RUNNING
- * arch_do_signal_delivery():
+ * The PRODUCTION translation units (kernel/arch/x86_64/intr/trap.c and
+ * kernel/arch/x86_64/intr/syscall_frame.c) are linked directly into this
+ * binary, so every contract is observed by RUNNING arch_do_signal_delivery()
+ * and arch_syscall_sigreturn() on the host x86_64 CPU:
  *
- *   - a fatal SIG_DFL signal on a CPL0 (ring0) frame stays PENDING:
- *     the task was interrupted inside a syscall, so the delivery must
- *     wait for the normal return to user space;
- *   - the same signal on a CPL3 (ring3) frame is delivered: the task
- *     is killed with the signal number.
- *
- * The positive control matters: the CPL0 case alone would also pass
- * if the delivery never happened at all.
+ *   - CPL0/CPL3/NULL frame gates for fatal and default-ignored signals;
+ *   - truncated user-copy and OOM rollback without touching regs/pending;
+ *   - 720-byte sigframe layout (GPR@0, blocked@0xc0, fp[512]@0xd0 16B-aligned);
+ *   - full x87/SSE round-trip: delivery saves live XMM12..XMM15, MXCSR, and
+ *     FCW into sigframe.fp, handler poisons them, sigreturn restores every bit;
+ *   - two-stage sigreturn: forged kernel CS in a short 200-byte frame returns
+ *     -EINVAL before touching the FP tail; FP-tail copy failure returns -EFAULT
+ *     with zero partial restore of GPRs, blocked, or FP state;
+ *   - forged reserved MXCSR bits (0xFFFFFFFF) are sanitized before fxrstor64
+ *     so ring-0 sigreturn can never #GP.
  */
 #include "test_framework.h"
 #include "arch_signal_delivery_stubs.h"
 
 #include <sched/task.h>
+#include <arch/x86_64/fpu.h>
 #include <arch/x86_64/regs.h>
 #include <uapi/time.h>
 #include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
-/* The production delivery path under test
- * (kernel/arch/x86_64/intr/trap.c). */
+/* Production entry points under test. */
 int arch_do_signal_delivery(pt_regs_t *regs);
+int64_t arch_syscall_sigreturn(void *arch_frame);
 
 /* A ring0 code selector: RPL 0 with the kernel code segment. */
 #define CS_RING0 0x08ULL
-/* A ring3 code selector: RPL 3 with the kernel code segment. */
-#define CS_RING3 0x23ULL
+/* A ring3 code selector: RPL 3 with the user code segment. */
+#define CS_RING3 0x2bULL
 
 static task_t g_task;
 static pt_regs_t g_regs;
@@ -64,15 +68,83 @@ static void reset_fixture(void)
     arch_signal_stubs_reset();
 }
 
+static void populate_sample_user_regs(pt_regs_t *r)
+{
+    r->cs = CS_RING3;
+    r->ss = 0x33ULL;
+    r->ds = 0x33ULL;
+    r->es = 0x33ULL;
+    r->rflags = 0x202ULL;
+    r->rip = 0x401000ULL;
+    r->rsp = 0x7FFFFFFFE000ULL;
+    r->rax = 0x1111111111111111ULL;
+    r->rbx = 0x2222222222222222ULL;
+    r->rcx = 0x3333333333333333ULL;
+    r->rdx = 0x4444444444444444ULL;
+    r->rsi = 0x5555555555555555ULL;
+    r->rdi = 0x6666666666666666ULL;
+    r->rbp = 0x7777777777777777ULL;
+    r->r8  = 0x8888888888888888ULL;
+    r->r9  = 0x9999999999999999ULL;
+    r->r10 = 0xAAAAAAAAAAAAAAAAULL;
+    r->r11 = 0xBBBBBBBBBBBBBBBBULL;
+    r->r12 = 0xCCCCCCCCCCCCCCCCULL;
+    r->r13 = 0xDDDDDDDDDDDDDDDDULL;
+    r->r14 = 0xEEEEEEEEEEEEEEEEULL;
+    r->r15 = 0xFFFFFFFFFFFFFFFFULL;
+}
+
+static uint32_t read_mxcsr(void)
+{
+    uint32_t v = 0;
+    __asm__ __volatile__("stmxcsr %0" : "=m"(v));
+    return v;
+}
+
+static void write_mxcsr(uint32_t v)
+{
+    __asm__ __volatile__("ldmxcsr %0" :: "m"(v) : "memory");
+}
+
+static uint16_t read_fcw(void)
+{
+    uint16_t v = 0;
+    __asm__ __volatile__("fnstcw %0" : "=m"(v));
+    return v;
+}
+
+static void write_fcw(uint16_t v)
+{
+    __asm__ __volatile__("fldcw %0" :: "m"(v) : "memory");
+}
+
+static void load_xmm12_15(const uint64_t vals[8])
+{
+    __asm__ __volatile__(
+        "movdqu   0(%0), %%xmm12\n\t"
+        "movdqu  16(%0), %%xmm13\n\t"
+        "movdqu  32(%0), %%xmm14\n\t"
+        "movdqu  48(%0), %%xmm15\n\t"
+        :: "r"(vals) : "xmm12", "xmm13", "xmm14", "xmm15", "memory");
+}
+
+static void store_xmm12_15(uint64_t vals[8])
+{
+    __asm__ __volatile__(
+        "movdqu %%xmm12,  0(%0)\n\t"
+        "movdqu %%xmm13, 16(%0)\n\t"
+        "movdqu %%xmm14, 32(%0)\n\t"
+        "movdqu %%xmm15, 48(%0)\n\t"
+        :: "r"(vals) : "memory");
+}
+
 static void test_cpl0_frame_keeps_the_signal_pending(void)
 {
     TEST_SUITE("arch_do_signal_delivery — a CPL0 frame keeps the signal pending");
     reset_fixture();
     g_regs.cs = CS_RING0;
     int rc = arch_do_signal_delivery(&g_regs);
-    /* Nothing was delivered, so the task was NOT killed. */
     assert_eq(0, arch_signal_exit_calls);
-    /* And the signal is still pending for the ring3 return. */
     assert_eq((int64_t)(1ULL << SIGTERM), (int64_t)g_task.signal);
     assert_eq(0, rc);
 }
@@ -84,7 +156,6 @@ static void test_cpl3_frame_delivers_the_fatal_signal(void)
     g_regs.cs = CS_RING3;
     if (setjmp(arch_signal_exit_jmp) == 0) {
         arch_do_signal_delivery(&g_regs);
-        /* Unreachable: the production path terminates the task. */
         assert_true(0);
     }
     assert_eq(1, arch_signal_exit_calls);
@@ -106,9 +177,6 @@ static void test_null_frame_keeps_a_fatal_signal_pending(void)
 {
     TEST_SUITE("arch_do_signal_delivery — a NULL frame keeps a fatal signal pending");
     reset_fixture();
-    /* A NULL frame is the tty.c inline-clear path: a fatal signal must
-     * NOT be delivered and NOT be dropped — it stays pending for the
-     * normal return to user space. */
     int rc = arch_do_signal_delivery(NULL);
     assert_eq(0, arch_signal_exit_calls);
     assert_eq((int64_t)(1ULL << SIGTERM), (int64_t)g_task.signal);
@@ -131,8 +199,6 @@ static void test_null_frame_clears_a_fatal_signal_for_pid1(void)
 {
     TEST_SUITE("arch_do_signal_delivery — a NULL frame clears a fatal signal for PID 1");
     reset_fixture();
-    /* PID 1 only clears the signal: the init process must not be
-     * killed by a signal it never registered a handler for. */
     g_task.pid = 1;
     int rc = arch_do_signal_delivery(NULL);
     assert_eq(0, arch_signal_exit_calls);
@@ -153,28 +219,7 @@ static void test_frame_segment_failure_keeps_signal_pending_and_regs_intact(void
     g_task.sighand[SIGUSR1].sa_flags = 0;
     g_task.blocked = 0;
 
-    g_regs.cs = CS_RING3;
-    g_regs.ss = 0x33ULL;
-    g_regs.ds = 0x33ULL;
-    g_regs.es = 0x33ULL;
-    g_regs.rflags = 0x202ULL;
-    g_regs.rip = 0x401000ULL;
-    g_regs.rsp = 0x7FFFFFFFE000ULL;
-    g_regs.rax = 0x1111111111111111ULL;
-    g_regs.rbx = 0x2222222222222222ULL;
-    g_regs.rcx = 0x3333333333333333ULL;
-    g_regs.rdx = 0x4444444444444444ULL;
-    g_regs.rsi = 0x5555555555555555ULL;
-    g_regs.rdi = 0x6666666666666666ULL;
-    g_regs.rbp = 0x7777777777777777ULL;
-    g_regs.r8  = 0x8888888888888888ULL;
-    g_regs.r9  = 0x9999999999999999ULL;
-    g_regs.r10 = 0xAAAAAAAAAAAAAAAAULL;
-    g_regs.r11 = 0xBBBBBBBBBBBBBBBBULL;
-    g_regs.r12 = 0xCCCCCCCCCCCCCCCCULL;
-    g_regs.r13 = 0xDDDDDDDDDDDDDDDDULL;
-    g_regs.r14 = 0xEEEEEEEEEEEEEEEEULL;
-    g_regs.r15 = 0xFFFFFFFFFFFFFFFFULL;
+    populate_sample_user_regs(&g_regs);
 
     /* 第一段 restorer 成功，第二段 frame 的替身返回 -ENOMEM。 */
     arch_signal_range_ok = true;
@@ -186,21 +231,227 @@ static void test_frame_segment_failure_keeps_signal_pending_and_regs_intact(void
 
     assert_eq(0, rc);
     assert_eq(0, arch_signal_exit_calls);
-    /* 待处理位与 blocked 原样。 */
     assert_eq((int64_t)(1ULL << SIGUSR1), (int64_t)g_task.signal);
     assert_eq(0ULL, (uint64_t)g_task.blocked);
-    /* 完整 pt_regs 原样。 */
     assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
-    /* 写入次数为 2。 */
     assert_eq(1, arch_signal_range_calls);
     assert_eq(2, arch_signal_copy_calls);
-    /* 已完成的 8 B restorer 保留。 */
     assert_eq(8, (int)arch_signal_copy_len[0]);
     assert_eq(0, memcmp(arch_signal_copy_bytes[0], &restorer, 8));
-    /* 第二段一个字节都没写。 */
     assert_eq(0, (int)arch_signal_copy_len[1]);
-    /* 两段落在同一个用户帧上：第二段紧跟第一段。 */
     assert_eq(arch_signal_copy_dst[0] + 8, arch_signal_copy_dst[1]);
+    assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
+}
+
+static void test_delivery_kmalloc_failure_keeps_signal_pending(void)
+{
+    TEST_SUITE("arch_do_signal_delivery — kmalloc failure keeps signal pending and regs intact");
+    reset_fixture();
+
+    g_task.signal = (int64_t)(1ULL << SIGUSR1);
+    g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))(uintptr_t)0x400100ULL;
+    g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))(uintptr_t)0x400200ULL;
+    populate_sample_user_regs(&g_regs);
+
+    arch_signal_range_ok = true;
+    arch_signal_kmalloc_fail = true;
+
+    pt_regs_t before = g_regs;
+    int rc = arch_do_signal_delivery(&g_regs);
+
+    assert_eq(0, rc);
+    assert_eq((int64_t)(1ULL << SIGUSR1), (int64_t)g_task.signal);
+    assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
+    assert_eq(0, arch_signal_copy_calls);
+    assert_eq(1, arch_signal_kmalloc_calls);
+    assert_eq(0, arch_signal_kfree_calls);
+}
+
+static void test_sigframe_fpu_roundtrip(void)
+{
+    TEST_SUITE("x86_64 sigframe FPU — delivery saves and sigreturn restores XMM12..15, MXCSR, FCW");
+    reset_fixture();
+
+    static const uint64_t restorer = 0x400900ULL;
+    static const uint64_t handler  = 0x400800ULL;
+    g_task.signal = (int64_t)(1ULL << SIGUSR1);
+    g_task.sighand[SIGUSR1].sa_handler = (void (*)(int))(uintptr_t)handler;
+    g_task.sighand[SIGUSR1].sa_restorer = (void (*)(void))(uintptr_t)restorer;
+    g_task.sighand[SIGUSR1].sa_mask = (1ULL << (SIGUSR2 - 1));
+    g_task.blocked = (1ULL << (SIGHUP - 1));
+
+    populate_sample_user_regs(&g_regs);
+    pt_regs_t orig_regs = g_regs;
+    arch_signal_range_ok = true;
+
+    const uint32_t orig_host_mxcsr = read_mxcsr();
+    const uint16_t orig_host_fcw   = read_fcw();
+
+    const uint64_t want_xmm[8] = {
+        0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL,
+        0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL,
+        0xCAFEBABEDEADBEEFULL, 0x0F1E2D3C4B5A6978ULL,
+        0xA5A5A5A55A5A5A5AULL, 0x3C3C3C3CC3C3C3C3ULL,
+    };
+    const uint64_t poison_xmm[8] = {
+        0xDEAD0001DEAD0002ULL, 0xDEAD0003DEAD0004ULL,
+        0xDEAD0005DEAD0006ULL, 0xDEAD0007DEAD0008ULL,
+        0xDEAD0009DEAD000AULL, 0xDEAD000BDEAD000CULL,
+        0xDEAD000DDEAD000EULL, 0xDEAD000FDEAD0010ULL,
+    };
+    /* Non-default rounding mode (round-down = 0x2000) + masked exceptions (0x1F80) */
+    const uint32_t want_mxcsr   = 0x3F80u;
+    const uint32_t poison_mxcsr = 0x5F80u; /* round-up */
+    /* Non-default x87 precision (53-bit = 0x027F) vs default 0x037F */
+    const uint16_t want_fcw     = 0x027Fu;
+    const uint16_t poison_fcw   = 0x037Fu;
+
+    load_xmm12_15(want_xmm);
+    write_mxcsr(want_mxcsr);
+    write_fcw(want_fcw);
+
+    int rc = arch_do_signal_delivery(&g_regs);
+    assert_eq(1, rc);
+    assert_eq(2, arch_signal_copy_calls);
+    assert_eq(8, (int)arch_signal_copy_len[0]);
+    assert_eq(sizeof(struct sigframe), arch_signal_copy_len[1]);
+    /* SysV ABI: handler RSP % 16 == 8, so sigframe at RSP+8 is 16-byte aligned. */
+    assert_eq(8ULL, g_regs.rsp & 15ULL);
+    assert_eq(0ULL, (g_regs.rsp + 8ULL) & 15ULL);
+    assert_eq(handler, g_regs.rip);
+    assert_eq((uint64_t)SIGUSR1, g_regs.rdi);
+    assert_eq(0ULL, (uint64_t)g_task.signal);
+    assert_eq((1ULL << (SIGHUP - 1)) | (1ULL << (SIGUSR1 - 1)) | (1ULL << (SIGUSR2 - 1)),
+              (uint64_t)g_task.blocked);
+
+    /* Simulate handler clobbering XMM12..15, MXCSR, and FCW. */
+    load_xmm12_15(poison_xmm);
+    write_mxcsr(poison_mxcsr);
+    write_fcw(poison_fcw);
+
+    /* Stage the captured 720-byte sigframe as the user-stack frame for sigreturn. */
+    struct sigframe user_frame;
+    memcpy(&user_frame, arch_signal_copy_bytes[1], sizeof(user_frame));
+    g_regs.rsp = (uint64_t)(uintptr_t)&user_frame;
+
+    int64_t sret = arch_syscall_sigreturn(&g_regs);
+    uint64_t got_xmm[8] = {0};
+    store_xmm12_15(got_xmm);
+    uint32_t got_mxcsr = read_mxcsr();
+    uint16_t got_fcw   = read_fcw();
+
+    /* Restore host default FP control words before assertions. */
+    write_mxcsr(orig_host_mxcsr);
+    write_fcw(orig_host_fcw);
+
+    assert_eq(0LL, (long long)sret);
+    assert_eq(0, memcmp(want_xmm, got_xmm, sizeof(want_xmm)));
+    assert_eq(want_mxcsr, got_mxcsr);
+    assert_eq(want_fcw, got_fcw);
+    assert_eq((1ULL << (SIGHUP - 1)), (uint64_t)g_task.blocked);
+    assert_eq(orig_regs.rip, g_regs.rip);
+    assert_eq(orig_regs.rsp, g_regs.rsp);
+    assert_eq(orig_regs.rax, g_regs.rax);
+    assert_eq(orig_regs.r15, g_regs.r15);
+    assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
+}
+
+static void test_sigreturn_forged_cs_returns_einval_before_fp_copy(void)
+{
+    TEST_SUITE("arch_syscall_sigreturn — forged kernel CS in 200B frame returns -EINVAL before FP copy");
+    reset_fixture();
+
+    /* Only 200 bytes (GPR + iretq + blocked), matching existing user test bad_frame[25]. */
+    uint8_t short_frame[offsetof(struct sigframe, reserved)];
+    memset(short_frame, 0, sizeof(short_frame));
+    populate_sample_user_regs(&g_regs);
+    g_regs.rsp = (uint64_t)(uintptr_t)short_frame;
+    g_task.blocked = 0x55ULL;
+
+    /* Allow stage 1 range check, fail stage 2 range check if it is ever reached. */
+    arch_signal_range_ok = true;
+    arch_signal_range_fail_at = 2;
+
+    pt_regs_t before = g_regs;
+    int64_t rc = arch_syscall_sigreturn(&g_regs);
+
+    assert_eq((long long)-EINVAL, (long long)rc);
+    assert_eq(1, arch_signal_range_calls);
+    assert_eq(1, arch_signal_from_calls);
+    assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
+    assert_eq(0x55ULL, (uint64_t)g_task.blocked);
+    assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
+}
+
+static void test_sigreturn_fp_copy_fault_leaves_state_untouched(void)
+{
+    TEST_SUITE("arch_syscall_sigreturn — FP tail copy failure returns -EFAULT with no partial restore");
+    reset_fixture();
+
+    struct sigframe valid_frame;
+    memset(&valid_frame, 0, sizeof(valid_frame));
+    valid_frame.cs = CS_RING3;
+    valid_frame.ss = 0x33ULL;
+    valid_frame.rip = 0x500000ULL;
+    valid_frame.rax = 0xABCDEFULL;
+    valid_frame.blocked = 0xAAULL;
+
+    populate_sample_user_regs(&g_regs);
+    g_regs.rsp = (uint64_t)(uintptr_t)&valid_frame;
+    g_task.blocked = 0x11ULL;
+
+    arch_signal_range_ok = true;
+    arch_signal_from_fail_at = 2; /* Stage 1 succeeds, stage 2 (FP) faults */
+    arch_signal_from_fail_rc = -EFAULT;
+
+    pt_regs_t before = g_regs;
+    int64_t rc = arch_syscall_sigreturn(&g_regs);
+
+    assert_eq((long long)-EFAULT, (long long)rc);
+    assert_eq(2, arch_signal_from_calls);
+    assert_eq(0, memcmp(&before, &g_regs, sizeof(before)));
+    assert_eq(0x11ULL, (uint64_t)g_task.blocked);
+    assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
+}
+
+static void test_sigreturn_sanitizes_forged_mxcsr_reserved_bits(void)
+{
+    TEST_SUITE("arch_syscall_sigreturn — forged reserved MXCSR bits are masked off (no #GP)");
+    reset_fixture();
+
+    const uint32_t orig_host_mxcsr = read_mxcsr();
+    const uint16_t orig_host_fcw   = read_fcw();
+
+    struct sigframe forged;
+    memset(&forged, 0, sizeof(forged));
+    x86_fpu_save(forged.fp);
+    forged.cs = CS_RING3;
+    forged.ss = 0x33ULL;
+    forged.rip = 0x401234ULL;
+    forged.rsp = 0x7FFFFFFFD000ULL;
+    forged.rflags = 0x202ULL;
+    forged.blocked = (1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)) | (1ULL << (SIGUSR1 - 1));
+
+    /* Forge MXCSR with ALL bits set (including reserved bits 16..31). */
+    uint32_t bad_mxcsr = 0xFFFFFFFFu;
+    memcpy(forged.fp + X86_FXSAVE_MXCSR_OFFSET, &bad_mxcsr, sizeof(bad_mxcsr));
+
+    populate_sample_user_regs(&g_regs);
+    g_regs.rsp = (uint64_t)(uintptr_t)&forged;
+    arch_signal_range_ok = true;
+
+    int64_t rc = arch_syscall_sigreturn(&g_regs);
+    uint32_t restored_mxcsr = read_mxcsr();
+
+    write_mxcsr(orig_host_mxcsr);
+    write_fcw(orig_host_fcw);
+
+    assert_eq(0LL, (long long)rc);
+    /* Reserved high 16 bits must be masked off (would otherwise #GP). */
+    assert_eq(0u, restored_mxcsr & 0xFFFF0000u);
+    /* SIGKILL and SIGSTOP must be stripped from restored blocked mask. */
+    assert_eq((1ULL << (SIGUSR1 - 1)), (uint64_t)g_task.blocked);
+    assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
 }
 
 /* ── Test list ─────────────────────────────────────────────── */
@@ -213,6 +464,11 @@ TEST_LIST_BEGIN
     TEST_ENTRY_EX(test_null_frame_clears_a_default_ignored_signal, reset_fixture, NULL),
     TEST_ENTRY_EX(test_null_frame_clears_a_fatal_signal_for_pid1, reset_fixture, NULL),
     TEST_ENTRY_EX(test_frame_segment_failure_keeps_signal_pending_and_regs_intact, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_delivery_kmalloc_failure_keeps_signal_pending, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_sigframe_fpu_roundtrip, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_sigreturn_forged_cs_returns_einval_before_fp_copy, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_sigreturn_fp_copy_fault_leaves_state_untouched, reset_fixture, NULL),
+    TEST_ENTRY_EX(test_sigreturn_sanitizes_forged_mxcsr_reserved_bits, reset_fixture, NULL),
 TEST_LIST_END
 
 int main(void)

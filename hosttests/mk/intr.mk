@@ -936,7 +936,17 @@ ARCH_SIGNAL_DELIVERY_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
 $(TEST_BLD)/x86_trap_production.o: \
 		$(TESTS_DIR)/kernel/arch/x86_64/intr/trap.c \
 		$(TESTS_DIR)/kernel/include/sched/task.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/trap.h
+		$(TESTS_DIR)/kernel/include/arch/x86_64/trap.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/fpu.h \
+		$(TESTS_DIR)/kernel/include/uapi/time.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/x86_syscall_frame_production.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/intr/syscall_frame.c \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/fpu.h \
+		$(TESTS_DIR)/kernel/include/uapi/time.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
 
@@ -948,12 +958,15 @@ $(TEST_BLD)/arch_signal_delivery_stubs.o: \
 
 $(TEST_BLD)/test_arch_signal_delivery.o: \
 		$(TEST_CASES)/test_arch_signal_delivery.c \
-		$(TEST_MOCK)/arch_signal_delivery/arch_signal_delivery_stubs.h
+		$(TEST_MOCK)/arch_signal_delivery/arch_signal_delivery_stubs.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/fpu.h \
+		$(TESTS_DIR)/kernel/include/uapi/time.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/test_arch_signal_delivery.elf: \
 		$(TEST_BLD)/test_arch_signal_delivery.o \
 		$(TEST_BLD)/x86_trap_production.o \
+		$(TEST_BLD)/x86_syscall_frame_production.o \
 		$(TEST_BLD)/arch_signal_delivery_stubs.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
