@@ -202,7 +202,7 @@ class UserBuildTest(unittest.TestCase):
         # BusyBox adapter keeps intermediate links free of final static-pie flags
         user_mk = (ROOT / 'mk/components/user.mk').read_text()
         self.assertIn('CONFIG_EXTRA_LDFLAGS=\\"\\"', user_mk)
-        self.assertIn('CFLAGS_busybox="-static-pie -nostdlib', user_mk)
+        self.assertIn('CFLAGS_busybox="-static-pie -Wl,-pie -Wl,-Bstatic -nostdlib', user_mk)
 
 
 if __name__ == '__main__':

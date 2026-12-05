@@ -123,6 +123,9 @@ USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lspci lsusb \
                          fb_pixel_test test_display_owner test_fp test_gfx \
                          test_gui_fault test_gui_input test_lvgl \
                          test_monitor test_terminal_screen tetris_dump
+ifeq ($(wildcard $(TARGET_LIBDIR_LOCAL)/libc.so),)
+USER_DYNAMIC_PROGRAMS :=
+endif
 
 PROGRAMS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))
 COMMON_LINK_DEPS := $(CRT0_OBJ) $(LINKER_SCRIPT) Makefile apps.mk $(USER_LINK_KEY)
