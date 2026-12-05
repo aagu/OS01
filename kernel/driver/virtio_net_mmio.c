@@ -283,10 +283,16 @@ static unsigned virtio_net_mmio_poll_rx(struct net_device *dev, unsigned budget)
             if (len < VIRTIO_NET_MMIO_HDR_SIZE ||
                 len > VIRTIO_NET_MMIO_RX_BUF_SIZE) {
                 drop = true;
-            } else if (vring_load16(inst->rx_buf_va[id] + 10) != 1u) {
-                /* The device MUST write num_buffers = 1 without MRG_RXBUF. */
+            } else if (vring_load16(inst->rx_buf_va[id] + 10) > 1u) {
+                /* VIRTIO_NET_F_MRG_RXBUF is never negotiated, so a frame
+                 * always occupies exactly one descriptor.  A larger count
+                 * means the device merged buffers we cannot follow. */
                 drop = true;
             } else {
+                /* num_buffers itself is NOT a validity check: the spec asks
+                 * for 1 without MRG_RXBUF, but QEMU leaves the field zeroed
+                 * in the 12-byte header, and requiring exactly 1 drops every
+                 * frame.  The payload always starts after the 12-byte header. */
                 data_len = len - VIRTIO_NET_MMIO_HDR_SIZE;
                 if (data_len == 0u || data_len > VIRTIO_NET_MMIO_MAX_FRAME)
                     drop = true;
