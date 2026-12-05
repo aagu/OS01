@@ -2,6 +2,7 @@
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/device_window.h>
@@ -236,26 +237,48 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     for (uint32_t i = 0; i < sizeof(s_pcie_topology); ++i)
         ((volatile uint8_t *)&s_pcie_topology)[i] = 0;
 
-    uint32_t mcfg_limit = acpi->mcfg_count;
-    if (mcfg_limit > AARCH64_PCIE_MAX_ROOTS) {
-        kputs("[acpi] warn: MCFG entries truncated to max roots\n");
-        mcfg_limit = AARCH64_PCIE_MAX_ROOTS;
+    const struct boot_pci_allowlist_info *allowlist = NULL;
+    const void *ext_base = ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0u)
+        ? (const void *)(uintptr_t)handoff->ext.phys : NULL;
+    int al_rc = aarch64_pci_allowlist_get(handoff, ext_base, &allowlist);
+
+    if (al_rc == BOOT_EXT_OK) {
+        uint32_t out_count = 0u;
+        bool truncated = false;
+        for (uint32_t i = 0; i < acpi->mcfg_count; ++i) {
+            if (allowlist != NULL) {
+                bool matched = false;
+                for (uint32_t j = 0; j < allowlist->count; ++j) {
+                    if (allowlist->entries[j].domain == acpi->mcfg[i].segment) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                    continue;
+            }
+            if (out_count >= AARCH64_PCIE_MAX_ROOTS) {
+                truncated = true;
+                break;
+            }
+            uint8_t bus_start = acpi->mcfg[i].bus_start;
+            uint8_t bus_end   = acpi->mcfg[i].bus_end;
+            s_pcie_topology.roots[out_count].valid        = true;
+            s_pcie_topology.roots[out_count].kind         = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+            s_pcie_topology.roots[out_count].domain       = acpi->mcfg[i].segment;
+            s_pcie_topology.roots[out_count].bus_start    = bus_start;
+            s_pcie_topology.roots[out_count].bus_end      = bus_end;
+            s_pcie_topology.roots[out_count].reg_cpu_base =
+                acpi->mcfg[i].base_addr + ((uint64_t)bus_start << 20);
+            s_pcie_topology.roots[out_count].reg_size     =
+                ((uint64_t)(bus_end - bus_start) + UINT64_C(1)) << 20;
+            s_pcie_topology.roots[out_count].range_count  = 0u;
+            out_count++;
+        }
+        if (truncated)
+            kputs("[acpi] warn: MCFG entries truncated to max roots\n");
+        s_pcie_topology.root_count = out_count;
     }
-    for (uint32_t i = 0; i < mcfg_limit; ++i) {
-        uint8_t bus_start = acpi->mcfg[i].bus_start;
-        uint8_t bus_end   = acpi->mcfg[i].bus_end;
-        s_pcie_topology.roots[i].valid        = true;
-        s_pcie_topology.roots[i].kind         = AARCH64_PCIE_CTRL_ECAM_GENERIC;
-        s_pcie_topology.roots[i].domain       = acpi->mcfg[i].segment;
-        s_pcie_topology.roots[i].bus_start    = bus_start;
-        s_pcie_topology.roots[i].bus_end      = bus_end;
-        s_pcie_topology.roots[i].reg_cpu_base =
-            acpi->mcfg[i].base_addr + ((uint64_t)bus_start << 20);
-        s_pcie_topology.roots[i].reg_size     =
-            ((uint64_t)(bus_end - bus_start) + UINT64_C(1)) << 20;
-        s_pcie_topology.roots[i].range_count  = 0u;
-    }
-    s_pcie_topology.root_count = mcfg_limit;
 
     kfree(acpi);
 

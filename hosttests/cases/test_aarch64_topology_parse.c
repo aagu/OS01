@@ -17,6 +17,7 @@
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/boot_ext.h>
 #include <core/bootinfo.h>
 #include <memory/pmm.h>
 
@@ -780,6 +781,53 @@ static void test_acpi_platform_pcie_topology_handoff(void)
     assert_eq(0u, topo->root_count);
     assert_eq(false, topo->roots[0].valid);
     assert_eq(false, topo->v2m.valid);
+
+    /* 4. With BOOT_EXT_A64_PCI_ALLOWLIST (7 MCFGs, allowlist only seg 4 & 6) */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 44u + 7u * 16u);
+    for (uint16_t i = 0; i < 7u; i++) {
+        mcfg_write_entry(fx->mcfg[0], i,
+                         UINT64_C(0x40000000) + ((uint64_t)(6u - i) << 28),
+                         i, 0u, 255u);
+    }
+    xsdt_append_table(fx, fx->mcfg[0]);
+
+    uint32_t total_bytes = 0, pages = 0;
+    struct aarch64_acpi_info info;
+    assert_eq(0, aarch64_acpi_measure_handoff(rsdp, &total_bytes, &pages, &info));
+    uint8_t *packed = calloc(1, pages * 4096u);
+    assert_true(packed != NULL);
+    assert_eq(0, aarch64_acpi_pack_handoff(rsdp, packed, pages * 4096u,
+                                           (uint64_t)(uintptr_t)packed, &info));
+
+    static _Alignas(8) uint8_t ext_buf[1024];
+    uint32_t ext_sz = 0;
+    struct boot_pci_allowlist_info al;
+    memset(&al, 0, sizeof(al));
+    al.count = 2u;
+    al.entries[0] = (struct boot_pci_bdf){ .domain = 4u, .bus = 5u, .slot = 0u, .fn = 0u };
+    al.entries[1] = (struct boot_pci_bdf){ .domain = 6u, .bus = 1u, .slot = 0u, .fn = 0u };
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(ext_buf, sizeof(ext_buf), &ext_sz,
+                                  BOOT_EXT_A64_PCI_ALLOWLIST, 1u, 0u,
+                                  &al, sizeof(al)));
+
+    struct boot_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.magic = BOOT_CONTEXT_MAGIC;
+    ctx.version = BOOT_CONTEXT_VERSION;
+    ctx.size = BOOT_CONTEXT_SIZE;
+    ctx.flags = BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_EXT;
+    ctx.firmware.acpi_rsdp = (uint64_t)(uintptr_t)packed;
+    ctx.ext.phys = (uint64_t)(uintptr_t)ext_buf;
+    ctx.ext.size = (uint32_t)ext_sz;
+    host_test_mpidr_el1 = 0x00;
+    dtb_init(&ctx);
+    free(packed);
+
+    assert_eq(2u, topo->root_count);
+    assert_eq(4u, topo->roots[0].domain);
+    assert_eq(6u, topo->roots[1].domain);
 
     free(fx);
 }

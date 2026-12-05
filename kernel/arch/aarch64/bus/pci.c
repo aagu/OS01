@@ -2,6 +2,7 @@
 #include <arch/pci.h>
 #include <bus/pci/pci.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/boot_mmio.h>
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/boot_direct_map.h>
@@ -22,6 +23,23 @@
 static struct aarch64_pcie_root_desc s_ready_roots[AARCH64_PCIE_MAX_ROOTS];
 static struct pci_root s_pci_roots[AARCH64_PCIE_MAX_ROOTS];
 static uint32_t s_ready_root_count = 0U;
+
+static bool s_pci_allowlist_active = false;
+static uint32_t s_pci_allowlist_count = 0U;
+static struct boot_pci_bdf s_pci_allowlist[BOOT_PCI_ALLOWLIST_MAX];
+
+static bool pci_bdf_in_allowlist(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t fn)
+{
+    for (uint32_t i = 0U; i < s_pci_allowlist_count; i++) {
+        if (s_pci_allowlist[i].domain == domain &&
+            s_pci_allowlist[i].bus == bus &&
+            s_pci_allowlist[i].slot == slot &&
+            s_pci_allowlist[i].fn == fn) {
+            return true;
+        }
+    }
+    return false;
+}
 
 #define AARCH64_PCIE_MAX_XHCI 4U
 #define AARCH64_XHCI_BAR0_SIZE 0x4000ULL
@@ -113,6 +131,10 @@ static int aarch64_pci_read32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_
         slot >= 32U || fn >= 8U || (offset & 3U) != 0U || offset > 4092U) {
         return -EINVAL;
     }
+    if (s_pci_allowlist_active && !pci_bdf_in_allowlist(domain, bus, slot, fn)) {
+        *out = 0xFFFFFFFFU;
+        return 0;
+    }
 
     uint64_t ecam_off = ((uint64_t)(bus - r->bus_start) << 20)
                       | ((uint64_t)slot << 15)
@@ -139,6 +161,9 @@ static int aarch64_pci_write32(uint16_t domain, uint8_t bus, uint8_t slot, uint8
     if (bus < r->bus_start || bus > r->bus_end ||
         slot >= 32U || fn >= 8U || (offset & 3U) != 0U || offset > 4092U) {
         return -EINVAL;
+    }
+    if (s_pci_allowlist_active && !pci_bdf_in_allowlist(domain, bus, slot, fn)) {
+        return 0;
     }
 
     uint64_t ecam_off = ((uint64_t)(bus - r->bus_start) << 20)
@@ -564,6 +589,8 @@ bool aarch64_pcie_xhci_bar0_ready(const struct pci_device *pdev)
 int aarch64_pcie_prepare(const struct boot_context *ctx)
 {
     s_ready_root_count = 0U;
+    s_pci_allowlist_active = false;
+    s_pci_allowlist_count = 0U;
     s_xhci_bar0_count = 0U;
     s_bochs_bar0_window = (struct aarch64_xhci_bar0_window){0};
     for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_XHCI; i++) {
@@ -583,6 +610,28 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
     const struct aarch64_pcie_topology *topo = aarch64_pcie_topology_get();
     if (!topo || topo->root_count == 0U) {
         return 0;
+    }
+
+    if (ctx) {
+        const struct boot_pci_allowlist_info *allowlist = NULL;
+        const void *ext_base = ((ctx->flags & BOOT_CONTEXT_HAS_EXT) != 0U)
+            ? (const void *)(uintptr_t)ctx->ext.phys : NULL;
+        int al_rc = aarch64_pci_allowlist_get(ctx, ext_base, &allowlist);
+        if (al_rc != BOOT_EXT_OK) {
+            log_warn("pcie: invalid PCI allowlist boot_ext (rc=%d), disabling PCIe\n", al_rc);
+            return 0;
+        }
+        if (allowlist) {
+            for (uint32_t i = 0U; i < allowlist->count && i < BOOT_PCI_ALLOWLIST_MAX; i++) {
+                if (allowlist->entries[i].slot >= 32U || allowlist->entries[i].fn >= 8U) {
+                    continue;
+                }
+                s_pci_allowlist[s_pci_allowlist_count++] = allowlist->entries[i];
+            }
+            s_pci_allowlist_active = true;
+            log_info("pcie: UEFI BDF allowlist active (%u device(s))\n",
+                     (unsigned int)s_pci_allowlist_count);
+        }
     }
 
     struct aarch64_boot_mmio_ctx mmio_ctx;

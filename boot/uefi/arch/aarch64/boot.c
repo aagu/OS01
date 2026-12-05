@@ -834,6 +834,77 @@ static int aarch64_boot_ext_append(struct boot_context *ctx,
                                     type, rev, flags, payload, payload_size);
 }
 
+typedef efi_status_t (EFIAPI *q8b_pci_io_get_loc_t)(
+    void *This, uintn_t *SegmentNumber, uintn_t *BusNumber,
+    uintn_t *DeviceNumber, uintn_t *FunctionNumber);
+
+struct q8b_efi_pci_io_protocol {
+    void *pad0[14];
+    q8b_pci_io_get_loc_t get_location; /* slot 14 */
+};
+
+static void q8b_collect_pci_allowlist(struct boot_context *ctx)
+{
+    efi_guid_t pci_io_guid = {
+        0x4cf5b200, 0x68b8, 0x4ca5,
+        { 0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a }
+    };
+    static struct boot_pci_allowlist_info al;
+    uintn_t count = 0;
+    efi_handle_t *handles = NULL;
+    efi_status_t st;
+
+    memset(&al, 0, sizeof(al));
+    st = BS->LocateHandleBuffer(ByProtocol, &pci_io_guid, NULL, &count, &handles);
+    if (EFI_ERROR(st) || !handles)
+        return;
+
+    for (uintn_t i = 0; i < count; i++) {
+        struct q8b_efi_pci_io_protocol *pci = NULL;
+        uintn_t seg = 0, bus = 0, dev = 0, fn = 0;
+        bool dup = false;
+
+        if (EFI_ERROR(BS->HandleProtocol(handles[i], &pci_io_guid, (void **)&pci)) || !pci)
+            continue;
+        if (EFI_ERROR(pci->get_location(pci, &seg, &bus, &dev, &fn)))
+            continue;
+        if (seg > 0xFFFFu || bus > 0xFFu || dev >= 32u || fn >= 8u)
+            continue;
+
+        for (uint32_t j = 0; j < al.count; j++) {
+            if (al.entries[j].domain == (uint16_t)seg &&
+                al.entries[j].bus == (uint8_t)bus &&
+                al.entries[j].slot == (uint8_t)dev &&
+                al.entries[j].fn == (uint8_t)fn) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup)
+            continue;
+        if (al.count >= BOOT_PCI_ALLOWLIST_MAX)
+            break;
+
+        al.entries[al.count].domain = (uint16_t)seg;
+        al.entries[al.count].bus = (uint8_t)bus;
+        al.entries[al.count].slot = (uint8_t)dev;
+        al.entries[al.count].fn = (uint8_t)fn;
+        al.count++;
+    }
+    BS->FreePool(handles);
+
+    if (al.count > 0u) {
+        if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_PCI_ALLOWLIST, 1u, 0u,
+                                    &al, sizeof(al)) != BOOT_EXT_OK) {
+            uefi_puts("UEFI-Q8B: warn: failed to append PCI allowlist boot_ext\r\n");
+        } else {
+            uefi_puts("UEFI-Q8B: PCI allowlist entries=");
+            uefi_put_hex64((uint64_t)al.count);
+            uefi_puts("\r\n");
+        }
+    }
+}
+
 static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
                                          const struct uefi_boot_devpath_view *devpath)
 {
@@ -949,6 +1020,8 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
             }
         }
     }
+
+    q8b_collect_pci_allowlist(ctx);
 
     return capture_entropy(ctx);
 }
