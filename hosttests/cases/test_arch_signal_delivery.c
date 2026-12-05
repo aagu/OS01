@@ -447,8 +447,16 @@ static void test_sigreturn_sanitizes_forged_mxcsr_reserved_bits(void)
     write_fcw(orig_host_fcw);
 
     assert_eq(0LL, (long long)rc);
-    /* Reserved high 16 bits must be masked off (would otherwise #GP). */
-    assert_eq(0u, restored_mxcsr & 0xFFFF0000u);
+    /* The #GP contract is "restored ⊆ hardware MXCSR_MASK", not "high 16
+     * bits are zero": the mask itself is vendor-dependent (AMD reports
+     * 0x0002FFFF with writable bit 17; QEMU/TCG reports 0x0000FFBF), so
+     * assert against the probed mask — any bit the CPU would reject on
+     * this host must be stripped, and exactly the writable subset of the
+     * forged 0xFFFFFFFF survives. */
+    static uint8_t __attribute__((aligned(16))) probe_scratch[X86_FXSAVE_SIZE];
+    const uint32_t mxcsr_mask = x86_fpu_probe_mxcsr_mask(probe_scratch);
+    assert_eq(0u, restored_mxcsr & ~mxcsr_mask);
+    assert_eq(0xFFFFFFFFu & mxcsr_mask, restored_mxcsr);
     /* SIGKILL and SIGSTOP must be stripped from restored blocked mask. */
     assert_eq((1ULL << (SIGUSR1 - 1)), (uint64_t)g_task.blocked);
     assert_eq(arch_signal_kmalloc_calls, arch_signal_kfree_calls);
