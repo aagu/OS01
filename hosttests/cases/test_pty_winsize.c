@@ -223,6 +223,16 @@ struct netconn;
 struct netbuf;
 void netconn_delete(struct netconn *conn) { (void)conn; }
 void netbuf_delete(struct netbuf *nb) { (void)nb; }
+int vfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
+{ (void)node; (void)offset; (void)size; (void)buffer; return -ENOSYS; }
+int8_t netbuf_data(struct netbuf *buf, void **dataptr, uint16_t *len)
+{ (void)buf; (void)dataptr; (void)len; return -1; }
+int8_t netbuf_next(struct netbuf *buf) { (void)buf; return -1; }
+int8_t netconn_recv(struct netconn *conn, struct netbuf **new_buf)
+{ (void)conn; (void)new_buf; return -1; }
+int8_t netconn_write_partly(struct netconn *conn, const void *dataptr, size_t size,
+                            uint8_t apiflags, size_t *bytes_written)
+{ (void)conn; (void)dataptr; (void)size; (void)apiflags; (void)bytes_written; return -1; }
 
 /* Log sink: pty_init reports a failed device registration. */
 int g_log_level = 0;
@@ -901,6 +911,118 @@ TEST_FUNC(test_ptmx_reopen_after_master_release)
     file_put(master2);
 }
 
+
+/* ═══════════════════════════════════════════════════════════════
+ *  TEST: PTY slave write applies OPOST | ONLCR (\n -> \r\n)
+ * ═══════════════════════════════════════════════════════════════ */
+TEST_FUNC(test_pty_slave_write_onlcr)
+{
+    reset_test_state();
+    pty_t *pty = pty_alloc();
+    assert_not_null(pty);
+    if (!pty) return;
+
+    file_t fm, fs;
+    init_test_files(pty, &fm, &fs);
+
+    /* Default termios has OPOST | ONLCR enabled. */
+    const char *msg = "hello\nworld\n";
+    int64_t wr = fd_write(&fs, msg, 12);
+    /* Must return exact input byte count (12), not expanded count (14). */
+    assert_eq(12, wr);
+
+    char out[32] = {0};
+    int64_t rd = fd_read(&fm, out, sizeof(out));
+    assert_eq(14, rd);
+    assert_eq(0, memcmp(out, "hello\r\nworld\r\n", 14));
+
+    /* Disabling ONLCR must pass '\n' through verbatim. */
+    struct termios tio;
+    assert_eq(0, fd_ioctl(&fs, TCGETS, &tio));
+    tio.c_oflag &= ~((tcflag_t)ONLCR);
+    assert_eq(0, fd_ioctl(&fs, TCSETS, &tio));
+
+    wr = fd_write(&fs, msg, 12);
+    assert_eq(12, wr);
+    memset(out, 0, sizeof(out));
+    rd = fd_read(&fm, out, sizeof(out));
+    assert_eq(12, rd);
+    assert_eq(0, memcmp(out, msg, 12));
+
+    /* Disabling OPOST (even with ONLCR set) must pass '\n' through verbatim. */
+    tio.c_oflag = ONLCR;
+    assert_eq(0, fd_ioctl(&fs, TCSETS, &tio));
+    wr = fd_write(&fs, msg, 12);
+    assert_eq(12, wr);
+    memset(out, 0, sizeof(out));
+    rd = fd_read(&fm, out, sizeof(out));
+    assert_eq(12, rd);
+    assert_eq(0, memcmp(out, msg, 12));
+
+    /* Re-enable OPOST | ONLCR and verify copy_from_user fault returns -EFAULT. */
+    tio.c_oflag = OPOST | ONLCR;
+    assert_eq(0, fd_ioctl(&fs, TCSETS, &tio));
+    g_inject_copy_from_fault = true;
+    assert_eq(-EFAULT, fd_write(&fs, msg, 12));
+    g_inject_copy_from_fault = false;
+
+    /* Boundary check: exactly 2 bytes free accepts '\n' as atomic "\r\n". */
+    char fill[PIPE_SIZE - 3];
+    memset(fill, 'x', sizeof(fill));
+    assert_eq((int64_t)sizeof(fill), fd_write(&fs, fill, sizeof(fill)));
+    assert_eq(1, fd_write(&fs, "\n", 1));
+    char drain[PIPE_SIZE];
+    int64_t got = fd_read(&fm, drain, sizeof(drain));
+    assert_eq((int64_t)(sizeof(fill) + 2), got);
+    assert_eq('\r', drain[got - 2]);
+    assert_eq('\n', drain[got - 1]);
+
+    pipe_free(pty->master_to_slave);
+    pipe_free(pty->slave_to_master);
+    pty->allocated = false;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+ *  TEST: TIOCSCTTY binds ctty + pty->pgrp so TIOCSWINSZ sends SIGWINCH
+ * ═══════════════════════════════════════════════════════════════ */
+TEST_FUNC(test_pty_tiocsctty_sets_pgrp_and_sigwinch)
+{
+    reset_test_state();
+    pty_t *pty = pty_alloc();
+    assert_not_null(pty);
+    if (!pty) return;
+
+    file_t fm, fs;
+    init_test_files(pty, &fm, &fs);
+    assert_eq(0, pty->pgrp);
+
+    current->ctty_type = 0;
+    current->ctty = NULL;
+    current->pgrp = 777;
+
+    assert_eq(0, fd_ioctl(&fs, TIOCSCTTY, NULL));
+    assert_eq(CTTY_PTY, current->ctty_type);
+    assert_eq((uintptr_t)pty, (uintptr_t)current->ctty);
+    assert_eq(777, pty->pgrp);
+
+    /* Master TIOCSWINSZ now delivers SIGWINCH to pgrp 777 with state_lock unlocked. */
+    struct winsize ws = { .ws_row = 40, .ws_col = 120, .ws_xpixel = 960, .ws_ypixel = 640 };
+    assert_eq(0, fd_ioctl(&fm, TIOCSWINSZ, &ws));
+    assert_eq(1, g_signal_call_count);
+    assert_eq(777, g_signal_last_target);
+    assert_eq(SIGWINCH, g_signal_last_sig);
+    assert_eq(0, g_signal_state_lock_held_at_call);
+
+    /* Calling TIOCSCTTY with current->pgrp == 0 must not clobber existing pgrp. */
+    current->pgrp = 0;
+    assert_eq(0, fd_ioctl(&fs, TIOCSCTTY, NULL));
+    assert_eq(777, pty->pgrp);
+
+    pipe_free(pty->master_to_slave);
+    pipe_free(pty->slave_to_master);
+    pty->allocated = false;
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_master_slave_winsize),
     TEST_ENTRY(test_winsize_no_signal_when_unchanged),
@@ -915,6 +1037,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_termios_faults_preserve_state),
     TEST_ENTRY(test_pty_struct_pgrp_field),
     TEST_ENTRY(test_ptmx_reopen_after_master_release),
+    TEST_ENTRY(test_pty_slave_write_onlcr),
+    TEST_ENTRY(test_pty_tiocsctty_sets_pgrp_and_sigwinch),
 TEST_LIST_END
 
 int main(void)

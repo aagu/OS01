@@ -249,9 +249,16 @@ int pty_slave_ioctl(pty_t *pty, int cmd, void *arg)
         spin_unlock_irqrestore(&pty->state_lock, fl);
         return 0;
     }
-    case TIOCSCTTY:
-        // stub: ctty is set by ptsN_open
+    case TIOCSCTTY: {
+        current->ctty_type = CTTY_PTY;
+        current->ctty = pty;
+        if (current->pgrp > 0) {
+            uint64_t fl = spin_lock_irqsave(&pty->state_lock);
+            pty->pgrp = current->pgrp;
+            spin_unlock_irqrestore(&pty->state_lock, fl);
+        }
         return 0;
+    }
     // FIONREAD — busybox ash needs this for get_more_input()
     case FIONREAD: {
         if (!pty->master_to_slave) return -ENODEV;
