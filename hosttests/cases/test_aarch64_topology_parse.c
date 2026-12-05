@@ -616,6 +616,92 @@ static void test_acpi_parse_mcfg_validation_and_limits(void)
     free(fx);
 }
 
+static uint8_t acpi_sum8(const uint8_t *p, uint32_t len)
+{
+    uint8_t s = 0;
+    for (uint32_t i = 0; i < len; i++)
+        s = (uint8_t)(s + p[i]);
+    return s;
+}
+
+static void test_acpi_handoff_pack_mcfg_roundtrip(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_true(fx != NULL);
+    uint64_t mpidrs[2] = { 0x00, 0x01 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    mcfg_init_table(fx->mcfg[0], 44u + 2u * 16u);
+    mcfg_write_entry(fx->mcfg[0], 0u, UINT64_C(0x40000000), 0u, 0u, 7u);
+    mcfg_write_entry(fx->mcfg[0], 1u, UINT64_C(0x50000000), 2u, 4u, 15u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+
+    uint32_t total_bytes = 0, pages = 0;
+    struct aarch64_acpi_info info;
+    assert_eq(0, aarch64_acpi_measure_handoff(rsdp, &total_bytes, &pages, &info));
+    uint8_t *packed = calloc(1, pages * 4096u);
+    assert_true(packed != NULL);
+    assert_eq(0, aarch64_acpi_pack_handoff(rsdp, packed, pages * 4096u,
+                                           (uint64_t)(uintptr_t)packed, &info));
+
+    /* Packed RSDP & XSDT checksums and 4-table XSDT length */
+    assert_eq(0u, acpi_sum8(packed, 20u));
+    assert_eq(0u, acpi_sum8(packed, 36u));
+    uint32_t xsdt_off = 64u;
+    uint32_t xsdt_len = (uint32_t)packed[xsdt_off + 4] |
+                        ((uint32_t)packed[xsdt_off + 5] << 8) |
+                        ((uint32_t)packed[xsdt_off + 6] << 16) |
+                        ((uint32_t)packed[xsdt_off + 7] << 24);
+    assert_eq(36u + 4u * 8u, xsdt_len);
+    assert_eq(0u, acpi_sum8(packed + xsdt_off, xsdt_len));
+
+    struct aarch64_acpi_info parsed;
+    uint64_t out_mpidrs[2] = {0};
+    assert_eq(0, aarch64_acpi_parse((uint64_t)(uintptr_t)packed, 0u, &parsed, out_mpidrs, 2u));
+    assert_eq(2u, parsed.mcfg_count);
+    assert_eq(UINT64_C(0x40000000), parsed.mcfg[0].base_addr);
+    assert_eq(0u, parsed.mcfg[0].segment);
+    assert_eq(UINT64_C(0x50000000), parsed.mcfg[1].base_addr);
+    assert_eq(2u, parsed.mcfg[1].segment);
+    assert_eq(4u, parsed.mcfg[1].bus_start);
+    assert_eq(15u, parsed.mcfg[1].bus_end);
+    free(packed);
+
+    /* Short MCFG (40B) + two valid MCFGs -> packs only first valid MCFG */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    mcfg_init_table(fx->mcfg[0], 40u);
+    mcfg_init_table(fx->mcfg[1], 44u + 16u);
+    mcfg_write_entry(fx->mcfg[1], 0u, UINT64_C(0x70000000), 3u, 1u, 3u);
+    mcfg_init_table(fx->mcfg[2], 44u + 16u);
+    mcfg_write_entry(fx->mcfg[2], 0u, UINT64_C(0x80000000), 4u, 0u, 1u);
+    xsdt_append_table(fx, fx->mcfg[0]);
+    xsdt_append_table(fx, fx->mcfg[1]);
+    xsdt_append_table(fx, fx->mcfg[2]);
+
+    assert_eq(0, aarch64_acpi_measure_handoff(rsdp, &total_bytes, &pages, &info));
+    packed = calloc(1, pages * 4096u);
+    assert_true(packed != NULL);
+    assert_eq(0, aarch64_acpi_pack_handoff(rsdp, packed, pages * 4096u,
+                                           (uint64_t)(uintptr_t)packed, &info));
+    xsdt_len = (uint32_t)packed[xsdt_off + 4] |
+               ((uint32_t)packed[xsdt_off + 5] << 8) |
+               ((uint32_t)packed[xsdt_off + 6] << 16) |
+               ((uint32_t)packed[xsdt_off + 7] << 24);
+    assert_eq(36u + 4u * 8u, xsdt_len);
+    assert_eq(0, aarch64_acpi_parse((uint64_t)(uintptr_t)packed, 0u, &parsed, out_mpidrs, 2u));
+    assert_eq(1u, parsed.mcfg_count);
+    assert_eq(3u, parsed.mcfg[0].segment);
+    assert_eq(UINT64_C(0x70000000), parsed.mcfg[0].base_addr);
+    free(packed);
+
+    /* pages_out rounding overflow guard: GTDT length 0xFFFFF800u */
+    rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+    wr32(fx->gtdt + 4, 0xFFFFF800u);
+    assert_true(aarch64_acpi_measure_handoff(rsdp, &total_bytes, &pages, &info) < 0);
+
+    free(fx);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
@@ -625,6 +711,7 @@ int main(void)
     test_dtb_65_cpus_and_dup_reject();
     test_acpi_parse_mcfg_basic_and_bus_start_nonzero();
     test_acpi_parse_mcfg_validation_and_limits();
+    test_acpi_handoff_pack_mcfg_roundtrip();
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_aarch64_topology_parse",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

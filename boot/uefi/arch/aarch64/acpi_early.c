@@ -31,11 +31,13 @@ static void acpi_fix_checksum(uint8_t *buf, uint32_t len, uint32_t csum_off)
     buf[csum_off] = (uint8_t)(0u - sum);
 }
 
+#define ACPI_PACK_MAX_TABLES 4u
+
 struct acpi_pack_plan {
     const uint8_t *rsdp;
     const uint8_t *xsdt;
-    const uint8_t *tbls[3];
-    uint32_t lens[3];
+    const uint8_t *tbls[ACPI_PACK_MAX_TABLES];
+    uint32_t lens[ACPI_PACK_MAX_TABLES];
     uint32_t n_tbl;
     uint32_t new_xsdt_len;
     uint32_t total_bytes;
@@ -56,8 +58,8 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
     if (xsdt_len < 36u)
         return -1;
 
-    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL;
-    uint32_t spcr_len = 0, madt_len = 0, gtdt_len = 0;
+    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL, *mcfg = NULL;
+    uint32_t spcr_len = 0, madt_len = 0, gtdt_len = 0, mcfg_len = 0;
     for (uint32_t off = 36u; off + 8u <= xsdt_len; off += 8u) {
         uint64_t tp = rd64(plan->xsdt + off);
         if (!tp)
@@ -69,16 +71,19 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
         if (memcmp(t, "SPCR", 4) == 0 && !spcr) { spcr = t; spcr_len = tl; }
         else if (memcmp(t, "APIC", 4) == 0 && !madt) { madt = t; madt_len = tl; }
         else if (memcmp(t, "GTDT", 4) == 0 && !gtdt) { gtdt = t; gtdt_len = tl; }
+        else if (memcmp(t, "MCFG", 4) == 0 && tl >= 44u && !mcfg) { mcfg = t; mcfg_len = tl; }
     }
 
     plan->tbls[0] = spcr; plan->lens[0] = spcr_len;
     plan->tbls[1] = madt; plan->lens[1] = madt_len;
     plan->tbls[2] = gtdt; plan->lens[2] = gtdt_len;
-    plan->n_tbl = (spcr ? 1u : 0u) + (madt ? 1u : 0u) + (gtdt ? 1u : 0u);
+    plan->tbls[3] = mcfg; plan->lens[3] = mcfg_len;
+    plan->n_tbl = (spcr ? 1u : 0u) + (madt ? 1u : 0u) +
+                  (gtdt ? 1u : 0u) + (mcfg ? 1u : 0u);
     plan->new_xsdt_len = 36u + plan->n_tbl * 8u;
 
     uint32_t total = 64u + acpi_align8(plan->new_xsdt_len);
-    for (int i = 0; i < 3; i++) {
+    for (uint32_t i = 0; i < ACPI_PACK_MAX_TABLES; i++) {
         if (!plan->tbls[i])
             continue;
         uint32_t aligned_len = acpi_align8(plan->lens[i]);
@@ -98,6 +103,8 @@ int aarch64_acpi_measure_handoff(uint64_t rsdp_phys, uint32_t *total_bytes_out,
     if (!total_bytes_out || !pages_out)
         return -1;
     if (acpi_plan_handoff(rsdp_phys, out, &plan) != 0)
+        return -1;
+    if (plan.total_bytes > UINT32_MAX - 4095u)
         return -1;
     *total_bytes_out = plan.total_bytes;
     *pages_out = (plan.total_bytes + 4095u) / 4096u;
@@ -132,7 +139,7 @@ int aarch64_acpi_pack_handoff(uint64_t rsdp_phys, void *dst_buf,
     memcpy(dst + 24, &new_xsdt_phys, 8u);
 
     uint32_t idx = 0u;
-    for (int i = 0; i < 3; i++) {
+    for (uint32_t i = 0; i < ACPI_PACK_MAX_TABLES; i++) {
         if (!plan.tbls[i])
             continue;
         uint64_t tphys = dst_phys + cursor;
