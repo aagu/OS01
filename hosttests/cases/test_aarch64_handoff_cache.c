@@ -191,11 +191,66 @@ static void test_skip_absent_optional_regions(void)
     assert_eq(132u, t.total_ops);
 }
 
+
+static void test_flush_external_ext_pages_and_bounds(void)
+{
+    struct cache_trace t;
+    memset(&t, 0, sizeof(t));
+    t.ctr_val = UINT64_C(4) << 16; /* 64B line */
+
+    /* External 2-page ext region must be cleaned before dsb sy */
+    struct aarch64_handoff_cache_regions regions = {
+        .boot_block_base = UINT64_C(0x40000000),
+        .boot_block_size = UINT64_C(0x1000),
+        .trampoline_base = UINT64_C(0x401ff000),
+        .page_size       = UINT64_C(0x1000),
+        .ctx_phys        = UINT64_C(0x40200000),
+        .ext_phys        = UINT64_C(0x40300000),
+        .ext_pages       = 2u,
+    };
+    aarch64_flush_handoff_caches(&regions, &g_mock_ops, &t);
+    assert_false(t.overflow);
+    assert_true(range_covered(&t, UINT64_C(0x40300000), UINT64_C(0x2000), 64u));
+    /* 1 + 1 + 1 + 2 = 5 pages -> 5 * 64 = 320 dc lines + 4 barriers */
+    assert_eq(320u, t.dc_count);
+    assert_eq(324u, t.total_ops);
+    assert_eq(OP_DSB_SY,   t.seq[t.total_ops - 4u]);
+    assert_eq(OP_IC_IALLU, t.seq[t.total_ops - 3u]);
+    assert_eq(OP_DSB_SY,   t.seq[t.total_ops - 2u]);
+    assert_eq(OP_ISB,      t.seq[t.total_ops - 1u]);
+
+    /* Inline mode (ext_phys == 0, ext_pages == 0): only ctx_phys flushed once */
+    memset(&t, 0, sizeof(t));
+    t.ctr_val = UINT64_C(4) << 16;
+    regions.ext_phys = 0u;
+    regions.ext_pages = 0u;
+    aarch64_flush_handoff_caches(&regions, &g_mock_ops, &t);
+    assert_false(t.overflow);
+    assert_eq(192u, t.dc_count); /* 3 pages * 64 lines */
+
+    /* Over-limit ext_pages (17 > 64KiB/4KiB = 16) and huge value skipped safely */
+    memset(&t, 0, sizeof(t));
+    t.ctr_val = UINT64_C(4) << 16;
+    regions.ext_phys = UINT64_C(0x40300000);
+    regions.ext_pages = 17u;
+    aarch64_flush_handoff_caches(&regions, &g_mock_ops, &t);
+    assert_false(t.overflow);
+    assert_eq(192u, t.dc_count);
+
+    memset(&t, 0, sizeof(t));
+    t.ctr_val = UINT64_C(4) << 16;
+    regions.ext_pages = UINT64_C(1) << 56;
+    aarch64_flush_handoff_caches(&regions, &g_mock_ops, &t);
+    assert_false(t.overflow);
+    assert_eq(192u, t.dc_count);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_ctr_dminline_decode),
     TEST_ENTRY(test_unaligned_range_rounding),
     TEST_ENTRY(test_flush_all_handoff_regions_and_barriers),
     TEST_ENTRY(test_skip_absent_optional_regions),
+    TEST_ENTRY(test_flush_external_ext_pages_and_bounds),
 TEST_LIST_END
 
 int main(void)

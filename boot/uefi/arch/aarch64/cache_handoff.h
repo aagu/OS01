@@ -2,6 +2,7 @@
 #define OS01_AARCH64_UEFI_CACHE_HANDOFF_H
 
 #include <stdint.h>
+#include <core/boot_ext.h>
 
 struct aarch64_handoff_cache_regions {
     uint64_t boot_block_base;
@@ -13,6 +14,8 @@ struct aarch64_handoff_cache_regions {
     uint64_t fdt_pages;
     uint64_t mmap_phys;
     uint64_t mmap_pages;
+    uint64_t ext_phys;
+    uint64_t ext_pages;
 };
 
 struct aarch64_cache_ops {
@@ -66,6 +69,11 @@ static inline void aarch64_flush_handoff_caches(
     if (r->mmap_phys != 0u && r->mmap_pages != 0u)
         aarch64_clean_invalidate_dcache_range(r->mmap_phys,
                                               r->mmap_pages * r->page_size,
+                                              line, ops, ctx);
+    if (r->ext_phys != 0u && r->ext_pages != 0u && r->page_size != 0u &&
+        r->ext_pages <= (uint64_t)BOOT_EXT_MAX_SIZE / r->page_size)
+        aarch64_clean_invalidate_dcache_range(r->ext_phys,
+                                              r->ext_pages * r->page_size,
                                               line, ops, ctx);
     if (ops->dsb_sy)
         ops->dsb_sy(ctx);
