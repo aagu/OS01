@@ -186,8 +186,29 @@ int q8b_xhci_validate_dma(const struct q8b_usb_profile *profile,
     if (rc != 0)
         return rc;
     uint32_t s2cr_type = (s2cr >> Q8B_SMMU_S2CR_TYPE_SHIFT) & 0x3U;
-    if (s2cr_type != Q8B_SMMU_S2CR_TYPE_BYPASS)
+    if (s2cr_type == Q8B_SMMU_S2CR_TYPE_TRANS) {
+        uint32_t idr1 = 0U;
+        rc = io->read32(io->ctx, Q8B_SMMU_IDR1, &idr1);
+        if (rc != 0)
+            return rc;
+        uint32_t pagesize = (idr1 & Q8B_SMMU_IDR1_PAGESIZE) ? 0x10000U : 0x1000U;
+        uint32_t np_shift = ((idr1 >> Q8B_SMMU_IDR1_NUMPAGENDXB_SHIFT) & 0x7U) + 1U;
+        uint32_t num_cb = idr1 & Q8B_SMMU_IDR1_NUMCB_MASK;
+        uint32_t cbndx = s2cr & Q8B_SMMU_S2CR_CBNDX_MASK;
+        if (cbndx >= num_cb)
+            return -EACCES;
+        uint64_t cb_off = ((uint64_t)1U << np_shift) * pagesize + (uint64_t)cbndx * pagesize;
+        if (cb_off + 4ULL > profile->smmu_size)
+            return -EACCES;
+        uint32_t cb_sctlr = 0U;
+        rc = io->read32(io->ctx, (uint32_t)cb_off, &cb_sctlr);
+        if (rc != 0)
+            return rc;
+        if ((cb_sctlr & Q8B_SMMU_CB_SCTLR_M) != 0U)
+            return -EACCES;
+    } else if (s2cr_type != Q8B_SMMU_S2CR_TYPE_BYPASS) {
         return -EACCES;
+    }
 
     uint64_t limit_pa = profile->dma_limit_pa;
     if (!profile->ac64_allowed && limit_pa > UINT64_C(0x100000000))

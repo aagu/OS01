@@ -687,6 +687,108 @@ static void *find_config_table(const efi_guid_t *target)
     return NULL;
 }
 
+static bool q8b_str_eq(const char *a, const char *b)
+{
+    if (!a || !b)
+        return false;
+    while (*a && *b) {
+        if (*a != *b)
+            return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static const char *q8b_smbios_str(const uint8_t *str_start, const uint8_t *end, uint8_t idx)
+{
+    if (idx == 0u)
+        return NULL;
+    const uint8_t *p = str_start;
+    uint8_t cur = 1u;
+    while (p < end) {
+        if (*p == 0u) {
+            if (p + 1u < end && p[1] == 0u)
+                break;
+            p++;
+            cur++;
+            continue;
+        }
+        if (cur == idx)
+            return (const char *)p;
+        while (p < end && *p != 0u)
+            p++;
+    }
+    return NULL;
+}
+
+static bool q8b_match_smbios(const struct q8b_usb_profile *prof)
+{
+    static const efi_guid_t smbios3_guid = {
+        0xf2fd1544u, 0x9794u, 0x4a2cu,
+        { 0x99u, 0x2eu, 0xe5u, 0xbbu, 0xcfu, 0x20u, 0xe3u, 0x94u }
+    };
+    static const efi_guid_t smbios2_guid = {
+        0xeb9d2d31u, 0x2d88u, 0x11d3u,
+        { 0x9au, 0x16u, 0x00u, 0x90u, 0x27u, 0x3fu, 0xc1u, 0x4du }
+    };
+    const uint8_t *table = NULL;
+    uint32_t max_len = 0u;
+
+    if (!prof)
+        return false;
+
+    const uint8_t *ep3 = (const uint8_t *)find_config_table(&smbios3_guid);
+    if (ep3 && ep3[0] == '_' && ep3[1] == 'S' && ep3[2] == 'M' && ep3[3] == '3' && ep3[4] == '_') {
+        max_len = (uint32_t)ep3[12] | ((uint32_t)ep3[13] << 8) |
+                  ((uint32_t)ep3[14] << 16) | ((uint32_t)ep3[15] << 24);
+        uint64_t taddr = 0;
+        for (int i = 0; i < 8; i++)
+            taddr |= (uint64_t)ep3[16 + i] << (8 * i);
+        table = (const uint8_t *)(uintptr_t)taddr;
+    } else {
+        const uint8_t *ep2 = (const uint8_t *)find_config_table(&smbios2_guid);
+        if (ep2 && ep2[0] == '_' && ep2[1] == 'S' && ep2[2] == 'M' && ep2[3] == '_') {
+            max_len = (uint32_t)ep2[22] | ((uint32_t)ep2[23] << 8);
+            uint32_t taddr = (uint32_t)ep2[24] | ((uint32_t)ep2[25] << 8) |
+                             ((uint32_t)ep2[26] << 16) | ((uint32_t)ep2[27] << 24);
+            table = (const uint8_t *)(uintptr_t)taddr;
+        }
+    }
+    if (!table || max_len == 0u || max_len > 0x10000u)
+        return false;
+
+    bool t0_ok = false, t1_ok = false, t2_ok = false;
+    const uint8_t *p = table;
+    const uint8_t *end = table + max_len;
+    while (p + 4u <= end) {
+        uint8_t type = p[0];
+        uint8_t len = p[1];
+        if (len < 4u || p + len > end)
+            break;
+        const uint8_t *str_start = p + len;
+        const uint8_t *next = str_start;
+        while (next + 1u < end && !(next[0] == 0u && next[1] == 0u))
+            next++;
+        next = (next + 2u <= end) ? (next + 2u) : end;
+
+        if (type == 0u && len >= 8u) {
+            t0_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[4]), prof->bios_vendor) &&
+                    q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), prof->bios_version);
+        } else if (type == 1u && len >= 8u) {
+            t1_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[4]), prof->sys_manufacturer) &&
+                    q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), prof->sys_product);
+        } else if (type == 2u && len >= 7u) {
+            t2_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), prof->board_product) &&
+                    q8b_str_eq(q8b_smbios_str(str_start, next, p[6]), prof->board_version);
+        } else if (type == 127u) {
+            break;
+        }
+        p = next;
+    }
+    return t0_ok && t1_ok && t2_ok;
+}
+
 static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
                                          const struct uefi_boot_devpath_view *devpath)
 {
@@ -776,10 +878,9 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
 
     /* Q8B USB qualification: only activates when a verified profile entry
      * matches both firmware identity and the current USB devpath. */
-    (void)devpath;
     {
-        const struct q8b_usb_profile *prof = q8b_usb_profile_lookup(0u);
-        if (prof && devpath && devpath->bytes) {
+        const struct q8b_usb_profile *prof = q8b_usb_profile_lookup(1u);
+        if (prof && q8b_match_smbios(prof) && devpath && devpath->bytes) {
             struct boot_device_info hd_info;
             int mrc = q8b_usb_match_devpath(prof, devpath, &hd_info);
             if (mrc == -22) {
@@ -790,6 +891,7 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
                 ctx->boot_device = hd_info;
                 ctx->flags |= BOOT_CONTEXT_HAS_BOOT_DEVICE;
                 boot_context_set_q8b_usb(ctx, prof->profile_id);
+                uefi_puts("UEFI-Q8B: qualified USB profile=1\r\n");
             }
         }
     }

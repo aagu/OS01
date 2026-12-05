@@ -139,7 +139,7 @@ static struct q8b_usb_profile make_valid_profile(void)
     p.dwc3_mmio_base = UINT64_C(0x0a40c100);
     p.dwc3_mmio_size = UINT64_C(0x1000);
     p.smmu_base = UINT64_C(0x15000000);
-    p.smmu_size = UINT64_C(0x10000);
+    p.smmu_size = UINT64_C(0x100000);
     p.smmu_sid = 0x800u;
     p.smmu_sid_mask = 0x0u;
     p.smmu_max_readable_smrg = 4u;
@@ -166,6 +166,7 @@ static void q8b_resources_map_limits(void)
         .num_pages = 16u,
     };
     init_boot_ctx_with_descs(&ctx, descs, 1u);
+    boot_context_set_q8b_usb(&ctx, 999u);
     assert_eq(-ENODEV, aarch64_q8b_xhci_prepare(&ctx));
 
     /* 2. Resource arithmetic overflow -> rejected (-EINVAL) */
@@ -246,8 +247,10 @@ static void q8b_resources_map_limits(void)
 struct fake_smmu_state {
     uint32_t scr0;
     uint32_t idr0;
+    uint32_t idr1;
     uint32_t smr[8];
     uint32_t s2cr[8];
+    uint32_t cb_sctlr[8];
     uint32_t trace_offsets[32];
     size_t trace_count;
     bool inject_read_fail;
@@ -269,6 +272,10 @@ static int fake_smmu_read32(void *ctx, uint32_t offset, uint32_t *out)
         *out = s->idr0;
         return 0;
     }
+    if (offset == Q8B_SMMU_IDR1) {
+        *out = s->idr1;
+        return 0;
+    }
     if (offset >= Q8B_SMMU_SMR_BASE && offset < Q8B_SMMU_SMR_BASE + 8u * 4u) {
         uint32_t idx = (offset - Q8B_SMMU_SMR_BASE) / 4u;
         if (idx >= s->max_readable_smrg)
@@ -281,6 +288,13 @@ static int fake_smmu_read32(void *ctx, uint32_t offset, uint32_t *out)
         if (idx >= s->max_readable_smrg)
             return -EFAULT;
         *out = s->s2cr[idx];
+        return 0;
+    }
+    /* CB base for idr1=0x60000008 (4K pages, 128 pages = 0x80000) */
+    if (offset >= 0x80000u && offset < 0x80000u + 8u * 0x1000u &&
+        ((offset - 0x80000u) & 0xfffu) == 0u) {
+        uint32_t cb = (offset - 0x80000u) / 0x1000u;
+        *out = s->cb_sctlr[cb];
         return 0;
     }
     return -EINVAL;
@@ -297,6 +311,7 @@ static void q8b_smmu_explicit_bypass_only(void)
     memset(&smmu, 0, sizeof(smmu));
     smmu.scr0 = Q8B_SMMU_SCR0_USFCFG;
     smmu.idr0 = 4u;
+    smmu.idr1 = 0x60000008u;
     smmu.max_readable_smrg = 4u;
     smmu.smr[0] = Q8B_SMMU_SMR_VALID | 0x0800u;
     smmu.s2cr[0] = (Q8B_SMMU_S2CR_TYPE_BYPASS << Q8B_SMMU_S2CR_TYPE_SHIFT);
@@ -305,6 +320,12 @@ static void q8b_smmu_explicit_bypass_only(void)
     assert_eq(0, q8b_xhci_validate_dma(&prof, &io, &win));
     assert_eq(UINT64_C(0x80000000), win.min_pa);
     assert_eq(UINT64_C(0x100000000), win.limit_pa);
+
+    /* 1b. S2CR TYPE=TRANS with CB6_SCTLR.M=0 (identity pass-through) -> accepted */
+    smmu.s2cr[0] = (Q8B_SMMU_S2CR_TYPE_TRANS << Q8B_SMMU_S2CR_TYPE_SHIFT) | 6u;
+    smmu.cb_sctlr[6] = 0xe0u;
+    assert_eq(0, q8b_xhci_validate_dma(&prof, &io, &win));
+    smmu.s2cr[0] = (Q8B_SMMU_S2CR_TYPE_BYPASS << Q8B_SMMU_S2CR_TYPE_SHIFT);
 
     /* 2. Mask overlap (two SMRs match SID 0x800) -> rejected */
     smmu.smr[2] = Q8B_SMMU_SMR_VALID | (0x00ffu << 16) | 0x0800u;
@@ -327,8 +348,9 @@ static void q8b_smmu_explicit_bypass_only(void)
     assert_true(q8b_xhci_validate_dma(&prof, &io, &win) != 0);
     smmu.idr0 = 4u;
 
-    /* 5. Translation S2CR -> rejected */
-    smmu.s2cr[0] = (Q8B_SMMU_S2CR_TYPE_TRANS << Q8B_SMMU_S2CR_TYPE_SHIFT);
+    /* 5. Translation S2CR with CB.SCTLR.M=1 (active stage-1 translation) -> rejected */
+    smmu.s2cr[0] = (Q8B_SMMU_S2CR_TYPE_TRANS << Q8B_SMMU_S2CR_TYPE_SHIFT) | 6u;
+    smmu.cb_sctlr[6] = 0xe1u;
     assert_true(q8b_xhci_validate_dma(&prof, &io, &win) != 0);
 
     /* 6. Fault S2CR -> rejected */

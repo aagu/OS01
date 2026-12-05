@@ -48,12 +48,44 @@ struct q8b_usb_profile {
     bool split_mmio_64;
 };
 
-/* Read-only qualification table lookup. Returns NULL for ID 0 or unknown ID.
- * Production entries remain disabled/absent until Task 1 hardware forensics
- * are recorded and verified. */
+/* Read-only qualification table lookup. Returns NULL for ID 0 or unknown ID. */
 static inline const struct q8b_usb_profile *q8b_usb_profile_lookup(uint32_t profile_id)
 {
-    (void)profile_id;
+    static const uint8_t k_q8b_v1_prefix[6] = {
+        0x01u, 0x01u, 0x06u, 0x00u, 0x00u, 0x82u
+    };
+    static const struct q8b_usb_profile k_q8b_v1_profile = {
+        .profile_id = 1u,
+        .bios_vendor = "Qualcomm Technologies, Inc.",
+        .bios_version = "6.0.261015.BOOT.MXF.1.1.c1-00167-MAKENA-1",
+        .sys_manufacturer = "Radxa Computer Co., Ltd.",
+        .sys_product = "Radxa Dragon Q8B",
+        .board_product = "RS782-D4S32W0X31",
+        .board_version = "V1.306",
+        .uefi_prefix = k_q8b_v1_prefix,
+        .uefi_prefix_len = sizeof(k_q8b_v1_prefix),
+        .usb_port_count = 1u,
+        .usb_ports = { 0x00u },
+        .root_port = 1u,
+        .depth = 0u,
+        .route = 0u,
+        .xhci_mmio_base = UINT64_C(0x0a400000),
+        .xhci_mmio_size = UINT64_C(0x10000),
+        .dwc3_mmio_base = UINT64_C(0x0a400000),
+        .dwc3_mmio_size = UINT64_C(0x10000),
+        .smmu_base = UINT64_C(0x15000000),
+        .smmu_size = UINT64_C(0x100000),
+        .smmu_sid = 0x0800u,
+        .smmu_sid_mask = 0x0000u,
+        .smmu_max_readable_smrg = 162u,
+        .dma_min_pa = UINT64_C(0x80000000),
+        .dma_limit_pa = UINT64_C(0xc80000000),
+        .ac64_allowed = true,
+        .split_mmio_64 = false,
+    };
+
+    if (profile_id == 1u)
+        return &k_q8b_v1_profile;
     return (const struct q8b_usb_profile *)0;
 }
 
