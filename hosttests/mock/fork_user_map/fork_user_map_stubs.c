@@ -6,10 +6,11 @@
  * The test compiles the REAL kernel/memory/vma.c so fork_vma_copy
  * and vma_free_all run against observable state.  The page pool,
  * flat PTE table, COW refcount, and vfs_node refcount give every
- * observable surface.  source-level inspection of
- * kernel/sched/task.c covers the staged ordering and the
- * do_fork teardown on fork_mm_copy failure (the task.c
- * dependency tree is too heavy to host-link).
+ * observable surface.  The staged fork ordering and the clone-failure
+ * teardown are covered behaviorally by the 2026-12-02 lifecycle
+ * unification (sched_fork + x86_fork_clone_mm → fork_vma_copy; the
+ * x86_fork_rollback kernel selftest) — this harness only exercises
+ * the VMA primitives themselves.
  */
 #include "fork_user_map_stubs.h"
 #include "fork_user_map_runtime.h"

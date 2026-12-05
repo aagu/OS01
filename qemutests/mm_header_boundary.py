@@ -18,15 +18,27 @@ Invoked from kernel/Makefile as
 
   python3 ../qemutests/mm_header_boundary.py \
       --arch $(ARCH) --out-dir $(BUILD_DIR)/mm-header-boundary \
-      --compiler $(EFFECTIVE_CC) -- $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)
+      --repo-root $(OS01_ROOT) -- \
+      $(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)
 
 with the working directory set to kernel/, so the flags (which use
-kernel-relative paths like -Iinclude) apply verbatim.  The compiler and
-flags are passed as an argument array — no shell quoting involved.
+kernel-relative paths like -Iinclude) apply verbatim.  The compiler
+command and flags are passed as an argument array — no shell quoting
+involved.
+
+The whole compiler command arrives after ``--`` and is invoked VERBATIM
+and in order: the ``--`` separator is split off manually and argparse
+never parses that tail.  EFFECTIVE_CC itself is multi-token (clang
+--target=... -ffreestanding ...), so routing it through a parsed
+``--compiler`` option put option-looking tokens before the separator —
+the earlier ``--cc-flags``/``--compiler`` plumbing only survived
+because ``parse_known_args`` happened to shunt those tokens into its
+``unknown`` list in order; a token colliding with (or abbreviating) a
+known option name was silently eaten or reordered, and strict argparse
+versions reject the tail outright.
 """
 
 import argparse
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -101,15 +113,31 @@ def run_compiler(cmd, cwd):
     return proc.returncode, proc.stdout.decode(errors="replace")
 
 
+def split_flag_tail(argv):
+    """Split the compiler-flag tail off after the first `--` separator.
+
+    The tail is returned verbatim (never touched by argparse): REMAINDER
+    and parse_known_args both re-parse option-looking tokens and their
+    behavior there has shifted across argparse versions (mm-boundary
+    parked ④).  Everything BEFORE the separator is parsed strictly —
+    an unknown top-level option still fails loudly.
+    """
+    if "--" in argv:
+        sep = argv.index("--")
+        return argv[:sep], argv[sep + 1:]
+    return argv, []
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--arch", required=True, choices=["x86_64", "aarch64"])
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--compiler", required=True)
     ap.add_argument("--repo-root", default=str(REPO))
-    ap.add_argument("--cc-flags", nargs="*", default=[])
-    args, unknown = ap.parse_known_args()
-    flags = args.cc_flags + unknown
+    head, flags = split_flag_tail(sys.argv[1:])
+    args = ap.parse_args(head)
+    if not flags:
+        ap.error("no compiler command after `--` (expecting "
+                 "`-- $(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)`)")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     kernel_dir = Path.cwd()
@@ -119,8 +147,7 @@ def main():
     def tu(name, body, expect_ok, what):
         path = out_dir / f"{name}.c"
         path.write_text(body)
-        cmd = shlex.split(args.compiler) + flags + ["-c", str(path), "-o",
-                                         str(out_dir / f"{name}.o")]
+        cmd = flags + ["-c", str(path), "-o", str(out_dir / f"{name}.o")]
         rc, log = run_compiler(cmd, kernel_dir)
         tag = "ok" if (rc == 0) == expect_ok else "FAIL"
         print(f"  [{tag}] {what}")

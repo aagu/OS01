@@ -1043,9 +1043,8 @@ mm-header-boundary:
 	@python3 $(OS01_ROOT)/qemutests/mm_header_boundary.py \
 	    --arch $(ARCH) \
 	    --out-dir "$(BUILD_DIR)/mm-header-boundary" \
-	    --compiler $(EFFECTIVE_CC) \
 	    --repo-root "$(OS01_ROOT)" \
-	    --cc-flags $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)
+	    -- $(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)
 
 # ── lwIP compilation ──────────────────────────────────────────
 # lwIP sources live outside kernel/ under thirdpart/lwip/src

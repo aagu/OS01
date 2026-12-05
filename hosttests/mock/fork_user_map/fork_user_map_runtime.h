@@ -10,10 +10,9 @@
  * Differences vs pranges: the fork test does NOT drive do_mmap /
  * do_munmap / do_mprotect — it only calls the VMA-list primitives
  * (fork_vma_copy, vma_free_all, vm_area_lookup, vm_area_insert_sorted, mm_alloc,
- * mm_init_user_heap) and inspects kernel/sched/task.c via
- * source-level reads.  Page-table mutation is observed via the
- * hand-rolled flat PTE table + alloc/free pool, not via
- * do_mmap's callsite.  TLB flush counters come from the host
+ * mm_init_user_heap) against observable state.  Page-table mutation
+ * is observed via the hand-rolled flat PTE table + alloc/free pool,
+ * not via do_mmap's callsite.  TLB flush counters come from the host
  * stubs' tlb_shootdown() invocation.
  *
  * Force-include this header BEFORE any production header is

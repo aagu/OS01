@@ -15,16 +15,15 @@
  *      mm_init_user_heap returns -ENOMEM and leaves mm unchanged
  *      when its VMA allocation fails.
  *
- *   2. SOURCE-LEVEL INSPECTION — opens kernel/sched/task.c and
- *      asserts the staged lifecycle invariants the brief
- *      requires (task_list_lock insertion AFTER resource
- *      preparation, sys_exec old-mm/CR3 switch AFTER new image
- *      ready, mm_init_user_heap called from spawn+exec, the
- *      destroy_unpublished_user_mm helper defined). The brief
- *      accepts source review for task.c — its 2200-line file
- *      and arch-specific dependency tree (percpu, ipi, fpu,
- *      ...) make a host compile impractical; the actual
- *      end-to-end behavior is covered by
+ *   2. DESTROY-PATH SINGLE-OWNER INVARIANT — replicates the body of
+ *      destroy_unpublished_user_mm (vma_free_all + vmm_free_user_map;
+ *      the helper itself is static in kernel/arch/x86_64/sched/
+ *      exec.c) against the same harness and asserts exactly one
+ *      page-pool free per stack leaf.  The staged fork/exec lifecycle
+ *      invariants the original brief asked for are now covered
+ *      behaviorally by the 2026-12-02 lifecycle unification
+ *      (sched_fork / sched_exec hosttests plus the x86_fork_rollback
+ *      kernel selftest); the actual end-to-end behavior is covered by
  *      `make OS01_SYSTEST=1 test-qemu SUITE=systest`.
  */
 #include "test_framework.h"
@@ -411,8 +410,9 @@ static void test_destroy_unpublished_user_mm_handles_empty_list(void)
  *
  *   1. Allocate one stack page via the lifecycle stub alloc_4k_page.
  *   2. Build the fake user PGD with a single PAGE_HUGE PMD entry
- *      at USER_STACK_BASE → stack_phys (mirrors kernel/sched/task.c:
- *      1539 x86_vmm_map_2m(... PAGE_USER_PMD ... USER_STACK_BASE ...)).
+ *      at USER_STACK_BASE → stack_phys (the PMD huge-leaf shape the
+ *      destroy path — kernel/arch/x86_64/sched/exec.c
+ *      destroy_unpublished_user_mm — must release exactly once).
  *   3. Wire mm->pgdir to the fake PGD.
  *   4. Run vma_free_all + vmm_free_user_map (the helper's body).
  *   5. Assert the page-pool counter advanced by exactly one free
@@ -530,8 +530,8 @@ static void test_stack_page_failure_exactly_one_free(void)
     fixture_mm.pgdir = test_user_pgd;
 
     /* Step 4: run destroy_unpublished_user_mm's body — the
-     * helper is static in kernel/sched/task.c so the test calls
-     * its two constituent primitives directly.  vma_free_all
+     * helper is static in kernel/arch/x86_64/sched/exec.c so the
+     * test calls its two constituent primitives directly.  vma_free_all
      * walks the VMA list (here: empty heap VMA, zero-length so
      * vmm_unmap_4k_page loop body never executes), then
      * vmm_free_user_map walks the user page table and frees the

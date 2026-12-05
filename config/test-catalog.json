@@ -4529,6 +4529,16 @@
       "source": "hosttests/cases/test_mbox_interruptible.c"
     },
     {
+      "id": "test_mm_header_boundary",
+      "layer": "harness",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_mm_header_boundary.py"
+    },
+    {
       "id": "test_mock_core",
       "layer": "host",
       "subsystem": "framework",

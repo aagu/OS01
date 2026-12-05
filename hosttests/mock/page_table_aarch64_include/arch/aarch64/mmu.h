@@ -8,6 +8,7 @@
  * benign, but one value keeps the harness sane). */
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>               /* bool: arch_user_range_accessible */
 
 #ifndef ARCH_PAGE_OFFSET
 #define ARCH_PAGE_OFFSET UINT64_C(0x100000000)

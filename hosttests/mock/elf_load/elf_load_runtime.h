@@ -55,12 +55,12 @@
 
 /* ── Slab/kmalloc declarations ─────────────────────────────
  *
- * Production kernel/sched/task.c includes <memory/slab.h> to
- * declare kmalloc/kfree; elf.c relied on transitive inclusion via
- * sched/task.h.  Since we skip task.h, declare them here so the
- * production elf.c still finds a known symbol.  The host harness
- * links against hosttests/mock/mock_kernel.c which provides the
- * actual implementation (malloc/free wrappers). */
+ * Production kernel/arch/x86_64/fs/elf.c includes <memory/slab.h>
+ * directly to declare kmalloc/kfree.  This shadow skips the heavy
+ * production header tree, so declare them here so the production
+ * elf.c still finds a known symbol.  The host harness links against
+ * hosttests/mock/mock_kernel.c which provides the actual
+ * implementation (malloc/free wrappers). */
 #include <stddef.h>
 void *kmalloc(size_t size);
 size_t kfree(void *ptr);

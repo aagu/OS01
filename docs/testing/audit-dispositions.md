@@ -28,6 +28,8 @@
 | 14 | `arch10-capacity-audit` | `qemutests/arch10_capacity_audit.py` | **替换 + 结构不变量** | **编译期探针**：`#include <config/limits.h>` 的 `_Static_assert(OS01_NOFILE_CAPACITY == 16)` + `#ifdef NR_CPUS` → `#error`；「纯整数头」由 `assembler-with-cpp` 预处理证明；**行为探针**：`make -n -W <header>` 的 what-if 干跑证明汇编 depfile 被消费并触发重链接 | `structural-invariant`（仅 `#define NR_CPUS` 全树不得复现）· `policy_ref`: `docs/smp/smp.md`（boot-time dynamic CPU count, no compile-time CPU cap） |
 
 > 注：`test-static` 另包含 `user-canary`（shell 片段，检查 ELF canary 符号）与 `assertion-policy`（本政策门禁自身），均不涉及业务源码文本断言。
+>
+> **补充裁决（2026-12-05，mm 边界评审 parked M-3）**：`syscall-boundary` 的双架构编译探针（`probe_handler_arch_neutrality`）对 `kernel/syscall/*.c` **全目录逐文件**执行，无按文件豁免——发现架构沾染时唯一的"豁免"途径是把该文件挪出中立目录（`kernel/arch/<arch>/<subsys>/`）。**裁决：维持目录级粒度，不引入按文件豁免机制。** 理由：MEM-1 确立的边界规则正是「架构沾染代码下沉 `kernel/arch/<arch>/<subsys>/`」；按文件豁免会让文件留在中立目录却豁免双架构编译，等于重开 MEM-1 关掉的门。`kernel/arch/x86_64/syscall/` 目录本身即按文件逃生门，审计从不阻止迁移；未来如出现真实豁免需求，先走目录三分裁决，不加豁免清单。
 
 ---
 

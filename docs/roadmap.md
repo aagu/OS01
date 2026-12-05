@@ -153,9 +153,7 @@
 - **测试配置 QEMU 中 ash 用户态 SIGSEGV（2026-10-24 偶发）**：
   - 验证 terminal ARM 时观察到一次，后续放慢命令发送后通过。尚未定位，详见 [terminal ARM 调查](debug/2026-10-24-fbtest-terminal-arm-validation.md)。
 
-- **内存管理架构边界评审 deferred minors（2026-11-14，M-2..M-5）**：
-  - ② ~9 个夹具 + `printk_fb.c` 注释级旧路径——`printk_fb.c` 自身头部已更新（按架构落在 `kernel/arch/x86_64/runtime/` 与 `kernel/arch/aarch64/runtime/`），但 `hosttests/cases/test_fork_user_map.c`、`hosttests/cases/test_process_image_lifecycle.c`、`hosttests/mock/fork_user_map/*`、`hosttests/mock/elf_load/elf_load_runtime.h` 仍写「opens kernel/sched/task.c」（该文件已不存在）；③ syscall 审计豁免是仓库级非按文件（`qemutests/syscall_boundary_audit.py` 对 0..87 全区间断言）；④ `mm_header_boundary.py` flag 传递依赖全 dash 前缀；⑤ ARM fixture shadow `mmu.h` 用 bool 无 stdbool.h。
-  - **中立目录归位第二轮**：`driver/serial.c`（仍 include `intr/apic.h` + `arch/io.h` 等 x86 专属头）等 x86-only 文件仍在原目录；**2026-11-22 输入消费面解耦后已先行清掉一批**——`i8042.c` / `ps2_kbd.c` / `ps2_mouse.c` 下沉到 `kernel/arch/x86_64/driver/`，`kernel/driver/keyboard.c` 与 `mouse.c` 改为只消费 `input_route` / `input_ps2` / `mouse_proto` 中立面。剩余整体迁移可另开一轮。
+- **中立目录归位第二轮（原「内存管理架构边界评审」parked 的剩余项，2026-11-14 评审、M-2..M-5 已于 2026-12-05 闭环）**：`driver/serial.c`（仍 include `intr/apic.h` + `arch/io.h` 等 x86 专属头）等 x86-only 文件仍在原目录；**2026-11-22 输入消费面解耦后已先行清掉一批**——`i8042.c` / `ps2_kbd.c` / `ps2_mouse.c` 下沉到 `kernel/arch/x86_64/driver/`，`kernel/driver/keyboard.c` 与 `mouse.c` 改为只消费 `input_route` / `input_ps2` / `mouse_proto` 中立面。剩余整体迁移可另开一轮。
 
 - **消除 NR_CPUS / 动态 SMP 评审 deferred minors（2026-11-29，均 Minor，不阻塞主线）**：
   - **验证/框架**：`qemutests/run_hosttests.py::legacy_errors` 对「打印 `[FAIL]` 但不输出 summary」的 host 二进制仍判 PASS；先修既有 `hosttests/cases/test_xhci_init.c:495` 的同类假绿，再全局收紧。`kernel/selftest/test_bcache.c` 的 `bc_gate[cpu]` 无上界检查（>256 核 AArch64 拓扑会 OOB）。`kernel/selftest/test_aarch64_user_migration.c` 只由既有已坏的 `MODE=user-runtime USER_RUNTIME_CASE=migration` 变体编译，需手工确认链接后再修该变体。`hosttests/cases/test_boot_contract_cpu_prepare.c::main` 仍 `return 0`（失败仅靠 summary banner）。
@@ -175,6 +173,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **内存管理架构边界评审 minors 闭环（M-2..M-5）**（夹具旧路径注释清理；`mm_header_boundary.py` flag 传递重构为 `--` 手工切分 + 整条编译命令逐字透传 + harness 单测；shadow mmu.h 补 stdbool；M-3 审计粒度裁决维持目录级并记入处置台账） | 12-05 | [changelog](changelog.md#2026-12-05) · [处置台账](testing/audit-dispositions.md) |
 | **monitor 计划遗留 parked 项闭环（②⑥⑪）**（新增 late 内核自测 `sched_accounting`：tick 粒度钉死跨 CPU busy/idle 归因、守恒与 epoch 幂等；`monitor_sample.procs_valid` 区分「扫描未跑」与「真无进程」，model 未扫描轮保留行；file_free 理论态 invariant 注记 + 宿主契约钉死安全行为） | 12-05 | [changelog](changelog.md#2026-12-05) |
 | **x86 PTE 权限评审 deferred minors 闭环**（selftest 中间表 PA 提取 `PAGE_4K_MASK` → `X86_PTE_4K_PA_MASK` 共 10 处；删除零用户含糊别名 `PAGE_PAT`；`test_x86_vmm_backend.c` 补文件尾换行） | 12-05 | [changelog](changelog.md#2026-12-05) |
 | **进程生命周期统一（生命周期 1/2/3）**（fork 收敛到 `sched_fork()` + `sched_alloc_and_publish_task()` 单一发布点，架构只提供 `arch_fork_*` 六钩子；exec 收敛到 `sched_exec()` 的 prepare/commit/retire 三段，新增 `mm_get`/`mm_put` 引用契约与 `task_mm_get_by_pid()` 读取方契约；exit 收敛到 `sched_process_exit()`，waitpid 复用同一套匹配与就绪判定） | 12-02 | [changelog](changelog.md#2026-12-02) · [sched](sched/scheduler.md) |
