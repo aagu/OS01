@@ -3698,6 +3698,16 @@
       }
     },
     {
+      "id": "test_gui_input_runner",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_gui_input_runner.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_gui_lvgl_integration",
       "layer": "host",

@@ -2491,21 +2491,26 @@ def _dependent_objects(obj_root: Path, header: Path) -> list[Path]:
     dependency such as ``gui_input.h.stub`` does NOT satisfy it.
     """
     try:
-        wanted = header.resolve()
+        wanted_str = os.path.realpath(header)
     except OSError:
-        wanted = header
+        wanted_str = str(header)
     out: list[Path] = []
     if not obj_root.is_dir():
         return out
+    resolve_cache: dict[str, str] = {}
     for dep_file in sorted(obj_root.rglob("*.d")):
         hit = False
         for dep in _parse_make_deps(dep_file):
-            try:
-                if Path(dep).resolve() == wanted:
-                    hit = True
-                    break
-            except OSError:
-                continue
+            resolved = resolve_cache.get(dep)
+            if resolved is None:
+                try:
+                    resolved = os.path.realpath(dep)
+                except OSError:
+                    resolved = ""
+                resolve_cache[dep] = resolved
+            if resolved == wanted_str:
+                hit = True
+                break
         if hit:
             out.append(_normalise_object_path(dep_file.with_suffix(".o")))
     return out
@@ -3301,7 +3306,10 @@ def main() -> int:
         if not audit_assert_config(repo_root, host_cc):
             success = False
 
-    if args.sysroot and args.build_dir:
+    is_incremental_mode = bool(
+        args.incremental or args.incremental_snapshot or args.incremental_compare
+    )
+    if args.sysroot and args.build_dir and not is_incremental_mode:
         ran_any = True
         sysroot_path = Path(args.sysroot).resolve()
         build_dir_path = Path(args.build_dir).resolve()

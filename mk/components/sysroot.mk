@@ -177,11 +177,30 @@ $(STAMPS_DIR)/mbedtls-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
 	  mkdir -p $(MBEDTLS_PRIVATE)/include/mbedtls; \
 	  cp $(OS01_ROOT)/config/mbedtls_config.h $(MBEDTLS_PRIVATE)/include/mbedtls/os01_mbedtls_config.h; \
 	  set -e; \
+	  mbedtls_jobs=$$(nproc 2>/dev/null || echo 1); \
+	  pids=""; \
+	  running=0; \
 	  for src_file in $(MBEDTLS_SOURCES); do \
 	    src="$(MBEDTLS_PRIVATE)/library/$$src_file"; \
 	    name=$$(basename "$$src_file" .c); \
-	    if ! $(TARGET_CC) $(MBEDTLS_CC_FLAGS) -c "$$src" -o $(MBEDTLS_BUILD_DIR)/$$name.o; then \
-	      echo "  [mbedtls] ERROR: failed to compile $$src_file" >&2; \
+	    $(TARGET_CC) $(MBEDTLS_CC_FLAGS) -c "$$src" -o "$(MBEDTLS_BUILD_DIR)/$$name.o" & \
+	    pids="$$pids $$!"; \
+	    running=$$((running + 1)); \
+	    if [ "$$running" -ge "$$mbedtls_jobs" ]; then \
+	      for pid in $$pids; do \
+	        if ! wait "$$pid"; then \
+	          echo "  [mbedtls] ERROR: compilation failed" >&2; \
+	          rm -rf $(MBEDTLS_STAGING).tmp; \
+	          exit 1; \
+	        fi; \
+	      done; \
+	      pids=""; \
+	      running=0; \
+	    fi; \
+	  done; \
+	  for pid in $$pids; do \
+	    if ! wait "$$pid"; then \
+	      echo "  [mbedtls] ERROR: compilation failed" >&2; \
 	      rm -rf $(MBEDTLS_STAGING).tmp; \
 	      exit 1; \
 	    fi; \

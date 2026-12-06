@@ -153,14 +153,22 @@ jobs:
           qemu-system-x86_64 --version | head -1
           python3 --version
 
+      - name: Cache ccache (x86_64)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-x86
+          key: ${{ runner.os }}-ccache-x86-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-x86-
+
       # GUI incremental probe exercises generation advancing and staging cleanup.
       # Run before final disk image build so test-altered sysroot state does not
       # leak into subsequent guest E2E validation.
       - name: GUI incremental contract
-        run: make -j"$(nproc)" PROFILE=x86_64-clang test-gui-incremental
+        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-x86 PROFILE=x86_64-clang test-gui-incremental
 
       - name: Build disk.img
-        run: make -j"$(nproc)" disk.img
+        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-x86 disk.img
 
       - name: Generate x86_64 disk.img manifest
         run: |
@@ -260,8 +268,16 @@ jobs:
           qemu-system-aarch64 --version | head -1
           dtc --version
 
+      - name: Cache ccache (aarch64)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-aarch64
+          key: ${{ runner.os }}-ccache-aarch64-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-aarch64-
+
       - name: Build aarch64 UEFI image
-        run: make -j"$(nproc)" CC="clang -target aarch64-none-elf" LD="ld.lld -m aarch64elf" AR=llvm-ar PROFILE=aarch64-clang image
+        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-aarch64 CC="clang -target aarch64-none-elf" LD="ld.lld -m aarch64elf" AR=llvm-ar PROFILE=aarch64-clang image
 
       - name: Generate aarch64 UEFI image manifest
         run: |
@@ -323,11 +339,19 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
+      - name: Cache ccache (contract)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-contract
+          key: ${{ runner.os }}-ccache-contract-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-contract-
+
       - name: x86_64 build contract
-        run: make -j"$(nproc)" test-contract
+        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-contract test-contract
 
       - name: aarch64 build contract
-        run: make -j"$(nproc)" PROFILE=aarch64-clang test-contract
+        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-contract PROFILE=aarch64-clang test-contract
 
       - name: Upload run logs on failure
         if: failure()

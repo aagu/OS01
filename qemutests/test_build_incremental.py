@@ -37,6 +37,10 @@ def _make_env() -> dict[str, str]:
     # non-'+' Python subprocesses, which would otherwise warn and force -j1).
     env.pop("MAKEFLAGS", None)
     env.pop("MFLAGS", None)
+    env.pop("COMPILER_LAUNCHER", None)
+    env.pop("CCACHE_DIR", None)
+    env.pop("CCACHE_BASEDIR", None)
+    env.pop("CCACHE_COMPILERCHECK", None)
     return env
 
 
@@ -582,6 +586,7 @@ class CompilerLauncherContractTests(unittest.TestCase):
                 "kernel",
             ],
             cwd=ROOT,
+            env=_make_env(),
             capture_output=True,
             text=True,
             timeout=30,
@@ -601,6 +606,7 @@ class CompilerLauncherContractTests(unittest.TestCase):
                 "user",
             ],
             cwd=ROOT,
+            env=_make_env(),
             capture_output=True,
             text=True,
             timeout=30,
