@@ -35,7 +35,7 @@ _Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_SIZE,
 #include <init/userspace.h>   // kernel_start_userspace
 #endif
 
-#if defined(__x86_64__) && (defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP))
+#if defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)
 #include <arch/x86_64/intr_fault_probe.h>   // x86_intr_fault_probe_run
 #endif
 
@@ -45,14 +45,8 @@ _Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_SIZE,
 // __stack_chk_fail itself lives in stack_chk.c per AAGU-4 spec §2.1.
 extern unsigned long __stack_chk_guard;
 
-#if defined(__x86_64__) && defined(OS01_CANARY_SELFTEST)
-__attribute__((noinline))
-static void kernel_canary_selftest_trip(void)
-{
-    volatile char buffer[16];
-    __asm__ __volatile__("" :: "r"(buffer) : "memory");
-    __asm__ __volatile__("movq $0, -8(%%rbp)" ::: "memory");
-}
+#ifdef OS01_CANARY_SELFTEST
+void arch_canary_selftest_trip(void);
 #endif
 
 // ═══════════════════════════════════════════════════════════════
@@ -76,8 +70,8 @@ int kernel_main(const struct boot_context *bootctx)
     // ═══ 0. Stack canary — MUST be the first statement ════════
     __stack_chk_guard = arch_cycle_counter() ^ 0xDEADBEEFCAFEBABE;
 
-#if defined(__x86_64__) && defined(OS01_CANARY_SELFTEST)
-    kernel_canary_selftest_trip();
+#ifdef OS01_CANARY_SELFTEST
+    arch_canary_selftest_trip();
     __builtin_unreachable();
 #endif
 
@@ -124,7 +118,7 @@ int kernel_main(const struct boot_context *bootctx)
     // ═══ 5.2. Seed the CSPRNG pool ════════════════════════════
     random_init(bootctx);
 
-#if defined(__x86_64__) && (defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP))
+#if defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)
     x86_intr_fault_probe_run();
     for (;;) arch_cpu_halt();
 #endif

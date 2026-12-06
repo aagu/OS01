@@ -28,26 +28,13 @@
 #ifdef OS01_SELFTEST
 #include <selftest/fork.h>
 #endif
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-#include <selftest/aarch64_scheduler.h>
-#include <selftest/aarch64_sched_observer.h>
+#include <selftest/sched_selftest_hooks.h>
 /* Observer release protocol (P1 Task 2): capture the release token,
- * kfree the object, then record the completion by token alone — the
- * observer never sees a dereference after the real free, and a
- * leftover alloc=false call can no longer fake a completion. */
+ * kfree the object, then record the completion by token alone. */
 static inline void kthread_observe_free(void *ptr, unsigned kind)
 {
-    uint64_t token = aarch64_sched_observe_free_begin(ptr, kind);
-    kfree(ptr);
-    aarch64_sched_observe_free_complete(token);
+    sched_hook_observe_free(ptr, kind);
 }
-#else
-static inline void kthread_observe_free(void *ptr, unsigned kind)
-{
-    (void)kind;
-    kfree(ptr);
-}
-#endif
 
 /* The task struct lives at the base of the task_union stack region,
  * so the stack reserve above it must still fit the task struct plus a
@@ -267,9 +254,7 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     if (is_fork_publish)
         sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_TASK_STACK, 1);
 #endif
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    aarch64_sched_observe_resource(raw, 1, true);
-#endif
+    sched_hook_observe_resource(raw, 1, true);
     task_t *tsk = (task_t *)(((uint64_t)raw + STACK_SIZE - 1) &
                              ~(uint64_t)(STACK_SIZE - 1));
     /* Keep the task metadata and diagnostic reserve below the usable
@@ -297,9 +282,7 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     if (is_fork_publish)
         sched_fork_test_resource_delta(fork_parent_pid, SCHED_FORK_RES_THREAD, 1);
 #endif
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    aarch64_sched_observe_resource(thd, 2, true);
-#endif
+    sched_hook_observe_resource(thd, 2, true);
 
     cpumask_t task_mask = {0};
     if (cpumask_alloc(&task_mask) != 0) {
@@ -506,17 +489,7 @@ static int kthread_prepare(task_t *tsk, void *arg)
     int rc = arch_kthread_prepare(tsk, ctx->fn, ctx->arg);
     if (rc)
         return rc;
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    /* FPU ledger leg, alloc side.  The arch layer owns whether a save
-     * area exists (x86 allocates one in arch_kthread_prepare; aarch64
-     * currently produces NULL).  Observing whatever it produced HERE
-     * keeps fpu_live a real allocation observation — a future aarch64
-     * FPU allocation flows through the same ledger as stack/thread,
-     * paired with the free-side observation in task_switch_complete.
-     * observe_resource() ignores NULL, so today's NULL is recorded as
-     * "no allocation", not as a hardcoded zero. */
-    aarch64_sched_observe_resource(tsk->fpu_save, 3, true);
-#endif
+    sched_hook_observe_resource(tsk->fpu_save, 3, true);
     return 0;
 }
 
@@ -739,33 +712,21 @@ void task_switch_complete(task_t *actual_prev)
     void      *stk  = actual_prev->stack_alloc_base;
     uint64_t  *mask_bits = actual_prev->allowed_cpus.bits;
 
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    uintptr_t live_sp;
-    __asm__ __volatile__("mov %0, sp" : "=r"(live_sp));
-    bool next_stack = live_sp < (uintptr_t)actual_prev ||
-                      live_sp >= (uintptr_t)actual_prev + STACK_SIZE;
-    aarch64_sched_observe_reap(actual_prev, next_stack);
-#endif
+    sched_hook_observe_reap(actual_prev, STACK_SIZE);
 
     bool self_reap = task_finish_switch(actual_prev);
 
     if (self_reap) {
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-        uint64_t thd_tok = thd ? aarch64_sched_observe_free_begin(thd, 2) : 0;
-        uint64_t fpu_tok = fpu ? aarch64_sched_observe_free_begin(fpu, 3) : 0;
-        uint64_t stk_tok = stk ? aarch64_sched_observe_free_begin(stk, 1) : 0;
-#endif
+        uint64_t thd_tok = sched_hook_observe_free_begin(thd, 2);
+        uint64_t fpu_tok = sched_hook_observe_free_begin(fpu, 3);
+        uint64_t stk_tok = sched_hook_observe_free_begin(stk, 1);
         if (thd) {
             kfree(thd);
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-            aarch64_sched_observe_free_complete(thd_tok);
-#endif
+            sched_hook_observe_free_complete(thd_tok);
         }
         if (fpu) {
             kfree(fpu);
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-            aarch64_sched_observe_free_complete(fpu_tok);
-#endif
+            sched_hook_observe_free_complete(fpu_tok);
         }
         if (mask_bits && mask_bits != &sched_bsp_early_cpumask_word) {
             kfree(mask_bits);
@@ -773,9 +734,7 @@ void task_switch_complete(task_t *actual_prev)
         if (stk) {
             kfree(stk);
             __atomic_add_fetch(&g_self_reap_stacks, 1, __ATOMIC_ACQ_REL);
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-            aarch64_sched_observe_free_complete(stk_tok);
-#endif
+            sched_hook_observe_free_complete(stk_tok);
         }
     }
 }

@@ -11,6 +11,16 @@
 #include <percpu/percpu.h>
 #include <sched/task.h>
 
+#ifdef OS01_CANARY_SELFTEST
+__attribute__((noinline))
+void arch_canary_selftest_trip(void)
+{
+    volatile char buffer[16];
+    __asm__ __volatile__("" :: "r"(buffer) : "memory");
+    __asm__ __volatile__("movq $0, -8(%%rbp)" ::: "memory");
+}
+#endif
+
 void arch_sched_boot_prepare(void)
 {
     arch_task_init_platform();

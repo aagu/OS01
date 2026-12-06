@@ -1,5 +1,6 @@
 #include <time/clockevent.h>
 #include <time/timer.h>
+#include <arch/features.h>
 #include <time/clocksource.h>   // clocksource_read_ns()
 #include <intr/softirq.h>       // set_softirq_status, TIMER_SIRQ
 #include <percpu/percpu.h>        // this_cpu()
@@ -19,7 +20,7 @@ void tick_handler(bool in_user)
 {
     timer_tick_advance_jiffies();
 
-#ifdef __x86_64__
+#if OS01_TICK_LOCAL_ACCOUNTING
     // Monitor plan Task 2: BSP tick accounting — exactly ONE sample per
     // tick here.  This covers both the PIT fallback and the BSP LAPIC
     // path; the BSP branch of lapic_timer_handler() routes through this

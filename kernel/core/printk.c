@@ -33,10 +33,11 @@
 #include <driver/fb_state.h>
 #include <driver/font.h>
 #include <core/printk.h>
+#include <arch/features.h>
 
 /* The boot-log shadow needs the PMM, so it exists only in the x86
  * FB_SHADOW build.  Everything else degrades to the direct scroll. */
-#if defined(__x86_64__) && !defined(OS01_HOST_TEST) && defined(FB_SHADOW) && FB_SHADOW
+#if !defined(OS01_HOST_TEST) && defined(FB_SHADOW) && FB_SHADOW
 #  include <memory/pmm.h>
 #  include <memory/memory.h>
 #  define PRINTK_FB_SHADOW 1
@@ -45,17 +46,10 @@
 #endif
 
 /* The framebuffer writer-lease / snapshot subsystem (driver/fb_state.c,
- * fb_writer_begin/fb_writer_end) is built for x86_64 only — aarch64 keeps
- * PL011 serial as its console and maps the framebuffer directly through
- * frame_buffer_init().  When the lease subsystem is absent, color_printk
- * draws straight to the live Pos mapping with a NULL snapshot; the
- * snapshot helpers' NULL guard keeps that a no-op whenever no framebuffer
- * is mapped. */
-#if defined(__x86_64__)
-# define PRINTK_FB_WRITER_LEASE 1
-#else
-# define PRINTK_FB_WRITER_LEASE 0
-#endif
+ * fb_writer_begin/fb_writer_end) is active when OS01_HAS_FB_WRITER_LEASE is 1.
+ * When absent, color_printk draws straight to the live Pos mapping with a
+ * NULL snapshot. */
+#define PRINTK_FB_WRITER_LEASE OS01_HAS_FB_WRITER_LEASE
 
 /* ── Framebuffer view resolution ─────────────────────────────── */
 

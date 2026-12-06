@@ -25,9 +25,11 @@
 #include <fs/vfs.h>
 #include <selftest/boot_failure_fixture.h>
 
+#include <arch/features.h>
+
 static void init_mm_setup(void)
 {
-#if defined(__x86_64__)
+#if OS01_HAS_INIT_MM_LAYOUT
     init_mm.start_code = PMMngr.start_code;
     init_mm.end_code = PMMngr.end_code;
     init_mm.start_data = (uint64_t)&_data;
@@ -37,12 +39,6 @@ static void init_mm_setup(void)
     init_mm.start_brk = 0;
     init_mm.end_brk = PMMngr.start_brk;
     init_mm.start_stack = _stack_start;
-#else
-    /* aarch64: the idle task runs on the TTBR1 kernel map — no
-     * mm-tracked kernel-half metadata (aarch64_user_switch_mm gives
-     * every non-user task the kernel root without consulting
-     * tsk->mm).  The brk window of a spawned task comes from its own
-     * image, not from the idle mm. */
 #endif
 
     list_init(&init_mm.vma_list);

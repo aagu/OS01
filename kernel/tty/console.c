@@ -303,7 +303,7 @@ void console_surrender_fb(void)
 {
     uint64_t flags = spin_lock_irqsave(&Pos.lock);
     console_fb_active = false;
-#if defined(__x86_64__) && !defined(OS01_HOST_TEST) && defined(FB_SHADOW) && FB_SHADOW
+#if !defined(OS01_HOST_TEST) && defined(FB_SHADOW) && FB_SHADOW
     printk_fb_shadow_release();
 #endif
     spin_unlock_irqrestore(&Pos.lock, flags);

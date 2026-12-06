@@ -16,10 +16,8 @@
 #include <string.h>
 #include <errno.h>
 #include <core/assert.h>
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-#include <selftest/aarch64_scheduler.h>
-#include <selftest/aarch64_ap_scheduler.h>
-#endif
+#include <arch/features.h>
+#include <selftest/sched_selftest_hooks.h>
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
 #include <selftest/aarch64_user_runtime.h>
 #endif
@@ -498,9 +496,7 @@ void sched_unblock_blocked(void)
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
             aarch64_ap_sched_scan_woke(t);
 #endif
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-            aarch64_sched_observe_scan_wake(t);
-#endif
+            sched_hook_observe_scan_wake(t);
         }
         /* (both branches clear-then-wake inside blocker_wake_locked) */
     }
@@ -599,9 +595,7 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
     // Step 5: Give up CPU. schedule() will run sched_unblock_blocked()
     // which finds us and wakes us when the condition is met.
     // We may also be woken explicitly by blocker_wake() from do_exit().
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    aarch64_sched_before_block_switch(self);
-#endif
+    sched_hook_before_block_switch(self);
     schedule();
     arch_local_irq_restore(entry_flags);
     // Woke up — clear blocker and check why (back under
@@ -643,15 +637,10 @@ void schedule(void)
     // corrupts the outer switch frames (RIP=2, rax=0x202 crash).
     // With the flag set, the nested call returns immediately: the
     // outer call has already chosen next and will finish switching.
-    if (current->in_schedule)
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    {
-        aarch64_sched_observe_nested_schedule();
+    if (current->in_schedule) {
+        sched_hook_observe_nested_schedule();
         return;
     }
-#else
-        return;
-#endif
     current->in_schedule = 1;
     // On-CPU: our kernel stack is in use.  A waiter must not free us
     // even after do_exit sets ZOMBIE (final schedule is still
@@ -685,14 +674,8 @@ void schedule(void)
     rq->watchdog_counter = 0;
 
     // ── 1. Update current task's vruntime ──────────────────
-#if !defined(__aarch64__)
-    // x86_64 charges the vruntime per schedule() call.  aarch64
-    // charges it per DELIVERED local tick (see
-    // kernel/arch/aarch64/cpu/sched_tick.c): charging here as well
-    // would bill the same tick twice and would make the vruntime
-    // depend on the yield frequency instead of the elapsed time.
-    update_curr(current);
-#endif
+    if (OS01_SCHED_CHARGE_ON_SWITCH)
+        update_curr(current);
 
     // ── 2. Dequeue + conditional re-enqueue current ─────────
     {
@@ -703,9 +686,7 @@ void schedule(void)
             enqueue_task(current, rq);
         spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
     }
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
-    aarch64_sched_observe_block_enqueue(current);
-#endif
+    sched_hook_observe_block_enqueue(current);
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
     aarch64_ap_sched_after_dequeue(current);
 #endif
@@ -821,10 +802,8 @@ void schedule(void)
     // arch-owned — see arch_task_check_prev(); common core no longer
     // reads thread->rip / thread->rsp / thread->rsp0 directly.
     arch_task_check_prev(current);
-#if defined(OS01_SELFTEST) && defined(__aarch64__)
     if (next != current)
-        aarch64_sched_observe_switch_tasks(current, next);
-#endif
+        sched_hook_observe_switch_tasks(current, next);
     switch_to(current, next);
     // Resumed here when this task is switched back: we are running
     // again — stack in use, so on_cpu = 1.

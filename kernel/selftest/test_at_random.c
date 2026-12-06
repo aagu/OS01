@@ -8,7 +8,8 @@
 #include <random/random.h>   /* random_is_ready / kernel_random_get_strong /
                               * kernel_random_test_set_pool_quality */
 #include <arch/random.h>     /* ARCH_ENTROPY_STRONG + arch_entropy_source_t */
-#include <sched/task.h>       /* X86_USER_STACK_BASE/TOP + task_selftest_auxv_probe */
+#include <sched/task.h>
+#include <arch/x86_64/user_layout.h>       /* X86_USER_STACK_BASE/TOP + task_selftest_auxv_probe */
 #include <sys/auxv.h>
 #include <string.h>
 #include <stdint.h>

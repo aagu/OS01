@@ -13,7 +13,9 @@
 #include <selftest/aarch64_user_runtime.h>
 #endif
 
-#if defined(__aarch64__) || defined(SCHED_AARCH64_MIGRATION_HOST)
+#include <arch/features.h>
+
+#if OS01_HAS_SCHED_USER_MIGRATION
 bool aarch64_vm_task_editing(const struct task_struct *task);
 #endif
 
@@ -181,7 +183,9 @@ void sched_notify_remote(task_t *tsk)
  * their slice and won't be scheduled again soon.  Preserves source
  * CPU's hot-cache "about to run" tasks.
  */
-#if defined(__aarch64__) || defined(SCHED_AARCH64_MIGRATION_HOST)
+#include <arch/features.h>
+
+#if OS01_HAS_SCHED_USER_MIGRATION
 static bool aarch64_rq_ready_locked(const percpu_t *rq)
 {
     return __atomic_load_n(&rq->online, __ATOMIC_ACQUIRE) &&

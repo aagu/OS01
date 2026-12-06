@@ -7,6 +7,7 @@
 #include <intr/apic.h>
 #include <memory/slab.h>
 #include <sched/task.h>
+#include <arch/x86_64/user_layout.h>
 #include <arch/x86_64/context.h>
 #include <uapi/syscall.h>
 #include <log/log.h>

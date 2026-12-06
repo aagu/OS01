@@ -125,4 +125,63 @@
 #error "OS01_HAS_USB must be explicitly defined as 0 or 1"
 #endif
 
+/* Scheduler vruntime charging policy: x86_64 charges vruntime per schedule()
+ * call, whereas aarch64 charges per delivered local tick in
+ * kernel/arch/aarch64/cpu/sched_tick.c (charging in schedule() too would
+ * double-bill each tick and couple vruntime to yield frequency). */
+#ifndef OS01_SCHED_CHARGE_ON_SWITCH
+#if defined(__aarch64__)
+#define OS01_SCHED_CHARGE_ON_SWITCH 0
+#elif defined(__x86_64__)
+#define OS01_SCHED_CHARGE_ON_SWITCH 1
+#else
+#define OS01_SCHED_CHARGE_ON_SWITCH 1
+#endif
+#endif
+
+/* Cross-CPU user-task pull in kernel/sched/balance.c (aarch64 IRQ-return
+ * migratable user tasks, or its host test harness). */
+#ifndef OS01_HAS_SCHED_USER_MIGRATION
+#if defined(__aarch64__) || defined(SCHED_AARCH64_MIGRATION_HOST)
+#define OS01_HAS_SCHED_USER_MIGRATION 1
+#else
+#define OS01_HAS_SCHED_USER_MIGRATION 0
+#endif
+#endif
+
+/* Framebuffer writer-lease / snapshot subsystem (driver/fb_state.c). */
+#ifndef OS01_HAS_FB_WRITER_LEASE
+#if defined(__aarch64__)
+#define OS01_HAS_FB_WRITER_LEASE 0
+#elif defined(__x86_64__)
+#define OS01_HAS_FB_WRITER_LEASE 1
+#else
+#define OS01_HAS_FB_WRITER_LEASE 0
+#endif
+#endif
+
+/* Global tick handler performs per-CPU accounting and need_resched (x86_64).
+ * On aarch64, per-CPU accounting lives in the local scheduler tick. */
+#ifndef OS01_TICK_LOCAL_ACCOUNTING
+#if defined(__aarch64__)
+#define OS01_TICK_LOCAL_ACCOUNTING 0
+#elif defined(__x86_64__)
+#define OS01_TICK_LOCAL_ACCOUNTING 1
+#else
+#define OS01_TICK_LOCAL_ACCOUNTING 0
+#endif
+#endif
+
+/* Idle task init_mm kernel-half layout metadata (PMMngr/_data/_rodata).
+ * x86_64 populates init_mm from PMMngr; aarch64 runs idle on TTBR1. */
+#ifndef OS01_HAS_INIT_MM_LAYOUT
+#if defined(__aarch64__)
+#define OS01_HAS_INIT_MM_LAYOUT 0
+#elif defined(__x86_64__)
+#define OS01_HAS_INIT_MM_LAYOUT 1
+#else
+#define OS01_HAS_INIT_MM_LAYOUT 0
+#endif
+#endif
+
 #endif /* ARCH_FEATURES_H */
