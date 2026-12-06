@@ -106,6 +106,9 @@ test-qemu-driver-model: _test-driver-model-prep _test-driver-model-run
 #     and only expand at recipe-execution time.
 # (empty / space defined above for _aarch64_mode_gate and reused here)
 
+_boot_matrix_empty :=
+space ?= $(_boot_matrix_empty) $(_boot_matrix_empty)
+
 # One newline (the join separator between generated recipe fragments).
 define _boot_matrix_nl
 
