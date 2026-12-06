@@ -127,7 +127,7 @@ endif
 
 ifeq ($(ARCH),aarch64)
 KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
-                   memory/slab.c memory/tlb.c memory/mm.c \
+                   memory/slab.c memory/tlb.c memory/mm.c memory/aslr.c \
                    memory/vm_area.c memory/shared_backing.c \
                    memory/user_resident.c memory/user_vm_range.c \
                    memory/user_vm_fault.c memory/user_vm_cow.c \
@@ -154,7 +154,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    syscall/sys_mm.c \
                    core/stack_chk.c \
                    core/printk.c \
-                   core/panic.c \
+                   core/panic.c core/boot_contract.c \
                    core/boot_failure.c \
                    core/trace_symbols.c \
                    core/trace.c \

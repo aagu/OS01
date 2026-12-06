@@ -1307,6 +1307,13 @@ $(TEST_BLD)/aslr_mmap_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_MMAP_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/aslr_mmap_common_aslr_production.o: $(TESTS_DIR)/kernel/memory/aslr.c \
+		$(TESTS_DIR)/kernel/include/memory/aslr.h \
+		$(TESTS_DIR)/kernel/include/arch/user_layout.h \
+		$(TEST_MOCK)/lifecycle/lifecycle_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_MMAP_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/test_x86_aslr_mmap.o: $(TEST_CASES)/test_x86_aslr_mmap.c \
 		$(TEST_MOCK)/lifecycle/lifecycle_stubs.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/aslr.h \
@@ -1316,6 +1323,7 @@ $(TEST_BLD)/test_x86_aslr_mmap.o: $(TEST_CASES)/test_x86_aslr_mmap.c \
 
 $(TEST_BLD)/test_x86_aslr_mmap.elf: $(TEST_BLD)/test_x86_aslr_mmap.o \
 		$(TEST_BLD)/aslr_mmap_aslr_production.o \
+		$(TEST_BLD)/aslr_mmap_common_aslr_production.o \
 		$(TEST_BLD)/mmap_lifecycle_production.o \
 		$(TEST_BLD)/brk_lifecycle_production.o \
 		$(TEST_BLD)/vma_production.o \

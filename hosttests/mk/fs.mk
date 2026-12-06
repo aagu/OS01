@@ -247,6 +247,13 @@ $(TEST_BLD)/elf_load_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/a
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ELF_LOAD_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/elf_load_common_aslr_production.o: $(TESTS_DIR)/kernel/memory/aslr.c \
+		$(TESTS_DIR)/kernel/include/memory/aslr.h \
+		$(TESTS_DIR)/kernel/include/arch/user_layout.h \
+		$(TEST_MOCK)/elf_load/elf_load_stubs.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ELF_LOAD_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/elf_load_stubs.o: $(TEST_MOCK)/elf_load/elf_load_stubs.c \
 		$(TEST_MOCK)/elf_load/elf_load_stubs.h
 	@mkdir -p $(TEST_BLD)
@@ -271,6 +278,7 @@ $(TEST_BLD)/test_elf_load_4k.elf: $(TEST_BLD)/test_elf_load_4k.o \
 		$(TEST_BLD)/elf_load_production.o \
 		$(TEST_BLD)/elf_pie_production.o \
 		$(TEST_BLD)/elf_load_aslr_production.o \
+		$(TEST_BLD)/elf_load_common_aslr_production.o \
 		$(TEST_BLD)/elf_load_stubs.o \
 		$(TEST_BLD)/elf_load_vm_area.o \
 		$(TEST_BLD)/elf_layout.o \
@@ -760,6 +768,7 @@ $(TEST_BLD)/test_boot_services_vfs.elf: \
 		$(TEST_BLD)/rwlock.o \
 		$(TEST_BLD)/boot3_exec_production.o \
 		$(TEST_BLD)/boot3_aslr_production.o \
+		$(TEST_BLD)/boot3_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o \
 		$(LIBC_OBJS) $(MOCK_OBJS)
 	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=vfs_lookup -lpthread -o $@ $^

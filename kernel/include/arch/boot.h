@@ -44,6 +44,9 @@ void arch_boot_smp_prepare(void);
 void arch_boot_aps(void);
 void arch_boot_runtime(void);
 int arch_boot_validate(enum arch_boot_checkpoint point, const char **component);
+int arch_boot_contract_check_base(const char **component);
+int arch_boot_contract_check_stage(enum arch_boot_checkpoint point,
+                                   const char **component);
 void arch_post_smp_selftest(void);
 
 #if !OS01_HAS_USERSPACE

@@ -1036,6 +1036,10 @@ $(TEST_BLD)/boot3_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/aslr
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
+$(TEST_BLD)/boot3_common_aslr_production.o: $(TESTS_DIR)/kernel/memory/aslr.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/boot3_test_spawn_failure.o: $(TEST_CASES)/test_boot_spawn_failure.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
@@ -1044,6 +1048,7 @@ $(TEST_BLD)/test_boot_spawn_failure.elf: \
 		$(TEST_BLD)/boot3_test_spawn_failure.o \
 		$(TEST_BLD)/boot3_exec_production.o \
 		$(TEST_BLD)/boot3_aslr_production.o \
+		$(TEST_BLD)/boot3_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
@@ -1103,6 +1108,7 @@ $(TEST_BLD)/test_boot_services_spawn.elf: \
 		$(TEST_BLD)/test_boot_services_spawn.o \
 		$(TEST_BLD)/boot3_exec_production.o \
 		$(TEST_BLD)/boot3_aslr_production.o \
+		$(TEST_BLD)/boot3_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o \
 		$(TEST_BLD)/boot5_balance_production.o \
 		$(TEST_BLD)/boot5_boot_production.o \
@@ -1121,6 +1127,12 @@ $(TEST_BLD)/aslr_exec_exec_production.o: $(TESTS_DIR)/kernel/arch/x86_64/sched/e
 $(TEST_BLD)/aslr_exec_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/aslr.c \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/aslr.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/user_layout.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_common_aslr_production.o: $(TESTS_DIR)/kernel/memory/aslr.c \
+		$(TESTS_DIR)/kernel/include/memory/aslr.h \
+		$(TESTS_DIR)/kernel/include/arch/user_layout.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
@@ -1189,6 +1201,7 @@ $(TEST_BLD)/test_x86_aslr_exec.elf: \
 		$(TEST_BLD)/test_x86_aslr_exec.o \
 		$(TEST_BLD)/aslr_exec_exec_production.o \
 		$(TEST_BLD)/aslr_exec_aslr_production.o \
+		$(TEST_BLD)/aslr_exec_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o \
 		$(TEST_BLD)/aslr_exec_mm_production.o \
 		$(TEST_BLD)/aslr_exec_sched_exec_production.o \
@@ -1328,12 +1341,17 @@ $(TEST_BLD)/boot4_test_checks.o: $(TEST_CASES)/test_boot_contract_checks.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT4_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/boot4_common_checks_production.o: $(TESTS_DIR)/kernel/core/boot_contract.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT4_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/boot4_x86_checks_production.o: $(TESTS_DIR)/kernel/arch/x86_64/platform/boot_contract.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT4_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/test_boot_contract_checks.elf: \
 		$(TEST_BLD)/boot4_test_checks.o \
+		$(TEST_BLD)/boot4_common_checks_production.o \
 		$(TEST_BLD)/boot4_x86_checks_production.o
 	$(HOST_CC) -o $@ $^
 
@@ -1347,6 +1365,7 @@ $(TEST_BLD)/boot4_a64_checks_production.o: $(TESTS_DIR)/kernel/arch/aarch64/plat
 
 $(TEST_BLD)/test_boot_contract_checks_a64.elf: \
 		$(TEST_BLD)/boot4_test_checks_a64.o \
+		$(TEST_BLD)/boot4_common_checks_production.o \
 		$(TEST_BLD)/boot4_a64_checks_production.o
 	$(HOST_CC) -o $@ $^
 
