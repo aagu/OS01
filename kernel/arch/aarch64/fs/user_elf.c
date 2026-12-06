@@ -1,4 +1,4 @@
-/* kernel/arch/aarch64/memory/user_elf.c
+/* kernel/arch/aarch64/fs/user_elf.c
  *
  * Shared AArch64 ELF parsing for the EL0 probe loader and the M4
  * production image constructor.

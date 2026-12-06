@@ -13,7 +13,7 @@
  *
  * The link group carries the REAL image constructor
  * (arch/aarch64/memory/user_image.c), the REAL ELF parser
- * (arch/aarch64/memory/user_elf.c, minus its two cache-maintenance
+ * (arch/aarch64/fs/user_elf.c, minus its two cache-maintenance
  * assembly entries), the REAL shared layout validator
  * (kernel/fs/elf_layout.c), the REAL resident policy + fork transaction
  * and the REAL shared bounded writer (kernel/memory/user_stack.c).

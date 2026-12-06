@@ -29,6 +29,7 @@
  */
 #include <fs/elf.h>
 #include <fs/elf_layout.h>
+#include <fs/elf_load.h>
 #include <arch/x86_64/elf_image.h>
 #include <arch/x86_64/elf_pie.h>
 #include <arch/x86_64/aslr.h>
@@ -431,6 +432,83 @@ undo:
     return rc;
 }
 
+struct x86_elf_load_ctx {
+    vfs_node_t *node;
+    mm_t       *mm;
+    uint64_t   *pgd;
+    bool        is_pie;
+    uint64_t   *rollback_vaddr;
+    uint64_t   *rollback_phys;
+    int         rollback_count;
+};
+
+static int x86_elf_acquire_page(void *raw_ctx, const elf64_phdr_t *ph,
+                                uint64_t pg, void **kva_out, uint64_t *pa_out)
+{
+    struct x86_elf_load_ctx *ctx = (struct x86_elf_load_ctx *)raw_ctx;
+    uint64_t seg_flags = elf_pte_flags(ph->p_flags);
+    uint64_t *pte = vmm_pt_walk(ctx->pgd, pg, 0, 0);
+    uint64_t page_phys = 0;
+
+    if (pte && (*pte & PAGE_FLAGS_VALID_BIT)) {
+        if (ctx->is_pie) {
+            /* A PIE image maps into an empty address window:
+             * an occupied leaf means the placement (bias)
+             * collides with an existing image (the interpreter
+             * resample loop uses this signal). */
+            return -EEXIST;
+        }
+        page_phys = x86_pte_4k_pa(*pte);
+
+        uint64_t existing = (*pte & (PAGE_FLAGS_NR_MASK | PAGE_NO_EXEC));
+        if (!pte_flags_compatible(existing, seg_flags)) {
+            debug_fs("elf_load: incompatible PTE at %p (have=%lx want=%lx)\n",
+                     (void *)pg, existing, seg_flags);
+            return -ENOEXEC;
+        }
+    } else {
+        page_phys = alloc_4k_page();
+        if (!page_phys) {
+            debug_fs("elf_load: OOM allocating 4K page\n");
+            return -ENOMEM;
+        }
+        memset((void *)Phy_To_Virt(page_phys), 0, PAGE_4K_SIZE);
+
+        if (x86_mm_map_4k(ctx->mm, ctx->pgd, page_phys, pg, seg_flags) != 0) {
+            debug_fs("elf_load: x86_vmm_map_4k failed at %p\n", (void *)pg);
+            free_4k_page(page_phys);
+            return -ENOMEM;
+        }
+        if (ctx->rollback_count >= MAX_LOAD_LEAVES) {
+            debug_fs("elf_load: too many leaves (>MAX_LOAD_LEAVES)\n");
+            struct user_resident_leaf leaf = {0};
+            if (x86_mm_resident_take(ctx->mm, ctx->pgd, pg, NULL, &leaf, NULL) < 0)
+                x86_user_resident_invariant("elf_load cap: take failed");
+            x86_user_resident_finish(&leaf);
+            return -ENOMEM;
+        }
+        ctx->rollback_vaddr[ctx->rollback_count] = pg;
+        ctx->rollback_phys [ctx->rollback_count] = page_phys;
+        ctx->rollback_count++;
+    }
+
+    *kva_out = (void *)Phy_To_Virt(page_phys);
+    *pa_out = page_phys;
+    return 0;
+}
+
+static int x86_elf_read_bytes(void *raw_ctx, uint64_t off, void *dst, size_t len)
+{
+    struct x86_elf_load_ctx *ctx = (struct x86_elf_load_ctx *)raw_ctx;
+    int r = vfs_read(ctx->node, off, len, dst);
+    if (r < 0 || (size_t)r != len) {
+        debug_fs("elf_load: read failed at off=%lu (ret=%d, expected=%lu)\n",
+                 off, r, (uint64_t)len);
+        return -ENOEXEC;
+    }
+    return 0;
+}
+
 /* Core single-image loader.  Loads one ELF (ET_EXEC, static-PIE
  * ET_DYN, or — with a PT_INTERP — records the interpreter path; the
  * interpreter itself is loaded through a separate call) into mm.
@@ -644,106 +722,29 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
         return -ENOMEM;
     }
 
-    /* ── 6. mm code bounds ─────────────────────────────────── */
-    uint64_t start_code = UINT64_MAX;
+    /* ── 6. mm code bounds & shared PT_LOAD segment loop ────── */
+    uint64_t start_code = 0;
     uint64_t end_code   = 0;
 
-    int rc = -ENOEXEC;
+    struct x86_elf_load_ctx load_ctx = {
+        .node           = node,
+        .mm             = mm,
+        .pgd            = pgd,
+        .is_pie         = is_pie,
+        .rollback_vaddr = rollback_vaddr,
+        .rollback_phys  = rollback_phys,
+        .rollback_count = 0,
+    };
+    const struct elf_load_ops load_ops = {
+        .acquire_page = x86_elf_acquire_page,
+        .read         = x86_elf_read_bytes,
+    };
 
-    /* ── 7. Walk every PT_LOAD's covered 4 KiB pages ───────── */
-    for (uint16_t i = 0; i < phnum; i++) {
-        elf64_phdr_t *ph = &phdrs[i];
-        if (ph->p_type != PT_LOAD) continue;
-
-        uint64_t seg_flags = elf_pte_flags(ph->p_flags);
-
-        uint64_t seg_start  = bias + ph->p_vaddr;
-        uint64_t seg_end    = bias + ph->p_vaddr + ph->p_memsz;
-        uint64_t start_page = seg_start & PAGE_4K_MASK;
-        uint64_t end_page   = (seg_end + (PAGE_4K_SIZE - 1)) & PAGE_4K_MASK;
-
-        if (seg_start < start_code) start_code = seg_start;
-        if (seg_end   > end_code)   end_code   = seg_end;
-
-        for (uint64_t pg = start_page; pg < end_page; pg += PAGE_4K_SIZE) {
-            uint64_t *pte = vmm_pt_walk(pgd, pg, 0, 0);
-            uint64_t page_phys = 0;
-
-            if (pte && (*pte & PAGE_FLAGS_VALID_BIT)) {
-                if (is_pie) {
-                    /* A PIE image maps into an empty address window:
-                     * an occupied leaf means the placement (bias)
-                     * collides with an existing image (the interpreter
-                     * resample loop uses this signal). */
-                    rc = -EEXIST;
-                    goto rollback;
-                }
-                page_phys = x86_pte_4k_pa(*pte);
-
-                uint64_t existing =
-                    (*pte & (PAGE_FLAGS_NR_MASK | PAGE_NO_EXEC));
-                if (!pte_flags_compatible(existing, seg_flags)) {
-                    debug_fs("elf_load: incompatible PTE at %p (have=%lx want=%lx)\n",
-                                  (void *)pg, existing, seg_flags);
-                    rc = -ENOEXEC;
-                    goto rollback;
-                }
-            } else {
-                page_phys = alloc_4k_page();
-                if (!page_phys) {
-                    debug_fs("elf_load: OOM allocating 4K page\n");
-                    rc = -ENOMEM;
-                    goto rollback;
-                }
-                memset((void *)Phy_To_Virt(page_phys), 0, PAGE_4K_SIZE);
-
-                if (x86_mm_map_4k(mm, pgd, page_phys, pg, seg_flags) != 0) {
-                    debug_fs("elf_load: x86_vmm_map_4k failed at %p\n",
-                                  (void *)pg);
-                    free_4k_page(page_phys);
-                    rc = -ENOMEM;
-                    goto rollback;
-                }
-                if (rollback_count >= MAX_LOAD_LEAVES) {
-                    debug_fs("elf_load: too many leaves (>MAX_LOAD_LEAVES)\n");
-                    struct user_resident_leaf leaf = {0};
-                    if (x86_mm_resident_take(mm, pgd, pg, NULL, &leaf, NULL) < 0)
-                        x86_user_resident_invariant("elf_load cap: take failed");
-                    x86_user_resident_finish(&leaf);
-                    rc = -ENOMEM;
-                    goto rollback;
-                }
-                rollback_vaddr[rollback_count] = pg;
-                rollback_phys [rollback_count] = page_phys;
-                rollback_count++;
-            }
-
-            if (ph->p_filesz > 0) {
-                uint64_t copy_start =
-                    (seg_start > pg) ? seg_start : pg;
-                uint64_t copy_end_excl = seg_start + ph->p_filesz;
-                if (copy_end_excl > pg + PAGE_4K_SIZE)
-                    copy_end_excl = pg + PAGE_4K_SIZE;
-
-                if (copy_start < copy_end_excl) {
-                    uint64_t file_off =
-                        ph->p_offset + (copy_start - seg_start);
-                    uint64_t bytes_to_copy = copy_end_excl - copy_start;
-                    uint64_t dest_off = copy_start - pg;
-                    void *dest = (void *)((uintptr_t)Phy_To_Virt(page_phys) +
-                                           dest_off);
-
-                    int r = vfs_read(node, file_off, bytes_to_copy, dest);
-                    if (r < 0 || (uint64_t)r != bytes_to_copy) {
-                        debug_fs("elf_load: read phdr %u failed (ret=%d, expected=%lu)\n",
-                                      i, r, bytes_to_copy);
-                        rc = -ENOEXEC;
-                        goto rollback;
-                    }
-                }
-            }
-        }
-    }
+    int rc = elf_load_segments(phdrs, phnum, bias, &load_ops, &load_ctx,
+                               &start_code, &end_code);
+    rollback_count = load_ctx.rollback_count;
+    if (rc != 0)
+        goto rollback;
 
     /* ── 7.5 PIE snapshot writeback & R_X86_64_RELATIVE patching ── */
     if (is_pie) {

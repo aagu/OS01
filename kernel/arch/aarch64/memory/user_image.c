@@ -24,6 +24,7 @@
 #include <arch/aarch64/user_mm.h>
 #include <arch/aarch64/vmm_gate.h>
 #include <errno.h>
+#include <fs/elf_load.h>
 #include <log/log.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
@@ -103,91 +104,105 @@ int aarch64_user_image_read_interp(const char *path, void **out_bytes,
 
 static uint32_t user_image_perm(uint32_t p_flags);
 
+struct a64_seg_load_ctx {
+    mm_t *mm;
+    const unsigned char *src;
+    const struct aarch64_elf_view *view;
+    uint64_t bias;
+    bool allow_fail_inject;
+    unsigned elf_pages_mapped;
+};
+
+static int a64_seg_acquire_page(void *raw_ctx, const elf64_phdr_t *ph,
+                                uint64_t va, void **kva_out, uint64_t *pa_out)
+{
+    (void)raw_ctx;
+    (void)ph;
+    (void)va;
+    uint64_t pa = alloc_4k_page();
+    if (!pa)
+        return -ENOMEM;
+    unsigned char *page = (unsigned char *)Phy_To_Virt(pa);
+    __builtin_memset(page, 0, PAGE_4K_SIZE);
+    *kva_out = page;
+    *pa_out = pa;
+    return 0;
+}
+
+static int a64_seg_read_bytes(void *raw_ctx, uint64_t off, void *dst,
+                              size_t len)
+{
+    const struct a64_seg_load_ctx *ctx = raw_ctx;
+    __builtin_memcpy(dst, ctx->src + off, len);
+    return 0;
+}
+
+static int a64_seg_finish_page(void *raw_ctx, const elf64_phdr_t *ph,
+                               uint64_t va, uint64_t link_va,
+                               void *kva, uint64_t pa)
+{
+    struct a64_seg_load_ctx *ctx = raw_ctx;
+    const struct aarch64_elf_view *view = ctx->view;
+    unsigned char *page = (unsigned char *)kva;
+
+    if (view->is_pie && (ph->p_flags & PF_W) && view->rela_count > 0) {
+        uint64_t page_link_end = link_va + PAGE_4K_SIZE;
+        for (uint32_t ri = 0; ri < view->rela_count; ri++) {
+            elf64_rela_t rela;
+            __builtin_memcpy(&rela,
+                             ctx->src + view->rela_off +
+                                 (size_t)ri * sizeof(elf64_rela_t),
+                             sizeof(rela));
+            if (ELF64_R_TYPE(rela.r_info) != R_AARCH64_RELATIVE)
+                continue;
+            if (rela.r_offset >= link_va && rela.r_offset < page_link_end) {
+                uint64_t val = ctx->bias + (uint64_t)rela.r_addend;
+                __builtin_memcpy(page + (rela.r_offset - link_va),
+                                 &val, sizeof(val));
+            }
+        }
+    }
+    if (ph->p_flags & PF_X)
+        aarch64_elf_clean_code_page(page);
+
+    int map_rc = user_vm_map_image_page(ctx->mm, va, pa,
+                                        user_image_perm(ph->p_flags),
+                                        USER_VM_PAGE_ELF);
+    if (map_rc) {
+        free_4k_page(pa);
+        return (map_rc == -ENOMEM) ? -ENOMEM : -ENOEXEC;
+    }
+#if AARCH64_EL0_TEST
+    if (ctx->allow_fail_inject) {
+        ctx->elf_pages_mapped++;
+        if (g_fail_pid >= 0 && ctx->elf_pages_mapped == 1 &&
+            (int)current->pid == g_fail_pid) {
+            g_fail_pid = -1;
+            return -ENOMEM;
+        }
+    }
+#endif
+    return 0;
+}
+
 static int map_elf_segments(mm_t *mm, const unsigned char *src,
                             const struct aarch64_elf_view *view,
                             uint64_t bias, bool allow_fail_inject)
 {
-#if AARCH64_EL0_TEST
-    unsigned elf_pages_mapped = 0;
-#else
-    (void)allow_fail_inject;
-#endif
-    for (unsigned i = 0; i < view->phnum; i++) {
-        const elf64_phdr_t *ph = &view->phdrs[i];
-        if (ph->p_type != PT_LOAD)
-            continue;
-        bool executable = (ph->p_flags & PF_X) != 0;
-        bool writable = (ph->p_flags & PF_W) != 0;
-        uint32_t perm = user_image_perm(ph->p_flags);
-
-        uint64_t seg_page_lo = ph->p_vaddr & ~((uint64_t)PAGE_4K_SIZE - 1);
-        uint64_t seg_page_hi = (ph->p_vaddr + ph->p_memsz + PAGE_4K_SIZE - 1) &
-                               ~((uint64_t)PAGE_4K_SIZE - 1);
-        uint64_t file_end_va = ph->p_vaddr + ph->p_filesz;
-
-        for (uint64_t page_link_va = seg_page_lo;
-             page_link_va < seg_page_hi;
-             page_link_va += PAGE_4K_SIZE) {
-            uint64_t pa = alloc_4k_page();
-            if (!pa)
-                return -ENOMEM;
-            unsigned char *page = (unsigned char *)Phy_To_Virt(pa);
-            __builtin_memset(page, 0, PAGE_4K_SIZE);
-
-            uint64_t copy_lo = (page_link_va < ph->p_vaddr)
-                                   ? ph->p_vaddr
-                                   : page_link_va;
-            uint64_t copy_hi = page_link_va + PAGE_4K_SIZE;
-            if (copy_hi > file_end_va)
-                copy_hi = file_end_va;
-            if (copy_lo < copy_hi) {
-                size_t page_off = (size_t)(copy_lo - page_link_va);
-                size_t file_off = (size_t)(ph->p_offset +
-                                           (copy_lo - ph->p_vaddr));
-                size_t len = (size_t)(copy_hi - copy_lo);
-                __builtin_memcpy(page + page_off, src + file_off, len);
-            }
-
-            if (view->is_pie && writable && view->rela_count > 0) {
-                uint64_t page_link_end = page_link_va + PAGE_4K_SIZE;
-                for (uint32_t ri = 0; ri < view->rela_count; ri++) {
-                    elf64_rela_t rela;
-                    __builtin_memcpy(&rela,
-                                     src + view->rela_off +
-                                         (size_t)ri * sizeof(elf64_rela_t),
-                                     sizeof(rela));
-                    if (ELF64_R_TYPE(rela.r_info) != R_AARCH64_RELATIVE)
-                        continue;
-                    if (rela.r_offset >= page_link_va &&
-                        rela.r_offset < page_link_end) {
-                        uint64_t val = bias + (uint64_t)rela.r_addend;
-                        __builtin_memcpy(page + (rela.r_offset - page_link_va),
-                                         &val, sizeof(val));
-                    }
-                }
-            }
-            if (executable)
-                aarch64_elf_clean_code_page(page);
-
-            int map_rc = user_vm_map_image_page(mm, bias + page_link_va, pa,
-                                                perm, USER_VM_PAGE_ELF);
-            if (map_rc) {
-                free_4k_page(pa);
-                return (map_rc == -ENOMEM) ? -ENOMEM : -ENOEXEC;
-            }
-#if AARCH64_EL0_TEST
-            if (allow_fail_inject) {
-                elf_pages_mapped++;
-                if (g_fail_pid >= 0 && elf_pages_mapped == 1 &&
-                    (int)current->pid == g_fail_pid) {
-                    g_fail_pid = -1;
-                    return -ENOMEM;
-                }
-            }
-#endif
-        }
-    }
-    return 0;
+    struct a64_seg_load_ctx ctx = {
+        .mm                = mm,
+        .src               = src,
+        .view              = view,
+        .bias              = bias,
+        .allow_fail_inject = allow_fail_inject,
+    };
+    const struct elf_load_ops ops = {
+        .acquire_page = a64_seg_acquire_page,
+        .read         = a64_seg_read_bytes,
+        .finish_page  = a64_seg_finish_page,
+    };
+    return elf_load_segments(view->phdrs, (uint16_t)view->phnum, bias,
+                             &ops, &ctx, NULL, NULL);
 }
 
 static bool interp_bias_fits(mm_t *mm, const struct aarch64_elf_view *iv,

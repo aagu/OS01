@@ -206,7 +206,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    selftest/test_aarch64_vfs.c \
                    selftest/test_aarch64_sched_tick.c \
                    ../libc/list/list.c ../libc/rbtree/rbtree.c \
-                   fs/elf_layout.c fs/elf_pie.c
+                   fs/elf_layout.c fs/elf_pie.c fs/elf_load.c
 # VFS gate (2026-11-18): the arch-neutral fs stack + tty core + block layer
 # link into the aarch64 product kernel (OS01_HAS_VFS=1).  devfs.c moved here
 # from arch/x86_64/fs/ (its x86 references are now arch facades).  console.c
@@ -352,7 +352,7 @@ endif
 # that compiles for BOTH architectures.
 # aarch64 collects its own driver/ (virtio_mmio platform facade); x86's driver/ dir
 # owns the x86-only MMIO/display device drivers (see mm-arch-boundaries).
-ARCH_SOURCE_DIRS := boot intr memory smp cpu platform runtime driver sched sync syscall bus
+ARCH_SOURCE_DIRS := boot intr memory fs smp cpu platform runtime driver sched sync syscall bus
 ifeq ($(ARCH),x86_64)
 ARCH_SOURCE_DIRS := intr memory smp cpu platform bus runtime sched fs sync syscall driver
 endif
