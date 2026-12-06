@@ -62,9 +62,22 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+
 import qemutests.x86_64_systest_repeat as repeat  # noqa: E402
 
-RUN_MK = ROOT / "mk" / "components" / "run.mk"
+
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
 
 
 def _recipe_body(text: str, target: str) -> str:
@@ -527,13 +540,13 @@ class ArchiveAdapterTests(RepeatCase):
 
 
 class RecipeContractTests(unittest.TestCase):
-    """``run.mk``'s ``test-syscall-repeat`` recipe must pass an explicit
+    """The ``test-syscall-repeat`` recipe must pass an explicit
     ``--timeout`` so the runner receives the *actual* budget instead of
     inventing its own default (the plan's constraint: Python is handed
     the real timeout value).  Pinned statically: no QEMU is launched."""
 
     def test_recipe_passes_an_explicit_timeout(self):
-        recipe = _recipe_body(RUN_MK.read_text(encoding="utf-8"),
+        recipe = _recipe_body(_component_makefiles(ROOT),
                               "test-syscall-repeat")
         self.assertRegex(
             recipe, r"--timeout\s+180\b",

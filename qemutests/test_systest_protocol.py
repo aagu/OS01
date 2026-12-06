@@ -54,6 +54,20 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
+
 # Provide a fake OVMF_FIRMWARE path BEFORE importing run_test (the module
 # raises SystemExit at import time without a readable firmware file).
 _FAKE_OVMF = Path(tempfile.gettempdir()) / "os01_test_systest_protocol_ovmf.fd"
@@ -823,18 +837,17 @@ class SystestMakeCaseValidationTests(unittest.TestCase):
     """run.mk must reject a CASE value outside ``[A-Za-z0-9_.-]+``.
 
     The value is interpolated verbatim into the inittab line init reads
-    (``mk/components/run.mk``), so a whitespace/metacharacter value must
-    fail fast in Make rather than reach the file.
+    (the ``mk/components/*.mk`` files), so a whitespace/metacharacter
+    value must fail fast in Make rather than reach the file.
     """
 
     _GUARD_RE = re.compile(r'case\s+"\$\(CASE\)"\s+in.*?esac')
 
     def _guard(self) -> str:
-        mk = (ROOT / "mk" / "components" / "run.mk").read_text(
-            encoding="utf-8")
-        m = self._GUARD_RE.search(mk)
+        m = self._GUARD_RE.search(_component_makefiles(ROOT))
         self.assertIsNotNone(
-            m, "run.mk must validate $(CASE) before writing the inittab line")
+            m, "the component makefiles must validate $(CASE) before "
+               "writing the inittab line")
         return m.group(0)
 
     def _run_guard(self, case_value: str):

@@ -29,6 +29,20 @@ TEST_MANIFEST = {
 }
 
 
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
+
+
 class QemuIsolationContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="os01-qemu-iso-")
@@ -189,9 +203,7 @@ wait
 
     def test_run_only_never_builds_or_republishes(self) -> None:
         """_test-suite-run Makefile recipe must contain zero build/compiler/sysroot prerequisites."""
-        run_mk = Path(__file__).resolve().parents[1] / "mk" / "components" / "run.mk"
-        self.assertTrue(run_mk.is_file())
-        text = run_mk.read_text(encoding="utf-8")
+        text = _component_makefiles(Path(__file__).resolve().parents[1])
 
         # Find target `_test-suite-run:`
         lines = text.splitlines()
@@ -200,7 +212,9 @@ wait
             if line.startswith("_test-suite-run:"):
                 target_line = line
                 break
-        self.assertIsNotNone(target_line, "_test-suite-run target missing from run.mk")
+        self.assertIsNotNone(
+            target_line,
+            "_test-suite-run target missing from the mk/components/*.mk files")
         # Ensure it has NO build prerequisites like kernel.bin, image, sysroot
         for forbidden in ("kernel.bin", "image", "sysroot", "$(KERNEL_ARTIFACT)"):
             self.assertNotIn(

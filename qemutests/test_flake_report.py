@@ -466,11 +466,16 @@ class FlakeLedgerSeedTests(unittest.TestCase):
 
     def test_make_target_exposes_the_ledger_variables(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        run_mk = (root / "mk" / "components" / "run.mk").read_text(encoding="utf-8")
-        self.assertIn("--update-ledger", run_mk)
-        self.assertIn("--emit-fragment", run_mk)
-        self.assertIn("--ledger", run_mk)
-        self.assertIn("--format", run_mk)
+        # The make target lives in whichever mk/components/*.mk file owns
+        # the flake-ledger rules -- scan them all instead of pinning one.
+        components = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in sorted((root / "mk" / "components").glob("*.mk"))
+        )
+        self.assertIn("--update-ledger", components)
+        self.assertIn("--emit-fragment", components)
+        self.assertIn("--ledger", components)
+        self.assertIn("--format", components)
 
 
 if __name__ == "__main__":

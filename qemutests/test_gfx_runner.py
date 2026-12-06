@@ -38,6 +38,20 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
+
+
 # Provide a fake OVMF_FIRMWARE path BEFORE importing run_test: the
 # real module hard-fails at module load if the env var is unset or the
 # file does not exist (see qemutests/run_test.py top-of-file guard).
@@ -404,11 +418,10 @@ class GfxMakeDryRunTests(unittest.TestCase):
     build env (LLVM, gcc-cross, OVMF), which is overkill for a unit
     test that only needs to lock down the contract."""
 
-    MAKEFILE = ROOT / "mk/components/run.mk"
     DISPATCH_MK = ROOT / "mk/generated/test-dispatch.mk"
 
     def setUp(self) -> None:
-        self.text = self.MAKEFILE.read_text(encoding="utf-8")
+        self.text = _component_makefiles(ROOT)
         self.dispatch_text = self.DISPATCH_MK.read_text(encoding="utf-8")
 
     def test_gfx_flavor_is_empty_for_normal_image(self) -> None:
@@ -445,7 +458,8 @@ class GfxMakeDryRunTests(unittest.TestCase):
             r"(?m)^TEST_QEMU_SKIP_HASH_SUITES\s*:=\s*(.*)$", self.text)
         self.assertIsNotNone(
             skip_match,
-            "TEST_QEMU_SKIP_HASH_SUITES must be defined in mk/components/run.mk")
+            "TEST_QEMU_SKIP_HASH_SUITES must be defined in the "
+            "mk/components/*.mk files")
         skip_suites = skip_match.group(1).split()
         self.assertIn("phase-0", skip_suites,
                       "the normal-image hash guard must exclude phase-0")

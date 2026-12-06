@@ -46,6 +46,20 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
+
 import qemutests.run_static_audit as rsa  # noqa: E402
 
 
@@ -335,8 +349,7 @@ class MakefileWiringTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.mk = (ROOT / "mk" / "components" / "run.mk").read_text(
-            encoding="utf-8")
+        cls.mk = _component_makefiles(ROOT)
 
     def test_validate_kernel_has_its_own_larger_timeout(self) -> None:
         default = re.search(r"^STATIC_AUDIT_TIMEOUT\s*\?=\s*(\d+)",
@@ -378,8 +391,9 @@ class MakefileWiringTests(unittest.TestCase):
 # keeps working when an audit is added or renamed.
 # ───────────────────────────────────────────────────────────────────
 
-# Explicit audits appear as "$(RUN_STATIC_AUDIT) <name> --" in run.mk;
-# the table-driven standalone audits appear as STATIC_AUDIT_ARG_<name>
+# Explicit audits appear as "$(RUN_STATIC_AUDIT) <name> --" in the
+# component makefiles; the table-driven standalone audits appear as
+# STATIC_AUDIT_ARG_<name>
 # variable definitions feeding the generated rules.  Both spellings are
 # the audit list.
 _AUDIT_SUITE_RE = re.compile(
@@ -393,8 +407,7 @@ class StaticAuditDocTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.mk = (ROOT / "mk" / "components" / "run.mk").read_text(
-            encoding="utf-8")
+        cls.mk = _component_makefiles(ROOT)
         cls.doc = (ROOT / "docs" / "build" / "build.md").read_text(
             encoding="utf-8")
         cls.audits = sorted(

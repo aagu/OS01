@@ -5,6 +5,12 @@
 
 ## 2026-12-06
 
+- fix(test,docs): **框架回归模块不再钉死 `mk/components/run.mk`——改为扫描 `mk/components/*.mk` 并集**（随并发会话的 `b4e5fa22` 组件拆分一并进入 master）：
+  - **问题**：`run.mk` 拆成 `run.mk` + `test-host.mk` + `test-static.mk` + `test-qemu.mk` + `test-aarch64.mk` 之后，多个框架回归模块仍按「规则写在 `run.mk` 里」断言。规则搬家后断言找不到目标，红的原因不是它想守的契约被破坏，而是契约根本没被检查：`test_catalog_gen`（`'test-harness-modules.mk' not found in run.mk`）、`test_flake_report`（`'--update-ledger' not found in run.mk`）、`test_gfx_runner`（`TEST_QEMU_SKIP_HASH_SUITES must be defined in mk/components/run.mk`）、`test_harness_static`（`STATIC_AUDIT_TIMEOUT missing`，静态审计清单推导为 0，文档与桶的比对退化成空断言）、`test_qemu_isolation`（`_test-suite-run target missing from run.mk`）、`test_systest_protocol`（`run.mk must validate $(CASE) before writing the inittab line`）、`test_systest_repeat_harness`（`no rule for target 'test-syscall-repeat'`）。
+  - **修复**：每个模块新增本地 helper `_component_makefiles(root)`，按文件名排序拼接 `mk/components/*.mk` 全文后再断言——规则在组件文件之间搬家时契约检查继续生效，而不是退化成「查不到就算过」。同类的潜在隐患 `test_usb_boot_runner`（`make run-usb` 与 USB gate runner 的拓扑漂移守卫）一并收敛。
+  - **静态审计清单推导不变**：并集与 `test-static.mk` 单文件同为 18 条（aarch64 组件只是以同名重跑其中两条），`docs/build/build.md` 已列出全部 18 条。
+  - **文档同步**：`docs/build/build.md` 变量参考表里 5 行「定义于」指针与 2 处正文指针随拆分失准（`TEST_QEMU_FLAVOR_<suite>` / `TEST_QEMU_IMG_<suite>` → `mk/generated/test-dispatch.mk`；`TEST_QEMU_DELEGATED_SUITES` / `TEST_QEMU_SKIP_HASH_SUITES` → `mk/components/test-qemu.mk`；`HOST_PASSTHROUGH_TARGETS`、`LIBC_HOST_CASES`、`host_case_group` → `mk/components/test-host.mk`；`TEST_AARCH64_EXTRA_<mode>`、`_test-aarch64-prep-<mode>` / `_test-aarch64-run-<mode>` → `mk/components/test-aarch64.mk`），一并更正。
+  - **验证**：八个模块本地 163 个测试全部通过；`make check-scenarios` / `make check-test-catalog` / `make check-ci-schedule` 全过且无漂移。
 - fix(ci): **修复 aarch64 镜像产物改名后的 CI 接线**（随并发会话的 `0199d477` / `c2b58552` 一并进入 master）：统一镜像布局后 aarch64 产物由 `aarch64-uefi.img` 改名为 `disk.img`，但 `.github/workflows/ci.yml` 仍指向旧路径，`aarch64 checks` 的 manifest 步骤报 "image file not found"；同时 aarch64 与 x86_64 两个产物同名 `disk.img`，扁平解包会互相覆盖导致 x86_64 校验失败。修法：manifest 步骤指向新路径；`master images` 把 aarch64 产物解包到 `build/aarch64-clang/image/` 专用目录，并从该目录校验与发布，避免与工作区根目录的 x86_64 `disk.img` 冲突。
 
 - build(ci,test): **场景目录规则门禁前移到本地——`make check-scenarios`、`regen-test-catalog` 生成后自动校验、CI 独立快检步骤**：

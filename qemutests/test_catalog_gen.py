@@ -27,6 +27,20 @@ TEST_MANIFEST = {
 }
 
 
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
+
+
 def _extract_catalog_mk_lines(catalog_mk: Path) -> list[str]:
     lines: list[str] = []
     in_define = False
@@ -169,12 +183,15 @@ class CatalogGenTests(unittest.TestCase):
         bridge = json.loads((ROOT / "config" / "test-bridge.json").read_text(encoding="utf-8"))
         harness_in_bridge = [e for e in bridge["entries"] if e.get("kind") == "harness_module"]
         self.assertEqual(len(harness_in_bridge), 0)
-        run_mk = (ROOT / "mk" / "components" / "run.mk").read_text(encoding="utf-8")
-        self.assertIn("test-harness-modules.mk", run_mk)
-        for line in run_mk.splitlines():
+        # The wiring lives in whichever mk/components/*.mk file owns the
+        # harness rules -- the component split moves them between files,
+        # so scan them all instead of pinning one file name.
+        components = _component_makefiles(ROOT)
+        self.assertIn("test-harness-modules.mk", components)
+        for line in components.splitlines():
             self.assertFalse(
                 line.strip().startswith("TEST_HARNESS_MODULES :="),
-                "mk/components/run.mk must not hardcode TEST_HARNESS_MODULES :=",
+                "the component makefiles must not hardcode TEST_HARNESS_MODULES :=",
             )
 
     def test_deleting_harness_module_shrinks_list_and_triggers_drift(self) -> None:

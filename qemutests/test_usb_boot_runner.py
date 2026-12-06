@@ -41,6 +41,20 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+
+def _component_makefiles(root: Path) -> str:
+    """Concatenate every mk/components/*.mk file.
+
+    The component makefiles are split by subsystem (run.mk, test-host.mk,
+    test-static.mk, ...), and rules move between them as the build grows,
+    so assertions about *where a rule is wired* scan them all instead of
+    pinning one file name.
+    """
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "mk" / "components").glob("*.mk"))
+    )
+
 from qemutests import usb_boot as ub
 
 
@@ -487,7 +501,7 @@ class MakeTopologyDriftTests(unittest.TestCase):
     """`run-usb` (Make) and the gate runner must not drift apart."""
 
     def test_qemu_usb_disk_matches_shared_builder(self) -> None:
-        text = (_ROOT / "mk/components/run.mk").read_text()
+        text = _component_makefiles(_ROOT)
         usb_match = re.search(
             r"^ifeq \(\$\(BOOT_METHOD\),usb\)\nQEMU_STORAGE_ARGS = (.*?)\nelse",
             text,

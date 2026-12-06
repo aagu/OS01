@@ -648,7 +648,7 @@ build/<profile>/logs/tests/<suite>/<UTC-time>-<unique-id>/
 
 #### GUI 聚焦 CASE（`test-gui-host CASE=`）
 
-GUI-2 plan（2026-10-20）引入 `make PROFILE=x86_64-clang test-gui-host CASE=<name>`。合法取值由 `mk/components/run.mk` 中 `test-gui-host` 的 `host_case_group` 生成调用（`test-gui-host` 的 case 列表 + `case:hosttests-target` 映射，二者即单一事实来源）定义：
+GUI-2 plan（2026-10-20）引入 `make PROFILE=x86_64-clang test-gui-host CASE=<name>`。合法取值由 `mk/components/test-host.mk` 中 `test-gui-host` 的 `host_case_group` 生成调用（`test-gui-host` 的 case 列表 + `case:hosttests-target` 映射，二者即单一事实来源）定义：
 
 | CASE | 内容 |
 | --- | --- |
@@ -668,7 +668,7 @@ GUI-2 plan（2026-10-20）引入 `make PROFILE=x86_64-clang test-gui-host CASE=<
 
 #### libc 聚焦 CASE（`test-libc-host LIBC_CASE=`）
 
-libc 补全计划（2026-11-08）引入 `make PROFILE=x86_64-clang test-libc-host LIBC_CASE=<name>`。合法取值由 `mk/components/run.mk` 的**单一列表** `LIBC_HOST_CASES` 定义（计划固定集合）：
+libc 补全计划（2026-11-08）引入 `make PROFILE=x86_64-clang test-libc-host LIBC_CASE=<name>`。合法取值由 `mk/components/test-host.mk` 的**单一列表** `LIBC_HOST_CASES` 定义（计划固定集合）：
 
 ```
 api alloc env shutdown stream append io line format integer float scan time path dir regex
@@ -835,13 +835,13 @@ x86_64 的 `make test-static` 和 AArch64 的
 | `RUN_QEMU_BASE` | `mk/components/run.mk` | `run`、`run-kvm`、`run-virtio`、`debug` 共享的机器与 OVMF 参数 |
 | `QEMU_STORAGE_ARGS` / `BOOT_METHOD` | `mk/components/run.mk` | `run` / `run-kvm` / `run-virtio` / `debug` 的存储拓扑（`hdd` 或 `usb`） |
 | `QEMU_RNG_ARGS` / `QEMU_COMMON_ARGS` | `mk/components/run.mk` | 共享 RNG、memory、display 和 serial 参数 |
-| `TEST_QEMU_FLAVOR_<suite>` / `TEST_QEMU_IMG_<suite>` | `mk/components/run.mk` | `test-qemu` per-SUITE 查找（Make 变量，不是 shell 变量） |
-| `TEST_QEMU_DELEGATED_SUITES` / `TEST_QEMU_SKIP_HASH_SUITES` | `mk/components/run.mk` | `test-qemu` 子目标委托套件集合与跳过 normal-image sha256 守卫的套件集合 |
-| `HOST_PASSTHROUGH_TARGETS` | `mk/components/run.mk` | 表驱动生成的单一 `hosttests` 转发目标列表 |
+| `TEST_QEMU_FLAVOR_<suite>` / `TEST_QEMU_IMG_<suite>` | `mk/generated/test-dispatch.mk`（生成物） | `test-qemu` per-SUITE 查找（Make 变量，不是 shell 变量） |
+| `TEST_QEMU_DELEGATED_SUITES` / `TEST_QEMU_SKIP_HASH_SUITES` | `mk/components/test-qemu.mk` | `test-qemu` 子目标委托套件集合与跳过 normal-image sha256 守卫的套件集合 |
+| `HOST_PASSTHROUGH_TARGETS` | `mk/components/test-host.mk` | 表驱动生成的单一 `hosttests` 转发目标列表 |
 | `X86_CONTRACT_MODES` / `AARCH64_CONTRACT_MODES` | `mk/components/run.mk` | `test-contract` |
 | `_test-contract-prep-x86` / `_test-contract-prep-aarch64` (private) | `mk/components/run.mk` | per-PROFILE pre-build 步骤（拆开使 `+env` 位于 recipe 行位置） |
-| `TEST_AARCH64_EXTRA_<mode>` | `mk/components/run.mk` | `test-aarch64` per-MODE DTB 旗标 |
-| `_test-aarch64-prep-<mode>` / `_test-aarch64-run-<mode>` (private) | `mk/components/run.mk` | per-MODE pre-build + python 调用（拆开使 `$(MAKE)` 和 python 位于独立 recipe 行） |
+| `TEST_AARCH64_EXTRA_<mode>` | `mk/components/test-aarch64.mk` | `test-aarch64` per-MODE DTB 旗标 |
+| `_test-aarch64-prep-<mode>` / `_test-aarch64-run-<mode>` (private) | `mk/components/test-aarch64.mk` | per-MODE pre-build + python 调用（拆开使 `$(MAKE)` 和 python 位于独立 recipe 行） |
 
 ## 附录 A · 命令/Flag 速查
 
