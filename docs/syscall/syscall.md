@@ -293,7 +293,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ T4 ✅（aarch64 对齐，2026-12-05）→ Alpine apk/musl`。
 
-**已闭环**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/memory/user_elf.c:221` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
+**已闭环**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/fs/user_elf.c:144` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
 
 **剩余范围**（两架构同缺）：
 

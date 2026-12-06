@@ -113,7 +113,7 @@ takes a single function name and emits that function into the
 `register_subsys()` to publish the (name, init, phase, flags) tuple:
 
 ```c
-// kernel/driver/pit.c
+// kernel/arch/x86_64/driver/pit.c
 static int _pit_register(void)
 {
     register_subsys("pit", _pit_init_wrapper,
@@ -124,7 +124,7 @@ SUBSYS_INITCALL(_pit_register);
 ```
 
 ```c
-// kernel/driver/serial.c
+// kernel/arch/x86_64/driver/serial.c（x86 端口后端；中立核心为 kernel/driver/serial_core.c）
 static int _serial_register(void)
 {
     register_subsys("serial-irq", _serial_irq_init,

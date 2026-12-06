@@ -125,7 +125,7 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * `serial_x86_leak`：禁止 `kernel/driver/serial_core.c`、`kernel/driver/uart_*`、
   `kernel/include/driver/{serial,uart*}.h`、`kernel/tty/`、`kernel/include/tty/`
   出现 x86 端口/中断原语（`SERIAL_COM1`、`outb`/`inb`/`outl`/`inl`/`io_wait`/
-  `wrmsr`/`rdmsr`/`apic_write`、`<arch/io.h>`、`<intr/apic.h>`）
+  `wrmsr`/`rdmsr`/`apic_write`、`<arch/io.h>`、`<arch/x86_64/apic.h>`）
 * `uart_hw_type_dispatch`：禁止上述串口/TTY 通用层及
   `kernel/arch/aarch64/platform/{pl011,console}.c` 出现按 UART 芯片枚举分派
   （`AARCH64_UART_QCOM_GENI`、`s_uart_type`、`uart_type`、`if ([!]aarch64_uart_is_geni(`）
@@ -244,7 +244,7 @@ host mock 测试覆盖（可控端口流模拟无响应设备，见
 
 1. **UART 抽象与通用核心（架构中立）**：
    * `kernel/include/driver/uart.h` + `kernel/driver/serial_core.c`：定义 `struct uart_ops`、`struct uart_port`、端口注册表、控制台端口绑定、锁序列化 TX（`serial_core_putc` / `serial_core_write_raw`）、无锁/panic TX（`serial_core_putc_unlocked`）、统一 RX 排空（`serial_core_rx_drain`）与 100 Hz 轮询兜底（`serial_core_poll_tick`，`rx_rearm` 钩子自动覆盖 GENI SE）。
-2. **纯芯片驱动（架构中立，无 `<arch/io.h>` / `<intr/apic.h>` 依赖）**：
+2. **纯芯片驱动（架构中立，无 `<arch/io.h>` / `<arch/x86_64/apic.h>` 依赖）**：
    * `kernel/driver/uart_ns16550.c`：NS16550A（8N1、FIFO 14 B 阈值、IIR 排空与 RX 中断使能），寄存器读写通过 `uart_port.reg_ops` 注入（x86_64 注入 I/O 端口，后续 MMIO 平台可复用）。
    * `kernel/driver/uart_pl011.c`：ARM PL011（含 `UART_F_FW_CONFIGURED` 固件已配置路径、IMSC/ICR 精细清中断）。
    * `kernel/driver/uart_geni.c`：Qualcomm QUPv3 GENI SE（6 寄存器白名单、word-to-byte LSB-first 与 `RX_LAST` 部分字解析、idle-only `UART_START_READ` 重武装）。
@@ -871,7 +871,7 @@ typedef struct hw_int_type {
 
 ### 设备相关头文件
 
-* `kernel/include/intr/pic.h` - PIC/IOAPIC 控制器头文件
+* `kernel/include/arch/x86_64/pic.h` - PIC/IOAPIC 控制器头文件（已从中立 intr/ 下沉）
 * `kernel/include/time/timer.h` - 定时器设备头文件
 * `kernel/include/block/blockdev.h` - 块设备层头文件
 
@@ -907,7 +907,7 @@ typedef struct hw_int_type {
 ```c
 // example_driver.c
 #include <driver/example_driver.h>
-#include <intr/pic.h>
+#include <arch/x86_64/pic.h>
 #include <intr/interrupt.h>
 #include <arch/x86_64/hw.h>
 

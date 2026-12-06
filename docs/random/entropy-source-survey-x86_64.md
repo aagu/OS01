@@ -31,7 +31,7 @@ boot/uefi/arch/x86_64/boot.c:231        ← x86 UEFI 走 EFI_RNG_PROTOCOL → bo
 boot/uefi/arch/aarch64/boot.c:401       ← aarch64 UEFI 走 EFI_RNG_PROTOCOL → boot_entropy
 ```
 
-并且 `kernel/arch/aarch64/Makefile` **不存在**（aarch64 全部由 `kernel/Makefile` 的 `KERNEL_C_SOURCES` whitelist 拉入），不存在 x86_64 ↔ aarch64 路径错挂风险（详见 §6.4）。
+并且 `kernel/arch/aarch64/Makefile` **不存在**（aarch64 全部由 `kernel/Makefile` 的共享 `NEUTRAL_KERNEL_C_SOURCES` 清单拉入，架构专属源再由 `ARCH_C_SOURCES` 按 `$(ARCH)` 收集），不存在 x86_64 ↔ aarch64 路径错挂风险（详见 §6.4）。
 
 ---
 
@@ -291,8 +291,8 @@ boot ──► random_init()
 | 32 字节应能在合理时间（< 1µs）内产出 | 本调研 §3.1 | ⚠️ 仅作初步估计；实施前 AAGU-5.6 必须重测（**不要从调研流入性能承诺**） |
 | x86_64 实现位于 `kernel/arch/x86_64/random.c`（**新建**） | AAGU-5 §交付物 1 | ⚠️ 现有 inline `kernel/include/arch/x86_64/random.h` 需改名/迁移（AAGU-5.6 决定细节） |
 | 当前 `kernel/include/arch/x86_64/random.h` 是否被 build 引用？ | grep | ✅ `kernel/include/arch/random.h` line 8 `#include <arch/x86_64/random.h>` |
-| aarch64 whitelist 无 x86_64 误挂 | `kernel/Makefile` `KERNEL_C_SOURCES` aarch64 分支 | ✅ 第 21-32 行手动 whitelist，**无 `arch/x86_64/*`** |
-| 反向：x86_64 whitelist 无 aarch64 误挂 | `kernel/Makefile` 第 33+ `$(wildcard ...)` | ✅ x86_64 用 wildcard，`arch/aarch64/*` 不在 `arch/x86_64/`，不会被扫到 |
+| aarch64 build 无 x86_64 误挂 | `kernel/Makefile` 单一共享 `NEUTRAL_KERNEL_C_SOURCES`（136 行起）+ aarch64 专属追加（236-266 行） | ✅ 架构专属源由 `ARCH_C_SOURCES` 按 `$(ARCH)` 收集（`$(wildcard $(ARCHDIR)/...)`），aarch64 只扫 `arch/aarch64/*`，**无 `arch/x86_64/*`**；共享中立清单内也不含任何 `arch/<arch>/*` 条目 |
+| 反向：x86_64 build 无 aarch64 误挂 | 同上（`ARCH_C_SOURCES` 按 `$(ARCH)` 收集 + 共享中立清单） | ✅ x86_64 只扫 `arch/x86_64/*`，`arch/aarch64/*` 不在同一目录树，不会被扫到 |
 | RDSEED → STRONG / RDRAND → WEAK / 全无 → NONE | AAGU-5 §交付物 1 | ✅ §2.1、§2.2、§3.2 一致 |
 | UEFI GetRNG 跨架构 bootloader 通道，**不混作** x86 instruction fallback | AAGU-5 交付物 1 + 本调研 §2.3 | ✅ §2.3 单列 + §4.3 状态机入口判定 |
 | AT_RANDOM 仅 STRONG 或 fail-closed | AAGU-5 §交付物 3 | ✅ §4.2 表 |

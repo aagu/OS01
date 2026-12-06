@@ -467,20 +467,25 @@ PTE 位与 MMU 指令——两个架构的语义因此互相渗透。
 
 | 目录 | 归属 | 内容 |
 |------|------|------|
-| `kernel/memory/` | **架构中立** | `pmm.c` / `pmm_boot.c` / `slab.c` / `tlb.c` / `mm.c` / `vm_area.c` / `dump.c`，以及 2026-12-02 ~ 12-03 落地的用户内存统一层 `user_resident.c` / `user_vm_range.c` / `user_vm_fault.c` / `user_vm_cow.c` / `user_vm_heap.c` / `user_stack.c` / `shared_backing.c`。共享的只有 TLB shootdown 广播协议、VMA 链表与元数据辅助、PMM 核心，以及用户页所有权与映射策略 |
+| `kernel/memory/` | **架构中立** | `pmm.c` / `pmm_boot.c` / `slab.c` / `tlb.c` / `mm.c` / `vm_area.c` / `dump.c`，以及 2026-12-02 ~ 12-03 落地的用户内存统一层 `user_resident.c` / `user_vm_range.c` / `user_vm_fault.c` / `user_vm_cow.c` / `user_vm_heap.c` / `user_stack.c` / `user_stack_build.c` / `shared_backing.c` / `aslr.c`。共享的只有 TLB shootdown 广播协议、VMA 链表与元数据辅助、PMM 核心，以及用户页所有权与映射策略 |
 | `kernel/arch/x86_64/memory/` | **x86_64 独占** | `vmm.c` / `vma.c` / `mmap.c` / `brk.c` / `uaccess.c` / `boot.c` / `boot_direct_map.c` / `fb_map.c` / `fb_mtrr.c` / `pmm_arch.c` / `pmm_reserve.c` |
-| `kernel/arch/aarch64/memory/` | **aarch64 独占** | `page_table.c` / `user_root.c` / `user_mm.c` / `user_vm*.c` / `user_image.c` / `user_elf.c` / `uaccess.c` / `vmm_backend.c` / `vmm_gate.c` / `ram*.c` / `pmm_arch.c` 等 |
+| `kernel/arch/aarch64/memory/` | **aarch64 独占** | `page_table.c` / `user_root.c` / `user_mm.c` / `user_vm*.c` / `user_image.c` / `uaccess.c` / `vmm_backend.c` / `vmm_gate.c` / `ram*.c` / `pmm_arch.c` 等（ELF 解析器已迁至 `kernel/arch/aarch64/fs/user_elf.c`） |
 
 同样的下沉也应用到其他目录（`kernel/fs/elf.c` → `kernel/arch/x86_64/fs/`，
-`kernel/sync/futex.c` → `kernel/arch/x86_64/sync/`，
-`kernel/syscall/sys_misc.c` → `kernel/arch/x86_64/syscall/`，
-`kernel/driver/{e1000,bga}.c` → `kernel/arch/x86_64/driver/`）。
+`kernel/driver/e1000.c` → `kernel/arch/x86_64/driver/`）。
 
 **下沉方向在 2026-12-02 ~ 12-03 反转过一次**：`kernel/sched/{fork,exec,exit}.c`
 起初下沉到 `kernel/arch/x86_64/sched/`，但「进程生命周期与用户 VM 统一」落地后这三个文件
 **回到架构中立的 `kernel/sched/`**（`fork.c` / `exec.c` / `exit.c` / `wait.c` / `task_mm.c`），
 架构侧只保留后端实现 `kernel/arch/x86_64/sched/{fork,exec,exit}.c` 与
 `kernel/arch/aarch64/sched/exec.c`（aarch64 的 fork 后端在 `kernel/arch/aarch64/cpu/user_task.c`）。
+
+**DUP-1 / DUP-4 再次把「架构侧重复实现」上提为架构中立**：`kernel/sync/futex.c`、
+`kernel/syscall/sys_misc.c` 与 `kernel/driver/bga.c` 一度下沉到 `kernel/arch/x86_64/` 的对应目录，
+现已**回到架构中立**（`kernel/sync/futex.c` / `kernel/syscall/sys_misc.c` / `kernel/driver/bga.c`），
+x86 侧只保留薄适配器（如 `kernel/arch/x86_64/driver/bga.c` 只实现 x86 I/O 端口后端，
+中立模式引擎在 `kernel/driver/bga.c`）。aarch64 侧的 ELF 解析器则迁到了
+`kernel/arch/aarch64/fs/user_elf.c`。
 
 ### 公共面收窄
 

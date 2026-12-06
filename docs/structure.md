@@ -20,17 +20,17 @@
 在 `kernel` 目录内，根据各文件的职责范围，大致分为以下几个子目录：
 
 * `kernel/` — 内核主文件（main.c, printk.c, panic.c, log.c, trace.c, kallsyms.c）
-* `intr/` — 中断处理相关（irq.c, softirq.c, dispatch.c）
+* `intr/` — 中断处理相关（irq.c, softirq.c, dispatch.c, vector_dispatch.c, arch_irq_hooks.c, bad_event.c）
 * `sync/` — 同步原语（mutex.c, completion.c, futex.c, wait.c）
 * `arch/x86_64/` — 处理器体系架构相关（head.S, trap.c, entry.S, smp.c, subsys.c, subsys_percpu.c）
-* `driver/` — 硬件驱动（keyboard, serial, pit, rtc, pci, fb, e1000, virtio-net, mouse, gfx0, logo, usb_devfs, usb_msc, usb_msc_bot, usb_hid_report, input_route）；x86-only 的 ahci / e1000 / xhci / gfx / bga 位于 `arch/x86_64/driver/`
+* `driver/` — 硬件驱动（keyboard, rtc, fb, gfx, logo, mouse, usb_devfs, usb_msc, usb_msc_bot, usb_hid_report, input_route, ahci, xhci, bga, serial_core, virtio_mmio）；x86-only 的 serial / pit / virtio-net / e1000 位于 `arch/x86_64/driver/`
 * `include/` — 头文件，会和 lib 一起安装到 sysroot 中
-* `memory/` — 架构中立内存管理（pmm.c, pmm_boot.c, slab.c, tlb.c, vm_area.c, mm.c, dump.c）；x86 实现位于 `arch/x86_64/memory/`（vmm.c, brk.c, mmap.c, vma.c, uaccess.c, pmm_arch.c, pmm_reserve.c, fb_map.c, fb_mtrr.c）；aarch64 实现在 `arch/aarch64/memory/`。公共面只保留 TLB 广播协议与逻辑 VMA 位，详见 `docs/memory/memory.md`
+* `memory/` — 架构中立内存管理（pmm.c, pmm_boot.c, slab.c, tlb.c, vm_area.c, mm.c, dump.c, aslr.c, user_stack_build.c）；x86 实现位于 `arch/x86_64/memory/`（vmm.c, brk.c, mmap.c, vma.c, uaccess.c, pmm_arch.c, pmm_reserve.c, fb_map.c, fb_mtrr.c）；aarch64 实现在 `arch/aarch64/memory/`。公共面只保留 TLB 广播协议与逻辑 VMA 位，详见 `docs/memory/memory.md`
 * `time/` — 时间子系统（clocksource.c, tick.c, timer.c：时钟源/节拍/软件定时器）
-* `intr/apic/` — APIC 子系统（acpi.c, lapic.c, ioapic.c, ipi.c, lapic_timer.c）
-* `intr/pic/` — 8259A PIC 控制器（APIC 已完全实现，位于 intr/apic/）
+* `arch/x86_64/intr/apic/` — APIC 子系统（acpi.c, lapic.c, ioapic.c, ipi.c, lapic_timer.c）
+* `arch/x86_64/intr/pic_8259a.c` — 8259A PIC 控制器（APIC 已完全实现，位于 arch/x86_64/intr/apic/）
 * `block/` — 块设备层（blockdev.c）
-* `fs/` — 文件系统（vfs.c, fat.c, ext2.c, procfs.c, tmpfs.c, file.c, gpt.c, dcache.c, devfs.c, elf_layout.c, elf_load.c, elf_pie.c, poll.c, select.c）；x86-only 的 elf.c 位于 `arch/x86_64/fs/`
+* `fs/` — 文件系统（vfs.c, fat.c, ext2.c, procfs.c, tmpfs.c, file.c, gpt.c, dcache.c, devfs.c, elf_layout.c, elf_load.c, elf_pie.c, poll.c, select.c）；x86-only 的 elf.c 位于 `arch/x86_64/fs/`，aarch64 侧 ELF 解析器位于 `arch/aarch64/fs/user_elf.c`
 * `syscall/` — syscall 分派与 handler（dispatch.c 单张共享表；sys_native.c / sys_mm.c / sys_fs.c / sys_net.c / sys_proc.c / sys_resource.c / sys_time.c / sys_misc.c；`compat/` 为 Linux x86_64 ABI 兼容层）
 * `sched/` — 调度器共享核心（core.c, signal.c, fair.c, balance.c, wait.c, kthread.c, accounting.c, resource.c, identity.c, diag.c, boot.c, boot_stdio.c）；x86-only 的 fork/exec/exit 生命周期位于 `arch/x86_64/sched/`
 * `subsys/` — 子系统注册框架（subsys.c）
@@ -76,13 +76,13 @@
 * `input_route.c` / `input_ps2.c` - 输入路由与独占租约（PS/2 与 USB HID 共用）
 * `mouse.c` / `mouse_proto.c` - PS/2 鼠标驱动与包解析
 * `rtc.c` - 实时时钟驱动
-* x86 专属硬件驱动（`serial.c`、`pit.c`、`virtio-net.c`、`e1000.c`、`bga.c`、`i8042.c`、`ps2_kbd.c`、`ps2_mouse.c`）位于 `arch/x86_64/driver/`
-* `fb.c` / `fb_state.c` / `fb_test.c` / `arch_fb_write.c` / `bga.c` - 帧缓冲、显示所有权协调器、架构中立宽写 facade 与 Bochs DISPI 模式状态机
-* `gfx0` — 见 `arch/x86_64/driver/gfx.c`
+* x86 专属硬件驱动（`serial.c`、`pit.c`、`virtio-net.c`、`e1000.c`、`i8042.c`、`ps2_kbd.c`、`ps2_mouse.c`）位于 `arch/x86_64/driver/`
+* `fb.c` / `fb_state.c` / `fb_test.c` / `arch_fb_write.c` / `bga.c` - 帧缓冲、显示所有权协调器、架构中立宽写 facade 与 Bochs DISPI 模式状态机（中立模式引擎在 `bga.c`，x86 I/O 端口后端在 `arch/x86_64/driver/bga.c`）
+* `gfx0` — 见 `driver/gfx.c`（架构中立）
 * `usb_devfs.c` - USB devfs 属性发布
 * `usb_msc.c` / `usb_msc_bot.c` - USB 大容量存储（SCSI 命令集 + BOT 分帧）
 * `usb_hid_report.c` - USB HID Boot Protocol 报告解码（架构无关）
-* `pci.c` - PCI 配置空间访问（位于 `arch/x86_64/driver/`）
+* `pci.c` - PCI 配置空间访问（位于 `arch/x86_64/bus/`）
 
 #### memory 子目录
 * `dump.c` - 内存转储功能
@@ -95,13 +95,13 @@
 > 架构私有的 VMM / VMA / mmap / brk / uaccess 位于 `arch/<arch>/memory/`，
 > 公共面只导出 `tlb_shootdown()`；边界门禁见 `make mm-header-boundary`。
 
-#### pic 子目录
-* `8259A.c` - 8259A PIC 控制器驱动（为 PIT/键盘提供回退中断路由）
+#### pic 子目录（`arch/x86_64/intr/`）
+* `pic_8259a.c` - 8259A PIC 控制器驱动（为 PIT/键盘提供回退中断路由）
 
 #### timer 子目录
 * `timer.c` - 软件定时器实现（timer_init, add_timer, del_timer, do_timer）
 
-#### apic 子目录
+#### apic 子目录（`arch/x86_64/intr/apic/`）
 * `acpi.c` - ACPI 表解析（RSDP, MADT）
 * `lapic.c` - LAPIC 初始化（per-CPU）
 * `ioapic.c` - IOAPIC 初始化（外设中断路由）
@@ -122,6 +122,7 @@
 * `elf_load.c` - `PT_LOAD` 逐页装载循环（arch-neutral；双架构复用页切片与文件字节读取）
 * `elf_pie.c` - ET_DYN（PIE）校验：`PT_LOAD` 几何、`PT_DYNAMIC` 标签白名单、重定位记录与 SYMTAB/HASH 位置规则（arch-neutral；x86_64 经 VFS 读取、aarch64 经内存映像读取，各自只提供 `elf_pie_policy`）
 * `elf.c` - ELF 加载器（x86-only，位于 `arch/x86_64/fs/`）
+* `user_elf.c` - aarch64 ELF 解析器（位于 `arch/aarch64/fs/`）
 * `file.c` - 文件描述符操作
 * `gpt.c` - GPT 分区表解析
 * `poll.c` - poll/ppoll 系统调用核心（do_poll_core）
@@ -154,10 +155,10 @@
 包含系统头文件，P4 头文件拆分后**按子系统分类**，与 `kernel/<subsys>/` 源目录一一对称（统一在 `kernel/include/` 单一根解析，`#include <subsys/foo.h>`）：
 
 * `core/` - 内核核心（bootinfo.h, panic.h, printk.h, debug.h, trace.h, smp.h, selftest.h, assert.h）
-* `arch/` - arch-neutral facade（regs.h 等）+ `arch/x86_64/`、`arch/aarch64/` 架构特定头文件（cpu.h, gate.h, spinlock.h, bootinfo_x86.h, rtc.h …）
-* `driver/` - 驱动头文件（keyboard.h, serial.h, pit.h, rtc.h, ahci.h, pci.h, fb.h, e1000.h, virtio-net.h, font.h, logo.h）
-* `intr/` - 中断相关（interrupt.h, apic.h, ipi.h, pic.h, softirq.h）
-* `memory/`、`sched/`、`fs/`、`net/`、`tty/`、`sync/`、`time/`、`block/`、`log/`、`random/`、`percpu/`、`subsys/` - 各子系统公开头
+* `arch/` - arch-neutral facade（regs.h, user_layout.h 等）+ `arch/x86_64/`、`arch/aarch64/` 架构特定头文件（cpu.h, spinlock.h, bootinfo_x86.h, rtc.h …）；x86 专属的 `cpuid.h` / `msr.h` / `segment.h` / `apic.h` / `pic.h` / `gate.h` 与端口 I/O 的 `port_io.h` 位于 `arch/x86_64/`，aarch64 的用户布局头为 `arch/aarch64/user_layout.h`
+* `driver/` - 驱动头文件（keyboard.h, serial.h, pit.h, rtc.h, ahci.h, pci.h, fb.h, bga.h, e1000.h, virtio-net.h, font.h, logo.h）
+* `intr/` - 中断相关（interrupt.h, ipi.h, softirq.h, dispatch.h, vector_dispatch.h）；apic.h / pic.h 已下沉到 `arch/x86_64/`
+* `memory/`、`sched/`、`fs/`、`net/`、`tty/`、`sync/`、`time/`、`block/`、`log/`、`random/`、`percpu/`、`subsys/`、`selftest/` - 各子系统公开头（如 `memory/uaccess.h`、`memory/user_stack_build.h`、`fs/elf_load.h`、`selftest/sched_selftest_hooks.h`）
 * `uapi/` - 用户态 ABI（syscall.h 等跨边界结构，变动需评估 ABI）
 * `kernel.h`、`errno.h` - 顶层公共头
 
@@ -193,7 +194,7 @@
 * `libgfx/sprite.c` - RGB32 sprite blit + 1-bpp mask blit
 * `libgfx/internal.h` - 库私有 header（struct gfx_handle 布局 + clip state）— 不发布到 sysroot
 * `libgfx/Makefile` - 静态库构建（profile TARGET_CC；install 到 `STAGING_DIR/libgfx/usr/{include,lib}`）
-* 内核对应：`kernel/include/uapi/gfx.h`（UABI，唯一源）+ `kernel/arch/x86_64/driver/gfx.c`（`/dev/gfx0` 实现）
+* 内核对应：`kernel/include/uapi/gfx.h`（UABI，唯一源）+ `kernel/driver/gfx.c`（`/dev/gfx0` 实现）
 * 构建入口：`make lib`（仅 libgfx.a）/ `make user`（链 `-lgfx -lc` 的 tetris、test_gfx）
 * 测试入口：`make test-qemu SUITE=gfx`（ring-3 全屏 256×256 视图 E2E）
 

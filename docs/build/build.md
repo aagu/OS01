@@ -222,7 +222,7 @@ make PROFILE=x86_64-clang print-run-paths
 * `kernel/` - 内核代码
   * `kernel/` - 内核主文件（main.c, printk.c, panic.c, log.c 等）
   * `arch/x86_64/` - x86_64 架构代码（head.S, trap.c, subsys.c）
-  * `intr/apic/` - APIC 子系统（acpi.c, lapic.c, ioapic.c, ipi.c, lapic_timer.c）
+  * `arch/x86_64/intr/apic/` - APIC 子系统（acpi.c, lapic.c, ioapic.c, ipi.c, lapic_timer.c）
   * `block/` - 块设备层
   * `driver/` - 驱动程序
   * `fs/` - 文件系统（VFS, FAT32, ext2, devfs, procfs, tmpfs）
@@ -482,7 +482,7 @@ MSC 接口、发布 USB 盘，并按固件 ESP GUID 挂载 usba 根，最终落�
 
 两个独立构建开关给 x86_64 内核 C 源码加编译期 sanitizer（借鉴 ArvernOS 的 UBSan 运行时思路，影子几何与 clang 23 `kernel-address` 内联常量对齐）：
 
-- **选择器**：`KERNEL_UBSAN=1`（`-fsanitize=undefined`，剔除 object-size 与 alignment——probe 实证 `gate.h:236` 的自由指针整型转型写会触发保守的 `__builtin_object_size` 误报，且 object-size 检查挂在 alignment 组里；Linux 对 x86 同样默认关 UBSAN_ALIGNMENT）与 `KERNEL_KASAN=1`（`-mstack-protector-guard=global -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=0`）。`KERNEL_SANITIZER_TEST=ubsan|kasan` 追加注入探针 fixture（`kernel/selftest/test_kernel_sanitizers.c`，普通构建零符号）。与 selftest/systest/nettest/capacity/doom/fault-probe 等变体的组合在 `mk/project.mk` 解析期拒绝；aarch64 profile 直接拒绝两个 knob。
+- **选择器**：`KERNEL_UBSAN=1`（`-fsanitize=undefined`，剔除 object-size 与 alignment——probe 实证 `arch/x86_64/gate.h` 的自由指针整型转型写会触发保守的 `__builtin_object_size` 误报，且 object-size 检查挂在 alignment 组里；Linux 对 x86 同样默认关 UBSAN_ALIGNMENT）与 `KERNEL_KASAN=1`（`-mstack-protector-guard=global -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=0`）。`KERNEL_SANITIZER_TEST=ubsan|kasan` 追加注入探针 fixture（`kernel/selftest/test_kernel_sanitizers.c`，普通构建零符号）。与 selftest/systest/nettest/capacity/doom/fault-probe 等变体的组合在 `mk/project.mk` 解析期拒绝；aarch64 profile 直接拒绝两个 knob。
 - **产物隔离**：kernel/image 变体目录 `san-ubsan/`、`san-kasan/`（`KERNEL_VARIANT` 与 `IMAGE_VARIANT` 双 slug）；KASan 把 kernel 编译重定向到 `x86_64-unknown-linux-gnu` 三元组（clang 驱动对 `x86_64-unknown-none` 拒收 `-fsanitize=kernel-address`），该重定向只发生在 `kernel/Makefile` 内部（`EFFECTIVE_CC` 替换），不泄漏进 user/UEFI 三元组。flags 进 `ALL_CFLAGS`，`.cflags` fingerprint stamp 自动失效。
 - **KASan 的栈保护 guard 必须显式选 global**：linux-gnu 三元组把 `-fstack-protector-strong` 的默认 guard 切成 **TLS guard**（读 `%fs:0x28`），而内核态没有 FS base、且内核只有一个全局 `__stack_chk_guard`（`kernel/core/stack_chk.c`，由 `kernel/core/main.c` 的 `no_stack_protector` 函数重播种）。不显式覆盖时，KASan 内核每个受保护函数在序言读 `%fs:0x28`（未映射线性地址 `0x28`），在尾声读到的又是上下文切换后可能已变的 TLS 值——实测导致内核状态损坏并以 `#GP → #DF → triple fault` 收场，且没有任何诊断输出。`-mstack-protector-guard=global` 恢复普通构建的契约：直接的 `__stack_chk_guard` 重定位 + 全局 `__stack_chk_fail` 符号（`qemutests/stack_canary_audit.py` 正是钉这条契约）。验收：KASan `kernel.elf` 中 `%fs:` 出现次数为 0。详见 [`superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md`](../superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
 - **构建卫生**：改动编译 flags 后必须确认受影响的目标真的重建了。`kernel/Makefile` 里 `intr/irq.o` 有一条覆盖 `%.o` 模式规则的专用规则，它原先缺少 `$(FLAGS_STAMP)` 依赖，flags 变化时 make 只看到 `intr/irq.c` 比目标旧——旧对象被静默沿用（实测 `register_irq` 仍带 `%fs:0x28`）。该规则现已补上 `$(FLAGS_STAMP)`；其余对象级规则均已带此依赖。
@@ -499,7 +499,7 @@ v1 已闭环（堆 redzone + 违规即 panic）。以下三项**仍未做**，ro
 |---|--------|-------------|
 | 1 | **栈插桩** | 需要 Linux 式「早期文件排除清单」：栈毒化从第一条指令就写影子，而 UEFI handoff、GS 预置、`uaccess.c`、`pmm_arch.c` 等早期 TU 必须保持去插桩——当前只对个别 TU 整文件关闭，尚未形成可维护的排除清单机制。 |
 | 2 | **全局插桩 / 全局红 zone** | 需要 `.init_array.1` 扫描来定位全局变量区间；当前 `-mllvm -asan-globals=0` 直接关闭全局插桩。 |
-| 3 | **aarch64 接入** | UBSan 运行时本身架构中立，但两个 knob 当前门禁在 x86_64 profile：`mk/project.mk:472-473` 定义 `KERNEL_UBSAN` / `KERNEL_KASAN`，`:523-525` 的 profile 门禁只放行 x86_64；`mk/profiles/aarch64-clang.mk` 另有一道显式拒绝（KASan 影子映射依赖 x86 的 PML4 slot 472 与 linux 三元组要求）。 |
+| 3 | **aarch64 接入** | UBSan 运行时本身架构中立，但两个 knob 当前门禁在 x86_64 profile：`mk/project.mk:179-180` 定义 `KERNEL_UBSAN` / `KERNEL_KASAN`，`:201-203` 的 profile 门禁只放行 x86_64；`mk/profiles/aarch64-clang.mk` 另有一道显式拒绝（KASan 影子映射依赖 x86 的 PML4 slot 472 与 linux 三元组要求）。 |
 
 原第 ④ 项「偶发 LAPIC 影子 `0xff` 待诊断」已于 2026-11-30 关闭：当前树的运行时毒化词表不含 `0xff`，所有影子帧（span 帧 / FB 链帧 / 运行期补帧）均整帧清零，phase-1 零帧是镜像内 2 MiB PROGBITS 零，故 `0xff` 在现树不可产生；同时 KASan 镜像此前的 triple fault 实际根因是栈保护 guard 选型（TLS guard vs 内核全局 guard），已修复。证据见 [`superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md`](../superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
 
