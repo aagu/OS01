@@ -108,7 +108,7 @@ include $(TEST_HARNESS_MODULES_GEN)
 HARNESS_MODULES_RUN := $(if $(strip $(HARNESS_MODULE)),$(HARNESS_MODULE),$(TEST_HARNESS_MODULES))
 test-harness: test-framework-contract check-ci-schedule
 	@echo "  [test-harness] running $(words $(HARNESS_MODULES_RUN)) unittest module(s): $(HARNESS_MODULES_RUN)"
-	python3 qemutests/run_framework_tests.py $(if $(HARNESS_MODULE_TIMEOUT),--module-timeout $(HARNESS_MODULE_TIMEOUT)) $(if $(HARNESS_TOTAL_TIMEOUT),--total-timeout $(HARNESS_TOTAL_TIMEOUT)) $(HARNESS_MODULES_RUN)
+	python3 qemutests/run_framework_tests.py $(if $(HARNESS_MODULE_TIMEOUT),--module-timeout $(HARNESS_MODULE_TIMEOUT)) $(if $(HARNESS_TOTAL_TIMEOUT),--total-timeout $(HARNESS_TOTAL_TIMEOUT)) $(if $(HARNESS_JOBS),--jobs $(HARNESS_JOBS)) $(HARNESS_MODULES_RUN)
 
 # Negative-contract hosttest: builds test_framework_contract.elf and
 # asserts exit code exactly 1 (assertion exit-code propagation, macro

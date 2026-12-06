@@ -377,6 +377,7 @@ _test-contract-prep-aarch64:
 # are on separate recipe lines.
 test-contract: PROFILE ?= $(DEFAULT_PROFILE)
 test-contract: PROFILE := $(PROFILE)
+test-contract: OS01_CONTRACT_FULL ?= 0
 test-contract: disk.img
 	$(call require_capability,rootfs)
 	$(MAKE) --no-print-directory _test-contract-prep-$(if $(filter x86_64-clang,$(PROFILE)),x86,aarch64)
@@ -396,7 +397,7 @@ test-contract: disk.img
 	  echo "  [test-contract] $(PROFILE)/arch9-build-contract"; \
 	  PROFILE=$(PROFILE) python3 -m unittest qemutests.test_arch9_build_contract; \
 	  echo "  [test-contract] $(PROFILE)/build-incremental"; \
-	  PROFILE=$(PROFILE) python3 -m unittest qemutests.test_build_incremental; \
+	  OS01_CONTRACT_FULL=$(OS01_CONTRACT_FULL) PROFILE=$(PROFILE) python3 -m unittest qemutests.test_build_incremental; \
 	  echo "  [test-contract] $(PROFILE)/dry-run-contract"; \
 	  PROFILE=$(PROFILE) python3 -m unittest qemutests.test_dry_run_contract; \
 	fi; \

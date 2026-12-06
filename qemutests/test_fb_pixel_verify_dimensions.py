@@ -52,14 +52,24 @@ HEIGHT = 900
 STRIDE = WIDTH * 4
 
 
+_PPM_CACHE = {}
+
+
 def _ppm_bytes(width, height, pixel_fn):
     """Build a compact P6 PPM (no guest stride involved) of the given size."""
-    out = bytearray(b"P6\n%d %d\n255\n" % (width, height))
+    header = b"P6\n%d %d\n255\n" % (width, height)
+    if pixel_fn is None:
+        return header + b"\x00\x00\x00" * (width * height)
+    buf = bytearray(width * height * 3)
+    idx = 0
     for y in range(height):
         for x in range(width):
             r, g, b = pixel_fn(x, y)
-            out += bytes((r, g, b))
-    return bytes(out)
+            buf[idx] = r
+            buf[idx + 1] = g
+            buf[idx + 2] = b
+            idx += 3
+    return header + bytes(buf)
 
 
 class FakeProc:
@@ -90,14 +100,26 @@ class FakeQmp:
             else:
                 fn = verify.expected_full
             width, height = self.size
-            if self.content == "correct":
-                data = _ppm_bytes(width, height, fn)
-            elif self.content == "old":
-                data = _ppm_bytes(width, height,
-                                  lambda x, y: verify.pattern_pixel(
-                                      verify.FRAME_OLD, x, y))
+            if "batch" in tag:
+                kind = "batch"
+            elif "rect" in tag:
+                kind = "rect"
             else:
-                data = _ppm_bytes(width, height, lambda x, y: (0, 0, 0))
+                kind = "full"
+            cache_key = (width, height, self.content, kind)
+            data = _PPM_CACHE.get(cache_key)
+            if data is None:
+                if self.content == "correct":
+                    data = _ppm_bytes(width, height, fn)
+                elif self.content == "old":
+                    data = _ppm_bytes(
+                        width,
+                        height,
+                        lambda x, y: verify.pattern_pixel(verify.FRAME_OLD, x, y),
+                    )
+                else:
+                    data = _ppm_bytes(width, height, None)
+                _PPM_CACHE[cache_key] = data
             with open(filename, "wb") as fh:
                 fh.write(data)
             self.dumps.append(filename)

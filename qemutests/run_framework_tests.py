@@ -9,29 +9,36 @@ or interruption.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import select
 import signal
 import subprocess
 import sys
+import threading
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
-_current_proc: Optional[subprocess.Popen] = None
+_procs_lock = threading.Lock()
+_output_lock = threading.Lock()
+_active_procs: Set[subprocess.Popen] = set()
 _interrupted: bool = False
 
 
 def _sigint_handler(signum, frame):
     global _interrupted
     _interrupted = True
-    if _current_proc is not None and _current_proc.poll() is None:
-        try:
-            os.killpg(_current_proc.pid, signal.SIGTERM)
-            time.sleep(0.5)
-            if _current_proc.poll() is None:
-                os.killpg(_current_proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+    with _procs_lock:
+        procs = list(_active_procs)
+    for proc in procs:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                time.sleep(0.5)
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
     print("\n[framework] Interrupted by user (SIGINT)", file=sys.stderr)
     sys.exit(130)
 
@@ -58,17 +65,18 @@ def run_module(
     module: str,
     module_timeout: float,
     remaining_total_budget: float,
+    stream_live: bool = True,
 ) -> Tuple[str, float, str, str]:
     """Run a single test module.
 
     Returns (status, duration_s, stdout_text, stderr_text).
     status is one of "PASS", "FAIL", "TIMEOUT", "ERROR".
     """
-    global _current_proc
     budget = min(module_timeout, remaining_total_budget)
     t0 = time.monotonic()
 
-    print(f"[framework] START {module} (timeout={budget:.1f}s)", flush=True)
+    if stream_live:
+        print(f"[framework] START {module} (timeout={budget:.1f}s)", flush=True)
 
     proc = subprocess.Popen(
         [sys.executable, "-u", "-m", "unittest", "-v", module],
@@ -78,7 +86,8 @@ def run_module(
         start_new_session=True,
         bufsize=1,
     )
-    _current_proc = proc
+    with _procs_lock:
+        _active_procs.add(proc)
 
     stdout_chunks: List[str] = []
     stderr_chunks: List[str] = []
@@ -110,12 +119,14 @@ def run_module(
             else:
                 if stream is proc.stdout:
                     stdout_chunks.append(data)
-                    sys.stdout.write(data)
-                    sys.stdout.flush()
+                    if stream_live:
+                        sys.stdout.write(data)
+                        sys.stdout.flush()
                 else:
                     stderr_chunks.append(data)
-                    sys.stderr.write(data)
-                    sys.stderr.flush()
+                    if stream_live:
+                        sys.stderr.write(data)
+                        sys.stderr.flush()
 
         if proc.poll() is not None and not rlist:
             # Child exited and pipes drained
@@ -126,16 +137,19 @@ def run_module(
         stdout_rem, stderr_rem = proc.communicate(timeout=0.5)
         if stdout_rem:
             stdout_chunks.append(stdout_rem)
-            sys.stdout.write(stdout_rem)
-            sys.stdout.flush()
+            if stream_live:
+                sys.stdout.write(stdout_rem)
+                sys.stdout.flush()
         if stderr_rem:
             stderr_chunks.append(stderr_rem)
-            sys.stderr.write(stderr_rem)
-            sys.stderr.flush()
+            if stream_live:
+                sys.stderr.write(stderr_rem)
+                sys.stderr.flush()
     except Exception:
         pass
 
-    _current_proc = None
+    with _procs_lock:
+        _active_procs.discard(proc)
     duration = time.monotonic() - t0
 
     if timed_out:
@@ -145,8 +159,25 @@ def run_module(
     else:
         status = "FAIL"
 
-    print(f"[framework] END {module} status={status} duration={duration:.2f}s", flush=True)
-    return status, duration, "".join(stdout_chunks), "".join(stderr_chunks)
+    stdout_text = "".join(stdout_chunks)
+    stderr_text = "".join(stderr_chunks)
+    if stream_live:
+        print(f"[framework] END {module} status={status} duration={duration:.2f}s", flush=True)
+    else:
+        with _output_lock:
+            print(f"[framework] START {module} (timeout={budget:.1f}s)", flush=True)
+            if stdout_text:
+                sys.stdout.write(stdout_text)
+                if not stdout_text.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            if stderr_text:
+                sys.stderr.write(stderr_text)
+                if not stderr_text.endswith("\n"):
+                    sys.stderr.write("\n")
+                sys.stderr.flush()
+            print(f"[framework] END {module} status={status} duration={duration:.2f}s", flush=True)
+    return status, duration, stdout_text, stderr_text
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -155,12 +186,15 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     default_mod_to = float(os.environ.get("HARNESS_MODULE_TIMEOUT", 300.0))
     default_tot_to = float(os.environ.get("HARNESS_TOTAL_TIMEOUT", 1200.0))
+    default_jobs = max(1, int(os.environ.get("HARNESS_JOBS", 1)))
 
     parser = argparse.ArgumentParser(description="Bounded test framework runner")
     parser.add_argument("--module-timeout", type=float, default=default_mod_to,
                         help=f"Per-module timeout in seconds (default: {default_mod_to})")
     parser.add_argument("--total-timeout", type=float, default=default_tot_to,
                         help=f"Total batch timeout in seconds (default: {default_tot_to})")
+    parser.add_argument("--jobs", "-j", type=int, default=default_jobs,
+                        help=f"Number of concurrent module workers (default: {default_jobs})")
     parser.add_argument("modules", nargs="*", help="Unittest modules to run")
 
     try:
@@ -178,17 +212,38 @@ def main(argv: Optional[List[str]] = None) -> int:
     results: Dict[str, Tuple[str, float]] = {}
     batch_start = time.monotonic()
     total_budget = args.total_timeout
+    jobs = max(1, args.jobs)
 
-    for mod in args.modules:
-        elapsed = time.monotonic() - batch_start
-        remaining = total_budget - elapsed
-        if remaining <= 0:
-            print(f"[framework] SKIPPED {mod} (total budget exceeded)", flush=True)
-            results[mod] = ("NOT_RUN", 0.0)
-            continue
+    if jobs == 1:
+        for mod in args.modules:
+            elapsed = time.monotonic() - batch_start
+            remaining = total_budget - elapsed
+            if remaining <= 0:
+                print(f"[framework] SKIPPED {mod} (total budget exceeded)", flush=True)
+                results[mod] = ("NOT_RUN", 0.0)
+                continue
 
-        status, dur, _, _ = run_module(mod, args.module_timeout, remaining)
-        results[mod] = (status, dur)
+            status, dur, _, _ = run_module(mod, args.module_timeout, remaining, stream_live=True)
+            results[mod] = (status, dur)
+    else:
+        def _run_one(mod: str) -> Tuple[str, str, float]:
+            elapsed = time.monotonic() - batch_start
+            remaining = total_budget - elapsed
+            if remaining <= 0:
+                with _output_lock:
+                    print(f"[framework] SKIPPED {mod} (total budget exceeded)", flush=True)
+                return mod, "NOT_RUN", 0.0
+            status, dur, _, _ = run_module(mod, args.module_timeout, remaining, stream_live=False)
+            return mod, status, dur
+
+        raw_results: Dict[str, Tuple[str, float]] = {}
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = [pool.submit(_run_one, mod) for mod in args.modules]
+            for fut in as_completed(futures):
+                mod, status, dur = fut.result()
+                raw_results[mod] = (status, dur)
+        for mod in args.modules:
+            results[mod] = raw_results[mod]
 
     # Print summary
     print("\n" + "=" * 60)

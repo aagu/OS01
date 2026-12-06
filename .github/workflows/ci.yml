@@ -104,7 +104,7 @@ jobs:
         # headroom on loaded shared runners.
         env:
           HARNESS_MODULE_TIMEOUT: 600
-        run: make test-harness
+        run: HARNESS_JOBS="$(nproc)" make test-harness
 
   # ── x86_64 test surface (PR + push) ───────────────────────────
   # Builds disk.img then runs every non-destructive x86_64 test entry
@@ -408,9 +408,6 @@ jobs:
           fi
           make test-qemu SUITE=boot-irq-time
           make test-qemu SUITE=boot-failure
-
-      - name: Full incremental build contract (incl. BusyBox A->B->A)
-        run: OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
           make test-qemu SUITE=boot-contract
           make test-qemu SUITE=boot-services
           # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
@@ -422,6 +419,9 @@ jobs:
           ( tolerant_suite make test-qemu SUITE=gui ) || true
           ( tolerant_suite make test-qemu SUITE=gui-desktop ) || true
           make test-syscall-repeat
+
+      - name: Full incremental build contract (incl. BusyBox A->B->A)
+        run: OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
 
       - name: AArch64 fault / SMP MODEs
         run: |
