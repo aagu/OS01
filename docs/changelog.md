@@ -5,6 +5,13 @@
 
 ## 2026-12-06
 
+- fix(ci,test): **修复 master CI 红——宿主测试登记组名笔误与两条缺失场景登记**（CI run 47602089647 的 `framework regression` job：`test_host_build_contract` / `test_scenario_catalog` / `test_scenario_owner` 三个模块红）：
+  - **根因 1（`test_inventory_unique`）**：`hosttests/cases/test_aarch64_geni_console.c`（`eec63273` 引入）与 `hosttests/cases/test_serial_core.c`（`84939033` 引入）的 `@os01-test` 元数据把 `subsystem` 写成 `driver`，而宿主测试登记表只接受 `drivers`（其余 23 个驱动类测试均为 `drivers`），两处改为 `drivers`。
+  - **根因 2（`test_all_host_tests_mapped`）**：`test_boot_ext_tlv`（`cea9bd19` 引入）从未在 `config/test-scenarios.json` 登记场景，宿主测试清单无法映射到任何 `host` 层场景。
+  - **根因 3（`test_repo_scenarios_v2_and_owner_present`）**：`test_serial_core` 声明的场景 `driver.serial_core` 从未登记，且该 id 只有两段，违反 [测试规范](testing/testing-policy.md#21-场景标识-scenario-id) 的 `<component>.<behavior>.<condition>` 三段式约定。
+  - **修复**：新增 `boot.ext.tlv_primitives` 与 `drivers.serial.core` 两条场景（`owner: host`，`primary.selector` 分别指向两个宿主测试，断言按各测试的真实用例登记），把 `test_serial_core` 的场景引用改名为三段式的 `drivers.serial.core`，并重新生成 `config/test-catalog.json` 与 `mk/generated/test-registry.mk`。
+  - **验证**：`python3 qemutests/scenario_catalog.py --check` 通过（448 条场景）、`make check-test-catalog` 无漂移，`test_host_build_contract` / `test_scenario_catalog` / `test_scenario_owner` / `test_monitor_host_dispatch` / `test_catalog` 五个模块 38/38 通过。
+
 - docs(roadmap,arch,driver,libc,build): **roadmap 按「只列未完成项」瘦身并同步配套文档**：
   - `docs/roadmap.md`：基准更新到 `baa1bfe6`；移除已闭环的 aarch64 网络栈 1A / 1B / 任务 2 / 任务 3 行与闭环叙述、Dragon Q8B 块设备与 GENI 串口 RX 两行；PCIe 二期删去已闭环的 `MCFG` 项；aarch64 网络栈后续收窄为「SSH 登录实测 + 真机网卡驱动」；待办总览 P2 aarch64 计数 6 → 4；近期闭环索引补记 Dragon Q8B ACPI `MCFG`、Q8B USB 根盘、Q8B GENI 串口 RX 与 aarch64 网络栈任务 3。
   - `docs/arch.md`：删除已闭环的「缺口 1 网络栈接入」「缺口 2 输入设备」，原缺口 3/4 顺延为缺口 1（PCIe 二期，已删 RPi5 RC 与 `MCFG` 两行）/ 缺口 2（E2E 套件）；能力门表 `OS01_HAS_NET` 行收敛为当前状态；修正两处指向已不存在 roadmap 章节的指针。

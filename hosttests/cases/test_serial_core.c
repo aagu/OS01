@@ -1,11 +1,11 @@
 /* @os01-test
  * id: test_serial_core
  * layer: host
- * subsystem: driver
+ * subsystem: drivers
  * timing: strict
  * tier: pr
  * link: serial-core
- * scenarios: [driver.serial_core]
+ * scenarios: [drivers.serial.core]
  */
 #include "test_framework.h"
 #include <driver/uart.h>

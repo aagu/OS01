@@ -11212,6 +11212,69 @@
         "action": "unique",
         "reason": "Primary host unit test for the x86_64 user-stack installer; memory.user_stack.aarch64_image covers the aarch64 image constructor and memory.user_stack.writer covers the arch-neutral writer"
       }
+    },
+    {
+      "id": "drivers.serial.core",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "serial",
+      "trigger": "host runner invokes test_serial_core.elf",
+      "assertions": [
+        "port registration rejects a NULL port or a port without uart_ops, refuses to exceed SERIAL_MAX_PORTS, and keeps a duplicate registration idempotent",
+        "the legacy write_serial() facade expands LF to CRLF only on a UART_F_CRLF_ON_LF port, while the raw TX path bypasses that expansion",
+        "the RX drain forwards every buffered byte to the TTY, re-arms the chip once, and keeps a copy in the rx ring for read_serial()",
+        "serial_core_poll_all() drains only the ports flagged poll-needed and retains at most UART_RX_RING_SIZE-1 bytes",
+        "the NS16550 chip driver reaches the controller only through the architecture-neutral uart_ops"
+      ],
+      "failure_modes": [
+        "registration accepts a port without uart_ops or overruns the SERIAL_MAX_PORTS capacity",
+        "the CRLF expansion leaks into the raw TX path or is missing on the legacy facade",
+        "the RX drain drops bytes, skips the re-arm, or fails to forward them to the TTY",
+        "serial_core_poll_all() touches an IRQ-driven port or loses bytes past the ring bound",
+        "the chip driver depends on architecture-specific register access instead of uart_ops"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_serial_core.c",
+        "selector": "test_serial_core",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying the architecture-neutral serial_core port registry, the CRLF/raw TX split, the RX drain into the TTY and the arch-neutral NS16550 chip driver"
+      }
+    },
+    {
+      "id": "boot.ext.tlv_primitives",
+      "owner": "host",
+      "component": "boot",
+      "behavior": "ext",
+      "trigger": "host runner invokes test_boot_ext_tlv.elf",
+      "assertions": [
+        "boot_ext_validate_stream() rejects a NULL, empty, misaligned, or oversized stream",
+        "boot_ext_append_raw() lays out 8-byte-aligned records, zero-fills the padding, and lets boot_ext_find() locate a record by type",
+        "malformed headers, unknown flags, BOOT_EXT_MAX_SIZE and BOOT_EXT_MAX_RECORDS overruns are rejected with the matching error code",
+        "the aarch64 two-tier allocator keeps a small extension inside the boot_context page and spills to an external page only on overflow, releasing only what it allocated",
+        "the dual-arch REQUIRED gates reject an unknown required type and an extension placed beyond the x86_64 early direct-map limit"
+      ],
+      "failure_modes": [
+        "a malformed or misaligned extension stream is accepted as valid",
+        "the record padding is left uninitialised or the record count/size limit is not enforced",
+        "the aarch64 allocator frees the boot_context page or leaks the external extension pages",
+        "the x86_64 or aarch64 REQUIRED gate accepts an unsupported extension or one mapped past the early direct-map limit"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_boot_ext_tlv.c",
+        "selector": "test_boot_ext_tlv",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying the freestanding boot_ext TLV primitives, the aarch64 two-tier extension allocator and the dual-arch REQUIRED gates"
+      }
     }
   ]
 }

@@ -1463,7 +1463,7 @@
     {
       "id": "test_aarch64_geni_console",
       "layer": "host",
-      "subsystem": "driver",
+      "subsystem": "drivers",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
@@ -5458,12 +5458,12 @@
     {
       "id": "test_serial_core",
       "layer": "host",
-      "subsystem": "driver",
+      "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "driver.serial_core"
+        "drivers.serial.core"
       ],
       "link": "serial-core",
       "source": "hosttests/cases/test_serial_core.c"

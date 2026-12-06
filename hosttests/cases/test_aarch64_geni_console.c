@@ -1,7 +1,7 @@
 /* @os01-test
  * id: test_aarch64_geni_console
  * layer: host
- * subsystem: driver
+ * subsystem: drivers
  * timing: strict
  * tier: nightly
  * link: geni-console
