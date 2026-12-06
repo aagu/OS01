@@ -219,7 +219,7 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
                    fs/file.c fs/fat.c fs/ext2.c fs/tmpfs.c \
                    fs/procfs.c fs/procfs_fmt.c fs/procfs_snap.c \
                    fs/gpt.c fs/poll.c fs/select.c \
-                   tty/tty.c tty/canon.c tty/boot.c tty/pty.c \
+                   tty/tty.c tty/canon.c tty/console.c tty/boot.c tty/pty.c \
                    block/blockdev.c block/bcache.c \
                    sync/wait.c sync/mutex.c sync/rwlock.c \
                    sync/completion.c sync/seqlock.c \
@@ -245,9 +245,8 @@ KERNEL_C_SOURCES += net/device.c net/lwip.c net/lwip_sys_arch.c net/net.c \
 endif
 # Userspace gate (2026-11-19): kernel_start_userspace (boot-5
 # orchestration) links into the aarch64 product kernel now that the
-# userland build chain and the VFS-backed spawn exist.  console_init
-# resolves to <arch/console.h>; the aarch64 backend is
-# arch/aarch64/platform/console.c (PL011), not the x86 tty/console.c.
+# userland build chain and the VFS-backed spawn exist.  Both arches now
+# share arch-neutral tty/console.c (console_sink router: serial + fb).
 # The selftest variants compile with OS01_HAS_USERSPACE=0 and keep the
 # legacy handoff boot path — init/ is not part of their kernel.
 ifneq ($(strip $(KERNEL_SELFTEST)),)

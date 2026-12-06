@@ -139,6 +139,28 @@ size_t serial_core_write(struct uart_port *port, const char *buf, size_t len)
     return len;
 }
 
+void serial_core_putc_raw(struct uart_port *port, char c)
+{
+    if (!port || !port->ops || !port->ops->putc_polled)
+        return;
+    spinlock_T *lk = port_tx_lock(port);
+    uint64_t flags = spin_lock_irqsave(lk);
+    port->ops->putc_polled(port, c);
+    spin_unlock_irqrestore(lk, flags);
+}
+
+size_t serial_core_write_raw(struct uart_port *port, const char *buf, size_t len)
+{
+    if (!port || !port->ops || !port->ops->putc_polled || !buf || len == 0U)
+        return 0U;
+    spinlock_T *lk = port_tx_lock(port);
+    uint64_t flags = spin_lock_irqsave(lk);
+    for (size_t i = 0; i < len; ++i)
+        port->ops->putc_polled(port, buf[i]);
+    spin_unlock_irqrestore(lk, flags);
+    return len;
+}
+
 size_t serial_core_rx_drain(struct uart_port *port)
 {
     if (!port || !port->ops || !port->ops->rx_pending || !port->ops->rx_getc)

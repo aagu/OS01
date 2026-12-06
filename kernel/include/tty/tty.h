@@ -3,14 +3,28 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <list.h>
 #include <arch/spinlock.h>
 #include <tty/canon.h>
 struct poll_table;  /* forward declaration — full definition in kernel/include/fs/poll.h */
 struct vfs_node;    /* forward declaration — full definition in fs/vfs.h */
+struct winsize;     /* forward declaration — full definition in sys/ioctl.h */
 #include <termios.h>
 
 #define TTY_BUF_SIZE  256
+
+struct tty_struct;
+
+// ── TTY backend driver ops (Phase 3 decoupling) ────
+// Each backend owns its own TX locking; tty_write() handles
+// OPOST|ONLCR line discipline and delegates raw bytes here.
+typedef struct tty_driver_ops {
+    int  (*write)(struct tty_struct *tty, const char *buf, size_t len);
+    void (*putc)(struct tty_struct *tty, char c);
+    int  (*set_termios)(struct tty_struct *tty, const struct termios *term);
+    int  (*get_winsize)(struct tty_struct *tty, struct winsize *ws);
+} tty_driver_ops_t;
 
 // ── TTY structure ──────────────────────────────────
 typedef struct tty_struct {
@@ -42,7 +56,11 @@ typedef struct tty_struct {
     // Also protected by ring_lock.
     list_t      read_poll;
 
-    // ── Output callbacks ────────────────────────
+    // ── Backend driver ops (preferred over legacy single-char callbacks) ──
+    const tty_driver_ops_t *ops;
+    void                   *driver_data;
+
+    // ── Legacy output callbacks (used when ops == NULL) ──
     void (*output_char)(char c);   // primary output
     void (*echo_char)(char c);     // echo output (usually same as output_char)
 
@@ -55,9 +73,14 @@ typedef struct tty_struct {
 
 // ── API ────────────────────────────────────────────
 
-// Allocate and initialize a TTY.  output_char and echo_char
-// may be the same function (dual-write to fb+serial).
+// Allocate and initialize a TTY with legacy single-char callbacks.
 tty_t *tty_alloc(void (*output_char)(char), void (*echo_char)(char));
+
+// Allocate and initialize a TTY backed by tty_driver_ops.
+tty_t *tty_alloc_ops(const tty_driver_ops_t *ops, void *driver_data);
+
+// Bind or replace backend driver ops on an existing TTY.
+void tty_set_ops(tty_t *tty, const tty_driver_ops_t *ops, void *driver_data);
 
 // Push one character into the TTY input buffer.
 // Called from IRQ context (keyboard / serial handlers).
@@ -69,8 +92,7 @@ void tty_push_input(tty_t *tty, char c);
 // buf is a trusted kernel buffer; fd_read owns copying to user memory.
 int tty_read(tty_t *tty, char *buf, int size, bool nonblock);
 
-// Write `size` bytes to the TTY output.  Goes to both
-// output_char and echo_char callbacks.
+// Write `size` bytes to the TTY output (applying OPOST|ONLCR when enabled).
 int tty_write(tty_t *tty, const char *buf, int size);
 
 // Set and get the console TTY singleton — used by devfs, ioctl, and main.c.
@@ -78,7 +100,8 @@ void tty_set_dev_tty(tty_t *tty);
 tty_t *get_dev_tty(void);
 
 // TTY ioctl — physical TTY ioctl callback for devfs_ops.ioctl.
-// Handles TCGETS/TCSETS/TIOCGWINSZ/TIOCGPGRP/FIONREAD.
+// Resolves node->private_data (falling back to get_dev_tty()).
+// Handles TCGETS/TCSETS/TIOCGWINSZ/TIOCGPGRP/TIOCSPGRP/FIONREAD.
 int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg);
 
 // TTY poll — check if input is available.  Returns POLLIN/POLLOUT mask.

@@ -79,6 +79,8 @@ void serial_core_set_poll_needed(struct uart_port *port, bool needed);
 void   serial_core_putc_unlocked(struct uart_port *port, char c);
 void   serial_core_putc(struct uart_port *port, char c);
 size_t serial_core_write(struct uart_port *port, const char *buf, size_t len);
+void   serial_core_putc_raw(struct uart_port *port, char c);
+size_t serial_core_write_raw(struct uart_port *port, const char *buf, size_t len);
 
 /* RX drain, polling, and /dev/serial read */
 size_t serial_core_rx_drain(struct uart_port *port);

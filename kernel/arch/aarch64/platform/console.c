@@ -268,14 +268,12 @@ void arch_console_input_attach(struct tty_struct *tty)
 #endif
 }
 
-void console_init(void) {}
+extern void console_putchar(char c) __attribute__((weak));
 
 void arch_console_putchar(char c)
 {
-    write_serial_unlocked(c);
+    if (console_putchar)
+        console_putchar(c);
+    else
+        write_serial(c);
 }
-
-void console_surrender_fb(void) {}
-void console_force_enable_locked(void) {}
-void console_set_active_locked(bool active) { (void)active; }
-void console_notify_resize_locked(void) {}

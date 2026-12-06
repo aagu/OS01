@@ -8,6 +8,7 @@
 #include <driver/keyboard.h>
 #include <kernel.h>
 #include <fs/poll.h>
+#include <fs/vfs.h>
 #include <memory/uaccess.h>
 #include <errno.h>
 #include <string.h>
@@ -87,11 +88,25 @@ static void tty_wake_waiters(tty_t *tty)
 static void tty_def_output(char c)
 {
     color_printk(WHITE, BLACK, "%c", c);
-    // write_serial_unlocked: tty_write() holds serial_lock across
-    // the whole emission (see kernel/tty/tty.c tty_write); calling
-    // write_serial() here would re-acquire the non-recursive
-    // spinlock and deadlock.
+    uint64_t sf = spin_lock_irqsave(&serial_lock);
     write_serial_unlocked(c);
+    spin_unlock_irqrestore(&serial_lock, sf);
+}
+
+static void tty_echo_one(tty_t *tty, char c)
+{
+    if (tty->ops) {
+        if (tty->ops->putc) {
+            tty->ops->putc(tty, c);
+            return;
+        }
+        if (tty->ops->write) {
+            (void)tty->ops->write(tty, &c, 1);
+            return;
+        }
+    }
+    if (tty->echo_char)
+        tty->echo_char(c);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -128,10 +143,30 @@ tty_t *tty_alloc(void (*output_char)(char), void (*echo_char)(char))
     tty->fg_pgrp = 0;
     spin_init(&tty->fg_pgrp_lock);
 
+    tty->ops         = NULL;
+    tty->driver_data = NULL;
     tty->output_char = output_char ? output_char : tty_def_output;
     tty->echo_char   = echo_char   ? echo_char   : tty->output_char;
 
     return tty;
+}
+
+tty_t *tty_alloc_ops(const tty_driver_ops_t *ops, void *driver_data)
+{
+    tty_t *tty = tty_alloc(NULL, NULL);
+    if (!tty)
+        return NULL;
+    tty->ops         = ops;
+    tty->driver_data = driver_data;
+    return tty;
+}
+
+void tty_set_ops(tty_t *tty, const tty_driver_ops_t *ops, void *driver_data)
+{
+    if (!tty)
+        return;
+    tty->ops         = ops;
+    tty->driver_data = driver_data;
 }
 
 // ═══════════════════════════════════════════════════════
@@ -175,8 +210,8 @@ void tty_push_input(tty_t *tty, char c)
     // Echo in canonical+echo mode (input-time echo, typewriter style)
     if ((tty->term.c_lflag & ICANON) && (tty->term.c_lflag & ECHO)) {
         if (c == '\n' && (tty->term.c_oflag & ONLCR))
-            tty->echo_char('\r');
-        tty->echo_char(c);
+            tty_echo_one(tty, '\r');
+        tty_echo_one(tty, c);
     }
 
     if (!tty_ring_push(tty, c))
@@ -312,16 +347,59 @@ int tty_read(tty_t *tty, char *buf, int size, bool nonblock)
 //  tty_write — dual output (fb + serial)
 // ═══════════════════════════════════════════════════════
 
+static void tty_emit_raw(tty_t *tty, const char *buf, size_t len)
+{
+    if (len == 0)
+        return;
+    if (tty->ops) {
+        if (tty->ops->write) {
+            (void)tty->ops->write(tty, buf, len);
+            return;
+        }
+        if (tty->ops->putc) {
+            for (size_t i = 0; i < len; i++)
+                tty->ops->putc(tty, buf[i]);
+            return;
+        }
+    }
+    if (tty->output_char) {
+        for (size_t i = 0; i < len; i++)
+            tty->output_char(buf[i]);
+    }
+}
+
 int tty_write(tty_t *tty, const char *buf, int size)
 {
     if (!tty || !buf || size <= 0)
         return 0;
 
-    uint64_t sf = spin_lock_irqsave(&serial_lock);
-    for (int i = 0; i < size; i++) {
-        tty->output_char(buf[i]);
+    bool do_onlcr = ((tty->term.c_oflag & (OPOST | ONLCR)) == (OPOST | ONLCR));
+    if (!do_onlcr) {
+        tty_emit_raw(tty, buf, (size_t)size);
+        return size;
     }
-    spin_unlock_irqrestore(&serial_lock, sf);
+
+    char out[128];
+    size_t out_n = 0;
+    for (int i = 0; i < size; i++) {
+        char c = buf[i];
+        if (c == '\n') {
+            if (out_n + 2 > sizeof(out)) {
+                tty_emit_raw(tty, out, out_n);
+                out_n = 0;
+            }
+            out[out_n++] = '\r';
+            out[out_n++] = '\n';
+        } else {
+            if (out_n + 1 > sizeof(out)) {
+                tty_emit_raw(tty, out, out_n);
+                out_n = 0;
+            }
+            out[out_n++] = c;
+        }
+    }
+    if (out_n > 0)
+        tty_emit_raw(tty, out, out_n);
     return size;
 }
 
@@ -353,13 +431,24 @@ uint32_t tty_poll(tty_t *tty, uint32_t requested, poll_table_t *pt)
 // ── tty_phys_ioctl — physical TTY ioctl callback for devfs_ops.ioctl ──
 // Handles TCGETS/TCSETS/TIOCGWINSZ/TIOCGPGRP/FIONREAD.
 
+extern void *devfs_get_private(struct vfs_node *node) __attribute__((weak));
+
+static inline tty_t *tty_from_node(struct vfs_node *node)
+{
+    if (node && devfs_get_private) {
+        tty_t *t = (tty_t *)devfs_get_private(node);
+        if (t)
+            return t;
+    }
+    return get_dev_tty();
+}
+
 int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
 {
-    (void)node;
     switch (cmd) {
     case TCGETS: {
         // Write direction: kernel termios → user struct.
-        tty_t *tty = get_dev_tty();
+        tty_t *tty = tty_from_node(node);
         if (!tty) return -ENODEV;
         if (!arg) return -EFAULT;
         if (!syscall_check_user_range((uint64_t)arg,
@@ -372,7 +461,7 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
     case TCSETS:
     case TCSETSW: {
         // Read direction: user termios → kernel termios.
-        tty_t *tty = get_dev_tty();
+        tty_t *tty = tty_from_node(node);
         if (!tty) return -ENODEV;
         if (!arg) return -EFAULT;
         if (!syscall_check_user_range((uint64_t)arg,
@@ -382,21 +471,27 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
         if (copy_from_user_ft(&kterm, arg, sizeof(kterm)) < 0)
             return -EFAULT;
         tty->term = kterm;
+        if (tty->ops && tty->ops->set_termios)
+            (void)tty->ops->set_termios(tty, &tty->term);
         return 0;
     }
-    case TIOCGWINSZ:
+    case TIOCGWINSZ: {
+        tty_t *tty = tty_from_node(node);
         if (!arg) return -EFAULT;
         if (!syscall_check_user_range((uint64_t)arg,
                                       sizeof(struct winsize), true))
             return -EFAULT;
         struct winsize kws = { .ws_row = 25, .ws_col = 80 };
+        if (tty && tty->ops && tty->ops->get_winsize)
+            (void)tty->ops->get_winsize(tty, &kws);
         {
             ssize_t user_copy_rc = copy_to_user_ft(arg, &kws, sizeof(kws));
             if (user_copy_rc < 0) return user_copy_rc;
         }
         return 0;
+    }
     case TIOCGPGRP: {
-        tty_t *tty = get_dev_tty();
+        tty_t *tty = tty_from_node(node);
         if (!tty) return -ENODEV;
         pid_t *p = (pid_t *)arg;
         if (!p) return -EFAULT;
@@ -412,7 +507,7 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
         return 0;
     }
     case TIOCSPGRP: {
-        tty_t *tty = get_dev_tty();
+        tty_t *tty = tty_from_node(node);
         if (!tty) return -ENODEV;
         pid_t *p = (pid_t *)arg;
         if (!p) return -EFAULT;
@@ -443,7 +538,7 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
         return 0;
     }
     case FIONREAD: {
-        tty_t *tty = get_dev_tty();
+        tty_t *tty = tty_from_node(node);
         if (!arg) return -EFAULT;
         if (!syscall_check_user_range((uint64_t)arg, sizeof(int), true))
             return -EFAULT;

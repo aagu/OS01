@@ -166,29 +166,32 @@ static int zero_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buf
     return (int)size;
 }
 
-// /dev/tty — console TTY (canonical mode, echo, keyboard input)
+// /dev/tty, /dev/tty0, and secondary serial TTYs — prefer per-node private_data
 static int dev_tty_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
-    (void)node; (void)offset;
-    tty_t *tty = get_dev_tty();
+    (void)offset;
+    tty_t *tty = node ? (tty_t *)devfs_get_private(node) : NULL;
+    if (!tty)
+        tty = get_dev_tty();
     if (!tty || !buffer || size == 0) return 0;
     return tty_read(tty, (char *)buffer, (int)size, false);
 }
 
 static int dev_tty_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
-    (void)node; (void)offset;
-    tty_t *tty = get_dev_tty();
+    (void)offset;
+    tty_t *tty = node ? (tty_t *)devfs_get_private(node) : NULL;
+    if (!tty)
+        tty = get_dev_tty();
     if (!tty || !buffer || size == 0) return 0;
     return tty_write(tty, (const char *)buffer, (int)size);
 }
 
-// ── /dev/tty poll — delegates to tty_poll via global TTY singleton
+// ── /dev/tty poll — prefer per-node private_data, fallback to global TTY singleton
 static uint32_t dev_tty_poll(void *priv, uint32_t requested,
                              struct poll_table *pt)
 {
-    (void)priv;
-    tty_t *tty = get_dev_tty();
+    tty_t *tty = priv ? (tty_t *)priv : get_dev_tty();
     if (!tty)
         return POLLERR;
     return tty_poll(tty, requested, pt);

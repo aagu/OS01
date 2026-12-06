@@ -2,16 +2,35 @@
 #define _KERNEL_CONSOLE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
-// Initialize the software terminal.
-// Must be called after framebuffer is mapped and PIT is running.
+struct tty_driver_ops;
+
+#define CONSOLE_MAX_SINKS 8U
+
+typedef struct console_sink {
+    const char *name;
+    void (*putc)(struct console_sink *sink, char c);
+    void (*write)(struct console_sink *sink, const char *buf, size_t len);
+    void *priv;
+    bool enabled;
+} console_sink_t;
+
+// Register / unregister an output sink with the arch-neutral console router.
+int  console_register_sink(console_sink_t *sink);
+void console_unregister_sink(console_sink_t *sink);
+
+// Initialize the software console (registers default serial + framebuffer sinks).
 void console_init(void);
 
-// Feed one output character to the emergency console.
-// Only handles \n \r \b \t and printable characters.
-// No VT100 CSI parsing, no cursor blink.
-// After surrender, output goes to serial only.
+// Feed one output character or buffer to all enabled console sinks.
+// Only handles \n \r \b \t and printable characters on the framebuffer sink.
+// After surrender, output goes to serial (and any other active sinks) only.
 void console_putchar(char c);
+void console_write(const char *buf, size_t len);
+
+// Return the tty_driver_ops backend wired to console_write / console_putchar.
+const struct tty_driver_ops *console_tty_ops_get(void);
 
 // Surrender the framebuffer to userspace (terminal.elf).
 // Called by /dev/fb FBIOSURRENDER ioctl.

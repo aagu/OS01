@@ -148,6 +148,16 @@ static void test_tx_crlf_and_legacy_facade(void)
     assert_eq(2U, mock.tx_len);
     assert_eq('X', mock.tx_buf[0]);
     assert_eq('\n', mock.tx_buf[1]);
+
+    /* Raw TX bypasses UART_F_CRLF_ON_LF (for TTY OPOST|ONLCR & binary mode) */
+    mock.tx_len = 0;
+    port.flags |= UART_F_CRLF_ON_LF;
+    serial_core_putc_raw(&port, '\n');
+    assert_eq(2U, (unsigned)serial_core_write_raw(&port, "R\n", 2U));
+    assert_eq(3U, mock.tx_len);
+    assert_eq('\n', mock.tx_buf[0]);
+    assert_eq('R', mock.tx_buf[1]);
+    assert_eq('\n', mock.tx_buf[2]);
 }
 
 static void test_rx_drain_tty_ring_and_rearm(void)

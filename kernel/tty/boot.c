@@ -15,6 +15,7 @@
 #include <tty/boot.h>
 
 #include <tty/tty.h>
+#include <tty/console.h>
 #include <arch/console.h>
 #include <fs/devfs.h>
 #include <log/log.h>          // log_info for "tty: console TTY created"
@@ -52,9 +53,14 @@ int tty_boot_init(void)
 
     // arch_console_putchar as output — the per-arch console sink (x86:
     // serial + VT100 framebuffer blit; aarch64: PL011 serial).
+    extern const struct tty_driver_ops *console_tty_ops_get(void) __attribute__((weak));
     tty_t *console = tty_alloc(arch_console_putchar, NULL);
     if (!console) {
         return -ENOMEM;
+    }
+    if (console_tty_ops_get) {
+        console->ops = console_tty_ops_get();
+        console->driver_data = NULL;
     }
 
     int ret = tty_boot_register_devfs(console);

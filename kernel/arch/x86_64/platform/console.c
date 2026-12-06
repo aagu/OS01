@@ -9,8 +9,7 @@
 
 void arch_console_putchar(char c)
 {
-    // console_putchar mirrors every byte to serial (unlocked — tty_write
-    // already holds serial_lock) and blits it through the VT100 emulator.
+    // Delegate to the arch-neutral console_sink router (serial + framebuffer).
     console_putchar(c);
 }
 
