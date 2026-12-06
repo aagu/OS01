@@ -5,6 +5,12 @@
 
 ## 2026-12-06
 
+- build(ci,test): **场景目录规则门禁前移到本地——`make check-scenarios`、`regen-test-catalog` 生成后自动校验、CI 独立快检步骤**：
+  - **问题**：`config/test-scenarios.json` 是全仓库唯一纯手写、无生成器的规则文件。新增宿主测试后规则集可能不完整（悬空场景引用 / 新用例没有 `host` 层场景认领），而唯一执行点都在 CI 的 `framework regression` job 里的两个模块——提交后约 13 分钟才红，且失败信息指向框架回归而不是"少写了一条 JSON 规则"。同类修复在历史里反复出现（`4904f424` / `c0f369f8` / `2fbae369`）。
+  - **实现**：`qemutests/scenario_catalog.py` 新增 `validate_host_mapping()`，把"每个 `host` 层测试目录条目必须被一条 `host` 层场景认领"提炼为共享校验函数；`qemutests/test_scenario_catalog.py` 改为复用该实现并补正负单测。
+  - **接线**：`mk/components/run.mk` 新增 `check-scenarios` 目标；`regen-test-catalog` 生成后立即校验（新用例在本地当场失败）；`make test` 快速通道加入校验；`.github/workflows/ci.yml` 的 `harness` job 新增独立的 "Scenario-catalog rule check" 步骤（秒级失败并点名缺失项）；`tools/tests/check_ci_schedule.py` 新增规则 2c 反向守护，harness job 缺该步骤即判定失败。
+  - **验证**：`make check-scenarios` / `make check-ci-schedule` / `make regen-test-catalog` 全过且无漂移；两条负例（目录引用未登记场景、新增宿主测试无人认领）均被本地门禁拦下并给出明确报错；`test_scenario_catalog` / `test_scenario_owner` / `test_ci_schedule_check` / `test_host_build_contract` / `test_catalog_gen` / `test_os01_test_cli` / `test_scan_tools` / `test_ci_local` / `test_ci_artifact` / `test_inventory` 十个模块 95/95 通过。
+
 - fix(ci,test): **修复 master CI 红——宿主测试登记组名笔误与两条缺失场景登记**（CI run 47602089647 的 `framework regression` job：`test_host_build_contract` / `test_scenario_catalog` / `test_scenario_owner` 三个模块红）：
   - **根因 1（`test_inventory_unique`）**：`hosttests/cases/test_aarch64_geni_console.c`（`eec63273` 引入）与 `hosttests/cases/test_serial_core.c`（`84939033` 引入）的 `@os01-test` 元数据把 `subsystem` 写成 `driver`，而宿主测试登记表只接受 `drivers`（其余 23 个驱动类测试均为 `drivers`），两处改为 `drivers`。
   - **根因 2（`test_all_host_tests_mapped`）**：`test_boot_ext_tlv`（`cea9bd19` 引入）从未在 `config/test-scenarios.json` 登记场景，宿主测试清单无法映射到任何 `host` 层场景。

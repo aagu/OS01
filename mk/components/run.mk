@@ -815,7 +815,7 @@ KERNEL_SELFTEST_SMP ?= 4
 HOST_TEST_JOBS ?= 1
 
 .PHONY: test
-test: check-test-catalog test-host test-framework-contract test-assertion-policy
+test: check-test-catalog check-scenarios test-host test-framework-contract test-assertion-policy
 
 .PHONY: test-host test-pmm-boot-reservation test-m1-host test-arch9-host test-resolution-host test-gui-host
 test-host: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
@@ -851,11 +851,24 @@ print-host-test-inventory:
 check-registry-unique:
 	@$(call os01_submake,hosttests,check-registry-unique $(OS01_SUBMAKE_ARGS))
 
-.PHONY: regen-test-catalog check-test-catalog check-ci-schedule test-flake-report test-doctor
+# Scenario-catalog rule gate.  config/test-scenarios.json is hand-maintained
+# (it has no generator), so a new @os01-test that names a scenario, or that
+# must own one, leaves the rule set incomplete until the scenario is
+# registered.  The only enforcement used to live in the framework
+# regression -- ~13 minutes into the CI pipeline -- so the rule was learned
+# the slow way, every time.  This target runs the same validator locally,
+# and regen-test-catalog runs it right after emitting, so the author learns
+# about the missing scenario entry at the command that created it.
+SCENARIO_CATALOG_CHECK := python3 qemutests/scenario_catalog.py --root $(OS01_ROOT) --check
+
+.PHONY: regen-test-catalog check-test-catalog check-scenarios check-ci-schedule test-flake-report test-doctor
 regen-test-catalog:
 	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --bridge $(OS01_ROOT)/config/test-bridge.json --emit $(OS01_ROOT)
+	$(SCENARIO_CATALOG_CHECK)
 check-test-catalog:
 	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --bridge $(OS01_ROOT)/config/test-bridge.json --check-drift
+check-scenarios:
+	$(SCENARIO_CATALOG_CHECK)
 check-ci-schedule:
 	python3 tools/tests/check_ci_schedule.py --root $(OS01_ROOT)
 # Flake ledger report (report mode always exits 0; see qemutests/flake_report.py).

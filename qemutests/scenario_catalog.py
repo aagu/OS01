@@ -15,6 +15,7 @@ Validates config/test-scenarios.json against schema_version in {1, 2}:
 - Replacement validity: exists, no self-reference, no replacement cycles
 - Cross-check against config/test-catalog.json: referenced scenario IDs exist, and
   cross-layer references (test.layer != scenario.owner) have a supporting entry with distinct_risk
+- Host mapping: every host-layer test owns a host-layer scenario (validate_host_mapping)
 """
 
 from __future__ import annotations
@@ -227,6 +228,45 @@ def validate_catalog(data: Any, root: Path, test_catalog: Any = None) -> List[st
     return errors
 
 
+def validate_host_mapping(scenarios_data: Any, test_catalog: Any) -> List[str]:
+    """Every host-layer test must be owned by a host-layer scenario.
+
+    The host-test inventory (mk/generated/test-registry.mk) and the host
+    entries of config/test-catalog.json carry exactly the same ids, so the
+    generated catalog is enough to answer "is this host test mapped?"
+    without spawning a sub-make.  A host test that no host-layer scenario
+    lists as its primary selector has no owner in the scenario catalog and
+    is exactly what the framework regression reports as
+    test_all_host_tests_mapped.
+    """
+    errors: List[str] = []
+
+    if not isinstance(scenarios_data, dict) or not isinstance(scenarios_data.get("scenarios"), list):
+        return ["Scenario catalog must provide a 'scenarios' list"]
+    if not isinstance(test_catalog, dict) or not isinstance(test_catalog.get("entries"), list):
+        return ["Test catalog must be a JSON object with an 'entries' list"]
+
+    selectors = {
+        sc.get("primary", {}).get("selector")
+        for sc in scenarios_data["scenarios"]
+        if isinstance(sc, dict)
+        and isinstance(sc.get("primary"), dict)
+        and sc["primary"].get("layer") == "host"
+    }
+
+    for entry in test_catalog["entries"]:
+        if not isinstance(entry, dict) or entry.get("layer") != "host":
+            continue
+        entry_id = entry.get("id")
+        if entry_id not in selectors:
+            errors.append(
+                f"Host test {entry_id} from the test catalog is not mapped in "
+                "config/test-scenarios.json (no host-layer scenario owns it)"
+            )
+
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Test scenario catalog validator")
     parser.add_argument("--catalog", default="config/test-scenarios.json", help="Path to scenario JSON")
@@ -272,6 +312,8 @@ def main() -> int:
             return 2
 
     errors = validate_catalog(data, root, test_catalog=test_catalog_data)
+    if test_catalog_data is not None:
+        errors.extend(validate_host_mapping(data, test_catalog_data))
     if errors:
         print(f"Catalog validation failed with {len(errors)} error(s):", file=sys.stderr)
         for err in errors:

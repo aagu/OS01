@@ -20,7 +20,7 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 - `make run` / `make debug`：构建并在 QEMU 启动；依赖、profile、选项和完整目标见 [构建指南](docs/build/build.md) 与 [工具链](docs/build/toolchain.md)。
 - `make test-host`：宿主测试；`make test-static`：静态审计；`make test-qemu SUITE=phase-0`：x86_64 QEMU 引导冒烟。
 - syscall E2E 必须从顶层运行 `make OS01_SYSTEST=1 test-syscall`，不得同时设 `KERNEL_SELFTEST=1`；内核自测单独运行 `make KERNEL_SELFTEST=1 test-kernel-selftest`，避免干扰 systest 的 fork/exec/waitpid 用例。
-- 新增宿主测试：在 `hosttests/cases/test_<name>.c` 写 `@os01-test` 元数据，按现有模式配置链接，再运行 `make regen-test-catalog`，将生成物随测试一并纳入变更。不要手写 `register_host_test` / `TEST_BINS`；详见 [测试规范](docs/testing/testing-policy.md#81-元数据扫描是唯一入口)。
+- 新增宿主测试：在 `hosttests/cases/test_<name>.c` 写 `@os01-test` 元数据，按现有模式配置链接，再运行 `make regen-test-catalog`，将生成物随测试一并纳入变更。新用例还必须在 `config/test-scenarios.json` 登记场景：`regen-test-catalog` 会在生成后自动校验（`make check-scenarios` 可单独执行），漏登记会当场失败，不要等 CI 报红。不要手写 `register_host_test` / `TEST_BINS`；详见 [测试规范](docs/testing/testing-policy.md#81-元数据扫描是唯一入口)。
 
 ## Git workflow
 

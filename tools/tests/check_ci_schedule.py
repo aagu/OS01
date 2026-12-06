@@ -243,6 +243,13 @@ def check(root: str | Path) -> list[str]:
     if "make check-test-catalog" not in harness_cmds:
         errors.append("harness job missing explicit 'make check-test-catalog'")
 
+    # 2c. Harness job must explicitly invoke the scenario-catalog rule gate.
+    # config/test-scenarios.json is hand-maintained; without this step the
+    # only enforcement is the framework regression, which runs ~13 minutes
+    # into the pipeline and reports the missing entry only indirectly.
+    if "make check-scenarios" not in harness_cmds:
+        errors.append("harness job missing explicit 'make check-scenarios'")
+
     # 3. PR and nightly CPU sweeps, plus the required PR checks
     for job, cpus in (("x86-checks", "1 2"), ("full-matrix", "1 2 4 8")):
         for suite in ("phase-0", "systest"):

@@ -212,10 +212,12 @@ def main(argv=None):
             if status:
                 print("Run make regen-test-catalog after correcting any metadata errors.", file=sys.stderr)
                 return status
-            from qemutests.scenario_catalog import validate_catalog
+            from qemutests.scenario_catalog import validate_catalog, validate_host_mapping
 
-            errors = validate_catalog(read_json(ROOT, "config/test-scenarios.json"), ROOT,
-                                      read_json(ROOT, "config/test-catalog.json"))
+            scenarios_data = read_json(ROOT, "config/test-scenarios.json")
+            test_catalog = read_json(ROOT, "config/test-catalog.json")
+            errors = validate_catalog(scenarios_data, ROOT, test_catalog)
+            errors.extend(validate_host_mapping(scenarios_data, test_catalog))
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1

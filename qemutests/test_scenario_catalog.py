@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from qemutests.scenario_catalog import validate_catalog
+from qemutests.scenario_catalog import validate_catalog, validate_host_mapping
 
 TEST_MANIFEST = {
     "id": "test_scenario_catalog",
@@ -130,6 +130,69 @@ class ScenarioCatalogValidationTests(unittest.TestCase):
         for l in lines:
             tid, grp, acc = l.split("\t")
             self.assertIn(tid, scenario_selectors, f"Host test {tid} from inventory is not mapped in config/test-scenarios.json")
+
+    def test_repo_host_tests_are_mapped(self):
+        """The repo catalog must map every host test (shared gate: make check-scenarios)."""
+        cat_file = ROOT / "config/test-scenarios.json"
+        self.assertTrue(cat_file.exists(), "config/test-scenarios.json must exist")
+        import json
+        data = json.loads(cat_file.read_text(encoding="utf-8"))
+        test_catalog = json.loads((ROOT / "config/test-catalog.json").read_text(encoding="utf-8"))
+        errors = validate_host_mapping(data, test_catalog)
+        self.assertEqual(errors, [], f"Host tests are not mapped: {errors}")
+
+
+class HostMappingValidationTests(unittest.TestCase):
+    """Unit tests for the host-test -> scenario mapping rule."""
+
+    def _catalog(self, host_ids=("test_alpha",)):
+        return {
+            "schema_version": 2,
+            "entries": [
+                {"id": tid, "layer": "host", "scenarios": []} for tid in host_ids
+            ] + [
+                {"id": "qemutests.suite_case", "layer": "qemu_e2e", "scenarios": []},
+            ],
+        }
+
+    def _scenarios(self, selector="test_alpha"):
+        return {
+            "schema_version": 2,
+            "scenarios": [
+                {
+                    "id": "memory.alloc.basic",
+                    "owner": "host",
+                    "component": "memory",
+                    "behavior": "alloc",
+                    "trigger": "host runner",
+                    "assertions": ["alloc returns an aligned page"],
+                    "failure_modes": ["alloc returns NULL"],
+                    "primary": {
+                        "layer": "host",
+                        "source": "hosttests/cases/test_alpha.c",
+                        "selector": selector,
+                        "evidence": "EXIT_0",
+                    },
+                    "supporting": [],
+                    "overlap_decision": {"action": "unique", "reason": "sole owner"},
+                }
+            ],
+        }
+
+    def test_mapped_host_test_passes(self):
+        self.assertEqual(validate_host_mapping(self._scenarios(), self._catalog()), [])
+
+    def test_unmapped_host_test_rejected(self):
+        errors = validate_host_mapping(self._scenarios(selector="test_other"), self._catalog())
+        self.assertTrue(any("test_alpha" in e for e in errors), f"Expected unmapped host test error, got: {errors}")
+
+    def test_non_host_layers_are_ignored(self):
+        catalog = self._catalog(host_ids=())
+        self.assertEqual(validate_host_mapping(self._scenarios(), catalog), [])
+
+    def test_missing_catalog_entries_rejected(self):
+        errors = validate_host_mapping(self._scenarios(), {"schema_version": 2})
+        self.assertTrue(any("entries" in e for e in errors), f"Expected entries error, got: {errors}")
 
 
 if __name__ == "__main__":

@@ -90,6 +90,14 @@ jobs:
         # being a local-only habit.
         run: make check-test-catalog
 
+      - name: Scenario-catalog rule check
+        # config/test-scenarios.json has no generator, so a new host test
+        # that names a scenario (or must own one) leaves the rule set
+        # incomplete until the scenario is registered.  The framework
+        # regression catches it ~13 minutes in; this step fails in
+        # seconds and names the missing entry.
+        run: make check-scenarios
+
       - name: Framework regression (no QEMU)
         # test_gui_runner takes ~292s of the default 300s per-module
         # budget on a good runner; give the QEMU-booting fixtures real

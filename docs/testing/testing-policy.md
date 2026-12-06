@@ -85,7 +85,8 @@ OS01 实行多层防护策略，每一层有明确的证明目标与局限性，
 - 每条场景必须声明 `owner` 字段（合法层级之一，默认等于 `primary.layer`），确立该场景的唯一主责层。
 - **跨层引用与 `supporting` 规则**：若测试目录 (`config/test-catalog.json`) 中某测试声明 `scenarios: [S]` 且该测试的 `layer != S.owner`，则场景 `S` 的 `supporting` 列表中必须包含对应 `layer` 且附带非空 `distinct_risk` 的条目，说明该层防范的独特失效风险；否则 `scenario_catalog.py --check` 失败。引用不存在的场景 ID 同样失败。
 - 所有宿主测试、静态审计工具、框架测试模块以及 guest suite 必须在目录中有对应的映射记录。
-- 目录由 `python3 qemutests/scenario_catalog.py --check` 进行持续校验，作为 CI 与构建合规性门禁。
+- **宿主映射规则**：每个 `host` 层测试目录条目都必须被某条 `host` 层场景认领（该场景的 `primary.selector` 等于该测试 ID），否则视为未登记；规则由 `validate_host_mapping()` 执行，与 CI 的 `test_all_host_tests_mapped` 同源。
+- 目录由 `python3 qemutests/scenario_catalog.py --check`（即 `make check-scenarios`）进行持续校验，作为 CI 与构建合规性门禁；`make regen-test-catalog` 在生成后自动执行该校验，漏登记场景在本地当场失败（见 [§8.10](#810-场景目录规则门禁)）。
 
 ---
 
@@ -154,6 +155,7 @@ tools/tests/os01-test show drivers.usb.boot.readonly
 tools/tests/os01-test new host ext2_sparse_read --like test_ext2_bmap
 tools/tests/os01-test new qemu init_banner --suite phase-0
 make regen-test-catalog
+make check-scenarios
 tools/tests/os01-test check
 tools/tests/os01-test run test_ext2_bmap
 tools/tests/os01-test run phase-0.init-pid1
@@ -327,3 +329,25 @@ CLI 直接按 `source` 推出单模块入口（`make test-harness HARNESS_MODULE
 旧入口的四档计时对照在 4 核超时，缺少可比较的完整基线。
 每次启动的副本都从相同基底生成，基底哈希不变，副本用后清理。
 CI 整轮耗时有待改动后的远端运行验证。
+
+### 8.10 场景目录规则门禁
+
+`config/test-scenarios.json` 是全仓库唯一纯手写、无生成器的规则文件。宿主测试一旦新增，
+规则集就可能不完整，两种破法各自会炸：
+
+1. 元数据里的 `scenarios: [...]` 指向尚未登记的场景 ID（悬空引用）；
+2. 新增的宿主测试没有被任何 `host` 层场景的 `primary.selector` 认领（无主测试）。
+
+两者过去唯一的执行点都在 CI 的 `framework regression` job（`test_scenario_owner` /
+`test_scenario_catalog` 两个模块），提交后要等约 13 分钟才红，且失败信息指向框架回归
+而不是"少写了一条 JSON 规则"。为此新增：
+
+- `qemutests/scenario_catalog.py` 的 `validate_host_mapping()`：把"每个 `host` 层测试目录
+  条目必须被一条 `host` 层场景认领"提炼成共享校验函数，CI 模块改为复用同一实现。
+- `make check-scenarios`（`mk/components/run.mk`）：本地规则门禁，覆盖悬空引用与无主测试。
+- `make regen-test-catalog` 生成后自动执行该校验：新增用例在**写它的命令上**当场失败。
+- `make test` 快速通道加入该校验。
+- `.github/workflows/ci.yml` 的 `harness` job 新增独立的 `make check-scenarios` 步骤：
+  秒级失败并直接点名缺失的场景，而不是等框架回归。
+- `tools/tests/check_ci_schedule.py` 规则 2c 反向守护：harness job 缺 `make check-scenarios`
+  即判定失败，避免这道门禁被静默删掉。

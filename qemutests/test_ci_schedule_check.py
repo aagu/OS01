@@ -143,6 +143,47 @@ class CiScheduleCheckTests(unittest.TestCase):
 
         ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("make check-test-catalog", ci_text)
+
+    def test_scenario_catalog_gate_is_wired_in_ci(self):
+        """The scenario-catalog rule gate must run in CI, before the regression.
+
+        config/test-scenarios.json has no generator, so a new host test
+        that names a scenario (or must own one) leaves the rule set
+        incomplete until the scenario is registered.  The gate has to run
+        as its own step so the failure arrives in seconds instead of
+        ~13 minutes into the pipeline with the framework regression.
+        """
+        import check_ci_schedule
+
+        ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        harness_cmds = "\n".join(
+            line
+            for step in check_ci_schedule._parse_ci_steps(ci_text)
+            if step["job"] == "harness"
+            for line in step["lines"]
+            if not line.lstrip().startswith("#")
+        )
+        self.assertIn("make check-scenarios", harness_cmds)
+        self.assertLess(
+            harness_cmds.index("make check-scenarios"),
+            harness_cmds.index("make test-harness"),
+            "the scenario gate must run before the framework regression",
+        )
+
+    def test_missing_scenario_catalog_gate_fails(self):
+        """Dropping the scenario-catalog gate from CI must be rejected."""
+        import check_ci_schedule
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = self._copy_minimal_repo(Path(tmp))
+            ci_path = tmp_root / ".github" / "workflows" / "ci.yml"
+            ci_text = ci_path.read_text(encoding="utf-8")
+            self.assertIn("make check-scenarios", ci_text)
+            ci_path.write_text(
+                ci_text.replace("        run: make check-scenarios\n", ""),
+                encoding="utf-8",
+            )
+            self.assertEqual(check_ci_schedule.main(tmp_root), 1)
         self.assertEqual(check_ci_schedule.main(ROOT), 0)
 
     def test_missing_catalog_drift_gate_fails(self):
