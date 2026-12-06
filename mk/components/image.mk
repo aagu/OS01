@@ -72,17 +72,17 @@ ifeq ($(filter rootfs,$(PROFILE_CAPABILITIES)),rootfs)
 NORMAL_IMAGE     := $(BUILD_DIR)/image/disk.img
 NORMAL_IMAGE_DIR := $(BUILD_DIR)/image
 
-ifdef AARCH64_UEFI_DISK
-IMAGE_DIR             := $(patsubst %/,%,$(dir $(AARCH64_UEFI_DISK)))
-DISK_IMG              := $(AARCH64_UEFI_DISK)
+IMAGE_SUBDIR     ?= $(IMAGE_VARIANT)
+IMAGE_DIR        := $(BUILD_DIR)/image$(if $(IMAGE_SUBDIR),/$(IMAGE_SUBDIR))
+DISK_IMG         := $(IMAGE_DIR)/disk.img
+
+ifdef AARCH64_PLATFORM
 IMAGE_UEFI_APP        := $(BUILD_DIR)/artifacts/uefi/BOOTAA64.EFI
 IMAGE_KERNEL_ARTIFACT := $(BUILD_DIR)/artifacts/kernel.elf
 IMAGE_KERNEL_SRC      := $(if $(filter selftest,$(IMAGE_VARIANT)),$(KERNEL_BUILD_DIR)/kernel.elf,$(BUILD_DIR)/artifacts/kernel.elf)
 IMAGE_MKDISK_EXTRA_ARGS := --esp-kernel kernel.elf --esp-config $(AARCH64_ESP_CONFIG)
 IMAGE_EXTRA_DEPS      := $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE)) $(AARCH64_ESP_CONFIG)
 else
-IMAGE_DIR             := $(BUILD_DIR)/image$(if $(IMAGE_VARIANT),/$(IMAGE_VARIANT))
-DISK_IMG              := $(IMAGE_DIR)/disk.img
 IMAGE_UEFI_APP        := $(UEFI_EFI)
 IMAGE_KERNEL_ARTIFACT := $(KERNEL_ARTIFACT)
 IMAGE_KERNEL_SRC      := $(KERNEL_ARTIFACT)
@@ -151,7 +151,7 @@ $(DOOM_NOTICE_STAMP): $(DOOM_ENGINE_LICENSE) $(DOOM_ENGINE_MANIFEST) $(DOOM_ENGI
 .PHONY: doom-notice
 doom-notice: $(DOOM_NOTICE_STAMP)
 
-ifeq ($(if $(AARCH64_UEFI_DISK),$(IMAGE_VARIANT)),selftest)
+ifeq ($(if $(AARCH64_PLATFORM),$(IMAGE_VARIANT)),selftest)
 
 AARCH64_SELFTEST_MARKER := $(IMAGE_DIR)/vfs-selftest.txt
 
@@ -234,16 +234,19 @@ endif
 
 endif
 
-# ── aarch64 UEFI firmware (profile build dir) ───────────────
-# Capability-gated via AARCH64_UEFI_DISK so the aarch64-only
-# AARCH64_UEFI_FIRMWARE variable is never expanded on x86_64-clang.
-ifdef AARCH64_UEFI_DISK
-$(AARCH64_UEFI_FIRMWARE):
-	@$(call firmware_fetch_cmd,AARCH64_UEFI_FIRMWARE_SOURCE)
-	@$(call firmware_size_normalize_64m)
+# ── UEFI firmware (profile build dir) ───────────────────────
+# Shared acquisition rule for both x86 OVMF.fd and aarch64 QEMU_EFI.fd.
+# Capability-gated via UEFI_FIRMWARE so profiles without firmware never
+# expand an empty-target rule.
+ifdef UEFI_FIRMWARE
+$(UEFI_FIRMWARE):
+	@$(call firmware_fetch_cmd,$(UEFI_FIRMWARE_SOURCE_VAR))
+	$(if $(UEFI_FIRMWARE_POST_CMD),@$(UEFI_FIRMWARE_POST_CMD))
 
-build/$(PROFILE)/firmware/QEMU_EFI.fd: $(AARCH64_UEFI_FIRMWARE)
+build/$(PROFILE)/firmware/$(notdir $(UEFI_FIRMWARE)): $(UEFI_FIRMWARE)
+endif
 
+ifdef AARCH64_PLATFORM
 # Backward-compatibility alias for scripts expecting QEMU_EFI.fd under image/
 $(BUILD_DIR)/image/QEMU_EFI.fd: $(AARCH64_UEFI_FIRMWARE)
 	@mkdir -p "$(dir $@)"

@@ -10,24 +10,6 @@
 #   PROFILE='<p>' lacks capability '<cap>'
 # instead of "No rule to make target".
 
-# ── Firmware (x86 run targets) ─────────────────────────────────
-# Root-owned, profile-private real-file rule. Same acquisition contract as
-# the aarch64 QEMU_EFI rule (mk/components/image.mk) — both expand the
-# firmware_fetch_cmd canned recipe defined there. Capability-gated on
-# rootfs: the x86-only OVMF_FIRMWARE variable is undefined for
-# aarch64-clang, so without the guard this rule expands to an empty-target
-# rule with a recipe — a make-version-sensitive parse hazard.
-ifeq ($(filter x86-qemu,$(PROFILE_CAPABILITIES)),x86-qemu)
-$(OVMF_FIRMWARE):
-	@$(call firmware_fetch_cmd,OVMF_FIRMWARE_SOURCE)
-
-# $(OVMF_FIRMWARE) is absolute (BUILD_DIR is profile-absolute), so the same
-# on-disk file is also reachable through its relative spelling. This alias
-# makes `make build/<profile>/firmware/OVMF.fd` work too; the absolute rule
-# above does the actual work.
-build/$(PROFILE)/firmware/OVMF.fd: $(OVMF_FIRMWARE)
-endif
-
 # ── Kernel compat copy ─────────────────────────────────────────
 # Project-root kernel.bin is a one-way copy of the profile's kernel artifact
 # (mk/components/kernel.mk). Only defined when the profile declares a kernel
@@ -102,7 +84,7 @@ endef
 # Capability-gated prerequisites reproduce the original
 # `$(if $(filter rootfs,...),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))` pattern
 # so a clean workspace still gets the disk image + firmware built first.
-ifdef AARCH64_UEFI_DISK
+ifdef AARCH64_PLATFORM
 run: run-aarch64-uefi
 else
 $(eval $(call _x86_run_rule,run,$(NORMAL_IMAGE),,e1000, -no-reboot))
@@ -124,10 +106,10 @@ $(eval $(call _x86_run_rule,debug,$(DISK_IMG),-S -s ,e1000,))
 # kernel artifact + image rules live in mk/components/image.mk; there is
 # no `lib` dependency — aarch64 does not consume the sysroot.
 define require_aarch64_uefi
-$(if $(AARCH64_UEFI_DISK),,$(error ERROR: aarch64-uefi targets require the aarch64-clang profile (AARCH64_UEFI_DISK is empty)))
+$(if $(AARCH64_PLATFORM),,$(error ERROR: aarch64-uefi targets require the aarch64-clang profile (AARCH64_PLATFORM is empty)))
 endef
 
-ifdef AARCH64_UEFI_DISK
+ifdef AARCH64_PLATFORM
 ifneq ($(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)),)
 ifneq ($(filter qemu-virt,$(AARCH64_PLATFORM)),qemu-virt)
 $(error ERROR: $(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)) is for QEMU virt only; got AARCH64_PLATFORM='$(AARCH64_PLATFORM)')
@@ -136,7 +118,7 @@ endif
 endif
 
 .PHONY: aarch64-uefi
-aarch64-uefi: $(AARCH64_UEFI_DISK) $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE))
+aarch64-uefi: $(DISK_IMG) $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE))
 	$(call require_aarch64_uefi)
 	$(call require_capability,uefi)
 
@@ -270,7 +252,7 @@ run-aarch64-uefi: aarch64-uefi
 	esac; \
 	$(AARCH64_QEMU) -M virt,gic-version=$(AARCH64_GIC_VERSION)$${extra_dtb:+,acpi=off} -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) -m $(MEMORY) \
 	  -drive if=pflash,format=raw,readonly=on,file=$(AARCH64_UEFI_FIRMWARE) \
-	  -drive if=none,file=$(AARCH64_UEFI_DISK),format=raw,readonly=on,id=disk \
+	  -drive if=none,file=$(DISK_IMG),format=raw,readonly=on,id=disk \
 	  -device virtio-blk-device,drive=disk \
 	  -device virtio-rng-device \
 	  -device $(AARCH64_QEMU_DISPLAY) \
@@ -418,7 +400,7 @@ _test-aarch64-run-user-runtime:
 	  --gic-version $(AARCH64_GIC_VERSION) \
 	  $(if $(filter dynamic-smp-product,$(USER_RUNTIME_CASE)),--smp-matrix $(AARCH64_SMP_MATRIX)) \
 	  $(if $(filter 1,$(ITIMER_ACCEPTANCE_TRACE)),--itimer-trace) \
-	  --image "$(if $(filter $(USER_RUNTIME_PRODUCT_CASES),$(USER_RUNTIME_CASE)),$(AARCH64_UEFI_DISK),$(call aarch64_variant_disk,user-runtime-$(USER_RUNTIME_CASE)))" \
+	  --image "$(if $(filter $(USER_RUNTIME_PRODUCT_CASES),$(USER_RUNTIME_CASE)),$(DISK_IMG),$(call aarch64_variant_disk,user-runtime-$(USER_RUNTIME_CASE)))" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --elf "$(if $(filter $(USER_RUNTIME_PRODUCT_CASES),$(USER_RUNTIME_CASE)),$(BUILD_DIR)/artifacts/kernel.elf,$(call aarch64_variant_kernel,user-runtime-$(USER_RUNTIME_CASE)))" \
 	  $(call _aarch64_run_tail_nm,$(OS01_ROOT)/test-results/aarch64-user-runtime-$(USER_RUNTIME_CASE)/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
@@ -495,7 +477,7 @@ $(eval $(call _aarch64_prep,m3-probe,,))
 _test-aarch64-prep-no-ack:
 	@test "$(AARCH64_SMP_TEST_NO_ACK_CPU)" = 1 \
 	  || { echo "AARCH64_SMP_TEST_NO_ACK_CPU must be 1; clean and rebuild" >&2; exit 1; }
-	@test -f "$(AARCH64_UEFI_DISK)" -a -f "$(AARCH64_UEFI_FIRMWARE)" \
+	@test -f "$(DISK_IMG)" -a -f "$(AARCH64_UEFI_FIRMWARE)" \
 	  || { echo "Build the injected aarch64-uefi image first" >&2; exit 1; }
 # Run helpers (one per MODE) keep the python harness on its own recipe
 # line, after the pre-build. The python call therefore is NOT executed
@@ -527,7 +509,7 @@ _test-aarch64-run-no-ack:
 	python3 qemutests/aarch64_uefi_smp.py \
 	  --cpus 2 --repeat 1 --timeout 90 --expect-no-ack 1 \
 	  $(TEST_AARCH64_EXTRA_no-ack) \
-	  $(call _aarch64_run_tail,$(AARCH64_UEFI_DISK),$(OS01_ROOT)/test-results/aarch64-uefi-smp/$$(date -u +%Y%m%dT%H%M%S)-no-ack-$$$$)
+	  $(call _aarch64_run_tail,$(DISK_IMG),$(OS01_ROOT)/test-results/aarch64-uefi-smp/$$(date -u +%Y%m%dT%H%M%S)-no-ack-$$$$)
 _test-aarch64-run-gic-spi:
 	python3 qemutests/aarch64_gic_spi.py \
 	  --diagnostic-dtb=auto \
@@ -652,7 +634,7 @@ _test-aarch64-run-m3-probe:
 	python3 qemutests/aarch64_m3_probe.py \
 	  --diagnostic-dtb=auto \
 	  --timeout 90 \
-	  $(call _aarch64_run_tail,$(AARCH64_UEFI_DISK),$(OS01_ROOT)/test-results/aarch64-m3-probe/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
+	  $(call _aarch64_run_tail,$(DISK_IMG),$(OS01_ROOT)/test-results/aarch64-m3-probe/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
 
 .PHONY: _test-aarch64-prep-boot-contract _test-aarch64-run-boot-contract
 _test-aarch64-prep-boot-contract:
@@ -664,7 +646,7 @@ _test-aarch64-prep-systest:
 
 _test-aarch64-run-systest:
 	python3 qemutests/aarch64_systest.py \
-	  --image "$(AARCH64_UEFI_DISK)" \
+	  --image "$(DISK_IMG)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --qemu "$(AARCH64_QEMU)" \
 	  $(if $(filter-out file undefined,$(origin SMP)),--cpus "$(run-aarch64-uefi_SMP)")
@@ -715,7 +697,7 @@ test-aarch64:
 # $(BUILD_DIR)/logs/tests/aarch64-boot-logo-<check>/<UTC>-<uuid>/.
 define _aarch64_standalone_tail
 --firmware "$(AARCH64_UEFI_FIRMWARE)" \
---image "$(AARCH64_UEFI_DISK)" \
+--image "$(DISK_IMG)" \
 --qemu "$(AARCH64_QEMU)" \
 --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
 endef
@@ -766,7 +748,7 @@ test-aarch64-usb-hid:
 	$(MAKE) --no-print-directory aarch64-uefi $(USER_ARTIFACT_DIR)/usb_hid_probe.elf
 	python3 qemutests/usb_hid.py --arch aarch64 --case "$(AARCH64_USB_HID_CASE)" \
 	  --qemu "$(AARCH64_QEMU)" --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --disk "$(AARCH64_UEFI_DISK)" \
+	  --disk "$(DISK_IMG)" \
 	  --probe-elf "$(USER_ARTIFACT_DIR)/usb_hid_probe.elf" \
 	  --smp 1 --timeout 180 \
 	  --log-dir "$(BUILD_DIR)/logs/aarch64-usb-hid-$(AARCH64_USB_HID_CASE)"

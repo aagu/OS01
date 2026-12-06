@@ -67,7 +67,7 @@ $(KERNEL_ARTIFACT): $(SYSROOT_STAMP) $(KERNEL_RUNTIME_PREREQ) FORCE
 endif
 endif
 
-ifdef AARCH64_UEFI_DISK
+ifdef AARCH64_PLATFORM
 
 # ── aarch64 libk.a (AAGU-29) ─────────────────────────────────
 # The aarch64 kernel links libk.a (kernel/arch/aarch64/make.config:

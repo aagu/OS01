@@ -23,11 +23,17 @@ $(error AARCH64_PLATFORM=$(AARCH64_PLATFORM) only supports the normal image (got
 endif
 endif
 
+IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(KERNEL_VARIANT))
 AARCH64_ESP_CONFIG    := $(OS01_ROOT)/config/aarch64/uefi-$(AARCH64_PLATFORM).txt
-AARCH64_UEFI_DISK     := $(BUILD_DIR)/image$(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),/$(AARCH64_PLATFORM),$(if $(KERNEL_VARIANT),/$(KERNEL_VARIANT)))/disk.img
 AARCH64_UEFI_FIRMWARE ?= $(BUILD_DIR)/firmware/QEMU_EFI.fd
+UEFI_FIRMWARE         ?= $(AARCH64_UEFI_FIRMWARE)
+UEFI_FIRMWARE_SOURCE_VAR := AARCH64_UEFI_FIRMWARE_SOURCE
+UEFI_FIRMWARE_POST_CMD = $(call firmware_size_normalize_64m)
 AARCH64_KERNEL_ELF    := $(KERNEL_BUILD_DIR)/kernel.elf
 AARCH64_HEAD_OBJECT   := $(KERNEL_BUILD_DIR)/arch/aarch64/head.o
+
+# Backward-compat alias; image.mk owns $(DISK_IMG).
+AARCH64_UEFI_DISK     ?= $(BUILD_DIR)/image$(if $(IMAGE_SUBDIR),/$(IMAGE_SUBDIR))/disk.img
 
 # Helper functions for cross-variant artifact paths consumed by test runners
 # in mk/components/run.mk when the outer make has no KERNEL_VARIANT set.

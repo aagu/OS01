@@ -21,3 +21,6 @@ endif
 # rejected before any download/copy.
 OVMF_FIRMWARE ?= $(BUILD_DIR)/firmware/OVMF.fd
 OVMF_FIRMWARE_SOURCE ?= https://retrage.github.io/edk2-nightly/bin/RELEASEX64_OVMF.fd
+
+UEFI_FIRMWARE            ?= $(OVMF_FIRMWARE)
+UEFI_FIRMWARE_SOURCE_VAR := OVMF_FIRMWARE_SOURCE
