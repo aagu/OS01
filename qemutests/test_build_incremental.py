@@ -27,6 +27,49 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _make_jobs() -> str:
+    return f"-j{os.cpu_count() or 1}"
+
+
+def _make_env() -> dict[str, str]:
+    env = os.environ.copy()
+    # Strip parent GNU Make jobserver flags (Make 4.3 closes pipe FDs across
+    # non-'+' Python subprocesses, which would otherwise warn and force -j1).
+    env.pop("MAKEFLAGS", None)
+    env.pop("MFLAGS", None)
+    return env
+
+
+def _run_make(*args: str, timeout: int = 120, cwd: Path = ROOT, parallel: bool = True) -> subprocess.CompletedProcess[str]:
+    cmd = ["make", "--no-print-directory"]
+    if parallel:
+        cmd.append(_make_jobs())
+    cmd.extend(args)
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=_make_env(),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _popen_make(*args: str, cwd: Path = ROOT, parallel: bool = True) -> subprocess.Popen[str]:
+    cmd = ["make", "--no-print-directory"]
+    if parallel:
+        cmd.append(_make_jobs())
+    cmd.extend(args)
+    return subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=_make_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
 class MbedTLSContractTests(unittest.TestCase):
     def setUp(self):
         # We need an isolated test environment to avoid perturbing working tree
@@ -55,8 +98,7 @@ class MbedTLSContractTests(unittest.TestCase):
         stamp_mtime_before = stamp.stat().st_mtime if stamp.exists() else None
         receipt_mtime_before = receipt.stat().st_mtime if receipt.exists() else None
 
-        cmd = ["make", "--no-print-directory", "PROFILE=x86_64-clang", f"TARGET_CC={wrapper}", "sysroot"]
-        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        res = _run_make("PROFILE=x86_64-clang", f"TARGET_CC={wrapper}", "sysroot", timeout=60)
 
         # Must fail
         self.assertNotEqual(res.returncode, 0, f"make sysroot unexpectedly succeeded with failing compiler:\n{res.stdout}")
@@ -89,8 +131,7 @@ class MbedTLSContractTests(unittest.TestCase):
         self.assertGreater(len(receipt_content), 0)
 
         # Dry run of make sysroot when nothing changed should show mbedtls input unchanged
-        cmd = ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"]
-        res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=60)
         self.assertEqual(res.returncode, 0)
         self.assertIn("[mbedtls] input unchanged", res.stdout)
 
@@ -115,13 +156,7 @@ class CommandKeyContractTests(unittest.TestCase):
         self.work_dir = Path(self.tmp.name)
 
         # Ensure base kernel.bin is built
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0, f"Setup build failed: {res.stderr}")
 
     def test_compile_flags_a_b_a(self):
@@ -135,29 +170,16 @@ class CommandKeyContractTests(unittest.TestCase):
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
         # Identical build: .cflags and objects must not be touched
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(cflags_file.read_text(), cflags_a)
         self.assertEqual(main_o.stat().st_mtime_ns, main_o_mtime_a)
 
         # Flag B
-        res = subprocess.run(
-            [
-                "make",
-                "--no-print-directory",
-                "PROFILE=x86_64-clang",
-                "KERNEL_EXTRA_CFLAGS=-DOS01_TEST_CMD_KEY_B",
-                "kernel.bin",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
+        res = _run_make(
+            "PROFILE=x86_64-clang",
+            "KERNEL_EXTRA_CFLAGS=-DOS01_TEST_CMD_KEY_B",
+            "kernel.bin",
             timeout=60,
         )
         self.assertEqual(res.returncode, 0)
@@ -167,13 +189,7 @@ class CommandKeyContractTests(unittest.TestCase):
         self.assertGreater(main_o_mtime_b, main_o_mtime_a)
 
         # Revert to Flag A
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0)
         cflags_reverted = cflags_file.read_text()
         self.assertEqual(cflags_reverted, cflags_a)
@@ -194,17 +210,10 @@ class CommandKeyContractTests(unittest.TestCase):
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
         # Change LDFLAGS
-        res = subprocess.run(
-            [
-                "make",
-                "--no-print-directory",
-                "PROFILE=x86_64-clang",
-                "KERNEL_EXTRA_LDFLAGS=--build-id=sha1",
-                "kernel.bin",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
+        res = _run_make(
+            "PROFILE=x86_64-clang",
+            "KERNEL_EXTRA_LDFLAGS=--build-id=sha1",
+            "kernel.bin",
             timeout=60,
         )
         self.assertEqual(res.returncode, 0, f"make failed: {res.stderr}")
@@ -218,13 +227,7 @@ class CommandKeyContractTests(unittest.TestCase):
         )
 
         # Revert LDFLAGS
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(link_key_file.read_text(), key_a)
         elf_mtime_c = elf_file.stat().st_mtime_ns
@@ -242,13 +245,7 @@ class CommandKeyContractTests(unittest.TestCase):
         tramp_stat = trampoline.stat()
         try:
             os.utime(trampoline, None)
-            res = subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=300,
-            )
+            res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=300)
             self.assertEqual(res.returncode, 0, f"make failed: {res.stderr}")
             elf_mtime_d = elf_file.stat().st_mtime_ns
             self.assertGreater(
@@ -273,19 +270,7 @@ class CommandKeyContractTests(unittest.TestCase):
         cflags_a = cflags_file.read_text()
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
-        res = subprocess.run(
-            [
-                "make",
-                "--no-print-directory",
-                "PROFILE=x86_64-clang",
-                f"CLANG={wrapper}",
-                "kernel.bin",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", f"CLANG={wrapper}", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0, f"make failed: {res.stderr}")
         cflags_b = cflags_file.read_text()
         self.assertNotEqual(cflags_b, cflags_a)
@@ -294,13 +279,7 @@ class CommandKeyContractTests(unittest.TestCase):
         self.assertGreater(main_o_mtime_b, main_o_mtime_a, "Kernel object did not recompile when compiler changed")
 
         # Revert compiler
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(cflags_file.read_text(), cflags_a)
         main_o_mtime_c = main_o.stat().st_mtime_ns
@@ -326,19 +305,7 @@ class CommandKeyContractTests(unittest.TestCase):
         elf_mtime_a = elf_file.stat().st_mtime_ns
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
-        res = subprocess.run(
-            [
-                "make",
-                "--no-print-directory",
-                "PROFILE=x86_64-clang",
-                f"TARGET_LD={wrapper}",
-                "kernel.bin",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", f"TARGET_LD={wrapper}", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0, f"make failed: {res.stderr}")
         key_b = link_key_file.read_text()
         self.assertNotEqual(key_b, key_a)
@@ -350,13 +317,7 @@ class CommandKeyContractTests(unittest.TestCase):
         )
 
         # Revert linker
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "kernel.bin"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(link_key_file.read_text(), key_a)
         elf_mtime_c = elf_file.stat().st_mtime_ns
@@ -373,13 +334,7 @@ class UserContractTests(unittest.TestCase):
         self.work_dir = Path(self.tmp.name)
 
         # Ensure base user programs are built
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "user"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "user", timeout=120)
         self.assertEqual(res.returncode, 0, f"Setup user build failed: {res.stderr}")
 
     def test_publish_waits_for_compile_and_link_lease(self):
@@ -402,13 +357,7 @@ class UserContractTests(unittest.TestCase):
             gui_receipt_old = gui_receipt.read_text() if gui_receipt.exists() else ""
             gui_receipt.write_text("forced-republish-digest")
 
-            proc = subprocess.Popen(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
+            proc = _popen_make("PROFILE=x86_64-clang", "sysroot")
 
             # Wait a brief moment; process must still be running because lease is held
             import time
@@ -426,12 +375,7 @@ class UserContractTests(unittest.TestCase):
             if lease_path.exists():
                 lease_path.rmdir()
             # Restore normal sysroot state
-            subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                timeout=60,
-            )
+            _run_make("PROFILE=x86_64-clang", "sysroot", timeout=60)
 
     def test_archive_only_relinks(self):
         """Updating libc.a must relink user programs without recompiling user object files."""
@@ -450,13 +394,7 @@ class UserContractTests(unittest.TestCase):
         time.sleep(0.01)
         os.utime(libc_a, None)
 
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "user"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "user", timeout=60)
         self.assertEqual(res.returncode, 0, f"make user failed: {res.stderr}")
 
         init_elf_mtime_after = init_elf.stat().st_mtime_ns
@@ -478,13 +416,7 @@ class UserContractTests(unittest.TestCase):
         gui_receipt.write_text("forced-gui-generation-advance")
 
         try:
-            res = subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot", "user"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
+            res = _run_make("PROFILE=x86_64-clang", "sysroot", "user", timeout=120)
             self.assertEqual(res.returncode, 0, f"make failed:\n{res.stdout}\n{res.stderr}")
             init_o_mtime_after = init_o.stat().st_mtime_ns
             self.assertEqual(
@@ -492,12 +424,7 @@ class UserContractTests(unittest.TestCase):
             )
         finally:
             gui_receipt.write_text(gui_receipt_old)
-            subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                timeout=60,
-            )
+            _run_make("PROFILE=x86_64-clang", "sysroot", timeout=60)
 
     def test_consumed_header_rebuilds_dependents(self):
         """Modifying content of a consumed header (<stdlib.h>) must recompile dependent user objects."""
@@ -517,27 +444,20 @@ class UserContractTests(unittest.TestCase):
             with open(stdlib_h, "ab") as handle:
                 handle.write(b"\n/* test incremental rebuild probe */\n")
 
-            res = subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot", "user"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
+            res = _run_make("PROFILE=x86_64-clang", "sysroot", "user", timeout=120)
             self.assertEqual(res.returncode, 0, f"make failed:\n{res.stdout}\n{res.stderr}")
 
             init_o_mtime_after = init_o.stat().st_mtime_ns
             self.assertGreater(init_o_mtime_after, init_o_mtime_before, "init.o did not recompile after stdlib.h modified")
         finally:
             shutil.copyfile(backup, stdlib_h)
-            subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot", "user"],
-                cwd=ROOT,
-                capture_output=True,
-                timeout=120,
-            )
+            _run_make("PROFILE=x86_64-clang", "sysroot", "user", timeout=120)
 
 
+@unittest.skipUnless(
+    os.environ.get("OS01_CONTRACT_FULL") == "1",
+    "heavyweight 2x busybox rebuild; set OS01_CONTRACT_FULL=1 to run",
+)
 class BusyboxContractTests(unittest.TestCase):
     def test_busybox_config_a_b_a(self):
         """Modifying config/busybox.config.in must change receipt and rebuild; reverting must revert receipt."""
@@ -554,36 +474,14 @@ class BusyboxContractTests(unittest.TestCase):
             # Modify config with a comment
             config_in.write_text(orig_config + "\n# test busybox config aba probe\n")
 
-            res = subprocess.run(
-                [
-                    "make",
-                    "--no-print-directory",
-                    "PROFILE=x86_64-clang",
-                    str(busybox_elf),
-                ],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
+            res = _run_make("PROFILE=x86_64-clang", str(busybox_elf), timeout=180)
             self.assertEqual(res.returncode, 0, f"make busybox failed: {res.stderr}")
             receipt_b = receipt_file.read_text().strip()
             self.assertNotEqual(receipt_b, receipt_a)
 
             # Revert config
             config_in.write_text(orig_config)
-            res = subprocess.run(
-                [
-                    "make",
-                    "--no-print-directory",
-                    "PROFILE=x86_64-clang",
-                    str(busybox_elf),
-                ],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
+            res = _run_make("PROFILE=x86_64-clang", str(busybox_elf), timeout=180)
             self.assertEqual(res.returncode, 0, f"make busybox revert failed: {res.stderr}")
             receipt_c = receipt_file.read_text().strip()
             self.assertEqual(receipt_c, receipt_a)
@@ -595,13 +493,7 @@ class BusyboxContractTests(unittest.TestCase):
 class StagingFastPathContractTests(unittest.TestCase):
     def test_noop_preserves_publish_stamp(self):
         """Repeated make sysroot with unchanged inputs must preserve sysroot publish stamp."""
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
         self.assertEqual(res.returncode, 0, f"Initial sysroot build failed: {res.stderr}")
 
         sysroot_stamp = ROOT / "build" / "x86_64-clang" / "stamps" / "sysroot.stamp"
@@ -609,13 +501,7 @@ class StagingFastPathContractTests(unittest.TestCase):
         stamp_mtime_1 = sysroot_stamp.stat().st_mtime_ns
 
         # Second make sysroot (no-op)
-        res = subprocess.run(
-            ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=60)
         self.assertEqual(res.returncode, 0, f"No-op sysroot build failed: {res.stderr}")
         stamp_mtime_2 = sysroot_stamp.stat().st_mtime_ns
         self.assertEqual(stamp_mtime_2, stamp_mtime_1, "sysroot.stamp mtime changed on no-op build")
@@ -640,13 +526,7 @@ class StagingFastPathContractTests(unittest.TestCase):
                     handle.write(b"\n/* content change same mtime probe */\n")
                 os.utime(target_h, (orig_stat.st_atime, orig_stat.st_mtime))
 
-                res = subprocess.run(
-                    ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                )
+                res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
                 self.assertEqual(res.returncode, 0, f"make sysroot failed: {res.stderr}")
                 stamp_mtime_after = sysroot_stamp.stat().st_mtime_ns
                 self.assertGreater(
@@ -655,12 +535,7 @@ class StagingFastPathContractTests(unittest.TestCase):
             finally:
                 shutil.copyfile(backup, target_h)
                 os.utime(target_h, (orig_stat.st_atime, orig_stat.st_mtime))
-                subprocess.run(
-                    ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                    cwd=ROOT,
-                    capture_output=True,
-                    timeout=120,
-                )
+                _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
 
     def test_staging_removed_input_disappears(self):
         """Removing an input header must invalidate input key and remove it from staging tree."""
@@ -680,36 +555,19 @@ class StagingFastPathContractTests(unittest.TestCase):
         try:
             # Add probe header
             probe_header.write_text("#define _STAGING_DEL_PROBE 1\n")
-            res = subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
+            res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
             self.assertEqual(res.returncode, 0, f"make sysroot failed: {res.stderr}")
             self.assertTrue(staged_probe.exists(), "probe header not staged")
 
             # Remove probe header
             probe_header.unlink()
-            res = subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
+            res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
             self.assertEqual(res.returncode, 0, f"make sysroot after deletion failed: {res.stderr}")
             self.assertFalse(staged_probe.exists(), "deleted header still present in staging tree")
         finally:
             if probe_header.exists():
                 probe_header.unlink()
-            subprocess.run(
-                ["make", "--no-print-directory", "PROFILE=x86_64-clang", "sysroot"],
-                cwd=ROOT,
-                capture_output=True,
-                timeout=120,
-            )
+            _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
 
 
 
@@ -819,13 +677,7 @@ class AssemblyAndHeaderDepContractTests(unittest.TestCase):
         (self.fixture_dir / "Makefile").write_text(makefile_content)
 
     def _build_fixture(self):
-        res = subprocess.run(
-            ["make", "--no-print-directory"],
-            cwd=self.fixture_dir,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        res = _run_make(cwd=self.fixture_dir, timeout=30)
         self.assertEqual(res.returncode, 0, f"Fixture build failed:\n{res.stdout}\n{res.stderr}")
 
     def test_fixture_header_rebuild_isolation(self):

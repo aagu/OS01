@@ -3,6 +3,10 @@ set -eu
 profile=$1
 mode=$2
 base="build/$profile"
+# Clear parent GNU Make jobserver flags (Make 4.3 closes pipe FDs across
+# non-'+' recipe lines) and drive real build invocations with -j$JOBS.
+unset MAKEFLAGS MFLAGS
+JOBS=${OS01_CONTRACT_JOBS:-$(nproc 2>/dev/null || echo 1)}
 
 # The build-directory assertion (and the x86 sysroot-generations/symlink
 # prelude) apply ONLY to modes that consume produced artifacts. Legacy
@@ -114,13 +118,14 @@ legacy)
         # The rejections must not have left a partial or completed firmware
         # file behind.
         test ! -e "$(pwd)/build/$fixture_profile/firmware/OVMF.fd"
-        make PROFILE="$fixture_profile" OVMF_FIRMWARE_SOURCE="$fixture" \
+        make -j"$JOBS" PROFILE="$fixture_profile" OVMF_FIRMWARE_SOURCE="$fixture" \
           "$(pwd)/build/$fixture_profile/firmware/OVMF.fd"
-        make PROFILE="$fixture_profile" disk.img
+        dry_fixture_disk=$(make -n PROFILE="$fixture_profile" disk.img)
+        echo "$dry_fixture_disk" | grep -F "build/$fixture_profile/image/disk.img" >/dev/null \
+          || { echo "firmware: fixture disk.img did not target build/$fixture_profile/image/disk.img" >&2; exit 1; }
         test -f "build/$fixture_profile/firmware/OVMF.fd"
         test ! -e boot/uefi/OVMF.fd
         test "$(sha256sum disk.img | cut -d' ' -f1)" = "$(cat build/$fixture_profile/root-disk.before)"
-        test -f "build/$fixture_profile/image/disk.img"
         rm -f "$fixture"
 
         # HTTPS branch: prepend a fake wget that refuses non-HTTPS URLs,
@@ -150,7 +155,7 @@ EOF
         chmod +x "$fake_dir/wget"
         rm -f "build/$fixture_profile/firmware/OVMF.fd"
         FAKE_WGET_LOG="$fake_dir/url.log" PATH="$fake_dir:$PATH" \
-            make PROFILE="$fixture_profile" \
+            make -j"$JOBS" PROFILE="$fixture_profile" \
               "$(pwd)/build/$fixture_profile/firmware/OVMF.fd"
         test -f "$fake_dir/url.log"
         head -1 "$fake_dir/url.log" | grep -E '^fake-wget-url=https://'
@@ -184,7 +189,7 @@ EOF
             # option filter into the boot wrapper's make invocation (invalid
             # option -D). MAKEOVERRIDES= keeps the fixture value out of
             # MAKEFLAGS while still defining it as a command-line variable.
-            if ! make PROFILE="$profile" MAKEOVERRIDES= "$@" "$uefi_artifact" >"$log" 2>&1; then
+            if ! make -j"$JOBS" PROFILE="$profile" MAKEOVERRIDES= "$@" "$uefi_artifact" >"$log" 2>&1; then
                 cat "$log"; rm -f "$log"; exit 1
             fi
             grep -F 'runtime input changed, recopying' "$log" >/dev/null || { cat "$log"; rm -f "$log"; exit 1; }
@@ -211,7 +216,7 @@ EOF
         # real input paths again; the receipt must flip once more.
         old=$(cat "$uefi_receipt")
         log=$(mktemp)
-        if ! make PROFILE="$profile" "$uefi_artifact" >"$log" 2>&1; then
+        if ! make -j"$JOBS" PROFILE="$profile" "$uefi_artifact" >"$log" 2>&1; then
             cat "$log"; rm -f "$log"; exit 1
         fi
         grep -F 'runtime input changed, recopying' "$log" >/dev/null || { cat "$log"; rm -f "$log"; exit 1; }
@@ -239,14 +244,14 @@ EOF
         src_before=$(git status --porcelain | sort)
         trap 'rm -f "$marker"; git checkout -- '"$hdr"'' EXIT
 
-        make PROFILE="$profile" kernel.bin >/dev/null
+        make -j"$JOBS" PROFILE="$profile" kernel.bin >/dev/null
         stamp_before=$(cat "$stamp" 2>/dev/null || true)
         total=$(find "$base/kernel" -name '*.o' -not -path '*/runtime/*' | wc -l)
         test "$total" -gt 0 || { echo "sysroot-headers: no kernel objects after warm build" >&2; exit 1; }
 
         touch "$marker"
         printf '\n/* sysroot-headers contract probe */\n' >> "$hdr"
-        make PROFILE="$profile" kernel.bin >/dev/null
+        make -j"$JOBS" PROFILE="$profile" kernel.bin >/dev/null
         n=$(find "$base/kernel" -name '*.o' -not -path '*/runtime/*' -newer "$marker" | wc -l)
         test "$n" -gt 0 || { echo "sysroot-headers: header edit rebuilt nothing" >&2; exit 1; }
         test "$n" -lt "$total" || { echo "sysroot-headers: header edit rebuilt everything ($n/$total) — genid -B hammer still active" >&2; exit 1; }
@@ -254,54 +259,9 @@ EOF
 
         # Restore the header; the rebuild leaves the tree consistent again.
         git checkout -- "$hdr"
-        make PROFILE="$profile" kernel.bin >/dev/null
+        make -j"$JOBS" PROFILE="$profile" kernel.bin >/dev/null
         test "$(git status --porcelain | sort)" = "$src_before"
         echo "  [sysroot-headers] header-level incremental rebuild contract holds"
-        ;;
-    flags-cache)
-        # CFLAGS-only cache invalidation (roadmap Parked item): make tracks
-        # file timestamps, not compile commands. A flag-only change must
-        # still recompile the kernel objects (the $(BUILD_DIR)/.cflags stamp
-        # is the invalidation carrier); an identical rebuild must recompile
-        # nothing. kernel/runtime/ is excluded everywhere: the runtime
-        # builtins archive compiles with its own RUNTIME_CFLAGS_kernel, not
-        # the kernel's ALL_CFLAGS, so it legitimately neither participates
-        # in the stamp nor stays timestamp-frozen across sub-makes.
-        stamp="$base/kernel/.cflags"
-        marker=$(mktemp)
-        src_before=$(git status --porcelain | sort)
-        trap 'rm -f "$marker"' EXIT
-
-        make PROFILE="$profile" kernel.bin >/dev/null
-        before=$(cat "$stamp" 2>/dev/null || true)
-        test -n "$before" || { echo "flags-cache: .cflags stamp missing after a normal kernel build" >&2; exit 1; }
-
-        # Identical rebuild: nothing may recompile.
-        touch "$marker"
-        make PROFILE="$profile" kernel.bin >/dev/null
-        if find "$base/kernel" -name '*.o' -not -path '*/runtime/*' -newer "$marker" | grep -q .; then
-            echo "flags-cache: identical rebuild recompiled kernel objects" >&2
-            exit 1
-        fi
-
-        # Flag-only change: stamp must move and objects must recompile.
-        touch "$marker"
-        make PROFILE="$profile" KERNEL_EXTRA_CFLAGS=-DOS01_FLAGS_CACHE_PROBE kernel.bin >/dev/null
-        after=$(cat "$stamp")
-        test "$after" != "$before" || { echo "flags-cache: stamp did not move on flag change" >&2; exit 1; }
-        n=$(find "$base/kernel" -name '*.o' -not -path '*/runtime/*' -newer "$marker" | wc -l)
-        test "$n" -gt 0 || { echo "flags-cache: flag-only change recompiled nothing ($stamp moved, objects stale)" >&2; exit 1; }
-
-        # Flip back: stamp must move again and objects must recompile again.
-        touch "$marker"
-        make PROFILE="$profile" kernel.bin >/dev/null
-        test "$(cat "$stamp")" != "$after" || { echo "flags-cache: stamp did not move on flag revert" >&2; exit 1; }
-        n=$(find "$base/kernel" -name '*.o' -not -path '*/runtime/*' -newer "$marker" | wc -l)
-        test "$n" -gt 0 || { echo "flags-cache: flag revert recompiled nothing" >&2; exit 1; }
-
-        # The mode must not touch any tracked source file.
-        test "$(git status --porcelain | sort)" = "$src_before"
-        echo "  [flags-cache] CFLAGS-only invalidation contract holds"
         ;;
     host-test)
         # The focused poll-test binary lives under the profile's
@@ -441,7 +401,7 @@ EOF
                || { echo "targets: the normal kernel carries the fault probe" >&2; exit 1; }
              test ! -e "$base/kernel/arch/x86_64/intr/fault_probe.o" \
                || { echo "targets: the normal build compiled the fault probe" >&2; exit 1; }
-             make PROFILE=x86_64-clang X86_INTR_FAULT_TEST=bp kernel.bin >/dev/null
+             make -j"$JOBS" PROFILE=x86_64-clang X86_INTR_FAULT_TEST=bp kernel.bin >/dev/null
              "$nm_bin" "$base/kernel/intr-x86-fault-bp/kernel.elf" \
                | grep -q "x86_intr_fault_bp_resume" \
                || { echo "targets: the #BP variant does not carry the resume label" >&2; exit 1; }

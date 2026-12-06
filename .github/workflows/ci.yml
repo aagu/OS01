@@ -324,10 +324,10 @@ jobs:
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
       - name: x86_64 build contract
-        run: make test-contract
+        run: make -j"$(nproc)" test-contract
 
       - name: aarch64 build contract
-        run: make PROFILE=aarch64-clang test-contract
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-contract
 
       - name: Upload run logs on failure
         if: failure()
@@ -408,6 +408,9 @@ jobs:
           fi
           make test-qemu SUITE=boot-irq-time
           make test-qemu SUITE=boot-failure
+
+      - name: Full incremental build contract (incl. BusyBox A->B->A)
+        run: OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
           make test-qemu SUITE=boot-contract
           make test-qemu SUITE=boot-services
           # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
