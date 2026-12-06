@@ -1,4 +1,4 @@
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
 #include <memory/slab.h>

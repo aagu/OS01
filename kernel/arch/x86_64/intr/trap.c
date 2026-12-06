@@ -4,7 +4,7 @@
 #include <arch/x86_64/gate.h>
 #include <arch/x86_64/hw.h>
 #include <arch/x86_64/unwind.h>
-#include <arch/segment.h>
+#include <arch/x86_64/segment.h>
 #include <arch/x86_64/tss.h>
 #include <arch/x86_64/msr_safe.h>   /* arch_msr_gp_fixup (Task 1 safe-RDMSR fixup) */
 #include <stddef.h>
@@ -22,7 +22,7 @@
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <memory/pmm.h>
 #include <percpu/percpu.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <memory/slab.h>
 #include <memory/shared_backing.h>
 #include <memory/user_vm_fault.h>

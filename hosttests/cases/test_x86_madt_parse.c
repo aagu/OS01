@@ -16,7 +16,7 @@
 #include <stdarg.h>
 #include <errno.h>
 
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <percpu/percpu.h>
 #include <arch/x86_64/smp_boot.h>
 #include <arch/x86_64/regs.h>

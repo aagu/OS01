@@ -17,7 +17,7 @@
 #include <sched/resource.h>
 #include <arch/cpu.h>
 #include <arch/context.h>
-#include <arch/segment.h>
+#include <arch/x86_64/segment.h>
 #include <arch/spinlock.h>
 #include <arch/irq.h>
 #include <memory/memory.h>

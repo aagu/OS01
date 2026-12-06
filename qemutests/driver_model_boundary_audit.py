@@ -109,6 +109,30 @@ def _rules() -> list[dict]:
             "allow_paths": (),
         },
         {
+            "name": "neutral_include_x86_64",
+            "description": "Neutral kernel code must not #include <arch/x86_64/*> (ABS-S3)",
+            "pattern": re.compile(r"^\s*#\s*include\s*<arch/x86_64/"),
+            "in_paths": ("kernel/",),
+            "allow_paths": (
+                "kernel/arch",
+                "kernel/include/arch",
+                "kernel/kasan",
+                "kernel/selftest",
+                "kernel/core/main.c",
+                "kernel/syscall/sys_mm.c",
+            ),
+        },
+        {
+            "name": "neutral_header_builtin_trap",
+            "description": "Neutral arch/intr headers must not use __builtin_trap() stubs (ABS-S3)",
+            "pattern": re.compile(r"\b__builtin_trap\b"),
+            "in_paths": ("kernel/include/arch/", "kernel/include/intr/"),
+            "allow_paths": (
+                "kernel/include/arch/x86_64",
+                "kernel/include/arch/aarch64",
+            ),
+        },
+        {
             "name": "ahci_port_num_in_block",
             "description": "Generic block layer references AHCI port_num",
             "pattern": re.compile(r"\bport_num\b"),

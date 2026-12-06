@@ -1,6 +1,6 @@
 #include <arch/cpu_features.h>
 #include <arch/x86_64/cpu_features.h>
-#include <arch/cpuid.h>
+#include <arch/x86_64/cpuid.h>
 #include <arch/x86_64/regs.h>
 
 uint64_t x86_cpu_features_from_cpuid(uint32_t leaf1_ecx, uint32_t leaf1_edx,

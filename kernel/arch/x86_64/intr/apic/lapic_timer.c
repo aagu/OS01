@@ -1,4 +1,4 @@
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #ifdef OS01_SELFTEST
 #include <selftest/x86_intr.h>
 #endif

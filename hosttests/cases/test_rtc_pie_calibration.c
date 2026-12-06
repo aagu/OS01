@@ -29,7 +29,7 @@ extern int waitpid(int, int *, int);
 #define B2_WTERMSIG(s)    ((s) & 0x7f)
 #include "test_framework.h"
 #include <arch/irq.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <intr/interrupt.h>
 #include <arch/x86_64/rtc.h>
 #include <arch/x86_64/irq_route.h>

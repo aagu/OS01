@@ -17,10 +17,10 @@
  *   → compute; outputs written only on success.
  */
 
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <intr/interrupt.h>   // register_irq / unregister_irq / irq_mask
 #include <arch/irq.h>
-#include <intr/apic.h>        // lapic_read / lapic_write / LAPIC_* / LVT_MASK
+#include <arch/x86_64/apic.h>        // lapic_read / lapic_write / LAPIC_* / LVT_MASK
 #include <arch/cpu.h>         // arch_cycle_counter / arch_cpu_pause
 #include <arch/x86_64/platform/boot_irq.h>  // calibration window
 #include <arch/x86_64/rtc.h>  // BOOT2_CALIBRATION_SPIN_LIMIT

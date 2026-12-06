@@ -23,7 +23,7 @@
 #include <string.h>
 
 #include <arch/irq.h>
-#include <arch/segment.h>
+#include <arch/x86_64/segment.h>
 #include <arch/x86_64/aslr.h>
 #include <arch/x86_64/elf_image.h>
 #include <arch/x86_64/vma.h>

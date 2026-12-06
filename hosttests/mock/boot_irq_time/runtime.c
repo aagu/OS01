@@ -17,7 +17,7 @@
 #include <arch/x86_64/gate.h>
 #include <arch/irq.h>
 #include <intr/interrupt.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <arch/x86_64/platform/boot_irq.h>
 
 #include <stdlib.h>

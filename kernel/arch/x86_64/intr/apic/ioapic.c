@@ -1,4 +1,4 @@
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <arch/x86_64/irq_route.h>
 #include <arch/spinlock.h>
 #include <memory/memory.h>
@@ -6,7 +6,7 @@
 #include <memory/vmm.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <core/debug.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>

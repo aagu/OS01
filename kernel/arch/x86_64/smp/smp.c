@@ -3,7 +3,7 @@
 #include <arch/smp.h>
 #include <errno.h>
 #include <percpu/percpu.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <intr/ipi.h>
 #include <sched/task.h>
 #include <sched/resource.h>
@@ -11,7 +11,8 @@
 #include <arch/x86_64/tss.h>
 #include <arch/irq.h>
 #include <arch/x86_64/gate.h>
-#include <arch/msr.h>
+#include <arch/x86_64/msr.h>
+#include <arch/x86_64/segment.h>
 #include <sched/accounting.h>
 #include <core/debug.h>
 #include <core/panic.h>

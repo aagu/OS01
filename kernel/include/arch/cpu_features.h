@@ -12,7 +12,7 @@
  * ID_AA64* system registers).
  *
  * Unlike <arch/features.h> (compile-time OS01 subsystem gates) and
- * <arch/cpuid.h> (raw x86 CPUID instruction wrapper), this facade reports
+ * <arch/x86_64/cpuid.h> (raw x86 CPUID instruction wrapper), this facade reports
  * runtime-probed hardware CPU features uniformly across architectures.
  */
 

@@ -5,6 +5,9 @@
 #include <arch/x86_64/regs.h>
 #include <arch/x86_64/tss.h>
 
+/* Install x86_64 IDT entries (syscall, exceptions, IRQs). */
+void sys_vector_install(void);
+
 struct desc_struct
 {
 	unsigned char x[8];

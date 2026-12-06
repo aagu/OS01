@@ -13,7 +13,7 @@
  */
 
 #include <arch/rtc.h>        // arch_rtc_read / arch_rtc_write
-#include <arch/io.h>         // arch_inb / arch_outb (port I/O)
+#include <arch/x86_64/port_io.h>         // arch_inb / arch_outb (port I/O)
 #include <arch/irq.h>        // arch_local_irq_save / arch_local_irq_restore
 #include <driver/rtc.h>      // datetime_t
 

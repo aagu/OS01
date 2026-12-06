@@ -30,7 +30,7 @@
 #include <stddef.h>         // NULL
 
 #include <driver/i8042.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <arch/cpu.h>        // arch_cpu_pause
 #include <arch/spinlock.h>
 

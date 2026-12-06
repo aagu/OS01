@@ -1,21 +1,10 @@
-#ifndef _ARCH_SEGMENT_H
-#define _ARCH_SEGMENT_H
+#ifndef _ARCH_X86_64_SEGMENT_H
+#define _ARCH_X86_64_SEGMENT_H
 
-#ifdef __x86_64__
 #define ARCH_KERNEL_CS  0x08
 #define ARCH_KERNEL_DS  0x10
 #define ARCH_USER_CS    0x2B
 #define ARCH_USER_DS    0x33
-#elif defined(__aarch64__)
-
-// aarch64 has no segmentation — all selectors are 0
-#define ARCH_KERNEL_CS 0
-#define ARCH_KERNEL_DS 0
-#define ARCH_USER_CS   0
-#define ARCH_USER_DS   0
-#else
-#error "Unknown architecture"
-#endif
 
 // Legacy aliases for existing code that uses bare names
 #ifndef KERNEL_CS
@@ -31,4 +20,4 @@
 #define USER_DS    ARCH_USER_DS
 #endif
 
-#endif
+#endif /* _ARCH_X86_64_SEGMENT_H */

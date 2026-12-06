@@ -16,8 +16,8 @@
 #include <arch/x86_64/regs.h>     // IA32_EFER, etc. (unused here but kept
                                           //   for consistency with the rest of the
                                           //   x86_64 arch layer)
-#include <intr/apic.h>                  // apic_available, ioapic_available, get_ioapic_controller
-#include <intr/pic.h>                   // get_pic_controller
+#include <arch/x86_64/apic.h>                  // apic_available, ioapic_available, get_ioapic_controller
+#include <arch/x86_64/pic.h>                   // get_pic_controller
 #include <intr/interrupt.h>             // hw_int_controller_t
 #include <arch/x86_64/intr_vectors.h>
 #include <arch/x86_64/irq_route.h>       // x86_irq_route_*

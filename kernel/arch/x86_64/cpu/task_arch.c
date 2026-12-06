@@ -16,6 +16,7 @@
  */
 
 #include <sched/task.h>
+#include <arch/x86_64/segment.h>
 #include <sched/internal.h>
 #include <fs/file.h>
 #include <arch/x86_64/regs.h>

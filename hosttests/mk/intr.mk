@@ -670,11 +670,11 @@ $(TEST_BLD)/test_x86_intr_probe.elf: $(TEST_BLD)/test_x86_intr_probe.o
 	$(HOST_CC) -o $@ $^
 
 # LAPIC NMI
-$(TEST_BLD)/lapic_nmi_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/nmi.c $(TESTS_DIR)/kernel/include/intr/apic.h $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/acpi.c
+$(TEST_BLD)/lapic_nmi_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/nmi.c $(TESTS_DIR)/kernel/include/arch/x86_64/apic.h $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/acpi.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-function -ffunction-sections -fdata-sections $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_lapic_nmi.o: $(TEST_CASES)/test_lapic_nmi.c $(TESTS_DIR)/kernel/include/intr/apic.h
+$(TEST_BLD)/test_lapic_nmi.o: $(TEST_CASES)/test_lapic_nmi.c $(TESTS_DIR)/kernel/include/arch/x86_64/apic.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-function -ffunction-sections -fdata-sections $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 

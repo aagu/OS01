@@ -1,7 +1,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <arch/x86_64/cpuid.h>   // cpuid()
-#include <intr/apic.h>                 // lapic_timer_start / lapic_timer_set_premeasured
+#include <arch/x86_64/apic.h>                 // lapic_timer_start / lapic_timer_set_premeasured
 #include <intr/interrupt.h>     // irq_mask / irq_unmask (PIT/LAPIC handoff)
 #include <arch/irq.h>
 #include <arch/x86_64/rtc.h>     // rtc_pie_calibrate (x86_64 platform glue)

@@ -129,7 +129,7 @@ $(TEST_BLD)/x86_cpu_features_production.o: $(TESTS_DIR)/kernel/arch/x86_64/cpu/f
 		$(TESTS_DIR)/kernel/include/arch/cpu_features.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/cpu_features.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/cpuid.h
+		$(TESTS_DIR)/kernel/include/arch/x86_64/cpuid.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 

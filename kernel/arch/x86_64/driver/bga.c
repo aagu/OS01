@@ -13,7 +13,7 @@
 #include <core/printk.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>

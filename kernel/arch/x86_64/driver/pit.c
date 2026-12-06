@@ -1,10 +1,10 @@
 #include <driver/pit.h>
 #include <time/timer.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <intr/interrupt.h>
 #include <arch/irq.h>
 #include <stddef.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <kernel.h>
 #include <time/clockevent.h>  // tick_handler()
 #include <driver/uart.h>

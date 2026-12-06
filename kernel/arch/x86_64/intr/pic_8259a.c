@@ -1,6 +1,6 @@
-#include <intr/pic.h>
+#include <arch/x86_64/pic.h>
 #include <log/log.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <kernel.h>
 #include <arch/irq.h>
 #include <arch/thread.h>
@@ -144,7 +144,7 @@ bool pic_irq_unmasked(unsigned isa_irq)
     }
 }
 
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <subsys/subsys.h>
 // Register this driver into the platform's subsystem table. The
 // _register function is collected by arch_register_subsys() at boot via

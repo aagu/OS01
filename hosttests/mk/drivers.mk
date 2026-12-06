@@ -4,13 +4,13 @@
 
 # PS/2 Mouse & Keyboard over i8042
 I8042_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
-    -D_ARCH_IO_H -D_ARCH_SPINLOCK_H -D_ARCH_CPU_H \
+    -D_ARCH_IO_H -D_ARCH_X86_64_PORT_IO_H -D_ARCH_SPINLOCK_H -D_ARCH_CPU_H \
     -include $(TEST_MOCK)/i8042_test_runtime.h
 
 KBD_SHADOW_INC := -I$(TEST_MOCK)/kbd_include
 KBD_HOST_CFLAGS := $(HOST_CFLAGS) $(KBD_SHADOW_INC) $(KERNEL_INC) \
     $(LIBC_INC) -I$(TEST_INC) \
-    -DOS01_HOST_TEST -D_ARCH_IO_H -D_ARCH_SPINLOCK_H -D_ARCH_CPU_H \
+    -DOS01_HOST_TEST -D_ARCH_IO_H -D_ARCH_X86_64_PORT_IO_H -D_ARCH_SPINLOCK_H -D_ARCH_CPU_H \
     -include $(TEST_MOCK)/i8042_test_runtime.h
 
 $(TEST_BLD)/i8042_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/i8042.c \

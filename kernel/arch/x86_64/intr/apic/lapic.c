@@ -1,14 +1,14 @@
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
 #include <memory/vmm.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <core/debug.h>
-#include <arch/msr.h>
-#include <arch/cpuid.h>
+#include <arch/x86_64/msr.h>
+#include <arch/x86_64/cpuid.h>
 #include <arch/x86_64/gate.h>
 #include <arch/irq.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <arch/thread.h>
 #include <errno.h>
 #include <stdint.h>

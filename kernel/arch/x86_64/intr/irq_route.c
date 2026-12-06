@@ -1,7 +1,7 @@
 #include <arch/x86_64/irq_route.h>
 #include <arch/x86_64/intr_vectors.h>
 #include <arch/irq.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <errno.h>
 #include <string.h>
 

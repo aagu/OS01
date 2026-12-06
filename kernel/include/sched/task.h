@@ -9,7 +9,6 @@
 #include <arch/context.h>   // facade: per-arch thread_t + current/switch ops
                             // (also defines STACK_SIZE)
 #include <arch/thread.h>
-#include <arch/segment.h>
 #include <fs/file.h>
 #include <uapi/time.h>
 #include <rbtree.h>

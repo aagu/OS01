@@ -6,7 +6,7 @@
 #include <driver/uart_ns16550.h>
 #include <intr/interrupt.h>
 #include <log/log.h>
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <arch/irq.h>
 #include <subsys/subsys.h>
 #include <stddef.h>

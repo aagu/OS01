@@ -6,7 +6,7 @@
 #include <errno.h>
 #include <setjmp.h>
 #include <intr/interrupt.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <arch/irq.h>
 #include <arch/x86_64/irq_route.h>
 #include <subsys/subsys.h>

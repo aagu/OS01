@@ -55,13 +55,13 @@
                                       write_serial                       */
 #include <arch/cpu.h>              /* arch_cpu_enable_nx, arch_cpu_halt  */
 #include <arch/thread.h>           /* arch_task_init_early               */
-#include <arch/gate.h>             /* sys_vector_install                 */
+#include <arch/x86_64/gate.h>             /* sys_vector_install                 */
 #include <intr/interrupt.h>        /* irq_install                        */
 #include <arch/x86_64/spinlock.h>   /* spin_init                          */
 #include <arch/subsys.h>           /* arch_boot_rsdp, arch_register_subsys*/
 #include <subsys/subsys.h>         /* subsys_init_phase                  */
 #include <arch/x86_64/platform/boot_irq.h>  /* BOOT-2 context/runtime  */
-#include <intr/apic.h>             /* lapic_timer_calibrate (BOOT-2)     */
+#include <arch/x86_64/apic.h>             /* lapic_timer_calibrate (BOOT-2)     */
 #include <arch/x86_64/smp_boot.h> /* x86_64_boot_percpu (BOOT-2 early)  */
 #include <percpu/percpu.h>
 #include <device/boot.h>

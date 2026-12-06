@@ -2,7 +2,7 @@
 #ifdef OS01_SELFTEST
 #include <selftest/x86_intr.h>
 #endif
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <percpu/percpu.h>
 #include <core/debug.h>
 #include <memory/vmm.h>

@@ -7,7 +7,7 @@
 // 边界：第 1 步 4 次 RDSEED 1 次失败即**全部退到第 2 步**，
 //       禁止"3 RDSEED + 1 RDRAND"拼凑 STRONG（spec §4.1）。
 #include <arch/random.h>
-#include <arch/cpuid.h>
+#include <arch/x86_64/cpuid.h>
 #include <arch/x86_64/random.h>   // 当前空 header，未来可能再补 CPUID 缓存声明
 #include <string.h>
 

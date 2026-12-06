@@ -2,8 +2,8 @@
 #include <percpu/percpu.h>
 #include <subsys/subsys.h>
 #include <device/boot.h>
-#include <intr/apic.h>
-#include <intr/pic.h>
+#include <arch/x86_64/apic.h>
+#include <arch/x86_64/pic.h>
 #include <driver/pit.h>
 #include <sched/accounting.h>
 #include <arch/irq.h>

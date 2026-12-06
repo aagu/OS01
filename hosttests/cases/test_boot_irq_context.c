@@ -32,7 +32,7 @@ void register_softirq(int32_t nr, void (*action)(void *), void *data);
 void set_softirq_status(uint64_t status);
 void do_softirq(void);
 #include <core/bootinfo.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <arch/x86_64/irq_route.h>
 #include <arch/x86_64/platform/boot_irq.h>
 

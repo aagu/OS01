@@ -37,7 +37,7 @@ void x86_handle_page_fault(pt_regs_t *r, uint64_t e, uint64_t a) { __builtin_tra
 
 #include <arch/irq.h>
 #include <intr/interrupt.h>
-#include <intr/pic.h>
+#include <arch/x86_64/pic.h>
 #include <intr/vector_dispatch.h>
 extern void generic_intr_dispatch(pt_regs_t *, uint64_t);
 void ipi_init(void);

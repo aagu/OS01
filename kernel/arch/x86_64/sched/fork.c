@@ -5,7 +5,7 @@
 #include <arch/cpu.h>
 #include <arch/spinlock.h>
 #include <arch/irq.h>
-#include <arch/segment.h>
+#include <arch/x86_64/segment.h>
 #include <arch/mmu.h>
 #include <core/debug.h>
 #include <core/panic.h>

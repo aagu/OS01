@@ -4,7 +4,7 @@
 #include <arch/irq.h>
 #include <core/printk.h>
 #include <driver/serial.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <memory/slab.h>
 #include <sched/task.h>
 #include <arch/x86_64/user_layout.h>

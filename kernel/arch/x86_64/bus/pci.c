@@ -9,7 +9,7 @@
 #include <arch/x86_64/vmm.h>
 
 #ifndef OS01_HOST_TEST
-#include <arch/io.h>
+#include <arch/x86_64/port_io.h>
 #include <arch/spinlock.h>
 #include <memory/memory.h>   // Phy_To_Virt
 #include <memory/pmm.h>      // PAGE_2M_MASK

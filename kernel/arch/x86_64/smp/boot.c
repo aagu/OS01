@@ -34,7 +34,7 @@
 #include <percpu/percpu.h>
 #include <core/panic.h>
 #include <arch/x86_64/tss.h>
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 #include <intr/ipi.h>         /* IPI_VECTOR_TLB */
 #include <driver/serial.h>
 #include <core/printk.h>

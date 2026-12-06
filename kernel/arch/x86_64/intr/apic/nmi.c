@@ -1,4 +1,4 @@
-#include <intr/apic.h>
+#include <arch/x86_64/apic.h>
 
 // MADT type 4 selects each processor's NMI input (ACPI 6.5 5.2.12.7).
 // Unspecified pins remain masked; conforming flags mean active-high/edge.
