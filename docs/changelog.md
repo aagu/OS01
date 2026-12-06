@@ -5,6 +5,8 @@
 
 ## 2026-12-06
 
+- fix(ci): **修复 aarch64 镜像产物改名后的 CI 接线**（随并发会话的 `0199d477` / `c2b58552` 一并进入 master）：统一镜像布局后 aarch64 产物由 `aarch64-uefi.img` 改名为 `disk.img`，但 `.github/workflows/ci.yml` 仍指向旧路径，`aarch64 checks` 的 manifest 步骤报 "image file not found"；同时 aarch64 与 x86_64 两个产物同名 `disk.img`，扁平解包会互相覆盖导致 x86_64 校验失败。修法：manifest 步骤指向新路径；`master images` 把 aarch64 产物解包到 `build/aarch64-clang/image/` 专用目录，并从该目录校验与发布，避免与工作区根目录的 x86_64 `disk.img` 冲突。
+
 - build(ci,test): **场景目录规则门禁前移到本地——`make check-scenarios`、`regen-test-catalog` 生成后自动校验、CI 独立快检步骤**：
   - **问题**：`config/test-scenarios.json` 是全仓库唯一纯手写、无生成器的规则文件。新增宿主测试后规则集可能不完整（悬空场景引用 / 新用例没有 `host` 层场景认领），而唯一执行点都在 CI 的 `framework regression` job 里的两个模块——提交后约 13 分钟才红，且失败信息指向框架回归而不是"少写了一条 JSON 规则"。同类修复在历史里反复出现（`4904f424` / `c0f369f8` / `2fbae369`）。
   - **实现**：`qemutests/scenario_catalog.py` 新增 `validate_host_mapping()`，把"每个 `host` 层测试目录条目必须被一条 `host` 层场景认领"提炼为共享校验函数；`qemutests/test_scenario_catalog.py` 改为复用该实现并补正负单测。

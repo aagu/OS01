@@ -546,7 +546,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: aarch64-uefi-image
-          path: .
+          # The artifact root is the least common ancestor of the
+          # uploaded paths, so the aarch64 files arrive FLAT.  Extract
+          # them into their own build/aarch64-clang/image/ directory:
+          # the aarch64 product is named disk.img too (the unified
+          # image layout), and a flat extraction would overwrite the
+          # x86_64 disk.img that lives in the workspace root.
+          path: build/aarch64-clang/image
 
       - name: Verify reused CI image artifacts
         run: |
@@ -556,14 +562,13 @@ jobs:
             --expected-commit "${{ github.sha }}" \
             --expected-profile x86_64-clang \
             --expected-variant normal
-          # upload-artifact sets the artifact root to the least common
-          # ancestor of the paths: both aarch64 files live under
-          # build/aarch64-clang/image/, so download-artifact extracts them
-          # FLAT into the workspace root (unlike the x86_64 artifact,
-          # whose root-level disk.img keeps the deep manifest path).
+          # The x86_64 artifact keeps its root-level disk.img, so its
+          # manifest stays at the deep path; the aarch64 artifact is
+          # extracted into build/aarch64-clang/image/ (see the download
+          # step) so its disk.img cannot collide with the x86_64 one.
           python3 qemutests/ci_artifact.py verify \
-            --manifest aarch64-uefi.img.manifest.json \
-            --image aarch64-uefi.img \
+            --manifest build/aarch64-clang/image/disk.img.manifest.json \
+            --image build/aarch64-clang/image/disk.img \
             --expected-commit "${{ github.sha }}" \
             --expected-profile aarch64-clang \
             --expected-variant normal
@@ -575,7 +580,7 @@ jobs:
           path: |
             disk.img
             build/x86_64-clang/image/disk.img.manifest.json
-            aarch64-uefi.img
-            aarch64-uefi.img.manifest.json
+            build/aarch64-clang/image/disk.img
+            build/aarch64-clang/image/disk.img.manifest.json
           if-no-files-found: error
           retention-days: 30
