@@ -266,10 +266,10 @@ jobs:
       - name: Generate aarch64 UEFI image manifest
         run: |
           python3 qemutests/ci_artifact.py create \
-            --image build/aarch64-clang/image/aarch64-uefi.img \
+            --image build/aarch64-clang/image/disk.img \
             --profile aarch64-clang \
             --variant normal \
-            --output build/aarch64-clang/image/aarch64-uefi.img.manifest.json \
+            --output build/aarch64-clang/image/disk.img.manifest.json \
             --commit "${{ github.sha }}"
 
       - name: Upload verified aarch64 UEFI image
@@ -277,8 +277,8 @@ jobs:
         with:
           name: aarch64-uefi-image
           path: |
-            build/aarch64-clang/image/aarch64-uefi.img
-            build/aarch64-clang/image/aarch64-uefi.img.manifest.json
+            build/aarch64-clang/image/disk.img
+            build/aarch64-clang/image/disk.img.manifest.json
           if-no-files-found: error
           retention-days: 7
 
