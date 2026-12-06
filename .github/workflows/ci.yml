@@ -261,7 +261,7 @@ jobs:
           dtc --version
 
       - name: Build aarch64 UEFI image
-        run: make -j"$(nproc)" CC="clang -target aarch64-none-elf" LD="ld.lld -m aarch64elf" AR=llvm-ar PROFILE=aarch64-clang aarch64-uefi
+        run: make -j"$(nproc)" CC="clang -target aarch64-none-elf" LD="ld.lld -m aarch64elf" AR=llvm-ar PROFILE=aarch64-clang image
 
       - name: Generate aarch64 UEFI image manifest
         run: |
@@ -434,7 +434,7 @@ jobs:
           done
           echo "== aarch64 MODE=no-ack (injected image) =="
           make PROFILE=aarch64-clang clean
-          make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 aarch64-uefi || exit 1
+          make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 image || exit 1
           make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 test-aarch64 MODE=no-ack || exit 1
           make PROFILE=aarch64-clang clean
 
