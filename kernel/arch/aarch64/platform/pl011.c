@@ -37,23 +37,39 @@ static struct uart_port      s_a64_console_port = {
     .tx_lock   = { 1 },
     .rx_lock   = { 1 },
 };
-static bool s_a64_port_registered;
+static bool     s_a64_port_registered;
+/* Cached in high-half .bss during early boot while TTBR0 still maps
+ * .boot.data; post-TTBR0 runtime (IRQ handlers, poll ticks, userspace
+ * console writes) MUST NOT dereference low-VA .boot.data symbols. */
+static bool     s_a64_boot_cached;
+static bool     s_a64_fw_configured;
+static uint64_t s_a64_early_pa;
+
+static inline void console_cache_boot_handoff(bool force)
+{
+    if (!s_a64_boot_cached || force) {
+        s_a64_early_pa      = aarch64_boot_early_console_pa();
+        s_a64_fw_configured = aarch64_boot_console_firmware_configured();
+        s_a64_boot_cached   = true;
+    }
+}
 
 static inline volatile void *console_mmio_base(void)
 {
     uint64_t pa = dtb_pl011_base();
     if (!pa)
-        pa = aarch64_boot_early_console_pa();
+        pa = s_a64_early_pa;
     if (!pa)
         return NULL;
     return (volatile void *)(ARCH_PAGE_OFFSET + pa);
 }
 
-static struct uart_port *console_port_refresh(void)
+static struct uart_port *console_port_refresh(bool force_boot_read)
 {
+    console_cache_boot_handoff(force_boot_read);
     s_a64_console_port.mmio_base = console_mmio_base();
     s_a64_console_port.clock_hz  = dtb_pl011_clock();
-    if (aarch64_boot_console_firmware_configured())
+    if (s_a64_fw_configured)
         s_a64_console_port.flags |= UART_F_FW_CONFIGURED;
     else
         s_a64_console_port.flags &= ~UART_F_FW_CONFIGURED;
@@ -68,7 +84,7 @@ static struct uart_port *console_port_refresh(void)
 
 struct uart_port *aarch64_console_uart_port(void)
 {
-    return console_port_refresh();
+    return console_port_refresh(false);
 }
 
 void aarch64_uart_select_from_handoff(const struct boot_context *bootctx)
@@ -94,7 +110,7 @@ void aarch64_uart_select_from_handoff(const struct boot_context *bootctx)
     s_a64_console_port.priv      = priv;
     s_a64_console_port.baud_rate = PL011_BAUD_RATE;
     s_a64_console_port.flags     = UART_F_CONSOLE | UART_F_CRLF_ON_LF;
-    (void)console_port_refresh();
+    (void)console_port_refresh(true);
 }
 
 bool aarch64_uart_is_geni(void)
@@ -107,6 +123,9 @@ void aarch64_geni_uart_test_reset(void)
 {
     uart_geni_priv_reset(&s_a64_geni_priv);
     s_a64_port_registered = false;
+    s_a64_boot_cached     = false;
+    s_a64_fw_configured   = false;
+    s_a64_early_pa        = 0;
 }
 #endif
 
@@ -114,14 +133,14 @@ void aarch64_geni_uart_test_reset(void)
 
 void pl011_init(void)
 {
-    struct uart_port *port = console_port_refresh();
+    struct uart_port *port = console_port_refresh(true);
     if (port->ops && port->ops->init)
         port->ops->init(port);
 }
 
 uint32_t pl011_dr_read(void)
 {
-    struct uart_port *port = console_port_refresh();
+    struct uart_port *port = console_port_refresh(false);
     if (!port->ops || !port->ops->rx_getc)
         return 0U;
     int ch = port->ops->rx_getc(port);
@@ -130,21 +149,21 @@ uint32_t pl011_dr_read(void)
 
 void pl011_irq_rx_enable(void)
 {
-    struct uart_port *port = console_port_refresh();
+    struct uart_port *port = console_port_refresh(false);
     if (port->ops && port->ops->irq_rx_enable)
         (void)port->ops->irq_rx_enable(port, 0U);
 }
 
 void pl011_clear_ints(void)
 {
-    struct uart_port *port = console_port_refresh();
+    struct uart_port *port = console_port_refresh(false);
     if (port->ops && port->ops->irq_clear)
         port->ops->irq_clear(port);
 }
 
 void pl011_putc(char c)
 {
-    struct uart_port *port = console_port_refresh();
+    struct uart_port *port = console_port_refresh(false);
     serial_core_putc_unlocked(port, c);
 }
 
