@@ -57,9 +57,6 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>              // free — file_alloc uses calloc, not kmalloc
-#ifdef __x86_64__
-#include <arch/x86_64/uaccess.h>
-#endif
 
 // ── The input device ops ─────────────────────────────────────
 // The keyboard / mouse device ops live in kernel/driver/{keyboard,mouse}.c,
@@ -473,34 +470,19 @@ static int gfx_ioctl_present(file_t *f, gfx_present_req_t *ureq,
         return -ENOMEM;
     }
 
-    int rc;
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-    os01_jmp_buf jb;
-    void **old_jmp = current->fault_jmp;
-    void (*old_cb)(void *) = current->fault_cleanup;
-    void *old_arg = current->fault_cleanup_arg;
-    current->fault_jmp = (void **)jb;
-    current->fault_cleanup = NULL;
-    current->fault_cleanup_arg = NULL;
-
-    if (__builtin_setjmp((void **)jb) == 0) {
-#endif
-        rc = 0;
+    int rc = 0;
+    struct uaccess_fault_state uf;
+    uaccess_fault_begin(uf) {
         for (uint32_t row = 0; row < v_h; row++) {
             uint64_t row_addr = kreq.pixels + (uint64_t)row * (uint64_t)kreq.stride;
 #ifdef OS01_TEST_GFX_PRESENT_AB
             uint64_t before_copy = probe ? arch_clocksource_read_ns() : 0;
 #endif
-#if defined(__x86_64__) && !defined(OS01_HOST_TEST)
-            __builtin_memcpy(row_buf, (const void *)(uintptr_t)row_addr,
-                             (size_t)kreq.stride);
-#else
-            if (copy_from_user_ft(row_buf, (const void *)(uintptr_t)row_addr,
-                                  (size_t)kreq.stride) < 0) {
+            if (uaccess_copy_from_user_fast(row_buf, (const void *)(uintptr_t)row_addr,
+                                            (size_t)kreq.stride) < 0) {
                 rc = -EFAULT;
                 break;
             }
-#endif
             int wrc;
 #ifdef OS01_TEST_GFX_PRESENT_AB
             if (probe) {
@@ -518,15 +500,10 @@ static int gfx_ioctl_present(file_t *f, gfx_present_req_t *ureq,
                 wrc = fb_write_row_leased(&lease, v_x, v_y + row, row_buf, kreq.stride);
             if (wrc < 0) { rc = wrc; break; }
         }
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
     } else {
         rc = -EFAULT;
     }
-
-    current->fault_jmp = old_jmp;
-    current->fault_cleanup = old_cb;
-    current->fault_cleanup_arg = old_arg;
-#endif
+    uaccess_fault_end(uf);
 
     kfree(row_buf);
     fb_writer_end(&lease);
@@ -671,38 +648,20 @@ static int gfx_ioctl_present_rect(file_t *f, gfx_present_rect_req_t *ureq)
     volatile uint64_t prefix_bytes_this_attempt = 0;
 
     int rc = 0;
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-    // Arm the fault context ONCE for the whole loop.  The prefix
-    // counter is volatile so the longjmp side still sees a valid
-    // store (longjmp is a control-flow transfer, not a memory
-    // barrier, and the optimiser must not elide the prefix count).
-    os01_jmp_buf jb;
-    void **old_jmp = current->fault_jmp;
-    void (*old_cb)(void *) = current->fault_cleanup;
-    void *old_arg = current->fault_cleanup_arg;
-    current->fault_jmp = (void **)jb;
-    current->fault_cleanup = NULL;
-    current->fault_cleanup_arg = NULL;
-
-    if (__builtin_setjmp((void **)jb) == 0) {
-#endif
+    struct uaccess_fault_state uf;
+    uaccess_fault_begin(uf) {
         for (uint32_t i = 0; i < kreq.h; i++) {
             uint64_t row_addr = kreq.pixels +
                                 ((uint64_t)kreq.y + (uint64_t)i) *
                                 (uint64_t)kreq.stride +
                                 (uint64_t)kreq.x * 4u;
-#if defined(__x86_64__) && !defined(OS01_HOST_TEST)
-            __builtin_memcpy(row_buf, (const void *)(uintptr_t)row_addr,
-                             (size_t)row_bytes);
-#else
-            if (copy_from_user_ft(row_buf, (const void *)(uintptr_t)row_addr,
-                                  (size_t)row_bytes) < 0) {
+            if (uaccess_copy_from_user_fast(row_buf, (const void *)(uintptr_t)row_addr,
+                                            (size_t)row_bytes) < 0) {
                 atomic_add_u64(&g_present_stats.prefix_bytes_to_fold,
                               prefix_bytes_this_attempt);
                 rc = -EFAULT;
                 break;
             }
-#endif
             int wrc = fb_write_row_leased(&lease,
                                           v_x + kreq.x,
                                           v_y + kreq.y + i,
@@ -710,7 +669,6 @@ static int gfx_ioctl_present_rect(file_t *f, gfx_present_rect_req_t *ureq)
             if (wrc < 0) { rc = wrc; break; }
             prefix_bytes_this_attempt += (uint64_t)row_bytes;
         }
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
     } else {
         /* Longjmp from inline-memcpy fault.  Spec §5: early rows
          * may have become visible; we count the SUCCESSFUL rows
@@ -720,11 +678,7 @@ static int gfx_ioctl_present_rect(file_t *f, gfx_present_rect_req_t *ureq)
                       prefix_bytes_this_attempt);
         rc = -EFAULT;
     }
-
-    current->fault_jmp = old_jmp;
-    current->fault_cleanup = old_cb;
-    current->fault_cleanup_arg = old_arg;
-#endif
+    uaccess_fault_end(uf);
 
     kfree(row_buf);
     fb_writer_end(&lease);
@@ -934,19 +888,8 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     volatile uint32_t completed = 0;
 
     int rc = 0;
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-    // Arm the fault context ONCE for the whole batch.  The volatile
-    // counters survive the longjmp (see gfx_ioctl_present_rect).
-    os01_jmp_buf jb;
-    void **old_jmp = current->fault_jmp;
-    void (*old_cb)(void *) = current->fault_cleanup;
-    void *old_arg = current->fault_cleanup_arg;
-    current->fault_jmp = (void **)jb;
-    current->fault_cleanup = NULL;
-    current->fault_cleanup_arg = NULL;
-
-    if (__builtin_setjmp((void **)jb) == 0) {
-#endif
+    struct uaccess_fault_state uf;
+    uaccess_fault_begin(uf) {
         for (uint32_t i = 0; i < kreq.count; i++) {
             const gfx_rect_t *r = &krects[i];
             uint32_t row_bytes = r->w * 4u;
@@ -955,17 +898,14 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
                                     ((uint64_t)r->y + (uint64_t)row) *
                                     (uint64_t)kreq.stride +
                                     (uint64_t)r->x * 4u;
-#if defined(__x86_64__) && !defined(OS01_HOST_TEST)
-                __builtin_memcpy(row_buf, (const void *)(uintptr_t)row_addr,
-                                 (size_t)row_bytes);
-#else
-                if (copy_from_user_ft(row_buf,
-                                      (const void *)(uintptr_t)row_addr,
-                                      (size_t)row_bytes) < 0) {
+                if (uaccess_copy_from_user_fast(row_buf,
+                                                (const void *)(uintptr_t)row_addr,
+                                                (size_t)row_bytes) < 0) {
+                    atomic_add_u64(&g_present_stats.prefix_bytes_to_fold,
+                                  prefix_bytes_this_attempt);
                     rc = -EFAULT;
                     break;
                 }
-#endif
                 int wrc = fb_write_row_leased(&lease,
                                               v_x + r->x,
                                               v_y + r->y + row,
@@ -976,7 +916,6 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
             if (rc < 0) break;
             completed++;
         }
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
     } else {
         /* Longjmp from an inline-memcpy fault: the failing rect's
          * partial rows may be visible (counted in the prefix), rects
@@ -985,11 +924,7 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
                       prefix_bytes_this_attempt);
         rc = -EFAULT;
     }
-
-    current->fault_jmp = old_jmp;
-    current->fault_cleanup = old_cb;
-    current->fault_cleanup_arg = old_arg;
-#endif
+    uaccess_fault_end(uf);
 
     kfree(row_buf);
     kfree(krects);

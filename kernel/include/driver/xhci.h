@@ -587,7 +587,6 @@ static inline void xhci_write64(volatile void *addr, uint64_t val)
 
 /* PCI Driver Callbacks & Public APIs */
 int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id);
-int xhci_pci_probe_aarch64(struct pci_device *pdev);
 void xhci_remove(struct pci_device *pdev);
 int xhci_parse_capabilities(struct xhci_controller *ctrl);
 int xhci_claim_legacy(struct xhci_controller *c);

@@ -802,6 +802,11 @@ int arch_pci_msix_map(const struct pci_device *pdev, uint64_t table_phys, void *
     return aarch64_pci_map_mmio(pdev->domain, table_phys, 16ULL, out_virt);
 }
 
+bool arch_pci_device_ready(const struct pci_device *pdev)
+{
+    return aarch64_pcie_xhci_bar0_ready(pdev);
+}
+
 void arch_pci_msix_unmap(const struct pci_device *pdev, void *virt)
 {
     (void)pdev;

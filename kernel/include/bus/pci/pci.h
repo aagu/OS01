@@ -95,6 +95,9 @@ int pci_bar_window(const struct pci_device *pdev, unsigned int index, enum pci_b
                    uint64_t offset, uint64_t length, uint64_t *physical);
 int pci_iomap_range(const struct pci_device *pdev, unsigned int index,
                     uint64_t offset, uint64_t length, void **out_virt);
+int pci_map_bar_mmio(const struct pci_device *pdev, unsigned int index,
+                     uint64_t min_size, uint64_t *phys_out,
+                     void **virt_out, uint64_t *len_out);
 int pci_config_read32(struct pci_device *pdev, uint16_t offset, uint32_t *out);
 int pci_config_write32(struct pci_device *pdev, uint16_t offset, uint32_t value);
 int pci_set_bus_master(struct pci_device *pdev, bool enabled);

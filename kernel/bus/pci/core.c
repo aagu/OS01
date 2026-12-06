@@ -770,6 +770,71 @@ int pci_iomap_range(const struct pci_device *pdev, unsigned int index,
     return 0;
 }
 
+__attribute__((weak))
+bool arch_pci_device_ready(const struct pci_device *pdev)
+{
+    (void)pdev;
+    return true;
+}
+
+int pci_map_bar_mmio(const struct pci_device *pdev, unsigned int index,
+                     uint64_t min_size, uint64_t *phys_out,
+                     void **virt_out, uint64_t *len_out)
+{
+    if (!pdev || !virt_out || min_size == 0 || index >= 6) {
+        return -EINVAL;
+    }
+    *virt_out = NULL;
+    if (phys_out) {
+        *phys_out = 0;
+    }
+    if (len_out) {
+        *len_out = 0;
+    }
+
+    const struct pci_bar *bar = &pdev->bars[index];
+    if (!bar->valid ||
+        (bar->kind != PCI_BAR_MMIO32 && bar->kind != PCI_BAR_MMIO64)) {
+        return -EINVAL;
+    }
+
+    uint64_t mmio_phys = bar->address;
+    if (bar->size > 0) {
+        int rc = pci_bar_window(pdev, index, bar->kind, 0, min_size, &mmio_phys);
+        if (rc != 0) {
+            return rc;
+        }
+    }
+
+    const struct pci_backend *backend = arch_pci_backend();
+    if (!backend) {
+        return BUS_UNAVAILABLE;
+    }
+
+    void *va = NULL;
+    if (backend->map_mmio) {
+        int rc = backend->map_mmio(pdev->domain, mmio_phys, min_size, &va);
+        if (rc != 0) {
+            return rc;
+        }
+    } else {
+#ifdef OS01_HOST_TEST
+        va = (void *)(uintptr_t)mmio_phys;
+#else
+        return -ENOTSUP;
+#endif
+    }
+
+    if (phys_out) {
+        *phys_out = mmio_phys;
+    }
+    *virt_out = va;
+    if (len_out) {
+        *len_out = (bar->size >= min_size) ? bar->size : min_size;
+    }
+    return 0;
+}
+
 static inline uint16_t pci_config_limit(const struct pci_backend *backend)
 {
     return (backend && backend->max_config_offset > 252U &&

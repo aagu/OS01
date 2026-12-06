@@ -410,19 +410,19 @@ static void test_aarch64_pci_probe_safety(void)
     *(uint32_t *)(s_mock_mmio + 0x20 + XHCI_OP_USBCMD) = XHCI_CMD_RS;
     *(uint32_t *)(s_mock_mmio + 0x20 + XHCI_OP_USBSTS) = 0;
     s_inject_hch_hang = true;
-    assert_eq(DEVICE_UNSAFE, xhci_pci_probe_aarch64(&pdev));
+    assert_eq(DEVICE_UNSAFE, xhci_probe(&pdev, &xhci_pci_driver.id_table[0]));
     assert_eq(0U, s_mock_cmd_sts & 0x04U);
     assert_true(s_cmd_write_count > 0);
 
     /* Start timeout with HCH=1 (controller never started) -> -ETIMEDOUT, BME off */
     init_mmio();
     s_inject_run_hang = true;
-    assert_eq(-ETIMEDOUT, xhci_pci_probe_aarch64(&pdev));
+    assert_eq(-ETIMEDOUT, xhci_probe(&pdev, &xhci_pci_driver.id_table[0]));
     assert_eq(0U, s_mock_cmd_sts & 0x04U);
 
     /* Healthy start, then runaway during BOT probe */
     init_mmio();
-    assert_eq(0, xhci_pci_probe_aarch64(&pdev));
+    assert_eq(0, xhci_probe(&pdev, &xhci_pci_driver.id_table[0]));
     assert_true((s_mock_cmd_sts & 0x04U) != 0);
     struct xhci_controller *ctrl = (struct xhci_controller *)pdev.driver_data;
     assert_true(ctrl != NULL);

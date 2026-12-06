@@ -467,7 +467,7 @@ virtio-mmio 块设备驱动，通过架构门面 `kernel/include/arch/virtio_mmi
 > 真机取证见 [aarch64-usb-boot-qualification.md](aarch64-usb-boot-qualification.md) 与 [../testing/aarch64-rp1-irq.md](../testing/aarch64-rp1-irq.md)。
 
 **xHCI 控制器核心跨架构共用**：控制器核心、PCI 前端与 DMA 抽象均已上移到架构中立目录——
-`kernel/driver/xhci.c`（核心）、`kernel/driver/xhci_pci.c`（PCI 前端，`xhci_pci_probe_aarch64()` 派发）、
+`kernel/driver/xhci.c`（核心）、`kernel/driver/xhci_pci.c`（PCI 前端，统一 `xhci_probe()` 派发）、
 `kernel/driver/xhci_dma.c`（DMA 描述符环）；aarch64 侧再补
 `kernel/arch/aarch64/driver/rp1_xhci.c`（RP1 DWC3 接管）与 `kernel/arch/aarch64/driver/xhci_dma.c`。
 

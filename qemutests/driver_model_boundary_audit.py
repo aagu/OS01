@@ -102,6 +102,13 @@ def _rules() -> list[dict]:
             "allow_paths": (),
         },
         {
+            "name": "neutral_driver_arch_leak",
+            "description": "Architecture #ifdef or arch/* include in cleaned neutral drivers (ABS-S1)",
+            "pattern": re.compile(r"(__x86_64__|__aarch64__|arch/x86_64/|arch/aarch64/)"),
+            "in_paths": ("kernel/driver/gfx.c", "kernel/driver/xhci_pci.c"),
+            "allow_paths": (),
+        },
+        {
             "name": "ahci_port_num_in_block",
             "description": "Generic block layer references AHCI port_num",
             "pattern": re.compile(r"\bport_num\b"),
