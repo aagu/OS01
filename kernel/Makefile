@@ -125,148 +125,138 @@ ifeq ($(KERNEL_KASAN),1)
 SAN_RUNTIME_FNO_SANITIZE += -fno-sanitize=kernel-address
 endif
 
+# ── Shared arch-neutral kernel C sources (composed by capability) ──────
+OS01_ENABLE_USERSPACE := 1
 ifeq ($(ARCH),aarch64)
-KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
-                   memory/slab.c memory/tlb.c memory/mm.c memory/aslr.c \
-                   memory/vm_area.c memory/shared_backing.c \
-                   memory/user_resident.c memory/user_vm_range.c \
-                   memory/user_vm_fault.c memory/user_vm_cow.c \
-                   memory/user_vm_heap.c memory/user_stack.c memory/user_stack_build.c \
-                   percpu/percpu.c \
-                   lib/cpumask.c \
-                   time/clocksource.c time/tick.c time/timer.c \
-                   time/itimer.c time/timekeeping.c \
-                   driver/rtc.c \
-                   driver/serial_core.c \
-                   driver/uart_ns16550.c \
-                   driver/uart_pl011.c \
-                   driver/uart_geni.c \
-                   intr/softirq.c \
-                   sched/core.c sched/boot.c sched/kthread.c sched/fork.c sched/exec.c sched/exit.c sched/task_mm.c sched/diag.c \
-                   sched/context_return.c \
-                   sched/wait.c sched/signal.c \
-                   sched/identity.c sched/resource.c \
-                   sched/fair.c sched/balance.c \
-                   sched/accounting.c \
-                   intr/dispatch.c intr/bad_event.c \
-                   sync/futex.c \
-                   syscall/dispatch.c syscall/sys_native.c \
-                   syscall/sys_mm.c \
-                   core/stack_chk.c \
-                   core/printk.c \
-                   core/panic.c core/boot_contract.c \
-                   core/boot_failure.c \
-                   core/trace_symbols.c \
-                   core/trace.c \
-                   core/main.c \
-                   core/smp.c \
-                   driver/logo.c \
-                   driver/arch_fb_write.c \
-                   driver/fb.c \
-                   driver/fb_state.c \
-                   driver/bga.c \
-                   driver/gfx.c \
-                   driver/input_ps2.c \
-                   driver/input_route.c \
-                   driver/keyboard.c \
-                   driver/mouse.c \
-                   driver/virtio_blk.c \
-                   driver/virtio_mmio.c \
-                   driver/ahci.c \
-                   driver/ahci_lifecycle.c \
-                   driver/xhci.c \
-                   driver/xhci_pci.c \
-                   driver/xhci_dma.c \
-                   driver/xhci_hub.c \
-                   driver/xhci_hid_desc.c \
-                   driver/xhci_hid.c \
-                   driver/usb_hid_report.c \
-                   driver/xhci_msc.c \
-                   driver/usb_msc.c \
-                   driver/usb_msc_bot.c \
-                   driver/usb_devfs.c \
-                   subsys/subsys.c \
-                   random/random.c \
-                   ../libc/random/chacha20.c \
-                   ../runtime/builtins/udivti3.c \
-                   ../shared/src/acpi_parse.c \
-                   selftest/selftest.c \
-                   selftest/result.c \
-                   selftest/test_slab_selftest.c \
-                   selftest/test_arch_atomic_u64.c \
-                   selftest/test_aarch64_rndr_encoding.c \
-                   selftest/test_aarch64_page_table_selftest.c \
-                   selftest/test_aarch64_el0.c \
-                   selftest/test_aarch64_user_mm.c \
-                   selftest/test_aarch64_page_table_multicore.c \
-                   selftest/test_aarch64_scheduler.c \
-                   selftest/test_exec_retire.c \
-                   selftest/aarch64_sched_observer.c \
-                   selftest/test_aarch64_ap_scheduler.c \
-                   selftest/test_aarch64_ap_wake.c \
-                   selftest/test_aarch64_vfs.c \
-                   selftest/test_aarch64_sched_tick.c \
-                   ../libc/list/list.c ../libc/rbtree/rbtree.c \
-                   fs/elf_layout.c fs/elf_pie.c fs/elf_load.c
-# VFS gate (2026-11-18): the arch-neutral fs stack + tty core + block layer
-# link into the aarch64 product kernel (OS01_HAS_VFS=1).  devfs.c moved here
-# from arch/x86_64/fs/ (its x86 references are now arch facades).  console.c
-# stays x86-only (framebuffer VT100 blit); aarch64 console output is the
-# PL011 backend in arch/aarch64/platform/console.c.  init/ (kernel_start_
-# userspace) stays out while OS01_HAS_USERSPACE is 0; net/ (lwIP) follows the
-# OS01_HAS_NET gate below (product 1, selftest 0), and
-# sys_proc/sys_resource/sys_time/sys_misc stay hidden behind
-# OS01_SYSCALL_A64_SUBSET while sys_net follows OS01_HAS_NET.
-KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
-                   fs/file.c fs/fat.c fs/ext2.c fs/tmpfs.c \
-                   fs/procfs.c fs/procfs_fmt.c fs/procfs_snap.c \
-                   fs/gpt.c fs/poll.c fs/select.c \
-                   tty/tty.c tty/canon.c tty/console.c tty/boot.c tty/pty.c \
-                   block/blockdev.c block/bcache.c \
-                   sync/wait.c sync/mutex.c sync/rwlock.c \
-                   sync/completion.c sync/seqlock.c \
-                   sched/boot_stdio.c \
-                   syscall/sys_fs.c syscall/sys_time.c \
-                   syscall/sys_proc.c syscall/sys_resource.c \
-                   syscall/sys_misc.c \
-                   arch/thermal.c \
-                   device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \
-                   bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
-                   bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c \
-                   bus/platform/core.c bus/usb/core.c bus/virtio/core.c
-# 网络构建（roadmap P2「aarch64 网络栈接入」1A）：产品内核纳入 lwIP 栈、
-# socket syscall 实现与 tcpip 唤醒用的 mbox 原语。  ARCH_ENABLE_LWIP 由
-# arch/aarch64/make.config 按 KERNEL_SELFTEST 取值，自测变体保持关闭网络。
-# 显式列举（aarch64 源表不用 wildcard）；1B 的 MMIO 网卡驱动
-# （driver/virtio_net_mmio.c）随本块门控，x86 的 PCI 网卡驱动
-# （arch/x86_64/driver/virtio-net.c、e1000）在 x86 架构源表里。任务 2 起产品内核的
-# OS01_HAS_NET 与本块同门（见下方 ALL_CFLAGS 的 aarch64 分支）。
-ifneq ($(ARCH_ENABLE_LWIP),0)
-KERNEL_C_SOURCES += net/device.c net/lwip.c net/lwip_sys_arch.c net/net.c \
-                   net/socket.c net/sys_arch.c \
-                   ipc/mbox.c syscall/sys_net.c \
-                   driver/virtio_net_mmio.c
-endif
-# Userspace gate (2026-11-19): kernel_start_userspace (boot-5
-# orchestration) links into the aarch64 product kernel now that the
-# userland build chain and the VFS-backed spawn exist.  Both arches now
-# share arch-neutral tty/console.c (console_sink router: serial + fb).
-# The selftest variants compile with OS01_HAS_USERSPACE=0 and keep the
-# legacy handoff boot path — init/ is not part of their kernel.
 ifneq ($(strip $(KERNEL_SELFTEST)),)
-else
-KERNEL_C_SOURCES += init/userspace.c init/services.c
+OS01_ENABLE_USERSPACE := 0
 endif
+endif
+
+NEUTRAL_KERNEL_C_SOURCES := \
+    memory/pmm.c memory/pmm_boot.c \
+    memory/slab.c memory/tlb.c memory/mm.c memory/aslr.c \
+    memory/vm_area.c memory/shared_backing.c \
+    memory/user_resident.c memory/user_vm_range.c \
+    memory/user_vm_fault.c memory/user_vm_cow.c \
+    memory/user_vm_heap.c memory/user_stack.c memory/user_stack_build.c \
+    percpu/percpu.c \
+    lib/cpumask.c \
+    time/clocksource.c time/tick.c time/timer.c \
+    time/itimer.c time/timekeeping.c \
+    driver/rtc.c \
+    driver/serial_core.c \
+    driver/uart_ns16550.c \
+    driver/uart_pl011.c \
+    driver/uart_geni.c \
+    intr/softirq.c \
+    sched/core.c sched/boot.c sched/boot_stdio.c sched/kthread.c \
+    sched/fork.c sched/exec.c sched/exit.c sched/task_mm.c sched/diag.c \
+    sched/context_return.c \
+    sched/wait.c sched/signal.c \
+    sched/identity.c sched/resource.c \
+    sched/fair.c sched/balance.c \
+    sched/accounting.c \
+    intr/dispatch.c intr/bad_event.c \
+    sync/futex.c sync/wait.c sync/mutex.c sync/rwlock.c \
+    sync/completion.c sync/seqlock.c \
+    syscall/dispatch.c syscall/sys_native.c \
+    syscall/sys_mm.c syscall/sys_fs.c syscall/sys_time.c \
+    syscall/sys_proc.c syscall/sys_resource.c \
+    syscall/sys_misc.c \
+    core/stack_chk.c \
+    core/printk.c \
+    core/panic.c core/boot_contract.c \
+    core/boot_failure.c \
+    core/trace_symbols.c \
+    core/trace.c \
+    core/main.c \
+    core/smp.c \
+    driver/logo.c \
+    driver/arch_fb_write.c \
+    driver/fb.c \
+    driver/fb_state.c \
+    driver/bga.c \
+    driver/gfx.c \
+    driver/input_ps2.c \
+    driver/input_route.c \
+    driver/keyboard.c \
+    driver/mouse.c \
+    driver/virtio_blk.c \
+    driver/virtio_mmio.c \
+    driver/ahci.c \
+    driver/ahci_lifecycle.c \
+    driver/xhci.c \
+    driver/xhci_pci.c \
+    driver/xhci_dma.c \
+    driver/xhci_hub.c \
+    driver/xhci_hid_desc.c \
+    driver/xhci_hid.c \
+    driver/usb_hid_report.c \
+    driver/xhci_msc.c \
+    driver/usb_msc.c \
+    driver/usb_msc_bot.c \
+    driver/usb_devfs.c \
+    subsys/subsys.c \
+    random/random.c \
+    arch/thermal.c \
+    ../libc/random/chacha20.c \
+    ../runtime/builtins/udivti3.c \
+    fs/elf_layout.c fs/elf_pie.c fs/elf_load.c \
+    fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
+    fs/file.c fs/fat.c fs/ext2.c fs/tmpfs.c \
+    fs/procfs.c fs/procfs_fmt.c fs/procfs_snap.c \
+    fs/gpt.c fs/poll.c fs/select.c \
+    tty/tty.c tty/canon.c tty/console.c tty/boot.c tty/pty.c \
+    block/blockdev.c block/bcache.c \
+    device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \
+    bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
+    bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c \
+    bus/platform/core.c bus/usb/core.c bus/virtio/core.c \
+    selftest/selftest.c selftest/result.c \
+    selftest/test_slab_selftest.c selftest/test_arch_atomic_u64.c \
+    selftest/test_exec_retire.c \
+    $(KERNEL_TEST_FAULT_C_SOURCES) \
+    $(KERNEL_FB_TEST_C_SOURCES)
+
+ifneq ($(ARCH_ENABLE_LWIP),0)
+NEUTRAL_KERNEL_C_SOURCES += \
+    net/device.c net/lwip.c net/lwip_sys_arch.c net/net.c \
+    net/socket.c net/sys_arch.c \
+    ipc/mbox.c syscall/sys_net.c \
+    driver/virtio_net_mmio.c
+endif
+
+ifneq ($(OS01_ENABLE_USERSPACE),0)
+NEUTRAL_KERNEL_C_SOURCES += init/userspace.c init/services.c
+endif
+
+KERNEL_C_SOURCES := $(NEUTRAL_KERNEL_C_SOURCES)
+
+ifeq ($(ARCH),aarch64)
+KERNEL_C_SOURCES += \
+    ../shared/src/acpi_parse.c \
+    ../libc/list/list.c ../libc/rbtree/rbtree.c \
+    selftest/test_aarch64_rndr_encoding.c \
+    selftest/test_aarch64_page_table_selftest.c \
+    selftest/test_aarch64_el0.c \
+    selftest/test_aarch64_user_mm.c \
+    selftest/test_aarch64_page_table_multicore.c \
+    selftest/test_aarch64_scheduler.c \
+    selftest/aarch64_sched_observer.c \
+    selftest/test_aarch64_ap_scheduler.c \
+    selftest/test_aarch64_ap_wake.c \
+    selftest/test_aarch64_vfs.c \
+    selftest/test_aarch64_sched_tick.c
 ifeq ($(AARCH64_EL0_TEST),1)
-# The M4 user-task and formal SVC/uaccess acceptance cases and their
-# static fixture images exist only in the EL0 test variant.
-KERNEL_C_SOURCES += selftest/test_aarch64_user_task.c
-KERNEL_C_SOURCES += selftest/test_aarch64_user_svc_uaccess.c
-KERNEL_C_SOURCES += selftest/test_aarch64_user_vm.c
-KERNEL_C_SOURCES += selftest/test_aarch64_user_fork_cow.c
-KERNEL_C_SOURCES += selftest/test_aarch64_user_waitpid.c
-KERNEL_C_SOURCES += selftest/test_aarch64_user_exec.c
-KERNEL_C_SOURCES += selftest/test_aarch64_user_signal.c
+KERNEL_C_SOURCES += \
+    selftest/test_aarch64_user_task.c \
+    selftest/test_aarch64_user_svc_uaccess.c \
+    selftest/test_aarch64_user_vm.c \
+    selftest/test_aarch64_user_fork_cow.c \
+    selftest/test_aarch64_user_waitpid.c \
+    selftest/test_aarch64_user_exec.c \
+    selftest/test_aarch64_user_signal.c
 endif
 ifneq ($(strip $(AARCH64_USER_RUNTIME_TEST)),)
 KERNEL_C_SOURCES += selftest/test_aarch64_user_runtime.c
@@ -274,71 +264,41 @@ ifeq ($(AARCH64_USER_RUNTIME_TEST),migration)
 KERNEL_C_SOURCES += selftest/test_aarch64_user_migration.c
 endif
 endif
-# fs/elf_layout.c is shared ELF-layout validation: the M4 production
-# user-image constructor links it in every aarch64 build (normal and
-# AARCH64_EL0_TEST alike), so it is NOT gated on the EL0 test variant.
-# NOTE: boot/shootdown_probe.c (M3.5 Task 25) is picked up by the
-# ARCH_C_SOURCES wildcard of arch/aarch64/boot/ below.
-# intr/dispatch.c is the arch-neutral common dispatcher (intr-dispatch
-# phase 1, Task 3): the strong aarch64 backends live in
-# arch/aarch64/intr/dispatch.c, collected by the wildcard below.
 else
-# intr/dispatch.c is the arch-neutral common dispatcher (intr-dispatch
-# phase 1, Task 4): the strong x86_64 backends live in
-# arch/x86_64/intr/dispatch.c, collected by the ARCHDIR wildcard below,
-# so the common source links into the x86 product build with no
-# exclusion.  The legacy per-vector handler table lives in
-# intr/vector_dispatch.c and is collected here with the rest of intr/.
-KERNEL_C_SOURCES := \
-    $(wildcard core/*.c) \
-    $(wildcard syscall/*.c) \
+KERNEL_C_SOURCES += \
+    core/kallsyms.c \
+    log/log.c \
+    memory/dump.c \
+    sched/arch_kernel_thread_entry.c \
+    driver/mouse_proto.c \
+    intr/arch_irq_hooks.c intr/irq.c intr/vector_dispatch.c \
     $(wildcard syscall/compat/*.c) \
-    $(wildcard random/*.c) \
-    $(wildcard log/*.c) \
-    $(wildcard net/*.c) \
-    $(wildcard memory/*.c) \
-    $(wildcard fs/*.c) \
-    $(wildcard sched/*.c) \
-    $(wildcard sync/*.c) \
-    $(wildcard init/*.c) \
-    $(filter-out driver/fb_test.c,$(wildcard driver/*.c)) \
-    $(wildcard ipc/*.c) \
-    $(wildcard tty/*.c) \
-    $(wildcard intr/*.c) \
-    $(wildcard block/*.c) \
-    $(wildcard time/*.c) \
-    $(wildcard percpu/*.c) \
-    $(wildcard lib/*.c) \
-    $(filter-out selftest/arch10_capacity_fixture.c \
-                 selftest/boot_contract_fixture.c \
-                 selftest/boot_failure_fixture.c \
-                 selftest/boot_services_fixture.c \
-                 selftest/boot_irq_time_fixture.c \
-                 selftest/test_kernel_sanitizers.c \
-                 selftest/test_aarch64_user_migration.c,$(wildcard selftest/*.c)) \
-    $(wildcard subsys/*.c) \
-    $(filter-out device/test_fault.c,$(wildcard device/*.c)) \
-    $(wildcard bus/pci/*.c) \
-    $(wildcard bus/platform/*.c) \
-    $(wildcard bus/usb/*.c) \
-    $(wildcard bus/virtio/*.c) \
-    $(KERNEL_TEST_FAULT_C_SOURCES) \
-    $(KERNEL_FB_TEST_C_SOURCES) \
-    ../libc/random/chacha20.c \
-    ../runtime/builtins/udivti3.c
-
-# Platform devices are selected by arch/<arch>/make.config.  x86-only
-# hardware drivers (serial, pit, virtio-net, e1000, bga, i8042, ps2_kbd,
-# ps2_mouse) live in arch/x86_64/driver/ and are auto-discovered there.
-# driver/input_ps2.c, driver/input_route.c, driver/keyboard.c and
-# driver/mouse.c are architecture-neutral input consumers.
-KERNEL_C_SOURCES += $(ARCH_PLATFORM_C_SOURCES)
-# Monitor plan Task 4: arch-neutral thermal facade (weak defaults + the
-# per-CPU sample cache procfs/thermal reads).  Listed EXPLICITLY, never
-# via a wildcard: kernel/arch/*.c is NOT covered by the ARCHDIR wildcard
-# below (it only matches arch/x86_64/...).  The source compiles on any
-# arch (no x86 headers); aarch64 can adopt it when it gains a consumer.
-KERNEL_C_SOURCES += arch/thermal.c
+    selftest/boot_late.c \
+    selftest/symlink_selftest.c \
+    selftest/test_aslr_mmap.c \
+    selftest/test_at_random.c \
+    selftest/test_at_random_strong_only.c \
+    selftest/test_bcache.c \
+    selftest/test_canary_single_source.c \
+    selftest/test_deep_copy_argv.c \
+    selftest/test_dynamic_smp.c \
+    selftest/test_entropy_quality.c \
+    selftest/test_fd_refcount.c \
+    selftest/test_kthread_self_reap.c \
+    selftest/test_msr_safe.c \
+    selftest/test_mutex.c \
+    selftest/test_pgrp_signal.c \
+    selftest/test_sched_accounting.c \
+    selftest/test_sched_boot_probe.c \
+    selftest/test_sync.c \
+    selftest/test_thermal_affinity.c \
+    selftest/test_thermal_decode.c \
+    selftest/test_timer.c \
+    selftest/test_tty_vintr.c \
+    selftest/test_uaccess.c \
+    selftest/test_x86_fork_lifecycle.c \
+    selftest/test_x86_intr.c \
+    $(ARCH_PLATFORM_C_SOURCES)
 ifeq ($(CAPACITY_TEST),1)
 KERNEL_C_SOURCES += selftest/arch10_capacity_fixture.c
 endif
