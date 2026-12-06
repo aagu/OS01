@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 1 | [ARCH-9 二期统一驱动模型](#架构治理与统一驱动模型arch-9-二期--udm)（UDM-1/2/3 ✅；剩余 UDM-4 热插拔与电源管理） |
+| **P2** | 架构治理 / 扩展性 | 0 | —（串口/TTY 微重构与 ARCH-9 二期 UDM-1..4 全部闭环） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -60,14 +60,6 @@
 | **非 BSP CPU 强制 `enable-method=psci`** | 平台边界 | ⚠️ **有意不支持**（非待修 bug）——DTB 解析在「多于一个非 psci CPU」或「唯一非 psci CPU 不是 BSP」时返回 `-3` FATAL；全树**无 spin-table 实现**。如需支持须新写 AP 启动路径。RPi5 走 PSCI 不触发该门 | [`arch.md`](arch.md) |
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
-
-### 架构治理与统一驱动模型（ARCH-9 二期 / UDM）
-
-设计底账：[`串口/TTY 微重构与 UDM 设计`](superpowers/specs/2026-12-05-serial-tty-driver-model-design.md) · [`分期实施计划`](superpowers/plans/2026-12-05-serial-tty-driver-model.md) · [`driver/driver.md`](driver/driver.md#arch-9-驱动模型pci-总线--pci_driver--net_device--块层解耦)
-
-| 阶段 / 任务 | 状态 | 剩余范围与目标 | 依赖 |
-|---|---|---|---|
-| **UDM-4 动态热插拔与电源管理** | 规划中 | 基于 `device_quarantine` 演进引用计数 + `remove()` 安全拔出（USB 外设热拔出 fd 优雅降级）；沿设备树调度 `suspend()`/`resume()` 衔接 ACPI S3 | UDM-3 ✅ |
 
 ## 🖥 P3 GUI
 
@@ -173,6 +165,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **UDM-4 动态热插拔与电源管理**（新增 `kernel/include/device/pm.h` + `kernel/device/pm.c`：`device_open_acquire`/`release` 活跃句柄计数与热拔出 `-ENODEV` 优雅降级、`device_hot_unplug()` 自底向上子树安全拔出并保留隔离保护、`device_pm_suspend_all`/`resume_all` 自底向上挂起（失败自动自顶向下回滚）与自顶向下恢复衔接 ACPI S3；新增 `test_udm_hotplug_pm` 宿主单测） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#udm-4-动态热插拔与设备树电源管理2026-12-06) |
 | **UDM-3 设备类与自动发布**（规范 `tty`/`block`/`net`/`input`/`display` 五大设备类，由类核心统一延迟/即时发布 `/dev` 节点；新增 Inspect 风格只读设备树与根设备诊断快照 `device_inspect_format()` 并暴露 `/proc/devices`；新增 `test_udm_class_inspect` 宿主单测） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#udm-3-五大设备类devfs-自动发布与-inspect-诊断快照2026-12-06) |
 | **UDM-2 多总线并网**（`pci_bus_type` 迁入 `kernel/bus/pci/bus.c` 并填充 BAR 资源表，`device/boot.c` 彻底去 PCI 硬编码；新增架构中立 `platform`（DTB `compatible` + ACPI `_HID`）、`usb`（VID/PID + Interface Class/SubClass/Protocol）、`virtio`（统一 MMIO/PCI `virtio_transport_ops`）三总线及 `test_udm_buses` 宿主单测） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#udm-2-多总线并网pci--platform--usb--virtio2026-12-06) |
 | **UDM-1 核心对象与资源模型**（新增 `kernel/include/device/resource.h` 统一 MMIO/PIO/IRQ/DMA 资源；扩展 `struct device` 支持父子设备树、原子引用计数、`release`/隔离保护与内联资源表；抽象 `struct bus_type` / `struct device_driver` / `struct device_class` 与多总线 `device_boot_init()` 协调器；新增 `test_udm_core` 宿主单测） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#arch-9-驱动模型pci-总线--pci_driver--net_device--块层解耦) |

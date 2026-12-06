@@ -330,6 +330,12 @@ $(TEST_BLD)/test_udm_core.o: $(TEST_CASES)/test_udm_core.c
 $(TEST_BLD)/test_udm_core.elf: $(TEST_BLD)/test_udm_core.o $(LINK_GROUP_udm-core)
 	$(HOST_CC) $(LINK_LDFLAGS_udm-core) -o $@ $^
 
+$(TEST_BLD)/test_udm_hotplug_pm.o: $(TEST_CASES)/test_udm_hotplug_pm.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-hotplug-pm)),$(LINK_CFLAGS_udm-hotplug-pm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_udm_hotplug_pm.elf: $(TEST_BLD)/test_udm_hotplug_pm.o $(LINK_GROUP_udm-hotplug-pm)
+	$(HOST_CC) $(LINK_LDFLAGS_udm-hotplug-pm) -o $@ $^
+
 $(TEST_BLD)/test_uefi_boot_config.o: $(TEST_CASES)/test_uefi_boot_config.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_uefi-boot-config)),$(LINK_CFLAGS_uefi-boot-config),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

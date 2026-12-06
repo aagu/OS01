@@ -26,6 +26,13 @@ enum device_state {
     DEV_FAILED,
 };
 
+enum device_power_state {
+    DEV_PM_ACTIVE = 0,
+    DEV_PM_SUSPENDING,
+    DEV_PM_SUSPENDED,
+    DEV_PM_RESUMING,
+};
+
 struct device {
     uint64_t id;
     char name[64];
@@ -53,6 +60,12 @@ struct device {
     struct resource resources[DEVICE_MAX_RESOURCES];
     uint32_t num_resources;
     bool registered;
+
+    /* UDM-4: hot-unplug graceful degradation & power management state */
+    bool removing;
+    uint32_t active_users;
+    enum device_power_state pm_state;
+    int pm_last_error;
 };
 
 struct device_driver {

@@ -919,3 +919,20 @@ LINK_GROUP_udm-class-inspect := \
 .PHONY: test-udm-class-inspect
 test-udm-class-inspect: $(TEST_BLD)/test_udm_class_inspect.elf
 	$<
+
+# UDM-4: Dynamic hot-unplug & device-tree power management
+$(TEST_BLD)/device_pm_production.o: $(TESTS_DIR)/kernel/device/pm.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_udm-hotplug-pm = $(BOOT_HOST_CFLAGS)
+LINK_GROUP_udm-hotplug-pm := \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_inspect_production.o \
+    $(TEST_BLD)/device_pm_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-udm-hotplug-pm
+test-udm-hotplug-pm: $(TEST_BLD)/test_udm_hotplug_pm.elf
+	$<

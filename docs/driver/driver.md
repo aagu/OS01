@@ -90,6 +90,13 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **五大标准设备类（`kernel/include/device/class.h` + `kernel/device/class.c`）**：预注册 `tty`、`block`、`net`、`input`、`display` 五个类；驱动通过 `device_class_bind_node()` 声明相对 `/dev` 路径与字符/块设备操作表，在 `devfs` 就绪前自动暂存、就绪后由 `device_class_publish_all()` 幂等发布，就绪后的新注册设备即时发布，注销时自动清理。
 * **Inspect 风格只读诊断快照（`kernel/include/device/inspect.h` + `kernel/device/inspect.c` + `/proc/devices`）**：`device_inspect_format()` 以零堆分配、有界缓冲区按层级输出 `Version: 1`、总线/设备状态汇总、`root_diag`（记录根设备发现/挂载阶段、来源、候选数、选中磁盘/分区与最近错误）及完整父子设备树、资源表与已发布 `/dev` 路径；同时通过 `kernel/fs/procfs.c` 暴露只读 `/proc/devices` 节点。
 
+### UDM-4 动态热插拔与设备树电源管理（2026-12-06）
+
+在 UDM-1..3 底座上补齐安全热拔出与 ACPI S3 电源管理调度（`kernel/include/device/pm.h` + `kernel/device/pm.c`）：
+
+* **安全热拔出与 fd 优雅降级**：`device_open_acquire()` / `device_open_release()` 维护原子 `active_users` 并叠加结构引用计数；`device_hot_unplug()` 立即置位 `removing`（后续打开/访问返回 `-ENODEV`）、自底向上递归卸载子设备树并调用 `remove()` 与类清理，设备对象保持存活直至所有已打开句柄关闭才触发 `release()`；被 `device_quarantine()` 隔离的设备继续抑制 `release()`。
+* **设备树电源管理（ACPI S3 衔接）**：`device_pm_suspend_tree()` / `device_pm_suspend_all()` 严格自底向上（子先于父）调度 `driver->suspend()`，任意节点失败立即按逆序（自顶向下）自动回滚恢复已挂起节点；`device_pm_resume_tree()` / `device_pm_resume_all()` 严格自顶向下（父先于子）调度 `driver->resume()`；挂起态设备拒绝新打开（`-EAGAIN`），并同步导出至 `/proc/devices`（`pm=`、`opens=`、`removing`）。
+
 ### 审计
 
 `qemutests/driver_model_boundary_audit.py` 静态扫描生产源，禁用以下模式：

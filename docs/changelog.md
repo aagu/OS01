@@ -5,6 +5,11 @@
 
 ## 2026-12-06
 
+- feat(device,pm): **UDM-4 动态热插拔与电源管理闭环——安全子树热拔出、活跃句柄优雅降级与设备树 `suspend`/`resume` 调度（ARCH-9 二期 UDM-1..4 全部收官）**：
+  - **热拔出与优雅降级**：扩展 `struct device` 新增 `removing`、`active_users`、`pm_state`（`DEV_PM_ACTIVE`/`SUSPENDING`/`SUSPENDED`/`RESUMING`）与 `pm_last_error`；新增 `kernel/include/device/pm.h` 与 `kernel/device/pm.c`，提供 `device_open_acquire()` / `device_open_release()` / `device_is_accessible()` 与自底向上递归 `device_hot_unplug()`（新打开立返 `-ENODEV`，延迟 `release()` 至最后一个活跃句柄关闭，隔离设备继续抑制释放）。
+  - **设备树电源管理**：实现自底向上 `device_pm_suspend_tree()` / `device_pm_suspend_all()`（静态 BSS 回滚日志满足 512 B 栈帧约束，任意驱动挂起失败自动自顶向下回滚恢复）与自顶向下 `device_pm_resume_tree()` / `device_pm_resume_all()`（衔接 ACPI S3）；`kernel/device/inspect.c` 同步输出 `pm=`、`opens=` 与 `removing` 状态。
+  - **测试与验证**：新增 `hosttests/cases/test_udm_hotplug_pm.c`（场景 `drivers.udm.hotplug_pm`，链接组 `udm-hotplug-pm`），覆盖双句柄热拔出优雅降级、USB Hub 子树自底向上拔出、隔离抑制释放、自底向上挂起 / 自顶向下恢复顺序及挂起失败自动回滚；`test_udm_hotplug_pm` / `test_udm_class_inspect` / `test_udm_buses` / `test_udm_core` / `test_device_boot` 5/5 PASS；`scenario_catalog.py --check`（452 条场景）、CI 框架单测 33/33、`check-test-catalog`、`driver_model_boundary_audit.py`、`audit_libc_api.py --audit` 与双架构（x86_64 + aarch64 三平台）内核编译全绿。
+
 - feat(device,procfs): **UDM-3 设备类与自动发布闭环——五大设备类核心、统一 `devfs` 延迟/即时发布与 `/proc/devices` Inspect 诊断快照**（roadmap P2「架构治理与统一驱动模型」第三片）：
   - **五大设备类与统一发布**：新增 `kernel/include/device/class.h` 与 `kernel/device/class.c`，预注册 `tty`/`block`/`net`/`input`/`display` 五大标准设备类；提供 `device_class_bind_node()` 与 `device_class_publish_all()`，拒绝前导 `/` 非法路径，支持 `devfs` 就绪前延迟暂存与就绪后即时/幂等发布，并在 `device_boot_init()` 自动初始化。
   - **只读设备树与根设备诊断快照**：新增 `kernel/include/device/inspect.h` 与 `kernel/device/inspect.c`，提供 `device_inspect_set_root_diag()` 与有界零堆分配格式化器 `device_inspect_format()`（输出层级设备树、总线/类/驱动/状态/引用计数、资源表、已发布 `/dev` 路径与 `root_diag`）；`kernel/fs/procfs.c` 新增 `PROCFS_TYPE_DEVICES`（`/proc/devices`）暴露只读快照。

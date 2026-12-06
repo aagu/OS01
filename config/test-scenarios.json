@@ -11363,6 +11363,34 @@
         "action": "unique",
         "reason": "Primary host unit test covering UDM-3 five device classes, unified devfs auto-publishing, and read-only Inspect diagnostic snapshot"
       }
+    },
+    {
+      "id": "drivers.udm.hotplug_pm",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_udm_hotplug_pm.elf",
+      "assertions": [
+        "device_hot_unplug marks the device removing, invokes remove(), degrades new opens to -ENODEV, and defers release() until all active_users call device_open_release()",
+        "recursive subtree hot-unplug tears down child devices strictly before their parent while preserving quarantine release suppression",
+        "device_pm_suspend_all suspends children strictly before parents, device_pm_resume_all resumes parents strictly before children, and suspend failures roll back previously suspended devices top-down"
+      ],
+      "failure_modes": [
+        "hot-unplug frees a device with open handles or allows new opens on a removing device",
+        "parent device is removed before its children or quarantine fails to suppress release()",
+        "suspend/resume violates tree ordering or leaves the tree half-suspended after a driver suspend failure"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_udm_hotplug_pm.c",
+        "selector": "test_udm_hotplug_pm",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering UDM-4 dynamic hot-unplug graceful degradation and device-tree suspend/resume with rollback"
+      }
     }
   ]
 }

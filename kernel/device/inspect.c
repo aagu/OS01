@@ -54,6 +54,17 @@ void device_inspect_reset_for_test(void)
 }
 #endif
 
+static const char *pm_state_name(enum device_power_state st)
+{
+    switch (st) {
+    case DEV_PM_ACTIVE:     return "active";
+    case DEV_PM_SUSPENDING: return "suspending";
+    case DEV_PM_SUSPENDED:  return "suspended";
+    case DEV_PM_RESUMING:   return "resuming";
+    default:                return "unknown";
+    }
+}
+
 static const char *state_name(enum device_state st)
 {
     switch (st) {
@@ -146,15 +157,18 @@ static void format_device_subtree(struct fmt_buf *fb, struct device *dev,
 
     fb_indent(fb, depth);
     snprintf(line, sizeof(line),
-             "dev id=%lu name=%s bus=%s class=%s driver=%s state=%s err=%d refs=%u%s%s%s",
+             "dev id=%lu name=%s bus=%s class=%s driver=%s state=%s pm=%s err=%d refs=%u opens=%u%s%s%s%s",
              (unsigned long)dev->id,
              dev->name[0] ? dev->name : "(unnamed)",
              (dev->bus && dev->bus->name) ? dev->bus->name : "none",
              (dev->dev_class && dev->dev_class->name) ? dev->dev_class->name : "none",
              (dev->driver && dev->driver->name) ? dev->driver->name : "none",
              state_name(dev->state),
+             pm_state_name(dev->pm_state),
              dev->last_error,
              device_refcount(dev),
+             __atomic_load_n(&dev->active_users, __ATOMIC_ACQUIRE),
+             dev->removing ? " removing" : "",
              dev->quarantined ? " quarantined" : "",
              (cnode && cnode->published) ? " devfs=/dev/" : "",
              (cnode && cnode->published) ? cnode->devfs_path : "");

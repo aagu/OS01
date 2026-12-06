@@ -5956,6 +5956,19 @@
       "source": "hosttests/cases/test_udm_core.c"
     },
     {
+      "id": "test_udm_hotplug_pm",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.udm.hotplug_pm"
+      ],
+      "link": "udm-hotplug-pm",
+      "source": "hosttests/cases/test_udm_hotplug_pm.c"
+    },
+    {
       "id": "test_uefi_boot_config",
       "layer": "host",
       "subsystem": "boot",
