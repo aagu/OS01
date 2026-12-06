@@ -11,11 +11,16 @@
  * registry mutations and traversals with a dedicated spinlock.
  */
 #include <device/device.h>
+#include <device/pm.h>
+#include <arch/spinlock.h>
 #include <errno.h>
 #include <string.h>
 
+static spinlock_T s_registry_lock = { .lock = 1UL };
 static uint64_t s_next_device_id = 1;
+static uint64_t s_next_reg_seq = 1;
 static bool s_device_core_initialized = false;
+static bool s_lifecycle_busy = false;
 
 static struct bus_type *s_buses[DEVICE_MAX_BUSES];
 static unsigned int s_bus_count = 0;
@@ -55,8 +60,11 @@ int device_core_init(void)
 #ifdef OS01_HOST_TEST
 void device_core_reset_for_test(void)
 {
+    spin_init(&s_registry_lock);
     s_device_core_initialized = false;
+    s_lifecycle_busy = false;
     s_next_device_id = 1;
+    s_next_reg_seq = 1;
     memset(s_buses, 0, sizeof(s_buses));
     s_bus_count = 0;
     memset(s_devices, 0, sizeof(s_devices));
@@ -68,18 +76,63 @@ void device_core_reset_for_test(void)
 }
 #endif
 
+uint64_t device_registry_lock_irqsave(void)
+{
+    return spin_lock_irqsave(&s_registry_lock);
+}
+
+void device_registry_unlock_irqrestore(uint64_t flags)
+{
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+}
+
+unsigned int device_registry_roots_locked(struct device **out, unsigned int max_out)
+{
+    if (!out || max_out == 0) {
+        return 0;
+    }
+    unsigned int n = 0;
+    for (unsigned int i = 0; i < s_device_count && n < max_out; i++) {
+        if (s_devices[i] && s_devices[i]->parent == NULL) {
+            out[n++] = s_devices[i];
+        }
+    }
+    return n;
+}
+
+int device_lifecycle_try_begin(void)
+{
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    if (s_lifecycle_busy) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return -EBUSY;
+    }
+    s_lifecycle_busy = true;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+    return 0;
+}
+
+void device_lifecycle_end(void)
+{
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    s_lifecycle_busy = false;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+}
+
 void device_quarantine(struct device *dev, void *retained_owner)
 {
     if (!dev) {
         return;
     }
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
     dev->quarantined = true;
     dev->retained_owner = retained_owner;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
 }
 
 uint64_t device_alloc_id(void)
 {
-    return s_next_device_id++;
+    return __atomic_fetch_add(&s_next_device_id, 1ULL, __ATOMIC_RELAXED);
 }
 
 /* ── Device lifecycle, topology & reference counting ─────────────────── */
@@ -155,21 +208,22 @@ int device_register(struct device *dev)
     if (!dev) {
         return -EINVAL;
     }
+
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
     if (dev->registered) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
         return -EEXIST;
     }
     if (s_device_count >= DEVICE_MAX_DEVICES) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
         return -ENOMEM;
     }
-    if (dev->id == 0) {
-        dev->id = device_alloc_id();
-    }
-    if (device_refcount(dev) == 0) {
-        __atomic_store_n(&dev->refcount, 1u, __ATOMIC_RELEASE);
-    }
-
     if (dev->parent) {
-        device_get(dev->parent);
+        if (!dev->parent->registered || dev->parent->removing ||
+            !device_get(dev->parent)) {
+            spin_unlock_irqrestore(&s_registry_lock, flags);
+            return -ENODEV;
+        }
         /* Append to preserve discovery order among siblings */
         dev->sibling_next = NULL;
         struct device **pp = &dev->parent->children_head;
@@ -178,19 +232,41 @@ int device_register(struct device *dev)
         }
         *pp = dev;
     }
+    if (dev->id == 0) {
+        dev->id = device_alloc_id();
+    }
+    if (device_refcount(dev) == 0) {
+        __atomic_store_n(&dev->refcount, 1u, __ATOMIC_RELEASE);
+    }
 
+    dev->reg_seq = s_next_reg_seq++;
     s_devices[s_device_count++] = dev;
     dev->registered = true;
+    struct device_class *cls = dev->dev_class;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
 
-    if (dev->dev_class && dev->dev_class->dev_add) {
-        int rc = dev->dev_class->dev_add(dev);
+    if (cls && cls->dev_add) {
+        int rc = cls->dev_add(dev);
         if (rc != 0) {
-            /* Roll back registration on class hook failure */
-            s_devices[--s_device_count] = NULL;
+            /* Roll back by object identity (never pop tail blindly) */
+            flags = spin_lock_irqsave(&s_registry_lock);
+            for (unsigned int i = 0; i < s_device_count; i++) {
+                if (s_devices[i] == dev) {
+                    for (unsigned int j = i; j + 1 < s_device_count; j++) {
+                        s_devices[j] = s_devices[j + 1];
+                    }
+                    s_devices[--s_device_count] = NULL;
+                    break;
+                }
+            }
             dev->registered = false;
-            if (dev->parent) {
-                unlink_child(dev->parent, dev);
-                device_put(dev->parent);
+            struct device *parent = dev->parent;
+            if (parent) {
+                unlink_child(parent, dev);
+            }
+            spin_unlock_irqrestore(&s_registry_lock, flags);
+            if (parent) {
+                device_put(parent);
             }
             return rc;
         }
@@ -201,16 +277,14 @@ int device_register(struct device *dev)
 
 void device_unregister(struct device *dev)
 {
-    if (!dev || !dev->registered) {
+    if (!dev) {
         return;
     }
 
-    if (dev->state == DEV_BOUND) {
-        device_unbind_driver(dev);
-    }
-
-    if (dev->dev_class && dev->dev_class->dev_remove) {
-        dev->dev_class->dev_remove(dev);
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    if (!dev->registered) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return;
     }
 
     for (unsigned int i = 0; i < s_device_count; i++) {
@@ -222,12 +296,25 @@ void device_unregister(struct device *dev)
             break;
         }
     }
-
     dev->registered = false;
 
-    if (dev->parent) {
-        unlink_child(dev->parent, dev);
-        device_put(dev->parent);
+    struct device *parent = dev->parent;
+    if (parent) {
+        unlink_child(parent, dev);
+    }
+    struct device_class *cls = dev->dev_class;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+
+    if (dev->state == DEV_BOUND) {
+        device_unbind_driver(dev);
+    }
+
+    if (cls && cls->dev_remove) {
+        cls->dev_remove(dev);
+    }
+
+    if (parent) {
+        device_put(parent);
     }
 
     device_put(dev);
@@ -235,7 +322,10 @@ void device_unregister(struct device *dev)
 
 unsigned int device_count(void)
 {
-    return s_device_count;
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    unsigned int n = s_device_count;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+    return n;
 }
 
 struct device *device_find_by_name(const char *name)
@@ -243,12 +333,16 @@ struct device *device_find_by_name(const char *name)
     if (!name || name[0] == '\0') {
         return NULL;
     }
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    struct device *found = NULL;
     for (unsigned int i = 0; i < s_device_count; i++) {
         if (s_devices[i] && strcmp(s_devices[i]->name, name) == 0) {
-            return s_devices[i];
+            found = device_get(s_devices[i]);
+            break;
         }
     }
-    return NULL;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+    return found;
 }
 
 int device_for_each(int (*fn)(struct device *dev, void *ctx), void *ctx)
@@ -256,11 +350,32 @@ int device_for_each(int (*fn)(struct device *dev, void *ctx), void *ctx)
     if (!fn) {
         return -EINVAL;
     }
-    for (unsigned int i = 0; i < s_device_count; i++) {
-        if (!s_devices[i]) {
-            continue;
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    uint64_t max_seq = s_next_reg_seq - 1ULL;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+
+    uint64_t last_seq = 0;
+    for (;;) {
+        struct device *next = NULL;
+        flags = spin_lock_irqsave(&s_registry_lock);
+        for (unsigned int i = 0; i < s_device_count; i++) {
+            struct device *d = s_devices[i];
+            if (!d || d->reg_seq <= last_seq || d->reg_seq > max_seq) {
+                continue;
+            }
+            next = device_get(d);
+            last_seq = d->reg_seq;
+            if (next) {
+                break;
+            }
         }
-        int rc = fn(s_devices[i], ctx);
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+
+        if (!next) {
+            break;
+        }
+        int rc = fn(next, ctx);
+        device_put(next);
         if (rc != 0) {
             return rc;
         }
@@ -275,8 +390,31 @@ int device_for_each_child(struct device *parent,
     if (!parent || !fn) {
         return -EINVAL;
     }
-    for (struct device *c = parent->children_head; c != NULL; c = c->sibling_next) {
-        int rc = fn(c, ctx);
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    uint64_t max_seq = s_next_reg_seq - 1ULL;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+
+    uint64_t last_seq = 0;
+    for (;;) {
+        struct device *next = NULL;
+        flags = spin_lock_irqsave(&s_registry_lock);
+        for (struct device *c = parent->children_head; c != NULL; c = c->sibling_next) {
+            if (c->reg_seq <= last_seq || c->reg_seq > max_seq) {
+                continue;
+            }
+            next = device_get(c);
+            last_seq = c->reg_seq;
+            if (next) {
+                break;
+            }
+        }
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+
+        if (!next) {
+            break;
+        }
+        int rc = fn(next, ctx);
+        device_put(next);
         if (rc != 0) {
             return rc;
         }
@@ -537,8 +675,83 @@ void device_unbind_driver(struct device *dev)
     } else if (drv->remove) {
         drv->remove(dev);
     }
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
     dev->driver = NULL;
     dev->state = DEV_UNBOUND;
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+}
+
+int bus_bind_device(struct device *dev)
+{
+    if (!dev || !dev->bus) {
+        return -EINVAL;
+    }
+
+    uint64_t flags = spin_lock_irqsave(&s_registry_lock);
+    if (!dev->registered || dev->removing || dev->quarantined) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return -ENODEV;
+    }
+    if (dev->state != DEV_DISCOVERED) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return -EALREADY;
+    }
+
+    struct bus_type *bus = dev->bus;
+    const struct device_driver *matched_drv = NULL;
+    unsigned int match_count = 0;
+    for (unsigned int d = 0; d < s_driver_count; d++) {
+        const struct device_driver *drv = s_drivers[d];
+        if (!drv || drv->bus != bus) {
+            continue;
+        }
+        if (bus->match && !bus->match(dev, drv)) {
+            continue;
+        }
+        matched_drv = drv;
+        match_count++;
+    }
+
+    if (match_count == 0) {
+        dev->state = DEV_UNBOUND;
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return -ENODEV;
+    }
+    if (match_count > 1) {
+        dev->state = DEV_FAILED;
+        dev->last_error = -EEXIST;
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return -EEXIST;
+    }
+
+    dev->state = DEV_PROBING;
+    if (!device_get(dev)) {
+        spin_unlock_irqrestore(&s_registry_lock, flags);
+        return -ENODEV;
+    }
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+
+    int rc = 0;
+    if (bus->probe) {
+        rc = bus->probe(dev, matched_drv);
+    } else if (matched_drv->probe) {
+        rc = matched_drv->probe(dev);
+    }
+
+    flags = spin_lock_irqsave(&s_registry_lock);
+    if (rc == 0) {
+        dev->driver = matched_drv;
+        dev->state = DEV_BOUND;
+        dev->last_error = 0;
+    } else {
+        dev->driver = NULL;
+        dev->state = DEV_FAILED;
+        dev->last_error = rc;
+    }
+    spin_unlock_irqrestore(&s_registry_lock, flags);
+
+    device_put(dev);
+    return rc;
 }
 
 int bus_bind_all(struct bus_type *bus)

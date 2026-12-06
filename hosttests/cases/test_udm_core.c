@@ -158,7 +158,11 @@ static void test_tree_refcount_and_quarantine(void)
     /* Parent refcount incremented once per registered child */
     assert_eq(3u, device_refcount(&root));
     assert_eq(3u, device_count());
-    assert_true(device_find_by_name("uart1") == &c2);
+    struct device *found_uart1 = device_find_by_name("uart1");
+    assert_true(found_uart1 == &c2);
+    assert_eq(2u, device_refcount(&c2));
+    device_put(found_uart1);
+    assert_eq(1u, device_refcount(&c2));
 
     /* Discovery order preserved among siblings */
     struct child_collect col;
@@ -407,6 +411,213 @@ static void test_multibus_coordinator_and_binding(void)
     assert_eq(DEVICE_UNSAFE, device_boot_result());
 }
 
+/* ── Test 5: Registry locking, safe traversal & bus_bind_device ─────── */
+
+static int s_lock_depth = 0;
+
+void poll_test_spinlock_acquire(spinlock_T *lock)
+{
+    (void)lock;
+    assert_eq(0, s_lock_depth); /* No recursive spinlock acquisition */
+    s_lock_depth++;
+}
+
+void poll_test_spinlock_release(spinlock_T *lock)
+{
+    (void)lock;
+    assert_true(s_lock_depth > 0);
+    s_lock_depth--;
+}
+
+struct trav_ctx {
+    struct device *d1;
+    struct device *d2;
+    struct device *d3;
+    struct device *d4;
+    const char    *visited[8];
+    unsigned int   count;
+};
+
+static int trav_mutate_cb(struct device *dev, void *arg)
+{
+    struct trav_ctx *ctx = (struct trav_ctx *)arg;
+    /* Callback must execute outside registry lock and be able to query */
+    assert_eq(0, s_lock_depth);
+    assert_true(device_count() > 0);
+
+    if (ctx->count < 8) {
+        ctx->visited[ctx->count++] = dev->name;
+    }
+
+    if (dev == ctx->d1) {
+        struct device *q = device_find_by_name("trav-d3");
+        assert_true(q == ctx->d3);
+        device_put(q);
+        /* Unregister adjacent d2 and register new d4 during traversal */
+        device_unregister(ctx->d2);
+        assert_eq(0, device_register(ctx->d4));
+    }
+    return 0;
+}
+
+static struct bus_type s_bind_bus;
+static int s_bind_probe_a_calls = 0;
+static int s_bind_probe_b_calls = 0;
+
+static int bind_match_fn(struct device *dev, const struct device_driver *drv)
+{
+    if (!dev || !drv || !drv->name) return 0;
+    if (strncmp(dev->name, "multi", 5) == 0) {
+        return strcmp(drv->name, "bind-a") == 0 || strcmp(drv->name, "bind-b") == 0;
+    }
+    size_t n = strlen(drv->name);
+    return strncmp(dev->name, drv->name, n) == 0;
+}
+
+static int bind_probe_a(struct device *dev)
+{
+    s_bind_probe_a_calls++;
+    if (strstr(dev->name, "fail") != NULL) {
+        return -EIO;
+    }
+    return 0;
+}
+
+static int bind_probe_b(struct device *dev)
+{
+    (void)dev;
+    s_bind_probe_b_calls++;
+    return 0;
+}
+
+static struct bus_type s_bind_bus = {
+    .name  = "bind-test",
+    .match = bind_match_fn,
+};
+
+static const struct device_driver s_bind_drv_a = {
+    .name  = "bind-a",
+    .bus   = &s_bind_bus,
+    .probe = bind_probe_a,
+};
+
+static const struct device_driver s_bind_drv_b = {
+    .name  = "bind-b",
+    .bus   = &s_bind_bus,
+    .probe = bind_probe_b,
+};
+
+static void test_registry_locking_and_targeted_bind(void)
+{
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    s_lock_depth = 0;
+    s_release_calls = 0;
+    s_last_released = NULL;
+    s_bind_probe_a_calls = 0;
+    s_bind_probe_b_calls = 0;
+
+    /* 1. Unregistered / removing parent rejects new child */
+    struct device dead_parent, orphan_child;
+    device_init(&dead_parent, "dead-parent", NULL);
+    dead_parent.release = mock_release;
+    assert_eq(0, device_register(&dead_parent));
+    device_unregister(&dead_parent);
+    assert_eq(1, s_release_calls);
+
+    device_init(&orphan_child, "orphan", &dead_parent);
+    assert_eq(-ENODEV, device_register(&orphan_child));
+    assert_false(orphan_child.registered);
+
+    /* 2. Traversal with concurrent unregister/register + deferred release */
+    s_release_calls = 0;
+    struct device d1, d2, d3, d4;
+    device_init(&d1, "trav-d1", NULL);
+    d1.release = mock_release;
+    device_init(&d2, "trav-d2", NULL);
+    d2.release = mock_release;
+    device_init(&d3, "trav-d3", NULL);
+    d3.release = mock_release;
+    device_init(&d4, "trav-d4", NULL);
+    d4.release = mock_release;
+
+    assert_eq(0, device_register(&d1));
+    assert_eq(0, device_register(&d2));
+    assert_eq(0, device_register(&d3));
+
+    struct trav_ctx tctx = { .d1 = &d1, .d2 = &d2, .d3 = &d3, .d4 = &d4, .count = 0 };
+    assert_eq(0, device_for_each(trav_mutate_cb, &tctx));
+    assert_eq(2u, tctx.count);
+    assert_eq(0, strcmp(tctx.visited[0], "trav-d1"));
+    assert_eq(0, strcmp(tctx.visited[1], "trav-d3"));
+    assert_eq(1, s_release_calls); /* d2 released */
+
+    /* Deferred release via device_find_by_name ref */
+    struct device *held = device_find_by_name("trav-d3");
+    assert_true(held == &d3);
+    assert_eq(2u, device_refcount(&d3));
+    device_unregister(&d3);
+    assert_eq(1, s_release_calls); /* Still alive because held */
+    device_put(held);
+    assert_eq(2, s_release_calls); /* Now released */
+
+    device_unregister(&d1);
+    device_unregister(&d4);
+    assert_eq(4, s_release_calls);
+    assert_eq(0u, device_count());
+
+    /* 3. Targeted bus_bind_device() */
+    assert_eq(0, bus_register(&s_bind_bus));
+    assert_eq(0, driver_register(&s_bind_drv_a));
+    assert_eq(0, driver_register(&s_bind_drv_b));
+
+    struct device dev_ok, dev_sibling, dev_fail, dev_none, dev_multi;
+    device_init(&dev_ok, "bind-a-ok", NULL);
+    dev_ok.bus = &s_bind_bus;
+    device_init(&dev_sibling, "bind-a-sib", NULL);
+    dev_sibling.bus = &s_bind_bus;
+    device_init(&dev_fail, "bind-a-fail", NULL);
+    dev_fail.bus = &s_bind_bus;
+    device_init(&dev_none, "nomatch-dev", NULL);
+    dev_none.bus = &s_bind_bus;
+    device_init(&dev_multi, "multi-dev", NULL);
+    dev_multi.bus = &s_bind_bus;
+
+    assert_eq(0, device_register(&dev_ok));
+    assert_eq(0, device_register(&dev_sibling));
+    assert_eq(0, device_register(&dev_fail));
+    assert_eq(0, device_register(&dev_none));
+    assert_eq(0, device_register(&dev_multi));
+
+    assert_eq(0, bus_bind_device(&dev_ok));
+    assert_eq(1, s_bind_probe_a_calls);
+    assert_eq(0, s_bind_probe_b_calls);
+    assert_eq(DEV_BOUND, dev_ok.state);
+    assert_eq(DEV_DISCOVERED, dev_sibling.state); /* Sibling untouched */
+    assert_eq(-EALREADY, bus_bind_device(&dev_ok));
+    assert_eq(1, s_bind_probe_a_calls);
+
+    assert_eq(-EIO, bus_bind_device(&dev_fail));
+    assert_eq(DEV_FAILED, dev_fail.state);
+    assert_eq(-EIO, dev_fail.last_error);
+    assert_eq(-EALREADY, bus_bind_device(&dev_fail));
+
+    assert_eq(-ENODEV, bus_bind_device(&dev_none));
+    assert_eq(DEV_UNBOUND, dev_none.state);
+    assert_eq(-EALREADY, bus_bind_device(&dev_none));
+
+    assert_eq(-EEXIST, bus_bind_device(&dev_multi));
+    assert_eq(0, s_bind_probe_b_calls);
+    assert_eq(-EALREADY, bus_bind_device(&dev_multi));
+
+    device_unregister(&dev_multi);
+    device_unregister(&dev_none);
+    device_unregister(&dev_fail);
+    device_unregister(&dev_sibling);
+    device_unregister(&dev_ok);
+    assert_eq(0u, device_count());
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-1 Core Object, Resource Model & Multi-Bus Coordinator");
@@ -414,5 +625,6 @@ int main(void)
     test_tree_refcount_and_quarantine();
     test_device_class_and_rollback();
     test_multibus_coordinator_and_binding();
+    test_registry_locking_and_targeted_bind();
     TEST_RESULTS();
 }

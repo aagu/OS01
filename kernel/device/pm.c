@@ -11,47 +11,41 @@
 #include <errno.h>
 #include <stddef.h>
 
+#define PM_MAX_TREE_DEPTH 16u
+
 /* ── Open-handle tracking & graceful degradation ────────────────────── */
 
 bool device_is_accessible(const struct device *dev)
 {
-    if (!dev || !dev->registered)
+    if (!dev)
         return false;
-    if (dev->removing || dev->quarantined)
-        return false;
-    if (dev->pm_state != DEV_PM_ACTIVE)
-        return false;
-    return true;
+    uint64_t flags = device_registry_lock_irqsave();
+    bool ok = dev->registered && !dev->removing && !dev->quarantined &&
+              dev->pm_state == DEV_PM_ACTIVE;
+    device_registry_unlock_irqrestore(flags);
+    return ok;
 }
 
 int device_open_acquire(struct device *dev)
 {
     if (!dev)
         return -EINVAL;
-    if (!dev->registered || __atomic_load_n(&dev->removing, __ATOMIC_ACQUIRE) ||
-        dev->quarantined)
-        return -ENODEV;
-    if (dev->pm_state != DEV_PM_ACTIVE)
-        return -EAGAIN;
 
-    if (!device_get(dev))
-        return -ENODEV;
-
-    __atomic_fetch_add(&dev->active_users, 1u, __ATOMIC_ACQ_REL);
-
-    /* Re-check after incrementing active_users to close the common TOCTOU
-     * window with device_hot_unplug().  Full runtime IRQ/task-context
-     * hotplug still relies on static device storage and post-disconnect
-     * driver ops safely returning -ENODEV until registry locking lands. */
-    if (!dev->registered || __atomic_load_n(&dev->removing, __ATOMIC_ACQUIRE) ||
-        dev->quarantined) {
-        device_open_release(dev);
+    uint64_t flags = device_registry_lock_irqsave();
+    if (!dev->registered || dev->removing || dev->quarantined) {
+        device_registry_unlock_irqrestore(flags);
         return -ENODEV;
     }
     if (dev->pm_state != DEV_PM_ACTIVE) {
-        device_open_release(dev);
+        device_registry_unlock_irqrestore(flags);
         return -EAGAIN;
     }
+    if (!device_get(dev)) {
+        device_registry_unlock_irqrestore(flags);
+        return -ENODEV;
+    }
+    __atomic_fetch_add(&dev->active_users, 1u, __ATOMIC_ACQ_REL);
+    device_registry_unlock_irqrestore(flags);
     return 0;
 }
 
@@ -72,32 +66,71 @@ void device_open_release(struct device *dev)
 
 /* ── Bottom-up recursive hot-unplug ─────────────────────────────────── */
 
-static void hot_unplug_recursive(struct device *dev, unsigned int depth)
+static struct device *s_unplug_list[DEVICE_MAX_DEVICES];
+
+static int collect_unplug_postorder(struct device *dev, unsigned int depth,
+                                    unsigned int *count)
 {
-    if (!dev || depth > 16u)
-        return;
+    if (!dev)
+        return 0;
+    if (depth > PM_MAX_TREE_DEPTH)
+        return -ELOOP;
+    if (dev->pm_state != DEV_PM_ACTIVE)
+        return -EBUSY;
 
-    /* Mark removing immediately so new opens degrade to -ENODEV */
-    __atomic_store_n(&dev->removing, true, __ATOMIC_RELEASE);
-
-    /* Unplug children first; snapshot next sibling before child unlinks */
-    struct device *child = dev->children_head;
-    while (child) {
-        struct device *next = child->sibling_next;
-        hot_unplug_recursive(child, depth + 1u);
-        child = next;
+    for (struct device *c = dev->children_head; c != NULL; c = c->sibling_next) {
+        int rc = collect_unplug_postorder(c, depth + 1u, count);
+        if (rc != 0)
+            return rc;
     }
 
-    if (dev->registered) {
-        device_unregister(dev);
-    }
+    if (*count >= DEVICE_MAX_DEVICES)
+        return -E2BIG;
+    s_unplug_list[(*count)++] = dev;
+    return 0;
 }
 
 int device_hot_unplug(struct device *dev)
 {
     if (!dev)
         return -EINVAL;
-    hot_unplug_recursive(dev, 0u);
+
+    int rc = device_lifecycle_try_begin();
+    if (rc != 0)
+        return rc;
+
+    unsigned int count = 0;
+    uint64_t flags = device_registry_lock_irqsave();
+    if (!dev->registered) {
+        device_registry_unlock_irqrestore(flags);
+        device_lifecycle_end();
+        return 0;
+    }
+
+    rc = collect_unplug_postorder(dev, 0u, &count);
+    if (rc != 0) {
+        device_registry_unlock_irqrestore(flags);
+        device_lifecycle_end();
+        return rc;
+    }
+
+    /* Mark removing on the entire target subtree before any remove() runs */
+    for (unsigned int i = 0; i < count; i++) {
+        __atomic_store_n(&s_unplug_list[i]->removing, true, __ATOMIC_RELEASE);
+        device_get(s_unplug_list[i]);
+    }
+    device_registry_unlock_irqrestore(flags);
+
+    for (unsigned int i = 0; i < count; i++) {
+        struct device *d = s_unplug_list[i];
+        s_unplug_list[i] = NULL;
+        if (d->registered) {
+            device_unregister(d);
+        }
+        device_put(d);
+    }
+
+    device_lifecycle_end();
     return 0;
 }
 
@@ -108,21 +141,69 @@ struct pm_suspend_log {
     unsigned int   count;
 };
 
-/* Static BSS rollback log keeps kernel stack frames well below 512 B. */
+/* Static BSS logs protected by device_lifecycle_try_begin/end. */
 static struct pm_suspend_log s_pm_log;
+static struct device *s_pm_plan[DEVICE_MAX_DEVICES];
+
+static int collect_pm_postorder(struct device *dev, unsigned int depth,
+                                unsigned int *count)
+{
+    if (!dev)
+        return 0;
+    if (depth > PM_MAX_TREE_DEPTH)
+        return -ELOOP;
+
+    for (struct device *c = dev->children_head; c != NULL; c = c->sibling_next) {
+        int rc = collect_pm_postorder(c, depth + 1u, count);
+        if (rc != 0)
+            return rc;
+    }
+
+    if (*count >= DEVICE_MAX_DEVICES)
+        return -E2BIG;
+    s_pm_plan[(*count)++] = dev;
+    return 0;
+}
+
+static int collect_pm_preorder(struct device *dev, unsigned int depth,
+                               unsigned int *count)
+{
+    if (!dev)
+        return 0;
+    if (depth > PM_MAX_TREE_DEPTH)
+        return -ELOOP;
+    if (*count >= DEVICE_MAX_DEVICES)
+        return -E2BIG;
+    s_pm_plan[(*count)++] = dev;
+
+    for (struct device *c = dev->children_head; c != NULL; c = c->sibling_next) {
+        int rc = collect_pm_preorder(c, depth + 1u, count);
+        if (rc != 0)
+            return rc;
+    }
+    return 0;
+}
 
 static int pm_resume_one(struct device *dev)
 {
-    if (!dev || dev->quarantined || dev->removing)
-        return 0;
-    if (dev->pm_state != DEV_PM_SUSPENDED)
+    if (!dev)
         return 0;
 
-    dev->pm_state = DEV_PM_RESUMING;
-    int rc = 0;
-    if (dev->state == DEV_BOUND && dev->driver && dev->driver->resume) {
-        rc = dev->driver->resume(dev);
+    uint64_t flags = device_registry_lock_irqsave();
+    if (dev->quarantined || dev->removing || dev->pm_state != DEV_PM_SUSPENDED) {
+        device_registry_unlock_irqrestore(flags);
+        return 0;
     }
+    dev->pm_state = DEV_PM_RESUMING;
+    const struct device_driver *drv = (dev->state == DEV_BOUND) ? dev->driver : NULL;
+    device_registry_unlock_irqrestore(flags);
+
+    int rc = 0;
+    if (drv && drv->resume) {
+        rc = drv->resume(dev);
+    }
+
+    flags = device_registry_lock_irqsave();
     if (rc == 0) {
         dev->pm_state = DEV_PM_ACTIVE;
         dev->pm_last_error = 0;
@@ -130,6 +211,7 @@ static int pm_resume_one(struct device *dev)
         dev->pm_last_error = rc;
         dev->pm_state = DEV_PM_ACTIVE; /* Leave active so error is observable */
     }
+    device_registry_unlock_irqrestore(flags);
     return rc;
 }
 
@@ -142,101 +224,124 @@ static void pm_rollback_log(struct pm_suspend_log *log)
     log->count = 0;
 }
 
-static int pm_suspend_subtree(struct device *dev, struct pm_suspend_log *log,
-                              unsigned int depth)
+static int pm_suspend_one(struct device *dev, struct pm_suspend_log *log)
 {
-    if (!dev || depth > 16u)
+    uint64_t flags = device_registry_lock_irqsave();
+    if (dev->quarantined || dev->removing || dev->pm_state == DEV_PM_SUSPENDED) {
+        device_registry_unlock_irqrestore(flags);
         return 0;
-    if (dev->quarantined || dev->removing)
-        return 0;
-
-    /* 1. Suspend all children first (bottom-up) */
-    for (struct device *c = dev->children_head; c != NULL; c = c->sibling_next) {
-        int rc = pm_suspend_subtree(c, log, depth + 1u);
-        if (rc != 0)
-            return rc;
     }
-
-    /* 2. Suspend this device */
-    if (dev->pm_state == DEV_PM_SUSPENDED)
-        return 0;
-
     dev->pm_state = DEV_PM_SUSPENDING;
+    const struct device_driver *drv = (dev->state == DEV_BOUND) ? dev->driver : NULL;
+    device_registry_unlock_irqrestore(flags);
+
     int rc = 0;
-    if (dev->state == DEV_BOUND && dev->driver && dev->driver->suspend) {
-        rc = dev->driver->suspend(dev);
+    if (drv && drv->suspend) {
+        rc = drv->suspend(dev);
     }
+
+    flags = device_registry_lock_irqsave();
     if (rc != 0) {
         dev->pm_last_error = rc;
         dev->pm_state = DEV_PM_ACTIVE;
+        device_registry_unlock_irqrestore(flags);
         return rc;
     }
-
     dev->pm_state = DEV_PM_SUSPENDED;
     dev->pm_last_error = 0;
+    device_registry_unlock_irqrestore(flags);
+
     if (log->count < DEVICE_MAX_DEVICES) {
         log->devs[log->count++] = dev;
     }
     return 0;
 }
 
-int device_pm_suspend_tree(struct device *root)
+static int pm_run_suspend_plan(unsigned int count)
 {
-    if (!root)
-        return -EINVAL;
     s_pm_log.count = 0;
-    int rc = pm_suspend_subtree(root, &s_pm_log, 0u);
-    if (rc != 0) {
-        pm_rollback_log(&s_pm_log);
+    int rc = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        rc = pm_suspend_one(s_pm_plan[i], &s_pm_log);
+        if (rc != 0) {
+            pm_rollback_log(&s_pm_log);
+            break;
+        }
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        device_put(s_pm_plan[i]);
+        s_pm_plan[i] = NULL;
     }
     return rc;
 }
 
-struct pm_all_suspend_ctx {
-    struct pm_suspend_log *log;
-    int                    err;
-};
-
-static int suspend_roots_cb(struct device *dev, void *ctx)
+int device_pm_suspend_tree(struct device *root)
 {
-    struct pm_all_suspend_ctx *sc = (struct pm_all_suspend_ctx *)ctx;
-    if (!dev || dev->parent != NULL)
-        return 0;
-    int rc = pm_suspend_subtree(dev, sc->log, 0u);
+    if (!root)
+        return -EINVAL;
+
+    int rc = device_lifecycle_try_begin();
+    if (rc != 0)
+        return rc;
+
+    unsigned int count = 0;
+    uint64_t flags = device_registry_lock_irqsave();
+    rc = collect_pm_postorder(root, 0u, &count);
     if (rc != 0) {
-        sc->err = rc;
+        device_registry_unlock_irqrestore(flags);
+        device_lifecycle_end();
         return rc;
     }
-    return 0;
+    for (unsigned int i = 0; i < count; i++) {
+        device_get(s_pm_plan[i]);
+    }
+    device_registry_unlock_irqrestore(flags);
+
+    rc = pm_run_suspend_plan(count);
+    device_lifecycle_end();
+    return rc;
 }
+
+static struct device *s_pm_roots[DEVICE_MAX_DEVICES];
 
 int device_pm_suspend_all(void)
 {
-    s_pm_log.count = 0;
-    struct pm_all_suspend_ctx ctx = { .log = &s_pm_log, .err = 0 };
-    int rc = device_for_each(suspend_roots_cb, &ctx);
-    if (rc != 0) {
-        pm_rollback_log(&s_pm_log);
+    int rc = device_lifecycle_try_begin();
+    if (rc != 0)
         return rc;
+
+    unsigned int count = 0;
+    uint64_t flags = device_registry_lock_irqsave();
+    unsigned int nroots = device_registry_roots_locked(s_pm_roots, DEVICE_MAX_DEVICES);
+    for (unsigned int i = 0; i < nroots; i++) {
+        rc = collect_pm_postorder(s_pm_roots[i], 0u, &count);
+        if (rc != 0) {
+            device_registry_unlock_irqrestore(flags);
+            device_lifecycle_end();
+            return rc;
+        }
     }
-    return 0;
+    for (unsigned int i = 0; i < count; i++) {
+        device_get(s_pm_plan[i]);
+    }
+    device_registry_unlock_irqrestore(flags);
+
+    rc = pm_run_suspend_plan(count);
+    device_lifecycle_end();
+    return rc;
 }
 
-static int pm_resume_subtree(struct device *dev, unsigned int depth)
+static int pm_run_resume_plan(unsigned int count)
 {
-    if (!dev || depth > 16u)
-        return 0;
-    if (dev->quarantined || dev->removing)
-        return 0;
-
-    /* 1. Resume parent first (top-down) */
-    int first_err = pm_resume_one(dev);
-
-    /* 2. Resume children (best-effort across siblings) */
-    for (struct device *c = dev->children_head; c != NULL; c = c->sibling_next) {
-        int rc = pm_resume_subtree(c, depth + 1u);
+    int first_err = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        int rc = pm_resume_one(s_pm_plan[i]);
         if (first_err == 0 && rc != 0)
             first_err = rc;
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        device_put(s_pm_plan[i]);
+        s_pm_plan[i] = NULL;
     }
     return first_err;
 }
@@ -245,23 +350,52 @@ int device_pm_resume_tree(struct device *root)
 {
     if (!root)
         return -EINVAL;
-    return pm_resume_subtree(root, 0u);
-}
 
-static int resume_roots_cb(struct device *dev, void *ctx)
-{
-    int *first_err = (int *)ctx;
-    if (!dev || dev->parent != NULL)
-        return 0;
-    int rc = pm_resume_subtree(dev, 0u);
-    if (*first_err == 0 && rc != 0)
-        *first_err = rc;
-    return 0;
+    int rc = device_lifecycle_try_begin();
+    if (rc != 0)
+        return rc;
+
+    unsigned int count = 0;
+    uint64_t flags = device_registry_lock_irqsave();
+    rc = collect_pm_preorder(root, 0u, &count);
+    if (rc != 0) {
+        device_registry_unlock_irqrestore(flags);
+        device_lifecycle_end();
+        return rc;
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        device_get(s_pm_plan[i]);
+    }
+    device_registry_unlock_irqrestore(flags);
+
+    rc = pm_run_resume_plan(count);
+    device_lifecycle_end();
+    return rc;
 }
 
 int device_pm_resume_all(void)
 {
-    int first_err = 0;
-    (void)device_for_each(resume_roots_cb, &first_err);
-    return first_err;
+    int rc = device_lifecycle_try_begin();
+    if (rc != 0)
+        return rc;
+
+    unsigned int count = 0;
+    uint64_t flags = device_registry_lock_irqsave();
+    unsigned int nroots = device_registry_roots_locked(s_pm_roots, DEVICE_MAX_DEVICES);
+    for (unsigned int i = 0; i < nroots; i++) {
+        rc = collect_pm_preorder(s_pm_roots[i], 0u, &count);
+        if (rc != 0) {
+            device_registry_unlock_irqrestore(flags);
+            device_lifecycle_end();
+            return rc;
+        }
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        device_get(s_pm_plan[i]);
+    }
+    device_registry_unlock_irqrestore(flags);
+
+    rc = pm_run_resume_plan(count);
+    device_lifecycle_end();
+    return rc;
 }

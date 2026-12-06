@@ -39,6 +39,13 @@ static struct bus_type s_mock_bus = {
 };
 
 static const char *s_fail_suspend_name = NULL;
+static struct device *s_contend_target = NULL;
+static struct device *s_open_check_parent = NULL;
+static struct device *s_open_check_sibling = NULL;
+static int s_contend_unplug_rc = 0;
+static int s_contend_pm_rc = 0;
+static int s_open_parent_rc = 0;
+static int s_open_sibling_rc = 0;
 
 static int mock_probe(struct device *dev)
 {
@@ -49,10 +56,24 @@ static int mock_probe(struct device *dev)
 static void mock_remove(struct device *dev)
 {
     record_event(dev->name);
+    if (s_open_check_parent) {
+        s_open_parent_rc = device_open_acquire(s_open_check_parent);
+        s_open_check_parent = NULL;
+    }
+    if (s_open_check_sibling) {
+        s_open_sibling_rc = device_open_acquire(s_open_check_sibling);
+        s_open_check_sibling = NULL;
+    }
 }
 
 static int mock_suspend(struct device *dev)
 {
+    if (s_contend_target) {
+        struct device *t = s_contend_target;
+        s_contend_target = NULL;
+        s_contend_unplug_rc = device_hot_unplug(t);
+        s_contend_pm_rc = device_pm_suspend_tree(t);
+    }
     if (s_fail_suspend_name && strcmp(dev->name, s_fail_suspend_name) == 0) {
         return -EBUSY;
     }
@@ -261,11 +282,121 @@ static void test_pm_suspend_resume_order_and_rollback(void)
     assert_eq(0, device_hot_unplug(&root));
 }
 
+/* ── Test 4: Lifecycle transaction gate, interleaving & depth guard ─── */
+
+static void test_lifecycle_gate_and_depth_guard(void)
+{
+    device_core_reset_for_test();
+    reset_events();
+    s_fail_suspend_name = NULL;
+    s_contend_target = NULL;
+    s_open_check_parent = NULL;
+    s_open_check_sibling = NULL;
+    s_release_count = 0;
+
+    assert_eq(0, device_core_init());
+    assert_eq(0, bus_register(&s_mock_bus));
+    assert_eq(0, driver_register(&s_mock_drv));
+
+    struct device root, c1, c2, other;
+    device_init(&root, "pm-root", NULL);
+    root.bus = &s_mock_bus;
+    root.release = mock_release;
+    device_init(&c1, "pm-c1", &root);
+    c1.bus = &s_mock_bus;
+    c1.release = mock_release;
+    device_init(&c2, "pm-c2", &root);
+    c2.bus = &s_mock_bus;
+    c2.release = mock_release;
+    device_init(&other, "pm-other", NULL);
+    other.bus = &s_mock_bus;
+    other.release = mock_release;
+
+    assert_eq(0, device_register(&root));
+    assert_eq(0, device_register(&c1));
+    assert_eq(0, device_register(&c2));
+    assert_eq(0, device_register(&other));
+    assert_eq(0, device_bind_driver(&root, &s_mock_drv));
+    assert_eq(0, device_bind_driver(&c1, &s_mock_drv));
+    assert_eq(0, device_bind_driver(&c2, &s_mock_drv));
+    assert_eq(0, device_bind_driver(&other, &s_mock_drv));
+
+    /* 1. Direct lifecycle gate contention */
+    assert_eq(0, device_lifecycle_try_begin());
+    assert_eq(-EBUSY, device_lifecycle_try_begin());
+    assert_eq(-EBUSY, device_hot_unplug(&other));
+    assert_eq(-EBUSY, device_pm_suspend_tree(&other));
+    device_lifecycle_end();
+
+    /* 2. Concurrent PM/unplug contention inside suspend callback */
+    s_contend_target = &other;
+    s_contend_unplug_rc = 0;
+    s_contend_pm_rc = 0;
+    assert_eq(0, device_pm_suspend_tree(&root));
+    assert_eq(-EBUSY, s_contend_unplug_rc);
+    assert_eq(-EBUSY, s_contend_pm_rc);
+
+    /* Non-ACTIVE subtree refuses hot-unplug with -EBUSY */
+    assert_eq(-EBUSY, device_hot_unplug(&root));
+    assert_true(root.registered);
+    assert_false(root.removing);
+    assert_eq(0, device_pm_resume_tree(&root));
+
+    /* 3. Entire subtree rejects new opens BEFORE first remove() callback */
+    reset_events();
+    s_open_check_parent = &root;
+    s_open_check_sibling = &c2;
+    s_open_parent_rc = 0;
+    s_open_sibling_rc = 0;
+    assert_eq(0, device_hot_unplug(&root));
+    assert_eq(-ENODEV, s_open_parent_rc);
+    assert_eq(-ENODEV, s_open_sibling_rc);
+    assert_eq(3, s_release_count);
+
+    /* Repeated unplug on already-removed target is a no-op */
+    assert_eq(0, device_hot_unplug(&root));
+    assert_eq(0, device_hot_unplug(&other));
+    assert_eq(4, s_release_count);
+
+    /* 4. Deep chain (>16) fails and leaves tree state untouched */
+    struct device chain[19];
+    for (unsigned int i = 0; i < 19; i++) {
+        char nm[16];
+        nm[0] = 'd';
+        nm[1] = (char)('a' + (i % 26));
+        nm[2] = '\0';
+        device_init(&chain[i], nm, i == 0 ? NULL : &chain[i - 1]);
+        chain[i].bus = &s_mock_bus;
+        assert_eq(0, device_register(&chain[i]));
+        assert_eq(0, device_bind_driver(&chain[i], &s_mock_drv));
+    }
+    reset_events();
+    assert_true(device_hot_unplug(&chain[0]) < 0);
+    assert_eq(0u, s_event_count);
+    for (unsigned int i = 0; i < 19; i++) {
+        assert_true(chain[i].registered);
+        assert_false(chain[i].removing);
+        assert_eq(DEV_PM_ACTIVE, chain[i].pm_state);
+    }
+    assert_true(device_pm_suspend_tree(&chain[0]) < 0);
+    assert_eq(0u, s_event_count);
+    for (unsigned int i = 0; i < 19; i++) {
+        assert_eq(DEV_PM_ACTIVE, chain[i].pm_state);
+    }
+
+    /* Clean up deep chain from leaf to root */
+    for (int i = 18; i >= 0; i--) {
+        device_unregister(&chain[i]);
+    }
+    assert_eq(0u, device_count());
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-4 Dynamic Hot-Unplug & Device-Tree Power Management");
     test_hot_unplug_graceful_degradation();
     test_recursive_hot_unplug_and_quarantine();
     test_pm_suspend_resume_order_and_rollback();
+    test_lifecycle_gate_and_depth_guard();
     TEST_RESULTS();
 }

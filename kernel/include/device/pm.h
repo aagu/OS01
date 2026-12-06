@@ -16,6 +16,11 @@
 
 /* ── Open-handle lifecycle & graceful hot-unplug degradation ────────── */
 
+/* Task-level lifecycle transaction gate shared by PM and hot-unplug.
+ * Returns 0 on acquisition or -EBUSY if another transaction is active. */
+int  device_lifecycle_try_begin(void);
+void device_lifecycle_end(void);
+
 /* Acquire an active user/IO handle on a device (takes a structural
  * reference via device_get()).  Returns:
  *   0       on success

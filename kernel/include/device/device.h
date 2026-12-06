@@ -66,6 +66,7 @@ struct device {
     uint32_t active_users;
     enum device_power_state pm_state;
     int pm_last_error;
+    uint64_t reg_seq;
 };
 
 struct device_driver {
@@ -147,7 +148,13 @@ struct device_class *device_class_find(const char *name);
 
 int device_bind_driver(struct device *dev, const struct device_driver *drv);
 void device_unbind_driver(struct device *dev);
+int bus_bind_device(struct device *dev);
 int bus_bind_all(struct bus_type *bus);
+
+/* Internal registry spinlock helpers shared with pm.c and inspect.c */
+uint64_t     device_registry_lock_irqsave(void);
+void         device_registry_unlock_irqrestore(uint64_t flags);
+unsigned int device_registry_roots_locked(struct device **out, unsigned int max_out);
 void bus_tally_generic(struct bus_type *bus,
                        unsigned int *total,
                        unsigned int *bound,

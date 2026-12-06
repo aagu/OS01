@@ -5,6 +5,7 @@
  * publication so drivers no longer scatter ad-hoc devfs_register_* calls.
  */
 #include <device/class.h>
+#include <arch/spinlock.h>
 #include <errno.h>
 #include <string.h>
 
@@ -21,6 +22,7 @@ struct class_node_slot {
     bool                     in_use;
 };
 
+static spinlock_T s_class_lock = { .lock = 1UL };
 static struct class_node_slot s_slots[DEVICE_MAX_DEVICES];
 static bool s_classes_initialized = false;
 static bool s_devfs_ready = false;
@@ -66,44 +68,60 @@ static struct class_node_slot *alloc_slot(struct device *dev)
 
 static int publish_slot(struct class_node_slot *slot)
 {
-    if (!slot || !slot->in_use)
+    if (!slot)
         return 0;
-    if (slot->node.kind == DEV_NODE_NONE || slot->node.published)
+
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
+    if (!slot->in_use || slot->node.kind == DEV_NODE_NONE || slot->node.published) {
+        spin_unlock_irqrestore(&s_class_lock, flags);
         return 0;
-    if (slot->node.devfs_path[0] == '\0' || slot->node.devfs_path[0] == '/')
+    }
+    if (slot->node.devfs_path[0] == '\0' || slot->node.devfs_path[0] == '/') {
+        spin_unlock_irqrestore(&s_class_lock, flags);
         return -EINVAL;
-    if (!s_devfs_ready)
+    }
+    if (!s_devfs_ready) {
+        spin_unlock_irqrestore(&s_class_lock, flags);
         return 0; /* Deferred until device_class_publish_all() */
+    }
+    struct device *dev = slot->dev;
+    struct device_class_node node_copy = slot->node;
+    spin_unlock_irqrestore(&s_class_lock, flags);
 
     int rc = -ENOTSUP;
-    if (slot->node.kind == DEV_NODE_CHRDEV) {
+    if (node_copy.kind == DEV_NODE_CHRDEV) {
 #ifdef OS01_HOST_TEST
         if (s_test_hooks && s_test_hooks->register_chrdev) {
-            rc = s_test_hooks->register_chrdev(slot->node.devfs_path,
-                                               slot->node.priv,
-                                               slot->node.chr_ops);
+            rc = s_test_hooks->register_chrdev(node_copy.devfs_path,
+                                               node_copy.priv,
+                                               node_copy.chr_ops);
         } else
 #endif
         if (devfs_register_path) {
-            rc = devfs_register_path(slot->node.devfs_path,
-                                     slot->node.priv,
-                                     slot->node.chr_ops);
+            rc = devfs_register_path(node_copy.devfs_path,
+                                     node_copy.priv,
+                                     node_copy.chr_ops);
         }
-    } else if (slot->node.kind == DEV_NODE_BLKDEV) {
+    } else if (node_copy.kind == DEV_NODE_BLKDEV) {
 #ifdef OS01_HOST_TEST
         if (s_test_hooks && s_test_hooks->register_blkdev) {
-            rc = s_test_hooks->register_blkdev(slot->node.devfs_path,
-                                               slot->node.blk_dev);
+            rc = s_test_hooks->register_blkdev(node_copy.devfs_path,
+                                               node_copy.blk_dev);
         } else
 #endif
         if (devfs_register_blkdev_path) {
-            rc = devfs_register_blkdev_path(slot->node.devfs_path,
-                                            slot->node.blk_dev);
+            rc = devfs_register_blkdev_path(node_copy.devfs_path,
+                                            node_copy.blk_dev);
         }
     }
 
     if (rc == 0 || rc == -EEXIST) {
-        slot->node.published = true;
+        flags = spin_lock_irqsave(&s_class_lock);
+        if (slot->in_use && slot->dev == dev &&
+            strcmp(slot->node.devfs_path, node_copy.devfs_path) == 0) {
+            slot->node.published = true;
+        }
+        spin_unlock_irqrestore(&s_class_lock, flags);
         return 0;
     }
     return rc;
@@ -111,7 +129,9 @@ static int publish_slot(struct class_node_slot *slot)
 
 static int builtin_class_dev_add(struct device *dev)
 {
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
     struct class_node_slot *slot = find_slot(dev);
+    spin_unlock_irqrestore(&s_class_lock, flags);
     if (!slot)
         return 0;
     return publish_slot(slot);
@@ -119,12 +139,14 @@ static int builtin_class_dev_add(struct device *dev)
 
 static void builtin_class_dev_remove(struct device *dev)
 {
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
     struct class_node_slot *slot = find_slot(dev);
-    if (!slot)
-        return;
-    slot->node.published = false;
-    slot->in_use = false;
-    slot->dev = NULL;
+    if (slot) {
+        slot->node.published = false;
+        slot->in_use = false;
+        slot->dev = NULL;
+    }
+    spin_unlock_irqrestore(&s_class_lock, flags);
 }
 
 static struct device_class s_builtin_classes[DEVICE_CLASS_COUNT] = {
@@ -179,13 +201,18 @@ int device_class_bind_node(struct device *dev, enum device_class_id id,
     if (node && node->kind != DEV_NODE_NONE) {
         if (node->devfs_path[0] == '\0' || node->devfs_path[0] == '/')
             return -EINVAL;
+        uint64_t flags = spin_lock_irqsave(&s_class_lock);
         struct class_node_slot *slot = alloc_slot(dev);
-        if (!slot)
+        if (!slot) {
+            spin_unlock_irqrestore(&s_class_lock, flags);
             return -ENOMEM;
+        }
         slot->cls_id = id;
         slot->node = *node;
         slot->node.published = false;
-        if (dev->registered && s_devfs_ready) {
+        bool should_pub = dev->registered && s_devfs_ready;
+        spin_unlock_irqrestore(&s_class_lock, flags);
+        if (should_pub) {
             return publish_slot(slot);
         }
     }
@@ -195,32 +222,43 @@ int device_class_bind_node(struct device *dev, enum device_class_id id,
 
 const struct device_class_node *device_class_get_node(const struct device *dev)
 {
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
     struct class_node_slot *slot = find_slot(dev);
-    if (!slot)
-        return NULL;
-    return &slot->node;
+    const struct device_class_node *res = slot ? &slot->node : NULL;
+    spin_unlock_irqrestore(&s_class_lock, flags);
+    return res;
 }
 
 void device_class_set_devfs_ready(bool ready)
 {
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
     s_devfs_ready = ready;
+    spin_unlock_irqrestore(&s_class_lock, flags);
 }
 
 bool device_class_devfs_is_ready(void)
 {
-    return s_devfs_ready;
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
+    bool r = s_devfs_ready;
+    spin_unlock_irqrestore(&s_class_lock, flags);
+    return r;
 }
 
 int device_class_publish_all(void)
 {
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
     s_devfs_ready = true;
+    spin_unlock_irqrestore(&s_class_lock, flags);
+
     int published_now = 0;
 
     for (unsigned int i = 0; i < DEVICE_MAX_DEVICES; i++) {
+        flags = spin_lock_irqsave(&s_class_lock);
         struct class_node_slot *slot = &s_slots[i];
-        if (!slot->in_use || !slot->dev || !slot->dev->registered)
-            continue;
-        if (slot->node.kind == DEV_NODE_NONE || slot->node.published)
+        bool candidate = slot->in_use && slot->dev && slot->dev->registered &&
+                         slot->node.kind != DEV_NODE_NONE && !slot->node.published;
+        spin_unlock_irqrestore(&s_class_lock, flags);
+        if (!candidate)
             continue;
         int rc = publish_slot(slot);
         if (rc != 0)
@@ -259,6 +297,7 @@ unsigned int device_class_count_devices(enum device_class_id id)
 #ifdef OS01_HOST_TEST
 void device_classes_reset_for_test(void)
 {
+    spin_init(&s_class_lock);
     memset(s_slots, 0, sizeof(s_slots));
     s_classes_initialized = false;
     s_devfs_ready = false;
