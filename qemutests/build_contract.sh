@@ -316,16 +316,14 @@ EOF
         ;;
     targets) make -n PROFILE=x86_64-clang kernel.bin disk.img lib user validate test-qemu SUITE=systest >/dev/null
              make -n PROFILE=x86_64-clang run >/dev/null
-             make -n PROFILE=aarch64-clang aarch64-uefi >/dev/null
+             make -n PROFILE=aarch64-clang image >/dev/null
              make -n PROFILE=aarch64-clang test-aarch64 MODE=smp >/dev/null
-             ! make -n PROFILE=aarch64-clang user
-             ! make -n PROFILE=aarch64-clang run
              ! make -n PROFILE=aarch64-clang test-qemu SUITE=systest
-             ! make -n PROFILE=x86_64-clang aarch64-uefi
+             ! make -n PROFILE=x86_64-clang run-aarch64-uefi
              ! make -n PROFILE=x86_64-clang test-aarch64 MODE=smp
              ! make -n PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=0 test-aarch64 MODE=no-ack
-             # aarch64 targets must not pull BusyBox/sysroot into ARM builds.
-             dry_aarch64=$(make -n PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 aarch64-uefi-kernel)
+             # aarch64 kernel build must not pull BusyBox/sysroot into ARM builds.
+             dry_aarch64=$(make -n PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 kernel)
              ! echo "$dry_aarch64" | grep -q busybox
              ! echo "$dry_aarch64" | grep -q sysroot-generations
              # ── aarch64 EL1 sync fault isolation (spec §5) ───────
@@ -340,8 +338,8 @@ EOF
              drain_sf=$(make -n PROFILE=aarch64-clang test-aarch64 MODE=sync-fault 2>&1 || true)
              echo "$drain_sf" | grep -qF "KERNEL_SELFTEST=1 " \
                && echo "$drain_sf" | grep -qF "AARCH64_SYNC_FAULT_TEST=1 " \
-               && echo "$drain_sf" | grep -qF "aarch64-uefi" \
-               || { echo "targets: sync-fault prep did not select KERNEL_SELFTEST=1+AARCH64_SYNC_FAULT_TEST=1+aarch64-uefi" >&2; exit 1; }
+               && echo "$drain_sf" | grep -qF "image" \
+               || { echo "targets: sync-fault prep did not select KERNEL_SELFTEST=1+AARCH64_SYNC_FAULT_TEST=1+image" >&2; exit 1; }
              echo "$drain_sf" | grep -F "kernel/sync-fault/" >/dev/null \
                || { echo "targets: sync-fault did not isolate kernel build dir" >&2; exit 1; }
              echo "$drain_sf" | grep -F "image/sync-fault/" >/dev/null \
@@ -355,7 +353,7 @@ EOF
              # AAGU-39 review).
              drain_sf_rnd=$(make -n PROFILE=aarch64-clang KERNEL_SELFTEST=1 \
                AARCH64_SYNC_FAULT_TEST=1 KERNEL_TEST_FORCE_NO_RNDRRS=1 \
-               aarch64-uefi 2>&1 || true)
+               image 2>&1 || true)
              echo "$drain_sf_rnd" | grep -F "kernel/sync-fault/" >/dev/null \
                || { echo "targets: sync-fault+NO_RNDRRS must still select sync-fault variant" >&2; exit 1; }
              echo "$drain_sf_rnd" | grep -F "kernel/weak-selftest/" >/dev/null \

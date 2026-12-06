@@ -89,17 +89,17 @@ def main() -> None:
 
     # Parse-time validation gates
     for bad in (
-        ["AARCH64_PLATFORM=bogus", "aarch64-uefi"],
-        ["AARCH64_PLATFORM=", "aarch64-uefi"],
-        ["AARCH64_PLATFORM=qemu-virt rpi5", "aarch64-uefi"],
-        ["AARCH64_PLATFORM=rpi5", "KERNEL_SELFTEST=1", "aarch64-uefi"],
+        ["AARCH64_PLATFORM=bogus", "image"],
+        ["AARCH64_PLATFORM=", "image"],
+        ["AARCH64_PLATFORM=qemu-virt rpi5", "image"],
+        ["AARCH64_PLATFORM=rpi5", "KERNEL_SELFTEST=1", "image"],
     ):
         r = run_make_n(build_root, bad)
         assert r.returncode != 0, f"expected failure for {bad}, got 0"
 
     # QEMU-only targets must fail at parse time before any recipe output
     for target in (
-        ["run-aarch64-uefi"],
+        ["run-image"],
         ["test-aarch64"],
         ["test-aarch64-boot-logo"],
         ["test-aarch64-pcie"],
@@ -116,7 +116,7 @@ def main() -> None:
     # RPi5 image dry-run must not depend on QEMU_EFI.fd
     r = run_make_n(
         build_root,
-        ["AARCH64_PLATFORM=rpi5", "AARCH64_UEFI_FIRMWARE_SOURCE=/no-such-fw", "aarch64-uefi"],
+        ["AARCH64_PLATFORM=rpi5", "AARCH64_UEFI_FIRMWARE_SOURCE=/no-such-fw", "image"],
     )
     assert r.returncode == 0, f"rpi5 dry-run failed:\n{r.stderr}"
     assert "QEMU_EFI.fd" not in r.stdout, f"rpi5 dry-run touched QEMU_EFI.fd:\n{r.stdout}"

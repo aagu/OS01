@@ -114,7 +114,7 @@ def build_round(root: Path, base: int, firmware_source: str,
                 work_dir: Path, tag: str) -> Round:
     """Build one layout round in the private root and audit the pairing."""
     cmd = ["make", "PROFILE=aarch64-clang", "KERNEL_SELFTEST=1",
-           f"AARCH64_BUILD_ROOT={root}", "aarch64-uefi"]
+           f"AARCH64_BUILD_ROOT={root}", "image"]
     if base != DEFAULT_BASE:
         cmd.append(f"AARCH64_BOOT_BLOCK_BASE={hex(base)}")
     env = dict(os.environ)

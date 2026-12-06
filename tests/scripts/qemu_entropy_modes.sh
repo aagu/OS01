@@ -103,7 +103,7 @@ build_kernel_for_variant() {
     fi
     if [[ "$ARCH" == "aarch64" ]]; then
         env $extra_env KERNEL_SELFTEST=1 \
-            make -C "$REPO_ROOT" PROFILE="$PROFILE" aarch64-uefi >/dev/null 2>&1 || true
+            make -C "$REPO_ROOT" PROFILE="$PROFILE" image >/dev/null 2>&1 || true
         if [[ ! -f "$image_path" ]]; then
             echo "ERROR: aarch64-uefi image build failed at $image_path" >&2
             return 1

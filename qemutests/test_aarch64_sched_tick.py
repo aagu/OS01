@@ -402,7 +402,7 @@ class SelectorMatrixTests(unittest.TestCase):
     the parse-time gates without building anything.
     """
 
-    AARCH64_TARGET = "aarch64-uefi-kernel"
+    AARCH64_TARGET = "kernel"
 
     def _make(self, *args, profile="aarch64-clang", target=None):
         return subprocess.run(

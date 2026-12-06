@@ -187,7 +187,7 @@ def check_build_controls():
         else:
             assert result.returncode != 0, "accepted invalid injection: " + repr(value)
     result = subprocess.run(["make", "-Bn", "PROFILE=aarch64-clang",
-                             "AARCH64_SMP_TEST_NO_ACK_CPU=1", "aarch64-uefi-kernel"],
+                             "AARCH64_SMP_TEST_NO_ACK_CPU=1", "kernel"],
                             cwd=ROOT, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert "-DAARCH64_SMP_TEST_NO_ACK_CPU=1" in result.stdout, "lost injection at recursive boundary"
@@ -828,7 +828,7 @@ def make_aarch64_kernel(build_root, base):
         cmd.append("AARCH64_BOOT_BLOCK_BASE=" + base)
     if build_root is not None:
         cmd.append("AARCH64_BUILD_ROOT=" + str(build_root))
-    cmd.append("aarch64-uefi-kernel")
+    cmd.append("kernel")
     return subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
 
 
@@ -907,7 +907,7 @@ def main():
         check_layout_compile(tmp, clang)
         generate_linker_script(tmp / "linker.generated.ld")
         check_linker_guard(tmp, clang, tmp / "linker.generated.ld")
-    subprocess.run(["make", "PROFILE=aarch64-clang", "aarch64-uefi-kernel"],
+    subprocess.run(["make", "PROFILE=aarch64-clang", "kernel"],
                    cwd=ROOT, check=True)
     check_elf(ROOT / "build/aarch64-clang/kernel/kernel.elf")
     print("aarch64_smp: slot ABI, linker handoff guard and kernel ELF checks passed")

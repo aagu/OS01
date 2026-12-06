@@ -91,7 +91,7 @@ ensure_built() {
         echo "aarch64 image/firmware missing; building..."
         AARCH64_UEFI_FIRMWARE_SOURCE="$AARCH64_UEFI_SOURCE" \
         AARCH64_UEFI_DISK=image/disk.img \
-        make -s PROFILE=aarch64-clang aarch64-uefi 2>&1 | tail -5
+        make -s PROFILE=aarch64-clang image 2>&1 | tail -5
         ensure_paths
     fi
 }

@@ -73,7 +73,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-RUN_MK = ROOT / "mk" / "components" / "run.mk"
+RUN_MK = ROOT / "mk" / "components" / "test-qemu.mk"
 
 # ``make -n test-qemu SUITE=systest`` is a *dry run*, but GNU Make still
 # executes any logical recipe line that contains ``$(MAKE)``.  Master's
@@ -173,7 +173,7 @@ class TestQemuRecipeShapeTests(unittest.TestCase):
 
     def test_recipe_defines_test_qemu_target(self) -> None:
         self.assertRegex(self.text, r"(?m)^test-qemu\s*:",
-                         "test-qemu target must be present in mk/components/run.mk")
+                         "test-qemu target must be present in mk/components/test-qemu.mk")
 
     def test_recipe_rejects_unknown_suite_at_parse_time(self) -> None:
         """The recipe must validate SUITE against TEST_QEMU_SUITE_IDS

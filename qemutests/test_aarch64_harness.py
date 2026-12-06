@@ -1684,20 +1684,20 @@ class SchedMakeContractTests(unittest.TestCase):
     def test_selector_requires_kernel_selftest_in_direct_build(self):
         for value in asched.SCHED_FAULT_CASES:
             with self.subTest(value=value):
-                self._make("aarch64-uefi", "-n",
+                self._make("image", "-n",
                            f"AARCH64_SCHED_TEST={value}", expect_rc=2)
 
     def test_valid_direct_variant_builds_dry_run(self):
-        self._make("aarch64-uefi", "-n", "KERNEL_SELFTEST=1",
+        self._make("image", "-n", "KERNEL_SELFTEST=1",
                    "AARCH64_SCHED_TEST=sp-top")
-        self._make("aarch64-uefi", "-n", "KERNEL_SELFTEST=1",
+        self._make("image", "-n", "KERNEL_SELFTEST=1",
                    "AARCH64_SCHED_TEST=positive")
 
     def test_mode_sched_all_dry_run(self):
         proc = self._make("test-aarch64", "MODE=sched", "-n")
         out = proc.stdout
         for value in ("positive", "sp-top", "sp-low", "pc-low", "pc-data"):
-            self.assertIn(f"AARCH64_SCHED_TEST={value} aarch64-uefi", out)
+            self.assertIn(f"AARCH64_SCHED_TEST={value} image", out)
             self.assertIn(f"image/sched-fault-{value}/disk.img"
                           if value != "positive"
                           else "image/sched/disk.img", out)
@@ -1708,7 +1708,7 @@ class SchedMakeContractTests(unittest.TestCase):
         self.assertIn("qemutests/aarch64_scheduler.py", out)
         self.assertIn("--case all", out)
         # The five sequential controlled submakes are visible.
-        prep_count = sum(out.count(f"AARCH64_SCHED_TEST={v} aarch64-uefi")
+        prep_count = sum(out.count(f"AARCH64_SCHED_TEST={v} image")
                          for v in ("positive", "sp-top", "sp-low",
                                    "pc-low", "pc-data"))
         self.assertEqual(prep_count, 5)
@@ -1716,7 +1716,7 @@ class SchedMakeContractTests(unittest.TestCase):
     def test_mode_sched_single_case_dry_run(self):
         proc = self._make("test-aarch64", "MODE=sched", "-n",
                           "SCHED_CASE=positive")
-        self.assertIn("AARCH64_SCHED_TEST=positive aarch64-uefi",
+        self.assertIn("AARCH64_SCHED_TEST=positive image",
                       proc.stdout)
         self.assertNotIn("AARCH64_SCHED_TEST=sp-top", proc.stdout)
         self.assertIn("--case positive", proc.stdout)
