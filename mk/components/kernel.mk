@@ -66,3 +66,23 @@ $(KERNEL_ARTIFACT): $(SYSROOT_STAMP) $(KERNEL_RUNTIME_PREREQ) FORCE
 
 endif
 endif
+
+ifdef AARCH64_UEFI_DISK
+
+# ── aarch64 libk.a (AAGU-29) ─────────────────────────────────
+# The aarch64 kernel links libk.a (kernel/arch/aarch64/make.config:
+# ARCH_LIBS = -nostdlib -lk) directly from libc/ with ARCH=aarch64.
+# The wildcard prereq on the libc source tree is the incremental trigger
+# so a libc-only edit rebuilds libk.a and (via kernel/Makefile) the kernel.
+$(LIBC_BUILD_DIR)/lib/libk.a: $(wildcard libc/stdio/*.c libc/string/*.c libc/ctype/*.c libc/errno/*.c libc/list/*.c libc/rbtree/*.c libc/stdlib/*.c libc/ssp/*.c) libc/include/stdio.h
+	@mkdir -p $(dir $@)
+	@$(call os01_submake,libc,all ARCH=aarch64 $(OS01_SUBMAKE_ARGS))
+
+# ── aarch64 kernel artifact ─────────────────────────────────
+$(BUILD_DIR)/artifacts/kernel.elf: $(LIBC_BUILD_DIR)/lib/libk.a FORCE
+	@mkdir -p $(dir $@)
+	@$(call os01_submake,kernel,all ARCH=aarch64 \
+	  $(if $(DRY_RUN),OS01_KERNEL_SUBMAKE_DRY=1) $(OS01_SUBMAKE_ARGS))
+	@cmp -s $(KERNEL_BUILD_DIR)/kernel.elf $@ || cp $(KERNEL_BUILD_DIR)/kernel.elf $@
+
+endif
