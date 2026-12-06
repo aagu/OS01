@@ -1629,6 +1629,20 @@ $(TEST_BLD)/user_stack_a64_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/elf_pie_a64_production.o: \
+		$(TESTS_DIR)/kernel/fs/elf_pie.c \
+		$(TESTS_DIR)/kernel/include/fs/elf_pie.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/user_stack_build_a64_production.o: \
+		$(TESTS_DIR)/kernel/memory/user_stack_build.c \
+		$(TESTS_DIR)/kernel/include/memory/user_stack_build.h \
+		$(TEST_MOCK)/user_vm_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
+
 LINK_CFLAGS_aarch64-user-image-stack = $(USER_VM_HOST_CFLAGS) -pthread
 LINK_LDFLAGS_aarch64-user-image-stack = -pthread
 LINK_GROUP_aarch64-user-image-stack := \
@@ -1636,6 +1650,8 @@ LINK_GROUP_aarch64-user-image-stack := \
 	$(TEST_BLD)/aarch64_user_elf_production.o \
 	$(TEST_BLD)/elf_layout_a64_production.o \
 	$(TEST_BLD)/user_stack_a64_production.o \
+	$(TEST_BLD)/user_stack_build_a64_production.o \
+	$(TEST_BLD)/elf_pie_a64_production.o \
 	$(TEST_BLD)/user_vm_policy_production.o \
 	$(TEST_BLD)/user_vm_fork_production.o \
 	$(TEST_BLD)/vm_area_user_vm_production.o \

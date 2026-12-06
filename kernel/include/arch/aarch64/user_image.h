@@ -48,9 +48,9 @@ struct aarch64_user_image;
 
 /* Auxv contract of libc/csu/csu.c (__libc_start_main): argv NULL,
  * envp NULL, then the auxv pair array terminated by AT_NULL.  The
- * image setup writes AT_RANDOM (16 CSPRNG bytes), AT_PAGESZ and
- * AT_NULL. */
-#define AARCH64_USER_AUXV_PAIRS         6u
+ * frame itself is built by the shared memory/user_stack_build.c; the
+ * image setup contributes AT_PHDR/PHENT/PHNUM/PAGESZ (plus AT_ENTRY and
+ * AT_BASE when interpreted) and 16 CSPRNG AT_RANDOM bytes. */
 #define AARCH64_USER_INTERP_AUXV_PAIRS  8u
 #define AARCH64_USER_INTERP_PAD_WORDS   2u
 #define AARCH64_USER_AT_RANDOM_BYTES 16u

@@ -550,8 +550,9 @@ TEST_FUNC(test_product_stack_entry_frame_payload)
     }
     assert_true(crossing > 0);
 
-    /* auxv: AT_PHDR / AT_PHENT / AT_PHNUM / AT_RANDOM / AT_PAGESZ /
-     * AT_NULL, and the 16 AT_RANDOM payload bytes. */
+    /* auxv (shared builder order): AT_PHDR / AT_PHENT / AT_PHNUM /
+     * AT_PAGESZ, then the builder's AT_RANDOM and AT_NULL, and the 16
+     * AT_RANDOM payload bytes. */
     uint64_t auxv = sp + (ARGV_COUNT + 3 + ENVP_COUNT) * 8;
     assert_eq(3, read_user_word(root, auxv + 0));
     assert_eq(ELF_PHDR_VA, read_user_word(root, auxv + 8));
@@ -559,8 +560,10 @@ TEST_FUNC(test_product_stack_entry_frame_payload)
     assert_eq(sizeof(elf64_phdr_t), read_user_word(root, auxv + 24));
     assert_eq(5, read_user_word(root, auxv + 32));
     assert_eq(2, read_user_word(root, auxv + 40));
-    assert_eq(25, read_user_word(root, auxv + 48));
-    uint64_t random_ptr = read_user_word(root, auxv + 56);
+    assert_eq(6, read_user_word(root, auxv + 48));
+    assert_eq(PAGE_BYTES, read_user_word(root, auxv + 56));
+    assert_eq(25, read_user_word(root, auxv + 64));
+    uint64_t random_ptr = read_user_word(root, auxv + 72);
     assert_true(random_ptr >= base && random_ptr + 16 <= top);
     assert_eq(0, random_ptr & 7ULL);
     {
@@ -569,8 +572,6 @@ TEST_FUNC(test_product_stack_entry_frame_payload)
         for (unsigned i = 0; i < 16; i++)
             assert_eq(AT_RANDOM_FILL + i, rnd[i]);
     }
-    assert_eq(6, read_user_word(root, auxv + 64));
-    assert_eq(PAGE_BYTES, read_user_word(root, auxv + 72));
     assert_eq(0, read_user_word(root, auxv + 80));
     assert_eq(0, read_user_word(root, auxv + 88));
 

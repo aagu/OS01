@@ -24,6 +24,7 @@
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <memory/slab.h>
 #include <memory/uaccess.h>
+#include <memory/user_stack_build.h>
 #include <fs/file.h>
 #include <fs/vfs.h>
 #include <fs/elf.h>
@@ -60,297 +61,92 @@ void *fpu_area_alloc(void)
     return raw;  // raw ptr — caller aligns before FXSAVE/RSTOR
 }
 
-/* ── Unified SysV initial-stack builder (spec 2026-09-13-user-startup-unification §4.1) ── */
+/* ── Initial-stack frame: x86_64 binding of the shared builder ──────────
+ * Layout, caps and the capacity verdict live in memory/user_stack_build.c.
+ * This file only supplies what is x86-specific: the stack window, the
+ * auxv pairs of the loaded image and the STRONG-only AT_RANDOM payload. */
 
-/* Count argv/envp and enforce the combined cap. Call this BEFORE any
- * resource allocation or task publication — failure then unwinds through
- * the function's existing early-error path (no half-built task, no
- * double-free of the mapped stack page: vmm_free_user_map already frees
- * huge-page mappings itself, see vmm.c:160). */
-#define STARTUP_STR_MAX 128
+#define X86_EXEC_MAX_AUXV_PAIRS 6U   /* PHDR PHENT PHNUM ENTRY BASE PAGESZ */
 
-static int startup_args_count(char *const argv[], char *const envp[],
-                              int *out_argc, int *out_envc)
+static void x86_stack_spec(struct user_stack_spec *spec,
+                           struct user_stack_auxv pairs[X86_EXEC_MAX_AUXV_PAIRS],
+                           uint64_t stack_base, char *const argv[],
+                           char *const envp[], const x86_elf_image_t *image,
+                           const uint8_t *random)
 {
-    int ac = 0, ec = 0;
-    while (argv != NULL && argv[ac] != NULL) ac++;
-    while (envp != NULL && envp[ec] != NULL) ec++;
-    if (ac + ec > STARTUP_STR_MAX) return -E2BIG;
-    *out_argc = ac;
-    *out_envc = ec;
-    return 0;
-}
-
-/* P1-4: explicit builder-contract capacity check.
- *
- * Why this lives separately from setup_user_stack():
- *   setup_user_stack() builds the layout byte-by-byte with no error
- *   return (it relies on preconditions, not runtime checks). Without
- *   this function, the byte-budget and stack-capacity limits were an
- *   implicit assumption: kernel-side callers (spawn_user_task /
- *   kernel_exec) routed user-space argv through deep_copy_argv()
- *   FIRST, and deep_copy_argv happened to enforce MAX_ARG_STRLEN /
- *   MAX_ARG_TOTAL. The startup builder inherited those limits by
- *   transitive trust — not by its own contract.
- *
- *   Decoupling matters because:
- *     1. The kernel self-test (test_deep_copy_argv) and the kernel-
- *        side init path bypass deep_copy_argv entirely (they pass
- *        already-validated argv into setup_user_stack directly).
- *        They MUST observe the same caps as the syscall path, or
- *        setup_user_stack can silently overrun the user stack.
- *     2. Future builders (different auxv layouts, AT_EXECFN additions)
- *        must re-check capacity at the same enforcement point — not
- *        rediscover the implicit deep_copy_argv dependency.
- *
- * Caps (must match kernel/include/memory/uaccess.h):
- *   - per-string length     ≤ MAX_ARG_STRLEN    (4 KiB incl. NUL)
- *   - combined string bytes ≤ MAX_ARG_TOTAL     (64 KiB)
- *   - element count         ≤ STARTUP_STR_MAX   (128, checked upstream)
- *   - total builder output  ≤ X86_USER_STACK_SIZE - 16 KiB headroom
- *     (headroom reserves space below the stack top for ELF loader
- *      brk/auxv expansion; setup_user_stack reserves the upper 16 B
- *      via the X86_USER_STACK_TOP - 16 anchor in <sched/task.h>.)
- *
- * Returns 0 on success, -E2BIG on any cap violation, -EFAULT if an
- * element pointer is NULL mid-array (caller's bug — startup_args_count
- * already NULL-terminated the array, so anything past the terminator
- * is malformed).
- */
-static int setup_user_stack_check_capacity(char *const argv[], char *const envp[],
-                                          int argc, int envc)
-{
-    size_t str_bytes = 0;
-
-    /* Per-string cap and combined byte cap. */
-    for (int i = 0; i < argc; i++) {
-        const char *s = argv[i];
-        if (!s) return -EFAULT;
-        size_t len = strlen(s) + 1;          /* incl. NUL */
-        if (len > MAX_ARG_STRLEN) return -E2BIG;
-        str_bytes += len;
-        if (str_bytes > MAX_ARG_TOTAL) return -E2BIG;
+    /* No image = capacity check: size for the largest (PIE) auxv. */
+    const bool full = !image || image->is_pie;
+    unsigned n = 0;
+    if (full) {
+        pairs[n++] = (struct user_stack_auxv){ AT_PHDR, image ? image->phdr : 0 };
+        pairs[n++] = (struct user_stack_auxv){ AT_PHENT, sizeof(elf64_phdr_t) };
+        pairs[n++] = (struct user_stack_auxv){ AT_PHNUM, image ? image->phnum : 0 };
+        pairs[n++] = (struct user_stack_auxv){ AT_ENTRY, image ? image->entry : 0 };
+        /* Interpreter load bias (0 for a static PIE). */
+        pairs[n++] = (struct user_stack_auxv){ AT_BASE,
+                                               image ? image->interp_base : 0 };
+        pairs[n++] = (struct user_stack_auxv){ AT_PAGESZ, 4096ULL };
     }
-    for (int i = 0; i < envc; i++) {
-        const char *s = envp[i];
-        if (!s) return -EFAULT;
-        size_t len = strlen(s) + 1;
-        if (len > MAX_ARG_STRLEN) return -E2BIG;
-        str_bytes += len;
-        if (str_bytes > MAX_ARG_TOTAL) return -E2BIG;
-    }
-
-    /* Stack-fit cap: total builder output = str_bytes + metadata
-     * (argv/envp pointer tables, auxv pairs, alignment pad, fixed
-     * 32 B for argc + AT_NULL terminator). The metadata is bounded
-     * by STARTUP_STR_MAX × 8 bytes for pointer tables + ~96 bytes
-     * for auxv, so we approximate it conservatively.
-     *
-     * X86_USER_STACK_SIZE = 2 MiB (X86_USER_STACK_TOP - X86_USER_STACK_BASE,
-     * minus the 16-B anchor at the top). The constant is inlined
-     * here rather than #include'd because the matching header
-     * (kernel/include/sched/task.h) doesn't expose it — keeping the
-     * check adjacent to the stack-base / -top defines would require
-     * a new public macro, which is out of scope for this fix. */
-#define X86_EXEC_MAX_AUXV_PAIRS 9U
-
-    const size_t user_stack_size = X86_USER_STACK_SIZE - 16;
-    const size_t meta_overhead =
-        (size_t)(argc + envc + 3) * 8 +           /* argc + argv + envp ptrs */
-        16 + 16 + X86_EXEC_MAX_AUXV_PAIRS * 16 +  /* AT_RANDOM + AT_PLATFORM + auxv + pad */
-        16;                                       /* X86_USER_STACK_TOP - 16 anchor */
-    if (str_bytes + meta_overhead > user_stack_size) return -E2BIG;
-
-    return 0;
+    *spec = (struct user_stack_spec){
+        .top = stack_base + X86_USER_STACK_SIZE - 16,
+        .floor = stack_base,
+        .argv = (const char *const *)argv,
+        .envp = (const char *const *)envp,
+        /* AT_PLATFORM payload from the arch-neutral auxv facade. */
+        .platform = arch_auxv_platform(),
+        .platform_size = arch_auxv_payload_size(),
+        .random = random,
+        .auxv = pairs,
+        .auxv_count = n,
+    };
 }
 
-/* Build (low→high): argc | argv[]+NULL | envp[]+NULL | auxv{AT_NULL,0} |
- * align_pad. The envp terminator NULL is STRICTLY adjacent to the auxv
- * start; the align pad sits ABOVE auxv and is explicitly zeroed.
- * argv/envp may be NULL (empty). argc/envc come from startup_args_count
- * (already capped by STARTUP_STR_MAX); callers MUST also have passed
- * setup_user_stack_check_capacity() for the per-string + total-byte +
- * stack-fit contract (P1-4).
- *
- * Every destination byte goes through the caller's bounded writer, so
- * the builder never forms a pointer into the user stack and never needs
- * a stack-sized kernel scratch image.  The three outputs are published
- * only after every write landed.
- *
- * Returns 0 on success, -EAGAIN when the builder scratch or AT_RANDOM
- * STRONG-only entropy is unavailable (rejects WEAK/NONE per spec §6,
- * AAGU-5 §交付物 3), and -EFAULT when the writer refuses a destination
- * page. */
-typedef int (*user_stack_write_fn)(void *ctx, uint64_t dst,
-                                   const void *src, size_t len);
-
-/* One word through the caller's writer: the value travels by value, so
- * no pointer into the user stack is ever taken. */
-static int stack_put_word(user_stack_write_fn write, void *ctx,
-                          uint64_t dst, uint64_t value)
+/* Pre-publication check: element/byte caps plus the stack-fit verdict.
+ * Run it BEFORE any resource allocation so failure needs no unwinding. */
+static __attribute__((noinline)) int x86_stack_check(char *const argv[],
+                                                    char *const envp[])
 {
-    return write(ctx, dst, &value, sizeof(value));
+    struct user_stack_auxv pairs[X86_EXEC_MAX_AUXV_PAIRS];
+    struct user_stack_spec spec;
+    struct user_stack_frame frame;
+
+    x86_stack_spec(&spec, pairs, 0, argv, envp, NULL, NULL);
+    return user_stack_build(&spec, NULL, NULL, &frame);
 }
 
-static int setup_user_stack(user_stack_write_fn write, void *ctx,
+/* Builds the frame through the caller's bounded writer.  Returns 0,
+ * -EAGAIN when AT_RANDOM STRONG-only entropy is unavailable (rejects
+ * WEAK/NONE per spec §6, AAGU-5 §交付物 3), -E2BIG/-EFAULT from the
+ * builder.  Outputs are published only after every write landed. */
+static __attribute__((noinline)) int setup_user_stack(user_stack_write_fn write,
+                                                     void *ctx,
                             uint64_t stack_base,
                             char *const argv[], char *const envp[],
-                            int s_argc, int s_envc,
                             const x86_elf_image_t *image,
                             uint64_t *out_argv_ptr, uint64_t *out_envp_ptr,
                             uint64_t *out_rsp)
 {
-    ASSERT(s_argc + s_envc <= STARTUP_STR_MAX);
-    uint64_t *str_offset = (uint64_t *)kmalloc(STARTUP_STR_MAX * sizeof(uint64_t));
-    if (!str_offset) return -EAGAIN;      /* builder scratch */
-    int si = 0;
-    int rc = 0;
-    uint64_t rsp = stack_base + X86_USER_STACK_SIZE - 16;
-
-#define PUT_WORD(dst, value)                             \
-    do {                                                 \
-        rc = stack_put_word(write, ctx, (dst), (value)); \
-        if (rc != 0)                                     \
-            goto fail;                                   \
-    } while (0)
-
-    /* strings, descending */
-    for (int i = 0; i < s_argc; i++) {
-        size_t len = strlen(argv[i]) + 1;
-        rsp -= len;
-        rc = write(ctx, rsp, argv[i], len);
-        if (rc != 0) goto fail;
-        str_offset[si++] = rsp;
-    }
-    for (int i = 0; i < s_envc; i++) {
-        size_t len = strlen(envp[i]) + 1;
-        rsp -= len;
-        rc = write(ctx, rsp, envp[i], len);
-        if (rc != 0) goto fail;
-        str_offset[si++] = rsp;
-    }
-    rsp &= ~15ULL;
-
-    /* R9 BLOCKER 修正: R8 公式漏算 metadata (argv/envp 总 slot)。
-     * 用 codex 提供的真 fixed + meta 公式:
-     *   fixed = 16 (random aligned push) + platform_size + 3*16 (auxv pairs)
-     *   meta  = (s_argc + s_envc + 3) * 8
-     *           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ argc(1) + argv NULL(1) + envp NULL(1) = +3 slots
-     *   pad   = (16 - (fixed + meta) & 15) & 15
-     * 总压入 (fixed + pad) 必为 16 倍数; ASSERT((rsp & 0xF)==0) 自动成立。 */
-    /* AT_PLATFORM payload sourced from arch-neutral facade so
-     * x86_64 ("x86_64") and aarch64 ("aarch64") share this builder.
-     * (issue AAGU-2 §3 — no #ifdef __x86_64__ in setup_user_stack.) */
-    const char *platform_str   = arch_auxv_platform();
-    const size_t platform_size = arch_auxv_payload_size();
-    /* AT_RANDOM payload：16B 内核 STRONG-only（spec §6）。
-     * 旧实现走 get_random_bytes()，WEAK-only pool 下也会成功 — AAGU-5
-     * 父契约 §交付物 3 要求 AT_RANDOM 仅 STRONG，否则 fail-closed。
-     * kernel_random_get_strong()（spec §6 + AAGU-5.6 fix）：先查 pool
-     * 是否 STRONG-seeded（UEFI GetRNG / RDSEED / RNDRRS），否则退到
-     * arch_random_get_strong()（纯硬件 RDSEED/RNDRRS 探测）。这样
-     * qemu64+virtio-rng CI 环境下 pool 由 UEFI 种子 STRONG 而 arch 硬件
-     * 无 RDSEED，AT_RANDOM 仍可工作（不误判 fail-closed）。
-     * 写入 32B（facade 契约 — spec §3.1），取前 16B 经回调写入栈；
-     * 剩余 16B 立即 memset 0 不残留栈。失败时整个 setup_user_stack() 返 -1。 */
+    struct user_stack_auxv pairs[X86_EXEC_MAX_AUXV_PAIRS];
+    struct user_stack_spec spec;
+    struct user_stack_frame frame;
     uint8_t at_random_buf[32];
+
+    /* 32 B per the facade contract (spec §3.1); the first 16 B are used.
+     * kernel_random_get_strong(): STRONG-seeded pool first, then the pure
+     * hardware probe (RDSEED) — fail closed otherwise. */
     if (!kernel_random_get_strong(at_random_buf)) {
-        memset(at_random_buf, 0, 32);
-        kfree(str_offset);
+        memset(at_random_buf, 0, sizeof(at_random_buf));
         return -EAGAIN;
     }
-    rsp = (rsp - 16) & ~15ULL;
-    rc = write(ctx, rsp, at_random_buf, 16);
-    memset(at_random_buf, 0, 32);       /* never leave entropy behind */
-    if (rc != 0) goto fail;
-    uint64_t at_random_addr = rsp;
-    /* AT_PLATFORM payload（arch-neutral, NUL-terminated by facade） */
-    rsp -= platform_size;
-    rc = write(ctx, rsp, platform_str, platform_size);
-    if (rc != 0) goto fail;
-    uint64_t at_platform_addr = rsp;
-    /* R9 BLOCKER 修正: 真 fixed + meta 公式(替换 R8 的 total_descending 简化版) */
-    const bool is_pie = (image && image->is_pie);
-    const size_t auxv_pair_count = is_pie ? X86_EXEC_MAX_AUXV_PAIRS : 3U;
-    const size_t fixed = 16 + platform_size + auxv_pair_count * 16;
-    const size_t meta  = (s_argc + s_envc + 3) * 8;
-    const size_t pad   = (16 - ((fixed + meta) & 15)) & 15;
-    if (pad > 0) {
-        static const uint8_t zeros[16] = {0};
-        rsp -= pad;
-        rc = write(ctx, rsp, zeros, pad);   /* explicit fill, same callback */
-        if (rc != 0) goto fail;
-    }
-    /* auxv pairs (pushed descending; low->high in memory):
-     * PIE: AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_BASE, AT_PAGESZ,
-     *      AT_PLATFORM, AT_RANDOM, AT_NULL.
-     * ET_EXEC: AT_PLATFORM, AT_RANDOM, AT_NULL. */
-    rsp -= 16;
-    PUT_WORD(rsp, AT_NULL);
-    PUT_WORD(rsp + 8, 0);
-    rsp -= 16;
-    PUT_WORD(rsp, AT_RANDOM);
-    PUT_WORD(rsp + 8, at_random_addr);
-    rsp -= 16;
-    PUT_WORD(rsp, AT_PLATFORM);
-    PUT_WORD(rsp + 8, at_platform_addr);
-    if (is_pie) {
-        rsp -= 16;
-        PUT_WORD(rsp, AT_PAGESZ);
-        PUT_WORD(rsp + 8, 4096ULL);
-        rsp -= 16;
-        PUT_WORD(rsp, AT_BASE);
-        /* Interpreter load bias (0 for a static PIE — the auxv bytes
-         * of pre-T1 images are unchanged). */
-        PUT_WORD(rsp + 8, image->interp_base);
-        rsp -= 16;
-        PUT_WORD(rsp, AT_ENTRY);
-        PUT_WORD(rsp + 8, image->entry);
-        rsp -= 16;
-        PUT_WORD(rsp, AT_PHNUM);
-        PUT_WORD(rsp + 8, image->phnum);
-        rsp -= 16;
-        PUT_WORD(rsp, AT_PHENT);
-        PUT_WORD(rsp + 8, 56ULL);
-        rsp -= 16;
-        PUT_WORD(rsp, AT_PHDR);
-        PUT_WORD(rsp + 8, image->phdr);
-    }
-    /* 末尾 ASSERT((rsp & 0xF)==0) 自动成立: fixed + meta + pad 是 16 倍数。 */
-    /* envp[] + terminator NULL (pushed descending: terminator first,
-     * then entries below it — the array START is rsp after the loop) */
-    rsp -= 8;
-    PUT_WORD(rsp, 0);
-    for (int i = s_envc - 1; i >= 0; i--) {
-        rsp -= 8;
-        PUT_WORD(rsp, str_offset[s_argc + i]);
-    }
-    uint64_t envp_arr = rsp;              /* &envp[0] (== terminator slot when envc==0) */
-    /* argv[] + terminator NULL */
-    rsp -= 8;
-    PUT_WORD(rsp, 0);
-    for (int i = s_argc - 1; i >= 0; i--) {
-        rsp -= 8;
-        PUT_WORD(rsp, str_offset[i]);
-    }
-    uint64_t argv_arr = rsp;              /* &argv[0] (== terminator slot when argc==0) */
-    /* argc */
-    rsp -= 8;
-    PUT_WORD(rsp, (uint64_t)s_argc);
-
-    ASSERT((rsp & 0xF) == 0);
-    /* Published only after every write landed. */
-    *out_argv_ptr = argv_arr;
-    *out_envp_ptr = envp_arr;
-    *out_rsp = rsp;
-#undef PUT_WORD
-    kfree(str_offset);
+    x86_stack_spec(&spec, pairs, stack_base, argv, envp, image, at_random_buf);
+    int rc = user_stack_build(&spec, write, ctx, &frame);
+    memset(at_random_buf, 0, sizeof(at_random_buf));  /* never leave entropy */
+    if (rc != 0)
+        return rc;
+    *out_argv_ptr = frame.argv_ptr;
+    *out_envp_ptr = frame.envp_ptr;
+    *out_rsp = frame.sp;
     return 0;
-
-fail:
-#undef PUT_WORD
-    kfree(str_offset);
-    return -EFAULT;                      /* the writer refused a page */
 }
 
 // ── destroy_unpublished_user_mm ─────────────────────────────
@@ -464,13 +260,13 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
     }
 
     int s_argc = 0, s_envc = 0;
-    if (startup_args_count((char *const *)argv, NULL, &s_argc, &s_envc) != 0)
+    if (user_stack_args_count((const char *const *)argv, NULL,
+                              &s_argc, &s_envc) != 0)
         return -E2BIG;
-    /* P1-4: argv is already a kernel-side array (callers in kernel/sched
-     * pass string literals from KERN init), but enforce the explicit
+    /* argv is already a kernel-side array (callers in kernel/sched pass
+     * string literals from KERN init), but enforce the explicit builder
      * contract anyway — keeps the spawn / exec / selftest paths uniform. */
-    if (setup_user_stack_check_capacity((char *const *)argv, NULL,
-                                        s_argc, s_envc) != 0)
+    if (x86_stack_check((char *const *)argv, NULL) != 0)
         return -E2BIG;
 
     // 1. Open the ELF file via VFS
@@ -668,7 +464,7 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
     // ── 6.5 Construct the SysV initial stack (argc/argv/envp/auxv) ──
     uint64_t user_rsp = 0, user_arg_ptr = 0, user_env_ptr = 0;
     int stack_rc = setup_user_stack(x86_user_stack_write, mm, mm->start_stack,
-                                    (char *const *)argv, NULL, s_argc, s_envc,
+                                    (char *const *)argv, NULL,
                                     &elf_img, &user_arg_ptr, &user_env_ptr,
                                     &user_rsp);
     if (stack_rc != 0) {
@@ -833,17 +629,16 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     debug_task("sys_exec: pid=%d path=%s argv=%p\n",
                tsk->pid, path, (void *)argv);
     int s_argc = 0, s_envc = 0;
-    if (startup_args_count((char *const *)argv, (char *const *)envp,
-                           &s_argc, &s_envc) != 0)
+    if (user_stack_args_count((const char *const *)argv,
+                              (const char *const *)envp,
+                              &s_argc, &s_envc) != 0)
         return -E2BIG;
-    /* P1-4: enforce byte budget + stack-fit preconditions on the kernel-
-     * side argv/envp that arch_exec_prepare will hand to setup_user_stack().
+    /* Enforce byte budget + stack-fit preconditions on the kernel-side
+     * argv/envp that arch_exec_prepare will hand to setup_user_stack().
      * deep_copy_argv() in the syscall path already bounded each string
-     * and the total, but the explicit check makes setup_user_stack's
-     * contract self-contained (no transitive trust in callers). */
-    if (setup_user_stack_check_capacity((char *const *)argv,
-                                        (char *const *)envp,
-                                        s_argc, s_envc) != 0)
+     * and the total, but the explicit check makes the builder's contract
+     * self-contained (no transitive trust in callers). */
+    if (x86_stack_check((char *const *)argv, (char *const *)envp) != 0)
         return -E2BIG;
 
     // 1. Look up the ELF file (support relative paths)
@@ -953,7 +748,7 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     int stack_rc = setup_user_stack(x86_user_stack_write, new_mm,
                                     new_mm->start_stack,
                                     (char *const *)argv, (char *const *)envp,
-                                    s_argc, s_envc, &img->elf_img,
+                                    &img->elf_img,
                                     &user_arg_ptr, &user_env_ptr, &user_rsp);
     if (stack_rc != 0) {
         /* Every installed stack page is released by
@@ -1050,10 +845,10 @@ int task_selftest_auxv_probe(char *const argv[], char *const envp[],
                              uint64_t *out_at_platform_kptr)
 {
     int argc = 0, envc = 0;
-    while (argv && argv[argc]) argc++;
-    while (envp && envp[envc]) envc++;
-    if (argc + envc > STARTUP_STR_MAX) return -1;
-    if (setup_user_stack_check_capacity(argv, envp, argc, envc) != 0)
+    if (user_stack_args_count((const char *const *)argv,
+                              (const char *const *)envp, &argc, &envc) != 0)
+        return -1;
+    if (x86_stack_check(argv, envp) != 0)
         return -1;
 
     uint64_t argp, envpp, rsp;
@@ -1061,7 +856,7 @@ int task_selftest_auxv_probe(char *const argv[], char *const envp[],
     uint64_t base = X86_USER_STACK_BASE;
     memset(task_selftest_stack_img, 0, sizeof(task_selftest_stack_img));
     if (setup_user_stack(task_selftest_stack_sink, &base, base,
-                         argv, envp, argc, envc,
+                         argv, envp,
                          &exec_img, &argp, &envpp, &rsp) != 0) {
         return -1;   /* selftest 中 AT_RANDOM 失败 → probe 失败 */
     }

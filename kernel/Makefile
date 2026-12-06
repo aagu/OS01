@@ -131,7 +131,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    memory/vm_area.c memory/shared_backing.c \
                    memory/user_resident.c memory/user_vm_range.c \
                    memory/user_vm_fault.c memory/user_vm_cow.c \
-                   memory/user_vm_heap.c memory/user_stack.c \
+                   memory/user_vm_heap.c memory/user_stack.c memory/user_stack_build.c \
                    percpu/percpu.c \
                    lib/cpumask.c \
                    time/clocksource.c time/tick.c time/timer.c \
@@ -206,7 +206,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    selftest/test_aarch64_vfs.c \
                    selftest/test_aarch64_sched_tick.c \
                    ../libc/list/list.c ../libc/rbtree/rbtree.c \
-                   fs/elf_layout.c
+                   fs/elf_layout.c fs/elf_pie.c
 # VFS gate (2026-11-18): the arch-neutral fs stack + tty core + block layer
 # link into the aarch64 product kernel (OS01_HAS_VFS=1).  devfs.c moved here
 # from arch/x86_64/fs/ (its x86 references are now arch facades).  console.c

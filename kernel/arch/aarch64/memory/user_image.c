@@ -30,6 +30,7 @@
 #include <memory/slab.h>
 #include <memory/uaccess.h>
 #include <memory/user_stack.h>
+#include <memory/user_stack_build.h>
 #include <memory/vm_area.h>
 #include <memory/vma.h>
 #include <memory/vmm.h>
@@ -37,6 +38,7 @@
 #include <sched/task.h>                     /* mm_t layout */
 #include <selftest/exec.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <arch/aarch64/user_vm_policy.h>
 #ifndef OS01_HOST_TEST
 #include <arch/aarch64/exec.h>
@@ -585,93 +587,57 @@ uint64_t aarch64_user_image_root_pa(const struct aarch64_user_image *image)
     return image ? image->root_pa : 0;
 }
 
-static int compute_stack_layout(uint64_t stack_base,
-                                const char *const *argv,
-                                const char *const *envp,
-                                unsigned stack_pages,
-                                bool has_interp,
-                                size_t *out_argc, size_t *out_envc,
-                                uint64_t *out_initial_sp)
+/* Builds (or, with write == NULL, sizes) the initial frame through the
+ * shared SysV builder (kernel/memory/user_stack_build.c).  AArch64 only
+ * contributes the stack window, the headroom floor and its auxv pairs. */
+static int stack_frame_build(uint64_t stack_base, const char *const *argv,
+                             const char *const *envp, unsigned stack_pages,
+                             const struct aarch64_user_image *image,
+                             user_stack_write_fn write, void *ctx,
+                             struct user_stack_frame *frame)
 {
-    size_t argc = 0;
-    size_t envc = 0;
-    if (argv) {
-        while (argv[argc]) {
-            if (argc >= MAX_ARGV)
-                return -E2BIG;
-            argc++;
-        }
-    }
-    if (envp) {
-        while (envp[envc]) {
-            if (envc >= MAX_ARGV)
-                return -E2BIG;
-            envc++;
-        }
-    }
-    if (argc + envc > MAX_ARGV)
-        return -E2BIG;
-
-    const size_t window = (size_t)stack_pages * PAGE_4K_SIZE;
+    const bool has_interp = image && image->has_interp;
+    const uint64_t window = (uint64_t)stack_pages * PAGE_4K_SIZE;
     if (window <= AARCH64_USER_STACK_HEADROOM)
         return -E2BIG;
-    const size_t max_payload = window - AARCH64_USER_STACK_HEADROOM;
 
-    /* The same caps the syscall path enforces: one string may not
-     * exceed MAX_ARG_STRLEN and argv+envp together may not exceed
-     * MAX_ARG_TOTAL, both counting the terminating NUL. */
-    size_t str_bytes = 0;
-    for (size_t i = 0; i < argc; i++) {
-        size_t len = strlen(argv[i]) + 1;
-        if (len > MAX_ARG_STRLEN)
-            return -E2BIG;
-        if (len > (size_t)MAX_ARG_TOTAL - str_bytes)
-            return -E2BIG;
-        str_bytes += len;
+    uint8_t at_random[AARCH64_USER_AT_RANDOM_BYTES];
+    __builtin_memset(at_random, 0, sizeof(at_random));
+    if (write)
+        get_random_bytes(at_random, sizeof(at_random));
+
+    struct user_stack_auxv pairs[AARCH64_USER_INTERP_AUXV_PAIRS - 2];
+    unsigned n = 0;
+    pairs[n++] = (struct user_stack_auxv){ AT_PHDR, image ? image->phdr_addr : 0 };
+    pairs[n++] = (struct user_stack_auxv){ AT_PHENT, sizeof(elf64_phdr_t) };
+    pairs[n++] = (struct user_stack_auxv){ AT_PHNUM, image ? image->phnum : 0 };
+    if (has_interp) {
+        pairs[n++] = (struct user_stack_auxv){ AT_ENTRY, image->entry };
+        pairs[n++] = (struct user_stack_auxv){ AT_BASE, image->interp_base };
     }
-    for (size_t j = 0; j < envc; j++) {
-        size_t len = strlen(envp[j]) + 1;
-        if (len > MAX_ARG_STRLEN)
-            return -E2BIG;
-        if (len > (size_t)MAX_ARG_TOTAL - str_bytes)
-            return -E2BIG;
-        str_bytes += len;
-    }
+    pairs[n++] = (struct user_stack_auxv){ AT_PAGESZ, PAGE_4K_SIZE };
 
-    /* argv/envp strings plus the 16 AT_RANDOM payload bytes. */
-    size_t str_aligned =
-        (str_bytes + AARCH64_USER_AT_RANDOM_BYTES + 7UL) & ~7UL;
-    /* argc slot + argv vector + NULL + envp vector + NULL, then auxv
-     * pairs (plus 2 handshake pad words after AT_NULL when interpreted). */
-    size_t auxv_words = has_interp
-        ? (2 * AARCH64_USER_INTERP_AUXV_PAIRS + AARCH64_USER_INTERP_PAD_WORDS)
-        : (2 * AARCH64_USER_AUXV_PAIRS);
-    size_t meta_bytes = (argc + envc + 3 + auxv_words) * sizeof(uint64_t);
-    if (str_aligned > max_payload || meta_bytes > max_payload - str_aligned)
-        return -E2BIG;
-
-    uint64_t stack_top = user_image_stack_top(stack_base, stack_pages);
-    uint64_t unaligned_sp = stack_top - str_aligned - meta_bytes;
-    uint64_t initial_sp = unaligned_sp & ~UINT64_C(0xf);
-    if (initial_sp < stack_base + AARCH64_USER_STACK_HEADROOM)
-        return -E2BIG;
-
-    *out_argc = argc;
-    *out_envc = envc;
-    *out_initial_sp = initial_sp;
-    return 0;
+    struct user_stack_spec spec = {
+        .top = stack_base + window,
+        .floor = stack_base + AARCH64_USER_STACK_HEADROOM,
+        .argv = argv, .envp = envp,
+        .random = at_random,
+        .auxv = pairs, .auxv_count = n,
+        /* T1 handshake pad after AT_NULL for interpreted images. */
+        .trailing_zero_words = has_interp ? AARCH64_USER_INTERP_PAD_WORDS : 0,
+    };
+    int rc = user_stack_build(&spec, write, ctx, frame);
+    __builtin_memset(at_random, 0, sizeof(at_random));
+    return rc;
 }
 
 int aarch64_user_image_check_stack_args(const char *const *argv,
                                         const char *const *envp,
                                         unsigned stack_pages)
 {
-    size_t argc = 0;
-    size_t envc = 0;
-    uint64_t initial_sp = 0;
-    return compute_stack_layout(AARCH64_USER_STACK_BASE,
-                                argv, envp, stack_pages, false,
-                                &argc, &envc, &initial_sp);
+    struct user_stack_frame frame;
+    return stack_frame_build(AARCH64_USER_STACK_BASE, argv, envp,
+                             stack_pages, NULL, NULL, NULL, &frame);
 }
 
 /* One page of the image's stack, validated for the bounded writer:
@@ -713,14 +679,16 @@ static int image_stack_lookup(void *ctx, uint64_t page_va,
     return 0;
 }
 
-/* One word through the bounded writer: the value travels by value,
- * so no pointer into the user stack is ever formed. */
-static int image_put_word(struct aarch64_user_image *image,
-                          uint64_t base, uint64_t top, uint64_t dst,
-                          uint64_t value)
+/* Bounded-writer adapter: every byte of the frame reaches the leaves
+ * through user_stack_write(), so no kernel-side image of the stack
+ * window exists and consecutive pages are never assumed adjacent. */
+static int image_stack_write(void *ctx, uint64_t dst, const void *src,
+                             size_t len)
 {
-    return user_stack_write(base, top, dst, &value, sizeof(value),
-                            image_stack_lookup, image);
+    struct aarch64_user_image *image = ctx;
+    uint64_t base = user_image_stack_base(image);
+    return user_stack_write(base, user_image_stack_top(base, image->stack_pages),
+                            dst, src, len, image_stack_lookup, image);
 }
 
 int aarch64_user_image_setup_stack(struct aarch64_user_image *image,
@@ -732,126 +700,18 @@ int aarch64_user_image_setup_stack(struct aarch64_user_image *image,
         stack_pages != image->stack_pages)
         return -EINVAL;
 
-    uint64_t stack_base = user_image_stack_base(image);
-    uint64_t stack_top = user_image_stack_top(stack_base, stack_pages);
-    size_t argc = 0;
-    size_t envc = 0;
-    uint64_t initial_sp = 0;
-    int rc = compute_stack_layout(stack_base, argv, envp, stack_pages,
-                                  image->has_interp,
-                                  &argc, &envc, &initial_sp);
+    struct user_stack_frame frame;
+    int rc = stack_frame_build(user_image_stack_base(image), argv, envp,
+                               stack_pages, image, image_stack_write, image,
+                               &frame);
     if (rc)
         return rc;
-
-    /* Every byte below reaches the leaves through the bounded
-     * per-page writer: no kernel-side image of the stack window
-     * exists, and consecutive stack pages are never assumed to be
-     * physically adjacent. */
-    uint64_t frame = initial_sp;
-    uint64_t cursor = stack_top;
-
-    rc = image_put_word(image, stack_base, stack_top, frame,
-                         (uint64_t)argc);
-    if (rc)
-        return rc;
-    rc = image_put_word(image, stack_base, stack_top,
-                         frame + (1 + argc) * sizeof(uint64_t), 0);
-    if (rc)
-        return rc;
-    rc = image_put_word(image, stack_base, stack_top,
-                         frame + (argc + 2 + envc) * sizeof(uint64_t), 0);
-    if (rc)
-        return rc;
-
-    /* Strings descend from the stack top: envp first, then argv.
-     * Each vector slot sits below the strings, so it is written as
-     * soon as its string's VA is known — no pointer table is kept. */
-    for (size_t j = envc; j > 0; j--) {
-        const char *s = envp[j - 1];
-        size_t len = strlen(s) + 1;
-        cursor -= len;
-        rc = user_stack_write(stack_base, stack_top, cursor, s, len,
-                              image_stack_lookup, image);
-        if (rc)
-            return rc;
-        rc = image_put_word(image, stack_base, stack_top,
-                             frame + (argc + 2 + (j - 1)) * sizeof(uint64_t),
-                             cursor);
-        if (rc)
-            return rc;
-    }
-    for (size_t i = argc; i > 0; i--) {
-        const char *s = argv[i - 1];
-        size_t len = strlen(s) + 1;
-        cursor -= len;
-        rc = user_stack_write(stack_base, stack_top, cursor, s, len,
-                              image_stack_lookup, image);
-        if (rc)
-            return rc;
-        rc = image_put_word(image, stack_base, stack_top,
-                             frame + (1 + (i - 1)) * sizeof(uint64_t),
-                             cursor);
-        if (rc)
-            return rc;
-    }
-
-    /* The 16 AT_RANDOM payload bytes sit above the pointer vectors; the
-     * auxv pairs follow the envp NULL directly (csu.c reads them right
-     * after the envp terminator). */
-    uint8_t at_random[AARCH64_USER_AT_RANDOM_BYTES];
-    __builtin_memset(at_random, 0, sizeof(at_random));
-    get_random_bytes(at_random, sizeof(at_random));
-    cursor -= sizeof(at_random);
-    uint64_t random_ptr = cursor;
-    rc = user_stack_write(stack_base, stack_top, random_ptr, at_random,
-                          sizeof(at_random), image_stack_lookup, image);
-    if (rc)
-        return rc;
-
-    uint64_t auxv = frame + (argc + 3 + envc) * sizeof(uint64_t);
-    if (image->has_interp) {
-        const uint64_t pairs[2 * AARCH64_USER_INTERP_AUXV_PAIRS +
-                             AARCH64_USER_INTERP_PAD_WORDS] = {
-            3,  image->phdr_addr,          /* AT_PHDR */
-            4,  sizeof(elf64_phdr_t),      /* AT_PHENT */
-            5,  image->phnum,              /* AT_PHNUM */
-            9,  image->entry,              /* AT_ENTRY */
-            7,  image->interp_base,        /* AT_BASE */
-            25, random_ptr,                /* AT_RANDOM */
-            6,  PAGE_4K_SIZE,              /* AT_PAGESZ */
-            0,  0,                         /* AT_NULL */
-            0,  0,                         /* T1 handshake pad */
-        };
-        for (unsigned k = 0; k < sizeof(pairs) / sizeof(pairs[0]); k++) {
-            rc = image_put_word(image, stack_base, stack_top,
-                                 auxv + (uint64_t)k * sizeof(uint64_t),
-                                 pairs[k]);
-            if (rc)
-                return rc;
-        }
-    } else {
-        const uint64_t pairs[2 * AARCH64_USER_AUXV_PAIRS] = {
-            3,  image->phdr_addr,          /* AT_PHDR */
-            4,  sizeof(elf64_phdr_t),      /* AT_PHENT */
-            5,  image->phnum,              /* AT_PHNUM */
-            25, random_ptr,                /* AT_RANDOM */
-            6,  PAGE_4K_SIZE,              /* AT_PAGESZ */
-            0,  0,                         /* AT_NULL */
-        };
-        for (unsigned k = 0; k < 2 * AARCH64_USER_AUXV_PAIRS; k++) {
-            rc = image_put_word(image, stack_base, stack_top,
-                                 auxv + (uint64_t)k * sizeof(uint64_t),
-                                 pairs[k]);
-            if (rc)
-                return rc;
-        }
-    }
 
     /* The entry frame is published only after every write landed. */
-    image->initial_sp = initial_sp;
-    image->argc = (uint64_t)argc;
-    image->argv_ptr = initial_sp + sizeof(uint64_t);
-    image->envp_ptr = initial_sp + (argc + 2) * sizeof(uint64_t);
+    image->initial_sp = frame.sp;
+    image->argc = (uint64_t)frame.argc;
+    image->argv_ptr = frame.argv_ptr;
+    image->envp_ptr = frame.envp_ptr;
     return 0;
 }
 

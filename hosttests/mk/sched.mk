@@ -1032,6 +1032,10 @@ $(TEST_BLD)/boot3_exec_production.o: $(TESTS_DIR)/kernel/arch/x86_64/sched/exec.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
+$(TEST_BLD)/boot3_user_stack_build_production.o: $(TESTS_DIR)/kernel/memory/user_stack_build.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/boot3_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/aslr.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
@@ -1047,6 +1051,7 @@ $(TEST_BLD)/boot3_test_spawn_failure.o: $(TEST_CASES)/test_boot_spawn_failure.c
 $(TEST_BLD)/test_boot_spawn_failure.elf: \
 		$(TEST_BLD)/boot3_test_spawn_failure.o \
 		$(TEST_BLD)/boot3_exec_production.o \
+		$(TEST_BLD)/boot3_user_stack_build_production.o \
 		$(TEST_BLD)/boot3_aslr_production.o \
 		$(TEST_BLD)/boot3_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o
@@ -1107,6 +1112,7 @@ $(TEST_BLD)/test_boot_services_spawn.o: $(TEST_CASES)/test_boot_services_spawn.c
 $(TEST_BLD)/test_boot_services_spawn.elf: \
 		$(TEST_BLD)/test_boot_services_spawn.o \
 		$(TEST_BLD)/boot3_exec_production.o \
+		$(TEST_BLD)/boot3_user_stack_build_production.o \
 		$(TEST_BLD)/boot3_aslr_production.o \
 		$(TEST_BLD)/boot3_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o \
@@ -1121,6 +1127,10 @@ ASLR_EXEC_HOST_CFLAGS := -I$(TEST_MOCK)/aslr_exec -DOS01_HOST_SPINLOCK_T_PROVIDE
 $(TEST_BLD)/aslr_exec_exec_production.o: $(TESTS_DIR)/kernel/arch/x86_64/sched/exec.c \
 		$(TEST_MOCK)/aslr_exec/arch/x86_64/mmu.h \
 		$(TEST_MOCK)/aslr_exec/arch/irq.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/aslr_exec_user_stack_build_production.o: $(TESTS_DIR)/kernel/memory/user_stack_build.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
@@ -1200,6 +1210,7 @@ $(TEST_BLD)/test_x86_aslr_exec.o: $(TEST_CASES)/test_x86_aslr_exec.c \
 $(TEST_BLD)/test_x86_aslr_exec.elf: \
 		$(TEST_BLD)/test_x86_aslr_exec.o \
 		$(TEST_BLD)/aslr_exec_exec_production.o \
+		$(TEST_BLD)/aslr_exec_user_stack_build_production.o \
 		$(TEST_BLD)/aslr_exec_aslr_production.o \
 		$(TEST_BLD)/aslr_exec_common_aslr_production.o \
 		$(TEST_BLD)/cpumask_production.o \
