@@ -447,7 +447,7 @@ runner `make PROFILE=aarch64-clang test-aarch64-usb-boot`（`usb-only` / `dual` 
 的依赖为 `{"device-boot", "rp1-xhci"}`（`kernel/driver/xhci_hid.c:813`），无 RP1 配置时 `rp1_xhci_init` 返回 0，
 QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/boot/main.c:943-950` 无条件注册
 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`）。
-`usb_hid_probe` 用户程序在 aarch64 解禁。
+`usb_hid_probe` 用户程序在 aarch64 解禁。 E2E：`make PROFILE=aarch64-clang test-aarch64-usb-hid` 已并入 CI（`.github/workflows/ci.yml`）并实跑通过（2026-12-03）。
 
 **aarch64 显示设备**：`kernel/arch/aarch64/driver/bochs_display.c` 实现 Bochs Display PCIe MMIO
 （BAR2 DISPI `+0x500`）模式设置，`bga_filter_modes()` / `bga_apply_mode()` 使 `setres` / `FBIOGET_MODES` /
@@ -456,10 +456,8 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 
 **aarch64 侧仍缺（如实记录）**：
 
-- **无 aarch64 HID E2E 证据**：`test-aarch64-usb-hid` 目标已就位（`mk/components/run.mk:685-696`，
-  `qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`），但**未进 CI，也无本地实跑产物**。
 - virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）。
-- PCIe 二期剩余：Type 1 桥（`pcie-root-port`）INTx swizzle、Dragon Q8B ACPI `MCFG` 接入、`dma-ranges` 翻译。
+- PCIe 二期剩余：Type 1 桥（`pcie-root-port`）INTx swizzle、`dma-ranges` 翻译。
 
 **aarch64 USB 设备节点面（2026-11-29 已闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`
 （`kernel/include/arch/features.h`），`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile`），

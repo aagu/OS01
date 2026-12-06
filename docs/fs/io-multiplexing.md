@@ -66,8 +66,10 @@
 
 ---
 
-## 后续相关项（规划中，见 roadmap P5）
+## 当前语义要点
 
-- requested-event-aware poll/select 注册（按请求方向唤醒，修复复合 flags + PTY 双注册容量）
-- per-poll timeout registry（修复 lost-wakeup + 并发 clobber）
-- poll 注册方向语义：`requested & legal & unavailable` 才注册；readiness 只由 open mode 决定（见 `docs/decisions.md` #38/#39）
+- **按请求方向注册与唤醒**：`fd_poll()` 用 `poll_requested_read()` / `poll_requested_write()` 分类器，只在「请求方向 ∧ open mode 允许 ∧ 当前不可用」时注册等待；readiness 只由 open mode 决定，不因 requested bits 创造就绪（`docs/decisions.md` #38）。
+- **per-poll 超时 registry**：每个在飞 poll 挂一个 `poll_timeout_node_t`（`kernel/include/fs/poll.h`），由 `poll_timeout_tick()` 在节拍里扫描超时，避免 lost-wakeup 与并发 clobber；超时路径 cleanup 后做一次只读 `poll_scan()` 终扫（`docs/decisions.md` #39）。
+- **select 只监听被请求的 fd**：`do_select_fds()` 把不在 `readfds` / `writefds` / `exceptfds` 里的描述符标成 `pfds[i].fd = -1`，`poll_scan()` 因此忽略已关闭 / `POLLHUP` 的未监听槽位——否则这些槽位会立刻报 `POLLNVAL` 唤醒 `do_poll_core()`，把调用方拖进 100% 空转；等待容量按实际被监听的 `monitored_fds` 计算。
+- **select 的错误与反向映射**：`do_select_common()` 在**被监听**描述符报 `POLLNVAL` 时返回 `-EBADF` 且不改写用户 `fd_sets`；`POLLHUP` / `POLLERR` 的反向映射按请求的 `fd_set` 位门控。
+- **poll 的 revents 过滤**：`filtered = (revents & requested) | (revents & (POLLHUP | POLLERR | POLLNVAL))`——`POLLHUP` / `POLLERR` / `POLLNVAL` 始终上报，其余按请求位过滤。

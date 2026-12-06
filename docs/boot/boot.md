@@ -12,7 +12,7 @@ posix-uefi 由 profile 私有的 adapter 受控拷贝到 `build/<profile>/uefi-r
 
 ## 引导流程概述
 
-x86_64 和 aarch64 共享同一个 UEFI 引导器源码（`boot/uefi/main.c` + `boot/uefi/arch/arch.h`），通过 `boot/uefi/arch/<arch>/boot.c` 里的钩子实现架构差异。两者都构建 `boot_context` v2 ABI 并通过 `kernel_main(const struct boot_context *)` 跳转到内核。
+x86_64 和 aarch64 共享同一个 UEFI 引导器源码（`boot/uefi/main.c` + `boot/uefi/arch/arch.h`），通过 `boot/uefi/arch/<arch>/boot.c` 里的钩子实现架构差异。两者都构建 `boot_context` v6 ABI（216 字节核心头 + 可选 TLV 扩展流）并通过 `kernel_main(const struct boot_context *)` 跳转到内核。
 
 aarch64 仅支持 UEFI 引导（旧的直接 `-kernel` 启动方式已删除）。
 
@@ -358,9 +358,9 @@ kernel_main(kern_boot_para_info);
 
 ## 引导参数结构及关键 ABI
 
-**⚠️ 关键 ABI 说明**: x86_64 引导器使用 clang `--target=x86_64-pc-win32-coff` 编译（LLP64 数据模型：`sizeof(long)=4`），而内核使用 SysV LP64（`sizeof(long)=8`）。为避免结构体布局不匹配，**`boot_context` 及其子结构中的所有字段必须使用固定大小类型（`uint32_t`、`uint64_t`）**，绝不能使用 `unsigned long`、`unsigned int` 或指针。参见 `kernel/include/core/bootinfo.h`。
+**⚠️ 关键 ABI 说明**: x86_64 引导器使用 clang `--target=x86_64-pc-win32-coff` 编译（LLP64 数据模型：`sizeof(long)=4`），而内核使用 SysV LP64（`sizeof(long)=8`）。为避免结构体布局不匹配，**`boot_context` 及其子结构中的所有字段必须使用固定大小类型（`uint32_t`、`uint64_t`）**，绝不能使用 `unsigned long`、`unsigned int` 或指针。参见 `shared/include/core/bootinfo.h`（`boot_context` 核心 ABI）与 `shared/include/core/boot_ext.h`（TLV 扩展流 ABI）。
 
-x86_64 和 aarch64 两个 UEFI 引导器都构建同一个 `boot_context` v2 结构体（在 `boot_context_init` 里初始化），magic 为 `BOOT_CONTEXT_MAGIC = 0x4f533031`，version 为 `2`，size 等于 `sizeof(struct boot_context)`（104 字节）。内核通过 `boot_context_valid()` 校验三者后再继续。
+x86_64 和 aarch64 两个 UEFI 引导器都构建同一个 `boot_context` v6 结构体（在 `boot_context_init` 里初始化），magic 为 `BOOT_CONTEXT_MAGIC = 0x4f533031`，version 为 `BOOT_CONTEXT_VERSION`（6），size 等于 `BOOT_CONTEXT_SIZE`（216 字节）。内核通过 `boot_context_valid()` 校验三者后再继续；该校验同时接受 v3（`BOOT_CONTEXT_VERSION_V3` / `BOOT_CONTEXT_V3_SIZE` = 200 字节，且必须未置 `BOOT_CONTEXT_HAS_EXT`）与 v6——v6 下 `BOOT_CONTEXT_HAS_EXT` 置位时还会校验 `ctx->ext` 的 8 字节对齐、尺寸上下界（`>= sizeof(struct boot_ext_header)` 且 `<= BOOT_EXT_MAX_SIZE`）与 `reserved == 0`，未置位时要求 `ext` 三个字段全零。
 
 引导程序传递给内核的引导参数结构如下（使用固定大小类型）：
 
@@ -374,10 +374,23 @@ struct GRAPHICS_INFO
     uint64_t FrameBufferSize;
 };
 
+enum BOOT_CONTEXT_FLAGS {
+    BOOT_CONTEXT_HAS_FRAMEBUFFER = 1u << 0,
+    BOOT_CONTEXT_HAS_MEMORY_MAP  = 1u << 1,
+    BOOT_CONTEXT_HAS_DTB         = 1u << 2,
+    BOOT_CONTEXT_HAS_ACPI        = 1u << 3,
+    BOOT_CONTEXT_HAS_BOOT_CPU_ID = 1u << 4,
+    BOOT_CONTEXT_HAS_BOOT_ENTROPY = 1u << 5,   /* EFI_RNG_PROTOCOL 取回的 32 B */
+    BOOT_CONTEXT_HAS_BOOT_DEVICE  = 1u << 6,
+    BOOT_CONTEXT_HAS_EARLY_MMIO   = 1u << 7,   /* aarch64 早期 console / device 窗口 */
+    BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED = 1u << 8,
+    BOOT_CONTEXT_HAS_EXT          = 1u << 9,   /* v6 TLV 扩展流锚点 */
+};
+
 enum BOOT_MEMORY_FORMAT {
-    BOOT_MEMORY_FORMAT_UNKNOWN  = 0,
-    BOOT_MEMORY_FORMAT_E820     = 1,
-    BOOT_MEMORY_FORMAT_GENERIC  = 2,
+    BOOT_MEMORY_FORMAT_UNKNOWN = 0,
+    /* 值 1 保留给 x86_64 专属的 BOOT_MEMORY_FORMAT_E820，见 shared/include/arch/x86_64/bootinfo_x86.h */
+    BOOT_MEMORY_FORMAT_GENERIC = 2,
     BOOT_MEMORY_FORMAT_UEFI_RAW = 3,
 };
 
@@ -394,25 +407,65 @@ struct BOOT_FIRMWARE {
     uint64_t acpi_rsdp;      /* ACPI RSDP 物理地址（x86_64），否则为 0 */
 };
 
-struct E820_ENTRY              /* x86_64 旧式 E820 记录，仍由 pmm.c 消费 */
-{
-    uint64_t address;
-    uint64_t length;
-    uint32_t type;
-} __attribute__((packed));
+struct boot_device_info {           /* 有效条件：flags & BOOT_CONTEXT_HAS_BOOT_DEVICE */
+    uint8_t  partition_guid[16];    /* ESP GPT UniquePartitionGUID 原始字节 */
+    uint64_t partition_start_lba;
+    uint64_t partition_size_lba;
+    uint32_t partition_number;
+    uint32_t signature_type;        /* UEFI HD node：1 = MBR，2 = GPT */
+};
+
+struct BOOT_EARLY_MMIO {            /* 有效条件：flags & BOOT_CONTEXT_HAS_EARLY_MMIO */
+    uint64_t console_base;          /* 早期 UART 物理地址，0 = 架构回退常量 */
+    uint64_t device_base;           /* 2 MiB 对齐的 device 窗口基址 */
+    uint32_t device_blocks;         /* 窗口大小（2 MiB 块数，>= 1） */
+    uint32_t reserved;
+};
+
+struct boot_ext_region {            /* 定义见 shared/include/core/boot_ext.h */
+    uint64_t phys;                  /* 8 字节对齐物理地址；HAS_EXT 清零时为 0 */
+    uint32_t size;                  /* TLV 流总字节数（8 字节对齐，>= 16）；HAS_EXT 清零时为 0 */
+    uint32_t reserved;              /* 必须为 0 */
+};
 
 struct boot_context {
-    uint32_t magic;               /* = BOOT_CONTEXT_MAGIC */
-    uint32_t version;             /* = BOOT_CONTEXT_VERSION (2) */
-    uint32_t size;                /* = sizeof(struct boot_context) */
-    uint32_t flags;               /* BOOT_CONTEXT_HAS_* 位 */
+    uint32_t magic;                 /* = BOOT_CONTEXT_MAGIC (0x4f533031) */
+    uint32_t version;               /* = BOOT_CONTEXT_VERSION (6) */
+    uint32_t size;                  /* = BOOT_CONTEXT_SIZE (216) */
+    uint32_t flags;                 /* BOOT_CONTEXT_HAS_* 位 */
     uint32_t reserved;
     struct GRAPHICS_INFO graphics;
     struct BOOT_MEMORY_MAP memory;
     struct BOOT_FIRMWARE firmware;
     uint64_t boot_cpu_id;
+    uint8_t boot_entropy[32];       /* HAS_BOOT_ENTROPY 门控，内核 random_init() 先于 RDRAND/RDSEED 消费 */
+    struct boot_device_info boot_device;
+    struct BOOT_EARLY_MMIO early_mmio;  /* v3 追加，偏移 176 */
+    struct boot_ext_region ext;         /* v6 追加，偏移 = BOOT_CONTEXT_V3_SIZE (200) */
 };
 ```
+
+`struct E820_ENTRY` 与 `BOOT_MEMORY_FORMAT_E820 = 1u` 已移出核心头，只存在于 `shared/include/arch/x86_64/bootinfo_x86.h`。冻结偏移由 `_Static_assert` 钉住（`early_mmio` @ 176、`ext` @ 200、`sizeof == 216`），并由 `test_bootinfo_abi.c` 复钉。
+
+### boot_ext TLV 扩展流（v6）
+
+v6 把平台/设备专属的交接数据全部搬出核心头，放进 `ctx->ext` 指向的 TLV 扩展流；仅当 `flags & BOOT_CONTEXT_HAS_EXT` 置位时有效。
+
+```c
+struct boot_ext_header {            /* 16 字节 */
+    uint32_t type;                  /* [31:16] 命名空间，[15:0] 记录 ID（0 非法） */
+    uint32_t size;                  /* 记录总长：16 B 头 + 载荷 + 填充，8 字节对齐，>= 16 */
+    uint16_t rev;                   /* 记录级修订号 */
+    uint16_t flags;                 /* bit0 = BOOT_EXT_FLAG_REQUIRED，其余位必须为 0 */
+    uint32_t reserved;              /* 必须为 0 */
+};
+```
+
+* **命名空间**：`BOOT_EXT_NS_COMMON`（0x0000）/ `BOOT_EXT_NS_X86_64`（0x0001）/ `BOOT_EXT_NS_AARCH64`（0x0002），记录类型为 `BOOT_EXT_TYPE(ns, id)`。
+* **上限**：`BOOT_EXT_MAX_RECORDS = 64`、`BOOT_EXT_MAX_SIZE = 65536`（64 KiB，16 × 4 KiB 页）。
+* **校验与遍历**：`boot_ext_validate_stream()`（always-inline，pre-MMU `.boot.text.early_mmu` 可直接调用）、`boot_ext_find()` / `boot_ext_count()` / `boot_ext_next()`；引导器侧用 `boot_ext_append_raw()` 追加记录。
+* **aarch64 已定义记录**（`shared/include/arch/aarch64/boot_ext.h`）：`BOOT_EXT_A64_RP1_PCI`（id 1，载荷 `boot_rp1_pci_info`）、`BOOT_EXT_A64_Q8B_USB`（id 2，载荷 `boot_q8b_usb_info`，带 `BOOT_EXT_FLAG_REQUIRED`）、`BOOT_EXT_A64_PCI_ALLOWLIST`（id 3，载荷 `boot_pci_allowlist_info`，`BOOT_PCI_ALLOWLIST_MAX = 64`）。ACPI 表打包（SPCR / APIC / GTDT / 可选 MCFG）在 `shared/src/acpi_parse.c`。
+* **REQUIRED 门禁**：两个架构都在 pre-MMU 阶段对带 `BOOT_EXT_FLAG_REQUIRED` 的记录做 fail-closed 检查（不认识即停），aarch64 侧入口是 `aarch64_boot_ext_check_required_at()`。
 
 ## 内存布局
 
@@ -520,11 +573,11 @@ void kernel_main(const struct boot_context *bootctx);
 
 ## v25 增量：bootinfo E820 拆分
 
-**问题**：`kernel/include/core/bootinfo.h` 同时承担 arch-neutral `struct boot_context` 定义 + x86_64 专属 `struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u` 常量。aarch64 编译视图看到 E820 符号（无意义）。
+**问题**：`shared/include/core/bootinfo.h` 同时承担 arch-neutral `struct boot_context` 定义 + x86_64 专属 `struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u` 常量。aarch64 编译视图看到 E820 符号（无意义）。
 
 **修复**（`af9a6ce`）：
 
-- `struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u` 从 `bootinfo.h` 移到 `kernel/arch/x86_64/bootinfo_x86.h`
+- `struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u` 从 `bootinfo.h` 移到 `shared/include/arch/x86_64/bootinfo_x86.h`（后随 `shared/` 迁移，commit `5255da89`）
 - `bootinfo.h` 保留 enum 值 `1` + 注释指针（x86_64 仍可消费 enum 值，无需修改 `boot_context` layout）
 - `pmm.c` 去掉 arch-neutral `entry_size` 分支（强覆盖已校验 `n==0`，无需运行时探测 entry size）
 - 4 处 include 加 `bootinfo_x86.h`
@@ -561,14 +614,14 @@ probe 分离留作后续独立项。
 1. **UEFI 引导**：使用 UEFI 引导方式，x86_64 与 aarch64 共享 `boot/uefi/main.c` 主循环，架构差异在 `boot/uefi/arch/<arch>/boot.c` 中
 2. **内核加载**：通过 `arch_load_kernel` 钩子加载（x86_64 直接拷贝 `kernel.bin` @ `0x100000`，aarch64 通过 ELF 解析）
 3. **系统信息收集**：共享 `capture_graphics`、架构相关 `arch_fill_firmware`（x86: RSDP，aarch64: FDT dtb）、共享 `BS->GetMemoryMap` → `BOOT_MEMORY_MAP`
-4. **引导参数传递**：统一通过 `boot_context` v2 结构体（magic / version / size / flags + graphics + memory + firmware + boot_cpu_id）
+4. **引导参数传递**：统一通过 `boot_context` v6 结构体（magic / version / size / flags + graphics + memory + firmware + boot_cpu_id + boot_entropy + boot_device + early_mmio + ext TLV 锚点）
 5. **内核初始化**：内核通过 `kernel_main(const struct boot_context *)` 执行初始化操作，启动系统
 
 这种引导方式具有以下优点：
 
 * **支持现代硬件**：UEFI 引导支持现代硬件特性
 * **架构统一**：x86_64 与 aarch64 共享主代码，仅架构差异在 `boot/uefi/arch/` 钩子里
-* **ABI 稳定**：`boot_context` v2 + 固定大小类型，跨 LP64/LLP64 数据模型可移植
+* **ABI 稳定**：`boot_context` v6（216 字节，v3 兼容）+ 固定大小类型，跨 LP64/LLP64 数据模型可移植
 * **图形模式支持**：支持设置图形模式，提供更好的用户体验
 
 引导流程的实现为系统的启动提供了可靠的基础，同时也为后续的功能扩展留下了空间。

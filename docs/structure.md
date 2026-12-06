@@ -3,6 +3,7 @@
 本系统参考 osdev Wiki 中 [Meaty Skeleton](https://wiki.osdev.org/Meaty_Skeleton) 的项目结构来组织文件。
 
 * `boot` — 系统启动相关代码（UEFI 引导程序）
+* `shared` — 引导器与内核共用的 ABI 头与跨边界 freestanding 源（`shared/include/core/{bootinfo,boot_ext}.h`、`shared/include/arch/<arch>/`、`shared/src/acpi_parse.c`）；`boot/` 只能引用 `shared/`，不得引用 `kernel/`（`make test-static` 的 `test-boot-boundary` 门禁）
 * `kernel` — 系统内核相关代码
 * `libc` — 系统库函数（同时编译为 `libk` 供内核使用和 `libc` 供应用程序使用）
 * `user` — 用户空间程序（init, spin, sigtest, poweroff, systest 等）

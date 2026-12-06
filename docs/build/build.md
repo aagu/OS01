@@ -351,14 +351,14 @@ gdb build/x86_64-clang/kernel/kernel.elf
 make PROFILE=aarch64-clang run-aarch64-uefi
 # 默认 SMP=1：串口依次可见 init pid=1 → OS01 Shell（`echo hi` 交互可用）。
 # 多核（显式 SMP=N，N≥2）按设计降级 kernel-only（串口有 warn 行）；
-# 多核用户态调度是 roadmap 的独立后续任务。
+# 多核用户态调度由 `MODE=user-runtime`（product 1/2/4/8 核）验收，见 docs/arch.md。
 
 # 双平台打包（共用同一套 BOOTAA64.EFI 和 kernel.elf，由 ESP /config.txt 区分）：
 make PROFILE=aarch64-clang aarch64-uefi                        # 默认 AARCH64_PLATFORM=qemu-virt -> image/aarch64-uefi.img（config/aarch64/uefi-qemu-virt.txt）
 make PROFILE=aarch64-clang AARCH64_PLATFORM=rpi5 aarch64-uefi  # RPi5 普通镜像 -> image/rpi5/aarch64-uefi.img（config/aarch64/uefi-rpi5.txt，不依赖 QEMU_EFI.fd）
 ```
 
-运行 `qemu-system-aarch64 -M virt -display none -serial stdio` + GPT 双分区启动镜像（ESP FAT32：`BOOTAA64.EFI` + `kernel.elf` + `config.txt`；ext2 rootfs；固件在 pflash）。串口启动签名：`aarch64 uefi handoff ok`，接着 `phase1 boot ok`。`make PROFILE=aarch64-clang aarch64-uefi` 构建镜像 + 固件（`AARCH64_PLATFORM=rpi5` 时不获取/依赖 QEMU 固件）；`aarch64-uefi-kernel` 仅构建内核 ELF。RPi5 真机需在 TF 卡 VideoCore `config.txt` 启用 `enable_rp1_uart=1` 并链载 RPi5 UEFI v0.3（OS01 的 `config.txt` 位于装载 `BOOTAA64.EFI` 的 ESP 根目录；当前真机运行待实测）。三个目标都需要 `uefi` 能力（在 x86 profile 下干净失败）。
+运行 `qemu-system-aarch64 -M virt -display none -serial stdio` + GPT 双分区启动镜像（ESP FAT32：`BOOTAA64.EFI` + `kernel.elf` + `config.txt`；ext2 rootfs；固件在 pflash）。串口启动签名：`aarch64 uefi handoff ok`，接着 `phase1 boot ok`。`make PROFILE=aarch64-clang aarch64-uefi` 构建镜像 + 固件（`AARCH64_PLATFORM=rpi5` 时不获取/依赖 QEMU 固件）；`aarch64-uefi-kernel` 仅构建内核 ELF。RPi5 真机需在 TF 卡 VideoCore `config.txt` 启用 `enable_rp1_uart=1` 并链载 RPi5 UEFI v0.3（OS01 的 `config.txt` 位于装载 `BOOTAA64.EFI` 的 ESP 根目录；RPi5 真机启动已实测，见 [aarch64-usb-boot-qualification.md](../driver/aarch64-usb-boot-qualification.md)）。三个目标都需要 `uefi` 能力（在 x86 profile 下干净失败）。
 
 ### 5. 测试
 
@@ -480,7 +480,7 @@ MSC 接口、发布 USB 盘，并按固件 ESP GUID 挂载 usba 根，最终落�
 
 - **选择器**：`KERNEL_UBSAN=1`（`-fsanitize=undefined`，剔除 object-size 与 alignment——probe 实证 `gate.h:236` 的自由指针整型转型写会触发保守的 `__builtin_object_size` 误报，且 object-size 检查挂在 alignment 组里；Linux 对 x86 同样默认关 UBSAN_ALIGNMENT）与 `KERNEL_KASAN=1`（`-mstack-protector-guard=global -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=0`）。`KERNEL_SANITIZER_TEST=ubsan|kasan` 追加注入探针 fixture（`kernel/selftest/test_kernel_sanitizers.c`，普通构建零符号）。与 selftest/systest/nettest/capacity/doom/fault-probe 等变体的组合在 `mk/project.mk` 解析期拒绝；aarch64 profile 直接拒绝两个 knob。
 - **产物隔离**：kernel/image 变体目录 `san-ubsan/`、`san-kasan/`（`KERNEL_VARIANT` 与 `IMAGE_VARIANT` 双 slug）；KASan 把 kernel 编译重定向到 `x86_64-unknown-linux-gnu` 三元组（clang 驱动对 `x86_64-unknown-none` 拒收 `-fsanitize=kernel-address`），该重定向只发生在 `kernel/Makefile` 内部（`EFFECTIVE_CC` 替换），不泄漏进 user/UEFI 三元组。flags 进 `ALL_CFLAGS`，`.cflags` fingerprint stamp 自动失效。
-- **KASan 的栈保护 guard 必须显式选 global**：linux-gnu 三元组把 `-fstack-protector-strong` 的默认 guard 切成 **TLS guard**（读 `%fs:0x28`），而内核态没有 FS base、且内核只有一个全局 `__stack_chk_guard`（`kernel/core/stack_chk.c`，由 `kernel/core/main.c` 的 `no_stack_protector` 函数重播种）。不显式覆盖时，KASan 内核每个受保护函数在序言读 `%fs:0x28`（未映射线性地址 `0x28`），在尾声读到的又是上下文切换后可能已变的 TLS 值——实测导致内核状态损坏并以 `#GP → #DF → triple fault` 收场，且没有任何诊断输出。`-mstack-protector-guard=global` 恢复普通构建的契约：直接的 `__stack_chk_guard` 重定位 + 全局 `__stack_chk_fail` 符号（`qemutests/stack_canary_audit.py` 正是钉这条契约）。验收：KASan `kernel.elf` 中 `%fs:` 出现次数为 0。详见 [`superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md`](superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
+- **KASan 的栈保护 guard 必须显式选 global**：linux-gnu 三元组把 `-fstack-protector-strong` 的默认 guard 切成 **TLS guard**（读 `%fs:0x28`），而内核态没有 FS base、且内核只有一个全局 `__stack_chk_guard`（`kernel/core/stack_chk.c`，由 `kernel/core/main.c` 的 `no_stack_protector` 函数重播种）。不显式覆盖时，KASan 内核每个受保护函数在序言读 `%fs:0x28`（未映射线性地址 `0x28`），在尾声读到的又是上下文切换后可能已变的 TLS 值——实测导致内核状态损坏并以 `#GP → #DF → triple fault` 收场，且没有任何诊断输出。`-mstack-protector-guard=global` 恢复普通构建的契约：直接的 `__stack_chk_guard` 重定位 + 全局 `__stack_chk_fail` 符号（`qemutests/stack_canary_audit.py` 正是钉这条契约）。验收：KASan `kernel.elf` 中 `%fs:` 出现次数为 0。详见 [`superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md`](../superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
 - **构建卫生**：改动编译 flags 后必须确认受影响的目标真的重建了。`kernel/Makefile` 里 `intr/irq.o` 有一条覆盖 `%.o` 模式规则的专用规则，它原先缺少 `$(FLAGS_STAMP)` 依赖，flags 变化时 make 只看到 `intr/irq.c` 比目标旧——旧对象被静默沿用（实测 `register_irq` 仍带 `%fs:0x28`）。该规则现已补上 `$(FLAGS_STAMP)`；其余对象级规则均已带此依赖。
 - **KASan 影子几何**：`shadow(VA) = (VA >> 3) + 0xdffffc0000000000`（clang 23 kernel-address 内联常量，Linux 同款）。影子区在 PML4 slot 472（`0xffffec0000000000` 起）与 remap 帧缓冲影子的 slot 476。两阶段：head.S 静态零影子（1 GiB 窗口 ⇔ 物理 ≤ 8 GiB，普通构建逐字节不变）→ `kasan_shadow_install()`（`x86_64_boot_memory` 内、直映射就绪后）换成真实 2 MiB 影子帧（RAM + 早期/重映射帧缓冲 + early-MMIO 跨度），随后 `kasan_poison_arm()` 才允许 slab 毒化。运行期 MMIO 经 `x86_vmm_map_2m`/`x86_vmm_map_4k` 的映射钩子按需补影子页。插桩代码不得触碰低半区 VA（影子线性映射数学上只规范内核半区）：UEFI handoff 由去插桩的 `kasan_boot_entry` 拷贝、BSP GS 预置；`uaccess.c` 与 `pmm_arch.c`（恒等映射读 E820）整 TU 去插桩。全局与栈插桩本期关闭（内核无 `.init_array` 迭代、栈毒化从第一条指令就写影子），为 roadmap 后续项。
 - **堆钩子**：`libc/stdlib/malloc.c` libk 模式 `malloc→kmalloc`、`free→kfree` 直转发，故只钩 `kernel/memory/slab.c` 即全覆盖；kmalloc unpoison `[ptr, ptr+req)` + redzone `[ptr+req, ptr+cache)`，kfree 毒化全对象 `0xfb`，slab 收缩回还 2 MiB 帧时清影子。
@@ -497,7 +497,7 @@ v1 已闭环（堆 redzone + 违规即 panic）。以下三项**仍未做**，ro
 | 2 | **全局插桩 / 全局红 zone** | 需要 `.init_array.1` 扫描来定位全局变量区间；当前 `-mllvm -asan-globals=0` 直接关闭全局插桩。 |
 | 3 | **aarch64 接入** | UBSan 运行时本身架构中立，但两个 knob 当前门禁在 x86_64 profile：`mk/project.mk:472-473` 定义 `KERNEL_UBSAN` / `KERNEL_KASAN`，`:523-525` 的 profile 门禁只放行 x86_64；`mk/profiles/aarch64-clang.mk` 另有一道显式拒绝（KASan 影子映射依赖 x86 的 PML4 slot 472 与 linux 三元组要求）。 |
 
-原第 ④ 项「偶发 LAPIC 影子 `0xff` 待诊断」已于 2026-11-30 关闭：当前树的运行时毒化词表不含 `0xff`，所有影子帧（span 帧 / FB 链帧 / 运行期补帧）均整帧清零，phase-1 零帧是镜像内 2 MiB PROGBITS 零，故 `0xff` 在现树不可产生；同时 KASan 镜像此前的 triple fault 实际根因是栈保护 guard 选型（TLS guard vs 内核全局 guard），已修复。证据见 [`superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md`](superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
+原第 ④ 项「偶发 LAPIC 影子 `0xff` 待诊断」已于 2026-11-30 关闭：当前树的运行时毒化词表不含 `0xff`，所有影子帧（span 帧 / FB 链帧 / 运行期补帧）均整帧清零，phase-1 零帧是镜像内 2 MiB PROGBITS 零，故 `0xff` 在现树不可产生；同时 KASan 镜像此前的 triple fault 实际根因是栈保护 guard 选型（TLS guard vs 内核全局 guard），已修复。证据见 [`superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md`](../superpowers/reports/2026-11-29-kasan-shadow-wild-pointer-analysis.md)。
 
 systest variant 是 **compile-affecting** 的：`OS01_SYSTEST=1` 给 user CFLAGS 加 `-DOS01_SYSTEST`，所以 variant 的用户程序构建到独立对象/artifact 目录（`build/<profile>/user/systest`，`build/<profile>/artifacts/user/systest`），variant 镜像包含 systest 编译的 `init.elf`，启动 `/bin/systest` 而不是 BusyBox shell。`USER_DEBUG=1` 同样是 compile-affecting 的（`-DUSER_DEBUG=1`），用户程序构建到 `build/<profile>/user/user-debug` 与 `build/<profile>/artifacts/user/user-debug`，因此开启/关闭用户态调试日志不会互相污染对方的对象文件。另两个 variant（nettest、inittab-test）只改 inittab 文件和镜像目录，其用户二进制与普通构建共享。
 

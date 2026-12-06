@@ -5,6 +5,18 @@
 
 ## 2026-12-06
 
+- docs(roadmap,arch,driver,libc,build): **roadmap 按「只列未完成项」瘦身并同步配套文档**：
+  - `docs/roadmap.md`：基准更新到 `baa1bfe6`；移除已闭环的 aarch64 网络栈 1A / 1B / 任务 2 / 任务 3 行与闭环叙述、Dragon Q8B 块设备与 GENI 串口 RX 两行；PCIe 二期删去已闭环的 `MCFG` 项；aarch64 网络栈后续收窄为「SSH 登录实测 + 真机网卡驱动」；待办总览 P2 aarch64 计数 6 → 4；近期闭环索引补记 Dragon Q8B ACPI `MCFG`、Q8B USB 根盘、Q8B GENI 串口 RX 与 aarch64 网络栈任务 3。
+  - `docs/arch.md`：删除已闭环的「缺口 1 网络栈接入」「缺口 2 输入设备」，原缺口 3/4 顺延为缺口 1（PCIe 二期，已删 RPi5 RC 与 `MCFG` 两行）/ 缺口 2（E2E 套件）；能力门表 `OS01_HAS_NET` 行收敛为当前状态；修正两处指向已不存在 roadmap 章节的指针。
+  - `docs/driver/driver.md`：「aarch64 侧仍缺」删去已进 CI 的 HID E2E 与已闭环的 `MCFG`，HID 段补记 E2E 已进 CI。
+  - `docs/libc/libc.md`：syscall 侧缺口指引删去已闭环的 `alarm` / `setitimer`。
+  - `docs/build/build.md`：修正 aarch64 多核用户态调度与 RPi5 真机启动两处陈旧表述。
+  - `docs/roadmap.md`（续）：Dropbear 两个 Parked 条目（终端窗口宽度未对齐 / CPU 占用 100%）已由 `8cd02d48` / `4bc61080` 修复，随之移除。
+  - `docs/fs/io-multiplexing.md`：「后续相关项（规划中）」改写为当前语义要点（方向注册、per-poll 超时 registry、`select` 只监听被请求 fd、`-EBADF` 与反向映射门控、poll revents 过滤）。
+  - `docs/boot/boot.md`、`docs/arch.md`、`docs/README.md`：`boot_context` ABI 由 v2 / 104 字节更新为 v6 / 216 字节，补 TLV `boot_ext` 扩展流与 v3 兼容校验，头文件路径改指 `shared/include/core/bootinfo.h`（`shared/` 迁移）。
+  - `docs/structure.md` 补顶层 `shared/`；`docs/random/entropy-source-survey-x86_64.md` 与 `docs/arch/entropy-source-facade.md` 修正 `bootinfo.h` 路径。
+  - `docs/build/toolchain.md`：3 处指向仓库根 `superpowers/` 的失效链接改指 `docs/superpowers/`。
+
 - refactor(serial,tty,console): **串口与 TTY 链路微重构（Phase 1–4）闭环——架构中立 `uart_ops`/`serial_core`、纯芯片驱动拆离、`tty_driver_ops` 与双架构 `console_sink` 共享、静态边界审计门禁**（设计 [`2026-12-05-serial-tty-driver-model-design.md`](superpowers/specs/2026-12-05-serial-tty-driver-model-design.md)，计划 [`2026-12-05-serial-tty-driver-model.md`](superpowers/plans/2026-12-05-serial-tty-driver-model.md)）：
   - **Phase 1（UART 抽象与纯芯片驱动）**：新增 `kernel/include/driver/uart.h` 与 `kernel/driver/serial_core.c`，拆出架构中立纯芯片驱动 `uart_ns16550.c` / `uart_pl011.c` / `uart_geni.c`；x86_64 `kernel/arch/x86_64/driver/serial.c` 下沉为 COM1 端口 I/O `reg_ops` + IRQ4 薄胶水，aarch64 `kernel/arch/aarch64/platform/pl011.c` 在 `aarch64_uart_select_from_handoff()`（早期身份映射有效期内）一次性采样并缓存 boot console PA 与 `firmware-configured` 标志至高半 `.bss`，避免 boot-5 切换空 TTBR0 后运行时刷新触发低地址 `.boot.data` 读翻译故障（`ESR=0x96000004`）。
   - **Phase 2（统一 RX 排空与 100 Hz 轮询）**：`serial_core_rx_drain()` 与 `serial_core_poll_tick()` 统一承接 IRQ/轮询 RX 排空、TTY 推入与 `rx_rearm`（覆盖 GENI SE）；`aarch64/platform/console.c` 移除芯片类型分派并复用 `port->ops`；精简 `pl011.c` 冗余包装函数。
@@ -16,6 +28,22 @@
 `），aarch64（`qemu-virt` + `pl011`）完整通过 `PL011 console RX armed intid=33`、`tty: console TTY created`、`[boot-5] vfs-runtime`、`init-created pid=1` 与 `[sched] idle-ready cpu=0 userspace-path`（注：沙箱未初始化 `thirdpart/busybox-1.36.1` / `dropbear` 子模块且 Debian clang 14 无法编译既有 `user/tetris/tetris.c` C23 语法，故未跑完整 busybox 产品镜像套件）。
 
 ## 2026-12-05
+
+- feat(aarch64,acpi,pci): **Dragon Q8B ACPI `MCFG` → PCIe ECAM 枚举闭环——UEFI 可选打包、共享 `parse_mcfg()`、内核拓扑写入与 UEFI PCI BDF 白名单**（commits `2d6b9dd3` / `403ac1bb` / `0784d45b` / `c868bcc6`；设计 [`2026-12-05-dragon-q8b-acpi-mcfg-design.md`](superpowers/specs/2026-12-05-dragon-q8b-acpi-mcfg-design.md)，计划 [`2026_12_05_dragon_q8b_acpi_mcfg.md`](superpowers/plans/2026_12_05_dragon_q8b_acpi_mcfg.md)）：
+  - **UEFI handoff**：`boot/uefi/arch/aarch64/acpi_early.c` 的精简 XSDT 打包上限由 3 扩为 4，可选透传首个合法 `MCFG`（`tl >= 44`）；`boot/uefi/Makefile` 与 `mk/components/uefi.mk` 补齐 ACPI 头/源的增量构建依赖。
+  - **共享解析**：`shared/include/arch/aarch64/acpi.h` + `shared/src/acpi_parse.c` 新增 `parse_mcfg()`（Bus-0 基址 + `bus_start` 换算、溢出与对齐校验、重复 `segment` 去重、上限 `AARCH64_ACPI_MAX_MCFG_ALLOCS = 8`）。
+  - **内核拓扑**：`kernel/arch/aarch64/platform/dtb.c` 的 `acpi_init_platform()` 把 `acpi->mcfg[]` 写入 `s_pcie_topology`（截断至 `AARCH64_PCIE_MAX_ROOTS = 4`，无 `MCFG` 时清零），复用既有 ECAM 映射、PCI 枚举与 `/dev/pci` 发布。
+  - **BDF 白名单**：Q8B 固件 `MCFG` 声明 7 个 Segment，部分控制器未上电，直接读 ECAM 会触发硬件/TZ 保护关机；UEFI 在 `ExitBootServices()` 前经 `EFI_PCI_IO_PROTOCOL` 收集合法 BDF，经可选 `BOOT_EXT_A64_PCI_ALLOWLIST` TLV 传给内核，`kernel/arch/aarch64/bus/pci.c` 对白名单外 BDF 直接返回 `0xFFFFFFFF` / 忽略写入、不触碰 ECAM MMIO；无该 TLV 的平台（QEMU `virt` / DTB）沿用全量行为。
+  - **验证**：宿主 `test_aarch64_topology_parse` 覆盖 `MCFG` 往返解析、`bus_start > 0`、重复 `segment` 去重、多表取首个、边界容错与拓扑对接；**Q8B 真机 `lspci`（含 `-n` / `-x` / `-v`）验收通过**。已知接受项：本期不解析 ACPI `_CRS`，非零 BAR 翻译失败记 `BARx translate failed` 告警并置 `DEV_FAILED`，不阻断启动。
+
+- fix(select,poll): **Dropbear SSH 会话 CPU 占用 100% 空转修复——`select` / `poll` 只监听被请求的 fd，无效被监听 fd 返回 `-EBADF`**（commit `4bc61080`；对应原 roadmap Parked「Dropbear SSH 会话 CPU 占用 100%」）：
+  - **实现**：`kernel/fs/select.c` 的 `do_select_fds()` 把 `events == 0` 的条目标记为 `pfds[i].fd = -1`（不再占用等待槽）；`poll_wait_capacity()` 按实际 `monitored_fds` 计算等待容量；`do_select_common()` 在被监听 fd 报 `POLLNVAL` 时直接返回 `-EBADF` 且不改写调用方的 `fd_sets`；`POLLHUP` / `POLLERR` 的反向映射按请求位门控，未请求方向不置位。
+  - **回归测试**：新增 `hosttests/cases/test_poll_requested.c`。
+  - **文档**：roadmap Parked 条目移除；`docs/fs/io-multiplexing.md` 由「后续相关项（规划中）」改写为当前语义要点。
+- fix(pty,busybox): **Dropbear 交互终端窗口宽度未对齐修复——PTY 从端 `OPOST|ONLCR`、`TIOCSCTTY` 绑定前台进程组与 ash `WINCH` 支持**（commit `8cd02d48`；对应原 roadmap Parked「Dropbear 终端窗口宽度未对齐」）：
+  - **实现**：`kernel/fs/file.c` 新增 `pty_slave_write_onlcr()`，从端写路径按 `OPOST | ONLCR` 把 `\n` 展开为 `\r\n`；`kernel/tty/pty.c` 的 `TIOCSCTTY` 绑定 `current->ctty` 与 `pty->pgrp`；`config/busybox.config.in` 打开 `CONFIG_FEATURE_EDITING_WINCH=y`，使 ash 能响应窗口尺寸变更（`SIGWINCH`）。
+  - **回归测试**：新增 `hosttests/cases/test_pty_winsize.c`。
+  - **文档**：roadmap Parked 条目移除。
 
 - feat(aarch64,net): **网络栈接入任务 3 闭环——移植 aarch64 网络 E2E、`/proc/netstat` IRQ/轮询独立归因与 `restore_pt_regs` 中断竞态修复**（roadmap P2「aarch64 网络栈接入」第三片）：
   - **内核归因与 `/proc/netstat`**：`kernel/net/sys_arch.c` 将 `tcpip_thread` 空闲唤醒位拆分为 `MBOX_WAKE_IRQ` / `MBOX_WAKE_TIMER`，通过 `net_poll_rx_count()` / `net_device_poll_all_count()` 分别统计 `irq_wakes`、`timer_wakes`、`irq_rx_frames`、`timer_rx_frames`；`struct net_device` 记录 `irq_mode` 与可选 `.get_irq_count` 回调（`virtio_net_mmio` 返回原子 `irq_count`）；`kernel/fs/procfs.c` 新增 `/proc/netstat` 节点（`#if OS01_HAS_NET`）输出上述全局计数与每设备 `dev <name> irq_mode=<...> irq_count=<N>`。
@@ -52,7 +80,7 @@
   - **端口头**：`kernel/include/net/arch/cc.h:96-98` 的 `SSIZE_MAX` 由 `0x7FFFFFFFFFFFFFFFULL` 改为 `#ifndef` 守卫 + `__PTRDIFF_MAX__`。aarch64 头搜索路径直接 `-I ../libc/include`，lwIP `arch.h` 的 `<limits.h>` 取到 `libc/include/limits.h:35` 的 `SSIZE_MAX __PTRDIFF_MAX__`，原定义与之构成宏重定义；改为同一 token 序列后两架构 LP64 下值不变（`0x7FFFFFFFFFFFFFFF`）。
   - **边界**：`OS01_HAS_NET` **仍为 0**（`qemutests/test_boot_facade_headers.py:163` 的静态断言不变），socket fd 路径与 13 项网络 syscall 仍由 `OS01_SYSCALL_A64_SUBSET` 隐藏，`net_lwip_init()` / `net_device_init()` 仍被 `#if OS01_HAS_NET` 门控——本轮只完成构建接入，运行期行为不变。
   - **验证**：`make PROFILE=aarch64-clang aarch64-uefi` 完整编译链接通过（`kernel.elf` 含 `do_socket` / `sys_net_dispatch` / `net_lwip_init` / `net_device_init` / `sys_mbox_wake` / `tcpip_init` / `lwip_init`，45 个 lwIP 对象含打过补丁的 `api_lib`；net/lwIP 相关警告 0，无 `SSIZE_MAX` 重定义诊断）；`make PROFILE=aarch64-clang KERNEL_SELFTEST=1 aarch64-uefi` 通过且产物**无** `net/` 对象与 lwIP 符号；`make PROFILE=x86_64-clang kernel.bin` 回归通过；`make test-host` 退出码 0、`make test-static` 18 项全绿；`make PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=product` 启动冒烟 **PASS**（cpus=1,2,4,8）——网络对象入链未影响产品内核运行期。
-  - **文档**：[`arch.md`](arch.md#缺口-1网络栈接入os01_has_net-01) 缺口 1 第 1 条与能力门表更新为 1A 已闭环；roadmap 的 1A 行移除、任务 2 前置改为「1B（1A 已闭环）」。
+  - **文档**：[`arch.md`](arch.md#aarch64-能力齐平剩余缺口roadmap-p2-的技术底账) 缺口 1 第 1 条与能力门表更新为 1A 已闭环；roadmap 的 1A 行移除、任务 2 前置改为「1B（1A 已闭环）」。
 - feat(mm,procfs,monitor): **RSS 1 + RSS 2 闭环——`mm` 驻留字节记账、`/proc/<pid>/status` 可选 `VmRSS` 与 monitor 进程内存列**（roadmap P2「进程生命周期与用户 VM 统一」仅剩的两项，commits `98dbfe4c` / `2ac815b8` / `10144acc` / `f65b3a49` / `f158ee23` / `21635627` / `861706af`）：
   - **RSS 1 · 内核记账**：`mm_t` 新增 `resident_bytes`（`kernel/include/sched/task.h`）；架构中立的原子记账助手是**仅头文件**的 `kernel/include/memory/mm_rss.h`（`mm_rss_bytes()` / `mm_rss_add()` / `mm_rss_sub_checked()`，`__ATOMIC_RELAXED`，下溢不回绕）——生产内核与宿主夹具共用同一份逻辑，记账口径不因夹具漂移。计入规则取自 `user_resident_leaf_is_rss()`：驻留叶 `state ∈ {PRESENT, STASHED}` 且 `owner ∈ {EXCLUSIVE, COW, BACKING}` 时按跨度计入（4 KiB / 2 MiB），**设备页（`owner = DEVICE`）不计入**；COW 与共享后备页**按进程各计一次**（共享同一物理页的父子各记一份）。
   - **架构接入**：x86_64 薄封装 `kernel/include/arch/x86_64/mm_rss.h` 把记账绑在装/撤叶路径上（`x86_mm_map_4k()` 映射成功后加计、`x86_mm_resident_take()` 撤页时按叶跨度扣减，下溢即触发 `x86_user_resident_invariant()`），页表仍是唯一真相源；aarch64 在 `kernel/arch/aarch64/memory/user_vm_policy.c` 的提交/撤销路径直接记账，`user_vm_fork.c` 断言 fork 后子进程从 0 起算；x86_64 侧 `kernel/arch/x86_64/sched/fork.c:321` 显式清零子 `mm`。

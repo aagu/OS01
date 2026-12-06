@@ -2,7 +2,7 @@
 
 This document is the operator-facing reference for the x86_64 Clang/LLVM build
 contract that Commits A-H of the toolchain refactor (see
-[`docs/superpowers/specs/2026-08-31-toolchain-refactor-design.md`](../../superpowers/specs/2026-08-31-toolchain-refactor-design.md))
+[`docs/superpowers/specs/2026-08-31-toolchain-refactor-design.md`](../superpowers/specs/2026-08-31-toolchain-refactor-design.md))
 established on top of the pre-existing OS01 Makefiles. It documents the
 overrides you can pass on the `make` command line, where each override is
 validated, and which `make` target to run to check the resulting artifacts.
@@ -545,10 +545,10 @@ make PROFILE=x86_64-clang validate UEFI_CLANG=clang-22 TARGET_LD=/opt/llvm-22/bi
 
 ## Cross-references
 
-- Spec: [`docs/superpowers/specs/2026-08-31-toolchain-refactor-design.md`](../../superpowers/specs/2026-08-31-toolchain-refactor-design.md)
+- Spec: [`docs/superpowers/specs/2026-08-31-toolchain-refactor-design.md`](../superpowers/specs/2026-08-31-toolchain-refactor-design.md)
   (§2 common file, §3 Clang contract, §4 driver/raw split, §6 UEFI isolation,
    §7 aarch64 proof, §8 validation)
-- Plan: [`docs/superpowers/plans/2026-08-31-toolchain-refactor-plan.md`](../../superpowers/plans/2026-08-31-toolchain-refactor-plan.md)
+- Plan: [`docs/superpowers/plans/2026-08-31-toolchain-refactor-plan.md`](../superpowers/plans/2026-08-31-toolchain-refactor-plan.md)
   (Commit M: lines 78-84; matrix S1-S17)
 - Build (Chinese + 合并指南): [`docs/build/build.md`](build.md)
 - AGENTS quick reference: [`AGENTS.md`](../../AGENTS.md)

@@ -7,7 +7,7 @@
 | 状态 | Draft v2（针对 AAGU-5.5 评审的最小修复） |
 | 最后更新 | 2026-09-23 |
 | 适用范围 | `kernel/include/arch/random.h`（facade） + `kernel/arch/{x86_64,aarch64}/random.c`（strong override）+ `kernel/random/random.c`（使用方） + `kernel/sched/task.c`（AT_RANDOM 调用方） |
-| 输入 | AAGU-5 父 issue body §交付物 1-4；AAGU-5.1 x86_64 调研 (`docs/random/entropy-source-survey-x86_64.md`)；AAGU-5.2 aarch64 调研 (`docs/random/entropy-source-survey-aarch64.md`)；AAGU-5 合并稿 (`docs/random/entropy-source-survey-merged.md`)；AAGU-2 fail-closed (`kernel/random/random.c` §1, `kernel/include/core/bootinfo.h` BOOT_CONTEXT_HAS_BOOT_ENTROPY) |
+| 输入 | AAGU-5 父 issue body §交付物 1-4；AAGU-5.1 x86_64 调研 (`docs/random/entropy-source-survey-x86_64.md`)；AAGU-5.2 aarch64 调研 (`docs/random/entropy-source-survey-aarch64.md`)；AAGU-5 合并稿 (`docs/random/entropy-source-survey-merged.md`)；AAGU-2 fail-closed (`kernel/random/random.c` §1, `shared/include/core/bootinfo.h` BOOT_CONTEXT_HAS_BOOT_ENTROPY) |
 | 后续读者 | AAGU-5.6（双架构 strong override 实现） / AAGU-5.7（三档 QEMU 测试） |
 
 > **本文件是 designer 产物**：定义 facade 接口、quality 标签语义、控制流决策、与 AAGU-2 衔接、以及禁止条款。**不实施代码改造**；实施计划见 `docs/superpowers/plans/2026-09-23-aagu-5-entropy-facade.md`。
@@ -414,7 +414,7 @@ reseed():
 | 引用 | 位置 |
 |---|---|
 | AAGU-5 父 issue | platform issue 01a0b568-fcde-7570-9c02-6cce956d0535 |
-| AAGU-2 fail-closed 实现 | commit `8931cab`；`kernel/random/random.c` §1, `kernel/include/core/bootinfo.h` BOOT_CONTEXT_HAS_BOOT_ENTROPY |
+| AAGU-2 fail-closed 实现 | commit `8931cab`；`kernel/random/random.c` §1, `shared/include/core/bootinfo.h` BOOT_CONTEXT_HAS_BOOT_ENTROPY |
 | AAGU-5.1 x86_64 调研 | `docs/random/entropy-source-survey-x86_64.md` |
 | AAGU-5.2 aarch64 调研 | `docs/random/entropy-source-survey-aarch64.md` |
 | AAGU-5 合并稿（§5 跨架构冲突） | `docs/random/entropy-source-survey-merged.md` |

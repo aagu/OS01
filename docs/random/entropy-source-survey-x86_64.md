@@ -26,7 +26,7 @@ kernel/include/arch/random.h           ← facade：仅 inline rdrand64/rdseed64
 kernel/include/arch/x86_64/random.h     ← x86_64 inline RDRAND/RDSEED（含 CPUID 守卫）
 kernel/include/random/random.h          ← 公共 facade：random_init / get_random_bytes
 kernel/random/random.c                  ← ChaCha20 + mix_hw_entropy（含 cycle-counter fallback）
-kernel/include/core/bootinfo.h          ← boot_entropy[32]（UEFI GetRNG 通道）
+shared/include/core/bootinfo.h          ← boot_entropy[32]（UEFI GetRNG 通道）
 boot/uefi/arch/x86_64/boot.c:231        ← x86 UEFI 走 EFI_RNG_PROTOCOL → boot_entropy
 boot/uefi/arch/aarch64/boot.c:401       ← aarch64 UEFI 走 EFI_RNG_PROTOCOL → boot_entropy
 ```

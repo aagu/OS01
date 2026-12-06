@@ -61,8 +61,10 @@ OS01 同时支持 **x86_64** 和 **aarch64**（后者仅 UEFI 启动路径）。
 
 ## bootinfo ABI
 
-- `kernel/include/core/bootinfo.h` — arch-neutral 部分：`struct boot_context` v2 ABI（magic/version/size/flags + 内存图 + 帧缓冲 + RSDP/FDT 指针）
-- `kernel/arch/x86_64/bootinfo_x86.h` — **v25 拆出**：`struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u`。`pmm.c` 强覆盖已校验 `n==0`，不再有 arch-neutral `entry_size` 分支。
+- `shared/include/core/bootinfo.h` — arch-neutral 部分：`struct boot_context` **v6**（216 字节；magic/version/size/flags + 内存图 + 帧缓冲 + RSDP/FDT 指针 + `boot_entropy[32]` + `boot_device_info` + `BOOT_EARLY_MMIO` + `boot_ext_region`），`boot_context_valid()` 仍接受 v3（200 字节）旧 handoff
+- `shared/include/core/boot_ext.h` — **v6 TLV 扩展流**：`boot_ext_region` / `boot_ext_header`（16 字节：`type = ns<<16 | id`、`size`、`rev`、`flags` bit0 = `BOOT_EXT_FLAG_REQUIRED`、`reserved`），命名空间 `COMMON` / `X86_64` / `AARCH64`，上限 64 条记录 / 64 KiB；`boot_ext_validate_stream()` 为 always-inline，pre-MMU 可用。aarch64 记录见 `shared/include/arch/aarch64/boot_ext.h`（`RP1_PCI` / `Q8B_USB` / `PCI_ALLOWLIST`）
+- `shared/include/arch/x86_64/bootinfo_x86.h` — **v25 拆出**：`struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u`。`pmm.c` 强覆盖已校验 `n==0`，不再有 arch-neutral `entry_size` 分支
+- `shared/src/acpi_parse.c` + `shared/include/arch/aarch64/acpi.h` — 引导器与内核共用的 aarch64 ACPI 解析（SPCR / MADT / GTDT / 可选 `MCFG`）；`boot/` 不得引用 `kernel/` 头或源（`make test-static` 的 `test-boot-boundary` 门禁）
 - aarch64 编译视图纯净（看不到 E820 符号）
 
 ---
@@ -188,59 +190,34 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 
 ## aarch64 能力齐平：剩余缺口（roadmap P2 的技术底账）
 
-> 本节是 roadmap P2「能力齐平」四项任务的**技术底账**——现状、缺口与完成条件。
+> 本节是 roadmap P2「能力齐平」剩余任务的**技术底账**——现状、缺口与完成条件。
 > roadmap 只保留状态指针。范围 = 能力门（`kernel/include/arch/features.h`）+ 共享 syscall 表
 > （`kernel/syscall/dispatch.c`）+ 驱动/设备注册面 + userland 应用与 E2E 套件的全量对比。
 > 差距呈「外设与生态 > syscall > 执行体细节」梯度：执行体核心（fork/exec/信号/SMP 用户调度）已收口。
+> 网络栈与输入设备已齐平，剩余集中在 PCIe 二期与 E2E 套件。
 
-### 能力门现状（2026-11-29 复核，2026-12-05 更新 `OS01_HAS_NET` 行：产品 1 / 自测 0）
+### 能力门现状（2026-12-05 复核）
 
 | 门 | x86_64 | aarch64 | 说明 |
 |----|--------|---------|------|
 | `OS01_HAS_VFS` | 1 | 1 | 2026-11-18 起架构中立 fs 栈接入 aarch64 产品内核 |
 | `OS01_HAS_USERSPACE` | 1 | 1 | 2026-11-19 起 aarch64 产品用户态 |
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
-| `OS01_HAS_NET` | 1 | **1（产品）/ 0（自测）** | **1A 已闭环（2026-12-05）**：aarch64 **产品内核**已纳入 lwIP 构建（`kernel/arch/aarch64/make.config:50` `ARCH_ENABLE_LWIP = $(if $(strip $(KERNEL_SELFTEST)),0,1)` + `kernel/Makefile:229-236` 网络源表），自测变体仍不编译 lwIP。**1B 已闭环（2026-12-05）**：产品内核含 MMIO 网卡驱动并已在 QEMU `virt` 上注册 `eth0`（需 `AARCH64_NET=on`，默认 off）。**任务 2 已闭环（2026-12-05）**：产品内核 `ALL_CFLAGS` 加 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`，13 项 native socket syscall（号 52–64）随门开放；精简自测变体仍为 0，52–64 无 handler、真实 SVC 返回 `-ENOSYS` |
+| `OS01_HAS_NET` | 1 | **1（产品）/ 0（自测）** | 产品内核 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`（`kernel/arch/aarch64/make.config:52` + `kernel/Makefile` 网络源表），13 项 native socket syscall（52–64）随门开放；精简自测变体仍为 0，52–64 无 handler、真实 SVC 返回 `-ENOSYS`。QEMU `virt` 需 `AARCH64_NET=on` 才挂 modern virtio-mmio 网卡（默认 off）；`/proc/netstat` 暴露 IRQ / 轮询唤醒归因 |
 | `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs_register_all()`（`kernel/core/main.c:131-133`）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
 
-### 缺口 1：网络栈接入（`OS01_HAS_NET` 0→1）
+### 缺口 1：PCIe 总线二期与设备生态
 
-三段：
-
-1. **lwIP 纳入 aarch64 profile 构建——✅ 1A 已闭环（2026-12-05）**：产品内核纳入 `kernel/net/{device,lwip,lwip_sys_arch,net,socket,sys_arch}.c`、`ipc/mbox.c`、`syscall/sys_net.c` 与 45 个 lwIP 对象（`kernel/arch/aarch64/make.config:50` + `kernel/Makefile:229-236`）；`KERNEL_SELFTEST=1` 变体仍关闭网络（`ARCH_ENABLE_LWIP=0`，无 `net/` 对象、无 lwIP 符号）。端口头 `kernel/include/net/arch/cc.h:96-98` 的 `SSIZE_MAX` 改为 `#ifndef` 守卫 + `__PTRDIFF_MAX__`，消除与 `libc/include/limits.h:35` 的宏重定义（两架构 LP64 下值同为 `0x7FFFFFFFFFFFFFFF`）。网卡驱动不在此列，见下条。
-2. **virtio-net 传输层——✅ 1B 已闭环（2026-12-05）**：x86 驱动仍是 PCI legacy IO-port 传输（`kernel/arch/x86_64/driver/virtio-net.c:1-4`，内联 `inl/outl`）；aarch64 走独立的 modern virtio-mmio 驱动 `kernel/driver/virtio_net_mmio.c`（+ `kernel/include/driver/virtio_net_mmio.h`），共享传输层 `kernel/driver/virtio_mmio.c` / `kernel/include/driver/virtio_mmio.h` 由 virtio-blk 与网卡共用，virtio-blk 的可观察行为不变。当前能力：产品构建含驱动与 lwIP；QEMU `virt` 用 `make PROFILE=aarch64-clang AARCH64_NET=on run-aarch64-uefi` 选择 modern MMIO 网卡（`-global virtio-mmio.force-legacy=off` + `virtio-net-device`），默认 `off` 时 QEMU argv 逐字不变；网卡发布 `net_device`（`eth0`）后，运行期协议栈与 socket 已随任务 2 启用（见下条）。RX 判定不要求 virtio-net 头部 `num_buffers == 1`——未协商 `VIRTIO_NET_F_MRG_RXBUF` 时 QEMU 把该字段留 0，只拒绝 `> 1` 的合并缓冲。GIC SPI 归属经 `<arch/virtio_mmio.h>` 的 `arch_virtio_mmio_irq_request/_release` 门面，aarch64 强实现为 `kernel/arch/aarch64/driver/virtio_mmio_irq.c`（BSP 屏蔽区内串行安装/释放）。
-3. **翻门解锁——✅ 任务 2 已闭环（2026-12-05）**：产品内核 `OS01_HAS_NET=1`（`kernel/Makefile` aarch64 `ALL_CFLAGS` 分支 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`），`kernel/fs/file.c` 的 4 处 FD_SOCKET 块（`:31-44` / `:182-183` / `:946-947` / `:1294-1295`）随之打开；`kernel/syscall/dispatch.c` 的 13 项网络表项改用 `#if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_NET`（x86-only misc 块留在原门内），号 52–64 与 UAPI / libc 一致。`kernel/fs/poll.c:328-350` 的 FD_SOCKET 分支**无编译门**，随 syscall 开放即可达。`net_lwip_start()` 在 `netif_set_up` 后记录 `net: %s netif up`，并按 `dhcp_start()` 的实际返回值记录 `net: %s dhcp_start rc=%d`（非 0 用 `log_warn`）；DHCP 失败时保留已发布 adapter 与静态地址 `10.0.2.15`。无网卡产品对合法 socket 请求返回 `ENETDOWN`、`getifaddr` 返回 0；精简自测变体 52–64 无 handler，真实 SVC 为 `-ENOSYS`。
-
-**完成条件——✅ 任务 3 已闭环（2026-12-05）**：新增 `qemutests/aarch64_network_e2e.py`（Make 目标 `make PROFILE=aarch64-clang test-aarch64-network`，单测 `qemutests/test_aarch64_network_e2e.py`）并复用共享宿主服务 `qemutests/net_services.py`，在私有可写隔离镜像副本上覆盖三场景：`up-irq`（cpus=1，正常 DTB `irq_mode=irq`）、`up-poll`（cpus=1，`dtc` 剥离 `virtio_mmio@` `interrupts` 触发 `-22` 轮询回退 `irq_mode=poll`）与 `smp-irq`（cpus=2，二次核上线 + 阻塞 `poll`/`accept`/信号打断）。内核 `kernel/net/sys_arch.c` 将 `tcpip_thread` 唤醒拆分为 `MBOX_WAKE_IRQ` 与 `MBOX_WAKE_TIMER` 并分别统计 `irq_wakes`/`timer_wakes`/`irq_rx_frames`/`timer_rx_frames`，经 `/proc/netstat`（`kernel/fs/procfs.c`）连同每设备 `irq_mode`/`irq_count` 暴露，实现 IRQ 唤醒与定时轮询回退的独立归因；同时修复 `kernel/arch/aarch64/intr/entry.S` 中 `restore_pt_regs` 未屏蔽 IRQ/FIQ 导致异常返回前被嵌套中断覆盖 `ELR_EL1` 的竞态（入口增 `msr daifset, #3`）。
-
-### 缺口 2：输入设备（键盘/鼠标）——**2026-12-03 闭环**
-
-**已闭环**：
-
-- xHCI Boot HID 运行时服务升为架构中立（`kernel/arch/x86_64/driver/xhci_hid.c` → `kernel/driver/xhci_hid.c`，提交 `fb585dfb`），`driver/usb_hid_report.c` 一并进入架构中立源表（`kernel/Makefile:171-172`）。
-- aarch64 PCI 前端 `kernel/driver/xhci_pci.c`（`xhci_pci_probe_aarch64()`）、aarch64 DWC3 接入 `kernel/arch/aarch64/driver/rp1_xhci.c`、aarch64 DMA 层 `kernel/arch/aarch64/driver/xhci_dma.c`。
-- HID 子系统依赖：aarch64 为 `{"device-boot", "rp1-xhci"}`（`kernel/driver/xhci_hid.c:813`）；无 RP1 配置时 `rp1_xhci_init` 返回 0，QEMU `virt` 的 `qemu-xhci` 路径可用。
-- **节点面**：`kernel/arch/aarch64/boot/main.c:996-1001` 无条件注册 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`，`kernel/arch/x86_64/platform/boot.c:205-219`）。`usb_hid_probe` 用户程序在 aarch64 解禁。
-- 物理输入的独占租约与唯一权威仍在架构中立的 `kernel/driver/input_route.c`（物理键态、Caps 锁存、NORMAL/ACTIVE 双路路由）；消费端 `kernel/driver/keyboard.c` / `mouse.c` 只读 route 快照，x86 的 i8042 demux 与 PS/2 生产者已下沉到 `kernel/arch/x86_64/driver/{i8042.c,ps2_kbd.c,ps2_mouse.c}`。
-- **USB 设备节点面（`/dev/usb`，2026-11-29 闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`（`kernel/include/arch/features.h`），`usb_devfs_register_all()` 随 `kernel/core/main.c:131-133` 的 `#if OS01_HAS_USB` 分支进入 aarch64 产品内核；`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile` 的 aarch64 显式列表，x86_64 侧本就由 `$(wildcard driver/*.c)` 收入）。此前只翻门会在链接期报 `undefined symbol: usb_devfs_register_all`。结果：aarch64 发布与 x86_64 同构的 `/dev/usb/<bus>-<port>/<attr>` 属性树，用户态 `/bin/lsusb`（`user/lsusb.c`，aarch64 产品 rootfs 早已随 29 项程序清单上盘）两架构齐平。证据：`make PROFILE=aarch64-clang test-aarch64-pcie` 的 `usb-devfs` 检查（`qemutests/aarch64_pcie_test.py`）断言 `[usb_devfs] registered N USB device(s)`、`ls -d /dev/usb` rc=0、`lsusb` / `lsusb -v` / `lsusb -s 1:1` 均 rc=0 且输出 `Bus 001 Device NNN: ID 0627:0001` 与描述符树；契约测试 `qemutests/test_boot_facade_headers.py` 钉住 `OS01_HAS_USB == 1`。
-
-**闭环取证（2026-12-03）**：
-
-- **aarch64 HID E2E 已进 CI**：`test-aarch64-usb-hid`（`mk/components/run.mk:685-696`，`qemutests/usb_hid.py --arch aarch64`，`usb_input=direct|hub`）已并入 CI `full-matrix` 并实跑通过（`case=direct smp=1 result=PASS errors=0`，提交 `1a39f4b2`）。HID 运行时绑定自此有端到端证据，aarch64 输入设备能力与 x86_64 齐平。
-- **备注（非缺口）**：virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）。xHCI Boot HID 路线已闭环且无 virtio-input 代码，因此该路线仅作为「若将来改选总线才触发」的备注保留，不再作为待办跟踪。
-
-### 缺口 3：PCIe 总线二期与设备生态
-
-一期（QEMU `virt` ECAM + `interrupt-map` INTx + `GICv2m` MSI-X + `pci_iomap_range()` + `ahci`）已于 2026-11-27 闭环。**剩余**：
+一期（QEMU `virt` ECAM + `interrupt-map` INTx + `GICv2m` MSI-X + `pci_iomap_range()` + `ahci`，2026-11-27）、RPi5 `brcm,bcm2712-pcie` RC 间接配置访问与 Outbound ATU（`kernel/arch/aarch64/bus/rp1_pcie.c`，真机实测通过）、Dragon Q8B ACPI `MCFG` → ECAM（2026-12-05：UEFI 可选打包首个合法 `MCFG` + `shared/src/acpi_parse.c` 的 `parse_mcfg()` + `kernel/arch/aarch64/platform/dtb.c` 写 `s_pcie_topology` + UEFI PCI BDF 白名单，真机 `lspci` 验收通过）均已接入。**剩余**：
 
 | # | 剩余项 | 状态 |
 |---|--------|------|
 | ① | Type 1 PCIe 桥（`pcie-root-port`）下游设备 INTx swizzle 路由 | **仍开放**——`kernel/arch/aarch64/` 下无 root-port / Type-1 处理，架构中立核心只有通用 bus-range 校验（`kernel/bus/pci/core.c:365-376`） |
-| ② | RPi5 `brcm,bcm2712-pcie` RC 间接配置访问与 Outbound ATU（接管 RP1） | **已闭环**——`kernel/arch/aarch64/bus/rp1_pcie.c` 解码 `BAR2_CONFIG_LO/HI`（间接配置）、`OUT_MEM_WIN0_LO/HI`（出站 ATU）、`EXT_CFG_DATA`、`UBUS_BAR2_REMAP`，`rp1_cfg_save_select` / `cfg_restore` 做选择子保存恢复；真机 RPi5 实测通过 |
-| ③ | Dragon Q8B ACPI `MCFG` 发现与 ECAM 接入 | **仍开放**——全树 `MCFG` 零命中；ACPI 早期 handoff 只覆盖 `RSDP` / `XSDT` / `SPCR` / `MADT` / `GTDT` |
-| ④ | 更多 PCIe 设备驱动跨架构接入与 `DMA` / `dma-ranges` 翻译 | **部分**——`xhci` 已跨架构，`virtio-pci` 未接（aarch64 用 `kernel/arch/aarch64/driver/virtio_mmio.c`，MMIO 非 PCI）；**`dma-ranges` 翻译仍缺失**（全树零命中，`dtb_parse_pcie.c` 只解析 `ranges` 与祖先平移） |
+| ② | 更多 PCIe 设备驱动跨架构接入与 `DMA` / `dma-ranges` 翻译 | **部分**——`xhci` 已跨架构，`virtio-pci` 未接（aarch64 用 `kernel/arch/aarch64/driver/virtio_mmio.c`，MMIO 非 PCI）；**`dma-ranges` 翻译仍缺失**（全树零命中，`dtb_parse_pcie.c` 只解析 `ranges` 与祖先平移） |
 
-### 缺口 4：E2E 套件 aarch64 化
+Q8B 已知接受项：本期不解析 ACPI `_CRS` 资源窗口，非零 BAR 翻译失败会记 `BARx translate failed` 告警并把设备置 `DEV_FAILED`（不阻断启动，`/dev/pci` 仍发布全部属性节点）。
+
+### 缺口 2：E2E 套件 aarch64 化
 
 `test-qemu` 的 **27 个 x86-only E2E 套件**（systest / network / gfx / terminal-present / gui / usb-boot 等；`qemutests/suites.py` 的 suite 表共 43 项，其余 16 项为 `aarch64-*`）全部 x86-only；aarch64 侧有 `make test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie`（`ecam-virt` / `ahci-virt` / `no-ecam`）+ `SUITE=aarch64-*` 16 项 + `test-contract`（`PROFILE=aarch64-clang`）。
 
@@ -256,7 +233,7 @@ PA 上限 40-bit / 1 TiB（`kernel/arch/aarch64/head.S:334-351` TCR IPS=0b010、
 
 ## aarch64 平台值解绑（2026-11-18 ~ 2026-11-19）
 
-真机适配审计（路线图 P2 §真机适配审计）把 aarch64 的 QEMU virt 固化分三层。
+真机适配审计把 aarch64 的 QEMU virt 固化分三层。
 **2026-11-18 落地了加载地址层与 DTB 地址层，2026-11-19 落地了早期 MMIO Device 窗口与控制台 handoff 运行时化**。
 
 ### 启动块平台配置化（加载地址层）
@@ -334,8 +311,7 @@ RNDR/RNDRRS 早在 2026-09-25 已接线（`kernel/arch/aarch64/cpu/random.c:30-6
 
 闭环记录见 `docs/changelog.md` 2026-11-18 各条目；设计依据见
 [spec](superpowers/specs/2026-11-17-aarch64-kernel-lma-design.md) 与
-[plan](superpowers/plans/2026-11-17-aarch64-kernel-lma.md)；剩余项见
-[roadmap.md](roadmap.md) P2 §真机适配审计。
+[plan](superpowers/plans/2026-11-17-aarch64-kernel-lma.md)。
 
 ## AArch64 SError 与 GICv2 Phase 2（2026-11-21）
 

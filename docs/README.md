@@ -43,7 +43,7 @@ docs/
 ├── debug/       [debug.md](debug/debug.md)                            ← 调试方法（活跃）
 │
 ├── random/                                                              ← 熵源（facade 测试 / 质量治理 / x86_64 调研）
-├── superpowers/                                                         ← 设计 spec + 实施 plan（过程档案）
+├── superpowers/                                                         ← 设计 spec + 实施 plan（过程档案，只读归档）
 └── archive/                                                             ← 历史归档：aarch64 closure / debugging journal / 2026-07 评审
 ```
 
@@ -65,7 +65,7 @@ docs/
 
 摘自 [../AGENTS.md](../AGENTS.md)：
 
-- **`boot_context` ABI**：UEFI 引导器（x86_64 + aarch64）在固定物理地址构造 `boot_context` v2 结构。bootloader 是 LLP64（`sizeof(long)=4`），kernel 是 LP64（`sizeof(long)=8`）。**所有字段必须用 `uint32_t`/`uint64_t`，绝不能用 `unsigned long`**。
+- **`boot_context` ABI**：UEFI 引导器（x86_64 + aarch64）在固定物理地址构造 `boot_context` v6 结构（216 字节；平台/设备专属数据走可选 TLV `boot_ext` 扩展流）。bootloader 是 LLP64（`sizeof(long)=4`），kernel 是 LP64（`sizeof(long)=8`）。**所有字段必须用 `uint32_t`/`uint64_t`，绝不能用 `unsigned long`**。
 - **`make clean` 是 struct 改动后的强制步骤**（Makefile 无 header 依赖，stale `.o` 会导致 `sizeof()` 静默失配）。
 - **`Phy_To_Virt()` 必须先于解引用**：`alloc_pages()` 返回物理地址。
 - **GS base 通过 `wrmsr(IA32_GS_BASE)` 只设置一次**；不要 reload GS selector，否则 per-CPU 数据被毁。
@@ -75,7 +75,7 @@ docs/
 
 ## 文档维护纪律
 
-1. **`docs/superpowers/specs/*.md` 与 `plans/*.md` 是"当时想怎么做"，代码是"实际怎么做"**——两者冲突以代码为准，并回写文档。
+1. **`docs/superpowers/`（spec / plan / report）与 `docs/archive/` 是只读归档**——不新增、不修改、不回填其中的链接或路径，即使指针因后续重构失效也保持原样。spec / plan 记录的是"当时想怎么做"，代码是"实际怎么做"，两者冲突以代码为准；需要更正的事实回写 `docs/` 现行文档或 `docs/changelog.md`。
 2. **每个子系统入口对称**：源码 `kernel/<subsys>/` + 头 `kernel/include/<subsys>/` + 文档 `docs/<subsys>/*.md`（P4 重构后的硬约定）。
 3. **review/group*.md 标记的"待处理"问题**（已归档到 [archive/review/](archive/review/)）：读代码时留意，别把已知坑当新发现。
 4. **历史收尾报告** 在 [archive/](archive/)，路径以当前代码为准。
