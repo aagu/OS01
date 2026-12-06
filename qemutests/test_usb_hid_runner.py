@@ -474,6 +474,28 @@ class EvidenceNegativePositiveTests(unittest.TestCase):
             self.assertEqual(rc2, 1)
             self.assertIn("source disk image sha256 changed", (log_dir / "verdict.json").read_text())
 
+    def test_proc_devices_hid_ids_and_teardown_evidence(self) -> None:
+        pre = """
+===PROC_DEVICES_PRE_abc===
+dev id=10 name=pci:0000:00:14.0 bus=pci class=none driver=xhci state=bound pm=active err=0 refs=4 opens=0
+  dev id=21 name=xhci-hid-kbd bus=usb class=input driver=xhci-hid state=bound pm=active err=0 refs=1 opens=0
+  dev id=22 name=xhci-hid-mouse bus=usb class=input driver=xhci-hid state=bound pm=active err=0 refs=1 opens=0
+===END_PROC_DEVICES_PRE_abc===
+"""
+        post = """
+===PROC_DEVICES_POST_abc===
+dev id=10 name=pci:0000:00:14.0 bus=pci class=none driver=xhci state=bound pm=active err=0 refs=2 opens=0
+===END_PROC_DEVICES_POST_abc===
+"""
+        kbd_id, mouse_id = uh.parse_proc_devices_hid_ids(pre, "abc")
+        self.assertEqual(kbd_id, "21")
+        self.assertEqual(mouse_id, "22")
+        self.assertTrue(uh.verify_proc_devices_teardown(post, "abc", kbd_id, mouse_id))
+        # Reject wrong ID, missing baseline, and shell-echo-only input
+        self.assertFalse(uh.verify_proc_devices_teardown(pre, "abc", kbd_id, mouse_id))
+        with self.assertRaises(ValueError):
+            uh.parse_proc_devices_hid_ids("cat /proc/devices\n", "abc")
+
 
 if __name__ == "__main__":
     unittest.main()

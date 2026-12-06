@@ -298,6 +298,44 @@ def shell_ctrl_c_evidence(serial_slice: str, alive_nonce: str) -> bool:
     return False
 
 
+def parse_proc_devices_hid_ids(text: str, nonce: str) -> tuple[str, str]:
+    begin_marker = f"===PROC_DEVICES_PRE_{nonce}==="
+    end_marker = f"===END_PROC_DEVICES_PRE_{nonce}==="
+    pat = re.compile(
+        re.escape(begin_marker) + r"\r?\n(.*?)\r?\n" + re.escape(end_marker),
+        re.DOTALL,
+    )
+    m = pat.search(text)
+    if not m:
+        raise ValueError(f"missing pre /proc/devices block for nonce={nonce}")
+    block = m.group(1)
+    mk = re.search(r"\bdev\s+id=(\d+)\s+name=xhci-hid-kbd\b", block)
+    mm = re.search(r"\bdev\s+id=(\d+)\s+name=xhci-hid-mouse\b", block)
+    if not mk or not mm:
+        raise ValueError(f"missing xhci-hid UDM IDs in pre /proc/devices for nonce={nonce}")
+    return mk.group(1), mm.group(1)
+
+
+def verify_proc_devices_teardown(text: str, nonce: str, kbd_id: str, mouse_id: str) -> bool:
+    begin_marker = f"===PROC_DEVICES_POST_{nonce}==="
+    end_marker = f"===END_PROC_DEVICES_POST_{nonce}==="
+    pat = re.compile(
+        re.escape(begin_marker) + r"\r?\n(.*?)\r?\n" + re.escape(end_marker),
+        re.DOTALL,
+    )
+    m = pat.search(text)
+    if not m:
+        return False
+    block = m.group(1)
+    if f"id={kbd_id} " in block or f"id={mouse_id} " in block:
+        return False
+    if "xhci-hid-kbd" in block or "xhci-hid-mouse" in block:
+        return False
+    if not re.search(r"\bdev\s+id=\d+\s+name=(?:pci:|rp1-xhci|q8b-xhci)", block):
+        return False
+    return True
+
+
 def detach_evidence(serial_slice: str, nonce: str) -> bool:
     """Validate held Shift + left mouse -> retire -> synthetic releases -> DONE."""
     if not serial_slice or not nonce:
@@ -747,8 +785,21 @@ def _run_direct_or_hub(
 
         # ── Round 2: held Shift + left mouse -> device_del -> synthetic release ──
         nonce2 = f"R2_{uuid.uuid4().hex[:8]}"
+        pre_start = len(session.text)
+        session.send(
+            f"echo ===PROC_DEVICES_PRE_{nonce2}===; cat /proc/devices; echo ===END_PROC_DEVICES_PRE_{nonce2}===\n".encode("ascii")
+        )
+        _wait_for_serial(
+            session,
+            lambda s: f"===END_PROC_DEVICES_PRE_{nonce2}===" in s and _PROMPT_TEXT in s.split(f"===END_PROC_DEVICES_PRE_{nonce2}===", 1)[1],
+            deadline=deadline,
+            start_offset=pre_start,
+            label="round2 pre /proc/devices",
+        )
+        kbd_id, mouse_id = parse_proc_devices_hid_ids(session.text[pre_start:], nonce2)
+
         r2_start = len(session.text)
-        session.send(f"/bin/usb-hid-probe input {nonce2}\n".encode("ascii"))
+        session.send(f"/bin/usb-hid-probe input {nonce2} {kbd_id} {mouse_id}\n".encode("ascii"))
         _wait_for_serial(
             session,
             lambda s: f"USB_HID_INPUT_READY nonce={nonce2} " in s,
@@ -780,6 +831,13 @@ def _run_direct_or_hub(
             start_offset=r2_start,
             label="round2 synthetic Shift release",
         )
+        _wait_for_serial(
+            session,
+            lambda s: f"UDM_KBD_RETIRED nonce={nonce2} kbd_id={kbd_id} mouse_id={mouse_id}" in s,
+            deadline=deadline,
+            start_offset=r2_start,
+            label="round2 intermediate /proc/devices kbd retired witness",
+        )
 
         del_mouse_ret = qmp.execute("device_del", {"id": "mouse"}, deadline=deadline)
         ev_mouse = qmp.wait_event(
@@ -807,6 +865,20 @@ def _run_direct_or_hub(
         )
         if not detach_evidence(session.text[r2_start:], nonce2):
             errors.append("detach_evidence failed")
+
+        post_proc_start = len(session.text)
+        session.send(
+            f"echo ===PROC_DEVICES_POST_{nonce2}===; cat /proc/devices; echo ===END_PROC_DEVICES_POST_{nonce2}===\n".encode("ascii")
+        )
+        _wait_for_serial(
+            session,
+            lambda s: f"===END_PROC_DEVICES_POST_{nonce2}===" in s and _PROMPT_TEXT in s.split(f"===END_PROC_DEVICES_POST_{nonce2}===", 1)[1],
+            deadline=deadline,
+            start_offset=post_proc_start,
+            label="round2 post /proc/devices",
+        )
+        if not verify_proc_devices_teardown(session.text[post_proc_start:], nonce2, kbd_id, mouse_id):
+            errors.append("post /proc/devices teardown verification failed")
 
         # ── Hub post-detach storage check ─────────────────────────────────
         if case == CASE_HUB:

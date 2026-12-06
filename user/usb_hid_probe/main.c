@@ -64,7 +64,32 @@ static size_t drain_stdin_nonblock(void)
     return total;
 }
 
-static int run_input_mode(const char *nonce)
+static bool proc_devices_has_id(const char *buf, const char *id_str)
+{
+    char needle[48];
+    snprintf(needle, sizeof(needle), "id=%s ", id_str);
+    return strstr(buf, needle) != NULL;
+}
+
+static bool check_kbd_retired_mouse_alive(const char *kbd_id, const char *mouse_id)
+{
+    int fd = open("/proc/devices", O_RDONLY);
+    if (fd < 0)
+        return false;
+    static char pbuf[8192];
+    size_t total = 0;
+    while (total + 1 < sizeof(pbuf)) {
+        ssize_t n = read(fd, pbuf + total, sizeof(pbuf) - 1 - total);
+        if (n <= 0)
+            break;
+        total += (size_t)n;
+    }
+    close(fd);
+    pbuf[total] = '\0';
+    return !proc_devices_has_id(pbuf, kbd_id) && proc_devices_has_id(pbuf, mouse_id);
+}
+
+static int run_input_mode(const char *nonce, const char *kbd_id, const char *mouse_id)
 {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -142,9 +167,19 @@ static int run_input_mode(const char *nonce)
     fflush(stdout);
 
     bool e0_pending = false;
+    bool saw_shift_release = false;
+    bool udm_kbd_witnessed = false;
     size_t leaked_bytes = 0;
 
     while (!g_stop) {
+        if (kbd_id && mouse_id && saw_shift_release && !udm_kbd_witnessed) {
+            if (check_kbd_retired_mouse_alive(kbd_id, mouse_id)) {
+                printf("UDM_KBD_RETIRED nonce=%s kbd_id=%s mouse_id=%s\n",
+                       nonce, kbd_id, mouse_id);
+                fflush(stdout);
+                udm_kbd_witnessed = true;
+            }
+        }
         struct pollfd pfds[3];
         pfds[0].fd = kbd_fd;
         pfds[0].events = POLLIN;
@@ -177,6 +212,8 @@ static int run_input_mode(const char *nonce)
                     printf("KEY_FRAME nonce=%s hex=e0%02x\n", nonce, (unsigned)b);
                 } else {
                     printf("KEY_FRAME nonce=%s hex=%02x\n", nonce, (unsigned)b);
+                    if (b == 0xAA)
+                        saw_shift_release = true;
                     if (b == 0x81)
                         g_stop = 1;
                 }
@@ -321,7 +358,9 @@ int main(int argc, char **argv)
     }
 
     if (strcmp(argv[1], "input") == 0) {
-        return run_input_mode(argv[2]);
+        const char *kbd_id = (argc >= 5 && argv[3][0] != '\0') ? argv[3] : NULL;
+        const char *mouse_id = (argc >= 5 && argv[4][0] != '\0') ? argv[4] : NULL;
+        return run_input_mode(argv[2], kbd_id, mouse_id);
     }
     if (strcmp(argv[1], "io") == 0) {
         int count = 12;

@@ -3,6 +3,10 @@
 #include <driver/xhci.h>
 #include <driver/usb_hid_report.h>
 #include <driver/input_route.h>
+#include <bus/usb/usb.h>
+#include <device/class.h>
+#include <device/device.h>
+#include <device/pm.h>
 #include <errno.h>
 #include <log/log.h>
 #include <stdbool.h>
@@ -54,6 +58,24 @@ struct xhci_hid_dev {
     uint32_t route;
     usb_hid_keyboard_t kbd_state;
     uint8_t last_mouse_buttons;
+    struct usb_interface_device *udev;
+    uint32_t gen;
+};
+
+struct xhci_hid_unplug_item {
+    bool pending;
+    struct device *dev;
+    enum xhci_hid_kind kind;
+    uint32_t gen;
+};
+
+struct xhci_hid_usb_ctx {
+    struct xhci_controller *ctrl;
+    struct xhci_slot *slot;
+    const struct xhci_hid_candidate *cand;
+    enum xhci_hid_kind kind;
+    bool prepared;
+    int probe_rc;
 };
 
 struct xhci_hid_hub_mon {
@@ -84,6 +106,11 @@ static struct xhci_hid_dev s_hid_devs[XHCI_HID_KINDS];
 static struct xhci_hid_hub_mon s_hub_monitors[XHCI_HID_KINDS];
 static struct xhci_hid_ctrl_state s_ctrl_states[XHCI_HID_MAX_CONTROLLERS];
 static struct xhci_hid_pending_report s_pending_rep[XHCI_HID_KINDS];
+static struct xhci_hid_unplug_item s_pending_unplug[XHCI_HID_KINDS];
+static uint32_t s_hid_active_gen[XHCI_HID_KINDS];
+static struct usb_interface_device s_usb_ifaces[XHCI_HID_KINDS];
+static struct xhci_hid_usb_ctx s_usb_ctxs[XHCI_HID_KINDS];
+static bool s_usb_drv_registered = false;
 static input_ps2_frame_t s_scratch_frames[USB_HID_MAX_FRAMES];
 static uint8_t s_scratch_buf[XHCI_HID_REPORT_BUF_CAP];
 
@@ -111,10 +138,19 @@ static inline void xhci_hid_service_unlock(bool locked)
         mutex_unlock(&s_hid_service_lock);
 }
 
-static bool xhci_hid_has_bound_devices(void)
+bool xhci_hid_has_bound_devices(void)
 {
     for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
         if (s_hid_devs[i].active)
+            return true;
+    }
+    return false;
+}
+
+bool xhci_hid_has_pending_unplug(void)
+{
+    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+        if (s_pending_unplug[i].pending)
             return true;
     }
     return false;
@@ -239,6 +275,17 @@ static void xhci_hid_retire_dev_locked(struct xhci_hid_dev *dev, const char *rea
     if (!dev->released && pending_rel && pending_rel_cnt &&
         *pending_rel_cnt < XHCI_HID_KINDS) {
         pending_rel[(*pending_rel_cnt)++] = dev;
+    }
+
+    if (dev->udev && dev->gen != 0 && dev->gen == s_hid_active_gen[dev->kind] &&
+        !s_pending_unplug[dev->kind].pending) {
+        device_get(&dev->udev->dev);
+        s_pending_unplug[dev->kind] = (struct xhci_hid_unplug_item){
+            .pending = true,
+            .dev = &dev->udev->dev,
+            .kind = dev->kind,
+            .gen = dev->gen,
+        };
     }
 }
 
@@ -387,8 +434,45 @@ static void xhci_hid_process_monitors_locked(struct xhci_controller *ctrl, uint6
     }
 }
 
+static void xhci_hid_drain_pending_unplugs(void)
+{
+    struct xhci_hid_unplug_item batch[XHCI_HID_KINDS];
+    unsigned count = 0;
+
+    bool svc_locked = xhci_hid_service_lock();
+    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+        if (s_pending_unplug[i].pending && s_pending_unplug[i].dev) {
+            batch[count++] = s_pending_unplug[i];
+            s_pending_unplug[i].pending = false;
+            s_pending_unplug[i].dev = NULL;
+        }
+    }
+    xhci_hid_service_unlock(svc_locked);
+
+    for (unsigned i = 0; i < count; i++) {
+        int rc = device_hot_unplug(batch[i].dev);
+        svc_locked = xhci_hid_service_lock();
+        if (rc == -EBUSY) {
+            if (!s_pending_unplug[batch[i].kind].pending) {
+                s_pending_unplug[batch[i].kind] = batch[i];
+            } else {
+                device_put(batch[i].dev);
+            }
+            xhci_hid_service_unlock(svc_locked);
+            continue;
+        }
+        if (s_hid_devs[batch[i].kind].gen == batch[i].gen) {
+            s_hid_devs[batch[i].kind].udev = NULL;
+        }
+        xhci_hid_service_unlock(svc_locked);
+        device_put(batch[i].dev);
+    }
+}
+
 void xhci_hid_service_once(uint64_t now_ns)
 {
+    xhci_hid_drain_pending_unplugs();
+
     bool svc_locked = xhci_hid_service_lock();
     if (!xhci_hid_has_bound_devices()) {
         xhci_hid_service_unlock(svc_locked);
@@ -572,7 +656,119 @@ void xhci_hid_detach_controller(struct xhci_controller *ctrl)
         mutex_unlock(&ctrl->io_lock);
 
     xhci_hid_emit_pending_releases(pending_rel, pending_rel_cnt);
+    bool sync_drain = !s_worker_started;
     xhci_hid_service_unlock(svc_locked);
+    if (sync_drain) {
+        xhci_hid_drain_pending_unplugs();
+    }
+}
+
+static int xhci_hid_prepare_one(struct xhci_controller *ctrl, struct xhci_slot *slot,
+                                const struct xhci_hid_candidate *cand)
+{
+    struct xhci_setup setup = {
+        .type = 0x21U,
+        .request = 0x0BU,
+        .value = 0U,
+        .index = cand->iface,
+        .length = 0U,
+    };
+    uint64_t deadline = arch_clocksource_read_ns() + XHCI_HID_SET_PROTOCOL_DEADLINE_NS;
+    int rc = xhci_control_no_data_until(ctrl, slot->slot_id, &setup, deadline);
+    if (rc != 0) {
+        if (slot->loc.tt_hub_slot == 0) {
+            bool io_locked = false;
+            if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+                mutex_lock(&ctrl->io_lock);
+                io_locked = true;
+            }
+            slot->poisoned = true;
+            slot->dma_retained = true;
+            if (io_locked)
+                mutex_unlock(&ctrl->io_lock);
+        }
+        return rc;
+    }
+
+    return xhci_intr_in_prepare_locked(ctrl, slot->slot_id, cand->dci);
+}
+
+static int xhci_hid_usb_probe(struct usb_interface_device *udev,
+                              const struct usb_device_id *id)
+{
+    (void)id;
+    if (!udev || !udev->dev.driver_data)
+        return -EINVAL;
+    struct xhci_hid_usb_ctx *ctx = (struct xhci_hid_usb_ctx *)udev->dev.driver_data;
+    int rc = xhci_hid_prepare_one(ctx->ctrl, ctx->slot, ctx->cand);
+    ctx->probe_rc = rc;
+    if (rc == 0)
+        ctx->prepared = true;
+    return rc;
+}
+
+static void xhci_hid_usb_disconnect(struct usb_interface_device *udev)
+{
+    if (udev)
+        udev->dev.driver_data = NULL;
+}
+
+static const struct usb_device_id s_xhci_hid_usb_ids[] = {
+    { USB_ID_ANY_U16, USB_ID_ANY_U16, USB_CLASS_HID, USB_HID_SUBCLASS_BOOT, USB_HID_PROTO_KEYBOARD },
+    { USB_ID_ANY_U16, USB_ID_ANY_U16, USB_CLASS_HID, USB_HID_SUBCLASS_BOOT, USB_HID_PROTO_MOUSE },
+};
+
+static struct usb_driver s_xhci_hid_usb_driver = {
+    .driver = {
+        .name = "xhci-hid",
+    },
+    .id_table   = s_xhci_hid_usb_ids,
+    .id_count   = 2,
+    .probe      = xhci_hid_usb_probe,
+    .disconnect = xhci_hid_usb_disconnect,
+};
+
+static void xhci_hid_commit_group(struct xhci_controller *ctrl, struct xhci_slot *slot,
+                                  uint8_t root_port, const enum xhci_hid_kind *kinds,
+                                  const struct xhci_hid_candidate *const *cands,
+                                  unsigned ncand, bool with_udm)
+{
+    uint8_t bus = ctrl->pdev ? ctrl->pdev->bus : 0;
+    uint8_t dev = ctrl->pdev ? ctrl->pdev->slot : 0;
+    uint8_t fn = ctrl->pdev ? ctrl->pdev->fn : 0;
+
+    for (unsigned i = 0; i < ncand; i++) {
+        enum xhci_hid_kind k = kinds[i];
+        struct xhci_hid_dev *hd = &s_hid_devs[k];
+        memset(hd, 0, sizeof(*hd));
+        hd->active = true;
+        hd->kind = k;
+        hd->ctrl = ctrl;
+        hd->bus = bus;
+        hd->dev = dev;
+        hd->fn = fn;
+        hd->slot_id = slot->slot_id;
+        hd->iface = cands[i]->iface;
+        hd->dci = cands[i]->dci;
+        hd->mps = slot->ep_rings[cands[i]->dci]->max_packet_size;
+        hd->root_port = root_port;
+        hd->depth = slot->loc.depth;
+        hd->parent_slot = slot->loc.parent_slot;
+        hd->parent_port = slot->loc.parent_port;
+        hd->route = slot->loc.route;
+        hd->udev = with_udm ? &s_usb_ifaces[k] : NULL;
+        hd->gen = ++s_hid_active_gen[k];
+        s_kind_bound[k] = true;
+
+        log_info("[xhci-hid] bound bdf=%02x:%02x.%u root=%u route=0x%x slot=%u iface=%u dci=%u kind=%s\n",
+                 (unsigned)bus, (unsigned)dev, (unsigned)fn,
+                 (unsigned)root_port, (unsigned)slot->loc.route,
+                 (unsigned)slot->slot_id, (unsigned)cands[i]->iface,
+                 (unsigned)cands[i]->dci,
+                 k == XHCI_HID_KEYBOARD ? "kbd" : "mouse");
+    }
+
+    xhci_hid_register_ctrl_state(ctrl);
 }
 
 static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *slot)
@@ -653,79 +849,82 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
         }
     }
 
-    /* Send SET_PROTOCOL(0) and prepare DMA for all eligible candidates on this slot */
-    unsigned prepared = 0;
-    for (unsigned i = 0; i < ncand; i++) {
-        struct xhci_setup setup = {
-            .type = 0x21U,
-            .request = 0x0BU,
-            .value = 0U,
-            .index = cands[i]->iface,
-            .length = 0U,
-        };
-        uint64_t deadline = arch_clocksource_read_ns() + XHCI_HID_SET_PROTOCOL_DEADLINE_NS;
-        int rc = xhci_control_no_data_until(ctrl, slot->slot_id, &setup, deadline);
-        if (rc != 0) {
-            if (slot->loc.tt_hub_slot == 0) {
-                bool io_locked = false;
-                if (ctrl->io_lock_init && xhci_hid_can_lock()) {
-                    mutex_lock(&ctrl->io_lock);
-                    io_locked = true;
-                }
-                slot->poisoned = true;
-                slot->dma_retained = true;
-                if (io_locked)
-                    mutex_unlock(&ctrl->io_lock);
-            }
-            goto fail_rollback;
-        }
-
-        rc = xhci_intr_in_prepare_locked(ctrl, slot->slot_id, cands[i]->dci);
-        if (rc != 0)
-            goto fail_rollback;
-        prepared++;
-    }
-
-    /* All candidates + monitor succeeded: commit atomically */
-    uint8_t bus = ctrl->pdev ? ctrl->pdev->bus : 0;
-    uint8_t dev = ctrl->pdev ? ctrl->pdev->slot : 0;
-    uint8_t fn = ctrl->pdev ? ctrl->pdev->fn : 0;
-
+    /* Register UDM USB interface objects for all candidates before touching hardware */
+    unsigned reg_cnt = 0;
+    bool udm_reg_ok = true;
     for (unsigned i = 0; i < ncand; i++) {
         enum xhci_hid_kind k = kinds[i];
-        struct xhci_hid_dev *hd = &s_hid_devs[k];
-        memset(hd, 0, sizeof(*hd));
-        hd->active = true;
-        hd->kind = k;
-        hd->ctrl = ctrl;
-        hd->bus = bus;
-        hd->dev = dev;
-        hd->fn = fn;
-        hd->slot_id = slot->slot_id;
-        hd->iface = cands[i]->iface;
-        hd->dci = cands[i]->dci;
-        hd->mps = slot->ep_rings[cands[i]->dci]->max_packet_size;
-        hd->root_port = root_port;
-        hd->depth = slot->loc.depth;
-        hd->parent_slot = slot->loc.parent_slot;
-        hd->parent_port = slot->loc.parent_port;
-        hd->route = slot->loc.route;
-        s_kind_bound[k] = true;
-
-        log_info("[xhci-hid] bound bdf=%02x:%02x.%u root=%u route=0x%x slot=%u iface=%u dci=%u kind=%s\n",
-                 (unsigned)bus, (unsigned)dev, (unsigned)fn,
-                 (unsigned)root_port, (unsigned)slot->loc.route,
-                 (unsigned)slot->slot_id, (unsigned)cands[i]->iface,
-                 (unsigned)cands[i]->dci,
-                 k == XHCI_HID_KEYBOARD ? "kbd" : "mouse");
+        struct usb_interface_device *udev = &s_usb_ifaces[k];
+        memset(udev, 0, sizeof(*udev));
+        device_init(&udev->dev,
+                    k == XHCI_HID_KEYBOARD ? "xhci-hid-kbd" : "xhci-hid-mouse",
+                    ctrl->udm_parent);
+        udev->slot_id = slot->slot_id;
+        udev->port_num = root_port;
+        udev->interface_num = cands[i]->iface;
+        udev->interface_class = USB_CLASS_HID;
+        udev->interface_subclass = USB_HID_SUBCLASS_BOOT;
+        udev->interface_protocol = (k == XHCI_HID_KEYBOARD)
+                                 ? USB_HID_PROTO_KEYBOARD : USB_HID_PROTO_MOUSE;
+        udev->controller_ctx = ctrl;
+        s_usb_ctxs[k] = (struct xhci_hid_usb_ctx){
+            .ctrl = ctrl,
+            .slot = slot,
+            .cand = cands[i],
+            .kind = k,
+            .prepared = false,
+            .probe_rc = 0,
+        };
+        udev->dev.driver_data = &s_usb_ctxs[k];
+        if (device_class_bind_node(&udev->dev, DEVICE_CLASS_INPUT, NULL) != 0 ||
+            usb_interface_register(udev) != 0) {
+            udm_reg_ok = false;
+            break;
+        }
+        reg_cnt++;
     }
 
-    xhci_hid_register_ctrl_state(ctrl);
+    if (!udm_reg_ok) {
+        for (unsigned j = 0; j < reg_cnt; j++) {
+            usb_interface_unregister(&s_usb_ifaces[kinds[j]]);
+        }
+        log_warn("[xhci-hid] UDM group registration failed before probe; falling back to legacy attach\n");
+        unsigned prepared = 0;
+        for (unsigned i = 0; i < ncand; i++) {
+            if (xhci_hid_prepare_one(ctrl, slot, cands[i]) != 0) {
+                for (unsigned j = 0; j < prepared; j++)
+                    xhci_intr_in_retire_locked(ctrl, slot->slot_id, cands[j]->dci);
+                if (mon_created && mon) {
+                    xhci_intr_in_retire_locked(ctrl, mon->hub_slot, mon->hub_dci);
+                    mon->active = false;
+                }
+                return -EIO;
+            }
+            prepared++;
+        }
+        xhci_hid_commit_group(ctrl, slot, root_port, kinds, cands, ncand, false);
+        return 0;
+    }
+
+    /* Probe each UDM USB interface via bus_bind_device; rollback entire group on any failure */
+    for (unsigned i = 0; i < ncand; i++) {
+        enum xhci_hid_kind k = kinds[i];
+        int bind_rc = bus_bind_device(&s_usb_ifaces[k].dev);
+        if (bind_rc != 0 || !s_usb_ctxs[k].prepared) {
+            goto fail_rollback;
+        }
+    }
+
+    xhci_hid_commit_group(ctrl, slot, root_port, kinds, cands, ncand, true);
     return 0;
 
 fail_rollback:
-    for (unsigned i = 0; i < prepared; i++) {
-        xhci_intr_in_retire_locked(ctrl, slot->slot_id, cands[i]->dci);
+    for (unsigned i = 0; i < ncand; i++) {
+        enum xhci_hid_kind k = kinds[i];
+        if (s_usb_ctxs[k].prepared) {
+            xhci_intr_in_retire_locked(ctrl, slot->slot_id, cands[i]->dci);
+        }
+        usb_interface_unregister(&s_usb_ifaces[k]);
     }
     if (mon_created && mon) {
         xhci_intr_in_retire_locked(ctrl, mon->hub_slot, mon->hub_dci);
@@ -738,6 +937,13 @@ static int xhci_hid_init(void)
 {
     mutex_init(&s_hid_service_lock);
     s_hid_lock_inited = true;
+
+    if (!s_usb_drv_registered) {
+        int drc = usb_register_driver(&s_xhci_hid_usb_driver);
+        if (drc != 0 && drc != -EEXIST)
+            return drc;
+        s_usb_drv_registered = true;
+    }
 
     uint8_t nctrl = xhci_controller_count();
     for (uint8_t ci = 0; ci < nctrl; ci++) {
@@ -795,7 +1001,7 @@ int arch_usb_hid_start_worker(void)
 {
     if (s_worker_started)
         return 0;
-    if (!xhci_hid_has_bound_devices())
+    if (!xhci_hid_has_bound_devices() && !xhci_hid_has_pending_unplug())
         return 0;
 
     int pid = kernel_thread_on_cpu(xhci_hid_worker_fn, 0, 0);
@@ -810,7 +1016,7 @@ int arch_usb_hid_start_worker(void)
 
 #ifndef OS01_HOST_TEST
 #ifdef __aarch64__
-static const char *const xhci_hid_requires[] = { "device-boot", "rp1-xhci" };
+static const char *const xhci_hid_requires[] = { "device-boot", "rp1-xhci", "q8b-xhci" };
 #else
 static const char *const xhci_hid_requires[] = { "device-boot" };
 #endif
@@ -838,5 +1044,10 @@ void xhci_hid__test_reset(void)
     memset(s_hid_devs, 0, sizeof(s_hid_devs));
     memset(s_hub_monitors, 0, sizeof(s_hub_monitors));
     memset(s_ctrl_states, 0, sizeof(s_ctrl_states));
+    memset(s_pending_unplug, 0, sizeof(s_pending_unplug));
+    memset(s_hid_active_gen, 0, sizeof(s_hid_active_gen));
+    memset(s_usb_ifaces, 0, sizeof(s_usb_ifaces));
+    memset(s_usb_ctxs, 0, sizeof(s_usb_ctxs));
+    s_usb_drv_registered = false;
 }
 #endif

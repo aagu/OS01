@@ -39,6 +39,8 @@ int xhci_hid_scan_config(const uint8_t *cfg, uint16_t len, uint8_t speed_class,
 
 bool xhci_hid_keyboard_bound(void);
 bool xhci_hid_mouse_bound(void);
+bool xhci_hid_has_bound_devices(void);
+bool xhci_hid_has_pending_unplug(void);
 int arch_usb_hid_start_worker(void);
 void xhci_hid_detach_controller(struct xhci_controller *ctrl);
 void xhci_hid_service_once(uint64_t now_ns);

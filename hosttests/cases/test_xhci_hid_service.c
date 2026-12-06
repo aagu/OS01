@@ -9,6 +9,9 @@
  */
 #include "test_framework.h"
 #include <device/device.h>
+#include <device/class.h>
+#include <device/pm.h>
+#include <bus/usb/usb.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
 #include <driver/xhci.h>
@@ -789,10 +792,109 @@ static void test_transport_loss_and_teardown(void)
     free_mock_hw(&hw);
 }
 
+static void test_udm_group_rollback_parent_and_busy_pm(void)
+{
+    /* 1. Two interfaces on same slot, 2nd fails SET_PROTOCOL -> full rollback */
+    device_core_reset_for_test();
+    device_classes_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+    assert_eq(0, usb_bus_init());
+    reset_test_globals();
+
+    struct mock_hw hw;
+    init_mock_hw(&hw, 0, 0x14, 0);
+    struct device parent_dev;
+    device_init(&parent_dev, "pci:0000:00:14.0", NULL);
+    assert_eq(0, device_register(&parent_dev));
+    hw.ctrl.udm_parent = &parent_dev;
+
+    struct xhci_slot *s = setup_mock_slot(&hw, 1, 1);
+    s->hid_candidates[XHCI_HID_KEYBOARD] = (struct xhci_hid_candidate){
+        .valid = true, .iface = 0, .dci = 3, .ep_addr = 0x81, .interval = 10, .mps = 8
+    };
+    s->hid_candidates[XHCI_HID_MOUSE] = (struct xhci_hid_candidate){
+        .valid = true, .iface = 1, .dci = 5, .ep_addr = 0x82, .interval = 10, .mps = 4
+    };
+    setup_intr_ep(&hw, 1, 3, 8);
+    setup_intr_ep(&hw, 1, 5, 4);
+
+    s_stall_slot = 1;
+    s_stall_iface = 1; /* 2nd interface fails */
+    assert_eq(0, xhci_hid__test_init());
+    assert_false(xhci_hid_has_bound_devices());
+    assert_eq(1u, device_count()); /* only parent_dev; both HID UDM devices rolled back */
+    assert_true(s->ep_rings[3]->intr_retired);
+    assert_false(s->ep_rings[3]->intr_bound);
+    assert_false(s->ep_rings[5]->intr_bound);
+    free_mock_hw(&hw);
+    device_unregister(&parent_dev);
+
+    /* 2. Parent present & absent + busy PM retry on last HID retire */
+    device_core_reset_for_test();
+    device_classes_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+    assert_eq(0, usb_bus_init());
+    reset_test_globals();
+
+    init_mock_hw(&hw, 0, 0x14, 0);
+    device_init(&parent_dev, "pci:0000:00:14.0", NULL);
+    assert_eq(0, device_register(&parent_dev));
+    hw.ctrl.udm_parent = &parent_dev;
+
+    struct xhci_slot *sk = setup_mock_slot(&hw, 1, 1);
+    sk->hid_candidates[XHCI_HID_KEYBOARD] = (struct xhci_hid_candidate){
+        .valid = true, .iface = 0, .dci = 3, .ep_addr = 0x81, .interval = 10, .mps = 8
+    };
+    setup_intr_ep(&hw, 1, 3, 8);
+    assert_eq(0, xhci_hid__test_init());
+    assert_true(xhci_hid_has_bound_devices());
+
+    /* Locate bound USB keyboard UDM device */
+    struct device *ukbd = device_find_by_name("xhci-hid-kbd");
+    assert_true(ukbd != NULL);
+    assert_true(ukbd->parent == &parent_dev);
+    assert_true(ukbd->dev_class == device_class_get(DEVICE_CLASS_INPUT));
+    assert_true(device_class_get_node(ukbd) == NULL);
+
+    /* Hold a key then trigger root port disconnect while PM is busy (DEV_PM_SUSPENDED) */
+    xhci_hid_service_once(5000000ULL);
+    uint8_t kbd_press[8] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    hw_push_intr_event(&hw, 1, 3, kbd_press, 8, XHCI_COMP_SUCCESS);
+    xhci_hid_service_once(10000000ULL);
+    assert_eq(1U, s_kbd_deliveries);
+
+    ukbd->pm_state = DEV_PM_SUSPENDED;
+    *(volatile uint32_t *)(hw.op_regs + 0x400) = XHCI_PORTSC_PP; /* disconnect port 1 */
+    xhci_hid_service_once(20000000ULL);
+    /* Ring retired, synthetic release emitted once, UDM unplug deferred (-EBUSY) */
+    assert_eq(1U, s_kbd_release_deliveries);
+    assert_false(xhci_hid_has_bound_devices());
+    assert_true(ukbd->registered);
+    assert_true(xhci_hid_has_pending_unplug());
+
+    /* Second round while PM still busy: no duplicate release, still pending */
+    xhci_hid_service_once(30000000ULL);
+    assert_eq(1U, s_kbd_release_deliveries);
+    assert_true(ukbd->registered);
+
+    /* Release PM gate: consumed in next round even with 0 active HIDs */
+    ukbd->pm_state = DEV_PM_ACTIVE;
+    xhci_hid_service_once(40000000ULL);
+    assert_false(ukbd->registered);
+    assert_false(xhci_hid_has_pending_unplug());
+
+    device_put(ukbd);
+    free_mock_hw(&hw);
+    device_unregister(&parent_dev);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_bind_and_fail_closed),
     TEST_ENTRY(test_monitor_precedes_payload),
     TEST_ENTRY(test_transport_loss_and_teardown),
+    TEST_ENTRY(test_udm_group_rollback_parent_and_busy_pm),
 TEST_LIST_END
 
 int main(void)

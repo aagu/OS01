@@ -617,6 +617,10 @@ LINK_GROUP_xhci-hid-service := \
     $(TEST_BLD)/xhci_hid_production.o \
     $(TEST_BLD)/usb_hid_report_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_pm_production.o \
+    $(TEST_BLD)/usb_bus_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
