@@ -166,7 +166,7 @@ def _rules() -> list[dict]:
             "description": "x86 COM1 / port-IO / APIC leak in arch-neutral serial or TTY code",
             "pattern": re.compile(
                 r"\b(?:SERIAL_COM1|outb|outl|inb|inl|io_wait|wrmsr|rdmsr|apic_write)\b"
-                r"|<arch/io\.h>|<intr/apic\.h>"
+                r"|<arch/io\.h>|<arch/x86_64/(?:apic|port_io|gate|msr|cpuid)\.h>"
             ),
             "in_paths": (
                 "kernel/driver/serial_core.c",
