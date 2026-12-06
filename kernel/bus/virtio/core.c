@@ -3,8 +3,6 @@
 #include <errno.h>
 #include <stddef.h>
 
-static struct bus_type s_virtio_bus;
-
 static int virtio_bus_match(struct device *dev, const struct device_driver *drv)
 {
     struct virtio_device *vdev = to_virtio_device(dev);

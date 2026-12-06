@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 0 | —（串口/TTY 微重构与 ARCH-9 二期 UDM-1..4 全部闭环） |
+| **P2** | 架构治理 / 扩展性 | 1 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（UDM-1..4 框架与宿主测试已闭环，待生产驱动与数据源接线） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -60,6 +60,14 @@
 | **非 BSP CPU 强制 `enable-method=psci`** | 平台边界 | ⚠️ **有意不支持**（非待修 bug）——DTB 解析在「多于一个非 psci CPU」或「唯一非 psci CPU 不是 BSP」时返回 `-3` FATAL；全树**无 spin-table 实现**。如需支持须新写 AP 启动路径。RPi5 走 PSCI 不触发该门 | [`arch.md`](arch.md) |
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
+
+### UDM 生产接线与驱动迁移（ARCH-9 二期后续）
+
+UDM-1..4 已完成框架与宿主测试闭环，但生产路径当前仍为零接线（`cat /proc/devices` 实测 `buses=4 devices=0`）。后续按需推进以下生产接线项：
+
+| 任务 | 剩余范围 | 前置 |
+|------|----------|------|
+| **UDM 生产接线与驱动迁移** | ① `kernel/bus/pci/bus.c` 将枚举的 PCI 设备纳入 `device_register()` 并补齐 `struct pci_bar` 窗口 size 探测（替换当前 `1ULL` 占位）；② `kernel/fs/boot.c` 与早期串口失败路径接入 `device_inspect_set_root_diag()`；③ 真实驱动逐步迁移上 `platform`/`usb`/`virtio` 总线与 `device_class_bind_node()`；④ 为 `device/core.c` 注册表与 `device/pm.c`（`s_pm_log`）补齐并发锁后再开放运行时 IRQ/任务上下文热拔出 | UDM-1..4 框架 ✅ |
 
 ## 🖥 P3 GUI
 

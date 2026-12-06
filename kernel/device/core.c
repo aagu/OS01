@@ -2,6 +2,13 @@
  *
  * Zero heap allocation, architecture-neutral, safe for pre-slab / pre-GS
  * early boot and host unit tests.
+ *
+ * Concurrency precondition (UDM-4 production-wiring prerequisite):
+ * The static registries (s_devices, s_buses, s_drivers, s_classes) and
+ * children_head links are currently lock-free and assume single-threaded
+ * boot-time mutation (SUBSYS_PHASE_6) or external serialization.  Before
+ * wiring runtime IRQ/task-context hotplug (e.g., USB hot-unplug), protect
+ * registry mutations and traversals with a dedicated spinlock.
  */
 #include <device/device.h>
 #include <errno.h>

@@ -96,6 +96,7 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 
 * **安全热拔出与 fd 优雅降级**：`device_open_acquire()` / `device_open_release()` 维护原子 `active_users` 并叠加结构引用计数；`device_hot_unplug()` 立即置位 `removing`（后续打开/访问返回 `-ENODEV`）、自底向上递归卸载子设备树并调用 `remove()` 与类清理，设备对象保持存活直至所有已打开句柄关闭才触发 `release()`；被 `device_quarantine()` 隔离的设备继续抑制 `release()`。
 * **设备树电源管理（ACPI S3 衔接）**：`device_pm_suspend_tree()` / `device_pm_suspend_all()` 严格自底向上（子先于父）调度 `driver->suspend()`，任意节点失败立即按逆序（自顶向下）自动回滚恢复已挂起节点；`device_pm_resume_tree()` / `device_pm_resume_all()` 严格自顶向下（父先于子）调度 `driver->resume()`；挂起态设备拒绝新打开（`-EAGAIN`），并同步导出至 `/proc/devices`（`pm=`、`opens=`、`removing`）。
+* **并发前置条件（生产接入前必读）**：当前 `device/core.c` 全局注册表（`s_devices`/`s_buses`/`s_drivers`/`s_classes`）与 `device/pm.c` 静态回滚日志 `s_pm_log` 均按单线程引导/串行 PM 语境设计（无锁、非重入）；接入运行时 IRQ/任务上下文 USB 热拔出前，须补齐注册表自旋锁并保持驱动 `disconnect()` 后 ops 安全返回 `-ENODEV`。
 
 ### 审计
 

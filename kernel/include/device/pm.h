@@ -1,4 +1,13 @@
-/* kernel/include/device/pm.h — UDM-4 dynamic hot-unplug & device-tree power management */
+/* kernel/include/device/pm.h — UDM-4 dynamic hot-unplug & device-tree power management
+ *
+ * Concurrency preconditions (UDM-4 production-wiring prerequisites):
+ * 1. Device registries and s_pm_log are currently lock-free / non-reentrant
+ *    (valid for single-threaded boot/PM transitions); runtime IRQ/task-context
+ *    hotplug requires adding a registry lock before production wiring.
+ * 2. device_open_acquire() relies on static device storage and driver ops
+ *    safely returning -ENODEV after disconnect() even if hot-unplug races
+ *    with an in-flight open.
+ */
 #ifndef _DEVICE_PM_H
 #define _DEVICE_PM_H
 

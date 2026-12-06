@@ -3,8 +3,6 @@
 #include <errno.h>
 #include <stddef.h>
 
-static struct bus_type s_usb_bus;
-
 const struct usb_device_id *usb_match_id(const struct usb_driver *udrv,
                                          const struct usb_interface_device *udev)
 {

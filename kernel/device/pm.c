@@ -28,7 +28,8 @@ int device_open_acquire(struct device *dev)
 {
     if (!dev)
         return -EINVAL;
-    if (!dev->registered || dev->removing || dev->quarantined)
+    if (!dev->registered || __atomic_load_n(&dev->removing, __ATOMIC_ACQUIRE) ||
+        dev->quarantined)
         return -ENODEV;
     if (dev->pm_state != DEV_PM_ACTIVE)
         return -EAGAIN;
@@ -37,6 +38,20 @@ int device_open_acquire(struct device *dev)
         return -ENODEV;
 
     __atomic_fetch_add(&dev->active_users, 1u, __ATOMIC_ACQ_REL);
+
+    /* Re-check after incrementing active_users to close the common TOCTOU
+     * window with device_hot_unplug().  Full runtime IRQ/task-context
+     * hotplug still relies on static device storage and post-disconnect
+     * driver ops safely returning -ENODEV until registry locking lands. */
+    if (!dev->registered || __atomic_load_n(&dev->removing, __ATOMIC_ACQUIRE) ||
+        dev->quarantined) {
+        device_open_release(dev);
+        return -ENODEV;
+    }
+    if (dev->pm_state != DEV_PM_ACTIVE) {
+        device_open_release(dev);
+        return -EAGAIN;
+    }
     return 0;
 }
 
@@ -63,7 +78,7 @@ static void hot_unplug_recursive(struct device *dev, unsigned int depth)
         return;
 
     /* Mark removing immediately so new opens degrade to -ENODEV */
-    dev->removing = true;
+    __atomic_store_n(&dev->removing, true, __ATOMIC_RELEASE);
 
     /* Unplug children first; snapshot next sibling before child unlinks */
     struct device *child = dev->children_head;

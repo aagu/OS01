@@ -5,7 +5,7 @@
 
 ## 2026-12-06
 
-- feat(device,pm): **UDM-4 动态热插拔与电源管理闭环——安全子树热拔出、活跃句柄优雅降级与设备树 `suspend`/`resume` 调度（ARCH-9 二期 UDM-1..4 全部收官）**：
+- feat(device,pm): **UDM-4 动态热插拔与电源管理框架闭环——安全子树热拔出、活跃句柄优雅降级与设备树 `suspend`/`resume` 调度（UDM-1..4 框架与宿主测试闭环；生产驱动与数据源接线见 roadmap 后续项）**：
   - **热拔出与优雅降级**：扩展 `struct device` 新增 `removing`、`active_users`、`pm_state`（`DEV_PM_ACTIVE`/`SUSPENDING`/`SUSPENDED`/`RESUMING`）与 `pm_last_error`；新增 `kernel/include/device/pm.h` 与 `kernel/device/pm.c`，提供 `device_open_acquire()` / `device_open_release()` / `device_is_accessible()` 与自底向上递归 `device_hot_unplug()`（新打开立返 `-ENODEV`，延迟 `release()` 至最后一个活跃句柄关闭，隔离设备继续抑制释放）。
   - **设备树电源管理**：实现自底向上 `device_pm_suspend_tree()` / `device_pm_suspend_all()`（静态 BSS 回滚日志满足 512 B 栈帧约束，任意驱动挂起失败自动自顶向下回滚恢复）与自顶向下 `device_pm_resume_tree()` / `device_pm_resume_all()`（衔接 ACPI S3）；`kernel/device/inspect.c` 同步输出 `pm=`、`opens=` 与 `removing` 状态。
   - **测试与验证**：新增 `hosttests/cases/test_udm_hotplug_pm.c`（场景 `drivers.udm.hotplug_pm`，链接组 `udm-hotplug-pm`），覆盖双句柄热拔出优雅降级、USB Hub 子树自底向上拔出、隔离抑制释放、自底向上挂起 / 自顶向下恢复顺序及挂起失败自动回滚；`test_udm_hotplug_pm` / `test_udm_class_inspect` / `test_udm_buses` / `test_udm_core` / `test_device_boot` 5/5 PASS；`scenario_catalog.py --check`（452 条场景）、CI 框架单测 33/33、`check-test-catalog`、`driver_model_boundary_audit.py`、`audit_libc_api.py --audit` 与双架构（x86_64 + aarch64 三平台）内核编译全绿。

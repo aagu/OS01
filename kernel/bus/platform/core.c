@@ -3,8 +3,6 @@
 #include <errno.h>
 #include <string.h>
 
-static struct bus_type s_platform_bus;
-
 static int platform_bus_match(struct device *dev, const struct device_driver *drv)
 {
     struct platform_device *pdev = to_platform_device(dev);

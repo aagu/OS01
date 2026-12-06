@@ -26,14 +26,17 @@ const struct pci_driver **g_test_pci_drivers_end = NULL;
 #define PCI_BUS_DRIVERS_END   __pci_drivers_end
 #endif
 
-static struct bus_type s_pci_bus_type;
-
-static void pci_populate_udm_resources(struct pci_device *pdev)
+/* Mirror valid PCI BAR base addresses into the UDM-1 resource table.
+ * NOTE (UDM production-wiring follow-up): struct pci_bar does not yet
+ * probe BAR window sizes, so 1ULL is recorded as a non-zero placeholder
+ * size until BAR size probing is wired; similarly, PCI devices stay in
+ * pci_device_get() until migrated onto device_register(). */
+static void pci_populate_udm_resources(struct bus_type *bus, struct pci_device *pdev)
 {
     if (!pdev)
         return;
 
-    pdev->dev.bus = &s_pci_bus_type;
+    pdev->dev.bus = bus;
     if (pdev->dev.num_resources > 0)
         return;
 
@@ -47,9 +50,11 @@ static void pci_populate_udm_resources(struct pci_device *pdev)
             continue;
         struct resource r;
         if (bar->kind == PCI_BAR_IO) {
+            /* Placeholder size (1ULL) until struct pci_bar probes window size. */
             r = resource_pio(bar->address, 1ULL, 0, bar_names[i]);
         } else if (bar->kind == PCI_BAR_MMIO32 || bar->kind == PCI_BAR_MMIO64) {
             uint32_t flags = (bar->kind == PCI_BAR_MMIO64) ? RESOURCE_F_64BIT : 0u;
+            /* Placeholder size (1ULL) until struct pci_bar probes window size. */
             r = resource_mmio(bar->address, 1ULL, flags, bar_names[i]);
         } else {
             continue;
@@ -60,8 +65,6 @@ static void pci_populate_udm_resources(struct pci_device *pdev)
 
 static int pci_bus_enumerate(struct bus_type *bus)
 {
-    (void)bus;
-
     if (PCI_BUS_DRIVERS_START && PCI_BUS_DRIVERS_END) {
         unsigned n = (unsigned)(PCI_BUS_DRIVERS_END - PCI_BUS_DRIVERS_START);
         arch9_fault_on_pci_enumerate_begin(n);
@@ -84,7 +87,7 @@ static int pci_bus_enumerate(struct bus_type *bus)
         struct pci_device *pdev = pci_device_get(i);
         if (!pdev)
             continue;
-        pci_populate_udm_resources(pdev);
+        pci_populate_udm_resources(bus, pdev);
         uint16_t bdf_key = arch9_obs_bdf_encode(pdev->bus, pdev->slot, pdev->fn);
         arch9_fault_register_bdf(bdf_key,
                                  (uint16_t)pdev->vendor,
