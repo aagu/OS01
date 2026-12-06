@@ -7,7 +7,7 @@
 #include <intr/apic.h>
 #include <kernel.h>
 #include <time/clockevent.h>  // tick_handler()
-#include <driver/serial.h>
+#include <driver/uart.h>
 #include <tty/console.h>
 #include <core/debug.h>
 #ifdef X86_BOOT_IRQ_TIME_TEST
@@ -20,7 +20,7 @@ void pit_handler(uint64_t nr __attribute__((unused)), uint64_t parameter __attri
     boot2_test_timer_irq(0, regs);   /* BOOT-2 fixture (variants only) */
 #endif
     tick_handler(regs && (regs->cs & 3) == 3); // 统一 tick 语义（jiffies++/poll/need_resched/watchdog/softirq）
-    serial_poll();       // x86 串口轮询 fallback，留在本层
+    serial_core_poll_all();  // 统一串口轮询 fallback
 }
 
 /* BOOT-2 prepare/start split: the prepare registers masked

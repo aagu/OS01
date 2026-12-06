@@ -55,6 +55,7 @@ void sched_account_tick(bool in_user) { (void)in_user; boot2_account_tick_calls+
 void sched_accounting_cpu_start(uint32_t cpu, uint32_t hz, bool ok)
 { (void)cpu; (void)hz; (void)ok; boot2_account_tick_calls++; }
 void serial_poll(void) {}
+void serial_core_poll_all(void) {}
 int device_boot_result(void) { return 0; }
 /* Fatal boundary: recorded, never returns in a passing test. */
 unsigned long boot2_kpanic_calls;

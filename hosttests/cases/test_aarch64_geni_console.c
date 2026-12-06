@@ -11,6 +11,7 @@
 #include <arch/console.h>
 #include <arch/aarch64/console.h>
 #include <arch/aarch64/uart.h>
+#include <driver/uart.h>
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/rp1_irq.h>
@@ -21,9 +22,30 @@
 #include <stdint.h>
 #include <string.h>
 
-/* PL011 RX dispatch surface (declared as externs in console.c). */
-bool pl011_rx_pending(void);
-uint32_t pl011_dr_read(void);
+/* Polymorphic uart_ops test helpers over the active console uart_port. */
+static bool test_console_rx_pending(void)
+{
+    struct uart_port *port = aarch64_console_uart_port();
+    return port && port->ops && port->ops->rx_pending && port->ops->rx_pending(port);
+}
+static uint32_t test_console_rx_getc(void)
+{
+    struct uart_port *port = aarch64_console_uart_port();
+    int ch = (port && port->ops && port->ops->rx_getc) ? port->ops->rx_getc(port) : -1;
+    return (ch < 0) ? 0U : (uint32_t)(uint8_t)ch;
+}
+static void test_console_rx_arm(void)
+{
+    struct uart_port *port = aarch64_console_uart_port();
+    if (port && port->ops && port->ops->rx_arm)
+        port->ops->rx_arm(port);
+}
+static void test_console_rx_rearm(void)
+{
+    struct uart_port *port = aarch64_console_uart_port();
+    if (port && port->ops && port->ops->rx_rearm)
+        port->ops->rx_rearm(port);
+}
 
 /* ── Fake GENI SE registers + RX FIFO (hardware semantics) ────────────── */
 #define SE_STATUS_OFF           0x040U
@@ -264,15 +286,15 @@ static void test_geni_rx_word_drain(void)
     reset_env(true);
     select_geni_uart();
     fifo_load(words, 1U, false, 0U); /* wc=1, not last */
-    assert_true(pl011_rx_pending());
-    assert_eq('A', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('B', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('C', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('D', pl011_dr_read());
-    assert_false(pl011_rx_pending());
+    assert_true(test_console_rx_pending());
+    assert_eq('A', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('B', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('C', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('D', test_console_rx_getc());
+    assert_false(test_console_rx_pending());
     /* The PL011 register surface stayed silent. */
     assert_eq(0U, g_pl011_reads);
     assert_eq(0U, g_pl011_writes);
@@ -286,11 +308,11 @@ static void test_geni_rx_partial_last_word(void)
     select_geni_uart();
     /* wc=1 + RX_LAST + 2 valid bytes: only 'A'/'B' leave the word. */
     fifo_load(words, 1U, true, 2U);
-    assert_true(pl011_rx_pending());
-    assert_eq('A', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('B', pl011_dr_read());
-    assert_false(pl011_rx_pending());
+    assert_true(test_console_rx_pending());
+    assert_eq('A', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('B', test_console_rx_getc());
+    assert_false(test_console_rx_pending());
 }
 
 static void test_geni_rx_last_zero_valid_means_full_word(void)
@@ -301,15 +323,15 @@ static void test_geni_rx_last_zero_valid_means_full_word(void)
     select_geni_uart();
     /* RX_LAST with BYTE_VALID=0 is treated as a full 4-byte word. */
     fifo_load(words, 1U, true, 0U);
-    assert_true(pl011_rx_pending());
-    assert_eq('A', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('B', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('C', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('D', pl011_dr_read());
-    assert_false(pl011_rx_pending());
+    assert_true(test_console_rx_pending());
+    assert_eq('A', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('B', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('C', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('D', test_console_rx_getc());
+    assert_false(test_console_rx_pending());
 }
 
 static void test_geni_rx_rearm(void)
@@ -322,7 +344,7 @@ static void test_geni_rx_rearm(void)
     g_se[SE_IDX_S_IRQ_STATUS] = S_RX_FIFO_LAST_EN;
     g_se[SE_IDX_CMD0] = 0x5A5A5A5AU;
     g_se[SE_IDX_S_IRQ_CLEAR] = 0U;
-    pl011_rx_rearm();
+    test_console_rx_rearm();
     assert_eq(1U, g_s_irq_clear_writes);
     assert_eq(S_RX_FIFO_LAST_EN, g_se[SE_IDX_S_IRQ_CLEAR]);
     assert_eq(START_READ_CMD, g_se[SE_IDX_CMD0]);
@@ -334,7 +356,7 @@ static void test_geni_rx_rearm(void)
     g_se[SE_IDX_S_IRQ_CLEAR] = 0U;
     unsigned clears = g_s_irq_clear_writes;
     unsigned writes = g_s_cmd0_writes;
-    pl011_rx_rearm();
+    test_console_rx_rearm();
     assert_eq(clears + 1U, g_s_irq_clear_writes);
     assert_eq(writes, g_s_cmd0_writes);
     assert_eq(0x5A5A5A5AU, g_se[SE_IDX_CMD0]);
@@ -344,7 +366,7 @@ static void test_geni_rx_rearm(void)
     g_se[SE_IDX_S_IRQ_STATUS] = 0U;
     g_se[SE_IDX_CMD0] = 0U;
     writes = g_s_cmd0_writes;
-    pl011_rx_rearm();
+    test_console_rx_rearm();
     assert_eq(writes + 1U, g_s_cmd0_writes);
     assert_eq(START_READ_CMD, g_se[SE_IDX_CMD0]);
 }
@@ -355,7 +377,7 @@ static void test_geni_rx_arm_probe(void)
     reset_env(true);
     select_geni_uart();
     g_se[SE_IDX_STATUS] = 0U;
-    pl011_geni_rx_arm();
+    test_console_rx_arm();
     assert_eq(START_READ_CMD, g_se[SE_IDX_CMD0]);
 
     /* Firmware-armed sequencer: attach must not touch S_CMD0. */
@@ -363,7 +385,7 @@ static void test_geni_rx_arm_probe(void)
     select_geni_uart();
     g_se[SE_IDX_STATUS] = S_CMD_ACTIVE;
     g_se[SE_IDX_CMD0] = 0xDEADBEEFU;
-    pl011_geni_rx_arm();
+    test_console_rx_arm();
     assert_eq(0xDEADBEEFU, g_se[SE_IDX_CMD0]);
     assert_eq(0U, g_s_cmd0_writes);
 }
@@ -388,14 +410,14 @@ static void test_geni_console_attach_and_poll(void)
     assert_eq(START_READ_CMD, g_se[SE_IDX_CMD0]); /* armed at attach */
 
     /* Empty FIFO: the poll tick is a no-op. */
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(0U, g_tty_len);
 
     /* One typed byte (last word, 1 valid byte) arrives; the poll drains it
      * and the re-arm tail re-issues the read after clearing the latch. */
     g_se[SE_IDX_S_IRQ_STATUS] = S_RX_FIFO_LAST_EN;
     fifo_load(one_word, 1U, true, 1U);
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(1U, g_tty_len);
     assert_eq('Z', g_tty_buf[0]);
     assert_eq(S_RX_FIFO_LAST_EN, g_se[SE_IDX_S_IRQ_CLEAR]);
@@ -405,23 +427,23 @@ static void test_geni_console_attach_and_poll(void)
     g_tty_len = 0;
     g_se[SE_IDX_S_IRQ_STATUS] = 0U;
     fifo_load(burst, 2U, false, 0U);
-    assert_true(pl011_rx_pending());
-    assert_eq('1', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('1', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('1', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('1', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('2', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('2', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('2', pl011_dr_read());
-    assert_true(pl011_rx_pending());
-    assert_eq('2', pl011_dr_read());
-    assert_false(pl011_rx_pending());
+    assert_true(test_console_rx_pending());
+    assert_eq('1', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('1', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('1', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('1', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('2', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('2', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('2', test_console_rx_getc());
+    assert_true(test_console_rx_pending());
+    assert_eq('2', test_console_rx_getc());
+    assert_false(test_console_rx_pending());
 }
 
 static void test_pl011_type_avoids_geni_mmio(void)
@@ -439,7 +461,7 @@ static void test_pl011_type_avoids_geni_mmio(void)
     arch_console_input_attach(g_fake_tty);
     assert_eq(0U, g_s_cmd0_writes);
     assert_eq(0U, g_s_irq_clear_writes);
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(0U, g_tty_len);
     assert_eq(0U, g_s_cmd0_writes);
 }

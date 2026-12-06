@@ -11,6 +11,7 @@
 #include <arch/console.h>
 #include <arch/aarch64/console.h>
 #include <arch/aarch64/uart.h>
+#include <driver/uart.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/rp1_irq.h>
 #include <arch/aarch64/gic.h>
@@ -302,7 +303,7 @@ static void test_rp1_console_irq_and_fallbacks(void)
     assert_eq(0x50u, g_uart_imsc);
     assert_true(g_rp1_committed);
     /* Polling must be disabled */
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(0u, g_tty_len);
     /* RP1 ISR drains FIFO without writing full ICR */
     g_rp1_cb(g_rp1_arg);
@@ -324,7 +325,7 @@ static void test_rp1_console_irq_and_fallbacks(void)
     assert_true(g_last_abort_mask_verified);
     assert_false(g_rp1_quarantined);
     fifo_push('P');
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(1u, g_tty_len);
     assert_eq('P', g_tty_buf[0]);
 
@@ -339,7 +340,7 @@ static void test_rp1_console_irq_and_fallbacks(void)
     assert_false(g_last_abort_mask_verified);
     assert_true(g_rp1_quarantined);
     fifo_push('Q');
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(1u, g_tty_len);
     assert_eq('Q', g_tty_buf[0]);
 
@@ -350,7 +351,7 @@ static void test_rp1_console_irq_and_fallbacks(void)
     aarch64_console_detect_mode(&ctx);
     arch_console_input_attach((struct tty_struct *)g_fake_tty);
     fifo_push('V');
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(1u, g_tty_len);
     assert_eq('V', g_tty_buf[0]);
 
@@ -365,7 +366,7 @@ static void test_rp1_console_irq_and_fallbacks(void)
     assert_eq(1u, g_gic_reg_calls);
     assert_eq(1u, g_gic_unreg_calls);
     fifo_push('D');
-    aarch64_console_poll();
+    serial_core_poll_all();
     assert_eq(1u, g_tty_len);
     assert_eq('D', g_tty_buf[0]);
 }

@@ -4,8 +4,9 @@
  * (uart_geni_ops) backend to a static uart_port registered with serial_core.
  * Hardware-specific register logic lives in kernel/driver/uart_{pl011,geni}.c;
  * this TU owns only base-address resolution (DTB / early handoff PA),
- * handoff-time ops selection, and transitional early-boot print helpers
- * (kputs/kputu/kputx).
+ * handoff-time ops selection, early-boot print helpers (kputs/kputu/kputx),
+ * and the minimal pl011_* primitives required by boot/main.c, early_print.c,
+ * and intr/spi_test.c.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -109,27 +110,13 @@ void aarch64_geni_uart_test_reset(void)
 }
 #endif
 
-/* ── Transitional wrappers (delegating polymorphically via uart_ops) ─── */
+/* ── Early-boot & PL011 hardware selftest (spi_test.c) primitives ────── */
 
 void pl011_init(void)
 {
     struct uart_port *port = console_port_refresh();
     if (port->ops && port->ops->init)
         port->ops->init(port);
-}
-
-void pl011_geni_rx_arm(void)
-{
-    struct uart_port *port = console_port_refresh();
-    if (port->ops && port->ops->rx_arm)
-        port->ops->rx_arm(port);
-}
-
-void pl011_rx_rearm(void)
-{
-    struct uart_port *port = console_port_refresh();
-    if (port->ops && port->ops->rx_rearm)
-        port->ops->rx_rearm(port);
 }
 
 uint32_t pl011_dr_read(void)
@@ -148,35 +135,11 @@ void pl011_irq_rx_enable(void)
         (void)port->ops->irq_rx_enable(port, 0U);
 }
 
-int pl011_rp1_rx_irq_enable(void)
-{
-    struct uart_port *port = console_port_refresh();
-    if (!port->ops || !port->ops->irq_rx_enable)
-        return -ENODEV;
-    return port->ops->irq_rx_enable(port, UART_IRQ_RX_TIMEOUT);
-}
-
-int pl011_rx_irq_mask(void)
-{
-    struct uart_port *port = console_port_refresh();
-    if (!port->ops || !port->ops->irq_rx_mask)
-        return -ENODEV;
-    return port->ops->irq_rx_mask(port);
-}
-
 void pl011_clear_ints(void)
 {
     struct uart_port *port = console_port_refresh();
     if (port->ops && port->ops->irq_clear)
         port->ops->irq_clear(port);
-}
-
-bool pl011_rx_pending(void)
-{
-    struct uart_port *port = console_port_refresh();
-    if (!port->ops || !port->ops->rx_pending)
-        return false;
-    return port->ops->rx_pending(port);
 }
 
 void pl011_putc(char c)

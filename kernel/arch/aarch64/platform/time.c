@@ -67,6 +67,7 @@
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/timer.h>
 #include <arch/aarch64/console.h>
+#include <driver/uart.h>
 #include <arch/aarch64/sched_tick.h>
 #include <percpu/percpu.h>     /* cpu_id() — the BSP owns the global tick */
 #include <log/log.h>
@@ -135,7 +136,7 @@ static void cntp_tick_handler(uint32_t intid, uint64_t param, struct pt_regs *re
         /* Global time base — BSP only. */
         tick_handler(false);
 #if !defined(OS01_HOST_TEST) && !defined(OS01_SELFTEST)
-        aarch64_console_poll();
+        serial_core_poll_all();
 #if defined(AARCH64_RP1_IRQ_DIAGNOSTIC) && AARCH64_RP1_IRQ_DIAGNOSTIC
         {
             static uint64_t s_diag_ticks;

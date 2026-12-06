@@ -12,7 +12,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#ifndef OS01_HOST_SPINLOCK_T_PROVIDED
 #include <arch/spinlock.h>
+#endif
 
 struct tty_struct;
 struct uart_port;
