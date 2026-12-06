@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include <syscall/dispatch.h>
 int64_t arch_syscall_putchar(uint64_t ch);
-__attribute__((noreturn)) void arch_syscall_reboot(int cmd);
+int64_t arch_syscall_reboot(int cmd);
+const char *arch_uname_machine(void);
+int64_t arch_sys_arch_prctl(uint64_t op, uint64_t arg);
 /* Terminate the calling task with an already-encoded exit status.
  * The status carries the user exit code in the high byte, exactly the
  * encoding waitpid() decodes.  Never returns: the architecture owns the

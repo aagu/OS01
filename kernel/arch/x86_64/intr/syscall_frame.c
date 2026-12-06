@@ -7,6 +7,7 @@
 #include <intr/apic.h>
 #include <memory/slab.h>
 #include <sched/task.h>
+#include <arch/x86_64/context.h>
 #include <uapi/syscall.h>
 #include <log/log.h>
 #include <memory/uaccess.h>
@@ -46,7 +47,7 @@ void arch_syscall_exit(uint64_t status)
     while (1) __asm__ __volatile__("hlt");
 }
 
-void arch_syscall_reboot(int cmd)
+int64_t arch_syscall_reboot(int cmd)
 {
     log_info("syscall: reboot(cmd=%d) from pid=%d\n",
              cmd, (int)current->pid);
@@ -67,6 +68,32 @@ void arch_syscall_reboot(int cmd)
     while ((inb(0x64) & 0x02) != 0) { /* wait */ }
     outb(0xFE, 0x64);
     while (1) __asm__ __volatile__("hlt");
+    return -EIO;
+}
+
+const char *arch_uname_machine(void)
+{
+    return "x86_64";
+}
+
+int64_t arch_sys_arch_prctl(uint64_t op, uint64_t arg)
+{
+    if (op == ARCH_SET_FS) {
+        if (arg > X86_USER_ADDR_LIMIT)
+            return -EPERM;
+        task_t *cur = arch_current_task();
+        arch_irq_state_t flags = arch_local_irq_save();
+        x86_install_current_user_fs(cur->thread, arg);
+        arch_local_irq_restore(flags);
+        return 0;
+    }
+    if (op == ARCH_GET_FS) {
+        uint64_t base = x86_read_fs_base();
+        ssize_t r = copy_to_user_ft((void *)(uintptr_t)arg, &base,
+                                    sizeof(base));
+        return r < 0 ? (int64_t)r : 0;
+    }
+    return -EINVAL;
 }
 
 int64_t arch_syscall_sigreturn(void *arch_frame)

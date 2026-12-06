@@ -55,4 +55,9 @@ static inline void arch_flush_tlb_all(void)
 #error "Unsupported architecture"
 #endif
 
+struct mm_struct;
+/* Translate a page-aligned user virtual address in `mm` to its physical
+ * page address.  Returns 0 if unmapped or invalid. */
+uint64_t arch_user_va_to_phys(struct mm_struct *mm, uint64_t page_va);
+
 #endif /* _ARCH_MMU_H */

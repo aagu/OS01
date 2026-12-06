@@ -27,6 +27,7 @@ void irq_unmask(uint32_t gsi);
 
 void arch_local_irq_enable(void);
 void arch_local_irq_disable(void);
+void arch_local_irq_disable_all(void);
 void arch_irq_install(void);
 
 /* Mock IF flag: 0 = masked, 1 = enabled.  Defined in the runtime. */

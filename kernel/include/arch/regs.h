@@ -24,8 +24,16 @@
 
 #ifdef __x86_64__
 #include <arch/x86_64/regs.h>
+#ifndef __ASSEMBLER__
+static inline uint64_t arch_regs_pc(const pt_regs_t *regs) { return regs->rip; }
+static inline uint64_t arch_regs_sp(const pt_regs_t *regs) { return regs->rsp; }
+#endif
 #elif defined(__aarch64__)
 #include <arch/aarch64/regs.h>
+#ifndef __ASSEMBLER__
+static inline uint64_t arch_regs_pc(const pt_regs_t *regs) { return regs->elr_el1; }
+static inline uint64_t arch_regs_sp(const pt_regs_t *regs) { return regs->sp_el0; }
+#endif
 #else
 #error "Unsupported architecture"
 #endif

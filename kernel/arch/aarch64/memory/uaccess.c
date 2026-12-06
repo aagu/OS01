@@ -24,6 +24,8 @@
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/user_mm.h>
 #include <arch/aarch64/user_vm.h>
+#include <arch/aarch64/user_vm_internal.h>
+#include <arch/aarch64/user_vm_leaf.h>
 #include <arch/aarch64/user_vm_policy.h>
 #include <arch/aarch64/vmm_gate.h>
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
@@ -317,6 +319,21 @@ int uaccess_user_write_begin(uint64_t addr, size_t len)
 void uaccess_user_write_end(void)
 {
     // No mm->lock pin on aarch64 — nothing to release (see facade doc).
+}
+
+uint64_t arch_user_va_to_phys(struct mm_struct *mm, uint64_t page_va)
+{
+    if (!mm || !mm->pgdir)
+        return 0;
+    struct user_vm_leaf leaf = {0};
+    if (aarch64_vm_edit_begin(mm) != 0)
+        return 0;
+    int qrc = arch_user_vm_query(aarch64_user_vm_root_va(mm),
+                                 page_va & ~0xFFFULL, &leaf);
+    aarch64_vm_edit_end();
+    if (qrc != 0 || leaf.state != USER_VM_PRESENT)
+        return 0;
+    return leaf.pa;
 }
 
 bool syscall_check_user_range(uint64_t addr, uint64_t len, bool writable)

@@ -515,7 +515,7 @@ BOOT2_REG_SOURCES := intr/irq.c \
     arch/x86_64/intr/irq_entry.c intr/vector_dispatch.c \
     arch/x86_64/intr/pic_8259a.c \
     arch/x86_64/intr/apic/ioapic.c intr/dispatch.c \
-    arch/x86_64/intr/dispatch.c arch/x86_64/intr/bad_event.c \
+    arch/x86_64/intr/dispatch.c intr/bad_event.c \
     arch/x86_64/intr/intr_decode.c \
     arch/x86_64/intr/apic/lapic_timer.c arch/x86_64/platform/time.c \
     time/tick.c time/timer.c intr/softirq.c
@@ -560,7 +560,7 @@ BOOT2_CORE_SOURCES := intr/irq.c \
     arch/x86_64/intr/irq_entry.c intr/vector_dispatch.c \
     arch/x86_64/intr/pic_8259a.c arch/x86_64/intr/apic/ioapic.c \
     intr/dispatch.c arch/x86_64/intr/dispatch.c \
-    arch/x86_64/intr/bad_event.c arch/x86_64/intr/intr_decode.c \
+    intr/bad_event.c arch/x86_64/intr/intr_decode.c \
     arch/x86_64/driver/pit.c time/tick.c time/timer.c intr/softirq.c \
     percpu/percpu.c
 BOOT2_CONTEXT_SOURCES := $(BOOT2_CORE_SOURCES) \

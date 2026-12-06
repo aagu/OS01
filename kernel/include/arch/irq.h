@@ -57,6 +57,7 @@ void arch_irq_dispatch(pt_regs_t *regs, uint64_t hwirq);
 #if defined(OS01_HOST_TEST)
 static inline void arch_local_irq_enable(void)  {}
 static inline void arch_local_irq_disable(void) {}
+static inline void arch_local_irq_disable_all(void) {}
 static inline arch_irq_state_t arch_local_irq_save(void) { return 0; }
 static inline void arch_local_irq_restore(arch_irq_state_t flags) { (void)flags; }
 
@@ -71,6 +72,7 @@ void arch_irq_install(void);
 
 static inline void arch_local_irq_enable(void)  { sti(); }
 static inline void arch_local_irq_disable(void) { cli(); }
+static inline void arch_local_irq_disable_all(void) { cli(); }
 
 static inline arch_irq_state_t arch_local_irq_save(void) {
     arch_irq_state_t flags;
@@ -113,6 +115,11 @@ static inline void arch_local_irq_enable(void)
 static inline void arch_local_irq_disable(void)
 {
     __asm__ __volatile__("msr daifset, %0" :: "i"(DAIF_IRQ_BIT) : "memory");
+}
+
+static inline void arch_local_irq_disable_all(void)
+{
+    __asm__ __volatile__("msr daifset, #0xf" ::: "memory");
 }
 
 static inline arch_irq_state_t arch_local_irq_save(void)

@@ -148,7 +148,8 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    sched/identity.c sched/resource.c \
                    sched/fair.c sched/balance.c \
                    sched/accounting.c \
-                   intr/dispatch.c \
+                   intr/dispatch.c intr/bad_event.c \
+                   sync/futex.c \
                    syscall/dispatch.c syscall/sys_native.c \
                    syscall/sys_mm.c \
                    core/stack_chk.c \
@@ -226,6 +227,7 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
                    sched/boot_stdio.c \
                    syscall/sys_fs.c syscall/sys_time.c \
                    syscall/sys_proc.c syscall/sys_resource.c \
+                   syscall/sys_misc.c \
                    arch/thermal.c \
                    device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \
                    bus/pci/core.c bus/pci/bar.c bus/pci/match.c \

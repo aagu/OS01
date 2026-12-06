@@ -25,6 +25,7 @@
 #include <memory/uaccess.h>
 #include <limits.h>
 #include <arch/x86_64/uaccess.h>  // os01_jmp_buf, write-prep pair
+#include <arch/x86_64/mmu.h>      // arch_virt_to_phys
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR
 #include <sched/task.h>       // current, fault_jmp, fault_cleanup, fault_cleanup_arg, addr_limit
 #include <memory/memory.h>     // Phy_To_Virt
@@ -376,6 +377,14 @@ bool uaccess_addr_is_user(uint64_t addr)
 int uaccess_user_write_begin(uint64_t addr, size_t len)
 {
     return user_write_range_begin(addr, len);
+}
+
+uint64_t arch_user_va_to_phys(struct mm_struct *mm, uint64_t page_va)
+{
+    if (!mm || !mm->pgdir)
+        return 0;
+    uint64_t *user_pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
+    return arch_virt_to_phys(user_pgd, page_va & ~0xFFFULL);
 }
 
 void uaccess_user_write_end(void)

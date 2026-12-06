@@ -10,9 +10,13 @@
  */
 
 #include <arch/aarch64/syscall.h>
+#include <arch/aarch64/psci.h>
 #include <arch/context.h>
+#include <arch/syscall.h>
 #include <arch/aarch64/user_vm.h>
+#include <driver/serial.h>
 #include <errno.h>
+#include <log/log.h>
 #include <syscall/dispatch.h>
 #include <uapi/syscall.h>
 #if AARCH64_EL0_TEST
@@ -72,4 +76,43 @@ void aarch64_user_syscall(pt_regs_t *regs)
         regs->x0 = (uint64_t)ret;
 
     context_run_return_work(regs, CONTEXT_RETURN_SIGNAL_ONLY);
+}
+
+int64_t arch_syscall_putchar(uint64_t ch)
+{
+    char c = (char)ch;
+    uint64_t sf = spin_lock_irqsave(&serial_lock);
+    write_serial_unlocked(c);
+    spin_unlock_irqrestore(&serial_lock, sf);
+    return (unsigned char)c;
+}
+
+int64_t arch_syscall_reboot(int cmd)
+{
+    uint32_t ucmd = (uint32_t)cmd;
+    int32_t st;
+    if (ucmd == (uint32_t)RB_POWER_OFF || ucmd == (uint32_t)RB_HALT_SYSTEM) {
+        log_info("[reboot] PSCI SYSTEM_OFF (cmd=%u)\n", ucmd);
+        st = psci_system_off();
+        if (st != 0)
+            log_warn("[reboot] PSCI SYSTEM_OFF failed status=%d\n", (int)st);
+    } else {
+        log_info("[reboot] PSCI SYSTEM_RESET (cmd=%u)\n", ucmd);
+        st = psci_system_reset();
+        if (st != 0)
+            log_warn("[reboot] PSCI SYSTEM_RESET failed status=%d\n", (int)st);
+    }
+    return -EIO;
+}
+
+const char *arch_uname_machine(void)
+{
+    return "aarch64";
+}
+
+int64_t arch_sys_arch_prctl(uint64_t op, uint64_t arg)
+{
+    (void)op;
+    (void)arg;
+    return -EINVAL;
 }
