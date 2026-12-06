@@ -5,6 +5,12 @@
 
 ## 2026-12-06
 
+- feat(device,bus,driver): **UDM 生产接线闭环——注册表并发锁、PCI 设备/BAR 探测发布、`root_diag` 与 `/proc/devices` 快照、VirtIO MMIO 块设备 / Platform xHCI / USB Boot HID 全面并网**：
+  - **并发与生命周期门禁**：`kernel/device/{core,class,pm}.c` 新增 IRQ-save `s_registry_lock` / `s_class_lock`、`reg_seq` 安全遍历、`device_find_by_name()` 持引用返回、`bus_bind_device()`、`device_lifecycle_try_begin()/end()` 与 16 层树深度保护。
+  - **PCI 与诊断快照**：新增 `kernel/bus/pci/bar.c`（`pci_probe_bar_size()` 统一 Type 0/1 BAR 尺寸探测），PCI 设备上限 112 登记入 UDM 并在 `/proc/devices`（`DEVICE_INSPECT_MAX_TEXT = 256 KiB`）输出 `pci_omitted=%u` 与 `root_diag`。
+  - **驱动并网与热拔出**：`virtio_blk.c` 接入 `virtio_bus` + `DEVICE_CLASS_BLOCK`（注册失败有界复位与隔离），`fs/boot.c` 经 `device_class_publish_block_node()` 统一发布；`rp1_xhci.c` / `q8b_xhci.c` 经 `platform_bus` 绑定并设置 `ctrl->udm_parent`；`xhci_hid.c` 经 `usb_bus` 绑定 `DEVICE_CLASS_INPUT` 并在 `xhci_hid_service_once()` 任务上下文执行 `device_hot_unplug()`（`-EBUSY` 保留重试）。
+  - **验证**：`make test-host`（310/310）、`make test-static`、`make check-scenarios`、x86_64 QEMU（`phase-0`、`driver-model` 31/31、`boot-failure`、`usb-boot` 6/6、`usb-hid` 4/4）、aarch64 `bochs-virt` 及 `rpi5`/`dragon-q8b` UEFI 构建全绿；RPi5/Q8B 真机 `cat /proc/devices` 留待实机环境采集。
+
 - feat(device,pm): **UDM-4 动态热插拔与电源管理框架闭环——安全子树热拔出、活跃句柄优雅降级与设备树 `suspend`/`resume` 调度（UDM-1..4 框架与宿主测试闭环；生产驱动与数据源接线见 roadmap 后续项）**：
   - **热拔出与优雅降级**：扩展 `struct device` 新增 `removing`、`active_users`、`pm_state`（`DEV_PM_ACTIVE`/`SUSPENDING`/`SUSPENDED`/`RESUMING`）与 `pm_last_error`；新增 `kernel/include/device/pm.h` 与 `kernel/device/pm.c`，提供 `device_open_acquire()` / `device_open_release()` / `device_is_accessible()` 与自底向上递归 `device_hot_unplug()`（新打开立返 `-ENODEV`，延迟 `release()` 至最后一个活跃句柄关闭，隔离设备继续抑制释放）。
   - **设备树电源管理**：实现自底向上 `device_pm_suspend_tree()` / `device_pm_suspend_all()`（静态 BSS 回滚日志满足 512 B 栈帧约束，任意驱动挂起失败自动自顶向下回滚恢复）与自顶向下 `device_pm_resume_tree()` / `device_pm_resume_all()`（衔接 ACPI S3）；`kernel/device/inspect.c` 同步输出 `pm=`、`opens=` 与 `removing` 状态。

@@ -201,6 +201,22 @@ class Aarch64UsbCheckerTests(unittest.TestCase):
             )
         )
 
+    def test_inspect_devices_evidence_positive_and_negative(self) -> None:
+        good = """
+===PROC_DEVICES===
+Version: 1
+summary buses=4 devices=6 bound=3 failed=0 unbound=3 quarantined=0
+root_diag stage=mounted source=firmware-guid candidates=2 disk=usba part=usba2 err=0
+dev id=2 name=pci:0000:00:02.0 bus=pci class=none driver=xhci state=bound pm=active err=0 refs=2 opens=0
+  res mmio 0x10000000..0x10003fff size=0x4000 flags=0x0 name=bar0
+dev id=3 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0
+  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=mmio
+===END_PROC_DEVICES===
+"""
+        self.assertEqual(aub.inspect_devices_evidence(good, expect_virtio=True), [])
+        self.assertTrue(aub.inspect_devices_evidence(good.replace("size=0x4000", "size=0x1000"), expect_virtio=True))
+        self.assertTrue(aub.inspect_devices_evidence(good.replace("driver=virtio-blk", "driver=none"), expect_virtio=True))
+
 
 if __name__ == "__main__":
     unittest.main()

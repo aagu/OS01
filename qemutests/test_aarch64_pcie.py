@@ -69,6 +69,26 @@ class TestAarch64PcieRunner(unittest.TestCase):
         self.assertTrue(any("usb_devfs" in f or "cannot open /dev/usb" in f for f in failures),
                         f"unexpected failures: {failures}")
 
+    def test_proc_devices_inspect_ecam_and_no_ecam(self) -> None:
+        ecam_proc = "\n".join([
+            "Version: 1",
+            "summary buses=4 devices=3 bound=1 failed=0 unbound=2 quarantined=0",
+            "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
+            "dev id=1 name=pci:0000:00:01.0 bus=pci class=display driver=bochs-display state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x10000000..0x10ffffff size=0x1000000 flags=0x0 name=bar0",
+        ])
+        self.assertEqual(runner.check_proc_devices_inspect(ecam_proc, expect_ecam=True), [])
+        self.assertTrue(runner.check_proc_devices_inspect(ecam_proc.replace("size=0x1000000", "size=0x2000"), expect_ecam=True))
+        no_ecam_proc = "\n".join([
+            "Version: 1",
+            "summary buses=3 devices=1 bound=1 failed=0 unbound=0 quarantined=0",
+            "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
+            "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=mmio",
+        ])
+        self.assertEqual(runner.check_proc_devices_inspect(no_ecam_proc, expect_ecam=False), [])
+        self.assertTrue(runner.check_proc_devices_inspect(ecam_proc, expect_ecam=False))
+
 
 if __name__ == "__main__":
     unittest.main()

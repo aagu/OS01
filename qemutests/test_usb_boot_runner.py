@@ -99,6 +99,13 @@ def _readonly_stream(
         + "# cat /usb-root.txt /boot/USBESP.TXT\n"
         + f"{root_marker}\n"
         + f"{esp_marker}\n"
+        + "===PROC_DEVICES===\n"
+        + "Version: 1\n"
+        + "summary buses=4 devices=8 bound=3 failed=0 unbound=5 quarantined=0\n"
+        + "root_diag stage=mounted source=firmware-guid candidates=1 disk=usba part=usba2 err=0\n"
+        + "dev id=5 name=pci:0000:00:04.0 bus=pci class=none driver=xhci state=bound pm=active err=0 refs=2 opens=0\n"
+        + "  res mmio 0xfebc0000..0xfebc3fff size=0x4000 flags=0x0 name=bar0\n"
+        + "===END_PROC_DEVICES===\n"
         + "# "
     )
 
@@ -981,6 +988,37 @@ class HubBootTests(unittest.TestCase):
         self.assertFalse(ub.hub_evidence("\n".join(lines).replace("route=0x00002", "route=0x00000") + "\n", guid, root_marker, esp_marker))
         # FATAL rejected
         self.assertFalse(ub.hub_evidence("\n".join(lines) + "\n[boot-3] FATAL stage=fs component=root rc=-19\n", guid, root_marker, esp_marker))
+
+    def test_inspect_devices_evidence_positive_and_negative(self) -> None:
+        good_usb = """
+===PROC_DEVICES===
+Version: 1
+summary buses=4 devices=8 bound=3 failed=0 unbound=5 quarantined=0
+root_diag stage=mounted source=firmware-guid candidates=1 disk=usba part=usba2 err=0
+dev id=5 name=pci:0000:00:04.0 bus=pci class=none driver=xhci state=bound pm=active err=0 refs=2 opens=0
+  res mmio 0xfebc0000..0xfebc3fff size=0x4000 flags=0x0 name=bar0
+===END_PROC_DEVICES===
+"""
+        self.assertTrue(
+            ub.inspect_devices_evidence(
+                good_usb, "usba", "usba2", expected_driver="xhci", expected_bar_size=0x4000
+            )
+        )
+        # Wrong disk/part fails
+        self.assertFalse(ub.inspect_devices_evidence(good_usb, "hda", "hda2"))
+        # Mismatched BAR size (end-start+1 != size) fails
+        bad_bar = good_usb.replace("size=0x4000", "size=0x2000")
+        self.assertFalse(
+            ub.inspect_devices_evidence(
+                bad_bar, "usba", "usba2", expected_driver="xhci", expected_bar_size=0x4000
+            )
+        )
+        # Missing expected BAR width fails
+        self.assertFalse(
+            ub.inspect_devices_evidence(
+                good_usb, "usba", "usba2", expected_driver="xhci", expected_bar_size=0x1000
+            )
+        )
 
 
 if __name__ == "__main__":

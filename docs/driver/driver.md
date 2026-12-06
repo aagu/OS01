@@ -98,6 +98,18 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **设备树电源管理（ACPI S3 衔接）**：`device_pm_suspend_tree()` / `device_pm_suspend_all()` 严格自底向上（子先于父）调度 `driver->suspend()`，任意节点失败立即按逆序（自顶向下）自动回滚恢复已挂起节点；`device_pm_resume_tree()` / `device_pm_resume_all()` 严格自顶向下（父先于子）调度 `driver->resume()`；挂起态设备拒绝新打开（`-EAGAIN`），并同步导出至 `/proc/devices`（`pm=`、`opens=`、`removing`）。
 * **并发前置条件（生产接入前必读）**：当前 `device/core.c` 全局注册表（`s_devices`/`s_buses`/`s_drivers`/`s_classes`）与 `device/pm.c` 静态回滚日志 `s_pm_log` 均按单线程引导/串行 PM 语境设计（无锁、非重入）；接入运行时 IRQ/任务上下文 USB 热拔出前，须补齐注册表自旋锁并保持驱动 `disconnect()` 后 ops 安全返回 `-ENODEV`。
 
+### UDM 生产接线（2026-12-06）
+
+在 UDM-1..4 底座上完成全链路生产接线：
+
+* **注册表并发与生命周期门禁（`kernel/device/{core,class,pm}.c`）**：`s_registry_lock` 与 `s_class_lock` 使用 IRQ-save 自旋锁保护全局表与类槽位；`device_for_each()` / `device_for_each_child()` 基于 `reg_seq` 安全遍历；`device_find_by_name()` 返回时持有引用（调用方 `device_put()`）；`bus_bind_device()` 支持单设备定向绑定；`device_lifecycle_try_begin()/end()` 与 `removing` 子树传播防止 `remove()` / `suspend()` / `resume()` 并发重入，并带 16 层树深度保护。
+* **PCI 设备与 BAR 窗口尺寸探测（`kernel/bus/pci/{bar,core,bus}.c`）**：`pci_probe_bar_size()` 统一 Type 0/1 BAR 尺寸探测（仅当 `can_size_bar` 允许且非 `DEVICE_UNSAFE` 时写全 1 探测并读回恢复），`translate_resource()` 校验完整窗口范围；`pci_bus_type` 将已枚举设备注册入 UDM（上限保留 16 槽位，超出计入 `pci_omitted=%u`）。
+* **引导诊断与 `/proc/devices` 256 KiB 快照（`kernel/device/{boot,inspect}.c`、`kernel/fs/{boot,procfs,procfs_snap}.c`）**：`fs_boot_prepare()` / `fs_boot_mounts()` 与 `boot_failure_stop()` 记录并输出 `root_diag`；`device_inspect_format()` 基于原子拷贝的 `struct device_snapshot` 格式化输出（上限 `DEVICE_INSPECT_MAX_TEXT = 256 KiB`，行边界截断并带 `truncated=1`）。
+* **VirtIO MMIO 块设备与统一块节点发布（`kernel/driver/virtio_blk.c`、`kernel/fs/boot.c`）**：MMIO `virtio_transport_ops` 接入 `virtio_bus`，成功绑定 `DEVICE_CLASS_BLOCK`（注册失败时先执行有界复位再释放 DMA 页；复位确认失败则隔离并标 `DEVICE_UNSAFE`）；`register_block_devices()` 经 `device_class_publish_block_node()` 与 `device_class_publish_all()` 按序发布。
+* **Platform xHCI（`kernel/arch/aarch64/driver/{rp1,q8b}_xhci.c`、`kernel/driver/xhci_pci.c`）**：RP1/Q8B prepared 控制器通过 `platform_device_register()` + `bus_bind_device()` 绑定（匹配键 `os01,rp1-xhci` / `os01,q8b-xhci`），并将 `ctrl->udm_parent` 关联至对应的 PCI 或 Platform 设备。
+* **USB Boot HID 与任务上下文拔出（`kernel/driver/xhci_hid.c`、`user/usb_hid_probe/main.c`）**：HID 接口（`03/01/01`、`03/01/02`）经 `usb_bus` 绑定 `DEVICE_CLASS_INPUT`（不建私有 `/dev` 节点），同 slot 多接口组准备失败整组回滚；退役时排队至 `xhci_hid_service_once()` 任务上下文在锁外调用 `device_hot_unplug()`（遇 `-EBUSY` 保留待办下轮重试）。
+* **真机与 aarch64 状态说明**：x86_64 全套 QEMU 验收（`phase-0`、`driver-model`、`boot-failure`、`usb-boot` 6/6、`usb-hid` 4/4）与 `bochs-virt`（`-device bochs-display`）以及 `rpi5`/`dragon-q8b` UEFI 构建通过；无显示设备的 headless aarch64 QEMU（`ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam`、`usb-only`）存在自基准提交 `10e3c32b` 继承的 `[sched] idle-ready` 后卡死基线问题；RPi5 与 Dragon Q8B 真机 `cat /proc/devices` 取证因本环境未连接真机硬件而留待实机执行。
+
 ### 审计
 
 `qemutests/driver_model_boundary_audit.py` 静态扫描生产源，禁用以下模式：

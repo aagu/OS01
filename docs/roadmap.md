@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 14 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（UDM-1..4 框架与宿主测试已闭环，待生产驱动与数据源接线） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（代码去重 DUP-1..6 · 抽象过浅 ABS-S1..4 · 抽象过深 ABS-D1..3） |
+| **P2** | 架构治理 / 扩展性 | 14 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；剩余 RPi5/Dragon Q8B 真机 `cat /proc/devices` 实机取证及后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（代码去重 DUP-1..6 · 抽象过浅 ABS-S1..4 · 抽象过深 ABS-D1..3） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -63,11 +63,11 @@
 
 ### UDM 生产接线与驱动迁移（ARCH-9 二期后续）
 
-UDM-1..4 已完成框架与宿主测试闭环，但生产路径当前仍为零接线（`cat /proc/devices` 实测 `buses=4 devices=0`）。后续按需推进以下生产接线项：
+UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/proc/devices` 快照、VirtIO MMIO `virtio-blk`、RP1/Q8B Platform xHCI、USB Boot HID 与任务上下文 `device_hot_unplug()`）已完成生产接线并通过全部宿主测试与 x86_64 QEMU 验收。剩余仅实机/后续范围：
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| **UDM 生产接线与驱动迁移** | ① `kernel/bus/pci/bus.c` 将枚举的 PCI 设备纳入 `device_register()` 并补齐 `struct pci_bar` 窗口 size 探测（替换当前 `1ULL` 占位）；② `kernel/fs/boot.c` 与早期串口失败路径接入 `device_inspect_set_root_diag()`；③ 真实驱动逐步迁移上 `platform`/`usb`/`virtio` 总线与 `device_class_bind_node()`；④ 为 `device/core.c` 注册表与 `device/pm.c`（`s_pm_log`）补齐并发锁后再开放运行时 IRQ/任务上下文热拔出 | UDM-1..4 框架 ✅ |
+| **UDM 真机取证与后续驱动扩展** | ① RPi5 与 Dragon Q8B 真机入 ash 采集 `cat /proc/devices`（核对 `os01,rp1-xhci` / `os01,q8b-xhci` 与 USB 根盘/HID 条目，本环境无真机未测；另 headless aarch64 QEMU 在 `[sched] idle-ready` 卡死属 `10e3c32b` 基线既有问题）；② 后续新硬件（NVMe、ACPI S3 等）按 [`driver/driver.md`](driver/driver.md#udm-生产接线2026-12-06) 接入 UDM | UDM 生产接线 ✅ |
 
 ## 🧹 P2 子系统与跨架构治理（代码去重与抽象校准）
 

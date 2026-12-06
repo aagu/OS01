@@ -73,6 +73,42 @@ def _sanitize_serial(serial: str) -> str:
     return _ANSI_RE.sub("", serial).replace("\r", "")
 
 
+def inspect_devices_evidence(serial: str, *, expect_virtio: bool = False) -> list[str]:
+    """Validate /proc/devices Inspect output on aarch64 USB boot (and optional virtio-blk decoy)."""
+    text = _sanitize_serial(serial)
+    m = re.search(
+        r"===PROC_DEVICES===\n(.*?)\n===END_PROC_DEVICES===",
+        text,
+        re.DOTALL,
+    )
+    block = m.group(1) if m else text
+    failures: list[str] = []
+    if not re.search(
+        r"root_diag\s+stage=mounted\s+source=\S+\s+candidates=[1-9]\d*\s+disk=usba\s+part=usba2\s+err=0\b",
+        block,
+    ):
+        failures.append("missing root_diag mounted disk=usba part=usba2 err=0 in /proc/devices")
+    if not re.search(r"driver=xhci\s+state=bound\b", block):
+        failures.append("missing bound xhci controller in /proc/devices")
+    if expect_virtio and not re.search(r"driver=virtio-blk\s+state=bound\b", block):
+        failures.append("missing bound virtio-blk decoy in /proc/devices")
+    res_matches = list(
+        re.finditer(
+            r"res\s+(?:mmio|mem|pio|dma)\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)\s+size=0x([0-9a-fA-F]+)\b",
+            block,
+        )
+    )
+    if not res_matches:
+        failures.append("missing resource extents in /proc/devices")
+    for rm in res_matches:
+        start = int(rm.group(1), 16)
+        end = int(rm.group(2), 16)
+        size = int(rm.group(3), 16)
+        if end < start or (end - start + 1) != size:
+            failures.append(f"bad resource extent 0x{start:x}..0x{end:x} size=0x{size:x}")
+    return failures
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -322,13 +358,13 @@ def _run_one_case(
             if not session.wait_for(lambda s: "# " in s) or session.timed_out:
                 timed_out = True
             else:
-                cmd = b"/bin/busybox cat /usb-root.txt /boot/USBESP.TXT\n"
+                cmd = b"/bin/busybox cat /usb-root.txt /boot/USBESP.TXT && echo ===PROC_DEVICES=== && /bin/busybox cat /proc/devices && echo ===END_PROC_DEVICES===\n"
                 for i in range(0, len(cmd), 8):
                     session.send(cmd[i : i + 8])
                     time.sleep(0.01)
                 if not session.wait_for(
-                    lambda s: usb_marker_esp in s and re.search(
-                        r"(?m)^# ", s.replace("\r", "").split(usb_marker_esp, 1)[1]
+                    lambda s: "===END_PROC_DEVICES===" in s and usb_marker_esp in s and re.search(
+                        r"(?m)^# ", s.replace("\r", "").split("===END_PROC_DEVICES===", 1)[1]
                     ) is not None
                 ) or session.timed_out:
                     timed_out = True
@@ -351,6 +387,8 @@ def _run_one_case(
 
     (case_dir / "serial.log").write_text(serial_text, encoding="utf-8")
     violations = check_case(case, serial_text, expected_guid, usb_marker_root, usb_marker_esp)
+    if case in ("usb-only", "dual") and not timed_out:
+        violations.extend(inspect_devices_evidence(serial_text, expect_virtio=(case == "dual")))
     if timed_out:
         violations.append(f"timed out waiting for expected serial milestone ({timeout}s)")
     if early_exit_code is not None:

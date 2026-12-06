@@ -165,7 +165,7 @@ static int pci_decode_standard_bars(const struct pci_backend *backend,
             }
         }
 
-        if (pci_addr == 0ULL) {
+        if (pci_addr == 0ULL && !backend->translate_resource) {
             clear_bar_slot(pdev, bar_idx);
             if (is_64) {
                 clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
@@ -222,6 +222,9 @@ static int pci_decode_standard_bars(const struct pci_backend *backend,
                 if (is_64) {
                     clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
                     bar_idx++;
+                }
+                if (pci_addr == 0ULL) {
+                    continue;
                 }
                 log_warn("pci: %lu:%lu:%lu.%lu BAR%u translate failed (addr=%lx rc=%d)\n",
                          (unsigned long)pdev->domain, (unsigned long)pdev->bus,

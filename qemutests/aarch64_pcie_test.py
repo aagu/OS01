@@ -181,6 +181,32 @@ def check_ecam_virt(text: str) -> list[str]:
     return failures
 
 
+def check_proc_devices_inspect(text: str, *, expect_ecam: bool) -> list[str]:
+    """Validate /proc/devices Inspect invariants (root_diag, BAR extents, ECAM/no-ECAM)."""
+    text = text.replace("\r", "")
+    failures: list[str] = []
+    if not re.search(r"root_diag\s+stage=mounted\s+source=\S+\s+candidates=[1-9]\d*\s+disk=\S+\s+part=\S+\s+err=0\b", text):
+        failures.append("missing root_diag stage=mounted err=0 in /proc/devices")
+    res_matches = list(
+        re.finditer(
+            r"res\s+(?:mmio|mem|pio|dma)\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)\s+size=0x([0-9a-fA-F]+)\b",
+            text,
+        )
+    )
+    for rm in res_matches:
+        start = int(rm.group(1), 16)
+        end = int(rm.group(2), 16)
+        size = int(rm.group(3), 16)
+        if end < start or (end - start + 1) != size:
+            failures.append(f"bad resource extent 0x{start:x}..0x{end:x} size=0x{size:x}")
+    has_pci = "bus=pci " in text
+    if expect_ecam and not has_pci:
+        failures.append("expected bus=pci entries in ECAM /proc/devices")
+    if not expect_ecam and has_pci:
+        failures.append("unexpected bus=pci entry in no-ECAM /proc/devices")
+    return failures
+
+
 def _marker(text: str, tag: str) -> bool:
     """True when ``tag`` appears as a standalone line in the serial log."""
     return bool(re.search(rf"(?m)^{re.escape(tag)}$", text))

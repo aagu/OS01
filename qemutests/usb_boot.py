@@ -418,6 +418,56 @@ def ahci_evidence(
     )
 
 
+def inspect_devices_evidence(
+    serial: str,
+    expected_disk: str,
+    expected_part: str,
+    *,
+    expected_driver: str | None = None,
+    expected_bar_size: int | None = None,
+) -> bool:
+    """Validate /proc/devices production Inspect snapshot in serial log."""
+    m = re.search(
+        r"===PROC_DEVICES===\r?\n(.*?)\r?\n===END_PROC_DEVICES===",
+        serial,
+        re.DOTALL,
+    )
+    block = m.group(1) if m else serial
+    if not re.search(
+        rf"root_diag\s+stage=mounted\s+source=\S+\s+candidates=[1-9]\d*\s+disk={re.escape(expected_disk)}\s+part={re.escape(expected_part)}\s+err=0\b",
+        block,
+    ):
+        return False
+    if not re.search(
+        r"summary\s+buses=[1-9]\d*\s+devices=[1-9]\d*\s+bound=[1-9]\d*\b",
+        block,
+    ):
+        return False
+    if expected_driver and not re.search(
+        rf"driver={re.escape(expected_driver)}\s+state=bound\b",
+        block,
+    ):
+        return False
+    res_matches = list(
+        re.finditer(
+            r"res\s+(?:mmio|mem|pio|dma)\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)\s+size=0x([0-9a-fA-F]+)\b",
+            block,
+        )
+    )
+    if not res_matches and expected_bar_size is not None:
+        return False
+    saw_expected_size = expected_bar_size is None
+    for rm in res_matches:
+        start = int(rm.group(1), 16)
+        end = int(rm.group(2), 16)
+        size = int(rm.group(3), 16)
+        if end < start or (end - start + 1) != size:
+            return False
+        if expected_bar_size is not None and size == expected_bar_size:
+            saw_expected_size = True
+    return saw_expected_size
+
+
 def _guid_prompt_ready(serial: str, selected_disk: str) -> bool:
     if not serial:
         return False
@@ -1271,9 +1321,22 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
                 break
             session.observe(min(POLL_SECONDS, remaining))
             if not sent_command and _case_prompt_ready(session.text):
-                session.send(b"cat /usb-root.txt /boot/USBESP.TXT\n")
+                if case in (CASE_READONLY, CASE_AHCI):
+                    session.send(
+                        b"cat /usb-root.txt /boot/USBESP.TXT && echo ===PROC_DEVICES=== && cat /proc/devices && echo ===END_PROC_DEVICES===\n"
+                    )
+                else:
+                    session.send(b"cat /usb-root.txt /boot/USBESP.TXT\n")
                 sent_command = True
             if sent_command and _case_evidence(session.text):
+                if case == CASE_READONLY and not inspect_devices_evidence(
+                    session.text, "usba", "usba2", expected_driver="xhci", expected_bar_size=0x4000
+                ):
+                    continue
+                if case == CASE_AHCI and not inspect_devices_evidence(
+                    session.text, "hda", "hda2", expected_driver="ahci"
+                ):
+                    continue
                 break
             returncode = session.returncode
             if returncode is not None:

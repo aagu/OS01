@@ -454,11 +454,12 @@ test-qemu: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 # exit status.  No $(MAKE) in the recipe — the -n dry-run prints exactly
 # one `python3 qemutests/usb_boot.py` invocation.
 ifneq ($(filter rootfs,$(PROFILE_CAPABILITIES)),)
-$(USB_BOOT_AHCI_IMAGE): $(ROOTFS_MANIFEST) $(UEFI_EFI) $(HOST_MKDISK)
+$(USB_BOOT_AHCI_IMAGE): $(ROOTFS_MANIFEST) $(UEFI_EFI) $(HOST_MKDISK) $(IMAGE_KERNEL_ARTIFACT)
 	@$(MAKE) -C tools check-deps HOST_TOOLS_DIR=$(BUILD_DIR)/host-tools
 	@mkdir -p $(dir $@) $(dir $@)tmp-ahci
 	@$(HOST_MKDISK) --output $@ --efi $(UEFI_EFI) \
-	  --temp-dir $(dir $@)tmp-ahci --rootfs-manifest $(ROOTFS_MANIFEST)
+	  --temp-dir $(dir $@)tmp-ahci --rootfs-manifest $(ROOTFS_MANIFEST) \
+	  --esp-kernel-src $(IMAGE_KERNEL_SRC)
 endif
 
 # Hash-sandwich halves shared by test-qemu-usb-boot / test-qemu-usb-hid:

@@ -177,19 +177,19 @@ extern int fake_pci_drivers_count;
  * spin_lock_irqsave AFTER including net_runtime.h, so their
  * overrides take effect for their own test cases — they do not
  * care about fake_mailbox_lock_held. */
-__attribute__((weak)) int fake_mailbox_lock_held = 0;
+extern int fake_mailbox_lock_held __attribute__((weak));
 
 static inline uint64_t net_test_spin_lock_irqsave(spinlock_T *l)
 {
     if (poll_test_spinlock_acquire) poll_test_spinlock_acquire(l);
-    fake_mailbox_lock_held = 1;
+    if (&fake_mailbox_lock_held) fake_mailbox_lock_held = 1;
     return 0;
 }
 
 static inline void net_test_spin_unlock_irqrestore(spinlock_T *l, uint64_t f)
 {
     (void)f;
-    fake_mailbox_lock_held = 0;
+    if (&fake_mailbox_lock_held) fake_mailbox_lock_held = 0;
     if (poll_test_spinlock_release) poll_test_spinlock_release(l);
 }
 
