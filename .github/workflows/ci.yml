@@ -157,7 +157,7 @@ jobs:
       # Run before final disk image build so test-altered sysroot state does not
       # leak into subsequent guest E2E validation.
       - name: GUI incremental contract
-        run: make PROFILE=x86_64-clang test-gui-incremental
+        run: make -j"$(nproc)" PROFILE=x86_64-clang test-gui-incremental
 
       - name: Build disk.img
         run: make -j"$(nproc)" disk.img
@@ -182,7 +182,7 @@ jobs:
           retention-days: 7
 
       - name: Host unit tests
-        run: make test-host
+        run: make -j"$(nproc)" HOST_TEST_JOBS="$(nproc)" test-host
 
       # The static-audit bucket: runs all 14 static audits (runtime, stack-canary,
       # validate-kernel, kernel-layout, user-canary, syscall-boundary, gui-build, etc.)
