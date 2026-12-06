@@ -11335,6 +11335,34 @@
         "action": "unique",
         "reason": "Primary host unit test covering UDM-2 multi-bus integration across PCI, Platform, USB, and VirtIO buses"
       }
+    },
+    {
+      "id": "drivers.udm.class_inspect",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_udm_class_inspect.elf",
+      "assertions": [
+        "device_classes_init registers all five canonical classes (tty, block, net, input, display) and rejects invalid leading-slash devfs paths",
+        "class nodes bound before devfs readiness are deferred and published idempotently by device_class_publish_all(), while post-ready registrations publish immediately",
+        "device_inspect_format emits a bounded, hierarchical device tree with bus, class, state, resources, published /dev paths, and root-device diagnostic state"
+      ],
+      "failure_modes": [
+        "missing canonical class registration or acceptance of invalid devfs paths",
+        "duplicate or dropped devfs publications across deferred/immediate transitions",
+        "truncated buffer overrun or missing device tree/root_diag fields in Inspect snapshot"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_udm_class_inspect.c",
+        "selector": "test_udm_class_inspect",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering UDM-3 five device classes, unified devfs auto-publishing, and read-only Inspect diagnostic snapshot"
+      }
     }
   ]
 }

@@ -898,3 +898,24 @@ LINK_GROUP_udm-buses := \
 .PHONY: test-udm-buses
 test-udm-buses: $(TEST_BLD)/test_udm_buses.elf
 	$<
+
+# UDM-3: Five device classes, unified devfs publishing & Inspect snapshot
+$(TEST_BLD)/device_class_production.o: $(TESTS_DIR)/kernel/device/class.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/device_inspect_production.o: $(TESTS_DIR)/kernel/device/inspect.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_udm-class-inspect = $(BOOT_HOST_CFLAGS)
+LINK_GROUP_udm-class-inspect := \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_inspect_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-udm-class-inspect
+test-udm-class-inspect: $(TEST_BLD)/test_udm_class_inspect.elf
+	$<

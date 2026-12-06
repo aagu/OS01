@@ -83,6 +83,13 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **USB 总线（`kernel/include/bus/usb/usb.h` + `kernel/bus/usb/core.c`）**：抽象 `struct usb_interface_device` 与 `struct usb_driver`，支持 VID/PID 精确匹配及 `USB_ID_ANY_*` 通配符下的 Interface Class / SubClass / Protocol 匹配与 `disconnect()` 回调。
 * **VirtIO 总线（`kernel/include/bus/virtio/virtio.h` + `kernel/bus/virtio/core.c`）**：通过 `struct virtio_transport_ops`（特性协商、状态读写、复位、配置空间读写、队列通知）彻底解耦 MMIO 与 PCI 传输层，同一 `virtio_driver` 可跨传输层直接复用。
 
+### UDM-3 五大设备类、devfs 自动发布与 Inspect 诊断快照（2026-12-06）
+
+在 UDM-1/2 之上，设备类核心统一接管 `/dev` 节点发布并向用户态导出只读设备树快照：
+
+* **五大标准设备类（`kernel/include/device/class.h` + `kernel/device/class.c`）**：预注册 `tty`、`block`、`net`、`input`、`display` 五个类；驱动通过 `device_class_bind_node()` 声明相对 `/dev` 路径与字符/块设备操作表，在 `devfs` 就绪前自动暂存、就绪后由 `device_class_publish_all()` 幂等发布，就绪后的新注册设备即时发布，注销时自动清理。
+* **Inspect 风格只读诊断快照（`kernel/include/device/inspect.h` + `kernel/device/inspect.c` + `/proc/devices`）**：`device_inspect_format()` 以零堆分配、有界缓冲区按层级输出 `Version: 1`、总线/设备状态汇总、`root_diag`（记录根设备发现/挂载阶段、来源、候选数、选中磁盘/分区与最近错误）及完整父子设备树、资源表与已发布 `/dev` 路径；同时通过 `kernel/fs/procfs.c` 暴露只读 `/proc/devices` 节点。
+
 ### 审计
 
 `qemutests/driver_model_boundary_audit.py` 静态扫描生产源，禁用以下模式：

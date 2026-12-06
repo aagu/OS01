@@ -25,6 +25,7 @@ static struct device_boot_summary s_summary;
 
 /* Weak bus registration entry points so each bus owns its own bus_type
  * implementation while minimal hosttests only link the buses they test. */
+extern int device_classes_init(void) __attribute__((weak));
 extern int pci_bus_init(void) __attribute__((weak));
 extern int platform_bus_init(void) __attribute__((weak));
 extern int usb_bus_init(void) __attribute__((weak));
@@ -82,6 +83,15 @@ int device_boot_init(void)
         s_device_boot_result = ret;
         s_device_boot_initialized = true;
         return ret;
+    }
+
+    if (device_classes_init) {
+        ret = device_classes_init();
+        if (ret != 0) {
+            s_device_boot_result = ret;
+            s_device_boot_initialized = true;
+            return ret;
+        }
     }
 
     block_device_init();

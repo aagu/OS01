@@ -326,6 +326,18 @@ int procfs_generate_maps(int pid, char *buf, int bufsz)
 // Content is always freshly generated per call — no caching.
 // The buffer sizes are small (< 1 KB) so this is cheap.
 
+extern size_t device_inspect_format(char *buf, size_t bufsz) __attribute__((weak));
+
+static int gen_devices(char *buf, int bufsz)
+{
+    if (!buf || bufsz <= 0)
+        return 0;
+    if (device_inspect_format)
+        return (int)device_inspect_format(buf, (size_t)bufsz);
+    buf[0] = '\0';
+    return 0;
+}
+
 static int gen_netstat(char *buf, int bufsz)
 {
     if (!buf || bufsz <= 0)
@@ -419,6 +431,9 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
         break;
     case PROCFS_TYPE_NETSTAT:
         len = gen_netstat(local, 4096);
+        break;
+    case PROCFS_TYPE_DEVICES:
+        len = gen_devices(local, 4096);
         break;
     case PROCFS_TYPE_MAPS:
         len = procfs_generate_maps((int)pid, local, 4096);
@@ -518,12 +533,19 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 4096;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_NETSTAT, 0);
             return 0;
+        case 5:
+            // /proc/devices → UDM-3 read-only device tree & root diagnostic snapshot
+            strcpy(entry->name, "devices");
+            entry->type = VFS_FILE;
+            entry->size = 4096;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
+            return 0;
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 5.
-            return procfs_readdir_tasks(index, entry, 5);
+            // dynamic.  User tasks start at index 6.
+            return procfs_readdir_tasks(index, entry, 6);
         }
     }
 
@@ -691,6 +713,12 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 4096;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_NETSTAT, 0);
+            break;
+        }
+        if (strcmp(name, "devices") == 0) {
+            child_type = VFS_FILE;
+            child_size = 4096;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
             break;
         }
         uint32_t target_pid = 0;

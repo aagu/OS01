@@ -5,6 +5,11 @@
 
 ## 2026-12-06
 
+- feat(device,procfs): **UDM-3 设备类与自动发布闭环——五大设备类核心、统一 `devfs` 延迟/即时发布与 `/proc/devices` Inspect 诊断快照**（roadmap P2「架构治理与统一驱动模型」第三片）：
+  - **五大设备类与统一发布**：新增 `kernel/include/device/class.h` 与 `kernel/device/class.c`，预注册 `tty`/`block`/`net`/`input`/`display` 五大标准设备类；提供 `device_class_bind_node()` 与 `device_class_publish_all()`，拒绝前导 `/` 非法路径，支持 `devfs` 就绪前延迟暂存与就绪后即时/幂等发布，并在 `device_boot_init()` 自动初始化。
+  - **只读设备树与根设备诊断快照**：新增 `kernel/include/device/inspect.h` 与 `kernel/device/inspect.c`，提供 `device_inspect_set_root_diag()` 与有界零堆分配格式化器 `device_inspect_format()`（输出层级设备树、总线/类/驱动/状态/引用计数、资源表、已发布 `/dev` 路径与 `root_diag`）；`kernel/fs/procfs.c` 新增 `PROCFS_TYPE_DEVICES`（`/proc/devices`）暴露只读快照。
+  - **测试与验证**：新增 `hosttests/cases/test_udm_class_inspect.c`（场景 `drivers.udm.class_inspect`，链接组 `udm-class-inspect`），覆盖五大设备类注册、路径校验、延迟/即时/幂等发布、注销清理、层级 Inspect 文本与截断安全；`test_udm_class_inspect` / `test_udm_buses` / `test_udm_core` / `test_device_boot` 4/4 PASS；`scenario_catalog.py --check`（451 条场景）、CI 框架单测 33/33、`check-test-catalog`、`driver_model_boundary_audit.py`、`audit_libc_api.py --audit` 与双架构（x86_64 + aarch64 三平台）内核编译全绿。
+
 - feat(bus): **UDM-2 多总线并网闭环——PCI `bus_type` 下沉与 Platform / USB / VirtIO 架构中立总线实现**（roadmap P2「架构治理与统一驱动模型」第二片）：
   - **PCI 总线归位**：新增 `kernel/bus/pci/bus.c`（导出 `pci_bus_type_get()` / `pci_bus_init()`），承接 `.pci_drivers` 注册、枚举、BDF 观测与汇总并将有效 BAR 写入 `pdev->dev.resources[]`；`kernel/device/boot.c` 移除全部 PCI 专属代码，通过弱钩子统一注册 PCI / Platform / USB / VirtIO 四总线。
   - **Platform 总线**：新增 `kernel/include/bus/platform/platform.h` 与 `kernel/bus/platform/core.c`，支持 DTB `compatible` 与 ACPI `_HID` 双表匹配、资源透传及 `probe`/`remove` 分派。

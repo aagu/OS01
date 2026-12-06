@@ -227,7 +227,7 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
                    syscall/sys_fs.c syscall/sys_time.c \
                    syscall/sys_proc.c syscall/sys_resource.c \
                    arch/thermal.c \
-                   device/core.c device/boot.c \
+                   device/core.c device/boot.c device/class.c device/inspect.c \
                    bus/pci/core.c bus/pci/match.c \
                    bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c \
                    bus/platform/core.c bus/usb/core.c bus/virtio/core.c

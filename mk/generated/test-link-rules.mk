@@ -318,6 +318,12 @@ $(TEST_BLD)/test_udm_buses.o: $(TEST_CASES)/test_udm_buses.c
 $(TEST_BLD)/test_udm_buses.elf: $(TEST_BLD)/test_udm_buses.o $(LINK_GROUP_udm-buses)
 	$(HOST_CC) $(LINK_LDFLAGS_udm-buses) -o $@ $^
 
+$(TEST_BLD)/test_udm_class_inspect.o: $(TEST_CASES)/test_udm_class_inspect.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-class-inspect)),$(LINK_CFLAGS_udm-class-inspect),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_udm_class_inspect.elf: $(TEST_BLD)/test_udm_class_inspect.o $(LINK_GROUP_udm-class-inspect)
+	$(HOST_CC) $(LINK_LDFLAGS_udm-class-inspect) -o $@ $^
+
 $(TEST_BLD)/test_udm_core.o: $(TEST_CASES)/test_udm_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-core)),$(LINK_CFLAGS_udm-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
