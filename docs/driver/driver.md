@@ -78,6 +78,13 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
   / `apic_write` / 固定高半地址
 * `kernel/net/`、`kernel/device/` 中按硬件类型分派
   （`is_e1000`/`is_virtio`/`nic_kind`/`hw_kind`）
+* `serial_x86_leak`：禁止 `kernel/driver/serial_core.c`、`kernel/driver/uart_*`、
+  `kernel/include/driver/{serial,uart*}.h`、`kernel/tty/`、`kernel/include/tty/`
+  出现 x86 端口/中断原语（`SERIAL_COM1`、`outb`/`inb`/`outl`/`inl`/`io_wait`/
+  `wrmsr`/`rdmsr`/`apic_write`、`<arch/io.h>`、`<intr/apic.h>`）
+* `uart_hw_type_dispatch`：禁止上述串口/TTY 通用层及
+  `kernel/arch/aarch64/platform/{pl011,console}.c` 出现按 UART 芯片枚举分派
+  （`AARCH64_UART_QCOM_GENI`、`s_uart_type`、`uart_type`、`if ([!]aarch64_uart_is_geni(`）
 
 边界变更（迁移窗口遗留物）由 `qemutests/driver_model_matrix.py` 16 个
 测试覆盖；每次新驱动接入都先 RED 后 GREEN。
@@ -185,50 +192,27 @@ host mock 测试覆盖（可控端口流模拟无响应设备，见
 `poll(POLLIN)` 空队列时挂入事件锁保护的等待链，发布事件时在锁内摘链唤醒。
 用户态测试程序：`user/mousetest.c`（安装为 `/bin/mousetest`）。
 
-### 串口驱动
+### 串口与控制台 TTY 链路
 
-#### 功能
+#### 架构分层
 
-* 初始化串口
-* 读取串口数据
-* 写入串口数据
+串口与控制台链路按「纯芯片驱动 → 架构中立核心 → 薄架构胶水 → TTY/Console 输出汇」四层解耦：
 
-#### 实现
-
-位于 `kernel/arch/x86_64/driver/serial.c` 中，主要函数包括：
-
-* `init_serial` - 初始化串口
-* `serial_received` - 检查串口是否有数据
-* `read_serial` - 读取串口数据
-* `is_transmit_empty` - 检查串口发送缓冲区是否为空
-* `write_serial` - 写入串口数据
-
-#### 初始化流程
-
-1. 禁用所有中断
-2. 启用 DLAB（设置波特率除数）
-3. 设置波特率为 38400
-4. 配置数据格式：8 位数据，无校验，1 位停止位
-5. 启用 FIFO，清除缓冲区，设置 14 字节阈值
-6. 启用 IRQ，设置 RTS/DSR
-
-#### 使用方法
-
-```c
-// 初始化串口
-init_serial();
-
-// 写入数据
-write_serial('H');
-write_serial('e');
-write_serial('l');
-write_serial('l');
-write_serial('o');
-write_serial('\n');
-
-// 读取数据（阻塞）
-char c = read_serial();
-```
+1. **UART 抽象与通用核心（架构中立）**：
+   * `kernel/include/driver/uart.h` + `kernel/driver/serial_core.c`：定义 `struct uart_ops`、`struct uart_port`、端口注册表、控制台端口绑定、锁序列化 TX（`serial_core_putc` / `serial_core_write_raw`）、无锁/panic TX（`serial_core_putc_unlocked`）、统一 RX 排空（`serial_core_rx_drain`）与 100 Hz 轮询兜底（`serial_core_poll_tick`，`rx_rearm` 钩子自动覆盖 GENI SE）。
+2. **纯芯片驱动（架构中立，无 `<arch/io.h>` / `<intr/apic.h>` 依赖）**：
+   * `kernel/driver/uart_ns16550.c`：NS16550A（8N1、FIFO 14 B 阈值、IIR 排空与 RX 中断使能），寄存器读写通过 `uart_port.reg_ops` 注入（x86_64 注入 I/O 端口，后续 MMIO 平台可复用）。
+   * `kernel/driver/uart_pl011.c`：ARM PL011（含 `UART_F_FW_CONFIGURED` 固件已配置路径、IMSC/ICR 精细清中断）。
+   * `kernel/driver/uart_geni.c`：Qualcomm QUPv3 GENI SE（6 寄存器白名单、word-to-byte LSB-first 与 `RX_LAST` 部分字解析、idle-only `UART_START_READ` 重武装）。
+3. **薄架构胶水**：
+   * `kernel/arch/x86_64/driver/serial.c`：提供 COM1（`0x3F8`）端口 I/O `reg_ops`、IRQ4 注册与传统兼容壳（`init_serial` / `write_serial` / `write_serial_unlocked` / `read_serial`）。
+   * `kernel/arch/aarch64/platform/pl011.c`：在 `aarch64_uart_select_from_handoff()`（早期身份映射活跃期）一次性采样并缓存 boot console PA 与 `firmware-configured` 标志至高半 `.bss`，按 DTB/ACPI SPCR 绑定 `uart_pl011_ops` 或 `uart_geni_ops`；运行时 `console_port_refresh()` 只读高半缓存，不访问低地址 `.boot.data`。
+   * `kernel/arch/aarch64/platform/console.c`：负责 RP1 MSI-X / 直连 GIC SPI / 100 Hz `serial_core_poll_tick()` 路由，通过 `port->ops` 调度而不再做芯片枚举分派。
+4. **TTY 与多汇控制台（双架构共享）**：
+   * `kernel/include/tty/tty.h` + `kernel/tty/tty.c`：新增 `tty_driver_ops_t`（`write`/`putc`/`set_termios`/`get_winsize`），`tty_write()` 不再直锁 `serial_lock` 或调用 `write_serial_unlocked`，统一在 LDISC 层处理 `OPOST | ONLCR`（`
+` → `
+`）后下发给 `tty->ops`。
+   * `kernel/include/tty/console.h` + `kernel/tty/console.c`：双架构共享 `console_sink_t` 多汇分发（内置 `serial` 汇直连 `serial_core_write_raw()`，`fb` 汇走 `fb_writer_begin()`/`Pos.lock`），暴露 `console_tty_ops_get()` 供 `kernel/tty/boot.c` 绑定。
 
 ### 定时器驱动（PIT）
 

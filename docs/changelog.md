@@ -1,7 +1,19 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-05）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-06）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-06
+
+- refactor(serial,tty,console): **串口与 TTY 链路微重构（Phase 1–4）闭环——架构中立 `uart_ops`/`serial_core`、纯芯片驱动拆离、`tty_driver_ops` 与双架构 `console_sink` 共享、静态边界审计门禁**（设计 [`2026-12-05-serial-tty-driver-model-design.md`](superpowers/specs/2026-12-05-serial-tty-driver-model-design.md)，计划 [`2026-12-05-serial-tty-driver-model.md`](superpowers/plans/2026-12-05-serial-tty-driver-model.md)）：
+  - **Phase 1（UART 抽象与纯芯片驱动）**：新增 `kernel/include/driver/uart.h` 与 `kernel/driver/serial_core.c`，拆出架构中立纯芯片驱动 `uart_ns16550.c` / `uart_pl011.c` / `uart_geni.c`；x86_64 `kernel/arch/x86_64/driver/serial.c` 下沉为 COM1 端口 I/O `reg_ops` + IRQ4 薄胶水，aarch64 `kernel/arch/aarch64/platform/pl011.c` 在 `aarch64_uart_select_from_handoff()`（早期身份映射有效期内）一次性采样并缓存 boot console PA 与 `firmware-configured` 标志至高半 `.bss`，避免 boot-5 切换空 TTBR0 后运行时刷新触发低地址 `.boot.data` 读翻译故障（`ESR=0x96000004`）。
+  - **Phase 2（统一 RX 排空与 100 Hz 轮询）**：`serial_core_rx_drain()` 与 `serial_core_poll_tick()` 统一承接 IRQ/轮询 RX 排空、TTY 推入与 `rx_rearm`（覆盖 GENI SE）；`aarch64/platform/console.c` 移除芯片类型分派并复用 `port->ops`；精简 `pl011.c` 冗余包装函数。
+  - **Phase 3（TTY 解耦与多汇 Console 共享）**：`tty_t` 引入 `tty_driver_ops_t` 解耦对 `serial_lock` 与 `write_serial_unlocked()` 的硬编码依赖，并在 `tty_write()` 统一处理 `OPOST | ONLCR`（`
+` → `
+`）；`kernel/tty/console.c` 引入 `console_sink_t` 多汇分发（`serial` 汇直连 `serial_core_write_raw()`，`fb` 汇复用 `fb_writer_begin()`），纳入 aarch64 构建并移除 `aarch64/platform/console.c` 中的空桩实现。
+  - **Phase 4（边界审计、文档闭环与双架构验证）**：`qemutests/driver_model_boundary_audit.py` 新增 `serial_x86_leak` 与 `uart_hw_type_dispatch` 静态审计规则并在 `qemutests/test_driver_model_boundary_audit.py` 补齐正/负例单测；同步 `docs/driver/driver.md`、`docs/roadmap.md`（P2 架构治理仅剩长期 UDM-1..4）与本变更日志。
+  - **验证**：`driver_model_boundary_audit.py` 0 违规、`test_driver_model_boundary_audit.py` 5/5 PASS；`check-test-catalog`、`test-driver-model-boundary`、`audit_libc_api.py --audit` 全过；宿主单测 `test_serial_core` / `test_aarch64_geni_console` / `test_aarch64_rp1_console` 及全量 `test-host`（304/305，仅既有无关 `test_terminal_render` rc=-6）通过；x86_64 `kernel.bin` + `BOOTX64.EFI` 与 aarch64 三平台（`qemu-virt` / `rpi5` / `dragon-q8b`）内核 + `BOOTAA64.EFI` 全部编译链接通过；最小 GPT 磁盘镜像 QEMU 实测：x86_64 完整引导至 `/bin/init` → `/bin/sh` 并验证串口 RX `echo serial_e2e_ok` 回显与 `OPOST|ONLCR`（`
+`），aarch64（`qemu-virt` + `pl011`）完整通过 `PL011 console RX armed intid=33`、`tty: console TTY created`、`[boot-5] vfs-runtime`、`init-created pid=1` 与 `[sched] idle-ready cpu=0 userspace-path`（注：沙箱未初始化 `thirdpart/busybox-1.36.1` / `dropbear` 子模块且 Debian clang 14 无法编译既有 `user/tetris/tetris.c` C23 语法，故未跑完整 busybox 产品镜像套件）。
 
 ## 2026-12-05
 

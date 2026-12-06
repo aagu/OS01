@@ -142,6 +142,25 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
             """,
              "x86_leak_in_generic_pci", "kernel/bus/pci/core.c",
              "x86 inlines in kernel/bus/"),
+            ("detects_serial_x86_leak", "kernel/include/driver/serial.h",
+             """
+                #ifndef DRIVER_SERIAL_H
+                #define DRIVER_SERIAL_H
+                #define SERIAL_COM1 0x3f8
+                #endif
+            """,
+             "serial_x86_leak", "kernel/include/driver/serial.h",
+             "SERIAL_COM1 in arch-neutral serial.h"),
+            ("detects_uart_hw_type_dispatch", "kernel/driver/uart_pl011.c",
+             """
+                #include <driver/uart.h>
+                int pl011_rx_ready(struct uart_port *p) {
+                    if (aarch64_uart_is_geni()) return 0;
+                    return p != 0;
+                }
+            """,
+             "uart_hw_type_dispatch", "kernel/driver/uart_pl011.c",
+             "GENI dispatch in pure uart_pl011 driver"),
         ]
         for name, rel, content, rule, offender, hint in cases:
             with self.subTest(case=name):
@@ -183,6 +202,18 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
             #include <bus/pci/pci.h>
             /* Generic PCI core — no x86 inlines here. */
             int pci_enumerate(void) { return 0; }
+        """)
+        self._write("kernel/driver/serial_core.c", """
+            #include <driver/uart.h>
+            /* Arch-neutral serial core dispatching via uart_ops. */
+            int serial_core_putc_stub(struct uart_port *p, char c) {
+                return p->ops->putc_polled(p, c);
+            }
+        """)
+        self._write("kernel/tty/tty.c", """
+            #include <tty/tty.h>
+            /* io_wait_node is a task wait-queue list field. */
+            int tty_wait_stub(int io_wait_node) { return io_wait_node; }
         """)
         r = run_audit(root=self.tmp)
         self.assertEqual(

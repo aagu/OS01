@@ -32,6 +32,18 @@ historical / transitional reasons):
     or kind enums (``nic_kind``/``hw_kind``). The unified
     ``net_device_ops`` interface replaces all such dispatching.
 
+  * ``serial_x86_leak`` — arch-neutral serial core, pure UART chip
+    drivers, and TTY/console code must not reference x86 COM1 constants
+    (``SERIAL_COM1``), x86 port-IO / MSR / APIC primitives, or x86-only
+    headers (``<arch/io.h>``, ``<intr/apic.h>``).
+
+  * ``uart_hw_type_dispatch`` — serial core, pure UART chip drivers,
+    TTY/console code, and aarch64 platform UART glue must not dispatch
+    on hardware-type enums or runtime chip checks
+    (``AARCH64_UART_QCOM_GENI`` / ``s_uart_type`` /
+    ``if (aarch64_uart_is_geni())``). All chip differences belong behind
+    ``struct uart_ops``.
+
 Exit status:
 
   0 — clean (no forbidden patterns in production sources)
@@ -116,6 +128,41 @@ def _rules() -> list[dict]:
             ),
             "in_paths": ("kernel/net/", "kernel/include/net/",
                           "kernel/device/", "kernel/include/device/"),
+            "allow_paths": (),
+        },
+        {
+            "name": "serial_x86_leak",
+            "description": "x86 COM1 / port-IO / APIC leak in arch-neutral serial or TTY code",
+            "pattern": re.compile(
+                r"\b(?:SERIAL_COM1|outb|outl|inb|inl|io_wait|wrmsr|rdmsr|apic_write)\b"
+                r"|<arch/io\.h>|<intr/apic\.h>"
+            ),
+            "in_paths": (
+                "kernel/driver/serial_core.c",
+                "kernel/driver/uart_",
+                "kernel/include/driver/serial.h",
+                "kernel/include/driver/uart",
+                "kernel/tty/",
+                "kernel/include/tty/",
+            ),
+            "allow_paths": (),
+        },
+        {
+            "name": "uart_hw_type_dispatch",
+            "description": "UART chip type dispatch (PL011 vs GENI) outside uart_ops",
+            "pattern": re.compile(
+                r"\b(?:AARCH64_UART_QCOM_GENI|s_uart_type|uart_type)\b"
+                r"|\bif\s*\(\s*(?:!\s*)?aarch64_uart_is_geni\s*\("
+            ),
+            "in_paths": (
+                "kernel/driver/serial_core.c",
+                "kernel/driver/uart_",
+                "kernel/include/driver/uart",
+                "kernel/tty/",
+                "kernel/include/tty/",
+                "kernel/arch/aarch64/platform/pl011.c",
+                "kernel/arch/aarch64/platform/console.c",
+            ),
             "allow_paths": (),
         },
     ]

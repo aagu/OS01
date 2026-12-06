@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`3f02ebc6`（master，2026-12-05）　**日期**：2026-12-05
+> **基准**：`dc22f120`（master，2026-12-05）　**日期**：2026-12-06
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)（含近期闭环索引），文档全景见 [`README.md`](README.md)。
 
@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（v1 已闭环；原 ④「偶发 LAPIC 影子 `0xff`」已于 2026-11-30 关闭） |
 | **P2** | aarch64 适配 | 6 | 能力齐平 3（[网络栈](#aarch64-网络栈接入)（任务 1A/1B/2 已闭环，仅剩任务 3 网络 E2E）/ PCIe 二期 / E2E 套件）· 真机阻断 3 |
-| **P2** | 架构治理 / 扩展性 | 2 | [串口与 TTY 链路微重构](#架构治理与统一驱动模型arch-9-二期--udm)（Phase 1 进行中）· ARCH-9 二期统一驱动模型（UDM-1..4 长期演进） |
+| **P2** | 架构治理 / 扩展性 | 1 | [ARCH-9 二期统一驱动模型](#架构治理与统一驱动模型arch-9-二期--udm)（UDM-1..4 长期演进；串口与 TTY 微重构 Phase 1–4 已闭环） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口（`readv/writev`、`openat/dup3/pipe2`、`alarm/setitimer/getitimer`、x86_64 signal 帧 FPU 区已闭环） |
@@ -74,10 +74,9 @@
 
 | 阶段 / 任务 | 状态 | 剩余范围与目标 | 依赖 |
 |---|---|---|---|
-| **串口与 TTY 链路微重构（Phase 1–4）** | 进行中（Phase 1） | 抽取架构中立 `uart_ops` / `serial_core.c`，拆离纯芯片驱动（`uart_ns16550` / `uart_pl011` / `uart_geni`），收敛 100 Hz 轮询与 RX 排空，解耦 `tty_write()` 对 `serial_lock` 的强绑定与 `tty/console.c` 双架构复用，补齐静态边界审计 | 无硬前置 |
 | **UDM-1 核心对象与资源模型** | 规划中 | 扩展 `kernel/device/device.h` 的 `struct device`（`bus`/`driver`/`class`/`parent`/`children`/引用计数/`struct resource[]`），抽象 `struct bus_type` 与通用 `device_boot_init()` 协调器 | ARCH-9 一期 ✅ |
 | **UDM-2 多总线并网** | 规划中 | 将现有 PCIe 适配为 `bus_type`；新增 Platform 总线（消费 DTB `compatible` + ACPI `HID`/SPCR/MCFG）、USB 总线（`usb_driver` 按 Interface Class/SubClass/Protocol 匹配）、VirtIO 总线（统一 MMIO 与 PCI 传输层） | UDM-1 |
-| **UDM-3 设备类与自动发布** | 规划中 | 规范五大设备类（`tty/serial`、`block`、`net`、`input`、`display/gfx`），由类核心统一向 `devfs` 注册节点并导出只读设备树状态，直接支撑「根设备诊断快照」 | UDM-2 · 串口/TTY 微重构 |
+| **UDM-3 设备类与自动发布** | 规划中 | 规范五大设备类（`tty/serial`、`block`、`net`、`input`、`display/gfx`），由类核心统一向 `devfs` 注册节点并导出只读设备树状态，直接支撑「根设备诊断快照」 | UDM-2 · 串口/TTY 微重构 ✅ |
 | **UDM-4 动态热插拔与电源管理** | 规划中 | 基于 `device_quarantine` 演进引用计数 + `remove()` 安全拔出（USB 外设热拔出 fd 优雅降级）；沿设备树调度 `suspend()`/`resume()` 衔接 ACPI S3 | UDM-3 |
 
 ## 🖥 P3 GUI
@@ -182,12 +181,13 @@
   - `make PROFILE=aarch64-clang AARCH64_NET_BOOT_TEST=1 ARCH_ENABLE_LWIP=0 aarch64-uefi` **不会**关掉产品内核的网络构建——实测产物 `kernel/.cflags` 仍是 `-DOS01_HAS_NET=1`，`net_lwip_start` / `tcpip_init` / `sys_net_dispatch` / `virtio_net_mmio_init` 四符号齐全。`mk/project.mk:322` 的 `OS01_SUBMAKE_ALLOWED` 白名单未含 `ARCH_ENABLE_LWIP`，推断覆盖在子 make 处被丢弃（未进一步定位丢弃点）。
   - 影响：无法用该变量构造「探针在、内核无网络」的负向控制镜像。**当前可用替代**：把任务 1 前的产品镜像复制一份，`dd` 抽出 133120 扇区起的 ext2 rootfs，`debugfs -w -R "write <probe.elf> /bin/aarch64_net_boot_probe"` + `sif … mode 0100755`，再 `dd … conv=notrunc` 写回（探针是 static-pie，无 `PT_INTERP` 依赖）。若要把该变量做成正式 knob，需先加入白名单。
 
-## 近期闭环索引（2026-12-02 ~ 2026-12-05）
+## 近期闭环索引（2026-12-02 ~ 2026-12-06）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **串口与 TTY 链路微重构（Phase 1–4）**（抽取架构中立 `uart_ops` / `serial_core.c` 与三款纯芯片驱动 `uart_{ns16550,pl011,geni}.c`；收敛统一 RX 排空与 100 Hz 轮询；解耦 `tty_driver_ops`、双架构共享 `console_sink` 并统一 `OPOST\|ONLCR`；新增 `serial_x86_leak` / `uart_hw_type_dispatch` 边界审计规则） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#串口与控制台-tty-链路) |
 | **中立目录归位第二轮**（`kernel/driver/{serial,pit,virtio-net}.c` 下沉 `kernel/arch/x86_64/driver/`，移除 `kernel/Makefile` 的 `filter-out driver/pit.c` 特例与 `ARCH_PLATFORM_C_SOURCES` 中的 `driver/pit.c`；`kernel/driver/*.c` 全量通过 aarch64 `-fsyntax-only` 且中立目录零 `<arch/io.h>` / `<intr/apic.h>` 残留） | 12-05 | [changelog](changelog.md#2026-12-05) |
 | **x86_64 signal 帧 FPU 区闭环**（`struct sigframe` 200→720 B 含 16B 对齐 `fp[512]@208`；交付堆上 `fxsave64` 保存、sigreturn 两段复制 + `MXCSR` 保留位清洗 + `fxrstor64` 恢复；双架构对齐） | 12-05 | [changelog](changelog.md#2026-12-05) · [signal](signal/signal.md) |
 | **aarch64 网络栈 1A · 接入 lwIP 构建**（产品内核纳入 `kernel/net/` + `ipc/mbox.c` + `syscall/sys_net.c` 与 45 个 lwIP 对象；端口头 `SSIZE_MAX` 宏重定义消除；自测变体仍关闭网络；`OS01_HAS_NET` 仍为 0） | 12-05 | [changelog](changelog.md#2026-12-05) · [arch](arch.md#缺口-1网络栈接入os01_has_net-01) |
