@@ -753,6 +753,38 @@ static void case_ecam_xhci_high_bar0_mapping(void)
     assert_true(!aarch64_pcie_xhci_bar0_ready(&pdev));
 }
 
+static void case_bar_sizing_gate_and_bochs_bar0(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u },
+    };
+    setup_fixture(&ctx, descs, 1u);
+
+    mock_topo.root_count = 1;
+    mock_topo.roots[0].valid = true;
+    mock_topo.roots[0].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[0].domain = 0;
+    mock_topo.roots[0].bus_start = 0;
+    mock_topo.roots[0].bus_end = 1;
+    mock_topo.roots[0].reg_cpu_base = 0x10000000ULL;
+    mock_topo.roots[0].reg_size = 0x200000ULL;
+    mock_topo.roots[0].range_count = 1;
+    mock_topo.roots[0].ranges[0] = (struct aarch64_pcie_range){
+        .space = PCI_SPACE_MMIO64,
+        .pci_base = 0x8000000000ULL,
+        .cpu_base = 0x8000000000ULL,
+        .size = 0x10000000ULL,
+    };
+
+    assert_eq(0, aarch64_pcie_prepare(&ctx));
+    const struct pci_backend *be = arch_pci_backend();
+    assert_true(be != NULL);
+    assert_true(be->can_size_bar != NULL);
+    /* Non-virt DTB must deny BAR sizing */
+    assert_false(be->can_size_bar((struct pci_bdf){ 0, 0, 1, 0 }));
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64_pcie_ecam");
@@ -765,6 +797,7 @@ int main(void)
     run_isolated(case_ecam_gicv2m_msix);
     run_isolated(case_scratch_probe_va_outside_pcie_device_windows);
     run_isolated(case_ecam_xhci_high_bar0_mapping);
+    run_isolated(case_bar_sizing_gate_and_bochs_bar0);
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

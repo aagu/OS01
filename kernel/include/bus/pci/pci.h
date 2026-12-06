@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <errno.h>
 #include <device/device.h>
+#include <arch/pci.h>
 
 #define PCI_ID_ANY UINT32_MAX
 #define BUS_UNAVAILABLE (-ENODEV)
@@ -40,7 +41,9 @@ enum pci_bar_kind {
 struct pci_bar {
     enum pci_bar_kind kind;
     uint64_t address;
+    uint64_t size;
     bool valid;
+    bool prefetchable;
     uint8_t index;
     uint64_t bus_address;
     bool translated;
@@ -82,6 +85,11 @@ int pci_bind_all(void);
 struct pci_device *pci_device_get(unsigned int index);
 unsigned int pci_device_count(void);
 struct pci_device *pci_device_lookup(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t fn);
+int pci_probe_bar_size(const struct pci_backend *backend, struct pci_bdf bdf,
+                       unsigned int index, enum pci_bar_kind kind,
+                       uint64_t *size, enum pci_error_scope *scope);
+unsigned int pci_udm_omitted_count(void);
+const char *pci_device_driver_name(const struct pci_device *pdev);
 const struct pci_device_id *pci_match_id(const struct pci_driver *drv, const struct pci_device *pdev);
 int pci_bar_window(const struct pci_device *pdev, unsigned int index, enum pci_bar_kind required,
                    uint64_t offset, uint64_t length, uint64_t *physical);

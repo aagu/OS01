@@ -58,7 +58,7 @@ _USB_DEVICE_LINE_RE = re.compile(
 
 def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
                  attach_pci_rng: bool, ahci_disk: str | None = None,
-                 usb_devices: bool = False) -> list[str]:
+                 usb_devices: bool = False, bochs_display: bool = False) -> list[str]:
     """Build the QEMU argv for one AArch64 PCIe acceptance boot."""
     command = [
         args.qemu,
@@ -94,6 +94,10 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
             "-device", "qemu-xhci,id=xhci",
             "-device", "usb-kbd,bus=xhci.0",
             "-device", "usb-mouse,bus=xhci.0",
+        ]
+    if bochs_display:
+        command += [
+            "-device", "bochs-display",
         ]
     if diagnostic_dtb:
         command += ["-dtb", diagnostic_dtb]
@@ -248,6 +252,24 @@ def check_no_ecam(text: str) -> list[str]:
     return failures
 
 
+def check_bochs_virt(text: str) -> list[str]:
+    """Validate QEMU virt -device bochs-display BAR0 sizing, bind & /dev/fb."""
+    text = text.replace("\r", "")
+    failures = _has_fatal_or_panic(text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+        failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
+    if "[bochs-display] bound" not in text:
+        failures.append("missing '[bochs-display] bound' serial marker")
+    for tag in ("__FB_LS_RC=0__", "__BOCHS_LSPCI_RC=0__", "__BOCHS_DONE__"):
+        if not re.search(rf"(?m)^{re.escape(tag)}$", text):
+            failures.append(f"missing standalone marker {tag!r}")
+    if "1234:1111" not in text and "Bochs" not in text and "Display controller" not in text:
+        failures.append("missing bochs-display in lspci -v output")
+    if not re.search(r"Region 0:\s+Memory at 0x[0-9a-fA-F]+", text):
+        failures.append("missing BAR0 Region 0 in lspci -v output")
+    return failures
+
+
 def check_ahci_virt(text: str) -> list[str]:
     """Validate QEMU virt ich9-ahci enumeration, driver binding, and /dev/hdb read."""
     text = text.replace("\r", "")
@@ -300,7 +322,8 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 f.truncate(2 * 1024 * 1024)
             ahci_disk = str(ahci_path)
         command = qemu_command(args, diagnostic_dtb, attach_pci_rng, ahci_disk=ahci_disk,
-                               usb_devices=(check_name == "usb-devfs"))
+                               usb_devices=(check_name == "usb-devfs"),
+                               bochs_display=(check_name == "bochs-virt"))
         (run_dir / "command.json").write_text(
             json.dumps(command, indent=2) + "\n", encoding="utf-8")
 
@@ -356,6 +379,17 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 session.send(raw[i:i + 8])
                 time.sleep(0.01)
             session.wait_for(lambda s: bool(re.search(r"(?m)^__USBDEVFS_DONE__$", s.replace("\r", ""))))
+        elif check_name == "bochs-virt":
+            cmd = (
+                "ls -l /dev/fb; echo __FB_LS''_RC=$?__\n"
+                "lspci -v; echo __BOCHS_LSPCI''_RC=$?__\n"
+                "echo __BOCHS''_DONE__\n"
+            )
+            raw = cmd.encode("utf-8")
+            for i in range(0, len(raw), 8):
+                session.send(raw[i:i + 8])
+                time.sleep(0.01)
+            session.wait_for(lambda s: bool(re.search(r"(?m)^__BOCHS_DONE__$", s.replace("\r", ""))))
         else:
             cmd = "lspci; echo __NOECAM''_RC=$?__\n"
             session.send(cmd.encode("utf-8"))
@@ -537,7 +571,7 @@ def self_test() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="OS01 AArch64 PCIe acceptance suite")
-    parser.add_argument("--check", choices=("all", "ecam-virt", "ahci-virt", "usb-devfs", "no-ecam"), default="all")
+    parser.add_argument("--check", choices=("all", "ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam"), default="all")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--firmware", default=None)
     parser.add_argument("--image", default=None)
@@ -563,11 +597,12 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: qemutests.harness.process is unavailable", file=sys.stderr)
         return 2
 
-    checks = ("ecam-virt", "ahci-virt", "usb-devfs", "no-ecam") if args.check == "all" else (args.check,)
+    checks = ("ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam") if args.check == "all" else (args.check,)
     checkers = {
         "ecam-virt": check_ecam_virt,
         "ahci-virt": check_ahci_virt,
         "usb-devfs": check_usb_devfs,
+        "bochs-virt": check_bochs_virt,
         "no-ecam": check_no_ecam,
     }
 

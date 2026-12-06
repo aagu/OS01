@@ -475,11 +475,99 @@ static void test_virtio_unified_transport_and_multibus_boot(void)
     usb_interface_unregister(&u_kbd);
 }
 
+#include <arch/pci.h>
+#include <bus/pci/driver.h>
+
+static unsigned s_cap_pci_writes = 0;
+static struct pci_root s_cap_roots[4] = {
+    { .domain = 0, .bus = 0 },
+    { .domain = 0, .bus = 1 },
+    { .domain = 0, .bus = 2 },
+    { .domain = 0, .bus = 3 },
+};
+
+static int cap_pci_read32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t fn,
+                          uint16_t offset, uint32_t *out, enum pci_error_scope *scope)
+{
+    (void)scope;
+    if (domain != 0 || bus >= 4) {
+        *out = 0xFFFFFFFFU;
+        return 0;
+    }
+    unsigned idx = (unsigned)bus * 32u + (unsigned)slot;
+    if (fn != 0 || idx >= 113u) {
+        *out = 0xFFFFFFFFU;
+        return 0;
+    }
+    if (offset == 0x00) *out = 0x10008086U;
+    else if (offset == 0x04) *out = 0x00000002U;
+    else if (offset == 0x08) *out = 0x02000000U;
+    else if (offset == 0x0C) *out = 0x00000000U;
+    else *out = 0;
+    return 0;
+}
+
+static int cap_pci_write32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t fn,
+                           uint16_t offset, uint32_t value, enum pci_error_scope *scope)
+{
+    (void)domain; (void)bus; (void)slot; (void)fn; (void)offset; (void)value; (void)scope;
+    s_cap_pci_writes++;
+    return 0;
+}
+
+static bool cap_pci_can_size_bar(struct pci_bdf bdf)
+{
+    (void)bdf;
+    return true;
+}
+
+static const struct pci_backend s_cap_pci_backend = {
+    .roots = s_cap_roots,
+    .root_count = 4,
+    .read32 = cap_pci_read32,
+    .write32 = cap_pci_write32,
+    .can_size_bar = cap_pci_can_size_bar,
+};
+
+static const struct pci_backend *s_test_pci_backend_override = NULL;
+const struct pci_backend *arch_pci_backend(void)
+{
+    return s_test_pci_backend_override;
+}
+
+static void test_pci_udm_registration_and_capacity(void)
+{
+    device_boot_reset_for_test();
+    pci_core_reset_for_test();
+    s_cap_pci_writes = 0;
+    s_test_pci_backend_override = &s_cap_pci_backend;
+
+    assert_eq(0, pci_bus_init());
+    struct bus_type *pbus = pci_bus_type_get();
+    assert_true(pbus != NULL);
+    assert_eq(0, pbus->enumerate(pbus));
+    assert_eq(113u, pci_device_count());
+    assert_eq(112u, device_count());
+    assert_eq(1u, pci_udm_omitted_count());
+
+    struct device *d0 = device_find_by_name("pci:0000:00:00.0");
+    assert_true(d0 != NULL);
+    device_put(d0);
+
+    /* Repeated enumerate must not re-size or re-register */
+    unsigned writes_before = s_cap_pci_writes;
+    assert_eq(0, pbus->enumerate(pbus));
+    assert_eq(writes_before, s_cap_pci_writes);
+    assert_eq(112u, device_count());
+    s_test_pci_backend_override = NULL;
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-2 Multi-Bus Integration (PCI / Platform / USB / VirtIO)");
     test_platform_bus_dtb_and_acpi();
     test_usb_bus_matching_and_disconnect();
     test_virtio_unified_transport_and_multibus_boot();
+    test_pci_udm_registration_and_capacity();
     TEST_RESULTS();
 }

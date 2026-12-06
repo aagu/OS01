@@ -12,6 +12,13 @@ struct pci_root {
     uint8_t bus;
 };
 
+struct pci_bdf {
+    uint16_t domain;
+    uint8_t bus;
+    uint8_t slot;
+    uint8_t fn;
+};
+
 enum pci_error_scope {
     PCI_ERROR_FUNCTION = 0,
     PCI_ERROR_ROOT,
@@ -35,6 +42,8 @@ struct pci_backend {
                               uint64_t *out_cpu_addr);
     int (*bus_range)(uint16_t domain, uint8_t *out_bus_start, uint8_t *out_bus_end);
     int (*map_mmio)(uint16_t domain, uint64_t cpu_phys, uint64_t length, void **out_virt);
+    bool (*can_size_bar)(struct pci_bdf bdf);
+    uint64_t (*prepared_bar_size)(struct pci_bdf bdf, unsigned int index, uint64_t raw_pci_addr);
 };
 
 const struct pci_backend *arch_pci_backend(void);

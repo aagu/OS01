@@ -139,6 +139,11 @@ static int x86_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t length,
     return 0;
 }
 
+static bool x86_pci_can_size_bar(struct pci_bdf bdf)
+{
+    return bdf.domain == 0;
+}
+
 static const struct pci_root s_x86_roots[] = {
     { .domain = 0, .bus = 0 },
 };
@@ -150,6 +155,7 @@ static const struct pci_backend s_x86_pci_backend = {
     .write32 = x86_pci_write32,
     .route_gsi = x86_pci_route_gsi,
     .map_mmio = x86_pci_map_mmio,
+    .can_size_bar = x86_pci_can_size_bar,
 };
 
 const struct pci_backend *x86_pci_backend(void)

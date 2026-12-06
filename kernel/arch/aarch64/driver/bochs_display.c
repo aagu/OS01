@@ -97,45 +97,6 @@ uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
     return count;
 }
 
-static uint64_t bochs_probe_bar_size(struct pci_device *pdev, uint8_t bar_idx, bool is_64)
-{
-    uint16_t off0 = (uint16_t)(0x10U + (uint16_t)bar_idx * 4U);
-    uint16_t off1 = (uint16_t)(off0 + 4U);
-
-    uint32_t orig_lo = 0U, orig_hi = 0U, cmd = 0U;
-    if (pci_config_read32(pdev, off0, &orig_lo) != 0 ||
-        (is_64 && pci_config_read32(pdev, off1, &orig_hi) != 0) ||
-        pci_config_read32(pdev, 0x04U, &cmd) != 0) {
-        return 0ULL;
-    }
-
-    uint16_t orig_cmd = (uint16_t)(cmd & 0xFFFFU);
-    (void)pci_config_write32(pdev, 0x04U, (uint32_t)(orig_cmd & ~0x3U));
-    (void)pci_config_write32(pdev, off0, 0xFFFFFFFFU);
-    if (is_64) {
-        (void)pci_config_write32(pdev, off1, 0xFFFFFFFFU);
-    }
-
-    uint32_t mask_lo = 0U, mask_hi = 0U;
-    (void)pci_config_read32(pdev, off0, &mask_lo);
-    if (is_64) {
-        (void)pci_config_read32(pdev, off1, &mask_hi);
-    }
-
-    (void)pci_config_write32(pdev, off0, orig_lo);
-    if (is_64) {
-        (void)pci_config_write32(pdev, off1, orig_hi);
-    }
-    (void)pci_config_write32(pdev, 0x04U, orig_cmd);
-
-    if (!is_64) {
-        uint32_t m0 = mask_lo & 0xFFFFFFF0U;
-        return m0 ? ((uint64_t)(~m0) + 1ULL) : 0ULL;
-    }
-    uint64_t m = ((uint64_t)mask_hi << 32) | (uint64_t)(mask_lo & 0xFFFFFFF0U);
-    return m ? ((~m) + 1ULL) : 0ULL;
-}
-
 static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
 {
     (void)id;
@@ -161,12 +122,16 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return -ENODEV;
     }
 
-    uint64_t vram_bar_size = bochs_probe_bar_size(pdev, BOCHS_VRAM_BAR_INDEX,
-                                                  vram_bar->kind == PCI_BAR_MMIO64);
+    /* Consume the BAR0 size measured during PCI enumeration (or cached from
+     * early preparation); do not perform a second config-write probe here. */
+    uint64_t vram_bar_size = vram_bar->size;
     if (vram_bar_size == 0ULL) {
-        log_warn("[bochs-display] BAR0 size=0\n");
+        log_warn("[bochs-display] BAR0 size=0 (preserving GOP/no-fb)\n");
         return -ENODEV;
     }
+    uint64_t mapped_vram_limit = (vram_bar_size > 0x4000000ULL)
+                                     ? 0x4000000ULL
+                                     : vram_bar_size;
 
     /* If another framebuffer (e.g. ramfb) is already active at a different
      * physical address, do not hijack it. */
@@ -233,7 +198,9 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
         max_bpp = 32U;
     }
 
-    uint64_t vram_capacity = vram_bar_size < bga_vram_bytes ? vram_bar_size : bga_vram_bytes;
+    uint64_t vram_capacity = mapped_vram_limit < bga_vram_bytes
+                                 ? mapped_vram_limit
+                                 : bga_vram_bytes;
 
     void *vram_va = NULL;
     int vram_rc = pci_iomap_range(pdev, BOCHS_VRAM_BAR_INDEX, 0ULL, vram_capacity, &vram_va);

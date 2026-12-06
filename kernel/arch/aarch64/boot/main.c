@@ -8,6 +8,7 @@
 #include <arch/virtio_mmio.h>          // arch_virtio_mmio_map_early (pre-SMP MMIO window)
 #include <arch/aarch64/virtio_mmio.h>  // aarch64_virtio_mmio_prepare
 #include <arch/aarch64/pcie.h>         // aarch64_pcie_prepare
+#include <device/device.h>             // DEVICE_UNSAFE
 #include <arch/aarch64/rp1_xhci.h>     // aarch64_rp1_xhci_prepare
 #include <arch/aarch64/q8b_xhci.h>     // aarch64_q8b_xhci_prepare
 #include <arch/aarch64/rp1_pcie.h>     // aarch64_rp1_pcie_prepare
@@ -695,7 +696,10 @@ void arch_boot_controllers(const struct boot_context *bootctx)
             for (;;) arch_cpu_halt();
         }
     }
-    (void)aarch64_pcie_prepare(bootctx);
+    if (aarch64_pcie_prepare(bootctx) == DEVICE_UNSAFE) {
+        log_err("FATAL: aarch64_pcie_prepare unsafe BAR state\n");
+        for (;;) arch_cpu_halt();
+    }
     aarch64_console_detect_mode(bootctx);
     aarch64_rp1_pcie_prepare(bootctx);
     (void)aarch64_rp1_xhci_prepare(bootctx);

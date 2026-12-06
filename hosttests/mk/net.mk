@@ -74,6 +74,7 @@ $(TEST_BLD)/test_net_lwip.elf: $(TEST_BLD)/test_net_lwip.o \
     $(TEST_BLD)/net_device_production.o \
     $(TEST_BLD)/net_lwip_production.o \
     $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
     $(LIBC_OBJS)
@@ -123,6 +124,7 @@ $(TEST_BLD)/test_e1000_instances.elf: $(TEST_BLD)/test_e1000_instances.o \
     $(TEST_BLD)/net_device_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
     $(TEST_BLD)/irq_production.o \
@@ -151,6 +153,7 @@ $(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances
     $(TEST_BLD)/net_device_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
     $(TEST_BLD)/irq_production.o \

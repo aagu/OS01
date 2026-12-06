@@ -634,6 +634,10 @@ $(TEST_BLD)/pci_core_fs_production.o: $(TESTS_DIR)/kernel/bus/pci/core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VFS_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/pci_bar_fs_production.o: $(TESTS_DIR)/kernel/bus/pci/bar.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(VFS_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/pci_devfs_production.o: $(TESTS_DIR)/kernel/bus/pci/pci_devfs.c \
 		$(TESTS_DIR)/kernel/include/bus/pci/pci_devfs.h
 	@mkdir -p $(TEST_BLD)
@@ -653,6 +657,7 @@ $(TEST_BLD)/test_pci_devfs.elf: $(TEST_BLD)/test_pci_devfs.o \
 		$(TEST_BLD)/tmpfs_production.o \
 		$(TEST_BLD)/devfs_vfs_production.o \
 		$(TEST_BLD)/pci_core_fs_production.o \
+		$(TEST_BLD)/pci_bar_fs_production.o \
 		$(TEST_BLD)/pci_devfs_production.o \
 		$(TEST_BLD)/serial_sink_stub.o \
 		$(TEST_BLD)/rwlock.o \

@@ -37,10 +37,26 @@ struct fake_device_desc {
     uint8_t fn;
     bool present;
     uint32_t dwords[64]; /* 256 bytes standard config space */
+    bool use_bar_state;
+    uint32_t bar_masks[6];
+    uint32_t bar_probe_bits[6];
+    bool cmd_fake_success;
+    bool restore_fail_cmd;
+    bool restore_fail_bar_hi;
+    int fail_write_offset;
+    enum pci_error_scope fail_write_scope;
+    int fail_write_errno;
     int fail_read_offset;
     enum pci_error_scope fail_scope;
     int fail_errno;
 };
+
+struct fake_write_rec {
+    uint16_t offset;
+    uint32_t value;
+};
+static struct fake_write_rec s_write_log[64];
+static unsigned s_write_log_count = 0;
 
 static struct fake_device_desc s_fake_devices[MAX_FAKE_DEVICES];
 static unsigned s_fake_device_count = 0;
@@ -53,6 +69,7 @@ static void fake_reset(void)
 {
     s_fake_device_count = 0;
     s_fake_root_count = 0;
+    s_write_log_count = 0;
     s_inject_root_error = false;
     s_inject_root_errno = -EIO;
     s_inject_kmalloc_fail = false;
@@ -83,6 +100,7 @@ static struct fake_device_desc *fake_add_device(uint16_t domain, uint8_t bus, ui
     f->fn = fn;
     f->present = true;
     f->fail_read_offset = -1;
+    f->fail_write_offset = -1;
     /* Dword 0: vendor (15:0), device (31:16) */
     f->dwords[0] = ((uint32_t)device << 16) | vendor;
     /* Dword 2: revision (7:0), prog_if (15:8), subclass (23:16), class (31:24) */
@@ -124,10 +142,53 @@ static int fake_pci_read32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t f
 static int fake_pci_write32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t fn,
                             uint16_t offset, uint32_t value, enum pci_error_scope *scope)
 {
-    (void)scope;
+    if (scope) {
+        *scope = PCI_ERROR_FUNCTION;
+    }
+    if (s_write_log_count < 64) {
+        s_write_log[s_write_log_count].offset = offset;
+        s_write_log[s_write_log_count].value = value;
+        s_write_log_count++;
+    }
     for (unsigned i = 0; i < s_fake_device_count; i++) {
         struct fake_device_desc *f = &s_fake_devices[i];
         if (f->domain == domain && f->bus == bus && f->slot == slot && f->fn == fn && f->present) {
+            if (f->fail_write_offset >= 0 && (int)offset == f->fail_write_offset &&
+                value == 0xFFFFFFFFU) {
+                if (scope) *scope = f->fail_write_scope;
+                return f->fail_write_errno ? f->fail_write_errno : -EIO;
+            }
+            if (!f->use_bar_state) {
+                if (offset / 4 < 64) {
+                    f->dwords[offset / 4] = value;
+                }
+                return 0;
+            }
+            if (offset == 0x04) {
+                uint32_t status = (f->dwords[1] >> 16) & 0xFFFFU;
+                /* W1C high 16 bits */
+                status &= ~((value >> 16) & 0xFFFFU);
+                uint32_t cmd = f->cmd_fake_success ? (f->dwords[1] & 0xFFFFU)
+                                                   : (value & 0xFFFFU);
+                if (f->restore_fail_cmd && (value & 0x3U) != 0) {
+                    cmd = value & ~0x3U;
+                }
+                f->dwords[1] = (status << 16) | cmd;
+                return 0;
+            }
+            if (offset >= 0x10 && offset <= 0x24) {
+                unsigned bar = (offset - 0x10) / 4;
+                if (value == 0xFFFFFFFFU) {
+                    f->dwords[4 + bar] = f->bar_masks[bar];
+                } else {
+                    if (f->restore_fail_bar_hi && bar == 1) {
+                        f->dwords[4 + bar] = 0xDEADBEEFU;
+                    } else {
+                        f->dwords[4 + bar] = value;
+                    }
+                }
+                return 0;
+            }
             if (offset / 4 < 64) {
                 f->dwords[offset / 4] = value;
             }
@@ -144,12 +205,35 @@ static int fake_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
     return 0;
 }
 
+static bool s_fake_can_size = true;
+static bool fake_can_size_bar(struct pci_bdf bdf)
+{
+    (void)bdf;
+    return s_fake_can_size;
+}
+
+static uint64_t s_last_translated_size = 0;
+static int s_fail_translate_errno = 0;
+static int fake_translate_resource(uint16_t domain, uint8_t space,
+                                   uint64_t pci_addr, uint64_t size,
+                                   uint64_t *out_cpu_addr)
+{
+    (void)domain; (void)space;
+    s_last_translated_size = size;
+    if (s_fail_translate_errno != 0) {
+        return s_fail_translate_errno;
+    }
+    *out_cpu_addr = pci_addr + 0x10000000ULL;
+    return 0;
+}
+
 static struct pci_backend s_fake_backend = {
     .roots = s_fake_roots,
     .root_count = 0,
     .read32 = fake_pci_read32,
     .write32 = fake_pci_write32,
     .route_gsi = fake_pci_route_gsi,
+    .can_size_bar = fake_can_size_bar,
 };
 
 static const struct pci_backend *s_current_backend = &s_fake_backend;
@@ -821,6 +905,115 @@ TEST_FUNC(test_bridge_read_error)
     assert_eq(-EIO, pdev->dev.last_error);
 }
 
+/* ── Test 12: BAR sizing, W1C, recovery & window bounds ──────────── */
+TEST_FUNC(test_bar_sizing_and_window_bounds)
+{
+    fake_reset();
+    s_fake_can_size = true;
+    s_fail_translate_errno = 0;
+    s_fake_backend.translate_resource = fake_translate_resource;
+    fake_add_root(0, 0);
+    s_fake_backend.root_count = s_fake_root_count;
+
+    /* Device with PIO16 (BAR0), MMIO32 (BAR1), MMIO64 prefetch (BAR2/3), unallocated BAR4 */
+    struct fake_device_desc *d = fake_add_device(0, 0, 1, 0, 0x8086, 0x2922, 0x010601, 0x00);
+    d->use_bar_state = true;
+    d->dwords[1] = 0xFFFF0003U; /* Status W1C bits all 1, Command I/O+MEM=1, BME=0 */
+    d->dwords[4] = 0x00003F01U; /* BAR0: PIO 16-bit */
+    d->bar_masks[0] = 0x0000FFF1U; /* 16 bytes */
+    d->dwords[5] = 0xFE000000U; /* BAR1: MMIO32 non-prefetch */
+    d->bar_masks[1] = 0xFFFFF000U; /* 4 KiB */
+    d->dwords[6] = 0x8000000CU; /* BAR2: MMIO64 prefetchable */
+    d->bar_masks[2] = 0xFFE0000CU; /* 2 MiB */
+    d->dwords[7] = 0x00000001U; /* BAR3: upper */
+    d->bar_masks[3] = 0xFFFFFFFFU;
+    d->dwords[8] = 0x00000000U; /* BAR4: unallocated */
+    d->bar_masks[4] = 0xFFFFF000U;
+
+    /* Type 1 bridge at 00:02.0 with BAR0=4K and secondary bus 1 */
+    struct fake_device_desc *br = fake_add_device(0, 0, 2, 0, 0x1b36, 0x000e, 0x060400, 0x01);
+    br->use_bar_state = true;
+    br->dwords[1] = 0x00000002U;
+    br->dwords[4] = 0xFD000000U;
+    br->bar_masks[0] = 0xFFFFF000U;
+    br->dwords[6] = 0x00010100U; /* sec=1, sub=1 */
+
+    struct fake_device_desc *child = fake_add_device(0, 1, 0, 0, 0x1234, 0x5678, 0x020000, 0x00);
+    child->use_bar_state = true;
+    child->dwords[4] = 0xFC000000U;
+    child->bar_masks[0] = 0xFFFF0000U; /* 64 KiB */
+
+    assert_eq(0, pci_enumerate());
+    assert_eq(3, pci_device_count());
+
+    struct pci_device *p0 = pci_device_lookup(0, 0, 1, 0);
+    assert_true(p0 != NULL);
+    /* Status W1C bits must be preserved (high 16 bits written as 0) */
+    assert_eq(0xFFFF0003U, d->dwords[1]);
+    assert_eq(16ULL, p0->bars[0].size);
+    assert_eq(PCI_BAR_IO, p0->bars[0].kind);
+    assert_eq(0x1000ULL, p0->bars[1].size);
+    assert_false(p0->bars[1].prefetchable);
+    assert_eq(0x200000ULL, p0->bars[2].size);
+    assert_true(p0->bars[2].prefetchable);
+    assert_eq(PCI_BAR_UPPER, p0->bars[3].kind);
+    assert_false(p0->bars[3].valid);
+    assert_false(p0->bars[4].valid);
+
+    /* Window boundary check on 0x1000 BAR1 */
+    uint64_t phys = 0;
+    assert_eq(0, pci_bar_window(p0, 1, PCI_BAR_MMIO32, 0xFFFULL, 1ULL, &phys));
+    assert_true(pci_bar_window(p0, 1, PCI_BAR_MMIO32, 0xFFFULL, 2ULL, &phys) != 0);
+    assert_true(pci_bar_window(p0, 1, PCI_BAR_MMIO32, UINT64_MAX - 4ULL, 8ULL, &phys) != 0);
+
+    /* Bridge BAR0 and downstream child BAR0 */
+    struct pci_device *pbr = pci_device_lookup(0, 0, 2, 0);
+    assert_true(pbr != NULL);
+    assert_eq(0x1000ULL, pbr->bars[0].size);
+    struct pci_device *pch = pci_device_lookup(0, 1, 0, 0);
+    assert_true(pch != NULL);
+    assert_eq(0x10000ULL, pch->bars[0].size);
+
+    /* Command fake-success -> -EIO, BARs never written */
+    fake_reset();
+    fake_add_root(0, 0);
+    s_fake_backend.root_count = s_fake_root_count;
+    struct fake_device_desc *fs = fake_add_device(0, 0, 3, 0, 0x8086, 0x1000, 0x020000, 0x00);
+    fs->use_bar_state = true;
+    fs->cmd_fake_success = true;
+    fs->dwords[1] = 0x00000003U;
+    fs->dwords[4] = 0xFE000000U;
+    fs->bar_masks[0] = 0xFFFFF000U;
+    uint64_t sz = 99;
+    enum pci_error_scope sc = PCI_ERROR_FUNCTION;
+    assert_eq(-EIO, pci_probe_bar_size(&s_fake_backend, (struct pci_bdf){0, 0, 3, 0}, 0, PCI_BAR_MMIO32, &sz, &sc));
+    assert_eq(0xFE000000U, fs->dwords[4]);
+
+    /* Non-contiguous mask -> -EINVAL */
+    fs->cmd_fake_success = false;
+    fs->bar_masks[0] = 0xFFFF0500U;
+    assert_eq(-EINVAL, pci_probe_bar_size(&s_fake_backend, (struct pci_bdf){0, 0, 3, 0}, 0, PCI_BAR_MMIO32, &sz, &sc));
+
+    /* 64-bit upper half write failure -> restored */
+    fs->dwords[4] = 0x80000004U;
+    fs->dwords[5] = 0x00000001U;
+    fs->bar_masks[0] = 0xFFFFF004U;
+    fs->bar_masks[1] = 0xFFFFFFFFU;
+    fs->fail_write_offset = 0x14;
+    fs->fail_write_errno = -EIO;
+    assert_eq(-EIO, pci_probe_bar_size(&s_fake_backend, (struct pci_bdf){0, 0, 3, 0}, 0, PCI_BAR_MMIO64, &sz, &sc));
+    assert_eq(0x80000004U, fs->dwords[4]);
+    assert_eq(0x00000001U, fs->dwords[5]);
+
+    /* Restore failure -> DEVICE_UNSAFE and stops enumeration */
+    fs->fail_write_offset = -1;
+    fs->dwords[1] = 0x00000003U;
+    fs->restore_fail_cmd = true;
+    assert_eq(DEVICE_UNSAFE, pci_enumerate());
+
+    s_fake_backend.translate_resource = NULL;
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_class_mask_wildcard_first_entry),
     TEST_ENTRY(test_enodev_unbound),
@@ -833,6 +1026,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_null_backend_and_device_unsafe),
     TEST_ENTRY(test_bind_guards_and_idempotency),
     TEST_ENTRY(test_bridge_read_error),
+    TEST_ENTRY(test_bar_sizing_and_window_bounds),
 TEST_LIST_END
 
 int main(void)

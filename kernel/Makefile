@@ -228,7 +228,7 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
                    syscall/sys_proc.c syscall/sys_resource.c \
                    arch/thermal.c \
                    device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \
-                   bus/pci/core.c bus/pci/match.c \
+                   bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
                    bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c \
                    bus/platform/core.c bus/usb/core.c bus/virtio/core.c
 # 网络构建（roadmap P2「aarch64 网络栈接入」1A）：产品内核纳入 lwIP 栈、

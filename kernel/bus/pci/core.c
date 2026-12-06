@@ -82,6 +82,188 @@ static int insert_device_sorted(struct pci_device *dev)
     return 0;
 }
 
+static void clear_bar_slot(struct pci_device *pdev, uint8_t idx)
+{
+    pdev->bars[idx].kind = PCI_BAR_NONE;
+    pdev->bars[idx].valid = false;
+    pdev->bars[idx].prefetchable = false;
+    pdev->bars[idx].address = 0;
+    pdev->bars[idx].size = 0;
+    pdev->bars[idx].bus_address = 0;
+    pdev->bars[idx].translated = false;
+    pdev->bars[idx].index = idx;
+}
+
+static int pci_decode_standard_bars(const struct pci_backend *backend,
+                                    struct pci_device *pdev,
+                                    uint8_t num_bars,
+                                    enum pci_error_scope *scope)
+{
+    bool bad_bar = false;
+    struct pci_bdf bdf = {
+        .domain = pdev->domain,
+        .bus = pdev->bus,
+        .slot = pdev->slot,
+        .fn = pdev->fn,
+    };
+
+    for (uint8_t bar_idx = 0; bar_idx < num_bars; bar_idx++) {
+        uint32_t bar_val = 0;
+        int rc = backend->read32(pdev->domain, pdev->bus, pdev->slot, pdev->fn,
+                                 (uint16_t)(0x10U + bar_idx * 4U), &bar_val, scope);
+        if (rc != 0) {
+            if (*scope == PCI_ERROR_ROOT) {
+                return rc;
+            }
+            bad_bar = true;
+            break;
+        }
+        if (bar_val == 0) {
+            clear_bar_slot(pdev, bar_idx);
+            continue;
+        }
+
+        enum pci_bar_kind kind = PCI_BAR_NONE;
+        uint8_t space = 0;
+        uint64_t pci_addr = 0;
+        bool is_64 = false;
+        bool prefetchable = false;
+
+        if (bar_val & 0x01U) {
+            kind = PCI_BAR_IO;
+            space = PCI_SPACE_IO;
+            pci_addr = bar_val & ~0x03ULL;
+        } else {
+            uint8_t mem_type = (bar_val >> 1) & 0x03U;
+            prefetchable = ((bar_val & 0x08U) != 0U);
+            if (mem_type == 0x00U) {
+                kind = PCI_BAR_MMIO32;
+                space = PCI_SPACE_MMIO32;
+                pci_addr = bar_val & ~0x0FULL;
+            } else if (mem_type == 0x02U) {
+                if ((uint8_t)(bar_idx + 1U) >= num_bars) {
+                    bad_bar = true;
+                    break;
+                }
+                uint32_t upper_val = 0;
+                rc = backend->read32(pdev->domain, pdev->bus, pdev->slot, pdev->fn,
+                                     (uint16_t)(0x10U + (bar_idx + 1U) * 4U), &upper_val, scope);
+                if (rc != 0) {
+                    if (*scope == PCI_ERROR_ROOT) {
+                        return rc;
+                    }
+                    bad_bar = true;
+                    break;
+                }
+                kind = PCI_BAR_MMIO64;
+                space = PCI_SPACE_MMIO64;
+                pci_addr = ((uint64_t)upper_val << 32) | (bar_val & ~0x0FULL);
+                is_64 = true;
+            } else {
+                bad_bar = true;
+                break;
+            }
+        }
+
+        if (pci_addr == 0ULL) {
+            clear_bar_slot(pdev, bar_idx);
+            if (is_64) {
+                clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
+                bar_idx++;
+            }
+            continue;
+        }
+
+        uint64_t bar_size = 0ULL;
+        enum pci_error_scope bar_scope = PCI_ERROR_FUNCTION;
+        int sz_rc = pci_probe_bar_size(backend, bdf, bar_idx, kind, &bar_size, &bar_scope);
+        if (sz_rc == DEVICE_UNSAFE) {
+            *scope = bar_scope;
+            return DEVICE_UNSAFE;
+        }
+        if (sz_rc < 0) {
+            if (bar_scope == PCI_ERROR_ROOT) {
+                *scope = PCI_ERROR_ROOT;
+                return sz_rc;
+            }
+            clear_bar_slot(pdev, bar_idx);
+            if (is_64) {
+                clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
+                bar_idx++;
+            }
+            bad_bar = true;
+            continue;
+        }
+
+        if (bar_size == 0ULL && backend->prepared_bar_size) {
+            bar_size = backend->prepared_bar_size(bdf, bar_idx, pci_addr);
+        }
+
+        if (bar_size > 0ULL && pci_addr > UINT64_MAX - bar_size) {
+            clear_bar_slot(pdev, bar_idx);
+            if (is_64) {
+                clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
+                bar_idx++;
+            }
+            bad_bar = true;
+            continue;
+        }
+
+        uint64_t cpu_addr = pci_addr;
+        bool translated = false;
+        if (backend->translate_resource) {
+            int trc = backend->translate_resource(pdev->domain, space, pci_addr, bar_size, &cpu_addr);
+            if (trc != 0 && kind == PCI_BAR_MMIO64 && pci_addr < 0x100000000ULL &&
+                (bar_size == 0ULL || bar_size <= 0x100000000ULL - pci_addr)) {
+                trc = backend->translate_resource(pdev->domain, PCI_SPACE_MMIO32, pci_addr, bar_size, &cpu_addr);
+            }
+            if (trc != 0) {
+                clear_bar_slot(pdev, bar_idx);
+                if (is_64) {
+                    clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
+                    bar_idx++;
+                }
+                log_warn("pci: %lu:%lu:%lu.%lu BAR%u translate failed (addr=%lx rc=%d)\n",
+                         (unsigned long)pdev->domain, (unsigned long)pdev->bus,
+                         (unsigned long)pdev->slot, (unsigned long)pdev->fn,
+                         (unsigned int)bar_idx, (unsigned long)pci_addr, trc);
+                bad_bar = true;
+                continue;
+            }
+            translated = true;
+        }
+
+        pdev->bars[bar_idx].kind = kind;
+        pdev->bars[bar_idx].address = cpu_addr;
+        pdev->bars[bar_idx].size = bar_size;
+        pdev->bars[bar_idx].prefetchable = prefetchable;
+        pdev->bars[bar_idx].bus_address = pci_addr;
+        pdev->bars[bar_idx].translated = translated;
+        pdev->bars[bar_idx].valid = true;
+        pdev->bars[bar_idx].index = bar_idx;
+
+        if (is_64) {
+            /* Upper slot is not independently usable */
+            pdev->bars[bar_idx + 1].kind = PCI_BAR_UPPER;
+            pdev->bars[bar_idx + 1].address = cpu_addr;
+            pdev->bars[bar_idx + 1].size = 0ULL;
+            pdev->bars[bar_idx + 1].prefetchable = false;
+            pdev->bars[bar_idx + 1].bus_address = pci_addr;
+            pdev->bars[bar_idx + 1].translated = translated;
+            pdev->bars[bar_idx + 1].valid = false;
+            pdev->bars[bar_idx + 1].index = (uint8_t)(bar_idx + 1U);
+            bar_idx++;
+        }
+    }
+
+    if (bad_bar) {
+        pdev->dev.state = DEV_FAILED;
+        pdev->dev.last_error = -EINVAL;
+        pdev->enum_error = true;
+    }
+    return 0;
+}
+
 static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t bus);
 
 static int pci_scan_function(const struct pci_backend *backend, uint16_t domain, uint8_t bus,
@@ -220,140 +402,18 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
             pdev->subdevice = (sub_reg >> 16) & 0xFFFF;
         }
 
-        bool bad_bar = false;
-        for (uint8_t bar_idx = 0; bar_idx < 6; bar_idx++) {
-            uint32_t bar_val = 0;
-            if (backend->read32(domain, bus, slot, fn, 0x10 + bar_idx * 4, &bar_val, &scope) != 0) {
-                bad_bar = true;
-                break;
-            }
-            if (bar_val == 0) {
-                pdev->bars[bar_idx].kind = PCI_BAR_NONE;
-                pdev->bars[bar_idx].valid = false;
-                pdev->bars[bar_idx].address = 0;
-                pdev->bars[bar_idx].bus_address = 0;
-                pdev->bars[bar_idx].translated = false;
-                pdev->bars[bar_idx].index = bar_idx;
-                continue;
-            }
-
-            enum pci_bar_kind kind = PCI_BAR_NONE;
-            uint8_t space = 0;
-            uint64_t pci_addr = 0;
-            bool is_64 = false;
-
-            if (bar_val & 0x01) {
-                kind = PCI_BAR_IO;
-                space = PCI_SPACE_IO;
-                pci_addr = bar_val & ~0x03ULL;
-            } else {
-                uint8_t mem_type = (bar_val >> 1) & 0x03;
-                if (mem_type == 0x00) {
-                    kind = PCI_BAR_MMIO32;
-                    space = PCI_SPACE_MMIO32;
-                    pci_addr = bar_val & ~0x0FULL;
-                } else if (mem_type == 0x02) {
-                    if (bar_idx >= 5) {
-                        /* 64-bit BAR at BAR5 is invalid: no upper slot */
-                        bad_bar = true;
-                        break;
-                    }
-                    uint32_t upper_val = 0;
-                    if (backend->read32(domain, bus, slot, fn, 0x10 + (bar_idx + 1) * 4, &upper_val, &scope) != 0) {
-                        bad_bar = true;
-                        break;
-                    }
-                    kind = PCI_BAR_MMIO64;
-                    space = PCI_SPACE_MMIO64;
-                    pci_addr = ((uint64_t)upper_val << 32) | (bar_val & ~0x0FULL);
-                    is_64 = true;
-                } else {
-                    /* Reserved type (0x01 or 0x03) */
-                    bad_bar = true;
-                    break;
-                }
-            }
-
-            uint64_t cpu_addr = pci_addr;
-            bool translated = false;
-            if (backend->translate_resource) {
-                int trc = backend->translate_resource(domain, space, pci_addr, 0, &cpu_addr);
-                if (trc != 0 && kind == PCI_BAR_MMIO64 && pci_addr < 0x100000000ULL) {
-                    trc = backend->translate_resource(domain, PCI_SPACE_MMIO32, pci_addr, 0, &cpu_addr);
-                }
-                if (trc != 0) {
-                    pdev->bars[bar_idx].kind = PCI_BAR_NONE;
-                    pdev->bars[bar_idx].valid = false;
-                    pdev->bars[bar_idx].address = 0;
-                    pdev->bars[bar_idx].bus_address = 0;
-                    pdev->bars[bar_idx].translated = false;
-                    pdev->bars[bar_idx].index = bar_idx;
-                    if (is_64) {
-                        pdev->bars[bar_idx + 1].kind = PCI_BAR_NONE;
-                        pdev->bars[bar_idx + 1].valid = false;
-                        pdev->bars[bar_idx + 1].address = 0;
-                        pdev->bars[bar_idx + 1].bus_address = 0;
-                        pdev->bars[bar_idx + 1].translated = false;
-                        pdev->bars[bar_idx + 1].index = bar_idx + 1;
-                        bar_idx++;
-                    }
-                    if (pci_addr == 0) {
-                        /* Unprogrammed MMIO/IO BAR (e.g. 0x4/0x8/0xC with upper=0) */
-                        continue;
-                    }
-                    log_warn("pci: %lu:%lu:%lu.%lu BAR%u translate failed (addr=%lx rc=%d)\n",
-                             (unsigned long)domain, (unsigned long)bus,
-                             (unsigned long)slot, (unsigned long)fn,
-                             (unsigned int)bar_idx, (unsigned long)pci_addr, trc);
-                    bad_bar = true;
-                    break;
-                }
-                translated = true;
-            } else if (pci_addr == 0) {
-                pdev->bars[bar_idx].kind = PCI_BAR_NONE;
-                pdev->bars[bar_idx].valid = false;
-                pdev->bars[bar_idx].address = 0;
-                pdev->bars[bar_idx].bus_address = 0;
-                pdev->bars[bar_idx].translated = false;
-                pdev->bars[bar_idx].index = bar_idx;
-                if (is_64) {
-                    pdev->bars[bar_idx + 1].kind = PCI_BAR_NONE;
-                    pdev->bars[bar_idx + 1].valid = false;
-                    pdev->bars[bar_idx + 1].address = 0;
-                    pdev->bars[bar_idx + 1].bus_address = 0;
-                    pdev->bars[bar_idx + 1].translated = false;
-                    pdev->bars[bar_idx + 1].index = bar_idx + 1;
-                    bar_idx++;
-                }
-                continue;
-            }
-
-            pdev->bars[bar_idx].kind = kind;
-            pdev->bars[bar_idx].address = cpu_addr;
-            pdev->bars[bar_idx].bus_address = pci_addr;
-            pdev->bars[bar_idx].translated = translated;
-            pdev->bars[bar_idx].valid = true;
-            pdev->bars[bar_idx].index = bar_idx;
-
-            if (is_64) {
-                /* Upper slot is not independently usable */
-                pdev->bars[bar_idx + 1].kind = PCI_BAR_UPPER;
-                pdev->bars[bar_idx + 1].address = cpu_addr;
-                pdev->bars[bar_idx + 1].bus_address = pci_addr;
-                pdev->bars[bar_idx + 1].translated = translated;
-                pdev->bars[bar_idx + 1].valid = false;
-                pdev->bars[bar_idx + 1].index = bar_idx + 1;
-                bar_idx++;
-            }
-        }
-
-        if (bad_bar) {
-            pdev->dev.state = DEV_FAILED;
-            pdev->dev.last_error = -EINVAL;
-            pdev->enum_error = true;
+        int bar_rc = pci_decode_standard_bars(backend, pdev, 6, &scope);
+        if (bar_rc != 0) {
+            kfree(pdev);
+            return bar_rc;
         }
     } else if (hdr_layout == 1) {
-        /* PCI-to-PCI Bridge */
+        /* PCI-to-PCI Bridge: decode standard BAR0/BAR1 first */
+        int bar_rc = pci_decode_standard_bars(backend, pdev, 2, &scope);
+        if (bar_rc != 0) {
+            kfree(pdev);
+            return bar_rc;
+        }
         uint32_t bus_reg = 0;
         if (backend->read32(domain, bus, slot, fn, 0x18, &bus_reg, &scope) != 0) {
             pdev->enum_error = true;
@@ -388,7 +448,7 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
                     if (!bus_is_visited(domain, (uint8_t)b)) {
                         bus_mark_visited(domain, (uint8_t)b);
                         int b_rc = scan_bus(backend, domain, (uint8_t)b);
-                        if (b_rc < 0) {
+                        if (b_rc != 0) {
                             return b_rc;
                         }
                     }
@@ -411,7 +471,7 @@ static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t 
     for (uint8_t slot = 0; slot < 32; slot++) {
         bool fn0_present = false;
         int rc = pci_scan_function(backend, domain, bus, slot, 0, &fn0_present);
-        if (rc < 0) {
+        if (rc != 0) {
             return rc;
         }
         /* When function 0 is present, scan functions 1..7 (supporting Q35 and multifunction devices) */
@@ -419,7 +479,7 @@ static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t 
             for (uint8_t fn = 1; fn < 8; fn++) {
                 bool dummy_present = false;
                 rc = pci_scan_function(backend, domain, bus, slot, fn, &dummy_present);
-                if (rc < 0) {
+                if (rc != 0) {
                     return rc;
                 }
             }
@@ -453,7 +513,7 @@ int pci_enumerate(void)
         if (!bus_is_visited(domain, bus)) {
             bus_mark_visited(domain, bus);
             int rc = scan_bus(backend, domain, bus);
-            if (rc < 0) {
+            if (rc != 0) {
                 return rc;
             }
         }
@@ -629,28 +689,42 @@ int pci_bar_window(const struct pci_device *pdev, unsigned int index, enum pci_b
         return -EINVAL;
     }
 
-    /* Check integer overflow for offset + length */
-    if (offset + length < offset) {
+    /* Check integer overflow for offset + length using subtraction */
+    if (offset > UINT64_MAX - length) {
         return -EINVAL;
+    }
+    uint64_t end_off = offset + length;
+
+    /* Check BAR window bounds when size is known */
+    if (bar->size > 0ULL && (offset > bar->size || length > bar->size - offset)) {
+        return -EOVERFLOW;
     }
 
     /* Check integer overflow for bar->address + offset + length */
-    if (bar->address + offset + length < bar->address) {
+    if (bar->address > UINT64_MAX - end_off) {
         return -EINVAL;
     }
 
     if (required == PCI_BAR_MMIO32) {
         const uint64_t check_base = bar->translated ? bar->bus_address : bar->address;
-        if (check_base + offset + length < check_base) {
+        if (check_base > UINT64_MAX - end_off) {
             return -EINVAL;
         }
-        if (check_base + offset + length > 0x100000000ULL) {
+        if (check_base > 0x100000000ULL || end_off > 0x100000000ULL - check_base) {
             return -EOVERFLOW;
         }
     }
 
     *physical = bar->address + offset;
     return 0;
+}
+
+const char *pci_device_driver_name(const struct pci_device *pdev)
+{
+    if (!pdev || !pdev->driver || !pdev->driver->name) {
+        return NULL;
+    }
+    return pdev->driver->name;
 }
 
 int pci_iomap_range(const struct pci_device *pdev, unsigned int index,
