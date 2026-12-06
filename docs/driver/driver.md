@@ -74,6 +74,15 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **核心对象与拓扑（`kernel/include/device/device.h` + `kernel/device/core.c`）**：`struct device` 扩展 `bus`/`driver`/`dev_class`/`driver_data`/`bus_data`、侵入式父子链表（`parent`/`children_head`/`sibling_next`）与原子引用计数（`device_get`/`device_put`/`device_refcount`）；`device_quarantine()` 标记隔离后在引用归零时抑制 `release()` 回调，保留 `retained_owner`；`device_class` 的 `dev_add` 失败自动回滚设备注册与父引用计数。
 * **多总线协调器（`kernel/device/boot.c`）**：抽象 `struct bus_type`（`enumerate` / `match` / `probe` / `remove` / 可选 `bind_all` 与 `tally_summary`），`device_boot_init()` 统一遍历所有通过 `bus_register()` 注册的总线（当前内置过渡性 `pci` 适配器，UDM-2 迁入 `kernel/bus/pci/`），聚合跨总线 `device_boot_summary` 并在任意总线返回 `DEVICE_UNSAFE` 时触发 `device_fail_unsafe()`。
 
+### UDM-2 多总线并网（PCI / Platform / USB / VirtIO，2026-12-06）
+
+在 UDM-1 核心底座上，四类主干总线全部统一为 `struct bus_type` 并接入 `device_boot_init()` 协调器，`kernel/device/boot.c` 不再包含任何单总线硬编码：
+
+* **PCI 总线（`kernel/bus/pci/bus.c`）**：接管 `pci_bus_type_get()` / `pci_bus_init()`，桥接 `.pci_drivers` 段、BDF 观测夹具、`pci_enumerate()` 与 `pci_bind_all()`，并将有效 BAR（PIO / MMIO32 / MMIO64）镜像至每个 `pci_device->dev.resources[]`。
+* **Platform 总线（`kernel/include/bus/platform/platform.h` + `kernel/bus/platform/core.c`）**：支持 DTB `compatible` 表与 ACPI `_HID` 表双匹配、`PLATFORM_DEV_F_FW_CONFIGURED` / `PLATFORM_DEV_F_DMA_COHERENT` 标志与标准 `probe`/`remove` 生命周期。
+* **USB 总线（`kernel/include/bus/usb/usb.h` + `kernel/bus/usb/core.c`）**：抽象 `struct usb_interface_device` 与 `struct usb_driver`，支持 VID/PID 精确匹配及 `USB_ID_ANY_*` 通配符下的 Interface Class / SubClass / Protocol 匹配与 `disconnect()` 回调。
+* **VirtIO 总线（`kernel/include/bus/virtio/virtio.h` + `kernel/bus/virtio/core.c`）**：通过 `struct virtio_transport_ops`（特性协商、状态读写、复位、配置空间读写、队列通知）彻底解耦 MMIO 与 PCI 传输层，同一 `virtio_driver` 可跨传输层直接复用。
+
 ### 审计
 
 `qemutests/driver_model_boundary_audit.py` 静态扫描生产源，禁用以下模式：

@@ -1,16 +1,19 @@
-/* kernel/device/boot.c — Phase 6 multi-bus device coordinator (UDM-1) */
+/* kernel/device/boot.c — Phase 6 multi-bus device coordinator (UDM-1/UDM-2)
+ *
+ * Completely bus-agnostic: registers built-in bus_type backends (PCI,
+ * Platform, USB, VirtIO via weak hooks so minimal hosttests can link
+ * subsets cleanly) and orchestrates enumerate -> bind -> tally uniformly
+ * across all registered buses.
+ */
 #include <arch/features.h>
 #include <device/boot.h>
 #include <device/device.h>
-#include <device/test_fault.h>
 #include <block/blockdev.h>
 #include <bus/pci/pci.h>
-#include <bus/pci/driver.h>
 #if OS01_HAS_NET
 #include <net/net.h>
 #include <net/device.h>
 #endif
-#include <core/debug.h>
 #include <core/panic.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -20,16 +23,14 @@ static bool s_device_boot_initialized = false;
 static int s_device_boot_result = 0;
 static struct device_boot_summary s_summary;
 
-/* Weak reference to declared PCI drivers section */
-extern const struct pci_driver *__pci_drivers_start[] __attribute__((weak));
-extern const struct pci_driver *__pci_drivers_end[] __attribute__((weak));
+/* Weak bus registration entry points so each bus owns its own bus_type
+ * implementation while minimal hosttests only link the buses they test. */
+extern int pci_bus_init(void) __attribute__((weak));
+extern int platform_bus_init(void) __attribute__((weak));
+extern int usb_bus_init(void) __attribute__((weak));
+extern int virtio_bus_init(void) __attribute__((weak));
 
 #ifdef OS01_HOST_TEST
-const struct pci_driver **g_test_pci_drivers_start = NULL;
-const struct pci_driver **g_test_pci_drivers_end = NULL;
-#define PCI_DRIVERS_START (g_test_pci_drivers_start ? g_test_pci_drivers_start : __pci_drivers_start)
-#define PCI_DRIVERS_END   (g_test_pci_drivers_end ? g_test_pci_drivers_end : __pci_drivers_end)
-
 void device_boot_reset_for_test(void)
 {
     s_device_boot_initialized = false;
@@ -37,113 +38,7 @@ void device_boot_reset_for_test(void)
     memset(&s_summary, 0, sizeof(s_summary));
     device_core_reset_for_test();
 }
-#else
-#define PCI_DRIVERS_START __pci_drivers_start
-#define PCI_DRIVERS_END   __pci_drivers_end
 #endif
-
-/* ── Transitional PCI bus_type adapter (UDM-1 -> UDM-2) ────────────────
- * Adapts the existing ARCH-9 PCI section-registration, enumeration, BDF
- * observation fixture, and binding flow onto struct bus_type so that
- * device_boot_init() orchestrates all registered buses uniformly.
- * UDM-2 will move pci_bus_type ownership into kernel/bus/pci/. */
-
-static int pci_boot_bus_enumerate(struct bus_type *bus)
-{
-    (void)bus;
-
-    if (PCI_DRIVERS_START && PCI_DRIVERS_END) {
-        unsigned n = (unsigned)(PCI_DRIVERS_END - PCI_DRIVERS_START);
-        arch9_fault_on_pci_enumerate_begin(n);
-        for (const struct pci_driver **p = PCI_DRIVERS_START; p < PCI_DRIVERS_END; p++) {
-            if (*p) {
-                int r = pci_register_driver(*p);
-                if (r != 0) {
-                    return r;
-                }
-            }
-        }
-    }
-
-    int ret = pci_enumerate();
-    if (ret != 0) {
-        return ret;
-    }
-
-    /* Register every enumerated BDF with the observation fixture before
-     * binding so the matrix can observe both matched and unmatched devices. */
-    unsigned dev_count = pci_device_count();
-    for (unsigned i = 0; i < dev_count; i++) {
-        struct pci_device *pdev = pci_device_get(i);
-        if (!pdev) continue;
-        uint16_t bdf_key = arch9_obs_bdf_encode(pdev->bus,
-                                                pdev->slot,
-                                                pdev->fn);
-        arch9_fault_register_bdf(bdf_key,
-                                 (uint16_t)pdev->vendor,
-                                 (uint16_t)pdev->device);
-    }
-
-    return 0;
-}
-
-static int pci_boot_bus_bind_all(struct bus_type *bus)
-{
-    (void)bus;
-    return pci_bind_all();
-}
-
-static void pci_boot_bus_tally(struct bus_type *bus,
-                               unsigned int *total,
-                               unsigned int *bound,
-                               unsigned int *failed,
-                               unsigned int *unbound,
-                               unsigned int *skipped_absent_drivers)
-{
-    (void)bus;
-    unsigned dev_count = pci_device_count();
-    if (total) *total += dev_count;
-    for (unsigned i = 0; i < dev_count; i++) {
-        struct pci_device *pdev = pci_device_get(i);
-        if (!pdev) continue;
-        if (pdev->dev.state == DEV_BOUND) {
-            if (bound) (*bound)++;
-        } else if (pdev->dev.state == DEV_FAILED) {
-            if (failed) (*failed)++;
-        } else if (pdev->dev.state == DEV_UNBOUND) {
-            if (unbound) (*unbound)++;
-        }
-    }
-
-    if (PCI_DRIVERS_START && PCI_DRIVERS_END) {
-        for (const struct pci_driver **p = PCI_DRIVERS_START; p < PCI_DRIVERS_END; p++) {
-            const struct pci_driver *drv = *p;
-            if (!drv) continue;
-
-            unsigned candidates = 0;
-            for (unsigned i = 0; i < dev_count; i++) {
-                struct pci_device *pdev = pci_device_get(i);
-                if (pdev && pci_match_id(drv, pdev) != NULL) {
-                    candidates++;
-                }
-            }
-            if (candidates == 0) {
-                if (skipped_absent_drivers) (*skipped_absent_drivers)++;
-                debug_block("device-boot: driver '%s' SKIPPED_ABSENT\n", drv->name);
-            }
-        }
-    }
-}
-
-static struct bus_type s_pci_boot_bus = {
-    .name          = "pci",
-    .enumerate     = pci_boot_bus_enumerate,
-    .match         = NULL,
-    .probe         = NULL,
-    .remove        = NULL,
-    .bind_all      = pci_boot_bus_bind_all,
-    .tally_summary = pci_boot_bus_tally,
-};
 
 void device_fail_unsafe(struct device *dev, const char *reason)
 {
@@ -163,6 +58,14 @@ int device_boot_result(void)
 const struct device_boot_summary *device_boot_get_summary(void)
 {
     return &s_summary;
+}
+
+static int register_builtin_bus(int (*init_fn)(void))
+{
+    if (!init_fn)
+        return 0;
+    int rc = init_fn();
+    return (rc == -EEXIST) ? 0 : rc;
 }
 
 int device_boot_init(void)
@@ -187,10 +90,16 @@ int device_boot_init(void)
     net_device_init();
 #endif
 
-    /* 2. Ensure the built-in PCI bus adapter is registered (idempotent) */
-    if (!bus_find(s_pci_boot_bus.name)) {
-        ret = bus_register(&s_pci_boot_bus);
-        if (ret != 0 && ret != -EEXIST) {
+    /* 2. Register all linked built-in buses (idempotent) */
+    int (*const builtin_buses[])(void) = {
+        pci_bus_init,
+        platform_bus_init,
+        usb_bus_init,
+        virtio_bus_init,
+    };
+    for (unsigned i = 0; i < sizeof(builtin_buses) / sizeof(builtin_buses[0]); i++) {
+        ret = register_builtin_bus(builtin_buses[i]);
+        if (ret != 0) {
             s_device_boot_result = ret;
             s_device_boot_initialized = true;
             return ret;

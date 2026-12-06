@@ -229,7 +229,8 @@ KERNEL_C_SOURCES += fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
                    arch/thermal.c \
                    device/core.c device/boot.c \
                    bus/pci/core.c bus/pci/match.c \
-                   bus/pci/platform.c bus/pci/pci_devfs.c
+                   bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c \
+                   bus/platform/core.c bus/usb/core.c bus/virtio/core.c
 # 网络构建（roadmap P2「aarch64 网络栈接入」1A）：产品内核纳入 lwIP 栈、
 # socket syscall 实现与 tcpip 唤醒用的 mbox 原语。  ARCH_ENABLE_LWIP 由
 # arch/aarch64/make.config 按 KERNEL_SELFTEST 取值，自测变体保持关闭网络。
@@ -315,6 +316,9 @@ KERNEL_C_SOURCES := \
     $(wildcard subsys/*.c) \
     $(filter-out device/test_fault.c,$(wildcard device/*.c)) \
     $(wildcard bus/pci/*.c) \
+    $(wildcard bus/platform/*.c) \
+    $(wildcard bus/usb/*.c) \
+    $(wildcard bus/virtio/*.c) \
     $(KERNEL_TEST_FAULT_C_SOURCES) \
     $(KERNEL_FB_TEST_C_SOURCES) \
     ../libc/random/chacha20.c \

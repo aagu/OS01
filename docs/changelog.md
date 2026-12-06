@@ -5,6 +5,13 @@
 
 ## 2026-12-06
 
+- feat(bus): **UDM-2 多总线并网闭环——PCI `bus_type` 下沉与 Platform / USB / VirtIO 架构中立总线实现**（roadmap P2「架构治理与统一驱动模型」第二片）：
+  - **PCI 总线归位**：新增 `kernel/bus/pci/bus.c`（导出 `pci_bus_type_get()` / `pci_bus_init()`），承接 `.pci_drivers` 注册、枚举、BDF 观测与汇总并将有效 BAR 写入 `pdev->dev.resources[]`；`kernel/device/boot.c` 移除全部 PCI 专属代码，通过弱钩子统一注册 PCI / Platform / USB / VirtIO 四总线。
+  - **Platform 总线**：新增 `kernel/include/bus/platform/platform.h` 与 `kernel/bus/platform/core.c`，支持 DTB `compatible` 与 ACPI `_HID` 双表匹配、资源透传及 `probe`/`remove` 分派。
+  - **USB 总线**：新增 `kernel/include/bus/usb/usb.h` 与 `kernel/bus/usb/core.c`，支持 `usb_device_id`（VID/PID + Interface Class/SubClass/Protocol 通配符）匹配与 `probe`/`disconnect` 生命周期。
+  - **VirtIO 总线**：新增 `kernel/include/bus/virtio/virtio.h` 与 `kernel/bus/virtio/core.c`，定义 `virtio_transport_ops` 与传输无关封装（`virtio_get_features`/`finalize_features`/`read_config`/`notify_queue`/`reset` 等），统一 MMIO 与 PCI 传输层。
+  - **测试与验证**：新增 `hosttests/cases/test_udm_buses.c`（场景 `drivers.udm.buses`，链接组 `udm-buses`），覆盖 DTB/ACPI 匹配、USB HID/MSC/Vendor 匹配与解绑、同一 `virtio_driver` 跨 MMIO/PCI 双传输层绑定及四总线同时经 `device_boot_init()` 编排；`test_udm_buses` / `test_udm_core` / `test_device_boot` / `test_pci_driver_model` / `test_pci_extended_config` / `test_ahci_lifecycle` 6/6 PASS；`scenario_catalog.py --check`（450 条场景）、CI 框架单测 33/33、`check-test-catalog`、`driver_model_boundary_audit.py`、`audit_libc_api.py --audit` 与双架构（x86_64 + aarch64 三平台）内核编译全绿。
+
 - feat(device): **UDM-1 核心对象与资源模型闭环——统一 `resource`、设备树/原子引用计数、`bus_type`/`device_driver`/`device_class` 与多总线 `device_boot_init()` 协调器**（roadmap P2「架构治理与统一驱动模型」第一片）：
   - **资源模型**：新增 `kernel/include/device/resource.h`（`RESOURCE_MMIO`/`PIO`/`IRQ`/`DMA`、`RESOURCE_F_*` 标志、`resource_valid()`/`resource_size()` 及便捷构造器），`struct device` 内联 `resources[DEVICE_MAX_RESOURCES]`（零堆分配，支持按类型索引与按名称查询，超限返回 `-ENOSPC`）。
   - **核心对象与生命周期**：扩展 `kernel/include/device/device.h` 与 `kernel/device/core.c`——`struct device` 新增 `bus`/`driver`/`dev_class`/`driver_data`/`bus_data`、侵入式父子链表（`children_head`/`sibling_next` 保持发现顺序）与原子引用计数（`device_get()`/`device_put()`/`device_refcount()`，隔离设备在归零时不触发 `release()`）；提供 `device_register()`/`device_unregister()`（`dev_class->dev_add` 失败完整回滚）、`bus_register()`、`driver_register()`、`device_class_register()`、`device_bind_driver()`、`device_unbind_driver()`、`bus_bind_all()` 与 `bus_tally_generic()`。

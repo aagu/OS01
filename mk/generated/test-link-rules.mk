@@ -312,6 +312,12 @@ $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpuma
 $(TEST_BLD)/test_tlb_shootdown_cpumask.elf: $(TEST_BLD)/test_tlb_shootdown_cpumask.o $(LINK_GROUP_tlb-shootdown-cpumask)
 	$(HOST_CC) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
 
+$(TEST_BLD)/test_udm_buses.o: $(TEST_CASES)/test_udm_buses.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-buses)),$(LINK_CFLAGS_udm-buses),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_udm_buses.elf: $(TEST_BLD)/test_udm_buses.o $(LINK_GROUP_udm-buses)
+	$(HOST_CC) $(LINK_LDFLAGS_udm-buses) -o $@ $^
+
 $(TEST_BLD)/test_udm_core.o: $(TEST_CASES)/test_udm_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-core)),$(LINK_CFLAGS_udm-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

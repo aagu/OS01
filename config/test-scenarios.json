@@ -11305,6 +11305,36 @@
         "action": "unique",
         "reason": "Primary host unit test covering the UDM-1 core object, resource table, refcounting, device class hooks, and multi-bus device_boot_init coordinator"
       }
+    },
+    {
+      "id": "drivers.udm.buses",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_udm_buses.elf",
+      "assertions": [
+        "platform_bus matches devices by both DTB compatible strings and ACPI HIDs, forwards attached MMIO/IRQ resources, and invokes remove on unregister",
+        "usb_bus matches interfaces by VID/PID and Interface Class/SubClass/Protocol wildcards and invokes disconnect on unregister",
+        "virtio_bus binds one transport-agnostic virtio_driver to devices backed by distinct MMIO and PCI virtio_transport_ops vtables",
+        "device_boot_init registers pci, platform, usb, and virtio buses and aggregates cross-bus binding summaries uniformly"
+      ],
+      "failure_modes": [
+        "platform bus fails to match DTB compatible or ACPI HID tables or skips remove on unregister",
+        "usb bus mismatches class/subclass/protocol wildcards or fails to call disconnect",
+        "virtio bus fails to decouple MMIO and PCI transport vtables or misroutes config/feature/notify calls",
+        "device_boot_init drops any registered bus or miscounts cross-bus summaries"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_udm_buses.c",
+        "selector": "test_udm_buses",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering UDM-2 multi-bus integration across PCI, Platform, USB, and VirtIO buses"
+      }
     }
   ]
 }

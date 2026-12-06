@@ -75,6 +75,8 @@ struct pci_device {
     struct pci_device *next;
 };
 
+struct bus_type *pci_bus_type_get(void);
+int pci_bus_init(void);
 int pci_enumerate(void);
 int pci_bind_all(void);
 struct pci_device *pci_device_get(unsigned int index);

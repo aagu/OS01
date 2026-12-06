@@ -222,6 +222,22 @@ $(TEST_BLD)/pci_platform_production.o: $(TESTS_DIR)/kernel/bus/pci/platform.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/pci_bus_production.o: $(TESTS_DIR)/kernel/bus/pci/bus.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/platform_bus_production.o: $(TESTS_DIR)/kernel/bus/platform/core.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/usb_bus_production.o: $(TESTS_DIR)/kernel/bus/usb/core.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/virtio_bus_production.o: $(TESTS_DIR)/kernel/bus/virtio/core.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/test_pci_driver_model.o: $(TEST_CASES)/test_pci_driver_model.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
@@ -333,6 +349,7 @@ $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 
 $(TEST_BLD)/test_device_boot.elf: $(TEST_BLD)/test_device_boot.o \
     $(TEST_BLD)/device_boot_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/fs_boot_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/blockdev_production.o \
@@ -845,6 +862,7 @@ test-serial-core: $(TEST_BLD)/test_serial_core.elf
 LINK_CFLAGS_udm-core = $(BOOT_HOST_CFLAGS)
 LINK_GROUP_udm-core := \
     $(TEST_BLD)/device_boot_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/blockdev_production.o \
     $(TEST_BLD)/bcache_production.o \
@@ -857,4 +875,26 @@ LINK_GROUP_udm-core := \
 
 .PHONY: test-udm-core
 test-udm-core: $(TEST_BLD)/test_udm_core.elf
+	$<
+
+# UDM-2: Multi-bus integration (PCI / Platform / USB / VirtIO)
+LINK_CFLAGS_udm-buses = $(BOOT_HOST_CFLAGS)
+LINK_GROUP_udm-buses := \
+    $(TEST_BLD)/device_boot_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(TEST_BLD)/usb_bus_production.o \
+    $(TEST_BLD)/virtio_bus_production.o \
+    $(TEST_BLD)/blockdev_production.o \
+    $(TEST_BLD)/bcache_production.o \
+    $(TEST_BLD)/bcache_wait.o \
+    $(TEST_BLD)/arch6_bcache_runtime.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-udm-buses
+test-udm-buses: $(TEST_BLD)/test_udm_buses.elf
 	$<
