@@ -11275,6 +11275,36 @@
         "action": "unique",
         "reason": "Primary host unit test verifying the freestanding boot_ext TLV primitives, the aarch64 two-tier extension allocator and the dual-arch REQUIRED gates"
       }
+    },
+    {
+      "id": "drivers.udm.core",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_udm_core.elf",
+      "assertions": [
+        "resource constructors and device_add_resource enforce validity and DEVICE_MAX_RESOURCES bounds while supporting typed and named queries",
+        "device_register maintains parent-child discovery order, atomic refcounting, and quarantine suppression of release callbacks",
+        "device_class dev_add failures roll back registration and parent refcounts cleanly",
+        "bus_type enumeration, generic driver matching/binding/unbinding, multi-bus device_boot_init summary aggregation, and DEVICE_UNSAFE propagation work across non-PCI buses"
+      ],
+      "failure_modes": [
+        "invalid or overflowing resources are accepted or mis-indexed",
+        "refcount leaks, child-list corruption, or release firing on quarantined devices",
+        "failed class dev_add leaves stale device entries or leaked parent refcounts",
+        "device_boot_init skips non-PCI buses, miscounts summary totals, or fails to escalate DEVICE_UNSAFE"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_udm_core.c",
+        "selector": "test_udm_core",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering the UDM-1 core object, resource table, refcounting, device class hooks, and multi-bus device_boot_init coordinator"
+      }
     }
   ]
 }

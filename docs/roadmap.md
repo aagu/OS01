@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 1 | [ARCH-9 二期统一驱动模型](#架构治理与统一驱动模型arch-9-二期--udm)（UDM-1..4 长期演进） |
+| **P2** | 架构治理 / 扩展性 | 1 | [ARCH-9 二期统一驱动模型](#架构治理与统一驱动模型arch-9-二期--udm)（UDM-1 ✅；剩余 UDM-2..4 长期演进） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -67,8 +67,7 @@
 
 | 阶段 / 任务 | 状态 | 剩余范围与目标 | 依赖 |
 |---|---|---|---|
-| **UDM-1 核心对象与资源模型** | 规划中 | 扩展 `kernel/device/device.h` 的 `struct device`（`bus`/`driver`/`class`/`parent`/`children`/引用计数/`struct resource[]`），抽象 `struct bus_type` 与通用 `device_boot_init()` 协调器 | ARCH-9 一期 ✅ |
-| **UDM-2 多总线并网** | 规划中 | 将现有 PCIe 适配为 `bus_type`；新增 Platform 总线（消费 DTB `compatible` + ACPI `HID`/SPCR/MCFG）、USB 总线（`usb_driver` 按 Interface Class/SubClass/Protocol 匹配）、VirtIO 总线（统一 MMIO 与 PCI 传输层） | UDM-1 |
+| **UDM-2 多总线并网** | 规划中 | 将现有 PCIe 适配为 `bus_type`；新增 Platform 总线（消费 DTB `compatible` + ACPI `HID`/SPCR/MCFG）、USB 总线（`usb_driver` 按 Interface Class/SubClass/Protocol 匹配）、VirtIO 总线（统一 MMIO 与 PCI 传输层） | UDM-1 ✅ |
 | **UDM-3 设备类与自动发布** | 规划中 | 规范五大设备类（`tty/serial`、`block`、`net`、`input`、`display/gfx`），由类核心统一向 `devfs` 注册节点并导出只读设备树状态，直接支撑「根设备诊断快照」 | UDM-2 · 串口/TTY 微重构 ✅ |
 | **UDM-4 动态热插拔与电源管理** | 规划中 | 基于 `device_quarantine` 演进引用计数 + `remove()` 安全拔出（USB 外设热拔出 fd 优雅降级）；沿设备树调度 `suspend()`/`resume()` 衔接 ACPI S3 | UDM-3 |
 
@@ -176,6 +175,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **UDM-1 核心对象与资源模型**（新增 `kernel/include/device/resource.h` 统一 MMIO/PIO/IRQ/DMA 资源；扩展 `struct device` 支持父子设备树、原子引用计数、`release`/隔离保护与内联资源表；抽象 `struct bus_type` / `struct device_driver` / `struct device_class` 与多总线 `device_boot_init()` 协调器；新增 `test_udm_core` 宿主单测） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#arch-9-驱动模型pci-总线--pci_driver--net_device--块层解耦) |
 | **串口与 TTY 链路微重构（Phase 1–4）**（抽取架构中立 `uart_ops` / `serial_core.c` 与三款纯芯片驱动 `uart_{ns16550,pl011,geni}.c`；收敛统一 RX 排空与 100 Hz 轮询；解耦 `tty_driver_ops`、双架构共享 `console_sink` 并统一 `OPOST\|ONLCR`；新增 `serial_x86_leak` / `uart_hw_type_dispatch` 边界审计规则） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#串口与控制台-tty-链路) |
 | **中立目录归位第二轮**（`kernel/driver/{serial,pit,virtio-net}.c` 下沉 `kernel/arch/x86_64/driver/`，移除 `kernel/Makefile` 的 `filter-out driver/pit.c` 特例与 `ARCH_PLATFORM_C_SOURCES` 中的 `driver/pit.c`；`kernel/driver/*.c` 全量通过 aarch64 `-fsyntax-only` 且中立目录零 `<arch/io.h>` / `<intr/apic.h>` 残留） | 12-05 | [changelog](changelog.md#2026-12-05) |
 | **x86_64 signal 帧 FPU 区闭环**（`struct sigframe` 200→720 B 含 16B 对齐 `fp[512]@208`；交付堆上 `fxsave64` 保存、sigreturn 两段复制 + `MXCSR` 保留位清洗 + `fxrstor64` 恢复；双架构对齐） | 12-05 | [changelog](changelog.md#2026-12-05) · [signal](signal/signal.md) |

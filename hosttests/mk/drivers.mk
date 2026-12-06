@@ -840,3 +840,21 @@ LINK_GROUP_serial-core := \
 .PHONY: test-serial-core
 test-serial-core: $(TEST_BLD)/test_serial_core.elf
 	$<
+
+# UDM-1: Unified device core, resource model & multi-bus coordinator
+LINK_CFLAGS_udm-core = $(BOOT_HOST_CFLAGS)
+LINK_GROUP_udm-core := \
+    $(TEST_BLD)/device_boot_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/blockdev_production.o \
+    $(TEST_BLD)/bcache_production.o \
+    $(TEST_BLD)/bcache_wait.o \
+    $(TEST_BLD)/arch6_bcache_runtime.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-udm-core
+test-udm-core: $(TEST_BLD)/test_udm_core.elf
+	$<

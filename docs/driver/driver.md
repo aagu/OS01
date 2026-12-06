@@ -66,6 +66,14 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 非默认 netif 在 DHCP 成功前不创建 socket。QEMU 静态地址兜底**不**作用于
 次要 NIC。
 
+### UDM-1 核心对象、资源模型与多总线协调器（2026-12-06）
+
+在 ARCH-9 一期基础上，设备核心升级为架构中立、零堆分配的统一驱动模型底座：
+
+* **统一硬件资源（`kernel/include/device/resource.h`）**：定义 `struct resource`（`RESOURCE_MMIO` / `RESOURCE_PIO` / `RESOURCE_IRQ` / `RESOURCE_DMA` 及 `RESOURCE_F_*` 属性位），每设备内联 `resources[DEVICE_MAX_RESOURCES]`（上限 8），提供 `device_add_resource()` / `device_get_resource()` / `device_get_resource_by_name()` / `device_resource_count()`。
+* **核心对象与拓扑（`kernel/include/device/device.h` + `kernel/device/core.c`）**：`struct device` 扩展 `bus`/`driver`/`dev_class`/`driver_data`/`bus_data`、侵入式父子链表（`parent`/`children_head`/`sibling_next`）与原子引用计数（`device_get`/`device_put`/`device_refcount`）；`device_quarantine()` 标记隔离后在引用归零时抑制 `release()` 回调，保留 `retained_owner`；`device_class` 的 `dev_add` 失败自动回滚设备注册与父引用计数。
+* **多总线协调器（`kernel/device/boot.c`）**：抽象 `struct bus_type`（`enumerate` / `match` / `probe` / `remove` / 可选 `bind_all` 与 `tally_summary`），`device_boot_init()` 统一遍历所有通过 `bus_register()` 注册的总线（当前内置过渡性 `pci` 适配器，UDM-2 迁入 `kernel/bus/pci/`），聚合跨总线 `device_boot_summary` 并在任意总线返回 `DEVICE_UNSAFE` 时触发 `device_fail_unsafe()`。
+
 ### 审计
 
 `qemutests/driver_model_boundary_audit.py` 静态扫描生产源，禁用以下模式：

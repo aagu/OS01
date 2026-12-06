@@ -5917,6 +5917,19 @@
       "source": "hosttests/cases/test_trace_symbols.c"
     },
     {
+      "id": "test_udm_core",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.udm.core"
+      ],
+      "link": "udm-core",
+      "source": "hosttests/cases/test_udm_core.c"
+    },
+    {
       "id": "test_uefi_boot_config",
       "layer": "host",
       "subsystem": "boot",
