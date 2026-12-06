@@ -6275,6 +6275,19 @@
       }
     },
     {
+      "id": "test_virtio_blk_udm",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.udm.virtio_blk"
+      ],
+      "link": "virtio-blk-udm",
+      "source": "hosttests/cases/test_virtio_blk_udm.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_virtio_net_instances",
       "layer": "host",

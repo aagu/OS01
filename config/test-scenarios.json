@@ -11391,6 +11391,34 @@
         "action": "unique",
         "reason": "Primary host unit test covering UDM-4 dynamic hot-unplug graceful degradation and device-tree suspend/resume with rollback"
       }
+    },
+    {
+      "id": "drivers.udm.virtio_blk",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_virtio_blk_udm.elf",
+      "assertions": [
+        "virtio_blk binds legacy (v1) and modern (v2) MMIO block slots through virtio_bus and DEVICE_CLASS_BLOCK",
+        "empty slots, missing VERSION_1, and refused FEATURES_OK leave no bound device and allow subsequent slots to probe while fatal errors stop",
+        "block_device_register failure performs bounded transport reset before freeing pages, quarantines on reset confirmation failure with DEVICE_UNSAFE, reclaims non-quarantined failed slots, and declares device-boot subsys dependency"
+      ],
+      "failure_modes": [
+        "virtio_blk bypasses virtio_bus or DEVICE_CLASS_BLOCK",
+        "DMA pages freed before transport reset or after failed reset confirmation",
+        "missing device-boot dependency on virtio-blk subsys registration"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_virtio_blk_udm.c",
+        "selector": "test_virtio_blk_udm",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering VirtIO MMIO block UDM binding, transport reset/quarantine, slot reclamation, and subsys dependency"
+      }
     }
   ]
 }

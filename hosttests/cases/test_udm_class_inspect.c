@@ -40,8 +40,14 @@ static int mock_reg_chrdev(const char *path, void *priv, const struct devfs_ops 
     return 0;
 }
 
+static int mock_reg_blkdev_rc = 0;
+static const char *mock_reg_blkdev_fail_path = NULL;
+
 static int mock_reg_blkdev(const char *path, struct block_device *blk)
 {
+    if (mock_reg_blkdev_fail_path && strcmp(path, mock_reg_blkdev_fail_path) == 0) {
+        return mock_reg_blkdev_rc;
+    }
     if (s_pub_count < 16) {
         s_pubs[s_pub_count].is_blk = true;
         strncpy(s_pubs[s_pub_count].path, path, 63);
@@ -64,6 +70,8 @@ static void reset_all(void)
     device_inspect_reset_for_test();
     memset(s_pubs, 0, sizeof(s_pubs));
     s_pub_count = 0;
+    mock_reg_blkdev_rc = 0;
+    mock_reg_blkdev_fail_path = NULL;
     device_class_set_devfs_hooks_for_test(&s_mock_devfs);
 }
 
@@ -256,11 +264,140 @@ static void test_inspect_128_devices_and_truncation(void)
     }
 }
 
+struct mock_blk {
+    char name[32];
+};
+
+static void test_publish_block_node_contract(void)
+{
+    reset_all();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+
+    struct mock_blk b_vda = { .name = "vda" };
+    struct mock_blk b_other = { .name = "hda" };
+
+    struct device d_vda;
+    device_init(&d_vda, "virtio_blk0", NULL);
+    struct device_class_node n_vda;
+    memset(&n_vda, 0, sizeof(n_vda));
+    n_vda.kind = DEV_NODE_BLKDEV;
+    strcpy(n_vda.devfs_path, "vda");
+    n_vda.blk_dev = (struct block_device *)&b_vda;
+    assert_eq(0, device_class_bind_node(&d_vda, DEVICE_CLASS_BLOCK, &n_vda));
+    assert_eq(0, device_register(&d_vda));
+
+    /* Before devfs ready: owned=true, deferred (no mock_reg_blkdev call yet) */
+    bool owned = false;
+    assert_eq(0, device_class_publish_block_node((const struct block_device *)&b_vda, &owned));
+    assert_true(owned);
+    assert_eq(0u, s_pub_count);
+    assert_false(device_class_get_node(&d_vda)->published);
+
+    /* Unmanaged block device -> owned=false, rc=0 */
+    owned = true;
+    assert_eq(0, device_class_publish_block_node((const struct block_device *)&b_other, &owned));
+    assert_false(owned);
+    assert_eq(0u, s_pub_count);
+
+    /* devfs becomes ready -> publish_all publishes vda */
+    device_class_set_devfs_ready(true);
+    assert_eq(1, device_class_publish_all());
+    assert_eq(1u, s_pub_count);
+    assert_eq(0, strcmp(s_pubs[0].path, "vda"));
+    assert_true(device_class_get_node(&d_vda)->published);
+
+    /* Idempotent retry after already published */
+    owned = false;
+    assert_eq(0, device_class_publish_block_node((const struct block_device *)&b_vda, &owned));
+    assert_true(owned);
+    assert_eq(1u, s_pub_count);
+
+    /* -EEXIST conflict leaves published=false and returns -EEXIST */
+    struct mock_blk b_vdb = { .name = "vdb" };
+    struct device d_vdb;
+    device_init(&d_vdb, "virtio_blk1", NULL);
+    struct device_class_node n_vdb;
+    memset(&n_vdb, 0, sizeof(n_vdb));
+    n_vdb.kind = DEV_NODE_BLKDEV;
+    strcpy(n_vdb.devfs_path, "vdb");
+    n_vdb.blk_dev = (struct block_device *)&b_vdb;
+    device_class_set_devfs_ready(false);
+    assert_eq(0, device_class_bind_node(&d_vdb, DEVICE_CLASS_BLOCK, &n_vdb));
+    assert_eq(0, device_register(&d_vdb));
+    device_class_set_devfs_ready(true);
+    mock_reg_blkdev_fail_path = "vdb";
+    mock_reg_blkdev_rc = -EEXIST;
+
+    owned = false;
+    assert_eq(-EEXIST, device_class_publish_block_node((const struct block_device *)&b_vdb, &owned));
+    assert_true(owned);
+    assert_false(device_class_get_node(&d_vdb)->published);
+
+    /* Single node failure in publish_all does not block subsequent healthy nodes */
+    struct mock_blk b_vdc = { .name = "vdc" };
+    struct device d_vdc;
+    device_init(&d_vdc, "virtio_blk2", NULL);
+    struct device_class_node n_vdc;
+    memset(&n_vdc, 0, sizeof(n_vdc));
+    n_vdc.kind = DEV_NODE_BLKDEV;
+    strcpy(n_vdc.devfs_path, "vdc");
+    n_vdc.blk_dev = (struct block_device *)&b_vdc;
+    device_class_set_devfs_ready(false);
+    assert_eq(0, device_class_bind_node(&d_vdc, DEVICE_CLASS_BLOCK, &n_vdc));
+    assert_eq(0, device_register(&d_vdc));
+    device_class_set_devfs_ready(true);
+    assert_eq(-EEXIST, device_class_publish_all());
+    assert_false(device_class_get_node(&d_vdb)->published);
+    assert_true(device_class_get_node(&d_vdc)->published);
+
+    /* Legacy -> class -> legacy 3-disk ordering & ownership check */
+    device_unregister(&d_vdc);
+    device_unregister(&d_vdb);
+    device_unregister(&d_vda);
+    reset_all();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+    device_class_set_devfs_ready(true);
+
+    struct mock_blk b_leg0 = { .name = "hda" };
+    struct mock_blk b_cls1 = { .name = "vda" };
+    struct mock_blk b_leg2 = { .name = "sda" };
+
+    struct device d_cls1;
+    device_init(&d_cls1, "virtio_blk_mid", NULL);
+    struct device_class_node n_cls1;
+    memset(&n_cls1, 0, sizeof(n_cls1));
+    n_cls1.kind = DEV_NODE_BLKDEV;
+    strcpy(n_cls1.devfs_path, "vda");
+    n_cls1.blk_dev = (struct block_device *)&b_cls1;
+    device_class_set_devfs_ready(false);
+    assert_eq(0, device_class_bind_node(&d_cls1, DEVICE_CLASS_BLOCK, &n_cls1));
+    assert_eq(0, device_register(&d_cls1));
+    device_class_set_devfs_ready(true);
+
+    const struct mock_blk *disks[3] = { &b_leg0, &b_cls1, &b_leg2 };
+    for (int i = 0; i < 3; i++) {
+        bool is_owned = false;
+        assert_eq(0, device_class_publish_block_node((const struct block_device *)disks[i], &is_owned));
+        if (!is_owned) {
+            assert_eq(0, mock_reg_blkdev(disks[i]->name, (struct block_device *)disks[i]));
+        }
+    }
+    assert_eq(3u, s_pub_count);
+    assert_eq(0, strcmp(s_pubs[0].path, "hda"));
+    assert_eq(0, strcmp(s_pubs[1].path, "vda"));
+    assert_eq(0, strcmp(s_pubs[2].path, "sda"));
+
+    device_unregister(&d_cls1);
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-3 Five Device Classes, DevFS Auto-Publish & Inspect Snapshot");
     test_classes_and_devfs_publish();
     test_inspect_snapshot_format();
     test_inspect_128_devices_and_truncation();
+    test_publish_block_node_contract();
     TEST_RESULTS();
 }

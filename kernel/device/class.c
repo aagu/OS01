@@ -115,7 +115,7 @@ static int publish_slot(struct class_node_slot *slot)
         }
     }
 
-    if (rc == 0 || rc == -EEXIST) {
+    if (rc == 0) {
         flags = spin_lock_irqsave(&s_class_lock);
         if (slot->in_use && slot->dev == dev &&
             strcmp(slot->node.devfs_path, node_copy.devfs_path) == 0) {
@@ -273,6 +273,7 @@ int device_class_publish_all(void)
     spin_unlock_irqrestore(&s_class_lock, flags);
 
     int published_now = 0;
+    int first_err = 0;
 
     for (unsigned int i = 0; i < DEVICE_MAX_DEVICES; i++) {
         flags = spin_lock_irqsave(&s_class_lock);
@@ -283,12 +284,48 @@ int device_class_publish_all(void)
         if (!candidate)
             continue;
         int rc = publish_slot(slot);
-        if (rc != 0)
-            return rc;
+        if (rc != 0) {
+            if (first_err == 0)
+                first_err = rc;
+            continue;
+        }
         published_now++;
     }
 
-    return published_now;
+    return first_err != 0 ? first_err : published_now;
+}
+
+int device_class_publish_block_node(const struct block_device *bdev, bool *owned)
+{
+    if (owned)
+        *owned = false;
+    if (!bdev)
+        return -EINVAL;
+
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
+    struct class_node_slot *match = NULL;
+    for (unsigned int i = 0; i < DEVICE_MAX_DEVICES; i++) {
+        if (s_slots[i].in_use &&
+            s_slots[i].cls_id == DEVICE_CLASS_BLOCK &&
+            s_slots[i].node.kind == DEV_NODE_BLKDEV &&
+            s_slots[i].node.blk_dev == bdev) {
+            match = &s_slots[i];
+            break;
+        }
+    }
+    if (!match) {
+        spin_unlock_irqrestore(&s_class_lock, flags);
+        return 0;
+    }
+    if (owned)
+        *owned = true;
+    bool ready = s_devfs_ready;
+    bool already_pub = match->node.published;
+    spin_unlock_irqrestore(&s_class_lock, flags);
+
+    if (!ready || already_pub)
+        return 0;
+    return publish_slot(match);
 }
 
 struct class_count_ctx {

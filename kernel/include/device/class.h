@@ -57,6 +57,7 @@ bool device_class_snapshot_node(const struct device *dev, char *devfs_path, size
 /* Mark devfs ready and publish all pending class nodes (idempotent).
  * Returns the number of newly published nodes (>=0) or negative errno. */
 int  device_class_publish_all(void);
+int  device_class_publish_block_node(const struct block_device *bdev, bool *owned);
 void device_class_set_devfs_ready(bool ready);
 bool device_class_devfs_is_ready(void);
 

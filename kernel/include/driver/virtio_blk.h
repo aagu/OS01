@@ -18,4 +18,9 @@
  * exposes no virtio-blk); negative on mapping/probe failure. */
 int virtio_blk_init(void);
 
+#ifdef OS01_HOST_TEST
+void virtio_blk_reset_for_test(void);
+int  virtio_blk_subsys_register(void);
+#endif
+
 #endif /* _DRIVER_VIRTIO_BLK_H */

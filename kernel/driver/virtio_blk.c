@@ -17,6 +17,9 @@
 #include <arch/cpu.h>          // arch_cpu_pause
 #include <arch/spinlock.h>
 #include <block/blockdev.h>
+#include <bus/virtio/virtio.h>
+#include <device/class.h>
+#include <device/device.h>
 #include <memory/pmm.h>
 #include <memory/memory.h>     // Phy_To_Virt, Virt_To_Phy, PAGE_*
 #include <subsys/subsys.h>
@@ -52,8 +55,26 @@ struct virtio_blk_dev {
 };
 
 #define VIRTIO_BLK_MAX_DEVS 4
+#define VIRTIO_BLK_RESET_SPIN_LIMIT 100000u
+
+struct virtio_blk_udm_slot {
+    struct virtio_device   vdev;
+    struct virtio_blk_dev *blk;
+    block_device_t        *bdev;
+    char                   dev_name[8];
+    bool                   in_use;
+    bool                   bound;
+    bool                   quarantined;
+    uint32_t               seq;
+    int                    last_probe_rc;
+};
+
 static struct virtio_blk_dev *s_devs[VIRTIO_BLK_MAX_DEVS];
 static uint32_t s_dev_count;
+static struct virtio_blk_udm_slot s_udm_slots[VIRTIO_BLK_MAX_DEVS];
+static uint32_t s_slot_seq;
+static bool s_blk_initialized;
+static bool s_blk_drv_registered;
 
 // Allocate one zeroed 4 KiB page; returns the VA and records the PA.
 static void *alloc_ring_page(uint64_t *pa_out)
@@ -266,6 +287,284 @@ static int virtio_blk_setup_queue_legacy(struct virtio_blk_dev *d)
     return 0;
 }
 
+static uint64_t virtio_blk_mmio_get_features(struct virtio_device *vdev)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d) return 0;
+    virtio_mmio_write32(&d->mmio, VMMIO_DEVICE_FEATURES_SEL, 0);
+    uint64_t lo = virtio_mmio_read32(&d->mmio, VMMIO_DEVICE_FEATURES);
+    virtio_mmio_write32(&d->mmio, VMMIO_DEVICE_FEATURES_SEL, 1);
+    uint64_t hi = virtio_mmio_read32(&d->mmio, VMMIO_DEVICE_FEATURES);
+    return lo | (hi << 32);
+}
+
+static int virtio_blk_mmio_finalize_features(struct virtio_device *vdev, uint64_t features)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d) return -EINVAL;
+    virtio_mmio_write32(&d->mmio, VMMIO_DRIVER_FEATURES_SEL, 0);
+    virtio_mmio_write32(&d->mmio, VMMIO_DRIVER_FEATURES, (uint32_t)(features & 0xFFFFFFFFu));
+    if (d->mmio.version >= 2) {
+        virtio_mmio_write32(&d->mmio, VMMIO_DRIVER_FEATURES_SEL, 1);
+        virtio_mmio_write32(&d->mmio, VMMIO_DRIVER_FEATURES, (uint32_t)(features >> 32));
+        virtio_mmio_write_status(&d->mmio,
+            virtio_mmio_read_status(&d->mmio) | VIRTIO_S_FEATURES_OK);
+        if (!(virtio_mmio_read_status(&d->mmio) & VIRTIO_S_FEATURES_OK))
+            return -ENODEV;
+    }
+    return 0;
+}
+
+static uint8_t virtio_blk_mmio_get_status(struct virtio_device *vdev)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d) return 0;
+    return (uint8_t)virtio_mmio_read_status(&d->mmio);
+}
+
+static void virtio_blk_mmio_set_status(struct virtio_device *vdev, uint8_t status)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d) return;
+    virtio_mmio_write_status(&d->mmio, status);
+}
+
+static void virtio_blk_mmio_reset(struct virtio_device *vdev)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d) return;
+    virtio_mmio_write_status(&d->mmio, 0);
+}
+
+static int virtio_blk_mmio_read_config(struct virtio_device *vdev, uint32_t offset,
+                                       void *buf, size_t len)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d || !d->mmio.regs || !buf) return -EINVAL;
+    const volatile uint8_t *cfg =
+        (const volatile uint8_t *)d->mmio.regs + VMMIO_CONFIG + offset;
+    uint8_t *dst = (uint8_t *)buf;
+    for (size_t i = 0; i < len; i++)
+        dst[i] = cfg[i];
+    return 0;
+}
+
+static int virtio_blk_mmio_write_config(struct virtio_device *vdev, uint32_t offset,
+                                        const void *buf, size_t len)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d || !d->mmio.regs || !buf) return -EINVAL;
+    volatile uint8_t *cfg =
+        (volatile uint8_t *)d->mmio.regs + VMMIO_CONFIG + offset;
+    const uint8_t *src = (const uint8_t *)buf;
+    for (size_t i = 0; i < len; i++)
+        cfg[i] = src[i];
+    return 0;
+}
+
+static int virtio_blk_mmio_notify_queue(struct virtio_device *vdev, uint16_t queue_index)
+{
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (!d) return -EINVAL;
+    virtio_mmio_queue_notify(&d->mmio, queue_index);
+    return 0;
+}
+
+static const struct virtio_transport_ops s_virtio_mmio_transport_ops = {
+    .get_features      = virtio_blk_mmio_get_features,
+    .finalize_features = virtio_blk_mmio_finalize_features,
+    .get_status        = virtio_blk_mmio_get_status,
+    .set_status        = virtio_blk_mmio_set_status,
+    .reset             = virtio_blk_mmio_reset,
+    .read_config       = virtio_blk_mmio_read_config,
+    .write_config      = virtio_blk_mmio_write_config,
+    .notify_queue      = virtio_blk_mmio_notify_queue,
+};
+
+static struct virtio_blk_udm_slot *find_udm_slot(struct virtio_device *vdev)
+{
+    for (uint32_t i = 0; i < VIRTIO_BLK_MAX_DEVS; i++) {
+        if (s_udm_slots[i].in_use && &s_udm_slots[i].vdev == vdev)
+            return &s_udm_slots[i];
+    }
+    return NULL;
+}
+
+static int bounded_transport_reset(struct virtio_device *vdev)
+{
+    if (!vdev || !vdev->transport || !vdev->transport->reset)
+        return -ENODEV;
+    vdev->transport->reset(vdev);
+    if (!vdev->transport->get_status)
+        return 0;
+    for (uint32_t i = 0; i < VIRTIO_BLK_RESET_SPIN_LIMIT; i++) {
+        if (vdev->transport->get_status(vdev) == 0)
+            return 0;
+        arch_cpu_pause();
+    }
+    return -ETIMEDOUT;
+}
+
+static void free_blk_dma_pages(struct virtio_blk_dev *d)
+{
+    if (!d) return;
+    if (d->hdr_pa) {
+        free_4k_page(d->hdr_pa);
+        d->hdr_pa = 0;
+        d->hdr = NULL;
+    }
+    if (d->status_pa) {
+        free_4k_page(d->status_pa);
+        d->status_pa = 0;
+        d->status = NULL;
+    }
+    virtio_mmio_ring_free(&d->ring);
+}
+
+static int virtio_blk_udm_probe(struct virtio_device *vdev)
+{
+    if (!vdev) return -EINVAL;
+    struct virtio_blk_udm_slot *slot = find_udm_slot(vdev);
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    int rc = 0;
+
+    if (d) {
+        uint32_t version = d->mmio.version;
+        rc = (version == 1) ? virtio_blk_setup_queue_legacy(d)
+                            : virtio_blk_setup_queue(d);
+        if (rc != 0) {
+            log_err("virtio-blk: %lx queue setup failed (%d)\n",
+                    (unsigned long)d->mmio.base, rc);
+            if (slot) slot->last_probe_rc = rc;
+            return rc;
+        }
+        virtio_mmio_set_driver_ok(&d->mmio);
+        d->ready = true;
+    }
+
+    if (s_dev_count >= VIRTIO_BLK_MAX_DEVS) {
+        if (slot) slot->last_probe_rc = -ENOSPC;
+        return -ENOSPC;
+    }
+
+    uint64_t capacity = 0;
+    if (vdev->transport && vdev->transport->read_config) {
+        (void)vdev->transport->read_config(vdev, 0, &capacity, sizeof(capacity));
+    }
+
+    static char dev_name[VIRTIO_BLK_MAX_DEVS][8];
+    uint32_t idx = s_dev_count;
+    dev_name[idx][0] = 'h';
+    dev_name[idx][1] = 'd';
+    dev_name[idx][2] = (char)('a' + idx);
+    dev_name[idx][3] = '\0';
+
+    struct block_device_desc desc = {
+        .name         = dev_name[idx],
+        .sector_count = capacity,
+        .sector_size  = VIRTIO_BLK_SECTOR,
+        .ops          = &virtio_blk_ops,
+        .private_data = d,
+        .parent       = NULL,
+        .kind         = BLOCK_DISK,
+    };
+
+    block_device_t *bdev = NULL;
+    rc = block_device_register(&desc, &bdev);
+    if (rc != 0) {
+        log_err("virtio-blk: register %s failed (%d)\n", desc.name, rc);
+        if (d) d->ready = false;
+        if (bounded_transport_reset(vdev) != 0) {
+            /* Reset confirmation failed: quarantine DMA pages and mark unsafe */
+            if (slot) {
+                slot->quarantined = true;
+                slot->last_probe_rc = DEVICE_UNSAFE;
+            }
+            vdev->dev.quarantined = true;
+            vdev->dev.state = DEV_FAILED;
+            vdev->dev.last_error = DEVICE_UNSAFE;
+            return DEVICE_UNSAFE;
+        }
+        if (d) {
+            free_blk_dma_pages(d);
+        }
+        if (slot) slot->last_probe_rc = rc;
+        return rc;
+    }
+
+    struct device_class_node cnode;
+    memset(&cnode, 0, sizeof(cnode));
+    cnode.kind = DEV_NODE_BLKDEV;
+    strncpy(cnode.devfs_path, dev_name[idx], sizeof(cnode.devfs_path) - 1);
+    cnode.blk_dev = bdev;
+    (void)device_class_bind_node(&vdev->dev, DEVICE_CLASS_BLOCK, &cnode);
+
+    s_devs[s_dev_count++] = d;
+    if (slot) {
+        slot->bdev = bdev;
+        slot->bound = true;
+        slot->last_probe_rc = 0;
+        strncpy(slot->dev_name, dev_name[idx], sizeof(slot->dev_name) - 1);
+    }
+    if (d) {
+        log_info("virtio-blk: %s @ %lx sectors=%lu\n",
+                 dev_name[idx], (unsigned long)d->mmio.base,
+                 (unsigned long)capacity);
+    }
+    return 0;
+}
+
+static void virtio_blk_udm_remove(struct virtio_device *vdev)
+{
+    if (!vdev) return;
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (d) {
+        d->ready = false;
+        if (bounded_transport_reset(vdev) == 0) {
+            free_blk_dma_pages(d);
+        } else {
+            vdev->dev.quarantined = true;
+            vdev->dev.state = DEV_FAILED;
+        }
+    }
+}
+
+static const uint32_t s_virtio_blk_ids[] = { VIRTIO_DEV_BLK };
+
+static struct virtio_driver s_virtio_blk_udm_driver = {
+    .driver = {
+        .name = "virtio-blk",
+    },
+    .id_table = s_virtio_blk_ids,
+    .id_count = 1,
+    .probe    = virtio_blk_udm_probe,
+    .remove   = virtio_blk_udm_remove,
+};
+
+static struct virtio_blk_udm_slot *claim_udm_slot(void)
+{
+    for (uint32_t i = 0; i < VIRTIO_BLK_MAX_DEVS; i++) {
+        if (!s_udm_slots[i].in_use)
+            return &s_udm_slots[i];
+    }
+    /* Reclaim the earliest non-quarantined failed slot */
+    struct virtio_blk_udm_slot *best = NULL;
+    for (uint32_t i = 0; i < VIRTIO_BLK_MAX_DEVS; i++) {
+        if (s_udm_slots[i].in_use && !s_udm_slots[i].bound && !s_udm_slots[i].quarantined) {
+            if (!best || s_udm_slots[i].seq < best->seq)
+                best = &s_udm_slots[i];
+        }
+    }
+    if (best) {
+        if (best->blk) {
+            free(best->blk);
+            best->blk = NULL;
+        }
+        memset(best, 0, sizeof(*best));
+    }
+    return best;
+}
+
 static int virtio_blk_probe_slot(uint64_t base, uint32_t irq)
 {
     if (s_dev_count >= VIRTIO_BLK_MAX_DEVS) return 0;
@@ -281,7 +580,7 @@ static int virtio_blk_probe_slot(uint64_t base, uint32_t irq)
     if (!virtio_mmio_probe(&d->mmio, base, 2 /* block */)) {
         if (d->mmio.regs &&
             virtio_mmio_read32(&d->mmio, VMMIO_MAGIC) == VIRTIO_MMIO_MAGIC_VALUE) {
-            debug_vfs("virtio-blk: slot %lx version=%u devid=%u — skipped\n",
+            log_debug("[vfs] virtio-blk: slot %lx version=%u devid=%u — skipped\n",
                       (unsigned long)base, d->mmio.version, d->mmio.device_id);
         }
         free(d);
@@ -289,7 +588,7 @@ static int virtio_blk_probe_slot(uint64_t base, uint32_t irq)
     }
     uint32_t version = d->mmio.version;
     if (version != 1 && version != 2) {
-        debug_vfs("virtio-blk: slot %lx version=%u devid=%u — skipped\n",
+        log_debug("[vfs] virtio-blk: slot %lx version=%u devid=%u — skipped\n",
                   (unsigned long)base, version, d->mmio.device_id);
         free(d);
         return 0;
@@ -331,57 +630,64 @@ static int virtio_blk_probe_slot(uint64_t base, uint32_t irq)
         }
     }
 
-    int rc = (version == 1) ? virtio_blk_setup_queue_legacy(d)
-                            : virtio_blk_setup_queue(d);
-    if (rc != 0) {
-        log_err("virtio-blk: %lx queue setup failed (%d)\n",
-                (unsigned long)base, rc);
+    struct virtio_blk_udm_slot *slot = claim_udm_slot();
+    if (!slot) {
         free(d);
-        return rc;
+        return 0;
     }
 
-    virtio_mmio_set_driver_ok(&d->mmio);
-    d->ready = true;
+    uint32_t slot_idx = (uint32_t)(slot - s_udm_slots);
+    memset(slot, 0, sizeof(*slot));
+    slot->in_use = true;
+    slot->seq = ++s_slot_seq;
+    slot->blk = d;
 
-    uint64_t capacity = vring_load64((const volatile void *)
-        ((const volatile uint8_t *)d->mmio.regs + VMMIO_CONFIG));
-
-    static char dev_name[VIRTIO_BLK_MAX_DEVS][8];
-    dev_name[s_dev_count][0] = 'h';
-    dev_name[s_dev_count][1] = 'd';
-    dev_name[s_dev_count][2] = (char)('a' + s_dev_count);
-    dev_name[s_dev_count][3] = '\0';
-
-    struct block_device_desc desc = {
-        .name         = dev_name[s_dev_count],
-        .sector_count = capacity,
-        .sector_size  = VIRTIO_BLK_SECTOR,
-        .ops          = &virtio_blk_ops,
-        .private_data = d,
-        .parent       = NULL,
-        .kind         = BLOCK_DISK,
-    };
-
-    block_device_t *bdev = NULL;
-    rc = block_device_register(&desc, &bdev);
-    if (rc != 0) {
-        log_err("virtio-blk: register %s failed (%d)\n", desc.name, rc);
-        d->ready = false;
-        free(d);
-        return rc;
+    char vname[16] = "virtio_blk0";
+    vname[10] = (char)('0' + slot_idx);
+    device_init(&slot->vdev.dev, vname, NULL);
+    struct resource r_mem = resource_mmio(base, 0x200u, 0, "mmio");
+    (void)device_add_resource(&slot->vdev.dev, &r_mem);
+    if (irq != 0) {
+        struct resource r_irq = resource_irq(irq, 0, "irq");
+        (void)device_add_resource(&slot->vdev.dev, &r_irq);
     }
-    s_devs[s_dev_count++] = d;
-    log_info("virtio-blk: %s @ %lx sectors=%lu irq=%u\n",
-             dev_name[s_dev_count - 1], (unsigned long)d->mmio.base,
-             (unsigned long)capacity, irq);
+    slot->vdev.device_id = VIRTIO_DEV_BLK;
+    slot->vdev.vendor_id = virtio_mmio_read32(&d->mmio, 0x00cu);
+    slot->vdev.transport = &s_virtio_mmio_transport_ops;
+    slot->vdev.transport_priv = d;
+
+    int reg_rc = virtio_device_register(&slot->vdev);
+    if (reg_rc == 0) {
+        int bind_rc = bus_bind_all(virtio_bus_type_get());
+        if (bind_rc != 0)
+            reg_rc = bind_rc;
+    }
+    if (!slot->bound) {
+        int prc = slot->last_probe_rc ? slot->last_probe_rc : reg_rc;
+        if (!slot->quarantined) {
+            virtio_device_unregister(&slot->vdev);
+            free(d);
+            slot->blk = NULL;
+            slot->in_use = false;
+        }
+        if (prc == -ENOMEM || prc == DEVICE_UNSAFE)
+            return prc;
+        return 0;
+    }
     return 0;
 }
 
 int virtio_blk_init(void)
 {
-    static bool initialized;
-    if (initialized) return 0;
-    initialized = true;
+    if (s_blk_initialized) return 0;
+    s_blk_initialized = true;
+
+    if (!s_blk_drv_registered) {
+        int drc = virtio_register_driver(&s_virtio_blk_udm_driver);
+        if (drc != 0 && drc != -EEXIST)
+            return drc;
+        s_blk_drv_registered = true;
+    }
 
     uint32_t n = arch_virtio_mmio_slot_count();
     if (n == 0)
@@ -400,24 +706,44 @@ int virtio_blk_init(void)
         if (arch_virtio_mmio_slot_get(i, &slot) != 0)
             break;
         int prc = virtio_blk_probe_slot(slot.base, slot.irq);
-        if (prc < 0) return prc;
+        if (prc != 0) return prc;
     }
     if (s_dev_count == 0)
         log_warn("virtio-blk: no block device found in %u MMIO slots\n", n);
     return 0;
 }
 
+#ifdef OS01_HOST_TEST
+void virtio_blk_reset_for_test(void)
+{
+    for (uint32_t i = 0; i < VIRTIO_BLK_MAX_DEVS; i++) {
+        if (s_udm_slots[i].blk) {
+            free(s_udm_slots[i].blk);
+            s_udm_slots[i].blk = NULL;
+        }
+    }
+    memset(s_udm_slots, 0, sizeof(s_udm_slots));
+    memset(s_devs, 0, sizeof(s_devs));
+    s_dev_count = 0;
+    s_slot_seq = 0;
+    s_blk_initialized = false;
+    s_blk_drv_registered = false;
+}
+#endif
+
 // ── Subsys registration (SUBSYS_PHASE_STORAGE) ───────────────────────────
-#ifndef OS01_HOST_TEST
 static int virtio_blk_subsys_init(void)
 {
     return virtio_blk_init();
 }
 
-static int virtio_blk_subsys_register(void)
+int virtio_blk_subsys_register(void)
 {
-    return register_subsys("virtio-blk", virtio_blk_subsys_init,
-                           SUBSYS_PHASE_STORAGE, 0 /* non-OPTIONAL */);
+    static const char *const deps[] = { "device-boot" };
+    return register_subsys_deps("virtio-blk", virtio_blk_subsys_init,
+                                SUBSYS_PHASE_STORAGE, 0 /* non-OPTIONAL */,
+                                deps, 1);
 }
+#ifndef OS01_HOST_TEST
 SUBSYS_INITCALL(virtio_blk_subsys_register);
 #endif

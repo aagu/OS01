@@ -54,6 +54,25 @@ static void set_root_diag(enum root_diag_stage stage,
 // devfs_register_blkdev() calls are valid.
 //
 // MUST run before any vfs_mount() and before any devfs_register_*() call.
+__attribute__((weak)) void device_class_set_devfs_ready(bool ready)
+{
+    (void)ready;
+}
+
+__attribute__((weak)) int device_class_publish_all(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) int device_class_publish_block_node(
+    const struct block_device *bdev, bool *owned)
+{
+    (void)bdev;
+    if (owned)
+        *owned = false;
+    return 0;
+}
+
 int fs_boot_prepare(void)
 {
     vfs_init();
@@ -62,6 +81,7 @@ int fs_boot_prepare(void)
         log_err("fs_boot_prepare: devfs_init failed (%d)\n", ret);
         return ret;
     }
+    device_class_set_devfs_ready(true);
     return 0;
 }
 
@@ -83,12 +103,17 @@ static void register_block_devices(void)
     for (int i = 0; i < n; i++) {
         block_device_t *dev = block_device_get(i);
         if (!dev) continue;
-        int ret = devfs_register_blkdev(dev->name, dev);
+        bool owned = false;
+        int ret = device_class_publish_block_node(dev, &owned);
+        if (!owned) {
+            ret = devfs_register_blkdev(dev->name, dev);
+        }
         if (ret != 0 && ret != -EEXIST) {
             log_err("boot: failed to register blkdev '%s' in devfs (%d)\n",
                     dev->name, ret);
         }
     }
+    (void)device_class_publish_all();
 }
 
 // Scan the GPT on the first block device, then mount the dual-partition
