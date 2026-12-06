@@ -52,6 +52,7 @@ const char *device_class_name(enum device_class_id id);
 int  device_class_bind_node(struct device *dev, enum device_class_id id,
                             const struct device_class_node *node);
 const struct device_class_node *device_class_get_node(const struct device *dev);
+bool device_class_snapshot_node(const struct device *dev, char *devfs_path, size_t path_cap);
 
 /* Mark devfs ready and publish all pending class nodes (idempotent).
  * Returns the number of newly published nodes (>=0) or negative errno. */

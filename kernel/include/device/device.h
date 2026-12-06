@@ -155,6 +155,36 @@ int bus_bind_all(struct bus_type *bus);
 uint64_t     device_registry_lock_irqsave(void);
 void         device_registry_unlock_irqrestore(uint64_t flags);
 unsigned int device_registry_roots_locked(struct device **out, unsigned int max_out);
+
+/* Plain-value device tree snapshot copied atomically under registry lock */
+struct device_snapshot_entry {
+    uint64_t                id;
+    uint64_t                parent_id;
+    char                    name[64];
+    char                    bus_name[32];
+    char                    class_name[16];
+    char                    driver_name[32];
+    enum device_state       state;
+    enum device_power_state pm_state;
+    int                     last_error;
+    uint32_t                refcount;
+    uint32_t                active_users;
+    bool                    removing;
+    bool                    quarantined;
+    struct resource         resources[DEVICE_MAX_RESOURCES];
+    uint32_t                num_resources;
+    bool                    has_devfs;
+    char                    devfs_path[64];
+};
+
+struct device_snapshot {
+    unsigned int                 bus_count;
+    unsigned int                 device_count;
+    unsigned int                 pci_omitted;
+    struct device_snapshot_entry entries[DEVICE_MAX_DEVICES];
+};
+
+int device_snapshot_copy(struct device_snapshot *out);
 void bus_tally_generic(struct bus_type *bus,
                        unsigned int *total,
                        unsigned int *bound,

@@ -1091,6 +1091,71 @@ static TEST_FUNC(test_status_vm_rss_format_and_snapshot)
     fixture_task_list_reset();
 }
 
+static int s_mock_dev_gen = 1;
+size_t device_inspect_format(char *buf, size_t bufsz)
+{
+    if (!buf || bufsz == 0) return 0;
+    size_t pos = 0;
+    int n = snprintf(buf, bufsz, "Version: 1\nsummary gen=%d\n", s_mock_dev_gen);
+    if (n > 0) pos = (size_t)n;
+    for (int i = 0; i < 80 && pos + 80 < bufsz; i++) {
+        n = snprintf(buf + pos, bufsz - pos,
+                     "dev id=%d name=dev%02d bus=platform class=none state=bound err=0\n",
+                     i + 1, i);
+        if (n > 0) pos += (size_t)n;
+    }
+    return pos;
+}
+
+static TEST_FUNC(test_devices_snapshot_segmented_and_oom)
+{
+    test_setup();
+    s_mock_dev_gen = 1;
+
+    struct file f;
+    struct vfs_node node;
+    memset(&node, 0, sizeof(node));
+    memset(&f, 0, sizeof(f));
+    node.fs_data = PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
+    f.node = &node;
+
+    /* OOM on open must leave kmalloc_balance unchanged */
+    kmalloc_fail_after = 0;
+    long bal = kmalloc_balance;
+    assert_eq(-ENOMEM, procfs_open_file(&f));
+    assert_eq(bal, kmalloc_balance);
+    assert_null(f.fs_private);
+    kmalloc_fail_after = -1;
+
+    /* Normal open + segmented reads (>4096 bytes) while generation mutates */
+    assert_eq(0, procfs_open_file(&f));
+    s_mock_dev_gen = 2; /* Concurrent mutation must not affect open fd */
+    static char full[16384];
+    int64_t total = 0;
+    for (;;) {
+        int64_t r = procfs_read_file(&f, (uint64_t)total, 64, full + total);
+        assert_true(r >= 0);
+        if (r <= 0) break;
+        total += r;
+        assert_true(total < (int64_t)sizeof(full));
+    }
+    full[total] = '\0';
+    assert_true(total > 4096);
+    assert_true(strstr(full, "Version: 1\nsummary gen=1\n") != NULL);
+    assert_true(strstr(full, "name=dev79 ") != NULL);
+    procfs_release_file(&f);
+
+    /* New open sees new generation */
+    assert_eq(0, procfs_open_file(&f));
+    char hdr[64];
+    int64_t hr = procfs_read_file(&f, 0, sizeof(hdr) - 1, hdr);
+    assert_true(hr > 0);
+    hdr[hr] = '\0';
+    assert_true(strstr(hdr, "summary gen=2\n") != NULL);
+    procfs_release_file(&f);
+    assert_eq(bal, kmalloc_balance);
+}
+
 static TEST_FUNC(test_malloc_balance_zero)
 {
     test_setup();
@@ -1116,6 +1181,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_stat_thermal_meminfo_open_paths),
     TEST_ENTRY(test_readdir_zombie_and_concurrent_delete),
     TEST_ENTRY(test_maps_per_open_snapshot_and_eagain),
+    TEST_ENTRY(test_devices_snapshot_segmented_and_oom),
     TEST_ENTRY(test_malloc_balance_zero),
 TEST_LIST_END
 

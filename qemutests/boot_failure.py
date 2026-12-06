@@ -102,6 +102,10 @@ _FATAL_RE = re.compile(
     r"^\[boot-3\] FATAL stage=(\S+) component=(\S+) rc=(-?\d+) phase=(-?\d+) cpu=(-?\d+)$",
     re.MULTILINE,
 )
+_ROOT_DIAG_RE = re.compile(
+    r"^\[boot-3\] root_diag stage=(\S+) source=(\S+) candidates=(\d+) disk=(\S+) part=(\S+) err=(-?\d+)$",
+    re.MULTILINE,
+)
 _WARN_RE = re.compile(
     r"^\[boot-3\] WARN stage=(\S+) component=(\S+) rc=(-?\d+) phase=(-?\d+) cpu=(-?\d+)$",
     re.MULTILINE,
@@ -221,6 +225,14 @@ def check_evidence(text: str, case: str, cpus: int) -> tuple[bool, list[str]]:
                 errors.append(f"FATAL phase={phase} != {spec['phase']}")
             if cpu != spec["cpu"]:
                 errors.append(f"FATAL cpu={cpu} != {spec['cpu']}")
+            if case == CASE_ROOT:
+                rds = list(_ROOT_DIAG_RE.finditer(text[m.end():]))
+                if len(rds) != 1:
+                    errors.append(f"root_diag lines after FATAL: {len(rds)} (want 1)")
+                else:
+                    rd = rds[0]
+                    if rd.group(1) != "root_match" or int(rd.group(6)) != spec["rc"]:
+                        errors.append(f"root_diag mismatch: {rd.group(0)!r}")
 
         if warns:
             errors.append(f"WARN lines in fatal case: {len(warns)}")

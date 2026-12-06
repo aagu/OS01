@@ -229,6 +229,28 @@ const struct device_class_node *device_class_get_node(const struct device *dev)
     return res;
 }
 
+bool device_class_snapshot_node(const struct device *dev, char *devfs_path, size_t path_cap)
+{
+    if (devfs_path && path_cap > 0)
+        devfs_path[0] = '\0';
+    if (!dev)
+        return false;
+    uint64_t flags = spin_lock_irqsave(&s_class_lock);
+    struct class_node_slot *slot = find_slot(dev);
+    bool published = false;
+    if (slot && slot->in_use && slot->node.published) {
+        published = true;
+        if (devfs_path && path_cap > 0) {
+            size_t i = 0;
+            for (; i + 1 < path_cap && slot->node.devfs_path[i] != '\0'; i++)
+                devfs_path[i] = slot->node.devfs_path[i];
+            devfs_path[i] = '\0';
+        }
+    }
+    spin_unlock_irqrestore(&s_class_lock, flags);
+    return published;
+}
+
 void device_class_set_devfs_ready(bool ready)
 {
     uint64_t flags = spin_lock_irqsave(&s_class_lock);

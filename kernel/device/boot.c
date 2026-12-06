@@ -8,6 +8,7 @@
 #include <arch/features.h>
 #include <device/boot.h>
 #include <device/device.h>
+#include <device/inspect.h>
 #include <block/blockdev.h>
 #include <bus/pci/pci.h>
 #if OS01_HAS_NET
@@ -15,6 +16,7 @@
 #include <net/device.h>
 #endif
 #include <core/panic.h>
+#include <log/log.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <string.h>
@@ -30,6 +32,14 @@ extern int pci_bus_init(void) __attribute__((weak));
 extern int platform_bus_init(void) __attribute__((weak));
 extern int usb_bus_init(void) __attribute__((weak));
 extern int virtio_bus_init(void) __attribute__((weak));
+extern void device_inspect_set_root_diag(enum root_diag_stage stage,
+                                         const char *source,
+                                         unsigned int candidates,
+                                         const char *selected_disk,
+                                         const char *selected_part,
+                                         int last_error) __attribute__((weak));
+extern size_t device_inspect_format_root_diag(char *buf, size_t cap,
+                                              int64_t fatal_rc) __attribute__((weak));
 
 #ifdef OS01_HOST_TEST
 void device_boot_reset_for_test(void)
@@ -47,6 +57,12 @@ void device_fail_unsafe(struct device *dev, const char *reason)
     if (dev) {
         dev->state = DEV_FAILED;
         dev->last_error = DEVICE_UNSAFE;
+    }
+    if (device_inspect_format_root_diag) {
+        char diag[192];
+        if (device_inspect_format_root_diag(diag, sizeof(diag), (int64_t)DEVICE_UNSAFE) > 0) {
+            log_err("[boot-3] %s\n", diag);
+        }
     }
     kpanic("device: unsafe failure: %s\n", reason ? reason : "unspecified");
 }
@@ -117,6 +133,9 @@ int device_boot_init(void)
     }
 
     /* 3. Orchestrate every registered bus: enumerate -> bind -> tally */
+    if (device_inspect_set_root_diag) {
+        device_inspect_set_root_diag(ROOT_DIAG_BUS_ENUM, "none", 0u, NULL, NULL, 0);
+    }
     unsigned int n_buses = bus_count();
     for (unsigned int b = 0; b < n_buses; b++) {
         struct bus_type *bus = bus_get(b);

@@ -18,7 +18,28 @@
 #include <fs/procfs.h>
 #include <block/blockdev.h>
 #include <core/boot_failure.h>
+#include <device/inspect.h>
 #include <selftest/boot_failure_fixture.h>
+
+extern void device_inspect_set_root_diag(enum root_diag_stage stage,
+                                         const char *source,
+                                         unsigned int candidates,
+                                         const char *selected_disk,
+                                         const char *selected_part,
+                                         int last_error) __attribute__((weak));
+
+static void set_root_diag(enum root_diag_stage stage,
+                          const char *source,
+                          unsigned int candidates,
+                          const char *selected_disk,
+                          const char *selected_part,
+                          int last_error)
+{
+    if (device_inspect_set_root_diag) {
+        device_inspect_set_root_diag(stage, source, candidates,
+                                     selected_disk, selected_part, last_error);
+    }
+}
 #include <log/log.h>          // log_* for GPT/ext2/FAT32 fallback logs
 #include <core/panic.h>
 #include <memory/slab.h>
@@ -89,13 +110,31 @@ static block_device_t *find_first_disk(void)
 
 static int mount_partitioned_disk(void)
 {
+    unsigned int disk_count = 0u;
+    int total = block_device_count();
+    for (int i = 0; i < total; i++) {
+        block_device_t *d = block_device_get(i);
+        if (d && d->kind == BLOCK_DISK)
+            disk_count++;
+    }
+
     block_device_t *disk = find_first_disk();
-    if (!disk) return -ENODEV;
+    if (!disk) {
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, NULL, NULL, -ENODEV);
+        return -ENODEV;
+    }
+    set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, NULL, 0);
 
     gpt_info_t *gpt = gpt_scan(disk);
     if (!gpt) {
         // Fallback: old single-FAT32 layout (whole disk is FAT32).
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, disk->name, 0);
         int rc = vfs_mount_fs("vfat", "/", disk, NULL);
+        if (rc != 0) {
+            set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, disk->name, rc);
+        } else {
+            set_root_diag(ROOT_DIAG_MOUNTED, "first-disk", disk_count, disk->name, disk->name, 0);
+        }
         return rc;
     }
 
@@ -104,11 +143,16 @@ static int mount_partitioned_disk(void)
     //   gpt->partitions[1] = hda2 (ext2)      → /
     if (gpt->count < 2) {
         kfree(gpt);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, NULL, -EINVAL);
         return -EINVAL;
     }
 
+    const char *part_name = gpt->partitions[1].dev ? gpt->partitions[1].dev->name : NULL;
+    set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, part_name, 0);
+
     if (boot3_test_fail_site("root")) {
         kfree(gpt);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, part_name, -EIO);
         return -EIO;
     }
 
@@ -116,8 +160,11 @@ static int mount_partitioned_disk(void)
     if (rc != 0) {
         log_err("EXT2: mount failed — / not available\n");
         kfree(gpt);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, "first-disk", disk_count, disk->name, part_name, rc);
         return rc;
     }
+
+    set_root_diag(ROOT_DIAG_MOUNTED, "first-disk", disk_count, disk->name, part_name, 0);
 
     int boot_rc = vfs_mount_fs("vfat", "/boot", gpt->partitions[0].dev, NULL);
     if (boot_rc != 0) {
@@ -140,15 +187,20 @@ static const uint8_t k_linux_type_guid[16] = {
 };
 
 static int mount_disk_by_guid(const struct boot_context *bootctx,
-                              uint32_t required_source_id)
+                              uint32_t required_source_id,
+                              const char *diag_source)
 {
     int total = block_device_count();
-    if (total <= 0)
+    if (total <= 0) {
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, 0u, NULL, NULL, -ENODEV);
         return -ENODEV;
+    }
 
     block_device_t **disks = kmalloc((size_t)total * sizeof(block_device_t *));
-    if (!disks)
+    if (!disks) {
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, 0u, NULL, NULL, -ENOMEM);
         return -ENOMEM;
+    }
 
     int disk_count = 0;
     for (int i = 0; i < total; i++) {
@@ -160,8 +212,10 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
             disks[disk_count++] = dev;
         }
     }
+    set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count, NULL, NULL, 0);
     if (disk_count == 0) {
         kfree(disks);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, 0u, NULL, NULL, -ENODEV);
         return -ENODEV;
     }
 
@@ -183,6 +237,8 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
                     disks[i]->name, rc);
             gpt_free_table(matched_table);
             kfree(disks);
+            set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                          NULL, NULL, rc);
             return rc;
         }
 
@@ -200,6 +256,8 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
                         gpt_free_table(matched_table);
                     gpt_free_table(t);
                     kfree(disks);
+                    set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                                  NULL, NULL, -EINVAL);
                     return -EINVAL;
                 }
                 matched_disk = disks[i];
@@ -214,8 +272,13 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
 
     if (match_count == 0 || !matched_table || !matched_disk) {
         log_err("fs: no disk matched firmware boot ESP GUID\n");
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                      NULL, NULL, -ENOENT);
         return -ENOENT;
     }
+
+    set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                  matched_disk->name, NULL, 0);
 
     uint64_t esp_size = esp_entry.end_lba - esp_entry.start_lba + 1u;
     if (esp_entry.entry_number != bootctx->boot_device.partition_number ||
@@ -279,11 +342,18 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
         log_err("fs: required boot/root partition excluded by %d-slot cap on '%s'\n",
                 GPT_PARTITION_MAX, matched_disk->name);
         kfree(gpt);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                      matched_disk->name, NULL, -ENOSPC);
         return -ENOSPC;
     }
 
+    set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                  matched_disk->name, root_part->dev->name, 0);
+
     if (boot3_test_fail_site("root")) {
         kfree(gpt);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                      matched_disk->name, root_part->dev->name, -EIO);
         return -EIO;
     }
 
@@ -291,8 +361,13 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
     if (rc != 0) {
         log_err("EXT2: mount failed — / not available\n");
         kfree(gpt);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, diag_source, (unsigned int)disk_count,
+                      matched_disk->name, root_part->dev->name, rc);
         return rc;
     }
+
+    set_root_diag(ROOT_DIAG_MOUNTED, diag_source, (unsigned int)disk_count,
+                  matched_disk->name, root_part->dev->name, 0);
 
     int boot_rc = vfs_mount_fs("vfat", "/boot", esp_part->dev, NULL);
     if (boot_rc != 0) {
@@ -316,18 +391,20 @@ static int mount_disk_by_guid(const struct boot_context *bootctx,
 // layout so they run after every disk-mount branch.
 void fs_boot_mounts(const struct boot_context *bootctx)
 {
+    set_root_diag(ROOT_DIAG_BLOCK_REGISTER, "none", 0u, NULL, NULL, 0);
     register_block_devices();
     int root_rc;
     uint32_t boot_profile_id = 0u;
     int prof_rc = arch_boot_disk_profile_id(bootctx, &boot_profile_id);
     if (prof_rc != 0) {
         log_err("fs: invalid boot disk profile handoff (rc=%d)\n", prof_rc);
+        set_root_diag(ROOT_DIAG_ROOT_MATCH, "none", 0u, NULL, NULL, prof_rc);
         boot_failure_stop("fs", "root", prof_rc, -1, -1);
     }
     if (boot_profile_id != 0u) {
-        root_rc = mount_disk_by_guid(bootctx, boot_profile_id);
+        root_rc = mount_disk_by_guid(bootctx, boot_profile_id, "profile-guid");
     } else if (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_BOOT_DEVICE)) {
-        root_rc = mount_disk_by_guid(bootctx, 0u);
+        root_rc = mount_disk_by_guid(bootctx, 0u, "firmware-guid");
     } else {
         log_info("fs: boot device identity absent, using first disk\n");
         root_rc = mount_partitioned_disk();

@@ -79,6 +79,8 @@ def fatal_stream(case: str, cpus: int = 1) -> str:
     if cpus > 1 and case in (bf.CASE_STDIO, bf.CASE_INIT, bf.CASE_CHILD_FDS):
         lines.append(f"[boot-1] complete discovered={cpus} ready={cpus}")
     lines.append(fatal_line(spec["stage"], spec["component"], spec["rc"], spec["phase"], spec["cpu"]))
+    if case == bf.CASE_ROOT:
+        lines.append(f"[boot-3] root_diag stage=root_match source=first-disk candidates=1 disk=hda part=hda2 err={spec['rc']}")
     return "\n".join(lines) + "\n"
 
 
@@ -266,6 +268,18 @@ class CheckEvidenceOptional(unittest.TestCase):
         ok, errs = bf.check_evidence(stream, bf.CASE_OPTIONAL_SUBSYS, 1)
         self.assertFalse(ok)
         self.assertTrue(any("FATAL lines in optional case:" in e for e in errs))
+
+    def test_root_case_rejects_missing_or_mismatched_root_diag(self) -> None:
+        base = fatal_stream(bf.CASE_ROOT)
+        missing = "\n".join(l for l in base.splitlines() if "root_diag" not in l) + "\n"
+        ok, errs = bf.check_evidence(missing, bf.CASE_ROOT, 1)
+        self.assertFalse(ok)
+        self.assertTrue(any("root_diag lines after FATAL" in e for e in errs))
+
+        bad_err = base.replace("err=-5", "err=0")
+        ok, errs = bf.check_evidence(bad_err, bf.CASE_ROOT, 1)
+        self.assertFalse(ok)
+        self.assertTrue(any("root_diag mismatch" in e for e in errs))
 
     def test_optional_subsys_rejects_missing_evidence(self) -> None:
         """Every missing optional-case evidence marker must FAIL the check.

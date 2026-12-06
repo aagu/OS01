@@ -8,10 +8,16 @@
 #include <device/inspect.h>
 #include <device/device.h>
 #include <device/class.h>
+#include <arch/spinlock.h>
 #include <stdio.h>
 #include <string.h>
 
+extern void *kmalloc(size_t size) __attribute__((weak));
+extern size_t kfree(void *ptr) __attribute__((weak));
+
 static struct root_device_diag s_root_diag;
+static spinlock_T s_inspect_fallback_lock = { .lock = 1UL };
+static struct device_snapshot s_inspect_fallback_snap;
 
 static void copy_str(char *dst, size_t dst_sz, const char *src)
 {
@@ -104,110 +110,127 @@ struct fmt_buf {
     char  *buf;
     size_t cap;
     size_t pos;
+    bool   truncated;
 };
 
-static void fb_append(struct fmt_buf *fb, const char *s)
+static bool fb_append_line_exact(struct fmt_buf *fb, unsigned int indent_depth,
+                                 const char *text)
 {
-    if (!s || fb->pos + 1 >= fb->cap)
-        return;
-    while (*s && fb->pos + 1 < fb->cap)
-        fb->buf[fb->pos++] = *s++;
+    static const char trunc_marker[] = "truncated=1\n";
+    size_t reserve = sizeof(trunc_marker) - 1u; /* leave room for truncated=1\n */
+    size_t indent_len = (size_t)indent_depth * 2u;
+    size_t text_len = strlen(text);
+    size_t need = indent_len + text_len + 1u; /* + '\n' */
+
+    if (fb->pos + need + reserve + 1u > fb->cap) {
+        fb->truncated = true;
+        return false;
+    }
+
+    for (unsigned int i = 0; i < indent_depth; i++) {
+        fb->buf[fb->pos++] = ' ';
+        fb->buf[fb->pos++] = ' ';
+    }
+    memcpy(fb->buf + fb->pos, text, text_len);
+    fb->pos += text_len;
+    fb->buf[fb->pos++] = '\n';
     fb->buf[fb->pos] = '\0';
+    return true;
 }
 
-static void fb_indent(struct fmt_buf *fb, unsigned int depth)
+static void fb_append_trunc_marker(struct fmt_buf *fb)
 {
-    for (unsigned int i = 0; i < depth; i++)
-        fb_append(fb, "  ");
+    static const char trunc_marker[] = "truncated=1\n";
+    size_t mlen = sizeof(trunc_marker) - 1u;
+    if (fb->pos + mlen + 1u <= fb->cap) {
+        memcpy(fb->buf + fb->pos, trunc_marker, mlen);
+        fb->pos += mlen;
+        fb->buf[fb->pos] = '\0';
+    }
 }
 
-static void fb_line(struct fmt_buf *fb, const char *line)
+size_t device_inspect_format_root_diag(char *buf, size_t cap, int64_t fatal_rc)
 {
-    fb_append(fb, line);
-    fb_append(fb, "\n");
-}
-
-struct summary_counts {
-    unsigned int bound;
-    unsigned int failed;
-    unsigned int unbound;
-    unsigned int quarantined;
-};
-
-static int tally_dev_cb(struct device *dev, void *ctx)
-{
-    struct summary_counts *sc = (struct summary_counts *)ctx;
-    if (!dev)
+    if (!buf || cap == 0)
         return 0;
-    if (dev->state == DEV_BOUND) sc->bound++;
-    else if (dev->state == DEV_FAILED) sc->failed++;
-    else if (dev->state == DEV_UNBOUND) sc->unbound++;
-    if (dev->quarantined) sc->quarantined++;
-    return 0;
+    int64_t err_val = (fatal_rc != 0) ? fatal_rc : (int64_t)s_root_diag.last_error;
+    int n = snprintf(buf, cap,
+                     "root_diag stage=%s source=%s candidates=%u disk=%s part=%s err=%lld",
+                     root_stage_name(s_root_diag.stage),
+                     s_root_diag.source[0] ? s_root_diag.source : "none",
+                     s_root_diag.candidates,
+                     s_root_diag.selected_disk[0] ? s_root_diag.selected_disk : "none",
+                     s_root_diag.selected_part[0] ? s_root_diag.selected_part : "none",
+                     (long long)err_val);
+    if (n < 0) {
+        buf[0] = '\0';
+        return 0;
+    }
+    size_t len = (size_t)n;
+    if (len >= cap)
+        len = cap - 1u;
+    buf[len] = '\0';
+    return len;
 }
 
-static void format_device_subtree(struct fmt_buf *fb, struct device *dev,
-                                  unsigned int depth)
+static void format_snapshot_subtree(struct fmt_buf *fb,
+                                    const struct device_snapshot *snap,
+                                    unsigned int idx,
+                                    unsigned int depth)
 {
-    if (!dev || depth > 16u || fb->pos + 1 >= fb->cap)
+    if (!snap || idx >= snap->device_count || depth > 16u || fb->truncated)
         return;
 
-    char line[256];
-    const struct device_class_node *cnode = device_class_get_node(dev);
-
-    fb_indent(fb, depth);
+    const struct device_snapshot_entry *e = &snap->entries[idx];
+    char line[320];
     snprintf(line, sizeof(line),
              "dev id=%lu name=%s bus=%s class=%s driver=%s state=%s pm=%s err=%d refs=%u opens=%u%s%s%s%s",
-             (unsigned long)dev->id,
-             dev->name[0] ? dev->name : "(unnamed)",
-             (dev->bus && dev->bus->name) ? dev->bus->name : "none",
-             (dev->dev_class && dev->dev_class->name) ? dev->dev_class->name : "none",
-             (dev->driver && dev->driver->name) ? dev->driver->name : "none",
-             state_name(dev->state),
-             pm_state_name(dev->pm_state),
-             dev->last_error,
-             device_refcount(dev),
-             __atomic_load_n(&dev->active_users, __ATOMIC_ACQUIRE),
-             dev->removing ? " removing" : "",
-             dev->quarantined ? " quarantined" : "",
-             (cnode && cnode->published) ? " devfs=/dev/" : "",
-             (cnode && cnode->published) ? cnode->devfs_path : "");
-    fb_line(fb, line);
+             (unsigned long)e->id,
+             e->name[0] ? e->name : "(unnamed)",
+             e->bus_name[0] ? e->bus_name : "none",
+             e->class_name[0] ? e->class_name : "none",
+             e->driver_name[0] ? e->driver_name : "none",
+             state_name(e->state),
+             pm_state_name(e->pm_state),
+             e->last_error,
+             e->refcount,
+             e->active_users,
+             e->removing ? " removing" : "",
+             e->quarantined ? " quarantined" : "",
+             e->has_devfs ? " devfs=/dev/" : "",
+             e->has_devfs ? e->devfs_path : "");
+    if (!fb_append_line_exact(fb, depth, line))
+        return;
 
-    for (unsigned int i = 0; i < dev->num_resources; i++) {
-        const struct resource *r = &dev->resources[i];
-        if (!resource_valid(r))
+    for (uint32_t r = 0; r < e->num_resources; r++) {
+        const struct resource *res = &e->resources[r];
+        if (!resource_valid(res))
             continue;
-        fb_indent(fb, depth + 1u);
-        if (r->type == RESOURCE_IRQ) {
+        if (res->type == RESOURCE_IRQ) {
             snprintf(line, sizeof(line), "res irq %lu flags=0x%x name=%s",
-                     (unsigned long)r->start, r->flags,
-                     r->name ? r->name : "-");
+                     (unsigned long)res->start, res->flags,
+                     res->name ? res->name : "-");
         } else {
             snprintf(line, sizeof(line),
                      "res %s 0x%lx..0x%lx size=0x%lx flags=0x%x name=%s",
-                     res_type_name(r->type),
-                     (unsigned long)r->start,
-                     (unsigned long)r->end,
-                     (unsigned long)resource_size(r),
-                     r->flags,
-                     r->name ? r->name : "-");
+                     res_type_name(res->type),
+                     (unsigned long)res->start,
+                     (unsigned long)res->end,
+                     (unsigned long)resource_size(res),
+                     res->flags,
+                     res->name ? res->name : "-");
         }
-        fb_line(fb, line);
+        if (!fb_append_line_exact(fb, depth + 1u, line))
+            return;
     }
 
-    for (struct device *child = dev->children_head; child != NULL; child = child->sibling_next) {
-        format_device_subtree(fb, child, depth + 1u);
+    for (unsigned int c = 0; c < snap->device_count; c++) {
+        if (snap->entries[c].parent_id == e->id) {
+            format_snapshot_subtree(fb, snap, c, depth + 1u);
+            if (fb->truncated)
+                return;
+        }
     }
-}
-
-static int format_roots_cb(struct device *dev, void *ctx)
-{
-    struct fmt_buf *fb = (struct fmt_buf *)ctx;
-    if (dev && dev->parent == NULL) {
-        format_device_subtree(fb, dev, 0u);
-    }
-    return 0;
 }
 
 size_t device_inspect_format(char *buf, size_t bufsz)
@@ -216,28 +239,73 @@ size_t device_inspect_format(char *buf, size_t bufsz)
         return 0;
     buf[0] = '\0';
 
-    struct fmt_buf fb = { .buf = buf, .cap = bufsz, .pos = 0 };
-    struct summary_counts sc;
-    memset(&sc, 0, sizeof(sc));
-    (void)device_for_each(tally_dev_cb, &sc);
+    size_t effective_cap = bufsz;
+    if (effective_cap > DEVICE_INSPECT_MAX_TEXT)
+        effective_cap = DEVICE_INSPECT_MAX_TEXT;
 
-    char line[256];
-    fb_line(&fb, "Version: 1");
-    snprintf(line, sizeof(line),
-             "summary buses=%u devices=%u bound=%u failed=%u unbound=%u quarantined=%u",
-             bus_count(), device_count(), sc.bound, sc.failed, sc.unbound, sc.quarantined);
-    fb_line(&fb, line);
+    struct device_snapshot *snap = NULL;
+    bool heap_allocated = false;
+    uint64_t fb_flags = 0;
+    if (kmalloc) {
+        snap = (struct device_snapshot *)kmalloc(sizeof(*snap));
+        if (snap)
+            heap_allocated = true;
+    }
+    if (!snap) {
+        fb_flags = spin_lock_irqsave(&s_inspect_fallback_lock);
+        snap = &s_inspect_fallback_snap;
+    }
 
-    snprintf(line, sizeof(line),
-             "root_diag stage=%s source=%s candidates=%u disk=%s part=%s err=%d",
-             root_stage_name(s_root_diag.stage),
-             s_root_diag.source[0] ? s_root_diag.source : "none",
-             s_root_diag.candidates,
-             s_root_diag.selected_disk[0] ? s_root_diag.selected_disk : "none",
-             s_root_diag.selected_part[0] ? s_root_diag.selected_part : "none",
-             s_root_diag.last_error);
-    fb_line(&fb, line);
+    (void)device_snapshot_copy(snap);
 
-    (void)device_for_each(format_roots_cb, &fb);
+    unsigned int bound = 0, failed = 0, unbound = 0, quarantined = 0;
+    for (unsigned int i = 0; i < snap->device_count; i++) {
+        const struct device_snapshot_entry *e = &snap->entries[i];
+        if (e->state == DEV_BOUND) bound++;
+        else if (e->state == DEV_FAILED) failed++;
+        else if (e->state == DEV_UNBOUND) unbound++;
+        if (e->quarantined) quarantined++;
+    }
+
+    struct fmt_buf fb = { .buf = buf, .cap = effective_cap, .pos = 0, .truncated = false };
+
+    char line[320];
+    if (!fb_append_line_exact(&fb, 0u, "Version: 1"))
+        goto finish;
+
+    if (snap->pci_omitted > 0u) {
+        snprintf(line, sizeof(line),
+                 "summary buses=%u devices=%u bound=%u failed=%u unbound=%u quarantined=%u pci_omitted=%u",
+                 snap->bus_count, snap->device_count, bound, failed, unbound, quarantined,
+                 snap->pci_omitted);
+    } else {
+        snprintf(line, sizeof(line),
+                 "summary buses=%u devices=%u bound=%u failed=%u unbound=%u quarantined=%u",
+                 snap->bus_count, snap->device_count, bound, failed, unbound, quarantined);
+    }
+    if (!fb_append_line_exact(&fb, 0u, line))
+        goto finish;
+
+    (void)device_inspect_format_root_diag(line, sizeof(line), 0);
+    if (!fb_append_line_exact(&fb, 0u, line))
+        goto finish;
+
+    for (unsigned int i = 0; i < snap->device_count; i++) {
+        if (snap->entries[i].parent_id == 0ULL) {
+            format_snapshot_subtree(&fb, snap, i, 0u);
+            if (fb.truncated)
+                break;
+        }
+    }
+
+finish:
+    if (fb.truncated)
+        fb_append_trunc_marker(&fb);
+
+    if (heap_allocated) {
+        kfree(snap);
+    } else {
+        spin_unlock_irqrestore(&s_inspect_fallback_lock, fb_flags);
+    }
     return fb.pos;
 }

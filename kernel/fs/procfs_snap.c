@@ -45,6 +45,7 @@
 #include <fs/procfs_fmt.h>
 #include <fs/file.h>
 #include <fs/vfs.h>
+#include <device/inspect.h>
 #include <sched/task.h>
 #include <memory/mm_rss.h>
 #include <sched/accounting.h>
@@ -281,6 +282,36 @@ static int build_meminfo(struct procfs_snapshot **out)
     return 0;
 }
 
+extern size_t device_inspect_format(char *buf, size_t bufsz) __attribute__((weak));
+
+static int build_devices(struct procfs_snapshot **out)
+{
+    char *tmp = kmalloc(DEVICE_INSPECT_MAX_TEXT);
+    if (!tmp)
+        return -ENOMEM;
+
+    size_t len = 0;
+    if (device_inspect_format) {
+        len = device_inspect_format(tmp, DEVICE_INSPECT_MAX_TEXT);
+    } else {
+        int n = snprintf(tmp, DEVICE_INSPECT_MAX_TEXT, "Version: 1\nsummary buses=0 devices=0\n");
+        len = (n > 0) ? (size_t)n : 0u;
+    }
+
+    struct procfs_snapshot *s = kmalloc(sizeof(*s) + len + 1u);
+    if (!s) {
+        kfree(tmp);
+        return -ENOMEM;
+    }
+    if (len > 0)
+        memcpy(s->data, tmp, len);
+    s->data[len] = '\0';
+    s->len = len;
+    kfree(tmp);
+    *out = s;
+    return 0;
+}
+
 // ── Legacy no-file_t node read (Task 1 contract fallback) ─────────
 // A direct vfs_lookup + vfs_read on the node — kernel-internal readers,
 // the KERNEL_SELFTEST procfs case — never runs the open_file hook, and
@@ -309,6 +340,9 @@ int procfs_generate_node(uint32_t type, uint32_t pid, char *buf, size_t cap)
         break;
     case PROCFS_TYPE_MEMINFO:
         rc = build_meminfo(&s);
+        break;
+    case PROCFS_TYPE_DEVICES:
+        rc = build_devices(&s);
         break;
     default:
         return -EINVAL;
@@ -362,6 +396,9 @@ int procfs_open_file(struct file *f)
         break;
     case PROCFS_TYPE_MEMINFO:
         rc = build_meminfo(&s);
+        break;
+    case PROCFS_TYPE_DEVICES:
+        rc = build_devices(&s);
         break;
     default:
         /* fd entries keep the legacy regenerate-per-read path. */

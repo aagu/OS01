@@ -1,4 +1,5 @@
 #include <fs/procfs.h>
+#include <device/inspect.h>
 #include <fs/vfs.h>
 #include <errno.h>
 #include <core/debug.h>
@@ -406,6 +407,23 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
         type == PROCFS_TYPE_SELF_DIR || type == PROCFS_TYPE_FD_DIR)
         return 0;
 
+    if (type == PROCFS_TYPE_DEVICES) {
+        char *devbuf = kmalloc(DEVICE_INSPECT_MAX_TEXT);
+        if (!devbuf)
+            return 0;
+        int dlen = procfs_generate_node(PROCFS_TYPE_DEVICES, 0, devbuf, DEVICE_INSPECT_MAX_TEXT);
+        int copied = 0;
+        if (dlen > 0 && offset < (uint64_t)dlen) {
+            uint64_t avail = (uint64_t)dlen - offset;
+            if (avail > size)
+                avail = size;
+            memcpy(buffer, devbuf + offset, avail);
+            copied = (int)avail;
+        }
+        kfree(devbuf);
+        return copied;
+    }
+
     // ── Generate content ──────────────────────────────────
     char *local = kmalloc(4096);
     if (!local) return 0;
@@ -537,7 +555,7 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             // /proc/devices → UDM-3 read-only device tree & root diagnostic snapshot
             strcpy(entry->name, "devices");
             entry->type = VFS_FILE;
-            entry->size = 4096;
+            entry->size = DEVICE_INSPECT_MAX_TEXT;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
             return 0;
         default:
@@ -717,7 +735,7 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
         }
         if (strcmp(name, "devices") == 0) {
             child_type = VFS_FILE;
-            child_size = 4096;
+            child_size = DEVICE_INSPECT_MAX_TEXT;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
             break;
         }

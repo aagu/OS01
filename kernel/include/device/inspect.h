@@ -33,10 +33,18 @@ void device_inspect_set_root_diag(enum root_diag_stage stage,
                                   int last_error);
 const struct root_device_diag *device_inspect_get_root_diag(void);
 
+#define DEVICE_INSPECT_MAX_TEXT (256u * 1024u)
+
 /* Format a complete, bounded, read-only Inspect snapshot of the device
  * tree, resources, devfs nodes, and root-device diagnostic state into buf.
  * Returns number of bytes written (excluding NUL terminator). */
 size_t device_inspect_format(char *buf, size_t bufsz);
+
+/* Format the single-line root_diag string using only fixed stack storage
+ * and the single-writer root diagnostic copy (safe for early fatal paths).
+ * If fatal_rc != 0, overrides the formatted err= field without mutating
+ * stored state. */
+size_t device_inspect_format_root_diag(char *buf, size_t cap, int64_t fatal_rc);
 
 #ifdef OS01_HOST_TEST
 void device_inspect_reset_for_test(void);

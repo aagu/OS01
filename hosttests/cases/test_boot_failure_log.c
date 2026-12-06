@@ -12,6 +12,7 @@
 
 #include "test_framework.h"
 #include <core/boot_failure.h>
+#include <device/inspect.h>
 #include <stdint.h>
 #include <string.h>
 #include <setjmp.h>
@@ -109,10 +110,12 @@ static void test_stop_int64_min(void)
 
     assert_eq(1, halt_reached);
     assert_eq(1, irq_disabled_at_halt);
-    assert_str_eq(
+    assert_true(strncmp(
+        capture_buf,
         "[boot-3] FATAL stage=subsys component=timer rc=-9223372036854775808 phase=4 cpu=-1\n",
-        capture_buf
-    );
+        strlen("[boot-3] FATAL stage=subsys component=timer rc=-9223372036854775808 phase=4 cpu=-1\n")
+    ) == 0);
+    assert_true(strstr(capture_buf, "[boot-3] root_diag ") != NULL);
     assert_null(strstr(capture_buf, "%d"));
     assert_null(strstr(capture_buf, "%ld"));
 }
@@ -128,10 +131,13 @@ static void test_stop_negative_rc(void)
 
     assert_eq(1, halt_reached);
     assert_eq(1, irq_disabled_at_halt);
-    assert_str_eq(
+    assert_true(strncmp(
+        capture_buf,
         "[boot-3] FATAL stage=fs component=root rc=-5 phase=-1 cpu=-1\n",
-        capture_buf
-    );
+        strlen("[boot-3] FATAL stage=fs component=root rc=-5 phase=-1 cpu=-1\n")
+    ) == 0);
+    assert_true(strstr(capture_buf, "[boot-3] root_diag ") != NULL);
+    assert_true(strstr(capture_buf, " err=-5\n") != NULL);
 }
 
 static void test_stop_with_cpu(void)
@@ -145,10 +151,13 @@ static void test_stop_with_cpu(void)
 
     assert_eq(1, halt_reached);
     assert_eq(1, irq_disabled_at_halt);
-    assert_str_eq(
+    assert_true(strncmp(
+        capture_buf,
         "[boot-3] FATAL stage=percpu component=lapic rc=-16 phase=3 cpu=2\n",
-        capture_buf
-    );
+        strlen("[boot-3] FATAL stage=percpu component=lapic rc=-16 phase=3 cpu=2\n")
+    ) == 0);
+    assert_true(strstr(capture_buf, "[boot-3] root_diag ") != NULL);
+    assert_true(strstr(capture_buf, " err=-16\n") != NULL);
 }
 
 static void test_warn_int64_min_and_negative(void)
@@ -178,10 +187,36 @@ static void test_null_stage_and_component(void)
     }
 
     assert_eq(1, halt_reached);
-    assert_str_eq(
+    assert_true(strncmp(
+        capture_buf,
         "[boot-3] FATAL stage=unknown component=unknown rc=0 phase=0 cpu=0\n",
-        capture_buf
-    );
+        strlen("[boot-3] FATAL stage=unknown component=unknown rc=0 phase=0 cpu=0\n")
+    ) == 0);
+    assert_true(strstr(capture_buf, "[boot-3] root_diag ") != NULL);
+    assert_true(strstr(capture_buf, " err=0\n") != NULL);
+}
+
+size_t device_inspect_format_root_diag(char *buf, size_t cap, int64_t fatal_rc)
+{
+    int n = snprintf(buf, cap,
+                     "root_diag stage=root_match source=first-disk candidates=1 disk=hda part=hda2 err=%d",
+                     (int)fatal_rc);
+    return (n > 0 && (size_t)n < cap) ? (size_t)n : 0u;
+}
+
+static void test_stop_emits_root_diag(void)
+{
+    reset_capture();
+    jump_on_halt = 1;
+
+    if (setjmp(halt_jmp) == 0) {
+        boot_failure_stop("fs", "root", -5, -1, -1);
+    }
+
+    assert_eq(1, halt_reached);
+    assert_true(strstr(capture_buf, "[boot-3] FATAL stage=fs component=root rc=-5 phase=-1 cpu=-1\n") != NULL);
+    assert_true(strstr(capture_buf, "[boot-3] root_diag stage=") != NULL);
+    assert_true(strstr(capture_buf, " err=-5\n") != NULL);
 }
 
 int main(void)
@@ -192,6 +227,7 @@ int main(void)
     test_stop_with_cpu();
     test_warn_int64_min_and_negative();
     test_null_stage_and_component();
+    test_stop_emits_root_diag();
     TEST_RESULTS();
     return 0;
 }

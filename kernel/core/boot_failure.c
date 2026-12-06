@@ -1,5 +1,9 @@
 #include <core/boot_failure.h>
+#include <device/inspect.h>
 #include <log/log.h>
+
+extern size_t device_inspect_format_root_diag(char *buf, size_t cap,
+                                              int64_t fatal_rc) __attribute__((weak));
 #include <arch/irq.h>
 #include <arch/cpu.h>
 #include <stdint.h>
@@ -50,6 +54,12 @@ void boot_failure_stop(const char *stage, const char *component,
     log_err("[boot-3] FATAL stage=%s component=%s rc=%s phase=%s cpu=%s\n",
             stage ? stage : "unknown", component ? component : "unknown",
             rc_buf, phase_buf, cpu_buf);
+    if (device_inspect_format_root_diag) {
+        char diag[192];
+        if (device_inspect_format_root_diag(diag, sizeof(diag), rc) > 0) {
+            log_err("[boot-3] %s\n", diag);
+        }
+    }
     for (;;) {
         arch_cpu_halt();
     }

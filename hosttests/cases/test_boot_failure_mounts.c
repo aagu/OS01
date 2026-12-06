@@ -12,6 +12,7 @@
 #include <fs/procfs.h>
 #include <block/blockdev.h>
 #include <core/boot_failure.h>
+#include <device/inspect.h>
 #include <errno.h>
 #include <string.h>
 #include <setjmp.h>
@@ -345,13 +346,95 @@ static void test_procfs_fails_warns(void)
 }
 
 
+static enum root_diag_stage s_diag_stage;
+static char s_diag_source[32];
+static unsigned int s_diag_candidates;
+static char s_diag_disk[32];
+static char s_diag_part[32];
+static int s_diag_err;
+
+void device_inspect_set_root_diag(enum root_diag_stage stage,
+                                  const char *source,
+                                  unsigned int candidates,
+                                  const char *selected_disk,
+                                  const char *selected_part,
+                                  int last_error)
+{
+    s_diag_stage = stage;
+    snprintf(s_diag_source, sizeof(s_diag_source), "%s", source ? source : "");
+    s_diag_candidates = candidates;
+    snprintf(s_diag_disk, sizeof(s_diag_disk), "%s", selected_disk ? selected_disk : "");
+    snprintf(s_diag_part, sizeof(s_diag_part), "%s", selected_part ? selected_part : "");
+    s_diag_err = last_error;
+}
+
+static uint32_t s_mock_profile_id = 0u;
 int arch_boot_disk_profile_id(const struct boot_context *bootctx,
                               uint32_t *profile_id_out)
 {
     (void)bootctx;
     if (profile_id_out)
-        *profile_id_out = 0u;
+        *profile_id_out = s_mock_profile_id;
     return 0;
+}
+
+static void test_root_diag_branches(void)
+{
+    /* 1. No disk -> ROOT_DIAG_ROOT_MATCH, candidates=0, err=-ENODEV */
+    reset_mount_test_state();
+    s_mock_profile_id = 0u;
+    s_diag_stage = ROOT_DIAG_NONE;
+    jump_on_stop = 1;
+    mock_disk_count = 0;
+    if (setjmp(stop_jmp) == 0) {
+        fs_boot_mounts(NULL);
+    }
+    assert_eq(ROOT_DIAG_ROOT_MATCH, s_diag_stage);
+    assert_str_eq("first-disk", s_diag_source);
+    assert_eq(0u, s_diag_candidates);
+    assert_eq(-ENODEV, s_diag_err);
+
+    /* 2. Whole-disk FAT32 -> disk == part == "hda", stage=MOUNTED, err=0 */
+    reset_mount_test_state();
+    mock_disk_count = 1;
+    mock_gpt = NULL;
+    fs_boot_mounts(NULL);
+    assert_eq(ROOT_DIAG_MOUNTED, s_diag_stage);
+    assert_str_eq("first-disk", s_diag_source);
+    assert_eq(1u, s_diag_candidates);
+    assert_str_eq("hda", s_diag_disk);
+    assert_str_eq("hda", s_diag_part);
+    assert_eq(0, s_diag_err);
+
+    /* 3. ext2 mount fails -> preserves disk="hda", part, err=-EIO */
+    reset_mount_test_state();
+    mock_disk_count = 1;
+    block_device_t p0 = { .kind = BLOCK_PARTITION, .name = "hda1" };
+    block_device_t p1 = { .kind = BLOCK_PARTITION, .name = "hda2" };
+    gpt_info_t fake_gpt;
+    memset(&fake_gpt, 0, sizeof(fake_gpt));
+    fake_gpt.count = 2;
+    fake_gpt.partitions[0].dev = &p0;
+    fake_gpt.partitions[1].dev = &p1;
+    mock_gpt = &fake_gpt;
+    mock_ext2_mount_rc = -EIO;
+    jump_on_stop = 1;
+    if (setjmp(stop_jmp) == 0) {
+        fs_boot_mounts(NULL);
+    }
+    assert_eq(ROOT_DIAG_ROOT_MATCH, s_diag_stage);
+    assert_str_eq("hda", s_diag_disk);
+    assert_str_eq("hda2", s_diag_part);
+    assert_eq(-EIO, s_diag_err);
+
+    /* 4. /boot mount fails -> still MOUNTED with err=0 */
+    reset_mount_test_state();
+    mock_disk_count = 1;
+    mock_gpt = &fake_gpt;
+    mock_vfat_mount_rc = -ENOENT;
+    fs_boot_mounts(NULL);
+    assert_eq(ROOT_DIAG_MOUNTED, s_diag_stage);
+    assert_eq(0, s_diag_err);
 }
 
 int main(void)
@@ -363,6 +446,7 @@ int main(void)
     test_boot_mount_fails_root_continues();
     test_tmpfs_fails_procfs_still_runs();
     test_procfs_fails_warns();
+    test_root_diag_branches();
     TEST_RESULTS();
     return 0;
 }

@@ -194,14 +194,66 @@ static void test_inspect_snapshot_format(void)
     assert_true(strstr(buf, "    res mmio 0x9000000..0x9000fff size=0x1000") != NULL);
     assert_true(strstr(buf, "    res irq 33 ") != NULL);
 
-    /* Small buffer truncation safety: NUL-terminated, never overflows */
+    /* Small buffer truncation safety: complete line boundary + truncated=1\n */
     char tiny[32];
     size_t tlen = device_inspect_format(tiny, sizeof(tiny));
-    assert_eq(31u, tlen);
-    assert_eq('\0', tiny[31]);
+    assert_true(tlen > 0u && tlen < sizeof(tiny));
+    assert_eq('\0', tiny[tlen]);
+    assert_eq('\n', tiny[tlen - 1]);
+    assert_true(strstr(tiny, "truncated=1\n") != NULL);
 
     platform_device_unregister(&uart);
     device_unregister(&soc);
+}
+
+static void test_inspect_128_devices_and_truncation(void)
+{
+    device_core_reset_for_test();
+    device_classes_reset_for_test();
+    device_inspect_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+
+    static struct device devs[DEVICE_MAX_DEVICES];
+    for (unsigned int i = 0; i < DEVICE_MAX_DEVICES; i++) {
+        char nm[32];
+        snprintf(nm, sizeof(nm), "dev%03u", i);
+        device_init(&devs[i], nm, NULL);
+        for (unsigned int r = 0; r < DEVICE_MAX_RESOURCES; r++) {
+            struct resource res = (r == 7u)
+                ? resource_irq(32u + i, 0, "irq")
+                : resource_mmio(0x10000000ULL + ((uint64_t)i << 16) + ((uint64_t)r << 12),
+                                0x1000ULL, 0, "mmio");
+            assert_eq(0, device_add_resource(&devs[i], &res));
+        }
+        assert_eq(0, device_register(&devs[i]));
+    }
+
+    static char big[262144];
+    size_t n = device_inspect_format(big, sizeof(big));
+    assert_true(n > 4096u && n < sizeof(big));
+    assert_true(strstr(big, "name=dev127 ") != NULL);
+    assert_true(strstr(big, "res irq 159 ") != NULL);
+    assert_true(strstr(big, "truncated=1") == NULL);
+
+    /* Short buffer ends on a complete line with truncated=1 */
+    char small[512];
+    size_t sn = device_inspect_format(small, sizeof(small));
+    assert_true(sn > 0 && sn < sizeof(small));
+    assert_true(strstr(small, "truncated=1\n") != NULL);
+    assert_eq('\n', small[sn - 1]);
+
+    /* device_inspect_format_root_diag with fatal_rc override */
+    device_inspect_set_root_diag(ROOT_DIAG_ROOT_MATCH, "profile-guid", 2, "hda", "hda2", 0);
+    char rdbuf[256];
+    size_t rdlen = device_inspect_format_root_diag(rdbuf, sizeof(rdbuf), -5);
+    assert_true(rdlen > 0);
+    assert_true(strstr(rdbuf, "root_diag stage=root_match source=profile-guid candidates=2 disk=hda part=hda2 err=-5") != NULL);
+    assert_eq(0, device_inspect_get_root_diag()->last_error);
+
+    for (unsigned int i = 0; i < DEVICE_MAX_DEVICES; i++) {
+        device_unregister(&devs[i]);
+    }
 }
 
 int main(void)
@@ -209,5 +261,6 @@ int main(void)
     TEST_SUITE("UDM-3 Five Device Classes, DevFS Auto-Publish & Inspect Snapshot");
     test_classes_and_devfs_publish();
     test_inspect_snapshot_format();
+    test_inspect_128_devices_and_truncation();
     TEST_RESULTS();
 }
