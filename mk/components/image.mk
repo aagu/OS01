@@ -12,7 +12,9 @@
 # this arch); before that date it was a whole-disk FAT32 superfloppy.
 # AARCH64_UEFI_DISK
 # is defined only by mk/targets/aarch64.mk (aarch64-clang profile), so the
-# `ifdef AARCH64_UEFI_DISK` gates below keep aarch64-only rules out of
+# `ifdef AARCH64_UEFI_DISK
+
+DISK_IMG := $(AARCH64_UEFI_DISK)` gates below keep aarch64-only rules out of
 # x86_64-clang now that both profiles share the `uefi` capability.
 
 # ── UEFI firmware acquisition (shared: x86 OVMF + aarch64 QEMU_EFI) ──
@@ -75,6 +77,10 @@ $(HOST_MKDISK): tools/mkdisk.c tools/Makefile
 
 ifeq ($(filter rootfs,$(PROFILE_CAPABILITIES)),rootfs)
 
+NORMAL_IMAGE    := $(BUILD_DIR)/image/disk.img
+
+ifndef AARCH64_UEFI_DISK
+
 # ── Variant-scoped image dirs ─────────────────────────────────
 # IMAGE_VARIANT (mk/project.mk) is the slug that isolates the image/manifest
 # dirs so a variant build never touches the normal image:
@@ -86,7 +92,6 @@ ifeq ($(filter rootfs,$(PROFILE_CAPABILITIES)),rootfs)
 # NORMAL_IMAGE is the fixed normal-image path — the project-root disk.img
 # compat copy and the test-integrity before/after checks always use it.
 IMAGE_DIR       := $(BUILD_DIR)/image$(if $(IMAGE_VARIANT),/$(IMAGE_VARIANT))
-NORMAL_IMAGE    := $(BUILD_DIR)/image/disk.img
 NORMAL_IMAGE_DIR := $(BUILD_DIR)/image
 DISK_IMG        := $(IMAGE_DIR)/disk.img
 ROOTFS_STAGING  := $(IMAGE_DIR)/rootfs.next
@@ -203,6 +208,8 @@ $(DISK_IMG): $(ROOTFS_MANIFEST) $(UEFI_EFI) $(HOST_MKDISK) $(KERNEL_ARTIFACT)
 	  --temp-dir $(dir $@)tmp --rootfs-manifest $(ROOTFS_MANIFEST) \
 	  --esp-kernel-src $(KERNEL_ARTIFACT)
 
+endif
+
 # Project-root disk.img is a one-way, content-guarded copy of the NORMAL
 # image (legacy entry point) — never the variant image, regardless of
 # variant switches. Only the DEFAULT_PROFILE owns this real compat copy;
@@ -221,6 +228,8 @@ endif
 endif
 
 ifdef AARCH64_UEFI_DISK
+
+DISK_IMG := $(AARCH64_UEFI_DISK)
 
 # ── aarch64 libk.a (AAGU-29) ─────────────────────────────────
 # The aarch64 kernel now links libk.a (kernel/arch/aarch64/make.config:
@@ -261,6 +270,8 @@ $(BUILD_DIR)/artifacts/kernel.elf: $(LIBC_BUILD_DIR)/lib/libk.a FORCE
 # x86_64-clang, so without the guard this rule expands to an empty-target
 # rule with a recipe — a make-version-sensitive parse hazard.
 ifdef AARCH64_UEFI_DISK
+
+DISK_IMG := $(AARCH64_UEFI_DISK)
 $(AARCH64_UEFI_FIRMWARE):
 	@$(call firmware_fetch_cmd,AARCH64_UEFI_FIRMWARE_SOURCE)
 	@$(call firmware_size_normalize_64m)

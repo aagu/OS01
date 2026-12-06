@@ -249,7 +249,7 @@ class ArtifactAuditTests(unittest.TestCase):
         (self.build / "image" / "sched-tick").mkdir(parents=True)
         self.elf = self.build / "kernel" / "sched-tick" / "kernel.elf"
         self.elf.write_bytes(_elf_bytes())
-        self.image = self.build / "image" / "sched-tick" / "aarch64-uefi.img"
+        self.image = self.build / "image" / "sched-tick" / "disk.img"
         self.image.write_bytes(b"image")
         self.firmware = self.build / "image" / "sched-tick" / "QEMU_EFI.fd"
         self.firmware.write_bytes(b"firmware")
@@ -304,7 +304,7 @@ class ArtifactAuditTests(unittest.TestCase):
         other = self.build / "image" / "sched"
         other.mkdir(parents=True)
         shutil_image = self.image
-        image = other / "aarch64-uefi.img"
+        image = other / "disk.img"
         image.write_bytes(b"image")
         ok, errors, _ = self._audit(image=str(image))
         self.assertFalse(ok)

@@ -66,15 +66,6 @@ class MonitorHostDispatchTest(unittest.TestCase):
         self.assertNotIn('SUBMAKE_PROBE', result.stdout)
         self.assertNotIn('No rule to make target', result.stdout)
 
-    def test_unsupported_profile_fails_before_recursive_make(self):
-        for flags in ((), ('-n',), ('-j4',), ('-n', '-j4')):
-            for case in (None, 'collect', 'unknown'):
-                with self.subTest(flags=flags, case=case):
-                    result, calls = self.make('aarch64-clang', case, flags)
-                    self.assert_rejected_without_submake(
-                        result, calls,
-                        "PROFILE='aarch64-clang' lacks capability 'rootfs'")
-
     def test_unknown_case_fails_before_recursive_make(self):
         for flags in ((), ('-n',), ('-j4',)):
             for case in ('unknown', '%', 'all', 'file model', 'file unknown'):

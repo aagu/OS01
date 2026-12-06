@@ -2,7 +2,7 @@
 # Full host + target configuration for the default x86_64 profile.
 # Capabilities: kernel, userland, rootfs, uefi.
 
-PROFILE_CAPABILITIES := kernel userland rootfs uefi
+PROFILE_CAPABILITIES := kernel userland rootfs uefi x86-qemu
 
 # Source root (repo root) — recomputed here so the profile can also be
 # included directly by component Makefiles (via OS01_PROFILE_FILE) without

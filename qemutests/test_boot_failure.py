@@ -360,7 +360,7 @@ class BuildContractStatic(unittest.TestCase):
 
     def test_catalog_registered(self) -> None:
         self.assertRegex(_read("mk/generated/test-dispatch.mk"),
-                         r"(?m)^boot-failure\tx86_64-clang\trootfs\t")
+                         r"(?m)^boot-failure\tx86_64-clang\tx86-qemu\t")
         self.assertIn('"boot-failure"', _read("qemutests/test_suite_catalog.py"))
 
 

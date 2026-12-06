@@ -5,7 +5,7 @@
 # the userland surface (2026-11-21, arch-parametrized adapter); it still
 # does not depend on mbedTLS, a general rootfs, or the x86 test targets.
 
-PROFILE_CAPABILITIES := kernel uefi userland
+PROFILE_CAPABILITIES := kernel uefi userland rootfs
 
 # Source root (repo root) — recomputed here so the profile can also be
 # included directly by component Makefiles (via OS01_PROFILE_FILE) without

@@ -668,7 +668,7 @@ class BuildContractStatic(unittest.TestCase):
     def test_catalog_entry_registered(self) -> None:
         """suite 必须登记在生成的派发目录里（生成物 = 目录元数据）。"""
         text = _read("mk/generated/test-dispatch.mk")
-        self.assertRegex(text, r"(?m)^boot-lifecycle\tx86_64-clang\trootfs\t",
+        self.assertRegex(text, r"(?m)^boot-lifecycle\tx86_64-clang\tx86-qemu\t",
                          "boot-lifecycle must be in the suite catalog")
 
     def test_suite_catalog_test_expects_entry(self) -> None:

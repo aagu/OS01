@@ -62,8 +62,8 @@ def main() -> None:
     args = parser.parse_args()
     build_root = Path(args.build_root).resolve()
 
-    qemu_img = build_root / "image" / "aarch64-uefi.img"
-    rpi5_img = build_root / "image" / "rpi5" / "aarch64-uefi.img"
+    qemu_img = build_root / "image" / "disk.img"
+    rpi5_img = build_root / "image" / "rpi5" / "disk.img"
     assert qemu_img.is_file(), f"missing {qemu_img}"
     assert rpi5_img.is_file(), f"missing {rpi5_img}"
 

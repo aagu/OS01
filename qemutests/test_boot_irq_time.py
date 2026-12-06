@@ -519,7 +519,7 @@ class BuildContractStatic(unittest.TestCase):
 
     def test_catalog_and_scenarios_registered(self) -> None:
         self.assertRegex(_read("mk/generated/test-dispatch.mk"),
-                         r"(?m)^boot-irq-time\tx86_64-clang\trootfs\t")
+                         r"(?m)^boot-irq-time\tx86_64-clang\tx86-qemu\t")
         proc = subprocess.run(
             [sys.executable, "-m", "unittest", "qemutests.test_suite_catalog"],
             cwd=_ROOT, capture_output=True, text=True, timeout=600)

@@ -45,7 +45,7 @@ CATALOG_COLUMNS = [
 ]
 
 KNOWN_PROFILES = {"x86_64-clang", "aarch64-clang"}
-KNOWN_CAPABILITIES = {"rootfs", "uefi"}
+KNOWN_CAPABILITIES = {"rootfs", "uefi", "x86-qemu"}
 KNOWN_IMAGE_POLICIES = {"read-only", "isolated"}
 KNOWN_RESOURCES = {"shared", "exclusive"}
 KNOWN_TIERS = {"pr", "nightly"}

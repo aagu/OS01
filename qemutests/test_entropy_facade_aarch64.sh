@@ -78,7 +78,7 @@ ensure_paths() {
     if [ -z "$AARCH64_FIRMWARE" ] || [ ! -f "$AARCH64_FIRMWARE" ]; then
         AARCH64_FIRMWARE="$WORKTREE_ROOT/build/aarch64-clang/image/QEMU_EFI.fd"
     fi
-    IMAGE="$WORKTREE_ROOT/build/aarch64-clang/image/aarch64-uefi.img"
+    IMAGE="$WORKTREE_ROOT/build/aarch64-clang/image/disk.img"
 
     echo "PROFILE=$PROFILE"
     echo "firmware=$AARCH64_FIRMWARE"
@@ -90,7 +90,7 @@ ensure_built() {
     if [ ! -f "$IMAGE" ] || [ ! -f "$AARCH64_FIRMWARE" ]; then
         echo "aarch64 image/firmware missing; building..."
         AARCH64_UEFI_FIRMWARE_SOURCE="$AARCH64_UEFI_SOURCE" \
-        AARCH64_UEFI_DISK=image/aarch64-uefi.img \
+        AARCH64_UEFI_DISK=image/disk.img \
         make -s PROFILE=aarch64-clang aarch64-uefi 2>&1 | tail -5
         ensure_paths
     fi

@@ -74,7 +74,7 @@ legacy)
          test ! -e libc/libk.a;
          test -f "$base/staging/kernel-headers/manifest";
          test -f "$base/staging/libc/manifest" ;;
-    aarch64) test -f "$base/artifacts/kernel.elf"; test -f "$base/image/aarch64-uefi.img" ;;
+    aarch64) test -f "$base/artifacts/kernel.elf"; test -f "$base/image/disk.img" ;;
     sysroot) test -f "$base/sysroot/usr/include/core/bootinfo.h"; test -f "$base/sysroot/usr/lib/libc.a";
              test ! -e "$base/sysroot/usr/include/os01-removed-header.h";
              test -f "$base/sysroot/usr/lib/libk.a";
@@ -346,7 +346,7 @@ EOF
                || { echo "targets: sync-fault did not isolate kernel build dir" >&2; exit 1; }
              echo "$drain_sf" | grep -F "image/sync-fault/" >/dev/null \
                || { echo "targets: sync-fault did not isolate image build dir" >&2; exit 1; }
-             echo "$drain_sf" | grep -F "image/selftest/aarch64-uefi.img" >/dev/null \
+             echo "$drain_sf" | grep -F "image/selftest/disk.img" >/dev/null \
                && { echo "targets: sync-fault must NOT reuse the selftest image path" >&2; exit 1; }
              # sync-fault must win the variant chain even when
              # KERNEL_TEST_FORCE_NO_RNDRRS=1 is also set; otherwise the

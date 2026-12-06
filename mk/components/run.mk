@@ -17,7 +17,7 @@
 # rootfs: the x86-only OVMF_FIRMWARE variable is undefined for
 # aarch64-clang, so without the guard this rule expands to an empty-target
 # rule with a recipe — a make-version-sensitive parse hazard.
-ifeq ($(filter rootfs,$(PROFILE_CAPABILITIES)),rootfs)
+ifeq ($(filter x86-qemu,$(PROFILE_CAPABILITIES)),x86-qemu)
 $(OVMF_FIRMWARE):
 	@$(call firmware_fetch_cmd,OVMF_FIRMWARE_SOURCE)
 
@@ -94,8 +94,8 @@ endif
 # `run`, `run-kvm`, `run-virtio`, and `debug`.
 # $(1)=target $(2)=image $(3)=pre-net-flags $(4)=nic-device $(5)=post-args
 define _x86_run_rule
-$(1): $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(2) $(OVMF_FIRMWARE))
-	$$(call require_capability,rootfs)
+$(1): $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(2) $(OVMF_FIRMWARE))
+	$$(call require_capability,x86-qemu)
 	$$(RUN_QEMU_BASE) $(3)-netdev $$(QEMU_NETDEV_USER_ARGS) -device $(4),netdev=net0 $$(QEMU_STORAGE_ARGS) $$(QEMU_RNG_ARGS) $$(QEMU_COMMON_ARGS)$(5)
 endef
 
@@ -110,8 +110,8 @@ endif
 $(eval $(call _x86_run_rule,run-kvm,$(NORMAL_IMAGE),-accel kvm ,e1000, -no-reboot))
 $(eval $(call _x86_run_rule,run-virtio,$(NORMAL_IMAGE),,virtio-net-pci$(comma)disable-modern=on,))
 # USB-only manual diagnosis (USB boot plan Task 1, design §5.9): alias for `run BOOT_METHOD=usb`.
-run-usb:    $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
+run-usb:    $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
+	$(call require_capability,x86-qemu)
 	$(MAKE) --no-print-directory run BOOT_METHOD=usb
 debug: QEMU_IMAGE = $(DISK_IMG)
 $(eval $(call _x86_run_rule,debug,$(DISK_IMG),-S -s ,e1000,))
@@ -565,7 +565,7 @@ _test-aarch64-run-exception-trace:
 	  python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case "$$c" \
 	    --timeout 60 \
 	    --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	    --image "$(BUILD_DIR)/image/exception-trace-$$c/aarch64-uefi.img" \
+	    --image "$(BUILD_DIR)/image/exception-trace-$$c/disk.img" \
 	    --elf "$(BUILD_DIR)/kernel/exception-trace-$$c/kernel.elf" \
 	    --nm "$(LLVM_NM)" \
 	    --qemu "$(AARCH64_QEMU)" \
@@ -781,10 +781,10 @@ test-aarch64-usb-hid:
 # so an incapable profile gets the clean capability error instead of cryptic
 # empty-LLVM_* failures.
 .PHONY: validate validate-kernel validate-uefi validate-profile
-validate: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),validate-kernel validate-uefi validate-profile)
-	$(call require_capability,rootfs)
-validate-kernel: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),kernel.bin)
-	$(call require_capability,rootfs)
+validate: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),validate-kernel validate-uefi validate-profile)
+	$(call require_capability,x86-qemu)
+validate-kernel: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),kernel.bin)
+	$(call require_capability,x86-qemu)
 	@echo "  [validate] kernel.elf has no undefined symbols"
 	@test -z "$$($(LLVM_NM) --undefined-only $(KERNEL_ELF))"
 	@echo "  [validate] kernel.elf has no INTERP/DYNAMIC program headers"
@@ -797,8 +797,8 @@ validate-kernel: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),kernel.bin)
 	@$(LLVM_READELF) -Ws $(KERNEL_ELF) | grep -E 'GLOBAL.*\bkernel_main\b'
 	@echo "  [validate] GLOBAL _text present"
 	@$(LLVM_READELF) -Ws $(KERNEL_ELF) | grep -E 'GLOBAL.*\b_text\b'
-validate-uefi: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(UEFI_EFI))
-	$(call require_capability,rootfs)
+validate-uefi: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(UEFI_EFI))
+	$(call require_capability,x86-qemu)
 	@echo "  [validate] $(notdir $(UEFI_EFI)) coff-exports"
 	@$(LLVM_READOBJ) --coff-exports $(UEFI_EFI) >/dev/null
 validate-profile:
@@ -836,8 +836,8 @@ HOST_TEST_JOBS ?= 1
 test: check-test-catalog test-host test-framework-contract test-assertion-policy
 
 .PHONY: test-host test-pmm-boot-reservation test-m1-host test-arch9-host test-resolution-host test-gui-host
-test-host: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
-	$(call require_capability,rootfs)
+test-host: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
+	$(call require_capability,x86-qemu)
 	@$(call os01_submake,hosttests,run HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
 	python3 qemutests/pmm_boot_reservation_test.py
 	python3 qemutests/test_kernel_selftest_result.py
@@ -847,8 +847,8 @@ test-host: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	python3 tools/tests/test_cursor_icon.py
 
 .PHONY: test-host-case
-test-host-case: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
-	$(call require_capability,rootfs)
+test-host-case: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
+	$(call require_capability,x86-qemu)
 	@$(call os01_submake,hosttests,run-selected HOST_TEST_BINARIES="$(HOST_TEST_BINARIES)" HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
 
 test-pmm-boot-reservation:
@@ -989,8 +989,8 @@ $(foreach kv,$(2),$(eval $(call _host_case_rule,$(1),$(word 1,$(subst :, ,$(kv))
 $(1)_RAW := $$(strip $$($(4)))
 $(1)_EFF := $$(if $$($(1)_RAW),$$($(1)_RAW),$(5))
 $(1)_VALID := $$(if $$(if $(5),1,$$($(1)_EFF)),$$(if $$(filter 1,$$(words $$($(1)_EFF))),$$(filter $(3) $(if $(5),all),$$($(1)_EFF))),yes)
-$(1): $$(if $$(and $$(filter rootfs,$$(PROFILE_CAPABILITIES)),$$($(1)_VALID)),$$(if $(5),_$(1)-run-$$($(1)_EFF),$$(foreach c,$$(if $$($(1)_EFF),$$($(1)_EFF),$(3)),_$(1)-run-$$(c))))
-	$$(call require_capability,rootfs)
+$(1): $$(if $$(and $$(filter x86-qemu,$$(PROFILE_CAPABILITIES)),$$($(1)_VALID)),$$(if $(5),_$(1)-run-$$($(1)_EFF),$$(foreach c,$$(if $$($(1)_EFF),$$($(1)_EFF),$(3)),_$(1)-run-$$(c))))
+	$$(call require_capability,x86-qemu)
 	$$(if $$($(1)_VALID),,$$(error unknown $(4)='$$($(1)_RAW)'; valid: $(3)$(if $(5),$(comma) all)))
 	@echo "  [$(1)] $$(if $$($(1)_EFF),$(4)=$$($(1)_EFF),full group: $(3))"
 endef
@@ -1094,7 +1094,7 @@ test-doom-assets:
 # NOT part of the always-on test-static bucket.
 .PHONY: test-runtime-provider
 test-runtime-provider:
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	@cd $(OS01_ROOT) && python3 qemutests/runtime_provider_test.py
 
 # ── Single-case entry points ────────────────────────────────────────
@@ -1113,14 +1113,14 @@ test-doom-build-contract:
 
 # QEMU display-ownership end-to-end runner (handover, PTY drain and
 # fallback recovery across close / release / fault / SIGKILL).
-test-display-owner-e2e: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE))
-	$(call require_capability,rootfs)
+test-display-owner-e2e: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE))
+	$(call require_capability,x86-qemu)
 	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 qemutests/test_display_owner.py
 
 # Knob-only dynamic-libc product image acceptance: builds the OS01_USER_DYNLIBC=1
 # product image and proves /bin/date really execs through the interpreter.
 test-dynlibc-product:
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 qemutests/test_dynlibc_product.py --profile $(PROFILE)
 
 # Sanitizer instrumentation contract + live probe (roadmap P1 UBSan+KASan).
@@ -1145,7 +1145,7 @@ HOST_PASSTHROUGH_TARGETS := \
 define _host_passthrough_rule
 .PHONY: $(1)
 $(1):
-	$$(call require_capability,rootfs)
+	$$(call require_capability,x86-qemu)
 	@$$(call os01_submake,hosttests,$(1) $$(OS01_SUBMAKE_ARGS))
 endef
 $(foreach t,$(HOST_PASSTHROUGH_TARGETS),$(eval $(call _host_passthrough_rule,$(t))))
@@ -1179,7 +1179,7 @@ $(eval $(call host_case_group,test-thermal-host,fixup affinity decode,rootfs,CAS
 # on a clean tree, so the kernel/user path-separation assertion always has
 # its counterpart; the user side builds the consumer=user archive + probe.
 test-monitor-runtime: $(KERNEL_RUNTIME_PREREQ) $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE)
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	python3 qemutests/monitor_runtime_test.py \
 	  --probe "$(USER_RUNTIME_PROBE)" \
 	  --user-receipt "$(USER_RUNTIME_RECEIPT)" \
@@ -1375,9 +1375,9 @@ $(eval $(call boot_matrix_suite,boot-services,qemutests/boot_services.py,BOOT_SE
 BM_RUNNER_PRE_boot-contract-aarch64   := --arch aarch64
 BM_FIRMWARE_boot-contract-aarch64     := $(AARCH64_UEFI_FIRMWARE)
 BM_QEMU_boot-contract-aarch64         := $(AARCH64_QEMU)
-BM_NORMAL_IMAGE_boot-contract-aarch64 := $(BUILD_DIR)/image/aarch64-uefi.img
+BM_NORMAL_IMAGE_boot-contract-aarch64 := $(BUILD_DIR)/image/disk.img
 BM_VDIR_boot-contract-aarch64         := boot-contract
-BM_IMAGE_FILE_boot-contract-aarch64   := aarch64-uefi.img
+BM_IMAGE_FILE_boot-contract-aarch64   := disk.img
 BM_BUILD_TARGET_boot-contract-aarch64 := aarch64-uefi
 BM_UMBRELLA_boot-contract-aarch64     := _test-aarch64-run-boot-contract
 $(eval $(call boot_matrix_suite,boot-contract-aarch64,qemutests/boot_contract.py,BOOT_CONTRACT_TIMEOUT,BOOT_CONTRACT_TEST,BOOT_CONTRACT_TEST=none KERNEL_SELFTEST=,$(abspath $(BUILD_DIR))/test-results/boot-contract,aarch64-@CASE@-@CPUS@cpu,,normal:normal:1+2+4 variant:reverse:1+2 variant:missing:1 variant:cycle:1))
@@ -1528,8 +1528,8 @@ endef
 
 # Firmware remains a prerequisite for every suite. No image-path prereq:
 # the variant image is built by the recursive make below.
-test-qemu: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
+test-qemu: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
+	$(call require_capability,x86-qemu)
 	@echo "  [test-qemu] SUITE=$(SUITE) flavor=$(TEST_QEMU_FLAVOR_$(SUITE)) img=$(TEST_QEMU_IMG_$(SUITE))"
 	# Normal-image hash guard.  Skipped for suites that never write the
 	# normal image.  intr-x86 is NOT skipped: it builds isolated fault
@@ -1656,8 +1656,8 @@ exit $$status
 endef
 
 .PHONY: test-qemu-usb-boot
-test-qemu-usb-boot: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE) $(if $(filter dual ahci,$(USB_BOOT_CASE)),$(USB_BOOT_AHCI_IMAGE)) $(if $(filter persistence,$(USB_BOOT_CASE)),$(USER_ARTIFACT_DIR)/usb_boot_probe.elf))
-	$(call require_capability,rootfs)
+test-qemu-usb-boot: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE) $(if $(filter dual ahci,$(USB_BOOT_CASE)),$(USB_BOOT_AHCI_IMAGE)) $(if $(filter persistence,$(USB_BOOT_CASE)),$(USER_ARTIFACT_DIR)/usb_boot_probe.elf))
+	$(call require_capability,x86-qemu)
 	@case "$(USB_BOOT_CASE)" in \
 	  readonly|dual|ahci|persistence|superspeed|hub) ;; \
 	  *) echo "USB_BOOT_CASE must be readonly, dual, ahci, persistence, superspeed, or hub, got '$(USB_BOOT_CASE)'" >&2; exit 2;; \
@@ -1675,8 +1675,8 @@ test-qemu-usb-boot: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE
 	$(call usb_hash_after,$(USB_BOOT_JOB_DIR),test-qemu-usb-boot)
 
 .PHONY: test-qemu-usb-hid
-test-qemu-usb-hid: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE) $(USER_ARTIFACT_DIR)/usb_hid_probe.elf)
-	$(call require_capability,rootfs)
+test-qemu-usb-hid: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE) $(USER_ARTIFACT_DIR)/usb_hid_probe.elf)
+	$(call require_capability,x86-qemu)
 	@case "$(USB_HID_CASE)" in \
 	  direct|hub) ;; \
 	  *) echo "USB_HID_CASE must be direct or hub, got '$(USB_HID_CASE)'" >&2; exit 2;; \
@@ -1699,8 +1699,8 @@ ifneq ($(filter 1,$(OS01_SYSTEST) $(KERNEL_SELFTEST)),)
 $(error ERROR: test-syscall-repeat requires normal init and KERNEL_SELFTEST=0)
 endif
 endif
-test-syscall-repeat: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
+test-syscall-repeat: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
+	$(call require_capability,x86-qemu)
 	python3 qemutests/x86_64_systest_repeat.py --disk "$(NORMAL_IMAGE)" \
 	  --firmware "$(OVMF_FIRMWARE)" --qemu "$(QEMU_BIN)" --memory "$(MEMORY)" \
 	  --smp "$(SMP)" --timeout 180 \
@@ -1733,14 +1733,14 @@ $(error ERROR: test-syscall must NOT be combined with KERNEL_SELFTEST=1 (AGENTS.
 endif
 endif
 test-syscall:
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	$(MAKE) OS01_SYSTEST=1 test-qemu SUITE=systest
 
 # ── Matrix Parallel Preparation & Isolated Execution (Task C5) ────────
 .PHONY: _test-suite-prepare _test-suite-run
 
 _test-suite-prepare:
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	@if [ -z "$(SUITE_ID)" ] || [ -z "$(PREPARED_MANIFEST)" ]; then \
 	  echo "ERROR: _test-suite-prepare requires SUITE_ID=<id> and PREPARED_MANIFEST=<path>" >&2; exit 2; \
 	fi
@@ -1849,19 +1849,19 @@ STATIC_AUDIT_ARG_assertion-policy = python3 qemutests/assertion_policy_audit.py 
 # audit with stub readelf/objdump binaries, so it needs no build tree.
 STATIC_AUDIT_ARG_stack-canary-audit-cli = python3 qemutests/stack_canary_audit_test.py
 STATIC_AUDIT_ARG_boot-boundary = python3 qemutests/boot_boundary_audit.py --repo-root "$(OS01_ROOT)"
-$(eval $(call _static_audit_rule,syscall-boundary,rootfs,))
-$(eval $(call _static_audit_rule,header-object-audit,rootfs,))
+$(eval $(call _static_audit_rule,syscall-boundary,x86-qemu,))
+$(eval $(call _static_audit_rule,header-object-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,stack-frame-audit,kernel,))
-$(eval $(call _static_audit_rule,driver-model-boundary,rootfs,))
-$(eval $(call _static_audit_rule,gui-build-audit,rootfs,))
-$(eval $(call _static_audit_rule,intr-dispatch-audit,rootfs,))
-$(eval $(call _static_audit_rule,arch10-capacity-audit,rootfs,))
+$(eval $(call _static_audit_rule,driver-model-boundary,x86-qemu,))
+$(eval $(call _static_audit_rule,gui-build-audit,x86-qemu,))
+$(eval $(call _static_audit_rule,intr-dispatch-audit,x86-qemu,))
+$(eval $(call _static_audit_rule,arch10-capacity-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,assertion-policy,,))
 $(eval $(call _static_audit_rule,stack-canary-audit-cli,,))
 $(eval $(call _static_audit_rule,boot-boundary,,))
 test-static-prereqs:
-	$(call require_capability,rootfs)
-	$(MAKE) --no-print-directory $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))
+	$(call require_capability,x86-qemu)
+	$(MAKE) --no-print-directory $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))
 
 test-static: test-static-prereqs
 	+$(MAKE) --no-print-directory $(STATIC_AUDIT_TARGETS)
@@ -1932,7 +1932,7 @@ endef
 # (staging headers + libc.a the libgui compile/link consumes) must be built
 # here rather than inherited from an earlier step.
 test-gui-incremental: $(SYSROOT_STAMP)
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	@echo "  [test-gui-incremental] phase 1/4: a repeated build must not recompile"
 	$(call os01_submake,libgui,all)
 	$(GUI_INCREMENTAL_AUDIT) --incremental-snapshot "$(BUILD_DIR)/incr-noop.json" --incremental-phase noop
@@ -2029,23 +2029,23 @@ KERNEL_RUNTIME_LINK_CMD = python3 qemutests/kernel_runtime_link_test.py \
   --profile "$(PROFILE)"
 
 .PHONY: test-runtime-audit test-stack-canary-audit test-runtime-link-order test-kernel-runtime-link
-test-runtime-audit: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
-	$(call require_capability,rootfs)
+test-runtime-audit: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,x86-qemu)
 	$(RUN_STATIC_AUDIT) runtime-audit -- $(RUNTIME_AUDIT_CMD)
 
-test-stack-canary-audit: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
-	$(call require_capability,rootfs)
+test-stack-canary-audit: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,x86-qemu)
 	$(RUN_STATIC_AUDIT) stack-canary-audit -- $(STACK_CANARY_AUDIT_CMD)
 
 test-runtime-link-order:
 	$(RUN_STATIC_AUDIT) runtime-link-order -- $(RUNTIME_LINK_ORDER_CMD)
 
-test-kernel-runtime-link: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
-	$(call require_capability,rootfs)
+test-kernel-runtime-link: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,x86-qemu)
 	$(RUN_STATIC_AUDIT) kernel-runtime-link -- $(KERNEL_RUNTIME_LINK_CMD)
 
-test-runtime: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
-	$(call require_capability,rootfs)
+test-runtime: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT))
+	$(call require_capability,x86-qemu)
 	+$(MAKE) --no-print-directory test-runtime-audit test-stack-canary-audit
 	$(RUN_STATIC_AUDIT_VALIDATE) validate-kernel -- \
 	  $(MAKE) --no-print-directory validate-kernel
@@ -2064,7 +2064,7 @@ test-kernel-canary-contract:
 
 # ── test-user-canary: original recipe (lines 393-431) ───────
 test-user-canary: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	@$(RUN_STATIC_AUDIT) user-canary -- \
 	  env LLVM_NM="$(LLVM_NM)" SYSROOT="$(SYSROOT)" \
 	      USER_ARTIFACT_DIR="$(USER_ARTIFACT_DIR)" ROOTFS_MANIFEST="$(ROOTFS_MANIFEST)" \
@@ -2080,8 +2080,8 @@ test-user-canary: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFAC
 # stops QEMU controlled once the boot summary and scheduled task markers are
 # complete, so the historical external `timeout 75` wrapper is gone.
 .PHONY: test-kernel-selftest
-test-kernel-selftest: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
-	$(call require_capability,rootfs)
+test-kernel-selftest: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
+	$(call require_capability,x86-qemu)
 	@if [ "$(OS01_SYSTEST)" = "1" ]; then \
 	  echo "ERROR: test-kernel-selftest must not be combined with OS01_SYSTEST=1; run make OS01_SYSTEST=1 test-qemu SUITE=systest separately" >&2; \
 	  exit 1; \
@@ -2103,7 +2103,7 @@ test-kernel-selftest: $(if $(filter rootfs,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMW
 # rootfs like every other x86 run entry point.
 .PHONY: print-run-paths
 print-run-paths:
-	$(call require_capability,rootfs)
+	$(call require_capability,x86-qemu)
 	@echo firmware=$(abspath $(OVMF_FIRMWARE))
 	@echo image=$(abspath $(DISK_IMG))
 
@@ -2133,29 +2133,29 @@ HELP_SEC_BUILD := \
 	'image' '(rootfs)' 'Active profile disk image (variant-resolved)' \
 	'sysroot' '(userland)' 'Project-root sysroot/ symlink for clangd (editor)'
 HELP_SEC_RUN := \
-	'run' '(rootfs)' 'QEMU q35 + e1000 + serial stdio (BOOT_METHOD=hdd|usb, default hdd)' \
-	'run-kvm' '(rootfs)' 'QEMU with KVM acceleration' \
-	'run-virtio' '(rootfs)' 'QEMU with virtio-net-pci (instead of e1000)' \
-	'run-usb' '(rootfs)' 'QEMU USB-only topology (usb-storage on qemu-xhci; alias for run BOOT_METHOD=usb)' \
-	'debug' '(rootfs)' 'QEMU paused, GDB :1234 (-S -s)'
+	'run' '(x86-qemu)' 'QEMU q35 + e1000 + serial stdio (BOOT_METHOD=hdd|usb, default hdd)' \
+	'run-kvm' '(x86-qemu)' 'QEMU with KVM acceleration' \
+	'run-virtio' '(x86-qemu)' 'QEMU with virtio-net-pci (instead of e1000)' \
+	'run-usb' '(x86-qemu)' 'QEMU USB-only topology (usb-storage on qemu-xhci; alias for run BOOT_METHOD=usb)' \
+	'debug' '(x86-qemu)' 'QEMU paused, GDB :1234 (-S -s)'
 HELP_SEC_AARCH64 := \
 	'aarch64-uefi' '(uefi)' 'Build aarch64 disk + firmware' \
 	'aarch64-uefi-kernel' '(uefi)' 'Build aarch64 kernel.elf only' \
 	'run / run-aarch64-uefi' '(uefi)' 'QEMU virt + cortex-a53 + virtio-blk + bochs-display + qemu-xhci + usb-kbd/mouse (default SMP=1 = the single-core product userspace run; explicit SMP=N wins, multi-core boots come up kernel-only; AARCH64_UEFI_SMP_DIAGNOSTIC_DTB=0 to skip auto DTB)'
 HELP_SEC_VALIDATE := \
-	'validate' '(rootfs)' 'kernel ELF + UEFI COFF + profile info' \
-	'validate-kernel' '(rootfs)' 'kernel ELF sanity (no undef, EM_X86_64, exports)' \
-	'validate-uefi' '(rootfs)' 'EFI app COFF exports parseable' \
+	'validate' '(x86-qemu)' 'kernel ELF + UEFI COFF + profile info' \
+	'validate-kernel' '(x86-qemu)' 'kernel ELF sanity (no undef, EM_X86_64, exports)' \
+	'validate-uefi' '(x86-qemu)' 'EFI app COFF exports parseable' \
 	'validate-profile' '(always)' 'Print profile / triple / sysroot / capabilities' \
-	'print-run-paths' '(rootfs)' 'Print absolute firmware + active image path'
+	'print-run-paths' '(x86-qemu)' 'Print absolute firmware + active image path'
 HELP_SEC_TEST := \
-	'test' '(rootfs)' 'Quick local checks: host tests, catalog drift, framework contract, and assertion policy (no QEMU or guest image)' \
-	'test-qemu' '(rootfs)' 'QEMU E2E suite (SUITE=<phase-0|systest|inittab-phase|network|gfx|resolution|driver-model|monitor|terminal-present|gui|gui-desktop|intr-x86|arch10-capacity|arch6-fsstress>, CASE=<id> selects one systest case)' \
-	'test-qemu-usb-boot' '(rootfs)' 'USB boot gate (USB_BOOT_CASE=<readonly|dual|ahci|persistence|superspeed|hub>)' \
-	'test-host' '(rootfs)' 'os01_submake hosttests + pmm_boot_reservation_test.py' \
-	'test-static' '(rootfs)' 'All static audits (runtime, stack-canary, validate-kernel, runtime-link-order, kernel-runtime-link, syscall-boundary, kernel-layout, kernel-canary-contract, header-object, stack-frame, driver-model-boundary, gui-build, intr-dispatch, arch10-capacity, user-canary)' \
-	'test-gui-incremental' '(rootfs)' 'GUI library incremental contract (no-op rebuild, header-touch rebuild, staging orphan, generation publish)' \
-	'test-kernel-selftest' '(rootfs)' 'QEMU built-in selftests (isolated selftest image, KERNEL_SELFTEST=1)' \
+	'test' '(x86-qemu)' 'Quick local checks: host tests, catalog drift, framework contract, and assertion policy (no QEMU or guest image)' \
+	'test-qemu' '(x86-qemu)' 'QEMU E2E suite (SUITE=<phase-0|systest|inittab-phase|network|gfx|resolution|driver-model|monitor|terminal-present|gui|gui-desktop|intr-x86|arch10-capacity|arch6-fsstress>, CASE=<id> selects one systest case)' \
+	'test-qemu-usb-boot' '(x86-qemu)' 'USB boot gate (USB_BOOT_CASE=<readonly|dual|ahci|persistence|superspeed|hub>)' \
+	'test-host' '(x86-qemu)' 'os01_submake hosttests + pmm_boot_reservation_test.py' \
+	'test-static' '(x86-qemu)' 'All static audits (runtime, stack-canary, validate-kernel, runtime-link-order, kernel-runtime-link, syscall-boundary, kernel-layout, kernel-canary-contract, header-object, stack-frame, driver-model-boundary, gui-build, intr-dispatch, arch10-capacity, user-canary)' \
+	'test-gui-incremental' '(x86-qemu)' 'GUI library incremental contract (no-op rebuild, header-touch rebuild, staging orphan, generation publish)' \
+	'test-kernel-selftest' '(x86-qemu)' 'QEMU built-in selftests (isolated selftest image, KERNEL_SELFTEST=1)' \
 	'test-aarch64' '(uefi)' 'aarch64 UEFI test (MODE=<smp|no-ack|gic-spi|sync-fault|m3-probe|sched|sched-ap|sched-wake|m1-*>)' \
 	'test-contract' '(rootfs|uefi)' 'Full build contract (PROFILE=<x86_64-clang|aarch64-clang>)'
 HELP_SEC_FRAMEWORK := \
@@ -2165,14 +2165,14 @@ HELP_SEC_FRAMEWORK := \
 	'test-doctor' '(always)' 'Compare local clang/ld.lld/qemu versions against ci/Dockerfile pins (exits 2 only if a tool cannot execute)' \
 	'ci-local' '(always)' 'Run test suite inside ghcr.io/aagu/os01-ci:latest via docker/podman (SUITE=<name> or MAKE_ARGS=...)'
 HELP_SEC_STANDALONE := \
-	'test-syscall' '(rootfs)' 'RETAINED ALIAS — see docs/build/build.md section 4 (AGENTS.md exact-target requirement; use OS01_SYSTEST=1 test-qemu SUITE=systest in new code)' \
-	'test-syscall-repeat' '(rootfs)' 'QEMU exec/exit stability through normal terminal (x86_64_systest_repeat.py)' \
-	'test-user-canary' '(rootfs)' '6-step SSP / user-stack canary audit (spec 2026-09-17)' \
-	'test-pmm-boot-reservation' '(rootfs)' 'PMM boot-time memory reservation guard (host-only)'
+	'test-syscall' '(x86-qemu)' 'RETAINED ALIAS — see docs/build/build.md section 4 (AGENTS.md exact-target requirement; use OS01_SYSTEST=1 test-qemu SUITE=systest in new code)' \
+	'test-syscall-repeat' '(x86-qemu)' 'QEMU exec/exit stability through normal terminal (x86_64_systest_repeat.py)' \
+	'test-user-canary' '(x86-qemu)' '6-step SSP / user-stack canary audit (spec 2026-09-17)' \
+	'test-pmm-boot-reservation' '(x86-qemu)' 'PMM boot-time memory reservation guard (host-only)'
 HELP_SEC_FOCUSED := \
-	'test-kernel-layout' '(rootfs)' 'x86_64 kernel.elf layout audit (post-_end reserved)' \
-	'test-kernel-canary-contract' '(rootfs)' 'Kernel canary compile-flag contract' \
-	'test-resolution-host' '(rootfs)' 'Resolution switcher host tests (RES_CASE=<uapi|...|all>)'
+	'test-kernel-layout' '(x86-qemu)' 'x86_64 kernel.elf layout audit (post-_end reserved)' \
+	'test-kernel-canary-contract' '(x86-qemu)' 'Kernel canary compile-flag contract' \
+	'test-resolution-host' '(x86-qemu)' 'Resolution switcher host tests (RES_CASE=<uapi|...|all>)'
 HELP_SEC_MAINT := \
 	'clean' '(always)' 'Remove build/<profile> + root compat copies (lock-checked)' \
 	'unlock-profile' '(always)' 'Diagnose stale publish lock (FORCE_UNLOCK=1 to remove)'
@@ -2380,7 +2380,7 @@ _test-aarch64-run-m1-ram:
 	  --llvm-objdump "$(or $(LLVM_OBJDUMP),llvm-objdump)" \
 	  --elf "$(BUILD_DIR)/kernel/kernel.elf" --elf "$(BUILD_DIR)/kernel/selftest/kernel.elf"
 	python3 qemutests/aarch64_m1_matrix.py \
-	  --normal-image "$(BUILD_DIR)/image/aarch64-uefi.img" \
+	  --normal-image "$(BUILD_DIR)/image/disk.img" \
 	  --selftest-image "$(call aarch64_variant_disk,selftest)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" --qemu "$(AARCH64_QEMU)" \
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \

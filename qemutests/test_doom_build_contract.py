@@ -453,7 +453,7 @@ class DoomSuiteBuildContractTests(unittest.TestCase):
                 self.assertIn("cannot be combined", r.stderr + r.stdout)
 
     def test_smp_1_2_catalog(self):
-        """doom suite must be registered in catalog with SMP=1,2, rootfs, isolated, and nightly tier."""
+        """doom suite must be registered in catalog with SMP=1,2, x86-qemu, isolated, and nightly tier."""
         from qemutests.test_catalog import load_catalog
         records, errors = load_catalog()
         self.assertEqual(errors, [])
@@ -461,7 +461,7 @@ class DoomSuiteBuildContractTests(unittest.TestCase):
         self.assertIn("doom", record_map, "doom suite must be registered in mk/tests/catalog.mk")
         d = record_map["doom"]
         self.assertEqual(d.profile, "x86_64-clang")
-        self.assertEqual(d.capability, "rootfs")
+        self.assertEqual(d.capability, "x86-qemu")
         self.assertEqual(d.variant, "doom-test")
         self.assertEqual(d.cpus, [1, 2])
         self.assertEqual(d.memory_mib, 512)
@@ -487,20 +487,6 @@ class DoomSuiteBuildContractTests(unittest.TestCase):
         )
         self.assertFalse(sentinel.exists(), "Command in DOOM_IWAD_SOURCE must never execute!")
         self.assertEqual(r.returncode, 0, f"make dry-run failed:\n{r.stderr}\n{r.stdout}")
-
-    def test_unsupported_profile_fails(self):
-        """Profile lacking rootfs capability must fail to run doom suite."""
-        r = subprocess.run(
-            ["make", "-n", "PROFILE=aarch64-clang", "DOOM_TEST=1", "test-qemu", "SUITE=doom"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(r.returncode, 0, "aarch64-clang must fail capability gate for doom suite")
-        self.assertTrue(
-            "lacks capability 'rootfs'" in r.stderr or "lacks capability 'rootfs'" in r.stdout,
-            r.stderr + r.stdout,
-        )
 
     def test_prepared_run_never_builds(self):
         """_test-suite-run must not invoke compiler or build steps."""

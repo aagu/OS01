@@ -14,7 +14,7 @@ sequence default → relocated (0x42000000) → default through the
 controlled make boundary:
 
 * Every round consumes the round's published
-  ``image/selftest/aarch64-uefi.img`` plus ``artifacts/kernel.elf`` and
+  ``image/selftest/disk.img`` plus ``artifacts/kernel.elf`` and
   ``artifacts/uefi/BOOTAA64.EFI``; the FAT contents are extracted with
   ``mcopy -i`` and compared byte-for-byte with the published products.
 * Each round's ELF real entry is asserted (0x40080000 / 0x42080000 /
@@ -122,7 +122,7 @@ def build_round(root: Path, base: int, firmware_source: str,
     log_call(f"build {tag} (base {hex(base)})", cmd,
              work_dir / f"build-{tag}.log", env=env)
 
-    image = root / "image/selftest/aarch64-uefi.img"
+    image = root / "image/selftest/disk.img"
     kernel = root / "artifacts/kernel.elf"
     efi = root / "artifacts/uefi/BOOTAA64.EFI"
     for path in (image, kernel, efi):

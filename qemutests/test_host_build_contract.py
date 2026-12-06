@@ -179,7 +179,7 @@ class HostBuildContractTests(unittest.TestCase):
     def test_local_test_rejects_unsupported_profile(self):
         result, calls = self._make("test", flags=("-n", f"MAKE={self.probe}"), profile="aarch64-clang")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("rootfs", result.stdout)
+        self.assertIn("x86-qemu", result.stdout)
         self.assertFalse(calls)
 
     def test_inventory_unique(self):

@@ -78,7 +78,7 @@ build_kernel_for_variant() {
     if [[ "$subdir" == "weak-selftest" ]]; then
         image_subdir="/weak-selftest"
     fi
-    local image_path="$REPO_ROOT/build/${PROFILE}/image${image_subdir}/aarch64-uefi.img"
+    local image_path="$REPO_ROOT/build/${PROFILE}/image${image_subdir}/disk.img"
     local firmware_path="$REPO_ROOT/build/${PROFILE}/image${image_subdir}/QEMU_EFI.fd"
 
     local kernel_bin="$build_dir/kernel.bin"
@@ -132,7 +132,7 @@ run_qemu() {
         if [[ "$subdir" == "weak-selftest" ]]; then
             image_subdir="/weak-selftest"
         fi
-        local image="$REPO_ROOT/build/${PROFILE}/image${image_subdir}/aarch64-uefi.img"
+        local image="$REPO_ROOT/build/${PROFILE}/image${image_subdir}/disk.img"
         local firmware="$REPO_ROOT/build/${PROFILE}/image${image_subdir}/QEMU_EFI.fd"
         if [[ ! -f "$image" || ! -f "$firmware" ]]; then
             echo "ERROR: aarch64 UEFI image/firmware not found at image${image_subdir}/" >&2

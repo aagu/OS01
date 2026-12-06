@@ -1698,9 +1698,9 @@ class SchedMakeContractTests(unittest.TestCase):
         out = proc.stdout
         for value in ("positive", "sp-top", "sp-low", "pc-low", "pc-data"):
             self.assertIn(f"AARCH64_SCHED_TEST={value} aarch64-uefi", out)
-            self.assertIn(f"image/sched-fault-{value}/aarch64-uefi.img"
+            self.assertIn(f"image/sched-fault-{value}/disk.img"
                           if value != "positive"
-                          else "image/sched/aarch64-uefi.img", out)
+                          else "image/sched/disk.img", out)
             self.assertIn(f"kernel/sched-fault-{value}/kernel.elf"
                           if value != "positive"
                           else "kernel/sched/kernel.elf", out)

@@ -409,7 +409,7 @@ def self_test() -> None:
     args = argparse.Namespace(
         qemu="qemu-system-aarch64",
         firmware="QEMU_EFI.fd",
-        image="aarch64-uefi.img",
+        image="disk.img",
         cpus=1,
         ram_mib=512,
     )
