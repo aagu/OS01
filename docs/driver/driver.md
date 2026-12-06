@@ -493,7 +493,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 `/dev/keyboard` 与 `/dev/mouse`（x86_64 侧则门控在 `subsys_status("keyboard")` / `xhci_hid_keyboard_bound()`）。
 `usb_hid_probe` 用户程序在 aarch64 解禁。 E2E：`make PROFILE=aarch64-clang test-aarch64-usb-hid` 已并入 CI（`.github/workflows/ci.yml`）并实跑通过（2026-12-03）。
 
-**aarch64 显示设备**：`kernel/arch/aarch64/driver/bochs_display.c` 实现 Bochs Display PCIe MMIO
+**aarch64 显示设备**：`kernel/arch/aarch64/driver/bga.c` 实现 Bochs Display PCIe MMIO
 （BAR2 DISPI `+0x500`）模式设置，`bga_filter_modes()` / `bga_apply_mode()` 使 `setres` / `FBIOGET_MODES` /
 `FBIOSET_MODE` 生效；BAR0 预映射在 `kernel/arch/aarch64/bus/pci.c` 的 `pcie_prepare_bochs_bar0()` 完成。
 `mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端。

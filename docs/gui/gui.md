@@ -296,7 +296,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 ### aarch64 GUI 栈
 
-**显示基础已就绪**（2026-11-28）：`kernel/arch/aarch64/driver/bochs_display.c`（Bochs Display PCIe MMIO，`BAR2 DISPI +0x500`）使 `setres` / `FBIOGET_MODES` / `FBIOSET_MODE` 在 aarch64 生效，`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`kernel/arch/aarch64/boot/main.c:951-958` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
+**显示基础已就绪**（2026-11-28）：`kernel/arch/aarch64/driver/bga.c`（Bochs Display PCIe MMIO，`BAR2 DISPI +0x500`）使 `setres` / `FBIOGET_MODES` / `FBIOSET_MODE` 在 aarch64 生效，`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`kernel/arch/aarch64/boot/main.c:951-958` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
 
 **仍缺**：
 

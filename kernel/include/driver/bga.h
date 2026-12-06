@@ -65,6 +65,26 @@ uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
                           struct fb_info out[FB_MAX_MODES]);
 int fb_install_backend(const bga_caps_t *caps, uint32_t *addr, uint64_t mapped_size);
 
+/* Transport-adapter interface for the shared Bochs DISPI core
+ * (kernel/driver/bga.c). */
+struct bochs_dispi_ops {
+    uint16_t (*read16)(uint16_t index);
+    void (*write16)(uint16_t index, uint16_t val);
+    uint16_t (*save_index)(void);
+    void (*restore_index)(uint16_t saved);
+};
+
+void bochs_dispi_register(const struct bochs_dispi_ops *ops);
+void bochs_dispi_unregister(void);
+bool bochs_dispi_is_bound(void);
+void bochs_dispi_program_mode(const struct bochs_dispi_ops *ops,
+                              uint16_t width, uint16_t height, uint16_t bpp,
+                              uint16_t enable_flags);
+int bochs_dispi_probe_caps(const struct bochs_dispi_ops *ops,
+                           bool allow_zero_getcaps,
+                           bga_caps_t *caps_out,
+                           uint16_t *orig_id_out);
+
 #ifdef FB_RESOLUTION_TEST
 /* Test-only: sample DISPI registers index 0..10, restoring the saved index.
  * Caller holds the display mutex.  Returns 0 or -ENODEV when unbound. */

@@ -164,6 +164,7 @@ KERNEL_C_SOURCES := memory/pmm.c memory/pmm_boot.c \
                    driver/arch_fb_write.c \
                    driver/fb.c \
                    driver/fb_state.c \
+                   driver/bga.c \
                    driver/gfx.c \
                    driver/input_ps2.c \
                    driver/input_route.c \

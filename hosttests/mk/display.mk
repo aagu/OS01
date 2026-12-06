@@ -394,6 +394,10 @@ test-display-owner: $(TEST_BLD)/test_display_owner.elf
 	$<
 
 # PCI BGA backend probe and hardware transaction test (QEMU resolution switcher Task 4)
+$(TEST_BLD)/bochs_dispi_production.o: $(TESTS_DIR)/kernel/driver/bga.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/bga_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/bga.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
@@ -406,14 +410,14 @@ $(TEST_BLD)/test_bga_resolution.o: $(TEST_CASES)/test_bga_resolution.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_bga_resolution.elf: $(TEST_BLD)/test_bga_resolution.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
+$(TEST_BLD)/test_bga_resolution.elf: $(TEST_BLD)/test_bga_resolution.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
 	$(HOST_CC) -lpthread -o $@ $^
 
 $(TEST_BLD)/test_bga_non_x86.o: $(TEST_CASES)/test_bga_non_x86.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -DOS01_HOST_TEST_NON_X86 -c $< -o $@
 
-$(TEST_BLD)/test_bga_non_x86.elf: $(TEST_BLD)/test_bga_non_x86.o $(TEST_BLD)/bga_non_x86.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
+$(TEST_BLD)/test_bga_non_x86.elf: $(TEST_BLD)/test_bga_non_x86.o $(TEST_BLD)/bga_non_x86.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
 	$(HOST_CC) -lpthread -o $@ $^
 
 test-bga: $(TEST_BLD)/test_bga_resolution.elf $(TEST_BLD)/test_bga_non_x86.elf
@@ -425,7 +429,7 @@ $(TEST_BLD)/test_fb_resolution_ioctl.o: $(TEST_CASES)/test_fb_resolution_ioctl.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_WRITERS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_resolution_ioctl.elf: $(TEST_BLD)/test_fb_resolution_ioctl.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/pci_match_production.o
+$(TEST_BLD)/test_fb_resolution_ioctl.elf: $(TEST_BLD)/test_fb_resolution_ioctl.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/pci_match_production.o
 	$(HOST_CC) -lpthread -o $@ $^
 
 test-fb-ioctl: $(TEST_BLD)/test_fb_resolution_ioctl.elf
@@ -444,6 +448,10 @@ $(TEST_BLD)/fb_state_hooks.o: $(TESTS_DIR)/kernel/driver/fb_state.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_HOOKS_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/bochs_dispi_hooks.o: $(TESTS_DIR)/kernel/driver/bga.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FB_HOOKS_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/bga_hooks.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/bga.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_HOOKS_HOST_CFLAGS) -c $< -o $@
@@ -459,7 +467,7 @@ $(TEST_BLD)/test_fb_resolution_hooks.o: $(TEST_CASES)/test_fb_resolution_hooks.c
 	$(HOST_CC) $(FB_HOOKS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
 $(TEST_BLD)/test_fb_resolution_hooks.elf: $(TEST_BLD)/test_fb_resolution_hooks.o \
-		$(TEST_BLD)/fb_state_hooks.o $(TEST_BLD)/bga_hooks.o \
+		$(TEST_BLD)/fb_state_hooks.o $(TEST_BLD)/bga_hooks.o $(TEST_BLD)/bochs_dispi_hooks.o \
 		$(TEST_BLD)/fb_test.o $(TEST_BLD)/fb_map.o \
 		$(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o \
 		$(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o \
