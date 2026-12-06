@@ -9,8 +9,13 @@
  */
 #include "test_framework.h"
 #include <arch/aarch64/rp1_xhci.h>
+#include <device/device.h>
+#include <bus/platform/platform.h>
+#include <driver/xhci.h>
+#include <stdlib.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <driver/xhci.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -391,6 +396,84 @@ static void test_rp1_pcie_resources_link_down_and_selector_restore_on_fail(void)
     assert_eq(0xDEADBEEFU, rc.selector);
 }
 
+/* ── UDM Platform xHCI binding mocks & tests (Task 5) ─────────────── */
+static struct xhci_controller *s_rp1_pub_ctrls[4];
+static uint32_t s_rp1_pub_count = 0;
+
+void *kmalloc(size_t sz) { return malloc(sz); }
+size_t kfree(void *p) { free(p); return 0; }
+const struct aarch64_rp1_xhci_desc *aarch64_rp1_xhci_desc_get(void) { return NULL; }
+void aarch64_boot_mmio_ctx_init(void *ctx, const void *boot) { (void)ctx; (void)boot; }
+int aarch64_boot_mmio_map(void *ctx, uint64_t pa, uint64_t sz, uint64_t flags)
+{ (void)ctx; (void)pa; (void)sz; (void)flags; return -ENODEV; }
+const struct xhci_dma_ops *aarch64_rp1_xhci_dma_ops(void) { return NULL; }
+void *aarch64_rp1_xhci_dma_ctx(void) { return NULL; }
+
+int xhci_parse_capabilities(struct xhci_controller *ctrl)
+{
+    if (!ctrl || !ctrl->mmio_virt) return -EINVAL;
+    ctrl->op_regs = ctrl->mmio_virt + 0x20U;
+    ctrl->max_slots = 8;
+    ctrl->max_ports = 2;
+    return 0;
+}
+int xhci_reset(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
+int xhci_stop(struct xhci_controller *ctrl) { if (ctrl) ctrl->halted_confirmed = true; return 0; }
+int xhci_alloc_dma(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
+void xhci_free_dma(struct xhci_controller *ctrl) { (void)ctrl; }
+int xhci_program_rings(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
+int xhci_run(struct xhci_controller *ctrl) { if (ctrl) ctrl->running = true; return 0; }
+void xhci_probe_ports(struct xhci_controller *ctrl) { (void)ctrl; }
+void aarch64_rp1_xhci_dma_set_window(uint64_t min_pa, uint64_t limit_pa) { (void)min_pa; (void)limit_pa; }
+void device_fail_unsafe(struct device *dev, const char *reason) { (void)dev; (void)reason; }
+int register_subsys_deps(const char *name, int (*init)(void), int phase, uint32_t flags, const char *const *requires, unsigned require_count)
+{
+    (void)name; (void)init; (void)phase; (void)flags; (void)requires; (void)require_count;
+    return 0;
+}
+int xhci_publish_controller(struct xhci_controller *ctrl)
+{
+    if (s_rp1_pub_count < 4)
+        s_rp1_pub_ctrls[s_rp1_pub_count++] = ctrl;
+    return 0;
+}
+
+static void test_rp1_udm_no_prepared_and_two_controllers(void)
+{
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, platform_bus_init());
+    rp1_xhci__test_reset();
+    memset(s_rp1_pub_ctrls, 0, sizeof(s_rp1_pub_ctrls));
+    s_rp1_pub_count = 0;
+
+    /* 1. No prepared controllers -> 0 platform devices, 0 published */
+    assert_eq(0, rp1_xhci__test_init());
+    assert_eq(0u, s_rp1_pub_count);
+    assert_true(device_find_by_name("rp1-xhci-0") == NULL);
+
+    /* 2. Two prepared controllers -> 2 platform devices, each probed once */
+    static uint8_t fake_mmio[2][0x10000] __attribute__((aligned(4096)));
+    memset(fake_mmio, 0, sizeof(fake_mmio));
+    for (int i = 0; i < 2; i++) {
+        *(volatile uint32_t *)(fake_mmio[i] + 0xC120U) = 0x55330000U;
+        *(volatile uint32_t *)(fake_mmio[i] + 0x20U + XHCI_OP_USBSTS) = XHCI_STS_HCH;
+        rp1_xhci__test_set_prepared_slot((uint32_t)i, (uint64_t)(uintptr_t)fake_mmio[i], 0x8000u);
+    }
+
+    assert_eq(0, rp1_xhci__test_init());
+    assert_eq(2u, s_rp1_pub_count);
+    struct device *d0 = device_find_by_name("rp1-xhci-0");
+    struct device *d1 = device_find_by_name("rp1-xhci-1");
+    assert_true(d0 != NULL && d1 != NULL);
+    assert_eq(DEV_BOUND, d0->state);
+    assert_eq(DEV_BOUND, d1->state);
+    assert_true(s_rp1_pub_ctrls[0]->udm_parent == d0);
+    assert_true(s_rp1_pub_ctrls[1]->udm_parent == d1);
+    device_put(d0);
+    device_put(d1);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64_rp1_xhci");
@@ -398,6 +481,7 @@ int main(void)
     test_dtb_parse_rejects_bad_pci_cell_dup_and_wrong_rc();
     test_rp1_pcie_resources_wor_decode_and_exclusions();
     test_rp1_pcie_resources_link_down_and_selector_restore_on_fail();
+    test_rp1_udm_no_prepared_and_two_controllers();
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

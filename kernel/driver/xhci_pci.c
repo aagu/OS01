@@ -170,6 +170,8 @@ int xhci_pci_probe_aarch64(struct pci_device *pdev)
     }
 
     pdev->driver_data = ctrl;
+    if (pdev->dev.registered)
+        ctrl->udm_parent = &pdev->dev;
     if (xhci_publish_controller(ctrl) != 0) {
         log_warn("[xhci] controller limit reached\n");
     }
@@ -297,6 +299,8 @@ int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id)
     }
 
     pdev->driver_data = ctrl;
+    if (pdev->dev.registered)
+        ctrl->udm_parent = &pdev->dev;
     if (xhci_publish_controller(ctrl) != 0) {
         log_warn("[xhci] controller limit reached\n");
     }

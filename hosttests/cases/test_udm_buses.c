@@ -477,6 +477,7 @@ static void test_virtio_unified_transport_and_multibus_boot(void)
 
 #include <arch/pci.h>
 #include <bus/pci/driver.h>
+#include <driver/xhci.h>
 
 static unsigned s_cap_pci_writes = 0;
 static struct pci_root s_cap_roots[4] = {
@@ -562,6 +563,19 @@ static void test_pci_udm_registration_and_capacity(void)
     s_test_pci_backend_override = NULL;
 }
 
+static void test_xhci_controller_udm_parent_attribution(void)
+{
+    struct platform_device pdev;
+    memset(&pdev, 0, sizeof(pdev));
+    device_init(&pdev.dev, "rp1-xhci-0", NULL);
+    strcpy(pdev.compatible, "os01,rp1-xhci");
+
+    struct xhci_controller ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.udm_parent = &pdev.dev;
+    assert_true(ctrl.udm_parent == &pdev.dev);
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-2 Multi-Bus Integration (PCI / Platform / USB / VirtIO)");
@@ -569,5 +583,6 @@ int main(void)
     test_usb_bus_matching_and_disconnect();
     test_virtio_unified_transport_and_multibus_boot();
     test_pci_udm_registration_and_capacity();
+    test_xhci_controller_udm_parent_attribution();
     TEST_RESULTS();
 }

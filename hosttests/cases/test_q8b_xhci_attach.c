@@ -25,6 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <subsys/subsys.h>
+#include <device/device.h>
+#include <bus/platform/platform.h>
 
 /* Implemented in q8b_xhci.c / xhci_msc.c under OS01_HOST_TEST */
 int q8b_xhci__test_register(void);
@@ -513,11 +515,68 @@ static void q8b_xhci_orders_msc(void)
     assert_eq(0, subsys_result("usb-msc"));
 }
 
+static void q8b_udm_platform_binding_and_error_isolation(void)
+{
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, platform_bus_init());
+    reset_test_state();
+    subsys_test_reset();
+
+    /* 1. No profile -> no platform device created */
+    q8b_xhci__test_set_prepared(NULL);
+    assert_eq(0, register_subsys("device-boot", fixture_ok_init, SUBSYS_PHASE_STORAGE, 0));
+    assert_eq(0, q8b_xhci__test_register());
+    subsys_init_phase(SUBSYS_PHASE_STORAGE);
+    assert_eq(0, subsys_result("q8b-xhci"));
+    assert_true(device_find_by_name("q8b-xhci-0") == NULL);
+
+    /* 2. Prepared profile -> platform device registered, bound, and udm_parent set */
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, platform_bus_init());
+    reset_test_state();
+    subsys_test_reset();
+    setup_valid_mmio_and_smmu();
+    struct q8b_usb_profile prof = make_host_profile();
+    q8b_xhci__test_set_prepared(&prof);
+    assert_eq(0, register_subsys("device-boot", fixture_ok_init, SUBSYS_PHASE_STORAGE, 0));
+    assert_eq(0, q8b_xhci__test_register());
+    subsys_init_phase(SUBSYS_PHASE_STORAGE);
+    assert_eq(0, subsys_result("q8b-xhci"));
+    struct device *qd = device_find_by_name("q8b-xhci-0");
+    assert_true(qd != NULL);
+    assert_eq(DEV_BOUND, qd->state);
+    assert_eq(1u, s_published_count);
+    assert_true(s_published_ctrls[0]->udm_parent == qd);
+    device_put(qd);
+
+    /* 3. Normal attach error records failure on UDM device but keeps optional subsys continuable */
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, platform_bus_init());
+    reset_test_state();
+    subsys_test_reset();
+    setup_valid_mmio_and_smmu();
+    s_run_fail = true;
+    q8b_xhci__test_set_prepared(&prof);
+    assert_eq(0, register_subsys("device-boot", fixture_ok_init, SUBSYS_PHASE_STORAGE, 0));
+    assert_eq(0, q8b_xhci__test_register());
+    subsys_init_phase(SUBSYS_PHASE_STORAGE);
+    assert_eq(0, subsys_result("q8b-xhci"));
+    qd = device_find_by_name("q8b-xhci-0");
+    assert_true(qd != NULL);
+    assert_eq(DEV_FAILED, qd->state);
+    assert_true(qd->last_error < 0);
+    device_put(qd);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(q8b_takeover_halt_required),
     TEST_ENTRY(q8b_unpublished_host_dma_lifetime),
     TEST_ENTRY(q8b_bot_poison_stops_storage),
     TEST_ENTRY(q8b_xhci_orders_msc),
+    TEST_ENTRY(q8b_udm_platform_binding_and_error_isolation),
 TEST_LIST_END
 
 int main(void)

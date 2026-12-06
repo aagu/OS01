@@ -360,6 +360,7 @@ static inline void *xhci_dev_ep_ctx(void *base, uint8_t csz, uint8_t dci)
 
 /* Per-slot driver state (slot_id is 1-based) */
 struct xhci_controller;
+struct device;
 struct xhci_location {
     uint32_t route;
     uint8_t root_port;
@@ -545,6 +546,7 @@ struct xhci_controller {
     uint8_t port_cap_idx[256];
     char loc_desc[32];
     struct xhci_boot_route boot_route;
+    struct device *udm_parent;
 };
 
 static inline const char *xhci_ctrl_loc(const struct xhci_controller *ctrl)

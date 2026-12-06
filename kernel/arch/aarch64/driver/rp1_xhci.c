@@ -2,6 +2,7 @@
 #include <arch/aarch64/boot_mmio.h>
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/mmu.h>
+#include <bus/platform/platform.h>
 #include <device/boot.h>
 #include <device/device.h>
 #include <driver/xhci.h>
@@ -141,7 +142,9 @@ static bool dwc3_is_host(volatile uint8_t *mmio)
     return prtcap == 1U; /* DWC3_GCTL_PRTCAP_HOST */
 }
 
-int rp1_xhci_attach_mmio(uint32_t index, volatile uint8_t *mmio, uint64_t cpu_pa, uint64_t span)
+static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mmio,
+                                            uint64_t cpu_pa, uint64_t span,
+                                            struct device *udm_parent)
 {
     if (!mmio || span < AARCH64_RP1_XHCI_MMIO_SIZE)
         return -EINVAL;
@@ -163,6 +166,7 @@ int rp1_xhci_attach_mmio(uint32_t index, volatile uint8_t *mmio, uint64_t cpu_pa
     ctrl->mmio_virt = mmio;
     ctrl->dma_ops = aarch64_rp1_xhci_dma_ops();
     ctrl->dma_ctx = aarch64_rp1_xhci_dma_ctx();
+    ctrl->udm_parent = udm_parent;
     snprintf(ctrl->loc_desc, sizeof(ctrl->loc_desc), "rp1-usb%u", index);
 
     int rc = xhci_parse_capabilities(ctrl);
@@ -240,6 +244,45 @@ int rp1_xhci_attach_mmio(uint32_t index, volatile uint8_t *mmio, uint64_t cpu_pa
     return 0;
 }
 
+int rp1_xhci_attach_mmio(uint32_t index, volatile uint8_t *mmio, uint64_t cpu_pa, uint64_t span)
+{
+    return rp1_xhci_attach_mmio_with_parent(index, mmio, cpu_pa, span, NULL);
+}
+
+struct rp1_xhci_plat_ctx {
+    uint32_t index;
+    uint64_t cpu_pa;
+    uint64_t size;
+};
+
+static struct platform_device s_rp1_pdevs[AARCH64_RP1_MAX_XHCI];
+static struct rp1_xhci_plat_ctx s_rp1_plat_ctx[AARCH64_RP1_MAX_XHCI];
+
+static int rp1_xhci_platform_probe(struct platform_device *pdev)
+{
+    if (!pdev || !pdev->dev.driver_data)
+        return -EINVAL;
+    const struct rp1_xhci_plat_ctx *ctx =
+        (const struct rp1_xhci_plat_ctx *)pdev->dev.driver_data;
+    volatile uint8_t *mmio =
+        (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + ctx->cpu_pa);
+    return rp1_xhci_attach_mmio_with_parent(ctx->index, mmio,
+                                            ctx->cpu_pa, ctx->size, &pdev->dev);
+}
+
+static const char *const s_rp1_xhci_compat[] = {
+    "os01,rp1-xhci",
+    NULL,
+};
+
+static struct platform_driver s_rp1_xhci_pdrv = {
+    .driver = {
+        .name = "rp1-xhci",
+    },
+    .compat_table = s_rp1_xhci_compat,
+    .probe        = rp1_xhci_platform_probe,
+};
+
 static int rp1_xhci_init(void)
 {
     if (s_prepared_count == 0U || !s_rp1_res.valid) {
@@ -255,15 +298,67 @@ static int rp1_xhci_init(void)
 
     aarch64_rp1_xhci_dma_set_window(s_rp1_res.dma_min_pa, s_rp1_res.dma_limit_pa);
 
-    for (uint32_t i = 0U; i < s_prepared_count; i++) {
+    int drv_rc = platform_driver_register(&s_rp1_xhci_pdrv);
+    if (drv_rc != 0 && drv_rc != -EEXIST)
+        return drv_rc;
+
+    for (uint32_t i = 0U; i < s_prepared_count && i < AARCH64_RP1_MAX_XHCI; i++) {
         if (!s_prepared[i].valid)
             continue;
-        volatile uint8_t *mmio = (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + s_prepared[i].cpu_pa);
-        (void)rp1_xhci_attach_mmio(i, mmio, s_prepared[i].cpu_pa, s_prepared[i].size);
+        memset(&s_rp1_pdevs[i], 0, sizeof(s_rp1_pdevs[i]));
+        char pname[16] = "rp1-xhci-0";
+        pname[9] = (char)('0' + i);
+        device_init(&s_rp1_pdevs[i].dev, pname, NULL);
+        strncpy(s_rp1_pdevs[i].compatible, "os01,rp1-xhci",
+                sizeof(s_rp1_pdevs[i].compatible) - 1);
+        struct resource r_mem = resource_mmio(s_prepared[i].cpu_pa,
+                                              s_prepared[i].size, 0, "regs");
+        (void)device_add_resource(&s_rp1_pdevs[i].dev, &r_mem);
+        s_rp1_plat_ctx[i] = (struct rp1_xhci_plat_ctx){
+            .index  = i,
+            .cpu_pa = s_prepared[i].cpu_pa,
+            .size   = s_prepared[i].size,
+        };
+        s_rp1_pdevs[i].dev.driver_data = &s_rp1_plat_ctx[i];
+        int reg_rc = platform_device_register(&s_rp1_pdevs[i]);
+        if (reg_rc == 0) {
+            int bind_rc = bus_bind_device(&s_rp1_pdevs[i].dev);
+            if (bind_rc == DEVICE_UNSAFE)
+                return DEVICE_UNSAFE;
+        }
     }
     return 0;
 }
 
+#ifdef OS01_HOST_TEST
+void rp1_xhci__test_reset(void)
+{
+    memset(s_prepared, 0, sizeof(s_prepared));
+    s_prepared_count = 0U;
+    memset(&s_rp1_res, 0, sizeof(s_rp1_res));
+    memset(s_rp1_pdevs, 0, sizeof(s_rp1_pdevs));
+    memset(s_rp1_plat_ctx, 0, sizeof(s_rp1_plat_ctx));
+}
+
+void rp1_xhci__test_set_prepared_slot(uint32_t idx, uint64_t cpu_pa, uint64_t size)
+{
+    if (idx >= AARCH64_RP1_MAX_XHCI)
+        return;
+    s_rp1_res.valid = true;
+    s_rp1_res.dma_min_pa = 0ULL;
+    s_rp1_res.dma_limit_pa = 0xB0000000ULL;
+    s_prepared[idx].valid = true;
+    s_prepared[idx].cpu_pa = cpu_pa - ARCH_PAGE_OFFSET;
+    s_prepared[idx].size = size;
+    if (idx + 1U > s_prepared_count)
+        s_prepared_count = idx + 1U;
+}
+
+int rp1_xhci__test_init(void)
+{
+    return rp1_xhci_init();
+}
+#else
 static const char *const rp1_xhci_requires[] = { "device-boot" };
 
 static int rp1_xhci_register(void)
@@ -273,3 +368,4 @@ static int rp1_xhci_register(void)
                                 rp1_xhci_requires, 1);
 }
 SUBSYS_INITCALL(rp1_xhci_register);
+#endif

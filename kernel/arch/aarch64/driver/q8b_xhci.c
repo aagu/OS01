@@ -3,6 +3,7 @@
 #include <arch/mmu.h>
 #include <arch/aarch64/q8b_xhci.h>
 #include <arch/aarch64/xhci_dma.h>
+#include <bus/platform/platform.h>
 #include <device/boot.h>
 #include <device/device.h>
 #include <driver/xhci.h>
@@ -76,7 +77,8 @@ static bool q8b_dwc3_is_host(volatile uint8_t *dwc3_mmio, uint32_t base_off)
     return prtcap == 1U;
 }
 
-int q8b_xhci_attach(const struct q8b_usb_profile *profile)
+static int q8b_xhci_attach_with_parent(const struct q8b_usb_profile *profile,
+                                       struct device *udm_parent)
 {
     if (!profile || profile->profile_id == 0U ||
         profile->xhci_mmio_size < 0x8000ULL || profile->dwc3_mmio_size == 0ULL) {
@@ -140,6 +142,7 @@ int q8b_xhci_attach(const struct q8b_usb_profile *profile)
     ctrl->boot_route.root_port = profile->root_port;
     ctrl->boot_route.depth = profile->depth;
     ctrl->boot_route.route = profile->route;
+    ctrl->udm_parent = udm_parent;
     snprintf(ctrl->loc_desc, sizeof(ctrl->loc_desc), "q8b-usb0");
 
     uint32_t usbcmd = xhci_read32(ctrl->op_regs + XHCI_OP_USBCMD);
@@ -224,6 +227,35 @@ int q8b_xhci_attach(const struct q8b_usb_profile *profile)
     return 0;
 }
 
+int q8b_xhci_attach(const struct q8b_usb_profile *profile)
+{
+    return q8b_xhci_attach_with_parent(profile, NULL);
+}
+
+static struct platform_device s_q8b_pdev;
+
+static int q8b_xhci_platform_probe(struct platform_device *pdev)
+{
+    if (!pdev || !pdev->dev.driver_data)
+        return -EINVAL;
+    const struct q8b_usb_profile *profile =
+        (const struct q8b_usb_profile *)pdev->dev.driver_data;
+    return q8b_xhci_attach_with_parent(profile, &pdev->dev);
+}
+
+static const char *const s_q8b_xhci_compat[] = {
+    "os01,q8b-xhci",
+    NULL,
+};
+
+static struct platform_driver s_q8b_xhci_pdrv = {
+    .driver = {
+        .name = "q8b-xhci",
+    },
+    .compat_table = s_q8b_xhci_compat,
+    .probe        = q8b_xhci_platform_probe,
+};
+
 static int q8b_xhci_init(void)
 {
     const struct q8b_usb_profile *profile =
@@ -238,9 +270,25 @@ static int q8b_xhci_init(void)
         return 0;
     }
 
-    int rc = q8b_xhci_attach(profile);
-    if (rc == DEVICE_UNSAFE)
-        return DEVICE_UNSAFE;
+    int drv_rc = platform_driver_register(&s_q8b_xhci_pdrv);
+    if (drv_rc != 0 && drv_rc != -EEXIST)
+        return drv_rc;
+
+    memset(&s_q8b_pdev, 0, sizeof(s_q8b_pdev));
+    device_init(&s_q8b_pdev.dev, "q8b-xhci-0", NULL);
+    strncpy(s_q8b_pdev.compatible, "os01,q8b-xhci",
+            sizeof(s_q8b_pdev.compatible) - 1);
+    struct resource r_mem = resource_mmio(profile->xhci_mmio_base,
+                                          profile->xhci_mmio_size, 0, "regs");
+    (void)device_add_resource(&s_q8b_pdev.dev, &r_mem);
+    s_q8b_pdev.dev.driver_data = (void *)profile;
+
+    int reg_rc = platform_device_register(&s_q8b_pdev);
+    if (reg_rc == 0) {
+        int bind_rc = bus_bind_device(&s_q8b_pdev.dev);
+        if (bind_rc == DEVICE_UNSAFE)
+            return DEVICE_UNSAFE;
+    }
     return 0;
 }
 

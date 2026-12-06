@@ -57,4 +57,10 @@ int aarch64_rp1_xhci_prepare(const struct boot_context *ctx);
 
 const struct xhci_dma_ops *aarch64_rp1_xhci_dma_ops(void);
 
+#ifdef OS01_HOST_TEST
+void rp1_xhci__test_reset(void);
+void rp1_xhci__test_set_prepared_slot(uint32_t idx, uint64_t cpu_pa, uint64_t size);
+int  rp1_xhci__test_init(void);
+#endif
+
 #endif /* ARCH_AARCH64_RP1_XHCI_H */
