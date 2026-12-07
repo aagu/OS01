@@ -6,7 +6,7 @@
 #include <arch/aarch64/spinlock.h>
 #include <arch/aarch64/boot_log.h>
 #include <arch/aarch64/smp.h>
-#include <arch/aarch_percpu.h>
+#include <arch/aarch64/boot_percpu.h>
 #include <arch/aarch64/reg.h>
 #include <lib/cpumask.h>
 

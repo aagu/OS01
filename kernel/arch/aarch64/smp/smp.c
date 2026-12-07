@@ -32,7 +32,7 @@
 #include <arch/aarch64/vmm_gate.h>/* ipi_ready_publish_and_count (Task 7) */
 #include <arch/irq.h>
 #include <arch/aarch64/boot_log.h>
-#include <arch/aarch_percpu.h>
+#include <arch/aarch64/boot_percpu.h>
 #include <arch/aarch64/reg.h>
 #include <percpu/percpu.h>
 

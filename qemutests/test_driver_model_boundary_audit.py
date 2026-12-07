@@ -161,6 +161,36 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
             """,
              "uart_hw_type_dispatch", "kernel/driver/uart_pl011.c",
              "GENI dispatch in pure uart_pl011 driver"),
+            ("detects_neutral_include_aarch64", "kernel/core/foo.c",
+             """
+                #include <arch/aarch64/boot_percpu.h>
+                int foo(void) { return 0; }
+            """,
+             "neutral_include_aarch64", "kernel/core/foo.c",
+             "#include <arch/aarch64/*> in neutral kernel code"),
+            ("detects_top_include_arch_prefixed", "kernel/include/arch/aarch_percpu.h",
+             """
+                #ifndef _ARCH_AARCH64_BOOT_PERCPU_H
+                #define _ARCH_AARCH64_BOOT_PERCPU_H
+                #endif
+            """,
+             "top_include_arch_specific", "kernel/include/arch/aarch_percpu.h",
+             "arch-prefixed header in top-level kernel/include/arch/"),
+            ("detects_top_include_x86_prefixed", "kernel/include/arch/x86_apic.h",
+             """
+                #ifndef _ARCH_X86_APIC_H
+                #define _ARCH_X86_APIC_H
+                #endif
+            """,
+             "top_include_arch_specific", "kernel/include/arch/x86_apic.h",
+             "x86-prefixed header in top-level kernel/include/arch/"),
+            ("detects_top_include_unguarded_arch_subdir", "kernel/include/arch/boot_slot.h",
+             """
+                #include <arch/aarch64/boot_offsets.h>
+                int foo(void);
+            """,
+             "top_include_arch_specific", "kernel/include/arch/boot_slot.h",
+             "unguarded <arch/aarch64/*> include in top-level kernel/include/arch/"),
         ]
         for name, rel, content, rule, offender, hint in cases:
             with self.subTest(case=name):
@@ -214,6 +244,13 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
             #include <tty/tty.h>
             /* io_wait_node is a task wait-queue list field. */
             int tty_wait_stub(int io_wait_node) { return io_wait_node; }
+        """)
+        self._write("kernel/include/arch/spinlock.h", """
+            #if defined(__x86_64__)
+            #include <arch/x86_64/spinlock.h>
+            #elif defined(__aarch64__)
+            #include <arch/aarch64/spinlock.h>
+            #endif
         """)
         r = run_audit(root=self.tmp)
         self.assertEqual(

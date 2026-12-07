@@ -35,7 +35,7 @@
 #include <string.h>
 
 #include <arch/aarch64/boot_layout.h>
-#include <arch/aarch_percpu.h>
+#include <arch/aarch64/boot_percpu.h>
 #include <arch/aarch64/ap_sched.h>
 #include <arch/aarch64/ap_idle_plan.h>
 #include <arch/aarch64/ap_boot_plan.h>

@@ -11,7 +11,7 @@
  */
 
 #include <arch/cpu.h>
-#include <arch/aarch_percpu.h>
+#include <arch/aarch64/boot_percpu.h>
 #include <memory/slab.h>               /* kzalloc: dynamic benchmark state */
 
 __attribute__((section(".boot.bss"), aligned(16)))
@@ -40,7 +40,7 @@ uint64_t pt_probe_expected;
  * critical-section contents of an exclusive acquire/release cycle).
  * `volatile` alone does NOT give cross-core release/acquire — the
  * boot_go_set / bench_done_set / bench_done_get helpers in
- * arch/aarch_percpu.h use stlr / ldar for that.
+ * arch/aarch64/boot_percpu.h use stlr / ldar for that.
  *
  * These variables live in NORMAL `.bss` (high half), NOT `.boot.bss`,
  * because they are only read/written by code running with MMU ON.  The

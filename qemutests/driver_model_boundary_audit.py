@@ -123,6 +123,17 @@ def _rules() -> list[dict]:
             ),
         },
         {
+            "name": "neutral_include_aarch64",
+            "description": "Neutral kernel code must not #include <arch/aarch64/*> (ABS-S6)",
+            "pattern": re.compile(r"^\s*#\s*include\s*<arch/aarch64/"),
+            "in_paths": ("kernel/",),
+            "allow_paths": (
+                "kernel/arch",
+                "kernel/include/arch",
+                "kernel/selftest",
+            ),
+        },
+        {
             "name": "neutral_header_builtin_trap",
             "description": "Neutral arch/intr headers must not use __builtin_trap() stubs (ABS-S3)",
             "pattern": re.compile(r"\b__builtin_trap\b"),
@@ -224,6 +235,11 @@ def iter_production_files(root: Path) -> Iterable[tuple[Path, str]]:
             yield path, rel
 
 
+_TOP_ARCH_NAME_RE = re.compile(r"^(?:x86|x86_64|aarch|aarch64|arm64)_")
+_ARCH_SUBDIR_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*<arch/(?:x86_64|aarch64)/")
+_ARCH_GUARD_RE = re.compile(r"^\s*#\s*(?:if|ifdef|ifndef|elif)\b.*(?:__x86_64__|__aarch64__)")
+
+
 def scan(root: Path) -> list[tuple[str, str, int, str]]:
     """Return a list of ``(rule_name, rel, lineno, line)`` violations."""
     violations: list[tuple[str, str, int, str]] = []
@@ -233,13 +249,26 @@ def scan(root: Path) -> list[tuple[str, str, int, str]]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        lines = text.splitlines()
+        if rel.startswith("kernel/include/arch/") and rel.count("/") == 3 and rel.endswith(".h"):
+            if _TOP_ARCH_NAME_RE.match(path.name):
+                violations.append((
+                    "top_include_arch_specific",
+                    rel,
+                    1,
+                    f"arch-specific header '{path.name}' must live under kernel/include/arch/<arch>/",
+                ))
+            elif not any(_ARCH_GUARD_RE.search(ln) for ln in lines):
+                for lineno, line in enumerate(lines, 1):
+                    if _ARCH_SUBDIR_INCLUDE_RE.search(line):
+                        violations.append(("top_include_arch_specific", rel, lineno, line.strip()))
         for rule in rules:
             in_paths = rule["in_paths"]
             if not any(rel.startswith(p) for p in in_paths):
                 continue
             if _is_allowed(rel, rule["allow_paths"]):
                 continue
-            for lineno, line in enumerate(text.splitlines(), 1):
+            for lineno, line in enumerate(lines, 1):
                 if rule["pattern"].search(line):
                     violations.append((rule["name"], rel, lineno, line.strip()))
     return violations
