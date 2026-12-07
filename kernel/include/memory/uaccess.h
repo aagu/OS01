@@ -66,6 +66,21 @@ static inline ssize_t copy_from_user_ft(void *dst, const void *src, size_t n)
     return copy_from_user_ft_res(dst, src, n, NULL, NULL);
 }
 
+/* Prefault a syscall buffer at an audited, sleepable call site. The copy
+ * itself still needs a fault guard. Other architectures handle these pages
+ * in their own uaccess implementation. */
+#if defined(__x86_64__) && !defined(OS01_HOST_TEST)
+int uaccess_prefault(uint64_t addr, size_t len, bool writable);
+#else
+static inline int uaccess_prefault(uint64_t addr, size_t len, bool writable)
+{
+    (void)addr;
+    (void)len;
+    (void)writable;
+    return 0;
+}
+#endif
+
 /* ── Fault-guarded bulk user-copy region ──────────────────────────
  * On architectures that use setjmp/longjmp fault recovery (x86_64,
  * and OS01_HOST_TEST), uaccess_fault_begin() arms current->fault_jmp

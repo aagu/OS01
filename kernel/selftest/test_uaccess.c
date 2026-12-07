@@ -33,6 +33,10 @@
 #include <stdint.h>
 #include <arch/x86_64/mmu.h>
 #include <arch/x86_64/uaccess.h>
+#include <arch/x86_64/vma.h>
+#include <fs/vfs.h>
+#include <log/log.h>
+#include <memory/shared_backing.h>
 
 // Page-flag alias (kernel header uses PAGE_USER; the brief uses PAGE_USER).
 #ifndef PAGE_USER
@@ -499,6 +503,97 @@ static int test_uaccess_dispatch_longjmp_restore(void)
     return 0;
 }
 
+static int read_cold_string(vfs_node_t *node, uint64_t offset, uint64_t size,
+                            void *buf)
+{
+    (void)node;
+    if (offset != 0 || size != PAGE_4K_SIZE || current->mm->lock.lock != 1)
+        return -EIO;
+    memcpy((char *)buf + PAGE_4K_SIZE - 3, "ok", 3);
+    return PAGE_4K_SIZE;
+}
+
+/* The fixture lives in static storage: an mm_t, a vma_t and a vfs_node_t
+ * do not fit into the 512-byte stack frame the kernel selftest is allowed
+ * to use (the stack-frame static audit rejects a larger frame).  The
+ * selftest runs on the boot thread, so one instance is enough. */
+static struct {
+    mm_t       mm;
+    vma_t      vma;
+    vfs_node_t node;
+} g_cold_page_fixture;
+
+static int test_uaccess_cold_page_permissions(void)
+{
+    uint64_t va = UACCESS_DISPATCH_TEST_VA;
+    mm_t *mm = &g_cold_page_fixture.mm;
+    vma_t *vma = &g_cold_page_fixture.vma;
+    vfs_node_t *node = &g_cold_page_fixture.node;
+    memset(mm, 0, sizeof(*mm));
+    memset(vma, 0, sizeof(*vma));
+    memset(node, 0, sizeof(*node));
+    mm->pgdir = arch_get_page_table();
+    struct test_map_ctx ctx = {0};
+    uint64_t *slot = ensure_pt((uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir),
+                               va, &ctx);
+    if (!slot) {
+        restore_pt(&ctx);
+        return -1;
+    }
+
+    uint64_t saved_pte = *slot;
+    *slot = 0;
+    arch_flush_tlb_page(va);
+
+    spin_init(&mm->lock);
+    list_init(&mm->vma_list);
+    vma->vm_start = va;
+    vma->vm_end = va + PAGE_4K_SIZE;
+    vma->vm_flags = VMA_SHARED | VMA_ANON;
+    list_init(&vma->list);
+    vm_area_insert_sorted(mm, vma);
+    int rc = shared_backing_create_anon(&vma->vm_shared_backing);
+    bool perms_ok = false;
+    if (rc == 0) {
+        perms_ok = x86_map_shared_fault(mm, va) == -EFAULT;
+        vma->vm_flags |= VMA_PROT_READ;
+        perms_ok = perms_ok &&
+                   x86_map_shared_access(mm, va, USER_VM_ACCESS_WRITE) == -EFAULT &&
+                   x86_map_shared_access(mm, va, USER_VM_ACCESS_EXEC) == -EFAULT &&
+                   *slot == 0 && mm->resident_bytes == 0;
+        shared_backing_put(vma->vm_shared_backing);
+        vma->vm_shared_backing = NULL;
+    }
+
+    static const vfs_file_ops_t ops = { .read = read_cold_string };
+    node->f_ops = &ops;
+    vma->vm_file = node;
+    vma->vm_flags = VMA_PROT_READ;
+    mm_t *old_mm = current->mm;
+    uint64_t old_limit = current->addr_limit;
+    current->mm = mm;
+    current->addr_limit = va + PAGE_4K_SIZE * 2;
+    uint64_t str = va + PAGE_4K_SIZE - 3;
+
+    int unprepared = strnlen_user((const void *)str, 8);
+    bool stayed_absent = *slot == 0 && mm->resident_bytes == 0;
+    int prepared = syscall_strnlen_user(str, 8);
+    uint64_t mapped = *slot;
+    current->addr_limit = old_limit;
+    current->mm = old_mm;
+    *slot = saved_pte;
+    restore_pt(&ctx);
+    if (mapped & PAGE_VALID)
+        free_4k_page(x86_pte_4k_pa(mapped));
+
+    SELFTEST_ASSERT(perms_ok);
+    SELFTEST_ASSERT(unprepared == -EFAULT && stayed_absent);
+    SELFTEST_ASSERT(prepared == 2 && (mapped & PAGE_VALID));
+    SELFTEST_ASSERT(mm->resident_bytes == PAGE_4K_SIZE);
+    log_info("uaccess: cold file page and shared fault permissions OK\n");
+    return 0;
+}
+
 int selftest_uaccess(void)
 {
     serial_printk("[selftest] uaccess: start\n");
@@ -763,7 +858,8 @@ int selftest_uaccess(void)
     // Private sub-case (not a registered id): its result folds into
     // this case's return value.  All of its cleanup is internal, so an
     // early return here leaks nothing.
-    if (test_uaccess_dispatch_longjmp_restore() != 0)
+    if (test_uaccess_dispatch_longjmp_restore() != 0 ||
+        test_uaccess_cold_page_permissions() != 0)
         return -1;
 
     serial_printk("[selftest] uaccess: PASS\n");

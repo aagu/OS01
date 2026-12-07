@@ -30,6 +30,7 @@
 #include <sched/task.h>       // current, fault_jmp, fault_cleanup, fault_cleanup_arg, addr_limit
 #include <memory/memory.h>     // Phy_To_Virt
 #include <memory/user_vm_fault.h>
+#include <memory/user_vm_range.h>
 #include <memory/user_vm_cow.h>
 #include <memory/vma.h>        // vma_t, VMA_* logical flags
 #include <memory/shared_backing.h>
@@ -45,6 +46,16 @@
 #include <arch/x86_64/vmm.h>
 #include <arch/x86_64/mm_rss.h>
 
+#ifdef OS01_HOST_TEST
+/* The isolated COW fixture links uaccess without a backing store or a VMA
+ * mapper. The backing-residency fixture supplies the production versions. */
+#pragma weak shared_backing_page_noio
+#pragma weak shared_backing_confirm_page
+#pragma weak x86_map_shared_fault
+#pragma weak x86_map_shared_access
+#pragma weak x86_map_private_demand
+#endif
+
 // ── Fault-tolerant user copy with optional on-fault cleanup ──
 // Longjmp value MUST be a compile-time constant (Clang constraint).
 // do_page_fault redirects user-range #PF to the armed buffer (see trap.c).
@@ -57,8 +68,8 @@
 //        (e.g. lazy SMAP enabling on _from).
 //
 // Task 7 (COW privatization): before installing fault_jmp + fault_cleanup,
-// we must privatize every COW leaf in the destination.  prepare_user_write_range
-// takes mm->lock and either:
+// we must privatize every COW leaf in the destination. Preparation under
+// mm->lock uses only resident or anonymous backing pages and either:
 //   - succeeds → we release the lock, install fault_jmp, do the memcpy
 //   - fails with -EFAULT/-ENOMEM → on_fault fires EXACTLY ONCE, no
 //     fault_jmp is installed, no stale cleanup callback lingers.
@@ -67,7 +78,14 @@ ssize_t copy_to_user_ft_res(void *dst, const void *src, size_t n,
 {
     if (n == 0) return 0;
 
-    int rc = prepare_user_write_range(current->mm, (uint64_t)dst, n);
+    mm_t *mm = current->mm;
+    if (!mm) {
+        if (on_fault) on_fault(arg);
+        return -EFAULT;
+    }
+    spin_lock(&mm->lock);
+    int rc = prepare_user_write_range_locked(mm, (uint64_t)dst, n);
+    spin_unlock(&mm->lock);
     if (rc < 0) {
         if (on_fault) on_fault(arg);
         return rc;
@@ -115,24 +133,27 @@ static int prepare_shared_range_locked(mm_t *mm, uint64_t addr, size_t len,
             return -EFAULT;
 
         uint64_t *pte = vmm_pt_walk(pgd, va, 0, 0);
-        uint64_t index = 0;
+        uint64_t index;
+        if (user_vm_vma_index(vma, va, &index) != 0)
+            return -EFAULT;
         if (!pte || !(*pte & PAGE_VALID)) {
             if (pte && (*pte & PAGE_PROTNONE))
                 return -EFAULT;
-            struct user_vm_candidate cand;
-            int rc = user_vm_prepare_page(vma, va, source, &cand);
+#ifdef OS01_HOST_TEST
+            if (!shared_backing_page_noio || !shared_backing_confirm_page)
+                return -EFAULT;
+#endif
+            uint64_t pa;
+            int rc = shared_backing_page_noio(vma->vm_shared_backing, index, &pa);
             if (rc != 0)
                 return rc;
-            index = cand.object_index;
-            if (x86_mm_map_4k(mm, pgd, cand.pa, va,
-                              x86_vma_pte_flags(vma->vm_flags)) != 0) {
-                user_vm_cancel_page(&cand);
+            if (!shared_backing_confirm_page(vma->vm_shared_backing, index,
+                                             pa, writable))
+                return -EFAULT;
+            if (x86_mm_map_4k(mm, pgd, pa, va,
+                              x86_vma_pte_flags(vma->vm_flags)) != 0)
                 return -ENOMEM;
-            }
-        } else {
-            index = vma->vm_pgoff + ((va - vma->vm_start) >> PAGE_4K_SHIFT);
-        }
-        if (writable)
+        } else if (writable)
             shared_backing_mark_dirty(vma->vm_shared_backing, index);
     }
     return 0;
@@ -142,19 +163,20 @@ ssize_t copy_from_user_ft_res(void *dst, const void *src, size_t n,
                               void (*on_fault)(void *), void *arg)
 {
     if (n == 0) return 0;
-    if (current && current->mm && current->mm->pgdir) {
-        uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)current->mm->pgdir);
+    if (current->mm && current->mm->pgdir) {
+        mm_t *mm = current->mm;
+        uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
         if (!arch_user_range_accessible(pgd, (uint64_t)src, n, false)) {
-            spin_lock(&current->mm->lock);
-            int prc = prepare_shared_range_locked(current->mm, (uint64_t)src,
-                                                  n, false);
-            spin_unlock(&current->mm->lock);
-            if (prc < 0) {
+            spin_lock(&mm->lock);
+            int rc = prepare_shared_range_locked(mm, (uint64_t)src, n, false);
+            spin_unlock(&mm->lock);
+            if (rc != 0) {
                 if (on_fault) on_fault(arg);
-                return prc;
+                return rc;
             }
         }
     }
+
     os01_jmp_buf jb;
     void **old = current->fault_jmp;
     void (*old_cb)(void *) = current->fault_cleanup;
@@ -316,12 +338,72 @@ rollback:
     return rc;
 }
 
+/* Only the current task owns the x86 VMA list for this mm. Backing
+ * truncation can invalidate shared leaves and is handled by the mapper. */
+static int prepare_demand_page(mm_t *mm, uint64_t va, enum user_vm_access access)
+{
+    uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
+    bool writable = access == USER_VM_ACCESS_WRITE;
+    if (arch_user_range_accessible(pgd, va, 1, writable))
+        return 0;
+
+    vma_t *vma = vm_area_lookup(mm, va);
+    if (!vma)
+        return -EFAULT;
+    if (vma->vm_shared_backing) {
+#ifdef OS01_HOST_TEST
+        if (!x86_map_shared_fault || !x86_map_shared_access)
+            return -EFAULT;
+#endif
+        return access == USER_VM_ACCESS_READ ? x86_map_shared_fault(mm, va)
+                                             : x86_map_shared_access(mm, va, access);
+    }
+    if (writable)
+        return -EFAULT;  // Keep write preparation's existing private/COW contract.
+
+    uint64_t *pte = vmm_pt_walk(pgd, va, 0, 0);
+    if (pte && (*pte & (PAGE_VALID | PAGE_PROTNONE)))
+        return -EFAULT;
+#ifdef OS01_HOST_TEST
+    if (!x86_map_private_demand)
+        return -EFAULT;
+#endif
+    return x86_map_private_demand(mm, vma, va, access);
+}
+
+static int prepare_demand_range(mm_t *mm, uint64_t addr, size_t len,
+                                enum user_vm_access access)
+{
+    if (len == 0)
+        return 0;
+    if (!mm || !mm->pgdir || addr < X86_USER_MIN_ADDR ||
+        addr >= current->addr_limit || len > current->addr_limit - addr)
+        return -EFAULT;
+
+    uint64_t end = addr + len;
+    for (uint64_t va = addr; va < end; va = (va & PAGE_4K_MASK) + PAGE_4K_SIZE) {
+        int rc = prepare_demand_page(mm, va, access);
+        if (rc != 0)
+            return rc == -EAGAIN ? -EFAULT : rc;
+    }
+    return 0;
+}
+
+#ifndef OS01_HOST_TEST
+int uaccess_prefault(uint64_t addr, size_t len, bool writable)
+{
+    return prepare_demand_range(current->mm, addr, len,
+                                 writable ? USER_VM_ACCESS_WRITE : USER_VM_ACCESS_READ);
+}
+#endif
+
 int prepare_user_write_range(mm_t *mm, uint64_t addr, size_t len)
 {
-    if (len == 0) return 0;
-    if (!mm) return -EFAULT;
+    int rc = prepare_demand_range(mm, addr, len, USER_VM_ACCESS_WRITE);
+    if (rc != 0 || len == 0)
+        return rc;
     spin_lock(&mm->lock);
-    int rc = prepare_user_write_range_locked(mm, addr, len);
+    rc = prepare_user_write_range_locked(mm, addr, len);
     spin_unlock(&mm->lock);
     return rc;
 }
@@ -402,10 +484,20 @@ int syscall_strnlen_user(uint64_t addr, size_t max)
         return -EFAULT;
     size_t avail = (size_t)(current->addr_limit - addr);
     size_t limit = max < avail ? max : avail;
-    int n = strnlen_user((const void *)(uintptr_t)addr, limit);
-    if (n < 0)
-        return -EFAULT;
-    if ((size_t)n == limit && limit < max)
-        return -EFAULT;
-    return n;
+    size_t scanned = 0;
+    while (scanned < limit) {
+        uint64_t va = addr + scanned;
+        size_t chunk = PAGE_4K_SIZE - (va & (PAGE_4K_SIZE - 1));
+        if (chunk > limit - scanned)
+            chunk = limit - scanned;
+        if (prepare_demand_range(current->mm, va, chunk, USER_VM_ACCESS_READ) != 0)
+            return -EFAULT;
+        int n = strnlen_user((const void *)(uintptr_t)va, chunk);
+        if (n < 0)
+            return -EFAULT;
+        if ((size_t)n < chunk)
+            return (int)(scanned + n);
+        scanned += chunk;
+    }
+    return limit < max ? -EFAULT : (int)limit;
 }
