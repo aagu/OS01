@@ -2695,6 +2695,16 @@
       "source": "qemutests/test_ci_schedule_check.py"
     },
     {
+      "id": "test_ci_toolchain_check",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_ci_toolchain_check.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_clocksource",
       "layer": "host",

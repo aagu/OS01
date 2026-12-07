@@ -57,8 +57,14 @@ def _probe_tool_version(tool: str, args: tuple[str, ...]) -> tuple[str | None, s
     return m.group(1), None
 
 
-def main(root: Path | None = None) -> int:
-    """Check local toolchain versions against ci/Dockerfile pins."""
+def main(root: Path | None = None, strict: bool = False) -> int:
+    """Check local toolchain versions against ci/Dockerfile pins.
+
+    Exit codes:
+      0  every pinned tool matches its ci/Dockerfile pin
+      1  version drift (strict mode only)
+      2  a pinned tool could not be executed
+    """
     repo_root = (root or Path(__file__).resolve().parents[2]).resolve()
     dockerfile = repo_root / "ci" / "Dockerfile"
     if not dockerfile.is_file():
@@ -67,6 +73,7 @@ def main(root: Path | None = None) -> int:
 
     pins = parse_dockerfile_pins(dockerfile)
     had_exec_error = False
+    drift: list[str] = []
 
     for tool, args, pin_key in TOOL_SPECS:
         local_ver, err = _probe_tool_version(tool, args)
@@ -84,6 +91,21 @@ def main(root: Path | None = None) -> int:
             print(f"{tool}: OK ({local_ver})")
         else:
             print(f"{tool}: DRIFT(local={local_ver}, ci={ci_ver})")
+            drift.append(f"{tool}: local={local_ver} ci={ci_ver}")
+
+    if drift and strict:
+        print(
+            "ERROR: toolchain drift against the ci/Dockerfile pins: "
+            + "; ".join(drift),
+            file=sys.stderr,
+        )
+        print(
+            "ERROR: the toolchain must match the versions pinned in the repo. "
+            "Rebuild + push ghcr.io/aagu/os01-ci from ci/Dockerfile, or bump the "
+            "pins in the same commit.",
+            file=sys.stderr,
+        )
+        return 1
 
     return 2 if had_exec_error else 0
 
@@ -96,5 +118,11 @@ if __name__ == "__main__":
         default=Path(__file__).resolve().parents[2],
         help="Repository root directory",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero when a pinned tool differs from its ci/Dockerfile pin "
+        "(the CI gate: a drifting :latest container must fail the run, not print a warning).",
+    )
     ns = parser.parse_args()
-    sys.exit(main(ns.root))
+    sys.exit(main(ns.root, strict=ns.strict))
