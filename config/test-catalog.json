@@ -6205,6 +6205,16 @@
       "source": "hosttests/cases/test_user_write_cow.c"
     },
     {
+      "id": "test_verify_published_image",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_verify_published_image.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_vfs_append",
       "layer": "host",

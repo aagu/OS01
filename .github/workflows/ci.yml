@@ -99,13 +99,7 @@ jobs:
         run: make check-scenarios
 
       - name: Verify toolchain
-        run: |
-          clang --version | head -1
-          llvm-ar --version | head -1
-          qemu-system-x86_64 --version | head -1
-          # The container's toolchain MUST match the versions pinned in
-          # ci/Dockerfile (see the x86-checks step for the rationale).
-          python3 tools/tests/test_doctor.py --strict
+        uses: ./.github/actions/verify-toolchain
 
       - name: CI toolchain pin check
         run: make check-ci-toolchain
@@ -159,18 +153,7 @@ jobs:
           apt-get install -y --no-install-recommends gnu-efi
 
       - name: Verify toolchain
-        run: |
-          clang --version | head -1
-          llvm-ar --version | head -1
-          qemu-system-x86_64 --version | head -1
-          python3 --version
-          # The container's toolchain MUST match the versions pinned in
-          # ci/Dockerfile (the repo's single source of truth).  The
-          # container image is pulled from the mutable :latest tag, so a
-          # rebuilt image can silently change codegen / relocation
-          # behaviour — the failure mode behind CI run 47674240473.
-          # A mismatch is a hard failure, not a warning.
-          python3 tools/tests/test_doctor.py --strict
+        uses: ./.github/actions/verify-toolchain
 
       - name: Cache ccache (x86_64)
         uses: actions/cache@v4
@@ -282,13 +265,7 @@ jobs:
           cp -r gnu-efi/inc/. /usr/include/efi/
 
       - name: Verify toolchain
-        run: |
-          clang --version | head -1
-          qemu-system-aarch64 --version | head -1
-          dtc --version
-          # The container's toolchain MUST match the versions pinned in
-          # ci/Dockerfile (see the x86-checks step for the rationale).
-          python3 tools/tests/test_doctor.py --strict
+        uses: ./.github/actions/verify-toolchain
 
       - name: Cache ccache (aarch64)
         uses: actions/cache@v4
@@ -362,13 +339,7 @@ jobs:
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
       - name: Verify toolchain
-        run: |
-          clang --version | head -1
-          llvm-ar --version | head -1
-          qemu-system-x86_64 --version | head -1
-          # The container's toolchain MUST match the versions pinned in
-          # ci/Dockerfile (see the x86-checks step for the rationale).
-          python3 tools/tests/test_doctor.py --strict
+        uses: ./.github/actions/verify-toolchain
 
       - name: Cache ccache (contract)
         uses: actions/cache@v4
@@ -416,13 +387,7 @@ jobs:
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
       - name: Verify toolchain
-        run: |
-          clang --version | head -1
-          qemu-system-x86_64 --version | head -1
-          qemu-system-aarch64 --version | head -1
-          # The container's toolchain MUST match the versions pinned in
-          # ci/Dockerfile (see the x86-checks step for the rationale).
-          python3 tools/tests/test_doctor.py --strict
+        uses: ./.github/actions/verify-toolchain
 
       - name: x86 phase-0 at 1/2/4/8 CPUs
         run: make -j"$(nproc)" test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2 4 8"
