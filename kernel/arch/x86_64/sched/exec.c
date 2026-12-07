@@ -11,7 +11,6 @@
 #include <arch/irq.h>
 #include <arch/x86_64/segment.h>
 #include <arch/mmu.h>
-#include <arch/auxv.h>
 #include <arch/random.h>
 #include <random/random.h>
 #include <core/debug.h>
@@ -92,9 +91,9 @@ static void x86_stack_spec(struct user_stack_spec *spec,
         .floor = stack_base,
         .argv = (const char *const *)argv,
         .envp = (const char *const *)envp,
-        /* AT_PLATFORM payload from the arch-neutral auxv facade. */
-        .platform = arch_auxv_platform(),
-        .platform_size = arch_auxv_payload_size(),
+        /* AT_PLATFORM payload (compile-time x86_64 string). */
+        .platform = "x86_64",
+        .platform_size = sizeof("x86_64"),
         .random = random,
         .auxv = pairs,
         .auxv_count = n,

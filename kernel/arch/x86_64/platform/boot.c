@@ -131,6 +131,8 @@ void x86_64_boot_early(const struct boot_context *bootctx)
 //   Phase 5: device IRQs (keyboard, serial)
 //   Phase 6: storage (ahci)
 // (See kernel/include/subsys/subsys.h for the phase definitions.)
+uint64_t arch_boot_rsdp = 0;
+
 void x86_64_boot_controllers(const struct boot_context *bootctx)
 {
     // ═══ RSDP: 传递给 arch 子系统 ═══

@@ -849,7 +849,22 @@ __attribute__((noreturn)) static void idle_task_resume(void)
 }
 
 #ifndef OS01_HOST_TEST
+#include <arch/context.h>
 #include <fs/file.h>
+
+__attribute__((weak)) void arch_context_run_deferred_work(void)
+{
+}
+
+void context_run_return_work(struct pt_regs *frame, enum context_return_mode mode)
+{
+    if (mode == CONTEXT_RETURN_FULL) {
+        arch_context_run_deferred_work();
+        if (!arch_context_reschedule_return(frame))
+            return;
+    }
+    arch_context_deliver_return_signals(frame, mode);
+}
 
 /* Locate a task by pid under task_list_lock and pin its fd table so a
  * /proc reader can inspect it without racing do_exit. */

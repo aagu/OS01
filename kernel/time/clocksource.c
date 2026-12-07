@@ -47,6 +47,22 @@ void clocksource_init(void)
 uint64_t clocksource_freq_hz(void) { return clocksource_freq; }
 uint64_t clocksource_cycles(void)  { return arch_cycle_counter(); }
 
+__attribute__((weak)) int64_t arch_cycle_offset(void) { return 0; }
+
+uint64_t clocksource_read_ns(void)
+{
+    if (!clocksource_active)
+        return jiffies * 10000000ULL;
+    uint64_t cycles = arch_cycle_counter() + (uint64_t)arch_cycle_offset();
+    return (uint64_t)(((__uint128_t)cycles * clocksource_mult) >>
+                      clocksource_shift);
+}
+
+uint64_t arch_clocksource_read_ns(void)
+{
+    return clocksource_read_ns();
+}
+
 #include <subsys/subsys.h>
 // Register this driver into the platform's subsystem table. The
 // _register function is collected by arch_register_subsys() at boot via

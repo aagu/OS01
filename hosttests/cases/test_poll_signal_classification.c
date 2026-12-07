@@ -38,7 +38,7 @@
 #include <fcntl.h>
 #include <fs/file.h>
 #include <fs/poll.h>
-#include <arch/x86_64/clocksource.h>
+#include <time/clocksource.h>
 #include <time/clocksource.h>
 #include <list.h>
 #include <stdint.h>

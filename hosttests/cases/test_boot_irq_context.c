@@ -60,10 +60,8 @@ uint32_t arch_irq_isa_to_gsi(uint8_t source);
 
 /* mock surface */
 void arch_this_cpu_set(unsigned id);
-/* arch_register_subsys (above) is the test's machine-boundary mirror;
- * arch_boot_rsdp lives in the real platform/subsys.c which is NOT
- * linked — provide the storage. */
-unsigned long long arch_boot_rsdp;
+/* arch_register_subsys (below) is the test's machine-boundary mirror;
+ * arch_boot_rsdp lives in arch/x86_64/platform/boot.c which is linked. */
 /* select_controller wrap passthrough (link contract from Task 1). */
 hw_int_controller_t *__real_arch_irq_select_controller(uint32_t gsi);
 hw_int_controller_t *__wrap_arch_irq_select_controller(uint32_t gsi)

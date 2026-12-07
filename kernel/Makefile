@@ -152,7 +152,6 @@ NEUTRAL_KERNEL_C_SOURCES := \
     intr/softirq.c \
     sched/core.c sched/boot.c sched/boot_stdio.c sched/kthread.c \
     sched/fork.c sched/exec.c sched/exit.c sched/task_mm.c sched/diag.c \
-    sched/context_return.c \
     sched/wait.c sched/signal.c \
     sched/identity.c sched/resource.c \
     sched/fair.c sched/balance.c \
@@ -269,7 +268,6 @@ KERNEL_C_SOURCES += \
     core/kallsyms.c \
     log/log.c \
     memory/dump.c \
-    sched/arch_kernel_thread_entry.c \
     driver/mouse_proto.c \
     intr/arch_irq_hooks.c intr/irq.c intr/vector_dispatch.c \
     $(wildcard syscall/compat/*.c) \

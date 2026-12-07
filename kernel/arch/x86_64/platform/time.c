@@ -9,6 +9,7 @@
 #include <driver/pit.h>         // pit_prepared (BOOT-2 handoff gate)
 #include <core/panic.h>         // kpanic (BOOT-2 fatal)
 #include <log/log.h>
+#include <percpu/percpu.h>
 #ifdef X86_BOOT_IRQ_TIME_TEST
 #include <selftest/boot_irq_time_fixture.h>
 #endif
@@ -20,6 +21,11 @@
 // cache is also what makes that impossible by construction.
 static uint64_t cycle_freq_cache;
 static bool cycle_freq_cached;
+
+int64_t arch_cycle_offset(void)
+{
+    return this_cpu()->tsc_offset;
+}
 
 uint64_t arch_cycle_freq(void)
 {

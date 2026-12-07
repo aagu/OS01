@@ -1,6 +1,8 @@
 #ifndef _ARCH_X86_64_BOOT_H
 #define _ARCH_X86_64_BOOT_H
 
+#include <stdint.h>
+
 // Forward declaration — the full definition lives in <core/bootinfo.h>.
 // The boot-stage helpers only need a pointer to the boot context; pulling
 // the full definition (with all its sub-structs) here would create an
@@ -23,6 +25,9 @@ struct boot_context;
 // TTY wiring + /dev probe + devfs smoke test live in tty_boot_init()
 // + fs_boot_probe_devfs() (Task 3).
 int x86_64_boot_device_nodes(void);
+
+/* RSDP physical address captured by x86_64_boot_controllers() for ACPI/APIC. */
+extern uint64_t arch_boot_rsdp;
 
 // ── Boot-stage helpers (Task 4) ────────────────────────────────
 // The original kernel_main() carried three ordered boot blocks inline:

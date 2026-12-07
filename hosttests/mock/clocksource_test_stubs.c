@@ -28,6 +28,7 @@ percpu_t *percpu_data = mock_percpu_data;
 
 uint64_t arch_cycle_freq(void)    { return host_mock_cycle_freq; }
 uint64_t arch_cycle_counter(void) { return host_mock_cycle_counter; }
+int64_t  arch_cycle_offset(void)  { return this_cpu()->tsc_offset; }
 
 /* The host build defines __x86_64__ but we don't pull in real subsys
  * machinery (it's collected via .subsys_init linker section at kernel

@@ -528,6 +528,13 @@ int subsys_require_ready(const char *name)
     return -ENOENT;
 }
 
+#ifndef OS01_HOST_TEST
+void arch_register_subsys(void)
+{
+    subsys_register_initcalls(__subsys_init_start, __subsys_init_end);
+}
+#endif
+
 #if defined(OS01_HOST_TEST)
 void subsys_test_reset(void)
 {
