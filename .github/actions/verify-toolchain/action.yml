@@ -1,0 +1,21 @@
+# Assert that the CI container's toolchain matches ci/Dockerfile.
+#
+# The container image is pulled from a mutable tag, so a rebuilt image can
+# silently change codegen / relocation behaviour — the failure mode behind
+# CI run 47674240473.  A mismatch must fail the job, not print a warning
+# nobody reads.
+#
+# Every CI job that runs the build system inside the container uses this
+# action, so the assertion exists exactly once: there is no second copy
+# that can be forgotten.
+name: Verify toolchain
+description: >-
+  Fail the job when the container's clang/ld.lld/qemu do not match the
+  pins in ci/Dockerfile.
+
+runs:
+  using: composite
+  steps:
+    - name: Assert pinned toolchain
+      shell: bash
+      run: python3 tools/tests/test_doctor.py --strict

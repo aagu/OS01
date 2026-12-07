@@ -87,37 +87,53 @@ places instead of being implied by the image:
 1. **Declaration** — `ci/Dockerfile` carries the single source of truth:
    `ARG LLVM_VERSION=22.1.8` and `ARG QEMU_VERSION=11.1.1`.
 2. **Assertion** — every CI job that runs the build system inside the
-   container runs `python3 tools/tests/test_doctor.py --strict` in its
-   "Verify toolchain" step. The doctor compares the container's
-   `clang` / `ld.lld` / `qemu-system-*` versions against the Dockerfile
-   pins and exits non-zero on drift, so a rebuilt image that no longer
-   matches the repo fails the run instead of silently changing codegen
-   and relocation behaviour.
+   container uses the ONE shared action
+   (`.github/actions/verify-toolchain`), which runs
+   `python3 tools/tests/test_doctor.py --strict`. The doctor compares the
+   container's `clang` / `ld.lld` / `qemu-system-*` versions against the
+   Dockerfile pins and exits non-zero on drift, so a rebuilt image that no
+   longer matches the repo fails the run instead of silently changing
+   codegen and relocation behaviour. The assertion exists once: there is
+   no per-job copy that can be forgotten.
 3. **Pre-publication verification** — `image.yml` runs the same strict
    check *inside the image it just built*, before any tag is pushed. A
    drifted image therefore never reaches the registry: the previous flow
    pushed first and only compared the ARG values afterwards, so a broken
    image was already published (and `:latest` had already moved) when
    the check failed.
-4. **Immutable version tag** — `image.yml` publishes
-   `ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1` at most once and never
-   overwrites it: the registry is queried *before* anything is pushed,
-   and the publication of the version tag is gated on that query. A
-   rebuild of the same pins can legitimately produce different bytes
-   (the Ubuntu base image and the apt packages float), so the tag is
-   not silently replaced; instead the digest of the published tag is
+4. **Immutable version tag** — `image.yml` publishes the pin-derived
+   version tag (`llvm<LLVM_VERSION>-qemu<QEMU_VERSION>`) at most once and
+   never overwrites it: the tag is *derived* from the Dockerfile pins
+   (never written down twice), the registry is queried *before* anything
+   is pushed, and the publication of the version tag is gated on that
+   query. A rebuild of the same pins can legitimately produce different
+   bytes (the Ubuntu base image and the apt packages float), so the tag
+   is not silently replaced; instead the digest of the published tag is
    recorded and is the handle for the image that has to be reproduced.
 
-`tools/tests/check_ci_toolchain.py` (`make check-ci-toolchain`) is the
-fail-closed contract between them: it fails when the Dockerfile pins and
-the published tag disagree, when a CI job stops asserting the pin, and
-when `image.yml` stops verifying the freshly built image before
-publishing it, stops gating the publication on that verification, loses
-the immutability check of the version tag, or stops recording the
-published digest. The workflow is parsed structurally (jobs and steps,
-not substrings), so a comment or a skipped step cannot satisfy the
-contract.
+### A green job means the publication chain is complete
 
+The publication is guarded at runtime, not by the shape of the workflow
+text:
+
+* the publish step refuses to run unless the verification step above it
+  succeeded (`steps.verify_toolchain.outputs.verified`), so a weakened
+  step condition cannot publish an unverified image;
+* `tools/tests/verify_published_image.py` runs after the publication and
+  asserts that the registry holds *the image that was verified*: the same
+  image id, the per-commit tag and the `:latest` pointer present and in
+  agreement, and the version tag present (and, when this run published
+  it, pointing at this run's image). Anything it cannot confirm is a
+  failure, so a green job means the chain holds.
+
+`tools/tests/check_ci_toolchain.py` (`make check-ci-toolchain`) covers
+what the workflow cannot express: that the pins are well-formed, that
+every container job that builds uses the shared action and that the
+action really runs the strict doctor, that `image.yml` verifies the image
+it built and refuses to publish without the verification output, and that
+no pin-derived tag literal crept back into the workflow. The workflow is
+parsed structurally (jobs and steps, not substrings), so a comment or a
+skipped step cannot satisfy the contract.
 ## Why this exists
 
 GitHub Actions' `ubuntu-24.04` runner ships qemu 8.2.2 and clang-18.

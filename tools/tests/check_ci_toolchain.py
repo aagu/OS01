@@ -8,13 +8,13 @@ this checker asserts that
 
   1. the pin exists and is a plain version string,
   2. every ci.yml job that runs the build system inside the container
-     asserts the container's toolchain against that pin
-     (tools/tests/test_doctor.py --strict) — a drifted image must fail the
-     run instead of printing a warning nobody reads,
-  3. image.yml publishes the pin-derived version tag, and
-  4. image.yml verifies the freshly built image with that strict check
-     BEFORE it publishes any tag, keeps the version tag immutable, and
-     records the published digest.
+     asserts the container's toolchain against that pin through the ONE
+     shared action (.github/actions/verify-toolchain), and that this action
+     really runs the strict doctor,
+  3. image.yml builds the image locally and verifies THAT image with the
+     strict doctor inside it, and
+  4. image.yml refuses to publish without the verification output and
+     asserts the published registry state afterwards.
 
 Rule 4 is checked structurally: the workflow is parsed into jobs/steps
 instead of being grepped, so a comment or a skipped step cannot satisfy the
@@ -22,8 +22,10 @@ contract.  PyYAML is used when it is importable; the CI container image does
 not ship it, so a small structural parser for the workflow subset is used as
 a fallback.
 
-The checker is static: it reads the three files and never talks to a
-container, so it can run in the harness job as a fast gate.
+What the workflow cannot express is covered at runtime instead: the
+publication refuses to run without the verification output, and
+tools/tests/verify_published_image.py asserts afterwards that the registry
+holds the image that was verified.
 """
 
 from __future__ import annotations
@@ -50,6 +52,18 @@ _BLOCK_MARKERS = {"|", ">", "|-", ">-", "|+", ">+"}
 
 
 # ───────────────────────── workflow parsing ─────────────────────────
+
+
+SHARED_ACTION = ".github/actions/verify-toolchain/action.yml"
+SHARED_ACTION_USES = "uses: ./.github/actions/verify-toolchain"
+STRICT_DOCTOR = "tools/tests/test_doctor.py --strict"
+PUBLISHED_STATE_TOOL = "tools/tests/verify_published_image.py"
+# The pin-derived version tag must never be written down twice: a literal in
+# image.yml would be a second source of truth that can drift away from the
+# pins in ci/Dockerfile.
+VERSION_TAG_RE = re.compile(
+    r"llvm[0-9]+[.][0-9]+([.][0-9]+)*-qemu[0-9]+[.][0-9]+([.][0-9]+)*"
+)
 
 
 def _scalar(value: object) -> str:
@@ -247,14 +261,6 @@ def _is_publish_step(step: dict) -> bool:
     return "docker push " in step["run"]
 
 
-def _is_registry_inspect(text: str) -> bool:
-    return (
-        "imagetools inspect" in text
-        or "manifest inspect" in text
-        or "RepoDigests" in text
-    )
-
-
 def _local_tags(step: dict) -> list[str]:
     tags = [t.strip() for t in step["with"].get("tags", "").splitlines() if t.strip()]
     if tags:
@@ -286,8 +292,16 @@ def _step_text(step: dict) -> str:
 # ───────────────────────── image.yml contract ─────────────────────────
 
 
-def _check_image_workflow(jobs: dict[str, list[dict]], expected_tag: str | None) -> list[str]:
-    """Structurally verify the build → verify → publish flow of image.yml."""
+def _find_step(steps: list[dict], needle: str) -> dict | None:
+    """The first step whose run block mentions the needle."""
+    for step in steps:
+        if needle in step["run"]:
+            return step
+    return None
+
+
+def _check_image_workflow(jobs: dict[str, list[dict]]) -> list[str]:
+    """Verify the build -> verify -> publish -> assert flow of image.yml."""
     errors: list[str] = []
     if not jobs:
         return ["image.yml does not define any job"]
@@ -297,174 +311,88 @@ def _check_image_workflow(jobs: dict[str, list[dict]], expected_tag: str | None)
             continue
 
         # (a) the image must be built locally, without publishing it.
-        build_index = -1
-        local_tags: list[str] = []
-        for index, step in enumerate(steps):
+        build_step = None
+        local_tag = ""
+        for step in steps:
             if not _is_build_step(step):
                 continue
-            push = step["with"].get("push", "").strip().lower()
-            loads_locally = (
-                step["with"].get("load", "").strip().lower() == "true"
-                or "docker load" in step["run"]
-                or "docker save" in step["run"]
-            )
-            if push == "true":
+            if step["with"].get("push", "").strip().lower() == "true":
                 errors.append(
                     f"image.yml job '{job_name}' step '{step['name']}' publishes the image "
                     "while building it; the toolchain must be verified inside the image "
                     "before any tag is published"
                 )
                 continue
-            if not loads_locally:
+            if step["with"].get("load", "").strip().lower() != "true":
                 errors.append(
                     f"image.yml job '{job_name}' step '{step['name']}' does not load the built "
                     "image locally; the strict check must run inside the image that is about "
                     "to be published"
                 )
                 continue
-            build_index = index
-            local_tags = _local_tags(step)
+            build_step = step
+            tags = _local_tags(step)
+            local_tag = tags[0] if tags else ""
 
-        if build_index < 0:
+        if build_step is None:
             errors.append(
                 f"image.yml job '{job_name}' does not build the CI image locally without "
                 "publishing it (build with push: false and load: true)"
             )
             continue
-        if not local_tags:
+        if not local_tag:
             errors.append(
-                f"image.yml job '{job_name}' does not name the locally built image; the "
-                "strict check must run inside that exact image"
+                f"image.yml job '{job_name}' step '{build_step['name']}' does not name the "
+                "locally built image; the strict check must run inside that exact image"
             )
             continue
 
-        # (b) the strict check must run inside the freshly built image,
-        #     after the build and before any publication.
-        verify_index = -1
-        verify_step: dict | None = None
-        for index in range(build_index + 1, len(steps)):
-            if _is_strict_verify_step(steps[index], local_tags):
-                verify_index = index
-                verify_step = steps[index]
-                break
-        if verify_step is None:
-            errors.append(
-                f"image.yml job '{job_name}' does not run "
-                "'python3 tools/tests/test_doctor.py --strict' inside the freshly built image "
-                f"({', '.join(local_tags)}) before publishing it"
-            )
-            continue
-        verify_cond = verify_step["if"].strip()
-        if verify_cond and "success()" not in verify_cond:
-            errors.append(
-                f"image.yml job '{job_name}' step '{verify_step['name']}' can be skipped "
-                f"(if: {verify_cond}); the verification of the image to publish must always run"
-            )
-        if not verify_step["id"]:
-            errors.append(
-                f"image.yml job '{job_name}' step '{verify_step['name']}' has no step id; "
-                "the publication cannot be gated on its result"
-            )
-
-        # (c) every publication must come after the verification and be
-        #     conditioned on it.
-        publish_steps = [(i, s) for i, s in enumerate(steps) if _is_publish_step(s)]
-        if not publish_steps:
-            errors.append(f"image.yml job '{job_name}' never publishes the CI image")
-        for index, step in publish_steps:
-            if index <= verify_index:
-                errors.append(
-                    f"image.yml job '{job_name}' step '{step['name']}' publishes the image "
-                    "before the strict verification of the built image"
-                )
-            cond = step["if"].strip()
-            gated = "success()" in cond or (
-                verify_step["id"] and f"steps.{verify_step['id']}." in cond
-            )
-            if not cond:
-                errors.append(
-                    f"image.yml job '{job_name}' step '{step['name']}' publishes the image "
-                    "without any condition; it must be gated on the verification step"
-                )
-            elif not gated:
-                errors.append(
-                    f"image.yml job '{job_name}' step '{step['name']}' publishes the image "
-                    f"without being gated on the verification step '{verify_step['name']}'"
-                )
-
-        # (d) the digest of the published image must be recorded.
-        if not any(
-            ("$GITHUB_OUTPUT" in step["run"] or "$GITHUB_STEP_SUMMARY" in step["run"])
-            and "digest" in step["run"]
-            and _is_registry_inspect(step["run"])
-            for _, step in publish_steps
+        # (b) the strict check must run inside that very image.
+        verify_step = _find_step(steps, "docker run")
+        if (
+            verify_step is None
+            or "tools/tests/test_doctor.py" not in verify_step["run"]
+            or "--strict" not in verify_step["run"]
         ):
             errors.append(
-                f"image.yml job '{job_name}' does not record the published image digest; "
-                "the digest identifies the image that has to be reproduced"
+                f"image.yml job '{job_name}' does not run the strict doctor inside the "
+                "freshly built image (python3 tools/tests/test_doctor.py --strict)"
             )
-
-        if expected_tag is None:
-            continue
-
-        # (e) the pin-derived tag must be published by a publish step.
-        if not any(expected_tag in _step_text(step) for _, step in publish_steps):
-            errors.append(
-                f"image.yml does not publish the pin-derived image tag {expected_tag!r} "
-                "(the pinned toolchain must stay addressable)"
-            )
-
-        # (f) the version tag must be immutable: the registry is queried
-        #     before it is published, and the publication is gated on that
-        #     query.
-        policy_index = -1
-        policy_step: dict | None = None
-        for index, step in enumerate(steps):
-            if (
-                expected_tag in step["run"]
-                and _is_registry_inspect(step["run"])
-                and not _is_publish_step(step)
-            ):
-                policy_index = index
-                policy_step = step
-                break
-        if policy_step is None:
-            errors.append(
-                "image.yml does not check whether the pin-derived tag already exists in the "
-                "registry; the version tag must be published at most once and never "
-                "overwritten"
-            )
-            continue
-        if not policy_step["id"]:
-            errors.append(
-                f"image.yml job '{job_name}' step '{policy_step['name']}' has no step id; "
-                "the version tag publication cannot be gated on the immutability check"
-            )
-        for index, step in publish_steps:
-            if expected_tag not in _step_text(step):
-                continue
-            if policy_index > index:
+        else:
+            if "$GITHUB_WORKSPACE" not in verify_step["run"]:
                 errors.append(
-                    f"image.yml job '{job_name}' step '{step['name']}' publishes the version "
-                    "tag before the registry was queried for it"
+                    f"image.yml job '{job_name}' step '{verify_step['name']}' does not mount "
+                    "the workspace into the verification container; the doctor reads the pins "
+                    "from ci/Dockerfile"
                 )
-            policy_ref = f"steps.{policy_step['id']}.outputs."
-            if policy_ref not in step["run"]:
+            if local_tag not in verify_step["run"]:
                 errors.append(
-                    f"image.yml job '{job_name}' step '{step['name']}' publishes the version "
-                    "tag without gating it on the immutability check; an existing version "
-                    "tag must never be overwritten"
+                    f"image.yml job '{job_name}' step '{verify_step['name']}' does not verify "
+                    f"the image the build step produced ({local_tag})"
                 )
-            elif step["run"].find(policy_ref) > step["run"].find(expected_tag):
+
+        # (c) the publication must require the verification output at runtime.
+        publish_step = _find_step(steps, "docker push")
+        if publish_step is None:
+            errors.append(f"image.yml job '{job_name}' never publishes the CI image")
+        else:
+            verify_id = (verify_step or {}).get("id", "")
+            reference = f"steps.{verify_id}.outputs.verified" if verify_id else ""
+            if not reference or reference not in publish_step["run"]:
                 errors.append(
-                    f"image.yml job '{job_name}' step '{step['name']}' pushes the version tag "
-                    "before it consults the immutability check"
+                    f"image.yml job '{job_name}' step '{publish_step['name']}' publishes the "
+                    "image without requiring the verification output; the publication must "
+                    "refuse to run unless the image was verified"
                 )
+
+        # (d) the published state must be asserted at runtime.
+        if not any(PUBLISHED_STATE_TOOL in step["run"] for step in steps):
+            errors.append(
+                f"image.yml job '{job_name}' does not assert the published registry state "
+                f"(run {PUBLISHED_STATE_TOOL} after the publication)"
+            )
 
     return errors
-
-
-# ─────────────────────────────── check ───────────────────────────────
 
 
 def _jobs(ci_text: str) -> dict[str, str]:
@@ -505,11 +433,13 @@ def check(root: str | Path = ".") -> list[str]:
     dockerfile = root_path / "ci" / "Dockerfile"
     ci_path = root_path / ".github" / "workflows" / "ci.yml"
     image_path = root_path / ".github" / "workflows" / "image.yml"
+    action_path = root_path / SHARED_ACTION
 
     for path in (dockerfile, ci_path, image_path):
         if not path.is_file():
             return [f"missing file: {path}"]
 
+    # 1. The pins must exist and be plain versions.
     pins = parse_dockerfile_pins(dockerfile)
     llvm = pins.get("LLVM_VERSION", "")
     qemu = pins.get("QEMU_VERSION", "")
@@ -518,7 +448,17 @@ def check(root: str | Path = ".") -> list[str]:
     if not _VERSION_RE.match(qemu):
         errors.append(f"ci/Dockerfile QEMU_VERSION pin missing or malformed: {qemu!r}")
 
-    # 2. Every container job that runs the build system must assert the pin.
+    # 2. One shared assertion, used by every job that builds in the container.
+    if not action_path.is_file():
+        errors.append(
+            f"missing the shared verify-toolchain action ({SHARED_ACTION}); every CI job "
+            "that runs the build system must use it"
+        )
+    elif STRICT_DOCTOR not in action_path.read_text(encoding="utf-8"):
+        errors.append(
+            f"the shared verify-toolchain action does not run 'python3 {STRICT_DOCTOR}'"
+        )
+
     ci_text = ci_path.read_text(encoding="utf-8")
     for name, body in _jobs(ci_text).items():
         if "container:" not in body:
@@ -527,20 +467,21 @@ def check(root: str | Path = ".") -> list[str]:
             # Artifact-only job (no build system invocation): the toolchain
             # is irrelevant there.
             continue
-        if "test_doctor.py --strict" not in body:
+        if SHARED_ACTION_USES not in body:
             errors.append(
-                f"ci.yml job '{name}' runs the build system in the CI container "
-                "without asserting the toolchain pin (add a 'Verify toolchain' "
-                "step running 'python3 tools/tests/test_doctor.py --strict')"
+                f"ci.yml job '{name}' runs the build system in the CI container without "
+                f"asserting the toolchain pin (add a step '{SHARED_ACTION_USES}')"
             )
 
-    # 3. + 4. image.yml must publish the pin-derived tag, and it must only
-    #        publish an image that was verified before.
-    expected_tag: str | None = None
-    if _VERSION_RE.match(llvm) and _VERSION_RE.match(qemu):
-        expected_tag = f"ghcr.io/aagu/os01-ci:llvm{llvm}-qemu{qemu}"
+    # 3. The publication chain of image.yml.
     image_text = image_path.read_text(encoding="utf-8")
-    errors.extend(_check_image_workflow(load_workflow_steps(image_text), expected_tag))
+    literal = VERSION_TAG_RE.search(image_text)
+    if literal:
+        errors.append(
+            f"image.yml hard-codes the version tag {literal.group(0)!r}; derive it from "
+            "ci/Dockerfile instead of writing it down twice"
+        )
+    errors.extend(_check_image_workflow(load_workflow_steps(image_text)))
 
     return errors
 

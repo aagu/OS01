@@ -80,19 +80,19 @@ jobs:
       # that pin, so a specific clang/qemu combination stays reproducible
       # even though :latest moves on every master push.  The literal tag
       # below is checked against the Dockerfile pins here and by
-      # tools/tests/check_ci_toolchain.py — bump both in one commit.
+      # tools/tests/check_ci_toolchain.py.  The version tag is DERIVED from
+      # those pins and handed to the steps below — it is never written down
+      # twice, so there is nothing to bump in two places.
       - name: Verify toolchain pin
+        id: pin
         run: |
           llvm="$(sed -n 's/^ARG LLVM_VERSION=//p' ci/Dockerfile | head -1)"
           qemu="$(sed -n 's/^ARG QEMU_VERSION=//p' ci/Dockerfile | head -1)"
           test -n "$llvm" || { echo "ERROR: no LLVM_VERSION pin in ci/Dockerfile" >&2; exit 1; }
           test -n "$qemu" || { echo "ERROR: no QEMU_VERSION pin in ci/Dockerfile" >&2; exit 1; }
-          tag="llvm${llvm}-qemu${qemu}"
-          if [ "$tag" != "llvm22.1.8-qemu11.1.1" ]; then
-            echo "ERROR: ci/Dockerfile pins clang ${llvm} / qemu ${qemu}, but the published tag is llvm22.1.8-qemu11.1.1" >&2
-            echo "ERROR: update the image tag below together with the Dockerfile pins" >&2
-            exit 1
-          fi
+          version_tag="llvm${llvm}-qemu${qemu}"
+          echo "version_tag=$version_tag" >> "$GITHUB_OUTPUT"
+          echo "version_ref=ghcr.io/aagu/os01-ci:${version_tag}" >> "$GITHUB_OUTPUT"
           echo "pinned toolchain: clang ${llvm} / qemu ${qemu}"
 
       # Build WITHOUT pushing: the image must exist locally so the strict
@@ -142,13 +142,12 @@ jobs:
       # an unexpected registry error aborts the job instead of being read
       # as "not published yet".
       #
-      # Keep the tag literal in sync with ci/Dockerfile (the pins) — the
-      # pin check above and tools/tests/check_ci_toolchain.py enforce it.
+      # The tag comes from the pin step above: one source of truth.
       - name: Check version tag policy
         id: version_policy
         if: github.event_name == 'push'
         run: |
-          version_ref="ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1"
+          version_ref="${{ steps.pin.outputs.version_ref }}"
           err_file="$(mktemp)"
           if out="$(docker buildx imagetools inspect "$version_ref" 2>"$err_file")"; then
             digest="$(printf '%s\n' "$out" | awk '/^Digest:/ {print $2; exit}')"
@@ -177,6 +176,13 @@ jobs:
         if: github.event_name == 'push' && steps.verify_toolchain.outputs.verified == 'true'
         run: |
           set -euo pipefail
+          # Runtime precondition: the publication refuses to run unless the
+          # image was verified above.  The guarantee lives in this script,
+          # not in the step condition above it.
+          if [ "${{ steps.verify_toolchain.outputs.verified }}" != "true" ]; then
+            echo "ERROR: refusing to publish an image that was not verified" >&2
+            exit 1
+          fi
           repo="ghcr.io/aagu/os01-ci"
           local_image="os01-ci:verify"
           sha_ref="$repo:${{ github.sha }}"
@@ -196,11 +202,13 @@ jobs:
           # The version tag is published at most once (see the policy step
           # above): it is only pushed when the registry does not have it
           # yet, so an existing tag is never overwritten.
+          version_published_now=false
           if [ "${{ steps.version_policy.outputs.publish_version_tag }}" = "true" ]; then
-            version_ref="ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1"
+            version_ref="${{ steps.pin.outputs.version_ref }}"
             docker tag "$local_image" "$version_ref"
             docker push "$version_ref"
             version_digest="$(docker buildx imagetools inspect "$version_ref" | awk '/^Digest:/ {print $2; exit}')"
+            version_published_now=true
           else
             version_digest="${{ steps.version_policy.outputs.version_digest }}"
           fi
@@ -212,15 +220,29 @@ jobs:
           {
             echo "digest=$digest"
             echo "version_digest=$version_digest"
+            echo "version_published_now=$version_published_now"
           } >> "$GITHUB_OUTPUT"
 
           {
             echo "### OS01 CI image"
             echo ""
             echo "- published image: \`$repo@$digest\`"
-            echo "- version tag: \`ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1\` -> \`$version_digest\`"
+            echo "- version tag: \`${{ steps.pin.outputs.version_ref }}\` -> \`$version_digest\`"
             echo "- reproduce: \`docker pull $repo@$digest\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The runtime proof that the chain is complete: the registry must
+      # hold the image that was verified — not a rebuild, not another
+      # digest, not a missing tag.  A green job means the chain holds.
+      - name: Assert published state
+        if: github.event_name == 'push'
+        run: |
+          python3 tools/tests/verify_published_image.py \
+            --sha-ref "ghcr.io/aagu/os01-ci:${GITHUB_SHA}" \
+            --latest-ref "ghcr.io/aagu/os01-ci:latest" \
+            --version-ref "${{ steps.pin.outputs.version_ref }}" \
+            --verified-image "os01-ci:verify" \
+            --version-published-now "${{ steps.publish.outputs.version_published_now }}"
 
       - name: Move cache
         run: |
