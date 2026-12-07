@@ -558,6 +558,8 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		uintptr_t gs_base = ((uintptr_t)hi << 32) | (uintptr_t)lo;
 		if (x86_unwind_resolve_stack(gs_base, (uintptr_t)regs->rsp, NULL, NULL)) {
 			task_t *t = (task_t *)(regs->rsp & ~(STACK_SIZE - 1));
+			// A recovery point can also be live on an interrupted task's
+			// stack. Resolve cold pages in explicitly sleepable uaccess.
 			if (cr2 < t->addr_limit && t->fault_jmp)
 				__builtin_longjmp(t->fault_jmp, 1);
 		}
@@ -737,51 +739,15 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		// where a stale VMA_HEAP VMA or a leftover 2 MiB huge
 		// leaf could re-expose unmapped heap as writable.
 		if (!(error_code & 0x01)) {
-			if (vma->vm_shared_backing) {
-				int s_rc = x86_map_shared_fault(t->mm, cr2);
-				if (s_rc == 0 || s_rc == -EAGAIN)
-					return;
-				kill_current_user_task(regs, SIGSEGV);
-				return;
-			}
-
-			uint64_t page_va = cr2 & PAGE_4K_MASK;
-			/* The heap and the stack are committed eagerly: an
-			 * absent leaf in either range is a fault, never a
-			 * demand allocation. */
-			enum user_vm_commit_mode mode =
-			    (vma->vm_flags & (VMA_HEAP | VMA_STACK))
-			        ? USER_VM_EAGER
-			        : USER_VM_DEMAND;
 			enum user_vm_access access =
+			    (error_code & 0x10) ? USER_VM_ACCESS_EXEC :
 			    (error_code & 0x02) ? USER_VM_ACCESS_WRITE :
-			    ((error_code & 0x10) ? USER_VM_ACCESS_EXEC :
-			     ((vma->vm_flags & VMA_PROT_READ) ? USER_VM_ACCESS_READ :
-			      ((vma->vm_flags & VMA_PROT_EXEC) ? USER_VM_ACCESS_EXEC :
-			       USER_VM_ACCESS_WRITE)));
-			enum user_vm_fill_source source;
-			if (user_vm_demand_source(vma, page_va, mode,
-			                          USER_RESIDENT_ABSENT,
-			                          access, &source) != 0) {
+			                          USER_VM_ACCESS_READ;
+			int rc = vma->vm_shared_backing
+			    ? x86_map_shared_access(t->mm, cr2, access)
+			    : x86_map_private_demand(t->mm, vma, cr2, access);
+			if (rc != 0 && rc != -EAGAIN)
 				kill_current_user_task(regs, SIGSEGV);
-				return;
-			}
-
-			struct user_vm_candidate cand;
-			if (user_vm_prepare_page(vma, page_va, source,
-			                         &cand) != 0) {
-				kill_current_user_task(regs, SIGSEGV);
-				return;
-			}
-
-			uint64_t *user_pgd =
-			    (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);
-			if (x86_mm_map_4k(t->mm, user_pgd, cand.pa, page_va,
-			                  x86_vma_pte_flags(vma->vm_flags)) != 0) {
-				user_vm_cancel_page(&cand);
-				kill_current_user_task(regs, SIGSEGV);
-				return;
-			}
 			return;
 		}
 

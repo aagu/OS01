@@ -58,6 +58,10 @@ void shared_backing_put(struct shared_backing *backing);
 int shared_backing_page(struct shared_backing *backing, uint64_t index,
                         uint64_t *pa_out);
 
+/* Reuse a resident page or zero-fill an anonymous page without VFS I/O. */
+int shared_backing_page_noio(struct shared_backing *backing, uint64_t index,
+                             uint64_t *pa_out);
+
 /* Mark page `index` dirty for writeback (file-backed only; no-op for
  * anonymous or absent pages). */
 void shared_backing_mark_dirty(struct shared_backing *backing, uint64_t index);

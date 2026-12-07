@@ -930,8 +930,12 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
                 shared_backing_read_overlay(f->node, f->offset,
                                             (uint64_t)n, kbuf);
 
-            ssize_t rc = copy_to_user_ft(
-                (uint8_t *)buf + committed, kbuf, (size_t)n);
+            void *dst = (uint8_t *)buf + committed;
+            // vfs_file_read has returned. The only lock here is pos_lock,
+            // which orders before backing filesystem operations.
+            ssize_t rc = uaccess_prefault((uint64_t)dst, (size_t)n, true);
+            if (rc == 0)
+                rc = copy_to_user_ft(dst, kbuf, (size_t)n);
             if (rc < 0) {
                 // User buffer fault: stop here.  If we already
                 // committed bytes, return the short count; else -EFAULT.
@@ -1059,6 +1063,15 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
 // bounce and stage at most one pipe-buffer's worth per call to the
 // ring (the rest stays in the user pointer loop and is staged on
 // retry).  This keeps the lock-held section minimal.
+/* Syscall I/O can sleep for a cold input page. FD_VFS may hold pos_lock
+ * here, ordered before all filesystem callbacks. A backing read works on
+ * a vnode and has no path back to a file description's pos_lock. */
+static ssize_t fd_copy_from_user(void *dst, const void *src, size_t len)
+{
+    int rc = uaccess_prefault((uint64_t)src, len, false);
+    return rc == 0 ? copy_from_user_ft(dst, src, len) : rc;
+}
+
 static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
                                bool onlcr)
 {
@@ -1080,7 +1093,7 @@ static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
         uint64_t remaining = size - total;
         uint64_t want = remaining < PIPE_SIZE ? remaining : PIPE_SIZE;
 
-        ssize_t rc = copy_from_user_ft(bounce,
+        ssize_t rc = fd_copy_from_user(bounce,
                                        (const uint8_t *)buf + total,
                                        (size_t)want);
         if (rc < 0) {
@@ -1264,7 +1277,7 @@ int64_t fd_write(file_t *f, const void *buf, uint64_t size)
 
             // The user memory is touched BEFORE the filesystem's mutex is
             // taken: the hook never sees a user pointer.
-            ssize_t arc = copy_from_user_ft(abuf, buf, (size_t)chunk);
+            ssize_t arc = fd_copy_from_user(abuf, buf, (size_t)chunk);
             if (arc < 0) { kfree(abuf); return arc; }
 
             mutex_lock(&f->pos_lock);
@@ -1301,7 +1314,7 @@ int64_t fd_write(file_t *f, const void *buf, uint64_t size)
             uint64_t chunk = remaining < UACCESS_BOUNCE_SIZE
                              ? remaining : UACCESS_BOUNCE_SIZE;
 
-            ssize_t rc = copy_from_user_ft(
+            ssize_t rc = fd_copy_from_user(
                 kbuf, (const uint8_t *)buf + committed, (size_t)chunk);
             if (rc < 0) {
                 if (committed == 0) {
@@ -1371,7 +1384,7 @@ int64_t fd_write(file_t *f, const void *buf, uint64_t size)
             uint64_t chunk = remaining < (16 * 1024)
                              ? remaining : (16 * 1024);
 
-            ssize_t rc = copy_from_user_ft(
+            ssize_t rc = fd_copy_from_user(
                 kbuf, (const uint8_t *)buf + committed, (size_t)chunk);
             if (rc < 0) {
                 if (committed == 0) ret = -EFAULT;

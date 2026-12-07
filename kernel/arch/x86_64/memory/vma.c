@@ -162,7 +162,34 @@ fail:
     return -ENOMEM;
 }
 
-int x86_map_shared_fault(mm_t *mm, uint64_t addr)
+int x86_map_private_demand(mm_t *mm, const vma_t *vma, uint64_t addr,
+                           enum user_vm_access access)
+{
+    uint64_t va = addr & PAGE_4K_MASK;
+    enum user_vm_fill_source source;
+    uint64_t flags = x86_vma_pte_flags(vma->vm_flags);
+    if (!(flags & PAGE_VALID) || (vma->vm_flags & (VMA_HEAP | VMA_STACK)) ||
+        user_vm_demand_source(vma, va, USER_VM_DEMAND,
+                              USER_RESIDENT_ABSENT, access, &source) != 0)
+        return -EFAULT;
+
+    struct user_vm_candidate cand;
+    int rc = user_vm_prepare_page(vma, va, source, &cand);
+    if (rc != 0)
+        return rc;
+
+    uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
+    spin_lock(&mm->lock);
+    rc = x86_mm_map_4k(mm, pgd, cand.pa, va, flags);
+    spin_unlock(&mm->lock);
+    if (rc != 0) {
+        user_vm_cancel_page(&cand);
+        return -ENOMEM;
+    }
+    return 0;
+}
+
+int x86_map_shared_access(mm_t *mm, uint64_t addr, enum user_vm_access access)
 {
     if (!mm || !mm->pgdir)
         return -EINVAL;
@@ -171,7 +198,11 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
 
     spin_lock(&mm->lock);
     vma_t *vma = vm_area_lookup(mm, page_va);
-    if (!vma || !vma->vm_shared_backing) {
+    enum user_vm_fill_source source;
+    if (!vma || !vma->vm_shared_backing ||
+        !(x86_vma_pte_flags(vma->vm_flags) & PAGE_VALID) ||
+        user_vm_demand_source(vma, page_va, USER_VM_DEMAND,
+                              USER_RESIDENT_ABSENT, access, &source) != 0) {
         spin_unlock(&mm->lock);
         return -EFAULT;
     }
@@ -187,7 +218,7 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
     spin_unlock(&mm->lock);
 
     struct user_vm_candidate cand;
-    int rc = user_vm_prepare_page(&vma_copy, page_va, USER_VM_FILL_OBJECT, &cand);
+    int rc = user_vm_prepare_page(&vma_copy, page_va, source, &cand);
     if (rc != 0) {
         shared_backing_put(backing);
         return rc;
@@ -200,7 +231,10 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
 
     spin_lock(&mm->lock);
     vma = vm_area_lookup(mm, page_va);
-    if (!vma || vma->vm_shared_backing != backing) {
+    if (!vma || vma->vm_shared_backing != backing ||
+        !(x86_vma_pte_flags(vma->vm_flags) & PAGE_VALID) ||
+        user_vm_demand_source(vma, page_va, USER_VM_DEMAND,
+                              USER_RESIDENT_ABSENT, access, &source) != 0) {
         spin_unlock(&mm->lock);
         user_vm_cancel_page(&cand);
         shared_backing_put(backing);
@@ -228,9 +262,15 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
         return -EFAULT;
     }
     if (existing.state == USER_RESIDENT_PRESENT) {
+        uint64_t *pte = vmm_pt_walk(user_pgd, page_va, 0, 0);
+        uint64_t flags = pte ? *pte : 0;
+        bool allowed = (flags & (PAGE_VALID | PAGE_USER)) ==
+                        (PAGE_VALID | PAGE_USER) &&
+                       (access != USER_VM_ACCESS_WRITE || (flags & PAGE_WRITE)) &&
+                       (access != USER_VM_ACCESS_EXEC || !(flags & PAGE_NO_EXEC));
         spin_unlock(&mm->lock);
         shared_backing_put(backing);
-        return 0;
+        return allowed ? 0 : -EFAULT;
     }
 
     bool want_dirty = (vma->vm_flags & VMA_PROT_WRITE) != 0;
@@ -245,6 +285,11 @@ int x86_map_shared_fault(mm_t *mm, uint64_t addr)
     spin_unlock(&mm->lock);
     shared_backing_put(backing);
     return (map_rc == 0) ? 0 : -ENOMEM;
+}
+
+int x86_map_shared_fault(mm_t *mm, uint64_t addr)
+{
+    return x86_map_shared_access(mm, addr, USER_VM_ACCESS_READ);
 }
 
 #if !defined(OS01_HOST_TEST) || defined(OS01_BACKING_INVALIDATION_HOST_TEST)

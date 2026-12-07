@@ -307,8 +307,8 @@ void shared_backing_put(struct shared_backing *backing)
         backing_destroy(backing);
 }
 
-int shared_backing_page(struct shared_backing *backing, uint64_t index,
-                        uint64_t *pa_out)
+static int backing_get_page(struct shared_backing *backing, uint64_t index,
+                            uint64_t *pa_out, bool allow_file_io)
 {
     if (!backing || !pa_out)
         return -EINVAL;
@@ -321,6 +321,9 @@ int shared_backing_page(struct shared_backing *backing, uint64_t index,
         *pa_out = pa;
         return 0;
     }
+
+    if (!allow_file_io && !backing->anon)
+        return -EFAULT;
 
     int ret = 0;
     uint64_t cand_pa = 0;
@@ -401,6 +404,18 @@ recheck:
         return 0;
     }
     return ret;
+}
+
+int shared_backing_page(struct shared_backing *backing, uint64_t index,
+                        uint64_t *pa_out)
+{
+    return backing_get_page(backing, index, pa_out, true);
+}
+
+int shared_backing_page_noio(struct shared_backing *backing, uint64_t index,
+                             uint64_t *pa_out)
+{
+    return backing_get_page(backing, index, pa_out, false);
 }
 
 __attribute__((weak)) bool arch_shared_backing_invalidate(
