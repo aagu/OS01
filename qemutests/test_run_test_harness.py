@@ -1545,10 +1545,33 @@ class _ResolutionSessionFake:
         }
 
     def shell_pid(self):
-        return self.pid
+        # Derived from the probe, exactly like the production
+        # ``ResolutionSession.shell_pid()``: an answer that cannot be
+        # attributed to the probe is reported as None (unknown), never
+        # as another writer's value.
+        sample = self.probe_shell_pid()
+        return int(sample.value) if sample.attributed and sample.value else None
 
     def pty(self):
-        return self.pty_path
+        sample = self.probe_pty()
+        return sample.value if sample.attributed else None
+
+    def probe_shell_pid(self):
+        """Sample the interactive shell's PID with a correlated probe.
+
+        The scripted guest is healthy, so the probe is always
+        attributable and the sample carries the scripted PID.  This is
+        the interface ``evaluate_round_trip`` consumes -- the double
+        must implement it, or every resolution fixture raises
+        ``AttributeError`` instead of exercising the real dispatcher.
+        """
+        from qemutests.test_resolution_switcher import ProbeSample
+        return ProbeSample("pid", str(self.pid), True, 1)
+
+    def probe_pty(self):
+        """Sample the interactive shell's PTY with a correlated probe."""
+        from qemutests.test_resolution_switcher import ProbeSample
+        return ProbeSample("pty", self.pty_path, True, 1)
 
     def terminal_pid(self):
         return self.pid + 1
@@ -1711,6 +1734,32 @@ class ResolutionSuiteTests(unittest.TestCase):
         self.assertIn("ImageIsolationError", src,
                       "prepare_resolution_image must raise "
                       "ImageIsolationError on failure")
+
+    def test_the_session_double_implements_the_production_interface(self) -> None:
+        """The scripted session must implement EVERY public method of the
+        real ``ResolutionSession``.
+
+        Regression: commit e02f901a added the correlated identity probes
+        (``probe_shell_pid`` / ``probe_pty``) to ``ResolutionSession`` and
+        updated the double in ``test_resolution_switcher.py``, but not the
+        double here -- so every resolution fixture raised ``AttributeError``
+        13 minutes into CI instead of failing in seconds locally.  This
+        guard turns that class of double drift into a local failure.
+        """
+        from qemutests import test_resolution_switcher as trs
+        production = {
+            name for name, value in vars(trs.ResolutionSession).items()
+            if not name.startswith("_") and callable(value)
+        }
+        missing = sorted(
+            name for name in production
+            if not hasattr(_ResolutionSessionFake, name)
+        )
+        self.assertEqual(
+            missing, [],
+            "the scripted resolution session double must implement every "
+            "public method of ResolutionSession; missing: " + str(missing),
+        )
 
     def test_resolution_prepare_image_writes_to_destination_only(self) -> None:
         """prepare_resolution_image must never write to the source image.

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T14:25:33Z",
+  "updated_at": "2026-12-07T14:36:33Z",
   "runs": [],
   "decisions": {
     "aarch64-sched-ap": {
@@ -25,6 +25,12 @@
       "decision": "fix",
       "note": "x86_fork_truncate 由协调者在 GO 前初始化暂停状态，按用例顺序放行阻塞等待的 fork 与截断线程；trunc_first 子进程在页表检查后退出。",
       "decided_at": "2026-12-04",
+      "decided_by": ""
+    },
+    "resolution": {
+      "decision": "fix",
+      "note": "client_estale_never_presenting：根因是内核态 #PF 分支直接 longjmp，绕过用户态 demand-fault 路径——ld.so 关闭库 fd 后首次读取尚未 fault-in 的 .rodata 页永远拿不到页，copy_from_user 返回 EFAULT。已在 kernel/arch/x86_64/intr/trap.c 修复，并用 CI run 47674240473 的原始用户态复现验证。",
+      "decided_at": "2026-12-07",
       "decided_by": ""
     },
     "systest": {
