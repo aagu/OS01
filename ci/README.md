@@ -7,11 +7,11 @@ regardless of which Ubuntu release the github-hosted runner is on.
 
 ## What it provides
 
-- `clang`, `clang-22`, `clang++` — LLVM apt repo at
-  `https://apt.llvm.org/llvm.sh 22 all`. The `all` flag registers the
-  versioned binaries as the system defaults for the bare names via
-  `update-alternatives`, so `clang` and `llvm-ar` both resolve without
-  per-step overrides.
+- `clang`, `clang++` — the prebuilt `LLVM-22.1.8-Linux-X64.tar.xz` from
+  the llvm-project release, unpacked into `/usr/local/llvm-22`. The bare
+  names the build system drives (`clang`, `llvm-ar`, `ld.lld`, …) are
+  symlinked into `/usr/local/bin`, so they resolve without per-step
+  overrides.
 - `qemu-system-x86_64`, `qemu-system-aarch64` — built from
   `https://download.qemu.org/qemu-11.1.1.tar.xz` with only the two
   arches OS01 needs and every subsystem not used by the project
@@ -52,11 +52,25 @@ podman login ghcr.io -u <github-user>
 podman push os01-ci:dev ghcr.io/aagu/os01-ci:latest
 ```
 
-The image workflow (`.github/workflows/image.yml`) does the same
-automatically on every push to master and tags both `:latest` and
-`:${{ github.sha }}`. PRs that touch the Dockerfile or the workflow
-files also rebuild but don't push (so a PR can't accidentally publish
-an unreviewed image).
+The image workflow (`.github/workflows/image.yml`) does this on every
+push to master and publishes three tags: `:latest`, `:${{ github.sha }}`
+and the pin-derived `:llvm22.1.8-qemu11.1.1`. A manual run
+(`workflow_dispatch`) builds and verifies the image but publishes
+nothing, so an unreviewed image can never reach the registry.
+
+The publication is ordered so that a broken image cannot be published:
+
+1. the image is built **without** pushing it (`push: false`,
+   `load: true` — it only exists in the local docker daemon),
+2. the strict toolchain check runs **inside that exact local image**
+   (`docker run … python3 tools/tests/test_doctor.py --strict`),
+3. only then is the already-verified image pushed (never a rebuild of
+   it), and
+4. the registry digest of the published image is recorded in the step
+   outputs and in the job summary.
+
+The digest is the authoritative identifier of the image that has to be
+reproduced later (`docker pull ghcr.io/aagu/os01-ci@sha256:…`).
 
 ## CI workflow reference
 
@@ -64,6 +78,45 @@ an unreviewed image).
 `container.image: ghcr.io/aagu/os01-ci:latest`. The per-job
 `apt-get install` steps from earlier revisions are gone — the image
 already provides everything the OS01 build/test pipeline consumes.
+
+## The toolchain pin
+
+`:latest` is a mutable tag, so the pinned toolchain is enforced in four
+places instead of being implied by the image:
+
+1. **Declaration** — `ci/Dockerfile` carries the single source of truth:
+   `ARG LLVM_VERSION=22.1.8` and `ARG QEMU_VERSION=11.1.1`.
+2. **Assertion** — every CI job that runs the build system inside the
+   container runs `python3 tools/tests/test_doctor.py --strict` in its
+   "Verify toolchain" step. The doctor compares the container's
+   `clang` / `ld.lld` / `qemu-system-*` versions against the Dockerfile
+   pins and exits non-zero on drift, so a rebuilt image that no longer
+   matches the repo fails the run instead of silently changing codegen
+   and relocation behaviour.
+3. **Pre-publication verification** — `image.yml` runs the same strict
+   check *inside the image it just built*, before any tag is pushed. A
+   drifted image therefore never reaches the registry: the previous flow
+   pushed first and only compared the ARG values afterwards, so a broken
+   image was already published (and `:latest` had already moved) when
+   the check failed.
+4. **Immutable version tag** — `image.yml` publishes
+   `ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1` at most once and never
+   overwrites it: the registry is queried *before* anything is pushed,
+   and the publication of the version tag is gated on that query. A
+   rebuild of the same pins can legitimately produce different bytes
+   (the Ubuntu base image and the apt packages float), so the tag is
+   not silently replaced; instead the digest of the published tag is
+   recorded and is the handle for the image that has to be reproduced.
+
+`tools/tests/check_ci_toolchain.py` (`make check-ci-toolchain`) is the
+fail-closed contract between them: it fails when the Dockerfile pins and
+the published tag disagree, when a CI job stops asserting the pin, and
+when `image.yml` stops verifying the freshly built image before
+publishing it, stops gating the publication on that verification, loses
+the immutability check of the version tag, or stops recording the
+published digest. The workflow is parsed structurally (jobs and steps,
+not substrings), so a comment or a skipped step cannot satisfy the
+contract.
 
 ## Why this exists
 
@@ -88,6 +141,13 @@ doesn't reproduce:
 ## Update cadence
 
 When the homeserver's `clang` or `qemu` major version bumps, update
-`QEMU_VERSION` in `ci/Dockerfile` and the `clang-22` argument to
-`/tmp/llvm.sh` accordingly, rebuild the image, push `:latest` (and a
-sha tag), and let the next CI run pick it up.
+`LLVM_VERSION` / `QEMU_VERSION` in `ci/Dockerfile` accordingly, rebuild
+the image, publish `:latest` (and a sha tag), and let the next CI run
+pick it up.
+
+Bump the published tag in `image.yml` in the same commit — the pin
+assertion and `make check-ci-toolchain` fail the CI run when the
+Dockerfile pins and the tag literal drift apart. The new version tag is
+then published once, by the next master build; the previous version tag
+stays where it is and keeps pointing at the image that was verified for
+it.

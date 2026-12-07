@@ -39,7 +39,11 @@ GUI_INTEGRATION_DIR := $(GUI_HOST_DIR)/integration
 
 include $(TESTS_DIR)/thirdpart/lvgl.manifest
 
-GUI_LVGL_SOURCES := $(shell find $(TESTS_DIR)/$(LVGL_SOURCE)/src -name '*.c')
+# Sorted with a fixed collation: `find` returns entries in directory order,
+# which differs between filesystems, and a locale-aware sort would order the
+# list differently on another build machine.  LC_ALL=C pins the collation to
+# byte order, so the archive members are the same on every build machine.
+GUI_LVGL_SOURCES := $(shell find $(TESTS_DIR)/$(LVGL_SOURCE)/src -name '*.c' | LC_ALL=C sort)
 GUI_LVGL_OBJS := $(patsubst $(TESTS_DIR)/$(LVGL_SOURCE)/src/%.c,$(GUI_LVGL_DIR)/obj/%.o,$(GUI_LVGL_SOURCES))
 GUI_LVGL_ARCHIVE := $(GUI_LVGL_DIR)/liblvgl-host.a
 
@@ -86,9 +90,27 @@ $(GUI_LVGL_DIR)/obj/%.o: $(TESTS_DIR)/$(LVGL_SOURCE)/src/%.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_LVGL_CFLAGS) -MMD -MP -c $< -o $@
 
-$(GUI_LVGL_ARCHIVE): $(GUI_LVGL_OBJS)
+# The archive member list is part of the build contract (the same
+# mechanism as the LIBC_OBJLIST_STAMP pattern): `ar rcs` only ADDS and
+# replaces members, it never removes one, so a source list that shrank
+# would leave the removed member behind in the host LVGL archive.  The stamp
+# is a NORMAL prerequisite — an order-only prereq would not trigger the
+# rebuild when only the stamp changes — and the recipe passes
+# $(GUI_LVGL_OBJS) EXPLICITLY, because with `$^` the stamp text itself would
+# be archived.
+.PHONY: GUI_LVGL_OBJLIST_FORCE
+GUI_LVGL_OBJLIST_FORCE:
+
+GUI_LVGL_OBJLIST_STAMP := $(GUI_LVGL_DIR)/.lvgl_objlist.stamp
+$(GUI_LVGL_OBJLIST_STAMP): GUI_LVGL_OBJLIST_FORCE
 	@mkdir -p $(dir $@)
-	ar rcs $@ $^
+	@printf '%s\n' $(GUI_LVGL_OBJS) > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(GUI_LVGL_ARCHIVE): $(GUI_LVGL_OBJS) $(GUI_LVGL_OBJLIST_STAMP)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	ar rcs $@ $(GUI_LVGL_OBJS)
 
 GUI_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(GUI_HOST_DIR)/include \

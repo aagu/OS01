@@ -51,7 +51,16 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
           -I$(OS01_ROOT)/config \
           -DLV_CONF_INCLUDE_SIMPLE
 
-LVGL_C_SOURCES := $(shell find $(LVGL_SRC_DIR) -name '*.c')
+# Sorted: `find` returns entries in directory order, which differs between
+# filesystems (ext4 hash order in CI vs the dev box's checkout order).  The
+# link order fixes every function/relocation address in libgui.so, so an
+# unsorted list makes the shipped artifact differ between two builds of the
+# same tree — the bug that hid the kernel demand-fault gap behind a
+# layout-dependent EFAULT (CI run 47674240473).
+# LC_ALL=C pins the collation to byte order: a locale-aware sort orders the
+# list differently on another build machine and reintroduces exactly the
+# cross-machine drift this sort removes.
+LVGL_C_SOURCES := $(shell find $(LVGL_SRC_DIR) -name '*.c' | LC_ALL=C sort)
 LVGL_OBJS := $(patsubst $(LVGL_SRC_DIR)/%.c,$(BUILD_DIR)/obj/lvgl/%.o,$(LVGL_C_SOURCES))
 
 PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c $(LIBGUI_DIR)/src/tick.c \
@@ -143,11 +152,35 @@ $(BUILD_DIR)/obj/theme/%.pic.o: $(LIBGUI_DIR)/src/%.c
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
 
-$(ARCHIVE): $(OBJS)
+# The archive member list is part of the build contract (the same
+# mechanism as the LIBC_OBJLIST_STAMP pattern): `ar rcs` only ADDS and
+# replaces members, it never removes one, so a source list that shrank
+# would leave the removed member behind in the published libgui.a.  The
+# stamp is a NORMAL prerequisite — an order-only prereq would not trigger
+# the rebuild when only the stamp changes — and the recipe passes $(OBJS)
+# EXPLICITLY, because with `$^` the stamp text itself would be archived.
+LIBGUI_OBJLIST_STAMP := $(BUILD_DIR)/.libgui_objlist.stamp
+$(LIBGUI_OBJLIST_STAMP): LIBGUI_KEY_FORCE
 	@mkdir -p $(dir $@)
-	$(TARGET_AR) rcs $@ $^
+	@printf '%s\n' $(OBJS) > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
 
-$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGUI_COMPILE_KEY) $(LOCAL_MAKEFILE)
+$(ARCHIVE): $(OBJS) $(LIBGUI_OBJLIST_STAMP)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_AR) rcs $@ $(OBJS)
+
+# Link key (the libc.so LIBC_SO_LINK_KEY pattern): deleting a source
+# shortens the PIC object list and leaves every remaining .o timestamp
+# untouched — without the key make would skip the link and keep a stale
+# libgui.so that still contains the removed object.
+LIBGUI_SO_LINK_KEY := $(BUILD_DIR)/.libgui_so_link.key
+$(LIBGUI_SO_LINK_KEY): LIBGUI_KEY_FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' 'objects=$(strip $(PIC_OBJS))' > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGUI_COMPILE_KEY) $(LIBGUI_SO_LINK_KEY) $(LOCAL_MAKEFILE)
 	@mkdir -p $(dir $@)
 	@rm -f $@
 	$(TARGET_LD) $(LIBGUI_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so
@@ -166,7 +199,7 @@ install: $(ARCHIVE) $(SHARED)
 	   $(LIBGUI_DIR)/include/gui/gui_input_ps2.h \
 	   $(INSTALL_ROOT)/usr/include/gui/
 	cp $(LVGL_DIR)/LICENCE.txt $(INSTALL_ROOT)/usr/share/licenses/libgui/LVGL-LICENCE.txt
-	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | sort > $(INSTALL_ROOT)/manifest
+	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | LC_ALL=C sort > $(INSTALL_ROOT)/manifest
 
 clean:
 	rm -rf $(BUILD_DIR)

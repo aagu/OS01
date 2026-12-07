@@ -1,9 +1,23 @@
-# OS01 CI image build + push
+# OS01 CI image build + verify + push
 #
-# Builds the custom toolchain image (see ci/Dockerfile) and pushes it to
+# Builds the custom toolchain image (see ci/Dockerfile) and publishes it to
 # ghcr.io on push to master. The ci.yml workflow then references the
-# pushed image via `container.image` so every job runs in an OS01-pinned
+# published image via `container.image` so every job runs in an OS01-pinned
 # clang-22 / qemu-11.1.1 environment identical to the homeserver.
+#
+# The order of the steps is the point of this workflow:
+#
+#   1. build the image WITHOUT pushing it (it only exists locally),
+#   2. run the strict toolchain check INSIDE that exact local image
+#      (tools/tests/test_doctor.py --strict),
+#   3. publish the already-verified image, and
+#   4. record the registry digest of what was published.
+#
+# The previous flow pushed first and only compared the ARG pins afterwards,
+# so an image with a drifted toolchain was already published (and :latest
+# had already moved) by the time the check failed. The digest is the
+# authoritative identifier of the image that has to be reproduced later
+# (`docker pull ghcr.io/aagu/os01-ci@sha256:...`).
 #
 # Build on master only — the QEMU from-source build is ~5-8 min cold
 # cache / ~30 s warm, so per-PR rebuilds would add 30s-8min to every
@@ -31,9 +45,9 @@ permissions:
 
 jobs:
   build:
-    name: build + push os01-ci
+    name: build + verify + push os01-ci
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,18 +75,152 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build + push image
+      # The repo pins the CI toolchain in ci/Dockerfile (ARG LLVM_VERSION /
+      # ARG QEMU_VERSION).  The published image carries a tag derived from
+      # that pin, so a specific clang/qemu combination stays reproducible
+      # even though :latest moves on every master push.  The literal tag
+      # below is checked against the Dockerfile pins here and by
+      # tools/tests/check_ci_toolchain.py — bump both in one commit.
+      - name: Verify toolchain pin
+        run: |
+          llvm="$(sed -n 's/^ARG LLVM_VERSION=//p' ci/Dockerfile | head -1)"
+          qemu="$(sed -n 's/^ARG QEMU_VERSION=//p' ci/Dockerfile | head -1)"
+          test -n "$llvm" || { echo "ERROR: no LLVM_VERSION pin in ci/Dockerfile" >&2; exit 1; }
+          test -n "$qemu" || { echo "ERROR: no QEMU_VERSION pin in ci/Dockerfile" >&2; exit 1; }
+          tag="llvm${llvm}-qemu${qemu}"
+          if [ "$tag" != "llvm22.1.8-qemu11.1.1" ]; then
+            echo "ERROR: ci/Dockerfile pins clang ${llvm} / qemu ${qemu}, but the published tag is llvm22.1.8-qemu11.1.1" >&2
+            echo "ERROR: update the image tag below together with the Dockerfile pins" >&2
+            exit 1
+          fi
+          echo "pinned toolchain: clang ${llvm} / qemu ${qemu}"
+
+      # Build WITHOUT pushing: the image must exist locally so the strict
+      # check can run inside the very image that is about to be published.
+      # load: true puts it into the local docker daemon under the local
+      # tag below; the push happens later, from that same image.
+      - name: Build image (no push)
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ci/Dockerfile
-          push: ${{ github.event_name == 'push' }}
-          tags: |
-            ghcr.io/aagu/os01-ci:latest
-            ghcr.io/aagu/os01-ci:${{ github.sha }}
+          push: false
+          load: true
+          tags: os01-ci:verify
           cache-from: type=local,src=/tmp/.buildx-cache
           cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
           platforms: linux/amd64
+
+      # Runtime verification of the freshly built image: the doctor reads
+      # the ci/Dockerfile pins through the mounted checkout and compares
+      # them against the container's clang / ld.lld / qemu binaries. It
+      # exits non-zero on drift, so a broken image never reaches the
+      # registry — the publish step below is gated on this step's output.
+      - name: Verify built image toolchain
+        id: verify_toolchain
+        run: |
+          docker run --rm \
+            -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE:/work:ro" \
+            os01-ci:verify \
+            python3 tools/tests/test_doctor.py --root /work --strict
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+
+      # Version tag policy: publish-once, never overwrite.
+      #
+      # The pin-derived tag identifies ONE image: the first verified image
+      # published for this clang/qemu combination. It is published at most
+      # once and is never replaced, because a rebuild of the same pins can
+      # legitimately produce different bytes (the Ubuntu base image and the
+      # apt packages float), and silently replacing the tag would destroy
+      # the only addressable handle on a verified image. The digest of the
+      # published tag is recorded below and in the job summary — it is the
+      # authoritative identifier of the image that has to be reproduced.
+      #
+      # Fail-closed: the registry is queried BEFORE anything is pushed and
+      # an unexpected registry error aborts the job instead of being read
+      # as "not published yet".
+      #
+      # Keep the tag literal in sync with ci/Dockerfile (the pins) — the
+      # pin check above and tools/tests/check_ci_toolchain.py enforce it.
+      - name: Check version tag policy
+        id: version_policy
+        if: github.event_name == 'push'
+        run: |
+          version_ref="ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1"
+          err_file="$(mktemp)"
+          if out="$(docker buildx imagetools inspect "$version_ref" 2>"$err_file")"; then
+            digest="$(printf '%s\n' "$out" | awk '/^Digest:/ {print $2; exit}')"
+            if [ -z "$digest" ]; then
+              echo "ERROR: the registry returned no digest for $version_ref" >&2
+              exit 1
+            fi
+            echo "publish_version_tag=false" >> "$GITHUB_OUTPUT"
+            echo "version_digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "version tag $version_ref already published (digest $digest) — immutable, kept as is"
+          elif grep -qiE "manifest unknown|no such manifest|not found" "$err_file"; then
+            echo "publish_version_tag=true" >> "$GITHUB_OUTPUT"
+            echo "version_digest=" >> "$GITHUB_OUTPUT"
+            echo "version tag $version_ref not published yet — it will be published once, from the verified image"
+          else
+            echo "ERROR: cannot query $version_ref in the registry (fail closed: refusing to publish blind)" >&2
+            cat "$err_file" >&2
+            exit 1
+          fi
+
+      # Publish the image that was verified above — never a rebuild of it.
+      # The step is gated on the verification output, so a failed or
+      # skipped verification publishes nothing.
+      - name: Publish verified image
+        id: publish
+        if: github.event_name == 'push' && steps.verify_toolchain.outputs.verified == 'true'
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/aagu/os01-ci"
+          local_image="os01-ci:verify"
+          sha_ref="$repo:${{ github.sha }}"
+
+          # The per-commit tag is unique per commit, so publishing it can
+          # never replace a different image. It also yields the
+          # registry-side digest of the image that was just verified.
+          docker tag "$local_image" "$sha_ref"
+          docker push "$sha_ref"
+          digest="$(docker buildx imagetools inspect "$sha_ref" | awk '/^Digest:/ {print $2; exit}')"
+          if [ -z "$digest" ]; then
+            echo "ERROR: cannot read the digest of $sha_ref from the registry" >&2
+            exit 1
+          fi
+          echo "published digest: $digest"
+
+          # The version tag is published at most once (see the policy step
+          # above): it is only pushed when the registry does not have it
+          # yet, so an existing tag is never overwritten.
+          if [ "${{ steps.version_policy.outputs.publish_version_tag }}" = "true" ]; then
+            version_ref="ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1"
+            docker tag "$local_image" "$version_ref"
+            docker push "$version_ref"
+            version_digest="$(docker buildx imagetools inspect "$version_ref" | awk '/^Digest:/ {print $2; exit}')"
+          else
+            version_digest="${{ steps.version_policy.outputs.version_digest }}"
+          fi
+
+          # :latest is the mutable pointer to the current verified image.
+          docker tag "$local_image" "$repo:latest"
+          docker push "$repo:latest"
+
+          {
+            echo "digest=$digest"
+            echo "version_digest=$version_digest"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### OS01 CI image"
+            echo ""
+            echo "- published image: \`$repo@$digest\`"
+            echo "- version tag: \`ghcr.io/aagu/os01-ci:llvm22.1.8-qemu11.1.1\` -> \`$version_digest\`"
+            echo "- reproduce: \`docker pull $repo@$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Move cache
         run: |

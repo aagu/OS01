@@ -48,7 +48,7 @@ check-registry-unique:
 # about the missing scenario entry at the command that created it.
 SCENARIO_CATALOG_CHECK := python3 qemutests/scenario_catalog.py --root $(OS01_ROOT) --check
 
-.PHONY: regen-test-catalog check-test-catalog check-scenarios check-ci-schedule test-flake-report test-doctor
+.PHONY: regen-test-catalog check-test-catalog check-scenarios check-ci-schedule check-ci-toolchain test-flake-report test-doctor
 regen-test-catalog:
 	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --bridge $(OS01_ROOT)/config/test-bridge.json --emit $(OS01_ROOT)
 	$(SCENARIO_CATALOG_CHECK)
@@ -58,6 +58,12 @@ check-scenarios:
 	$(SCENARIO_CATALOG_CHECK)
 check-ci-schedule:
 	python3 tools/tests/check_ci_schedule.py --root $(OS01_ROOT)
+# CI toolchain pin contract.  The CI container image is pulled from a
+# mutable tag, so the pinned clang/QEMU versions must be ASSERTED by every
+# CI job that runs the build system — a drifted image has to fail the run,
+# not print a warning nobody reads (see ci/Dockerfile for the pins).
+check-ci-toolchain:
+	python3 tools/tests/check_ci_toolchain.py --root $(OS01_ROOT)
 # Flake ledger report (report mode always exits 0; see qemutests/flake_report.py).
 # The ledger baseline is config/flake-ledger.json; derived statistics are
 # recomputed from its run history on every read.

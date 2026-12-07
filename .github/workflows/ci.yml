@@ -98,6 +98,18 @@ jobs:
         # seconds and names the missing entry.
         run: make check-scenarios
 
+      - name: Verify toolchain
+        run: |
+          clang --version | head -1
+          llvm-ar --version | head -1
+          qemu-system-x86_64 --version | head -1
+          # The container's toolchain MUST match the versions pinned in
+          # ci/Dockerfile (see the x86-checks step for the rationale).
+          python3 tools/tests/test_doctor.py --strict
+
+      - name: CI toolchain pin check
+        run: make check-ci-toolchain
+
       - name: Framework regression (no QEMU)
         # test_gui_runner takes ~292s of the default 300s per-module
         # budget on a good runner; give the QEMU-booting fixtures real
@@ -152,6 +164,13 @@ jobs:
           llvm-ar --version | head -1
           qemu-system-x86_64 --version | head -1
           python3 --version
+          # The container's toolchain MUST match the versions pinned in
+          # ci/Dockerfile (the repo's single source of truth).  The
+          # container image is pulled from the mutable :latest tag, so a
+          # rebuilt image can silently change codegen / relocation
+          # behaviour — the failure mode behind CI run 47674240473.
+          # A mismatch is a hard failure, not a warning.
+          python3 tools/tests/test_doctor.py --strict
 
       - name: Cache ccache (x86_64)
         uses: actions/cache@v4
@@ -267,6 +286,9 @@ jobs:
           clang --version | head -1
           qemu-system-aarch64 --version | head -1
           dtc --version
+          # The container's toolchain MUST match the versions pinned in
+          # ci/Dockerfile (see the x86-checks step for the rationale).
+          python3 tools/tests/test_doctor.py --strict
 
       - name: Cache ccache (aarch64)
         uses: actions/cache@v4
@@ -339,6 +361,15 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
+      - name: Verify toolchain
+        run: |
+          clang --version | head -1
+          llvm-ar --version | head -1
+          qemu-system-x86_64 --version | head -1
+          # The container's toolchain MUST match the versions pinned in
+          # ci/Dockerfile (see the x86-checks step for the rationale).
+          python3 tools/tests/test_doctor.py --strict
+
       - name: Cache ccache (contract)
         uses: actions/cache@v4
         with:
@@ -389,6 +420,9 @@ jobs:
           clang --version | head -1
           qemu-system-x86_64 --version | head -1
           qemu-system-aarch64 --version | head -1
+          # The container's toolchain MUST match the versions pinned in
+          # ci/Dockerfile (see the x86-checks step for the rationale).
+          python3 tools/tests/test_doctor.py --strict
 
       - name: x86 phase-0 at 1/2/4/8 CPUs
         run: make -j"$(nproc)" test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2 4 8"
