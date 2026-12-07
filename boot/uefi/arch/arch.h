@@ -24,6 +24,9 @@ typedef efi_status_t EFI_STATUS;
 
 /* Shared helpers provided by common main.c, used by arch code. */
 efi_status_t capture_graphics(struct boot_context *ctx);
+efi_status_t uefi_setup_graphics(struct boot_context *ctx,
+                                 const struct uefi_boot_config *config,
+                                 int strict);
 efi_status_t capture_entropy(struct boot_context *ctx);
 int guid_equal(const efi_guid_t *left, const efi_guid_t *right);
 

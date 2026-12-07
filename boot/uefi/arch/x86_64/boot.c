@@ -77,48 +77,7 @@ efi_status_t arch_load_kernel(const void *image, uint64_t image_size,
 efi_status_t arch_setup_graphics(struct boot_context *ctx,
                                  const struct uefi_boot_config *config)
 {
-    efi_guid_t gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
-    efi_gop_t *gop = NULL;
-    efi_gop_mode_info_t *info = NULL;
-    uintn_t isiz = sizeof(efi_gop_mode_info_t), i;
-    long current_h = 0, current_w = 0;
-    uint32_t want_w = config ? config->width : UEFI_BOOT_CONFIG_DEFAULT_WIDTH;
-    uint32_t want_h = config ? config->height : UEFI_BOOT_CONFIG_DEFAULT_HEIGHT;
-    int expect_mode = 0;
-    EFI_STATUS status;
-
-    status = BS->LocateProtocol(&gop_guid, NULL, (void **)&gop);
-    if (EFI_ERROR(status) || !gop)
-        return EFI_DEVICE_ERROR;
-
-    for (i = 0; i < gop->Mode->MaxMode; i++) {
-        status = gop->QueryMode(gop, i, &isiz, &info);
-        if (EFI_ERROR(status) || !info || info->PixelFormat > PixelBitMask)
-            continue;
-        if (info->HorizontalResolution > current_w &&
-            info->HorizontalResolution <= (long)want_w &&
-            info->VerticalResolution > current_h &&
-            info->VerticalResolution <= (long)want_h) {
-            current_w = info->HorizontalResolution;
-            current_h = info->VerticalResolution;
-            expect_mode = (int)i;
-        }
-    }
-    printf(CL("set VBE mode to %d\n"), expect_mode);
-    status = gop->SetMode(gop, expect_mode);
-    if (EFI_ERROR(status))
-        return EFI_DEVICE_ERROR;
-
-    status = gop->QueryMode(gop, gop->Mode ? gop->Mode->Mode : 0, &isiz, &info);
-    if (status == EFI_NOT_STARTED || !gop->Mode) {
-        status = gop->SetMode(gop, 0);
-        ST->ConOut->Reset(ST->ConOut, 0);
-        ST->StdErr->Reset(ST->StdErr, 0);
-    }
-    if (EFI_ERROR(status))
-        return EFI_DEVICE_ERROR;
-
-    return capture_graphics(ctx);
+    return uefi_setup_graphics(ctx, config, 1);
 }
 
 efi_status_t arch_fill_firmware(struct boot_context *ctx,

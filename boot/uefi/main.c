@@ -108,6 +108,71 @@ efi_status_t capture_graphics(struct boot_context *ctx)
     return EFI_SUCCESS;
 }
 
+efi_status_t uefi_setup_graphics(struct boot_context *ctx,
+                                 const struct uefi_boot_config *config,
+                                 int strict)
+{
+    efi_guid_t gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+    efi_gop_t *gop = NULL;
+    efi_gop_mode_info_t *info = NULL;
+    uint32_t want_w = config ? config->width : UEFI_BOOT_CONFIG_DEFAULT_WIDTH;
+    uint32_t want_h = config ? config->height : UEFI_BOOT_CONFIG_DEFAULT_HEIGHT;
+    uint32_t best_w = 0, best_h = 0;
+    int best_mode = -1;
+    EFI_STATUS status;
+
+    status = BS->LocateProtocol(&gop_guid, NULL, (void **)&gop);
+    if (EFI_ERROR(status) || !gop || !gop->Mode) {
+        if (strict)
+            return EFI_DEVICE_ERROR;
+        (void)capture_graphics(ctx);
+        return EFI_SUCCESS;
+    }
+
+    for (uintn_t i = 0; i < gop->Mode->MaxMode; i++) {
+        uintn_t isiz = sizeof(efi_gop_mode_info_t);
+        status = gop->QueryMode(gop, i, &isiz, &info);
+        if (EFI_ERROR(status) || !info || info->PixelFormat > PixelBitMask)
+            continue;
+        if (info->HorizontalResolution <= want_w &&
+            info->VerticalResolution <= want_h &&
+            (info->HorizontalResolution > best_w ||
+             (info->HorizontalResolution == best_w &&
+              info->VerticalResolution > best_h))) {
+            best_w = info->HorizontalResolution;
+            best_h = info->VerticalResolution;
+            best_mode = (int)i;
+        }
+    }
+
+    if (strict) {
+        uint32_t mode = (best_mode >= 0) ? (uint32_t)best_mode : 0;
+        printf(CL("set VBE mode to %u\n"), mode);
+        status = gop->SetMode(gop, mode);
+        if (EFI_ERROR(status))
+            return EFI_DEVICE_ERROR;
+
+        uintn_t isiz = sizeof(efi_gop_mode_info_t);
+        status = gop->QueryMode(gop, gop->Mode ? gop->Mode->Mode : 0,
+                                &isiz, &info);
+        if (status == EFI_NOT_STARTED || !gop->Mode) {
+            status = gop->SetMode(gop, 0);
+            ST->ConOut->Reset(ST->ConOut, 0);
+            ST->StdErr->Reset(ST->StdErr, 0);
+        }
+        if (EFI_ERROR(status))
+            return EFI_DEVICE_ERROR;
+        return capture_graphics(ctx);
+    }
+
+    if (best_mode >= 0 && (uint32_t)best_mode != gop->Mode->Mode)
+        (void)gop->SetMode(gop, (uintn_t)best_mode);
+
+    /* Best-effort: a missing GOP must not abort the boot. */
+    (void)capture_graphics(ctx);
+    return EFI_SUCCESS;
+}
+
 /* Issue AAGU-2 §1 P0-1: fetch 32 bytes from EFI_RNG_PROTOCOL so the
  * kernel's CSPRNG has real entropy at boot. Without this, x86_64 in
  * QEMU (no RDRAND/RDSEED) and aarch64 (no RNDR yet) would land in
