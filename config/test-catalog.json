@@ -4829,6 +4829,19 @@
       }
     },
     {
+      "id": "test_netmodeltest_probe",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "net.probe.udp_retry"
+      ],
+      "link": "netmodeltest-probe",
+      "source": "hosttests/cases/test_netmodeltest_probe.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_nofile_limits",
       "layer": "host",

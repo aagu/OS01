@@ -1,7 +1,14 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-06）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-08）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-08
+
+- fix(net,test): **驱动模型矩阵 `mixed` 用例在 SMP=2 下误报 card1 mismatch——UDP 探针在第二张网卡拿到 DHCP 租约之前就发包且不重发**：
+  - **根因**：CI run 47959669551 的 `full CPU/RAM/fault matrix` 作业在 `x86 guest nightly suites` 步骤失败，唯一红项是 driver-model 矩阵的 `[matrix] mixed smp=2 ... FAIL (unknown)`；guest 侧日志为 `sock: sendto err=0 port=10002 dst=16973834` 之后 `udp[10.0.3.1:10002] poll timed out rc=0 errno=0` → `RESULT: FAIL udp: card1 mismatch`。guest 无法观测逐卡 DHCP 就绪状态——`SYS_getifaddr` 是无参 syscall，只返回**默认接口**的 IPv4（`kernel/net/socket.c` 的 `do_getifaddr()` → `net_default_ipv4()`）——`wait_for_dhcp()` 因此只等到 eth0 拿到租约就算就绪；此时发给第二张网卡的数据报尚无路由归属，lwIP `ip4_route()` 按 netif 子网逐次匹配（无路由缓存）会把它交给默认网卡，slirp 的 net0 没有通往第二张网段的路由，回显被丢弃。用例能否通过取决于两张网卡租约的先后：CI 那次 eth1 的租约比 eth0 晚约 1.1s，而探针只发一次包，于是必然失败。
+  - **修复**：新增 `user/common/netmodeltest_probe.h`（头文件式生产代码，guest 与宿主测试编译同一份逻辑），`probe_one()` 由「一次 sendto + 一次 5s poll」改为「每 250ms 重发，直到回显字节与 nonce 相符或 8s 截止」；lwIP 的 `ip4_route()` 不缓存路由，重发会按新租约重新选路，且 `udp_input_local_match()` 对绑定 ANY 的 PCB 匹配任意目的地址，因此 socket 创建早于拿到租约也不影响收包。失败信息同时带出尝试次数，便于定位。
+  - **验证**：新增 `hosttests/cases/test_netmodeltest_probe.c`（场景 `net.probe.udp_retry`，链接组 `netmodeltest-probe`）用真实 loopback UDP 对端覆盖「丢首包后重发成功 / 对端静默到截止 / 错误 nonce 不被接受 / socket 失效报错」四种行为——回退修复后 3/4 用例失败，恢复后 4/4 通过；QEMU 侧用临时诊断插桩把第二张网卡的 DHCP 推迟 4s 稳定复现 CI 的时序（探针在租约前发包），修复前复现出与 CI 完全一致的 `RESULT: FAIL udp: card1 mismatch`，修复后 `mixed smp=2` 通过。
 
 ## 2026-12-06
 

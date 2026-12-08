@@ -136,6 +136,14 @@ $(TEST_BLD)/test_e1000_instances.elf: $(TEST_BLD)/test_e1000_instances.o \
 test-e1000: $(TEST_BLD)/test_e1000_instances.elf
 	$<
 
+# Driver-model in-guest UDP probe: the shared retry helper
+# (user/common/netmodeltest_probe.h) is a header-only production source, so
+# the test compiles the SAME code the guest program runs.  The peer runs on
+# real loopback UDP sockets in a thread — no syscall is stubbed.
+LINK_CFLAGS_netmodeltest-probe = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/common
+LINK_LDFLAGS_netmodeltest-probe = -lpthread
+LINK_GROUP_netmodeltest-probe :=
+
 # ARCH-9 Phase C: virtio-net private instance and polling mode
 VIRTIO_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
     -include $(TEST_MOCK)/arch9/virtio_runtime.h -DOS01_HOST_TEST

@@ -67,6 +67,8 @@
 #include <arpa/inet.h>
 #include <time.h>
 
+#include "netmodeltest_probe.h"
+
 static void emit(const char *fmt, ...)
 {
     char buf[256];
@@ -227,32 +229,26 @@ static int probe_one(int card_index, const char *ip, int port)
     unsigned char nonce[32];
     for (int i = 0; i < 32; i++) nonce[i] = (unsigned char)(i * 7 + port);
 
-    ssize_t sent = sendto(fd, nonce, sizeof(nonce), 0,
-                          (struct sockaddr *)&peer, sizeof(peer));
-    if (sent != sizeof(nonce)) {
-        emit("udp[%s:%d] sendto returned %d errno=%d\n",
-              ip, port, (int)sent, errno);
-        close(fd);
-        return -1;
-    }
-
-    struct pollfd pfd = { .fd = fd, .events = POLLIN };
-    int ready = poll(&pfd, 1, 5000);
-    if (ready <= 0) {
-        emit("udp[%s:%d] poll timed out rc=%d errno=%d\n",
-              ip, port, ready, errno);
-        close(fd);
-        return -1;
-    }
-    unsigned char reply[64];
-    ssize_t got = recvfrom(fd, reply, sizeof(reply), 0, NULL, NULL);
+    /* Re-send until the echo comes back.  The guest cannot observe
+     * per-NIC DHCP readiness (SYS_getifaddr reports the DEFAULT
+     * interface only), so a datagram aimed at the second card can
+     * leave before that card holds its lease — it then goes out the
+     * default NIC, slirp net0 has no route to the second network, and
+     * the echo is dropped.  Retrying turns that unobservable lease
+     * state into the observable condition we actually need: the echo.
+     * lwIP ip4_route() keeps no route cache, so a re-send is re-routed
+     * once the second card is leased. */
+    long deadline = netmodeltest_probe_now_ms() +
+                    NETMODELTEST_PROBE_DEADLINE_MS;
+    int attempts = 0;
+    netmodeltest_probe_result_t r =
+        netmodeltest_probe_exchange(fd, (struct sockaddr *)&peer,
+                                     sizeof(peer), nonce, sizeof(nonce),
+                                     deadline, &attempts);
     close(fd);
-    if (got != sizeof(nonce)) {
-        emit("udp[%s:%d] recvfrom got %d bytes\n", ip, port, (int)got);
-        return -1;
-    }
-    if (memcmp(reply, nonce, sizeof(nonce)) != 0) {
-        emit("udp[%s:%d] nonce mismatch\n", ip, port);
+    if (r != NETMODELTEST_PROBE_OK) {
+        emit("udp[%s:%d] no matching echo after %d attempt(s) (result=%d)\n",
+             ip, port, attempts, (int)r);
         return -1;
     }
     return 0;
