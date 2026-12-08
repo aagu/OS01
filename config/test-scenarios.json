@@ -10006,6 +10006,30 @@
       }
     },
     {
+      "id": "intr.aarch64.bcm2712_mip_msi",
+      "owner": "host",
+      "component": "intr",
+      "behavior": "aarch64",
+      "trigger": "host runner invokes test_aarch64_bcm2712_mip_msi.elf",
+      "assertions": [
+        "test_aarch64_bcm2712_mip_msi passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_aarch64_bcm2712_mip_msi"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c",
+        "selector": "test_aarch64_bcm2712_mip_msi",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying the RPi 5 BCM2712 MIP pci_msi_domain_ops backend, runtime GICv2m/MIP domain dispatch, RP1 MSI-X table mapping, legacy rp1_irq coexistence, and multi-vector MSI alignment"
+      }
+    },
+    {
       "id": "intr.aarch64.rp1_console",
       "owner": "host",
       "component": "intr",

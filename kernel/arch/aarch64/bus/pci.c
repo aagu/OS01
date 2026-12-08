@@ -851,9 +851,6 @@ int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
         return -EINVAL;
     }
     *out_virt = NULL;
-    if (!aarch64_v2m_matches_dev(pdev)) {
-        return -ENOTSUP;
-    }
     return aarch64_pci_map_mmio(pdev->domain, cpu_phys, length, out_virt);
 }
 

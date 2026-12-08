@@ -310,6 +310,12 @@ static int gicv2m_msi_map_table(const struct pci_device *pdev,
                                 uint64_t table_bytes,
                                 void **out_virt)
 {
+    if (!aarch64_v2m_query(pdev, NULL, NULL, NULL)) {
+        if (out_virt) {
+            *out_virt = NULL;
+        }
+        return -ENOTSUP;
+    }
     return aarch64_pci_map_mmio_dev(pdev, table_phys, table_bytes, out_virt);
 }
 
@@ -333,9 +339,19 @@ static const struct pci_msi_domain_ops s_gicv2m_msi_domain_ops = {
     .unmap_msix_table = gicv2m_msi_unmap_table,
 };
 
+extern const struct pci_msi_domain_ops *bcm2712_mip_msi_domain_ops(void) __attribute__((weak));
+
 const struct pci_msi_domain_ops *arch_pci_msi_domain(const struct pci_device *pdev)
 {
-    (void)pdev;
+    if (gicv2m_msi_supported(pdev)) {
+        return &s_gicv2m_msi_domain_ops;
+    }
+    if (bcm2712_mip_msi_domain_ops) {
+        const struct pci_msi_domain_ops *mip = bcm2712_mip_msi_domain_ops();
+        if (mip && mip->supported && mip->supported(pdev)) {
+            return mip;
+        }
+    }
     return &s_gicv2m_msi_domain_ops;
 }
 

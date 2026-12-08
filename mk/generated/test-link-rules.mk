@@ -18,6 +18,12 @@ $(TEST_BLD)/test_aarch64_bcm2712_mip.o: $(TEST_CASES)/test_aarch64_bcm2712_mip.c
 $(TEST_BLD)/test_aarch64_bcm2712_mip.elf: $(TEST_BLD)/test_aarch64_bcm2712_mip.o $(LINK_GROUP_rp1-mip)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-mip) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_bcm2712_mip_msi.o: $(TEST_CASES)/test_aarch64_bcm2712_mip_msi.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-mip-msi)),$(LINK_CFLAGS_rp1-mip-msi),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_bcm2712_mip_msi.elf: $(TEST_BLD)/test_aarch64_bcm2712_mip_msi.o $(LINK_GROUP_rp1-mip-msi)
+	$(HOST_CC) $(LINK_LDFLAGS_rp1-mip-msi) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_boot_desc.o: $(TEST_CASES)/test_aarch64_boot_desc.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-boot-desc)),$(LINK_CFLAGS_aarch64-boot-desc),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

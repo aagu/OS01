@@ -1368,6 +1368,19 @@
       "source": "hosttests/cases/test_aarch64_bcm2712_mip.c"
     },
     {
+      "id": "test_aarch64_bcm2712_mip_msi",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "intr.aarch64.bcm2712_mip_msi"
+      ],
+      "link": "rp1-mip-msi",
+      "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c"
+    },
+    {
       "id": "test_aarch64_boot_desc",
       "layer": "host",
       "subsystem": "boot",
