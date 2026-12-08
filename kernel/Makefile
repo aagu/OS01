@@ -230,6 +230,11 @@ ifneq ($(OS01_ENABLE_USERSPACE),0)
 NEUTRAL_KERNEL_C_SOURCES += init/userspace.c init/services.c
 endif
 
+ifeq ($(OS01_PCI_MSI_SELFTEST),1)
+NEUTRAL_KERNEL_C_SOURCES += bus/pci/msi_selftest.c
+CFLAGS += -DOS01_PCI_MSI_SELFTEST=1
+endif
+
 KERNEL_C_SOURCES := $(NEUTRAL_KERNEL_C_SOURCES)
 
 ifeq ($(ARCH),aarch64)

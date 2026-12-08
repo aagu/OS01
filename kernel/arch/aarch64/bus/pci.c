@@ -401,7 +401,8 @@ static void pcie_prepare_xhci_bar0(const struct aarch64_pcie_root_desc *ready,
             }
             uint16_t vendor = (uint16_t)(id_reg & 0xFFFFU);
             uint16_t device = (uint16_t)((id_reg >> 16) & 0xFFFFU);
-            if (vendor != 0x1b36U || device != 0x000dU) {
+            if (!((vendor == 0x1b36U && device == 0x000dU) ||
+                  (vendor == 0x1033U && device == 0x0194U))) {
                 continue;
             }
 

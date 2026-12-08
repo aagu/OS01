@@ -104,9 +104,9 @@ $(eval $(call _x86_run_rule,debug,$(DISK_IMG),-S -s ,e1000,))
 
 
 ifdef AARCH64_PLATFORM
-ifneq ($(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)),)
+ifneq ($(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-pci-msi test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)),)
 ifneq ($(filter qemu-virt,$(AARCH64_PLATFORM)),qemu-virt)
-$(error ERROR: $(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)) is for QEMU virt only; got AARCH64_PLATFORM='$(AARCH64_PLATFORM)')
+$(error ERROR: $(filter run run-aarch64-uefi test-aarch64 test-aarch64-boot-logo test-aarch64-pcie test-aarch64-pci-msi test-aarch64-usb-boot test-aarch64-network,$(MAKECMDGOALS)) is for QEMU virt only; got AARCH64_PLATFORM='$(AARCH64_PLATFORM)')
 endif
 endif
 endif

@@ -579,3 +579,28 @@ _test-aarch64-run-$(1):
 endef
 $(foreach p,$(AARCH64_M1_FAULT_CASES),$(eval $(call _aarch64_m1_pair,$(word 1,$(subst :, ,$(p))),$(word 2,$(subst :, ,$(p))))))
 
+
+# ── PCI MSI / MSI-X dual-arch E2E (AArch64 QEMU virt GICv2m backend) ──
+.PHONY: test-aarch64-pci-msi
+TEST_AARCH64_PCI_MSI_DIR := $(BUILD_DIR)/image/pci-msi
+TEST_AARCH64_PCI_MSI_IMG := $(TEST_AARCH64_PCI_MSI_DIR)/disk.img
+test-aarch64-pci-msi: $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE) $(AARCH64_ESP_CONFIG) $(BUILD_DIR)/artifacts/uefi/BOOTAA64.EFI $(HOST_MKDISK))
+	$(call require_aarch64)
+	$(call require_capability,uefi)
+	@rm -f "$(BUILD_DIR)/kernel/bus/pci/bus.o" "$(BUILD_DIR)/kernel/bus/pci/msi_selftest.o"
+	$(MAKE) --no-print-directory OS01_PCI_MSI_SELFTEST=1 kernel
+	@mkdir -p "$(TEST_AARCH64_PCI_MSI_DIR)/tmp"
+	@printf 'OS01-AARCH64-PCI-MSI-SELFTEST\n' > "$(TEST_AARCH64_PCI_MSI_DIR)/selftest.txt"
+	@printf 'file\t/etc/inittab\t$(OS01_ROOT)/config/inittab\t0644\nfile\t/etc/pci-msi-selftest.txt\t$(TEST_AARCH64_PCI_MSI_DIR)/selftest.txt\t0644\n' > "$(TEST_AARCH64_PCI_MSI_DIR)/rootfs.manifest"
+	@$(HOST_MKDISK) --output "$(TEST_AARCH64_PCI_MSI_IMG)" \
+	  --efi "$(BUILD_DIR)/artifacts/uefi/BOOTAA64.EFI" \
+	  --temp-dir "$(TEST_AARCH64_PCI_MSI_DIR)/tmp" \
+	  --rootfs-manifest "$(TEST_AARCH64_PCI_MSI_DIR)/rootfs.manifest" \
+	  --esp-kernel-src "$(BUILD_DIR)/artifacts/kernel.elf" \
+	  --esp-kernel kernel.elf --esp-config "$(AARCH64_ESP_CONFIG)"
+	python3 qemutests/pci_msi_e2e.py --arch aarch64 \
+	  --qemu "$(AARCH64_QEMU)" \
+	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
+	  --image "$(TEST_AARCH64_PCI_MSI_IMG)" \
+	  --smp 2 --memory 512 --timeout 90 \
+	  --log-dir "$(BUILD_DIR)/logs/aarch64-pci-msi"

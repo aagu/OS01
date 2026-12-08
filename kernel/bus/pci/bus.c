@@ -120,9 +120,16 @@ static int pci_bus_enumerate(struct bus_type *bus)
     return 0;
 }
 
+#ifdef OS01_PCI_MSI_SELFTEST
+extern void pci_msi_selftest_run(void);
+#endif
+
 static int pci_bus_bind_all_cb(struct bus_type *bus)
 {
     (void)bus;
+#ifdef OS01_PCI_MSI_SELFTEST
+    pci_msi_selftest_run();
+#endif
     return pci_bind_all();
 }
 

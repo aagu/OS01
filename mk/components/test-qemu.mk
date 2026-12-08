@@ -621,3 +621,25 @@ test-kernel-selftest: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIR
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --profile "$(PROFILE)"
 
+
+# ── PCI MSI / MSI-X dual-arch E2E (x86_64 LAPIC backend) ──────
+.PHONY: test-x86-pci-msi
+TEST_X86_PCI_MSI_DIR := $(BUILD_DIR)/image/pci-msi
+TEST_X86_PCI_MSI_IMG := $(TEST_X86_PCI_MSI_DIR)/disk.img
+test-x86-pci-msi: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE) $(UEFI_EFI) $(HOST_MKDISK))
+	$(call require_capability,x86-qemu)
+	@rm -f "$(BUILD_DIR)/kernel/bus/pci/bus.o" "$(BUILD_DIR)/kernel/bus/pci/msi_selftest.o"
+	$(MAKE) --no-print-directory OS01_PCI_MSI_SELFTEST=1 kernel
+	@mkdir -p "$(TEST_X86_PCI_MSI_DIR)/tmp"
+	@printf 'OS01-X86-PCI-MSI-SELFTEST\n' > "$(TEST_X86_PCI_MSI_DIR)/selftest.txt"
+	@printf 'file\t/etc/inittab\t$(OS01_ROOT)/config/inittab\t0644\nfile\t/etc/pci-msi-selftest.txt\t$(TEST_X86_PCI_MSI_DIR)/selftest.txt\t0644\n' > "$(TEST_X86_PCI_MSI_DIR)/rootfs.manifest"
+	@$(HOST_MKDISK) --output "$(TEST_X86_PCI_MSI_IMG)" --efi "$(UEFI_EFI)" \
+	  --temp-dir "$(TEST_X86_PCI_MSI_DIR)/tmp" \
+	  --rootfs-manifest "$(TEST_X86_PCI_MSI_DIR)/rootfs.manifest" \
+	  --esp-kernel-src "$(KERNEL_ARTIFACT)"
+	python3 qemutests/pci_msi_e2e.py --arch x86_64 \
+	  --qemu "$(QEMU_BIN)" \
+	  --firmware "$(OVMF_FIRMWARE)" \
+	  --image "$(TEST_X86_PCI_MSI_IMG)" \
+	  --smp 2 --memory 512 --timeout 90 \
+	  --log-dir "$(BUILD_DIR)/logs/x86-pci-msi"
