@@ -705,52 +705,27 @@ static int64_t pipe_read_flags(pipe_t *p, void *buf, uint64_t size, int nonblock
             goto out_release;
         }
 
-        spin_unlock_irqrestore(&p->lock, flags);
-
-        // Double-check after queue registration to close lost-wakeup
+        // Hold p->lock across wait-queue registration to enforce a single
+        // lock order (p->lock -> wq->lock), matching pipe_wake_readers()
+        // called under p->lock in pipe_write_impl(), while closing the
+        // lost-wakeup race.
         {
             wait_queue_t *wq = &p->read_wait;
-            int do_eof = 0;
-
             uint64_t wq_flags = spin_lock_irqsave(&wq->lock);
             list_add_to_before(&wq->head, &current->io_wait_node);
-
-            {
-                uint64_t p2_flags = spin_lock_irqsave(&p->lock);
-                if (p->writers == 0 && pipe_empty(p)) {
-                    list_del_init(&current->io_wait_node);
-                    do_eof = 1;
-                } else if (p->writers == 0 && !pipe_empty(p)) {
-                    // Last writer gone but data still in buffer —
-                    // don't sleep, go back and read it
-                    list_del_init(&current->io_wait_node);
-                } else if (!pipe_empty(p)) {
-                    // Race: writer arrived between the outer check
-                    // and queue registration — don't sleep, retry.
-                    list_del_init(&current->io_wait_node);
-                }
-                spin_unlock_irqrestore(&p->lock, p2_flags);
-            }
-
-            if (do_eof) {
-                spin_unlock_irqrestore(&wq->lock, wq_flags);
-                result = 0;
-                goto out_release;
-            }
-
             current->state = TASK_INTERRUPTIBLE;
-            int was_queued = !list_is_empty(&current->io_wait_node);
             spin_unlock_irqrestore(&wq->lock, wq_flags);
+            spin_unlock_irqrestore(&p->lock, flags);
 
-            if (!was_queued) {
-                current->state = TASK_RUNNING;
-            } else {
-                schedule();
-                arch_local_irq_enable();
+            schedule();
+            arch_local_irq_enable();
+            {
+                uint64_t dq_flags = spin_lock_irqsave(&wq->lock);
                 if (!list_is_empty(&current->io_wait_node))
                     list_del_init(&current->io_wait_node);
-                current->state = TASK_RUNNING;
+                spin_unlock_irqrestore(&wq->lock, dq_flags);
             }
+            current->state = TASK_RUNNING;
         }
 
         if (arch_signal_pending_fatal()) {
@@ -1153,51 +1128,27 @@ static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
             goto out;
         }
 
-        uint64_t need = (onlcr && bounce[0] == '\n') ? 2 : 1;
-        spin_unlock_irqrestore(&p->lock, flags);
-
-        // Double-check after queue registration to
-        // close the lost-wakeup race (same pattern as fd_read).
+        // Hold p->lock across wait-queue registration to enforce a single
+        // lock order (p->lock -> wq->lock), matching pipe_wake_writers()
+        // called under p->lock in pipe_read_flags(), while closing the
+        // lost-wakeup race.
         {
             wait_queue_t *wq = &p->write_wait;
-            int do_epipe = 0;
-
             uint64_t wq_flags = spin_lock_irqsave(&wq->lock);
             list_add_to_before(&wq->head, &current->io_wait_node);
-
-            {
-                uint64_t p2_flags = spin_lock_irqsave(&p->lock);
-                if (p->readers == 0) {
-                    list_del_init(&current->io_wait_node);
-                    do_epipe = 1;
-                } else if (pipe_free_space(p) >= need) {
-                    // Reader consumed data between the outer
-                    // space check and queue registration —
-                    // don't sleep, loop back and write
-                    list_del_init(&current->io_wait_node);
-                }
-                spin_unlock_irqrestore(&p->lock, p2_flags);
-            }
-
-            if (do_epipe) {
-                spin_unlock_irqrestore(&wq->lock, wq_flags);
-                ret = -EPIPE;
-                goto out;
-            }
-
             current->state = TASK_INTERRUPTIBLE;
-            int was_queued = !list_is_empty(&current->io_wait_node);
             spin_unlock_irqrestore(&wq->lock, wq_flags);
+            spin_unlock_irqrestore(&p->lock, flags);
 
-            if (!was_queued) {
-                current->state = TASK_RUNNING;
-            } else {
-                schedule();
-                arch_local_irq_enable();
+            schedule();
+            arch_local_irq_enable();
+            {
+                uint64_t dq_flags = spin_lock_irqsave(&wq->lock);
                 if (!list_is_empty(&current->io_wait_node))
                     list_del_init(&current->io_wait_node);
-                current->state = TASK_RUNNING;
+                spin_unlock_irqrestore(&wq->lock, dq_flags);
             }
+            current->state = TASK_RUNNING;
         }
 
         if (arch_signal_pending_fatal()) {
