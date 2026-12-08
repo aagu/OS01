@@ -525,22 +525,26 @@ static const test_case_t tests[] = {
     {"aslr_mmap_fixed_and_bounds","aslr mmap fixed and bounds",test_aslr_mmap_fixed_and_bounds,1, 0},
     {"aslr_stack_randomized",     "aslr stack randomized",     test_aslr_stack_randomized,     1, 0},
 #if defined(__x86_64__)
-    {"aslr_pie",                  "aslr static pie",           test_aslr_pie,                  1, 0},
     // ── PT_TLS: raw arch_prctl + FS base lifecycle ──
     {"arch_prctl_fs",             "arch_prctl FS base",        test_arch_prctl_fs,             1, 0},
+#ifdef OS01_SYSTEST
+    {"aslr_pie",                  "aslr static pie",           test_aslr_pie,                  1, 0},
     {"pt_tls_exec",               "PT_TLS load/spawn/exec",    test_pt_tls_exec,               1, 0},
     {"exec_dyn_link_gnuabi",      "dyn link Linux-ABI rej",    test_exec_dyn_link_gnuabi,      1, 0},
 #endif
+#endif
 #if defined(__x86_64__) || defined(__aarch64__)
+    {"exec_date_dyn",             "dyn date +FORMAT rc=0",     test_exec_date_dyn,             1, 0},
+#ifdef OS01_SYSTEST
     // ── PT_INTERP: kernel-loaded interpreter handoff (T1) ──
     {"exec_interp",               "PT_INTERP exec handoff",    test_exec_interp,               1, 0},
     // ── T2/T3: dynamic-link chain (ld.so relocations + shared libc + negatives) ──
     {"exec_dyn_link",             "dyn link chain rc=0",       test_exec_dyn_link,             1, 0},
     {"exec_dyn_libc",             "dyn libc.so chain rc=0",    test_exec_dyn_libc,             1, 0},
     {"exec_dyn_hole",             "dyn hole unmapped rc=0",    test_exec_dyn_hole,             1, 0},
-    {"exec_date_dyn",             "dyn date +FORMAT rc=0",     test_exec_date_dyn,             1, 0},
     {"exec_dyn_link_missing",     "dyn link missing lib 95",   test_exec_dyn_link_missing,     1, 0},
     {"exec_dyn_link_baddyn",      "dyn link bad dyn 98",       test_exec_dyn_link_baddyn,      1, 0},
+#endif
 #endif
 };
 
