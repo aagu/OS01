@@ -4,6 +4,7 @@
 
 #include <driver/virtio-net.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/msi.h>
 #include <bus/pci/driver.h>
 #include <net/device.h>
 #include <device/test_fault.h>
@@ -343,6 +344,16 @@ void virtio_net_handler(uint64_t nr, uint64_t param, pt_regs_t *regs)
     }
 }
 
+static void virtio_net_msi_handler(uint32_t irq, void *ctx, pt_regs_t *regs)
+{
+    (void)irq;
+    (void)regs;
+    struct virtio_net_instance *inst = (struct virtio_net_instance *)ctx;
+    if (!inst || !inst->initialized || inst->stopped) return;
+
+    sys_mbox_wake();
+}
+
 // ── Modern Driver Model Probe ──────────────────────────────────────────
 int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
 {
@@ -410,40 +421,75 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
 
     pdev->driver_data = inst;
 
-    // Interrupt mode: Route GSI and attempt INTx registration
-    uint32_t gsi = 0;
-    int route_rc = pci_route_gsi(pdev, &gsi);
-    if (route_rc == 0) {
-        uint32_t gsi_to_register = gsi;
-        /* ARCH-9 Task 11: irq-conflict fault.  Redirect the second
-         * NIC's candidate GSI to the first card's already-held slot
-         * so the natural register_irq "already occupied" rejection
-         * path runs.  register_irq returns 0 → the existing failure
-         * path falls back to NIC_POLL.  Brief Step 4:
-         * "走真实已占槽拒绝路径，然后POLL". */
-        if (arch9_fault_should_force_irq_conflict() &&
-            arch9_fault_get_nic_probe_count() >= 1) {
-            gsi_to_register = arch9_fault_get_first_card_gsi();
-            log_info("virtio-net: irq-conflict fault: redirecting GSI %u to first-card slot %u\n",
-                      gsi, gsi_to_register);
-        }
-        int irq_res = register_irq(gsi_to_register, NULL, &virtio_net_handler,
-                                   (uint64_t)(uintptr_t)inst,
-                                   IRQF_TRIGGER_LEVEL, "virtio-net");
-        if (irq_res == 1) {
-            inst->irq_mode = NIC_INTX;
-            inst->gsi = gsi_to_register;
-            inst->irq_owned = true;
-            arch9_fault_record_card_gsi(gsi_to_register);
+    // Interrupt mode selection:
+    // 1. Try cross-arch MSI-X / MSI (skip under irq-conflict fault on 2nd NIC so INTx conflict path runs)
+    bool force_intx_conflict = arch9_fault_should_force_irq_conflict() &&
+                               arch9_fault_get_nic_probe_count() >= 1;
+    if (!force_intx_conflict &&
+        pci_alloc_irq_vectors(pdev, 1U, 1U, PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI) > 0) {
+        if (pci_irq_request(pdev, 0U, virtio_net_msi_handler, inst, "virtio-net") == 0) {
+            bool msix_vec_ok = true;
+            if (pdev->msi.mode == PCI_IRQ_MODE_MSIX) {
+                vio_out16(io_base + 0x14U, 0U);
+                vio_out16(io_base + VIRTIO_LEGACY_QUEUE_SELECT, VIRTIO_NET_RX_QUEUE);
+                vio_out16(io_base + 0x16U, 0U);
+                uint16_t rx_vec = vio_in16(io_base + 0x16U);
+                vio_out16(io_base + VIRTIO_LEGACY_QUEUE_SELECT, VIRTIO_NET_TX_QUEUE);
+                vio_out16(io_base + 0x16U, 0U);
+                uint16_t tx_vec = vio_in16(io_base + 0x16U);
+                msix_vec_ok = (rx_vec != 0xFFFFU && tx_vec != 0xFFFFU);
+            }
+            if (msix_vec_ok) {
+                inst->irq_mode = NIC_MSIX;
+                inst->gsi = 0;
+                inst->msix_owned = true;
+                inst->irq_owned = false;
+                arch9_fault_record_card_msix();
+            } else {
+                pci_free_irq_vectors(pdev);
+                pci_set_intx(pdev, true);
+            }
         } else {
-            // Conflict: fall back to NIC_POLL without stealing or modifying the GSI
+            pci_free_irq_vectors(pdev);
+            pci_set_intx(pdev, true);
+        }
+    }
+
+    // 2. If MSI-X/MSI not owned, route GSI and attempt INTx registration
+    if (!inst->msix_owned) {
+        uint32_t gsi = 0;
+        int route_rc = pci_route_gsi(pdev, &gsi);
+        if (route_rc == 0) {
+            uint32_t gsi_to_register = gsi;
+            /* ARCH-9 Task 11: irq-conflict fault.  Redirect the second
+             * NIC's candidate GSI to the first card's already-held slot
+             * so the natural register_irq "already occupied" rejection
+             * path runs.  register_irq returns 0 → the existing failure
+             * path falls back to NIC_POLL.  Brief Step 4:
+             * "走真实已占槽拒绝路径，然后POLL". */
+            if (force_intx_conflict) {
+                gsi_to_register = arch9_fault_get_first_card_gsi();
+                log_info("virtio-net: irq-conflict fault: redirecting GSI %u to first-card slot %u\n",
+                          gsi, gsi_to_register);
+            }
+            int irq_res = register_irq(gsi_to_register, NULL, &virtio_net_handler,
+                                       (uint64_t)(uintptr_t)inst,
+                                       IRQF_TRIGGER_LEVEL, "virtio-net");
+            if (irq_res == 1) {
+                inst->irq_mode = NIC_INTX;
+                inst->gsi = gsi_to_register;
+                inst->irq_owned = true;
+                arch9_fault_record_card_gsi(gsi_to_register);
+            } else {
+                // Conflict: fall back to NIC_POLL without stealing or modifying the GSI
+                inst->irq_mode = NIC_POLL;
+                inst->gsi = gsi;
+                inst->irq_owned = false;
+            }
+        } else {
             inst->irq_mode = NIC_POLL;
-            inst->gsi = gsi;
             inst->irq_owned = false;
         }
-    } else {
-        inst->irq_mode = NIC_POLL;
-        inst->irq_owned = false;
     }
 
     // Register net_device
@@ -490,9 +536,24 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
     }
 
     inst->ndev = ndev;
+    {
+        uint32_t msi_irq = 0;
+        if (inst->msix_owned) {
+            (void)pci_irq_vector_info(pdev, 0U, &msi_irq, NULL);
+        }
+        log_info("virtio-net: %s irq_mode=%s irq=%u\n",
+                 ndev->name,
+                 inst->irq_mode == NIC_MSIX ? "MSIX" :
+                 inst->irq_mode == NIC_INTX ? "INTX" : "POLL",
+                 inst->msix_owned ? msi_irq : inst->gsi);
+    }
     return 0;
 
 err_unwind:
+    if (inst->msix_owned) {
+        pci_free_irq_vectors(pdev);
+        inst->msix_owned = false;
+    }
     if (inst->irq_owned) {
         unregister_irq(inst->gsi);
         inst->irq_owned = false;
@@ -527,6 +588,10 @@ void virtio_net_remove(struct pci_device *pdev)
         pdev->dev.quarantined = true;
     }
 
+    if (inst->msix_owned) {
+        pci_free_irq_vectors(pdev);
+        inst->msix_owned = false;
+    }
     if (inst->irq_owned) {
         unregister_irq(inst->gsi);
         inst->irq_owned = false;

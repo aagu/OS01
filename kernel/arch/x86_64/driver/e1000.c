@@ -1,6 +1,7 @@
 // kernel/arch/x86_64/driver/e1000.c — Intel 82540EM (e1000) NIC driver
 #include <driver/e1000.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/msi.h>
 #include <bus/pci/driver.h>
 #include <net/device.h>
 #include <device/test_fault.h>
@@ -10,10 +11,6 @@
 #include <memory/pmm.h>       // PAGE_2M_MASK, alloc_pages, alloc_4k_page, free_pages, free_4k_page
 #include <memory/memory.h>    // Phy_To_Virt
 #include <intr/interrupt.h> // register_irq, unregister_irq
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-#include <arch/x86_64/irq_route.h>
-#include <arch/x86_64/intr_vectors.h>
-#endif
 #include <arch/spinlock.h>
 #include <arch/barrier.h>
 #include <log/log.h>
@@ -277,6 +274,11 @@ void e1000_handler(uint64_t nr, uint64_t param, pt_regs_t *regs)
     }
 }
 
+static void e1000_msi_handler(uint32_t irq, void *ctx, pt_regs_t *regs)
+{
+    e1000_handler((uint64_t)irq, (uint64_t)(uintptr_t)ctx, regs);
+}
+
 // ── Net Device Operations (for new e1000_probe instances) ─────
 static int e1000_ndev_xmit(struct net_device *dev, struct pbuf *p)
 {
@@ -444,25 +446,20 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
     pdev->driver_data = inst;
 
     // Interrupt mode selection:
-    // 1. Try fixed MSI-X on vector 0x39 (X86_VECTOR_FIXED_MSIX)
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-    int msix_reg = x86_fixed_msix_register(pdev, &e1000_handler, (uint64_t)(uintptr_t)inst);
-    if (msix_reg == 0) {
-        int prep_rc = pci_msix_prepare(pdev, (uint8_t)X86_VECTOR_FIXED_MSIX);
-        int unmask_rc = (prep_rc == 0) ? pci_msix_unmask(pdev) : prep_rc;
-        if (prep_rc == 0 && unmask_rc == 0) {
+    // 1. Try cross-arch MSI-X / MSI via pci_alloc_irq_vectors + pci_irq_request
+    int nvec = pci_alloc_irq_vectors(pdev, 1U, 1U, PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI);
+    if (nvec > 0) {
+        if (pci_irq_request(pdev, 0U, e1000_msi_handler, inst, "e1000") == 0) {
             inst->irq_mode = NIC_MSIX;
             inst->gsi = 0;
             inst->msix_owned = true;
             inst->irq_owned = false;
             arch9_fault_record_card_msix();
         } else {
-            pci_interrupts_disable(pdev);
+            pci_free_irq_vectors(pdev);
             pci_set_intx(pdev, true);
-            x86_fixed_msix_unregister(pdev);
         }
     }
-#endif
 
     // 2. If MSI-X not owned, try INTx
     if (!inst->msix_owned) {
@@ -569,6 +566,17 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
     }
 
     inst->ndev = ndev;
+    {
+        uint32_t msi_irq = 0;
+        if (inst->msix_owned) {
+            (void)pci_irq_vector_info(pdev, 0U, &msi_irq, NULL);
+        }
+        log_info("e1000: %s irq_mode=%s irq=%u\n",
+                 ndev->name,
+                 inst->irq_mode == NIC_MSIX ? "MSIX" :
+                 inst->irq_mode == NIC_INTX ? "INTX" : "POLL",
+                 inst->msix_owned ? msi_irq : inst->gsi);
+    }
     return 0;
 
 err_unwind_irq:
@@ -577,9 +585,7 @@ err_unwind_irq:
     e1000_write(inst, E1000_REG_TCTL, 0);
     pci_interrupts_disable(pdev);
     if (inst->msix_owned) {
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-        x86_fixed_msix_unregister(pdev);
-#endif
+        pci_free_irq_vectors(pdev);
         inst->msix_owned = false;
     }
     if (inst->irq_owned) {
@@ -614,9 +620,7 @@ void e1000_remove(struct pci_device *pdev)
 
     // 2. Revoke own IRQ
     if (inst->msix_owned) {
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-        x86_fixed_msix_unregister(pdev);
-#endif
+        pci_free_irq_vectors(pdev);
         inst->msix_owned = false;
     }
     if (inst->irq_owned) {
@@ -702,19 +706,14 @@ int e1000_legacy_init(struct pci_device *pdev, uint64_t bar, uint8_t gsi, int us
         pdev->driver_data = inst;
     }
 
-#if defined(__x86_64__) || defined(OS01_HOST_TEST)
-    if (use_msi) {
+    if (use_msi && pdev != NULL &&
+        pci_alloc_irq_vectors(pdev, 1U, 1U, PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI) > 0 &&
+        pci_irq_request(pdev, 0U, e1000_msi_handler, inst, "e1000") == 0) {
         inst->gsi = 0;
         inst->irq_mode = NIC_MSIX;
-        x86_fixed_msix_register(pdev ? (const void *)pdev : (const void *)inst, &e1000_handler, (uint64_t)(uintptr_t)inst);
-        if (pdev) {
-            pci_msix_prepare(pdev, (uint8_t)X86_VECTOR_FIXED_MSIX);
-            pci_msix_unmask(pdev);
-        }
         inst->msix_owned = true;
         inst->irq_owned = false;
     } else
-#endif
     {
         inst->gsi = gsi;
         inst->irq_mode = NIC_INTX;

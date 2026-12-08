@@ -2,11 +2,12 @@
 #include "test_framework.h"
 #include <device/device.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/msi.h>
 #include <bus/pci/driver.h>
 #include <net/device.h>
 #include <driver/e1000.h>
 #include <intr/interrupt.h>
-#include <arch/x86_64/irq_route.h>
+#include <arch/pci_msi.h>
 #include <arch/pci.h>
 #include <errno.h>
 #include <string.h>
@@ -79,6 +80,111 @@ static bool s_ims_written = false;
 static bool s_driver_data_set_at_ims = false;
 static bool s_handler_registered_at_ims = false;
 
+/* ── Mock PCI MSI domain ─────────────────────────────────────────── */
+static int s_mock_msi_capacity = 1;
+static int s_mock_msi_used = 0;
+static bool s_inject_msi_bind_fail = false;
+static pci_irq_handler_fn s_mock_msi_handler = NULL;
+static void *s_mock_msi_ctx = NULL;
+static uint32_t s_mock_msi_irq = 0;
+
+static bool mock_msi_supported(const struct pci_device *pdev)
+{
+    return pdev != NULL;
+}
+
+static int mock_msi_alloc_vectors(const struct pci_device *pdev,
+                                  uint16_t count,
+                                  bool contiguous_pow2,
+                                  struct pci_msi_vector *out_vecs)
+{
+    (void)pdev;
+    (void)contiguous_pow2;
+    if (s_mock_msi_used + (int)count > s_mock_msi_capacity) {
+        return -ENOSPC;
+    }
+    for (uint16_t i = 0; i < count; i++) {
+        out_vecs[i].arch_irq = 0x42U + (uint32_t)s_mock_msi_used;
+        out_vecs[i].msg.address = 0xFEE00000ULL;
+        out_vecs[i].msg.data = out_vecs[i].arch_irq;
+        s_mock_msi_used++;
+    }
+    return 0;
+}
+
+static void mock_msi_free_vectors(const struct pci_device *pdev,
+                                  struct pci_msi_vector *vecs,
+                                  uint16_t count)
+{
+    (void)pdev;
+    (void)vecs;
+    s_mock_msi_used -= (int)count;
+    if (s_mock_msi_used < 0) {
+        s_mock_msi_used = 0;
+    }
+}
+
+static int mock_msi_bind_handler(const struct pci_device *pdev,
+                                 struct pci_msi_vector *vec,
+                                 pci_irq_handler_fn handler,
+                                 void *ctx,
+                                 const char *name)
+{
+    (void)pdev;
+    (void)name;
+    if (s_inject_msi_bind_fail) {
+        return -EBUSY;
+    }
+    s_mock_msi_irq = vec->arch_irq;
+    s_mock_msi_handler = handler;
+    s_mock_msi_ctx = ctx;
+    return 0;
+}
+
+static int mock_msi_unbind_handler(const struct pci_device *pdev,
+                                   struct pci_msi_vector *vec)
+{
+    (void)pdev;
+    (void)vec;
+    s_mock_msi_handler = NULL;
+    s_mock_msi_ctx = NULL;
+    s_mock_msi_irq = 0;
+    return 0;
+}
+
+static int mock_msi_map_table(const struct pci_device *pdev,
+                              uint64_t table_phys,
+                              uint64_t table_bytes,
+                              void **out_virt)
+{
+    (void)table_bytes;
+    return arch_pci_msix_map(pdev, table_phys, out_virt);
+}
+
+static void mock_msi_unmap_table(const struct pci_device *pdev,
+                                 void *virt,
+                                 uint64_t table_bytes)
+{
+    (void)table_bytes;
+    arch_pci_msix_unmap(pdev, virt);
+}
+
+static const struct pci_msi_domain_ops s_mock_msi_domain_ops = {
+    .supported = mock_msi_supported,
+    .alloc_vectors = mock_msi_alloc_vectors,
+    .free_vectors = mock_msi_free_vectors,
+    .bind_handler = mock_msi_bind_handler,
+    .unbind_handler = mock_msi_unbind_handler,
+    .map_msix_table = mock_msi_map_table,
+    .unmap_msix_table = mock_msi_unmap_table,
+};
+
+const struct pci_msi_domain_ops *arch_pci_msi_domain(const struct pci_device *pdev)
+{
+    (void)pdev;
+    return &s_mock_msi_domain_ops;
+}
+
 void test_e1000_mmio_write_hook(void *inst_ptr, uint32_t reg, uint32_t val)
 {
     (void)val;
@@ -88,7 +194,7 @@ void test_e1000_mmio_write_hook(void *inst_ptr, uint32_t reg, uint32_t val)
         if (inst && inst->pdev && inst->pdev->driver_data == inst) {
             s_driver_data_set_at_ims = true;
         }
-        if (inst && inst->msix_owned && x86_fixed_msix_is_registered()) {
+        if (inst && inst->msix_owned && s_mock_msi_handler != NULL) {
             s_handler_registered_at_ims = true;
         } else if (inst && inst->irq_owned && irq_table[inst->gsi].handler != NULL) {
             s_handler_registered_at_ims = true;
@@ -349,7 +455,12 @@ static void reset_test_state(void)
     s_msix_map_fail_after = -1;
     s_msix_map_call_count = 0;
     memset(s_fake_msix_table, 0, sizeof(s_fake_msix_table));
-    x86_fixed_msix_reset();
+    s_mock_msi_capacity = 1;
+    s_mock_msi_used = 0;
+    s_inject_msi_bind_fail = false;
+    s_mock_msi_handler = NULL;
+    s_mock_msi_ctx = NULL;
+    s_mock_msi_irq = 0;
     s_ims_written = false;
     s_driver_data_set_at_ims = false;
     s_handler_registered_at_ims = false;
@@ -442,7 +553,9 @@ static void test_success_remove_one_of_two(void)
 
     // Verify instance 1 is fully dismantled
     assert_eq(NULL, fix1.pdev.driver_data);
-    assert_eq(false, x86_fixed_msix_is_registered()); // Fixed MSI-X revoked
+    assert_eq(0, s_mock_msi_used); // MSI-X vector freed
+    assert_eq(NULL, s_mock_msi_handler);
+    assert_eq(PCI_IRQ_MODE_NONE, fix1.pdev.msi.mode);
     assert_eq(NULL, irq_table[16].handler); // Real GSI 16 was never touched
     uint32_t frees_after_remove = fake_free_pages_count + fake_free_4k_count;
     assert_true(frees_after_remove > frees_before_remove); // DMA freed
@@ -469,12 +582,8 @@ static void test_poll_mode_does_not_register_irq(void)
     struct fake_e1000_fixture fix;
     setup_fixture(&fix, 1); // candidate INTx GSI is 1 + 10 = 11
 
-    // Pre-occupy fixed MSI-X slot with dummy owner
-    struct pci_device other_dev;
-    memset(&other_dev, 0, sizeof(other_dev));
-    other_dev.dev.id = 999;
-    int reg_rc = x86_fixed_msix_register(&other_dev, (void *)0x11111111, 0x1234);
-    assert_eq(0, reg_rc);
+    // Exhaust MSI-X vector pool so probe falls back to INTx -> POLL
+    s_mock_msi_capacity = 0;
 
     // Pre-occupy candidate INTx slot 11 with candidate_handler
     uint32_t intx_gsi = 11;
@@ -495,17 +604,15 @@ static void test_poll_mode_does_not_register_irq(void)
     assert_eq(0, second_irq_owned);
     assert_eq(false, inst->msix_owned);
     assert_eq(cand_handler, irq_table[intx_gsi].handler);
-    assert_true(x86_fixed_msix_is_registered());
+    assert_eq(0, s_mock_msi_used);
 
     // Verify IMC disabled device interrupt sources
     uint32_t imc = *(volatile uint32_t *)(fix.mmio_space + E1000_REG_IMC);
     assert_eq(0xFFFFFFFF, imc);
 
     e1000_remove(&fix.pdev);
-    // After removing fix, other_dev must STILL own the slot!
-    assert_true(x86_fixed_msix_is_registered());
 
-    // Second subcase: candidate INTx slot 11 is FREE, but fixed MSI-X still held by other_dev
+    // Second subcase: candidate INTx slot 11 is FREE, MSI-X pool still exhausted
     irq_table[intx_gsi].handler = NULL;
     rc = e1000_probe(&fix.pdev, &e1000_pci_driver.id_table[0]);
     assert_eq(0, rc);
@@ -515,10 +622,9 @@ static void test_poll_mode_does_not_register_irq(void)
     assert_eq(1, inst->irq_owned);
     assert_eq(11, inst->gsi);
     assert_eq(false, inst->msix_owned);
-    assert_true(x86_fixed_msix_is_registered());
+    assert_eq(0, s_mock_msi_used);
 
     e1000_remove(&fix.pdev);
-    x86_fixed_msix_unregister(&other_dev);
     teardown_fixture(&fix);
 }
 
@@ -584,7 +690,8 @@ static void test_probe_failure_unwinds(void)
     rc = e1000_probe(&fix.pdev, &e1000_pci_driver.id_table[0]);
     assert_true(rc != 0);
     assert_eq(NULL, fix.pdev.driver_data);
-    assert_eq(false, x86_fixed_msix_is_registered());
+    assert_eq(0, s_mock_msi_used);
+    assert_eq(NULL, s_mock_msi_handler);
     assert_eq(0xFFFFFFFF, *(volatile uint32_t *)(fix.mmio_space + E1000_REG_IMC));
     s_inject_net_register_fail = false;
 
@@ -616,12 +723,12 @@ static void test_rx_single_consumer(void)
 
     fake_sys_mbox_wake_count = 0;
 
-    // Fire interrupt handler via fixed MSI-X dispatch
+    // Fire interrupt handler via cross-arch MSI-X handler
     assert_true(inst->msix_owned);
-    assert_true(x86_fixed_msix_is_registered());
+    assert_true(s_mock_msi_handler != NULL);
     pt_regs_t regs;
     memset(&regs, 0, sizeof(regs));
-    x86_fixed_msix_dispatch(&regs, 0x39);
+    s_mock_msi_handler(s_mock_msi_irq, s_mock_msi_ctx, &regs);
 
     // Verify handler woke receiver but DID NOT consume descriptor
     assert_eq(1, fake_sys_mbox_wake_count);
@@ -674,29 +781,22 @@ static void test_probe_order_and_step_faults(void)
     assert_true(inst != NULL);
     assert_eq(NIC_MSIX, inst->irq_mode);
     assert_true(inst->msix_owned);
-    assert_true(x86_fixed_msix_is_registered());
+    assert_eq(PCI_IRQ_MODE_MSIX, fix.pdev.msi.mode);
+    assert_true(s_mock_msi_handler != NULL);
     assert_true(s_ims_written);
     assert_true(s_driver_data_set_at_ims);
     assert_true(s_handler_registered_at_ims);
     /* MSI-X table entry 0 unmasked */
     assert_eq(0, s_fake_msix_table[3]);
-    assert_true(s_msix_map_call_count >= 2);
+    assert_true(s_msix_map_call_count >= 1);
 
     e1000_remove(&fix.pdev);
-    assert_eq(false, x86_fixed_msix_is_registered());
+    assert_eq(0, s_mock_msi_used);
+    assert_eq(NULL, s_mock_msi_handler);
 
-    // Fixed MSI-X remains reserved for fix.pdev even after unregister
-    struct pci_device other_dev;
-    memset(&other_dev, 0, sizeof(other_dev));
-    other_dev.dev.id = 888;
-    int steal_rc = x86_fixed_msix_register(&other_dev, (void *)0x33333333, 0x5678);
-    assert_eq(-EBUSY, steal_rc);
-
-    // 2. Step Fault A: Registration collision (other owner holds fixed slot)
-    // Must NOT steal or unregister other owner; must fallback to INTx
+    // 2. Step Fault A: Vector pool exhausted -> must fall back to INTx
     reset_test_state();
-    int reg_rc = x86_fixed_msix_register(&other_dev, (void *)0x33333333, 0x5678);
-    assert_eq(0, reg_rc);
+    s_mock_msi_capacity = 0;
 
     rc = e1000_probe(&fix.pdev, &e1000_pci_driver.id_table[0]);
     assert_eq(0, rc);
@@ -706,17 +806,10 @@ static void test_probe_order_and_step_faults(void)
     assert_false(inst->msix_owned);
     assert_true(inst->irq_owned);
     assert_eq(11, inst->gsi);
-    // Other owner unaffected
-    assert_true(x86_fixed_msix_is_registered());
 
     e1000_remove(&fix.pdev);
-    assert_true(x86_fixed_msix_is_registered());
-    x86_fixed_msix_unregister(&other_dev);
-    assert_false(x86_fixed_msix_is_registered());
 
-    // 3. Step Fault B: prepare fails (mapping failure on prepare)
-    // Slot was acquired by fix.pdev, but prepare failed.
-    // Must stop interrupts, unregister slot, and fall back to INTx.
+    // 3. Step Fault B: MSI-X table mapping failure -> must free vectors and fall back to INTx
     reset_test_state();
     s_inject_msix_map_fail = true;
     rc = e1000_probe(&fix.pdev, &e1000_pci_driver.id_table[0]);
@@ -727,13 +820,13 @@ static void test_probe_order_and_step_faults(void)
     assert_false(inst->msix_owned);
     assert_true(inst->irq_owned);
     assert_eq(11, inst->gsi);
-    assert_false(x86_fixed_msix_is_registered()); // Unregistered on failure!
+    assert_eq(0, s_mock_msi_used);
     s_inject_msix_map_fail = false;
     e1000_remove(&fix.pdev);
 
-    // 4. Step Fault C: unmask fails (mapping failure on unmask, call 2)
+    // 4. Step Fault C: bind_handler fails -> must free vectors and fall back to INTx
     reset_test_state();
-    s_msix_map_fail_after = 1; // 1st call (prepare) succeeds, 2nd call (unmask) fails
+    s_inject_msi_bind_fail = true;
     rc = e1000_probe(&fix.pdev, &e1000_pci_driver.id_table[0]);
     assert_eq(0, rc);
     inst = (struct e1000_instance *)fix.pdev.driver_data;
@@ -742,8 +835,9 @@ static void test_probe_order_and_step_faults(void)
     assert_false(inst->msix_owned);
     assert_true(inst->irq_owned);
     assert_eq(11, inst->gsi);
-    assert_false(x86_fixed_msix_is_registered()); // Unregistered on failure!
-    s_msix_map_fail_after = -1;
+    assert_eq(0, s_mock_msi_used);
+    assert_eq(NULL, s_mock_msi_handler);
+    s_inject_msi_bind_fail = false;
     e1000_remove(&fix.pdev);
 
     teardown_fixture(&fix);

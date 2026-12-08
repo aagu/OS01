@@ -127,6 +127,7 @@ $(TEST_BLD)/test_e1000_instances.elf: $(TEST_BLD)/test_e1000_instances.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
+    $(TEST_BLD)/pci_msi_production.o \
     $(TEST_BLD)/irq_production.o \
     $(TEST_BLD)/irq_route_production.o \
     $(LIBC_OBJS)
@@ -164,6 +165,7 @@ $(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
+    $(TEST_BLD)/pci_msi_production.o \
     $(TEST_BLD)/irq_production.o \
     $(LIBC_OBJS)
 	$(HOST_CC) -o $@ $^
