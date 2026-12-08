@@ -181,12 +181,16 @@ int main(void)
     if (wait_for_pixel(fb, stride_pixels, 3, 2, 0xFFFFFFFFu, 1000) != 0) {
         FAIL("alt screen 'A' not rendered at (3, 2)");
     }
-    /* Verify 'M' from main screen is completely gone at (0, 2) */
-    if (fb[2 * stride_pixels + 0] != 0x00000000u) {
+    /* Verify 'M' from main screen is completely gone at (0, 2).
+     * The alt-screen redraw reaches the framebuffer in rect batches, so
+     * the cells behind the (3,2) probe can still show main-screen content
+     * on a loaded CI vCPU.  Poll for the convergence the same way the
+     * restore path below does, instead of sampling once. */
+    if (wait_for_pixel(fb, stride_pixels, 0, 2, 0x00000000u, 1000) != 0) {
         FAIL("main screen 'M' leaked into alt screen at (0, 2)");
     }
     /* Verify 'A' from main screen is completely gone at (12, 4) */
-    if (fb[4 * stride_pixels + 12] != 0x00000000u) {
+    if (wait_for_pixel(fb, stride_pixels, 12, 4, 0x00000000u, 1000) != 0) {
         FAIL("main screen 'A' leaked into alt screen at (12, 4)");
     }
 

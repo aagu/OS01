@@ -10,6 +10,11 @@
   - **修复**：新增 `user/common/netmodeltest_probe.h`（头文件式生产代码，guest 与宿主测试编译同一份逻辑），`probe_one()` 由「一次 sendto + 一次 5s poll」改为「每 250ms 重发，直到回显字节与 nonce 相符或 8s 截止」；lwIP 的 `ip4_route()` 不缓存路由，重发会按新租约重新选路，且 `udp_input_local_match()` 对绑定 ANY 的 PCB 匹配任意目的地址，因此 socket 创建早于拿到租约也不影响收包。失败信息同时带出尝试次数，便于定位。
   - **验证**：新增 `hosttests/cases/test_netmodeltest_probe.c`（场景 `net.probe.udp_retry`，链接组 `netmodeltest-probe`）用真实 loopback UDP 对端覆盖「丢首包后重发成功 / 对端静默到截止 / 错误 nonce 不被接受 / socket 失效报错」四种行为——回退修复后 3/4 用例失败，恢复后 4/4 通过；QEMU 侧用临时诊断插桩把第二张网卡的 DHCP 推迟 4s 稳定复现 CI 的时序（探针在租约前发包），修复前复现出与 CI 完全一致的 `RESULT: FAIL udp: card1 mismatch`，修复后 `mixed smp=2` 通过。
 
+- fix(test): **终端屏幕 E2E 在 alt-screen 进入路径缺少矩形批次收敛窗口——CI 繁忙 vCPU 上偶发误报 main screen 泄漏到 alt screen**：
+  - **根因**：`?1049h` 会清空 alt buffer 并标记全量重绘，终端按矩形批次把帧送到 framebuffer，因此后到的单元格会滞后于单像素探针；测试在 `(3,2)` 的 ALT_OK 变白后**立即**采样 `(0,2)` 与 `(12,4)`，在繁忙 CI vCPU 上读到尚未刷新完的主屏像素，误判为泄漏。同一文件的**恢复**路径早在 `0f60eafa` 就因同一原因（矩形批次滞后，开发机每次通过、CI 偶发失败）加上了 `wait_for_region_match` 收敛窗口，进入路径却漏掉了。
+  - **修复**：进入路径的「main screen 已完全消失」判定改为 `wait_for_pixel(..., 0x00000000u, 1000)` 有界轮询，与恢复路径的窗口一致；断言强度不变——真正持续泄漏仍会在窗口耗尽后失败。
+  - **验证**：CI run 47973137776 在 `x86 guest nightly suites` 步骤因 `test_terminal_screen` 报 `main screen A leaked into alt screen at (12, 4)` 失败（该 run 的 driver-model 尚未执行到）；本地 `make test-qemu SUITE=gfx` 在改动前后均通过（改动前 3/3、改动后 2/2），失败为 CI 侧负载相关的偶发。
+
 ## 2026-12-06
 
 - refactor(kernel): **子系统与跨架构治理 DUP-1..4 闭环——Futex / Sys-Misc / Bad-Event / Boot-Contract / ASLR / ELF PIE 校验 / 用户栈构造 / Bochs DISPI 模式引擎上提为架构中立实现**：
