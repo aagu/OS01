@@ -17,6 +17,8 @@ Run with::
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 from pathlib import Path
 import re
@@ -322,6 +324,29 @@ def _fake_prepare_image(source, destination, root_marker, esp_marker):
     return uuid.UUID(ESP_GUID)
 
 
+class SerialTailTests(unittest.TestCase):
+    """The runner must surface the guest console when a case fails.
+
+    A red CI job used to report only "timeout before <case> evidence":
+    the suite's run directory lives under build/<profile>/test-results/,
+    which no artifact glob covered, so the guest console was invisible.
+    """
+
+    def test_tail_keeps_the_last_non_blank_lines(self) -> None:
+        serial = "\n".join("boot line %d" % i for i in range(10))
+        self.assertEqual(
+            ub.serial_tail(serial, lines=3).splitlines(),
+            ["boot line 7", "boot line 8", "boot line 9"],
+        )
+
+    def test_tail_drops_blank_lines_and_carriage_returns(self) -> None:
+        serial = "first\r\n\r\n   \r\nsecond\r\n"
+        self.assertEqual(ub.serial_tail(serial), "first\nsecond")
+
+    def test_empty_serial_has_no_tail(self) -> None:
+        self.assertEqual(ub.serial_tail(""), "")
+
+
 class RunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="usb-boot-runner-"))
@@ -398,6 +423,35 @@ class RunnerTests(unittest.TestCase):
                 for err in meta["errors"]),
             meta["errors"],
         )
+
+    def test_failing_case_reports_the_guest_serial_tail(self) -> None:
+        noise = "".join("boot line %d\n" % i for i in range(200))
+        args = _write_runner_args(self.tmp, timeout=0.05)
+        session = FakeSession(noise)
+        calls: list[dict] = []
+
+        def factory(**call_kwargs):
+            calls.append(call_kwargs)
+            session.argv = call_kwargs["argv"]
+            session.run_dir = Path(call_kwargs["run_dir"])
+            session.timeout_s = call_kwargs["timeout_s"]
+            return session
+
+        stderr = io.StringIO()
+        with mock.patch.object(
+            ub, "prepare_image", side_effect=_fake_prepare_image
+        ), mock.patch.object(
+            ub.uuid, "uuid4", side_effect=list(_MARKER_UUIDS)
+        ), contextlib.redirect_stderr(stderr):
+            rc = ub.run_case(args, session_factory=factory)
+
+        self.assertEqual(rc, 1)
+        reported = stderr.getvalue()
+        self.assertIn("[usb-boot] serial tail:", reported)
+        self.assertIn("boot line 199", reported)
+        meta = json.loads((Path(args.log_dir) / "metadata.json").read_text())
+        self.assertEqual(meta["result"], "FAIL")
+        self.assertIn("boot line 199", meta["serial_tail"])
 
     def test_early_exit_without_evidence_fails_before_deadline(self) -> None:
         started = time.monotonic()

@@ -5,6 +5,12 @@
 
 ## 2026-12-08
 
+- test(ci): **usb-boot 门禁在 CI 上首次被执行即超时——guest 串口从未进入 artifact，红项只剩一句 `timeout before readonly evidence`**:
+  - **背景**：CI run 47998863269 的 nightly 作业推进到 usb-boot 套件后失败（strict 门禁，120s 预算）。这是 usb-boot 自 2026-11-15 进入 nightly 作业以来**第一次真正被执行**——此前每一次 nightly（12-05 卡在 systest、12-06 与 12-07 卡在 resolution）都在更早的套件上中断，usb-boot 步骤从未跑过，这个只在 CI 侧出现的缺陷因此一直未暴露。红项只有一行 `[usb-boot] FAIL: timeout before readonly evidence`，没有任何 guest 侧信息：套件的运行目录在 `build/<profile>/test-results/usb-boot/`，而 CI 的上传 glob 只覆盖 `build/*/logs/tests/**`，整个 `test-results` 树（usb-boot / usb-hid / intr-x86 / boot-* / driver-model）都没有进 artifact。
+  - **改动**：(1) CI 四处 "Upload run logs" 的 glob 追加 `build/*/test-results/**`；(2) `qemutests/usb_boot.py` 新增 `serial_tail()`，用例失败时把 guest 串口尾部（最后 60 行非空行）打到 stderr——CI 作业日志会保留它，红项不再只有一句 timeout。断言强度不变：判定仍然只看既有证据链，串口只是诊断输出。
+  - **排查记录**：用 CI 当次拉到的 edk2 nightly 固件（sha256 `224bc7ea…`，与 CI 日志里的 `firmware_sha256` 完全一致）本地复现，`readonly` 用例 4.0s 通过；换成 CI 那一版 disk.img（artifact `x86_64-disk-image`）+ nightly 固件配对复现，4.1s 通过；在 CI 容器镜像（QEMU 11.1.1、clang 22.1.8、无 /dev/kvm）内复现，5.1s 通过；再强制 TCG（`-accel tcg`）复现，4.1s 通过——固件、镜像、QEMU 版本、加速器四个变量都已排除。
+  - **验证**：`python3 -m unittest qemutests.test_usb_boot_runner` 35 项全绿（新增 4 项：串口尾部的取行/去空行/空串行为，以及失败用例必须把 guest 串口打进 stderr 并落进 `metadata.json`）；`make check-test-catalog` 无漂移；`make check-scenarios` 454 条通过；本地 `make test-qemu-usb-boot USB_BOOT_CASE=readonly` 通过。
+
 - fix(net,test): **驱动模型矩阵 `mixed` 用例在 SMP=2 下误报 card1 mismatch——UDP 探针在第二张网卡拿到 DHCP 租约之前就发包且不重发**：
   - **根因**：CI run 47959669551 的 `full CPU/RAM/fault matrix` 作业在 `x86 guest nightly suites` 步骤失败，唯一红项是 driver-model 矩阵的 `[matrix] mixed smp=2 ... FAIL (unknown)`；guest 侧日志为 `sock: sendto err=0 port=10002 dst=16973834` 之后 `udp[10.0.3.1:10002] poll timed out rc=0 errno=0` → `RESULT: FAIL udp: card1 mismatch`。guest 无法观测逐卡 DHCP 就绪状态——`SYS_getifaddr` 是无参 syscall，只返回**默认接口**的 IPv4（`kernel/net/socket.c` 的 `do_getifaddr()` → `net_default_ipv4()`）——`wait_for_dhcp()` 因此只等到 eth0 拿到租约就算就绪；此时发给第二张网卡的数据报尚无路由归属，lwIP `ip4_route()` 按 netif 子网逐次匹配（无路由缓存）会把它交给默认网卡，slirp 的 net0 没有通往第二张网段的路由，回显被丢弃。用例能否通过取决于两张网卡租约的先后：CI 那次 eth1 的租约比 eth0 晚约 1.1s，而探针只发一次包，于是必然失败。
   - **修复**：新增 `user/common/netmodeltest_probe.h`（头文件式生产代码，guest 与宿主测试编译同一份逻辑），`probe_one()` 由「一次 sendto + 一次 5s poll」改为「每 250ms 重发，直到回显字节与 nonce 相符或 8s 截止」；lwIP 的 `ip4_route()` 不缓存路由，重发会按新租约重新选路，且 `udp_input_local_match()` 对绑定 ANY 的 PCB 匹配任意目的地址，因此 socket 创建早于拿到租约也不影响收包。失败信息同时带出尝试次数，便于定位。

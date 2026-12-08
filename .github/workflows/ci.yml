@@ -217,7 +217,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: x86-test-logs
-          path: build/*/logs/tests/**
+          path: |
+            build/*/logs/tests/**
+            build/*/test-results/**
           if-no-files-found: ignore
           retention-days: 7
 
@@ -305,7 +307,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aarch64-test-logs
-          path: build/*/logs/tests/**
+          path: |
+            build/*/logs/tests/**
+            build/*/test-results/**
           if-no-files-found: ignore
           retention-days: 7
 
@@ -360,7 +364,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: contract-test-logs
-          path: build/*/logs/tests/**
+          path: |
+            build/*/logs/tests/**
+            build/*/test-results/**
           if-no-files-found: ignore
           retention-days: 7
 
@@ -505,7 +511,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: full-matrix-test-logs
-          path: build/*/logs/tests/**
+          path: |
+            build/*/logs/tests/**
+            build/*/test-results/**
           if-no-files-found: ignore
           retention-days: 14
 

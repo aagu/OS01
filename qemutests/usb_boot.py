@@ -57,6 +57,7 @@ CASES = (
 )
 DEFAULT_TIMEOUT = 120.0
 OBSERVE_SECONDS = 1.0
+SERIAL_TAIL_LINES = 60
 POLL_SECONDS = 0.1
 MEMORY_MIB = 512
 
@@ -851,6 +852,33 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n")
 
 
+def serial_tail(serial: str, lines: int = SERIAL_TAIL_LINES) -> str:
+    """Return the last ``lines`` non-blank lines of a guest serial log.
+
+    A failing case must be diagnosable from the CI job log alone: the
+    suite writes its run directory under build/<profile>/test-results/,
+    which no artifact glob covered, so a red job used to report only
+    "timeout before <case> evidence" with no guest output at all.  The
+    tail is the only place the console shows what the firmware and the
+    kernel did before the deadline expired.
+    """
+    if not serial:
+        return ""
+    kept = [line.strip("\r") for line in serial.splitlines() if line.strip()]
+    return "\n".join(kept[-lines:])
+
+
+def _report_serial_tail(serial: str) -> None:
+    """Print the guest serial tail to stderr, which the CI job log keeps."""
+    tail = serial_tail(serial)
+    if not tail:
+        print("[usb-boot] serial tail: (empty)", file=sys.stderr)
+        return
+    print("[usb-boot] serial tail:", file=sys.stderr)
+    for line in tail.splitlines():
+        print(f"[usb-boot] | {line}", file=sys.stderr)
+
+
 def _parse_positive_int(value: Any, label: str) -> int | None:
     try:
         parsed = int(value)
@@ -1112,18 +1140,24 @@ def _run_persistence_case(
         and persistence_boot1_evidence(boot1_serial)
         and persistence_boot2_evidence(boot2_serial, persist_marker)
     )
+    combined_serial = (
+        f"=== BOOT 1 ===\n{boot1_serial}\n=== BOOT 2 ===\n{boot2_serial}"
+    )
     metadata.update(
         {
             "elapsed_seconds": time.monotonic() - started,
             "timed_out": timed_out,
             "result": "PASS" if passed else "FAIL",
             "errors": errors,
+            "serial_tail": serial_tail(combined_serial),
         }
     )
     _write_json(run_dir / "metadata.json", metadata)
 
     for error in errors:
         print(f"[usb-boot] FAIL: {error}")
+    if not passed:
+        _report_serial_tail(combined_serial)
     print(
         f"[usb-boot] case={CASE_PERSISTENCE} result={'PASS' if passed else 'FAIL'} "
         f"firmware_sha256={metadata['firmware_sha256']} "
@@ -1406,6 +1440,7 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
                 session is not None and session.stopped_by_runner
             ),
             "serial_bytes": len(serial),
+            "serial_tail": serial_tail(serial),
             "result": "PASS" if passed else "FAIL",
             "errors": errors,
         }
@@ -1414,6 +1449,8 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
 
     for error in errors:
         print(f"[usb-boot] FAIL: {error}")
+    if not passed:
+        _report_serial_tail(serial)
     print(
         f"[usb-boot] case={case} result={'PASS' if passed else 'FAIL'} "
         f"firmware_sha256={metadata['firmware_sha256']} "
