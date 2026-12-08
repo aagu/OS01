@@ -76,6 +76,17 @@ static inline task_t *task_from_tss(void)
 // which made a parent waitpid() see WIFEXITED && WEXITSTATUS == 0 —
 // indistinguishable from a clean exit(0), silently breaking POSIX signal
 // semantics for any shell / init / busybox `wait` / `trap` consumer.
+static void kill_current_user_task(pt_regs_t *regs, int sig);
+
+static void kill_user_pf(pt_regs_t *regs, task_t *t, uint64_t cr2,
+                         uint64_t error_code, const char *reason)
+{
+    log_err("PF: pid=%d rip=%p rsp=%p cr2=%p err=0x%llx (%s)\n",
+            t ? t->pid : -1, regs->rip, regs->rsp, cr2,
+            (unsigned long long)error_code, reason);
+    kill_current_user_task(regs, SIGSEGV);
+}
+
 static void kill_current_user_task(pt_regs_t *regs, int sig)
 {
     task_t *task = task_from_tss();
@@ -747,12 +758,12 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			    ? x86_map_shared_access(t->mm, cr2, access)
 			    : x86_map_private_demand(t->mm, vma, cr2, access);
 			if (rc != 0 && rc != -EAGAIN)
-				kill_current_user_task(regs, SIGSEGV);
+				kill_user_pf(regs, t, cr2, error_code, "demand-fail");
 			return;
 		}
 
 		// Unhandled -> SIGSEGV
-		kill_current_user_task(regs, SIGSEGV);
+		kill_user_pf(regs, t, cr2, error_code, "unhandled-present");
 		return;
 	}
 	x86_fatal_page_fault(regs, error_code, cr2);
