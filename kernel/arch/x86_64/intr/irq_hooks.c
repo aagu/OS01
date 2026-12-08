@@ -101,6 +101,9 @@ void x86_handle_device_irq(pt_regs_t *regs, uint64_t hwirq)
         x86_fixed_msix_dispatch(regs, hwirq);
         return;
     }
+    if (x86_msi_dispatch(regs, hwirq)) {
+        return;
+    }
     uint32_t gsi = arch_irq_vector_to_gsi(hwirq);
     if (gsi == UINT32_MAX) {
         log_err("do_IRQ: unmapped vector %#lx\n", hwirq);
@@ -123,4 +126,11 @@ void x86_handle_device_irq(pt_regs_t *regs, uint64_t hwirq)
     } else if (ioapic_available()) {
         lapic_eoi();
     }
+}
+
+__attribute__((weak)) bool x86_msi_dispatch(pt_regs_t *regs, uint64_t hwirq)
+{
+    (void)regs;
+    (void)hwirq;
+    return false;
 }

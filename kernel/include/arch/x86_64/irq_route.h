@@ -42,6 +42,11 @@ int x86_fixed_msix_register(const void *owner, arch_intr_handler_fn handler, uin
 int x86_fixed_msix_unregister(const void *owner);
 void x86_fixed_msix_reset(void);
 void x86_fixed_msix_dispatch(pt_regs_t *regs, uint64_t vector);
+
+/* Shared extended vector pool (0x42..0x7f) for PCI MSI / MSI-X */
+int  x86_ext_vector_alloc(uint16_t count, bool align_pow2, uint8_t *out_base_vec);
+void x86_ext_vector_free(uint8_t base_vec, uint16_t count);
+bool x86_msi_dispatch(pt_regs_t *regs, uint64_t hwirq);
 bool x86_fixed_msix_is_registered(void);
 
 static inline bool x86_is_extended_irq_vector(uint64_t vector)

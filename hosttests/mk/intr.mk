@@ -754,6 +754,10 @@ $(TEST_BLD)/irq_route_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/irq_rou
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
+$(TEST_BLD)/x86_msi_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/msi.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
+
 $(TEST_BLD)/subsys_production.o: $(TESTS_DIR)/kernel/subsys/subsys.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
@@ -770,6 +774,7 @@ $(TEST_BLD)/test_irq_capacity.elf: $(TEST_BLD)/test_irq_capacity.o \
         $(TEST_BLD)/intr_irq_production.o \
         $(TEST_BLD)/arch_irq_hooks.o \
         $(TEST_BLD)/irq_route_production.o \
+        $(TEST_BLD)/x86_msi_production.o \
         $(TEST_BLD)/subsys_production.o \
         $(TEST_BLD)/cpumask_production.o \
         $(TEST_BLD)/lapic_production.o

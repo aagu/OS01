@@ -7,4 +7,6 @@
 
 const struct pci_backend *x86_pci_backend(void);
 
+int x86_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t length, void **out_virt);
+
 #endif /* _ARCH_X86_64_PCI_H */

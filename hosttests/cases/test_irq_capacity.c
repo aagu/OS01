@@ -9,6 +9,10 @@
 #include <arch/x86_64/apic.h>
 #include <arch/irq.h>
 #include <arch/x86_64/irq_route.h>
+#include <arch/pci_msi.h>
+#include <bus/pci/pci.h>
+extern void x86_msi_reset_for_test(void);
+extern void x86_msi_set_apic_override_for_test(int ready, uint8_t bsp_id);
 #include <subsys/subsys.h>
 #include <arch/x86_64/gate.h>
 
@@ -868,6 +872,105 @@ TEST_FUNC(message_slot_late_delivery)
     x86_fixed_msix_unregister(&dummy_dev1);
 }
 
+
+static int s_x86_msi_cb_calls = 0;
+static uint32_t s_x86_msi_cb_irq = 0;
+static void *s_x86_msi_cb_ctx = NULL;
+
+static void mock_x86_msi_cb(uint32_t irq_id, void *ctx, pt_regs_t *regs)
+{
+    (void)regs;
+    s_x86_msi_cb_calls++;
+    s_x86_msi_cb_irq = irq_id;
+    s_x86_msi_cb_ctx = ctx;
+}
+
+/* 13. x86_64 LAPIC MSI domain: pow2 alignment, shared ext vector pool, EOI safety */
+TEST_FUNC(x86_msi_domain_and_eoi_contract)
+{
+    reset_test_state();
+    x86_msi_reset_for_test();
+
+    struct irq_gsi_range ranges[1] = { { .base = 0, .count = 48 } };
+    assert_eq(0, irq_registry_init_ranges(ranges, 1));
+    assert_eq(0, x86_irq_routes_init(ranges, 1));
+
+    static uint32_t mock_lapic[1024];
+    memset(mock_lapic, 0, sizeof(mock_lapic));
+    mock_lapic[0x020 / 4] = (3U << 24); /* BSP LAPIC ID = 3 */
+    apic_info.lapic_base = (uint64_t)(uintptr_t)mock_lapic;
+
+    /* Before APIC ready: supported() must be false */
+    struct pci_device pdev_check;
+    memset(&pdev_check, 0, sizeof(pdev_check));
+    x86_msi_set_apic_override_for_test(0, 0);
+    assert_false(arch_pci_msi_domain(&pdev_check)->supported(&pdev_check));
+
+    x86_msi_set_apic_override_for_test(1, 3);
+
+    /* Reserve one high GSI from shared pool -> gets 0x42 */
+    uint64_t gsi_vec = 0;
+    assert_eq(0, x86_irq_route_prepare(24, &gsi_vec));
+    assert_eq(0x42, gsi_vec);
+
+    struct pci_device pdev;
+    memset(&pdev, 0, sizeof(pdev));
+    const struct pci_msi_domain_ops *dom = arch_pci_msi_domain(&pdev);
+    assert_not_null(dom);
+    assert_true(dom->supported(&pdev));
+
+    /* Allocate 4 contiguous pow2 vectors -> must align to 0x44 (multiple of 4), not 0x43 */
+    struct pci_msi_vector vecs[4];
+    memset(vecs, 0, sizeof(vecs));
+    assert_eq(0, dom->alloc_vectors(&pdev, 4, true, vecs));
+    assert_eq(0x44U, vecs[0].arch_irq);
+    assert_eq(0x47U, vecs[3].arch_irq);
+    assert_eq(0xFEE03000ULL, vecs[0].msg.address);
+    assert_eq(0x44U, vecs[0].msg.data);
+
+    /* Next high GSI must NOT collide with 0x44..0x47 -> gets 0x43, then 0x48 */
+    uint64_t gsi_vec2 = 0, gsi_vec3 = 0;
+    assert_eq(0, x86_irq_route_prepare(25, &gsi_vec2));
+    assert_eq(0x43, gsi_vec2);
+    assert_eq(0, x86_irq_route_prepare(26, &gsi_vec3));
+    assert_eq(0x48, gsi_vec3);
+
+    /* Bind handler on vecs[1] (0x45) and dispatch */
+    int cookie = 42;
+    assert_eq(0, dom->bind_handler(&pdev, &vecs[1], mock_x86_msi_cb, &cookie, "x86-msi"));
+    pt_regs_t regs;
+    memset(&regs, 0, sizeof(regs));
+    g_lapic_eoi_count = 0;
+    s_x86_msi_cb_calls = 0;
+    assert_true(x86_msi_dispatch(&regs, 0x45));
+    assert_eq(1, s_x86_msi_cb_calls);
+    assert_eq(0x45U, s_x86_msi_cb_irq);
+    assert_eq((uintptr_t)&cookie, (uintptr_t)s_x86_msi_cb_ctx);
+    assert_eq(1, g_lapic_eoi_count);
+
+    /* Unbind handler: slot remains allocated -> late edge MSI still returns true + EOI! */
+    assert_eq(0, dom->unbind_handler(&pdev, &vecs[1]));
+    g_lapic_eoi_count = 0;
+    s_x86_msi_cb_calls = 0;
+    assert_true(x86_msi_dispatch(&regs, 0x45));
+    assert_eq(0, s_x86_msi_cb_calls);
+    assert_eq(1, g_lapic_eoi_count);
+
+    /* Non-allocated vector (0x48 belongs to GSI) returns false without EOI */
+    g_lapic_eoi_count = 0;
+    assert_false(x86_msi_dispatch(&regs, 0x48));
+    assert_eq(0, g_lapic_eoi_count);
+
+    /* Free vectors -> dispatch returns false and vectors can be reallocated */
+    dom->free_vectors(&pdev, vecs, 4);
+    assert_false(x86_msi_dispatch(&regs, 0x45));
+    struct pci_msi_vector single;
+    memset(&single, 0, sizeof(single));
+    assert_eq(0, dom->alloc_vectors(&pdev, 1, false, &single));
+    assert_eq(0x44U, single.arch_irq);
+    dom->free_vectors(&pdev, &single, 1);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(sparse_ranges_are_bounded),
     TEST_ENTRY(range_validation_rejections),
@@ -881,6 +984,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(apic_failure_stops_dependent_phases),
     TEST_ENTRY(message_and_gsi16_are_independent),
     TEST_ENTRY(message_slot_late_delivery),
+    TEST_ENTRY(x86_msi_domain_and_eoi_contract),
 TEST_LIST_END
 
 int main(void)

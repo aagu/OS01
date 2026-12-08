@@ -117,7 +117,7 @@ static int x86_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
     return 0;
 }
 
-static int x86_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t length, void **out_virt)
+int x86_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t length, void **out_virt)
 {
     if (domain != 0 || !out_virt || length == 0) {
         return -EINVAL;

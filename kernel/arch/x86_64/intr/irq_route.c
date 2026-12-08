@@ -8,8 +8,14 @@
 #if defined(OS01_HOST_TEST)
 extern void *kmalloc(size_t size);
 extern void kfree(void *ptr);
+#define EXT_VEC_LOCK_IRQ(flags)   do { (void)(flags); } while (0)
+#define EXT_VEC_UNLOCK_IRQ(flags) do { (void)(flags); } while (0)
 #else
 #include <memory/slab.h>
+#include <arch/spinlock.h>
+static spinlock_T s_ext_vec_lock = { .lock = 1UL };
+#define EXT_VEC_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_ext_vec_lock); } while (0)
+#define EXT_VEC_UNLOCK_IRQ(flags) spin_unlock_irqrestore(&s_ext_vec_lock, (flags))
 #endif
 
 struct x86_route_bucket {
@@ -165,18 +171,15 @@ int x86_irq_route_prepare(uint32_t gsi, uint64_t *vector)
     }
 
     /* Allocate from extended pool 0x42..0x7f (62 slots) */
-    for (uint32_t bit = 0; bit < X86_IRQ_ROUTE_EXT_COUNT; bit++) {
-        if (!(s_ext_vector_bitmap & (1ULL << bit))) {
-            s_ext_vector_bitmap |= (1ULL << bit);
-            entry->vector = X86_IRQ_ROUTE_EXT_VEC_FIRST + bit;
-            entry->allocated = true;
-            *vector = entry->vector;
-            return 0;
-        }
+    uint8_t base_vec = 0;
+    int rc = x86_ext_vector_alloc(1, false, &base_vec);
+    if (rc != 0) {
+        return rc;
     }
-
-    /* Extended pool exhausted */
-    return -ENOSPC;
+    entry->vector = base_vec;
+    entry->allocated = true;
+    *vector = entry->vector;
+    return 0;
 }
 
 bool x86_irq_route_lookup(uint64_t vector, uint32_t *gsi)
@@ -332,4 +335,51 @@ void x86_fixed_msix_dispatch(pt_regs_t *regs, uint64_t vector)
 bool x86_fixed_msix_is_registered(void)
 {
     return s_fixed_msix.state == FIXED_MSIX_REGISTERED;
+}
+
+int x86_ext_vector_alloc(uint16_t count, bool align_pow2, uint8_t *out_base_vec)
+{
+    if (!out_base_vec || count == 0 || count > X86_IRQ_ROUTE_EXT_COUNT) {
+        return -EINVAL;
+    }
+    if (align_pow2 && (count & (count - 1U)) != 0) {
+        return -EINVAL;
+    }
+
+    uint64_t irq_flags = 0;
+    EXT_VEC_LOCK_IRQ(irq_flags);
+
+    uint64_t mask = (count >= 64U) ? UINT64_MAX : ((1ULL << count) - 1ULL);
+    for (uint32_t bit = 0; bit + count <= X86_IRQ_ROUTE_EXT_COUNT; bit++) {
+        uint32_t vec = X86_IRQ_ROUTE_EXT_VEC_FIRST + bit;
+        if (align_pow2 && (vec & ((uint32_t)count - 1U)) != 0) {
+            continue;
+        }
+        if ((s_ext_vector_bitmap & (mask << bit)) == 0) {
+            s_ext_vector_bitmap |= (mask << bit);
+            EXT_VEC_UNLOCK_IRQ(irq_flags);
+            *out_base_vec = (uint8_t)vec;
+            return 0;
+        }
+    }
+
+    EXT_VEC_UNLOCK_IRQ(irq_flags);
+    return -ENOSPC;
+}
+
+void x86_ext_vector_free(uint8_t base_vec, uint16_t count)
+{
+    if (count == 0 || base_vec < X86_IRQ_ROUTE_EXT_VEC_FIRST) {
+        return;
+    }
+    uint32_t start = (uint32_t)base_vec - X86_IRQ_ROUTE_EXT_VEC_FIRST;
+    if (start >= X86_IRQ_ROUTE_EXT_COUNT || start + count > X86_IRQ_ROUTE_EXT_COUNT) {
+        return;
+    }
+
+    uint64_t irq_flags = 0;
+    EXT_VEC_LOCK_IRQ(irq_flags);
+    uint64_t mask = (count >= 64U) ? UINT64_MAX : ((1ULL << count) - 1ULL);
+    s_ext_vector_bitmap &= ~(mask << start);
+    EXT_VEC_UNLOCK_IRQ(irq_flags);
 }
