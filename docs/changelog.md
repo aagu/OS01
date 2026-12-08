@@ -5,6 +5,9 @@
 
 ## 2026-12-08
 
+- test(x86_fork_probe): **探针把 DONE 字节的写入值、回读值与文件 inode 一并发布，内核侧在失败时打印它看到的 inode、长度与原始字节**：
+  - **背景**：定位上一条修复时需要区分「探针没写进去」与「内核读到了别的文件」——两者在 CI 上都只表现为一句 `u_ok=0`。
+  - **改动**：`user/x86_fork_probe/x86_fork_probe.c` 的 `write_done()` 写完 DONE 字节后立即回读，把写入值、回读值、读长度与该文件的 inode 追加进父进程明细；`kernel/selftest/test_x86_fork_lifecycle.c` 在 `u_ok != 1` 时（cleanup 删文件之前）打印内核看到的 DONE 文件 inode、长度与原始字节，并补上 truncate 用例的父/子明细读取——truncate 红项从此也能指名道姓。
 - fix(fs): **tmpfs 的挂载锁在 idle 任务上被整体跳过，且写路径先发布 size 再拷数据——内核侧自检因此读到「长度是 1、字节却是 0」的 DONE 文件**：
   - **根因**：nightly 作业在 dynamic-smp 套件的红项 `x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)` 连续三次复现（CI run 47989032685 / 47994132224 / 48009415950）。探针把结果写进 `/tmp/x86_fork_done` 由内核侧自检读回；而**内核侧自检跑在 idle 任务上（pid=0）**——`vfs_sched_ready()` 要求 `current->pid > 0`，于是 tmpfs 的挂载锁被整体跳过（挂载锁本来也表达不了 idle 任务的所有权：`mutex_t.owner` 存的就是 pid，pid=0 等于「未加锁」）。用户态探针是持锁写的，内核侧读是不持锁的，两边不对称。
   - **症状**：探针写完立即回读总是拿到 1（明细里的 `done_v=1 rb=1`），内核却读到 0。tmpfs 的写路径把 `tn->size` 先改大、之后才 memcpy 数据，不持锁的读者因此可能看到「size 已经说有 1 字节、页里却还是 `alloc_4k_page` 刚 memset 出来的 0」。

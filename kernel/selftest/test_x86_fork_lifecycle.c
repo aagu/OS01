@@ -645,6 +645,27 @@ static bool wait_read_vfs_exact(const char *path, void *buf, size_t len)
     return false;
 }
 
+/* Which file did the kernel actually read?  The probe publishes the inode it
+ * wrote; a mismatch (or a length/byte mismatch) means the two sides
+ * disagree about which file they are talking about. */
+static void dump_probe_file(const char *tag, const char *path)
+{
+    vfs_node_t *n = vfs_lookup(path);
+    if (!n) {
+        serial_printk("[selftest] %s: <missing>\n", tag);
+        return;
+    }
+    static uint8_t raw[16];
+    int rd = vfs_read(n, 0, sizeof(raw), raw);
+    serial_printk("[selftest] %s: ino=0x%llx size=%llu rd=%d raw=",
+                  tag, (unsigned long long)n->ino,
+                  (unsigned long long)n->size, rd);
+    for (int i = 0; i < (rd > 0 ? rd : 0); i++)
+        serial_printk("%02x", raw[i]);
+    serial_printk("\n");
+    vfs_node_put(n);
+}
+
 static bool wait_and_reap_probe(pid_t pid)
 {
     uint64_t start = jiffies;
@@ -712,6 +733,8 @@ static int run_rollback_case(const char *mode,
         return -1;
     }
     bool reaped = wait_and_reap_probe((pid_t)pid);
+    if (user_ok != 1)
+        dump_probe_file("rollback-done", PATH_DONE);
     /* The probe's detail files must be read BEFORE the cleanup unlinks
      * them: they are the only record of WHICH invariant broke. */
     /* static: the selftest runs on the CPU-0 idle task, and two 512-byte
@@ -903,8 +926,15 @@ static int run_truncate_case(bool publish_first)
     bool read_ok = wait_read_vfs_exact(PATH_DONE, &user_ok, sizeof(user_ok));
     bool reaped = wait_and_reap_probe((pid_t)pid);
     vfs_node_put(node);
+    /* The probe's detail files must be read BEFORE the cleanup unlinks
+     * them: they name WHICH observation the truncate case lost. */
+    static char detail[512];
+    static char detail_child[512];
+    read_vfs_text(PATH_DETAIL_CHILD, detail_child, sizeof(detail_child));
+    read_vfs_text(PATH_DETAIL, detail, sizeof(detail));
+    if (user_ok != 1)
+        dump_probe_file("truncate-done", PATH_DONE);
     cleanup_probe_files();
-
     if (!ready || !signaled || !__atomic_load_n(&wctx.done, __ATOMIC_ACQUIRE) ||
         wctx.trunc_rc != 0 || !wctx.pte_ok || !fork_return_seen() ||
         !g_ctx.kernel_check_ok || !read_ok || user_ok != 1 || !reaped) {
@@ -913,6 +943,12 @@ static int run_truncate_case(bool publish_first)
                 mode, (int)ready, (int)signaled, wctx.done, wctx.trunc_rc,
                 (int)wctx.pte_ok, (int)fork_return_seen(),
                 (int)g_ctx.kernel_check_ok, (int)user_ok, (int)reaped);
+        if (detail_child[0] != '\0')
+            serial_printk("[selftest] x86_fork_truncate(%s): child detail: %s\n",
+                          mode, detail_child);
+        if (detail[0] != '\0')
+            serial_printk("[selftest] x86_fork_truncate(%s): parent detail: %s\n",
+                          mode, detail);
         return -1;
     }
     return 0;

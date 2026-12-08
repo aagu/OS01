@@ -125,6 +125,24 @@ static void write_done(int ok)
     uint8_t v = ok ? 1 : 0;
     write_detail(PATH_DETAIL);
     (void)touch_file(PATH_DONE, &v, sizeof(v));
+    /* Read the DONE byte back at once and publish the value together with
+     * the file identity: it separates "the probe never wrote it" from
+     * "the reader saw a different file" -- the two cases look identical
+     * from the kernel side, which only gets a single byte. */
+    uint8_t rb = 0xAA;
+    int rn = -1;
+    uint64_t ino = 0;
+    int fd = open(PATH_DONE, O_RDONLY);
+    if (fd >= 0) {
+        rn = (int)read(fd, &rb, 1);
+        struct stat st;
+        if (fstat(fd, &st) == 0)
+            ino = (uint64_t)st.st_ino;
+        close(fd);
+    }
+    detail_add(" done_v=%d rb=%d rn=%d ino=0x%llx",
+               (int)v, (int)rb, rn, (unsigned long long)ino);
+    write_detail(PATH_DETAIL);
 }
 
 static int run_rollback_scenario(const char *mode)
