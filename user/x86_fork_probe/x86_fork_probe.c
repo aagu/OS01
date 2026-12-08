@@ -225,6 +225,7 @@ static int run_rollback_scenario(const char *mode)
     pid_t pid = fork();
     if (is_success) {
         if (pid < 0) {
+            detail_add("fork() failed: errno=%d", errno);
             write_done(0);
             return 1;
         }
