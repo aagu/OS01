@@ -5,6 +5,11 @@
 
 ## 2026-12-08
 
+- fix(test): **resolution 套件的 `prod_setres_help_missing` 误报——命令的答案被上一条命令的提示符尾部整段截断**:
+  - **根因**：CI run 48007322916 的 nightly 作业在 resolution 套件失败（`FAIL: prod_setres_help_missing`），但该 run artifact 里的 guest 串口日志显示 `usage: setres -l | -h | W H | WxH` **确实打印了**——丢失发生在 harness 侧。`qemutests/test_resolution_switcher.py` 的 `Session.run()` 用「发送命令 → 等下一个 `# ` 提示符 → 取这之后的全部输出」收集答案，而 ash 的提示符行是 `# # [J`（提示符本身 + 终端的 ANSI 清屏），**一行里有两处 `# `**。上一条命令（`_idle_switch_case` 末尾的 `setres 800x600`）的提示符行尚未读完时下一条命令被发出，此时 `run()` 从 mark 处开始找 `# `，立刻被上一条提示符行的**尾部**满足，返回的切片里没有本次命令的任何输出——`/bin/setres -h` 的 usage 文本被整段丢掉。同一次调用里的第二条检查（`setres 999x999`）因提示符已被消费而正常通过，所以只有第一条失败。
+  - **修复**：命令的答案必须以**该命令自己的回显**为界。`Session.run()` 改为先等 shell 回显该命令、再等回显之后的结束符；新增纯函数 `command_answer_ready(buf, start, cmd, until)` 承载这条判定（没有回显即视为答案未就绪）。断言强度不变——判定内容没变，改的是「答案从哪里开始算」。
+  - **验证**：新增两条单测（陈旧提示符尾部不得截断答案 / 无回显时不算就绪）；`python3 -m unittest qemutests.test_resolution_switcher` 75 项全绿。
+
 - test(ci): **usb-boot 门禁在 CI 上首次被执行即超时——guest 串口从未进入 artifact，红项只剩一句 `timeout before readonly evidence`**:
   - **背景**：CI run 47998863269 的 nightly 作业推进到 usb-boot 套件后失败（strict 门禁，120s 预算）。这是 usb-boot 自 2026-11-15 进入 nightly 作业以来**第一次真正被执行**——此前每一次 nightly（12-05 卡在 systest、12-06 与 12-07 卡在 resolution）都在更早的套件上中断，usb-boot 步骤从未跑过，这个只在 CI 侧出现的缺陷因此一直未暴露。红项只有一行 `[usb-boot] FAIL: timeout before readonly evidence`，没有任何 guest 侧信息：套件的运行目录在 `build/<profile>/test-results/usb-boot/`，而 CI 的上传 glob 只覆盖 `build/*/logs/tests/**`，整个 `test-results` 树（usb-boot / usb-hid / intr-x86 / boot-* / driver-model）都没有进 artifact。
   - **改动**：(1) CI 四处 "Upload run logs" 的 glob 追加 `build/*/test-results/**`；(2) `qemutests/usb_boot.py` 新增 `serial_tail()`，用例失败时把 guest 串口尾部（最后 60 行非空行）打到 stderr——CI 作业日志会保留它，红项不再只有一句 timeout。断言强度不变：判定仍然只看既有证据链，串口只是诊断输出。

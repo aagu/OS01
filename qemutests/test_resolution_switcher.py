@@ -114,6 +114,26 @@ WHITELIST = {
 # once the shell has finished its previous job.
 PROMPT_RE = re.compile(rf"^{re.escape(PROMPT)}", re.MULTILINE)
 
+
+def command_answer_ready(buf: str, start: int, cmd: str, until: str) -> bool:
+    """True iff ``buf`` already holds the complete answer to ``cmd``.
+
+    The shell echoes the command before it runs it, so the terminator
+    that ends a command is the first one AFTER that echo.  Searching for
+    the terminator from ``start`` alone is not enough: the shell prompt
+    plus the terminal's ANSI clear leave two "# " substrings on one
+    prompt line, so the tail of the PREVIOUS command's prompt can
+    satisfy the search before the new command produced any output — and
+    the answer would be cut short (CI run 48007322916 lost
+    "usage: setres" that way).
+    """
+    echo = re.search(re.escape(cmd.strip()), buf[start:])
+    if echo is None:
+        # The shell has not echoed the command yet: no answer can be
+        # attributed to it.
+        return False
+    return re.search(until, buf[start + echo.end():]) is not None
+
 # EFI System Partition type GUID (canonical, mixed-endian decoded).
 ESP_TYPE_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 LINUX_FS_TYPE_GUID = "0fc63daf-8483-4772-8e79-3d69d8477de4"
@@ -1045,7 +1065,14 @@ class ResolutionSession:
     def run(self, cmd: str, until: str = PROMPT, timeout: float = 20.0) -> str:
         start = self.mark()
         self.send_line(cmd)
-        self.wait_for(until, timeout=timeout, start=start)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._pump()
+            if command_answer_ready(self._buf, len(start), cmd, until):
+                break
+            if self.process and self.process._proc and self.process._proc.poll() is not None:
+                break
+            time.sleep(0.05)
         return self._buf[len(start):]
 
     def output(self) -> str:
@@ -2283,6 +2310,42 @@ class FakeSession:
                 self.mode_now = (w, h)
                 self.gen += 1
         return "# "
+
+
+class CommandAnswerTests(unittest.TestCase):
+    """The answer to a command must be bounded by that command's own echo.
+
+    CI run 48007322916 lost the "usage: setres" text: the previous
+    command's prompt line still had its tail in flight (the shell
+    prompt plus the terminal ANSI clear leaves two "# " substrings on
+    one line), and its second "# " satisfied the terminator search
+    before the new command had printed anything.
+    """
+
+    def test_stale_prompt_tail_cannot_cut_the_answer(self) -> None:
+        buf_a = "# setres 800x600\r\nresolution set to 800x600\r\n# "
+        start = len(buf_a)
+        buf_b = buf_a + "\r# \x1b[J\r\n# /bin/setres -h\r\n"
+        buf_c = buf_b + "usage: setres -l | -h | W H | WxH\r\n# "
+        cmd = "/bin/setres -h"
+        # The bare terminator search is satisfied by the stale prompt
+        # tail - that is exactly how the answer was lost.
+        self.assertIsNotNone(re.search(PROMPT, buf_b[start:]))
+        self.assertNotIn("usage: setres", buf_b[start:])
+        # The echo alone is not an answer: the terminator that ends THIS
+        # command has not arrived yet.
+        self.assertFalse(
+            command_answer_ready(buf_b, start, cmd, PROMPT))
+        # Once the answer and its terminator arrive, it is complete.
+        self.assertTrue(
+            command_answer_ready(buf_c, start, cmd, PROMPT))
+        self.assertIn("usage: setres", buf_c[start:])
+
+    def test_command_without_echo_is_never_ready(self) -> None:
+        # No echo means no answer can be attributed to the command.
+        buf = "# \r\nusage: setres\r\n# "
+        self.assertFalse(
+            command_answer_ready(buf, 0, "/bin/setres -h", PROMPT))
 
 
 class PrepareImageIsolationTest(unittest.TestCase):
