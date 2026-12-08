@@ -5050,6 +5050,19 @@
       "source": "hosttests/cases/test_pci_extended_config.c"
     },
     {
+      "id": "test_pci_msi_core",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.pci.msi_core"
+      ],
+      "link": "pci-msi-core",
+      "source": "hosttests/cases/test_pci_msi_core.c"
+    },
+    {
       "id": "test_percpu_dynamic",
       "layer": "host",
       "subsystem": "sched",

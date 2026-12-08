@@ -273,6 +273,25 @@ LINK_GROUP_pci-extended-config := \
 test-pci-extended-config: $(TEST_BLD)/test_pci_extended_config.elf
 	$<
 
+# Cross-arch PCI MSI / MSI-X core host unit tests
+$(TEST_BLD)/pci_msi_production.o: $(TESTS_DIR)/kernel/bus/pci/msi.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_pci-msi-core = $(PCI_HOST_CFLAGS)
+LINK_GROUP_pci-msi-core := \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
+    $(TEST_BLD)/pci_msi_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-pci-msi-core
+test-pci-msi-core: $(TEST_BLD)/test_pci_msi_core.elf
+	$<
+
 # ARCH-9 Phase B: x86 backend, resource access and IRQ preservation
 BACKEND_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
     -include $(TEST_MOCK)/arch9/backend_runtime.h -DOS01_HOST_TEST

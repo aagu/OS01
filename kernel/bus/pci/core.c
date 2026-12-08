@@ -1102,6 +1102,8 @@ int pci_interrupts_disable(struct pci_device *pdev)
         return -EINVAL;
     }
 
+    pci_free_irq_vectors(pdev);
+
     uint32_t cmd_status = 0;
     int rc = pci_config_read32(pdev, 0x04, &cmd_status);
     if (rc != 0) {

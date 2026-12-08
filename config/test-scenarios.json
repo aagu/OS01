@@ -2857,6 +2857,30 @@
       }
     },
     {
+      "id": "drivers.pci.msi_core",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "pci",
+      "trigger": "host runner invokes test_pci_msi_core.elf",
+      "assertions": [
+        "test_pci_msi_core passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_pci_msi_core"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_pci_msi_core.c",
+        "selector": "test_pci_msi_core",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying cross-arch PCI MSI and MSI-X core behavior"
+      }
+    },
+    {
       "id": "drivers.pci.driver_model",
       "owner": "host",
       "component": "drivers",
@@ -9263,7 +9287,7 @@
         "layout-only builds never write the default build root"
       ],
       "failure_modes": [
-        "layout -D lost across the controlled sub-make boundary, generated linker script stale after A→B→A flips, or invalid configurations accepted"
+        "layout -D lost across the controlled sub-make boundary, generated linker script stale after A\u2192B\u2192A flips, or invalid configurations accepted"
       ],
       "primary": {
         "layer": "static",
@@ -9336,10 +9360,10 @@
       "behavior": "lma",
       "trigger": "make PROFILE=aarch64-clang test-aarch64 MODE=lma-layout",
       "assertions": [
-        "runner exits 0 with the default→relocated→default sequence completing in a private build root",
+        "runner exits 0 with the default\u2192relocated\u2192default sequence completing in a private build root",
         "each round's FAT contents match the published kernel.elf/BOOTAA64.EFI byte-for-byte and each ELF entry matches its configured base",
         "the relocated pairing boots once with kernel-side layout evidence for 0x42000000, boot-map OK, full M1/PRUNE/AP evidence and no M1 ZONE intersecting B",
-        "the restored default pairing boots once after the A→B→A cycle",
+        "the restored default pairing boots once after the A\u2192B\u2192A cycle",
         "the restored default FAT with the relocated kernel swapped in fails with the dedicated mismatch diagnostic, the generic loader failure and no kernel takeover",
         "the default build tree is byte-identical before and after; no new paths are created"
       ],
@@ -9355,7 +9379,7 @@
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Sole QEMU E2E acceptance of the configured UEFI boot block pairing, the A→B→A build isolation and the mixed-loader rejection"
+        "reason": "Sole QEMU E2E acceptance of the configured UEFI boot block pairing, the A\u2192B\u2192A build isolation and the mixed-loader rejection"
       }
     },
     {
@@ -9469,7 +9493,7 @@
         "shadow geometry single-sourced in kasan.h; slab poison hooks and the poison-arm gate present"
       ],
       "failure_modes": [
-        "Knob drifts off the whitelist or variant slugs stop re-keying — instrumented builds share objects with the normal build",
+        "Knob drifts off the whitelist or variant slugs stop re-keying \u2014 instrumented builds share objects with the normal build",
         "Runtime re-entering its own instrumentation, or low-VA accesses #GP in instrumented builds"
       ],
       "primary": {
@@ -10952,7 +10976,7 @@
       "supporting": [],
       "overlap_decision": {
         "action": "merge",
-        "reason": "test_lvgl_runner.py was a 9-line alias that only re-exported qemutests.gui_test.main — it carried no assertion of its own, so its coverage is absorbed by the GUI suite entry.",
+        "reason": "test_lvgl_runner.py was a 9-line alias that only re-exported qemutests.gui_test.main \u2014 it carried no assertion of its own, so its coverage is absorbed by the GUI suite entry.",
         "replacement": "gui.qemu.suite"
       }
     },

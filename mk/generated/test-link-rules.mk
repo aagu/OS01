@@ -240,6 +240,12 @@ $(TEST_BLD)/test_pci_extended_config.o: $(TEST_CASES)/test_pci_extended_config.c
 $(TEST_BLD)/test_pci_extended_config.elf: $(TEST_BLD)/test_pci_extended_config.o $(LINK_GROUP_pci-extended-config)
 	$(HOST_CC) $(LINK_LDFLAGS_pci-extended-config) -o $@ $^
 
+$(TEST_BLD)/test_pci_msi_core.o: $(TEST_CASES)/test_pci_msi_core.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pci-msi-core)),$(LINK_CFLAGS_pci-msi-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_pci_msi_core.elf: $(TEST_BLD)/test_pci_msi_core.o $(LINK_GROUP_pci-msi-core)
+	$(HOST_CC) $(LINK_LDFLAGS_pci-msi-core) -o $@ $^
+
 $(TEST_BLD)/test_percpu_dynamic.o: $(TEST_CASES)/test_percpu_dynamic.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_percpu-dynamic)),$(LINK_CFLAGS_percpu-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
