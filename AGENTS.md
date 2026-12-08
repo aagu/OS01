@@ -21,6 +21,9 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 - `make test-host`：宿主测试；`make test-static`：静态审计；`make test-qemu SUITE=phase-0`：x86_64 QEMU 引导冒烟。
 - syscall E2E 必须从顶层运行 `make OS01_SYSTEST=1 test-syscall`，不得同时设 `KERNEL_SELFTEST=1`；内核自测单独运行 `make KERNEL_SELFTEST=1 test-kernel-selftest`，避免干扰 systest 的 fork/exec/waitpid 用例。
 - 新增宿主测试：在 `hosttests/cases/test_<name>.c` 写 `@os01-test` 元数据，按现有模式配置链接，再运行 `make regen-test-catalog`，将生成物随测试一并纳入变更。新用例还必须在 `config/test-scenarios.json` 登记场景：`regen-test-catalog` 会在生成后自动校验（`make check-scenarios` 可单独执行），漏登记会当场失败，不要等 CI 报红。不要手写 `register_host_test` / `TEST_BINS`；详见 [测试规范](docs/testing/testing-policy.md#81-元数据扫描是唯一入口)。
+- `.worktrees/` 下新 worktree 的 submodule 初始化**不要直连远端**：对主仓已有子仓用本地引用，`git -c protocol.file.allow=always submodule update --init --reference <主仓根>/thirdpart/<name> thirdpart/<name>`（lwip / lvgl / busybox-1.36.1 / doomgeneric / posix-uefi 均可，秒级完成）。被中断过的 init 可能把 busybox 留在默认分支（`git status` 前缀 `+`）：`git -C thirdpart/busybox-1.36.1 checkout -q --detach $(git ls-tree HEAD thirdpart/busybox-1.36.1 | awk '{print $3}')` 重钉。
+- **mbedtls 不能 `--reference`**（主仓是浅克隆，git 直接拒绝）：`cp -a <主仓根>/thirdpart/mbedtls/. thirdpart/mbedtls/ && rm -rf thirdpart/mbedtls/.git`。源路径必须带 `/.`——git 会为未 init 的 submodule 预建空目录，裸 `cp -a SRC DST` 会嵌套成 `mbedtls/mbedtls/`；装坏的表现是 test-host/test-static 的 sysroot 段报 "private mbedtls copy incomplete"，与代码改动无关。aarch64 套件不依赖 mbedtls，仅 x86 sysroot 需要。
+- fresh worktree 首次跑测试**先 `make lib` 再 `make test-host`**（sysroot / libc runtime 缓存有构建顺序依赖，暖树会掩盖 ordering 缺口）；缺 lvgl 时 `make test-host` 死在 test_gui_platform（`lvgl/lvgl.h` not found）。
 
 ## Git workflow
 
