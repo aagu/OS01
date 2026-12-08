@@ -81,7 +81,7 @@ static int touch_file(const char *path, const void *buf, size_t len)
  * detail of a failed invariant therefore travels through the VFS: the
  * parent writes PATH_DETAIL, the child PATH_DETAIL_CHILD, and the
  * kernel selftest prints whatever it finds there. */
-#define DETAIL_MAX 240
+#define DETAIL_MAX 512
 static char g_detail[DETAIL_MAX];
 static size_t g_detail_len;
 
@@ -230,6 +230,7 @@ static int run_rollback_scenario(const char *mode)
             return 1;
         }
         if (pid == 0) {
+            detail_add("child: mode=%s parent_pid=%d", mode, (int)parent_pid);
             if (getpid() == parent_pid) {
                 detail_add("child: getpid() returned the parent pid");
                 write_detail(PATH_DETAIL_CHILD);
@@ -253,6 +254,8 @@ static int run_rollback_scenario(const char *mode)
             stack_probe = 0x5555555555555555ULL;
             *(volatile uint64_t *)first_p = 0xFC11111111111111ULL;
             *(volatile uint64_t *)existing_p = 0xEC11111111111111ULL;
+            detail_add("child: ok=1");
+            write_detail(PATH_DETAIL_CHILD);
             _exit(0);
         }
         int status = 0;
@@ -268,38 +271,66 @@ static int run_rollback_scenario(const char *mode)
         }
         /* Each parent-side observation is reported on its own: the CI
          * gate only sees the single DONE byte, and "u_ok=0" alone does
-         * not say WHICH invariant the fork broke. */
+         * not say WHICH invariant the fork broke.  The observations are
+         * published UNCONDITIONALLY (pass or fail): a detail file that
+         * only exists on failure cannot distinguish "no check ran" from
+         * "the check failed silently", and that ambiguity is what made
+         * the 65-CPU CI flake unreadable. */
         int ok = 1;
-        if (g_elf_data_word != ELF_DATA_MAGIC) {
+        uint64_t elf_val = g_elf_data_word;
+        uint64_t stack_val = stack_probe;
+        uint64_t pnone_val = 0;
+        uint64_t first_val = *(volatile uint64_t *)first_p;
+        uint64_t exist_val = *(volatile uint64_t *)existing_p;
+        int pnone_readable = 0;
+        if (elf_val != ELF_DATA_MAGIC) {
             ok = 0;
             detail_add("elf_data leaked: got=0x%llx want=0x%llx",
-                   (unsigned long long)g_elf_data_word,
+                   (unsigned long long)elf_val,
                    (unsigned long long)ELF_DATA_MAGIC);
         }
-        if (stack_probe != 0x123456789ABCDEF0ULL) {
+        if (stack_val != 0x123456789ABCDEF0ULL) {
             ok = 0;
             detail_add("stack leaked: got=0x%llx want=0x123456789abcdef0",
-                   (unsigned long long)stack_probe);
+                   (unsigned long long)stack_val);
         }
         if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0) {
             ok = 0;
             detail_add("prot_none mprotect(PROT_NONE -> RW) failed");
-        } else if (*(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC) {
-            ok = 0;
-            detail_add("prot_none content lost: got=0x%llx want=0x%llx",
-                   (unsigned long long)*(volatile uint64_t *)prot_none_p,
-                   (unsigned long long)PROT_NONE_MAGIC);
+        } else {
+            pnone_readable = 1;
+            pnone_val = *(volatile uint64_t *)prot_none_p;
+            if (pnone_val != PROT_NONE_MAGIC) {
+                ok = 0;
+                detail_add("prot_none content lost: got=0x%llx want=0x%llx",
+                       (unsigned long long)pnone_val,
+                       (unsigned long long)PROT_NONE_MAGIC);
+            }
         }
-        if (*(volatile uint64_t *)first_p != 0xFC00000000000001ULL) {
+        if (first_val != 0xFC00000000000001ULL) {
             ok = 0;
             detail_add("first_cow leaked: got=0x%llx want=0xfc00000000000001",
-                   (unsigned long long)*(volatile uint64_t *)first_p);
+                   (unsigned long long)first_val);
         }
-        if (*(volatile uint64_t *)existing_p != 0xEC00000000000001ULL) {
+        if (exist_val != 0xEC00000000000001ULL) {
             ok = 0;
             detail_add("existing_cow leaked: got=0x%llx want=0xec00000000000001",
-                   (unsigned long long)*(volatile uint64_t *)existing_p);
+                   (unsigned long long)exist_val);
         }
+        detail_add("parent: mode=%s ok=%d fork=%d", mode, ok, (int)pid);
+        detail_add(" elf=0x%llx/0x%llx",
+               (unsigned long long)elf_val,
+               (unsigned long long)ELF_DATA_MAGIC);
+        detail_add(" stack=0x%llx/0x123456789abcdef0",
+               (unsigned long long)stack_val);
+        detail_add(" pnone=%s0x%llx/0x%llx",
+               pnone_readable ? "" : "unreadable:",
+               (unsigned long long)pnone_val,
+               (unsigned long long)PROT_NONE_MAGIC);
+        detail_add(" first=0x%llx/0xfc00000000000001",
+               (unsigned long long)first_val);
+        detail_add(" exist=0x%llx/0xec00000000000001",
+               (unsigned long long)exist_val);
         write_done(ok);
         return ok ? 0 : 1;
     }
@@ -389,51 +420,78 @@ static int run_truncate_scenario(const char *mode)
 
     if (!use_barriers) {
         if (pid == 0) {
+            detail_add("child: mode=%s va0=0x%llx", mode,
+                   (unsigned long long)*va0);
             if (wait_for_file(PATH_TRUNC_DONE, 5000) != 0)
                 _exit(3);
             if (*va0 != 0x1111111111111111ULL)
                 _exit(2);
             *va0 = 0xAAAABBBBCCCCDDDDULL;
+            detail_add("child: wrote va0=0x%llx",
+                   (unsigned long long)*va0);
+            write_detail(PATH_DETAIL_CHILD);
             _exit(0);
         }
         int status = 0;
         if (waitpid(pid, &status, 0) != pid ||
             !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            detail_add("trunc parent: child failed waited=%d exited=%d code=%d signal=%d status=0x%x va0=0x%llx",
+                   (int)pid, WIFEXITED(status),
+                   WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                   WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+                   (unsigned)status, (unsigned long long)*va0);
             write_done(0);
             return 1;
         }
         int ok = (*va0 == 0xAAAABBBBCCCCDDDDULL);
+        detail_add("trunc parent: mode=%s ok=%d va0=0x%llx want=0xaaaabbbbccccdddd",
+               mode, ok, (unsigned long long)*va0);
         write_done(ok);
         return ok ? 0 : 1;
     }
 
     /* publish_first / snapshot_first_*: both parent and child stay alive and avoid va1 until truncate completes. */
     if (pid == 0) {
+        detail_add("child: mode=%s va0=0x%llx", mode,
+               (unsigned long long)*va0);
         if (touch_file(PATH_CHILD_READY, "1", 1) != 0)
             _exit(2);
         if (wait_for_file(PATH_TRUNC_DONE, 5000) != 0)
             _exit(3);
         *va0 = 0x5555666677778888ULL;
+        detail_add("child: wrote va0=0x%llx",
+               (unsigned long long)*va0);
+        write_detail(PATH_DETAIL_CHILD);
         _exit(0);
     }
 
     if (touch_file(PATH_PARENT_READY, "1", 1) != 0) {
+        detail_add("trunc parent: parent-ready write failed");
         write_done(0);
         return 1;
     }
     if (wait_for_file(PATH_TRUNC_DONE, 5000) != 0) {
         int status = 0;
         (void)waitpid(pid, &status, 0);
+        detail_add("trunc parent: trunc-done timeout va0=0x%llx",
+               (unsigned long long)*va0);
         write_done(0);
         return 1;
     }
     int status = 0;
     if (waitpid(pid, &status, 0) != pid ||
         !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        detail_add("trunc parent: child failed waited=%d exited=%d code=%d signal=%d status=0x%x va0=0x%llx",
+               (int)pid, WIFEXITED(status),
+               WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+               WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+               (unsigned)status, (unsigned long long)*va0);
         write_done(0);
         return 1;
     }
     int ok = (*va0 == 0x5555666677778888ULL);
+    detail_add("trunc parent: mode=%s ok=%d va0=0x%llx want=0x5555666677778888",
+           mode, ok, (unsigned long long)*va0);
     write_done(ok);
     return ok ? 0 : 1;
 }

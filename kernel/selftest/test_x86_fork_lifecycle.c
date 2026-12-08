@@ -714,8 +714,10 @@ static int run_rollback_case(const char *mode,
     bool reaped = wait_and_reap_probe((pid_t)pid);
     /* The probe's detail files must be read BEFORE the cleanup unlinks
      * them: they are the only record of WHICH invariant broke. */
-    char detail[200];
-    char detail_child[200];
+    /* static: the selftest runs on the CPU-0 idle task, and two 512-byte
+     * locals would push this frame past the 512-byte kernel limit. */
+    static char detail[512];
+    static char detail_child[512];
     read_vfs_text(PATH_DETAIL_CHILD, detail_child, sizeof(detail_child));
     read_vfs_text(PATH_DETAIL, detail, sizeof(detail));
     cleanup_probe_files();

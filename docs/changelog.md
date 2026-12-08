@@ -5,6 +5,11 @@
 
 ## 2026-12-08
 
+- test(x86_fork_probe): **fork 探针只在「部分」失败路径上写明细——CI 上 65 CPU 的 `x86_fork_rollback` 红项仍然没有指名道姓**：
+  - **背景**：CI run 48009415950 的 nightly 作业在 dynamic-smp 套件的 65 CPU 轮（16 CPU 轮通过）再次出现 `x86_fork_rollback` 失败：`[selftest] x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)`——内核侧核对（fork 事件计数、资源增量、父进程页表基线）全部通过，失败的是用户态探针写回 DONE 的那一个字节。这是同一红项的第三次（run 47989032685 / 47994132224 / 48009415950），且都只发生在 65 CPU 轮。
+  - **问题**：上一轮加的 VFS 明细通道本身是好的（本地强制失败可稳定打印 `parent detail: ...`），但 CI 那次红项**一行明细都没有**——因为明细只在「已经走过某条失败分支」时才写，探针走的是别的路径时明细文件根本不存在，「没有明细」与「明细为空」在 CI 上无法区分。
+  - **改动**：`user/x86_fork_probe/x86_fork_probe.c` 改为**无论成败都发布观测值**：父进程每次都把 mode（探针实际收到的场景名）、fork 返回值、以及 `elf_data` / 栈 / `PROT_NONE` / `first_cow` / `existing_cow` 五项的实测值与期望值写进 `/tmp/x86_fork_detail`，子进程把 mode 与自己写/读到的值写进 `/tmp/x86_fork_detail_child`；truncate 场景同样无条件发布 `mode` 与 `va0` 的实测值。内核侧 `kernel/selftest/test_x86_fork_lifecycle.c` 的明细缓冲区从 200 字节放大到 512 字节并改为 `static`（避免两个大局部变量把 `run_rollback_case` 的栈帧顶过内核 512 字节上限）。断言强度不变——任一不变式被破坏仍然失败，只是现在必定带出「是哪一条、实测值是多少」。
+  - **验证**：本地强制一次失败，明细按预期打印：`parent detail: parent: mode=success ok=0 fork=40 elf=0x1122334455667788/0x1122334455667788 stack=0x123456789abcdef0/0x123456789abcdef0 pnone=0xcafebabe12345678/0xcafebabe12345678 first=0xfc00000000000001/0xfc00000000000001 exist=0xec00000000000001/0xec00000000000001`，子进程明细也带出（`child: mode=success parent_pid=38`）——证明 `%llx` 格式化与 VFS 明细通道均正常，「CI 上没有明细」只可能来自探针走了没有写明细的分支。
 - fix(test): **resolution 套件的 `prod_setres_help_missing` 误报——命令的答案被上一条命令的提示符尾部整段截断**:
   - **根因**：CI run 48007322916 的 nightly 作业在 resolution 套件失败（`FAIL: prod_setres_help_missing`），但该 run artifact 里的 guest 串口日志显示 `usage: setres -l | -h | W H | WxH` **确实打印了**——丢失发生在 harness 侧。`qemutests/test_resolution_switcher.py` 的 `Session.run()` 用「发送命令 → 等下一个 `# ` 提示符 → 取这之后的全部输出」收集答案，而 ash 的提示符行是 `# # [J`（提示符本身 + 终端的 ANSI 清屏），**一行里有两处 `# `**。上一条命令（`_idle_switch_case` 末尾的 `setres 800x600`）的提示符行尚未读完时下一条命令被发出，此时 `run()` 从 mark 处开始找 `# `，立刻被上一条提示符行的**尾部**满足，返回的切片里没有本次命令的任何输出——`/bin/setres -h` 的 usage 文本被整段丢掉。同一次调用里的第二条检查（`setres 999x999`）因提示符已被消费而正常通过，所以只有第一条失败。
   - **修复**：命令的答案必须以**该命令自己的回显**为界。`Session.run()` 改为先等 shell 回显该命令、再等回显之后的结束符；新增纯函数 `command_answer_ready(buf, start, cmd, until)` 承载这条判定（没有回显即视为答案未就绪）。断言强度不变——判定内容没变，改的是「答案从哪里开始算」。
