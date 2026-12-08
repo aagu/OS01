@@ -20,6 +20,11 @@
   - **修复**：`fault_evidence()` 的 #BP 回溯判定由「固定顺序的三个函数名」改为「resume 标签之后的帧必须属于探针自己的函数集合（`bp_probe` / `bp_probe_middle` / `bp_probe_inner`）」。地址级证明不变——fatal 的 `RIP` 仍必须等于从变体 ELF 解析出的 resume 标签地址；落在探针之外的帧仍然拒绝。
   - **验证**：把 CI 抓到的 guest 串口日志（run 47979786910 的 `full-matrix-test-logs` artifact）直接喂给判定函数——修改前返回 False、修改后返回 True，且篡改 resume 地址仍被拒；本地 `make test-qemu SUITE=intr-x86` 通过；harness 单测 41 项全绿（新增两条 fixture：探针帧归属到任一探针函数必须接受、帧指向探针之外的函数必须拒绝）。
 
+- test(infra): **x86_fork_probe 失败面细化——`x86_fork_rollback` 只报 `u_ok=0`，无法判断是哪一条不变式被破坏**：
+  - **背景**：CI run 47989032685 的 nightly 作业推进到 dynamic-smp 套件后，在 65 CPU 那一轮（16 CPU 轮通过）出现 `kernel-selftest` 的 `x86_fork_rollback` 失败：`[selftest] x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)`——内核侧核对（fork 事件计数、资源增量、父进程页表基线）全部通过，失败的是用户态探针写回 DONE 的那一个字节。该失败在本地 16/65 CPU 连跑 9 轮均不复现，属负载敏感的既有偶发。
+  - **改动**：用户态探针 `user/x86_fork_probe/x86_fork_probe.c` 在子进程与父进程两侧逐条打印失败原因（子进程 `getpid`/mprotect/PROT_NONE 内容，父进程 `elf_data`/栈/PROT_NONE/first_cow/existing_cow 五项观测，以及子进程的 wait 状态与退出码）。断言强度不变——任一项被破坏仍然 `write_done(0)` 失败，只是把「不透明的一个字节」变成「可直接定位的不变式」。
+  - **验证**：本地 `make KERNEL_SELFTEST=1 KERNEL_SELFTEST_SMP=8 test-kernel-selftest` 通过（exit 0）。
+
 ## 2026-12-06
 
 - refactor(kernel): **子系统与跨架构治理 DUP-1..4 闭环——Futex / Sys-Misc / Bad-Event / Boot-Contract / ASLR / ELF PIE 校验 / 用户栈构造 / Bochs DISPI 模式引擎上提为架构中立实现**：

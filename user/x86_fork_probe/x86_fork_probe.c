@@ -197,13 +197,22 @@ static int run_rollback_scenario(const char *mode)
             return 1;
         }
         if (pid == 0) {
-            if (getpid() == parent_pid)
+            if (getpid() == parent_pid) {
+                printf("[x86-fork-probe] child: getpid() returned the parent pid\n");
                 _exit(2);
+            }
             g_elf_data_word = 0xDEADBEEFDEADBEEFULL;
-            if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0)
+            if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0) {
+                printf("[x86-fork-probe] child: mprotect(PROT_NONE -> RW) failed\n");
                 _exit(3);
-            if (*(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC)
+            }
+            if (*(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC) {
+                printf("[x86-fork-probe] child: prot_none copy lost its content "
+                       "(got=0x%llx want=0x%llx)\n",
+                       (unsigned long long)*(volatile uint64_t *)prot_none_p,
+                       (unsigned long long)PROT_NONE_MAGIC);
                 _exit(4);
+            }
             *(volatile uint64_t *)prot_none_p = 0x9999999999999999ULL;
             stack_probe = 0x5555555555555555ULL;
             *(volatile uint64_t *)first_p = 0xFC11111111111111ULL;
@@ -211,22 +220,55 @@ static int run_rollback_scenario(const char *mode)
             _exit(0);
         }
         int status = 0;
-        if (waitpid(pid, &status, 0) != pid ||
-            !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        pid_t waited = waitpid(pid, &status, 0);
+        if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            printf("[x86-fork-probe] child failed: waited=%d exited=%d code=%d "
+                   "signal=%d status=0x%x\n",
+                   (int)waited, WIFEXITED(status),
+                   WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                   WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+                   (unsigned)status);
             write_done(0);
             return 1;
         }
+        /* Each parent-side observation is reported on its own: the CI
+         * gate only sees the single DONE byte, and "u_ok=0" alone does
+         * not say WHICH invariant the fork broke. */
         int ok = 1;
-        if (g_elf_data_word != ELF_DATA_MAGIC)
+        if (g_elf_data_word != ELF_DATA_MAGIC) {
             ok = 0;
-        if (stack_probe != 0x123456789ABCDEF0ULL)
+            printf("[x86-fork-probe] elf_data leaked: got=0x%llx want=0x%llx\n",
+                   (unsigned long long)g_elf_data_word,
+                   (unsigned long long)ELF_DATA_MAGIC);
+        }
+        if (stack_probe != 0x123456789ABCDEF0ULL) {
             ok = 0;
-        if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0 ||
-            *(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC)
+            printf("[x86-fork-probe] stack leaked: got=0x%llx "
+                   "want=0x123456789abcdef0\n",
+                   (unsigned long long)stack_probe);
+        }
+        if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0) {
             ok = 0;
-        if (*(volatile uint64_t *)first_p != 0xFC00000000000001ULL ||
-            *(volatile uint64_t *)existing_p != 0xEC00000000000001ULL)
+            printf("[x86-fork-probe] prot_none mprotect(PROT_NONE -> RW) failed\n");
+        } else if (*(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC) {
             ok = 0;
+            printf("[x86-fork-probe] prot_none content lost: got=0x%llx "
+                   "want=0x%llx\n",
+                   (unsigned long long)*(volatile uint64_t *)prot_none_p,
+                   (unsigned long long)PROT_NONE_MAGIC);
+        }
+        if (*(volatile uint64_t *)first_p != 0xFC00000000000001ULL) {
+            ok = 0;
+            printf("[x86-fork-probe] first_cow leaked: got=0x%llx "
+                   "want=0xfc00000000000001\n",
+                   (unsigned long long)*(volatile uint64_t *)first_p);
+        }
+        if (*(volatile uint64_t *)existing_p != 0xEC00000000000001ULL) {
+            ok = 0;
+            printf("[x86-fork-probe] existing_cow leaked: got=0x%llx "
+                   "want=0xec00000000000001\n",
+                   (unsigned long long)*(volatile uint64_t *)existing_p);
+        }
         write_done(ok);
         return ok ? 0 : 1;
     }
