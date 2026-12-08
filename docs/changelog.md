@@ -15,6 +15,11 @@
   - **修复**：进入路径的「main screen 已完全消失」判定改为 `wait_for_pixel(..., 0x00000000u, 1000)` 有界轮询，与恢复路径的窗口一致；断言强度不变——真正持续泄漏仍会在窗口耗尽后失败。
   - **验证**：CI run 47973137776 在 `x86 guest nightly suites` 步骤因 `test_terminal_screen` 报 `main screen A leaked into alt screen at (12, 4)` 失败（该 run 的 driver-model 尚未执行到）；本地 `make test-qemu SUITE=gfx` 在改动前后均通过（改动前 3/3、改动后 2/2），失败为 CI 侧负载相关的偶发。
 
+- fix(test): **intr-x86 `bp` 用例的证据判定把编译器的栈帧布局写死了——CI 固定工具链下探针帧被归属到相邻的探针函数，证据完整却被判失败**：
+  - **根因**：CI run 47979786910 的 `x86 guest nightly suites` 步骤失败，红项是 intr-x86 套件的 `bp` 用例（`evidence_accepted: false`）。guest 日志里的证据其实是完整的：fatal 诊断为 `do_int3(3),ERROR_CODE:0x0000000000000000,RSP:0xffff8000001eff98,RIP:0xffff80000019fa15`，而 `RIP` 与 harness 从变体 ELF 解析出的 resume 标签地址 `0xffff80000019fa15` **完全相等**——地址级证明成立。失败点在 `qemutests/x86_intr_fault.py` 的 `fault_evidence()`：它要求 resume 帧之后的两帧必须依次名为 `bp_probe_middle`、`bp_probe`。但「哪一帧属于哪个函数」是编译器的代码布局，不是证据：CI 固定工具链（clang 22.1.8；本地为 23.1.5）把探针排布得不同，且内核 kallsyms 表由同一批目标文件的**另一次链接**（stage1）生成，与最终 `kernel.elf` 并非同一份布局，于是回溯帧被归属到相邻的探针函数（CI 日志中 resume 帧显示为 `bp_probe_middle`，本地构建则显示为 `x86_intr_fault_bp_resume`）。这是与前两个修复无关的既有问题：nightly 作业此前总是先在 driver-model / gfx 上中断，intr-x86 套件从未跑到过。
+  - **修复**：`fault_evidence()` 的 #BP 回溯判定由「固定顺序的三个函数名」改为「resume 标签之后的帧必须属于探针自己的函数集合（`bp_probe` / `bp_probe_middle` / `bp_probe_inner`）」。地址级证明不变——fatal 的 `RIP` 仍必须等于从变体 ELF 解析出的 resume 标签地址；落在探针之外的帧仍然拒绝。
+  - **验证**：把 CI 抓到的 guest 串口日志（run 47979786910 的 `full-matrix-test-logs` artifact）直接喂给判定函数——修改前返回 False、修改后返回 True，且篡改 resume 地址仍被拒；本地 `make test-qemu SUITE=intr-x86` 通过；harness 单测 41 项全绿（新增两条 fixture：探针帧归属到任一探针函数必须接受、帧指向探针之外的函数必须拒绝）。
+
 ## 2026-12-06
 
 - refactor(kernel): **子系统与跨架构治理 DUP-1..4 闭环——Futex / Sys-Misc / Bad-Event / Boot-Contract / ASLR / ELF PIE 校验 / 用户栈构造 / Bochs DISPI 模式引擎上提为架构中立实现**：

@@ -313,6 +313,28 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(xif.fault_evidence(
             BP_LOG, case=xif.CASE_BP, resume_addr=BP_RESUME))
 
+    def test_bp_frames_may_name_any_probe_function(self):
+        """The #BP frames must be the probe's functions, in any layout.
+
+        Which function each frame names is the compiler's code layout,
+        not evidence: the pinned CI toolchain lays the probe out
+        differently from a local build, and the kernel's kallsyms table
+        comes from a separate link of the same objects, so a frame can
+        be attributed to the neighbouring probe function.  The evidence
+        the runner needs is that the backtrace unwinds through the
+        probe's own functions.
+        """
+        log = BP_LOG.replace("function:bp_probe_middle", "function:bp_probe")
+        self.assertTrue(xif.fault_evidence(
+            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
+
+    def test_bp_frame_outside_the_probe_rejected(self):
+        """A frame that names a function outside the probe is refused."""
+        log = BP_LOG.replace("function:bp_probe_middle",
+                              "function:unrelated_kernel_function")
+        self.assertFalse(xif.fault_evidence(
+            log, case=xif.CASE_BP, resume_addr=BP_RESUME))
+
     def test_valid_nmi_log_accepted(self):
         self.assertTrue(xif.fault_evidence(
             NMI_LOG, case=xif.CASE_NMI))

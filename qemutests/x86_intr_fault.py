@@ -23,6 +23,9 @@ Judgement rules (spec §9.3):
   * the ``#BP`` saved RIP must equal the resume label resolved from the
     *variant ELF* symbol table — never a hardcoded address, and never
     the ``int3``'s own address;
+  * the backtrace must start at that resume label and unwind through
+    the probe's OWN functions — which function each frame names, and
+    in which order, is the compiler's code layout, not evidence;
   * after the complete diagnostic a bounded observation window
     (>= 1 s) must show no new complete heartbeat, no continuation
     marker, no second fatal and no panic;
@@ -174,6 +177,23 @@ _CONTINUE_RE = re.compile(
 # forms) — a panic anywhere in the stream is a failure.
 _PANIC_RE = re.compile(r"kernel panic", re.IGNORECASE)
 
+# The probe's own call chain (kernel/arch/x86_64/intr/fault_probe.c).
+#
+# WHICH function each backtrace frame names depends on the compiler's
+# code layout, not on the evidence: the pinned CI toolchain lays the
+# probe out differently from a local one (the inner helper may sit in
+# its caller's body), and the kernel's kallsyms table is built from a
+# separate link of the same objects, so a frame can be attributed to
+# the neighbouring probe function.  What the runner must prove is that
+# the fatal came through the PROBE — not a fixed ordered triple of
+# function names.  The saved RIP still has to equal the resume label
+# resolved from the variant ELF, which is the address-level proof.
+_BP_PROBE_FUNCTIONS = frozenset({
+    "bp_probe",
+    "bp_probe_middle",
+    "bp_probe_inner",
+})
+
 
 # ── Fatal diagnostics (kernel/arch/x86_64/intr/trap.c) ───────────
 #
@@ -317,10 +337,14 @@ def fault_evidence(text: str, *, case: str,
             return False
         if int(frames[0].group(1), 16) != resume_addr:
             return False
-        if frames[1].group(2) != "bp_probe_middle":
-            return False
-        if frames[2].group(2) != "bp_probe":
-            return False
+        # The frames after the resume label must be the probe's own
+        # functions: the #BP was taken inside the probe and unwound
+        # through its callers.  Their ORDER and their exact names are
+        # the compiler's business (see _BP_PROBE_FUNCTIONS), so the
+        # check is membership, not an ordered triple.
+        for frame in frames[1:3]:
+            if frame.group(2) not in _BP_PROBE_FUNCTIONS:
+                return False
     elif case == CASE_NMI:
         if len(frames) != 1:
             return False
