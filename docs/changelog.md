@@ -22,7 +22,7 @@
 
 - test(infra): **x86_fork_probe 失败面细化——`x86_fork_rollback` 只报 `u_ok=0`，无法判断是哪一条不变式被破坏**：
   - **背景**：CI run 47989032685 的 nightly 作业推进到 dynamic-smp 套件后，在 65 CPU 那一轮（16 CPU 轮通过）出现 `kernel-selftest` 的 `x86_fork_rollback` 失败：`[selftest] x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)`——内核侧核对（fork 事件计数、资源增量、父进程页表基线）全部通过，失败的是用户态探针写回 DONE 的那一个字节。该失败在本地 16/65 CPU 连跑 9 轮均不复现，属负载敏感的既有偶发。
-  - **改动**：用户态探针 `user/x86_fork_probe/x86_fork_probe.c` 在子进程与父进程两侧逐条打印失败原因（子进程 `getpid`/mprotect/PROT_NONE 内容，父进程 `elf_data`/栈/PROT_NONE/first_cow/existing_cow 五项观测，以及子进程的 wait 状态与退出码）。断言强度不变——任一项被破坏仍然 `write_done(0)` 失败，只是把「不透明的一个字节」变成「可直接定位的不变式」。
+  - **改动**：用户态探针 `user/x86_fork_probe/x86_fork_probe.c` 在子进程与父进程两侧逐条记录失败原因（子进程 `getpid`/mprotect/PROT_NONE 内容，父进程 `elf_data`/栈/PROT_NONE/first_cow/existing_cow 五项观测，以及子进程的 wait 状态与退出码）。探针由内核以 `PF_KERNEL_WAIT` 拉起、**没有控制台**，因此明细经 VFS 传递：父进程写 `/tmp/x86_fork_detail`，子进程写 `/tmp/x86_fork_detail_child`，内核侧 `kernel/selftest/test_x86_fork_lifecycle.c` 在清理这些文件**之前**读出并随 FAIL 行打印。断言强度不变——任一项被破坏仍然 `write_done(0)` 失败，只是把「不透明的一个字节」变成「可直接定位的不变式」。
   - **验证**：本地 `make KERNEL_SELFTEST=1 KERNEL_SELFTEST_SMP=8 test-kernel-selftest` 通过（exit 0）。
 
 ## 2026-12-06

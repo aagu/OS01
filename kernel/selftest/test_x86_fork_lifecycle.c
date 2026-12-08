@@ -39,6 +39,8 @@
 #define PATH_CHILD_READY  "/tmp/x86_fork_child_ready"
 #define PATH_TRUNC_DONE   "/tmp/x86_fork_trunc_done"
 #define PATH_DONE         "/tmp/x86_fork_done"
+#define PATH_DETAIL       "/tmp/x86_fork_detail"
+#define PATH_DETAIL_CHILD "/tmp/x86_fork_detail_child"
 #define PATH_SHARED_RB    "/tmp/x86_fork_shared_rb"
 #define PATH_TRUNC_FILE   "/tmp/x86_fork_trunc_file"
 
@@ -568,6 +570,7 @@ static void cleanup_probe_files(void)
     static const char *const paths[] = {
         PATH_META, PATH_READY, PATH_GO, PATH_PARENT_READY,
         PATH_CHILD_READY, PATH_TRUNC_DONE, PATH_DONE,
+        PATH_DETAIL, PATH_DETAIL_CHILD,
         PATH_SHARED_RB, PATH_TRUNC_FILE,
     };
     for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
@@ -608,6 +611,26 @@ static bool read_vfs_exact(const char *path, void *buf, size_t len)
     int rd = vfs_read(n, 0, len, buf);
     vfs_node_put(n);
     return rd == (int)len;
+}
+
+/* The probe has no console: its diagnostics travel through the VFS.
+ * Read whatever the probe left there (short reads are normal) and print
+ * it with the FAIL line, so a CI failure names the broken invariant. */
+static void read_vfs_text(const char *path, char *buf, size_t cap)
+{
+    buf[0] = '\0';
+    if (cap == 0)
+        return;
+    vfs_node_t *n = vfs_lookup(path);
+    if (!n)
+        return;
+    int rd = vfs_read(n, 0, (int)(cap - 1), buf);
+    vfs_node_put(n);
+    if (rd <= 0) {
+        buf[0] = '\0';
+        return;
+    }
+    buf[rd] = '\0';
 }
 
 static bool wait_read_vfs_exact(const char *path, void *buf, size_t len)
@@ -689,10 +712,22 @@ static int run_rollback_case(const char *mode,
         return -1;
     }
     bool reaped = wait_and_reap_probe((pid_t)pid);
+    /* The probe's detail files must be read BEFORE the cleanup unlinks
+     * them: they are the only record of WHICH invariant broke. */
+    char detail[200];
+    char detail_child[200];
+    read_vfs_text(PATH_DETAIL_CHILD, detail_child, sizeof(detail_child));
+    read_vfs_text(PATH_DETAIL, detail, sizeof(detail));
     cleanup_probe_files();
 
     if (!__atomic_load_n(&g_ctx.syscall_return_seen, __ATOMIC_ACQUIRE) ||
         !g_ctx.kernel_check_ok || !read_ok || user_ok != 1 || !reaped) {
+        if (detail_child[0] != '\0')
+            serial_printk("[selftest] x86_fork_rollback(%s): child detail: %s\n",
+                          mode, detail_child);
+        if (detail[0] != '\0')
+            serial_printk("[selftest] x86_fork_rollback(%s): parent detail: %s\n",
+                          mode, detail);
         serial_printk("[selftest] x86_fork_rollback(%s): FAIL "
                       "(seen=%d k_ok=%d u_ok=%d reap=%d)\n",
                       mode, (int)g_ctx.syscall_return_seen,

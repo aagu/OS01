@@ -24,6 +24,8 @@
 #define PATH_CHILD_READY  "/tmp/x86_fork_child_ready"
 #define PATH_TRUNC_DONE   "/tmp/x86_fork_trunc_done"
 #define PATH_DONE         "/tmp/x86_fork_done"
+#define PATH_DETAIL       "/tmp/x86_fork_detail"
+#define PATH_DETAIL_CHILD "/tmp/x86_fork_detail_child"
 #define PATH_SHARED_RB    "/tmp/x86_fork_shared_rb"
 #define PATH_TRUNC_FILE   "/tmp/x86_fork_trunc_file"
 
@@ -74,6 +76,35 @@ static int touch_file(const char *path, const void *buf, size_t len)
     return 0;
 }
 
+/* The probe runs with no console attached: the kernel spawns it with
+ * PF_KERNEL_WAIT, so its stdout never reaches the serial log.  The
+ * detail of a failed invariant therefore travels through the VFS: the
+ * parent writes PATH_DETAIL, the child PATH_DETAIL_CHILD, and the
+ * kernel selftest prints whatever it finds there. */
+#define DETAIL_MAX 240
+static char g_detail[DETAIL_MAX];
+static size_t g_detail_len;
+
+static void detail_add(const char *fmt, ...)
+{
+    va_list ap;
+    if (g_detail_len + 1 >= DETAIL_MAX)
+        return;
+    va_start(ap, fmt);
+    vsnprintf(g_detail + g_detail_len, DETAIL_MAX - g_detail_len, fmt, ap);
+    va_end(ap);
+    g_detail_len = strlen(g_detail);
+    if (g_detail_len >= DETAIL_MAX)
+        g_detail_len = DETAIL_MAX - 1;
+}
+
+static void write_detail(const char *path)
+{
+    if (g_detail_len == 0)
+        return;
+    (void)touch_file(path, g_detail, g_detail_len);
+}
+
 static int wait_for_file(const char *path, uint64_t timeout_ms)
 {
     uint64_t start = now_ms();
@@ -92,6 +123,7 @@ static int wait_for_file(const char *path, uint64_t timeout_ms)
 static void write_done(int ok)
 {
     uint8_t v = ok ? 1 : 0;
+    write_detail(PATH_DETAIL);
     (void)touch_file(PATH_DONE, &v, sizeof(v));
 }
 
@@ -198,19 +230,22 @@ static int run_rollback_scenario(const char *mode)
         }
         if (pid == 0) {
             if (getpid() == parent_pid) {
-                printf("[x86-fork-probe] child: getpid() returned the parent pid\n");
+                detail_add("child: getpid() returned the parent pid");
+                write_detail(PATH_DETAIL_CHILD);
                 _exit(2);
             }
             g_elf_data_word = 0xDEADBEEFDEADBEEFULL;
             if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0) {
-                printf("[x86-fork-probe] child: mprotect(PROT_NONE -> RW) failed\n");
+                detail_add("child: mprotect(PROT_NONE -> RW) failed");
+                write_detail(PATH_DETAIL_CHILD);
                 _exit(3);
             }
             if (*(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC) {
-                printf("[x86-fork-probe] child: prot_none copy lost its content "
-                       "(got=0x%llx want=0x%llx)\n",
-                       (unsigned long long)*(volatile uint64_t *)prot_none_p,
-                       (unsigned long long)PROT_NONE_MAGIC);
+                detail_add("child: prot_none copy lost its content "
+                           "(got=0x%llx want=0x%llx)",
+                           (unsigned long long)*(volatile uint64_t *)prot_none_p,
+                           (unsigned long long)PROT_NONE_MAGIC);
+                write_detail(PATH_DETAIL_CHILD);
                 _exit(4);
             }
             *(volatile uint64_t *)prot_none_p = 0x9999999999999999ULL;
@@ -222,8 +257,7 @@ static int run_rollback_scenario(const char *mode)
         int status = 0;
         pid_t waited = waitpid(pid, &status, 0);
         if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            printf("[x86-fork-probe] child failed: waited=%d exited=%d code=%d "
-                   "signal=%d status=0x%x\n",
+            detail_add("child failed: waited=%d exited=%d code=%d signal=%d status=0x%x",
                    (int)waited, WIFEXITED(status),
                    WIFEXITED(status) ? WEXITSTATUS(status) : -1,
                    WIFSIGNALED(status) ? WTERMSIG(status) : 0,
@@ -237,36 +271,32 @@ static int run_rollback_scenario(const char *mode)
         int ok = 1;
         if (g_elf_data_word != ELF_DATA_MAGIC) {
             ok = 0;
-            printf("[x86-fork-probe] elf_data leaked: got=0x%llx want=0x%llx\n",
+            detail_add("elf_data leaked: got=0x%llx want=0x%llx",
                    (unsigned long long)g_elf_data_word,
                    (unsigned long long)ELF_DATA_MAGIC);
         }
         if (stack_probe != 0x123456789ABCDEF0ULL) {
             ok = 0;
-            printf("[x86-fork-probe] stack leaked: got=0x%llx "
-                   "want=0x123456789abcdef0\n",
+            detail_add("stack leaked: got=0x%llx want=0x123456789abcdef0",
                    (unsigned long long)stack_probe);
         }
         if (mprotect(prot_none_p, PAGE_4K, PROT_READ | PROT_WRITE) != 0) {
             ok = 0;
-            printf("[x86-fork-probe] prot_none mprotect(PROT_NONE -> RW) failed\n");
+            detail_add("prot_none mprotect(PROT_NONE -> RW) failed");
         } else if (*(volatile uint64_t *)prot_none_p != PROT_NONE_MAGIC) {
             ok = 0;
-            printf("[x86-fork-probe] prot_none content lost: got=0x%llx "
-                   "want=0x%llx\n",
+            detail_add("prot_none content lost: got=0x%llx want=0x%llx",
                    (unsigned long long)*(volatile uint64_t *)prot_none_p,
                    (unsigned long long)PROT_NONE_MAGIC);
         }
         if (*(volatile uint64_t *)first_p != 0xFC00000000000001ULL) {
             ok = 0;
-            printf("[x86-fork-probe] first_cow leaked: got=0x%llx "
-                   "want=0xfc00000000000001\n",
+            detail_add("first_cow leaked: got=0x%llx want=0xfc00000000000001",
                    (unsigned long long)*(volatile uint64_t *)first_p);
         }
         if (*(volatile uint64_t *)existing_p != 0xEC00000000000001ULL) {
             ok = 0;
-            printf("[x86-fork-probe] existing_cow leaked: got=0x%llx "
-                   "want=0xec00000000000001\n",
+            detail_add("existing_cow leaked: got=0x%llx want=0xec00000000000001",
                    (unsigned long long)*(volatile uint64_t *)existing_p);
         }
         write_done(ok);
