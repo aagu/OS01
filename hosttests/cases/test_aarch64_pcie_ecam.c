@@ -10,6 +10,11 @@
 #include "test_framework.h"
 #include <arch/pci.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/gic.h>
+#include <arch/pci_msi.h>
+
+extern void gicv2m_msi_set_gic_dev_for_test(struct gic_dev *dev);
+extern void gicv2m_msi_reset_for_test(void);
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/handoff_layout.h>
@@ -785,6 +790,231 @@ static void case_bar_sizing_gate_and_bochs_bar0(void)
     assert_false(be->can_size_bar((struct pci_bdf){ 0, 0, 1, 0 }));
 }
 
+
+/* ── GICv2m PCI MSI / MSI-X backend unit tests ───────────────── */
+static uint32_t s_v2m_gicd_mock[0x400];
+static uint32_t s_v2m_gicc_mock[0x20];
+
+static void setup_mock_gicv2_dev(struct gic_dev *gdev, uint32_t nr_intids, bool is_v3)
+{
+    memset(s_v2m_gicd_mock, 0, sizeof(s_v2m_gicd_mock));
+    memset(s_v2m_gicc_mock, 0, sizeof(s_v2m_gicc_mock));
+    memset(gdev, 0, sizeof(*gdev));
+    s_v2m_gicd_mock[0x004U / 4U] = (nr_intids / 32U) - 1U; /* GICD_TYPER.ITLinesNumber */
+    s_v2m_gicd_mock[0x008U / 4U] = 0x0200143BU; /* GICD_IIDR (ARM GIC-400) */
+    assert_eq(0, gic_dev_init(gdev, s_v2m_gicd_mock, s_v2m_gicc_mock));
+    gdev->is_v3 = is_v3;
+    gicv2m_msi_reset_for_test();
+    gicv2m_msi_set_gic_dev_for_test(gdev);
+}
+
+static void setup_v2m_pcie_fixture(struct boot_context *ctx,
+                                   uint32_t spi_base,
+                                   uint32_t spi_num)
+{
+    static const struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u },
+    };
+    setup_fixture(ctx, descs, 1u);
+
+    assert_true(mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x10000000ULL),
+                     0x200000ULL, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
+    uint8_t *v2m_arena = mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x08000000ULL),
+                              0x200000ULL, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(v2m_arena != MAP_FAILED);
+    *(volatile uint32_t *)(v2m_arena + 0x20008ULL) = (spi_base << 16) | spi_num;
+
+    mock_topo.root_count = 1;
+    mock_topo.roots[0].valid = true;
+    mock_topo.roots[0].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[0].domain = 0;
+    mock_topo.roots[0].bus_start = 0;
+    mock_topo.roots[0].bus_end = 1;
+    mock_topo.roots[0].reg_cpu_base = 0x10000000ULL;
+    mock_topo.roots[0].reg_size = 0x200000ULL;
+    mock_topo.roots[0].msi_phandle = 0x8003U;
+    mock_topo.roots[0].range_count = 1;
+    mock_topo.roots[0].ranges[0] = (struct aarch64_pcie_range){
+        .space = PCI_SPACE_MMIO32,
+        .pci_base = 0x12000000ULL,
+        .cpu_base = 0x12000000ULL,
+        .size = 0x00100000ULL,
+    };
+    mock_topo.v2m.valid = true;
+    mock_topo.v2m.phandle = 0x8003U;
+    mock_topo.v2m.reg_cpu_base = 0x08020000ULL;
+    mock_topo.v2m.reg_size = 0x1000ULL;
+    assert_eq(0, aarch64_pcie_prepare(ctx));
+}
+
+static void dummy_static_spi_handler(uint32_t intid, uint64_t param, pt_regs_t *regs)
+{
+    (void)intid; (void)param; (void)regs;
+}
+
+struct test_msi_cb_state {
+    uint32_t calls;
+    uint32_t last_irq;
+};
+
+static void test_msi_cb(uint32_t irq, void *ctx, pt_regs_t *regs)
+{
+    (void)regs;
+    struct test_msi_cb_state *st = (struct test_msi_cb_state *)ctx;
+    st->calls++;
+    st->last_irq = irq;
+}
+
+static void case_gicv2m_msi_supported_and_clamping(void)
+{
+    struct boot_context ctx;
+    setup_v2m_pcie_fixture(&ctx, 80U, 64U);
+
+    struct pci_device dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.domain = 0;
+    dev.bus = 0;
+    dev.slot = 1;
+
+    const struct pci_msi_domain_ops *ops = arch_pci_msi_domain(&dev);
+    assert_not_null(ops);
+
+    /* GICv3 must not use GICv2m backend */
+    struct gic_dev gdev;
+    setup_mock_gicv2_dev(&gdev, 128U, true);
+    assert_false(ops->supported(&dev));
+    struct pci_msi_vector vecs[16];
+    assert_eq(-ENOTSUP, ops->alloc_vectors(&dev, 1U, false, vecs));
+
+    /* GICv2 with nr_intids=96 clamps [80, 80+64) down to [80, 96) = 16 SPIs */
+    setup_mock_gicv2_dev(&gdev, 96U, false);
+    assert_true(ops->supported(&dev));
+    assert_eq(0, ops->alloc_vectors(&dev, 16U, false, vecs));
+    assert_eq(80U, vecs[0].arch_irq);
+    assert_eq(95U, vecs[15].arch_irq);
+    assert_eq(0x08020040ULL, vecs[0].msg.address);
+    assert_eq(80U, vecs[0].msg.data);
+
+    struct pci_msi_vector extra;
+    assert_eq(-ENOSPC, ops->alloc_vectors(&dev, 1U, false, &extra));
+    ops->free_vectors(&dev, vecs, 16U);
+
+    /* Unknown domain rejected */
+    dev.domain = 1;
+    assert_false(ops->supported(&dev));
+}
+
+static void case_gicv2m_msi_alloc_pow2_skip_static_and_rollback(void)
+{
+    struct boot_context ctx;
+    setup_v2m_pcie_fixture(&ctx, 80U, 16U); /* [80, 96) */
+
+    struct gic_dev gdev;
+    setup_mock_gicv2_dev(&gdev, 128U, false);
+
+    struct pci_device dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.domain = 0;
+
+    const struct pci_msi_domain_ops *ops = arch_pci_msi_domain(&dev);
+    assert_not_null(ops);
+
+    /* Pre-register static SPI 80; allocator must skip it */
+    assert_eq(0, gic_register_handler(80U, dummy_static_spi_handler, 0, "static"));
+
+    struct pci_msi_vector v2[2];
+    assert_eq(0, ops->alloc_vectors(&dev, 2U, false, v2));
+    assert_eq(81U, v2[0].arch_irq);
+    assert_eq(82U, v2[1].arch_irq);
+
+    /* Contiguous pow2=4 must align to multiple of 4 -> 84..87 */
+    struct pci_msi_vector v4[4];
+    assert_eq(0, ops->alloc_vectors(&dev, 4U, true, v4));
+    assert_eq(84U, v4[0].arch_irq);
+    assert_eq(85U, v4[1].arch_irq);
+    assert_eq(86U, v4[2].arch_irq);
+    assert_eq(87U, v4[3].arch_irq);
+
+    /* Exhaustion rollback: 9 free left (83, 88..95); asking for 12 must fail cleanly */
+    struct pci_msi_vector v12[12];
+    assert_eq(-ENOSPC, ops->alloc_vectors(&dev, 12U, false, v12));
+
+    /* Asking for 9 succeeds -> proves rollback didn't leak bits */
+    struct pci_msi_vector v9[9];
+    assert_eq(0, ops->alloc_vectors(&dev, 9U, false, v9));
+    assert_eq(83U, v9[0].arch_irq);
+    assert_eq(88U, v9[1].arch_irq);
+    assert_eq(95U, v9[8].arch_irq);
+
+    /* Free v4 (84..87) and verify pow2=4 reuses 84..87 */
+    ops->free_vectors(&dev, v4, 4U);
+    struct pci_msi_vector v4_reuse[4];
+    assert_eq(0, ops->alloc_vectors(&dev, 4U, true, v4_reuse));
+    assert_eq(84U, v4_reuse[0].arch_irq);
+    assert_eq(87U, v4_reuse[3].arch_irq);
+
+    ops->free_vectors(&dev, v2, 2U);
+    ops->free_vectors(&dev, v9, 9U);
+    ops->free_vectors(&dev, v4_reuse, 4U);
+    assert_eq(0, gic_unregister_handler(80U));
+}
+
+static void case_gicv2m_msi_bind_dispatch_unbind(void)
+{
+    struct boot_context ctx;
+    setup_v2m_pcie_fixture(&ctx, 80U, 16U);
+
+    struct gic_dev gdev;
+    setup_mock_gicv2_dev(&gdev, 128U, false);
+
+    struct pci_device dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.domain = 0;
+
+    const struct pci_msi_domain_ops *ops = arch_pci_msi_domain(&dev);
+    assert_not_null(ops);
+
+    struct pci_msi_vector vec;
+    memset(&vec, 0, sizeof(vec));
+    assert_eq(0, ops->alloc_vectors(&dev, 1U, false, &vec));
+    assert_eq(80U, vec.arch_irq);
+
+    struct test_msi_cb_state st = { 0, 0 };
+    assert_eq(0, ops->bind_handler(&dev, &vec, test_msi_cb, &st, "xhci-msi"));
+    assert_not_null(gic_get_handler(80U, NULL));
+
+    /* GICD_ISENABLER[80/32] bit (80%32) must be set */
+    uint32_t isenabler = s_v2m_gicd_mock[(0x100U / 4U) + (80U / 32U)];
+    assert_true((isenabler & (1U << (80U % 32U))) != 0);
+
+    /* GICD_ICFGR[80/16] edge bit ((80%16)*2 + 1) must be set */
+    uint32_t icfgr = s_v2m_gicd_mock[(0xC00U / 4U) + (80U / 16U)];
+    assert_true((icfgr & (1U << ((80U % 16U) * 2U + 1U))) != 0);
+
+    /* Simulate GIC dispatch for INTID 80 via GICC_IAR (offset 0x00C) */
+    s_v2m_gicc_mock[0x00CU / 4U] = 80U;
+    gic_dev_dispatch(&gdev, NULL);
+    assert_eq(1U, st.calls);
+    assert_eq(80U, st.last_irq);
+
+    /* Unbind clears handler and writes ICENABLER */
+    assert_eq(0, ops->unbind_handler(&dev, &vec));
+    assert_null(gic_get_handler(80U, NULL));
+    uint32_t icenabler = s_v2m_gicd_mock[(0x180U / 4U) + (80U / 32U)];
+    assert_true((icenabler & (1U << (80U % 32U))) != 0);
+
+    /* MSI-X table mapping hook delegates to pre-mapped PCI MMIO window */
+    void *tbl = NULL;
+    assert_eq(0, ops->map_msix_table(&dev, 0x12041000ULL, 0x1000ULL, &tbl));
+    assert_eq((uintptr_t)(ARCH_PAGE_OFFSET + 0x12041000ULL), (uintptr_t)tbl);
+    ops->unmap_msix_table(&dev, tbl, 0x1000ULL);
+    assert_eq(-ENOENT, ops->map_msix_table(&dev, 0x13000000ULL, 0x1000ULL, &tbl));
+
+    ops->free_vectors(&dev, &vec, 1U);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64_pcie_ecam");
@@ -798,6 +1028,9 @@ int main(void)
     run_isolated(case_scratch_probe_va_outside_pcie_device_windows);
     run_isolated(case_ecam_xhci_high_bar0_mapping);
     run_isolated(case_bar_sizing_gate_and_bochs_bar0);
+    run_isolated(case_gicv2m_msi_supported_and_clamping);
+    run_isolated(case_gicv2m_msi_alloc_pow2_skip_static_and_rollback);
+    run_isolated(case_gicv2m_msi_bind_dispatch_unbind);
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

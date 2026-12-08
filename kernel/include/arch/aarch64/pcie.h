@@ -70,5 +70,13 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
 const struct aarch64_pcie_topology *aarch64_pcie_topology_get(void);
 int aarch64_pcie_prepare(const struct boot_context *ctx);
 bool aarch64_pcie_xhci_bar0_ready(const struct pci_device *pdev);
+bool aarch64_v2m_query(const struct pci_device *pdev,
+                       uint64_t *out_doorbell_phys,
+                       uint32_t *out_base_spi,
+                       uint32_t *out_num_spis);
+int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
+                             uint64_t cpu_phys,
+                             uint64_t length,
+                             void **out_virt);
 
 #endif /* OS01_AARCH64_PCIE_H */

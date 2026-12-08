@@ -821,6 +821,41 @@ uint32_t arch_pci_msi_address(const struct pci_device *pdev)
     return (uint32_t)(s_v2m_base + GICV2M_MSI_SETSPI_NS);
 }
 
+bool aarch64_v2m_query(const struct pci_device *pdev,
+                       uint64_t *out_doorbell_phys,
+                       uint32_t *out_base_spi,
+                       uint32_t *out_num_spis)
+{
+    if (!aarch64_v2m_matches_dev(pdev)) {
+        return false;
+    }
+    if (out_doorbell_phys) {
+        *out_doorbell_phys = s_v2m_base + GICV2M_MSI_SETSPI_NS;
+    }
+    if (out_base_spi) {
+        *out_base_spi = s_v2m_base_spi;
+    }
+    if (out_num_spis) {
+        *out_num_spis = s_v2m_num_spis;
+    }
+    return true;
+}
+
+int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
+                             uint64_t cpu_phys,
+                             uint64_t length,
+                             void **out_virt)
+{
+    if (!pdev || !out_virt || length == 0) {
+        return -EINVAL;
+    }
+    *out_virt = NULL;
+    if (!aarch64_v2m_matches_dev(pdev)) {
+        return -ENOTSUP;
+    }
+    return aarch64_pci_map_mmio(pdev->domain, cpu_phys, length, out_virt);
+}
+
 const struct pci_backend *arch_pci_backend(void)
 {
     return (s_ready_root_count > 0U) ? &s_aarch64_pci_backend : NULL;
