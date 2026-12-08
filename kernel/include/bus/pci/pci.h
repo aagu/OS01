@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <device/device.h>
 #include <arch/pci.h>
+#include <bus/pci/msi.h>
 
 #define PCI_ID_ANY UINT32_MAX
 #define BUS_UNAVAILABLE (-ENODEV)
@@ -75,6 +76,7 @@ struct pci_device {
     const struct pci_driver *driver;
     void *driver_data;
     bool enum_error;
+    struct pci_msi_state msi;
     struct pci_device *next;
 };
 
