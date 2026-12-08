@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <string.h>
 #include <arch/cpu.h>
+#include <time/delay.h>
 
 #ifndef OS01_HOST_TEST
 #include <fs/vfs.h>
@@ -510,22 +511,7 @@ void xhci_setup_interrupter0(struct xhci_controller *ctrl)
 
 void xhci_delay_ms(uint32_t ms)
 {
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-    uint64_t start = arch_clocksource_read_ns();
-    uint64_t target = start + (uint64_t)ms * 1000000ULL;
-    uint32_t spins = 0;
-    while (arch_clocksource_read_ns() < target) {
-        arch_cpu_pause();
-        if (++spins > 50000000U)
-            break;
-    }
-#else
-    /* Busy-wait: port reset recovery must not depend on the tick subsystem,
-     * which may not be calibrated at probe time. */
-    volatile uint32_t spins = ms * 20000u;
-    while (spins--)
-        __asm__ __volatile__("" ::: "memory");
-#endif
+    mdelay(ms);
 }
 
 static bool xhci_event_pop_locked(struct xhci_controller *ctrl, struct xhci_trb *out)

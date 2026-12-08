@@ -191,6 +191,14 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
             """,
              "top_include_arch_specific", "kernel/include/arch/boot_slot.h",
              "unguarded <arch/aarch64/*> include in top-level kernel/include/arch/"),
+            ("detects_neutral_kernel_arch_ifdef", "kernel/driver/foo.c",
+             """
+                #ifdef __aarch64__
+                int foo(void) { return 1; }
+                #endif
+            """,
+             "neutral_kernel_arch_ifdef", "kernel/driver/foo.c",
+             "arch #ifdef in arch-neutral kernel/driver/foo.c"),
         ]
         for name, rel, content, rule, offender, hint in cases:
             with self.subTest(case=name):

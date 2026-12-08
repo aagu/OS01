@@ -463,10 +463,14 @@ static void q8b_bot_poison_stops_storage(void)
     s_published_ctrls[0]->slots[2] = &slot2;
 
     static const char *const dep_boot[] = { "device-boot" };
+    static const char *const deps_usb_aarch64[] = {
+        "device-boot", "rp1-xhci", "virtio-blk", "q8b-xhci"
+    };
     assert_eq(0, register_subsys("device-boot", fixture_ok_init, SUBSYS_PHASE_STORAGE, 0));
     assert_eq(0, register_subsys_deps("rp1-xhci", fixture_ok_init, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL, dep_boot, 1));
     assert_eq(0, register_subsys("virtio-blk", fixture_ok_init, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL));
     assert_eq(0, q8b_xhci__test_register());
+    assert_eq(0, register_subsys_deps("usb-host", fixture_ok_init, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL, deps_usb_aarch64, 4));
     assert_eq(0, xhci_msc__test_register(true));
 
     s_bot_poison_inject = true;
@@ -487,8 +491,11 @@ static void q8b_bot_poison_stops_storage(void)
 static void q8b_xhci_orders_msc(void)
 {
     static const char *const dep_boot[] = { "device-boot" };
+    static const char *const deps_usb_aarch64[] = {
+        "device-boot", "rp1-xhci", "virtio-blk", "q8b-xhci"
+    };
 
-    /* 1. AArch64 table: device-boot, rp1-xhci, virtio-blk, q8b-xhci all precede usb-msc */
+    /* 1. AArch64 table: device-boot, rp1-xhci, virtio-blk, q8b-xhci all precede usb-host -> usb-msc */
     reset_test_state();
     subsys_test_reset();
     q8b_xhci__test_set_prepared(NULL); /* no Q8B device -> empty success */
@@ -496,19 +503,22 @@ static void q8b_xhci_orders_msc(void)
     assert_eq(0, register_subsys_deps("rp1-xhci", fixture_rp1_xhci, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL, dep_boot, 1));
     assert_eq(0, register_subsys("virtio-blk", fixture_virtio_blk, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL));
     assert_eq(0, q8b_xhci__test_register());
+    assert_eq(0, register_subsys_deps("usb-host", fixture_ok_init, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL, deps_usb_aarch64, 4));
     assert_eq(0, xhci_msc__test_register(true));
     subsys_init_phase(SUBSYS_PHASE_STORAGE);
     assert_eq(0, subsys_result("device-boot"));
     assert_eq(0, subsys_result("rp1-xhci"));
     assert_eq(0, subsys_result("virtio-blk"));
     assert_eq(0, subsys_result("q8b-xhci"));
+    assert_eq(0, subsys_result("usb-host"));
     assert_eq(0, subsys_result("usb-msc"));
     assert_eq(3, s_trace_count);
 
-    /* 2. x86_64 table: single dependency on device-boot */
+    /* 2. x86_64 table: single dependency on device-boot -> usb-host -> usb-msc */
     reset_test_state();
     subsys_test_reset();
     assert_eq(0, register_subsys("device-boot", fixture_device_boot, SUBSYS_PHASE_STORAGE, 0));
+    assert_eq(0, register_subsys_deps("usb-host", fixture_ok_init, SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL, dep_boot, 1));
     assert_eq(0, xhci_msc__test_register(false));
     subsys_init_phase(SUBSYS_PHASE_STORAGE);
     assert_eq(0, subsys_result("device-boot"));

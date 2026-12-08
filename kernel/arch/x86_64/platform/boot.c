@@ -312,3 +312,18 @@ void arch_early_panic(const char *msg)
     while (1) arch_cpu_halt();
 }
 
+static int x86_usb_host_init(void)
+{
+    return 0;
+}
+
+static const char *const x86_usb_host_requires[] = { "device-boot" };
+
+static int x86_usb_host_register(void)
+{
+    return register_subsys_deps("usb-host", x86_usb_host_init,
+                                SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL,
+                                x86_usb_host_requires, 1);
+}
+SUBSYS_INITCALL(x86_usb_host_register);
+

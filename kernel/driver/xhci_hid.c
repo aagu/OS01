@@ -1015,11 +1015,7 @@ int arch_usb_hid_start_worker(void)
 }
 
 #ifndef OS01_HOST_TEST
-#ifdef __aarch64__
-static const char *const xhci_hid_requires[] = { "device-boot", "rp1-xhci", "q8b-xhci" };
-#else
-static const char *const xhci_hid_requires[] = { "device-boot" };
-#endif
+static const char *const xhci_hid_requires[] = { "usb-host" };
 
 static int xhci_hid_register(void)
 {

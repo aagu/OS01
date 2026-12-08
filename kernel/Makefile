@@ -142,7 +142,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     memory/user_vm_heap.c memory/user_stack.c memory/user_stack_build.c \
     percpu/percpu.c \
     lib/cpumask.c \
-    time/clocksource.c time/tick.c time/timer.c \
+    time/clocksource.c time/delay.c time/tick.c time/timer.c \
     time/itimer.c time/timekeeping.c \
     driver/rtc.c \
     driver/serial_core.c \

@@ -802,6 +802,25 @@ void arch_boot_devices(const struct boot_context *bootctx)
     subsys_init_phase(SUBSYS_PHASE_STORAGE);
 }
 
+static int aarch64_usb_host_init(void)
+{
+    return 0;
+}
+
+static const char *const aarch64_usb_host_requires[] = {
+    "device-boot", "rp1-xhci", "q8b-xhci", "virtio-blk"
+};
+
+static int aarch64_usb_host_register(void)
+{
+    return register_subsys_deps("usb-host", aarch64_usb_host_init,
+                                SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL,
+                                aarch64_usb_host_requires,
+                                (unsigned)(sizeof(aarch64_usb_host_requires) /
+                                           sizeof(aarch64_usb_host_requires[0])));
+}
+SUBSYS_INITCALL(aarch64_usb_host_register);
+
 void arch_boot_smp_prepare(void)
 {
     /* N/A for AArch64: BSP timer/IRQ/accounting are initialized post-SMP */

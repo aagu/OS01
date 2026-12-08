@@ -207,6 +207,20 @@ def _rules() -> list[dict]:
             ),
             "allow_paths": (),
         },
+        {
+            "name": "neutral_kernel_arch_ifdef",
+            "description": "Architecture #ifdef (__x86_64__ / __aarch64__) in arch-neutral kernel sources",
+            "pattern": re.compile(
+                r"^\s*#\s*(?:if|ifdef|ifndef|elif)\b.*(?:__x86_64__|__aarch64__)"
+            ),
+            "in_paths": ("kernel/",),
+            "allow_paths": (
+                "kernel/arch",
+                "kernel/include/arch",
+                "kernel/selftest",
+                "kernel/include/selftest",
+            ),
+        },
     ]
 
 

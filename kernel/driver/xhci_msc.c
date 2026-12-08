@@ -178,38 +178,25 @@ static int xhci_msc_init(void)
     return 0;
 }
 
-static const char *const xhci_msc_requires_aarch64[] = {
-    "q8b-xhci", "rp1-xhci", "virtio-blk", "device-boot"
-};
-static const char *const xhci_msc_requires_x86[] = {
-    "device-boot"
+static const char *const xhci_msc_requires[] = {
+    "usb-host"
 };
 
-static int xhci_msc_register_for_arch(bool use_aarch64_deps)
+static int xhci_msc_register(void)
 {
-    const char *const *deps = use_aarch64_deps ? xhci_msc_requires_aarch64
-                                               : xhci_msc_requires_x86;
-    unsigned count = use_aarch64_deps
-        ? (unsigned)(sizeof(xhci_msc_requires_aarch64) / sizeof(xhci_msc_requires_aarch64[0]))
-        : (unsigned)(sizeof(xhci_msc_requires_x86) / sizeof(xhci_msc_requires_x86[0]));
     return register_subsys_deps("usb-msc", xhci_msc_init,
                                 SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL,
-                                deps, count);
+                                xhci_msc_requires,
+                                (unsigned)(sizeof(xhci_msc_requires) /
+                                           sizeof(xhci_msc_requires[0])));
 }
 
 #ifdef OS01_HOST_TEST
 int xhci_msc__test_register(bool use_aarch64_deps)
 {
-    return xhci_msc_register_for_arch(use_aarch64_deps);
+    (void)use_aarch64_deps;
+    return xhci_msc_register();
 }
 #else
-static int xhci_msc_register(void)
-{
-#ifdef __aarch64__
-    return xhci_msc_register_for_arch(true);
-#else
-    return xhci_msc_register_for_arch(false);
-#endif
-}
 SUBSYS_INITCALL(xhci_msc_register);
 #endif

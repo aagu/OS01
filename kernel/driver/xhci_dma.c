@@ -1,4 +1,5 @@
 /* kernel/driver/xhci_dma.c — xHCI DMA allocation, boundary checks, and sync */
+#include <arch/barrier.h>
 #include <driver/xhci.h>
 #include <driver/xhci_dma.h>
 #include <errno.h>
@@ -8,11 +9,7 @@
 
 static inline void xhci_dma_barrier(void)
 {
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-    __asm__ __volatile__("dsb sy" ::: "memory");
-#else
-    __sync_synchronize();
-#endif
+    arch_dma_mb();
 }
 
 static bool is_pow2_or_zero(size_t v)
