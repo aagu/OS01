@@ -453,6 +453,25 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(meta["result"], "FAIL")
         self.assertIn("boot line 199", meta["serial_tail"])
 
+    def test_inspect_snapshot_failure_names_the_unmet_sub_check(self) -> None:
+        # The whole boot evidence matches, but the /proc/devices snapshot
+        # never proves the claim.  The gate must say so instead of
+        # reporting a bare timeout.
+        stream = _readonly_stream().replace(
+            "driver=xhci state=bound", "driver=none state=unbound"
+        )
+        rc, session, args, _ = self._run(stream, timeout=0.05)
+        self.assertEqual(rc, 1)
+        run_dir = Path(args.log_dir)
+        meta = json.loads((run_dir / "metadata.json").read_text())
+        self.assertEqual(meta["result"], "FAIL")
+        self.assertTrue(meta["timed_out"])
+        joined = " ".join(meta["errors"])
+        self.assertIn("timeout after the readonly evidence matched", joined)
+        self.assertIn("xhci", joined)
+        self.assertNotIn("timeout before readonly evidence", joined)
+        self.assertIn("xhci", meta["inspect_failure"])
+
     def test_early_exit_without_evidence_fails_before_deadline(self) -> None:
         started = time.monotonic()
         rc, session, args, _ = self._run(SPEED, exited_after=0, timeout=5.0)

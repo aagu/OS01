@@ -419,15 +419,21 @@ def ahci_evidence(
     )
 
 
-def inspect_devices_evidence(
+def inspect_devices_failure(
     serial: str,
     expected_disk: str,
     expected_part: str,
     *,
     expected_driver: str | None = None,
     expected_bar_size: int | None = None,
-) -> bool:
-    """Validate /proc/devices production Inspect snapshot in serial log."""
+) -> str | None:
+    """Return None when the /proc/devices snapshot proves the claim.
+
+    Otherwise return the first unmet sub-check.  The runner needs the
+    reason, not just a verdict: the readonly and ahci gates keep waiting
+    for the snapshot after the boot evidence already matched, so a bare
+    "timeout" would hide which piece of evidence never arrived.
+    """
     m = re.search(
         r"===PROC_DEVICES===\r?\n(.*?)\r?\n===END_PROC_DEVICES===",
         serial,
@@ -438,17 +444,22 @@ def inspect_devices_evidence(
         rf"root_diag\s+stage=mounted\s+source=\S+\s+candidates=[1-9]\d*\s+disk={re.escape(expected_disk)}\s+part={re.escape(expected_part)}\s+err=0\b",
         block,
     ):
-        return False
+        if m is None:
+            return "no ===PROC_DEVICES=== block and no mounted root_diag line"
+        return (
+            f"root_diag does not report {expected_disk}/{expected_part} "
+            "mounted from the firmware GUID"
+        )
     if not re.search(
         r"summary\s+buses=[1-9]\d*\s+devices=[1-9]\d*\s+bound=[1-9]\d*\b",
         block,
     ):
-        return False
+        return "the device summary reports no bound device"
     if expected_driver and not re.search(
         rf"driver={re.escape(expected_driver)}\s+state=bound\b",
         block,
     ):
-        return False
+        return f"no device is bound to the {expected_driver} driver"
     res_matches = list(
         re.finditer(
             r"res\s+(?:mmio|mem|pio|dma)\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)\s+size=0x([0-9a-fA-F]+)\b",
@@ -456,17 +467,62 @@ def inspect_devices_evidence(
         )
     )
     if not res_matches and expected_bar_size is not None:
-        return False
+        return "the snapshot lists no resource window"
     saw_expected_size = expected_bar_size is None
     for rm in res_matches:
         start = int(rm.group(1), 16)
         end = int(rm.group(2), 16)
         size = int(rm.group(3), 16)
         if end < start or (end - start + 1) != size:
-            return False
+            return "a resource window contradicts its declared size"
         if expected_bar_size is not None and size == expected_bar_size:
             saw_expected_size = True
-    return saw_expected_size
+    if not saw_expected_size:
+        return f"no resource window of size 0x{expected_bar_size:x}"
+    return None
+
+
+def inspect_devices_evidence(
+    serial: str,
+    expected_disk: str,
+    expected_part: str,
+    *,
+    expected_driver: str | None = None,
+    expected_bar_size: int | None = None,
+) -> bool:
+    """Validate /proc/devices production Inspect snapshot in serial log."""
+    return (
+        inspect_devices_failure(
+            serial,
+            expected_disk,
+            expected_part,
+            expected_driver=expected_driver,
+            expected_bar_size=expected_bar_size,
+        )
+        is None
+    )
+
+
+def _inspect_failure(case: str, serial: str) -> str | None:
+    """Return the unmet /proc/devices sub-check for the cases that need one.
+
+    The readonly and ahci gates accept a boot only when the production
+    Inspect snapshot agrees with it; every other case has no such
+    requirement.
+    """
+    if case == CASE_READONLY:
+        return inspect_devices_failure(
+            serial,
+            "usba",
+            "usba2",
+            expected_driver="xhci",
+            expected_bar_size=0x4000,
+        )
+    if case == CASE_AHCI:
+        return inspect_devices_failure(
+            serial, "hda", "hda2", expected_driver="ahci"
+        )
+    return None
 
 
 def _guid_prompt_ready(serial: str, selected_disk: str) -> bool:
@@ -1348,6 +1404,7 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
 
         early_returncode: int | None = None
         sent_command = False
+        inspect_reason: str | None = None
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1363,13 +1420,11 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
                     session.send(b"cat /usb-root.txt /boot/USBESP.TXT\n")
                 sent_command = True
             if sent_command and _case_evidence(session.text):
-                if case == CASE_READONLY and not inspect_devices_evidence(
-                    session.text, "usba", "usba2", expected_driver="xhci", expected_bar_size=0x4000
-                ):
-                    continue
-                if case == CASE_AHCI and not inspect_devices_evidence(
-                    session.text, "hda", "hda2", expected_driver="ahci"
-                ):
+                # The boot evidence matched; the /proc/devices snapshot may
+                # still be in flight.  Keep waiting, but remember WHICH
+                # sub-check is unmet so the timeout names it.
+                inspect_reason = _inspect_failure(case, session.text)
+                if inspect_reason is not None:
                     continue
                 break
             returncode = session.returncode
@@ -1380,7 +1435,12 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
         evidence_ok = _case_evidence(session.text)
 
         if timed_out:
-            errors.append(f"timeout before {case} evidence")
+            if inspect_reason is not None:
+                errors.append(
+                    f"timeout after the {case} evidence matched: {inspect_reason}"
+                )
+            else:
+                errors.append(f"timeout before {case} evidence")
         elif early_returncode is not None:
             errors.append(
                 "QEMU exited early "
@@ -1441,6 +1501,7 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
             ),
             "serial_bytes": len(serial),
             "serial_tail": serial_tail(serial),
+            "inspect_failure": inspect_reason,
             "result": "PASS" if passed else "FAIL",
             "errors": errors,
         }
