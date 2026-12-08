@@ -21,6 +21,7 @@
 #include <stdlib.h>          // calloc
 #include <errno.h>
 #include <sync/mutex.h>
+#include <arch/spinlock.h>
 
 #define TMPFS_CHILDREN_INIT_CAP 8
 
@@ -64,7 +65,7 @@ typedef struct tmpfs_node {
 // ── Per-mount context (ARCH-6) ──────────────────────────────
 // One scheduler-backed mutex per tmpfs mount instead of one global lock.
 typedef struct tmpfs_mount_ctx {
-    mutex_t       lock;   // per-mount big lock, mutex_init at mount time
+    spinlock_T    lock;   // per-mount lock, spin_init at mount time
     tmpfs_node_t *root;   // filesystem root node (was mount->fs_data directly)
 } tmpfs_mount_ctx_t;
 
@@ -80,18 +81,27 @@ static inline tmpfs_node_t *tmpfs_root_of(struct vfs_node *node)
     return ctx ? ctx->root : NULL;
 }
 
-// Scheduler-backed per-mount lock; no-op while vfs_sched_ready() is false
-// (boot, or host tests that did not opt in), same exemption as vfs_ns_lock.
-static inline void tmpfs_lock_ctx(tmpfs_mount_ctx_t *ctx)
+// Per-mount lock: a SPINLOCK, not a scheduler-backed mutex.
+//
+// tmpfs never blocks inside its critical sections (the slab allocator and
+// the PMM take their own spinlocks), so a spinlock is both sufficient and
+// usable in EVERY context.  That is the point: the scheduler-backed mutex
+// could not be taken by the idle task (its owner field is the task pid,
+// and the idle task's pid is 0 == "free"), so the mount lock had to be
+// skipped there.  The kernel-side selftest runs on the idle task and reads
+// the probe's files while the probe writes them, and an unlocked read could
+// observe a file whose size already advertised bytes that were not in the
+// page yet.  A spinlock removes the exemption: every tmpfs operation is
+// now serialized against every other one.
+static inline uint64_t tmpfs_lock_ctx(tmpfs_mount_ctx_t *ctx)
 {
-    if (ctx && vfs_sched_ready())
-        mutex_lock(&ctx->lock);
+    return ctx ? spin_lock_irqsave(&ctx->lock) : 0;
 }
 
-static inline void tmpfs_unlock_ctx(tmpfs_mount_ctx_t *ctx)
+static inline void tmpfs_unlock_ctx(tmpfs_mount_ctx_t *ctx, uint64_t flags)
 {
-    if (ctx && vfs_sched_ready())
-        mutex_unlock(&ctx->lock);
+    if (ctx)
+        spin_unlock_irqrestore(&ctx->lock, flags);
 }
 
 static inline void tmpfs_node_get_locked(tmpfs_node_t *tn)
@@ -224,10 +234,10 @@ static int tmpfs_vfs_read(struct vfs_node *node, uint64_t offset,
 {
     if (!node || !buffer || size == 0) return 0;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
-    if (!tn) { tmpfs_unlock_ctx(ctx); return 0; }
-    if (offset >= tn->size) { tmpfs_unlock_ctx(ctx); return 0; }
+    if (!tn) { tmpfs_unlock_ctx(ctx, lock_flags); return 0; }
+    if (offset >= tn->size) { tmpfs_unlock_ctx(ctx, lock_flags); return 0; }
     if (offset + size > tn->size) size = tn->size - offset;
 
     uint8_t *out = (uint8_t *)buffer;
@@ -257,7 +267,7 @@ static int tmpfs_vfs_read(struct vfs_node *node, uint64_t offset,
         pos       += chunk;
         remaining -= chunk;
     }
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return (int)size;
 }
 
@@ -271,9 +281,11 @@ static int tmpfs_write_locked(tmpfs_node_t *tn, struct vfs_node *node,
     uint64_t end_pos = offset + size;
     uint64_t last_blk = (end_pos > 0) ? ((end_pos - 1) / 4096) : 0;
     if (tmpfs_grow_to(tn, last_blk) != 0) return -1;
-    if (end_pos > tn->size) tn->size = end_pos;
-    node->size = tn->size;
 
+    /* The size is the file's COMMIT flag: the bytes have to be in the page
+     * before the size advertises them.  Publishing the size first would let
+     * a reader that does not hold the mount lock see "size = N" while the
+     * freshly allocated block still holds its zeroed bytes. */
     uint8_t *in = (uint8_t *)buffer;
     uint64_t remaining = size;
     uint64_t pos = offset;
@@ -291,8 +303,12 @@ static int tmpfs_write_locked(tmpfs_node_t *tn, struct vfs_node *node,
         pos       += chunk;
         remaining -= chunk;
     }
+
+    /* Commit: the data is in the page, now the size may advertise it. */
+    if (end_pos > tn->size) tn->size = end_pos;
+    node->size = tn->size;
     if (node->mount) {
-        /* Lock order: the mount mutex is held, the active lock is taken
+        /* Lock order: the mount lock is held, the active lock is taken
          * inside it. */
         spin_lock(&node->mount->active_lock);
         vfs_active_nodes_sync_size_locked(node->mount, (uint64_t)(uintptr_t)tn,
@@ -307,12 +323,12 @@ static int tmpfs_vfs_write(struct vfs_node *node, uint64_t offset,
 {
     if (!node || !buffer || size == 0) return 0;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
-    if (!tn) { tmpfs_unlock_ctx(ctx); return 0; }
+    if (!tn) { tmpfs_unlock_ctx(ctx, lock_flags); return 0; }
 
     int n = tmpfs_write_locked(tn, node, offset, size, buffer);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return n;
 }
 
@@ -325,15 +341,15 @@ static int tmpfs_vfs_append(struct file *f, uint64_t size, const void *buffer)
     if (!f || !f->node || !buffer || size == 0) return -EINVAL;
     struct vfs_node *node = f->node;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
-    if (!tn) { tmpfs_unlock_ctx(ctx); return -EINVAL; }
+    if (!tn) { tmpfs_unlock_ctx(ctx, lock_flags); return -EINVAL; }
 
     uint64_t offset = tn->size;              /* the real end of the file */
     int n = tmpfs_write_locked(tn, node, offset, size, (void *)buffer);
     /* A commit of zero bytes leaves the offset alone. */
     if (n > 0) f->offset = offset + (uint64_t)n;
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return n;
 }
 
@@ -342,29 +358,29 @@ static int tmpfs_vfs_readdir(struct vfs_node *node, uint64_t index,
 {
     if (!node || !entry) return -1;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(node);
-    if (!d || d->type != VFS_DIR) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (!d || d->type != VFS_DIR) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
 
     if (index == 0) {
         strcpy(entry->name, ".");
         entry->type = VFS_DIR;
         entry->ino  = (uint64_t)(uintptr_t)d;
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         return 0;
     }
     if (index == 1) {
         strcpy(entry->name, "..");
         entry->type = VFS_DIR;
         entry->ino  = (uint64_t)(uintptr_t)(d->parent ? d->parent : d);
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         return 0;
     }
 
     uint64_t child_idx = index - 2;
     if (child_idx >= (uint64_t)d->child_count) {
         entry->name[0] = '\0';
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         return 0;
     }
 
@@ -376,7 +392,7 @@ static int tmpfs_vfs_readdir(struct vfs_node *node, uint64_t index,
     entry->type = child->type;
     entry->size = child->size;
     entry->ino  = (uint64_t)(uintptr_t)child;
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return 0;
 }
 
@@ -395,11 +411,11 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
     }
 
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
     if (!d || d->type != VFS_DIR || d->nlink == 0 ||
         (dir->node_flags & VFS_NODE_ORPHANED) || tmpfs_find_child(d, name) >= 0) {
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         kfree(new_node);
         free(vn);
         free(vn_name);
@@ -418,7 +434,7 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
         int new_cap = d->child_cap > 0 ? d->child_cap * 2 : TMPFS_CHILDREN_INIT_CAP;
         tmpfs_node_t **new_arr = kmalloc(new_cap * sizeof(tmpfs_node_t *));
         if (!new_arr) {
-            tmpfs_unlock_ctx(ctx);
+            tmpfs_unlock_ctx(ctx, lock_flags);
             kfree(new_node);
             kfree(vn);
             kfree(vn_name);
@@ -449,7 +465,7 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
     vn->refcount = 1;
 
     vfs_active_node_register(vn);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return vn;
 }
 
@@ -478,11 +494,11 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
     new_node->child_cap = TMPFS_CHILDREN_INIT_CAP;
 
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
     if (!d || d->type != VFS_DIR || d->nlink == 0 ||
         (dir->node_flags & VFS_NODE_ORPHANED) || tmpfs_find_child(d, name) >= 0) {
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         kfree(new_node->children);
         kfree(new_node);
         kfree(vn);
@@ -501,7 +517,7 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
         int new_cap = d->child_cap > 0 ? d->child_cap * 2 : TMPFS_CHILDREN_INIT_CAP;
         tmpfs_node_t **new_arr = kmalloc(new_cap * sizeof(tmpfs_node_t *));
         if (!new_arr) {
-            tmpfs_unlock_ctx(ctx);
+            tmpfs_unlock_ctx(ctx, lock_flags);
             kfree(new_node->children);
             kfree(new_node);
             kfree(vn);
@@ -533,7 +549,7 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
     vn->refcount = 1;
 
     vfs_active_node_register(vn);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return vn;
 }
 
@@ -541,11 +557,11 @@ static int tmpfs_vfs_unlink(struct vfs_node *dir, const char *name)
 {
     if (!dir || !name) return -1;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
-    if (!d || d->type != VFS_DIR) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (!d || d->type != VFS_DIR) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
     int idx = tmpfs_find_child(d, name);
-    if (idx < 0) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (idx < 0) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
 
     tmpfs_node_t *child = d->children[idx];
     d->children[idx] = d->children[d->child_count - 1];
@@ -560,7 +576,7 @@ static int tmpfs_vfs_unlink(struct vfs_node *dir, const char *name)
     }
 
     uint32_t rem = tmpfs_node_put_locked(child);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
 
     if (rem == 0) {
         tmpfs_destroy_node_unlocked(child);
@@ -572,13 +588,13 @@ static int tmpfs_vfs_rmdir(struct vfs_node *dir, const char *name)
 {
     if (!dir || !name) return -1;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
-    if (!d || d->type != VFS_DIR) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (!d || d->type != VFS_DIR) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
     int idx = tmpfs_find_child(d, name);
-    if (idx < 0) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (idx < 0) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
     tmpfs_node_t *child = d->children[idx];
-    if (child->child_count > 0) { tmpfs_unlock_ctx(ctx); return -1; }  // not empty
+    if (child->child_count > 0) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }  // not empty
 
     d->children[idx] = d->children[d->child_count - 1];
     d->child_count--;
@@ -592,7 +608,7 @@ static int tmpfs_vfs_rmdir(struct vfs_node *dir, const char *name)
     }
 
     uint32_t rem = tmpfs_node_put_locked(child);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
 
     if (rem == 0) {
         tmpfs_destroy_node_unlocked(child);
@@ -605,12 +621,12 @@ static int tmpfs_vfs_rename(struct vfs_node *olddir, const char *oldname,
 {
     if (!olddir || !oldname || !newdir || !newname) return -1;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(olddir);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *od = tmpfs_get_node(olddir);
     tmpfs_node_t *nd = tmpfs_get_node(newdir);
-    if (!od || !nd) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (!od || !nd) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
     int idx = tmpfs_find_child(od, oldname);
-    if (idx < 0) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (idx < 0) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
 
     int dst_idx = tmpfs_find_child(nd, newname);
     tmpfs_node_t *dst_child = (dst_idx >= 0) ? nd->children[dst_idx] : NULL;
@@ -618,7 +634,7 @@ static int tmpfs_vfs_rename(struct vfs_node *olddir, const char *oldname,
         /* Same internal node (e.g. oldpath == newpath): POSIX no-op success.
          * Keeps the dirent, link count and active node intact so callers
          * holding the old node keep a usable reference. */
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         return 0;
     }
 
@@ -627,7 +643,7 @@ static int tmpfs_vfs_rename(struct vfs_node *olddir, const char *oldname,
         int new_cap = nd->child_cap > 0 ? nd->child_cap * 2 : TMPFS_CHILDREN_INIT_CAP;
         tmpfs_node_t **new_arr = kmalloc(new_cap * sizeof(tmpfs_node_t *));
         if (!new_arr) {
-            tmpfs_unlock_ctx(ctx);
+            tmpfs_unlock_ctx(ctx, lock_flags);
             return -1;
         }
         if (nd->children && nd->child_count > 0)
@@ -642,7 +658,7 @@ static int tmpfs_vfs_rename(struct vfs_node *olddir, const char *oldname,
 
     if (dst_child) {
         if (dst_child->type == VFS_DIR && dst_child->child_count > 0) {
-            tmpfs_unlock_ctx(ctx);
+            tmpfs_unlock_ctx(ctx, lock_flags);
             return -1;
         }
         dst_child->nlink = 0;
@@ -668,7 +684,7 @@ static int tmpfs_vfs_rename(struct vfs_node *olddir, const char *oldname,
     nd->children[nd->child_count++] = child;
 
     uint32_t rem_dst = dst_child ? tmpfs_node_put_locked(dst_child) : 1;
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
 
     if (dst_child && rem_dst == 0) {
         tmpfs_destroy_node_unlocked(dst_child);
@@ -680,9 +696,9 @@ static int tmpfs_vfs_truncate(struct vfs_node *node, uint64_t new_size)
 {
     if (!node) return -1;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
-    if (!tn) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (!tn) { tmpfs_unlock_ctx(ctx, lock_flags); return -1; }
     tmpfs_truncate_blocks(tn, new_size);
     tn->size = new_size;
     node->size = new_size;
@@ -692,7 +708,7 @@ static int tmpfs_vfs_truncate(struct vfs_node *node, uint64_t new_size)
                                           tn->size, tn->mtime);
         spin_unlock(&node->mount->active_lock);
     }
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return 0;
 }
 
@@ -712,10 +728,10 @@ static int tmpfs_iop_lookup(struct vfs_node *dir, const char *name,
     }
 
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
     if (!d || d->type != VFS_DIR) {
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         kfree(vn_name);
         free(vn);
         return -ENOTDIR;
@@ -723,7 +739,7 @@ static int tmpfs_iop_lookup(struct vfs_node *dir, const char *name,
 
     int idx = tmpfs_find_child(d, name);
     if (idx < 0) {
-        tmpfs_unlock_ctx(ctx);
+        tmpfs_unlock_ctx(ctx, lock_flags);
         kfree(vn_name);
         free(vn);
         return -ENOENT;
@@ -754,7 +770,7 @@ static int tmpfs_iop_lookup(struct vfs_node *dir, const char *name,
     vn->refcount = 1;
 
     vfs_active_node_register(vn);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     *out = vn;
     return 0;
 }
@@ -763,7 +779,7 @@ static int tmpfs_iop_getattr(struct vfs_node *node, struct stat *buf)
 {
     if (!node || !buf) return -1;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
     if (tn) {
         node->size  = tn->size;
@@ -775,7 +791,7 @@ static int tmpfs_iop_getattr(struct vfs_node *node, struct stat *buf)
         node->mtime = tn->mtime;
         node->ctime = tn->ctime;
     }
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     return vfs_generic_getattr(node, buf);
 }
 
@@ -786,13 +802,13 @@ static void tmpfs_iop_evict_node(struct vfs_node *node)
 
     tmpfs_node_t *tn = (tmpfs_node_t *)node->fs_data;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     spin_lock(&node->mount->active_lock);
     vfs_active_node_unregister_locked(node->mount, node);
     spin_unlock(&node->mount->active_lock);
 
     uint32_t rem = tn ? tmpfs_node_put_locked(tn) : 1;
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
 
     if (tn && rem == 0) {
         tmpfs_destroy_node_unlocked(tn);
@@ -840,9 +856,9 @@ static void tmpfs_fs_unmount(struct vfs_mount *mp)
 {
     if (!mp || !mp->fs_data) return;
     tmpfs_mount_ctx_t *ctx = (tmpfs_mount_ctx_t *)mp->fs_data;
-    tmpfs_lock_ctx(ctx);
+    uint64_t lock_flags = tmpfs_lock_ctx(ctx);
     tmpfs_free_node(ctx->root);
-    tmpfs_unlock_ctx(ctx);
+    tmpfs_unlock_ctx(ctx, lock_flags);
     kfree(ctx);
     mp->fs_data = NULL;
 }
@@ -876,7 +892,7 @@ static int tmpfs_fs_mount(struct vfs_mount *mp, block_device_t *dev, void *data)
         debug_fs("tmpfs: mount context allocation failed\n");
         return -ENOMEM;
     }
-    mutex_init(&ctx->lock);
+    spin_init(&ctx->lock);
     ctx->root = root;
 
     mp->i_ops = &tmpfs_iops;

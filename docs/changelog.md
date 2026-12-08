@@ -5,6 +5,11 @@
 
 ## 2026-12-08
 
+- fix(fs): **tmpfs 的挂载锁在 idle 任务上被整体跳过，且写路径先发布 size 再拷数据——内核侧自检因此读到「长度是 1、字节却是 0」的 DONE 文件**：
+  - **根因**：nightly 作业在 dynamic-smp 套件的红项 `x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)` 连续三次复现（CI run 47989032685 / 47994132224 / 48009415950）。探针把结果写进 `/tmp/x86_fork_done` 由内核侧自检读回；而**内核侧自检跑在 idle 任务上（pid=0）**——`vfs_sched_ready()` 要求 `current->pid > 0`，于是 tmpfs 的挂载锁被整体跳过（挂载锁本来也表达不了 idle 任务的所有权：`mutex_t.owner` 存的就是 pid，pid=0 等于「未加锁」）。用户态探针是持锁写的，内核侧读是不持锁的，两边不对称。
+  - **症状**：探针写完立即回读总是拿到 1（明细里的 `done_v=1 rb=1`），内核却读到 0。tmpfs 的写路径把 `tn->size` 先改大、之后才 memcpy 数据，不持锁的读者因此可能看到「size 已经说有 1 字节、页里却还是 `alloc_4k_page` 刚 memset 出来的 0」。
+  - **修复**：(1) tmpfs 挂载锁由调度器互斥量改为**自旋锁**——tmpfs 的临界区里不睡眠（slab 与 PMM 各自用自己的自旋锁），自旋锁在任何上下文都能真正持有，idle 任务不再被豁免，所有 tmpfs 操作彼此串行；(2) 写路径改为**先提交数据、后发布 size**，size 即文件的提交标志。
+  - **验证**：CI 容器内 16+65 CPU 配对复现循环，修复前约 1/15 复现 `x86_fork_rollback` / `x86_fork_truncate` 红项；修复后 48 轮 0 复现（唯一一次失败是另一个用例 `exec_retire` 的 procfs `-EAGAIN` 瞬态，与本改动无关）。
 - test(x86_fork_probe): **fork 探针只在「部分」失败路径上写明细——CI 上 65 CPU 的 `x86_fork_rollback` 红项仍然没有指名道姓**：
   - **背景**：CI run 48009415950 的 nightly 作业在 dynamic-smp 套件的 65 CPU 轮（16 CPU 轮通过）再次出现 `x86_fork_rollback` 失败：`[selftest] x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)`——内核侧核对（fork 事件计数、资源增量、父进程页表基线）全部通过，失败的是用户态探针写回 DONE 的那一个字节。这是同一红项的第三次（run 47989032685 / 47994132224 / 48009415950），且都只发生在 65 CPU 轮。
   - **问题**：上一轮加的 VFS 明细通道本身是好的（本地强制失败可稳定打印 `parent detail: ...`），但 CI 那次红项**一行明细都没有**——因为明细只在「已经走过某条失败分支」时才写，探针走的是别的路径时明细文件根本不存在，「没有明细」与「明细为空」在 CI 上无法区分。
