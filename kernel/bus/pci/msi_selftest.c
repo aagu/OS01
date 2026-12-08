@@ -248,6 +248,10 @@ void pci_msi_selftest_run(void)
 {
     struct pci_device *pdev = find_xhci_device();
     if (!pdev) {
+        extern bool arch_pci_msi_selftest_fallback(void) __attribute__((weak));
+        if (arch_pci_msi_selftest_fallback && arch_pci_msi_selftest_fallback()) {
+            return;
+        }
         log_err("[PCI-MSI-TEST] FAIL: no xHCI PCI device found\n");
         return;
     }

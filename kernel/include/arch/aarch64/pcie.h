@@ -7,6 +7,7 @@
 
 struct boot_context;
 struct pci_device;
+struct aarch64_rp1_irq_platform;
 
 #define AARCH64_PCIE_MAX_ROOTS   4U
 #define AARCH64_PCIE_MAX_RANGES  8U
@@ -78,5 +79,14 @@ int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
                              uint64_t cpu_phys,
                              uint64_t length,
                              void **out_virt);
+
+typedef int (*aarch64_rp1_cfg_read32_fn)(const struct aarch64_rp1_irq_platform *p,
+                                         uint16_t off, uint32_t *value);
+typedef int (*aarch64_rp1_cfg_write32_fn)(const struct aarch64_rp1_irq_platform *p,
+                                          uint16_t off, uint32_t value);
+
+int aarch64_pcie_register_rp1_root(const struct aarch64_rp1_irq_platform *p,
+                                   aarch64_rp1_cfg_read32_fn cfg_read32,
+                                   aarch64_rp1_cfg_write32_fn cfg_write32);
 
 #endif /* OS01_AARCH64_PCIE_H */

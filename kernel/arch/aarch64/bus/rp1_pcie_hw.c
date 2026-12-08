@@ -26,6 +26,12 @@ void *aarch64_rp1_test_pa_to_va(uint64_t pa);
 static struct aarch64_rp1_irq_platform s_platform;
 static spinlock_T s_cfg_lock = { 1 };
 
+extern int aarch64_pcie_register_rp1_root(
+    const struct aarch64_rp1_irq_platform *p,
+    int (*cfg_read32)(const struct aarch64_rp1_irq_platform *, uint16_t, uint32_t *),
+    int (*cfg_write32)(const struct aarch64_rp1_irq_platform *, uint16_t, uint32_t))
+    __attribute__((weak));
+
 static inline uint32_t hw_read32(volatile const uint8_t *base, uint32_t off)
 {
     uint32_t val;
@@ -232,6 +238,12 @@ void aarch64_rp1_pcie_prepare(const struct boot_context *ctx)
              (unsigned long)pci->bar0_pci, (unsigned long)pci->bar0_cpu,
              (unsigned long)pci->bar0_size, (unsigned)pci->table_offset,
              (unsigned)pci->pba_offset);
+
+    if (aarch64_pcie_register_rp1_root) {
+        (void)aarch64_pcie_register_rp1_root(&s_platform,
+                                             aarch64_rp1_cfg_read32,
+                                             aarch64_rp1_cfg_write32);
+    }
 }
 
 const struct aarch64_rp1_irq_platform *aarch64_rp1_irq_platform_get(void)
@@ -316,6 +328,33 @@ int aarch64_rp1_cfg_write16(const struct aarch64_rp1_irq_platform *p,
     unsigned long flags = spin_lock_irqsave(&s_cfg_lock);
     uint32_t saved = rc_io_cfg_save_select((void *)(uintptr_t)p->rc_va, p->endpoint_bdf);
     hw_write16(p->rc_va, BCM2712_EXT_CFG_DATA + off, value);
+    rc_io_cfg_restore((void *)(uintptr_t)p->rc_va, saved);
+    spin_unlock_irqrestore(&s_cfg_lock, flags);
+    return 0;
+}
+
+int aarch64_rp1_cfg_read32(const struct aarch64_rp1_irq_platform *p,
+                           uint16_t off, uint32_t *value)
+{
+    if (!p || !p->valid || !p->rc_va || !value || (off & 3U) != 0U || off > 4092U)
+        return -EINVAL;
+    unsigned long flags = spin_lock_irqsave(&s_cfg_lock);
+    uint32_t saved = rc_io_cfg_save_select((void *)(uintptr_t)p->rc_va, p->endpoint_bdf);
+    uint32_t v = hw_read32(p->rc_va, BCM2712_EXT_CFG_DATA + off);
+    rc_io_cfg_restore((void *)(uintptr_t)p->rc_va, saved);
+    spin_unlock_irqrestore(&s_cfg_lock, flags);
+    *value = v;
+    return 0;
+}
+
+int aarch64_rp1_cfg_write32(const struct aarch64_rp1_irq_platform *p,
+                            uint16_t off, uint32_t value)
+{
+    if (!p || !p->valid || !p->rc_va || (off & 3U) != 0U || off > 4092U)
+        return -EINVAL;
+    unsigned long flags = spin_lock_irqsave(&s_cfg_lock);
+    uint32_t saved = rc_io_cfg_save_select((void *)(uintptr_t)p->rc_va, p->endpoint_bdf);
+    hw_write32(p->rc_va, BCM2712_EXT_CFG_DATA + off, value);
     rc_io_cfg_restore((void *)(uintptr_t)p->rc_va, saved);
     spin_unlock_irqrestore(&s_cfg_lock, flags);
     return 0;

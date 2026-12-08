@@ -10,6 +10,7 @@
 #include "test_framework.h"
 #include <arch/pci.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/gic.h>
 #include <arch/pci_msi.h>
 
@@ -1015,6 +1016,113 @@ static void case_gicv2m_msi_bind_dispatch_unbind(void)
     ops->free_vectors(&dev, &vec, 1U);
 }
 
+static uint32_t s_mock_rp1_cfg[1024];
+static uint32_t s_mock_rp1_table[64];
+static uint32_t s_mock_rp1_pba[4];
+static uint32_t s_mock_rp1_apb[64];
+
+static int mock_rp1_cfg_read32(const struct aarch64_rp1_irq_platform *p,
+                               uint16_t off, uint32_t *value)
+{
+    (void)p;
+    if (!value || (off & 3U) != 0U || off > 4092U) {
+        return -EINVAL;
+    }
+    *value = s_mock_rp1_cfg[off / 4U];
+    return 0;
+}
+
+static int mock_rp1_cfg_write32(const struct aarch64_rp1_irq_platform *p,
+                                uint16_t off, uint32_t value)
+{
+    (void)p;
+    if ((off & 3U) != 0U || off > 4092U) {
+        return -EINVAL;
+    }
+    s_mock_rp1_cfg[off / 4U] = value;
+    return 0;
+}
+
+static void case_bcm2712_rp1_pci_root_backend(void)
+{
+    memset(&mock_topo, 0, sizeof(mock_topo));
+    struct boot_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    assert_eq(0, aarch64_pcie_prepare(&ctx));
+    assert_null(arch_pci_backend());
+
+    memset(s_mock_rp1_cfg, 0, sizeof(s_mock_rp1_cfg));
+    s_mock_rp1_cfg[0x00U / 4U] = 0x00011de4U;
+    s_mock_rp1_cfg[0x04U / 4U] = 0x00100006U;
+
+    struct aarch64_rp1_irq_platform plat;
+    memset(&plat, 0, sizeof(plat));
+    plat.valid = true;
+    plat.desc.rc_reg_base = 0x1000120000ULL;
+    plat.desc.rc_reg_size = 0x9310ULL;
+    plat.endpoint.bus = 1U;
+    plat.endpoint.device = 0U;
+    plat.endpoint.function = 0U;
+    plat.endpoint.bar0_pci = 0xc0410000ULL;
+    plat.endpoint.bar0_cpu = 0x1f00410000ULL;
+    plat.endpoint.bar1_pci = 0xc0000000ULL;
+    plat.endpoint.bar1_cpu = 0x1f00000000ULL;
+    plat.endpoint.outbound_pci_base = 0xc0000000ULL;
+    plat.endpoint.outbound_cpu_base = 0x1f00000000ULL;
+    plat.endpoint.outbound_size = 0x1000000ULL;
+    plat.bar0.bar0_size = 0x4000ULL;
+    plat.bar0.table_offset = 0x0U;
+    plat.bar0.pba_offset = 0x2000U;
+    plat.table_va = (volatile uint8_t *)s_mock_rp1_table;
+    plat.table_span = sizeof(s_mock_rp1_table);
+    plat.pba_va = (volatile uint8_t *)s_mock_rp1_pba;
+    plat.pba_span = sizeof(s_mock_rp1_pba);
+    plat.apb_va = (volatile uint8_t *)s_mock_rp1_apb;
+    plat.apb_span = sizeof(s_mock_rp1_apb);
+
+    assert_eq(0, aarch64_pcie_register_rp1_root(&plat, mock_rp1_cfg_read32, mock_rp1_cfg_write32));
+    assert_eq(-EEXIST, aarch64_pcie_register_rp1_root(&plat, mock_rp1_cfg_read32, mock_rp1_cfg_write32));
+
+    const struct pci_backend *be = arch_pci_backend();
+    assert_not_null(be);
+    assert_eq(1U, be->root_count);
+    assert_eq(0U, be->roots[0].domain);
+    assert_eq(1U, be->roots[0].bus);
+
+    /* Matching BDF reads/writes live RP1 config; non-matching slots return 0xFFFFFFFF safely */
+    uint32_t v = 0U;
+    enum pci_error_scope scope = PCI_ERROR_ROOT;
+    assert_eq(0, be->read32(0U, 1U, 0U, 0U, 0x00U, &v, &scope));
+    assert_eq(0x00011de4U, v);
+    assert_eq(0, be->read32(0U, 1U, 1U, 0U, 0x00U, &v, &scope));
+    assert_eq(0xFFFFFFFFU, v);
+    assert_eq(0, be->write32(0U, 1U, 0U, 0U, 0x04U, 0x00000406U, &scope));
+    assert_eq(0x00000406U, s_mock_rp1_cfg[0x04U / 4U]);
+    assert_eq(0, be->write32(0U, 1U, 2U, 0U, 0x04U, 0xDEADBEEFU, &scope));
+    assert_eq(0x00000406U, s_mock_rp1_cfg[0x04U / 4U]);
+
+    /* Resource translation and prepared BAR sizes */
+    uint64_t cpu_pa = 0ULL;
+    assert_eq(0, be->translate_resource(0U, PCI_SPACE_MMIO32, 0xc0410000ULL, 0x4000ULL, &cpu_pa));
+    assert_eq(0x1f00410000ULL, cpu_pa);
+    assert_eq(0, be->translate_resource(0U, PCI_SPACE_MMIO64, 0xc0000000ULL, 0x400000ULL, &cpu_pa));
+    assert_eq(0x1f00000000ULL, cpu_pa);
+
+    struct pci_bdf rp1_bdf = { .domain = 0U, .bus = 1U, .slot = 0U, .fn = 0U };
+    assert_eq(0x4000ULL, be->prepared_bar_size(rp1_bdf, 0U, 0xc0410000ULL));
+    assert_eq(0x400000ULL, be->prepared_bar_size(rp1_bdf, 1U, 0xc0000000ULL));
+
+    /* MMIO mapping for MSI-X table, PBA, and APB */
+    void *va = NULL;
+    assert_eq(0, be->map_mmio(0U, 0x1f00410000ULL, 64ULL, &va));
+    assert_eq((uintptr_t)s_mock_rp1_table, (uintptr_t)va);
+    assert_eq(0, be->map_mmio(0U, 0x1f00412000ULL, 8ULL, &va));
+    assert_eq((uintptr_t)s_mock_rp1_pba, (uintptr_t)va);
+    assert_eq(0, be->map_mmio(0U, 0x1f00108000ULL, 64ULL, &va));
+    assert_eq((uintptr_t)s_mock_rp1_apb, (uintptr_t)va);
+    assert_eq(-ENOENT, be->map_mmio(0U, 0x1f00500000ULL, 64ULL, &va));
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64_pcie_ecam");
@@ -1031,6 +1139,7 @@ int main(void)
     run_isolated(case_gicv2m_msi_supported_and_clamping);
     run_isolated(case_gicv2m_msi_alloc_pow2_skip_static_and_rollback);
     run_isolated(case_gicv2m_msi_bind_dispatch_unbind);
+    run_isolated(case_bcm2712_rp1_pci_root_backend);
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

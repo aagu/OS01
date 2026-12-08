@@ -2,6 +2,7 @@
 #include <arch/pci.h>
 #include <bus/pci/pci.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/boot_mmio.h>
 #include <arch/aarch64/page_table.h>
@@ -26,6 +27,11 @@ extern bool dtb_is_qemu_virt(void) __attribute__((weak));
 static struct aarch64_pcie_root_desc s_ready_roots[AARCH64_PCIE_MAX_ROOTS];
 static struct pci_root s_pci_roots[AARCH64_PCIE_MAX_ROOTS];
 static uint32_t s_ready_root_count = 0U;
+
+static const struct aarch64_rp1_irq_platform *s_rp1_plat = NULL;
+static aarch64_rp1_cfg_read32_fn s_rp1_cfg_read32 = NULL;
+static aarch64_rp1_cfg_write32_fn s_rp1_cfg_write32 = NULL;
+static uint16_t s_rp1_domain = 0U;
 
 static bool s_pci_allowlist_active = false;
 static uint32_t s_pci_allowlist_count = 0U;
@@ -141,6 +147,22 @@ static int aarch64_pci_read32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_
         return 0;
     }
 
+    if (r->kind == AARCH64_PCIE_CTRL_BCM2712) {
+        if (!s_rp1_plat || !s_rp1_plat->valid || !s_rp1_cfg_read32) {
+            if (scope) {
+                *scope = PCI_ERROR_ROOT;
+            }
+            return -ENODEV;
+        }
+        if (bus != s_rp1_plat->endpoint.bus ||
+            slot != s_rp1_plat->endpoint.device ||
+            fn != s_rp1_plat->endpoint.function) {
+            *out = 0xFFFFFFFFU;
+            return 0;
+        }
+        return s_rp1_cfg_read32(s_rp1_plat, offset, out);
+    }
+
     uint64_t ecam_off = ((uint64_t)(bus - r->bus_start) << 20)
                       | ((uint64_t)slot << 15)
                       | ((uint64_t)fn << 12)
@@ -169,6 +191,21 @@ static int aarch64_pci_write32(uint16_t domain, uint8_t bus, uint8_t slot, uint8
     }
     if (s_pci_allowlist_active && !pci_bdf_in_allowlist(domain, bus, slot, fn)) {
         return 0;
+    }
+
+    if (r->kind == AARCH64_PCIE_CTRL_BCM2712) {
+        if (!s_rp1_plat || !s_rp1_plat->valid || !s_rp1_cfg_write32) {
+            if (scope) {
+                *scope = PCI_ERROR_ROOT;
+            }
+            return -ENODEV;
+        }
+        if (bus != s_rp1_plat->endpoint.bus ||
+            slot != s_rp1_plat->endpoint.device ||
+            fn != s_rp1_plat->endpoint.function) {
+            return 0;
+        }
+        return s_rp1_cfg_write32(s_rp1_plat, offset, value);
     }
 
     uint64_t ecam_off = ((uint64_t)(bus - r->bus_start) << 20)
@@ -306,6 +343,30 @@ static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len
         *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
         return 0;
     }
+    if (r->kind == AARCH64_PCIE_CTRL_BCM2712 && s_rp1_plat && s_rp1_plat->valid) {
+        uint64_t off = 0ULL;
+        uint64_t table_pa = s_rp1_plat->endpoint.bar0_cpu + s_rp1_plat->bar0.table_offset;
+        if (s_rp1_plat->table_va && s_rp1_plat->table_span > 0U &&
+            pcie_range_contains(table_pa, (uint64_t)s_rp1_plat->table_span,
+                                cpu_phys, length, &off)) {
+            *out_virt = (void *)(uintptr_t)(s_rp1_plat->table_va + off);
+            return 0;
+        }
+        uint64_t pba_pa = s_rp1_plat->endpoint.bar0_cpu + s_rp1_plat->bar0.pba_offset;
+        if (s_rp1_plat->pba_va && s_rp1_plat->pba_span > 0U &&
+            pcie_range_contains(pba_pa, (uint64_t)s_rp1_plat->pba_span,
+                                cpu_phys, length, &off)) {
+            *out_virt = (void *)(uintptr_t)(s_rp1_plat->pba_va + off);
+            return 0;
+        }
+        uint64_t apb_pa = s_rp1_plat->endpoint.bar1_cpu + AARCH64_RP1_APB_OFFSET;
+        if (s_rp1_plat->apb_va && s_rp1_plat->apb_span > 0U &&
+            pcie_range_contains(apb_pa, (uint64_t)s_rp1_plat->apb_span,
+                                cpu_phys, length, &off)) {
+            *out_virt = (void *)(uintptr_t)(s_rp1_plat->apb_va + off);
+            return 0;
+        }
+    }
     return -ENOENT;
 }
 
@@ -345,6 +406,18 @@ static uint64_t aarch64_pci_prepared_bar_size(struct pci_bdf bdf, unsigned int i
         s_bochs_bar0_window.fn == bdf.fn &&
         s_bochs_bar0_window.raw_pci_addr == raw_pci_addr) {
         return s_bochs_bar0_window.bar_size;
+    }
+    if (s_rp1_plat && s_rp1_plat->valid &&
+        bdf.domain == s_rp1_domain &&
+        bdf.bus == s_rp1_plat->endpoint.bus &&
+        bdf.slot == s_rp1_plat->endpoint.device &&
+        bdf.fn == s_rp1_plat->endpoint.function) {
+        if (index == 0U && raw_pci_addr == s_rp1_plat->endpoint.bar0_pci) {
+            return s_rp1_plat->bar0.bar0_size;
+        }
+        if ((index == 1U || index == 2U) && raw_pci_addr == s_rp1_plat->endpoint.bar1_pci) {
+            return 0x400000ULL;
+        }
     }
     return 0ULL;
 }
@@ -623,6 +696,10 @@ bool aarch64_pcie_xhci_bar0_ready(const struct pci_device *pdev)
 int aarch64_pcie_prepare(const struct boot_context *ctx)
 {
     s_ready_root_count = 0U;
+    s_rp1_plat = NULL;
+    s_rp1_cfg_read32 = NULL;
+    s_rp1_cfg_write32 = NULL;
+    s_rp1_domain = 0U;
     s_pci_allowlist_active = false;
     s_pci_allowlist_count = 0U;
     s_xhci_bar0_count = 0U;
@@ -852,6 +929,76 @@ int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
     }
     *out_virt = NULL;
     return aarch64_pci_map_mmio(pdev->domain, cpu_phys, length, out_virt);
+}
+
+int aarch64_pcie_register_rp1_root(const struct aarch64_rp1_irq_platform *p,
+                                   aarch64_rp1_cfg_read32_fn cfg_read32,
+                                   aarch64_rp1_cfg_write32_fn cfg_write32)
+{
+    if (!p || !p->valid || !cfg_read32 || !cfg_write32 ||
+        p->endpoint.outbound_size == 0ULL) {
+        return -EINVAL;
+    }
+    if (s_rp1_plat != NULL) {
+        return -EEXIST;
+    }
+    if (s_ready_root_count >= AARCH64_PCIE_MAX_ROOTS) {
+        return -ENOSPC;
+    }
+
+    uint16_t domain = 0U;
+    while (find_ready_root(domain) != NULL) {
+        if (domain == UINT16_MAX) {
+            return -ENOSPC;
+        }
+        domain++;
+    }
+
+    uint32_t idx = s_ready_root_count;
+    struct aarch64_pcie_root_desc *r = &s_ready_roots[idx];
+    *r = (struct aarch64_pcie_root_desc){0};
+    r->valid = true;
+    r->kind = AARCH64_PCIE_CTRL_BCM2712;
+    r->domain = domain;
+    r->bus_start = p->endpoint.bus;
+    r->bus_end = p->endpoint.bus;
+    r->reg_cpu_base = p->desc.rc_reg_base;
+    r->reg_size = p->desc.rc_reg_size;
+    r->range_count = 2U;
+    r->ranges[0] = (struct aarch64_pcie_range){
+        .space = PCI_SPACE_MMIO32,
+        .prefetchable = false,
+        .mapped = false,
+        .pci_base = p->endpoint.outbound_pci_base,
+        .cpu_base = p->endpoint.outbound_cpu_base,
+        .size = p->endpoint.outbound_size,
+    };
+    r->ranges[1] = (struct aarch64_pcie_range){
+        .space = PCI_SPACE_MMIO64,
+        .prefetchable = false,
+        .mapped = false,
+        .pci_base = p->endpoint.outbound_pci_base,
+        .cpu_base = p->endpoint.outbound_cpu_base,
+        .size = p->endpoint.outbound_size,
+    };
+
+    s_pci_roots[idx].domain = domain;
+    s_pci_roots[idx].bus = p->endpoint.bus;
+    s_ready_root_count++;
+    s_aarch64_pci_backend.root_count = s_ready_root_count;
+
+    s_rp1_plat = p;
+    s_rp1_cfg_read32 = cfg_read32;
+    s_rp1_cfg_write32 = cfg_write32;
+    s_rp1_domain = domain;
+
+    log_info("pcie: ready BCM2712 RP1 root domain=%u bus=%u bdf=%02x:%02x.%u\n",
+             (unsigned int)domain,
+             (unsigned int)p->endpoint.bus,
+             (unsigned int)p->endpoint.bus,
+             (unsigned int)p->endpoint.device,
+             (unsigned int)p->endpoint.function);
+    return 0;
 }
 
 const struct pci_backend *arch_pci_backend(void)

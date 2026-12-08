@@ -94,6 +94,12 @@ int aarch64_rp1_cfg_read16(const struct aarch64_rp1_irq_platform *p,
 int aarch64_rp1_cfg_write16(const struct aarch64_rp1_irq_platform *p,
                             uint16_t off, uint16_t value);
 
+int aarch64_rp1_cfg_read32(const struct aarch64_rp1_irq_platform *p,
+                           uint16_t off, uint32_t *value);
+
+int aarch64_rp1_cfg_write32(const struct aarch64_rp1_irq_platform *p,
+                            uint16_t off, uint32_t value);
+
 int aarch64_rp1_irq_flush(const struct aarch64_rp1_irq_platform *p,
                           uint32_t source);
 
