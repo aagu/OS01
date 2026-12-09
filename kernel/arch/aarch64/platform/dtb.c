@@ -5,6 +5,7 @@
 #include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/rp1_pcie.h>
+#include <arch/aarch64/rp1_eth.h>
 #include <arch/aarch64/device_window.h>
 #include <arch/aarch64/handoff_layout.h>
 #include <arch/cpu.h>
@@ -22,6 +23,7 @@ static struct aarch64_platform_info platform;
 static struct aarch64_pcie_topology s_pcie_topology;
 static struct aarch64_rp1_xhci_desc s_rp1_xhci_desc;
 static struct aarch64_rp1_irq_desc s_rp1_irq_desc;
+static struct aarch64_rp1_eth_desc s_rp1_eth_desc;
 
 const struct aarch64_pcie_topology *aarch64_pcie_topology_get(void)
 {
@@ -36,6 +38,11 @@ const struct aarch64_rp1_xhci_desc *aarch64_rp1_xhci_desc_get(void)
 const struct aarch64_rp1_irq_desc *aarch64_rp1_irq_desc_get(void)
 {
     return &s_rp1_irq_desc;
+}
+
+const struct aarch64_rp1_eth_desc *aarch64_rp1_eth_desc_get(void)
+{
+    return s_rp1_eth_desc.valid ? &s_rp1_eth_desc : NULL;
 }
 
 const struct aarch64_topology *dtb_topology(void) { return &platform.topology; }
@@ -366,6 +373,10 @@ void dtb_init(const struct boot_context *handoff)
                                   &s_rp1_irq_desc) < 0) {
         for (uint32_t i = 0; i < sizeof(s_rp1_irq_desc); ++i)
             ((volatile uint8_t *)&s_rp1_irq_desc)[i] = 0;
+    }
+    if (aarch64_dtb_parse_rp1_eth(b, size, &s_rp1_eth_desc) < 0) {
+        for (uint32_t i = 0; i < sizeof(s_rp1_eth_desc); ++i)
+            ((volatile uint8_t *)&s_rp1_eth_desc)[i] = 0;
     }
     kputs("[dtb] /cpus: ");
     kputu(platform.topology.cpu_count);

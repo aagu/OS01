@@ -32,6 +32,8 @@ int fake_pbuf_free_calls = 0;
  * fake_net_runtime_reset() — only the test that drives the core
  * mailbox actually uses it (test_net_lwip.c). */
 int fake_mailbox_lock_held = 0;
+int fake_netif_link_up_calls = 0;
+int fake_netif_link_down_calls = 0;
 
 err_t ethernet_input(struct pbuf *p, struct netif *netif)
 {
@@ -372,11 +374,77 @@ TEST_FUNC(test_device_unregister_boot)
     assert_eq(-EINVAL, net_device_unregister_boot(&dev1));
 }
 
+
+/* ── Test 5: Link state change propagation and idempotency ─────── */
+TEST_FUNC(test_device_set_link)
+{
+    net_device_init();
+    fake_net_runtime_reset();
+
+    /* NULL device is a safe no-op */
+    net_device_set_link(NULL, true);
+    net_device_set_link(NULL, false);
+    assert_eq(0, fake_netif_link_up_calls);
+    assert_eq(0, fake_netif_link_down_calls);
+
+    struct net_device dev;
+    memset(&dev, 0, sizeof(dev));
+    uint8_t mac[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+    memcpy(dev.mac, mac, 6);
+    dev.ops = &fake_dev0_ops;
+    assert_eq(0, net_device_register(&dev));
+
+    /* Without lwIP adapter attached: updates dev.link_up safely */
+    assert_eq(NULL, dev.adapter);
+    net_device_set_link(&dev, false);
+    assert_false(dev.link_up);
+    net_device_set_link(&dev, true);
+    assert_true(dev.link_up);
+    assert_eq(0, fake_netif_link_up_calls);
+    assert_eq(0, fake_netif_link_down_calls);
+
+    /* With lwIP adapter attached: up -> up (idempotent) -> down -> down -> up */
+    struct netif mock_nif;
+    memset(&mock_nif, 0, sizeof(mock_nif));
+    __atomic_store_n(&dev.adapter, &mock_nif, __ATOMIC_RELEASE);
+
+    net_device_set_link(&dev, true);
+    assert_true(dev.link_up);
+    assert_true(netif_is_link_up(&mock_nif) != 0);
+    assert_eq(1, fake_netif_link_up_calls);
+    assert_eq(0, fake_netif_link_down_calls);
+
+    /* Idempotent up */
+    net_device_set_link(&dev, true);
+    assert_eq(1, fake_netif_link_up_calls);
+    assert_eq(0, fake_netif_link_down_calls);
+
+    /* Transition to down */
+    net_device_set_link(&dev, false);
+    assert_false(dev.link_up);
+    assert_true(netif_is_link_up(&mock_nif) == 0);
+    assert_eq(1, fake_netif_link_up_calls);
+    assert_eq(1, fake_netif_link_down_calls);
+
+    /* Idempotent down */
+    net_device_set_link(&dev, false);
+    assert_eq(1, fake_netif_link_up_calls);
+    assert_eq(1, fake_netif_link_down_calls);
+
+    /* Transition back to up */
+    net_device_set_link(&dev, true);
+    assert_true(dev.link_up);
+    assert_true(netif_is_link_up(&mock_nif) != 0);
+    assert_eq(2, fake_netif_link_up_calls);
+    assert_eq(1, fake_netif_link_down_calls);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_device_registration_validation),
     TEST_ENTRY(test_per_device_dispatch),
     TEST_ENTRY(test_pbuf_ownership),
     TEST_ENTRY(test_device_unregister_boot),
+    TEST_ENTRY(test_device_set_link),
 TEST_LIST_END
 
 int main(void)

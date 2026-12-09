@@ -173,3 +173,18 @@ $(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances
 .PHONY: test-virtio
 test-virtio: $(TEST_BLD)/test_virtio_net_instances.elf
 	$<
+
+# Cadence GEM (MACB) arch-neutral Ethernet driver host test
+CADENCE_GEM_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -include $(TEST_MOCK)/arch9/cadence_gem_runtime.h -DOS01_HOST_TEST
+
+$(TEST_BLD)/cadence_gem_production.o: $(TESTS_DIR)/kernel/driver/cadence_gem.c $(TEST_MOCK)/arch9/cadence_gem_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CADENCE_GEM_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_cadence-gem = $(CADENCE_GEM_HOST_CFLAGS)
+LINK_GROUP_cadence-gem := $(TEST_BLD)/cadence_gem_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
+
+.PHONY: test-cadence-gem
+test-cadence-gem: $(TEST_BLD)/test_cadence_gem.elf
+	$<

@@ -455,9 +455,103 @@ static void test_firmware_owner_and_rollbacks(void)
     assert_true(gic_get_handler(intid_q, NULL) != NULL);
 }
 
+
+static unsigned g_cb6_calls;
+
+static void cb_eth6(void *arg)
+{
+    (void)arg;
+    g_cb6_calls++;
+    if (g_order_len < 16u)
+        g_order_seq[g_order_len++] = 1u;
+}
+
+static void test_release_and_coexistence(void)
+{
+    struct rp1_irq *irq6 = NULL, *irq31 = NULL, *irq6_reused = NULL;
+
+    /* 1. Invalid release arguments rejected */
+    reset_env();
+    g_cb6_calls = 0;
+    assert_eq(-EINVAL, rp1_irq_release(NULL, true));
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6));
+    /* Cannot release an uncommitted (PREPARING) slot */
+    assert_eq(-EINVAL, rp1_irq_release(irq6, true));
+    assert_eq(0, rp1_irq_commit(irq6));
+
+    /* 2. Normal prepare -> commit -> release(true) recycles slot for reuse */
+    uint32_t intid6 = rp1_irq_intid(irq6);
+    assert_eq(0, rp1_irq_release(irq6, true));
+    assert_true(gic_get_handler(intid6, NULL) == NULL);
+    /* Double release rejected */
+    assert_eq(-EINVAL, rp1_irq_release(irq6, true));
+    /* Same source can be prepared and committed again */
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6_reused));
+    assert_eq(0, rp1_irq_commit(irq6_reused));
+    dispatch_intid(rp1_irq_intid(irq6_reused));
+    assert_eq(1u, g_cb6_calls);
+
+    /* 3. release(false) forces quarantine and returns -EIO */
+    reset_env();
+    g_cb6_calls = 0;
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6));
+    assert_eq(0, rp1_irq_commit(irq6));
+    intid6 = rp1_irq_intid(irq6);
+    assert_eq(-EIO, rp1_irq_release(irq6, false));
+    /* Quarantined slot cannot be reused and callback is blocked */
+    assert_eq(-EBUSY, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6_reused));
+    dispatch_intid(intid6);
+    assert_eq(0u, g_cb6_calls);
+
+    /* 4. Lingering GIC active=1 during release(true) forces quarantine (-EIO) */
+    reset_env();
+    g_cb6_calls = 0;
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6));
+    assert_eq(0, rp1_irq_commit(irq6));
+    intid6 = rp1_irq_intid(irq6);
+    g_gicd[(0x300u + (intid6 / 32u) * 4u) / 4u] |= (1u << (intid6 % 32u));
+    assert_eq(-EIO, rp1_irq_release(irq6, true));
+    assert_eq(-EBUSY, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6_reused));
+
+    /* 5. Lingering GIC pending=1 during release(true) forces quarantine (-EIO) */
+    reset_env();
+    g_cb6_calls = 0;
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6));
+    assert_eq(0, rp1_irq_commit(irq6));
+    intid6 = rp1_irq_intid(irq6);
+    g_gicd[(0x200u + (intid6 / 32u) * 4u) / 4u] |= (1u << (intid6 % 32u));
+    assert_eq(-EIO, rp1_irq_release(irq6, true));
+    assert_eq(-EBUSY, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6_reused));
+
+    /* 6. Dual-slot coexistence (xHCI source 31 + eth source 6):
+     * releasing eth keeps xHCI COMMITTED, MSI-X Enable=1, and xHCI dispatch intact */
+    reset_env();
+    g_cb6_calls = 0;
+    assert_eq(0, rp1_irq_prepare(31u, RP1_IRQ_EDGE_RISING, cb_usb31, NULL, &irq31));
+    assert_eq(0, rp1_irq_commit(irq31));
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6));
+    assert_eq(0, rp1_irq_commit(irq6));
+    uint32_t intid31 = rp1_irq_intid(irq31);
+
+    assert_eq(0, rp1_irq_release(irq6, true));
+    /* Global MSI-X Enable bit must stay 1 */
+    assert_true(((g_rc_regs[0x8050u / 4u] >> 16) & 0x8000u) != 0u);
+    /* xHCI slot still dispatches */
+    dispatch_intid(intid31);
+    assert_eq(1u, g_cb31_calls);
+
+    /* Re-prepare eth and abort while xHCI is committed; xHCI remains intact */
+    assert_eq(0, rp1_irq_prepare(6u, RP1_IRQ_LEVEL_HIGH, cb_eth6, NULL, &irq6));
+    assert_eq(0, rp1_irq_abort(irq6, true));
+    assert_true(((g_rc_regs[0x8050u / 4u] >> 16) & 0x8000u) != 0u);
+    dispatch_intid(intid31);
+    assert_eq(2u, g_cb31_calls);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_two_sources_and_dispatch_order),
     TEST_ENTRY(test_firmware_owner_and_rollbacks),
+    TEST_ENTRY(test_release_and_coexistence),
 TEST_LIST_END
 
 int main(void)

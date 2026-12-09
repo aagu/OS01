@@ -79,6 +79,11 @@ int aarch64_dtb_parse_rp1_irq(const void *b, uint32_t s, uint64_t g, uint64_t c,
     (void)b; (void)s; (void)g; (void)c; (void)out;
     return -1;
 }
+int aarch64_dtb_parse_rp1_eth(const void *b, uint32_t s, void *out)
+{
+    (void)b; (void)s; (void)out;
+    return -1;
+}
 
 int aarch64_acpi_measure_handoff(uint64_t rsdp_phys, uint32_t *total_bytes_out,
                                  uint32_t *pages_out,

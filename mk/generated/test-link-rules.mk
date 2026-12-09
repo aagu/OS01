@@ -84,6 +84,12 @@ $(TEST_BLD)/test_aarch64_rp1_console.o: $(TEST_CASES)/test_aarch64_rp1_console.c
 $(TEST_BLD)/test_aarch64_rp1_console.elf: $(TEST_BLD)/test_aarch64_rp1_console.o $(LINK_GROUP_rp1-console)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-console) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_rp1_eth.o: $(TEST_CASES)/test_aarch64_rp1_eth.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-eth)),$(LINK_CFLAGS_rp1-eth),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_rp1_eth.elf: $(TEST_BLD)/test_aarch64_rp1_eth.o $(LINK_GROUP_rp1-eth)
+	$(HOST_CC) $(LINK_LDFLAGS_rp1-eth) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_rp1_irq.o: $(TEST_CASES)/test_aarch64_rp1_irq.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-irq)),$(LINK_CFLAGS_rp1-irq),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -149,6 +155,12 @@ $(TEST_BLD)/test_boot_ext_tlv.o: $(TEST_CASES)/test_boot_ext_tlv.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-ext-tlv)),$(LINK_CFLAGS_boot-ext-tlv),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_ext_tlv.elf: $(TEST_BLD)/test_boot_ext_tlv.o $(LINK_GROUP_boot-ext-tlv)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-ext-tlv) -o $@ $^
+
+$(TEST_BLD)/test_cadence_gem.o: $(TEST_CASES)/test_cadence_gem.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cadence-gem)),$(LINK_CFLAGS_cadence-gem),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_cadence_gem.elf: $(TEST_BLD)/test_cadence_gem.o $(LINK_GROUP_cadence-gem)
+	$(HOST_CC) $(LINK_LDFLAGS_cadence-gem) -o $@ $^
 
 $(TEST_BLD)/test_cpu_features.o: $(TEST_CASES)/test_cpu_features.c
 	@mkdir -p $(TEST_BLD)

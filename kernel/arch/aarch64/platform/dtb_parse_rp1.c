@@ -1,6 +1,7 @@
 /* kernel/arch/aarch64/platform/dtb_parse_rp1.c — Bounded FDT v17 parser for RPi5 RP1 xHCI & IRQ */
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/rp1_pcie.h>
+#include <arch/aarch64/rp1_eth.h>
 #include <arch/aarch64/fdt_address.h>
 #include <errno.h>
 #include <stddef.h>
@@ -711,6 +712,439 @@ int aarch64_dtb_parse_rp1_irq(const void *blob, uint32_t size,
     out->uart_valid = sel_uart_valid;
     out->uart_source = sel_uart_source;
     out->uart_offset = sel_uart_offset;
+    out->valid = true;
+    return 0;
+
+invalid:
+    memset(out, 0, sizeof(*out));
+    return -EINVAL;
+}
+
+/* ── Independent RP1 Cadence GEM / MACB Ethernet DTB parser ──────────── */
+#define ETH_MAX_PHY_CANDS 8U
+
+struct eth_fdt_frame {
+    uint64_t bus_cpu_base;
+    uint32_t reg_off, reg_len;
+    uint32_t intr_off, intr_len;
+    uint32_t phandle;
+    uint32_t eff_intr_parent;
+    uint32_t phy_handle;
+    uint8_t  addr_cells;
+    uint8_t  size_cells;
+    uint8_t  phy_mode;
+    uint8_t  local_mac[6];
+    uint8_t  fallback_mac[6];
+    uint16_t flags;
+};
+
+#define ETH_F_STATUS_SEEN     (1U << 0)
+#define ETH_F_STATUS_OK       (1U << 1)
+#define ETH_F_HAS_REG         (1U << 2)
+#define ETH_F_HAS_RANGES      (1U << 3)
+#define ETH_F_HAS_BUS_OFF     (1U << 4)
+#define ETH_F_IS_PCIE         (1U << 5)
+#define ETH_F_IS_RP1          (1U << 6)
+#define ETH_F_IS_ETH          (1U << 7)
+#define ETH_F_IS_MDIO         (1U << 8)
+#define ETH_F_IS_PHY_CAND     (1U << 9)
+#define ETH_F_HAS_INTR        (1U << 10)
+#define ETH_F_HAS_PHY_HANDLE  (1U << 11)
+#define ETH_F_HAS_LOCAL_MAC   (1U << 12)
+#define ETH_F_HAS_FALLBACK_MAC (1U << 13)
+#define ETH_F_HAS_PHY_MODE    (1U << 14)
+
+struct eth_phy_cand {
+    bool     valid;
+    uint32_t phandle;
+    uint8_t  addr;
+};
+
+static struct {
+    struct eth_fdt_frame stack[MAX_DEPTH];
+    struct eth_phy_cand  phys[ETH_MAX_PHY_CANDS];
+} s_eth_parse_scratch;
+
+static bool rp1_mac_valid(const uint8_t mac[6])
+{
+    bool all_zero = true;
+    bool all_ff = true;
+    for (uint32_t i = 0U; i < 6U; i++) {
+        if (mac[i] != 0x00U)
+            all_zero = false;
+        if (mac[i] != 0xFFU)
+            all_ff = false;
+    }
+    if (all_zero || all_ff)
+        return false;
+    if ((mac[0] & 0x01U) != 0U)
+        return false; /* multicast */
+    return true;
+}
+
+static uint8_t rp1_parse_phy_mode(const uint8_t *pval, uint32_t plen)
+{
+    if (plen == 0U || pval[plen - 1U] != '\0')
+        return AARCH64_RP1_PHY_MODE_UNKNOWN;
+    const char *s = (const char *)pval;
+    if (rp1_str_eq(s, "rgmii-id"))
+        return AARCH64_RP1_PHY_MODE_RGMII_ID;
+    if (rp1_str_eq(s, "rgmii"))
+        return AARCH64_RP1_PHY_MODE_RGMII;
+    if (rp1_str_eq(s, "rgmii-rxid"))
+        return AARCH64_RP1_PHY_MODE_RGMII_RXID;
+    if (rp1_str_eq(s, "rgmii-txid"))
+        return AARCH64_RP1_PHY_MODE_RGMII_TXID;
+    return AARCH64_RP1_PHY_MODE_UNKNOWN;
+}
+
+static bool rp1_name_starts_with(const char *name, const char *prefix)
+{
+    while (*prefix) {
+        if (*name != *prefix)
+            return false;
+        name++;
+        prefix++;
+    }
+    return true;
+}
+
+int aarch64_dtb_parse_rp1_eth(const void *blob, uint32_t size,
+                              struct aarch64_rp1_eth_desc *out)
+{
+    if (!out)
+        return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    if (!blob || size < 40U)
+        return -EINVAL;
+
+    const uint8_t *b = (const uint8_t *)blob;
+    if (aarch64_fdt_be32(b + 0U) != FDT_MAGIC)
+        return -EINVAL;
+    uint32_t totalsize = aarch64_fdt_be32(b + 4U);
+    uint32_t off_struct = aarch64_fdt_be32(b + 8U);
+    uint32_t off_strings = aarch64_fdt_be32(b + 12U);
+    uint32_t sz_strings = aarch64_fdt_be32(b + 32U);
+    uint32_t sz_struct = aarch64_fdt_be32(b + 36U);
+    if (totalsize > size || totalsize < 40U ||
+        off_struct > totalsize || sz_struct > totalsize - off_struct ||
+        off_strings > totalsize || sz_strings > totalsize - off_strings) {
+        return -EINVAL;
+    }
+
+    memset(&s_eth_parse_scratch, 0, sizeof(s_eth_parse_scratch));
+    struct eth_fdt_frame *stack = s_eth_parse_scratch.stack;
+    struct eth_phy_cand *phys = s_eth_parse_scratch.phys;
+
+    int depth = -1;
+    bool board_ok = false;
+    bool saw_bcm_pcie = false;
+    uint64_t rc_reg_base = 0ULL, rc_reg_size = 0ULL;
+    uint64_t rp1_child_base = 0ULL;
+    bool has_rp1_child_base = false;
+    uint32_t rp1_phandle = 0U;
+
+    uint32_t eth_count = 0U;
+    uint32_t sel_phy_handle = 0U;
+    bool sel_has_phy_handle = false;
+    uint32_t phy_count = 0U;
+    bool in_sel_eth_subtree = false;
+    int sel_eth_depth = -1;
+
+    uint32_t pos = off_struct;
+    uint32_t end = off_struct + sz_struct;
+    while (pos + 4U <= end) {
+        uint32_t tok = aarch64_fdt_be32(b + pos);
+        pos += 4U;
+        if (tok == FDT_NOP)
+            continue;
+        if (tok == FDT_END)
+            break;
+        if (tok == FDT_BEGIN_NODE) {
+            const char *name = (const char *)(b + pos);
+            uint32_t nlen = 0U;
+            while (pos + nlen < end && name[nlen] != '\0')
+                nlen++;
+            if (pos + nlen >= end)
+                goto invalid;
+            pos += ((nlen + 1U) + 3U) & ~3U;
+
+            depth++;
+            if (depth >= (int)MAX_DEPTH)
+                goto invalid;
+            struct eth_fdt_frame *cur = &stack[depth];
+            memset(cur, 0, sizeof(*cur));
+            cur->addr_cells = 2U;
+            cur->size_cells = 1U;
+            if (depth > 0) {
+                cur->eff_intr_parent = stack[depth - 1].eff_intr_parent;
+                if (rp1_name_starts_with(name, "rp1") &&
+                    (stack[depth - 1].flags & ETH_F_IS_PCIE) != 0U) {
+                    cur->flags |= ETH_F_IS_RP1;
+                }
+                if ((stack[depth - 1].flags & ETH_F_IS_ETH) != 0U) {
+                    if (rp1_name_starts_with(name, "mdio")) {
+                        cur->flags |= ETH_F_IS_MDIO;
+                    } else if (rp1_name_starts_with(name, "ethernet-phy")) {
+                        cur->flags |= ETH_F_IS_PHY_CAND;
+                    }
+                } else if ((stack[depth - 1].flags & ETH_F_IS_MDIO) != 0U) {
+                    if (rp1_name_starts_with(name, "ethernet-phy")) {
+                        cur->flags |= ETH_F_IS_PHY_CAND;
+                    }
+                }
+            }
+            continue;
+        }
+        if (tok == FDT_END_NODE) {
+            if (depth < 0)
+                goto invalid;
+            struct eth_fdt_frame *cur = &stack[depth];
+            bool enabled = ((cur->flags & ETH_F_STATUS_SEEN) == 0U) ||
+                           ((cur->flags & ETH_F_STATUS_OK) != 0U);
+
+            if (depth == 0 && !board_ok) {
+                memset(out, 0, sizeof(*out));
+                return -ENODEV;
+            }
+
+            if ((cur->flags & ETH_F_IS_PCIE) != 0U && enabled) {
+                if ((cur->flags & ETH_F_HAS_REG) == 0U || depth == 0)
+                    goto invalid;
+                uint32_t pac = stack[depth - 1].addr_cells;
+                uint32_t psc = stack[depth - 1].size_cells;
+                if (cur->reg_len < (pac + psc) * 4U)
+                    goto invalid;
+                uint64_t rbase = 0ULL, rsize = 0ULL;
+                if (!rp1_read_cells(b + cur->reg_off, pac, &rbase) ||
+                    !rp1_read_cells(b + cur->reg_off + pac * 4U, psc, &rsize) ||
+                    rsize == 0ULL) {
+                    goto invalid;
+                }
+                for (int d = depth - 1; d >= 0; d--) {
+                    if ((stack[d].flags & ETH_F_HAS_BUS_OFF) != 0U)
+                        rbase += stack[d].bus_cpu_base;
+                }
+                if (saw_bcm_pcie)
+                    goto invalid;
+                saw_bcm_pcie = true;
+                rc_reg_base = rbase;
+                rc_reg_size = rsize;
+            } else if ((cur->flags & ETH_F_IS_RP1) != 0U && enabled) {
+                if ((cur->flags & ETH_F_HAS_RANGES) == 0U || depth == 0)
+                    goto invalid;
+                if (cur->phandle != 0U)
+                    rp1_phandle = cur->phandle;
+            } else if ((cur->flags & ETH_F_IS_PHY_CAND) != 0U && enabled &&
+                       in_sel_eth_subtree && depth > sel_eth_depth) {
+                if ((cur->flags & ETH_F_HAS_REG) != 0U && depth > 0) {
+                    uint32_t pac = stack[depth - 1].addr_cells;
+                    uint32_t psc = stack[depth - 1].size_cells;
+                    if (pac == 1U && psc == 0U && cur->reg_len == 4U) {
+                        uint32_t paddr = aarch64_fdt_be32(b + cur->reg_off);
+                        if (paddr <= 31U && phy_count < ETH_MAX_PHY_CANDS) {
+                            phys[phy_count++] = (struct eth_phy_cand){
+                                .valid = true,
+                                .phandle = cur->phandle,
+                                .addr = (uint8_t)paddr,
+                            };
+                        }
+                    }
+                }
+            } else if ((cur->flags & ETH_F_IS_ETH) != 0U) {
+                if (in_sel_eth_subtree && depth == sel_eth_depth) {
+                    in_sel_eth_subtree = false;
+                    if (!enabled && eth_count == 0U)
+                        phy_count = 0U;
+                }
+                if (enabled && depth > 0 && (stack[depth - 1].flags & ETH_F_IS_RP1) != 0U) {
+                    if ((cur->flags & ETH_F_HAS_REG) == 0U || !has_rp1_child_base)
+                        goto invalid;
+                    uint32_t pac = stack[depth - 1].addr_cells;
+                    uint32_t psc = stack[depth - 1].size_cells;
+                    if (cur->reg_len < (pac + psc) * 4U)
+                        goto invalid;
+                    uint64_t base = 0ULL, rsz = 0ULL;
+                    if (!rp1_read_cells(b + cur->reg_off, pac, &base) ||
+                        !rp1_read_cells(b + cur->reg_off + pac * 4U, psc, &rsz) ||
+                        rsz < AARCH64_RP1_ETH_MMIO_MIN_SIZE || base < rp1_child_base) {
+                        goto invalid;
+                    }
+                    uint64_t off = base - rp1_child_base;
+                    if (off > AARCH64_RP1_ETH_BAR1_LIMIT ||
+                        rsz > AARCH64_RP1_ETH_BAR1_LIMIT - off) {
+                        goto invalid;
+                    }
+                    eth_count++;
+                    if (eth_count > 1U)
+                        goto invalid;
+
+                    out->eth_offset = off;
+                    out->eth_size = rsz;
+
+                    /* Interrupts: 2-cell <source flags> with eff_intr_parent == rp1_phandle */
+                    out->irq_valid = false;
+                    if ((cur->flags & ETH_F_HAS_INTR) != 0U && cur->intr_len == 8U) {
+                        uint32_t src = aarch64_fdt_be32(b + cur->intr_off);
+                        uint32_t flg = aarch64_fdt_be32(b + cur->intr_off + 4U);
+                        uint32_t rp1_ph = stack[depth - 1].phandle;
+                        if (rp1_ph != 0U && cur->eff_intr_parent == rp1_ph &&
+                            src < AARCH64_RP1_NUM_IRQS && flg == 4U) {
+                            out->irq_valid = true;
+                            out->irq_source = src;
+                            out->irq_flags = flg;
+                        }
+                    }
+
+                    /* MAC: local-mac-address preferred, fallback mac-address */
+                    out->has_mac = false;
+                    if ((cur->flags & ETH_F_HAS_LOCAL_MAC) != 0U &&
+                        rp1_mac_valid(cur->local_mac)) {
+                        memcpy(out->mac, cur->local_mac, 6U);
+                        out->has_mac = true;
+                    } else if ((cur->flags & ETH_F_HAS_FALLBACK_MAC) != 0U &&
+                               rp1_mac_valid(cur->fallback_mac)) {
+                        memcpy(out->mac, cur->fallback_mac, 6U);
+                        out->has_mac = true;
+                    }
+
+                    /* phy-mode: default RGMII_ID if omitted */
+                    out->phy_mode = ((cur->flags & ETH_F_HAS_PHY_MODE) != 0U)
+                                        ? cur->phy_mode
+                                        : AARCH64_RP1_PHY_MODE_RGMII_ID;
+
+                    sel_has_phy_handle = (cur->flags & ETH_F_HAS_PHY_HANDLE) != 0U;
+                    sel_phy_handle = cur->phy_handle;
+                }
+            }
+            depth--;
+            continue;
+        }
+        if (tok == FDT_PROP) {
+            if (pos + 8U > end || depth < 0)
+                goto invalid;
+            uint32_t plen = aarch64_fdt_be32(b + pos);
+            uint32_t soff = aarch64_fdt_be32(b + pos + 4U);
+            pos += 8U;
+            if (soff >= sz_strings || pos + plen > end)
+                goto invalid;
+            const char *pname = (const char *)(b + off_strings + soff);
+            const uint8_t *pval = b + pos;
+            pos += (plen + 3U) & ~3U;
+
+            struct eth_fdt_frame *cur = &stack[depth];
+            if (rp1_str_eq(pname, "#address-cells") && plen == 4U) {
+                cur->addr_cells = (uint8_t)aarch64_fdt_be32(pval);
+            } else if (rp1_str_eq(pname, "#size-cells") && plen == 4U) {
+                cur->size_cells = (uint8_t)aarch64_fdt_be32(pval);
+            } else if ((rp1_str_eq(pname, "phandle") || rp1_str_eq(pname, "linux,phandle")) &&
+                       plen == 4U) {
+                cur->phandle = aarch64_fdt_be32(pval);
+                if ((cur->flags & ETH_F_IS_RP1) != 0U && cur->phandle != 0U)
+                    rp1_phandle = cur->phandle;
+            } else if (rp1_str_eq(pname, "interrupt-parent") && plen == 4U) {
+                cur->eff_intr_parent = aarch64_fdt_be32(pval);
+            } else if (rp1_str_eq(pname, "compatible")) {
+                if (depth == 0 && rp1_compat_has(pval, plen, "raspberrypi,5-model-b"))
+                    board_ok = true;
+                if (rp1_compat_has(pval, plen, "brcm,bcm2712-pcie"))
+                    cur->flags |= ETH_F_IS_PCIE;
+                if (depth > 0 && (stack[depth - 1].flags & ETH_F_IS_RP1) != 0U &&
+                    (rp1_compat_has(pval, plen, "raspberrypi,rp1-gem") ||
+                     rp1_compat_has(pval, plen, "cdns,macb"))) {
+                    cur->flags |= ETH_F_IS_ETH;
+                    if (eth_count == 0U && !in_sel_eth_subtree) {
+                        in_sel_eth_subtree = true;
+                        sel_eth_depth = depth;
+                    }
+                }
+            } else if (rp1_str_eq(pname, "status") && plen > 0U) {
+                cur->flags |= ETH_F_STATUS_SEEN;
+                if (rp1_str_eq((const char *)pval, "okay") ||
+                    rp1_str_eq((const char *)pval, "ok")) {
+                    cur->flags |= ETH_F_STATUS_OK;
+                }
+            } else if (rp1_str_eq(pname, "reg")) {
+                cur->flags |= ETH_F_HAS_REG;
+                cur->reg_off = (uint32_t)(pval - b);
+                cur->reg_len = plen;
+            } else if (rp1_str_eq(pname, "interrupts")) {
+                cur->flags |= ETH_F_HAS_INTR;
+                cur->intr_off = (uint32_t)(pval - b);
+                cur->intr_len = plen;
+            } else if (rp1_str_eq(pname, "local-mac-address") && plen == 6U) {
+                memcpy(cur->local_mac, pval, 6U);
+                cur->flags |= ETH_F_HAS_LOCAL_MAC;
+            } else if (rp1_str_eq(pname, "mac-address") && plen == 6U) {
+                memcpy(cur->fallback_mac, pval, 6U);
+                cur->flags |= ETH_F_HAS_FALLBACK_MAC;
+            } else if (rp1_str_eq(pname, "phy-mode")) {
+                cur->phy_mode = rp1_parse_phy_mode(pval, plen);
+                cur->flags |= ETH_F_HAS_PHY_MODE;
+            } else if (rp1_str_eq(pname, "phy-handle") && plen == 4U) {
+                cur->phy_handle = aarch64_fdt_be32(pval);
+                cur->flags |= ETH_F_HAS_PHY_HANDLE;
+            } else if (rp1_str_eq(pname, "ranges")) {
+                cur->flags |= ETH_F_HAS_RANGES;
+                if ((cur->flags & ETH_F_IS_RP1) != 0U && depth > 0) {
+                    uint32_t cac = cur->addr_cells;
+                    uint32_t pac = stack[depth - 1].addr_cells;
+                    uint32_t csc = cur->size_cells;
+                    uint32_t entry_cells = cac + pac + csc;
+                    if (pac != 3U || plen == 0U || (plen % (entry_cells * 4U)) != 0U)
+                        goto invalid;
+                    uint32_t phys_hi = aarch64_fdt_be32(pval + cac * 4U);
+                    uint32_t space = (phys_hi >> 24) & 0x3U;
+                    if (space != 2U && space != 3U)
+                        goto invalid;
+                    uint64_t cbase = 0ULL;
+                    if (!rp1_read_cells(pval, cac, &cbase))
+                        goto invalid;
+                    rp1_child_base = cbase;
+                    has_rp1_child_base = true;
+                } else if (depth > 0 && (cur->flags & ETH_F_IS_PCIE) == 0U) {
+                    uint32_t cac = cur->addr_cells;
+                    uint32_t pac = stack[depth - 1].addr_cells;
+                    uint32_t csc = cur->size_cells;
+                    if (plen >= (cac + pac + csc) * 4U) {
+                        uint64_t c = 0ULL, p = 0ULL;
+                        if (rp1_read_cells(pval, cac, &c) &&
+                            rp1_read_cells(pval + cac * 4U, pac, &p) && p >= c) {
+                            cur->flags |= ETH_F_HAS_BUS_OFF;
+                            cur->bus_cpu_base = p - c;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        goto invalid;
+    }
+
+    if (!board_ok || !saw_bcm_pcie || eth_count == 0U) {
+        memset(out, 0, sizeof(*out));
+        return -ENODEV;
+    }
+
+    /* Resolve PHY address from phy-handle or single candidate fallback */
+    out->has_phy_addr = false;
+    if (sel_has_phy_handle && sel_phy_handle != 0U) {
+        for (uint32_t i = 0U; i < phy_count; i++) {
+            if (phys[i].valid && phys[i].phandle == sel_phy_handle) {
+                out->has_phy_addr = true;
+                out->phy_addr = phys[i].addr;
+                break;
+            }
+        }
+    } else if (!sel_has_phy_handle && phy_count == 1U && phys[0].valid) {
+        out->has_phy_addr = true;
+        out->phy_addr = phys[0].addr;
+    }
+
+    (void)rp1_phandle;
+    out->rc_reg_base = rc_reg_base;
+    out->rc_reg_size = rc_reg_size;
+    out->rp1_child_base = rp1_child_base;
     out->valid = true;
     return 0;
 

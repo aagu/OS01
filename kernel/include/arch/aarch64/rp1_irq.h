@@ -21,6 +21,8 @@ int rp1_irq_commit(struct rp1_irq *irq);
 
 int rp1_irq_abort(struct rp1_irq *irq, bool device_mask_verified);
 
+int rp1_irq_release(struct rp1_irq *irq, bool device_mask_verified);
+
 uint32_t rp1_irq_intid(const struct rp1_irq *irq);
 
 #endif /* ARCH_AARCH64_RP1_IRQ_H */

@@ -2593,6 +2593,30 @@
       }
     },
     {
+      "id": "net.driver.cadence_gem",
+      "owner": "host",
+      "component": "net",
+      "behavior": "cadence_gem",
+      "trigger": "host runner invokes test_cadence_gem.elf",
+      "assertions": [
+        "Cadence GEM probe, MACB/MDIO/BCM54213PE PHY autonegotiation, 64-byte cache-line isolated RX/TX ring protocol, interrupt/poll modes, and safe stop quiescence pass all assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_cadence_gem"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_cadence_gem.c",
+        "selector": "test_cadence_gem",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Covers arch-neutral Cadence GEM (MACB) NIC driver and BCM54213PE PHY state machine"
+      }
+    },
+    {
       "id": "net.net.lwip",
       "owner": "host",
       "component": "net",
@@ -5400,6 +5424,31 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying RPi5 RP1 xHCI DT discovery and WoR PCIe resource decoding"
+      }
+    },
+    {
+      "id": "drivers.net.aarch64.rp1_eth",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "rp1_eth_glue",
+      "trigger": "host runner invokes test_aarch64_rp1_eth.elf",
+      "assertions": [
+        "aarch64_rp1_eth_prepare silently skips non-RPi5 platforms and degrades cleanly on BAR1/MMIO failures",
+        "UDM platform_driver(os01,rp1-eth) forwards DTB MAC/PHY/IRQ/cache-line parameters to cadence_gem_probe with paired local IRQ masking"
+      ],
+      "failure_modes": [
+        "RP1 Ethernet prepare, UDM bind, DMA bounds, or local IRQ restore mismatch in test_aarch64_rp1_eth"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_rp1_eth.c",
+        "selector": "test_aarch64_rp1_eth",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Covers AArch64 RP1 Ethernet early MMIO prepare, UDM platform_driver bind, DMA window enforcement, and paired local IRQ masking around rp1_irq"
       }
     },
     {

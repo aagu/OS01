@@ -431,6 +431,19 @@ bool bcm2712_mip_pending(const struct bcm2712_mip_route *route)
     return st.pending;
 }
 
+bool bcm2712_mip_is_quiescent(const struct bcm2712_mip_route *route)
+{
+    if (!route || !route->valid)
+        return false;
+    struct gic_dev *dev = gic_dev_current();
+    if (!dev || !dev->gicd)
+        return false;
+    struct gic_spi_state st;
+    if (gic_spi_get_state(dev, route->intid, &st) != 0)
+        return false;
+    return !st.pending && !st.active;
+}
+
 int bcm2712_mip_clear_probe(struct bcm2712_mip_route *route)
 {
     if (!route || !route->valid || !route->plat)
@@ -441,7 +454,7 @@ int bcm2712_mip_clear_probe(struct bcm2712_mip_route *route)
 
     gic_clear_pending(dev, route->intid);
     struct gic_spi_state st;
-    if (gic_spi_get_state(dev, route->intid, &st) != 0 || st.pending) {
+    if (gic_spi_get_state(dev, route->intid, &st) != 0 || st.pending || st.active) {
         log_warn("[bcm2712-mip] clear_probe gic_pending=%u active=%u en=%u\n",
                  (unsigned)st.pending, (unsigned)st.active, (unsigned)st.enable);
         return -EIO;

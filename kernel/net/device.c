@@ -9,6 +9,7 @@
 
 #ifndef OS01_HOST_TEST
 #include "lwip/pbuf.h"
+#include "lwip/netif.h"
 #include "netif/ethernet.h"
 #endif
 
@@ -89,7 +90,7 @@ int net_device_register(struct net_device *dev)
     dev->present = 1;
     dev->last_error = 0;
     dev->link_up = dev->ops->get_link(dev);
-    dev->adapter = NULL;
+    __atomic_store_n(&dev->adapter, NULL, __ATOMIC_RELEASE);
 
     s_net_devices[slot] = dev;
 
@@ -115,7 +116,7 @@ int net_device_unregister_boot(struct net_device *dev)
         if (s_net_devices[i] == dev) {
             s_net_devices[i] = NULL;
             dev->present = 0;
-            dev->adapter = NULL;
+            __atomic_store_n(&dev->adapter, NULL, __ATOMIC_RELEASE);
             log_info("net: unregistered %s during boot\n", dev->name);
             return 0;
         }
@@ -172,7 +173,7 @@ int net_receive(struct net_device *dev, struct pbuf *p)
         return -EINVAL;
     }
 
-    struct netif *nif = (struct netif *)dev->adapter;
+    struct netif *nif = (struct netif *)__atomic_load_n(&dev->adapter, __ATOMIC_ACQUIRE);
     if (!nif) {
         return -ENETDOWN;
     }
@@ -185,4 +186,27 @@ int net_receive(struct net_device *dev, struct pbuf *p)
     }
 
     return 0;
+}
+
+void net_device_set_link(struct net_device *dev, bool up)
+{
+    if (!dev) {
+        return;
+    }
+
+    __atomic_store_n(&dev->link_up, up, __ATOMIC_RELEASE);
+
+    struct netif *nif = (struct netif *)__atomic_load_n(&dev->adapter, __ATOMIC_ACQUIRE);
+    if (!nif) {
+        return;
+    }
+
+    bool cur_up = (netif_is_link_up(nif) != 0);
+    if (up != cur_up) {
+        if (up) {
+            netif_set_link_up(nif);
+        } else {
+            netif_set_link_down(nif);
+        }
+    }
 }

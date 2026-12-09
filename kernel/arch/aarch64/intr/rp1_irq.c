@@ -31,10 +31,21 @@ uint64_t rp1_irq_test_now(void);
 uint64_t rp1_irq_test_freq(void);
 #define rp1_counter_now()  rp1_irq_test_now()
 #define rp1_counter_freq() rp1_irq_test_freq()
+static inline uint64_t rp1_irq_local_save(void) { return 0ULL; }
+static inline void rp1_irq_local_restore(uint64_t flags) { (void)flags; }
 #else
 #include <arch/aarch64/reg.h>
+#include <arch/irq.h>
 #define rp1_counter_now()  cntpct_el0()
 #define rp1_counter_freq() cntfrq_el0()
+static inline uint64_t rp1_irq_local_save(void)
+{
+    return (uint64_t)arch_local_irq_save();
+}
+static inline void rp1_irq_local_restore(uint64_t flags)
+{
+    arch_local_irq_restore((arch_irq_state_t)flags);
+}
 #endif
 
 enum rp1_fn_state {
@@ -49,6 +60,7 @@ enum rp1_slot_state {
     RP1_SLOT_PREPARING = 1,
     RP1_SLOT_COMMITTED = 2,
     RP1_SLOT_QUARANTINED = 3,
+    RP1_SLOT_RELEASING = 4,
 };
 
 struct rp1_irq {
@@ -170,7 +182,8 @@ static void rp1_irq_trampoline(uint32_t intid, uint64_t param, struct pt_regs *r
     if (src >= AARCH64_RP1_NUM_IRQS)
         return;
     struct rp1_irq *slot = &s_slots[src];
-    if (slot->state != RP1_SLOT_COMMITTED || !slot->fn)
+    if (__atomic_load_n(&slot->state, __ATOMIC_ACQUIRE) != RP1_SLOT_COMMITTED ||
+        !slot->fn)
         return;
 
     slot->fn(slot->arg);
@@ -250,6 +263,26 @@ static int fn_takeover_restore(const struct aarch64_rp1_irq_platform *p)
     return 0;
 }
 
+static bool slot_wait_quiescent(const struct aarch64_rp1_irq_platform *p,
+                                uint32_t src,
+                                const struct bcm2712_mip_route *route)
+{
+    uint64_t freq = rp1_counter_freq();
+    uint64_t timeout_ticks = (freq / 1000ULL) * 2ULL;
+    if (timeout_ticks == 0ULL)
+        timeout_ticks = 2000ULL;
+    uint64_t t0 = rp1_counter_now();
+
+    for (;;) {
+        bool pba_pend = true;
+        if (p && pba_read_bit(p, src, &pba_pend) == 0 && !pba_pend &&
+            bcm2712_mip_is_quiescent(route))
+            return true;
+        if ((rp1_counter_now() - t0) >= timeout_ticks)
+            return false;
+    }
+}
+
 static int abort_internal(struct rp1_irq *slot, bool device_mask_verified,
                           const char *stage)
 {
@@ -291,11 +324,9 @@ static int abort_internal(struct rp1_irq *slot, bool device_mask_verified,
     }
 
     if (slot->mip_route.valid && gic_disabled && rp1_masked && device_mask_verified) {
-        bool pba_pend = true;
         if (slot->test_issued && !slot->probe_observed) {
             quiescent = false;
-        } else if (p && pba_read_bit(p, src, &pba_pend) == 0 && !pba_pend &&
-                   !bcm2712_mip_pending(&slot->mip_route) &&
+        } else if (slot_wait_quiescent(p, src, &slot->mip_route) &&
                    bcm2712_mip_clear_probe(&slot->mip_route) == 0) {
             quiescent = true;
         }
@@ -319,6 +350,9 @@ static int abort_internal(struct rp1_irq *slot, bool device_mask_verified,
             bcm2712_mip_release(&slot->mip_route, true) != 0)
             ok = false;
 
+        /* Only tear down function-wide MSI-X takeover when no slot was ever
+         * committed (RP1_FN_PREPARING). Once RP1_FN_OWNED, sibling drivers
+         * (e.g., xHCI and eth) share function ownership and s_msi_win. */
         if (ok && s_fn_state == RP1_FN_PREPARING && p) {
             if (fn_takeover_restore(p) != 0)
                 ok = false;
@@ -330,8 +364,10 @@ static int abort_internal(struct rp1_irq *slot, bool device_mask_verified,
             }
         }
         if (ok) {
-            s_uncommitted = NULL;
+            if (s_uncommitted == slot)
+                s_uncommitted = NULL;
             memset(slot, 0, sizeof(*slot));
+            __atomic_store_n(&slot->state, RP1_SLOT_FREE, __ATOMIC_RELEASE);
             return 0;
         }
     }
@@ -347,7 +383,7 @@ static int abort_internal(struct rp1_irq *slot, bool device_mask_verified,
 
     if (slot->mip_route.valid)
         (void)bcm2712_mip_release(&slot->mip_route, false);
-    slot->state = RP1_SLOT_QUARANTINED;
+    __atomic_store_n(&slot->state, RP1_SLOT_QUARANTINED, __ATOMIC_RELEASE);
     if (s_fn_state == RP1_FN_PREPARING && p) {
         uint16_t ctl_off = (uint16_t)(p->bar0.msix_cap + 2U);
         uint16_t ctl = 0U;
@@ -355,7 +391,8 @@ static int abort_internal(struct rp1_irq *slot, bool device_mask_verified,
             (void)aarch64_rp1_cfg_write16(p, ctl_off, ctl | RP1_MSIX_CTL_FMASK);
         s_fn_state = RP1_FN_QUARANTINED;
     }
-    s_uncommitted = NULL;
+    if (s_uncommitted == slot)
+        s_uncommitted = NULL;
     log_warn("[rp1-irq-msix] source=%u stage=%s isolated=1\n",
              (unsigned)src, stage ? stage : "abort");
     return -EIO;
@@ -383,7 +420,7 @@ int rp1_irq_prepare(uint32_t source, enum rp1_irq_trigger trigger,
         return -EBUSY;
 
     struct rp1_irq *slot = &s_slots[source];
-    if (slot->state != RP1_SLOT_FREE)
+    if (__atomic_load_n(&slot->state, __ATOMIC_ACQUIRE) != RP1_SLOT_FREE)
         return -EBUSY;
 
     uint32_t apb_init = 0U;
@@ -414,7 +451,7 @@ int rp1_irq_prepare(uint32_t source, enum rp1_irq_trigger trigger,
     slot->trigger = trigger;
     slot->fn = fn;
     slot->arg = arg;
-    slot->state = RP1_SLOT_PREPARING;
+    __atomic_store_n(&slot->state, RP1_SLOT_PREPARING, __ATOMIC_RELEASE);
     s_uncommitted = slot;
 
     if (bcm2712_mip_reserve(p, rp1_irq_trampoline, (uint64_t)source, &slot->mip_route) != 0) {
@@ -533,9 +570,10 @@ int rp1_irq_prepare(uint32_t source, enum rp1_irq_trigger trigger,
 
 int rp1_irq_commit(struct rp1_irq *irq)
 {
-    if (!irq || irq != s_uncommitted || irq->state != RP1_SLOT_PREPARING)
+    if (!irq || irq != s_uncommitted ||
+        __atomic_load_n(&irq->state, __ATOMIC_ACQUIRE) != RP1_SLOT_PREPARING)
         return -EINVAL;
-    irq->state = RP1_SLOT_COMMITTED;
+    __atomic_store_n(&irq->state, RP1_SLOT_COMMITTED, __ATOMIC_RELEASE);
     s_uncommitted = NULL;
     s_fn_state = RP1_FN_OWNED;
     return 0;
@@ -543,9 +581,29 @@ int rp1_irq_commit(struct rp1_irq *irq)
 
 int rp1_irq_abort(struct rp1_irq *irq, bool device_mask_verified)
 {
-    if (!irq || irq != s_uncommitted || irq->state != RP1_SLOT_PREPARING)
+    if (!irq || irq != s_uncommitted ||
+        __atomic_load_n(&irq->state, __ATOMIC_ACQUIRE) != RP1_SLOT_PREPARING)
         return -EINVAL;
     return abort_internal(irq, device_mask_verified, "caller-abort");
+}
+
+int rp1_irq_release(struct rp1_irq *irq, bool device_mask_verified)
+{
+    if (!irq || irq < &s_slots[0] || irq >= &s_slots[AARCH64_RP1_NUM_IRQS])
+        return -EINVAL;
+    if ((((uintptr_t)irq - (uintptr_t)&s_slots[0]) % sizeof(struct rp1_irq)) != 0U)
+        return -EINVAL;
+
+    uint64_t flags = rp1_irq_local_save();
+    if (__atomic_load_n(&irq->state, __ATOMIC_ACQUIRE) != RP1_SLOT_COMMITTED) {
+        rp1_irq_local_restore(flags);
+        return -EINVAL;
+    }
+
+    __atomic_store_n(&irq->state, RP1_SLOT_RELEASING, __ATOMIC_RELEASE);
+    int rc = abort_internal(irq, device_mask_verified, "release");
+    rp1_irq_local_restore(flags);
+    return rc;
 }
 
 uint32_t rp1_irq_intid(const struct rp1_irq *irq)

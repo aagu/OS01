@@ -244,10 +244,22 @@ static inline void netif_set_up(struct netif *netif)
     if (netif) netif->flags |= NETIF_FLAG_UP;
 }
 
+extern int fake_netif_link_up_calls __attribute__((weak));
+extern int fake_netif_link_down_calls __attribute__((weak));
+
 static inline void netif_set_link_up(struct netif *netif)
 {
     if (netif) netif->flags |= NETIF_FLAG_LINK_UP;
+    if (&fake_netif_link_up_calls) fake_netif_link_up_calls++;
 }
+
+static inline void netif_set_link_down(struct netif *netif)
+{
+    if (netif) netif->flags &= (uint8_t)~NETIF_FLAG_LINK_UP;
+    if (&fake_netif_link_down_calls) fake_netif_link_down_calls++;
+}
+
+#define netif_is_link_up(netif) ((((netif)->flags & NETIF_FLAG_LINK_UP) != 0) ? 1 : 0)
 
 static inline void netif_set_addr(struct netif *netif,
                                   const ip4_addr_t *ipaddr,
@@ -320,6 +332,8 @@ static inline void fake_net_runtime_reset(void)
     fake_etharp_output_calls = 0;
     fake_pbuf_free_calls = 0;
     fake_mailbox_lock_held = 0;
+    if (&fake_netif_link_up_calls) fake_netif_link_up_calls = 0;
+    if (&fake_netif_link_down_calls) fake_netif_link_down_calls = 0;
 }
 
 #endif /* ARCH9_NET_RUNTIME_H */

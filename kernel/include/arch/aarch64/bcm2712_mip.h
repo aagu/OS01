@@ -32,6 +32,7 @@ int bcm2712_mip_reserve(const struct aarch64_rp1_irq_platform *p,
 int bcm2712_mip_enable(struct bcm2712_mip_route *route);
 int bcm2712_mip_disable(struct bcm2712_mip_route *route);
 bool bcm2712_mip_pending(const struct bcm2712_mip_route *route);
+bool bcm2712_mip_is_quiescent(const struct bcm2712_mip_route *route);
 int bcm2712_mip_clear_probe(struct bcm2712_mip_route *route);
 int bcm2712_mip_release(struct bcm2712_mip_route *route, bool quiescent);
 

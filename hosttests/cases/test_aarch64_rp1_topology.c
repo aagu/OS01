@@ -10,6 +10,7 @@
 #include "test_framework.h"
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/rp1_xhci.h>
+#include <arch/aarch64/rp1_eth.h>
 #include <arch/aarch64/boot_mmio.h>
 #include <core/bootinfo.h>
 #include <arch/aarch64/boot_ext.h>
@@ -655,9 +656,278 @@ static void test_endpoint_and_prepare_boundaries(void)
     assert_true(aarch64_rp1_irq_platform_get() == NULL);
 }
 
+
+static uint32_t build_rp1_eth_fdt(struct fdt_buf *f,
+                                  const char *root_compat,
+                                  const char *eth_compat,
+                                  size_t eth_compat_len,
+                                  bool eth_disabled,
+                                  bool duplicate_eth,
+                                  bool bad_intr_parent,
+                                  bool use_mdio_child,
+                                  bool omit_phy_handle,
+                                  bool use_fallback_mac,
+                                  const uint8_t *mac_bytes,
+                                  const char *phy_mode,
+                                  uint32_t eth_off,
+                                  uint32_t eth_sz)
+{
+    fdt_init(f);
+    fdt_begin(f, "");
+    fdt_prop(f, "compatible", root_compat, (uint32_t)strlen(root_compat) + 1U);
+    fdt_prop_u32(f, "#address-cells", 2U);
+    fdt_prop_u32(f, "#size-cells", 1U);
+
+    fdt_begin(f, "axi");
+    fdt_prop_u32(f, "#address-cells", 2U);
+    fdt_prop_u32(f, "#size-cells", 2U);
+    {
+        uint32_t r[] = { 0x10U, 0x00000000U, 0x10U, 0x00000000U, 0U, 0x10000000U };
+        fdt_prop_u32s(f, "ranges", r, 6U);
+    }
+
+    fdt_begin(f, "pcie@120000");
+    fdt_prop(f, "compatible", "brcm,bcm2712-pcie", 18U);
+    fdt_prop_u32(f, "#address-cells", 3U);
+    fdt_prop_u32(f, "#size-cells", 2U);
+    {
+        uint32_t reg[] = { 0x10U, 0x00120000U, 0U, 0x9310U };
+        fdt_prop_u32s(f, "reg", reg, 4U);
+    }
+
+    fdt_begin(f, "rp1");
+    fdt_prop_u32(f, "phandle", 0x42U);
+    fdt_prop_u32(f, "interrupt-parent", 0x42U);
+    fdt_prop_u32(f, "#address-cells", 2U);
+    fdt_prop_u32(f, "#size-cells", 2U);
+    {
+        uint32_t rng[] = {
+            0x000000c0U, 0x40000000U,
+            0x02000000U, 0x00000000U, 0x00000000U,
+            0x00000000U, 0x00400000U
+        };
+        fdt_prop_u32s(f, "ranges", rng, 7U);
+    }
+
+    for (int inst = 0; inst < (duplicate_eth ? 2 : 1); inst++) {
+        fdt_begin(f, inst == 0 ? "ethernet@100000" : "ethernet@104000");
+        fdt_prop(f, "compatible", eth_compat, (uint32_t)eth_compat_len);
+        if (eth_disabled && inst == 0)
+            fdt_prop(f, "status", "disabled", 9U);
+        else
+            fdt_prop(f, "status", "okay", 5U);
+        {
+            uint32_t reg[] = { 0x000000c0U, 0x40000000U + eth_off + (uint32_t)(inst * 0x4000U),
+                               0U, eth_sz };
+            fdt_prop_u32s(f, "reg", reg, 4U);
+        }
+        if (bad_intr_parent)
+            fdt_prop_u32(f, "interrupt-parent", 0x99U);
+        {
+            uint32_t intr[] = { 6U, 4U };
+            fdt_prop_u32s(f, "interrupts", intr, 2U);
+        }
+        if (mac_bytes) {
+            if (use_fallback_mac)
+                fdt_prop(f, "mac-address", mac_bytes, 6U);
+            else
+                fdt_prop(f, "local-mac-address", mac_bytes, 6U);
+        }
+        if (phy_mode)
+            fdt_prop(f, "phy-mode", phy_mode, (uint32_t)strlen(phy_mode) + 1U);
+        if (!omit_phy_handle)
+            fdt_prop_u32(f, "phy-handle", 0x77U);
+
+        fdt_prop_u32(f, "#address-cells", 1U);
+        fdt_prop_u32(f, "#size-cells", 0U);
+        if (use_mdio_child) {
+            fdt_begin(f, "mdio");
+            fdt_prop_u32(f, "#address-cells", 1U);
+            fdt_prop_u32(f, "#size-cells", 0U);
+        }
+        fdt_begin(f, "ethernet-phy@1");
+        fdt_prop_u32(f, "phandle", 0x77U);
+        fdt_prop_u32(f, "reg", 1U);
+        fdt_end(f);
+        if (use_mdio_child)
+            fdt_end(f);
+
+        fdt_end(f);
+    }
+
+    fdt_end(f); /* rp1 */
+    fdt_end(f); /* pcie */
+    fdt_end(f); /* axi */
+    fdt_end(f); /* root */
+    return fdt_finish(f);
+}
+
+static void test_dtb_rp1_eth_parsing(void)
+{
+    static struct fdt_buf f;
+    struct aarch64_rp1_eth_desc desc;
+    static const char rpi_compat[] = "raspberrypi,rp1-gem\0cdns,macb";
+    static const char legacy_compat[] = "cdns,macb";
+    const uint8_t good_mac[6] = { 0xd8, 0x3a, 0xdd, 0x11, 0x22, 0x33 };
+    const uint8_t mcast_mac[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0x01 };
+
+    /* 1. Standard RPi5 DTB */
+    uint32_t len = build_rp1_eth_fdt(&f, "raspberrypi,5-model-b",
+                                     rpi_compat, sizeof(rpi_compat),
+                                     false, false, false, false, false, false,
+                                     good_mac, "rgmii-id", 0x100000U, 0x4000U);
+    assert_eq(0, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+    assert_true(desc.valid);
+    assert_eq(UINT64_C(0x1000120000), desc.rc_reg_base);
+    assert_eq(UINT64_C(0x9310), desc.rc_reg_size);
+    assert_eq(UINT64_C(0x100000), desc.eth_offset);
+    assert_eq(UINT64_C(0x4000), desc.eth_size);
+    assert_true(desc.irq_valid);
+    assert_eq(6u, desc.irq_source);
+    assert_eq(4u, desc.irq_flags);
+    assert_true(desc.has_mac);
+    assert_eq(0, memcmp(desc.mac, good_mac, 6));
+    assert_eq(AARCH64_RP1_PHY_MODE_RGMII_ID, desc.phy_mode);
+    assert_true(desc.has_phy_addr);
+    assert_eq(1u, desc.phy_addr);
+
+    /* 2. Legacy cdns,macb + mac-address fallback + default phy-mode + mdio child + no phy-handle */
+    len = build_rp1_eth_fdt(&f, "raspberrypi,5-model-b",
+                            legacy_compat, sizeof(legacy_compat),
+                            false, false, false, true, true, true,
+                            good_mac, NULL, 0x100000U, 0x4000U);
+    assert_eq(0, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+    assert_true(desc.valid);
+    assert_true(desc.has_mac);
+    assert_eq(AARCH64_RP1_PHY_MODE_RGMII_ID, desc.phy_mode);
+    assert_true(desc.has_phy_addr);
+    assert_eq(1u, desc.phy_addr);
+
+    /* 3. Non-RPi5 root -> -ENODEV */
+    len = build_rp1_eth_fdt(&f, "linux,dummy-virt",
+                            rpi_compat, sizeof(rpi_compat),
+                            false, false, false, false, false, false,
+                            good_mac, "rgmii-id", 0x100000U, 0x4000U);
+    assert_eq(-ENODEV, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+
+    /* 4. Disabled -> -ENODEV */
+    len = build_rp1_eth_fdt(&f, "raspberrypi,5-model-b",
+                            rpi_compat, sizeof(rpi_compat),
+                            true, false, false, false, false, false,
+                            good_mac, "rgmii-id", 0x100000U, 0x4000U);
+    assert_eq(-ENODEV, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+
+    /* 5. Duplicate enabled eth -> -EINVAL */
+    len = build_rp1_eth_fdt(&f, "raspberrypi,5-model-b",
+                            rpi_compat, sizeof(rpi_compat),
+                            false, true, false, false, false, false,
+                            good_mac, "rgmii-id", 0x100000U, 0x4000U);
+    assert_eq(-EINVAL, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+
+    /* 6. Wrong interrupt-parent -> irq_valid=false; multicast MAC rejected -> has_mac=false */
+    len = build_rp1_eth_fdt(&f, "raspberrypi,5-model-b",
+                            rpi_compat, sizeof(rpi_compat),
+                            false, false, true, false, false, false,
+                            mcast_mac, "rgmii", 0x100000U, 0x4000U);
+    assert_eq(0, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+    assert_true(!desc.irq_valid);
+    assert_true(!desc.has_mac);
+    assert_eq(AARCH64_RP1_PHY_MODE_RGMII, desc.phy_mode);
+
+    /* 7. Out-of-bounds reg (> 0x400000) -> -EINVAL */
+    len = build_rp1_eth_fdt(&f, "raspberrypi,5-model-b",
+                            rpi_compat, sizeof(rpi_compat),
+                            false, false, false, false, false, false,
+                            good_mac, "rgmii-id", 0x3FF000U, 0x4000U);
+    assert_eq(-EINVAL, aarch64_dtb_parse_rp1_eth(f.blob, len, &desc));
+}
+
+struct mock_bar_rc {
+    uint32_t bar0_lo;
+    uint32_t bar1_off;
+    uint32_t bar1_lo;
+    uint32_t bar1_hi;
+};
+
+static uint32_t mock_bar_rc_read32(void *ctx, uint32_t off)
+{
+    const struct mock_bar_rc *m = (const struct mock_bar_rc *)ctx;
+    switch (off) {
+    case 0x4068U: return 0x30U; /* link up */
+    case 0x0018U: return 0x00010100U; /* sec_bus = 1 */
+    case 0x0020U: return 0x00F00000U; /* bridge [0x0, 0x00FFFFFF] */
+    case 0x400cU: return 0x00000000U; /* out_pci_lo */
+    case 0x4010U: return 0x00000000U; /* out_pci_hi */
+    case 0x4070U: return 0x00F00000U; /* out_cpu_bl: [0x0, 0x00FFFFFF] */
+    case 0x4080U: return 0x1FU;       /* out_cpu_bhi -> 0x1F_0000_0000 */
+    case 0x4084U: return 0x1FU;       /* out_cpu_lhi -> 0x1F_00FF_FFFF */
+    case 0x4034U: return 21U;         /* BAR2 size_enc=21 -> 64 GiB */
+    case 0x4038U: return 0U;
+    case 0x40acU: return 0x1U;        /* UBUS remap enabled, base 0 */
+    case 0x40b0U: return 0U;
+    case 0x8000U: return 0x00011de4U; /* RP1 VID/DID */
+    case 0x8004U: return 0x0006U;     /* MEM + BME */
+    case 0x8010U: return m->bar0_lo;
+    default:
+        if (off == 0x8000U + m->bar1_off)
+            return m->bar1_lo;
+        if (off == 0x8000U + m->bar1_off + 4U)
+            return m->bar1_hi;
+        return 0U;
+    }
+}
+
+static uint32_t mock_bar_cfg_save(void *ctx, uint32_t bdf) { (void)ctx; return bdf; }
+static void mock_bar_cfg_restore(void *ctx, uint32_t saved) { (void)ctx; (void)saved; }
+
+static void test_pcie_decode_bar1_dma_bar0_widths(void)
+{
+    struct aarch64_rp1_pcie_resources res;
+    struct mock_bar_rc m;
+    struct aarch64_rp1_pcie_io io = {
+        .ctx = &m,
+        .rc_read32 = mock_bar_rc_read32,
+        .cfg_save_select = mock_bar_cfg_save,
+        .cfg_restore = mock_bar_cfg_restore,
+    };
+
+    /* BAR0 32-bit -> BAR1 at 0x14 */
+    m = (struct mock_bar_rc){
+        .bar0_lo = 0x00100000U, /* 32-bit mem BAR */
+        .bar1_off = 0x14U,
+        .bar1_lo = 0x00400000U, /* 32-bit mem BAR */
+        .bar1_hi = 0U,
+    };
+    assert_eq(0, aarch64_rp1_pcie_decode_bar1_dma(&io, &res));
+    assert_true(res.valid);
+    assert_eq(UINT64_C(0x1F00400000), res.bar1_cpu_base);
+    assert_eq(AARCH64_RP1_DMA_HARD_LIMIT, res.dma_limit_pa);
+
+    /* BAR0 64-bit -> BAR1 at 0x18 */
+    m = (struct mock_bar_rc){
+        .bar0_lo = 0x00100004U, /* 64-bit mem BAR (type=2) */
+        .bar1_off = 0x18U,
+        .bar1_lo = 0x00400004U, /* 64-bit mem BAR */
+        .bar1_hi = 0U,
+    };
+    assert_eq(0, aarch64_rp1_pcie_decode_bar1_dma(&io, &res));
+    assert_true(res.valid);
+    assert_eq(UINT64_C(0x1F00400000), res.bar1_cpu_base);
+
+    /* Invalid BAR0 type (type=3 reserved) -> -EINVAL */
+    m.bar0_lo = 0x00100006U;
+    assert_eq(-EINVAL, aarch64_rp1_pcie_decode_bar1_dma(&io, &res));
+
+    /* I/O BAR0 (bit 0 = 1) -> -EINVAL */
+    m.bar0_lo = 0x00100001U;
+    assert_eq(-EINVAL, aarch64_rp1_pcie_decode_bar1_dma(&io, &res));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_dtb_irq_topology_and_edges),
     TEST_ENTRY(test_endpoint_and_prepare_boundaries),
+    TEST_ENTRY(test_dtb_rp1_eth_parsing),
+    TEST_ENTRY(test_pcie_decode_bar1_dma_bar0_widths),
 TEST_LIST_END
 
 int main(void)

@@ -23,17 +23,14 @@
 #define RP1_VENDOR_ID                  0x1de4U
 #define RP1_DEVICE_ID                  0x0001U
 
-int aarch64_rp1_pcie_resources(const struct aarch64_rp1_xhci_desc *desc,
-                               const struct aarch64_rp1_pcie_io *io,
-                               struct aarch64_rp1_pcie_resources *out)
+int aarch64_rp1_pcie_decode_bar1_dma(const struct aarch64_rp1_pcie_io *io,
+                                     struct aarch64_rp1_pcie_resources *out)
 {
     if (!out)
         return -EINVAL;
     memset(out, 0, sizeof(*out));
-    if (!desc || !desc->valid || !io || !io->rc_read32 ||
-        !io->cfg_save_select || !io->cfg_restore) {
+    if (!io || !io->rc_read32 || !io->cfg_save_select || !io->cfg_restore)
         return -EINVAL;
-    }
 
     uint32_t status = io->rc_read32(io->ctx, BCM2712_PCIE_STATUS);
     if ((status & BCM2712_LINK_UP_MASK) != BCM2712_LINK_UP_MASK)
@@ -66,14 +63,23 @@ int aarch64_rp1_pcie_resources(const struct aarch64_rp1_xhci_desc *desc,
     uint32_t saved_sel = io->cfg_save_select(io->ctx, bdf);
     uint32_t ep_id = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + 0x00U);
     uint32_t ep_cmd = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + 0x04U);
-    uint32_t bar1_lo = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + 0x14U);
-    uint32_t bar1_hi = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + 0x18U);
+    uint32_t bar0_lo = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + 0x10U);
+    uint32_t b0t = (bar0_lo >> 1) & 0x3U;
+    uint32_t bar1_lo = 0U, bar1_hi = 0U;
+    bool bar0_ok = ((bar0_lo & 0x1U) == 0U) && (b0t == 0U || b0t == 2U);
+    if (bar0_ok) {
+        uint32_t bar1_off = (b0t == 2U) ? 0x18U : 0x14U;
+        bar1_lo = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + bar1_off);
+        bar1_hi = io->rc_read32(io->ctx, BCM2712_EXT_CFG_DATA + bar1_off + 4U);
+    }
     io->cfg_restore(io->ctx, saved_sel);
 
     if ((ep_id & 0xFFFFU) != RP1_VENDOR_ID || ((ep_id >> 16) & 0xFFFFU) != RP1_DEVICE_ID)
         return -ENODEV;
     if ((ep_cmd & 0x0006U) != 0x0006U) /* MEM + BME must be enabled by firmware */
         return -EIO;
+    if (!bar0_ok)
+        return -EINVAL;
     if ((bar1_lo & 0x1U) != 0U)
         return -EINVAL;
 
@@ -86,9 +92,13 @@ int aarch64_rp1_pcie_resources(const struct aarch64_rp1_xhci_desc *desc,
     } else {
         return -EINVAL;
     }
+    if (bar1_pci == 0ULL || bar1_lo == 0xFFFFFFFFU)
+        return -EINVAL;
 
     /* Check BAR1 inside bridge window and outbound window. */
     uint64_t rp1_span = 0x400000ULL;
+    if (bar1_pci > UINT64_MAX - rp1_span)
+        return -EFAULT;
     if (bar1_pci < bridge_base || bar1_pci + rp1_span - 1ULL > bridge_limit)
         return -EFAULT;
     if (bar1_pci < out_pci_base || (bar1_pci - out_pci_base) + rp1_span > out_size)
@@ -130,6 +140,18 @@ int aarch64_rp1_pcie_resources(const struct aarch64_rp1_xhci_desc *desc,
     out->outbound_cpu_limit = out_cpu_end;
     out->secondary_bus = sec_bus;
     return 0;
+}
+
+int aarch64_rp1_pcie_resources(const struct aarch64_rp1_xhci_desc *desc,
+                               const struct aarch64_rp1_pcie_io *io,
+                               struct aarch64_rp1_pcie_resources *out)
+{
+    if (!out)
+        return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    if (!desc || !desc->valid)
+        return -EINVAL;
+    return aarch64_rp1_pcie_decode_bar1_dma(io, out);
 }
 
 int aarch64_rp1_pcie_endpoint(const struct aarch64_rp1_irq_desc *desc,

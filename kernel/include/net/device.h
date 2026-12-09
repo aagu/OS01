@@ -56,4 +56,7 @@ unsigned net_device_poll_all_count(void);
 /* Packet reception: deliver to unified lwIP adapter */
 int net_receive(struct net_device *dev, struct pbuf *p);
 
+/* Notify network stack of physical link state transitions */
+void net_device_set_link(struct net_device *dev, bool up);
+
 #endif /* _NET_DEVICE_H */

@@ -49,6 +49,9 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
 
 const struct aarch64_rp1_xhci_desc *aarch64_rp1_xhci_desc_get(void);
 
+int aarch64_rp1_pcie_decode_bar1_dma(const struct aarch64_rp1_pcie_io *io,
+                                     struct aarch64_rp1_pcie_resources *out);
+
 int aarch64_rp1_pcie_resources(const struct aarch64_rp1_xhci_desc *desc,
                                const struct aarch64_rp1_pcie_io *io,
                                struct aarch64_rp1_pcie_resources *out);

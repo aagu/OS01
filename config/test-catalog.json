@@ -1705,6 +1705,19 @@
       "source": "hosttests/cases/test_aarch64_rp1_console.c"
     },
     {
+      "id": "test_aarch64_rp1_eth",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.net.aarch64.rp1_eth"
+      ],
+      "link": "rp1-eth",
+      "source": "hosttests/cases/test_aarch64_rp1_eth.c"
+    },
+    {
       "id": "test_aarch64_rp1_irq",
       "layer": "host",
       "subsystem": "intr",
@@ -2640,6 +2653,19 @@
       "scenarios": [],
       "entrypoint": "test-contract",
       "source": "qemutests/test_build_incremental.py"
+    },
+    {
+      "id": "test_cadence_gem",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "net.driver.cadence_gem"
+      ],
+      "link": "cadence-gem",
+      "source": "hosttests/cases/test_cadence_gem.c"
     },
     {
       "kind": "host_test",

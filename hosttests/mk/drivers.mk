@@ -1021,3 +1021,25 @@ LINK_GROUP_virtio-blk-udm := \
 .PHONY: test-virtio-blk-udm
 test-virtio-blk-udm: $(TEST_BLD)/test_virtio_blk_udm.elf
 	$<
+
+# AArch64 Raspberry Pi 5 RP1 Ethernet platform glue host test
+RP1_ETH_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -include $(TEST_MOCK)/arch9/rp1_eth_runtime.h -DOS01_HOST_TEST -DOS01_HAS_NET=1
+
+$(TEST_BLD)/rp1_eth_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/rp1_eth.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_eth.h \
+		$(TESTS_DIR)/kernel/include/driver/cadence_gem.h \
+		$(TEST_MOCK)/arch9/rp1_eth_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(RP1_ETH_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_rp1-eth = $(RP1_ETH_HOST_CFLAGS)
+LINK_GROUP_rp1-eth := \
+    $(TEST_BLD)/rp1_eth_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-aarch64-rp1-eth
+test-aarch64-rp1-eth: $(TEST_BLD)/test_aarch64_rp1_eth.elf
+	$<

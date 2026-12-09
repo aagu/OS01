@@ -239,7 +239,7 @@ void net_lwip_start(void)
 
         netif_set_up(nif);
 
-        if (ndev->link_up) {
+        if (__atomic_load_n(&ndev->link_up, __ATOMIC_ACQUIRE)) {
             netif_set_link_up(nif);
         }
 
@@ -257,7 +257,7 @@ void net_lwip_start(void)
             log_warn("net: %s dhcp_start rc=%d\n", ndev->name, (int)rc);
         }
 
-        ndev->adapter = nif;
+        __atomic_store_n(&ndev->adapter, nif, __ATOMIC_RELEASE);
         adapter->active = true;
         __atomic_fetch_add(&s_active_adapters, 1, __ATOMIC_RELEASE);
     }
