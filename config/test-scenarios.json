@@ -11520,13 +11520,13 @@
       "behavior": "device_model",
       "trigger": "host runner invokes test_virtio_blk_udm.elf",
       "assertions": [
-        "virtio_blk binds legacy (v1) and modern (v2) MMIO block slots through virtio_bus and DEVICE_CLASS_BLOCK",
-        "empty slots, missing VERSION_1, and refused FEATURES_OK leave no bound device and allow subsequent slots to probe while fatal errors stop",
-        "block_device_register failure performs bounded transport reset before freeing pages, quarantines on reset confirmation failure with DEVICE_UNSAFE, reclaims non-quarantined failed slots, and declares device-boot subsys dependency"
+        "virtio_mmio_scan binds legacy (v1) and modern (v2) MMIO block slots through virtio_bus and DEVICE_CLASS_BLOCK, as well as non-block virtio_driver targets",
+        "empty slots, bad magic, unsupported versions, missing VERSION_1, and refused FEATURES_OK leave no bound device and allow subsequent slots to probe while -ENOMEM and DEVICE_UNSAFE stop",
+        "block_device_register failure and virtio_device_unregister perform bounded transport reset before freeing pages, quarantine on reset confirmation failure with DEVICE_UNSAFE, reject non-MMIO transport with -ENODEV, fail I/O with -ENODEV after remove, and declare device-boot subsys dependency"
       ],
       "failure_modes": [
-        "virtio_blk bypasses virtio_bus or DEVICE_CLASS_BLOCK",
-        "DMA pages freed before transport reset or after failed reset confirmation",
+        "virtio_blk defines private virtio_transport_ops, calls arch_virtio_mmio_*, bypasses virtio_bus/DEVICE_CLASS_BLOCK, or accepts non-MMIO transport",
+        "DMA pages freed before transport reset or after failed reset confirmation, or post-remove block I/O succeeds instead of returning -ENODEV",
         "missing device-boot dependency on virtio-blk subsys registration"
       ],
       "primary": {

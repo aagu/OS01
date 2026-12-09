@@ -48,6 +48,23 @@ static bool s_page_used[MAX_MOCK_PAGES];
 static uint32_t s_pages_free_count = 0;
 static bool s_fail_next_alloc = false;
 static bool s_free_before_reset = false;
+static int s_watch_reset_slot = -1;
+
+uint32_t __real_virtio_mmio_read_status(const struct virtio_mmio_dev *d);
+uint32_t __wrap_virtio_mmio_read_status(const struct virtio_mmio_dev *d)
+{
+    uint32_t st = __real_virtio_mmio_read_status(d);
+    if (d) {
+        for (uint32_t i = 0; i < s_slot_count && i < MAX_MOCK_SLOTS; i++) {
+            if (d->base == (uint64_t)(uintptr_t)&s_slots[i].regs[0] &&
+                s_slots[i].refuse_features_ok) {
+                st &= ~VIRTIO_S_FEATURES_OK;
+                break;
+            }
+        }
+    }
+    return st;
+}
 
 static struct Page s_page_structs[MAX_MOCK_PAGES];
 uint32_t ZONE_NORMAL_INDEX = 0;
@@ -113,18 +130,10 @@ void free_4k_page(uint64_t pa)
                 s_page_used[i] = false;
                 s_pages_free_count++;
             }
-            /* Check if any active slot still has non-zero status when freeing */
-            for (uint32_t s = 0; s < s_slot_count; s++) {
-                if (s_slots[s].regs[VMMIO_MAGIC / 4u] == VIRTIO_MMIO_MAGIC_VALUE &&
-                    s_slots[s].regs[VMMIO_DEVICE_ID / 4u] == 2u &&
-                    s_slots[s].regs[VMMIO_STATUS / 4u] != 0u &&
-                    s_slots[s].regs[VMMIO_QUEUE_NOTIFY / 4u] == 0u) {
-                    /* Heuristic: if status was set and never reset before free */
-                    if (s_slots[s].reset_seen == false &&
-                        (s_slots[s].regs[VMMIO_STATUS / 4u] & VIRTIO_S_DRIVER_OK)) {
-                        s_free_before_reset = true;
-                    }
-                }
+            if (s_watch_reset_slot >= 0 &&
+                (uint32_t)s_watch_reset_slot < s_slot_count &&
+                s_slots[s_watch_reset_slot].regs[VMMIO_STATUS / 4u] != 0u) {
+                s_free_before_reset = true;
             }
             return;
         }
@@ -169,6 +178,10 @@ static struct block_device s_blkdevs[MAX_MOCK_BLKDEVS];
 static uint32_t s_blkdev_count = 0;
 static int s_fail_blk_register_rc = 0;
 static int s_fail_blk_register_once_rc = 0;
+static bool s_swap_stuck_on_blk_register = false;
+static const char *s_swap_stuck_dev_name = NULL;
+static const struct virtio_transport_ops *s_saved_transport = NULL;
+static const struct virtio_transport_ops s_stuck_transport;
 
 void block_device_init(void)
 {
@@ -180,6 +193,17 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
 {
     if (out)
         *out = NULL;
+    if (s_swap_stuck_on_blk_register && s_swap_stuck_dev_name) {
+        struct device *dev = device_find_by_name(s_swap_stuck_dev_name);
+        if (dev) {
+            struct virtio_device *vd = to_virtio_device(dev);
+            s_saved_transport = vd->transport;
+            vd->transport = &s_stuck_transport;
+            device_put(dev);
+        }
+        s_swap_stuck_on_blk_register = false;
+        return -EIO;
+    }
     if (s_fail_blk_register_once_rc != 0) {
         int rc = s_fail_blk_register_once_rc;
         s_fail_blk_register_once_rc = 0;
@@ -285,8 +309,12 @@ static void reset_env(void)
     s_pages_free_count = 0;
     s_fail_next_alloc = false;
     s_free_before_reset = false;
+    s_watch_reset_slot = -1;
     s_fail_blk_register_rc = 0;
     s_fail_blk_register_once_rc = 0;
+    s_swap_stuck_on_blk_register = false;
+    s_swap_stuck_dev_name = NULL;
+    s_saved_transport = NULL;
     block_device_init();
 }
 
@@ -325,6 +353,10 @@ static void test_empty_and_legacy_modern_probe(void)
     assert_true(vd1->transport != NULL && vd1->transport->notify_queue != NULL);
     assert_eq(0, vd1->transport->notify_queue(vd1, 0));
 
+    /* Calling virtio_blk_init() again is a no-op and does not re-bind */
+    assert_eq(0, virtio_blk_init());
+    assert_eq(2u, s_blkdev_count);
+
     device_put(d0);
     device_put(d1);
 }
@@ -341,33 +373,103 @@ static void test_feature_refusal_and_fatal_stop(void)
     assert_eq(1u, s_blkdev_count);
     assert_eq(8192u, (unsigned)s_blkdevs[0].sector_count);
 
-    /* Fatal -ENOMEM stops probe */
+    /* Fatal -ENOMEM stops probe, leaves no failed device, and leaves slot 1 untouched */
     reset_env();
     s_slot_count = 2;
     setup_slot_v2(0, 1024, true);
     setup_slot_v2(1, 2048, true);
     s_fail_next_alloc = true;
     int rc = virtio_blk_init();
-    assert_true(rc < 0);
+    assert_eq(-ENOMEM, rc);
     assert_eq(0u, s_blkdev_count);
+    assert_true(device_find_by_name("virtio_blk0") == NULL);
+    assert_eq(0u, s_slots[1].regs[VMMIO_STATUS / 4u]);
+}
+
+static int fail_devfs_register_blkdev(const char *path, struct block_device *blk)
+{
+    (void)path;
+    (void)blk;
+    return -EIO;
+}
+
+static void test_devfs_publish_failure_keeps_bound_device(void)
+{
+    reset_env();
+    static const struct device_class_devfs_hooks hooks = {
+        .register_blkdev = fail_devfs_register_blkdev,
+    };
+    device_class_set_devfs_hooks_for_test(&hooks);
+    device_class_set_devfs_ready(true);
+
+    s_slot_count = 2;
+    setup_slot_v2(0, 1024, true);
+    setup_slot_v2(1, 2048, true);
+
+    assert_eq(0, virtio_blk_init());
+    assert_eq(2u, s_blkdev_count);
+    assert_eq(0, strcmp(s_blkdevs[0].name, "hda"));
+    assert_eq(0, strcmp(s_blkdevs[1].name, "hdb"));
+    struct device *d0 = device_find_by_name("virtio_blk0");
+    assert_true(d0 != NULL);
+    assert_eq(DEV_BOUND, d0->state);
+    device_put(d0);
+
+    device_class_set_devfs_hooks_for_test(NULL);
+}
+
+static void test_v2_features_ok_refusal(void)
+{
+    reset_env();
+    s_slot_count = 2;
+    setup_slot_v2(0, 1024, true);
+    s_slots[0].refuse_features_ok = true;
+    setup_slot_v2(1, 4096, true);
+
+    assert_eq(0, virtio_blk_init());
+    assert_eq(1u, s_blkdev_count);
+    assert_eq(0, strcmp(s_blkdevs[0].name, "hda"));
+    assert_eq(4096u, (unsigned)s_blkdevs[0].sector_count);
+    /* Slot 0 had no queue programmed */
+    assert_eq(0u, s_slots[0].regs[VMMIO_QUEUE_READY / 4u]);
+    assert_eq(0u, s_slots[0].regs[VMMIO_QUEUE_DESC_LOW / 4u]);
+    struct device *d0 = device_find_by_name("virtio_blk0");
+    assert_true(d0 != NULL);
+    struct virtio_mmio_dev *m0 = virtio_mmio_from_device(to_virtio_device(d0));
+    assert_true(m0 != NULL);
+    assert_eq((uint64_t)(uintptr_t)&s_slots[1].regs[0], m0->base);
+    device_put(d0);
 }
 
 static void test_register_fail_resets_before_free_and_reclaims(void)
 {
     reset_env();
-    /* 5 slots: slot 0 fails block_device_register -> reset & free & reclaimable;
-     * slots 1..4 all succeed (total 4 bound devices = VIRTIO_BLK_MAX_DEVS). */
-    s_slot_count = 5;
-    for (uint32_t i = 0; i < 5; i++) {
+    /* 6 slots: slot 0 fails block_device_register -> reset & free & reclaimable;
+     * slots 1..4 all succeed (total 4 bound devices = VIRTIO_BLK_MAX_DEVS);
+     * slot 5 exceeds max_bound=4 and must remain untouched. */
+    s_slot_count = 6;
+    for (uint32_t i = 0; i < 6; i++) {
         setup_slot_v2(i, 1000u + i, true);
     }
+    uint32_t saved_slot5[0x200 / 4u];
+    memcpy(saved_slot5, s_slots[5].regs, sizeof(saved_slot5));
+
+    s_watch_reset_slot = 0;
     s_fail_blk_register_once_rc = -EIO;
 
     assert_eq(0, virtio_blk_init());
     assert_eq(4u, s_blkdev_count);
     assert_false(s_free_before_reset);
+    assert_eq(5u, s_pages_free_count);
     /* Slot 0's status must have been reset to 0 */
     assert_eq(0u, s_slots[0].regs[VMMIO_STATUS / 4u]);
+    /* Bound devices start at virtio_blk0 and hda */
+    struct device *d0 = device_find_by_name("virtio_blk0");
+    assert_true(d0 != NULL);
+    device_put(d0);
+    assert_eq(0, strcmp(s_blkdevs[0].name, "hda"));
+    /* Slot 5 untouched */
+    assert_eq(0, memcmp(saved_slot5, s_slots[5].regs, sizeof(saved_slot5)));
 }
 
 /* Mock transport whose get_status stays non-zero after reset() */
@@ -388,30 +490,76 @@ static const struct virtio_transport_ops s_stuck_transport = {
 static void test_reset_confirm_fail_quarantines_and_marks_unsafe(void)
 {
     reset_env();
-    assert_eq(0, virtio_blk_init()); /* register virtio_blk_udm_driver */
+    s_slot_count = 2;
+    setup_slot_v2(0, 1024, true);
+    setup_slot_v2(1, 2048, true);
 
-    /* Register a virtio_device with stuck transport and force block_device_register failure */
-    struct virtio_blk_dev *fake_d = (struct virtio_blk_dev *)calloc(1, 256);
-    assert_true(fake_d != NULL);
+    s_swap_stuck_on_blk_register = true;
+    s_swap_stuck_dev_name = "virtio_blk0";
+    uint32_t frees_before = s_pages_free_count;
+    int rc = virtio_blk_init();
+    assert_eq(DEVICE_UNSAFE, rc);
+    assert_eq(frees_before, s_pages_free_count);
+
+    struct device *d0 = device_find_by_name("virtio_blk0");
+    assert_true(d0 != NULL);
+    assert_true(d0->quarantined);
+    assert_eq(DEV_FAILED, d0->state);
+    assert_eq(DEVICE_UNSAFE, d0->last_error);
+    /* Next slot was never touched */
+    assert_eq(0u, s_slots[1].regs[VMMIO_STATUS / 4u]);
+
+    /* Restore transport and clean up */
+    struct virtio_device *vd0 = to_virtio_device(d0);
+    vd0->transport = s_saved_transport;
+    d0->quarantined = false;
+    device_unregister(d0);
+    device_put(d0);
+}
+
+static void test_unregister_resets_frees_and_fails_io(void)
+{
+    reset_env();
+    s_slot_count = 1;
+    setup_slot_v2(0, 4096, true);
+    assert_eq(0, virtio_blk_init());
+    assert_eq(1u, s_blkdev_count);
+    block_device_t *bdev = &s_blkdevs[0];
+
+    struct device *d0 = device_find_by_name("virtio_blk0");
+    assert_true(d0 != NULL);
+    struct virtio_device *vd0 = to_virtio_device(d0);
+    uint32_t frees_before = s_pages_free_count;
+
+    virtio_device_unregister(vd0);
+    device_put(d0);
+
+    assert_eq(0u, s_slots[0].regs[VMMIO_STATUS / 4u]);
+    assert_eq(5u, s_pages_free_count - frees_before);
+
+    uint8_t buf[512];
+    memset(buf, 0, sizeof(buf));
+    assert_eq(-ENODEV, bdev->ops->read(bdev, 0, 1, buf));
+    assert_eq(-ENODEV, bdev->ops->write(bdev, 0, 1, buf));
+}
+
+static void test_non_mmio_blk_device_rejected(void)
+{
+    reset_env();
+    s_slot_count = 0;
+    assert_eq(0, virtio_blk_init());
+
     struct virtio_device vdev;
     memset(&vdev, 0, sizeof(vdev));
-    device_init(&vdev.dev, "virtio_stuck0", NULL);
+    device_init(&vdev.dev, "virtio_pci_blk0", NULL);
     vdev.device_id = VIRTIO_DEV_BLK;
     vdev.transport = &s_stuck_transport;
     vdev.transport_priv = NULL;
 
-    s_fail_blk_register_rc = -EIO;
-    uint32_t frees_before = s_pages_free_count;
-    int rc = virtio_device_register(&vdev);
-    if (rc == 0)
-        rc = bus_bind_all(virtio_bus_type_get());
-    /* Probe fails and marks device quarantined/DEV_FAILED without freeing pages */
-    assert_true(rc != 0 || vdev.dev.quarantined);
-    assert_true(vdev.dev.quarantined);
-    assert_eq(DEV_FAILED, vdev.dev.state);
-    assert_eq(frees_before, s_pages_free_count);
-
-    free(fake_d);
+    assert_eq(0, virtio_device_register(&vdev));
+    int rc = bus_bind_device(&vdev.dev);
+    assert_eq(-ENODEV, rc);
+    assert_eq(0u, s_blkdev_count);
     device_unregister(&vdev.dev);
 }
 
@@ -749,8 +897,12 @@ int main(void)
     TEST_SUITE("VirtIO MMIO Block UDM Binding");
     test_empty_and_legacy_modern_probe();
     test_feature_refusal_and_fatal_stop();
+    test_devfs_publish_failure_keeps_bound_device();
+    test_v2_features_ok_refusal();
     test_register_fail_resets_before_free_and_reclaims();
     test_reset_confirm_fail_quarantines_and_marks_unsafe();
+    test_unregister_resets_frees_and_fails_io();
+    test_non_mmio_blk_device_rejected();
     test_subsys_dependency();
     test_mmio_scan_mixed_slots_and_zero_irq();
     test_mmio_scan_errors_and_refcount();

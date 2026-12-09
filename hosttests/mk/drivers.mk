@@ -1010,6 +1010,7 @@ $(TEST_BLD)/virtio_blk_production.o: $(TESTS_DIR)/kernel/driver/virtio_blk.c
 	$(HOST_CC) $(BOOT_HOST_CFLAGS) -D__KERNEL_ARCH_CPU_H__ -D_ARCH_MMU_H -DARCH_PAGE_OFFSET=0UL -c $< -o $@
 
 LINK_CFLAGS_virtio-blk-udm = $(BOOT_HOST_CFLAGS) -D__KERNEL_ARCH_CPU_H__ -D_ARCH_MMU_H -DARCH_PAGE_OFFSET=0UL
+LINK_LDFLAGS_virtio-blk-udm = -Wl,--wrap=virtio_mmio_read_status
 LINK_GROUP_virtio-blk-udm := \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/device_class_production.o \
