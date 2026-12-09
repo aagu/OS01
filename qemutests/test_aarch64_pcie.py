@@ -74,7 +74,9 @@ class TestAarch64PcieRunner(unittest.TestCase):
             "Version: 1",
             "summary buses=4 devices=3 bound=1 failed=0 unbound=2 quarantined=0",
             "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
-            "dev id=1 name=pci:0000:00:01.0 bus=pci class=display driver=bochs-display state=bound pm=active err=0 refs=2 opens=0",
+            "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=virtio-mmio",
+            "dev id=2 name=pci:0000:00:01.0 bus=pci class=display driver=bochs-display state=bound pm=active err=0 refs=2 opens=0",
             "  res mmio 0x10000000..0x10ffffff size=0x1000000 flags=0x0 name=bar0",
         ])
         self.assertEqual(runner.check_proc_devices_inspect(ecam_proc, expect_ecam=True), [])
@@ -84,10 +86,74 @@ class TestAarch64PcieRunner(unittest.TestCase):
             "summary buses=3 devices=1 bound=1 failed=0 unbound=0 quarantined=0",
             "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
             "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0",
-            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=mmio",
+            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=virtio-mmio",
         ])
         self.assertEqual(runner.check_proc_devices_inspect(no_ecam_proc, expect_ecam=False), [])
         self.assertTrue(runner.check_proc_devices_inspect(ecam_proc, expect_ecam=False))
+
+    def test_proc_devices_capture_and_negative_cases(self) -> None:
+        good_ecam_body = "\n".join([
+            "Version: 1",
+            "summary buses=4 devices=2 bound=2 failed=0 unbound=0 quarantined=0",
+            "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
+            "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=virtio-mmio",
+            "dev id=2 name=pci:0000:00:01.0 bus=pci class=display driver=bochs-display state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x10000000..0x10ffffff size=0x1000000 flags=0x0 name=bar0",
+        ])
+        good_no_ecam_body = "\n".join([
+            "Version: 1",
+            "summary buses=3 devices=1 bound=1 failed=0 unbound=0 quarantined=0",
+            "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
+            "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=virtio-mmio",
+        ])
+
+        def wrap_log(body: str, rc: int = 0) -> str:
+            return "\n".join([
+                "echo __PROC_DEVICES''_BEGIN__",
+                "__PROC_DEVICES_BEGIN__",
+                body,
+                "cat /proc/devices; echo __PROC_DEVICES''_RC=$?__",
+                f"__PROC_DEVICES_RC={rc}__",
+            ])
+
+        self.assertEqual(runner.check_proc_devices_capture(wrap_log(good_ecam_body), expect_ecam=True), [])
+        self.assertEqual(runner.check_proc_devices_capture(wrap_log(good_no_ecam_body), expect_ecam=False), [])
+
+        # Missing markers
+        self.assertTrue(runner.check_proc_devices_capture(good_ecam_body, expect_ecam=True))
+        # Echoed command only
+        echo_only = "\n".join([
+            "echo __PROC_DEVICES_BEGIN__; cat /proc/devices; echo __PROC_DEVICES_RC=0__",
+        ])
+        self.assertTrue(runner.check_proc_devices_capture(echo_only, expect_ecam=True))
+        # Non-zero exit code
+        self.assertTrue(runner.check_proc_devices_capture(wrap_log(good_ecam_body, rc=1), expect_ecam=True))
+        # Wrong root disk
+        self.assertTrue(runner.check_proc_devices_capture(
+            wrap_log(good_ecam_body.replace("disk=hda part=hda2", "disk=sda part=sda2")),
+            expect_ecam=True))
+        # Missing virtio_blk0 device line
+        self.assertTrue(runner.check_proc_devices_capture(
+            wrap_log(good_ecam_body.replace(
+                "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0\n",
+                "")),
+            expect_ecam=True))
+        # Resource moved under another device
+        moved_res = "\n".join([
+            "Version: 1",
+            "summary buses=4 devices=2 bound=2 failed=0 unbound=0 quarantined=0",
+            "root_diag stage=mounted source=firmware-guid candidates=1 disk=hda part=hda2 err=0",
+            "dev id=1 name=virtio_blk0 bus=virtio class=block driver=virtio-blk state=bound pm=active err=0 refs=2 opens=0",
+            "dev id=2 name=pci:0000:00:01.0 bus=pci class=display driver=bochs-display state=bound pm=active err=0 refs=2 opens=0",
+            "  res mmio 0x0a003e00..0x0a003fff size=0x200 flags=0x0 name=virtio-mmio",
+        ])
+        self.assertTrue(runner.check_proc_devices_capture(wrap_log(moved_res), expect_ecam=True))
+        # Wrong MMIO resource size
+        self.assertTrue(runner.check_proc_devices_capture(
+            wrap_log(good_ecam_body.replace("0x0a003e00..0x0a003fff size=0x200", "0x0a003e00..0x0a0041ff size=0x400")),
+            expect_ecam=True))
 
 
 if __name__ == "__main__":

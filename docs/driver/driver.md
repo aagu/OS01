@@ -105,7 +105,7 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **注册表并发与生命周期门禁（`kernel/device/{core,class,pm}.c`）**：`s_registry_lock` 与 `s_class_lock` 使用 IRQ-save 自旋锁保护全局表与类槽位；`device_for_each()` / `device_for_each_child()` 基于 `reg_seq` 安全遍历；`device_find_by_name()` 返回时持有引用（调用方 `device_put()`）；`bus_bind_device()` 支持单设备定向绑定；`device_lifecycle_try_begin()/end()` 与 `removing` 子树传播防止 `remove()` / `suspend()` / `resume()` 并发重入，并带 16 层树深度保护。
 * **PCI 设备与 BAR 窗口尺寸探测（`kernel/bus/pci/{bar,core,bus}.c`）**：`pci_probe_bar_size()` 统一 Type 0/1 BAR 尺寸探测（仅当 `can_size_bar` 允许且非 `DEVICE_UNSAFE` 时写全 1 探测并读回恢复），`translate_resource()` 校验完整窗口范围；`pci_bus_type` 将已枚举设备注册入 UDM（上限保留 16 槽位，超出计入 `pci_omitted=%u`）。
 * **引导诊断与 `/proc/devices` 256 KiB 快照（`kernel/device/{boot,inspect}.c`、`kernel/fs/{boot,procfs,procfs_snap}.c`）**：`fs_boot_prepare()` / `fs_boot_mounts()` 与 `boot_failure_stop()` 记录并输出 `root_diag`；`device_inspect_format()` 基于原子拷贝的 `struct device_snapshot` 格式化输出（上限 `DEVICE_INSPECT_MAX_TEXT = 256 KiB`，行边界截断并带 `truncated=1`）。
-* **VirtIO MMIO 块设备与统一块节点发布（`kernel/driver/virtio_blk.c`、`kernel/fs/boot.c`）**：MMIO `virtio_transport_ops` 接入 `virtio_bus`，成功绑定 `DEVICE_CLASS_BLOCK`（注册失败时先执行有界复位再释放 DMA 页；复位确认失败则隔离并标 `DEVICE_UNSAFE`）；`register_block_devices()` 经 `device_class_publish_block_node()` 与 `device_class_publish_all()` 按序发布。
+* **VirtIO MMIO 共享适配器与块设备发布（`kernel/driver/{virtio_mmio,virtio_blk}.c`、`kernel/fs/boot.c`）**：`virtio_mmio.c` 持有共享 `virtio_transport_ops` 适配器并通过 `virtio_mmio_scan()` 按 device ID 扫描、注册 `virtio_device`（`0x200` MMIO + 非零 IRQ 资源）及单设备 `bus_bind_device()`；`virtio_blk.c` 仅保留块驱动逻辑与 `virtio_blk0..3` / `hda..hdd` 绑定，注册失败或 `remove()` 时在块锁外先执行有界复位确认再释放 DMA 页，复位超时则 `device_quarantine()` 并返回 `DEVICE_UNSAFE`；`register_block_devices()` 经 `device_class_publish_block_node()` 与 `device_class_publish_all()` 按序发布。
 * **Platform xHCI（`kernel/arch/aarch64/driver/{rp1,q8b}_xhci.c`、`kernel/driver/xhci_pci.c`）**：RP1/Q8B prepared 控制器通过 `platform_device_register()` + `bus_bind_device()` 绑定（匹配键 `os01,rp1-xhci` / `os01,q8b-xhci`），并将 `ctrl->udm_parent` 关联至对应的 PCI 或 Platform 设备。
 * **USB Boot HID 与任务上下文拔出（`kernel/driver/xhci_hid.c`、`user/usb_hid_probe/main.c`）**：HID 接口（`03/01/01`、`03/01/02`）经 `usb_bus` 绑定 `DEVICE_CLASS_INPUT`（不建私有 `/dev` 节点），同 slot 多接口组准备失败整组回滚；退役时排队至 `xhci_hid_service_once()` 任务上下文在锁外调用 `device_hot_unplug()`（遇 `-EBUSY` 保留待办下轮重试）。
 * **真机与 aarch64 状态说明**：x86_64 全套 QEMU 验收（`phase-0`、`driver-model`、`boot-failure`、`usb-boot` 6/6、`usb-hid` 4/4）与 `bochs-virt`（`-device bochs-display`）以及 `rpi5`/`dragon-q8b` UEFI 构建通过；无显示设备的 headless aarch64 QEMU（`ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam`、`usb-only`）存在自基准提交 `10e3c32b` 继承的 `[sched] idle-ready` 后卡死基线问题；RPi5 与 Dragon Q8B 真机 `cat /proc/devices` 取证因本环境未连接真机硬件而留待实机执行。
@@ -384,24 +384,13 @@ rtc_write_datetime(&new_dt);
 * `block_device_register_raw` - 无需 AHCI 包装的注册
 * `block_device_read` / `block_device_write` - 扇区级读写（含边界检查）
 
-### virtio-blk-mmio 驱动（aarch64，2026-11-18）
+### virtio-blk-mmio 驱动与共享 MMIO UDM 适配器
 
-位于 `kernel/driver/virtio_blk.c`（公开头 `kernel/include/driver/virtio_blk.h`）——架构中立的
-virtio-mmio 块设备驱动，通过架构门面 `kernel/include/arch/virtio_mmio.h`
-（aarch64 实现位于 `kernel/arch/aarch64/driver/virtio_mmio.c`）接入，是 aarch64 的
-**第一个块设备驱动**，随 VFS 门一并接入产品内核：
+位于 `kernel/driver/virtio_mmio.c`（共享传输与 UDM 适配，公开头 `kernel/include/driver/virtio_mmio.h`）与 `kernel/driver/virtio_blk.c`（块设备驱动，公开头 `kernel/include/driver/virtio_blk.h`），通过架构门面 `kernel/include/arch/virtio_mmio.h`（aarch64 实现位于 `kernel/arch/aarch64/driver/virtio_mmio.c`）接入：
 
-* **DTB 节点收集**：由 `arch_virtio_mmio_slot_count()` / `arch_virtio_mmio_slot_get()`
-  提供槽位（aarch64 上消费 DTB `virtio,mmio` 节点）；**可选节点**，驱动在运行时探测
-  MAGIC/VERSION/DEVICEID，**不做地址白名单**（与 x86 侧的 QEMU 静态地址兜底策略相反，
-  见本文件 §QEMU 静态地址兜底）。
-* **传输**：legacy v1 与 modern v2 两种传输都支持。
-* **MMIO 窗口**：由 `arch_virtio_mmio_map_early()` 完成早期映射（aarch64 上将
-  `[0x0a000000, 0x0a200000)` 经 TTBR1 2 MiB Device 块映射），
-  映射发生在 `arch_boot_memory`（pre-SMP 阶段）——`SUBSYS_PHASE_STORAGE` 在
-  `vmm_gate_check` 的 SMP 门之后，故必须提前完成。
-* **注册**：以 `SUBSYS_PHASE_STORAGE` 相位注册（与 x86 的 device-boot 同相位），
-  经 `block_device_register_raw` 注册为 `BLOCK_DISK` 并进 devfs 与引导期挂载路径。
+* **共享 UDM 适配与按 ID 扫描**：`virtio_mmio_scan(device_id, name_prefix, max_bound)` 负责早期映射、按槽位顺序只读探测 `MAGIC`/`VERSION(1|2)`/`DEVICE_ID`，为合格槽位分配适配器对象并发布 `0x200` MMIO 资源与非零 IRQ 资源，经 `virtio_device_register()` + `bus_bind_device()` 绑定；`virtio_mmio_from_device()` 与 `virtio_mmio_slot_from_device()` 向驱动借出底层 MMIO 状态与槽位元数据。
+* **块驱动注册与命名**：`virtio_blk_init()` 以 `SUBSYS_PHASE_STORAGE`（依赖 `device-boot`）注册 `virtio-blk` 驱动并调用 `virtio_mmio_scan(VIRTIO_DEV_BLK, "virtio_blk", 4)`；按成功绑定顺序分配 UDM Inspect 名称 `virtio_blk0..virtio_blk3` 与块设备名 `hda..hdd`，经 `block_device_register()` 与 `DEVICE_CLASS_BLOCK` 发布至 devfs 与引导挂载路径。
+* **复位隔离与卸载**：`virtio_blk_read/write` 与 `virtio_blk_udm_remove()` 共用块锁保护 `ready` 状态；注册失败或卸载时先撤销 `ready` 并执行有界复位，确认后才释放 DMA 页，复位超时则调用 `device_quarantine()` 保留 DMA 并标记 `DEV_FAILED` / `DEVICE_UNSAFE`。
 * **完成通知**：轮询 used 环 + InterruptACK。
 
 ### xHCI USB 主机控制器驱动（ARCH-14）

@@ -2959,10 +2959,10 @@
       "behavior": "pci",
       "trigger": "make PROFILE=aarch64-clang test-aarch64-pcie",
       "assertions": [
-        "QEMU virt boots with virtio-rng-pci, device-boot succeeds, /dev/pci exposes 0000:00:00.0 and 0000:00:01.0, and lspci / -n / -v / -x exit 0"
+        "QEMU virt boots with virtio-rng-pci, device-boot succeeds, /dev/pci exposes 0000:00:00.0 and 0000:00:01.0, lspci / -n / -v / -x exit 0, and /proc/devices shows root_diag stage=mounted disk=hda part=hda2 err=0 plus bound virtio_blk0 with 0x200 MMIO resource"
       ],
       "failure_modes": [
-        "ECAM mapping or enumeration failure, kernel panic, missing /dev/pci nodes, or lspci error exit"
+        "ECAM mapping or enumeration failure, kernel panic, missing /dev/pci nodes, lspci error exit, or missing VirtIO root disk / virtio_blk0 Inspect evidence in /proc/devices"
       ],
       "primary": {
         "layer": "qemu_e2e",
@@ -2991,10 +2991,10 @@
       "behavior": "pci",
       "trigger": "make PROFILE=aarch64-clang test-aarch64-pcie",
       "assertions": [
-        "Diagnostic DTB replacing pci-host-ecam-generic with brcm,bcm2712-pcie boots without FATAL/PANIC, passes device-boot, reaches shell, and lspci exits 1"
+        "Diagnostic DTB replacing pci-host-ecam-generic with brcm,bcm2712-pcie boots without FATAL/PANIC, passes device-boot, reaches shell, lspci exits 1, and /proc/devices shows root_diag stage=mounted disk=hda part=hda2 err=0 plus bound virtio_blk0 with 0x200 MMIO resource and no bus=pci"
       ],
       "failure_modes": [
-        "Kernel panic or fatal device-boot failure when ECAM host bridge is absent"
+        "Kernel panic, fatal device-boot failure when ECAM host bridge is absent, unexpected bus=pci entry, or missing VirtIO root disk / virtio_blk0 Inspect evidence in /proc/devices"
       ],
       "primary": {
         "layer": "qemu_e2e",

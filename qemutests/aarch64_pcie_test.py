@@ -182,11 +182,14 @@ def check_ecam_virt(text: str) -> list[str]:
 
 
 def check_proc_devices_inspect(text: str, *, expect_ecam: bool) -> list[str]:
-    """Validate /proc/devices Inspect invariants (root_diag, BAR extents, ECAM/no-ECAM)."""
+    """Validate /proc/devices Inspect invariants (root_diag, virtio_blk0, BAR extents, ECAM/no-ECAM)."""
     text = text.replace("\r", "")
     failures: list[str] = []
-    if not re.search(r"root_diag\s+stage=mounted\s+source=\S+\s+candidates=[1-9]\d*\s+disk=\S+\s+part=\S+\s+err=0\b", text):
-        failures.append("missing root_diag stage=mounted err=0 in /proc/devices")
+    if not re.search(
+        r"root_diag\s+stage=mounted\s+source=\S+\s+candidates=[1-9]\d*\s+disk=hda\s+part=hda2\s+err=0\b",
+        text,
+    ):
+        failures.append("missing root_diag stage=mounted disk=hda part=hda2 err=0 in /proc/devices")
     res_matches = list(
         re.finditer(
             r"res\s+(?:mmio|mem|pio|dma)\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)\s+size=0x([0-9a-fA-F]+)\b",
@@ -199,12 +202,60 @@ def check_proc_devices_inspect(text: str, *, expect_ecam: bool) -> list[str]:
         size = int(rm.group(3), 16)
         if end < start or (end - start + 1) != size:
             failures.append(f"bad resource extent 0x{start:x}..0x{end:x} size=0x{size:x}")
+
+    virtio_blk_found = False
+    virtio_blk_mmio_ok = False
+    in_virtio_blk = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("dev "):
+            in_virtio_blk = (
+                "name=virtio_blk0" in line
+                and "bus=virtio" in line
+                and "class=block" in line
+                and "driver=virtio-blk" in line
+                and "state=bound" in line
+            )
+            if in_virtio_blk:
+                virtio_blk_found = True
+        elif in_virtio_blk and line.startswith("res "):
+            if re.search(r"^res\s+mmio\s+0x[0-9a-fA-F]+\.\.0x[0-9a-fA-F]+\s+size=0x200\b", line):
+                virtio_blk_mmio_ok = True
+
+    if not virtio_blk_found:
+        failures.append("missing bound virtio_blk0 (bus=virtio class=block driver=virtio-blk state=bound) in /proc/devices")
+    elif not virtio_blk_mmio_ok:
+        failures.append("missing MMIO size=0x200 resource under virtio_blk0 in /proc/devices")
+
     has_pci = "bus=pci " in text
     if expect_ecam and not has_pci:
         failures.append("expected bus=pci entries in ECAM /proc/devices")
     if not expect_ecam and has_pci:
         failures.append("unexpected bus=pci entry in no-ECAM /proc/devices")
     return failures
+
+
+def check_proc_devices_capture(text: str, *, expect_ecam: bool) -> list[str]:
+    """Extract standalone /proc/devices capture from serial log and validate it."""
+    text = text.replace("\r", "")
+    begins = list(re.finditer(r"(?m)^__PROC_DEVICES_BEGIN__$", text))
+    rcs = list(re.finditer(r"(?m)^__PROC_DEVICES_RC=(\d+)__$", text))
+    if len(begins) != 1 or len(rcs) != 1:
+        return [
+            f"expected exactly 1 __PROC_DEVICES_BEGIN__ and 1 __PROC_DEVICES_RC__ marker "
+            f"(got begin={len(begins)}, rc={len(rcs)})"
+        ]
+    begin_m = begins[0]
+    rc_m = rcs[0]
+    if rc_m.start() <= begin_m.end():
+        return ["__PROC_DEVICES_RC__ appeared before __PROC_DEVICES_BEGIN__"]
+    exit_code = int(rc_m.group(1))
+    if exit_code != 0:
+        return [f"cat /proc/devices exited with non-zero status {exit_code}"]
+    body = text[begin_m.end():rc_m.start()].strip()
+    if not body:
+        return ["empty /proc/devices capture between markers"]
+    return check_proc_devices_inspect(body, expect_ecam=expect_ecam)
 
 
 def _marker(text: str, tag: str) -> bool:
@@ -316,6 +367,14 @@ def check_ahci_virt(text: str) -> list[str]:
     return failures
 
 
+def _send_chunked(session, cmd: str) -> None:
+    """Send a shell command in 8-byte chunks to avoid overflowing PL011 RX FIFO."""
+    raw = cmd.encode("utf-8")
+    for i in range(0, len(raw), 8):
+        session.send(raw[i:i + 8])
+        time.sleep(0.01)
+
+
 def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                     run_dir: Path) -> tuple[dict, list[str]]:
     result = {
@@ -373,9 +432,11 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 "lspci -n; echo __LSPCI_N''_RC=$?__\n"
                 "lspci -v; echo __LSPCI_V''_RC=$?__\n"
                 "lspci -x; echo __LSPCI_X''_RC=$?__\n"
+                "echo __PROC_DEVICES''_BEGIN__\n"
+                "cat /proc/devices; echo __PROC_DEVICES''_RC=$?__\n"
                 "echo __PCIE''_DONE__\n"
             )
-            session.send(cmd.encode("utf-8"))
+            _send_chunked(session, cmd)
             session.wait_for(lambda s: bool(re.search(r"(?m)^__PCIE_DONE__$", s.replace("\r", ""))))
         elif check_name == "ahci-virt":
             cmd = (
@@ -417,9 +478,13 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 time.sleep(0.01)
             session.wait_for(lambda s: bool(re.search(r"(?m)^__BOCHS_DONE__$", s.replace("\r", ""))))
         else:
-            cmd = "lspci; echo __NOECAM''_RC=$?__\n"
-            session.send(cmd.encode("utf-8"))
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__NOECAM_RC=\d+__$", s.replace("\r", ""))))
+            cmd = (
+                "lspci; echo __NOECAM''_RC=$?__\n"
+                "echo __PROC_DEVICES''_BEGIN__\n"
+                "cat /proc/devices; echo __PROC_DEVICES''_RC=$?__\n"
+            )
+            _send_chunked(session, cmd)
+            session.wait_for(lambda s: bool(re.search(r"(?m)^__PROC_DEVICES_RC=\d+__$", s.replace("\r", ""))))
 
         result["timed_out"] = bool(session.timed_out)
         if not result["timed_out"]:
@@ -653,6 +718,13 @@ def main(argv: list[str] | None = None) -> int:
             problems.append("timed out waiting for shell/PCIe check markers")
         if not capture.get("environment_error") and not capture["timed_out"]:
             problems.extend(checkers[check_name](capture["text"]))
+            if check_name in ("ecam-virt", "no-ecam"):
+                problems.extend(
+                    check_proc_devices_capture(
+                        capture["text"],
+                        expect_ecam=(check_name == "ecam-virt"),
+                    )
+                )
 
         is_env = bool(capture.get("environment_error"))
         if is_env:
