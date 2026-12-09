@@ -401,24 +401,20 @@ fail:
  * Called once from the kernel_main boot sequence, after arch_vmm_init returns success. */
 static void aarch64_boot_fb_init(const struct boot_context *handoff)
 {
-    /* spin_init(&Pos.lock) MUST run on every boot path — including the
-     * no-framebuffer branch — because color_printk callers (slab.c error
-     * paths) will spin_lock(&Pos.lock) unconditionally.  BSS zero-init
-     * leaves .lock == 0, which means LOCKED per spinlock_T's contract
-     * (1=unlocked).  spin_init before the gate keeps the lock usable on
+    /* printk_boot_fb_init() runs spin_init(&Pos.lock) on every boot path —
+     * including the no-framebuffer branch — because color_printk callers
+     * (slab.c error paths) will spin_lock(&Pos.lock) unconditionally.  BSS
+     * zero-init leaves .lock == 0, which means LOCKED per spinlock_T's
+     * contract (1=unlocked); the explicit init keeps the lock usable on
      * every code path. */
-    spin_init(&Pos.lock);
+    if (handoff->flags & BOOT_CONTEXT_HAS_FRAMEBUFFER)
+        printk_boot_fb_init(&handoff->graphics);
+    else
+        printk_boot_fb_init(NULL);
 
     if (!(handoff->flags & BOOT_CONTEXT_HAS_FRAMEBUFFER)) {
         log_info("[fb] no framebuffer in handoff; color_printk disabled\n");
     } else {
-        Pos.Phy_addr    = (uint32_t *)handoff->graphics.FrameBufferBase;
-        Pos.FB_length   = handoff->graphics.FrameBufferSize;
-        Pos.XResolution = handoff->graphics.HorizontalResolution;
-        Pos.YResolution = handoff->graphics.VerticalResolution;
-        Pos.XPosition   = 0;
-        Pos.YPosition   = 0;
-
         frame_buffer_init();
         if (!Pos.FB_addr) {
             log_warn("[fb] mapping failed; color_printk disabled\n");

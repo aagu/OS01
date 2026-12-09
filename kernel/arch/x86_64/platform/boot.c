@@ -90,11 +90,7 @@
 void x86_64_boot_early(const struct boot_context *bootctx)
 {
     percpu_init_bsp_early();
-    Pos.Phy_addr = (uint32_t *)bootctx->graphics.FrameBufferBase;
-    Pos.FB_length = bootctx->graphics.FrameBufferSize;
-    Pos.XResolution = bootctx->graphics.HorizontalResolution;
-    Pos.YResolution = bootctx->graphics.VerticalResolution;
-    spin_init(&Pos.lock);
+    printk_boot_fb_init(&bootctx->graphics);
 
     struct fb_info info = {
         .width = bootctx->graphics.HorizontalResolution,

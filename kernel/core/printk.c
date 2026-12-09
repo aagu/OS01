@@ -32,6 +32,7 @@
 #include <driver/serial.h>
 #include <driver/fb_state.h>
 #include <driver/font.h>
+#include <core/bootinfo.h>
 #include <core/printk.h>
 #include <arch/features.h>
 
@@ -278,6 +279,29 @@ psf2_t *font = (psf2_t *)&_binary_kernel_font_psf_start;
  * boot_fb_init() / x86_64_boot_early() each populate the geometry and
  * call spin_init(&Pos.lock). */
 position Pos;
+
+/* Boot-time Pos initialisation shared by both architectures (declared in
+ * core/printk.h).  The mapping pointer is cleared first so no stale
+ * framebuffer address survives a mode switch or a headless call; the
+ * architecture maps and publishes FB_addr afterwards. */
+void printk_boot_fb_init(const struct GRAPHICS_INFO *gfx)
+{
+    Pos.FB_addr = NULL;
+    spin_init(&Pos.lock);
+    if (gfx) {
+        Pos.Phy_addr     = (uint32_t *)(uintptr_t)gfx->FrameBufferBase;
+        Pos.FB_length    = gfx->FrameBufferSize;
+        Pos.XResolution  = (int32_t)gfx->HorizontalResolution;
+        Pos.YResolution  = (int32_t)gfx->VerticalResolution;
+    } else {
+        Pos.Phy_addr     = NULL;
+        Pos.FB_length    = 0;
+        Pos.XResolution  = 0;
+        Pos.YResolution  = 0;
+    }
+    Pos.XPosition = 0;
+    Pos.YPosition = 0;
+}
 
 /* Separate per-function buffers — color_printk and serial_printk must
  * not share a buffer because int $0x80 / IRQ handlers can fire between

@@ -162,13 +162,15 @@ PRINTK_ABI_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) \
 	-I$(TEST_MOCK)/aarch64_color_printk $(KERNEL_INC)
 
 $(TEST_BLD)/test_aarch64_color_printk_abi.o: $(TEST_CASES)/test_aarch64_color_printk_abi.c \
-		$(TESTS_DIR)/kernel/include/core/printk.h
+		$(TESTS_DIR)/kernel/include/core/printk.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PRINTK_ABI_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/printk_production.o: \
 		$(TESTS_DIR)/kernel/core/printk.c \
 		$(TESTS_DIR)/kernel/include/core/printk.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h \
 		$(TESTS_DIR)/kernel/include/driver/serial.h \
 		$(TESTS_DIR)/kernel/include/driver/fb_state.h \
 		$(TESTS_DIR)/kernel/include/driver/font.h \

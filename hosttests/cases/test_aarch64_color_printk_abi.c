@@ -32,6 +32,7 @@
  */
 #include "test_framework.h"
 #include <core/printk.h>            /* expected signature */
+#include <core/bootinfo.h>          /* struct GRAPHICS_INFO fixture */
 #include <string.h>
 
 /* Provided by mock/aarch64_color_printk/printk_capture.c. */
@@ -67,10 +68,53 @@ TEST_FUNC(test_color_printk_formats_and_ignores_colors) {
     assert_str_eq("SLAB-ERR: ok\n", mock_serial_buf());
 }
 
+TEST_FUNC(test_printk_boot_fb_init) {
+    /* Geometry init: physical info, resolution and cursor origin are
+     * recorded; the mapping pointer stays NULL until the architecture
+     * maps the framebuffer.  The observable spin_init stub in
+     * test_platform.h sets lock.lock to 1. */
+    Pos.lock.lock = 0;
+    struct GRAPHICS_INFO gfx = {
+        .HorizontalResolution = 1024,
+        .VerticalResolution   = 768,
+        .PixelsPerScanLine    = 1056,
+        .FrameBufferBase      = UINT64_C(0x80000000),
+        .FrameBufferSize      = UINT64_C(0x400000),
+    };
+    printk_boot_fb_init(&gfx);
+    assert_eq(1, (int)Pos.lock.lock);
+    assert_eq(UINT64_C(0x80000000), (uint64_t)(uintptr_t)Pos.Phy_addr);
+    assert_eq(UINT64_C(0x400000), Pos.FB_length);
+    assert_eq(1024, Pos.XResolution);
+    assert_eq(768, Pos.YResolution);
+    assert_eq(0, Pos.XPosition);
+    assert_eq(0, Pos.YPosition);
+    assert_true(Pos.FB_addr == NULL);
+
+    /* Headless: NULL clears geometry and addresses while the lock stays
+     * initialised, and serial output keeps working afterwards. */
+    Pos.lock.lock = 0;
+    printk_boot_fb_init(NULL);
+    assert_eq(1, (int)Pos.lock.lock);
+    assert_eq(0, Pos.XResolution);
+    assert_eq(0, Pos.YResolution);
+    assert_eq(0, Pos.XPosition);
+    assert_eq(0, Pos.YPosition);
+    assert_true(Pos.Phy_addr == NULL);
+    assert_true(Pos.FB_addr == NULL);
+    assert_eq(0, Pos.FB_length);
+
+    mock_serial_reset();
+    int rc = color_printk(WHITE, BLACK, "headless-ok\n");
+    assert_eq((int)strlen("headless-ok\n"), rc);
+    assert_str_eq("headless-ok\n", mock_serial_buf());
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_printk_signature_matches_printk_h),
     TEST_ENTRY(test_serial_printk_formats_varargs_and_returns_length),
     TEST_ENTRY(test_color_printk_formats_and_ignores_colors),
+    TEST_ENTRY(test_printk_boot_fb_init),
 TEST_LIST_END
 
 int main(void)

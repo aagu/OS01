@@ -44,6 +44,18 @@ typedef struct position
 
 extern position Pos;
 
+/* Shared bootinfo graphics descriptor (shared/include/core/bootinfo.h);
+ * forward-declared so console users do not pull the boot ABI in. */
+struct GRAPHICS_INFO;
+
+/* Boot-time Pos initialisation shared by both architectures: explicitly
+ * initialises the lock, cursor origin, physical address/length and
+ * resolution from `gfx`, clearing the mapping pointer (the architecture
+ * maps and publishes it later).  `gfx == NULL` is the headless path:
+ * geometry and addresses are cleared, the lock still works and console
+ * output falls back to serial. */
+void printk_boot_fb_init(const struct GRAPHICS_INFO *gfx);
+
 struct fb_snapshot;
 
 void putchark(unsigned int FRcolor,unsigned int BKcolor,unsigned char font);
