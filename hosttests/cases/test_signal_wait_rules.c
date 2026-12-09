@@ -11,6 +11,20 @@
 #include <sched/signal.h>
 #include <string.h>
 
+spinlock_T task_list_lock = { .lock = 1 };
+task_union_t init_task_union = { .task = INIT_TASK(init_task_union.task) };
+static int mock_task_wake_calls;
+
+list_t *task_list_next(list_t *pos) { return pos->next; }
+void task_wake(task_t *t)
+{
+    mock_task_wake_calls++;
+    if (t) t->state = TASK_RUNNING;
+}
+
+extern int task_send_signal(int pid, int sig);
+extern int signal_pgrp(pid_t target, int sig);
+
 static void dummy_handler(int sig) { (void)sig; }
 
 static void init_user_task(task_t *t, int pid)
@@ -138,6 +152,50 @@ static void suite_kill_and_stop_unblockable(void)
     assert_true(signal_wait_should_abort(&t));
 }
 
+static void suite_sig_zero_probe(void)
+{
+    TEST_SUITE("task_send_signal & signal_pgrp: sig == 0 probes liveness without delivery");
+    list_init(&init_task_union.task.list);
+    mock_task_wake_calls = 0;
+
+    task_t t;
+    init_user_task(&t, 77);
+    t.pgrp = 77;
+    t.state = TASK_INTERRUPTIBLE;
+    list_add_to_before(&init_task_union.task.list, &t.list);
+
+    task_t kt;
+    init_user_task(&kt, 78);
+    kt.pgrp = 77;
+    kt.flags = PF_KTHREAD;
+    list_add_to_before(&init_task_union.task.list, &kt.list);
+
+    /* sig == 0 probes liveness without setting signal bits or waking */
+    assert_eq(0, task_send_signal(77, 0));
+    assert_eq(0ULL, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(TASK_INTERRUPTIBLE, t.state);
+    assert_eq(0, mock_task_wake_calls);
+
+    assert_eq(-ESRCH, task_send_signal(999, 0));
+    assert_eq(-EPERM, task_send_signal(78, 0));
+
+    /* signal_pgrp with sig == 0 probes process group without delivery */
+    assert_eq(0, signal_pgrp(77, 0));
+    assert_eq(0ULL, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(0, mock_task_wake_calls);
+    assert_eq(-ESRCH, signal_pgrp(999, 0));
+    assert_eq(-EINVAL, signal_pgrp(77, -1));
+    assert_eq(-EINVAL, signal_pgrp(77, NSIG));
+
+    /* Non-zero signal delivers and wakes interruptible target */
+    assert_eq(0, task_send_signal(77, SIGTERM));
+    assert_eq(1ULL << SIGTERM, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    assert_eq(TASK_RUNNING, t.state);
+    assert_eq(1, mock_task_wake_calls);
+
+    list_init(&init_task_union.task.list);
+}
+
 int main(void)
 {
     suite_handler_and_default_fatal();
@@ -145,6 +203,7 @@ int main(void)
     suite_default_and_explicit_ignore();
     suite_blocked_and_adjacent_bits();
     suite_kill_and_stop_unblockable();
+    suite_sig_zero_probe();
 
     printf("\n%s: %d total, %d passed, %d failed\n", "test_signal_wait_rules",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

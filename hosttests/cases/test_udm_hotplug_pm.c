@@ -87,13 +87,19 @@ static int mock_resume(struct device *dev)
     return 0;
 }
 
+static void mock_shutdown(struct device *dev)
+{
+    record_event(dev->name);
+}
+
 static const struct device_driver s_mock_drv = {
-    .name    = "mock-pm-drv",
-    .bus     = &s_mock_bus,
-    .probe   = mock_probe,
-    .remove  = mock_remove,
-    .suspend = mock_suspend,
-    .resume  = mock_resume,
+    .name     = "mock-pm-drv",
+    .bus      = &s_mock_bus,
+    .probe    = mock_probe,
+    .remove   = mock_remove,
+    .suspend  = mock_suspend,
+    .resume   = mock_resume,
+    .shutdown = mock_shutdown,
 };
 
 static int s_release_count = 0;
@@ -391,6 +397,80 @@ static void test_lifecycle_gate_and_depth_guard(void)
     assert_eq(0u, device_count());
 }
 
+static void mock_bus_shutdown(struct device *dev)
+{
+    record_event(dev->name);
+}
+
+static struct bus_type s_bus_shutdown_bus = {
+    .name     = "bus-shutdown-test",
+    .shutdown = mock_bus_shutdown,
+};
+
+/* ── Test 5: Global bottom-up device_shutdown_all() order & filtering ── */
+
+static void test_device_shutdown_all_order_and_filtering(void)
+{
+    device_core_reset_for_test();
+    reset_events();
+
+    assert_eq(0, device_core_init());
+    assert_eq(0, bus_register(&s_mock_bus));
+    assert_eq(0, bus_register(&s_bus_shutdown_bus));
+    assert_eq(0, driver_register(&s_mock_drv));
+
+    struct device root, mid, leaf, unbound, quar, bus_only;
+    device_init(&root, "root", NULL);
+    device_init(&mid, "mid", &root);
+    device_init(&leaf, "leaf", &mid);
+    device_init(&unbound, "unbound", &root);
+    device_init(&quar, "quar", &root);
+    device_init(&bus_only, "bus_only", &root);
+
+    root.bus = &s_mock_bus;
+    mid.bus = &s_mock_bus;
+    leaf.bus = &s_mock_bus;
+    unbound.bus = &s_mock_bus;
+    quar.bus = &s_mock_bus;
+    bus_only.bus = &s_bus_shutdown_bus;
+
+    assert_eq(0, device_register(&root));
+    assert_eq(0, device_register(&mid));
+    assert_eq(0, device_register(&leaf));
+    assert_eq(0, device_register(&unbound));
+    assert_eq(0, device_register(&quar));
+    assert_eq(0, device_register(&bus_only));
+
+    assert_eq(0, device_bind_driver(&root, &s_mock_drv));
+    assert_eq(0, device_bind_driver(&mid, &s_mock_drv));
+    assert_eq(0, device_bind_driver(&leaf, &s_mock_drv));
+    assert_eq(0, device_bind_driver(&quar, &s_mock_drv));
+    quar.quarantined = true;
+
+    /* Simulate a PCI-style device: DEV_BOUND with dev->driver == NULL,
+     * relying on bus->shutdown(). */
+    bus_only.state = DEV_BOUND;
+
+    reset_events();
+    device_shutdown_all();
+
+    /* Expect leaf, mid, bus_only, root (children before parents),
+     * skipping unbound and quarantined devices. */
+    assert_eq(4u, s_event_count);
+
+    int idx_leaf = -1, idx_mid = -1, idx_bus_only = -1, idx_root = -1;
+    for (unsigned int i = 0; i < s_event_count; i++) {
+        if (strcmp(s_events[i], "leaf") == 0) idx_leaf = (int)i;
+        else if (strcmp(s_events[i], "mid") == 0) idx_mid = (int)i;
+        else if (strcmp(s_events[i], "bus_only") == 0) idx_bus_only = (int)i;
+        else if (strcmp(s_events[i], "root") == 0) idx_root = (int)i;
+    }
+    assert_true(idx_leaf >= 0 && idx_mid >= 0 && idx_bus_only >= 0 && idx_root >= 0);
+    assert_true(idx_leaf < idx_mid);
+    assert_true(idx_mid < idx_root);
+    assert_true(idx_bus_only < idx_root);
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-4 Dynamic Hot-Unplug & Device-Tree Power Management");
@@ -398,5 +478,6 @@ int main(void)
     test_recursive_hot_unplug_and_quarantine();
     test_pm_suspend_resume_order_and_rollback();
     test_lifecycle_gate_and_depth_guard();
+    test_device_shutdown_all_order_and_filtering();
     TEST_RESULTS();
 }

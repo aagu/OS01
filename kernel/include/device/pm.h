@@ -52,4 +52,9 @@ int  device_pm_suspend_all(void);
 int  device_pm_resume_tree(struct device *root);
 int  device_pm_resume_all(void);
 
+/* Shut down the entire device forest bottom-up (children before parent)
+ * for poweroff/reboot.  Best-effort: invokes bus->shutdown or drv->shutdown
+ * on every bound, non-quarantined device to quiesce DMA and interrupts. */
+void device_shutdown_all(void);
+
 #endif /* _DEVICE_PM_H */

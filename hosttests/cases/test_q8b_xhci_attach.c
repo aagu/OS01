@@ -319,6 +319,11 @@ int xhci_publish_controller(struct xhci_controller *ctrl)
     s_published_ctrls[s_published_count++] = ctrl;
     return 0;
 }
+void xhci_unpublish_controller(struct xhci_controller *ctrl)
+{
+    (void)ctrl;
+}
+
 
 void xhci_probe_ports(struct xhci_controller *ctrl)
 {

@@ -45,6 +45,7 @@ struct virtio_driver {
     unsigned int         id_count;
     int  (*probe)(struct virtio_device *vdev);
     void (*remove)(struct virtio_device *vdev);
+    void (*shutdown)(struct virtio_device *vdev);
 };
 
 static inline struct virtio_device *to_virtio_device(struct device *dev)

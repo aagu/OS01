@@ -76,6 +76,7 @@ struct device_driver {
     void (*remove)(struct device *dev);
     int  (*suspend)(struct device *dev);
     int  (*resume)(struct device *dev);
+    void (*shutdown)(struct device *dev);
     void *bus_priv;
 };
 
@@ -91,6 +92,7 @@ struct bus_type {
     int  (*match)(struct device *dev, const struct device_driver *drv);
     int  (*probe)(struct device *dev, const struct device_driver *drv);
     void (*remove)(struct device *dev);
+    void (*shutdown)(struct device *dev);
     /* Optional bus-owned bind pass and summary tallying (used by buses
      * that maintain their own device/driver tables during UDM migration). */
     int  (*bind_all)(struct bus_type *bus);

@@ -492,6 +492,10 @@ int xhci_publish_controller(struct xhci_controller *ctrl)
         s_rp1_pub_ctrls[s_rp1_pub_count++] = ctrl;
     return 0;
 }
+void xhci_unpublish_controller(struct xhci_controller *ctrl)
+{
+    (void)ctrl;
+}
 
 static void test_rp1_udm_no_prepared_and_two_controllers(void)
 {

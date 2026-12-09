@@ -399,3 +399,53 @@ int device_pm_resume_all(void)
     device_lifecycle_end();
     return rc;
 }
+
+/* ── Device-tree shutdown (bottom-up, best-effort) ──────────────────── */
+
+static void pm_shutdown_one(struct device *dev)
+{
+    if (!dev)
+        return;
+
+    uint64_t flags = device_registry_lock_irqsave();
+    if (dev->quarantined || dev->removing || dev->state != DEV_BOUND) {
+        device_registry_unlock_irqrestore(flags);
+        return;
+    }
+    struct bus_type *bus = dev->bus;
+    const struct device_driver *drv = dev->driver;
+    device_registry_unlock_irqrestore(flags);
+
+    if (bus && bus->shutdown) {
+        bus->shutdown(dev);
+    } else if (drv && drv->shutdown) {
+        drv->shutdown(dev);
+    }
+}
+
+void device_shutdown_all(void)
+{
+    if (device_lifecycle_try_begin() != 0)
+        return;
+
+    unsigned int count = 0;
+    uint64_t flags = device_registry_lock_irqsave();
+    unsigned int nroots = device_registry_roots_locked(s_pm_roots, DEVICE_MAX_DEVICES);
+    for (unsigned int i = 0; i < nroots; i++) {
+        if (collect_pm_postorder(s_pm_roots[i], 0u, &count) != 0)
+            break;
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        device_get(s_pm_plan[i]);
+    }
+    device_registry_unlock_irqrestore(flags);
+
+    for (unsigned int i = 0; i < count; i++) {
+        struct device *d = s_pm_plan[i];
+        s_pm_plan[i] = NULL;
+        pm_shutdown_one(d);
+        device_put(d);
+    }
+
+    device_lifecycle_end();
+}

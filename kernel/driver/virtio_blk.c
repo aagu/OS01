@@ -467,6 +467,17 @@ static void virtio_blk_udm_remove(struct virtio_device *vdev)
 
 static const uint32_t s_virtio_blk_ids[] = { VIRTIO_DEV_BLK };
 
+static void virtio_blk_udm_shutdown(struct virtio_device *vdev)
+{
+    if (!vdev)
+        return;
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->transport_priv;
+    if (d) {
+        d->ready = false;
+        (void)bounded_transport_reset(vdev);
+    }
+}
+
 static struct virtio_driver s_virtio_blk_udm_driver = {
     .driver = {
         .name = "virtio-blk",
@@ -475,6 +486,7 @@ static struct virtio_driver s_virtio_blk_udm_driver = {
     .id_count = 1,
     .probe    = virtio_blk_udm_probe,
     .remove   = virtio_blk_udm_remove,
+    .shutdown = virtio_blk_udm_shutdown,
 };
 
 int virtio_blk_init(void)

@@ -641,16 +641,25 @@ static void test_sys_native_signal_syscalls(void)
     reset_env();
 
     /* 1. sys_native_kill */
-    syscall_ctx_t ctx = { .nr = SYS_kill, .args = { 123, 0, 0 } };
+    syscall_ctx_t ctx = { .nr = SYS_kill, .args = { 123, (uint64_t)(int64_t)-1, 0 } };
     assert_eq(-EINVAL, sys_native_kill(&ctx));
     ctx.args[1] = NSIG;
     assert_eq(-EINVAL, sys_native_kill(&ctx));
+    assert_eq(0, g_send_sig_calls);
+
+    /* sig == 0 -> POSIX liveness probe forwards to task_send_signal */
+    g_send_sig_rc = 0;
+    ctx = (syscall_ctx_t){ .nr = SYS_kill, .args = { 123, 0, 0 } };
+    assert_eq(0, sys_native_kill(&ctx));
+    assert_eq(1, g_send_sig_calls);
+    assert_eq(123, g_send_sig_last_pid);
+    assert_eq(0, g_send_sig_last_sig);
 
     /* pid > 0 -> task_send_signal */
     g_send_sig_rc = 0;
     ctx = (syscall_ctx_t){ .nr = SYS_kill, .args = { 42, SIGUSR1 } };
     assert_eq(0, sys_native_kill(&ctx));
-    assert_eq(1, g_send_sig_calls);
+    assert_eq(2, g_send_sig_calls);
     assert_eq(42, g_send_sig_last_pid);
     assert_eq(SIGUSR1, g_send_sig_last_sig);
 
@@ -676,6 +685,14 @@ static void test_sys_native_signal_syscalls(void)
     t_kth.flags = PF_KTHREAD;
     init_child(&t_sleep, 21, 0, TASK_INTERRUPTIBLE, 0);
     init_child(&t_run, 22, 0, TASK_RUNNING, 0);
+
+    /* pid == -1 with sig == 0 probes liveness without delivering or waking */
+    ctx = (syscall_ctx_t){ .nr = SYS_kill, .args = { (uint64_t)(int64_t)-1, 0 } };
+    assert_eq(0, sys_native_kill(&ctx));
+    assert_eq(0ULL, (uint64_t)t_sleep.signal);
+    assert_eq(0ULL, (uint64_t)t_run.signal);
+    assert_eq(0, g_wake_calls);
+    assert_eq(TASK_INTERRUPTIBLE, t_sleep.state);
 
     ctx = (syscall_ctx_t){ .nr = SYS_kill, .args = { (uint64_t)(int64_t)-1, SIGUSR1 } };
     assert_eq(0, sys_native_kill(&ctx));

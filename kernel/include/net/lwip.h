@@ -21,6 +21,10 @@ uint32_t net_default_ipv4(void);
 /* Post-SMP network stack bring-up */
 void net_lwip_start(void);
 
+/* Graceful shutdown: drain pending TX/RX (e.g., TCP FIN) for up to drain_ms,
+ * bring all netifs down, and stop underlying NIC drivers. */
+void net_lwip_shutdown(uint32_t drain_ms);
+
 /* Query internal service state */
 enum net_service_state net_service_get_state(void);
 

@@ -66,12 +66,21 @@ static void usb_bus_remove(struct device *dev)
     }
 }
 
+static void usb_bus_shutdown(struct device *dev)
+{
+    if (!dev || !dev->driver)
+        return;
+    if (dev->driver->shutdown)
+        dev->driver->shutdown(dev);
+}
+
 static struct bus_type s_usb_bus = {
     .name          = "usb",
     .enumerate     = NULL,
     .match         = usb_bus_match,
     .probe         = usb_bus_probe,
     .remove        = usb_bus_remove,
+    .shutdown      = usb_bus_shutdown,
     .bind_all      = NULL,
     .tally_summary = NULL,
 };

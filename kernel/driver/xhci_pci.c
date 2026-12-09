@@ -225,12 +225,27 @@ static const struct pci_device_id xhci_ids[] = {
     },
 };
 
+static void xhci_shutdown(struct pci_device *pdev)
+{
+    if (!pdev || !pdev->driver_data)
+        return;
+
+    struct xhci_controller *ctrl = (struct xhci_controller *)pdev->driver_data;
+    xhci_unpublish_controller(ctrl);
+
+    uint32_t cmd_sts = 0;
+    if (pci_config_read32(pdev, 0x04, &cmd_sts) == 0) {
+        xhci_pci_write_cmd16(pdev, (uint16_t)(cmd_sts & ~0x0006U));
+    }
+}
+
 const struct pci_driver xhci_pci_driver = {
     .name     = "xhci",
     .id_table = xhci_ids,
     .id_count = sizeof(xhci_ids) / sizeof(xhci_ids[0]),
     .probe    = xhci_probe,
     .remove   = xhci_remove,
+    .shutdown = xhci_shutdown,
 };
 
 PCI_DRIVER_DECLARE(xhci_pci_driver);

@@ -29,6 +29,7 @@ struct rp1_prepared_ctrl {
 static struct rp1_prepared_ctrl s_prepared[AARCH64_RP1_MAX_XHCI];
 static uint32_t s_prepared_count = 0U;
 static struct aarch64_rp1_pcie_resources s_rp1_res;
+static struct xhci_controller *s_rp1_ctrls[AARCH64_RP1_MAX_XHCI];
 
 static inline uint32_t rp1_mmio_read32(void *ctx, uint32_t offset)
 {
@@ -153,6 +154,9 @@ static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mm
     if (rc != 0)
         return rc;
 
+    if (index < AARCH64_RP1_MAX_XHCI)
+        s_rp1_ctrls[index] = ctrl;
+
     log_info("[rp1-xhci] %s running @ %lx (slots=%u, ports=%u)\n",
              xhci_ctrl_loc(ctrl), (unsigned long)cpu_pa,
              ctrl->max_slots, ctrl->max_ports);
@@ -190,12 +194,28 @@ static const char *const s_rp1_xhci_compat[] = {
     NULL,
 };
 
+static void rp1_xhci_platform_shutdown(struct platform_device *pdev)
+{
+    if (!pdev || !pdev->dev.driver_data)
+        return;
+    const struct rp1_xhci_plat_ctx *ctx =
+        (const struct rp1_xhci_plat_ctx *)pdev->dev.driver_data;
+    if (ctx->index >= AARCH64_RP1_MAX_XHCI)
+        return;
+    struct xhci_controller *ctrl = s_rp1_ctrls[ctx->index];
+    if (ctrl) {
+        xhci_unpublish_controller(ctrl);
+        s_rp1_ctrls[ctx->index] = NULL;
+    }
+}
+
 static struct platform_driver s_rp1_xhci_pdrv = {
     .driver = {
         .name = "rp1-xhci",
     },
     .compat_table = s_rp1_xhci_compat,
     .probe        = rp1_xhci_platform_probe,
+    .shutdown     = rp1_xhci_platform_shutdown,
 };
 
 static int rp1_xhci_init(void)
@@ -249,6 +269,7 @@ void rp1_xhci__test_reset(void)
     memset(&s_rp1_res, 0, sizeof(s_rp1_res));
     memset(s_rp1_pdevs, 0, sizeof(s_rp1_pdevs));
     memset(s_rp1_plat_ctx, 0, sizeof(s_rp1_plat_ctx));
+    memset(s_rp1_ctrls, 0, sizeof(s_rp1_ctrls));
 }
 
 void rp1_xhci__test_set_prepared_slot(uint32_t idx, uint64_t cpu_pa, uint64_t size)

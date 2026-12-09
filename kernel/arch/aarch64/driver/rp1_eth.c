@@ -19,6 +19,7 @@ int aarch64_rp1_eth_prepare(const struct boot_context *ctx)
 #include <bus/platform/platform.h>
 #include <device/device.h>
 #include <driver/cadence_gem.h>
+#include <net/device.h>
 #include <errno.h>
 #include <log/log.h>
 #include <memory/memory.h>
@@ -498,6 +499,16 @@ static const char *const s_rp1_eth_compat[] = {
     NULL,
 };
 
+static void rp1_eth_platform_shutdown(struct platform_device *pdev)
+{
+    (void)pdev;
+    if (!s_gem_dev)
+        return;
+    struct net_device *ndev = cadence_gem_net_device(s_gem_dev);
+    if (ndev && ndev->ops && ndev->ops->stop)
+        (void)ndev->ops->stop(ndev);
+}
+
 static struct platform_driver s_rp1_eth_driver = {
     .driver = {
         .name = "rp1-eth",
@@ -505,6 +516,7 @@ static struct platform_driver s_rp1_eth_driver = {
     .compat_table = s_rp1_eth_compat,
     .probe        = rp1_eth_platform_probe,
     .remove       = rp1_eth_platform_remove,
+    .shutdown     = rp1_eth_platform_shutdown,
 };
 
 static int rp1_eth_init(void)

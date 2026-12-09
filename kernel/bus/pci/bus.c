@@ -178,12 +178,22 @@ static void pci_bus_tally(struct bus_type *bus,
     }
 }
 
+static void pci_bus_shutdown(struct device *dev)
+{
+    if (!dev)
+        return;
+    struct pci_device *pdev = (struct pci_device *)((char *)dev - offsetof(struct pci_device, dev));
+    if (pdev->driver && pdev->driver->shutdown)
+        pdev->driver->shutdown(pdev);
+}
+
 static struct bus_type s_pci_bus_type = {
     .name          = "pci",
     .enumerate     = pci_bus_enumerate,
     .match         = NULL,
     .probe         = NULL,
     .remove        = NULL,
+    .shutdown      = pci_bus_shutdown,
     .bind_all      = pci_bus_bind_all_cb,
     .tally_summary = pci_bus_tally,
 };

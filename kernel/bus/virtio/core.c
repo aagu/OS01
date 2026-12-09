@@ -44,12 +44,26 @@ static void virtio_bus_remove(struct device *dev)
     }
 }
 
+static void virtio_bus_shutdown(struct device *dev)
+{
+    struct virtio_device *vdev = to_virtio_device(dev);
+    if (!vdev || !dev->driver)
+        return;
+    const struct virtio_driver *vdrv = to_virtio_driver(dev->driver);
+    if (vdrv && vdrv->shutdown) {
+        vdrv->shutdown(vdev);
+    } else if (dev->driver->shutdown) {
+        dev->driver->shutdown(dev);
+    }
+}
+
 static struct bus_type s_virtio_bus = {
     .name          = "virtio",
     .enumerate     = NULL,
     .match         = virtio_bus_match,
     .probe         = virtio_bus_probe,
     .remove        = virtio_bus_remove,
+    .shutdown      = virtio_bus_shutdown,
     .bind_all      = NULL,
     .tally_summary = NULL,
 };

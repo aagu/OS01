@@ -10,6 +10,7 @@ struct pci_driver {
     unsigned int id_count;
     int (*probe)(struct pci_device *pdev, const struct pci_device_id *id);
     void (*remove)(struct pci_device *pdev);
+    void (*shutdown)(struct pci_device *pdev);
     struct pci_driver *next;
 };
 

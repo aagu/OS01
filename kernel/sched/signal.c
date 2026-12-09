@@ -65,7 +65,7 @@ int task_send_signal(int pid, int sig)
         ret = -ESRCH;
     } else if (target->flags & PF_KTHREAD) {
         ret = -EPERM;
-    } else {
+    } else if (sig != 0) {
         __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
         if (target->state == TASK_INTERRUPTIBLE)
             task_wake(target);
@@ -81,7 +81,7 @@ int task_send_signal(int pid, int sig)
 int signal_pgrp(pid_t target, int sig)
 {
     if (target == 0) return 0;  // silent no-op
-    if (sig < 1 || sig >= NSIG) return -EINVAL;
+    if (sig < 0 || sig >= NSIG) return -EINVAL;
     int matched = 0;
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
     list_t *pos = init_task_union.task.list.next;
@@ -89,9 +89,11 @@ int signal_pgrp(pid_t target, int sig)
         task_t *t = container_of(pos, task_t, list);
         pos = task_list_next(pos);
         if (t->pgrp == target && !(t->flags & PF_KTHREAD)) {
-            __atomic_fetch_or(&t->signal, (1ULL << sig), __ATOMIC_RELEASE);
-            if (t->state == TASK_INTERRUPTIBLE)
-                task_wake(t);
+            if (sig != 0) {
+                __atomic_fetch_or(&t->signal, (1ULL << sig), __ATOMIC_RELEASE);
+                if (t->state == TASK_INTERRUPTIBLE)
+                    task_wake(t);
+            }
             matched++;
         }
     }

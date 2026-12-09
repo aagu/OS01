@@ -24,6 +24,7 @@ struct platform_driver {
     const char *const   *acpi_hid_table; /* NULL-terminated list of ACPI _HID strings */
     int  (*probe)(struct platform_device *pdev);
     void (*remove)(struct platform_device *pdev);
+    void (*shutdown)(struct platform_device *pdev);
 };
 
 static inline struct platform_device *to_platform_device(struct device *dev)

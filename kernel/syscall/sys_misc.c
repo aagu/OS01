@@ -9,6 +9,46 @@
 #include <string.h>
 #include <block/blockdev.h>
 #include <memory/shared_backing.h>
+#include <arch/features.h>
+#include <arch/irq.h>
+#include <device/pm.h>
+#include <log/log.h>
+#if OS01_HAS_NET
+#include <net/lwip.h>
+#endif
+
+static int kernel_sync_all(void)
+{
+    int first_err = shared_backing_sync_all();
+    for (int i = 0; ; i++) {
+        block_device_t *d = block_device_get(i);
+        if (!d)
+            break;
+        if (d->kind != BLOCK_DISK)
+            continue;
+        int r = block_device_flush(d);
+        if (r != 0 && first_err == 0)
+            first_err = r;
+    }
+    return first_err;
+}
+
+static int64_t kernel_reboot_or_poweroff(int cmd)
+{
+    log_info("[shutdown] syncing filesystems and block devices\n");
+    (void)kernel_sync_all();
+
+#if OS01_HAS_NET
+    log_info("[shutdown] draining network stack\n");
+    net_lwip_shutdown(150);
+#endif
+
+    log_info("[shutdown] shutting down devices\n");
+    device_shutdown_all();
+
+    arch_local_irq_disable();
+    return arch_syscall_reboot(cmd);
+}
 
 int64_t sys_misc_dispatch(syscall_ctx_t *ctx)
 {
@@ -59,25 +99,13 @@ int64_t sys_misc_dispatch(syscall_ctx_t *ctx)
             syscall_result = (int64_t)len;
         break;
     }
-    case SYS_sync: {
+    case SYS_sync:
         // sync() — write back dirty shared mappings first, then flush
         // the ARCH-6 block cache for every disk.
-        int first_err = shared_backing_sync_all();
-        for (int i = 0; ; i++) {
-            block_device_t *d = block_device_get(i);
-            if (!d)
-                break;
-            if (d->kind != BLOCK_DISK)
-                continue;
-            int r = block_device_flush(d);
-            if (r != 0 && first_err == 0)
-                first_err = r;
-        }
-        syscall_result = first_err;
+        syscall_result = kernel_sync_all();
         break;
-    }
     case SYS_reboot:
-        syscall_result = arch_syscall_reboot((int)(int64_t)ctx->args[0]);
+        syscall_result = kernel_reboot_or_poweroff((int)(int64_t)ctx->args[0]);
         break;
     case SYS_uname: {
         // uname(struct utsname *buf) → 0 / -EFAULT.

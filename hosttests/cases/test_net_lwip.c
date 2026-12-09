@@ -66,9 +66,12 @@ void arch9_net_test_warn(const char *fmt, ...)
 
 /* The shared fixture reset plus this case's capture state, so a later
  * test never observes an earlier test's injected result or warnings. */
+static int fake_stop_calls = 0;
+
 static void net_test_reset(void)
 {
     fake_net_runtime_reset();
+    fake_stop_calls = 0;
     s_injected_dhcp_result = ERR_OK;
     s_warn_count = 0;
     memset(s_warn_records, 0, sizeof(s_warn_records));
@@ -134,6 +137,7 @@ static bool fake_get_link(struct net_device *dev)
 static int fake_stop(struct net_device *dev)
 {
     (void)dev;
+    fake_stop_calls++;
     return 0;
 }
 
@@ -577,6 +581,39 @@ TEST_FUNC(test_dhcp_failure_keeps_adapter)
     assert_str_eq("net: eth0 dhcp_start rc=-1\n", s_warn_records[0]);
 }
 
+/* ── Graceful network shutdown tears down adapters and stops NICs ─ */
+TEST_FUNC(test_net_lwip_shutdown)
+{
+    net_device_init();
+    net_test_reset();
+    net_lwip_reset_state();
+
+    struct net_device dev0, dev1;
+    memset(&dev0, 0, sizeof(dev0));
+    memset(&dev1, 0, sizeof(dev1));
+    uint8_t mac0[6] = {0x52, 0x54, 0x00, 0xAA, 0xBB, 0x01};
+    uint8_t mac1[6] = {0x52, 0x54, 0x00, 0xAA, 0xBB, 0x02};
+    memcpy(dev0.mac, mac0, 6); dev0.ops = &fake_ops;
+    memcpy(dev1.mac, mac1, 6); dev1.ops = &fake_ops;
+    assert_eq(0, net_device_register(&dev0));
+    assert_eq(0, net_device_register(&dev1));
+
+    fake_tcpip_auto_callback = true;
+    net_lwip_start();
+    assert_eq(true, net_service_ready());
+    assert_true(dev0.adapter != NULL);
+    assert_true(dev1.adapter != NULL);
+    assert_eq(0, fake_stop_calls);
+
+    net_lwip_shutdown(150);
+
+    assert_eq(false, net_service_ready());
+    assert_eq(0u, net_default_ipv4());
+    assert_true(dev0.adapter == NULL);
+    assert_true(dev1.adapter == NULL);
+    assert_eq(2, fake_stop_calls);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_no_nic_and_failed_adapters),
     TEST_ENTRY(test_readiness_callback_order),
@@ -588,6 +625,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_no_duplicate_driver_init),
     TEST_ENTRY(test_two_cards_real_matcher),
     TEST_ENTRY(test_dhcp_failure_keeps_adapter),
+    TEST_ENTRY(test_net_lwip_shutdown),
 TEST_LIST_END
 
 int main(void)

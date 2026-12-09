@@ -304,7 +304,7 @@ int64_t sys_native_kill(syscall_ctx_t *ctx)
     int pid = (int)(int64_t)ctx->args[0];
     int sig = (int)ctx->args[1];
 
-    if (sig < 1 || sig >= NSIG)
+    if (sig < 0 || sig >= NSIG)
         return -EINVAL;
 
     if (pid > 0)
@@ -324,9 +324,11 @@ int64_t sys_native_kill(syscall_ctx_t *ctx)
                 continue;
             if (t->pid == 1)
                 continue;
-            __atomic_fetch_or(&t->signal, (1ULL << sig), __ATOMIC_RELEASE);
-            if (t->state == TASK_INTERRUPTIBLE)
-                task_wake(t);
+            if (sig != 0) {
+                __atomic_fetch_or(&t->signal, (1ULL << sig), __ATOMIC_RELEASE);
+                if (t->state == TASK_INTERRUPTIBLE)
+                    task_wake(t);
+            }
             matched++;
         }
         spin_unlock_irqrestore(&task_list_lock, f);

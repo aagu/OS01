@@ -666,12 +666,31 @@ static const struct pci_device_id e1000_ids[] = {
     },
 };
 
+static void e1000_shutdown(struct pci_device *pdev)
+{
+    if (!pdev)
+        return;
+    struct e1000_instance *inst = (struct e1000_instance *)pdev->driver_data;
+    if (!inst)
+        return;
+
+    if (!inst->stopped) {
+        inst->stopped = true;
+        e1000_write(inst, E1000_REG_IMC, 0xFFFFFFFF);
+        e1000_write(inst, E1000_REG_RCTL, 0);
+        e1000_write(inst, E1000_REG_TCTL, 0);
+    }
+    pci_interrupts_disable(pdev);
+    pci_set_bus_master(pdev, false);
+}
+
 const struct pci_driver e1000_pci_driver = {
     .name = "e1000",
     .id_table = e1000_ids,
     .id_count = sizeof(e1000_ids) / sizeof(e1000_ids[0]),
     .probe = e1000_probe,
     .remove = e1000_remove,
+    .shutdown = e1000_shutdown,
 };
 
 PCI_DRIVER_DECLARE(e1000_pci_driver);

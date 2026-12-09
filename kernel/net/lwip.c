@@ -12,8 +12,10 @@
 #include "lwip/tcpip.h"
 #include "lwip/netif.h"
 #include "lwip/dhcp.h"
+#include "lwip/sys.h"
 #include "netif/ethernet.h"
 #include "lwip/etharp.h"
+#include <sched/task.h>
 #endif
 
 struct net_adapter {
@@ -264,6 +266,82 @@ void net_lwip_start(void)
 
     __atomic_store_n(&s_adapters_finished, true, __ATOMIC_RELEASE);
     net_check_and_publish_online();
+}
+
+#ifndef OS01_HOST_TEST
+static void lwip_shutdown_netifs_cb(void *arg)
+{
+    sys_sem_t *done = (sys_sem_t *)arg;
+    for (unsigned i = 0; i < NET_DEVICE_MAX; i++) {
+        struct net_adapter *adapter = &s_adapters[i];
+        if (!adapter->active)
+            continue;
+        netif_set_link_down(&adapter->netif);
+        netif_set_down(&adapter->netif);
+    }
+    if (done)
+        sys_sem_signal(done);
+}
+#endif
+
+void net_lwip_shutdown(uint32_t drain_ms)
+{
+    enum net_service_state prev =
+        __atomic_load_n(&s_net_service_state, __ATOMIC_ACQUIRE);
+
+    if (prev == NET_ONLINE || prev == NET_STARTING) {
+#ifndef OS01_HOST_TEST
+        if (drain_ms > 0) {
+            u32_t start = sys_now();
+            for (unsigned iter = 0; iter < 4096; iter++) {
+                net_device_poll_all();
+                schedule();
+                if ((u32_t)(sys_now() - start) >= drain_ms)
+                    break;
+            }
+        }
+
+        if (__atomic_load_n(&s_tcpip_core_ready, __ATOMIC_ACQUIRE)) {
+            sys_sem_t done;
+            if (sys_sem_new(&done, 0) == ERR_OK) {
+                if (tcpip_callback(lwip_shutdown_netifs_cb, &done) == ERR_OK) {
+                    (void)sys_arch_sem_wait(&done, 200);
+                }
+                sys_sem_free(&done);
+            }
+        }
+#else
+        if (drain_ms > 0) {
+            net_device_poll_all();
+        }
+        s_test_default_ipv4 = 0;
+#endif
+    }
+
+    for (unsigned i = 0; i < NET_DEVICE_MAX; i++) {
+        struct net_adapter *adapter = &s_adapters[i];
+        if (adapter->ndev) {
+            __atomic_store_n(&adapter->ndev->adapter, NULL, __ATOMIC_RELEASE);
+        }
+        adapter->active = false;
+    }
+    s_default_netif = NULL;
+    __atomic_store_n(&s_active_adapters, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_tcpip_core_ready, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_adapters_finished, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_net_service_state, NET_OFF, __ATOMIC_RELEASE);
+
+    unsigned count = net_device_count();
+    for (unsigned i = 0; i < count; i++) {
+        struct net_device *ndev = net_device_get(i);
+        if (!ndev || !ndev->present || !ndev->ops || !ndev->ops->stop)
+            continue;
+        __atomic_store_n(&ndev->adapter, NULL, __ATOMIC_RELEASE);
+        int rc = ndev->ops->stop(ndev);
+        if (rc != 0) {
+            log_warn("net: stop %s returned %d during shutdown\n", ndev->name, rc);
+        }
+    }
 }
 
 #ifdef OS01_HOST_TEST

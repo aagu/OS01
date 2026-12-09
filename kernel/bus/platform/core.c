@@ -53,12 +53,26 @@ static void platform_bus_remove(struct device *dev)
     }
 }
 
+static void platform_bus_shutdown(struct device *dev)
+{
+    struct platform_device *pdev = to_platform_device(dev);
+    if (!pdev || !dev->driver)
+        return;
+    const struct platform_driver *pdrv = to_platform_driver(dev->driver);
+    if (pdrv && pdrv->shutdown) {
+        pdrv->shutdown(pdev);
+    } else if (dev->driver->shutdown) {
+        dev->driver->shutdown(dev);
+    }
+}
+
 static struct bus_type s_platform_bus = {
     .name          = "platform",
     .enumerate     = NULL,
     .match         = platform_bus_match,
     .probe         = platform_bus_probe,
     .remove        = platform_bus_remove,
+    .shutdown      = platform_bus_shutdown,
     .bind_all      = NULL,
     .tally_summary = NULL,
 };

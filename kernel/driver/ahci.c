@@ -767,12 +767,31 @@ static const struct pci_device_id ahci_ids[] = {
     },
 };
 
+static void ahci_shutdown(struct pci_device *pdev)
+{
+    if (!pdev)
+        return;
+    struct ahci_controller *ctrl = (struct ahci_controller *)pdev->driver_data;
+    if (!ctrl)
+        return;
+
+    pci_interrupts_disable(pdev);
+    for (int i = 0; i < AHCI_MAX_PORTS; i++) {
+        struct ahci_port *port = &ctrl->ports[i];
+        if (port->present && ctrl->hba) {
+            (void)ahci_port_stop_engine(port, false);
+        }
+    }
+    pci_set_bus_master(pdev, false);
+}
+
 const struct pci_driver ahci_pci_driver = {
     .name = "ahci",
     .id_table = ahci_ids,
     .id_count = sizeof(ahci_ids) / sizeof(ahci_ids[0]),
     .probe = ahci_probe,
     .remove = ahci_remove,
+    .shutdown = ahci_shutdown,
 };
 
 PCI_DRIVER_DECLARE(ahci_pci_driver);

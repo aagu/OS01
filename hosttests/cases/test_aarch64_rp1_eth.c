@@ -309,6 +309,12 @@ int cadence_gem_remove(struct cadence_gem_dev *dev)
     return 0;
 }
 
+struct net_device *cadence_gem_net_device(struct cadence_gem_dev *dev)
+{
+    (void)dev;
+    return NULL;
+}
+
 /* ── Tests ─────────────────────────────────────────────────────────────── */
 
 TEST_FUNC(test_non_rpi5_and_prepare_failures)

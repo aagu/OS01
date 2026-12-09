@@ -624,12 +624,28 @@ static const struct pci_device_id virtio_net_ids[] = {
     },
 };
 
+static void virtio_net_shutdown(struct pci_device *pdev)
+{
+    if (!pdev)
+        return;
+    struct virtio_net_instance *inst = (struct virtio_net_instance *)pdev->driver_data;
+    if (!inst)
+        return;
+
+    if (!inst->stopped && inst->ndev) {
+        (void)virtio_net_ndev_stop(inst->ndev);
+    }
+    pci_interrupts_disable(pdev);
+    pci_set_bus_master(pdev, false);
+}
+
 const struct pci_driver virtio_net_pci_driver = {
     .name = "virtio-net",
     .id_table = virtio_net_ids,
     .id_count = sizeof(virtio_net_ids) / sizeof(virtio_net_ids[0]),
     .probe = virtio_net_probe,
     .remove = virtio_net_remove,
+    .shutdown = virtio_net_shutdown,
 };
 
 PCI_DRIVER_DECLARE(virtio_net_pci_driver);

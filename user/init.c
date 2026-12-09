@@ -18,6 +18,7 @@
 #include <time.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <errno.h>
 #include "init_backoff.h"
 
 // ── Action types ────────────────────────────────────────────
@@ -291,26 +292,31 @@ static void do_shutdown(int cmd)
     // 1. Run SHUTDOWN actions
     run_actions(ACT_SHUTDOWN);
 
-    // 2. Send SIGTERM to all tracked children
-    for (int i = 0; i < child_count; i++) {
-        printf("init: sending SIGTERM to pid %d\n", children[i].pid);
-        kill(children[i].pid, SIGTERM);
+    // 2. Broadcast SIGTERM to all user processes (including untracked ONCE
+    //    daemons such as dropbear and their forked session/shell children).
+    printf("init: sending SIGTERM to all processes...\n");
+    kill(-1, SIGTERM);
+
+    // 3. Wait up to 2000ms for all user processes to exit and be reaped,
+    //    exiting early as soon as kill(-1, 0) reports -ESRCH.
+    for (int attempt = 0; attempt < 40; attempt++) {
+        reap_children();
+        if (kill(-1, 0) < 0 && errno == ESRCH)
+            break;
+        poll(NULL, 0, 50);
     }
 
-    // 3. Reap children (with timeout-like behaviour: reap a few times)
-    for (int attempt = 0; attempt < 10; attempt++) {
-        int reaped = reap_children();
-        if (child_count == 0) break;
-        if (reaped == 0) {
-            // nanosleep not available; just spin-wait a bit
-            for (volatile int z = 0; z < 10000000; z++) { }
+    // 4. Force-kill any remaining survivors and reap them so their file
+    //    descriptors (including TCP sockets) close cleanly before sync/reboot.
+    if (kill(-1, 0) == 0) {
+        printf("init: sending SIGKILL to remaining processes...\n");
+        kill(-1, SIGKILL);
+        for (int attempt = 0; attempt < 25; attempt++) {
+            reap_children();
+            if (kill(-1, 0) < 0 && errno == ESRCH)
+                break;
+            poll(NULL, 0, 20);
         }
-    }
-
-    // 4. Kill any survivors
-    for (int i = 0; i < child_count; i++) {
-        printf("init: SIGKILL to pid %d\n", children[i].pid);
-        kill(children[i].pid, SIGKILL);
     }
 
     // 5. Sync filesystems

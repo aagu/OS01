@@ -60,6 +60,7 @@ static int q8b_smmu_mmio_read32(void *ctx, uint32_t offset, uint32_t *out)
     return 0;
 }
 
+static struct xhci_controller *s_q8b_ctrl;
 static int q8b_xhci_attach_with_parent(const struct q8b_usb_profile *profile,
                                        struct device *udm_parent)
 {
@@ -137,6 +138,8 @@ static int q8b_xhci_attach_with_parent(const struct q8b_usb_profile *profile,
     if (rc != 0)
         return rc;
 
+    s_q8b_ctrl = ctrl;
+
     log_info("[q8b-xhci] %s running @ %lx dma=[%lx,%lx) (slots=%u, ports=%u)\n",
              xhci_ctrl_loc(ctrl), (unsigned long)profile->xhci_mmio_base,
              (unsigned long)s_q8b_dma_window.min_pa,
@@ -166,12 +169,22 @@ static const char *const s_q8b_xhci_compat[] = {
     NULL,
 };
 
+static void q8b_xhci_platform_shutdown(struct platform_device *pdev)
+{
+    (void)pdev;
+    if (s_q8b_ctrl) {
+        xhci_unpublish_controller(s_q8b_ctrl);
+        s_q8b_ctrl = NULL;
+    }
+}
+
 static struct platform_driver s_q8b_xhci_pdrv = {
     .driver = {
         .name = "q8b-xhci",
     },
     .compat_table = s_q8b_xhci_compat,
     .probe        = q8b_xhci_platform_probe,
+    .shutdown     = q8b_xhci_platform_shutdown,
 };
 
 static int q8b_xhci_init(void)
