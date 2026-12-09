@@ -33,6 +33,31 @@
 
 ---
 
+## 网卡驱动面现状（2026-12-09 复核）
+
+OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include/net/device.h`、
+`kernel/net/device.c`）接入 lwIP——驱动实现 `xmit` / `poll_rx` / `get_link` / `stop`
+与可选的 `get_irq_count` 诊断计数，由 `kernel/net/lwip.c` 完成 lwIP `netif` 适配。
+
+| 驱动 | 架构 / 接入 | 位置 | 状态 |
+|------|-------------|------|------|
+| E1000 | x86_64（架构专属），PCI + MSI-X | `kernel/arch/x86_64/driver/e1000.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API |
+| virtio-net（PCI legacy） | x86_64，PCI | `kernel/arch/x86_64/driver/virtio-net.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API |
+| virtio-net（virtio-mmio） | aarch64，MMIO | `kernel/driver/virtio_net_mmio.c` | 已在用（QEMU `virt` 首期网络栈闭环） |
+| **Cadence GEM / MACB** | aarch64 / RPi 5，RP1 PCIe BAR1 | 中立 `kernel/driver/cadence_gem.c` + `kernel/arch/aarch64/driver/rp1_eth.c` | **2026-12-09 落地**，真机 IRQ / DMA 取证待做 |
+
+**Cadence GEM 驱动要点**（详见 [`../driver/driver.md`](../driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09)
+与设计 spec [`../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)）：
+
+* 协议层（描述符环、MDIO / PHY 状态机、`net_device_ops`）上提为架构中立 `kernel/driver/cadence_gem.c`，
+  板级部分（DTB 解析、BAR1 与入站 DMA 窗口校验、`rp1_irq` MSI-X 接入）留在 aarch64 侧。
+* 非一致 DMA 用「RX 缓存行批量哨兵 + TX 同缓存行独占提交」协议解决，不改 `MAIR_EL1`。
+* 新增运行时链路变更通道 `net_device_set_link()`——此前 lwIP 只在启动时按 `link_up` 调一次
+  `netif_set_link_up()`，PHY 掉线 / 恢复无法反映到 lwIP。
+
+**roadmap 归属**：P2「真机联网」项据此收窄为剩余真机取证（Dragon Q8B 侧仍缺网卡驱动），
+底账见 [`../roadmap.md`](../roadmap.md#aarch64-网络栈接入)。
+
 ## 网络相关依赖链（规划中，见 roadmap P5）
 
 ```

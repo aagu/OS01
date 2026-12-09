@@ -349,6 +349,33 @@ rtc_write_datetime(&new_dt);
 4. BIOS/OS 所有权交接（BOH）
 5. 初始化每个已实现的端口 → 注册为块设备
 
+### 跨架构 PCI MSI / MSI-X 中断核心（2026-12-08）
+
+架构中立核心 + 双架构（x86_64 / aarch64）后端 + RPi 5 BCM2712 MIP 后端。设计与验收范围见
+[`../superpowers/specs/2026-12-08-cross-arch-msi-msix-design.md`](../superpowers/specs/2026-12-08-cross-arch-msi-msix-design.md)，
+实施计划见 [`../superpowers/plans/2026_12_08_cross_arch_msi_msix.md`](../superpowers/plans/2026_12_08_cross_arch_msi_msix.md)，
+闭环记录见 [`../changelog.md`](../changelog.md#2026-12-08)。
+
+* **中立核心**：`kernel/include/bus/pci/msi.h` + `kernel/bus/pci/msi.c`（835 行）——MSI（Cap `0x05`）与
+  MSI-X（Cap `0x11`）能力解析、向量申请 / 释放（`pci_alloc_irq_vectors()` / `pci_free_irq_vectors()`）、
+  处理函数绑定 / 解绑（`pci_irq_request()` / `pci_irq_free()`）、单向量 Mask / Unmask。
+* **消息语义**：`struct pci_msi_msg { uint64_t address; uint32_t data; }` 取代旧接口仅支持 32 位地址 +
+  `uint8_t vector` 的硬编码——aarch64 GICv2m SPI INTID（≥ 32，可达 1019）得以表达。
+* **架构抽象**：`struct pci_msi_domain_ops` 把「PCI 配置空间 / MSI-X 表操作」与「各架构中断控制器」
+  （门铃地址、向量 / INTID 分配、控制器分发与 EOI）解耦，为 GICv3 ITS、ACPI `IORT` / LPI 预留零侵入扩展点。
+* **x86_64 后端**：`kernel/arch/x86_64/intr/msi.c`——基于 `0x42..0x7f` 扩展 IDT 向量池动态分配
+  （多向量 MSI 需 2 的幂对齐连续分配）、LAPIC 门铃编程与独立 MSI 派发路径。
+* **aarch64 后端**：QEMU `virt` GICv2m SPI 位图分配 + SPI 边沿触发配置（`gic_spi_set_edge()`）+
+  `gic_irq_config_cpu()` / `gic_register_handler()` 绑定；RPi 5 的 BCM2712 MIP → `pci_msi_domain_ops`
+  实板迁移另以 `kernel/arch/aarch64/intr/bcm2712_mip.c` + `kernel/include/arch/aarch64/bcm2712_mip.h` 落地
+  （设计 spec 中列为「不在本期范围」，随后单独完成）。
+* **驱动迁移**：e1000 与 virtio-net 改用跨架构 MSI/MSI-X API；`msi_selftest` 去除架构 `#ifdef`。
+* **测试**：`kernel/bus/pci/msi_selftest.c`（428 行）+ 宿主单测；`qemutests/pci_msi_e2e.py` 在
+  `qemu-system-x86_64` 与 `qemu-system-aarch64` 上用 `qemu-xhci` 真实触发硬件 MSI-X / MSI 中断，
+  验证 Mask / Unmask、计数递增与干净拆除。
+* **不在本期范围**：真机验证、GICv3 ITS、ACPI `IORT` / LPI（INTID ≥ 8192）、x86_64 x2APIC 与 IOMMU
+  DMAR IRTE、跨核中断亲和性热迁移。
+
 ### 块设备层
 
 位于 `kernel/block/blockdev.c`：
@@ -509,6 +536,35 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 `/dev/usb/<bus>-<port>/<attr>` 属性树，用户态 `/bin/lsusb` 两架构齐平。翻门前 aarch64 的 `lsusb` 只能报
 `lsusb: cannot open /dev/usb`（节点面缺失，与 xHCI 控制器本身无关）。证据见 `qemutests/aarch64_pcie_test.py`
 的 `usb-devfs` 检查（`make PROFILE=aarch64-clang test-aarch64-pcie`）。
+
+### RPi5 板载千兆网卡（Cadence GEM / MACB，2026-12-09）
+
+设计与验收范围见 [`../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)，
+实施计划见 [`../superpowers/plans/2026-12-09-rpi5-rp1-macb-nic.md`](../superpowers/plans/2026-12-09-rpi5-rp1-macb-nic.md)，
+闭环记录见 [`../changelog.md`](../changelog.md#2026-12-09)。**驱动已落地，真机 IRQ / DMA 验证尚未进行**
+（本环境无 RPi 5 实机）。
+
+* **架构分层**：Cadence GEM 协议层、描述符环、MDIO / PHY 状态机与 `net_device_ops` 收进架构中立
+  `kernel/driver/cadence_gem.c`（1379 行，随 `NEUTRAL_KERNEL_C_SOURCES` 的 lwIP 门控块编入，
+  `KERNEL_SELFTEST=1` 时自动排除）；RP1 DTB 解析（`kernel/arch/aarch64/platform/dtb_parse_rp1.c`，
+  434 行）、PCIe BAR1 / 入站 DMA 窗口校验、早期 MMIO 映射与 `rp1_irq` MSI-X 接入留在
+  `kernel/arch/aarch64/driver/rp1_eth.c`（593 行）。
+* **硬件拓扑**：DTB 节点 `ethernet@100000`（`compatible` 兼容 `raspberrypi,rp1-gem` 与 `cdns,macb`）、
+  `reg = <0xc0 0x40100000 0x0 0x4000>`、`interrupts = <6 4>`（`RP1_INT_ETH`）、
+  `phy-mode = "rgmii-id"`，PHY 为板载 Broadcom BCM54213PE。
+* **非一致 DMA 对策**：不改 `MAIR_EL1`、不引入 `Normal-NC` 页表分配器，改用「RX 缓存行批量哨兵协议
+  + TX 同缓存行独占提交协议」，并以运行时 `CTR_EL0.DminLine <= 64` 作守卫；每个包缓冲区独占 2048 字节，
+  杜绝相邻包共享缓存行。
+* **基础设施补齐**：新增 `rp1_irq_release()`（已提交槽位的安全释放）与 `net_device_set_link()`
+  （lwIP 运行时链路变更通道，宿主 mock 同步补齐 `netif_set_link_down()`）；`lwip.c` 的
+  `ndev->adapter` 读写改用 `__ATOMIC_RELEASE` / `__ATOMIC_ACQUIRE`。
+* **失败可回收**：非 RPi 5 平台或 DTB 缺失 / 禁用时静默跳过；`rp1_irq` 探测失败自动降级为 `NIC_POLL`；
+  停机严格走「停提交 → 屏蔽并验证中断释放 → 停 DMA 并确认静止 → 释放或保留并隔离（`DEVICE_UNSAFE`）」契约，
+  任何一步无法确认静止即保留 DMA 页并标记 `retired`。
+* **本轮明确不做**（见 spec §1.2）：64 位扩展 DMA 描述符、PTP / 1588 扩展描述符、硬件校验和卸载、多队列、
+  Jumbo 帧、EEE、Wake-on-LAN、VLAN 硬件剥离、主动配置 RP1 时钟树 / pinmux。
+* **roadmap 归属**：P2「真机联网」项据此收窄——RPi 5 侧**驱动已完成**，剩余为真机 IRQ / DMA 取证；
+  Dragon Q8B 侧仍缺网卡驱动。
 
 ### USB devfs 驱动（ARCH-14）
 

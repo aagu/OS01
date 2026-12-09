@@ -1,17 +1,55 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-08）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-09）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-09
+
+- feat(aarch64,rpi5): **RPi5 板载千兆网卡（RP1 Cadence GEM / MACB）驱动落地——协议层上提为架构中立 `kernel/driver/cadence_gem.c`（1379 行），板级附着留在 `kernel/arch/aarch64/driver/rp1_eth.c`（593 行）**（提交 `3d676288`，设计 [`superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)）：
+  - **架构分层**：Cadence GEM 协议层、描述符环、MDIO/PHY 状态机与 `net_device_ops` 全部收进中立 `kernel/driver/cadence_gem.c`（随 `NEUTRAL_KERNEL_C_SOURCES` 的 lwIP 门控块编入，`KERNEL_SELFTEST=1` 时自动排除）；RP1 DTB 解析（`kernel/arch/aarch64/platform/dtb_parse_rp1.c`，434 行）、PCIe BAR1 / 入站 DMA 窗口校验、早期 MMIO 映射与 `rp1_irq` MSI-X 接入留在 aarch64 侧。
+  - **非一致 DMA 对策**：不改 `MAIR_EL1`、不引入 `Normal-NC` 页表分配器，改用「RX 缓存行批量哨兵协议 + TX 同缓存行独占提交协议」，并以运行时 `CTR_EL0.DminLine <= 64` 作守卫；每个包缓冲区独占 2048 字节，杜绝相邻包共享缓存行。
+  - **基础设施补齐**：新增 `rp1_irq_release()`（已提交槽位的安全释放）、`net_device_set_link()`（lwIP 运行时链路变更通道，`netif_set_link_down()` 宿主 mock 同步补齐）；`lwip.c` 的 `ndev->adapter` 读写改用 `__ATOMIC_RELEASE` / `__ATOMIC_ACQUIRE`。
+  - **失败可回收**：非 RPi 5 平台或 DTB 缺失/禁用时静默跳过；`rp1_irq` 探测失败自动降级为 `NIC_POLL`；停机严格走「停提交 → 屏蔽并验证中断释放 → 停 DMA 并确认静止 → 释放或保留并隔离（`DEVICE_UNSAFE`）」契约，任何一步无法确认静止即保留 DMA 页并标记 `retired`。
+  - **本轮明确不做**（见 spec §1.2）：64 位扩展 DMA 描述符、PTP/1588 扩展描述符、硬件校验和卸载、多队列、Jumbo 帧、EEE、Wake-on-LAN、VLAN 硬件剥离、主动配置 RP1 时钟树 / pinmux。
+  - **状态**：**驱动已落地，真机 IRQ / DMA 验证尚未进行**——本环境无 RPi 5 实机；roadmap 的「真机联网」项据此收窄为剩余取证，而非剩余驱动。
+- fix(busybox): **`BB_GLOBAL_CONST` 导致的 Clang 误优化让 aarch64 的 `wget` 真实下载路径必崩——`config/busybox.config.in` 关闭该宏**（提交 `ec267b7d`）：
+  - **现象**：clang 23.1.5 + lld 重建的 `aarch64-uefi` 产品镜像里，`/bin/wget` 真实下载 100% 崩（`--help` 正常、DHCP/DNS/TCP echo 全通）：EL0 写翻译故障 `esr=0x92000046 far=0x44`，wget 子进程死于信号 14（ash 报 `WRC=242`），输出文件不创建；`test-aarch64-network` 因此固定 9/11（仅 `wget` / `wget_stalled` 失败）。
+  - **证据链**：诊断插桩取到的 `elr` 一次落 busybox vaddr `0x1d5e0`＝`read_key`（ash 行编辑代码，与 wget 无关）、另两次高位漂移但页偏移同为 `0x5e0` → 控制流污染 / 野跳转，非确定性高位。非补丁回归（双重对照）：无补丁基线 `be1ae1ab` + 同工具链重建镜像崩溃完全相同；同机同 clang 23 的 x86_64 `SUITE=network` 11/11 全绿 → **aarch64 特有**。
+  - **修复**：`BB_GLOBAL_CONST` 让 busybox 把常量声明为全局常量，Clang 在该配置下对这些声明做了越过写入点的优化假设，产生控制流污染；关闭该宏后该路径恢复。
+  - **状态**：roadmap 中「clang 23 工具链重建的 aarch64 用户态：`wget` 真实下载路径必崩」Parked 条目据此关闭。
+- aarch64(inittab): **aarch64 镜像补上 dropbear 自启，SSH 服务在 aarch64 侧真正可用**（提交 `5a22c6fa`）：`config/inittab.aarch64` 增补 `dropbear_dir:sysinit:/bin/mkdir /etc/dropbear` 与 `sshd:once:/bin/dropbear -R -F`，与 x86_64 的 `config/inittab` 对齐。此前 aarch64 镜像只装盘了 dropbear 二进制却不由 init 拉起。
+- sched(signal): **`SIGCHLD` 唤醒睡在 `poll` / `select` 里的 `TASK_INTERRUPTIBLE` 父进程**（提交 `0dde8ee5`）：`notify_wait_parent_locked()` 原先只在父进程有阻塞对象时 `blocker_wake_locked()`；父进程阻塞在 `poll` / `select`（`BLOCKER_NONE` + `TASK_INTERRUPTIBLE`）时不会被唤醒，子进程退出后父进程继续挂起。改为：阻塞点为空、状态为 `TASK_INTERRUPTIBLE`、且 `SIGCHLD` 未被屏蔽时，若装了非 `SIG_DFL` / `SIG_IGN` 的 handler 则显式 `task_wake(parent)`。
+- fix(fb): **headless 启动下帧缓冲协调器自旋锁未初始化导致死锁**（提交 `19ee41b4`）：`display_state_lock` 改为全架构 `SPINLOCK_INIT` 静态初始化——无头启动时 `fb_bootstrap_state()` 不会运行，此前调用 `fb_writer_begin()` / `fb_snapshot_read()` 会在 BSS 全零的自旋锁上死锁，现返回 `-EAGAIN`。新增 `test_headless_before_bootstrap` 覆盖 pre-bootstrap 路径。
+- fix(fs): **pipe 等待路径的 ABBA 自旋锁死锁**（提交 `b0ae05bb`，CI run 48075802307 的 2-CPU IRQ-disabled 复现）：`pipe_read_flags()` / `pipe_write_impl()` 注册 `read_wait` / `write_wait` 时先取 `wq->lock` 再取 `p->lock`，而 `pipe_wake_readers()` / `pipe_wake_writers()` → `wait_queue_wake_one()` 在持有 `p->lock` 时取 `wq->lock`。改为跨注册全程持有 `p->lock`，所有 pipe 路径统一 `p->lock → wq->lock`，并用 `wq->lock` 保护调度后的 `list_del_init()`。
+- ci(full-matrix): **nightly full-matrix 共享 ccache 缓存 + 页故障诊断扩面**（提交 `6745afd2`）：nightly 作业每轮冷编译约 12 个内核 / 镜像变体，改为复用 PR 作业同款 ccache 缓存并按步骤导出 `COMPILER_LAUNCHER` / `CCACHE_DIR`（`tools/tests/check_ci_schedule.py` 的精确形式命令保持不动）；同时 `x86_64` 的 `do_page_fault()` 在每条 kill 路径（no-vma / prot-none / write-ro / exec-nx / heap-cow-outside / vma-cow-prepare / demand-fail / unhandled-present）打印 `rip` / `rsp` / `cr2` / `err` 与原因标签，no-mm 路径另报 task / mm 指针。
+- test(build-incremental): **按工作量而非统一放大给内核重建设预算**（提交 `9e465923`，CI runs 48229516921 / 48309143388 在 setUp 阶段 `TimeoutExpired`）：`CommandKeyContractTests.setUp` 原为 60s 硬期限，暖树够用、冷树或合并触碰内核源码时是完整内核重建，2 核 GitHub runner 需要数分钟。`setUp` 与三条「重建是测试自身工作」的用例（CFLAGS A/B/A、编译器切换双腿）放宽到 300s，所有 no-op / 仅重链接的腿保持 60s。
+- test(systest): **`OS01_SYSTEST` 专属夹具在普通镜像里误注册**（提交 `7bcc9d51`，nightly run 48088190244 的 12 个 `rc=127`）：`test-syscall-repeat` 在 `OS01_SYSTEST=0` 的普通镜像里跑 `/bin/systest`，而 9 个只存在于 systest 构建的夹具（`/bin/aslr_b_exec` / `/bin/ptls_*` / `/bin/dyn_*` / `/lib/libt2.so` 等）被无条件注册进 `tests[]`。改为用 `#ifdef OS01_SYSTEST` 保护这 9 项，同时保留 `arch_prctl_fs` 与 `exec_date_dyn` 在普通构建中启用；`make OS01_SYSTEST=1 test-syscall` 行为不变。
 
 ## 2026-12-08
 
+- feat(pci): **跨架构 PCI MSI / MSI-X 中断核心落地——统一的中立核心 + x86_64 / aarch64 / RPi 5 三个后端 + 双架构 QEMU E2E**（提交 `04bd163b`、`92ea6591`、`b9097b02`、`fb474f7c`、`3660f5ce`、`142ca327`、`67b53d70`，设计 [`superpowers/specs/2026-12-08-cross-arch-msi-msix-design.md`](superpowers/specs/2026-12-08-cross-arch-msi-msix-design.md)、计划 [`superpowers/plans/2026_12_08_cross_arch_msi_msix.md`](superpowers/plans/2026_12_08_cross_arch_msi_msix.md)）：
+  - **中立核心**：新增 `kernel/include/bus/pci/msi.h` 与 `kernel/bus/pci/msi.c`（835 行），提供 MSI（Cap `0x05`）与 MSI-X（Cap `0x11`）能力解析、向量申请 / 释放、处理函数绑定 / 解绑与单向量 Mask / Unmask；以 `struct pci_msi_msg { uint64_t address; uint32_t data; }` 取代旧接口仅支持 32 位地址 + `uint8_t vector` 的硬编码——天然覆盖 aarch64 GICv2m SPI INTID（≥ 32，可达 1019）；`struct pci_msi_domain_ops` 把配置空间 / MSI-X 表操作与各架构中断控制器解耦，为 GICv3 ITS / `IORT` / LPI 预留零侵入扩展点。
+  - **x86_64 后端**（`kernel/arch/x86_64/intr/msi.c`，288 行）：基于 `0x42..0x7f` 扩展 IDT 向量池做动态分配（含多向量 MSI 所需的 2 的幂对齐连续分配）、LAPIC 门铃编程与独立 MSI 派发路径。
+  - **aarch64 后端**：QEMU `virt` GICv2m SPI 位图分配 + SPI 边沿触发配置 + `gic_irq_config_cpu()` / `gic_register_handler()` 绑定；RPi 5 BCM2712 MIP 到 `pci_msi_domain_ops` 的实板迁移同步落地（提交 `a97aa24f`、`69aef0ad`——设计 spec 中列为「不在本期范围」的 RPi 5 MIP 后端随后单独完成）。
+  - **驱动迁移**：e1000 与 virtio-net 迁到跨架构 MSI/MSI-X API（提交 `142ca327`）；`msi_selftest` 去掉架构 `#ifdef`（提交 `67b53d70`）。
+  - **测试**：新增 `kernel/bus/pci/msi_selftest.c`（428 行）与宿主单测，`qemutests/pci_msi_e2e.py`（216 行）在 `qemu-system-x86_64` 与 `qemu-system-aarch64` 上用 `qemu-xhci` 真实触发硬件 MSI-X / MSI 中断，验证 Mask / Unmask、计数递增与干净拆除。
+  - **不在本期范围**：真机验证、GICv3 ITS、ACPI `IORT` / LPI（INTID ≥ 8192）、x86_64 x2APIC 与 IOMMU DMAR IRTE、跨核中断亲和性热迁移。
+- refactor(kernel): **子系统与跨架构治理 ABS-S5 闭环——中立内核目录残余的 10 处架构 `#ifdef` 全部归零**（提交 `1327a34e`）：
+  - `kernel/include/memory/uaccess.h` 的 `uaccess_fault_begin/end` 实现下沉至 `<arch/uaccess.h>`（`kernel/include/arch/uaccess.h` 新增 85 行，按架构分支提供页故障恢复原语），中性头收缩 70 行。
+  - `kernel/include/driver/ahci.h` 的手写 `dsb st` 与 `kernel/driver/xhci_dma.c` 的手写 `dsb sy` 改用 `<arch/barrier.h>`（新增 24 行）。
+  - 新增中立 `kernel/include/time/delay.h` + `kernel/time/delay.c`（`mdelay` / `udelay`），替换 `kernel/driver/xhci.c` 里 `xhci_delay_ms()` 的 `#if defined(__aarch64__)` 分叉。
+  - `kernel/driver/xhci_msc.c` / `xhci_hid.c` 不再硬编码板级驱动名 `{ "device-boot", "rp1-xhci", "q8b-xhci" }`，改依赖中立阶段 / `usb` 总线就绪。
+  - `kernel/syscall/sys_native.c` 的 3 处 `OS01_SELFTEST && !defined(__aarch64__)` 自测钩子收口为中立空内联 hook。
+  - **验收**：`grep -rn -e '__x86_64__' -e '__aarch64__' kernel/ --exclude-dir=arch --exclude-dir=selftest`（排除 `kernel/include/arch/`）返回 **0 命中**；边界审计 `qemutests/driver_model_boundary_audit.py` 同步加规则防回潮，`qemutests/test_driver_model_boundary_audit.py` 单测同步扩充。
 - test(x86_fork_probe): **fork 探针只在「部分」失败路径上写明细——CI 上 65 CPU 的 `x86_fork_rollback` 红项仍然没有指名道姓**：
   - **背景**：CI run 48009415950 的 nightly 作业在 dynamic-smp 套件的 65 CPU 轮（16 CPU 轮通过）再次出现 `x86_fork_rollback` 失败：`[selftest] x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)`——内核侧核对（fork 事件计数、资源增量、父进程页表基线）全部通过，失败的是用户态探针写回 DONE 的那一个字节。这是同一红项的第三次（run 47989032685 / 47994132224 / 48009415950），且都只发生在 65 CPU 轮。
   - **问题**：上一轮加的 VFS 明细通道本身是好的（本地强制失败可稳定打印 `parent detail: ...`），但 CI 那次红项**一行明细都没有**——因为明细只在「已经走过某条失败分支」时才写，探针走的是别的路径时明细文件根本不存在，「没有明细」与「明细为空」在 CI 上无法区分。
   - **改动**：`user/x86_fork_probe/x86_fork_probe.c` 改为**无论成败都发布观测值**：父进程每次都把 mode（探针实际收到的场景名）、fork 返回值、以及 `elf_data` / 栈 / `PROT_NONE` / `first_cow` / `existing_cow` 五项的实测值与期望值写进 `/tmp/x86_fork_detail`，子进程把 mode 与自己写/读到的值写进 `/tmp/x86_fork_detail_child`；truncate 场景同样无条件发布 `mode` 与 `va0` 的实测值。内核侧 `kernel/selftest/test_x86_fork_lifecycle.c` 的明细缓冲区从 200 字节放大到 512 字节并改为 `static`（避免两个大局部变量把 `run_rollback_case` 的栈帧顶过内核 512 字节上限）。断言强度不变——任一不变式被破坏仍然失败，只是现在必定带出「是哪一条、实测值是多少」。
   - **验证**：本地强制一次失败，明细按预期打印：`parent detail: parent: mode=success ok=0 fork=40 elf=0x1122334455667788/0x1122334455667788 stack=0x123456789abcdef0/0x123456789abcdef0 pnone=0xcafebabe12345678/0xcafebabe12345678 first=0xfc00000000000001/0xfc00000000000001 exist=0xec00000000000001/0xec00000000000001`，子进程明细也带出（`child: mode=success parent_pid=38`）——证明 `%llx` 格式化与 VFS 明细通道均正常，「CI 上没有明细」只可能来自探针走了没有写明细的分支。
 - fix(test): **resolution 套件的 `prod_setres_help_missing` 误报——命令的答案被上一条命令的提示符尾部整段截断**:
-  - **根因**：CI run 48007322916 的 nightly 作业在 resolution 套件失败（`FAIL: prod_setres_help_missing`），但该 run artifact 里的 guest 串口日志显示 `usage: setres -l | -h | W H | WxH` **确实打印了**——丢失发生在 harness 侧。`qemutests/test_resolution_switcher.py` 的 `Session.run()` 用「发送命令 → 等下一个 `# ` 提示符 → 取这之后的全部输出」收集答案，而 ash 的提示符行是 `# # [J`（提示符本身 + 终端的 ANSI 清屏），**一行里有两处 `# `**。上一条命令（`_idle_switch_case` 末尾的 `setres 800x600`）的提示符行尚未读完时下一条命令被发出，此时 `run()` 从 mark 处开始找 `# `，立刻被上一条提示符行的**尾部**满足，返回的切片里没有本次命令的任何输出——`/bin/setres -h` 的 usage 文本被整段丢掉。同一次调用里的第二条检查（`setres 999x999`）因提示符已被消费而正常通过，所以只有第一条失败。
+  - **根因**：CI run 48007322916 的 nightly 作业在 resolution 套件失败（`FAIL: prod_setres_help_missing`），但该 run artifact 里的 guest 串口日志显示 `usage: setres -l | -h | W H | WxH` **确实打印了**——丢失发生在 harness 侧。`qemutests/test_resolution_switcher.py` 的 `Session.run()` 用「发送命令 → 等下一个 `# ` 提示符 → 取这之后的全部输出」收集答案，而 ash 的提示符行是 `# 
+# [J
+`（提示符本身 + 终端的 ANSI 清屏），**一行里有两处 `# `**。上一条命令（`_idle_switch_case` 末尾的 `setres 800x600`）的提示符行尚未读完时下一条命令被发出，此时 `run()` 从 mark 处开始找 `# `，立刻被上一条提示符行的**尾部**满足，返回的切片里没有本次命令的任何输出——`/bin/setres -h` 的 usage 文本被整段丢掉。同一次调用里的第二条检查（`setres 999x999`）因提示符已被消费而正常通过，所以只有第一条失败。
   - **修复**：命令的答案必须以**该命令自己的回显**为界。`Session.run()` 改为先等 shell 回显该命令、再等回显之后的结束符；新增纯函数 `command_answer_ready(buf, start, cmd, until)` 承载这条判定（没有回显即视为答案未就绪）。断言强度不变——判定内容没变，改的是「答案从哪里开始算」。
   - **验证**：新增两条单测（陈旧提示符尾部不得截断答案 / 无回显时不算就绪）；`python3 -m unittest qemutests.test_resolution_switcher` 75 项全绿。
 
@@ -41,6 +79,20 @@
   - **背景**：CI run 47989032685 的 nightly 作业推进到 dynamic-smp 套件后，在 65 CPU 那一轮（16 CPU 轮通过）出现 `kernel-selftest` 的 `x86_fork_rollback` 失败：`[selftest] x86_fork_rollback(success): FAIL (seen=1 k_ok=1 u_ok=0 reap=1)`——内核侧核对（fork 事件计数、资源增量、父进程页表基线）全部通过，失败的是用户态探针写回 DONE 的那一个字节。该失败在本地 16/65 CPU 连跑 9 轮均不复现，属负载敏感的既有偶发。
   - **改动**：用户态探针 `user/x86_fork_probe/x86_fork_probe.c` 在子进程与父进程两侧逐条记录失败原因（子进程 `getpid`/mprotect/PROT_NONE 内容，父进程 `elf_data`/栈/PROT_NONE/first_cow/existing_cow 五项观测，以及子进程的 wait 状态与退出码）。探针由内核以 `PF_KERNEL_WAIT` 拉起、**没有控制台**，因此明细经 VFS 传递：父进程写 `/tmp/x86_fork_detail`，子进程写 `/tmp/x86_fork_detail_child`，内核侧 `kernel/selftest/test_x86_fork_lifecycle.c` 在清理这些文件**之前**读出并随 FAIL 行打印；`fork()` 自身失败时探针一并记录 errno。断言强度不变——任一项被破坏仍然 `write_done(0)` 失败，只是把「不透明的一个字节」变成「可直接定位的不变式」。
   - **验证**：本地 `make KERNEL_SELFTEST=1 KERNEL_SELFTEST_SMP=8 test-kernel-selftest` 通过（exit 0）。
+
+## 2026-12-07
+
+- refactor(arch): **子系统与跨架构治理 ABS-D1 闭环——拍平微型单函数转发文件与过碎门面**（提交 `ff88777f`）：
+  - 用编译期常量取代双架构 `kernel/arch/{x86_64,aarch64}/cpu/auxv.c`（各 8 行）与门面头 `kernel/include/arch/auxv.h`（19 行）。
+  - `subsys_register_initcalls(__subsys_init_start, __subsys_init_end)` 收归中立 `kernel/subsys/subsys.c`，删除双架构 `platform/subsys.c`（各 22 行），`arch_boot_rsdp` 下沉至 `kernel/arch/x86_64/platform/boot.c`——`kernel/include/arch/subsys.h` 不再暴露 x86 专属符号。
+  - `clocksource_read_ns()` 统一回中立 `kernel/time/clocksource.c`（x86 仅提供 1 行 `arch_cycle_offset()`），删除双架构 `platform/clocksource.c` 与 `kernel/include/arch/x86_64/clocksource.h`。
+  - 删除 `kernel/sched/arch_kernel_thread_entry.c` 的弱桩（双架构均已有强汇编实现，改为强契约链接报错），`kernel/sched/context_return.c` 并入 `kernel/sched/core.c`。
+  - **验收**：删除 8 个微型转发 `.c` 文件（双架构 `auxv.c` / `clocksource.c` / `subsys.c` 各两份 + `arch_kernel_thread_entry.c` + `context_return.c`）及 2 个冗余门面头（`arch/auxv.h`、`arch/x86_64/clocksource.h`）；`hosttests`（含 `test_clocksource`）与双架构全量编译通过；随附删除已过期的 `qemutests/test_context_facade.py`。
+- refactor(arch): **子系统与跨架构治理 ABS-S6 闭环——AArch64 专属头 `kernel/include/arch/aarch_percpu.h` 下沉至 `kernel/include/arch/aarch64/boot_percpu.h`**（提交 `9dcb1047`）：161 行的架构专有头此前直接 `#include <arch/aarch64/{boot_offsets,dtb,spinlock}.h>`，滞留中立头目录破坏 `include/arch/` 对称性；下沉后更新全部 5 处引用（4 处内核调用方 + `hosttests/cases/test_aarch64_boot_desc.c`）。
+- refactor(boot): **子系统与跨架构治理 DUP-7 闭环——UEFI GOP 显示模式优选逻辑上提，双架构收敛**（提交 `8ddea8d8`）：`boot/uefi/arch/x86_64/boot.c` 与 `boot/uefi/arch/aarch64/boot.c` 各自的 GOP `LocateProtocol` → `QueryMode` 遍历优选 → `SetMode` → `capture_graphics` 循环上提为 `boot/uefi/main.c` 的 `uefi_setup_graphics(ctx, config, strict)`（声明于 `boot/uefi/arch/arch.h`），两个架构的 `arch_setup_graphics()` 只传各自的严格度策略；分辨率打平规则与无 GOP 容错口径随之统一。
+- fix(x86_64): **冷用户页按需落地 + 共享故障权限在 `mm->lock` 下二次核对**（提交 `da5926c0`，根因是 CI run 47674240473 的 resolution 套件 EFAULT）：内核态 `#PF` 恢复分支直接 longjmp 到容错拷贝的恢复点，绕过了用户按需缺页路径——CI 构建出的 `libgui.so` 把 `/dev/fb` 字符串放在纯 `.rodata` 页，冷页永不落地，`open("/dev/fb")` 报 EFAULT（CI 124/124、开发机镜像 0/29）。改为解卷绕前先落地缺失的用户叶页，并按故障错误码（exec / write / read）推导访问类别而非从 VMA 标志猜测；`x86_map_shared_access()` 在 `mm->lock` 下于读后备与装 PTE 前各核对一次 VMA 身份 / 请求权限 / 后备时效（`PROT_NONE`、只读 VMA 写入、NX 上的 exec 在 PTE 存在前即被拒，并发 truncate 返回 `-EAGAIN` 重试）；按需填充只发生在明确可睡眠的 uaccess 调用点，通用拷贝在 `mm->lock` 下只走无 I/O 后备路径，消除自旋锁 → ext2 mutex 嵌套。内核自测补冷文件页读取、共享故障权限拒绝与 PTE/RSS 不变量三条回归。
+- build+ci: **确定性用户态链接顺序 + 固定工具链 + 发布镜像自证**（提交 `376f4ab5`、`6937bc25`）：`libgui/Makefile` 里未排序的 `find` 让链接顺序（以及 `libgui.so` 里每个函数地址与重定位）依赖文件系统目录序——CI 布局把 `/dev/fb` 字符串放进 `ld.so` 永不触碰的纯 `.rodata` 页，正是 CI run 47674240473 暴露内核按需缺页缺口的原因；改为排序 LVGL 源表并固定 `LC_ALL=C`，成员表变化时重建归档（`ar rcs` 不重排既有成员）。`ci/Dockerfile` 把 LLVM / QEMU 版本 pin 为唯一真相源，每个构建作业跑 `doctor --strict`；发布链从「比对 workflow 文本形状」改为「workflow 自身即断言」——五处内联的 toolchain 校验收敛为共享 action `.github/actions/verify-toolchain`，版本 tag 由 `ci/Dockerfile` pin 推导而不再手写两遍，发布脚本在没有校验输出时拒绝发布，发布后 `tools/tests/verify_published_image.py` 断言 registry 里确实存在被校验过的那份镜像。
+- test(resolution): **idle-switch 串口写入族改为「身份探针 + 会话替身守卫」**（提交 `7ed76042`）：`ctrl_c_shell_changed` / `idle_pid_changed` / `idle_pty_changed` 属时序依赖而非正确性缺陷——多个写入方共享 guest 控制台，PID / PTY 重读可能观察到别的写入方的状态。身份探针自己拥有答案的结束边界（记录只有完整且带写入方签名 `token:PID=...;token-END` 时才算答案），分段到达 / 外来换行 / 截断尾部一律视为不可归因、永不确认变更；脚本化会话替身实现相关探针并像生产 `ResolutionSession` 一样推导 `shell_pid()` / `pty()`，不可归因样本报 `None` 而不是别人的值，守卫测试断言替身实现 `ResolutionSession` 的**每一个**公开方法——此类替身漂移在本地秒级失败而不是把 CI 作业拖红。`config/flake-ledger.json` 保持为种子账本，不回填 CI 运行历史（回填即伪造证据）。
 
 ## 2026-12-06
 
