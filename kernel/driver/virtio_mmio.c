@@ -10,9 +10,14 @@
 #include <driver/virtio_mmio.h>
 #include <arch/virtio_mmio.h>
 #include <arch/cpu.h>          // arch_cpu_pause
+#include <bus/virtio/virtio.h>
+#include <device/device.h>
+#include <device/resource.h>
 #include <memory/pmm.h>
 #include <memory/memory.h>     // Phy_To_Virt, PAGE_4K_SIZE
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ── Weak defaults for architectures without virtio-mmio ──────────────────
@@ -319,4 +324,262 @@ void virtio_mmio_irq_ack(struct virtio_mmio_dev *d, uint32_t status)
     status &= VMMIO_ISR_KNOWN_MASK;
     if (status)
         virtio_mmio_write32(d, VMMIO_INTERRUPT_ACK, status);
+}
+
+// ── UDM VirtIO-MMIO transport adapter & scan ────────────────────────────
+struct virtio_mmio_adapter {
+    struct virtio_device         vdev;
+    struct virtio_mmio_dev       mmio;
+    struct arch_virtio_mmio_slot slot;
+};
+
+static const struct virtio_transport_ops s_virtio_mmio_transport_ops;
+
+static struct virtio_mmio_adapter *mmio_adapter_from_vdev(struct virtio_device *vdev)
+{
+    if (!vdev || vdev->transport != &s_virtio_mmio_transport_ops || !vdev->transport_priv)
+        return NULL;
+    return (struct virtio_mmio_adapter *)vdev->transport_priv;
+}
+
+static uint64_t vmmio_transport_get_features(struct virtio_device *vdev)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs)
+        return 0;
+    if (a->mmio.version == 1u) {
+        virtio_mmio_write32(&a->mmio, VMMIO_DEVICE_FEATURES_SEL, 0u);
+        return (uint64_t)virtio_mmio_read32(&a->mmio, VMMIO_DEVICE_FEATURES);
+    }
+    if (a->mmio.version != 2u)
+        return 0;
+    virtio_mmio_write32(&a->mmio, VMMIO_DEVICE_FEATURES_SEL, 0u);
+    uint32_t lo = virtio_mmio_read32(&a->mmio, VMMIO_DEVICE_FEATURES);
+    virtio_mmio_write32(&a->mmio, VMMIO_DEVICE_FEATURES_SEL, 1u);
+    uint32_t hi = virtio_mmio_read32(&a->mmio, VMMIO_DEVICE_FEATURES);
+    return ((uint64_t)hi << 32) | (uint64_t)lo;
+}
+
+static int vmmio_transport_finalize_features(struct virtio_device *vdev, uint64_t features)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs)
+        return -EINVAL;
+    if (a->mmio.version == 1u) {
+        virtio_mmio_write32(&a->mmio, VMMIO_DRIVER_FEATURES_SEL, 0u);
+        virtio_mmio_write32(&a->mmio, VMMIO_DRIVER_FEATURES, (uint32_t)features);
+        return 0;
+    }
+    if (a->mmio.version != 2u)
+        return -ENOTSUP;
+    virtio_mmio_write32(&a->mmio, VMMIO_DRIVER_FEATURES_SEL, 0u);
+    virtio_mmio_write32(&a->mmio, VMMIO_DRIVER_FEATURES, (uint32_t)features);
+    virtio_mmio_write32(&a->mmio, VMMIO_DRIVER_FEATURES_SEL, 1u);
+    virtio_mmio_write32(&a->mmio, VMMIO_DRIVER_FEATURES, (uint32_t)(features >> 32));
+    virtio_mmio_write_status(&a->mmio,
+                             virtio_mmio_read_status(&a->mmio) | VIRTIO_S_FEATURES_OK);
+    if (!(virtio_mmio_read_status(&a->mmio) & VIRTIO_S_FEATURES_OK))
+        return -ENODEV;
+    return 0;
+}
+
+static uint8_t vmmio_transport_get_status(struct virtio_device *vdev)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs)
+        return 0;
+    return (uint8_t)virtio_mmio_read_status(&a->mmio);
+}
+
+static void vmmio_transport_set_status(struct virtio_device *vdev, uint8_t status)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs)
+        return;
+    virtio_mmio_write_status(&a->mmio, status);
+}
+
+static void vmmio_transport_reset(struct virtio_device *vdev)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs)
+        return;
+    virtio_mmio_write_status(&a->mmio, 0u);
+}
+
+static bool vmmio_config_bounds_ok(uint32_t offset, size_t len)
+{
+    const size_t cfg_span = (size_t)(VMMIO_REG_SPAN - VMMIO_CONFIG);
+    return (size_t)offset <= cfg_span && len <= cfg_span - (size_t)offset;
+}
+
+static int vmmio_transport_read_config(struct virtio_device *vdev, uint32_t offset,
+                                       void *buf, size_t len)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs || (len > 0u && !buf) || !vmmio_config_bounds_ok(offset, len))
+        return -EINVAL;
+    const volatile uint8_t *cfg =
+        (const volatile uint8_t *)a->mmio.regs + VMMIO_CONFIG + offset;
+    uint8_t *dst = (uint8_t *)buf;
+    for (size_t i = 0; i < len; i++)
+        dst[i] = cfg[i];
+    return 0;
+}
+
+static int vmmio_transport_write_config(struct virtio_device *vdev, uint32_t offset,
+                                        const void *buf, size_t len)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs || (len > 0u && !buf) || !vmmio_config_bounds_ok(offset, len))
+        return -EINVAL;
+    volatile uint8_t *cfg =
+        (volatile uint8_t *)a->mmio.regs + VMMIO_CONFIG + offset;
+    const uint8_t *src = (const uint8_t *)buf;
+    for (size_t i = 0; i < len; i++)
+        cfg[i] = src[i];
+    return 0;
+}
+
+static int vmmio_transport_notify_queue(struct virtio_device *vdev, uint16_t queue_index)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (!a || !a->mmio.regs)
+        return -EINVAL;
+    virtio_mmio_queue_notify(&a->mmio, queue_index);
+    return 0;
+}
+
+static const struct virtio_transport_ops s_virtio_mmio_transport_ops = {
+    .get_features      = vmmio_transport_get_features,
+    .finalize_features = vmmio_transport_finalize_features,
+    .get_status        = vmmio_transport_get_status,
+    .set_status        = vmmio_transport_set_status,
+    .reset             = vmmio_transport_reset,
+    .read_config       = vmmio_transport_read_config,
+    .write_config      = vmmio_transport_write_config,
+    .notify_queue      = vmmio_transport_notify_queue,
+};
+
+struct virtio_mmio_dev *virtio_mmio_from_device(struct virtio_device *vdev)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    return a ? &a->mmio : NULL;
+}
+
+const struct arch_virtio_mmio_slot *
+virtio_mmio_slot_from_device(struct virtio_device *vdev)
+{
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    return a ? &a->slot : NULL;
+}
+
+static void vmmio_adapter_release(struct device *dev)
+{
+    struct virtio_device *vdev = to_virtio_device(dev);
+    struct virtio_mmio_adapter *a = mmio_adapter_from_vdev(vdev);
+    if (a)
+        free(a);
+}
+
+int virtio_mmio_scan(uint32_t device_id, const char *name_prefix,
+                     uint32_t max_bound)
+{
+    if (device_id == 0u || device_id == VIRTIO_DEV_ANY ||
+        !name_prefix || name_prefix[0] == '\0' || max_bound == 0u)
+        return -EINVAL;
+
+    uint32_t count = arch_virtio_mmio_slot_count();
+    if (count == 0u)
+        return 0;
+
+    int rc = arch_virtio_mmio_map_early();
+    if (rc != 0)
+        return rc;
+
+    uint32_t bound = 0u;
+    for (uint32_t i = 0; i < count && bound < max_bound; i++) {
+        struct arch_virtio_mmio_slot slot;
+        memset(&slot, 0, sizeof(slot));
+        if (arch_virtio_mmio_slot_get(i, &slot) != 0)
+            break;
+
+        struct virtio_mmio_dev probe_mmio;
+        if (!virtio_mmio_probe(&probe_mmio, slot.base, device_id))
+            continue;
+        if (probe_mmio.version != 1u && probe_mmio.version != 2u)
+            continue;
+
+        char dev_name[sizeof(((struct device *)0)->name)];
+        int n = snprintf(dev_name, sizeof(dev_name), "%s%u", name_prefix, bound);
+        if (n < 0 || (size_t)n >= sizeof(dev_name))
+            return -ENAMETOOLONG;
+
+        struct virtio_mmio_adapter *a =
+            (struct virtio_mmio_adapter *)calloc(1, sizeof(*a));
+        if (!a)
+            return -ENOMEM;
+
+        a->mmio = probe_mmio;
+        a->slot = slot;
+
+        device_init(&a->vdev.dev, dev_name, NULL);
+        a->vdev.dev.release = vmmio_adapter_release;
+        a->vdev.device_id = probe_mmio.device_id;
+        a->vdev.vendor_id = virtio_mmio_read32(&a->mmio, VMMIO_VENDOR_ID);
+        a->vdev.transport = &s_virtio_mmio_transport_ops;
+        a->vdev.transport_priv = a;
+
+        uint32_t mmio_flags = slot.dma_coherent ? RESOURCE_F_DMA_COHERENT : 0u;
+        struct resource mmio_res = resource_mmio(slot.base, VMMIO_REG_SPAN,
+                                                 mmio_flags, "virtio-mmio");
+        rc = device_add_resource(&a->vdev.dev, &mmio_res);
+        if (rc != 0) {
+            device_put(&a->vdev.dev);
+            return rc;
+        }
+
+        if (slot.irq != 0u) {
+            uint32_t irq_flags = 0u;
+            if (slot.trigger == ARCH_VIRTIO_MMIO_TRIGGER_EDGE)
+                irq_flags |= RESOURCE_F_IRQ_EDGE;
+            else if (slot.trigger == ARCH_VIRTIO_MMIO_TRIGGER_LEVEL)
+                irq_flags |= RESOURCE_F_IRQ_LEVEL;
+            struct resource irq_res = resource_irq(slot.irq, irq_flags,
+                                                    "virtio-mmio-irq");
+            rc = device_add_resource(&a->vdev.dev, &irq_res);
+            if (rc != 0) {
+                device_put(&a->vdev.dev);
+                return rc;
+            }
+        }
+
+        rc = virtio_device_register(&a->vdev);
+        if (rc != 0) {
+            device_put(&a->vdev.dev);
+            return rc;
+        }
+
+        rc = bus_bind_device(&a->vdev.dev);
+        if (rc == 0) {
+            bound++;
+            continue;
+        }
+
+        if (rc == DEVICE_UNSAFE || a->vdev.dev.quarantined) {
+            void *owner = a->vdev.dev.retained_owner ? a->vdev.dev.retained_owner : a;
+            device_quarantine(&a->vdev.dev, owner);
+            uint64_t flags = device_registry_lock_irqsave();
+            a->vdev.dev.state = DEV_FAILED;
+            a->vdev.dev.last_error = DEVICE_UNSAFE;
+            device_registry_unlock_irqrestore(flags);
+            return DEVICE_UNSAFE;
+        }
+
+        virtio_device_unregister(&a->vdev);
+        if (rc == -ENOMEM)
+            return -ENOMEM;
+    }
+
+    return 0;
 }

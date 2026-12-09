@@ -15,11 +15,14 @@
 #include <stdbool.h>
 
 struct Page;
+struct virtio_device;
+struct arch_virtio_mmio_slot;
 
 /* ── Register map (modern v2 and legacy v1 virtio-mmio) ─────────────── */
 #define VMMIO_MAGIC               0x000
 #define VMMIO_VERSION             0x004
 #define VMMIO_DEVICE_ID           0x008
+#define VMMIO_VENDOR_ID           0x00c
 #define VMMIO_DEVICE_FEATURES     0x010
 #define VMMIO_DEVICE_FEATURES_SEL 0x014
 #define VMMIO_DRIVER_FEATURES     0x020
@@ -42,6 +45,7 @@ struct Page;
 #define VMMIO_QUEUE_USED_HIGH     0x0a4
 #define VMMIO_CONFIG_GENERATION   0x0fc
 #define VMMIO_CONFIG              0x100
+#define VMMIO_REG_SPAN            0x200
 
 /* 'virt' — the transport's magic value. */
 #define VIRTIO_MMIO_MAGIC_VALUE   0x74726976u
@@ -188,5 +192,12 @@ static inline uint64_t vring_load64(const volatile void *p)
     __builtin_memcpy(&v, (const void *)p, sizeof(v));
     return v;
 }
+
+/* UDM VirtIO-MMIO scan & adapter accessors */
+int virtio_mmio_scan(uint32_t device_id, const char *name_prefix,
+                     uint32_t max_bound);
+struct virtio_mmio_dev *virtio_mmio_from_device(struct virtio_device *vdev);
+const struct arch_virtio_mmio_slot *
+virtio_mmio_slot_from_device(struct virtio_device *vdev);
 
 #endif /* OS01_DRIVER_VIRTIO_MMIO_H */

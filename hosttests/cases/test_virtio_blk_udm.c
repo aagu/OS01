@@ -26,8 +26,11 @@
 
 /* ── Mock MMIO slots & hardware state ─────────────────────────────── */
 struct mock_mmio_slot {
-    uint32_t regs[0x120 / 4u];
+    uint32_t regs[0x200 / 4u];
     uint32_t irq;
+    uint32_t trigger;
+    bool dma_coherent;
+    bool qemu_virt;
     bool refuse_features_ok;
     bool notify_seen;
     uint32_t last_status_written;
@@ -128,6 +131,12 @@ void free_4k_page(uint64_t pa)
     }
 }
 
+static int s_map_early_rc = 0;
+static uint32_t s_map_early_calls = 0;
+static uint32_t s_slot_get_calls = 0;
+static int s_slot_get_fail_at = -1;
+static int s_slot_get_fail_rc = -ENOENT;
+
 uint32_t arch_virtio_mmio_slot_count(void)
 {
     return s_slot_count;
@@ -135,16 +144,23 @@ uint32_t arch_virtio_mmio_slot_count(void)
 
 int arch_virtio_mmio_slot_get(uint32_t index, struct arch_virtio_mmio_slot *out)
 {
+    s_slot_get_calls++;
+    if (s_slot_get_fail_at >= 0 && (int)index == s_slot_get_fail_at)
+        return s_slot_get_fail_rc;
     if (index >= s_slot_count || !out)
         return -ENOENT;
     out->base = (uint64_t)(uintptr_t)&s_slots[index].regs[0];
     out->irq = s_slots[index].irq;
+    out->trigger = s_slots[index].trigger;
+    out->dma_coherent = s_slots[index].dma_coherent;
+    out->qemu_virt = s_slots[index].qemu_virt;
     return 0;
 }
 
 int arch_virtio_mmio_map_early(void)
 {
-    return 0;
+    s_map_early_calls++;
+    return s_map_early_rc;
 }
 
 /* ── Mock blockdev registry ───────────────────────────────────────── */
@@ -239,8 +255,19 @@ static void setup_slot_v1(uint32_t idx, uint64_t sectors)
     s->regs[(VMMIO_CONFIG + 4u) / 4u] = (uint32_t)(sectors >> 32);
 }
 
+static int unregister_each_dev_cb(struct device *dev, void *ctx)
+{
+    (void)ctx;
+    if (dev) {
+        dev->quarantined = false;
+        device_unregister(dev);
+    }
+    return 0;
+}
+
 static void reset_env(void)
 {
+    device_for_each(unregister_each_dev_cb, NULL);
     device_core_reset_for_test();
     device_classes_reset_for_test();
     virtio_blk_reset_for_test();
@@ -249,6 +276,11 @@ static void reset_env(void)
     assert_eq(0, virtio_bus_init());
     memset(s_slots, 0, sizeof(s_slots));
     s_slot_count = 0;
+    s_map_early_rc = 0;
+    s_map_early_calls = 0;
+    s_slot_get_calls = 0;
+    s_slot_get_fail_at = -1;
+    s_slot_get_fail_rc = -ENOENT;
     memset(s_page_used, 0, sizeof(s_page_used));
     s_pages_free_count = 0;
     s_fail_next_alloc = false;
@@ -394,6 +426,324 @@ static void test_subsys_dependency(void)
     assert_eq(0, strcmp(s_subsys_deps[0], "device-boot"));
 }
 
+/* ── Shared MMIO adapter & scan tests (DUP-8 Task 1) ──────────────── */
+static uint32_t s_test_net_probe_count = 0;
+static int s_test_net_probe_rc = 0;
+static bool s_test_net_hold_ref = false;
+static struct device *s_test_net_held_dev = NULL;
+static bool s_test_net_quarantine_on_fail = false;
+static void *s_test_net_retained_owner = (void *)0x12345678UL;
+
+static int test_net_probe(struct virtio_device *vdev)
+{
+    s_test_net_probe_count++;
+    if (s_test_net_hold_ref && !s_test_net_held_dev) {
+        s_test_net_held_dev = device_get(&vdev->dev);
+        int rc = s_test_net_probe_rc;
+        s_test_net_probe_rc = 0;
+        return rc;
+    }
+    if (s_test_net_quarantine_on_fail) {
+        device_quarantine(&vdev->dev, s_test_net_retained_owner);
+    }
+    return s_test_net_probe_rc;
+}
+
+static const uint32_t s_test_net_ids[] = { VIRTIO_DEV_NET };
+static struct virtio_driver s_test_net_driver = {
+    .driver = { .name = "virtio-test-net" },
+    .id_table = s_test_net_ids,
+    .id_count = 1,
+    .probe = test_net_probe,
+};
+
+static void setup_slot_generic(uint32_t idx, uint32_t magic, uint32_t version,
+                               uint32_t device_id, uint32_t irq)
+{
+    struct mock_mmio_slot *s = &s_slots[idx];
+    memset(s, 0, sizeof(*s));
+    s->irq = irq;
+    s->regs[VMMIO_MAGIC / 4u] = magic;
+    s->regs[VMMIO_VERSION / 4u] = version;
+    s->regs[VMMIO_DEVICE_ID / 4u] = device_id;
+    s->regs[0x00cu / 4u] = 0x554D4551u;
+}
+
+static void test_mmio_scan_mixed_slots_and_zero_irq(void)
+{
+    reset_env();
+    s_test_net_probe_count = 0;
+    s_test_net_probe_rc = 0;
+    s_test_net_hold_ref = false;
+    s_test_net_held_dev = NULL;
+    s_test_net_quarantine_on_fail = false;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+
+    /* 0: empty, 1: bad magic, 2: v3, 3: valid blk, 4: valid net, 5: second valid net */
+    s_slot_count = 6;
+    memset(&s_slots[0], 0, sizeof(s_slots[0]));
+    setup_slot_generic(1, 0xdeadbeefu, 2u, VIRTIO_DEV_NET, 33u);
+    setup_slot_generic(2, VIRTIO_MMIO_MAGIC_VALUE, 3u, VIRTIO_DEV_NET, 34u);
+    setup_slot_v2(3, 2048, true);
+    setup_slot_generic(4, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 48u);
+    s_slots[4].trigger = ARCH_VIRTIO_MMIO_TRIGGER_LEVEL;
+    s_slots[4].dma_coherent = true;
+    s_slots[4].qemu_virt = true;
+    setup_slot_generic(5, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 49u);
+
+    uint32_t saved_regs[6][0x200 / 4u];
+    for (uint32_t i = 0; i < 6; i++)
+        memcpy(saved_regs[i], s_slots[i].regs, sizeof(saved_regs[i]));
+
+    assert_eq(0, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 1u));
+    assert_eq(1u, s_test_net_probe_count);
+
+    struct device *d0 = device_find_by_name("virtio_test0");
+    struct device *d1 = device_find_by_name("virtio_test1");
+    assert_true(d0 != NULL);
+    assert_true(d1 == NULL);
+
+    struct virtio_device *vd0 = to_virtio_device(d0);
+    assert_eq(0x554d4551u, vd0->vendor_id);
+    const struct resource *mmio_res = device_get_resource(d0, RESOURCE_MMIO, 0);
+    assert_true(mmio_res != NULL);
+    assert_eq(0x200ULL, (unsigned long long)resource_size(mmio_res));
+    const struct resource *irq_res = device_get_resource(d0, RESOURCE_IRQ, 0);
+    assert_true(irq_res != NULL);
+    assert_eq(48ULL, (unsigned long long)irq_res->start);
+    assert_true((irq_res->flags & RESOURCE_F_IRQ_LEVEL) != 0);
+
+    const struct arch_virtio_mmio_slot *slot_meta = virtio_mmio_slot_from_device(vd0);
+    assert_true(slot_meta != NULL);
+    assert_eq(48u, slot_meta->irq);
+    assert_eq(ARCH_VIRTIO_MMIO_TRIGGER_LEVEL, slot_meta->trigger);
+    assert_true(slot_meta->dma_coherent);
+    assert_true(slot_meta->qemu_virt);
+
+    /* Unbound slots (0,1,2,3,5) must be completely untouched */
+    for (uint32_t i = 0; i < 6; i++) {
+        if (i == 4) continue;
+        assert_eq(0, memcmp(saved_regs[i], s_slots[i].regs, sizeof(saved_regs[i])));
+    }
+    device_put(d0);
+
+    /* Valid net slot with irq == 0 publishes no IRQ resource */
+    reset_env();
+    s_test_net_probe_count = 0;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 1;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 1u, VIRTIO_DEV_NET, 0u);
+    assert_eq(0, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 1u));
+    d0 = device_find_by_name("virtio_test0");
+    assert_true(d0 != NULL);
+    assert_eq(0u, device_resource_count(d0, RESOURCE_IRQ));
+    device_put(d0);
+}
+
+static void test_mmio_scan_errors_and_refcount(void)
+{
+    /* Zero slots -> returns 0 without calling map_early */
+    reset_env();
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 0;
+    assert_eq(0, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(0u, s_map_early_calls);
+
+    /* map_early failure -> returns rc without calling slot_get */
+    reset_env();
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 2;
+    s_map_early_rc = -EIO;
+    assert_eq(-EIO, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(0u, s_slot_get_calls);
+
+    /* slot_get -ENOENT mid-scan -> stops cleanly and returns 0 */
+    reset_env();
+    s_test_net_probe_count = 0;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 3;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 40u);
+    setup_slot_generic(1, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 41u);
+    setup_slot_generic(2, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 42u);
+    s_slot_get_fail_at = 1;
+    s_slot_get_fail_rc = -ENOENT;
+    assert_eq(0, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(1u, s_test_net_probe_count);
+
+    /* Registry full (DEVICE_MAX_DEVICES) -> -ENOMEM, 0 probes, no new devices */
+    reset_env();
+    s_test_net_probe_count = 0;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    static struct device filler[DEVICE_MAX_DEVICES];
+    for (uint32_t i = 0; i < DEVICE_MAX_DEVICES; i++) {
+        device_init(&filler[i], "filler", NULL);
+        assert_eq(0, device_register(&filler[i]));
+    }
+    s_slot_count = 1;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 40u);
+    assert_eq(-ENOMEM, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(0u, s_test_net_probe_count);
+    assert_eq((unsigned)DEVICE_MAX_DEVICES, device_count());
+
+    /* Probe holds device_get() ref and fails on slot 0 -> transport stays valid until put,
+     * and slot 1 reuses virtio_test0 */
+    reset_env();
+    s_test_net_probe_count = 0;
+    s_test_net_probe_rc = -EIO;
+    s_test_net_hold_ref = true;
+    s_test_net_held_dev = NULL;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 2;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 51u);
+    setup_slot_generic(1, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 52u);
+
+    assert_eq(0, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(2u, s_test_net_probe_count);
+    assert_true(s_test_net_held_dev != NULL);
+    struct virtio_device *held_vd = to_virtio_device(s_test_net_held_dev);
+    struct virtio_mmio_dev *held_mmio = virtio_mmio_from_device(held_vd);
+    const struct arch_virtio_mmio_slot *held_slot = virtio_mmio_slot_from_device(held_vd);
+    assert_true(held_mmio != NULL);
+    assert_true(held_slot != NULL);
+    assert_eq(51u, held_slot->irq);
+    assert_eq((uint64_t)(uintptr_t)&s_slots[0].regs[0], held_mmio->base);
+    device_put(s_test_net_held_dev);
+    s_test_net_held_dev = NULL;
+    s_test_net_hold_ref = false;
+
+    struct device *reused = device_find_by_name("virtio_test0");
+    assert_true(reused != NULL);
+    assert_eq(52u, virtio_mmio_slot_from_device(to_virtio_device(reused))->irq);
+    device_put(reused);
+}
+
+static void test_mmio_scan_quarantine_and_unsafe(void)
+{
+    /* Case 1: probe returns DEVICE_UNSAFE directly */
+    reset_env();
+    s_test_net_probe_count = 0;
+    s_test_net_probe_rc = DEVICE_UNSAFE;
+    s_test_net_hold_ref = false;
+    s_test_net_quarantine_on_fail = false;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 2;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 60u);
+    setup_slot_generic(1, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 61u);
+
+    assert_eq(DEVICE_UNSAFE, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(1u, s_test_net_probe_count);
+    struct device *d0 = device_find_by_name("virtio_test0");
+    assert_true(d0 != NULL);
+    assert_true(d0->quarantined);
+    assert_eq(DEV_FAILED, d0->state);
+    assert_eq(DEVICE_UNSAFE, d0->last_error);
+    assert_true(d0->retained_owner != NULL);
+    d0->quarantined = false;
+    device_unregister(d0);
+    device_put(d0);
+
+    /* Case 2: probe calls device_quarantine(..., owner) and returns -EIO */
+    reset_env();
+    s_test_net_probe_count = 0;
+    s_test_net_probe_rc = -EIO;
+    s_test_net_quarantine_on_fail = true;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+    s_slot_count = 2;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 62u);
+    setup_slot_generic(1, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 63u);
+
+    assert_eq(DEVICE_UNSAFE, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    assert_eq(1u, s_test_net_probe_count);
+    d0 = device_find_by_name("virtio_test0");
+    assert_true(d0 != NULL);
+    assert_true(d0->quarantined);
+    assert_eq(DEV_FAILED, d0->state);
+    assert_eq(DEVICE_UNSAFE, d0->last_error);
+    assert_true(d0->retained_owner == s_test_net_retained_owner);
+    d0->quarantined = false;
+    device_unregister(d0);
+    device_put(d0);
+}
+
+static void test_mmio_transport_ops_and_config_bounds(void)
+{
+    reset_env();
+    s_test_net_probe_count = 0;
+    s_test_net_probe_rc = 0;
+    s_test_net_hold_ref = false;
+    s_test_net_quarantine_on_fail = false;
+    assert_eq(0, virtio_register_driver(&s_test_net_driver));
+
+    s_slot_count = 2;
+    setup_slot_generic(0, VIRTIO_MMIO_MAGIC_VALUE, 1u, VIRTIO_DEV_NET, 70u);
+    s_slots[0].regs[VMMIO_DEVICE_FEATURES / 4u] = 0x12345678u;
+    s_slots[0].regs[VMMIO_DEVICE_FEATURES_SEL / 4u] = 99u;
+    s_slots[0].regs[VMMIO_DRIVER_FEATURES_SEL / 4u] = 99u;
+    setup_slot_generic(1, VIRTIO_MMIO_MAGIC_VALUE, 2u, VIRTIO_DEV_NET, 71u);
+    s_slots[1].regs[VMMIO_DEVICE_FEATURES / 4u] = 0x13579bdfu;
+
+    assert_eq(0, virtio_mmio_scan(VIRTIO_DEV_NET, "virtio_test", 4u));
+    struct device *d0 = device_find_by_name("virtio_test0");
+    struct device *d1 = device_find_by_name("virtio_test1");
+    assert_true(d0 != NULL && d1 != NULL);
+    struct virtio_device *v1 = to_virtio_device(d0);
+    struct virtio_device *v2 = to_virtio_device(d1);
+
+    /* v1 features: sel=0, high word=0, finalize does not write sel=1 or FEATURES_OK */
+    uint64_t f1 = virtio_get_features(v1);
+    assert_eq(0x12345678ULL, (unsigned long long)f1);
+    assert_eq(0u, s_slots[0].regs[VMMIO_DEVICE_FEATURES_SEL / 4u]);
+    assert_eq(0, virtio_finalize_features(v1, 0x0000000100000005ULL));
+    assert_eq(0u, s_slots[0].regs[VMMIO_DRIVER_FEATURES_SEL / 4u]);
+    assert_eq(5u, s_slots[0].regs[VMMIO_DRIVER_FEATURES / 4u]);
+    assert_eq(0u, s_slots[0].regs[VMMIO_STATUS / 4u] & VIRTIO_S_FEATURES_OK);
+
+    /* v2 features: reads low & high, finalize writes both and FEATURES_OK */
+    uint64_t f2 = virtio_get_features(v2);
+    assert_eq(0x13579bdf13579bdfULL, (unsigned long long)f2);
+    assert_eq(1u, s_slots[1].regs[VMMIO_DEVICE_FEATURES_SEL / 4u]);
+    assert_eq(0, virtio_finalize_features(v2, 0x0000000100000003ULL));
+    assert_eq(1u, s_slots[1].regs[VMMIO_DRIVER_FEATURES_SEL / 4u]);
+    assert_eq(1u, s_slots[1].regs[VMMIO_DRIVER_FEATURES / 4u]);
+    assert_true((s_slots[1].regs[VMMIO_STATUS / 4u] & VIRTIO_S_FEATURES_OK) != 0);
+
+    /* status read/set, reset, notify */
+    virtio_set_status(v2, VIRTIO_S_ACKNOWLEDGE | VIRTIO_S_DRIVER);
+    assert_eq(VIRTIO_S_ACKNOWLEDGE | VIRTIO_S_DRIVER, virtio_get_status(v2));
+    virtio_reset(v2);
+    assert_eq(0u, s_slots[1].regs[VMMIO_STATUS / 4u]);
+    assert_eq(0, virtio_notify_queue(v2, 3u));
+    assert_eq(3u, s_slots[1].regs[VMMIO_QUEUE_NOTIFY / 4u]);
+
+    /* config space bounds & roundtrip at 0xff */
+    uint8_t val = 0xa5u, out = 0u;
+    assert_eq(0, virtio_write_config(v2, 0xffu, &val, 1u));
+    assert_eq(0, virtio_read_config(v2, 0xffu, &out, 1u));
+    assert_eq(0xa5u, out);
+
+    uint8_t two[2] = { 0x11u, 0x22u };
+    uint32_t saved_last_word = s_slots[1].regs[0x1fcu / 4u];
+    assert_eq(-EINVAL, virtio_write_config(v2, 0xffu, two, 2u));
+    assert_eq(-EINVAL, virtio_write_config(v2, UINT32_MAX, &val, 1u));
+    assert_eq(-EINVAL, virtio_write_config(v2, 1u, &val, SIZE_MAX));
+    assert_eq(-EINVAL, virtio_write_config(v2, 0u, NULL, 1u));
+    assert_eq(saved_last_word, s_slots[1].regs[0x1fcu / 4u]);
+    assert_eq(-EINVAL, virtio_read_config(v2, 0xffu, two, 2u));
+    assert_eq(-EINVAL, virtio_read_config(v2, UINT32_MAX, &out, 1u));
+    assert_eq(-EINVAL, virtio_read_config(v2, 1u, &out, SIZE_MAX));
+    assert_eq(-EINVAL, virtio_read_config(v2, 0u, NULL, 1u));
+
+    /* Non-MMIO virtio_device returns NULL for both accessors */
+    struct virtio_device non_mmio;
+    memset(&non_mmio, 0, sizeof(non_mmio));
+    non_mmio.transport = &s_stuck_transport;
+    assert_true(virtio_mmio_from_device(&non_mmio) == NULL);
+    assert_true(virtio_mmio_slot_from_device(&non_mmio) == NULL);
+
+    device_put(d0);
+    device_put(d1);
+}
+
 int main(void)
 {
     TEST_SUITE("VirtIO MMIO Block UDM Binding");
@@ -402,5 +752,9 @@ int main(void)
     test_register_fail_resets_before_free_and_reclaims();
     test_reset_confirm_fail_quarantines_and_marks_unsafe();
     test_subsys_dependency();
+    test_mmio_scan_mixed_slots_and_zero_irq();
+    test_mmio_scan_errors_and_refcount();
+    test_mmio_scan_quarantine_and_unsafe();
+    test_mmio_transport_ops_and_config_bounds();
     TEST_RESULTS();
 }
