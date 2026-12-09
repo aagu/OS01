@@ -400,8 +400,48 @@ static void test_rp1_pcie_resources_link_down_and_selector_restore_on_fail(void)
 static struct xhci_controller *s_rp1_pub_ctrls[4];
 static uint32_t s_rp1_pub_count = 0;
 
+/* Board attach entry: no header declaration, declared here for direct calls */
+int rp1_xhci_attach_mmio(uint32_t index, volatile uint8_t *mmio,
+                         uint64_t cpu_pa, uint64_t span);
+
+/* Read spy shared with kernel/driver/xhci_platform.c (OS01_XHCI_PLATFORM_READ_SPY) */
+static uint32_t s_rp1_xhci_reads = 0;
+uint32_t xhci_test_platform_read32(volatile const void *addr)
+{
+    s_rp1_xhci_reads++;
+    return *(volatile const uint32_t *)addr;
+}
+
+static uint32_t s_rp1_parse_calls = 0;
+static uint32_t s_rp1_alloc_calls = 0;
+static uint32_t s_rp1_stop_calls = 0;
+static uint32_t s_rp1_free_dma_calls = 0;
+static uint32_t s_rp1_kfree_calls = 0;
+static uint32_t s_rp1_ports_calls = 0;
+static uint32_t s_rp1_publish_calls = 0;
+static uint32_t s_rp1_fatal_calls = 0;
+static bool s_rp1_stop_timeout = false;
+static bool s_rp1_publish_enospc = false;
+static struct xhci_controller *s_rp1_last_ctrl = NULL;
+
+static void rp1_reset_mock_counters(void)
+{
+    s_rp1_xhci_reads = 0;
+    s_rp1_parse_calls = 0;
+    s_rp1_alloc_calls = 0;
+    s_rp1_stop_calls = 0;
+    s_rp1_free_dma_calls = 0;
+    s_rp1_kfree_calls = 0;
+    s_rp1_ports_calls = 0;
+    s_rp1_publish_calls = 0;
+    s_rp1_fatal_calls = 0;
+    s_rp1_stop_timeout = false;
+    s_rp1_publish_enospc = false;
+    s_rp1_last_ctrl = NULL;
+}
+
 void *kmalloc(size_t sz) { return malloc(sz); }
-size_t kfree(void *p) { free(p); return 0; }
+size_t kfree(void *p) { s_rp1_kfree_calls++; free(p); return 0; }
 const struct aarch64_rp1_xhci_desc *aarch64_rp1_xhci_desc_get(void) { return NULL; }
 void aarch64_boot_mmio_ctx_init(void *ctx, const void *boot) { (void)ctx; (void)boot; }
 int aarch64_boot_mmio_map(void *ctx, uint64_t pa, uint64_t sz, uint64_t flags)
@@ -412,20 +452,32 @@ void *aarch64_rp1_xhci_dma_ctx(void) { return NULL; }
 int xhci_parse_capabilities(struct xhci_controller *ctrl)
 {
     if (!ctrl || !ctrl->mmio_virt) return -EINVAL;
+    s_rp1_parse_calls++;
+    s_rp1_last_ctrl = ctrl;
     ctrl->op_regs = ctrl->mmio_virt + 0x20U;
     ctrl->max_slots = 8;
     ctrl->max_ports = 2;
     return 0;
 }
 int xhci_reset(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
-int xhci_stop(struct xhci_controller *ctrl) { if (ctrl) ctrl->halted_confirmed = true; return 0; }
-int xhci_alloc_dma(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
-void xhci_free_dma(struct xhci_controller *ctrl) { (void)ctrl; }
+int xhci_stop(struct xhci_controller *ctrl)
+{
+    if (!ctrl) return 0;
+    if (s_rp1_stop_timeout) {
+        ctrl->halted_confirmed = false;
+        return -ETIMEDOUT;
+    }
+    ctrl->halted_confirmed = true;
+    s_rp1_stop_calls++;
+    return 0;
+}
+int xhci_alloc_dma(struct xhci_controller *ctrl) { (void)ctrl; s_rp1_alloc_calls++; return 0; }
+void xhci_free_dma(struct xhci_controller *ctrl) { (void)ctrl; s_rp1_free_dma_calls++; }
 int xhci_program_rings(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
 int xhci_run(struct xhci_controller *ctrl) { if (ctrl) ctrl->running = true; return 0; }
-void xhci_probe_ports(struct xhci_controller *ctrl) { (void)ctrl; }
+void xhci_probe_ports(struct xhci_controller *ctrl) { (void)ctrl; s_rp1_ports_calls++; }
 void aarch64_rp1_xhci_dma_set_window(uint64_t min_pa, uint64_t limit_pa) { (void)min_pa; (void)limit_pa; }
-void device_fail_unsafe(struct device *dev, const char *reason) { (void)dev; (void)reason; }
+void device_fail_unsafe(struct device *dev, const char *reason) { (void)dev; (void)reason; s_rp1_fatal_calls++; }
 int register_subsys_deps(const char *name, int (*init)(void), int phase, uint32_t flags, const char *const *requires, unsigned require_count)
 {
     (void)name; (void)init; (void)phase; (void)flags; (void)requires; (void)require_count;
@@ -433,6 +485,9 @@ int register_subsys_deps(const char *name, int (*init)(void), int phase, uint32_
 }
 int xhci_publish_controller(struct xhci_controller *ctrl)
 {
+    s_rp1_publish_calls++;
+    if (s_rp1_publish_enospc)
+        return -ENOSPC;
     if (s_rp1_pub_count < 4)
         s_rp1_pub_ctrls[s_rp1_pub_count++] = ctrl;
     return 0;
@@ -452,13 +507,15 @@ static void test_rp1_udm_no_prepared_and_two_controllers(void)
     assert_eq(0u, s_rp1_pub_count);
     assert_true(device_find_by_name("rp1-xhci-0") == NULL);
 
-    /* 2. Two prepared controllers -> 2 platform devices, each probed once */
+    /* 2. Two prepared controllers -> 2 platform devices, each probed once.
+     *    Declared span covers the full backing (DWC3 globals included). */
     static uint8_t fake_mmio[2][0x10000] __attribute__((aligned(4096)));
     memset(fake_mmio, 0, sizeof(fake_mmio));
     for (int i = 0; i < 2; i++) {
         *(volatile uint32_t *)(fake_mmio[i] + 0xC120U) = 0x55330000U;
         *(volatile uint32_t *)(fake_mmio[i] + 0x20U + XHCI_OP_USBSTS) = XHCI_STS_HCH;
-        rp1_xhci__test_set_prepared_slot((uint32_t)i, (uint64_t)(uintptr_t)fake_mmio[i], 0x8000u);
+        rp1_xhci__test_set_prepared_slot((uint32_t)i, (uint64_t)(uintptr_t)fake_mmio[i],
+                                         sizeof(fake_mmio[i]));
     }
 
     assert_eq(0, rp1_xhci__test_init());
@@ -474,6 +531,120 @@ static void test_rp1_udm_no_prepared_and_two_controllers(void)
     device_put(d1);
 }
 
+/* Fixture helper: valid host-mode DWC3 globals + halted xHCI op regs in backing */
+static void rp1_init_host_backing(uint8_t (*backing)[0x10000], int n)
+{
+    memset(backing, 0, (size_t)n * 0x10000U);
+    for (int i = 0; i < n; i++) {
+        *(volatile uint32_t *)(backing[i] + 0xC120U) = 0x55330000U;
+        *(volatile uint32_t *)(backing[i] + 0x20U + XHCI_OP_USBSTS) = XHCI_STS_HCH;
+    }
+}
+
+static void test_rp1_attach_rejects_short_declared_span(void)
+{
+    /* Declared aperture (0x8000) shorter than the DWC3 globals window inside
+     * the same readable backing: must be rejected before any MMIO read. */
+    static uint8_t backing[0x10000] __attribute__((aligned(4096)));
+    rp1_init_host_backing((uint8_t (*)[0x10000])backing, 1);
+    rp1_reset_mock_counters();
+
+    assert_eq(-EINVAL, rp1_xhci_attach_mmio(0, backing, 0x200000ULL, 0x8000U));
+    assert_eq(0U, s_rp1_parse_calls);
+    assert_eq(0U, s_rp1_alloc_calls);
+    assert_eq(0U, s_rp1_publish_calls);
+    assert_eq(0U, s_rp1_xhci_reads);
+    assert_eq(0U, s_rp1_fatal_calls);
+}
+
+static void test_rp1_publish_failure_rollback(void)
+{
+    static uint8_t backing[0x10000] __attribute__((aligned(4096)));
+    const uint64_t pa = 0x200000ULL;
+
+    /* 1. publish -ENOSPC, stop confirms halt -> errno propagated, all released */
+    rp1_init_host_backing((uint8_t (*)[0x10000])backing, 1);
+    rp1_reset_mock_counters();
+    s_rp1_publish_enospc = true;
+    assert_eq(-ENOSPC, rp1_xhci_attach_mmio(0, backing, pa, sizeof(backing)));
+    assert_eq(1U, s_rp1_stop_calls);
+    assert_eq(1U, s_rp1_free_dma_calls);
+    assert_eq(1U, s_rp1_kfree_calls);
+    assert_eq(0U, s_rp1_ports_calls);
+    assert_eq(0U, s_rp1_fatal_calls);
+    assert_eq(1U, s_rp1_publish_calls);
+
+    /* 2. publish -ENOSPC + stop timeout -> DEVICE_UNSAFE, retained & poisoned */
+    rp1_init_host_backing((uint8_t (*)[0x10000])backing, 1);
+    rp1_reset_mock_counters();
+    s_rp1_publish_enospc = true;
+    s_rp1_stop_timeout = true;
+    assert_eq(DEVICE_UNSAFE, rp1_xhci_attach_mmio(0, backing, pa, sizeof(backing)));
+    assert_eq(1U, s_rp1_fatal_calls);
+    assert_eq(0U, s_rp1_free_dma_calls);
+    assert_eq(0U, s_rp1_kfree_calls);
+    assert_eq(0U, s_rp1_ports_calls);
+    assert_true(s_rp1_last_ctrl != NULL);
+    assert_true(s_rp1_last_ctrl->poisoned);
+    assert_true(s_rp1_last_ctrl->dma_retained);
+    /* fixture releases the retained heap object it kept for inspection */
+    kfree(s_rp1_last_ctrl);
+    s_rp1_last_ctrl = NULL;
+    s_rp1_publish_enospc = false;
+    s_rp1_stop_timeout = false;
+
+    /* 3. two prepared slots via init: first publish failure stops enumeration */
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, platform_bus_init());
+    rp1_xhci__test_reset();
+    memset(s_rp1_pub_ctrls, 0, sizeof(s_rp1_pub_ctrls));
+    s_rp1_pub_count = 0;
+    static uint8_t slots[2][0x10000] __attribute__((aligned(4096)));
+    rp1_init_host_backing(slots, 2);
+    for (int i = 0; i < 2; i++)
+        rp1_xhci__test_set_prepared_slot((uint32_t)i, (uint64_t)(uintptr_t)slots[i],
+                                         sizeof(slots[i]));
+    rp1_reset_mock_counters();
+    s_rp1_publish_enospc = true;
+    assert_eq(0, rp1_xhci__test_init());
+    assert_eq(1U, s_rp1_publish_calls);
+    assert_eq(0U, s_rp1_ports_calls);
+    assert_eq(0U, s_rp1_fatal_calls);
+    assert_true(device_find_by_name("rp1-xhci-1") == NULL); /* no register, no probe */
+    struct device *d0 = device_find_by_name("rp1-xhci-0");
+    assert_true(d0 != NULL);
+    assert_eq(DEV_FAILED, d0->state);
+    device_put(d0);
+    s_rp1_publish_enospc = false;
+
+    /* 4. two prepared slots, stop timeout -> DEVICE_UNSAFE stops init, no probe */
+    device_core_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, platform_bus_init());
+    rp1_xhci__test_reset();
+    memset(s_rp1_pub_ctrls, 0, sizeof(s_rp1_pub_ctrls));
+    s_rp1_pub_count = 0;
+    rp1_init_host_backing(slots, 2);
+    for (int i = 0; i < 2; i++)
+        rp1_xhci__test_set_prepared_slot((uint32_t)i, (uint64_t)(uintptr_t)slots[i],
+                                         sizeof(slots[i]));
+    rp1_reset_mock_counters();
+    s_rp1_publish_enospc = true;
+    s_rp1_stop_timeout = true;
+    assert_eq(DEVICE_UNSAFE, rp1_xhci__test_init());
+    assert_eq(0U, s_rp1_ports_calls);
+    assert_eq(1U, s_rp1_fatal_calls);
+    assert_true(device_find_by_name("rp1-xhci-1") == NULL);
+    assert_true(s_rp1_last_ctrl != NULL);
+    assert_true(s_rp1_last_ctrl->poisoned);
+    assert_true(s_rp1_last_ctrl->dma_retained);
+    kfree(s_rp1_last_ctrl);
+    s_rp1_last_ctrl = NULL;
+    s_rp1_publish_enospc = false;
+    s_rp1_stop_timeout = false;
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64_rp1_xhci");
@@ -482,6 +653,8 @@ int main(void)
     test_rp1_pcie_resources_wor_decode_and_exclusions();
     test_rp1_pcie_resources_link_down_and_selector_restore_on_fail();
     test_rp1_udm_no_prepared_and_two_controllers();
+    test_rp1_attach_rejects_short_declared_span();
+    test_rp1_publish_failure_rollback();
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }

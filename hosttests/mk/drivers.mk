@@ -655,6 +655,14 @@ $(TEST_BLD)/xhci_dma_production.o: $(TESTS_DIR)/kernel/driver/xhci_dma.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
+# Shared platform xHCI frontend; the read spy maps xhci_read32 onto a
+# counting shim so short-aperture rejection can prove "no read happened".
+$(TEST_BLD)/xhci_platform_production.o: $(TESTS_DIR)/kernel/driver/xhci_platform.c \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) -DOS01_XHCI_PLATFORM_READ_SPY -c $< -o $@
+
 $(TEST_BLD)/aarch64_xhci_dma_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/xhci_dma.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
@@ -684,7 +692,8 @@ $(TEST_BLD)/rp1_pcie_production.o: $(TESTS_DIR)/kernel/arch/aarch64/bus/rp1_pcie
 
 $(TEST_BLD)/rp1_xhci_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/rp1_xhci.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_xhci.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci.h
+		$(TESTS_DIR)/kernel/include/driver/xhci.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
@@ -693,6 +702,7 @@ LINK_GROUP_rp1-xhci := \
     $(TEST_BLD)/dtb_parse_rp1_production.o \
     $(TEST_BLD)/rp1_pcie_production.o \
     $(TEST_BLD)/rp1_xhci_production.o \
+    $(TEST_BLD)/xhci_platform_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/platform_bus_production.o \
     $(LIBC_OBJS)
@@ -743,7 +753,8 @@ $(TEST_BLD)/q8b_xhci_attach_production.o: \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
 		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci.h
+		$(TESTS_DIR)/kernel/include/driver/xhci.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
@@ -753,6 +764,7 @@ LINK_GROUP_q8b-xhci-attach := \
     $(TEST_BLD)/q8b_xhci_resources_production.o \
     $(TEST_BLD)/aarch64_xhci_dma_production.o \
     $(TEST_BLD)/xhci_msc_production.o \
+    $(TEST_BLD)/xhci_platform_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/platform_bus_production.o \
     $(TEST_BLD)/subsys_production.o \

@@ -58,6 +58,17 @@ __attribute__((weak)) bool vfs_sched_ready(void) { return false; }
 void mock_xhci_write32(volatile void *addr, uint32_t val);
 #define xhci_write32(addr, val) mock_xhci_write32(addr, val)
 
+/* Read spy for kernel/driver/xhci_platform.o: count xhci_read32 calls so
+ * short-aperture rejection can assert "no MMIO read happened".  The fixture
+ * provides the definition; production driver/xhci.h keeps its inline under
+ * the same #ifndef guard. */
+#ifdef OS01_XHCI_PLATFORM_READ_SPY
+#ifndef xhci_read32
+#define xhci_read32 xhci_test_platform_read32
+#endif
+uint32_t xhci_test_platform_read32(volatile const void *addr);
+#endif
+
 uint64_t alloc_4k_page(void);
 void free_4k_page(uint64_t phys);
 #ifndef ZONE_NORMAL

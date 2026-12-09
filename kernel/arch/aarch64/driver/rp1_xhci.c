@@ -6,6 +6,7 @@
 #include <device/boot.h>
 #include <device/device.h>
 #include <driver/xhci.h>
+#include <driver/xhci_platform.h>
 #include <errno.h>
 #include <log/log.h>
 #include <memory/slab.h>
@@ -13,9 +14,7 @@
 #include <string.h>
 #include <subsys/subsys.h>
 
-#define DWC3_GCTL       0xC110U
-#define DWC3_GSNPSID    0xC120U
-#define DWC3_GHWPARAMS0 0xC140U
+#define RP1_DWC3_GLOBALS_OFFSET 0xC100U
 #define BCM2712_EXT_CFG_INDEX 0x9000U
 
 void aarch64_rp1_xhci_dma_set_window(uint64_t min_pa, uint64_t limit_pa);
@@ -126,121 +125,37 @@ int aarch64_rp1_xhci_prepare(const struct boot_context *ctx)
     return 0;
 }
 
-static bool dwc3_is_host(volatile uint8_t *mmio)
-{
-    uint32_t id = xhci_read32(mmio + DWC3_GSNPSID);
-    uint32_t core = (id >> 16) & 0xFFFFU;
-    if (core != 0x5533U && core != 0x3331U)
-        return false;
-
-    uint32_t hw0 = xhci_read32(mmio + DWC3_GHWPARAMS0);
-    if ((hw0 & 0x7U) == 0U) /* DWC3_MODE_HOST */
-        return true;
-
-    uint32_t gctl = xhci_read32(mmio + DWC3_GCTL);
-    uint32_t prtcap = (gctl >> 12) & 0x3U;
-    return prtcap == 1U; /* DWC3_GCTL_PRTCAP_HOST */
-}
-
 static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mmio,
                                             uint64_t cpu_pa, uint64_t span,
                                             struct device *udm_parent)
 {
-    if (!mmio || span < AARCH64_RP1_XHCI_MMIO_SIZE)
-        return -EINVAL;
-
-    if (!dwc3_is_host(mmio)) {
-        log_warn("[rp1-xhci] ctrl[%u] @ %lx: DWC3 ID/host check failed\n",
-                 index, (unsigned long)cpu_pa);
-        return -ENODEV;
+    /* The declared aperture covers the DWC3 globals; the xHCI capability
+     * window handed to the controller stays at 0x8000. */
+    int rc = xhci_dwc3_check_host(mmio, span, RP1_DWC3_GLOBALS_OFFSET);
+    if (rc != 0) {
+        log_warn("[rp1-xhci] ctrl[%u] @ %lx: DWC3 ID/host check failed (%d)\n",
+                 index, (unsigned long)cpu_pa, rc);
+        return rc;
     }
 
-    struct xhci_controller *ctrl = (struct xhci_controller *)kmalloc(sizeof(*ctrl));
-    if (!ctrl)
-        return -ENOMEM;
-    memset(ctrl, 0, sizeof(*ctrl));
-    mutex_init(&ctrl->io_lock);
-    ctrl->io_lock_init = true;
-    ctrl->mmio_phys = cpu_pa;
-    ctrl->mmio_len = AARCH64_RP1_XHCI_MMIO_SIZE;
-    ctrl->mmio_virt = mmio;
+    char loc[16];
+    snprintf(loc, sizeof(loc), "rp1-usb%u", index);
+    struct xhci_controller *ctrl = NULL;
+    rc = xhci_platform_prepare(mmio, cpu_pa, AARCH64_RP1_XHCI_MMIO_SIZE,
+                               udm_parent, loc, &ctrl);
+    if (rc != 0)
+        return rc;
+
     ctrl->dma_ops = aarch64_rp1_xhci_dma_ops();
     ctrl->dma_ctx = aarch64_rp1_xhci_dma_ctx();
-    ctrl->udm_parent = udm_parent;
-    snprintf(ctrl->loc_desc, sizeof(ctrl->loc_desc), "rp1-usb%u", index);
 
-    int rc = xhci_parse_capabilities(ctrl);
-    if (rc != 0) {
-        kfree(ctrl);
+    rc = xhci_platform_start(ctrl);
+    if (rc != 0)
         return rc;
-    }
-
-    uint32_t usbcmd = xhci_read32(ctrl->op_regs + XHCI_OP_USBCMD);
-    uint32_t usbsts = xhci_read32(ctrl->op_regs + XHCI_OP_USBSTS);
-    if ((usbcmd & XHCI_CMD_RS) != 0U || (usbsts & XHCI_STS_HCH) == 0U) {
-        log_err("[rp1-xhci] %s firmware controller still running (cmd=0x%x sts=0x%x)\n",
-                xhci_ctrl_loc(ctrl), usbcmd, usbsts);
-        (void)xhci_stop(ctrl);
-        if (!ctrl->halted_confirmed) {
-            ctrl->poisoned = true;
-            ctrl->dma_retained = true;
-        } else {
-            kfree(ctrl);
-        }
-        device_fail_unsafe(NULL, "rp1-xhci: firmware controller still running");
-        return DEVICE_UNSAFE;
-    }
-
-    rc = xhci_reset(ctrl);
-    if (rc != 0) {
-        if (!ctrl->halted_confirmed) {
-            ctrl->poisoned = true;
-            ctrl->dma_retained = true;
-            device_fail_unsafe(NULL, "rp1-xhci: controller reset unsafe");
-            return DEVICE_UNSAFE;
-        }
-        kfree(ctrl);
-        return rc;
-    }
-
-    rc = xhci_alloc_dma(ctrl);
-    if (rc != 0) {
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
-        return rc;
-    }
-
-    rc = xhci_program_rings(ctrl);
-    if (rc != 0) {
-        ctrl->halted_confirmed = true;
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
-        return rc;
-    }
-
-    rc = xhci_run(ctrl);
-    if (rc != 0) {
-        if (!ctrl->halted_confirmed || ctrl->dma_retained) {
-            device_fail_unsafe(NULL, "rp1-xhci: controller start unsafe");
-            return DEVICE_UNSAFE;
-        }
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
-        return rc;
-    }
-
-    if (xhci_publish_controller(ctrl) != 0)
-        log_warn("[rp1-xhci] controller limit reached\n");
 
     log_info("[rp1-xhci] %s running @ %lx (slots=%u, ports=%u)\n",
              xhci_ctrl_loc(ctrl), (unsigned long)cpu_pa,
              ctrl->max_slots, ctrl->max_ports);
-
-    xhci_probe_ports(ctrl);
-    if (ctrl->poisoned) {
-        device_fail_unsafe(NULL, "rp1-xhci: controller poisoned during port probe");
-        return DEVICE_UNSAFE;
-    }
     return 0;
 }
 
@@ -305,27 +220,23 @@ static int rp1_xhci_init(void)
     for (uint32_t i = 0U; i < s_prepared_count && i < AARCH64_RP1_MAX_XHCI; i++) {
         if (!s_prepared[i].valid)
             continue;
-        memset(&s_rp1_pdevs[i], 0, sizeof(s_rp1_pdevs[i]));
         char pname[16] = "rp1-xhci-0";
         pname[9] = (char)('0' + i);
-        device_init(&s_rp1_pdevs[i].dev, pname, NULL);
-        strncpy(s_rp1_pdevs[i].compatible, "os01,rp1-xhci",
-                sizeof(s_rp1_pdevs[i].compatible) - 1);
-        struct resource r_mem = resource_mmio(s_prepared[i].cpu_pa,
-                                              s_prepared[i].size, 0, "regs");
-        (void)device_add_resource(&s_rp1_pdevs[i].dev, &r_mem);
         s_rp1_plat_ctx[i] = (struct rp1_xhci_plat_ctx){
             .index  = i,
             .cpu_pa = s_prepared[i].cpu_pa,
             .size   = s_prepared[i].size,
         };
-        s_rp1_pdevs[i].dev.driver_data = &s_rp1_plat_ctx[i];
-        int reg_rc = platform_device_register(&s_rp1_pdevs[i]);
-        if (reg_rc == 0) {
-            int bind_rc = bus_bind_device(&s_rp1_pdevs[i].dev);
-            if (bind_rc == DEVICE_UNSAFE)
-                return DEVICE_UNSAFE;
-        }
+        int rc = xhci_platform_register_bind(&s_rp1_pdevs[i], pname,
+                                             "os01,rp1-xhci",
+                                             s_prepared[i].cpu_pa,
+                                             s_prepared[i].size,
+                                             &s_rp1_plat_ctx[i]);
+        if (rc == DEVICE_UNSAFE)
+            return DEVICE_UNSAFE;
+        if (rc == -ENOSPC)
+            break; /* publish table full: successors cannot publish either */
+        /* other single-device errors: recorded on the device, skip */
     }
     return 0;
 }

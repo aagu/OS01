@@ -5409,7 +5409,8 @@
       "trigger": "host runner invokes test_aarch64_rp1_xhci.elf",
       "assertions": [
         "RP1 DTB parser extracts BCM2712 RC and enabled snps,dwc3 host slots while rejecting disabled, duplicate, bad PCI cell, and wrong-RC nodes",
-        "WoR RC/RP1 decoder computes BAR1 CPU window and DMA aperture with outbound exclusion, skips indirect cfg when link down, and restores selector"
+        "WoR RC/RP1 decoder computes BAR1 CPU window and DMA aperture with outbound exclusion, skips indirect cfg when link down, and restores selector",
+        "Shared xhci_dwc3_check_host rejects a declared aperture (0x8000) shorter than the DWC3 globals window with -EINVAL before any MMIO read, and publish -ENOSPC rolls back via stop/free-DMA/kfree on confirmed halt or poison+retained+DEVICE_UNSAFE on unconfirmed halt, skipping successor slots"
       ],
       "failure_modes": [
         "RP1 DTB or WoR BAR1/inbound/outbound decoding mismatch or selector leak"
@@ -5458,7 +5459,8 @@
       "behavior": "q8b_xhci_attach",
       "trigger": "host runner invokes test_q8b_xhci_attach.elf",
       "assertions": [
-        "Q8B xHCI attach validates prepared q8b_usb_profile, maps MMIO/ECAM windows, and registers USB MSC device on success"
+        "Q8B xHCI attach validates prepared q8b_usb_profile, maps MMIO/ECAM windows, and registers USB MSC device on success",
+        "Shared DWC3 check accepts a separate DWC3 window via GCTL.PRTCAP host fallback and rejects a 0x43-byte declared window with -EINVAL and zero MMIO reads; ring-programming pre-write failure records halted_confirmed and releases DMA plus controller without run/publish/port activity"
       ],
       "failure_modes": [
         "Missing or invalid Q8B USB profile or MMIO mapping failure during attach"

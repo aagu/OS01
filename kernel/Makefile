@@ -187,6 +187,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/ahci_lifecycle.c \
     driver/xhci.c \
     driver/xhci_pci.c \
+    driver/xhci_platform.c \
     driver/xhci_dma.c \
     driver/xhci_hub.c \
     driver/xhci_hid_desc.c \

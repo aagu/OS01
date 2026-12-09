@@ -43,6 +43,7 @@ static uint8_t s_smmu_buf[MOCK_SMMU_SPAN] __attribute__((aligned(4096)));
 static uint64_t s_clock_ns = 0;
 static uint32_t s_active_dma_allocs = 0;
 static bool s_reset_timeout = false;
+static bool s_reset_silent = false;
 static bool s_stop_timeout = false;
 static bool s_run_fail = false;
 static bool s_publish_enospc = false;
@@ -52,6 +53,25 @@ static int s_msc_probe_calls = 0;
 static int s_fatal_calls = 0;
 static bool s_fatal_armed = false;
 static jmp_buf s_fatal_jmp;
+
+/* Ring-programming pre-write failure injection (single-case scope) */
+static int s_program_fail_rc = 0;
+/* Shared frontend read spy (OS01_XHCI_PLATFORM_READ_SPY) */
+static uint32_t s_q8b_xhci_reads = 0;
+/* Counters for attach rollback assertions */
+static uint32_t s_q8b_parse_calls = 0;
+static uint32_t s_q8b_program_calls = 0;
+static uint32_t s_q8b_run_calls = 0;
+static uint32_t s_q8b_publish_calls = 0;
+static uint32_t s_q8b_ports_calls = 0;
+static uint32_t s_q8b_kfree_calls = 0;
+static bool s_free_dma_halt_confirmed = false;
+
+uint32_t xhci_test_platform_read32(volatile const void *addr)
+{
+    s_q8b_xhci_reads++;
+    return *(volatile const uint32_t *)addr;
+}
 
 static struct xhci_controller *s_published_ctrls[4];
 static uint8_t s_published_count = 0;
@@ -74,7 +94,7 @@ void _log_info_impl(const char *fmt, ...) { (void)fmt; }
 uint32_t num_cpus = 1U;
 void *kmalloc(size_t size) { return calloc(1, size); }
 void *kzalloc(size_t size) { return calloc(1, size); }
-size_t kfree(void *ptr) { free(ptr); return 0; }
+size_t kfree(void *ptr) { s_q8b_kfree_calls++; free(ptr); return 0; }
 uint64_t arch_clocksource_read_ns(void) { s_clock_ns += 1000000ULL; return s_clock_ns; }
 
 int aarch64_boot_mmio_ctx_init(const struct boot_context *boot,
@@ -168,6 +188,7 @@ void free_pages(struct Page *page, int order)
 /* Mocked xHCI core operations */
 int xhci_parse_capabilities(struct xhci_controller *ctrl)
 {
+    s_q8b_parse_calls++;
     ctrl->cap_length = 0x20U;
     ctrl->max_slots = 8U;
     ctrl->max_ports = 2U;
@@ -194,6 +215,8 @@ int xhci_reset(struct xhci_controller *ctrl)
         ctrl->halted_confirmed = false;
         return -ETIMEDOUT;
     }
+    if (s_reset_silent)
+        return 0; /* success without halt evidence */
     ctrl->halted_confirmed = true;
     return 0;
 }
@@ -213,16 +236,25 @@ int xhci_alloc_dma(struct xhci_controller *ctrl)
 
 void xhci_free_dma(struct xhci_controller *ctrl)
 {
+    s_free_dma_halt_confirmed = ctrl ? ctrl->halted_confirmed : false;
     if (ctrl->dma_ops && ctrl->dma_ops->free && ctrl->dcbaa_dma.phys != 0ULL) {
         ctrl->dma_ops->free(ctrl->dma_ctx, &ctrl->dcbaa_dma);
         memset(&ctrl->dcbaa_dma, 0, sizeof(ctrl->dcbaa_dma));
     }
 }
 
-int xhci_program_rings(struct xhci_controller *ctrl) { (void)ctrl; return 0; }
+int xhci_program_rings(struct xhci_controller *ctrl)
+{
+    (void)ctrl;
+    s_q8b_program_calls++;
+    if (s_program_fail_rc != 0)
+        return s_program_fail_rc;
+    return 0;
+}
 
 int xhci_run(struct xhci_controller *ctrl)
 {
+    s_q8b_run_calls++;
     if (s_run_fail) {
         ctrl->halted_confirmed = !s_stop_timeout;
         ctrl->dma_retained = s_stop_timeout;
@@ -235,6 +267,7 @@ int xhci_run(struct xhci_controller *ctrl)
 
 int xhci_publish_controller(struct xhci_controller *ctrl)
 {
+    s_q8b_publish_calls++;
     if (s_publish_enospc || s_published_count >= 4U)
         return -ENOSPC;
     s_published_ctrls[s_published_count++] = ctrl;
@@ -243,6 +276,7 @@ int xhci_publish_controller(struct xhci_controller *ctrl)
 
 void xhci_probe_ports(struct xhci_controller *ctrl)
 {
+    s_q8b_ports_calls++;
     if (s_probe_poison) {
         ctrl->poisoned = true;
         ctrl->dma_retained = true;
@@ -346,6 +380,7 @@ static struct q8b_usb_profile make_host_profile(void)
 static void reset_test_state(void)
 {
     s_reset_timeout = false;
+    s_reset_silent = false;
     s_stop_timeout = false;
     s_run_fail = false;
     s_publish_enospc = false;
@@ -354,6 +389,15 @@ static void reset_test_state(void)
     s_msc_probe_calls = 0;
     s_fatal_calls = 0;
     s_fatal_armed = false;
+    s_program_fail_rc = 0;
+    s_q8b_xhci_reads = 0;
+    s_q8b_parse_calls = 0;
+    s_q8b_program_calls = 0;
+    s_q8b_run_calls = 0;
+    s_q8b_publish_calls = 0;
+    s_q8b_ports_calls = 0;
+    s_q8b_kfree_calls = 0;
+    s_free_dma_halt_confirmed = false;
     s_published_count = 0;
     s_active_dma_allocs = 0;
     s_trace_count = 0;
@@ -581,9 +625,69 @@ static void q8b_udm_platform_binding_and_error_isolation(void)
     device_put(qd);
 }
 
+/* Separate DWC3 window fixture: ID 0x33310000 @+0x20, HW0=1 @+0x40,
+ * GCTL.PRTCAP=host @+0x10 (HW0 peripheral -> GCTL host fallback accepted). */
+static uint8_t s_dwc3_buf[0x1000] __attribute__((aligned(4096)));
+
+static void q8b_dwc3_separate_window_fallback_and_short_span(void)
+{
+    struct q8b_usb_profile prof = make_host_profile();
+    prof.dwc3_mmio_base = (uint64_t)(uintptr_t)s_dwc3_buf - ARCH_PAGE_OFFSET;
+
+    /* 1. Separate window, HW0 peripheral + GCTL.PRTCAP=host -> accepted */
+    reset_test_state();
+    setup_valid_mmio_and_smmu();
+    memset(s_dwc3_buf, 0, sizeof(s_dwc3_buf));
+    *(volatile uint32_t *)(s_dwc3_buf + 0x20U) = 0x33310000U;
+    *(volatile uint32_t *)(s_dwc3_buf + 0x40U) = 0x1U;
+    *(volatile uint32_t *)(s_dwc3_buf + 0x10U) = (1U << 12);
+    prof.dwc3_mmio_size = sizeof(s_dwc3_buf);
+    assert_eq(0, q8b_xhci_attach(&prof));
+    assert_eq(1U, s_published_count);
+    assert_eq(1U, s_active_dma_allocs);
+
+    /* 2. Same backing with declared span 0x43 -> -EINVAL before any MMIO read */
+    reset_test_state();
+    setup_valid_mmio_and_smmu();
+    memset(s_dwc3_buf, 0, sizeof(s_dwc3_buf));
+    *(volatile uint32_t *)(s_dwc3_buf + 0x20U) = 0x33310000U;
+    *(volatile uint32_t *)(s_dwc3_buf + 0x40U) = 0x1U;
+    *(volatile uint32_t *)(s_dwc3_buf + 0x10U) = (1U << 12);
+    prof.dwc3_mmio_size = 0x43ULL;
+    assert_eq(-EINVAL, q8b_xhci_attach(&prof));
+    assert_eq(0U, s_q8b_parse_calls);
+    assert_eq(0U, s_active_dma_allocs);
+    assert_eq(0U, s_published_count);
+    assert_eq(0U, s_q8b_xhci_reads);
+    assert_eq(0, s_fatal_calls);
+}
+
+static void q8b_program_ring_prefail_rollback(void)
+{
+    struct q8b_usb_profile prof = make_host_profile();
+
+    /* reset succeeds without halt evidence, DMA allocates, program fails
+     * before its first register write -> rollback releases everything */
+    reset_test_state();
+    setup_valid_mmio_and_smmu();
+    s_reset_silent = true;
+    s_program_fail_rc = -EINVAL;
+    assert_eq(-EINVAL, q8b_xhci_attach(&prof));
+    assert_true(s_free_dma_halt_confirmed);
+    assert_eq(0U, s_active_dma_allocs);
+    assert_eq(1U, s_q8b_kfree_calls);
+    assert_eq(0U, s_q8b_run_calls);
+    assert_eq(0U, s_q8b_publish_calls);
+    assert_eq(0U, s_q8b_ports_calls);
+    assert_eq(0, s_fatal_calls);
+    assert_eq(1U, s_q8b_parse_calls);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(q8b_takeover_halt_required),
     TEST_ENTRY(q8b_unpublished_host_dma_lifetime),
+    TEST_ENTRY(q8b_dwc3_separate_window_fallback_and_short_span),
+    TEST_ENTRY(q8b_program_ring_prefail_rollback),
     TEST_ENTRY(q8b_bot_poison_stops_storage),
     TEST_ENTRY(q8b_xhci_orders_msc),
     TEST_ENTRY(q8b_udm_platform_binding_and_error_isolation),
