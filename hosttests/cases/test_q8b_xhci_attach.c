@@ -92,9 +92,53 @@ void _log_warn_impl(const char *fmt, ...) { (void)fmt; }
 void _log_info_impl(const char *fmt, ...) { (void)fmt; }
 
 uint32_t num_cpus = 1U;
-void *kmalloc(size_t size) { return calloc(1, size); }
-void *kzalloc(size_t size) { return calloc(1, size); }
-size_t kfree(void *ptr) { s_q8b_kfree_calls++; free(ptr); return 0; }
+/* Allocation size tracking so kfree can poison freed memory: a
+ * use-after-free read (e.g. reading loc_desc in a fatal diagnostic after
+ * kfree) then becomes an observable garbage string. */
+#define KFREE_TRACK_MAX 64
+struct kfree_track_entry {
+    void *p;
+    size_t n;
+};
+static struct kfree_track_entry s_kfree_track[KFREE_TRACK_MAX];
+static int s_kfree_track_n = 0;
+
+static void kfree_track_add(void *p, size_t n)
+{
+    if (p && s_kfree_track_n < KFREE_TRACK_MAX) {
+        struct kfree_track_entry e = { p, n };
+        s_kfree_track[s_kfree_track_n++] = e;
+    }
+}
+
+void *kmalloc(size_t size)
+{
+    void *p = calloc(1, size);
+    kfree_track_add(p, size);
+    return p;
+}
+void *kzalloc(size_t size)
+{
+    void *p = calloc(1, size);
+    kfree_track_add(p, size);
+    return p;
+}
+size_t kfree(void *ptr)
+{
+    s_q8b_kfree_calls++;
+    if (ptr) {
+        for (int i = 0; i < s_kfree_track_n; i++) {
+            if (s_kfree_track[i].p == ptr) {
+                memset(ptr, 0xA5, s_kfree_track[i].n);
+                s_kfree_track[i] = s_kfree_track[s_kfree_track_n - 1];
+                s_kfree_track_n--;
+                break;
+            }
+        }
+    }
+    free(ptr);
+    return 0;
+}
 uint64_t arch_clocksource_read_ns(void) { s_clock_ns += 1000000ULL; return s_clock_ns; }
 
 int aarch64_boot_mmio_ctx_init(const struct boot_context *boot,
@@ -125,10 +169,12 @@ void boot_failure_warn(const char *stage, const char *component,
     (void)stage; (void)component; (void)rc; (void)phase; (void)cpu;
 }
 
+static char s_fatal_reason[96];
+
 void device_fail_unsafe(struct device *dev, const char *reason)
 {
     (void)dev;
-    (void)reason;
+    snprintf(s_fatal_reason, sizeof(s_fatal_reason), "%s", reason ? reason : "");
     s_fatal_calls++;
     if (s_fatal_armed)
         longjmp(s_fatal_jmp, 1);
@@ -425,14 +471,18 @@ static void q8b_takeover_halt_required(void)
     assert_eq(-ENODEV, q8b_xhci_attach(&prof));
     assert_eq(0U, s_active_dma_allocs);
 
-    /* 3. Firmware still running (USBCMD.RS=1) -> bounded stop & device_fail_unsafe */
+    /* 3. Firmware still running (USBCMD.RS=1) -> bounded stop & device_fail_unsafe.
+     * The diagnostic must carry the board location captured BEFORE the
+     * controller object is released (kfree poisons freed memory). */
     reset_test_state();
     setup_valid_mmio_and_smmu();
     *(volatile uint32_t *)(s_mmio_buf + 0x20U) = 0x1U; /* USBCMD_RS */
+    s_fatal_reason[0] = '\0';
     assert_eq(DEVICE_UNSAFE, q8b_xhci_attach(&prof));
     assert_eq(1, s_fatal_calls);
     assert_eq(0U, s_active_dma_allocs);
     assert_eq(0U, s_published_count);
+    assert_str_eq("q8b-usb0: firmware controller still running", s_fatal_reason);
 
     /* 4. Reset timeout -> device_fail_unsafe */
     reset_test_state();

@@ -108,13 +108,15 @@ int xhci_platform_start(struct xhci_controller *ctrl)
         log_err("[xhci-platform] %s firmware controller still running (cmd=0x%x sts=0x%x)\n",
                 xhci_ctrl_loc(ctrl), usbcmd, usbsts);
         (void)xhci_stop(ctrl);
+        /* Build the diagnostic while the object is still owned: the board
+         * location must not be read from released memory. */
+        xhci_platform_fail_unsafe(ctrl, "firmware controller still running");
         if (ctrl->halted_confirmed) {
             kfree(ctrl);
         } else {
             ctrl->poisoned = true;
             ctrl->dma_retained = true;
         }
-        xhci_platform_fail_unsafe(ctrl, "firmware controller still running");
         return DEVICE_UNSAFE;
     }
 
