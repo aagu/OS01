@@ -24,6 +24,7 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 - `.worktrees/` 下新 worktree 的 submodule 初始化**不要直连远端**：对主仓已有子仓用本地引用，`git -c protocol.file.allow=always submodule update --init --reference <主仓根>/thirdpart/<name> thirdpart/<name>`（lwip / lvgl / busybox-1.36.1 / doomgeneric / posix-uefi 均可，秒级完成）。被中断过的 init 可能把 busybox 留在默认分支（`git status` 前缀 `+`）：`git -C thirdpart/busybox-1.36.1 checkout -q --detach $(git ls-tree HEAD thirdpart/busybox-1.36.1 | awk '{print $3}')` 重钉。
 - **mbedtls 不能 `--reference`**（主仓是浅克隆，git 直接拒绝）：`cp -a <主仓根>/thirdpart/mbedtls/. thirdpart/mbedtls/ && rm -rf thirdpart/mbedtls/.git`。源路径必须带 `/.`——git 会为未 init 的 submodule 预建空目录，裸 `cp -a SRC DST` 会嵌套成 `mbedtls/mbedtls/`；装坏的表现是 test-host/test-static 的 sysroot 段报 "private mbedtls copy incomplete"，与代码改动无关。aarch64 套件不依赖 mbedtls，仅 x86 sysroot 需要。
 - fresh worktree 首次跑测试**先 `make lib` 再 `make test-host`**（sysroot / libc runtime 缓存有构建顺序依赖，暖树会掩盖 ordering 缺口）；缺 lvgl 时 `make test-host` 死在 test_gui_platform（`lvgl/lvgl.h` not found）。
+- fresh worktree 构建带 SSH 能力的镜像前，需从主仓复制 git-ignored 的 Dropbear 本地密钥（`cp -a <主仓根>/config/dropbear/{dropbear_ed25519_host_key,id_ed25519,id_ed25519.pub} config/dropbear/`，保留 `0600` 权限）；否则 `config/rootfs.mk` 不会打包 `/etc/dropbear/dropbear_ed25519_host_key` 与 `/root/.ssh/authorized_keys`，导致 `dropbear` 在 KEX 阶段直接断开连接。
 
 ## Git workflow
 
