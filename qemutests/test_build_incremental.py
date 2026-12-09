@@ -159,8 +159,12 @@ class CommandKeyContractTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.work_dir = Path(self.tmp.name)
 
-        # Ensure base kernel.bin is built
-        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
+        # Ensure base kernel.bin is built.  The 60s budget is only enough
+        # when the tree is warm; CI runs this suite right after arch9 and
+        # the mode loop can leave kernel objects stale (a kernel source
+        # changed by the merge under test rebuilds hundreds of objects on
+        # a 2-core runner).  300s matches the relink budget below.
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=300)
         self.assertEqual(res.returncode, 0, f"Setup build failed: {res.stderr}")
 
     def test_compile_flags_a_b_a(self):
@@ -173,18 +177,22 @@ class CommandKeyContractTests(unittest.TestCase):
         cflags_a = cflags_file.read_text()
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
-        # Identical build: .cflags and objects must not be touched
+        # Identical build: .cflags and objects must not be touched —
+        # a true no-op on the warm tree setUp guarantees, so it keeps
+        # the 60s budget.
         res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(cflags_file.read_text(), cflags_a)
         self.assertEqual(main_o.stat().st_mtime_ns, main_o_mtime_a)
 
-        # Flag B
+        # Flag B: the .cflags change invalidates every kernel object —
+        # a full rebuild on the CI runner, so it needs the 300s budget
+        # (see setUp).
         res = _run_make(
             "PROFILE=x86_64-clang",
             "KERNEL_EXTRA_CFLAGS=-DOS01_TEST_CMD_KEY_B",
             "kernel.bin",
-            timeout=60,
+            timeout=300,
         )
         self.assertEqual(res.returncode, 0)
         cflags_b = cflags_file.read_text()
@@ -192,8 +200,8 @@ class CommandKeyContractTests(unittest.TestCase):
         main_o_mtime_b = main_o.stat().st_mtime_ns
         self.assertGreater(main_o_mtime_b, main_o_mtime_a)
 
-        # Revert to Flag A
-        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
+        # Revert to Flag A: another full rebuild (same budget).
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=300)
         self.assertEqual(res.returncode, 0)
         cflags_reverted = cflags_file.read_text()
         self.assertEqual(cflags_reverted, cflags_a)
@@ -213,7 +221,8 @@ class CommandKeyContractTests(unittest.TestCase):
         elf_mtime_a = elf_file.stat().st_mtime_ns
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
-        # Change LDFLAGS
+        # Change LDFLAGS: relink-only by contract (setUp left the tree
+        # warm), so the 60s budget stands.
         res = _run_make(
             "PROFILE=x86_64-clang",
             "KERNEL_EXTRA_LDFLAGS=--build-id=sha1",
@@ -274,7 +283,9 @@ class CommandKeyContractTests(unittest.TestCase):
         cflags_a = cflags_file.read_text()
         main_o_mtime_a = main_o.stat().st_mtime_ns
 
-        res = _run_make("PROFILE=x86_64-clang", f"CLANG={wrapper}", "kernel.bin", timeout=60)
+        # Compiler swap invalidates the compile key → full rebuild both
+        # ways (300s budget, see setUp).
+        res = _run_make("PROFILE=x86_64-clang", f"CLANG={wrapper}", "kernel.bin", timeout=300)
         self.assertEqual(res.returncode, 0, f"make failed: {res.stderr}")
         cflags_b = cflags_file.read_text()
         self.assertNotEqual(cflags_b, cflags_a)
@@ -283,7 +294,7 @@ class CommandKeyContractTests(unittest.TestCase):
         self.assertGreater(main_o_mtime_b, main_o_mtime_a, "Kernel object did not recompile when compiler changed")
 
         # Revert compiler
-        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=60)
+        res = _run_make("PROFILE=x86_64-clang", "kernel.bin", timeout=300)
         self.assertEqual(res.returncode, 0)
         self.assertEqual(cflags_file.read_text(), cflags_a)
         main_o_mtime_c = main_o.stat().st_mtime_ns
