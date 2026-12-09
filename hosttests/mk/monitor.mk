@@ -458,3 +458,19 @@ $(TEST_BLD)/test_aarch64_thermal_dtb.o: $(TEST_CASES)/test_aarch64_thermal_dtb.c
 $(TEST_BLD)/test_aarch64_thermal_dtb.elf: $(TEST_BLD)/test_aarch64_thermal_dtb.o \
 		$(TEST_BLD)/dtb_parse_thermal_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+# ── RPi5 BCM2712 thermal register decoder (host unit test) ──
+$(TEST_BLD)/aarch64_thermal_decode_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/cpu/thermal_decode.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_aarch64_thermal_decode.o: $(TEST_CASES)/test_aarch64_thermal_decode.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_aarch64_thermal_decode.elf: $(TEST_BLD)/test_aarch64_thermal_decode.o \
+		$(TEST_BLD)/aarch64_thermal_decode_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^

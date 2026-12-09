@@ -10,6 +10,7 @@
 #include <arch/aarch64/pcie.h>         // aarch64_pcie_prepare
 #include <device/device.h>             // DEVICE_UNSAFE
 #include <arch/aarch64/rp1_eth.h>
+#include <arch/aarch64/thermal_dtb.h>
 #include <arch/aarch64/rp1_xhci.h>     // aarch64_rp1_xhci_prepare
 #include <arch/aarch64/q8b_xhci.h>     // aarch64_q8b_xhci_prepare
 #include <arch/aarch64/rp1_pcie.h>     // aarch64_rp1_pcie_prepare
@@ -705,6 +706,7 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     aarch64_rp1_pcie_prepare(bootctx);
     (void)aarch64_rp1_xhci_prepare(bootctx);
     (void)aarch64_rp1_eth_prepare(bootctx);
+    (void)aarch64_thermal_prepare(bootctx);
     (void)aarch64_q8b_xhci_prepare(bootctx);
     if ((bootctx->flags & BOOT_CONTEXT_HAS_EARLY_MMIO) != 0u &&
         bootctx->early_mmio.reserved != 0u) {

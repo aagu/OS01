@@ -11564,6 +11564,33 @@
         "action": "unique",
         "reason": "Primary host unit test verifying AArch64 BCM2712 AVS thermal DTB discovery and thermal-zone coefficient parsing"
       }
+    },
+    {
+      "id": "monitor.thermal.aarch64_decode",
+      "owner": "host",
+      "component": "monitor",
+      "behavior": "thermal_aarch64_decode",
+      "trigger": "Call aarch64_bcm2712_thermal_decode() with valid, not-ready, bus-fault, overflow, and invalid-argument register values.",
+      "assertions": [
+        "RPi5 standard coefficients decode positive, near-zero, and negative millicelsius values accurately across raw 0..1023.",
+        "VALID bit 10, bit 16, or both succeed; neither set returns -EAGAIN without modifying temp_mc.",
+        "0xFFFFFFFF returns -EIO, 64-bit intermediate overflow beyond int32 returns -ERANGE, and slope==0 or NULL temp_mc returns -EINVAL."
+      ],
+      "failure_modes": [
+        "Wrong bitmask or sign extension in BCM2712 AVS_RO_TEMP_STATUS decode.",
+        "32-bit integer overflow or missed bus-fault / not-ready classification."
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_thermal_decode.c",
+        "selector": "test_aarch64_thermal_decode",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Pure host unit test directly validating BCM2712 AVS_RO_TEMP_STATUS register decoding without hardware MMIO."
+      }
     }
   ]
 }

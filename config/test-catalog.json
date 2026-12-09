@@ -1836,6 +1836,18 @@
       }
     },
     {
+      "id": "test_aarch64_thermal_decode",
+      "layer": "host",
+      "subsystem": "monitor",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "monitor.thermal.aarch64_decode"
+      ],
+      "source": "hosttests/cases/test_aarch64_thermal_decode.c"
+    },
+    {
       "id": "test_aarch64_thermal_dtb",
       "layer": "host",
       "subsystem": "monitor",
