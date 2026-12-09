@@ -69,6 +69,21 @@ static struct fb_info make_default_info(void)
     return info;
 }
 
+/* ── Test 0: Headless access before fb_bootstrap_state() ── */
+TEST_FUNC(test_headless_before_bootstrap)
+{
+    /* Before fb_bootstrap_state() runs (e.g. headless boots with no GOP /
+     * framebuffer), display_state_lock must already be unlocked so callers
+     * such as fb_sink_putc_locked() -> fb_writer_begin() return -EAGAIN
+     * instead of deadlocking on a BSS-zeroed spinlock. */
+    fb_lease_t lease;
+    CHECK_EQ(-EAGAIN, fb_writer_begin(&lease, 0));
+    CHECK_TRUE(!lease.held);
+
+    fb_snapshot_t snap;
+    CHECK_EQ(-EAGAIN, fb_snapshot_read(&snap));
+}
+
 /* ── Test 1: Bootstrap before first writer ── */
 TEST_FUNC(test_bootstrap_before_first_writer)
 {
@@ -712,6 +727,7 @@ TEST_FUNC(test_fb_publish_precedes_early_alias_revoke)
 }
 
 TEST_LIST_BEGIN
+    TEST_ENTRY(test_headless_before_bootstrap),
     TEST_ENTRY(test_bootstrap_before_first_writer),
     TEST_ENTRY(test_transition_drains_frame),
     TEST_ENTRY(test_drain_timeout),

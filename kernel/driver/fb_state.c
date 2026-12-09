@@ -31,7 +31,10 @@
 #pragma weak input_route_lease_live
 
 /* ── Display coordinator private state ── */
-static spinlock_T display_state_lock;
+/* Statically unlocked so headless boots (where fb_bootstrap_state() never
+ * runs) can safely call fb_writer_begin() / fb_snapshot_read() and receive
+ * -EAGAIN instead of deadlocking on a BSS-zeroed spinlock. */
+static spinlock_T display_state_lock = SPINLOCK_INIT;
 static mutex_t    display_mutex;
 
 /* ── Framebuffer cache policy ─────────────────────────────────

@@ -41,6 +41,8 @@ typedef struct {
     volatile int lock;
 } spinlock_T;
 
+#define SPINLOCK_INIT { .lock = 0 }
+
 void fb_resolution_test_spin_init(spinlock_T *lock) __attribute__((weak));
 void fb_resolution_test_spin_acquire(spinlock_T *lock) __attribute__((weak));
 

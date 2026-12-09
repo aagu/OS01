@@ -39,6 +39,8 @@ typedef struct
     __volatile__ unsigned long lock;
 } spinlock_T;
 
+#define SPINLOCK_INIT { .lock = 1UL }
+
 inline void __attribute__((always_inline)) spin_init(spinlock_T *lock)
 {
     lock->lock = 1UL;
