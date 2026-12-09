@@ -643,6 +643,65 @@ static TEST_FUNC(test_thermal_weak_defaults_and_reason_table)
     assert_eq(procfs_fmt_thermal(&ts, buf, 8), -EOVERFLOW);
 }
 
+static TEST_FUNC(test_thermal_soc_sensor_and_staleness)
+{
+    test_setup();
+    assert_eq(thermal_subsys_init(), 0);
+
+    /* procfs_fmt_thermal formats THERMAL_SOURCE_SOC_SENSOR as soc_sensor */
+    struct procfs_thermal_snap ts;
+    memset(&ts, 0, sizeof(ts));
+    ts.state = THERMAL_OK;
+    ts.reason = THERMAL_REASON_NONE;
+    ts.source = THERMAL_SOURCE_SOC_SENSOR;
+    ts.temp_mc = 48250;
+    ts.cpu_id = 0;
+    ts.sampled_ns = 1000000000ULL;
+    char buf[T_THERMAL_CAP];
+    int n = procfs_fmt_thermal(&ts, buf, sizeof(buf));
+    assert_true(n > 0);
+    buf[n] = '\0';
+    assert_true(strstr(buf, "Source:\tsoc_sensor\n") != NULL);
+    assert_true(strstr(buf, "TempMilliC:\t48250\n") != NULL);
+
+    /* Publish THERMAL_OK via thermal_publish_sample and test 3s staleness boundary */
+    struct thermal_sample pub;
+    memset(&pub, 0, sizeof(pub));
+    pub.temp_mc = 50150;
+    pub.state = THERMAL_OK;
+    pub.reason = THERMAL_REASON_NONE;
+    pub.source = THERMAL_SOURCE_SOC_SENSOR;
+    pub.sampled_ns = UINT64_C(1000000000);
+    thermal_publish_sample(0, &pub);
+
+    struct thermal_sample rd;
+    procfs_test_now_ns_storage = pub.sampled_ns + THERMAL_STALE_NS;
+    thermal_read(0, &rd);
+    assert_eq(rd.state, THERMAL_OK);
+    assert_eq(rd.source, THERMAL_SOURCE_SOC_SENSOR);
+    assert_eq(rd.temp_mc, 50150);
+
+    procfs_test_now_ns_storage = pub.sampled_ns + THERMAL_STALE_NS + 1ULL;
+    thermal_read(0, &rd);
+    assert_eq(rd.state, THERMAL_STALE);
+    assert_eq(rd.source, THERMAL_SOURCE_SOC_SENSOR);
+
+    /* Out-of-range CPU still returns THERMAL_UNSUPPORTED even when cache[0] is OK */
+    thermal_read(num_cpus, &rd);
+    assert_eq(rd.state, THERMAL_UNSUPPORTED);
+    assert_eq(rd.reason, THERMAL_REASON_BACKEND_UNAVAILABLE);
+    assert_eq(rd.source, THERMAL_SOURCE_NONE);
+    assert_eq(rd.cpu_id, num_cpus);
+
+    /* THERMAL_UNSUPPORTED never degrades to THERMAL_STALE after 10s */
+    procfs_test_now_ns_storage = UINT64_C(2000000000);
+    thermal_publish(0);
+    procfs_test_now_ns_storage = UINT64_C(12000000000);
+    thermal_read(0, &rd);
+    assert_eq(rd.state, THERMAL_UNSUPPORTED);
+    assert_eq(rd.reason, THERMAL_REASON_BACKEND_UNAVAILABLE);
+}
+
 /* ── 6. meminfo keeps kB ───────────────────────────────────────────── */
 
 static TEST_FUNC(test_meminfo_format)
@@ -1174,6 +1233,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_status_vm_rss_format_and_snapshot),
     TEST_ENTRY(test_stat_format),
     TEST_ENTRY(test_thermal_weak_defaults_and_reason_table),
+    TEST_ENTRY(test_thermal_soc_sensor_and_staleness),
     TEST_ENTRY(test_meminfo_format),
     TEST_ENTRY(test_legacy_node_capacity_boundary),
     TEST_ENTRY(test_snapshot_stable_across_disappearance),

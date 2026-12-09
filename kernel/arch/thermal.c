@@ -86,6 +86,22 @@ void thermal_publish(unsigned cpu)
     spin_unlock_irqrestore(&cache[cpu].lock, flags);
 }
 
+void thermal_publish_sample(uint32_t cpu, const struct thermal_sample *sample)
+{
+    if (!sample ||
+        !__atomic_load_n(&thermal_ready, __ATOMIC_ACQUIRE) ||
+        cpu >= cache_capacity) {
+        return;
+    }
+
+    struct thermal_sample s = *sample;
+    s.cpu_id = cpu;
+
+    uint64_t flags = spin_lock_irqsave(&cache[cpu].lock);
+    cache[cpu].sample = s;
+    spin_unlock_irqrestore(&cache[cpu].lock, flags);
+}
+
 /* Backwards-compat alias for the legacy cache_publish call sites. */
 static inline void cache_publish(unsigned cpu) { thermal_publish(cpu); }
 
@@ -128,10 +144,15 @@ void thermal_read(uint32_t cpu, struct thermal_sample *out)
 
     if (cpu >= cache_capacity ||
         !__atomic_load_n(&thermal_ready, __ATOMIC_ACQUIRE)) {
-        /* Pre-init (or out-of-range) reads stay off the locks and
-         * report the weak-default unsupported group. */
-        arch_thermal_read(out);
-        out->cpu_id = cpu;
+        /* Pre-init (or out-of-range) reads stay off the locks and never
+         * touch live backend MMIO/MSR hardware; report a deterministic
+         * unsupported sample. */
+        out->temp_mc    = 0;
+        out->state      = THERMAL_UNSUPPORTED;
+        out->reason     = THERMAL_REASON_BACKEND_UNAVAILABLE;
+        out->cpu_id     = cpu;
+        out->source     = THERMAL_SOURCE_NONE;
+        out->sampled_ns = arch_clocksource_read_ns();
         return;
     }
 
@@ -140,6 +161,14 @@ void thermal_read(uint32_t cpu, struct thermal_sample *out)
     uint64_t flags = spin_lock_irqsave(&cache[cpu].lock);
     *out = cache[cpu].sample;
     spin_unlock_irqrestore(&cache[cpu].lock, flags);
+
+    if (out->state == THERMAL_OK) {
+        uint64_t now_ns = arch_clocksource_read_ns();
+        if (now_ns > out->sampled_ns &&
+            (now_ns - out->sampled_ns) > THERMAL_STALE_NS) {
+            out->state = THERMAL_STALE;
+        }
+    }
 }
 
 #ifndef OS01_HOST_TEST

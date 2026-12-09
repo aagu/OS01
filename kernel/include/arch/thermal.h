@@ -48,7 +48,12 @@ enum thermal_source {
     THERMAL_SOURCE_NONE = 0,
     THERMAL_SOURCE_CORE_DTS,
     THERMAL_SOURCE_PACKAGE_DTS,
+    THERMAL_SOURCE_SOC_SENSOR,
 };
+
+/* Samples older than 3 seconds are surfaced as THERMAL_STALE by
+ * thermal_read() (read-side evaluation only; cache entry unchanged). */
+#define THERMAL_STALE_NS UINT64_C(3000000000)
 
 /* One thermal reading.  temp_mc is only meaningful when state==OK;
  * state/reason/source/sampled_ns are always meaningful and are copied
@@ -69,6 +74,7 @@ struct thermal_sample {
  * here — MSR-safe probing is a separate prerequisite (spec §3.3). */
 int  arch_thermal_init(void);
 void arch_thermal_read(struct thermal_sample *out);
+int  arch_thermal_start_worker(void);
 
 /* Arch-neutral cached snapshot: copies cache[cpu] as a group under that
  * CPU's independent lock and unlocks immediately (no cross-core
@@ -87,6 +93,11 @@ int  thermal_subsys_init(void);
  * arch-neutral cache_publish takes the lock, swaps the struct, and
  * releases before any other code can observe a half-update. */
 void thermal_publish(unsigned cpu);
+
+/* Publish a caller-supplied sample into cache[cpu] as a group under
+ * cache[cpu].lock (e.g. worker start error). No-op if thermal is not
+ * ready, sample is NULL, or cpu >= cache_capacity. */
+void thermal_publish_sample(uint32_t cpu, const struct thermal_sample *sample);
 
 /* Decode a (target, status) pair into mC.  Pure function: no MSR
  * access, no global state.  Returns 0 on success; -EINVAL when the

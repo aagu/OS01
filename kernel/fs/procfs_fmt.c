@@ -189,6 +189,7 @@ static const char *thermal_source_str(uint32_t source)
     switch (source) {
     case THERMAL_SOURCE_CORE_DTS:    return "core_dts";
     case THERMAL_SOURCE_PACKAGE_DTS: return "package_dts";
+    case THERMAL_SOURCE_SOC_SENSOR:  return "soc_sensor";
     default:                         return "none";
     }
 }

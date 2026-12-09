@@ -7,8 +7,7 @@
 #include <arch/features.h>
 #include <net/net.h>
 #include <log/log.h>
-
-extern int arch_thermal_start_worker(void);
+#include <arch/thermal.h>
 
 __attribute__((weak)) int arch_usb_hid_start_worker(void)
 {
