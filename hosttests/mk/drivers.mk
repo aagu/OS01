@@ -663,7 +663,9 @@ $(TEST_BLD)/xhci_platform_production.o: $(TESTS_DIR)/kernel/driver/xhci_platform
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -DOS01_XHCI_PLATFORM_READ_SPY -c $< -o $@
 
-$(TEST_BLD)/aarch64_xhci_dma_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/xhci_dma.c
+$(TEST_BLD)/aarch64_xhci_dma_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/xhci_dma.c \
+		$(TESTS_DIR)/kernel/include/arch/cache.h \
+		$(TESTS_DIR)/kernel/include/arch/barrier.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 

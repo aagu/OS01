@@ -1,6 +1,8 @@
 /* kernel/arch/aarch64/driver/xhci_dma.c — Non-coherent AArch64 xHCI DMA ops */
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/xhci_dma.h>
+#include <arch/barrier.h>
+#include <arch/cache.h>
 #include <driver/xhci_dma.h>
 #include <errno.h>
 #include <memory/memory.h>
@@ -9,18 +11,6 @@
 #include <string.h>
 
 static struct aarch64_xhci_dma_window s_rp1_dma_ctx;
-
-static inline size_t aarch64_dcache_line_size(void)
-{
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-    uint64_t ctr = 0ULL;
-    __asm__ __volatile__("mrs %0, ctr_el0" : "=r"(ctr));
-    uint32_t log2_words = (uint32_t)((ctr >> 16) & 0xFU);
-    return (size_t)4U << log2_words;
-#else
-    return 64U;
-#endif
-}
 
 static int rp1_dma_alloc(void *ctx, size_t bytes, size_t align, struct xhci_dma_buf *out)
 {
@@ -77,27 +67,22 @@ static void rp1_dma_sync(void *ctx, void *cpu, size_t size, enum xhci_dma_sync_o
         return;
 
 #if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-    size_t line = aarch64_dcache_line_size();
-    uintptr_t start = (uintptr_t)cpu & ~(uintptr_t)(line - 1U);
-    uintptr_t end = ((uintptr_t)cpu + size + line - 1U) & ~(uintptr_t)(line - 1U);
-
-    for (uintptr_t addr = start; addr < end; addr += line) {
-        switch (op) {
-        case XHCI_DMA_TO_DEVICE:
-            __asm__ __volatile__("dc cvac, %0" :: "r"(addr) : "memory");
-            break;
-        case XHCI_DMA_PREPARE_FROM_DEVICE:
-            __asm__ __volatile__("dc civac, %0" :: "r"(addr) : "memory");
-            break;
-        case XHCI_DMA_COMPLETE_FROM_DEVICE:
-            __asm__ __volatile__("dc ivac, %0" :: "r"(addr) : "memory");
-            break;
-        }
+    /* One cache operation per direction; the range helper ends each valid
+     * call with a single dsb sy (arch_dma_mb). */
+    switch (op) {
+    case XHCI_DMA_TO_DEVICE:
+        arch_flush_dcache(cpu, size);
+        break;
+    case XHCI_DMA_PREPARE_FROM_DEVICE:
+        arch_flush_inval_dcache(cpu, size);
+        break;
+    case XHCI_DMA_COMPLETE_FROM_DEVICE:
+        arch_inval_dcache(cpu, size);
+        break;
     }
-    __asm__ __volatile__("dsb sy" ::: "memory");
 #else
     (void)op;
-    __sync_synchronize();
+    arch_dma_mb();
 #endif
 }
 
