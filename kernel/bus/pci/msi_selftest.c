@@ -5,6 +5,8 @@
  * real QEMU qemu-xhci controller, then halt + reset the controller cleanly so
  * the production xhci_pci driver can bind afterward without interference.
  */
+#include <arch/barrier.h>
+#include <arch/cpu.h>
 #include <arch/irq.h>
 #include <arch/pci.h>
 #include <bus/pci/msi.h>
@@ -80,24 +82,6 @@ struct xhci_selftest_ctx {
 
 static struct xhci_selftest_ctx s_xhci_ctx;
 
-static inline void selftest_mb(void)
-{
-#if defined(__aarch64__)
-    __asm__ __volatile__("dsb sy" ::: "memory");
-#else
-    __sync_synchronize();
-#endif
-}
-
-static inline void selftest_cpu_relax(void)
-{
-#if defined(__aarch64__)
-    __asm__ __volatile__("yield" ::: "memory");
-#else
-    __asm__ __volatile__("pause" ::: "memory");
-#endif
-}
-
 static inline uint8_t mmio_r8(volatile uint8_t *p)
 {
     return *p;
@@ -125,7 +109,7 @@ static bool xhci_wait_bits(volatile uint8_t *reg, uint32_t mask, uint32_t want)
         if ((mmio_r32(reg) & mask) == want) {
             return true;
         }
-        selftest_cpu_relax();
+        arch_cpu_pause();
     }
     return false;
 }
@@ -166,7 +150,7 @@ static int xhci_program_and_start(struct xhci_selftest_ctx *c)
     c->erst[0].addr = c->evt_pa;
     c->erst[0].size = XHCI_RING_TRBS;
     c->erst[0].rsvd = 0;
-    selftest_mb();
+    arch_dma_mb();
 
     mmio_w32(c->op + XHCI_OP_CONFIG, 1U);
     mmio_w64(c->op + XHCI_OP_DCBAAP, c->dcbaa_pa);
@@ -178,7 +162,7 @@ static int xhci_program_and_start(struct xhci_selftest_ctx *c)
     mmio_w32(c->rt + XHCI_IR0_IMOD, 0U);
     mmio_w32(c->rt + XHCI_IR0_IMAN, XHCI_IMAN_IP | XHCI_IMAN_IE);
 
-    selftest_mb();
+    arch_dma_mb();
     mmio_w32(c->op + XHCI_OP_USBCMD, XHCI_USBCMD_RS | XHCI_USBCMD_INTE);
     if (!xhci_wait_bits(c->op + XHCI_OP_USBSTS, XHCI_USBSTS_HCH, 0U)) {
         return -ETIMEDOUT;
@@ -191,10 +175,10 @@ static void xhci_ring_noop_cmd(struct xhci_selftest_ctx *c)
     uint32_t idx = c->cmd_idx % (XHCI_RING_TRBS - 1U);
     c->cmd_ring[idx].param = 0;
     c->cmd_ring[idx].status = 0;
-    selftest_mb();
+    arch_dma_mb();
     c->cmd_ring[idx].ctrl = (XHCI_TRB_TYPE_NOOP_CMD << 10) | 1U;
     c->cmd_idx++;
-    selftest_mb();
+    arch_dma_mb();
     mmio_w32(c->db, 0U);
 }
 
@@ -222,7 +206,7 @@ static bool wait_isr_gt(struct xhci_selftest_ctx *c, uint32_t target, uint32_t s
         if (c->isr_count > target) {
             return true;
         }
-        selftest_cpu_relax();
+        arch_cpu_pause();
     }
     return c->isr_count > target;
 }
