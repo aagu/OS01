@@ -4,4 +4,6 @@
 # (/bin/busybox, or /bin/sh — the busybox multicall copy) on a PTY when a
 # framebuffer is present, or falls back to the same shell on /dev/tty in
 # headless boots.
+dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
+sshd:once:/bin/dropbear -R -F
 tty1:respawn:/bin/terminal
