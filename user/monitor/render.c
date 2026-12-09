@@ -306,21 +306,25 @@ static void tw_temp(struct tw *w, const struct monitor_model *m)
         return;
     }
 
-    const char *label;
-    switch (t->source) {
-    case MONITOR_THERMAL_SOURCE_CORE_DTS:    label = "Core Temp";    break;
-    case MONITOR_THERMAL_SOURCE_PACKAGE_DTS: label = "Package Temp"; break;
-    default:                                 label = "Temp";         break;
-    }
-
     int32_t mc = t->temp_mc;
     int neg = mc < 0;
-    int32_t amc = neg ? -mc : mc;
-    unsigned whole = (unsigned)(amc / 1000);
-    unsigned frac = (unsigned)((amc % 1000) / 100);
+    uint32_t amc = neg ? (uint32_t)(-(int64_t)mc) : (uint32_t)mc;
+    unsigned whole = (unsigned)(amc / 1000u);
+    unsigned frac = (unsigned)((amc % 1000u) / 100u);
     char b[80];
-    snprintf(b, sizeof b, "Temp: CPU%u %s %s%u.%u'C",
-             t->cpu_id, label, neg ? "-" : "", whole, frac);
+    if (t->source == MONITOR_THERMAL_SOURCE_SOC_SENSOR) {
+        snprintf(b, sizeof b, "Temp: SoC %s%u.%u'C",
+                 neg ? "-" : "", whole, frac);
+    } else {
+        const char *label;
+        switch (t->source) {
+        case MONITOR_THERMAL_SOURCE_CORE_DTS:    label = "Core Temp";    break;
+        case MONITOR_THERMAL_SOURCE_PACKAGE_DTS: label = "Package Temp"; break;
+        default:                                 label = "Temp";         break;
+        }
+        snprintf(b, sizeof b, "Temp: CPU%u %s %s%u.%u'C",
+                 t->cpu_id, label, neg ? "-" : "", whole, frac);
+    }
     tw_str(w, b);
 }
 

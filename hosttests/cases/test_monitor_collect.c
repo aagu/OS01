@@ -681,6 +681,17 @@ static TEST_FUNC(test_thermal_parse)
     assert_eq(t.cpu_id, 0);
     assert_eq(t.source, MONITOR_THERMAL_SOURCE_CORE_DTS);
 
+    /* soc_sensor source (e.g. Raspberry Pi 5 BCM2712 AVS RO) */
+    t2 = "Version:\t1\nState:\tok\nReason:\treading\nSource:\tsoc_sensor\n"
+         "SampleNs:\t5000000000\nTempMilliC:\t48250\nCpuId:\t0\n";
+    assert_eq(monitor_parse_thermal(t2, strlen(t2), &t), 0);
+    assert_eq(t.state, MONITOR_THERMAL_STATE_OK);
+    assert_eq(t.reason, MONITOR_THERMAL_REASON_READING);
+    assert_eq(t.source, MONITOR_THERMAL_SOURCE_SOC_SENSOR);
+    assert_eq(t.temp_mc, 48250);
+    assert_eq(t.cpu_id, 0);
+    assert_eq(t.sampled_ns, 5000000000ULL);
+
     /* every kernel-table state string parses; usability is the state */
     {
         static const struct { const char *s; int v; } states[] = {

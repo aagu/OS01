@@ -686,6 +686,8 @@ int monitor_parse_thermal(const char *text, size_t len,
                 out->source = MONITOR_THERMAL_SOURCE_CORE_DTS;
             else if (span_is(vs, le, "package_dts"))
                 out->source = MONITOR_THERMAL_SOURCE_PACKAGE_DTS;
+            else if (span_is(vs, le, "soc_sensor"))
+                out->source = MONITOR_THERMAL_SOURCE_SOC_SENSOR;
             else
                 out->source = MONITOR_THERMAL_SOURCE_UNKNOWN;
         } else if (line_value(p, le, "SampleNs", &vs)) {

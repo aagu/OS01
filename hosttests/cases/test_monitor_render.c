@@ -548,11 +548,33 @@ static void test_thermal_source_labels(void)
     assert_not_null(strstr(cap(), "Package Temp"));
     assert_true(strstr(cap(), "Core Temp") == NULL);
 
+    m.thermal.source = MONITOR_THERMAL_SOURCE_SOC_SENSOR;
+    m.thermal.temp_mc = 48250;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Temp: SoC 48.2'C"));
+    assert_true(strstr(cap(), "CPU0") == NULL);
+    assert_true(strstr(cap(), "Core Temp") == NULL);
+    assert_true(strstr(cap(), "Package Temp") == NULL);
+
+    /* negative temperature and INT32_MIN boundary (no signed negation UB) */
+    m.thermal.temp_mc = -5300;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Temp: SoC -5.3'C"));
+
+    m.thermal.temp_mc = INT32_MIN;
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_not_null(strstr(cap(), "Temp: SoC -2147483.6'C"));
+
+    m.thermal.temp_mc = 45000;
     m.thermal.source = MONITOR_THERMAL_SOURCE_NONE;
     cap_reset();
     assert_eq(monitor_render(stdout, &m, 24, 0), 0);
     assert_true(strstr(cap(), "Core Temp") == NULL);
     assert_true(strstr(cap(), "Package Temp") == NULL);
+    assert_true(strstr(cap(), "SoC") == NULL);
 }
 
 static void test_thermal_stale_and_unsupported(void)
