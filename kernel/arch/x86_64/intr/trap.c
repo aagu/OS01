@@ -582,6 +582,11 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 	if (regs->cs & 3) {
 		task_t *t = task_from_tss();
 		if (!t || !t->mm) {
+			log_err("PF: task_from_tss=%p mm=%p rip=%p cr2=%p "
+			        "err=0x%llx (no-mm)\n",
+			        (void *)t, t ? (void *)t->mm : NULL,
+			        regs->rip, cr2,
+			        (unsigned long long)error_code);
 			kill_current_user_task(regs, SIGSEGV);
 			return;
 		}
@@ -639,7 +644,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 				}
 			}
 			log_debug("PF: pid=%d cr2=%p no vma\n", t->pid, cr2);
-			kill_current_user_task(regs, SIGSEGV);
+			kill_user_pf(regs, t, cr2, error_code, "no-vma");
 			return;
 		}
 
@@ -649,7 +654,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		// PROT_NONE VMA -> any access is SIGSEGV
 		if (!(vma->vm_flags & (VMA_PROT_READ | VMA_PROT_WRITE | VMA_PROT_EXEC))) {
 			log_debug("PF: pid=%d cr2=%p PROTNONE\n", t->pid, cr2);
-			kill_current_user_task(regs, SIGSEGV);
+			kill_user_pf(regs, t, cr2, error_code, "prot-none");
 			return;
 		}
 
@@ -660,13 +665,13 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		if ((error_code & 0x02) && !(vma->vm_flags & VMA_PROT_WRITE)) {
 			log_debug("PF: pid=%d cr2=%p write to RO page\n",
 			          t->pid, cr2);
-			kill_current_user_task(regs, SIGSEGV);
+			kill_user_pf(regs, t, cr2, error_code, "write-ro");
 			return;
 		}
 
 		// Instruction fetch (I=1)
 		if ((error_code & 0x10) && !(vma->vm_flags & VMA_PROT_EXEC)) {
-			kill_current_user_task(regs, SIGSEGV);
+			kill_user_pf(regs, t, cr2, error_code, "exec-nx");
 			return;
 		}
 		// -- COW resolution (P=1, W=1, VMA_PROT_WRITE is set) --
@@ -696,7 +701,9 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					} else {
 						spin_unlock_irqrestore(
 						    &t->mm->lock, lock_flags);
-						kill_current_user_task(regs, SIGSEGV);
+						kill_user_pf(regs, t, cr2,
+						             error_code,
+						             "heap-cow-outside");
 						return;
 					}
 				}
@@ -719,7 +726,9 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 						spin_unlock_irqrestore(
 						    &t->mm->lock,
 						    lock_flags);
-					kill_current_user_task(regs, SIGSEGV);
+					kill_user_pf(regs, t, cr2,
+					             error_code,
+					             "vma-cow-prepare");
 					return;
 				}
 				uint64_t dst_phys = staged.new_pa
