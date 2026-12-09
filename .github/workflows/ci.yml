@@ -395,15 +395,38 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
+      # The full-matrix job rebuilds ~12 kernel/image variants (boot-failure,
+      # boot-contract, boot-services, intr-x86, arch10-capacity, arch6-fsstress,
+      # doom, usb-*, resolution-fault, systest, nettest, selftest). Without a
+      # compiler cache every variant recompiles the whole kernel from scratch,
+      # which is the single largest wall-clock block of the nightly run. The
+      # weekly key keeps the cache warm across schedule triggers without
+      # growing without bound.
+      - name: Cache ccache (full-matrix)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-full-matrix
+          key: ${{ runner.os }}-ccache-full-matrix-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-full-matrix-
+
       - name: x86 phase-0 at 1/2/4/8 CPUs
-        run: make -j"$(nproc)" test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2 4 8"
+        run: |
+          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
+          make -j"$(nproc)" test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2 4 8"
 
       - name: Syscall E2E at 1/2/4/8 CPUs
         # Keep the 240s base timeout for loaded CI runners at high CPU counts.
-        run: make OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall QEMU_SMP_MATRIX="1 2 4 8"
+        run: |
+          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
+          make OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall QEMU_SMP_MATRIX="1 2 4 8"
 
       - name: x86 guest nightly suites
         run: |
+          # ccache: variant kernels below all rebuild through the same
+          # compiler wrapper, so a warm cache skips recompilation that
+          # already happened for phase-0/systest in this run.
+          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           # Strict suites run directly with zero retry (fail fast).
           # Only timing='tolerant' suites (closed allowlist in config/test-ci-schedule.json)
           # use tolerant_suite() with one retry + || true subshell and ::warning:: ledger pointer.
@@ -450,10 +473,13 @@ jobs:
           make test-syscall-repeat
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)
-        run: OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
+        run: |
+          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
+          OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
 
       - name: AArch64 fault / SMP MODEs
         run: |
+          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           # MODE=no-ack has a parse-time gate demanding
           # AARCH64_SMP_TEST_NO_ACK_CPU=1 against an already-injected
           # image (mk/components/run.mk), so it cannot share the plain
