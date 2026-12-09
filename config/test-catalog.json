@@ -1836,6 +1836,18 @@
       }
     },
     {
+      "id": "test_aarch64_thermal_dtb",
+      "layer": "host",
+      "subsystem": "monitor",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "monitor.thermal.aarch64_dtb"
+      ],
+      "source": "hosttests/cases/test_aarch64_thermal_dtb.c"
+    },
+    {
       "id": "test_aarch64_topology_parse",
       "layer": "host",
       "subsystem": "boot",

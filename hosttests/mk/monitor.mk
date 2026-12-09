@@ -437,3 +437,24 @@ test-monitor-render: $(TEST_BLD)/test_monitor_render.elf
 	$<
 
 # Gfx device test (Task 2): host-compiles the REAL
+
+# ── RPi5 BCM2712 thermal DTB parser (host unit test) ──
+AARCH64_THERMAL_DTB_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
+                              -Wno-unused-function -DOS01_HOST_TEST \
+                              $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+
+$(TEST_BLD)/dtb_parse_thermal_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_parse_thermal.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/fdt_address.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_aarch64_thermal_dtb.o: $(TEST_CASES)/test_aarch64_thermal_dtb.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_aarch64_thermal_dtb.elf: $(TEST_BLD)/test_aarch64_thermal_dtb.o \
+		$(TEST_BLD)/dtb_parse_thermal_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^

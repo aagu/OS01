@@ -6,6 +6,7 @@
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/rp1_eth.h>
+#include <arch/aarch64/thermal_dtb.h>
 #include <arch/aarch64/device_window.h>
 #include <arch/aarch64/handoff_layout.h>
 #include <arch/cpu.h>
@@ -24,6 +25,7 @@ static struct aarch64_pcie_topology s_pcie_topology;
 static struct aarch64_rp1_xhci_desc s_rp1_xhci_desc;
 static struct aarch64_rp1_irq_desc s_rp1_irq_desc;
 static struct aarch64_rp1_eth_desc s_rp1_eth_desc;
+static struct aarch64_bcm2712_thermal_desc s_bcm2712_thermal_desc;
 
 const struct aarch64_pcie_topology *aarch64_pcie_topology_get(void)
 {
@@ -43,6 +45,11 @@ const struct aarch64_rp1_irq_desc *aarch64_rp1_irq_desc_get(void)
 const struct aarch64_rp1_eth_desc *aarch64_rp1_eth_desc_get(void)
 {
     return s_rp1_eth_desc.valid ? &s_rp1_eth_desc : NULL;
+}
+
+const struct aarch64_bcm2712_thermal_desc *aarch64_bcm2712_thermal_desc_get(void)
+{
+    return s_bcm2712_thermal_desc.valid ? &s_bcm2712_thermal_desc : NULL;
 }
 
 const struct aarch64_topology *dtb_topology(void) { return &platform.topology; }
@@ -243,6 +250,8 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
 
     for (uint32_t i = 0; i < sizeof(s_pcie_topology); ++i)
         ((volatile uint8_t *)&s_pcie_topology)[i] = 0;
+    for (uint32_t i = 0; i < sizeof(s_bcm2712_thermal_desc); ++i)
+        ((volatile uint8_t *)&s_bcm2712_thermal_desc)[i] = 0;
 
     const struct boot_pci_allowlist_info *allowlist = NULL;
     const void *ext_base = ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0u)
@@ -313,9 +322,11 @@ void dtb_init(const struct boot_context *handoff)
     /* Validate the dynamically allocated DTB buffer: must be 8-byte
      * aligned, inside the M0 early identity map [0, AARCH64_BOOT_MAP_END),
      * and disjoint from the kernel boot block. */
+#ifndef OS01_HOST_TEST
     const uint64_t map_end = (uint64_t)AARCH64_BOOT_MAP_END;
     const uint64_t b_start = (uint64_t)AARCH64_BOOT_BLOCK_BASE;
     const uint64_t b_end = (uint64_t)AARCH64_BOOT_BLOCK_END;
+#endif
     if (!boot_context_valid(handoff))
         dtb_fatal("UEFI handoff invalid");
     if (!(handoff->flags & BOOT_CONTEXT_HAS_DTB)) {
@@ -326,17 +337,27 @@ void dtb_init(const struct boot_context *handoff)
         dtb_fatal("UEFI handoff has no DTB");
     }
     uint64_t addr = handoff->firmware.dtb;
+#ifdef OS01_HOST_TEST
+    if (addr == 0 || (addr & 7))
+        dtb_fatal("DTB header outside UEFI handoff copy");
+#else
     if (addr == 0 || addr >= map_end || 40 > map_end - addr || (addr & 7))
         dtb_fatal("DTB header outside UEFI handoff copy");
     if (addr < b_end && addr + 40 > b_start)
         dtb_fatal("DTB header outside UEFI handoff copy");
+#endif
     const uint8_t *b = (const uint8_t *)(uintptr_t)addr;
     uint32_t size = (uint32_t)b[4] << 24 | (uint32_t)b[5] << 16 |
                     (uint32_t)b[6] << 8 | b[7];
+#ifdef OS01_HOST_TEST
+    if (size < 40)
+        dtb_fatal("DTB size outside UEFI handoff copy");
+#else
     if (size < 40 || size > map_end - addr)
         dtb_fatal("DTB size outside UEFI handoff copy");
     if (addr < b_end && addr + size > b_start)
         dtb_fatal("DTB size outside UEFI handoff copy");
+#endif
     uint64_t bsp = dtb_read_mpidr_el1();
     uint32_t cpu_count = 0u;
     int count_rc = aarch64_dtb_count_cpus(b, size, &cpu_count);
@@ -377,6 +398,10 @@ void dtb_init(const struct boot_context *handoff)
     if (aarch64_dtb_parse_rp1_eth(b, size, &s_rp1_eth_desc) < 0) {
         for (uint32_t i = 0; i < sizeof(s_rp1_eth_desc); ++i)
             ((volatile uint8_t *)&s_rp1_eth_desc)[i] = 0;
+    }
+    if (aarch64_dtb_parse_bcm2712_thermal(b, size, &s_bcm2712_thermal_desc) < 0) {
+        for (uint32_t i = 0; i < sizeof(s_bcm2712_thermal_desc); ++i)
+            ((volatile uint8_t *)&s_bcm2712_thermal_desc)[i] = 0;
     }
     kputs("[dtb] /cpus: ");
     kputu(platform.topology.cpu_count);

@@ -881,7 +881,7 @@ $(TEST_BLD)/a64_topo_acpi_early.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/acpi_earl
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h
+$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h $(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 

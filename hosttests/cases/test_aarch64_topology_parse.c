@@ -17,6 +17,7 @@
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/aarch64/thermal_dtb.h>
 #include <arch/aarch64/boot_ext.h>
 #include <core/bootinfo.h>
 #include <memory/pmm.h>
@@ -83,6 +84,24 @@ int aarch64_dtb_parse_rp1_eth(const void *b, uint32_t s, void *out)
 {
     (void)b; (void)s; (void)out;
     return -1;
+}
+static int s_fake_thermal_dtb_valid = 0;
+int aarch64_dtb_parse_bcm2712_thermal(const void *b, uint32_t s,
+                                      struct aarch64_bcm2712_thermal_desc *out)
+{
+    (void)b; (void)s;
+    if (!out)
+        return -1;
+    memset(out, 0, sizeof(*out));
+    if (!s_fake_thermal_dtb_valid)
+        return -1;
+    out->valid = true;
+    out->mmio_pa = UINT64_C(0x107d542000);
+    out->mmio_size = UINT64_C(0xf00);
+    out->status_offset = BCM2712_AVS_RO_TEMP_STATUS;
+    out->slope = -550;
+    out->offset = 450000;
+    return 0;
 }
 
 int aarch64_acpi_measure_handoff(uint64_t rsdp_phys, uint32_t *total_bytes_out,
@@ -780,12 +799,31 @@ static void test_acpi_platform_pcie_topology_handoff(void)
     assert_eq((uint32_t)AARCH64_PCIE_MAX_ROOTS, topo->root_count);
     assert_eq(3u, topo->roots[3].domain);
 
-    /* 3. Subsequent ACPI without MCFG -> clears stale s_pcie_topology */
+    /* 3. Subsequent ACPI without MCFG -> clears stale s_pcie_topology and s_bcm2712_thermal_desc */
+    {
+        /* Simulate a prior DTB init populating s_bcm2712_thermal_desc, then switch to ACPI. */
+        static _Alignas(8) uint8_t fake_dtb[4096];
+        uint32_t dtb_sz = build_65cpu_dtb(fake_dtb, sizeof(fake_dtb), mpidrs, 2u);
+        struct boot_context dctx;
+        memset(&dctx, 0, sizeof(dctx));
+        dctx.magic = BOOT_CONTEXT_MAGIC;
+        dctx.version = BOOT_CONTEXT_VERSION;
+        dctx.size = BOOT_CONTEXT_SIZE;
+        dctx.flags = BOOT_CONTEXT_HAS_DTB;
+        dctx.firmware.dtb = (uint64_t)(uintptr_t)fake_dtb;
+        (void)dtb_sz;
+        host_test_mpidr_el1 = 0x00;
+        s_fake_thermal_dtb_valid = 1;
+        dtb_init(&dctx);
+        s_fake_thermal_dtb_valid = 0;
+        assert_true(aarch64_bcm2712_thermal_desc_get() != NULL);
+    }
     rsdp = build_acpi_fixture(fx, mpidrs, 2u);
     run_dtb_init_with_packed_acpi(rsdp);
     assert_eq(0u, topo->root_count);
     assert_eq(false, topo->roots[0].valid);
     assert_eq(false, topo->v2m.valid);
+    assert_true(aarch64_bcm2712_thermal_desc_get() == NULL);
 
     /* 4. With BOOT_EXT_A64_PCI_ALLOWLIST (7 MCFGs, allowlist only seg 4 & 6) */
     rsdp = build_acpi_fixture(fx, mpidrs, 2u);
