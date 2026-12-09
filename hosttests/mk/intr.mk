@@ -911,8 +911,16 @@ $(TEST_BLD)/trace_production.o: \
 		$(TESTS_DIR)/kernel/core/trace.c \
 		$(TESTS_DIR)/kernel/include/core/trace.h \
 		$(TESTS_DIR)/kernel/include/core/trace_symbols.h \
+		$(TESTS_DIR)/kernel/include/core/unwind.h \
 		$(TESTS_DIR)/kernel/include/arch/unwind.h \
 		$(TESTS_DIR)/kernel/include/arch/early_print.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(TRACE_WALKER_HOST_CFLAGS) -MMD -MP -c $< -o $@
+
+$(TEST_BLD)/unwind_production.o: \
+		$(TESTS_DIR)/kernel/core/unwind.c \
+		$(TESTS_DIR)/kernel/include/core/unwind.h \
+		$(TESTS_DIR)/kernel/include/arch/unwind.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(TRACE_WALKER_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
@@ -920,13 +928,15 @@ $(TEST_BLD)/test_exception_trace.o: \
 		$(TEST_CASES)/test_exception_trace.c \
 		$(TESTS_DIR)/kernel/include/core/trace.h \
 		$(TESTS_DIR)/kernel/include/core/trace_symbols.h \
+		$(TESTS_DIR)/kernel/include/core/unwind.h \
 		$(TESTS_DIR)/kernel/include/arch/unwind.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(TRACE_WALKER_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
 $(TEST_BLD)/test_exception_trace.elf: \
 		$(TEST_BLD)/test_exception_trace.o \
-		$(TEST_BLD)/trace_production.o
+		$(TEST_BLD)/trace_production.o \
+		$(TEST_BLD)/unwind_production.o
 	$(HOST_CC) -o $@ $^
 
 # x86_64 stack ownership tests (Task 3)

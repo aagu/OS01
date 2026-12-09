@@ -1,5 +1,6 @@
 #include <core/trace.h>
 #include <core/trace_symbols.h>
+#include <core/unwind.h>
 #include <arch/unwind.h>
 #include <arch/early_print.h>
 #include <stddef.h>
@@ -60,29 +61,16 @@ static void trace_print_frame(int level, uintptr_t display_pc,
     arch_early_puts(" \t(no symbol)\n");
 }
 
-static bool fp_in_range(const struct unwind_cursor *cursor, uintptr_t fp)
+/* Shared-walk visit callback: reject anything outside kernel text (the
+ * walker stops there) and print the validated frame.  Frame 0 stays with
+ * trace_exception. */
+static bool trace_visit_frame(unsigned int level, uintptr_t display_pc,
+                              uintptr_t query_pc)
 {
-    if (cursor->frame_align == 0 || (cursor->frame_align & (cursor->frame_align - 1u)) != 0) {
+    if (!trace_kernel_text_contains(query_pc)) {
         return false;
     }
-    if ((fp & (cursor->frame_align - 1u)) != 0) {
-        return false;
-    }
-    if ((fp & (sizeof(uintptr_t) - 1u)) != 0) {
-        return false;
-    }
-    if (fp < cursor->stack_low || fp < cursor->sp) {
-        return false;
-    }
-    if (fp >= cursor->stack_high) {
-        return false;
-    }
-    if (fp > UINTPTR_MAX - sizeof(struct unwind_frame)) {
-        return false;
-    }
-    if ((cursor->stack_high - fp) < sizeof(struct unwind_frame)) {
-        return false;
-    }
+    trace_print_frame((int)level, display_pc, query_pc, true);
     return true;
 }
 
@@ -95,45 +83,9 @@ void trace_exception(const struct pt_regs *regs, enum trace_mode mode)
     arch_early_puts("====================== Kernel Stack Backtrace ======================\n");
     trace_print_frame(0, cursor.pc, cursor.pc, cursor.kernel_origin);
 
-    if (mode != TRACE_FULL || !cursor.kernel_origin ||
-        cursor.stack_low >= cursor.stack_high) {
-        goto out;
-    }
-    if (cursor.sp < cursor.stack_low || cursor.sp >= cursor.stack_high) {
-        goto out;
+    if (mode == TRACE_FULL && cursor.kernel_origin) {
+        unwind_walk(&cursor, KERNEL_TRACE_DEPTH, trace_visit_frame);
     }
 
-    uintptr_t fp = cursor.fp;
-    for (int level = 1; level < KERNEL_TRACE_DEPTH; level++) {
-        if (!fp_in_range(&cursor, fp)) {
-            break;
-        }
-
-        struct unwind_frame frame;
-        if (!arch_unwind_read_frame(fp, &frame)) {
-            break;
-        }
-
-        uintptr_t query_pc = 0;
-        if (!arch_unwind_return_query_pc(frame.return_pc, &query_pc)) {
-            break;
-        }
-        if (!trace_kernel_text_contains(query_pc)) {
-            break;
-        }
-
-        trace_print_frame(level, frame.return_pc, query_pc, true);
-
-        if (frame.next_fp == 0) {
-            break;
-        }
-        if (fp > UINTPTR_MAX - sizeof(struct unwind_frame) ||
-            frame.next_fp < fp + sizeof(struct unwind_frame)) {
-            break;
-        }
-        fp = frame.next_fp;
-    }
-
-out:
     arch_early_puts("====================== End Kernel Stack Backtrace ======================\n");
 }

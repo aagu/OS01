@@ -63,13 +63,7 @@ bool x86_unwind_fixup(struct pt_regs *regs, uint64_t error, uintptr_t cr2)
 __attribute__((no_stack_protector))
 bool arch_unwind_read_frame(uintptr_t fp, struct unwind_frame *out)
 {
-    if (!out) {
-        return false;
-    }
-    if ((fp & (sizeof(uintptr_t) - 1u)) != 0) {
-        return false;
-    }
-    if (fp > UINTPTR_MAX - sizeof(struct unwind_frame)) {
+    if (!unwind_frame_readable(fp, out)) {
         return false;
     }
     if (!x86_is_canonical_va(fp) || !x86_is_canonical_va(fp + 8u)) {

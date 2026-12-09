@@ -169,6 +169,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     core/boot_failure.c \
     core/trace_symbols.c \
     core/trace.c \
+    core/unwind.c \
     core/main.c \
     core/smp.c \
     driver/logo.c \

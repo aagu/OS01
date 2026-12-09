@@ -181,13 +181,7 @@ void arch_unwind_init(struct unwind_cursor *cursor, const struct pt_regs *regs,
 __attribute__((no_stack_protector))
 bool arch_unwind_read_frame(uintptr_t fp, struct unwind_frame *out)
 {
-    if (!out) {
-        return false;
-    }
-    if ((fp & (sizeof(uintptr_t) - 1u)) != 0) {
-        return false;
-    }
-    if (fp > UINTPTR_MAX - sizeof(struct unwind_frame)) {
+    if (!unwind_frame_readable(fp, out)) {
         return false;
     }
 #if !defined(OS01_HOST_TEST)

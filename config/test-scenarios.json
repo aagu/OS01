@@ -9158,7 +9158,7 @@
       "trigger": "host runner invokes test_exception_trace.elf",
       "assertions": [
         "a four-frame trace publishes the frame chain and the END marker in order",
-        "the PC-only mode still walks the frame chain and the user-origin read path returns zero for an unmapped source"
+        "PC-only mode and the user-origin path both perform zero frame reads; a failing first frame read, a fault-bounded stack and an illegal next FP each truncate with the boundary markers intact"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_exception_trace: the trace walker drops a frame or loses the END marker"

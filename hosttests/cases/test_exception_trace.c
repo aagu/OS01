@@ -286,6 +286,8 @@ TEST_FUNC(test_trace_rejects_bad_fp_and_out_of_text_return_pc)
         trace_exception(&regs, TRACE_FULL);
         assert_eq(0, g_read_calls);
         assert_eq(1, count_substr(g_uart_buf, "+---> address:"));
+        assert_true(strstr(g_uart_buf, "====================== Kernel Stack Backtrace ======================\n") != NULL);
+        assert_true(strstr(g_uart_buf, "====================== End Kernel Stack Backtrace ======================\n") != NULL);
     }
 
     /* Loop / overlapping next_fp (next_fp < fp + 16) truncates before 2nd read */
@@ -307,6 +309,7 @@ TEST_FUNC(test_trace_rejects_bad_fp_and_out_of_text_return_pc)
         trace_exception(&regs, TRACE_FULL);
         assert_eq(1, g_read_calls);
         assert_eq(2, count_substr(g_uart_buf, "+---> address:"));
+        assert_true(strstr(g_uart_buf, "====================== End Kernel Stack Backtrace ======================\n") != NULL);
     }
 
     /* Subsequent return_pc outside kernel text: does NOT print bogus frame */
@@ -327,11 +330,43 @@ TEST_FUNC(test_trace_rejects_bad_fp_and_out_of_text_return_pc)
     assert_eq(1, count_substr(g_uart_buf, "+---> address:"));
 }
 
+TEST_FUNC(test_trace_first_read_fail_prints_frame0_and_tail)
+{
+    /* First architectural frame read fails: only frame 0 is printed, the
+     * read happened exactly once and both boundary markers are present. */
+    reset_mocks();
+    struct pt_regs regs;
+    memset(&regs, 0, sizeof(regs));
+
+    uintptr_t stack_low  = UINT64_C(0xffff800010000000);
+    uintptr_t stack_high = UINT64_C(0xffff800010008000);
+    uintptr_t fp0 = stack_low + 0x100;
+
+    g_init_cursor = (struct unwind_cursor){
+        .pc = g_text_start + 0x100,
+        .sp = stack_low + 0x80,
+        .fp = fp0,
+        .stack_low = stack_low,
+        .stack_high = stack_high,
+        .frame_align = 8,
+        .kernel_origin = true,
+    };
+    g_mock_frames[0] = (struct mock_frame_entry){ fp0, false, { 0, 0 } };
+    g_mock_frame_count = 1;
+
+    trace_exception(&regs, TRACE_FULL);
+    assert_eq(1, g_read_calls);
+    assert_eq(1, count_substr(g_uart_buf, "+---> address:"));
+    assert_true(strstr(g_uart_buf, "====================== Kernel Stack Backtrace ======================\n") != NULL);
+    assert_true(strstr(g_uart_buf, "====================== End Kernel Stack Backtrace ======================\n") != NULL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_trace_four_frames_and_end_marker),
     TEST_ENTRY(test_trace_pc_only_and_user_origin_zero_reads),
     TEST_ENTRY(test_trace_next_fp_zero_still_prints_return_frame),
     TEST_ENTRY(test_trace_rejects_bad_fp_and_out_of_text_return_pc),
+    TEST_ENTRY(test_trace_first_read_fail_prints_frame0_and_tail),
 TEST_LIST_END
 
 int main(void)
