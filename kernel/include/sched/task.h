@@ -271,6 +271,16 @@ typedef struct task_struct
     uint64_t utime_ticks;                /* user-mode tick counter */
     uint64_t stime_ticks;                /* kernel-mode tick counter */
     uint64_t abort_wait_signals;         /* deliverable signal snapshot for blocker_wait */
+
+    /* ── #PF 入口 CR2 快照（2026-12-10 churn 缺陷的常驻 canary）────────
+     * `ENTRY(page_fault)` 尽早读到的 CR2 存在这里。task_t 与任务内核栈
+     * 同处一个 task_union 分配（见下方 union），所以即使入口窗口内发生
+     * schedule() 切到另一任务再切回，本快照也不会被覆盖；per-CPU 槽位
+     * 会被另一任务的缺页改写，故不能用。do_page_fault 将其与自己读到的
+     * CR2 比对，不等即输出 CR2RACE——向量 14 的 interrupt gate 已使
+     * 「投递 → 桩读 CR2」窗口原子化，该日志再现即代表窗口被重新打开。 */
+    uint64_t pf_entry_cr2;   /* 由 entry.S 的 #PF 桩写入 */
+    uint64_t pf_cr2_raced;   /* 1 = do_page_fault 发现两次 CR2 读值不同 */
 } task_t;
 
 union task_union

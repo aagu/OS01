@@ -21,6 +21,12 @@
 #define STACK_SIZE (32 * 1024)
 #define ARCH_CONTEXT_RETURN_FULL 0
 
+/* offsetof(task_t, pf_entry_cr2), needed by the #PF entry stub in
+ * kernel/arch/x86_64/intr/entry.S.  trap.c carries a _Static_assert
+ * against this value, so a task_t layout change breaks the build instead
+ * of silently corrupting the snapshot. */
+#define OS01_TASK_PF_ENTRY_CR2 0x648
+
 #ifndef __ASSEMBLER__
 #include <stddef.h>
 #include <stdint.h>

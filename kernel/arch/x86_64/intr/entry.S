@@ -271,7 +271,21 @@ ENTRY(general_protection)
 	jmp	error_code
 
 ENTRY(page_fault)
+	/* Snapshot CR2 at the earliest point and park it on the faulting
+	 * task's own kernel-stack allocation (task_t shares the task_union
+	 * with char stack[STACK_SIZE]), so a schedule() inside the entry
+	 * window cannot lose it — a per-CPU slot would be overwritten by
+	 * the other task's fault.  do_page_fault compares this against its
+	 * own CR2 read (CR2RACE canary); the vector-14 interrupt gate makes
+	 * the delivery→here window atomic so they cannot diverge.
+	 * pt_regs layout is untouched; rax/rdx are restored before the
+	 * original sequence. */
 	pushq	%rax
+	movq	%cr2,	%rax
+	pushq	%rdx
+	GET_CURRENT(%rdx)
+	movq	%rax,	OS01_TASK_PF_ENTRY_CR2(%rdx)
+	popq	%rdx
 	leaq	do_page_fault(%rip),	%rax
 	xchgq	%rax,	(%rsp)
 	jmp	error_code

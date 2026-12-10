@@ -278,9 +278,15 @@ ffff8000001049bb: e9 99 fe ff ff       	jmp	0xffff800000104859 <error_code>
 
 ffff8000001049c0 <page_fault>:
 ffff8000001049c0: 50                   	pushq	%rax
-ffff8000001049c1: 48 8d 05 58 87 04 00 	leaq	0x48758(%rip), %rax     # 0xffff80000014d120 <do_page_fault>
-ffff8000001049c8: 48 87 04 24          	xchgq	%rax, (%rsp)
-ffff8000001049cc: e9 88 fe ff ff       	jmp	0xffff800000104859 <error_code>
+ffff8000001049c1: 0f 20 d0             	movq	%cr2, %rax
+ffff8000001049c4: 52                   	pushq	%rdx
+ffff8000001049c5: 48 c7 c2 00 80 ff ff 	movq	$-0x8000, %rdx          # imm = 0x8000
+ffff8000001049cc: 48 21 e2             	andq	%rsp, %rdx
+ffff8000001049cf: 48 89 82 48 06 00 00 	movq	%rax, 0x648(%rdx)
+ffff8000001049d6: 5a                   	popq	%rdx
+ffff8000001049d7: 48 8d 05 42 87 04 00 	leaq	0x48742(%rip), %rax     # 0xffff80000014d120 <do_page_fault>
+ffff8000001049de: 48 87 04 24          	xchgq	%rax, (%rsp)
+ffff8000001049e2: e9 72 fe ff ff       	jmp	0xffff800000104859 <error_code>
 
 ffff80000013cd80 <arch_intr_dispatch>:
 ffff80000013cd80: 48 85 ff             	testq	%rdi, %rdi
@@ -855,7 +861,9 @@ def _phase2_world():
         for vector in vectors:
             name = SYNC_NAMES[SYNC_VECTORS.index(vector)] if vector in SYNC_VECTORS else f"IRQ{vector-32}_interrupt" if (vector < 56 or vector == 57 or (66 <= vector <= 127)) else {56:"lapic_timer_stub",64:"_intr_stub_tlb",65:"_intr_stub_resched",255:"lapic_spurious_stub"}[vector]
             ist = 3 if vector == 8 else 0 if vector == 14 or vector >=32 else 1
-            attr = 0x8f if vector == 14 else 0xee if vector in (3,4,5) else 0x8e
+            # Vector 14 is an interrupt gate (delivery→stub CR2 snapshot
+            # must stay atomic); mirrors the audit's expectation table.
+            attr = 0xee if vector in (3, 4, 5) else 0x8e
             instructions += [f"movabsq $0x{address(name):x}, %rdx", f"movabsq $0x{idt+16*vector:x}, %rsi", f"movabsq $0x{idt+16*vector+8:x}, %rdi", "movl $0x80000, %eax", f"movl $0x{ist:x}, %ecx", "movw %dx, %ax", "andq $0x7, %rcx", f"addq $0x{attr<<8:x}, %rcx", "shlq $0x20, %rcx", "addq %rcx, %rax", "xorq %rcx, %rcx", "movl %edx, %ecx", "shrq $0x10, %rcx", "shlq $0x30, %rcx", "addq %rcx, %rax", "movq %rax, (%rsi)", "shrq $0x20, %rdx", "movq %rdx, (%rdi)"]
         block(installer, instructions + ["retq"])
     return nm, dis
@@ -1095,7 +1103,7 @@ class IntrDispatchAuditToolTests(IntrDispatchAuditFixture):
 
     def test_cli_failure_exits_nonzero_with_diagnostic(self):
         self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001049C1,
+            X86_DISASM, 0xFFFF8000001049D7,
             "# 0xffff80000014d120 <do_page_fault>",
             "# 0xffff800000199999 <mystery>"))
         proc = subprocess.run(
@@ -1271,8 +1279,9 @@ class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
     FUNC slot (Shape A).
 
     This class owns the *stub* form: the RIP-relative ``leaq`` at
-    ``0xFFFF8000001049C1`` (the page_fault stub) and the stub's jump to
-    the shared ``error_code`` frame at ``0xFFFF8000001049CC``.
+    ``0xFFFF8000001049D7`` (the page_fault stub, after the entry CR2
+    snapshot sequence) and the stub's jump to the shared ``error_code``
+    frame at ``0xFFFF8000001049E2``.
     """
 
     def test_expected_target_passes(self):
@@ -1293,7 +1302,7 @@ class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
     def test_wrong_target_fails(self):
         # page_fault's leaq resolves to do_general_protection.
         self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001049C1,
+            X86_DISASM, 0xFFFF8000001049D7,
             "# 0xffff80000014d120 <do_page_fault>",
             "# 0xffff80000014bfb0 <do_general_protection>"))
         errors = self.audit()
@@ -1308,9 +1317,9 @@ class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
         to the shared error-code frame.
         """
         cases = [
-            ('unresolvable_target_fails', (0xFFFF8000001049C1, "# 0xffff80000014d120 <do_page_fault>", "# 0xffff800000199998 <not_a_symbol>"), ("edge stub page_fault: an unresolvable leaq target")),
-            ('leaq_without_target_annotation_fails', (0xFFFF8000001049C1, "# 0xffff80000014d120 <do_page_fault>", ""), ("edge stub page_fault: an unresolvable leaq target")),
-            ('stub_without_error_code_transfer_fails', (0xFFFF8000001049CC, "jmp\t0xffff800000104859 <error_code>", "jmp\t0xffff8000001047f3 <ret_from_intr>"), ("page_fault")),
+            ('unresolvable_target_fails', (0xFFFF8000001049D7, "# 0xffff80000014d120 <do_page_fault>", "# 0xffff800000199998 <not_a_symbol>"), ("edge stub page_fault: an unresolvable leaq target")),
+            ('leaq_without_target_annotation_fails', (0xFFFF8000001049D7, "# 0xffff80000014d120 <do_page_fault>", ""), ("edge stub page_fault: an unresolvable leaq target")),
+            ('stub_without_error_code_transfer_fails', (0xFFFF8000001049E2, "jmp\t0xffff800000104859 <error_code>", "jmp\t0xffff8000001047f3 <ret_from_intr>"), ("page_fault")),
         ]
         for name, (addr, before, after), needles in cases:
             with self.subTest(case=name):
@@ -1320,10 +1329,10 @@ class IntrDispatchAuditStubLeaqFormTests(IntrDispatchAuditFixture):
 
     def test_resolved_entry_does_not_hide_an_unresolvable_leaq(self):
         self.stage_x86(disasm_text=_mutate(
-            X86_DISASM, 0xFFFF8000001049C1,
+            X86_DISASM, 0xFFFF8000001049D7,
             "# 0xffff80000014d120 <do_page_fault>",
             "# 0xffff80000014d120 <do_page_fault>\n" + _x86_line(
-                0xFFFF8000001049C7, "48 8d 05 00 00 00 00",
+                0xFFFF8000001049DB, "48 8d 05 00 00 00 00",
                 "leaq\t0x0(%rip), %r11 # 0xffff800000199998 <not_a_symbol>")))
         errors, notes = self.audit_with_notes()
         self.assertTrue(any(
@@ -1941,15 +1950,22 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
     def test_production_repeated_gate_ist_descriptors(self):
         # Runs the real header's unprivileged descriptor writer with optimized
         # code. A missing read/write RCX operand silently drops repeated ISTs.
+        # Vector 14 is installed with set_intr_gate_raw (interrupt gate) in
+        # production; set_trap_gate keeps its own 0x8f encoding and is
+        # checked separately below.
         source = '#include <arch/x86_64/gate.h>\nstruct gate_struct IDT_Table[256];\nint main(void) {\n'
         for vector in SYNC_VECTORS:
-            setter = "set_trap_gate" if vector == 14 else "set_system_intr_gate" if vector in (3,4,5) else "set_intr_gate_raw"
+            setter = "set_system_intr_gate" if vector in (3,4,5) else "set_intr_gate_raw"
             ist = 3 if vector == 8 else 0 if vector == 14 else 1
             source += f'{setter}({vector}, {ist}, (void *)(0x123456789abcdef0UL + {vector}));\n'
         for vector in SYNC_VECTORS:
             ist = 3 if vector == 8 else 0 if vector == 14 else 1
-            attr = 0x8f if vector == 14 else 0xee if vector in (3,4,5) else 0x8e
+            attr = 0xee if vector in (3,4,5) else 0x8e
             source += f'if ((IDT_Table[{vector}].x[4] & 7) != {ist} || IDT_Table[{vector}].x[5] != {attr}) return {vector+1};\n'
+        # set_trap_gate's own encoding (0x8f trap type) is API-level, not
+        # tied to any installed vector anymore.
+        source += 'set_trap_gate(14, 0, (void *)0xfeedfacefeedfaceUL);\n'
+        source += 'if (IDT_Table[14].x[5] != 0x8f || (IDT_Table[14].x[4] & 7) != 0) return 200;\n'
         source += 'return 0; }\n'
         cfile, binary = self.tmp / "gates.c", self.tmp / "gates"
         cfile.write_text(source)

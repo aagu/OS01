@@ -975,9 +975,28 @@ def _audit_x86_installed(symtab, blocks, repo, errors, notes):
         else:
             if any(e.kind in ("call", "jmp", "branch", "table") and e.target != "error_code" for e in x86_edges(ins,symtab)):
                 errors.append(f"{name}: unexpected exception stub transfer")
-            expected = ["%rax"] if vector in _X86_ERROR_VECTORS else ["$0x0", "%rax"]
-            if pushes(ins) != expected:
-                errors.append(f"{name}: wrong native error-code frame: {pushes(ins)}")
+            if vector == 14:
+                # The #PF stub snapshots CR2 before pt_regs is built and
+                # parks it on the faulting task (task_t shares the
+                # task_union with the kernel stack; a per-CPU slot would
+                # be overwritten by the other task's fault).
+                # do_page_fault compares against this snapshot — the
+                # CR2RACE canary; the interrupt gate makes
+                # delivery→snapshot atomic.  0x648 is
+                # OS01_TASK_PF_ENTRY_CR2, pinned to task_t by a
+                # _Static_assert in trap.c.
+                texts = [i.text for i in ins]
+                want = ["pushq %rax", "movq %cr2, %rax", "pushq %rdx",
+                        "movq $-0x8000, %rdx", "andq %rsp, %rdx",
+                        "movq %rax, 0x648(%rdx)", "popq %rdx"]
+                if texts[:len(want)] != want:
+                    errors.append(f"{name}: #PF entry CR2 snapshot sequence changed: {texts[:len(want)]}")
+                if pushes(ins) != ["%rax", "%rdx"]:
+                    errors.append(f"{name}: wrong native error-code frame: {pushes(ins)}")
+            else:
+                expected = ["%rax"] if vector in _X86_ERROR_VECTORS else ["$0x0", "%rax"]
+                if pushes(ins) != expected:
+                    errors.append(f"{name}: wrong native error-code frame: {pushes(ins)}")
 
     ec = block("error_code")
     if pushes(ec) != ["%rax"] * 3 + tail:
@@ -1541,7 +1560,14 @@ def _audit_x86_gate_elf(symtab, blocks, errors):
         for vector in vectors:
             target = _X86_SYNC[vector] if vector in _X86_SYNC else _X86_IRQ[vector][0]
             ist = 3 if vector == 8 else 0 if vector == 14 or vector >=32 else 1
-            attr = 0x8f if vector == 14 else 0xee if vector in (3,4,5) else 0x8e
+            # Vector 14 is an interrupt gate on purpose.  A trap gate keeps
+            # IF=1 from delivery: a timer hit on the entry stub's first
+            # instruction boundary can schedule away, and the next task's
+            # #PF on this CPU overwrites CR2 before the stub's `mov %cr2`
+            # — the handler then resolves the wrong VA (the 2026-12 churn
+            # mis-kill).  The stub's CR2 snapshot + do_page_fault's
+            # CR2RACE canary guard this window.
+            attr = 0xee if vector in (3, 4, 5) else 0x8e
             expected[vector] = (target, ist, attr, 0x80000, True)
         actual.pop(0x80,None)  # syscall installation is outside this migration
         if actual != expected:

@@ -405,7 +405,12 @@ static const struct expected_gate gates[] = {
     {11, 0x8e, 1, segment_not_present},
     {12, 0x8e, 1, stack_segment_fault},
     {13, 0x8e, 1, general_protection},
-    {14, 0x8f, 0, page_fault},
+    /* Vector 14: interrupt gate (0x8e).  A trap gate (0x8f) kept IF=1
+     * across delivery; a timer landing on the entry stub's first
+     * instruction boundary could schedule away and let another task's
+     * #PF overwrite CR2 before the stub's snapshot (2026-12 churn
+     * mis-kill).  See sys_vector_install. */
+    {14, 0x8e, 0, page_fault},
     {16, 0x8e, 1, x87_FPU_error},
     {17, 0x8e, 1, alignment_check},
     {18, 0x8e, 1, machine_check},

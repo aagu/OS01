@@ -1,7 +1,17 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-09）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-10）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-10
+
+- fix(intr): **x86_64 #PF 入口竞态修复——向量 14 转正为 interrupt gate，根除 nightly monitor 1-core 误杀**（调查档案 [`superpowers/reports/2026-12-09-x86-user-pf-entry-race-investigation.md`](superpowers/reports/2026-12-09-x86-user-pf-entry-race-investigation.md)，CI run 48319795713）：
+  - **现象**：nightly `monitor` 套件 1-core 用例超时——内核把跑 `test_monitor churn` 的进程误杀（SIGSEGV），故障签名：`err=0x7`（页表叶子可写却报写保护）/ `err=0x14`（present 却报 not-present），CR2 恒落受害者自己栈顶下第 494 页或 brk 区，取指缺页时 CR2 ≠ RIP。
+  - **根因**（QEMU `-d int` 配对实证，9/9 同型）：向量 14 原为 trap gate（IF=1 保持），LAPIC 定时器打在入口桩首条指令边界 → 返回路径重调度切走 → 同核另一任务缺页改写 CR2 → 受害者恢复后 `do_page_fault` 读到外来地址，在错误 VA 上查表 → 误杀。覆盖者是 fork 子进程（栈 VA 布局相同）或同镜像另一实例（brk VA 相同），外来 CR2 恰落受害者自己 VMA 内。此前的「陈旧 TLB」假设系在错误 VA 上查表的假象，已推翻；`flush_tlb()` 语义无问题。
+  - **修复**（`kernel/arch/x86_64/intr/trap.c`）：向量 14 改 `set_intr_gate_raw`（投递 → 桩 `mov %cr2` 原子化）；返回路径重调度安全性由 `schedule()` 按任务保存/恢复 IF（`thread->sched_flags`）保证。原 trap gate 为 2021 年 bring-up（`844b8888`）的 latency 取向，未防 CR2 窗口；Linux 对 #PF 亦用 interrupt gate。
+  - **常驻 canary**：入口桩第 2 条指令把 CR2 快照进 `task_t.pf_entry_cr2`（`entry.S`，偏移 `OS01_TASK_PF_ENTRY_CR2 0x648` 由 `trap.c` 的 `_Static_assert` 钉住），`do_page_fault` 比对自己读到的 CR2，不一致输出 `CR2RACE` 日志、kill/COW/demand 各路径经 `pf_race_path` 上报——interrupt gate 下两次读值不可能发散，该日志再现即代表窗口被重新打开（gate 回退或桩被改）。
+  - **旧 pin 同步**（三处钉死旧行为的门禁按新意图更新）：静态审计 `qemutests/intr_dispatch_audit.py`（gate attr 期望表 + #PF 桩新增快照序列与帧形状校验）、元测试 `qemutests/test_intr_dispatch_audit.py`（fixture 桩序列/类型/地址）、内核自测 `kernel/selftest/test_x86_intr.c`（IDT 期望表 vector 14 → 0x8e）。`set_trap_gate` API 无生产使用者后保留，元测试单独保留其 0x8f 编码腿。
+  - **门禁**：构建 / test-host / test-static 18 项 / 审计元测试 88 项 / phase-0（1/2 core）/ `monitor` 1/2/8 core（CI 失败点）/ intr-x86 / driver-model / 内核自测 49 项全绿；清理诊断后镜像 churn 压测 8 boot × 400 轮 = **3200 轮 0 误杀、0 CR2RACE**（对照：修复前 trap gate 同负载 755 轮 10 次误杀）。吞吐无可测差异（B 臂实测 0.99 轮/s vs trap gate 0.95–0.98 轮/s，#PF 密度 232 次/s 下关中断占空比 ~1–2%）。遗留：受害者栈页上发现 libc `vformatter` 逐字节副本（写入者未识别，躺在死栈区无消费者，与根因无关）——独立后续项记录于调查档案 §11.3。
 
 ## 2026-12-09
 

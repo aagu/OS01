@@ -78,9 +78,26 @@ static inline task_t *task_from_tss(void)
 // semantics for any shell / init / busybox `wait` / `trap` consumer.
 static void kill_current_user_task(pt_regs_t *regs, int sig);
 
+/* OS01_TASK_PF_ENTRY_CR2 is consumed by the #PF entry stub in entry.S;
+ * lock it to the real task_t layout so a field move breaks the build
+ * instead of silently corrupting the snapshot. */
+_Static_assert(__builtin_offsetof(task_t, pf_entry_cr2) ==
+                   OS01_TASK_PF_ENTRY_CR2,
+               "OS01_TASK_PF_ENTRY_CR2 out of sync with task_t");
+
+/* Report which branch the handler took for an exception whose CR2 was
+ * found overwritten by another task's fault. */
+static void pf_race_path(task_t *t, const char *path)
+{
+    if (t && t->pf_cr2_raced)
+        log_err("CR2RACE-PATH pid=%d path=%s\n", t->pid, path);
+}
+
 static void kill_user_pf(pt_regs_t *regs, task_t *t, uint64_t cr2,
                          uint64_t error_code, const char *reason)
 {
+    if (t && t->pf_cr2_raced)
+        log_err("CR2RACE-PATH pid=%d path=kill:%s\n", t->pid, reason);
     log_err("PF: pid=%d rip=%p rsp=%p cr2=%p err=0x%llx (%s)\n",
             t ? t->pid : -1, regs->rip, regs->rsp, cr2,
             (unsigned long long)error_code, reason);
@@ -637,6 +654,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					                  ? staged.new_pa
 					                  : old_phys;
 					*upte = dst_phys | new_flags;
+					pf_race_path(t, "cow:img");
 					flush_tlb();
 					if (user_vm_cow_finish(&staged) < 0)
 						x86_user_resident_invariant("trap cow_finish failed");
@@ -736,6 +754,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 				                  : old_phys;
 				*pte = x86_pte_4k_make(
 				    dst_phys, x86_vma_pte_flags(vma->vm_flags));
+				pf_race_path(t, "cow:vma");
 
 				if (heap_vma)
 					spin_unlock_irqrestore(
@@ -766,6 +785,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			int rc = vma->vm_shared_backing
 			    ? x86_map_shared_access(t->mm, cr2, access)
 			    : x86_map_private_demand(t->mm, vma, cr2, access);
+			pf_race_path(t, rc == 0 ? "demand:ok" : "demand:fail");
 			if (rc != 0 && rc != -EAGAIN)
 				kill_user_pf(regs, t, cr2, error_code, "demand-fail");
 			return;
@@ -781,12 +801,31 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 __attribute__((no_stack_protector))
 int do_page_fault(pt_regs_t * regs, uint64_t error_code)
 {
-    /* CR2 is read EXACTLY ONCE, here at the very front — before the
-     * decoder and before any helper that could itself fault (spec
-     * §6.1).  The same snapshot feeds the decoder and the private
-     * business handler. */
+    /* CR2 is read here, at the very front — before the decoder and
+     * before any helper that could itself fault (spec §6.1).  The same
+     * snapshot feeds the decoder and the private business handler.
+     * NOTE: this is NOT the first CR2 read of the exception.  The entry
+     * stub snapshots CR2 into task->pf_entry_cr2 before building
+     * pt_regs; vector 14 is an interrupt gate precisely so nothing can
+     * run between delivery and that snapshot and overwrite CR2. */
     uint64_t cr2 = 0;
     __asm__	__volatile__("movq	%%cr2,	%0":"=r"(cr2)::"memory");
+
+    /* Canary for the delivery→entry-stub CR2 window (2026-12 churn hunt):
+     * compare against the entry stub's snapshot.  They can no longer
+     * diverge under the interrupt gate; a CR2RACE line here means the
+     * window reopened (gate type regressed or the stub was changed).
+     * Observation only — nothing here changes control flow. */
+    task_t *probe_t = current;
+    uint64_t entry_cr2 = probe_t ? probe_t->pf_entry_cr2 : 0;
+    if (probe_t) {
+        probe_t->pf_cr2_raced = (entry_cr2 != cr2);
+        if (probe_t->pf_cr2_raced)
+            log_err("CR2RACE pid=%d rip=%p cs=%p err=0x%llx "
+                    "entry_cr2=%p late_cr2=%p\n",
+                    probe_t->pid, regs->rip, regs->cs,
+                    (unsigned long long)error_code, entry_cr2, cr2);
+    }
 
     if (x86_unwind_fixup(regs, error_code, cr2)) {
         return 1;
@@ -1150,10 +1189,18 @@ void sys_vector_install()
 	set_intr_gate_raw(11,1,segment_not_present);
 	set_intr_gate_raw(12,1,stack_segment_fault);
 	set_intr_gate_raw(13,1,general_protection);
-	set_trap_gate(14,0,page_fault);   // IST 0: run on task's kernel stack.
-	                                     // COW handler can trigger a reschedule via
-	                                     // ret_from_intr, and schedule()'s get_current_task()
-	                                     // (RSP & ~0x7FFF) breaks on IST stacks.
+	/* Vector 14 must be an interrupt gate.  With a trap gate (IF stays
+	 * set) a timer interrupt can land on the entry stub's first
+	 * instruction boundary, the return path may schedule() away, and
+	 * another task's #PF on this CPU then overwrites CR2 before the
+	 * stub's `mov %cr2` — the handler resolves the wrong VA (mis-kill,
+	 * or worse, a COW resolve at a foreign address; see do_page_fault's
+	 * CR2RACE canary).  Reschedule-on-return still works: schedule()
+	 * saves/restores IF per task (thread->sched_flags) and iretq
+	 * restores the frame's IF.  IST 0: run on task's kernel stack —
+	 * schedule()'s get_current_task() (RSP & ~0x7FFF) breaks on IST
+	 * stacks. */
+	set_intr_gate_raw(14,0,page_fault);
 	//15 Intel reserved. Do not use.
 	set_intr_gate_raw(16,1,x87_FPU_error);
 	set_intr_gate_raw(17,1,alignment_check);
