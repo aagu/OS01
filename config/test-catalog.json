@@ -4946,6 +4946,32 @@
       }
     },
     {
+      "id": "test_ospkg_core",
+      "layer": "host",
+      "subsystem": "userland",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "user.ospkg.core"
+      ],
+      "link": "ospkg",
+      "source": "hosttests/cases/test_ospkg_core.c"
+    },
+    {
+      "id": "test_ospkg_txn",
+      "layer": "host",
+      "subsystem": "userland",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "user.ospkg.txn"
+      ],
+      "link": "ospkg",
+      "source": "hosttests/cases/test_ospkg_txn.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_page_table_cleanup",
       "layer": "host",

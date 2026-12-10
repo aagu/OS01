@@ -11666,6 +11666,61 @@
         "action": "unique",
         "reason": "Directly validates atomic single-sector dirent overwrite semantics in production kernel/fs/fat.c."
       }
+    },
+    {
+      "id": "user.ospkg.core",
+      "owner": "host",
+      "component": "user/ospkg",
+      "behavior": "INDEX.txt 9-column parsing, semver comparison, Kahn topological sort, PKGINFO/ustar security checks, and flock/link lock fallback",
+      "trigger": "Host test executes ospkg_index, ospkg_pkg, and ospkg_db APIs with valid and malformed inputs",
+      "assertions": [
+        "Valid INDEX.txt prefers host_arch over any and skips non-matching arch",
+        "CRLF, NUL, duplicate (name, arch), Zip-Slip, symlink, and /boot path violations are rejected",
+        "Link-based fallback lock enforces mutual exclusion and recovers stale locks from prior boot_id"
+      ],
+      "failure_modes": [
+        "Malformed index or archive bypasses validation",
+        "Lock contention or stale lock recovery fails"
+      ],
+      "primary": {
+        "source": "hosttests/cases/test_ospkg_core.c",
+        "selector": "test_ospkg_core",
+        "evidence": "PASS: test_ospkg_core",
+        "layer": "host"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Dedicated host unit test for ospkg parsers, ustar verifier, and lock implementation"
+      }
+    },
+    {
+      "id": "user.ospkg.txn",
+      "owner": "host",
+      "component": "user/ospkg",
+      "behavior": "End-to-end ospkg install, upgrade, orphan cleanup, config .ospkg.new protection, kernel /boot atomic update, rollback, remove, and crash recovery",
+      "trigger": "Host test runs ospkg CLI against a temporary root and file:// repo with OSPKG_TEST_FAIL_AT crash injection",
+      "assertions": [
+        "Dependencies install in topological order and upgrades remove orphan files",
+        "Modified config files are preserved and new configs written to .ospkg.new",
+        "Crash injection at COMMIT_MID, BACKUP_PRE_SWAP, and ROLLBACK_MID recovers cleanly via ospkg recover",
+        "Kernel /boot updates create .BAK and reboot_pending and clear reboot_pending after boot_id change"
+      ],
+      "failure_modes": [
+        "Partial commit leaves corrupt state after crash recovery",
+        "Rollback fails to restore previous version or leaves stale backup"
+      ],
+      "primary": {
+        "source": "hosttests/cases/test_ospkg_txn.c",
+        "selector": "test_ospkg_txn",
+        "evidence": "PASS: test_ospkg_txn",
+        "layer": "host"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Dedicated host transaction and crash-recovery lifecycle test for ospkg"
+      }
     }
   ]
 }
