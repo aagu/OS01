@@ -288,10 +288,12 @@ static void tlb_invalidate_local(uint64_t va)
 #endif
     } else {
         __asm__ __volatile__(
-            "tlbi vae1, %0\n\t"
+            "dsb ishst\n\t"
+            "tlbi vaae1is, %0\n\t"
             "dsb ish\n\t"
             "isb"
-            :: "r"(va >> AARCH64_PT_L3_SHIFT) : "memory");
+            :: "r"((va >> AARCH64_PT_L3_SHIFT) & UINT64_C(0x00000fffffffffff))
+            : "memory");
     }
 #else
     (void)va;

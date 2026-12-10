@@ -120,7 +120,7 @@
 /* Framebuffer writer-lease / snapshot subsystem (driver/fb_state.c). */
 #ifndef OS01_HAS_FB_WRITER_LEASE
 #if defined(__aarch64__)
-#define OS01_HAS_FB_WRITER_LEASE 0
+#define OS01_HAS_FB_WRITER_LEASE 1
 #elif defined(__x86_64__)
 #define OS01_HAS_FB_WRITER_LEASE 1
 #else
