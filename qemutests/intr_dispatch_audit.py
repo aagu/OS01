@@ -1804,7 +1804,7 @@ def _audit_aarch64_formal_path(symtab, blocks, errors, notes):
     if trap is not None:
         texts = [i.text for i in trap]
         if not (texts and texts[0].startswith("mov")
-                and "-0xe" in texts[0]
+                and ("-0xe" in texts[0] or "-14" in texts[0])
                 and any(t == "ret" for t in texts)):
             errors.append(
                 "formal uaccess: aarch64_uaccess_fault is no longer a "
@@ -1934,7 +1934,7 @@ def _audit_aarch64(symtab, blocks, order, repo: Path,
     # 2. el1_sync_entry: 272-byte frame, adapter call target.
     entry = _block(blocks, "el1_sync_entry", errors, "sync assembly entry")
     if entry is not None:
-        if not entry or not re.match(r"^sub\s+sp, sp, #0x110$",
+        if not entry or not re.match(r"^sub\s+sp,\s*sp,\s*#(?:0x110|272)$",
                                      entry[0].text):
             errors.append(
                 "frame layout: el1_sync_entry no longer starts with "

@@ -1661,6 +1661,23 @@ class IntrDispatchAuditScenarioTests(IntrDispatchAuditFixture):
                 errors = self.audit()
                 self.assertTrue(_errors_mention(errors, needles, lower=True), errors)
 
+    def test_aarch64_decimal_immediates_pass(self):
+        """LLVM 14 llvm-objdump prints decimal immediates (#272, #-14)."""
+        disasm = _mutate(
+            A64_DISASM,
+            0xFFFF0000400A3900,
+            "sub\tsp, sp, #0x110",
+            "sub\tsp, sp, #272",
+        )
+        disasm = _mutate(
+            disasm,
+            0xFFFF000040097500,
+            "mov\tw0, #-0xe       // =-14",
+            "mov\tw0, #-14",
+        )
+        self.stage_a64(disasm_text=disasm)
+        self.assertEqual(self.audit(), [])
+
     def test_missing_symbol_or_misaligned_vectors_fails(self):
         """Every required symbol must be linked at its expected address.
 
