@@ -6,13 +6,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 static const char *find_wget_bin(void)
 {
-    if (access("/bin/wget", X_OK) == 0) return "/bin/wget";
-    if (access("/usr/bin/wget", X_OK) == 0) return "/usr/bin/wget";
+    struct stat st;
+    if (stat("/bin/wget", &st) == 0) return "/bin/wget";
+    if (stat("/usr/bin/wget", &st) == 0) return "/usr/bin/wget";
     return "/bin/wget";
 }
 

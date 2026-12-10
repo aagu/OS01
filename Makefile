@@ -53,6 +53,7 @@ include $(base)/mk/components/runtime.mk
 include $(base)/mk/components/kernel.mk
 include $(base)/mk/components/user.mk
 include $(base)/mk/components/dropbear.mk
+include $(base)/mk/components/ospkg.mk
 include $(base)/mk/components/uefi.mk
 include $(base)/mk/components/image.mk
 

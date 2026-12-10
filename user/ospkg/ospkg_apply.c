@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef OS01_HOST_TEST
 #include <sys/statfs.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -549,9 +551,10 @@ int ospkg_recover(const ospkg_ctx_t *ctx)
 
 static int check_free_space(const char *path, uint64_t required_bytes)
 {
+#ifdef OS01_HOST_TEST
     struct statfs sf;
     if (statfs(path, &sf) != 0) {
-        return 0; /* If filesystem doesn't support statfs, don't spuriously block */
+        return 0;
     }
     if (sf.f_bsize == 0) return 0;
     uint64_t avail = (uint64_t)sf.f_bavail * (uint64_t)sf.f_bsize;
@@ -560,6 +563,10 @@ static int check_free_space(const char *path, uint64_t required_bytes)
                 path, (unsigned long long)required_bytes, (unsigned long long)avail);
         return -1;
     }
+#else
+    (void)path;
+    (void)required_bytes;
+#endif
     return 0;
 }
 

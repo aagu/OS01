@@ -337,8 +337,9 @@ static bool path_is_under_boot(const char *abs_path)
 
 static const char *find_gunzip_bin(void)
 {
-    if (access("/bin/gunzip", X_OK) == 0) return "/bin/gunzip";
-    if (access("/usr/bin/gunzip", X_OK) == 0) return "/usr/bin/gunzip";
+    struct stat st;
+    if (stat("/bin/gunzip", &st) == 0) return "/bin/gunzip";
+    if (stat("/usr/bin/gunzip", &st) == 0) return "/usr/bin/gunzip";
     return "/bin/gunzip";
 }
 
