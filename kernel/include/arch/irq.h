@@ -11,12 +11,16 @@ typedef uint64_t arch_irq_state_t;
 
 // ── Arch-neutral IRQ dispatch hooks ─────────────────────
 //
-// Three hooks let kernel/intr/irq.c stay free of APIC / PIC / GIC
-// names. Each arch provides a strong override; weak defaults panic
-// or identity-map. See:
-//
-//   • weak defaults:          kernel/intr/arch_irq_hooks.c
-//   • x86_64 strong override: kernel/arch/x86_64/intr/irq_hooks.c
+// Hooks that let kernel/intr/irq.c stay free of APIC / PIC / GIC
+// names:
+//   • Mandatory strong link-time contracts (no weak default):
+//       arch_irq_select_controller(), arch_irq_dispatch()
+//   • Optional weak defaults (kernel/intr/arch_irq_hooks.c):
+//       arch_irq_gsi_to_vector(), arch_irq_vector_to_gsi(),
+//       arch_irq_isa_to_gsi(), arch_irq_route_prepare()
+//   • x86_64 strong overrides:
+//       kernel/arch/x86_64/intr/irq_hooks.c
+//       kernel/arch/x86_64/intr/irq_entry.c
 //
 // Forward decl avoids circular include — the full type lives in
 // kernel/include/intr/interrupt.h, which already includes this
