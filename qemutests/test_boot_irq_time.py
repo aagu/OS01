@@ -462,11 +462,11 @@ class BuildContractStatic(unittest.TestCase):
                 yaml = None
             if yaml is not None:
                 workflow = yaml.safe_load(text)
-                job = workflow["jobs"]["full-matrix"]
-                runs = [step.get("run", "") for step in job.get("steps", [])]
+                runs = [step.get("run", "")
+                        for step in workflow["jobs"]["full-matrix-x86"].get("steps", [])]
                 self.assertTrue(
                     any("SUITE=boot-irq-time" in run for run in runs),
-                    "夜间 full-matrix 必须跑 boot-irq-time")
+                    "夜间 full-matrix-x86 必须跑 boot-irq-time")
             else:
                 # 没有 PyYAML 时退回对 CI 配置的结构断言（CI 配置不是
                 # 生产源码，属于允许的「配置元数据」）。

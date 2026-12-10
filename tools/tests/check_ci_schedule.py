@@ -251,16 +251,16 @@ def check(root: str | Path) -> list[str]:
         errors.append("harness job missing explicit 'make check-scenarios'")
 
     # 3. PR and nightly CPU sweeps, plus the required PR checks
-    for job, cpus in (("x86-checks", "1 2"), ("full-matrix", "1 2 4 8")):
+    for job, cpus in (("x86-checks", "1 2"), ("full-matrix-x86", "1 2 4 8")):
         for suite in ("phase-0", "systest"):
             expected = ["make"]
             if suite == "systest":
                 expected.append("OS01_SYSTEST=1")
-                if job == "full-matrix":
+                if job == "full-matrix-x86":
                     expected.append("SYSTEST_TIMEOUT=240")
                 expected.append("test-syscall")
             else:
-                if job == "full-matrix":
+                if job == "full-matrix-x86":
                     expected.append("-j$(nproc)")
                 expected.extend(["test-qemu", "SUITE=phase-0"])
             expected.append(f"QEMU_SMP_MATRIX={cpus}")
@@ -299,7 +299,7 @@ def check(root: str | Path) -> list[str]:
     actual_nightly: set[str] = set()
     actual_tolerated: dict[str, bool] = {}
     for step in steps:
-        if step["job"] != "full-matrix":
+        if not step["job"].startswith("full-matrix"):
             continue
         s_ids, s_tol = _normalize_suite_calls(step["lines"])
         for sid in s_ids:
@@ -339,15 +339,20 @@ def check(root: str | Path) -> list[str]:
             f"tolerated suite set mismatch: ci.yml={sorted(ci_tolerant)} != schedule={sorted(schedule_tolerant)}"
         )
 
-    # 6. full-matrix log upload step must use `if: always()` (flake ledger data source)
-    if not _has_full_matrix_always_log_upload(ci_text):
-        errors.append("full-matrix log upload step missing 'if: always()'")
+    # 6. Each full-matrix segment job must carry an `if: always()` log
+    #    upload step under its own artifact name (flake ledger data source).
+    for job_key, artifact in (
+        ("full-matrix-x86", "full-matrix-x86-test-logs"),
+        ("full-matrix-aarch64", "full-matrix-aarch64-test-logs"),
+    ):
+        if not _has_always_log_upload_for(ci_text, job_key, artifact):
+            errors.append(f"{job_key} log upload step missing 'if: always()' / {artifact}")
 
     # 7. The nightly job must invoke the flake ledger reporter and publish
     #    its fragment.  Without this wiring the reporter only ever runs by
     #    hand — the exact gap roadmap P0 closed (AAGU-36).
     fm_cmds = "\n".join(
-        line for step in steps if step["job"] == "full-matrix" for line in step["lines"]
+        line for step in steps if step["job"].startswith("full-matrix") for line in step["lines"]
     )
     if "flake_report.py" not in fm_cmds:
         errors.append("full-matrix missing flake ledger reporter invocation (flake_report.py)")
@@ -359,14 +364,14 @@ def check(root: str | Path) -> list[str]:
     return errors
 
 
-def _has_full_matrix_always_log_upload(ci_text: str) -> bool:
+def _has_always_log_upload_for(ci_text: str, job_key: str, artifact: str) -> bool:
     lines = ci_text.splitlines()
     in_full_matrix = False
     current_step_lines: list[str] = []
 
     def _step_is_always_log_upload(step_lines: list[str]) -> bool:
         joined = "\n".join(step_lines)
-        if "full-matrix-test-logs" not in joined:
+        if artifact not in joined:
             return False
         return any(re.match(r"^\s*if:\s*always\(\)\s*(?:#.*)?$", l) for l in step_lines)
 
@@ -375,7 +380,7 @@ def _has_full_matrix_always_log_upload(ci_text: str) -> bool:
         if m_job:
             if in_full_matrix and _step_is_always_log_upload(current_step_lines):
                 return True
-            in_full_matrix = m_job.group(1) == "full-matrix"
+            in_full_matrix = m_job.group(1) == job_key
             current_step_lines = []
             continue
         if not in_full_matrix:

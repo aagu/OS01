@@ -67,9 +67,9 @@ class CiScheduleCheckTests(unittest.TestCase):
             ('SUITE=phase-0 QEMU_SMP_MATRIX="1 2"', 'SUITE=phase-0 QEMU_SMP_MATRIX="1"',
              "x86-checks", "phase-0"),
             ('test-syscall QEMU_SMP_MATRIX="1 2 4 8"', 'test-syscall QEMU_SMP_MATRIX="1 2 4"',
-             "full-matrix", "systest"),
+             "full-matrix-x86", "systest"),
             ("OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall", "OS01_SYSTEST=1 test-syscall",
-             "full-matrix", "systest"),
+             "full-matrix-x86", "systest"),
             ('run: make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"',
              'run: |\n          QEMU_SMP=1 make test-qemu SUITE=phase-0\n'
              '          make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"',
@@ -207,17 +207,13 @@ class CiScheduleCheckTests(unittest.TestCase):
             tmp_root = self._copy_minimal_repo(Path(tmp))
             ci_path = tmp_root / ".github" / "workflows" / "ci.yml"
             ci_text = ci_path.read_text(encoding="utf-8")
-            # Force full-matrix log upload back to if: failure()
-            marker = "      - name: Upload run logs\n        if: always()"
-            if marker not in ci_text:
-                # Current baseline still has Upload run logs on failure / if: failure()
-                self.assertEqual(check_ci_schedule.main(tmp_root), 1)
-            else:
-                ci_path.write_text(
-                    ci_text.replace(marker, "      - name: Upload run logs\n        if: failure()"),
-                    encoding="utf-8",
-                )
-                self.assertEqual(check_ci_schedule.main(tmp_root), 1)
+            # Force each full-matrix segment's log upload back to if: failure()
+            for step_name in ("Upload x86 run logs", "Upload aarch64 run logs"):
+                marker = f"      - name: {step_name}\n        if: always()"
+                self.assertIn(marker, ci_text)
+                ci_text = ci_text.replace(marker, f"      - name: {step_name}\n        if: failure()")
+            ci_path.write_text(ci_text, encoding="utf-8")
+            self.assertEqual(check_ci_schedule.main(tmp_root), 1)
 
 
     def test_flake_ledger_reporter_must_run_in_nightly(self):

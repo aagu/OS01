@@ -695,11 +695,11 @@ class BuildContractStatic(unittest.TestCase):
             yaml = None
         if yaml is not None:
             workflow = yaml.safe_load(text)
-            job = workflow["jobs"]["full-matrix"]
+            job = workflow["jobs"]["full-matrix-x86"]
             self.assertGreaterEqual(job.get("timeout-minutes", 0), 20)
             runs = [step.get("run", "") for step in job.get("steps", [])]
             self.assertTrue(any("SUITE=boot-lifecycle" in run for run in runs),
-                            "夜间 full-matrix 必须跑 boot-lifecycle")
+                            "夜间 full-matrix-x86 必须跑 boot-lifecycle")
             return
         # 没有 PyYAML 时退回对 CI 配置的结构断言（CI 配置不是生产源码）。
         self.assertIn("SUITE=boot-lifecycle", text)

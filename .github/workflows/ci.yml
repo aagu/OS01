@@ -36,6 +36,17 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    # Nightly verification loop: dispatch with segments=x86/aarch64 to
+    # re-run only the failing half of the matrix instead of waiting for
+    # the whole job (the two segments are independent: separate BUILD
+    # trees, profiles, and harnesses).
+    inputs:
+      segments:
+        description: 'Full-matrix segments to run'
+        type: choice
+        options: [all, x86, aarch64]
+        default: all
+        required: false
   # Nightly full matrix (1/2/4/8 CPUs + RAM/fault modes); the PR jobs
   # keep only the fast subset the plan requires for every change.
   schedule:
@@ -374,9 +385,17 @@ jobs:
   # The plan keeps the slow 1/2/4/8 CPU sweep and the RAM-exhaustion /
   # fault MODEs off every PR but on a nightly schedule and manual
   # dispatch, so the umbrella entry points never lose coverage.
-  full-matrix:
-    name: full CPU/RAM/fault matrix
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  # The nightly full matrix is split into two INDEPENDENT jobs that run
+  # in parallel: the x86 half (phase-0 → syscall E2E → guest nightly
+  # suites → build contract, ~30 min) and the aarch64 half (7 MODE/
+  # scheduler/contract steps, ~30 min).  They share nothing but the
+  # container image: separate BUILD trees, profiles and harnesses, so
+  # the serial wall clock (~60 min) drops to max(x86, aarch64) and a
+  # failure in one half never masks or delays the other.  Dispatch can
+  # select a single segment with the `segments` input.
+  full-matrix-x86:
+    name: full matrix x86
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.segments == 'all' || inputs.segments == 'x86'))
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -395,20 +414,21 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      # The full-matrix job rebuilds ~12 kernel/image variants (boot-failure,
-      # boot-contract, boot-services, intr-x86, arch10-capacity, arch6-fsstress,
-      # doom, usb-*, resolution-fault, systest, nettest, selftest). Without a
-      # compiler cache every variant recompiles the whole kernel from scratch,
-      # which is the single largest wall-clock block of the nightly run. The
-      # weekly key keeps the cache warm across schedule triggers without
-      # growing without bound.
-      - name: Cache ccache (full-matrix)
+      # The full-matrix x86 half rebuilds ~12 kernel/image variants
+      # (boot-failure, boot-contract, boot-services, intr-x86,
+      # arch10-capacity, arch6-fsstress, doom, usb-*, resolution-fault,
+      # systest, nettest, selftest). Without a compiler cache every
+      # variant recompiles the whole kernel from scratch, which is the
+      # single largest wall-clock block of the nightly run.  The rolling
+      # key restores the newest previous cache (the exact key never
+      # pre-exists), and each run saves its refresh under a new key.
+      - name: Cache ccache (full-matrix x86)
         uses: actions/cache@v4
         with:
           path: /tmp/ccache-full-matrix
-          key: ${{ runner.os }}-ccache-full-matrix-${{ github.sha }}
+          key: ${{ runner.os }}-ccache-full-matrix-x86-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-ccache-full-matrix-
+            ${{ runner.os }}-ccache-full-matrix-x86-
 
       - name: x86 phase-0 at 1/2/4/8 CPUs
         run: |
@@ -477,6 +497,64 @@ jobs:
           export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
 
+      - name: Upload x86 run logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-matrix-x86-test-logs
+          path: |
+            build/x86_64-clang/logs/tests/**
+            build/x86_64-clang/test-results/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Flake ledger fragment (nightly x86)
+        if: always()
+        run: |
+          mkdir -p build/flake-ledger
+          ( python3 "$GITHUB_WORKSPACE/qemutests/flake_report.py" --root "$GITHUB_WORKSPACE" \
+              --emit-fragment build/flake-ledger/flake-ledger.fragment.json \
+              --format table > build/flake-ledger/flake-report.tsv ) \
+            || echo "::warning::flake ledger report failed (non-gating)"
+
+      - name: Upload x86 flake ledger fragment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake-ledger-x86
+          path: build/flake-ledger/**
+          if-no-files-found: ignore
+          retention-days: 30
+
+  full-matrix-aarch64:
+    name: full matrix aarch64
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.segments == 'all' || inputs.segments == 'aarch64'))
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Cache ccache (full-matrix aarch64)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-full-matrix
+          key: ${{ runner.os }}-ccache-full-matrix-aarch64-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-full-matrix-aarch64-
+
       - name: AArch64 fault / SMP MODEs
         run: |
           export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
@@ -532,36 +610,31 @@ jobs:
       - name: AArch64 USB HID E2E
         run: make PROFILE=aarch64-clang test-aarch64-usb-hid
 
-      - name: Upload run logs
+      - name: Upload aarch64 run logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: full-matrix-test-logs
+          name: full-matrix-aarch64-test-logs
           path: |
-            build/*/logs/tests/**
-            build/*/test-results/**
+            build/aarch64-clang/logs/tests/**
+            build/aarch64-clang/test-results/**
           if-no-files-found: ignore
           retention-days: 14
 
-      # The flake ledger reporter runs here for the first time (AAGU-36):
-      # the fragment is a DELTA (this run's suites only), so merging it
-      # into config/flake-ledger.json is idempotent.  CI never writes the
-      # repo — a maintainer downloads the artifact and merges locally.
-      - name: Flake ledger fragment (nightly)
+      - name: Flake ledger fragment (nightly aarch64)
         if: always()
         run: |
           mkdir -p build/flake-ledger
-          # The reporter never gates: a failure here only emits a warning.
           ( python3 "$GITHUB_WORKSPACE/qemutests/flake_report.py" --root "$GITHUB_WORKSPACE" \
               --emit-fragment build/flake-ledger/flake-ledger.fragment.json \
               --format table > build/flake-ledger/flake-report.tsv ) \
             || echo "::warning::flake ledger report failed (non-gating)"
 
-      - name: Upload flake ledger fragment
+      - name: Upload aarch64 flake ledger fragment
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: flake-ledger
+          name: flake-ledger-aarch64
           path: build/flake-ledger/**
           if-no-files-found: ignore
           retention-days: 30
