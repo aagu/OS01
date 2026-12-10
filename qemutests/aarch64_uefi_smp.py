@@ -955,6 +955,31 @@ def lma_layout_evidence_ok(text: str, base: int, cpus: int,
     return True
 
 
+def shell_boot_evidence_ok(text: str, cpus: int) -> bool:
+    """Product-image envelope (M1 RAM matrix normal leg): the stock
+    (non-selftest) kernel boots under the given RAM window, the boot
+    checkpoints pass, no kernel failure line appears, init reaches its
+    supervision loop and the console shell prompt is up.  The product
+    kernel prints no [smp]/[selftest] evidence, so the SMP smoke
+    envelope in passed() cannot apply."""
+    del cpus  # no per-CPU selftest evidence on a product image
+    text = text.replace("\r", "")
+    if not ram_summary_ok(text):
+        return False
+    if kernel_failure(text):
+        return False
+    if re.search(r"^\[boot-\d+\] FATAL\b", text, re.MULTILINE):
+        return False
+    if not re.search(r"^\[boot-4\] checkpoint=runtime status=ok$",
+                     text, re.MULTILINE):
+        return False
+    if not re.search(r"^init: entering supervision loop$", text, re.MULTILINE):
+        return False
+    if not re.search(r"^# ", text, re.MULTILINE):
+        return False
+    return True
+
+
 def lma_mismatch_evidence_ok(text: str) -> bool:
     """Negative lma-layout acceptance (default loader + relocated ELF).
 
@@ -1004,6 +1029,8 @@ def acceptance_evidence(args: argparse.Namespace, text: str, cpus: int) -> bool:
                                            getattr(args, "ram_mib", 512)))
     if args.expect_no_ack is not None:
         return no_ack_fail_closed_passed(text, expect_selftest=expect_selftest)
+    if getattr(args, "expect_shell", False):
+        return shell_boot_evidence_ok(text, cpus)
     if getattr(args, "expect_m1", False):
         try:
             from aarch64_m1_evidence import m1_evidence_ok
@@ -1327,6 +1354,9 @@ def main() -> int:
                              "shift=...")
     parser.add_argument("--expect-m1", action="store_true",
                         help="Require strict M1 runtime direct-map evidence")
+    parser.add_argument("--expect-shell", action="store_true",
+                        help="Product-image envelope: boot checkpoints pass, "
+                        "init reaches its supervision loop, shell prompt up")
     parser.add_argument("--expect-lma-base", metavar="BASE", default=None,
                         help="Positive lma-layout acceptance (LMA Task 5): "
                              "require the kernel-side layout evidence for the "

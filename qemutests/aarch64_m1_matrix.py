@@ -131,12 +131,23 @@ def run_matrix(args: argparse.Namespace, *, build_dir=None,
                 "--image", image, "--qemu", args.qemu, "--log-dir", str(log_dir),
                 "--cpus", str(cpus), "--repeat", "1", "--timeout", str(args.timeout),
                 "--ram-mib", str(ram_mib), "--diagnostic-dtb", "auto",
-                "--expect-m1",
             ]
+            if selftest:
+                # The strict M1 direct-map evidence lines are printed only
+                # by OS01_SELFTEST kernels (boot_direct_map's contract is
+                # selftest-gated), so the --expect-m1 envelope applies to
+                # the selftest leg alone.
+                command += ["--expect-m1", "--expect-selftest",
+                            "--expect-gic", "--expect-clk"]
+            else:
+                # The normal leg is the product image: its contract is
+                # "a stock kernel boots and reaches the shell under the
+                # M1 RAM window" — the SMP smoke envelope in passed()
+                # requires [smp]/[smp-test] selftest evidence a product
+                # image never prints, so use the product-image envelope.
+                command += ["--expect-shell"]
             if build_dir:
                 command += ["--build-dir", str(build_dir), "--profile", profile]
-            if selftest:
-                command.extend(("--expect-selftest", "--expect-gic", "--expect-clk"))
             print(f"M1 matrix: {label}, RAM={ram_mib} MiB, CPUs={cpus}")
             codes.append(
                 _normalize_rc(subprocess.run(command, check=False).returncode))
