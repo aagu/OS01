@@ -352,7 +352,7 @@ int main(int argc, char **argv)
 
         // gravity
         if (tetris_move(&board, &piece, 0, 1) != 0) {
-lock_piece:
+lock_piece: ;
             // Which rows complete with this lock? (flash them before clearing)
             int full_rows[TETRIS_H], nfull;
             nfull = tetris_preview_full_rows(&board, &piece, full_rows, TETRIS_H);
