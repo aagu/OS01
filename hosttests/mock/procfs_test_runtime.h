@@ -1,6 +1,6 @@
 /* Host-only runtime surface for compiling the REAL monitor plan Task 4
  * production sources (kernel/fs/procfs_snap.c, kernel/fs/procfs_fmt.c,
- * kernel/sched/identity.c, kernel/arch/thermal.c) for the
+ * kernel/sched/identity.c, kernel/driver/thermal.c) for the
  * test_monitor_procfs harness.
  *
  * Pattern follows gfx_test_runtime.h / accounting_test_runtime.h:

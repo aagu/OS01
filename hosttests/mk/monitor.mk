@@ -112,7 +112,7 @@ test-monitor-pmm: $(TEST_BLD)/test_monitor_pmm.elf
 # Host-compiles the REAL kernel/fs/procfs_snap.c (the lock-taking
 # snapshot producers + /proc root task readdir), kernel/fs/procfs_fmt.c
 # (pure formatting + Name encoding), kernel/sched/identity.c (birth_id/
-# start_ns/comm lifecycle) and kernel/arch/thermal.c (weak thermal
+# start_ns/comm lifecycle) and kernel/driver/thermal.c (weak thermal
 # defaults + per-CPU cache) against mock/procfs_test_runtime.h, which
 # shadows sched/task.h / percpu / slab and provides a test-controlled
 # task list, monotonic clock, kmalloc fail-injection and a
@@ -153,7 +153,7 @@ $(TEST_BLD)/identity_production.o: $(TESTS_DIR)/kernel/sched/identity.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PROCFS_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/thermal_production.o: $(TESTS_DIR)/kernel/arch/thermal.c \
+$(TEST_BLD)/thermal_production.o: $(TESTS_DIR)/kernel/driver/thermal.c \
 		$(TESTS_DIR)/kernel/include/arch/thermal.h \
 		$(TEST_MOCK)/procfs_test_runtime.h
 	@mkdir -p $(TEST_BLD)

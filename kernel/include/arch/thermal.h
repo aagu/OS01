@@ -57,7 +57,7 @@ enum thermal_source {
 
 /* One thermal reading.  temp_mc is only meaningful when state==OK;
  * state/reason/source/sampled_ns are always meaningful and are copied
- * as a group (kernel/arch/thermal.c) so a reader never mixes halves of
+ * as a group (kernel/driver/thermal.c) so a reader never mixes halves of
  * two updates.  sampled_ns uses the arch_clocksource_read_ns timeline. */
 struct thermal_sample {
     int32_t  temp_mc;      /* millidegrees Celsius; may be negative */
@@ -68,7 +68,7 @@ struct thermal_sample {
     uint64_t sampled_ns;
 };
 
-/* Per-arch backend hooks.  Weak defaults live in kernel/arch/thermal.c
+/* Per-arch backend hooks.  Weak defaults live in kernel/driver/thermal.c
  * (unsupported / backend_unavailable / source none) so an arch without
  * a real backend links cleanly.  Backends must not probe CPUID from
  * here — MSR-safe probing is a separate prerequisite (spec §3.3). */

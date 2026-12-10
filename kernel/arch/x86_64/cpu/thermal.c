@@ -2,7 +2,7 @@
  * kernel/arch/x86_64/cpu/thermal.c — strong Intel core-DTS backend
  * (kernel/monitor thermal plan, Task 3, spec §3.2).
  *
- * This file OVERRIDES the weak symbols in kernel/arch/thermal.c with
+ * This file OVERRIDES the weak symbols in kernel/driver/thermal.c with
  * a real Intel x86 core-DTS backend.  It is the only safe path to
  * read MSRs (Task 1) and the only path that can publish a state=OK
  * sample (Task 1 unblocks probing; this file does the decode and

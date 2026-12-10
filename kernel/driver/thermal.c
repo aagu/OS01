@@ -1,5 +1,5 @@
 /*
- * kernel/arch/thermal.c — arch-neutral thermal cache + weak defaults
+ * kernel/driver/thermal.c — arch-neutral thermal cache + weak defaults
  * (monitor plan Task 4, spec §3.1/§3.3).
  *
  * This file is deliberately ARCH-NEUTRAL (no x86 headers) so any arch
@@ -14,10 +14,11 @@
  * independent lock; thermal_read copies one entry and unlocks
  * immediately, making no claim about cross-core simultaneity.
  *
- * The x86 kernel build lists this file explicitly in kernel/Makefile
- * (kernel/arch/*.c is NOT covered by the ARCHDIR wildcard, which only
- * matches arch/x86_64/...).  kernel/subsys/subsys.c's registration
- * mechanism is used — thermal is never hardcoded into kernel_main.
+ * The kernel build lists this file explicitly in kernel/Makefile's
+ * NEUTRAL_KERNEL_C_SOURCES (both architectures compile it; the arch
+ * backends are collected separately from arch/<arch>/cpu/).
+ * kernel/subsys/subsys.c's registration mechanism is used — thermal is
+ * never hardcoded into kernel_main.
  */
 
 #include <arch/thermal.h>

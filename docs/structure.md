@@ -76,6 +76,7 @@
 * `input_route.c` / `input_ps2.c` - 输入路由与独占租约（PS/2 与 USB HID 共用）
 * `mouse.c` / `mouse_proto.c` - PS/2 鼠标驱动与包解析
 * `rtc.c` - 实时时钟驱动
+* `thermal.c` - 架构中立 thermal 缓存与弱默认 hook（硬件采样后端位于 `arch/<arch>/cpu/thermal.c`）
 * x86 专属硬件驱动（`serial.c`、`pit.c`、`virtio-net.c`、`e1000.c`、`i8042.c`、`ps2_kbd.c`、`ps2_mouse.c`）位于 `arch/x86_64/driver/`
 * `fb.c` / `fb_state.c` / `fb_test.c` / `arch_fb_write.c` / `bga.c` - 帧缓冲、显示所有权协调器、架构中立宽写 facade 与 Bochs DISPI 模式状态机（中立模式引擎在 `bga.c`，x86 I/O 端口后端在 `arch/x86_64/driver/bga.c`）
 * `gfx0` — 见 `driver/gfx.c`（架构中立）

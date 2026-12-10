@@ -30,7 +30,7 @@
  *     TASK_ZOMBIE task stays listed.
  *
  * Build: the PRODUCTION kernel/fs/procfs_snap.c, kernel/fs/procfs_fmt.c,
- * kernel/sched/identity.c and kernel/arch/thermal.c are host-compiled
+ * kernel/sched/identity.c and kernel/driver/thermal.c are host-compiled
  * via mock/procfs_test_runtime.h (test-controlled task list, clock,
  * kmalloc fail injection, lock observation hook).  sched_accounting_read
  * and pmm_get_stats are fixture stubs here: the real accounting.c and
