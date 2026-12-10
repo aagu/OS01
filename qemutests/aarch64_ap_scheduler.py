@@ -97,12 +97,12 @@ FRAMEWORK_END_OK = re.compile(
     r"\[TEST\] END suite=[A-Za-z0-9_-]+ total=[0-9]+ passed=[0-9]+ "
     r"failed=0 skipped=0")
 START_LINE = re.compile(
-    r"^\[ap-sched\] START phase=(ap|wake) cpus=([0-9]+) "
+    r"\[ap-sched\] START phase=(ap|wake) cpus=([0-9]+) "
     r"accepted_mask=([0-9]+)$")
 CASE_LINE = re.compile(
-    r"^\[ap-sched\] phase=(ap|wake) case=([a-z-]+) cpu=([0-9]+)(?:\s+(.*))?$")
+    r"\[ap-sched\] phase=(ap|wake) case=([a-z-]+) cpu=([0-9]+)(?:\s+(.*))?$")
 END_LINE = re.compile(
-    r"^\[ap-sched\] END phase=(ap|wake) failed=([0-9]+)$")
+    r"\[ap-sched\] END phase=(ap|wake) failed=([0-9]+)$")
 
 
 FATAL_LINE = re.compile(
@@ -118,7 +118,7 @@ INJECTION_SYMBOLS = (
 FATAL_OWNER_SYMBOL = "aarch64_ap_fatal_owner_enter"
 
 def parse_ap_start(line):
-    m = START_LINE.match(line.strip())
+    m = START_LINE.search(line.strip())
     if not m:
         return None
     phase, cpus, mask = m.group(1), int(m.group(2)), int(m.group(3))
@@ -128,7 +128,7 @@ def parse_ap_start(line):
 
 
 def parse_ap_end(line):
-    m = END_LINE.match(line.strip())
+    m = END_LINE.search(line.strip())
     if not m:
         return None
     phase, failed = m.group(1), int(m.group(2))
@@ -138,7 +138,7 @@ def parse_ap_end(line):
 
 
 def parse_ap_case_line(line, phase="ap"):
-    m = CASE_LINE.match(line.strip())
+    m = CASE_LINE.search(line.strip())
     if not m:
         return None
     if m.group(1) != phase:
@@ -163,7 +163,7 @@ def check_ap_positive_evidence(text, cpus, phase="ap"):
     errors = []
     lines = text.replace("\r", "").splitlines()
     protocol = [(i, line) for i, line in enumerate(lines)
-                if re.match(r'^\[ap-sched\] (?:START\b|END\b|phase=)', line)]
+                if re.search(r'\[ap-sched\] (?:START\b|END\b|phase=)', line)]
     starts = [(i, parse_ap_start(line)) for i, line in protocol if ' START ' in line]
     ends = [(i, parse_ap_end(line)) for i, line in protocol if ' END ' in line]
     if len(starts) != 1 or not starts[0][1] or starts[0][1][2] != phase:
@@ -659,7 +659,7 @@ def run_positive_boot(args, paths, cpus, repetition, session_factory=None,
             timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
         session.start()
         session.wait_for(
-            lambda text: any(END_LINE.match(line.strip()) for line in text.replace("\r", "").splitlines()))
+            lambda text: any(END_LINE.search(line.strip()) for line in text.replace("\r", "").splitlines()))
         session.observe(DRAIN_SECONDS)
         session.stop()
         session.close()

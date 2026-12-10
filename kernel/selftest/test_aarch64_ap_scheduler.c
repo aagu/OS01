@@ -301,7 +301,12 @@ static int ap_case_ready(unsigned cpu)
         unique = unique && idle == &init_task_union.task;
     else
         unique = unique && idle != &init_task_union.task;
-    for (uint32_t other = 1; other < AARCH64_SCHED_TEST_MAX_CPUS && unique; ++other)
+    /* Scan only ONLINE slots: percpu_data is allocated for exactly
+     * num_cpus entries (percpu_alloc_table), so walking to
+     * AARCH64_SCHED_TEST_MAX_CPUS reads past the table into slab
+     * memory — a stray word matching `idle` made unique_stack=0 for
+     * cpu=1 on every cpus=4 run (nightly 48526568755). */
+    for (uint32_t other = 1; other < num_cpus && unique; ++other)
         if (other != cpu && percpu_data[other].idle &&
             percpu_data[other].idle == idle)
             unique = false;
