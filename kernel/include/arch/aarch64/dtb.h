@@ -44,6 +44,8 @@ struct aarch64_platform_info {
      * consumer probes MAGIC/VERSION/DEVICEID at runtime. */
     struct aarch64_virtio_mmio_slot virtio_mmio[AARCH64_VIRTIO_MMIO_MAX];
     uint32_t virtio_mmio_count;
+    uint64_t mbox_base;    /* BCM2835/BCM2712 VideoCore mailbox MMIO base */
+    uint64_t mbox_size;    /* BCM2835/BCM2712 VideoCore mailbox MMIO size */
     bool qemu_virt;        /* root compatible contains `linux,dummy-virt` */
 };
 
@@ -79,6 +81,8 @@ uint32_t dtb_cntp_ppi(void);
 /* virtio-mmio transport slots discovered in the DTB (optional nodes). */
 uint32_t dtb_virtio_mmio_count(void);
 const struct aarch64_virtio_mmio_slot *dtb_virtio_mmio_get(uint32_t i);
+uint64_t dtb_mbox_base(void);
+uint64_t dtb_mbox_size(void);
 bool dtb_is_qemu_virt(void);
 enum psci_conduit dtb_psci_conduit(void);
 /* Legacy accessor encoding: SMC=0, HVC=1, unavailable=UINT32_MAX. */

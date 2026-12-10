@@ -295,7 +295,7 @@ static void audit_page_table_local_tlb_only(void)
     if (!src) return;
     strip_comments(src);
     /* The current aarch64 page_table surface invalidates LOCALLY
-     * (tlbi vae1) and probes the vmm gate; it never broadcasts.
+     * (tlbi vaae1is) and probes the vmm gate; it never broadcasts.
      *
      * Task 17 (M3.3) changed the lock discipline: page_table.c now
      * takes the per-L2 pt_lock_for AND the global pt_upper_lock for
@@ -312,7 +312,7 @@ static void audit_page_table_local_tlb_only(void)
     assert_eq(count_token(src, "arch_local_irq_save("), 0);
     assert_eq(count_token(src, "spin_lock_irqsave("), 0);
     assert_eq(count_token(src, "spin_lock_irq("), 0);
-    assert_true(contains(src, "tlbi vae1"));
+    assert_true(contains(src, "tlbi vaae1is"));
     assert_true(contains(src, "vmm_gate_check()"));
     free(src);
 }

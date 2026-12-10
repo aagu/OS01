@@ -433,6 +433,17 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
             }
         }
     }
+    if (contains(b, n->compatible, "brcm,bcm2835-mbox") && enabled(b, n)) {
+        if (s->info->mbox_base == 0u) {
+            uint64_t base = 0u, size = 0u;
+            if (device_reg_base(b, n, 0u, 0x40u, &base, &size) &&
+                to_cpu_pa(b, stack, depth, size, &base) &&
+                base != 0u && size >= 0x40u) {
+                s->info->mbox_base = base;
+                s->info->mbox_size = size;
+            }
+        }
+    }
     if (depth == 2 && contains(b, n->compatible, "arm,armv8-timer")) {
         if (s->timer || !enabled(b, n) ||
             !n->interrupts.off || n->interrupts.len < 12 || n->interrupts.len % 12)

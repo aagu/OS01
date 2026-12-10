@@ -643,7 +643,7 @@ TEST_FUNC(test_damage_basic_set_and_merge)
     term_core_free(&g_core);
     free(g_render.gfx);
     gfx_handle_t *gfx2 = create_mock_handle();
-    term_core_t core2;
+    term_core_t core2 = {0};
     term_core_init(&core2, ROWS, COLS);
     term_render_t r2;
     term_render_init(&r2, gfx2, g_font, &core2, 0xFFFFFFFFu, 0x00000000u);

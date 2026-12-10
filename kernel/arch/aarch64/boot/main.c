@@ -14,6 +14,7 @@
 #include <arch/aarch64/rp1_xhci.h>     // aarch64_rp1_xhci_prepare
 #include <arch/aarch64/q8b_xhci.h>     // aarch64_q8b_xhci_prepare
 #include <arch/aarch64/rp1_pcie.h>     // aarch64_rp1_pcie_prepare
+#include <arch/aarch64/rpi5_fb.h>      // aarch64_rpi5_fb_prepare
 #include <arch/aarch64/console.h>      // aarch64_console_detect_mode
 #include <arch/aarch64/page_table_selftest.h>
 #include <core/bootinfo.h>
@@ -704,6 +705,7 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     (void)aarch64_rp1_eth_prepare(bootctx);
     (void)aarch64_thermal_prepare(bootctx);
     (void)aarch64_q8b_xhci_prepare(bootctx);
+    (void)aarch64_rpi5_fb_prepare(bootctx);
     if ((bootctx->flags & BOOT_CONTEXT_HAS_EARLY_MMIO) != 0u &&
         bootctx->early_mmio.reserved != 0u) {
         aarch64_shootdown_probe_set_scratch_pa(

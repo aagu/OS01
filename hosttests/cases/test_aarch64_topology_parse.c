@@ -875,6 +875,163 @@ static void test_acpi_platform_pcie_topology_handoff(void)
     free(fx);
 }
 
+
+static uint32_t build_mbox_dtb(uint8_t *out_blob, uint32_t cap,
+                               bool include_mbox, const char *status_str)
+{
+    struct dtb_buf b = { .data = out_blob, .off = 40u, .cap = cap, .str_off = 0 };
+    memset(out_blob, 0, cap);
+
+    dtb_begin_node(&b, "");
+    dtb_prop_u32(&b, "#address-cells", 2);
+    dtb_prop_u32(&b, "#size-cells", 2);
+
+    dtb_begin_node(&b, "cpus");
+    dtb_prop_u32(&b, "#address-cells", 2);
+    dtb_prop_u32(&b, "#size-cells", 0);
+    dtb_begin_node(&b, "cpu@0");
+    dtb_prop(&b, "device_type", "cpu", 4);
+    dtb_prop(&b, "enable-method", "psci", 5);
+    uint8_t cpu_reg[8] = { 0,0,0,0, 0,0,0,0 };
+    dtb_prop(&b, "reg", cpu_reg, 8);
+    dtb_end_node(&b);
+    dtb_end_node(&b);
+
+    dtb_begin_node(&b, "psci");
+    dtb_prop(&b, "compatible", "arm,psci-1.0", 13);
+    dtb_prop(&b, "method", "smc", 4);
+    dtb_end_node(&b);
+
+    dtb_begin_node(&b, "intc@8000000");
+    dtb_prop(&b, "compatible", "arm,gic-v3", 11);
+    uint8_t gic_reg[32] = {
+        0,0,0,0, 0x08,0x00,0x00,0x00,  0,0,0,0, 0x00,0x01,0x00,0x00,
+        0,0,0,0, 0x08,0x0a,0x00,0x00,  0,0,0,0, 0x01,0x00,0x00,0x00,
+    };
+    dtb_prop(&b, "reg", gic_reg, 32);
+    dtb_end_node(&b);
+
+    dtb_begin_node(&b, "timer");
+    dtb_prop(&b, "compatible", "arm,armv8-timer", 16);
+    uint8_t intrs[36] = {0};
+    intrs[15] = 1; intrs[19] = 14; intrs[23] = 4;
+    dtb_prop(&b, "interrupts", intrs, 36);
+    dtb_end_node(&b);
+
+    dtb_begin_node(&b, "pl011@9000000");
+    dtb_prop(&b, "compatible", "arm,pl011", 10);
+    uint8_t uart_reg[16] = {
+        0,0,0,0, 0x09,0x00,0x00,0x00,  0,0,0,0, 0x00,0x00,0x10,0x00,
+    };
+    dtb_prop(&b, "reg", uart_reg, 16);
+    dtb_end_node(&b);
+
+    if (include_mbox) {
+        dtb_begin_node(&b, "soc");
+        dtb_prop(&b, "compatible", "simple-bus", 11);
+        dtb_prop_u32(&b, "#address-cells", 1);
+        dtb_prop_u32(&b, "#size-cells", 1);
+        /* ranges: child=0x7c000000 -> parent=0x00000010_7c000000, size=0x04000000 */
+        uint8_t ranges[16] = {
+            0x7c, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x10, 0x7c, 0x00, 0x00, 0x00,
+            0x04, 0x00, 0x00, 0x00,
+        };
+        dtb_prop(&b, "ranges", ranges, sizeof(ranges));
+
+        dtb_begin_node(&b, "mailbox@7c013880");
+        dtb_prop(&b, "compatible", "brcm,bcm2835-mbox", 18);
+        uint8_t mbox_reg[8] = {
+            0x7c, 0x01, 0x38, 0x80,
+            0x00, 0x00, 0x00, 0x40,
+        };
+        dtb_prop(&b, "reg", mbox_reg, sizeof(mbox_reg));
+        if (status_str) {
+            dtb_prop(&b, "status", status_str, (uint32_t)strlen(status_str) + 1u);
+        }
+        dtb_end_node(&b);
+        dtb_end_node(&b);
+    }
+
+    dtb_end_node(&b);
+    dtb_be32(&b, 9u); /* FDT_END */
+
+    uint32_t dt_struct_size = b.off - 40u;
+    uint32_t off_dt_strings = b.off;
+    memcpy(out_blob + off_dt_strings, b.strs, b.str_off);
+    uint32_t off_dt_rsvmap = (off_dt_strings + b.str_off + 7u) & ~7u;
+    uint32_t total_size = off_dt_rsvmap + 16u;
+
+    struct dtb_buf hdr = { .data = out_blob, .off = 0, .cap = 40u };
+    dtb_be32(&hdr, 0xd00dfeedU);
+    dtb_be32(&hdr, total_size);
+    dtb_be32(&hdr, 40u);
+    dtb_be32(&hdr, off_dt_strings);
+    dtb_be32(&hdr, off_dt_rsvmap);
+    dtb_be32(&hdr, 17u);
+    dtb_be32(&hdr, 16u);
+    dtb_be32(&hdr, 0u);
+    dtb_be32(&hdr, b.str_off);
+    dtb_be32(&hdr, dt_struct_size);
+    return total_size;
+}
+
+static void test_dtb_bcm2835_mbox_parse(void)
+{
+    uint8_t *blob = malloc(8192u);
+    assert_true(blob != NULL);
+    uint64_t out_mpidrs[2];
+    struct aarch64_platform_info pinfo;
+    uint32_t sz;
+
+    /* 1. Default status (omitted) with /soc ranges translation */
+    sz = build_mbox_dtb(blob, 8192u, true, NULL);
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.topology.mpidr = out_mpidrs;
+    pinfo.topology.mpidr_capacity = 2u;
+    assert_eq(0, aarch64_dtb_parse(blob, sz, 0ULL, &pinfo));
+    assert_eq(UINT64_C(0x107c013880), pinfo.mbox_base);
+    assert_eq(UINT64_C(0x40), pinfo.mbox_size);
+
+    /* 2. status="okay" */
+    sz = build_mbox_dtb(blob, 8192u, true, "okay");
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.topology.mpidr = out_mpidrs;
+    pinfo.topology.mpidr_capacity = 2u;
+    assert_eq(0, aarch64_dtb_parse(blob, sz, 0ULL, &pinfo));
+    assert_eq(UINT64_C(0x107c013880), pinfo.mbox_base);
+    assert_eq(UINT64_C(0x40), pinfo.mbox_size);
+
+    /* 3. status="ok" */
+    sz = build_mbox_dtb(blob, 8192u, true, "ok");
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.topology.mpidr = out_mpidrs;
+    pinfo.topology.mpidr_capacity = 2u;
+    assert_eq(0, aarch64_dtb_parse(blob, sz, 0ULL, &pinfo));
+    assert_eq(UINT64_C(0x107c013880), pinfo.mbox_base);
+    assert_eq(UINT64_C(0x40), pinfo.mbox_size);
+
+    /* 4. status="disabled" -> skipped cleanly */
+    sz = build_mbox_dtb(blob, 8192u, true, "disabled");
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.topology.mpidr = out_mpidrs;
+    pinfo.topology.mpidr_capacity = 2u;
+    assert_eq(0, aarch64_dtb_parse(blob, sz, 0ULL, &pinfo));
+    assert_eq(0ULL, pinfo.mbox_base);
+    assert_eq(0ULL, pinfo.mbox_size);
+
+    /* 5. Absent mailbox node -> 0 */
+    sz = build_mbox_dtb(blob, 8192u, false, NULL);
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.topology.mpidr = out_mpidrs;
+    pinfo.topology.mpidr_capacity = 2u;
+    assert_eq(0, aarch64_dtb_parse(blob, sz, 0ULL, &pinfo));
+    assert_eq(0ULL, pinfo.mbox_base);
+    assert_eq(0ULL, pinfo.mbox_size);
+
+    free(blob);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
@@ -886,6 +1043,7 @@ int main(void)
     test_acpi_parse_mcfg_validation_and_limits();
     test_acpi_handoff_pack_mcfg_roundtrip();
     test_acpi_platform_pcie_topology_handoff();
+    test_dtb_bcm2835_mbox_parse();
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_aarch64_topology_parse",
            __test_stats.total, __test_stats.passed, __test_stats.failed);
