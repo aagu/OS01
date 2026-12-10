@@ -87,7 +87,7 @@ static inline void arch_local_irq_restore(arch_irq_state_t flags) {
     __asm__ __volatile__("pushq %0; popfq" : : "r"(flags) : "memory", "cc");
 }
 
-// Handler table (shared between arch and generic intr/)
+// x86_64 256-vector handler table (defined in kernel/arch/x86_64/intr/vector_dispatch.c)
 typedef void (*arch_intr_handler_fn)(uint64_t nr, uint64_t param, pt_regs_t *regs);
 extern arch_intr_handler_fn intr_handler_table[256];
 extern void *intr_handler_param[256];

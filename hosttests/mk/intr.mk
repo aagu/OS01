@@ -553,7 +553,7 @@ BOOT2_REG_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
     -DOS01_HOST_TEST -I$(TEST_MOCK)/boot_irq_time -I$(TEST_INC) $(KERNEL_INC)
 BOOT2_REG_SOURCES := intr/irq.c \
     arch/x86_64/intr/irq_route.c arch/x86_64/intr/irq_hooks.c \
-    arch/x86_64/intr/irq_entry.c intr/vector_dispatch.c \
+    arch/x86_64/intr/irq_entry.c arch/x86_64/intr/vector_dispatch.c \
     arch/x86_64/intr/pic_8259a.c \
     arch/x86_64/intr/apic/ioapic.c intr/dispatch.c \
     arch/x86_64/intr/dispatch.c intr/bad_event.c \
@@ -598,7 +598,7 @@ test_boot_irq_time_registration: test_boot_irq_registration
 
 BOOT2_CORE_SOURCES := intr/irq.c \
     arch/x86_64/intr/irq_route.c arch/x86_64/intr/irq_hooks.c \
-    arch/x86_64/intr/irq_entry.c intr/vector_dispatch.c \
+    arch/x86_64/intr/irq_entry.c arch/x86_64/intr/vector_dispatch.c \
     arch/x86_64/intr/pic_8259a.c arch/x86_64/intr/apic/ioapic.c \
     intr/dispatch.c arch/x86_64/intr/dispatch.c \
     intr/bad_event.c arch/x86_64/intr/intr_decode.c \
@@ -671,7 +671,7 @@ IRQ_CHAIN_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections -DOS
 IRQ_CHAIN_SOURCES := arch/x86_64/intr/irq_entry.c \
     intr/irq.c \
     arch/x86_64/intr/irq_route.c \
-    arch/x86_64/intr/irq_hooks.c intr/vector_dispatch.c \
+    arch/x86_64/intr/irq_hooks.c arch/x86_64/intr/vector_dispatch.c \
     arch/x86_64/intr/pic_8259a.c arch/x86_64/intr/apic/lapic_timer.c \
     arch/x86_64/intr/apic/ipi.c
 IRQ_CHAIN_OBJS := $(TEST_BLD)/irq-chain/runtime.o \

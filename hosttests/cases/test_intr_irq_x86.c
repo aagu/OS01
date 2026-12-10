@@ -38,7 +38,6 @@ void x86_handle_page_fault(pt_regs_t *r, uint64_t e, uint64_t a) { __builtin_tra
 #include <arch/irq.h>
 #include <intr/interrupt.h>
 #include <arch/x86_64/pic.h>
-#include <intr/vector_dispatch.h>
 extern void generic_intr_dispatch(pt_regs_t *, uint64_t);
 void ipi_init(void);
 void irq_test_cpu(unsigned);
@@ -309,14 +308,14 @@ TEST_FUNC(neutral_lookup_keeps_bounds_and_registration_semantics) {
     reset();
     intr_handler_table[0x7e] = handler;
     intr_handler_param[0x7e] = (void *)0x1234;
-    intr_dispatch_registered_vector(&r, 0x7e);
+    x86_handle_registered_irq(&r, 0x7e);
     assert_eq(0x7e, seen_vector);
     assert_eq(0x1234, seen_param);
     assert_true(seen_regs == &r);
     assert_eq(1, trace_n);
     assert_eq(0, eois);
-    intr_dispatch_registered_vector(&r, 256);
-    intr_dispatch_registered_vector(&r, UINT64_MAX);
+    x86_handle_registered_irq(&r, 256);
+    x86_handle_registered_irq(&r, UINT64_MAX);
     assert_eq(1, trace_n);
     assert_eq(0, bad_calls);
 }

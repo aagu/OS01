@@ -4,7 +4,6 @@
 #include <arch/x86_64/intr_decode.h>
 #include <arch/x86_64/intr_dispatch.h>
 #include <arch/x86_64/intr_vectors.h>
-#include <intr/vector_dispatch.h>
 
 __attribute__((no_stack_protector))
 static void x86_dispatch_irq(pt_regs_t *regs, uint64_t vector)
@@ -39,12 +38,6 @@ void x86_irq_entry(pt_regs_t *regs, uint64_t vector)
     if (!regs || (vector != X86_VECTOR_LAPIC_TIMER && vector != X86_VECTOR_SPURIOUS))
         arch_intr_bad_event(0, regs);
     x86_dispatch_irq(regs, vector);
-}
-
-__attribute__((no_stack_protector))
-void x86_handle_registered_irq(pt_regs_t *regs, uint64_t vector)
-{
-    intr_dispatch_registered_vector(regs, vector);
 }
 
 __attribute__((no_stack_protector))

@@ -277,7 +277,7 @@ KERNEL_C_SOURCES += \
     log/log.c \
     memory/dump.c \
     driver/mouse_proto.c \
-    intr/arch_irq_hooks.c intr/irq.c intr/vector_dispatch.c \
+    intr/arch_irq_hooks.c intr/irq.c \
     $(wildcard syscall/compat/*.c) \
     selftest/boot_late.c \
     selftest/symlink_selftest.c \

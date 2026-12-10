@@ -30,7 +30,6 @@
 #include <arch/irq.h>
 #include <arch/x86_64/port_io.h>
 #include <intr/interrupt.h>
-#include <intr/vector_dispatch.h>
 #include <arch/x86_64/irq_route.h>
 
 #include <stdio.h>
