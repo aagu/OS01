@@ -389,6 +389,16 @@
       "source": "qemutests/suites.py"
     },
     {
+      "id": "arch-irq-link-contract",
+      "layer": "harness",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_arch_irq_link_contract.py"
+    },
+    {
       "id": "arch10-capacity",
       "layer": "qemu_e2e",
       "subsystem": "general",
