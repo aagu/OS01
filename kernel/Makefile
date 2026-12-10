@@ -176,6 +176,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/arch_fb_write.c \
     driver/fb.c \
     driver/fb_state.c \
+    driver/vc_mbox_fb.c \
     driver/bga.c \
     driver/gfx.c \
     driver/input_ps2.c \

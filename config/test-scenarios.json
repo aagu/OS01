@@ -11617,6 +11617,30 @@
         "action": "unique",
         "reason": "only test covering architecture-neutral fb_backend_ops dynamic remap and rollback state transitions"
       }
+    },
+    {
+      "id": "display.fb.vc_mbox_fb",
+      "owner": "host",
+      "component": "display",
+      "behavior": "fb",
+      "trigger": "host runner invokes test_vc_mbox_fb.elf",
+      "assertions": [
+        "test_vc_mbox_fb passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_vc_mbox_fb"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_vc_mbox_fb.c",
+        "selector": "test_vc_mbox_fb",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "only test covering VideoCore Property Mailbox framebuffer protocol, validation, remap coordination, and rollback"
+      }
     }
   ]
 }

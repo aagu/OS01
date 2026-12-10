@@ -242,7 +242,7 @@ _test-aarch64-rp1-irq-host-run-mip:
 # clients, hooks, or all (default).  Unregistered/unknown cases abort
 # non-zero via the generated catch-all.  hooks is an explicit rule: it
 # also runs the python resolution-profile harness.
-$(eval $(call host_case_group,test-resolution-host,uapi state remap writers bga ioctl pty terminal clients hooks,rootfs,RES_CASE,,uapi:test-fb-uapi state:test-fb-state remap:test-fb-backend-remap writers:test-fb-writers bga:test-bga ioctl:test-fb-ioctl pty:test-pty-winsize terminal:test-terminal-display clients:test-clients))
+$(eval $(call host_case_group,test-resolution-host,uapi state remap vcmbox writers bga ioctl pty terminal clients hooks,rootfs,RES_CASE,,uapi:test-fb-uapi state:test-fb-state remap:test-fb-backend-remap vcmbox:test-vc-mbox-fb writers:test-fb-writers bga:test-bga ioctl:test-fb-ioctl pty:test-pty-winsize terminal:test-terminal-display clients:test-clients))
 
 .PHONY: _test-resolution-host-run-hooks
 _test-resolution-host-run-hooks:

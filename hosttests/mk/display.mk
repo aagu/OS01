@@ -491,3 +491,25 @@ $(TEST_BLD)/test_fb_backend_remap.elf: $(TEST_BLD)/test_fb_backend_remap.o \
 
 test-fb-backend-remap: $(TEST_BLD)/test_fb_backend_remap.elf
 	$<
+
+# Architecture-neutral VideoCore Property Mailbox framebuffer core test (RPi 5 HDMI Task 3)
+$(TEST_BLD)/vc_mbox_fb_production.o: $(TESTS_DIR)/kernel/driver/vc_mbox_fb.c \
+		$(TESTS_DIR)/kernel/include/driver/vc_mbox_fb.h \
+		$(TESTS_DIR)/kernel/include/driver/fb_backend.h \
+		$(TESTS_DIR)/kernel/include/driver/fb_state.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_vc_mbox_fb.o: $(TEST_CASES)/test_vc_mbox_fb.c \
+		$(TESTS_DIR)/kernel/include/driver/vc_mbox_fb.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
+
+$(TEST_BLD)/test_vc_mbox_fb.elf: $(TEST_BLD)/test_vc_mbox_fb.o \
+		$(TEST_BLD)/vc_mbox_fb_production.o \
+		$(TEST_BLD)/fb_state.o \
+		$(TEST_BLD)/fb_resolution_runtime.o
+	$(HOST_CC) -lpthread -Wl,--wrap=fb_install_backend_ops -o $@ $^
+
+test-vc-mbox-fb: $(TEST_BLD)/test_vc_mbox_fb.elf
+	$<
