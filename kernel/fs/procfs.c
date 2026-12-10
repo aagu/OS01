@@ -328,25 +328,16 @@ int procfs_generate_maps(int pid, char *buf, int bufsz)
 // The buffer sizes are small (< 1 KB) so this is cheap.
 
 extern size_t device_inspect_format(char *buf, size_t bufsz) __attribute__((weak));
-extern bool dtb_is_qemu_virt(void) __attribute__((weak));
+extern const char *arch_platform_name(void) __attribute__((weak));
 extern void get_random_bytes(void *buf, size_t len) __attribute__((weak));
 
 static int gen_platform(char *buf, int bufsz)
 {
     if (!buf || bufsz <= 0)
         return 0;
-#if defined(__aarch64__)
-#if defined(AARCH64_BOOT_BLOCK_BASE) && (AARCH64_BOOT_BLOCK_BASE >= 0x80000000ULL)
-    const char *plat = "dragon-q8b";
-#else
-    const char *plat = (dtb_is_qemu_virt && dtb_is_qemu_virt())
-                       ? "qemu-virt" : "rpi5";
-#endif
-#elif defined(__x86_64__)
-    const char *plat = "x86_64-uefi";
-#else
-    const char *plat = "unknown";
-#endif
+    const char *plat = arch_platform_name ? arch_platform_name() : "unknown";
+    if (!plat)
+        plat = "unknown";
     int n = snprintf(buf, (size_t)bufsz, "%s\n", plat);
     if (n < 0) return 0;
     if (n >= bufsz) return bufsz - 1;

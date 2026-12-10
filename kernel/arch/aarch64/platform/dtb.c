@@ -428,3 +428,12 @@ void dtb_init(const struct boot_context *handoff)
     kputx(platform.gicc_base);
     kputs("\n");
 }
+
+const char *arch_platform_name(void)
+{
+#if defined(AARCH64_BOOT_BLOCK_BASE) && (AARCH64_BOOT_BLOCK_BASE >= 0x80000000ULL)
+    return "dragon-q8b";
+#else
+    return dtb_is_qemu_virt() ? "qemu-virt" : "rpi5";
+#endif
+}

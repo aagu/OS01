@@ -1,6 +1,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 
 int64_t waitpid(int64_t pid, int *status, int options)
 {
@@ -15,4 +16,9 @@ int64_t waitpid(int64_t pid, int *status, int options)
     }
     return ret;
 #endif
+}
+
+pid_t wait(int *status)
+{
+    return (pid_t)waitpid(-1, status, 0);
 }

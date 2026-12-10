@@ -147,11 +147,11 @@ class UserBuildTest(unittest.TestCase):
         shutil.copy(ROOT / 'config/rootfs.mk', config / 'rootfs.mk')
         artifacts = self.root / 'artifacts'
         artifacts.mkdir()
-        # busybox.elf and dropbear.elf are the two artifacts image.mk requires
-        # outside USER_PROGRAMS (ROOTFS_MANIFEST_DEPS names both explicitly), and
+        # busybox.elf, dropbear.elf, and ospkg.elf are the artifacts image.mk requires
+        # outside USER_PROGRAMS (ROOTFS_MANIFEST_DEPS names them explicitly), and
         # config/rootfs.mk ships /etc/passwd from $(OS01_ROOT)/config/passwd — the
         # manifest recipe rejects a missing input, so the fixture mirrors both.
-        for name in ('hello', 'demo', 'busybox', 'dropbear'):
+        for name in ('hello', 'demo', 'busybox', 'dropbear', 'ospkg'):
             (artifacts / f'{name}.elf').write_bytes(b'fixture')
         for name in ('kernel.bin', 'inittab'):
             (self.root / name).write_bytes(b'fixture')

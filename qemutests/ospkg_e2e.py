@@ -89,6 +89,7 @@ def _build_pkg_tar_gz(
     buf = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+            reboot_req = 1 if pkg_type in ("kernel", "boot") else 0
             pkginfo_lines = [
                 "pkg_format=1",
                 f"name={name}",
@@ -96,9 +97,9 @@ def _build_pkg_tar_gz(
                 f"arch={arch}",
                 f"platform={platform}",
                 f"type={pkg_type}",
+                f"reboot_required={reboot_req}",
+                f"deps={deps if deps else '-'}",
             ]
-            if deps and deps != "-":
-                pkginfo_lines.append(f"deps={deps}")
             pkginfo_bytes = ("\n".join(pkginfo_lines) + "\n").encode("utf-8")
 
             ti = tarfile.TarInfo("PKGINFO")

@@ -1,6 +1,8 @@
 #ifndef _SYS_WAIT_H
 #define _SYS_WAIT_H
 
+#include <sys/types.h>
+
 #define WNOHANG    1
 #define WUNTRACED  4
 
@@ -12,5 +14,8 @@
 #define WSTOPSIG(s)     (((s) >> 8) & 0xff)
 #define WIFCONTINUED(s) (0)
 #define WCOREDUMP(s)   ((s) & 0x80)
+
+pid_t wait(int *status);
+int64_t waitpid(int64_t pid, int *status, int options);
 
 #endif

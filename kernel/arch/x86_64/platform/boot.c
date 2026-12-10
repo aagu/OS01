@@ -323,3 +323,8 @@ static int x86_usb_host_register(void)
 }
 SUBSYS_INITCALL(x86_usb_host_register);
 
+const char *arch_platform_name(void)
+{
+    return "x86_64-uefi";
+}
+
