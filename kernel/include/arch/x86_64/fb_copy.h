@@ -1,8 +1,9 @@
 #ifndef _ARCH_X86_64_FB_COPY_H
 #define _ARCH_X86_64_FB_COPY_H
 
-// kernel/include/arch/x86_64/fb_copy.h — the x86_64 strong override of
-// the arch-neutral framebuffer copy facade (kernel/include/arch/fb_copy.h).
+// kernel/include/arch/x86_64/fb_copy.h — the x86_64 implementation of
+// the arch-neutral framebuffer copy facade (kernel/include/arch/fb_copy.h),
+// linked by kernel/arch/x86_64/driver/fb_copy.c.
 //
 // The x86 wide write: a sequential 32-bit store loop instead of a byte
 // copy.  On real hardware the byte copy of a full frame costs ~550 ms,

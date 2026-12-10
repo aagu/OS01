@@ -78,7 +78,7 @@
 * `rtc.c` - 实时时钟驱动
 * `thermal.c` - 架构中立 thermal 缓存与弱默认 hook（硬件采样后端位于 `arch/<arch>/cpu/thermal.c`）
 * x86 专属硬件驱动（`serial.c`、`pit.c`、`virtio-net.c`、`e1000.c`、`i8042.c`、`ps2_kbd.c`、`ps2_mouse.c`）位于 `arch/x86_64/driver/`
-* `fb.c` / `fb_state.c` / `fb_test.c` / `arch_fb_write.c` / `bga.c` - 帧缓冲、显示所有权协调器、架构中立宽写 facade 与 Bochs DISPI 模式状态机（中立模式引擎在 `bga.c`，x86 I/O 端口后端在 `arch/x86_64/driver/bga.c`）
+* `fb.c` / `fb_state.c` / `fb_test.c` / `bga.c` - 帧缓冲、显示所有权协调器（含统一写入视图 `fb_write_begin/end`）与 Bochs DISPI 模式状态机（中立模式引擎在 `bga.c`，x86 I/O 端口后端在 `arch/x86_64/driver/bga.c`；`fb_copy_rgb32()` 的强实现按架构位于 `arch/<arch>/driver/fb_copy.c`）
 * `gfx0` — 见 `driver/gfx.c`（架构中立）
 * `usb_devfs.c` - USB devfs 属性发布
 * `usb_msc.c` / `usb_msc_bot.c` - USB 大容量存储（SCSI 命令集 + BOT 分帧）

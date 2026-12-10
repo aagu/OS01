@@ -11721,6 +11721,34 @@
         "action": "unique",
         "reason": "Dedicated host transaction and crash-recovery lifecycle test for ospkg"
       }
+    },
+    {
+      "id": "display.fb.write_no_lease",
+      "owner": "host",
+      "component": "display",
+      "behavior": "fb",
+      "trigger": "host runner invokes test_fb_write_no_lease.elf",
+      "assertions": [
+        "the capability 0 write view draws straight from Pos with no snapshot and no lease",
+        "a missing mapping, a zero width and a negative height are refused with -ENODEV and leave an invalid view",
+        "the production aarch64 fb_copy_rgb32 copies exactly the requested bytes and leaves the adjacent sentinels untouched"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_fb_write_no_lease",
+        "the capability 0 build still takes a writer lease or publishes a snapshot",
+        "the aarch64 copy writes outside the requested range"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fb_write_no_lease.c",
+        "selector": "test_fb_write_no_lease",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Only host test that links the write view compiled with OS01_HAS_FB_WRITER_LEASE=0 together with the production aarch64 copy TU"
+      }
     }
   ]
 }

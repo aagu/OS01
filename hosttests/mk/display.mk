@@ -315,6 +315,36 @@ $(TEST_BLD)/fb_map.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/fb_map.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
 
+# ── The capability-0 write view (ABS-D3 Task 2) ────────────────────
+# test_fb_write_no_lease carries an @os01-test manifest with
+# `link: fb-write-no-lease`, so its own object / ELF rules are GENERATED
+# (mk/generated/test-link-rules.mk); only the link group and the two
+# production objects it needs are declared here.
+#
+# fb_state.c is compiled a SECOND time with OS01_HAS_FB_WRITER_LEASE=0 so
+# the view under test is the real production TU in its no-lease
+# configuration.  fb_resolution_runtime.o is REUSED as-is: it contains no
+# OS01_HAS_FB_WRITER_LEASE reference at all, so the capability flag cannot
+# change a single byte of it.  The aarch64 copy is the production
+# kernel/arch/aarch64/driver/fb_copy.c, host-compiled — the same source
+# the aarch64 kernel links.
+LINK_CFLAGS_fb-write-no-lease = $(FB_STATE_HOST_CFLAGS) -DOS01_HAS_FB_WRITER_LEASE=0
+
+LINK_GROUP_fb-write-no-lease := $(TEST_BLD)/fb_state_no_lease.o \
+	$(TEST_BLD)/fb_resolution_runtime.o \
+	$(TEST_BLD)/fb_copy_aarch64_production.o
+
+$(TEST_BLD)/fb_state_no_lease.o: $(TESTS_DIR)/kernel/driver/fb_state.c \
+		$(TESTS_DIR)/kernel/include/driver/fb_state.h \
+		$(TESTS_DIR)/kernel/include/arch/features.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@
+
+$(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/fb_copy.c \
+		$(TESTS_DIR)/kernel/include/arch/fb_copy.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@
+
 $(TEST_BLD)/test_fb_state.o: $(TEST_CASES)/test_fb_state.c $(TEST_MOCK)/fb_mode_fixture.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@

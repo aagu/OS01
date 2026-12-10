@@ -199,6 +199,26 @@ class TestDriverModelBoundaryAudit(unittest.TestCase):
             """,
              "neutral_kernel_arch_ifdef", "kernel/driver/foo.c",
              "arch #ifdef in arch-neutral kernel/driver/foo.c"),
+            # The framebuffer writer lease in kernel/core/printk.c is gated
+            # by the OS01_HAS_FB_WRITER_LEASE capability, never by a bare
+            # architecture condition: a restored #ifdef __x86_64__ or
+            # #if defined(__aarch64__) there must be rejected again.
+            ("detects_printk_arch_ifdef_x86", "kernel/core/printk.c",
+             """
+                #ifdef __x86_64__
+                #define PRINTK_FB_WRITER_LEASE 1
+                #endif
+            """,
+             "neutral_kernel_arch_ifdef", "kernel/core/printk.c",
+             "arch #ifdef restored in kernel/core/printk.c"),
+            ("detects_printk_arch_ifdef_aarch64", "kernel/core/printk.c",
+             """
+                #if defined(__aarch64__)
+                #define PRINTK_FB_WRITER_LEASE 1
+                #endif
+            """,
+             "neutral_kernel_arch_ifdef", "kernel/core/printk.c",
+             "arch #if defined(__aarch64__) restored in kernel/core/printk.c"),
         ]
         for name, rel, content, rule, offender, hint in cases:
             with self.subTest(case=name):

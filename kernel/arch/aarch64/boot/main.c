@@ -21,7 +21,7 @@
 #include <arch/aarch64/boot_ext.h>
 #include <log/log.h>      /* for log_err/log_info macros */
 #include <core/printk.h>  /* for serial_printk (selftest markers) */
-#include <arch/fb_write.h>            /* ARCH_NAME (via <arch/identity.h>) */
+#include <arch/identity.h>            /* ARCH_NAME */
 #include <driver/logo.h>              /* boot_logo_show */
 #include <driver/fb.h>                /* fb_ops */
 #include <driver/fb_state.h>          /* fb_bootstrap_state, fb_publish_initial_mapping */

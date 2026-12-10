@@ -192,6 +192,12 @@ $(TEST_BLD)/test_fat32_atomic_rename.o: $(TEST_CASES)/test_fat32_atomic_rename.c
 $(TEST_BLD)/test_fat32_atomic_rename.elf: $(TEST_BLD)/test_fat32_atomic_rename.o $(LINK_GROUP_fat32-atomic-rename)
 	$(HOST_CC) $(LINK_LDFLAGS_fat32-atomic-rename) -o $@ $^
 
+$(TEST_BLD)/test_fb_write_no_lease.o: $(TEST_CASES)/test_fb_write_no_lease.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-write-no-lease)),$(LINK_CFLAGS_fb-write-no-lease),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fb_write_no_lease.elf: $(TEST_BLD)/test_fb_write_no_lease.o $(LINK_GROUP_fb-write-no-lease)
+	$(HOST_CC) $(LINK_LDFLAGS_fb-write-no-lease) -o $@ $^
+
 $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_ISOLATION_FORK=1 $(FRAMEWORK_INC) -c $< -o $@

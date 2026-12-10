@@ -1,5 +1,6 @@
 #include <driver/logo.h>
-#include <arch/fb_write.h>
+#include <driver/fb_state.h>   /* struct fb_write_view, fb_write_begin/end */
+#include <arch/identity.h>    /* ARCH_BOOT_LOGO_LABEL */
 #include <core/printk.h>
 #include <driver/font.h>
 
@@ -103,7 +104,7 @@ int boot_logo_show(void)
     struct fb_write_view view = {0};
     uint64_t flags = spin_lock_irqsave(&Pos.lock);
 
-    int rc = arch_fb_write_begin(&view);
+    int rc = fb_write_begin(&view);
     if (rc < 0) {
         spin_unlock_irqrestore(&Pos.lock, flags);
         return rc;
@@ -111,7 +112,7 @@ int boot_logo_show(void)
 
     logo_draw(&view, ARCH_BOOT_LOGO_LABEL);
 
-    arch_fb_write_end(&view);
+    fb_write_end(&view);
     spin_unlock_irqrestore(&Pos.lock, flags);
     return 0;
 }

@@ -173,7 +173,6 @@ NEUTRAL_KERNEL_C_SOURCES := \
     core/main.c \
     core/smp.c \
     driver/logo.c \
-    driver/arch_fb_write.c \
     driver/fb.c \
     driver/fb_state.c \
     driver/vc_mbox_fb.c \

@@ -3463,6 +3463,19 @@
       }
     },
     {
+      "id": "test_fb_write_no_lease",
+      "layer": "host",
+      "subsystem": "display",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "display.fb.write_no_lease"
+      ],
+      "link": "fb-write-no-lease",
+      "source": "hosttests/cases/test_fb_write_no_lease.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_fb_writers",
       "layer": "host",

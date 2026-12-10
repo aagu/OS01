@@ -23,6 +23,51 @@ void fb_publish_initial_mapping(uint32_t *addr, uint64_t mapped_size);
 int  fb_snapshot_read(fb_snapshot_t *out); /* 短锁，writer可用，不取mutex */
 int  fb_writer_begin(fb_lease_t *lease, uint64_t expected_generation);
 void fb_writer_end(fb_lease_t *lease); /* held=false为no-op */
+
+/* -- The unified framebuffer write view ---------------------------
+ * ONE implementation, in this coordinator: with OS01_HAS_FB_WRITER_LEASE
+ * the view is a display-coordinator writer lease; without it the view is
+ * a direct draw into the live Pos mapping.  Every architecture links the
+ * same strong fb_write_begin/fb_write_end -- there is no arch facade and
+ * no weak default any more.
+ *
+ * The view OWNS the lease storage, so every pointer in it stays valid
+ * until the matching end() call:
+ *
+ *   1. the view is caller-owned and MUST outlive begin -> draw -> end;
+ *   2. begin() and end() are strictly paired, in the same scope, never
+ *      nested, and end() on an unheld view is a no-op;
+ *   3. the caller serialises the whole interval (the boot logo holds
+ *      Pos.lock across it), so neither function takes Pos.lock itself;
+ *   4. the view is INVALID unless begin() returned 0: begin() clears the
+ *      observable fields first, and every failure -- and end() -- leaves
+ *      snap/addr/xres/yres cleared and lease.held == false.
+ *
+ * snap is NOT a portable "the view is live" flag: it is NULL in a
+ * capability-0 build even during a SUCCESSFUL begin(). */
+struct fb_write_view {
+    fb_lease_t lease;
+
+    /* NULL when this build has no writer-lease capability. */
+    const struct fb_snapshot *snap;
+
+    /* Framebuffer base and geometry to draw into. */
+    uint32_t *addr;
+    uint32_t xres;
+    uint32_t yres;
+};
+
+/* Acquire exclusive framebuffer write access.  Returns 0 on success and
+ * negative on failure: -EINVAL for a NULL view, otherwise the
+ * coordinator's errno (-EAGAIN not ready / transitioning, -EIO backend
+ * failed, -EBUSY an owner holds the display) or -ENODEV when there is
+ * no usable geometry. */
+int  fb_write_begin(struct fb_write_view *view);
+
+/* Release what begin() acquired and invalidate the view.  Safe after a
+ * failed begin() and with a NULL view. */
+void fb_write_end(struct fb_write_view *view);
+
 int  fb_transition_begin(bool boot_probe); /* boot无等待；runtime有界排空 */
 void fb_transition_end(void); /* 故障状态不重新开放 */
 void fb_mark_failed(void);

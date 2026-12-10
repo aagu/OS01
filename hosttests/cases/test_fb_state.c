@@ -153,23 +153,32 @@ typedef struct {
 static void *drain_writer_thread(void *arg)
 {
     drain_worker_arg_t *w = (drain_worker_arg_t *)arg;
-    fb_lease_t lease = {0};
+    struct fb_write_view view = {0};
 
-    int rc = fb_writer_begin(&lease, 0);
+    /* The caller serialises begin -> draw -> end with Pos.lock, exactly
+     * like kernel/driver/logo.c.  The drain itself only needs the display
+     * state lock, so the main thread never contends for Pos.lock. */
+    uint64_t flags = spin_lock_irqsave(&Pos.lock);
+    int rc = fb_write_begin(&view);
     w->worker_rc = rc;
     if (rc != 0) {
+        /* Still reach the barrier: the main thread must be able to report
+         * the error and join instead of hanging. */
+        spin_unlock_irqrestore(&Pos.lock, flags);
+        pthread_barrier_wait(w->barrier_start);
         return NULL;
     }
 
-    /* Wait at barrier: writer holds lease */
+    /* Wait at barrier: writer holds the view */
     pthread_barrier_wait(w->barrier_start);
 
-    /* Hold the lease until the transition is *inside* its drain.  Probing
-     * fb_writer_begin() is how we detect that: while a transition is in
-     * progress it returns -EAGAIN without taking a lease.  Releasing only
-     * after that point guarantees fb_transition_begin() observed
-     * active_writers > 0 at entry and took the positive drain-wait path
-     * (wait, then succeed) instead of finding the writer already gone. */
+    /* Hold the view until the transition is *inside* its drain.  Probing
+     * the LOW-LEVEL fb_writer_begin() is how we detect that: while a
+     * transition is in progress it returns -EAGAIN without taking a
+     * lease.  Releasing only after that point guarantees
+     * fb_transition_begin() observed active_writers > 0 at entry and took
+     * the positive drain-wait path (wait, then succeed) instead of
+     * finding the writer already gone. */
     for (int spins = 0; spins < 5000; spins++) {
         fb_lease_t probe = {0};
         int prc = fb_writer_begin(&probe, 0);
@@ -183,7 +192,8 @@ static void *drain_writer_thread(void *arg)
         usleep(1000);
     }
 
-    fb_writer_end(&lease);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
     return NULL;
 }
 
@@ -214,10 +224,11 @@ TEST_FUNC(test_transition_drains_frame)
     pthread_barrier_wait(&b_start);
     CHECK_EQ(0, w_arg.worker_rc);
 
-    /* The lease is still held here: the worker only releases it once it
-     * observes the in-progress drain.  Assert active_writers > 0 at entry so
-     * the positive drain-wait path below is genuinely exercised. */
-    CHECK_TRUE(fb_active_writers_count() > 0);
+    /* The view is still held here: the worker only releases it once it
+     * observes the in-progress drain.  Assert the active count is exactly
+     * one at entry so the positive drain-wait path below is genuinely
+     * exercised. */
+    CHECK_EQ(1, (int)fb_active_writers_count());
 
     int rc = fb_transition_begin(false);
     CHECK_EQ(0, rc);
@@ -726,8 +737,263 @@ TEST_FUNC(test_fb_publish_precedes_early_alias_revoke)
     fb_writer_end(&lease);
 }
 
+/* ═══════════════════════════════════════════════════════════════════
+ * The unified framebuffer write view (ABS-D3 Task 2).
+ *
+ * The caller serialises begin -> draw -> end with Pos.lock, exactly like
+ * kernel/driver/logo.c.  State operations that take Pos.lock themselves
+ * (fb_owner_acquire / fb_owner_release / fb_mark_failed) are called
+ * OUTSIDE that lock.
+ * ═══════════════════════════════════════════════════════════════════ */
+static uint32_t g_view_fb_pos[64];      /* what Pos publishes */
+static uint32_t g_view_fb_snapshot[64]; /* what the coordinator publishes */
+
+/* Make the view observably LIVE before a call that must refuse it, so a
+ * refusal that forgets to invalidate the view cannot pass unnoticed. */
+static void view_prefill(struct fb_write_view *view)
+{
+    memset(view, 0, sizeof(*view));
+    view->snap = &view->lease.snapshot;
+    view->addr = g_view_fb_pos;
+    view->xres = 123;
+    view->yres = 456;
+    view->lease.held = true;
+}
+
+static void check_view_invalid(const struct fb_write_view *view)
+{
+    CHECK_PTR_EQ(NULL, view->snap);
+    CHECK_PTR_EQ(NULL, view->addr);
+    CHECK_EQ(0, view->xres);
+    CHECK_EQ(0, view->yres);
+    CHECK_TRUE(!view->lease.held);
+    CHECK_EQ(0, (int)fb_active_writers_count());
+}
+
+/* ── Admission: who gets a view, and what a refusal leaves behind ── */
+TEST_FUNC(test_fb_write_view_admission)
+{
+    struct fb_write_view view;
+    struct fb_info info = make_default_info();
+    static int owner_cookie;
+    int rc;
+
+    /* Pos stays published and positive for EVERY rejection below: a
+     * direct-draw fallback would succeed instead of being refused. */
+    uint32_t *saved_addr = Pos.FB_addr;
+    uint64_t  saved_len  = Pos.FB_length;
+    int32_t   saved_x    = Pos.XResolution;
+    int32_t   saved_y    = Pos.YResolution;
+
+    spin_init(&Pos.lock);
+    Pos.FB_addr = g_view_fb_pos;
+    Pos.FB_length = sizeof(g_view_fb_pos);
+    Pos.XResolution = 800;
+    Pos.YResolution = 600;
+
+    /* 1. Before any bootstrap: the coordinator is not initialised. */
+    view_prefill(&view);
+    uint64_t flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-EAGAIN, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+
+    /* 2. Bootstrapped, but no mapping published yet. */
+    fb_bootstrap_state(0xe0000000ULL, sizeof(g_view_fb_snapshot), &info);
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-EAGAIN, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+
+    /* 3. Mapping published, transition in flight. */
+    fb_publish_initial_mapping(g_view_fb_snapshot, sizeof(g_view_fb_snapshot));
+    CHECK_EQ(0, fb_transition_begin(false));
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-EAGAIN, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    fb_transition_end();
+
+    /* 4. A published mapping with NO modeset backend still gets a lease. */
+    CHECK_TRUE(!fb_has_backend());
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(0, rc);
+    CHECK_PTR_EQ(g_view_fb_snapshot, view.addr);   /* the SNAPSHOT address */
+    CHECK_TRUE(view.addr != Pos.FB_addr);          /* never the direct Pos */
+    CHECK_PTR_EQ(&view.lease.snapshot, view.snap);
+    CHECK_TRUE(view.lease.held);
+    CHECK_EQ(1, (int)fb_active_writers_count());
+    CHECK_EQ(info.width, view.xres);
+    CHECK_EQ(info.height, view.yres);
+
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_PTR_EQ(NULL, view.snap);
+    CHECK_PTR_EQ(NULL, view.addr);
+    CHECK_EQ(0, view.xres);
+    CHECK_EQ(0, view.yres);
+    CHECK_TRUE(!view.lease.held);
+    CHECK_EQ(0, (int)fb_active_writers_count());
+
+    /* 5. An owner holds the display. */
+    CHECK_EQ(0, fb_owner_acquire(&owner_cookie, 0));
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-EBUSY, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(0, fb_owner_release(&owner_cookie));
+
+    /* 6. The backend failed. */
+    fb_mark_failed();
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-EIO, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+
+    Pos.FB_addr = saved_addr;
+    Pos.FB_length = saved_len;
+    Pos.XResolution = saved_x;
+    Pos.YResolution = saved_y;
+}
+
+/* ── Geometry fallback per axis, invalid geometry, and the drain ── */
+TEST_FUNC(test_fb_write_view_geometry_and_drain)
+{
+    struct fb_write_view view;
+    struct fb_info info = make_default_info();
+    int rc;
+
+    uint32_t *saved_addr = Pos.FB_addr;
+    uint64_t  saved_len  = Pos.FB_length;
+    int32_t   saved_x    = Pos.XResolution;
+    int32_t   saved_y    = Pos.YResolution;
+
+    spin_init(&Pos.lock);
+    Pos.FB_addr = g_view_fb_pos;
+    Pos.FB_length = sizeof(g_view_fb_pos);
+    Pos.XResolution = 800;
+    Pos.YResolution = 600;
+
+    /* 1. Snapshot 640x0 + Pos 800x600 -> 640x600. */
+    info.width = 640;
+    info.height = 0;
+    fb_bootstrap_state(0xe0000000ULL, sizeof(g_view_fb_snapshot), &info);
+    fb_publish_initial_mapping(g_view_fb_snapshot, sizeof(g_view_fb_snapshot));
+
+    view_prefill(&view);
+    uint64_t flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(0, rc);
+    CHECK_EQ(640, view.xres);
+    CHECK_EQ(600, view.yres);
+    CHECK_PTR_EQ(g_view_fb_snapshot, view.addr);
+
+    /* A live writer blocks the boot-probe transition ... */
+    CHECK_EQ(-EBUSY, fb_transition_begin(true));
+    /* ... and once the view is released the same call succeeds. */
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    check_view_invalid(&view);
+    CHECK_EQ(0, fb_transition_begin(true));
+    fb_transition_end();
+
+    /* 2. Snapshot 0x480 + Pos 800x600 -> 800x480. */
+    info.width = 0;
+    info.height = 480;
+    fb_bootstrap_state(0xe0000000ULL, sizeof(g_view_fb_snapshot), &info);
+    fb_publish_initial_mapping(g_view_fb_snapshot, sizeof(g_view_fb_snapshot));
+
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(0, rc);
+    CHECK_EQ(800, view.xres);
+    CHECK_EQ(480, view.yres);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    check_view_invalid(&view);
+
+    /* 3. The missing axis is NEGATIVE in Pos: no fallback at all, the
+     * lease must be released and the view invalidated. */
+    info.width = 640;
+    info.height = 0;
+    fb_bootstrap_state(0xe0000000ULL, sizeof(g_view_fb_snapshot), &info);
+    fb_publish_initial_mapping(g_view_fb_snapshot, sizeof(g_view_fb_snapshot));
+    Pos.YResolution = -1;
+
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-ENODEV, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+
+    info.width = 0;
+    info.height = 480;
+    fb_bootstrap_state(0xe0000000ULL, sizeof(g_view_fb_snapshot), &info);
+    fb_publish_initial_mapping(g_view_fb_snapshot, sizeof(g_view_fb_snapshot));
+    Pos.XResolution = -1;
+    Pos.YResolution = 600;
+
+    view_prefill(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    rc = fb_write_begin(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+    CHECK_EQ(-ENODEV, rc);
+    check_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
+    fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
+
+    /* 4. NULL is rejected, and end(NULL) is a no-op. */
+    CHECK_EQ(-EINVAL, fb_write_begin(NULL));
+    fb_write_end(NULL);
+
+    Pos.FB_addr = saved_addr;
+    Pos.FB_length = saved_len;
+    Pos.XResolution = saved_x;
+    Pos.YResolution = saved_y;
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_headless_before_bootstrap),
+    TEST_ENTRY(test_fb_write_view_admission),
+    TEST_ENTRY(test_fb_write_view_geometry_and_drain),
     TEST_ENTRY(test_bootstrap_before_first_writer),
     TEST_ENTRY(test_transition_drains_frame),
     TEST_ENTRY(test_drain_timeout),

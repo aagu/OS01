@@ -4,14 +4,15 @@
 // kernel/include/arch/fb_copy.h — the ARCH-NEUTRAL framebuffer copy
 // facade and the VISIBLE-row geometry helpers.
 //
-// The facade follows the same weak-default / strong-override shape as
-// kernel/include/arch/fb_write.h:
+// The implementation is selected by ARCHITECTURE: every kernel links
+// exactly ONE strong fb_copy_rgb32(), so a missing implementation is a
+// link error instead of a silent weak default.
 //
-//   kernel/driver/arch_fb_write.c        weak default  (every arch)
-//   kernel/arch/x86_64/driver/fb_copy.c   strong override (x86_64)
+//   kernel/arch/x86_64/driver/fb_copy.c    wide 32-bit sequential store
+//   kernel/arch/aarch64/driver/fb_copy.c   plain byte copy
 //
-// The x86 override is the wide 32-bit sequential store; every other
-// architecture keeps the conservative byte copy.
+// The x86 implementation is the wide 32-bit sequential store; aarch64
+// keeps the conservative byte copy.
 //
 // The geometry helpers are pure address arithmetic: they compute WHERE
 // a visible pixel row lives in a framebuffer whose real byte pitch may

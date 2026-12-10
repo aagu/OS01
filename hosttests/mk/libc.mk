@@ -169,6 +169,8 @@ $(TEST_BLD)/test_aarch64_color_printk_abi.o: $(TEST_CASES)/test_aarch64_color_pr
 
 $(TEST_BLD)/printk_production.o: \
 		$(TESTS_DIR)/kernel/core/printk.c \
+		$(TESTS_DIR)/kernel/include/arch/features.h \
+		$(TESTS_DIR)/hosttests/mk/libc.mk \
 		$(TESTS_DIR)/kernel/include/core/printk.h \
 		$(TESTS_DIR)/shared/include/core/bootinfo.h \
 		$(TESTS_DIR)/kernel/include/driver/serial.h \
@@ -176,7 +178,45 @@ $(TEST_BLD)/printk_production.o: \
 		$(TESTS_DIR)/kernel/include/driver/font.h \
 		$(TEST_MOCK)/aarch64_color_printk/driver/serial.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PRINTK_ABI_HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(PRINTK_ABI_HOST_CFLAGS) -DOS01_HAS_FB_WRITER_LEASE=1 -c $< -o $@
+
+# The same production source compiled with the writer-lease capability
+# OFF.  It is never linked into a test binary: it exists so the gate
+# below can prove that the lease really is capability-gated in the SAME
+# host architecture, and not behind a bare __x86_64__ condition.
+$(TEST_BLD)/printk_no_lease_production.o: \
+		$(TESTS_DIR)/kernel/core/printk.c \
+		$(TESTS_DIR)/kernel/include/arch/features.h \
+		$(TESTS_DIR)/hosttests/mk/libc.mk \
+		$(TESTS_DIR)/kernel/include/core/printk.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h \
+		$(TESTS_DIR)/kernel/include/driver/serial.h \
+		$(TESTS_DIR)/kernel/include/driver/fb_state.h \
+		$(TESTS_DIR)/kernel/include/driver/font.h \
+		$(TEST_MOCK)/aarch64_color_printk/driver/serial.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PRINTK_ABI_HOST_CFLAGS) -DOS01_HAS_FB_WRITER_LEASE=0 -c $< -o $@
+
+# The capability gate: fb_writer_begin / fb_writer_end must be undefined
+# references of the capability-1 object ONLY.  The first column of
+# `nm -u -P` names the undefined symbols; a read that fails fails the
+# check instead of silently reporting "not found".
+.PHONY: check-printk-fb-writer-lease-capability
+check-printk-fb-writer-lease-capability: $(TEST_BLD)/printk_production.o \
+		$(TEST_BLD)/printk_no_lease_production.o
+	@for sym in fb_writer_begin fb_writer_end; do \
+	  on=$$($(NM_TOOL) -u -P $(TEST_BLD)/printk_production.o) || { \
+	    echo "ERROR: nm failed on printk_production.o" >&2; exit 1; }; \
+	  off=$$($(NM_TOOL) -u -P $(TEST_BLD)/printk_no_lease_production.o) || { \
+	    echo "ERROR: nm failed on printk_no_lease_production.o" >&2; exit 1; }; \
+	  if ! printf '%s\n' "$$on" | awk -v s="$$sym" '$$1 == s { f = 1 } END { exit (f ? 0 : 1) }'; then \
+	    echo "ERROR: the capability 1 object must reference $$sym" >&2; exit 1; \
+	  fi; \
+	  if printf '%s\n' "$$off" | awk -v s="$$sym" '$$1 == s { f = 1 } END { exit (f ? 0 : 1) }'; then \
+	    echo "ERROR: the capability 0 object must NOT reference $$sym" >&2; exit 1; \
+	  fi; \
+	done; \
+	echo "printk capability gate: fb_writer_begin/fb_writer_end only in the capability 1 object"
 
 $(TEST_BLD)/printk_capture.o: $(TEST_MOCK)/aarch64_color_printk/printk_capture.c \
 		$(TEST_MOCK)/aarch64_color_printk/driver/serial.h
@@ -187,7 +227,8 @@ $(TEST_BLD)/printk_capture.o: $(TEST_MOCK)/aarch64_color_printk/printk_capture.c
 $(TEST_BLD)/test_aarch64_color_printk_abi.elf: \
 		$(TEST_BLD)/test_aarch64_color_printk_abi.o \
 		$(TEST_BLD)/printk_production.o \
-		$(TEST_BLD)/printk_capture.o
+		$(TEST_BLD)/printk_capture.o \
+		| check-printk-fb-writer-lease-capability
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-aarch64-color-printk-abi

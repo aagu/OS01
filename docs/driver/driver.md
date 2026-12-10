@@ -649,16 +649,17 @@ QEMU 可通过 `qemutests/run_test.py --disk <诊断镜像的副本> gfx-present
 真机是 1024×768、32 bpp、**pitch 4096**（每帧 3 MiB）：字节步幅比
 `width*4` 大。历史实现用 `xres * 像素下标` 计算偏移，在这种面板上是错的。
 
-* **分层**：`kernel/include/arch/fb_copy.h` 是**架构中立 facade**，
-  声明 `fb_copy_rgb32()` 并提供可见行几何帮助函数；弱默认在
-  `kernel/driver/arch_fb_write.c`（逐字节拷贝），x86_64 强覆盖在
-  `kernel/arch/x86_64/driver/fb_copy.c`（32 位顺序写，
-  `kernel/include/arch/x86_64/fb_copy.h`）。
-  架构中立的 `kernel/driver/fb.c` 与 `kernel/core/printk.c` **只依赖 facade**，
+* **分层**：`kernel/include/arch/fb_copy.h` 是**架构中立接口**，
+  声明 `fb_copy_rgb32()` 并提供可见行几何帮助函数；实现按架构强链接，
+  每个内核只链接自己的一份：`kernel/arch/x86_64/driver/fb_copy.c`
+  （32 位顺序写，`kernel/include/arch/x86_64/fb_copy.h`）与
+  `kernel/arch/aarch64/driver/fb_copy.c`（逐字节拷贝）。缺实现即链接失败，
+  不再有弱默认。
+  架构中立的 `kernel/driver/fb.c` 与 `kernel/core/printk.c` **只依赖该接口**，
   不引用任何 `arch/x86_64/` 头。
-* **宽写**：`fb_copy_rgb32()` 在地址与长度都 4 字节对齐时用
-  `volatile uint32_t` 顺序写，否则退回字节拷贝。真实硬件上整帧
-  ~550 ms → ~9 ms。它不是通用 `memcpy` 替代，也不引入内核 SIMD。
+* **宽写**：x86_64 的 `fb_copy_rgb32()` 在地址与长度都 4 字节对齐时用
+  `volatile uint32_t` 顺序写，否则退回字节拷贝；aarch64 保持逐字节拷贝。
+  真实硬件上整帧 ~550 ms → ~9 ms。它不是通用 `memcpy` 替代，也不引入内核 SIMD。
 * **可见行几何**：`printk_fb_view_t` 描述 `fb / width / height / stride /
   fb_bytes`。所有偏移都从 `stride` 推导；行尾 padding **永不写入**。
   映射范围装不下整行时**整帧拒绝**（不写半个画面）；视图高度会按映射

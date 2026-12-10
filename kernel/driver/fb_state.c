@@ -6,6 +6,7 @@
  */
 
 #include <driver/fb_state.h>
+#include <arch/features.h>
 #include <driver/fb_cache.h>
 #include <driver/fb.h>
 #include <driver/bga.h>
@@ -393,6 +394,91 @@ void fb_writer_end(fb_lease_t *lease)
         g_active_writers--;
     }
     spin_unlock_irqrestore(&display_state_lock, flags);
+}
+
+/* -- The unified framebuffer write view ---------------------------
+ * The single implementation of the write view: with the writer-lease
+ * capability the view is a coordinator lease, without it a direct draw
+ * into the live Pos mapping.  Neither function takes Pos.lock: the
+ * caller serialises begin -> draw -> end (see <driver/fb_state.h>). */
+
+int fb_write_begin(struct fb_write_view *view)
+{
+    if (!view) {
+        return -EINVAL;
+    }
+
+    /* The view is INVALID unless begin() returns 0: clear it first, so a
+     * failure can never leave a stale framebuffer base behind. */
+    view->snap = NULL;
+    view->addr = NULL;
+    view->xres = 0;
+    view->yres = 0;
+    view->lease.held = false;
+
+#if OS01_HAS_FB_WRITER_LEASE
+    int rc = fb_writer_begin(&view->lease, 0);
+    if (rc < 0) {
+        return rc;
+    }
+
+    view->snap = &view->lease.snapshot;
+    view->addr = view->lease.snapshot.addr;
+    view->xres = view->lease.snapshot.state.info.width;
+    view->yres = view->lease.snapshot.state.info.height;
+
+    /* Fall back to the live Pos geometry when the coordinator has no
+     * published mode info yet.  Pos.XResolution/YResolution are signed:
+     * a negative value must not be cast into a huge unsigned resolution. */
+    if (!view->xres && Pos.XResolution > 0) {
+        view->xres = (uint32_t)Pos.XResolution;
+    }
+    if (!view->yres && Pos.YResolution > 0) {
+        view->yres = (uint32_t)Pos.YResolution;
+    }
+
+    if (!view->addr || view->xres == 0 || view->yres == 0) {
+        /* One release-and-invalidate path for the whole view. */
+        fb_write_end(view);
+        return -ENODEV;
+    }
+
+    return 0;
+#else
+    /* No coordinator in this build: the Pos mirrors are the only
+     * description of the framebuffer, and there is no snapshot. */
+    if (!Pos.FB_addr || Pos.XResolution <= 0 || Pos.YResolution <= 0) {
+        return -ENODEV;
+    }
+
+    view->addr = Pos.FB_addr;
+    view->xres = (uint32_t)Pos.XResolution;
+    view->yres = (uint32_t)Pos.YResolution;
+
+    return 0;
+#endif
+}
+
+void fb_write_end(struct fb_write_view *view)
+{
+    if (!view) {
+        return;
+    }
+
+#if OS01_HAS_FB_WRITER_LEASE
+    fb_writer_end(&view->lease);
+#endif
+
+    /* The view is INVALID after end(): clear every observable field in
+     * BOTH configurations, so "the view is no longer live" is
+     * observable uniformly.  snap cannot serve as a portable live flag:
+     * it is NULL in a capability-0 build even during a SUCCESSFUL
+     * begin(). */
+    view->lease.held = false;
+    view->snap = NULL;
+    view->addr = NULL;
+    view->xres = 0;
+    view->yres = 0;
 }
 
 static bool fb_drain_wake_check(struct task_struct *waiter)
