@@ -1348,8 +1348,36 @@ int fat_rename(vfs_node_t *olddir, const char *oldname,
                 fat_unlock(fs);
                 return -EISDIR;
             }
-            fat32_mark_entry_deleted(fs, dst_lba, dst_off);
+            /* Atomic file-over-file overwrite: update dst dirent in-place with
+             * src's cluster/size/attr/timestamps first (single-sector write) so
+             * dst never vanishes on power loss, then orphan/reclaim old dst_cl,
+             * mark src deleted, and retarget any open src_obj. */
+            fat_file_object_t *src_obj = fat_find_linked_obj_locked(fs, src_lba, src_off);
+            FAT32_DIRENT new_ent = src_ent;
+            uint8_t new_83[11];
+            fat32_make_83_name(newname, new_83);
+            memcpy(new_ent.name, new_83, 11);
+            if (fat32_write_entry_at(fs, dst_lba, dst_off, &new_ent) != 0) {
+                fat_unlock(fs);
+                return -EIO;
+            }
             fat_orphan_or_reclaim_file_slot_locked(fs, olddir->mount, dst_lba, dst_off, dst_cl, &free_obj);
+            if (fat32_mark_entry_deleted(fs, src_lba, src_off) != 0) {
+                fat_unlock(fs);
+                if (free_obj) kfree(free_obj);
+                return -EIO;
+            }
+            if (src_obj) {
+                src_obj->parent_cluster = dst_dir_cl;
+                src_obj->dirent_lba     = dst_lba;
+                src_obj->dirent_offset  = dst_off;
+            }
+            fat_unlock(fs);
+            if (free_obj) {
+                kfree(free_obj);
+            }
+            debug_fs("FAT: rename '%s' → '%s' (in-place atomic replace) ok\n", oldname, newname);
+            return 0;
         }
     }
 

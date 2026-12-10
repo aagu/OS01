@@ -11641,6 +11641,31 @@
         "action": "unique",
         "reason": "only test covering VideoCore Property Mailbox framebuffer protocol, validation, remap coordination, and rollback"
       }
+    },
+    {
+      "id": "fs.fat32.atomic_rename",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "fat32_atomic_rename",
+      "trigger": "host runner invokes test_fat32_atomic_rename.elf",
+      "assertions": [
+        "FAT32 regular-file-over-regular-file rename overwrites destination dirent in place in a single sector write before deleting source dirent.",
+        "Destination entry never disappears during rename; open handles to replaced file keep reading old content until closed."
+      ],
+      "failure_modes": [
+        "Deleting destination dirent before creating/updating new dirent leaves a crash window with missing KERNEL.BIN or BOOTAA64.EFI."
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fat32_atomic_rename.c",
+        "selector": "test_fat32_atomic_rename",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Directly validates atomic single-sector dirent overwrite semantics in production kernel/fs/fat.c."
+      }
     }
   ]
 }

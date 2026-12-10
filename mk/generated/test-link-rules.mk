@@ -186,6 +186,12 @@ $(TEST_BLD)/test_ext2_bmap.o: $(TEST_CASES)/test_ext2_bmap.c
 $(TEST_BLD)/test_ext2_bmap.elf: $(TEST_BLD)/test_ext2_bmap.o $(LINK_GROUP_fs-prod)
 	$(HOST_CC) $(LINK_LDFLAGS_fs-prod) -o $@ $^
 
+$(TEST_BLD)/test_fat32_atomic_rename.o: $(TEST_CASES)/test_fat32_atomic_rename.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fat32-atomic-rename)),$(LINK_CFLAGS_fat32-atomic-rename),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fat32_atomic_rename.elf: $(TEST_BLD)/test_fat32_atomic_rename.o $(LINK_GROUP_fat32-atomic-rename)
+	$(HOST_CC) $(LINK_LDFLAGS_fat32-atomic-rename) -o $@ $^
+
 $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_ISOLATION_FORK=1 $(FRAMEWORK_INC) -c $< -o $@

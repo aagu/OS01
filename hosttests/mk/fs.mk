@@ -819,3 +819,17 @@ LINK_GROUP_gpt-bootdev := $(TEST_BLD)/gpt_bootdev_production.o \
 .PHONY: test-gpt-bootdev
 test-gpt-bootdev: $(TEST_BLD)/test_gpt_bootdev.elf
 	$<
+
+# FAT32 atomic file-over-file rename (ospkg Phase 0)
+LINK_CFLAGS_fat32-atomic-rename = $(VFS_HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC)
+LINK_GROUP_fat32-atomic-rename := \
+		$(TEST_BLD)/vfs_production.o \
+		$(TEST_BLD)/dcache_production.o \
+		$(TEST_BLD)/ext2_production.o \
+		$(TEST_BLD)/fat_production.o \
+		$(TEST_BLD)/tmpfs_production.o \
+		$(TEST_BLD)/devfs_vfs_production.o \
+		$(TEST_BLD)/serial_sink_stub.o \
+		$(TEST_BLD)/rwlock.o \
+		$(LIBC_OBJS) $(MOCK_OBJS)
+LINK_LDFLAGS_fat32-atomic-rename = -Wl,--gc-sections

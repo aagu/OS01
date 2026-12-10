@@ -26,6 +26,8 @@
 #define PROCFS_TYPE_THERMAL   10  // /proc/thermal  (cached thermal sample)
 #define PROCFS_TYPE_NETSTAT   11  // /proc/netstat  (network IRQ/poll attribution)
 #define PROCFS_TYPE_DEVICES   12  // /proc/devices  (UDM-3 read-only device tree & root diag)
+#define PROCFS_TYPE_PLATFORM  13  // /proc/platform (target arch-board tuple)
+#define PROCFS_TYPE_BOOT_ID   14  // /proc/boot_id  (per-boot random UUID)
 
 #define PROCFS_PID_SELF       0xFFFFFF   // sentinel: resolve to current->pid in read()
 

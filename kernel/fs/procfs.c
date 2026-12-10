@@ -328,6 +328,64 @@ int procfs_generate_maps(int pid, char *buf, int bufsz)
 // The buffer sizes are small (< 1 KB) so this is cheap.
 
 extern size_t device_inspect_format(char *buf, size_t bufsz) __attribute__((weak));
+extern bool dtb_is_qemu_virt(void) __attribute__((weak));
+extern void get_random_bytes(void *buf, size_t len) __attribute__((weak));
+
+static int gen_platform(char *buf, int bufsz)
+{
+    if (!buf || bufsz <= 0)
+        return 0;
+#if defined(__aarch64__)
+#if defined(AARCH64_BOOT_BLOCK_BASE) && (AARCH64_BOOT_BLOCK_BASE >= 0x80000000ULL)
+    const char *plat = "dragon-q8b";
+#else
+    const char *plat = (dtb_is_qemu_virt && dtb_is_qemu_virt())
+                       ? "qemu-virt" : "rpi5";
+#endif
+#elif defined(__x86_64__)
+    const char *plat = "x86_64-uefi";
+#else
+    const char *plat = "unknown";
+#endif
+    int n = snprintf(buf, (size_t)bufsz, "%s\n", plat);
+    if (n < 0) return 0;
+    if (n >= bufsz) return bufsz - 1;
+    return n;
+}
+
+static spinlock_T s_boot_id_lock = { 1 };
+static char s_boot_id[40];
+static bool s_boot_id_ready = false;
+
+static int gen_boot_id(char *buf, int bufsz)
+{
+    if (!buf || bufsz <= 0)
+        return 0;
+    uint64_t fl = spin_lock_irqsave(&s_boot_id_lock);
+    if (!s_boot_id_ready) {
+        uint8_t raw[16];
+        if (get_random_bytes) {
+            get_random_bytes(raw, sizeof(raw));
+        } else {
+            for (size_t i = 0; i < sizeof(raw); i++)
+                raw[i] = (uint8_t)(0xA5u ^ (uint8_t)(i * 17u));
+        }
+        raw[6] = (uint8_t)((raw[6] & 0x0Fu) | 0x40u);
+        raw[8] = (uint8_t)((raw[8] & 0x3Fu) | 0x80u);
+        snprintf(s_boot_id, sizeof(s_boot_id),
+                 "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x\n",
+                 raw[0], raw[1], raw[2], raw[3],
+                 raw[4], raw[5], raw[6], raw[7],
+                 raw[8], raw[9], raw[10], raw[11],
+                 raw[12], raw[13], raw[14], raw[15]);
+        s_boot_id_ready = true;
+    }
+    int n = snprintf(buf, (size_t)bufsz, "%s", s_boot_id);
+    spin_unlock_irqrestore(&s_boot_id_lock, fl);
+    if (n < 0) return 0;
+    if (n >= bufsz) return bufsz - 1;
+    return n;
+}
 
 static int gen_devices(char *buf, int bufsz)
 {
@@ -453,6 +511,12 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
     case PROCFS_TYPE_DEVICES:
         len = gen_devices(local, 4096);
         break;
+    case PROCFS_TYPE_PLATFORM:
+        len = gen_platform(local, 4096);
+        break;
+    case PROCFS_TYPE_BOOT_ID:
+        len = gen_boot_id(local, 4096);
+        break;
     case PROCFS_TYPE_MAPS:
         len = procfs_generate_maps((int)pid, local, 4096);
         if (len < 0) {
@@ -558,12 +622,26 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = DEVICE_INSPECT_MAX_TEXT;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
             return 0;
+        case 6:
+            // /proc/platform → target arch-board tuple
+            strcpy(entry->name, "platform");
+            entry->type = VFS_FILE;
+            entry->size = 64;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_PLATFORM, 0);
+            return 0;
+        case 7:
+            // /proc/boot_id → per-boot random UUID
+            strcpy(entry->name, "boot_id");
+            entry->type = VFS_FILE;
+            entry->size = 64;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_BOOT_ID, 0);
+            return 0;
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 6.
-            return procfs_readdir_tasks(index, entry, 6);
+            // dynamic.  User tasks start at index 8.
+            return procfs_readdir_tasks(index, entry, 8);
         }
     }
 
@@ -737,6 +815,18 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = DEVICE_INSPECT_MAX_TEXT;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_DEVICES, 0);
+            break;
+        }
+        if (strcmp(name, "platform") == 0) {
+            child_type = VFS_FILE;
+            child_size = 64;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_PLATFORM, 0);
+            break;
+        }
+        if (strcmp(name, "boot_id") == 0) {
+            child_type = VFS_FILE;
+            child_size = 64;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_BOOT_ID, 0);
             break;
         }
         uint32_t target_pid = 0;
