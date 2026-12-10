@@ -15,7 +15,15 @@
 #define WIFCONTINUED(s) (0)
 #define WCOREDUMP(s)   ((s) & 0x80)
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 pid_t wait(int *status);
 int64_t waitpid(int64_t pid, int *status, int options);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
