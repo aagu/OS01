@@ -99,23 +99,33 @@ static void test_poll(void)
         pfd32[i].revents = 0;
     }
 
-    int rc32 = poll(pfd32, 32, -1);
-    if (rc32 <= 0) {
-        printf("poll32 failed: rc=%d, errno=%d\n", rc32, errno);
-        exit(1);
-    }
+    // poll returns when ANY entry is ready; the writer child fills the
+    // second-half pipes one byte at a time, so a wake racing the child
+    // (CI scheduling) can deliver only part of the set.  Re-poll until
+    // every second-half entry has reported POLLIN; already-ready pipes
+    // stay readable, so the retry converges (nightly 48515826012).
+    for (;;) {
+        int rc32 = poll(pfd32, 32, -1);
+        if (rc32 <= 0) {
+            printf("poll32 failed: rc=%d, errno=%d\n", rc32, errno);
+            exit(1);
+        }
 
-    for (int i = 0; i < 16; i++) {
-        if (pfd32[i].revents != 0) {
-            printf("poll32 first half entry %d unexpectedly ready: revents=%d\n", i, pfd32[i].revents);
-            exit(1);
+        int all_ready = 1;
+        for (int i = 0; i < 16; i++) {
+            if (pfd32[i].revents != 0) {
+                printf("poll32 first half entry %d unexpectedly ready: revents=%d\n", i, pfd32[i].revents);
+                exit(1);
+            }
         }
-    }
-    for (int i = 16; i < 32; i++) {
-        if (!(pfd32[i].revents & POLLIN)) {
-            printf("poll32 second half entry %d missing POLLIN: revents=%d\n", i, pfd32[i].revents);
-            exit(1);
+        for (int i = 16; i < 32; i++) {
+            if (!(pfd32[i].revents & POLLIN)) {
+                all_ready = 0;
+                break;
+            }
         }
+        if (all_ready)
+            break;
     }
     // Drain byte from pipes 8..15
     for (int i = 8; i < 16; i++) {
@@ -142,23 +152,29 @@ static void test_poll(void)
         pfd64[i].revents = 0;
     }
 
-    int rc64 = poll(pfd64, 64, -1);
-    if (rc64 <= 0) {
-        printf("poll64 failed: rc=%d, errno=%d\n", rc64, errno);
-        exit(1);
-    }
+    // Same partial-wake tolerance as poll32 above.
+    for (;;) {
+        int rc64 = poll(pfd64, 64, -1);
+        if (rc64 <= 0) {
+            printf("poll64 failed: rc=%d, errno=%d\n", rc64, errno);
+            exit(1);
+        }
 
-    for (int i = 0; i < 32; i++) {
-        if (pfd64[i].revents != 0) {
-            printf("poll64 first half entry %d unexpectedly ready: revents=%d\n", i, pfd64[i].revents);
-            exit(1);
+        int all_ready = 1;
+        for (int i = 0; i < 32; i++) {
+            if (pfd64[i].revents != 0) {
+                printf("poll64 first half entry %d unexpectedly ready: revents=%d\n", i, pfd64[i].revents);
+                exit(1);
+            }
         }
-    }
-    for (int i = 32; i < 64; i++) {
-        if (!(pfd64[i].revents & POLLIN)) {
-            printf("poll64 second half entry %d missing POLLIN: revents=%d\n", i, pfd64[i].revents);
-            exit(1);
+        for (int i = 32; i < 64; i++) {
+            if (!(pfd64[i].revents & POLLIN)) {
+                all_ready = 0;
+                break;
+            }
         }
+        if (all_ready)
+            break;
     }
     // Drain
     for (int i = 8; i < 16; i++) {
