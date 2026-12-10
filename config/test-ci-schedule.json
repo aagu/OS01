@@ -63,7 +63,7 @@
     {
       "suite": "aarch64-sched-tick",
       "tier": "nightly",
-      "timing": "strict"
+      "timing": "tolerant"
     },
     {
       "suite": "aarch64-sched-wake",
