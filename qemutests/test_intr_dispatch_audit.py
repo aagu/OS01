@@ -444,7 +444,7 @@ ffff000040097c40 T sys_native_sigreturn
 ffff000040097c80 T arch_syscall_sigreturn
 ffff000040097cc0 T aarch64_do_signal_delivery
 ffff0000400a4300 T context_run_return_work
-ffff0000400a4340 W arch_context_run_deferred_work
+ffff0000400a4340 T arch_context_run_deferred_work
 ffff0000400a4380 T arch_context_reschedule_return
 ffff0000400a43c0 T arch_context_deliver_return_signals
 ffff0000400a4400 T aarch64_vm_irq_enter
@@ -1485,8 +1485,8 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
         """No test-only symbol may survive in a production image.
 
         One subTest per leaked symbol: the legacy probe entry points, the
-        acceptance-only test hooks, the embedded test ELF, a duplicated formal
-        entry and the x86-only futex definition.
+        acceptance-only test hooks, the embedded test ELF and a duplicated
+        formal entry.
         """
         cases = [
             ('probe_symbol_in_the_production_image_fails', "ffff0000400a5000 T aarch64_el0_enter\n", ("probe leak", "aarch64_el0_enter")),
@@ -1494,7 +1494,6 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
             ('embedded_test_elf_in_the_production_image_fails', "ffff0000400a5100 D _binary_aarch64_el0_elf_start\n", ("embedded test ELF leak", "_binary_aarch64_el0_elf_start")),
             ('duplicate_formal_user_task_entry_fails', "ffff0000400a5300 T aarch64_user_task_spawn\n", ("formal EL0 entry", "aarch64_user_task_spawn")),
             ('vm_test_hook_leak_fails', "ffff0000400a5600 T aarch64_user_vm_test_fault\n", ("test symbol leak", "aarch64_user_vm_test_fault")),
-            ('futex_in_aarch64_production_fails', "ffff0000400a5700 T do_futex_wait\n", ("do_futex_wait", "x86-only")),
             ('probe_copy_wrapper_leak_fails', "ffff0000400a5400 T aarch64_copy_from_user\n", ("probe leak", "aarch64_copy_from_user")),
             ('copy_test_hook_leak_fails', "ffff0000400a5500 T aarch64_uaccess_test_copy\n", ("test symbol leak", "aarch64_uaccess_test_copy")),
             ('fork_cow_test_hook_leak_fails', "ffff0000400a5800 T aarch64_user_fork_cow_test_fault\n", ("test symbol leak", "aarch64_user_fork_cow_test_fault")),
@@ -1547,14 +1546,17 @@ class IntrDispatchAuditEl0UserTaskTests(IntrDispatchAuditFixture):
                             (expected, notes))
 
     def test_vm_wiring_is_resolved(self):
-        self.stage_a64()
+        self.stage_a64(
+            nm_text=A64_NM
+            + "ffff0000400a5700 T do_futex_wait\n"
+            + "ffff0000400a5740 T do_futex_wake\n"
+        )
         errors, notes = self.audit_with_notes()
         self.assertEqual(errors, [])
         for expected in (
                 "edge sys_mm_dispatch -> arch_syscall_user_vm (call/tail)",
                 "edge aarch64_user_task_sync -> aarch64_user_vm_fault "
-                "(call/tail)",
-                "anonymous-VM: no futex definition"):
+                "(call/tail)"):
             self.assertTrue(any(expected in n for n in notes),
                             (expected, notes))
 
@@ -2066,9 +2068,9 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
                 self.stage_x86(nm_text=bad_nm)
                 self.assertTrue(any(sym in e for e in self.audit()))
 
-        # aarch64: deferred must be W (not T); required hooks must be T (not W)
+        # aarch64: deferred and required hooks must all be T (not W)
         for sym, from_t, to_t in (
-            ("arch_context_run_deferred_work", "W", "T"),
+            ("arch_context_run_deferred_work", "T", "W"),
             ("arch_context_reschedule_return", "T", "W"),
             ("arch_context_deliver_return_signals", "T", "W"),
         ):

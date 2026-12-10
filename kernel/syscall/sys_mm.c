@@ -17,9 +17,9 @@
 int64_t sys_mm_dispatch(syscall_ctx_t *ctx)
 {
 #ifdef OS01_SYSCALL_A64_SUBSET
-    /* The AArch64 port serves exactly these four VM numbers.  The
-     * architecture adapter owns authorization, root detachment and
-     * the policy call; nothing here touches vma.c/mm_set_brk (x86). */
+    /* The AArch64 port serves these five VM numbers (brk/mmap/mprotect/
+     * munmap/msync) via the architecture adapter plus SYS_futex via the
+     * shared sync/futex.c implementation; nothing here touches x86 vma.c. */
     switch (ctx->nr) {
     case SYS_brk:
     case SYS_mmap:

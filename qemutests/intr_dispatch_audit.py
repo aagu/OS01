@@ -1839,10 +1839,10 @@ def _audit_aarch64_formal_path(symtab, blocks, errors, notes):
                          "(call/tail)")
 
 
-# The M4 anonymous-VM wiring a production image must carry: the four
-# AArch64 subset VM entries delegate to the arch adapter, and a formal
-# EL0 sync fault reaches the demand-fill entry.  SYS_futex and the
-# acceptance-only observations stay out of the production image.
+# The M4 anonymous-VM wiring a production image must carry: the AArch64
+# subset VM entries delegate to the arch adapter, and a formal EL0 sync
+# fault reaches the demand-fill entry.  Acceptance-only observations stay
+# out of the production image.
 _A64_VM_EDGES = (
     ("sys_mm_dispatch", "arch_syscall_user_vm",
      "the AArch64 subset sys_mm dispatcher must delegate to the VM "
@@ -1880,9 +1880,6 @@ _A64_VM_EDGES = (
      "the AArch64 native syscall exit path must invoke context_run_return_work"),
 )
 
-_A64_VM_FORBIDDEN_STRONG = ("do_futex_wait", "do_futex_wake")
-
-
 def _audit_aarch64_vm_wiring(symtab, blocks, errors, notes):
     for source, target, why in _A64_VM_EDGES:
         instrs = _block(blocks, source, errors, "anonymous-VM wiring")
@@ -1893,18 +1890,6 @@ def _audit_aarch64_vm_wiring(symtab, blocks, errors, notes):
             errors.append(f"edge {source} -> {target}: not proven — {why}")
         else:
             notes.append(f"edge {source} -> {target} (call/tail)")
-
-    leaked = False
-    for name in _A64_VM_FORBIDDEN_STRONG:
-        if symtab.strong_defs(name):
-            leaked = True
-            errors.append(
-                f"anonymous-VM: {name} is strongly defined in the "
-                "production aarch64 image — SYS_futex must stay in the "
-                "x86-only block")
-    if not leaked:
-        notes.append("anonymous-VM: no futex definition in the "
-                     "production aarch64 image")
 
 
 def _audit_aarch64(symtab, blocks, order, repo: Path,
@@ -2096,8 +2081,8 @@ def _audit_aarch64(symtab, blocks, order, repo: Path,
     #     reuses the shared syscall table.
     _audit_aarch64_formal_path(symtab, blocks, errors, notes)
 
-    # 13. the anonymous-VM SVC/fault wiring, with SYS_futex and the
-    #     acceptance observations excluded from the production image.
+    # 13. the anonymous-VM SVC/fault wiring (SYS_futex is wired into
+    #     both architectures; acceptance observations stay excluded).
     _audit_aarch64_vm_wiring(symtab, blocks, errors, notes)
 
     # 14. the user-context facade symbols, restore alias and EL0 edges.
@@ -2126,31 +2111,23 @@ def _audit_aarch64_context_facade(symtab, blocks, errors, notes):
     facade_addr = _check_unique_global_text(symtab, "arch_context_restore_frame", errors, notes)
     for sym in (
         "context_run_return_work",
+        "arch_context_run_deferred_work",
         "arch_context_reschedule_return",
         "arch_context_deliver_return_signals",
     ):
         _check_unique_global_text(symtab, sym, errors, notes, label="return work")
 
-    def_strong = symtab.strong_defs("arch_context_run_deferred_work")
-    def_weak = symtab.weak_defs("arch_context_run_deferred_work")
-    if def_strong:
-        errors.append("return work: arch_context_run_deferred_work must be weak (W) on aarch64, found strong")
-    elif len(def_weak) != 1:
-        errors.append(f"return work: arch_context_run_deferred_work must have 1 weak definition on aarch64, found {len(def_weak)}")
-    else:
-        notes.append(f"return work: arch_context_run_deferred_work @ 0x{def_weak[0][0]:x} (W)")
-
     orch = _block(blocks, "context_run_return_work", errors, "return work orchestrator")
     if orch is not None:
         es = a64_edges(orch, symtab)
         got_strong = {e.target for e in es if e.kind in ("call", "branch") and e.target}
-        for req in ("arch_context_reschedule_return", "arch_context_deliver_return_signals"):
+        for req in (
+            "arch_context_run_deferred_work",
+            "arch_context_reschedule_return",
+            "arch_context_deliver_return_signals",
+        ):
             if req not in got_strong:
                 errors.append(f"context_run_return_work: missing edge to {req}")
-        if len(def_weak) == 1:
-            weak_hex = f"0x{def_weak[0][0]:x}"
-            if not any(e.kind in ("call", "branch") and (e.detail == weak_hex or e.target == "arch_context_run_deferred_work") for e in es):
-                errors.append("context_run_return_work: missing edge to weak arch_context_run_deferred_work")
 
     sig_hook = _block(blocks, "arch_context_deliver_return_signals", errors, "return signal hook")
     if sig_hook is not None:
