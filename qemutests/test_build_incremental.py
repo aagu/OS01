@@ -484,6 +484,7 @@ class BusyboxContractTests(unittest.TestCase):
 
         receipt_a = receipt_file.read_text().strip()
         orig_config = config_in.read_text()
+        self._print_aba_diag("A", receipt_a, receipt_file, busybox_elf)
 
         try:
             # Modify config with a comment
@@ -492,6 +493,7 @@ class BusyboxContractTests(unittest.TestCase):
             res = _run_make("PROFILE=x86_64-clang", str(busybox_elf), timeout=180)
             self.assertEqual(res.returncode, 0, f"make busybox failed: {res.stderr}")
             receipt_b = receipt_file.read_text().strip()
+            self._print_aba_diag("B", receipt_b, receipt_file, busybox_elf)
             self.assertNotEqual(receipt_b, receipt_a)
 
             # Revert config
@@ -499,9 +501,48 @@ class BusyboxContractTests(unittest.TestCase):
             res = _run_make("PROFILE=x86_64-clang", str(busybox_elf), timeout=180)
             self.assertEqual(res.returncode, 0, f"make busybox revert failed: {res.stderr}")
             receipt_c = receipt_file.read_text().strip()
+            self._print_aba_diag("C", receipt_c, receipt_file, busybox_elf)
             self.assertEqual(receipt_c, receipt_a)
         finally:
             config_in.write_text(orig_config)
+
+    # TEMPORARY diagnostic (nightly run 48498093676 busybox ABA receipt
+    # mismatch): dump every digest input so a CI/local divergence can be
+    # attributed to one term. Remove with the root cause.
+    def _print_aba_diag(self, phase, receipt, receipt_file, busybox_elf):
+        import hashlib, json, subprocess
+        input_dg = receipt_file.parent / "busybox.input.digest"
+        sysroot_link = ROOT / "build" / "x86_64-clang" / "sysroot"
+        def _h(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.exists() else "MISSING"
+        def _find_hash(rel):
+            out = subprocess.run(
+                f"cd {ROOT} && find {rel} -type f -exec sha256sum {{}} + 2>/dev/null | sort | sha256sum",
+                shell=True, capture_output=True, text=True).stdout.strip()
+            return out.split()[0] if out else "MISSING"
+        try:
+            gen = os.readlink(sysroot_link)
+        except OSError:
+            gen = "MISSING"
+        diag = {
+            "phase": phase,
+            "receipt": receipt[:16],
+            "input_digest": (input_dg.read_text().strip()[:16]
+                             if input_dg.exists() else "MISSING"),
+            "gen": gen,
+            "toolchain": subprocess.run("clang --version 2>/dev/null | head -1",
+                                        shell=True, capture_output=True, text=True).stdout.strip(),
+            "hash_submodule_set": _find_hash("thirdpart/busybox-1.36.1"),
+            "hash_git_file": _h(ROOT / "thirdpart/busybox-1.36.1/.git"),
+            "hash_config_in": _h(ROOT / "config/busybox.config.in"),
+            "hash_manifest": _h(ROOT / "thirdpart/busybox.manifest"),
+            "hash_overlay_set": _find_hash("config/busybox.overlay"),
+            "hash_crt0": _h(ROOT / "libc/arch/x86_64/crt0.S"),
+            "hash_linkscript": _h(ROOT / "libc/arch/x86_64/user-pie.ld"),
+            "hash_user_mk": _h(ROOT / "mk/components/user.mk"),
+            "busybox_elf_mtime_ns": busybox_elf.stat().st_mtime_ns if busybox_elf.exists() else 0,
+        }
+        print("BUSYBOX-ABA-DIAG " + json.dumps(diag, sort_keys=True), flush=True)
 
 
 
