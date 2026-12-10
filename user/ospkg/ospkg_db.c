@@ -537,15 +537,42 @@ static int acquire_link_lock(const ospkg_ctx_t *ctx, ospkg_lock_t *lk)
     }
 
     for (int attempt = 0; attempt < 2; attempt++) {
+        errno = 0;
         if (link(tmp, lk->lock_path) == 0) {
             unlink(tmp);
             lk->using_flock = false;
+            lk->using_dir_lock = false;
             lk->fd = -1;
             return OSPKG_OK;
         }
-        if (errno != EEXIST) {
+        struct stat lst;
+        if (errno != EEXIST || stat(lk->lock_path, &lst) != 0) {
+            /* OS01 libc link() is a stub; fall back to atomic mkdir() lock */
             unlink(tmp);
-            return OSPKG_ERR_IO;
+            char owner_path[OSPKG_MAX_PATH];
+            if (snprintf(owner_path, sizeof(owner_path), "%s/owner", lk->lock_path) >= (int)sizeof(owner_path)) {
+                return OSPKG_ERR_IO;
+            }
+            for (int da = 0; da < 2; da++) {
+                if (mkdir(lk->lock_path, 0755) == 0) {
+                    (void)ospkg_write_file_atomic(owner_path, body, (size_t)blen, 0644);
+                    lk->using_flock = false;
+                    lk->using_dir_lock = true;
+                    lk->fd = -1;
+                    return OSPKG_OK;
+                }
+                if (errno != EEXIST) {
+                    return OSPKG_ERR_IO;
+                }
+                if (da == 0 && lock_file_is_stale(ctx, owner_path)) {
+                    (void)unlink(owner_path);
+                    if (rmdir(lk->lock_path) == 0) {
+                        continue;
+                    }
+                }
+                return OSPKG_ERR_LOCK;
+            }
+            return OSPKG_ERR_LOCK;
         }
         if (attempt == 0 && lock_file_is_stale(ctx, lk->lock_path)) {
             char stale[OSPKG_MAX_PATH];
@@ -612,6 +639,14 @@ void ospkg_lock_release(ospkg_lock_t *lk)
             close(lk->fd);
             lk->fd = -1;
         }
+    } else if (lk->using_dir_lock && lk->lock_path[0]) {
+        char owner_path[OSPKG_MAX_PATH];
+        if (snprintf(owner_path, sizeof(owner_path), "%s/owner", lk->lock_path) < (int)sizeof(owner_path)) {
+            (void)unlink(owner_path);
+        }
+        (void)rmdir(lk->lock_path);
+        lk->lock_path[0] = '\0';
+        lk->using_dir_lock = false;
     } else if (lk->lock_path[0]) {
         unlink(lk->lock_path);
         lk->lock_path[0] = '\0';

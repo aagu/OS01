@@ -160,6 +160,7 @@ typedef struct {
 typedef struct {
     int  fd;
     bool using_flock;
+    bool using_dir_lock;
     char lock_path[OSPKG_MAX_PATH];
 } ospkg_lock_t;
 

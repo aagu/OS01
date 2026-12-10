@@ -94,13 +94,20 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str, out_root
         if elf.is_file():
             add_pkg(pkg_name, "user", "any", deps, desc, [(f"/bin/{pkg_name}", elf, 0o755)])
 
-    # 3. Kernel image (/boot/KERNEL.BIN)
-    kern_bin = build_dir / "kernel" / "kernel.bin"
-    if kern_bin.is_file():
+    # 3. Kernel image (/boot/KERNEL.BIN on x86_64, /boot/KERNEL.ELF on aarch64)
+    if arch == "x86_64":
+        kern_src = build_dir / "kernel" / "kernel.bin"
+        kern_dst = "/boot/KERNEL.BIN"
+    else:
+        kern_src = build_dir / "artifacts" / "kernel.elf"
+        if not kern_src.is_file():
+            kern_src = build_dir / "kernel" / "kernel.elf"
+        kern_dst = "/boot/KERNEL.ELF"
+    if kern_src.is_file():
         kname = "kernel-x86_64" if arch == "x86_64" else f"kernel-{platform}"
         add_pkg(
             kname, "kernel", platform, "-", f"OS01 kernel for {platform}",
-            [("/boot/KERNEL.BIN", kern_bin, 0o644)],
+            [(kern_dst, kern_src, 0o644)],
             reboot_req=1,
         )
 
