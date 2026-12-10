@@ -96,12 +96,14 @@ static struct {
  * display state lock is held). */
 static void fb_input_revoke_locked(int reason);
 
-static bga_caps_t      g_bga_caps __attribute__((unused));
-static struct fb_info  g_bga_modes[FB_MAX_MODES];
-static uint32_t        g_bga_modes_count;
+static const struct fb_backend_ops *g_backend_ops;
+static void                       *g_backend_ctx;
+static fb_backend_caps_t           g_backend_caps;
+static struct fb_info              g_backend_modes[FB_MAX_MODES];
+static uint32_t                    g_backend_modes_count;
 
-/* Weak defaults for architectures without PCI BGA (e.g. aarch64).
- * x86_64's kernel/arch/x86_64/driver/bga.c provides the strong symbols. */
+/* Weak defaults for architectures/hosttests without PCI BGA linked in.
+ * kernel/driver/bga.c (or hosttest fixtures) provide the strong symbols. */
 __attribute__((weak))
 uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
                           struct fb_info out[FB_MAX_MODES])
@@ -118,6 +120,49 @@ enum bga_result bga_apply_mode(const struct fb_info *target)
     (void)target;
     return BGA_FAILED;
 }
+
+static uint32_t legacy_bga_filter_modes(void *ctx, const fb_backend_caps_t *caps,
+                                        uint64_t mapped_size,
+                                        struct fb_info out[FB_MAX_MODES])
+{
+    (void)ctx;
+    bga_caps_t bga_caps = {
+        .vram_bytes = caps->vram_bytes,
+        .max_width = caps->max_width,
+        .max_height = caps->max_height,
+        .max_bpp = caps->max_bpp,
+    };
+    return bga_filter_modes(&bga_caps, mapped_size, out);
+}
+
+static enum fb_backend_result legacy_bga_apply_mode(void *ctx,
+                                                    const struct fb_info *target,
+                                                    struct fb_mode_result *out)
+{
+    (void)ctx;
+    enum bga_result bres = bga_apply_mode(target);
+    if (bres == BGA_APPLIED) {
+        out->info = *target;
+        out->phys_addr = 0;
+        out->mapped_addr = NULL;
+        out->mapped_size = 0;
+        return FB_BACKEND_APPLIED;
+    }
+    if (bres == BGA_ROLLED_BACK) {
+        out->phys_addr = 0;
+        out->mapped_addr = NULL;
+        out->mapped_size = 0;
+        return FB_BACKEND_ROLLED_BACK;
+    }
+    return FB_BACKEND_FAILED;
+}
+
+static const struct fb_backend_ops s_legacy_bga_ops = {
+    .name = "bga",
+    .filter_modes = legacy_bga_filter_modes,
+    .apply_mode = legacy_bga_apply_mode,
+    .post_commit = NULL,
+};
 
 void fb_bootstrap_state(uint64_t phys, uint64_t gop_bytes, const struct fb_info *info)
 {
@@ -158,9 +203,11 @@ void fb_bootstrap_state(uint64_t phys, uint64_t gop_bytes, const struct fb_info 
      * only; a no-op in production). */
     fb_test_reset();
 
-    memset(&g_bga_caps, 0, sizeof(g_bga_caps));
-    memset(g_bga_modes, 0, sizeof(g_bga_modes));
-    g_bga_modes_count = 0;
+    g_backend_ops = NULL;
+    g_backend_ctx = NULL;
+    memset(&g_backend_caps, 0, sizeof(g_backend_caps));
+    memset(g_backend_modes, 0, sizeof(g_backend_modes));
+    g_backend_modes_count = 0;
 }
 
 void fb_publish_initial_mapping(uint32_t *addr, uint64_t mapped_size)
@@ -174,39 +221,87 @@ void fb_publish_initial_mapping(uint32_t *addr, uint64_t mapped_size)
     spin_unlock_irqrestore(&display_state_lock, flags);
 }
 
-int fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size)
+int fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
+                           const fb_backend_caps_t *caps,
+                           uint32_t *addr, uint64_t mapped_size)
 {
-    if (!caps || !addr || mapped_size == 0 || caps->vram_bytes == 0) {
+    if (!ops || !ops->filter_modes || !ops->apply_mode ||
+        !caps || !addr || mapped_size == 0 || caps->vram_bytes == 0) {
         return -EINVAL;
     }
 
+    uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
     uint64_t flags = spin_lock_irqsave(&display_state_lock);
     if (!g_initialized || g_backend_failed) {
         spin_unlock_irqrestore(&display_state_lock, flags);
+        spin_unlock_irqrestore(&Pos.lock, pos_flags);
         return -EIO;
     }
+    if (g_backend_ready) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        spin_unlock_irqrestore(&Pos.lock, pos_flags);
+        return -EBUSY;
+    }
 
-    g_bga_caps = *caps;
+    g_backend_ops = ops;
+    g_backend_ctx = ctx;
+    g_backend_caps = *caps;
     g_fb_mapped_addr = addr;
     g_fb_mapped_size = mapped_size;
     g_vram_capacity = caps->vram_bytes;
 
-    /* Filter modes for published capability */
-    g_bga_modes_count = bga_filter_modes(caps, mapped_size, g_bga_modes);
+    uint32_t count = ops->filter_modes(ctx, caps, mapped_size, g_backend_modes);
+    if (count > FB_MAX_MODES) {
+        count = FB_MAX_MODES;
+    }
+    g_backend_modes_count = count;
 
     g_backend_ready = true;
     g_backend_failed = false;
     g_transitioning = false;
 
-    spin_unlock_irqrestore(&display_state_lock, flags);
-
-    /* Update Pos compatibility mirror */
-    uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
     Pos.FB_addr = addr;
     Pos.FB_length = mapped_size;
-    spin_unlock_irqrestore(&Pos.lock, pos_flags);
 
+    spin_unlock_irqrestore(&display_state_lock, flags);
+    spin_unlock_irqrestore(&Pos.lock, pos_flags);
     return 0;
+}
+
+int fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size)
+{
+    if (!caps) {
+        return -EINVAL;
+    }
+
+    fb_backend_caps_t bcaps = {
+        .vram_bytes = caps->vram_bytes,
+        .max_width = caps->max_width,
+        .max_height = caps->max_height,
+        .max_bpp = caps->max_bpp,
+        .flags = 0,
+    };
+    return fb_install_backend_ops(&s_legacy_bga_ops, NULL, &bcaps, addr, mapped_size);
+}
+
+bool fb_has_backend(void)
+{
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    bool ready = g_backend_ready;
+    spin_unlock_irqrestore(&display_state_lock, flags);
+    return ready;
+}
+
+void fb_sync_initial_stride(uint32_t stride)
+{
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    if (g_initialized && !g_backend_failed &&
+        g_fb_state.info.width > 0 &&
+        stride >= g_fb_state.info.width * 4U &&
+        (stride & 3U) == 0) {
+        g_fb_state.info.stride = stride;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
 }
 
 void fb_control_lock(void)
@@ -478,7 +573,11 @@ uint32_t fb_active_writers_count(void)
     return count;
 }
 
-static void fb_commit_layout_locked(const struct fb_info *info, bool redraw_invalidated)
+static void fb_commit_layout_locked(const struct fb_info *info,
+                                    uint64_t new_phys,
+                                    uint32_t *new_va,
+                                    uint64_t new_mapped_size,
+                                    bool redraw_invalidated)
 {
     uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
     uint64_t state_flags = spin_lock_irqsave(&display_state_lock);
@@ -487,8 +586,20 @@ static void fb_commit_layout_locked(const struct fb_info *info, bool redraw_inva
      * becomes stale, so the lease that was bound to the old generation
      * is revoked here — at the state commit point, before the old view
      * can act on it any more. */
-    if (info || redraw_invalidated) {
+    if (info || redraw_invalidated || new_va != NULL || new_phys != 0) {
         fb_input_revoke_locked(ESTALE);
+    }
+
+    if (new_va != NULL && new_mapped_size > 0) {
+        g_fb_mapped_addr = new_va;
+        g_fb_mapped_size = new_mapped_size;
+        Pos.FB_addr = new_va;
+        Pos.FB_length = new_mapped_size;
+    }
+
+    if (new_phys != 0) {
+        g_fb_phys = new_phys;
+        Pos.Phy_addr = (uint32_t *)(uintptr_t)new_phys;
     }
 
     if (info) {
@@ -498,7 +609,8 @@ static void fb_commit_layout_locked(const struct fb_info *info, bool redraw_inva
         if (g_fb_mapped_size > 0) {
             Pos.FB_length = g_fb_mapped_size;
         } else {
-            Pos.FB_length = (uint64_t)info->width * info->height * 4;
+            uint32_t stride = info->stride ? info->stride : (info->width * 4U);
+            Pos.FB_length = (uint64_t)stride * info->height;
         }
     }
 
@@ -564,13 +676,13 @@ int fb_get_modes(uint32_t capacity, struct fb_modes_req *out)
 
     uint64_t flags = spin_lock_irqsave(&display_state_lock);
     memset(out, 0, sizeof(*out));
-    uint32_t total = g_bga_modes_count;
+    uint32_t total = g_backend_modes_count;
     uint32_t count = capacity < total ? capacity : total;
     out->capacity = capacity;
     out->count = count;
     out->total = total;
     for (uint32_t i = 0; i < count; i++) {
-        out->modes[i] = g_bga_modes[i];
+        out->modes[i] = g_backend_modes[i];
     }
     spin_unlock_irqrestore(&display_state_lock, flags);
 
@@ -609,9 +721,9 @@ int fb_set_mode(const struct fb_set_mode_req *req)
 
     /* Check whitelist */
     bool found = false;
-    for (uint32_t i = 0; i < g_bga_modes_count; i++) {
-        if (g_bga_modes[i].width == req->width &&
-            g_bga_modes[i].height == req->height) {
+    for (uint32_t i = 0; i < g_backend_modes_count; i++) {
+        if (g_backend_modes[i].width == req->width &&
+            g_backend_modes[i].height == req->height) {
             found = true;
             break;
         }
@@ -623,7 +735,9 @@ int fb_set_mode(const struct fb_set_mode_req *req)
 
     /* Capacity check */
     uint64_t target_size = (uint64_t)req->width * req->height * 4;
-    uint64_t limit = g_vram_capacity < g_fb_mapped_size ? g_vram_capacity : g_fb_mapped_size;
+    uint64_t limit = (g_backend_caps.flags & FB_BACKEND_FLAG_DYNAMIC_REMAP)
+        ? g_vram_capacity
+        : (g_vram_capacity < g_fb_mapped_size ? g_vram_capacity : g_fb_mapped_size);
     if (target_size > limit) {
         fb_control_unlock();
         return -EINVAL;
@@ -650,7 +764,9 @@ int fb_set_mode(const struct fb_set_mode_req *req)
         return tr_rc;
     }
 
-    uint64_t old_active_size = (uint64_t)g_fb_state.info.width * g_fb_state.info.height * 4;
+    uint32_t old_stride = g_fb_state.info.stride ? g_fb_state.info.stride
+                                                 : (g_fb_state.info.width * 4U);
+    uint64_t old_active_size = (uint64_t)old_stride * g_fb_state.info.height;
     struct fb_info target_info = {
         .width = req->width,
         .height = req->height,
@@ -658,32 +774,94 @@ int fb_set_mode(const struct fb_set_mode_req *req)
         .bpp = 32,
         .format = FB_FORMAT_RGB32
     };
+    struct fb_mode_result res;
+    memset(&res, 0, sizeof(res));
 
     /* Register the pending fault association for the calling PID; only a
      * layout-changing SET consumes an armed register-readback fault, and
      * only when the target PID matches.  No-op in production. */
     fb_test_set_begin((int32_t)current->pid);
-    enum bga_result bres = bga_apply_mode(&target_info);
+    enum fb_backend_result bres = g_backend_ops->apply_mode(g_backend_ctx, &target_info, &res);
     fb_test_set_end();
 
-    if (bres == BGA_APPLIED) {
-        if (Pos.FB_addr) {
-            memset(Pos.FB_addr, 0, (uint64_t)req->width * req->height * 4);
+    if (bres == FB_BACKEND_APPLIED) {
+        uint32_t *eff_va = res.mapped_addr ? res.mapped_addr : Pos.FB_addr;
+        uint64_t eff_mapped_size = res.mapped_addr ? res.mapped_size : g_fb_mapped_size;
+        uint64_t active_bytes = (uint64_t)res.info.stride * res.info.height;
+
+        if ((res.mapped_addr != NULL && res.mapped_size == 0) ||
+            res.info.width == 0 || res.info.height == 0 ||
+            res.info.bpp != 32 ||
+            res.info.stride < (uint64_t)res.info.width * 4U ||
+            (res.info.stride & 3U) != 0 ||
+            eff_mapped_size == 0 ||
+            active_bytes > eff_mapped_size) {
+            if (g_backend_ops->post_commit) {
+                g_backend_ops->post_commit(g_backend_ctx, false);
+            }
+            fb_mark_failed();
+            fb_control_unlock();
+            return -EIO;
         }
-        fb_commit_layout_locked(&target_info, false);
+
+        if (eff_va && active_bytes > 0) {
+            memset(eff_va, 0, (size_t)active_bytes);
+        }
+        fb_commit_layout_locked(&res.info, res.phys_addr,
+                                res.mapped_addr, res.mapped_size, false);
+        if (g_backend_ops->post_commit) {
+            g_backend_ops->post_commit(g_backend_ctx, true);
+        }
         fb_transition_end();
         fb_control_unlock();
         return 0;
-    } else if (bres == BGA_ROLLED_BACK) {
-        if (Pos.FB_addr && old_active_size > 0) {
-            memset(Pos.FB_addr, 0, old_active_size);
+    } else if (bres == FB_BACKEND_ROLLED_BACK) {
+        if (res.mapped_addr != NULL) {
+            uint64_t rb_bytes = (uint64_t)res.info.stride * res.info.height;
+            if (res.mapped_size == 0 ||
+                res.info.width == 0 || res.info.height == 0 ||
+                res.info.bpp != 32 ||
+                res.info.stride < (uint64_t)res.info.width * 4U ||
+                (res.info.stride & 3U) != 0 ||
+                rb_bytes > res.mapped_size) {
+                if (g_backend_ops->post_commit) {
+                    g_backend_ops->post_commit(g_backend_ctx, false);
+                }
+                fb_mark_failed();
+                fb_control_unlock();
+                return -EIO;
+            }
+            if (rb_bytes > 0) {
+                memset(res.mapped_addr, 0, (size_t)rb_bytes);
+            }
+            fb_commit_layout_locked(&res.info, res.phys_addr,
+                                    res.mapped_addr, res.mapped_size, true);
+            if (g_backend_ops->post_commit) {
+                g_backend_ops->post_commit(g_backend_ctx, true);
+            }
+            fb_transition_end();
+            fb_control_unlock();
+            return -EIO;
         }
-        fb_commit_layout_locked(NULL, true);
+
+        if (g_backend_ops->post_commit) {
+            g_backend_ops->post_commit(g_backend_ctx, false);
+        }
+        if (Pos.FB_addr && old_active_size > 0 && g_fb_mapped_size > 0) {
+            uint64_t clear_len = old_active_size < g_fb_mapped_size
+                                     ? old_active_size
+                                     : g_fb_mapped_size;
+            memset(Pos.FB_addr, 0, (size_t)clear_len);
+        }
+        fb_commit_layout_locked(NULL, 0, NULL, 0, true);
         fb_transition_end();
         fb_control_unlock();
         return -EIO;
     } else {
-        /* BGA_FAILED: permanently close admission */
+        /* FB_BACKEND_FAILED: permanently close admission */
+        if (g_backend_ops->post_commit) {
+            g_backend_ops->post_commit(g_backend_ctx, false);
+        }
         fb_mark_failed();
         fb_control_unlock();
         return -EIO;

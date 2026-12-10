@@ -477,3 +477,17 @@ $(TEST_BLD)/test_fb_resolution_hooks.elf: $(TEST_BLD)/test_fb_resolution_hooks.o
 test-fb-hooks: $(TEST_BLD)/test_fb_resolution_hooks.elf
 	$<
 
+# Architecture-neutral fb_backend_ops dynamic remap & rollback test (RPi 5 HDMI Task 2)
+$(TEST_BLD)/test_fb_backend_remap.o: $(TEST_CASES)/test_fb_backend_remap.c \
+		$(TESTS_DIR)/kernel/include/driver/fb_backend.h \
+		$(TESTS_DIR)/kernel/include/driver/fb_state.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
+
+$(TEST_BLD)/test_fb_backend_remap.elf: $(TEST_BLD)/test_fb_backend_remap.o \
+		$(TEST_BLD)/fb_state.o \
+		$(TEST_BLD)/fb_resolution_runtime.o
+	$(HOST_CC) -lpthread -o $@ $^
+
+test-fb-backend-remap: $(TEST_BLD)/test_fb_backend_remap.elf
+	$<

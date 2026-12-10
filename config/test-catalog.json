@@ -3343,6 +3343,18 @@
       }
     },
     {
+      "id": "test_fb_backend_remap",
+      "layer": "host",
+      "subsystem": "display",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "display.fb.backend_remap"
+      ],
+      "source": "hosttests/cases/test_fb_backend_remap.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_fb_mtrr",
       "layer": "host",

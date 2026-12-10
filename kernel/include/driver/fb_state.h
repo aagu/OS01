@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <uapi/fb.h>
 #include <uapi/gfx.h>
+#include <driver/fb_backend.h>
 
 typedef struct fb_snapshot {
     struct fb_state state;
@@ -27,6 +28,11 @@ void fb_transition_end(void); /* 故障状态不重新开放 */
 void fb_mark_failed(void);
 struct bga_caps;
 int  fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size);
+int  fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
+                            const fb_backend_caps_t *caps,
+                            uint32_t *addr, uint64_t mapped_size);
+bool fb_has_backend(void);
+void fb_sync_initial_stride(uint32_t stride);
 
 void fb_control_lock(void);
 void fb_control_unlock(void);

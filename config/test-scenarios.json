@@ -11593,6 +11593,30 @@
         "action": "unique",
         "reason": "Pure host unit test directly validating BCM2712 AVS_RO_TEMP_STATUS register decoding without hardware MMIO."
       }
+    },
+    {
+      "id": "display.fb.backend_remap",
+      "owner": "host",
+      "component": "display",
+      "behavior": "fb",
+      "trigger": "host runner invokes test_fb_backend_remap.elf",
+      "assertions": [
+        "test_fb_backend_remap passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_fb_backend_remap"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fb_backend_remap.c",
+        "selector": "test_fb_backend_remap",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "only test covering architecture-neutral fb_backend_ops dynamic remap and rollback state transitions"
+      }
     }
   ]
 }
