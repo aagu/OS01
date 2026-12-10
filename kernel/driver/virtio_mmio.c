@@ -247,7 +247,10 @@ int virtio_mmio_ring_alloc(struct virtio_mmio_ring *r, uint16_t size,
     size_t avail_off = (desc_bytes + 1u) & ~(size_t)1u;
     if (avail_off + avail_bytes > PAGE_4K_SIZE || used_bytes > PAGE_4K_SIZE)
         return -EINVAL;
-    struct Page *pg = alloc_pages(ZONE_NORMAL_INDEX, 2, 0);
+    /* ZONE_NORMAL is the selector enum; the *_INDEX globals are zone-array
+     * indices whose values track the memory layout (they only matched the
+     * enum on the layouts where this driver happened to work). */
+    struct Page *pg = alloc_pages(ZONE_NORMAL, 2, 0);
     if (!pg)
         return -ENOMEM;
     uint64_t region_pa = pg[0].phy_address;
