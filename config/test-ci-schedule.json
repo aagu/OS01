@@ -63,7 +63,8 @@
     {
       "suite": "aarch64-sched-tick",
       "tier": "nightly",
-      "timing": "tolerant"
+      "timing": "tolerant",
+      "timing-note": "docs/testing/sched-tick-serial-tear.md"
     },
     {
       "suite": "aarch64-sched-wake",

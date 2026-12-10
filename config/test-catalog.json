@@ -293,7 +293,7 @@
       "id": "aarch64-sched-tick",
       "layer": "qemu_e2e",
       "subsystem": "general",
-      "timing": "strict",
+      "timing": "tolerant",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
@@ -309,6 +309,7 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
+      "timing-note": "docs/testing/sched-tick-serial-tear.md",
       "source": "qemutests/suites.py"
     },
     {

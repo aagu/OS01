@@ -64,7 +64,7 @@ aarch64-no-ack	aarch64-clang	uefi	no-ack	2	512	90	isolated	shared	nightly	test-a
 aarch64-sched	aarch64-clang	uefi	sched	1,2,4,8	512	120	isolated	shared	nightly	test-aarch64 MODE=sched	-	-	strict
 aarch64-sched-ap	aarch64-clang	uefi	sched-ap	1,2,4,8	512	120	isolated	shared	nightly	test-aarch64 MODE=sched-ap	-	-	tolerant
 aarch64-sched-ap-fatal	aarch64-clang	uefi	sched-ap-fatal-owner	2	512	120	isolated	shared	nightly	test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner	-	-	strict
-aarch64-sched-tick	aarch64-clang	uefi	sched-tick	1,2,4,8	512	120	isolated	shared	nightly	test-aarch64 MODE=sched-tick	-	-	strict
+aarch64-sched-tick	aarch64-clang	uefi	sched-tick	1,2,4,8	512	120	isolated	shared	nightly	test-aarch64 MODE=sched-tick	-	-	tolerant
 aarch64-sched-wake	aarch64-clang	uefi	sched-wake	1,2,4,8	512	120	isolated	shared	nightly	test-aarch64 MODE=sched-wake	-	-	strict
 aarch64-smp	aarch64-clang	uefi	selftest	1,2,4	512	90	isolated	shared	pr	test-aarch64 MODE=smp	-	-	strict
 aarch64-sync-fault	aarch64-clang	uefi	sync-fault	2	512	90	isolated	shared	nightly	test-aarch64 MODE=sync-fault	-	-	strict
