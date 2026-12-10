@@ -146,7 +146,7 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None) -> list[s
     # diagnostic DTB, `acpi=off` makes the kernel read /cpus from the
     # blob, so the DTB must be generated for the same CPU count.
     command = [
-        args.qemu, "-M", "virt,gic-version=2" + (",acpi=off" if diagnostic_dtb else ""),
+        args.qemu, "-M", "virt,gic-version=2,acpi=off",
         "-cpu", "cortex-a53", "-smp", "2", "-m", "512",
         "-drive", f"if=pflash,format=raw,file={args.firmware}",
         "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",

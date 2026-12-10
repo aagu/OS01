@@ -62,7 +62,7 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
     """Build the QEMU argv for one AArch64 PCIe acceptance boot."""
     command = [
         args.qemu,
-        "-M", "virt,gic-version=2" + (",acpi=off" if diagnostic_dtb else ""),
+        "-M", "virt,gic-version=2,acpi=off",
         "-cpu", "cortex-a53",
         "-smp", str(getattr(args, "cpus", 1)),
         "-m", str(getattr(args, "ram_mib", 512)),

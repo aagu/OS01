@@ -300,7 +300,7 @@ class BuildQemuAarch64Tests(unittest.TestCase):
             cpus=2,
             dtb=None,
         )
-        self.assertIn("virt,gic-version=2", argv)
+        self.assertIn("virt,gic-version=2,acpi=off", argv)
         self.assertNotIn("-dtb", argv)
         self.assertIn("rng-random,filename=/dev/urandom,id=rng0", argv)
         self.assertIn("virtio-rng-pci,rng=rng0", argv)

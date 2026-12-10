@@ -167,7 +167,11 @@ def build_qemu_aarch64(
         raise ValueError("usb_hub=True requires storage='usb'")
     if usb_input == "hub" and (storage != "usb" or not usb_hub):
         raise ValueError("usb_input='hub' requires storage='usb' and usb_hub=True")
-    machine = "virt,gic-version=2" + (",acpi=off" if dtb else "")
+    # acpi=off unconditionally: the kernel boots from a DTB, and on
+    # QEMU >= 8 virt defaults acpi=auto (effectively on) so AAVMF would
+    # publish ACPI and withhold the FDT — "missing DTB" before the test
+    # starts.  An explicit -dtb keeps the same behaviour it always had.
+    machine = "virt,gic-version=2,acpi=off"
     usb_drive_spec = f"if=none,file={image},format=raw"
     if usb_readonly:
         usb_drive_spec += ",readonly=on"

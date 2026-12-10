@@ -784,7 +784,7 @@ def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None
     diagnostic DTB" — which matches the sibling's behaviour.
     """
     command = [
-        args.qemu, "-M", "virt,gic-version=2" + (",acpi=off" if diagnostic_dtb else ""),
+        args.qemu, "-M", "virt,gic-version=2,acpi=off",
         "-cpu", "cortex-a53", "-smp", str(cpus),
         "-m", str(getattr(args, "ram_mib", 512)),
         "-drive", f"if=pflash,format=raw,file={args.firmware}",

@@ -1026,7 +1026,7 @@ def acceptance_evidence(args: argparse.Namespace, text: str, cpus: int) -> bool:
 def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None) -> list[str]:
     gic_version = getattr(args, "gic_version", 2)
     command = [
-        args.qemu, "-M", f"virt,gic-version={gic_version}" + (",acpi=off" if diagnostic_dtb else ""),
+        args.qemu, "-M", f"virt,gic-version={gic_version},acpi=off",
         "-cpu", "cortex-a53", "-smp", str(cpus),
         "-m", str(getattr(args, "ram_mib", 512)), "-drive", f"if=pflash,format=raw,file={args.firmware}",
         "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
