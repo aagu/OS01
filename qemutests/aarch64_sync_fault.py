@@ -330,8 +330,13 @@ def sync_fault_evidence(text: str, *, probe_pc: int | None = None) -> bool:
 
 
 def qemu_command(args: argparse.Namespace) -> list[str]:
+    # acpi=off: on QEMU >= 8 virt defaults acpi=auto (effectively on), so
+    # AAVMF publishes ACPI and does NOT hand the FDT to the loader — the
+    # kernel's UEFI stub then dies with "missing DTB" before the fault
+    # test starts (same signature as the other aarch64 harnesses, which
+    # all pass acpi=off for exactly this reason).
     return [
-        args.qemu, "-M", "virt,gic-version=2", "-cpu", "cortex-a53",
+        args.qemu, "-M", "virt,gic-version=2,acpi=off", "-cpu", "cortex-a53",
         "-smp", "1", "-m", "512",
         "-drive", f"if=pflash,format=raw,readonly=on,file={args.firmware}",
         "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
