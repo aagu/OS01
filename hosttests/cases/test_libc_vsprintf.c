@@ -4,7 +4,9 @@
 #include "test_framework.h"
 #include <string.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdlib.h>
+#include <sys/types.h>
 #include "stdio_test_shims.h"
 
 extern int vsprintf(char *buf, const char *fmt, va_list args);
@@ -100,6 +102,86 @@ TEST_FUNC(test_sprintf_longlong) {
     assert_str_eq(buf, "-123456789012345");
     my_sprintf(buf, "%llu", 0ULL);
     assert_str_eq(buf, "0");
+}
+
+/* The 'z' length modifier: %zu / %zd / %zi / %zx / %zX / %zo / %zn take
+ * size_t (and its signed counterpart) — the argument type the C standard
+ * mandates, NOT the unsigned long long the 'L'/'Z' spellings use.  The
+ * value is the same on LP64, but the va_arg type has to be the real one
+ * or a caller on a different data model silently reads the wrong slot. */
+TEST_FUNC(test_sprintf_size_t_modifier) {
+    char buf[256];
+
+    /* the unsigned spelling, including the full size_t range */
+    my_sprintf(buf, "%zu", (size_t)0);
+    assert_str_eq(buf, "0");
+    my_sprintf(buf, "%zu", (size_t)42);
+    assert_str_eq(buf, "42");
+    my_sprintf(buf, "%zu", (size_t)-1);
+    assert_str_eq(buf, "18446744073709551615");
+    my_sprintf(buf, "%zu", (size_t)123456789012345ULL);
+    assert_str_eq(buf, "123456789012345");
+
+    /* the signed spelling takes the signed counterpart of size_t */
+    my_sprintf(buf, "%zd", (ssize_t)-5);
+    assert_str_eq(buf, "-5");
+    my_sprintf(buf, "%zi", (ssize_t)-5);
+    assert_str_eq(buf, "-5");
+    my_sprintf(buf, "%zd", (ssize_t)0);
+    assert_str_eq(buf, "0");
+
+    /* the radix spellings */
+    my_sprintf(buf, "%zx", (size_t)255);
+    assert_str_eq(buf, "ff");
+    my_sprintf(buf, "%zX", (size_t)255);
+    assert_str_eq(buf, "FF");
+    my_sprintf(buf, "%zo", (size_t)8);
+    assert_str_eq(buf, "10");
+
+    /* flags / width / precision go through the ordinary number path */
+    my_sprintf(buf, "[%8zu]", (size_t)42);
+    assert_str_eq(buf, "[      42]");
+    my_sprintf(buf, "[%-8zu]", (size_t)42);
+    assert_str_eq(buf, "[42      ]");
+    my_sprintf(buf, "[%08zu]", (size_t)42);
+    assert_str_eq(buf, "[00000042]");
+    my_sprintf(buf, "[%.5zu]", (size_t)42);
+    assert_str_eq(buf, "[00042]");
+    my_sprintf(buf, "[%#zx]", (size_t)255);
+    assert_str_eq(buf, "[0xff]");
+
+    /* %zn stores the running total into a size_t */
+    size_t n = (size_t)-1;
+    int ret = my_sprintf(buf, "abc%zn", &n);
+    assert_eq(ret, 3);
+    assert_eq((long)n, 3);
+
+    /* va_arg alignment: a 'z' conversion must consume exactly one slot, so
+     * the conversions after it still see their own arguments. */
+    my_sprintf(buf, "%zu|%u|%zu|%s", (size_t)1, 2u, (size_t)3, "end");
+    assert_str_eq(buf, "1|2|3|end");
+}
+
+TEST_FUNC(test_sprintf_z_modifier_rejects_non_integer) {
+    char buf[256];
+
+    /* 'z' is only defined for d/i/o/u/x/X/n.  An invalid spelling must
+     * NOT consume an argument — otherwise every later conversion reads
+     * the wrong slot.  The spec is emitted literally instead.
+     *
+     * Each case passes ONE argument (the 7 the %d must print).  If the
+     * invalid conversion consumed a slot, %d would read past the end of
+     * the argument list and print something other than 7. */
+    my_sprintf(buf, "%zs|%d", 7);
+    assert_str_eq(buf, "%zs|7");
+    my_sprintf(buf, "%zc|%d", 7);
+    assert_str_eq(buf, "%zc|7");
+    my_sprintf(buf, "%zf|%d", 7);
+    assert_str_eq(buf, "%zf|7");
+
+    /* a trailing "%z" still prints both characters */
+    my_sprintf(buf, "tail%z");
+    assert_str_eq(buf, "tail%z");
 }
 
 TEST_FUNC(test_snprintf_truncation) {
@@ -231,6 +313,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_sprintf_percent),
     TEST_ENTRY(test_sprintf_unsigned),
     TEST_ENTRY(test_sprintf_longlong),
+    TEST_ENTRY(test_sprintf_size_t_modifier),
+    TEST_ENTRY(test_sprintf_z_modifier_rejects_non_integer),
     TEST_ENTRY(test_snprintf_truncation),
     TEST_ENTRY(test_snprintf_truncation_value),
     TEST_ENTRY(test_snprintf_null_zero),

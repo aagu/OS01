@@ -77,6 +77,8 @@ make PROFILE=x86_64-clang test-libc-dir-red
 
 **堆加固（2026-11-18）**：`libc/stdlib/malloc.c` 引入 32 字节 block header（`magic` + `req_size` + `canary`）、16 字节尾 redzone（`0xFD`）与 free 后毒化（`0xDE`），在 `free`/`realloc` 实时校验 double-free、头损坏/下溢、尾溢出与越界/未对齐指针，命中时向 `stderr` 报错并 `raise(SIGABRT)` 终止（`test_libc_alloc` + `test-syscall` 123 项通过）。
 
+**printf 的长度修饰符。** 格式化核心 `vformatter`（`libc/stdio/vsprintf.c`）识别 `h` / `l` / `ll` / `L` / `Z` / `z`：`l` 取 `long`；`ll`、`L`、`Z` 取 `long long`（`L`/`Z` 是本实现沿用的历史拼写，非标准）；`z` 取 `size_t`——`%zu`/`%zo`/`%zx`/`%zX` 读 `size_t`，`%zd`/`%zi` 读 `ssize_t`，`%zn` 写 `size_t *`；`h` 目前仍按 `int` 处理。`z` **只**对 `d`/`i`/`o`/`u`/`x`/`X`/`n` 有效——`%zs`、`%zc`、`%zf` 这类无效规格**原样输出且不消费 `va_arg`**（消费一个类型不对的参数会让后面所有转换错位）。`j`（`intmax_t`）与 `t`（`ptrdiff_t`）仍未支持。
+
 **流的条数上限 32。** `OPEN_FILES_MAX = 32`（`libc/stdio/stdio_file.c`）：同一时刻最多
 32 个普通流。超出的 `fopen` 失败。
 

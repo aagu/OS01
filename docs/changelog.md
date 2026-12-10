@@ -5,6 +5,7 @@
 
 ## 2026-12-10
 
+- feat(libc): **`vformatter` 支持 `z` 长度修饰符（`%zu`/`%zd`/`%zi`/`%zo`/`%zx`/`%zX`/`%zn`）**（`libc/stdio/vsprintf.c`）：此前 `z` 不在修饰符表里，`%zu` 走 `default` 分支原样吐出 `%z` 再把 `u` 当普通字符——仓库内 `user/systest/test_fs.c`、`kernel/core/kallsyms.c`、`hosttests/cases/test_libc_alloc.c` 等处的 `%zu` 一直在输出字面量。现在按 C 标准取 `size_t`（`%zd`/`%zi` 取 `ssize_t`，`%zn` 写 `size_t *`），用户态 `libc.a` 与内核侧 `libk.a` 共用同一实现；`z` 只对 `d/i/o/u/x/X/n` 有效，其它转换按无效规格原样输出且**不消费 `va_arg`**。`j`/`t` 仍不支持。门禁：`make test-host`（319 二进制 overall exit 0，含新增 `test_sprintf_size_t_modifier` / `test_sprintf_z_modifier_rejects_non_integer`）、`make test-static`、`make regen-test-catalog` + `check-scenarios`、x86_64 与 aarch64 两个 profile 的 `make lib`。
 - fix(intr): **x86_64 #PF 入口竞态修复——向量 14 转正为 interrupt gate，根除 nightly monitor 1-core 误杀**（调查档案 [`superpowers/reports/2026-12-09-x86-user-pf-entry-race-investigation.md`](superpowers/reports/2026-12-09-x86-user-pf-entry-race-investigation.md)，CI run 48319795713）：
   - **现象**：nightly `monitor` 套件 1-core 用例超时——内核把跑 `test_monitor churn` 的进程误杀（SIGSEGV），故障签名：`err=0x7`（页表叶子可写却报写保护）/ `err=0x14`（present 却报 not-present），CR2 恒落受害者自己栈顶下第 494 页或 brk 区，取指缺页时 CR2 ≠ RIP。
   - **根因**（QEMU `-d int` 配对实证，9/9 同型）：向量 14 原为 trap gate（IF=1 保持），LAPIC 定时器打在入口桩首条指令边界 → 返回路径重调度切走 → 同核另一任务缺页改写 CR2 → 受害者恢复后 `do_page_fault` 读到外来地址，在错误 VA 上查表 → 误杀。覆盖者是 fork 子进程（栈 VA 布局相同）或同镜像另一实例（brk VA 相同），外来 CR2 恰落受害者自己 VMA 内。此前的「陈旧 TLB」假设系在错误 VA 上查表的假象，已推翻；`flush_tlb()` 语义无问题。

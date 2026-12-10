@@ -154,6 +154,8 @@ static __attribute__((noinline)) void vf_int(vf_state_t *st, VF_INT_DECL ap, int
 			long long sval;
 			if (is_ll || qualifier == 'L' || qualifier == 'Z')
 				sval = va_arg(VF_GET_INNER(ap), long long);
+			else if (qualifier == 'z')
+				sval = (long long)va_arg(VF_GET_INNER(ap), ssize_t);
 			else if (qualifier == 'l')
 				sval = va_arg(VF_GET_INNER(ap), long);
 			else
@@ -168,6 +170,8 @@ static __attribute__((noinline)) void vf_int(vf_state_t *st, VF_INT_DECL ap, int
 		} else {
 			if (is_ll || qualifier == 'L' || qualifier == 'Z')
 				mag = va_arg(VF_GET_INNER(ap), unsigned long long);
+			else if (qualifier == 'z')
+				mag = (unsigned long long)va_arg(VF_GET_INNER(ap), size_t);
 			else if (qualifier == 'l')
 				mag = va_arg(VF_GET_INNER(ap), unsigned long);
 			else
@@ -179,6 +183,8 @@ static __attribute__((noinline)) void vf_int(vf_state_t *st, VF_INT_DECL ap, int
 		unsigned long long uval;
 		if (is_ll || qualifier == 'L' || qualifier == 'Z')
 			uval = va_arg(VF_GET_INNER(ap), unsigned long long);
+		else if (qualifier == 'z')
+			uval = (unsigned long long)va_arg(VF_GET_INNER(ap), size_t);
 		else if (qualifier == 'l')
 			uval = va_arg(VF_GET_INNER(ap), unsigned long);
 		else
@@ -236,7 +242,7 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 	int field_width;
 	int precision;
 
-	int qualifier;          /* 'h','l','L','Z' or -1 */
+	int qualifier;          /* 'h','l','L','Z','z' or -1 */
 	int is_ll;              /* 'll' (two l) or 'L' -> long long */
 
 	for (; *fmt; fmt++) {
@@ -287,13 +293,29 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 		/* qualifier */
 		qualifier = -1;
 		is_ll = 0;
-		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' || *fmt == 'Z') {
+		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' || *fmt == 'Z' || *fmt == 'z') {
 			qualifier = *fmt;
 			fmt++;
 			if (qualifier == 'l' && *fmt == 'l') {
 				is_ll = 1;
 				fmt++;
 			}
+		}
+
+		/* 'z' is valid ONLY for the integer conversions and %n.  For any
+		 * other conversion the spec is invalid: emit "%z" + the
+		 * conversion character literally and consume NO va_arg — the
+		 * behaviour this formatter had before 'z' existed.  Consuming an
+		 * argument of the wrong type here would silently misalign every
+		 * conversion that follows. */
+		if (qualifier == 'z' && (*fmt == '\0' || !strchr("diouxXn", *fmt))) {
+			vf_out(&st, '%');
+			vf_out(&st, 'z');
+			if (*fmt)
+				vf_out(&st, *fmt);
+			else
+				fmt--;
+			continue;
 		}
 
 		switch (*fmt) {
@@ -345,7 +367,11 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 				break;
 
 			case 'n': {
-				if (is_ll || qualifier == 'L' || qualifier == 'Z') {
+				if (qualifier == 'z') {
+					size_t *zp = va_arg(ap, size_t *);
+					if (perform_assign)
+						*zp = st.total;
+				} else if (is_ll || qualifier == 'L' || qualifier == 'Z') {
 					long long *ip = va_arg(ap, long long *);
 					if (perform_assign)
 						*ip = (long long)st.total;
