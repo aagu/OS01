@@ -1,6 +1,7 @@
-# OS01 is a freestanding x86_64 kernel. Keep clangd's fallback command aligned
-# with the flags exported by the top-level Makefile. clangd resolves relative
-# flags from each source file's directory, so these workspace paths are absolute.
+# OS01 is a dual-architecture (x86_64 + aarch64) freestanding OS.
+# Keep clangd's fallback flags aligned with the top-level Makefile and
+# per-component build rules. clangd resolves relative flags from each source
+# file's directory, so workspace paths below are absolute.
 CompileFlags:
   CompilationDatabase: None
   Add:
@@ -9,6 +10,7 @@ CompileFlags:
     - -ffreestanding
     - -isystem
     - /home/aagu/OS01/sysroot/usr/include
+    - -I/home/aagu/OS01/shared/include
     - -I/home/aagu/OS01/runtime/include
 
 ---
@@ -21,7 +23,97 @@ CompileFlags:
 
 ---
 If:
-  PathMatch: hosttests/.*
+  PathMatch: kernel/(arch|include/arch)/aarch64/.*
+CompileFlags:
+  Remove:
+    - --target=x86_64-unknown-none
+    - --sysroot=/home/aagu/OS01/sysroot
+    - -isystem
+    - /home/aagu/OS01/sysroot/usr/include
+  Add:
+    - --target=aarch64-none-elf
+    - --sysroot=/home/aagu/OS01/build/aarch64-clang/sysroot
+    - -isystem
+    - /home/aagu/OS01/build/aarch64-clang/sysroot/usr/include
+
+---
+If:
+  PathMatch: libc/.*
 CompileFlags:
   Add:
-  - -I/home/aagu/OS01/hosttests/include
+    - -D__is_libc
+    - -I/home/aagu/OS01/libc/include
+
+---
+If:
+  PathMatch: libgfx/.*
+CompileFlags:
+  Add:
+    - -I/home/aagu/OS01/libgfx/include
+
+---
+If:
+  PathMatch: libgui/.*
+CompileFlags:
+  Add:
+    - -I/home/aagu/OS01/libgui/include
+    - -I/home/aagu/OS01/libgfx/include
+    - -I/home/aagu/OS01/user/common
+    - -I/home/aagu/OS01/thirdpart/lvgl
+    - -I/home/aagu/OS01/thirdpart
+    - -I/home/aagu/OS01/config
+
+---
+If:
+  PathMatch: user/.*
+CompileFlags:
+  Add:
+    - -I/home/aagu/OS01/user/common
+
+---
+If:
+  PathMatch: user/ospkg/.*
+CompileFlags:
+  Add:
+    - -I/home/aagu/OS01/user/ospkg
+    - -I/home/aagu/OS01/thirdpart/mbedtls/include
+    - -I/home/aagu/OS01/thirdpart/mbedtls/library
+    - -DMBEDTLS_CONFIG_FILE='<ospkg_mbedtls_config.h>'
+
+---
+If:
+  PathMatch: boot/uefi/.*
+CompileFlags:
+  Add:
+    - -DUEFI_NO_UTF8
+    - -D__need_wchar_t
+    - -I/home/aagu/OS01/libc/include
+    - -I/home/aagu/OS01/thirdpart/posix-uefi/uefi
+
+---
+If:
+  PathMatch: hosttests/.*
+CompileFlags:
+  Remove:
+    - --target=x86_64-unknown-none
+    - --sysroot=/home/aagu/OS01/sysroot
+    - -ffreestanding
+    - -isystem
+    - /home/aagu/OS01/sysroot/usr/include
+    - -I/home/aagu/OS01/runtime/include
+  Add:
+    - -DOS01_HOST_TEST
+    - -I/home/aagu/OS01/hosttests/include
+    - -I/home/aagu/OS01/hosttests/mock
+    - -I/home/aagu/OS01/kernel/include
+    - -I/home/aagu/OS01/shared/include
+
+---
+If:
+  PathMatch: hosttests/cases/test_ospkg_.*
+CompileFlags:
+  Add:
+    - -I/home/aagu/OS01/user/ospkg
+    - -I/home/aagu/OS01/thirdpart/mbedtls/include
+    - -I/home/aagu/OS01/thirdpart/mbedtls/library
+    - -DMBEDTLS_CONFIG_FILE='<ospkg_mbedtls_config.h>'
