@@ -182,8 +182,11 @@ BSP 用法，不是完整 SMP PIC 重构。
 
 ## 代码结构
 
-* `kernel/intr/irq.c` - 外部中断处理
+* `kernel/intr/irq.c` - 外部中断注册与控制器管理
+* `kernel/intr/arch_irq_hooks.c` - 架构中立 IRQ 转换/路由准备弱默认（`arch_irq_select_controller` 与 `arch_irq_dispatch` 为强制链接期契约，无 weak 桩）
+* `kernel/intr/dispatch.c` - 跨架构无状态中断/异常分发入口
 * `kernel/intr/softirq.c` - 软中断处理
+* `kernel/arch/x86_64/intr/vector_dispatch.c` - x86_64 256 向量注册表与 `x86_handle_registered_irq` 直接分发
 * `kernel/arch/x86_64/intr/trap.c` - 处理器异常处理
 * `kernel/include/intr/interrupt.h` - 中断相关头文件
 * `kernel/include/arch/x86_64/trap.h` - x86_64 架构陷阱相关头文件

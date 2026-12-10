@@ -20,7 +20,7 @@
 在 `kernel` 目录内，根据各文件的职责范围，大致分为以下几个子目录：
 
 * `kernel/` — 内核主文件（main.c, printk.c, panic.c, log.c, trace.c, kallsyms.c）
-* `intr/` — 中断处理相关（irq.c, softirq.c, dispatch.c, vector_dispatch.c, arch_irq_hooks.c, bad_event.c）
+* `intr/` — 中断处理相关（irq.c, softirq.c, dispatch.c, arch_irq_hooks.c, bad_event.c；x86 256 向量表位于 `arch/x86_64/intr/vector_dispatch.c`）
 * `sync/` — 同步原语（mutex.c, completion.c, futex.c, wait.c）
 * `arch/x86_64/` — 处理器体系架构相关（head.S, trap.c, entry.S, smp.c, subsys.c, subsys_percpu.c）
 * `driver/` — 硬件驱动（keyboard, rtc, fb, gfx, logo, mouse, usb_devfs, usb_msc, usb_msc_bot, usb_hid_report, input_route, ahci, xhci, bga, serial_core, virtio_mmio）；x86-only 的 serial / pit / virtio-net / e1000 位于 `arch/x86_64/driver/`
@@ -157,7 +157,7 @@
 * `core/` - 内核核心（bootinfo.h, panic.h, printk.h, debug.h, trace.h, smp.h, selftest.h, assert.h）
 * `arch/` - arch-neutral facade（regs.h, user_layout.h 等）+ `arch/x86_64/`、`arch/aarch64/` 架构特定头文件（cpu.h, spinlock.h, bootinfo_x86.h, rtc.h …）；x86 专属的 `cpuid.h` / `msr.h` / `segment.h` / `apic.h` / `pic.h` / `gate.h` 与端口 I/O 的 `port_io.h` 位于 `arch/x86_64/`，aarch64 的用户布局头为 `arch/aarch64/user_layout.h`
 * `driver/` - 驱动头文件（keyboard.h, serial.h, pit.h, rtc.h, ahci.h, pci.h, fb.h, bga.h, e1000.h, virtio-net.h, font.h, logo.h）
-* `intr/` - 中断相关（interrupt.h, ipi.h, softirq.h, dispatch.h, vector_dispatch.h）；apic.h / pic.h 已下沉到 `arch/x86_64/`
+* `intr/` - 中断相关（interrupt.h, ipi.h, softirq.h, dispatch.h）；apic.h / pic.h 与 x86 256 向量分发已下沉到 `arch/x86_64/`
 * `memory/`、`sched/`、`fs/`、`net/`、`tty/`、`sync/`、`time/`、`block/`、`log/`、`random/`、`percpu/`、`subsys/`、`selftest/` - 各子系统公开头（如 `memory/uaccess.h`、`memory/user_stack_build.h`、`fs/elf_load.h`、`selftest/sched_selftest_hooks.h`）
 * `uapi/` - 用户态 ABI（syscall.h 等跨边界结构，变动需评估 ABI）
 * `kernel.h`、`errno.h` - 顶层公共头

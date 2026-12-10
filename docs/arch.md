@@ -100,8 +100,8 @@ uint32_t arch_irq_vector_to_gsi(uint8_t vector);         // vector → gsi
 void arch_irq_dispatch(pt_regs_t *regs, uint64_t vector); // x86 原生 vector 入口
 ```
 
-弱默认：`kernel/intr/arch_irq_hooks.c`（select FATAL-halt；vector↔gsi identity；dispatch silent no-op）
-x86_64 原生适配在 `kernel/arch/x86_64/intr/irq_entry.c`，先校验 frame/vector，再经 decoder → `arch_intr_dispatch()` → x86 后端；controller 选择、GSI 翻译与设备 IRQ 业务保留在 `irq_hooks.c`。共同 `kernel/intr/vector_dispatch.c::intr_dispatch_registered_vector()` 只负责中立的注册表查找，不含 x86 路由白名单、ACK 或返回工作。
+强契约与弱默认（ABS-D2）：`arch_irq_select_controller()` 与 `arch_irq_dispatch()` 为强制链接期强契约（无 weak 桩，遗漏后端直接在链接期报错）；`kernel/intr/arch_irq_hooks.c` 仅保留 4 个恒等映射/默认路由弱默认（`arch_irq_gsi_to_vector` / `arch_irq_vector_to_gsi` / `arch_irq_isa_to_gsi` / `arch_irq_route_prepare`）。
+x86_64 原生适配在 `kernel/arch/x86_64/intr/irq_entry.c`，先校验 frame/vector，再经 decoder → `arch_intr_dispatch()` → x86 后端；controller 选择、GSI 翻译与设备 IRQ 业务保留在 `irq_hooks.c`；256 向量注册表与 `x86_handle_registered_irq()` 直接定义于 `kernel/arch/x86_64/intr/vector_dispatch.c`，不再保留中立透传层。
 
 `unregister_irq(uint64_t nr)` → `unregister_irq(uint32_t gsi)`，跟 `register_irq` 对齐（消除 `2026-08-17-timer-clocksource-clockevent.md:20` 文档的 off-by-vector footgun）。
 
