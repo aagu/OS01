@@ -2641,6 +2641,30 @@
       }
     },
     {
+      "id": "net.driver.tc956x",
+      "owner": "host",
+      "component": "net",
+      "behavior": "tc956x",
+      "trigger": "host runner invokes test_tc956x.elf",
+      "assertions": [
+        "TC956x/QPS615 BAR0 TAMAP 64 GiB inbound translation, PF0/PF1 ordering and reverse -ENODEV, Dragon Q8B pre-PMA EMAC_CTL quirk ordering, GPIO 0/1 PHY reset, XPCS indirect viewport SGMII/2500BASE-X sequences, and QCA8081 1G/2.5G speed switching pass all assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_tc956x"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_tc956x.c",
+        "selector": "test_tc956x",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Covers Qualcomm QPS615 / Toshiba TC956x PCIe NIC driver and QCA8081 2.5G PHY state machine"
+      }
+    },
+    {
       "id": "net.net.lwip",
       "owner": "host",
       "component": "net",

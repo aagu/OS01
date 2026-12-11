@@ -5948,6 +5948,19 @@
       "source": "qemutests/test_systest_repeat_harness.py"
     },
     {
+      "id": "test_tc956x",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "net.driver.tc956x"
+      ],
+      "link": "tc956x",
+      "source": "hosttests/cases/test_tc956x.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_terminal_core",
       "layer": "host",

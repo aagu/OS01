@@ -203,3 +203,15 @@ LINK_GROUP_dwxgmac := $(TEST_BLD)/dwxgmac_production.o $(TEST_BLD)/net_device_pr
 .PHONY: test-dwxgmac
 test-dwxgmac: $(TEST_BLD)/test_dwxgmac.elf
 	$<
+
+# Qualcomm QPS615 / Toshiba TC956x PCIe NIC driver host test
+$(TEST_BLD)/tc956x_net_production.o: $(TESTS_DIR)/kernel/driver/tc956x_net.c $(TEST_MOCK)/arch9/dwxgmac_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(DWXGMAC_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_tc956x = $(DWXGMAC_HOST_CFLAGS)
+LINK_GROUP_tc956x := $(TEST_BLD)/tc956x_net_production.o $(TEST_BLD)/dwxgmac_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
+
+.PHONY: test-tc956x
+test-tc956x: $(TEST_BLD)/test_tc956x.elf
+	$<

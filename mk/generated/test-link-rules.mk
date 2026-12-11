@@ -360,6 +360,12 @@ $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 $(TEST_BLD)/test_smp_boot_unified.elf: $(TEST_BLD)/test_smp_boot_unified.o $(LINK_GROUP_smp-boot-unified)
 	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
 
+$(TEST_BLD)/test_tc956x.o: $(TEST_CASES)/test_tc956x.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tc956x)),$(LINK_CFLAGS_tc956x),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_tc956x.elf: $(TEST_BLD)/test_tc956x.o $(LINK_GROUP_tc956x)
+	$(HOST_CC) $(LINK_LDFLAGS_tc956x) -o $@ $^
+
 $(TEST_BLD)/test_timekeeping.o: $(TEST_CASES)/test_timekeeping.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_timekeeping)),$(LINK_CFLAGS_timekeeping),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
