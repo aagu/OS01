@@ -188,3 +188,18 @@ LINK_GROUP_cadence-gem := $(TEST_BLD)/cadence_gem_production.o $(TEST_BLD)/net_d
 .PHONY: test-cadence-gem
 test-cadence-gem: $(TEST_BLD)/test_cadence_gem.elf
 	$<
+
+# Synopsys DesignWare XGMAC v3.01a arch-neutral core driver host test
+DWXGMAC_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -include $(TEST_MOCK)/arch9/dwxgmac_runtime.h -DOS01_HOST_TEST
+
+$(TEST_BLD)/dwxgmac_production.o: $(TESTS_DIR)/kernel/driver/dwxgmac.c $(TEST_MOCK)/arch9/dwxgmac_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(DWXGMAC_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_dwxgmac = $(DWXGMAC_HOST_CFLAGS)
+LINK_GROUP_dwxgmac := $(TEST_BLD)/dwxgmac_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
+
+.PHONY: test-dwxgmac
+test-dwxgmac: $(TEST_BLD)/test_dwxgmac.elf
+	$<

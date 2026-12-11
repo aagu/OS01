@@ -21,6 +21,7 @@
 
 /* Coherent architecture: maintenance is a no-op, ordering stays in the
  * barrier that callers pair with the handoff. */
+static inline uintptr_t arch_dcache_line_bytes(void) { return 64U; }
 static inline void arch_flush_dcache(void *addr, size_t len) { (void)addr; (void)len; }
 static inline void arch_flush_inval_dcache(void *addr, size_t len) { (void)addr; (void)len; }
 static inline void arch_inval_dcache(void *addr, size_t len) { (void)addr; (void)len; }
