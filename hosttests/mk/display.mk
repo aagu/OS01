@@ -335,12 +335,14 @@ LINK_GROUP_fb-write-no-lease := $(TEST_BLD)/fb_state_no_lease.o \
 	$(TEST_BLD)/fb_copy_aarch64_production.o
 
 $(TEST_BLD)/fb_state_no_lease.o: $(TESTS_DIR)/kernel/driver/fb_state.c \
+		$(TESTS_DIR)/hosttests/mk/display.mk \
 		$(TESTS_DIR)/kernel/include/driver/fb_state.h \
 		$(TESTS_DIR)/kernel/include/arch/features.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@
 
 $(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/fb_copy.c \
+		$(TESTS_DIR)/hosttests/mk/display.mk \
 		$(TESTS_DIR)/kernel/include/arch/fb_copy.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@

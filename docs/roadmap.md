@@ -82,7 +82,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 | **DUP-8：UDM VirtIO-MMIO 传输适配器上提（消除 `virtio_blk` 私有绑定）** | `kernel/driver/virtio_blk.c:373` 在块驱动内部私自实现通用 `s_virtio_mmio_transport_ops`（`struct virtio_transport_ops`）并直接触发 `virtio_device_register()` + `bus_bind_all(virtio_bus_type_get())`；同层 `kernel/driver/virtio_mmio.c` 与 `virtio_net_mmio.c` 均未共享该适配器，导致每类 VirtIO-MMIO 设备需重复包装传输层 | 将 `virtio_mmio` 的 `struct virtio_transport_ops` 实现与 MMIO 槽位枚举/注册上提至 `kernel/bus/virtio/`（或 `kernel/driver/virtio_mmio.c`），让 `virtio_blk` 仅保留块设备 `virtio_driver` 逻辑，并为 `virtio_net_mmio`（配合 `DUP-5`）提供现成 UDM 传输底座 | ① `kernel/driver/virtio_blk.c` 不再定义 `struct virtio_transport_ops` ② `test_udm_buses`、aarch64 `virtio-blk` 根盘挂载与 `/proc/devices` VirtIO 条目输出全部通过 | 无（先于或协同 `DUP-5`） |
 | **DUP-9：双架构 CPU 特性缓存 / 熵降级状态机与 `file.c`/`poll.c` FD 分发收敛** | ① `kernel/arch/{x86_64,aarch64}/cpu/features.c`（48 vs 40 行，61.4% 相似）重复实现原子单例缓存；`kernel/arch/{x86_64,aarch64}/cpu/random.c`（114 vs 159 行，51.3% 相似）重复「强源×4 → 弱源×4 → 失败清零」状态机 ② `kernel/fs/file.c`（1561 行，第 872/1225/1453 行共 3 处大型 `switch (f->type)`）与 `kernel/fs/poll.c:190` 按 `FD_*` 枚举集中扇出，新增 FD 类型须跨 4 处同步修改 | 拆为两小步独立验收：① 将 `cpu_features` 缓存与 `random` 降级状态机上提为中立实现（架构仅提供单次探测/64 位取数原语）② 为 `file_t` 引入轻量 `struct file_ops`（`read`/`write`/`ioctl`/`poll`/`close`），收敛 `file.c` 与 `poll.c` 中的重复 `switch (f->type)` 扇出 | ① `test_entropy_quality` / `test_at_random*` / `test_aarch64_rndr_encoding` 与双架构 `cpu_features` hosttests 全绿 ② `file.c`/`poll.c` 消除集中式 `switch (f->type)`，双架构 `systest`（含 pipe/pty/socket/regular/devfs/poll/select）全绿 | 无 |
 
-### 二、硬件架构中立抽象过深治理（ABS-D2 .. ABS-D4）
+### 二、硬件架构中立抽象过深治理（ABS-D2 / ABS-D4）
 
 | 任务 | 过深表现与冗余分层证据 | 简化目标 | 独立验收标准 | 依赖 |
 |---|---|---|---|---|

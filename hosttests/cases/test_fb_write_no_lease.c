@@ -69,6 +69,11 @@ TEST_FUNC(test_fb_write_direct)
     struct fb_write_view view;
     int rc;
 
+    uint32_t *saved_addr = Pos.FB_addr;
+    uint64_t  saved_len  = Pos.FB_length;
+    int32_t   saved_x    = Pos.XResolution;
+    int32_t   saved_y    = Pos.YResolution;
+
     spin_init(&Pos.lock);
     Pos.FB_addr = g_fb_buf;
     Pos.FB_length = sizeof(g_fb_buf);
@@ -104,7 +109,9 @@ TEST_FUNC(test_fb_write_direct)
     spin_unlock_irqrestore(&Pos.lock, flags);
     assert_eq(-ENODEV, rc);
     assert_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
     fb_write_end(&view);   /* end() after a refused begin() is safe */
+    spin_unlock_irqrestore(&Pos.lock, flags);
 
     /* 3. A zero width. */
     Pos.FB_addr = g_fb_buf;
@@ -115,7 +122,9 @@ TEST_FUNC(test_fb_write_direct)
     spin_unlock_irqrestore(&Pos.lock, flags);
     assert_eq(-ENODEV, rc);
     assert_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
     fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
 
     /* 4. A NEGATIVE height: Pos is signed and must never be cast into a
      * huge unsigned resolution. */
@@ -127,7 +136,9 @@ TEST_FUNC(test_fb_write_direct)
     spin_unlock_irqrestore(&Pos.lock, flags);
     assert_eq(-ENODEV, rc);
     assert_view_invalid(&view);
+    flags = spin_lock_irqsave(&Pos.lock);
     fb_write_end(&view);
+    spin_unlock_irqrestore(&Pos.lock, flags);
 
     /* A refused view still leaves the mapping usable. */
     Pos.YResolution = 600;
@@ -141,6 +152,11 @@ TEST_FUNC(test_fb_write_direct)
     fb_write_end(&view);
     spin_unlock_irqrestore(&Pos.lock, flags);
     assert_view_invalid(&view);
+
+    Pos.FB_addr = saved_addr;
+    Pos.FB_length = saved_len;
+    Pos.XResolution = saved_x;
+    Pos.YResolution = saved_y;
 }
 
 #define COPY_SENTINEL 0xA5

@@ -3,10 +3,12 @@
  * (monitor plan Task 4, spec §3.1/§3.3).
  *
  * This file is deliberately ARCH-NEUTRAL (no x86 headers) so any arch
- * can compile it: the two backend hooks are weak and default to an
- * explicit "unsupported" sample.  A real backend (x86 core DTS, spec
- * §3.2) overrides both hooks from kernel/arch/x86_64/cpu/ later; until
- * then nothing probes CPUID or MSR here.
+ * can compile it: the three backend hooks (arch_thermal_init,
+ * arch_thermal_read, arch_thermal_start_worker) are weak and default to
+ * an explicit "unsupported" sample.  A real backend overrides all three
+ * from kernel/arch/<arch>/cpu/thermal.c — x86_64 core DTS (spec §3.2)
+ * and aarch64 both provide strong definitions; nothing probes CPUID or
+ * MSR here.
  *
  * Concurrency (spec §3.3): the cached state, value, reason, source and
  * time are published and copied as a GROUP under one lock per CPU —
