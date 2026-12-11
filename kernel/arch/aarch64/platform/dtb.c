@@ -27,6 +27,7 @@ static struct aarch64_rp1_xhci_desc s_rp1_xhci_desc;
 static struct aarch64_rp1_irq_desc s_rp1_irq_desc;
 static struct aarch64_rp1_eth_desc s_rp1_eth_desc;
 static struct aarch64_bcm2712_thermal_desc s_bcm2712_thermal_desc;
+static struct aarch64_qcom_tsens_desc s_qcom_tsens_desc;
 
 const struct aarch64_pcie_topology *aarch64_pcie_topology_get(void)
 {
@@ -51,6 +52,11 @@ const struct aarch64_rp1_eth_desc *aarch64_rp1_eth_desc_get(void)
 const struct aarch64_bcm2712_thermal_desc *aarch64_bcm2712_thermal_desc_get(void)
 {
     return s_bcm2712_thermal_desc.valid ? &s_bcm2712_thermal_desc : NULL;
+}
+
+const struct aarch64_qcom_tsens_desc *aarch64_qcom_tsens_desc_get(void)
+{
+    return s_qcom_tsens_desc.valid ? &s_qcom_tsens_desc : NULL;
 }
 
 const struct aarch64_topology *dtb_topology(void) { return &platform.topology; }
@@ -351,6 +357,16 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
         ((volatile uint8_t *)&s_pcie_topology)[i] = 0;
     for (uint32_t i = 0; i < sizeof(s_bcm2712_thermal_desc); ++i)
         ((volatile uint8_t *)&s_bcm2712_thermal_desc)[i] = 0;
+    for (uint32_t i = 0; i < sizeof(s_qcom_tsens_desc); ++i)
+        ((volatile uint8_t *)&s_qcom_tsens_desc)[i] = 0;
+    if (acpi->spcr_iface == AARCH64_ACPI_SPCR_IFACE_QCOM_GENI) {
+        s_qcom_tsens_desc.valid       = true;
+        s_qcom_tsens_desc.tm_pa       = QCOM_SC8280XP_TSENS0_TM_PA;
+        s_qcom_tsens_desc.tm_size     = QCOM_SC8280XP_TSENS_MMIO_SIZE;
+        s_qcom_tsens_desc.srot_pa     = QCOM_SC8280XP_TSENS0_SROT_PA;
+        s_qcom_tsens_desc.srot_size   = QCOM_SC8280XP_TSENS_MMIO_SIZE;
+        s_qcom_tsens_desc.sensor_mask = QCOM_SC8280XP_TSENS0_CPU_MASK;
+    }
 
     const struct boot_pci_allowlist_info *allowlist = NULL;
     const void *ext_base = ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0u)
@@ -499,6 +515,8 @@ void dtb_init(const struct boot_context *handoff)
         for (uint32_t i = 0; i < sizeof(s_rp1_eth_desc); ++i)
             ((volatile uint8_t *)&s_rp1_eth_desc)[i] = 0;
     }
+    for (uint32_t i = 0; i < sizeof(s_qcom_tsens_desc); ++i)
+        ((volatile uint8_t *)&s_qcom_tsens_desc)[i] = 0;
     if (aarch64_dtb_parse_bcm2712_thermal(b, size, &s_bcm2712_thermal_desc) < 0) {
         for (uint32_t i = 0; i < sizeof(s_bcm2712_thermal_desc); ++i)
             ((volatile uint8_t *)&s_bcm2712_thermal_desc)[i] = 0;
