@@ -484,6 +484,8 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
     case PROCFS_TYPE_STAT:
     case PROCFS_TYPE_THERMAL:
     case PROCFS_TYPE_MEMINFO:
+    case PROCFS_TYPE_BLOCK:
+    case PROCFS_TYPE_MOUNTS:
         // Monitor plan Task 4 legacy fallback: a direct node read (no
         // file_t, therefore no open_file snapshot) is still a legal path
         // (Task 1 contract: "无 hook 走旧 node read") — kernel-internal
@@ -627,12 +629,26 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 64;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_BOOT_ID, 0);
             return 0;
+        case 8:
+            // /proc/block → registered block devices
+            strcpy(entry->name, "block");
+            entry->type = VFS_FILE;
+            entry->size = 4096;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_BLOCK, 0);
+            return 0;
+        case 9:
+            // /proc/mounts → mounted filesystems
+            strcpy(entry->name, "mounts");
+            entry->type = VFS_FILE;
+            entry->size = 4096;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_MOUNTS, 0);
+            return 0;
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 8.
-            return procfs_readdir_tasks(index, entry, 8);
+            // dynamic.  User tasks start at index 10.
+            return procfs_readdir_tasks(index, entry, 10);
         }
     }
 
@@ -818,6 +834,18 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 64;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_BOOT_ID, 0);
+            break;
+        }
+        if (strcmp(name, "block") == 0) {
+            child_type = VFS_FILE;
+            child_size = 4096;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_BLOCK, 0);
+            break;
+        }
+        if (strcmp(name, "mounts") == 0) {
+            child_type = VFS_FILE;
+            child_size = 4096;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_MOUNTS, 0);
             break;
         }
         uint32_t target_pid = 0;

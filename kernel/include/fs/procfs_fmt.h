@@ -88,6 +88,29 @@ struct procfs_meminfo_snap {
     uint64_t free_bytes;
 };
 
+#define PROCFS_BLK_NAME_MAX 16
+#define PROCFS_MNT_PATH_MAX 256
+#define PROCFS_MNT_FS_MAX   32
+
+/* /proc/block — one entry per registered block device. */
+struct procfs_block_entry {
+    char     name[PROCFS_BLK_NAME_MAX];
+    char     parent[PROCFS_BLK_NAME_MAX];
+    uint64_t sector_count;
+    uint32_t sector_size;
+    uint8_t  is_partition;
+    uint8_t  ro;
+    uint8_t  present;
+};
+
+/* /proc/mounts — one entry per mounted filesystem. */
+struct procfs_mount_entry {
+    char     source[PROCFS_BLK_NAME_MAX + 8];
+    char     target[PROCFS_MNT_PATH_MAX];
+    char     fstype[PROCFS_MNT_FS_MAX];
+    uint32_t flags;
+};
+
 /* ── Name encoding (spec §6) ────────────────────────────────────────
  * Printable ASCII (0x20–0x7e) except backslash passes through verbatim;
  * backslash encodes as two 0x5c bytes; any other byte encodes as
@@ -107,6 +130,10 @@ int procfs_fmt_thermal(const struct procfs_thermal_snap *s,
                        char *buf, size_t bufsz);
 int procfs_fmt_meminfo(const struct procfs_meminfo_snap *s,
                        char *buf, size_t bufsz);
+int procfs_fmt_block(const struct procfs_block_entry *entries, size_t count,
+                     char *buf, size_t bufsz);
+int procfs_fmt_mounts(const struct procfs_mount_entry *entries, size_t count,
+                      char *buf, size_t bufsz);
 
 /* Fixed reason→string table (spec §6 thermal output).  Returns one of
  * none/backend_unavailable/hypervisor/vendor/no_dts/model/not_ready/

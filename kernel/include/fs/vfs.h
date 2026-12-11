@@ -236,6 +236,17 @@ int vfs_mount(const char *path, block_device_t *dev,
               const vfs_inode_ops_t *i_ops, const vfs_file_ops_t *f_ops,
               void *fs_data);
 
+#define VFS_MOUNT_SNAP_MAX 32
+typedef struct vfs_mount_snap {
+    char     dev_name[BLOCKDEV_NAME_MAX];
+    char     path[VFS_NAME_MAX];
+    char     fs_name[32];
+    uint32_t mnt_flags;
+    uint8_t  has_dev;
+} vfs_mount_snap_t;
+
+int vfs_snapshot_mounts(vfs_mount_snap_t *out, size_t max_entries);
+
 int vfs_generic_getattr(vfs_node_t *node, struct stat *buf);
 int vfs_generic_lookup_by_readdir(vfs_node_t *dir, const char *name,
                                   vfs_node_t **out);

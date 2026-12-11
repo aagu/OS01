@@ -242,3 +242,59 @@ int procfs_fmt_meminfo(const struct procfs_meminfo_snap *s,
     if ((rc = emit(buf, bufsz, &off, "PageSize:\t2048 kB\n")) < 0) return rc;
     return (int)off;
 }
+
+/* ── /proc/block ───────────────────────────────────────────────────── */
+int procfs_fmt_block(const struct procfs_block_entry *entries, size_t count,
+                     char *buf, size_t bufsz)
+{
+    if (!buf || bufsz == 0 || (count > 0 && !entries))
+        return -EINVAL;
+
+    size_t off = 0;
+    int rc = emit(buf, bufsz, &off,
+                  "# name kind parent sector_size sector_count ro present\n");
+    if (rc < 0)
+        return rc;
+
+    for (size_t i = 0; i < count; i++) {
+        const struct procfs_block_entry *e = &entries[i];
+        const char *kind = e->is_partition ? "part" : "disk";
+        const char *parent = e->parent[0] ? e->parent : "-";
+        rc = emit(buf, bufsz, &off, "%s %s %s %u %llu %u %u\n",
+                  e->name, kind, parent,
+                  (unsigned)e->sector_size,
+                  (unsigned long long)e->sector_count,
+                  (unsigned)(e->ro ? 1u : 0u),
+                  (unsigned)(e->present ? 1u : 0u));
+        if (rc < 0)
+            return rc;
+    }
+    return (int)off;
+}
+
+/* ── /proc/mounts ──────────────────────────────────────────────────── */
+int procfs_fmt_mounts(const struct procfs_mount_entry *entries, size_t count,
+                      char *buf, size_t bufsz)
+{
+    if (!buf || bufsz == 0 || (count > 0 && !entries))
+        return -EINVAL;
+
+    size_t off = 0;
+    if (count == 0) {
+        buf[0] = '\0';
+        return 0;
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        const struct procfs_mount_entry *e = &entries[i];
+        const char *src = e->source[0] ? e->source : "none";
+        const char *tgt = e->target[0] ? e->target : "/";
+        const char *fst = e->fstype[0] ? e->fstype : "unknown";
+        const char *opts = (e->flags & 1u) ? "ro" : "rw";
+        int rc = emit(buf, bufsz, &off, "%s %s %s %s 0 0\n",
+                      src, tgt, fst, opts);
+        if (rc < 0)
+            return rc;
+    }
+    return (int)off;
+}

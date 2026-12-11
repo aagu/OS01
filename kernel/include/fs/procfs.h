@@ -28,6 +28,8 @@
 #define PROCFS_TYPE_DEVICES   12  // /proc/devices  (UDM-3 read-only device tree & root diag)
 #define PROCFS_TYPE_PLATFORM  13  // /proc/platform (target arch-board tuple)
 #define PROCFS_TYPE_BOOT_ID   14  // /proc/boot_id  (per-boot random UUID)
+#define PROCFS_TYPE_BLOCK     15  // /proc/block    (registered block devices)
+#define PROCFS_TYPE_MOUNTS    16  // /proc/mounts   (mounted filesystems)
 
 #define PROCFS_PID_SELF       0xFFFFFF   // sentinel: resolve to current->pid in read()
 

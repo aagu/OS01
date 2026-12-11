@@ -283,6 +283,13 @@ static int build_meminfo(struct procfs_snapshot **out)
 }
 
 extern size_t device_inspect_format(char *buf, size_t bufsz) __attribute__((weak));
+extern int block_snapshot_procfs(struct procfs_block_entry *out, size_t max_entries) __attribute__((weak));
+extern int vfs_snapshot_procfs_mounts(struct procfs_mount_entry *out, size_t max_entries) __attribute__((weak));
+
+#define PROCFS_BLOCK_SNAP_MAX  64u
+#define PROCFS_MOUNTS_SNAP_MAX 32u
+#define PROCFS_BLOCK_CAP       4096u
+#define PROCFS_MOUNTS_CAP      4096u
 
 static int build_devices(struct procfs_snapshot **out)
 {
@@ -308,6 +315,70 @@ static int build_devices(struct procfs_snapshot **out)
     s->data[len] = '\0';
     s->len = len;
     kfree(tmp);
+    *out = s;
+    return 0;
+}
+
+static int build_block(struct procfs_snapshot **out)
+{
+    struct procfs_block_entry *entries =
+        kmalloc(sizeof(*entries) * PROCFS_BLOCK_SNAP_MAX);
+    if (!entries)
+        return -ENOMEM;
+
+    int cnt = 0;
+    if (block_snapshot_procfs)
+        cnt = block_snapshot_procfs(entries, PROCFS_BLOCK_SNAP_MAX);
+    if (cnt < 0) {
+        kfree(entries);
+        return cnt;
+    }
+
+    struct procfs_snapshot *s = kmalloc(sizeof(*s) + PROCFS_BLOCK_CAP);
+    if (!s) {
+        kfree(entries);
+        return -ENOMEM;
+    }
+
+    int n = procfs_fmt_block(entries, (size_t)cnt, s->data, PROCFS_BLOCK_CAP);
+    kfree(entries);
+    if (n < 0) {
+        kfree(s);
+        return n;
+    }
+    s->len = (size_t)n;
+    *out = s;
+    return 0;
+}
+
+static int build_mounts(struct procfs_snapshot **out)
+{
+    struct procfs_mount_entry *entries =
+        kmalloc(sizeof(*entries) * PROCFS_MOUNTS_SNAP_MAX);
+    if (!entries)
+        return -ENOMEM;
+
+    int cnt = 0;
+    if (vfs_snapshot_procfs_mounts)
+        cnt = vfs_snapshot_procfs_mounts(entries, PROCFS_MOUNTS_SNAP_MAX);
+    if (cnt < 0) {
+        kfree(entries);
+        return cnt;
+    }
+
+    struct procfs_snapshot *s = kmalloc(sizeof(*s) + PROCFS_MOUNTS_CAP);
+    if (!s) {
+        kfree(entries);
+        return -ENOMEM;
+    }
+
+    int n = procfs_fmt_mounts(entries, (size_t)cnt, s->data, PROCFS_MOUNTS_CAP);
+    kfree(entries);
+    if (n < 0) {
+        kfree(s);
+        return n;
+    }
+    s->len = (size_t)n;
     *out = s;
     return 0;
 }
@@ -343,6 +414,12 @@ int procfs_generate_node(uint32_t type, uint32_t pid, char *buf, size_t cap)
         break;
     case PROCFS_TYPE_DEVICES:
         rc = build_devices(&s);
+        break;
+    case PROCFS_TYPE_BLOCK:
+        rc = build_block(&s);
+        break;
+    case PROCFS_TYPE_MOUNTS:
+        rc = build_mounts(&s);
         break;
     default:
         return -EINVAL;
@@ -399,6 +476,12 @@ int procfs_open_file(struct file *f)
         break;
     case PROCFS_TYPE_DEVICES:
         rc = build_devices(&s);
+        break;
+    case PROCFS_TYPE_BLOCK:
+        rc = build_block(&s);
+        break;
+    case PROCFS_TYPE_MOUNTS:
+        rc = build_mounts(&s);
         break;
     default:
         /* fd entries keep the legacy regenerate-per-read path. */

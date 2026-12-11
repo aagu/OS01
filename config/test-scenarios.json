@@ -11797,6 +11797,30 @@
         "action": "unique",
         "reason": "Only host test that links the write view compiled with OS01_HAS_FB_WRITER_LEASE=0 together with the production aarch64 copy TU"
       }
+    },
+    {
+      "id": "userland.lsblk.basic",
+      "owner": "host",
+      "component": "userland",
+      "behavior": "lsblk",
+      "trigger": "host runner invokes test_lsblk.elf",
+      "assertions": [
+        "test_lsblk passes all assertions for procfs /proc/block and /proc/mounts formatters and user/lsblk.c parsing, size formatting, and tree rendering"
+      ],
+      "failure_modes": [
+        "procfs /proc/block or /proc/mounts formatter regressions or lsblk parsing/tree-rendering errors"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_lsblk.c",
+        "selector": "test_lsblk",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Sole host contract test for /proc/block, /proc/mounts formatters and user/lsblk.c"
+      }
     }
   ]
 }
