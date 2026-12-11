@@ -185,6 +185,9 @@ void wait_queue_arm(wait_queue_t *wq)
     }
 }
 
+static int disarm_wq_call_count;
+static wait_queue_t *last_disarm_wq;
+
 void wait_queue_disarm(void)
 {
     if (!list_is_empty(&current->io_wait_node))
@@ -192,11 +195,26 @@ void wait_queue_disarm(void)
     current->state = TASK_RUNNING;
 }
 
+void wait_queue_disarm_wq(wait_queue_t *wq)
+{
+    disarm_wq_call_count++;
+    last_disarm_wq = wq;
+    if (!wq) {
+        wait_queue_disarm();
+        return;
+    }
+    uint64_t flags = spin_lock_irqsave(&wq->lock);
+    if (!list_is_empty(&current->io_wait_node))
+        list_del_init(&current->io_wait_node);
+    current->state = TASK_RUNNING;
+    spin_unlock_irqrestore(&wq->lock, flags);
+}
+
 void wait_queue_sleep(wait_queue_t *wq)
 {
     wait_queue_arm(wq);
     schedule();
-    wait_queue_disarm();
+    wait_queue_disarm_wq(wq);
 }
 
 /* ---------- schedule mock ---------- */
@@ -660,6 +678,8 @@ TEST_FUNC(test_poll_nfds_zero_eventually_unregisters_tmo)
     int64_t got = run_poll_core(NULL, 0, 1, &pt);
     assert_eq(0, got);
     assert_true(schedule_call_count >= 1);
+    assert_true(disarm_wq_call_count >= 1);
+    assert_true(last_disarm_wq == &pt.wq);
     assert_eq(TASK_RUNNING, current->state);
     assert_false(poll_tmo_head_contains(&pt));
 

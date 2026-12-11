@@ -69,6 +69,19 @@ __attribute__((weak)) void wait_queue_disarm(void)
     current->state = TASK_RUNNING;
 }
 
+__attribute__((weak)) void wait_queue_disarm_wq(wait_queue_t *wq)
+{
+    if (!wq) {
+        wait_queue_disarm();
+        return;
+    }
+    uint64_t flags = spin_lock_irqsave(&wq->lock);
+    if (!list_is_empty(&current->io_wait_node))
+        list_del_init(&current->io_wait_node);
+    current->state = TASK_RUNNING;
+    spin_unlock_irqrestore(&wq->lock, flags);
+}
+
 bool     clocksource_active = false;
 uint32_t clocksource_mult   = 0;
 uint32_t clocksource_shift  = 0;

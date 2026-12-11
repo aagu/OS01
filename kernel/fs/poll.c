@@ -20,6 +20,7 @@
 #include <percpu/percpu.h>
 #include <tty/pty.h>
 #include <arch/clocksource.h>   /* arch_clocksource_read_ns: neutral facade */
+#include <arch/irq.h>           /* arch_local_irq_enable after schedule() */
 #include <net/socket.h>     // SOCK_CONNECTED, SOCK_LISTENING
 #include <string.h>          // memset
 #include <stddef.h>
@@ -459,9 +460,11 @@ static int poll_scan(struct pollfd *kfds, uint64_t nfds, poll_table_t *pt)
 //
 // Every return path of do_poll_core releases the wait chain in the
 // same order:
-//   1. the timeout registration (the LAPIC tick stops waking us),
-//   2. the task wait (our io_wait_node on pt.wq),
-//   3. the fd entries (unlinked under their own fd_lock).
+//   1. the timeout registration (the tick stops waking us),
+//   2. the fd entries (unlinked under their own fd_lock so no new
+//      producer can cascade-wake pt->wq),
+//   3. the task wait (our io_wait_node on pt->wq, serialized under
+//      pt->wq.lock against any concurrent wake/tick).
 //
 // `armed` is false on the paths that never enqueued the task.
 // `drop_tmo` is false only on the post-sleep continuation, where the
@@ -471,9 +474,9 @@ static void poll_core_release(poll_table_t *pt, bool armed, bool drop_tmo)
 {
     if (drop_tmo)
         poll_tmo_unregister(pt);
-    if (armed)
-        wait_queue_disarm();
     poll_table_cleanup(pt);
+    if (armed)
+        wait_queue_disarm_wq(&pt->wq);
 }
 
 // ── do_poll_core — core polling loop (no user memory access) ──
@@ -597,6 +600,7 @@ int64_t do_poll_core(struct pollfd *kfds, uint64_t nfds, int64_t timeout_val, po
         arch10_capacity_poll_arm_hook(nfds);
 #endif
         schedule();
+        arch_local_irq_enable();
 #if defined(CAPACITY_TEST) && CAPACITY_TEST
         void arch10_capacity_poll_wake_hook(int ready_count);
         arch10_capacity_poll_wake_hook(0);

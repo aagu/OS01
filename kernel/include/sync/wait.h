@@ -39,6 +39,12 @@ void wait_queue_arm(wait_queue_t *wq);
 // with wait_queue_sleep (which already disarms on return).
 void wait_queue_disarm(void);
 
+// Lock-serialized variant of wait_queue_disarm(): acquires wq->lock
+// with IRQ save before inspecting/unlinking current->io_wait_node and
+// restoring TASK_RUNNING, preventing SMP/IRQ races against concurrent
+// wait_queue_wake_one()/wait_queue_wake_all() on wq.
+void wait_queue_disarm_wq(wait_queue_t *wq);
+
 // Wake one waiter from wq (FIFO).  Safe from IRQ context.
 void wait_queue_wake_one(wait_queue_t *wq);
 
