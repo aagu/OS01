@@ -100,14 +100,18 @@ int mon_test_fprintf(void *f, const char *fmt, ...)
             cap_len += add;
             cap_buf[cap_len] = '\0';
         }
-        /* One call == one complete line: exactly one '\n', at the end. */
-        cap_calls++;
-        size_t nl = 0;
-        for (size_t i = 0; i < add; i++)
-            if (tmp[i] == '\n')
-                nl++;
-        if (nl != 1 || tmp[add - 1] != '\n')
-            cap_split_calls++;
+        /* One call == one complete line: exactly one '\n', at the end.
+         * The trailing end-of-frame erase-below sequence ("\x1b[J") is
+         * intentionally emitted without a newline to avoid scrolling. */
+        if (strcmp(tmp, "\x1b[J") != 0) {
+            cap_calls++;
+            size_t nl = 0;
+            for (size_t i = 0; i < add; i++)
+                if (tmp[i] == '\n')
+                    nl++;
+            if (nl != 1 || tmp[add - 1] != '\n')
+                cap_split_calls++;
+        }
     }
     if (strstr(tmp, "\x1b[?25l"))
         g_cursor_hidden = 1;
@@ -948,6 +952,35 @@ static void test_process_rss_column_and_overflow(void)
     assert_not_null(strstr(cap(), "G  S  huge\n"));
 }
 
+static void test_shorter_proc_list_erases_below(void)
+{
+    struct monitor_model m;
+    base_model(&m);
+    m.nproc_rows = 1;
+    memset(&g_rows[0], 0, sizeof g_rows[0]);
+    g_rows[0].pid = 1;
+    g_rows[0].state = 'R';
+    strcpy(g_rows[0].comm, "init");
+
+    /* ANSI mode with room below the last row: must emit CSI J at the end */
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 80), 0);
+    int seqs = 0;
+    assert_true(ansi_wellformed(cap(), &seqs));
+    assert_true(cap_len >= 3);
+    assert_eq(strcmp(cap() + cap_len - 3, "\x1b[J"), 0);
+
+    /* ANSI mode when output fills the row budget: must NOT emit CSI J */
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 6, 80), 0);
+    assert_true(strstr(cap(), "\x1b[J") == NULL);
+
+    /* Plain mode: never emits ANSI sequences */
+    cap_reset();
+    assert_eq(monitor_render(stdout, &m, 24, 0), 0);
+    assert_true(memchr(cap(), 0x1b, cap_len) == NULL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_percent_and_invalid),
     TEST_ENTRY(test_pmm_label),
@@ -969,6 +1002,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_tcgetattr_failure_no_restore),
     TEST_ENTRY(test_three_second_delay_one_catchup),
     TEST_ENTRY(test_process_rss_column_and_overflow),
+    TEST_ENTRY(test_shorter_proc_list_erases_below),
 TEST_LIST_END
 
 int main(void)
