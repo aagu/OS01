@@ -197,17 +197,18 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 > roadmap 只保留状态指针。范围 = 能力门（`kernel/include/arch/features.h`）+ 共享 syscall 表
 > （`kernel/syscall/dispatch.c`）+ 驱动/设备注册面 + userland 应用与 E2E 套件的全量对比。
 > 差距呈「外设与生态 > syscall > 执行体细节」梯度：执行体核心（fork/exec/信号/SMP 用户调度）已收口。
-> 网络栈与输入设备已齐平（2026-12-09 补齐 RPi 5 板载千兆网卡驱动，剩余真机 IRQ / DMA 取证），
+> 网络栈与输入设备已齐平（2026-12-09 补齐 RPi 5 板载千兆网卡驱动，2026-12-11 补齐 Dragon Q8B
+> PCIe 网卡 TC956x/QPS615 驱动，剩余真机 IRQ / DMA 取证），
 > 剩余集中在 PCIe 二期与 E2E 套件。
 
-### 能力门现状（2026-12-09 复核）
+### 能力门现状（2026-12-11 复核）
 
 | 门 | x86_64 | aarch64 | 说明 |
 |----|--------|---------|------|
 | `OS01_HAS_VFS` | 1 | 1 | 2026-11-18 起架构中立 fs 栈接入 aarch64 产品内核 |
 | `OS01_HAS_USERSPACE` | 1 | 1 | 2026-11-19 起 aarch64 产品用户态 |
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
-| `OS01_HAS_NET` | 1 | **1（产品）/ 0（自测）** | 产品内核 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`（`kernel/arch/aarch64/make.config:52` + `kernel/Makefile` 网络源表），13 项 native socket syscall（52–64）随门开放；精简自测变体仍为 0，52–64 无 handler、真实 SVC 返回 `-ENOSYS`。QEMU `virt` 需 `AARCH64_NET=on` 才挂 modern virtio-mmio 网卡（默认 off）；`/proc/netstat` 暴露 IRQ / 轮询唤醒归因。**2026-12-09 新增 RPi 5 板载千兆网卡驱动**（架构中立 `kernel/driver/cadence_gem.c` + aarch64 侧 `kernel/arch/aarch64/driver/rp1_eth.c`），见 [`driver/driver.md`](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) |
+| `OS01_HAS_NET` | 1 | **1（产品）/ 0（自测）** | 产品内核 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`（`kernel/arch/aarch64/make.config:52` + `kernel/Makefile` 网络源表），13 项 native socket syscall（52–64）随门开放；精简自测变体仍为 0，52–64 无 handler、真实 SVC 返回 `-ENOSYS`。QEMU `virt` 需 `AARCH64_NET=on` 才挂 modern virtio-mmio 网卡（默认 off）；`/proc/netstat` 暴露 IRQ / 轮询唤醒归因。**2026-12-09 新增 RPi 5 板载千兆网卡驱动**（架构中立 `kernel/driver/cadence_gem.c` + aarch64 侧 `kernel/arch/aarch64/driver/rp1_eth.c`）；**2026-12-11 新增 Dragon Q8B PCIe 网卡驱动**（架构中立 XGMAC 核心 `kernel/driver/dwxgmac.c` + `kernel/driver/tc956x_net.c`），见 [`driver/driver.md`](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) 与 [`driver/driver.md`](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |
 | `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs_register_all()`（`kernel/core/main.c:131-133`）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
 
 ### 缺口 1：PCIe 总线二期与设备生态
@@ -217,7 +218,7 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 | # | 剩余项 | 状态 |
 |---|--------|------|
 | ① | Type 1 PCIe 桥（`pcie-root-port`）下游设备 INTx swizzle 路由 | **仍开放**——`kernel/arch/aarch64/` 下无 root-port / Type-1 处理，架构中立核心只有通用 bus-range 校验（`kernel/bus/pci/core.c:365-376`） |
-| ② | 更多 PCIe 设备驱动跨架构接入与 `DMA` / `dma-ranges` 翻译 | **部分**——`xhci` 已跨架构，`virtio-pci` 未接（aarch64 用 `kernel/arch/aarch64/driver/virtio_mmio.c`，MMIO 非 PCI）；**跨架构 MSI / MSI-X 中断核心已就位**（2026-12-08，见 [`driver/driver.md`](driver/driver.md#跨架构-pci-msi--msi-x-中断核心2026-12-08)），后续驱动接入不再受中断机制阻挡；**`dma-ranges` 翻译仍缺失**（全树零命中，`dtb_parse_pcie.c` 只解析 `ranges` 与祖先平移） |
+| ② | 更多 PCIe 设备驱动跨架构接入与 `DMA` / `dma-ranges` 翻译 | **部分**——`xhci` 已跨架构，`virtio-pci` 未接（aarch64 用 `kernel/arch/aarch64/driver/virtio_mmio.c`，MMIO 非 PCI）；**已有首个真实 PCIe 跨架构驱动样本**——Dragon Q8B 的 TC956x/QPS615 网卡（2026-12-11，架构中立 XGMAC 核心 `kernel/driver/dwxgmac.c` + `kernel/driver/tc956x_net.c`，UEFI 侧采集 BAR 并预映射 BAR0/BAR4）；**跨架构 MSI / MSI-X 中断核心已就位**（2026-12-08，见 [`driver/driver.md`](driver/driver.md#跨架构-pci-msi--msi-x-中断核心2026-12-08)），后续驱动接入不再受中断机制阻挡；**`dma-ranges` 翻译仍缺失**（全树零命中，`dtb_parse_pcie.c` 只解析 `ranges` 与祖先平移） |
 
 Q8B 已知接受项：本期不解析 ACPI `_CRS` 资源窗口，非零 BAR 翻译失败会记 `BARx translate failed` 告警并把设备置 `DEV_FAILED`（不阻断启动，`/dev/pci` 仍发布全部属性节点）。
 

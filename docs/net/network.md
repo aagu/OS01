@@ -33,7 +33,7 @@
 
 ---
 
-## 网卡驱动面现状（2026-12-09 复核）
+## 网卡驱动面现状（2026-12-11 复核）
 
 OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include/net/device.h`、
 `kernel/net/device.c`）接入 lwIP——驱动实现 `xmit` / `poll_rx` / `get_link` / `stop`
@@ -45,6 +45,7 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 | virtio-net（PCI legacy） | x86_64，PCI | `kernel/arch/x86_64/driver/virtio-net.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API |
 | virtio-net（virtio-mmio） | aarch64，MMIO | `kernel/driver/virtio_net_mmio.c` | 已在用（QEMU `virt` 首期网络栈闭环） |
 | **Cadence GEM / MACB** | aarch64 / RPi 5，RP1 PCIe BAR1 | 中立 `kernel/driver/cadence_gem.c` + `kernel/arch/aarch64/driver/rp1_eth.c` | **2026-12-09 落地**，真机 IRQ / DMA 取证待做 |
+| **TC956x / QPS615** | aarch64 / Dragon Q8B，PCIe BAR0（桥配置 / TAMAP）+ BAR4（SFR / GPIO） | 中立 `kernel/driver/dwxgmac.c`（Synopsys XGMAC v3.01a）+ `kernel/driver/tc956x_net.c` + QCA8081 PHY | **2026-12-11 落地**，真机 IRQ / DMA 取证待做 |
 
 **Cadence GEM 驱动要点**（详见 [`../driver/driver.md`](../driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09)
 与设计 spec [`../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)）：
@@ -55,7 +56,16 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 * 新增运行时链路变更通道 `net_device_set_link()`——此前 lwIP 只在启动时按 `link_up` 调一次
   `netif_set_link_up()`，PHY 掉线 / 恢复无法反映到 lwIP。
 
-**roadmap 归属**：P2「真机联网」项据此收窄为剩余真机取证（Dragon Q8B 侧仍缺网卡驱动），
+**TC956x / QPS615 驱动要点**（详见 [`../driver/driver.md`](../driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11)
+与设计 spec [`../superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md`](../superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md)）：
+
+* Synopsys XGMAC v3.01a 协议层（描述符环、TAMAP 翻译、MDIO）上提为架构中立 `kernel/driver/dwxgmac.c`，
+  芯片层 `kernel/driver/tc956x_net.c` 只处理 TC956x 特有寄存器（PF0/PF1 顺序、芯片级 SFR、XPCS、PHY 复位）。
+* 平台 MMIO 访问经 ops 注入（`bar0_*` / `bar4_*`），内核侧由 `kernel/arch/aarch64/bus/pci.c` 的
+  `pcie_prepare_tc956x_bars()` 预映射 BAR0/BAR4——UEFI 侧负责采集 PCI BAR。
+* 走 UDM PCI 驱动注册路径（首个按 UDM 生产接线路线接入的新驱动）。
+
+**roadmap 归属**：P2「真机联网」项据此收窄为剩余真机取证（RPi 5 GEM 与 Q8B XGMAC 两条路径各自待实测），
 底账见 [`../roadmap.md`](../roadmap.md#aarch64-网络栈接入)。
 
 ## 网络相关依赖链（规划中，见 roadmap P5）
