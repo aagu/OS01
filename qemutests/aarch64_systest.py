@@ -54,6 +54,21 @@ _END_RE = re.compile(
     r"\[TEST\] END suite=systest total=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+)"
 )
 _PASS_ID_RE = re.compile(r"^\[TEST\] PASS ([A-Za-z0-9_.-]+)\b", re.MULTILINE)
+_BEGIN_ID_RE = re.compile(r"^\[TEST\] BEGIN ([A-Za-z0-9_.-]+)\b", re.MULTILINE)
+
+# The per-leg budget is a FAILURE-DETECTION ceiling, not a runtime cost:
+# the leg ends as soon as the guest prints the [TEST] END summary, so a
+# generous ceiling only delays the detection of a real hang.  It has to
+# cover the WHOLE suite, because the suite is what runs inside one
+# budget.  Measured per-leg wall time for the 149-case aarch64 suite:
+# ~81 s on a fast workstation, ~89 s on a normal CI runner (CI run
+# 48724664563) and ~147 s on a loaded CI runner (CI run 48804020413).
+# The old 150 s ceiling left ~1.02x headroom on the loaded runner, so
+# the 2-CPU leg was killed at 148/149 cases and reported as
+# "did not emit [TEST] END summary" — a runner-speed artifact, not a
+# guest failure.  300 s keeps ~2x headroom over the slowest observed
+# leg while still bounding a real hang.
+DEFAULT_TIMEOUT_S = 300
 
 
 def _git_revision() -> tuple[str, bool]:
@@ -139,6 +154,8 @@ def parse_systest_output(
         if "[TEST] FAIL" in line or "[FAIL]" in line
     ]
     observed_pass_ids = sorted(set(_PASS_ID_RE.findall(normalized)))
+    begin_ids = _BEGIN_ID_RE.findall(normalized)
+    last_case = begin_ids[-1] if begin_ids else None
 
     m = _END_RE.search(normalized)
     if not m:
@@ -152,6 +169,7 @@ def parse_systest_output(
             "observed_pass_ids": observed_pass_ids,
             "fail_lines": fail_lines,
             "errors": errors,
+            "last_case": last_case,
         }
 
     total, passed, failed, skipped = (int(x) for x in m.groups())
@@ -176,6 +194,7 @@ def parse_systest_output(
         "observed_pass_ids": observed_pass_ids,
         "fail_lines": fail_lines,
         "errors": errors,
+        "last_case": last_case,
     }
 
 
@@ -389,6 +408,17 @@ def run_once(
         for err in parsed["errors"]:
             print(f"FAIL: aarch64 systest cpus={cpus} {err}", file=sys.stderr)
         if parsed["total"] is None:
+            # No [TEST] END summary: the leg was cut off before the guest
+            # finished the suite.  Name the budget, the elapsed time and
+            # the last case the guest reached, so a truncated run is not
+            # mistaken for a guest defect.
+            elapsed = time.monotonic() - started_mono
+            last_case = parsed.get("last_case") or "n/a"
+            print(
+                f"FAIL: aarch64 systest cpus={cpus} TRUNCATED after "
+                f"{elapsed:.0f}s (budget {timeout}s, last case: {last_case})",
+                file=sys.stderr,
+            )
             print("\n".join(text.splitlines()[-30:]), file=sys.stderr)
         return 1, parsed
 
@@ -406,7 +436,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap.add_argument("--qemu", default="qemu-system-aarch64")
     ap.add_argument("--cpus", type=int, nargs="+", default=[1])
     ap.add_argument("--memory", type=int, default=512)
-    ap.add_argument("--timeout", type=int, default=150)
+    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
     ap.add_argument("--build-dir", default=None)
     ap.add_argument("--profile", default="aarch64-clang")
     return ap.parse_args(argv)

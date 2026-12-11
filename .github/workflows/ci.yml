@@ -314,7 +314,12 @@ jobs:
         run: make PROFILE=aarch64-clang test-aarch64 MODE=smp
 
       - name: AArch64 systest E2E (1 and 2 CPUs)
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2"
+        # One budget covers the WHOLE 149-case suite per CPU count, not
+        # one case: the leg costs ~89 s on a normal runner and ~147 s on
+        # a loaded one.  Keep the ceiling well above that so a slow
+        # runner cannot truncate the run and report it as a guest
+        # failure (the x86 full-matrix leg pins its budget the same way).
+        run: make PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2" SYSTEST_TIMEOUT=300
 
       - name: Upload run logs on failure
         if: failure()
@@ -628,7 +633,10 @@ jobs:
         run: make PROFILE=aarch64-clang test-aarch64-usb-hid
 
       - name: AArch64 systest E2E (1, 2, and 4 CPUs)
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2 4"
+        # Same whole-suite budget as the PR job (see there): the 4-CPU
+        # leg costs the same per case, so the ceiling has to cover the
+        # whole suite on a loaded runner too.
+        run: make PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300
 
       - name: Upload aarch64 run logs
         if: always()

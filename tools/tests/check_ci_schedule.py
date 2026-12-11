@@ -12,6 +12,13 @@ import sys
 from typing import Any
 
 
+# The whole-suite budget the aarch64 systest legs must declare.  The
+# 149-case suite runs inside ONE timeout per CPU count, so the ceiling
+# has to cover the whole suite on a loaded CI runner (~147 s measured on
+# CI run 48804020413), not just one case.
+AARCH64_SYSTEST_TIMEOUT = 300
+
+
 def _parse_ci_steps(ci_text: str) -> list[dict[str, Any]]:
     """Line-by-line parser extracting (job, step_name, run_lines) from ci.yml."""
     lines = ci_text.splitlines()
@@ -289,12 +296,20 @@ def check(root: str | Path) -> list[str]:
         errors.append("aarch64-checks missing PR aarch64 MODE=smp")
 
     for job, cpus in (("aarch64-checks", "1 2"), ("full-matrix-aarch64", "1 2 4")):
+        # The budget is part of the gate: the aarch64 systest leg runs
+        # the WHOLE 149-case suite inside one timeout, so a ceiling that
+        # is too small truncates the run on a loaded runner and reports
+        # it as a guest failure (CI run 48804020413).  Pinning
+        # SYSTEST_TIMEOUT here keeps the ceiling explicit and stops it
+        # from silently regressing — the x86 full-matrix leg pins its
+        # own budget the same way.
         expected = [
             "make",
             "PROFILE=aarch64-clang",
             "test-aarch64",
             "MODE=systest",
             f"QEMU_SMP_MATRIX={cpus}",
+            f"SYSTEST_TIMEOUT={AARCH64_SYSTEST_TIMEOUT}",
         ]
         lines = [
             line for step in steps if step["job"] == job
