@@ -38,6 +38,8 @@ docs/
 │
 ├── games/        [doom.md](games/doom.md)                             ← Doom 移植：构建 / IWAD 打包 / 运行参数 / 许可材料
 │
+├── ospkg/        [design-spec.md](ospkg/design-spec.md) + [implementation-plan.md](ospkg/implementation-plan.md)  ← 原生包管理客户端 `ospkg`（设计 spec / 实施计划）
+│
 ├── build/       [build.md](build/build.md) + [toolchain.md](build/toolchain.md)  ← 编译/运行/调试
 ├── testing/     [testing-policy.md](testing/testing-policy.md) + [audit-dispositions.md](testing/audit-dispositions.md) + [aarch64-rp1-irq.md](testing/aarch64-rp1-irq.md)  ← 测试分层 / 场景目录 / 断言政策 / 生成式目录 / aarch64 RP1 中断验证
 ├── debug/       [debug.md](debug/debug.md)                            ← 调试方法（活跃）

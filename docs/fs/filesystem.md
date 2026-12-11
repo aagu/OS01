@@ -364,6 +364,8 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 | `/proc/<pid>/` | Directory | Per-process directory (user tasks only, skips kernel threads) |
 | `/proc/<pid>/status` | File | Name, Pid, PPid, State, CPU, Priority |
 | `/proc/<pid>/maps` | File | Mapping snapshot captured at open. Open returns `EAGAIN` if the address-space lock is busy or a multi-step VM edit is active. |
+| `/proc/platform` | File | 架构-板卡标识（`x86_64-uefi` / `qemu-virt` / `rpi5` / `dragon-q8b`）。2026-12-10 新增（随 `ospkg` 落地）。 |
+| `/proc/boot_id` | File | 单次启动唯一标识，内核启动时生成，不依赖 RTC / NTP 校时。2026-12-10 新增（随 `ospkg` 落地）。 |
 
 `fs_data` encodes both type and PID via `PROCFS_ENCODE(type, pid)` macros. The task list is traversed locklessly via `find_task_by_pid()`.
 
@@ -374,9 +376,10 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 | 项 | 现状 | 剩余范围 |
 |----|------|----------|
 | `/proc/<pid>/stat` | **不存在**——per-pid 目录 lookup 只解析 `status` / `maps` / `fd`（`kernel/fs/procfs.c:653-666`，`:666` 返回 `-ENOENT`）；`PROCFS_TYPE_*` 枚举里 `PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid | per-pid `stat` |
-| `/proc/<pid>/status` 字段 | 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:73-103`）+ **可选 `VmRSS`（`Version: 1` 下由快照的 `has_vm_rss` 门控，`kernel/fs/procfs_fmt.c:106`）**；记账口径见 [`../memory/memory.md`](../memory/memory.md#rss-记账与进程内存列2026-12-04--2026-12-05-闭环) | signal mask、`utime`/`stime` |
+| `/proc/<pid>/status` 字段 | 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:86-103`）+ **可选 `VmRSS`（`Version: 1` 下由快照的 `has_vm_rss` 门控，`kernel/fs/procfs_fmt.c:105-106`）**；记账口径见 [`../memory/memory.md`](../memory/memory.md#rss-记账与进程内存列2026-12-04--2026-12-05-闭环) | signal mask、`utime`/`stime` |
 | `/proc/<pid>/cmdline` | **完全缺失**——`kernel/fs/` 全目录零命中 | `cmdline` |
 | `/proc/stat` | ✅ 已就绪，自有 key-value 格式（非 Linux 定长列 ABI），`kernel/fs/procfs_fmt.c:114-146` | — |
+| `/proc/platform` / `/proc/boot_id` | ✅ 已就绪（2026-12-10）：`/proc/platform` 取 `arch_platform_name()`（`kernel/fs/procfs.c:617-618`，缺省 `unknown`），`/proc/boot_id` 为启动期生成的单次启动 ID（`kernel/fs/procfs.c:347-372`） | — |
 | 用户态挂载入口 | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载 |
 
 ---

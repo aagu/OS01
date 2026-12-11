@@ -5,6 +5,14 @@
 
 ## 2026-12-11
 
+- driver(net,aarch64): **Dragon Q8B PCIe 网卡 TC956x / QPS615 驱动落地——Synopsys XGMAC v3.01a 协议层上提为架构中立 `kernel/driver/dwxgmac.c`**（提交 `9697173e`、`99d58a08`、`1f143d32`，设计 [`superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md`](superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md)）：
+  - **架构分层**：XGMAC 协议层（软复位、`RXQ_CTRL0`/`RBSZ`/`OWRQ` 配置、TAMAP DMA 地址翻译、描述符环、Clause 22/45 MDIO、`net_device_ops` 适配与安全停机静默）收进中立 `kernel/driver/dwxgmac.c`（807 行）；芯片层 `kernel/driver/tc956x_net.c`（884 行）只处理 TC956x 特有寄存器（PF0/PF1 顺序、芯片级 SFR：`CLKCTRL0/RSTCTRL0`、GPIO 复位、MSIGEN；XPCS 间接视口；QCA8081 PHY 速率切换）；头文件 `kernel/include/driver/{dwxgmac,tc956x_net}.h`。
+  - **平台访问经 ops 注入**：协议层不直接触碰 MMIO，BAR 读写经 `struct dwxgmac_platform_ops` / `struct tc956x_bus_ops`（`bar0_read32/bar0_write32/bar4_read32/bar4_write32`）注入，宿主单测可替换。
+  - **PCIe BAR 采集与预映射**：UEFI 侧采集 PCI BAR 并经 `boot_ext` TLV 扩展流传给内核（`boot/uefi/arch/aarch64/boot.c`、`shared/include/arch/aarch64/boot_ext.h`）；内核 `kernel/arch/aarch64/bus/pci.c` 新增 `pcie_prepare_tc956x_bars()` 预映射 BAR0（桥配置 / TAMAP 64 GiB 入站窗口）与 BAR4（SFR / GPIO / MSIGEN）并做翻译校验（失败记 `BARx translate failed` 并置 `DEV_FAILED`）；`kernel/arch/aarch64/platform/dtb.c` 同步补齐。
+  - **UDM 路径**：网卡按 UDM PCI 驱动注册——**首个按「UDM 生产接线」路线接入的新驱动**，roadmap P2「真机联网」据此收窄为真机取证。
+  - **验证**：宿主单测 `hosttests/cases/test_dwxgmac.c` 与 `hosttests/cases/test_tc956x.c`，场景登记 `net.driver.dwxgmac` / `net.driver.tc956x`。
+  - **状态**：驱动已落地；**Dragon Q8B 真机 IRQ / DMA 取证未做**（本环境无真机）。
+
 - refactor(pci,udm): **ABS-D4 闭环——收敛 UDM `pci_bus_type` 与旧 `pci_core` 双轨注册桥接层**：
   - **统一 UDM 匹配与绑定**：`kernel/device/core.c` 的 `bus_bind_device()` / `bus_bind_all()` 支持 `bus->match()` 返回正整数优先级分值（最高分胜出、同分 >= 2 冲突置 `DEV_FAILED` + `-EEXIST`、无匹配或 `-ENODEV` 置 `DEV_UNBOUND`）并跨设备传播 `DEVICE_UNSAFE`。`kernel/bus/pci/bus.c` 为 `s_pci_bus_type` 实现 `pci_bus_match`（精确 vendor+device 计 `2` 分、class 通配计 `1` 分、`enum_error` 返回 `0`）、`pci_bus_probe`、`pci_bus_remove`、`pci_bus_shutdown`，并将 `.bind_all` 置 `NULL`，由 `bus_bind_all()` 统一调度。
   - **消除旧驱动链表与双所有权**：删除 `kernel/bus/pci/core.c` 的 `s_pci_drivers_head` 与 `pci_bind_all()` 内 70 行重复绑定循环；`pci_register_driver()` 直接经 `driver_register()` 注册到 UDM（保留 `.pci_drivers` 段与 `PCI_DRIVER_DECLARE()` 兼容），`pci_bind_all()` 薄委托至 `bus_bind_all(pci_bus_type_get())`；`pci_bus_register_discovered_devices()` 去掉 `device_register()` 后的冗余 `(void)device_get(&pdev->dev)`，维持单引用所有权（`device_refcount(&pdev->dev) == 1`）。
@@ -23,6 +31,30 @@
 
 ## 2026-12-10
 
+- refactor(intr): **ABS-D2 闭环——收敛中断分发过度分层与危险 weak 弱桩**（提交 `0b43d686`、`0e48bfc1`、`76ead202`、`989a3de3`、`a1b20c09`，设计 [`superpowers/specs/2026-12-10-abs-d2-intr-dispatch-design.md`](superpowers/specs/2026-12-10-abs-d2-intr-dispatch-design.md)）：
+  - **向量表下沉**：`kernel/intr/vector_dispatch.c`（硬编码 x86 256 向量表）下沉至 `kernel/arch/x86_64/intr/`，中立 `kernel/intr/` 不再持有 x86 向量数模型；x86 侧 `x86_handle_registered_irq` 一并拍平。
+  - **强链接契约**：`arch_irq_select_controller()` 与 `arch_irq_dispatch()` 去掉 weak 默认——架构漏接 IRQ 后端在**链接期**直接报错，不再推迟为运行期静默丢中断或 halt；`kernel/intr/arch_irq_hooks.c`（69 → 50 行）仅保留 4 个确有合理默认语义的恒等映射 / 默认路由弱桩。
+  - **门禁**：新增链接期契约验证 `test_arch_irq_link_contract` 与元测试（89 项 `test_intr_dispatch_audit`）；`qemutests/intr_dispatch_audit.py` 对齐 aarch64 产品镜像（接受 LLVM 14 十进制立即数），完整 `aarch64-clang` `kernel.elf` 实测 `PASS: intr-dispatch-audit`。
+  - **验收**：官方 `test-host-case` 10/10 中断单测、目录 / 断言策略门禁、aarch64 QEMU UEFI `gic-spi` / `sync-fault` / `smp` 9/9 回归全绿。
+
+- fix(sync/poll): **`poll` SMP 阻塞唤醒竞态修复 + aarch64 `MODE=systest` CI 门禁**（提交 `c41880a7`、`21e6e8ca`、`fa6f42db`）：
+  - **修复**：`kernel/sync/wait.c` 新增 `wait_queue_disarm_wq()`，在 `wq->lock` + 关中断下串行摘链；`kernel/fs/poll.c` 的 `poll_core_release()` 先清理各 fd 订阅表再 disarm 等待队列；`do_poll_core()` 在 `schedule()` 返回后显式 `arch_local_irq_enable()`。
+  - **门禁**：`qemutests/aarch64_systest.py` 支持 `QEMU_SMP_MATRIX` 多核矩阵、`RunArchive`/`RunReport` 归档与 `poll`/`select_*` 显式门禁；`MODE=systest` 进入 `aarch64-checks`（PR `1 2` 核）与 `full-matrix-aarch64`（nightly `1 2 4` 核），并由 `tools/tests/check_ci_schedule.py` 强制校验。
+
+- feat(aarch64,fb): **RPi5 真机 HDMI 显示后端（VideoCore 属性 mailbox）+ 帧缓冲后端解耦**（提交 `8009a340`、`9193bd06`、`56c10708`、`3a4b1277`，设计 [`superpowers/specs/2026-12-10-rpi5-hdmi-mailbox-display-design.md`](superpowers/specs/2026-12-10-rpi5-hdmi-mailbox-display-design.md)）：
+  - **后端解耦**：新增 `kernel/include/driver/fb_backend.h` 的 `struct fb_backend_ops`（`filter_modes` / `apply_mode` / `post_commit` + `FB_BACKEND_FLAG_DYNAMIC_REMAP`），`kernel/driver/fb_state.c` 不再假设固定后端。
+  - **mailbox 核心**：新增架构中立 `kernel/driver/vc_mbox_fb.c`——能力探测、无锁模式过滤、39 字原子模式切换、地址 / 尺寸校验、动态重映射协调与回滚。
+  - **板级附着**：`kernel/arch/aarch64/driver/rpi5_fb.c`（早期启动准备 BCM2712 property mailbox 传输，`SUBSYS_PHASE_STORAGE` 的 `rpi5-fb` 子系统探测 VideoCore 帧缓冲，**不直接操作页表**以遵守 SMP VMM 门禁）+ `kernel/arch/aarch64/driver/bcm2835_mbox.c` + `kernel/include/arch/aarch64/fb_remap.h`（4K ping-pong 重映射）；aarch64 侧补 fb writer lease 与高位 TLBI 修复。
+  - **验证**：宿主单测与场景 `display.fb.vc_mbox_fb`；roadmap P3「aarch64 GUI 栈」的真机分辨率约束据此收窄为「内核可经 mailbox 自行设置显示模式，余实机取证」。
+
+- feat(ospkg): **原生包管理客户端 `ospkg`（static-PIE）落地 + 其前置契约补齐**（提交 `73bb4c84`、`15aa85e8`、`bb44c4b9`、`1dac23d2`、`26c777d2`）：
+  - **前置契约**：FAT32 同目录**原子覆盖** `rename()`（`dst` 存在时原地更新目录项起始簇与文件大小，不实现为 `unlink` + `rename`）+ LFN 写入与 8.3 短名生成；`/proc/platform`（架构-板卡元组）与 `/proc/boot_id`（启动期生成、不依赖 RTC / NTP 校时）；BusyBox `gunzip`。
+  - **客户端**：`user/ospkg/`（`main.c` + `ospkg_{util,index,pkg,db,fetch,apply,txn}.c`，约 5000 行）+ `mk/components/ospkg.mk`；static-PIE（`tools/tests/audit_user_pie.py` 校验），事务状态机（`txn.log` 幂等 + `BACKUP` / `COMMIT` / `ROLLBACK_APPLY` / `CLEANUP`），`COMMIT` 阶段零 `fork`/`exec` 外部程序以免更新自身时自毁；`scripts/mk_pkg_repo.py` 生成包仓库。
+  - **包完整性**：直接编译 `thirdpart/mbedtls/library/sha256.c`——mbedTLS 代码**首次进入用户态链接**，但只用于 SHA-256 校验，**不含 TLS 握手**（roadmap P5 的 HTTPS/TLS 路线裁决不变）。
+  - **验证**：宿主单测 `hosttests/cases/test_ospkg_core.c` / `test_ospkg_txn.c`、aarch64 QEMU E2E 夹具与 `test_user_build` 修正；设计 spec 与实施计划见 [`ospkg/`](ospkg/)。
+
+- feat(shutdown): **5 阶段优雅关机（init / net / UDM 联动）**（提交 `13045caf`）：关机链路按 5 阶段推进——① 用户态 `user/init.c` 先跑 inittab 的 `shutdown` 动作（`run_actions(ACT_SHUTDOWN)`）；② 内核 `kernel/syscall/sys_misc.c` 的 `kernel_sync_all()` 同步文件系统与块设备；③ `net_lwip_shutdown(150)` 排空网络栈；④ `device_shutdown_all()`（`kernel/device/pm.c`）逐设备关机，各总线与驱动（`kernel/bus/{pci,platform,usb,virtio}/core.c` + xHCI / AHCI / virtio-blk / e1000 / virtio-net / rp1_eth / rp1_xhci / q8b_xhci）实现各自的 shutdown 钩子；⑤ 关中断后交 `arch_syscall_reboot()` 完成断电 / 重启。宿主单测 `test_udm_hotplug_pm` / `test_net_lwip` / `test_waitpid` / `test_signal_wait_rules` / `test_aarch64_rp1_eth` / `test_aarch64_rp1_xhci` / `test_q8b_xhci_attach` 同步扩充。
+
 - feat(libc): **`vformatter` 支持 `z` 长度修饰符（`%zu`/`%zd`/`%zi`/`%zo`/`%zx`/`%zX`/`%zn`）**（`libc/stdio/vsprintf.c`）：此前 `z` 不在修饰符表里，`%zu` 走 `default` 分支原样吐出 `%z` 再把 `u` 当普通字符——仓库内 `user/systest/test_fs.c`、`kernel/core/kallsyms.c`、`hosttests/cases/test_libc_alloc.c` 等处的 `%zu` 一直在输出字面量。现在按 C 标准取 `size_t`（`%zd`/`%zi` 取 `ssize_t`，`%zn` 写 `size_t *`），用户态 `libc.a` 与内核侧 `libk.a` 共用同一实现；`z` 只对 `d/i/o/u/x/X/n` 有效，其它转换按无效规格原样输出且**不消费 `va_arg`**。`j`/`t` 仍不支持。门禁：`make test-host`（319 二进制 overall exit 0，含新增 `test_sprintf_size_t_modifier` / `test_sprintf_z_modifier_rejects_non_integer`）、`make test-static`、`make regen-test-catalog` + `check-scenarios`、x86_64 与 aarch64 两个 profile 的 `make lib`。
 - fix(intr): **x86_64 #PF 入口竞态修复——向量 14 转正为 interrupt gate，根除 nightly monitor 1-core 误杀**（调查档案 [`superpowers/reports/2026-12-09-x86-user-pf-entry-race-investigation.md`](superpowers/reports/2026-12-09-x86-user-pf-entry-race-investigation.md)，CI run 48319795713）：
   - **现象**：nightly `monitor` 套件 1-core 用例超时——内核把跑 `test_monitor churn` 的进程误杀（SIGSEGV），故障签名：`err=0x7`（页表叶子可写却报写保护）/ `err=0x14`（present 却报 not-present），CR2 恒落受害者自己栈顶下第 494 页或 brk 区，取指缺页时 CR2 ≠ RIP。
@@ -33,6 +65,12 @@
   - **门禁**：构建 / test-host / test-static 18 项 / 审计元测试 88 项 / phase-0（1/2 core）/ `monitor` 1/2/8 core（CI 失败点）/ intr-x86 / driver-model / 内核自测 49 项全绿；清理诊断后镜像 churn 压测 8 boot × 400 轮 = **3200 轮 0 误杀、0 CR2RACE**（对照：修复前 trap gate 同负载 755 轮 10 次误杀）。吞吐无可测差异（B 臂实测 0.99 轮/s vs trap gate 0.95–0.98 轮/s，#PF 密度 232 次/s 下关中断占空比 ~1–2%）。遗留：受害者栈页上发现 libc `vformatter` 逐字节副本（写入者未识别，躺在死栈区无消费者，与根因无关）——独立后续项记录于调查档案 §11.3。
 
 ## 2026-12-09
+
+- refactor(driver,core): **子系统与跨架构治理 DUP-6 / DUP-8 闭环——板级 xHCI 附着与 DMA / unwind 去重、VirtIO-MMIO 传输适配器上提**（提交 `12e36392`、`5c750be4`、`5d16e935`、`f25ae283`、`ec386dff`）：
+  - **DUP-6 ①（xHCI 附着）**：RP1 / Q8B 两条附着路径收敛到 `kernel/driver/xhci_platform.c`——`xhci_dwc3_check_host()` 先做孔径边界检查（减法防溢出、`globals_offset + 0x44` 覆盖）再首次 MMIO 读，非法窗口返回 `-EINVAL`、合法但非 host 返回 `-ENODEV`；`xhci_platform_prepare()` 分配控制器并解析能力，`xhci_platform_start()` 负责接管 / 复位 / 分配 / 编程 / 启动 / 发布 / 探测，halt 证据不足时保留投毒对象并报 `DEVICE_UNSAFE`；`xhci_platform_register_bind()` 注册并绑定单个 platform 设备。板级只保留 DMA 策略与路由。
+  - **DUP-6 ①（DMA）**：`kernel/include/arch/cache.h` 新增区间 flush+invalidate 原语（aarch64 按 `CTR_EL0.DminLine` 步长做对齐闭区间遍历，溢出 / NULL / 零长度在发出任何 cache 指令前拒绝），`kernel/arch/aarch64/driver/xhci_dma.c` 删除本地行大小与内联汇编循环——`kernel/driver/xhci_dma.c` 的架构 `#ifdef` 屏障归零。
+  - **DUP-6 ②（unwind / Early-FB）**：新增中立 `kernel/core/unwind.c` 的 `unwind_walk()`（栈区间与帧对齐检查、架构帧读取、返回地址转换、下一 FP 校验），架构侧只保留 `arch_unwind_step` 与 fault fixup；`kernel/core/printk.c` 新增 `printk_boot_fb_init()` 统一启动期帧缓冲 `Pos` 初始化（双架构共用，headless 路径清几何但保锁可用）。
+  - **DUP-8**：`struct virtio_transport_ops` 的定义上提到 `kernel/include/bus/virtio/virtio.h`，实现统一落在 `kernel/driver/virtio_mmio.c`（含 MMIO 槽位枚举 / 注册）；`kernel/driver/virtio_blk.c` 不再私有定义传输适配器，也不再私自触发 `virtio_device_register()` + `bus_bind_all()`。
 
 - feat(aarch64,rpi5): **RPi5 板载千兆网卡（RP1 Cadence GEM / MACB）驱动落地——协议层上提为架构中立 `kernel/driver/cadence_gem.c`（1379 行），板级附着留在 `kernel/arch/aarch64/driver/rp1_eth.c`（593 行）**（提交 `3d676288`，设计 [`superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)）：
   - **架构分层**：Cadence GEM 协议层、描述符环、MDIO/PHY 状态机与 `net_device_ops` 全部收进中立 `kernel/driver/cadence_gem.c`（随 `NEUTRAL_KERNEL_C_SOURCES` 的 lwIP 门控块编入，`KERNEL_SELFTEST=1` 时自动排除）；RP1 DTB 解析（`kernel/arch/aarch64/platform/dtb_parse_rp1.c`，434 行）、PCIe BAR1 / 入站 DMA 窗口校验、早期 MMIO 映射与 `rp1_irq` MSI-X 接入留在 aarch64 侧。

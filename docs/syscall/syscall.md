@@ -291,7 +291,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 ### 动态链接器（T1/T2/T3/T4 已闭环，双架构）
 
-依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ T4 ✅（aarch64 对齐，2026-12-05）→ Alpine apk/musl`。
+依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ T4 ✅（aarch64 对齐，2026-12-05）→ Alpine apk/musl`；旁支：`ospkg ✅（2026-12-10，static-PIE 原生包管理客户端，走自有索引 / 包格式，**不等价于** apk 仓库兼容）`。
 
 **已闭环**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/fs/user_elf.c:144` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
 
@@ -329,7 +329,8 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **`/proc` 完善** | 全局 `/proc/stat` ✅ 已就绪（自有 key-value 格式，非 Linux 定长列 ABI，`kernel/fs/procfs_fmt.c:114-146`）；**`/proc/<pid>/stat` 不存在**（pid 目录 lookup 只解析 `status` / `maps` / `fd`，`kernel/fs/procfs.c:653-666`，`:666` 返回 `-ENOENT`；`PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid）；`status` 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:73-103`）；**`cmdline` 完全缺失**（`kernel/fs/` 全目录零命中）。相邻进展：per-open 的 `/proc/<pid>/maps` 快照已就绪（**不属**本项范围） | per-pid `stat`、`status` 的 signal mask 与 `utime`/`stime`、`cmdline` |
+| **`/proc` 完善** | 全局 `/proc/stat` ✅ 已就绪（自有 key-value 格式，非 Linux 定长列 ABI，`kernel/fs/procfs_fmt.c:114-146`）；**`/proc/<pid>/stat` 不存在**（pid 目录 lookup 只解析 `status` / `maps` / `fd`，`kernel/fs/procfs.c:846-859`，`:859` 返回 `-ENOENT`；`PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid）；`status` 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:86-103`，可选 `VmRSS` 见 `:105-106`）；**`cmdline` 完全缺失**（`kernel/fs/` 全目录零命中）。相邻进展：per-open 的 `/proc/<pid>/maps` 快照已就绪（**不属**本项范围） | per-pid `stat`、`status` 的 signal mask 与 `utime`/`stime`、`cmdline` |
+| **`/proc/platform` / `/proc/boot_id`** | ✅ 已就绪（2026-12-10 随 `ospkg` 落地）：`/proc/platform` 返回架构-板卡元组（`kernel/fs/procfs.c:617-618` 的 `arch_platform_name()`，缺省 `unknown`），`/proc/boot_id` 是单次启动唯一标识（`kernel/fs/procfs.c:347-372`，启动期生成、不依赖 RTC / NTP 校时） | —（平台标识，不属 per-pid 内容） |
 | **用户态挂载入口** | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载（与 USB 热插拔重探测、真实 rootfs 选型联动） |
 
 ### 网络与 TLS 缺口
@@ -337,7 +338,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
 | **AF_UNIX / socketpair** | `socketpair()` 是 `ENOSYS` 桩（`libc/unistd/net_stubs.c:49-52`）；内核 `socket_alloc()` **不校验 domain**（`kernel/net/socket.c:77` 的 `socket_alloc(domain, type, protocol)`，其 switch 只按 `SOCK_STREAM`/`SOCK_DGRAM` 映射 TCP/UDP，`:94` 把 `domain` 原样存入 `s->domain`），上层 `do_socket()`（`:134-144`）同样不校验——请求 `AF_UNIX` 会拿到 TCP/UDP socket 而不是报错。**这是正确性缺口，不只是缺功能** | `AF_UNIX` 域校验与实现 + `socketpair()` |
-| **HTTPS / TLS** | **HTTPS 能力本身已具备**：`CONFIG_TLS=y`（`config/busybox.config.in:980`）启用 BusyBox 1.36 **自带**的 TLS 客户端（`networking/tls.c` + `tls_{aes,rsa,fe,pstm}*.c`，非 OpenSSL/mbedTLS 后端），`CONFIG_FEATURE_WGET_HTTPS=y`（`:994`）时 `wget` 直接走 `tls_handshake()`；`libmbedtls.a` 已入库 sysroot（`mk/components/sysroot.mk:197`）但 **wget 并不链接它**（BusyBox 链接行 `mk/components/user.mk:145` 无 `-lmbedtls`，OS01 自有构建文件全树无 `-lmbedtls`）；ASLR-B 只把该归档的构建 flag 改为 `-fPIE -mcmodel=small -mno-red-zone`（`mk/components/sysroot.mk:145`），它仍是静态 `.a` 且**依旧未被链接** | **路线裁决**（现状事实上已冻结为「`libmbedtls.a` 入库但 wget 不链接」）：二选一——把 mbedTLS 真正接进 BusyBox，或明确改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线；**并补 HTTPS 端到端验证**——当前**无 guest 端 `wget https://` 实测证据**（guest 网络测试走 `http://`，`user/nettest.c:224`；`qemutests/build_contract.sh` 的 HTTPS 分支是宿主侧假 wget 夹具，只断言下载 URL 前缀，不构成 guest 端到端证据） |
+| **HTTPS / TLS** | **HTTPS 能力本身已具备**：`CONFIG_TLS=y`（`config/busybox.config.in:980`）启用 BusyBox 1.36 **自带**的 TLS 客户端（`networking/tls.c` + `tls_{aes,rsa,fe,pstm}*.c`，非 OpenSSL/mbedTLS 后端），`CONFIG_FEATURE_WGET_HTTPS=y`（`:994`）时 `wget` 直接走 `tls_handshake()`；`libmbedtls.a` 已入库 sysroot（`mk/components/sysroot.mk:197`）但 **wget 并不链接它**（BusyBox 链接行 `mk/components/user.mk:145` 无 `-lmbedtls`，OS01 自有构建文件全树无 `-lmbedtls`）；ASLR-B 只把该归档的构建 flag 改为 `-fPIE -mcmodel=small -mno-red-zone`（`mk/components/sysroot.mk:145`），它仍是静态 `.a` 且**依旧未被链接** | **路线裁决**（现状事实上已冻结为「`libmbedtls.a` 入库但 wget 不链接」）：二选一——把 mbedTLS 真正接进 BusyBox，或明确改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线；**并补 HTTPS 端到端验证**——当前**无 guest 端 `wget https://` 实测证据**（guest 网络测试走 `http://`，`user/nettest.c:224`；`qemutests/build_contract.sh` 的 HTTPS 分支是宿主侧假 wget 夹具，只断言下载 URL 前缀，不构成 guest 端到端证据）。**相邻进展**：`ospkg`（2026-12-10）直接编译 `thirdpart/mbedtls/library/sha256.c`，把 mbedTLS 代码带进用户态链接，但**只用于包完整性校验、不含 TLS 握手**——`libmbedtls.a` 仍未被 BusyBox 链接，本项的路线裁决不变 |
 
 ### libc 侧相关缺口
 

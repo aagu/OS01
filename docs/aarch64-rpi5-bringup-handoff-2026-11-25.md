@@ -6,8 +6,10 @@
 > `SHOOTDOWN-PROBE: OK`，随后拉起 `init`（`pid=1`）→ `/bin/terminal`（`pid=2`）→
 > `BusyBox v1.36.1 ash`（`pid=3`）。途中出现的 Cortex-A76 `ARMv8.1-PAN` Data Abort 已闭环
 > （`SYS_getrandom` 改走内核缓冲回填）。**当前真机剩余阻断**：GICv2 TF-A Group 1 实测与
-> PMR 读回审计、`OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证、真机分辨率仍受 TF 卡
-> VideoCore `config.txt` 约束。详见
+> PMR 读回审计、`OS01-USB# ` shell 标记读回与拔除 U 盘冷启动阴性验证、真机显示模式取证
+> （VideoCore 属性 mailbox 帧缓冲路径已于 2026-12-10 落地，见
+> [`driver/driver.md`](driver/driver.md#帧缓冲后端解耦与-rpi5-videocore-mailbox2026-12-10)，
+> 尚无实机证据）。详见
 > [`driver/aarch64-usb-boot-qualification.md`](driver/aarch64-usb-boot-qualification.md)、
 > [`testing/aarch64-rp1-irq.md`](testing/aarch64-rp1-irq.md) 与
 > [`docs/changelog.md`](changelog.md#2026-11-28)。

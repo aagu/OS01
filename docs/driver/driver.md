@@ -553,7 +553,33 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 * **本轮明确不做**（见 spec §1.2）：64 位扩展 DMA 描述符、PTP / 1588 扩展描述符、硬件校验和卸载、多队列、
   Jumbo 帧、EEE、Wake-on-LAN、VLAN 硬件剥离、主动配置 RP1 时钟树 / pinmux。
 * **roadmap 归属**：P2「真机联网」项据此收窄——RPi 5 侧**驱动已完成**，剩余为真机 IRQ / DMA 取证；
-  Dragon Q8B 侧仍缺网卡驱动。
+  Dragon Q8B 侧已由 PCIe 网卡 TC956x/QPS615 补齐（2026-12-11，见下节），剩余同样是真机取证。
+
+### Dragon Q8B PCIe 网卡（TC956x / QPS615，2026-12-11）
+
+面向 Dragon Q8B（Qualcomm SC8280XP）板载 PCIe 网卡的驱动：Qualcomm QPS615 / Toshiba TC956x 多端口 MAC
+芯片（TC956x 家族）+ QCA8081 PHY。设计与验收范围见
+[`../superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md`](../superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md)，
+实施计划见 [`../superpowers/plans/2026-12-11-dragon-q8b-qps615-nic.md`](../superpowers/plans/2026-12-11-dragon-q8b-qps615-nic.md)。
+**驱动已落地，Dragon Q8B 实机 IRQ / DMA 验证尚未进行**（本环境无真机）。
+
+* **架构分层**：Synopsys DesignWare XGMAC v3.01a 协议层上提为架构中立 `kernel/driver/dwxgmac.c`
+  （描述符环、软复位、RXQ_CTRL0/RBSZ/OWRQ 配置、TAMAP DMA 地址翻译、Clause 22/45 MDIO、`net_device_ops` 适配与安全停机静默），芯片层 `kernel/driver/tc956x_net.c` 承担 TC956x 特有的
+  PF0/PF1 顺序、芯片级 SFR（全局时钟 `CLKCTRL0/RSTCTRL0`、GPIO 复位、MSIGEN）、XPCS 间接视口与
+  QCA8081 PHY 速率切换。
+* **平台访问经 ops 注入**：协议层不直接触碰 MMIO，BAR 读写经 `struct dwxgmac_platform_ops` /
+  `struct tc956x_bus_ops`（`bar0_read32/bar0_write32/bar4_read32/bar4_write32`）注入，便于宿主单测替换。
+* **PCIe BAR 预映射**：BAR0 是 PCIe 桥配置（TAMAP / ATR_AXI4_SLV0，64 GiB 入站翻译窗口），BAR4 是
+  SFR / GPIO / MSIGEN / DWMAC / XPCS；UEFI 侧采集 PCI BAR（`boot/uefi/arch/aarch64/boot.c` →
+  `shared/include/arch/aarch64/boot_ext.h` 的 TLV 扩展流），内核 `kernel/arch/aarch64/bus/pci.c` 的
+  `pcie_prepare_tc956x_bars()` 预映射并做翻译校验（失败置 `DEV_FAILED` 并记 `BARx translate failed`）。
+* **走 UDM 路径**：网卡作为 UDM PCI 驱动注册，是首个按「UDM 生产接线」路线接入的新驱动。
+* **验证**：宿主单测 `hosttests/cases/test_dwxgmac.c`（XGMAC 软复位、RX 环哨兵轮转、缓存行隔离的
+  TX 环、MDIO C22/C45）与 `hosttests/cases/test_tc956x.c`（TAMAP 64 GiB 翻译、PF0/PF1 顺序与反向
+  `-ENODEV`、Q8B pre-PMA EMAC_CTL 顺序、GPIO 0/1 PHY 复位、XPCS SGMII/2500BASE-X 序列、QCA8081
+  1G/2.5G 切速）均已登记进 `config/test-scenarios.json`（`net.driver.dwxgmac` / `net.driver.tc956x`）。
+* **roadmap 归属**：P2「真机联网」项据此收窄为**真机取证**——RPi 5 的 GEM 路径与 Q8B 的 XGMAC 路径
+  各自待实测。
 
 ### USB devfs 驱动（ARCH-14）
 
@@ -572,6 +598,24 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 * `frame_buffer_early_init` - 从 bootinfo 读取帧缓冲基址和分辨率
 * `frame_buffer_init` - 将帧缓冲重映射到 `VIRT_FRAMEBUFFER_OFFSET`
 * 在 devfs 中注册为 `/dev/fb`（`devfs_register_chrdev("fb", ...)`）
+
+#### 帧缓冲后端解耦与 RPi5 VideoCore mailbox（2026-12-10）
+
+帧缓冲层此前只有单一后端假设。2026-12-10 起协调器改为**后端可插拔**：
+
+* **后端契约**：`kernel/include/driver/fb_backend.h` 的 `struct fb_backend_ops` 声明模式筛选
+  （`filter_modes`）、模式应用（`apply_mode`）、提交后回调（`post_commit`）与能力标志
+  （`FB_BACKEND_FLAG_DYNAMIC_REMAP` 标记需要动态重映射的后端，如 RPi 5 的 VideoCore Mailbox）；
+  `kernel/driver/fb_state.c` 继续独占写入视图与所有权协调。
+* **VideoCore 属性 mailbox 核心**：新增架构中立 `kernel/driver/vc_mbox_fb.c`——能力探测、无锁模式
+  过滤、39 字原子模式切换、地址 / 尺寸校验、动态重映射协调与回滚。
+* **aarch64 板级附着**：`kernel/arch/aarch64/driver/rpi5_fb.c`（早期启动准备 BCM2712 property
+  mailbox 传输，`SUBSYS_PHASE_STORAGE` 的 `rpi5-fb` 子系统探测 VideoCore 帧缓冲，**不直接操作页表**
+  以遵守 SMP VMM 门禁）+ `kernel/arch/aarch64/driver/bcm2835_mbox.c`（BCM2712 mailbox 传输）+
+  `kernel/include/arch/aarch64/fb_remap.h`（4K ping-pong 重映射）。
+* **验证**：宿主单测 `hosttests/cases/test_fb_state.c` 等回归 + 场景 `display.fb.vc_mbox_fb`。
+* **roadmap 归属**：P3「aarch64 GUI 栈」项的**真机分辨率约束**据此收窄——真机显示模式不再只能靠
+  TF 卡 `config.txt`，内核可经 mailbox 自行设置；仍缺 aarch64 侧 GUI E2E 套件与实机取证。
 
 #### 帧缓冲协调器与显示所有权（Display Ownership Coordinator，2026-10-11）
 

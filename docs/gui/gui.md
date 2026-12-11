@@ -301,7 +301,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 **仍缺**：
 
 - `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk:82-84`）——aarch64 无 GUI E2E 证据。
-- 真机分辨率仍受 TF 卡 VideoCore `config.txt` 约束（aarch64 显示设备基础 ≠ 真机分辨率可配）。
+- 真机显示模式需在 RPi5 实机上取证：**VideoCore 属性 mailbox 路径已落地**（2026-12-10，架构中立 `kernel/driver/vc_mbox_fb.c` + BCM2712 mailbox 传输 + `kernel/arch/aarch64/driver/rpi5_fb.c` 板级附着，见 [`../driver/driver.md`](../driver/driver.md#帧缓冲后端解耦与-rpi5-videocore-mailbox2026-12-10)），内核可自行设置显示模式；但 TF 卡 `config.txt` 仍可能影响固件初始模式与 DTB 侧配置，mailbox 路径尚无实机证据。
 
 ### 依赖链
 
