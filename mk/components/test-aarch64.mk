@@ -442,7 +442,10 @@ _test-aarch64-run-systest:
 	  --image "$(DISK_IMG)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --qemu "$(AARCH64_QEMU)" \
-	  $(if $(filter-out file undefined,$(origin SMP)),--cpus "$(run-aarch64-uefi_SMP)")
+	  --build-dir "$(BUILD_DIR)" \
+	  --profile "$(PROFILE)" \
+	  $(if $(filter-out file undefined,$(origin SYSTEST_TIMEOUT)),--timeout "$(SYSTEST_TIMEOUT)") \
+	  $(if $(strip $(QEMU_SMP_MATRIX)),--cpus $(QEMU_SMP_MATRIX),$(if $(filter-out file undefined,$(origin SMP)),--cpus "$(run-aarch64-uefi_SMP)"))
 
 .PHONY: _test-aarch64-prep-el0-selftest _test-aarch64-run-el0-selftest
 _test-aarch64-prep-el0-selftest:

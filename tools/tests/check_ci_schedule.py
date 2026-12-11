@@ -288,6 +288,27 @@ def check(root: str | Path) -> list[str]:
     if not re.search(r"make\s+PROFILE=aarch64-clang\s+test-aarch64\s+MODE=smp\b", aarch64_cmds):
         errors.append("aarch64-checks missing PR aarch64 MODE=smp")
 
+    for job, cpus in (("aarch64-checks", "1 2"), ("full-matrix-aarch64", "1 2 4")):
+        expected = [
+            "make",
+            "PROFILE=aarch64-clang",
+            "test-aarch64",
+            "MODE=systest",
+            f"QEMU_SMP_MATRIX={cpus}",
+        ]
+        lines = [
+            line for step in steps if step["job"] == job
+            for line in step["lines"]
+            if not line.lstrip().startswith("#")
+            and {"test-aarch64", "MODE=systest"} <= set(line.split())
+        ]
+        try:
+            calls = [shlex.split(line, comments=True) for line in lines]
+        except ValueError:
+            calls = []
+        if calls != [expected]:
+            errors.append(f"{job} must run one aarch64-systest CPU sweep: {shlex.join(expected)}")
+
     # 4. Nightly suite set in full-matrix (excluding separately checked PR-tier suites)
     pr_tier_suites = {
         item["suite"] for item in sched_data.get("nightly", []) if item.get("tier") == "pr"

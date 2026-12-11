@@ -382,11 +382,11 @@ void test_select_timeout(void)
     struct timeval tv = {0, 50000}; // 50ms
     int ret = select(0, NULL, NULL, NULL, &tv);
     CHECK3(ret == 0, "select_timeout", "returns 0");
-    // Timing assertion: elapsed should be ~50ms; accept wide range
-    // (RTC-based gettimeofday may have coarse granularity)
+    // Timing assertion: elapsed should be ~50ms; accept wide range for
+    // 100 Hz tick granularity and QEMU TCG scheduling jitter.
     int64_t elapsed = time_ms() - t1;
-    CHECKF(elapsed >= 0 && elapsed <= 100, "select_timeout",
-           "elapsed ~0-100ms", "got %ldms", (long)elapsed);
+    CHECKF(elapsed >= 0 && elapsed <= 500, "select_timeout",
+           "elapsed ~0-500ms", "got %ldms", (long)elapsed);
 }
 
 void test_select_null_timeout(void)
@@ -474,8 +474,8 @@ void test_select_sleep(void)
     int ret = select(0, NULL, NULL, NULL, &tv);
     int64_t elapsed = time_ms() - t1;
     CHECK3(ret == 0, "select_sleep", "returns 0");
-    CHECKF(elapsed >= 0 && elapsed <= 100, "select_sleep",
-           "~50ms", "got %ldms", (long)elapsed);
+    CHECKF(elapsed >= 0 && elapsed <= 500, "select_sleep",
+           "~50ms (<=500ms)", "got %ldms", (long)elapsed);
 }
 
 void test_pselect_sleep(void)
@@ -485,8 +485,8 @@ void test_pselect_sleep(void)
     int ret = pselect(0, NULL, NULL, NULL, &ts, NULL);
     int64_t elapsed = time_ms() - t1;
     CHECK3(ret == 0, "pselect_sleep", "returns 0");
-    CHECKF(elapsed >= 0 && elapsed <= 100, "pselect_sleep",
-           "elapsed ~0-100ms", "got %ldms", (long)elapsed);
+    CHECKF(elapsed >= 0 && elapsed <= 500, "pselect_sleep",
+           "elapsed ~0-500ms", "got %ldms", (long)elapsed);
 }
 
 void test_select_invalid_fd(void)

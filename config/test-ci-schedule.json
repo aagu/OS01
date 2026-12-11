@@ -82,6 +82,11 @@
       "timing": "strict"
     },
     {
+      "suite": "aarch64-systest",
+      "tier": "pr",
+      "timing": "strict"
+    },
+    {
       "suite": "arch10-capacity",
       "tier": "nightly",
       "timing": "strict"

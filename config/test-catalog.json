@@ -389,6 +389,28 @@
       "source": "qemutests/suites.py"
     },
     {
+      "id": "aarch64-systest",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "kind": "suite",
+      "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=systest",
+      "capability": "uefi",
+      "variant": "systest",
+      "cpus": "1,2,4",
+      "memory_mib": 512,
+      "timeout_s": 150,
+      "image_policy": "isolated",
+      "resource": "shared",
+      "prepare_target": "-",
+      "run_target": "-",
+      "source": "qemutests/suites.py"
+    },
+    {
       "id": "arch-irq-link-contract",
       "layer": "harness",
       "subsystem": "intr",
@@ -1845,6 +1867,16 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_aarch64_systest",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_aarch64_systest.py"
     },
     {
       "id": "test_aarch64_thermal_decode",

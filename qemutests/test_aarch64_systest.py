@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Unit tests for qemutests/aarch64_systest.py."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from qemutests import aarch64_systest
+
+TEST_MANIFEST = {
+    "id": "test_aarch64_systest",
+    "layer": "harness",
+    "subsystem": "test-framework",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+}
+
+
+def _make_passing_trace(extra_cases: tuple[str, ...] = (), *, omit: set[str] | None = None) -> str:
+    omit = omit or set()
+    lines = ["[TEST] START v=1 suite=systest expected=18"]
+    cases = [c for c in aarch64_systest.REQUIRED_CASES if c not in omit] + list(extra_cases)
+    for case in cases:
+        lines.append(f"[TEST] BEGIN {case}")
+        lines.append(f"[TEST] PASS {case}")
+    lines.append(
+        f"[TEST] END suite=systest total={len(cases)} passed={len(cases)} failed=0 skipped=0"
+    )
+    return "\n".join(lines) + "\n"
+
+
+class AArch64SystestTests(unittest.TestCase):
+    def test_parse_passing_trace_requires_poll_and_select_cases(self):
+        for case in ("poll", "select_basic", "select_timeout", "select_multifd"):
+            self.assertIn(case, aarch64_systest.REQUIRED_CASES)
+
+        parsed = aarch64_systest.parse_systest_output(_make_passing_trace())
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(parsed["failed"], 0)
+        self.assertEqual(parsed["passed"], len(aarch64_systest.REQUIRED_CASES))
+
+    def test_parse_missing_required_case_fails(self):
+        parsed = aarch64_systest.parse_systest_output(_make_passing_trace(omit={"poll"}))
+        self.assertFalse(parsed["ok"])
+        self.assertTrue(any("missing explicit [TEST] PASS poll" in e for e in parsed["errors"]))
+
+    def test_parse_nonzero_failed_fails(self):
+        trace = _make_passing_trace().replace("failed=0", "failed=1")
+        parsed = aarch64_systest.parse_systest_output(trace)
+        self.assertFalse(parsed["ok"])
+        self.assertTrue(any("nonzero failed count" in e for e in parsed["errors"]))
+
+    def test_parse_missing_end_summary_fails(self):
+        parsed = aarch64_systest.parse_systest_output("[TEST] PASS poll\n")
+        self.assertFalse(parsed["ok"])
+        self.assertTrue(any("END summary" in e for e in parsed["errors"]))
+
+    def test_main_sweeps_smp_matrix_and_writes_run_archives(self):
+        seen_cpus: list[int] = []
+
+        def fake_runner(*, qemu, cpus, memory, firmware, image, timeout):
+            seen_cpus.append(cpus)
+            cmd = aarch64_systest.build_qemu_cmd(
+                qemu=qemu,
+                cpus=cpus,
+                memory=memory,
+                firmware=firmware,
+                image=image,
+                dtb_path="/tmp/virt.dtb",
+            )
+            return _make_passing_trace(), cmd, 0, True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            build_dir = Path(tmp) / "build"
+            img = Path(tmp) / "disk.img"
+            fw = Path(tmp) / "QEMU_EFI.fd"
+            img.write_bytes(b"disk-bytes")
+            fw.write_bytes(b"fw-bytes")
+
+            rc = aarch64_systest.main(
+                [
+                    "--image", str(img),
+                    "--firmware", str(fw),
+                    "--cpus", "1", "2", "4",
+                    "--build-dir", str(build_dir),
+                    "--profile", "aarch64-clang",
+                ],
+                runner_fn=fake_runner,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen_cpus, [1, 2, 4])
+
+            suite_dir = build_dir / "logs" / "tests" / "aarch64-systest"
+            run_dirs = sorted(suite_dir.iterdir())
+            self.assertEqual(len(run_dirs), 3)
+
+            reported_cpus = []
+            for run_dir in run_dirs:
+                result_json = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual(result_json["suite"], "aarch64-systest")
+                self.assertEqual(result_json["status"], "PASS")
+                self.assertEqual(result_json["profile"], "aarch64-clang")
+                reported_cpus.append(result_json["cpu_count"])
+                self.assertTrue((run_dir / "stdout.log").is_file())
+            self.assertEqual(sorted(reported_cpus), [1, 2, 4])
+
+    def test_main_stops_on_first_failing_cpu_count(self):
+        seen_cpus: list[int] = []
+
+        def fake_runner(*, qemu, cpus, memory, firmware, image, timeout):
+            seen_cpus.append(cpus)
+            if cpus == 2:
+                return "[TEST] FAIL poll reason=timeout\n", ["qemu"], 0, True
+            return _make_passing_trace(), ["qemu"], 0, True
+
+        rc = aarch64_systest.main(
+            [
+                "--image", "/tmp/disk.img",
+                "--firmware", "/tmp/fw.fd",
+                "--cpus", "1", "2", "4",
+            ],
+            runner_fn=fake_runner,
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(seen_cpus, [1, 2])
+
+
+if __name__ == "__main__":
+    unittest.main()

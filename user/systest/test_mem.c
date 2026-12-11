@@ -1104,6 +1104,10 @@ void test_cow_kernel_outputs(void)
                 if (path == 3) n = getrandom(buf, 64, 0);
                 else {
                     if (path == 2) {
+                        /* Let parent's fork() return log flush on SMP before
+                         * emitting the serial handshake token. */
+                        struct timespec ts = {0, 10000000};
+                        nanosleep(&ts, NULL);
                         char ready[40];
                         int len = snprintf(ready, sizeof(ready),
                                            "[COW TTY READY %d]\n", region);

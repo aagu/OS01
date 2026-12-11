@@ -74,6 +74,10 @@ class CiScheduleCheckTests(unittest.TestCase):
              'run: |\n          QEMU_SMP=1 make test-qemu SUITE=phase-0\n'
              '          make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"',
              "x86-checks", "phase-0"),
+            ('MODE=systest QEMU_SMP_MATRIX="1 2"', 'MODE=systest QEMU_SMP_MATRIX="1"',
+             "aarch64-checks", "aarch64-systest"),
+            ('MODE=systest QEMU_SMP_MATRIX="1 2 4"', 'MODE=systest QEMU_SMP_MATRIX="1 2"',
+             "full-matrix-aarch64", "aarch64-systest"),
         ):
             with self.subTest(original=original, changed=changed), tempfile.TemporaryDirectory() as tmp:
                 tmp_root = self._copy_minimal_repo(Path(tmp))

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Run OS01 systest E2E suite on aarch64 QEMU virt."""
+"""Run OS01 systest E2E suite on aarch64 QEMU virt (single-CPU or SMP matrix)."""
+
+from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import os
+from pathlib import Path
 import pty
 import re
 import select
@@ -10,28 +15,190 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any, Callable, Optional
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+try:
+    from qemutests.harness.result import RunArchive, RunReport
+except Exception:  # pragma: no cover - fallback when run standalone without harness
+    RunArchive = None  # type: ignore[assignment]
+    RunReport = None  # type: ignore[assignment]
+
+SUITE = "aarch64-systest"
+
+REQUIRED_CASES: tuple[str, ...] = (
+    "exec_replace",
+    "exit_waitpid",
+    "orphan_reparent",
+    "user_vm_mapping_policy",
+    "user_vm_shared_independent",
+    "user_stack_bounds_cow",
+    "user_stack_exec_payload",
+    "exec_interp",
+    "exec_dyn_link",
+    "exec_dyn_libc",
+    "exec_dyn_hole",
+    "exec_date_dyn",
+    "exec_dyn_link_missing",
+    "exec_dyn_link_baddyn",
+    "poll",
+    "select_basic",
+    "select_timeout",
+    "select_multifd",
+)
+
+_END_RE = re.compile(
+    r"\[TEST\] END suite=systest total=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+)"
+)
+_PASS_ID_RE = re.compile(r"^\[TEST\] PASS ([A-Za-z0-9_.-]+)\b", re.MULTILINE)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Run OS01 systest on aarch64 QEMU")
-    ap.add_argument("--image", required=True)
-    ap.add_argument("--firmware", required=True)
-    ap.add_argument("--qemu", default="qemu-system-aarch64")
-    ap.add_argument("--cpus", type=int, default=1)
-    ap.add_argument("--memory", type=int, default=512)
-    ap.add_argument("--timeout", type=int, default=150)
-    args = ap.parse_args()
+def _git_revision() -> tuple[str, bool]:
+    rev = "unknown"
+    dirty = False
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            rev = out.stdout.strip()
+        st = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if st.returncode == 0:
+            dirty = bool(st.stdout.strip())
+    except OSError:
+        pass
+    return rev, dirty
 
+
+def _sha256_file(path: str | Path) -> Optional[str]:
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def build_qemu_cmd(
+    *,
+    qemu: str,
+    cpus: int,
+    memory: int,
+    firmware: str,
+    image: str,
+    dtb_path: str,
+) -> list[str]:
+    return [
+        qemu,
+        "-M", "virt,gic-version=2,acpi=off",
+        "-cpu", "cortex-a53",
+        "-smp", str(cpus),
+        "-m", str(memory),
+        "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
+        "-global", "virtio-mmio.force-legacy=false",
+        "-drive", f"if=none,file={image},format=raw,snapshot=on,id=disk",
+        "-device", "virtio-blk-device,drive=disk",
+        "-device", "virtio-rng-device",
+        "-device", "ramfb",
+        "-dtb", dtb_path,
+        "-nographic",
+        "-no-reboot",
+    ]
+
+
+def parse_systest_output(
+    text: str,
+    required_cases: tuple[str, ...] = REQUIRED_CASES,
+) -> dict[str, Any]:
+    """Validate systest serial output against protocol summary and required cases."""
+    normalized = text.replace("\r", "")
+    errors: list[str] = []
+    fail_lines = [
+        line
+        for line in normalized.splitlines()
+        if "[TEST] FAIL" in line or "[FAIL]" in line
+    ]
+    observed_pass_ids = sorted(set(_PASS_ID_RE.findall(normalized)))
+
+    m = _END_RE.search(normalized)
+    if not m:
+        errors.append("did not emit [TEST] END summary")
+        return {
+            "ok": False,
+            "total": None,
+            "passed": None,
+            "failed": None,
+            "skipped": None,
+            "observed_pass_ids": observed_pass_ids,
+            "fail_lines": fail_lines,
+            "errors": errors,
+        }
+
+    total, passed, failed, skipped = (int(x) for x in m.groups())
+    if failed != 0:
+        errors.append(
+            f"nonzero failed count (total={total} passed={passed} failed={failed} skipped={skipped})"
+        )
+    if passed <= 0:
+        errors.append("no passing cases reported")
+
+    observed_set = set(observed_pass_ids)
+    for required_case in required_cases:
+        if required_case not in observed_set:
+            errors.append(f"missing explicit [TEST] PASS {required_case}")
+
+    return {
+        "ok": not errors,
+        "total": total,
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "observed_pass_ids": observed_pass_ids,
+        "fail_lines": fail_lines,
+        "errors": errors,
+    }
+
+
+def _execute_qemu_boot(
+    *,
+    qemu: str,
+    cpus: int,
+    memory: int,
+    firmware: str,
+    image: str,
+    timeout: int,
+) -> tuple[str, list[str], Optional[int], bool]:
+    """Run one headless aarch64 QEMU virt boot and return serial text + metadata."""
     with tempfile.TemporaryDirectory() as tmp:
         sparse = os.path.join(tmp, "virt.dtb.sparse")
         packed = os.path.join(tmp, "virt.dtb")
         subprocess.run(
             [
-                args.qemu,
+                qemu,
                 "-M", "virt,gic-version=2",
                 "-cpu", "cortex-a53",
-                "-smp", str(args.cpus),
-                "-m", str(args.memory),
+                "-smp", str(cpus),
+                "-m", str(memory),
                 "-machine", f"dumpdtb={sparse}",
                 "-display", "none",
             ],
@@ -44,24 +211,17 @@ def main() -> int:
             stderr=subprocess.DEVNULL,
         )
 
+        cmd = build_qemu_cmd(
+            qemu=qemu,
+            cpus=cpus,
+            memory=memory,
+            firmware=firmware,
+            image=image,
+            dtb_path=packed,
+        )
         master, slave = pty.openpty()
         proc = subprocess.Popen(
-            [
-                args.qemu,
-                "-M", "virt,gic-version=2,acpi=off",
-                "-cpu", "cortex-a53",
-                "-smp", str(args.cpus),
-                "-m", str(args.memory),
-                "-drive", f"if=pflash,format=raw,readonly=on,file={args.firmware}",
-                "-global", "virtio-mmio.force-legacy=false",
-                "-drive", f"if=none,file={args.image},format=raw,snapshot=on,id=disk",
-                "-device", "virtio-blk-device,drive=disk",
-                "-device", "virtio-rng-device",
-                "-device", "ramfb",
-                "-dtb", packed,
-                "-nographic",
-                "-no-reboot",
-            ],
+            cmd,
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -71,7 +231,8 @@ def main() -> int:
 
         buf = b""
         cow_sent = 0
-        deadline = time.monotonic() + args.timeout
+        stopped_by_runner = False
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             r, _, _ = select.select([master], [], [], 0.2)
             if master in r:
@@ -87,59 +248,198 @@ def main() -> int:
                     os.write(master, b"COW!")
                     cow_sent += 1
                 if re.search(rb"\[TEST\] END suite=systest [^\r\n]*\r?\n", buf):
+                    stopped_by_runner = True
                     break
             if proc.poll() is not None:
                 break
 
-        proc.kill()
-        proc.wait()
+        if proc.poll() is None:
+            stopped_by_runner = True
+            proc.kill()
+        child_rc = proc.wait()
         os.close(master)
 
-    text = buf.decode("utf-8", errors="replace")
-    m = re.search(
-        r"\[TEST\] END suite=systest total=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+)",
-        text,
-    )
-    if not m:
-        print("FAIL: aarch64 systest did not emit [TEST] END summary", file=sys.stderr)
-        print("\n".join(text.splitlines()[-30:]), file=sys.stderr)
-        return 1
+    return buf.decode("utf-8", errors="replace"), cmd, child_rc, stopped_by_runner
 
-    total, passed, failed, skipped = (int(x) for x in m.groups())
-    for line in text.splitlines():
-        if "[TEST] FAIL" in line or "[FAIL]" in line:
-            print(line, file=sys.stderr)
-    if failed != 0:
-        print(
-            f"FAIL: aarch64 systest total={total} passed={passed} failed={failed} skipped={skipped}",
-            file=sys.stderr,
+
+def _write_archive(
+    *,
+    build_dir: str,
+    profile: str,
+    cpus: int,
+    memory: int,
+    firmware: str,
+    image: str,
+    cmd: list[str],
+    serial_text: str,
+    parsed: dict[str, Any],
+    started_mono: float,
+    utc_started_at: str,
+    runner_exit_code: int,
+    child_exit_code: Optional[int],
+    stopped_by_runner: bool,
+) -> Optional[Path]:
+    if RunArchive is None or RunReport is None:
+        return None
+    try:
+        archive = RunArchive.create(Path(build_dir), SUITE)
+        stdout_path = archive.run_dir / "stdout.log"
+        stderr_path = archive.run_dir / "stderr.log"
+        stdout_path.write_text(serial_text, encoding="utf-8", errors="replace")
+        stderr_lines = list(parsed["fail_lines"]) + list(parsed["errors"])
+        stderr_path.write_text(
+            ("\n".join(stderr_lines) + "\n") if stderr_lines else "",
+            encoding="utf-8",
         )
-        return 1
+        rev, dirty = _git_revision()
+        report = RunReport(
+            schema_version=1,
+            run_id=archive.run_dir.name,
+            git_revision=rev,
+            git_dirty=dirty,
+            profile=profile,
+            suite=SUITE,
+            request=f"cpus={cpus}",
+            declared_ids=set(REQUIRED_CASES),
+            observed_ids=set(parsed["observed_pass_ids"]),
+            argv=list(cmd),
+            cpu_count=int(cpus),
+            memory_mib=int(memory),
+            tool_versions={},
+            firmware_path=str(firmware),
+            firmware_sha256_before=None,
+            firmware_sha256_after=_sha256_file(firmware),
+            image_path=str(image),
+            image_sha256_before=None,
+            image_sha256_after=_sha256_file(image),
+            utc_started_at=utc_started_at,
+            duration_s=max(0.0, time.monotonic() - started_mono),
+            runner_exit_code=runner_exit_code,
+            child_exit_code=child_exit_code,
+            stopped_by_runner=stopped_by_runner,
+            status="PASS" if parsed["ok"] else "FAIL",
+            count_unit="case",
+            outcomes=[
+                {
+                    "cpus": int(cpus),
+                    "total": parsed["total"],
+                    "passed": parsed["passed"],
+                    "failed": parsed["failed"],
+                    "skipped": parsed["skipped"],
+                    "errors": list(parsed["errors"]),
+                }
+            ],
+            stdout_log=str(stdout_path),
+            stderr_log=str(stderr_path),
+        )
+        archive.write(report)
+        return archive.run_dir
+    except Exception as exc:  # evidence must never mask the test outcome
+        print(f"[{SUITE}] warning: failed to write RunReport: {exc}", file=sys.stderr)
+        return None
 
-    normalized = text.replace("\r", "")
-    for required_case in (
-        "exec_replace",
-        "exit_waitpid",
-        "orphan_reparent",
-        "user_vm_mapping_policy",
-        "user_vm_shared_independent",
-        "user_stack_bounds_cow",
-        "user_stack_exec_payload",
-        "exec_interp",
-        "exec_dyn_link",
-        "exec_dyn_libc",
-        "exec_dyn_hole",
-        "exec_date_dyn",
-        "exec_dyn_link_missing",
-        "exec_dyn_link_baddyn",
-    ):
-        if not re.search(rf"^\[TEST\] PASS {required_case}\b", normalized, re.MULTILINE):
-            print(f"FAIL: aarch64 systest missing explicit [TEST] PASS {required_case}", file=sys.stderr)
-            return 1
+
+def run_once(
+    *,
+    image: str,
+    firmware: str,
+    qemu: str,
+    cpus: int,
+    memory: int,
+    timeout: int,
+    build_dir: Optional[str] = None,
+    profile: str = "aarch64-clang",
+    runner_fn: Optional[Callable[..., tuple[str, list[str], Optional[int], bool]]] = None,
+) -> tuple[int, dict[str, Any]]:
+    started_mono = time.monotonic()
+    utc_started_at = datetime.now(timezone.utc).isoformat()
+    fn = runner_fn or _execute_qemu_boot
+    text, cmd, child_rc, stopped_by_runner = fn(
+        qemu=qemu,
+        cpus=cpus,
+        memory=memory,
+        firmware=firmware,
+        image=image,
+        timeout=timeout,
+    )
+    parsed = parse_systest_output(text)
+    rc = 0 if parsed["ok"] else 1
+
+    if build_dir:
+        _write_archive(
+            build_dir=build_dir,
+            profile=profile,
+            cpus=cpus,
+            memory=memory,
+            firmware=firmware,
+            image=image,
+            cmd=cmd,
+            serial_text=text,
+            parsed=parsed,
+            started_mono=started_mono,
+            utc_started_at=utc_started_at,
+            runner_exit_code=rc,
+            child_exit_code=child_rc,
+            stopped_by_runner=stopped_by_runner,
+        )
+
+    if not parsed["ok"]:
+        for line in parsed["fail_lines"]:
+            print(line, file=sys.stderr)
+        for err in parsed["errors"]:
+            print(f"FAIL: aarch64 systest cpus={cpus} {err}", file=sys.stderr)
+        if parsed["total"] is None:
+            print("\n".join(text.splitlines()[-30:]), file=sys.stderr)
+        return 1, parsed
 
     print(
-        f"PASS: aarch64 systest total={total} passed={passed} failed={failed} skipped={skipped}"
+        f"PASS: aarch64 systest cpus={cpus} total={parsed['total']} "
+        f"passed={parsed['passed']} failed={parsed['failed']} skipped={parsed['skipped']}"
     )
+    return 0, parsed
+
+
+def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Run OS01 systest on aarch64 QEMU")
+    ap.add_argument("--image", required=True)
+    ap.add_argument("--firmware", required=True)
+    ap.add_argument("--qemu", default="qemu-system-aarch64")
+    ap.add_argument("--cpus", type=int, nargs="+", default=[1])
+    ap.add_argument("--memory", type=int, default=512)
+    ap.add_argument("--timeout", type=int, default=150)
+    ap.add_argument("--build-dir", default=None)
+    ap.add_argument("--profile", default="aarch64-clang")
+    return ap.parse_args(argv)
+
+
+def main(
+    argv: Optional[list[str]] = None,
+    *,
+    runner_fn: Optional[Callable[..., tuple[str, list[str], Optional[int], bool]]] = None,
+) -> int:
+    args = parse_args(argv)
+    for cpu in args.cpus:
+        if cpu < 1:
+            print(f"FAIL: invalid --cpus value {cpu}", file=sys.stderr)
+            return 2
+
+    for cpu in args.cpus:
+        rc, _ = run_once(
+            image=args.image,
+            firmware=args.firmware,
+            qemu=args.qemu,
+            cpus=cpu,
+            memory=args.memory,
+            timeout=args.timeout,
+            build_dir=args.build_dir,
+            profile=args.profile,
+            runner_fn=runner_fn,
+        )
+        if rc != 0:
+            return rc
+
+    if len(args.cpus) > 1:
+        print(f"PASS: aarch64 systest matrix cpus={args.cpus}")
     return 0
 
 
