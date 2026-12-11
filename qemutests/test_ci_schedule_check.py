@@ -78,6 +78,12 @@ class CiScheduleCheckTests(unittest.TestCase):
              "aarch64-checks", "aarch64-systest"),
             ('MODE=systest QEMU_SMP_MATRIX="1 2 4"', 'MODE=systest QEMU_SMP_MATRIX="1 2"',
              "full-matrix-aarch64", "aarch64-systest"),
+            ('QEMU_SMP_MATRIX="1 2" SYSTEST_TIMEOUT=300',
+             'QEMU_SMP_MATRIX="1 2"',
+             "aarch64-checks", "aarch64-systest"),
+            ('QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300',
+             'QEMU_SMP_MATRIX="1 2 4"',
+             "full-matrix-aarch64", "aarch64-systest"),
         ):
             with self.subTest(original=original, changed=changed), tempfile.TemporaryDirectory() as tmp:
                 tmp_root = self._copy_minimal_repo(Path(tmp))
@@ -89,6 +95,27 @@ class CiScheduleCheckTests(unittest.TestCase):
                     f"{job} must run one {suite} CPU sweep" in error
                     for error in check_ci_schedule.check(tmp_root)
                 ))
+
+    def test_aarch64_systest_budget_is_pinned(self):
+        """Both aarch64 systest legs must declare the whole-suite budget.
+
+        The leg runs the WHOLE 149-case suite inside one timeout, so a
+        ceiling that is too small truncates the run on a loaded CI
+        runner and reports it as a guest failure (CI run 48804020413:
+        the 2-CPU leg was killed at 148/149 cases by the old 150 s
+        default).  The budget is pinned here so it cannot silently
+        regress.
+        """
+        import check_ci_schedule
+
+        ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for cpus in ("1 2", "1 2 4"):
+            with self.subTest(cpus=cpus):
+                self.assertIn(
+                    f'QEMU_SMP_MATRIX="{cpus}" '
+                    f"SYSTEST_TIMEOUT={check_ci_schedule.AARCH64_SYSTEST_TIMEOUT}",
+                    ci_text,
+                )
 
     def test_missing_nightly_suite_fails(self):
         import check_ci_schedule

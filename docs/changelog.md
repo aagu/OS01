@@ -5,6 +5,13 @@
 
 ## 2026-12-11
 
+- fix(ci,aarch64): **aarch64 `MODE=systest` CI 红灯——整包超时预算从 150 s 提到 300 s**（CI run [`48804020413`](https://github.com/aagu/OS01/actions/runs/48804020413) 的 `aarch64 checks` 作业）：
+  - **症状**：`AArch64 systest E2E (1 and 2 CPUs)` 步报 `FAIL: aarch64 systest cpus=2 did not emit [TEST] END summary`。归档显示该档位跑到 **148/149 用例**（146 个 `[TEST] PASS`）才断，且全程无 panic、无内核报错。
+  - **根因**：**不是客机缺陷**。该步每个 CPU 档位用一个超时预算跑**整个** 149 用例套件，预算取自 `qemutests/aarch64_systest.py` 的 `--timeout` 默认值 **150 s**。实测单档位墙钟：CI 常规 runner 约 **89 s**（run `48724664563`），负载较高的 runner 约 **147 s**（run `48804020413`，同一次作业的 aarch64 镜像构建也比常规慢 1.5 倍）。150 s 的预算在负载 runner 上只剩 ~1.02 倍余量，2 核档位被 runner 在最后一个用例处掐断，于是被报成「未输出 END 汇总」。x86_64 侧早已为此显式钉住 `SYSTEST_TIMEOUT=240`，aarch64 侧一直没有钉。
+  - **修复**：`qemutests/aarch64_systest.py` 的 `--timeout` 默认值 150 → 300（新增具名常量 `DEFAULT_TIMEOUT_S`）；`.github/workflows/ci.yml` 的 PR（`1 2` 核）与 nightly（`1 2 4` 核）两个 aarch64 systest 步显式传 `SYSTEST_TIMEOUT=300`；`tools/tests/check_ci_schedule.py` 的 aarch64 systest 规则钉住该预算（与 x86 full-matrix 同构），预算被删即门禁失败。
+  - **诊断可读性**：被截断的档位现在单独报 `TRUNCATED after Ns (budget Ns, last case: X)`（解析器新增 `last_case`），不再与客机缺陷混为一谈。
+  - **门禁**：`python3 tools/tests/check_ci_schedule.py --root .` → OK；`qemutests/test_ci_schedule_check.py` 14/14；`qemutests/test_aarch64_systest.py` 8/8。
+
 - driver(net,aarch64): **Dragon Q8B PCIe 网卡 TC956x / QPS615 驱动落地——Synopsys XGMAC v3.01a 协议层上提为架构中立 `kernel/driver/dwxgmac.c`**（提交 `9697173e`、`99d58a08`、`1f143d32`，设计 [`superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md`](superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md)）：
   - **架构分层**：XGMAC 协议层（软复位、`RXQ_CTRL0`/`RBSZ`/`OWRQ` 配置、TAMAP DMA 地址翻译、描述符环、Clause 22/45 MDIO、`net_device_ops` 适配与安全停机静默）收进中立 `kernel/driver/dwxgmac.c`（807 行）；芯片层 `kernel/driver/tc956x_net.c`（884 行）只处理 TC956x 特有寄存器（PF0/PF1 顺序、芯片级 SFR：`CLKCTRL0/RSTCTRL0`、GPIO 复位、MSIGEN；XPCS 间接视口；QCA8081 PHY 速率切换）；头文件 `kernel/include/driver/{dwxgmac,tc956x_net}.h`。
   - **平台访问经 ops 注入**：协议层不直接触碰 MMIO，BAR 读写经 `struct dwxgmac_platform_ops` / `struct tc956x_bus_ops`（`bar0_read32/bar0_write32/bar4_read32/bar4_write32`）注入，宿主单测可替换。

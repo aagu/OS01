@@ -437,6 +437,14 @@ _test-aarch64-prep-boot-contract:
 _test-aarch64-prep-systest:
 	$(MAKE) --no-print-directory OS01_SYSTEST=1 image
 
+# The systest leg runs the WHOLE 149-case suite inside ONE timeout per
+# CPU count, so the budget has to cover the whole suite, not one case.
+# It comes from the harness default (300 s — see DEFAULT_TIMEOUT_S in
+# qemutests/aarch64_systest.py) unless SYSTEST_TIMEOUT is set with a
+# command-line / environment origin; the x86 default in test-qemu.mk
+# (`SYSTEST_TIMEOUT ?= 120`) is a file-scope assignment and therefore
+# does NOT shrink this leg.  CI passes SYSTEST_TIMEOUT=300 explicitly
+# and tools/tests/check_ci_schedule.py pins that value.
 _test-aarch64-run-systest:
 	python3 qemutests/aarch64_systest.py \
 	  --image "$(DISK_IMG)" \

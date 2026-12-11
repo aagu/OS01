@@ -113,6 +113,33 @@ class AArch64SystestTests(unittest.TestCase):
                 self.assertTrue((run_dir / "stdout.log").is_file())
             self.assertEqual(sorted(reported_cpus), [1, 2, 4])
 
+    def test_parse_reports_last_case_when_the_run_was_truncated(self):
+        """A run cut off before the [TEST] END summary must name the case it stopped at.
+
+        The budget covers the whole suite, so a truncated leg has to be
+        reported as such instead of looking like a guest defect.
+        """
+        trace = (
+            "[TEST] BEGIN exec_dyn_link\n"
+            "[TEST] PASS exec_dyn_link\n"
+            "[TEST] BEGIN exec_dyn_libc\n"
+        )
+        parsed = aarch64_systest.parse_systest_output(trace)
+        self.assertFalse(parsed["ok"])
+        self.assertEqual(parsed["last_case"], "exec_dyn_libc")
+
+    def test_default_timeout_covers_the_whole_suite(self):
+        """The default budget must fit the whole suite on a loaded runner.
+
+        The 149-case suite costs ~147 s on a loaded CI runner (CI run
+        48804020413), so the default ceiling has to leave real headroom
+        over that.
+        """
+        self.assertGreaterEqual(
+            aarch64_systest.DEFAULT_TIMEOUT_S, 240,
+            "the aarch64 systest budget must cover the whole suite",
+        )
+
     def test_main_stops_on_first_failing_cpu_count(self):
         seen_cpus: list[int] = []
 
