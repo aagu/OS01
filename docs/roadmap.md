@@ -39,7 +39,7 @@
 |------|----------|------|
 | [aarch64 网络栈后续](#aarch64-网络栈接入) | 首期 QEMU `virt`（1A / 1B / 任务 2 / 任务 3）已闭环。**剩余**：① aarch64 SSH 实际登录验证（Dropbear 已随两架构镜像装盘，aarch64 侧也已由 `config/inittab.aarch64` 的 `sshd:once` 自启）② **RPi5 网卡驱动已落地**（2026-12-09，架构中立 `kernel/driver/cadence_gem.c` + aarch64 侧 `kernel/arch/aarch64/driver/rp1_eth.c`），剩余为**真机 IRQ / DMA 取证**；**Dragon Q8B 侧仍缺网卡驱动** | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
 | PCIe 总线二期 | **剩余**：① Type 1 桥（`pcie-root-port`）INTx swizzle（全树无实现）② 更多 PCIe 驱动跨架构（`virtio-pci` 未接；virtio-blk 已跨架构共用 `virtio-mmio` 门面，但那不是 virtio-pci）③ **`dma-ranges` 翻译**（全树零命中）。**跨架构 MSI / MSI-X 中断核心已就位**（2026-12-08），后续驱动接入不再受中断机制阻挡。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
-| E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**全部未解禁（较上次复核的 25 个新增 `dynamic-smp` / `dynamic-smp-product`，二者均为 x86-only，属新增而非解禁，aarch64 覆盖面未退步）；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` 16 项 + `test-contract`。**`systest` 已接入**，但 harness 已改为**动态解析** `total/failed`（旧的 `total=122 passed=121` 固定口径已失效）；**2026-12-05 补齐 T1/T2/T3/T3B 动态链接夹具并跑通 aarch64 QEMU E2E**（aarch64 侧 `ld.so` + `libc.so` 随镜像发布，动态链接能力与 x86_64 齐平）；**SMP `--cpus 2` 下 `poll` 偶发挂起待排查**——且 **`MODE=systest` 未进入任何 CI job**（CI 只跑 `smp` / `gic-spi` / `sync-fault` / `m3-probe` / `sched` / `no-ack` / `sched-ap` / `sched-wake` / `sched-tick` / `m1-*` / `boot-contract`），该挂起目前无自动门禁可捕获 | 无硬前置 |
+| E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` **17 项**（含 `aarch64-systest`）+ `test-contract`。**2026-12-10 已闭环 `poll` SMP 竞态排查与 `MODE=systest` CI 门禁**：`wait_queue_disarm_wq()` 持 `wq->lock` 串行摘链、`poll_core_release()` 先清理订阅再摘链、`do_poll_core()` 在 `schedule()` 返回后显式开中断；`qemutests/aarch64_systest.py` 支持 `QEMU_SMP_MATRIX` 多核矩阵、`RunArchive`/`RunReport` 归档与 `poll`/`select_*` 显式门禁，`MODE=systest` 已进入 `aarch64-checks`（PR `1 2` 核）与 `full-matrix-aarch64`（nightly `1 2 4` 核）并由 `check_ci_schedule.py` 强制校验。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
 
 ### aarch64 网络栈接入
 
@@ -147,7 +147,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 | 建议优先级 | 新任务与首版范围 | 完成条件 | 设计来源 |
 |---|---|---|---|
 | P1 | **让用户程序主动收紧系统调用权限**。借鉴单向收紧原则，首版允许程序在打开输入后放弃后续路径打开权限；原生和兼容入口共用策略，限制随 fork/exec 继承。 | 两架构 systest 证明：已打开的 FD 仍可读，`open` 和 `openat` 均被拒绝，子进程和替换后的程序维持限制，再次调用也无法恢复权限。兼容入口在支持它的 profile 上覆盖。 | OpenBSD 允许进程逐步放弃一组操作。[pledge(2)](https://man.openbsd.org/pledge.2) |
-| P5 | **为用户态事件循环提供持久订阅**。在现有 poll 就绪判定上试做 BSD 风格的事件队列，首版只接管道可读和单调时钟定时器，供终端或桌面循环一次等待两类事件。 | systest 覆盖先写后订阅、先订阅后写、定时器到期和删除订阅；关闭管道再复用同一 FD 编号时，新管道不得收到旧订阅的通知。**前置**：aarch64 SMP 验收前先关闭上文的 poll 偶发挂起问题，并把 `MODE=systest` 纳入 CI，否则该挂起无门禁可捕获。 | BSD kqueue 的注册、就绪检查与批量取回机制。[kqueue(2)](https://man.openbsd.org/kqueue.2) |
+| P5 | **为用户态事件循环提供持久订阅**。在现有 poll 就绪判定上试做 BSD 风格的事件队列，首版只接管道可读和单调时钟定时器，供终端或桌面循环一次等待两类事件。 | systest 覆盖先写后订阅、先订阅后写、定时器到期和删除订阅；关闭管道再复用同一 FD 编号时，新管道不得收到旧订阅的通知。**前置**：`poll` SMP 竞态修复与 `MODE=systest` PR/nightly CI 门禁已于 2026-12-10 闭环。 | BSD kqueue 的注册、就绪检查与批量取回机制。[kqueue(2)](https://man.openbsd.org/kqueue.2) |
 
 权限收紧和事件队列涉及新用户态 ABI，各自先用一个调用方验证语义，再扩大覆盖范围。
 

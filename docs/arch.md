@@ -223,10 +223,10 @@ Q8B 已知接受项：本期不解析 ACPI `_CRS` 资源窗口，非零 BAR 翻�
 
 ### 缺口 2：E2E 套件 aarch64 化
 
-`test-qemu` 的 **27 个 x86-only E2E 套件**（systest / network / gfx / terminal-present / gui / usb-boot 等；`qemutests/suites.py` 的 suite 表共 43 项，其余 16 项为 `aarch64-*`）全部 x86-only；aarch64 侧有 `make test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie`（`ecam-virt` / `ahci-virt` / `no-ecam`）+ `SUITE=aarch64-*` 16 项 + `test-contract`（`PROFILE=aarch64-clang`）。
+`test-qemu` 的 **27 个 x86-only E2E 套件**（systest / network / gfx / terminal-present / gui / usb-boot 等；`qemutests/suites.py` 的 suite 表共 44 项，其余 17 项为 `aarch64-*`）仍为 x86-only；aarch64 侧有 `make test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie`（`ecam-virt` / `ahci-virt` / `no-ecam`）+ `SUITE=aarch64-*` 17 项（含 `aarch64-systest`）+ `test-contract`（`PROFILE=aarch64-clang`）。
 
 - `systest` 已于 2026-11-27 接入 aarch64，harness 已改为**动态解析** `total/failed`（旧的 `total=122 passed=121` 固定口径已失效）。**2026-12-05 补齐 T1/T2/T3/T3B 动态链接夹具**（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）并跑通 aarch64 QEMU E2E——aarch64 侧 `ld.so` + `libc.so` 随镜像发布，动态链接能力与 x86_64 齐平。
-- SMP `--cpus 2` 下 `poll` 阻塞唤醒偶发挂起**待后续排查**；且 **`MODE=systest` 尚未进入任何 CI job**（CI 只跑 `smp` / `gic-spi` / `sync-fault` / `m3-probe` / `sched` / `no-ack` / `sched-ap` / `sched-wake` / `sched-tick` / `m1-*` / `boot-contract`），该挂起目前无自动门禁可捕获。
+- **2026-12-10 已闭环 `poll` SMP 阻塞唤醒审计与 `MODE=systest` CI 门禁**：`kernel/sync/wait.c` 新增 `wait_queue_disarm_wq()` 在 `wq->lock` + 关中断下串行摘链，`kernel/fs/poll.c` 调整 `poll_core_release()` 先摘除各 fd 订阅表再 disarm 等待队列并在 `do_poll_core()` `schedule()` 返回后显式 `arch_local_irq_enable()`；`qemutests/aarch64_systest.py` 支持 `QEMU_SMP_MATRIX` 多核矩阵、`RunArchive`/`RunReport` 归档及 `poll`/`select_*` 显式门禁，并在 `aarch64-checks`（`1 2` 核）与 `full-matrix-aarch64`（`1 2 4` 核）纳入自动门禁（由 `tools/tests/check_ci_schedule.py` 强制校验）。
 - 其余套件（`terminal-present` 等）随 syscall / 驱动组解禁逐套件跟进——`terminal-present` 当前仍是 `x86_64-clang`。
 
 ### 平台能力上限（非阻断，选型需知）
