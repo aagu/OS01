@@ -51,6 +51,7 @@
 #define C_LEAVE_ALT    "\x1b[?1049l"
 #define C_HOME         "\x1b[H"
 #define C_ERASE_EOL    "\x1b[K"
+#define C_ERASE_BELOW  "\x1b[J"
 
 /* ── Bounded terminal writer ─────────────────────────────────────── */
 
@@ -438,6 +439,15 @@ int monitor_render(FILE *out, const struct monitor_model *m,
     /* Every section ends with tw_newline(), which flushes; this is the
      * belt-and-braces flush for a frame cut short by the row budget. */
     tw_flush(&w);
+
+    /* If this ANSI frame has fewer lines than the terminal height (e.g.
+     * the process list shrank), erase from the cursor to the bottom of
+     * the screen so stale rows from the previous frame do not linger. */
+    if (w.ansi && (!budget || line < budget)) {
+        tw_ansi(&w, C_ERASE_BELOW);
+        tw_flush(&w);
+        fflush(out);
+    }
 
     return 0;
 }
