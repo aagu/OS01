@@ -1,7 +1,20 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-10）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-11）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-11
+
+- refactor(fb,thermal): **ABS-D3 闭环——帧缓冲写入视图归位 `kernel/driver/fb_state.c`，共享 thermal 缓存 TU 归位 `kernel/driver/thermal.c`**（设计 `superpowers/specs/2026-12-10-abs-d3-fb-write-thermal-design.md`）：
+  - **删除伪通用单实现弱门面**：`kernel/driver/arch_fb_write.c`（`arch_fb_write_begin/end` 与 `fb_copy_rgb32` 三个 weak 桩）、`kernel/include/arch/fb_write.h`、`kernel/arch/x86_64/platform/fb_write.c` 全部移除；`fb_write_begin/end` 由中立 `kernel/driver/fb_state.c` 统一托管，无 display coordinator 时自然退化为直接读写。
+  - **双架构强实现**：新增 `kernel/arch/aarch64/driver/fb_copy.c`，与 `kernel/arch/x86_64/driver/fb_copy.c` 各自提供强 `fb_copy_rgb32`；最终 ELF 中两架构各只出现一次且类型为 `T`。
+  - **thermal 归位**：共享缓存 TU 从 `kernel/arch/thermal.c` 迁到 `kernel/driver/thermal.c`，消除 `kernel/arch/*.c` 根目录特例；thermal UAPI、initcall 顺序与两个后端硬件行为不变。
+  - **门禁**：双架构 `make PROFILE={x86_64-clang,aarch64-clang} kernel`；ELF 符号门禁（8 个必需符号各一次且为 `T`、`arch_fb_write_begin/end` 不存在、四条已删/迁移源路径从工作树消失）；宿主回归（`test_fb_state` / `test_fb_write_no_lease` / `test_fb_writers` / `test_aarch64_color_printk_abi`、审计 unittest 5 OK、`driver-model-boundary`、`assertion-policy`、`check-scenarios` 466 scenarios、`check-test-catalog` 无漂移）；x86_64 `SUITE=gfx`；aarch64 `test-aarch64-boot-logo`。
+- fix(qemutests,aarch64): **`aarch64_boot_logo.py` 补 virtio-rng 并改为标记驱动截图**（随 ABS-D3 验收发现并修复，属本次提交的一部分）：
+  - **virtio-rng**：`qemu_command()` 自称是 `aarch64_uefi_smp.py` 的近似拷贝，却漏了后者的 `-device virtio-rng-device`。缺它时 cortex-a53（无 RNDR/RNDRRS）加 UEFI best-effort `capture_entropy()` 使 `kernel/arch/aarch64/cpu/random.c` 返 NONE → `random_ready=false` → `kernel/memory/aslr.c` 返 `-EAGAIN` → `spawn_user_task("/bin/init")` 失败，串口停在 `[boot-3] FATAL stage=init component=/bin/init rc=-11`，`no-fb` 检查因永不出现 `[sched] idle-ready` 而失败。内核 fail-closed 契约**未改动**（`config/test-scenarios.json` 的 `memory.aslr.x86_exec` 明确「PID 1 init fails closed without virtio-rng」）。
+  - **标记驱动截图**：补上 rng 后引导首次真正进入用户态，`init` 拉起 `/bin/terminal` 会在 `[fb]` 标记后约 1.5 s 清空帧缓冲，而 `_boot_and_capture()` 原有的固定 2 s 观察窗口恰好拍到已清屏画面（`fb-visible` / `logo` 的像素计数全为 0）。改为在串口标记出现后立即 screendump；`no-fb` 变体的观察窗口保持不变。字标像素、架构标题与帧缓冲可见性的断言语义**未改动**。
+  - **门禁**：`make PROFILE=aarch64-clang test-aarch64-boot-logo` 连续 5 次均 `PASS: aarch64 boot logo suite`（exit 0），`fb-visible` / `logo` / `no-fb` 三变体归档均 `status=PASS`、`runner_exit_code=0`、`errors=[]`。
+  - **同根因未修复项（仅记录）**：`aarch64_scheduler.py` 与 `aarch64_sched_tick.py` 的正常镜像 argv 仍缺 virtio-rng，未在本次修复范围内。
 
 ## 2026-12-10
 

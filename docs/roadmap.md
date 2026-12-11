@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 8 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；剩余 RPi5/Dragon Q8B 真机 `cat /proc/devices` 实机取证及后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（第一轮 `DUP-1..4` / `ABS-S1..4` 已闭环；第二轮 11 项中 `DUP-7` / `ABS-S5` / `ABS-S6` / `ABS-D1` 已闭环，当前待办 **7 项**：代码去重 `DUP-5` / `DUP-6` / `DUP-8` / `DUP-9` · 抽象过深 `ABS-D2..4`） |
+| **P2** | 架构治理 / 扩展性 | 6 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；剩余 RPi5/Dragon Q8B 真机 `cat /proc/devices` 实机取证及后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（第一轮 `DUP-1..4` / `ABS-S1..4` 已闭环；第二轮 11 项中 `DUP-7` / `ABS-S5` / `ABS-S6` / `ABS-D1` / `ABS-D2` / `ABS-D3` 已闭环，当前待办 **5 项**：代码去重 `DUP-5` / `DUP-6` / `DUP-8` / `DUP-9` · 抽象过深 `ABS-D4`） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1 |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -71,7 +71,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 
 ## P2 子系统与跨架构治理（代码去重与抽象校准）
 
-第一轮（`1de664c8`）识别的 13 项中已有 **8 项闭环**（`DUP-1..4` 与 `ABS-S1..4`，见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。第二轮识别的 **11 项**可独立验收原子任务中，`DUP-7`（GOP 模式优选上提）、`ABS-S5`（中立目录架构 `#ifdef` 归零）、`ABS-S6`（aarch64 专属头下沉）、`ABS-D1`（微型转发文件拍平）已于 2026-12-07 ~ 12-08 闭环，**剩余 7 项**（`DUP-5` / `DUP-6` / `DUP-8` / `DUP-9` / `ABS-D2` / `ABS-D3` / `ABS-D4`）。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
+第一轮（`1de664c8`）识别的 13 项中已有 **8 项闭环**（`DUP-1..4` 与 `ABS-S1..4`，见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。第二轮识别的 **11 项**可独立验收原子任务中，`DUP-7`（GOP 模式优选上提）、`ABS-S5`（中立目录架构 `#ifdef` 归零）、`ABS-S6`（aarch64 专属头下沉）、`ABS-D1`（微型转发文件拍平）已于 2026-12-07 ~ 12-08 闭环，`ABS-D2`（中断分发分层收敛与强链接契约）于 2026-12-10 闭环，`ABS-D3`（帧缓冲写入视图归位 + thermal 共享缓存归位）于 2026-12-11 闭环，**剩余 5 项**（`DUP-5` / `DUP-6` / `DUP-8` / `DUP-9` / `ABS-D4`）。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
 
 ### 一、同类对象冗余与重复代码收敛（DUP-5 / DUP-6 / DUP-8 / DUP-9）
 
@@ -87,12 +87,11 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 | 任务 | 过深表现与冗余分层证据 | 简化目标 | 独立验收标准 | 依赖 |
 |---|---|---|---|---|
 | **ABS-D2：收敛中断分发过度分层与危险 weak 弱桩**（**已验收 2026-12-10**；含 `thirdpart/` submodules 环境已通过 `x86_64-clang` 与 `aarch64-clang` 完整 `kernel.elf`/`kernel.bin` 构建、`aarch64-clang` 真实镜像 `PASS: intr-dispatch-audit`、官方 `test-host-case` 10/10 中断单测、89 项 `test_intr_dispatch_audit`、`test_arch_irq_link_contract`、目录/断言策略门禁及 aarch64 QEMU UEFI `gic-spi` / `sync-fault` / `smp` 9/9 回归） | 中断路径横跨 6 个 TU：`kernel/intr/{dispatch,irq,arch_irq_hooks,vector_dispatch}.c` + `kernel/arch/{x86_64,aarch64}/intr/dispatch.c`。其中 `kernel/intr/arch_irq_hooks.c`（69 行）用 6 个 weak 桩将「架构漏接 IRQ 钩子」从链接期错误推迟为运行期静默丢中断或 halt；`kernel/intr/vector_dispatch.c`（31 行）硬编码 x86 256 向量表却挂在中立 `kernel/intr/` 下（其头 `kernel/include/intr/vector_dispatch.h` 同在中立目录） | ① 将 `vector_dispatch.c` 下沉至 `kernel/arch/x86_64/intr/`（它是 x86 256-vector 模型，非中立抽象）② 审计 `arch_irq_hooks.c` 中 6 个 weak 默认：对必须由架构实现的钩子（`arch_irq_select_controller`/`arch_irq_dispatch`）去除 weak 默认改为强链接契约，仅保留确有合理默认语义的转换函数 ③ 合并 `kernel/intr/dispatch.c` 中仅一层转调的薄壳 | ① `kernel/intr/` 目录零 x86 256-vector 硬编码 ② 故意省略架构 IRQ 后端时链接期直接报错（可由 `kernel_build_probe.py` 验证）③ 修复既有 `test-aarch64-audit` 中 `intr-dispatch-audit` 漂移检查与双架构中断/GIC/APIC 回归全绿 | 建议与 Parked 中 `intr-dispatch-audit` 既有失败一并评估 |
-| **ABS-D3：清理伪通用单实现弱门面（`arch_fb_write` 与 `kernel/arch/thermal.c` 归位）** | **部分完成**：验收 ② 已随 ABS-S2 达成——`kernel/core/printk.c` 改用特性门控 `OS01_HAS_FB_WRITER_LEASE`，不再有 `#if defined(__x86_64__)`。**剩余** ① `kernel/driver/arch_fb_write.c`（72 行，含 `arch_fb_write_begin/end` 与 `fb_copy_rgb32` 三个 weak 桩）仍为 aarch64 提供伪通用默认，抽象未闭合却平添一层弱符号间接调用 ② `kernel/arch/thermal.c`（174 行）仍孤立在 `kernel/arch/` 根目录（不被 `ARCHDIR` 通配符扫描，需 `kernel/Makefile` 硬编码特例），且目前仅 x86 有实现 | ① 让 `fb_write_begin/end` 直接由中立 `kernel/driver/fb_state.c` 统一托管（无 display coordinator 时自然退化为直接读写，移除 `arch_fb_write.c`）② 将 `kernel/arch/thermal.c` 移入中立 `kernel/driver/thermal.c`（或 `kernel/subsys/thermal.c`），消除 `kernel/arch/*.c` 根目录特例 | ① 移除 `kernel/driver/arch_fb_write.c` 与 `kernel/arch/thermal.c` 根目录特例 ② `printk.c` 中 `PRINTK_FB_WRITER_LEASE` 不再依赖 `#ifdef __x86_64__`（已达成，随 ① 加回归保护） ③ x86_64 `test_thermal_*` / `SUITE=gfx` 与 aarch64 framebuffer 启动冒烟全绿 | 剩余范围可独立验收 |
 | **ABS-D4：收敛 UDM `pci_bus_type` 与旧 `pci_core` 双轨注册桥接层** | `kernel/bus/pci/bus.c`（196 行）的 `s_pci_bus_type` 目前仅作为旧 `kernel/bus/pci/core.c`（1214 行，含独立 `s_pci_drivers_head` 链表、`pci_register_driver()`、`pci_bind_all()`）之上的二次桥接：枚举时先注册旧驱动链表、再镜像 `pci_bar` 到 `device.resources[]`、再调 `device_register()` 并额外 `device_get()` 维持双所有权，形成「UDM 总线层 → PCI 桥接层 → 旧 PCI 注册表」三层叠加 | 让 `pci_bus_type` 直接消费统一 `device/core.c` 设备与驱动注册表完成匹配与绑定（保留 `.pci_drivers` 链接段声明与 `PCI_DRIVER_DECLARE` 宏兼容），消除 `bus.c`/`core.c` 之间的双所有权与重复驱动链表 | ① 删除 `pci/core.c` 中独立的 `s_pci_drivers_head` 双轨绑定循环（由 `bus_bind_all()` 统一调度）② `test_udm_buses` / `test_udm_core` / PCI 故障注入 hosttests 全绿 ③ x86_64 全量设备启动与 aarch64 `test-aarch64-pcie` 零回归 | 无 |
 
 **推荐推进批次**（全部可按单任务开独立 PR 验收）：
-1. **驱动与总线结构收口（中风险、显著减债）**：`DUP-8`、`DUP-6`、`ABS-D3`、`ABS-D4`
-2. **深水区架构收敛（高收益、需完整双架构 E2E 门禁）**：`DUP-5`、`DUP-9`、`ABS-D2`
+1. **驱动与总线结构收口（中风险、显著减债）**：`DUP-8`、`DUP-6`、`ABS-D4`
+2. **深水区架构收敛（高收益、需完整双架构 E2E 门禁）**：`DUP-5`、`DUP-9`
 
 原「高收益快赢」批次（`ABS-S6` / `ABS-D1` / `DUP-7` / `ABS-S5`）已全部闭环，取消。
 
@@ -188,7 +187,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
   - `make PROFILE=aarch64-clang test-aarch64 MODE=el0-selftest` 报 `total=29 passed=24 failed=5`，失败集为 `aarch64_el0_irq` / `aarch64_el0_preempt` / `aarch64_el0_task` / `aarch64_user_mm` / `aarch64_user_fork_cow`；用主仓库未改动的 m4-1 镜像对照，失败集完全相同。既有记录见 [changelog](changelog.md#2026-12-05)，此处补状态指针。
 
 
-## 近期闭环索引（2026-12-05 ~ 2026-12-09）
+## 近期闭环索引（2026-12-05 ~ 2026-12-11）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。
 
@@ -198,6 +197,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 | **跨架构 PCI MSI / MSI-X 中断核心**（中立核心 + x86_64 LAPIC / aarch64 GICv2m / RPi 5 BCM2712 MIP 三个后端 + 双架构 QEMU E2E） | 12-08 | [changelog](changelog.md#2026-12-08) · [driver](driver/driver.md#跨架构-pci-msi--msi-x-中断核心2026-12-08) |
 | **RPi5 板载千兆网卡（Cadence GEM / MACB）驱动**（中立协议层 `kernel/driver/cadence_gem.c` + aarch64 板级附着 `rp1_eth.c`；真机 IRQ / DMA 取证待做） | 12-09 | [changelog](changelog.md#2026-12-09) · [driver](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) |
 | **aarch64 `wget` 必崩闭环 + aarch64 dropbear 自启**（关闭 `BB_GLOBAL_CONST` 消除 Clang 误优化导致的控制流污染；`config/inittab.aarch64` 补 `dropbear_dir` / `sshd:once`） | 12-09 | [changelog](changelog.md#2026-12-09) |
+| **ABS-D3：帧缓冲写入视图归位 + thermal 共享缓存归位**（删除 `arch_fb_write` 弱门面，视图 API 进 `kernel/driver/fb_state.c`，双架构强 `fb_copy_rgb32`；共享 thermal 缓存 TU 迁至 `kernel/driver/thermal.c`；`aarch64_boot_logo.py` 补 virtio-rng 并改标记驱动截图） | 12-11 | [changelog](changelog.md#2026-12-11) |
 | **子系统与跨架构治理 DUP-1..4（重复代码收敛）**（`kernel/sync/futex.c` / `kernel/syscall/sys_misc.c` / `kernel/intr/bad_event.c` / `kernel/core/boot_contract.c` / `kernel/memory/aslr.c` / `kernel/fs/elf_pie.c` / `kernel/fs/elf_load.c` / `kernel/memory/user_stack_build.c` 上提为架构中立实现，双架构重复实现 638 → 314 行；Bochs DISPI 模式引擎合并为中立 `kernel/driver/bga.c`，全树仅一份 `s_candidate_modes[]`） | 12-06 | [changelog](changelog.md#2026-12-06) |
 | **子系统与跨架构治理 ABS-S1..4（架构抽象校准）**（`gfx.c` / `xhci_pci.c` 架构 `#ifdef` 归零；调度观测桩收敛为中立 `sched_selftest_hooks.h`；x86 专有头下沉 `arch/x86_64/`、`arch/io.h` 拆出 `port_io.h`；`features.h` 齐平门控无条件化、`kernel/Makefile` 统一为共享 `NEUTRAL_KERNEL_C_SOURCES`，并闭环 Parked 的 `ARCH_ENABLE_LWIP` 透传缺口） | 12-06 | [changelog](changelog.md#2026-12-06) |
 | **根设备诊断快照（Fuchsia Inspect 借鉴项）**（`root_diag` 沿总线枚举 → 块设备注册 → 根分区匹配 → 挂载四阶段记录来源 / 候选数 / 选中盘与分区 / 最近错误；挂载失败经早期串口 `[boot-3] root_diag` 导出，启动成功后从只读 `/proc/devices` 读取相同字段） | 12-06 | [changelog](changelog.md#2026-12-06) · [driver](driver/driver.md#udm-生产接线2026-12-06) |

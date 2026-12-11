@@ -790,6 +790,12 @@ def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None
         "-drive", f"if=pflash,format=raw,file={args.firmware}",
         "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
         "-device", "virtio-blk-device,drive=disk",
+        # EFI_RNG_PROTOCOL source (edk2 VirtioRngDxe): without it the
+        # firmware hands the kernel no boot entropy, the CSPRNG stays
+        # fail-closed, ASLR base sampling returns -EAGAIN and
+        # spawn_user_task("/bin/init") aborts the boot before
+        # "[sched] idle-ready" (same flag as aarch64_uefi_smp.py).
+        "-device", "virtio-rng-device",
         "-serial", "stdio", "-display", "none", "-no-reboot", "-no-shutdown",
     ]
     if ramfb:
@@ -912,9 +918,17 @@ def _boot_and_capture(args: argparse.Namespace, *, ramfb: bool,
                 # failed assertion, never a timeout.
                 _await_marker(session, secondary_marker,
                               SECONDARY_WAIT_BOUND_S)
-            session.observe(2)
             result["text"] = session.text
             if ramfb and qmp_sock is not None:
+                # MARKER-DRIVEN screendump: ``wait_for`` and
+                # ``_await_marker`` return as soon as the serial marker is
+                # READ, and the kernel prints those markers only after the
+                # logo/banner pixels are on screen — so the dump runs
+                # immediately, with no fixed settle window.  A fixed window
+                # raced userspace: once the guest reaches userspace, init
+                # respawns /bin/terminal, which clears the framebuffer
+                # ~1.5 s after the [fb] marker, so a 2 s wait captured an
+                # already-cleared screen.
                 if session.returncode is not None:
                     # The guest is GONE (a panic under -no-reboot kills
                     # QEMU): its QMP socket is gone too.  Connecting would
@@ -933,6 +947,12 @@ def _boot_and_capture(args: argparse.Namespace, *, ramfb: bool,
                             qmp.screendump(shot_path))
                     finally:
                         qmp.close()
+            else:
+                # No screendump follows (the no-fb variant): keep the
+                # post-completion observation window so the text-only
+                # checker sees the same serial tail as before.
+                session.observe(2)
+                result["text"] = session.text
     except Exception as error:  # noqa: BLE001 — an environment failure
         result["error"] = f"{type(error).__name__}: {error}"
         result["environment_error"] = True
