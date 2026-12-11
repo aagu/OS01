@@ -124,6 +124,12 @@ static void test_qcom_tsens_v2_srot_validation(void)
                                                      &active_mask));
     assert_eq(QCOM_SC8280XP_TSENS0_CPU_MASK, active_mask);
 
+    /* SC8280XP Dragon Q8B hardware reports HW_VER=0x30000000, CTRL=0x9d61fff9 */
+    assert_eq(0, aarch64_qcom_tsens_v2_validate_srot(0x30000000U, 0x9d61fff9U,
+                                                     QCOM_SC8280XP_TSENS0_CPU_MASK,
+                                                     &active_mask));
+    assert_eq(QCOM_SC8280XP_TSENS0_CPU_MASK, active_mask);
+
     /* Partial enabled CPU sensors (only cpu0 and cpu4 -> bits 1 and 5 -> 0x0022) */
     uint32_t ctrl_partial = 1U | (0x0022U << 3);
     assert_eq(0, aarch64_qcom_tsens_v2_validate_srot(ver_v24, ctrl_partial,

@@ -50,7 +50,9 @@ int aarch64_qcom_tsens_v2_validate_srot(uint32_t hw_ver,
         return -EIO;
 
     uint32_t ver_major = (hw_ver >> 28) & 0xFU;
-    if (ver_major != 2U)
+    /* SC8280XP TSENS v2 hardware reports major version 2 or 3 (0x30000000)
+     * with the same SROT/TM register layout. */
+    if (ver_major != 2U && ver_major != 3U)
         return -ENODEV;
     if ((ctrl & 1U) == 0U)
         return -ENODEV;
