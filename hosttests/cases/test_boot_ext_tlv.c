@@ -488,6 +488,112 @@ static void test_aarch64_pci_bars_tlv(void)
     assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
 }
 
+
+static void test_aarch64_boot_time_tlv(void)
+{
+    _Alignas(8) uint8_t buf[256];
+    uint32_t sz = 0u;
+    struct boot_context ctx;
+    struct boot_time_info info;
+    const struct boot_time_info *got = NULL;
+
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
+    ctx.ext.phys = UINT64_C(0x100000);
+
+    /* Valid UTC timestamp with CNTPCT_EL0 anchor */
+    memset(&info, 0, sizeof(info));
+    info.year = 2026u;
+    info.month = 12u;
+    info.day = 11u;
+    info.hour = 14u;
+    info.minute = 30u;
+    info.second = 45u;
+    info.flags = BOOT_TIME_FLAG_HAS_CNTPCT;
+    info.reserved = 0u;
+    info.nanosecond = 123456789u;
+    info.cntpct = UINT64_C(0x123456789abcdef0);
+
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_OK, aarch64_boot_time_get(&ctx, buf, &got));
+    assert_true(got != NULL);
+    assert_eq(2026u, got->year);
+    assert_eq(12u, got->month);
+    assert_eq(11u, got->day);
+    assert_eq(14u, got->hour);
+    assert_eq(30u, got->minute);
+    assert_eq(45u, got->second);
+    assert_eq(123456789u, got->nanosecond);
+    assert_eq(UINT64_C(0x123456789abcdef0), got->cntpct);
+    assert_eq(BOOT_EXT_OK, aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    /* Duplicate BOOT_TIME record rejected */
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    /* Bad revision rejected */
+    sz = 0u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  2u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+
+    /* Pre-epoch year rejected */
+    sz = 0u;
+    info.year = 1969u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+    info.year = 2026u;
+
+    /* Invalid month/day/hour/minute/second/nanosecond rejected */
+    sz = 0u;
+    info.month = 13u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+    info.month = 12u;
+
+    sz = 0u;
+    info.nanosecond = UINT32_C(1000000000);
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+    info.nanosecond = 0u;
+
+    /* Unknown flags or non-zero reserved rejected */
+    sz = 0u;
+    info.flags = 0x02u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+    info.flags = 0u;
+
+    sz = 0u;
+    info.reserved = 1u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_BOOT_TIME,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_empty_and_alignment_rejected),
     TEST_ENTRY(test_append_iterate_find_and_padding_zero),
@@ -496,6 +602,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_ext_alloc_two_tier_and_release),
     TEST_ENTRY(test_arch_required_boot_ext_gates),
     TEST_ENTRY(test_aarch64_pci_bars_tlv),
+    TEST_ENTRY(test_aarch64_boot_time_tlv),
 TEST_LIST_END
 
 int main(void)

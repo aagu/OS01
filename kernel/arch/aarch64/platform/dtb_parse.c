@@ -444,6 +444,17 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
             }
         }
     }
+    if (contains(b, n->compatible, "arm,pl031") && enabled(b, n)) {
+        if (s->info->pl031_base == 0u) {
+            uint64_t base = 0u, size = 0u;
+            if (device_reg_base(b, n, 0u, 0x1000u, &base, &size) &&
+                to_cpu_pa(b, stack, depth, size, &base) &&
+                base != 0u && size >= 0x1000u) {
+                s->info->pl031_base = base;
+                s->info->pl031_size = size;
+            }
+        }
+    }
     if (depth == 2 && contains(b, n->compatible, "arm,armv8-timer")) {
         if (s->timer || !enabled(b, n) ||
             !n->interrupts.off || n->interrupts.len < 12 || n->interrupts.len % 12)
