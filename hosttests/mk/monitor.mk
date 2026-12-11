@@ -278,6 +278,10 @@ LINK_GROUP_procfs-stat-dynamic := \
 	$(TEST_BLD)/procfs_snap_production.o \
 	$(TEST_BLD)/procfs_fmt_production.o
 
+LINK_CFLAGS_procfs-fmt := $(FMT_HOST_CFLAGS)
+LINK_GROUP_procfs-fmt := \
+	$(TEST_BLD)/procfs_fmt_production.o
+
 # Monitor plan Task 6: user-space collection + strict parsing.  The
 # fixture drives the REAL user/monitor/collect.c (freestanding userland
 # code, OS01 libc headers) against a fixture-owned fake procfs.  The

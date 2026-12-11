@@ -264,6 +264,12 @@ $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 $(TEST_BLD)/test_libc_math.elf: $(TEST_BLD)/test_libc_math.o $(LINK_GROUP_libc-math)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-math) -o $@ $^
 
+$(TEST_BLD)/test_lsblk.o: $(TEST_CASES)/test_lsblk.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-fmt)),$(LINK_CFLAGS_procfs-fmt),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_lsblk.elf: $(TEST_BLD)/test_lsblk.o $(LINK_GROUP_procfs-fmt)
+	$(HOST_CC) $(LINK_LDFLAGS_procfs-fmt) -o $@ $^
+
 $(TEST_BLD)/test_netmodeltest_probe.o: $(TEST_CASES)/test_netmodeltest_probe.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_netmodeltest-probe)),$(LINK_CFLAGS_netmodeltest-probe),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

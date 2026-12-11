@@ -18,6 +18,7 @@
 
 #include <block/blockdev.h>
 #include <block/bcache.h>
+#include <fs/procfs_fmt.h>
 #include <core/debug.h>
 #include <errno.h>
 #include <kernel.h>          // container_of
@@ -380,6 +381,32 @@ int block_device_count(void)
         count++;
     spin_unlock_irqrestore(&g_registry_lock, flags);
     return count;
+}
+
+int block_snapshot_procfs(struct procfs_block_entry *out, size_t max_entries)
+{
+    if (!out || max_entries == 0)
+        return 0;
+
+    uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+    size_t count = 0;
+    for (list_t *n = list_next(&g_registry);
+         n && n != &g_registry && count < max_entries;
+         n = list_next(n)) {
+        struct block_device_entry *e = container_of(n, struct block_device_entry, node);
+        struct procfs_block_entry *dst = &out[count++];
+        memset(dst, 0, sizeof(*dst));
+        strncpy(dst->name, e->dev.name, sizeof(dst->name) - 1);
+        if (e->dev.parent && e->dev.parent->name[0])
+            strncpy(dst->parent, e->dev.parent->name, sizeof(dst->parent) - 1);
+        dst->sector_count = e->dev.sector_count;
+        dst->sector_size = e->dev.sector_size;
+        dst->is_partition = (e->dev.kind == BLOCK_PARTITION) ? 1u : 0u;
+        dst->ro = (!e->dev.ops || !e->dev.ops->write) ? 1u : 0u;
+        dst->present = e->dev.present ? 1u : 0u;
+    }
+    spin_unlock_irqrestore(&g_registry_lock, flags);
+    return (int)count;
 }
 
 // ── Host-test reset ───────────────────────────────────────────────

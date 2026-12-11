@@ -5,6 +5,7 @@
 #include <fs/fat.h>
 #include <fs/tmpfs.h>
 #include <fs/procfs.h>
+#include <fs/procfs_fmt.h>
 #include <stdbool.h>
 #include <core/debug.h>
 #include <core/printk.h>
@@ -13,6 +14,7 @@
 #include <sync/mutex.h>
 #include <sched/task.h>      // current->files->cwd for resolve_at
 #include <string.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <memory/shared_backing.h>
@@ -2393,4 +2395,62 @@ int vfs_resolve_path(vfs_node_t *node, char *path, size_t pathsz)
     #undef TERM
 
     return (int)written;
+}
+
+int vfs_snapshot_mounts(vfs_mount_snap_t *out, size_t max_entries)
+{
+    if (!out || max_entries == 0)
+        return 0;
+
+    size_t count = 0;
+    rwlock_read_lock(&mount_lock);
+    for (vfs_mount_t *mp = mount_list; mp && count < max_entries; mp = mp->next) {
+        vfs_mount_snap_t *dst = &out[count++];
+        memset(dst, 0, sizeof(*dst));
+        if (mp->dev && mp->dev->name[0]) {
+            strncpy(dst->dev_name, mp->dev->name, sizeof(dst->dev_name) - 1);
+            dst->has_dev = 1;
+        }
+        if (mp->path)
+            strncpy(dst->path, mp->path, sizeof(dst->path) - 1);
+        if (mp->fs_type && mp->fs_type->name)
+            strncpy(dst->fs_name, mp->fs_type->name, sizeof(dst->fs_name) - 1);
+        else
+            strncpy(dst->fs_name, "unknown", sizeof(dst->fs_name) - 1);
+        dst->mnt_flags = mp->mnt_flags;
+    }
+    rwlock_read_unlock(&mount_lock);
+    return (int)count;
+}
+
+int vfs_snapshot_procfs_mounts(struct procfs_mount_entry *out, size_t max_entries)
+{
+    if (!out || max_entries == 0)
+        return 0;
+
+    size_t count = 0;
+    rwlock_read_lock(&mount_lock);
+    for (vfs_mount_t *mp = mount_list; mp && count < max_entries; mp = mp->next) {
+        struct procfs_mount_entry *dst = &out[count++];
+        memset(dst, 0, sizeof(*dst));
+        if (mp->dev && mp->dev->name[0])
+            snprintf(dst->source, sizeof(dst->source), "/dev/%s", mp->dev->name);
+        else if (mp->fs_type && mp->fs_type->name)
+            strncpy(dst->source, mp->fs_type->name, sizeof(dst->source) - 1);
+        else
+            strncpy(dst->source, "none", sizeof(dst->source) - 1);
+
+        if (mp->path)
+            strncpy(dst->target, mp->path, sizeof(dst->target) - 1);
+        else
+            strncpy(dst->target, "/", sizeof(dst->target) - 1);
+
+        if (mp->fs_type && mp->fs_type->name)
+            strncpy(dst->fstype, mp->fs_type->name, sizeof(dst->fstype) - 1);
+        else
+            strncpy(dst->fstype, "unknown", sizeof(dst->fstype) - 1);
+        dst->flags = mp->mnt_flags;
+    }
+    rwlock_read_unlock(&mount_lock);
+    return (int)count;
 }
