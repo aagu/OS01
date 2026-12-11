@@ -381,6 +381,113 @@ static void test_arch_required_boot_ext_gates(void)
               x86_64_boot_ext_check_required_at(&ctx, buf, X86_64_EARLY_DIRECT_MAP_LIMIT));
 }
 
+
+static void test_aarch64_pci_bars_tlv(void)
+{
+    _Alignas(8) uint8_t buf[4352];
+    uint32_t sz = 0u;
+    struct boot_context ctx;
+    struct boot_pci_bars_info info;
+    const struct boot_pci_bars_info *got = NULL;
+
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
+    ctx.ext.phys = UINT64_C(0x100000);
+
+    /* Valid round-trip with MMIO32 BAR0 + MMIO64 BAR4 */
+    memset(&info, 0, sizeof(info));
+    info.count = 2u;
+    info.entries[0].pci_addr = UINT64_C(0x34300000);
+    info.entries[0].cpu_addr = UINT64_C(0x34300000);
+    info.entries[0].size     = UINT64_C(0x00010000);
+    info.entries[0].domain   = 0u;
+    info.entries[0].bus      = 5u;
+    info.entries[0].slot     = 0u;
+    info.entries[0].fn       = 0u;
+    info.entries[0].bar_idx  = 0u;
+    info.entries[0].space    = BOOT_PCI_BAR_SPACE_MMIO32;
+    info.entries[0].flags    = 0u;
+
+    info.entries[1].pci_addr = UINT64_C(0x480000000);
+    info.entries[1].cpu_addr = UINT64_C(0x480000000);
+    info.entries[1].size     = UINT64_C(0x00100000);
+    info.entries[1].domain   = 0u;
+    info.entries[1].bus      = 5u;
+    info.entries[1].slot     = 0u;
+    info.entries[1].fn       = 0u;
+    info.entries[1].bar_idx  = 4u;
+    info.entries[1].space    = BOOT_PCI_BAR_SPACE_MMIO64;
+    info.entries[1].flags    = BOOT_PCI_BAR_FLAG_PREFETCH;
+
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_OK, aarch64_pci_bars_get(&ctx, buf, &got));
+    assert_true(got != NULL);
+    assert_eq(2u, got->count);
+    assert_eq(UINT64_C(0x480000000), got->entries[1].cpu_addr);
+    assert_eq(BOOT_EXT_OK, aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    /* Duplicate TLV rejected */
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    /* Count > BOOT_PCI_BARS_MAX rejected */
+    sz = 0u;
+    info.count = BOOT_PCI_BARS_MAX + 1u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
+
+    /* Invalid bar_idx rejected */
+    sz = 0u;
+    info.count = 1u;
+    info.entries[0].bar_idx = 6u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
+    info.entries[0].bar_idx = 0u;
+
+    /* Invalid space rejected */
+    sz = 0u;
+    info.entries[0].space = 3u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
+    info.entries[0].space = BOOT_PCI_BAR_SPACE_MMIO32;
+
+    /* Zero size rejected */
+    sz = 0u;
+    info.entries[0].size = 0u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
+
+    /* 64-bit addition overflow rejected */
+    sz = 0u;
+    info.entries[0].pci_addr = (~UINT64_C(0)) - UINT64_C(0x100);
+    info.entries[0].cpu_addr = UINT64_C(0x1000);
+    info.entries[0].size     = UINT64_C(0x1000);
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_PCI_BARS,
+                                  1u, 0u, &info, sizeof(info)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_pci_bars_get(&ctx, buf, &got));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_empty_and_alignment_rejected),
     TEST_ENTRY(test_append_iterate_find_and_padding_zero),
@@ -388,6 +495,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_aarch64_rp1_and_q8b_coexist_and_singleton),
     TEST_ENTRY(test_ext_alloc_two_tier_and_release),
     TEST_ENTRY(test_arch_required_boot_ext_gates),
+    TEST_ENTRY(test_aarch64_pci_bars_tlv),
 TEST_LIST_END
 
 int main(void)

@@ -2,6 +2,7 @@
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/pci.h>
 #include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/rp1_xhci.h>
 #include <arch/aarch64/rp1_pcie.h>
@@ -161,6 +162,100 @@ static uint64_t *alloc_mpidr_table(uint32_t cpu_count)
 #endif
 }
 
+static __attribute__((noinline)) void
+acpi_populate_pcie_ranges(const struct boot_context *handoff, const void *ext_base)
+{
+    const struct boot_pci_bars_info *bars = NULL;
+    if (aarch64_pci_bars_get(handoff, ext_base, &bars) != BOOT_EXT_OK || !bars) {
+        return;
+    }
+
+    const uint64_t merge_gap = UINT64_C(0x1000000); /* 16 MiB */
+    bool overflow_warned = false;
+
+    for (uint32_t i = 0u; i < bars->count; ++i) {
+        const struct boot_pci_bar_entry *e = &bars->entries[i];
+        uint8_t space = (e->space == BOOT_PCI_BAR_SPACE_MMIO32)
+                            ? PCI_SPACE_MMIO32
+                            : PCI_SPACE_MMIO64;
+        uint64_t e_end = e->pci_addr + e->size;
+
+        struct aarch64_pcie_root_desc *root = NULL;
+        for (uint32_t r = 0u; r < s_pcie_topology.root_count; ++r) {
+            if (s_pcie_topology.roots[r].valid &&
+                s_pcie_topology.roots[r].domain == e->domain) {
+                root = &s_pcie_topology.roots[r];
+                break;
+            }
+        }
+        if (!root) {
+            continue;
+        }
+
+        uint64_t cpu_addr = e->cpu_addr;
+        if (cpu_addr == e->pci_addr &&
+            e->pci_addr >= UINT64_C(0x40000000) &&
+            e->pci_addr < UINT64_C(0x50000000) &&
+            root->reg_cpu_base >= UINT64_C(0x400000000)) {
+            /* Qualcomm SC8280XP UEFI GetBarAttributes() reports the PCI bus
+             * address with AddrTranslationOffset=0; DSDT _CRS places each
+             * controller's 256 MiB MMIO32 aperture at ECAM_base + 0x10000000. */
+            cpu_addr = (root->reg_cpu_base + UINT64_C(0x10000000)) +
+                       (e->pci_addr - UINT64_C(0x40000000));
+        }
+        uint64_t delta = cpu_addr - e->pci_addr;
+
+        bool merged = false;
+        for (uint8_t k = 0u; k < root->range_count; ++k) {
+            struct aarch64_pcie_range *rng = &root->ranges[k];
+            if (rng->space != space || (rng->cpu_base - rng->pci_base) != delta) {
+                continue;
+            }
+            uint64_t r_start = rng->pci_base;
+            uint64_t r_end = rng->pci_base + rng->size;
+            uint64_t new_start = (e->pci_addr < r_start) ? e->pci_addr : r_start;
+            uint64_t new_end = (e_end > r_end) ? e_end : r_end;
+
+            bool near = false;
+            if (e_end <= r_start) {
+                near = (r_start - e_end) <= merge_gap;
+            } else if (e->pci_addr >= r_end) {
+                near = (e->pci_addr - r_end) <= merge_gap;
+            } else {
+                near = true; /* overlapping */
+            }
+            if (!near) {
+                continue;
+            }
+            rng->pci_base = new_start;
+            rng->cpu_base = new_start + delta;
+            rng->size = new_end - new_start;
+            if ((e->flags & BOOT_PCI_BAR_FLAG_PREFETCH) != 0u) {
+                rng->prefetchable = true;
+            }
+            merged = true;
+            break;
+        }
+
+        if (!merged) {
+            if (root->range_count >= AARCH64_PCIE_MAX_RANGES) {
+                if (!overflow_warned) {
+                    kputs("[acpi] warn: PCIe ranges truncated to max ranges\n");
+                    overflow_warned = true;
+                }
+                continue;
+            }
+            struct aarch64_pcie_range *rng = &root->ranges[root->range_count++];
+            rng->space = space;
+            rng->prefetchable = ((e->flags & BOOT_PCI_BAR_FLAG_PREFETCH) != 0u);
+            rng->mapped = false;
+            rng->pci_base = e->pci_addr;
+            rng->cpu_base = cpu_addr;
+            rng->size = e->size;
+        }
+    }
+}
+
 static __attribute__((noinline)) void acpi_init_platform(const struct boot_context *handoff)
 {
     /* The 512 B stack-frame budget (qemutests/stack_frame_audit.py) forbids
@@ -296,6 +391,7 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
         if (truncated)
             kputs("[acpi] warn: MCFG entries truncated to max roots\n");
         s_pcie_topology.root_count = out_count;
+        acpi_populate_pcie_ranges(handoff, ext_base);
     }
 
     kfree(acpi);

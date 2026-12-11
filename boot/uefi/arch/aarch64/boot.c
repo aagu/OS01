@@ -804,10 +804,32 @@ typedef efi_status_t (EFIAPI *q8b_pci_io_get_loc_t)(
     void *This, uintn_t *SegmentNumber, uintn_t *BusNumber,
     uintn_t *DeviceNumber, uintn_t *FunctionNumber);
 
+typedef efi_status_t (EFIAPI *q8b_pci_io_get_bar_attr_t)(
+    void *This, uint8_t BarIndex, uint64_t *Supports, void **Resources);
+
 struct q8b_efi_pci_io_protocol {
     void *pad0[14];
-    q8b_pci_io_get_loc_t get_location; /* slot 14 */
+    q8b_pci_io_get_loc_t      get_location;       /* slot 14 */
+    void                     *attributes;         /* slot 15 */
+    q8b_pci_io_get_bar_attr_t get_bar_attributes; /* slot 16 */
 };
+
+static uint16_t q8b_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint64_t q8b_le64(const uint8_t *p)
+{
+    return ((uint64_t)p[0]) |
+           ((uint64_t)p[1] << 8) |
+           ((uint64_t)p[2] << 16) |
+           ((uint64_t)p[3] << 24) |
+           ((uint64_t)p[4] << 32) |
+           ((uint64_t)p[5] << 40) |
+           ((uint64_t)p[6] << 48) |
+           ((uint64_t)p[7] << 56);
+}
 
 static void q8b_collect_pci_allowlist(struct boot_context *ctx)
 {
@@ -816,11 +838,13 @@ static void q8b_collect_pci_allowlist(struct boot_context *ctx)
         { 0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a }
     };
     static struct boot_pci_allowlist_info al;
+    static struct boot_pci_bars_info bars;
     uintn_t count = 0;
     efi_handle_t *handles = NULL;
     efi_status_t st;
 
     memset(&al, 0, sizeof(al));
+    memset(&bars, 0, sizeof(bars));
     st = BS->LocateHandleBuffer(ByProtocol, &pci_io_guid, NULL, &count, &handles);
     if (EFI_ERROR(st) || !handles)
         return;
@@ -856,6 +880,49 @@ static void q8b_collect_pci_allowlist(struct boot_context *ctx)
         al.entries[al.count].slot = (uint8_t)dev;
         al.entries[al.count].fn = (uint8_t)fn;
         al.count++;
+
+        if (!pci->get_bar_attributes)
+            continue;
+
+        for (uint8_t bar_idx = 0u; bar_idx < 6u && bars.count < BOOT_PCI_BARS_MAX; bar_idx++) {
+            uint64_t supports = 0;
+            void *res = NULL;
+            efi_status_t bst = pci->get_bar_attributes(pci, bar_idx, &supports, &res);
+            if (EFI_ERROR(bst) || !res)
+                continue;
+
+            const uint8_t *b = (const uint8_t *)res;
+            /* ACPI 2.0 QWORD Address Space Descriptor: tag 0x8A, length 43,
+             * resource type 0 (Memory). */
+            if (b[0] == 0x8Au && q8b_le16(b + 1) == 43u && b[3] == 0u) {
+                uint64_t cpu_addr = q8b_le64(b + 14);
+                uint64_t addr_trans = q8b_le64(b + 30);
+                uint64_t addr_len = q8b_le64(b + 38);
+                uint64_t pci_addr = cpu_addr + addr_trans;
+                if (addr_len != UINT64_C(0) &&
+                    cpu_addr <= (~UINT64_C(0)) - addr_len &&
+                    pci_addr <= (~UINT64_C(0)) - addr_len) {
+                    uint8_t space = (pci_addr + addr_len <= UINT64_C(0x100000000))
+                                        ? BOOT_PCI_BAR_SPACE_MMIO32
+                                        : BOOT_PCI_BAR_SPACE_MMIO64;
+                    uint8_t flags = (((b[5] >> 1) & 0x3u) == 0x2u)
+                                        ? BOOT_PCI_BAR_FLAG_PREFETCH
+                                        : 0u;
+                    struct boot_pci_bar_entry *e = &bars.entries[bars.count++];
+                    e->pci_addr = pci_addr;
+                    e->cpu_addr = cpu_addr;
+                    e->size     = addr_len;
+                    e->domain   = (uint16_t)seg;
+                    e->bus      = (uint8_t)bus;
+                    e->slot     = (uint8_t)dev;
+                    e->fn       = (uint8_t)fn;
+                    e->bar_idx  = bar_idx;
+                    e->space    = space;
+                    e->flags    = flags;
+                }
+            }
+            BS->FreePool(res);
+        }
     }
     BS->FreePool(handles);
 
@@ -866,6 +933,16 @@ static void q8b_collect_pci_allowlist(struct boot_context *ctx)
         } else {
             uefi_puts("UEFI-Q8B: PCI allowlist entries=");
             uefi_put_hex64((uint64_t)al.count);
+            uefi_puts("\r\n");
+        }
+    }
+    if (bars.count > 0u) {
+        if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_PCI_BARS, 1u, 0u,
+                                    &bars, sizeof(bars)) != BOOT_EXT_OK) {
+            uefi_puts("UEFI-Q8B: warn: failed to append PCI bars boot_ext\r\n");
+        } else {
+            uefi_puts("UEFI-Q8B: PCI bars=");
+            uefi_put_hex64((uint64_t)bars.count);
             uefi_puts("\r\n");
         }
     }

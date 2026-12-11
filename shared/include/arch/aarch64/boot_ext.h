@@ -15,8 +15,14 @@
 #define BOOT_EXT_A64_RP1_PCI       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 1u)
 #define BOOT_EXT_A64_Q8B_USB       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 2u)
 #define BOOT_EXT_A64_PCI_ALLOWLIST BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 3u)
+#define BOOT_EXT_A64_PCI_BARS      BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 4u)
 
 #define BOOT_PCI_ALLOWLIST_MAX 64u
+#define BOOT_PCI_BARS_MAX      64u
+
+#define BOOT_PCI_BAR_SPACE_MMIO32  1u
+#define BOOT_PCI_BAR_SPACE_MMIO64  2u
+#define BOOT_PCI_BAR_FLAG_PREFETCH 1u
 
 struct boot_rp1_pci_info {
     uint64_t bar0_pci;
@@ -51,6 +57,25 @@ struct boot_pci_allowlist_info {
     struct boot_pci_bdf entries[BOOT_PCI_ALLOWLIST_MAX];
 };
 
+struct boot_pci_bar_entry {
+    uint64_t pci_addr;
+    uint64_t cpu_addr;
+    uint64_t size;
+    uint16_t domain;
+    uint8_t  bus;
+    uint8_t  slot;
+    uint8_t  fn;
+    uint8_t  bar_idx;  /* 0..5 */
+    uint8_t  space;    /* BOOT_PCI_BAR_SPACE_MMIO32 / MMIO64 */
+    uint8_t  flags;    /* bit 0: BOOT_PCI_BAR_FLAG_PREFETCH */
+};
+
+struct boot_pci_bars_info {
+    uint32_t count;
+    uint32_t reserved;
+    struct boot_pci_bar_entry entries[BOOT_PCI_BARS_MAX];
+};
+
 struct boot_ext_rp1_pci {
     struct boot_ext_header hdr;
     struct boot_rp1_pci_info info;
@@ -66,13 +91,21 @@ struct boot_ext_pci_allowlist {
     struct boot_pci_allowlist_info info;
 };
 
+struct boot_ext_pci_bars {
+    struct boot_ext_header hdr;
+    struct boot_pci_bars_info info;
+};
+
 _Static_assert(sizeof(struct boot_rp1_pci_info) == 40u, "boot_rp1_pci_info size");
 _Static_assert(sizeof(struct boot_q8b_usb_info) == 8u, "boot_q8b_usb_info size");
 _Static_assert(sizeof(struct boot_pci_bdf) == 8u, "boot_pci_bdf size");
 _Static_assert(sizeof(struct boot_pci_allowlist_info) == 520u, "boot_pci_allowlist_info size");
+_Static_assert(sizeof(struct boot_pci_bar_entry) == 32u, "boot_pci_bar_entry size");
+_Static_assert(sizeof(struct boot_pci_bars_info) == 2056u, "boot_pci_bars_info size");
 _Static_assert(sizeof(struct boot_ext_rp1_pci) == 56u, "boot_ext_rp1_pci size");
 _Static_assert(sizeof(struct boot_ext_q8b_usb) == 24u, "boot_ext_q8b_usb size");
 _Static_assert(sizeof(struct boot_ext_pci_allowlist) == 536u, "boot_ext_pci_allowlist size");
+_Static_assert(sizeof(struct boot_ext_pci_bars) == 2072u, "boot_ext_pci_bars size");
 
 static inline int aarch64_rp1_pci_handoff_get(
     const struct boot_context *ctx,
@@ -157,7 +190,6 @@ static inline int aarch64_q8b_usb_handoff_valid(
         return BOOT_EXT_ERR_INVALID;
 
     if (out)
-        if (out)
         *out = &rec->info;
     return BOOT_EXT_OK;
 }
@@ -233,6 +265,60 @@ static inline int aarch64_pci_allowlist_get(
     return BOOT_EXT_OK;
 }
 
+static inline int aarch64_pci_bars_get(
+    const struct boot_context *ctx,
+    const void *ext_base,
+    const struct boot_pci_bars_info **out)
+{
+    uint32_t count;
+    uint32_t i;
+    const struct boot_ext_header *hdr;
+    const struct boot_ext_pci_bars *rec;
+
+    if (out)
+        *out = (const struct boot_pci_bars_info *)0;
+
+    if (!ctx || !boot_context_valid(ctx))
+        return BOOT_EXT_ERR_INVALID;
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
+        return BOOT_EXT_OK;
+    if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
+        return BOOT_EXT_ERR_INVALID;
+
+    count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_PCI_BARS);
+    if (count == 0u)
+        return BOOT_EXT_OK;
+    if (count > 1u)
+        return BOOT_EXT_ERR_INVALID;
+
+    hdr = boot_ext_find(ext_base, ctx->ext.size, BOOT_EXT_A64_PCI_BARS, 0u);
+    if (!hdr || hdr->rev != 1u ||
+        hdr->size != (uint32_t)sizeof(struct boot_ext_pci_bars))
+        return BOOT_EXT_ERR_INVALID;
+
+    rec = (const struct boot_ext_pci_bars *)(const void *)hdr;
+    if (rec->info.count > BOOT_PCI_BARS_MAX)
+        return BOOT_EXT_ERR_INVALID;
+
+    for (i = 0u; i < rec->info.count; i++) {
+        const struct boot_pci_bar_entry *e = &rec->info.entries[i];
+        if (e->slot >= 32u || e->fn >= 8u || e->bar_idx >= 6u)
+            return BOOT_EXT_ERR_INVALID;
+        if (e->space != BOOT_PCI_BAR_SPACE_MMIO32 &&
+            e->space != BOOT_PCI_BAR_SPACE_MMIO64)
+            return BOOT_EXT_ERR_INVALID;
+        if (e->size == UINT64_C(0))
+            return BOOT_EXT_ERR_INVALID;
+        if (e->pci_addr > (~UINT64_C(0)) - e->size ||
+            e->cpu_addr > (~UINT64_C(0)) - e->size)
+            return BOOT_EXT_ERR_INVALID;
+    }
+
+    if (out)
+        *out = &rec->info;
+    return BOOT_EXT_OK;
+}
+
 static inline int aarch64_boot_ext_check_required_at(
     const struct boot_context *ctx,
     const void *ext_base)
@@ -241,6 +327,7 @@ static inline int aarch64_boot_ext_check_required_at(
     uint32_t rp1_count = 0u;
     uint32_t q8b_count = 0u;
     uint32_t pci_al_count = 0u;
+    uint32_t pci_bars_count = 0u;
 
     if (!ctx || !boot_context_valid(ctx))
         return BOOT_EXT_ERR_INVALID;
@@ -268,6 +355,12 @@ static inline int aarch64_boot_ext_check_required_at(
             if (pci_al_count > 1u ||
                 aarch64_pci_allowlist_get(ctx, ext_base,
                                           (const struct boot_pci_allowlist_info **)0) != BOOT_EXT_OK)
+                return BOOT_EXT_ERR_INVALID;
+        } else if (cur->type == BOOT_EXT_A64_PCI_BARS) {
+            pci_bars_count++;
+            if (pci_bars_count > 1u ||
+                aarch64_pci_bars_get(ctx, ext_base,
+                                     (const struct boot_pci_bars_info **)0) != BOOT_EXT_OK)
                 return BOOT_EXT_ERR_INVALID;
         } else if ((cur->flags & BOOT_EXT_FLAG_REQUIRED) != 0u) {
             return BOOT_EXT_ERR_UNSUPPORTED;

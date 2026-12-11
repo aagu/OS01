@@ -69,6 +69,26 @@ static struct aarch64_xhci_bar0_window s_xhci_bar0_windows[AARCH64_PCIE_MAX_XHCI
 static uint32_t s_xhci_bar0_count = 0U;
 static struct aarch64_xhci_bar0_window s_bochs_bar0_window;
 
+#define AARCH64_PCIE_MAX_TC956X_BARS 16U
+#define AARCH64_TC956X_VENDOR_ID     0x1179U
+#define AARCH64_TC956X_DEVICE_ID     0x0220U
+#define AARCH64_TC956X_BAR_MAX_MAP   (16ULL * 1024ULL * 1024ULL)
+
+struct aarch64_tc956x_bar_window {
+    bool valid;
+    uint16_t domain;
+    uint8_t bus;
+    uint8_t slot;
+    uint8_t fn;
+    uint8_t bar_idx;
+    uint64_t cpu_pa;
+    uint64_t size;
+    uint64_t raw_pci_addr;
+};
+
+static struct aarch64_tc956x_bar_window s_tc956x_bar_windows[AARCH64_PCIE_MAX_TC956X_BARS];
+static uint32_t s_tc956x_bar_count = 0U;
+
 #define GICV2M_MSI_TYPER     0x008ULL
 #define GICV2M_MSI_SETSPI_NS 0x040ULL
 
@@ -343,6 +363,14 @@ static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len
         *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
         return 0;
     }
+    for (uint32_t i = 0U; i < s_tc956x_bar_count; i++) {
+        const struct aarch64_tc956x_bar_window *win = &s_tc956x_bar_windows[i];
+        if (win->valid && win->domain == domain &&
+            pcie_range_contains(win->cpu_pa, win->size, cpu_phys, length, NULL)) {
+            *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
+            return 0;
+        }
+    }
     if (r->kind == AARCH64_PCIE_CTRL_BCM2712 && s_rp1_plat && s_rp1_plat->valid) {
         uint64_t off = 0ULL;
         uint64_t table_pa = s_rp1_plat->endpoint.bar0_cpu + s_rp1_plat->bar0.table_offset;
@@ -406,6 +434,18 @@ static uint64_t aarch64_pci_prepared_bar_size(struct pci_bdf bdf, unsigned int i
         s_bochs_bar0_window.fn == bdf.fn &&
         s_bochs_bar0_window.raw_pci_addr == raw_pci_addr) {
         return s_bochs_bar0_window.bar_size;
+    }
+    for (uint32_t i = 0U; i < s_tc956x_bar_count; i++) {
+        const struct aarch64_tc956x_bar_window *win = &s_tc956x_bar_windows[i];
+        if (win->valid &&
+            win->domain == bdf.domain &&
+            win->bus == bdf.bus &&
+            win->slot == bdf.slot &&
+            win->fn == bdf.fn &&
+            (unsigned int)win->bar_idx == index &&
+            win->raw_pci_addr == raw_pci_addr) {
+            return win->size;
+        }
     }
     if (s_rp1_plat && s_rp1_plat->valid &&
         bdf.domain == s_rp1_domain &&
@@ -693,6 +733,173 @@ bool aarch64_pcie_xhci_bar0_ready(const struct pci_device *pdev)
     return true;
 }
 
+static __attribute__((noinline)) void
+pcie_prepare_tc956x_bars(const struct aarch64_pcie_root_desc *ready,
+                         const struct boot_pci_bars_info *bars,
+                         const struct aarch64_boot_mmio_ctx *mmio_ctx)
+{
+    if (!ready || !bars || !mmio_ctx || !s_pci_allowlist_active) {
+        return;
+    }
+#ifdef AARCH64_PCIE_HOST_TEST
+    if (msync((void *)(uintptr_t)(ARCH_PAGE_OFFSET + ready->reg_cpu_base),
+              4096U, MS_ASYNC) != 0) {
+        return;
+    }
+#endif
+
+    static const uint8_t target_bars[2] = { 0U, 4U };
+
+    for (uint32_t a = 0U; a < s_pci_allowlist_count; a++) {
+        const struct boot_pci_bdf *bdf = &s_pci_allowlist[a];
+        if (bdf->domain != ready->domain ||
+            bdf->bus < ready->bus_start || bdf->bus > ready->bus_end) {
+            continue;
+        }
+        uint32_t id = 0U;
+        if (aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                               0x00U, &id, NULL) != 0 ||
+            id == 0xFFFFFFFFU) {
+            continue;
+        }
+        if ((id & 0xFFFFU) != AARCH64_TC956X_VENDOR_ID ||
+            ((id >> 16) & 0xFFFFU) != AARCH64_TC956X_DEVICE_ID) {
+            /* Ensure upstream PCIe bridges on this domain have Bus Master
+             * Enable (BME) set so inbound DMA from TC956x can reach RAM. */
+            uint32_t hdr = 0U, cmd = 0U;
+            if (aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                   0x0CU, &hdr, NULL) == 0 &&
+                (((hdr >> 16) & 0x7FU) == 1U) &&
+                aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                   0x04U, &cmd, NULL) == 0 &&
+                (cmd & 0x0002U) != 0U && (cmd & 0x0004U) == 0U) {
+                (void)aarch64_pci_write32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                          0x04U, (cmd & 0xFFFFU) | 0x0004U, NULL);
+            }
+            continue;
+        }
+
+        for (uint32_t bi = 0U; bi < 2U; bi++) {
+            uint8_t bar_idx = target_bars[bi];
+            if (s_tc956x_bar_count >= AARCH64_PCIE_MAX_TC956X_BARS) {
+                log_warn("pcie: tc956x BAR window table full\n");
+                return;
+            }
+
+            uint16_t reg_off = (uint16_t)(0x10U + (uint16_t)bar_idx * 4U);
+            uint32_t bar_lo = 0U;
+            if (aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                   reg_off, &bar_lo, NULL) != 0 ||
+                (bar_lo & 0x1U) != 0U) {
+                continue;
+            }
+
+            uint64_t pci_addr = 0ULL;
+            uint8_t bar_type = (uint8_t)((bar_lo >> 1) & 0x3U);
+            if (bar_type == 0x2U) {
+                uint32_t bar_hi = 0U;
+                if (bar_idx >= 5U ||
+                    aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                       (uint16_t)(reg_off + 4U), &bar_hi, NULL) != 0) {
+                    continue;
+                }
+                pci_addr = ((uint64_t)bar_hi << 32) | (uint64_t)(bar_lo & ~0xFULL);
+            } else if (bar_type == 0x0U) {
+                pci_addr = (uint64_t)(bar_lo & ~0xFULL);
+            } else {
+                continue;
+            }
+            if (pci_addr == 0ULL) {
+                continue;
+            }
+
+            /* EDK2 PciBusDxe GetBarAttributes() may number 64-bit BARs
+             * sequentially (0, 1, 2) rather than by config-space BAR index
+             * (0, 2, 4), so match by BDF + decoded pci_addr. */
+            const struct boot_pci_bar_entry *be = NULL;
+            for (uint32_t j = 0U; j < bars->count; j++) {
+                if (bars->entries[j].domain == bdf->domain &&
+                    bars->entries[j].bus == bdf->bus &&
+                    bars->entries[j].slot == bdf->slot &&
+                    bars->entries[j].fn == bdf->fn &&
+                    bars->entries[j].pci_addr == pci_addr) {
+                    be = &bars->entries[j];
+                    break;
+                }
+            }
+            if (!be || be->size == 0ULL || be->size > AARCH64_TC956X_BAR_MAX_MAP) {
+                log_warn("pcie: tc956x %04x:%02x:%02x.%u BAR%u skip be=%d size=%lx\n",
+                         (unsigned int)bdf->domain, (unsigned int)bdf->bus,
+                         (unsigned int)bdf->slot, (unsigned int)bdf->fn,
+                         (unsigned int)bar_idx, be ? 1 : 0,
+                         be ? (unsigned long)be->size : 0UL);
+                continue;
+            }
+
+            uint8_t space = (pci_addr + be->size <= UINT64_C(0x100000000))
+                                ? PCI_SPACE_MMIO32
+                                : PCI_SPACE_MMIO64;
+
+            uint64_t cpu_pa = 0ULL;
+            int trc = aarch64_pci_translate_resource(ready->domain, space, pci_addr,
+                                                     be->size, &cpu_pa);
+            if (trc != 0) {
+                log_warn("pcie: tc956x %04x:%02x:%02x.%u BAR%u translate failed (%d) sp=%u pci=%lx sz=%lx\n",
+                         (unsigned int)bdf->domain, (unsigned int)bdf->bus,
+                         (unsigned int)bdf->slot, (unsigned int)bdf->fn,
+                         (unsigned int)bar_idx, trc, (unsigned int)space,
+                         (unsigned long)pci_addr, (unsigned long)be->size);
+                continue;
+            }
+
+            if (!pcie_map_device_window_2m(ready->domain,
+                                           (bar_idx == 0U) ? "TC956x-BAR0" : "TC956x-BAR4",
+                                           cpu_pa, be->size, mmio_ctx)) {
+                continue;
+            }
+
+            s_tc956x_bar_windows[s_tc956x_bar_count++] = (struct aarch64_tc956x_bar_window){
+                .valid = true,
+                .domain = bdf->domain,
+                .bus = bdf->bus,
+                .slot = bdf->slot,
+                .fn = bdf->fn,
+                .bar_idx = bar_idx,
+                .cpu_pa = cpu_pa,
+                .size = be->size,
+                .raw_pci_addr = pci_addr,
+            };
+        }
+    }
+}
+
+static bool aarch64_pcie_tc956x_bars_ready(const struct pci_device *pdev)
+{
+    if (!pdev || pdev->vendor != AARCH64_TC956X_VENDOR_ID ||
+        pdev->device != AARCH64_TC956X_DEVICE_ID) {
+        return false;
+    }
+    bool have_bar0 = false;
+    bool have_bar4 = false;
+    for (uint32_t i = 0U; i < s_tc956x_bar_count; i++) {
+        const struct aarch64_tc956x_bar_window *win = &s_tc956x_bar_windows[i];
+        if (!win->valid ||
+            win->domain != pdev->domain ||
+            win->bus != pdev->bus ||
+            win->slot != pdev->slot ||
+            win->fn != pdev->fn) {
+            continue;
+        }
+        if (win->bar_idx == 0U) {
+            have_bar0 = true;
+        } else if (win->bar_idx == 4U) {
+            have_bar4 = true;
+        }
+    }
+    /* PF0 needs BAR0 (TAMAP) + BAR4 (SFR); PF1 only needs BAR4 (or both if mapped). */
+    return (pdev->fn == 0U) ? (have_bar0 && have_bar4) : have_bar4;
+}
+
 int aarch64_pcie_prepare(const struct boot_context *ctx)
 {
     s_ready_root_count = 0U;
@@ -704,6 +911,10 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
     s_pci_allowlist_count = 0U;
     s_xhci_bar0_count = 0U;
     s_bochs_bar0_window = (struct aarch64_xhci_bar0_window){0};
+    s_tc956x_bar_count = 0U;
+    for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_TC956X_BARS; i++) {
+        s_tc956x_bar_windows[i] = (struct aarch64_tc956x_bar_window){0};
+    }
     for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_XHCI; i++) {
         s_xhci_bar0_windows[i] = (struct aarch64_xhci_bar0_window){0};
     }
@@ -723,6 +934,7 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
         return 0;
     }
 
+    const struct boot_pci_bars_info *pci_bars = NULL;
     if (ctx) {
         const struct boot_pci_allowlist_info *allowlist = NULL;
         const void *ext_base = ((ctx->flags & BOOT_CONTEXT_HAS_EXT) != 0U)
@@ -742,6 +954,11 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
             s_pci_allowlist_active = true;
             log_info("pcie: UEFI BDF allowlist active (%u device(s))\n",
                      (unsigned int)s_pci_allowlist_count);
+        }
+        int bars_rc = aarch64_pci_bars_get(ctx, ext_base, &pci_bars);
+        if (bars_rc != BOOT_EXT_OK) {
+            log_warn("pcie: invalid PCI bars boot_ext (rc=%d), ignoring\n", bars_rc);
+            pci_bars = NULL;
         }
     }
 
@@ -813,6 +1030,7 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
         s_pci_roots[s_ready_root_count].bus = ready->bus_start;
         s_ready_root_count++;
         pcie_prepare_xhci_bar0(ready, &mmio_ctx);
+        pcie_prepare_tc956x_bars(ready, pci_bars, &mmio_ctx);
         if (pcie_prepare_bochs_bar0(ready, &mmio_ctx) == DEVICE_UNSAFE) {
             kfree(ready);
             return DEVICE_UNSAFE;
@@ -882,7 +1100,8 @@ int arch_pci_msix_map(const struct pci_device *pdev, uint64_t table_phys, void *
 
 bool arch_pci_device_ready(const struct pci_device *pdev)
 {
-    return aarch64_pcie_xhci_bar0_ready(pdev);
+    return aarch64_pcie_xhci_bar0_ready(pdev) ||
+           aarch64_pcie_tc956x_bars_ready(pdev);
 }
 
 void arch_pci_msix_unmap(const struct pci_device *pdev, void *virt)
