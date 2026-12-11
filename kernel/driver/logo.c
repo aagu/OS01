@@ -62,6 +62,9 @@ static void logo_draw(const struct fb_write_view *view, const char *label)
     uint32_t xres = view->xres;
     uint32_t yres = view->yres;
 
+    /* Clear any prior firmware/bootloader framebuffer contents before drawing. */
+    fill_rect(view, 0, 0, (int)xres, (int)yres, BLACK);
+
     int scale = xres >= 800 ? 14 :
                 xres >= 480 ? 11 : 8;
     if (yres < 300)
