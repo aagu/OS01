@@ -46,6 +46,8 @@ struct aarch64_platform_info {
     uint32_t virtio_mmio_count;
     uint64_t mbox_base;    /* BCM2835/BCM2712 VideoCore mailbox MMIO base */
     uint64_t mbox_size;    /* BCM2835/BCM2712 VideoCore mailbox MMIO size */
+    uint64_t pl031_base;   /* ARM PrimeCell PL031 RTC MMIO base (optional) */
+    uint64_t pl031_size;   /* ARM PrimeCell PL031 RTC MMIO size */
     bool qemu_virt;        /* root compatible contains `linux,dummy-virt` */
 };
 
@@ -83,6 +85,8 @@ uint32_t dtb_virtio_mmio_count(void);
 const struct aarch64_virtio_mmio_slot *dtb_virtio_mmio_get(uint32_t i);
 uint64_t dtb_mbox_base(void);
 uint64_t dtb_mbox_size(void);
+uint64_t dtb_pl031_base(void);
+uint64_t dtb_pl031_size(void);
 bool dtb_is_qemu_virt(void);
 enum psci_conduit dtb_psci_conduit(void);
 /* Legacy accessor encoding: SMC=0, HVC=1, unavailable=UINT32_MAX. */

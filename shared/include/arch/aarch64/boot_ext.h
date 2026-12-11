@@ -16,6 +16,9 @@
 #define BOOT_EXT_A64_Q8B_USB       BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 2u)
 #define BOOT_EXT_A64_PCI_ALLOWLIST BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 3u)
 #define BOOT_EXT_A64_PCI_BARS      BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 4u)
+#define BOOT_EXT_A64_BOOT_TIME     BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 5u)
+
+#define BOOT_TIME_FLAG_HAS_CNTPCT  ((uint8_t)(1u << 0))
 
 #define BOOT_PCI_ALLOWLIST_MAX 64u
 #define BOOT_PCI_BARS_MAX      64u
@@ -91,9 +94,27 @@ struct boot_ext_pci_allowlist {
     struct boot_pci_allowlist_info info;
 };
 
+struct boot_time_info {
+    uint64_t cntpct;
+    uint16_t year;
+    uint8_t  month;
+    uint8_t  day;
+    uint8_t  hour;
+    uint8_t  minute;
+    uint8_t  second;
+    uint8_t  flags;
+    uint32_t nanosecond;
+    uint32_t reserved;
+};
+
 struct boot_ext_pci_bars {
     struct boot_ext_header hdr;
     struct boot_pci_bars_info info;
+};
+
+struct boot_ext_boot_time {
+    struct boot_ext_header hdr;
+    struct boot_time_info  info;
 };
 
 _Static_assert(sizeof(struct boot_rp1_pci_info) == 40u, "boot_rp1_pci_info size");
@@ -106,6 +127,8 @@ _Static_assert(sizeof(struct boot_ext_rp1_pci) == 56u, "boot_ext_rp1_pci size");
 _Static_assert(sizeof(struct boot_ext_q8b_usb) == 24u, "boot_ext_q8b_usb size");
 _Static_assert(sizeof(struct boot_ext_pci_allowlist) == 536u, "boot_ext_pci_allowlist size");
 _Static_assert(sizeof(struct boot_ext_pci_bars) == 2072u, "boot_ext_pci_bars size");
+_Static_assert(sizeof(struct boot_time_info) == 24u, "boot_time_info size");
+_Static_assert(sizeof(struct boot_ext_boot_time) == 40u, "boot_ext_boot_time size");
 
 static inline int aarch64_rp1_pci_handoff_get(
     const struct boot_context *ctx,
@@ -319,6 +342,52 @@ static inline int aarch64_pci_bars_get(
     return BOOT_EXT_OK;
 }
 
+static inline int aarch64_boot_time_get(
+    const struct boot_context *ctx,
+    const void *ext_base,
+    const struct boot_time_info **out)
+{
+    uint32_t count;
+    const struct boot_ext_header *hdr;
+    const struct boot_ext_boot_time *rec;
+
+    if (out)
+        *out = (const struct boot_time_info *)0;
+
+    if (!ctx || !boot_context_valid(ctx))
+        return BOOT_EXT_ERR_INVALID;
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
+        return BOOT_EXT_OK;
+    if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
+        return BOOT_EXT_ERR_INVALID;
+
+    count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_BOOT_TIME);
+    if (count == 0u)
+        return BOOT_EXT_OK;
+    if (count > 1u)
+        return BOOT_EXT_ERR_INVALID;
+
+    hdr = boot_ext_find(ext_base, ctx->ext.size, BOOT_EXT_A64_BOOT_TIME, 0u);
+    if (!hdr || hdr->rev != 1u ||
+        hdr->size != (uint32_t)sizeof(struct boot_ext_boot_time))
+        return BOOT_EXT_ERR_INVALID;
+
+    rec = (const struct boot_ext_boot_time *)(const void *)hdr;
+    if (rec->info.year < 1970u || rec->info.year > 9999u ||
+        rec->info.month < 1u || rec->info.month > 12u ||
+        rec->info.day < 1u || rec->info.day > 31u ||
+        rec->info.hour > 23u || rec->info.minute > 59u ||
+        rec->info.second > 59u ||
+        rec->info.nanosecond >= UINT32_C(1000000000) ||
+        (rec->info.flags & (uint8_t)~BOOT_TIME_FLAG_HAS_CNTPCT) != 0u ||
+        rec->info.reserved != 0u)
+        return BOOT_EXT_ERR_INVALID;
+
+    if (out)
+        *out = &rec->info;
+    return BOOT_EXT_OK;
+}
+
 static inline int aarch64_boot_ext_check_required_at(
     const struct boot_context *ctx,
     const void *ext_base)
@@ -328,6 +397,7 @@ static inline int aarch64_boot_ext_check_required_at(
     uint32_t q8b_count = 0u;
     uint32_t pci_al_count = 0u;
     uint32_t pci_bars_count = 0u;
+    uint32_t boot_time_count = 0u;
 
     if (!ctx || !boot_context_valid(ctx))
         return BOOT_EXT_ERR_INVALID;
@@ -361,6 +431,12 @@ static inline int aarch64_boot_ext_check_required_at(
             if (pci_bars_count > 1u ||
                 aarch64_pci_bars_get(ctx, ext_base,
                                      (const struct boot_pci_bars_info **)0) != BOOT_EXT_OK)
+                return BOOT_EXT_ERR_INVALID;
+        } else if (cur->type == BOOT_EXT_A64_BOOT_TIME) {
+            boot_time_count++;
+            if (boot_time_count > 1u ||
+                aarch64_boot_time_get(ctx, ext_base,
+                                      (const struct boot_time_info **)0) != BOOT_EXT_OK)
                 return BOOT_EXT_ERR_INVALID;
         } else if ((cur->flags & BOOT_EXT_FLAG_REQUIRED) != 0u) {
             return BOOT_EXT_ERR_UNSUPPORTED;

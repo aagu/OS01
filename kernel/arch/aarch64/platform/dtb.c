@@ -84,6 +84,8 @@ const struct aarch64_virtio_mmio_slot *dtb_virtio_mmio_get(uint32_t i)
 }
 uint64_t dtb_mbox_base(void) { return platform.mbox_base; }
 uint64_t dtb_mbox_size(void) { return platform.mbox_size; }
+uint64_t dtb_pl031_base(void) { return platform.pl031_base; }
+uint64_t dtb_pl031_size(void) { return platform.pl031_size; }
 bool dtb_is_qemu_virt(void) { return platform.qemu_virt; }
 enum psci_conduit dtb_psci_conduit(void) { return platform.topology.conduit; }
 uint32_t dtb_psci_method(void)

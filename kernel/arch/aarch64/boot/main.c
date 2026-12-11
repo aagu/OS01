@@ -19,6 +19,7 @@
 #include <arch/aarch64/page_table_selftest.h>
 #include <core/bootinfo.h>
 #include <arch/aarch64/boot_ext.h>
+#include <arch/aarch64/rtc.h>
 #include <log/log.h>      /* for log_err/log_info macros */
 #include <core/printk.h>  /* for serial_printk (selftest markers) */
 #include <arch/identity.h>            /* ARCH_NAME */
@@ -706,6 +707,7 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     (void)aarch64_thermal_prepare(bootctx);
     (void)aarch64_q8b_xhci_prepare(bootctx);
     (void)aarch64_rpi5_fb_prepare(bootctx);
+    aarch64_rtc_prepare(bootctx);
     if ((bootctx->flags & BOOT_CONTEXT_HAS_EARLY_MMIO) != 0u &&
         bootctx->early_mmio.reserved != 0u) {
         aarch64_shootdown_probe_set_scratch_pa(

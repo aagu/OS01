@@ -22,6 +22,7 @@
 #include <stdbool.h>
 #include <stdarg.h>
 #include <time/timekeeping.h>
+#include <arch/aarch64/rtc.h>
 #include <subsys/subsys.h>
 
 /* ── Host mocks for kernel/time/timekeeping.c dependencies ── */
@@ -134,9 +135,49 @@ static void suite_wall_clock_tracking(void)
               timekeeping_real_ns());
 }
 
+
+static void suite_epoch_to_datetime_roundtrip(void)
+{
+    TEST_SUITE("aarch64_rtc_epoch_to_datetime round-trip");
+
+    static const struct {
+        uint64_t epoch;
+        uint8_t  century, year, month, day, hour, minute, second;
+    } cases[] = {
+        { 0ULL,          19, 70,  1,  1,  0,  0,  0 }, /* Unix epoch */
+        { 951825600ULL,  20,  0,  2, 29, 12,  0,  0 }, /* 2000-02-29 leap day */
+        { 1700000000ULL, 20, 23, 11, 14, 22, 13, 20 }, /* 2023-11-14 */
+        { 1795531558ULL, 20, 26, 11, 24, 14, 45, 58 }, /* 2026-11-24 */
+        { 4107542399ULL, 21,  0,  2, 28, 23, 59, 59 }, /* 2100-02-28 23:59:59 */
+        { 4107542400ULL, 21,  0,  3,  1,  0,  0,  0 }, /* 2100-03-01 (non-leap) */
+        { 253402300799ULL, 99, 99, 12, 31, 23, 59, 59 }, /* 9999-12-31 23:59:59 */
+    };
+
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        datetime_t dt;
+        uint64_t back = 0;
+        assert_true(aarch64_rtc_epoch_to_datetime(cases[i].epoch, &dt));
+        assert_eq(cases[i].century, dt.century);
+        assert_eq(cases[i].year,    dt.year);
+        assert_eq(cases[i].month,   dt.month);
+        assert_eq(cases[i].day,     dt.day);
+        assert_eq(cases[i].hour,    dt.hour);
+        assert_eq(cases[i].minute,  dt.minute);
+        assert_eq(cases[i].second,  dt.second);
+        assert_true(timekeeping_datetime_to_epoch(&dt, &back));
+        assert_eq(cases[i].epoch, back);
+    }
+
+    /* Overflow past 9999-12-31 23:59:59 and NULL pointer rejected */
+    datetime_t dt;
+    assert_true(!aarch64_rtc_epoch_to_datetime(253402300800ULL, &dt));
+    assert_true(!aarch64_rtc_epoch_to_datetime(0ULL, NULL));
+}
+
 int main(void)
 {
     suite_datetime_to_epoch();
+    suite_epoch_to_datetime_roundtrip();
     suite_wall_clock_tracking();
     printf("\n%s: %d total, %d passed, %d failed\n", "test_timekeeping",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

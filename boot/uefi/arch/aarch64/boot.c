@@ -1069,6 +1069,44 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
     return capture_entropy(ctx);
 }
 
+static void capture_boot_time(struct boot_context *ctx)
+{
+    efi_time_t t;
+    uint64_t cntpct = 0u;
+    struct boot_time_info bt;
+
+    if (!ctx || !RT || !RT->GetTime)
+        return;
+    memset(&t, 0, sizeof(t));
+    if (EFI_ERROR(RT->GetTime(&t, NULL)))
+        return;
+    __asm__ __volatile__("isb\n\tmrs %0, cntpct_el0" : "=r"(cntpct));
+
+    if (t.Year < 1970u || t.Year > 9999u ||
+        t.Month < 1u || t.Month > 12u ||
+        t.Day < 1u || t.Day > 31u ||
+        t.Hour > 23u || t.Minute > 59u || t.Second > 59u ||
+        t.Nanosecond >= UINT32_C(1000000000))
+        return;
+
+    memset(&bt, 0, sizeof(bt));
+    bt.cntpct = cntpct;
+    bt.year = t.Year;
+    bt.month = t.Month;
+    bt.day = t.Day;
+    bt.hour = t.Hour;
+    bt.minute = t.Minute;
+    bt.second = t.Second;
+    bt.flags = BOOT_TIME_FLAG_HAS_CNTPCT;
+    bt.nanosecond = t.Nanosecond;
+    bt.reserved = 0u;
+
+    if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_BOOT_TIME, 1u, 0u,
+                                &bt, sizeof(bt)) != BOOT_EXT_OK) {
+        uefi_puts("UEFI-A64: warn: failed to append boot time boot_ext\r\n");
+    }
+}
+
 efi_status_t arch_fill_firmware(struct boot_context *ctx,
                                 const struct uefi_boot_config *config,
                                 const struct uefi_boot_devpath_view *devpath)
@@ -1082,8 +1120,12 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
     enum aarch64_fdt_scan_result scan_rc;
     EFI_STATUS status;
 
-    if (config && config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B)
-        return fill_dragon_q8b_acpi(ctx, devpath);
+    if (config && config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B) {
+        status = fill_dragon_q8b_acpi(ctx, devpath);
+        if (!EFI_ERROR(status))
+            capture_boot_time(ctx);
+        return status;
+    }
 
     status = load_and_copy_fdt(config, &fdt_phys, &fdt_pages, &fdt_size);
     if (EFI_ERROR(status))
@@ -1137,6 +1179,7 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
         }
     }
 
+    capture_boot_time(ctx);
     status = capture_entropy(ctx);
     return status;
 }
