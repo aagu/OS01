@@ -5,6 +5,11 @@
 
 ## 2026-12-11
 
+- refactor(pci,udm): **ABS-D4 闭环——收敛 UDM `pci_bus_type` 与旧 `pci_core` 双轨注册桥接层**：
+  - **统一 UDM 匹配与绑定**：`kernel/device/core.c` 的 `bus_bind_device()` / `bus_bind_all()` 支持 `bus->match()` 返回正整数优先级分值（最高分胜出、同分 >= 2 冲突置 `DEV_FAILED` + `-EEXIST`、无匹配或 `-ENODEV` 置 `DEV_UNBOUND`）并跨设备传播 `DEVICE_UNSAFE`。`kernel/bus/pci/bus.c` 为 `s_pci_bus_type` 实现 `pci_bus_match`（精确 vendor+device 计 `2` 分、class 通配计 `1` 分、`enum_error` 返回 `0`）、`pci_bus_probe`、`pci_bus_remove`、`pci_bus_shutdown`，并将 `.bind_all` 置 `NULL`，由 `bus_bind_all()` 统一调度。
+  - **消除旧驱动链表与双所有权**：删除 `kernel/bus/pci/core.c` 的 `s_pci_drivers_head` 与 `pci_bind_all()` 内 70 行重复绑定循环；`pci_register_driver()` 直接经 `driver_register()` 注册到 UDM（保留 `.pci_drivers` 段与 `PCI_DRIVER_DECLARE()` 兼容），`pci_bind_all()` 薄委托至 `bus_bind_all(pci_bus_type_get())`；`pci_bus_register_discovered_devices()` 去掉 `device_register()` 后的冗余 `(void)device_get(&pdev->dev)`，维持单引用所有权（`device_refcount(&pdev->dev) == 1`）。
+  - **宿主单测与门禁**：`hosttests/cases/test_udm_buses.c` 新增 `test_pci_unified_udm_binding_and_ownership()`，验证 `pbus->bind_all == NULL`、精确优先于 class 匹配、单引用计数及 `device_unbind_driver()` / `pci_core_reset_for_test()` 清理；9 项宿主单测（`test_pci_driver_model`、`test_udm_core`、`test_udm_buses`、`test_udm_class_inspect`、`test_udm_hotplug_pm`、`test_device_boot`、`test_net_lwip`、`test_pci_devfs`、`test_pci_extended_config`）9/9 通过；`driver-model-boundary` 等 11 项静态审计通过；双架构 `image` 构建通过；x86_64 `SUITE=driver-model`（31/31）与 `SUITE=boot-services`（2/2）通过；aarch64 `MODE=systest`（`total=149 passed=148 failed=0 skipped=1`）与 `test-aarch64-pcie` 的 `ecam-virt`/`usb-devfs`/`bochs-virt`/`no-ecam` 通过（`ahci-virt` 超时为既有 Parked 问题）。
+
 - refactor(fb,thermal): **ABS-D3 闭环——帧缓冲写入视图归位 `kernel/driver/fb_state.c`，共享 thermal 缓存 TU 归位 `kernel/driver/thermal.c`**（设计 `superpowers/specs/2026-12-10-abs-d3-fb-write-thermal-design.md`）：
   - **删除伪通用单实现弱门面**：`kernel/driver/arch_fb_write.c`（`arch_fb_write_begin/end` 与 `fb_copy_rgb32` 三个 weak 桩）、`kernel/include/arch/fb_write.h`、`kernel/arch/x86_64/platform/fb_write.c` 全部移除；`fb_write_begin/end` 由中立 `kernel/driver/fb_state.c` 统一托管，无 display coordinator 时自然退化为直接读写。
   - **双架构强实现**：新增 `kernel/arch/aarch64/driver/fb_copy.c`，与 `kernel/arch/x86_64/driver/fb_copy.c` 各自提供强 `fb_copy_rgb32`；最终 ELF 中两架构各只出现一次且类型为 `T`。

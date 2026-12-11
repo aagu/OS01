@@ -78,7 +78,7 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 
 在 UDM-1 核心底座上，四类主干总线全部统一为 `struct bus_type` 并接入 `device_boot_init()` 协调器，`kernel/device/boot.c` 不再包含任何单总线硬编码：
 
-* **PCI 总线（`kernel/bus/pci/bus.c`）**：接管 `pci_bus_type_get()` / `pci_bus_init()`，桥接 `.pci_drivers` 段、BDF 观测夹具、`pci_enumerate()` 与 `pci_bind_all()`，并将有效 BAR（PIO / MMIO32 / MMIO64）镜像至每个 `pci_device->dev.resources[]`。
+* **PCI 总线（`kernel/bus/pci/bus.c`）**：接管 `pci_bus_type_get()` / `pci_bus_init()`，实现标准 `match`/`probe`/`remove`/`shutdown` 回调（`.bind_all = NULL`，由 `device/core.c` 的 `bus_bind_all()` 统一按 `exact(2) > class(1)` 优先级绑定）；`pci_register_driver()` / `pci_bind_all()` 作为薄 UDM 委托保留 `.pci_drivers` 段与 `PCI_DRIVER_DECLARE` 兼容，设备以单引用所有权（无额外 `device_get()`）注册至 UDM 并将有效 BAR（PIO / MMIO32 / MMIO64）镜像至 `pci_device->dev.resources[]`。
 * **Platform 总线（`kernel/include/bus/platform/platform.h` + `kernel/bus/platform/core.c`）**：支持 DTB `compatible` 表与 ACPI `_HID` 表双匹配、`PLATFORM_DEV_F_FW_CONFIGURED` / `PLATFORM_DEV_F_DMA_COHERENT` 标志与标准 `probe`/`remove` 生命周期。
 * **USB 总线（`kernel/include/bus/usb/usb.h` + `kernel/bus/usb/core.c`）**：抽象 `struct usb_interface_device` 与 `struct usb_driver`，支持 VID/PID 精确匹配及 `USB_ID_ANY_*` 通配符下的 Interface Class / SubClass / Protocol 匹配与 `disconnect()` 回调。
 * **VirtIO 总线（`kernel/include/bus/virtio/virtio.h` + `kernel/bus/virtio/core.c`）**：通过 `struct virtio_transport_ops`（特性协商、状态读写、复位、配置空间读写、队列通知）彻底解耦 MMIO 与 PCI 传输层，同一 `virtio_driver` 可跨传输层直接复用。

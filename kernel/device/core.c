@@ -739,7 +739,7 @@ int device_bind_driver(struct device *dev, const struct device_driver *drv)
     }
 
     dev->driver = NULL;
-    dev->state = DEV_FAILED;
+    dev->state = (rc == -ENODEV) ? DEV_UNBOUND : DEV_FAILED;
     dev->last_error = rc;
     return rc;
 }
@@ -779,25 +779,32 @@ int bus_bind_device(struct device *dev)
 
     struct bus_type *bus = dev->bus;
     const struct device_driver *matched_drv = NULL;
-    unsigned int match_count = 0;
+    int best_score = 0;
+    bool conflict = false;
     for (unsigned int d = 0; d < s_driver_count; d++) {
         const struct device_driver *drv = s_drivers[d];
         if (!drv || drv->bus != bus) {
             continue;
         }
-        if (bus->match && !bus->match(dev, drv)) {
+        int score = bus->match ? bus->match(dev, drv) : 1;
+        if (score <= 0) {
             continue;
         }
-        matched_drv = drv;
-        match_count++;
+        if (score > best_score) {
+            best_score = score;
+            matched_drv = drv;
+            conflict = false;
+        } else if (score == best_score) {
+            conflict = true;
+        }
     }
 
-    if (match_count == 0) {
+    if (best_score == 0) {
         dev->state = DEV_UNBOUND;
         spin_unlock_irqrestore(&s_registry_lock, flags);
         return -ENODEV;
     }
-    if (match_count > 1) {
+    if (conflict) {
         dev->state = DEV_FAILED;
         dev->last_error = -EEXIST;
         spin_unlock_irqrestore(&s_registry_lock, flags);
@@ -843,6 +850,8 @@ int bus_bind_all(struct bus_type *bus)
         return bus->bind_all(bus);
     }
 
+    int fatal_result = 0;
+
     for (unsigned int i = 0; i < s_device_count; i++) {
         struct device *dev = s_devices[i];
         if (!dev || dev->bus != bus) {
@@ -852,30 +861,46 @@ int bus_bind_all(struct bus_type *bus)
             continue;
         }
 
-        bool matched = false;
+        const struct device_driver *best_drv = NULL;
+        int best_score = 0;
+        bool conflict = false;
         for (unsigned int d = 0; d < s_driver_count; d++) {
             const struct device_driver *drv = s_drivers[d];
             if (!drv || drv->bus != bus) {
                 continue;
             }
-            if (bus->match && !bus->match(dev, drv)) {
+            int score = bus->match ? bus->match(dev, drv) : 1;
+            if (score <= 0) {
                 continue;
             }
-            matched = true;
-            int rc = device_bind_driver(dev, drv);
-            if (rc == DEVICE_UNSAFE) {
-                return DEVICE_UNSAFE;
-            }
-            if (rc == 0) {
-                break;
+            if (score > best_score) {
+                best_score = score;
+                best_drv = drv;
+                conflict = false;
+            } else if (score == best_score) {
+                conflict = true;
             }
         }
-        if (!matched) {
+
+        if (best_score == 0) {
             dev->state = DEV_UNBOUND;
+            dev->driver = NULL;
+            continue;
+        }
+        if (conflict) {
+            dev->state = DEV_FAILED;
+            dev->last_error = -EEXIST;
+            dev->driver = NULL;
+            continue;
+        }
+
+        int rc = device_bind_driver(dev, best_drv);
+        if (rc == DEVICE_UNSAFE) {
+            fatal_result = DEVICE_UNSAFE;
         }
     }
 
-    return 0;
+    return fatal_result;
 }
 
 void bus_tally_generic(struct bus_type *bus,

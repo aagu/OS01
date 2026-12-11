@@ -576,6 +576,108 @@ static void test_xhci_controller_udm_parent_attribution(void)
     assert_true(ctrl.udm_parent == &pdev.dev);
 }
 
+static int s_d4_class_probes = 0;
+static int s_d4_exact_probes = 0;
+static int s_d4_exact_removes = 0;
+
+static int d4_class_probe(struct pci_device *pdev, const struct pci_device_id *id)
+{
+    (void)pdev; (void)id;
+    s_d4_class_probes++;
+    return 0;
+}
+
+static int d4_exact_probe(struct pci_device *pdev, const struct pci_device_id *id)
+{
+    (void)pdev; (void)id;
+    s_d4_exact_probes++;
+    return 0;
+}
+
+static void d4_exact_remove(struct pci_device *pdev)
+{
+    (void)pdev;
+    s_d4_exact_removes++;
+}
+
+static const struct pci_device_id s_d4_class_ids[] = {
+    { PCI_ID_ANY, PCI_ID_ANY, PCI_ID_ANY, PCI_ID_ANY, 0x020000U, 0xFFFF00U },
+};
+
+static const struct pci_device_id s_d4_exact_ids[] = {
+    { 0x8086U, 0x1000U, PCI_ID_ANY, PCI_ID_ANY, 0U, 0U },
+};
+
+static const struct pci_driver s_d4_class_drv = {
+    .name = "d4_class",
+    .id_table = s_d4_class_ids,
+    .id_count = 1,
+    .probe = d4_class_probe,
+};
+
+static const struct pci_driver s_d4_exact_drv = {
+    .name = "d4_exact",
+    .id_table = s_d4_exact_ids,
+    .id_count = 1,
+    .probe = d4_exact_probe,
+    .remove = d4_exact_remove,
+};
+
+static void test_pci_unified_udm_binding_and_ownership(void)
+{
+    device_boot_reset_for_test();
+    pci_core_reset_for_test();
+    s_d4_class_probes = 0;
+    s_d4_exact_probes = 0;
+    s_d4_exact_removes = 0;
+
+    s_cap_roots[0].domain = 0;
+    s_cap_roots[0].bus = 0;
+    static const struct pci_backend single_root_backend = {
+        .roots = s_cap_roots,
+        .root_count = 1,
+        .read32 = cap_pci_read32,
+        .write32 = cap_pci_write32,
+        .can_size_bar = cap_pci_can_size_bar,
+    };
+    s_test_pci_backend_override = &single_root_backend;
+
+    struct bus_type *pbus = pci_bus_type_get();
+    assert_true(pbus != NULL);
+    assert_true(pbus->bind_all == NULL);
+    assert_true(pbus->match != NULL);
+    assert_true(pbus->probe != NULL);
+    assert_true(pbus->remove != NULL);
+
+    assert_eq(0, pci_register_driver(&s_d4_class_drv));
+    assert_eq(0, pci_register_driver(&s_d4_exact_drv));
+    assert_eq(2u, driver_count_for_bus(pbus));
+
+    assert_eq(0, pci_enumerate());
+    assert_eq(0, bus_bind_all(pbus));
+    assert_eq(0, s_d4_class_probes);
+    assert_eq(32, s_d4_exact_probes);
+
+    struct pci_device *pdev0 = pci_device_get(0);
+    assert_true(pdev0 != NULL);
+    assert_eq(1u, device_refcount(&pdev0->dev));
+    assert_eq(DEV_BOUND, pdev0->dev.state);
+    assert_true(pdev0->dev.driver != NULL);
+    assert_eq(0, strcmp(pdev0->dev.driver->name, "d4_exact"));
+    assert_eq(0, strcmp(pci_device_driver_name(pdev0), "d4_exact"));
+
+    device_unbind_driver(&pdev0->dev);
+    assert_eq(1, s_d4_exact_removes);
+    assert_eq(DEV_UNBOUND, pdev0->dev.state);
+    assert_true(pdev0->dev.driver == NULL);
+    assert_true(pdev0->driver == NULL);
+
+    pci_core_reset_for_test();
+    assert_eq(0u, driver_count_for_bus(pbus));
+    assert_eq(0u, device_count());
+    s_test_pci_backend_override = NULL;
+}
+
 int main(void)
 {
     TEST_SUITE("UDM-2 Multi-Bus Integration (PCI / Platform / USB / VirtIO)");
@@ -584,5 +686,6 @@ int main(void)
     test_virtio_unified_transport_and_multibus_boot();
     test_pci_udm_registration_and_capacity();
     test_xhci_controller_udm_parent_attribution();
+    test_pci_unified_udm_binding_and_ownership();
     TEST_RESULTS();
 }

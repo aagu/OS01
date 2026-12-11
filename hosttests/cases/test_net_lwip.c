@@ -151,8 +151,6 @@ static const struct net_device_ops fake_ops = {
 /* Stubs for kernel functions referenced by linked production code. */
 void *kmalloc(size_t sz) { return malloc(sz); }
 size_t kfree(void *ptr) { free(ptr); return 0; }
-static uint64_t s_next_device_id = 1;
-uint64_t device_alloc_id(void) { return s_next_device_id++; }
 
 /* ── Test 1: No NIC and failed adapters ────────────────────────── */
 TEST_FUNC(test_no_nic_and_failed_adapters)

@@ -91,6 +91,7 @@ int pci_probe_bar_size(const struct pci_backend *backend, struct pci_bdf bdf,
                        unsigned int index, enum pci_bar_kind kind,
                        uint64_t *size, enum pci_error_scope *scope);
 unsigned int pci_udm_omitted_count(void);
+void pci_bus_register_discovered_devices(void);
 const char *pci_device_driver_name(const struct pci_device *pdev);
 const struct pci_device_id *pci_match_id(const struct pci_driver *drv, const struct pci_device *pdev);
 int pci_bar_window(const struct pci_device *pdev, unsigned int index, enum pci_bar_kind required,
@@ -113,6 +114,7 @@ int pci_interrupts_disable(struct pci_device *pdev);
 
 #ifdef OS01_HOST_TEST
 void pci_core_reset_for_test(void);
+void pci_bus_reset_for_test(void);
 #endif
 
 #endif /* _BUS_PCI_PCI_H */

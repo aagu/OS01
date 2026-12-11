@@ -1,9 +1,9 @@
-/* kernel/bus/pci/bus.c — PCI bus_type integration for UDM-2
+/* kernel/bus/pci/bus.c — PCI bus_type integration for UDM
  *
  * Owns pci_bus_type so kernel/device/boot.c stays completely bus-agnostic.
- * Bridges the existing ARCH-9 .pci_drivers linker section, BDF observation
- * fixture, pci_enumerate(), and pci_bind_all() onto struct bus_type, and
- * mirrors valid PCI BARs into each pci_device's UDM-1 resource table.
+ * Consumes the unified device/core.c registries directly via standard
+ * match / probe / remove / shutdown callbacks and bus_bind_all(), while
+ * preserving the .pci_drivers linker section and PCI_DRIVER_DECLARE().
  */
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
@@ -31,10 +31,25 @@ const struct pci_driver **g_test_pci_drivers_end = NULL;
 static unsigned int s_pci_udm_registered = 0;
 static unsigned int s_pci_udm_omitted = 0;
 
+static inline struct pci_device *to_pci_device(struct device *dev)
+{
+    if (!dev)
+        return NULL;
+    return (struct pci_device *)((char *)dev - offsetof(struct pci_device, dev));
+}
+
 unsigned int pci_udm_omitted_count(void)
 {
     return s_pci_udm_omitted;
 }
+
+#ifdef OS01_HOST_TEST
+void pci_bus_reset_for_test(void)
+{
+    s_pci_udm_registered = 0;
+    s_pci_udm_omitted = 0;
+}
+#endif
 
 /* Mirror valid, sized PCI BAR windows into the UDM-1 resource table. */
 static void pci_populate_udm_resources(struct bus_type *bus, struct pci_device *pdev)
@@ -70,8 +85,37 @@ static void pci_populate_udm_resources(struct bus_type *bus, struct pci_device *
     }
 }
 
+void pci_bus_register_discovered_devices(void)
+{
+    struct bus_type *bus = pci_bus_type_get();
+    unsigned dev_count = pci_device_count();
+
+    for (unsigned i = 0; i < dev_count; i++) {
+        struct pci_device *pdev = pci_device_get(i);
+        if (!pdev || pdev->dev.registered)
+            continue;
+
+        pci_populate_udm_resources(bus, pdev);
+        if (s_pci_udm_registered < PCI_UDM_MAX_DEVICES) {
+            int reg_rc = device_register(&pdev->dev);
+            if (reg_rc == 0) {
+                s_pci_udm_registered++;
+            } else if (reg_rc == -ENOMEM) {
+                s_pci_udm_omitted++;
+            }
+        } else {
+            s_pci_udm_omitted++;
+        }
+    }
+}
+
+#ifdef OS01_PCI_MSI_SELFTEST
+extern void pci_msi_selftest_run(void);
+#endif
+
 static int pci_bus_enumerate(struct bus_type *bus)
 {
+    (void)bus;
     if (PCI_BUS_DRIVERS_START && PCI_BUS_DRIVERS_END) {
         unsigned n = (unsigned)(PCI_BUS_DRIVERS_END - PCI_BUS_DRIVERS_START);
         arch9_fault_on_pci_enumerate_begin(n);
@@ -94,43 +138,71 @@ static int pci_bus_enumerate(struct bus_type *bus)
         struct pci_device *pdev = pci_device_get(i);
         if (!pdev)
             continue;
-        if (pdev->dev.registered)
-            continue;
-
-        pci_populate_udm_resources(bus, pdev);
-        if (s_pci_udm_registered < PCI_UDM_MAX_DEVICES) {
-            int reg_rc = device_register(&pdev->dev);
-            if (reg_rc == 0) {
-                /* PCI layer retains independent ownership alongside UDM registry */
-                (void)device_get(&pdev->dev);
-                s_pci_udm_registered++;
-            } else if (reg_rc == -ENOMEM) {
-                s_pci_udm_omitted++;
-            }
-        } else {
-            s_pci_udm_omitted++;
-        }
-
         uint16_t bdf_key = arch9_obs_bdf_encode(pdev->bus, pdev->slot, pdev->fn);
         arch9_fault_register_bdf(bdf_key,
                                  (uint16_t)pdev->vendor,
                                  (uint16_t)pdev->device);
     }
 
-    return 0;
-}
-
-#ifdef OS01_PCI_MSI_SELFTEST
-extern void pci_msi_selftest_run(void);
-#endif
-
-static int pci_bus_bind_all_cb(struct bus_type *bus)
-{
-    (void)bus;
 #ifdef OS01_PCI_MSI_SELFTEST
     pci_msi_selftest_run();
 #endif
-    return pci_bind_all();
+
+    return 0;
+}
+
+static int pci_bus_match(struct device *dev, const struct device_driver *drv)
+{
+    struct pci_device *pdev = to_pci_device(dev);
+    const struct pci_driver *pdrv = drv ? (const struct pci_driver *)drv->bus_priv : NULL;
+    if (!pdev || !pdrv || pdev->enum_error)
+        return 0;
+
+    const struct pci_device_id *id = pci_match_id(pdrv, pdev);
+    if (!id)
+        return 0;
+
+    /* Exact vendor+device match (score 2) outranks class-only match (score 1). */
+    return (id->vendor != PCI_ID_ANY && id->device != PCI_ID_ANY) ? 2 : 1;
+}
+
+static int pci_bus_probe(struct device *dev, const struct device_driver *drv)
+{
+    struct pci_device *pdev = to_pci_device(dev);
+    const struct pci_driver *pdrv = drv ? (const struct pci_driver *)drv->bus_priv : NULL;
+    if (!pdev || !pdrv || pdev->enum_error)
+        return -EINVAL;
+
+    const struct pci_device_id *id = pci_match_id(pdrv, pdev);
+    if (!id)
+        return -ENODEV;
+
+    int rc = pdrv->probe ? pdrv->probe(pdev, id) : -ENODEV;
+    if (rc == 0) {
+        pdev->driver = pdrv;
+    } else {
+        pdev->driver = NULL;
+    }
+    return rc;
+}
+
+static void pci_bus_remove(struct device *dev)
+{
+    struct pci_device *pdev = to_pci_device(dev);
+    if (!pdev)
+        return;
+    if (pdev->driver && pdev->driver->remove)
+        pdev->driver->remove(pdev);
+    pdev->driver = NULL;
+}
+
+static void pci_bus_shutdown(struct device *dev)
+{
+    struct pci_device *pdev = to_pci_device(dev);
+    if (!pdev)
+        return;
+    if (pdev->driver && pdev->driver->shutdown)
+        pdev->driver->shutdown(pdev);
 }
 
 static void pci_bus_tally(struct bus_type *bus,
@@ -140,24 +212,10 @@ static void pci_bus_tally(struct bus_type *bus,
                           unsigned int *unbound,
                           unsigned int *skipped_absent_drivers)
 {
-    (void)bus;
-    unsigned dev_count = pci_device_count();
-    if (total)
-        *total += dev_count;
-    for (unsigned i = 0; i < dev_count; i++) {
-        struct pci_device *pdev = pci_device_get(i);
-        if (!pdev)
-            continue;
-        if (pdev->dev.state == DEV_BOUND) {
-            if (bound) (*bound)++;
-        } else if (pdev->dev.state == DEV_FAILED) {
-            if (failed) (*failed)++;
-        } else if (pdev->dev.state == DEV_UNBOUND) {
-            if (unbound) (*unbound)++;
-        }
-    }
+    bus_tally_generic(bus, total, bound, failed, unbound, skipped_absent_drivers);
 
     if (PCI_BUS_DRIVERS_START && PCI_BUS_DRIVERS_END) {
+        unsigned dev_count = pci_device_count();
         for (const struct pci_driver **p = PCI_BUS_DRIVERS_START;
              p < PCI_BUS_DRIVERS_END; p++) {
             const struct pci_driver *drv = *p;
@@ -171,30 +229,20 @@ static void pci_bus_tally(struct bus_type *bus,
                     candidates++;
             }
             if (candidates == 0) {
-                if (skipped_absent_drivers) (*skipped_absent_drivers)++;
                 debug_block("device-boot: driver '%s' SKIPPED_ABSENT\n", drv->name);
             }
         }
     }
 }
 
-static void pci_bus_shutdown(struct device *dev)
-{
-    if (!dev)
-        return;
-    struct pci_device *pdev = (struct pci_device *)((char *)dev - offsetof(struct pci_device, dev));
-    if (pdev->driver && pdev->driver->shutdown)
-        pdev->driver->shutdown(pdev);
-}
-
 static struct bus_type s_pci_bus_type = {
     .name          = "pci",
     .enumerate     = pci_bus_enumerate,
-    .match         = NULL,
-    .probe         = NULL,
-    .remove        = NULL,
+    .match         = pci_bus_match,
+    .probe         = pci_bus_probe,
+    .remove        = pci_bus_remove,
     .shutdown      = pci_bus_shutdown,
-    .bind_all      = pci_bus_bind_all_cb,
+    .bind_all      = NULL,
     .tally_summary = pci_bus_tally,
 };
 

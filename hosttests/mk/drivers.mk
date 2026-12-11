@@ -248,6 +248,7 @@ $(TEST_BLD)/test_pci_driver_model.o: $(TEST_CASES)/test_pci_driver_model.c
 
 $(TEST_BLD)/test_pci_driver_model.elf: $(TEST_BLD)/test_pci_driver_model.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -263,6 +264,7 @@ test-pci: $(TEST_BLD)/test_pci_driver_model.elf
 LINK_CFLAGS_pci-extended-config = $(PCI_HOST_CFLAGS)
 LINK_GROUP_pci-extended-config := \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -281,6 +283,7 @@ $(TEST_BLD)/pci_msi_production.o: $(TESTS_DIR)/kernel/bus/pci/msi.c
 LINK_CFLAGS_pci-msi-core = $(PCI_HOST_CFLAGS)
 LINK_GROUP_pci-msi-core := \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -310,6 +313,7 @@ $(TEST_BLD)/test_pci_backend_irq.o: $(TEST_CASES)/test_pci_backend_irq.c
 
 $(TEST_BLD)/test_pci_backend_irq.elf: $(TEST_BLD)/test_pci_backend_irq.o \
     $(TEST_BLD)/x86_pci_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -347,6 +351,7 @@ $(TEST_BLD)/test_ahci_lifecycle.elf: $(TEST_BLD)/test_ahci_lifecycle.o \
     $(TEST_BLD)/bcache_wait.o \
     $(TEST_BLD)/arch6_bcache_runtime.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -425,6 +430,7 @@ $(TEST_BLD)/test_xhci_init.elf: $(TEST_BLD)/test_xhci_init.o \
     $(TEST_BLD)/xhci_hub_production.o \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -447,6 +453,7 @@ $(TEST_BLD)/test_xhci_phase2.elf: $(TEST_BLD)/test_xhci_phase2.o \
     $(TEST_BLD)/xhci_hub_production.o \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -474,6 +481,7 @@ $(TEST_BLD)/test_xhci_phase3.elf: $(TEST_BLD)/test_xhci_phase3.o \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/xhci_msc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -509,6 +517,7 @@ $(TEST_BLD)/test_usb_devfs.elf: $(TEST_BLD)/test_usb_devfs.o \
     $(TEST_BLD)/xhci_hub_production.o \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -592,6 +601,7 @@ LINK_GROUP_xhci-hid-desc := \
     $(TEST_BLD)/xhci_hub_production.o \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -611,6 +621,7 @@ LINK_GROUP_xhci-intr-in := \
     $(TEST_BLD)/xhci_hub_production.o \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -640,6 +651,7 @@ LINK_GROUP_xhci-hid-service := \
     $(TEST_BLD)/device_pm_production.o \
     $(TEST_BLD)/usb_bus_production.o \
     $(TEST_BLD)/platform_bus_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
@@ -679,6 +691,7 @@ LINK_GROUP_xhci-dma := \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/xhci_msc_production.o \
     $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \

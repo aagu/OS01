@@ -10,11 +10,12 @@
 static struct pci_device *s_pci_devices_head = NULL;
 static unsigned int s_pci_device_count = 0;
 
-struct pci_driver_entry {
-    const struct pci_driver *driver;
-    struct pci_driver_entry *next;
+struct pci_driver_udm {
+    struct device_driver udm;
+    const struct pci_driver *pci;
+    struct pci_driver_udm *next;
 };
-static struct pci_driver_entry *s_pci_drivers_head = NULL;
+static struct pci_driver_udm *s_pci_driver_wrappers = NULL;
 static bool s_pci_enumerated = false;
 
 #define MAX_DOMAINS 16
@@ -502,6 +503,11 @@ int pci_enumerate(void)
         return BUS_UNAVAILABLE;
     }
 
+    int bus_rc = pci_bus_init();
+    if (bus_rc != 0 && bus_rc != -EEXIST) {
+        return bus_rc;
+    }
+
     if (!backend->roots || backend->root_count == 0) {
         s_pci_enumerated = true;
         return 0;
@@ -522,37 +528,52 @@ int pci_enumerate(void)
         }
     }
 
+    pci_bus_register_discovered_devices();
     s_pci_enumerated = true;
     return 0;
 }
 
 int pci_register_driver(const struct pci_driver *driver)
 {
-    if (!driver || !driver->name) {
+    if (!driver || !driver->name || driver->name[0] == '\0') {
         return -EINVAL;
     }
 
-    for (struct pci_driver_entry *e = s_pci_drivers_head; e; e = e->next) {
-        if (strcmp(e->driver->name, driver->name) == 0) {
+    int bus_rc = pci_bus_init();
+    if (bus_rc != 0 && bus_rc != -EEXIST) {
+        return bus_rc;
+    }
+
+    for (struct pci_driver_udm *w = s_pci_driver_wrappers; w; w = w->next) {
+        if (strcmp(w->pci->name, driver->name) == 0) {
             return -EEXIST;
         }
     }
 
-    struct pci_driver_entry *entry = (struct pci_driver_entry *)kmalloc(sizeof(struct pci_driver_entry));
-    if (!entry) {
+    struct pci_driver_udm *node = (struct pci_driver_udm *)kmalloc(sizeof(struct pci_driver_udm));
+    if (!node) {
         return -ENOMEM;
     }
-    entry->driver = driver;
-    entry->next = NULL;
+    memset(node, 0, sizeof(*node));
+    node->pci = driver;
+    node->udm.name = driver->name;
+    node->udm.bus = pci_bus_type_get();
+    node->udm.bus_priv = (void *)driver;
 
-    if (!s_pci_drivers_head) {
-        s_pci_drivers_head = entry;
+    int rc = driver_register(&node->udm);
+    if (rc != 0) {
+        kfree(node);
+        return rc;
+    }
+
+    if (!s_pci_driver_wrappers) {
+        s_pci_driver_wrappers = node;
     } else {
-        struct pci_driver_entry *tail = s_pci_drivers_head;
+        struct pci_driver_udm *tail = s_pci_driver_wrappers;
         while (tail->next) {
             tail = tail->next;
         }
-        tail->next = entry;
+        tail->next = node;
     }
 
     return 0;
@@ -563,73 +584,7 @@ int pci_bind_all(void)
     if (!s_pci_enumerated) {
         return -EIO;
     }
-
-    int fatal_result = 0;
-
-    for (struct pci_device *pdev = s_pci_devices_head; pdev; pdev = pdev->next) {
-        if (pdev->dev.state == DEV_BOUND || pdev->dev.state == DEV_FAILED || pdev->enum_error) {
-            continue;
-        }
-
-        const struct pci_driver *best_driver = NULL;
-        const struct pci_device_id *best_id = NULL;
-        int best_rank = 0; /* 0 = none, 1 = exact, 2 = class */
-        bool conflict = false;
-
-        for (const struct pci_driver_entry *e = s_pci_drivers_head; e; e = e->next) {
-            const struct pci_driver *drv = e->driver;
-            const struct pci_device_id *id = pci_match_id(drv, pdev);
-            if (!id) {
-                continue;
-            }
-
-            int rank = (id->vendor != PCI_ID_ANY && id->device != PCI_ID_ANY) ? 1 : 2;
-            if (best_rank == 0 || rank < best_rank) {
-                best_driver = drv;
-                best_id = id;
-                best_rank = rank;
-                conflict = false;
-            } else if (rank == best_rank) {
-                conflict = true;
-            }
-        }
-
-        if (best_rank == 0) {
-            pdev->dev.state = DEV_UNBOUND;
-            pdev->driver = NULL;
-            continue;
-        }
-
-        if (conflict) {
-            pdev->dev.state = DEV_FAILED;
-            pdev->dev.last_error = -EEXIST;
-            pdev->driver = NULL;
-            continue;
-        }
-
-        pdev->dev.state = DEV_PROBING;
-        int rc = best_driver->probe ? best_driver->probe(pdev, best_id) : -ENODEV;
-        if (rc == 0) {
-            pdev->dev.state = DEV_BOUND;
-            pdev->driver = best_driver;
-            pdev->dev.last_error = 0;
-        } else if (rc == -ENODEV) {
-            pdev->dev.state = DEV_UNBOUND;
-            pdev->driver = NULL;
-            pdev->dev.last_error = -ENODEV;
-        } else if (rc == DEVICE_UNSAFE) {
-            pdev->dev.state = DEV_FAILED;
-            pdev->driver = NULL;
-            pdev->dev.last_error = DEVICE_UNSAFE;
-            fatal_result = DEVICE_UNSAFE;
-        } else {
-            pdev->dev.state = DEV_FAILED;
-            pdev->driver = NULL;
-            pdev->dev.last_error = rc;
-        }
-    }
-
-    return fatal_result;
+    return bus_bind_all(pci_bus_type_get());
 }
 
 unsigned int pci_device_count(void)
@@ -724,10 +679,16 @@ int pci_bar_window(const struct pci_device *pdev, unsigned int index, enum pci_b
 
 const char *pci_device_driver_name(const struct pci_device *pdev)
 {
-    if (!pdev || !pdev->driver || !pdev->driver->name) {
+    if (!pdev) {
         return NULL;
     }
-    return pdev->driver->name;
+    if (pdev->dev.driver && pdev->dev.driver->name) {
+        return pdev->dev.driver->name;
+    }
+    if (pdev->driver && pdev->driver->name) {
+        return pdev->driver->name;
+    }
+    return NULL;
 }
 
 int pci_iomap_range(const struct pci_device *pdev, unsigned int index,
@@ -1170,19 +1131,24 @@ void pci_core_reset_for_test(void)
     struct pci_device *p = s_pci_devices_head;
     while (p) {
         struct pci_device *next = p->next;
+        if (p->dev.registered) {
+            device_unregister(&p->dev);
+        }
         kfree(p);
         p = next;
     }
     s_pci_devices_head = NULL;
     s_pci_device_count = 0;
 
-    struct pci_driver_entry *e = s_pci_drivers_head;
-    while (e) {
-        struct pci_driver_entry *next = e->next;
-        kfree(e);
-        e = next;
+    struct pci_driver_udm *w = s_pci_driver_wrappers;
+    while (w) {
+        struct pci_driver_udm *next = w->next;
+        driver_unregister(&w->udm);
+        kfree(w);
+        w = next;
     }
-    s_pci_drivers_head = NULL;
+    s_pci_driver_wrappers = NULL;
+    pci_bus_reset_for_test();
     s_pci_enumerated = false;
     s_visited_domain_count = 0;
 }
@@ -1204,12 +1170,7 @@ __attribute__((weak)) int fake_pci_drivers_count = 0;
  * the registry path by calling pci_register_driver() directly. */
 int fake_pci_drivers_count_for_test(void)
 {
-    int n = 0;
-    struct pci_driver_entry *e = s_pci_drivers_head;
-    while (e) {
-        n++;
-        e = e->next;
-    }
+    int n = (int)driver_count_for_bus(pci_bus_type_get());
     fake_pci_drivers_count = n;
     return n;
 }
