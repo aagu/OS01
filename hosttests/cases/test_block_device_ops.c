@@ -233,10 +233,10 @@ TEST_FUNC(test_readonly_and_bounds)
     assert_eq(0, block_device_write(dev, 20, 2, buffer));
     assert_eq(0, fake_write_calls);
     assert_eq(0, block_device_flush(dev));
-    assert_eq(2, fake_write_calls);
-    /* Flush drains in slot order — either dirty sector may be written last. */
-    assert_true(fake_last_lba == 20 || fake_last_lba == 21);
-    assert_eq(1, fake_last_count);
+    /* Contiguous dirty sectors coalesce into a single multi-sector write. */
+    assert_eq(1, fake_write_calls);
+    assert_eq(20, fake_last_lba);
+    assert_eq(2, fake_last_count);
 }
 
 /* ── Test 3: Registry failures ────────────────────────────────── */
@@ -387,10 +387,10 @@ TEST_FUNC(test_partition_parent_dispatch)
     assert_eq(0, block_device_write(part_dev, 20, 2, buffer));
     assert_eq(0, fake_write_calls);
     assert_eq(0, block_device_flush(part_dev));
-    assert_eq(2, fake_write_calls);
-    /* Slot-order drain: either dirty sector may land last. */
-    assert_true(fake_last_lba == 120 || fake_last_lba == 121);
-    assert_eq(1, fake_last_count);
+    /* Contiguous dirty sectors coalesce into a single multi-sector write. */
+    assert_eq(1, fake_write_calls);
+    assert_eq(120, fake_last_lba);
+    assert_eq(2, fake_last_count);
 
     /* Out of bounds read on partition (length is 50, reading 45 + 10 = 55):
        Block layer catches it before calling partition_read, parent ops NOT called */

@@ -778,7 +778,7 @@ TEST_FUNC(evict_error_preserves_victim) {
 
     // LBA0 written FIRST so it is the LRU tail (oldest) when the pool
     // overflows; it is dirty, so eviction must write it back.
-    fill_pool_dirty(s_disk, &s_big, BIG_SECTORS);
+    fill_pool_dirty(s_disk, &s_big, BCACHE_BUFS);
 
     s_big.fail_writes = 1;              // victim write-back will fail
     uint8_t buf[BCACHE_SECTOR];
@@ -1013,7 +1013,7 @@ TEST_FUNC(evict_writeback_irq_enabled) {
     };
     assert_eq(0, block_device_register(&desc, &s_disk));
 
-    fill_pool_dirty(s_disk, &s_big, BIG_SECTORS);   // pool full, all dirty
+    fill_pool_dirty(s_disk, &s_big, BCACHE_BUFS);   // pool full, all dirty
     s_big.irq_at_write = -1;
     uint8_t buf[BCACHE_SECTOR];
     memset(buf, 0x93, sizeof(buf));
@@ -1021,6 +1021,77 @@ TEST_FUNC(evict_writeback_irq_enabled) {
     // bcache_alloc_for_key.
     assert_eq(0, block_device_write(s_disk, BIG_SECTORS, 1, buf));
     assert_eq(1, s_big.irq_at_write);   // IRQs were ENABLED during writeback
+    block_device_unregister_boot(s_disk);
+    s_disk = NULL;
+    bcache_reset_for_test();
+}
+
+
+TEST_FUNC(evict_coalesces_contiguous_dirty_run) {
+    fake_init(&s_big, s_big_backend, BIG_SECTORS + 1);
+    s_write_hook = NULL;
+    struct block_device_desc desc = {
+        .name = "bcachefakecoal", .sector_count = BIG_SECTORS + 1,
+        .sector_size = BCACHE_SECTOR,
+        .ops = &fake_ops, .private_data = &s_big, .parent = NULL,
+        .kind = BLOCK_DISK,
+    };
+    assert_eq(0, block_device_register(&desc, &s_disk));
+
+    // Fill the entire cache sequentially with dirty sectors 0..BCACHE_BUFS-1.
+    fill_pool_dirty(s_disk, &s_big, BCACHE_BUFS);
+    assert_eq(0, s_big.writes);
+
+    // Overflow by 1 sector: eviction must coalesce 0..127 into ONE backend write.
+    uint8_t buf[BCACHE_SECTOR];
+    memset(buf, 0xA5, sizeof(buf));
+    assert_eq(0, block_device_write(s_disk, BCACHE_BUFS, 1, buf));
+    assert_eq(1, s_big.writes);
+    assert_eq(0ULL, s_big.last_lba);
+    assert_eq((int)BCACHE_WRITEBACK_MAX_SECTORS, s_big.last_count);
+    assert_eq(0x81, s_big.backend[0][0]);
+    assert_eq(0x81, s_big.backend[BCACHE_WRITEBACK_MAX_SECTORS - 1][0]);
+
+    // Subsequent writes reuse the newly cleaned LRU-tail slots with ZERO I/O.
+    for (uint32_t i = 1; i < 16; i++)
+        assert_eq(0, block_device_write(s_disk, BCACHE_BUFS + i, 1, buf));
+    assert_eq(1, s_big.writes);
+
+    block_device_unregister_boot(s_disk);
+    s_disk = NULL;
+    bcache_reset_for_test();
+}
+
+TEST_FUNC(flush_coalesces_contiguous_dirty_run) {
+    fake_init(&s_big, s_big_backend, BIG_SECTORS);
+    s_write_hook = NULL;
+    struct block_device_desc desc = {
+        .name = "bcachefakefcoal", .sector_count = BIG_SECTORS,
+        .sector_size = BCACHE_SECTOR,
+        .ops = &fake_ops, .private_data = &s_big, .parent = NULL,
+        .kind = BLOCK_DISK,
+    };
+    assert_eq(0, block_device_register(&desc, &s_disk));
+
+    // Dirty 160 contiguous sectors (10..169) in reverse order plus 1 disjoint (300).
+    uint8_t buf[BCACHE_SECTOR];
+    for (int i = 169; i >= 10; i--) {
+        memset(buf, (uint8_t)(i & 0xFF), sizeof(buf));
+        assert_eq(0, block_device_write(s_disk, (uint64_t)i, 1, buf));
+    }
+    memset(buf, 0xEE, sizeof(buf));
+    assert_eq(0, block_device_write(s_disk, 300, 1, buf));
+    assert_eq(0, s_big.writes);
+
+    // Flush must sort and coalesce into 3 writes: 128 (10..137), 32 (138..169), 1 (300).
+    assert_eq(0, block_device_flush(s_disk));
+    assert_eq(3, s_big.writes);
+    assert_eq(300ULL, s_big.last_lba);
+    assert_eq(1, s_big.last_count);
+    for (int i = 10; i <= 169; i++)
+        assert_eq((uint8_t)(i & 0xFF), s_big.backend[i][0]);
+    assert_eq(0xEE, s_big.backend[300][0]);
+
     block_device_unregister_boot(s_disk);
     s_disk = NULL;
     bcache_reset_for_test();
@@ -1052,6 +1123,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(evict_rechecks_requested_key),
     TEST_ENTRY(exhaustion_waits_for_unpin),
     TEST_ENTRY(exhaustion_wake_windows),
+    TEST_ENTRY(evict_coalesces_contiguous_dirty_run),
+    TEST_ENTRY(flush_coalesces_contiguous_dirty_run),
 TEST_LIST_END
 
 int main(void)

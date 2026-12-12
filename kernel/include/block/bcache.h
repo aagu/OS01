@@ -16,6 +16,7 @@ struct block_device;
 #define BCACHE_BUFS    2048
 #define BCACHE_BUCKETS 512
 #define BCACHE_SECTOR  512   // this phase: fixed 512-byte sectors only
+#define BCACHE_WRITEBACK_MAX_SECTORS 128u  // 64 KiB coalesced writeback burst
 
 // Initialize the buffer pool.  Returns 0, or -ENOMEM when either pool
 // allocation failed (nothing half-published; safe to retry).  Idempotent

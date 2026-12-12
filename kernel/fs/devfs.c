@@ -303,14 +303,19 @@ static int devfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *bu
     if (dev->kind == DEVFS_KIND_BLK) {
         block_device_t *bdev = (block_device_t *)dev->private_data;
         if (!bdev || !buffer || size == 0) return 0;
+        uint64_t off_in_sec = offset % 512;
         uint64_t lba   = offset / 512;
-        uint32_t count = (uint32_t)((size + 511) / 512);
+        uint32_t count = (uint32_t)((off_in_sec + size + 511) / 512);
         if (count == 0) return 0;
-        uint8_t *tmp = kmalloc(count * 512);
+        if (off_in_sec == 0 && (size % 512) == 0) {
+            int ret = block_device_read(bdev, lba, count, buffer);
+            return (ret == 0) ? (int)size : -1;
+        }
+        uint8_t *tmp = kmalloc((size_t)count * 512);
         if (!tmp) return -1;
         int ret = block_device_read(bdev, lba, count, tmp);
         if (ret == 0)
-            memcpy(buffer, tmp + (offset % 512), size);
+            memcpy(buffer, tmp + off_in_sec, size);
         kfree(tmp);
         return (ret == 0) ? (int)size : -1;
     }
@@ -347,18 +352,29 @@ static int devfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *b
     if (!dev)
         return -1;
 
-    // Block device path: read-modify-write for unaligned edges
+    // Block device path: direct write when sector-aligned; edge-only RMW otherwise
     if (dev->kind == DEVFS_KIND_BLK) {
         block_device_t *bdev = (block_device_t *)dev->private_data;
         if (!bdev || !buffer || size == 0) return 0;
+        uint64_t off_in_sec = offset % 512;
         uint64_t lba   = offset / 512;
-        uint32_t count = (uint32_t)((size + 511) / 512);
+        uint32_t count = (uint32_t)((off_in_sec + size + 511) / 512);
         if (count == 0) return 0;
-        uint8_t *tmp = kmalloc(count * 512);
+        if (off_in_sec == 0 && (size % 512) == 0) {
+            int ret = block_device_write(bdev, lba, count, buffer);
+            return (ret == 0) ? (int)size : -1;
+        }
+        uint8_t *tmp = kmalloc((size_t)count * 512);
         if (!tmp) return -1;
-        int ret = block_device_read(bdev, lba, count, tmp);
+        int ret = 0;
+        if (off_in_sec != 0)
+            ret = block_device_read(bdev, lba, 1, tmp);
+        uint64_t end_in_sec = (off_in_sec + size) % 512;
+        if (ret == 0 && end_in_sec != 0 && (count > 1 || off_in_sec == 0))
+            ret = block_device_read(bdev, lba + count - 1, 1,
+                                    tmp + (size_t)(count - 1) * 512);
         if (ret == 0) {
-            memcpy(tmp + (offset % 512), buffer, size);
+            memcpy(tmp + off_in_sec, buffer, size);
             ret = block_device_write(bdev, lba, count, tmp);
         }
         kfree(tmp);
@@ -470,6 +486,16 @@ void devfs_release_file(file_t *f)
     devfs_node_t *dev = devfs_device_from_node(f->node);
     if (!dev)
         return;
+#ifndef OS01_HOST_TEST
+    if (dev->kind == DEVFS_KIND_BLK) {
+        int acc = f->flags & 3;
+        if (acc == O_WRONLY || acc == O_RDWR) {
+            block_device_t *bdev = (block_device_t *)dev->private_data;
+            if (bdev && bdev->present)
+                (void)block_device_flush(bdev);
+        }
+    }
+#endif
     const struct devfs_ops *ops = dev->ops;
     if (ops && ops->release_file) ops->release_file(f);
 }

@@ -303,20 +303,70 @@ static bcache_buf_t *bcache_alloc_for_key(struct block_device *dev, uint64_t lba
             return victim;
         }
 
-        // Dirty victim: hold its OLD key BUSY (blocks re-publish, new
-        // pins and eviction), write back outside every lock and with
-        // local IRQs enabled — the backend DMA is a busy-wait poll and
-        // must not mask timer ticks/IPIs for its duration.
+        // Dirty victim: hold its OLD key (and any contiguous dirty,
+        // unpinned, non-BUSY followers up to BCACHE_WRITEBACK_MAX_SECTORS)
+        // BUSY so sequential streams coalesce into 64 KiB bursts instead
+        // of single-sector writebacks.  Write back outside every lock with
+        // local IRQs enabled.
         struct block_device *vdev = victim->dev;
         uint64_t           vlba = victim->lba;
         victim->flags |= BC_BUSY;
+        uint32_t run_len = 1u;
+        for (uint32_t k = 1u; k < BCACHE_WRITEBACK_MAX_SECTORS; k++) {
+            if (vlba + k < vlba)
+                break;
+            bcache_buf_t *nb = bcache_hash_lookup(vdev, vlba + k);
+            if (!nb || !(nb->flags & BC_DIRTY) ||
+                (nb->flags & BC_BUSY) || nb->refcnt != 0)
+                break;
+            nb->flags |= BC_BUSY;
+            run_len++;
+        }
         spin_unlock_irqrestore(&g_bcache_lock, flags);
         arch_local_irq_restore(irq);
 
-        int ret = vdev->ops->write(vdev, vlba, 1, victim->data);
+        int ret;
+        if (run_len == 1u) {
+            ret = vdev->ops->write(vdev, vlba, 1u, victim->data);
+        } else {
+            uint8_t *staging = kmalloc((size_t)run_len * BCACHE_SECTOR);
+            if (!staging) {
+                // OOM fallback: release follower reservations and write victim alone.
+                flags = spin_lock_irqsave(&g_bcache_lock);
+                for (uint32_t k = 1u; k < run_len; k++) {
+                    bcache_buf_t *nb = bcache_hash_lookup(vdev, vlba + k);
+                    if (nb)
+                        nb->flags &= ~BC_BUSY;
+                }
+                spin_unlock_irqrestore(&g_bcache_lock, flags);
+                wait_queue_wake_all(&g_bcache_wq);
+                run_len = 1u;
+                ret = vdev->ops->write(vdev, vlba, 1u, victim->data);
+            } else {
+                memcpy(staging, victim->data, BCACHE_SECTOR);
+                for (uint32_t k = 1u; k < run_len; k++) {
+                    flags = spin_lock_irqsave(&g_bcache_lock);
+                    bcache_buf_t *nb = bcache_hash_lookup(vdev, vlba + k);
+                    const uint8_t *src = nb ? nb->data : NULL;
+                    spin_unlock_irqrestore(&g_bcache_lock, flags);
+                    if (src)
+                        memcpy(staging + (size_t)k * BCACHE_SECTOR, src, BCACHE_SECTOR);
+                }
+                ret = vdev->ops->write(vdev, vlba, run_len, staging);
+                kfree(staging);
+            }
+        }
 
         irq = arch_local_irq_save();
         flags = spin_lock_irqsave(&g_bcache_lock);
+        for (uint32_t k = 1u; k < run_len; k++) {
+            bcache_buf_t *nb = bcache_hash_lookup(vdev, vlba + k);
+            if (nb) {
+                nb->flags &= ~BC_BUSY;
+                if (ret == 0)
+                    nb->flags &= ~BC_DIRTY;
+            }
+        }
         // Re-check the requested key: it may have been published while
         // the write-back ran.  If so, release the victim (DIRTY cleared —
         // the write succeeded) and let the caller hit it.
@@ -715,46 +765,118 @@ int bcache_flush_device(struct block_device *dev)
     }
     spin_unlock_irqrestore(&g_bcache_lock, flags);
 
-    int first_err = 0;
-    for (uint32_t t = 0; t < ntargets; t++) {
-        uint64_t lba = targets[t][1];
-        for (;;) {
-            // Reserve BUSY: blocks new pins, eviction, and concurrent
-            // flushes on this key.  A vanished or clean key means the
-            // writeback already succeeded elsewhere (evict / other flush).
-            bcache_buf_t *b = bcache_reserve_key_busy(dev, lba);
-            if (!b)
-                break;
-            uint64_t chk = spin_lock_irqsave(&g_bcache_lock);
-            int still_dirty = (b->flags & BC_DIRTY) != 0;
-            spin_unlock_irqrestore(&g_bcache_lock, chk);
-            if (!still_dirty) {
-                chk = spin_lock_irqsave(&g_bcache_lock);
-                b->flags &= ~BC_BUSY;
-                spin_unlock_irqrestore(&g_bcache_lock, chk);
-                wait_queue_wake_all(&g_bcache_wq);
-                break;
+    // Sort snapshot LBAs ascending (Shell sort, O(1) stack) so contiguous
+    // dirty sectors coalesce into multi-sector backend writes.
+    for (uint32_t gap = ntargets / 2u; gap > 0u; gap /= 2u) {
+        for (uint32_t i = gap; i < ntargets; i++) {
+            uint64_t t0 = targets[i][0];
+            uint64_t t1 = targets[i][1];
+            uint32_t j = i;
+            while (j >= gap && targets[j - gap][1] > t1) {
+                targets[j][0] = targets[j - gap][0];
+                targets[j][1] = targets[j - gap][1];
+                j -= gap;
             }
-
-            // Drain in-flight pins, then write back outside every lock.
-            bcache_wait_buf_pins_released(b);
-            int ret = dev->ops->write(dev, lba, 1, b->data);
-
-            chk = spin_lock_irqsave(&g_bcache_lock);
-            b->flags &= ~BC_BUSY;
-            if (ret == 0)
-                b->flags &= ~BC_DIRTY;     // only success clears DIRTY
-            spin_unlock_irqrestore(&g_bcache_lock, chk);
-            wait_queue_wake_all(&g_bcache_wq);
-
-            if (ret != 0) {
-                if (!first_err)
-                    first_err = ret;
-                break;                     // keep key/data/DIRTY on failure
-            }
-            break;
+            targets[j][0] = t0;
+            targets[j][1] = t1;
         }
     }
+
+    uint8_t *staging = NULL;
+    int first_err = 0;
+    for (uint32_t t = 0; t < ntargets; ) {
+        uint64_t lba0 = targets[t][1];
+        // Reserve BUSY on the head key (blocks new pins, eviction, and
+        // concurrent flushes).  A vanished or clean key means writeback
+        // already completed elsewhere.
+        bcache_buf_t *b0 = bcache_reserve_key_busy(dev, lba0);
+        if (!b0) {
+            t++;
+            continue;
+        }
+        uint64_t chk = spin_lock_irqsave(&g_bcache_lock);
+        int still_dirty = (b0->flags & BC_DIRTY) != 0;
+        if (!still_dirty)
+            b0->flags &= ~BC_BUSY;
+        spin_unlock_irqrestore(&g_bcache_lock, chk);
+        if (!still_dirty) {
+            wait_queue_wake_all(&g_bcache_wq);
+            t++;
+            continue;
+        }
+
+        // Drain in-flight pins on head key before extending.
+        bcache_wait_buf_pins_released(b0);
+
+        // Non-blockingly extend with contiguous dirty, unpinned, non-BUSY
+        // followers from the sorted snapshot (deadlock-free).
+        uint32_t run_len = 1u;
+        chk = spin_lock_irqsave(&g_bcache_lock);
+        while (t + run_len < ntargets &&
+               run_len < BCACHE_WRITEBACK_MAX_SECTORS &&
+               targets[t + run_len][1] == lba0 + run_len) {
+            bcache_buf_t *nb = bcache_hash_lookup(dev, lba0 + run_len);
+            if (!nb || !(nb->flags & BC_DIRTY) ||
+                (nb->flags & BC_BUSY) || nb->refcnt != 0)
+                break;
+            nb->flags |= BC_BUSY;
+            run_len++;
+        }
+        spin_unlock_irqrestore(&g_bcache_lock, chk);
+
+        int ret;
+        if (run_len == 1u) {
+            ret = dev->ops->write(dev, lba0, 1u, b0->data);
+        } else {
+            if (!staging)
+                staging = kmalloc((size_t)BCACHE_WRITEBACK_MAX_SECTORS * BCACHE_SECTOR);
+            if (!staging) {
+                // OOM fallback: release follower reservations and flush head alone.
+                chk = spin_lock_irqsave(&g_bcache_lock);
+                for (uint32_t k = 1u; k < run_len; k++) {
+                    bcache_buf_t *nb = bcache_hash_lookup(dev, lba0 + k);
+                    if (nb)
+                        nb->flags &= ~BC_BUSY;
+                }
+                spin_unlock_irqrestore(&g_bcache_lock, chk);
+                wait_queue_wake_all(&g_bcache_wq);
+                run_len = 1u;
+                ret = dev->ops->write(dev, lba0, 1u, b0->data);
+            } else {
+                memcpy(staging, b0->data, BCACHE_SECTOR);
+                for (uint32_t k = 1u; k < run_len; k++) {
+                    chk = spin_lock_irqsave(&g_bcache_lock);
+                    bcache_buf_t *nb = bcache_hash_lookup(dev, lba0 + k);
+                    const uint8_t *src = nb ? nb->data : NULL;
+                    spin_unlock_irqrestore(&g_bcache_lock, chk);
+                    if (src)
+                        memcpy(staging + (size_t)k * BCACHE_SECTOR, src, BCACHE_SECTOR);
+                }
+                ret = dev->ops->write(dev, lba0, run_len, staging);
+            }
+        }
+
+        chk = spin_lock_irqsave(&g_bcache_lock);
+        b0->flags &= ~BC_BUSY;
+        if (ret == 0)
+            b0->flags &= ~BC_DIRTY;     // only success clears DIRTY
+        for (uint32_t k = 1u; k < run_len; k++) {
+            bcache_buf_t *nb = bcache_hash_lookup(dev, lba0 + k);
+            if (nb) {
+                nb->flags &= ~BC_BUSY;
+                if (ret == 0)
+                    nb->flags &= ~BC_DIRTY;
+            }
+        }
+        spin_unlock_irqrestore(&g_bcache_lock, chk);
+        wait_queue_wake_all(&g_bcache_wq);
+
+        if (ret != 0 && !first_err)
+            first_err = ret;
+        t += run_len;
+    }
+    if (staging)
+        kfree(staging);
 
     kfree(targets);
     return first_err;
