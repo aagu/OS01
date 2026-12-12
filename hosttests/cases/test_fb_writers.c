@@ -232,18 +232,40 @@ static psf2_t g_test_font = {
 };
 psf2_t *font = &g_test_font;
 
+#define GLYPH_TRACE_CAP 256
 static struct {
     unsigned count;
     int col;
     int row;
+    unsigned char ch;
+    int min_row;
+    int max_row;
+    unsigned trace_len;
+    struct { int col; int row; unsigned char ch; } trace[GLYPH_TRACE_CAP];
 } g_glyph;
+
+static void reset_glyph_capture(void)
+{
+    memset(&g_glyph, 0, sizeof(g_glyph));
+    g_glyph.min_row = 100000;
+    g_glyph.max_row = -100000;
+}
 
 void putchar_at_snap(const struct fb_snapshot *snap, int col, int row, unsigned int FRcolor, unsigned int BKcolor, unsigned char c)
 {
-    (void)snap; (void)FRcolor; (void)BKcolor; (void)c;
+    (void)snap; (void)FRcolor; (void)BKcolor;
     g_glyph.count++;
     g_glyph.col = col;
     g_glyph.row = row;
+    g_glyph.ch = c;
+    if (row < g_glyph.min_row) g_glyph.min_row = row;
+    if (row > g_glyph.max_row) g_glyph.max_row = row;
+    if (g_glyph.trace_len < GLYPH_TRACE_CAP) {
+        g_glyph.trace[g_glyph.trace_len].col = col;
+        g_glyph.trace[g_glyph.trace_len].row = row;
+        g_glyph.trace[g_glyph.trace_len].ch = c;
+        g_glyph.trace_len++;
+    }
 }
 
 void putchar_at(int col, int row, unsigned int FRcolor, unsigned int BKcolor, unsigned char c)
@@ -294,7 +316,7 @@ static void setup_test_environment(void)
     spin_init(&Pos.lock);
     spin_init(&serial_lock);
     reset_serial_capture();
-    g_glyph.count = 0;
+    reset_glyph_capture();
     g_allow_raw_writable = false;
 
     memset(g_test_vram, 0x55, sizeof(g_test_vram));
@@ -1291,6 +1313,145 @@ static void test_fb_scroll_geometry(void)
     CHECK_EQ(0xCCu, wd[16]);
 }
 
+
+/* ── Phase 3: Batched scroll coalescing & signed-row replay ────── */
+static uint32_t g_console_25row_vram[640 * 400] __attribute__((aligned(4096)));
+
+static void setup_25row_console_env(int start_pos_y)
+{
+    fb_resolution_runtime_reset();
+    spin_init(&Pos.lock);
+    spin_init(&serial_lock);
+    reset_serial_capture();
+    reset_glyph_capture();
+
+    Pos.XResolution = 640;
+    Pos.YResolution = 400; /* 400 / 16 = 25 text rows, 640 / 8 = 80 cols */
+    Pos.XPosition = 0;
+    Pos.YPosition = start_pos_y;
+    Pos.Phy_addr = (uint32_t *)(uintptr_t)0xE0000000ULL;
+    Pos.FB_addr = g_console_25row_vram;
+    Pos.FB_length = sizeof(g_console_25row_vram);
+
+    struct fb_info info = {
+        .width = 640,
+        .height = 400,
+        .stride = 640 * 4,
+        .bpp = 32,
+        .format = 0,
+    };
+    fb_bootstrap_state(0xE0000000ULL, sizeof(g_console_25row_vram), &info);
+    fb_publish_initial_mapping(g_console_25row_vram, sizeof(g_console_25row_vram));
+    console_init(); /* sets term_cursor_row = min(start_pos_y + 1, 24) */
+}
+
+static void test_console_scroll_coalescing(void)
+{
+    printf("\n--- test_console_scroll_coalescing ---\n");
+
+    /* 1. 20-line write at bottom of 25-row screen -> single scroll of 20*16 px. */
+    setup_25row_console_env(23); /* term_cursor_row = 24 */
+    char buf20[128];
+    size_t n20 = 0;
+    for (int i = 0; i < 20; i++) {
+        buf20[n20++] = (char)('A' + i);
+        buf20[n20++] = '\n';
+    }
+    console_write(buf20, n20);
+    CHECK_EQ(1, g_mock_fb_scroll_count);
+    CHECK_EQ(20 * 16, g_mock_fb_last_scroll_shift);
+    CHECK_EQ(0, g_mock_fb_clear_count);
+    CHECK_EQ(0, fb_active_writers_count());
+    CHECK_EQ(20, g_glyph.count);
+    CHECK_EQ(4, g_glyph.trace[0].row);
+    CHECK_EQ('A', g_glyph.trace[0].ch);
+    CHECK_EQ(23, g_glyph.trace[19].row);
+    CHECK_EQ('T', g_glyph.trace[19].ch);
+
+    /* 2. orig_row = 2, max_rows = 25, 26-line write (orig_row < scroll_lines < max_rows):
+     *    scroll_lines = 4 -> start row = 2 - 4 = -2.
+     *    Lines 0 & 1 are skipped; line 2 ('C') lands at row 0; cursor ends at row 24. */
+    setup_25row_console_env(1); /* term_cursor_row = 2 */
+    char buf26[128];
+    size_t n26 = 0;
+    for (int i = 0; i < 26; i++) {
+        buf26[n26++] = (char)('A' + i);
+        buf26[n26++] = '\n';
+    }
+    console_write(buf26, n26);
+    CHECK_EQ(1, g_mock_fb_scroll_count);
+    CHECK_EQ(4 * 16, g_mock_fb_last_scroll_shift);
+    CHECK_EQ(0, g_mock_fb_clear_count);
+    CHECK_EQ(24, g_glyph.count); /* lines 2..25 rendered (lines 0..1 skipped) */
+    CHECK_EQ(0, g_glyph.min_row);
+    CHECK_EQ(23, g_glyph.max_row);
+    CHECK_EQ(0, g_glyph.trace[0].row);
+    CHECK_EQ('C', g_glyph.trace[0].ch);
+    CHECK_EQ(23, g_glyph.trace[23].row);
+    CHECK_EQ('Z', g_glyph.trace[23].ch);
+
+    /* Verify cursor landed at (0, 24) and next char stays in bounds. */
+    reset_glyph_capture();
+    console_putchar('!');
+    CHECK_EQ(1, g_glyph.count);
+    CHECK_EQ(0, g_glyph.col);
+    CHECK_EQ(24, g_glyph.row);
+
+    /* 3. 50-line write on 25-row screen -> clear once, zero scroll calls,
+     *    only final visible lines rendered in [0..24]. */
+    setup_25row_console_env(23); /* term_cursor_row = 24 */
+    char buf50[256];
+    size_t n50 = 0;
+    for (int i = 0; i < 50; i++) {
+        buf50[n50++] = (char)('0' + (i % 10));
+        if (i < 49)
+            buf50[n50++] = '\n';
+    }
+    console_write(buf50, n50);
+    CHECK_EQ(1, g_mock_fb_clear_count);
+    CHECK_EQ(0, g_mock_fb_scroll_count);
+    CHECK_EQ(25, g_glyph.count); /* lines 25..49 -> rows 0..24 */
+    CHECK_EQ(0, g_glyph.min_row);
+    CHECK_EQ(24, g_glyph.max_row);
+    CHECK_EQ('5', g_glyph.trace[0].ch);  /* line 25 % 10 == 5 */
+    CHECK_EQ('9', g_glyph.trace[24].ch); /* line 49 % 10 == 9 */
+
+    /* 4. Direct fb_console_plan_scroll() edge cases: TTY vs PRINTK modes. */
+    struct fb_scroll_plan plan;
+
+    /* TTY: \b and 0x7F clamp at col 0 (no fallback), \t jumps to 8, wrap triggers scroll. */
+    const char *tty_seq = "\b\x7f\r\t12345678";
+    fb_console_plan_scroll(0, 24, 16, 25, FB_CONSOLE_CTRL_TTY,
+                           tty_seq, strlen(tty_seq), &plan);
+    CHECK_EQ(false, plan.fallback);
+    CHECK_EQ(1, plan.scroll_lines); /* \t -> col 8, +8 chars -> col 16 -> wrap -> scroll 1 */
+    CHECK_EQ(false, plan.clear_all);
+
+    /* TTY: non-printable < ' ' is ignored. */
+    const char tty_ctrl[4] = { 0x01, 0x02, 0x03, 0x04 };
+    fb_console_plan_scroll(14, 24, 16, 25, FB_CONSOLE_CTRL_TTY,
+                           tty_ctrl, sizeof(tty_ctrl), &plan);
+    CHECK_EQ(0, plan.scroll_lines);
+    CHECK_EQ(false, plan.fallback);
+
+    /* PRINTK: \b at col 0 triggers fallback; \b at col > 0 does not. */
+    fb_console_plan_scroll(0, 24, 16, 25, FB_CONSOLE_CTRL_PRINTK,
+                           "\b", 1, &plan);
+    CHECK_EQ(true, plan.fallback);
+
+    fb_console_plan_scroll(2, 24, 16, 25, FB_CONSOLE_CTRL_PRINTK,
+                           "\b\t12345678\n", 11, &plan);
+    CHECK_EQ(false, plan.fallback);
+    CHECK_EQ(2, plan.scroll_lines); /* col 2->1, \t->8, +8->wrap(scroll 1), \n->scroll 2 */
+    CHECK_EQ(false, plan.clear_all);
+
+    /* PRINTK: \r resets col to 0 so subsequent text does not wrap. */
+    fb_console_plan_scroll(12, 24, 16, 25, FB_CONSOLE_CTRL_PRINTK,
+                           "\r12345", 6, &plan);
+    CHECK_EQ(false, plan.fallback);
+    CHECK_EQ(0, plan.scroll_lines);
+}
+
 int main(void)
 {
     printf("=== Test Runner: Framebuffer Writers Admission ===\n");
@@ -1308,6 +1469,7 @@ int main(void)
     test_write_row_leased_pitched();
     test_write_row_leased_rejects();
     test_fb_scroll_geometry();
+    test_console_scroll_coalescing();
 
     printf("\n  ---\n  Total: %u | Passed: %u | Failed: %d\n",
            __test_stats.total, __test_stats.passed, g_failed);

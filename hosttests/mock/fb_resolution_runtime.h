@@ -147,6 +147,9 @@ extern int      g_mock_alloc_table_fail_countdown;
 extern bool     g_mock_next_level_alloc_fail;
 extern bool     g_mock_corrupt_pmd_entry;
 extern uint32_t g_mock_hardware_call_count;
+extern uint32_t g_mock_fb_scroll_count;
+extern uint32_t g_mock_fb_last_scroll_shift;
+extern uint32_t g_mock_fb_clear_count;
 
 void fb_resolution_runtime_reset(void);
 

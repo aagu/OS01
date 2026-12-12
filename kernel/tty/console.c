@@ -161,11 +161,84 @@ static void fb_sink_write(console_sink_t *sink, const char *buf, size_t len)
     if (!buf || len == 0)
         return;
     uint64_t flags = spin_lock_irqsave(&Pos.lock);
-    if (term_initialized && console_fb_active && font &&
-        font->width > 0 && font->height > 0) {
-        for (size_t i = 0; i < len; ++i)
-            fb_sink_putc_locked(buf[i]);
+    if (!term_initialized || !console_fb_active || !font ||
+        font->width == 0 || font->height == 0) {
+        spin_unlock_irqrestore(&Pos.lock, flags);
+        return;
     }
+
+    fb_lease_t lease;
+    if (fb_writer_begin(&lease, 0) < 0) {
+        spin_unlock_irqrestore(&Pos.lock, flags);
+        return;
+    }
+
+    printk_fb_view_t view;
+    bool have_view = printk_fb_view_resolve(&lease.snapshot, &view);
+    uint32_t cur_xres = have_view ? view.width
+                                  : (uint32_t)(Pos.XResolution > 0 ? Pos.XResolution : 0);
+    uint32_t cur_yres = have_view ? view.height
+                                  : (uint32_t)(Pos.YResolution > 0 ? Pos.YResolution : 0);
+    int max_cols = (int)(cur_xres / font->width);
+    int max_rows = (int)(cur_yres / font->height);
+
+    struct fb_scroll_plan plan;
+    fb_console_plan_scroll(term_cursor_col, term_cursor_row,
+                           max_cols, max_rows,
+                           FB_CONSOLE_CTRL_TTY,
+                           buf, len, &plan);
+
+    if (have_view && plan.scroll_lines > 0 && max_rows > 0) {
+        if (plan.clear_all)
+            printk_fb_clear_view(&view);
+        else
+            printk_fb_scroll_view(&view, (uint32_t)plan.scroll_lines * font->height);
+    }
+
+    int col = term_cursor_col;
+    int row = term_cursor_row - plan.scroll_lines;
+
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)buf[i];
+        switch (c) {
+        case '\n':
+            col = 0;
+            row++;
+            break;
+        case '\r':
+            col = 0;
+            break;
+        case '\b':
+        case 0x7F:
+            if (col > 0) col--;
+            break;
+        case '\t':
+            col = (col + 8) & ~7;
+            break;
+        default:
+            if (c >= ' ') {
+                if (row >= 0 && row < max_rows && col >= 0 && col < max_cols) {
+                    putchar_at_snap((const struct fb_snapshot *)&lease.snapshot,
+                                    col, row, term_fg, term_bg, c);
+                }
+                col++;
+            }
+            break;
+        }
+        if (max_cols > 0 && col >= max_cols) {
+            col = 0;
+            row++;
+        }
+    }
+
+    if (max_rows > 0) {
+        if (row < 0) row = 0;
+        if (row >= max_rows) row = max_rows - 1;
+    }
+    term_cursor_col = col;
+    term_cursor_row = row;
+
+    fb_writer_end(&lease);
     spin_unlock_irqrestore(&Pos.lock, flags);
 }
 

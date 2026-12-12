@@ -268,6 +268,120 @@ void printk_fb_scroll_view(const printk_fb_view_t *view, uint32_t shift_rows)
     (void)fb_scroll_rows(view, shift_rows);
 }
 
+void printk_fb_clear_view(const printk_fb_view_t *view)
+{
+    if (!view || !printk_fb_view_ok(view)) return;
+
+    uint32_t row_bytes = view->width * 4u;
+    uint8_t *shadow = printk_fb_shadow_get(view);
+    if (shadow) {
+        fb_zero_rgb32(shadow, (size_t)row_bytes * (size_t)view->height);
+        (void)fb_copy_rows(view, shadow, row_bytes, view->height);
+        return;
+    }
+
+    (void)fb_clear_rows(view);
+}
+
+void fb_console_plan_scroll(int orig_col, int orig_row,
+                            int max_cols, int max_rows,
+                            enum fb_console_ctrl_mode mode,
+                            const char *buf, size_t len,
+                            struct fb_scroll_plan *out)
+{
+    if (!out) return;
+    out->scroll_lines = 0;
+    out->clear_all = false;
+    out->fallback = false;
+
+    if (!buf || len == 0 || max_cols <= 0 || max_rows <= 0)
+        return;
+
+    if (orig_col < 0 || orig_row < 0) {
+        if (mode == FB_CONSOLE_CTRL_PRINTK)
+            out->fallback = true;
+        return;
+    }
+
+    int col = orig_col;
+    int row = orig_row;
+    int scroll_lines = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if (mode == FB_CONSOLE_CTRL_TTY) {
+            switch (c) {
+            case '\n':
+                col = 0;
+                row++;
+                break;
+            case '\r':
+                col = 0;
+                break;
+            case '\b':
+            case 0x7F:
+                if (col > 0) col--;
+                break;
+            case '\t':
+                col = (col + 8) & ~7;
+                break;
+            default:
+                if (c >= ' ')
+                    col++;
+                break;
+            }
+            if (col >= max_cols) {
+                col = 0;
+                row++;
+            }
+            if (row >= max_rows) {
+                scroll_lines++;
+                row = max_rows - 1;
+            }
+        } else {
+            if (c == '\n') {
+                col = 0;
+                row++;
+            } else if (c == '\r') {
+                col = 0;
+            } else if (c == '\b') {
+                if (col == 0) {
+                    out->fallback = true;
+                    return;
+                }
+                col--;
+            } else if (c == '\t') {
+                int spaces = ((col + 8) & ~7) - col;
+                for (int k = 0; k < spaces; k++) {
+                    col++;
+                    if (col >= max_cols) {
+                        col = 0;
+                        row++;
+                    }
+                    if (row >= max_rows) {
+                        scroll_lines++;
+                        row = max_rows - 1;
+                    }
+                }
+                continue;
+            } else {
+                col++;
+            }
+            if (col >= max_cols) {
+                col = 0;
+                row++;
+            }
+            if (row >= max_rows) {
+                scroll_lines++;
+                row = max_rows - 1;
+            }
+        }
+    }
+
+    out->scroll_lines = scroll_lines;
+    out->clear_all = (scroll_lines >= max_rows);
+}
+
 /* Font symbols — produced by the kernel/Makefile `ld -r -b binary`
  * recipe on driver/font.psf for both arches. */
 extern volatile unsigned char _binary_kernel_font_psf_start;
@@ -432,6 +546,68 @@ static int color_write_fb_locked(unsigned int FRcolor, unsigned int BKcolor,
 	                              : (uint32_t)(Pos.XResolution > 0 ? Pos.XResolution : 0);
 	uint32_t cur_yres = have_view ? view.height
 	                              : (uint32_t)(Pos.YResolution > 0 ? Pos.YResolution : 0);
+
+	int max_cols = (font && font->width > 0) ? (int)(cur_xres / font->width) : 0;
+	int max_rows = (font && font->height > 0) ? (int)(cur_yres / font->height) : 0;
+
+	if (have_view && max_cols > 0 && max_rows > 0 && len > 0) {
+		struct fb_scroll_plan plan;
+		fb_console_plan_scroll(Pos.XPosition, Pos.YPosition,
+		                       max_cols, max_rows,
+		                       FB_CONSOLE_CTRL_PRINTK,
+		                       str, (size_t)len, &plan);
+		if (!plan.fallback) {
+			if (plan.scroll_lines > 0) {
+				if (plan.clear_all)
+					printk_fb_clear_view(&view);
+				else
+					printk_fb_scroll_view(&view, (uint32_t)plan.scroll_lines * font->height);
+			}
+			int col = Pos.XPosition;
+			int row = Pos.YPosition - plan.scroll_lines;
+			for (int idx = 0; idx < len; idx++) {
+				unsigned char c = (unsigned char)str[idx];
+				if (c == '\n') {
+					row++;
+					col = 0;
+				} else if (c == '\r') {
+					col = 0;
+				} else if (c == '\b') {
+					col--;
+					if (row >= 0 && row < max_rows && col >= 0 && col < max_cols)
+						putchar_at_snap(snap, col, row, FRcolor, BKcolor, ' ');
+				} else if (c == '\t') {
+					int spaces = ((col + 8) & ~7) - col;
+					for (int k = 0; k < spaces; k++) {
+						if (row >= 0 && row < max_rows && col >= 0 && col < max_cols)
+							putchar_at_snap(snap, col, row, FRcolor, BKcolor, ' ');
+						col++;
+						if (col >= max_cols) {
+							col = 0;
+							row++;
+						}
+					}
+					continue;
+				} else {
+					if (row >= 0 && row < max_rows && col >= 0 && col < max_cols)
+						putchar_at_snap(snap, col, row, FRcolor, BKcolor, c);
+					col++;
+				}
+				if (col >= max_cols) {
+					col = 0;
+					row++;
+				}
+			}
+			if (row < 0) row = 0;
+			if (row >= max_rows) row = max_rows - 1;
+			Pos.XPosition = col;
+			Pos.YPosition = row;
+#if PRINTK_FB_WRITER_LEASE
+			fb_writer_end(&lease);
+#endif
+			return 0;
+		}
+	}
 
 	for(count = 0; count < len || line; count++)
 	{

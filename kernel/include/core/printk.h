@@ -2,6 +2,7 @@
 #define _KERNEL_PRINTK_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <arch/spinlock.h>
 
@@ -136,6 +137,28 @@ bool printk_fb_view_resolve(const struct fb_snapshot *snap, printk_fb_view_t *ou
 // rows.  The caller MUST hold Pos.lock and a writer lease (or
 // otherwise guarantee that no other writer is active).
 void printk_fb_scroll_view(const printk_fb_view_t *view, uint32_t shift_rows);
+void printk_fb_clear_view(const printk_fb_view_t *view);
+
+// Parameterized dry-run scroll planner shared by console.c (TTY) and
+// printk.c (PRINTK) so multi-line writes coalesce into at most one
+// scroll/clear operation while preserving each caller's exact
+// control-character cursor semantics.
+enum fb_console_ctrl_mode {
+    FB_CONSOLE_CTRL_TTY    = 0,
+    FB_CONSOLE_CTRL_PRINTK = 1,
+};
+
+struct fb_scroll_plan {
+    int  scroll_lines;
+    bool clear_all;
+    bool fallback;
+};
+
+void fb_console_plan_scroll(int orig_col, int orig_row,
+                            int max_cols, int max_rows,
+                            enum fb_console_ctrl_mode mode,
+                            const char *buf, size_t len,
+                            struct fb_scroll_plan *out);
 
 // The boot-log shadow (x86 + FB_SHADOW builds only).  The shadow holds
 // the VISIBLE pixels of the framebuffer in a PACKED row layout (row

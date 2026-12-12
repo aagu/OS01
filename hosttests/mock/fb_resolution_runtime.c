@@ -32,6 +32,9 @@ int      g_mock_alloc_table_fail_countdown = -1;
 bool     g_mock_next_level_alloc_fail = false;
 bool     g_mock_corrupt_pmd_entry = false;
 uint32_t g_mock_hardware_call_count = 0;
+uint32_t g_mock_fb_scroll_count = 0;
+uint32_t g_mock_fb_last_scroll_shift = 0;
+uint32_t g_mock_fb_clear_count = 0;
 
 /* ── Mutex mock ── */
 void mutex_init(mutex_t *m)
@@ -167,6 +170,9 @@ void fb_resolution_runtime_reset(void)
     g_mock_alloc_table_fail_countdown = -1;
     g_mock_corrupt_pmd_entry = false;
     g_mock_hardware_call_count = 0;
+    g_mock_fb_scroll_count = 0;
+    g_mock_fb_last_scroll_shift = 0;
+    g_mock_fb_clear_count = 0;
 
     memset(g_root_pgd, 0, sizeof(g_root_pgd));
     for (size_t i = 0; i < g_page_pool_count; i++) {
@@ -281,5 +287,111 @@ bool printk_fb_view_resolve(const struct fb_snapshot *snap, printk_fb_view_t *ou
 void printk_fb_scroll_view(const printk_fb_view_t *view, uint32_t shift_rows)
 {
     (void)view;
-    (void)shift_rows;
+    g_mock_fb_scroll_count++;
+    g_mock_fb_last_scroll_shift = shift_rows;
+}
+
+void printk_fb_clear_view(const printk_fb_view_t *view)
+{
+    (void)view;
+    g_mock_fb_clear_count++;
+}
+
+void fb_console_plan_scroll(int orig_col, int orig_row,
+                            int max_cols, int max_rows,
+                            enum fb_console_ctrl_mode mode,
+                            const char *buf, size_t len,
+                            struct fb_scroll_plan *out)
+{
+    if (!out) return;
+    out->scroll_lines = 0;
+    out->clear_all = false;
+    out->fallback = false;
+
+    if (!buf || len == 0 || max_cols <= 0 || max_rows <= 0)
+        return;
+
+    if (orig_col < 0 || orig_row < 0) {
+        if (mode == FB_CONSOLE_CTRL_PRINTK)
+            out->fallback = true;
+        return;
+    }
+
+    int col = orig_col;
+    int row = orig_row;
+    int scroll_lines = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if (mode == FB_CONSOLE_CTRL_TTY) {
+            switch (c) {
+            case '\n':
+                col = 0;
+                row++;
+                break;
+            case '\r':
+                col = 0;
+                break;
+            case '\b':
+            case 0x7F:
+                if (col > 0) col--;
+                break;
+            case '\t':
+                col = (col + 8) & ~7;
+                break;
+            default:
+                if (c >= ' ')
+                    col++;
+                break;
+            }
+            if (col >= max_cols) {
+                col = 0;
+                row++;
+            }
+            if (row >= max_rows) {
+                scroll_lines++;
+                row = max_rows - 1;
+            }
+        } else {
+            if (c == '\n') {
+                col = 0;
+                row++;
+            } else if (c == '\r') {
+                col = 0;
+            } else if (c == '\b') {
+                if (col == 0) {
+                    out->fallback = true;
+                    return;
+                }
+                col--;
+            } else if (c == '\t') {
+                int spaces = ((col + 8) & ~7) - col;
+                for (int k = 0; k < spaces; k++) {
+                    col++;
+                    if (col >= max_cols) {
+                        col = 0;
+                        row++;
+                    }
+                    if (row >= max_rows) {
+                        scroll_lines++;
+                        row = max_rows - 1;
+                    }
+                }
+                continue;
+            } else {
+                col++;
+            }
+            if (col >= max_cols) {
+                col = 0;
+                row++;
+            }
+            if (row >= max_rows) {
+                scroll_lines++;
+                row = max_rows - 1;
+            }
+        }
+    }
+
+    out->scroll_lines = scroll_lines;
+    out->clear_all = (scroll_lines >= max_rows);
 }
