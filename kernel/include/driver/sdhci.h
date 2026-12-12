@@ -136,6 +136,7 @@
 #define SDHCI_CAP_BASE_CLK_SHIFT  8u
 #define SDHCI_CAP_BASE_CLK_MASK   0xFFu
 #define SDHCI_CAP_ADMA2           (1u << 19)
+#define SDHCI_CAP_HIGHSPEED       (1u << 21)
 #define SDHCI_CAP_64BIT_BUS       (1u << 28)
 
 /* Host quirks */
@@ -231,6 +232,7 @@ struct sdhci_host {
     uint32_t clock_hz;
     bool initialized;
     bool takeover_1v8;
+    bool high_speed;
     bool use_adma2;
     uint32_t adma_fallback_count;
     void *adma_desc_virt;
@@ -245,6 +247,7 @@ int sdhci_reset(struct sdhci_host *host, uint8_t mask);
 int sdhci_set_power(struct sdhci_host *host, bool on, uint32_t voltage_mv);
 int sdhci_set_clock(struct sdhci_host *host, uint32_t freq_hz);
 int sdhci_set_bus_width(struct sdhci_host *host, uint8_t width);
+int sdhci_set_high_speed(struct sdhci_host *host, bool enable);
 bool sdhci_card_present(struct sdhci_host *host);
 int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
                    struct sdhci_data *data);

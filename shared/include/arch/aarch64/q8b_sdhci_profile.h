@@ -93,7 +93,7 @@ static inline const struct q8b_sdhci_profile *q8b_sdhci_profile_lookup(uint32_t 
         .vqmmc_mv = 2960u,
         .dma_min_pa = UINT64_C(0x80000000),
         .dma_limit_pa = UINT64_C(0xc80000000),
-        .default_clock_hz = 25000000u,
+        .default_clock_hz = 50000000u,
         .flags = Q8B_SDHCI_PROFILE_FLAG_QUALIFIED |
                  Q8B_SDHCI_PROFILE_FLAG_DMA_QUALIFIED |
                  Q8B_SDHCI_PROFILE_FLAG_PREFIX_IS_DEVPATH,

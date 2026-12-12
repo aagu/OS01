@@ -737,10 +737,12 @@ static int q8b_sdhci_attach_core(const struct q8b_sdhci_profile *profile,
     if (bdev_out)
         *bdev_out = bdev;
 
-    log_info("[q8b-sdhci] attached %s (%lu sectors, %s, source_id=0x%x, gcc_cfg=0x%x, mode=PIO)\n",
+    log_info("[q8b-sdhci] attached %s (%lu sectors, %s, %s %u Hz, source_id=0x%x, gcc_cfg=0x%x, mode=PIO)\n",
              bdev ? bdev->name : "mmc?",
              (unsigned long)sd_card_sector_count(dev),
              sd_card_is_4bit(dev) ? "4-bit" : "1-bit",
+             sd_card_is_high_speed(dev) ? "HS" : "DS",
+             (unsigned)s_q8b_sdhci_host.clock_hz,
              (unsigned)cfg.boot_source_id,
              (unsigned)s_q8b_vendor_ctx.last_gcc_cfg);
     return 0;

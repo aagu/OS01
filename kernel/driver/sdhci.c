@@ -197,6 +197,21 @@ int sdhci_set_bus_width(struct sdhci_host *host, uint8_t width)
     return 0;
 }
 
+int sdhci_set_high_speed(struct sdhci_host *host, bool enable)
+{
+    if (!host || !host->ops || !host->ops->read8 || !host->ops->write8)
+        return -EINVAL;
+
+    uint8_t ctrl = sdhci_r8(host, SDHCI_HOST_CONTROL);
+    if (enable)
+        ctrl |= SDHCI_CTRL_HISPD;
+    else
+        ctrl &= (uint8_t)~SDHCI_CTRL_HISPD;
+    sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
+    host->high_speed = enable;
+    return 0;
+}
+
 bool sdhci_card_present(struct sdhci_host *host)
 {
     if (!host || !host->ops || !host->ops->read32)
@@ -267,6 +282,7 @@ int sdhci_init(struct sdhci_host *host)
     ctrl &= (uint8_t)~(SDHCI_CTRL_4BITBUS | SDHCI_CTRL_HISPD);
     sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
 
+    host->high_speed = false;
     host->initialized = true;
     return 0;
 }

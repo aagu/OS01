@@ -35,9 +35,12 @@ struct fake_sd_env {
     uint32_t last_clock_hz;
     uint32_t csd_resp[4];
     uint8_t scr[8];
+    uint8_t switch_status[64];
+    uint32_t cmd6_count;
     /* Active PIO transfer state */
     bool pio_is_read;
     bool pio_is_scr;
+    bool pio_is_switch;
     uint32_t pio_byte_off;
     uint32_t pio_total_bytes;
     uint64_t pio_storage_off;
@@ -52,6 +55,8 @@ static uint32_t sd_r32(void *ctx, uint32_t off)
         if (e->pio_is_read && e->pio_byte_off < e->pio_total_bytes) {
             if (e->pio_is_scr) {
                 memcpy(&word, e->scr + e->pio_byte_off, 4u);
+            } else if (e->pio_is_switch) {
+                memcpy(&word, e->switch_status + e->pio_byte_off, 4u);
             } else {
                 memcpy(&word, e->storage + e->pio_storage_off + e->pio_byte_off, 4u);
             }
@@ -123,6 +128,7 @@ static void sd_handle_cmd(struct fake_sd_env *e, uint8_t opcode, uint16_t cmd_re
         } else if (opcode == 51u) {
             e->pio_is_read = true;
             e->pio_is_scr = true;
+            e->pio_is_switch = false;
             e->pio_byte_off = 0u;
             e->pio_total_bytes = 8u;
             e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_DATA_AVAIL;
@@ -157,6 +163,15 @@ static void sd_handle_cmd(struct fake_sd_env *e, uint8_t opcode, uint16_t cmd_re
         e->regs[SDHCI_RESPONSE_2 / 4u] = e->csd_resp[2];
         e->regs[SDHCI_RESPONSE_3 / 4u] = e->csd_resp[3];
         break;
+    case 6u:
+        e->cmd6_count++;
+        e->pio_is_read = true;
+        e->pio_is_scr = false;
+        e->pio_is_switch = true;
+        e->pio_byte_off = 0u;
+        e->pio_total_bytes = 64u;
+        e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_DATA_AVAIL;
+        break;
     case 7u:
         e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_DATA_END;
         break;
@@ -176,6 +191,7 @@ static void sd_handle_cmd(struct fake_sd_env *e, uint8_t opcode, uint16_t cmd_re
     case 18u:
         e->pio_is_read = true;
         e->pio_is_scr = false;
+        e->pio_is_switch = false;
         e->pio_byte_off = 0u;
         e->pio_total_bytes = (uint32_t)blk_sz * (uint32_t)blk_cnt;
         e->pio_storage_off = e->is_sdhc ? ((uint64_t)arg * 512ULL) : (uint64_t)arg;
@@ -185,6 +201,7 @@ static void sd_handle_cmd(struct fake_sd_env *e, uint8_t opcode, uint16_t cmd_re
     case 25u:
         e->pio_is_read = false;
         e->pio_is_scr = false;
+        e->pio_is_switch = false;
         e->pio_byte_off = 0u;
         e->pio_total_bytes = (uint32_t)blk_sz * (uint32_t)blk_cnt;
         e->pio_storage_off = e->is_sdhc ? ((uint64_t)arg * 512ULL) : (uint64_t)arg;
@@ -367,9 +384,67 @@ static void test_sdsc_csd_v1_and_naming(void)
     assert_eq(env.reset_all_count, 1u);
 }
 
+static void test_sdhc_high_speed_cmd6_switch_and_fallback(void)
+{
+    block_device_reset_for_test();
+    sd_card_reset_naming_for_test();
+
+    /* Case 1: Card & host support High Speed -> CMD6 Check + Switch -> 50 MHz + HISPD=1 */
+    struct fake_sd_env env;
+    init_env_sdhc(&env, 1023u);
+    env.regs[SDHCI_CAPABILITIES / 4u] = SDHCI_CAP_HIGHSPEED;
+    env.scr[0] = 0x02u; /* SD_SPEC = 2 (SD 2.00+) */
+    env.switch_status[13] = (1u << 1); /* Group 1 supports Function 1 (HS) */
+    env.switch_status[16] = 0x01u;     /* Function 1 selected/switched */
+
+    struct sdhci_host host;
+    memset(&host, 0, sizeof(host));
+    host.ops = &sd_fake_ops;
+    host.vendor_ops = &sd_fake_vendor;
+    host.io_ctx = &env;
+
+    struct sd_card_config cfg = {
+        .boot_source_id = 0x101u,
+        .work_clock_hz = SD_CARD_HIGH_SPEED_HZ,
+        .takeover_1v8 = false,
+    };
+    struct sd_card_dev *dev = NULL;
+    block_device_t *bdev = NULL;
+    assert_eq(sd_card_attach(&host, &cfg, &dev, &bdev), 0);
+    assert_eq(env.cmd6_count, 2u); /* Check + Switch */
+    assert_true(sd_card_is_high_speed(dev));
+    assert_true(host.high_speed);
+    assert_true((sd_r8(&env, SDHCI_HOST_CONTROL) & SDHCI_CTRL_HISPD) != 0u);
+    assert_eq(env.last_clock_hz, SD_CARD_HIGH_SPEED_HZ);
+
+    /* Case 2: Card does not report HS in CMD6 Check -> stays cleanly at 25 MHz DS */
+    struct fake_sd_env env2;
+    init_env_sdhc(&env2, 1023u);
+    env2.regs[SDHCI_CAPABILITIES / 4u] = SDHCI_CAP_HIGHSPEED;
+    env2.scr[0] = 0x02u;
+    env2.switch_status[13] = 0x01u; /* Only Function 0 (Default Speed) */
+    env2.switch_status[16] = 0x00u;
+
+    struct sdhci_host host2;
+    memset(&host2, 0, sizeof(host2));
+    host2.ops = &sd_fake_ops;
+    host2.vendor_ops = &sd_fake_vendor;
+    host2.io_ctx = &env2;
+
+    struct sd_card_dev *dev2 = NULL;
+    block_device_t *bdev2 = NULL;
+    assert_eq(sd_card_attach(&host2, &cfg, &dev2, &bdev2), 0);
+    assert_eq(env2.cmd6_count, 1u); /* Check only, no Switch */
+    assert_true(!sd_card_is_high_speed(dev2));
+    assert_true(!host2.high_speed);
+    assert_true((sd_r8(&env2, SDHCI_HOST_CONTROL) & SDHCI_CTRL_HISPD) == 0u);
+    assert_eq(env2.last_clock_hz, SD_CARD_DEFAULT_WORK_HZ);
+}
+
 int main(void)
 {
     test_sdhc_attach_io_chunking_and_shutdown();
     test_sdsc_csd_v1_and_naming();
+    test_sdhc_high_speed_cmd6_switch_and_fallback();
     printf("passed=%d failed=%d\n", __test_stats.passed, __test_stats.failed); return __test_stats.failed ? 1 : 0;
 }

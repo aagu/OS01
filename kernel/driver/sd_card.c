@@ -18,6 +18,7 @@
 #define SD_CMD_GO_IDLE_STATE      0u
 #define SD_CMD_ALL_SEND_CID       2u
 #define SD_CMD_SEND_RELATIVE_ADDR 3u
+#define SD_CMD_SWITCH_FUNC        6u
 #define SD_CMD_SELECT_CARD        7u
 #define SD_CMD_SEND_IF_COND       8u
 #define SD_CMD_SEND_CSD           9u
@@ -63,9 +64,11 @@ struct sd_card_dev {
     uint16_t rca;
     bool high_capacity;
     bool bus_4bit;
+    bool high_speed;
     bool retired;
     char name[BLOCKDEV_NAME_MAX];
     uint8_t scr_buf[8];
+    uint8_t switch_status[64];
 };
 
 static uint32_t s_sd_disk_counter = 0u;
@@ -506,7 +509,9 @@ static int sd_identify_card(struct sd_card_dev *dev,
     scr_data.block_count = 1u;
     scr_data.flags = SDHCI_DATA_READ;
 
+    bool scr_valid = false;
     if (sd_send_app_cmd(host, dev->rca, &cmd, &scr_data) == 0) {
+        scr_valid = true;
         /* SCR[51:48] is SD_BUS_WIDTHS -> byte 1 low nibble; bit 2 = 4-bit */
         if ((dev->scr_buf[1] & 0x04u) != 0u) {
             memset(&cmd, 0, sizeof(cmd));
@@ -520,11 +525,56 @@ static int sd_identify_card(struct sd_card_dev *dev,
         }
     }
 
-    /* 11. Raise to working clock (default 25 MHz) */
-    uint32_t work_hz = cfg->work_clock_hz ? cfg->work_clock_hz : SD_CARD_DEFAULT_WORK_HZ;
-    rc = sdhci_set_clock(host, work_hz);
+    /* 11. Raise to Default Speed clock (up to 25 MHz) before CMD6 negotiation */
+    uint32_t target_hz = cfg->work_clock_hz ? cfg->work_clock_hz : SD_CARD_DEFAULT_WORK_HZ;
+    uint32_t ds_hz = (target_hz > SD_CARD_DEFAULT_WORK_HZ)
+                         ? SD_CARD_DEFAULT_WORK_HZ
+                         : target_hz;
+    rc = sdhci_set_clock(host, ds_hz);
     if (rc != 0)
         return rc;
+
+    /* 12. Optional CMD6 SWITCH_FUNC probe + switch to High Speed (50 MHz) */
+    if (target_hz > SD_CARD_DEFAULT_WORK_HZ &&
+        scr_valid &&
+        (dev->scr_buf[0] & 0x0Fu) >= 1u &&
+        (host->caps_lo & SDHCI_CAP_HIGHSPEED) != 0u) {
+        struct sdhci_data sw_data;
+        memset(&cmd, 0, sizeof(cmd));
+        memset(&sw_data, 0, sizeof(sw_data));
+        cmd.opcode = SD_CMD_SWITCH_FUNC;
+        cmd.arg = 0x00FFFFF1u; /* Mode 0 (Check), Group 1 = High Speed */
+        cmd.flags = SDHCI_CMD_FLAG_RESP_R1;
+        sw_data.buf = dev->switch_status;
+        sw_data.block_size = 64u;
+        sw_data.block_count = 1u;
+        sw_data.flags = SDHCI_DATA_READ;
+
+        if (sdhci_send_cmd(host, &cmd, &sw_data) == 0 &&
+            (dev->switch_status[13] & (1u << 1)) != 0u &&
+            (dev->switch_status[16] & 0x0Fu) == 1u) {
+            memset(&cmd, 0, sizeof(cmd));
+            memset(&sw_data, 0, sizeof(sw_data));
+            cmd.opcode = SD_CMD_SWITCH_FUNC;
+            cmd.arg = 0x80FFFFF1u; /* Mode 1 (Switch), Group 1 = High Speed */
+            cmd.flags = SDHCI_CMD_FLAG_RESP_R1;
+            sw_data.buf = dev->switch_status;
+            sw_data.block_size = 64u;
+            sw_data.block_count = 1u;
+            sw_data.flags = SDHCI_DATA_READ;
+
+            if (sdhci_send_cmd(host, &cmd, &sw_data) == 0 &&
+                (dev->switch_status[16] & 0x0Fu) == 1u) {
+                if (sdhci_set_high_speed(host, true) == 0 &&
+                    sdhci_set_clock(host, target_hz) == 0) {
+                    dev->high_speed = true;
+                } else {
+                    (void)sdhci_set_high_speed(host, false);
+                    (void)sdhci_set_clock(host, ds_hz);
+                }
+            }
+        }
+    }
 
     return 0;
 }
@@ -597,10 +647,12 @@ int sd_card_attach(struct sdhci_host *host, const struct sd_card_config *cfg,
     if (bdev_out)
         *bdev_out = bdev;
 
-    log_info("sd_card: %s: %lu sectors, 512-byte blocks (%s, %s, rca=0x%04x)\n",
+    log_info("sd_card: %s: %lu sectors, 512-byte blocks (%s, %s, %s %u Hz, rca=0x%04x)\n",
              dev->name, (unsigned long)dev->sector_count,
              dev->high_capacity ? "SDHC/SDXC" : "SDSC",
              dev->bus_4bit ? "4-bit" : "1-bit",
+             dev->high_speed ? "HS" : "DS",
+             (unsigned)host->clock_hz,
              (unsigned)dev->rca);
     return 0;
 }
@@ -650,6 +702,11 @@ bool sd_card_is_high_capacity(const struct sd_card_dev *dev)
 bool sd_card_is_4bit(const struct sd_card_dev *dev)
 {
     return dev ? dev->bus_4bit : false;
+}
+
+bool sd_card_is_high_speed(const struct sd_card_dev *dev)
+{
+    return dev ? dev->high_speed : false;
 }
 
 bool sd_card_is_retired(const struct sd_card_dev *dev)
