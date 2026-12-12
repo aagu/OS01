@@ -60,7 +60,8 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
 # LC_ALL=C pins the collation to byte order: a locale-aware sort orders the
 # list differently on another build machine and reintroduces exactly the
 # cross-machine drift this sort removes.
-LVGL_C_SOURCES := $(shell find $(LVGL_SRC_DIR) -name '*.c' | LC_ALL=C sort)
+include $(LIBGUI_DIR)/lvgl_sources.mk
+LVGL_C_SOURCES := $(call lvgl_find_c_sources,$(LVGL_SRC_DIR))
 LVGL_OBJS := $(patsubst $(LVGL_SRC_DIR)/%.c,$(BUILD_DIR)/obj/lvgl/%.o,$(LVGL_C_SOURCES))
 
 PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c $(LIBGUI_DIR)/src/tick.c \

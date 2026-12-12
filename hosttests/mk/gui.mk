@@ -43,7 +43,8 @@ include $(TESTS_DIR)/thirdpart/lvgl.manifest
 # which differs between filesystems, and a locale-aware sort would order the
 # list differently on another build machine.  LC_ALL=C pins the collation to
 # byte order, so the archive members are the same on every build machine.
-GUI_LVGL_SOURCES := $(shell find $(TESTS_DIR)/$(LVGL_SOURCE)/src -name '*.c' | LC_ALL=C sort)
+include $(TESTS_DIR)/libgui/lvgl_sources.mk
+GUI_LVGL_SOURCES := $(call lvgl_find_c_sources,$(TESTS_DIR)/$(LVGL_SOURCE)/src)
 GUI_LVGL_OBJS := $(patsubst $(TESTS_DIR)/$(LVGL_SOURCE)/src/%.c,$(GUI_LVGL_DIR)/obj/%.o,$(GUI_LVGL_SOURCES))
 GUI_LVGL_ARCHIVE := $(GUI_LVGL_DIR)/liblvgl-host.a
 
