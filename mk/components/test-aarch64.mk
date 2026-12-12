@@ -305,6 +305,7 @@ _test-aarch64-run-no-ack:
 	  $(call _aarch64_run_tail,$(DISK_IMG),$(OS01_ROOT)/test-results/aarch64-uefi-smp/$$(date -u +%Y%m%dT%H%M%S)-no-ack-$$$$)
 _test-aarch64-run-gic-spi:
 	python3 qemutests/aarch64_gic_spi.py \
+	  --gic-version $(AARCH64_GIC_VERSION) \
 	  --diagnostic-dtb=auto \
 	  --expect-scheduler-selftest \
 	  $(call _aarch64_run_tail,$(call aarch64_variant_disk,selftest),$(OS01_ROOT)/test-results/aarch64-gic-spi/$$(date -u +%Y%m%dT%H%M%S)-$$$$)
@@ -447,6 +448,7 @@ _test-aarch64-prep-systest:
 # and tools/tests/check_ci_schedule.py pins that value.
 _test-aarch64-run-systest:
 	python3 qemutests/aarch64_systest.py \
+	  --gic-version $(AARCH64_GIC_VERSION) \
 	  --image "$(DISK_IMG)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --qemu "$(AARCH64_QEMU)" \
@@ -610,6 +612,7 @@ test-aarch64-pci-msi: $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEF
 	  --esp-kernel-src "$(BUILD_DIR)/artifacts/kernel.elf" \
 	  --esp-kernel kernel.elf --esp-config "$(AARCH64_ESP_CONFIG)"
 	python3 qemutests/pci_msi_e2e.py --arch aarch64 \
+	  --gic-version $(AARCH64_GIC_VERSION) \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --image "$(TEST_AARCH64_PCI_MSI_IMG)" \

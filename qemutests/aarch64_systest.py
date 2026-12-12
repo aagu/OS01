@@ -122,10 +122,11 @@ def build_qemu_cmd(
     firmware: str,
     image: str,
     dtb_path: str,
+    gic_version: int = 2,
 ) -> list[str]:
     return [
         qemu,
-        "-M", "virt,gic-version=2,acpi=off",
+        "-M", f"virt,gic-version={gic_version},acpi=off",
         "-cpu", "cortex-a53",
         "-smp", str(cpus),
         "-m", str(memory),
@@ -206,6 +207,7 @@ def _execute_qemu_boot(
     firmware: str,
     image: str,
     timeout: int,
+    gic_version: int = 2,
 ) -> tuple[str, list[str], Optional[int], bool]:
     """Run one headless aarch64 QEMU virt boot and return serial text + metadata."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -214,7 +216,7 @@ def _execute_qemu_boot(
         subprocess.run(
             [
                 qemu,
-                "-M", "virt,gic-version=2",
+                "-M", f"virt,gic-version={gic_version}",
                 "-cpu", "cortex-a53",
                 "-smp", str(cpus),
                 "-m", str(memory),
@@ -237,6 +239,7 @@ def _execute_qemu_boot(
             firmware=firmware,
             image=image,
             dtb_path=packed,
+            gic_version=gic_version,
         )
         master, slave = pty.openpty()
         proc = subprocess.Popen(
@@ -368,12 +371,13 @@ def run_once(
     timeout: int,
     build_dir: Optional[str] = None,
     profile: str = "aarch64-clang",
+    gic_version: int = 2,
     runner_fn: Optional[Callable[..., tuple[str, list[str], Optional[int], bool]]] = None,
 ) -> tuple[int, dict[str, Any]]:
     started_mono = time.monotonic()
     utc_started_at = datetime.now(timezone.utc).isoformat()
     fn = runner_fn or _execute_qemu_boot
-    text, cmd, child_rc, stopped_by_runner = fn(
+    call_kwargs = dict(
         qemu=qemu,
         cpus=cpus,
         memory=memory,
@@ -381,6 +385,9 @@ def run_once(
         image=image,
         timeout=timeout,
     )
+    if runner_fn is None:
+        call_kwargs["gic_version"] = gic_version
+    text, cmd, child_rc, stopped_by_runner = fn(**call_kwargs)
     parsed = parse_systest_output(text)
     rc = 0 if parsed["ok"] else 1
 
@@ -434,6 +441,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     ap.add_argument("--image", required=True)
     ap.add_argument("--firmware", required=True)
     ap.add_argument("--qemu", default="qemu-system-aarch64")
+    ap.add_argument("--gic-version", type=int, choices=(2, 3), default=2)
     ap.add_argument("--cpus", type=int, nargs="+", default=[1])
     ap.add_argument("--memory", type=int, default=512)
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
@@ -463,6 +471,7 @@ def main(
             timeout=args.timeout,
             build_dir=args.build_dir,
             profile=args.profile,
+            gic_version=args.gic_version,
             runner_fn=runner_fn,
         )
         if rc != 0:

@@ -64,7 +64,7 @@ def build_qemu_cmd(args: argparse.Namespace) -> list[str]:
     if args.arch == "aarch64":
         return [
             args.qemu,
-            "-M", "virt,gic-version=2,acpi=off",
+            "-M", f"virt,gic-version={args.gic_version},acpi=off",
             "-cpu", "cortex-a53",
             "-smp", str(args.smp),
             "-m", str(args.memory),
@@ -80,7 +80,7 @@ def build_qemu_cmd(args: argparse.Namespace) -> list[str]:
     raise ValueError(f"unsupported arch: {args.arch}")
 
 
-def check_transcript(text: str) -> list[str]:
+def check_transcript(text: str, *, arch: str = "", gic_version: int = 2) -> list[str]:
     norm = text.replace("\r", "")
     errors: list[str] = []
     for bad in FATAL_MARKERS:
@@ -95,6 +95,8 @@ def check_transcript(text: str) -> list[str]:
             errors.append(f"marker out of order: {marker!r}")
         else:
             last_pos = pos
+    if arch == "aarch64" and gic_version == 3 and "[gicv3-its] ready:" not in norm:
+        errors.append("missing required marker for GICv3 ITS: '[gicv3-its] ready:'")
     return errors
 
 
@@ -167,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qemu", required=True)
     parser.add_argument("--firmware", required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--gic-version", type=int, choices=(2, 3), default=2)
     parser.add_argument("--smp", type=int, default=2)
     parser.add_argument("--memory", type=int, default=512)
     parser.add_argument("--timeout", type=float, default=90.0)
@@ -189,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             transcript, encoding="utf-8"
         )
 
-    errors = check_transcript(transcript)
+    errors = check_transcript(transcript, arch=args.arch, gic_version=args.gic_version)
     if timed_out and not errors:
         errors.append(f"timed out after {args.timeout}s")
 

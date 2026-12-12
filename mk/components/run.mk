@@ -143,7 +143,7 @@ endif
 AARCH64_GIC_VERSION ?= 2
 AARCH64_SMP_MATRIX ?= 1 2 4
 AARCH64_SMP_REPEAT ?= 3
-ifneq ($(filter test-aarch64,$(MAKECMDGOALS)),)
+ifneq ($(filter test-aarch64 test-aarch64-pci-msi run-aarch64-uefi,$(MAKECMDGOALS)),)
 ifneq ($(filter-out 2 3,$(AARCH64_GIC_VERSION)),)
 $(error AARCH64_GIC_VERSION must be 2 or 3, got '$(AARCH64_GIC_VERSION)')
 endif

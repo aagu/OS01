@@ -172,7 +172,8 @@ def self_test() -> None:
 
 
 def qemu_command(args, dtb: str, sock: str) -> list:
-    return [args.qemu, "-M", "virt,gic-version=2,acpi=off", "-cpu", "cortex-a53",
+    gic_ver = getattr(args, "gic_version", 2)
+    return [args.qemu, "-M", f"virt,gic-version={gic_ver},acpi=off", "-cpu", "cortex-a53",
             "-smp", str(args.cpus), "-m", "512",
             "-drive", "if=pflash,format=raw,file=" + args.firmware,
             "-drive", "if=none,file=" + args.image +
@@ -451,6 +452,8 @@ def main() -> int:
                         help="path to qemu-system-aarch64 binary")
     parser.add_argument("--log-dir",
                         help="directory to write serial.log and metadata")
+    parser.add_argument("--gic-version", type=int, choices=(2, 3), default=2,
+                        help="QEMU virt GIC version (2 or 3, default 2)")
     parser.add_argument("--cpus", type=int, default=1,
                         help="SMP CPU count forwarded to -smp "
                              "(must match the diagnostic DTB's /cpus)")
@@ -491,7 +494,7 @@ def main() -> int:
     if args.diagnostic_dtb == "auto":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from aarch64_uefi_smp import generate_diagnostic_dtb
-        dtb = generate_diagnostic_dtb(args.qemu, args.log_dir, args.cpus)
+        dtb = generate_diagnostic_dtb(args.qemu, args.log_dir, args.cpus, gic_version=args.gic_version)
     else:
         dtb = args.diagnostic_dtb
 
