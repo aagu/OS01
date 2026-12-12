@@ -8,6 +8,8 @@
 #include <selftest/exec.h>
 #include <kernel.h>
 #include <errno.h>
+#include <uapi/resource.h>
+#include <time/clockevent.h>
 
 static inline bool wait_caller_is_idle(const task_t *waiter)
 {
@@ -69,7 +71,14 @@ static bool waitpid_should_unblock(task_t *waiter)
     return false;
 }
 
-// ── do_waitpid ────────────────────────────────────────────
+/* Tick counters are sampled at OS01_TICK_HZ. */
+static void wait_ticks_to_timeval(uint64_t ticks, struct timeval *tv)
+{
+    tv->tv_sec = ticks / OS01_TICK_HZ;
+    tv->tv_usec = (ticks % OS01_TICK_HZ) * (1000000ULL / OS01_TICK_HZ);
+}
+
+// ── do_waitpid / do_wait4 ─────────────────────────────────
 // Block until a child with <pid> exits, or return immediately
 // if WNOHANG is set and no child is ready.
 //
@@ -77,6 +86,12 @@ static bool waitpid_should_unblock(task_t *waiter)
 // pid == -1 → wait for any child
 // Returns child PID on success, -ECHILD if no such child, -EINTR if interrupted.
 int64_t do_waitpid(int64_t pid, int *user_status, int options)
+{
+    return do_wait4(pid, user_status, options, NULL);
+}
+
+int64_t do_wait4(int64_t pid, int *user_status, int options,
+                 struct rusage *user_rusage)
 {
     if (wait_caller_is_idle(current) && !(options & WNOHANG))
         return -EINVAL;
@@ -90,6 +105,8 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
         int64_t   child_pid      = -1;
         uint64_t  child_birth_id = 0;
         int64_t   exit_code      = 0;
+        uint64_t  child_utime    = 0;
+        uint64_t  child_stime    = 0;
         bool      exists         = false;
 
         // Single lock-protected scan: determine existence and detach the
@@ -122,6 +139,8 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
                 child_pid      = t->pid;
                 child_birth_id = t->birth_id;
                 exit_code      = t->exit_code;
+                child_utime    = t->utime_ticks;
+                child_stime    = t->stime_ticks;
                 list_del(&t->list);
                 t->list.next = NULL;
                 t->list.prev = NULL;
@@ -141,6 +160,16 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
                 status_rc = copy_to_user_ft(user_status, &status, sizeof(status));
             }
 
+            /* Snapshot under the lock above; the only fields OS01
+             * accounts are utime/stime, so everything else stays zero. */
+            ssize_t rusage_rc = 0;
+            if (user_rusage) {
+                struct rusage ru = { 0 };
+                wait_ticks_to_timeval(child_utime, &ru.ru_utime);
+                wait_ticks_to_timeval(child_stime, &ru.ru_stime);
+                rusage_rc = copy_to_user_ft(user_rusage, &ru, sizeof(ru));
+            }
+
             // Synchronous reclamation (no more schedule() reaper).
             // Order: free the two standalone slabs first, then the
             // task_union (which contains the task_t itself).
@@ -157,7 +186,11 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
                                                    (int)exit_code, (int)status_rc);
             }
 #endif
-            return (status_rc < 0) ? status_rc : child_pid;
+            if (status_rc < 0)
+                return status_rc;
+            if (rusage_rc < 0)
+                return rusage_rc;
+            return child_pid;
         }
 
         // If blocker_wait() returned -EINTR, we re-scanned once to reap

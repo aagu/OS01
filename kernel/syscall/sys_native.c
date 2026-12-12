@@ -3,6 +3,7 @@
 #include <syscall/dispatch.h>
 #include <uapi/syscall.h>
 #include <uapi/time.h>
+#include <uapi/resource.h>
 #include <sched/task.h>
 #include <sched/exec.h>
 #include <sched/fork.h>
@@ -98,13 +99,20 @@ int64_t sys_native_waitpid(syscall_ctx_t *ctx)
     int64_t pid = (int64_t)(int)ctx->args[0];
     uint64_t status_addr = ctx->args[1];
     int options = (int)ctx->args[2];
+    uint64_t rusage_addr = ctx->args[3]; /* wait4(); 0 from plain waitpid */
 
     if (status_addr) {
         int rc = syscall_prepare_user_write(status_addr, sizeof(int));
         if (rc < 0)
             return rc;
     }
-    return do_waitpid(pid, (int *)(uintptr_t)status_addr, options);
+    if (rusage_addr) {
+        int rc = syscall_prepare_user_write(rusage_addr, sizeof(struct rusage));
+        if (rc < 0)
+            return rc;
+    }
+    return do_wait4(pid, (int *)(uintptr_t)status_addr, options,
+                    (struct rusage *)(uintptr_t)rusage_addr);
 }
 
 static void free_deep_argv(char **kargv, char **kenvp)

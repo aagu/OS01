@@ -3,7 +3,31 @@
 
 #include <sys/cdefs.h>
 #include <sys/types.h>
+#include <sys/time.h>
 #include <stdint.h>
+
+/* Linux-compatible rusage layout; must match kernel/include/uapi/resource.h. */
+#ifndef _OS01_RUSAGE_DEFINED
+#define _OS01_RUSAGE_DEFINED
+struct rusage {
+    struct timeval ru_utime;
+    struct timeval ru_stime;
+    int64_t ru_maxrss;
+    int64_t ru_ixrss;
+    int64_t ru_idrss;
+    int64_t ru_isrss;
+    int64_t ru_minflt;
+    int64_t ru_majflt;
+    int64_t ru_nswap;
+    int64_t ru_inblock;
+    int64_t ru_oublock;
+    int64_t ru_msgsnd;
+    int64_t ru_msgrcv;
+    int64_t ru_nsignals;
+    int64_t ru_nvcsw;
+    int64_t ru_nivcsw;
+};
+#endif
 
 #define RLIMIT_CPU   0
 #define RLIMIT_FSIZE 1

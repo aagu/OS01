@@ -1216,8 +1216,8 @@ void test_hostile(void)
                 FAIL("h6_waitpid_bad_status", "inner fork");
             } else if (pid == 0) {
                 // Inner child: just verify bad-status waitpid -EFAULT.
-                int64_t r1 = syscall(SYS_waitpid, (uint64_t)cpid,
-                                     (uint64_t)0x1, 0);
+                int64_t r1 = syscall4(SYS_waitpid, (uint64_t)cpid,
+                                      (uint64_t)0x1, 0, 0);
                 _exit(r1 == -EFAULT ? 0 : 1);
             } else {
                 int st; waitpid(pid, &st, 0);

@@ -5,6 +5,13 @@
 
 ## 2026-12-12
 
+- feat(user,busybox,syscall): **BusyBox `time` applet 启用——wait4/rusage 支持**：
+  - **syscall ABI**：`SYS_waitpid` 增加第 4 参数 `r10=rusage`（可选；普通 `waitpid` 传 0）。`kernel/sched/wait.c` 新增 `do_wait4()`：在 `task_list_lock` 内、`sched_free_reaped_task()` 之前快照 zombie 的 `utime_ticks/stime_ticks`，按 `OS01_TICK_HZ` 换算进 `struct rusage.ru_utime/ru_stime`，其余字段零填充；`do_waitpid()` 保留为传 `NULL` 的包装，既有调用点不变。x86 Linux ABI 的 `wait4` 重映射天然透传第 4 参数。
+  - **头文件**：`kernel/include/uapi/resource.h` 与 `libc/include/sys/resource.h` 增加 Linux 兼容 `struct rusage`；时间结构与 rusage 使用共享 `_OS01_*_DEFINED` 守卫，修复宿主测试同时包含内核 uapi 与 libc 头时的重复定义。
+  - **libc**：新增 `wait4()` / `wait3()`；`vfork()` 从 ENOSYS 桩改为 `fork()` 包装（OS01 无 `CLONE_VM/CLONE_VFORK`，BusyBox `time` 走 vfork）。
+  - **BusyBox**：`CONFIG_TIME=y`，`config/rootfs.mk` 增加 `/bin/time -> busybox`；删除 `user/timeit.c` 与 `user/Makefile` 注册，`/bin/time` 取代之。
+  - **验收**：`test_waitpid` 新增 3 例（ticks 换算、NULL rusage、坏 rusage 指针先校验后回收）；`make test-host` 全绿、`make test-static` 全绿；`make OS01_SYSTEST=1 test-syscall` 167/167；x86_64 QEMU 实测 `/bin/time /bin/busybox sleep 1` → `real 0m 1.04s / user 0m 0.00s / sys 0m 0.03s`；`PROFILE=aarch64-clang` 镜像构建通过。
+
 - fix(aarch64,display): **Bochs BAR0 预映射修复——`make PROFILE=aarch64-clang run` 挂死闭环**（根因取证见 [`aarch64-run-bochs-vmm-gate-handoff-2026-12-12.md`](aarch64-run-bochs-vmm-gate-handoff-2026-12-12.md)）：
   - **根因**：`813e187e`（fb write-combining）把 `bochs_probe()` 的 BAR0 映射从 `pci_iomap_range()`（消费 Stage-3 预映射的 2 MiB Device 块，零页表写入）换成 `aarch64_fb_remap_prepare()`（probe 阶段新建 4 KiB WC 叶子）；该阶段处于 `arch_boot_percpu()` 已置 `smp_starting=1`、BSP 尚未在 `arch_boot_runtime()` 发布 `ipi_ready` 的窗口，QMP 实测 `smp_starting=1 / ipi_ready_count=0 / dtb_cpu_count()=1`——单核也计入 BSP，首次 4 KiB 映射即触发 `vmm_gate_violation()`（弱默认静默自旋）：串口停在 `subsys: init thermal ... ok`、无 ash、bochs-display 从未编程（GTK 窗口持续 "Guest has not initialized the display (yet)"）。`aarch64-pcie-bochs-virt` 套件本地归档实为 FAIL、同因（勘误初版 handoff 的"该套件通过"推测）。
   - **修复（Stage 3 预映射 + Stage 5 消费）**：`pcie_prepare_bochs_bar0()` 扩展为同时识别 MMIO32/MMIO64 BAR0，以 Normal-NC 映射到直映地址（新增 `aarch64_pt_ensure_normal_nc_2m()` 2 MiB 块原语与 `aarch64_boot_mmio_map_nc()`，UEFI RAM 重叠校验同 Device 路径），记录 BDF/PA/VA/长度；通用 MMIO32 窗口在 BAR0 边界切分（`pcie_map_mmio32_window()`，杜绝同 PA Device/NC 双映射）；root 提前发布进 `s_ready_roots[]` 供 `can_size_bar`/`translate_resource` 使用并在窗口标记后回写刷新。`bochs_probe()` 经 `aarch64_pcie_bochs_bar0_lookup()` 按 BDF+BAR0 地址消费直映 VA，两条 GOP 分支替换全部 `aarch64_fb_remap_*()` 调用；预映射缺失记录原因并 `-ENODEV` 保底启动。ping-pong 槽位机制仅剩运行期 setres 换模式使用（gate 开闸后）。

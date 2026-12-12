@@ -8,29 +8,41 @@
 extern "C" {
 #endif
 
+#ifndef _OS01_TIMEVAL_DEFINED
+#define _OS01_TIMEVAL_DEFINED
 struct timeval {
     uint64_t tv_sec;    /* seconds */
     uint64_t tv_usec;   /* microseconds */
 };
+#endif
 
+#ifndef _OS01_TIMEZONE_DEFINED
+#define _OS01_TIMEZONE_DEFINED
 struct timezone {
     int tz_minuteswest; /* minutes west of Greenwich */
     int tz_dsttime;     /* type of DST correction */
 };
+#endif
 
+#ifndef _OS01_TIMESPEC_DEFINED
+#define _OS01_TIMESPEC_DEFINED
 struct timespec {
     uint64_t tv_sec;    /* seconds */
     uint64_t tv_nsec;   /* nanoseconds */
 };
+#endif
 
 #define ITIMER_REAL    0
 #define ITIMER_VIRTUAL 1
 #define ITIMER_PROF    2
 
+#ifndef _OS01_ITIMERVAL_DEFINED
+#define _OS01_ITIMERVAL_DEFINED
 struct itimerval {
     struct timeval it_interval; /* reload */
     struct timeval it_value;    /* remaining / delay */
 };
+#endif
 
 int gettimeofday(struct timeval *tv, struct timezone *tz);
 int nanosleep(const struct timespec *req, struct timespec *rem);

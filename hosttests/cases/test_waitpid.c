@@ -14,6 +14,7 @@
 #include <arch/syscall.h>
 #include <arch/clocksource.h>
 #include <uapi/syscall.h>
+#include <uapi/resource.h>
 
 /* ── Controlled host-test runtime for real wait.c + sys_native.c ── */
 
@@ -31,6 +32,7 @@ list_t *task_list_next(list_t *pos)
 
 static int g_prepare_rc = 0;
 static int g_prepare_calls = 0;
+static int g_prepare_fail_call = 0; /* 1-based call index that fails; 0 = never */
 static uint64_t g_prepare_last_addr = 0;
 static uint64_t g_prepare_last_len = 0;
 
@@ -54,6 +56,8 @@ int syscall_prepare_user_write(uint64_t addr, uint64_t len)
     g_prepare_last_addr = addr;
     g_prepare_last_len = len;
     if (g_uaccess_mode == UACCESS_FAIL_PREPARE)
+        return -EFAULT;
+    if (g_prepare_fail_call && g_prepare_calls == g_prepare_fail_call)
         return -EFAULT;
     return g_prepare_rc;
 }
@@ -263,6 +267,7 @@ static void reset_env(void)
 
     g_prepare_rc = 0;
     g_prepare_calls = 0;
+    g_prepare_fail_call = 0;
     g_prepare_last_addr = 0;
     g_prepare_last_len = 0;
 
@@ -566,6 +571,86 @@ static void test_waitpid_eintr_rescan_reaps_newly_ready_child(void)
     assert_true(g_freed_tasks[0] == &c1);
 }
 
+static void test_wait4_fills_rusage_from_child_ticks(void)
+{
+    TEST_SUITE("wait4 fills ru_utime/ru_stime from child ticks at 100 Hz");
+    reset_env();
+
+    task_t c1;
+    init_child(&c1, 120, 0x22 << 8, TASK_ZOMBIE, 0);
+    c1.utime_ticks = 150; /* 1.5 s */
+    c1.stime_ticks = 50;  /* 0.5 s */
+
+    int status = 0;
+    struct rusage ru;
+    memset(&ru, 0xaa, sizeof(ru));
+    syscall_ctx_t ctx = {
+        .nr = SYS_waitpid,
+        .args = { 120, (uint64_t)(uintptr_t)&status, 0,
+                  (uint64_t)(uintptr_t)&ru }
+    };
+    assert_eq(120, sys_native_waitpid(&ctx));
+    assert_eq(0x22 << 8, status);
+    assert_eq(2, g_prepare_calls);
+    assert_eq(2, g_copy_to_user_calls);
+    assert_eq(1, g_free_calls);
+    assert_eq(1, ru.ru_utime.tv_sec);
+    assert_eq(500000, ru.ru_utime.tv_usec);
+    assert_eq(0, ru.ru_stime.tv_sec);
+    assert_eq(500000, ru.ru_stime.tv_usec);
+    /* Fields the kernel does not account are zeroed, not leaked stack. */
+    assert_eq(0, ru.ru_maxrss);
+    assert_eq(0, ru.ru_nvcsw);
+}
+
+static void test_wait4_null_rusage_skips_copy(void)
+{
+    TEST_SUITE("wait4 with NULL rusage skips the second prepare/copy");
+    reset_env();
+
+    task_t c1;
+    init_child(&c1, 121, 0, TASK_ZOMBIE, 0);
+
+    int status = 0;
+    syscall_ctx_t ctx = {
+        .nr = SYS_waitpid,
+        .args = { 121, (uint64_t)(uintptr_t)&status, 0 }
+    };
+    assert_eq(121, sys_native_waitpid(&ctx));
+    assert_eq(1, g_prepare_calls);
+    assert_eq(1, g_copy_to_user_calls);
+}
+
+static void test_wait4_bad_rusage_pointer_preserves_zombie(void)
+{
+    TEST_SUITE("wait4 validates the rusage pointer before reaping");
+    reset_env();
+
+    task_t c1;
+    init_child(&c1, 122, 0x44 << 8, TASK_ZOMBIE, 0);
+
+    int status = 0;
+    struct rusage ru;
+    g_prepare_fail_call = 2; /* status ok, rusage prepare fails */
+    syscall_ctx_t ctx = {
+        .nr = SYS_waitpid,
+        .args = { 122, (uint64_t)(uintptr_t)&status, 0,
+                  (uint64_t)(uintptr_t)&ru }
+    };
+    assert_eq(-EFAULT, sys_native_waitpid(&ctx));
+    assert_eq(2, g_prepare_calls);
+    assert_eq(0, g_copy_to_user_calls);
+    assert_eq(0, g_free_calls);
+    assert_not_null(c1.list.next);
+
+    /* Retrying with a valid rusage pointer still reaps the preserved zombie. */
+    g_prepare_fail_call = 0;
+    assert_eq(122, sys_native_waitpid(&ctx));
+    assert_eq(0x44 << 8, status);
+    assert_eq(1, g_free_calls);
+    assert_true(g_freed_tasks[0] == &c1);
+}
+
 static void test_sys_native_exec(void)
 {
     TEST_SUITE("sys_native_exec marshals path/argv/envp and sets suppress_writeback");
@@ -833,6 +918,9 @@ int main(void)
     test_waitpid_any_child_skips_on_cpu_zombie_for_ready_sibling();
     test_waitpid_eintr_rescan_reaps_newly_ready_child();
     test_waitpid_idle_filtering_and_blocking_einval();
+    test_wait4_fills_rusage_from_child_ticks();
+    test_wait4_null_rusage_skips_copy();
+    test_wait4_bad_rusage_pointer_preserves_zombie();
     test_sys_native_exec();
     test_sys_native_signal_syscalls();
     printf("\n%s: %d total, %d passed, %d failed\n",

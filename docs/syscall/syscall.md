@@ -18,7 +18,7 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 9 | `SYS_dup` | rdi=fd | Duplicate fd |
 | 10 | `SYS_dup2` | rdi=oldfd, rsi=newfd | Duplicate to specific fd |
 | 11 | `SYS_fork` | — | Fork current process |
-| 12 | `SYS_waitpid` | rdi=pid, rsi=status, rdx=options | Wait for child (shared native: x86_64 + AArch64) |
+| 12 | `SYS_waitpid` | rdi=pid, rsi=status, rdx=options, r10=rusage (optional, wait4) | Wait for child (shared native: x86_64 + AArch64) |
 | 13 | `SYS_pipe` | rdi=pipefd[2] | Create pipe |
 | 14 | `SYS_chdir` | rdi=path | Change directory |
 | 15 | `SYS_getcwd` | rdi=buf, rsi=size | Get cwd |
@@ -279,7 +279,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
   - `kernel/include/syscall/compat.h`: Public facade header.
   - `kernel/syscall/compat/dispatch.c`: Dispatch router & `-ENOSYS` sentinels.
   - `kernel/syscall/compat/table_x86_64.c`: 16-bit mapping table.
-  - `kernel/syscall/compat/proc.c`: Process & signal domain adapters (`rt_sigaction`, `wait4`).
+  - `kernel/syscall/compat/proc.c`: Process & signal domain adapters (`rt_sigaction`, `wait4`; `wait4`'s `rusage` argument is forwarded and filled from the reaped child's tick counters).
   - `kernel/syscall/compat/fs.c`: Filesystem domain adapters.
 
 ---

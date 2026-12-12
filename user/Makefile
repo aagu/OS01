@@ -118,7 +118,7 @@ include $(OS01_ROOT)/user/apps.mk
 USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb \
                          mousetest netmodeltest nettest poweroff \
                          reboot sh sigtest smp_stress socktest spin \
-                         timeit udptest \
+                         udptest \
                          desktop doom monitor setres terminal tetris \
                          fb_pixel_test test_display_owner test_fp test_gfx \
                          test_gui_fault test_gui_input test_lvgl \

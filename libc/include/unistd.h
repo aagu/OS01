@@ -10,7 +10,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-int vfork(void);
+pid_t vfork(void);
 int setsid(void);
 pid_t getsid(pid_t pid);
 

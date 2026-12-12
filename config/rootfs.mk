@@ -39,7 +39,7 @@ ROOTFS_INTERP_FILES += /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
                        /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
 endif
 ROOTFS_FILES += $(ROOTFS_INTERP_FILES)
-ROOTFS_SYMLINKS := /bin/wget=busybox /bin/gunzip=busybox /bin/sh=busybox /bin/[=busybox /bin/[[=busybox /bin/cat=busybox /bin/head=busybox /bin/tail=busybox /bin/cp=busybox /bin/mv=busybox /bin/rm=busybox /bin/mkdir=busybox /bin/rmdir=busybox /bin/echo=busybox /bin/printf=busybox /bin/sort=busybox /bin/kill=busybox /bin/find=busybox /bin/ln=busybox /bin/clear=busybox
+ROOTFS_SYMLINKS := /bin/wget=busybox /bin/gunzip=busybox /bin/sh=busybox /bin/[=busybox /bin/[[=busybox /bin/cat=busybox /bin/head=busybox /bin/tail=busybox /bin/cp=busybox /bin/mv=busybox /bin/rm=busybox /bin/mkdir=busybox /bin/rmdir=busybox /bin/echo=busybox /bin/printf=busybox /bin/sort=busybox /bin/kill=busybox /bin/find=busybox /bin/ln=busybox /bin/clear=busybox /bin/time=busybox
 # A discovered native program takes precedence over an applet symlink.
 ROOTFS_SYMLINKS := $(filter-out $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=%),$(ROOTFS_SYMLINKS))
 

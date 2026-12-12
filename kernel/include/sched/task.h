@@ -351,7 +351,10 @@ static inline void itimer_task_init(struct task_struct *t)
 int64_t spawn_user_task(const char *path, const char *const *argv);
 void schedule(void);
 _Noreturn void do_exit(uint64_t status);
+struct rusage;
 int64_t do_waitpid(int64_t pid, int *user_status, int options);
+int64_t do_wait4(int64_t pid, int *user_status, int options,
+                 struct rusage *user_rusage);
 
 // ── Kernel thread API ──────────────────────────────────────
 // Create a PF_KTHREAD task that runs fn(arg), then do_exit(0).
