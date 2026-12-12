@@ -11869,6 +11869,32 @@
         "action": "unique",
         "reason": "Primary host unit test verifying SDHC/SDSC identification, CSD v1/v2 decoding, chunked I/O, and shutdown retirement"
       }
+    },
+    {
+      "id": "driver.aarch64.q8b_sdhci",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "q8b_sdhci",
+      "trigger": "host runner invokes test_q8b_sdhci.elf",
+      "assertions": [
+        "Q8B SDHCI services CORE_PWRCTL idempotently on status==0 and combines BUS|IO ACKs after CLEAR drains",
+        "RESET_ALL interleaves CORE_PWRCTL polling without deadlock and GCC base_clock==0 succeeds via vendor set_clock",
+        "3.3V cold init and 1.8V UHS-I takeover attach mmca with boot_source_id 0x101 and retire cleanly on shutdown"
+      ],
+      "failure_modes": [
+        "CORE_PWRCTL deadlock on RESET_ALL or 1.8V signaling/DLL mishandling during UHS-I takeover"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_q8b_sdhci.c",
+        "selector": "test_q8b_sdhci",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying Dragon Q8B SDCC2 (sdhci-msm-v5) vendor hooks, PWRCTL handshake, and 1.8V UHS-I takeover"
+      }
     }
   ]
 }

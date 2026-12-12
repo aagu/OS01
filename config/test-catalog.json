@@ -5450,6 +5450,19 @@
       }
     },
     {
+      "id": "test_q8b_sdhci",
+      "layer": "host",
+      "subsystem": "aarch64",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.aarch64.q8b_sdhci"
+      ],
+      "link": "q8b-sdhci",
+      "source": "hosttests/cases/test_q8b_sdhci.c"
+    },
+    {
       "id": "test_q8b_xhci_attach",
       "layer": "host",
       "subsystem": "drivers",

@@ -1126,3 +1126,41 @@ LINK_GROUP_sd-card := \
 .PHONY: test-sd-card
 test-sd-card: $(TEST_BLD)/test_sd_card.elf
 	$<
+
+# Dragon Q8B SDCC2 (sdhci-msm-v5) board driver
+$(TEST_BLD)/q8b_sdhci_resources_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_sdhci_resources.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_sdhci.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_platform_res.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_sdhci_profile.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_mmio.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -DAARCH64_PCIE_HOST_TEST=1 -c $< -o $@
+
+$(TEST_BLD)/q8b_sdhci_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_sdhci.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_sdhci.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_sdhci_profile.h \
+		$(TESTS_DIR)/kernel/include/driver/sdhci.h \
+		$(TESTS_DIR)/kernel/include/driver/sd_card.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_q8b-sdhci = $(SDHCI_HOST_CFLAGS)
+LINK_LDFLAGS_q8b-sdhci = -lpthread
+LINK_GROUP_q8b-sdhci := \
+    $(TEST_BLD)/q8b_sdhci_production.o \
+    $(TEST_BLD)/sd_card_production.o \
+    $(TEST_BLD)/sdhci_production.o \
+    $(TEST_BLD)/blockdev_production.o \
+    $(TEST_BLD)/bcache_production.o \
+    $(TEST_BLD)/bcache_wait.o \
+    $(TEST_BLD)/arch6_bcache_runtime.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-q8b-sdhci
+test-q8b-sdhci: $(TEST_BLD)/test_q8b_sdhci.elf
+	$<
