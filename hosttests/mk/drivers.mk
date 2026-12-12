@@ -748,9 +748,18 @@ LINK_GROUP_rp1-topology := \
 test-aarch64-rp1-topology: $(TEST_BLD)/test_aarch64_rp1_topology.elf
 	$<
 
+$(TEST_BLD)/q8b_platform_res_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_platform_res.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_platform_res.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_mmio.h \
+		$(TESTS_DIR)/shared/include/core/bootinfo.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -DAARCH64_PCIE_HOST_TEST=1 -c $< -o $@
+
 $(TEST_BLD)/q8b_xhci_resources_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_xhci_resources.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_platform_res.h \
 		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_mmio.h \
@@ -760,6 +769,7 @@ $(TEST_BLD)/q8b_xhci_resources_production.o: \
 
 LINK_CFLAGS_q8b-xhci-resources = $(AARCH64_PT_SW_HOST_CFLAGS) -DAARCH64_PCIE_HOST_TEST=1
 LINK_GROUP_q8b-xhci-resources := \
+    $(TEST_BLD)/q8b_platform_res_production.o \
     $(TEST_BLD)/q8b_xhci_resources_production.o \
     $(TEST_BLD)/boot_mmio_production.o \
     $(TEST_BLD)/aarch64_pt_production.o \
@@ -768,6 +778,7 @@ LINK_GROUP_q8b-xhci-resources := \
 $(TEST_BLD)/q8b_xhci_attach_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_xhci.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_platform_res.h \
 		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
 		$(TESTS_DIR)/kernel/include/driver/xhci.h \
@@ -779,6 +790,7 @@ LINK_CFLAGS_q8b-xhci-attach = $(XHCI_HOST_CFLAGS)
 LINK_GROUP_q8b-xhci-attach := \
     $(TEST_BLD)/q8b_xhci_attach_production.o \
     $(TEST_BLD)/q8b_xhci_resources_production.o \
+    $(TEST_BLD)/q8b_platform_res_production.o \
     $(TEST_BLD)/aarch64_xhci_dma_production.o \
     $(TEST_BLD)/xhci_msc_production.o \
     $(TEST_BLD)/xhci_platform_production.o \
