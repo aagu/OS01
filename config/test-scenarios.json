@@ -11821,6 +11821,54 @@
         "action": "unique",
         "reason": "Sole host contract test for /proc/block, /proc/mounts formatters and user/lsblk.c"
       }
+    },
+    {
+      "id": "driver.storage.sdhci",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "sdhci",
+      "trigger": "host runner invokes test_sdhci.elf",
+      "assertions": [
+        "test_sdhci passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_sdhci"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sdhci.c",
+        "selector": "test_sdhci",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying architecture-neutral SDHCI reset, clock, R1b busy-wait, 1.8V takeover, and unaligned PIO"
+      }
+    },
+    {
+      "id": "driver.storage.sd_card",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "sd_card",
+      "trigger": "host runner invokes test_sd_card.elf",
+      "assertions": [
+        "test_sd_card passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_sd_card"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sd_card.c",
+        "selector": "test_sd_card",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying SDHC/SDSC identification, CSD v1/v2 decoding, chunked I/O, and shutdown retirement"
+      }
     }
   ]
 }

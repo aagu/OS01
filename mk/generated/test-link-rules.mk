@@ -354,6 +354,18 @@ $(TEST_BLD)/test_sched_fork.o: $(TEST_CASES)/test_sched_fork.c
 $(TEST_BLD)/test_sched_fork.elf: $(TEST_BLD)/test_sched_fork.o $(LINK_GROUP_sched-fork)
 	$(HOST_CC) $(LINK_LDFLAGS_sched-fork) -o $@ $^
 
+$(TEST_BLD)/test_sd_card.o: $(TEST_CASES)/test_sd_card.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sd-card)),$(LINK_CFLAGS_sd-card),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sd_card.elf: $(TEST_BLD)/test_sd_card.o $(LINK_GROUP_sd-card)
+	$(HOST_CC) $(LINK_LDFLAGS_sd-card) -o $@ $^
+
+$(TEST_BLD)/test_sdhci.o: $(TEST_CASES)/test_sdhci.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sdhci)),$(LINK_CFLAGS_sdhci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sdhci.elf: $(TEST_BLD)/test_sdhci.o $(LINK_GROUP_sdhci)
+	$(HOST_CC) $(LINK_LDFLAGS_sdhci) -o $@ $^
+
 $(TEST_BLD)/test_serial_core.o: $(TEST_CASES)/test_serial_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_serial-core)),$(LINK_CFLAGS_serial-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

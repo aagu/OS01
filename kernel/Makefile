@@ -197,6 +197,8 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/xhci_msc.c \
     driver/usb_msc.c \
     driver/usb_msc_bot.c \
+    driver/sdhci.c \
+    driver/sd_card.c \
     driver/usb_devfs.c \
     subsys/subsys.c \
     random/random.c \

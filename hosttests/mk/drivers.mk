@@ -1073,3 +1073,44 @@ LINK_GROUP_rp1-eth := \
 .PHONY: test-aarch64-rp1-eth
 test-aarch64-rp1-eth: $(TEST_BLD)/test_aarch64_rp1_eth.elf
 	$<
+
+# Architecture-neutral SDHCI core & SD card block driver
+SDHCI_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -include $(TEST_MOCK)/arch9/usb_msc_mutex.h \
+    -include $(TEST_MOCK)/arch9/xhci_runtime.h -DOS01_HOST_TEST
+
+$(TEST_BLD)/sdhci_production.o: $(TESTS_DIR)/kernel/driver/sdhci.c \
+		$(TESTS_DIR)/kernel/include/driver/sdhci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sd_card_production.o: $(TESTS_DIR)/kernel/driver/sd_card.c \
+		$(TESTS_DIR)/kernel/include/driver/sd_card.h \
+		$(TESTS_DIR)/kernel/include/driver/sdhci.h \
+		$(TESTS_DIR)/kernel/include/block/blockdev.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_sdhci = $(SDHCI_HOST_CFLAGS)
+LINK_GROUP_sdhci := \
+    $(TEST_BLD)/sdhci_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-sdhci
+test-sdhci: $(TEST_BLD)/test_sdhci.elf
+	$<
+
+LINK_CFLAGS_sd-card = $(SDHCI_HOST_CFLAGS)
+LINK_LDFLAGS_sd-card = -lpthread
+LINK_GROUP_sd-card := \
+    $(TEST_BLD)/sd_card_production.o \
+    $(TEST_BLD)/sdhci_production.o \
+    $(TEST_BLD)/blockdev_production.o \
+    $(TEST_BLD)/bcache_production.o \
+    $(TEST_BLD)/bcache_wait.o \
+    $(TEST_BLD)/arch6_bcache_runtime.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-sd-card
+test-sd-card: $(TEST_BLD)/test_sd_card.elf
+	$<
