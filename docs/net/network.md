@@ -42,8 +42,8 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 | 驱动 | 架构 / 接入 | 位置 | 状态 |
 |------|-------------|------|------|
 | E1000 | x86_64（架构专属），PCI + MSI-X | `kernel/arch/x86_64/driver/e1000.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API |
-| virtio-net（PCI legacy） | x86_64，PCI | `kernel/arch/x86_64/driver/virtio-net.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API |
-| virtio-net（virtio-mmio） | aarch64，MMIO | `kernel/driver/virtio_net_mmio.c` | 已在用（QEMU `virt` 首期网络栈闭环） |
+| virtio-net（PCI legacy） | x86_64，PCI | 附着 `kernel/arch/x86_64/driver/virtio-net.c`，协议在 `kernel/driver/virtio_net_core.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API；2026-12-12 改走共用核心 |
+| virtio-net（virtio-mmio） | aarch64，MMIO | 附着 `kernel/driver/virtio_net_mmio.c`，协议在 `kernel/driver/virtio_net_core.c` | 已在用（QEMU `virt` 首期网络栈闭环）；2026-12-12 改走共用核心 |
 | **Cadence GEM / MACB** | aarch64 / RPi 5，RP1 PCIe BAR1 | 中立 `kernel/driver/cadence_gem.c` + `kernel/arch/aarch64/driver/rp1_eth.c` | **2026-12-09 落地**，真机 IRQ / DMA 取证待做 |
 | **TC956x / QPS615** | aarch64 / Dragon Q8B，PCIe BAR0（桥配置 / TAMAP）+ BAR4（SFR / GPIO） | 中立 `kernel/driver/dwxgmac.c`（Synopsys XGMAC v3.01a）+ `kernel/driver/tc956x_net.c` + QCA8081 PHY | **2026-12-11 落地**，真机 IRQ / DMA 取证待做 |
 
@@ -64,6 +64,26 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 * 平台 MMIO 访问经 ops 注入（`bar0_*` / `bar4_*`），内核侧由 `kernel/arch/aarch64/bus/pci.c` 的
   `pcie_prepare_tc956x_bars()` 预映射 BAR0/BAR4——UEFI 侧负责采集 PCI BAR。
 * 走 UDM PCI 驱动注册路径（首个按 UDM 生产接线路线接入的新驱动）。
+
+
+**virtio-net 共用协议核心（2026-12-12，DUP-5）**
+
+* 协议层（vring 描述符/avail/used、RX 快照与 pbuf 交付、TX 页所有权与 used-id 回收、
+  `net_device_ops`、stop 状态机与在途引用）上提为架构中立 `kernel/driver/virtio_net_core.c`
+  （接口 `kernel/include/driver/virtio_net_core.h`，环类型与屏障 helper 在 `kernel/include/bus/virtio/vring.h`）。
+  核心不含任何 PCI/MMIO 寄存器偏移、I/O 端口操作或按架构的条件编译。
+* 两个附着文件只保留传输差异：PCI legacy 在 `kernel/arch/x86_64/driver/virtio-net.c`（BDF 探测、
+  MSI-X/MSI/INTx 降级、冲突观测），virtio-mmio 在 `kernel/driver/virtio_net_mmio.c`（槽位发现、
+  reset/feature 握手、环分配与发布、经 `arch/virtio_mmio_*` facade 的中断归属、拆解顺序）。
+* 传输差异一律经 `struct virtio_net_profile` 表达：PCI 为 10 字节头 / RX 载荷 1599 / poll 上限 64 /
+  保留一个 TX 槽 / poll 返回已消费数 / 不上报 IRQ 计数；MMIO 为 12 字节头 / RX 载荷 1600 /
+  poll 上限 16 / TX 用满全部槽 / poll 返回已交付数 / 上报 IRQ 计数。
+* 目前实际支持的传输即上述两条：x86_64 PCI legacy 与 aarch64 virtio-mmio；两者共用同一份协议实现。
+* 验收入口：宿主用例 `make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES='test_virtio_net_instances test_virtio_net_mmio'`
+  （场景 `net.virtio.net_instances` 与 `net.virtio.mmio_core`），x86 拓扑回归 `make PROFILE=x86_64-clang test-qemu SUITE=driver-model`，
+  x86 网络回归 `make PROFILE=x86_64-clang test-qemu SUITE=network`，aarch64 三模式 E2E
+  `make PROFILE=aarch64-clang test-aarch64-network AARCH64_NET_E2E_CASE=all`。
+  设计 spec 见 [`../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md`](../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md)。
 
 **roadmap 归属**：P2「真机联网」项据此收窄为剩余真机取证（RPi 5 GEM 与 Q8B XGMAC 两条路径各自待实测），
 底账见 [`../roadmap.md`](../roadmap.md#aarch64-网络栈接入)。

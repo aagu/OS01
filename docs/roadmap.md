@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——Q8B 实为 GICv3 不适用、余 RPi5 侧；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 3 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；剩余 RPi5 真机 `cat /proc/devices` 取证（Dragon Q8B 已于 2026-12-12 完成）及后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（第一轮 `DUP-1..4` / `ABS-S1..4` 已闭环；第二轮 11 项中 `DUP-6` / `DUP-7` / `DUP-8` / `ABS-S5` / `ABS-S6` / `ABS-D1` / `ABS-D2` / `ABS-D3` / `ABS-D4` 已闭环，当前待办 **2 项**：代码去重 `DUP-5` / `DUP-9`） |
+| **P2** | 架构治理 / 扩展性 | 3 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；剩余 RPi5 真机 `cat /proc/devices` 取证（Dragon Q8B 已于 2026-12-12 完成）及后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（第一轮 `DUP-1..4` / `ABS-S1..4` 已闭环；第二轮 11 项中 `DUP-6` / `DUP-7` / `DUP-8` / `ABS-S5` / `ABS-S6` / `ABS-D1` / `ABS-D2` / `ABS-D3` / `ABS-D4` / `DUP-5` 已闭环，当前待办 **1 项**：代码去重 `DUP-9`） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1（真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -71,13 +71,12 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 
 ## P2 子系统与跨架构治理（代码去重与抽象校准）
 
-第一轮（`1de664c8`）识别的 13 项中已有 **8 项闭环**（`DUP-1..4` 与 `ABS-S1..4`，见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。第二轮识别的 **11 项**可独立验收原子任务中，`DUP-6`（xHCI 附着 / DMA / unwind 去重）与 `DUP-8`（VirtIO-MMIO 传输适配器上提）已于 2026-12-09 闭环，`DUP-7`（GOP 模式优选上提）、`ABS-S5`（中立目录架构 `#ifdef` 归零）、`ABS-S6`（aarch64 专属头下沉）、`ABS-D1`（微型转发文件拍平）已于 2026-12-07 ~ 12-08 闭环，`ABS-D2`（中断分发分层收敛与强链接契约）于 2026-12-10 闭环，`ABS-D3`（帧缓冲写入视图归位 + thermal 共享缓存归位）与 `ABS-D4`（UDM `pci_bus_type` 与旧 `pci_core` 双轨收敛）于 2026-12-11 闭环，**剩余 2 项**（`DUP-5` / `DUP-9`）。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
+第一轮（`1de664c8`）识别的 13 项中已有 **8 项闭环**（`DUP-1..4` 与 `ABS-S1..4`，见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。第二轮识别的 **11 项**可独立验收原子任务中，`DUP-6`（xHCI 附着 / DMA / unwind 去重）与 `DUP-8`（VirtIO-MMIO 传输适配器上提）已于 2026-12-09 闭环，`DUP-7`（GOP 模式优选上提）、`ABS-S5`（中立目录架构 `#ifdef` 归零）、`ABS-S6`（aarch64 专属头下沉）、`ABS-D1`（微型转发文件拍平）已于 2026-12-07 ~ 12-08 闭环，`ABS-D2`（中断分发分层收敛与强链接契约）于 2026-12-10 闭环，`ABS-D3`（帧缓冲写入视图归位 + thermal 共享缓存归位）与 `ABS-D4`（UDM `pci_bus_type` 与旧 `pci_core` 双轨收敛）于 2026-12-11 闭环，`DUP-5`（VirtIO-net 协议层与传输层解耦）于 2026-12-12 闭环，**剩余 1 项**（`DUP-9`）。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
 
-### 一、同类对象冗余与重复代码收敛（DUP-5 / DUP-9）
+### 一、同类对象冗余与重复代码收敛（DUP-9）
 
 | 任务 | 冗余对象与现状证据 | 重构范围与目标 | 独立验收标准 | 依赖 |
 |---|---|---|---|---|
-| **DUP-5：VirtIO-net 协议层与传输层解耦（PCI Legacy vs MMIO）** | `kernel/arch/x86_64/driver/virtio-net.c`（766 行，PCI BAR0 I/O）与 `kernel/driver/virtio_net_mmio.c`（773 行，virtio-mmio）各自重复实现 `virtio_net_hdr` 封装、RX/TX 环形队列管理、lwIP `pbuf` 收发桥接、`net_device` 注册与隔离/回收状态机 | 抽取中立核心承载 VirtIO-net 协议与 lwIP 桥接逻辑，定义薄传输接口 `struct virtio_net_transport_ops`（队列发布/通知/中断确认/MAC 读取/复位），由 PCI Legacy 与 MMIO 各自实现轻量适配器。**落位待定**：核心放 `kernel/driver/`（与 `virtio_net_mmio.c` 同层）还是 `kernel/net/` | ① 中立核心不含任何 I/O 端口或 MMIO 寄存器偏移 ② x86_64 `SUITE=network`（11/11）与 `test-aarch64-network` 既有通过项零退步 ③ 设备隔离/故障注入 hosttests 全绿 | 可独立推进；`DUP-8` 已闭环，`kernel/include/bus/virtio/virtio.h` 的 UDM 传输适配器可直接复用 |
 | **DUP-9：双架构 CPU 特性缓存 / 熵降级状态机与 `file.c`/`poll.c` FD 分发收敛** | ① `kernel/arch/{x86_64,aarch64}/cpu/features.c`（48 vs 40 行，61.4% 相似）重复实现原子单例缓存；`kernel/arch/{x86_64,aarch64}/cpu/random.c`（114 vs 159 行，51.3% 相似）重复「强源×4 → 弱源×4 → 失败清零」状态机 ② `kernel/fs/file.c`（1525 行，第 847/1189/1417 行共 3 处大型 `switch (f->type)`）与 `kernel/fs/poll.c:191` 按 `FD_*` 枚举集中扇出，新增 FD 类型须跨 4 处同步修改 | 拆为两小步独立验收：① 将 `cpu_features` 缓存与 `random` 降级状态机上提为中立实现（架构仅提供单次探测/64 位取数原语）② 为 `file_t` 引入轻量 `struct file_ops`（`read`/`write`/`ioctl`/`poll`/`close`），收敛 `file.c` 与 `poll.c` 中的重复 `switch (f->type)` 扇出 | ① `test_entropy_quality` / `test_at_random*` / `test_aarch64_rndr_encoding` 与双架构 `cpu_features` hosttests 全绿 ② `file.c`/`poll.c` 消除集中式 `switch (f->type)`，双架构 `systest`（含 pipe/pty/socket/regular/devfs/poll/select）全绿 | 无 |
 
 ### 二、硬件架构中立抽象过深治理
@@ -85,7 +84,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 本轮识别的 `ABS-D2`（中断分发过度分层与危险 weak 弱桩）与 `ABS-D4`（UDM `pci_bus_type` 与旧 `pci_core` 双轨注册桥接层）均已闭环（`ABS-D2` 2026-12-10、`ABS-D4` 2026-12-11），**本节无剩余项**；闭环要点见文末「近期闭环索引」与 [`changelog.md`](changelog.md)。
 
 **推荐推进批次**（全部可按单任务开独立 PR 验收）：
-1. **深水区架构收敛（高收益、需完整双架构 E2E 门禁）**：`DUP-5`、`DUP-9`
+1. **深水区架构收敛（高收益、需完整双架构 E2E 门禁）**：`DUP-9`
 
 原「驱动与总线结构收口」批次（`DUP-8` / `DUP-6` / `ABS-D4`）与「高收益快赢」批次（`ABS-S6` / `ABS-D1` / `DUP-7` / `ABS-S5`）已全部闭环，取消。
 
@@ -186,6 +185,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **子系统与跨架构治理 DUP-5：VirtIO-net 协议层与传输层解耦**（架构中立核心 `kernel/driver/virtio_net_core.c` + `kernel/include/driver/virtio_net_core.h` + `kernel/include/bus/virtio/vring.h`；PCI Legacy `kernel/arch/x86_64/driver/virtio-net.c` 与 virtio-mmio `kernel/driver/virtio_net_mmio.c` 只留传输附着，差异经 `struct virtio_net_profile` 表达；新增宿主用例 `test_virtio_net_mmio` 与场景 `net.virtio.mmio_core`） | 12-12 | [changelog](changelog.md#2026-12-12) · [net](net/network.md#网卡驱动面现状2026-12-11-复核) |
 | **Dragon Q8B 真机取证（UDM `/proc/devices` + TC956x 网卡 DMA + xHCI / USB 根盘 / HID）**（TF 卡与 U 盘两轮启动；8 MiB 往返 sha256 一致；`irq_mode=poll` 属设计内；收方向 50 ms 轮询节奏限制已定位） | 12-12 | [changelog](changelog.md#2026-12-12) · [driver](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |
 | **子系统与跨架构治理 ABS-D2：收敛中断分发过度分层与危险 weak 弱桩**（`kernel/intr/vector_dispatch.c` 下沉 x86_64；`arch_irq_select_controller` / `arch_irq_dispatch` 去掉 weak 桩改强链接契约；`arch_irq_hooks.c` 只留 4 个恒等映射弱默认；新增链接期契约验证用例） | 12-10 | [changelog](changelog.md#2026-12-10) · [arch](arch.md#中断-hook-三段式) |
 | **子系统与跨架构治理 DUP-6 / DUP-8（xHCI 附着与 DMA / unwind 去重、VirtIO-MMIO 传输适配器上提）**（共享 DWC3 探测与 platform xHCI 附着前端；非一致 DMA cache 维护收敛到 `<arch/cache.h>`；中立 `kernel/core/unwind.c` 帧遍历骨架与 printk_fb 公共初始化；`struct virtio_transport_ops` 上提到 `kernel/include/bus/virtio/` 并由 `kernel/driver/virtio_mmio.c` 统一实现） | 12-09 | [changelog](changelog.md#2026-12-09) |
