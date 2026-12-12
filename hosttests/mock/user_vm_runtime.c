@@ -273,35 +273,6 @@ int pmm_cow_release(uint64_t pa, bool *last)
  * Resident-chain touch accounting (User VM 3 Task 3)
  * ══════════════════════════════════════════════════════════════ */
 
-static unsigned g_lookup_touches;
-static unsigned g_lookup_calls;
-static unsigned g_insert_touches;
-static unsigned g_insert_calls;
-
-void aarch64_user_vm_test_note_lookup(unsigned nodes)
-{
-    g_lookup_touches += nodes;
-    g_lookup_calls++;
-}
-
-void aarch64_user_vm_test_note_insert(unsigned nodes)
-{
-    g_insert_touches += nodes;
-    g_insert_calls++;
-}
-
-void user_vm_test_reset_resident_touches(void)
-{
-    g_lookup_touches = 0;
-    g_lookup_calls = 0;
-    g_insert_touches = 0;
-    g_insert_calls = 0;
-}
-
-unsigned user_vm_test_lookup_touches(void) { return g_lookup_touches; }
-unsigned user_vm_test_lookup_calls(void)   { return g_lookup_calls; }
-unsigned user_vm_test_insert_touches(void) { return g_insert_touches; }
-unsigned user_vm_test_insert_calls(void)   { return g_insert_calls; }
 
 /* ══════════════════════════════════════════════════════════════
  * Fake M3 leaf store
@@ -1120,7 +1091,6 @@ void user_vm_test_reset(void)
     g_kmalloc_max = 0;
     g_fd_gets = 0;
     g_fd_puts = 0;
-    user_vm_test_reset_resident_touches();
     spin_init(&g_alloc_lock);
 }
 

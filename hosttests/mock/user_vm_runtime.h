@@ -144,7 +144,6 @@ typedef struct mm_struct {
     list_t   vma_list;
     uint64_t mmap_base;
     spinlock_T lock;
-    list_t   resident_list;
     uint32_t refcount;
     void (*release)(struct mm_struct *);
     void *release_ctx;
@@ -326,11 +325,6 @@ void user_vm_test_set_files(file_t *f);
 /* Resident-chain touch accounting (User VM 3 Task 3): the
  * production lookup / insert report how many records they actually
  * touched, so an ascending workload can be bounded per item. */
-void     user_vm_test_reset_resident_touches(void);
-unsigned user_vm_test_lookup_touches(void);
-unsigned user_vm_test_lookup_calls(void);
-unsigned user_vm_test_insert_touches(void);
-unsigned user_vm_test_insert_calls(void);
 
 /* ── Test controls (implemented in user_vm_runtime.c) ────── */
 /* Reset the fake leaf store, allocators, counters and fault

@@ -200,7 +200,6 @@ mm_t *mm_alloc(void)
     mm_t *mm = (mm_t *)calloc(1, sizeof(*mm));
     if (mm) {
         list_init(&mm->vma_list);
-        list_init(&mm->resident_list);
         spin_init(&mm->lock);
     }
     return mm;

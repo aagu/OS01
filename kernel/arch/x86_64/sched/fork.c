@@ -314,7 +314,6 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
     memcpy(child_mm, parent_mm, sizeof(mm_t));
     list_init(&child_mm->vma_list);
     spin_init(&child_mm->lock);
-    list_init(&child_mm->resident_list);
     child_mm->refcount = 1;
     child_mm->release = NULL;
     child_mm->release_ctx = NULL;

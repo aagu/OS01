@@ -24,54 +24,13 @@
 struct mm_struct;
 typedef struct mm_struct mm_t;
 
-/* ── Sparse resident-page record ────────────────────────────────
- *
- * One node per committed user page, in mm->resident_list, sorted by
- * va.  The chain head is zero-initialised (calloc'd mm_t), so the
- * links are NULL-terminated rather than circular: a head with
- * `next == NULL` is empty.  Nodes are always the policy's own
- * kmalloc'd records; ports never share them with another owner.
- *
- * A resident record is the OWNER of its PA: every destroy/unmap path
- * removes and verifies its leaf, then releases the PA exactly once.
- * The record also carries the three facts a hardware leaf cannot
- * express:
- *
- *   - source  — image (ELF/stack) or anonymous (heap/mmap);
- *   - logical — the permission the user asked for, even while a
- *               shared leaf is hardware RO/NX;
- *   - share   — exclusive ownership, or a counted reference held in
- *               the PMM COW map.
- *
- * The ELF and stack leaves enter the same chain through
- * user_vm_map_image_page(); there is no separate image manifest. */
-
+/* Image page source tag for user_vm_map_image_page().
+ * Residency and ownership live directly in the 4-level page-table tree
+ * via L3 PTE software bits [58:55] (PROT_NONE, COW, SHARED_REF, BACKING). */
 enum user_vm_page_source {
-    USER_VM_PAGE_ANON = 0,  /* heap / private anonymous mmap */
-    USER_VM_PAGE_ELF,       /* image ELF segment leaf */
+    USER_VM_PAGE_ELF = 1,   /* image ELF segment leaf */
     USER_VM_PAGE_STACK,     /* image user stack leaf */
-    USER_VM_PAGE_IO,        /* device window leaf: the PA is NOT owned
-                             * by the mm — teardown unmaps, never frees */
-    USER_VM_PAGE_BACKING,   /* shared_backing object page: the PA is
-                             * owned by the object (kept alive by the
-                             * VMA's object reference) — teardown
-                             * unmaps, never frees, never touches the
-                             * PMM COW map */
 };
-
-enum user_vm_page_share {
-    USER_VM_PAGE_PRIVATE = 0, /* owns its PA; PMM COW count is zero */
-    USER_VM_PAGE_SHARED,      /* holds one counted reference */
-};
-
-typedef struct user_vm_page {
-    list_t   list;
-    uint64_t va;
-    uint64_t pa;
-    uint32_t source;   /* enum user_vm_page_source */
-    uint32_t logical;  /* logical VM_* permission */
-    uint32_t share;    /* enum user_vm_page_share */
-} user_vm_page_t;
 
 /* Take ownership of one already-populated image page and map it at va
  * with the exact VM_* permission `flags` (RO/X, RO/NX or RW/NX).

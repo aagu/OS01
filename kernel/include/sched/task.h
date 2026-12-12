@@ -101,12 +101,6 @@ typedef struct mm_struct
     uint64_t mmap_base;   // start search address for mmap
     spinlock_T lock;      // guards munmap/MAP_FIXED/mprotect vs getrandom write
 
-    // ── AArch64 anonymous-VM residency (M4) ─────────────
-    // Sparse user_vm_page_t chain sorted by va, one node per
-    // committed anonymous page.  Zero-initialised (NULL links, not a
-    // circular list); the x86 build leaves it empty forever.
-    list_t   resident_list;
-
     // ── Reference counting & teardown (lifecycle-2 §2.2) ──
     uint32_t refcount;
     void (*release)(struct mm_struct *);
@@ -118,7 +112,7 @@ typedef struct mm_struct
     // ── Resident RAM accounting (RSS 1) ───────────────────────
     // Total resident user RAM in bytes (4 KiB / 2 MiB normal pages,
     // including COW, shared backing, and stashed PROT_NONE leaves;
-    // excluding device-window VMA_IO / USER_VM_PAGE_IO mappings).
+    // excluding device-window VMA_IO / VM_DEVICE mappings).
     // Maintained atomically so /proc/<pid>/status can read under
     // task_list_lock without taking mm->lock.
     uint64_t resident_bytes;

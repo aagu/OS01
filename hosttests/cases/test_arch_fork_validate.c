@@ -69,7 +69,6 @@ static void reset_fixture(void)
     memset(&g_mm, 0, sizeof(g_mm));
     memset(&g_regs, 0, sizeof(g_regs));
     list_init(&g_mm.vma_list);
-    list_init(&g_mm.resident_list);
     spin_init(&g_mm.lock);
     g_parent.pid = 42;
     g_parent.mm = &g_mm;

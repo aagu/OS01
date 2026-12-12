@@ -27,6 +27,7 @@
 #include <arch/aarch64/mmu.h>                /* AARCH64_USER_MIN/LIMIT */
 #include <arch/aarch64/user_vm_policy.h>     /* public fork API */
 #include <arch/aarch64/user_vm_internal.h>
+#include <memory/user_resident.h>
 #include <memory/mm_rss.h>
 #include <arch/aarch64/user_vm_leaf.h>       /* leaf adapter tri-state + walk */
 #include <arch/aarch64/vmm_backend.h>        /* arch_vmm_map_4k_new/update_4k */
