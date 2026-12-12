@@ -23,6 +23,9 @@ void *kmalloc(size_t size) { return calloc(1, size); }
 size_t kfree(void *ptr) { free(ptr); return 0; }
 const struct q8b_sdhci_profile *aarch64_q8b_sdhci_prepared_profile(void) { return NULL; }
 bool aarch64_q8b_sdhci_smmu_mapped(void) { return false; }
+bool aarch64_q8b_sdhci_gcc_mapped(void) { return false; }
+bool aarch64_q8b_sdhci_rpmh_mapped(void) { return false; }
+const void *aarch64_q8b_sdhci_cmd_db_virt(void) { return NULL; }
 int aarch64_boot_mmio_map(const struct aarch64_boot_mmio_ctx *ctx, uint64_t phys, uint64_t size) { (void)ctx; (void)phys; (void)size; return 0; }
 int register_subsys_deps(const char *name, int (*fn)(void), int phase,
                          uint32_t flags, const char *const *deps, size_t dep_count)
@@ -566,6 +569,445 @@ static void test_adma2_smmu_gating(void)
     assert_eq(s_smmu_free_cnt, 17u);
 }
 
+/* ── cmd-db & RPMh RSC mock helpers ──────────────────────────────────── */
+
+struct test_cmd_db_entry {
+    uint8_t  id[8];
+    uint32_t priority[2];
+    uint32_t addr;
+    uint16_t len;
+    uint16_t offset;
+} __attribute__((packed));
+
+struct test_cmd_db_rsc_hdr {
+    uint16_t slv_id;
+    uint16_t header_offset;
+    uint16_t data_offset;
+    uint16_t cnt;
+    uint16_t version;
+    uint16_t reserved[3];
+} __attribute__((packed));
+
+struct test_cmd_db_img {
+    uint32_t version;
+    uint8_t  magic[4];
+    struct test_cmd_db_rsc_hdr header[8];
+    uint32_t check_sum;
+    uint32_t reserved;
+    struct test_cmd_db_entry entries[4];
+} __attribute__((packed));
+
+static void build_fake_cmd_db(struct test_cmd_db_img *img,
+                              const char *id0, uint32_t addr0,
+                              const char *id1, uint32_t addr1)
+{
+    memset(img, 0, sizeof(*img));
+    img->version = 1u;
+    img->magic[0] = 0xdbu;
+    img->magic[1] = 0x30u;
+    img->magic[2] = 0x03u;
+    img->magic[3] = 0x0cu;
+    img->header[0].slv_id = 4u; /* VRM */
+    img->header[0].header_offset = 0u;
+    img->header[0].cnt = 2u;
+    if (id0) {
+        size_t n = strlen(id0);
+        if (n > 8u) n = 8u;
+        memcpy(img->entries[0].id, id0, n);
+        img->entries[0].addr = addr0;
+    }
+    if (id1) {
+        size_t n = strlen(id1);
+        if (n > 8u) n = 8u;
+        memcpy(img->entries[1].id, id1, n);
+        img->entries[1].addr = addr1;
+    }
+}
+
+static void test_cmd_db_lookup(void)
+{
+    struct test_cmd_db_img img;
+    build_fake_cmd_db(&img, "ldoc9", 0x30500u, "ldoc6", 0x30440u);
+
+    uint32_t addr = 0u;
+    assert_eq(q8b_cmd_db_lookup_addr(&img, sizeof(img), "ldoc9", &addr), 0);
+    assert_eq(addr, 0x30500u);
+
+    assert_eq(q8b_cmd_db_lookup_addr(&img, sizeof(img), "ldoc6", &addr), 0);
+    assert_eq(addr, 0x30440u);
+
+    assert_eq(q8b_cmd_db_lookup_addr(&img, sizeof(img), "ldoc1", &addr), -ENOENT);
+
+    /* Fallback lookup when primary absent */
+    struct test_cmd_db_img img_fb;
+    build_fake_cmd_db(&img_fb, "L9c", 0x30500u, "L6c", 0x30440u);
+    assert_eq(q8b_cmd_db_lookup_vrm(&img_fb, sizeof(img_fb), "ldoc9", "L9c", &addr), 0);
+    assert_eq(addr, 0x30500u);
+
+    /* Bad magic and truncated buffer rejected */
+    img.magic[0] = 0x00u;
+    assert_eq(q8b_cmd_db_lookup_addr(&img, sizeof(img), "ldoc9", &addr), -EINVAL);
+    assert_eq(q8b_cmd_db_lookup_addr(&img_fb, 32u, "L9c", &addr), -EINVAL);
+}
+
+struct fake_rpmh_log {
+    uint32_t addr;
+    uint32_t data;
+};
+
+struct fake_rpmh {
+    uint32_t major_ver; /* 2 or 3 */
+    uint32_t regs[0x2000 / 4];
+    bool force_busy;
+    struct fake_rpmh_log log[32];
+    uint32_t log_cnt;
+    uint32_t trigger_cnt;
+    uint64_t now;
+};
+
+static void fake_rpmh_init(struct fake_rpmh *r, uint32_t major_ver)
+{
+    memset(r, 0, sizeof(*r));
+    r->major_ver = major_ver;
+    r->regs[0] = (major_ver << 16) | (7u << 8);
+    uint32_t stat_off = Q8B_RPMH_SC8280XP_TCS_OFF + (major_ver >= 3u ? 0x28u : 0x18u);
+    r->regs[stat_off / 4u] = 1u; /* TCS 0 idle */
+}
+
+static uint32_t fake_rpmh_r32(void *ctx, uint32_t off)
+{
+    struct fake_rpmh *r = ctx;
+    if (off < sizeof(r->regs))
+        return r->regs[off / 4u];
+    return 0u;
+}
+
+static void fake_rpmh_w32(void *ctx, uint32_t off, uint32_t val)
+{
+    struct fake_rpmh *r = ctx;
+    if (off < sizeof(r->regs))
+        r->regs[off / 4u] = val;
+
+    uint32_t tcs = Q8B_RPMH_SC8280XP_TCS_OFF;
+    bool v3 = (r->major_ver >= 3u);
+    uint32_t ctrl_off   = tcs + (v3 ? 0x24u : 0x14u);
+    uint32_t stat_off   = tcs + (v3 ? 0x28u : 0x18u);
+    uint32_t en_off     = tcs + (v3 ? 0x2Cu : 0x1Cu);
+    uint32_t addr_off   = tcs + (v3 ? 0x38u : 0x34u);
+    uint32_t data_off   = tcs + (v3 ? 0x3Cu : 0x38u);
+    uint32_t cstat_off  = tcs + (v3 ? 0x40u : 0x3Cu);
+    uint32_t cmd_stride = v3 ? 24u : 20u;
+
+    if (off == ctrl_off && (val & (1u << 24)) != 0u) {
+        r->trigger_cnt++;
+        if (r->force_busy) {
+            r->regs[stat_off / 4u] = 0u;
+            return;
+        }
+        uint32_t en_mask = r->regs[en_off / 4u];
+        for (uint32_t i = 0; i < Q8B_RPMH_MAX_CMDS; i++) {
+            if ((en_mask & (1u << i)) != 0u) {
+                uint32_t a = r->regs[(addr_off + i * cmd_stride) / 4u];
+                uint32_t d = r->regs[(data_off + i * cmd_stride) / 4u];
+                if (r->log_cnt < 32u) {
+                    r->log[r->log_cnt].addr = a;
+                    r->log[r->log_cnt].data = d;
+                    r->log_cnt++;
+                }
+                r->regs[(cstat_off + i * cmd_stride) / 4u] = (1u << 16);
+            }
+        }
+        r->regs[stat_off / 4u] = 1u; /* idle again */
+    }
+}
+
+static void fake_rpmh_udelay(void *ctx, uint32_t us)
+{
+    struct fake_rpmh *r = ctx;
+    r->now += (us >= 1000u) ? (us / 1000u) : 1u;
+}
+
+static uint64_t fake_rpmh_now_ms(void *ctx)
+{
+    struct fake_rpmh *r = ctx;
+    return r->now;
+}
+
+static void test_rpmh_rsc_v27_and_v30_vrm(void)
+{
+    /* Verify both RSC v2.7 and RSC v3.0 register layouts */
+    for (uint32_t ver = 2u; ver <= 3u; ver++) {
+        struct fake_rpmh r;
+        fake_rpmh_init(&r, ver);
+        struct q8b_rpmh_io io = {
+            .ctx = &r,
+            .read32 = fake_rpmh_r32,
+            .write32 = fake_rpmh_w32,
+            .udelay = fake_rpmh_udelay,
+            .now_ms = fake_rpmh_now_ms,
+            .tcs_offset = Q8B_RPMH_SC8280XP_TCS_OFF,
+        };
+
+        assert_eq(q8b_rpmh_vreg_set(&io, 0x30500u, true, 2960u, Q8B_RPMH_LDO_MODE_HPM), 0);
+        assert_eq(r.trigger_cnt, 1u);
+        assert_eq(r.log_cnt, 3u);
+        assert_eq(r.log[0].addr, 0x30500u + Q8B_RPMH_VRM_REG_VOLTAGE);
+        assert_eq(r.log[0].data, 2960u);
+        assert_eq(r.log[1].addr, 0x30500u + Q8B_RPMH_VRM_REG_MODE);
+        assert_eq(r.log[1].data, Q8B_RPMH_LDO_MODE_HPM);
+        assert_eq(r.log[2].addr, 0x30500u + Q8B_RPMH_VRM_REG_ENABLE);
+        assert_eq(r.log[2].data, 1u);
+
+        assert_eq(q8b_rpmh_vreg_set(&io, 0x30500u, false, 0u, 0u), 0);
+        assert_eq(r.trigger_cnt, 2u);
+        assert_eq(r.log_cnt, 4u);
+        assert_eq(r.log[3].addr, 0x30500u + Q8B_RPMH_VRM_REG_ENABLE);
+        assert_eq(r.log[3].data, 0u);
+    }
+
+    /* Timeout when TCS never completes */
+    struct fake_rpmh r_to;
+    fake_rpmh_init(&r_to, 2u);
+    r_to.force_busy = true;
+    struct q8b_rpmh_io io_to = {
+        .ctx = &r_to,
+        .read32 = fake_rpmh_r32,
+        .write32 = fake_rpmh_w32,
+        .udelay = fake_rpmh_udelay,
+        .now_ms = fake_rpmh_now_ms,
+        .tcs_offset = Q8B_RPMH_SC8280XP_TCS_OFF,
+    };
+    assert_eq(q8b_rpmh_vreg_set(&io_to, 0x30500u, true, 2960u, Q8B_RPMH_LDO_MODE_HPM),
+              -ETIMEDOUT);
+}
+
+/* ── GCC_SDCC2 mock helpers ───────────────────────────────────────────── */
+
+struct fake_gcc {
+    uint32_t regs[0x40 / 4];
+    bool stall_gpll0;
+    uint32_t cfg_history[16];
+    uint32_t cfg_cnt;
+    uint64_t now;
+};
+
+static uint32_t fake_gcc_r32(void *ctx, uint32_t off)
+{
+    struct fake_gcc *g = ctx;
+    if (off < sizeof(g->regs))
+        return g->regs[off / 4u];
+    return 0u;
+}
+
+static void fake_gcc_w32(void *ctx, uint32_t off, uint32_t val)
+{
+    struct fake_gcc *g = ctx;
+    if (off == Q8B_GCC_SDCC2_APPS_CBCR || off == Q8B_GCC_SDCC2_AHB_CBCR) {
+        if ((val & Q8B_GCC_CBCR_CLK_ENABLE) != 0u)
+            val &= ~Q8B_GCC_CBCR_CLK_OFF;
+        else
+            val |= Q8B_GCC_CBCR_CLK_OFF;
+        g->regs[off / 4u] = val;
+        return;
+    }
+    if (off == Q8B_GCC_SDCC2_APPS_CMD_RCGR) {
+        uint32_t cfg = g->regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u];
+        if ((val & Q8B_GCC_RCG_CMD_UPDATE) != 0u) {
+            if (g->cfg_cnt < 16u)
+                g->cfg_history[g->cfg_cnt++] = cfg;
+            if (g->stall_gpll0 && ((cfg >> 8) & 7u) == 6u) {
+                /* Keep UPDATE bit stuck to exercise BI_TCXO fallback */
+                g->regs[off / 4u] = val;
+                return;
+            }
+            val &= ~Q8B_GCC_RCG_CMD_UPDATE;
+        }
+        g->regs[off / 4u] = val;
+        return;
+    }
+    if (off < sizeof(g->regs))
+        g->regs[off / 4u] = val;
+}
+
+static void fake_gcc_udelay(void *ctx, uint32_t us)
+{
+    struct fake_gcc *g = ctx;
+    g->now += (us >= 1000u) ? (us / 1000u) : 1u;
+}
+
+static uint64_t fake_gcc_now_ms(void *ctx)
+{
+    struct fake_gcc *g = ctx;
+    return g->now;
+}
+
+static void test_gcc_sdcc2_clock_switching_and_fallback(void)
+{
+    struct fake_gcc g;
+    memset(&g, 0, sizeof(g));
+    /* Simulate UEFI leaving GPLL9 202 MHz (cfg=0x207) */
+    g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u] = 0x207u;
+
+    struct q8b_sdhci_gcc_io gio = {
+        .ctx = &g,
+        .read32 = fake_gcc_r32,
+        .write32 = fake_gcc_w32,
+        .udelay = fake_gcc_udelay,
+        .now_ms = fake_gcc_now_ms,
+    };
+
+    /* 400 kHz identification clock */
+    assert_eq(q8b_sdhci_set_gcc_clock(&gio, 400000u), 0);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u], 0x2017u);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_M / 4u], 0x01u);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_N / 4u], 0xFCu);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_D / 4u], 0xFBu);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_CBCR / 4u] & Q8B_GCC_CBCR_CLK_ENABLE,
+              Q8B_GCC_CBCR_CLK_ENABLE);
+
+    /* 19.2 MHz BI_TCXO */
+    assert_eq(q8b_sdhci_set_gcc_clock(&gio, 19200000u), 0);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u], 0x0001u);
+
+    /* 25 MHz working clock (GPLL0_OUT_EVEN / 12) */
+    assert_eq(q8b_sdhci_set_gcc_clock(&gio, 25000000u), 0);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u], 0x0617u);
+
+    /* 50 MHz high-speed clock (GPLL0_OUT_EVEN / 6) */
+    assert_eq(q8b_sdhci_set_gcc_clock(&gio, 50000000u), 0);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u], 0x060Bu);
+
+    /* Defensive fallback to 19.2 MHz BI_TCXO when GPLL0_OUT_EVEN stalls */
+    g.stall_gpll0 = true;
+    assert_eq(q8b_sdhci_set_gcc_clock(&gio, 25000000u), 0);
+    assert_eq(g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u], 0x0001u);
+}
+
+static void test_cold_3v3_vendor_spec_and_dll_cleanup(void)
+{
+    struct fake_q8b_sdhci env;
+    init_fake_q8b_env(&env, 200u);
+
+    /* Seed exact real Q8B post-EBS hardware state:
+     * hc2=0x0000, pwr=0x00, vspec=0x00218a0e (CORE_CLK_PWRSAVE=1, IO_PAD_PWR_SWITCH=1,
+     * HC_SELECT_IN=4), dll=0x07b7642c (DLL_EN=1, CDR_EN=1) */
+    q8b_w16(&env, SDHCI_HOST_CONTROL2, 0x0000u);
+    q8b_w8(&env, SDHCI_POWER_CONTROL, 0x00u);
+    q8b_w32(&env, Q8B_SDHCI_CORE_VENDOR_SPEC, 0x00218a0eu);
+    q8b_w32(&env, Q8B_SDHCI_CORE_DLL_CONFIG, 0x07b7642cu);
+
+    struct sdhci_host host;
+    memset(&host, 0, sizeof(host));
+    host.ops = &fake_q8b_ops;
+    host.vendor_ops = q8b_sdhci_vendor_ops();
+    host.io_ctx = &env;
+    host.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION;
+    host.takeover_1v8 = false;
+
+    assert_eq(sdhci_init(&host), 0);
+
+    /* DLL_EN and CDR_EN must be cleared */
+    uint32_t dll = q8b_r32(&env, Q8B_SDHCI_CORE_DLL_CONFIG);
+    assert_eq(dll & (Q8B_SDHCI_CORE_DLL_EN | Q8B_SDHCI_CORE_CDR_EN), 0u);
+
+    /* CORE_VENDOR_SPEC: PWRSAVE=0, IO_PAD_PWR_SWITCH=0, IO_PAD_PWR_SWITCH_EN=1,
+     * HC_SELECT_IN_EN=0, HC_SELECT_IN=0, CORE_HC_MCLK_SEL=2<<8 */
+    uint32_t vspec = q8b_r32(&env, Q8B_SDHCI_CORE_VENDOR_SPEC);
+    assert_eq(vspec & Q8B_SDHCI_CORE_CLK_PWRSAVE, 0u);
+    assert_eq(vspec & Q8B_SDHCI_IO_PAD_PWR_SWITCH, 0u);
+    assert_true((vspec & Q8B_SDHCI_IO_PAD_PWR_SWITCH_EN) != 0u);
+    assert_eq(vspec & Q8B_SDHCI_HC_SELECT_IN_EN, 0u);
+    assert_eq(vspec & Q8B_SDHCI_HC_SELECT_IN_MASK, 0u);
+    assert_eq(vspec & Q8B_SDHCI_CORE_HC_MCLK_SEL_MASK, Q8B_SDHCI_CORE_HC_MCLK_SEL_DFLT);
+
+    /* HOST_CONTROL2 cleared to 0 */
+    assert_eq(q8b_r16(&env, SDHCI_HOST_CONTROL2), 0u);
+}
+
+static void test_attach_3v3_cold_full_with_pmic_and_gcc(void)
+{
+    q8b_sdhci__test_reset_state();
+
+    struct fake_q8b_sdhci env;
+    init_fake_q8b_env(&env, 200u);
+    /* Seed post-EBS dirty state */
+    q8b_w16(&env, SDHCI_HOST_CONTROL2, 0x0000u);
+    q8b_w8(&env, SDHCI_POWER_CONTROL, 0x00u);
+    q8b_w32(&env, Q8B_SDHCI_CORE_VENDOR_SPEC, 0x00218a0eu);
+    q8b_w32(&env, Q8B_SDHCI_CORE_DLL_CONFIG, 0x07b7642cu);
+
+    struct fake_gcc g;
+    memset(&g, 0, sizeof(g));
+    g.regs[Q8B_GCC_SDCC2_APPS_CFG_RCGR / 4u] = 0x207u;
+    struct q8b_sdhci_gcc_io gio = {
+        .ctx = &g,
+        .read32 = fake_gcc_r32,
+        .write32 = fake_gcc_w32,
+        .udelay = fake_gcc_udelay,
+        .now_ms = fake_gcc_now_ms,
+    };
+
+    struct test_cmd_db_img cdb;
+    build_fake_cmd_db(&cdb, "ldoc9", 0x30500u, "ldoc6", 0x30440u);
+
+    struct fake_rpmh r;
+    fake_rpmh_init(&r, 2u);
+    struct q8b_rpmh_io rio = {
+        .ctx = &r,
+        .read32 = fake_rpmh_r32,
+        .write32 = fake_rpmh_w32,
+        .udelay = fake_rpmh_udelay,
+        .now_ms = fake_rpmh_now_ms,
+        .tcs_offset = Q8B_RPMH_SC8280XP_TCS_OFF,
+    };
+
+    const struct q8b_sdhci_profile *prof = q8b_sdhci_profile_lookup(1u);
+    assert_true(NULL != prof);
+
+    struct sd_card_dev *dev = NULL;
+    block_device_t *bdev = NULL;
+    assert_eq(q8b_sdhci__test_attach_full(prof, &fake_q8b_ops, &env,
+                                          &gio, &cdb, sizeof(cdb), &rio,
+                                          &dev, &bdev), 0);
+    assert_true(NULL != dev);
+    assert_true(NULL != bdev);
+    if (!dev || !bdev) return;
+
+    /* PMIC power cycle must have fired: off vmmc, off vqmmc, on vmmc (2960mV), on vqmmc (2960mV) */
+    assert_eq(r.trigger_cnt, 4u);
+    assert_eq(r.log_cnt, 8u);
+    assert_eq(r.log[0].addr, 0x30500u + Q8B_RPMH_VRM_REG_ENABLE);
+    assert_eq(r.log[0].data, 0u);
+    assert_eq(r.log[1].addr, 0x30440u + Q8B_RPMH_VRM_REG_ENABLE);
+    assert_eq(r.log[1].data, 0u);
+    assert_eq(r.log[2].addr, 0x30500u + Q8B_RPMH_VRM_REG_VOLTAGE);
+    assert_eq(r.log[2].data, 2960u);
+    assert_eq(r.log[4].addr, 0x30500u + Q8B_RPMH_VRM_REG_ENABLE);
+    assert_eq(r.log[4].data, 1u);
+    assert_eq(r.log[5].addr, 0x30440u + Q8B_RPMH_VRM_REG_VOLTAGE);
+    assert_eq(r.log[5].data, 2960u);
+    assert_eq(r.log[7].addr, 0x30440u + Q8B_RPMH_VRM_REG_ENABLE);
+    assert_eq(r.log[7].data, 1u);
+
+    /* GCC must have switched 400 kHz (0x2017) -> 25 MHz (0x0617) */
+    assert_true(g.cfg_cnt >= 2u);
+    assert_eq(g.cfg_history[0], 0x2017u);
+    assert_eq(g.cfg_history[g.cfg_cnt - 1u], 0x0617u);
+
+    /* SDHCI_CLOCK_CONTROL divider must be 0 when GCC drives frequency */
+    uint16_t clk = q8b_r16(&env, SDHCI_CLOCK_CONTROL);
+    assert_eq(clk & 0xFFC0u, 0u);
+    assert_true((clk & (SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_CARD_EN)) ==
+                (SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_CARD_EN));
+
+    /* Verify block I/O works */
+    uint8_t sector[512];
+    assert_eq(bdev->ops->read(bdev, 0u, 1u, sector), 0);
+    assert_eq(memcmp(sector, env.storage, 512u), 0);
+
+    sd_card_shutdown(dev);
+}
+
 int main(void)
 {
     test_pwrctl_idempotent_and_combined_ack();
@@ -573,6 +1015,11 @@ int main(void)
     test_attach_3v3_cold_pio_and_shutdown();
     test_attach_1v8_uhs_takeover_preserves_voltage_and_disables_dll();
     test_adma2_smmu_gating();
+    test_cmd_db_lookup();
+    test_rpmh_rsc_v27_and_v30_vrm();
+    test_gcc_sdcc2_clock_switching_and_fallback();
+    test_cold_3v3_vendor_spec_and_dll_cleanup();
+    test_attach_3v3_cold_full_with_pmic_and_gcc();
     printf("passed=%d failed=%d\n", __test_stats.passed, __test_stats.failed);
     return __test_stats.failed ? 1 : 0;
 }

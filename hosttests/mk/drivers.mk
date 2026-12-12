@@ -1138,9 +1138,16 @@ $(TEST_BLD)/q8b_sdhci_resources_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -DAARCH64_PCIE_HOST_TEST=1 -c $< -o $@
 
+$(TEST_BLD)/q8b_rpmh_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_rpmh.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_rpmh.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/q8b_sdhci_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_sdhci.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_sdhci.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_rpmh.h \
 		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_sdhci_profile.h \
 		$(TESTS_DIR)/kernel/include/driver/sdhci.h \
 		$(TESTS_DIR)/kernel/include/driver/sd_card.h
@@ -1151,6 +1158,7 @@ LINK_CFLAGS_q8b-sdhci = $(SDHCI_HOST_CFLAGS)
 LINK_LDFLAGS_q8b-sdhci = -lpthread
 LINK_GROUP_q8b-sdhci := \
     $(TEST_BLD)/q8b_sdhci_production.o \
+    $(TEST_BLD)/q8b_rpmh_production.o \
     $(TEST_BLD)/q8b_platform_res_production.o \
     $(TEST_BLD)/sd_card_production.o \
     $(TEST_BLD)/sdhci_production.o \
