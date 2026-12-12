@@ -9,10 +9,13 @@
 
 #include <core/bootinfo.h>
 #include <arch/aarch64/q8b_usb_profile.h>
+#include <arch/aarch64/q8b_sdhci_profile.h>
 
 #define UEFI_DP_TYPE_MESSAGING  0x03u
 #define UEFI_DP_SUBTYPE_USB     0x05u
 #define UEFI_DP_USB_NODE_LEN    6u
+#define UEFI_DP_SUBTYPE_SD      0x1au
+#define UEFI_DP_SD_NODE_LEN     5u
 
 #define UEFI_DP_TYPE_MEDIA      0x04u
 #define UEFI_DP_SUBTYPE_HD      0x01u
@@ -43,6 +46,27 @@ static uint64_t read_le64(const uint8_t *p)
     for (int i = 0; i < 8; i++)
         val |= (uint64_t)p[i] << (8 * i);
     return val;
+}
+
+size_t os01_bounded_devpath_size(const uint8_t *dp, size_t max_bytes)
+{
+    size_t offset = 0;
+
+    if (!dp)
+        return 0;
+
+    while (offset + 4u <= max_bytes) {
+        uint8_t type = dp[offset];
+        uint8_t subtype = dp[offset + 1u];
+        size_t node_len = (size_t)read_le16(dp + offset + 2u);
+
+        if (node_len < 4u || node_len > max_bytes - offset)
+            return 0;
+        offset += node_len;
+        if (type == UEFI_DP_TYPE_END && subtype == UEFI_DP_SUBTYPE_END_ENT)
+            return (node_len == UEFI_DP_END_NODE_LEN) ? offset : 0;
+    }
+    return 0;
 }
 
 int os01_bootdev_from_devpath(const uint8_t *dp, size_t max_len,
@@ -188,6 +212,76 @@ int q8b_usb_match_devpath(const struct q8b_usb_profile *profile,
         return -19;
 
     /* Target USB route matched; now require a valid GPT HD node before EBS. */
+    if (os01_bootdev_from_devpath(view->bytes, view->size, hd_out) != 0)
+        return -22;
+
+    return 0;
+}
+
+int q8b_sdhci_match_devpath(const struct q8b_sdhci_profile *profile,
+                            const struct uefi_boot_devpath_view *view,
+                            struct boot_device_info *hd_out)
+{
+    size_t offset;
+    int saw_sd = 0;
+    int saw_end_entire = 0;
+
+    if (!profile || !profile->qualified || !profile->uefi_prefix ||
+        profile->uefi_prefix_len == 0u || !view || !view->bytes ||
+        view->size < profile->uefi_prefix_len + UEFI_DP_SD_NODE_LEN + UEFI_DP_END_NODE_LEN ||
+        !hd_out)
+        return -19;
+
+    for (size_t i = 0; i < profile->uefi_prefix_len; i++) {
+        if (view->bytes[i] != profile->uefi_prefix[i])
+            return -19;
+    }
+
+    offset = profile->uefi_prefix_len;
+    while (offset < view->size) {
+        size_t rem = view->size - offset;
+        const uint8_t *node = view->bytes + offset;
+        uint8_t type;
+        uint8_t subtype;
+        size_t node_len;
+
+        if (rem < 4u)
+            return -19;
+        type = node[0];
+        subtype = node[1];
+        node_len = (size_t)read_le16(node + 2);
+        if (node_len < 4u || node_len > rem)
+            return -19;
+
+        if (type == UEFI_DP_TYPE_END) {
+            if (subtype != UEFI_DP_SUBTYPE_END_ENT ||
+                node_len != UEFI_DP_END_NODE_LEN ||
+                offset + node_len != view->size)
+                return -19;
+            saw_end_entire = 1;
+            break;
+        }
+
+        if (!saw_sd) {
+            /* MSG_SD_DP (0x03/0x1A, len 5, SlotNumber) must immediately follow prefix */
+            if (type != UEFI_DP_TYPE_MESSAGING ||
+                subtype != UEFI_DP_SUBTYPE_SD ||
+                node_len != UEFI_DP_SD_NODE_LEN ||
+                node[4] != profile->sd_slot)
+                return -19;
+            saw_sd = 1;
+        } else if (type == UEFI_DP_TYPE_MESSAGING && subtype == UEFI_DP_SUBTYPE_SD) {
+            /* Reject duplicate SD nodes on the same path */
+            return -19;
+        }
+
+        offset += node_len;
+    }
+
+    if (!saw_end_entire || !saw_sd)
+        return -19;
+
+    /* Target SDHCI route matched; now require a valid GPT HD node before EBS. */
     if (os01_bootdev_from_devpath(view->bytes, view->size, hd_out) != 0)
         return -22;
 

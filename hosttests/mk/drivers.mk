@@ -566,6 +566,8 @@ test-usb-msc: $(TEST_BLD)/test_usb_msc.elf
 # UEFI boot device path parser
 $(TEST_BLD)/uefi_boot_device.o: $(TESTS_DIR)/boot/uefi/boot_device.c \
     $(TESTS_DIR)/boot/uefi/boot_device.h \
+    $(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
+    $(TESTS_DIR)/shared/include/arch/aarch64/q8b_sdhci_profile.h \
     $(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@

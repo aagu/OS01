@@ -61,8 +61,11 @@ UEFI_LAYOUT_HEADERS := $(ROOT)/shared/include/arch/aarch64/boot_layout.h \
                        $(ROOT)/shared/include/arch/aarch64/boot_ext.h \
                        $(ROOT)/boot/uefi/arch/aarch64/cache_handoff.h \
                        $(ROOT)/boot/uefi/arch/aarch64/ext_alloc.h \
-                       $(ROOT)/shared/include/arch/aarch64/acpi.h
+                       $(ROOT)/shared/include/arch/aarch64/acpi.h \
+                       $(ROOT)/shared/include/arch/aarch64/q8b_usb_profile.h \
+                       $(ROOT)/shared/include/arch/aarch64/q8b_sdhci_profile.h
 override UEFI_RUNTIME_CFLAGS += $(AARCH64_LAYOUT_CFLAGS)
+override UEFI_RUNTIME_CFLAGS += $(if $(filter 1,$(OS01_Q8B_SDHCI_DIAG)),-DOS01_Q8B_SDHCI_DIAG=1)
 else
 $(error "unsupported ARCH: $(ARCH)")
 endif
@@ -147,7 +150,7 @@ all: $(OUTDIR)/$(TARGET)
 ifneq ($(strip $(UEFI_LAYOUT_HEADERS)),)
 $(OUTDIR)/.aarch64_layout_cfg: FORCE
 	@mkdir -p $(OUTDIR)
-	@printf '%s\n' 'base=$(AARCH64_BOOT_BLOCK_BASE)' > $@.new
+	@printf '%s\n' 'base=$(AARCH64_BOOT_BLOCK_BASE)' 'diag=$(OS01_Q8B_SDHCI_DIAG)' > $@.new
 	@sha256sum $(UEFI_LAYOUT_HEADERS) >> $@.new
 	@cmp -s $@.new $@ || { mv -f $@.new $@; find $(OUTDIR) -name '*.o' -delete; }
 AARCH64_LAYOUT_KEY := $(OUTDIR)/.aarch64_layout_cfg

@@ -17,6 +17,9 @@
 #define BOOT_EXT_A64_PCI_ALLOWLIST BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 3u)
 #define BOOT_EXT_A64_PCI_BARS      BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 4u)
 #define BOOT_EXT_A64_BOOT_TIME     BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 5u)
+#define BOOT_EXT_A64_Q8B_SDHCI     BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 6u)
+
+#define BOOT_Q8B_SDHCI_SOURCE_BASE 0x100u
 
 #define BOOT_TIME_FLAG_HAS_CNTPCT  ((uint8_t)(1u << 0))
 
@@ -42,6 +45,11 @@ struct boot_rp1_pci_info {
 };
 
 struct boot_q8b_usb_info {
+    uint32_t profile_id;
+    uint32_t reserved;
+};
+
+struct boot_q8b_sdhci_info {
     uint32_t profile_id;
     uint32_t reserved;
 };
@@ -89,6 +97,11 @@ struct boot_ext_q8b_usb {
     struct boot_q8b_usb_info info;
 };
 
+struct boot_ext_q8b_sdhci {
+    struct boot_ext_header hdr;
+    struct boot_q8b_sdhci_info info;
+};
+
 struct boot_ext_pci_allowlist {
     struct boot_ext_header hdr;
     struct boot_pci_allowlist_info info;
@@ -125,6 +138,8 @@ _Static_assert(sizeof(struct boot_pci_bar_entry) == 32u, "boot_pci_bar_entry siz
 _Static_assert(sizeof(struct boot_pci_bars_info) == 2056u, "boot_pci_bars_info size");
 _Static_assert(sizeof(struct boot_ext_rp1_pci) == 56u, "boot_ext_rp1_pci size");
 _Static_assert(sizeof(struct boot_ext_q8b_usb) == 24u, "boot_ext_q8b_usb size");
+_Static_assert(sizeof(struct boot_q8b_sdhci_info) == 8u, "boot_q8b_sdhci_info size");
+_Static_assert(sizeof(struct boot_ext_q8b_sdhci) == 24u, "boot_ext_q8b_sdhci size");
 _Static_assert(sizeof(struct boot_ext_pci_allowlist) == 536u, "boot_ext_pci_allowlist size");
 _Static_assert(sizeof(struct boot_ext_pci_bars) == 2072u, "boot_ext_pci_bars size");
 _Static_assert(sizeof(struct boot_time_info) == 24u, "boot_time_info size");
@@ -217,13 +232,69 @@ static inline int aarch64_q8b_usb_handoff_valid(
     return BOOT_EXT_OK;
 }
 
+static inline int aarch64_q8b_sdhci_handoff_valid(
+    const struct boot_context *ctx,
+    const void *ext_base,
+    const struct boot_q8b_sdhci_info **out)
+{
+    uint32_t count;
+    const struct boot_ext_header *hdr;
+    const struct boot_ext_q8b_sdhci *rec;
+    uint8_t guid_or = 0u;
+    uint32_t i;
+
+    if (out)
+        *out = (const struct boot_q8b_sdhci_info *)0;
+
+    if (!ctx || !boot_context_valid(ctx))
+        return BOOT_EXT_ERR_INVALID;
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
+        return BOOT_EXT_ERR_INVALID;
+    if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
+        return BOOT_EXT_ERR_INVALID;
+
+    count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_Q8B_SDHCI);
+    if (count != 1u)
+        return BOOT_EXT_ERR_INVALID;
+
+    hdr = boot_ext_find(ext_base, ctx->ext.size, BOOT_EXT_A64_Q8B_SDHCI, 0u);
+    if (!hdr ||
+        (hdr->flags & BOOT_EXT_FLAG_REQUIRED) == 0u ||
+        hdr->rev != 1u ||
+        hdr->size != (uint32_t)sizeof(struct boot_ext_q8b_sdhci))
+        return BOOT_EXT_ERR_INVALID;
+
+    rec = (const struct boot_ext_q8b_sdhci *)(const void *)hdr;
+    if (rec->info.profile_id == 0u || rec->info.profile_id > 255u ||
+        rec->info.reserved != 0u)
+        return BOOT_EXT_ERR_INVALID;
+
+    if ((ctx->flags & BOOT_CONTEXT_HAS_ACPI) == 0u ||
+        (ctx->flags & BOOT_CONTEXT_HAS_BOOT_DEVICE) == 0u)
+        return BOOT_EXT_ERR_INVALID;
+    if (ctx->boot_device.signature_type != 2u ||
+        ctx->boot_device.partition_number == 0u ||
+        ctx->boot_device.partition_size_lba == 0u)
+        return BOOT_EXT_ERR_INVALID;
+    for (i = 0u; i < 16u; i++)
+        guid_or |= ctx->boot_device.partition_guid[i];
+    if (guid_or == 0u)
+        return BOOT_EXT_ERR_INVALID;
+
+    if (out)
+        *out = &rec->info;
+    return BOOT_EXT_OK;
+}
+
 static inline int aarch64_boot_disk_profile_id_from_ctx(
     const struct boot_context *ctx,
     const void *ext_base,
     uint32_t *profile_id_out)
 {
-    uint32_t count;
-    const struct boot_q8b_usb_info *info = (const struct boot_q8b_usb_info *)0;
+    uint32_t sdhci_count;
+    uint32_t usb_count;
+    const struct boot_q8b_sdhci_info *sdhci_info = (const struct boot_q8b_sdhci_info *)0;
+    const struct boot_q8b_usb_info *usb_info = (const struct boot_q8b_usb_info *)0;
 
     if (!profile_id_out)
         return BOOT_EXT_ERR_INVALID;
@@ -238,14 +309,22 @@ static inline int aarch64_boot_disk_profile_id_from_ctx(
     if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
         return BOOT_EXT_ERR_INVALID;
 
-    count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_Q8B_USB);
-    if (count == 0u)
+    sdhci_count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_Q8B_SDHCI);
+    if (sdhci_count != 0u) {
+        if (aarch64_q8b_sdhci_handoff_valid(ctx, ext_base, &sdhci_info) != BOOT_EXT_OK || !sdhci_info)
+            return BOOT_EXT_ERR_INVALID;
+        *profile_id_out = BOOT_Q8B_SDHCI_SOURCE_BASE + sdhci_info->profile_id;
+        return BOOT_EXT_OK;
+    }
+
+    usb_count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_Q8B_USB);
+    if (usb_count == 0u)
         return BOOT_EXT_OK;
 
-    if (aarch64_q8b_usb_handoff_valid(ctx, ext_base, &info) != BOOT_EXT_OK || !info)
+    if (aarch64_q8b_usb_handoff_valid(ctx, ext_base, &usb_info) != BOOT_EXT_OK || !usb_info)
         return BOOT_EXT_ERR_INVALID;
 
-    *profile_id_out = info->profile_id;
+    *profile_id_out = usb_info->profile_id;
     return BOOT_EXT_OK;
 }
 
@@ -395,6 +474,7 @@ static inline int aarch64_boot_ext_check_required_at(
     const struct boot_ext_header *cur = (const struct boot_ext_header *)0;
     uint32_t rp1_count = 0u;
     uint32_t q8b_count = 0u;
+    uint32_t q8b_sdhci_count = 0u;
     uint32_t pci_al_count = 0u;
     uint32_t pci_bars_count = 0u;
     uint32_t boot_time_count = 0u;
@@ -414,6 +494,13 @@ static inline int aarch64_boot_ext_check_required_at(
                 return BOOT_EXT_ERR_INVALID;
             if (aarch64_q8b_usb_handoff_valid(ctx, ext_base,
                                               (const struct boot_q8b_usb_info **)0) != BOOT_EXT_OK)
+                return BOOT_EXT_ERR_INVALID;
+        } else if (cur->type == BOOT_EXT_A64_Q8B_SDHCI) {
+            q8b_sdhci_count++;
+            if (q8b_sdhci_count > 1u)
+                return BOOT_EXT_ERR_INVALID;
+            if (aarch64_q8b_sdhci_handoff_valid(ctx, ext_base,
+                                                (const struct boot_q8b_sdhci_info **)0) != BOOT_EXT_OK)
                 return BOOT_EXT_ERR_INVALID;
         } else if (cur->type == BOOT_EXT_A64_RP1_PCI) {
             rp1_count++;

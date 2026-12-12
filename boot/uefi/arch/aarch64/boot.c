@@ -16,6 +16,7 @@
 #include "ext_alloc.h"
 #include <arch/aarch64/boot_ext.h>
 #include <arch/aarch64/q8b_usb_profile.h>
+#include <arch/aarch64/q8b_sdhci_profile.h>
 
 #define AARCH64_MMAP_SLACK_ENTRIES 32u
 #define AARCH64_MMAP_MIN_PAGES     8u
@@ -697,7 +698,7 @@ static const char *q8b_smbios_str(const uint8_t *str_start, const uint8_t *end, 
     return NULL;
 }
 
-static bool q8b_match_smbios(const struct q8b_usb_profile *prof)
+static bool q8b_match_smbios(const struct q8b_smbios_id *id)
 {
     static const efi_guid_t smbios3_guid = {
         0xf2fd1544u, 0x9794u, 0x4a2cu,
@@ -710,7 +711,7 @@ static bool q8b_match_smbios(const struct q8b_usb_profile *prof)
     const uint8_t *table = NULL;
     uint32_t max_len = 0u;
 
-    if (!prof)
+    if (!id)
         return false;
 
     const uint8_t *ep3 = (const uint8_t *)find_config_table(&smbios3_guid);
@@ -748,14 +749,14 @@ static bool q8b_match_smbios(const struct q8b_usb_profile *prof)
         next = (next + 2u <= end) ? (next + 2u) : end;
 
         if (type == 0u && len >= 8u) {
-            t0_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[4]), prof->bios_vendor) &&
-                    q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), prof->bios_version);
+            t0_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[4]), id->bios_vendor) &&
+                    q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), id->bios_version);
         } else if (type == 1u && len >= 8u) {
-            t1_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[4]), prof->sys_manufacturer) &&
-                    q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), prof->sys_product);
+            t1_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[4]), id->sys_manufacturer) &&
+                    q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), id->sys_product);
         } else if (type == 2u && len >= 7u) {
-            t2_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), prof->board_product) &&
-                    q8b_str_eq(q8b_smbios_str(str_start, next, p[6]), prof->board_version);
+            t2_ok = q8b_str_eq(q8b_smbios_str(str_start, next, p[5]), id->board_product) &&
+                    q8b_str_eq(q8b_smbios_str(str_start, next, p[6]), id->board_version);
         } else if (type == 127u) {
             break;
         }
@@ -763,6 +764,149 @@ static bool q8b_match_smbios(const struct q8b_usb_profile *prof)
     }
     return t0_ok && t1_ok && t2_ok;
 }
+
+#ifdef OS01_Q8B_SDHCI_DIAG
+typedef struct {
+    uint32_t media_id;
+    uint8_t removable_media;
+    uint8_t media_present;
+    uint8_t logical_partition;
+    uint8_t read_only;
+    uint8_t write_caching;
+    uint8_t pad[3];
+    uint32_t block_size;
+    uint32_t io_align;
+    uint64_t last_block;
+} q8b_efi_block_io_media_t;
+
+typedef struct {
+    uint64_t revision;
+    q8b_efi_block_io_media_t *media;
+} q8b_efi_block_io_protocol_t;
+
+static void q8b_diag_put_hex_bytes(const uint8_t *buf, size_t len)
+{
+    static const char hex[] = "0123456789abcdef";
+    char s[4];
+    for (size_t i = 0; i < len; i++) {
+        s[0] = hex[(buf[i] >> 4) & 0xfu];
+        s[1] = hex[buf[i] & 0xfu];
+        s[2] = (i + 1u < len) ? ' ' : '\0';
+        s[3] = '\0';
+        uefi_puts(s);
+    }
+}
+
+static bool q8b_diag_dp_has_sd_node(const uint8_t *dp, size_t len)
+{
+    size_t off = 0u;
+    while (off + 4u <= len) {
+        uint8_t type = dp[off];
+        uint8_t sub = dp[off + 1u];
+        size_t nlen = (size_t)dp[off + 2u] | ((size_t)dp[off + 3u] << 8);
+        if (nlen < 4u || nlen > len - off)
+            return false;
+        if (type == 0x7fu && sub == 0xffu)
+            break;
+        if (type == 0x03u && sub == 0x1au && nlen == 5u)
+            return true;
+        off += nlen;
+    }
+    return false;
+}
+
+static void q8b_sdhci_diag_dump(const struct q8b_sdhci_profile *prof,
+                                const struct uefi_boot_devpath_view *boot_dp)
+{
+    static const efi_guid_t block_io_guid = {
+        0x964e5b21u, 0x6459u, 0x11d2u,
+        { 0x8eu, 0x39u, 0x00u, 0xa0u, 0xc9u, 0x69u, 0x72u, 0x3bu }
+    };
+    efi_guid_t dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    efi_handle_t *handles = NULL;
+    uintn_t hcount = 0;
+    bool saw_active_sd = false;
+
+    uefi_puts("UEFI-Q8B-SDHCI-DIAG: start\r\n");
+    if (boot_dp && boot_dp->bytes && boot_dp->size > 0u) {
+        uefi_puts("UEFI-Q8B-SDHCI-DIAG: loaded_dp=");
+        q8b_diag_put_hex_bytes(boot_dp->bytes, boot_dp->size);
+        uefi_puts("\r\n");
+    }
+
+    if (BS && BS->LocateHandleBuffer &&
+        !EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, (efi_guid_t *)&block_io_guid,
+                                          NULL, &hcount, &handles)) &&
+        handles) {
+        for (uintn_t i = 0; i < hcount; i++) {
+            q8b_efi_block_io_protocol_t *bio = NULL;
+            efi_device_path_t *dp = NULL;
+            if (EFI_ERROR(BS->HandleProtocol(handles[i], (efi_guid_t *)&block_io_guid, (void **)&bio)) ||
+                !bio || !bio->media || !bio->media->media_present || bio->media->logical_partition)
+                continue;
+            if (EFI_ERROR(BS->HandleProtocol(handles[i], &dp_guid, (void **)&dp)) || !dp)
+                continue;
+            size_t dplen = os01_bounded_devpath_size((const uint8_t *)dp, 4096u);
+            if (dplen == 0u)
+                continue;
+            uefi_puts("UEFI-Q8B-SDHCI-DIAG: raw_bio_dp=");
+            q8b_diag_put_hex_bytes((const uint8_t *)dp, dplen);
+            uefi_puts("\r\n");
+            if (q8b_diag_dp_has_sd_node((const uint8_t *)dp, dplen))
+                saw_active_sd = true;
+        }
+        BS->FreePool(handles);
+    }
+
+    if (saw_active_sd && prof && prof->mmio_base != 0u) {
+        volatile const uint32_t *base = (volatile const uint32_t *)(uintptr_t)prof->mmio_base;
+        uefi_puts("UEFI-Q8B-SDHCI-DIAG: mmio_base=");
+        uefi_put_hex64(prof->mmio_base);
+        uefi_puts(" pstate="); uefi_put_hex64(base[0x24u / 4u]);
+        uefi_puts(" hctl="); uefi_put_hex64(base[0x28u / 4u]);
+        uefi_puts(" clk="); uefi_put_hex64(base[0x2cu / 4u]);
+        uefi_puts(" hctl2="); uefi_put_hex64(base[0x3cu / 4u]);
+        uefi_puts(" cap0="); uefi_put_hex64(base[0x40u / 4u]);
+        uefi_puts(" cap1="); uefi_put_hex64(base[0x44u / 4u]);
+        uefi_puts(" ver="); uefi_put_hex64(base[0xfcu / 4u]);
+        uefi_puts("\r\n");
+        uefi_puts("UEFI-Q8B-SDHCI-DIAG: dll="); uefi_put_hex64(base[0x200u / 4u]);
+        uefi_puts(" vspec="); uefi_put_hex64(base[0x20cu / 4u]);
+        uefi_puts(" pwr_st="); uefi_put_hex64(base[0x240u / 4u]);
+        uefi_puts(" pwr_msk="); uefi_put_hex64(base[0x244u / 4u]);
+        uefi_puts(" mci_ver="); uefi_put_hex64(base[0x318u / 4u]);
+        uefi_puts("\r\n");
+    }
+
+    if (prof && prof->smmu_base != 0u && prof->smmu_max_readable_smrg > 0u) {
+        volatile const uint32_t *smmu = (volatile const uint32_t *)(uintptr_t)prof->smmu_base;
+        uint32_t idr1 = smmu[0x24u / 4u];
+        uint32_t page_sz = (idr1 & (1u << 31)) ? 0x10000u : 0x1000u;
+        uint32_t numpagendxb = (idr1 >> 28) & 7u;
+        uint32_t cb_base = (uint32_t)((1u << (numpagendxb + 1u)) * page_sz);
+        for (uint32_t i = 0; i < prof->smmu_max_readable_smrg; i++) {
+            uint32_t smr = smmu[(0x800u + i * 4u) / 4u];
+            if ((smr & (1u << 31)) == 0u)
+                continue;
+            uint32_t s2cr = smmu[(0xc00u + i * 4u) / 4u];
+            uint32_t s2type = (s2cr >> 16) & 3u;
+            uint32_t cbsctlr = 0u;
+            if (s2type == 0u) {
+                uint32_t cbndx = s2cr & 0xffu;
+                uint64_t cboff = (uint64_t)cb_base + (uint64_t)cbndx * page_sz;
+                if (cboff + 4u <= prof->smmu_size)
+                    cbsctlr = smmu[cboff / 4u];
+            }
+            uefi_puts("UEFI-Q8B-SDHCI-DIAG: smrg="); uefi_put_hex64(i);
+            uefi_puts(" smr="); uefi_put_hex64(smr);
+            uefi_puts(" s2cr="); uefi_put_hex64(s2cr);
+            uefi_puts(" cbsctlr="); uefi_put_hex64(cbsctlr);
+            uefi_puts("\r\n");
+        }
+    }
+    uefi_puts("UEFI-Q8B-SDHCI-DIAG: end\r\n");
+}
+#endif
 
 static int uefi_ext_alloc_pages_cb(void *opaque, uint32_t pages,
                                    uint64_t *phys_out, void **ptr_out)
@@ -1035,11 +1179,46 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
     uefi_put_hex64(acpi.spcr_base);
     uefi_puts("\r\n");
 
+    /* Q8B SDHCI (TF card) qualification: independent of USB, driven purely
+     * by the UEFI-selected boot device path. */
+    {
+        const struct q8b_sdhci_profile *sd_prof =
+            q8b_sdhci_profile_lookup(Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B);
+        if (sd_prof && q8b_match_smbios(&sd_prof->smbios)) {
+#ifdef OS01_Q8B_SDHCI_DIAG
+            q8b_sdhci_diag_dump(sd_prof, devpath);
+#endif
+            if (devpath && devpath->bytes) {
+                struct boot_device_info hd_info;
+                int mrc = q8b_sdhci_match_devpath(sd_prof, devpath, &hd_info);
+                if (mrc == -22) {
+                    uefi_puts("UEFI-Q8B: SDHCI route matched without valid GPT HD\r\n");
+                    return EFI_LOAD_ERROR;
+                }
+                if (mrc == 0) {
+                    struct boot_q8b_sdhci_info sd_info = {
+                        .profile_id = sd_prof->profile_id,
+                        .reserved = 0u,
+                    };
+                    if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_Q8B_SDHCI, 1u,
+                                                BOOT_EXT_FLAG_REQUIRED,
+                                                &sd_info, sizeof(sd_info)) != BOOT_EXT_OK) {
+                        uefi_puts("UEFI-Q8B: failed to append Q8B SDHCI boot_ext\r\n");
+                        return EFI_LOAD_ERROR;
+                    }
+                    ctx->boot_device = hd_info;
+                    ctx->flags |= BOOT_CONTEXT_HAS_BOOT_DEVICE;
+                    uefi_puts("UEFI-Q8B: qualified SDHCI boot profile=1\r\n");
+                }
+            }
+        }
+    }
+
     /* Q8B USB qualification: only activates when a verified profile entry
      * matches both firmware identity and the current USB devpath. */
     {
         const struct q8b_usb_profile *prof = q8b_usb_profile_lookup(1u);
-        if (prof && q8b_match_smbios(prof) && devpath && devpath->bytes) {
+        if (prof && q8b_match_smbios(&prof->smbios) && devpath && devpath->bytes) {
             struct boot_device_info hd_info;
             int mrc = q8b_usb_match_devpath(prof, devpath, &hd_info);
             if (mrc == -22) {

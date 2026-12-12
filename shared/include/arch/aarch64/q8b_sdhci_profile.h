@@ -1,0 +1,87 @@
+#ifndef ARCH_AARCH64_Q8B_SDHCI_PROFILE_H
+#define ARCH_AARCH64_Q8B_SDHCI_PROFILE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <arch/aarch64/q8b_usb_profile.h>
+
+#define Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B   1u
+#define Q8B_SDHCI_BOOT_SOURCE_BASE        0x100u
+#define Q8B_SDHCI_BOOT_SOURCE_DRAGON_Q8B  (Q8B_SDHCI_BOOT_SOURCE_BASE + Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B)
+
+#define Q8B_SDHCI_PROFILE_FLAG_QUALIFIED      ((uint32_t)(1u << 0))
+#define Q8B_SDHCI_PROFILE_FLAG_DMA_QUALIFIED  ((uint32_t)(1u << 1))
+
+struct q8b_sdhci_profile {
+    uint32_t profile_id;
+    struct q8b_smbios_id smbios;
+
+    /* Expected UEFI DevicePath controller prefix and MSG_SD_DP SlotNumber */
+    const uint8_t *uefi_prefix;
+    size_t uefi_prefix_len;
+    uint8_t sd_slot;
+
+    /* Verified SDCC2 MMIO & Apps SMMU resources */
+    uint64_t mmio_base;
+    uint64_t mmio_size;
+    uint64_t smmu_base;
+    uint64_t smmu_size;
+    uint16_t smmu_sid;
+    uint16_t smmu_sid_mask;
+    uint16_t smmu_max_readable_smrg;
+
+    /* Verified DMA aperture (Phase 2 ADMA2) */
+    uint64_t dma_min_pa;
+    uint64_t dma_limit_pa;
+
+    /* Default SD operating frequency (Hz) and qualification flags */
+    uint32_t default_clock_hz;
+    uint32_t flags;
+    bool qualified;
+    bool dma_qualified;
+};
+
+/* Read-only qualification table lookup. Returns NULL for ID 0 or unknown ID. */
+static inline const struct q8b_sdhci_profile *q8b_sdhci_profile_lookup(uint32_t profile_id)
+{
+    /* Phase 0 hardware capture populates uefi_prefix, sd_slot, and smmu_sid
+     * and flips qualified=true / dma_qualified=true once verified on Dragon Q8B. */
+    static const struct q8b_sdhci_profile k_q8b_sdhci_v1_profile = {
+        .profile_id = Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B,
+        .smbios = Q8B_DRAGON_SMBIOS_ID_INIT,
+        .uefi_prefix = (const uint8_t *)0,
+        .uefi_prefix_len = 0u,
+        .sd_slot = 0u,
+        .mmio_base = UINT64_C(0x08804000),
+        .mmio_size = UINT64_C(0x1000),
+        .smmu_base = UINT64_C(0x15000000),
+        .smmu_size = UINT64_C(0x100000),
+        .smmu_sid = 0x04a0u,
+        .smmu_sid_mask = 0x0000u,
+        .smmu_max_readable_smrg = 162u,
+        .dma_min_pa = UINT64_C(0x80000000),
+        .dma_limit_pa = UINT64_C(0xc80000000),
+        .default_clock_hz = 25000000u,
+        .flags = 0u,
+        .qualified = false,
+        .dma_qualified = false,
+    };
+
+    if (profile_id == Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B)
+        return &k_q8b_sdhci_v1_profile;
+    return (const struct q8b_sdhci_profile *)0;
+}
+
+/* Match a bounded single-instance UEFI DevicePath against a Q8B SDHCI profile's
+ * controller prefix, MSG_SD_DP (Type 0x03, SubType 0x1A, Length 5, SlotNumber),
+ * and valid GPT Hard Drive node.
+ * Returns:
+ *   0           : qualified match with valid GPT HD node written to *hd_out
+ *  -19 (-ENODEV): unqualified profile, non-matching prefix/SD node, or malformed path
+ *  -22 (-EINVAL): target SDHCI route matched, but GPT HD node missing/invalid (blocks EBS) */
+int q8b_sdhci_match_devpath(const struct q8b_sdhci_profile *profile,
+                            const struct uefi_boot_devpath_view *view,
+                            struct boot_device_info *hd_out);
+
+#endif /* ARCH_AARCH64_Q8B_SDHCI_PROFILE_H */

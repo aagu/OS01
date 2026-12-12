@@ -57,6 +57,7 @@ UEFI_PATCHES         := $(UEFI_PATCH_DIR)/0001-clang-int8.patch
 # -D__need_wchar_t makes clang's stddef.h define wchar_t (the EFI
 # efibind.h does `typedef wchar_t CHAR16;`).
 UEFI_RUNTIME_CFLAGS ?= -DUEFI_NO_UTF8 -D__need_wchar_t -I$(OS01_ROOT)/libc/include -I$(OS01_ROOT)/shared/include
+UEFI_RUNTIME_CFLAGS += $(if $(filter 1,$(OS01_Q8B_SDHCI_DIAG)),-DOS01_Q8B_SDHCI_DIAG=1)
 UEFI_RUNTIME_MAKE ?= $(MAKE) OUTDIR=
 UEFI_RUNTIME_ADAPTER_INPUT ?= $(OS01_ROOT)/mk/components/uefi.mk
 UEFI_RUNTIME_WRAPPER_INPUT ?= $(OS01_ROOT)/boot/uefi/Makefile
@@ -101,7 +102,7 @@ UEFI_BOOT_INPUTS := $(UEFI_BOOT_SRCS) boot/uefi/arch/arch.h \
 # through loader.h -> handoff_layout.h -> boot_layout.h, so every link
 # in that chain (plus the configured boot block value itself) re-keys
 # the runtime receipt and the EFI artifact.
-UEFI_BOOT_INPUTS += $(if $(filter aarch64,$(UEFI_ARCH_FAMILY)),shared/include/arch/aarch64/handoff_layout.h shared/include/arch/aarch64/boot_layout.h shared/include/arch/aarch64/fdt_address.h shared/include/arch/aarch64/uefi_memory_map.h boot/uefi/arch/aarch64/loader.h boot/uefi/arch/aarch64/rp1_pci.h shared/include/arch/aarch64/boot_ext.h boot/uefi/arch/aarch64/cache_handoff.h boot/uefi/arch/aarch64/ext_alloc.h shared/include/arch/aarch64/acpi.h)
+UEFI_BOOT_INPUTS += $(if $(filter aarch64,$(UEFI_ARCH_FAMILY)),shared/include/arch/aarch64/handoff_layout.h shared/include/arch/aarch64/boot_layout.h shared/include/arch/aarch64/fdt_address.h shared/include/arch/aarch64/uefi_memory_map.h boot/uefi/arch/aarch64/loader.h boot/uefi/arch/aarch64/rp1_pci.h shared/include/arch/aarch64/boot_ext.h boot/uefi/arch/aarch64/cache_handoff.h boot/uefi/arch/aarch64/ext_alloc.h shared/include/arch/aarch64/acpi.h shared/include/arch/aarch64/q8b_usb_profile.h shared/include/arch/aarch64/q8b_sdhci_profile.h)
 
 # ── Runtime adapter (FORCE: digest-gated, always checks) ──────────
 # ONE shell line: verify submodule initialized + HEAD == gitlink + worktree

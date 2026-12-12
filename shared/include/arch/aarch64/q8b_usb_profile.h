@@ -10,14 +10,27 @@
 struct boot_device_info;
 struct uefi_boot_devpath_view;
 
-struct q8b_usb_profile {
-    uint32_t profile_id;
+struct q8b_smbios_id {
     const char *bios_vendor;
     const char *bios_version;
     const char *sys_manufacturer;
     const char *sys_product;
     const char *board_product;
     const char *board_version;
+};
+
+#define Q8B_DRAGON_SMBIOS_ID_INIT { \
+    .bios_vendor = "Qualcomm Technologies, Inc.", \
+    .bios_version = "6.0.261015.BOOT.MXF.1.1.c1-00167-MAKENA-1", \
+    .sys_manufacturer = "Radxa Computer Co., Ltd.", \
+    .sys_product = "Radxa Dragon Q8B", \
+    .board_product = "RS782-D4S32W0X31", \
+    .board_version = "V1.306", \
+}
+
+struct q8b_usb_profile {
+    uint32_t profile_id;
+    struct q8b_smbios_id smbios;
 
     /* Expected UEFI DevicePath controller prefix and ordered USB port chain */
     const uint8_t *uefi_prefix;
@@ -56,12 +69,7 @@ static inline const struct q8b_usb_profile *q8b_usb_profile_lookup(uint32_t prof
     };
     static const struct q8b_usb_profile k_q8b_v1_profile = {
         .profile_id = 1u,
-        .bios_vendor = "Qualcomm Technologies, Inc.",
-        .bios_version = "6.0.261015.BOOT.MXF.1.1.c1-00167-MAKENA-1",
-        .sys_manufacturer = "Radxa Computer Co., Ltd.",
-        .sys_product = "Radxa Dragon Q8B",
-        .board_product = "RS782-D4S32W0X31",
-        .board_version = "V1.306",
+        .smbios = Q8B_DRAGON_SMBIOS_ID_INIT,
         .uefi_prefix = k_q8b_v1_prefix,
         .uefi_prefix_len = sizeof(k_q8b_v1_prefix),
         .usb_port_count = 1u,

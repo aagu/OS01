@@ -215,25 +215,6 @@ typedef struct {
     os01_get_device_path_size_t GetDevicePathSize;
 } os01_efi_dpu_protocol_t;
 
-static size_t bounded_devpath_size(const uint8_t *dp, size_t max_bytes)
-{
-    size_t offset = 0;
-
-    while (offset + 4u <= max_bytes) {
-        uint8_t type = dp[offset];
-        uint8_t subtype = dp[offset + 1u];
-        size_t node_len = (size_t)dp[offset + 2u] |
-                          ((size_t)dp[offset + 3u] << 8);
-
-        if (node_len < 4u || node_len > max_bytes - offset)
-            return 0;
-        offset += node_len;
-        if (type == 0x7fu && subtype == 0xffu)
-            return (node_len == 4u) ? offset : 0;
-    }
-    return 0;
-}
-
 static void put_hex_byte(char *dst, uint8_t b)
 {
     static const char hex[] = "0123456789abcdef";
@@ -298,7 +279,7 @@ static void capture_boot_device(struct boot_context *ctx,
         }
         dp_size = (size_t)raw_size;
     } else {
-        dp_size = bounded_devpath_size((const uint8_t *)dp,
+        dp_size = os01_bounded_devpath_size((const uint8_t *)dp,
                                        OS01_DEVPATH_MAX_BYTES);
         if (dp_size == 0) {
             arch_puts("UEFI: boot device absent (devpath walk failed)\r\n");

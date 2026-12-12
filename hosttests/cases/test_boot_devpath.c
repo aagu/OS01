@@ -10,6 +10,7 @@
 #include "test_framework.h"
 #include <core/bootinfo.h>
 #include <arch/aarch64/q8b_usb_profile.h>
+#include <arch/aarch64/q8b_sdhci_profile.h>
 #include "../../boot/uefi/boot_device.h"
 #include <stdint.h>
 #include <string.h>
@@ -301,11 +302,70 @@ static void test_q8b_devpath_boot_source(void)
     assert_true(q8b_usb_profile_lookup(0xdeadbeefu) == NULL);
 }
 
+static void fill_sd_node(uint8_t *p, uint8_t slot)
+{
+    p[0] = 0x03;
+    p[1] = 0x1a;
+    write_le16(p + 2, 5);
+    p[4] = slot;
+}
+
+static void test_q8b_sdhci_devpath_boot_source(void)
+{
+    static const uint8_t k_prefix[] = {
+        0x02, 0x01, 0x0c, 0x00, 0x41, 0xd0, 0x0a, 0x00, 0x02, 0x00, 0x00, 0x00
+    };
+    struct q8b_sdhci_profile prof = {
+        .profile_id = 1u,
+        .uefi_prefix = k_prefix,
+        .uefi_prefix_len = sizeof(k_prefix),
+        .sd_slot = 0u,
+        .qualified = true,
+    };
+    uint8_t dp[128];
+    struct uefi_boot_devpath_view view;
+    struct boot_device_info hd;
+
+    /* Valid prefix + MSG_SD_DP(slot=0) + GPT HD + EndEntire */
+    memcpy(dp, k_prefix, sizeof(k_prefix));
+    fill_sd_node(dp + 12, 0u);
+    fill_hd_node(dp + 17, 1u, 2048u, 4096u, k_test_guid, 0x02, 0x02);
+    fill_end_entire(dp + 59);
+    view.bytes = dp;
+    view.size = 63u;
+
+    assert_eq(63u, (uint32_t)os01_bounded_devpath_size(dp, sizeof(dp)));
+    memset(&hd, 0, sizeof(hd));
+    assert_eq(0, q8b_sdhci_match_devpath(&prof, &view, &hd));
+    assert_eq(1u, hd.partition_number);
+
+    /* Unqualified profile -> -19 (-ENODEV) */
+    prof.qualified = false;
+    assert_eq(-19, q8b_sdhci_match_devpath(&prof, &view, &hd));
+    prof.qualified = true;
+
+    /* Wrong slot number -> -19 */
+    fill_sd_node(dp + 12, 1u);
+    assert_eq(-19, q8b_sdhci_match_devpath(&prof, &view, &hd));
+    fill_sd_node(dp + 12, 0u);
+
+    /* Matched SDHCI route without GPT HD -> -22 (-EINVAL) */
+    fill_end_entire(dp + 17);
+    view.size = 21u;
+    assert_eq(-22, q8b_sdhci_match_devpath(&prof, &view, &hd));
+
+    /* Production lookup returns NULL for 0 or unknown ID */
+    assert_true(q8b_sdhci_profile_lookup(0u) == NULL);
+    assert_true(q8b_sdhci_profile_lookup(99u) == NULL);
+    assert_true(q8b_sdhci_profile_lookup(1u) != NULL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_boot_devpath_wire_unaligned),
     TEST_ENTRY(test_boot_devpath_bare_hd),
     TEST_ENTRY(test_boot_devpath_rejections),
     TEST_ENTRY(test_q8b_devpath_boot_source),
+    TEST_ENTRY(test_q8b_sdhci_devpath_boot_source),
 TEST_LIST_END
 
 int main(void)

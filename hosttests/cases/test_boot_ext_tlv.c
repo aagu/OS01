@@ -594,6 +594,81 @@ static void test_aarch64_boot_time_tlv(void)
     assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_time_get(&ctx, buf, &got));
 }
 
+static void test_aarch64_q8b_sdhci_tlv(void)
+{
+    _Alignas(8) uint8_t buf[256];
+    uint32_t sz = 0u;
+    struct boot_context ctx;
+    struct boot_q8b_sdhci_info sd = { .profile_id = 1u, .reserved = 0u };
+    const struct boot_q8b_sdhci_info *out = NULL;
+    uint32_t prof_id = 0u;
+
+    assert_eq(8u, (uint32_t)sizeof(struct boot_q8b_sdhci_info));
+    assert_eq(24u, (uint32_t)sizeof(struct boot_ext_q8b_sdhci));
+
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_ACPI | BOOT_CONTEXT_HAS_BOOT_DEVICE;
+    ctx.boot_device.partition_guid[0] = 0x55u;
+    ctx.boot_device.partition_number = 1u;
+    ctx.boot_device.partition_size_lba = 4096u;
+    ctx.boot_device.signature_type = 2u;
+
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_SDHCI,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &sd, sizeof(sd)));
+    ctx.ext.phys = (uint64_t)(uintptr_t)buf;
+    ctx.ext.size = sz;
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT;
+
+    assert_eq(BOOT_EXT_OK, aarch64_boot_ext_check_required_at(&ctx, buf));
+    assert_eq(BOOT_EXT_OK, aarch64_q8b_sdhci_handoff_valid(&ctx, buf, &out));
+    assert_true(out != NULL && out->profile_id == 1u);
+    assert_eq(BOOT_EXT_OK, aarch64_boot_disk_profile_id_from_ctx(&ctx, buf, &prof_id));
+    assert_eq(0x101u, prof_id);
+
+    /* Duplicate rejected */
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_SDHCI,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &sd, sizeof(sd)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_sdhci_handoff_valid(&ctx, buf, &out));
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_boot_ext_check_required_at(&ctx, buf));
+
+    /* Missing REQUIRED flag rejected */
+    sz = 0u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_SDHCI,
+                                  1u, 0u, &sd, sizeof(sd)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_sdhci_handoff_valid(&ctx, buf, &out));
+
+    /* Out-of-range profile_id (0 or 256) and non-zero reserved rejected */
+    sz = 0u;
+    sd.profile_id = 0u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_SDHCI,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &sd, sizeof(sd)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_sdhci_handoff_valid(&ctx, buf, &out));
+
+    sz = 0u;
+    sd.profile_id = 256u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_SDHCI,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &sd, sizeof(sd)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_sdhci_handoff_valid(&ctx, buf, &out));
+
+    sz = 0u;
+    sd.profile_id = 1u;
+    sd.reserved = 1u;
+    assert_eq(BOOT_EXT_OK,
+              boot_ext_append_raw(buf, sizeof(buf), &sz, BOOT_EXT_A64_Q8B_SDHCI,
+                                  1u, BOOT_EXT_FLAG_REQUIRED, &sd, sizeof(sd)));
+    ctx.ext.size = sz;
+    assert_eq(BOOT_EXT_ERR_INVALID, aarch64_q8b_sdhci_handoff_valid(&ctx, buf, &out));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_empty_and_alignment_rejected),
     TEST_ENTRY(test_append_iterate_find_and_padding_zero),
@@ -603,6 +678,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_arch_required_boot_ext_gates),
     TEST_ENTRY(test_aarch64_pci_bars_tlv),
     TEST_ENTRY(test_aarch64_boot_time_tlv),
+    TEST_ENTRY(test_aarch64_q8b_sdhci_tlv),
 TEST_LIST_END
 
 int main(void)
