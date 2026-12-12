@@ -846,6 +846,7 @@ static void test_consumed_token_identifies_the_armed_fault(void)
  * ═══════════════════════════════════════════════════════════════════ */
 #define HOOK_EXPECT_PMD_LEAF_UC  0x9BULL
 #define HOOK_EXPECT_PMD_LEAF_WB  0x83ULL
+#define HOOK_EXPECT_PMD_LEAF_WC  0x8BULL
 
 /* Independent walk of the mock page table (shifts 39/30/21 re-derived
  * here, not taken from the mapper under test). */
@@ -955,6 +956,22 @@ static void test_probe_failure_keeps_policy_and_alias_consistent(void)
     CHECK_EQ(0, rc);
     CHECK_EQ(1, g_hook_commit_calls);
     CHECK_EQ(VM_DEVICE_CACHE_WB, g_hook_commit_cache);
+
+    /* 5b. Write-combining policy installs PAT1 (PWT=1, PCD=0) leaves and
+     *     publishes VM_DEVICE_CACHE_WC to /dev/fb mmap. */
+    rc = fb_x86_map_checked(FAKE_PCI_BAR0_BASE, 16 * 1024 * 1024,
+                             FB_CACHE_POLICY_WRITECOMBINE, &mapped);
+    CHECK_EQ(0, rc);
+    CHECK_EQ(FB_CACHE_POLICY_WRITECOMBINE, fb_cache_policy_get());
+    leaf = hook_pmd_leaf(0xFFFF900000000000ULL);
+    CHECK_EQ(HOOK_EXPECT_PMD_LEAF_WC, leaf & 0x1FFULL);
+
+    vma.vm_flags = VMA_SHARED | VMA_PROT_WRITE | VMA_PROT_READ;
+    g_hook_commit_calls = 0;
+    rc = fb_ops.mmap(NULL, (struct vma *)&vma, hook_commit, &vma);
+    CHECK_EQ(0, rc);
+    CHECK_EQ(1, g_hook_commit_calls);
+    CHECK_EQ(VM_DEVICE_CACHE_WC, g_hook_commit_cache);
 
     /* 6. A transaction failure propagates verbatim and the raw-mmap
      *    state stays exactly as it was before the call. */

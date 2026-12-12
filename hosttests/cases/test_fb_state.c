@@ -514,6 +514,7 @@ TEST_FUNC(test_mode_change_advances_generation)
  * ═══════════════════════════════════════════════════════════════════ */
 #define EXPECT_PMD_PA_MASK      0x0000FFFFFFE00000ULL   /* bits 47:21 */
 #define EXPECT_PMD_LEAF_WB     0x83ULL
+#define EXPECT_PMD_LEAF_WC     0x8BULL
 #define EXPECT_PMD_LEAF_UC     0x9BULL
 #define EXPECT_PTE_USER_W      0x07ULL
 #define EXPECT_PTE_USER_RO     0x05ULL
@@ -595,6 +596,41 @@ TEST_FUNC(test_fb_cache_policy_uc_leaf_bits)
         CHECK_EQ(EXPECT_PMD_LEAF_UC, leaf & ~EXPECT_PMD_PA_MASK);
         CHECK_EQ(EXPECT_CACHE_BITS_MASK, leaf & EXPECT_CACHE_BITS_MASK); /* UC */
     }
+
+    fb_cache_policy_set(FB_CACHE_POLICY_UNCACHEABLE);
+}
+
+/* ── Test 12b: write-combining policy installs PAT1 (PWT=1, PCD=0) leaves ── */
+TEST_FUNC(test_fb_cache_policy_wc_leaf_bits)
+{
+    fb_resolution_runtime_reset();
+    fb_cache_policy_set(FB_CACHE_POLICY_UNCACHEABLE);
+
+    uint64_t phys = 0xe0000000ULL;
+    uint64_t size = 16 * 1024 * 1024;
+    uint32_t *out_addr = NULL;
+
+    int rc = fb_x86_map_checked(phys, size, FB_CACHE_POLICY_WRITECOMBINE, &out_addr);
+    CHECK_EQ(0, rc);
+    CHECK_EQ(FB_CACHE_POLICY_WRITECOMBINE, fb_cache_policy_get());
+
+    for (size_t i = 0; i < 8; i++) {
+        uint64_t leaf = mock_pmd_leaf(TEST_FB_VA_BASE + i * 0x200000ULL);
+        uint64_t expect_pa = phys + i * 0x200000ULL;
+
+        CHECK_EQ(expect_pa & EXPECT_PMD_PA_MASK, leaf & EXPECT_PMD_PA_MASK);
+        CHECK_EQ(EXPECT_PMD_LEAF_WC, leaf & ~EXPECT_PMD_PA_MASK);
+        CHECK_EQ(0x08, leaf & EXPECT_CACHE_BITS_MASK);  /* PWT=1, PCD=0 */
+        CHECK_EQ(0, leaf & 0x1000);                     /* PAT=0 */
+    }
+
+    /* Failed remap must roll back to WC leaves and keep WC policy. */
+    g_mock_corrupt_pmd_entry = true;
+    rc = fb_x86_map_checked(phys, size, FB_CACHE_POLICY_WRITEBACK, &out_addr);
+    CHECK_EQ(-EIO, rc);
+    CHECK_PTR_EQ(NULL, out_addr);
+    CHECK_EQ(FB_CACHE_POLICY_WRITECOMBINE, fb_cache_policy_get());
+    CHECK_EQ(EXPECT_PMD_LEAF_WC, mock_pmd_leaf(TEST_FB_VA_BASE) & ~EXPECT_PMD_PA_MASK);
 
     fb_cache_policy_set(FB_CACHE_POLICY_UNCACHEABLE);
 }
@@ -1006,6 +1042,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_mode_change_advances_generation),
     TEST_ENTRY(test_fb_cache_policy_wb_leaf_bits),
     TEST_ENTRY(test_fb_cache_policy_uc_leaf_bits),
+    TEST_ENTRY(test_fb_cache_policy_wc_leaf_bits),
     TEST_ENTRY(test_fb_cache_policy_rollback_preserves_attributes),
     TEST_ENTRY(test_fb_early_alias_revocation),
     TEST_ENTRY(test_fb_publish_precedes_early_alias_revoke),

@@ -24,6 +24,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <arch/x86_64/mmu.h>
+#include <arch/x86_64/pat.h>
 
 // Forward declaration from lapic_timer.c
 extern bool lapic_timer_start(uint32_t freq_hz);
@@ -136,6 +137,8 @@ const struct arch_smp_boot_status *arch_smp_last_status(void)
 
 void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
 {
+    x86_pat_init();
+
     debug_sched("SMP: AP %u (APIC ID %u) reported\n",
                   cpu_id, cpu->arch_processor_id);
 

@@ -1517,6 +1517,7 @@ static void test_device_map_fixed_cache_contract(void)
     } caches[] = {
         { VM_DEVICE_CACHE_UC, PAGE_CACHE_DISABLE | PAGE_WRITE_THROUGH, "UC" },
         { VM_DEVICE_CACHE_WB, 0, "WB" },
+        { VM_DEVICE_CACHE_WC, PAGE_WRITE_THROUGH, "WC" },
     };
 
     for (size_t c = 0; c < sizeof(caches) / sizeof(caches[0]); c++) {
@@ -1597,7 +1598,7 @@ static void test_device_map_fixed_cache_contract(void)
     {
         setup_munmap();
         install_fake_device();
-        g_dev_cache = 2;    /* not a valid enum member */
+        g_dev_cache = 3;    /* not a valid enum member */
 
         uint64_t p0 = alloc_4k_page();
         uint64_t p1 = alloc_4k_page();

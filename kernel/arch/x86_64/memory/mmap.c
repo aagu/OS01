@@ -413,7 +413,8 @@ static int mmap_dev_commit(void *ctxp, uint64_t first_pa,
 
     // Unknown cache request: reject before any page-table or VMA
     // change (the old mapping stays fully intact).
-    if (cache != VM_DEVICE_CACHE_UC && cache != VM_DEVICE_CACHE_WB)
+    if (cache != VM_DEVICE_CACHE_UC && cache != VM_DEVICE_CACHE_WB &&
+        cache != VM_DEVICE_CACHE_WC)
         return -EINVAL;
 
     uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);

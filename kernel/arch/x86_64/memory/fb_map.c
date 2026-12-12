@@ -224,9 +224,7 @@ int fb_x86_map_checked(uint64_t phys, uint64_t size, fb_cache_policy_t policy,
      * expression. */
     /* The candidate policy is normalized into the semantic cache request;
      the encoding itself lives in <arch/x86_64/fb_pte.h>. */
-    enum vm_device_cache cache =
-        (policy == FB_CACHE_POLICY_WRITEBACK) ? VM_DEVICE_CACHE_WB
-                                              : VM_DEVICE_CACHE_UC;
+    enum vm_device_cache cache = fb_cache_policy_to_vm(policy);
     uint64_t pmd_flags = x86_fb_kernel_pmd_flags(cache);
 
     struct fb_pmd_record *records = s_records;

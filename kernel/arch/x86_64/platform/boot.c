@@ -61,7 +61,9 @@
 #include <arch/subsys.h>           /* arch_boot_rsdp, arch_register_subsys*/
 #include <subsys/subsys.h>         /* subsys_init_phase                  */
 #include <arch/x86_64/platform/boot_irq.h>  /* BOOT-2 context/runtime  */
-#include <arch/x86_64/apic.h>             /* lapic_timer_calibrate (BOOT-2)     */
+#include <arch/x86_64/apic.h>
+#include <arch/x86_64/pat.h>
+#include <driver/fb_cache.h>             /* lapic_timer_calibrate (BOOT-2)     */
 #include <arch/x86_64/smp_boot.h> /* x86_64_boot_percpu (BOOT-2 early)  */
 #include <percpu/percpu.h>
 #include <device/boot.h>
@@ -115,6 +117,13 @@ void x86_64_boot_early(const struct boot_context *bootctx)
     // EFER NXE — enable No-eXecute for user-space page tables
     arch_cpu_enable_nx();
     log_info("EFER: NXE enabled\n");
+
+    // PAT — reprogram PAT1 to Write-Combining before early framebuffer mapping
+    x86_pat_init();
+    if (x86_pat_wc_supported()) {
+        fb_cache_policy_set(FB_CACHE_POLICY_WRITECOMBINE);
+        log_info("PAT: PAT1=WC enabled\n");
+    }
 }
 
 // ── Stage 3 of 3: subsystem framework (phases 3-6) ───────────

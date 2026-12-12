@@ -32,9 +32,7 @@ void frame_buffer_early_init()
     /* Same policy as every other framebuffer mapping.  At this point no
      * backend has been identified yet, so the policy is still the
      * conservative UNCACHEABLE default. */
-    enum vm_device_cache cache =
-        (fb_cache_policy_get() == FB_CACHE_POLICY_WRITEBACK)
-            ? VM_DEVICE_CACHE_WB : VM_DEVICE_CACHE_UC;
+    enum vm_device_cache cache = fb_cache_policy_to_vm(fb_cache_policy_get());
     uint64_t cache_bits = x86_fb_cache_bits(cache);
     for (uintptr_t i = 0; i < Pos.FB_length; i += PAGE_2M_SIZE)
     {
@@ -52,9 +50,7 @@ void frame_buffer_early_init()
 // overlaps with the physical RAM direct mapping regardless of QEMU -m size.
 void frame_buffer_init()
 {
-    enum vm_device_cache cache =
-        (fb_cache_policy_get() == FB_CACHE_POLICY_WRITEBACK)
-            ? VM_DEVICE_CACHE_WB : VM_DEVICE_CACHE_UC;
+    enum vm_device_cache cache = fb_cache_policy_to_vm(fb_cache_policy_get());
     uint64_t cache_bits = x86_fb_cache_bits(cache);
     for (uintptr_t i = 0; i < Pos.FB_length; i += PAGE_2M_SIZE)
     {
