@@ -110,7 +110,7 @@ static int virtio_blk_transfer(struct virtio_blk_dev *d, uint32_t type,
     uint64_t st_pa   = d->status_pa + chain;
     d->status[chain] = 0x99;    // sentinel: device must overwrite it
 
-    volatile struct vmmio_vring_desc *desc = (volatile void *)d->ring.desc;
+    volatile struct vring_desc *desc = (volatile void *)d->ring.desc;
     desc[d0].addr  = hdr_pa;        desc[d0].len  = 16;
     desc[d0].flags = VRING_DESC_F_NEXT; desc[d0].next = d1;
     desc[d1].addr  = data_pa;       desc[d1].len  = bytes;
@@ -121,13 +121,13 @@ static int virtio_blk_transfer(struct virtio_blk_dev *d, uint32_t type,
     desc[d2].flags = VRING_DESC_F_WRITE;
     desc[d2].next  = 0;
 
-    volatile struct vmmio_vring_avail *avail = (volatile void *)d->ring.avail;
+    volatile struct vring_avail *avail = (volatile void *)d->ring.avail;
     uint16_t aidx = avail->idx;
     vring_store16(&avail->ring[aidx % d->ring.size], d0);
     __atomic_store_n(&avail->idx, (uint16_t)(aidx + 1), __ATOMIC_RELEASE);
     virtio_mmio_queue_notify(d->mmio, 0);
 
-    volatile struct vmmio_vring_used *used = (volatile void *)d->ring.used;
+    volatile struct vring_used *used = (volatile void *)d->ring.used;
     uint32_t spins = 0;
     while (__atomic_load_n(&used->idx, __ATOMIC_ACQUIRE) ==
            (uint16_t)(d->ring.last_used_idx)) {

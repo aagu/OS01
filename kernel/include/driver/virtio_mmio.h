@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include <bus/virtio/vring.h>
+
 struct Page;
 struct virtio_device;
 struct arch_virtio_mmio_slot;
@@ -62,11 +64,6 @@ struct arch_virtio_mmio_slot;
  * Only the high-word mask is exported here: <driver/virtio-net.h> already
  * defines the 64-bit PCI mask of the same name. */
 #define VMMIO_F_VERSION_1_WORD 1u
-
-#define VRING_DESC_F_NEXT  1u
-#define VRING_DESC_F_WRITE 2u
-
-#define VRING_AVAIL_F_NO_INTERRUPT 1u
 
 /* Interrupt status bits.  The specification requires the driver to ignore
  * undefined bits in InterruptStatus and to never set undefined bits when
@@ -140,58 +137,6 @@ void virtio_mmio_queue_notify(struct virtio_mmio_dev *d, uint16_t qidx);
 uint32_t virtio_mmio_irq_status(struct virtio_mmio_dev *d);
 /* Masks to VMMIO_ISR_KNOWN_MASK internally; never writes the raw word. */
 void     virtio_mmio_irq_ack(struct virtio_mmio_dev *d, uint32_t status);
-
-struct vmmio_vring_desc {
-    uint64_t addr;
-    uint32_t len;
-    uint16_t flags;
-    uint16_t next;
-};
-
-struct vmmio_vring_avail {
-    uint16_t flags, idx;
-    uint16_t ring[];
-};
-
-struct vmmio_vring_used_elem {
-    uint32_t id, len;
-};
-
-struct vmmio_vring_used {
-    uint16_t flags, idx;
-    struct vmmio_vring_used_elem elem[];
-};
-
-_Static_assert(sizeof(struct vmmio_vring_desc) == 16, "descriptor size");
-_Static_assert(sizeof(struct vmmio_vring_used_elem) == 8, "used element size");
-_Static_assert(offsetof(struct vmmio_vring_avail, ring) == 4, "avail ring offset");
-_Static_assert(offsetof(struct vmmio_vring_used, elem) == 4, "used ring offset");
-
-static inline void vring_store16(volatile void *p, uint16_t v)
-{
-    __builtin_memcpy((void *)p, &v, sizeof(v));
-}
-
-static inline uint16_t vring_load16(const volatile void *p)
-{
-    uint16_t v;
-    __builtin_memcpy(&v, (const void *)p, sizeof(v));
-    return v;
-}
-
-static inline uint32_t vring_load32(const volatile void *p)
-{
-    uint32_t v;
-    __builtin_memcpy(&v, (const void *)p, sizeof(v));
-    return v;
-}
-
-static inline uint64_t vring_load64(const volatile void *p)
-{
-    uint64_t v;
-    __builtin_memcpy(&v, (const void *)p, sizeof(v));
-    return v;
-}
 
 /* UDM VirtIO-MMIO scan & adapter accessors */
 int virtio_mmio_scan(uint32_t device_id, const char *name_prefix,

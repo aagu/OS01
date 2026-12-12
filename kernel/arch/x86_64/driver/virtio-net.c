@@ -1,8 +1,13 @@
 // kernel/arch/x86_64/driver/virtio-net.c — VirtIO-net driver for OS01
-// Uses LEGACY transport via BAR0 IO ports.
-// Supports per-device instances, INTx with polling fallback, and safe quarantine.
+// Uses the LEGACY transport via BAR0 IO ports.
+//
+// The protocol lives in the shared, architecture neutral core
+// (kernel/driver/virtio_net_core.c); this file only owns the PCI side:
+// discovery, the legacy register sequence, the ring allocation, the
+// interrupt mode selection and the teardown containment rules.
 
 #include <driver/virtio-net.h>
+#include <driver/virtio_net_core.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/msi.h>
 #include <bus/pci/driver.h>
@@ -12,6 +17,7 @@
 #include <intr/interrupt.h>
 #include <arch/spinlock.h>
 #include <arch/barrier.h>
+#include <arch/irq.h>
 #include <log/log.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
@@ -21,12 +27,8 @@
 #include <errno.h>
 
 #ifndef OS01_HOST_TEST
-#include <lwip/etharp.h>
-#include <lwip/pbuf.h>
+#include <percpu/percpu.h>
 #endif
-
-// ── Static legacy instance pointer (transitional compatibility) ────────
-static struct virtio_net_instance *s_legacy_instance = NULL;
 
 // ── IO port helpers ───────────────────────────────────────────────────
 #ifndef OS01_HOST_TEST
@@ -38,57 +40,276 @@ static inline uint8_t  vio_in8(uint16_t port)  { uint8_t v; __asm__("inb %1, %0"
 static inline void vio_out8(uint16_t port, uint8_t v)  { __asm__("outb %0, %1"::"a"(v),"Nd"(port)); }
 #endif
 
-// ── DMA and queue helpers ──────────────────────────────────────────────
-static int virtq_init_instance(virtq_t *vq, struct Page **page_out, uint64_t *phys_out, uint16_t qsize)
+// ── Protocol profile ──────────────────────────────────────────────────
+// The PCI Legacy differences from the virtio-mmio path are expressed
+// here; the core never branches on the transport name.
+static const struct virtio_net_profile virtio_net_pci_profile = {
+    .header_size          = VIRTIO_NET_HDR_SIZE,   /* 10 */
+    .rx_payload_max       = 1599,
+    .poll_limit           = 64,
+    .tx_reserved          = 1,                    /* one slot stays free */
+    .rx_num_buffers       = false,                /* the 10-byte header has none */
+    .poll_returns_delivered = false,              /* poll returns the consumed count */
+    .poll_after_xmit      = true,
+    .report_irq_count     = false,                /* PCI keeps the counter at 0 */
+};
+
+// ── Boot CPU check ────────────────────────────────────────────────────
+// The legacy transport may only be torn down from the CPU that owns the
+// interrupt.  The host fixture models a single boot CPU.
+static bool virtio_net_on_boot_cpu(void)
 {
-    vq->size = qsize;
+#ifdef OS01_HOST_TEST
+    return true;
+#else
+    return this_cpu() != NULL && cpu_id() == 0u;
+#endif
+}
+
+// ── Legacy ring layout ────────────────────────────────────────────────
+// The legacy split ring is one contiguous region: the descriptor table
+// at offset 0, the available ring right behind it and the used ring on
+// the next 4 KiB boundary.
+static uint32_t virtio_net_ring_used_offset(uint16_t qsize)
+{
+    uint32_t span = 16u * qsize + 4u + 2u * qsize;
+    return (span + 4095u) & ~4095u;
+}
+
+// ── Transport callbacks ───────────────────────────────────────────────
+static int virtio_net_alloc_queue(void *ctx, uint16_t index,
+                                  struct virtio_net_ring_view *out)
+{
+    struct virtio_net_instance *inst = ctx;
+    uint16_t io = inst->io_base;
+
+    vio_out16(io + VIRTIO_LEGACY_QUEUE_SELECT, index);
+    uint16_t qsize = vio_in16(io + VIRTIO_LEGACY_QUEUE_SIZE);
+    if (qsize == 0u)
+        return -EIO;
+    if (qsize > VIRTIO_NET_VQ_SIZE)
+        qsize = VIRTIO_NET_VQ_SIZE;
+
     struct Page *pages = alloc_pages(ZONE_NORMAL, 2, 0);
-    if (!pages) return -1;
-
+    if (!pages)
+        return -ENOMEM;
     uint64_t phys = pages->phy_address;
-    uint8_t *base = (uint8_t *)Phy_To_Virt(phys);
 
-    uint16_t desc_sz = qsize * 16;
-    uint16_t used_off = (desc_sz + 4 + qsize * 2 + 4095) & ~4095;
-    memset(base, 0, used_off + 4 + qsize * 8);
+    /* The legacy PFN register holds a page frame number: the base must
+     * be 4 KiB aligned and the frame number must fit in 32 bits.  Both
+     * are checked BEFORE the address is published. */
+    if ((phys & 0xFFFULL) != 0ULL || (phys >> 12) > 0xFFFFFFFFULL) {
+        free_pages(pages, 2);
+        return -EIO;
+    }
+    uint8_t *base = (uint8_t *)Phy_To_Virt((void *)(uintptr_t)phys);
+    if (!base) {
+        free_pages(pages, 2);
+        return -ENOMEM;
+    }
 
-    vq->desc = (virtq_desc_t *)base;
-    vq->avail = (virtq_avail_t *)(base + desc_sz);
-    vq->used = (virtq_used_t *)(base + used_off);
-    vq->last_used_idx = 0;
+    uint32_t desc_sz = 16u * qsize;
+    uint32_t used_off = virtio_net_ring_used_offset(qsize);
+    memset(base, 0, used_off + 4u + 8u * qsize);
 
-    *page_out = pages;
-    *phys_out = phys;
+    out->desc = (volatile struct vring_desc *)base;
+    out->avail = (volatile struct vring_avail *)(base + desc_sz);
+    out->used = (volatile struct vring_used *)(base + used_off);
+    out->size = qsize;
+
+    if (index == VIRTIO_NET_RX_QUEUE) {
+        inst->rx_page = pages;
+        inst->rx_phys = phys;
+        inst->rx_qsize = qsize;
+    } else {
+        inst->tx_page = pages;
+        inst->tx_phys = phys;
+        inst->tx_qsize = qsize;
+    }
     return 0;
 }
 
-static void virtio_net_free_dma(struct virtio_net_instance *inst)
+static int virtio_net_publish_queue(void *ctx, uint16_t index)
 {
-    if (!inst) return;
+    struct virtio_net_instance *inst = ctx;
+    uint16_t io = inst->io_base;
+    uint64_t phys = (index == VIRTIO_NET_RX_QUEUE) ? inst->rx_phys
+                                                   : inst->tx_phys;
+    uint16_t qsize = (index == VIRTIO_NET_RX_QUEUE) ? inst->rx_qsize
+                                                     : inst->tx_qsize;
+    if (phys == 0u || qsize == 0u)
+        return -EIO;
 
-    for (int i = 0; i < VIRTIO_NET_VQ_SIZE; i++) {
-        if (inst->rx_buf_phys[i]) {
-            free_4k_page(inst->rx_buf_phys[i]);
-            inst->rx_buf_phys[i] = 0;
-            inst->rx_bufs[i] = NULL;
-        }
-        if (inst->tx_buf_phys[i]) {
-            free_4k_page(inst->tx_buf_phys[i]);
-            inst->tx_buf_phys[i] = 0;
-        }
-    }
+    vio_out16(io + VIRTIO_LEGACY_QUEUE_SELECT, index);
+    vio_out16(io + VIRTIO_LEGACY_QUEUE_SIZE, qsize);
+    vio_out32(io + VIRTIO_LEGACY_QUEUE_PFN, (uint32_t)(phys >> 12));
 
-    if (inst->rx_page) {
-        free_pages(inst->rx_page, 2);
-        inst->rx_page = NULL;
-        inst->rx_vq.desc = NULL;
-    }
-    if (inst->tx_page) {
-        free_pages(inst->tx_page, 2);
-        inst->tx_page = NULL;
-        inst->tx_vq.desc = NULL;
+    if (index == VIRTIO_NET_RX_QUEUE)
+        inst->rx_dma_published = true;
+    else
+        inst->tx_dma_published = true;
+    return 0;
+}
+
+static void virtio_net_free_queue(void *ctx, uint16_t index)
+{
+    struct virtio_net_instance *inst = ctx;
+    /* free_queue is safe on a slot that was never allocated. */
+    if (index == VIRTIO_NET_RX_QUEUE) {
+        if (inst->rx_page) {
+            free_pages(inst->rx_page, 2);
+            inst->rx_page = NULL;
+        }
+        inst->rx_phys = 0;
+        inst->rx_dma_published = false;
+    } else {
+        if (inst->tx_page) {
+            free_pages(inst->tx_page, 2);
+            inst->tx_page = NULL;
+        }
+        inst->tx_phys = 0;
+        inst->tx_dma_published = false;
     }
 }
+
+static void virtio_net_notify_queue(void *ctx, uint16_t index)
+{
+    struct virtio_net_instance *inst = ctx;
+    vio_out16(inst->io_base + VIRTIO_LEGACY_QUEUE_NOTIFY, index);
+}
+
+static bool virtio_net_ack_irq(void *ctx)
+{
+    struct virtio_net_instance *inst = ctx;
+    /* An MSI/MSI-X callback IS the event; an INTx line is read to
+     * clear and only the queue bit asks for a wake-up. */
+    if (inst->msix_owned)
+        return true;
+    uint8_t isr = vio_in8(inst->io_base + VIRTIO_LEGACY_ISR_STATUS);
+    return (isr & VIRTIO_ISR_QUEUE_INTR) != 0u;
+}
+
+static int virtio_net_read_mac(void *ctx, uint8_t mac[6])
+{
+    struct virtio_net_instance *inst = ctx;
+    for (int i = 0; i < 6; i++)
+        mac[i] = vio_in8(inst->io_base + 0x14 + i);
+    return 0;
+}
+
+static bool virtio_net_get_link(void *ctx)
+{
+    (void)ctx;
+    return true;
+}
+
+static int virtio_net_stop_allowed(void *ctx)
+{
+    struct virtio_net_instance *inst = ctx;
+    /* An instance whose interrupt was installed on the boot CPU may
+     * only be torn down there. */
+    if (inst->irq_owned && !virtio_net_on_boot_cpu())
+        return -EPERM;
+    return 0;
+}
+
+// ── Teardown containment ──────────────────────────────────────────────
+static bool virtio_net_reset_confirm(struct virtio_net_instance *inst)
+{
+    uint16_t io = inst->io_base;
+    vio_out8(io + VIRTIO_LEGACY_DEVICE_STATUS, 0);
+    return vio_in8(io + VIRTIO_LEGACY_DEVICE_STATUS) == 0u;
+}
+
+static void virtio_net_release_irq(struct virtio_net_instance *inst)
+{
+    if (inst->msix_owned) {
+        pci_free_irq_vectors(inst->pdev);
+        inst->msix_owned = false;
+    }
+    if (inst->irq_owned) {
+        unregister_irq(inst->gsi);
+        inst->irq_owned = false;
+    }
+    /* Check that the device stopped generating interrupts. */
+    (void)pci_interrupts_disable(inst->pdev);
+}
+
+static bool virtio_net_master_off_confirm(struct virtio_net_instance *inst)
+{
+    struct pci_device *pdev = inst->pdev;
+    if (pci_set_bus_master(pdev, false) != 0)
+        return false;
+    uint32_t cmd = 0;
+    if (pci_config_read32(pdev, 0x04, &cmd) != 0)
+        return false;
+    return (cmd & (1u << 2)) == 0u;
+}
+
+static bool virtio_net_decode_off_confirm(struct virtio_net_instance *inst)
+{
+    struct pci_device *pdev = inst->pdev;
+    if (pci_set_decode(pdev, false, false) != 0)
+        return false;
+    uint32_t cmd = 0;
+    if (pci_config_read32(pdev, 0x04, &cmd) != 0)
+        return false;
+    return (cmd & 3u) == 0u;   /* I/O and MMIO decode cleared */
+}
+
+/* Bring the device to a confirmed quiet state.
+ *
+ * The reset is confirmed first: a device that does not settle to zero
+ * may still raise interrupts, so its callback stays installed.  The
+ * bus master bit is cleared and read back in every case, and the I/O
+ * decode is only closed when no interrupt owner needs the
+ * read-to-clear any more.
+ */
+static void virtio_net_contain(struct virtio_net_instance *inst,
+                                bool *reset_ok, bool *master_ok,
+                                bool *decode_ok)
+{
+    *reset_ok = virtio_net_reset_confirm(inst);
+    if (*reset_ok)
+        virtio_net_release_irq(inst);
+    else
+        log_err("virtio-net: reset not confirmed; callback and DMA kept\n");
+
+    *master_ok = virtio_net_master_off_confirm(inst);
+
+    *decode_ok = true;
+    if (!inst->irq_owned)
+        *decode_ok = virtio_net_decode_off_confirm(inst);
+}
+
+static int virtio_net_quiesce(void *ctx)
+{
+    struct virtio_net_instance *inst = ctx;
+    bool reset_ok, master_ok, decode_ok;
+    virtio_net_contain(inst, &reset_ok, &master_ok, &decode_ok);
+
+    if (reset_ok && master_ok && decode_ok) {
+        inst->core.ready = false;
+        return 0;
+    }
+
+    bool dma_exposed = inst->rx_dma_published || inst->tx_dma_published;
+    if (dma_exposed && !reset_ok && !master_ok)
+        return DEVICE_UNSAFE;
+    return -EIO;
+}
+
+static const struct virtio_net_transport_ops virtio_net_pci_ops = {
+    .alloc_queue   = virtio_net_alloc_queue,
+    .publish_queue = virtio_net_publish_queue,
+    .free_queue    = virtio_net_free_queue,
+    .notify_queue  = virtio_net_notify_queue,
+    .ack_irq       = virtio_net_ack_irq,
+    .read_mac      = virtio_net_read_mac,
+    .get_link      = virtio_net_get_link,
+    .stop_allowed  = virtio_net_stop_allowed,
+    .quiesce       = virtio_net_quiesce,
+};
 
 // ── Hardware setup ─────────────────────────────────────────────────────
 static int virtio_net_setup_hw(struct virtio_net_instance *inst)
@@ -100,258 +321,68 @@ static int virtio_net_setup_hw(struct virtio_net_instance *inst)
 
     // 2. Set ACKNOWLEDGE and DRIVER
     vio_out8(io + VIRTIO_LEGACY_DEVICE_STATUS, VIRTIO_STATUS_ACKNOWLEDGE);
-    vio_out8(io + VIRTIO_LEGACY_DEVICE_STATUS, VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER);
+    vio_out8(io + VIRTIO_LEGACY_DEVICE_STATUS,
+             VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER);
 
     // 3. Negotiate features
     uint32_t host_feat = vio_in32(io + VIRTIO_LEGACY_HOST_FEATURES);
-    if (!(host_feat & VIRTIO_NET_F_MAC)) {
+    if (!(host_feat & VIRTIO_NET_F_MAC))
         return -EIO;
-    }
     uint32_t guest_feat = host_feat & (VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS);
     vio_out32(io + VIRTIO_LEGACY_GUEST_FEATURES, guest_feat);
     vio_out8(io + VIRTIO_LEGACY_DEVICE_STATUS,
-             VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_FEATURES_OK);
-    if (!(vio_in8(io + VIRTIO_LEGACY_DEVICE_STATUS) & VIRTIO_STATUS_FEATURES_OK)) {
+             VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
+             VIRTIO_STATUS_FEATURES_OK);
+    if (!(vio_in8(io + VIRTIO_LEGACY_DEVICE_STATUS) & VIRTIO_STATUS_FEATURES_OK))
         return -EIO;
-    }
 
-    // 4. Setup RX queue (0)
-    vio_out16(io + VIRTIO_LEGACY_QUEUE_SELECT, VIRTIO_NET_RX_QUEUE);
-    uint16_t rx_qsize = vio_in16(io + VIRTIO_LEGACY_QUEUE_SIZE);
-    if (rx_qsize == 0) return -EIO;
-    if (rx_qsize > VIRTIO_NET_VQ_SIZE) rx_qsize = VIRTIO_NET_VQ_SIZE;
-    inst->rx_qsize = rx_qsize;
+    // 4. Select the queues, allocate the rings and publish the PFNs
+    int rc = virtio_net_core_prepare_queues(&inst->core);
+    if (rc != 0)
+        return rc;
 
-    if (virtq_init_instance(&inst->rx_vq, &inst->rx_page, &inst->rx_phys, rx_qsize) != 0) {
-        return -ENOMEM;
-    }
-    vio_out16(io + VIRTIO_LEGACY_QUEUE_SIZE, rx_qsize);
-    vio_out32(io + VIRTIO_LEGACY_QUEUE_PFN, (uint32_t)(inst->rx_phys >> 12));
+    // 5. Pre-fill the RX ring with buffers
+    rc = virtio_net_core_prefill_rx(&inst->core);
+    if (rc != 0)
+        return rc;
 
-    // 5. Setup TX queue (1)
-    vio_out16(io + VIRTIO_LEGACY_QUEUE_SELECT, VIRTIO_NET_TX_QUEUE);
-    uint16_t tx_qsize = vio_in16(io + VIRTIO_LEGACY_QUEUE_SIZE);
-    if (tx_qsize == 0) return -EIO;
-    if (tx_qsize > VIRTIO_NET_VQ_SIZE) tx_qsize = VIRTIO_NET_VQ_SIZE;
-    inst->tx_qsize = tx_qsize;
-
-    if (virtq_init_instance(&inst->tx_vq, &inst->tx_page, &inst->tx_phys, tx_qsize) != 0) {
-        return -ENOMEM;
-    }
-    vio_out16(io + VIRTIO_LEGACY_QUEUE_SIZE, tx_qsize);
-    vio_out32(io + VIRTIO_LEGACY_QUEUE_PFN, (uint32_t)(inst->tx_phys >> 12));
-
-    // 6. Pre-fill RX ring with buffers
-    for (uint16_t i = 0; i < rx_qsize; i++) {
-        uint64_t phys = alloc_4k_page();
-        if (!phys) {
-            return -ENOMEM;
-        }
-        inst->rx_buf_phys[i] = phys;
-        inst->rx_bufs[i] = Phy_To_Virt(phys);
-        inst->rx_vq.desc[i].addr = phys;
-        inst->rx_vq.desc[i].len = VIRTIO_NET_RX_BUF_SIZE;
-        inst->rx_vq.desc[i].flags = VIRTQ_DESC_F_WRITE;
-        inst->rx_vq.desc[i].next = 0;
-        inst->rx_vq.avail->ring[i] = i;
-    }
-    arch_wmb();
-    inst->rx_vq.avail->idx = rx_qsize;
-
-    // 7. DRIVER_OK
+    // 6. DRIVER_OK
     vio_out8(io + VIRTIO_LEGACY_DEVICE_STATUS,
              VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
              VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK);
 
-    // 8. Read MAC address
-    for (int i = 0; i < 6; i++) {
-        inst->mac[i] = vio_in8(io + 0x14 + i);
-    }
+    // 7. Read the MAC address (before the MSI-X capability may move the
+    //    configuration window)
+    rc = virtio_net_core_read_mac(&inst->core);
+    if (rc != 0)
+        return rc;
+    memcpy(inst->mac, inst->core.mac, sizeof(inst->mac));
 
-    // 9. Notify RX queue now that DRIVER_OK is set
-    vio_out16(io + VIRTIO_LEGACY_QUEUE_NOTIFY, VIRTIO_NET_RX_QUEUE);
-
+    // 8. Notify the RX queue now that DRIVER_OK is set
+    virtio_net_core_kick_rx(&inst->core);
     return 0;
 }
 
-// ── Transmit implementation ───────────────────────────────────────────
-static void virtio_net_reclaim_tx_locked(struct virtio_net_instance *inst)
-{
-    virtq_t *tvq = &inst->tx_vq;
-    while (inst->tx_desc_tail != tvq->used->idx) {
-        uint16_t t_di = inst->tx_desc_tail % inst->tx_qsize;
-        if (inst->tx_buf_phys[t_di]) {
-            free_4k_page(inst->tx_buf_phys[t_di]);
-            inst->tx_buf_phys[t_di] = 0;
-        }
-        inst->tx_desc_tail++;
-    }
-}
-
-static int virtio_instance_xmit(struct virtio_net_instance *inst, struct pbuf *p)
-{
-    if (!inst || !p) return -EINVAL;
-
-    virtq_t *vq = &inst->tx_vq;
-    uint64_t flags = spin_lock_irqsave(&inst->tx_lock);
-
-    // Reclaim used TX descriptors under tx_lock before checking queue capacity
-    virtio_net_reclaim_tx_locked(inst);
-
-    uint16_t next_head = (inst->tx_desc_head + 1) % inst->tx_qsize;
-    if (next_head == inst->tx_desc_tail) {
-        spin_unlock_irqrestore(&inst->tx_lock, flags);
-        return -ENOMEM;
-    }
-
-    uint16_t total = VIRTIO_NET_HDR_SIZE + p->tot_len;
-    uint64_t buf_phys = alloc_4k_page();
-    if (!buf_phys) {
-        spin_unlock_irqrestore(&inst->tx_lock, flags);
-        return -ENOMEM;
-    }
-    uint8_t *buf = (uint8_t *)Phy_To_Virt(buf_phys);
-    memset(buf, 0, VIRTIO_NET_HDR_SIZE);
-    pbuf_copy_partial(p, buf + VIRTIO_NET_HDR_SIZE, p->tot_len, 0);
-
-    uint16_t di = inst->tx_desc_head;
-    inst->tx_buf_phys[di] = buf_phys;
-    vq->desc[di].addr = buf_phys;
-    vq->desc[di].len = total;
-    vq->desc[di].flags = 0;
-    vq->desc[di].next = 0;
-
-    vq->avail->ring[vq->avail->idx % inst->tx_qsize] = di;
-    arch_wmb();
-    vq->avail->idx++;
-    inst->tx_desc_head = next_head;
-
-    vio_out16(inst->io_base + VIRTIO_LEGACY_QUEUE_NOTIFY, VIRTIO_NET_TX_QUEUE);
-
-    spin_unlock_irqrestore(&inst->tx_lock, flags);
-
-    // If legacy mode or polling mode, process completions
-    if (inst->legacy_mode) {
-        virtio_net_poll_rx();
-    } else if (inst->irq_mode == NIC_POLL && inst->ndev) {
-        inst->ndev->ops->poll_rx(inst->ndev, 64);
-    }
-    return 0;
-}
-
-// ── RX Polling Implementation ─────────────────────────────────────────
-static unsigned virtio_net_ndev_poll_rx(struct net_device *dev, unsigned budget)
-{
-    if (!dev || !dev->priv) return 0;
-    struct virtio_net_instance *inst = (struct virtio_net_instance *)dev->priv;
-    if (!inst->initialized || inst->stopped) return 0;
-
-    if (budget > 64) budget = 64;
-    unsigned count = 0;
-    virtq_t *vq = &inst->rx_vq;
-
-    while (vq->last_used_idx != vq->used->idx && count < budget) {
-        virtq_used_elem_t *ue = &vq->used->ring[vq->last_used_idx % inst->rx_qsize];
-        uint32_t di = ue->id;
-        uint32_t len = ue->len;
-        uint8_t *buf = (uint8_t *)inst->rx_bufs[di];
-        uint32_t data_len = (len > VIRTIO_NET_HDR_SIZE) ? (len - VIRTIO_NET_HDR_SIZE) : 0;
-
-        if (data_len > 0 && data_len < 1600) {
-            struct pbuf *p = pbuf_alloc(PBUF_RAW, data_len, PBUF_POOL);
-            if (p) {
-                pbuf_take(p, buf + VIRTIO_NET_HDR_SIZE, data_len);
-                if (net_receive(dev, p) != 0) {
-                    pbuf_free(p);
-                }
-            }
-        }
-
-        // Recycle descriptor
-        vq->desc[di].len = VIRTIO_NET_RX_BUF_SIZE;
-        vq->desc[di].flags = VIRTQ_DESC_F_WRITE;
-        uint16_t ai = vq->avail->idx;
-        vq->avail->ring[ai % inst->rx_qsize] = di;
-        arch_wmb();
-        vq->avail->idx = ai + 1;
-        vq->last_used_idx++;
-        count++;
-    }
-
-    if (count > 0) {
-        vio_out16(inst->io_base + VIRTIO_LEGACY_QUEUE_NOTIFY, VIRTIO_NET_RX_QUEUE);
-    }
-
-    // Drain TX completions under tx_lock
-    uint64_t tx_flags = spin_lock_irqsave(&inst->tx_lock);
-    virtio_net_reclaim_tx_locked(inst);
-    spin_unlock_irqrestore(&inst->tx_lock, tx_flags);
-
-    return count;
-}
-
-static int virtio_net_ndev_xmit(struct net_device *dev, struct pbuf *p)
-{
-    if (!dev || !dev->priv || !p) return -EINVAL;
-    struct virtio_net_instance *inst = (struct virtio_net_instance *)dev->priv;
-    if (!inst->initialized || inst->stopped) return -EINVAL;
-
-    return virtio_instance_xmit(inst, p);
-}
-
-static bool virtio_net_ndev_get_link(struct net_device *dev)
-{
-    if (!dev || !dev->priv) return false;
-    struct virtio_net_instance *inst = (struct virtio_net_instance *)dev->priv;
-    if (!inst->initialized || inst->stopped) return false;
-    return true;
-}
-
-static int virtio_net_ndev_stop(struct net_device *dev)
-{
-    if (!dev || !dev->priv) return -EINVAL;
-    struct virtio_net_instance *inst = (struct virtio_net_instance *)dev->priv;
-    inst->stopped = true;
-
-    vio_out8(inst->io_base + VIRTIO_LEGACY_DEVICE_STATUS, 0);
-    if (vio_in8(inst->io_base + VIRTIO_LEGACY_DEVICE_STATUS) != 0) {
-        if (inst->pdev) {
-            device_quarantine(&inst->pdev->dev, inst);
-            inst->pdev->dev.quarantined = true;
-        }
-        return DEVICE_UNSAFE;
-    }
-    return 0;
-}
-
-static const struct net_device_ops virtio_net_ops = {
-    .xmit = virtio_net_ndev_xmit,
-    .poll_rx = virtio_net_ndev_poll_rx,
-    .get_link = virtio_net_ndev_get_link,
-    .stop = virtio_net_ndev_stop,
-};
-
-// ── IRQ handler ────────────────────────────────────────────────────────
-void virtio_net_handler(uint64_t nr, uint64_t param, pt_regs_t *regs)
+// ── Interrupt entry points ─────────────────────────────────────────────
+// The IRQ entry only hands the event to the core: acknowledging,
+// counting and waking belong to the core.
+static void virtio_net_handler(uint64_t nr, uint64_t param, pt_regs_t *regs)
 {
     (void)nr; (void)regs;
-    struct virtio_net_instance *inst = param ? (struct virtio_net_instance *)(uintptr_t)param : s_legacy_instance;
-    if (!inst || !inst->initialized || inst->stopped) return;
-
-    uint8_t isr = vio_in8(inst->io_base + VIRTIO_LEGACY_ISR_STATUS);
-    if (isr & VIRTIO_ISR_QUEUE_INTR) {
-        sys_mbox_wake();
-    }
+    struct virtio_net_instance *inst =
+        (struct virtio_net_instance *)(uintptr_t)param;
+    if (!inst)
+        return;
+    virtio_net_core_irq(&inst->core);
 }
 
 static void virtio_net_msi_handler(uint32_t irq, void *ctx, pt_regs_t *regs)
 {
-    (void)irq;
-    (void)regs;
-    struct virtio_net_instance *inst = (struct virtio_net_instance *)ctx;
-    if (!inst || !inst->initialized || inst->stopped) return;
-
-    sys_mbox_wake();
+    (void)irq; (void)regs;
+    struct virtio_net_instance *inst = ctx;
+    if (!inst)
+        return;
+    virtio_net_core_irq(&inst->core);
 }
 
 // ── Modern Driver Model Probe ──────────────────────────────────────────
@@ -406,18 +437,12 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
 
     inst->pdev = pdev;
     inst->io_base = io_base;
-    inst->legacy_mode = false;
-    spin_init(&inst->tx_lock);
+    virtio_net_core_init(&inst->core, &virtio_net_pci_ops, inst,
+                         &virtio_net_pci_profile);
 
     rc = virtio_net_setup_hw(inst);
-    if (rc != 0) {
-        virtio_net_free_dma(inst);
-        vio_out8(io_base + VIRTIO_LEGACY_DEVICE_STATUS, 0);
-        pci_set_decode(pdev, false, false);
-        pci_set_bus_master(pdev, false);
-        kfree(inst);
-        return rc;
-    }
+    if (rc != 0)
+        goto err_unwind;
 
     pdev->driver_data = inst;
 
@@ -464,9 +489,7 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
             /* ARCH-9 Task 11: irq-conflict fault.  Redirect the second
              * NIC's candidate GSI to the first card's already-held slot
              * so the natural register_irq "already occupied" rejection
-             * path runs.  register_irq returns 0 → the existing failure
-             * path falls back to NIC_POLL.  Brief Step 4:
-             * "走真实已占槽拒绝路径，然后POLL". */
+             * path runs. */
             if (force_intx_conflict) {
                 gsi_to_register = arch9_fault_get_first_card_gsi();
                 log_info("virtio-net: irq-conflict fault: redirecting GSI %u to first-card slot %u\n",
@@ -492,25 +515,21 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
         }
     }
 
-    // Register net_device
-    struct net_device *ndev = kmalloc(sizeof(struct net_device));
-    if (!ndev) {
-        rc = -ENOMEM;
+    // Prepare the published object.  The core fills MAC, MTU, parent,
+    // ops and priv; the adapter only records the observations that
+    // belong to the PCI side.
+    rc = virtio_net_core_prepare_ndev(&inst->core, &pdev->dev, inst->irq_mode);
+    if (rc != 0)
         goto err_unwind;
-    }
-    memset(ndev, 0, sizeof(*ndev));
-    snprintf(ndev->name, sizeof(ndev->name), "eth%u", net_device_count());
-    memcpy(ndev->mac, inst->mac, 6);
-    ndev->mtu = 1500;
-    ndev->link_up = true;
-    ndev->parent = &pdev->dev;
-    ndev->ops = &virtio_net_ops;
-    ndev->priv = inst;
+    snprintf(inst->core.ndev->name, sizeof(inst->core.ndev->name),
+             "eth%u", net_device_count());
+    /* /proc/netstat keeps the historical PCI value: the real mode stays
+     * private to the driver and lives in the core. */
+    inst->core.ndev->irq_mode = NIC_MSIX;
 
     /* ARCH-9 Task 9: mark initialized BEFORE net_device_register so
-     * that get_link() observes `initialized == true` during the
-     * register-time link query.  Mirrors the e1000 change so DHCP
-     * starts at boot. */
+     * that get_link() observes a live device during the register-time
+     * link query.  Mirrors the e1000 change so DHCP starts at boot. */
     inst->initialized = 1;
 
     /* ARCH-9 Task 11: per-BDF observation — see e1000.c. */
@@ -524,92 +543,115 @@ int virtio_net_probe(struct pci_device *pdev, const struct pci_device_id *id)
     log_info("arch9-irq-mode: bdf=%04x:%02x:%02x.%d nic=%s mode=%s\n",
               (unsigned)pdev->domain, (unsigned)pdev->bus,
               (unsigned)pdev->slot, (unsigned)pdev->fn,
-              ndev->name,
+              inst->core.ndev->name,
               inst->irq_mode == NIC_INTX ? "INTX" :
               inst->irq_mode == NIC_MSIX ? "MSIX" : "POLL");
 #endif
 
-    rc = net_device_register(ndev);
+    rc = virtio_net_core_register_ndev(&inst->core);
     if (rc != 0) {
-        kfree(ndev);
+        (void)virtio_net_core_release_ndev_boot(&inst->core);
+        inst->ndev = NULL;
         goto err_unwind;
     }
+    inst->ndev = inst->core.ndev;
 
-    inst->ndev = ndev;
     {
         uint32_t msi_irq = 0;
         if (inst->msix_owned) {
             (void)pci_irq_vector_info(pdev, 0U, &msi_irq, NULL);
         }
         log_info("virtio-net: %s irq_mode=%s irq=%u\n",
-                 ndev->name,
+                 inst->ndev->name,
                  inst->irq_mode == NIC_MSIX ? "MSIX" :
-                 inst->irq_mode == NIC_INTX ? "INTX" : "POLL",
+                 inst->irq_mode == NIC_INTX ? "INTx" : "POLL",
                  inst->msix_owned ? msi_irq : inst->gsi);
     }
     return 0;
 
 err_unwind:
-    if (inst->msix_owned) {
-        pci_free_irq_vectors(pdev);
-        inst->msix_owned = false;
+    {
+        /* The core releases the packet pages and the rings once the
+         * device is confirmed quiet. */
+        int stop_rc = virtio_net_core_stop(&inst->core);
+        if (stop_rc != 0) {
+            /* Not confirmed quiet: keep every resource and isolate the
+             * device so it is never probed again. */
+            device_quarantine(&pdev->dev, inst);
+            pdev->dev.quarantined = true;
+            pdev->driver_data = inst;
+            if (stop_rc == DEVICE_UNSAFE)
+                return DEVICE_UNSAFE;
+            return -EIO;
+        }
     }
-    if (inst->irq_owned) {
-        unregister_irq(inst->gsi);
-        inst->irq_owned = false;
+    if (inst->core.ndev) {
+        (void)virtio_net_core_release_ndev_boot(&inst->core);
+        inst->ndev = NULL;
     }
-    vio_out8(io_base + VIRTIO_LEGACY_DEVICE_STATUS, 0);
-    pci_set_decode(pdev, false, false);
-    pci_set_bus_master(pdev, false);
-    virtio_net_free_dma(inst);
-    pdev->driver_data = NULL;
     kfree(inst);
+    pdev->driver_data = NULL;
     return rc;
 }
 
 // ── Controlled Teardown & Quarantine ──────────────────────────────────
+/* The published object may only be taken back inside the boot window:
+ * a runtime remove keeps the object and the owner and isolates the
+ * device so that it is not bound again. */
+static bool virtio_net_boot_window_open(void)
+{
+    arch_irq_state_t flags = arch_local_irq_save();
+    bool open = virtio_net_on_boot_cpu() && vfs_bootstrap_active();
+    arch_local_irq_restore(flags);
+    return open;
+}
+
 void virtio_net_remove(struct pci_device *pdev)
 {
     if (!pdev) return;
     struct virtio_net_instance *inst = (struct virtio_net_instance *)pdev->driver_data;
     if (!inst) return;
 
-    if (inst == s_legacy_instance) {
-        s_legacy_instance = NULL;
-    }
-
-    inst->stopped = true;
-
-    // Issue reset and verify confirmation
-    vio_out8(inst->io_base + VIRTIO_LEGACY_DEVICE_STATUS, 0);
-    uint8_t status = vio_in8(inst->io_base + VIRTIO_LEGACY_DEVICE_STATUS);
-    if (status != 0) {
+    int rc = virtio_net_core_stop(&inst->core);
+    if (rc == -EAGAIN || rc == -EPERM) {
+        /* A stack hand-off is still in flight, or the caller is on the
+         * wrong CPU: the void entry cannot wait.  The gate is closed,
+         * the instance is retired and the device is isolated. */
+        virtio_net_core_retire(&inst->core);
         device_quarantine(&pdev->dev, inst);
         pdev->dev.quarantined = true;
+        return;
+    }
+    if (rc == DEVICE_UNSAFE || rc == -EIO) {
+        /* The device did not reach a confirmed quiet state: the callback
+         * context, the rings and the packet pages stay. */
+        device_quarantine(&pdev->dev, inst);
+        pdev->dev.quarantined = true;
+        return;
     }
 
-    if (inst->msix_owned) {
-        pci_free_irq_vectors(pdev);
-        inst->msix_owned = false;
-    }
-    if (inst->irq_owned) {
-        unregister_irq(inst->gsi);
-        inst->irq_owned = false;
-    }
-
-    if (inst->ndev) {
-        net_device_unregister_boot(inst->ndev);
-        kfree(inst->ndev);
+    if (inst->core.published) {
+        if (!virtio_net_boot_window_open()) {
+            /* Runtime remove: keep the published object and the owner. */
+            log_warn("virtio-net: runtime remove keeps %s published\n",
+                     inst->ndev ? inst->ndev->name : "eth?");
+            device_quarantine(&pdev->dev, inst);
+            pdev->dev.quarantined = true;
+            return;
+        }
+        int urc = virtio_net_core_release_ndev_boot(&inst->core);
+        if (urc != 0) {
+            /* The unregister failed: the object stays and the device is
+             * isolated. */
+            device_quarantine(&pdev->dev, inst);
+            pdev->dev.quarantined = true;
+            return;
+        }
         inst->ndev = NULL;
     }
 
-    pci_set_bus_master(pdev, false);
-
-    if (!pdev->dev.quarantined) {
-        virtio_net_free_dma(inst);
-        pdev->driver_data = NULL;
-        kfree(inst);
-    }
+    pdev->driver_data = NULL;
+    kfree(inst);
 }
 
 // ── Driver Descriptor ──────────────────────────────────────────────────
@@ -632,9 +674,20 @@ static void virtio_net_shutdown(struct pci_device *pdev)
     if (!inst)
         return;
 
-    if (!inst->stopped && inst->ndev) {
-        (void)virtio_net_ndev_stop(inst->ndev);
+    int rc = virtio_net_core_stop(&inst->core);
+    if (rc == -EAGAIN || rc == -EPERM) {
+        virtio_net_core_retire(&inst->core);
+        device_quarantine(&pdev->dev, inst);
+        pdev->dev.quarantined = true;
+        return;
     }
+    if (rc == DEVICE_UNSAFE || rc == -EIO) {
+        device_quarantine(&pdev->dev, inst);
+        pdev->dev.quarantined = true;
+        return;
+    }
+    /* The published NIC object and its owner survive a system
+     * shutdown. */
     pci_interrupts_disable(pdev);
     pci_set_bus_master(pdev, false);
 }
@@ -649,118 +702,3 @@ const struct pci_driver virtio_net_pci_driver = {
 };
 
 PCI_DRIVER_DECLARE(virtio_net_pci_driver);
-
-// ── Legacy Transitional APIs ───────────────────────────────────────────
-int virtio_net_legacy_init(struct pci_device *pdev, uint64_t bar, uint8_t gsi)
-{
-    if (s_legacy_instance && s_legacy_instance->initialized) return 0;
-
-    struct virtio_net_instance *inst = kmalloc(sizeof(struct virtio_net_instance));
-    if (!inst) return -ENOMEM;
-    memset(inst, 0, sizeof(*inst));
-
-    inst->pdev = pdev;
-    inst->io_base = (uint16_t)(bar & 0xFFFF);
-    inst->legacy_mode = true;
-    spin_init(&inst->tx_lock);
-
-    if (pdev) {
-        pci_set_bus_master(pdev, true);
-        pci_set_decode(pdev, true, false);
-    }
-
-    int rc = virtio_net_setup_hw(inst);
-    if (rc != 0) {
-        virtio_net_free_dma(inst);
-        kfree(inst);
-        return rc;
-    }
-
-    if (pdev) {
-        pdev->driver_data = inst;
-    }
-
-    inst->gsi = gsi;
-    inst->irq_mode = NIC_INTX;
-    register_irq(gsi, NULL, &virtio_net_handler,
-                 (uint64_t)(uintptr_t)inst,
-                 IRQF_TRIGGER_LEVEL, "virtio-net");
-    inst->irq_owned = true;
-
-    inst->initialized = 1;
-    s_legacy_instance = inst;
-
-    log_info("virtio-net: MAC %02x:%02x:%02x:%02x:%02x:%02x GSI=%u (INTx)\n",
-             inst->mac[0], inst->mac[1], inst->mac[2],
-             inst->mac[3], inst->mac[4], inst->mac[5], gsi);
-    return 0;
-}
-
-int virtio_net_init(uint64_t bar_phys, uint8_t bus, uint8_t dev, uint8_t func, uint8_t gsi)
-{
-    struct pci_device *pdev = pci_device_lookup(0, bus, dev, func);
-    return virtio_net_legacy_init(pdev, bar_phys, gsi);
-}
-
-void virtio_net_poll_rx(void)
-{
-    if (!s_legacy_instance || !s_legacy_instance->initialized) return;
-    struct virtio_net_instance *inst = s_legacy_instance;
-
-    unsigned count = 0;
-    virtq_t *vq = &inst->rx_vq;
-    while (vq->last_used_idx != vq->used->idx) {
-        virtq_used_elem_t *ue = &vq->used->ring[vq->last_used_idx % inst->rx_qsize];
-        uint32_t di = ue->id, len = ue->len;
-        uint8_t *buf = (uint8_t *)inst->rx_bufs[di];
-        uint32_t data_len = (len > VIRTIO_NET_HDR_SIZE) ? (len - VIRTIO_NET_HDR_SIZE) : 0;
-
-        if (data_len > 0 && data_len < 1600 && inst->netif_ptr && inst->netif_ptr->input) {
-            struct pbuf *pb = pbuf_alloc(PBUF_RAW, data_len, PBUF_POOL);
-            if (pb) {
-                pbuf_take(pb, buf + VIRTIO_NET_HDR_SIZE, data_len);
-                inst->netif_ptr->input(pb, inst->netif_ptr);
-            }
-        }
-
-        vq->desc[di].len = VIRTIO_NET_RX_BUF_SIZE;
-        vq->desc[di].flags = VIRTQ_DESC_F_WRITE;
-        uint16_t ai = vq->avail->idx;
-        vq->avail->ring[ai % inst->rx_qsize] = di;
-        arch_wmb();
-        vq->avail->idx = ai + 1;
-        vq->last_used_idx++;
-        count++;
-    }
-
-    if (count > 0) {
-        vio_out16(inst->io_base + VIRTIO_LEGACY_QUEUE_NOTIFY, VIRTIO_NET_RX_QUEUE);
-    }
-
-    uint64_t tx_flags = spin_lock_irqsave(&inst->tx_lock);
-    virtio_net_reclaim_tx_locked(inst);
-    spin_unlock_irqrestore(&inst->tx_lock, tx_flags);
-}
-
-static err_t virtio_legacy_xmit(struct netif *netif, struct pbuf *p)
-{
-    (void)netif;
-    if (!s_legacy_instance) return ERR_IF;
-    int rc = virtio_instance_xmit(s_legacy_instance, p);
-    return rc == 0 ? ERR_OK : ERR_MEM;
-}
-
-err_t virtio_netif_init(struct netif *netif)
-{
-    if (!s_legacy_instance) return ERR_IF;
-    s_legacy_instance->netif_ptr = netif;
-    netif->hwaddr_len = 6;
-    memcpy(netif->hwaddr, s_legacy_instance->mac, 6);
-    netif->mtu = 1500;
-    netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET | NETIF_FLAG_LINK_UP;
-    netif->linkoutput = virtio_legacy_xmit;
-#ifndef OS01_HOST_TEST
-    netif->output = etharp_output;
-#endif
-    return ERR_OK;
-}

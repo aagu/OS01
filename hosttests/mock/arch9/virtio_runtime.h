@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 
 #ifndef _KERNEL_DEBUG_H
 #define _KERNEL_DEBUG_H
@@ -91,21 +92,17 @@ static inline void virtio_test_spin_unlock_irqrestore(spinlock_T *l, uint64_t fl
 #endif
 
 #ifndef _KERNEL_PMM_H
-#define _KERNEL_PMM_H 1
+#define _KERNEL_PMM_H
 #endif
 #ifndef _KERNEL_VMM_H
-#define _KERNEL_VMM_H 1
+#define _KERNEL_VMM_H
 #endif
 #ifndef _KERNEL_MEMORY_H
-#define _KERNEL_MEMORY_H 1
+#define _KERNEL_MEMORY_H
 #endif
 
-#undef Phy_To_Virt
-#define Phy_To_Virt(x) ((void*)(uintptr_t)(x))
-
-#ifndef arch_wmb
+#undef arch_wmb
 #define arch_wmb() __atomic_thread_fence(__ATOMIC_SEQ_CST)
-#endif
 
 #define ZONE_NORMAL 0
 #define PAGE_KERNEL_PMD_NOCACHE 0
@@ -124,6 +121,39 @@ static inline void x86_vmm_map_2m(void *map, uint64_t paddr, uintptr_t vaddr, ui
 
 static inline void flush_tlb(void) {}
 
+/* ── Fake physical address space ───────────────────────────────────────
+ *
+ * The driver must be able to tell a real physical address from a host
+ * virtual address, so the fixture owns a reserved contiguous region and
+ * hands out fake physical addresses from it.  The fake PA is low and
+ * independent of the host VA: the legacy PFN register check (4 KiB
+ * alignment plus a frame number that fits in 32 bits) is therefore a
+ * real check and not a tautology.
+ */
+#define VIRTIO_FAKE_PA_BASE   0x0000000010000000ULL
+#define VIRTIO_FAKE_PA_SPAN   (192ULL << 20)
+#define VIRTIO_FAKE_PA_CHUNK  (2ULL << 20)   /* the PMM unit the driver uses */
+
+/* The fake PA pool lives in ONE translation unit (the fixture): every
+ * host TU that maps a fake address has to see the same region. */
+extern uint8_t *s_fake_pa_map;
+extern uint64_t s_fake_pa_next;
+extern bool    s_fake_pa_ready;
+void virtio_fake_pa_init(void);
+
+static inline void *virtio_fake_phy_to_virt(uint64_t pa)
+{
+    if (!s_fake_pa_map)
+        return NULL;
+    if (pa < VIRTIO_FAKE_PA_BASE ||
+        pa >= VIRTIO_FAKE_PA_BASE + VIRTIO_FAKE_PA_SPAN)
+        return NULL;
+    return s_fake_pa_map + (pa - VIRTIO_FAKE_PA_BASE);
+}
+
+#undef Phy_To_Virt
+#define Phy_To_Virt(x) virtio_fake_phy_to_virt((uint64_t)(uintptr_t)(x))
+
 /* Page structs and simulated DMA allocation */
 struct Page {
     uint64_t phy_address;
@@ -137,6 +167,11 @@ extern uint32_t fake_alloc_4k_count;
 extern bool s_inject_alloc_pages_fail;
 extern int s_inject_alloc_4k_fail_after;
 extern bool s_inject_net_register_fail;
+/* Non-zero: alloc_pages() hands out this physical address instead of a
+ * fresh one (used to inject an unrepresentable or unaligned frame). */
+extern uint64_t s_inject_alloc_pages_pa;
+/* Counts a free_pages() call whose count does not match the allocation. */
+extern uint32_t fake_free_pages_count_mismatch;
 
 struct Page *alloc_pages(int zone, int count, int flags);
 void free_pages(struct Page *page, int count);
@@ -148,24 +183,47 @@ void free_4k_page(uint64_t phys);
 #define pbuf_alloc(layer, len, type) fake_pbuf_alloc(len)
 #endif
 
+/* Injected copy failure: lets the fixture cover the RX drop path. */
+extern bool s_inject_pbuf_take_fail;
+
 #ifndef pbuf_take
 static inline err_t pbuf_take(struct pbuf *p, const void *dataptr, uint16_t len)
 {
+    if (s_inject_pbuf_take_fail) return ERR_MEM;
     if (!p || !dataptr || len > p->len) return ERR_ARG;
     memcpy(p->payload, dataptr, len);
     return ERR_OK;
 }
 #endif
 
-#ifndef pbuf_copy_partial
-static inline uint16_t pbuf_copy_partial(const struct pbuf *p, void *dataptr, uint16_t len, uint16_t offset)
+/* Copy across a pbuf chain: the driver hands a whole chain to the
+ * device, so the fixture copy must follow the chain too. */
+static inline uint16_t virtio_pbuf_copy_partial(const struct pbuf *p,
+                                                 void *dataptr,
+                                                 uint16_t len,
+                                                 uint16_t offset)
 {
     if (!p || !dataptr) return 0;
-    if (offset >= p->tot_len) return 0;
-    uint16_t to_copy = (p->tot_len - offset < len) ? (p->tot_len - offset) : len;
-    memcpy(dataptr, (const char *)p->payload + offset, to_copy);
-    return to_copy;
+    uint8_t *dst = (uint8_t *)dataptr;
+    uint16_t copied = 0;
+    uint16_t skip = offset;
+    for (const struct pbuf *node = p; node && copied < len; node = node->next) {
+        if (skip >= node->len) {
+            skip = (uint16_t)(skip - node->len);
+            continue;
+        }
+        uint16_t chunk = (uint16_t)(node->len - skip);
+        if (chunk > (uint16_t)(len - copied))
+            chunk = (uint16_t)(len - copied);
+        memcpy(dst + copied, (const char *)node->payload + skip, chunk);
+        copied = (uint16_t)(copied + chunk);
+        skip = 0;
+    }
+    return copied;
 }
+
+#ifndef pbuf_copy_partial
+#define pbuf_copy_partial virtio_pbuf_copy_partial
 #endif
 
 #define PBUF_RAW 0
@@ -187,4 +245,3 @@ uint8_t  vio_in8(uint16_t port);
 void vio_out8(uint16_t port, uint8_t v);
 
 #endif /* ARCH9_VIRTIO_RUNTIME_H */
-

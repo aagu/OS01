@@ -71,7 +71,7 @@ static int tx_reclaim_locked(struct virtio_net_mmio_instance *inst)
 {
     if (inst->tx_fault)
         return -EIO;
-    volatile struct vmmio_vring_used *used = (volatile void *)inst->tx.used;
+    volatile struct vring_used *used = (volatile void *)inst->tx.used;
     uint16_t snapshot = __atomic_load_n(&used->idx, __ATOMIC_ACQUIRE);
     uint16_t pending = (uint16_t)(snapshot - inst->tx.last_used_idx);
     if (pending == 0u)
@@ -169,13 +169,13 @@ static int virtio_net_mmio_xmit(struct net_device *dev, struct pbuf *p)
     inst->tx_busy[id] = true;
     inst->tx_inflight++;
 
-    volatile struct vmmio_vring_desc *desc = (volatile void *)inst->tx.desc;
+    volatile struct vring_desc *desc = (volatile void *)inst->tx.desc;
     desc[id].addr = pa;
     desc[id].len = (uint32_t)(VIRTIO_NET_MMIO_HDR_SIZE + p->tot_len);
     desc[id].flags = 0;
     desc[id].next = 0;
 
-    volatile struct vmmio_vring_avail *avail = (volatile void *)inst->tx.avail;
+    volatile struct vring_avail *avail = (volatile void *)inst->tx.avail;
     uint16_t idx = avail->idx;
     vring_store16(&avail->ring[idx % inst->tx_qsize], (uint16_t)id);
     arch_wmb();
@@ -206,8 +206,8 @@ static unsigned virtio_net_mmio_poll_rx(struct net_device *dev, unsigned budget)
     bool refilled = false;
 
     uint64_t flags = spin_lock_irqsave(&inst->rx_lock);
-    volatile struct vmmio_vring_used *used = (volatile void *)inst->rx.used;
-    volatile struct vmmio_vring_avail *avail = (volatile void *)inst->rx.avail;
+    volatile struct vring_used *used = (volatile void *)inst->rx.used;
+    volatile struct vring_avail *avail = (volatile void *)inst->rx.avail;
 
     if (!inst->rx_fault && budget != 0u) {
         if (!inst->rx_snapshot_valid) {
@@ -648,8 +648,8 @@ static void probe_slot(uint32_t index)
     }
 
     /* Pre-fill RX: one page per descriptor, then publish avail->idx. */
-    volatile struct vmmio_vring_desc *rx_desc = (volatile void *)inst->rx.desc;
-    volatile struct vmmio_vring_avail *rx_avail = (volatile void *)inst->rx.avail;
+    volatile struct vring_desc *rx_desc = (volatile void *)inst->rx.desc;
+    volatile struct vring_avail *rx_avail = (volatile void *)inst->rx.avail;
     for (uint16_t i = 0; i < rx_qsize; i++) {
         uint64_t pa = alloc_4k_page();
         if (!pa) {
@@ -684,7 +684,7 @@ static void probe_slot(uint32_t index)
                  (unsigned long)inst->dev.base, (unsigned)slot.irq, irc);
         /* Suppress used-buffer notifications only; a configuration change
          * notification is not covered by the avail flag. */
-        volatile struct vmmio_vring_avail *tx_avail =
+        volatile struct vring_avail *tx_avail =
             (volatile void *)inst->tx.avail;
         vring_store16(&rx_avail->flags,
                       (uint16_t)(vring_load16(&rx_avail->flags) |

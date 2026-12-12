@@ -150,9 +150,14 @@ LINK_GROUP_netmodeltest-probe :=
 
 # ARCH-9 Phase C: virtio-net private instance and polling mode
 VIRTIO_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -I$(TESTS_DIR)/thirdpart/lwip/src/include -I$(TESTS_DIR)/kernel/include/net \
     -include $(TEST_MOCK)/arch9/virtio_runtime.h -DOS01_HOST_TEST
 
 $(TEST_BLD)/virtio_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/virtio-net.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/virtio_net_core_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
 
@@ -162,6 +167,7 @@ $(TEST_BLD)/test_virtio_net_instances.o: $(TEST_CASES)/test_virtio_net_instances
 
 $(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances.o \
     $(TEST_BLD)/virtio_production.o \
+    $(TEST_BLD)/virtio_net_core_production.o \
     $(TEST_BLD)/net_device_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/pci_bus_production.o \
