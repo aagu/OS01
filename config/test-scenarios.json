@@ -11997,6 +11997,32 @@
         "action": "unique",
         "reason": "Primary host unit test verifying architecture-neutral fan core driver, /dev/fan0 protocol, and watchdog lifecycle"
       }
+    },
+    {
+      "id": "driver.aarch64.q8b_fan",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "q8b_fan",
+      "trigger": "host runner invokes test_q8b_fan.elf",
+      "assertions": [
+        "SPMI v5 APID discovery selects APPS-owned irq_owner entry (apid=437) over shared multi-EE entries",
+        "EXT_READL and EXT_WRITEL encode v2 command words accurately and propagate DENIED (-EIO) and timeout (-ETIMEDOUT)",
+        "LPG ch3 driver verifies PERPH_TYPE/SUBTYPE read-only, syncs 0x40..0x43 once on first write, and latches 0x47=0x01"
+      ],
+      "failure_modes": [
+        "Wrong APID selected on multi-EE PMIC Arbiter, unlatched PWM writes, or writing to mismatched peripheral subtype"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_q8b_fan.c",
+        "selector": "test_q8b_fan",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying SC8280XP SPMI v5 transport and Dragon Q8B LPG ch3 fan hardware driver"
+      }
     }
   ]
 }

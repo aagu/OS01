@@ -1185,3 +1185,22 @@ $(TEST_BLD)/fan_core_production.o: $(TESTS_DIR)/kernel/driver/fan.c \
 LINK_CFLAGS_fan-core = $(FAN_CORE_HOST_CFLAGS)
 LINK_GROUP_fan-core := \
     $(TEST_BLD)/fan_core_production.o
+
+# Dragon Q8B SPMI v5 + LPG ch3 fan driver
+Q8B_FAN_HOST_CFLAGS := $(FAN_CORE_HOST_CFLAGS)
+
+$(TEST_BLD)/q8b_spmi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_spmi.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_spmi.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(Q8B_FAN_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/q8b_fan_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_fan.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_fan.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_spmi.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(Q8B_FAN_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_q8b-fan = $(Q8B_FAN_HOST_CFLAGS)
+LINK_GROUP_q8b-fan := \
+    $(TEST_BLD)/q8b_spmi_production.o \
+    $(TEST_BLD)/q8b_fan_production.o

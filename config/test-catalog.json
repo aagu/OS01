@@ -5489,6 +5489,19 @@
       }
     },
     {
+      "id": "test_q8b_fan",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.aarch64.q8b_fan"
+      ],
+      "link": "q8b-fan",
+      "source": "hosttests/cases/test_q8b_fan.c"
+    },
+    {
       "id": "test_q8b_sdhci",
       "layer": "host",
       "subsystem": "drivers",

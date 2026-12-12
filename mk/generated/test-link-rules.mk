@@ -336,6 +336,12 @@ $(TEST_BLD)/test_procfs_stat_dynamic.o: $(TEST_CASES)/test_procfs_stat_dynamic.c
 $(TEST_BLD)/test_procfs_stat_dynamic.elf: $(TEST_BLD)/test_procfs_stat_dynamic.o $(LINK_GROUP_procfs-stat-dynamic)
 	$(HOST_CC) $(LINK_LDFLAGS_procfs-stat-dynamic) -o $@ $^
 
+$(TEST_BLD)/test_q8b_fan.o: $(TEST_CASES)/test_q8b_fan.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-fan)),$(LINK_CFLAGS_q8b-fan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_q8b_fan.elf: $(TEST_BLD)/test_q8b_fan.o $(LINK_GROUP_q8b-fan)
+	$(HOST_CC) $(LINK_LDFLAGS_q8b-fan) -o $@ $^
+
 $(TEST_BLD)/test_q8b_sdhci.o: $(TEST_CASES)/test_q8b_sdhci.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-sdhci)),$(LINK_CFLAGS_q8b-sdhci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
