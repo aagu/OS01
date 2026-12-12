@@ -5,6 +5,17 @@
 
 ## 2026-12-12
 
+- verify(aarch64,q8b): **Dragon Q8B 真机取证两轮——UDM `/proc/devices`、TC956x 网卡 DMA、xHCI / USB 根盘 / HID**（无代码改动；串口 `/dev/ttyUSB0` 115200 8N1 + SSH `root@192.168.2.130`）：
+  - **环境**：Radxa Dragon Q8B（EEPROM `RS782-D4S32W0X31` / `V1.306`），固件 `BOOT.MXF.1.1.c1-00167-MAKENA-1`、UEFI `6.0.261015.BOOT.MXF.1.1.c1-00167-MAKENA-1`；TF 卡镜像 `/boot/KERNEL.ELF` sha256 `8b94cefbadca26de649dc9c1b5ebc456cdad55110d50d5096685f876c6f0b8af`；两次 `reboot` 抓全量启动日志。
+  - **UDM `/proc/devices`**：TF 卡启动 `buses=4 devices=8 bound=3 failed=0 unbound=5 quarantined=0`、`root_diag … disk=mmca part=mmca2`；U 盘启动 `buses=4 devices=10 bound=5 failed=0 unbound=5`、`root_diag … disk=usba part=usba2`，含 `q8b-xhci-0`（platform / `q8b-xhci`，MMIO `0xa400000..0xa40ffff`）与 `xhci-hid-kbd` / `xhci-hid-mouse`（usb / `xhci-hid`，class=input）。两次冷启动快照逐字一致。
+  - **启动源对称性**：TF 卡启动时 UEFI 只下发 SDHCI handoff，内核 `[q8b-xhci] no Q8B USB host configured`（U 盘插着也不注册 xHCI）；U 盘启动时反向 `[q8b-sdhci] no Q8B SDHCI host configured`。roadmap 的 `os01,q8b-xhci` 须按 U 盘启动核对，快照里体现为设备名 `q8b-xhci-0`（匹配键字符串未打印）。
+  - **TC956x / QPS615 网卡**：两块 PF `state=bound`；`[tc956x] port 1 link up (100M FD)`，eth1 经 DHCP 取得 `192.168.2.130/24`；8 MiB「主机 → 板 → 主机」往返两次 sha256 完全一致（`4c3426992e6cc58fe9b1e7c2cf503f79a8732dfbc35e9da822ea8812f3b457f7`），DMA 收发完整性成立；两口 `irq_mode=poll`、`irq_rx_frames` 恒 0（MSIGEN 屏蔽 / 无 GICv3 ITS，设计内）。
+  - **收方向性能限制（已定位，未修）**：板端收 8 MiB 70.3 s / 65.7 s（≈1 Mbit/s），板端发 2.44 s / 2.31 s（≈28 Mbit/s）；ping 20/20 无丢包但 RTT 17.9–35.2 ms。根因 `kernel/net/sys_arch.c` 的 `MBOX_IDLE_WAKEUP_JIFFIES 5`（50 ms 空闲唤醒），轮询模式下 RX 每 50 ms 才排空一次（实测 `timer_wakes` ≈18.8 Hz）。
+  - **GIC / IRQ 覆盖**：Q8B 为 GICv3（`[gic] GICv3 driver: intids=992`），roadmap 的「GICv2 Group 0 / NS Group 1 交接」不适用本板；已取得每核 CNTP 100 Hz（`/proc/stat` 八核各有 busy/idle）、`SHOOTDOWN-PROBE: OK`、8 核 spinlock PASS、`[smp] requested=8 online=8 status=PASS`、`dynamic_smp_probe` 实机 `result=PASS`（cpu7 命中 3 次 / 0 失败）。**物理 SError 注入与定向 SGI 逐核 handler 取证仍未做**。
+  - **SDHCI TF 卡启动**：`takeover @ 0x8804000 (mode=3.3V-cold gcc=1)` → `RPMh power restored (vmmc/vqmmc 2960mV)` → `sd_card: mmca 62333952 sectors (SDHC/SDXC, 4-bit, HS 50 MHz)` → `attached … mode=PIO` → `ADMA2 64-bit DMA enabled (sid=0x4a0, pages=16)`。
+  - **附带**：真机 SSH 登录成功（Dropbear over tc956x，`uname` = `OS01 os01 0.1.0 0.1.0 aarch64`）；`systest` 走 SSH 644 条 `[PASS]` / 0 条 `[FAIL]`，停在 `53_cow_kernel_outputs` 等控制台 TTY；U 盘上的 `BOOTAA64.EFI` 是 SDHCI Phase 0 诊断构建，输出了 DevicePath / SDCC2 MMIO / Apps SMMU 流表定标数据（每行前缀与每个字节各重复一次，使用前需去重）。
+  - **未修异常**：`[time] RTC wall clock: %04u-…` 原样打印格式串（源码 `kernel/time/timekeeping.c:84` 传了实参、`%04x` 在 tc956x 日志输出正常；推测 `libk.a` 旧成员残留，**未验证**）；lwIP DHCP 调试输出直打控制台（`kernel/include/net/lwipopts.h:56/61` 的 `LWIP_DEBUG` / `DHCP_DEBUG`）。
+  - **归档**：`test-results/dragon-q8b-verify-2026-12-12/`（启动日志、板端快照、8 MiB 往返样本、板端 `KERNEL.ELF`、`REPORT.md`）。
 - fix(ci,hosttests): **CI run [`48926781708`](https://github.com/aagu/OS01/actions/runs/48926781708) framework regression 红灯双修——SDHCI 宿主测试非法 group + `run_hosttests` 并行 Ctrl-C 孤儿 worker 竞态**（分支 `fix/ci-48926781708`）：
   - **症状 1**：`qemutests.test_host_build_contract` 的 `test_inventory_unique` 报 `Invalid group 'aarch64' for test test_q8b_sdhci`。
   - **根因 1**：SDHCI 链（`85d87b9d`…`33654e67`）新增的三个宿主测试元数据 group 全部非法——`test_q8b_sdhci` 声明 `subsystem: aarch64`、`test_sdhci`/`test_sd_card` 声明 `subsystem: storage`，均不在 `qemutests/test_host_build_contract.py` 的 `VALID_GROUPS` 契约集合内（断言按 inventory 顺序在 `test_q8b_sdhci` 处先失败，两个 `storage` 同样非法只是尚未走到）。三个测试对应内核源码位于 `kernel/driver/`、scenario 台账 `component` 均为 `drivers`，且同链的 `test_q8b_xhci_attach` 已确立 `drivers` 惯例。

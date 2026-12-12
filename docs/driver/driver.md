@@ -108,7 +108,7 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **VirtIO MMIO 共享适配器与块设备发布（`kernel/driver/{virtio_mmio,virtio_blk}.c`、`kernel/fs/boot.c`）**：`virtio_mmio.c` 持有共享 `virtio_transport_ops` 适配器并通过 `virtio_mmio_scan()` 按 device ID 扫描、注册 `virtio_device`（`0x200` MMIO + 非零 IRQ 资源）及单设备 `bus_bind_device()`；`virtio_blk.c` 仅保留块驱动逻辑与 `virtio_blk0..3` / `hda..hdd` 绑定，注册失败或 `remove()` 时在块锁外先执行有界复位确认再释放 DMA 页，复位超时则 `device_quarantine()` 并返回 `DEVICE_UNSAFE`；`register_block_devices()` 经 `device_class_publish_block_node()` 与 `device_class_publish_all()` 按序发布。
 * **Platform xHCI（`kernel/arch/aarch64/driver/{rp1,q8b}_xhci.c`、`kernel/driver/xhci_platform.c`、`kernel/driver/xhci_pci.c`）**：RP1/Q8B prepared 控制器经共用前端附着——`xhci_dwc3_check_host()` 在任何 MMIO 读取前做减法边界检查（声明 aperture 必须覆盖 `globals_offset + 0x44`；RP1 传已准备跨度 + 偏移 `0xC100`，Q8B 同址取两声明窗口并集 + `0xC100`、分址只用自己的 DWC3 窗口），`xhci_platform_prepare()` 分配锁/MMIO/parent/location 并解析 capability，`xhci_platform_start()` 依次执行固件 takeover、reset、alloc DMA、program rings、run、publish、probe ports 并按最新 halt 证据回滚（publish 失败显式 stop；未确认 halt 保留对象并标 poison/DMA retained 后 `device_fail_unsafe()`），`xhci_platform_register_bind()` 以 `platform_device_register()` + `bus_bind_device()` 注册单设备（匹配键 `os01,rp1-xhci` / `os01,q8b-xhci`）并原样传播添加/注册/绑定错误，`ctrl->udm_parent` 关联至对应的 PCI 或 Platform 设备。板级文件保留固件发现、DMA 策略、boot route 与枚举策略（`DEVICE_UNSAFE` 立即停止；RP1 publish `-ENOSPC` 不再探测后继控制器）。
 * **USB Boot HID 与任务上下文拔出（`kernel/driver/xhci_hid.c`、`user/usb_hid_probe/main.c`）**：HID 接口（`03/01/01`、`03/01/02`）经 `usb_bus` 绑定 `DEVICE_CLASS_INPUT`（不建私有 `/dev` 节点），同 slot 多接口组准备失败整组回滚；退役时排队至 `xhci_hid_service_once()` 任务上下文在锁外调用 `device_hot_unplug()`（遇 `-EBUSY` 保留待办下轮重试）。
-* **真机与 aarch64 状态说明**：x86_64 全套 QEMU 验收（`phase-0`、`driver-model`、`boot-failure`、`usb-boot` 6/6、`usb-hid` 4/4）与 `bochs-virt`（`-device bochs-display`）以及 `rpi5`/`dragon-q8b` UEFI 构建通过；无显示设备的 headless aarch64 QEMU（`ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam`、`usb-only`）存在自基准提交 `10e3c32b` 继承的 `[sched] idle-ready` 后卡死基线问题；RPi5 与 Dragon Q8B 真机 `cat /proc/devices` 取证因本环境未连接真机硬件而留待实机执行。
+* **真机与 aarch64 状态说明**：x86_64 全套 QEMU 验收（`phase-0`、`driver-model`、`boot-failure`、`usb-boot` 6/6、`usb-hid` 4/4）与 `bochs-virt`（`-device bochs-display`）以及 `rpi5`/`dragon-q8b` UEFI 构建通过；无显示设备的 headless aarch64 QEMU（`ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam`、`usb-only`）存在自基准提交 `10e3c32b` 继承的 `[sched] idle-ready` 后卡死基线问题；**Dragon Q8B 真机 `cat /proc/devices` 取证已完成**（2026-12-12，TF 卡与 U 盘两轮启动，见 [`../changelog.md`](../changelog.md#2026-12-12)）；RPi5 侧仍因本环境未连接真机硬件而留待实机执行。
 
 ### 审计
 
@@ -553,7 +553,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 * **本轮明确不做**（见 spec §1.2）：64 位扩展 DMA 描述符、PTP / 1588 扩展描述符、硬件校验和卸载、多队列、
   Jumbo 帧、EEE、Wake-on-LAN、VLAN 硬件剥离、主动配置 RP1 时钟树 / pinmux。
 * **roadmap 归属**：P2「真机联网」项据此收窄——RPi 5 侧**驱动已完成**，剩余为真机 IRQ / DMA 取证；
-  Dragon Q8B 侧已由 PCIe 网卡 TC956x/QPS615 补齐（2026-12-11，见下节），剩余同样是真机取证。
+  Dragon Q8B 侧已由 PCIe 网卡 TC956x/QPS615 补齐（2026-12-11，见下节），其真机取证已于 2026-12-12 完成。
 
 ### Dragon Q8B PCIe 网卡（TC956x / QPS615，2026-12-11）
 
@@ -561,7 +561,11 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 芯片（TC956x 家族）+ QCA8081 PHY。设计与验收范围见
 [`../superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md`](../superpowers/specs/2026-12-11-dragon-q8b-qps615-nic-design.md)，
 实施计划见 [`../superpowers/plans/2026-12-11-dragon-q8b-qps615-nic.md`](../superpowers/plans/2026-12-11-dragon-q8b-qps615-nic.md)。
-**驱动已落地，Dragon Q8B 实机 IRQ / DMA 验证尚未进行**（本环境无真机）。
+**驱动已落地；Dragon Q8B 实机取证已于 2026-12-12 完成**（TF 卡启动 + U 盘启动各一轮，串口 `/dev/ttyUSB0` 与 SSH 双通道，
+记录见 [`../changelog.md`](../changelog.md#2026-12-12)）：两块 PF 均 `state=bound`、`port 1 link up (100M FD)`、eth1 经 DHCP 取得地址；
+8 MiB「主机 → 板 → 主机」往返两次 sha256 完全一致（DMA 收发完整性成立）；两口均为 `irq_mode=poll`、`irq_rx_frames` 恒 0
+（本期 MSIGEN 屏蔽、无 GICv3 ITS，属设计内）。实测收方向吞吐约 1 Mbit/s、发方向约 28 Mbit/s，ping 无丢包但 RTT 17.9–35.2 ms——
+根因是 `kernel/net/sys_arch.c` 的 `MBOX_IDLE_WAKEUP_JIFFIES 5`（50 ms 空闲唤醒），轮询模式下 RX 每 50 ms 才排空一次。
 
 * **架构分层**：Synopsys DesignWare XGMAC v3.01a 协议层上提为架构中立 `kernel/driver/dwxgmac.c`
   （描述符环、软复位、RXQ_CTRL0/RBSZ/OWRQ 配置、TAMAP DMA 地址翻译、Clause 22/45 MDIO、`net_device_ops` 适配与安全停机静默），芯片层 `kernel/driver/tc956x_net.c` 承担 TC956x 特有的
@@ -578,8 +582,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   TX 环、MDIO C22/C45）与 `hosttests/cases/test_tc956x.c`（TAMAP 64 GiB 翻译、PF0/PF1 顺序与反向
   `-ENODEV`、Q8B pre-PMA EMAC_CTL 顺序、GPIO 0/1 PHY 复位、XPCS SGMII/2500BASE-X 序列、QCA8081
   1G/2.5G 切速）均已登记进 `config/test-scenarios.json`（`net.driver.dwxgmac` / `net.driver.tc956x`）。
-* **roadmap 归属**：P2「真机联网」项据此收窄为**真机取证**——RPi 5 的 GEM 路径与 Q8B 的 XGMAC 路径
-  各自待实测。
+* **roadmap 归属**：P2「真机联网」项据此收窄为**真机取证**——Q8B 的 XGMAC 路径已于 2026-12-12 取证完成（剩余为 RX 轮询节奏与 MSI-X / ITS 升级）；RPi 5 的 GEM 路径仍待实测。
 
 ### USB devfs 驱动（ARCH-14）
 
