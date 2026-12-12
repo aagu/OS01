@@ -604,9 +604,11 @@ void virtio_net_core_irq(struct virtio_net_core *core)
 
     uint64_t flags = spin_lock_irqsave(&core->op_lock);
     bool open = !core->stopping && !core->retired;
-    if (open && core->profile.report_irq_count)
-        core->irq_count++;
+    /* Only an interrupt that acknowledged a defined bit counts: an
+     * undefined status bit alone is neither counted nor a wake. */
     bool wake = ack_wake && open;
+    if (wake && core->profile.report_irq_count)
+        core->irq_count++;
     spin_unlock_irqrestore(&core->op_lock, flags);
 
     if (wake)

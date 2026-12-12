@@ -480,6 +480,12 @@ $(TEST_BLD)/test_virtio_blk_udm.o: $(TEST_CASES)/test_virtio_blk_udm.c
 $(TEST_BLD)/test_virtio_blk_udm.elf: $(TEST_BLD)/test_virtio_blk_udm.o $(LINK_GROUP_virtio-blk-udm)
 	$(HOST_CC) $(LINK_LDFLAGS_virtio-blk-udm) -o $@ $^
 
+$(TEST_BLD)/test_virtio_net_mmio.o: $(TEST_CASES)/test_virtio_net_mmio.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-net-mmio)),$(LINK_CFLAGS_virtio-net-mmio),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_virtio_net_mmio.elf: $(TEST_BLD)/test_virtio_net_mmio.o $(LINK_GROUP_virtio-net-mmio)
+	$(HOST_CC) $(LINK_LDFLAGS_virtio-net-mmio) -o $@ $^
+
 $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-gate-migration)),$(LINK_CFLAGS_vmm-gate-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

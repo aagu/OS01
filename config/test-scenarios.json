@@ -4252,6 +4252,34 @@
       }
     },
     {
+      "id": "net.virtio.mmio_core",
+      "owner": "host",
+      "component": "net",
+      "behavior": "virtio",
+      "trigger": "host runner invokes test_virtio_net_mmio.elf",
+      "assertions": [
+        "virtio_net_mmio probes each slot through the shared core: reset and ack, feature negotiation, RX/TX ring allocation and publication, MAC read, RX prefill, interrupt ownership before DRIVER_OK, first kick after DRIVER_OK and net_device registration",
+        "queue depth is a power of two clamped to 4..64, the 12-byte header and num_buffers rule the RX path, a poll consumes at most 16 frames and returns the delivered count, and a transmit with header plus payload must fit one 4 KiB page",
+        "an owned interrupt acknowledges only the defined ISR bits, counts and wakes only then, an undefined bit alone is never acknowledged, a polling instance owns no line and reports no count, and a teardown that cannot confirm reset retires the slot and keeps its DMA memory"
+      ],
+      "failure_modes": [
+        "the adapter keeps its own ring, pbuf or stop logic instead of driving virtio_net_core, or reaches a transport register from the core",
+        "the interrupt is requested after DRIVER_OK, a first kick precedes DRIVER_OK, or an undefined ISR bit is acknowledged or counted",
+        "DMA pages or rings are returned before a confirmed reset, or a retired slot is probed again"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_virtio_net_mmio.c",
+        "selector": "test_virtio_net_mmio",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering the virtio-mmio adapter on the shared virtio-net protocol core; the PCI Legacy path is covered by net.virtio.net_instances"
+      }
+    },
+    {
       "id": "memory.vmm.ack_wraparound",
       "owner": "host",
       "component": "memory",

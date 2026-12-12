@@ -184,6 +184,43 @@ $(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances
 test-virtio: $(TEST_BLD)/test_virtio_net_instances.elf
 	$<
 
+# DUP-5: virtio-net over modern virtio-mmio on the shared protocol core.
+# The adapter owns the boot-CPU answer through its own runtime header, so
+# the production percpu and subsys headers stay out of the host build.
+VIRTIO_NET_MMIO_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE \
+    -DOS01_HOST_PERCPU_T_PROVIDED -D_KERNEL_PERCPU_H -D_KERNEL_SUBSYS_H \
+    -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -I$(TESTS_DIR)/thirdpart/lwip/src/include -I$(TESTS_DIR)/kernel/include/net \
+    -include $(TEST_MOCK)/arch9/virtio_net_mmio_runtime.h -DOS01_HOST_TEST
+
+$(TEST_BLD)/virtio_net_mmio_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_mmio.c \
+		$(TEST_MOCK)/arch9/virtio_net_mmio_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(VIRTIO_NET_MMIO_HOST_CFLAGS) -c $< -o $@
+
+# The fixture drives the real POSIX fork()/waitpid(): the OS01 libc
+# <sys/syscall.h> ships a host stub that returns -ENOSYS and its <stdio.h>
+# maps stdout to a literal, so the OS01 libc headers come last here.
+# _GNU_SOURCE stays off: the force-included test_platform.h declares strstr
+# itself, which glibc's <string.h> turns into a macro under __USE_GNU.
+VIRTIO_NET_MMIO_TEST_CFLAGS := $(HOST_CFLAGS) \
+    -DOS01_HOST_PERCPU_T_PROVIDED -D_KERNEL_PERCPU_H -D_KERNEL_SUBSYS_H \
+    -I$(TEST_MOCK) $(FRAMEWORK_INC) $(KERNEL_INC) \
+    -I$(TESTS_DIR)/thirdpart/lwip/src/include -I$(TESTS_DIR)/kernel/include/net \
+    -idirafter $(TESTS_DIR)/libc/include \
+    -include $(TEST_MOCK)/arch9/virtio_net_mmio_runtime.h -DOS01_HOST_TEST
+
+LINK_CFLAGS_virtio-net-mmio = $(VIRTIO_NET_MMIO_TEST_CFLAGS)
+LINK_GROUP_virtio-net-mmio := \
+    $(TEST_BLD)/virtio_net_mmio_production.o \
+    $(TEST_BLD)/virtio_net_core_production.o \
+    $(TEST_BLD)/net_device_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-virtio-net-mmio
+test-virtio-net-mmio: $(TEST_BLD)/test_virtio_net_mmio.elf
+	$<
+
 # Cadence GEM (MACB) arch-neutral Ethernet driver host test
 CADENCE_GEM_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
     -include $(TEST_MOCK)/arch9/cadence_gem_runtime.h -DOS01_HOST_TEST
