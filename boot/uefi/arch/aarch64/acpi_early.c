@@ -31,7 +31,7 @@ static void acpi_fix_checksum(uint8_t *buf, uint32_t len, uint32_t csum_off)
     buf[csum_off] = (uint8_t)(0u - sum);
 }
 
-#define ACPI_PACK_MAX_TABLES 4u
+#define ACPI_PACK_MAX_TABLES 5u
 
 struct acpi_pack_plan {
     const uint8_t *rsdp;
@@ -58,8 +58,8 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
     if (xsdt_len < 36u)
         return -1;
 
-    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL, *mcfg = NULL;
-    uint32_t spcr_len = 0, madt_len = 0, gtdt_len = 0, mcfg_len = 0;
+    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL, *mcfg = NULL, *iort = NULL;
+    uint32_t spcr_len = 0, madt_len = 0, gtdt_len = 0, mcfg_len = 0, iort_len = 0;
     for (uint32_t off = 36u; off + 8u <= xsdt_len; off += 8u) {
         uint64_t tp = rd64(plan->xsdt + off);
         if (!tp)
@@ -72,14 +72,16 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
         else if (memcmp(t, "APIC", 4) == 0 && !madt) { madt = t; madt_len = tl; }
         else if (memcmp(t, "GTDT", 4) == 0 && !gtdt) { gtdt = t; gtdt_len = tl; }
         else if (memcmp(t, "MCFG", 4) == 0 && tl >= 44u && !mcfg) { mcfg = t; mcfg_len = tl; }
+        else if (memcmp(t, "IORT", 4) == 0 && tl >= 48u && !iort) { iort = t; iort_len = tl; }
     }
 
     plan->tbls[0] = spcr; plan->lens[0] = spcr_len;
     plan->tbls[1] = madt; plan->lens[1] = madt_len;
     plan->tbls[2] = gtdt; plan->lens[2] = gtdt_len;
     plan->tbls[3] = mcfg; plan->lens[3] = mcfg_len;
+    plan->tbls[4] = iort; plan->lens[4] = iort_len;
     plan->n_tbl = (spcr ? 1u : 0u) + (madt ? 1u : 0u) +
-                  (gtdt ? 1u : 0u) + (mcfg ? 1u : 0u);
+                  (gtdt ? 1u : 0u) + (mcfg ? 1u : 0u) + (iort ? 1u : 0u);
     plan->new_xsdt_len = 36u + plan->n_tbl * 8u;
 
     uint32_t total = 64u + acpi_align8(plan->new_xsdt_len);

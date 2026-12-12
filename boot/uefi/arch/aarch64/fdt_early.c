@@ -314,10 +314,10 @@ static void scan_close_node_boot(struct early_mmio_scan *scan,
              is_gic_v3;
     if (is_gic && !scan->have_gic) {
         uint32_t pairs = reg_len / stride;
-        uint64_t bases[8];
-        uint64_t sizes[8];
+        uint64_t bases[17];
+        uint64_t sizes[17];
 
-        if (pairs < 2u || pairs > 8u)
+        if (pairs < 2u || pairs > 17u)
             return;
         for (uint32_t i = 0u; i < pairs; i++) {
             const uint32_t *cell = reg + i * (address_cells + size_cells);
@@ -339,6 +339,32 @@ static void scan_close_node_boot(struct early_mmio_scan *scan,
                 return;
         }
         scan->have_gic = 1;
+        return;
+    }
+
+    if (compat_matches(compatible, compat_len, "arm,gic-v3-its")) {
+        uint64_t base = load_be_cells(reg, address_cells);
+        uint64_t size = load_be_cells(reg + address_cells, size_cells);
+        if (size < UINT64_C(0x20000) ||
+            !to_cpu_pa_span(an, depth, size, &base) ||
+            base == 0u || base > UINT64_MAX - size)
+            return;
+        uint64_t end = base + size;
+        /* Only include ITS frames within [0, 2 GiB) if the expanded
+         * early_mmio window stays within MMIO_MAX_BLOCKS (1024). */
+        if (end <= UINT64_C(0x80000000)) {
+            uint64_t cand_start = (!scan->have_device || base < scan->window_base)
+                                      ? base : scan->window_base;
+            uint64_t cand_end = (!scan->have_device || end > scan->window_end)
+                                    ? end : scan->window_end;
+            if (cand_end <= UINT64_MAX - (MMIO_BLOCK_BYTES - 1u)) {
+                uint64_t ab = cand_start & ~(MMIO_BLOCK_BYTES - 1u);
+                uint64_t ae = (cand_end + MMIO_BLOCK_BYTES - 1u) &
+                              ~(MMIO_BLOCK_BYTES - 1u);
+                if (((ae - ab) >> MMIO_BLOCK_SHIFT) <= MMIO_MAX_BLOCKS)
+                    (void)scan_add_reg(scan, base, size);
+            }
+        }
         return;
     }
 
@@ -694,6 +720,9 @@ static bool finalize_window(const struct early_mmio_scan *scan,
                             uint64_t console_base,
                             struct aarch64_early_mmio_handoff *out)
 {
+    if (!scan->have_device ||
+        scan->window_end > UINT64_MAX - (MMIO_BLOCK_BYTES - 1u))
+        return false;
     uint64_t base = scan->window_base & ~(MMIO_BLOCK_BYTES - 1u);
     uint64_t end = (scan->window_end + MMIO_BLOCK_BYTES - 1u) &
                    ~(MMIO_BLOCK_BYTES - 1u);

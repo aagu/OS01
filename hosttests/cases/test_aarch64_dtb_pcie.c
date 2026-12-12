@@ -527,12 +527,103 @@ TEST_FUNC(test_bad_node_isolation_and_fdt_errors)
     assert_eq(-1, aarch64_dtb_parse_pcie(NULL, 100, &topo));
 }
 
+
+TEST_FUNC(test_gicv3_its_and_msi_map_dtb)
+{
+    struct fdt_buf f;
+    fb_init(&f);
+    fb_begin_node(&f, "");
+    fb_prop_u32(&f, "#address-cells", 2);
+    fb_prop_u32(&f, "#size-cells", 2);
+
+    /* GICv3 intc with ranges translating child 0x0 -> CPU 0x08000000 */
+    fb_begin_node(&f, "intc@8000000");
+    fb_prop_str(&f, "compatible", "arm,gic-v3");
+    fb_prop_u32(&f, "#address-cells", 2);
+    fb_prop_u32(&f, "#size-cells", 2);
+    {
+        uint32_t iranges[] = { 0x0U, 0x0U, 0x0U, 0x08000000U, 0x0U, 0x00100000U };
+        fb_prop_cells(&f, "ranges", iranges, 6);
+    }
+
+    fb_begin_node(&f, "its@80000");
+    fb_prop_str(&f, "compatible", "arm,gic-v3-its");
+    fb_prop_raw(&f, "msi-controller", NULL, 0);
+    fb_prop_u32(&f, "phandle", 0x8005U);
+    {
+        uint32_t its_reg[] = { 0x0U, 0x00080000U, 0x0U, 0x00020000U };
+        fb_prop_cells(&f, "reg", its_reg, 4);
+    }
+    fb_end_node(&f);
+    fb_end_node(&f);
+
+    /* Root 0: 4-cell msi-map (2 entries) */
+    fb_begin_node(&f, "pcie@10000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 0);
+    {
+        uint32_t reg[] = { 0x0U, 0x10000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    {
+        uint32_t msi_map[] = {
+            0x0000U, 0x8005U, 0x0000U, 0x8000U,
+            0x8000U, 0x8005U, 0x10000U, 0x8000U,
+        };
+        fb_prop_cells(&f, "msi-map", msi_map, 8);
+    }
+    fb_end_node(&f);
+
+    /* Root 1: no msi-map, fallback to msi-parent */
+    fb_begin_node(&f, "pcie@20000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 1);
+    {
+        uint32_t reg[] = { 0x0U, 0x20000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    fb_prop_u32(&f, "msi-parent", 0x8005U);
+    fb_end_node(&f);
+
+    fb_end_node(&f);
+    fb_finish(&f);
+
+    struct aarch64_pcie_topology topo;
+    s_warn_count = 0;
+    assert_eq(0, aarch64_dtb_parse_pcie(f.blob, f.blob_len, &topo));
+    assert_eq(0, s_warn_count);
+    assert_eq(1U, topo.its_count);
+    assert_true(topo.its[0].valid);
+    assert_eq(0x8005U, topo.its[0].phandle);
+    assert_eq(0x08080000ULL, topo.its[0].reg_cpu_base);
+    assert_eq(0x00020000ULL, topo.its[0].reg_size);
+
+    assert_eq(2U, topo.root_count);
+    assert_eq(2U, topo.roots[0].msi_map_count);
+    assert_eq(0x0000U, topo.roots[0].msi_maps[0].rid_base);
+    assert_eq(0x8005U, topo.roots[0].msi_maps[0].msi_phandle);
+    assert_eq(0x0000U, topo.roots[0].msi_maps[0].out_base);
+    assert_eq(0x8000U, topo.roots[0].msi_maps[0].length);
+    assert_false(topo.roots[0].msi_maps[0].is_iort);
+    assert_false(topo.roots[0].msi_maps[0].single_map);
+    assert_eq(0x8000U, topo.roots[0].msi_maps[1].rid_base);
+    assert_eq(0x10000U, topo.roots[0].msi_maps[1].out_base);
+
+    assert_eq(0U, topo.roots[1].msi_map_count);
+    assert_eq(0x8005U, topo.roots[1].msi_phandle);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_qemu_virt_ecam_dtb),
     TEST_ENTRY(test_interrupt_map_parent_zero_ac_and_bad_phandle),
     TEST_ENTRY(test_rpi5_and_disabled_ecam_skipped),
     TEST_ENTRY(test_simple_bus_ancestor_translation),
     TEST_ENTRY(test_bad_node_isolation_and_fdt_errors),
+    TEST_ENTRY(test_gicv3_its_and_msi_map_dtb),
 TEST_LIST_END
 
 int main(void)

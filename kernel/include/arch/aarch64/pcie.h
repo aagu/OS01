@@ -9,9 +9,11 @@ struct boot_context;
 struct pci_device;
 struct aarch64_rp1_irq_platform;
 
-#define AARCH64_PCIE_MAX_ROOTS   4U
-#define AARCH64_PCIE_MAX_RANGES  8U
-#define AARCH64_PCIE_MAX_INTMAP  32U
+#define AARCH64_PCIE_MAX_ROOTS    4U
+#define AARCH64_PCIE_MAX_RANGES   8U
+#define AARCH64_PCIE_MAX_INTMAP   32U
+#define AARCH64_GIC_MAX_ITS       4U
+#define AARCH64_PCIE_MAX_MSI_MAPS 8U
 
 enum aarch64_pcie_ctrl_kind {
     AARCH64_PCIE_CTRL_NONE = 0,
@@ -43,6 +45,23 @@ struct aarch64_pcie_v2m_desc {
     uint32_t msi_num_spis;
 };
 
+struct aarch64_its_desc {
+    bool     valid;
+    uint32_t phandle;       /* DTB phandle (0 for ACPI) */
+    uint32_t its_id;        /* ACPI MADT ITS ID (0 for DTB) */
+    uint64_t reg_cpu_base;  /* GITS base (Control + Translate 128 KiB) */
+    uint64_t reg_size;      /* >= 0x20000 */
+};
+
+struct aarch64_pcie_msi_map {
+    uint32_t rid_base;      /* PCIe RequesterID base */
+    uint32_t msi_phandle;   /* DTB ITS/v2m phandle or ACPI ITS ID */
+    uint32_t out_base;      /* ITS DeviceID base */
+    uint32_t length;        /* DTB: half-open length (0=all); IORT: closed id_count */
+    bool     is_iort;       /* true: ACPI IORT semantics; false: DTB msi-map */
+    bool     single_map;    /* IORT flags bit 0 (Single Mapping) */
+};
+
 struct aarch64_pcie_root_desc {
     bool valid;
     enum aarch64_pcie_ctrl_kind kind;
@@ -50,6 +69,8 @@ struct aarch64_pcie_root_desc {
     uint8_t bus_start;
     uint8_t bus_end;
     uint32_t msi_phandle;
+    uint32_t msi_map_count;
+    struct aarch64_pcie_msi_map msi_maps[AARCH64_PCIE_MAX_MSI_MAPS];
     uint64_t reg_cpu_base;
     uint64_t reg_size;
     uint8_t range_count;
@@ -64,6 +85,8 @@ struct aarch64_pcie_topology {
     uint32_t root_count;
     struct aarch64_pcie_root_desc roots[AARCH64_PCIE_MAX_ROOTS];
     struct aarch64_pcie_v2m_desc v2m;
+    uint32_t its_count;
+    struct aarch64_its_desc its[AARCH64_GIC_MAX_ITS];
 };
 
 int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,

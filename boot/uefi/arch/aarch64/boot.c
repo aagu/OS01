@@ -1151,19 +1151,36 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
 
     ctx->early_mmio.console_base = acpi.spcr_base;
     {
+        if (acpi.gicd_base == 0u ||
+            acpi.gicd_base > ~UINT64_C(0) - UINT64_C(0x10000)) {
+            (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
+            aarch64_acpi_phys = 0;
+            aarch64_acpi_pages = 0;
+            uefi_puts("UEFI-Q8B: invalid ACPI GICD base\r\n");
+            return EFI_LOAD_ERROR;
+        }
         uint64_t win_start = acpi.gicd_base;
         uint64_t win_end = acpi.gicd_base + UINT64_C(0x10000);
-        /* Include every MADT GICR discovery range; a GICC-only
-         * redistributor descriptor falls back to the single base with a
-         * conservative 1 MiB span.  Fail closed later if the resulting
-         * window cannot fit (aarch64_early_mmio_map_safe / block limit). */
+        /* Include every MADT GICR discovery range; a GICC-only single-frame
+         * redistributor descriptor reserves at least 256 KiB (0x40000) to
+         * cover GICv4 VLPIS=1 frames.  Fail closed on overflow or block limit. */
         if (acpi.gicr_region_count != 0u) {
             for (uint32_t i = 0; i < acpi.gicr_region_count; i++) {
                 uint64_t base = acpi.gicr_region[i].base;
-                uint64_t size = acpi.gicr_region[i].size
-                    ? acpi.gicr_region[i].size : UINT64_C(0x100000);
-                if (base == 0u || base > ~UINT64_C(0) - size)
+                uint64_t size = acpi.gicr_region[i].size;
+                if (acpi.gicr_region[i].from_gicc && size < UINT64_C(0x40000))
+                    size = UINT64_C(0x40000);
+                else if (size == 0u)
+                    size = UINT64_C(0x100000);
+                if (base == 0u)
                     continue;
+                if (base > ~UINT64_C(0) - size) {
+                    (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
+                    aarch64_acpi_phys = 0;
+                    aarch64_acpi_pages = 0;
+                    uefi_puts("UEFI-Q8B: ACPI GICR range overflow\r\n");
+                    return EFI_LOAD_ERROR;
+                }
                 uint64_t end = base + size;
                 if (base < win_start)
                     win_start = base;
@@ -1171,17 +1188,67 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
                     win_end = end;
             }
         } else if (acpi.gicr_base != 0u) {
-            uint64_t gicr_end = acpi.gicr_base +
-                (acpi.gicr_len ? (uint64_t)acpi.gicr_len : UINT64_C(0x100000));
+            uint64_t gicr_span = acpi.gicr_len ? (uint64_t)acpi.gicr_len : UINT64_C(0x100000);
+            if (acpi.gicr_base > ~UINT64_C(0) - gicr_span) {
+                (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
+                aarch64_acpi_phys = 0;
+                aarch64_acpi_pages = 0;
+                uefi_puts("UEFI-Q8B: ACPI GICR base overflow\r\n");
+                return EFI_LOAD_ERROR;
+            }
+            uint64_t gicr_end = acpi.gicr_base + gicr_span;
             if (acpi.gicr_base < win_start)
                 win_start = acpi.gicr_base;
             if (gicr_end > win_end)
                 win_end = gicr_end;
         }
+        /* Include ITS regions located within [0, 2 GiB) so they are mapped
+         * as Device-nGnRnE in the early boot table and avoid AARCH64_PT_ECONFLICT. */
+        for (uint32_t i = 0; i < acpi.its_count; i++) {
+            uint64_t base = acpi.its[i].base_addr;
+            uint64_t size = acpi.its[i].size ? acpi.its[i].size : UINT64_C(0x20000);
+            if (base == 0u)
+                continue;
+            if (base > ~UINT64_C(0) - size) {
+                (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
+                aarch64_acpi_phys = 0;
+                aarch64_acpi_pages = 0;
+                uefi_puts("UEFI-Q8B: ACPI ITS range overflow\r\n");
+                return EFI_LOAD_ERROR;
+            }
+            uint64_t end = base + size;
+            if (end <= UINT64_C(0x80000000)) {
+                uint64_t cand_start = base < win_start ? base : win_start;
+                uint64_t cand_end = end > win_end ? end : win_end;
+                if (cand_end <= ~UINT64_C(0) - UINT64_C(0x1fffff)) {
+                    uint64_t ab = cand_start & ~UINT64_C(0x1fffff);
+                    uint64_t ae = (cand_end + UINT64_C(0x1fffff)) & ~UINT64_C(0x1fffff);
+                    if (((ae - ab) >> 21) <= UINT64_C(1024)) {
+                        win_start = cand_start;
+                        win_end = cand_end;
+                    }
+                }
+            }
+        }
+        if (win_end > ~UINT64_C(0) - UINT64_C(0x1fffff)) {
+            (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
+            aarch64_acpi_phys = 0;
+            aarch64_acpi_pages = 0;
+            uefi_puts("UEFI-Q8B: ACPI early_mmio align overflow\r\n");
+            return EFI_LOAD_ERROR;
+        }
         uint64_t aligned_base = win_start & ~UINT64_C(0x1fffff);
         uint64_t aligned_end = (win_end + UINT64_C(0x1fffff)) & ~UINT64_C(0x1fffff);
+        uint64_t blocks = (aligned_end - aligned_base) >> 21;
+        if (aligned_end <= aligned_base || blocks == 0u || blocks > UINT64_C(1024)) {
+            (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
+            aarch64_acpi_phys = 0;
+            aarch64_acpi_pages = 0;
+            uefi_puts("UEFI-Q8B: ACPI early_mmio exceeds block limit\r\n");
+            return EFI_LOAD_ERROR;
+        }
         ctx->early_mmio.device_base = aligned_base;
-        ctx->early_mmio.device_blocks = (uint32_t)((aligned_end - aligned_base) >> 21);
+        ctx->early_mmio.device_blocks = (uint32_t)blocks;
     }
     ctx->early_mmio.reserved = 0u;
     ctx->flags |= BOOT_CONTEXT_HAS_EARLY_MMIO |

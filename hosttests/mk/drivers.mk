@@ -910,7 +910,7 @@ AARCH64_TOPO_CFLAGS := $(HOST_CFLAGS) -Wno-unused-function -DOS01_HOST_PERCPU_T_
 	-U__x86_64__ -D__aarch64__ \
 	-I$(TEST_MOCK)/intr_dispatch/aarch64 $(KERNEL_INC) $(LIBC_INC)
 
-$(TEST_BLD)/a64_topo_dtb_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_parse.c
+$(TEST_BLD)/a64_topo_dtb_parse.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_parse.c $(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
@@ -922,7 +922,7 @@ $(TEST_BLD)/a64_topo_acpi_early.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/acpi_earl
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h $(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
+$(TEST_BLD)/a64_topo_dtb.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb.c $(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h $(TESTS_DIR)/kernel/include/arch/aarch64/gic.h $(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h $(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_TOPO_CFLAGS) -c $< -o $@
 

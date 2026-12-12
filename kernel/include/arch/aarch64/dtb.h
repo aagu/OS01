@@ -6,10 +6,11 @@
 #include <config/limits.h>
 
 #define AARCH64_MPIDR_AFFINITY_MASK UINT64_C(0x000000ff00ffffff)
-#define AARCH64_GIC_MAX_REDIST_REGIONS 4u
+#define AARCH64_GIC_MAX_REDIST_REGIONS 16u
 struct aarch64_gic_region {
     uint64_t base;
     uint64_t size;
+    bool     from_gicc;
 };
 enum psci_conduit { PSCI_CONDUIT_NONE, PSCI_CONDUIT_SMC, PSCI_CONDUIT_HVC };
 struct aarch64_topology {
@@ -36,7 +37,7 @@ struct aarch64_platform_info {
     /* GICv3 discovery: complete GICD span and every redistributor region
      * from the `arm,gic-v3` reg property (spec §3.4.3 point 1/2). */
     uint64_t gicd_size;
-    uint32_t gicr_stride;  /* bytes; 0 => driver default 0x20000 */
+    uint32_t gicr_stride;  /* bytes; 0 => driver default 0x20000 / VLPIS adaptive */
     uint32_t gicr_region_count;
     struct aarch64_gic_region gicr_region[AARCH64_GIC_MAX_REDIST_REGIONS];
     /* Optional virtio-mmio transport slots (QEMU virt: 0x0a000000 + i*0x200,
@@ -75,6 +76,7 @@ uint32_t dtb_gicr_stride(void);
 uint32_t dtb_gicr_region_count(void);
 uint64_t dtb_gicr_region_base(uint32_t index);
 uint64_t dtb_gicr_region_size(uint32_t index);
+bool dtb_gicr_region_from_gicc(uint32_t index);
 uint8_t dtb_gic_version(void);
 uint64_t dtb_pl011_base(void);
 uint32_t dtb_pl011_spi(void);

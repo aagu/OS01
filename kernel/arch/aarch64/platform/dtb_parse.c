@@ -312,6 +312,7 @@ static int finish_node(struct parse_state *s, const struct node *n, uint32_t dep
                 return -4;
             regions_out[i].base = base;
             regions_out[i].size = size;
+            regions_out[i].from_gicc = false;
         }
         s->gic = true;
         s->gic_irq_phandle = node_irq_domain_phandle(n);

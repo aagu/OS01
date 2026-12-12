@@ -495,6 +495,46 @@ static void finish_v2m_node(const struct pcie_fdt_view *fdt,
                                 : 0U;
 }
 
+static void finish_its_node(const struct pcie_fdt_view *fdt,
+                            const struct pcie_fdt_node *n,
+                            uint32_t depth, const struct pcie_bus_frame *stack,
+                            struct aarch64_pcie_topology *out)
+{
+    const uint8_t *b = fdt->b;
+    if (!pcie_node_enabled(b, n) || out->its_count >= AARCH64_GIC_MAX_ITS) {
+        return;
+    }
+    uint32_t pac = n->parent_address_cells;
+    uint32_t psc = n->parent_size_cells;
+    if ((pac != 1U && pac != 2U) || (psc != 1U && psc != 2U)) {
+        return;
+    }
+    uint32_t reg_stride = (pac + psc) * 4U;
+    if (!n->reg.off || n->reg.len < reg_stride || (n->reg.len % reg_stride) != 0U) {
+        log_warn("pcie-dtb: its missing or malformed reg\n");
+        return;
+    }
+    const uint8_t *rp = b + n->reg.off;
+    uint64_t base = aarch64_fdt_decode_cells(rp, pac);
+    uint64_t rsize = aarch64_fdt_decode_cells(rp + pac * 4U, psc);
+    if (rsize < 0x20000ULL || base > UINT64_MAX - rsize) {
+        log_warn("pcie-dtb: its invalid reg size=%lx\n", (unsigned long)rsize);
+        return;
+    }
+    if (!pcie_to_cpu_pa(b, stack, depth, rsize, &base) || (base & 0xFFFULL) != 0ULL) {
+        log_warn("pcie-dtb: its failed to translate reg\n");
+        return;
+    }
+    struct aarch64_its_desc *dst = &out->its[out->its_count++];
+    dst->valid = true;
+    dst->phandle = (n->phandle.off && n->phandle.len == 4U)
+                       ? pcie_be32(b + n->phandle.off)
+                       : 0U;
+    dst->its_id = 0U;
+    dst->reg_cpu_base = base;
+    dst->reg_size = rsize;
+}
+
 static void finish_pcie_node(const struct pcie_fdt_view *fdt,
                              const struct pcie_fdt_node *n,
                              uint32_t depth, const struct pcie_bus_frame *stack,
@@ -503,6 +543,10 @@ static void finish_pcie_node(const struct pcie_fdt_view *fdt,
     const uint8_t *b = fdt->b;
     if (pcie_prop_contains(b, n->compatible, "arm,gic-v2m-frame")) {
         finish_v2m_node(fdt, n, depth, stack, out);
+        return;
+    }
+    if (pcie_prop_contains(b, n->compatible, "arm,gic-v3-its")) {
+        finish_its_node(fdt, n, depth, stack, out);
         return;
     }
     if (!pcie_prop_contains(b, n->compatible, "pci-host-ecam-generic")) {
@@ -620,7 +664,21 @@ static void finish_pcie_node(const struct pcie_fdt_view *fdt,
     desc->reg_cpu_base = reg_cpu_base;
     desc->reg_size = reg_size;
     if (n->msi_map.off && n->msi_map.len >= 16U && (n->msi_map.len % 16U) == 0U) {
-        desc->msi_phandle = pcie_be32(b + n->msi_map.off + 4U);
+        uint32_t nmaps = n->msi_map.len / 16U;
+        if (nmaps > AARCH64_PCIE_MAX_MSI_MAPS) {
+            nmaps = AARCH64_PCIE_MAX_MSI_MAPS;
+        }
+        for (uint32_t mi = 0U; mi < nmaps; ++mi) {
+            const uint8_t *mp = b + n->msi_map.off + mi * 16U;
+            struct aarch64_pcie_msi_map *dst = &desc->msi_maps[desc->msi_map_count++];
+            dst->rid_base    = pcie_be32(mp + 0U);
+            dst->msi_phandle = pcie_be32(mp + 4U);
+            dst->out_base    = pcie_be32(mp + 8U);
+            dst->length      = pcie_be32(mp + 12U);
+            dst->is_iort     = false;
+            dst->single_map  = false;
+        }
+        desc->msi_phandle = desc->msi_maps[0].msi_phandle;
     } else if (n->msi_parent.off && n->msi_parent.len >= 4U) {
         desc->msi_phandle = pcie_be32(b + n->msi_parent.off);
     }

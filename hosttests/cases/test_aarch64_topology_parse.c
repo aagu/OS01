@@ -494,7 +494,7 @@ static void test_acpi_platform_entry_and_gate(void)
     assert_eq(UINT64_C(0x080a0000), dtb_gicr_base());
     assert_eq(3u, dtb_gic_version());
     assert_eq(1u, dtb_gicr_region_count());
-    assert_eq(0x20000u, dtb_gicr_stride());
+    assert_eq(0u, dtb_gicr_stride()); /* 0 => VLPIS adaptive stride */
     assert_eq(UINT64_C(0x1000000), dtb_gicr_region_size(0));
     assert_eq(UINT64_C(0x09000000), dtb_pl011_base());
     free(packed);
@@ -1032,6 +1032,261 @@ static void test_dtb_bcm2835_mbox_parse(void)
     free(blob);
 }
 
+
+static void fix_acpi_csum(uint8_t *buf, uint32_t len)
+{
+    uint8_t sum = 0u;
+    buf[9] = 0u;
+    for (uint32_t i = 0u; i < len; ++i)
+        sum = (uint8_t)(sum + buf[i]);
+    buf[9] = (uint8_t)(0u - sum);
+}
+
+static void test_acpi_madt_0x0b_0x0e_priority_and_merge(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[4] = { 0, 1, 2, 3 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 4);
+
+    /* Rebuild MADT: GICD, then 0x0B with gicr_base != 0 BEFORE 0x0E */
+    memset(fx->madt, 0, sizeof(fx->madt));
+    memcpy(fx->madt, "APIC", 4);
+    uint32_t off = 44u;
+    fx->madt[off] = 0x0Cu; fx->madt[off + 1] = 24u;
+    wr64(fx->madt + off + 8u, UINT64_C(0x08000000));
+    fx->madt[off + 20u] = 3u;
+    off += 24u;
+    for (uint32_t i = 0; i < 2; i++) {
+        fx->madt[off] = 0x0Bu; fx->madt[off + 1] = 80u;
+        wr32(fx->madt + off + 12u, 1u);
+        wr64(fx->madt + off + 60u, UINT64_C(0x09000000) + i * UINT64_C(0x20000));
+        wr64(fx->madt + off + 68u, mpidrs[i]);
+        off += 80u;
+    }
+    fx->madt[off] = 0x0Eu; fx->madt[off + 1] = 16u;
+    wr64(fx->madt + off + 4u, UINT64_C(0x080a0000));
+    wr32(fx->madt + off + 12u, 0x00400000u);
+    off += 16u;
+    wr32(fx->madt + 4, off);
+
+    struct aarch64_acpi_info info;
+    uint64_t out_mpidrs[4];
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 4u));
+    assert_eq(1u, info.gicr_region_count);
+    assert_eq(UINT64_C(0x080a0000), info.gicr_region[0].base);
+    assert_eq(UINT64_C(0x00400000), info.gicr_region[0].size);
+    assert_false(info.gicr_region[0].from_gicc);
+
+    /* Now 0x0B-only (no 0x0E): out-of-order contiguous 0x20000 + isolated frame */
+    memset(fx->madt, 0, sizeof(fx->madt));
+    memcpy(fx->madt, "APIC", 4);
+    off = 44u;
+    fx->madt[off] = 0x0Cu; fx->madt[off + 1] = 24u;
+    wr64(fx->madt + off + 8u, UINT64_C(0x08000000));
+    fx->madt[off + 20u] = 3u;
+    off += 24u;
+    const uint64_t bases[4] = {
+        UINT64_C(0x080c0000), /* 2nd in contiguous pair */
+        UINT64_C(0x09100000), /* isolated */
+        UINT64_C(0x080a0000), /* 1st in contiguous pair */
+        UINT64_C(0x080e0000), /* 3rd in contiguous run */
+    };
+    for (uint32_t i = 0; i < 4; i++) {
+        fx->madt[off] = 0x0Bu; fx->madt[off + 1] = 80u;
+        wr32(fx->madt + off + 12u, 1u);
+        wr64(fx->madt + off + 60u, bases[i]);
+        wr64(fx->madt + off + 68u, mpidrs[i]);
+        off += 80u;
+    }
+    wr32(fx->madt + 4, off);
+
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 4u));
+    assert_eq(2u, info.gicr_region_count);
+    assert_eq(UINT64_C(0x080a0000), info.gicr_region[0].base);
+    assert_eq(UINT64_C(0x00060000), info.gicr_region[0].size);
+    assert_false(info.gicr_region[0].from_gicc);
+    assert_eq(UINT64_C(0x09100000), info.gicr_region[1].base);
+    assert_eq(UINT64_C(0x00020000), info.gicr_region[1].size);
+    assert_true(info.gicr_region[1].from_gicc);
+
+    /* Verify dtb_init() propagates from_gicc via dtb_gicr_region_from_gicc() */
+    struct boot_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.magic = BOOT_CONTEXT_MAGIC;
+    ctx.version = BOOT_CONTEXT_VERSION;
+    ctx.size = sizeof(ctx);
+    ctx.flags = BOOT_CONTEXT_HAS_ACPI;
+    ctx.firmware.acpi_rsdp = rsdp;
+    host_test_mpidr_el1 = 0;
+    dtb_init(&ctx);
+    assert_eq(2u, dtb_gicr_region_count());
+    assert_eq(0u, dtb_gicr_stride());
+    assert_false(dtb_gicr_region_from_gicc(0u));
+    assert_true(dtb_gicr_region_from_gicc(1u));
+
+    free(fx);
+}
+
+static void test_acpi_madt_its_and_iort_pack_and_overflow(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0, 1 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2);
+
+    /* Append 2 MADT Type 0x0F ITS entries */
+    uint32_t madt_off = 44u + 24u + 16u + 2u * 80u;
+    fx->madt[madt_off] = 0x0Fu; fx->madt[madt_off + 1] = 20u;
+    wr32(fx->madt + madt_off + 4u, 7u);
+    wr64(fx->madt + madt_off + 8u, UINT64_C(0x08080000));
+    madt_off += 20u;
+    fx->madt[madt_off] = 0x0Fu; fx->madt[madt_off + 1] = 20u;
+    wr32(fx->madt + madt_off + 4u, 9u);
+    wr64(fx->madt + madt_off + 8u, UINT64_C(0x08090000));
+    madt_off += 20u;
+    wr32(fx->madt + 4, madt_off);
+
+    /* MCFG with segment 0 */
+    memcpy(fx->mcfg[0], "MCFG", 4);
+    wr32(fx->mcfg[0] + 4, 60u);
+    wr64(fx->mcfg[0] + 44u, UINT64_C(0x4010000000));
+    wr16(fx->mcfg[0] + 52u, 0u);
+    fx->mcfg[0][54] = 0u;
+    fx->mcfg[0][55] = 0xFFu;
+
+    /* Build IORT:
+     * Node 0 @ 48: Type 0 (ITS Group, len 24, its_id=7)
+     * Node 1 @ 72: Type 4 (SMMUv3, len 20)
+     * Node 2 @ 92: Type 2 (Root Complex, segment 0, 4 ID maps):
+     *   map0: input=0x100, id_count=0 (single dev), out=0x200, ref=48 (ITS 7), flags=0
+     *   map1: input=0x0, id_count=0xFFFF, out=0x1000, ref=48 (ITS 7), flags=1 (Single Mapping)
+     *   map2: input=0x200, id_count=0x10, out=0x300, ref=72 (SMMU -> skipped)
+     *   map3: valid ref=48
+     * Node 3 @ 204: Type 2 (Root Complex, malicious id_map_count=0x20000000 -> overflow rejected)
+     */
+    uint8_t iort[512];
+    memset(iort, 0, sizeof(iort));
+    memcpy(iort, "IORT", 4);
+    wr32(iort + 36u, 4u);  /* node_count */
+    wr32(iort + 40u, 48u); /* node_offset */
+
+    /* Node 0: Type 0 ITS Group at 48, len 24 */
+    iort[48] = 0u; wr16(iort + 49, 24u);
+    wr32(iort + 48 + 16, 1u); /* its_count */
+    wr32(iort + 48 + 20, 7u); /* its_id */
+
+    /* Node 1: Type 4 SMMU at 72, len 20 */
+    iort[72] = 4u; wr16(iort + 73, 20u);
+
+    /* Node 2: Type 2 Root Complex at 92, len 32 + 3*20 = 92 */
+    iort[92] = 2u; wr16(iort + 93, 92u);
+    wr32(iort + 92 + 8, 3u);   /* num_id_maps */
+    wr32(iort + 92 + 12, 32u); /* id_map_off */
+    wr32(iort + 92 + 28, 0u);  /* pci_segment_number = 0 */
+    /* map 0 */
+    wr32(iort + 92 + 32 + 0, 0x100u);
+    wr32(iort + 92 + 32 + 4, 0u);      /* closed interval id_count=0 */
+    wr32(iort + 92 + 32 + 8, 0x200u);
+    wr32(iort + 92 + 32 + 12, 48u);    /* ITS Group */
+    wr32(iort + 92 + 32 + 16, 0u);
+    /* map 1 (Single Mapping) */
+    wr32(iort + 92 + 52 + 0, 0x0u);
+    wr32(iort + 92 + 52 + 4, 0xFFFFu);
+    wr32(iort + 92 + 52 + 8, 0x1000u);
+    wr32(iort + 92 + 52 + 12, 48u);
+    wr32(iort + 92 + 52 + 16, 1u);     /* flags bit 0 = Single Mapping */
+    /* map 2 (SMMU target -> skipped) */
+    wr32(iort + 92 + 72 + 0, 0x200u);
+    wr32(iort + 92 + 72 + 4, 0x10u);
+    wr32(iort + 92 + 72 + 8, 0x300u);
+    wr32(iort + 92 + 72 + 12, 72u);    /* Type 4 SMMU */
+    wr32(iort + 92 + 72 + 16, 0u);
+
+    /* Node 3: Type 2 malicious overflow at 184, len 32 */
+    iort[184] = 2u; wr16(iort + 185, 32u);
+    wr32(iort + 184 + 8, 0x10000001u); /* would overflow 32-bit * 20 */
+    wr32(iort + 184 + 12, 32u);
+    wr32(iort + 184 + 28, 1u);
+
+    uint32_t iort_len = 184u + 32u;
+    wr32(iort + 4, iort_len);
+    fix_acpi_csum(iort, iort_len);
+
+    /* Wire all 5 tables into XSDT: SPCR, MADT, GTDT, MCFG, IORT */
+    wr32(fx->xsdt + 4, 36u + 5u * 8u);
+    wr64(fx->xsdt + 36u, (uint64_t)(uintptr_t)fx->spcr);
+    wr64(fx->xsdt + 44u, (uint64_t)(uintptr_t)fx->madt);
+    wr64(fx->xsdt + 52u, (uint64_t)(uintptr_t)fx->gtdt);
+    wr64(fx->xsdt + 60u, (uint64_t)(uintptr_t)fx->mcfg[0]);
+    wr64(fx->xsdt + 68u, (uint64_t)(uintptr_t)iort);
+
+    /* Pack all 5 tables through UEFI acpi_early.c and re-parse from packed copy */
+    uint32_t total_bytes = 0u, pages = 0u;
+    struct aarch64_acpi_info info;
+    assert_eq(0, aarch64_acpi_measure_handoff(rsdp, &total_bytes, &pages, &info));
+    assert_true(pages >= 1u);
+    uint8_t *packed = calloc(pages, 4096u);
+    assert_not_null(packed);
+    assert_eq(0, aarch64_acpi_pack_handoff(rsdp, packed, pages * 4096u,
+                                           (uint64_t)(uintptr_t)packed, &info));
+
+    uint64_t out_mpidrs[2];
+    assert_eq(0, aarch64_acpi_parse((uint64_t)(uintptr_t)packed, 0u, &info, out_mpidrs, 2u));
+    assert_eq(2u, info.its_count);
+    assert_eq(7u, info.its[0].its_id);
+    assert_eq(UINT64_C(0x08080000), info.its[0].base_addr);
+    assert_eq(UINT64_C(0x20000), info.its[0].size);
+    assert_eq(9u, info.its[1].its_id);
+    assert_eq(UINT64_C(0x08090000), info.its[1].base_addr);
+
+    assert_eq(2u, info.iort_map_count);
+    assert_eq(0u, info.iort_maps[0].segment);
+    assert_eq(0x100u, info.iort_maps[0].input_base);
+    assert_eq(0u, info.iort_maps[0].id_count);
+    assert_eq(0x200u, info.iort_maps[0].output_base);
+    assert_eq(7u, info.iort_maps[0].its_id);
+    assert_false(info.iort_maps[0].single_map);
+
+    assert_eq(0u, info.iort_maps[1].segment);
+    assert_eq(0x1000u, info.iort_maps[1].output_base);
+    assert_true(info.iort_maps[1].single_map);
+
+    /* Verify dtb_init() imports ITS + IORT into s_pcie_topology, and
+     * switching to a clean ACPI without ITS zeroes old s_pcie_topology. */
+    struct boot_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.magic = BOOT_CONTEXT_MAGIC;
+    ctx.version = BOOT_CONTEXT_VERSION;
+    ctx.size = sizeof(ctx);
+    ctx.flags = BOOT_CONTEXT_HAS_ACPI;
+    ctx.firmware.acpi_rsdp = (uint64_t)(uintptr_t)packed;
+    host_test_mpidr_el1 = 0;
+    dtb_init(&ctx);
+
+    const struct aarch64_pcie_topology *topo = aarch64_pcie_topology_get();
+    assert_eq(2u, topo->its_count);
+    assert_true(topo->its[0].valid);
+    assert_eq(7u, topo->its[0].its_id);
+    assert_eq(UINT64_C(0x08080000), topo->its[0].reg_cpu_base);
+    assert_eq(1u, topo->root_count);
+    assert_eq(2u, topo->roots[0].msi_map_count);
+    assert_true(topo->roots[0].msi_maps[0].is_iort);
+    assert_false(topo->roots[0].msi_maps[0].single_map);
+    assert_true(topo->roots[0].msi_maps[1].single_map);
+
+    /* Re-init with ACPI lacking ITS/IORT -> must completely zero s_pcie_topology */
+    uint64_t rsdp2 = build_acpi_fixture(fx, mpidrs, 2);
+    ctx.firmware.acpi_rsdp = rsdp2;
+    dtb_init(&ctx);
+    assert_eq(0u, topo->its_count);
+    assert_eq(0u, topo->root_count);
+    assert_eq(0u, topo->roots[0].msi_map_count);
+
+    free(packed);
+    free(fx);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
@@ -1044,6 +1299,8 @@ int main(void)
     test_acpi_handoff_pack_mcfg_roundtrip();
     test_acpi_platform_pcie_topology_handoff();
     test_dtb_bcm2835_mbox_parse();
+    test_acpi_madt_0x0b_0x0e_priority_and_merge();
+    test_acpi_madt_its_and_iort_pack_and_overflow();
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_aarch64_topology_parse",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

@@ -77,6 +77,11 @@ uint64_t dtb_gicr_region_size(uint32_t index)
     return index < platform.gicr_region_count
         ? platform.gicr_region[index].size : 0u;
 }
+bool dtb_gicr_region_from_gicc(uint32_t index)
+{
+    return index < platform.gicr_region_count
+        ? platform.gicr_region[index].from_gicc : false;
+}
 uint8_t dtb_gic_version(void) { return platform.gic_version; }
 uint64_t dtb_pl011_base(void) { return platform.pl011_base; }
 uint32_t dtb_pl011_spi(void) { return platform.pl011_spi; }
@@ -312,24 +317,25 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     platform.gicc_base = acpi->gicc_base;
     platform.gicr_base = acpi->gicr_base;
     platform.gic_version = acpi->gic_version;
-    platform.gicr_stride = 0x20000u;
+    platform.gicr_stride = 0u; /* 0 => adaptive 128 KiB / 256 KiB (VLPIS) */
     uint32_t nr_regions = acpi->gicr_region_count;
     if (nr_regions == 0u && acpi->gicr_base != 0u) {
-        /* GICC-only redistributor descriptor: one region covering the
-         * admitted CPUs at the architectural stride. */
+        /* GICC-only single-frame redistributor descriptor fallback. */
         platform.gicr_region[0].base = acpi->gicr_base;
-        platform.gicr_region[0].size =
-            (uint64_t)acpi->cpu_count * 0x20000u;
+        platform.gicr_region[0].size = UINT64_C(0x20000);
+        platform.gicr_region[0].from_gicc = true;
         nr_regions = 1u;
-    }
-    if (nr_regions > AARCH64_GIC_MAX_REDIST_REGIONS)
-        nr_regions = AARCH64_GIC_MAX_REDIST_REGIONS;
-    for (uint32_t i = 0; i < nr_regions; i++) {
-        platform.gicr_region[i].base = acpi->gicr_region[i].base;
-        platform.gicr_region[i].size = acpi->gicr_region[i].size;
-        if (platform.gicr_region[i].size == 0u)
-            platform.gicr_region[i].size =
-                (uint64_t)acpi->cpu_count * 0x20000u;
+    } else {
+        if (nr_regions > AARCH64_GIC_MAX_REDIST_REGIONS)
+            nr_regions = AARCH64_GIC_MAX_REDIST_REGIONS;
+        for (uint32_t i = 0; i < nr_regions; i++) {
+            platform.gicr_region[i].base = acpi->gicr_region[i].base;
+            platform.gicr_region[i].size = acpi->gicr_region[i].size;
+            platform.gicr_region[i].from_gicc = acpi->gicr_region[i].from_gicc;
+            if (platform.gicr_region[i].size == 0u)
+                platform.gicr_region[i].size =
+                    (uint64_t)acpi->cpu_count * 0x20000u;
+        }
     }
     platform.gicr_region_count = nr_regions;
     platform.pl011_base = acpi->spcr_base;
@@ -367,6 +373,20 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
         s_qcom_tsens_desc.srot_size   = QCOM_SC8280XP_TSENS_MMIO_SIZE;
         s_qcom_tsens_desc.sensor_mask = QCOM_SC8280XP_TSENS0_CPU_MASK;
     }
+
+    /* Import ACPI MADT Type 0x0F ITS descriptors into PCIe topology. */
+    uint32_t its_n = acpi->its_count;
+    if (its_n > AARCH64_GIC_MAX_ITS)
+        its_n = AARCH64_GIC_MAX_ITS;
+    for (uint32_t i = 0u; i < its_n; ++i) {
+        s_pcie_topology.its[i].valid = true;
+        s_pcie_topology.its[i].phandle = 0u;
+        s_pcie_topology.its[i].its_id = acpi->its[i].its_id;
+        s_pcie_topology.its[i].reg_cpu_base = acpi->its[i].base_addr;
+        s_pcie_topology.its[i].reg_size = acpi->its[i].size
+            ? acpi->its[i].size : UINT64_C(0x20000);
+    }
+    s_pcie_topology.its_count = its_n;
 
     const struct boot_pci_allowlist_info *allowlist = NULL;
     const void *ext_base = ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0u)
@@ -409,6 +429,25 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
         if (truncated)
             kputs("[acpi] warn: MCFG entries truncated to max roots\n");
         s_pcie_topology.root_count = out_count;
+        /* Attach ACPI IORT RID -> ITS DeviceID mappings per PCI segment. */
+        for (uint32_t r = 0u; r < out_count; ++r) {
+            struct aarch64_pcie_root_desc *root = &s_pcie_topology.roots[r];
+            for (uint32_t m = 0u; m < acpi->iort_map_count; ++m) {
+                const struct aarch64_acpi_iort_map *im = &acpi->iort_maps[m];
+                if (im->segment != (uint32_t)root->domain)
+                    continue;
+                if (root->msi_map_count >= AARCH64_PCIE_MAX_MSI_MAPS)
+                    break;
+                struct aarch64_pcie_msi_map *dst =
+                    &root->msi_maps[root->msi_map_count++];
+                dst->rid_base    = im->input_base;
+                dst->msi_phandle = im->its_id;
+                dst->out_base    = im->output_base;
+                dst->length      = im->id_count;
+                dst->is_iort     = true;
+                dst->single_map  = im->single_map;
+            }
+        }
         acpi_populate_pcie_ranges(handoff, ext_base);
     }
 
