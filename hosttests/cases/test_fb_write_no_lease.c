@@ -194,9 +194,48 @@ TEST_FUNC(test_aarch64_fb_copy_bounds)
     assert_sentinels(dst, 0, 9);
     assert_sentinels(dst, 16, sizeof(dst_words));
 
-    /* 3. A zero-length copy writes nothing at all. */
+    /* 3. A 4-byte aligned (not 8-byte aligned) copy of 12 bytes. */
+    memset(dst, COPY_SENTINEL, sizeof(dst_words));
+    fb_copy_rgb32(dst + 12, src + 4, 12);
+    assert_mem_eq(src + 4, dst + 12, 12);
+    assert_sentinels(dst, 0, 12);
+    assert_sentinels(dst, 24, sizeof(dst_words));
+
+    /* 4. A multi-qword 8-byte aligned copy of 24 bytes. */
+    memset(dst, COPY_SENTINEL, sizeof(dst_words));
+    fb_copy_rgb32(dst + 8, src, 24);
+    assert_mem_eq(src, dst + 8, 24);
+    assert_sentinels(dst, 0, 8);
+    assert_sentinels(dst, 32, sizeof(dst_words));
+
+    /* 5. A zero-length copy writes nothing at all. */
     memset(dst, COPY_SENTINEL, sizeof(dst_words));
     fb_copy_rgb32(dst + 8, src, 0);
+    assert_sentinels(dst, 0, sizeof(dst_words));
+
+    /* 6. fb_zero_rgb32: 8-byte aligned, 4-byte aligned, unaligned, and 0-byte. */
+    static const uint8_t zeros[24] = {0};
+
+    memset(dst, COPY_SENTINEL, sizeof(dst_words));
+    fb_zero_rgb32(dst + 8, 24);
+    assert_mem_eq(zeros, dst + 8, 24);
+    assert_sentinels(dst, 0, 8);
+    assert_sentinels(dst, 32, sizeof(dst_words));
+
+    memset(dst, COPY_SENTINEL, sizeof(dst_words));
+    fb_zero_rgb32(dst + 12, 12);
+    assert_mem_eq(zeros, dst + 12, 12);
+    assert_sentinels(dst, 0, 12);
+    assert_sentinels(dst, 24, sizeof(dst_words));
+
+    memset(dst, COPY_SENTINEL, sizeof(dst_words));
+    fb_zero_rgb32(dst + 9, 7);
+    assert_mem_eq(zeros, dst + 9, 7);
+    assert_sentinels(dst, 0, 9);
+    assert_sentinels(dst, 16, sizeof(dst_words));
+
+    memset(dst, COPY_SENTINEL, sizeof(dst_words));
+    fb_zero_rgb32(dst + 8, 0);
     assert_sentinels(dst, 0, sizeof(dst_words));
 }
 

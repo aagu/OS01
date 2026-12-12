@@ -2,10 +2,7 @@
 // the arch-neutral framebuffer copy facade.
 //
 // The copy is selected by architecture and every kernel links exactly
-// one strong fb_copy_rgb32(): x86_64 uses the wide 32-bit sequential
-// store, which is ~58x faster on real hardware when a full frame is
-// written; aarch64 (kernel/arch/aarch64/driver/fb_copy.c) keeps the
-// plain byte copy.
+// one strong fb_copy_rgb32() and fb_zero_rgb32().
 //
 // The implementation lives in the x86 tree so the arch-neutral sources —
 // kernel/driver/fb.c and kernel/core/printk.c — never have to name an
@@ -17,4 +14,9 @@
 void fb_copy_rgb32(void *dst, const void *src, size_t bytes)
 {
     x86_fb_copy_rgb32(dst, src, bytes);
+}
+
+void fb_zero_rgb32(void *dst, size_t bytes)
+{
+    x86_fb_zero_rgb32(dst, bytes);
 }

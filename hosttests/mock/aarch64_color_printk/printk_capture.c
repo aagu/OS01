@@ -91,3 +91,8 @@ void fb_copy_rgb32(void *dst, const void *src, size_t bytes)
 {
     memcpy(dst, src, bytes);
 }
+
+void fb_zero_rgb32(void *dst, size_t bytes)
+{
+    memset(dst, 0, bytes);
+}

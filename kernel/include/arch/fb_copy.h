@@ -5,14 +5,11 @@
 // facade and the VISIBLE-row geometry helpers.
 //
 // The implementation is selected by ARCHITECTURE: every kernel links
-// exactly ONE strong fb_copy_rgb32(), so a missing implementation is a
-// link error instead of a silent weak default.
+// exactly ONE strong fb_copy_rgb32() and fb_zero_rgb32(), so a missing
+// implementation is a link error instead of a silent weak default.
 //
-//   kernel/arch/x86_64/driver/fb_copy.c    wide 32-bit sequential store
-//   kernel/arch/aarch64/driver/fb_copy.c   plain byte copy
-//
-// The x86 implementation is the wide 32-bit sequential store; aarch64
-// keeps the conservative byte copy.
+//   kernel/arch/x86_64/driver/fb_copy.c    wide 64/32-bit sequential store
+//   kernel/arch/aarch64/driver/fb_copy.c   wide 64/32-bit sequential store
 //
 // The geometry helpers are pure address arithmetic: they compute WHERE
 // a visible pixel row lives in a framebuffer whose real byte pitch may
@@ -45,6 +42,14 @@
  * own row moves, where the source and destination rows are disjoint.
  */
 void fb_copy_rgb32(void *dst, const void *src, size_t bytes);
+
+/* ── fb_zero_rgb32 — the framebuffer zero-fill primitive ───────
+ *
+ * Zero `bytes` of RGB32 pixel data at `dst` using wide sequential
+ * stores (64-bit when 8-byte aligned, 32-bit when 4-byte aligned,
+ * byte fallback otherwise).
+ */
+void fb_zero_rgb32(void *dst, size_t bytes);
 
 /* ── Geometry helpers ─────────────────────────────────────────── */
 
@@ -101,6 +106,30 @@ static inline bool fb_copy_rows(const printk_fb_view_t *v, const uint8_t *src,
         fb_copy_rgb32(v->fb + off,
                       src + (uint64_t)y * (uint64_t)row_bytes,
                       row_bytes);
+    }
+    return true;
+}
+
+/* Clear all VISIBLE pixel rows of the framebuffer to zero, honouring
+ * the real byte pitch and never touching row padding.
+ */
+static inline bool fb_clear_rows(const printk_fb_view_t *v)
+{
+    if (!fb_view_ok(v))
+        return false;
+
+    uint32_t row_bytes = v->width * 4u;
+
+    for (uint32_t y = 0; y < v->height; y++) {
+        uint64_t off;
+        if (!fb_row_offset(v, y, &off))
+            return false;
+    }
+
+    for (uint32_t y = 0; y < v->height; y++) {
+        uint64_t off;
+        (void)fb_row_offset(v, y, &off);
+        fb_zero_rgb32(v->fb + off, row_bytes);
     }
     return true;
 }
@@ -170,7 +199,7 @@ static inline bool fb_scroll_rows(const printk_fb_view_t *v, uint32_t shift)
     for (uint32_t y = v->height - shift; y < v->height; y++) {
         uint64_t off;
         (void)fb_row_offset(v, y, &off);
-        memset(v->fb + off, 0, row_bytes);
+        fb_zero_rgb32(v->fb + off, row_bytes);
     }
     return true;
 }

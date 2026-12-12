@@ -1237,6 +1237,58 @@ static void test_fb_scroll_geometry(void)
     static const uint32_t expected[] = { 3, 4, 5, 6, 0, 0 };
     fb_scroll_packed((uint8_t *)shadow, 2 * sizeof(uint32_t), 3, 1);
     CHECK_EQ(0, memcmp(shadow, expected, sizeof(expected)));
+
+    /* fb_clear_rows clears visible pixels while preserving row padding,
+     * and refuses a short mapping without modifying any byte. */
+    scroll_fill_pattern();
+    CHECK_TRUE(fb_clear_rows(&view));
+    for (uint32_t y = 0; y < SCROLL_ROWS; y++) {
+        for (uint32_t x = 0; x < SCROLL_WIDTH; x++)
+            CHECK_EQ(0u, scroll_pixel(x, y));
+        for (int i = 0; i < SCROLL_PAD; i++)
+            CHECK_EQ(0xEEu, g_scroll_fb[y * SCROLL_STRIDE + SCROLL_WIDTH * 4 + i]);
+    }
+    memcpy(g_scroll_fb, pristine, sizeof(g_scroll_fb));
+    CHECK_TRUE(!fb_clear_rows(&short_view));
+    CHECK_EQ(0, memcmp(pristine, g_scroll_fb, sizeof(pristine)));
+
+    /* x86_64 wide copy/zero alignment tiers (8B, 4B, unaligned, 0B). */
+    static uint64_t wide_src[4] __attribute__((aligned(16)));
+    static uint64_t wide_dst[6] __attribute__((aligned(16)));
+    uint8_t *ws = (uint8_t *)wide_src;
+    uint8_t *wd = (uint8_t *)wide_dst;
+    for (size_t i = 0; i < sizeof(wide_src); i++)
+        ws[i] = (uint8_t)(0x40 + i);
+
+    memset(wd, 0xCC, sizeof(wide_dst));
+    fb_copy_rgb32(wd + 8, ws, 24);
+    CHECK_EQ(0, memcmp(wd + 8, ws, 24));
+    CHECK_EQ(0xCCu, wd[7]);
+    CHECK_EQ(0xCCu, wd[32]);
+
+    memset(wd, 0xCC, sizeof(wide_dst));
+    fb_copy_rgb32(wd + 12, ws + 4, 12);
+    CHECK_EQ(0, memcmp(wd + 12, ws + 4, 12));
+    CHECK_EQ(0xCCu, wd[11]);
+    CHECK_EQ(0xCCu, wd[24]);
+
+    memset(wd, 0xCC, sizeof(wide_dst));
+    fb_zero_rgb32(wd + 8, 24);
+    for (size_t i = 8; i < 32; i++) CHECK_EQ(0u, wd[i]);
+    CHECK_EQ(0xCCu, wd[7]);
+    CHECK_EQ(0xCCu, wd[32]);
+
+    memset(wd, 0xCC, sizeof(wide_dst));
+    fb_zero_rgb32(wd + 12, 12);
+    for (size_t i = 12; i < 24; i++) CHECK_EQ(0u, wd[i]);
+    CHECK_EQ(0xCCu, wd[11]);
+    CHECK_EQ(0xCCu, wd[24]);
+
+    memset(wd, 0xCC, sizeof(wide_dst));
+    fb_zero_rgb32(wd + 9, 7);
+    for (size_t i = 9; i < 16; i++) CHECK_EQ(0u, wd[i]);
+    CHECK_EQ(0xCCu, wd[8]);
+    CHECK_EQ(0xCCu, wd[16]);
 }
 
 int main(void)
