@@ -799,6 +799,11 @@ static void q8b_diag_put_hex_bytes(const uint8_t *buf, size_t len)
 
 static bool q8b_diag_dp_has_sd_node(const uint8_t *dp, size_t len)
 {
+    static const uint8_t qcom_sdcc2_venhw[20] = {
+        0x01u, 0x04u, 0x14u, 0x00u,
+        0x41u, 0x1du, 0x53u, 0xd1u, 0x80u, 0x3fu, 0x91u, 0x40u,
+        0x8du, 0x0au, 0x54u, 0x1fu, 0x59u, 0x23u, 0x6du, 0x66u
+    };
     size_t off = 0u;
     while (off + 4u <= len) {
         uint8_t type = dp[off];
@@ -809,6 +814,9 @@ static bool q8b_diag_dp_has_sd_node(const uint8_t *dp, size_t len)
         if (type == 0x7fu && sub == 0xffu)
             break;
         if (type == 0x03u && sub == 0x1au && nlen == 5u)
+            return true;
+        if (nlen == sizeof(qcom_sdcc2_venhw) &&
+            memcmp(dp + off, qcom_sdcc2_venhw, sizeof(qcom_sdcc2_venhw)) == 0)
             return true;
         off += nlen;
     }
@@ -842,13 +850,21 @@ static void q8b_sdhci_diag_dump(const struct q8b_sdhci_profile *prof,
             q8b_efi_block_io_protocol_t *bio = NULL;
             efi_device_path_t *dp = NULL;
             if (EFI_ERROR(BS->HandleProtocol(handles[i], (efi_guid_t *)&block_io_guid, (void **)&bio)) ||
-                !bio || !bio->media || !bio->media->media_present || bio->media->logical_partition)
+                !bio || !bio->media || !bio->media->media_present)
                 continue;
             if (EFI_ERROR(BS->HandleProtocol(handles[i], &dp_guid, (void **)&dp)) || !dp)
                 continue;
             size_t dplen = os01_bounded_devpath_size((const uint8_t *)dp, 4096u);
             if (dplen == 0u)
                 continue;
+            if (bio->media->logical_partition) {
+                if (q8b_diag_dp_has_sd_node((const uint8_t *)dp, dplen)) {
+                    uefi_puts("UEFI-Q8B-SDHCI-DIAG: part_bio_dp=");
+                    q8b_diag_put_hex_bytes((const uint8_t *)dp, dplen);
+                    uefi_puts("\r\n");
+                }
+                continue;
+            }
             uefi_puts("UEFI-Q8B-SDHCI-DIAG: raw_bio_dp=");
             q8b_diag_put_hex_bytes((const uint8_t *)dp, dplen);
             uefi_puts("\r\n");

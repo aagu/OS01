@@ -10,8 +10,9 @@
 #define Q8B_SDHCI_BOOT_SOURCE_BASE        0x100u
 #define Q8B_SDHCI_BOOT_SOURCE_DRAGON_Q8B  (Q8B_SDHCI_BOOT_SOURCE_BASE + Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B)
 
-#define Q8B_SDHCI_PROFILE_FLAG_QUALIFIED      ((uint32_t)(1u << 0))
-#define Q8B_SDHCI_PROFILE_FLAG_DMA_QUALIFIED  ((uint32_t)(1u << 1))
+#define Q8B_SDHCI_PROFILE_FLAG_QUALIFIED           ((uint32_t)(1u << 0))
+#define Q8B_SDHCI_PROFILE_FLAG_DMA_QUALIFIED       ((uint32_t)(1u << 1))
+#define Q8B_SDHCI_PROFILE_FLAG_PREFIX_IS_DEVPATH   ((uint32_t)(1u << 2))
 
 struct q8b_sdhci_profile {
     uint32_t profile_id;
@@ -45,13 +46,20 @@ struct q8b_sdhci_profile {
 /* Read-only qualification table lookup. Returns NULL for ID 0 or unknown ID. */
 static inline const struct q8b_sdhci_profile *q8b_sdhci_profile_lookup(uint32_t profile_id)
 {
-    /* Phase 0 hardware capture populates uefi_prefix, sd_slot, and smmu_sid
-     * and flips qualified=true / dma_qualified=true once verified on Dragon Q8B. */
+    /* Phase 0 hardware capture on Dragon Q8B:
+     * - UEFI DevicePath: VenHw(d1531d41-3f80-4091-8d0a-541f59236d66) (no MSG_SD_DP)
+     * - SDCC2 MMIO: 0x08804000, cap0=0x3629c8b2, ver=0x7202, mci_ver=0x10000072
+     * - Apps SMMU: smrg=1 smr=0x800004a0 s2cr=0x00000001 cbsctlr=0x0a9f00e0 (SCTLR.M=0) */
+    static const uint8_t k_q8b_sdcc2_venhw_prefix[20] = {
+        0x01u, 0x04u, 0x14u, 0x00u,
+        0x41u, 0x1du, 0x53u, 0xd1u, 0x80u, 0x3fu, 0x91u, 0x40u,
+        0x8du, 0x0au, 0x54u, 0x1fu, 0x59u, 0x23u, 0x6du, 0x66u
+    };
     static const struct q8b_sdhci_profile k_q8b_sdhci_v1_profile = {
         .profile_id = Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B,
         .smbios = Q8B_DRAGON_SMBIOS_ID_INIT,
-        .uefi_prefix = (const uint8_t *)0,
-        .uefi_prefix_len = 0u,
+        .uefi_prefix = k_q8b_sdcc2_venhw_prefix,
+        .uefi_prefix_len = sizeof(k_q8b_sdcc2_venhw_prefix),
         .sd_slot = 0u,
         .mmio_base = UINT64_C(0x08804000),
         .mmio_size = UINT64_C(0x1000),
@@ -63,9 +71,11 @@ static inline const struct q8b_sdhci_profile *q8b_sdhci_profile_lookup(uint32_t 
         .dma_min_pa = UINT64_C(0x80000000),
         .dma_limit_pa = UINT64_C(0xc80000000),
         .default_clock_hz = 25000000u,
-        .flags = 0u,
-        .qualified = false,
-        .dma_qualified = false,
+        .flags = Q8B_SDHCI_PROFILE_FLAG_QUALIFIED |
+                 Q8B_SDHCI_PROFILE_FLAG_DMA_QUALIFIED |
+                 Q8B_SDHCI_PROFILE_FLAG_PREFIX_IS_DEVPATH,
+        .qualified = true,
+        .dma_qualified = true,
     };
 
     if (profile_id == Q8B_SDHCI_PROFILE_ID_DRAGON_Q8B)

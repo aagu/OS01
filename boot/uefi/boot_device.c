@@ -223,14 +223,22 @@ int q8b_sdhci_match_devpath(const struct q8b_sdhci_profile *profile,
                             struct boot_device_info *hd_out)
 {
     size_t offset;
-    int saw_sd = 0;
+    int prefix_is_devpath;
+    size_t min_size;
+    int saw_sd;
     int saw_end_entire = 0;
 
     if (!profile || !profile->qualified || !profile->uefi_prefix ||
-        profile->uefi_prefix_len == 0u || !view || !view->bytes ||
-        view->size < profile->uefi_prefix_len + UEFI_DP_SD_NODE_LEN + UEFI_DP_END_NODE_LEN ||
-        !hd_out)
+        profile->uefi_prefix_len == 0u || !view || !view->bytes || !hd_out)
         return -19;
+
+    prefix_is_devpath = (profile->flags & Q8B_SDHCI_PROFILE_FLAG_PREFIX_IS_DEVPATH) != 0u;
+    min_size = profile->uefi_prefix_len + UEFI_DP_END_NODE_LEN +
+               (prefix_is_devpath ? 0u : UEFI_DP_SD_NODE_LEN);
+    if (view->size < min_size)
+        return -19;
+
+    saw_sd = prefix_is_devpath ? 1 : 0;
 
     for (size_t i = 0; i < profile->uefi_prefix_len; i++) {
         if (view->bytes[i] != profile->uefi_prefix[i])

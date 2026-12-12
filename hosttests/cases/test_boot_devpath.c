@@ -358,6 +358,24 @@ static void test_q8b_sdhci_devpath_boot_source(void)
     assert_true(q8b_sdhci_profile_lookup(0u) == NULL);
     assert_true(q8b_sdhci_profile_lookup(99u) == NULL);
     assert_true(q8b_sdhci_profile_lookup(1u) != NULL);
+
+    /* Production Dragon Q8B VenHw prefix (no MSG_SD_DP) + GPT HD + EndEntire */
+    const struct q8b_sdhci_profile *prod = q8b_sdhci_profile_lookup(1u);
+    assert_true(prod != NULL && prod->qualified && prod->uefi_prefix != NULL);
+    assert_eq(20u, (uint32_t)prod->uefi_prefix_len);
+    memcpy(dp, prod->uefi_prefix, prod->uefi_prefix_len);
+    fill_hd_node(dp + 20, 1u, 2048u, 4096u, k_test_guid, 0x02, 0x02);
+    fill_end_entire(dp + 62);
+    view.bytes = dp;
+    view.size = 66u;
+    memset(&hd, 0, sizeof(hd));
+    assert_eq(0, q8b_sdhci_match_devpath(prod, &view, &hd));
+    assert_eq(1u, hd.partition_number);
+
+    /* Production VenHw route without GPT HD -> -22 (-EINVAL) */
+    fill_end_entire(dp + 20);
+    view.size = 24u;
+    assert_eq(-22, q8b_sdhci_match_devpath(prod, &view, &hd));
 }
 
 TEST_LIST_BEGIN
