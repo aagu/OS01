@@ -151,9 +151,8 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 
 当前仍挂起项（均不阻塞主线）：
 
-- **DUP-8 评审 deferred minor 与既有块命名冲突（2026-12-09）**（DUP-8 主任务已于 2026-12-09 闭环，本条仅留评审 deferred minor）：
-  - `virtio_blk_udm_remove()`（`kernel/driver/virtio_blk.c`）在卸载复位超时时设置 `vdev->dev.state = DEV_FAILED`，返回后会被 `device_unbind_driver()`（`kernel/device/core.c`）覆盖为 `DEV_UNBOUND`（`quarantined`/`retained_owner`/`last_error = DEVICE_UNSAFE` 与 DMA 保留正常；涉及 UDM core 卸载路径对隔离设备的状态保留契约）。
-  - `make PROFILE=aarch64-clang test-aarch64-pcie` 的 `ahci-virt` 超时既有问题（自 `2e383d42` 起 `virtio-blk` 依赖 `device-boot` 后，`ahci` 先占用 `hda`，`virtio-blk` 硬编码注册 `hda` 报 `-EEXIST`）。
+- **`make PROFILE=aarch64-clang test-aarch64-pcie` 的 `bochs-virt` 超时既有问题（2026-12-12 复核，未修）**：
+  - `qemutests/aarch64_pcie_test.py` 的 `bochs-virt` 检查在 `subsys: init thermal ... ok` 之后无输出直至 120 s 超时（同轮 `ecam-virt` / `ahci-virt` / `usb-devfs` / `no-ecam` 均 PASS；`no framebuffer in handoff` / `[logo] skipped`），待后续定位。
 
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - RPi5 实机 `rp1_irq_probe` A/B 诊断计数对比（可选）：标准镜像已完成 RPi5 实机冷启动 `PL011 console RX armed via RP1 source=25 intid=160` 与 `ash` 交互验证；如需留存 `irq` vs `poll` 字节计数对比，可再重编诊断镜像执行 `tools/tests/aarch64_rp1_irq_board.py`（详见 `testing/aarch64-rp1-irq.md`）。

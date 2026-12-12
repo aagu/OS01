@@ -5,6 +5,11 @@
 
 ## 2026-12-12
 
+- fix(udm,block): **闭环 `docs/roadmap.md` Parked 项——DUP-8 `device_unbind_driver()` 隔离状态保留与 `ahci`/`virtio-blk` 块命名冲突**：
+  - **UDM 卸载状态保留**：`device_unbind_driver()`（`kernel/device/core.c`）在驱动 `remove()` 返回后若 `dev->quarantined || dev->state == DEV_FAILED`，保留 `DEV_FAILED` 而不再覆盖为 `DEV_UNBOUND`，对齐 `virtio_blk_udm_remove()` 复位超时隔离契约。
+  - **共享磁盘命名分配**：在 `kernel/include/block/blockdev.h` 与 `kernel/block/blockdev.c` 新增 `block_alloc_disk_name(prefix, out_name, max_len)`，在 `g_registry_lock` 下扫描 `<prefix><a..z>` 避让已注册名称；`kernel/driver/ahci.c` 删除私有 `ahci_alloc_disk_name()` 改用该接口，`kernel/driver/virtio_blk.c` 去掉 `'a' + s_dev_count` 硬编码改为调用 `block_alloc_disk_name("hd", ...)`，消除 `ahci` 先占用 `hda` 时 `virtio-blk` `-EEXIST` 失败。
+  - **测试与验证**：`hosttests/cases/test_virtio_blk_udm.c` 新增 `test_remove_reset_fail_preserves_dev_failed` 与 `test_disk_name_skips_existing_hda`（`test_virtio_blk_udm.elf` 371/371 PASS）；`qemutests/aarch64_pcie_test.py` 的 `ahci-virt` 对齐为读取 `/dev/hda`（因 `ahci` 在 `device-boot` 阶段先于 `virtio-blk` 探测），`make PROFILE=aarch64-clang test-aarch64-pcie` 中 `ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam` 均 PASS（`bochs-virt` 在 `thermal` 后挂起，属既有问题）；`make test-host` 与 `make test-static` 全绿。
+
 - verify(aarch64,q8b): **Dragon Q8B 真机取证两轮——UDM `/proc/devices`、TC956x 网卡 DMA、xHCI / USB 根盘 / HID**（无代码改动；串口 `/dev/ttyUSB0` 115200 8N1 + SSH `root@192.168.2.130`）：
   - **环境**：Radxa Dragon Q8B（EEPROM `RS782-D4S32W0X31` / `V1.306`），固件 `BOOT.MXF.1.1.c1-00167-MAKENA-1`、UEFI `6.0.261015.BOOT.MXF.1.1.c1-00167-MAKENA-1`；TF 卡镜像 `/boot/KERNEL.ELF` sha256 `8b94cefbadca26de649dc9c1b5ebc456cdad55110d50d5096685f876c6f0b8af`；两次 `reboot` 抓全量启动日志。
   - **UDM `/proc/devices`**：TF 卡启动 `buses=4 devices=8 bound=3 failed=0 unbound=5 quarantined=0`、`root_diag … disk=mmca part=mmca2`；U 盘启动 `buses=4 devices=10 bound=5 failed=0 unbound=5`、`root_diag … disk=usba part=usba2`，含 `q8b-xhci-0`（platform / `q8b-xhci`，MMIO `0xa400000..0xa40ffff`）与 `xhci-hid-kbd` / `xhci-hid-mouse`（usb / `xhci-hid`，class=input）。两次冷启动快照逐字一致。

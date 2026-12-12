@@ -107,6 +107,12 @@ block_device_t *block_device_get(int index);
 // Number of currently registered block devices.
 int block_device_count(void);
 
+// Allocate the next unused "<prefix><a..z>" disk name against the live
+// block registry (e.g. prefix="hd" -> "hda", "hdb", ...).
+// Returns 0 on success, -EINVAL on bad arguments, -ENOSPC if all 26
+// suffixes are taken or max_len is too small.
+int block_alloc_disk_name(const char *prefix, char *out_name, size_t max_len);
+
 // Initialize the block subsystem.  Idempotent: calling it again is a
 // no-op and never resets the registry or drops published objects.
 void block_device_init(void);

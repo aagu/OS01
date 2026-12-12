@@ -214,6 +214,10 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
     }
     if (!desc || !desc->name || s_blkdev_count >= MAX_MOCK_BLKDEVS)
         return -EINVAL;
+    for (uint32_t i = 0; i < s_blkdev_count; i++) {
+        if (strcmp(s_blkdevs[i].name, desc->name) == 0)
+            return -EEXIST;
+    }
     block_device_t *b = &s_blkdevs[s_blkdev_count++];
     memset(b, 0, sizeof(*b));
     strncpy(b->name, desc->name, BLOCKDEV_NAME_MAX - 1);
@@ -226,6 +230,33 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
     if (out)
         *out = b;
     return 0;
+}
+
+int block_alloc_disk_name(const char *prefix, char *out_name, size_t max_len)
+{
+    if (!prefix || !out_name || max_len == 0)
+        return -EINVAL;
+    size_t plen = strlen(prefix);
+    if (plen == 0 || plen + 2 > max_len || plen + 2 > BLOCKDEV_NAME_MAX)
+        return -ENOSPC;
+    char candidate[BLOCKDEV_NAME_MAX];
+    memcpy(candidate, prefix, plen);
+    candidate[plen + 1] = '\0';
+    for (char c = 'a'; c <= 'z'; c++) {
+        candidate[plen] = c;
+        bool exists = false;
+        for (uint32_t i = 0; i < s_blkdev_count; i++) {
+            if (strcmp(s_blkdevs[i].name, candidate) == 0) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            memcpy(out_name, candidate, plen + 2);
+            return 0;
+        }
+    }
+    return -ENOSPC;
 }
 
 /* ── Mock subsys registration capture ─────────────────────────────── */
@@ -892,6 +923,63 @@ static void test_mmio_transport_ops_and_config_bounds(void)
     device_put(d1);
 }
 
+static int dummy_blk_read(block_device_t *dev, uint64_t lba, uint32_t count, void *buf)
+{
+    (void)dev; (void)lba; (void)count; (void)buf;
+    return 0;
+}
+
+static const struct block_device_ops s_dummy_blk_ops = {
+    .read = dummy_blk_read,
+};
+
+static void test_remove_reset_fail_preserves_dev_failed(void)
+{
+    reset_env();
+    s_slot_count = 1;
+    setup_slot_v2(0, 4096, true);
+    assert_eq(0, virtio_blk_init());
+
+    struct device *d0 = device_find_by_name("virtio_blk0");
+    assert_true(d0 != NULL);
+    struct virtio_device *vd0 = to_virtio_device(d0);
+    const struct virtio_transport_ops *saved_transport = vd0->transport;
+    vd0->transport = &s_stuck_transport;
+
+    uint32_t frees_before = s_pages_free_count;
+    virtio_device_unregister(vd0);
+
+    assert_true(d0->quarantined);
+    assert_eq(DEV_FAILED, d0->state);
+    assert_eq(DEVICE_UNSAFE, d0->last_error);
+    assert_true(d0->driver == NULL);
+    assert_eq(frees_before, s_pages_free_count);
+
+    vd0->transport = saved_transport;
+    d0->quarantined = false;
+    device_put(d0);
+}
+
+static void test_disk_name_skips_existing_hda(void)
+{
+    reset_env();
+    struct block_device_desc pre = {
+        .name = "hda",
+        .sector_count = 128,
+        .sector_size = 512,
+        .ops = &s_dummy_blk_ops,
+        .kind = BLOCK_DISK,
+    };
+    assert_eq(0, block_device_register(&pre, NULL));
+
+    s_slot_count = 1;
+    setup_slot_v2(0, 2048, true);
+    assert_eq(0, virtio_blk_init());
+    assert_eq(2u, s_blkdev_count);
+    assert_eq(0, strcmp(s_blkdevs[0].name, "hda"));
+    assert_eq(0, strcmp(s_blkdevs[1].name, "hdb"));
+}
+
 int main(void)
 {
     TEST_SUITE("VirtIO MMIO Block UDM Binding");
@@ -908,5 +996,7 @@ int main(void)
     test_mmio_scan_errors_and_refcount();
     test_mmio_scan_quarantine_and_unsafe();
     test_mmio_transport_ops_and_config_bounds();
+    test_remove_reset_fail_preserves_dev_failed();
+    test_disk_name_skips_existing_hda();
     TEST_RESULTS();
 }

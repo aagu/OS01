@@ -393,10 +393,7 @@ static int virtio_blk_udm_probe(struct virtio_device *vdev)
 
     static char dev_name[VIRTIO_BLK_MAX_DEVS][8];
     uint32_t idx = s_dev_count;
-    dev_name[idx][0] = 'h';
-    dev_name[idx][1] = 'd';
-    dev_name[idx][2] = (char)('a' + idx);
-    dev_name[idx][3] = '\0';
+    rc = block_alloc_disk_name("hd", dev_name[idx], sizeof(dev_name[idx]));
 
     struct block_device_desc desc = {
         .name         = dev_name[idx],
@@ -409,7 +406,9 @@ static int virtio_blk_udm_probe(struct virtio_device *vdev)
     };
 
     block_device_t *bdev = NULL;
-    rc = block_device_register(&desc, &bdev);
+    if (rc == 0) {
+        rc = block_device_register(&desc, &bdev);
+    }
     if (rc != 0) {
         log_err("virtio-blk: register %s failed (%d)\n", desc.name, rc);
         uint64_t flags = spin_lock_irqsave(&d->lock);

@@ -163,6 +163,32 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
     return 0;
 }
 
+int block_alloc_disk_name(const char *prefix, char *out_name, size_t max_len)
+{
+    if (!prefix || !out_name || max_len == 0)
+        return -EINVAL;
+
+    size_t plen = strlen(prefix);
+    if (plen == 0 || plen + 2 > max_len || plen + 2 > BLOCKDEV_NAME_MAX)
+        return -ENOSPC;
+
+    char candidate[BLOCKDEV_NAME_MAX];
+    memcpy(candidate, prefix, plen);
+    candidate[plen + 1] = '\0';
+
+    uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+    for (char c = 'a'; c <= 'z'; c++) {
+        candidate[plen] = c;
+        if (!registry_name_taken(candidate)) {
+            spin_unlock_irqrestore(&g_registry_lock, flags);
+            memcpy(out_name, candidate, plen + 2);
+            return 0;
+        }
+    }
+    spin_unlock_irqrestore(&g_registry_lock, flags);
+    return -ENOSPC;
+}
+
 // ── Boot unregistration ───────────────────────────────────────────
 
 int block_device_unregister_boot(block_device_t *dev)

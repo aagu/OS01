@@ -757,7 +757,11 @@ void device_unbind_driver(struct device *dev)
     }
     uint64_t flags = spin_lock_irqsave(&s_registry_lock);
     dev->driver = NULL;
-    dev->state = DEV_UNBOUND;
+    if (dev->quarantined || dev->state == DEV_FAILED) {
+        dev->state = DEV_FAILED;
+    } else {
+        dev->state = DEV_UNBOUND;
+    }
     spin_unlock_irqrestore(&s_registry_lock, flags);
 }
 

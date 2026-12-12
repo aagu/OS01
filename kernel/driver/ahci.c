@@ -33,7 +33,6 @@ static struct ahci_controller *g_first_controller = NULL;
 static void ahci_port_init(struct ahci_controller *ctrl, int port_num);
 static int  ahci_identify(struct ahci_controller *ctrl, int port_num, struct ahci_port *ap);
 static int  ahci_find_free_slot(HBA_PORT *port);
-static int  ahci_alloc_disk_name(char *out_name, size_t max_len);
 int         ahci_port_stop_engine(struct ahci_port *port, bool boot_phase);
 void        ahci_port_teardown_dma(struct ahci_port *port, bool boot_phase);
 
@@ -68,34 +67,6 @@ static const struct block_device_ops ahci_bdev_ops = {
     .write = ahci_bdev_write,
     .flush = ahci_bdev_flush,
 };
-
-// ── Disk naming helper ────────────────────────────────────
-static int ahci_alloc_disk_name(char *out_name, size_t max_len)
-{
-    for (char c = 'a'; c <= 'z'; c++) {
-        char candidate[BLOCKDEV_NAME_MAX];
-        candidate[0] = 'h';
-        candidate[1] = 'd';
-        candidate[2] = c;
-        candidate[3] = '\0';
-
-        bool exists = false;
-        int count = block_device_count();
-        for (int i = 0; i < count; i++) {
-            block_device_t *bdev = block_device_get(i);
-            if (bdev && strcmp(bdev->name, candidate) == 0) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
-            strncpy(out_name, candidate, max_len - 1);
-            out_name[max_len - 1] = '\0';
-            return 0;
-        }
-    }
-    return -ENOSPC;
-}
 
 // ── Stop port engine with bounded timeout ─────────────────
 int ahci_port_stop_engine(struct ahci_port *port, bool boot_phase)
@@ -434,7 +405,7 @@ static void ahci_port_init(struct ahci_controller *ctrl, int port_num)
                     ap->sector_count, ap->lba48 ? " (LBA48)" : "");
 
         char name[BLOCKDEV_NAME_MAX];
-        int nret = ahci_alloc_disk_name(name, sizeof(name));
+        int nret = block_alloc_disk_name("hd", name, sizeof(name));
         if (nret != 0) {
             debug_block("AHCI: port %d: naming failed: %d\n", port_num, nret);
             ahci_port_teardown_dma(ap, true);

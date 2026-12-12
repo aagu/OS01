@@ -348,14 +348,14 @@ def check_bochs_virt(text: str) -> list[str]:
 
 
 def check_ahci_virt(text: str) -> list[str]:
-    """Validate QEMU virt ich9-ahci enumeration, driver binding, and /dev/hdb read."""
+    """Validate QEMU virt ich9-ahci enumeration, driver binding, and /dev/hda read."""
     text = text.replace("\r", "")
     failures = _has_fatal_or_panic(text)
     if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
     if "pcie: GICv2m @" not in text:
         failures.append("missing 'pcie: GICv2m @' boot marker")
-    for tag in ("__HDB_RC=0__", "__AHCI_LSPCI_RC=0__"):
+    for tag in ("__HDA_RC=0__", "__AHCI_LSPCI_RC=0__"):
         if not re.search(rf"(?m)^{re.escape(tag)}$", text):
             failures.append(f"missing standalone marker {tag!r}")
     if "82801IR/IO/IH SATA AHCI Controller" not in text:
@@ -363,7 +363,7 @@ def check_ahci_virt(text: str) -> list[str]:
     if "Kernel driver in use: ahci" not in text:
         failures.append("missing 'Kernel driver in use: ahci' in lspci -v output")
     if "OS01-AARCH64-AHCI-OK" not in text:
-        failures.append("missing 'OS01-AARCH64-AHCI-OK' read from /dev/hdb")
+        failures.append("missing 'OS01-AARCH64-AHCI-OK' read from /dev/hda")
     return failures
 
 
@@ -440,8 +440,8 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
             session.wait_for(lambda s: bool(re.search(r"(?m)^__PCIE_DONE__$", s.replace("\r", ""))))
         elif check_name == "ahci-virt":
             cmd = (
-                "ls /dev/hdb; echo __HDB''_RC=$?__\n"
-                "head -n 1 /dev/hdb; echo __HDB_READ''_END__\n"
+                "ls /dev/hda; echo __HDA''_RC=$?__\n"
+                "head -n 1 /dev/hda; echo __HDA_READ''_END__\n"
                 "lspci -v; echo __AHCI_LSPCI''_RC=$?__\n"
                 "echo __AHCI''_DONE__\n"
             )
