@@ -31,12 +31,17 @@ bool aarch64_vm_task_editing(const struct task_struct *task);
  * (-EINVAL).  CPUs whose buffer is missing (e.g. after a host-fixture
  * reset) are (re)provisioned idempotently; the boot path calls this
  * once, before any AP starts. */
+#if OS01_HAS_SCHED_USER_MIGRATION
 static uint32_t balance_buf_capacity;
+#endif
 
 int sched_balance_init(uint32_t ncpus)
 {
     if (ncpus == 0)
         return -EINVAL;
+#if !OS01_HAS_SCHED_USER_MIGRATION
+    return 0;
+#else
     if (balance_buf_capacity == 0) {
         if ((size_t)ncpus * (size_t)ncpus >
             SIZE_MAX / sizeof(struct sched_balance_cand))
@@ -64,6 +69,7 @@ int sched_balance_init(uint32_t ncpus)
                          __ATOMIC_RELEASE);
     }
     return 0;
+#endif
 }
 
 /* ── sched_pick_cpu_mask: choose any cpu in @allowed ────

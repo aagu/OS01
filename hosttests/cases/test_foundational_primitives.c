@@ -50,7 +50,7 @@ uint32_t num_cpus = 8;
  * the compile-time 8 slots. */
 uint32_t percpu_table_capacity(void) { return 8; }
 void *kzalloc(size_t sz) { return calloc(1, sz); }
-void kfree(void *p) { free(p); }
+size_t kfree(void *p) { free(p); return 0; }
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
 
 /* 覆盖 vmm_gate.c 的 weak violation hook */

@@ -5,6 +5,13 @@
 
 ## 2026-12-12
 
+- fix(kernel,sched): **清理 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的扩容旧表释放、x86 候选缓冲跳过与 `test_gfx_runner` 状态核销**：
+  - **PT-root registry 扩容释放旧表**：`aarch64_pt_registry_init()`（`kernel/arch/aarch64/memory/vmm_gate.c`）在锁外释放被替换的堆旧表（保留静态 `early_published_roots` 不释放），并在锁内并发已满足容量时释放冗余 `new_table`；`hosttests/cases/test_vmm_gate_migration.c` 新增首次扩容 `g_kfree_calls == 0`、二次扩容 `g_kfree_calls == 1` 断言（188/188 PASS），同时对齐 `test_foundational_primitives.c` 与 `test_smp_starting_gate.c` 的 `size_t kfree(void *)` 签名。
+  - **`benchmark_state_init` 扩容释放旧表**：`kernel/arch/aarch64/boot/boot_percpu.c` 在安装新 `benchmark_done` 槽位后 `kfree()` 释放旧堆表。
+  - **`sched_balance_init` 跳过 x86 未使用候选缓冲**：`kernel/sched/balance.c` 将 `balance_buf_capacity` 与 `percpu_data[i].balance_cands` 预分配门控在 `OS01_HAS_SCHED_USER_MIGRATION` 下，x86 路径在 `ncpus == 0` 仍 fail-closed 返回 `-EINVAL`，其余情况零分配直接返回 `0`。
+  - **核销已绿条目**：实测 `python3 -m unittest qemutests.test_gfx_runner -v` 13/13 OK，移除 `docs/roadmap.md` 中过时的 `test_gfx_runner` hash-guard 失败备注。
+  - **验证**：`test_vmm_gate_migration`（188/188 PASS）、`test_foundational_primitives`、`test_smp_starting_gate`、`test_page_table_install`、`test_sched_aarch64_migration`、`test_sched_cpumask`、`test_boot_services_spawn` 7 个宿主二进制全绿；`test_gfx_runner` 13/13 OK；`check-test-catalog` 与 `check-scenarios`（478 场景）全绿。
+
 - chore(kernel,hosttests): **清理 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的 5 处代码 minor（调试脚手架、哨兵值、mock 签名、过时注释与文件尾换行）**：
   - **移除 `BALANCE_DEBUG_TRACE` 残留**：删除 `kernel/sched/balance.c` 与 `hosttests/cases/test_sched_aarch64_migration.c` 中的 `#ifdef BALANCE_DEBUG_TRACE` 调试脚手架。
   - **修正 `aarch64_user_vm_cpu_id` 越界哨兵**：`kernel/arch/aarch64/cpu/user_task.c` 将无效 CPU 哨兵由 `num_cpus` 改为 `UINT32_MAX`（同时在 `kernel/arch/aarch64/memory/user_vm.c` 的 `aarch64_user_vm_percpu_init()` 拒绝 `UINT32_MAX`），确保即使 `g_irq_depth_capacity > num_cpus` 时 `cpu >= g_irq_depth_capacity` 也能稳定拦截哨兵。

@@ -65,7 +65,10 @@ int benchmark_state_init(uint32_t cpus)
         return 0;
     volatile uint32_t *slot = kzalloc((size_t)cpus * sizeof(*slot));
     if (slot == NULL) return -1;
+    volatile uint32_t *old = benchmark_done;
     benchmark_done = slot;
     benchmark_capacity = cpus;
+    if (old != NULL)
+        kfree((void *)old);
     return 0;
 }

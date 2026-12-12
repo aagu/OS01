@@ -76,8 +76,15 @@ static uint32_t mock_cpu_count_val = MIG_TOPOLOGY_CPUS;
 uint32_t num_cpus = MIG_TOPOLOGY_CPUS;
 uint32_t percpu_table_capacity(void) { return MIG_TABLE_SLOTS; }
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
+static uint32_t g_kfree_calls = 0;
 void *kzalloc(size_t sz) { return calloc(1, sz); }
-void kfree(void *p) { free(p); }
+size_t kfree(void *p)
+{
+    if (p)
+        g_kfree_calls++;
+    free(p);
+    return 0;
+}
 
 static bool mock_boot_creation_open;
 bool sched_boot_creation_open(void) { return mock_boot_creation_open; }
@@ -138,9 +145,12 @@ static void case_registry_early_slot_and_growth(void)
     /* ncpus == 0 fails closed. */
     assert_eq(-EINVAL, aarch64_pt_registry_init(0));
 
-    /* Grow for the approved 65-CPU topology: exactly 2 * 65 + 8. */
+    /* Grow for the approved 65-CPU topology: exactly 2 * 65 + 8.
+     * The previous table was the static early_published_roots array,
+     * so kfree must NOT be called on the first growth. */
     assert_eq(0, aarch64_pt_registry_init(MIG_TOPOLOGY_CPUS));
     assert_eq(2u * MIG_TOPOLOGY_CPUS + 8u, aarch64_pt_registry_capacity());
+    assert_eq(0u, g_kfree_calls);
 
     /* The M1 root (and every early root) is still findable after the
      * table swap — the §3.3.2 migration contract. */
@@ -176,6 +186,7 @@ static void case_registry_early_slot_and_growth(void)
     TEST_SUITE("case 4: a second growth request migrates again, no root loss");
     assert_eq(0, aarch64_pt_registry_init(MIG_TABLE_SLOTS));
     assert_eq(2u * MIG_TABLE_SLOTS + 8u, aarch64_pt_registry_capacity());
+    assert_eq(1u, g_kfree_calls);
     assert_true(aarch64_pt_root_is_published(&m1_root));
     assert_true(aarch64_pt_root_is_published(&late_root));
     assert_eq(2u * MIG_TOPOLOGY_CPUS + 8u, aarch64_pt_published_root_count());

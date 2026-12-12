@@ -125,7 +125,7 @@ uint32_t num_cpus = 2;
 uint32_t percpu_table_capacity(void) { return 8; }
 uint32_t dtb_cpu_count(void) { return mock_cpu_count_val; }
 void *kzalloc(size_t sz) { return calloc(1, sz); }
-void kfree(void *p) { free(p); }
+size_t kfree(void *p) { free(p); return 0; }
 
 /* Weak-default vmm_gate_violation override (the kernel default spins
  * forever). Mirrors test_foundational_primitives.c exactly. */

@@ -65,14 +65,22 @@ int aarch64_pt_registry_init(uint32_t ncpus)
      * pair; the lock still keeps publish/is_published consistent with
      * the copy. */
     spin_lock(&published_roots_lock);
+    uint64_t *old_table = published_roots;
     uint32_t old_cap = published_roots_cap;
+    if (new_cap <= old_cap) {
+        spin_unlock(&published_roots_lock);
+        kfree(new_table);
+        return 0;
+    }
     for (uint32_t i = 0; i < old_cap; i++) {
-        if (published_roots[i] != 0)
-            new_table[i] = published_roots[i];
+        if (old_table[i] != 0)
+            new_table[i] = old_table[i];
     }
     published_roots = new_table;
     published_roots_cap = new_cap;
     spin_unlock(&published_roots_lock);
+    if (old_table != early_published_roots)
+        kfree(old_table);
     return 0;
 }
 
