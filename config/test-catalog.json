@@ -3383,6 +3383,19 @@
       "source": "hosttests/cases/test_ext2_bmap.c"
     },
     {
+      "id": "test_fan_core",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.thermal.fan_core"
+      ],
+      "link": "fan-core",
+      "source": "hosttests/cases/test_fan_core.c"
+    },
+    {
       "id": "test_fat32_atomic_rename",
       "layer": "host",
       "subsystem": "fs",

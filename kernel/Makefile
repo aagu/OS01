@@ -203,6 +203,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     subsys/subsys.c \
     random/random.c \
     driver/thermal.c \
+    driver/fan.c \
     ../libc/random/chacha20.c \
     ../runtime/builtins/udivti3.c \
     fs/elf_layout.c fs/elf_pie.c fs/elf_load.c \

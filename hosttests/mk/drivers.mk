@@ -1173,3 +1173,15 @@ LINK_GROUP_q8b-sdhci := \
 .PHONY: test-q8b-sdhci
 test-q8b-sdhci: $(TEST_BLD)/test_q8b_sdhci.elf
 	$<
+
+# Architecture-neutral fan core driver
+FAN_CORE_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -DOS01_HOST_TEST
+
+$(TEST_BLD)/fan_core_production.o: $(TESTS_DIR)/kernel/driver/fan.c \
+		$(TESTS_DIR)/kernel/include/driver/fan.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FAN_CORE_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_fan-core = $(FAN_CORE_HOST_CFLAGS)
+LINK_GROUP_fan-core := \
+    $(TEST_BLD)/fan_core_production.o

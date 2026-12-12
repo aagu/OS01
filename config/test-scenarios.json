@@ -11971,6 +11971,32 @@
         "action": "unique",
         "reason": "Primary host unit test verifying Dragon Q8B SDCC2 (sdhci-msm-v5) vendor hooks, PWRCTL handshake, and 1.8V UHS-I takeover"
       }
+    },
+    {
+      "id": "driver.thermal.fan_core",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "fan_core",
+      "trigger": "host runner invokes test_fan_core.elf",
+      "assertions": [
+        "Duty-to-raw and raw-to-duty conversions handle inverted and non-inverted polarity accurately",
+        "fan_register preserves firmware PWM value and /dev/fan0 text read/write protocol enforces bounds",
+        "Watchdog arms on first feed, trips to 100% failsafe on timeout, clears on feed, and fan_shutdown retires cleanly"
+      ],
+      "failure_modes": [
+        "Watchdog deadlock/re-arm bug, invalid polarity math, or writing hardware after fan_shutdown"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fan_core.c",
+        "selector": "test_fan_core",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying architecture-neutral fan core driver, /dev/fan0 protocol, and watchdog lifecycle"
+      }
     }
   ]
 }
