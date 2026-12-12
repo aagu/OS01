@@ -160,6 +160,25 @@
 #define SDHCI_DATA_READ           (1u << 0)
 #define SDHCI_DATA_WRITE          (1u << 1)
 
+/* SDHCI v3.0 64-bit ADMA2 descriptor (12 bytes, HOST_VER4_ENABLE = 0) */
+#define SDHCI_ADMA2_DESC_VALID    (1u << 0)
+#define SDHCI_ADMA2_DESC_END      (1u << 1)
+#define SDHCI_ADMA2_DESC_INT      (1u << 2)
+#define SDHCI_ADMA2_DESC_ACT_NOP  (0u << 4)
+#define SDHCI_ADMA2_DESC_ACT_TRAN (2u << 4)
+#define SDHCI_ADMA2_DESC_ACT_LINK (3u << 4)
+#define SDHCI_ADMA2_PAGE_SIZE     4096u
+
+struct sdhci_adma2_desc64 {
+    uint16_t attr;
+    uint16_t len;
+    uint32_t addr_lo;
+    uint32_t addr_hi;
+} __attribute__((packed));
+
+_Static_assert(sizeof(struct sdhci_adma2_desc64) == 12u,
+               "SDHCI v3.0 64-bit ADMA2 descriptor must be 12 bytes");
+
 struct sdhci_host;
 
 struct sdhci_cmd {
@@ -228,5 +247,7 @@ bool sdhci_card_present(struct sdhci_host *host);
 int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
                    struct sdhci_data *data);
 void sdhci_disable_irqs(struct sdhci_host *host);
+int sdhci_adma2_init(struct sdhci_host *host);
+void sdhci_adma2_fini(struct sdhci_host *host);
 
 #endif /* _DRIVER_SDHCI_H */

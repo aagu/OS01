@@ -17,6 +17,7 @@
 
 #if defined(__aarch64__) && !defined(OS01_HOST_TEST)
 #include <arch/aarch64/reg.h>
+#include <memory/pmm.h>
 #endif
 
 #define Q8B_SDHCI_PWRCTL_TIMEOUT_MS   20u
@@ -25,6 +26,7 @@
 #define Q8B_SDHCI_POLL_STEP_US        10u
 
 static struct sdhci_host s_q8b_sdhci_host;
+static const struct q8b_sdhci_profile *s_q8b_active_profile;
 static struct sd_card_dev *s_q8b_sd_dev;
 static struct platform_device s_q8b_sdhci_pdev;
 
@@ -158,6 +160,50 @@ static uint64_t q8b_sdhci_now_ms(void *ctx)
 #endif
 }
 
+static int q8b_sdhci_alloc_dma_page(void *ctx, void **virt_out, uint64_t *phys_out)
+{
+    (void)ctx;
+    if (!virt_out || !phys_out)
+        return -EINVAL;
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+    if (!s_q8b_active_profile ||
+        s_q8b_active_profile->dma_min_pa >= s_q8b_active_profile->dma_limit_pa)
+        return -EINVAL;
+    uint64_t pa = alloc_4k_page_in_range(s_q8b_active_profile->dma_min_pa,
+                                         s_q8b_active_profile->dma_limit_pa);
+    if (pa == 0ULL)
+        return -ENOMEM;
+    void *va = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + pa);
+    memset(va, 0, SDHCI_ADMA2_PAGE_SIZE);
+    *virt_out = va;
+    *phys_out = pa;
+    return 0;
+#else
+    return -ENOTSUP;
+#endif
+}
+
+static void q8b_sdhci_free_dma_page(void *ctx, void *virt, uint64_t phys)
+{
+    (void)ctx;
+    (void)virt;
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+    if (phys != 0ULL)
+        free_4k_page(phys);
+#else
+    (void)phys;
+#endif
+}
+
+static int q8b_sdhci_smmu_mmio_read32(void *ctx, uint32_t offset, uint32_t *out)
+{
+    volatile uint8_t *smmu = (volatile uint8_t *)ctx;
+    if (!smmu || !out)
+        return -EINVAL;
+    *out = q8b_sdhci_mmio_read32((void *)(uintptr_t)smmu, offset);
+    return 0;
+}
+
 static const struct sdhci_host_ops s_q8b_sdhci_mmio_ops = {
     .read8  = q8b_sdhci_mmio_read8,
     .read16 = q8b_sdhci_mmio_read16,
@@ -167,6 +213,8 @@ static const struct sdhci_host_ops s_q8b_sdhci_mmio_ops = {
     .write32 = q8b_sdhci_mmio_write32,
     .udelay = q8b_sdhci_udelay,
     .now_ms = q8b_sdhci_now_ms,
+    .alloc_dma_page = q8b_sdhci_alloc_dma_page,
+    .free_dma_page  = q8b_sdhci_free_dma_page,
 };
 
 /* ── Qualcomm sdhci-msm-v5 vendor ops ─────────────────────────────────── */
@@ -359,6 +407,44 @@ const struct sdhci_vendor_ops *q8b_sdhci_vendor_ops(void)
 
 /* ── Attach & platform driver lifecycle ───────────────────────────────── */
 
+int q8b_sdhci_try_enable_adma2(const struct q8b_sdhci_profile *profile,
+                               struct sdhci_host *host,
+                               bool smmu_mapped,
+                               const struct q8b_smmu_io *smmu_io)
+{
+    if (!profile || !host)
+        return -EINVAL;
+    if (!profile->dma_qualified)
+        return -ENOTSUP;
+    if (!smmu_mapped || !smmu_io || !smmu_io->read32) {
+        log_info("[q8b-sdhci] Apps SMMU unavailable, keeping PIO mode\n");
+        return -ENODEV;
+    }
+    if (profile->dma_min_pa >= profile->dma_limit_pa)
+        return -EINVAL;
+
+    int rc = q8b_smmu_validate_stream(smmu_io,
+                                      profile->smmu_size,
+                                      profile->smmu_max_readable_smrg,
+                                      profile->smmu_sid,
+                                      profile->smmu_sid_mask);
+    if (rc != 0) {
+        log_warn("[q8b-sdhci] Apps SMMU stream 0x%x rejected (rc=%d), keeping PIO mode\n",
+                 (unsigned)profile->smmu_sid, rc);
+        return rc;
+    }
+
+    rc = sdhci_adma2_init(host);
+    if (rc != 0) {
+        log_warn("[q8b-sdhci] ADMA2 init failed (rc=%d), keeping PIO mode\n", rc);
+        return rc;
+    }
+
+    log_info("[q8b-sdhci] ADMA2 64-bit DMA enabled (sid=0x%x, pages=%u)\n",
+             (unsigned)profile->smmu_sid, (unsigned)host->adma_page_count);
+    return 0;
+}
+
 static int q8b_sdhci_attach_core(const struct q8b_sdhci_profile *profile,
                                  const struct sdhci_host_ops *ops,
                                  void *io_ctx,
@@ -387,7 +473,8 @@ static int q8b_sdhci_attach_core(const struct q8b_sdhci_profile *profile,
     s_q8b_sdhci_host.io_ctx = io_ctx;
     s_q8b_sdhci_host.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION;
     s_q8b_sdhci_host.takeover_1v8 = takeover_1v8;
-    s_q8b_sdhci_host.use_adma2 = false; /* Phase 1 PIO */
+    s_q8b_active_profile = profile;
+    s_q8b_sdhci_host.use_adma2 = false; /* Identify card in PIO first */
 
     struct sd_card_config cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -424,8 +511,29 @@ int q8b_sdhci_attach(const struct q8b_sdhci_profile *profile)
         return -EINVAL;
     volatile uint8_t *mmio =
         (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + profile->mmio_base);
-    return q8b_sdhci_attach_core(profile, &s_q8b_sdhci_mmio_ops,
-                                 (void *)(uintptr_t)mmio, NULL, NULL);
+    int rc = q8b_sdhci_attach_core(profile, &s_q8b_sdhci_mmio_ops,
+                                   (void *)(uintptr_t)mmio, NULL, NULL);
+    if (rc != 0)
+        return rc;
+
+    bool smmu_mapped =
+#ifdef OS01_HOST_TEST
+        s_test_prepared_override ? s_test_smmu_mapped
+                                 : aarch64_q8b_sdhci_smmu_mapped();
+#else
+        aarch64_q8b_sdhci_smmu_mapped();
+#endif
+    if (profile->dma_qualified && smmu_mapped && profile->smmu_size > 0ULL) {
+        volatile uint8_t *smmu_mmio =
+            (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + profile->smmu_base);
+        struct q8b_smmu_io smmu_io = {
+            .ctx = (void *)(uintptr_t)smmu_mmio,
+            .read32 = q8b_sdhci_smmu_mmio_read32,
+        };
+        (void)q8b_sdhci_try_enable_adma2(profile, &s_q8b_sdhci_host,
+                                         smmu_mapped, &smmu_io);
+    }
+    return 0;
 }
 
 #ifdef OS01_HOST_TEST
@@ -455,6 +563,7 @@ static void q8b_sdhci_platform_shutdown(struct platform_device *pdev)
         sd_card_shutdown(s_q8b_sd_dev);
         s_q8b_sd_dev = NULL;
     }
+    sdhci_adma2_fini(&s_q8b_sdhci_host);
 }
 
 static const char *const s_q8b_sdhci_compat[] = {

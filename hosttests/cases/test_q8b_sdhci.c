@@ -23,6 +23,7 @@ void *kmalloc(size_t size) { return calloc(1, size); }
 size_t kfree(void *ptr) { free(ptr); return 0; }
 const struct q8b_sdhci_profile *aarch64_q8b_sdhci_prepared_profile(void) { return NULL; }
 bool aarch64_q8b_sdhci_smmu_mapped(void) { return false; }
+int aarch64_boot_mmio_map(const struct aarch64_boot_mmio_ctx *ctx, uint64_t phys, uint64_t size) { (void)ctx; (void)phys; (void)size; return 0; }
 int register_subsys_deps(const char *name, int (*fn)(void), int phase,
                          uint32_t flags, const char *const *deps, size_t dep_count)
 {
@@ -464,12 +465,114 @@ static void test_attach_1v8_uhs_takeover_preserves_voltage_and_disables_dll(void
     sd_card_shutdown(dev);
 }
 
+
+struct fake_smmu {
+    uint32_t s2cr_type;
+    uint16_t sid;
+};
+
+static int fake_smmu_read32(void *ctx, uint32_t off, uint32_t *out)
+{
+    struct fake_smmu *s = ctx;
+    if (off == Q8B_SMMU_SCR0) {
+        *out = Q8B_SMMU_SCR0_USFCFG; /* SMMU enabled, stream match active */
+    } else if (off == Q8B_SMMU_IDR0) {
+        *out = 16u; /* 16 SMRGs */
+    } else if (off == Q8B_SMMU_IDR1) {
+        *out = 4u; /* 4 CBs */
+    } else if (off == Q8B_SMMU_SMR_BASE) {
+        *out = Q8B_SMMU_SMR_VALID | (uint32_t)s->sid;
+    } else if (off == Q8B_SMMU_S2CR_BASE) {
+        *out = (s->s2cr_type << Q8B_SMMU_S2CR_TYPE_SHIFT);
+    } else {
+        *out = 0u;
+    }
+    return 0;
+}
+
+static uint8_t s_smmu_test_pages[17][SDHCI_ADMA2_PAGE_SIZE];
+static uint32_t s_smmu_alloc_idx;
+static uint32_t s_smmu_free_cnt;
+
+static int smmu_test_alloc_page(void *ctx, void **virt_out, uint64_t *phys_out)
+{
+    (void)ctx;
+    if (s_smmu_alloc_idx >= 17u)
+        return -ENOMEM;
+    uint32_t i = s_smmu_alloc_idx++;
+    *virt_out = s_smmu_test_pages[i];
+    *phys_out = 0x90000000ULL + (uint64_t)i * 0x1000ULL;
+    return 0;
+}
+
+static void smmu_test_free_page(void *ctx, void *virt, uint64_t phys)
+{
+    (void)ctx; (void)virt; (void)phys;
+    s_smmu_free_cnt++;
+}
+
+static void test_adma2_smmu_gating(void)
+{
+    struct fake_q8b_sdhci env;
+    init_fake_q8b_env(&env, 200u);
+    env.regs[SDHCI_CAPABILITIES / 4u] |= SDHCI_CAP_ADMA2 | SDHCI_CAP_64BIT_BUS;
+
+    struct sdhci_host_ops ops = fake_q8b_ops;
+    ops.alloc_dma_page = smmu_test_alloc_page;
+    ops.free_dma_page = smmu_test_free_page;
+
+    struct sdhci_host host;
+    memset(&host, 0, sizeof(host));
+    host.ops = &ops;
+    host.vendor_ops = q8b_sdhci_vendor_ops();
+    host.io_ctx = &env;
+    assert_eq(sdhci_init(&host), 0);
+
+    const struct q8b_sdhci_profile *base = q8b_sdhci_profile_lookup(1u);
+    assert_true(NULL != base);
+    struct q8b_sdhci_profile prof = *base;
+
+    struct fake_smmu smmu = {
+        .s2cr_type = Q8B_SMMU_S2CR_TYPE_BYPASS,
+        .sid = prof.smmu_sid,
+    };
+    struct q8b_smmu_io smmu_io = { .ctx = &smmu, .read32 = fake_smmu_read32 };
+
+    /* 1. dma_qualified == false -> stays in PIO (-ENOTSUP) */
+    prof.dma_qualified = false;
+    assert_eq(q8b_sdhci_try_enable_adma2(&prof, &host, true, &smmu_io), -ENOTSUP);
+    assert_true(!host.use_adma2);
+
+    /* 2. dma_qualified == true but SMMU not mapped -> stays in PIO (-ENODEV) */
+    prof.dma_qualified = true;
+    assert_eq(q8b_sdhci_try_enable_adma2(&prof, &host, false, &smmu_io), -ENODEV);
+    assert_true(!host.use_adma2);
+
+    /* 3. SMMU S2CR == FAULT -> rejected, stays in PIO */
+    smmu.s2cr_type = Q8B_SMMU_S2CR_TYPE_FAULT;
+    assert_true(q8b_sdhci_try_enable_adma2(&prof, &host, true, &smmu_io) != 0);
+    assert_true(!host.use_adma2);
+
+    /* 4. SMMU S2CR == BYPASS -> ADMA2 enabled cleanly */
+    s_smmu_alloc_idx = 0u;
+    s_smmu_free_cnt = 0u;
+    smmu.s2cr_type = Q8B_SMMU_S2CR_TYPE_BYPASS;
+    assert_eq(q8b_sdhci_try_enable_adma2(&prof, &host, true, &smmu_io), 0);
+    assert_true(host.use_adma2);
+    assert_eq(host.adma_page_count, 16u);
+
+    sdhci_adma2_fini(&host);
+    assert_true(!host.use_adma2);
+    assert_eq(s_smmu_free_cnt, 17u);
+}
+
 int main(void)
 {
     test_pwrctl_idempotent_and_combined_ack();
     test_reset_all_interleaves_pwrctl_and_gcc_zero_base_clock();
     test_attach_3v3_cold_pio_and_shutdown();
     test_attach_1v8_uhs_takeover_preserves_voltage_and_disables_dll();
+    test_adma2_smmu_gating();
     printf("passed=%d failed=%d\n", __test_stats.passed, __test_stats.failed);
     return __test_stats.failed ? 1 : 0;
 }

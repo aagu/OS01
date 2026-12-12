@@ -1,5 +1,7 @@
 /* kernel/driver/sdhci.c — Architecture-neutral SDHCI v3.0 host controller core */
 #include <driver/sdhci.h>
+#include <arch/barrier.h>
+#include <arch/cache.h>
 #include <errno.h>
 #include <log/log.h>
 #include <stdbool.h>
@@ -359,6 +361,193 @@ static int sdhci_pio_transfer(struct sdhci_host *host, struct sdhci_data *data)
     }
 }
 
+int sdhci_adma2_init(struct sdhci_host *host)
+{
+    if (!host || !host->ops || !host->ops->alloc_dma_page || !host->ops->free_dma_page)
+        return -EINVAL;
+    if ((host->caps_lo & SDHCI_CAP_ADMA2) == 0u ||
+        (host->caps_lo & SDHCI_CAP_64BIT_BUS) == 0u)
+        return -ENOTSUP;
+
+    if (host->use_adma2 && host->adma_desc_virt && host->adma_page_count > 0u)
+        return 0;
+
+    void *dv = NULL;
+    uint64_t dp = 0ULL;
+    int rc = host->ops->alloc_dma_page(host->io_ctx, &dv, &dp);
+    if (rc != 0 || !dv)
+        return (rc != 0) ? rc : -ENOMEM;
+
+    host->adma_desc_virt = dv;
+    host->adma_desc_phys = dp;
+    host->adma_page_count = 0u;
+
+    for (uint32_t i = 0; i < SDHCI_ADMA2_MAX_PAGES; i++) {
+        void *pv = NULL;
+        uint64_t pp = 0ULL;
+        rc = host->ops->alloc_dma_page(host->io_ctx, &pv, &pp);
+        if (rc != 0 || !pv) {
+            sdhci_adma2_fini(host);
+            return (rc != 0) ? rc : -ENOMEM;
+        }
+        host->adma_pages_virt[i] = pv;
+        host->adma_pages_phys[i] = pp;
+        host->adma_page_count = i + 1u;
+    }
+
+    /* Enforce SDHCI v3.0 12-byte 64-bit ADMA2 descriptors (HOST_VER4_ENABLE = 0) */
+    uint16_t hc2 = sdhci_r16(host, SDHCI_HOST_CONTROL2);
+    hc2 &= (uint16_t)~SDHCI_CTRL2_HOST_VER4;
+    sdhci_w16(host, SDHCI_HOST_CONTROL2, hc2);
+
+    uint8_t ctrl = sdhci_r8(host, SDHCI_HOST_CONTROL);
+    ctrl = (uint8_t)((ctrl & ~SDHCI_CTRL_DMA_MASK) | SDHCI_CTRL_ADMA64);
+    sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
+
+    host->use_adma2 = true;
+    return 0;
+}
+
+void sdhci_adma2_fini(struct sdhci_host *host)
+{
+    if (!host)
+        return;
+    host->use_adma2 = false;
+    if (host->ops && host->ops->read8 && host->ops->write8) {
+        uint8_t ctrl = sdhci_r8(host, SDHCI_HOST_CONTROL);
+        ctrl &= (uint8_t)~SDHCI_CTRL_DMA_MASK;
+        sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
+    }
+    if (host->ops && host->ops->free_dma_page) {
+        for (uint32_t i = 0; i < host->adma_page_count; i++) {
+            if (host->adma_pages_virt[i]) {
+                host->ops->free_dma_page(host->io_ctx,
+                                         host->adma_pages_virt[i],
+                                         host->adma_pages_phys[i]);
+                host->adma_pages_virt[i] = NULL;
+                host->adma_pages_phys[i] = 0ULL;
+            }
+        }
+        if (host->adma_desc_virt) {
+            host->ops->free_dma_page(host->io_ctx,
+                                     host->adma_desc_virt,
+                                     host->adma_desc_phys);
+            host->adma_desc_virt = NULL;
+            host->adma_desc_phys = 0ULL;
+        }
+    }
+    host->adma_page_count = 0u;
+}
+
+static bool sdhci_can_use_adma2(const struct sdhci_host *host,
+                                const struct sdhci_data *data)
+{
+    if (!host || !data || !host->use_adma2 || !host->adma_desc_virt ||
+        host->adma_page_count == 0u)
+        return false;
+    uint32_t total = data->block_size * data->block_count;
+    if (total == 0u || total > host->adma_page_count * SDHCI_ADMA2_PAGE_SIZE)
+        return false;
+    return true;
+}
+
+static uint32_t sdhci_adma2_prepare(struct sdhci_host *host,
+                                    const struct sdhci_data *data)
+{
+    bool is_write = (data->flags & SDHCI_DATA_WRITE) != 0u;
+    uint32_t total = data->block_size * data->block_count;
+    uint32_t rem = total;
+    uint32_t off = 0u;
+    uint32_t idx = 0u;
+    struct sdhci_adma2_desc64 *descs =
+        (struct sdhci_adma2_desc64 *)host->adma_desc_virt;
+
+    while (rem > 0u) {
+        uint32_t chunk = (rem > SDHCI_ADMA2_PAGE_SIZE) ? SDHCI_ADMA2_PAGE_SIZE : rem;
+        void *pv = host->adma_pages_virt[idx];
+        uint64_t pp = host->adma_pages_phys[idx];
+
+        if (is_write) {
+            memcpy(pv, data->buf + off, chunk);
+            arch_flush_dcache(pv, chunk);
+        } else {
+            arch_flush_inval_dcache(pv, chunk);
+        }
+
+        uint16_t attr = (uint16_t)(SDHCI_ADMA2_DESC_VALID | SDHCI_ADMA2_DESC_ACT_TRAN);
+        if (rem <= SDHCI_ADMA2_PAGE_SIZE)
+            attr |= SDHCI_ADMA2_DESC_END;
+
+        descs[idx].attr = attr;
+        descs[idx].len = (uint16_t)chunk;
+        descs[idx].addr_lo = (uint32_t)(pp & 0xFFFFFFFFULL);
+        descs[idx].addr_hi = (uint32_t)(pp >> 32);
+
+        off += chunk;
+        rem -= chunk;
+        idx++;
+    }
+
+    arch_flush_dcache(descs, (size_t)idx * sizeof(struct sdhci_adma2_desc64));
+    arch_dma_mb();
+
+    uint16_t hc2 = sdhci_r16(host, SDHCI_HOST_CONTROL2);
+    hc2 &= (uint16_t)~SDHCI_CTRL2_HOST_VER4;
+    sdhci_w16(host, SDHCI_HOST_CONTROL2, hc2);
+
+    uint8_t ctrl = sdhci_r8(host, SDHCI_HOST_CONTROL);
+    ctrl = (uint8_t)((ctrl & ~SDHCI_CTRL_DMA_MASK) | SDHCI_CTRL_ADMA64);
+    sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
+
+    sdhci_w32(host, SDHCI_ADMA_ADDRESS_LO, (uint32_t)(host->adma_desc_phys & 0xFFFFFFFFULL));
+    sdhci_w32(host, SDHCI_ADMA_ADDRESS_HI, (uint32_t)(host->adma_desc_phys >> 32));
+    return idx;
+}
+
+static int sdhci_adma2_wait_complete(struct sdhci_host *host,
+                                     struct sdhci_data *data,
+                                     bool *adma_err_out)
+{
+    if (adma_err_out)
+        *adma_err_out = false;
+
+    uint64_t start = sdhci_now(host);
+    uint32_t iters = 0;
+    for (;;) {
+        uint32_t st = sdhci_r32(host, SDHCI_INT_STATUS);
+        if ((st & SDHCI_INT_ADMA_ERROR) != 0u) {
+            if (adma_err_out)
+                *adma_err_out = true;
+            return -EIO;
+        }
+        if ((st & SDHCI_INT_ALL_ERR_MASK) != 0u)
+            return sdhci_err_status_to_errno(st);
+        if ((st & SDHCI_INT_DATA_END) != 0u) {
+            sdhci_w32(host, SDHCI_INT_STATUS, SDHCI_INT_DATA_END);
+            break;
+        }
+        if (sdhci_timed_out(host, start, SDHCI_DATA_TIMEOUT_MS, &iters))
+            return -ETIMEDOUT;
+        sdhci_delay_us(host, SDHCI_POLL_STEP_US);
+    }
+
+    if ((data->flags & SDHCI_DATA_READ) != 0u) {
+        uint32_t total = data->block_size * data->block_count;
+        uint32_t rem = total;
+        uint32_t off = 0u;
+        uint32_t idx = 0u;
+        while (rem > 0u) {
+            uint32_t chunk = (rem > SDHCI_ADMA2_PAGE_SIZE) ? SDHCI_ADMA2_PAGE_SIZE : rem;
+            arch_inval_dcache(host->adma_pages_virt[idx], chunk);
+            memcpy(data->buf + off, host->adma_pages_virt[idx], chunk);
+            off += chunk;
+            rem -= chunk;
+            idx++;
+        }
+    }
+    return 0;
+}
+
 int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
                    struct sdhci_data *data)
 {
@@ -395,8 +584,13 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
     if (data || is_r1b)
         sdhci_w8(host, SDHCI_TIMEOUT_CONTROL, 0x0Eu);
 
+    bool using_adma2 = false;
     if (data) {
-        /* Phase 1 PIO: clear DMA_EN in transfer mode */
+        using_adma2 = sdhci_can_use_adma2(host, data);
+        if (using_adma2) {
+            (void)sdhci_adma2_prepare(host, data);
+            xfer_mode |= SDHCI_TRNS_DMA;
+        }
         sdhci_w16(host, SDHCI_BLOCK_SIZE, (uint16_t)(data->block_size & 0x0FFFu));
         sdhci_w16(host, SDHCI_BLOCK_COUNT, (uint16_t)data->block_count);
         if ((data->flags & SDHCI_DATA_READ) != 0u)
@@ -443,8 +637,19 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
     for (;;) {
         uint32_t st = sdhci_r32(host, SDHCI_INT_STATUS);
         if ((st & SDHCI_INT_ALL_ERR_MASK) != 0u) {
+            bool early_adma_err = using_adma2 && ((st & SDHCI_INT_ADMA_ERROR) != 0u);
             rc = sdhci_err_status_to_errno(st);
             sdhci_recover_error(host);
+            if (early_adma_err) {
+                host->use_adma2 = false;
+                host->adma_fallback_count++;
+                uint8_t ctrl = sdhci_r8(host, SDHCI_HOST_CONTROL);
+                ctrl &= (uint8_t)~SDHCI_CTRL_DMA_MASK;
+                sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
+                log_warn("[sdhci] ADMA2 error on cmd%u, falling back to PIO\n",
+                         (unsigned)cmd->opcode);
+                return sdhci_send_cmd(host, cmd, data);
+            }
             return rc;
         }
         if ((st & SDHCI_INT_RESPONSE) != 0u) {
@@ -505,10 +710,30 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
     }
 
     if (data) {
-        rc = sdhci_pio_transfer(host, data);
-        if (rc != 0) {
-            sdhci_recover_error(host);
-            return rc;
+        if (using_adma2) {
+            bool adma_err = false;
+            rc = sdhci_adma2_wait_complete(host, data, &adma_err);
+            if (rc != 0) {
+                sdhci_recover_error(host);
+                if (adma_err) {
+                    /* Permanently fall back to PIO on ADMA_ERROR and retry */
+                    host->use_adma2 = false;
+                    host->adma_fallback_count++;
+                    uint8_t ctrl = sdhci_r8(host, SDHCI_HOST_CONTROL);
+                    ctrl &= (uint8_t)~SDHCI_CTRL_DMA_MASK;
+                    sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
+                    log_warn("[sdhci] ADMA2 error on cmd%u, falling back to PIO\n",
+                             (unsigned)cmd->opcode);
+                    return sdhci_send_cmd(host, cmd, data);
+                }
+                return rc;
+            }
+        } else {
+            rc = sdhci_pio_transfer(host, data);
+            if (rc != 0) {
+                sdhci_recover_error(host);
+                return rc;
+            }
         }
     }
 

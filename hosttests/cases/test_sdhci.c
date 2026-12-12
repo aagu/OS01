@@ -307,11 +307,247 @@ static void test_unaligned_pio_read_write(void)
     assert_eq(f.pio_write_words[127], 0x1122337Fu);
 }
 
+
+struct adma2_fake_env {
+    uint32_t regs[0x100 / 4];
+    uint8_t pages[17][SDHCI_ADMA2_PAGE_SIZE];
+    uint64_t page_phys[17];
+    uint32_t alloc_idx;
+    uint32_t free_count;
+    uint8_t card_mem[65536];
+    bool inject_adma_err_once;
+    uint32_t pio_read_off;
+    uint32_t pio_total;
+    uint64_t now;
+};
+
+static uint32_t adma_r32(void *ctx, uint32_t off)
+{
+    struct adma2_fake_env *e = ctx;
+    if (off == SDHCI_BUFFER_DATA_PORT) {
+        uint32_t w = 0u;
+        if (e->pio_read_off < e->pio_total) {
+            memcpy(&w, e->card_mem + e->pio_read_off, 4u);
+            e->pio_read_off += 4u;
+            if (e->pio_read_off >= e->pio_total)
+                e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_DATA_END;
+        }
+        return w;
+    }
+    if (off == SDHCI_INT_STATUS) {
+        uint32_t st = e->regs[off / 4u];
+        if (e->pio_read_off < e->pio_total)
+            st |= SDHCI_INT_DATA_AVAIL;
+        return st;
+    }
+    if (off == SDHCI_PRESENT_STATE)
+        return SDHCI_DAT0_LINE_LEVEL;
+    return e->regs[off / 4u];
+}
+
+static uint16_t adma_r16(void *ctx, uint32_t off)
+{
+    uint32_t v = adma_r32(ctx, off & ~3u);
+    return (uint16_t)((v >> ((off & 2u) * 8u)) & 0xFFFFu);
+}
+
+static uint8_t adma_r8(void *ctx, uint32_t off)
+{
+    uint32_t v = adma_r32(ctx, off & ~3u);
+    return (uint8_t)((v >> ((off & 3u) * 8u)) & 0xFFu);
+}
+
+static void *adma_phys_to_virt(struct adma2_fake_env *e, uint64_t pa)
+{
+    for (uint32_t i = 0; i < 17u; i++) {
+        if (e->page_phys[i] == pa)
+            return e->pages[i];
+    }
+    return NULL;
+}
+
+static void adma_exec_cmd(struct adma2_fake_env *e)
+{
+    uint16_t tm = adma_r16(e, SDHCI_TRANSFER_MODE);
+    uint32_t blk_sz = adma_r16(e, SDHCI_BLOCK_SIZE) & 0x0FFFu;
+    uint32_t blk_cnt = adma_r16(e, SDHCI_BLOCK_COUNT);
+    bool is_read = (tm & SDHCI_TRNS_READ) != 0u;
+    e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_RESPONSE;
+
+    if ((tm & SDHCI_TRNS_DMA) != 0u) {
+        if (e->inject_adma_err_once) {
+            e->inject_adma_err_once = false;
+            e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_ADMA_ERROR | SDHCI_INT_ERROR;
+            return;
+        }
+        uint64_t dpa = ((uint64_t)e->regs[SDHCI_ADMA_ADDRESS_HI / 4u] << 32) |
+                       (uint64_t)e->regs[SDHCI_ADMA_ADDRESS_LO / 4u];
+        struct sdhci_adma2_desc64 *descs = adma_phys_to_virt(e, dpa);
+        assert_true(descs != NULL);
+        uint32_t off = 0u;
+        for (uint32_t i = 0; i < 16u; i++) {
+            assert_true((descs[i].attr & SDHCI_ADMA2_DESC_VALID) != 0u);
+            assert_eq(descs[i].attr & (3u << 4), SDHCI_ADMA2_DESC_ACT_TRAN);
+            uint64_t pa = ((uint64_t)descs[i].addr_hi << 32) | (uint64_t)descs[i].addr_lo;
+            void *pv = adma_phys_to_virt(e, pa);
+            assert_true(pv != NULL);
+            uint32_t len = descs[i].len ? descs[i].len : 65536u;
+            if (is_read)
+                memcpy(pv, e->card_mem + off, len);
+            else
+                memcpy(e->card_mem + off, pv, len);
+            off += len;
+            if ((descs[i].attr & SDHCI_ADMA2_DESC_END) != 0u)
+                break;
+        }
+        assert_eq(off, blk_sz * blk_cnt);
+        e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_DATA_END;
+    } else if (is_read) {
+        e->pio_read_off = 0u;
+        e->pio_total = blk_sz * blk_cnt;
+    }
+}
+
+static void adma_w32(void *ctx, uint32_t off, uint32_t val)
+{
+    struct adma2_fake_env *e = ctx;
+    if (off == SDHCI_INT_STATUS) {
+        e->regs[off / 4u] &= ~val;
+        return;
+    }
+    e->regs[off / 4u] = val;
+}
+
+static void adma_w16(void *ctx, uint32_t off, uint16_t val)
+{
+    struct adma2_fake_env *e = ctx;
+    uint32_t idx = off / 4u;
+    uint32_t shift = (off & 2u) * 8u;
+    e->regs[idx] = (e->regs[idx] & ~(0xFFFFu << shift)) | ((uint32_t)val << shift);
+    if (off == SDHCI_COMMAND)
+        adma_exec_cmd(e);
+}
+
+static void adma_w8(void *ctx, uint32_t off, uint8_t val)
+{
+    struct adma2_fake_env *e = ctx;
+    if (off == SDHCI_SOFTWARE_RESET) {
+        e->regs[SDHCI_CLOCK_CONTROL / 4u] &= ~(0xFFu << 24);
+        return;
+    }
+    uint32_t idx = off / 4u;
+    uint32_t shift = (off & 3u) * 8u;
+    e->regs[idx] = (e->regs[idx] & ~(0xFFu << shift)) | ((uint32_t)val << shift);
+}
+
+static int adma_alloc_page(void *ctx, void **virt_out, uint64_t *phys_out)
+{
+    struct adma2_fake_env *e = ctx;
+    if (e->alloc_idx >= 17u)
+        return -ENOMEM;
+    uint32_t i = e->alloc_idx++;
+    /* Use >4 GiB physical addresses to verify 64-bit addr_hi/addr_lo encoding */
+    e->page_phys[i] = 0x0000000280000000ULL + (uint64_t)i * 0x1000ULL;
+    *virt_out = e->pages[i];
+    *phys_out = e->page_phys[i];
+    return 0;
+}
+
+static void adma_free_page(void *ctx, void *virt, uint64_t phys)
+{
+    struct adma2_fake_env *e = ctx;
+    (void)virt;
+    (void)phys;
+    e->free_count++;
+}
+
+static void adma_udelay(void *ctx, uint32_t us) { ((struct adma2_fake_env *)ctx)->now += (us ? 1u : 0u); }
+static uint64_t adma_now_ms(void *ctx) { return ((struct adma2_fake_env *)ctx)->now; }
+
+static const struct sdhci_host_ops adma_fake_ops = {
+    .read8 = adma_r8, .read16 = adma_r16, .read32 = adma_r32,
+    .write8 = adma_w8, .write16 = adma_w16, .write32 = adma_w32,
+    .udelay = adma_udelay, .now_ms = adma_now_ms,
+    .alloc_dma_page = adma_alloc_page, .free_dma_page = adma_free_page,
+};
+
+static void test_adma2_12byte_descriptors_and_error_fallback(void)
+{
+    assert_eq(sizeof(struct sdhci_adma2_desc64), 12u);
+
+    static struct adma2_fake_env env;
+    memset(&env, 0, sizeof(env));
+    env.regs[SDHCI_CAPABILITIES / 4u] =
+        (50u << SDHCI_CAP_BASE_CLK_SHIFT) | SDHCI_CAP_ADMA2 | SDHCI_CAP_64BIT_BUS;
+    /* Pre-set HOST_VER4 to verify sdhci_adma2_init clears it for 12-byte v3.0 mode */
+    adma_w16(&env, SDHCI_HOST_CONTROL2, SDHCI_CTRL2_HOST_VER4);
+
+    for (uint32_t i = 0; i < 5120u; i++)
+        env.card_mem[i] = (uint8_t)((i * 13u + 5u) & 0xFFu);
+
+    struct sdhci_host host;
+    memset(&host, 0, sizeof(host));
+    host.ops = &adma_fake_ops;
+    host.io_ctx = &env;
+    assert_eq(sdhci_init(&host), 0);
+    assert_eq(sdhci_adma2_init(&host), 0);
+    assert_true(host.use_adma2);
+    assert_eq(host.adma_page_count, 16u);
+    assert_eq(adma_r16(&env, SDHCI_HOST_CONTROL2) & SDHCI_CTRL2_HOST_VER4, 0u);
+    assert_eq(adma_r8(&env, SDHCI_HOST_CONTROL) & SDHCI_CTRL_DMA_MASK, SDHCI_CTRL_ADMA64);
+
+    /* Multi-page read: 10 blocks = 5120B (2 descriptors: 4096B + 1024B) */
+    uint8_t rbuf[5120];
+    memset(rbuf, 0, sizeof(rbuf));
+    struct sdhci_cmd cmd = { .opcode = 18u, .arg = 0u, .flags = SDHCI_CMD_FLAG_RESP_R1 };
+    struct sdhci_data data = {
+        .buf = rbuf, .block_size = 512u, .block_count = 10u, .flags = SDHCI_DATA_READ
+    };
+    assert_eq(sdhci_send_cmd(&host, &cmd, &data), 0);
+    assert_true(memcmp(rbuf, env.card_mem, 5120u) == 0);
+
+    /* Verify 12-byte descriptor layout with >4GiB addresses */
+    struct sdhci_adma2_desc64 *descs = (struct sdhci_adma2_desc64 *)host.adma_desc_virt;
+    assert_eq(descs[0].len, 4096u);
+    assert_eq(descs[0].addr_hi, 2u);
+    assert_eq(descs[0].attr & SDHCI_ADMA2_DESC_END, 0u);
+    assert_eq(descs[1].len, 1024u);
+    assert_eq(descs[1].addr_hi, 2u);
+    assert_true((descs[1].attr & SDHCI_ADMA2_DESC_END) != 0u);
+
+    /* Multi-page write via ADMA2 */
+    uint8_t wbuf[5120];
+    for (uint32_t i = 0; i < sizeof(wbuf); i++)
+        wbuf[i] = (uint8_t)(0x5Au ^ (i & 0xFFu));
+    cmd.opcode = 25u;
+    data.buf = wbuf;
+    data.flags = SDHCI_DATA_WRITE;
+    assert_eq(sdhci_send_cmd(&host, &cmd, &data), 0);
+    assert_true(memcmp(env.card_mem, wbuf, 5120u) == 0);
+
+    /* Inject ADMA_ERROR: must disable ADMA2, increment fallback counter, and retry via PIO */
+    env.inject_adma_err_once = true;
+    memset(rbuf, 0, sizeof(rbuf));
+    cmd.opcode = 17u;
+    data.buf = rbuf;
+    data.block_count = 1u;
+    data.flags = SDHCI_DATA_READ;
+    assert_eq(sdhci_send_cmd(&host, &cmd, &data), 0);
+    assert_true(!host.use_adma2);
+    assert_eq(host.adma_fallback_count, 1u);
+    assert_eq(adma_r8(&env, SDHCI_HOST_CONTROL) & SDHCI_CTRL_DMA_MASK, 0u);
+    assert_true(memcmp(rbuf, wbuf, 512u) == 0);
+
+    sdhci_adma2_fini(&host);
+    assert_eq(env.free_count, 17u);
+}
+
 int main(void)
 {
     test_clock_and_caps_zero_fail_closed();
     test_1v8_takeover_and_broken_cd_quirk();
     test_r1b_busy_wait_and_error_recovery();
     test_unaligned_pio_read_write();
+    test_adma2_12byte_descriptors_and_error_fallback();
     printf("passed=%d failed=%d\n", __test_stats.passed, __test_stats.failed); return __test_stats.failed ? 1 : 0;
 }

@@ -51,6 +51,10 @@ bool aarch64_q8b_sdhci_smmu_mapped(void);
 int q8b_sdhci_service_pwrctl(struct sdhci_host *host);
 const struct sdhci_vendor_ops *q8b_sdhci_vendor_ops(void);
 int q8b_sdhci_attach(const struct q8b_sdhci_profile *profile);
+int q8b_sdhci_try_enable_adma2(const struct q8b_sdhci_profile *profile,
+                               struct sdhci_host *host,
+                               bool smmu_mapped,
+                               const struct q8b_smmu_io *smmu_io);
 
 #ifdef OS01_HOST_TEST
 void q8b_sdhci__test_set_prepared(const struct q8b_sdhci_profile *profile,

@@ -1151,6 +1151,7 @@ LINK_CFLAGS_q8b-sdhci = $(SDHCI_HOST_CFLAGS)
 LINK_LDFLAGS_q8b-sdhci = -lpthread
 LINK_GROUP_q8b-sdhci := \
     $(TEST_BLD)/q8b_sdhci_production.o \
+    $(TEST_BLD)/q8b_platform_res_production.o \
     $(TEST_BLD)/sd_card_production.o \
     $(TEST_BLD)/sdhci_production.o \
     $(TEST_BLD)/blockdev_production.o \

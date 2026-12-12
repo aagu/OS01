@@ -44,6 +44,19 @@ int q8b_sdhci_prepare_profile(const struct boot_context *boot,
     if (rc != 0)
         return rc;
 
+    if (profile->dma_qualified && profile->smmu_size > 0ULL) {
+        int smmu_rc = q8b_precheck_and_map_window(&mmio_ctx,
+                                                  profile->smmu_base,
+                                                  profile->smmu_size);
+        if (smmu_rc == 0) {
+            s_smmu_mapped = true;
+        } else {
+            log_warn("[q8b-sdhci] Apps SMMU map failed (rc=%d), staying in PIO\n",
+                     smmu_rc);
+            s_smmu_mapped = false;
+        }
+    }
+
     s_prepared_profile = profile;
     return 0;
 }
