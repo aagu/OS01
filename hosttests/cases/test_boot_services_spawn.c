@@ -286,7 +286,7 @@ size_t arch_auxv_payload_size(void) { return 0; }
 bool kernel_random_get_strong(uint8_t out[32])
 {
     memset(out, 0, 32);
-    if (inject_locked_recheck_fail_cpu >= 0 && inject_locked_recheck_fail_cpu < TEST_MAX_CPUS) {
+    if (inject_locked_recheck_fail_cpu >= 0 && (uint32_t)inject_locked_recheck_fail_cpu < TEST_MAX_CPUS) {
         percpu_data[inject_locked_recheck_fail_cpu].scheduler_ok = 0;
         percpu_data[inject_locked_recheck_fail_cpu].online = 0;
     }
@@ -369,7 +369,7 @@ static void reset_spawn_fixture(void)
 
     memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
     percpu_data = mock_percpu_data;
-    for (int i = 0; i < TEST_MAX_CPUS; i++) {
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
         spin_init(&percpu_data[i].rq_lock);
     }
     spin_init(&task_list_lock);

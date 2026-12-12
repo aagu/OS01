@@ -812,7 +812,7 @@ void switch_tail_reset(void)
     sched_bsp_early_cpumask_word = 1ULL;
     init_task_union.task.allowed_cpus.bits = &sched_bsp_early_cpumask_word;
     memset(percpu_data, 0, sizeof(percpu_data));
-    for (int i = 0; i < TEST_MAX_CPUS; i++)
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
         percpu_data[i].cpu_id = (uint32_t)i;
 
     mock_kmalloc_calls = 0;

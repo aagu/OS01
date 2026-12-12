@@ -114,7 +114,7 @@ static void reset_mbox_env(void)
     mock_timer_create_calls = 0;
     mock_timer_destroy_calls = 0;
     spin_init(&task_list_lock);
-    for (int i = 0; i < TEST_MAX_CPUS; i++) {
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
         spin_init(&percpu_data[i].rq_lock);
         percpu_data[i].cpu_id = (uint32_t)i;
     }

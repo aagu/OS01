@@ -5,6 +5,12 @@
 
 ## 2026-12-12
 
+- fix(hosttests): **闭环 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的测试夹具负例、宏重定义与 `-Wsign-compare` 告警**：
+  - **`mock_set_num_cpus` 越界拒绝负例**：`hosttests/cases/test_cpumask.c` 新增 `test_mock_set_num_cpus_rejects_above_capacity()`，验证 `TEST_MAX_CPUS + 1` 与 `UINT32_MAX` 返回 `-EINVAL` 且 fail-closed 不改写 `num_cpus`，并顺带将 `main()` 改为 `return __test_stats.failed ? 1 : 0`。
+  - **消除 `TEST_MAX_CPUS` 宏重定义**：`hosttests/mock/pmm_boot_include/percpu/percpu.h` 按 `test_cpu_capacity.h` 契约将 `#ifndef TEST_MAX_CPUS / #define TEST_MAX_CPUS 1u / #endif` 移至 `#include "../../test_cpu_capacity.h"` 之前。
+  - **清理 `-Wsign-compare` 噪音**：将 `hosttests/cases/test_boot_services_spawn.c`、`hosttests/cases/test_mbox_interruptible.c`、`hosttests/mock/switch_complete_test_runtime.h` 中与无符号 `TEST_MAX_CPUS` 比较的循环变量与条件统一为 `uint32_t`。
+  - **验证**：`test_cpumask`（372/372 PASS）、`test_boot_services_spawn`、`test_mbox_interruptible`、`test_kthread_ctor`、`test_sched_cpumask`、`test_switch_complete` 6 个宿主二进制零告警编译并通过 `run_hosttests.py`；`python3 qemutests/pmm_boot_reservation_test.py` 6/6 PASS；`python3 -m unittest qemutests.test_arch10_capacity_audit -v` 6/6 OK；`check-test-catalog` 与 `check-scenarios`（478 场景）全绿。
+
 - fix(tests,selftest): **闭环 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的 hosttest 假绿收紧、返回值与 `test_bcache` CPU 上界守卫**：
   - **xHCI 宿主假绿修复**：`hosttests/cases/test_xhci_init.c:495` 将过时的 `MaxSlotsEn` 硬编码 `16` 改为 `XHCI_MAX_MANAGED_SLOTS`（`32`），并在 `main()` 改为调用 `TEST_RESULTS()` 及 `return __test_stats.failed ? 1 : 0`，消除既有 `[FAIL]` 打印却 exit 0 的假绿。
   - **全局收紧 `run_hosttests.py::legacy_errors`**：新增 `_FAIL_LINE_RE`（`^\s*\[FAIL\](?:\s|$)`），对输出 `[FAIL]` 断言行但无 summary 或与 0-failure summary 矛盾的 legacy host 二进制一律判 FAIL；在 `qemutests/test_run_hosttests.py` 补充 `unsummarized-fail-line-with-zero-rc` 与 `fail-line-contradicting-zero-summary` 两条回归单测。

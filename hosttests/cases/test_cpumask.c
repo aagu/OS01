@@ -189,6 +189,26 @@ static void test_cpumask_boundary_and_oom(void)
     assert_true(m.bits == NULL);
 }
 
+static void test_mock_set_num_cpus_rejects_above_capacity(void)
+{
+    reset_env(4);
+    assert_eq(4, (long)num_cpus);
+
+    /* Fail-closed: rejecting n > TEST_MAX_CPUS must not mutate num_cpus */
+    assert_eq(-EINVAL, mock_set_num_cpus(TEST_MAX_CPUS + 1u));
+    assert_eq(4, (long)num_cpus);
+
+    assert_eq(-EINVAL, mock_set_num_cpus(UINT32_MAX));
+    assert_eq(4, (long)num_cpus);
+
+    /* Exact capacity and zero remain valid */
+    assert_eq(0, mock_set_num_cpus(TEST_MAX_CPUS));
+    assert_eq((long)TEST_MAX_CPUS, (long)num_cpus);
+
+    assert_eq(0, mock_set_num_cpus(0u));
+    assert_eq(0, (long)num_cpus);
+}
+
 int main(void)
 {
     TEST_SUITE("cpumask test_cpumask");
@@ -197,7 +217,8 @@ int main(void)
     test_cpumask_set_clear_copy_equal_zero();
     test_cpumask_iteration_first_next_for_each();
     test_cpumask_boundary_and_oom();
+    test_mock_set_num_cpus_rejects_above_capacity();
 
     TEST_RESULTS();
-    return 0;
+    return __test_stats.failed ? 1 : 0;
 }
