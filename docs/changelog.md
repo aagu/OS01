@@ -5,6 +5,12 @@
 
 ## 2026-12-12
 
+- refactor(net,e1000): **DUP-12 闭环——清理 `e1000.c` 零调用者的旧单实例 lwIP/启动双轨代码**（分支 `feat/dup-12-e1000-legacy-cleanup`）：
+  - **删除旧过渡 API**：`kernel/arch/x86_64/driver/e1000.c` 尾部 163 行的 7 个零外部调用者旧 API（`e1000_legacy_init` / `e1000_init` / `e1000_link_up` / `e1000_poll_rx` / `e1000_process_rx` / `e1000_xmit` / `e1000_netif_init` 及静态 `e1000_netif_input`）与全局 `s_legacy_instance` 单例整体移除；`e1000_remove` 同步删除单例清位与仅服务旧路径的 rxq 排空循环。这些入口与 `e1000_probe` / `e1000_ndev_poll_rx` 重复实现 BAR 映射、IRQ/MSI 绑定与 RX `pbuf` 分发，自 ARCH-9 Task 9 起即无调用者。
+  - **头文件收敛**：`kernel/include/driver/e1000.h` 删除上述旧 API 声明，以及仅服务旧路径的 `legacy_mode` / `rxq` / `netif_ptr` 字段、`e1000_rxq_t` 类型与 `E1000_RXQ_DEPTH` 定义和 `lwip/netif.h` 包含；`e1000.c` 的 lwIP 包含收敛为仅 `lwip/pbuf.h`（`netif/ethernet.h` / `lwip/tcpip.h` / `lwip/etharp.h` 胶水一并删除）。
+  - **注释同步**：`kernel/net/net.c` 与 `kernel/net/sys_arch.c` 中引用已删除符号的历史注释改写为现行描述。
+  - **门禁**：全树 `grep -rn -e e1000_netif_init -e e1000_legacy_init -e e1000_poll_rx` 代码树 0 命中（仅 `docs/superpowers/`、`docs/archive/` 只读归档保留历史过程描述）；fresh worktree `make lib` 后 `make test-host` 全绿（343 PASS，含 `test_e1000_instances`）；`make test-static` 全绿（18 项审计，含 driver-model-boundary）；x86_64 QEMU `SUITE=network` 11/11 与 `SUITE=driver-model` 31/31 全绿（覆盖 e1000/virtio/mixed/two-e1000 拓扑与 IRQ 模式矩阵）。
+
 - fix(cpumask,subsys,gic): **清理 `docs/roadmap.md` Parked 项——`cpumask_t` 容量契约、`subsys_cpu_prepare_result` 宽度解耦、`irq_probe` 哨兵窗口去重及 3 项已闭环核销**：
   - **`cpumask_t` 显式容量契约**：`kernel/include/lib/cpumask.h` 与 `kernel/lib/cpumask.c` 为 `cpumask_t` 新增 `uint32_t capacity` 字段与 `cpumask_capacity()`（`0` 兼容仅初始化 `.bits` 的静态/栈掩码并回落至 `num_cpus`），`cpumask_alloc_n()` 记录分配容量、`cpumask_free()` 归零，所有读写/遍历/拷贝/比较 helper 与 `for_each_cpu()` 均按掩码自身容量限界，杜绝 `cpumask_alloc_n()` 与全局 `num_cpus` 宽度不一致时的越界访问；同时对齐 `task.h` 及宿主 mock 的 `.bits` 指定初始化器消除 `-Wmissing-field-initializers`。
   - **`subsys_cpu_prepare_result()` 宽度解耦**：`kernel/subsys/subsys.c` 在注册时清零 `failed_mask.capacity`，`cpumask_copy()` 按 `min(dst_cap, src_cap)` 拷贝并清零目标尾字，即使查询时 `num_cpus` 与 prepare 阶段不同也无越界读写；`hosttests/cases/test_boot_contract_cpu_prepare.c` 新增 `test_cpu_prepare_result_decoupled_from_num_cpus_change()` 覆盖 4→65 扩容与 65→4 缩容。

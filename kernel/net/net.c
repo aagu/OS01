@@ -27,8 +27,7 @@
 
 /* RX dispatch called from the tcpip thread (see kernel/net/sys_arch.c
  * sys_arch_mbox_fetch).  Sweeps every registered card with the agreed
- * 64-packet budget.  Replaces the legacy is_virtio / e1000_poll_rx
- * dispatch. */
+ * 64-packet budget (replacing the legacy per-driver RX dispatch). */
 unsigned net_poll_rx_count(void)
 {
     return net_device_poll_all_count();

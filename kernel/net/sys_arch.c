@@ -262,7 +262,7 @@ void sys_mbox_post(sys_mbox_t *mbox, void *msg)
 
 // ── Periodic wakeup for mbox_fetch ────────────────────────────
 // lwIP's tcpip_thread must periodically wake to process buffered
-// RX packets (e1000_process_rx / virtio RX run only in its context).
+// RX packets (e1000 / virtio RX polling runs only in its context).
 // A periodic timer posts a sentinel; sys_arch_mbox_fetch consumes it
 // internally and re-enters the wait loop.  The sentinel MUST NOT be
 // NULL — tcpip_thread asserts on NULL ("invalid message").

@@ -21,15 +21,8 @@
 #include <arch/x86_64/vmm.h>
 
 #ifndef OS01_HOST_TEST
-#include "lwip/netif.h"
 #include "lwip/pbuf.h"
-#include "netif/ethernet.h"
-#include "lwip/tcpip.h"
-#include "lwip/etharp.h"
 #endif
-
-// ── Static legacy instance pointer (for transitional compatibility) ────
-static struct e1000_instance *s_legacy_instance = NULL;
 
 // ── MMIO helpers ───────────────────────────────────────────────
 static inline uint32_t e1000_read(struct e1000_instance *inst, uint32_t reg)
@@ -425,7 +418,6 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
     memset(inst, 0, sizeof(*inst));
 
     inst->pdev = pdev;
-    inst->legacy_mode = false;
     inst->mmio_phys = mmio_phys;
 
 #ifndef OS01_HOST_TEST
@@ -607,10 +599,6 @@ void e1000_remove(struct pci_device *pdev)
     struct e1000_instance *inst = (struct e1000_instance *)pdev->driver_data;
     if (!inst) return;
 
-    if (inst == s_legacy_instance) {
-        s_legacy_instance = NULL;
-    }
-
     // 1. Stop device & disable interrupt sources
     inst->stopped = true;
     e1000_write(inst, E1000_REG_IMC, 0xFFFFFFFF);
@@ -628,17 +616,11 @@ void e1000_remove(struct pci_device *pdev)
         inst->irq_owned = false;
     }
 
-    // 3. Revoke unconsumed ndev & drain rxq
+    // 3. Revoke unconsumed ndev
     if (inst->ndev) {
         net_device_unregister_boot(inst->ndev);
         kfree(inst->ndev);
         inst->ndev = NULL;
-    }
-    for (int i = 0; i < E1000_RXQ_DEPTH; i++) {
-        if (inst->rxq.buf[i]) {
-            kfree(inst->rxq.buf[i]);
-            inst->rxq.buf[i] = NULL;
-        }
     }
 
     // 4. Disable bus master before freeing DMA memory
@@ -694,167 +676,3 @@ const struct pci_driver e1000_pci_driver = {
 };
 
 PCI_DRIVER_DECLARE(e1000_pci_driver);
-
-// ── Legacy transitional APIs ──────────────────────────────────
-int e1000_legacy_init(struct pci_device *pdev, uint64_t bar, uint8_t gsi, int use_msi)
-{
-    if (s_legacy_instance && s_legacy_instance->initialized) return 0;
-
-    struct e1000_instance *inst = kmalloc(sizeof(struct e1000_instance));
-    if (!inst) return -ENOMEM;
-    memset(inst, 0, sizeof(*inst));
-
-    inst->pdev = pdev;
-    inst->legacy_mode = true;
-    inst->mmio_phys = bar;
-
-#ifndef OS01_HOST_TEST
-    uint64_t bar_page = bar & PAGE_2M_MASK;
-    x86_vmm_map_2m(kernel_map, bar_page, (uintptr_t)Phy_To_Virt(bar_page), PAGE_KERNEL_PMD_NOCACHE);
-#endif
-    inst->mmio = (volatile uint8_t *)Phy_To_Virt(bar);
-
-    int rc = e1000_setup_hw(inst);
-    if (rc != 0) {
-        e1000_free_dma(inst);
-        kfree(inst);
-        return rc;
-    }
-
-    if (pdev) {
-        pdev->driver_data = inst;
-    }
-
-    if (use_msi && pdev != NULL &&
-        pci_alloc_irq_vectors(pdev, 1U, 1U, PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI) > 0 &&
-        pci_irq_request(pdev, 0U, e1000_msi_handler, inst, "e1000") == 0) {
-        inst->gsi = 0;
-        inst->irq_mode = NIC_MSIX;
-        inst->msix_owned = true;
-        inst->irq_owned = false;
-    } else
-    {
-        inst->gsi = gsi;
-        inst->irq_mode = NIC_INTX;
-        register_irq(gsi, NULL, &e1000_handler, (uint64_t)(uintptr_t)inst,
-                     IRQF_TRIGGER_LEVEL, "e1000");
-        inst->irq_owned = true;
-        inst->msix_owned = false;
-    }
-
-    if (use_msi) {
-        e1000_write(inst, E1000_REG_IVAR,
-                    (0x8 | 0) | ((0x8 | 0) << 4) | ((0x8 | 0) << 8) |
-                    ((0x8 | 0) << 12) | ((0x8 | 0) << 16));
-        e1000_write(inst, E1000_REG_IMS,
-            E1000_ICR_RXQ0 | E1000_ICR_TXQ0 | E1000_ICR_OTHER |
-            E1000_ICR_LSC | E1000_ICR_RXDMT0);
-    } else {
-        e1000_write(inst, E1000_REG_IMS,
-            E1000_ICR_RXT0 | E1000_ICR_RXDMT0 | E1000_ICR_TXDW | E1000_ICR_LSC);
-    }
-
-    inst->initialized = 1;
-    s_legacy_instance = inst;
-
-    log_info("e1000: MAC %02x:%02x:%02x:%02x:%02x:%02x IRQ=%u%s\n",
-                inst->mac[0], inst->mac[1], inst->mac[2],
-                inst->mac[3], inst->mac[4], inst->mac[5],
-                inst->gsi, use_msi ? " (MSI-X v0x39)" : "");
-    return 0;
-}
-
-int e1000_init(uint64_t bar_phys, uint8_t gsi, int use_msi)
-{
-    return e1000_legacy_init(NULL, bar_phys, gsi, use_msi);
-}
-
-int e1000_link_up(void)
-{
-    if (!s_legacy_instance || !s_legacy_instance->initialized) return 0;
-    return (e1000_read(s_legacy_instance, E1000_REG_STATUS) & E1000_STATUS_LU) != 0;
-}
-
-void e1000_poll_rx(void)
-{
-    if (!s_legacy_instance || !s_legacy_instance->initialized) return;
-    struct e1000_instance *inst = s_legacy_instance;
-
-    while (inst->rx_descs[inst->rx_tail].status & E1000_RXD_STAT_DD) {
-        uint32_t i = inst->rx_tail;
-        uint16_t len = inst->rx_descs[i].length;
-
-        if (len > 0 && len < 1600) {
-            int next = (inst->rxq.head + 1) % E1000_RXQ_DEPTH;
-            if (next != inst->rxq.tail) {
-                uint8_t *buf = (uint8_t *)kmalloc(len);
-                if (buf) {
-                    memcpy(buf, inst->rx_bufs[i], len);
-                    inst->rxq.buf[inst->rxq.head] = buf;
-                    inst->rxq.len[inst->rxq.head] = len;
-                    inst->rxq.head = next;
-                }
-            }
-        }
-
-        inst->rx_descs[i].status = 0;
-        arch_wmb();
-        e1000_write(inst, E1000_REG_RDT, i);
-        inst->rx_tail = (i + 1) % E1000_NUM_RX_DESC;
-    }
-}
-
-void e1000_process_rx(void)
-{
-    if (!s_legacy_instance || !s_legacy_instance->initialized) return;
-    struct e1000_instance *inst = s_legacy_instance;
-
-    while (inst->rxq.tail != inst->rxq.head) {
-        uint8_t *buf = inst->rxq.buf[inst->rxq.tail];
-        uint16_t len = inst->rxq.len[inst->rxq.tail];
-        inst->rxq.buf[inst->rxq.tail] = NULL;
-        inst->rxq.tail = (inst->rxq.tail + 1) % E1000_RXQ_DEPTH;
-
-        struct pbuf *p = pbuf_alloc(PBUF_RAW, len, PBUF_POOL);
-        if (p) {
-            if (pbuf_take(p, buf, len) != ERR_OK ||
-                (inst->netif_ptr && inst->netif_ptr->input(p, inst->netif_ptr) != ERR_OK))
-                pbuf_free(p);
-        }
-        kfree(buf);
-    }
-}
-
-err_t e1000_xmit(struct netif *netif, struct pbuf *p)
-{
-    (void)netif;
-    if (!s_legacy_instance) return ERR_IF;
-    int rc = e1000_instance_xmit(s_legacy_instance, p);
-    return rc == 0 ? ERR_OK : ERR_MEM;
-}
-
-static err_t e1000_netif_input(struct pbuf *p, struct netif *n)
-{
-#ifndef OS01_HOST_TEST
-    return ethernet_input(p, n);
-#else
-    (void)p; (void)n;
-    return ERR_OK;
-#endif
-}
-
-err_t e1000_netif_init(struct netif *netif)
-{
-    if (!s_legacy_instance) return ERR_IF;
-    s_legacy_instance->netif_ptr = netif;
-    netif->input = e1000_netif_input;
-    netif->hwaddr_len = 6;
-    memcpy(netif->hwaddr, s_legacy_instance->mac, 6);
-    netif->mtu = 1500;
-    netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
-    netif->linkoutput = e1000_xmit;
-#ifndef OS01_HOST_TEST
-    netif->output = etharp_output;
-#endif
-    return ERR_OK;
-}
