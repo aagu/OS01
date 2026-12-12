@@ -1562,3 +1562,121 @@ bool aarch64_pt_range_accessible(const uint64_t *root, uint64_t va,
     }
     return true;
 }
+
+int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,
+                       aarch64_pt_leaf_cb_t cb, void *ctx)
+{
+    vmm_gate_check();
+    int rv = root_valid(root);
+    if (rv != AARCH64_PT_OK) return rv;
+    if (cb == NULL) return AARCH64_PT_EINVAL;
+    if ((start_va & (PAGE_4K_SIZE - 1)) != 0 ||
+        (end_va   & (PAGE_4K_SIZE - 1)) != 0)
+        return AARCH64_PT_EINVAL;
+    if (start_va > end_va || end_va > AARCH64_PT_VA_LIMIT_LO)
+        return AARCH64_PT_EINVAL;
+    if (start_va == end_va)
+        return AARCH64_PT_OK;
+
+    uint64_t root_pa = (uint64_t)((uintptr_t)root - (uintptr_t)ARCH_PAGE_OFFSET);
+    uint64_t va = start_va;
+
+    while (va < end_va) {
+        uint64_t l0 = (va >> AARCH64_PT_L0_SHIFT) & AARCH64_PT_IDX_MASK;
+        uint64_t d0 = root[l0];
+        if ((d0 & AARCH64_PT_DESC_VALID) == 0) {
+            uint64_t next = (va & ~((UINT64_C(1) << AARCH64_PT_L0_SHIFT) - 1)) +
+                            (UINT64_C(1) << AARCH64_PT_L0_SHIFT);
+            if (next <= va || next >= end_va) break;
+            va = next;
+            continue;
+        }
+        if ((d0 & AARCH64_PT_DESC_TABLE) == 0)
+            return AARCH64_PT_EINVAL;
+        uint64_t l1_pa = d0 & AARCH64_PT_PA_MASK;
+        if (l1_pa >= AARCH64_PT_PA_LIMIT)
+            return AARCH64_PT_EINVAL;
+        uint64_t *l1_tbl = (uint64_t *)(uintptr_t)(l1_pa + ARCH_PAGE_OFFSET);
+
+        uint64_t l1 = (va >> AARCH64_PT_L1_SHIFT) & AARCH64_PT_IDX_MASK;
+        uint64_t d1 = l1_tbl[l1];
+        if ((d1 & AARCH64_PT_DESC_VALID) == 0) {
+            uint64_t next = (va & ~((UINT64_C(1) << AARCH64_PT_L1_SHIFT) - 1)) +
+                            (UINT64_C(1) << AARCH64_PT_L1_SHIFT);
+            if (next <= va || next >= end_va) break;
+            va = next;
+            continue;
+        }
+        if ((d1 & AARCH64_PT_DESC_TABLE) == 0)
+            return AARCH64_PT_ECONFLICT;
+        uint64_t l2_pa = d1 & AARCH64_PT_PA_MASK;
+        if (l2_pa >= AARCH64_PT_PA_LIMIT)
+            return AARCH64_PT_EINVAL;
+        uint64_t *l2_tbl = (uint64_t *)(uintptr_t)(l2_pa + ARCH_PAGE_OFFSET);
+
+        uint64_t l2 = (va >> AARCH64_PT_L2_SHIFT) & AARCH64_PT_IDX_MASK;
+        spinlock_T *pt_lock = pt_lock_for(root_pa, (uint32_t)l2);
+        spin_lock(pt_lock);
+        uint64_t d2 = l2_tbl[l2];
+        spin_unlock(pt_lock);
+
+        if ((d2 & AARCH64_PT_DESC_VALID) == 0) {
+            uint64_t next = (va & ~((UINT64_C(1) << AARCH64_PT_L2_SHIFT) - 1)) +
+                            (UINT64_C(1) << AARCH64_PT_L2_SHIFT);
+            if (next <= va || next >= end_va) break;
+            va = next;
+            continue;
+        }
+        if ((d2 & AARCH64_PT_DESC_TABLE) == 0)
+            return AARCH64_PT_ECONFLICT;
+        uint64_t l3_pa = d2 & AARCH64_PT_PA_MASK;
+        if (l3_pa >= AARCH64_PT_PA_LIMIT)
+            return AARCH64_PT_EINVAL;
+        uint64_t *l3_tbl = (uint64_t *)(uintptr_t)(l3_pa + ARCH_PAGE_OFFSET);
+
+        uint64_t l2_end = (va & ~((UINT64_C(1) << AARCH64_PT_L2_SHIFT) - 1)) +
+                          (UINT64_C(1) << AARCH64_PT_L2_SHIFT);
+        if (l2_end <= va || l2_end > end_va)
+            l2_end = end_va;
+
+        while (va < l2_end) {
+            uint64_t l3 = (va >> AARCH64_PT_L3_SHIFT) & AARCH64_PT_IDX_MASK;
+            bool present = false;
+            bool stashed = false;
+            uint64_t leaf_pa = 0;
+            uint64_t leaf_sw = 0;
+            uint32_t leaf_perm = 0;
+            int dec_rc = AARCH64_PT_OK;
+
+            spin_lock(pt_lock);
+            uint64_t desc = l3_tbl[l3];
+            if ((desc & AARCH64_PT_DESC_VALID) != 0) {
+                dec_rc = decode_perm(desc, &leaf_perm, &leaf_sw);
+                if (dec_rc == AARCH64_PT_OK) {
+                    leaf_pa = desc & AARCH64_PT_PA_MASK;
+                    present = true;
+                }
+            } else if ((desc & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+                leaf_sw = desc & AARCH64_PT_SW_ALLOWED_MASK;
+                dec_rc = validate_leaf_sw(0, leaf_sw);
+                if (dec_rc == AARCH64_PT_OK) {
+                    leaf_pa = desc & AARCH64_PT_PA_MASK;
+                    present = true;
+                    stashed = true;
+                }
+            }
+            spin_unlock(pt_lock);
+
+            if (dec_rc != AARCH64_PT_OK)
+                return dec_rc;
+            if (present) {
+                int cb_rc = cb(va, leaf_pa, leaf_perm, leaf_sw, stashed, ctx);
+                if (cb_rc != 0)
+                    return cb_rc;
+            }
+            va += PAGE_4K_SIZE;
+        }
+    }
+
+    return AARCH64_PT_OK;
+}

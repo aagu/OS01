@@ -367,4 +367,18 @@ spinlock_T *pt_lock_for(uint64_t root_pa, uint32_t l2_idx);
 int walk_to_l2(uint64_t *root, uint64_t va, bool create,
                uint64_t **pmd_out, int *result_out);
 
+/* Iterative 4-level leaf walker over [start_va, end_va) in ascending VA
+ * order.  Skips empty L0/L1/L2 subtrees in O(1), returns
+ * AARCH64_PT_ECONFLICT on L1/L2 block descriptors, and releases
+ * pt_lock_for(root_pa, l2) before invoking `cb` so callbacks may safely
+ * call aarch64_pt_unmap_4k_ext / aarch64_pt_replace_4k on the same root.
+ * A non-zero callback return stops the walk and is propagated verbatim
+ * (< 0 error, > 0 early stop). */
+typedef int (*aarch64_pt_leaf_cb_t)(uint64_t va, uint64_t pa,
+                                    uint32_t perm, uint64_t sw,
+                                    bool stashed, void *ctx);
+
+int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,
+                       aarch64_pt_leaf_cb_t cb, void *ctx);
+
 #endif /* OS01_AARCH64_PAGE_TABLE_H */

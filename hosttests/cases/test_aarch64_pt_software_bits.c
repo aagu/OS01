@@ -759,6 +759,130 @@ TEST_FUNC(test_4bit_sw_truth_table_passthrough_and_bbm_classification)
     assert_eq((uint64_t)(AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_SHARED), qsw);
 }
 
+
+struct walk_rec {
+    uint64_t va;
+    uint64_t pa;
+    uint32_t perm;
+    uint64_t sw;
+    bool     stashed;
+};
+
+struct walk_collect {
+    struct walk_rec items[16];
+    int             count;
+    int             stop_after;
+    int             stop_rc;
+    uint64_t       *unmap_root;
+};
+
+static int walk_collect_cb(uint64_t va, uint64_t pa, uint32_t perm,
+                           uint64_t sw, bool stashed, void *ctx)
+{
+    struct walk_collect *c = (struct walk_collect *)ctx;
+    if (c->count < 16) {
+        c->items[c->count].va = va;
+        c->items[c->count].pa = pa;
+        c->items[c->count].perm = perm;
+        c->items[c->count].sw = sw;
+        c->items[c->count].stashed = stashed;
+    }
+    c->count++;
+    if (c->unmap_root != NULL) {
+        int urc = aarch64_pt_unmap_4k_ext(c->unmap_root, va, NULL, NULL, NULL);
+        if (urc != AARCH64_PT_OK && urc != AARCH64_PT_EPROT_NONE)
+            return urc;
+    }
+    if (c->stop_after > 0 && c->count >= c->stop_after)
+        return c->stop_rc;
+    return 0;
+}
+
+TEST_FUNC(test_walk_4k_sparse_order_reentrancy_and_stop)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    /* Invalid args */
+    struct walk_collect col;
+    memset(&col, 0, sizeof(col));
+    assert_eq(AARCH64_PT_EINVAL, aarch64_pt_walk_4k(NULL, 0, 0x1000ULL, walk_collect_cb, &col));
+    assert_eq(AARCH64_PT_EINVAL, aarch64_pt_walk_4k(root, 0, 0x1000ULL, NULL, &col));
+    assert_eq(AARCH64_PT_EINVAL, aarch64_pt_walk_4k(root, 0x100ULL, 0x1000ULL, walk_collect_cb, &col));
+    assert_eq(AARCH64_PT_EINVAL, aarch64_pt_walk_4k(root, 0x2000ULL, 0x1000ULL, walk_collect_cb, &col));
+    assert_eq(AARCH64_PT_OK, aarch64_pt_walk_4k(root, 0x2000ULL, 0x2000ULL, walk_collect_cb, &col));
+    assert_eq(0, col.count);
+
+    /* Empty tree across wide sparse range (prunes empty L0/L1/L2 in O(1)). */
+    assert_eq(AARCH64_PT_OK, aarch64_pt_walk_4k(root, 0x1000ULL, 0x0000800000000000ULL,
+                                                walk_collect_cb, &col));
+    assert_eq(0, col.count);
+
+    /* Sparse leaves across different L2 subtrees + PROT_NONE|SHARED + PROT_NONE|BACKING. */
+    uint64_t va0 = 0x00400000ULL;
+    uint64_t va1 = 0x00601000ULL; /* different L2 */
+    uint64_t va2 = 0x40002000ULL; /* different L1 */
+    uint64_t va3 = 0x40003000ULL;
+    assert_eq(0, aarch64_pt_map_4k_ext(root, va0, 0x30000ULL,
+                                       AARCH64_PT_USER_RO | AARCH64_PT_EXEC,
+                                       AARCH64_PT_SOFTWARE_SHARED));
+    assert_eq(0, aarch64_pt_map_4k_ext(root, va1, 0x31000ULL,
+                                       AARCH64_PT_USER_RO,
+                                       AARCH64_PT_SOFTWARE_PROTNONE |
+                                       AARCH64_PT_SOFTWARE_SHARED));
+    assert_eq(0, aarch64_pt_map_4k_ext(root, va2, 0x32000ULL,
+                                       AARCH64_PT_USER_RO,
+                                       AARCH64_PT_SOFTWARE_PROTNONE |
+                                       AARCH64_PT_SOFTWARE_BACKING));
+    assert_eq(0, aarch64_pt_map_4k_ext(root, va3, 0x33000ULL,
+                                       AARCH64_PT_USER_RW, 0));
+
+    memset(&col, 0, sizeof(col));
+    assert_eq(AARCH64_PT_OK, aarch64_pt_walk_4k(root, 0x1000ULL, 0x80000000ULL,
+                                                walk_collect_cb, &col));
+    assert_eq(4, col.count);
+    assert_eq(va0, col.items[0].va);
+    assert_eq((uint64_t)AARCH64_PT_SOFTWARE_SHARED, col.items[0].sw);
+    assert_true(!col.items[0].stashed);
+    assert_eq(va1, col.items[1].va);
+    assert_eq((uint64_t)(AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_SHARED), col.items[1].sw);
+    assert_true(col.items[1].stashed);
+    assert_eq(va2, col.items[2].va);
+    assert_eq((uint64_t)(AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_BACKING), col.items[2].sw);
+    assert_true(col.items[2].stashed);
+    assert_eq(va3, col.items[3].va);
+    assert_eq((uint64_t)0, col.items[3].sw);
+    assert_true(!col.items[3].stashed);
+
+    /* Early stop (> 0) and error abort (< 0). */
+    memset(&col, 0, sizeof(col));
+    col.stop_after = 2;
+    col.stop_rc = 7;
+    assert_eq(7, aarch64_pt_walk_4k(root, 0x1000ULL, 0x80000000ULL, walk_collect_cb, &col));
+    assert_eq(2, col.count);
+
+    memset(&col, 0, sizeof(col));
+    col.stop_after = 1;
+    col.stop_rc = -12;
+    assert_eq(-12, aarch64_pt_walk_4k(root, 0x1000ULL, 0x80000000ULL, walk_collect_cb, &col));
+    assert_eq(1, col.count);
+
+    /* Reentrant unmap inside callback (pt_lock must be released before cb). */
+    memset(&col, 0, sizeof(col));
+    col.unmap_root = root;
+    assert_eq(AARCH64_PT_OK, aarch64_pt_walk_4k(root, 0x1000ULL, 0x80000000ULL,
+                                                walk_collect_cb, &col));
+    assert_eq(4, col.count);
+
+    /* Tree is now completely empty. */
+    memset(&col, 0, sizeof(col));
+    assert_eq(AARCH64_PT_OK, aarch64_pt_walk_4k(root, 0x1000ULL, 0x80000000ULL,
+                                                walk_collect_cb, &col));
+    assert_eq(0, col.count);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_map_protnone_query_returns_e_prot_none_with_pa),
     TEST_ENTRY(test_unmap_protnone_returns_pa_does_not_free),
@@ -772,6 +896,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_normal_nc_encode_decode_and_rejections),
     TEST_ENTRY(test_ensure_normal_nc_2m_block_and_alias_conflict),
     TEST_ENTRY(test_4bit_sw_truth_table_passthrough_and_bbm_classification),
+    TEST_ENTRY(test_walk_4k_sparse_order_reentrancy_and_stop),
 TEST_LIST_END
 
 int main(void)

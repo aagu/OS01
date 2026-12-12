@@ -486,6 +486,8 @@ static const entry_spec_t k_page_table_entries[] = {
       0, NULL },
     { "bool aarch64_pt_range_accessible(const uint64_t *root, uint64_t va,",
       0, NULL },
+    { "int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,",
+      0, NULL },
 };
 
 static const entry_spec_t k_vmm_backend_entries[] = {
