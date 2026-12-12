@@ -118,6 +118,8 @@ static struct {
 static bool control_ready(task_t *waiter)
 {
     unsigned cpu = waiter->cpu;
+    if (cpu >= SELFTEST_MAX_CPUS || !bc_gate[cpu].flag)
+        return true;
     return __atomic_load_n(bc_gate[cpu].flag, __ATOMIC_ACQUIRE) >=
                bc_gate[cpu].expected ||
            __atomic_load_n(&bc_abort, __ATOMIC_ACQUIRE) ||
@@ -127,6 +129,11 @@ static bool control_ready(task_t *waiter)
 static int worker_wait_progress(const volatile int *flag, int expected, int *err)
 {
     unsigned cpu = cpu_id();
+    if (cpu >= SELFTEST_MAX_CPUS) {
+        if (err) *err = -ERANGE;
+        __atomic_store_n(&bc_abort, 1, __ATOMIC_RELEASE);
+        return 0;
+    }
     uint64_t deadline = jiffies + BC_WAIT_TICKS;
     arch_local_irq_enable();
     while (__atomic_load_n(flag, __ATOMIC_ACQUIRE) < expected) {
@@ -433,13 +440,15 @@ int test_bcache_smp_coherence(void)
 {
     arch_irq_state_t flags = arch_local_irq_save();
     unsigned hcpu = cpu_id(), peer;
-    for (peer = 0; peer < num_cpus; peer++)
+    unsigned cpu_limit = num_cpus < SELFTEST_MAX_CPUS ? num_cpus : SELFTEST_MAX_CPUS;
+    for (peer = 0; peer < cpu_limit; peer++)
         if (peer != hcpu &&
             __atomic_load_n(&percpu_data[peer].online, __ATOMIC_ACQUIRE) &&
             percpu_data[peer].scheduler_ok)
             break;
-    if (peer >= num_cpus) {
-        serial_printk("[selftest] bcache_smp_coherence FAIL (requires two scheduler-ready CPUs)\n");
+    if (hcpu >= SELFTEST_MAX_CPUS || peer >= cpu_limit) {
+        serial_printk("[selftest] bcache_smp_coherence FAIL (requires two scheduler-ready CPUs within SELFTEST_MAX_CPUS=%u)\n",
+                      SELFTEST_MAX_CPUS);
         arch_local_irq_restore(flags);
         return -1;
     }

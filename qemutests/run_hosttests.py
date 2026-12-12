@@ -33,8 +33,9 @@ Per-binary acceptance (spec §6.2):
     spec §6.2 "空日志不能通过").  If it prints a ``Total/Passed/Failed``
     summary that summary must be complete (total == passed + failed) and
     report zero failures; a printed nonzero-failed summary with exit 0 is
-    a FAIL.  The framework's ``>>> SOME TESTS FAILED <<<`` banner alone is
-    also a FAIL.
+    a FAIL.  The framework's ``>>> SOME TESTS FAILED <<<`` banner alone,
+    or any per-assertion ``[FAIL]`` line without a summary (or
+    contradicting a 0-failure summary), is also a FAIL.
   * A **migrated** binary (emits a protocol-v1 trace) is validated
     *additionally* with ``parse_v1(text, suite="hosttests")``: the selected
     case ids, the started ids and the terminal ids must all agree, every
@@ -101,6 +102,10 @@ _SUMMARY_RE = re.compile(
 
 # The framework failure banner (printed whenever __test_stats.failed > 0).
 _FAILURE_BANNER = ">>> SOME TESTS FAILED <<<"
+
+# Per-assertion failure lines printed by test_framework.h and custom
+# host-test harnesses (e.g. "  [FAIL] file.c:42: assert_eq(...)").
+_FAIL_LINE_RE = re.compile(r"^\s*\[FAIL\](?:\s|$)", re.MULTILINE)
 
 # Anchored protocol prefix shared with qemutests/harness/result.py.
 _PROTOCOL_PREFIX = "[TEST] "
@@ -227,7 +232,9 @@ def legacy_errors(text: str, *, allow_empty: bool = False) -> List[str]:
     framework binaries print the assertion summary regardless):
       * an empty log cannot pass (spec §6.2) — unless ``allow_empty``;
       * a printed summary must be complete and report zero failures;
-      * the framework failure banner alone is a failure.
+      * the framework failure banner alone is a failure;
+      * any printed ``[FAIL]`` assertion line without a summary (or
+        contradicting a 0-failure summary) is a failure.
 
     ``allow_empty`` is set **only** for a binary named on the
     ``--exit-status`` allowlist (a binary that reports solely through its
@@ -241,10 +248,12 @@ def legacy_errors(text: str, *, allow_empty: bool = False) -> List[str]:
         return errors
 
     saw_summary = False
+    summary_reported_failure = False
     for match in _SUMMARY_RE.finditer(text):
         saw_summary = True
         total, passed, failed = (int(g) for g in match.groups())
         if failed != 0:
+            summary_reported_failure = True
             errors.append(
                 f"printed summary reports {failed} failure(s) "
                 f"with child exit 0"
@@ -257,6 +266,19 @@ def legacy_errors(text: str, *, allow_empty: bool = False) -> List[str]:
 
     if not saw_summary and _FAILURE_BANNER in text:
         errors.append("printed failure banner without a summary")
+
+    fail_lines = _FAIL_LINE_RE.findall(text)
+    if fail_lines and not summary_reported_failure:
+        if saw_summary:
+            errors.append(
+                f"printed {len(fail_lines)} [FAIL] line(s) "
+                f"despite summary reporting 0 failures"
+            )
+        else:
+            errors.append(
+                f"printed {len(fail_lines)} [FAIL] line(s) "
+                f"without a summary"
+            )
 
     return errors
 

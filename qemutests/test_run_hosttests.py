@@ -72,6 +72,23 @@ echo "  >>> SOME TESTS FAILED <<<"
 exit 0
 """
 
+# A binary that prints a per-assertion [FAIL] line, omits TEST_RESULTS(),
+# and exits 0 (the false-green shape caught by tightening legacy_errors).
+SCRIPT_UNSUMMARIZED_FAIL_LINE = """\
+echo "  [TEST] xhci full probe"
+echo "  [FAIL] test_xhci_init.c:495: assert_eq(16=16, config & 0xFF=32)"
+echo "All tests passed!"
+exit 0
+"""
+
+# A binary that prints a [FAIL] line but a contradictory 0-failure summary.
+SCRIPT_FAIL_LINE_WITH_ZERO_SUMMARY = """\
+echo "  [FAIL] custom.c:10: unexpected state"
+echo "  Total: 1 | Passed: 1 | Failed: 0"
+echo "  >>> ALL TESTS PASSED <<<"
+exit 0
+"""
+
 # A migration victim that claims success but silently skips a case:
 # SELECT declares one id, BEGIN/PASS use a *different* id (same count).
 SCRIPT_V1_ID_SUBSTITUTION = """\
@@ -305,6 +322,10 @@ class AcceptanceTests(unittest.TestCase):
              SCRIPT_V1_PASS, {}, 0, "PASS"),
             ("masked-failure-summary-with-zero-rc", "masked.elf", "masked",
              SCRIPT_MASKED_FAILURE, {}, 1, "FAIL"),
+            ("unsummarized-fail-line-with-zero-rc", "unsumfail.elf", "unsumfail",
+             SCRIPT_UNSUMMARIZED_FAIL_LINE, {}, 1, "FAIL"),
+            ("fail-line-contradicting-zero-summary", "contradict.elf", "contradict",
+             SCRIPT_FAIL_LINE_WITH_ZERO_SUMMARY, {}, 1, "FAIL"),
             ("empty-output-with-zero-rc", "silent.elf", "silent",
              SCRIPT_EMPTY_OUTPUT, {}, 1, "FAIL"),
             ("crash", "crash.elf", "crash",

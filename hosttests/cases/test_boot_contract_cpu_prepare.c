@@ -465,5 +465,5 @@ int main(void)
     test_cpu_prepare_result_corner_cases();
 
     TEST_RESULTS();
-    return 0;
+    return __test_stats.failed ? 1 : 0;
 }

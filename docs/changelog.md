@@ -5,6 +5,13 @@
 
 ## 2026-12-12
 
+- fix(tests,selftest): **闭环 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的 hosttest 假绿收紧、返回值与 `test_bcache` CPU 上界守卫**：
+  - **xHCI 宿主假绿修复**：`hosttests/cases/test_xhci_init.c:495` 将过时的 `MaxSlotsEn` 硬编码 `16` 改为 `XHCI_MAX_MANAGED_SLOTS`（`32`），并在 `main()` 改为调用 `TEST_RESULTS()` 及 `return __test_stats.failed ? 1 : 0`，消除既有 `[FAIL]` 打印却 exit 0 的假绿。
+  - **全局收紧 `run_hosttests.py::legacy_errors`**：新增 `_FAIL_LINE_RE`（`^\s*\[FAIL\](?:\s|$)`），对输出 `[FAIL]` 断言行但无 summary 或与 0-failure summary 矛盾的 legacy host 二进制一律判 FAIL；在 `qemutests/test_run_hosttests.py` 补充 `unsummarized-fail-line-with-zero-rc` 与 `fail-line-contradicting-zero-summary` 两条回归单测。
+  - **`boot_contract` 退出码对齐**：`hosttests/cases/test_boot_contract_cpu_prepare.c::main` 改为 `return __test_stats.failed ? 1 : 0`。
+  - **`test_bcache` CPU 上界检查**：`kernel/selftest/test_bcache.c` 在 `test_bcache_smp_coherence()` 将 `peer` 选核上界钳位至 `min(num_cpus, SELFTEST_MAX_CPUS)` 并校验 `hcpu < SELFTEST_MAX_CPUS`，同时在 `worker_wait_progress()` 与 `control_ready()` 为 `bc_gate[cpu]` 补防御性上界检查，防止 >256 核拓扑越界。
+  - **验证**：`test_xhci_init.elf`（1401/1401 PASS）与 `test_boot_contract_cpu_prepare.elf`（91/91 PASS）经 `run_hosttests.py` 全绿；`python3 -m unittest qemutests.test_run_hosttests -v` 26/26 OK；`kernel/selftest/test_bcache.c` 以 `x86_64-clang` `KERNEL_SELFTEST=1` 零告警编出 `test_bcache.o`（强符号 `test_bcache_smp_coherence`）；`check-test-catalog` 与 `check-scenarios`（478 场景）全绿。
+
 - fix(net,virtio): **闭环 `docs/roadmap.md` Parked 项——DUP-5 评审遗留的 TX 轮询回收与 PCI 适配器越层写 `core.ready`**：
   - **TX 完成回收补齐**：`core_poll_rx()`（`kernel/driver/virtio_net_core.c`）在进入数据面门控后、进入 RX 锁前，在 `core->tx_lock` 下检查 `core->tx_inflight != 0` 并调用 `tx_reclaim_locked()`，消除突发发包停流后已完成 TX 描述符与 4 KiB 页滞留至下一次 `core_xmit()` 的行为回归（不与 `rx_lock` 嵌套，且 `core_xmit()` 在 `poll_after_xmit` 调用 `core_poll_rx()` 前已释放 `tx_lock`）。
   - **分层约束收口**：确认 `virtio_net_quiesce()`（`kernel/arch/x86_64/driver/virtio-net.c`）仅经 `virtio_net_core_stop()` 调用且返回 `0` 后必走 `core->op_lock` 保护的 `core->ready = false`，移除适配器内无锁越层写 `inst->core.ready = false`；原条目中的 `link_gate` 备注非缺陷，无需改动。

@@ -492,7 +492,7 @@ static void test_xhci_probe_full_success(void)
 
     /* Verify Operational registers */
     uint32_t config = *(uint32_t *)(ctrl->op_regs + XHCI_OP_CONFIG);
-    assert_eq(16, config & 0xFF); /* MaxSlotsEn clamped to 16 */
+    assert_eq(XHCI_MAX_MANAGED_SLOTS, config & 0xFF); /* MaxSlotsEn clamped to XHCI_MAX_MANAGED_SLOTS */
 
     uint64_t dcbaap = *(uint64_t *)(ctrl->op_regs + XHCI_OP_DCBAAP);
     assert_eq(ctrl->dcbaa_dma.bus, dcbaap);
@@ -643,6 +643,6 @@ int main(void)
     test_xhci_probe_dma_cleanup_on_error();
 
     reset_mock_pages();
-    printf("\nAll xHCI Phase 1 tests passed!\n");
-    return 0;
+    TEST_RESULTS();
+    return __test_stats.failed ? 1 : 0;
 }
