@@ -1,7 +1,18 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-11）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-12）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-12
+
+- fix(ci,hosttests): **CI run [`48926781708`](https://github.com/aagu/OS01/actions/runs/48926781708) framework regression 红灯双修——SDHCI 宿主测试非法 group + `run_hosttests` 并行 Ctrl-C 孤儿 worker 竞态**（分支 `fix/ci-48926781708`）：
+  - **症状 1**：`qemutests.test_host_build_contract` 的 `test_inventory_unique` 报 `Invalid group 'aarch64' for test test_q8b_sdhci`。
+  - **根因 1**：SDHCI 链（`85d87b9d`…`33654e67`）新增的三个宿主测试元数据 group 全部非法——`test_q8b_sdhci` 声明 `subsystem: aarch64`、`test_sdhci`/`test_sd_card` 声明 `subsystem: storage`，均不在 `qemutests/test_host_build_contract.py` 的 `VALID_GROUPS` 契约集合内（断言按 inventory 顺序在 `test_q8b_sdhci` 处先失败，两个 `storage` 同样非法只是尚未走到）。三个测试对应内核源码位于 `kernel/driver/`、scenario 台账 `component` 均为 `drivers`，且同链的 `test_q8b_xhci_attach` 已确立 `drivers` 惯例。
+  - **修复 1**：三个 `@os01-test` 元数据 `subsystem` 统一改 `drivers`；`make regen-test-catalog` 同步生成物（`config/test-catalog.json`、`mk/generated/test-registry.mk`），scenario ID（`driver.storage.*` / `driver.aarch64.q8b_sdhci`）不受影响。
+  - **症状 2**：`qemutests.test_run_hosttests` 报 `OSError: [Errno 39] Directory not empty: 'build'`——tempdir 清理 `rmtree` 与残留写入者竞态，单测以 ERROR 结案。
+  - **根因 2**：`run_hosttests` 并行路径的 KeyboardInterrupt 处理器用 `executor.shutdown(wait=False, cancel_futures=True)` 后直接 `raise`，指望 `with` 退出的 `shutdown(wait=True)` 兜底 join。但 Python 3.12（CI 容器）的 `ProcessPoolExecutor.shutdown` 会**无条件**把 `_executor_manager_thread` 置 None（注释称释放文件描述符），`with`-exit 的 wait=True 于是查不到 manager 线程、join 被跳过——工作项已被子进程领走的 worker 成为孤儿，继续往 `build/` 写 run archive，与调用方的清理竞态。CI 容器（Python 3.12.3）实测约 1/30 复现；本机 Python 3.14 该路径已重构，100 次不复现（版本特有，故本地全量门禁难以暴露）。
+  - **修复 2**：处理器内改为 `shutdown(wait=True, cancel_futures=True)` 同步收割（运行中的 bounded by `timeout_s`）后再传播异常，孤儿不再产生。
+  - **门禁**：CI 容器 `test_parallel_interrupt_reaps_all_workers` 修复前 1/30 红率 → 修复后 **200/200**；`test_run_hosttests` 26/26、`test_host_build_contract` 18/18（容器）；宿主 `HARNESS_JOBS=4 make test-harness` 86 模块 **ALL PASSED**（191.56 s，与 CI 同 profile）；`make check-test-catalog` 无漂移、`make check-scenarios` 472 场景通过；`make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_sdhci test_sd_card test_q8b_sdhci" test-host-case` 3/3 PASS。
 
 ## 2026-12-11
 
