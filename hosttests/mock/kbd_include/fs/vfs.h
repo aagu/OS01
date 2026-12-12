@@ -10,9 +10,8 @@
 
 typedef struct vfs_node vfs_node_t;
 
-/* Device mmap commit callback (mirror of the real headers
- * <memory/vm_device.h> + <fs/vfs.h>). */
-enum vm_device_cache { VM_DEVICE_CACHE_UC = 0, VM_DEVICE_CACHE_WB = 1 };
+/* Device mmap commit callback (mirror of <fs/vfs.h>). */
+#include <memory/vm_device.h>
 typedef int (*vfs_mmap_commit_fn)(void *ctx, uint64_t first_pa,
                                   enum vm_device_cache cache);
 

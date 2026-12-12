@@ -17,8 +17,9 @@
 #define AARCH64_PT_DESC_TABLE   UINT64_C(0x002)   /* bit 1: table / L3 page */
 /* L2 block descriptor: bit 1 == 0. */
 #define AARCH64_PT_ATTRINDX_SHIFT 2               /* bits [7:2] MAIR AttrIdx */
-#define AARCH64_PT_ATTR_NORMAL  UINT64_C(0x004)   /* AttrIdx 1 (WBWA) */
-#define AARCH64_PT_ATTR_DEVICE  UINT64_C(0x000)   /* AttrIdx 0 (nGnRnE) */
+#define AARCH64_PT_ATTR_NORMAL    UINT64_C(0x004) /* AttrIdx 1 (WBWA) */
+#define AARCH64_PT_ATTR_DEVICE    UINT64_C(0x000) /* AttrIdx 0 (nGnRnE) */
+#define AARCH64_PT_ATTR_NORMAL_NC UINT64_C(0x008) /* AttrIdx 2 (Normal-NC) */
 #define AARCH64_PT_AP_USER      UINT64_C(0x040)   /* AP[1] bit 6: EL0 access */
 #define AARCH64_PT_AP_RO        UINT64_C(0x080)   /* AP[2] bit 7: read-only */
 #define AARCH64_PT_DESC_AF      UINT64_C(0x400)   /* bit 10 */

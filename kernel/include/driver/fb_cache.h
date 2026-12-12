@@ -2,6 +2,7 @@
 #define _DRIVER_FB_CACHE_H
 
 #include <stdint.h>
+#include <memory/vm_device.h>
 
 /* ── Framebuffer cache policy ─────────────────────────────────────
  *
@@ -36,13 +37,26 @@
  * positively identified ordinary RAM may publish WRITEBACK.
  */
 typedef enum {
-    FB_CACHE_POLICY_UNCACHEABLE = 0, /* UC: PCD=1, PWT=1 */
-    FB_CACHE_POLICY_WRITEBACK  = 1,  /* WB: PCD=0, PWT=0 */
+    FB_CACHE_POLICY_UNCACHEABLE  = 0, /* UC: x86 PCD=1,PWT=1 / ARM64 Device-nGnRnE */
+    FB_CACHE_POLICY_WRITEBACK    = 1, /* WB: x86 PCD=0,PWT=0 / ARM64 Normal WBWA   */
+    FB_CACHE_POLICY_WRITECOMBINE = 2, /* WC: x86 PAT1=WC     / ARM64 Normal-NC     */
 } fb_cache_policy_t;
 
 /* Current policy.  Published once during boot by the identified
  * framebuffer backend, read afterwards by the mapping paths. */
 fb_cache_policy_t fb_cache_policy_get(void);
 void fb_cache_policy_set(fb_cache_policy_t policy);
+
+static inline enum vm_device_cache fb_cache_policy_to_vm(fb_cache_policy_t policy)
+{
+    switch (policy) {
+    case FB_CACHE_POLICY_WRITEBACK:
+        return VM_DEVICE_CACHE_WB;
+    case FB_CACHE_POLICY_WRITECOMBINE:
+        return VM_DEVICE_CACHE_WC;
+    default:
+        return VM_DEVICE_CACHE_UC;
+    }
+}
 
 #endif /* _DRIVER_FB_CACHE_H */

@@ -7,8 +7,11 @@
  */
 
 #include <driver/bga.h>
+#include <driver/fb_cache.h>
 #include <driver/fb_state.h>
 #include <driver/fb_test.h>
+#include <arch/aarch64/fb_remap.h>
+#include <arch/fb_copy.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
 #include <core/printk.h>
@@ -125,18 +128,10 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
                                  ? mapped_vram_limit
                                  : caps.vram_bytes;
 
-    void *vram_va = NULL;
-    int vram_rc = pci_iomap_range(pdev, BOCHS_VRAM_BAR_INDEX, 0ULL, vram_capacity, &vram_va);
-    if (vram_rc != 0 || !vram_va) {
-        log_warn("[bochs-display] BAR0 iomap failed rc=%d addr=0x%llx cap=0x%llx\n",
-                 vram_rc, (unsigned long long)vram_bar->address,
-                 (unsigned long long)vram_capacity);
-        mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
-        s_mmio_base = NULL;
-        return -ENODEV;
-    }
-
     caps.vram_bytes = vram_capacity;
+
+    uint32_t *vram_va = NULL;
+    uint64_t mapped_size = 0;
 
     if (!has_gop) {
         struct fb_info modes[FB_MAX_MODES];
@@ -155,24 +150,36 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
             }
         }
 
+        fb_cache_policy_set(FB_CACHE_POLICY_WRITECOMBINE);
+        int vram_rc = aarch64_fb_remap_prepare(vram_bar->address, vram_capacity,
+                                               &vram_va, &mapped_size);
+        if (vram_rc != 0 || !vram_va) {
+            log_warn("[bochs-display] BAR0 remap_prepare failed rc=%d addr=0x%llx cap=0x%llx\n",
+                     vram_rc, (unsigned long long)vram_bar->address,
+                     (unsigned long long)vram_capacity);
+            mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
+            s_mmio_base = NULL;
+            return -ENODEV;
+        }
+
         bochs_dispi_program_mode(&s_mmio_dispi_ops,
                                  (uint16_t)init_info.width,
                                  (uint16_t)init_info.height, 32U,
                                  VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
-        memset(vram_va, 0, (size_t)init_info.width * (size_t)init_info.height * 4U);
+        fb_zero_rgb32(vram_va, (size_t)init_info.width * (size_t)init_info.height * 4U);
 
         uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
         Pos.Phy_addr = (uint32_t *)(uintptr_t)vram_bar->address;
-        Pos.FB_addr = (uint32_t *)vram_va;
-        Pos.FB_length = vram_capacity;
+        Pos.FB_addr = vram_va;
+        Pos.FB_length = mapped_size;
         Pos.XResolution = init_info.width;
         Pos.YResolution = init_info.height;
         Pos.XPosition = 0;
         Pos.YPosition = 0;
         spin_unlock_irqrestore(&Pos.lock, pos_flags);
 
-        fb_bootstrap_state(vram_bar->address, vram_capacity, &init_info);
-        fb_publish_initial_mapping((uint32_t *)vram_va, vram_capacity);
+        fb_bootstrap_state(vram_bar->address, mapped_size, &init_info);
+        fb_publish_initial_mapping(vram_va, mapped_size);
     } else {
         uint64_t initial_fb_size = (uint64_t)Pos.XResolution * (uint64_t)Pos.YResolution * 4ULL;
         if (vram_capacity < initial_fb_size) {
@@ -185,11 +192,23 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
             s_mmio_base = NULL;
             return -EBUSY;
         }
+        int vram_rc = aarch64_fb_remap_prepare(vram_bar->address, vram_capacity,
+                                               &vram_va, &mapped_size);
+        if (vram_rc != 0 || !vram_va) {
+            log_warn("[bochs-display] BAR0 remap_prepare failed rc=%d addr=0x%llx cap=0x%llx\n",
+                     vram_rc, (unsigned long long)vram_bar->address,
+                     (unsigned long long)vram_capacity);
+            fb_transition_end();
+            mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
+            s_mmio_base = NULL;
+            return -ENODEV;
+        }
     }
 
-    int inst_rc = fb_install_backend(&caps, (uint32_t *)vram_va, vram_capacity);
+    int inst_rc = fb_install_backend(&caps, vram_va, mapped_size);
     if (inst_rc != 0) {
         log_warn("[bochs-display] fb_install_backend failed rc=%d\n", inst_rc);
+        aarch64_fb_remap_abort();
         if (has_gop) {
             fb_transition_end();
         }
@@ -198,6 +217,7 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return inst_rc;
     }
 
+    aarch64_fb_remap_commit();
     s_bochs_bound = true;
     bochs_dispi_register(&s_mmio_dispi_ops);
     pdev->driver_data = (void *)1;

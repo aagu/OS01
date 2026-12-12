@@ -75,6 +75,8 @@ _Static_assert(AARCH64_PT_ATTR_NORMAL == 0x4,
                "AttrIndx 1 must be bit 2 = 0x4, not 0x8");
 _Static_assert(AARCH64_PT_ATTR_DEVICE == 0x0,
                "AttrIndx 0 must be 0x0");
+_Static_assert(AARCH64_PT_ATTR_NORMAL_NC == 0x8,
+               "AttrIndx 2 must be bit 3 = 0x8");
 
 /* AP[2:1] encoding for stage 1 (ARM ARM D4-1506), occupying descriptor
  * bits [7:6]:
@@ -113,7 +115,8 @@ _Static_assert(AARCH64_PT_AP_USER_RO == 0xC0,
 #define AARCH64_PT_PERM_ALL_BITS \
     (AARCH64_PT_KERNEL_RO | AARCH64_PT_KERNEL_RW | \
      AARCH64_PT_USER_RO   | AARCH64_PT_USER_RW   | \
-     AARCH64_PT_EXEC      | AARCH64_PT_DEVICE)
+     AARCH64_PT_EXEC      | AARCH64_PT_DEVICE    | \
+     AARCH64_PT_NORMAL_NC)
 
 /* L2 block OA mask — bits [39:21] of a block descriptor (IPS=40).
  * Lower 21 bits and bits [40:47] are RES0 for a block. */
@@ -340,9 +343,12 @@ static int encode_perm(uint32_t perm, uint64_t *desc_out)
 {
     if ((perm & ~AARCH64_PT_PERM_ALL_BITS) != 0) return AARCH64_PT_EINVAL;
 
-    /* Reject the forbidden combination first; doesn't depend on which
+    /* Reject forbidden combinations first; doesn't depend on which
      * access class (if any) the caller picked. */
-    if ((perm & AARCH64_PT_DEVICE) && (perm & AARCH64_PT_EXEC))
+    if ((perm & AARCH64_PT_DEVICE) && (perm & AARCH64_PT_NORMAL_NC))
+        return AARCH64_PT_EINVAL;
+    if ((perm & (AARCH64_PT_DEVICE | AARCH64_PT_NORMAL_NC)) &&
+        (perm & AARCH64_PT_EXEC))
         return AARCH64_PT_EINVAL;
 
     /* Exactly one kernel/user, exactly one RO/RW. Missing both kernel
@@ -354,23 +360,26 @@ static int encode_perm(uint32_t perm, uint64_t *desc_out)
     bool is_ro = (perm & (AARCH64_PT_KERNEL_RO | AARCH64_PT_USER_RO)) != 0;
     if (is_rw == is_ro) return AARCH64_PT_EINVAL;
 
-    bool is_kernel = has_kernel;
-    bool is_exec   = (perm & AARCH64_PT_EXEC) != 0;
-    bool is_device = (perm & AARCH64_PT_DEVICE) != 0;
+    bool is_kernel    = has_kernel;
+    bool is_exec      = (perm & AARCH64_PT_EXEC) != 0;
+    bool is_device    = (perm & AARCH64_PT_DEVICE) != 0;
+    bool is_normal_nc = (perm & AARCH64_PT_NORMAL_NC) != 0;
 
     uint64_t ap;
     if (is_kernel) ap = is_rw ? AARCH64_PT_AP_KERNEL_RW : AARCH64_PT_AP_KERNEL_RO;
     else           ap = is_rw ? AARCH64_PT_AP_USER_RW   : AARCH64_PT_AP_USER_RO;
 
-    uint64_t attr = is_device ? AARCH64_PT_ATTR_DEVICE : AARCH64_PT_ATTR_NORMAL;
-    uint64_t sh   = is_device ? AARCH64_PT_DESC_SH_NS  : AARCH64_PT_DESC_SH_IS;
+    uint64_t attr = is_device    ? AARCH64_PT_ATTR_DEVICE
+                  : is_normal_nc ? AARCH64_PT_ATTR_NORMAL_NC
+                                 : AARCH64_PT_ATTR_NORMAL;
+    uint64_t sh   = is_device ? AARCH64_PT_DESC_SH_NS : AARCH64_PT_DESC_SH_IS;
 
-    /* Execute-never policy: device always sets both XN bits;
-     * non-device + EXEC clears only the matching privilege's XN bit;
-     * default (non-device, no EXEC) sets both. */
+    /* Execute-never policy: device and normal-NC always set both XN bits;
+     * normal WBWA + EXEC clears only the matching privilege's XN bit;
+     * default (no EXEC) sets both. */
     uint64_t pxn = AARCH64_PT_DESC_PXN;
     uint64_t uxn = AARCH64_PT_DESC_UXN;
-    if (!is_device && is_exec) {
+    if (!is_device && !is_normal_nc && is_exec) {
         if (is_kernel) pxn = 0;
         else           uxn = 0;
     }
@@ -407,6 +416,10 @@ static int decode_perm(uint64_t desc, uint32_t *perm_out, uint64_t *sw_out)
     uint32_t perm = 0;
     if (attr == AARCH64_PT_ATTR_DEVICE)
         perm |= AARCH64_PT_DEVICE;
+    else if (attr == AARCH64_PT_ATTR_NORMAL_NC)
+        perm |= AARCH64_PT_NORMAL_NC;
+    else if (attr != AARCH64_PT_ATTR_NORMAL)
+        return AARCH64_PT_EINVAL;
 
     /* AP[2:1] lives at descriptor bits [7:6]. Bit 7 = AP[2] = the RO
      * bit (0 → RW, 1 → RO). Bit 6 = AP[1] = the user-allowed bit

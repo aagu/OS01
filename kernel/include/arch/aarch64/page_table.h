@@ -76,6 +76,7 @@ enum aarch64_pt_perm {
     AARCH64_PT_USER_RW   = 1u << 3,
     AARCH64_PT_EXEC      = 1u << 4,
     AARCH64_PT_DEVICE    = 1u << 5,
+    AARCH64_PT_NORMAL_NC = 1u << 6,
 };
 
 /* Result codes. Negative values are errors; AARCH64_PT_OK is 0.

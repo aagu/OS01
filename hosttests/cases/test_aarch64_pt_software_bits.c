@@ -547,6 +547,44 @@ TEST_FUNC(test_user_leaf_sets_ng_and_kernel_leaf_stays_global)
     assert_true((cdesc & AARCH64_PT_DESC_NG) != 0);
 }
 
+TEST_FUNC(test_normal_nc_encode_decode_and_rejections)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va_nc = TEST_VA_BASE + 0x10000ULL;
+    uint64_t pa_nc = 0x08000000ULL;
+
+    /* Valid KERNEL_RW | NORMAL_NC mapping. */
+    assert_eq(0, aarch64_pt_map_4k_ext(root, va_nc, pa_nc,
+                                       AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC, 0));
+    uint64_t desc = read_l3_desc(root, va_nc);
+    assert_eq(AARCH64_PT_ATTR_NORMAL_NC, desc & (UINT64_C(0x7) << 2));
+    assert_true((desc & AARCH64_PT_DESC_PXN) != 0);
+    assert_true((desc & AARCH64_PT_DESC_UXN) != 0);
+
+    uint64_t qpa = 0;
+    uint32_t qperm = 0;
+    uint64_t qsw = 0;
+    assert_eq(0, aarch64_pt_query_4k_ext(root, va_nc, &qpa, &qperm, &qsw));
+    assert_eq(pa_nc, qpa);
+    assert_eq((uint32_t)(AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC), qperm);
+    assert_eq((uint64_t)0, qsw);
+
+    /* Reject DEVICE | NORMAL_NC and NORMAL_NC | EXEC. */
+    assert_eq(AARCH64_PT_EINVAL,
+              aarch64_pt_map_4k_ext(root, va_nc + 0x1000ULL, pa_nc,
+                                    AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE | AARCH64_PT_NORMAL_NC, 0));
+    assert_eq(AARCH64_PT_EINVAL,
+              aarch64_pt_map_4k_ext(root, va_nc + 0x2000ULL, pa_nc,
+                                    AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC | AARCH64_PT_EXEC, 0));
+    assert_eq(AARCH64_PT_EINVAL,
+              aarch64_pt_map_4k_ext(root, va_nc + 0x3000ULL, pa_nc,
+                                    AARCH64_PT_USER_RW | AARCH64_PT_NORMAL_NC | AARCH64_PT_EXEC, 0));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_map_protnone_query_returns_e_prot_none_with_pa),
     TEST_ENTRY(test_unmap_protnone_returns_pa_does_not_free),
@@ -557,6 +595,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_replace_returns_correct_old_perm_for_perm_only_update),
     TEST_ENTRY(test_replace_classifies_pa_change_and_protnone_flip_as_bbm),
     TEST_ENTRY(test_user_leaf_sets_ng_and_kernel_leaf_stays_global),
+    TEST_ENTRY(test_normal_nc_encode_decode_and_rejections),
 TEST_LIST_END
 
 int main(void)

@@ -170,9 +170,7 @@ static int fb_mmap(struct vfs_node *node, struct vma *vma_,
      * SEMANTIC: only an explicit write-back policy becomes WB, every
      * other policy stays conservatively UC.  The MM commit side derives
      * the hardware leaf word from the validated VMA + this request. */
-    enum vm_device_cache cache =
-        (fb_cache_policy_get() == FB_CACHE_POLICY_WRITEBACK)
-            ? VM_DEVICE_CACHE_WB : VM_DEVICE_CACHE_UC;
+    enum vm_device_cache cache = fb_cache_policy_to_vm(fb_cache_policy_get());
     uint64_t fb_phys = (uint64_t)Pos.Phy_addr;
 
     rc = commit(ctx, fb_phys, cache);

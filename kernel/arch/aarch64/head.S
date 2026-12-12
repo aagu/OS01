@@ -351,11 +351,13 @@ aarch64_boot_install_translation:
     msr     tcr_el1, x0
     isb
 
-    /* MAIR_EL1 = 0x0000_0000_0000_ff00:
-     *   bits[7:0]  = 0x00   (AttrIdx 0 = Device-nGnRnE)
-     *   bits[15:8] = 0xff   (AttrIdx 1 = Normal Inner/Outer WBWA)
+    /* MAIR_EL1 = 0x0000_0000_0044_ff00:
+     *   bits[7:0]   = 0x00   (AttrIdx 0 = Device-nGnRnE)
+     *   bits[15:8]  = 0xff   (AttrIdx 1 = Normal Inner/Outer WBWA)
+     *   bits[23:16] = 0x44   (AttrIdx 2 = Normal Inner/Outer Non-Cacheable)
      */
     mov     x0, #0xff00
+    movk    x0, #0x0044, lsl #16
     msr     mair_el1, x0
     isb
 

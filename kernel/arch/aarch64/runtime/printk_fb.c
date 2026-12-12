@@ -16,6 +16,7 @@
 #include <errno.h>
 
 #include <core/printk.h>                    /* Pos, frame_buffer_init decl */
+#include <driver/fb_cache.h>                /* fb_cache_policy_{get,set}   */
 #include <memory/pmm.h>                     /* PAGE_4K_SIZE                */
 #include <arch/aarch64/fb_remap.h>          /* AARCH64_FB_SLOT_SIZE        */
 #include <arch/aarch64/page_table.h>        /* aarch64_pt_map_4k_ext,
@@ -56,10 +57,26 @@ static void fb_unmap_range_4k(uint64_t *root, uint64_t va, uint64_t aligned_len)
     }
 }
 
+static uint32_t fb_perm_for_policy(fb_cache_policy_t policy)
+{
+    switch (policy) {
+    case FB_CACHE_POLICY_WRITECOMBINE:
+        return AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC;
+    case FB_CACHE_POLICY_WRITEBACK:
+        return AARCH64_PT_KERNEL_RW;
+    default:
+        return AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE;
+    }
+}
+
 static int fb_map_range_4k(uint64_t *root, uint64_t va, uint64_t pa,
                            uint64_t aligned_len)
 {
-    uint32_t perm = AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE;
+    /* Note: AArch64 /dev/fb user mmap is not yet wired (arch_vmm_map_user_io_4k
+     * currently restricts PAs to [0x08000000, 0x0a200000) VM_NOCACHE). When
+     * AArch64 /dev/fb mmap is enabled, it must also map via AARCH64_PT_NORMAL_NC
+     * when fb_cache_policy_get() == FB_CACHE_POLICY_WRITECOMBINE. */
+    uint32_t perm = fb_perm_for_policy(fb_cache_policy_get());
     uint64_t off = 0;
 
     while (off < aligned_len) {
@@ -125,6 +142,7 @@ void frame_buffer_init(void)
         return;
     }
 
+    fb_cache_policy_set(FB_CACHE_POLICY_WRITECOMBINE);
     uint64_t *root = fb_ttbr1_root();
     if (fb_map_range_4k(root, s_slots[0].va, pa, aligned_len) != AARCH64_PT_OK) {
         kputs("[fb] map failed; Pos.FB_addr=NULL, color_printk disabled\n");
