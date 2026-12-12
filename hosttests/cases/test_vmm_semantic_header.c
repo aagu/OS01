@@ -39,7 +39,8 @@ TEST_FUNC(public_headers_hide_semantic_and_hw_bits) {
     /* ARM semantic bits: ARM-only, behind <arch/aarch64/vmm_backend.h>. */
 #if defined(VM_PRESENT) || defined(VM_WRITE) || defined(VM_USER) || \
     defined(VM_NO_EXEC) || defined(VM_HUGE) || defined(VM_NOCACHE) || \
-    defined(VM_PROTNONE) || defined(VM_COW) || defined(VM_DEVICE)
+    defined(VM_PROTNONE) || defined(VM_COW) || defined(VM_SHARED_REF) || \
+    defined(VM_BACKING) || defined(VM_DEVICE)
     assert_true(0);   /* VM_* bit leaked through a public header */
 #else
     assert_true(1);
@@ -98,7 +99,8 @@ TEST_FUNC(public_tlb_shootdown_still_declared) {
 TEST_FUNC(arm_semantic_layer_behind_private_header) {
 #if !defined(VM_PRESENT) || !defined(VM_WRITE) || !defined(VM_USER) || \
     !defined(VM_NO_EXEC) || !defined(VM_HUGE) || !defined(VM_NOCACHE) || \
-    !defined(VM_PROTNONE) || !defined(VM_COW)
+    !defined(VM_PROTNONE) || !defined(VM_COW) || !defined(VM_SHARED_REF) || \
+    !defined(VM_BACKING)
     assert_true(0);   /* ARM backend header missing the semantic bits */
 #else
     /* Composites must be subsets of the semantic bits (spec §4.2). */
@@ -108,6 +110,14 @@ TEST_FUNC(arm_semantic_layer_behind_private_header) {
     assert_true((VM_USER_RO & ~VM_PRESENT & ~VM_USER) == 0);
     assert_true((VM_DEVICE & ~VM_PRESENT & ~VM_WRITE & ~VM_NOCACHE &
                  ~VM_NO_EXEC) == 0);
+    /* Software bits [6..9] must be mutually distinct single bits. */
+    uint64_t all_bits = VM_PRESENT | VM_WRITE | VM_USER | VM_NO_EXEC |
+                        VM_HUGE | VM_NOCACHE | VM_PROTNONE | VM_COW |
+                        VM_SHARED_REF | VM_BACKING;
+    assert_eq(10, __builtin_popcountll(all_bits));
+    uint64_t hw_sw = AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_COW |
+                     AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_BACKING;
+    assert_eq(4, __builtin_popcountll(hw_sw));
 #endif
     /* The ARM semantic prototypes pin the signatures the backend
      * implements. */

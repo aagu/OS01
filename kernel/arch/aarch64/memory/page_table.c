@@ -122,11 +122,12 @@ _Static_assert(AARCH64_PT_AP_USER_RO == 0xC0,
  * Lower 21 bits and bits [40:47] are RES0 for a block. */
 #define AARCH64_PT_BLOCK_OA_MASK UINT64_C(0xffffffe00000)
 
-/* Software-bit mask accepted at every entry point.  Anything else in
- * the sw argument is a programming error → -EINVAL.  PROTNONE | COW
- * is the only illegal combination of legal bits. */
+/* 4-bit software-bit mask (ARMv8 Stage-1 L3 bits [58:55]) accepted at
+ * every entry point.  validate_leaf_sw() enforces the exact legal
+ * combinations against perm / validity. */
 #define AARCH64_PT_SW_ALLOWED_MASK \
-    (AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_COW)
+    (AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_COW | \
+     AARCH64_PT_SOFTWARE_SHARED   | AARCH64_PT_SOFTWARE_BACKING)
 
 /* ── Page-table locks (Task 17 / spec §5.4) ─────────────────────────
  *
@@ -405,6 +406,59 @@ static int encode_perm(uint32_t perm, uint64_t *desc_out)
  *
  * `*sw_out` may be NULL; when non-NULL it receives the descriptor's
  * software bits 55 / 56, masked to the legal PROTNONE | COW pair. */
+/* Validate a 4 KiB leaf's 4-bit software-bit word against its
+ * permission word.  Shared by build_leaf_desc(), decode_perm(), and
+ * read_leaf() so encode and decode enforce the exact same state
+ * machine. */
+static int validate_leaf_sw(uint32_t perm, uint64_t sw)
+{
+    if ((sw & ~AARCH64_PT_SW_ALLOWED_MASK) != 0)
+        return AARCH64_PT_EINVAL;
+
+    if ((sw & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+        if (sw == AARCH64_PT_SOFTWARE_PROTNONE ||
+            sw == (AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_SHARED) ||
+            sw == (AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_BACKING))
+            return AARCH64_PT_OK;
+        return AARCH64_PT_EINVAL;
+    }
+
+    if (sw == 0)
+        return AARCH64_PT_OK;
+
+    if ((perm & (AARCH64_PT_DEVICE | AARCH64_PT_NORMAL_NC)) != 0)
+        return AARCH64_PT_EINVAL;
+
+    if ((sw & AARCH64_PT_SOFTWARE_COW) != 0) {
+        if (sw != (AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_COW))
+            return AARCH64_PT_EINVAL;
+        if (perm != AARCH64_PT_USER_RO)
+            return AARCH64_PT_EINVAL;
+        return AARCH64_PT_OK;
+    }
+
+    if ((sw & AARCH64_PT_SOFTWARE_SHARED) != 0) {
+        if (sw != AARCH64_PT_SOFTWARE_SHARED)
+            return AARCH64_PT_EINVAL;
+        if (perm != AARCH64_PT_USER_RO &&
+            perm != (AARCH64_PT_USER_RO | AARCH64_PT_EXEC))
+            return AARCH64_PT_EINVAL;
+        return AARCH64_PT_OK;
+    }
+
+    if ((sw & AARCH64_PT_SOFTWARE_BACKING) != 0) {
+        if (sw != AARCH64_PT_SOFTWARE_BACKING)
+            return AARCH64_PT_EINVAL;
+        if (perm != AARCH64_PT_USER_RO &&
+            perm != (AARCH64_PT_USER_RO | AARCH64_PT_EXEC) &&
+            perm != AARCH64_PT_USER_RW)
+            return AARCH64_PT_EINVAL;
+        return AARCH64_PT_OK;
+    }
+
+    return AARCH64_PT_EINVAL;
+}
+
 static int decode_perm(uint64_t desc, uint32_t *perm_out, uint64_t *sw_out)
 {
     if ((desc & AARCH64_PT_DESC_VALID) == 0) return AARCH64_PT_EINVAL;
@@ -437,9 +491,13 @@ static int decode_perm(uint64_t desc, uint32_t *perm_out, uint64_t *sw_out)
     else           exec = (desc & AARCH64_PT_DESC_UXN) == 0;
     if (exec) perm |= AARCH64_PT_EXEC;
 
+    uint64_t sw = desc & AARCH64_PT_SW_ALLOWED_MASK;
+    if (validate_leaf_sw(perm, sw) != AARCH64_PT_OK)
+        return AARCH64_PT_EINVAL;
+
     *perm_out = perm;
     if (sw_out)
-        *sw_out = desc & AARCH64_PT_SW_ALLOWED_MASK;
+        *sw_out = sw;
     return AARCH64_PT_OK;
 }
 
@@ -447,24 +505,23 @@ static int decode_perm(uint64_t desc, uint32_t *perm_out, uint64_t *sw_out)
  * bits OR'd in.  Returns EINVAL when perm or sw is illegal; the
  * decoder (decode_perm) is the matching inverse.
  *
- * Per spec §4.2: PROTNONE is the "PRESENT=0, PROTNONE=1" stash —
- * VALID must be CLEARED when the PROTNONE software bit is set, so
- * the descriptor reads as "invalid but PA-preserved" to the walker.
- * The PA itself is preserved in bits [39:12] so query_4k can hand it
- * back to the caller. */
+ * PROTNONE is the "PRESENT=0, PROTNONE=1" stash — VALID is CLEARED
+ * and only the PA + legal software bits (PROTNONE [|SHARED|BACKING])
+ * are encoded. */
 static int build_leaf_desc(uint64_t pa, uint32_t perm, uint64_t sw,
                            uint64_t *desc_out)
 {
-    uint64_t base;
-    int rv = encode_perm(perm, &base);
+    int rv = validate_leaf_sw(perm, sw);
     if (rv != AARCH64_PT_OK) return rv;
-    if ((sw & ~AARCH64_PT_SW_ALLOWED_MASK) != 0) return AARCH64_PT_EINVAL;
-    if ((sw & AARCH64_PT_SW_ALLOWED_MASK) == AARCH64_PT_SW_ALLOWED_MASK)
-        return AARCH64_PT_EINVAL;            /* PROTNONE | COW nonsensical */
-    /* PROTNONE = "PRESENT=0, PA-preserved" — clear VALID. */
-    if (sw & AARCH64_PT_SOFTWARE_PROTNONE) {
-        base &= ~AARCH64_PT_DESC_VALID;
+
+    if ((sw & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+        *desc_out = (pa & AARCH64_PT_PA_MASK) | (sw & AARCH64_PT_SW_ALLOWED_MASK);
+        return AARCH64_PT_OK;
     }
+
+    uint64_t base;
+    rv = encode_perm(perm, &base);
+    if (rv != AARCH64_PT_OK) return rv;
     *desc_out = base | (pa & AARCH64_PT_PA_MASK) | sw;
     return AARCH64_PT_OK;
 }
@@ -737,6 +794,11 @@ static int read_leaf(uint64_t *root, uint64_t va, bool create,
 
     /* VALID clear → either PROTNONE stash or empty. */
     if ((desc & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+        uint64_t sw = desc & AARCH64_PT_SW_ALLOWED_MASK;
+        if (validate_leaf_sw(0, sw) != AARCH64_PT_OK) {
+            *rc_out = AARCH64_PT_EINVAL;
+            return -1;
+        }
         *rc_out = AARCH64_PT_EPROT_NONE;
         return 0;
     }
@@ -858,7 +920,7 @@ int aarch64_pt_query_4k_ext(const uint64_t *root, uint64_t va,
     if (wr == AARCH64_PT_EPROT_NONE) {
         if (pa_out)   *pa_out   = desc & AARCH64_PT_PA_MASK;
         if (perm_out) *perm_out = 0;
-        if (sw_out)   *sw_out   = AARCH64_PT_SOFTWARE_PROTNONE;
+        if (sw_out)   *sw_out   = desc & AARCH64_PT_SW_ALLOWED_MASK;
         spin_unlock(pt_lock);
         return AARCH64_PT_EPROT_NONE;
     }
@@ -902,7 +964,7 @@ int aarch64_pt_unmap_4k_ext(uint64_t *root, uint64_t va,
     if (wr == AARCH64_PT_EPROT_NONE) {
         if (pa_out)   *pa_out   = desc & AARCH64_PT_PA_MASK;
         if (perm_out) *perm_out = 0;
-        if (sw_out)   *sw_out   = AARCH64_PT_SOFTWARE_PROTNONE;
+        if (sw_out)   *sw_out   = desc & AARCH64_PT_SW_ALLOWED_MASK;
         /* Clear the slot; the page is owned by the caller (spec
          * §4.4.4) so we do NOT free_4k_page the data PA. */
         *pte = 0;
@@ -975,7 +1037,7 @@ int aarch64_pt_replace_4k(uint64_t *root, uint64_t va, uint64_t pa,
     bool was_valid;
     if (wr == AARCH64_PT_EPROT_NONE) {
         old_pa   = old_desc & AARCH64_PT_PA_MASK;
-        old_sw   = AARCH64_PT_SOFTWARE_PROTNONE;
+        old_sw   = old_desc & AARCH64_PT_SW_ALLOWED_MASK;
         old_perm = 0;
         was_valid = false;
     } else {

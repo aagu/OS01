@@ -541,6 +541,7 @@ TEST_FUNC(test_user_leaf_sets_ng_and_kernel_leaf_stays_global)
                                        AARCH64_PT_SOFTWARE_PROTNONE));
     assert_eq(0, aarch64_pt_replace_4k(root, va_user_cow, 0x12000ULL,
                                        AARCH64_PT_USER_RO,
+                                       AARCH64_PT_SOFTWARE_SHARED |
                                        AARCH64_PT_SOFTWARE_COW,
                                        NULL, NULL, NULL));
     uint64_t cdesc = read_l3_desc(root, va_user_cow);
@@ -634,6 +635,130 @@ TEST_FUNC(test_normal_nc_encode_decode_and_rejections)
                                     AARCH64_PT_USER_RW | AARCH64_PT_NORMAL_NC | AARCH64_PT_EXEC, 0));
 }
 
+
+TEST_FUNC(test_4bit_sw_truth_table_passthrough_and_bbm_classification)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t pa = 0x20000ULL;
+    uint64_t qpa = 0, qsw = 0;
+    uint32_t qperm = 0;
+
+    /* Legal valid + PROTNONE combinations round-trip through map/query/replace/unmap. */
+    struct {
+        uint64_t va;
+        uint32_t perm;
+        uint64_t sw;
+        int      expect_rc;
+    } legal[] = {
+        { TEST_VA_BASE + 0x20000ULL, AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_SHARED, AARCH64_PT_OK },
+        { TEST_VA_BASE + 0x21000ULL, AARCH64_PT_USER_RO | AARCH64_PT_EXEC, AARCH64_PT_SOFTWARE_SHARED, AARCH64_PT_OK },
+        { TEST_VA_BASE + 0x22000ULL, AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_COW, AARCH64_PT_OK },
+        { TEST_VA_BASE + 0x23000ULL, AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_SHARED, AARCH64_PT_EPROT_NONE },
+        { TEST_VA_BASE + 0x24000ULL, AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_BACKING, AARCH64_PT_OK },
+        { TEST_VA_BASE + 0x25000ULL, AARCH64_PT_USER_RW, AARCH64_PT_SOFTWARE_BACKING, AARCH64_PT_OK },
+        { TEST_VA_BASE + 0x26000ULL, AARCH64_PT_USER_RO | AARCH64_PT_EXEC, AARCH64_PT_SOFTWARE_BACKING, AARCH64_PT_OK },
+        { TEST_VA_BASE + 0x27000ULL, AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_BACKING, AARCH64_PT_EPROT_NONE },
+    };
+
+    for (size_t i = 0; i < sizeof(legal) / sizeof(legal[0]); ++i) {
+        uint64_t cur_pa = pa + i * 0x1000ULL;
+        assert_eq(AARCH64_PT_OK,
+                  aarch64_pt_map_4k_ext(root, legal[i].va, cur_pa,
+                                        legal[i].perm, legal[i].sw));
+        assert_eq(legal[i].expect_rc,
+                  aarch64_pt_query_4k_ext(root, legal[i].va, &qpa, &qperm, &qsw));
+        assert_eq(cur_pa, qpa);
+        assert_eq(legal[i].sw, qsw);
+        if (legal[i].expect_rc == AARCH64_PT_OK)
+            assert_eq(legal[i].perm, qperm);
+        else
+            assert_eq((uint32_t)0, qperm);
+
+        /* Unmap preserves full sw bits. */
+        qpa = 0; qperm = 0; qsw = 0;
+        assert_eq(legal[i].expect_rc,
+                  aarch64_pt_unmap_4k_ext(root, legal[i].va, &qpa, &qperm, &qsw));
+        assert_eq(cur_pa, qpa);
+        assert_eq(legal[i].sw, qsw);
+    }
+
+    /* Illegal combinations must all return AARCH64_PT_EINVAL. */
+    struct {
+        uint32_t perm;
+        uint64_t sw;
+    } illegal[] = {
+        { AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_COW }, /* bare COW */
+        { AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_COW },
+        { AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_BACKING },
+        { AARCH64_PT_USER_RW, AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_COW },
+        { AARCH64_PT_USER_RO | AARCH64_PT_EXEC, AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_COW },
+        { AARCH64_PT_USER_RW, AARCH64_PT_SOFTWARE_SHARED },
+        { AARCH64_PT_USER_RO, AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_BACKING },
+        { AARCH64_PT_KERNEL_RO, AARCH64_PT_SOFTWARE_SHARED },
+        { AARCH64_PT_KERNEL_RO, AARCH64_PT_SOFTWARE_BACKING },
+        { AARCH64_PT_USER_RO | AARCH64_PT_DEVICE, AARCH64_PT_SOFTWARE_SHARED },
+        { AARCH64_PT_USER_RO | AARCH64_PT_DEVICE, AARCH64_PT_SOFTWARE_BACKING },
+        { AARCH64_PT_USER_RO | AARCH64_PT_NORMAL_NC, AARCH64_PT_SOFTWARE_SHARED },
+        { AARCH64_PT_USER_RW | AARCH64_PT_NORMAL_NC, AARCH64_PT_SOFTWARE_BACKING },
+        { AARCH64_PT_USER_RW | AARCH64_PT_EXEC, AARCH64_PT_SOFTWARE_BACKING },
+        { AARCH64_PT_USER_RO, (1UL << 59) }, /* unknown bit */
+    };
+    for (size_t i = 0; i < sizeof(illegal) / sizeof(illegal[0]); ++i) {
+        assert_eq(AARCH64_PT_EINVAL,
+                  aarch64_pt_map_4k_ext(root, TEST_VA_BASE + 0x30000ULL,
+                                        pa, illegal[i].perm, illegal[i].sw));
+    }
+
+    /* Atomic replace vs BBM classification for software-bit transitions. */
+    uint64_t va_rx = TEST_VA_BASE + 0x40000ULL;
+    uint64_t va_pn = TEST_VA_BASE + 0x41000ULL;
+    assert_eq(AARCH64_PT_OK,
+              aarch64_pt_map_4k_ext(root, va_rx, pa,
+                                    AARCH64_PT_USER_RO | AARCH64_PT_EXEC, 0));
+    assert_eq(AARCH64_PT_OK,
+              aarch64_pt_map_4k_ext(root, va_pn, pa + 0x1000ULL,
+                                    AARCH64_PT_USER_RO,
+                                    AARCH64_PT_SOFTWARE_PROTNONE));
+
+    /* RO/X -> RO/X | SHARED: same PA, attr, valid -> atomic replace (no BBM). */
+    reset_branch_counters();
+    assert_eq(AARCH64_PT_OK,
+              aarch64_pt_replace_4k(root, va_rx, pa,
+                                    AARCH64_PT_USER_RO | AARCH64_PT_EXEC,
+                                    AARCH64_PT_SOFTWARE_SHARED,
+                                    &qpa, &qperm, &qsw));
+    assert_eq(1, g_atomic_count);
+    assert_eq(0, g_bbm_count);
+    assert_eq((uint64_t)0, qsw);
+
+    /* PROTNONE -> PROTNONE | SHARED: same PA, attr(0), valid(0) -> atomic replace. */
+    reset_branch_counters();
+    assert_eq(AARCH64_PT_OK,
+              aarch64_pt_replace_4k(root, va_pn, pa + 0x1000ULL,
+                                    AARCH64_PT_USER_RO,
+                                    AARCH64_PT_SOFTWARE_PROTNONE |
+                                    AARCH64_PT_SOFTWARE_SHARED,
+                                    &qpa, &qperm, &qsw));
+    assert_eq(1, g_atomic_count);
+    assert_eq(0, g_bbm_count);
+    assert_eq((uint64_t)AARCH64_PT_SOFTWARE_PROTNONE, qsw);
+
+    /* PROTNONE | SHARED -> RO/X | SHARED: validity flip -> BBM, old_sw preserved. */
+    reset_branch_counters();
+    assert_eq(AARCH64_PT_OK,
+              aarch64_pt_replace_4k(root, va_pn, pa + 0x1000ULL,
+                                    AARCH64_PT_USER_RO | AARCH64_PT_EXEC,
+                                    AARCH64_PT_SOFTWARE_SHARED,
+                                    &qpa, &qperm, &qsw));
+    assert_eq(0, g_atomic_count);
+    assert_eq(1, g_bbm_count);
+    assert_eq((uint64_t)(AARCH64_PT_SOFTWARE_PROTNONE | AARCH64_PT_SOFTWARE_SHARED), qsw);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_map_protnone_query_returns_e_prot_none_with_pa),
     TEST_ENTRY(test_unmap_protnone_returns_pa_does_not_free),
@@ -646,6 +771,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_user_leaf_sets_ng_and_kernel_leaf_stays_global),
     TEST_ENTRY(test_normal_nc_encode_decode_and_rejections),
     TEST_ENTRY(test_ensure_normal_nc_2m_block_and_alias_conflict),
+    TEST_ENTRY(test_4bit_sw_truth_table_passthrough_and_bbm_classification),
 TEST_LIST_END
 
 int main(void)

@@ -126,16 +126,19 @@ int aarch64_pt_map_4k(uint64_t *root, uint64_t va, uint64_t pa,
 int aarch64_pt_map_4k_new(uint64_t *root, uint64_t va, uint64_t pa,
                           uint32_t perm, uint64_t software_bits);
 
-/* M3.3 (Task 16) full 5-arg primitive with software-bit support.  Map
- * a 4 KiB leaf with perm AND software_bits (PROTNONE | COW — both bits
- * set is rejected with -EINVAL).
+/* M3.3 (Task 16) full 5-arg primitive with 4-bit software-bit support
+ * (bits [58:55]: PROTNONE, COW, SHARED, BACKING).
+ *
+ * Legal software-bit states:
+ *   - PROTNONE stash (VALID=0): PROTNONE, PROTNONE|SHARED, PROTNONE|BACKING.
+ *   - Valid leaf (VALID=1): 0, SHARED (USER_RO [|EXEC]), SHARED|COW (USER_RO),
+ *     or BACKING (USER_RO [|EXEC] or USER_RW). DEVICE/NORMAL_NC require sw == 0.
  *
  * Returns:
  *   AARCH64_PT_OK        on success.
  *   AARCH64_PT_EINVAL    for null root, misaligned/uncanonical VA/PA,
  *                        PA >= 1 TiB, unknown permission bits,
- *                        DEVICE | EXEC, or software_bits with bits set
- *                        outside {PROTNONE, COW}, or both bits set.
+ *                        DEVICE | EXEC, or illegal software_bits/perm pair.
  *   AARCH64_PT_EEXIST    when a leaf (valid OR PROTNONE-stashed) is
  *                        already present at VA.
  *   AARCH64_PT_ECONFLICT when a valid non-table PUD/PMD descriptor

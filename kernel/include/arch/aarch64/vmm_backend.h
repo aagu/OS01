@@ -33,6 +33,8 @@
 // the same software state (PAGE_PROTNONE / PAGE_COW in pte.h).
 #define AARCH64_PT_SOFTWARE_PROTNONE  (1UL << 55)
 #define AARCH64_PT_SOFTWARE_COW       (1UL << 56)
+#define AARCH64_PT_SOFTWARE_SHARED    (1UL << 57)
+#define AARCH64_PT_SOFTWARE_BACKING   (1UL << 58)
 
 // Custom negative sentinel returned by arch_vmm_query_4k /
 // arch_vmm_unmap_4k when the entry holds a PROT_NONE stash (distinct
@@ -55,6 +57,8 @@
 #define VM_NOCACHE      (1UL << 5)   // device / uncacheable memory type
 #define VM_PROTNONE     (1UL << 6)   // software: PROT_NONE stash (phys kept)
 #define VM_COW          (1UL << 7)   // software: COW-shared, write faults
+#define VM_SHARED_REF   (1UL << 8)   // software: PMM COW ref held (shared RAM leaf)
+#define VM_BACKING      (1UL << 9)   // software: shared_backing object-owned leaf
 
 // Composite values (spec §4.2 12-legal-combination table)
 #define VM_KERNEL_RW    (VM_PRESENT | VM_WRITE)
