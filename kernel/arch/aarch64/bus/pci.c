@@ -1086,36 +1086,10 @@ static bool aarch64_v2m_matches_dev(const struct pci_device *pdev)
     return true;
 }
 
-int arch_pci_msix_map(const struct pci_device *pdev, uint64_t table_phys, void **out_virt)
-{
-    if (!pdev || !out_virt) {
-        return -EINVAL;
-    }
-    *out_virt = NULL;
-    if (!aarch64_v2m_matches_dev(pdev)) {
-        return -ENOTSUP;
-    }
-    return aarch64_pci_map_mmio(pdev->domain, table_phys, 16ULL, out_virt);
-}
-
 bool arch_pci_device_ready(const struct pci_device *pdev)
 {
     return aarch64_pcie_xhci_bar0_ready(pdev) ||
            aarch64_pcie_tc956x_bars_ready(pdev);
-}
-
-void arch_pci_msix_unmap(const struct pci_device *pdev, void *virt)
-{
-    (void)pdev;
-    (void)virt;
-}
-
-uint32_t arch_pci_msi_address(const struct pci_device *pdev)
-{
-    if (!aarch64_v2m_matches_dev(pdev)) {
-        return 0U;
-    }
-    return (uint32_t)(s_v2m_base + GICV2M_MSI_SETSPI_NS);
 }
 
 bool aarch64_v2m_query(const struct pci_device *pdev,

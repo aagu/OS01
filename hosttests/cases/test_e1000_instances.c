@@ -152,21 +152,37 @@ static int mock_msi_unbind_handler(const struct pci_device *pdev,
     return 0;
 }
 
+/* ── Mock MSI-X table mapping state (consumed via pci_msi_domain_ops) ── */
+static uint32_t s_fake_msix_table[16];
+static bool s_inject_msix_map_fail = false;
+static int s_msix_map_fail_after = -1;
+static int s_msix_map_call_count = 0;
+
 static int mock_msi_map_table(const struct pci_device *pdev,
                               uint64_t table_phys,
                               uint64_t table_bytes,
                               void **out_virt)
 {
+    (void)pdev;
+    (void)table_phys;
     (void)table_bytes;
-    return arch_pci_msix_map(pdev, table_phys, out_virt);
+    s_msix_map_call_count++;
+    if (s_inject_msix_map_fail) return -ENOMEM;
+    if (s_msix_map_fail_after >= 0) {
+        if (s_msix_map_fail_after == 0) return -ENOMEM;
+        s_msix_map_fail_after--;
+    }
+    if (out_virt) *out_virt = s_fake_msix_table;
+    return 0;
 }
 
 static void mock_msi_unmap_table(const struct pci_device *pdev,
                                  void *virt,
                                  uint64_t table_bytes)
 {
+    (void)pdev;
+    (void)virt;
     (void)table_bytes;
-    arch_pci_msix_unmap(pdev, virt);
 }
 
 static const struct pci_msi_domain_ops s_mock_msi_domain_ops = {
@@ -324,30 +340,7 @@ void lapic_eoi(void)
     g_lapic_eoi_count++;
 }
 
-/* ── Mock PCI backend & MSI-X mapping ────────────────────────────── */
-static uint32_t s_fake_msix_table[16];
-static bool s_inject_msix_map_fail = false;
-static int s_msix_map_fail_after = -1;
-static int s_msix_map_call_count = 0;
-
-int arch_pci_msix_map(const struct pci_device *pdev, uint64_t table_phys, void **out_virt)
-{
-    (void)pdev; (void)table_phys;
-    s_msix_map_call_count++;
-    if (s_inject_msix_map_fail) return -ENOMEM;
-    if (s_msix_map_fail_after >= 0) {
-        if (s_msix_map_fail_after == 0) return -ENOMEM;
-        s_msix_map_fail_after--;
-    }
-    if (out_virt) *out_virt = s_fake_msix_table;
-    return 0;
-}
-
-void arch_pci_msix_unmap(const struct pci_device *pdev, void *virt)
-{
-    (void)pdev; (void)virt;
-}
-
+/* ── Mock PCI config space ───────────────────────────────────────── */
 #define MAX_CONFIG_DEVS 4
 static uint32_t s_config_spaces[MAX_CONFIG_DEVS][64];
 

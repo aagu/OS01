@@ -579,21 +579,17 @@ static void case_ecam_gicv2m_msix(void)
     memset(&dev, 0, sizeof(dev));
     dev.domain = 0;
 
-    assert_eq(0x08020040U, arch_pci_msi_address(&dev));
-
-    void *tbl = NULL;
-    assert_eq(0, arch_pci_msix_map(&dev, 0x12041000ULL, &tbl));
-    assert_eq((uintptr_t)(ARCH_PAGE_OFFSET + 0x12041000ULL), (uintptr_t)tbl);
-    arch_pci_msix_unmap(&dev, tbl);
-
-    /* Unmapped MMIO range rejected */
-    assert_eq(-ENOENT, arch_pci_msix_map(&dev, 0x13000000ULL, &tbl));
-    assert_null(tbl);
+    /* Doorbell derivation from the parsed GICv2m MSI_TYPER frame */
+    uint64_t doorbell_phys = 0;
+    uint32_t base_spi = 0, num_spis = 0;
+    assert_true(aarch64_v2m_query(&dev, &doorbell_phys, &base_spi, &num_spis));
+    assert_eq(0x08020040ULL, doorbell_phys);
+    assert_eq(80U, base_spi);
+    assert_eq(64U, num_spis);
 
     /* Unknown domain rejected */
     dev.domain = 1;
-    assert_eq(0U, arch_pci_msi_address(&dev));
-    assert_eq(-ENOTSUP, arch_pci_msix_map(&dev, 0x12041000ULL, &tbl));
+    assert_false(aarch64_v2m_query(&dev, &doorbell_phys, &base_spi, &num_spis));
 }
 
 /* 2026-11-27 regression guard: the PCIe Stage-3 pre-map installs Device

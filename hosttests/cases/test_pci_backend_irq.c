@@ -104,37 +104,6 @@ int arch_irq_route_prepare(uint32_t gsi, uint64_t *vector)
 void arch_irq_install(void) {}
 void softirq_init(void) {}
 
-/* ── Mock MSI-X Platform Mapping ─────────────────────────────────── */
-static bool s_inject_msix_map_fail = false;
-static uint32_t s_fake_msix_table[4];
-static uint32_t s_msix_map_call_count = 0;
-
-int arch_pci_msix_map(const struct pci_device *pdev, uint64_t table_phys, void **out_virt)
-{
-    (void)pdev;
-    (void)table_phys;
-    s_msix_map_call_count++;
-    if (s_inject_msix_map_fail) {
-        return -ENOMEM;
-    }
-    if (out_virt) {
-        *out_virt = s_fake_msix_table;
-    }
-    return 0;
-}
-
-void arch_pci_msix_unmap(const struct pci_device *pdev, void *virt)
-{
-    (void)pdev;
-    (void)virt;
-}
-
-uint32_t arch_pci_msi_address(const struct pci_device *pdev)
-{
-    (void)pdev;
-    return 0xFEE00000;
-}
-
 /* ── Test 1: Config Port CF8/CFC Pairing Atomicity ───────────────── */
 static int s_cf8_active = 0;
 static int s_cf8_interleaved = 0;
@@ -294,70 +263,6 @@ static uint32_t fake_cf8_cfc_ind(uint16_t port)
         return s_fake_config_space[s_mock_cf8_offset / 4];
     }
     return 0;
-}
-
-static void test_msix_mapping_failure(void)
-{
-    TEST_CASE("MSI-X mapping failure does not write table or enable capability");
-
-    g_mock_outd = fake_cf8_cfc_outd;
-    g_mock_ind  = fake_cf8_cfc_ind;
-
-    struct pci_device dev;
-    memset(&dev, 0, sizeof(dev));
-    dev.domain = 0; dev.bus = 0; dev.slot = 1; dev.fn = 0;
-    dev.bars[0].kind = PCI_BAR_MMIO32;
-    dev.bars[0].address = 0xC0000000ULL;
-    dev.bars[0].valid = true;
-    dev.bars[0].index = 0;
-
-    memset(s_fake_config_space, 0, sizeof(s_fake_config_space));
-    /* Status register bit 4 = 1 (capabilities list) */
-    s_fake_config_space[1] = 0x00100000;
-    /* Cap pointer at 0x34 -> 0x40 */
-    s_fake_config_space[0x34 / 4] = 0x40;
-    /* Cap at 0x40: ID 0x11 (MSI-X), next 0, Table size 1 (msg_ctrl = 0) */
-    s_fake_config_space[0x40 / 4] = 0x00000011;
-    /* Cap at 0x44: BIR 0, Table offset 0x0000 */
-    s_fake_config_space[0x44 / 4] = 0x00000000;
-
-    memset(s_fake_msix_table, 0xAA, sizeof(s_fake_msix_table));
-
-    /* Case A: Injected mapping failure */
-    s_inject_msix_map_fail = true;
-    int rc = pci_msix_prepare(&dev, 0x45);
-    assert_true(rc < 0);
-    assert_eq(1, s_msix_map_call_count);
-
-    /* Table memory remains untouched */
-    assert_eq(0xAAAAAAAAU, s_fake_msix_table[0]);
-    assert_eq(0xAAAAAAAAU, s_fake_msix_table[1]);
-    assert_eq(0xAAAAAAAAU, s_fake_msix_table[2]);
-    assert_eq(0xAAAAAAAAU, s_fake_msix_table[3]);
-
-    /* MSI-X Enable bit (bit 31 of cap dword at 0x40) remains 0 */
-    assert_eq(0, s_fake_config_space[0x40 / 4] & 0x80000000U);
-
-    /* Case B: Mapping success on prepare */
-    s_inject_msix_map_fail = false;
-    rc = pci_msix_prepare(&dev, 0x45);
-    assert_eq(0, rc);
-    assert_eq(2, s_msix_map_call_count);
-
-    /* Table entry 0 is populated but masked */
-    assert_eq(0xFEE00000U, s_fake_msix_table[0]); /* address */
-    assert_eq(0x00000000U, s_fake_msix_table[1]); /* upper address */
-    assert_eq(0x00000045U, s_fake_msix_table[2]); /* vector */
-    assert_eq(0x00000001U, s_fake_msix_table[3]); /* masked */
-
-    /* MSI-X Enable bit is set */
-    assert_true((s_fake_config_space[0x40 / 4] & 0x80000000U) != 0);
-
-    /* Case C: Unmask */
-    rc = pci_msix_unmask(&dev);
-    assert_eq(0, rc);
-    assert_eq(3, s_msix_map_call_count);
-    assert_eq(0x00000000U, s_fake_msix_table[3]); /* unmasked */
 }
 
 /* ── Test 4: Disable Interrupt Sources ───────────────────────────── */
@@ -660,7 +565,6 @@ int main(void)
 
     test_config_pair_atomicity();
     test_irq_slot_preserved();
-    test_msix_mapping_failure();
     test_disable_interrupt_sources();
     test_capability_cycle();
     test_bar_space_validation();

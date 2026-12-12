@@ -5,6 +5,12 @@
 
 ## 2026-12-12
 
+- refactor(bus,pci): **ABS-D5 闭环——删除 `pci/core.c` 与 `pci/platform.c` 残留的零调用者旧 MSI-X 双轨抽象层**：
+  - **生产侧收敛**：删除 `kernel/bus/pci/core.c` 150 行零调用者的 `pci_msix_find_table` / `pci_msix_prepare` / `pci_msix_unmask` / `pci_msix_enable`（旧 capability 遍历 + arch 钩子映射双轨），`kernel/include/bus/pci/pci.h` 与 `kernel/include/arch/pci.h` 的对应声明，`kernel/bus/pci/platform.c` 的三个弱默认（含在中立层硬编码 x86 LAPIC 地址 `0xFEE00000` 的 `arch_pci_msi_address`），以及 `kernel/arch/x86_64/bus/pci.c`（`#ifndef OS01_HOST_TEST` 块）与 `kernel/arch/aarch64/bus/pci.c` 的强实现；全树 PCI MSI/MSI-X 收敛至唯一的 `arch_pci_msi_domain()`（`struct pci_msi_domain_ops` + `kernel/bus/pci/msi.c`）抽象。
+  - **宿主测试同步**：`test_pci_backend_irq.c` 删除仅覆盖旧 API 的 `test_msix_mapping_failure` 用例与 mock arch 钩子；`test_e1000_instances.c` 的 mock MSI-X 映射逻辑（注入失败/次数计数）并入 mock `pci_msi_domain_ops` 的 `map_msix_table` / `unmap_msix_table`；`test_aarch64_pcie_ecam.c` 的 GICv2m 用例改为断言存活的 `aarch64_v2m_query()`（doorbell `0x08020040` / base_spi=80 / num_spis=64 与未知 domain 拒绝）。
+  - **文档**：`docs/driver/driver.md` PCI API 表移除 `pci_msix_enable`。
+  - **门禁**：全树 `grep -rn -e pci_msix_prepare -e pci_msix_enable -e arch_pci_msix_map -e arch_pci_msi_address` 0 命中；`make test-host` 全绿（343 PASS，含 `test_pci_backend_irq` / `test_e1000_instances` / `test_aarch64_pcie_ecam` / `test_pci_msi_core` / `test_pci_driver_model`）；x86_64 与 aarch64 `validate-kernel` 全过且改动文件零告警；`make test-static` 18 项全绿；QEMU E2E：x86 `SUITE=network` 11/11、`SUITE=driver-model` 31/31、`test-x86-pci-msi` ALL PASS，aarch64 `test-aarch64-pci-msi` ALL PASS（GICv2m 后端 MSIX_DELIVERY / MSIX_MASK / MSI_DELIVERY）。
+
 - refactor(net,e1000): **DUP-12 闭环——清理 `e1000.c` 零调用者的旧单实例 lwIP/启动双轨代码**（分支 `feat/dup-12-e1000-legacy-cleanup`）：
   - **删除旧过渡 API**：`kernel/arch/x86_64/driver/e1000.c` 尾部 163 行的 7 个零外部调用者旧 API（`e1000_legacy_init` / `e1000_init` / `e1000_link_up` / `e1000_poll_rx` / `e1000_process_rx` / `e1000_xmit` / `e1000_netif_init` 及静态 `e1000_netif_input`）与全局 `s_legacy_instance` 单例整体移除；`e1000_remove` 同步删除单例清位与仅服务旧路径的 rxq 排空循环。这些入口与 `e1000_probe` / `e1000_ndev_poll_rx` 重复实现 BAR 映射、IRQ/MSI 绑定与 RX `pbuf` 分发，自 ARCH-9 Task 9 起即无调用者。
   - **头文件收敛**：`kernel/include/driver/e1000.h` 删除上述旧 API 声明，以及仅服务旧路径的 `legacy_mode` / `rxq` / `netif_ptr` 字段、`e1000_rxq_t` 类型与 `E1000_RXQ_DEPTH` 定义和 `lwip/netif.h` 包含；`e1000.c` 的 lwIP 包含收敛为仅 `lwip/pbuf.h`（`netif/ethernet.h` / `lwip/tcpip.h` / `lwip/etharp.h` 胶水一并删除）。

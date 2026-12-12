@@ -167,33 +167,3 @@ const struct pci_backend *arch_pci_backend(void)
 {
     return &s_x86_pci_backend;
 }
-
-#ifndef OS01_HOST_TEST
-int arch_pci_msix_map(const struct pci_device *pdev, uint64_t table_phys, void **out_virt)
-{
-    (void)pdev;
-    if (!out_virt) {
-        return -EINVAL;
-    }
-    uint64_t table_page = table_phys & PAGE_2M_MASK;
-    x86_vmm_map_2m(kernel_map, table_page,
-                 (uintptr_t)Phy_To_Virt(table_page),
-                 PAGE_KERNEL_PMD_NOCACHE);
-    *out_virt = (void *)Phy_To_Virt(table_phys);
-    return 0;
-}
-
-void arch_pci_msix_unmap(const struct pci_device *pdev, void *virt)
-{
-    (void)pdev;
-    (void)virt;
-}
-
-uint32_t arch_pci_msi_address(const struct pci_device *pdev)
-{
-    (void)pdev;
-    extern uint32_t lapic_read(uint32_t offset);
-    uint32_t bsp_lapic_id = (lapic_read(0x020) >> 24) & 0xFF;
-    return 0xFEE00000 | (bsp_lapic_id << 12);
-}
-#endif
