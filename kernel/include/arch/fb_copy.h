@@ -157,15 +157,69 @@ static inline bool fb_move_rows_packed(uint8_t *buf, uint32_t row_bytes,
 
 /* Scroll a packed RAM shadow up, then clear the exposed rows.
  * The caller has validated the buffer, geometry and 0 < shift < height.
+ *
+ * Uses inline non-volatile 64-bit forward word-copy (dst < src strictly)
+ * and 64-bit zero loops instead of byte-wide libk memmove()/memset().
  */
 static inline void fb_scroll_packed(uint8_t *buf, uint32_t row_bytes,
                                     uint32_t height, uint32_t shift)
 {
-    /* Copy top to bottom so no write overwrites an unread source row. */
-    for (uint32_t y = 0; y < height - shift; y++)
-        (void)fb_move_rows_packed(buf, row_bytes, y, y + shift, 1);
-    memset(buf + (size_t)(height - shift) * row_bytes, 0,
-           (size_t)shift * row_bytes);
+    size_t copy_bytes = (size_t)(height - shift) * (size_t)row_bytes;
+    size_t zero_bytes = (size_t)shift * (size_t)row_bytes;
+    uint8_t *dst = buf;
+    const uint8_t *src = buf + zero_bytes;
+
+    if ((((uintptr_t)dst | (uintptr_t)src) & 7u) == 0u) {
+        size_t qwords = copy_bytes >> 3;
+        uint64_t *d64 = (uint64_t *)dst;
+        const uint64_t *s64 = (const uint64_t *)src;
+        for (size_t i = 0; i < qwords; i++)
+            d64[i] = s64[i];
+        dst += qwords << 3;
+        src += qwords << 3;
+        copy_bytes &= 7u;
+    } else if ((((uintptr_t)dst | (uintptr_t)src) & 3u) == 0u) {
+        size_t dwords = copy_bytes >> 2;
+        uint32_t *d32 = (uint32_t *)dst;
+        const uint32_t *s32 = (const uint32_t *)src;
+        for (size_t i = 0; i < dwords; i++)
+            d32[i] = s32[i];
+        dst += dwords << 2;
+        src += dwords << 2;
+        copy_bytes &= 3u;
+    }
+    if (copy_bytes >= 4u && ((((uintptr_t)dst | (uintptr_t)src) & 3u) == 0u)) {
+        *(uint32_t *)dst = *(const uint32_t *)src;
+        dst += 4;
+        src += 4;
+        copy_bytes -= 4;
+    }
+    for (size_t i = 0; i < copy_bytes; i++)
+        dst[i] = src[i];
+
+    uint8_t *z = buf + (size_t)(height - shift) * (size_t)row_bytes;
+    if (((uintptr_t)z & 7u) == 0u) {
+        size_t qwords = zero_bytes >> 3;
+        uint64_t *z64 = (uint64_t *)z;
+        for (size_t i = 0; i < qwords; i++)
+            z64[i] = 0ULL;
+        z += qwords << 3;
+        zero_bytes &= 7u;
+    } else if (((uintptr_t)z & 3u) == 0u) {
+        size_t dwords = zero_bytes >> 2;
+        uint32_t *z32 = (uint32_t *)z;
+        for (size_t i = 0; i < dwords; i++)
+            z32[i] = 0U;
+        z += dwords << 2;
+        zero_bytes &= 3u;
+    }
+    if (zero_bytes >= 4u && (((uintptr_t)z & 3u) == 0u)) {
+        *(uint32_t *)z = 0U;
+        z += 4;
+        zero_bytes -= 4;
+    }
+    for (size_t i = 0; i < zero_bytes; i++)
+        z[i] = 0U;
 }
 
 /* Scroll the VISIBLE pixel rows up by `shift` pixel rows, in place.

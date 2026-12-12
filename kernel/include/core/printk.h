@@ -160,14 +160,27 @@ void fb_console_plan_scroll(int orig_col, int orig_row,
                             const char *buf, size_t len,
                             struct fb_scroll_plan *out);
 
-// The boot-log shadow (x86 + FB_SHADOW builds only).  The shadow holds
-// the VISIBLE pixels of the framebuffer in a PACKED row layout (row
-// stride = width*4), so the framebuffer itself is always addressed by
-// its real pitch.  Returns NULL when the shadow is unavailable (PMM
-// not ready, allocation failure, mode switch) — the caller then falls
-// back to the direct scroll.
+// Cross-arch RAM shadow framebuffer (FB_SHADOW=1 builds).  Holds the
+// VISIBLE pixels in a PACKED row layout (row stride = width*4).
+//
+// Locking contract (deadlock-free):
+//   - printk_fb_shadow_get() is a pure read-only lookup under Pos.lock
+//     (never calls PMM alloc/free).
+//   - printk_fb_shadow_prepare() and printk_fb_shadow_release() MUST be
+//     called outside Pos.lock, display_state_lock, and fb_control_lock.
 uint8_t *printk_fb_shadow_get(const printk_fb_view_t *view);
+void printk_fb_shadow_prepare(void);
 void printk_fb_shadow_release(void);
+
+// Batched shadow-only helpers: mutate RAM shadow without touching VRAM,
+// then flush the entire visible frame once via 64-bit fb_copy_rows().
+void printk_fb_scroll_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
+                                  uint32_t shift_rows);
+void printk_fb_clear_shadow_only(const printk_fb_view_t *view, uint8_t *shadow);
+void printk_fb_flush_shadow(const printk_fb_view_t *view, const uint8_t *shadow);
+void putchar_at_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
+                            int col, int row, unsigned int FRcolor,
+                            unsigned int BKcolor, unsigned char c);
 
 void frame_buffer_init();
 void frame_buffer_early_init();

@@ -900,6 +900,7 @@ int fb_set_mode(const struct fb_set_mode_req *req)
         }
         fb_transition_end();
         fb_control_unlock();
+        printk_fb_shadow_prepare();
         return 0;
     } else if (bres == FB_BACKEND_ROLLED_BACK) {
         if (res.mapped_addr != NULL) {
@@ -927,6 +928,7 @@ int fb_set_mode(const struct fb_set_mode_req *req)
             }
             fb_transition_end();
             fb_control_unlock();
+            printk_fb_shadow_prepare();
             return -EIO;
         }
 

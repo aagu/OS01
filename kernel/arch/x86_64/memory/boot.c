@@ -66,6 +66,7 @@ void x86_64_boot_memory(const struct boot_context *bootctx)
     kasan_shadow_install(bootctx);
 
     frame_buffer_init();                 // remap FB at VIRT_FRAMEBUFFER_OFFSET
+    printk_fb_shadow_prepare();
     log_info("frame buffer remap succeed\n");
 }
 

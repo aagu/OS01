@@ -188,11 +188,21 @@ static void fb_sink_write(console_sink_t *sink, const char *buf, size_t len)
                            FB_CONSOLE_CTRL_TTY,
                            buf, len, &plan);
 
+    uint8_t *batch_shadow = NULL;
     if (have_view && plan.scroll_lines > 0 && max_rows > 0) {
-        if (plan.clear_all)
-            printk_fb_clear_view(&view);
-        else
-            printk_fb_scroll_view(&view, (uint32_t)plan.scroll_lines * font->height);
+        batch_shadow = printk_fb_shadow_get(&view);
+        if (batch_shadow) {
+            if (plan.clear_all)
+                printk_fb_clear_shadow_only(&view, batch_shadow);
+            else
+                printk_fb_scroll_shadow_only(&view, batch_shadow,
+                                             (uint32_t)plan.scroll_lines * font->height);
+        } else {
+            if (plan.clear_all)
+                printk_fb_clear_view(&view);
+            else
+                printk_fb_scroll_view(&view, (uint32_t)plan.scroll_lines * font->height);
+        }
     }
 
     int col = term_cursor_col;
@@ -218,8 +228,13 @@ static void fb_sink_write(console_sink_t *sink, const char *buf, size_t len)
         default:
             if (c >= ' ') {
                 if (row >= 0 && row < max_rows && col >= 0 && col < max_cols) {
-                    putchar_at_snap((const struct fb_snapshot *)&lease.snapshot,
-                                    col, row, term_fg, term_bg, c);
+                    if (batch_shadow) {
+                        putchar_at_shadow_only(&view, batch_shadow,
+                                               col, row, term_fg, term_bg, c);
+                    } else {
+                        putchar_at_snap((const struct fb_snapshot *)&lease.snapshot,
+                                        col, row, term_fg, term_bg, c);
+                    }
                 }
                 col++;
             }
@@ -230,6 +245,9 @@ static void fb_sink_write(console_sink_t *sink, const char *buf, size_t len)
             row++;
         }
     }
+
+    if (batch_shadow)
+        printk_fb_flush_shadow(&view, batch_shadow);
 
     if (max_rows > 0) {
         if (row < 0) row = 0;
@@ -376,10 +394,10 @@ void console_surrender_fb(void)
 {
     uint64_t flags = spin_lock_irqsave(&Pos.lock);
     console_fb_active = false;
+    spin_unlock_irqrestore(&Pos.lock, flags);
 #if !defined(OS01_HOST_TEST) && defined(FB_SHADOW) && FB_SHADOW
     printk_fb_shadow_release();
 #endif
-    spin_unlock_irqrestore(&Pos.lock, flags);
 }
 
 void console_force_enable_locked(void)

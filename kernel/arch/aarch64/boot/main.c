@@ -430,6 +430,7 @@ static void aarch64_boot_fb_init(const struct boot_context *handoff)
             };
             fb_bootstrap_state((uint64_t)Pos.Phy_addr, Pos.FB_length, &gop_info);
             fb_publish_initial_mapping(Pos.FB_addr, Pos.FB_length);
+            printk_fb_shadow_prepare();
         }
     }
 

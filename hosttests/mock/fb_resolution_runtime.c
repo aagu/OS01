@@ -395,3 +395,36 @@ void fb_console_plan_scroll(int orig_col, int orig_row,
     out->scroll_lines = scroll_lines;
     out->clear_all = (scroll_lines >= max_rows);
 }
+
+uint8_t *printk_fb_shadow_get(const printk_fb_view_t *view)
+{
+    (void)view;
+    return NULL;
+}
+
+void printk_fb_shadow_prepare(void) {}
+void printk_fb_shadow_release(void) {}
+
+void printk_fb_scroll_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
+                                  uint32_t shift_rows)
+{
+    (void)view; (void)shadow; (void)shift_rows;
+}
+
+void printk_fb_clear_shadow_only(const printk_fb_view_t *view, uint8_t *shadow)
+{
+    (void)view; (void)shadow;
+}
+
+void printk_fb_flush_shadow(const printk_fb_view_t *view, const uint8_t *shadow)
+{
+    (void)view; (void)shadow;
+}
+
+void putchar_at_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
+                            int col, int row, unsigned int FRcolor,
+                            unsigned int BKcolor, unsigned char c)
+{
+    (void)view; (void)shadow; (void)col; (void)row;
+    (void)FRcolor; (void)BKcolor; (void)c;
+}

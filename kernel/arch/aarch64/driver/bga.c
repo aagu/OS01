@@ -218,6 +218,7 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
     }
 
     aarch64_fb_remap_commit();
+    printk_fb_shadow_prepare();
     s_bochs_bound = true;
     bochs_dispi_register(&s_mmio_dispi_ops);
     pdev->driver_data = (void *)1;

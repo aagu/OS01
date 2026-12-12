@@ -376,6 +376,7 @@ int bga_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return inst_rc;
     }
 
+    printk_fb_shadow_prepare();
     g_bga_bound = true;
     bochs_dispi_register(&s_x86_dispi_ops);
     pdev->driver_data = (void *)1;

@@ -844,7 +844,7 @@ LOG_TARGET ?= both
 ALL_CFLAGS += -DLOG_TARGET_SERIAL=$(call bool,$(filter serial both,$(LOG_TARGET)))
 ALL_CFLAGS += -DLOG_TARGET_FB=$(call bool,$(filter fb both,$(LOG_TARGET)))
 
-FB_SHADOW ?= 0
+FB_SHADOW ?= 1
 ALL_CFLAGS += -DFB_SHADOW=$(call bool,$(filter 1 yes true,$(FB_SHADOW)))
 
 # ── CFLAGS fingerprint stamp ───────────────────────────────

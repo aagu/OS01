@@ -319,8 +319,8 @@ static struct Page * alloc_pages_bounded(int32_t zone_select, uint64_t number,
         attribute = 0;
         break;
     default:
-        log_err("alloc_pages() ERROR: zone_select index is invalid\n");
         spin_unlock_irqrestore(&pmm_lock, flags);
+        log_err("alloc_pages() ERROR: zone_select index is invalid\n");
         return NULL;
     }
 
@@ -382,8 +382,8 @@ static struct Page * alloc_pages_bounded(int32_t zone_select, uint64_t number,
         }
     }
 
-    log_err("alloc_pages() ERROR: no page can alloc\n");
     spin_unlock_irqrestore(&pmm_lock, flags);
+    log_err("alloc_pages() ERROR: no page can alloc\n");
     return NULL;
 
 find_free_pages:
@@ -415,15 +415,15 @@ void free_pages(struct Page * page,int32_t number)
 
 	if(page == NULL)
 	{
-		log_err("free_pages() ERROR: page is invalid\n");
 		spin_unlock_irqrestore(&pmm_lock, flags);
+		log_err("free_pages() ERROR: page is invalid\n");
 		return ;
 	}
 
 	if(number >= 64 || number <= 0)
 	{
-		log_err("free_pages() ERROR: number is invalid\n");
 		spin_unlock_irqrestore(&pmm_lock, flags);
+		log_err("free_pages() ERROR: number is invalid\n");
 		return ;
 	}
 

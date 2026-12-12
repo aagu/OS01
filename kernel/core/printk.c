@@ -101,17 +101,22 @@ bool printk_fb_view_resolve(const struct fb_snapshot *snap, printk_fb_view_t *ou
     return true;
 }
 
-/* ── The boot-log shadow (x86 + FB_SHADOW only) ────────────────
+/* ── Cross-arch RAM shadow framebuffer (FB_SHADOW=1) ──────────
  *
  * The shadow holds the VISIBLE pixels of the framebuffer in a PACKED
  * row layout (row stride = width*4).  The framebuffer itself is
  * always addressed by its real pitch, so the shadow and the panel can
  * never disagree about the geometry.
  *
- * The identity of the shadow is (mapping address, width, height,
- * pitch, writable range): a mapping that changed — or the SAME
- * address with a DIFFERENT pitch — must rebuild the shadow, because
- * the old one describes a framebuffer that no longer exists.
+ * Deadlock-free locking invariant:
+ *   - printk_fb_shadow_get() is pure read-only under Pos.lock and NEVER
+ *     calls alloc_pages() or free_pages().
+ *   - printk_fb_shadow_prepare() allocates unlocked, then acquires
+ *     fb_writer_begin() + Pos.lock to re-verify geometry, seed via
+ *     64-bit fb_copy_rgb32(), and swap g_fb_shadow atomically; any old
+ *     pages are freed strictly outside all locks.
+ *   - printk_fb_shadow_release() detaches under Pos.lock and calls
+ *     free_pages() strictly outside Pos.lock.
  */
 #if PRINTK_FB_SHADOW
 
@@ -124,112 +129,166 @@ static struct {
     uint32_t     height;
     uint32_t     stride;       /* the framebuffer byte pitch */
     uint64_t     fb_bytes;     /* the writable range */
-    bool         failed;
 } g_fb_shadow;
+
+static bool printk_fb_shadow_matches_locked(const printk_fb_view_t *view)
+{
+    return g_fb_shadow.virt != NULL &&
+           g_fb_shadow.hw_fb == (const void *)view->fb &&
+           g_fb_shadow.width == view->width &&
+           g_fb_shadow.height == view->height &&
+           g_fb_shadow.stride == view->stride &&
+           g_fb_shadow.fb_bytes == view->fb_bytes;
+}
 
 void printk_fb_shadow_release(void)
 {
-    if (g_fb_shadow.pages) {
-        free_pages(g_fb_shadow.pages, (int32_t)g_fb_shadow.n_pages);
-        g_fb_shadow.pages = NULL;
-        g_fb_shadow.n_pages = 0;
-        g_fb_shadow.virt = NULL;
-    }
-    g_fb_shadow.hw_fb = NULL;
-    g_fb_shadow.width = 0;
-    g_fb_shadow.height = 0;
-    g_fb_shadow.stride = 0;
+    uint64_t flags = spin_lock_irqsave(&Pos.lock);
+    struct Page *old_pages = g_fb_shadow.pages;
+    uint64_t old_n_pages = g_fb_shadow.n_pages;
+    g_fb_shadow.pages    = NULL;
+    g_fb_shadow.n_pages  = 0;
+    g_fb_shadow.virt     = NULL;
+    g_fb_shadow.hw_fb    = NULL;
+    g_fb_shadow.width    = 0;
+    g_fb_shadow.height   = 0;
+    g_fb_shadow.stride   = 0;
     g_fb_shadow.fb_bytes = 0;
-    g_fb_shadow.failed = false;
-}
+    spin_unlock_irqrestore(&Pos.lock, flags);
 
-/* Record a failed attempt together with the geometry it failed for, so
- * a LATER geometry (a mode switch) gets a fresh chance while the same
- * broken geometry is not retried on every glyph. */
-static void printk_fb_shadow_mark_failed(const printk_fb_view_t *view)
-{
-    g_fb_shadow.failed    = true;
-    g_fb_shadow.hw_fb     = (const void *)view->fb;
-    g_fb_shadow.width     = view->width;
-    g_fb_shadow.height    = view->height;
-    g_fb_shadow.stride    = view->stride;
-    g_fb_shadow.fb_bytes  = view->fb_bytes;
+    if (old_pages && old_n_pages > 0)
+        free_pages(old_pages, (int32_t)old_n_pages);
 }
 
 uint8_t *printk_fb_shadow_get(const printk_fb_view_t *view)
 {
     if (!view || !printk_fb_view_ok(view)) return NULL;
+    if (printk_fb_shadow_matches_locked(view))
+        return g_fb_shadow.virt;
+    return NULL;
+}
 
-    if (g_fb_shadow.virt) {
-        if (g_fb_shadow.hw_fb == (const void *)view->fb &&
-            g_fb_shadow.width == view->width &&
-            g_fb_shadow.height == view->height &&
-            g_fb_shadow.stride == view->stride &&
-            g_fb_shadow.fb_bytes == view->fb_bytes)
-            return g_fb_shadow.virt;
+void printk_fb_shadow_prepare(void)
+{
+    /* Step 1: Geometry probe (short lease, no Pos.lock held across PMM). */
+    printk_fb_view_t probe_view;
+    bool probe_ok = false;
+#if PRINTK_FB_WRITER_LEASE
+    fb_lease_t lease;
+    if (fb_writer_begin(&lease, 0) < 0)
+        return;
+    probe_ok = printk_fb_view_resolve(&lease.snapshot, &probe_view);
+    fb_writer_end(&lease);
+#else
+    uint64_t pflags = spin_lock_irqsave(&Pos.lock);
+    probe_ok = printk_fb_view_resolve(NULL, &probe_view);
+    spin_unlock_irqrestore(&Pos.lock, pflags);
+#endif
+    if (!probe_ok || !printk_fb_view_ok(&probe_view))
+        return;
 
-        /* The mapping, the pitch or the size changed: rebuild. */
-        printk_fb_shadow_release();
-    }
+    /* Fast exit if shadow already matches this geometry. */
+    uint64_t cflags = spin_lock_irqsave(&Pos.lock);
+    bool already_ready = printk_fb_shadow_matches_locked(&probe_view);
+    spin_unlock_irqrestore(&Pos.lock, cflags);
+    if (already_ready)
+        return;
 
-    if (g_fb_shadow.failed) {
-        if (g_fb_shadow.hw_fb == (const void *)view->fb &&
-            g_fb_shadow.width == view->width &&
-            g_fb_shadow.height == view->height &&
-            g_fb_shadow.stride == view->stride &&
-            g_fb_shadow.fb_bytes == view->fb_bytes)
-            return NULL;                 /* the same geometry failed before */
-
-        /* A different geometry gets a new chance. */
-        g_fb_shadow.failed = false;
-    }
-
+    /* Step 2: Unlocked PMM headroom check & allocation (no locks/lease). */
     struct pmm_stats st = {0};
     pmm_get_stats(&st);
     if (st.managed_bytes == 0 || st.free_bytes == 0)
-        return NULL;                 /* the PMM is not ready yet */
+        return;
 
-    size_t row_bytes = (size_t)view->width * 4u;
-    size_t need_bytes = row_bytes * (size_t)view->height;
+    size_t row_bytes = (size_t)probe_view.width * 4u;
+    size_t need_bytes = row_bytes * (size_t)probe_view.height;
     uint64_t n_pages = (need_bytes + PAGE_2M_SIZE - 1) / PAGE_2M_SIZE;
-    if (n_pages == 0 || st.free_bytes <= (n_pages + 8) * PAGE_2M_SIZE) {
-        printk_fb_shadow_mark_failed(view);
-        return NULL;
+    if (n_pages == 0 || st.free_bytes <= (n_pages + 8) * PAGE_2M_SIZE)
+        return;
+
+    struct Page *new_pages = alloc_pages(ZONE_NORMAL, n_pages, 0);
+    if (!new_pages)
+        return;
+    uint8_t *new_virt = (uint8_t *)Phy_To_Virt(new_pages->phy_address);
+
+    /* Step 3: Atomic lease + Pos.lock re-verify, 64-bit seed, and swap. */
+#if PRINTK_FB_WRITER_LEASE
+    if (fb_writer_begin(&lease, 0) < 0) {
+        free_pages(new_pages, (int32_t)n_pages);
+        return;
     }
-    struct Page *p = alloc_pages(ZONE_NORMAL, n_pages, 0);
-    if (!p) {
-        printk_fb_shadow_mark_failed(view);
-        return NULL;
+#endif
+
+    uint64_t flags = spin_lock_irqsave(&Pos.lock);
+    printk_fb_view_t live_view;
+    bool live_ok = printk_fb_view_resolve(
+#if PRINTK_FB_WRITER_LEASE
+        &lease.snapshot,
+#else
+        NULL,
+#endif
+        &live_view);
+
+    bool match = live_ok &&
+                 live_view.fb == probe_view.fb &&
+                 live_view.width == probe_view.width &&
+                 live_view.height == probe_view.height &&
+                 live_view.stride == probe_view.stride &&
+                 live_view.fb_bytes == probe_view.fb_bytes;
+
+    if (!match || printk_fb_shadow_matches_locked(&live_view)) {
+        spin_unlock_irqrestore(&Pos.lock, flags);
+#if PRINTK_FB_WRITER_LEASE
+        fb_writer_end(&lease);
+#endif
+        free_pages(new_pages, (int32_t)n_pages);
+        return;
     }
 
-    uint8_t *virt = (uint8_t *)Phy_To_Virt(p->phy_address);
-
-    /* Seed the packed shadow from the framebuffer, row by row: the
-     * real pitch is honoured and the padding is never mirrored.  The
-     * visible pixels of the boot screen survive the first scroll. */
-    for (uint32_t y = 0; y < view->height; y++) {
+    bool seed_ok = true;
+    for (uint32_t y = 0; y < live_view.height; y++) {
         uint64_t off;
-        if (!printk_fb_row_offset(view, y, &off)) {
-            free_pages(p, (int32_t)n_pages);
-            printk_fb_shadow_mark_failed(view);
-            return NULL;
+        if (!printk_fb_row_offset(&live_view, y, &off)) {
+            seed_ok = false;
+            break;
         }
-        memcpy(virt + (size_t)y * row_bytes, view->fb + off, row_bytes);
+        fb_copy_rgb32(new_virt + (size_t)y * row_bytes,
+                      live_view.fb + off, row_bytes);
     }
 
-    g_fb_shadow.pages    = p;
+    if (!seed_ok) {
+        spin_unlock_irqrestore(&Pos.lock, flags);
+#if PRINTK_FB_WRITER_LEASE
+        fb_writer_end(&lease);
+#endif
+        free_pages(new_pages, (int32_t)n_pages);
+        return;
+    }
+
+    struct Page *old_pages = g_fb_shadow.pages;
+    uint64_t old_n_pages = g_fb_shadow.n_pages;
+
+    g_fb_shadow.pages    = new_pages;
     g_fb_shadow.n_pages  = n_pages;
-    g_fb_shadow.virt     = virt;
-    g_fb_shadow.hw_fb    = (const void *)view->fb;
-    g_fb_shadow.width    = view->width;
-    g_fb_shadow.height   = view->height;
-    g_fb_shadow.stride   = view->stride;
-    g_fb_shadow.fb_bytes = view->fb_bytes;
-    return virt;
+    g_fb_shadow.virt     = new_virt;
+    g_fb_shadow.hw_fb    = (const void *)live_view.fb;
+    g_fb_shadow.width    = live_view.width;
+    g_fb_shadow.height   = live_view.height;
+    g_fb_shadow.stride   = live_view.stride;
+    g_fb_shadow.fb_bytes = live_view.fb_bytes;
+
+    spin_unlock_irqrestore(&Pos.lock, flags);
+#if PRINTK_FB_WRITER_LEASE
+    fb_writer_end(&lease);
+#endif
+
+    if (old_pages && old_n_pages > 0)
+        free_pages(old_pages, (int32_t)old_n_pages);
 }
 
 #else  /* !PRINTK_FB_SHADOW */
 
+void printk_fb_shadow_prepare(void) {}
 void printk_fb_shadow_release(void) {}
 
 uint8_t *printk_fb_shadow_get(const printk_fb_view_t *view)
@@ -281,6 +340,26 @@ void printk_fb_clear_view(const printk_fb_view_t *view)
     }
 
     (void)fb_clear_rows(view);
+}
+
+void printk_fb_scroll_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
+                                  uint32_t shift_rows)
+{
+    if (!view || !shadow || !printk_fb_view_ok(view)) return;
+    if (shift_rows == 0 || shift_rows >= view->height) return;
+    fb_scroll_packed(shadow, view->width * 4u, view->height, shift_rows);
+}
+
+void printk_fb_clear_shadow_only(const printk_fb_view_t *view, uint8_t *shadow)
+{
+    if (!view || !shadow || !printk_fb_view_ok(view)) return;
+    fb_zero_rgb32(shadow, (size_t)view->width * 4u * (size_t)view->height);
+}
+
+void printk_fb_flush_shadow(const printk_fb_view_t *view, const uint8_t *shadow)
+{
+    if (!view || !shadow || !printk_fb_view_ok(view)) return;
+    (void)fb_copy_rows(view, shadow, view->width * 4u, view->height);
 }
 
 void fb_console_plan_scroll(int orig_col, int orig_row,
@@ -519,6 +598,39 @@ void putchar_at(int col, int row, unsigned int FRcolor, unsigned int BKcolor,
     putchar_at_snap(NULL, col, row, FRcolor, BKcolor, c);
 }
 
+void putchar_at_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
+                            int col, int row, unsigned int FRcolor,
+                            unsigned int BKcolor, unsigned char c)
+{
+    if (!view || !shadow || !printk_fb_view_ok(view) || !font ||
+        font->width == 0 || font->height == 0)
+        return;
+
+    int max_rows = (int)(view->height / font->height);
+    int max_cols = (int)(view->width / font->width);
+    if (row < 0 || row >= max_rows || col < 0 || col >= max_cols)
+        return;
+
+    unsigned char *glyph = (unsigned char *)&_binary_kernel_font_psf_start
+        + font->headersize
+        + (c > 0 && c < font->numglyph ? c : 0) * font->bytesperglyph;
+
+    uint32_t *s32 = (uint32_t *)shadow;
+    int pixel_row_start = row * (int)font->height;
+    int pixel_col_start = col * (int)font->width;
+
+    for (int i = 0; i < (int)font->height; i++) {
+        uint32_t *saddr = s32 + (size_t)(pixel_row_start + i) * (size_t)view->width
+                              + pixel_col_start;
+        int testval = 0x100;
+        for (int j = 0; j < (int)font->width; j++) {
+            testval >>= 1;
+            *saddr++ = (*glyph & testval) ? FRcolor : BKcolor;
+        }
+        glyph++;
+    }
+}
+
 /* Render `len` bytes from `str` to the framebuffer under `Pos.lock`.
  * Caller MUST hold `Pos.lock`.  Returns 0 on success, or a negative
  * errno if no framebuffer writer lease is available (e.g. not yet
@@ -557,11 +669,21 @@ static int color_write_fb_locked(unsigned int FRcolor, unsigned int BKcolor,
 		                       FB_CONSOLE_CTRL_PRINTK,
 		                       str, (size_t)len, &plan);
 		if (!plan.fallback) {
+			uint8_t *batch_shadow = NULL;
 			if (plan.scroll_lines > 0) {
-				if (plan.clear_all)
-					printk_fb_clear_view(&view);
-				else
-					printk_fb_scroll_view(&view, (uint32_t)plan.scroll_lines * font->height);
+				batch_shadow = printk_fb_shadow_get(&view);
+				if (batch_shadow) {
+					if (plan.clear_all)
+						printk_fb_clear_shadow_only(&view, batch_shadow);
+					else
+						printk_fb_scroll_shadow_only(&view, batch_shadow,
+						                             (uint32_t)plan.scroll_lines * font->height);
+				} else {
+					if (plan.clear_all)
+						printk_fb_clear_view(&view);
+					else
+						printk_fb_scroll_view(&view, (uint32_t)plan.scroll_lines * font->height);
+				}
 			}
 			int col = Pos.XPosition;
 			int row = Pos.YPosition - plan.scroll_lines;
@@ -574,13 +696,21 @@ static int color_write_fb_locked(unsigned int FRcolor, unsigned int BKcolor,
 					col = 0;
 				} else if (c == '\b') {
 					col--;
-					if (row >= 0 && row < max_rows && col >= 0 && col < max_cols)
-						putchar_at_snap(snap, col, row, FRcolor, BKcolor, ' ');
+					if (row >= 0 && row < max_rows && col >= 0 && col < max_cols) {
+						if (batch_shadow)
+							putchar_at_shadow_only(&view, batch_shadow, col, row, FRcolor, BKcolor, ' ');
+						else
+							putchar_at_snap(snap, col, row, FRcolor, BKcolor, ' ');
+					}
 				} else if (c == '\t') {
 					int spaces = ((col + 8) & ~7) - col;
 					for (int k = 0; k < spaces; k++) {
-						if (row >= 0 && row < max_rows && col >= 0 && col < max_cols)
-							putchar_at_snap(snap, col, row, FRcolor, BKcolor, ' ');
+						if (row >= 0 && row < max_rows && col >= 0 && col < max_cols) {
+							if (batch_shadow)
+								putchar_at_shadow_only(&view, batch_shadow, col, row, FRcolor, BKcolor, ' ');
+							else
+								putchar_at_snap(snap, col, row, FRcolor, BKcolor, ' ');
+						}
 						col++;
 						if (col >= max_cols) {
 							col = 0;
@@ -589,8 +719,12 @@ static int color_write_fb_locked(unsigned int FRcolor, unsigned int BKcolor,
 					}
 					continue;
 				} else {
-					if (row >= 0 && row < max_rows && col >= 0 && col < max_cols)
-						putchar_at_snap(snap, col, row, FRcolor, BKcolor, c);
+					if (row >= 0 && row < max_rows && col >= 0 && col < max_cols) {
+						if (batch_shadow)
+							putchar_at_shadow_only(&view, batch_shadow, col, row, FRcolor, BKcolor, c);
+						else
+							putchar_at_snap(snap, col, row, FRcolor, BKcolor, c);
+					}
 					col++;
 				}
 				if (col >= max_cols) {
@@ -598,6 +732,8 @@ static int color_write_fb_locked(unsigned int FRcolor, unsigned int BKcolor,
 					row++;
 				}
 			}
+			if (batch_shadow)
+				printk_fb_flush_shadow(&view, batch_shadow);
 			if (row < 0) row = 0;
 			if (row >= max_rows) row = max_rows - 1;
 			Pos.XPosition = col;
