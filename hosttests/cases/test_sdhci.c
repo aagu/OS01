@@ -1,7 +1,7 @@
 /* @os01-test
  * id: test_sdhci
  * layer: host
- * subsystem: storage
+ * subsystem: drivers
  * timing: strict
  * tier: pr
  * link: sdhci

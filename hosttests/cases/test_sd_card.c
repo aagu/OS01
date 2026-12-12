@@ -1,7 +1,7 @@
 /* @os01-test
  * id: test_sd_card
  * layer: host
- * subsystem: storage
+ * subsystem: drivers
  * timing: strict
  * tier: pr
  * link: sd-card

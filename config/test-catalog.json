@@ -5452,7 +5452,7 @@
     {
       "id": "test_q8b_sdhci",
       "layer": "host",
-      "subsystem": "aarch64",
+      "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
@@ -5713,7 +5713,7 @@
     {
       "id": "test_sd_card",
       "layer": "host",
-      "subsystem": "storage",
+      "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
@@ -5726,7 +5726,7 @@
     {
       "id": "test_sdhci",
       "layer": "host",
-      "subsystem": "storage",
+      "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",

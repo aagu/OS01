@@ -1,7 +1,7 @@
 /* @os01-test
  * id: test_q8b_sdhci
  * layer: host
- * subsystem: aarch64
+ * subsystem: drivers
  * timing: strict
  * tier: pr
  * link: q8b-sdhci
