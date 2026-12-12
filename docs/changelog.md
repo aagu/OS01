@@ -5,6 +5,13 @@
 
 ## 2026-12-12
 
+- refactor(log,aarch64): **DUP-10 闭环——AArch64 日志格式化与基础字符串运行时并回中立 `kernel/log/log.c` 与 `-lk`**：
+  - **中立化**：`kernel/log/log.c` 迁入 `NEUTRAL_KERNEL_C_SOURCES`（从 x86 else 分支移除），删除 aarch64 历史副本 `kernel/arch/aarch64/runtime/{log_impl.c,memcpy.c,strcmp.c}`（262 行手写 `vlog`/`emit_hex` 与 freestanding `memcpy`/`strcmp`——`aarch64/make.config:45` 早已与 x86_64 一致链接 `-nostdlib -lk`，libk.a 含全套 `vsnprintf`/`memcpy`/`strcmp`，三个副本纯属冗余）；统一双架构 `log_*` 格式化语义（`%lx` 不再强加 `0x` 前缀）、SMP 行级互斥（`log_lock` + `serial_lock` irqsave 整行写）与默认日志级别（`g_log_level` 统一 LOG_DEBUG，release 经 `-DNDEBUG` 消除 `log_debug`）。
+  - **潜伏缺陷修复（QMP 取证定位）**：统一后 aarch64 首个 `log_*` 调用（`boot/main.c:511`）首次走通 `LOG_TARGET_FB` 路径进入 `printk_fb_write()`，而 `position Pos` 为 BSS 零初始化——`.lock == 0` 按 spinlock_T 契约即「已锁」，aarch64 的 `boot_fb_init()`（`arch_vmm_init` 之后）晚于首个 log 调用 → CAS 自旋永久挂死，串口仅出第一行（旧 mini formatter 无视 FB 目标，将该缺陷掩盖至今）。修复 = `core/printk.c` 静态初始化 `Pos.lock` 为解锁态（双架构皆正确的 invariant 修复，boot 路径 `spin_init` 重跑无害；字面 `.lock/.lock` 形状兼容宿主 mock `spinlock_T`），并清除 main.c 中「aarch64 logger `%lx` 自带 0x 前缀」的过期注释。
+  - **宿主 harness**：`test_boot_failure_log` 从链 aarch64 log_impl 副本改为链真实 `kernel/log/log.c`（`LOG_TARGET_SERIAL=1` + mock `write_serial_unlocked` 字节捕获 sink，mock `serial_lock`），原「ARM formatter 无 `%d`/`%ld`、`%lx` 自带 0x」的分叉语义断言改写为中立语义 pin（`%lx`/`%08lX` 无隐式 0x，`%llx`/`%lld`/INT64_MIN 由 libc vformatter 钉死）。
+  - **Q8B 取证异常随之消除**：早前真机取证记录的 `[time] RTC wall clock: %04u-…` 原样打印格式串，根因即旧 mini formatter 只对 x/X 解析 `0<width>`、不认 `%04u`（当时推测 libk.a 旧成员残留，实为 aarch64 日志路径本身）；本任务后双架构格式一致。
+  - **门禁**：`kernel/arch/aarch64/runtime/{log_impl,memcpy,strcmp}.c` 已移除，`-c log/log.c` 进 aarch64 构建；x86_64 与 aarch64 `validate-kernel` 全过且改动文件零告警；`make test-host` 343 PASS；`make test-static` 18 项全绿；x86 QEMU `SUITE=phase-0` PASS；aarch64 `MODE=boot-contract` 7/7 PASS 且 `[time] RTC wall clock: 2026-12-12 13:22:44 UTC` 格式化正确；aarch64 `MODE=smp` 9/9 PASS（1/2/4 CPU × 3 轮，`[smp] requested=4 online=4 status=PASS`，harness 逐行解析协议全过即 SMP 启动日志无交错）。
+
 - refactor(time,rtc): **ABS-D6 闭环——拍平 `kernel/driver/rtc.c` 与 `<arch/rtc.h>` 无语义双层透传封装**：
   - **删除透传层**：`kernel/driver/rtc.c`（48 行弱默认 + 判空转发，含"aarch64 未接入 RTC"过期注释）与空壳 `kernel/include/arch/rtc.h` 整体删除，`kernel/Makefile` 中立源清单同步移除；双架构直接实现 `<driver/rtc.h>` 强契约——x86 `rtc_cmos.c` 与 aarch64 `platform/rtc.c` 的 `arch_rtc_read/write` 更名 `rtc_read_datetime` / `rtc_write_datetime`（x86 侧补齐原由透传层代供的 NULL 守卫，aarch64 原有）；头文件四层（`driver/rtc.h` → `arch/rtc.h` → `arch/{x86_64,aarch64}/rtc.h`）收敛为两层，唯一调用方 `kernel/time/timekeeping.c` 启动对时不变。
   - **注释/文档同步**：`<driver/rtc.h>` 契约注释改为直连实现说明（`false` = 无墙钟或参数 NULL）；`<arch/aarch64/rtc.h>` 与 `rtc_pie.c` 注释更新；`docs/arch.md` facade 矩阵移除 `arch/rtc.h` 行、"RTC 三层拆分"节改写为"RTC 直连契约"；`docs/driver/driver.md` RTC 节实现描述迁移至双架构文件并顺带修正缺失 `century` 字段的 `datetime_t` 文档结构体。

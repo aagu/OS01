@@ -470,8 +470,18 @@ psf2_t *font = (psf2_t *)&_binary_kernel_font_psf_start;
 
 /* Canonical Pos — single global across the whole kernel. aarch64
  * boot_fb_init() / x86_64_boot_early() each populate the geometry and
- * call spin_init(&Pos.lock). */
-position Pos;
+ * call spin_init(&Pos.lock).
+ *
+ * The lock is statically initialised to UNLOCKED (spinlock_T contract:
+ * 1 = unlocked; BSS zero would read as LOCKED). The per-arch boot paths
+ * re-run spin_init() later, but log.c's FB target (LOG_TARGET_FB=1) can
+ * reach printk_fb_write() from the very first log_*() call — on aarch64
+ * that happens BEFORE boot_fb_init() — so the lock must be usable from
+ * the start.  The literal .lock/.lock shape works for both the real
+ * arch headers and the host-test mock spinlock_T. */
+position Pos = {
+    .lock = { .lock = 1UL },
+};
 
 /* Boot-time Pos initialisation shared by both architectures (declared in
  * core/printk.h).  The mapping pointer is cleared first so no stale

@@ -516,8 +516,7 @@ void arch_early_init(const struct boot_context *bootctx)
 
     /* Which core are we running on?  Early boot only gates on the MIDR_EL1
      * architecture field (0xF = AArch64, i.e. ARMv8-A and later); print
-     * the raw MIDR so the running part is visible in the boot log.  The
-     * aarch64 logger prints %lx with its own 0x prefix. */
+     * the raw MIDR so the running part is visible in the boot log. */
     log_info("[cpu] MIDR_EL1 = %lx (arch=%lx)\n",
              (unsigned long)midr_el1(), (unsigned long)midr_arch_version());
 

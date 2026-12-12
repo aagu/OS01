@@ -15,9 +15,10 @@
 static spinlock_T log_lock = {1};
 
 // ── Global level ──────────────────────────────────────────
-// Default to LOG_DEBUG during the transition so that existing
-// debug_<channel>() messages remain visible.  After the
-// migration is complete, change this to LOG_INFO.
+// Unified default for both arches: LOG_DEBUG keeps debug_<channel>()
+// messages visible in non-NDEBUG builds; release kernels compile
+// log_debug() out via -DNDEBUG, so the effective release default is
+// LOG_INFO either way.
 int g_log_level = LOG_DEBUG;
 
 void log_set_level(int level)

@@ -984,9 +984,10 @@ $(TEST_BLD)/boot3_log_failure_production.o: $(TESTS_DIR)/kernel/core/boot_failur
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/boot3_log_aarch64_impl.o: $(TESTS_DIR)/kernel/arch/aarch64/runtime/log_impl.c
+$(TEST_BLD)/boot3_log_core.o: $(TESTS_DIR)/kernel/log/log.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -D__SPINLOCK_H__ \
+		-include $(TEST_MOCK)/test_platform.h -DLOG_TARGET_SERIAL=1 -c $< -o $@
 
 $(TEST_BLD)/boot3_test_log.o: $(TEST_CASES)/test_boot_failure_log.c
 	@mkdir -p $(TEST_BLD)
@@ -995,7 +996,7 @@ $(TEST_BLD)/boot3_test_log.o: $(TEST_CASES)/test_boot_failure_log.c
 $(TEST_BLD)/test_boot_failure_log.elf: \
 		$(TEST_BLD)/boot3_test_log.o \
 		$(TEST_BLD)/boot3_log_failure_production.o \
-		$(TEST_BLD)/boot3_log_aarch64_impl.o
+		$(TEST_BLD)/boot3_log_core.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_boot_failure_log

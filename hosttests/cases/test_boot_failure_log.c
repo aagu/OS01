@@ -1,18 +1,20 @@
 /* hosttests/cases/test_boot_failure_log.c — BOOT-3 Task 1.
  *
- * Verifies the cross-architecture boot failure logging boundary:
+ * Verifies the boot failure logging boundary over the UNIFIED log core:
  *   - Compiles the REAL kernel/core/boot_failure.c.
- *   - Compiles the REAL kernel/arch/aarch64/runtime/log_impl.c.
- *   - Captures log output via kputs/kputu/kputx.
+ *   - Compiles the REAL kernel/log/log.c with LOG_TARGET_SERIAL=1
+ *     (shared by both arches since DUP-10; vsnprintf comes from host libc).
+ *   - Captures log output via a mock write_serial_unlocked() byte sink.
  *   - Simulates arch_local_irq_disable() and arch_cpu_halt() with setjmp/longjmp.
  *   - Asserts INT64_MIN formatting without overflow.
- *   - Asserts %s-only contract (ARM formatter has no %d/%ld).
+ *   - Asserts every specifier is consumed (no literal %d/%ld leaks).
  *   - Asserts IRQ is disabled BEFORE halt in boot_failure_stop.
  */
 
 #include "test_framework.h"
 #include <core/boot_failure.h>
 #include <device/inspect.h>
+#include <driver/serial.h>
 #include <stdint.h>
 #include <string.h>
 #include <setjmp.h>
@@ -31,47 +33,17 @@ static int irq_disabled_at_halt = 0;
 static jmp_buf halt_jmp;
 static int jump_on_halt = 0;
 
-/* Mocks for aarch64 boot_log.h dependencies: kputs, kputu, kputx */
-void kputs(const char *s)
+/* Capture sink: kernel/log/log.c emits each formatted byte via
+ * write_serial_unlocked() while holding serial_lock (a no-op on the
+ * host — there is no UART here). */
+spinlock_T serial_lock = { 1 };
+
+void write_serial_unlocked(char c)
 {
-    if (!s) s = "(null)";
-    size_t l = strlen(s);
-    if (capture_len + l < sizeof(capture_buf)) {
-        memcpy(capture_buf + capture_len, s, l);
-        capture_len += l;
+    if (capture_len + 1 < sizeof(capture_buf)) {
+        capture_buf[capture_len++] = c;
         capture_buf[capture_len] = '\0';
     }
-}
-
-void kputu(uint64_t v)
-{
-    char tmp[32];
-    int i = 0;
-    if (v == 0) {
-        kputs("0");
-        return;
-    }
-    while (v > 0) {
-        tmp[i++] = (char)('0' + (v % 10));
-        v /= 10;
-    }
-    char rev[33];
-    int r = 0;
-    while (i > 0) rev[r++] = tmp[--i];
-    rev[r] = '\0';
-    kputs(rev);
-}
-
-void kputx(uint64_t v)
-{
-    char tmp[17];
-    static const char hex[] = "0123456789abcdef";
-    for (int i = 15; i >= 0; i--) {
-        tmp[i] = hex[v & 0xF];
-        v >>= 4;
-    }
-    tmp[16] = '\0';
-    kputs(tmp);
 }
 
 /* Arch mocks */
@@ -221,7 +193,7 @@ static void test_stop_emits_root_diag(void)
 
 void _log_info_impl(const char *fmt, ...);
 
-static void test_aarch64_log_hex_and_long_long(void)
+static void test_log_hex_and_long_long(void)
 {
     reset_capture();
     _log_info_impl("[gicv3-its] ready: base=0x%llx dev_bits=%u pta=%u\n",
@@ -229,6 +201,9 @@ static void test_aarch64_log_hex_and_long_long(void)
     assert_str_eq("[gicv3-its] ready: base=0x8080000 dev_bits=16 pta=0\n",
                   capture_buf);
 
+    /* Unified formatter semantics (DUP-10): %lx/%llX are plain hex with
+     * no implicit "0x" prefix — the legacy aarch64 mini-formatter added
+     * one to %lx, which this pin now guards against regressing. */
     reset_capture();
     _log_info_impl("llx=%016llx llX=%llX llu=%llu lld=%lld ld=%ld lx=%lx lX=%08lX\n",
                    (unsigned long long)0x1234abcdefULL,
@@ -240,7 +215,7 @@ static void test_aarch64_log_hex_and_long_long(void)
                    (unsigned long)0xabUL);
     assert_str_eq(
         "llx=0000001234abcdef llX=DEADBEEF llu=18446744073709551615 "
-        "lld=-9223372036854775808 ld=-42 lx=0x8080000 lX=0x000000AB\n",
+        "lld=-9223372036854775808 ld=-42 lx=8080000 lX=000000AB\n",
         capture_buf);
 }
 
@@ -253,7 +228,7 @@ int main(void)
     test_warn_int64_min_and_negative();
     test_null_stage_and_component();
     test_stop_emits_root_diag();
-    test_aarch64_log_hex_and_long_long();
+    test_log_hex_and_long_long();
     TEST_RESULTS();
     return 0;
 }
