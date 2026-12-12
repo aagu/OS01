@@ -6,11 +6,11 @@
  */
 ENTRY(_start)
 PHDRS {
-    text PT_LOAD FLAGS(5);          /* R + X */
+    text PT_LOAD FILEHDR PHDRS FLAGS(5);          /* R + X */
     data PT_LOAD FLAGS(6);          /* R + W */
 }
 SECTIONS {
-    .text 0x400000 : { *(.text) } :text
+    .text 0x400000 + SIZEOF_HEADERS : { *(.text) } :text
     /* Page 1 of the writable segment: file-backed and padded to the
      * page end so the boundary buffer at 0x401ff8 lives here. */
     .data 0x401000 : { *(.data) . = 0x402000 ; } :data

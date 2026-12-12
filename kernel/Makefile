@@ -1065,9 +1065,17 @@ $(BUILD_DIR)/lwip/%.o: $(LWIP_SRC_DIR)/%.c $(FLAGS_STAMP)
 
 # ── Special objects ────────────────────────────────────────
 ifeq ($(ARCH):$(AARCH64_EL0_TEST),aarch64:1)
+# Compile EL0 selftest TUs with -Os so the m4-1 image stays comfortably
+# below the 32 KiB .data.init_task alignment boundary and UEFI trampoline.
+$(BUILD_DIR)/selftest/%.o: selftest/%.c $(FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) -Os -MD -MP -c $< -o $@
+
+AARCH64_EL0_FIXTURE_LDFLAGS := $(RAW_LD_EMULATION) -z max-page-size=4096 --strip-all
+
 $(BUILD_DIR)/generated/aarch64_el0.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_el0.o selftest/fixtures/aarch64_el0.ld
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_el0_image.o: $(BUILD_DIR)/generated/aarch64_el0.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1093,15 +1101,15 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_task_c.o: selftest/fixtures/aarch64_
 
 $(BUILD_DIR)/generated/aarch64_user_task_a.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_task_a.o selftest/fixtures/aarch64_user_task.ld
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_task_b.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_task_b.o selftest/fixtures/aarch64_user_task.ld
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_task_c.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_task_c.o selftest/fixtures/aarch64_user_task.ld
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_task_a_image.o: $(BUILD_DIR)/generated/aarch64_user_task_a.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1122,7 +1130,7 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_svc_uaccess.o: selftest/fixtures/aar
 
 $(BUILD_DIR)/generated/aarch64_user_svc_uaccess.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_svc_uaccess.o selftest/fixtures/aarch64_user_svc_uaccess.ld
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_svc_uaccess_image.o: $(BUILD_DIR)/generated/aarch64_user_svc_uaccess.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1153,22 +1161,22 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_leave.o: selftest/fixtures/aarch6
 
 $(BUILD_DIR)/generated/aarch64_user_vm_normal.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_normal.o $(AARCH64_USER_VM_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_vm_rw_only.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_rw_only.o $(AARCH64_USER_VM_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_vm_none.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_none.o $(AARCH64_USER_VM_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_vm_unmapped.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_unmapped.o $(AARCH64_USER_VM_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_vm_replace.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_replace.o $(AARCH64_USER_VM_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_vm_leave.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_vm_leave.o $(AARCH64_USER_VM_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_vm_normal_image.o: $(BUILD_DIR)/generated/aarch64_user_vm_normal.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1206,19 +1214,19 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_errpath.o: selftest/fixture
 
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_main.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_main.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_cleanup.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_cleanup.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_illegal.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_illegal.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_short.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_short.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_errpath.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_fork_cow_errpath.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_fork_cow_main_image.o: $(BUILD_DIR)/generated/aarch64_user_fork_cow_main.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1237,7 +1245,7 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_waitpid.o: selftest/fixtures/aarch64
 
 $(BUILD_DIR)/generated/aarch64_user_waitpid.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_waitpid.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_waitpid_image.o: $(BUILD_DIR)/generated/aarch64_user_waitpid.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1248,7 +1256,7 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_exit_retire.o: selftest/fixtures/aarch64_
 
 $(BUILD_DIR)/generated/aarch64_exit_retire.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_exit_retire.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_exit_retire_image.o: $(BUILD_DIR)/generated/aarch64_exit_retire.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1262,10 +1270,10 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_exec_child.o: selftest/fixtures/aarc
 
 $(BUILD_DIR)/generated/aarch64_user_exec_main.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_exec_main.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 $(BUILD_DIR)/generated/aarch64_user_exec_child.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_exec_child.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_exec_main_image.o: $(BUILD_DIR)/generated/aarch64_user_exec_main.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
@@ -1278,7 +1286,7 @@ $(BUILD_DIR)/selftest/fixtures/aarch64_user_signal.o: selftest/fixtures/aarch64_
 
 $(BUILD_DIR)/generated/aarch64_user_signal.elf: $(BUILD_DIR)/selftest/fixtures/aarch64_user_signal.o $(AARCH64_USER_FORK_COW_LD)
 	@mkdir -p $(dir $@)
-	$(TARGET_LD) $(RAW_LD_EMULATION) -z max-page-size=4096 -T $(word 2,$^) $< -o $@
+	$(TARGET_LD) $(AARCH64_EL0_FIXTURE_LDFLAGS) -T $(word 2,$^) $< -o $@
 
 $(BUILD_DIR)/generated/aarch64_user_signal_image.o: $(BUILD_DIR)/generated/aarch64_user_signal.elf
 	cd $(dir $<) && $(TARGET_LD) $(RAW_LD_EMULATION) -r -b binary $(notdir $<) -o $@
