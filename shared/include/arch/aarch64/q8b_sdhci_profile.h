@@ -32,6 +32,17 @@ struct q8b_sdhci_profile {
     uint16_t smmu_sid_mask;
     uint16_t smmu_max_readable_smrg;
 
+    /* Verified SC8280XP GCC_SDCC2 clock & RPMh/cmd-db power resources */
+    uint64_t gcc_sdcc2_base;
+    uint64_t gcc_sdcc2_size;
+    uint64_t rpmh_rsc_base;
+    uint64_t rpmh_rsc_size;
+    uint32_t rpmh_tcs_offset;
+    uint64_t cmd_db_base;
+    uint64_t cmd_db_size;
+    uint32_t vmmc_mv;
+    uint32_t vqmmc_mv;
+
     /* Verified DMA aperture (Phase 2 ADMA2) */
     uint64_t dma_min_pa;
     uint64_t dma_limit_pa;
@@ -49,6 +60,9 @@ static inline const struct q8b_sdhci_profile *q8b_sdhci_profile_lookup(uint32_t 
     /* Phase 0 hardware capture on Dragon Q8B:
      * - UEFI DevicePath: VenHw(d1531d41-3f80-4091-8d0a-541f59236d66) (no MSG_SD_DP)
      * - SDCC2 MMIO: 0x08804000, cap0=0x3629c8b2, ver=0x7202, mci_ver=0x10000072
+     * - GCC_SDCC2 MMIO: 0x00114000 (cbcr=0x4221, cmd=0x0, cfg=0x207 = GPLL9 202MHz)
+     * - RPMh apps_rsc DRV2: 0x18220000 (tcs_offset=0xd00), cmd-db: 0x80860000 (128 KiB)
+     * - PMIC PM8350C: vmmc=vreg_l9c (ldoc9, 2960mV), vqmmc=vreg_l6c (ldoc6, 2960mV)
      * - Apps SMMU: smrg=1 smr=0x800004a0 s2cr=0x00000001 cbsctlr=0x0a9f00e0 (SCTLR.M=0) */
     static const uint8_t k_q8b_sdcc2_venhw_prefix[20] = {
         0x01u, 0x04u, 0x14u, 0x00u,
@@ -68,6 +82,15 @@ static inline const struct q8b_sdhci_profile *q8b_sdhci_profile_lookup(uint32_t 
         .smmu_sid = 0x04a0u,
         .smmu_sid_mask = 0x0000u,
         .smmu_max_readable_smrg = 162u,
+        .gcc_sdcc2_base = UINT64_C(0x00114000),
+        .gcc_sdcc2_size = UINT64_C(0x1000),
+        .rpmh_rsc_base = UINT64_C(0x18220000),
+        .rpmh_rsc_size = UINT64_C(0x10000),
+        .rpmh_tcs_offset = 0x0D00u,
+        .cmd_db_base = UINT64_C(0x80860000),
+        .cmd_db_size = UINT64_C(0x20000),
+        .vmmc_mv = 2960u,
+        .vqmmc_mv = 2960u,
         .dma_min_pa = UINT64_C(0x80000000),
         .dma_limit_pa = UINT64_C(0xc80000000),
         .default_clock_hz = 25000000u,

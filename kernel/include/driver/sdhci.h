@@ -139,7 +139,8 @@
 #define SDHCI_CAP_64BIT_BUS       (1u << 28)
 
 /* Host quirks */
-#define SDHCI_QUIRK_BROKEN_CARD_DETECTION (1u << 0)
+#define SDHCI_QUIRK_BROKEN_CARD_DETECTION  (1u << 0)
+#define SDHCI_QUIRK_RESET_CMD_BEFORE_SEND  (1u << 1)
 
 /* Transfer limits */
 #define SDHCI_BLOCK_SIZE_DEFAULT  512u
@@ -200,6 +201,7 @@ struct sdhci_vendor_ops {
     int (*set_power)(struct sdhci_host *host, bool on, uint32_t voltage_mv);
     int (*set_clock)(struct sdhci_host *host, uint32_t freq_hz);
     int (*prepare_1v8_takeover)(struct sdhci_host *host);
+    int (*prepare_cold_takeover)(struct sdhci_host *host);
 };
 
 struct sdhci_host_ops {

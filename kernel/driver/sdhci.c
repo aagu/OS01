@@ -247,6 +247,11 @@ int sdhci_init(struct sdhci_host *host)
         rc = sdhci_set_power(host, true, 3300u);
         if (rc != 0)
             return rc;
+        if (host->vendor_ops && host->vendor_ops->prepare_cold_takeover) {
+            rc = host->vendor_ops->prepare_cold_takeover(host);
+            if (rc != 0)
+                return rc;
+        }
     }
 
     /* Enable status bits for polling (keep IRQ signal disabled in polling mode) */
@@ -577,7 +582,9 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
         return rc;
     }
 
-    /* Clear all pending interrupt status bits before issuing command */
+    /* Clear any residual CMD state (required on sdhci-msm-v5) and pending IRQs */
+    if ((host->quirks & SDHCI_QUIRK_RESET_CMD_BEFORE_SEND) != 0u)
+        (void)sdhci_reset(host, SDHCI_RESET_CMD);
     sdhci_w32(host, SDHCI_INT_STATUS, 0xFFFFFFFFu);
 
     uint16_t xfer_mode = 0u;

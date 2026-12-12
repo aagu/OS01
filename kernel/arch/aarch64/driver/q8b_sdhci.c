@@ -1,6 +1,7 @@
 /* kernel/arch/aarch64/driver/q8b_sdhci.c — Dragon Q8B SC8280XP SDCC2 platform driver */
 #include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/boot_ext.h>
+#include <arch/aarch64/q8b_rpmh.h>
 #include <arch/aarch64/q8b_sdhci.h>
 #include <arch/mmu.h>
 #include <bus/platform/platform.h>
@@ -23,9 +24,14 @@
 #define Q8B_SDHCI_PWRCTL_TIMEOUT_MS   20u
 #define Q8B_SDHCI_RESET_TIMEOUT_MS   100u
 #define Q8B_SDHCI_CLOCK_TIMEOUT_MS   100u
+#define Q8B_SDHCI_GCC_TIMEOUT_MS      20u
 #define Q8B_SDHCI_POLL_STEP_US        10u
 
+#define Q8B_PMIC_OFF_SETTLE_US     10000u
+#define Q8B_PMIC_ON_SETTLE_US      15000u
+
 static struct sdhci_host s_q8b_sdhci_host;
+static struct q8b_sdhci_vendor_ctx s_q8b_vendor_ctx;
 static const struct q8b_sdhci_profile *s_q8b_active_profile;
 static struct sd_card_dev *s_q8b_sd_dev;
 static struct platform_device s_q8b_sdhci_pdev;
@@ -49,6 +55,7 @@ void q8b_sdhci__test_reset_state(void)
     s_test_prepared_profile = NULL;
     s_test_smmu_mapped = false;
     memset(&s_q8b_sdhci_host, 0, sizeof(s_q8b_sdhci_host));
+    memset(&s_q8b_vendor_ctx, 0, sizeof(s_q8b_vendor_ctx));
     s_q8b_sd_dev = NULL;
     memset(&s_q8b_sdhci_pdev, 0, sizeof(s_q8b_sdhci_pdev));
 }
@@ -217,6 +224,175 @@ static const struct sdhci_host_ops s_q8b_sdhci_mmio_ops = {
     .free_dma_page  = q8b_sdhci_free_dma_page,
 };
 
+/* ── SC8280XP GCC_SDCC2_APPS_CLK RCG control ──────────────────────────── */
+
+static bool q8b_gcc_timed_out(const struct q8b_sdhci_gcc_io *gcc_io,
+                              uint64_t start_ms,
+                              uint32_t timeout_ms,
+                              uint32_t *iters)
+{
+    if (gcc_io->now_ms) {
+        uint64_t now = gcc_io->now_ms(gcc_io->ctx);
+        if (now >= start_ms && (now - start_ms) >= (uint64_t)timeout_ms)
+            return true;
+    }
+    (*iters)++;
+    if (*iters > (timeout_ms * 100u + 1000u))
+        return true;
+    return false;
+}
+
+static int q8b_gcc_apply_rcg(const struct q8b_sdhci_gcc_io *gcc_io,
+                             uint32_t cfg, uint32_t m_val,
+                             uint32_t n_val, uint32_t d_val)
+{
+    gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_M, m_val);
+    gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_N, n_val);
+    gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_D, d_val);
+    gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CFG_RCGR, cfg);
+
+    uint32_t cmd = gcc_io->read32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CMD_RCGR);
+    gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CMD_RCGR,
+                    cmd | Q8B_GCC_RCG_CMD_UPDATE);
+
+    uint64_t start = gcc_io->now_ms ? gcc_io->now_ms(gcc_io->ctx) : 0ULL;
+    uint32_t iters = 0u;
+    while ((gcc_io->read32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CMD_RCGR) &
+            Q8B_GCC_RCG_CMD_UPDATE) != 0u) {
+        if (q8b_gcc_timed_out(gcc_io, start, Q8B_SDHCI_GCC_TIMEOUT_MS, &iters))
+            return -ETIMEDOUT;
+        if (gcc_io->udelay)
+            gcc_io->udelay(gcc_io->ctx, Q8B_SDHCI_POLL_STEP_US);
+    }
+
+    start = gcc_io->now_ms ? gcc_io->now_ms(gcc_io->ctx) : 0ULL;
+    iters = 0u;
+    while ((gcc_io->read32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CBCR) &
+            Q8B_GCC_CBCR_CLK_OFF) != 0u) {
+        if (q8b_gcc_timed_out(gcc_io, start, Q8B_SDHCI_GCC_TIMEOUT_MS, &iters))
+            return -ETIMEDOUT;
+        if (gcc_io->udelay)
+            gcc_io->udelay(gcc_io->ctx, Q8B_SDHCI_POLL_STEP_US);
+    }
+    return 0;
+}
+
+int q8b_sdhci_set_gcc_clock(const struct q8b_sdhci_gcc_io *gcc_io, uint32_t freq_hz)
+{
+    if (!gcc_io || !gcc_io->read32 || !gcc_io->write32 || freq_hz == 0u)
+        return -EINVAL;
+
+    /* Ensure AHB and APPS branch clocks are enabled */
+    uint32_t ahb_cbcr = gcc_io->read32(gcc_io->ctx, Q8B_GCC_SDCC2_AHB_CBCR);
+    if ((ahb_cbcr & Q8B_GCC_CBCR_CLK_ENABLE) == 0u) {
+        gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_AHB_CBCR,
+                        ahb_cbcr | Q8B_GCC_CBCR_CLK_ENABLE);
+    }
+    uint32_t apps_cbcr = gcc_io->read32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CBCR);
+    if ((apps_cbcr & Q8B_GCC_CBCR_CLK_ENABLE) == 0u) {
+        gcc_io->write32(gcc_io->ctx, Q8B_GCC_SDCC2_APPS_CBCR,
+                        apps_cbcr | Q8B_GCC_CBCR_CLK_ENABLE);
+    }
+
+    uint32_t cfg = 0u;
+    uint32_t m_val = 0u;
+    uint32_t n_val = 0u;
+    uint32_t d_val = 0u;
+    bool uses_gpll0 = false;
+
+    if (freq_hz <= 400000u) {
+        /* 400 kHz: BI_TCXO (19.2 MHz) / 12 * (1/4), dual-edge MND (m=1, n=4) */
+        cfg   = Q8B_GCC_RCG_CFG_MODE_DUAL_EDGE | Q8B_GCC_RCG_SRC_BI_TCXO | 23u;
+        m_val = 0x01u;
+        n_val = 0xFCu; /* ~(n - m) & 0xFF = ~3 & 0xFF */
+        d_val = 0xFBu; /* ~n & 0xFF = ~4 & 0xFF */
+    } else if (freq_hz <= 19200000u) {
+        /* 19.2 MHz: BI_TCXO / 1 (bypass) */
+        cfg = Q8B_GCC_RCG_SRC_BI_TCXO | 1u;
+    } else if (freq_hz <= 25000000u) {
+        /* 25 MHz: GPLL0_OUT_EVEN (300 MHz) / 12 (hid_div = 2*12 - 1 = 23) */
+        cfg = Q8B_GCC_RCG_SRC_GPLL0_OUT_EVEN | 23u;
+        uses_gpll0 = true;
+    } else {
+        /* 50 MHz: GPLL0_OUT_EVEN (300 MHz) / 6 (hid_div = 2*6 - 1 = 11) */
+        cfg = Q8B_GCC_RCG_SRC_GPLL0_OUT_EVEN | 11u;
+        uses_gpll0 = true;
+    }
+
+    int rc = q8b_gcc_apply_rcg(gcc_io, cfg, m_val, n_val, d_val);
+    if (rc != 0 && uses_gpll0) {
+        /* Defensive fallback to always-on BI_TCXO 19.2 MHz if GPLL0_OUT_EVEN stalls */
+        log_warn("[q8b-sdhci] GCC_SDCC2 cfg=0x%x update failed (%d), falling back to 19.2MHz\n",
+                 (unsigned)cfg, rc);
+        rc = q8b_gcc_apply_rcg(gcc_io, Q8B_GCC_RCG_SRC_BI_TCXO | 1u, 0u, 0u, 0u);
+    }
+    return rc;
+}
+
+/* ── SC8280XP PMIC vmmc/vqmmc power restoration via RPMh ──────────────── */
+
+int q8b_sdhci_restore_pmic_power(const struct q8b_sdhci_profile *profile,
+                                 const void *cmd_db,
+                                 size_t cmd_db_size,
+                                 const struct q8b_rpmh_io *rpmh_io,
+                                 bool power_cycle)
+{
+    if (!profile || !cmd_db || cmd_db_size == 0u || !rpmh_io)
+        return -EINVAL;
+
+    uint32_t vmmc_addr = 0u;
+    uint32_t vqmmc_addr = 0u;
+
+    int rc = q8b_cmd_db_lookup_vrm(cmd_db, cmd_db_size, "ldoc9", "L9c", &vmmc_addr);
+    if (rc != 0) {
+        log_warn("[q8b-sdhci] cmd-db lookup ldoc9 (vmmc) failed (%d)\n", rc);
+        return rc;
+    }
+
+    int vq_rc = q8b_cmd_db_lookup_vrm(cmd_db, cmd_db_size, "ldoc6", "L6c", &vqmmc_addr);
+    if (vq_rc != 0) {
+        log_warn("[q8b-sdhci] cmd-db lookup ldoc6 (vqmmc) failed (%d), continuing with vmmc only\n",
+                 vq_rc);
+        vqmmc_addr = 0u;
+    }
+
+    uint32_t vmmc_mv  = profile->vmmc_mv  ? profile->vmmc_mv  : 2960u;
+    uint32_t vqmmc_mv = profile->vqmmc_mv ? profile->vqmmc_mv : 2960u;
+
+    if (power_cycle) {
+        (void)q8b_rpmh_vreg_set(rpmh_io, vmmc_addr, false, 0u, 0u);
+        if (vqmmc_addr != 0u)
+            (void)q8b_rpmh_vreg_set(rpmh_io, vqmmc_addr, false, 0u, 0u);
+        if (rpmh_io->udelay)
+            rpmh_io->udelay(rpmh_io->ctx, Q8B_PMIC_OFF_SETTLE_US);
+    }
+
+    rc = q8b_rpmh_vreg_set(rpmh_io, vmmc_addr, true, vmmc_mv, Q8B_RPMH_LDO_MODE_HPM);
+    if (rc != 0) {
+        log_warn("[q8b-sdhci] RPMh vmmc enable (0x%x, %umV) failed (%d)\n",
+                 (unsigned)vmmc_addr, (unsigned)vmmc_mv, rc);
+        return rc;
+    }
+
+    if (vqmmc_addr != 0u) {
+        vq_rc = q8b_rpmh_vreg_set(rpmh_io, vqmmc_addr, true, vqmmc_mv,
+                                  Q8B_RPMH_LDO_MODE_HPM);
+        if (vq_rc != 0) {
+            log_warn("[q8b-sdhci] RPMh vqmmc enable (0x%x, %umV) failed (%d)\n",
+                     (unsigned)vqmmc_addr, (unsigned)vqmmc_mv, vq_rc);
+            return vq_rc;
+        }
+    }
+
+    if (rpmh_io->udelay)
+        rpmh_io->udelay(rpmh_io->ctx, Q8B_PMIC_ON_SETTLE_US);
+
+    log_info("[q8b-sdhci] RPMh power restored (vmmc=0x%x %umV, vqmmc=0x%x %umV)\n",
+             (unsigned)vmmc_addr, (unsigned)vmmc_mv,
+             (unsigned)vqmmc_addr, (unsigned)vqmmc_mv);
+    return 0;
+}
+
 /* ── Qualcomm sdhci-msm-v5 vendor ops ─────────────────────────────────── */
 
 static bool q8b_timed_out(struct sdhci_host *host, uint64_t start_ms,
@@ -329,23 +505,34 @@ static int q8b_sdhci_vendor_set_clock(struct sdhci_host *host, uint32_t freq_hz)
     if (freq_hz == 0u)
         return 0;
 
-    uint32_t base_mhz = (host->caps_lo >> SDHCI_CAP_BASE_CLK_SHIFT) & SDHCI_CAP_BASE_CLK_MASK;
     uint16_t val = SDHCI_CLOCK_INT_EN;
+    struct q8b_sdhci_vendor_ctx *vctx = (struct q8b_sdhci_vendor_ctx *)host->vendor_ctx;
 
-    if (base_mhz != 0u) {
-        uint32_t base_hz = base_mhz * 1000000u;
-        host->base_clock_hz = base_hz;
-        uint32_t div = 0u;
-        if (base_hz > freq_hz) {
-            div = (base_hz + (2u * freq_hz) - 1u) / (2u * freq_hz);
-            if (div == 0u)
-                div = 1u;
-            if (div > 0x3FFu)
-                div = 0x3FFu;
+    if (vctx && vctx->gcc_enabled && vctx->gcc_io) {
+        /* sdhci-msm switches GCC_SDCC2_APPS_CLK directly and keeps SDHCI divider = 0 */
+        int grc = q8b_sdhci_set_gcc_clock(vctx->gcc_io, freq_hz);
+        if (grc != 0)
+            return grc;
+        vctx->last_gcc_cfg = vctx->gcc_io->read32(vctx->gcc_io->ctx,
+                                                  Q8B_GCC_SDCC2_APPS_CFG_RCGR);
+        val = SDHCI_CLOCK_INT_EN;
+    } else {
+        uint32_t base_mhz = (host->caps_lo >> SDHCI_CAP_BASE_CLK_SHIFT) & SDHCI_CAP_BASE_CLK_MASK;
+        if (base_mhz != 0u) {
+            uint32_t base_hz = base_mhz * 1000000u;
+            host->base_clock_hz = base_hz;
+            uint32_t div = 0u;
+            if (base_hz > freq_hz) {
+                div = (base_hz + (2u * freq_hz) - 1u) / (2u * freq_hz);
+                if (div == 0u)
+                    div = 1u;
+                if (div > 0x3FFu)
+                    div = 0x3FFu;
+            }
+            val = (uint16_t)(((div & SDHCI_DIV_MASK) << SDHCI_DIV_SHIFT) |
+                             (((div & SDHCI_DIV_HI_MASK) >> 8) << SDHCI_DIV_HI_SHIFT) |
+                             SDHCI_CLOCK_INT_EN);
         }
-        val = (uint16_t)(((div & SDHCI_DIV_MASK) << SDHCI_DIV_SHIFT) |
-                         (((div & SDHCI_DIV_HI_MASK) >> 8) << SDHCI_DIV_HI_SHIFT) |
-                         SDHCI_CLOCK_INT_EN);
     }
 
     host->ops->write16(host->io_ctx, SDHCI_CLOCK_CONTROL, val);
@@ -393,11 +580,42 @@ static int q8b_sdhci_vendor_prepare_1v8_takeover(struct sdhci_host *host)
     return q8b_sdhci_service_pwrctl(host);
 }
 
+static int q8b_sdhci_vendor_prepare_cold_takeover(struct sdhci_host *host)
+{
+    if (!host || !host->ops || !host->ops->read16 || !host->ops->write16 ||
+        !host->ops->read32 || !host->ops->write32)
+        return -EINVAL;
+
+    /* Clear any residual UEFI UHS/1.8V signaling state */
+    host->ops->write16(host->io_ctx, SDHCI_HOST_CONTROL2, 0u);
+
+    /* Disable DLL & CDR so stale UEFI SDR104 phase does not cause CRC/Index errors */
+    uint32_t dll = host->ops->read32(host->io_ctx, Q8B_SDHCI_CORE_DLL_CONFIG);
+    dll &= ~(Q8B_SDHCI_CORE_DLL_EN | Q8B_SDHCI_CORE_CDR_EN);
+    host->ops->write32(host->io_ctx, Q8B_SDHCI_CORE_DLL_CONFIG, dll);
+
+    /* Switch IO pad back to 3.3V, disable clock power-save & SDR50/104 select_in,
+     * and restore default CORE_HC_MCLK_SEL (2 << 8 per sdhci-msm). */
+    uint32_t vspec = host->ops->read32(host->io_ctx, Q8B_SDHCI_CORE_VENDOR_SPEC);
+    vspec &= ~(Q8B_SDHCI_CORE_CLK_PWRSAVE |
+               Q8B_SDHCI_IO_PAD_PWR_SWITCH |
+               Q8B_SDHCI_HC_SELECT_IN_EN |
+               Q8B_SDHCI_HC_SELECT_IN_MASK |
+               Q8B_SDHCI_CORE_HC_MCLK_SEL_MASK);
+    vspec |= (Q8B_SDHCI_IO_PAD_PWR_SWITCH_EN | Q8B_SDHCI_CORE_HC_MCLK_SEL_DFLT);
+    host->ops->write32(host->io_ctx, Q8B_SDHCI_CORE_VENDOR_SPEC, vspec);
+
+    /* Keep PWRCTL IRQ masked and service any pending transition */
+    host->ops->write32(host->io_ctx, Q8B_SDHCI_CORE_PWRCTL_MASK, 0u);
+    return q8b_sdhci_service_pwrctl(host);
+}
+
 static const struct sdhci_vendor_ops s_q8b_sdhci_vendor_ops = {
     .reset                 = q8b_sdhci_vendor_reset,
     .set_power             = q8b_sdhci_vendor_set_power,
     .set_clock             = q8b_sdhci_vendor_set_clock,
     .prepare_1v8_takeover  = q8b_sdhci_vendor_prepare_1v8_takeover,
+    .prepare_cold_takeover = q8b_sdhci_vendor_prepare_cold_takeover,
 };
 
 const struct sdhci_vendor_ops *q8b_sdhci_vendor_ops(void)
@@ -448,6 +666,10 @@ int q8b_sdhci_try_enable_adma2(const struct q8b_sdhci_profile *profile,
 static int q8b_sdhci_attach_core(const struct q8b_sdhci_profile *profile,
                                  const struct sdhci_host_ops *ops,
                                  void *io_ctx,
+                                 const struct q8b_sdhci_gcc_io *gcc_io,
+                                 const void *cmd_db,
+                                 size_t cmd_db_size,
+                                 const struct q8b_rpmh_io *rpmh_io,
                                  struct sd_card_dev **dev_out,
                                  block_device_t **bdev_out)
 {
@@ -463,15 +685,33 @@ static int q8b_sdhci_attach_core(const struct q8b_sdhci_profile *profile,
     (void)pwr;
     (void)vspec;
 
-    log_info("[q8b-sdhci] takeover @ %lx (hc2=0x%04x pwr=0x%02x vspec=0x%08x mode=%s)\n",
+    log_info("[q8b-sdhci] takeover @ %lx (hc2=0x%04x pwr=0x%02x vspec=0x%08x mode=%s gcc=%u)\n",
              (unsigned long)profile->mmio_base, (unsigned)hc2, (unsigned)pwr,
-             (unsigned)vspec, takeover_1v8 ? "1.8V-UHS" : "3.3V-cold");
+             (unsigned)vspec, takeover_1v8 ? "1.8V-UHS" : "3.3V-cold",
+             gcc_io ? 1u : 0u);
+
+    /* In 3.3V-cold mode, UEFI ExitBootServices() powers down the external PMIC
+     * vmmc/vqmmc LDOs. Restore them via RPMh before starting SDHCI cold init. */
+    if (!takeover_1v8 && cmd_db && cmd_db_size > 0u && rpmh_io) {
+        int pmic_rc = q8b_sdhci_restore_pmic_power(profile, cmd_db, cmd_db_size,
+                                                   rpmh_io, true);
+        if (pmic_rc != 0) {
+            log_warn("[q8b-sdhci] PMIC power restore failed (%d), attempting cold init anyway\n",
+                     pmic_rc);
+        }
+    }
 
     memset(&s_q8b_sdhci_host, 0, sizeof(s_q8b_sdhci_host));
+    memset(&s_q8b_vendor_ctx, 0, sizeof(s_q8b_vendor_ctx));
+    s_q8b_vendor_ctx.gcc_io = gcc_io;
+    s_q8b_vendor_ctx.gcc_enabled = (gcc_io != NULL);
+
     s_q8b_sdhci_host.ops = ops;
     s_q8b_sdhci_host.vendor_ops = &s_q8b_sdhci_vendor_ops;
     s_q8b_sdhci_host.io_ctx = io_ctx;
-    s_q8b_sdhci_host.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION;
+    s_q8b_sdhci_host.vendor_ctx = &s_q8b_vendor_ctx;
+    s_q8b_sdhci_host.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION |
+                              SDHCI_QUIRK_RESET_CMD_BEFORE_SEND;
     s_q8b_sdhci_host.takeover_1v8 = takeover_1v8;
     s_q8b_active_profile = profile;
     s_q8b_sdhci_host.use_adma2 = false; /* Identify card in PIO first */
@@ -497,11 +737,12 @@ static int q8b_sdhci_attach_core(const struct q8b_sdhci_profile *profile,
     if (bdev_out)
         *bdev_out = bdev;
 
-    log_info("[q8b-sdhci] attached %s (%lu sectors, %s, source_id=0x%x, mode=PIO)\n",
+    log_info("[q8b-sdhci] attached %s (%lu sectors, %s, source_id=0x%x, gcc_cfg=0x%x, mode=PIO)\n",
              bdev ? bdev->name : "mmc?",
              (unsigned long)sd_card_sector_count(dev),
              sd_card_is_4bit(dev) ? "4-bit" : "1-bit",
-             (unsigned)cfg.boot_source_id);
+             (unsigned)cfg.boot_source_id,
+             (unsigned)s_q8b_vendor_ctx.last_gcc_cfg);
     return 0;
 }
 
@@ -511,8 +752,42 @@ int q8b_sdhci_attach(const struct q8b_sdhci_profile *profile)
         return -EINVAL;
     volatile uint8_t *mmio =
         (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + profile->mmio_base);
+
+    static struct q8b_sdhci_gcc_io s_hw_gcc_io;
+    const struct q8b_sdhci_gcc_io *gcc_io_ptr = NULL;
+    if (aarch64_q8b_sdhci_gcc_mapped() && profile->gcc_sdcc2_size > 0ULL) {
+        volatile uint8_t *gcc_mmio =
+            (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + profile->gcc_sdcc2_base);
+        s_hw_gcc_io.ctx = (void *)(uintptr_t)gcc_mmio;
+        s_hw_gcc_io.read32 = q8b_sdhci_mmio_read32;
+        s_hw_gcc_io.write32 = q8b_sdhci_mmio_write32;
+        s_hw_gcc_io.udelay = q8b_sdhci_udelay;
+        s_hw_gcc_io.now_ms = q8b_sdhci_now_ms;
+        gcc_io_ptr = &s_hw_gcc_io;
+    }
+
+    struct q8b_rpmh_io hw_rpmh_io;
+    const struct q8b_rpmh_io *rpmh_io_ptr = NULL;
+    const void *cmd_db = aarch64_q8b_sdhci_cmd_db_virt();
+    if (aarch64_q8b_sdhci_rpmh_mapped() && cmd_db &&
+        profile->rpmh_rsc_size > 0ULL && profile->cmd_db_size > 0ULL) {
+        volatile uint8_t *rpmh_mmio =
+            (volatile uint8_t *)(uintptr_t)(ARCH_PAGE_OFFSET + profile->rpmh_rsc_base);
+        hw_rpmh_io.ctx = (void *)(uintptr_t)rpmh_mmio;
+        hw_rpmh_io.read32 = q8b_sdhci_mmio_read32;
+        hw_rpmh_io.write32 = q8b_sdhci_mmio_write32;
+        hw_rpmh_io.udelay = q8b_sdhci_udelay;
+        hw_rpmh_io.now_ms = q8b_sdhci_now_ms;
+        hw_rpmh_io.tcs_offset = profile->rpmh_tcs_offset;
+        rpmh_io_ptr = &hw_rpmh_io;
+    }
+
     int rc = q8b_sdhci_attach_core(profile, &s_q8b_sdhci_mmio_ops,
-                                   (void *)(uintptr_t)mmio, NULL, NULL);
+                                   (void *)(uintptr_t)mmio,
+                                   gcc_io_ptr,
+                                   cmd_db, (size_t)profile->cmd_db_size,
+                                   rpmh_io_ptr,
+                                   NULL, NULL);
     if (rc != 0)
         return rc;
 
@@ -543,7 +818,23 @@ int q8b_sdhci__test_attach_with_ops(const struct q8b_sdhci_profile *profile,
                                     struct sd_card_dev **dev_out,
                                     block_device_t **bdev_out)
 {
-    return q8b_sdhci_attach_core(profile, ops, io_ctx, dev_out, bdev_out);
+    return q8b_sdhci_attach_core(profile, ops, io_ctx, NULL, NULL, 0u, NULL,
+                                 dev_out, bdev_out);
+}
+
+int q8b_sdhci__test_attach_full(const struct q8b_sdhci_profile *profile,
+                                const struct sdhci_host_ops *ops,
+                                void *io_ctx,
+                                const struct q8b_sdhci_gcc_io *gcc_io,
+                                const void *cmd_db,
+                                size_t cmd_db_size,
+                                const struct q8b_rpmh_io *rpmh_io,
+                                struct sd_card_dev **dev_out,
+                                block_device_t **bdev_out)
+{
+    return q8b_sdhci_attach_core(profile, ops, io_ctx, gcc_io,
+                                 cmd_db, cmd_db_size, rpmh_io,
+                                 dev_out, bdev_out);
 }
 #endif
 
