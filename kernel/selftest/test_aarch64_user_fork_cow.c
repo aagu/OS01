@@ -658,12 +658,6 @@ static void fc_reap_observe(task_t *prev)
     aarch64_user_fork_cow_test_reap(prev);
 }
 
-static void fc_wait(bool *first, bool *second, uint64_t deadline)
-{
-    while ((!*first || !*second) && jiffies < deadline)
-        kthread_yield();
-}
-
 static uint64_t fc_worker(uint64_t arg)
 {
     struct fc_run *run = (struct fc_run *)(uintptr_t)arg;
