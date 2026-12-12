@@ -9,23 +9,21 @@
 //
 //  OS01's RTC abstraction covers "read/write wall-clock datetime".
 //  The hardware-specific register layout (CMOS indices, BCD packing,
-//  PL031 MMIO, etc.) lives in per-arch overrides of `arch_rtc_read`
-//  and `arch_rtc_write` and is invisible to kernel code outside the
+//  PL031 MMIO, etc.) is invisible to kernel code outside the
 //  per-arch rtc_*.c file.
 //
+//  Contract: each arch implements rtc_read_datetime /
+//  rtc_write_datetime directly (no dispatch layer):
+//
+//    - x86_64: kernel/arch/x86_64/platform/rtc_cmos.c
+//      (PC-AT CMOS RTC, ports 0x70/0x71)
+//    - aarch64: kernel/arch/aarch64/platform/rtc.c
+//      (PL031 MMIO / RPi5 PMIC mailbox / UEFI boot-time TLV)
+//
 //  Return convention: `true` if the read/write succeeded; `false`
-//  if the arch has no RTC wired up (e.g. aarch64 phase 1, before
-//  PL031 lands). Callers should treat `false` as "no wall clock
-//  available" and either fall back to TSC uptime or simply log.
-//
-//  Per-arch hooks (declared in kernel/include/arch/rtc.h):
-//
-//    bool arch_rtc_read(datetime_t *out);
-//    bool arch_rtc_write(const datetime_t *in);
-//
-//  Default: both return false (kernel/include/arch/rtc.h
-//  weak defaults). Override: kernel/arch/<arch>/rtc_*.c provides
-//  the strong definition.
+//  if the arch has no RTC wired up (or dt is NULL). Callers should
+//  treat `false` as "no wall clock available" and either fall back
+//  to monotonic uptime or simply log.
 // ─────────────────────────────────────────────────────────
 
 typedef struct datetime

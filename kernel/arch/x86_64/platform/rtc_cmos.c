@@ -1,18 +1,13 @@
-/* kernel/arch/x86_64/platform/rtc_cmos.c -- x86_64 strong override for the
- * arch-neutral RTC wall-clock hooks (kernel/include/arch/rtc.h).
+/* kernel/arch/x86_64/platform/rtc_cmos.c -- x86_64 implementation of the
+ * arch-neutral RTC wall-clock contract (kernel/include/driver/rtc.h).
  *
- * Implements arch_rtc_read / arch_rtc_write on top of the legacy
- * PC-AT CMOS RTC (I/O ports 0x70 / 0x71). All register numbers,
+ * Implements rtc_read_datetime / rtc_write_datetime directly on the
+ * legacy PC-AT CMOS RTC (I/O ports 0x70 / 0x71). All register numbers,
  * the BCD-vs-binary toggle (status register B bit 2), and the
  * "update in progress" check (status register A bit 7) are
  * specific to the MC146818 family and stay local to this file.
- *
- * The weak defaults in kernel/driver/rtc.c return false; this
- * file's strong definitions are linked in instead on x86_64
- * builds via $(wildcard $(ARCHDIR)/*.c).
  */
 
-#include <arch/rtc.h>        // arch_rtc_read / arch_rtc_write
 #include <arch/x86_64/port_io.h>         // arch_inb / arch_outb (port I/O)
 #include <arch/irq.h>        // arch_local_irq_save / arch_local_irq_restore
 #include <driver/rtc.h>      // datetime_t
@@ -93,8 +88,11 @@ static bool cmos_raw_equal(const datetime_t *a, const datetime_t *b)
            a->century == b->century;
 }
 
-bool arch_rtc_read(datetime_t *out)
+bool rtc_read_datetime(datetime_t *out)
 {
+    if (!out)
+        return false;
+
     datetime_t cur, prev;
     uint8_t status_b = 0;
 
@@ -137,8 +135,11 @@ bool arch_rtc_read(datetime_t *out)
     return true;
 }
 
-bool arch_rtc_write(const datetime_t *in)
+bool rtc_write_datetime(const datetime_t *in)
 {
+    if (!in)
+        return false;
+
     while (cmos_is_updating()) { /* spin */ }
 
     cmos_write(CMOS_REG_SECOND, in->second);

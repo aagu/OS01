@@ -1,5 +1,5 @@
-/* kernel/arch/aarch64/platform/rtc.c -- AArch64 strong override for the
- * arch-neutral RTC wall-clock hooks (kernel/include/arch/rtc.h).
+/* kernel/arch/aarch64/platform/rtc.c -- AArch64 implementation of the
+ * arch-neutral RTC wall-clock contract (kernel/include/driver/rtc.h).
  *
  * Hardware-first backend priority:
  *   1. ARM PrimeCell PL031 MMIO RTC (`arm,pl031` from DTB, e.g. QEMU virt)
@@ -12,7 +12,6 @@
  * All timestamps are treated as UTC without timezone overrides.
  */
 
-#include <arch/rtc.h>
 #include <arch/aarch64/rtc.h>
 #include <arch/aarch64/bcm2835_mbox.h>
 #include <arch/aarch64/boot_ext.h>
@@ -183,7 +182,7 @@ void aarch64_rtc_prepare(const struct boot_context *bootctx)
     }
 }
 
-bool arch_rtc_read(datetime_t *out)
+bool rtc_read_datetime(datetime_t *out)
 {
     if (!out)
         return false;
@@ -218,7 +217,7 @@ bool arch_rtc_read(datetime_t *out)
     return false;
 }
 
-bool arch_rtc_write(const datetime_t *in)
+bool rtc_write_datetime(const datetime_t *in)
 {
     if (!in)
         return false;

@@ -144,7 +144,6 @@ NEUTRAL_KERNEL_C_SOURCES := \
     lib/cpumask.c \
     time/clocksource.c time/delay.c time/tick.c time/timer.c \
     time/itimer.c time/timekeeping.c \
-    driver/rtc.c \
     driver/serial_core.c \
     driver/uart_ns16550.c \
     driver/uart_pl011.c \

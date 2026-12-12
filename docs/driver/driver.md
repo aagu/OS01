@@ -301,18 +301,17 @@ host mock 测试覆盖（可控端口流模拟无响应设备，见
 
 #### 实现
 
-位于 `kernel/driver/rtc.c` 中，主要函数包括：
+公共契约是 `kernel/include/driver/rtc.h` 的 `rtc_read_datetime` / `rtc_write_datetime`（无中立分发层，各架构直接实现；返回 `false` 表示无墙钟或参数为 NULL）：
 
-* `is_updating_rtc` - 检查 RTC 是否正在更新
-* `get_rtc_register` - 读取 RTC 寄存器
-* `set_rtc_register` - 写入 RTC 寄存器
-* `rtc_read_datetime` - 读取 RTC 日期时间
-* `rtc_write_datetime` - 写入 RTC 日期时间
+* `kernel/arch/x86_64/platform/rtc_cmos.c` - PC-AT CMOS RTC（端口 0x70/0x71）：`cmos_is_updating` 检查状态寄存器 A bit7（UIP），`cmos_read_register` / `cmos_write_register` 读写寄存器，BCD/二进制由状态寄存器 B bit2 决定
+* `kernel/arch/aarch64/platform/rtc.c` - 三后端优先级：PL031 MMIO（DTB `arm,pl031`）→ RPi5 PMIC RTC（VideoCore 属性 mailbox）→ UEFI `RT->GetTime()` 快照（BOOT_EXT_A64_BOOT_TIME TLV + CNTPCT 补偿）
+* `kernel/arch/x86_64/platform/rtc_pie.c` - RTC PIE 联合校准（TSC + LAPIC 频率，配合 `kernel/arch/x86_64/platform/time.c`）
 
 #### 数据结构
 
 ```c
-typedef struct {
+typedef struct datetime {
+    uint8_t century;
     uint8_t year;
     uint8_t month;
     uint8_t day;
@@ -325,12 +324,13 @@ typedef struct {
 #### 使用方法
 
 ```c
-// 读取 RTC 时间
+// 读取 RTC 时间（false = 无墙钟可用）
 datetime_t dt;
-rtc_read_datetime(&dt);
+if (rtc_read_datetime(&dt)) { /* ... */ }
 
 // 写入 RTC 时间
-datetime_t new_dt = {2024, 12, 31, 23, 59, 59};
+datetime_t new_dt = { .century = 20, .year = 24, .month = 12,
+                      .day = 31, .hour = 23, .minute = 59, .second = 59 };
 rtc_write_datetime(&new_dt);
 ```
 
@@ -932,7 +932,8 @@ typedef struct hw_int_type {
 * `kernel/driver/mouse_proto.c` - PS/2 鼠标包解析器
 * `kernel/arch/x86_64/driver/serial.c` - 串口驱动（x86_64 COM1）
 * `kernel/arch/x86_64/driver/pit.c` - PIT 定时器驱动（x86_64）
-* `kernel/driver/rtc.c` - RTC 实时时钟驱动
+* `kernel/arch/x86_64/platform/rtc_cmos.c` - PC-AT CMOS RTC（`rtc_read_datetime`/`rtc_write_datetime` 直连实现）
+* `kernel/arch/aarch64/platform/rtc.c` - aarch64 RTC 三后端（PL031 / RPi5 mailbox / UEFI TLV）
 * `kernel/driver/ahci.c` - AHCI SATA 驱动（架构中立）
 * `kernel/driver/usb_msc.c` - USB 大容量存储 SCSI 命令集与块设备接入
 * `kernel/driver/usb_msc_bot.c` - USB 大容量存储 BOT 分帧与恢复
