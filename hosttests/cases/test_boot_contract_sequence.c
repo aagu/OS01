@@ -171,6 +171,11 @@ int usb_devfs_register_all(void)
     return 0;
 }
 
+void fan_devfs_register_all(void)
+{
+    trace_record("fan_devfs_register_all");
+}
+
 int pty_init(void)
 {
     trace_record("pty_init");

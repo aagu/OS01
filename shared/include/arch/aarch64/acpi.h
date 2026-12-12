@@ -10,7 +10,8 @@
  * inside the caller's mapped window (max_phys, or 0 for unchecked). */
 
 #define AARCH64_ACPI_SPCR_IFACE_PL011     0x03u
-#define AARCH64_ACPI_SPCR_IFACE_QCOM_GENI 0x0eu
+#define AARCH64_ACPI_SPCR_IFACE_SBSA      0x0Eu
+#define AARCH64_ACPI_SPCR_IFACE_QCOM_GENI 0x13u
 
 #define AARCH64_ACPI_GIC_MAX_REDIST_REGIONS 16u
 #define AARCH64_ACPI_MAX_MCFG_ALLOCS        8u
