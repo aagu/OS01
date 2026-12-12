@@ -4,11 +4,10 @@
  * user_vm_policy.c).
  *
  * Owns user_vm_clone_fork and its clone_* stage/rollback helpers:
- * the borrow phase, the checked COW commit, child publication and the
- * exact-undo rollback.  The resident chain, VMA metadata drain and
- * root accessor are shared with the policy through
- * <arch/aarch64/user_vm_internal.h>; the public contract stays in
- * <arch/aarch64/user_vm_policy.h> (no rollback detail crosses it).
+ * the borrow phase (via 4-level page-table walk), the checked COW
+ * commit, child publication and exact-undo rollback.  Residency and
+ * sharing/backing ownership live directly in the L3 PTE 4-bit software
+ * bits (VM_SHARED_REF / VM_COW / VM_BACKING / VM_PROTNONE).
  */
 
 #include <errno.h>
@@ -25,10 +24,11 @@
 #include <memory/vma.h>                      /* complete vma_t */
 #include <memory/vm_area.h>                  /* vm_area_insert_sorted,
                                               * list_is_empty */
-#include <arch/aarch64/user_vm_policy.h>     /* user_vm_page_t, public fork API */
+#include <arch/aarch64/mmu.h>                /* AARCH64_USER_MIN/LIMIT */
+#include <arch/aarch64/user_vm_policy.h>     /* public fork API */
 #include <arch/aarch64/user_vm_internal.h>
-#include <memory/mm_rss.h>   /* root/resident/free_vmas */
-#include <arch/aarch64/user_vm_leaf.h>       /* leaf adapter tri-state */
+#include <memory/mm_rss.h>
+#include <arch/aarch64/user_vm_leaf.h>       /* leaf adapter tri-state + walk */
 #include <arch/aarch64/vmm_backend.h>        /* arch_vmm_map_4k_new/update_4k */
 #ifdef OS01_SELFTEST
 #include <selftest/fork.h>
@@ -36,52 +36,59 @@
 
 /* ── fork clone transaction ─────────────────────────────────────── */
 
-/* One staged page: the parent snapshot and the child record/mapping.
- * The flags below are the log of what this call actually completed,
- * so rollback undoes exactly that much — never more. */
 struct clone_stage {
     struct clone_stage *next;
-    user_vm_page_t    *parent;
-    user_vm_page_t    *child;
-    struct user_vm_leaf parent_leaf;   /* PRESENT/STASHED snapshot */
-    uint16_t           old_refs;
-    bool               first_share;
-    bool               acquired;
-    bool               parent_downgraded;
-    bool               child_mapped;
-    bool               child_inserted;
+    uint64_t            va;
+    uint64_t            pa;
+    struct user_vm_leaf parent_leaf;       /* PRESENT/STASHED snapshot + full old flags */
+    uint32_t            parent_new_flags;  /* target flags on parent after commit */
+    uint16_t            old_refs;
+    bool                is_backing;
+    bool                first_share;
+    bool                acquired;
+    bool                parent_updated;
+    bool                child_mapped;
 };
+
+static int fail_if_any_leaf(uint64_t va, const struct user_vm_leaf *leaf,
+                            void *ctx)
+{
+    (void)va;
+    (void)leaf;
+    (void)ctx;
+    return 1;
+}
 
 static void clone_stages_free(struct clone_stage *s)
 {
     while (s) {
         struct clone_stage *next = s->next;
-        if (s->child && !s->child_inserted)
-            kfree(s->child);
         kfree(s);
         s = next;
     }
 }
 
-/* Borrowed child leaves: remove them and verify the PA.  The PA is
- * never freed here — the parent still owns it. */
-static void clone_unmap_children(struct clone_stage *s, uint64_t *child_root)
+/* Borrowed child leaves: remove them, verify the PA, and decrement RSS.
+ * The PA is never freed here — the parent still owns it. */
+static void clone_unmap_children(mm_t *child, struct clone_stage *s,
+                                 uint64_t *child_root)
 {
     for (; s; s = s->next) {
         if (!s->child_mapped)
             continue;
         struct user_vm_leaf leaf;
-        int rc = arch_user_vm_remove(child_root, s->child->va, &leaf);
-        if (rc != 0 || leaf.state == USER_VM_ABSENT ||
-            leaf.pa != s->child->pa)
+        int rc = arch_user_vm_remove(child_root, s->va, &leaf);
+        if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != s->pa)
             arch_user_vm_invariant("fork rollback child leaf mismatch");
+        if (!mm_rss_sub_checked(child, PAGE_4K_SIZE))
+            arch_user_vm_invariant("fork rollback child rss underflow");
         s->child_mapped = false;
     }
 }
 
-/* Undo the committed references.  A first share established BOTH
- * references, so it is released twice; an already-shared page only
- * loses the one this fork added. */
+/* Undo the committed PMM COW references.  A first share established BOTH
+ * references, so it is released back to exclusive (0); an already-shared
+ * page only loses the one reference this fork added. */
 static void clone_release_refs(struct clone_stage *s)
 {
     for (; s; s = s->next) {
@@ -89,21 +96,20 @@ static void clone_release_refs(struct clone_stage *s)
             continue;
         if (s->first_share) {
             struct user_resident_leaf child_leaf = {
-                .va    = s->parent->va,
-                .pa    = s->parent->pa,
+                .va    = s->va,
+                .pa    = s->pa,
                 .span  = USER_RESIDENT_SPAN_4K,
                 .state = USER_RESIDENT_PRESENT,
                 .owner = USER_RESIDENT_COW,
             };
             if (user_resident_release(&child_leaf, NULL) < 0)
                 arch_user_vm_invariant("fork rollback first share");
-            if (user_resident_cow_keep(s->parent->pa) < 0)
+            if (user_resident_cow_keep(s->pa) < 0)
                 arch_user_vm_invariant("fork rollback first share");
-            s->parent->share = USER_VM_PAGE_PRIVATE;
         } else {
             struct user_resident_leaf leaf = {
-                .va    = s->parent->va,
-                .pa    = s->parent->pa,
+                .va    = s->va,
+                .pa    = s->pa,
                 .span  = USER_RESIDENT_SPAN_4K,
                 .state = USER_RESIDENT_PRESENT,
                 .owner = USER_RESIDENT_COW,
@@ -115,66 +121,27 @@ static void clone_release_refs(struct clone_stage *s)
     }
 }
 
-/* Restore every parent leaf this fork lowered to RO/NX. */
+/* Restore every parent leaf whose flags (permissions or software bits)
+ * this fork modified during Commit. */
 static void clone_restore_parent_leaves(struct clone_stage *s,
-                                       uint64_t *parent_root)
+                                        uint64_t *parent_root)
 {
     for (; s; s = s->next) {
-        if (!s->parent_downgraded)
+        if (!s->parent_updated)
             continue;
         uint64_t old_pa = 0;
         uint32_t old_vm = 0;
-        int rc = arch_vmm_update_4k(parent_root, s->parent->pa,
-                                    s->parent->va, VM_USER_RW | VM_NO_EXEC,
-                                    &old_pa, &old_vm);
-        if (rc != 0 || old_pa != s->parent->pa ||
-            old_vm != (VM_USER_RO | VM_NO_EXEC))
+        int rc = arch_vmm_update_4k(parent_root, s->pa, s->va,
+                                    s->parent_leaf.flags, &old_pa, &old_vm);
+        if (rc != 0 || old_pa != s->pa || old_vm != s->parent_new_flags)
             arch_user_vm_invariant("fork rollback parent restore mismatch");
-        s->parent_downgraded = false;
+        s->parent_updated = false;
     }
-}
-
-static void clone_remove_child_records(mm_t *child, struct clone_stage *s)
-{
-    for (; s; s = s->next) {
-        if (!s->child_inserted)
-            continue;
-        aarch64_user_vm_resident_unlink(child, s->child);
-        s->child_inserted = false;
-        kfree(s->child);
-        s->child = NULL;
-    }
-}
-
-/* Permission word for the child's first mapping.  A stash needs a
- * temporarily valid word (map_new refuses VM_PROTNONE and the entry is
- * an update-only state); a logical-RW page starts read-only; RO and
- * RX keep their exact flags.  Non-resident pages are never filled. */
-static uint32_t clone_child_vm(const struct user_vm_leaf *leaf)
-{
-    if (leaf->state == USER_VM_STASHED)
-        return VM_USER_RO | VM_NO_EXEC;
-    if (!(leaf->flags & VM_WRITE))
-        return leaf->flags;
-    return VM_USER_RO | VM_NO_EXEC;
-}
-
-/* Permission word for the child's borrowed shared-object page: the
- * parent's logical permission verbatim (present) — an object page is
- * never downgraded for COW, and a stash is restored as a stash. */
-static uint32_t clone_child_vm_backing(const struct user_vm_leaf *leaf,
-                                       const user_vm_page_t *pr)
-{
-    if (leaf->state == USER_VM_STASHED)
-        return VM_USER_RO | VM_NO_EXEC;
-    return pr->logical;
 }
 
 static void clone_child_clear(mm_t *child)
 {
     aarch64_user_vm_free_vmas(child);
-    child->resident_list.next = NULL;
-    child->resident_list.prev = NULL;
     if (mm_rss_bytes(child) != 0)
         arch_user_vm_invariant("clone_child_clear: non-zero rss");
     child->start_code   = child->end_code   = 0;
@@ -185,6 +152,102 @@ static void clone_child_clear(mm_t *child)
     child->mmap_base    = 0;
 }
 
+struct clone_borrow_ctx {
+    mm_t                *child;
+    uint64_t            *child_root;
+    struct clone_stage **tail;
+};
+
+static int clone_borrow_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
+                                void *raw_ctx)
+{
+    struct clone_borrow_ctx *b = (struct clone_borrow_ctx *)raw_ctx;
+
+    /* Device-window leaves (VM_NOCACHE) are never inherited across fork. */
+    if ((leaf->flags & VM_NOCACHE) != 0)
+        return 0;
+
+    bool is_backing = (leaf->flags & VM_BACKING) != 0;
+
+    struct clone_stage *st = kmalloc(sizeof(*st));
+    if (!st)
+        return -ENOMEM;
+    __builtin_memset(st, 0, sizeof(*st));
+    st->va          = va;
+    st->pa          = leaf->pa;
+    st->parent_leaf = *leaf;
+    st->is_backing  = is_backing;
+    *b->tail = st;
+    b->tail = &st->next;
+
+    uint32_t child_init_vm = 0;
+    uint32_t child_stashed_vm = 0;
+
+    if (is_backing) {
+        st->old_refs = 0;
+        st->first_share = false;
+        st->parent_new_flags = leaf->flags;
+        if (leaf->state == USER_VM_STASHED) {
+            child_init_vm    = VM_USER_RO | VM_NO_EXEC | VM_BACKING;
+            child_stashed_vm = VM_PROTNONE | VM_BACKING;
+        } else {
+            child_init_vm = leaf->flags;
+        }
+    } else {
+        st->old_refs = page_cow_refs(leaf->pa);
+        if ((leaf->flags & VM_SHARED_REF) == 0) {
+            if (st->old_refs != 0)
+                return -EINVAL;
+            st->first_share = true;
+        } else {
+            if (st->old_refs == 0)
+                return -EINVAL;
+            if (st->old_refs == UINT16_MAX)
+                return -EOVERFLOW;
+            if (leaf->state == USER_VM_PRESENT && (leaf->flags & VM_WRITE))
+                return -EINVAL;
+        }
+
+        uint32_t shared_flags;
+        if (leaf->state == USER_VM_STASHED) {
+            shared_flags     = VM_PROTNONE | VM_SHARED_REF;
+            child_init_vm    = VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF;
+            child_stashed_vm = shared_flags;
+        } else if ((leaf->flags & (VM_WRITE | VM_COW)) != 0) {
+            shared_flags  = VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW;
+            child_init_vm = shared_flags;
+        } else {
+            shared_flags  = leaf->flags | VM_SHARED_REF;
+            child_init_vm = shared_flags;
+        }
+        st->parent_new_flags = shared_flags;
+    }
+
+    int rc = arch_vmm_map_4k_new(b->child_root, leaf->pa, va, child_init_vm);
+    if (rc)
+        return rc;
+    /* Record child mapping + RSS immediately before any subsequent fallible
+     * step (including fault injection and STASHED update) so rollback never
+     * underflows RSS. */
+    st->child_mapped = true;
+    mm_rss_add(b->child, PAGE_4K_SIZE);
+
+#ifdef OS01_SELFTEST
+    if (sched_fork_test_hit(current ? current->pid : 0,
+                            SCHED_FORK_TEST_CLONE_A))
+        return -ENOMEM;
+#endif
+
+    if (leaf->state == USER_VM_STASHED) {
+        rc = arch_vmm_update_4k(b->child_root, leaf->pa, va,
+                                child_stashed_vm, NULL, NULL);
+        if (rc)
+            return rc;
+    }
+
+    return 0;
+}
+
 int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
                        void *arg)
 {
@@ -192,16 +255,19 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
         return -EINVAL;
     if (!parent->pgdir || !child->pgdir)
         return -EINVAL;
-    if (child->resident_list.next != NULL ||
-        !list_is_empty(&child->vma_list))
+    if (!list_is_empty(&child->vma_list) || mm_rss_bytes(child) != 0)
         return -EINVAL;
 
     uint64_t *parent_root = aarch64_user_vm_root_va(parent);
     uint64_t *child_root  = aarch64_user_vm_root_va(child);
-    int rc = 0;
 
-    /* Declared before the first fallible step: every failure path below
-     * rolls back through this log, including a VMA-copy failure. */
+    /* Mandatory empty-root check (catches dirty roots with bare IO leaves
+     * whose RSS is 0). */
+    if (arch_user_vm_walk(child_root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
+                          fail_if_any_leaf, NULL) != 0)
+        return -EINVAL;
+
+    int rc = 0;
     struct clone_stage *stages = NULL;
     struct clone_stage **tail = &stages;
 
@@ -227,155 +293,48 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
         }
         *cv = *pv;
         list_init(&cv->list);
-        aarch64_user_vm_vma_get_refs(cv);   /* the child fragment owns refs */
+        aarch64_user_vm_vma_get_refs(cv);
         vm_area_insert_sorted(child, cv);
     }
 
-    /* Borrow phase: snapshot each parent leaf and map the child leaf
-     * at the same PA.  No PMM reference exists yet. */
-    for (list_t *p = parent->resident_list.next; p; p = p->next) {
-        user_vm_page_t *pr = container_of(p, user_vm_page_t, list);
+    /* Phase 1 (Borrow): walk parent page table tree and populate child
+     * leaves at the same PAs.  No PMM reference is acquired yet. */
+    struct clone_borrow_ctx bctx = {
+        .child      = child,
+        .child_root = child_root,
+        .tail       = tail,
+    };
+    rc = arch_user_vm_walk(parent_root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
+                           clone_borrow_leaf_cb, &bctx);
+    if (rc)
+        goto fail;
 
-        /* Device-window leaves are not address-space state: the child
-         * inherits the VMA_IO node but maps its own device pages (or
-         * none) — never a COW reference on a device PA. */
-        if (pr->source == USER_VM_PAGE_IO)
-            continue;
-
-        /* Shared-object pages (inode MAP_SHARED): the child borrows
-         * the same PA under the parent's logical permission (or
-         * restores the stash).  No PMM COW reference is taken, the
-         * parent leaf is never downgraded and no privatization
-         * happens — the object, held alive by both VMAs' references,
-         * owns the PA. */
-        bool is_backing = (pr->source == USER_VM_PAGE_BACKING);
-
-        struct clone_stage *st = kmalloc(sizeof(*st));
-        user_vm_page_t *cr = kmalloc(sizeof(*cr));
-        if (!st || !cr) {
-            kfree(st);
-            kfree(cr);
-            rc = -ENOMEM;
-            goto fail;
-        }
-        __builtin_memset(st, 0, sizeof(*st));
-        st->parent = pr;
-        st->child = cr;
-        cr->va        = pr->va;
-        cr->pa        = pr->pa;
-        cr->source    = pr->source;
-        cr->logical   = pr->logical;
-        cr->share     = USER_VM_PAGE_PRIVATE;   /* until commit */
-        cr->list.prev = NULL;
-        cr->list.next = NULL;
-        *tail = st;
-        tail = &st->next;
-
-        if (arch_user_vm_query(parent_root, pr->va, &st->parent_leaf) != 0 ||
-            st->parent_leaf.state == USER_VM_ABSENT ||
-            st->parent_leaf.pa != pr->pa) {
-            rc = -EINVAL;
-            goto fail;
-        }
-
-        if (is_backing) {
-            st->old_refs = 0;
-            st->first_share = false;
-        } else {
-            st->old_refs = page_cow_refs(pr->pa);
-            if (pr->share == USER_VM_PAGE_PRIVATE) {
-                if (st->old_refs != 0) {
-                    rc = -EINVAL;
-                    goto fail;
-                }
-                st->first_share = true;
-            } else if (pr->share == USER_VM_PAGE_SHARED) {
-                if (st->old_refs == 0) {
-                    rc = -EINVAL;
-                    goto fail;
-                }
-                if (st->old_refs == UINT16_MAX) {
-                    rc = -EOVERFLOW;
-                    goto fail;
-                }
-                /* A shared writable leaf violates the hardware contract. */
-                if (st->parent_leaf.state == USER_VM_PRESENT &&
-                    (st->parent_leaf.flags & VM_WRITE)) {
-                    rc = -EINVAL;
-                    goto fail;
-                }
-            } else {
-                rc = -EINVAL;
-                goto fail;
-            }
-        }
-
-        rc = arch_vmm_map_4k_new(child_root, pr->pa, pr->va,
-                                 is_backing
-                                     ? clone_child_vm_backing(
-                                           &st->parent_leaf, pr)
-                                     : clone_child_vm(&st->parent_leaf));
-        if (rc)
-            goto fail;
-        st->child_mapped = true;
-
-#ifdef OS01_SELFTEST
-        if (sched_fork_test_hit(current ? current->pid : 0,
-                                SCHED_FORK_TEST_CLONE_A)) {
-            rc = -ENOMEM;
-            goto fail;
-        }
-#endif
-
-        if (st->parent_leaf.state == USER_VM_STASHED) {
-            rc = arch_vmm_update_4k(child_root, pr->pa, pr->va,
-                                    VM_PROTNONE, NULL, NULL);
-            if (rc)
-                goto fail;
-        }
-    }
-
-    /* Commit: one checked reference per page, then lower each parent
-     * writable leaf.  A commit-time mismatch halts the kernel.
-     * Shared-object pages are skipped entirely: both sides' VMA
-     * references keep the object (and its PAs) alive, so there is no
-     * reference to acquire and no parent permission to lower. */
+    /* Phase 2 (Commit): acquire PMM COW references and update parent
+     * leaves (writable -> RO/NX|SHARED|COW, first-share RO/RX/STASHED ->
+     * |SHARED).  Backing leaves are skipped. */
     for (struct clone_stage *st = stages; st; st = st->next) {
-        if (st->parent->source == USER_VM_PAGE_BACKING)
+        if (st->is_backing)
             continue;
 
-        rc = pmm_cow_acquire(st->parent->pa, st->first_share);
+        rc = pmm_cow_acquire(st->pa, st->first_share);
         if (rc)
             goto fail;
         st->acquired = true;
-        st->parent->share = USER_VM_PAGE_SHARED;
-        st->child->share  = USER_VM_PAGE_SHARED;
 
-        if (st->parent_leaf.state == USER_VM_PRESENT &&
-            (st->parent_leaf.flags & VM_WRITE)) {
+        if (st->parent_new_flags != st->parent_leaf.flags) {
             uint64_t old_pa = 0;
             uint32_t old_vm = 0;
-            int urc = arch_vmm_update_4k(parent_root, st->parent->pa,
-                                         st->parent->va,
-                                         VM_USER_RO | VM_NO_EXEC,
+            int urc = arch_vmm_update_4k(parent_root, st->pa, st->va,
+                                         st->parent_new_flags,
                                          &old_pa, &old_vm);
-            if (urc != 0 || old_pa != st->parent->pa ||
-                old_vm != (VM_USER_RW | VM_NO_EXEC))
-                arch_user_vm_invariant("fork parent downgrade mismatch");
-            st->parent_downgraded = true;
+            if (urc != 0 || old_pa != st->pa ||
+                old_vm != st->parent_leaf.flags)
+                arch_user_vm_invariant("fork parent update mismatch");
+            st->parent_updated = true;
         }
     }
 
-    /* The child mm is complete; task publication is the last fallible
-     * step.  On success the child root is owned by the published child
-     * task (which may start on another CPU immediately), so we only free
-     * parent-side staging data below; on failure the child was never
-     * published and fail: retains exclusive ownership of child_root. */
-    for (struct clone_stage *st = stages; st; st = st->next) {
-        aarch64_user_vm_resident_insert(child, st->child);
-        st->child_inserted = true;
-    }
-
+    /* Phase 3 (Publish). */
     rc = publish(arg);
     if (rc)
         goto fail;
@@ -384,14 +343,9 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
     return 0;
 
 fail:
-    /* Undo exactly what this call completed.  The child leaves are
-     * borrowed, so removing them frees no PA; the references, parent
-     * permissions and child records follow; the child mm goes back
-     * empty for the caller to destroy. */
-    clone_unmap_children(stages, child_root);
+    clone_unmap_children(child, stages, child_root);
     clone_release_refs(stages);
     clone_restore_parent_leaves(stages, parent_root);
-    clone_remove_child_records(child, stages);
     clone_child_clear(child);
     clone_stages_free(stages);
     return rc;

@@ -119,132 +119,8 @@ static bool range_free(mm_t *mm, uint64_t start, uint64_t end)
     return first_overlap(mm, start, end) == NULL;
 }
 
-/* ── Sparse resident chain (NULL-terminated, sorted by VA) ───────
- *
- * The head lives in mm_t and is zero-initialised by calloc; links are
- * NULL at the ends, unlike the circular vma_list. */
+/* ── VMA reference & page-table leaf ownership helpers ────────── */
 
-#ifdef OS01_HOST_TEST
-/* Host-only observability (User VM 3 Task 3): how many records one
- * lookup / insert actually touched. */
-#define RESIDENT_NOTE_LOOKUP(n) aarch64_user_vm_test_note_lookup(n)
-#define RESIDENT_NOTE_INSERT(n) aarch64_user_vm_test_note_insert(n)
-#else
-#define RESIDENT_NOTE_LOOKUP(n) ((void)(n))
-#define RESIDENT_NOTE_INSERT(n) ((void)(n))
-#endif
-
-static user_vm_page_t *resident_lookup(mm_t *mm, uint64_t va)
-{
-    /* An ascending workload (image construction, the fork publish
-     * stage) asks for a VA at or above the chain tail: that one
-     * record already decides hit or definite miss. */
-    list_t *tail_link = mm->resident_list.prev;
-    if (tail_link) {
-        user_vm_page_t *tail = container_of(tail_link, user_vm_page_t,
-                                            list);
-        if (va >= tail->va) {
-            RESIDENT_NOTE_LOOKUP(1);
-            return (va == tail->va) ? tail : NULL;
-        }
-    }
-
-    unsigned touched = 0;
-    for (list_t *p = mm->resident_list.next; p; p = p->next) {
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        touched++;
-        if (r->va == va) {
-            RESIDENT_NOTE_LOOKUP(touched);
-            return r;
-        }
-        if (r->va > va)
-            break;
-    }
-    RESIDENT_NOTE_LOOKUP(touched);
-    return NULL;
-}
-
-void aarch64_user_vm_resident_insert(mm_t *mm, user_vm_page_t *node)
-{
-    if (node->source != USER_VM_PAGE_IO)
-        mm_rss_add(mm, PAGE_4K_SIZE);
-
-    list_t *tail_link = mm->resident_list.prev;
-    if (!tail_link) {
-        /* Empty chain: the node becomes both ends. */
-        node->list.prev = NULL;
-        node->list.next = NULL;
-        mm->resident_list.next = &node->list;
-        mm->resident_list.prev = &node->list;
-        RESIDENT_NOTE_INSERT(0);
-        return;
-    }
-
-    user_vm_page_t *tail = container_of(tail_link, user_vm_page_t, list);
-    if (node->va > tail->va) {
-        /* Strictly above the tail: a constant-time append.  Every
-         * other order keeps the original positioning walk. */
-        node->list.prev = tail_link;
-        node->list.next = NULL;
-        tail_link->next = &node->list;
-        mm->resident_list.prev = &node->list;
-        RESIDENT_NOTE_INSERT(1);
-        return;
-    }
-
-    list_t *prev = NULL;
-    list_t *p = mm->resident_list.next;
-    unsigned touched = 0;
-    while (p) {
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        touched++;
-        if (node->va < r->va)
-            break;
-        prev = p;
-        p = p->next;
-    }
-    node->list.prev = prev;
-    node->list.next = p;
-    if (prev)
-        prev->next = &node->list;
-    else
-        mm->resident_list.next = &node->list;
-    if (p)
-        p->prev = &node->list;
-    else
-        mm->resident_list.prev = &node->list;
-    RESIDENT_NOTE_INSERT(touched);
-}
-
-void aarch64_user_vm_resident_unlink(mm_t *mm, user_vm_page_t *node)
-{
-    if (node->source != USER_VM_PAGE_IO &&
-        !mm_rss_sub_checked(mm, PAGE_4K_SIZE))
-        arch_user_vm_invariant("aarch64_user_vm_resident_unlink: rss underflow");
-
-    list_t *prev = node->list.prev;
-    list_t *next = node->list.next;
-
-    if (prev)
-        prev->next = next;
-    else
-        mm->resident_list.next = next;
-    if (next)
-        next->prev = prev;
-    else
-        mm->resident_list.prev = prev;
-
-    node->list.prev = NULL;
-    node->list.next = NULL;
-}
-
-/* Internal corruption check: the record and the page table must
- * agree on the PA.  A query failure is as fatal as a mismatch — the
- * policy never proceeds past a broken invariant. */
-/* VMA reference transaction (inode MAP_SHARED): a fragment holds one
- * node reference (vm_file metadata) and one shared-object reference.
- * Constructors and splitters acquire; every removal path releases
- * through the put helper. */
 void aarch64_user_vm_vma_get_refs(vma_t *v)
 {
     if (!v)
@@ -265,9 +141,6 @@ void aarch64_user_vm_vma_put_refs(vma_t *v)
         vfs_node_put(v->vm_file);
 }
 
-/* VMA drain (fork rollback + destroy): unlink every VMA node, release
- * its node + object references and free it.  The caller keeps
- * ownership of any break/stack field cleanup it still needs. */
 void aarch64_user_vm_free_vmas(mm_t *mm)
 {
     while (mm->vma_list.next != &mm->vma_list) {
@@ -278,55 +151,29 @@ void aarch64_user_vm_free_vmas(mm_t *mm)
     }
 }
 
-static void resident_verify(uint64_t *root, user_vm_page_t *r)
+static enum user_resident_owner classify_leaf_owner(const struct user_vm_leaf *leaf)
 {
-    struct user_vm_leaf leaf;
-    int rc = arch_user_vm_query(root, r->va, &leaf);
-    if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != r->pa)
-        arch_user_vm_invariant("resident leaf/PA mismatch");
-}
-
-static enum user_resident_owner classify_resident_owner(const user_vm_page_t *rec)
-{
-    if (!rec)
-        arch_user_vm_invariant("aarch64_user_resident_take: null record");
-
-    switch (rec->source) {
-    case USER_VM_PAGE_IO:
-        if (rec->share != USER_VM_PAGE_PRIVATE)
-            arch_user_vm_invariant("aarch64_user_resident_take: shared IO");
+    if (!leaf || leaf->state == USER_VM_ABSENT)
+        arch_user_vm_invariant("classify_leaf_owner: absent leaf");
+    if (leaf->flags & VM_NOCACHE)
         return USER_RESIDENT_DEVICE;
-    case USER_VM_PAGE_BACKING:
-        if (rec->share != USER_VM_PAGE_PRIVATE)
-            arch_user_vm_invariant("aarch64_user_resident_take: shared backing");
+    if (leaf->flags & VM_BACKING)
         return USER_RESIDENT_BACKING;
-    case USER_VM_PAGE_ANON:
-    case USER_VM_PAGE_ELF:
-    case USER_VM_PAGE_STACK:
-        if (rec->share == USER_VM_PAGE_SHARED)
-            return USER_RESIDENT_COW;
-        if (rec->share == USER_VM_PAGE_PRIVATE)
-            return USER_RESIDENT_EXCLUSIVE;
-        arch_user_vm_invariant("aarch64_user_resident_take: invalid share");
-    default:
-        arch_user_vm_invariant("aarch64_user_resident_take: invalid source");
-    }
+    if (leaf->flags & VM_SHARED_REF)
+        return USER_RESIDENT_COW;
+    return USER_RESIDENT_EXCLUSIVE;
 }
 
-struct user_resident_leaf aarch64_user_resident_take(uint64_t *root,
-                                                     const user_vm_page_t *rec)
+static void leaf_remove_and_release(mm_t *mm, uint64_t *root, uint64_t va)
 {
-    if (!root || !rec)
-        arch_user_vm_invariant("aarch64_user_resident_take: null argument");
-
-    enum user_resident_owner owner = classify_resident_owner(rec);
     struct user_vm_leaf leaf;
-    int rc = arch_user_vm_remove(root, rec->va, &leaf);
-    if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != rec->pa)
-        arch_user_vm_invariant("aarch64_user_resident_take: leaf/PA mismatch");
+    int rc = arch_user_vm_remove(root, va, &leaf);
+    if (rc != 0 || leaf.state == USER_VM_ABSENT)
+        arch_user_vm_invariant("leaf_remove_and_release: missing leaf");
 
+    enum user_resident_owner owner = classify_leaf_owner(&leaf);
     struct user_resident_leaf snap = {
-        .va    = rec->va,
+        .va    = va,
         .pa    = leaf.pa,
         .span  = USER_RESIDENT_SPAN_4K,
         .state = (leaf.state == USER_VM_STASHED)
@@ -334,25 +181,46 @@ struct user_resident_leaf aarch64_user_resident_take(uint64_t *root,
         .owner = owner,
     };
     if (user_resident_validate(&snap) < 0)
-        arch_user_vm_invariant("aarch64_user_resident_take: invalid snapshot");
-    return snap;
-}
-
-/* Commit-time removal: take the leaf via resident ownership, release it
- * once through the shared contract, then unlink and free the record. */
-static void resident_remove_leaf(mm_t *mm, user_vm_page_t *r, uint64_t *root)
-{
-    struct user_resident_leaf snap = aarch64_user_resident_take(root, r);
+        arch_user_vm_invariant("leaf_remove_and_release: invalid snapshot");
     if (user_resident_release(&snap, NULL) < 0)
-        arch_user_vm_invariant("resident release failed");
-    aarch64_user_vm_resident_unlink(mm, r);
-    kfree(r);
+        arch_user_vm_invariant("leaf_remove_and_release: release failed");
+    if (owner != USER_RESIDENT_DEVICE &&
+        !mm_rss_sub_checked(mm, PAGE_4K_SIZE))
+        arch_user_vm_invariant("leaf_remove_and_release: rss underflow");
 }
 
-static void io_remove_leaf(mm_t *mm, user_vm_page_t *r, uint64_t *root)
+struct remove_walk_ctx {
+    mm_t     *mm;
+    uint64_t *root;
+    bool      backing_only;
+};
+
+static int remove_leaf_walk_cb(uint64_t va, const struct user_vm_leaf *leaf,
+                               void *raw_ctx)
 {
-    resident_remove_leaf(mm, r, root);
+    struct remove_walk_ctx *c = (struct remove_walk_ctx *)raw_ctx;
+    if (c->backing_only && !(leaf->flags & VM_BACKING))
+        return 0;
+    leaf_remove_and_release(c->mm, c->root, va);
+    return 0;
 }
+
+static int stop_on_any_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
+                               void *ctx)
+{
+    (void)va;
+    (void)leaf;
+    (void)ctx;
+    return 1;
+}
+
+static bool user_vm_root_has_any_leaf(uint64_t *root)
+{
+    return arch_user_vm_walk(root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
+                             stop_on_any_leaf_cb, NULL) != 0;
+}
+
+#define COW_LEAF_FLAGS     ((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW))
 
 /* ── COW privatization ─────────────────────────────────────────── */
 
@@ -373,22 +241,17 @@ static void io_remove_leaf(mm_t *mm, user_vm_page_t *r, uint64_t *root)
  * Returns 0, -ENOMEM when the private copy cannot be allocated, or
  * -EFAULT for a state that is not a legal COW target.  The caller
  * must hold the detached root. */
-static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
+static int cow_private_page(mm_t *mm, uint64_t *root, uint64_t va,
+                            const struct user_vm_leaf *leaf)
 {
     (void)mm;
-    if (!r || r->share != USER_VM_PAGE_SHARED ||
-        !(r->logical & VM_WRITE))
-        return -EFAULT;
-
-    struct user_vm_leaf leaf;
-    if (arch_user_vm_query(root, r->va, &leaf) != 0 ||
-        leaf.state != USER_VM_PRESENT || leaf.pa != r->pa ||
-        leaf.flags != (VM_USER_RO | VM_NO_EXEC))
+    if (!leaf || leaf->state != USER_VM_PRESENT ||
+        leaf->flags != COW_LEAF_FLAGS)
         return -EFAULT;
 
     struct user_resident_leaf old_leaf = {
-        .va = r->va,
-        .pa = r->pa,
+        .va = va,
+        .pa = leaf->pa,
         .span = USER_RESIDENT_SPAN_4K,
         .state = USER_RESIDENT_PRESENT,
         .owner = USER_RESIDENT_COW,
@@ -396,36 +259,34 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
     struct user_vm_cow staged;
     int crc = user_vm_cow_prepare(&old_leaf, &staged);
     if (crc == -EINVAL)
-        arch_user_vm_invariant("shared record without a reference");
+        arch_user_vm_invariant("shared leaf without a reference");
     if (crc != 0)
         return crc;
 
     if (staged.new_pa == 0) {
         uint64_t old_pa = 0;
         uint32_t old_vm = 0;
-        int rc = arch_vmm_update_4k(root, r->pa, r->va,
+        int rc = arch_vmm_update_4k(root, leaf->pa, va,
                                     VM_USER_RW | VM_NO_EXEC,
                                     &old_pa, &old_vm);
-        if (rc != 0 || old_pa != r->pa ||
-            old_vm != (VM_USER_RO | VM_NO_EXEC))
+        if (rc != 0 || old_pa != leaf->pa || old_vm != COW_LEAF_FLAGS)
             arch_user_vm_invariant("cow upgrade mismatch");
 
         if (user_vm_cow_finish(&staged) < 0)
             arch_user_vm_invariant("cow unique release mismatch");
-        r->share = USER_VM_PAGE_PRIVATE;
         return 0;
     }
 
-    uint64_t old_pa = r->pa;
+    uint64_t old_pa = leaf->pa;
     uint64_t new_pa = staged.new_pa;
-    int rc = arch_user_vm_replace_cow(root, r->va, old_pa, new_pa);
+    int rc = arch_user_vm_replace_cow(root, va, old_pa, new_pa);
     if (rc != 0) {
         user_vm_cow_cancel(&staged);
         return (rc == -ENOMEM) ? -ENOMEM : -EFAULT;
     }
 
 #ifdef AARCH64_USER_RUNTIME_TEST
-    aarch64_user_runtime_test_cow_barrier(r->va, old_pa);
+    aarch64_user_runtime_test_cow_barrier(va, old_pa);
 #endif
 
     if (user_vm_cow_finish(&staged) < 0)
@@ -434,9 +295,6 @@ static int cow_private_page(mm_t *mm, user_vm_page_t *r, uint64_t *root)
     if (!pmm_4k_page_allocated(old_pa))
         aarch64_user_runtime_test_cow_last_free(old_pa);
 #endif
-
-    r->pa = new_pa;
-    r->share = USER_VM_PAGE_PRIVATE;
     return 0;
 }
 
@@ -449,42 +307,30 @@ int user_vm_cow_fault(mm_t *mm, uint64_t far)
     if (va < AARCH64_USER_MIN || va >= AARCH64_USER_LIMIT)
         return -EFAULT;
 
-    user_vm_page_t *r = resident_lookup(mm, va);
-    if (!r)
+    uint64_t *root = aarch64_user_vm_root_va(mm);
+    struct user_vm_leaf leaf;
+    if (arch_user_vm_query(root, va, &leaf) != 0 ||
+        leaf.state != USER_VM_PRESENT)
         return -EFAULT;
 
-    /* Shared-backing write fault (inode MAP_SHARED): the page stays an
-     * object page — upgrade ONLY this task's leaf to the logical
-     * permission.  Every owner reads the same PA, so the write is
-     * visible to all of them without their own write faults.  No PMM
-     * COW reference exists to release, and the object — not the mm —
-     * owns the PA.  A write fault on a logically read-only leaf is a
-     * real access violation. */
-    if (r->source == USER_VM_PAGE_BACKING) {
-        if (!(r->logical & VM_WRITE))
+    if ((leaf.flags & VM_BACKING) != 0) {
+        if ((leaf.flags & VM_WRITE) != 0)
             return -EFAULT;
-        uint64_t *root = aarch64_user_vm_root_va(mm);
-        struct user_vm_leaf leaf;
-        if (arch_user_vm_query(root, r->va, &leaf) != 0 ||
-            leaf.state != USER_VM_PRESENT || leaf.pa != r->pa)
-            return -EFAULT;
-        vma_t *v = vm_area_lookup(mm, r->va);
+        vma_t *v = vm_area_lookup(mm, va);
         uint64_t idx = 0;
         if (!v || !v->vm_shared_backing || !(v->vm_flags & VMA_PROT_WRITE) ||
-            user_vm_vma_index(v, r->va, &idx) != 0)
+            user_vm_vma_index(v, va, &idx) != 0)
             return -EFAULT;
-        if (arch_vmm_update_4k(root, r->pa, r->va, r->logical,
+        if (arch_vmm_update_4k(root, leaf.pa, va,
+                               VM_USER_RW | VM_NO_EXEC | VM_BACKING,
                                NULL, NULL) != 0)
             return -EFAULT;
         (void)shared_backing_confirm_page(v->vm_shared_backing, idx,
-                                          r->pa, true);
+                                          leaf.pa, true);
         return 0;
     }
 
-    /* cow_private_page performs the remaining checks (shared, logical
-     * RW, same-PA RO/NX leaf) and returns -EFAULT for a non-COW
-     * fault, -ENOMEM for copy exhaustion. */
-    return cow_private_page(mm, r, aarch64_user_vm_root_va(mm));
+    return cow_private_page(mm, root, va, &leaf);
 }
 
 /* ── Permission translation ────────────────────────────────────── */
@@ -591,7 +437,10 @@ int user_vm_init_heap(mm_t *mm, uint64_t heap_base)
         return -EINVAL;
     /* The mm must be a fresh, unpublished anonymous address space. */
     if (mm->start_brk != 0 || mm->end_brk != 0 ||
-        mm->resident_list.next != NULL || !list_is_empty(&mm->vma_list))
+        mm_rss_bytes(mm) != 0 || !list_is_empty(&mm->vma_list))
+        return -EINVAL;
+    if (mm->pgdir != 0 &&
+        user_vm_root_has_any_leaf(aarch64_user_vm_root_va(mm)))
         return -EINVAL;
 
     uint64_t base = page_align_up(heap_base);
@@ -635,26 +484,9 @@ int user_vm_map_io_page(mm_t *mm, uint64_t va, uint64_t pa,
         return -EINVAL;
     if (!pa || (pa & ((uint64_t)PAGE_4K_SIZE - 1)) != 0)
         return -EINVAL;
-    if (resident_lookup(mm, va))
-        return -EEXIST;
 
-    user_vm_page_t *rec = kmalloc(sizeof(*rec));
-    if (!rec)
-        return -ENOMEM;
-
-    if (arch_vmm_map_user_io_4k(aarch64_user_vm_root_va(mm), pa, va,
-                                vm_flags) != 0) {
-        kfree(rec);
-        return -EINVAL;
-    }
-
-    rec->va      = va;
-    rec->pa      = pa;
-    rec->source  = USER_VM_PAGE_IO;
-    rec->logical = vm_flags;
-    rec->share   = USER_VM_PAGE_PRIVATE;
-    aarch64_user_vm_resident_insert(mm, rec);
-    return 0;
+    return arch_vmm_map_user_io_4k(aarch64_user_vm_root_va(mm), pa, va,
+                                   vm_flags);
 }
 
 int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa,
@@ -670,32 +502,14 @@ int user_vm_map_image_page(mm_t *mm, uint64_t va, uint64_t pa,
         return -EINVAL;
     if (!image_perm_legal(flags))
         return -EINVAL;
-    /* The caller names the source; only the two image sources exist
-     * and the policy never derives one from the address. */
     if (source != USER_VM_PAGE_ELF && source != USER_VM_PAGE_STACK)
         return -EINVAL;
-    if (resident_lookup(mm, va))
-        return -EEXIST;
-
-    /* Record first: a map failure leaves the PA with the caller. */
-    user_vm_page_t *rec = kmalloc(sizeof(*rec));
-    if (!rec)
-        return -ENOMEM;
-    rec->va      = va;
-    rec->pa      = pa;
-    rec->source  = (uint32_t)source;
-    rec->logical = flags;
-    rec->share   = USER_VM_PAGE_PRIVATE;
-    rec->list.prev = NULL;
-    rec->list.next = NULL;
 
     int rc = arch_vmm_map_4k_new(aarch64_user_vm_root_va(mm), pa, va, flags);
-    if (rc) {
-        kfree(rec);             /* PA still belongs to the caller */
+    if (rc)
         return rc;
-    }
 
-    aarch64_user_vm_resident_insert(mm, rec);
+    mm_rss_add(mm, PAGE_4K_SIZE);
     return 0;
 }
 
@@ -703,8 +517,7 @@ bool user_vm_has_metadata(const mm_t *mm)
 {
     if (!mm)
         return false;
-    return mm->resident_list.next != NULL ||
-           mm->vma_list.next != &mm->vma_list;
+    return mm->vma_list.next != &mm->vma_list || mm_rss_bytes(mm) != 0;
 }
 
 void user_vm_destroy(mm_t *mm)
@@ -713,16 +526,14 @@ void user_vm_destroy(mm_t *mm)
         return;
 
     uint64_t *root = aarch64_user_vm_root_va(mm);
-
-    list_t *p = mm->resident_list.next;
-    while (p) {
-        list_t *next = p->next;
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        resident_remove_leaf(mm, r, root);
-        p = next;
-    }
-    mm->resident_list.next = NULL;
-    mm->resident_list.prev = NULL;
+    struct remove_walk_ctx rctx = {
+        .mm = mm,
+        .root = root,
+        .backing_only = false,
+    };
+    if (arch_user_vm_walk(root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
+                          remove_leaf_walk_cb, &rctx) != 0)
+        arch_user_vm_invariant("user_vm_destroy: walk failed");
     if (mm_rss_bytes(mm) != 0)
         arch_user_vm_invariant("user_vm_destroy: non-zero rss");
 
@@ -744,24 +555,22 @@ static int a64_heap_query_tail(void *ctxp, uint64_t tail_va,
                                bool *present_out)
 {
     struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
-    user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
-    if (!tail) {
+    struct user_vm_leaf leaf;
+    if (arch_user_vm_query(ctx->root, tail_va, &leaf) != 0)
+        return -EFAULT;
+    if (leaf.state == USER_VM_ABSENT) {
         *present_out = false;
         return 0;
     }
-    struct user_vm_leaf leaf;
-    if (arch_user_vm_query(ctx->root, tail->va, &leaf) != 0 ||
-        leaf.state != USER_VM_PRESENT || leaf.pa != tail->pa)
+    if (leaf.state != USER_VM_PRESENT)
         return -EFAULT;
     *present_out = true;
     *leaf_out = (struct user_resident_leaf){
-        .va = tail->va,
-        .pa = tail->pa,
+        .va = tail_va,
+        .pa = leaf.pa,
         .span = USER_RESIDENT_SPAN_4K,
         .state = USER_RESIDENT_PRESENT,
-        .owner = (tail->share == USER_VM_PAGE_SHARED)
-               ? USER_RESIDENT_COW
-               : USER_RESIDENT_EXCLUSIVE,
+        .owner = classify_leaf_owner(&leaf),
     };
     return 0;
 }
@@ -770,28 +579,25 @@ static int a64_heap_install_tail_cow(void *ctxp, uint64_t tail_va,
                                      const struct user_vm_cow *staged)
 {
     struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
-    user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
-    if (!tail || tail->share != USER_VM_PAGE_SHARED ||
-        !(tail->logical & VM_WRITE))
+    struct user_vm_leaf leaf;
+    if (arch_user_vm_query(ctx->root, tail_va, &leaf) != 0 ||
+        leaf.state != USER_VM_PRESENT || leaf.flags != COW_LEAF_FLAGS)
         return -EFAULT;
 
     if (staged->new_pa == 0) {
         uint64_t old_pa = 0;
         uint32_t old_vm = 0;
-        int rc = arch_vmm_update_4k(ctx->root, tail->pa, tail->va,
+        int rc = arch_vmm_update_4k(ctx->root, leaf.pa, tail_va,
                                     VM_USER_RW | VM_NO_EXEC,
                                     &old_pa, &old_vm);
-        if (rc != 0 || old_pa != tail->pa ||
-            old_vm != (VM_USER_RO | VM_NO_EXEC))
+        if (rc != 0 || old_pa != leaf.pa || old_vm != COW_LEAF_FLAGS)
             arch_user_vm_invariant("brk cow upgrade mismatch");
     } else {
-        int rc = arch_user_vm_replace_cow(ctx->root, tail->va,
+        int rc = arch_user_vm_replace_cow(ctx->root, tail_va,
                                           staged->old.pa, staged->new_pa);
         if (rc != 0)
             return (rc == -ENOMEM) ? -ENOMEM : -EFAULT;
-        tail->pa = staged->new_pa;
     }
-    tail->share = USER_VM_PAGE_PRIVATE;
     return 0;
 }
 
@@ -799,11 +605,11 @@ static void a64_heap_zero_tail_bytes(void *ctxp, uint64_t tail_va,
                                      uint64_t keep_bytes)
 {
     struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
-    user_vm_page_t *tail = resident_lookup(ctx->mm, tail_va);
-    if (!tail)
+    struct user_vm_leaf leaf;
+    if (arch_user_vm_query(ctx->root, tail_va, &leaf) != 0 ||
+        leaf.state != USER_VM_PRESENT)
         return;
-    resident_verify(ctx->root, tail);
-    memset((unsigned char *)Phy_To_Virt(tail->pa) + keep_bytes, 0,
+    memset((unsigned char *)Phy_To_Virt(leaf.pa) + keep_bytes, 0,
            (size_t)((uint64_t)PAGE_4K_SIZE - keep_bytes));
 }
 
@@ -811,14 +617,14 @@ static void a64_heap_withdraw_suffix(void *ctxp, uint64_t drop_start,
                                      uint64_t drop_end)
 {
     struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
-    list_t *p = ctx->mm->resident_list.next;
-    while (p) {
-        list_t *next = p->next;
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        if (r->va >= drop_start && r->va < drop_end)
-            resident_remove_leaf(ctx->mm, r, ctx->root);
-        p = next;
-    }
+    struct remove_walk_ctx rctx = {
+        .mm = ctx->mm,
+        .root = ctx->root,
+        .backing_only = false,
+    };
+    if (arch_user_vm_walk(ctx->root, drop_start, drop_end,
+                          remove_leaf_walk_cb, &rctx) != 0)
+        arch_user_vm_invariant("brk withdraw walk failed");
 }
 
 static void a64_heap_invariant_fail(void *ctxp, const char *reason)
@@ -859,23 +665,8 @@ int64_t user_vm_brk(mm_t *mm, uint64_t addr)
 struct a64_vm_edit_ctx {
     mm_t *mm;
     uint64_t *root;
-    list_t *cursor;
     uint64_t prot;
 };
-
-static int a64_edit_check_range(void *ctxp, enum user_vm_edit_kind kind,
-                                uint64_t start, uint64_t end)
-{
-    (void)kind;
-    struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
-    for (list_t *lp = ctx->mm->resident_list.next; lp; lp = lp->next) {
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va < start) continue;
-        if (r->va >= end) break;
-        resident_verify(ctx->root, r);
-    }
-    return 0;
-}
 
 static int a64_edit_check_vma(void *ctxp, enum user_vm_edit_kind kind,
                               const vma_t *vma, uint64_t prot)
@@ -908,15 +699,14 @@ static void a64_edit_withdraw(void *ctxp, const vma_t *old,
 {
     (void)old;
     struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
-    while (ctx->cursor) {
-        user_vm_page_t *r = container_of(ctx->cursor, user_vm_page_t, list);
-        if (r->va >= hi)
-            break;
-        list_t *next = ctx->cursor->next;
-        if (r->va >= lo)
-            resident_remove_leaf(ctx->mm, r, ctx->root);
-        ctx->cursor = next;
-    }
+    struct remove_walk_ctx rctx = {
+        .mm = ctx->mm,
+        .root = ctx->root,
+        .backing_only = false,
+    };
+    if (arch_user_vm_walk(ctx->root, lo, hi,
+                          remove_leaf_walk_cb, &rctx) != 0)
+        arch_user_vm_invariant("edit withdraw walk failed");
 }
 
 static void a64_edit_removed(void *ctxp, enum user_vm_edit_kind kind,
@@ -935,50 +725,80 @@ static void a64_edit_removed(void *ctxp, enum user_vm_edit_kind kind,
     }
 }
 
+struct a64_protect_walk_ctx {
+    mm_t     *mm;
+    uint64_t *root;
+    uint64_t  prot;
+    uint32_t  logical;
+    bool      need_icache_sync;
+};
+
+static int a64_protect_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
+                               void *raw_ctx)
+{
+    struct a64_protect_walk_ctx *p = (struct a64_protect_walk_ctx *)raw_ctx;
+    if ((leaf->flags & VM_NOCACHE) != 0)
+        arch_user_vm_invariant("mprotect on IO leaf");
+
+    uint32_t hw;
+    if ((leaf->flags & VM_BACKING) != 0) {
+        hw = (p->prot == PROT_NONE) ? (VM_PROTNONE | VM_BACKING)
+                                    : (p->logical | VM_BACKING);
+    } else if ((leaf->flags & VM_SHARED_REF) != 0) {
+        if (p->prot == PROT_NONE)
+            hw = VM_PROTNONE | VM_SHARED_REF;
+        else if ((p->prot & PROT_WRITE) != 0)
+            hw = COW_LEAF_FLAGS;
+        else
+            hw = p->logical | VM_SHARED_REF;
+    } else {
+        hw = p->logical;
+    }
+
+    uint32_t old_vm = 0;
+    if (arch_vmm_update_4k(p->root, leaf->pa, va, hw, NULL, &old_vm) != 0)
+        arch_user_vm_invariant("mprotect leaf update failed");
+
+    if (!(hw & VM_NO_EXEC) && !(hw & VM_PROTNONE) &&
+        ((old_vm & VM_NO_EXEC) || (old_vm & VM_PROTNONE))) {
+        aarch64_elf_clean_code_page(
+            (const unsigned char *)Phy_To_Virt(leaf->pa));
+        p->need_icache_sync = true;
+    }
+
+    if ((leaf->flags & VM_BACKING) != 0 && (p->logical & VM_WRITE) != 0) {
+        vma_t *v = vm_area_lookup(p->mm, va);
+        uint64_t idx = 0;
+        if (v && v->vm_shared_backing &&
+            user_vm_vma_index(v, va, &idx) == 0) {
+            (void)shared_backing_confirm_page(v->vm_shared_backing, idx,
+                                              leaf->pa, true);
+        }
+    }
+    return 0;
+}
+
 static void a64_edit_protect(void *ctxp, uint64_t start, uint64_t end,
                              uint64_t new_flags)
 {
     (void)new_flags;
     struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
-    uint32_t logical = target_vm(ctx->prot);
-    bool need_icache_sync = false;
-
-    for (list_t *lp = ctx->mm->resident_list.next; lp; lp = lp->next) {
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->va < start) continue;
-        if (r->va >= end) break;
-
-        uint32_t hw = logical;
-        if (r->share == USER_VM_PAGE_SHARED && ctx->prot != PROT_NONE &&
-            (ctx->prot & PROT_WRITE))
-            hw = VM_USER_RO | VM_NO_EXEC;
-
-        uint32_t old_vm = 0;
-        if (arch_vmm_update_4k(ctx->root, r->pa, r->va, hw,
-                               NULL, &old_vm) != 0)
-            arch_user_vm_invariant("mprotect leaf update failed");
-        if (!(hw & VM_NO_EXEC) && (old_vm & VM_NO_EXEC)) {
-            aarch64_elf_clean_code_page(
-                (const unsigned char *)Phy_To_Virt(r->pa));
-            need_icache_sync = true;
-        }
-        r->logical = logical;
-        if (r->source == USER_VM_PAGE_BACKING && (logical & VM_WRITE)) {
-            vma_t *v = vm_area_lookup(ctx->mm, r->va);
-            uint64_t idx = 0;
-            if (v && v->vm_shared_backing &&
-                user_vm_vma_index(v, r->va, &idx) == 0) {
-                (void)shared_backing_confirm_page(v->vm_shared_backing, idx,
-                                                  r->pa, true);
-            }
-        }
-    }
-    if (need_icache_sync)
+    struct a64_protect_walk_ctx pctx = {
+        .mm = ctx->mm,
+        .root = ctx->root,
+        .prot = ctx->prot,
+        .logical = target_vm(ctx->prot),
+        .need_icache_sync = false,
+    };
+    if (arch_user_vm_walk(ctx->root, start, end,
+                          a64_protect_leaf_cb, &pctx) != 0)
+        arch_user_vm_invariant("mprotect walk failed");
+    if (pctx.need_icache_sync)
         aarch64_elf_sync_icache();
 }
 
 static const struct user_vm_edit_ops a64_vm_edit_ops = {
-    .check_range = a64_edit_check_range,
+    .check_range = NULL,
     .check_vma = a64_edit_check_vma,
     .advance_split_offset = a64_edit_advance_split_offset,
     .withdraw = a64_edit_withdraw,
@@ -1106,14 +926,10 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
         for (uint64_t p = 0; p < alen; p += PAGE_4K_SIZE) {
             int rc2 = user_vm_map_io_page(mm, hint + p, off + p, dev_vm);
             if (rc2 != 0) {
-                /* Rollback: the leaves mapped so far go through the
-                 * same remove path (unmap, no free). */
-                for (uint64_t q = 0; q < p; q += PAGE_4K_SIZE) {
-                    user_vm_page_t *rr = resident_lookup(mm, hint + q);
-                    if (rr)
-                        io_remove_leaf(mm, rr,
-                                       aarch64_user_vm_root_va(mm));
-                }
+                /* Rollback: unmap device leaves mapped so far (no PA free). */
+                uint64_t *root = aarch64_user_vm_root_va(mm);
+                for (uint64_t q = 0; q < p; q += PAGE_4K_SIZE)
+                    (void)arch_vmm_unmap_4k(root, hint + q, NULL, NULL);
                 kfree(dv);
                 MMAP_RETURN(rc2);
             }
@@ -1233,7 +1049,6 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     struct a64_vm_edit_ctx ectx = {
         .mm = mm,
         .root = aarch64_user_vm_root_va(mm),
-        .cursor = mm->resident_list.next,
         .prot = 0,
     };
     struct user_vm_edit edit;
@@ -1269,7 +1084,6 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
 
     list_t retired;
     list_init(&retired);
-    ectx.cursor = mm->resident_list.next;
     user_vm_edit_commit(&edit, &retired);
     vm_area_insert_sorted(mm, v);
     user_vm_retired_put(&retired);
@@ -1304,7 +1118,6 @@ int64_t user_vm_mprotect(mm_t *mm, uint64_t addr, uint64_t len,
     struct a64_vm_edit_ctx ectx = {
         .mm = mm,
         .root = aarch64_user_vm_root_va(mm),
-        .cursor = mm->resident_list.next,
         .prot = prot,
     };
     struct user_vm_edit edit;
@@ -1341,7 +1154,6 @@ int64_t user_vm_munmap(mm_t *mm, uint64_t addr, uint64_t len)
     struct a64_vm_edit_ctx ectx = {
         .mm = mm,
         .root = aarch64_user_vm_root_va(mm),
-        .cursor = mm->resident_list.next,
         .prot = 0,
     };
     struct user_vm_edit edit;
@@ -1356,7 +1168,6 @@ int64_t user_vm_munmap(mm_t *mm, uint64_t addr, uint64_t len)
 
     list_t retired;
     list_init(&retired);
-    ectx.cursor = mm->resident_list.next;
     user_vm_edit_commit(&edit, &retired);
     user_vm_retired_put(&retired);
     return 0;
@@ -1440,7 +1251,7 @@ int64_t user_vm_msync(mm_t *mm, uint64_t addr, uint64_t len, uint64_t flags)
  * yet (the fault path inserts it into the resident chain, copy
  * pre-instantiation hangs it on the rollback chain). */
 static int instantiate_absent(mm_t *mm, uint64_t va, bool write,
-                              uint32_t map_vm, user_vm_page_t **out)
+                              uint32_t map_vm)
 {
     uint64_t *root = aarch64_user_vm_root_va(mm);
     vma_t *v = vm_area_lookup(mm, va);
@@ -1459,38 +1270,24 @@ static int instantiate_absent(mm_t *mm, uint64_t va, bool write,
     if (rc != 0)
         return rc;
 
-    user_vm_page_t *rec = kmalloc(sizeof(*rec));
-    if (!rec) {
-        user_vm_cancel_page(&cand);
-        return -ENOMEM;
-    }
-    rec->va        = va;
-    rec->logical   = map_vm;
-    rec->share     = USER_VM_PAGE_PRIVATE;
-    rec->list.prev = NULL;
-    rec->list.next = NULL;
-    rec->source    = (cand.source == USER_VM_FILL_OBJECT)
-                   ? USER_VM_PAGE_BACKING
-                   : USER_VM_PAGE_ANON;
-    rec->pa        = cand.pa;
+    if (cand.source == USER_VM_FILL_OBJECT)
+        map_vm |= VM_BACKING;
 
-    if (arch_vmm_map_4k_new(root, rec->pa, va, map_vm) != 0) {
+    if (arch_vmm_map_4k_new(root, cand.pa, va, map_vm) != 0) {
         user_vm_cancel_page(&cand);
-        kfree(rec);
         return -ENOMEM;
     }
+
+    mm_rss_add(mm, PAGE_4K_SIZE);
 
     if (cand.source == USER_VM_FILL_OBJECT && (map_vm & VM_WRITE))
         shared_backing_mark_dirty(v->vm_shared_backing, cand.object_index);
 
-    /* First wiring of an executable leaf (kept for parity with the
-     * original CPU-fault fill; the current policy never grants X). */
     if (!(map_vm & VM_NO_EXEC)) {
         aarch64_elf_clean_code_page(
-            (const unsigned char *)Phy_To_Virt(rec->pa));
+            (const unsigned char *)Phy_To_Virt(cand.pa));
         aarch64_elf_sync_icache();
     }
-    *out = rec;
     return 0;
 }
 
@@ -1503,20 +1300,33 @@ void user_vm_invalidate_backing(mm_t *mm, struct shared_backing *backing,
     if (!root)
         return;
 
-    list_t *lp = mm->resident_list.next;
-    while (lp) {
-        list_t *next = lp->next;
-        user_vm_page_t *r = container_of(lp, user_vm_page_t, list);
-        if (r->source == USER_VM_PAGE_BACKING) {
-            vma_t *v = vm_area_lookup(mm, r->va);
-            if (v && v->vm_shared_backing == backing) {
-                uint64_t idx = v->vm_pgoff +
-                               ((r->va - v->vm_start) >> PAGE_4K_SHIFT);
-                if (idx >= first_dead_index)
-                    resident_remove_leaf(mm, r, root);
-            }
+    struct remove_walk_ctx rctx = {
+        .mm = mm,
+        .root = root,
+        .backing_only = true,
+    };
+
+    for (list_t *lp = mm->vma_list.next; lp != &mm->vma_list; lp = lp->next) {
+        vma_t *v = container_of(lp, vma_t, list);
+        if (v->vm_shared_backing != backing)
+            continue;
+        if (v->vm_end <= v->vm_start)
+            continue;
+
+        uint64_t vma_pages = (v->vm_end - v->vm_start) >> PAGE_4K_SHIFT;
+        uint64_t dead_start_va;
+        if (first_dead_index <= v->vm_pgoff) {
+            dead_start_va = v->vm_start;
+        } else {
+            uint64_t delta = first_dead_index - v->vm_pgoff;
+            if (delta >= vma_pages)
+                continue;
+            dead_start_va = v->vm_start + (delta << PAGE_4K_SHIFT);
         }
-        lp = next;
+
+        if (arch_user_vm_walk(root, dead_start_va, v->vm_end,
+                              remove_leaf_walk_cb, &rctx) != 0)
+            arch_user_vm_invariant("invalidate_backing walk failed");
     }
 }
 
@@ -1534,22 +1344,12 @@ int user_vm_fault_ex(mm_t *mm, uint64_t far, bool write, bool exec)
         return -EFAULT;
 
     uint64_t *root = aarch64_user_vm_root_va(mm);
-
-    /* Only a truly absent leaf may be instantiated: a present leaf
-     * means the hardware abort was not a demand fault, and a stash is
-     * PROT_NONE (the old termination path owns both). */
     struct user_vm_leaf leaf;
     if (arch_user_vm_query(root, va, &leaf) != 0 ||
         leaf.state != USER_VM_ABSENT)
         return -EFAULT;
 
-    user_vm_page_t *rec = NULL;
-    int rc = instantiate_absent(mm, va, write, map_vm, &rec);
-    if (rc != 0)
-        return rc;
-
-    aarch64_user_vm_resident_insert(mm, rec);
-    return 0;
+    return instantiate_absent(mm, va, write, map_vm);
 }
 
 int user_vm_fault(mm_t *mm, uint64_t far, bool write)
@@ -1559,40 +1359,34 @@ int user_vm_fault(mm_t *mm, uint64_t far, bool write)
 
 /* ── Copy pre-instantiation ────────────────────────────────────── */
 
-static void staged_append(list_t *head, user_vm_page_t *r)
+struct copy_new_stage {
+    struct copy_new_stage *next;
+    uint64_t               va;
+};
+
+static void copy_new_stages_free(struct copy_new_stage *head)
 {
-    r->list.prev = head->prev;
-    r->list.next = NULL;
-    if (head->prev)
-        head->prev->next = &r->list;
-    else
-        head->next = &r->list;
-    head->prev = &r->list;
+    while (head) {
+        struct copy_new_stage *next = head->next;
+        kfree(head);
+        head = next;
+    }
 }
 
-/* Undo exactly the leaves this call created: the chain holds their
- * records, so each PA is removed, verified and freed once — except
- * object pages, whose PA stays with the shared backing. */
-static void staged_rollback(uint64_t *root, list_t *head)
+static void copy_new_stages_rollback(mm_t *mm, uint64_t *root,
+                                     struct copy_new_stage *head)
 {
-    while (head->next) {
-        list_t *n = head->next;
-        user_vm_page_t *r = container_of(n, user_vm_page_t, list);
-        head->next = n->next;
-        if (head->next)
-            head->next->prev = NULL;
-        else
-            head->prev = NULL;
-
-        struct user_resident_leaf snap = aarch64_user_resident_take(root, r);
-        if (user_resident_release(&snap, NULL) < 0)
-            arch_user_vm_invariant("copy rollback release mismatch");
-        kfree(r);
+    while (head) {
+        struct copy_new_stage *next = head->next;
+        leaf_remove_and_release(mm, root, head->va);
+        kfree(head);
+        head = next;
     }
 }
 
 struct copy_cow_stage {
-    user_vm_page_t *rec;
+    uint64_t           va;
+    uint64_t           pa;
     struct user_vm_cow cow;
 };
 
@@ -1615,11 +1409,6 @@ static int user_vm_validate_copy_range(mm_t *mm, uint64_t addr, size_t len,
     uint64_t end   = page_align_up(addr + (uint64_t)len);
     uint64_t *root = aarch64_user_vm_root_va(mm);
 
-    /* Complete read-only validation.  A write range accepts a writable
-     * leaf, a legal absent page, or a shared logically-RW page whose
-     * hardware leaf is RO/NX (the COW target).  Logical RO and every
-     * non-leaf-level shape are rejected before anything is allocated
-     * or changed. */
     size_t cow_count = 0;
     for (uint64_t va = start; va < end; va += PAGE_4K_SIZE) {
         struct user_vm_leaf leaf;
@@ -1634,11 +1423,7 @@ static int user_vm_validate_copy_range(mm_t *mm, uint64_t addr, size_t len,
             }
             if (leaf_writable(leaf.flags))
                 continue;
-            if (leaf.flags != (VM_USER_RO | VM_NO_EXEC))
-                return -EFAULT;
-            user_vm_page_t *r = resident_lookup(mm, va);
-            if (!r || r->share != USER_VM_PAGE_SHARED ||
-                !(r->logical & VM_WRITE) || r->pa != leaf.pa)
+            if (leaf.flags != COW_LEAF_FLAGS)
                 return -EFAULT;
             cow_count++;
         } else if (leaf.state == USER_VM_STASHED) {
@@ -1684,15 +1469,10 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             return -ENOMEM;
     }
 
-    /* The rollback chain's NULL-terminated head exists from before
-     * the first `goto fail` below: pass 2's allocation failures must
-     * reach the fail label with an EMPTY chain, never an
-     * uninitialized one. */
-    list_t staged = { .prev = NULL, .next = NULL };
+    struct copy_new_stage *new_stages = NULL;
 
     /* Pass 2 — preallocate every multi-reference private copy and log
-     * the unique-reference upgrades.  The COW leaves and their counts
-     * are untouched until the whole range is ready to commit. */
+     * unique-reference upgrades. */
     size_t ncow = 0;
     for (uint64_t va = start; write && va < end; va += PAGE_4K_SIZE) {
         struct user_vm_leaf leaf;
@@ -1702,18 +1482,14 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
         }
         if (leaf.state != USER_VM_PRESENT || leaf_writable(leaf.flags))
             continue;
-
-        user_vm_page_t *r = resident_lookup(mm, va);
-        if (!r || r->share != USER_VM_PAGE_SHARED ||
-            !(r->logical & VM_WRITE) || r->pa != leaf.pa ||
-            leaf.flags != (VM_USER_RO | VM_NO_EXEC)) {
+        if (leaf.flags != COW_LEAF_FLAGS) {
             rc = -EFAULT;
             goto fail;
         }
 
         struct user_resident_leaf old_leaf = {
-            .va = r->va,
-            .pa = r->pa,
+            .va = va,
+            .pa = leaf.pa,
             .span = USER_RESIDENT_SPAN_4K,
             .state = USER_RESIDENT_PRESENT,
             .owner = USER_RESIDENT_COW,
@@ -1725,13 +1501,13 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             rc = crc;
             goto fail;
         }
-        cow[ncow++].rec = r;
+        cow[ncow].va = va;
+        cow[ncow].pa = leaf.pa;
+        ncow++;
     }
 
-    /* Pass 3 — create the absent pages on the rollback chain
-     * initialized before pass 2.  A map failure removes every
-     * temporary leaf and page but leaves intermediate tables for mm
-     * destroy to reclaim. */
+    /* Pass 3 — instantiate absent pages and record each newly created VA
+     * so rollback removes only leaves created in this pass. */
     for (uint64_t va = start; va < end; va += PAGE_4K_SIZE) {
         struct user_vm_leaf leaf;
         if (arch_user_vm_query(root, va, &leaf) != 0) {
@@ -1747,64 +1523,51 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             goto fail;
         }
 
-        user_vm_page_t *rec = NULL;
-        int irc = instantiate_absent(mm, va, write, map_vm, &rec);
+        struct copy_new_stage *ns = kmalloc(sizeof(*ns));
+        if (!ns) {
+            rc = -ENOMEM;
+            goto fail;
+        }
+        int irc = instantiate_absent(mm, va, write, map_vm);
         if (irc != 0) {
+            kfree(ns);
             rc = irc;
             goto fail;
         }
-        staged_append(&staged, rec);
+        ns->va = va;
+        ns->next = new_stages;
+        new_stages = ns;
     }
 
-    /* Pass 4 — commit the COW leaves and the reference accounting.  A
-     * commit-time mismatch is an invariant failure, never a repair. */
+    /* Pass 4 — commit COW leaves and reference accounting. */
     for (size_t i = 0; i < ncow; i++) {
-        user_vm_page_t *r = cow[i].rec;
-
         if (cow[i].cow.new_pa) {
-            if (arch_user_vm_replace_cow(root, r->va, cow[i].cow.old.pa,
+            if (arch_user_vm_replace_cow(root, cow[i].va, cow[i].cow.old.pa,
                                          cow[i].cow.new_pa) != 0)
                 arch_user_vm_invariant("copy replace mismatch");
-            uint64_t new_pa = cow[i].cow.new_pa;
             if (user_vm_cow_finish(&cow[i].cow) < 0)
                 arch_user_vm_invariant("copy replace release mismatch");
-            r->pa = new_pa;
-            r->share = USER_VM_PAGE_PRIVATE;
         } else {
             uint64_t old_pa = 0;
             uint32_t old_vm = 0;
-            if (arch_vmm_update_4k(root, r->pa, r->va,
+            if (arch_vmm_update_4k(root, cow[i].pa, cow[i].va,
                                    VM_USER_RW | VM_NO_EXEC,
                                    &old_pa, &old_vm) != 0 ||
-                old_pa != r->pa ||
-                old_vm != (VM_USER_RO | VM_NO_EXEC))
+                old_pa != cow[i].pa || old_vm != COW_LEAF_FLAGS)
                 arch_user_vm_invariant("copy upgrade mismatch");
             if (user_vm_cow_finish(&cow[i].cow) < 0)
                 arch_user_vm_invariant("copy unique release mismatch");
-            r->share = USER_VM_PAGE_PRIVATE;
         }
     }
 
-    /* Success: attach the staged records to the mm chain. */
-    while (staged.next) {
-        list_t *n = staged.next;
-        user_vm_page_t *r = container_of(n, user_vm_page_t, list);
-        staged.next = n->next;
-        if (staged.next)
-            staged.next->prev = NULL;
-        else
-            staged.prev = NULL;
-        aarch64_user_vm_resident_insert(mm, r);
-    }
+    copy_new_stages_free(new_stages);
     kfree(cow);
     return 0;
 
 fail:
-    /* Free only this call's preallocated copies and temporary leaves;
-     * the original COW leaves and counts are exactly as they were. */
     for (size_t i = 0; i < ncow; i++)
         user_vm_cow_cancel(&cow[i].cow);
-    staged_rollback(root, &staged);
+    copy_new_stages_rollback(mm, root, new_stages);
     kfree(cow);
     return rc;
 }
