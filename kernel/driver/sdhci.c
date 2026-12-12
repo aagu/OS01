@@ -53,6 +53,15 @@ static inline void sdhci_delay_us(struct sdhci_host *h, uint32_t us)
         h->ops->udelay(h->io_ctx, us);
 }
 
+static inline void sdhci_wait_step(struct sdhci_host *h, uint32_t iters)
+{
+    if (iters >= 4u && h->ops->yield) {
+        h->ops->yield(h->io_ctx);
+        return;
+    }
+    sdhci_delay_us(h, SDHCI_POLL_STEP_US);
+}
+
 static inline uint64_t sdhci_now(struct sdhci_host *h)
 {
     return h->ops->now_ms ? h->ops->now_ms(h->io_ctx) : 0u;
@@ -283,6 +292,8 @@ int sdhci_init(struct sdhci_host *host)
     sdhci_w8(host, SDHCI_HOST_CONTROL, ctrl);
 
     host->high_speed = false;
+    host->cmd_reset_pending = true;
+    host->cmd_reset_always = false;
     host->initialized = true;
     return 0;
 }
@@ -292,6 +303,7 @@ static int sdhci_recover_error(struct sdhci_host *host)
     (void)sdhci_reset(host, SDHCI_RESET_CMD);
     (void)sdhci_reset(host, SDHCI_RESET_DATA);
     sdhci_w32(host, SDHCI_INT_STATUS, 0xFFFFFFFFu);
+    host->cmd_reset_pending = true;
     return 0;
 }
 
@@ -309,7 +321,7 @@ static int sdhci_wait_inhibit_clear(struct sdhci_host *host, uint32_t mask)
     while ((sdhci_r32(host, SDHCI_PRESENT_STATE) & mask) != 0u) {
         if (sdhci_timed_out(host, start, SDHCI_INHIBIT_TIMEOUT_MS, &iters))
             return -ETIMEDOUT;
-        sdhci_delay_us(host, SDHCI_POLL_STEP_US);
+        sdhci_wait_step(host, iters);
     }
     return 0;
 }
@@ -549,7 +561,7 @@ static int sdhci_adma2_wait_complete(struct sdhci_host *host,
         }
         if (sdhci_timed_out(host, start, SDHCI_DATA_TIMEOUT_MS, &iters))
             return -ETIMEDOUT;
-        sdhci_delay_us(host, SDHCI_POLL_STEP_US);
+        sdhci_wait_step(host, iters);
     }
 
     if ((data->flags & SDHCI_DATA_READ) != 0u) {
@@ -598,9 +610,19 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
         return rc;
     }
 
-    /* Clear any residual CMD state (required on sdhci-msm-v5) and pending IRQs */
-    if ((host->quirks & SDHCI_QUIRK_RESET_CMD_BEFORE_SEND) != 0u)
-        (void)sdhci_reset(host, SDHCI_RESET_CMD);
+    /* Clear residual CMD state when needed (deferred after init/error on
+     * sdhci-msm-v5, with self-healing fallback if a skipped reset fails). */
+    bool did_cmd_reset = false;
+    if ((host->quirks & SDHCI_QUIRK_RESET_CMD_BEFORE_SEND) != 0u) {
+        bool need_reset = host->cmd_reset_always || host->cmd_reset_pending ||
+                          ((sdhci_r32(host, SDHCI_INT_STATUS) & SDHCI_INT_ALL_ERR_MASK) != 0u) ||
+                          ((sdhci_r32(host, SDHCI_PRESENT_STATE) & SDHCI_CMD_INHIBIT) != 0u);
+        if (need_reset) {
+            (void)sdhci_reset(host, SDHCI_RESET_CMD);
+            host->cmd_reset_pending = false;
+            did_cmd_reset = true;
+        }
+    }
     sdhci_w32(host, SDHCI_INT_STATUS, 0xFFFFFFFFu);
 
     uint16_t xfer_mode = 0u;
@@ -673,6 +695,12 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
                          (unsigned)cmd->opcode);
                 return sdhci_send_cmd(host, cmd, data);
             }
+            if ((host->quirks & SDHCI_QUIRK_RESET_CMD_BEFORE_SEND) != 0u &&
+                !did_cmd_reset && !host->cmd_reset_always &&
+                (st & SDHCI_INT_CMD_ERR_MASK) != 0u) {
+                host->cmd_reset_always = true;
+                return sdhci_send_cmd(host, cmd, data);
+            }
             return rc;
         }
         if ((st & SDHCI_INT_RESPONSE) != 0u) {
@@ -681,6 +709,11 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
         }
         if (sdhci_timed_out(host, start, SDHCI_CMD_TIMEOUT_MS, &iters)) {
             sdhci_recover_error(host);
+            if ((host->quirks & SDHCI_QUIRK_RESET_CMD_BEFORE_SEND) != 0u &&
+                !did_cmd_reset && !host->cmd_reset_always) {
+                host->cmd_reset_always = true;
+                return sdhci_send_cmd(host, cmd, data);
+            }
             return -ETIMEDOUT;
         }
         sdhci_delay_us(host, SDHCI_POLL_STEP_US);
@@ -718,7 +751,7 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
                 sdhci_recover_error(host);
                 return -ETIMEDOUT;
             }
-            sdhci_delay_us(host, SDHCI_POLL_STEP_US);
+            sdhci_wait_step(host, iters);
         }
 
         start = sdhci_now(host);
@@ -728,7 +761,7 @@ int sdhci_send_cmd(struct sdhci_host *host, struct sdhci_cmd *cmd,
                 sdhci_recover_error(host);
                 return -ETIMEDOUT;
             }
-            sdhci_delay_us(host, SDHCI_POLL_STEP_US);
+            sdhci_wait_step(host, iters);
         }
     }
 

@@ -542,6 +542,153 @@ static void test_adma2_12byte_descriptors_and_error_fallback(void)
     assert_eq(env.free_count, 17u);
 }
 
+struct quirk_yield_env {
+    uint32_t regs[0x100 / 4];
+    uint32_t reset_cmd_count;
+    uint32_t yield_count;
+    uint32_t dat0_low_polls;
+    bool inject_cmd_err_once;
+    uint64_t now;
+};
+
+static uint32_t qy_r32(void *ctx, uint32_t off)
+{
+    struct quirk_yield_env *e = ctx;
+    if (off == SDHCI_PRESENT_STATE) {
+        if (e->dat0_low_polls > 0u) {
+            e->dat0_low_polls--;
+            return SDHCI_CARD_PRESENT;
+        }
+        return SDHCI_CARD_PRESENT | SDHCI_DAT0_LINE_LEVEL;
+    }
+    return e->regs[off / 4u];
+}
+
+static uint16_t qy_r16(void *ctx, uint32_t off)
+{
+    uint32_t v = qy_r32(ctx, off & ~3u);
+    return (uint16_t)((v >> ((off & 2u) * 8u)) & 0xFFFFu);
+}
+
+static uint8_t qy_r8(void *ctx, uint32_t off)
+{
+    uint32_t v = qy_r32(ctx, off & ~3u);
+    return (uint8_t)((v >> ((off & 3u) * 8u)) & 0xFFu);
+}
+
+static void qy_w32(void *ctx, uint32_t off, uint32_t val)
+{
+    struct quirk_yield_env *e = ctx;
+    if (off == SDHCI_INT_STATUS) {
+        e->regs[off / 4u] &= ~val;
+        return;
+    }
+    e->regs[off / 4u] = val;
+}
+
+static void qy_w16(void *ctx, uint32_t off, uint16_t val)
+{
+    struct quirk_yield_env *e = ctx;
+    uint32_t shift = (off & 2u) * 8u;
+    e->regs[off / 4u] = (e->regs[off / 4u] & ~(0xFFFFu << shift)) | ((uint32_t)val << shift);
+    if (off == SDHCI_COMMAND) {
+        if (e->inject_cmd_err_once) {
+            e->inject_cmd_err_once = false;
+            e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_ERROR | SDHCI_INT_TIMEOUT;
+        } else {
+            e->regs[SDHCI_INT_STATUS / 4u] |= SDHCI_INT_RESPONSE | SDHCI_INT_DATA_END;
+        }
+    }
+}
+
+static void qy_w8(void *ctx, uint32_t off, uint8_t val)
+{
+    struct quirk_yield_env *e = ctx;
+    if (off == SDHCI_SOFTWARE_RESET) {
+        if ((val & SDHCI_RESET_CMD) != 0u)
+            e->reset_cmd_count++;
+        return;
+    }
+    uint32_t shift = (off & 3u) * 8u;
+    e->regs[off / 4u] = (e->regs[off / 4u] & ~(0xFFu << shift)) | ((uint32_t)val << shift);
+}
+
+static void qy_udelay(void *ctx, uint32_t us)
+{
+    struct quirk_yield_env *e = ctx;
+    e->now += (us >= 1000u) ? (us / 1000u) : 1u;
+}
+
+static uint64_t qy_now_ms(void *ctx)
+{
+    struct quirk_yield_env *e = ctx;
+    return e->now;
+}
+
+static void qy_yield(void *ctx)
+{
+    struct quirk_yield_env *e = ctx;
+    e->yield_count++;
+}
+
+static const struct sdhci_host_ops qy_ops = {
+    .read8  = qy_r8,
+    .read16 = qy_r16,
+    .read32 = qy_r32,
+    .write8  = qy_w8,
+    .write16 = qy_w16,
+    .write32 = qy_w32,
+    .udelay = qy_udelay,
+    .now_ms = qy_now_ms,
+    .yield  = qy_yield,
+};
+
+static void test_high_speed_cmd_reset_quirk_and_yield(void)
+{
+    struct quirk_yield_env env;
+    memset(&env, 0, sizeof(env));
+    env.regs[SDHCI_CAPABILITIES / 4u] = (200u << SDHCI_CAP_BASE_CLK_SHIFT) | SDHCI_CAP_HIGHSPEED;
+
+    struct sdhci_host host;
+    memset(&host, 0, sizeof(host));
+    host.ops = &qy_ops;
+    host.io_ctx = &env;
+    host.quirks = SDHCI_QUIRK_RESET_CMD_BEFORE_SEND;
+
+    assert_eq(sdhci_init(&host), 0);
+    assert_true(!host.high_speed);
+    assert_eq(sdhci_set_high_speed(&host, true), 0);
+    assert_true(host.high_speed);
+    assert_true((qy_r8(&env, SDHCI_HOST_CONTROL) & SDHCI_CTRL_HISPD) != 0u);
+    assert_eq(sdhci_set_high_speed(&host, false), 0);
+    assert_true(!host.high_speed);
+    assert_true((qy_r8(&env, SDHCI_HOST_CONTROL) & SDHCI_CTRL_HISPD) == 0u);
+
+    /* First command after init performs deferred RESET_CMD */
+    struct sdhci_cmd cmd = { .opcode = 13u, .arg = 0u, .flags = SDHCI_CMD_FLAG_RESP_R1 };
+    assert_eq(sdhci_send_cmd(&host, &cmd, NULL), 0);
+    assert_eq(env.reset_cmd_count, 1u);
+
+    /* Subsequent healthy commands skip RESET_CMD */
+    assert_eq(sdhci_send_cmd(&host, &cmd, NULL), 0);
+    assert_eq(sdhci_send_cmd(&host, &cmd, NULL), 0);
+    assert_eq(env.reset_cmd_count, 1u);
+
+    /* Long R1b DAT0 busy wait triggers cooperative yield */
+    env.dat0_low_polls = 10u;
+    struct sdhci_cmd r1b = { .opcode = 12u, .arg = 0u, .flags = SDHCI_CMD_FLAG_RESP_R1B };
+    assert_eq(sdhci_send_cmd(&host, &r1b, NULL), 0);
+    assert_true(env.yield_count > 0u);
+
+    /* Inject CMD timeout on a skipped-reset command: must self-heal, latch
+     * cmd_reset_always, retry once with RESET_CMD, and succeed. */
+    env.inject_cmd_err_once = true;
+    uint32_t before_resets = env.reset_cmd_count;
+    assert_eq(sdhci_send_cmd(&host, &cmd, NULL), 0);
+    assert_true(host.cmd_reset_always);
+    assert_true(env.reset_cmd_count > before_resets);
+}
+
 int main(void)
 {
     test_clock_and_caps_zero_fail_closed();
@@ -549,5 +696,6 @@ int main(void)
     test_r1b_busy_wait_and_error_recovery();
     test_unaligned_pio_read_write();
     test_adma2_12byte_descriptors_and_error_fallback();
+    test_high_speed_cmd_reset_quirk_and_yield();
     printf("passed=%d failed=%d\n", __test_stats.passed, __test_stats.failed); return __test_stats.failed ? 1 : 0;
 }

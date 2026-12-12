@@ -214,6 +214,8 @@ struct sdhci_host_ops {
     void (*write32)(void *ctx, uint32_t off, uint32_t val);
     void (*udelay)(void *ctx, uint32_t us);
     uint64_t (*now_ms)(void *ctx);
+    /* Optional cooperative scheduler yield for long I/O waits */
+    void (*yield)(void *ctx);
     /* Optional Phase 2 DMA page allocator callbacks */
     int (*alloc_dma_page)(void *ctx, void **virt_out, uint64_t *phys_out);
     void (*free_dma_page)(void *ctx, void *virt, uint64_t phys);
@@ -233,6 +235,8 @@ struct sdhci_host {
     bool initialized;
     bool takeover_1v8;
     bool high_speed;
+    bool cmd_reset_pending;
+    bool cmd_reset_always;
     bool use_adma2;
     uint32_t adma_fallback_count;
     void *adma_desc_virt;

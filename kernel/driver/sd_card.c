@@ -51,7 +51,9 @@
 #define SD_R1_ERROR_MASK          0xFDF98008u
 
 #define SD_ACMD41_RETRIES         200u
-#define SD_STATUS_RETRIES         500u
+#define SD_STATUS_TIMEOUT_MS      2500u
+#define SD_STATUS_MAX_ITERS       50000u
+#define SD_STATUS_POLL_STEP_US    50u
 
 struct sd_card_dev {
     struct sdhci_host *host;
@@ -99,7 +101,10 @@ static int sd_send_app_cmd(struct sdhci_host *host, uint16_t rca,
 static int sd_wait_card_ready(struct sd_card_dev *dev)
 {
     struct sdhci_cmd cmd;
-    for (uint32_t i = 0; i < SD_STATUS_RETRIES; i++) {
+    uint64_t start_ms = dev->host->ops->now_ms
+                            ? dev->host->ops->now_ms(dev->host->io_ctx)
+                            : 0u;
+    for (uint32_t i = 0; i < SD_STATUS_MAX_ITERS; i++) {
         memset(&cmd, 0, sizeof(cmd));
         cmd.opcode = SD_CMD_SEND_STATUS;
         cmd.arg = ((uint32_t)dev->rca) << 16;
@@ -114,8 +119,16 @@ static int sd_wait_card_ready(struct sd_card_dev *dev)
         if ((st & SD_R1_READY_FOR_DATA) != 0u && state == SD_R1_STATE_TRAN)
             return 0;
 
+        if (dev->host->ops->now_ms) {
+            uint64_t now = dev->host->ops->now_ms(dev->host->io_ctx);
+            if (now >= start_ms && (now - start_ms) >= (uint64_t)SD_STATUS_TIMEOUT_MS)
+                return -ETIMEDOUT;
+        }
+
+        if (dev->host->ops->yield)
+            dev->host->ops->yield(dev->host->io_ctx);
         if (dev->host->ops->udelay)
-            dev->host->ops->udelay(dev->host->io_ctx, 1000u);
+            dev->host->ops->udelay(dev->host->io_ctx, SD_STATUS_POLL_STEP_US);
     }
     return -ETIMEDOUT;
 }

@@ -18,7 +18,9 @@
 
 #if defined(__aarch64__) && !defined(OS01_HOST_TEST)
 #include <arch/aarch64/reg.h>
+#include <fs/vfs.h>
 #include <memory/pmm.h>
+#include <sched/task.h>
 #endif
 
 #define Q8B_SDHCI_PWRCTL_TIMEOUT_MS   20u
@@ -211,6 +213,17 @@ static int q8b_sdhci_smmu_mmio_read32(void *ctx, uint32_t offset, uint32_t *out)
     return 0;
 }
 
+static void q8b_sdhci_yield(void *ctx)
+{
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+    if (vfs_sched_ready()) {
+        kthread_yield();
+        return;
+    }
+#endif
+    q8b_sdhci_udelay(ctx, Q8B_SDHCI_POLL_STEP_US);
+}
+
 static const struct sdhci_host_ops s_q8b_sdhci_mmio_ops = {
     .read8  = q8b_sdhci_mmio_read8,
     .read16 = q8b_sdhci_mmio_read16,
@@ -220,6 +233,7 @@ static const struct sdhci_host_ops s_q8b_sdhci_mmio_ops = {
     .write32 = q8b_sdhci_mmio_write32,
     .udelay = q8b_sdhci_udelay,
     .now_ms = q8b_sdhci_now_ms,
+    .yield  = q8b_sdhci_yield,
     .alloc_dma_page = q8b_sdhci_alloc_dma_page,
     .free_dma_page  = q8b_sdhci_free_dma_page,
 };
