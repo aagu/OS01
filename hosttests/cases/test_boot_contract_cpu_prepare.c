@@ -414,6 +414,45 @@ static void test_cpu_prepare_result_corner_cases(void)
     cpumask_free(&mask);
 }
 
+/* Test 7b: subsys_cpu_prepare_result safe if num_cpus changes after prepare */
+static void test_cpu_prepare_result_decoupled_from_num_cpus_change(void)
+{
+    /* Grow: prepared at 4 CPUs (1 word), queried after num_cpus grows to 65 (2 words) */
+    test_reset_all();
+    num_cpus = 4;
+    assert_eq(0, register_subsys_cpu_prepare("prep_grow", fail_optional_targets,
+                                             SUBSYS_FLAG_OPTIONAL));
+    subsys_prepare_cpus();
+
+    num_cpus = 65;
+    cpumask_t out_wide = {0};
+    assert_eq(0, cpumask_alloc(&out_wide));
+    cpumask_set_all(&out_wide);
+    assert_eq(-EIO, subsys_cpu_prepare_result("prep_grow", &out_wide));
+    assert_true(cpumask_test(1, &out_wide));
+    assert_true(cpumask_test(2, &out_wide));
+    assert_false(cpumask_test(0, &out_wide));
+    assert_false(cpumask_test(64, &out_wide));
+    cpumask_free(&out_wide);
+
+    /* Shrink: prepared at 65 CPUs (2 words), queried after num_cpus shrinks to 4 (1 word) */
+    test_reset_all();
+    num_cpus = 65;
+    assert_eq(0, register_subsys_cpu_prepare("prep_shrink", fail_optional_targets,
+                                             SUBSYS_FLAG_OPTIONAL));
+    subsys_prepare_cpus();
+
+    num_cpus = 4;
+    cpumask_t out_narrow = {0};
+    assert_eq(0, cpumask_alloc(&out_narrow));
+    cpumask_set_all(&out_narrow);
+    assert_eq(-EIO, subsys_cpu_prepare_result("prep_shrink", &out_narrow));
+    assert_true(cpumask_test(1, &out_narrow));
+    assert_true(cpumask_test(2, &out_narrow));
+    assert_false(cpumask_test(0, &out_narrow));
+    cpumask_free(&out_narrow);
+}
+
 /* Test 8: Source/Symbol contract check (Step 2) */
 static FILE *open_kernel_file(const char *relpath)
 {
@@ -463,6 +502,7 @@ int main(void)
     test_cpu_prepare_capacity_and_seal();
     test_cpu_prepare_namespace_and_status();
     test_cpu_prepare_result_corner_cases();
+    test_cpu_prepare_result_decoupled_from_num_cpus_change();
 
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;

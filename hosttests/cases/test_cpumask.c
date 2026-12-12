@@ -209,6 +209,77 @@ static void test_mock_set_num_cpus_rejects_above_capacity(void)
     assert_eq(0, (long)num_cpus);
 }
 
+static void test_cpumask_alloc_n_capacity_contract(void)
+{
+    /* Case 1: mask allocated smaller (8 CPUs) than global num_cpus (65) */
+    reset_env(65);
+    cpumask_t small = {0};
+    cpumask_t wide = {0};
+    assert_eq(0, cpumask_alloc_n(&small, 8));
+    assert_eq(0, cpumask_alloc(&wide));
+    assert_eq(8, (long)cpumask_capacity(&small));
+    assert_eq(65, (long)cpumask_capacity(&wide));
+
+    /* Out-of-capacity bits on small mask must be ignored (no OOB access) */
+    cpumask_set(64, &small);
+    assert_false(cpumask_test(64, &small));
+    assert_true(cpumask_empty(&small));
+
+    /* set_all / for_each_cpu only touch [0, 8) */
+    cpumask_set_all(&small);
+    uint32_t cpu, count = 0;
+    for_each_cpu(cpu, &small) {
+        assert_true(cpu < 8u);
+        count++;
+    }
+    assert_eq(8, (long)count);
+
+    /* Copy small(8) -> wide(65) zeroes bits above 8 */
+    cpumask_set_all(&wide);
+    cpumask_copy(&wide, &small);
+    assert_true(cpumask_test(7, &wide));
+    assert_false(cpumask_test(8, &wide));
+    assert_false(cpumask_test(64, &wide));
+    assert_true(cpumask_equal(&small, &wide));
+    assert_true(cpumask_equal(&wide, &small));
+
+    /* Setting bit 64 in wide breaks equality with small(8) */
+    cpumask_set(64, &wide);
+    assert_false(cpumask_equal(&small, &wide));
+    assert_false(cpumask_equal(&wide, &small));
+
+    /* Copy wide(65) -> small(8) truncates cleanly without OOB write */
+    cpumask_zero(&small);
+    cpumask_copy(&small, &wide);
+    assert_true(cpumask_test(7, &small));
+    assert_false(cpumask_test(64, &small));
+
+    cpumask_free(&small);
+    cpumask_free(&wide);
+    assert_eq(0, (long)small.capacity);
+
+    /* Case 2: mask allocated larger (128 CPUs) than global num_cpus (4) */
+    reset_env(4);
+    cpumask_t big = {0};
+    assert_eq(0, cpumask_alloc_n(&big, 128));
+    assert_eq(128, (long)cpumask_capacity(&big));
+    cpumask_set(127, &big);
+    assert_true(cpumask_test(127, &big));
+    assert_false(cpumask_empty(&big));
+    assert_eq(127, (long)cpumask_first(&big));
+
+    count = 0;
+    uint32_t seen = 0;
+    for_each_cpu(cpu, &big) {
+        seen = cpu;
+        count++;
+    }
+    assert_eq(1, (long)count);
+    assert_eq(127, (long)seen);
+
+    cpumask_free(&big);
+}
+
 int main(void)
 {
     TEST_SUITE("cpumask test_cpumask");
@@ -218,6 +289,7 @@ int main(void)
     test_cpumask_iteration_first_next_for_each();
     test_cpumask_boundary_and_oom();
     test_mock_set_num_cpus_rejects_above_capacity();
+    test_cpumask_alloc_n_capacity_contract();
 
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;

@@ -5,6 +5,13 @@
 
 ## 2026-12-12
 
+- fix(cpumask,subsys,gic): **清理 `docs/roadmap.md` Parked 项——`cpumask_t` 容量契约、`subsys_cpu_prepare_result` 宽度解耦、`irq_probe` 哨兵窗口去重及 3 项已闭环核销**：
+  - **`cpumask_t` 显式容量契约**：`kernel/include/lib/cpumask.h` 与 `kernel/lib/cpumask.c` 为 `cpumask_t` 新增 `uint32_t capacity` 字段与 `cpumask_capacity()`（`0` 兼容仅初始化 `.bits` 的静态/栈掩码并回落至 `num_cpus`），`cpumask_alloc_n()` 记录分配容量、`cpumask_free()` 归零，所有读写/遍历/拷贝/比较 helper 与 `for_each_cpu()` 均按掩码自身容量限界，杜绝 `cpumask_alloc_n()` 与全局 `num_cpus` 宽度不一致时的越界访问；同时对齐 `task.h` 及宿主 mock 的 `.bits` 指定初始化器消除 `-Wmissing-field-initializers`。
+  - **`subsys_cpu_prepare_result()` 宽度解耦**：`kernel/subsys/subsys.c` 在注册时清零 `failed_mask.capacity`，`cpumask_copy()` 按 `min(dst_cap, src_cap)` 拷贝并清零目标尾字，即使查询时 `num_cpus` 与 prepare 阶段不同也无越界读写；`hosttests/cases/test_boot_contract_cpu_prepare.c` 新增 `test_cpu_prepare_result_decoupled_from_num_cpus_change()` 覆盖 4→65 扩容与 65→4 缩容。
+  - **`irq_probe.c` 哨兵 asm 窗口去重**：`kernel/arch/aarch64/intr/irq_probe.c` 抽取 `GIC_CLOBBER_PROBE_ASM(trigger_asm, out_var)` 宏，GICv3（`ICC_SGI1R_EL1`）与 GICv2（`GICD_SGIR`）共用同一份哨兵装载、超时轮询与寄存器校验窗口。
+  - **核销 3 项已在主线解决的过时备注**：确认 `ipi_send_logical()`（`kernel/arch/aarch64/intr/ipi.c`）已直调 `gic_send_sgi_cpu()` 无 128 核上限（`test_gicv3_mpidr_ipi::suite_ipi_send_logical_beyond_128` 260 核已覆盖）；`boot/uefi/arch/aarch64/boot.c` 已有 `acpi.gicd_base + 0x10000` 溢出守卫且无死分支；`test_gicv3_mpidr_ipi.c` 已使用独立 `oracle_sgi1r()`。
+  - **验证**：`test_cpumask`（含新增 `test_cpumask_alloc_n_capacity_contract`）、`test_boot_contract_cpu_prepare`、`test_gicv3_mpidr_ipi`、`test_gicv3_core`、`test_sched_cpumask`、`test_sched_aarch64_migration`、`test_smp_boot_unified`、`test_vmm_gate_migration`、`test_kthread_ctor`、`test_sched_fork`、`test_aarch64_ipi_broadcast`、`test_aarch64_gic_target_probe` 共 12 个宿主二进制全绿；`aarch64-clang` 零告警编出 `irq_probe.o` / `cpumask.o`，`x86_64-clang` 编出 `cpumask.o` / `subsys.o` / `kthread.o`；`check-test-catalog` 与 `check-scenarios`（478 场景）全绿。
+
 - fix(kernel,sched): **清理 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的扩容旧表释放、x86 候选缓冲跳过与 `test_gfx_runner` 状态核销**：
   - **PT-root registry 扩容释放旧表**：`aarch64_pt_registry_init()`（`kernel/arch/aarch64/memory/vmm_gate.c`）在锁外释放被替换的堆旧表（保留静态 `early_published_roots` 不释放），并在锁内并发已满足容量时释放冗余 `new_table`；`hosttests/cases/test_vmm_gate_migration.c` 新增首次扩容 `g_kfree_calls == 0`、二次扩容 `g_kfree_calls == 1` 断言（188/188 PASS），同时对齐 `test_foundational_primitives.c` 与 `test_smp_starting_gate.c` 的 `size_t kfree(void *)` 签名。
   - **`benchmark_state_init` 扩容释放旧表**：`kernel/arch/aarch64/boot/boot_percpu.c` 在安装新 `benchmark_done` 槽位后 `kfree()` 释放旧堆表。

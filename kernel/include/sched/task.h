@@ -313,7 +313,7 @@ extern uint64_t sched_bsp_early_cpumask_word;
     .ctty_type = CTTY_NONE,           \
     .ctty = NULL,                     \
     .comm = "idle",                   /* monitor spec §5.1: kernel threads are named */ \
-    .allowed_cpus = { &sched_bsp_early_cpumask_word }, /* BSP idle stays on cpu 0 forever */ \
+    .allowed_cpus = { .bits = &sched_bsp_early_cpumask_word }, /* BSP idle stays on cpu 0 forever */ \
     .nofile_soft = OS01_NOFILE_CAPACITY, \
     .nofile_hard = OS01_NOFILE_CAPACITY, \
     .nofile_lock = { .lock = 1L }, \

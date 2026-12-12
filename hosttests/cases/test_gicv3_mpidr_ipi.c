@@ -200,6 +200,7 @@ static void mask_set(cpumask_t *m, uint64_t words[2], uint32_t cpu)
 {
     memset(words, 0, 2u * sizeof(uint64_t));
     m->bits = words;
+    m->capacity = 0u;
     cpumask_set(cpu, m);
 }
 

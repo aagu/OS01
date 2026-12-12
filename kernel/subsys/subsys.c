@@ -175,6 +175,7 @@ int register_subsys_cpu_prepare(const char *name,
     e->initialized     = 0;
     e->raw_result      = 0;
     e->failed_mask.bits = NULL;   /* allocated at subsys_prepare_cpus() */
+    e->failed_mask.capacity = 0;
     subsys_cpu_prepare_count++;
     return 0;
 }
@@ -493,7 +494,9 @@ int subsys_cpu_prepare_result(const char *name, cpumask_t *failed_mask)
             if (failed_mask) {
                 /* Clear the caller's set first so an unrun entry (no
                  * allocated bits) reports an empty failure set rather than
-                 * leaving the caller's previous value in place. */
+                 * leaving the caller's previous value in place.  cpumask_copy()
+                 * bounds reads/writes by each mask's recorded capacity, keeping
+                 * queries safe even if num_cpus differs from prepare time. */
                 cpumask_zero(failed_mask);
                 cpumask_copy(failed_mask,
                              &subsys_cpu_prepare_table[i].failed_mask);

@@ -52,7 +52,7 @@ static void setup_env(uint32_t ncpus)
 static void test_task_struct_size_and_bsp_early_mask(void)
 {
     assert_eq((long)sizeof(cpumask_t), (long)sizeof(((task_t *)0)->allowed_cpus));
-    assert_eq((long)sizeof(uint64_t *), (long)sizeof(((task_t *)0)->allowed_cpus));
+    assert_true(sizeof(((task_t *)0)->allowed_cpus) <= 16u);
 
     setup_env(1);
     assert_true(init_task_union.task.allowed_cpus.bits != NULL);
@@ -64,6 +64,7 @@ static void test_task_struct_size_and_bsp_early_mask(void)
 
     assert_true(init_task_union.task.allowed_cpus.bits != NULL);
     assert_true(init_task_union.task.allowed_cpus.bits != early_ptr);
+    assert_eq(65, (long)cpumask_capacity(&init_task_union.task.allowed_cpus));
     assert_true(cpumask_test(0, &init_task_union.task.allowed_cpus));
     assert_false(cpumask_test(64, &init_task_union.task.allowed_cpus));
 
@@ -164,5 +165,5 @@ int main(void)
     test_smp_boot_status_has_cpumask_online_mask();
 
     TEST_RESULTS();
-    return 0;
+    return __test_stats.failed ? 1 : 0;
 }

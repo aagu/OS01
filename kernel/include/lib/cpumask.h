@@ -9,7 +9,19 @@ extern uint32_t num_cpus;
 
 typedef struct cpumask {
     uint64_t *bits;
+    /* Allocated CPU capacity set by cpumask_alloc_n()/cpumask_alloc().
+     * 0 preserves compatibility with static/stack-backed masks initialized
+     * with only `.bits`, which fall back to global `num_cpus`. */
+    uint32_t capacity;
 } cpumask_t;
+
+static inline uint32_t cpumask_capacity(const cpumask_t *m)
+{
+    if (!m) {
+        return 0U;
+    }
+    return (m->capacity != 0U) ? m->capacity : num_cpus;
+}
 
 size_t cpumask_word_count_n(uint32_t ncpus);
 size_t cpumask_word_count(void);
@@ -32,7 +44,7 @@ uint32_t cpumask_next(uint32_t cpu, const cpumask_t *m);
 bool cpumask_empty(const cpumask_t *m);
 
 #define for_each_cpu(cpu, mask)                                             \
-    for ((cpu) = cpumask_first((mask)); (cpu) < num_cpus;                   \
+    for ((cpu) = cpumask_first((mask)); (cpu) < cpumask_capacity((mask));   \
          (cpu) = cpumask_next((cpu), (mask)))
 
 #endif /* _KERNEL_LIB_CPUMASK_H */

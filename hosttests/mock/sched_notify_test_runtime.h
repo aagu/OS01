@@ -270,7 +270,7 @@ extern uint64_t sched_bsp_early_cpumask_word;
     .ctty_type = CTTY_NONE,           \
     .ctty = NULL,                     \
     .comm = "idle",                   \
-    .allowed_cpus = { &sched_bsp_early_cpumask_word }, \
+    .allowed_cpus = { .bits = &sched_bsp_early_cpumask_word }, \
 }
 
 /* ── Mock percpu ────────────────────────────────────────────────

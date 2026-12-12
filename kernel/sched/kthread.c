@@ -748,6 +748,7 @@ void sched_free_reaped_task(task_t *child)
         cpumask_free(&child->allowed_cpus);
     } else {
         child->allowed_cpus.bits = NULL;
+        child->allowed_cpus.capacity = 0;
     }
     if (child->thread)
         kthread_observe_free(child->thread, 2);
