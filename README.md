@@ -29,7 +29,7 @@ make clean     # MANDATORY after struct changes (no header deps!)
 
 - clang, llvm, lld, make, dosfstools, mtools, qemu-system-x86_64
 - OVMF.fd (UEFI firmware for QEMU)
-- Busybox submodule: `git submodule update --init`
+- Submodules: `git submodule update --init --recommend-shallow --jobs 4` (all submodules set `shallow = true` in `.gitmodules` to avoid cloning full upstream history)
 
 ## Documentation
 
