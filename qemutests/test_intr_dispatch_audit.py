@@ -282,7 +282,7 @@ ffff8000001049c1: 0f 20 d0             	movq	%cr2, %rax
 ffff8000001049c4: 52                   	pushq	%rdx
 ffff8000001049c5: 48 c7 c2 00 80 ff ff 	movq	$-0x8000, %rdx          # imm = 0x8000
 ffff8000001049cc: 48 21 e2             	andq	%rsp, %rdx
-ffff8000001049cf: 48 89 82 48 06 00 00 	movq	%rax, 0x648(%rdx)
+ffff8000001049cf: 48 89 82 50 06 00 00 	movq	%rax, 0x650(%rdx)
 ffff8000001049d6: 5a                   	popq	%rdx
 ffff8000001049d7: 48 8d 05 42 87 04 00 	leaq	0x48742(%rip), %rax     # 0xffff80000014d120 <do_page_fault>
 ffff8000001049de: 48 87 04 24          	xchgq	%rax, (%rsp)

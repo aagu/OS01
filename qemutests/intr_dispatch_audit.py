@@ -982,13 +982,13 @@ def _audit_x86_installed(symtab, blocks, repo, errors, notes):
                 # be overwritten by the other task's fault).
                 # do_page_fault compares against this snapshot — the
                 # CR2RACE canary; the interrupt gate makes
-                # delivery→snapshot atomic.  0x648 is
+                # delivery→snapshot atomic.  0x650 is
                 # OS01_TASK_PF_ENTRY_CR2, pinned to task_t by a
                 # _Static_assert in trap.c.
                 texts = [i.text for i in ins]
                 want = ["pushq %rax", "movq %cr2, %rax", "pushq %rdx",
                         "movq $-0x8000, %rdx", "andq %rsp, %rdx",
-                        "movq %rax, 0x648(%rdx)", "popq %rdx"]
+                        "movq %rax, 0x650(%rdx)", "popq %rdx"]
                 if texts[:len(want)] != want:
                     errors.append(f"{name}: #PF entry CR2 snapshot sequence changed: {texts[:len(want)]}")
                 if pushes(ins) != ["%rax", "%rdx"]:

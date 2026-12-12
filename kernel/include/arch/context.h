@@ -25,7 +25,7 @@
  * kernel/arch/x86_64/intr/entry.S.  trap.c carries a _Static_assert
  * against this value, so a task_t layout change breaks the build instead
  * of silently corrupting the snapshot. */
-#define OS01_TASK_PF_ENTRY_CR2 0x648
+#define OS01_TASK_PF_ENTRY_CR2 0x650
 
 #ifndef __ASSEMBLER__
 #include <stddef.h>
