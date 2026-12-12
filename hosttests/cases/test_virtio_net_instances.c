@@ -36,6 +36,10 @@ void softirq_init(void) {}
 bool fake_vfs_bootstrap_active = true;
 bool vfs_bootstrap_active(void) { return fake_vfs_bootstrap_active; }
 
+/* The boot-CPU answer the driver asks for: the fixture owns it, so both
+ * the BSP and the AP control context are reachable from a host test. */
+bool virtio_net_test_on_boot_cpu = true;
+
 /* ── Global mock variables ────────────────────────────────────────── */
 uint32_t fake_free_pages_count = 0;
 uint32_t fake_free_4k_count = 0;
@@ -557,6 +561,7 @@ static void reset_test_environment(void)
     s_inject_pbuf_take_fail = false;
     s_order_len = 0;
     fake_vfs_bootstrap_active = true;
+    virtio_net_test_on_boot_cpu = true;
     fake_remove_during_rx = NULL;
     fake_remove_during_rx_calls = 0;
 }
@@ -1537,6 +1542,59 @@ static void test_pci_remove_retains_published_ndev(void)
     assert_eq(NULL, fix.pdev.driver_data);
 }
 
+/* ── Test 18: test_pci_ap_stop_context ────────────────────────────── */
+static void test_pci_ap_stop_context(void)
+{
+    TEST_CASE("virtio-net: an AP stop on an IRQ owner changes nothing");
+    reset_test_environment();
+
+    uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x35, 0x0a};
+    struct fake_virtio_fixture fix;
+    setup_virtio_fixture(&fix, 0, 0xC000, 1, mac);
+
+    assert_eq(0, virtio_net_probe(&fix.pdev, &virtio_net_pci_driver.id_table[0]));
+    struct virtio_net_instance *inst = (struct virtio_net_instance *)fix.pdev.driver_data;
+    struct virtio_net_core *core = &inst->core;
+    assert_true(inst != NULL);
+    assert_true(inst->irq_owned);      /* the INTx fallback owns the line */
+    attach_stack(inst);
+
+    uint32_t free_4k_before = fake_free_4k_count;
+    uint32_t free_pages_before = fake_free_pages_count;
+    uint8_t  status_before = fix.hw->status;
+    uint32_t gsi = inst->gsi;
+
+    /* An AP caller may not tear down an instance that owns an IRQ. */
+    virtio_net_test_on_boot_cpu = false;
+    assert_eq(-EPERM, inst->ndev->ops->stop(inst->ndev));
+
+    /* Nothing changed: the owner, the callback and the DMA all stay. */
+    assert_true(inst->irq_owned);
+    assert_true(core->ready);
+    assert_true(irq_table[gsi].handler != NULL);
+    assert_eq(status_before, fix.hw->status);
+    assert_eq(free_4k_before, fake_free_4k_count);
+    assert_eq(free_pages_before, fake_free_pages_count);
+
+    /* The device is still usable from the AP. */
+    struct pbuf *p = fake_pbuf_alloc(64);
+    assert_eq(0, inst->ndev->ops->xmit(inst->ndev, p));
+    free(p);
+
+    /* An MSI-X-owned instance is guarded the same way. */
+    inst->irq_owned = false;
+    inst->msix_owned = true;
+    assert_eq(-EPERM, inst->ndev->ops->stop(inst->ndev));
+    inst->msix_owned = false;
+    inst->irq_owned = true;
+
+    /* Back on the BSP the same call succeeds. */
+    virtio_net_test_on_boot_cpu = true;
+    assert_eq(0, inst->ndev->ops->stop(inst->ndev));
+
+    virtio_net_remove(&fix.pdev);
+}
+
 /* ── Main Runner ─────────────────────────────────────────────────── */
 int main(void)
 {
@@ -1559,6 +1617,7 @@ int main(void)
     test_pci_cleanup_containment();
     test_pci_stop_context();
     test_pci_remove_retains_published_ndev();
+    test_pci_ap_stop_context();
 
     TEST_RESULTS();
     if (__test_stats.failed == 0)

@@ -56,11 +56,16 @@ static const struct virtio_net_profile virtio_net_pci_profile = {
 
 // ── Boot CPU check ────────────────────────────────────────────────────
 // The legacy transport may only be torn down from the CPU that owns the
-// interrupt.  The host fixture models a single boot CPU.
+// interrupt.  The host fixture owns the answer, so both the BSP and the
+// AP context are reachable from a host test.
+#ifdef OS01_HOST_TEST
+extern bool virtio_net_test_on_boot_cpu;
+#endif
+
 static bool virtio_net_on_boot_cpu(void)
 {
 #ifdef OS01_HOST_TEST
-    return true;
+    return virtio_net_test_on_boot_cpu;
 #else
     return this_cpu() != NULL && cpu_id() == 0u;
 #endif
@@ -207,8 +212,9 @@ static int virtio_net_stop_allowed(void *ctx)
 {
     struct virtio_net_instance *inst = ctx;
     /* An instance whose interrupt was installed on the boot CPU may
-     * only be torn down there. */
-    if (inst->irq_owned && !virtio_net_on_boot_cpu())
+     * only be torn down there: both an INTx line and an MSI-X vector
+     * are owned by the installing CPU. */
+    if ((inst->irq_owned || inst->msix_owned) && !virtio_net_on_boot_cpu())
         return -EPERM;
     return 0;
 }
@@ -269,10 +275,16 @@ static void virtio_net_contain(struct virtio_net_instance *inst,
                                 bool *reset_ok, bool *master_ok,
                                 bool *decode_ok)
 {
+    /* From the reset to the callback release the local interrupts stay
+     * masked: an MSI callback is captured outside the lock and the INTx
+     * unregister has local semantics. */
+    arch_irq_state_t flags = arch_local_irq_save();
     *reset_ok = virtio_net_reset_confirm(inst);
     if (*reset_ok)
         virtio_net_release_irq(inst);
-    else
+    arch_local_irq_restore(flags);
+
+    if (!*reset_ok)
         log_err("virtio-net: reset not confirmed; callback and DMA kept\n");
 
     *master_ok = virtio_net_master_off_confirm(inst);
