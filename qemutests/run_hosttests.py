@@ -605,7 +605,14 @@ def run_hosttests(
             except KeyboardInterrupt:
                 for f in futures:
                     f.cancel()
-                executor.shutdown(wait=False, cancel_futures=True)
+                # Reap synchronously before propagating: an orphaned worker
+                # keeps writing run archives into build_dir after the
+                # exception, racing the caller's cleanup (seen as "Directory
+                # not empty" in test_parallel_interrupt_reaps_all_workers).
+                # wait=True is required: on Python 3.12, shutdown(wait=False)
+                # also drops the executor-manager thread reference, so the
+                # with-exit shutdown(wait=True) would no longer join anything.
+                executor.shutdown(wait=True, cancel_futures=True)
                 raise
 
     print(
