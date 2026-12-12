@@ -41,6 +41,10 @@
  * Used by kernel/arch/aarch64/runtime/printk_fb.c::frame_buffer_init. */
 #define AARCH64_FB_VIRT_BASE UINT64_C(0xffff900000000000)
 
+/* Qualcomm cmd-db read-only 4 KiB mapping VA on aarch64 (above FB slots,
+ * below ARCH_PAGE_OFFSET). Used by Q8B RPMh resource preparation. */
+#define AARCH64_CMD_DB_VIRT_BASE UINT64_C(0xffff910000000000)
+
 /* 40-bit IPS physical address ceiling (1 TiB). */
 #ifndef AARCH64_PT_PA_LIMIT
 #define AARCH64_PT_PA_LIMIT UINT64_C(0x10000000000)
