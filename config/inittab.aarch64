@@ -6,4 +6,5 @@
 # headless boots.
 dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
 sshd:once:/bin/dropbear -R -F
+fand:once:/bin/fand
 tty1:respawn:/bin/terminal

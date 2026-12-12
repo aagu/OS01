@@ -12023,6 +12023,32 @@
         "action": "unique",
         "reason": "Primary host unit test verifying SC8280XP SPMI v5 transport and Dragon Q8B LPG ch3 fan hardware driver"
       }
+    },
+    {
+      "id": "user.fand.curve",
+      "owner": "host",
+      "component": "user",
+      "behavior": "fand_curve",
+      "trigger": "host runner invokes test_fand_curve.elf",
+      "assertions": [
+        "fand_parse_thermal validates Version: 1 and State: ok and rejects stale/unsupported snapshots",
+        "fand_parse_config parses custom points and parameters and falls back to defaults on invalid curves",
+        "fand_step applies 3-sample moving average, immediate step-up, 3C step-down hysteresis, and 100% failsafe on 3 errors or >15s stale SampleNs"
+      ],
+      "failure_modes": [
+        "Fan oscillation near thresholds, missed failsafe on frozen sensor, or crash on malformed /proc/thermal or /etc/fand.conf"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fand_curve.c",
+        "selector": "test_fand_curve",
+        "evidence": "host test exit 0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying fand user-space thermal curve, parser, hysteresis, and fail-safe logic"
+      }
     }
   ]
 }

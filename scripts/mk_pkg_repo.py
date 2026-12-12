@@ -89,6 +89,7 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str, out_root
         ("dropbear", "dropbear.elf", "-", "Dropbear SSH server"),
         ("monitor", "monitor.elf", "-", "OS01 system resource monitor"),
         ("lsblk", "lsblk.elf", "libc", "List block devices"),
+        ("fand", "fand.elf", "libc", "Dragon Q8B thermal fan control daemon"),
     ]
     for pkg_name, elf_name, deps, desc in user_candidates:
         elf = user_art / elf_name

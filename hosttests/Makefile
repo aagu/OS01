@@ -35,6 +35,7 @@ include mk/monitor.mk
 include mk/gui.mk
 include mk/doom.mk
 include mk/ospkg.mk
+include mk/fand.mk
 include $(TESTS_DIR)/mk/generated/test-link-rules.mk
 
 .PHONY: all clean
