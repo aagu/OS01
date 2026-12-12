@@ -9,6 +9,8 @@
 #define GIC_INTID_SPURIOUS   1023u
 #define GIC_INTID_SPI_FIRST  32u
 #define GIC_INTID_SPI_LAST   1019u
+#define GIC_INTID_LPI_FIRST  8192u
+#define GIC_LPI_POOL_SIZE    1024u
 #define GIC_HANDLER_MAX      1020u          /* 表容量上限（TYPER 再大也截断） */
 #define GICD_SGIR_FILTER_LIST   0u
 #define GICD_SGIR_FILTER_OTHERS 1u
@@ -22,17 +24,28 @@ typedef void (*gic_handler_fn)(uint32_t intid, uint64_t param, pt_regs_t *regs);
  * (gic.c overrides it from DTB/ACPI; hosttests inject fixtures).  All
  * addresses are CPU-view addresses: the kernel wrapper adds the high-half
  * device alias before handing them to the driver. */
-#define GIC_PLATFORM_MAX_REDIST_REGIONS 4u
+#define GIC_PLATFORM_MAX_REDIST_REGIONS 16u
 struct gic_platform_gicr_region {
-    uint64_t base;
+    uint64_t base;                            /* kernel virtual base (or host mock addr) */
+    uint64_t phys_base;                       /* physical base (for ITS PTA=1 MAPC/SYNC) */
     uint64_t size;
+    bool     from_gicc;                       /* true: unmerged ACPI MADT Type 0x0B frame */
 };
 struct gic_platform_desc {
     bool     is_v3;
-    uint32_t gicr_stride;                     /* bytes; 0 -> 0x20000 */
+    uint32_t gicr_stride;                     /* bytes; 0 -> dynamic VLPIS (128K/256K) */
     uint32_t gicr_region_count;
     struct gic_platform_gicr_region gicr_region[GIC_PLATFORM_MAX_REDIST_REGIONS];
     uint32_t cntp_ppi;
+};
+
+/* Per-CPU redistributor descriptor populated by gic_prepare_targets(). */
+struct gicv3_redist_info {
+    volatile uint32_t *virt_base;
+    uint64_t           phys_base;
+    uint32_t           processor_number;      /* GICR_TYPER[23:8] (ITS PTA=0) */
+    bool               plpis;                 /* GICR_TYPER.PLPIS (bit 0) */
+    bool               valid;
 };
 
 /* Weak production seams (strong overrides in gic.c; hosttests inject
@@ -45,6 +58,25 @@ void     gic_platform_free(void *ptr);
 uint32_t gic_platform_cntp_ppi(void);
 void     gic_init_fatal(uint32_t cpu_id);     /* default spins forever */
 
+/* Weak LPI/ITS seams (strong overrides in gicv3_its.c). */
+void     gicv3_lpi_dispatch(uint32_t intid, pt_regs_t *regs);
+int      gicv3_lpi_init_cpu(uint32_t cpu_id);
+int      gicv3_its_init_cpu(uint32_t cpu_id);
+
+enum gicv3_icc_reg {
+    GICV3_ICC_SRE_EL1     = 0,
+    GICV3_ICC_CTLR_EL1    = 1,
+    GICV3_ICC_PMR_EL1     = 2,
+    GICV3_ICC_BPR1_EL1    = 3,
+    GICV3_ICC_IGRPEN1_EL1 = 4,
+    GICV3_ICC_IAR1_EL1    = 5,
+    GICV3_ICC_EOIR1_EL1   = 6,
+};
+#ifdef OS01_HOST_TEST
+uint64_t gicv3_host_icc_read(enum gicv3_icc_reg reg);
+void     gicv3_host_icc_write(enum gicv3_icc_reg reg, uint64_t value);
+#endif
+
 enum gic_irq_type { GIC_IRQ_INVALID = 0, GIC_IRQ_SGI, GIC_IRQ_PPI, GIC_IRQ_SPI };
 
 struct gic_dev {
@@ -52,8 +84,12 @@ struct gic_dev {
     volatile uint32_t *gicc;
     volatile uint32_t *gicr;                 /* GICv3 redistributor base */
     uint32_t nr_intids;                      /* (TYPER.ITLinesNumber+1)*32, cap 1020 */
+    uint32_t lpi_id_bits;                    /* GICD_TYPER.IDbits + 1 (14..24), 0=none */
     bool security_extn;                      /* TYPER.SecurityExtn (bit 10) */
+    bool lpis_supported;                     /* GICD_TYPER.LPIS (bit 17) */
+    bool rss_supported;                      /* GICD_TYPER.RSS (bit 26) */
     bool is_v3;
+    uint8_t arch_rev;                        /* GICD_PIDR2[7:4]: 1/2/3/4 */
     uint8_t nr_cpu_interfaces;               /* TYPER.CPUNumber[7:5] + 1 */
     volatile uint32_t dbg_last_iar;          /* 单槽 trace（hosttest 默认路径）;
                                               内核配 set_cpu_index 后另写 per-CPU 槽 */
@@ -62,6 +98,7 @@ struct gic_dev {
 /* hw 层 —— 全部经 dev 指针；返回 0 成功 / 非 0 失败；不打印 */
 int  gic_dev_init(struct gic_dev *dev, volatile uint32_t *gicd, volatile uint32_t *gicc);
 int  gic_dev_init_v3(struct gic_dev *dev, volatile uint32_t *gicd, volatile uint32_t *gicr);
+int  gic_dev_dist_enable_checked(struct gic_dev *dev);
 void gic_dev_dist_enable(struct gic_dev *dev);    /* GICD_CTLR = 1 */
 void gic_dev_dist_disable(struct gic_dev *dev);
 int  gic_dev_cpu_enable(struct gic_dev *dev);     /* PMR=0xff + 读回校验 + GICC_CTLR=1 */
@@ -88,6 +125,8 @@ struct gic_spi_state {
     uint8_t target;
     uint8_t group;
     bool group_writable;
+    uint64_t irouter;
+    bool has_irouter;
 };
 
 int  gic_spi_get_state(struct gic_dev *dev, uint32_t intid, struct gic_spi_state *out);
@@ -101,6 +140,7 @@ int  gic_spi_disable_sync(struct gic_dev *dev, uint32_t intid);
 uint32_t gic_ack(struct gic_dev *dev);            /* 原始 IAR（含 CPUID 位）+ 记录 dbg_last_iar */
 void gic_eoi(struct gic_dev *dev, uint32_t iar);  /* 原样写回完整 IAR (spec §2.3/D7) */
 void gic_send_sgi(struct gic_dev *dev, uint32_t sgi, uint8_t targets, uint8_t filter);
+void gic_send_sgi_cpu(struct gic_dev *dev, uint32_t sgi, uint32_t cpu);
 
 /* GICv3 full-MPIDR targeted SGI (spec §3.4.3 point 3).  @targets is a
  * logical-CPU mask; each logical CPU resolves to its full MPIDR via the
@@ -110,10 +150,13 @@ void gic_send_sgi(struct gic_dev *dev, uint32_t sgi, uint8_t targets, uint8_t fi
 void gic_send_sgi_mask(struct gic_dev *dev, uint32_t sgi,
                        const cpumask_t *targets, uint8_t filter);
 
-/* GICv3 encoding helpers (host-testable, target asm free). */
+/* GICv3 encoding & query helpers (host-testable, target asm free). */
 bool     gicv3_mpidr_target_valid(uint64_t mpidr); /* Aff0 < 16 */
+uint64_t gicv3_sgi1r_encode_list(uint32_t sgi, uint64_t cluster_mpidr,
+                                 uint16_t target_list);
 uint64_t gicv3_sgi1r_encode(uint32_t sgi, uint64_t mpidr);
 uint64_t gicv3_gicd_irouter_encode(uint64_t mpidr);
+int      gicv3_get_redist_info(uint32_t cpu, struct gicv3_redist_info *out);
 void gic_set_pending(struct gic_dev *dev, uint32_t intid);   /* ISPENDR — 测试注入 */
 void gic_clear_pending(struct gic_dev *dev, uint32_t intid); /* ICPENDR — 测试拆除 (R1-2) */
 

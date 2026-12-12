@@ -40,9 +40,11 @@ int gic_platform_describe(struct gic_platform_desc *out)
     if (n > GIC_PLATFORM_MAX_REDIST_REGIONS) n = GIC_PLATFORM_MAX_REDIST_REGIONS;
     out->gicr_region_count = n;
     for (uint32_t i = 0; i < n; i++) {
-        out->gicr_region[i].base =
-            dtb_gicr_region_base(i) + ARCH_PAGE_OFFSET;
+        uint64_t phys = dtb_gicr_region_base(i);
+        out->gicr_region[i].base = phys + ARCH_PAGE_OFFSET;
+        out->gicr_region[i].phys_base = phys;
         out->gicr_region[i].size = dtb_gicr_region_size(i);
+        out->gicr_region[i].from_gicc = dtb_gicr_region_from_gicc(i);
     }
     return 0;
 }
@@ -114,13 +116,16 @@ void gic_init(void)
         ? gic_dev_init_v3(&g_gic, (volatile uint32_t *)gicd, (volatile uint32_t *)gicr)
         : gic_dev_init(&g_gic, (volatile uint32_t *)gicd, (volatile uint32_t *)gicc);
     if (init_rc != 0) {
-        log_err("[gic] FATAL: GICD IIDR=0\n");
+        log_err("[gic] FATAL: GICD init failed\n");
         for (;;) __asm__ __volatile__("wfi" ::: "memory");
     }
     gic_driver_set_unexpected(log_unexpected);        /* R1-3 */
     gic_driver_set_cpu_index(k_cpu_index);            /* R2-6: per-CPU IAR trace */
     gic_driver_set_mpidr_lookup(dtb_mpidr);
-    gic_dev_dist_enable(&g_gic);
+    if (gic_dev_dist_enable_checked(&g_gic) != 0) {
+        log_err("[gic] FATAL: GICD enable RWP timeout\n");
+        for (;;) __asm__ __volatile__("wfi" ::: "memory");
+    }
     gic_cpu_init_for(0);                              /* BSP id is explicit 0 */
     gic_target_bit_init(0);
     /* M3 (Task 10): SGI 3 = TLB shootdown handler. Handler 表是全局的，
@@ -146,7 +151,7 @@ void gic_init(void)
     kputs("[gic] CPU interface @ 0x");
     kputx(is_v3 ? dtb_gicr_base() : dtb_gicc_base());
     kputs("\n");
-    }
+}
 
 int gic_irq_configure(uint32_t intid, bool enable, uint8_t prio, uint8_t targets)
 { return gic_irq_config(&g_gic, intid, enable, prio, targets); }

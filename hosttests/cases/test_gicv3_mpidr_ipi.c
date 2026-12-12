@@ -38,6 +38,7 @@
 #define M_GICD_IIDR        0x008u
 #define M_GICD_ISENABLER   0x100u
 #define M_GICD_IROUTER     0x6000u
+#define M_GICD_PIDR2       0xFFE8u
 #define M_GICR_TYPER       0x008u
 #define M_GICR_SGI_OFF     0x10000u
 #define M_GICR_IGROUPR0    0x080u
@@ -45,12 +46,12 @@
 
 uint32_t num_cpus = MOCK_CPUS;
 
-static uint32_t gicd_mock[0x8000u / 4u];
+static uint32_t gicd_mock[0x10000u / 4u];
 static uint32_t gicr_mock[GICR_MOCK_WORDS];
 static struct gic_dev dev;
 
 static struct gic_platform_desc mock_desc;
-static uint64_t mock_mpidr[MOCK_CPUS];
+static uint64_t mock_mpidr[512];
 static uint32_t mock_cpu_count;
 static uint64_t mock_self_mpidr = 0;
 
@@ -144,14 +145,19 @@ static void sgi1r_capture(uint64_t value)
         sgi1r_log[sgi1r_count++] = value;
 }
 
-static void write_frame_typer(uint32_t frame, uint64_t mpidr, bool last)
+static void write_frame_typer_at(uint32_t *base, uint32_t frame, uint64_t mpidr, bool last)
 {
     uint32_t off = frame * MOCK_STRIDE;
     uint32_t aff = (uint32_t)(((mpidr >> 8) & UINT64_C(0xff000000)) |
                               (mpidr & UINT64_C(0x00ffffff)));
-    gicr_mock[(off + M_GICR_TYPER) / 4u] =
+    base[(off + M_GICR_TYPER) / 4u] =
         (1u << 24) | (frame << 8) | (last ? (1u << 4) : 0u);
-    gicr_mock[(off + M_GICR_TYPER + 4u) / 4u] = aff;
+    base[(off + M_GICR_TYPER + 4u) / 4u] = aff;
+}
+
+static void write_frame_typer(uint32_t frame, uint64_t mpidr, bool last)
+{
+    write_frame_typer_at(gicr_mock, frame, mpidr, last);
 }
 
 /* Build a single-region, @ncpus-frame fixture with identity affinities. */
@@ -167,6 +173,7 @@ static void fixture_v3(uint32_t ncpus)
     mock_desc.gicr_stride = MOCK_STRIDE;
     mock_desc.gicr_region_count = 1;
     mock_desc.gicr_region[0].base = (uint64_t)(uintptr_t)gicr_mock;
+    mock_desc.gicr_region[0].phys_base = (uint64_t)(uintptr_t)gicr_mock;
     mock_desc.gicr_region[0].size = (uint64_t)ncpus * MOCK_STRIDE;
     mock_desc.cntp_ppi = 30u;
 
@@ -178,6 +185,7 @@ static void fixture_v3(uint32_t ncpus)
     memset(gicd_mock, 0, sizeof(gicd_mock));
     gicd_mock[M_GICD_TYPER / 4u] = 0x1fu;        /* 1020 INTIDs */
     gicd_mock[M_GICD_IIDR / 4u] = 0x0200143b;
+    gicd_mock[M_GICD_PIDR2 / 4u] = 0x30u;        /* GICv3 ArchRev = 3 */
 
     memset(gicr_mock, 0, sizeof(gicr_mock));
     for (uint32_t i = 0; i < ncpus; i++)
@@ -195,9 +203,13 @@ static void mask_set(cpumask_t *m, uint64_t words[2], uint32_t cpu)
     cpumask_set(cpu, m);
 }
 
-static uint64_t expect_sgi1r(uint32_t sgi, uint32_t cpu)
+/* Independent oracle for ICC_SGI1R_EL1 bit layout (ARM IHI 0069H §12.2.15):
+ * [55:48]=Aff3, [40]=IRM, [39:32]=Aff2, [27:24]=INTID, [23:16]=Aff1, [15:0]=TargetList */
+static uint64_t oracle_sgi1r(uint32_t sgi, uint32_t cpu)
 {
-    return gicv3_sgi1r_encode(sgi, mock_mpidr_for(cpu));
+    uint64_t aff1 = (uint64_t)(cpu / 16u) & 0xffu;
+    uint64_t aff0 = (uint64_t)(cpu % 16u);
+    return (aff1 << 16) | ((uint64_t)(sgi & 0xfu) << 24) | (UINT64_C(1) << aff0);
 }
 
 /* ── Full-MPIDR SGI targeting ─────────────────────────────────── */
@@ -216,7 +228,7 @@ static void suite_sgi1r_targets(void)
         sgi1r_count = 0;
         gic_send_sgi_mask(&dev, 4u, &mask, GICD_SGIR_FILTER_LIST);
         assert_eq(1u, sgi1r_count);
-        assert_eq(expect_sgi1r(4u, cpus[i]), sgi1r_log[0]);
+        assert_eq(oracle_sgi1r(4u, cpus[i]), sgi1r_log[0]);
     }
 
     /* Multi-word mask: CPU 0 and CPU 65 both get a targeted SGI1R. */
@@ -226,15 +238,15 @@ static void suite_sgi1r_targets(void)
     sgi1r_count = 0;
     gic_send_sgi_mask(&dev, 3u, &both, GICD_SGIR_FILTER_LIST);
     assert_eq(2u, sgi1r_count);
-    assert_eq(expect_sgi1r(3u, 0u), sgi1r_log[0]);
-    assert_eq(expect_sgi1r(3u, 65u), sgi1r_log[1]);
+    assert_eq(oracle_sgi1r(3u, 0u), sgi1r_log[0]);
+    assert_eq(oracle_sgi1r(3u, 65u), sgi1r_log[1]);
 
     /* SELF and OTHERS semantics. */
     mock_self_mpidr = mock_mpidr_for(7u);
     sgi1r_count = 0;
     gic_send_sgi_mask(&dev, 4u, &both, GICD_SGIR_FILTER_SELF);
     assert_eq(1u, sgi1r_count);
-    assert_eq(expect_sgi1r(4u, 7u), sgi1r_log[0]);
+    assert_eq(oracle_sgi1r(4u, 7u), sgi1r_log[0]);
     sgi1r_count = 0;
     gic_send_sgi_mask(&dev, 4u, &both, GICD_SGIR_FILTER_OTHERS);
     assert_eq(1u, sgi1r_count);
@@ -257,12 +269,57 @@ static void suite_ipi_v3_routes_full_mpidr(void)
     sgi1r_count = 0;
     ipi_broadcast(IPI_VECTOR_RESCHED, &mask);
     assert_eq(1u, sgi1r_count);
-    assert_eq(expect_sgi1r(4u, 65u), sgi1r_log[0]);
+    assert_eq(oracle_sgi1r(4u, 65u), sgi1r_log[0]);
 
     sgi1r_count = 0;
     ipi_send_logical(IPI_VECTOR_TLB, 65u);
     assert_eq(1u, sgi1r_count);
-    assert_eq(expect_sgi1r(3u, 65u), sgi1r_log[0]);
+    assert_eq(oracle_sgi1r(3u, 65u), sgi1r_log[0]);
+}
+
+static void suite_ipi_send_logical_beyond_128(void)
+{
+    TEST_SUITE("ipi_send_logical() on GICv3 supports CPU >= 128 without stack mask cap");
+    const uint32_t ncpus = 260u;
+    uint32_t *big_gicr = calloc((size_t)ncpus * (MOCK_STRIDE / 4u), sizeof(uint32_t));
+    assert_true(big_gicr != NULL);
+
+    memset(prep_arena, 0, sizeof(prep_arena));
+    prep_arena_off = 0;
+    sgi1r_count = 0;
+
+    memset(&mock_desc, 0, sizeof(mock_desc));
+    mock_desc.is_v3 = true;
+    mock_desc.gicr_stride = MOCK_STRIDE;
+    mock_desc.gicr_region_count = 1;
+    mock_desc.gicr_region[0].base = (uint64_t)(uintptr_t)big_gicr;
+    mock_desc.gicr_region[0].phys_base = (uint64_t)(uintptr_t)big_gicr;
+    mock_desc.gicr_region[0].size = (uint64_t)ncpus * MOCK_STRIDE;
+    mock_desc.cntp_ppi = 30u;
+
+    mock_cpu_count = ncpus;
+    num_cpus = ncpus;
+    for (uint32_t i = 0; i < ncpus; i++) {
+        mock_mpidr[i] = mock_mpidr_for(i);
+        write_frame_typer_at(big_gicr, i, mock_mpidr[i], i + 1u == ncpus);
+    }
+
+    memset(gicd_mock, 0, sizeof(gicd_mock));
+    gicd_mock[M_GICD_TYPER / 4u] = 0x1fu;
+    gicd_mock[M_GICD_IIDR / 4u] = 0x0200143b;
+    gicd_mock[M_GICD_PIDR2 / 4u] = 0x30u;
+
+    gic_driver_set_sgi1r_writer(sgi1r_capture);
+    gic_driver_set_cpu_index(probe_cpu_index);
+    assert_eq(0, gic_dev_init_v3(&dev, gicd_mock, big_gicr));
+    assert_eq(0, gic_prepare_targets(ncpus));
+
+    sgi1r_count = 0;
+    ipi_send_logical(IPI_VECTOR_RESCHED, 259u);
+    assert_eq(1u, sgi1r_count);
+    assert_eq(oracle_sgi1r(4u, 259u), sgi1r_log[0]);
+
+    free(big_gicr);
 }
 
 /* ── Topology admission ───────────────────────────────────────── */
@@ -406,6 +463,7 @@ int main(void)
 {
     suite_sgi1r_targets();
     suite_ipi_v3_routes_full_mpidr();
+    suite_ipi_send_logical_beyond_128();
     suite_aff0_reject();
     suite_duplicate_redistributor();
     suite_missing_redistributor();
