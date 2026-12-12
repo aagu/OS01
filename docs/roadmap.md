@@ -153,6 +153,11 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 - **`make PROFILE=aarch64-clang test-aarch64-pcie` 的 `bochs-virt` 超时既有问题（2026-12-12 复核，未修）**：
   - `qemutests/aarch64_pcie_test.py` 的 `bochs-virt` 检查在 `subsys: init thermal ... ok` 之后无输出直至 120 s 超时（同轮 `ecam-virt` / `ahci-virt` / `usb-devfs` / `no-ecam` 均 PASS；`no framebuffer in handoff` / `[logo] skipped`），待后续定位。
 
+- **DUP-5 评审 deferred minor（2026-12-12）**（DUP-5 主任务已于 2026-12-12 闭环，本条仅留全分支评审判定「记录为后续项」的 Minor；4 条 Important 已随 `a6f2badb` 修复）：
+  - **TX 完成只在 `core_xmit` 里回收**：`kernel/driver/virtio_net_core.c:169`（`tx_reclaim_locked`）是树内唯一回收点，`core_poll_rx`（同文件 :301）与 IRQ 路径都不回收——突发发包后流量停住时，已完成的 TX 描述符与其 4 KiB 页要等下一次 `xmit` 才释放（PCI 队列上限 256 → 最多约 1 MiB、MMIO 深度 64 → 约 256 KiB 滞留）。相对旧 MMIO 驱动是行为回归，不是正确性 bug（`tx_inflight` 在下次 `xmit` 会先回收）。
+  - **PCI 适配器直接写核心状态**：`kernel/arch/x86_64/driver/virtio-net.c:304` 在 `quiesce()` 成功分支写 `inst->core.ready = false`，而核心自己在 `virtio_net_core.c:588 / 671 / 682`（register / release / retire）维护该字段，违反「适配器只做传输附着」的分层约束；删除前须先确认 `quiesce` 之后必然走到核心的 release 或 retire 路径，否则 `ready` 会停在真值上。
+  - **`link_gate` 注册后常开**：`virtio_net_core.c:575` 置真后只有 :581 的注册失败路径复位，`core_get_link`（:112–123）每次都实时读传输层寄存器。但树内 `get_link` 的实际调用点只有 `kernel/net/device.c:92`（注册时一次），**当前无可观测开销**——待出现第二个 link 查询方再处理，不属待修缺陷。
+
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - RPi5 实机 `rp1_irq_probe` A/B 诊断计数对比（可选）：标准镜像已完成 RPi5 实机冷启动 `PL011 console RX armed via RP1 source=25 intid=160` 与 `ash` 交互验证；如需留存 `irq` vs `poll` 字节计数对比，可再重编诊断镜像执行 `tools/tests/aarch64_rp1_irq_board.py`（详见 `testing/aarch64-rp1-irq.md`）。
 
