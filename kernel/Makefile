@@ -603,7 +603,7 @@ ALL_CFLAGS += $(KERNEL_EXTRA_CFLAGS)
 KERNEL_SANITIZER_CFLAGS :=
 ifeq ($(KERNEL_UBSAN),1)
 # object-size + alignment are excluded: the kernel's freestanding
-# type-punned register writes (e.g. gate.h set_tss64 casting unsigned int*
+# type-punned register writes (e.g. tss.h set_tss64 casting unsigned int*
 # -> unsigned long*) trip conservative __builtin_object_size reports at
 # boot (probe-verified at gate.h:236), and the object-size check rides in
 # the alignment-flavored type-mismatch group, so both need -fno-sanitize

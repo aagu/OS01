@@ -180,11 +180,10 @@ struct aarch64_user_task *aarch64_user_task_owner(const struct task_struct *tsk)
 uint32_t aarch64_user_vm_cpu_id(void)
 {
     percpu_t *cpu = this_cpu();
-    /* Sentinel: the approved topology bound — every caller's
-     * `cpu >= num_cpus` guard rejects it together with genuinely
-     * out-of-topology IDs. */
+    /* Sentinel: UINT32_MAX — rejected by both `cpu >= num_cpus` and
+     * `cpu >= g_irq_depth_capacity` even when the two capacities differ. */
     if (!cpu || cpu->cpu_id >= num_cpus)
-        return num_cpus;
+        return UINT32_MAX;
     return cpu->cpu_id;
 }
 

@@ -160,7 +160,7 @@ void aarch64_el1_sync(pt_regs_t *regs, uint64_t esr, uint64_t far)
 /* ──────────────────────────────────────────────────────────────
  *  M3 (Task 10): SGI 3 = IPI_VECTOR_TLB shootdown handler.
  *  Registered once by gic_init() (the handler table is global, so the
- *  registration covers BSP and APs alike); gic_cpu_init() enables the
+ *  registration covers BSP and APs alike); gic_cpu_init_for() enables the
  *  banked SGI 3 line on every CPU.
  *
  *  3-arg signature (kernel/include/arch/aarch64/gic.h:15); the handler

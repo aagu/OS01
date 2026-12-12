@@ -66,7 +66,7 @@ static uint32_t g_irq_depth_capacity;
 
 int aarch64_user_vm_percpu_init(uint32_t ncpus)
 {
-    if (ncpus == 0)
+    if (ncpus == 0 || ncpus == UINT32_MAX)
         return -EINVAL;
     if (g_irq_depth_capacity != 0)
         return (g_irq_depth_capacity >= ncpus) ? 0 : -EINVAL;  /* one-shot */

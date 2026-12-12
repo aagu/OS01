@@ -11,17 +11,6 @@
 #define SCHED_NOTIFY_TEST_COMMON_SPIES 1
 #include "test_framework.h"
 #include "../mock/sched_notify_test_runtime.h"
-#ifdef BALANCE_DEBUG_TRACE
-#include <stdarg.h>
-#include <stdio.h>
-void balance_debug_trace(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    vprintf(fmt, ap);
-    va_end(ap);
-}
-#endif
 
 static const struct task_struct *g_editing_task = NULL;
 

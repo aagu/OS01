@@ -5,7 +5,7 @@
  *
  *   gic_clobber_probe():
  *     - Self-trigger SGI 2 via GICD_SGIR (filter=SELF, sgi=2).
- *       SGI 2 is enabled for every CPU by gic_cpu_init (banked).
+ *       SGI 2 is enabled for every CPU by gic_cpu_init_for() (banked).
  *     - Set AAPCS64 caller-saved sentinels (x0..x5, x18) BEFORE
  *       the SGI is fired.  The C-side dispatch calls handlers as
  *       `fn(intid, param, regs)` which clobbers x0/x1/x2 (first

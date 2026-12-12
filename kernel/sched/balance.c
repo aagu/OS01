@@ -285,14 +285,6 @@ void sched_balance(percpu_t *rq)
     uint32_t stride = __atomic_load_n(&balance_buf_capacity, __ATOMIC_ACQUIRE);
     struct sched_balance_cand *cands =
         __atomic_load_n(&rq->balance_cands, __ATOMIC_ACQUIRE);
-#ifdef BALANCE_DEBUG_TRACE
-    extern void balance_debug_trace(const char *fmt, ...);
-    balance_debug_trace("sb rq=%u num=%u stride=%u cands=%p active=%u rdy=%u/%u/%u lnr=%u\n",
-                        rq->cpu_id, num_cpus, stride, (void *)cands,
-                        rq->balance_active,
-                        rq->online, rq->ipi_ready, rq->scheduler_ok,
-                        rq->nr_running);
-#endif
     if (!cands || rq->cpu_id >= stride)
         return;
     if (__atomic_exchange_n(&rq->balance_active, 1, __ATOMIC_ACQ_REL))

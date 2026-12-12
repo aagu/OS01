@@ -5,6 +5,13 @@
 
 ## 2026-12-12
 
+- chore(kernel,hosttests): **清理 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的 5 处代码 minor（调试脚手架、哨兵值、mock 签名、过时注释与文件尾换行）**：
+  - **移除 `BALANCE_DEBUG_TRACE` 残留**：删除 `kernel/sched/balance.c` 与 `hosttests/cases/test_sched_aarch64_migration.c` 中的 `#ifdef BALANCE_DEBUG_TRACE` 调试脚手架。
+  - **修正 `aarch64_user_vm_cpu_id` 越界哨兵**：`kernel/arch/aarch64/cpu/user_task.c` 将无效 CPU 哨兵由 `num_cpus` 改为 `UINT32_MAX`（同时在 `kernel/arch/aarch64/memory/user_vm.c` 的 `aarch64_user_vm_percpu_init()` 拒绝 `UINT32_MAX`），确保即使 `g_irq_depth_capacity > num_cpus` 时 `cpu >= g_irq_depth_capacity` 也能稳定拦截哨兵。
+  - **对齐 mock `kfree` 签名**：`hosttests/mock/vmm_gate_test_runtime.h` 与 `hosttests/mock/vmm_gate_test_stubs.c` 的 `void kfree(void *)` 对齐为生产签名 `size_t kfree(void *)`。
+  - **清理过时注释与文件尾换行**：更新 `kernel/include/arch/smp.h`（多字 `online_mask` 尾字校验）、`kernel/arch/aarch64/intr/irq_probe.c` 与 `trap.c`（`gic_cpu_init_for()`）、`kernel/Makefile`（`tss.h set_tss64`）；为 `kernel/net/net.c` 与 `kernel/include/arch/aarch64/smp_boot_core.h` 补文件尾换行。
+  - **验证**：`test_sched_aarch64_migration`、`test_sched_cpumask`、`test_aarch64_backing_invalidation`、`test_vmm_gate_migration`、`test_foundational_primitives`、`test_smp_starting_gate`、`test_smp_boot_unified`、`test_page_table_install` 8 个宿主二进制全部 PASS；`check-test-catalog` 与 `check-scenarios`（478 场景）全绿。
+
 - fix(hosttests): **闭环 `docs/roadmap.md` Parked 项——动态 SMP 评审遗留的测试夹具负例、宏重定义与 `-Wsign-compare` 告警**：
   - **`mock_set_num_cpus` 越界拒绝负例**：`hosttests/cases/test_cpumask.c` 新增 `test_mock_set_num_cpus_rejects_above_capacity()`，验证 `TEST_MAX_CPUS + 1` 与 `UINT32_MAX` 返回 `-EINVAL` 且 fail-closed 不改写 `num_cpus`，并顺带将 `main()` 改为 `return __test_stats.failed ? 1 : 0`。
   - **消除 `TEST_MAX_CPUS` 宏重定义**：`hosttests/mock/pmm_boot_include/percpu/percpu.h` 按 `test_cpu_capacity.h` 契约将 `#ifndef TEST_MAX_CPUS / #define TEST_MAX_CPUS 1u / #endif` 移至 `#include "../../test_cpu_capacity.h"` 之前。

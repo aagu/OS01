@@ -85,8 +85,8 @@ static inline uint32_t arch_smp_popcount64(uint64_t v)
  *   - online 不得超过 requested；
  *   - online_mask 的置位不得越过 requested 指定的 CPU 范围。
  *
- * requested >= 64 时无法用位掩码表达 CPU 上界（online_mask 只有 64
- * 位），此时跳过第三项检查（高位尾字按 requested 掩码单独校验）。
+ * online_mask 按多字 cpumask 存放：前 nw-1 个完整 64 位字直接计位，
+ * 高位尾字按 requested % 64 掩码校验不得有越界置位。
  */
 static inline bool arch_smp_status_consistent(const struct arch_smp_boot_status *st)
 {

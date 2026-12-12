@@ -39,7 +39,7 @@
  * bounds read the per-CPU table capacity.  Both come from the test TU
  * (or the weak defaults in vmm_gate_test_stubs.c). */
 void *kzalloc(size_t sz);
-void kfree(void *p);
+size_t kfree(void *p);
 uint32_t percpu_table_capacity(void);
 
 /* Minimal percpu tail: only the M3 shootdown fields vmm_gate.c touches.
