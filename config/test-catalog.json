@@ -3743,6 +3743,32 @@
       }
     },
     {
+      "id": "test_gicv3_core",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "intr.aarch64.gicv3_core"
+      ],
+      "link": "aarch64-gicv3-core",
+      "source": "hosttests/cases/test_gicv3_core.c"
+    },
+    {
+      "id": "test_gicv3_its",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "intr.aarch64.gicv3_its"
+      ],
+      "link": "aarch64-gicv3-its",
+      "source": "hosttests/cases/test_gicv3_its.c"
+    },
+    {
       "id": "test_gicv3_mpidr_ipi",
       "layer": "host",
       "subsystem": "intr",

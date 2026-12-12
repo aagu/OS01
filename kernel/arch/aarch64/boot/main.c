@@ -37,6 +37,7 @@
 #include <arch/cpu.h>
 #include <arch/irq.h>
 #include <arch/aarch64/dtb.h>
+#include <arch/aarch64/gicv3_its.h>
 #include <arch/aarch64/device_window.h>
 #include <arch/aarch64/early_arena.h>
 #include <arch/aarch64/reg.h>   /* midr_el1 / midr_arch_version */
@@ -738,6 +739,11 @@ void arch_boot_controllers(const struct boot_context *bootctx)
         for (;;) arch_cpu_halt();
     }
     gic_init();
+    if (gic_is_v3()) {
+        if (gicv3_lpi_init() == 0) {
+            (void)gicv3_its_init(bootctx);
+        }
+    }
 
     extern void arch_register_subsys(void);
     arch_register_subsys();

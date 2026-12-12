@@ -339,10 +339,17 @@ static const struct pci_msi_domain_ops s_gicv2m_msi_domain_ops = {
     .unmap_msix_table = gicv2m_msi_unmap_table,
 };
 
+extern const struct pci_msi_domain_ops *gicv3_its_msi_domain_ops(void) __attribute__((weak));
 extern const struct pci_msi_domain_ops *bcm2712_mip_msi_domain_ops(void) __attribute__((weak));
 
 const struct pci_msi_domain_ops *arch_pci_msi_domain(const struct pci_device *pdev)
 {
+    if (gicv3_its_msi_domain_ops) {
+        const struct pci_msi_domain_ops *its = gicv3_its_msi_domain_ops();
+        if (its && its->supported && its->supported(pdev)) {
+            return its;
+        }
+    }
     if (gicv2m_msi_supported(pdev)) {
         return &s_gicv2m_msi_domain_ops;
     }

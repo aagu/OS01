@@ -239,6 +239,31 @@ LINK_GROUP_aarch64-gicv3-ipi := \
 	$(TEST_BLD)/cpumask_production.o \
 	$(TEST_BLD)/cpumask_alloc_stub.o
 
+# GICv3 core controller contract host tests (with MMIO read/write trace seams).
+LINK_CFLAGS_aarch64-gicv3-core = $(AARCH64_GICV3_HOST_CFLAGS)
+LINK_GROUP_aarch64-gicv3-core := \
+	$(TEST_BLD)/gic_driver_mmio_trace.o \
+	$(TEST_BLD)/aarch64_ipi_production.o \
+	$(TEST_BLD)/cpumask_production.o \
+	$(TEST_BLD)/cpumask_alloc_stub.o
+
+# GICv3 LPI & ITS driver + PCI MSI/MSI-X domain backend host tests.
+$(TEST_BLD)/gicv3_its_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv3_its.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gicv3_its.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
+		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/bus/pci/pci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_GICV3_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_aarch64-gicv3-its = $(AARCH64_GICV3_HOST_CFLAGS)
+LINK_GROUP_aarch64-gicv3-its := \
+	$(TEST_BLD)/gicv3_its_production.o \
+	$(TEST_BLD)/gic_driver_production.o \
+	$(TEST_BLD)/cpumask_production.o \
+	$(TEST_BLD)/cpumask_alloc_stub.o
+
 # BCM2712 MIP + RP1 inbound window (Task 3)
 RP1_MIP_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -DOS01_HOST_GIC_MMIO_READ_TRACE=1 \
                        $(KERNEL_INC) $(LIBC_INC)
