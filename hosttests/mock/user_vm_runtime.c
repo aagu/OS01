@@ -396,7 +396,7 @@ int arch_vmm_unmap_4k(uint64_t *pgdir, uint64_t virt, uint64_t *phys_out,
     if (old_vm_out) *old_vm_out = vm;
     l->used = 0;
     g_leaf_count--;
-    return (vm == (uint32_t)VM_PROTNONE) ? AARCH64_PT_EPROT_NONE : 0;
+    return ((vm & (uint32_t)VM_PROTNONE) != 0) ? AARCH64_PT_EPROT_NONE : 0;
 }
 
 int arch_vmm_query_4k(uint64_t *pgdir, uint64_t virt, uint64_t *phys_out,
@@ -407,7 +407,7 @@ int arch_vmm_query_4k(uint64_t *pgdir, uint64_t virt, uint64_t *phys_out,
         return -ENOENT;
     if (phys_out) *phys_out = l->pa;
     if (vm_out)   *vm_out   = l->vm;
-    return (l->vm == (uint32_t)VM_PROTNONE) ? AARCH64_PT_EPROT_NONE : 0;
+    return ((l->vm & (uint32_t)VM_PROTNONE) != 0) ? AARCH64_PT_EPROT_NONE : 0;
 }
 
 /* Fake M3 COW replacement.  The REAL adapter forwards
@@ -415,6 +415,55 @@ int arch_vmm_query_4k(uint64_t *pgdir, uint64_t virt, uint64_t *phys_out,
  * exercised end-to-end.  Only a present RO/NX leaf of the expected PA
  * may be replaced by a different, aligned PA; the new leaf is RW/NX.
  * The old PA's ownership stays with the caller (nothing is freed). */
+
+int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
+                     arch_vmm_leaf_cb_t cb, void *ctx)
+{
+    if (!pgdir || !cb)
+        return -EINVAL;
+    if ((start_va & ((uint64_t)PAGE_4K_SIZE - 1)) ||
+        (end_va   & ((uint64_t)PAGE_4K_SIZE - 1)) ||
+        start_va > end_va ||
+        start_va < AARCH64_USER_MIN || end_va > AARCH64_USER_LIMIT)
+        return -EINVAL;
+    if (start_va == end_va)
+        return 0;
+
+    /* Snapshot matching leaves sorted in ascending VA order so callbacks may
+     * freely unmap or update leaves during iteration. */
+    int idx[MAX_LEAVES];
+    int n = 0;
+    for (int i = 0; i < MAX_LEAVES; i++) {
+        if (g_leaves[i].used && g_leaves[i].root == pgdir &&
+            g_leaves[i].va >= start_va && g_leaves[i].va < end_va) {
+            idx[n++] = i;
+        }
+    }
+    for (int i = 1; i < n; i++) {
+        int key = idx[i];
+        uint64_t key_va = g_leaves[key].va;
+        int j = i - 1;
+        while (j >= 0 && g_leaves[idx[j]].va > key_va) {
+            idx[j + 1] = idx[j];
+            j--;
+        }
+        idx[j + 1] = key;
+    }
+    for (int i = 0; i < n; i++) {
+        struct fake_leaf *l = &g_leaves[idx[i]];
+        if (!l->used)
+            continue;
+        uint64_t va = l->va;
+        uint64_t pa = l->pa;
+        uint32_t vm = l->vm;
+        bool stashed = (vm & (uint32_t)VM_PROTNONE) != 0;
+        int rc = cb(va, pa, vm, stashed, ctx);
+        if (rc != 0)
+            return rc;
+    }
+    return 0;
+}
+
 int aarch64_user_vm_replace_cow(uint64_t *root, uint64_t va,
                                 uint64_t old_pa, uint64_t new_pa)
 {
@@ -436,7 +485,7 @@ int aarch64_user_vm_replace_cow(uint64_t *root, uint64_t va,
         return -ENOENT;
     if (l->pa != old_pa)
         return -EINVAL;
-    if (l->vm != (uint32_t)(VM_USER_RO | VM_NO_EXEC))
+    if (l->vm != (uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW))
         return -EINVAL;
 
     l->pa = new_pa;
@@ -471,7 +520,7 @@ int user_vm_test_leaf_state(uint64_t va)
     struct fake_leaf *l = leaf_find(va);
     if (!l)
         return 0;
-    return (l->vm == (uint32_t)VM_PROTNONE) ? 2 : 1;
+    return ((l->vm & (uint32_t)VM_PROTNONE) != 0) ? 2 : 1;
 }
 
 uint64_t user_vm_test_leaf_pa(uint64_t va)
@@ -491,7 +540,7 @@ int user_vm_test_leaf_state_in(uint64_t *root, uint64_t va)
     struct fake_leaf *l = leaf_find_root(root, va);
     if (!l)
         return 0;
-    return (l->vm == (uint32_t)VM_PROTNONE) ? 2 : 1;
+    return ((l->vm & (uint32_t)VM_PROTNONE) != 0) ? 2 : 1;
 }
 
 uint64_t user_vm_test_leaf_pa_in(uint64_t *root, uint64_t va)

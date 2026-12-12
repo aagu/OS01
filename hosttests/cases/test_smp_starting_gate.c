@@ -501,6 +501,8 @@ static const entry_spec_t k_vmm_backend_entries[] = {
       0, NULL, 1 },
     { "int arch_vmm_update_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt,",
       0, NULL, 1 },
+    { "int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,",
+      0, NULL, 1 },
     { "int arch_vmm_map_2m(uint64_t *pgdir, uint64_t phys, uint64_t virt,",
       0, NULL, 0 },
     { "int arch_vmm_unmap_2m(uint64_t *pgdir, uint64_t virt, uint64_t *phys_out)",

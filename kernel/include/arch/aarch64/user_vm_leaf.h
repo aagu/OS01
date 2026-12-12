@@ -68,4 +68,13 @@ int arch_user_vm_remove(uint64_t *root, uint64_t va, struct user_vm_leaf *out);
 int arch_user_vm_replace_cow(uint64_t *root, uint64_t va, uint64_t old_pa,
                              uint64_t new_pa);
 
+/* Walk all PRESENT and STASHED leaves in [start_va, end_va) in ascending
+ * VA order.  A non-zero callback return stops the walk and is returned
+ * verbatim (< 0 error, > 0 early stop). */
+typedef int (*user_vm_leaf_cb_t)(uint64_t va,
+                                 const struct user_vm_leaf *leaf,
+                                 void *ctx);
+int arch_user_vm_walk(uint64_t *root, uint64_t start_va, uint64_t end_va,
+                      user_vm_leaf_cb_t cb, void *ctx);
+
 #endif /* _ARCH_AARCH64_USER_VM_LEAF_H */

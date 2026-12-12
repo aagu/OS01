@@ -10,6 +10,7 @@
  * AARCH64_PT_* defines in kernel/arch/aarch64/memory/page_table.c.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // ── Descriptor format bits (AArch64 VMA(format) L3 leaf / L2 block) ──
@@ -118,5 +119,14 @@ extern ptbl_t kernel_map;
  * is -EINVAL.  Returns 0 on success. */
 int aarch64_user_vm_replace_cow(uint64_t *pgdir, uint64_t virt,
                                 uint64_t old_pa, uint64_t new_pa);
+
+/* Iterative user-root 4 KiB leaf walker over [start_va, end_va).
+ * Requires a registered, detached mm-owned user root (rejects kernel_map
+ * with -EINVAL and busy/published roots with -EBUSY). */
+typedef int (*arch_vmm_leaf_cb_t)(uint64_t va, uint64_t pa,
+                                  uint32_t vm_flags, bool stashed,
+                                  void *ctx);
+int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
+                     arch_vmm_leaf_cb_t cb, void *ctx);
 
 #endif

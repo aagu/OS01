@@ -47,7 +47,7 @@ static int normalize_leaf(int rc, uint64_t pa, uint32_t vm,
     if (rc == AARCH64_PT_EPROT_NONE) {
         out->state = USER_VM_STASHED;
         out->pa    = pa;
-        out->flags = VM_PROTNONE;
+        out->flags = vm;
         return 0;
     }
     out->state = USER_VM_ABSENT;
@@ -87,6 +87,32 @@ int arch_user_vm_replace_cow(uint64_t *root, uint64_t va, uint64_t old_pa,
                              uint64_t new_pa)
 {
     return aarch64_user_vm_replace_cow(root, va, old_pa, new_pa);
+}
+
+struct user_vm_walk_ctx {
+    user_vm_leaf_cb_t cb;
+    void             *ctx;
+};
+
+static int user_vm_walk_trampoline(uint64_t va, uint64_t pa,
+                                   uint32_t vm_flags, bool stashed,
+                                   void *raw_ctx)
+{
+    struct user_vm_walk_ctx *w = (struct user_vm_walk_ctx *)raw_ctx;
+    struct user_vm_leaf leaf;
+    leaf.state = stashed ? USER_VM_STASHED : USER_VM_PRESENT;
+    leaf.pa    = pa;
+    leaf.flags = vm_flags;
+    return w->cb(va, &leaf, w->ctx);
+}
+
+int arch_user_vm_walk(uint64_t *root, uint64_t start_va, uint64_t end_va,
+                      user_vm_leaf_cb_t cb, void *ctx)
+{
+    if (!cb)
+        return -EINVAL;
+    struct user_vm_walk_ctx w = { .cb = cb, .ctx = ctx };
+    return arch_vmm_walk_4k(root, start_va, end_va, user_vm_walk_trampoline, &w);
 }
 
 _Noreturn void arch_user_vm_invariant(const char *reason)

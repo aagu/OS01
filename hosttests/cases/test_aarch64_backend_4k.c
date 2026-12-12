@@ -1133,7 +1133,7 @@ TEST_FUNC(test_user_vm_replace_cow_contract)
     vmm_test_pmm_mark(new_pa);
 
     assert_eq(0, arch_vmm_map_4k_new(root, old_pa, TEST_USER_VA,
-                                     VM_USER_RO | VM_NO_EXEC));
+                                     VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW));
 
     /* kernel_map never takes the managed-user-root branch. */
     kernel_map = (ptbl_t)root;
@@ -1215,7 +1215,7 @@ TEST_FUNC(test_cow_replace_prewrite_failure)
     vmm_test_pmm_mark(old_pa);
     vmm_test_pmm_mark(new_pa);
     assert_eq(0, arch_vmm_map_4k_new(root, old_pa, TEST_USER_VA,
-                                     VM_USER_RO | VM_NO_EXEC));
+                                     VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW));
 
     g_replace_prewrite_rc = AARCH64_PT_ENOMEM;
     int rc = aarch64_user_vm_replace_cow(root, TEST_USER_VA, old_pa, new_pa);
@@ -1228,7 +1228,7 @@ TEST_FUNC(test_cow_replace_prewrite_failure)
     uint32_t qvm = 0;
     assert_eq(0, arch_vmm_query_4k(root, TEST_USER_VA, &qpa, &qvm));
     assert_eq(old_pa, qpa);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), qvm);
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW), qvm);
 
     vmm_test_pmm_reset();
 }
@@ -1250,7 +1250,7 @@ TEST_FUNC(test_cow_replace_postwrite_mismatch)
     vmm_test_pmm_mark(old_pa);
     vmm_test_pmm_mark(new_pa);
     assert_eq(0, arch_vmm_map_4k_new(root, old_pa, TEST_USER_VA,
-                                     VM_USER_RO | VM_NO_EXEC));
+                                     VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW));
 
     g_replace_tamper_postwrite = 1;
     g_catch_violation = 1;
@@ -1373,6 +1373,106 @@ TEST_FUNC(test_user_stack_writer_across_l2_boundary)
     vmm_test_pmm_reset();
 }
 
+
+struct b4k_walk_rec {
+    uint64_t va;
+    uint64_t pa;
+    uint32_t vm;
+    bool     stashed;
+};
+
+struct b4k_walk_buf {
+    struct b4k_walk_rec items[8];
+    int                 count;
+};
+
+static int b4k_walk_cb(uint64_t va, uint64_t pa, uint32_t vm_flags,
+                       bool stashed, void *ctx)
+{
+    struct b4k_walk_buf *b = (struct b4k_walk_buf *)ctx;
+    if (b->count < 8) {
+        b->items[b->count].va = va;
+        b->items[b->count].pa = pa;
+        b->items[b->count].vm = vm_flags;
+        b->items[b->count].stashed = stashed;
+    }
+    b->count++;
+    return 0;
+}
+
+TEST_FUNC(test_backend_walk_4k_gates_and_4bit_protnone_roundtrip)
+{
+    mock_pool_reset();
+    vmm_test_pmm_reset();
+
+    uint64_t *root = fresh_managed_user_root();
+    assert_not_null(root);
+
+    uint64_t pa0 = 0x5000ULL, pa1 = 0x6000ULL, pa2 = 0x7000ULL;
+    vmm_test_pmm_mark(pa0);
+    vmm_test_pmm_mark(pa1);
+    vmm_test_pmm_mark(pa2);
+
+    assert_eq(0, arch_vmm_map_4k_new(root, pa0, TEST_USER_VA,
+                                     VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW));
+    assert_eq(0, arch_vmm_map_4k_new(root, pa1, TEST_USER_VA + 0x1000,
+                                     VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF));
+    assert_eq(0, arch_vmm_update_4k(root, pa1, TEST_USER_VA + 0x1000,
+                                    VM_PROTNONE | VM_SHARED_REF, NULL, NULL));
+    assert_eq(0, arch_vmm_map_4k_new(root, pa2, TEST_USER_VA + 0x2000,
+                                     VM_USER_RW | VM_NO_EXEC | VM_BACKING));
+    assert_eq(0, arch_vmm_update_4k(root, pa2, TEST_USER_VA + 0x2000,
+                                    VM_PROTNONE | VM_BACKING, NULL, NULL));
+
+    /* Gate checks: kernel_map rejected, busy root rejected, out-of-window rejected. */
+    struct b4k_walk_buf buf;
+    memset(&buf, 0, sizeof(buf));
+    kernel_map = (ptbl_t)root;
+    assert_eq(-EINVAL, arch_vmm_walk_4k(root, TEST_USER_VA, TEST_USER_VA + 0x4000,
+                                        b4k_walk_cb, &buf));
+    kernel_map = NULL;
+
+    vmm_test_user_mm_set_busy(1);
+    assert_eq(-EBUSY, arch_vmm_walk_4k(root, TEST_USER_VA, TEST_USER_VA + 0x4000,
+                                       b4k_walk_cb, &buf));
+    vmm_test_user_mm_set_busy(0);
+
+    assert_eq(-EINVAL, arch_vmm_walk_4k(root, 0, TEST_USER_VA + 0x4000,
+                                        b4k_walk_cb, &buf));
+    assert_eq(-EINVAL, arch_vmm_walk_4k(root, TEST_USER_VA, TEST_USER_VA + 0x4000,
+                                        NULL, &buf));
+
+    /* Walk succeeds and preserves full 4-bit software flags on both present and stashed leaves. */
+    assert_eq(0, arch_vmm_walk_4k(root, TEST_USER_VA, TEST_USER_VA + 0x4000,
+                                  b4k_walk_cb, &buf));
+    assert_eq(3, buf.count);
+    assert_eq(TEST_USER_VA, buf.items[0].va);
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW), buf.items[0].vm);
+    assert_true(!buf.items[0].stashed);
+    assert_eq(TEST_USER_VA + 0x1000, buf.items[1].va);
+    assert_eq((uint32_t)(VM_PROTNONE | VM_SHARED_REF), buf.items[1].vm);
+    assert_true(buf.items[1].stashed);
+    assert_eq(TEST_USER_VA + 0x2000, buf.items[2].va);
+    assert_eq((uint32_t)(VM_PROTNONE | VM_BACKING), buf.items[2].vm);
+    assert_true(buf.items[2].stashed);
+
+    /* Query & restore preserve VM_SHARED_REF / VM_BACKING through old_vm_out. */
+    uint64_t old_pa = 0;
+    uint32_t old_vm = 0;
+    assert_eq(0, arch_vmm_update_4k(root, pa1, TEST_USER_VA + 0x1000,
+                                    VM_USER_RO | VM_SHARED_REF, &old_pa, &old_vm));
+    assert_eq(pa1, old_pa);
+    assert_eq((uint32_t)(VM_PROTNONE | VM_SHARED_REF), old_vm);
+
+    assert_eq(0, arch_vmm_update_4k(root, pa2, TEST_USER_VA + 0x2000,
+                                    VM_USER_RO | VM_NO_EXEC | VM_BACKING, &old_pa, &old_vm));
+    assert_eq(pa2, old_pa);
+    assert_eq((uint32_t)(VM_PROTNONE | VM_BACKING), old_vm);
+
+    vmm_test_user_mm_set_owned_root(NULL);
+    vmm_test_pmm_reset();
+}
+
 TEST_LIST_BEGIN    TEST_ENTRY(test_backend_4k_kernel_rw_normal),
     TEST_ENTRY(test_backend_4k_kernel_ro_normal),
     TEST_ENTRY(test_backend_4k_user_rw_normal),
@@ -1404,6 +1504,7 @@ TEST_LIST_BEGIN    TEST_ENTRY(test_backend_4k_kernel_rw_normal),
     TEST_ENTRY(test_backend_user_root_busy_rejects_writes),
     TEST_ENTRY(test_user_vm_leaf_adapter_states),
     TEST_ENTRY(test_user_vm_replace_cow_contract),
+    TEST_ENTRY(test_backend_walk_4k_gates_and_4bit_protnone_roundtrip),
     TEST_ENTRY(test_cow_replace_prewrite_failure),
     TEST_ENTRY(test_cow_replace_postwrite_mismatch),
     TEST_ENTRY(test_user_stack_writer_across_l2_boundary),

@@ -114,57 +114,72 @@ static uint32_t vm_to_perm(uint32_t vm)
 
 static uint64_t vm_to_sw(uint32_t vm)
 {
-    /* Both bits set is an illegal stash — caller rejects via -EINVAL.
-     * PROTNONE without PRESENT is the only legal "invalid" combo;
-     * PROTNONE with PRESENT is contradictory and rejected. */
     if ((vm & VM_PROTNONE) && (vm & VM_PRESENT)) return 0;
     uint64_t sw = 0;
-    if (vm & VM_PROTNONE) sw |= AARCH64_PT_SOFTWARE_PROTNONE;
-    if (vm & VM_COW)      sw |= AARCH64_PT_SOFTWARE_COW;
+    if (vm & VM_PROTNONE)   sw |= AARCH64_PT_SOFTWARE_PROTNONE;
+    if (vm & VM_COW)        sw |= AARCH64_PT_SOFTWARE_COW;
+    if (vm & VM_SHARED_REF) sw |= AARCH64_PT_SOFTWARE_SHARED;
+    if (vm & VM_BACKING)    sw |= AARCH64_PT_SOFTWARE_BACKING;
     return sw;
 }
 
 static int check_vm_flags(uint32_t vm)
 {
-    /* Validate the bit envelope (reject unknown bits) AND the
-     * 12-legal-combination table.  Unknown bits beyond the
-     * documented VM_* mask would silently alias descriptor
-     * software bits. */
     const uint32_t known =
         VM_PRESENT | VM_WRITE | VM_USER | VM_NO_EXEC |
-        VM_HUGE    | VM_NOCACHE | VM_PROTNONE | VM_COW;
+        VM_HUGE    | VM_NOCACHE | VM_PROTNONE | VM_COW |
+        VM_SHARED_REF | VM_BACKING;
     if ((vm & ~known) != 0) return -EINVAL;
-    /* PROTNONE | PRESENT is contradictory (already handled in
-     * vm_to_sw) — surface as EINVAL here too. */
-    if ((vm & VM_PROTNONE) && (vm & VM_PRESENT)) return -EINVAL;
-    /* NOCACHE without NO_EXEC — the 4 rejected combos. */
+
+    if ((vm & VM_PROTNONE) != 0) {
+        if (vm == VM_PROTNONE ||
+            vm == (VM_PROTNONE | VM_SHARED_REF) ||
+            vm == (VM_PROTNONE | VM_BACKING))
+            return 0;
+        return -EINVAL;
+    }
+
     if ((vm & VM_NOCACHE) && !(vm & VM_NO_EXEC))  return -EINVAL;
-    /* COW without WRITE is meaningless (COW is a write-fault marker
-     * on an otherwise RO mapping — but x86 semantics requires the
-     * mapping to be eligible for privatization, which means write-
-     * intent.  Refuse the meaningless combination.) */
-    if ((vm & VM_COW) && !(vm & VM_WRITE))        return -EINVAL;
+    if ((vm & VM_NOCACHE) && (vm & (VM_COW | VM_SHARED_REF | VM_BACKING)))
+        return -EINVAL;
+
+    if ((vm & VM_COW) != 0) {
+        if ((vm & VM_BACKING) != 0) return -EINVAL;
+        if ((vm & VM_SHARED_REF) == 0) return -EINVAL;
+        if ((vm & VM_PRESENT) == 0 || (vm & VM_USER) == 0 ||
+            (vm & VM_NO_EXEC) == 0 || (vm & VM_WRITE) != 0)
+            return -EINVAL;
+    }
+
+    if ((vm & VM_SHARED_REF) != 0) {
+        if ((vm & VM_BACKING) != 0) return -EINVAL;
+        if ((vm & VM_PRESENT) == 0 || (vm & VM_USER) == 0 ||
+            (vm & VM_WRITE) != 0)
+            return -EINVAL;
+    }
+
+    if ((vm & VM_BACKING) != 0) {
+        if ((vm & VM_PRESENT) == 0 || (vm & VM_USER) == 0)
+            return -EINVAL;
+        if ((vm & VM_WRITE) != 0 && (vm & VM_NO_EXEC) == 0)
+            return -EINVAL;
+    }
+
     return 0;
 }
 
-/* Inverse of vm_to_perm.  Used by query_4k to translate the
- * descriptor's decoded perm back to a VM_* mask.  The descriptor's
- * perm word does not preserve the VM_HUGE distinction (block vs page
- * is queried separately); for the 4 KiB path we always set VM_HUGE=0. */
 static uint32_t perm_to_vm(uint32_t perm, uint64_t sw)
 {
+    /* PROTNONE stash has VALID=0 and no hardware permission bits; return
+     * early so we never synthesize VM_NO_EXEC from perm == 0. */
+    if ((sw & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+        uint32_t vm = VM_PROTNONE;
+        if (sw & AARCH64_PT_SOFTWARE_SHARED)  vm |= VM_SHARED_REF;
+        if (sw & AARCH64_PT_SOFTWARE_BACKING) vm |= VM_BACKING;
+        return vm;
+    }
+
     uint32_t vm = VM_PRESENT;
-    /* PROTNONE is the "invalid but holds PA" state — a stashed
-     * descriptor with VALID cleared.  For the VM_* representation
-     * VM_PRESENT and VM_PROTNONE are mutually exclusive (the
-     * PRESENT bit describes "is the translation valid", and a
-     * PROTNONE stash is invalid by definition).  arch_vmm_query_4k
-     * hardcodes *vm_out = VM_PROTNONE (no PRESENT) for this state,
-     * so the inverse direction here must clear PRESENT too —
-     * otherwise callers reconstructing VMA-prot save/restore see
-     * both bits set, which is semantically contradictory.  Task 19
-     * Fix round 1. */
-    if (sw & AARCH64_PT_SOFTWARE_PROTNONE) vm &= ~VM_PRESENT;
     if (perm & AARCH64_PT_USER_RO)   vm |= VM_USER;
     if (perm & AARCH64_PT_USER_RW)   vm |= VM_USER;
     if ((perm & AARCH64_PT_KERNEL_RW) || (perm & AARCH64_PT_USER_RW))
@@ -174,8 +189,9 @@ static uint32_t perm_to_vm(uint32_t perm, uint64_t sw)
         vm |= VM_NOCACHE;
         vm |= VM_NO_EXEC;   /* DEVICE forces NX */
     }
-    if (sw & AARCH64_PT_SOFTWARE_PROTNONE) vm |= VM_PROTNONE;
-    if (sw & AARCH64_PT_SOFTWARE_COW)      vm |= VM_COW;
+    if (sw & AARCH64_PT_SOFTWARE_COW)     vm |= VM_COW;
+    if (sw & AARCH64_PT_SOFTWARE_SHARED)  vm |= VM_SHARED_REF;
+    if (sw & AARCH64_PT_SOFTWARE_BACKING) vm |= VM_BACKING;
     return vm;
 }
 
@@ -309,18 +325,23 @@ int arch_vmm_init(void)
  * never execute a user mapping. */
 static bool user_perm_legal(uint32_t vm)
 {
-    return vm == (VM_USER_RW | VM_NO_EXEC) ||
-           vm == (VM_USER_RO | VM_NO_EXEC) ||
-           vm == VM_USER_RO;
+    if ((vm & VM_PROTNONE) != 0)
+        return false;
+    uint32_t base = vm & ~(uint32_t)(VM_SHARED_REF | VM_COW | VM_BACKING);
+    if (base != (VM_USER_RW | VM_NO_EXEC) &&
+        base != (VM_USER_RO | VM_NO_EXEC) &&
+        base != VM_USER_RO)
+        return false;
+    return check_vm_flags(vm) == 0;
 }
 
-/* The M4 anonymous policy needs ONE extra update-only state: an exact
- * VM_PROTNONE stash (PRESENT clear, PA preserved).  map_new keeps the
- * original permission table — creating an invalid leaf directly would
- * lose the only description of whether the page ever existed. */
 static bool user_update_perm_legal(uint32_t vm)
 {
-    return user_perm_legal(vm) || vm == VM_PROTNONE;
+    if ((vm & VM_PROTNONE) != 0)
+        return vm == VM_PROTNONE ||
+               vm == (VM_PROTNONE | VM_SHARED_REF) ||
+               vm == (VM_PROTNONE | VM_BACKING);
+    return user_perm_legal(vm);
 }
 
 /* All four entries validate the user VA window and 4 KiB alignment. */
@@ -351,7 +372,8 @@ static int user_map_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt,
     if (!rc && !pmm_4k_page_allocated(phys)) rc = -EINVAL;
     if (rc) return rc;
     uint32_t perm = vm_to_perm(vm_flags);
-    return pt_err_to_linux(aarch64_pt_map_4k_ext(pgdir, virt, phys, perm, 0));
+    uint64_t sw   = vm_to_sw(vm_flags);
+    return pt_err_to_linux(aarch64_pt_map_4k_ext(pgdir, virt, phys, perm, sw));
 }
 
 /* Shared output encoding for one query/unmap backend result.  The
@@ -371,7 +393,7 @@ static int export_4k_result(int rc, uint64_t pa, uint32_t perm, uint64_t sw,
     }
     if (rc == AARCH64_PT_EPROT_NONE) {
         if (phys_out) *phys_out = pa;
-        if (vm_out)   *vm_out   = VM_PROTNONE;
+        if (vm_out)   *vm_out   = perm_to_vm(0, sw);
         return AARCH64_PT_EPROT_NONE;
     }
     return pt_err_to_linux(rc);
@@ -406,11 +428,9 @@ static int user_update_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt,
     if (!pmm_4k_page_allocated(phys))
         return -EINVAL;
 
-    uint32_t perm = vm_to_perm(vm_flags);
-    /* aarch64_pt_replace_4k hands back the PRIOR decoded perm + sw
-     * (taken before the descriptor is rewritten) — that is the "old PA
-     * and permissions" the M4 contract returns.  The software word
-     * carries VM_PROTNONE so a NONE update really stashes the PA. */
+    uint32_t perm = (vm_flags & VM_PROTNONE)
+                        ? AARCH64_PT_USER_RO
+                        : vm_to_perm(vm_flags);
     uint64_t prev_pa = 0;
     uint32_t prev_perm = 0;
     uint64_t prev_sw = 0;
@@ -419,10 +439,7 @@ static int user_update_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt,
     if (rc != AARCH64_PT_OK) return pt_err_to_linux(rc);
     if (old_phys_out) *old_phys_out = prev_pa;
     if (old_vm_out) {
-        /* A stashed prior state has no live permission bits; the
-         * policy expects the exact semantic word, not the leftover
-         * descriptor AP/exec bits perm_to_vm would reconstruct. */
-        *old_vm_out = was_stashed ? VM_PROTNONE
+        *old_vm_out = was_stashed ? perm_to_vm(0, prev_sw)
                                   : perm_to_vm(prev_perm, prev_sw);
     }
     return AARCH64_PT_OK;
@@ -632,9 +649,9 @@ int aarch64_user_vm_replace_cow(uint64_t *pgdir, uint64_t virt,
 
     if (pa != old_pa)
         return -EINVAL;
-    /* Exactly RO/NX: AARCH64_PT_USER_RO has no EXEC bit and no AP[2]
-     * write bit; any software stash bit also disqualifies. */
-    if (perm != AARCH64_PT_USER_RO || sw != 0)
+    /* Exactly RO/NX with SHARED | COW software bits. */
+    const uint64_t cow_sw = AARCH64_PT_SOFTWARE_SHARED | AARCH64_PT_SOFTWARE_COW;
+    if (perm != AARCH64_PT_USER_RO || sw != cow_sw)
         return -EINVAL;
 
     uint64_t prev_pa = 0;
@@ -647,7 +664,7 @@ int aarch64_user_vm_replace_cow(uint64_t *pgdir, uint64_t virt,
     /* Serialized by the detached-root holder: the pre-queried leaf must
      * match what the replacement consumed; any post-write mismatch is
      * an unrecoverable invariant violation. */
-    if (prev_pa != old_pa || prev_perm != AARCH64_PT_USER_RO || prev_sw != 0) {
+    if (prev_pa != old_pa || prev_perm != AARCH64_PT_USER_RO || prev_sw != cow_sw) {
         vmm_gate_violation("aarch64_user_vm_replace_cow: post-write mismatch");
         for (;;) {
 #ifdef OS01_HOST_TEST
@@ -658,6 +675,59 @@ int aarch64_user_vm_replace_cow(uint64_t *pgdir, uint64_t virt,
         }
     }
     return 0;
+}
+
+
+struct vmm_walk_ctx {
+    arch_vmm_leaf_cb_t cb;
+    void              *ctx;
+    int                cb_rc;
+    bool               cb_stopped;
+};
+
+static int vmm_walk_trampoline(uint64_t va, uint64_t pa, uint32_t perm,
+                               uint64_t sw, bool stashed, void *raw_ctx)
+{
+    struct vmm_walk_ctx *w = (struct vmm_walk_ctx *)raw_ctx;
+    uint32_t vm = stashed ? perm_to_vm(0, sw) : perm_to_vm(perm, sw);
+    int rc = w->cb(va, pa, vm, stashed, w->ctx);
+    if (rc != 0) {
+        w->cb_rc = rc;
+        w->cb_stopped = true;
+    }
+    return rc;
+}
+
+int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
+                     arch_vmm_leaf_cb_t cb, void *ctx)
+{
+    bool user = false;
+    int rc = prepare_4k_root(pgdir, true, &user);
+    if (rc) return rc;
+    if (!user)
+        return -EINVAL;
+    if (cb == NULL)
+        return -EINVAL;
+    if ((start_va & (PAGE_4K_SIZE - 1)) != 0 ||
+        (end_va   & (PAGE_4K_SIZE - 1)) != 0)
+        return -EINVAL;
+    if (start_va > end_va ||
+        start_va < AARCH64_USER_MIN ||
+        end_va   > AARCH64_USER_LIMIT)
+        return -EINVAL;
+    if (start_va == end_va)
+        return 0;
+
+    struct vmm_walk_ctx w = {
+        .cb = cb,
+        .ctx = ctx,
+        .cb_rc = 0,
+        .cb_stopped = false,
+    };
+    rc = aarch64_pt_walk_4k(pgdir, start_va, end_va, vmm_walk_trampoline, &w);
+    if (w.cb_stopped)
+        return w.cb_rc;
+    return pt_err_to_linux(rc);
 }
 
 /* ── 2 MiB block map / unmap / split ─────────────────────────────── */
