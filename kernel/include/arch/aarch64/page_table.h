@@ -229,6 +229,18 @@ int aarch64_pt_map_2m_block(uint64_t *root, uint64_t va, uint64_t pa,
                             uint32_t perm);
 int aarch64_pt_ensure_device_2m(uint64_t *root, uint64_t va, uint64_t pa);
 
+/* Ensure variant mapping a 2 MiB Device block as Normal-NC (AttrIdx 2)
+ * instead — same ensure semantics (identical descriptor = no-op, any
+ * other live content = ECONFLICT) and the same gate/lock discipline.
+ * Boot-stage framebuffer VRAM pre-map use. */
+int aarch64_pt_ensure_normal_nc_2m(uint64_t *root, uint64_t va, uint64_t pa);
+
+/* Read-only query of a 2 MiB block slot: OK with the block PA and
+ * permissions when a block occupies the slot, -ENOENT when empty,
+ * -EINVAL when a 4 KiB table occupies it.  Walks without allocating. */
+int aarch64_pt_query_2m_block(const uint64_t *root, uint64_t va,
+                              uint64_t *pa_out, uint32_t *perm_out);
+
 /* Unmap a 2 MiB block at `va` (spec §4.4.5 / §5.2).  Returns the
  * prior physical address via `*pa_out` (NULL to discard) before
  * clearing the descriptor.  Holds pt_lock_for(root, l2) across the

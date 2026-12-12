@@ -94,6 +94,8 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
 const struct aarch64_pcie_topology *aarch64_pcie_topology_get(void);
 int aarch64_pcie_prepare(const struct boot_context *ctx);
 bool aarch64_pcie_xhci_bar0_ready(const struct pci_device *pdev);
+bool aarch64_pcie_bochs_bar0_lookup(const struct pci_device *pdev,
+                                    void **out_va, uint64_t *out_size);
 bool aarch64_v2m_query(const struct pci_device *pdev,
                        uint64_t *out_doorbell_phys,
                        uint32_t *out_base_spi,

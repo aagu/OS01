@@ -177,27 +177,32 @@ static int pci_decode_standard_bars(const struct pci_backend *backend,
 
         uint64_t bar_size = 0ULL;
         enum pci_error_scope bar_scope = PCI_ERROR_FUNCTION;
-        int sz_rc = pci_probe_bar_size(backend, bdf, bar_idx, kind, &bar_size, &bar_scope);
-        if (sz_rc == DEVICE_UNSAFE) {
-            *scope = bar_scope;
-            return DEVICE_UNSAFE;
-        }
-        if (sz_rc < 0) {
-            if (bar_scope == PCI_ERROR_ROOT) {
-                *scope = PCI_ERROR_ROOT;
-                return sz_rc;
-            }
-            clear_bar_slot(pdev, bar_idx);
-            if (is_64) {
-                clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
-                bar_idx++;
-            }
-            bad_bar = true;
-            continue;
-        }
-
-        if (bar_size == 0ULL && backend->prepared_bar_size) {
+        /* Consult the backend's early-measured table first: a BAR whose
+         * size was already validated during pre-mapping (same BDF, BAR
+         * index and bus address) must not be re-probed with config
+         * writes.  Only unknown BARs go through the sizing probe. */
+        if (backend->prepared_bar_size) {
             bar_size = backend->prepared_bar_size(bdf, bar_idx, pci_addr);
+        }
+        if (bar_size == 0ULL) {
+            int sz_rc = pci_probe_bar_size(backend, bdf, bar_idx, kind, &bar_size, &bar_scope);
+            if (sz_rc == DEVICE_UNSAFE) {
+                *scope = bar_scope;
+                return DEVICE_UNSAFE;
+            }
+            if (sz_rc < 0) {
+                if (bar_scope == PCI_ERROR_ROOT) {
+                    *scope = PCI_ERROR_ROOT;
+                    return sz_rc;
+                }
+                clear_bar_slot(pdev, bar_idx);
+                if (is_64) {
+                    clear_bar_slot(pdev, (uint8_t)(bar_idx + 1U));
+                    bar_idx++;
+                }
+                bad_bar = true;
+                continue;
+            }
         }
 
         if (bar_size > 0ULL && pci_addr > UINT64_MAX - bar_size) {

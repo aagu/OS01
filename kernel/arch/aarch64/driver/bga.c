@@ -10,7 +10,7 @@
 #include <driver/fb_cache.h>
 #include <driver/fb_state.h>
 #include <driver/fb_test.h>
-#include <arch/aarch64/fb_remap.h>
+#include <arch/aarch64/pcie.h>
 #include <arch/fb_copy.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
@@ -130,8 +130,34 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
 
     caps.vram_bytes = vram_capacity;
 
-    uint32_t *vram_va = NULL;
-    uint64_t mapped_size = 0;
+    /* Stage-5: consume the Stage-3 Normal-NC pre-map of the BAR0 VRAM
+     * (pcie_prepare_bochs_bar0).  Probing runs after arch_boot_percpu()
+     * set smp_starting and before the BSP publishes ipi_ready at
+     * arch_boot_runtime() — a live page-table edit here would trip
+     * vmm_gate_check(), so the mapping must come from the pre-map
+     * record and never from aarch64_fb_remap_prepare(). */
+    void *premap_va = NULL;
+    uint64_t premap_size = 0;
+    if (!aarch64_pcie_bochs_bar0_lookup(pdev, &premap_va, &premap_size)) {
+        log_warn("[bochs-display] BAR0 Normal-NC pre-map missing "
+                 "(bdf=%04x:%02x:%02x.%d addr=0x%llx)\n",
+                 (unsigned)pdev->domain, (unsigned)pdev->bus,
+                 (unsigned)pdev->slot, (unsigned)pdev->fn,
+                 (unsigned long long)vram_bar->address);
+        mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
+        s_mmio_base = NULL;
+        return -ENODEV;
+    }
+    if (premap_size < vram_capacity) {
+        log_warn("[bochs-display] BAR0 pre-map %llu MiB < vram capacity %llu MiB\n",
+                 (unsigned long long)(premap_size >> 20),
+                 (unsigned long long)(vram_capacity >> 20));
+        mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
+        s_mmio_base = NULL;
+        return -ENODEV;
+    }
+    uint32_t *vram_va = (uint32_t *)premap_va;
+    uint64_t mapped_size = vram_capacity;
 
     if (!has_gop) {
         struct fb_info modes[FB_MAX_MODES];
@@ -151,16 +177,6 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
         }
 
         fb_cache_policy_set(FB_CACHE_POLICY_WRITECOMBINE);
-        int vram_rc = aarch64_fb_remap_prepare(vram_bar->address, vram_capacity,
-                                               &vram_va, &mapped_size);
-        if (vram_rc != 0 || !vram_va) {
-            log_warn("[bochs-display] BAR0 remap_prepare failed rc=%d addr=0x%llx cap=0x%llx\n",
-                     vram_rc, (unsigned long long)vram_bar->address,
-                     (unsigned long long)vram_capacity);
-            mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
-            s_mmio_base = NULL;
-            return -ENODEV;
-        }
 
         bochs_dispi_program_mode(&s_mmio_dispi_ops,
                                  (uint16_t)init_info.width,
@@ -192,23 +208,13 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
             s_mmio_base = NULL;
             return -EBUSY;
         }
-        int vram_rc = aarch64_fb_remap_prepare(vram_bar->address, vram_capacity,
-                                               &vram_va, &mapped_size);
-        if (vram_rc != 0 || !vram_va) {
-            log_warn("[bochs-display] BAR0 remap_prepare failed rc=%d addr=0x%llx cap=0x%llx\n",
-                     vram_rc, (unsigned long long)vram_bar->address,
-                     (unsigned long long)vram_capacity);
-            fb_transition_end();
-            mmio_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
-            s_mmio_base = NULL;
-            return -ENODEV;
-        }
+        /* The Normal-NC direct map from the Stage-3 record is already
+         * live — no runtime remap/commit is needed to take over. */
     }
 
     int inst_rc = fb_install_backend(&caps, vram_va, mapped_size);
     if (inst_rc != 0) {
         log_warn("[bochs-display] fb_install_backend failed rc=%d\n", inst_rc);
-        aarch64_fb_remap_abort();
         if (has_gop) {
             fb_transition_end();
         }
@@ -217,7 +223,6 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return inst_rc;
     }
 
-    aarch64_fb_remap_commit();
     printk_fb_shadow_prepare();
     s_bochs_bound = true;
     bochs_dispi_register(&s_mmio_dispi_ops);

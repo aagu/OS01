@@ -54,8 +54,43 @@ int aarch64_boot_mmio_ctx_init(const struct boot_context *boot,
     return 0;
 }
 
-int aarch64_boot_mmio_map(const struct aarch64_boot_mmio_ctx *ctx,
-                          uint64_t base, uint64_t size)
+/* Undo the blocks a failed pre-map call installed: only slots whose
+ * current descriptor is exactly the (pa, perm) pair this call writes
+ * are unmapped, so a pre-existing identical mapping from a prior
+ * attempt is removed too (it carries no PCI-side record and would
+ * otherwise block the Device window split), while any other content is
+ * left untouched. */
+static void boot_mmio_rollback_created(const struct aarch64_boot_mmio_ctx *ctx,
+                                       uint64_t map_start, uint64_t blocks_done,
+                                       bool normal_nc)
+{
+    const uint32_t perm = normal_nc
+                              ? (AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC)
+                              : (AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE);
+    for (uint64_t j = 0; j < blocks_done; j++) {
+        uint64_t blk_pa = map_start + j * (uint64_t)PAGE_2M_SIZE;
+        uint64_t va = ARCH_PAGE_OFFSET + blk_pa;
+        uint64_t pa = 0;
+        uint32_t p = 0;
+        if (aarch64_pt_query_2m_block(ctx->ttbr1_root, va, &pa, &p) == AARCH64_PT_OK &&
+            pa == blk_pa && p == perm) {
+            (void)aarch64_pt_unmap_2m_block(ctx->ttbr1_root, va, NULL);
+        }
+    }
+}
+
+/* Shared per-2 MiB-block body for the Device and Normal-NC pre-map
+ * entry points.  Every block is validated against the UEFI RAM map
+ * (MMIO must not shadow RAM) and ensured idempotently at the direct-map
+ * VA (ARCH_PAGE_OFFSET + pa).
+ *
+ * Rollback is Normal-NC only: the NC record drives the MMIO32 window
+ * split, so record-less leftovers would block later Device mappings of
+ * the same window.  The Device path keeps its established
+ * partial-keep semantics (pinned by case_ram_pa_limit_and_partial_
+ * conflict: blocks validated before the failing one stay mapped). */
+static int boot_mmio_map_blocks(const struct aarch64_boot_mmio_ctx *ctx,
+                                uint64_t base, uint64_t size, bool normal_nc)
 {
     if (!ctx || !ctx->mmap_ptr || !ctx->ttbr1_root || size == 0ULL)
         return -EINVAL;
@@ -76,14 +111,43 @@ int aarch64_boot_mmio_map(const struct aarch64_boot_mmio_ctx *ctx,
         return -EFAULT;
     }
 
+    uint64_t done = 0;
     for (uint64_t blk_pa = map_start; blk_pa < map_end; blk_pa += blk_sz) {
         int ov = aarch64_uefi_range_overlaps_ram(
             ctx->mmap_ptr, ctx->stride, ctx->desc_count, blk_pa, blk_pa + blk_sz);
-        if (ov != 0)
+        if (ov != 0) {
+            if (normal_nc)
+                boot_mmio_rollback_created(ctx, map_start, done, normal_nc);
             return -EFAULT;
-        int mrc = aarch64_pt_ensure_device_2m(ctx->ttbr1_root, ARCH_PAGE_OFFSET + blk_pa, blk_pa);
-        if (mrc != AARCH64_PT_OK)
+        }
+        int mrc = normal_nc
+                      ? aarch64_pt_ensure_normal_nc_2m(ctx->ttbr1_root,
+                                                       ARCH_PAGE_OFFSET + blk_pa, blk_pa)
+                      : aarch64_pt_ensure_device_2m(ctx->ttbr1_root,
+                                                    ARCH_PAGE_OFFSET + blk_pa, blk_pa);
+        if (mrc != AARCH64_PT_OK) {
+            if (normal_nc)
+                boot_mmio_rollback_created(ctx, map_start, done, normal_nc);
             return -ENOMEM;
+        }
+        done++;
     }
     return 0;
+}
+
+int aarch64_boot_mmio_map(const struct aarch64_boot_mmio_ctx *ctx,
+                          uint64_t base, uint64_t size)
+{
+    return boot_mmio_map_blocks(ctx, base, size, false);
+}
+
+/* Normal-NC variant for framebuffer VRAM pre-mapping (write-combining):
+ * identical validation and block granularity, only the MAIR attribute
+ * index differs.  Callers must carve the range out of any overlapping
+ * Device window (see the PCIe MMIO32 pre-map split) so one PA never has
+ * two live mappings. */
+int aarch64_boot_mmio_map_nc(const struct aarch64_boot_mmio_ctx *ctx,
+                             uint64_t base, uint64_t size)
+{
+    return boot_mmio_map_blocks(ctx, base, size, true);
 }

@@ -547,6 +547,55 @@ TEST_FUNC(test_user_leaf_sets_ng_and_kernel_leaf_stays_global)
     assert_true((cdesc & AARCH64_PT_DESC_NG) != 0);
 }
 
+/* Stage-3 framebuffer VRAM pre-map primitive: aarch64_pt_ensure_normal_nc_2m()
+ * installs a 2 MiB Normal-NC block (AttrIdx 2) and conflicts with any other
+ * live descriptor at the same VA — this pins "one PA never carries two live
+ * mappings with different attributes" for the bochs BAR0 pre-map.  The
+ * descriptor is read back through aarch64_pt_read_l2_desc() and compared
+ * against aarch64_pt_encode_block_desc() so OA/attr/AP bits are checked as
+ * a whole, not field-by-field. */
+TEST_FUNC(test_ensure_normal_nc_2m_block_and_alias_conflict)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va2m = (TEST_VA_BASE & ~UINT64_C(0x1fffff)) + UINT64_C(0x200000);
+    uint64_t pa2m = 0x0a000000ULL;
+
+    /* First ensure installs a Normal-NC block descriptor. */
+    assert_eq(0, aarch64_pt_ensure_normal_nc_2m(root, va2m, pa2m));
+
+    uint64_t desc = 0;
+    assert_eq(0, aarch64_pt_read_l2_desc(root, va2m, &desc));
+    assert_true((desc & AARCH64_PT_DESC_VALID) != 0);
+    assert_true((desc & AARCH64_PT_DESC_TABLE) == 0);
+    assert_eq(aarch64_pt_encode_block_desc(pa2m,
+                                           AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC,
+                                           0),
+              desc);
+
+    /* Idempotent re-ensure with the identical descriptor. */
+    assert_eq(0, aarch64_pt_ensure_normal_nc_2m(root, va2m, pa2m));
+
+    /* A Device mapping of the same VA is rejected: no Device alias over the
+     * Normal-NC block (bochs BAR2 must stay Device while BAR0 stays NC). */
+    assert_eq(AARCH64_PT_ECONFLICT,
+              aarch64_pt_ensure_device_2m(root, va2m, pa2m));
+    assert_eq(AARCH64_PT_ECONFLICT,
+              aarch64_pt_ensure_normal_nc_2m(root, va2m, pa2m + PAGE_2M_SIZE));
+
+    /* The rollback query primitive (boot_mmio uses it to undo exactly the
+     * blocks a failed pre-map call installed) sees the block with the
+     * precise (PA, perm) pair the pre-map writes. */
+    uint64_t qpa = 0;
+    uint32_t qperm = 0;
+    assert_eq(0, aarch64_pt_query_2m_block(root, va2m, &qpa, &qperm));
+    assert_eq(pa2m, qpa);
+    assert_eq((uint32_t)(AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC), qperm);
+}
+
 TEST_FUNC(test_normal_nc_encode_decode_and_rejections)
 {
     mock_pool_reset();
@@ -596,6 +645,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_replace_classifies_pa_change_and_protnone_flip_as_bbm),
     TEST_ENTRY(test_user_leaf_sets_ng_and_kernel_leaf_stays_global),
     TEST_ENTRY(test_normal_nc_encode_decode_and_rejections),
+    TEST_ENTRY(test_ensure_normal_nc_2m_block_and_alias_conflict),
 TEST_LIST_END
 
 int main(void)

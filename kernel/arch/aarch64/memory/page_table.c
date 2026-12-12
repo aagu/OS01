@@ -1133,9 +1133,12 @@ int aarch64_pt_map_2m_block(uint64_t *root, uint64_t va, uint64_t pa,
     return AARCH64_PT_OK;
 }
 
-int aarch64_pt_ensure_device_2m(uint64_t *root, uint64_t va, uint64_t pa)
+/* Shared 2 MiB block "ensure" body (spec §4.4 ensure semantics: an
+ * identical descriptor is a no-op, any other live content is
+ * ECONFLICT).  perm carries the access class and the memory attribute
+ * (DEVICE or NORMAL_NC; plain Normal needs no ensure path today). */
+static int pt_ensure_2m(uint64_t *root, uint64_t va, uint64_t pa, uint32_t perm)
 {
-    const uint32_t perm = AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE;
     uint64_t want_desc;
     uint64_t l2_idx;
     uint64_t root_pa;
@@ -1184,6 +1187,19 @@ int aarch64_pt_ensure_device_2m(uint64_t *root, uint64_t va, uint64_t pa)
     return AARCH64_PT_OK;
 }
 
+int aarch64_pt_ensure_device_2m(uint64_t *root, uint64_t va, uint64_t pa)
+{
+    return pt_ensure_2m(root, va, pa, AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE);
+}
+
+/* Normal-NC 2 MiB block ensure (AttrIdx 2, MAIR bits[23:16] = 0x44).
+ * Boot-stage MMIO pre-map use: framebuffer VRAM mapped write-combining
+ * before device probes run, so no runtime PT write is needed. */
+int aarch64_pt_ensure_normal_nc_2m(uint64_t *root, uint64_t va, uint64_t pa)
+{
+    return pt_ensure_2m(root, va, pa, AARCH64_PT_KERNEL_RW | AARCH64_PT_NORMAL_NC);
+}
+
 /* Unmap a 2 MiB block (spec §4.4.5).  Reads pmd[l2] and dispatches:
  *   - block (V=1, bit1=0) → return PA via *pa_out, clear entry,
  *                            local TLBI, return OK.
@@ -1230,6 +1246,58 @@ int aarch64_pt_unmap_2m_block(uint64_t *root, uint64_t va,
     dsb_ishst();
     if (is_active_root(root)) tlb_invalidate_local(va);
     spin_unlock(pt_lock);
+    return AARCH64_PT_OK;
+}
+
+/* Read-only query of a 2 MiB block slot (spec §5 introspection): OK
+ * with the block's PA and access/attribute permissions when a block
+ * occupies the slot, -ENOENT when empty, -EINVAL when a table (4 KiB
+ * granule) occupies it.  Walks without allocating; holds
+ * pt_lock_for(root, l2) across the read.  Block descriptors share the
+ * page-leaf attribute/AP layout, so the fields are decoded here
+ * (decode_perm demands TABLE=1 and cannot be reused). */
+int aarch64_pt_query_2m_block(const uint64_t *root, uint64_t va,
+                              uint64_t *pa_out, uint32_t *perm_out)
+{
+    vmm_gate_check();
+    int rv = root_valid(root);
+    if (rv != AARCH64_PT_OK) return rv;
+    if (!va_canonical(va)) return AARCH64_PT_EINVAL;
+    if ((va & (PAGE_2M_SIZE - 1)) != 0) return AARCH64_PT_EINVAL;
+
+    uint64_t l2_idx = (va >> AARCH64_PT_L2_SHIFT) & AARCH64_PT_IDX_MASK;
+    uint64_t root_pa = (uint64_t)((uintptr_t)root - (uintptr_t)ARCH_PAGE_OFFSET);
+    spinlock_T *pt_lock = pt_lock_for(root_pa, (uint32_t)l2_idx);
+    spin_lock(pt_lock);
+
+    uint64_t *pmd = NULL;
+    int wr = AARCH64_PT_OK;
+    int wrc = walk_to_l2((uint64_t *)root, va, false, &pmd, &wr);
+    if (wrc != 0) {
+        spin_unlock(pt_lock);
+        return wr;
+    }
+
+    uint64_t desc = pmd[l2_idx];
+    spin_unlock(pt_lock);
+
+    if ((desc & AARCH64_PT_DESC_VALID) == 0) return AARCH64_PT_ENOENT;
+    if ((desc & AARCH64_PT_DESC_TABLE) != 0) return AARCH64_PT_EINVAL;
+
+    if (pa_out) *pa_out = desc & AARCH64_PT_BLOCK_OA_MASK;
+    if (perm_out) {
+        uint64_t attr = desc & (UINT64_C(0x7) << 2);
+        uint64_t ap = desc & AARCH64_PT_AP_MASK;
+        uint32_t perm = 0;
+        if (attr == AARCH64_PT_ATTR_DEVICE) perm |= AARCH64_PT_DEVICE;
+        else if (attr == AARCH64_PT_ATTR_NORMAL_NC) perm |= AARCH64_PT_NORMAL_NC;
+        else if (attr != AARCH64_PT_ATTR_NORMAL) return AARCH64_PT_EINVAL;
+        bool is_ro = (ap & UINT64_C(0x80)) != 0;      /* AP[2] */
+        bool is_kernel = (ap & UINT64_C(0x40)) == 0;  /* AP[1] */
+        if (is_kernel) perm |= is_ro ? AARCH64_PT_KERNEL_RO : AARCH64_PT_KERNEL_RW;
+        else perm |= is_ro ? AARCH64_PT_USER_RO : AARCH64_PT_USER_RW;
+        *perm_out = perm;
+    }
     return AARCH64_PT_OK;
 }
 
