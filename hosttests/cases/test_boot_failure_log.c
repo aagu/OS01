@@ -219,6 +219,31 @@ static void test_stop_emits_root_diag(void)
     assert_true(strstr(capture_buf, " err=-5\n") != NULL);
 }
 
+void _log_info_impl(const char *fmt, ...);
+
+static void test_aarch64_log_hex_and_long_long(void)
+{
+    reset_capture();
+    _log_info_impl("[gicv3-its] ready: base=0x%llx dev_bits=%u pta=%u\n",
+                   (unsigned long long)0x8080000ULL, 16u, 0u);
+    assert_str_eq("[gicv3-its] ready: base=0x8080000 dev_bits=16 pta=0\n",
+                  capture_buf);
+
+    reset_capture();
+    _log_info_impl("llx=%016llx llX=%llX llu=%llu lld=%lld ld=%ld lx=%lx lX=%08lX\n",
+                   (unsigned long long)0x1234abcdefULL,
+                   (unsigned long long)0xdeadbeefULL,
+                   (unsigned long long)18446744073709551615ULL,
+                   (long long)INT64_MIN_VAL,
+                   (long)-42L,
+                   (unsigned long)0x8080000UL,
+                   (unsigned long)0xabUL);
+    assert_str_eq(
+        "llx=0000001234abcdef llX=DEADBEEF llu=18446744073709551615 "
+        "lld=-9223372036854775808 ld=-42 lx=0x8080000 lX=0x000000AB\n",
+        capture_buf);
+}
+
 int main(void)
 {
     TEST_SUITE("BOOT-3 boot_failure_log");
@@ -228,6 +253,7 @@ int main(void)
     test_warn_int64_min_and_negative();
     test_null_stage_and_component();
     test_stop_emits_root_diag();
+    test_aarch64_log_hex_and_long_long();
     TEST_RESULTS();
     return 0;
 }

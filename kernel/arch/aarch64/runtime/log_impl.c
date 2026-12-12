@@ -4,10 +4,13 @@
  * provides a hand-rolled mini-formatter supporting the conversion
  * specifiers that actually appear in aarch64 kernel code today:
  *
- *   %s   NUL-terminated string     (kputs handles)
- *   %u   unsigned int (decimal)    (kputu handles)
- *   %lu  unsigned long (decimal, 64-bit)  (kputu handles)
- *   %p   pointer (0xHEX via kputx)
+ *   %s             NUL-terminated string              (kputs handles)
+ *   %d / %ld / %lld signed decimal                    (kputu handles)
+ *   %u / %lu / %llu unsigned decimal                  (kputu handles)
+ *   %x / %X        unsigned hex (optional 0-pad width)
+ *   %lx / %lX      legacy 64-bit hex with "0x" prefix (optional 0-pad width)
+ *   %llx / %llX    64-bit hex without "0x" prefix     (optional 0-pad width)
+ *   %p             pointer (0xHEX via kputx)
  *
  * Anything else (incl. unknown specifiers) is passed through to
  * kputs verbatim so regressions are visible — better than silently
@@ -51,8 +54,8 @@ static void emit_hex(uint64_t v, int min_width, int uppercase)
     }
 }
 
-/* Common body: walk `fmt`, expand %s / %u / %lu / %x / %lx / %p, emit everything
- * else byte-by-byte. */
+/* Common body: walk `fmt`, expand %s / %d / %ld / %lld / %u / %lu / %llu /
+ * %x / %X / %lx / %lX / %llx / %llX / %p, emit everything else byte-by-byte. */
 static void vlog(const char *fmt, va_list ap)
 {
     while (*fmt) {
@@ -81,7 +84,7 @@ static void vlog(const char *fmt, va_list ap)
                 int val = va_arg(ap, int);
                 if (val < 0) {
                     kputs("-");
-                    kputu((uint64_t)(unsigned)(-val));
+                    kputu((uint64_t)(-(unsigned)val));
                 } else {
                     kputu((uint64_t)(unsigned)val);
                 }
@@ -94,17 +97,53 @@ static void vlog(const char *fmt, va_list ap)
                 fmt = p + 1;
                 continue;
             }
-            if (min_width == 0 && spec == 'l') {
-                if (p[1] == 'u') {
+            if (spec == 'l') {
+                if (p[1] == 'l') {
+                    if (min_width == 0 && p[2] == 'u') {
+                        kputu((uint64_t)va_arg(ap, unsigned long long));
+                        fmt = p + 3;
+                        continue;
+                    }
+                    if (min_width == 0 && p[2] == 'd') {
+                        long long val = va_arg(ap, long long);
+                        if (val < 0) {
+                            kputs("-");
+                            kputu((uint64_t)(-(unsigned long long)val));
+                        } else {
+                            kputu((uint64_t)val);
+                        }
+                        fmt = p + 3;
+                        continue;
+                    }
+                    if (p[2] == 'x' || p[2] == 'X') {
+                        /* %llx / %llX — standard hex without auto "0x" prefix */
+                        emit_hex((uint64_t)va_arg(ap, unsigned long long),
+                                 min_width, p[2] == 'X');
+                        fmt = p + 3;
+                        continue;
+                    }
+                }
+                if (min_width == 0 && p[1] == 'u') {
                     kputu((uint64_t)va_arg(ap, unsigned long));
                     fmt = p + 2;
                     continue;
                 }
+                if (min_width == 0 && p[1] == 'd') {
+                    long val = va_arg(ap, long);
+                    if (val < 0) {
+                        kputs("-");
+                        kputu((uint64_t)(-(unsigned long)val));
+                    } else {
+                        kputu((uint64_t)val);
+                    }
+                    fmt = p + 2;
+                    continue;
+                }
                 if (p[1] == 'x' || p[1] == 'X') {
-                    /* %lx — minimal hex long */
+                    /* %lx / %lX — legacy aarch64 logger emits "0x" prefix */
                     kputs("0x");
                     emit_hex((uint64_t)va_arg(ap, unsigned long),
-                             0, p[1] == 'X');
+                             min_width, p[1] == 'X');
                     fmt = p + 2;
                     continue;
                 }
