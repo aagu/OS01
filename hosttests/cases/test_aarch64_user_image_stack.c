@@ -39,6 +39,7 @@
 #include <arch/aarch64/user_mm.h>
 #include <arch/aarch64/user_vm_internal.h>
 #include <arch/aarch64/user_vm_policy.h>
+#include <memory/mm_rss.h>
 #include <arch/aarch64/vmm_backend.h>
 #include <fs/elf.h>
 #include <memory/vm_area.h>
@@ -227,26 +228,18 @@ static void fixture_reset(uint64_t stack_base)
     build_elf();
 }
 
-static user_vm_page_t *resident_at(mm_t *mm, uint64_t va)
+static int count_walk_cb(uint64_t va, const struct user_vm_leaf *leaf, void *ctx)
 {
-    for (list_t *p = mm->resident_list.next; p; p = p->next) {
-        user_vm_page_t *r = (user_vm_page_t *)
-            ((char *)p - offsetof(user_vm_page_t, list));
-        if (r->va == va)
-            return r;
-    }
-    return NULL;
+    (void)va;
+    if (leaf->state == USER_VM_PRESENT || leaf->state == USER_VM_STASHED)
+        (*(int *)ctx)++;
+    return 0;
 }
 
-static int count_source(mm_t *mm, uint32_t source)
+static int count_leaves_in_range(mm_t *mm, uint64_t start, uint64_t end)
 {
     int n = 0;
-    for (list_t *p = mm->resident_list.next; p; p = p->next) {
-        user_vm_page_t *r = (user_vm_page_t *)
-            ((char *)p - offsetof(user_vm_page_t, list));
-        if (r->source == source)
-            n++;
-    }
+    (void)arch_user_vm_walk(mm->pgdir, start, end, count_walk_cb, &n);
     return n;
 }
 
@@ -317,8 +310,9 @@ TEST_FUNC(test_raw_single_page_stack_load)
     uint64_t top = base + RAW_PAGES * PAGE_BYTES;
 
     assert_eq(WINDOW_FIRST_BASE, base);
-    assert_eq(1, count_source(mm, USER_VM_PAGE_STACK));
-    assert_eq(2, count_source(mm, USER_VM_PAGE_ELF));
+    assert_eq(1, count_leaves_in_range(mm, base, top));
+    assert_eq(2, count_leaves_in_range(mm, ELF_TEXT_VA, ELF_DATA_VA + PAGE_BYTES));
+    assert_eq(3ULL * PAGE_BYTES, mm_rss_bytes(mm));
 
     /* The stack leaf is present, private RW/NX and zero-filled. */
     assert_eq(1, user_vm_test_leaf_state_in(root, base));
@@ -387,8 +381,9 @@ TEST_FUNC(test_product_stack_capacity_at_window_end)
     uint64_t top = base + PRODUCT_PAGES * PAGE_BYTES;
 
     assert_eq(WINDOW_LAST_BASE, base);
-    assert_eq(PRODUCT_PAGES, count_source(mm, USER_VM_PAGE_STACK));
-    assert_eq(2, count_source(mm, USER_VM_PAGE_ELF));
+    assert_eq(PRODUCT_PAGES, count_leaves_in_range(mm, base, top));
+    assert_eq(2, count_leaves_in_range(mm, ELF_TEXT_VA, ELF_DATA_VA + PAGE_BYTES));
+    assert_eq((uint64_t)(PRODUCT_PAGES + 2) * PAGE_BYTES, mm_rss_bytes(mm));
 
     /* Every leaf present, private RW/NX; the guard stays unmapped. */
     int present = 0;
@@ -414,19 +409,15 @@ TEST_FUNC(test_product_stack_capacity_at_window_end)
     }
     assert_eq(2, count_vmas(mm));
 
-    /* Every stack record carries the explicit STACK source and the
-     * ELF records the explicit ELF source. */
+    /* Every stack leaf and ELF leaf is present and privately owned. */
     {
-        user_vm_page_t *r = resident_at(mm, base);
-        assert_not_null(r);
-        if (r) {
-            assert_eq(USER_VM_PAGE_STACK, r->source);
-            assert_eq(USER_VM_PAGE_PRIVATE, r->share);
-        }
-        r = resident_at(mm, ELF_TEXT_VA);
-        assert_not_null(r);
-        if (r)
-            assert_eq(USER_VM_PAGE_ELF, r->source);
+        struct user_vm_leaf leaf;
+        assert_eq(0, arch_user_vm_query(root, base, &leaf));
+        assert_eq(USER_VM_PRESENT, leaf.state);
+        assert_eq(0U, leaf.flags & (VM_SHARED_REF | VM_COW | VM_BACKING));
+        assert_eq(0, arch_user_vm_query(root, ELF_TEXT_VA, &leaf));
+        assert_eq(USER_VM_PRESENT, leaf.state);
+        assert_eq(0U, leaf.flags & (VM_SHARED_REF | VM_COW | VM_BACKING));
     }
 
     aarch64_user_image_destroy(img);
@@ -666,21 +657,16 @@ TEST_FUNC(test_product_stack_fork_parent_and_child)
     mm_t *cmm = aarch64_user_image_mm(child);
     assert_not_null(cmm);
 
-    user_vm_test_reset_resident_touches();
     assert_eq(0, user_vm_clone_fork(pmm, cmm, publish_ok, NULL));
 
-    /* The publish stage links 514 child records in ascending VA
-     * order; the tail fast path must keep that constant per item. */
-    assert_eq(2 + PRODUCT_PAGES, user_vm_test_insert_calls());
-    assert_true(user_vm_test_insert_touches() <=
-                2 * (2 + PRODUCT_PAGES));
-
-    assert_eq(PRODUCT_PAGES, count_source(cmm, USER_VM_PAGE_STACK));
-    assert_eq(2, count_source(cmm, USER_VM_PAGE_ELF));
+    uint64_t top = base + PRODUCT_PAGES * PAGE_BYTES;
+    assert_eq(PRODUCT_PAGES, count_leaves_in_range(cmm, base, top));
+    assert_eq(2, count_leaves_in_range(cmm, ELF_TEXT_VA, ELF_DATA_VA + PAGE_BYTES));
+    assert_eq((uint64_t)(2 + PRODUCT_PAGES) * PAGE_BYTES, mm_rss_bytes(cmm));
     assert_eq(2 * (2 + PRODUCT_PAGES), user_vm_test_leaf_count());
 
-    /* The stack leaves are now COW-shared: parent RO/NX, refs == 2. */
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    /* The stack leaves are now COW-shared: parent RO/NX + SHARED_REF|COW, refs == 2. */
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm_in(pmm->pgdir, base));
     assert_eq(2, page_cow_refs(user_vm_test_leaf_pa_in(pmm->pgdir, base)));
 

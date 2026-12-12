@@ -15,6 +15,7 @@
 #include <arch/aarch64/user_vm.h>
 #include <arch/aarch64/user_vm_internal.h>
 #include <arch/aarch64/vmm_backend.h>
+#include <arch/aarch64/mmu.h>
 #include <errno.h>
 #include <log/log.h>
 #include <memory/vmm.h>

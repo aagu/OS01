@@ -26,7 +26,9 @@
 #include <arch/aarch64/user_image.h>
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/user_vm.h>
+#include <arch/aarch64/mmu.h>
 #include <arch/aarch64/user_vm_internal.h>
+#include <memory/mm_rss.h>
 #include <intr/dispatch.h>
 #include <arch/aarch64/user_vm_leaf.h>
 #include <memory/user_resident.h>
@@ -70,6 +72,9 @@ void vmm_gate_violation(const char *reason)
     longjmp(g_fatal_jb, 1);
 }
 
+static uint64_t g_test_mm_seq = 0;
+#define user_vm_test_reset() do { (user_vm_test_reset)(); g_test_mm_seq = 0; } while (0)
+
 static mm_t *new_mm(uint64_t heap_base)
 {
     mm_t *mm = calloc(1, sizeof(*mm));
@@ -77,9 +82,13 @@ static mm_t *new_mm(uint64_t heap_base)
     list_init(&mm->vma_list);
     spin_init(&mm->lock);
     mm->mmap_base = BASE;
-    /* The fake M3 backend keys only on the VA; the root pointer is
-     * never dereferenced. */
-    mm->pgdir = (uint64_t *)(uintptr_t)0x8000;
+    /* First mm in each test gets the default 0x8000 root; additional
+     * concurrent mms get distinct roots so each has its own PT tree. */
+    if (g_test_mm_seq == 0)
+        mm->pgdir = (uint64_t *)(uintptr_t)0x8000;
+    else
+        mm->pgdir = (uint64_t *)(uintptr_t)(0x10000 + g_test_mm_seq * 0x1000);
+    g_test_mm_seq++;
     assert_eq(0, user_vm_init_heap(mm, heap_base));
     return mm;
 }
@@ -206,11 +215,6 @@ TEST_FUNC(test_demand_fault_allocates_zero_page_and_oom)
     mm_t *mm = new_mm(HEAP_BASE);
     assert_eq((int64_t)BASE,
               test_mmap_call(mm, 0, 0x2000, PROT_RW, MAP_ANON_PRIVATE));
-
-    /* Record allocation OOM. */
-    user_vm_test_fail_node_after(0);
-    assert_eq(-ENOMEM, user_vm_fault(mm, BASE, true));
-    assert_eq(0, user_vm_test_leaf_count());
 
     /* Page allocation OOM. */
     user_vm_test_fail_page_after(0);
@@ -992,14 +996,45 @@ TEST_FUNC(test_fault_entry_fills_and_refuses)
  * chain; the record carries its source, logical permission and the
  * exclusive/share state, and destroy releases it exactly once. */
 
-static user_vm_page_t *resident_at(mm_t *mm, uint64_t va)
+static bool leaf_at(mm_t *mm, uint64_t va, struct user_vm_leaf *out)
 {
-    for (list_t *p = mm->resident_list.next; p; p = p->next) {
-        user_vm_page_t *r = (user_vm_page_t *)p;   /* list is first */
-        if (r->va == va)
-            return r;
-    }
-    return NULL;
+    if (!mm || !mm->pgdir)
+        return false;
+    return arch_user_vm_query(mm->pgdir, va, out) == 0 &&
+           out->state != USER_VM_ABSENT;
+}
+
+static bool leaf_is_shared(mm_t *mm, uint64_t va)
+{
+    struct user_vm_leaf leaf;
+    return leaf_at(mm, va, &leaf) && (leaf.flags & VM_SHARED_REF) != 0;
+}
+
+static bool leaf_is_private(mm_t *mm, uint64_t va)
+{
+    struct user_vm_leaf leaf;
+    return leaf_at(mm, va, &leaf) &&
+           (leaf.flags & (VM_SHARED_REF | VM_COW)) == 0;
+}
+
+static bool leaf_is_backing(mm_t *mm, uint64_t va)
+{
+    struct user_vm_leaf leaf;
+    return leaf_at(mm, va, &leaf) && (leaf.flags & VM_BACKING) != 0;
+}
+
+static uint64_t leaf_pa_of(mm_t *mm, uint64_t va)
+{
+    struct user_vm_leaf leaf;
+    return leaf_at(mm, va, &leaf) ? leaf.pa : 0;
+}
+
+static int count_walk_cb(uint64_t va, const struct user_vm_leaf *leaf, void *ctx)
+{
+    (void)va;
+    if (leaf->state == USER_VM_PRESENT || leaf->state == USER_VM_STASHED)
+        (*(int *)ctx)++;
+    return 0;
 }
 
 TEST_FUNC(test_map_image_page_records_source_and_ownership)
@@ -1026,17 +1061,11 @@ TEST_FUNC(test_map_image_page_records_source_and_ownership)
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(AARCH64_USER_STACK_BASE));
 
-    user_vm_page_t *elf = resident_at(mm, 0x400000);
-    assert_not_null(elf);
-    assert_eq((uint32_t)USER_VM_PAGE_ELF, elf->source);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), elf->logical);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, elf->share);
-
-    user_vm_page_t *stk = resident_at(mm, AARCH64_USER_STACK_BASE);
-    assert_not_null(stk);
-    assert_eq((uint32_t)USER_VM_PAGE_STACK, stk->source);
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC), stk->logical);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, stk->share);
+    assert_true(leaf_is_private(mm, 0x400000));
+    assert_false(leaf_is_backing(mm, 0x400000));
+    assert_true(leaf_is_private(mm, AARCH64_USER_STACK_BASE));
+    assert_false(leaf_is_backing(mm, AARCH64_USER_STACK_BASE));
+    assert_eq(2ULL * PAGE_4K_SIZE, mm_rss_bytes(mm));
 
     /* mm destroy releases every record once, in VA order. */
     user_vm_destroy(mm);
@@ -1056,13 +1085,7 @@ TEST_FUNC(test_map_image_page_failure_keeps_pa_with_caller)
     uint64_t pa = alloc_4k_page();
     assert_true(pa != 0);
 
-    /* Record allocation failure: nothing mapped, PA untouched. */
-    user_vm_test_fail_node_after(0);
-    assert_eq(-ENOMEM, user_vm_map_image_page(mm, 0x400000, pa,
-                                              VM_USER_RW | VM_NO_EXEC,
-                                              USER_VM_PAGE_ELF));
-    assert_eq(0, user_vm_test_leaf_count());
-    assert_eq(0, user_vm_test_free_count());
+
 
     /* Leaf-map failure: the record is released, PA still the caller's. */
     user_vm_test_fail_map_after(0);
@@ -1087,13 +1110,7 @@ TEST_FUNC(test_map_image_page_failure_keeps_pa_with_caller)
     /* Only the two image sources are accepted. */
     assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa,
                                               VM_USER_RW | VM_NO_EXEC,
-                                              USER_VM_PAGE_ANON));
-    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa,
-                                              VM_USER_RW | VM_NO_EXEC,
-                                              USER_VM_PAGE_IO));
-    assert_eq(-EINVAL, user_vm_map_image_page(mm, 0x400000, pa,
-                                              VM_USER_RW | VM_NO_EXEC,
-                                              USER_VM_PAGE_BACKING));
+                                              (enum user_vm_page_source)99));
 
     assert_eq(0, user_vm_map_image_page(mm, 0x400000, pa,
                                         VM_USER_RW | VM_NO_EXEC,
@@ -1122,9 +1139,10 @@ TEST_FUNC(test_replace_cow_forwarding_parent_child_roots)
     uint64_t new_pa = alloc_4k_page();
     assert_true(old_pa != 0 && new_pa != 0);
 
-    /* The parent leaf is the post-fork RO/NX shared copy. */
+    /* The parent leaf is the post-fork RO/NX shared COW copy. */
     assert_eq(0, arch_vmm_map_4k_new(parent, old_pa, BASE,
-                                     VM_USER_RO | VM_NO_EXEC));
+                                     VM_USER_RO | VM_NO_EXEC |
+                                     VM_SHARED_REF | VM_COW));
 
     /* The child tree has no leaf at the same VA. */
     assert_eq(-ENOENT, arch_user_vm_replace_cow(child, BASE, old_pa, new_pa));
@@ -1201,10 +1219,10 @@ static uint64_t fault_private_page(mm_t *mm, uint64_t va)
         assert_eq((int64_t)(va + PAGE_4K_SIZE),
                   user_vm_brk(mm, va + PAGE_4K_SIZE));
     assert_eq(0, user_vm_fault(mm, va, true));
-    user_vm_page_t *r = resident_at(mm, va);
-    assert_not_null(r);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    return r->pa;
+    struct user_vm_leaf leaf;
+    assert_true(leaf_at(mm, va, &leaf));
+    assert_true(leaf_is_private(mm, va));
+    return leaf.pa;
 }
 
 TEST_FUNC(test_clone_fork_shares_and_downgrades)
@@ -1225,34 +1243,25 @@ TEST_FUNC(test_clone_fork_shares_and_downgrades)
     assert_eq(1, probe.calls);
     assert_eq(1234, probe.pid);
 
-    /* Parent: the writable leaf was lowered, both records are shared,
-     * and both pages hold two references. */
-    user_vm_page_t *pr = resident_at(parent, HEAP_BASE);
-    assert_not_null(pr);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, pr->share);
+    /* Parent: the writable leaf was lowered to RO+SHARED_REF|COW, RO leaf
+     * carries SHARED_REF, and both pages hold two references. */
+    assert_true(leaf_is_shared(parent, HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(rw_pa));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
 
-    user_vm_page_t *pro = resident_at(parent, 0x400000);
-    assert_not_null(pro);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, pro->share);
+    assert_true(leaf_is_shared(parent, 0x400000));
     assert_eq(2, user_vm_test_cow_refs(ro_pa));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF),
               user_vm_test_leaf_vm(0x400000));
 
-    /* Child: independent root, same PAs, read-only leaves, shared
-     * records and copied metadata. */
+    /* Child: independent root, same PAs, read-only shared leaves, RSS copied. */
     assert_eq(rw_pa, user_vm_test_leaf_pa_in(child->pgdir, HEAP_BASE));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm_in(child->pgdir, HEAP_BASE));
-    user_vm_page_t *cr = resident_at(child, HEAP_BASE);
-    assert_not_null(cr);
-    assert_eq(rw_pa, cr->pa);
-    assert_eq((uint32_t)USER_VM_PAGE_ANON, cr->source);
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC), cr->logical);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, cr->share);
+    assert_true(leaf_is_shared(child, HEAP_BASE));
     assert_eq(ro_pa, user_vm_test_leaf_pa_in(child->pgdir, 0x400000));
+    assert_eq(2ULL * PAGE_4K_SIZE, mm_rss_bytes(child));
 
     assert_eq(vma_count(parent), vma_count(child));
     assert_eq(parent->start_brk, child->start_brk);
@@ -1292,16 +1301,14 @@ TEST_FUNC(test_clone_fork_first_leaf_failure_leaves_parent)
     assert_eq(0, probe.calls);
 
     /* Parent untouched: still private, RW, unreferenced. */
-    user_vm_page_t *pr = resident_at(parent, HEAP_BASE);
-    assert_not_null(pr);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, pr->share);
+    assert_true(leaf_is_private(parent, HEAP_BASE));
     assert_eq(0, user_vm_test_cow_refs(pa));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
 
     /* Child empty and handed back to the caller. */
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, HEAP_BASE));
-    assert_null(child->resident_list.next);
+    assert_eq(0ULL, mm_rss_bytes(child));
     assert_eq(0, vma_count(child));
     assert_eq((uint64_t)0, child->start_brk);
     assert_eq(0, user_vm_test_free_count());
@@ -1334,7 +1341,7 @@ TEST_FUNC(test_clone_fork_second_leaf_failure_removes_first)
     assert_eq(0, user_vm_test_cow_refs(pa2));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
-    assert_null(child->resident_list.next);
+    assert_eq(0ULL, mm_rss_bytes(child));
 
     user_vm_destroy(child);
     free(child);
@@ -1354,9 +1361,9 @@ TEST_FUNC(test_clone_fork_publish_failure_mixed_refs)
     assert_eq(0, user_vm_map_image_page(parent, 0x400000, shared_pa,
                                         VM_USER_RO | VM_NO_EXEC,
                                         USER_VM_PAGE_ELF));
-    user_vm_page_t *shared = resident_at(parent, 0x400000);
-    assert_not_null(shared);
-    shared->share = USER_VM_PAGE_SHARED;
+    assert_eq(0, arch_vmm_update_4k(parent->pgdir, shared_pa, 0x400000,
+                                    VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF,
+                                    NULL, NULL));
     user_vm_test_set_cow_refs(shared_pa, 2);
 
     struct clone_publish_probe probe = { 0, 0 };
@@ -1365,23 +1372,21 @@ TEST_FUNC(test_clone_fork_publish_failure_mixed_refs)
     assert_eq(1, probe.calls);
 
     /* First-share page: 0→2→0, exclusive again, PA not freed. */
-    user_vm_page_t *priv = resident_at(parent, HEAP_BASE);
-    assert_not_null(priv);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, priv->share);
+    assert_true(leaf_is_private(parent, HEAP_BASE));
     assert_eq(0, user_vm_test_cow_refs(private_pa));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
 
-    /* Already-shared page: 2→3→2 and its RO/NX leaf is untouched. */
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, shared->share);
+    /* Already-shared page: 2→3→2 and its RO/NX+SHARED_REF leaf is untouched. */
+    assert_true(leaf_is_shared(parent, 0x400000));
     assert_eq(2, user_vm_test_cow_refs(shared_pa));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF),
               user_vm_test_leaf_vm(0x400000));
 
-    /* No child leaf, record, VMA or freed page survives. */
+    /* No child leaf, VMA or freed page survives. */
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, HEAP_BASE));
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, 0x400000));
-    assert_null(child->resident_list.next);
+    assert_eq(0ULL, mm_rss_bytes(child));
     assert_eq(0, vma_count(child));
     assert_eq(0, user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
@@ -1399,11 +1404,9 @@ TEST_FUNC(test_clone_fork_overflow_fails_preflight)
     mm_t *child  = new_child_mm(0x9000);
 
     uint64_t pa = fault_private_page(parent, HEAP_BASE);
-    user_vm_page_t *pr = resident_at(parent, HEAP_BASE);
-    assert_not_null(pr);
-    pr->share = USER_VM_PAGE_SHARED;
     assert_eq(0, arch_vmm_update_4k(parent->pgdir, pa, HEAP_BASE,
-                                    VM_USER_RO | VM_NO_EXEC, NULL, NULL));
+                                    VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW,
+                                    NULL, NULL));
     user_vm_test_set_cow_refs(pa, UINT16_MAX);
 
     struct clone_publish_probe probe = { 0, 0 };
@@ -1411,9 +1414,9 @@ TEST_FUNC(test_clone_fork_overflow_fails_preflight)
                                              &probe));
     assert_eq(0, probe.calls);
     assert_eq((uint16_t)UINT16_MAX, user_vm_test_cow_refs(pa));
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, pr->share);
+    assert_true(leaf_is_shared(parent, HEAP_BASE));
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, HEAP_BASE));
-    assert_null(child->resident_list.next);
+    assert_eq(0ULL, mm_rss_bytes(child));
 
     user_vm_destroy(child);
     free(child);
@@ -1440,9 +1443,9 @@ TEST_FUNC(test_clone_fork_twice_2_3_2)
                                           &probe));
     assert_eq(1, probe.calls);
     assert_eq(2, user_vm_test_cow_refs(pa));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
-    assert_null(child2->resident_list.next);
+    assert_eq(0ULL, mm_rss_bytes(child2));
 
     user_vm_destroy(child2);
     free(child2);
@@ -1463,38 +1466,36 @@ TEST_FUNC(test_clone_fork_twice_2_3_2)
 static uint64_t fault_mmap_page(mm_t *mm, uint64_t va)
 {
     assert_eq(0, user_vm_fault(mm, va, true));
-    user_vm_page_t *r = resident_at(mm, va);
-    assert_not_null(r);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    return r->pa;
+    struct user_vm_leaf leaf;
+    assert_true(leaf_at(mm, va, &leaf));
+    assert_true(leaf_is_private(mm, va));
+    return leaf.pa;
 }
 
-/* Put a resident page into the post-fork shared state: RO/NX hardware
- * for a logical-RW page, the requested hardware word otherwise, and
- * `refs` PMM COW references. */
-static user_vm_page_t *make_shared_page(mm_t *mm, uint64_t va, uint16_t refs,
-                                        uint32_t logical)
+/* Put a resident page into the post-fork shared state: RO/NX + SHARED_REF|COW
+ * for a logical-RW page, the requested hardware word + SHARED_REF otherwise,
+ * and `refs` PMM COW references. */
+static uint64_t make_shared_page(mm_t *mm, uint64_t va, uint16_t refs,
+                                 uint32_t logical)
 {
-    user_vm_page_t *r = resident_at(mm, va);
-    assert_not_null(r);
-    r->share = USER_VM_PAGE_SHARED;
-    r->logical = logical;
+    uint64_t pa = leaf_pa_of(mm, va);
+    assert_true(pa != 0);
 
-    uint32_t hw = logical;
+    uint32_t hw = logical | VM_SHARED_REF;
     if (logical == VM_PROTNONE)
-        hw = VM_PROTNONE;
+        hw = VM_PROTNONE | VM_SHARED_REF;
     else if (logical & VM_WRITE)
-        hw = VM_USER_RO | VM_NO_EXEC;
-    assert_eq(0, arch_vmm_update_4k(mm->pgdir, r->pa, va, hw, NULL, NULL));
-    user_vm_test_set_cow_refs(r->pa, refs);
-    return r;
+        hw = VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW;
+    assert_eq(0, arch_vmm_update_4k(mm->pgdir, pa, va, hw, NULL, NULL));
+    user_vm_test_set_cow_refs(pa, refs);
+    return pa;
 }
 
 static int resident_count(mm_t *mm)
 {
     int n = 0;
-    for (list_t *p = mm->resident_list.next; p; p = p->next)
-        n++;
+    (void)arch_user_vm_walk(mm->pgdir, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
+                            count_walk_cb, &n);
     return n;
 }
 
@@ -1504,20 +1505,20 @@ TEST_FUNC(test_cow_write_fault_copies_multi_ref_page)
     mm_t *mm = new_mm(HEAP_BASE);
     uint64_t old_pa = fault_private_page(mm, HEAP_BASE);
     memset(Phy_To_Virt(old_pa), 0x5a, PAGE_4K_SIZE);
-    user_vm_page_t *r = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
+    make_shared_page(mm, HEAP_BASE, 2, VM_USER_RW | VM_NO_EXEC);
 
     assert_eq(0, user_vm_cow_fault(mm, HEAP_BASE + 0x40));
 
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    assert_true(r->pa != old_pa);
+    uint64_t new_pa = leaf_pa_of(mm, HEAP_BASE);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_true(new_pa != 0 && new_pa != old_pa);
     assert_eq(1, user_vm_test_cow_refs(old_pa));
-    assert_eq(0, user_vm_test_cow_refs(r->pa));
-    assert_eq(r->pa, user_vm_test_leaf_pa(HEAP_BASE));
+    assert_eq(0, user_vm_test_cow_refs(new_pa));
+    assert_eq(new_pa, user_vm_test_leaf_pa(HEAP_BASE));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(0, user_vm_test_free_count());   /* old page still owned */
-    assert_mem_eq(Phy_To_Virt(old_pa), Phy_To_Virt(r->pa), PAGE_4K_SIZE);
+    assert_mem_eq(Phy_To_Virt(old_pa), Phy_To_Virt(new_pa), PAGE_4K_SIZE);
 
     destroy_mm(mm);
     assert_eq(1, user_vm_test_free_count());   /* only the private copy */
@@ -1537,19 +1538,19 @@ TEST_FUNC(test_cow_write_fault_concurrent_last_ref_frees_old_page)
     mm_t *mm = new_mm(HEAP_BASE);
     uint64_t old_pa = fault_private_page(mm, HEAP_BASE);
     memset(Phy_To_Virt(old_pa), 0x5a, PAGE_4K_SIZE);
-    user_vm_page_t *r = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
+    make_shared_page(mm, HEAP_BASE, 2, VM_USER_RW | VM_NO_EXEC);
 
     user_vm_test_on_replace_cow(drop_peer_cow_ref);
     assert_eq(0, user_vm_cow_fault(mm, HEAP_BASE + 0x40));
 
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    assert_true(r->pa != old_pa);
+    uint64_t new_pa = leaf_pa_of(mm, HEAP_BASE);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_true(new_pa != 0 && new_pa != old_pa);
     assert_eq(0, user_vm_test_cow_refs(old_pa));
-    assert_eq(0, user_vm_test_cow_refs(r->pa));
+    assert_eq(0, user_vm_test_cow_refs(new_pa));
     assert_eq(1, user_vm_test_free_count());   /* old_pa freed once */
     for (size_t i = 0; i < PAGE_4K_SIZE; i++)
-        assert_eq(0x5a, ((const uint8_t *)Phy_To_Virt(r->pa))[i]);
+        assert_eq(0x5a, ((const uint8_t *)Phy_To_Virt(new_pa))[i]);
 
     destroy_mm(mm);
     assert_eq(2, user_vm_test_free_count());   /* + private copy */
@@ -1561,18 +1562,18 @@ TEST_FUNC(test_prepare_copy_concurrent_last_ref_frees_old_page)
     mm_t *mm = new_mm(HEAP_BASE);
     uint64_t old_pa = fault_private_page(mm, HEAP_BASE);
     memset(Phy_To_Virt(old_pa), 0x3c, PAGE_4K_SIZE);
-    user_vm_page_t *r = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
+    make_shared_page(mm, HEAP_BASE, 2, VM_USER_RW | VM_NO_EXEC);
 
     user_vm_test_on_replace_cow(drop_peer_cow_ref);
     assert_eq(0, user_vm_prepare_copy(mm, HEAP_BASE, PAGE_4K_SIZE, true));
 
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    assert_true(r->pa != old_pa);
+    uint64_t new_pa = leaf_pa_of(mm, HEAP_BASE);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_true(new_pa != 0 && new_pa != old_pa);
     assert_eq(0, user_vm_test_cow_refs(old_pa));
     assert_eq(1, user_vm_test_free_count());   /* old_pa freed once */
     for (size_t i = 0; i < PAGE_4K_SIZE; i++)
-        assert_eq(0x3c, ((const uint8_t *)Phy_To_Virt(r->pa))[i]);
+        assert_eq(0x3c, ((const uint8_t *)Phy_To_Virt(new_pa))[i]);
 
     destroy_mm(mm);
     assert_eq(2, user_vm_test_free_count());   /* + private copy */
@@ -1583,13 +1584,12 @@ TEST_FUNC(test_cow_write_fault_upgrades_unique_ref)
     user_vm_test_reset();
     mm_t *mm = new_mm(HEAP_BASE);
     uint64_t pa = fault_private_page(mm, HEAP_BASE);
-    user_vm_page_t *r = make_shared_page(mm, HEAP_BASE, 1,
-                                         VM_USER_RW | VM_NO_EXEC);
+    make_shared_page(mm, HEAP_BASE, 1, VM_USER_RW | VM_NO_EXEC);
 
     assert_eq(0, user_vm_cow_fault(mm, HEAP_BASE));
 
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    assert_eq(pa, r->pa);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_eq(pa, leaf_pa_of(mm, HEAP_BASE));
     assert_eq(pa, user_vm_test_leaf_pa(HEAP_BASE));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
@@ -1605,46 +1605,45 @@ TEST_FUNC(test_cow_write_fault_rejections)
     user_vm_test_reset();
     mm_t *mm = new_mm(HEAP_BASE);
     uint64_t pa = fault_private_page(mm, HEAP_BASE);
-    user_vm_page_t *r = resident_at(mm, HEAP_BASE);
-    assert_not_null(r);
 
     /* A private page is not a COW target. */
     assert_eq(-EFAULT, user_vm_cow_fault(mm, HEAP_BASE));
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
 
-    /* A shared page without logical write permission is refused. */
-    r = make_shared_page(mm, HEAP_BASE, 2, VM_USER_RO | VM_NO_EXEC);
+    /* A shared page without VM_COW (logical RO) is refused. */
+    make_shared_page(mm, HEAP_BASE, 2, VM_USER_RO | VM_NO_EXEC);
     assert_eq(-EFAULT, user_vm_cow_fault(mm, HEAP_BASE));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(pa));
 
-    /* A shared writable leaf (hardware not RO/NX) is refused. */
-    r->logical = VM_USER_RW | VM_NO_EXEC;
+    /* A shared writable leaf (hardware not RO/NX, no VM_COW) is refused. */
     assert_eq(0, arch_vmm_update_4k(mm->pgdir, pa, HEAP_BASE,
-                                    VM_USER_RW | VM_NO_EXEC, NULL, NULL));
+                                    VM_USER_RW | VM_NO_EXEC | VM_SHARED_REF,
+                                    NULL, NULL));
     assert_eq(-EFAULT, user_vm_cow_fault(mm, HEAP_BASE));
 
-    /* No record at the address. */
+    /* No leaf at the address. */
     assert_eq(-EFAULT, user_vm_cow_fault(mm, HEAP_BASE + PAGE_4K_SIZE));
 
-    /* A multi-reference OOM preserves the whole shared state. */
+    /* A multi-reference OOM preserves the whole shared COW state. */
     assert_eq(0, arch_vmm_update_4k(mm->pgdir, pa, HEAP_BASE,
-                                    VM_USER_RO | VM_NO_EXEC, NULL, NULL));
+                                    VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW,
+                                    NULL, NULL));
     user_vm_test_fail_page_after(0);
     assert_eq(-ENOMEM, user_vm_cow_fault(mm, HEAP_BASE));
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r->share);
+    assert_true(leaf_is_shared(mm, HEAP_BASE));
     assert_eq(pa, user_vm_test_leaf_pa(HEAP_BASE));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(pa));
 
     /* A multi-reference replace_cow failure preserves shared state and frees new_pa. */
     user_vm_test_fail_replace_cow(-ENOMEM);
     assert_eq(-ENOMEM, user_vm_cow_fault(mm, HEAP_BASE));
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r->share);
+    assert_true(leaf_is_shared(mm, HEAP_BASE));
     assert_eq(pa, user_vm_test_leaf_pa(HEAP_BASE));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(pa));
 
@@ -1660,35 +1659,31 @@ TEST_FUNC(test_mprotect_shared_keeps_hardware_readonly)
     assert_eq((int64_t)BASE,
               test_mmap_call(mm, 0, 0x1000, PROT_RW, MAP_ANON_PRIVATE));
     fault_mmap_page(mm, BASE);
-    user_vm_page_t *r = make_shared_page(mm, BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
+    uint64_t old_pa = make_shared_page(mm, BASE, 2, VM_USER_RW | VM_NO_EXEC);
 
-    /* RW mprotect keeps the shared leaf hardware RO/NX. */
+    /* RW mprotect keeps the shared leaf hardware RO/NX + SHARED_REF|COW. */
     assert_eq(0, user_vm_mprotect(mm, BASE, 0x1000, PROT_RW));
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC), r->logical);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(BASE));
-    assert_eq(2, user_vm_test_cow_refs(r->pa));
+    assert_eq(2, user_vm_test_cow_refs(old_pa));
 
-    /* NONE still stashes, and the reference survives. */
+    /* NONE still stashes, and the reference + sw bits survive. */
     assert_eq(0, user_vm_mprotect(mm, BASE, 0x1000, PROT_NONE));
     assert_eq(2, user_vm_test_leaf_state(BASE));
-    assert_eq((uint32_t)VM_PROTNONE, r->logical);
-    assert_eq(2, user_vm_test_cow_refs(r->pa));
+    assert_true(leaf_is_shared(mm, BASE));
+    assert_eq(2, user_vm_test_cow_refs(old_pa));
 
-    /* Restoring RW re-establishes logical write but stays RO/NX. */
+    /* Restoring RW re-establishes logical write (VM_COW) while staying RO/NX. */
     assert_eq(0, user_vm_mprotect(mm, BASE, 0x1000, PROT_RW));
     assert_eq(1, user_vm_test_leaf_state(BASE));
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC), r->logical);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(BASE));
-    assert_eq(2, user_vm_test_cow_refs(r->pa));
+    assert_eq(2, user_vm_test_cow_refs(old_pa));
 
     /* The first write then makes it private. */
-    uint64_t old_pa = r->pa;
     assert_eq(0, user_vm_cow_fault(mm, BASE));
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    assert_true(r->pa != old_pa);
+    assert_true(leaf_is_private(mm, BASE));
+    assert_true(leaf_pa_of(mm, BASE) != old_pa);
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(BASE));
 
@@ -1703,10 +1698,8 @@ TEST_FUNC(test_brk_shrink_privatizes_shared_tail)
     fault_private_page(mm, HEAP_BASE);
     fault_private_page(mm, HEAP_BASE + PAGE_4K_SIZE);
 
-    user_vm_page_t *tail = resident_at(mm, HEAP_BASE);
-    assert_not_null(tail);
     uint64_t old_pa = make_shared_page(mm, HEAP_BASE, 2,
-                                       VM_USER_RW | VM_NO_EXEC)->pa;
+                                       VM_USER_RW | VM_NO_EXEC);
     memset(Phy_To_Virt(old_pa), 0xA5, PAGE_4K_SIZE);
 
     assert_eq((int64_t)(HEAP_BASE + 0x800),
@@ -1714,13 +1707,14 @@ TEST_FUNC(test_brk_shrink_privatizes_shared_tail)
 
     /* The retained tail is a private copy with the head preserved and
      * the tail beyond the new break zeroed. */
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, tail->share);
-    assert_true(tail->pa != old_pa);
+    uint64_t new_pa = leaf_pa_of(mm, HEAP_BASE);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_true(new_pa != 0 && new_pa != old_pa);
     assert_eq(1, user_vm_test_cow_refs(old_pa));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
 
-    unsigned char *head = Phy_To_Virt(tail->pa);
+    unsigned char *head = Phy_To_Virt(new_pa);
     for (size_t i = 0; i < 0x800; i++)
         if (head[i] != 0xA5) { assert_true(0); break; }
     for (size_t i = 0x800; i < PAGE_4K_SIZE; i++)
@@ -1748,10 +1742,8 @@ TEST_FUNC(test_brk_shrink_shared_tail_oom_preserves_state)
     memset(Phy_To_Virt(page1_pa), 0x5A, PAGE_4K_SIZE);
     uint16_t page1_refs = user_vm_test_cow_refs(page1_pa);
 
-    user_vm_page_t *tail = resident_at(mm, HEAP_BASE);
-    assert_not_null(tail);
     uint64_t old_pa = make_shared_page(mm, HEAP_BASE, 2,
-                                       VM_USER_RW | VM_NO_EXEC)->pa;
+                                       VM_USER_RW | VM_NO_EXEC);
     memset(Phy_To_Virt(old_pa), 0xA5, PAGE_4K_SIZE);
     uint64_t old_end = mm->end_brk;
 
@@ -1759,9 +1751,9 @@ TEST_FUNC(test_brk_shrink_shared_tail_oom_preserves_state)
     assert_eq(-ENOMEM, user_vm_brk(mm, HEAP_BASE + 0x800));
 
     assert_eq(old_end, mm->end_brk);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, tail->share);
-    assert_eq(old_pa, tail->pa);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_true(leaf_is_shared(mm, HEAP_BASE));
+    assert_eq(old_pa, leaf_pa_of(mm, HEAP_BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(old_pa));
     assert_eq(1, user_vm_test_leaf_state(HEAP_BASE + PAGE_4K_SIZE));
@@ -1878,12 +1870,10 @@ TEST_FUNC(test_prepare_copy_map_failure_preserves_three_sources)
     /* A: multi-reference COW; B: unique-reference COW; C/D: absent. */
     fault_private_page(mm, HEAP_BASE);
     fault_private_page(mm, HEAP_BASE + PAGE_4K_SIZE);
-    user_vm_page_t *a = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
-    user_vm_page_t *b = make_shared_page(mm, HEAP_BASE + PAGE_4K_SIZE, 1,
-                                         VM_USER_RW | VM_NO_EXEC);
-    uint64_t a_pa = a->pa;
-    uint64_t b_pa = b->pa;
+    uint64_t a_pa = make_shared_page(mm, HEAP_BASE, 2,
+                                     VM_USER_RW | VM_NO_EXEC);
+    uint64_t b_pa = make_shared_page(mm, HEAP_BASE + PAGE_4K_SIZE, 1,
+                                     VM_USER_RW | VM_NO_EXEC);
 
     /* The first absent leaf maps, the second map fails. */
     user_vm_test_fail_map_after(1);
@@ -1891,16 +1881,16 @@ TEST_FUNC(test_prepare_copy_map_failure_preserves_three_sources)
                                             PAGE_4K_SIZE * 4, true));
 
     /* The multi-reference COW source is untouched. */
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, a->share);
-    assert_eq(a_pa, a->pa);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_true(leaf_is_shared(mm, HEAP_BASE));
+    assert_eq(a_pa, leaf_pa_of(mm, HEAP_BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(2, user_vm_test_cow_refs(a_pa));
 
     /* The unique-reference COW source is untouched. */
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, b->share);
-    assert_eq(b_pa, b->pa);
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_true(leaf_is_shared(mm, HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq(b_pa, leaf_pa_of(mm, HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE + PAGE_4K_SIZE));
     assert_eq(1, user_vm_test_cow_refs(b_pa));
 
@@ -1928,39 +1918,35 @@ TEST_FUNC(test_prepare_copy_success_commits_cow_and_absent)
 
     fault_private_page(mm, HEAP_BASE);
     fault_private_page(mm, HEAP_BASE + PAGE_4K_SIZE);
-    user_vm_page_t *a = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
-    user_vm_page_t *b = make_shared_page(mm, HEAP_BASE + PAGE_4K_SIZE, 1,
-                                         VM_USER_RW | VM_NO_EXEC);
-    uint64_t a_old = a->pa;
-    uint64_t b_old = b->pa;
+    uint64_t a_old = make_shared_page(mm, HEAP_BASE, 2,
+                                      VM_USER_RW | VM_NO_EXEC);
+    uint64_t b_old = make_shared_page(mm, HEAP_BASE + PAGE_4K_SIZE, 1,
+                                      VM_USER_RW | VM_NO_EXEC);
 
     assert_eq(0, user_vm_prepare_copy(mm, HEAP_BASE, PAGE_4K_SIZE * 4,
                                       true));
 
     /* Multi-reference page: a private copy, old ref dropped. */
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, a->share);
-    assert_true(a->pa != a_old);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_true(leaf_pa_of(mm, HEAP_BASE) != a_old);
     assert_eq(1, user_vm_test_cow_refs(a_old));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
 
     /* Unique-reference page: same PA, upgraded in place. */
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, b->share);
-    assert_eq(b_old, b->pa);
+    assert_true(leaf_is_private(mm, HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq(b_old, leaf_pa_of(mm, HEAP_BASE + PAGE_4K_SIZE));
     assert_eq(0, user_vm_test_cow_refs(b_old));
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE + PAGE_4K_SIZE));
 
-    /* The two absent pages now have private leaves and records. */
+    /* The two absent pages now have private leaves. */
     for (int i = 2; i < 4; i++) {
         uint64_t va = HEAP_BASE + (uint64_t)i * PAGE_4K_SIZE;
         assert_eq(1, user_vm_test_leaf_state(va));
         assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
                   user_vm_test_leaf_vm(va));
-        user_vm_page_t *r = resident_at(mm, va);
-        assert_not_null(r);
-        assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
+        assert_true(leaf_is_private(mm, va));
     }
     assert_eq(4, resident_count(mm));
     assert_eq(4, user_vm_test_leaf_count());
@@ -1983,11 +1969,10 @@ TEST_FUNC(test_prepare_copy_second_cow_alloc_failure)
 
     fault_private_page(mm, HEAP_BASE);
     fault_private_page(mm, HEAP_BASE + PAGE_4K_SIZE);
-    user_vm_page_t *a = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
-    user_vm_page_t *b = make_shared_page(mm, HEAP_BASE + PAGE_4K_SIZE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
-    uint64_t a_pa = a->pa, b_pa = b->pa;
+    uint64_t a_pa = make_shared_page(mm, HEAP_BASE, 2,
+                                     VM_USER_RW | VM_NO_EXEC);
+    uint64_t b_pa = make_shared_page(mm, HEAP_BASE + PAGE_4K_SIZE, 2,
+                                     VM_USER_RW | VM_NO_EXEC);
     write_page(a_pa, 0xA5);
     write_page(b_pa, 0x5A);
 
@@ -2011,10 +1996,10 @@ TEST_FUNC(test_prepare_copy_second_cow_alloc_failure)
     /* Both original pages and records retained. */
     assert_eq(2, resident_count(mm));
     assert_eq(2, user_vm_test_leaf_count());
-    assert_eq(a_pa, a->pa);
-    assert_eq(b_pa, b->pa);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, a->share);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, b->share);
+    assert_eq(a_pa, leaf_pa_of(mm, HEAP_BASE));
+    assert_eq(b_pa, leaf_pa_of(mm, HEAP_BASE + PAGE_4K_SIZE));
+    assert_true(leaf_is_shared(mm, HEAP_BASE));
+    assert_true(leaf_is_shared(mm, HEAP_BASE + PAGE_4K_SIZE));
     assert_eq(2, user_vm_test_cow_refs(a_pa));
     assert_eq(2, user_vm_test_cow_refs(b_pa));
     assert_eq((unsigned char)0xA5,
@@ -2042,8 +2027,7 @@ TEST_FUNC(test_fault_entry_cow_write)
     user_vm_test_reset();
     mm_t *mm = new_mm(HEAP_BASE);
     uint64_t old_pa = fault_private_page(mm, HEAP_BASE);
-    user_vm_page_t *r = make_shared_page(mm, HEAP_BASE, 2,
-                                         VM_USER_RW | VM_NO_EXEC);
+    make_shared_page(mm, HEAP_BASE, 2, VM_USER_RW | VM_NO_EXEC);
     tx_setup(mm);
     user_vm_test_set_irq(0);              /* entry IRQs enabled */
     user_vm_test_set_tls(0x5500, 0x6600);
@@ -2055,8 +2039,8 @@ TEST_FUNC(test_fault_entry_cow_write)
     struct intr_event ev = make_fault_event(ESR_LOWER_DATA(0x0f, true, 0));
     assert_eq(0, aarch64_user_vm_fault(&regs, &ev));
     assert_eq(0x2000, regs.elr_el1);          /* same PC retried */
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r->share);
-    assert_true(r->pa != old_pa);
+    assert_true(leaf_is_private(mm, HEAP_BASE));
+    assert_true(leaf_pa_of(mm, HEAP_BASE) != old_pa);
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
     assert_eq(0x5500, user_vm_test_live_tls(0));
@@ -2078,20 +2062,17 @@ TEST_FUNC(test_clone_fork_stash_mixed_success_and_second_fork)
                              MAP_ANON_PRIVATE));
 
     /* Page A: stashed (PROT_NONE) before the fork. */
-    fault_mmap_page(parent, BASE);
+    uint64_t stash_pa = fault_mmap_page(parent, BASE);
     assert_eq(0, user_vm_mprotect(parent, BASE, PAGE_4K_SIZE, PROT_NONE));
-    user_vm_page_t *stash = resident_at(parent, BASE);
-    assert_not_null(stash);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, stash->share);
-    assert_eq((uint32_t)VM_PROTNONE, stash->logical);
+    assert_true(leaf_is_private(parent, BASE));
     assert_eq(2, user_vm_test_leaf_state(BASE));
 
     /* Page B: already shared present.  Page C: private present. */
     fault_mmap_page(parent, BASE + PAGE_4K_SIZE);
     /* One reference: the parent's own shared state, so the fork takes
      * it 1→2 and a second fork 2→3→2. */
-    user_vm_page_t *shared = make_shared_page(parent, BASE + PAGE_4K_SIZE, 1,
-                                              VM_USER_RW | VM_NO_EXEC);
+    uint64_t shared_pa = make_shared_page(parent, BASE + PAGE_4K_SIZE, 1,
+                                          VM_USER_RW | VM_NO_EXEC);
     uint64_t private_pa = fault_private_page(parent, HEAP_BASE);
 
     mm_t *child1 = new_child_mm(0x9000);
@@ -2099,19 +2080,16 @@ TEST_FUNC(test_clone_fork_stash_mixed_success_and_second_fork)
     assert_eq(0, user_vm_clone_fork(parent, child1, clone_publish_ok, &probe));
 
     /* The stashed page is copied as a stash at the same PA. */
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, stash->share);
-    assert_eq(2, user_vm_test_cow_refs(stash->pa));
+    assert_true(leaf_is_shared(parent, BASE));
+    assert_eq(2, user_vm_test_cow_refs(stash_pa));
     assert_eq(2, user_vm_test_leaf_state(BASE));
     assert_eq(2, user_vm_test_leaf_state_in(child1->pgdir, BASE));
-    assert_eq(stash->pa, user_vm_test_leaf_pa_in(child1->pgdir, BASE));
-    user_vm_page_t *cstash = resident_at(child1, BASE);
-    assert_not_null(cstash);
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, cstash->share);
-    assert_eq((uint32_t)VM_PROTNONE, cstash->logical);
+    assert_eq(stash_pa, user_vm_test_leaf_pa_in(child1->pgdir, BASE));
+    assert_true(leaf_is_shared(child1, BASE));
 
-    assert_eq(2, user_vm_test_cow_refs(shared->pa));
+    assert_eq(2, user_vm_test_cow_refs(shared_pa));
     assert_eq(2, user_vm_test_cow_refs(private_pa));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(HEAP_BASE));
 
     /* A second fork with a publish failure: every existing shared
@@ -2121,13 +2099,13 @@ TEST_FUNC(test_clone_fork_stash_mixed_success_and_second_fork)
     assert_eq(-ENOMEM, user_vm_clone_fork(parent, child2, clone_publish_fail,
                                           &probe));
     assert_eq(1, probe.calls);
-    assert_eq(2, user_vm_test_cow_refs(stash->pa));
-    assert_eq(2, user_vm_test_cow_refs(shared->pa));
+    assert_eq(2, user_vm_test_cow_refs(stash_pa));
+    assert_eq(2, user_vm_test_cow_refs(shared_pa));
     assert_eq(2, user_vm_test_cow_refs(private_pa));
     assert_eq(2, user_vm_test_leaf_state(BASE));
     assert_eq(0, user_vm_test_leaf_state_in(child2->pgdir, BASE));
     assert_eq(0, user_vm_test_leaf_state_in(child2->pgdir, HEAP_BASE));
-    assert_null(child2->resident_list.next);
+    assert_eq(0ULL, mm_rss_bytes(child2));
 
     user_vm_destroy(child2);
     free(child2);
@@ -2135,8 +2113,8 @@ TEST_FUNC(test_clone_fork_stash_mixed_success_and_second_fork)
     /* The first child releases one reference per page on destruction;
      * the stashed leaf is removed and its PA is not freed yet. */
     user_vm_destroy(child1);
-    assert_eq(1, user_vm_test_cow_refs(stash->pa));
-    assert_eq(1, user_vm_test_cow_refs(shared->pa));
+    assert_eq(1, user_vm_test_cow_refs(stash_pa));
+    assert_eq(1, user_vm_test_cow_refs(shared_pa));
     assert_eq(1, user_vm_test_cow_refs(private_pa));
     assert_eq(3, user_vm_test_leaf_count());
     assert_eq(0, user_vm_test_free_count());
@@ -2144,7 +2122,7 @@ TEST_FUNC(test_clone_fork_stash_mixed_success_and_second_fork)
     free(child1);
 
     destroy_mm(parent);
-    assert_eq(0, user_vm_test_cow_refs(stash->pa));
+    assert_eq(0, user_vm_test_cow_refs(stash_pa));
     assert_eq(3, user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
 }
@@ -2160,10 +2138,8 @@ TEST_FUNC(test_clone_fork_stash_rollback_unmaps_stashed_child)
     /* The stashed page is first in VA order, so it maps before the
      * injected failure and the rollback must remove a STASHED child
      * leaf. */
-    fault_mmap_page(parent, BASE);
+    uint64_t stash_pa = fault_mmap_page(parent, BASE);
     assert_eq(0, user_vm_mprotect(parent, BASE, PAGE_4K_SIZE, PROT_NONE));
-    user_vm_page_t *stash = resident_at(parent, BASE);
-    assert_not_null(stash);
 
     uint64_t private_pa = fault_private_page(parent, HEAP_BASE);
     mm_t *child = new_child_mm(0x9000);
@@ -2176,9 +2152,9 @@ TEST_FUNC(test_clone_fork_stash_rollback_unmaps_stashed_child)
 
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, BASE));
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, HEAP_BASE));
-    assert_null(child->resident_list.next);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, stash->share);
-    assert_eq(0, user_vm_test_cow_refs(stash->pa));
+    assert_eq(0ULL, mm_rss_bytes(child));
+    assert_true(leaf_is_private(parent, BASE));
+    assert_eq(0, user_vm_test_cow_refs(stash_pa));
     assert_eq(2, user_vm_test_leaf_state(BASE));
     assert_eq(0, user_vm_test_cow_refs(private_pa));
     assert_eq(0, user_vm_test_free_count());
@@ -2321,12 +2297,11 @@ TEST_FUNC(test_mmap_file_backed_demand_fill)
     assert_eq(0, user_vm_test_leaf_state(BASE));
 
     assert_eq(0, user_vm_fault(mm, BASE, false));
-    user_vm_page_t *r = resident_at(mm, BASE);
-    assert_not_null(r);
-    unsigned char *pg = (unsigned char *)Phy_To_Virt(r->pa);
+    uint64_t pa = leaf_pa_of(mm, BASE);
+    assert_true(pa != 0);
+    unsigned char *pg = (unsigned char *)Phy_To_Virt(pa);
     assert_eq(0x42, pg[0]);
     assert_eq(0x00, pg[1]);      /* short fill keeps the zero page */
-    assert_eq((int64_t)BASE, (int64_t)r->va);
 
     /* The VMA owns the node reference; destroy drops it. */
     destroy_mm(mm);
@@ -2341,11 +2316,10 @@ TEST_FUNC(test_mmap_shared_anon_fork_write_through)
               test_mmap_call(parent, 0, 0x1000, PROT_RW,
                              MAP_SHARED | MAP_ANONYMOUS));
     assert_eq(0, user_vm_fault(parent, BASE, true));
-    user_vm_page_t *pr = resident_at(parent, BASE);
-    assert_not_null(pr);
-    assert_eq((uint32_t)USER_VM_PAGE_BACKING, pr->source);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, pr->share);
-    uint64_t pa = pr->pa;
+    assert_true(leaf_is_backing(parent, BASE));
+    assert_true(leaf_is_private(parent, BASE));
+    uint64_t pa = leaf_pa_of(parent, BASE);
+    assert_true(pa != 0);
     memset(Phy_To_Virt(pa), 0x5A, PAGE_4K_SIZE);
 
     mm_t *child  = new_child_mm(0x9000);
@@ -2353,18 +2327,16 @@ TEST_FUNC(test_mmap_shared_anon_fork_write_through)
     assert_eq(0, user_vm_clone_fork(parent, child,
                                     clone_publish_ok, &probe));
 
-    /* Both sides hold the object page directly at RW/NX and the same
+    /* Both sides hold the object page directly at RW/NX|VM_BACKING and the same
      * PA: fork neither downgrades the parent leaf nor touches the PMM
      * COW map (object pages are borrowed, never COW-counted). */
     assert_eq(pa, user_vm_test_leaf_pa_in(parent->pgdir, BASE));
     assert_eq(pa, user_vm_test_leaf_pa_in(child->pgdir, BASE));
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC | VM_BACKING),
               user_vm_test_leaf_vm_in(parent->pgdir, BASE));
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC | VM_BACKING),
               user_vm_test_leaf_vm_in(child->pgdir, BASE));
-    user_vm_page_t *cr = resident_at(child, BASE);
-    assert_not_null(cr);
-    assert_eq((uint32_t)USER_VM_PAGE_BACKING, cr->source);
+    assert_true(leaf_is_backing(child, BASE));
     assert_eq(0, user_vm_test_cow_refs(pa));
 
     /* The shared backing write-fault path keeps the leaf in place —
@@ -2384,11 +2356,9 @@ TEST_FUNC(test_mmap_shared_anon_fork_write_through)
     struct clone_publish_probe probe2 = { 0, 0 };
     assert_eq(0, user_vm_clone_fork(p2, c2, clone_publish_ok, &probe2));
     assert_eq(0, user_vm_cow_fault(c2, BASE + 0x2000));
-    user_vm_page_t *c2r = resident_at(c2, BASE + 0x2000);
-    assert_not_null(c2r);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, c2r->share);
-    assert_true(c2r->pa != user_vm_test_leaf_pa_in(p2->pgdir,
-                                                   BASE + 0x2000));
+    assert_true(leaf_is_private(c2, BASE + 0x2000));
+    assert_true(leaf_pa_of(c2, BASE + 0x2000) !=
+                user_vm_test_leaf_pa_in(p2->pgdir, BASE + 0x2000));
 
     destroy_mm(parent);
     destroy_mm(child);
@@ -2987,19 +2957,18 @@ TEST_FUNC(test_inode_shared_fault_and_uaccess)
 
     /* CPU fault through mm1 fills from the backend as an object page. */
     assert_eq(0, user_vm_fault(mm1, B1, false));
-    user_vm_page_t *r1 = resident_at(mm1, B1);
-    assert_not_null(r1);
-    assert_eq((uint32_t)USER_VM_PAGE_BACKING, r1->source);
-    assert_eq((uint32_t)USER_VM_PAGE_PRIVATE, r1->share);
-    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r1->pa));
+    uint64_t r1_pa = leaf_pa_of(mm1, B1);
+    assert_true(r1_pa != 0);
+    assert_true(leaf_is_backing(mm1, B1));
+    assert_true(leaf_is_private(mm1, B1));
+    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r1_pa));
 
     /* uaccess (copy pass) through mm2 at the same inode/index lands on
      * the SAME PA with a zero PMM COW count. */
     assert_eq(0, user_vm_prepare_copy(mm2, B2, 4, false));
-    user_vm_page_t *r2 = resident_at(mm2, B2);
-    assert_not_null(r2);
-    assert_eq(r1->pa, r2->pa);
-    assert_eq(0, user_vm_test_cow_refs(r1->pa));
+    uint64_t r2_pa = leaf_pa_of(mm2, B2);
+    assert_eq(r1_pa, r2_pa);
+    assert_eq(0, user_vm_test_cow_refs(r1_pa));
 
     /* Private-file uaccess: the FIRST read of a private mapping's page
      * comes from the backend, never a zero page. */
@@ -3008,10 +2977,10 @@ TEST_FUNC(test_inode_shared_fault_and_uaccess)
     assert_eq((int64_t)B3, test_mmap_file_call(mm3, B3, PAGE_4K_SIZE,
                                                PROT_RW, MAP_PRIVATE, 0, 0));
     assert_eq(0, user_vm_prepare_copy(mm3, B3, 4, false));
-    user_vm_page_t *r3 = resident_at(mm3, B3);
-    assert_not_null(r3);
-    assert_eq((uint32_t)USER_VM_PAGE_ANON, r3->source);
-    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r3->pa));
+    uint64_t r3_pa = leaf_pa_of(mm3, B3);
+    assert_true(r3_pa != 0);
+    assert_false(leaf_is_backing(mm3, B3));
+    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r3_pa));
     destroy_mm(mm3);
 
     /* Cross-two-page copy: the second page's backend read fails — the
@@ -3026,25 +2995,24 @@ TEST_FUNC(test_inode_shared_fault_and_uaccess)
                                             B2 + PAGE_4K_SIZE));
     assert_eq(0, user_vm_test_leaf_state_in(mm2->pgdir,
                                             B2 + 2 * PAGE_4K_SIZE));
-    assert_eq(r1->pa, user_vm_test_leaf_pa_in(mm2->pgdir, B2));
-    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r1->pa));
+    assert_eq(r1_pa, user_vm_test_leaf_pa_in(mm2->pgdir, B2));
+    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r1_pa));
     assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(
                         user_vm_test_leaf_pa_in(mm1->pgdir, B1)));
     user_vm_test_set_node_read_err(na, 0);
 
     assert_eq(0, user_vm_prepare_copy(mm2, B2, 3 * PAGE_4K_SIZE, false));
-    user_vm_page_t *r2p1 = resident_at(mm2, B2 + PAGE_4K_SIZE);
-    user_vm_page_t *r2p2 = resident_at(mm2, B2 + 2 * PAGE_4K_SIZE);
-    assert_not_null(r2p1);
-    assert_not_null(r2p2);
-    assert_eq((uint32_t)USER_VM_PAGE_BACKING, r2p1->source);
-    assert_eq(0xB1, *(const unsigned char *)Phy_To_Virt(r2p1->pa));
-    assert_eq(0xB2, *(const unsigned char *)Phy_To_Virt(r2p2->pa));
+    uint64_t r2p1_pa = leaf_pa_of(mm2, B2 + PAGE_4K_SIZE);
+    uint64_t r2p2_pa = leaf_pa_of(mm2, B2 + 2 * PAGE_4K_SIZE);
+    assert_true(r2p1_pa != 0 && r2p2_pa != 0);
+    assert_true(leaf_is_backing(mm2, B2 + PAGE_4K_SIZE));
+    assert_eq(0xB1, *(const unsigned char *)Phy_To_Virt(r2p1_pa));
+    assert_eq(0xB2, *(const unsigned char *)Phy_To_Virt(r2p2_pa));
 
     /* The retry's first page reused the object cache: mm1 faults the
      * same index and sees the same PA. */
     assert_eq(0, user_vm_fault(mm1, B1 + PAGE_4K_SIZE, false));
-    assert_eq(r2p1->pa,
+    assert_eq(r2p1_pa,
               user_vm_test_leaf_pa_in(mm1->pgdir, B1 + PAGE_4K_SIZE));
 
     /* Leaf-install failure variant: the first staged page is withdrawn
@@ -3071,13 +3039,12 @@ TEST_FUNC(test_inode_shared_fault_and_uaccess)
      * alive and shared; mm4's retry reuses it. */
     assert_eq(0, user_vm_fault(mm5, B5 + PAGE_4K_SIZE, false));
     assert_eq(0, user_vm_prepare_copy(mm4, B4, 2 * PAGE_4K_SIZE, false));
-    user_vm_page_t *r4 = resident_at(mm4, B4);
-    user_vm_page_t *r4p1 = resident_at(mm4, B4 + PAGE_4K_SIZE);
-    assert_not_null(r4);
-    assert_not_null(r4p1);
-    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r4->pa));
-    assert_eq(0xB1, *(const unsigned char *)Phy_To_Virt(r4p1->pa));
-    assert_eq(r4p1->pa,
+    uint64_t r4_pa = leaf_pa_of(mm4, B4);
+    uint64_t r4p1_pa = leaf_pa_of(mm4, B4 + PAGE_4K_SIZE);
+    assert_true(r4_pa != 0 && r4p1_pa != 0);
+    assert_eq(0xB0, *(const unsigned char *)Phy_To_Virt(r4_pa));
+    assert_eq(0xB1, *(const unsigned char *)Phy_To_Virt(r4p1_pa));
+    assert_eq(r4p1_pa,
               user_vm_test_leaf_pa_in(mm5->pgdir, B5 + PAGE_4K_SIZE));
 
     destroy_mm(mm1);
@@ -3108,9 +3075,9 @@ TEST_FUNC(test_shared_anon_fork_backing)
     /* Page 0: RW leaf with content.  Page 1: RW with content, then
      * stashed (PROT_NONE).  Page 2: never touched. */
     assert_eq(0, user_vm_fault(parent, BASE, true));
-    user_vm_page_t *p0 = resident_at(parent, BASE);
-    assert_not_null(p0);
-    write_page(p0->pa, 0xA1);
+    uint64_t p0_pa = leaf_pa_of(parent, BASE);
+    assert_true(p0_pa != 0);
+    write_page(p0_pa, 0xA1);
     assert_eq(0, user_vm_fault(parent, BASE + PAGE_4K_SIZE, true));
     uint64_t pa1 = user_vm_test_leaf_pa_in(parent->pgdir,
                                            BASE + PAGE_4K_SIZE);
@@ -3125,13 +3092,13 @@ TEST_FUNC(test_shared_anon_fork_backing)
 
     /* The parent's RW leaf is NOT downgraded; the child inherits the
      * same PA at its logical permission; the stash is reproduced. */
-    assert_eq(p0->pa, user_vm_test_leaf_pa_in(parent->pgdir, BASE));
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
+    assert_eq(p0_pa, user_vm_test_leaf_pa_in(parent->pgdir, BASE));
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC | VM_BACKING),
               user_vm_test_leaf_vm_in(parent->pgdir, BASE));
-    assert_eq(p0->pa, user_vm_test_leaf_pa_in(child->pgdir, BASE));
-    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
+    assert_eq(p0_pa, user_vm_test_leaf_pa_in(child->pgdir, BASE));
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC | VM_BACKING),
               user_vm_test_leaf_vm_in(child->pgdir, BASE));
-    assert_eq(0, user_vm_test_cow_refs(p0->pa));
+    assert_eq(0, user_vm_test_cow_refs(p0_pa));
     assert_eq(2, user_vm_test_leaf_state_in(child->pgdir,
                                             BASE + PAGE_4K_SIZE));
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir,
@@ -3155,7 +3122,7 @@ TEST_FUNC(test_shared_anon_fork_backing)
               *(const unsigned char *)Phy_To_Virt(
                   user_vm_test_leaf_pa_in(child->pgdir,
                                           BASE + PAGE_4K_SIZE)));
-    assert_eq(0, user_vm_test_cow_refs(p0->pa));
+    assert_eq(0, user_vm_test_cow_refs(p0_pa));
 
     destroy_mm(parent);
     destroy_mm(child);
@@ -3169,14 +3136,12 @@ TEST_FUNC(test_shared_anon_fork_backing_publish_fail)
               test_mmap_call(parent, 0, 3 * PAGE_4K_SIZE, PROT_RW,
                              MAP_SHARED | MAP_ANONYMOUS));
     assert_eq(0, user_vm_fault(parent, BASE, true));
-    user_vm_page_t *p0 = resident_at(parent, BASE);
-    assert_not_null(p0);
-    write_page(p0->pa, 0xB2);
+    uint64_t pa0 = leaf_pa_of(parent, BASE);
+    assert_true(pa0 != 0);
+    write_page(pa0, 0xB2);
     assert_eq(0, user_vm_fault(parent, BASE + PAGE_4K_SIZE, true));
     assert_eq(0, user_vm_mprotect(parent, BASE + PAGE_4K_SIZE,
                                   PAGE_4K_SIZE, PROT_NONE));
-
-    uint64_t pa0 = p0->pa;
     uint32_t vm0 = user_vm_test_leaf_vm_in(parent->pgdir, BASE);
     uint32_t vm1 = user_vm_test_leaf_vm_in(parent->pgdir,
                                            BASE + PAGE_4K_SIZE);
@@ -3418,7 +3383,7 @@ TEST_FUNC(test_shared_file_protect_ceiling)
         if (v->vm_start == B)
             assert_true((v->vm_flags & VMA_PROT_WRITE) == 0);
     }
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_BACKING),
               user_vm_test_leaf_vm_in(mm->pgdir, B));
 
     /* Split the read-only segment, fork, and re-expand every
@@ -3515,14 +3480,16 @@ TEST_FUNC(test_range_accessible_cow_and_absent)
     /* Fork downgrades the stack page to hardware RO/NX (COW). */
     struct clone_publish_probe probe = { 0, 0 };
     assert_eq(0, user_vm_clone_fork(parent, child, clone_publish_ok, &probe));
-    assert_eq(VM_USER_RO | VM_NO_EXEC, user_vm_test_leaf_vm(stack_va));
+    assert_eq(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW,
+              user_vm_test_leaf_vm(stack_va));
     assert_eq(2, page_cow_refs(stack_pa));
 
     /* Pure check accepts the COW stack page for write without breaking COW
      * or changing refcounts. */
     assert_true(user_vm_range_accessible(parent, stack_va + 0x100, 8, true));
     assert_true(user_vm_range_accessible(parent, stack_va + 0x100, 8, false));
-    assert_eq(VM_USER_RO | VM_NO_EXEC, user_vm_test_leaf_vm(stack_va));
+    assert_eq(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW,
+              user_vm_test_leaf_vm(stack_va));
     assert_eq(2, page_cow_refs(stack_pa));
 
     /* Absent RW VMA is accepted for both read and write without faulting
@@ -3613,71 +3580,6 @@ TEST_FUNC(test_shared_backing_writeback_and_overlays)
     assert_eq(0, user_vm_test_double_frees());
     assert_eq(user_vm_test_kmallocs(), user_vm_test_kfrees());
     assert_eq(user_vm_test_page_allocs(), user_vm_test_free_count());
-}
-
-TEST_FUNC(test_resident_retire_by_source)
-{
-    user_vm_test_reset();
-    mm_t *mm = new_mm(HEAP_BASE);
-    uint64_t *root = aarch64_user_vm_root_va(mm);
-
-    /* 1. Exclusive ANON (PRESENT + STASHED) */
-    uint64_t pa_excl = fault_private_page(mm, HEAP_BASE);
-    user_vm_page_t *r_excl = resident_at(mm, HEAP_BASE);
-    assert_not_null(r_excl);
-    struct user_resident_leaf snap = aarch64_user_resident_take(root, r_excl);
-    assert_eq(USER_RESIDENT_PRESENT, snap.state);
-    assert_eq(USER_RESIDENT_EXCLUSIVE, snap.owner);
-    assert_eq(USER_RESIDENT_SPAN_4K, snap.span);
-    assert_eq(pa_excl, snap.pa);
-    assert_eq(0, user_resident_release(&snap, NULL));
-    assert_eq(1, user_vm_test_free_count());
-    aarch64_user_vm_resident_unlink(mm, r_excl);
-    kfree(r_excl);
-
-    /* 2. COW STASHED (PROT_NONE -> restore -> PROT_NONE -> take/release) */
-    int64_t m_cow = test_mmap_call(mm, 0, PAGE_4K_SIZE, PROT_READ | PROT_WRITE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS);
-    assert_true(m_cow > 0);
-    uint64_t va_cow = (uint64_t)m_cow;
-    assert_eq(0, user_vm_fault(mm, va_cow, true));
-    uint64_t pa_cow = user_vm_test_leaf_pa(va_cow);
-    user_vm_page_t *r_cow = make_shared_page(mm, va_cow, 2, VM_USER_RW | VM_NO_EXEC);
-    assert_eq(0, user_vm_mprotect(mm, va_cow, PAGE_4K_SIZE, PROT_NONE));
-    assert_eq(2, user_vm_test_leaf_state(va_cow));
-    assert_eq(0, user_vm_mprotect(mm, va_cow, PAGE_4K_SIZE, PROT_READ | PROT_WRITE));
-    assert_eq(1, user_vm_test_leaf_state(va_cow));
-    assert_eq(0, user_vm_mprotect(mm, va_cow, PAGE_4K_SIZE, PROT_NONE));
-
-    int frees_before = user_vm_test_free_count();
-    snap = aarch64_user_resident_take(root, r_cow);
-    assert_eq(USER_RESIDENT_STASHED, snap.state);
-    assert_eq(USER_RESIDENT_COW, snap.owner);
-    assert_eq(0, user_resident_release(&snap, NULL));
-    assert_eq(1, user_vm_test_cow_refs(pa_cow));
-    assert_eq(frees_before, user_vm_test_free_count());
-    aarch64_user_vm_resident_unlink(mm, r_cow);
-    kfree(r_cow);
-
-    /* 3. IO: zero PMM actions */
-    uint64_t va_io = va_cow + PAGE_4K_SIZE;
-    uint64_t io_pa = 0x08000000ULL;
-    assert_eq(0, user_vm_map_io_page(mm, va_io, io_pa, VM_USER_RW | VM_NO_EXEC));
-    user_vm_page_t *r_io = resident_at(mm, va_io);
-    assert_not_null(r_io);
-    frees_before = user_vm_test_free_count();
-    snap = aarch64_user_resident_take(root, r_io);
-    assert_eq(USER_RESIDENT_DEVICE, snap.owner);
-    assert_eq(0, user_resident_release(&snap, NULL));
-    assert_eq(frees_before, user_vm_test_free_count());
-    aarch64_user_vm_resident_unlink(mm, r_io);
-    kfree(r_io);
-
-    /* 4. Duplicate munmap on absent VA is a no-op */
-    assert_eq(0, user_vm_munmap(mm, va_cow, PAGE_4K_SIZE));
-    assert_eq(0, user_vm_munmap(mm, va_cow, PAGE_4K_SIZE));
-
-    destroy_mm(mm);
 }
 
 TEST_FUNC(test_staged_copy_second_map_failure)
@@ -3851,7 +3753,7 @@ TEST_FUNC(test_readonly_backing_write_fault_refused)
     assert_eq(-EFAULT, user_vm_fault(mm, BASE, true));
     assert_eq(-EFAULT, user_vm_cow_fault(mm, BASE));
     assert_eq(pa, user_vm_test_leaf_pa(BASE));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), user_vm_test_leaf_vm(BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_BACKING), user_vm_test_leaf_vm(BASE));
     assert_eq(refs_before, user_vm_test_cow_refs(pa));
 
     /* Modify PA in memory; if it were marked dirty, sync_file would flush it. */
@@ -3887,124 +3789,26 @@ TEST_FUNC(test_prepare_copy_unique_first_last_oom_no_side_effects)
     assert_eq(0, user_vm_fault(mm, BASE, true));
     assert_eq(0, user_vm_fault(mm, BASE + PAGE_4K_SIZE, true));
 
-    user_vm_page_t *r1 = make_shared_page(mm, BASE, 1, VM_USER_RW | VM_NO_EXEC);
-    user_vm_page_t *r2 = make_shared_page(mm, BASE + PAGE_4K_SIZE, 2,
-                                          VM_USER_RW | VM_NO_EXEC);
-    uint64_t pa1 = r1->pa;
-    uint64_t pa2 = r2->pa;
+    uint64_t pa1 = make_shared_page(mm, BASE, 1, VM_USER_RW | VM_NO_EXEC);
+    uint64_t pa2 = make_shared_page(mm, BASE + PAGE_4K_SIZE, 2,
+                                    VM_USER_RW | VM_NO_EXEC);
 
     user_vm_test_fail_page_after(0);
     assert_eq(-ENOMEM, user_vm_prepare_copy(mm, BASE, 2 * PAGE_4K_SIZE, true));
 
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r1->share);
-    assert_eq(pa1, r1->pa);
+    assert_true(leaf_is_shared(mm, BASE));
+    assert_eq(pa1, leaf_pa_of(mm, BASE));
     assert_eq(1, user_vm_test_cow_refs(pa1));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC), user_vm_test_leaf_vm(BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
+              user_vm_test_leaf_vm(BASE));
 
-    assert_eq((uint32_t)USER_VM_PAGE_SHARED, r2->share);
-    assert_eq(pa2, r2->pa);
+    assert_true(leaf_is_shared(mm, BASE + PAGE_4K_SIZE));
+    assert_eq(pa2, leaf_pa_of(mm, BASE + PAGE_4K_SIZE));
     assert_eq(2, user_vm_test_cow_refs(pa2));
-    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC),
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
               user_vm_test_leaf_vm(BASE + PAGE_4K_SIZE));
 
     user_vm_test_set_cow_refs(pa2, 1);
-    destroy_mm(mm);
-}
-
-/* ── Resident chain: ascending fast path (User VM 3 Task 3) ────
- *
- * The production lookup and insert report how many records they
- * actually touched through the host-only hooks.  An ascending
- * workload — the image constructor and the fork publish stage — must
- * stay constant per item instead of walking the whole chain. */
-
-static void ascending_sweep(unsigned count, uint64_t first_va)
-{
-    mm_t *mm = new_mm(HEAP_BASE);
-    user_vm_test_reset_resident_touches();
-
-    for (unsigned i = 0; i < count; i++) {
-        uint64_t va = first_va + (uint64_t)i * PAGE_4K_SIZE;
-        uint64_t pa = alloc_4k_page();
-        assert_true(pa != 0);
-        assert_eq(0, user_vm_map_image_page(mm, va, pa,
-                                            VM_USER_RW | VM_NO_EXEC,
-                                            USER_VM_PAGE_ELF));
-    }
-
-    /* One -EEXIST preflight lookup and one insert per item. */
-    assert_eq(count, user_vm_test_lookup_calls());
-    assert_eq(count, user_vm_test_insert_calls());
-    assert_true(user_vm_test_lookup_touches() <= 2 * count);
-    assert_true(user_vm_test_insert_touches() <= 2 * count);
-
-    destroy_mm(mm);
-}
-
-TEST_FUNC(test_resident_chain_ascending_touches_are_constant)
-{
-    user_vm_test_reset();
-    ascending_sweep(8, 0x1000000);
-    user_vm_test_reset();
-    ascending_sweep(512, 0x1000000);
-}
-
-static user_vm_page_t *chain_rec(uint64_t va)
-{
-    user_vm_page_t *r = kmalloc(sizeof(*r));
-    assert_not_null(r);
-    r->va = va;
-    r->pa = 0;
-    r->source = USER_VM_PAGE_ELF;
-    r->logical = VM_USER_RW | VM_NO_EXEC;
-    r->share = USER_VM_PAGE_PRIVATE;
-    r->list.prev = NULL;
-    r->list.next = NULL;
-    return r;
-}
-
-TEST_FUNC(test_resident_chain_middle_insert_and_tail_unlink)
-{
-    user_vm_test_reset();
-    mm_t *mm = new_mm(HEAP_BASE);
-
-    user_vm_page_t *lo = chain_rec(0x2000000);
-    user_vm_page_t *hi = chain_rec(0x2002000);
-    user_vm_page_t *mid = chain_rec(0x2001000);
-
-    aarch64_user_vm_resident_insert(mm, lo);
-    aarch64_user_vm_resident_insert(mm, hi);
-    /* A middle VA takes the original positioning walk. */
-    aarch64_user_vm_resident_insert(mm, mid);
-
-    user_vm_page_t *first = (user_vm_page_t *)mm->resident_list.next;
-    user_vm_page_t *last = (user_vm_page_t *)mm->resident_list.prev;
-    assert_eq(lo->va, first->va);
-    assert_eq(hi->va, last->va);
-    assert_eq(&mid->list, first->list.next);
-    assert_eq(&first->list, mid->list.prev);
-    assert_eq(&hi->list, mid->list.next);
-    assert_eq(&mid->list, hi->list.prev);
-    assert_null(first->list.prev);
-    assert_null(last->list.next);
-
-    /* Removing the tail keeps head->prev on the new last record. */
-    aarch64_user_vm_resident_unlink(mm, hi);
-    assert_eq(&mid->list, mm->resident_list.prev);
-    assert_null(mid->list.next);
-    assert_null(hi->list.prev);
-    assert_null(hi->list.next);
-    kfree(hi);
-
-    aarch64_user_vm_resident_unlink(mm, mid);
-    assert_eq(&lo->list, mm->resident_list.prev);
-    kfree(mid);
-
-    aarch64_user_vm_resident_unlink(mm, lo);
-    assert_null(mm->resident_list.next);
-    assert_null(mm->resident_list.prev);
-    kfree(lo);
-
     destroy_mm(mm);
 }
 
@@ -4030,10 +3834,9 @@ TEST_FUNC(test_resident_chain_links_after_failed_clone)
                                           clone_publish_fail, &probe));
     assert_eq(1, probe.calls);
 
-    /* The rollback leaves the child chain empty with NULL head links
-     * — never a stale pointer into freed staging records. */
-    assert_null(child->resident_list.next);
-    assert_null(child->resident_list.prev);
+    /* The rollback leaves the child PT tree and RSS empty. */
+    assert_eq(0, resident_count(child));
+    assert_eq(0ULL, mm_rss_bytes(child));
     assert_false(user_vm_has_metadata(child));
 
     destroy_mm(child);
@@ -4041,6 +3844,139 @@ TEST_FUNC(test_resident_chain_links_after_failed_clone)
     assert_eq(user_vm_test_page_allocs() - user_vm_test_page_alloc_fails(),
               user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
+}
+
+
+TEST_FUNC(test_prot_none_cow_backing_sw_roundtrip)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+
+    /* A: COW page PROT_NONE -> RO -> RW roundtrip preserves SHARED_REF|COW. */
+    assert_eq((int64_t)BASE,
+              test_mmap_call(mm, BASE, PAGE_4K_SIZE, PROT_RW, MAP_ANON_PRIVATE));
+    uint64_t cow_pa = fault_mmap_page(mm, BASE);
+    make_shared_page(mm, BASE, 2, VM_USER_RW | VM_NO_EXEC);
+
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_NONE));
+    assert_eq(2, user_vm_test_leaf_state(BASE));
+    assert_eq((uint32_t)(VM_PROTNONE | VM_SHARED_REF),
+              user_vm_test_leaf_vm(BASE));
+
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_READ));
+    assert_eq(1, user_vm_test_leaf_state(BASE));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF),
+              user_vm_test_leaf_vm(BASE));
+
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_RW));
+    assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF | VM_COW),
+              user_vm_test_leaf_vm(BASE));
+    assert_eq(0, user_vm_cow_fault(mm, BASE));
+    assert_true(leaf_is_private(mm, BASE));
+    assert_true(leaf_pa_of(mm, BASE) != cow_pa);
+    user_vm_test_set_cow_refs(cow_pa, 1);
+
+    /* B: Shared backing page PROT_NONE -> RW roundtrip preserves VM_BACKING. */
+    assert_eq((int64_t)(BASE + PAGE_4K_SIZE),
+              test_mmap_call(mm, BASE + PAGE_4K_SIZE, PAGE_4K_SIZE, PROT_RW,
+                             MAP_SHARED | MAP_ANONYMOUS));
+    assert_eq(0, user_vm_fault(mm, BASE + PAGE_4K_SIZE, true));
+    uint64_t b_pa = leaf_pa_of(mm, BASE + PAGE_4K_SIZE);
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC | VM_BACKING),
+              user_vm_test_leaf_vm(BASE + PAGE_4K_SIZE));
+
+    assert_eq(0, user_vm_mprotect(mm, BASE + PAGE_4K_SIZE, PAGE_4K_SIZE, PROT_NONE));
+    assert_eq(2, user_vm_test_leaf_state(BASE + PAGE_4K_SIZE));
+    assert_eq((uint32_t)(VM_PROTNONE | VM_BACKING),
+              user_vm_test_leaf_vm(BASE + PAGE_4K_SIZE));
+
+    assert_eq(0, user_vm_mprotect(mm, BASE + PAGE_4K_SIZE, PAGE_4K_SIZE, PROT_RW));
+    assert_eq(1, user_vm_test_leaf_state(BASE + PAGE_4K_SIZE));
+    assert_eq(b_pa, leaf_pa_of(mm, BASE + PAGE_4K_SIZE));
+    assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC | VM_BACKING),
+              user_vm_test_leaf_vm(BASE + PAGE_4K_SIZE));
+
+    destroy_mm(mm);
+    free_4k_page(cow_pa);
+    assert_eq(0, user_vm_test_double_frees());
+}
+
+TEST_FUNC(test_prot_none_to_rx_roundtrip)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    assert_eq((int64_t)BASE,
+              test_mmap_call(mm, BASE, PAGE_4K_SIZE, PROT_RW, MAP_ANON_PRIVATE));
+    uint64_t pa = fault_mmap_page(mm, BASE);
+    write_page(pa, 0xC3);
+
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_NONE));
+    assert_eq(2, user_vm_test_leaf_state(BASE));
+
+    assert_eq(0, user_vm_mprotect(mm, BASE, PAGE_4K_SIZE, PROT_READ | PROT_EXEC));
+    assert_eq(1, user_vm_test_leaf_state(BASE));
+    assert_eq(pa, leaf_pa_of(mm, BASE));
+    assert_eq((uint32_t)VM_USER_RO, user_vm_test_leaf_vm(BASE));
+    assert_eq(0xC3, ((const unsigned char *)Phy_To_Virt(pa))[0]);
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_invalidate_backing_boundaries)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    assert_eq((int64_t)BASE,
+              test_mmap_call(mm, BASE, 2 * PAGE_4K_SIZE, PROT_RW,
+                             MAP_SHARED | MAP_ANONYMOUS));
+    assert_eq(0, user_vm_fault(mm, BASE, true));
+    assert_eq(0, user_vm_fault(mm, BASE + PAGE_4K_SIZE, true));
+    vma_t *sv = NULL;
+    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+        vma_t *v = container_of(p, vma_t, list);
+        if (v->vm_start == BASE) {
+            sv = v;
+            break;
+        }
+    }
+    assert_not_null(sv);
+    assert_not_null(sv->vm_shared_backing);
+
+    /* first_dead_index beyond end or near UINT64_MAX is a safe no-op. */
+    user_vm_invalidate_backing(mm, sv->vm_shared_backing, 2);
+    user_vm_invalidate_backing(mm, sv->vm_shared_backing, UINT64_MAX);
+    assert_eq(1, user_vm_test_leaf_state(BASE));
+    assert_eq(1, user_vm_test_leaf_state(BASE + PAGE_4K_SIZE));
+
+    /* Invalidating from page 1 unmaps page 1 only and preserves page 0. */
+    user_vm_invalidate_backing(mm, sv->vm_shared_backing, 1);
+    assert_eq(1, user_vm_test_leaf_state(BASE));
+    assert_eq(0, user_vm_test_leaf_state(BASE + PAGE_4K_SIZE));
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_dirty_child_root_rejected)
+{
+    user_vm_test_reset();
+    mm_t *parent = new_mm(HEAP_BASE);
+    fault_private_page(parent, HEAP_BASE);
+
+    mm_t *dirty = new_child_mm(0x9000);
+    /* Map a bare IO leaf (RSS stays 0, vma_list stays empty, but PT tree has a leaf). */
+    assert_eq(0, arch_vmm_map_4k_new(dirty->pgdir, 0x08000000ULL, BASE,
+                                     VM_USER_RW | VM_NO_EXEC | VM_DEVICE));
+    assert_eq(0ULL, mm_rss_bytes(dirty));
+
+    struct clone_publish_probe probe = { 0, 0 };
+    assert_eq(-EINVAL, user_vm_clone_fork(parent, dirty, clone_publish_ok, &probe));
+    assert_eq(0, probe.calls);
+    assert_eq(-EINVAL, user_vm_init_heap(dirty, HEAP_BASE));
+
+    /* Clean up dirty leaf and both mms. */
+    assert_eq(0, arch_vmm_unmap_4k(dirty->pgdir, BASE, NULL, NULL));
+    free(dirty);
+    destroy_mm(parent);
 }
 
 TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
@@ -4112,16 +4048,17 @@ TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_shared_file_protect_ceiling),
     TEST_ENTRY(test_range_accessible_cow_and_absent),
     TEST_ENTRY(test_shared_backing_writeback_and_overlays),
-    TEST_ENTRY(test_resident_retire_by_source),
     TEST_ENTRY(test_staged_copy_second_map_failure),
-    TEST_ENTRY(test_resident_chain_ascending_touches_are_constant),
-    TEST_ENTRY(test_resident_chain_middle_insert_and_tail_unlink),
     TEST_ENTRY(test_resident_chain_links_after_failed_clone),
     TEST_ENTRY(test_shared_munmap_downgraded_fragment_writeback),
     TEST_ENTRY(test_sparse_munmap_and_mprotect_across_large_hole),
     TEST_ENTRY(test_private_fault_offset_alignment_and_overflow),
     TEST_ENTRY(test_readonly_backing_write_fault_refused),
     TEST_ENTRY(test_prepare_copy_unique_first_last_oom_no_side_effects),
+    TEST_ENTRY(test_prot_none_cow_backing_sw_roundtrip),
+    TEST_ENTRY(test_prot_none_to_rx_roundtrip),
+    TEST_ENTRY(test_invalidate_backing_boundaries),
+    TEST_ENTRY(test_dirty_child_root_rejected),
 TEST_LIST_END
 
 int main(void)

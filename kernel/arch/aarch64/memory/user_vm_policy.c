@@ -314,8 +314,6 @@ int user_vm_cow_fault(mm_t *mm, uint64_t far)
         return -EFAULT;
 
     if ((leaf.flags & VM_BACKING) != 0) {
-        if ((leaf.flags & VM_WRITE) != 0)
-            return -EFAULT;
         vma_t *v = vm_area_lookup(mm, va);
         uint64_t idx = 0;
         if (!v || !v->vm_shared_backing || !(v->vm_flags & VMA_PROT_WRITE) ||

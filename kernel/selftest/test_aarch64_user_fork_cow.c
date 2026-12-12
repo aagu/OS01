@@ -122,7 +122,7 @@ struct fc_page_snap {
     bool present;
     uint64_t pa;
     uint64_t flags;
-    int share;
+    bool shared;
     uint32_t cow_refs;
 };
 
@@ -199,17 +199,6 @@ void aarch64_user_fork_cow_test_reset(void)
     memset(&g_err_snap_B, 0, sizeof(g_err_snap_B));
 }
 
-/* Locate the resident leaf for `va` in the mm's resident list. */
-static user_vm_page_t *fc_record(mm_t *mm, uint64_t va)
-{
-    for (list_t *p = mm->resident_list.next; p; p = p->next) {
-        user_vm_page_t *r = container_of(p, user_vm_page_t, list);
-        if (r->va == va)
-            return r;
-    }
-    return NULL;
-}
-
 static void fc_snap_page(mm_t *mm, uint64_t va, struct fc_page_snap *out)
 {
     memset(out, 0, sizeof(*out));
@@ -222,8 +211,7 @@ static void fc_snap_page(mm_t *mm, uint64_t va, struct fc_page_snap *out)
         out->present = true;
         out->pa = leaf.pa;
         out->flags = leaf.flags;
-        user_vm_page_t *r = fc_record(mm, va);
-        out->share = r ? (int)r->share : -1;
+        out->shared = (leaf.flags & VM_SHARED_REF) != 0;
         out->cow_refs = page_cow_refs(leaf.pa);
     }
 }
@@ -234,7 +222,7 @@ static bool fc_snap_matches(const struct fc_page_snap *a,
     return a->present == b->present &&
            a->pa == b->pa &&
            a->flags == b->flags &&
-           a->share == b->share &&
+           a->shared == b->shared &&
            a->cow_refs == b->cow_refs;
 }
 
@@ -387,7 +375,7 @@ void aarch64_user_fork_cow_test_syscall_ret(struct pt_regs *regs,
                 } else {
                     g_err_witness_pid = (int)rc;
                     if (!post_A.present || post_A.pa != g_err_snap_A.pa ||
-                        post_A.share == USER_VM_PAGE_PRIVATE ||
+                        !post_A.shared || (post_A.flags & VM_COW) == 0 ||
                         post_A.cow_refs != 2)
                         fc_fail("errpath normal control did not establish COW A");
                     else if (!g_err_obs_file || cur_refs != g_err_snap_file_refs + 1)
@@ -476,10 +464,12 @@ void aarch64_user_fork_cow_test_syscall_ret(struct pt_regs *regs,
     if (pid == g_child_pid) {
         if (nr == SYS_clock_gettime && rc == 0) {
             mm_t *mm = aarch64_user_current_mm();
-            user_vm_page_t *r = mm ? fc_record(mm, FC_VA_B) : NULL;
-            if (!r || r->share != USER_VM_PAGE_PRIVATE)
+            struct user_vm_leaf leaf;
+            if (!mm || arch_user_vm_query(fc_root(mm), FC_VA_B, &leaf) != 0 ||
+                leaf.state != USER_VM_PRESENT ||
+                (leaf.flags & (VM_SHARED_REF | VM_COW)) != 0)
                 fc_fail("child B was not privatized");
-            else if (r->pa == g_child_B_pa)
+            else if (leaf.pa == g_child_B_pa)
                 fc_fail("child B kept the shared PA");
             else if (page_cow_refs(g_child_B_pa) != 1)
                 fc_fail("child B's old PA lost the parent reference");
@@ -510,10 +500,12 @@ void aarch64_user_fork_cow_test_syscall_ret(struct pt_regs *regs,
     if (pid == g_parent_pid) {
         if (nr == SYS_clock_gettime && g_stage >= 2) {
             mm_t *mm = aarch64_user_current_mm();
-            user_vm_page_t *r = mm ? fc_record(mm, FC_VA_F) : NULL;
-            if (!r || r->share != USER_VM_PAGE_PRIVATE)
+            struct user_vm_leaf leaf;
+            if (!mm || arch_user_vm_query(fc_root(mm), FC_VA_F, &leaf) != 0 ||
+                leaf.state != USER_VM_PRESENT ||
+                (leaf.flags & (VM_SHARED_REF | VM_COW)) != 0)
                 fc_fail("parent F was not privatized");
-            else if (r->pa == g_parent_F_pa)
+            else if (leaf.pa == g_parent_F_pa)
                 fc_fail("parent F kept the shared PA");
             else if (page_cow_refs(g_parent_F_pa) != 1)
                 fc_fail("parent F's old PA lost the child reference");
@@ -567,24 +559,24 @@ void aarch64_user_fork_cow_test_fault(struct pt_regs *regs, uint64_t esr,
         return;
 
     if (pid == g_parent_pid && va == FC_VA_A) {
-        user_vm_page_t *r = fc_record(mm, va);
         struct user_vm_leaf leaf;
-        if (!r || r->share != USER_VM_PAGE_PRIVATE)
+        if (arch_user_vm_query(fc_root(mm), va, &leaf) != 0 ||
+            leaf.state != USER_VM_PRESENT ||
+            (leaf.flags & (VM_SHARED_REF | VM_COW)) != 0)
             fc_fail("parent A was not privatized");
-        else if (arch_user_vm_query(fc_root(mm), va, &leaf) != 0 ||
-                 leaf.state != USER_VM_PRESENT || leaf.pa == g_parent_A_pa)
+        else if (leaf.pa == g_parent_A_pa)
             fc_fail("parent A did not copy to a new PA");
         else if (page_cow_refs(g_parent_A_pa) != 1)
             fc_fail("parent A's old PA lost the child reference");
         else
             g_parent_A_checked = true;
     } else if (pid == g_child_pid && va == FC_VA_D) {
-        user_vm_page_t *r = fc_record(mm, va);
         struct user_vm_leaf leaf;
-        if (!r || r->share != USER_VM_PAGE_PRIVATE)
+        if (arch_user_vm_query(fc_root(mm), va, &leaf) != 0 ||
+            leaf.state != USER_VM_PRESENT ||
+            (leaf.flags & (VM_SHARED_REF | VM_COW)) != 0)
             fc_fail("child D was not upgraded to exclusive ownership");
-        else if (arch_user_vm_query(fc_root(mm), va, &leaf) != 0 ||
-                 leaf.state != USER_VM_PRESENT || leaf.pa != g_child_D_pa)
+        else if (leaf.pa != g_child_D_pa)
             fc_fail("child D changed PA on the unique upgrade");
         else if (leaf.flags != (VM_USER_RW | VM_NO_EXEC))
             fc_fail("child D is not writable after the upgrade");
