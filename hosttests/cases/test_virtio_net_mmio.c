@@ -942,6 +942,27 @@ static void sc_batch_and_header(void)
     assert_eq(0, ndev->ops->xmit(ndev, small));
     pbuf_free(small);
     assert_true(fake_free_4k_count > frees_before);
+
+    /* Burst TX completions are reclaimed on poll_rx() even when traffic
+     * stops and no follow-up xmit() occurs. */
+    uint16_t burst_ids[4];
+    burst_ids[0] = core->tx.avail->ring[(uint16_t)(core->tx.avail->idx - 1u) %
+                                        core->tx.size];
+    for (unsigned i = 1u; i < 4u; i++) {
+        struct pbuf *bp = make_pbuf(64u);
+        assert_true(bp != NULL);
+        assert_eq(0, ndev->ops->xmit(ndev, bp));
+        burst_ids[i] = core->tx.avail->ring[(uint16_t)(core->tx.avail->idx - 1u) %
+                                            core->tx.size];
+        pbuf_free(bp);
+    }
+    assert_eq(4u, core->tx_inflight);
+    frees_before = fake_free_4k_count;
+    for (unsigned i = 0u; i < 4u; i++)
+        tx_complete(core, burst_ids[i]);
+    assert_eq(0u, ndev->ops->poll_rx(ndev, 64));
+    assert_eq(0u, core->tx_inflight);
+    assert_eq(frees_before + 4u, fake_free_4k_count);
 }
 
 /* ── Scenario: a duplicate id past the first batch ─────────────────── */

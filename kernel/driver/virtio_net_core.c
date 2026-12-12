@@ -306,6 +306,15 @@ static unsigned core_poll_rx(struct net_device *dev, unsigned budget)
     if (!op_enter(core))
         return 0;
 
+    /* Reclaim completed TX descriptors so burst-send pages do not linger
+     * until the next core_xmit(). */
+    {
+        uint64_t tx_flags = spin_lock_irqsave(&core->tx_lock);
+        if (core->tx_inflight != 0u)
+            (void)tx_reclaim_locked(core);
+        spin_unlock_irqrestore(&core->tx_lock, tx_flags);
+    }
+
     if (budget > core->profile.poll_limit)
         budget = core->profile.poll_limit;
 

@@ -300,10 +300,8 @@ static int virtio_net_quiesce(void *ctx)
     bool reset_ok, master_ok, decode_ok;
     virtio_net_contain(inst, &reset_ok, &master_ok, &decode_ok);
 
-    if (reset_ok && master_ok && decode_ok) {
-        inst->core.ready = false;
+    if (reset_ok && master_ok && decode_ok)
         return 0;
-    }
 
     bool dma_exposed = inst->rx_dma_published || inst->tx_dma_published;
     if (dma_exposed && !reset_ok && !master_ok)

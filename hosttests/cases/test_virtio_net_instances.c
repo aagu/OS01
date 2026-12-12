@@ -1588,9 +1588,53 @@ static void test_pci_ap_stop_context(void)
     inst->msix_owned = false;
     inst->irq_owned = true;
 
-    /* Back on the BSP the same call succeeds. */
+    /* Back on the BSP the same call succeeds and core clears ready. */
     virtio_net_test_on_boot_cpu = true;
     assert_eq(0, inst->ndev->ops->stop(inst->ndev));
+    assert_false(core->ready);
+
+    virtio_net_remove(&fix.pdev);
+}
+
+/* ── Test 19: test_tx_reclaim_on_poll_rx ──────────────────────────── */
+static void test_tx_reclaim_on_poll_rx(void)
+{
+    TEST_CASE("virtio-net: poll_rx reclaims completed TX pages without another xmit");
+    reset_test_environment();
+
+    uint8_t mac[6] = {0x52, 0x54, 0x00, 0x12, 0x35, 0x0b};
+    struct fake_virtio_fixture fix;
+    setup_virtio_fixture(&fix, 0, 0xC000, 1, mac);
+
+    assert_eq(0, virtio_net_probe(&fix.pdev, &virtio_net_pci_driver.id_table[0]));
+    struct virtio_net_instance *inst = (struct virtio_net_instance *)fix.pdev.driver_data;
+    struct virtio_net_core *core = &inst->core;
+    assert_true(inst != NULL);
+    attach_stack(inst);
+
+    uint16_t ids[3];
+    for (unsigned i = 0u; i < 3u; i++) {
+        struct pbuf *p = fake_pbuf_alloc(64);
+        assert_true(p != NULL);
+        assert_eq(0, inst->ndev->ops->xmit(inst->ndev, p));
+        ids[i] = core->tx.avail->ring[(uint16_t)(core->tx.avail->idx - 1u) %
+                                      core->tx.size];
+        free(p);
+    }
+    assert_eq(3u, core->tx_inflight);
+
+    uint32_t frees_before = fake_free_4k_count;
+    for (unsigned i = 0u; i < 3u; i++) {
+        uint16_t u = core->tx.used->idx;
+        core->tx.used->elem[u % core->tx.size].id = ids[i];
+        core->tx.used->elem[u % core->tx.size].len = 0;
+        core->tx.used->idx = (uint16_t)(u + 1u);
+    }
+
+    /* No RX frames and no subsequent xmit(): poll_rx() still frees all 3 pages. */
+    assert_eq(0, inst->ndev->ops->poll_rx(inst->ndev, 64));
+    assert_eq(0u, core->tx_inflight);
+    assert_eq(frees_before + 3u, fake_free_4k_count);
 
     virtio_net_remove(&fix.pdev);
 }
@@ -1618,6 +1662,7 @@ int main(void)
     test_pci_stop_context();
     test_pci_remove_retains_published_ndev();
     test_pci_ap_stop_context();
+    test_tx_reclaim_on_poll_rx();
 
     TEST_RESULTS();
     if (__test_stats.failed == 0)

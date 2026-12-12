@@ -5,6 +5,11 @@
 
 ## 2026-12-12
 
+- fix(net,virtio): **闭环 `docs/roadmap.md` Parked 项——DUP-5 评审遗留的 TX 轮询回收与 PCI 适配器越层写 `core.ready`**：
+  - **TX 完成回收补齐**：`core_poll_rx()`（`kernel/driver/virtio_net_core.c`）在进入数据面门控后、进入 RX 锁前，在 `core->tx_lock` 下检查 `core->tx_inflight != 0` 并调用 `tx_reclaim_locked()`，消除突发发包停流后已完成 TX 描述符与 4 KiB 页滞留至下一次 `core_xmit()` 的行为回归（不与 `rx_lock` 嵌套，且 `core_xmit()` 在 `poll_after_xmit` 调用 `core_poll_rx()` 前已释放 `tx_lock`）。
+  - **分层约束收口**：确认 `virtio_net_quiesce()`（`kernel/arch/x86_64/driver/virtio-net.c`）仅经 `virtio_net_core_stop()` 调用且返回 `0` 后必走 `core->op_lock` 保护的 `core->ready = false`，移除适配器内无锁越层写 `inst->core.ready = false`；原条目中的 `link_gate` 备注非缺陷，无需改动。
+  - **验证**：`test_virtio_net_instances.elf` 新增 `test_tx_reclaim_on_poll_rx` 并在 `test_pci_ap_stop_context` 断言 `stop()` 后 `core->ready == false`（300/300 PASS）；`test_virtio_net_mmio.elf` 在 `sc_batch_and_header` 补突发 4 帧 TX 经 `poll_rx()` 回收断言（33/33 PASS）；`check-test-catalog`、`check-scenarios`（478 场景）、`audit_libc_api.py --audit`、`test-driver-model-boundary` 全绿。
+
 - fix(udm,block): **闭环 `docs/roadmap.md` Parked 项——DUP-8 `device_unbind_driver()` 隔离状态保留与 `ahci`/`virtio-blk` 块命名冲突**：
   - **UDM 卸载状态保留**：`device_unbind_driver()`（`kernel/device/core.c`）在驱动 `remove()` 返回后若 `dev->quarantined || dev->state == DEV_FAILED`，保留 `DEV_FAILED` 而不再覆盖为 `DEV_UNBOUND`，对齐 `virtio_blk_udm_remove()` 复位超时隔离契约。
   - **共享磁盘命名分配**：在 `kernel/include/block/blockdev.h` 与 `kernel/block/blockdev.c` 新增 `block_alloc_disk_name(prefix, out_name, max_len)`，在 `g_registry_lock` 下扫描 `<prefix><a..z>` 避让已注册名称；`kernel/driver/ahci.c` 删除私有 `ahci_alloc_disk_name()` 改用该接口，`kernel/driver/virtio_blk.c` 去掉 `'a' + s_dev_count` 硬编码改为调用 `block_alloc_disk_name("hd", ...)`，消除 `ahci` 先占用 `hda` 时 `virtio-blk` `-EEXIST` 失败。
