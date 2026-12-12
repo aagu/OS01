@@ -129,8 +129,12 @@ _start:
     b       .Lstage3
 
 .Lchild2:
+    /* Keep child2 alive across parent's fork(child3) + WNOHANG probe. */
+    mov     x9, #128
+.Lchild2_yield:
     svc     #WP_SVC_YIELD
-    svc     #WP_SVC_YIELD
+    subs    x9, x9, #1
+    b.gt    .Lchild2_yield
     WP_EXIT 0x11
 
 .Lchild3:

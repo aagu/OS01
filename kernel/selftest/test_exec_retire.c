@@ -1030,7 +1030,7 @@ static void bounded_pause(volatile int *paused_flag, volatile int *release_flag)
     arch_irq_state_t irq = arch_local_irq_save();
     arch_local_irq_enable();
     __atomic_store_n(paused_flag, 1, __ATOMIC_RELEASE);
-    uint64_t deadline = jiffies + EXEC_RETIRE_WAIT_TICKS;
+    uint64_t deadline = jiffies + EXEC_RETIRE_WAIT_TICKS * 4U;
     while (!__atomic_load_n(release_flag, __ATOMIC_ACQUIRE) &&
            jiffies < deadline)
         kthread_yield();

@@ -115,7 +115,7 @@ static bool     g_parent_ppid_checked;
 static uint64_t g_fork_elr, g_fork_sp, g_parent_root;
 static uint64_t g_child_expected_elr;
 static uint64_t g_parent_A_pa, g_parent_F_pa, g_parent_E_pa;
-static uint64_t g_child_B_pa, g_child_D_pa;
+static uint64_t g_child_B_pa, g_child_D_pa, g_child_E_pa;
 
 /* Case 4 (errpath A/B + normal control) observation state. */
 struct fc_page_snap {
@@ -180,7 +180,7 @@ void aarch64_user_fork_cow_test_reset(void)
     g_fork_elr = g_fork_sp = g_parent_root = 0;
     g_child_expected_elr = 0;
     g_parent_A_pa = g_parent_F_pa = g_parent_E_pa = 0;
-    g_child_B_pa = g_child_D_pa = 0;
+    g_child_B_pa = g_child_D_pa = g_child_E_pa = 0;
 
     g_err_parent_pid = g_err_witness_pid = -1;
     g_err_stage = 0;
@@ -244,6 +244,22 @@ static int fc_task_pid(void)
     return t ? (int)t->pid : -1;
 }
 
+static bool fc_is_main_child(int pid)
+{
+    int cid = __atomic_load_n(&g_child_pid, __ATOMIC_ACQUIRE);
+    if (cid > 0)
+        return pid == cid;
+    task_t *cur = current;
+    if (g_parent_pid > 0 && cur && cur->parent &&
+        (int)cur->parent->pid == g_parent_pid && pid > 0) {
+        int expected = -1;
+        __atomic_compare_exchange_n(&g_child_pid, &expected, pid, false,
+                                    __ATOMIC_RELEASE, __ATOMIC_ACQUIRE);
+        return __atomic_load_n(&g_child_pid, __ATOMIC_ACQUIRE) == pid;
+    }
+    return false;
+}
+
 /* ── Production-side observation points ───────────────────────── */
 
 void aarch64_user_fork_cow_test_syscall_enter(struct pt_regs *regs,
@@ -272,27 +288,31 @@ void aarch64_user_fork_cow_test_syscall_enter(struct pt_regs *regs,
     }
 
     if (nr == SYS_fork && pid == g_parent_pid) {
-        g_fork_elr = regs->elr_el1;
-        g_fork_sp  = regs->sp_el0;
+        mm_t *mm = aarch64_user_current_mm();
+        __atomic_store_n(&g_parent_root,
+                         mm ? (uint64_t)(uintptr_t)mm->pgdir : 0,
+                         __ATOMIC_RELEASE);
+        __atomic_store_n(&g_fork_elr, regs->elr_el1, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_fork_sp, regs->sp_el0, __ATOMIC_RELEASE);
         return;
     }
     /* The parent's getpid is the first instruction pair after the fork
      * return.  Both sides execute it from the same inherited frame, so
      * the child's first native SVC must report the same ELR and SP. */
     if (nr == SYS_getpid && pid == g_parent_pid) {
-        g_child_expected_elr = regs->elr_el1;
-        g_fork_sp = regs->sp_el0;
+        __atomic_store_n(&g_child_expected_elr, regs->elr_el1, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_fork_sp, regs->sp_el0, __ATOMIC_RELEASE);
         return;
     }
 
-    if (pid != g_child_pid || g_child_frame_checked)
+    if (nr != SYS_getpid || !fc_is_main_child(pid) || g_child_frame_checked)
         return;
 
     g_child_frame_checked = true;
 
-    uint64_t expected = g_child_expected_elr
-                            ? g_child_expected_elr
-                            : g_fork_elr + 12;   /* fallback */
+    uint64_t expected = __atomic_load_n(&g_child_expected_elr, __ATOMIC_ACQUIRE);
+    if (!expected)
+        expected = __atomic_load_n(&g_fork_elr, __ATOMIC_ACQUIRE) + 12;
     if (regs->elr_el1 != expected) {
         log_err("[fork-cow] child elr=%lx expected=%lx sp=%lx fsp=%lx\n",
                 (unsigned long)regs->elr_el1, (unsigned long)expected,
@@ -436,7 +456,7 @@ void aarch64_user_fork_cow_test_syscall_ret(struct pt_regs *regs,
             return;
         }
         if (pid == g_parent_pid && rc > 0) {
-            g_child_pid = (int)rc;
+            __atomic_store_n(&g_child_pid, (int)rc, __ATOMIC_RELEASE);
             mm_t *mm = aarch64_user_current_mm();
             g_parent_root = mm ? (uint64_t)(uintptr_t)mm->pgdir : 0;
 
@@ -461,7 +481,7 @@ void aarch64_user_fork_cow_test_syscall_ret(struct pt_regs *regs,
         return;
     }
 
-    if (pid == g_child_pid) {
+    if (fc_is_main_child(pid)) {
         if (nr == SYS_clock_gettime && rc == 0) {
             mm_t *mm = aarch64_user_current_mm();
             struct user_vm_leaf leaf;
@@ -539,18 +559,32 @@ void aarch64_user_fork_cow_test_fault(struct pt_regs *regs, uint64_t esr,
         struct user_vm_leaf leaf;
         if (pid == g_parent_pid && va == FC_VA_E) {
             if (arch_user_vm_query(fc_root(mm), va, &leaf) != 0 ||
-                leaf.state != USER_VM_PRESENT)
+                leaf.state != USER_VM_PRESENT) {
                 fc_fail("parent E was not filled");
-            else
-                g_parent_E_pa = leaf.pa;
-        } else if (pid == g_child_pid && va == FC_VA_E) {
+            } else {
+                __atomic_store_n(&g_parent_E_pa, leaf.pa, __ATOMIC_RELEASE);
+                uint64_t child_pa = __atomic_load_n(&g_child_E_pa, __ATOMIC_ACQUIRE);
+                if (child_pa != 0) {
+                    if (child_pa == leaf.pa)
+                        fc_fail("the lazy E page was not allocated independently");
+                    else
+                        g_E_checked = true;
+                }
+            }
+        } else if (fc_is_main_child(pid) && va == FC_VA_E) {
             if (arch_user_vm_query(fc_root(mm), va, &leaf) != 0 ||
-                leaf.state != USER_VM_PRESENT)
+                leaf.state != USER_VM_PRESENT) {
                 fc_fail("child E was not filled");
-            else if (!g_parent_E_pa || leaf.pa == g_parent_E_pa)
-                fc_fail("the lazy E page was not allocated independently");
-            else
-                g_E_checked = true;
+            } else {
+                __atomic_store_n(&g_child_E_pa, leaf.pa, __ATOMIC_RELEASE);
+                uint64_t parent_pa = __atomic_load_n(&g_parent_E_pa, __ATOMIC_ACQUIRE);
+                if (parent_pa != 0) {
+                    if (parent_pa == leaf.pa)
+                        fc_fail("the lazy E page was not allocated independently");
+                    else
+                        g_E_checked = true;
+                }
+            }
         }
         return;
     }
