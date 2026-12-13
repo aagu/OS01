@@ -43,23 +43,6 @@
 #include <arch/x86_64/elf_image.h>
 // Matches kernel/arch/x86_64/intr/trap.c — the user VA envelope is
 
-// ── FPU helper ──────────────────────────────────────────────
-// Alloc a 512+15 byte buffer for FXSAVE/FXRSTOR.  The returned
-// pointer is the raw malloc block (for kfree).  Users must align
-// it to 16 bytes before passing to fxsave64/fxrstor64.
-// Sets FCW=0x037F (default x87 control word) and MXCSR=0x1F80
-// (default SSE control/status).
-void *fpu_area_alloc(void)
-{
-    char *raw = (char *)malloc(512 + 16);
-    if (!raw) return NULL;
-    char *aligned = (char *)(((uint64_t)raw + 15) & ~15ULL);
-    memset(aligned, 0, 512);
-    *(uint16_t *)(aligned + 0)  = 0x037F;
-    *(uint16_t *)(aligned + 24) = 0x1F80;
-    return raw;  // raw ptr — caller aligns before FXSAVE/RSTOR
-}
-
 /* ── Initial-stack frame: x86_64 binding of the shared builder ──────────
  * Layout, caps and the capacity verdict live in memory/user_stack_build.c.
  * This file only supplies what is x86-specific: the stack window, the

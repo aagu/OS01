@@ -81,6 +81,19 @@ percpu_t percpu_data[2];
 uint32_t num_cpus = 2;
 spinlock_T task_list_lock = {1};
 
+void *fpu_area_alloc(void)
+{
+    char *raw = (char *)malloc(512 + 16);
+    if (!raw)
+        return NULL;
+    char *aligned = (char *)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
+    memset(aligned, 0, 512);
+    *(uint16_t *)(aligned + 0)  = 0x037F;
+    *(uint16_t *)(aligned + 24) = 0x1F80;
+    return raw;
+}
+
+
 int procfs_register_fs(void) { return 0; }
 
 files_t *files_dup(files_t *fs) { return fs; }

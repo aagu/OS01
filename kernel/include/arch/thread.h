@@ -16,9 +16,26 @@
 
 #ifdef __aarch64__
 
+#include <arch/aarch64/fp.h>
+#define ARCH_FPU_STATE_SIZE AARCH64_FP_STATE_SIZE
+
+static inline void arch_fpu_init_state(void *aligned)
+{
+    (void)aligned;
+}
+
 static inline int arch_do_signal_delivery(pt_regs_t *regs) { (void)regs; return 0; }
 
 #else
+
+#include <arch/x86_64/fpu.h>
+#define ARCH_FPU_STATE_SIZE X86_FXSAVE_SIZE
+
+static inline void arch_fpu_init_state(void *aligned)
+{
+    *(uint16_t *)((char *)aligned + X86_FXSAVE_FCW_OFFSET)   = 0x037F;
+    *(uint16_t *)((char *)aligned + X86_FXSAVE_MXCSR_OFFSET) = 0x1F80;
+}
 
 int arch_do_signal_delivery(pt_regs_t *regs);
 

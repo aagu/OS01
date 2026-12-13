@@ -401,16 +401,6 @@ void arch_task_switch(task_t *prev, task_t *next)
     aarch64_switch_context(prev, prev->thread, next->thread);
 }
 
-void *fpu_area_alloc(void)
-{
-    char *raw = (char *)kmalloc(AARCH64_FP_STATE_SIZE + 16);
-    if (!raw)
-        return NULL;
-    char *aligned = (char *)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
-    memset(aligned, 0, AARCH64_FP_STATE_SIZE);
-    return raw;
-}
-
 void arch_task_prepare_first_switch(task_t *t, void (*idle_entry)(void))
 {
     (void)idle_entry; /* aarch64 idle context is fully constructed up front. */

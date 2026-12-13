@@ -95,6 +95,19 @@ void arch_local_irq_enable(void)
 
 void idle_resume(void) {}
 
+__attribute__((noreturn)) void sched_idle_loop(void)
+{
+    percpu_t *cpu = this_cpu();
+
+    while (1) {
+        arch_cpu_halt();
+        if (__atomic_load_n(&cpu->need_resched, __ATOMIC_ACQUIRE)) {
+            schedule();
+            arch_local_irq_enable();
+        }
+    }
+}
+
 static void test_arch_sched_boot_prepare(void)
 {
     memset(&g_set_tss64_rec, 0, sizeof(g_set_tss64_rec));

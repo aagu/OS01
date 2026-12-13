@@ -10,6 +10,7 @@
 #include <arch/x86_64/task_arch.h>
 #include <percpu/percpu.h>
 #include <sched/task.h>
+#include <sched/internal.h>
 
 #ifdef OS01_CANARY_SELFTEST
 __attribute__((noinline))
@@ -28,11 +29,5 @@ void arch_sched_boot_prepare(void)
 
 void arch_sched_boot_idle(void)
 {
-    while (1) {
-        arch_cpu_halt();
-        if (__atomic_load_n(&this_cpu()->need_resched, __ATOMIC_ACQUIRE)) {
-            schedule();
-            arch_local_irq_enable();
-        }
-    }
+    sched_idle_loop();
 }

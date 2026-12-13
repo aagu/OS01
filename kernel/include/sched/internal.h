@@ -42,6 +42,7 @@ void sched_notify_remote(task_t *tsk);
 
 /* ── Internal helper (exec.c / fork.c shared) ── */
 void *fpu_area_alloc(void);
+__attribute__((noreturn)) void sched_idle_loop(void);
 
 /* ── Common switch tail (kthread.c; aarch64 EL1 scheduler spec §8.3) ── */
 /* Runs on the *next* task's stack, after the architecture has installed

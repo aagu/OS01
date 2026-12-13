@@ -301,7 +301,7 @@ static const order_check_t k_x86_enter_idle_checks[] = {
     {
         "x86 enter_idle: scheduler_ok release before the hlt loop",
         "&cpu->scheduler_ok, 1, __ATOMIC_RELEASE",
-        "arch_cpu_halt()",
+        "sched_idle_loop()",
     },
 };
 
@@ -628,7 +628,7 @@ static void suite_x86_smp_order(void)
     }
 
     char *enter_idle = extract_scope(buf, "void arch_smp_ap_enter_idle(",
-                                     "arch_cpu_halt()");
+                                     "sched_idle_loop()");
     assert_true(enter_idle != NULL);
     if (enter_idle) {
         assert_true(run_order_checks(enter_idle, k_x86_enter_idle_checks,

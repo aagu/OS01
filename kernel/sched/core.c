@@ -810,10 +810,22 @@ void schedule(void)
 // never previously switched away from (thread->rip == 0).
 // The idle task is always RUNNING but never on a runqueue —
 // schedule() falls back to it when the rbtree is empty.
-__attribute__((noreturn)) static void idle_task_resume(void)
+__attribute__((noreturn)) void sched_idle_loop(void)
 {
     percpu_t *cpu = this_cpu();
 
+    while (1) {
+        arch_cpu_halt();
+        if (__atomic_load_n(&cpu->need_resched, __ATOMIC_ACQUIRE)) {
+            schedule();
+            // schedule() returns with IRQs disabled; halt needs IRQs enabled.
+            arch_local_irq_enable();
+        }
+    }
+}
+
+__attribute__((noreturn)) static void idle_task_resume(void)
+{
     // First switch-IN does NOT resume through schedule()'s resume
     // label (thread->rip was 0, so we start here directly).  The
     // in_schedule guard set by that schedule() call is still 1 —
@@ -824,20 +836,25 @@ __attribute__((noreturn)) static void idle_task_resume(void)
     // woken by the tick — same as ap_entry() does for APs.
     arch_local_irq_enable();
 
-    while (1) {
-        arch_cpu_halt();
-        if (__atomic_load_n(&cpu->need_resched, __ATOMIC_ACQUIRE)) {
-            schedule();
-            // schedule() returns with IRQs disabled; hlt() needs
-            // IF=1 to be woken by the tick.
-            arch_local_irq_enable();
-        }
-    }
+    sched_idle_loop();
 }
 
 #ifndef OS01_HOST_TEST
 #include <arch/context.h>
 #include <fs/file.h>
+
+/* Allocate a 16-byte-alignable FPU/SIMD save area.  Returns the raw
+ * kmalloc pointer (for kfree); callers align up to 16 bytes before use. */
+void *fpu_area_alloc(void)
+{
+    char *raw = (char *)kmalloc(ARCH_FPU_STATE_SIZE + 16);
+    if (!raw)
+        return NULL;
+    char *aligned = (char *)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
+    memset(aligned, 0, ARCH_FPU_STATE_SIZE);
+    arch_fpu_init_state(aligned);
+    return raw;
+}
 
 void context_run_return_work(struct pt_regs *frame, enum context_return_mode mode)
 {

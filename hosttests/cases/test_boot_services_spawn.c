@@ -263,6 +263,18 @@ task_t *user_init_task = NULL;
 int64_t user_init_pid = 0;
 spinlock_T task_list_lock = {1};
 
+void *fpu_area_alloc(void)
+{
+    char *raw = (char *)malloc(ARCH_FPU_STATE_SIZE + 16);
+    if (!raw)
+        return NULL;
+    char *aligned = (char *)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
+    memset(aligned, 0, ARCH_FPU_STATE_SIZE);
+    arch_fpu_init_state(aligned);
+    return raw;
+}
+
+
 pid_t alloc_pid(void) { return 1; }
 
 static const uint8_t test_user_entry_sentinel = 0;

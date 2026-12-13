@@ -34,6 +34,18 @@ mm_t init_mm;
 uint32_t num_cpus = 2;
 spinlock_T task_list_lock = {1};
 
+void *fpu_area_alloc(void)
+{
+    char *raw = (char *)malloc(ARCH_FPU_STATE_SIZE + 16);
+    if (!raw)
+        return NULL;
+    char *aligned = (char *)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
+    memset(aligned, 0, ARCH_FPU_STATE_SIZE);
+    arch_fpu_init_state(aligned);
+    return raw;
+}
+
+
 /* Inject flags */
 static int inject_files_dup_fail = 0;
 static bool mock_bootstrap_active = false;

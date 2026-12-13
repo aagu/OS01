@@ -6,6 +6,7 @@
 #include <arch/x86_64/apic.h>
 #include <intr/ipi.h>
 #include <sched/task.h>
+#include <sched/internal.h>
 #include <sched/resource.h>
 #include <arch/cpu.h>
 #include <arch/x86_64/tss.h>
@@ -276,14 +277,7 @@ void arch_smp_ap_enter_idle(uint32_t cpu_id, struct percpu *cpu)
      * placement / balance / schedule readers (P1 spec §6). */
     __atomic_store_n(&cpu->scheduler_ok, 1, __ATOMIC_RELEASE);
 
-    while (1) {
-        arch_cpu_halt();
-        if (__atomic_load_n(&cpu->need_resched, __ATOMIC_ACQUIRE)) {
-            schedule();
-            // schedule() returns with IRQs disabled; hlt() needs IF=1.
-            arch_local_irq_enable();
-        }
-    }
+    sched_idle_loop();
 }
 
 // ── Allocate idle task for an AP ────────────────────────────
