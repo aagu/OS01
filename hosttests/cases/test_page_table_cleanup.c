@@ -8,7 +8,7 @@ static uint64_t data[512] __attribute__((aligned(4096)));
 static uint64_t root[512], freed[4];
 static unsigned nfree;
 static bool flushed;
-static struct aarch64_early_arena arena = {.base_pa = 0x40200000, .end_pa = 0x40400000};
+static struct aarch64_early_arena arena = {.base_pa = 0x41000000, .end_pa = 0x41200000};
 const struct aarch64_early_arena *aarch64_early_arena_get(void) { return &arena; }
 bool pmm_4k_page_allocated(uint64_t pa)
 {

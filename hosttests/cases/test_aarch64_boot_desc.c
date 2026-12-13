@@ -108,7 +108,7 @@ TEST_FUNC(test_descriptor_offsets_and_production_ranges)
     assert_false(aarch64_ap_meta_fits(513));   /* 513 stacks > 2 MiB */
 
     /* Production address formulas. */
-    const uint64_t slots_pa = 0x40200000u;
+    const uint64_t slots_pa = 0x41000000u;
     const uint64_t stacks_pa = slots_pa + AARCH64_AP_META_FRAME_SIZE;
     uint64_t mpidr_pa = aarch64_ap_mpidr_pa(slots_pa, 65);
     uint64_t last_slot_pa = aarch64_ap_slot_pa(slots_pa, 64);

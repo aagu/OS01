@@ -63,7 +63,7 @@ struct Slab_Cache kmalloc_cache_size[16] = {
 #define T_PAGE_2M UINT64_C(0x200000)
 #define T_PAGE_4K UINT64_C(0x1000)
 
-#define T_ARENA_BASE UINT64_C(0x40200000)
+#define T_ARENA_BASE UINT64_C(0x41000000)
 #define T_ARENA_SPAN (32ULL * 1024ULL * 1024ULL)   /* R = 32 MiB window */
 
 /* Largest table pool this fixture plans for: 32 MiB of R plus the

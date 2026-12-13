@@ -27,7 +27,7 @@
  * Assertions pinned:
  *   - 512 MiB / 4 GiB / sparse / holes- contiguous windows.
  *   - First range too small, second range works.
- *   - kernel/handoff exclusion (no RAM in [0x40000000, 0x40200000)).
+ *   - kernel/handoff exclusion (no RAM in [0x40000000, 0x41000000)).
  *   - Only high window RAM (no [LOW, HI) intersection).
  *   - zone > 10 → -EINVAL.
  *   - Unaligned, unsorted, overlap → -EINVAL.
@@ -179,14 +179,14 @@ TEST_FUNC(test_getter_returns_null_before_prepare)
 TEST_FUNC(test_happy_512_mib_low_window)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 512ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 512ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
     /* arena is fully inside the input range */
-    assert_true(got.base_pa >= 0x40200000ULL);
+    assert_true(got.base_pa >= 0x41000000ULL);
     assert_true(got.end_pa > got.base_pa);
-    assert_true(got.end_pa <= 0x40200000ULL + 512ULL * 1024 * 1024);
+    assert_true(got.end_pa <= 0x41000000ULL + 512ULL * 1024 * 1024);
     /* table_base_pa is at metadata_end_pa rounded up to 4 KiB */
     assert_true(got.table_base_pa >= got.base_pa);
     assert_true((got.table_base_pa & 0xFFFULL) == 0);
@@ -204,11 +204,11 @@ TEST_FUNC(test_happy_512_mib_low_window)
 TEST_FUNC(test_happy_4_gib_low_window)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 4ULL * 1024 * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 4ULL * 1024 * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
-    assert_true(got.base_pa == 0x40200000ULL);
+    assert_true(got.base_pa == 0x41000000ULL);
     assert_true(got.end_pa >= got.base_pa);
     assert_true((got.base_pa & ((1ULL << 21) - 1)) == 0);
     assert_true((got.end_pa   & ((1ULL << 21) - 1)) == 0);
@@ -230,15 +230,15 @@ TEST_FUNC(test_first_range_too_small_second_works)
     struct MEMORY_RANGE ram[2] = {
         { .phys_start = 0x00000000ULL, .phys_end = 0x08000000ULL,  /* 128 MiB, below LOW */
           .type = MEMORY_TYPE_RAM },
-        { .phys_start = 0x40200000ULL, .phys_end = 0x60000000ULL,  /* 480 MiB, inside [LOW, HI) */
+        { .phys_start = 0x41000000ULL, .phys_end = 0x60000000ULL,  /* 480 MiB, inside [LOW, HI) */
           .type = MEMORY_TYPE_RAM },
     };
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 2, &got);
     assert_eq(0, rc);
     /* The planner must have skipped range 0 (intersection = 0)
-     * and picked range 1: [0x40200000, 0x60000000). */
-    assert_true(got.base_pa >= 0x40200000ULL);
+     * and picked range 1: [0x41000000, 0x60000000). */
+    assert_true(got.base_pa >= 0x41000000ULL);
     assert_true(got.end_pa <= 0x60000000ULL);
     /* Range 0's end is 0x08000000 — below LOW, so the selected
      * base_pa must be at or above that boundary. */
@@ -248,18 +248,18 @@ TEST_FUNC(test_first_range_too_small_second_works)
 TEST_FUNC(test_holes_between_ranges)
 {
     struct MEMORY_RANGE ram[2] = {
-        { .phys_start = 0x40200000ULL, .phys_end = 0x40200000ULL + 256ULL * 1024 * 1024, .type = MEMORY_TYPE_RAM },
+        { .phys_start = 0x41000000ULL, .phys_end = 0x41000000ULL + 256ULL * 1024 * 1024, .type = MEMORY_TYPE_RAM },
         /* Hole [0x80100000, 0xC0000000) */
         { .phys_start = 0xC0000000ULL, .phys_end = 0xC0000000ULL + 512ULL * 1024 * 1024, .type = MEMORY_TYPE_RAM },
     };
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 2, &got);
     assert_eq(0, rc);
-    assert_true(got.base_pa >= 0x40200000ULL);
+    assert_true(got.base_pa >= 0x41000000ULL);
     assert_true((got.base_pa & ((1ULL << 21) - 1)) == 0);
     /* arena must fit inside ONE range (never across the gap) */
-    bool in_first = (got.base_pa >= 0x40200000ULL) &&
-                  (got.end_pa <= 0x40200000ULL + 256ULL * 1024 * 1024);
+    bool in_first = (got.base_pa >= 0x41000000ULL) &&
+                  (got.end_pa <= 0x41000000ULL + 256ULL * 1024 * 1024);
     bool in_second = (got.base_pa >= 0xC0000000ULL) &&
                      (got.end_pa <= 0xC0000000ULL + 512ULL * 1024 * 1024);
     assert_true(in_first || in_second);
@@ -289,7 +289,7 @@ TEST_FUNC(test_zone_count_overflow)
     struct MEMORY_RANGE ram[11];
     /* 11 disjoint, aligned ranges, each 256 MiB — too many zones */
     for (int i = 0; i < 11; i++) {
-        uint64_t base = 0x40200000ULL + (uint64_t)i * 0x20000000ULL;
+        uint64_t base = 0x41000000ULL + (uint64_t)i * 0x20000000ULL;
         ram[i].phys_start = base;
         ram[i].phys_end   = base + 0x10000000ULL;  /* 256 MiB */
         ram[i].type       = MEMORY_TYPE_RAM;
@@ -304,8 +304,8 @@ TEST_FUNC(test_zone_count_overflow)
 TEST_FUNC(test_unaligned_start)
 {
     struct MEMORY_RANGE ram[1];
-    ram[0].phys_start = 0x40200123ULL;
-    ram[0].phys_end   = 0x41200000ULL;
+    ram[0].phys_start = 0x41000123ULL;
+    ram[0].phys_end   = 0x42000000ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     struct aarch64_early_arena out;
     int rc = aarch64_early_arena_plan(ram, 1, &out);
@@ -315,8 +315,8 @@ TEST_FUNC(test_unaligned_start)
 TEST_FUNC(test_unaligned_end)
 {
     struct MEMORY_RANGE ram[1];
-    ram[0].phys_start = 0x40200000ULL;
-    ram[0].phys_end   = 0x41200000ULL + 0x800ULL;
+    ram[0].phys_start = 0x41000000ULL;
+    ram[0].phys_end   = 0x42000000ULL + 0x800ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     struct aarch64_early_arena out;
     int rc = aarch64_early_arena_plan(ram, 1, &out);
@@ -327,7 +327,7 @@ TEST_FUNC(test_unsorted)
 {
     struct MEMORY_RANGE ram[2] = {
         { .phys_start = 0x50000000ULL, .phys_end = 0x60000000ULL, .type = MEMORY_TYPE_RAM },
-        { .phys_start = 0x40200000ULL, .phys_end = 0x50000000ULL, .type = MEMORY_TYPE_RAM },
+        { .phys_start = 0x41000000ULL, .phys_end = 0x50000000ULL, .type = MEMORY_TYPE_RAM },
     };
     struct aarch64_early_arena out;
     int rc = aarch64_early_arena_plan(ram, 2, &out);
@@ -337,7 +337,7 @@ TEST_FUNC(test_unsorted)
 TEST_FUNC(test_overlapping)
 {
     struct MEMORY_RANGE ram[2] = {
-        { .phys_start = 0x40200000ULL, .phys_end = 0x50000000ULL, .type = MEMORY_TYPE_RAM },
+        { .phys_start = 0x41000000ULL, .phys_end = 0x50000000ULL, .type = MEMORY_TYPE_RAM },
         { .phys_start = 0x4F000000ULL, .phys_end = 0x60000000ULL, .type = MEMORY_TYPE_RAM },
     };
     struct aarch64_early_arena out;
@@ -370,7 +370,7 @@ TEST_FUNC(test_ram_d_conflict)
 TEST_FUNC(test_non_ram_type)
 {
     struct MEMORY_RANGE ram[1];
-    ram[0].phys_start = 0x40200000ULL;
+    ram[0].phys_start = 0x41000000ULL;
     ram[0].phys_end   = 0x41200000ULL;
     ram[0].type       = MEMORY_TYPE_RESERVED;
     struct aarch64_early_arena out;
@@ -402,8 +402,8 @@ TEST_FUNC(test_null_ram)
 TEST_FUNC(test_empty_range)
 {
     struct MEMORY_RANGE ram[1];
-    ram[0].phys_start = 0x40200000ULL;
-    ram[0].phys_end   = 0x40200000ULL;
+    ram[0].phys_start = 0x41000000ULL;
+    ram[0].phys_end   = 0x41000000ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     struct aarch64_early_arena out;
     int rc = aarch64_early_arena_plan(ram, 1, &out);
@@ -413,8 +413,8 @@ TEST_FUNC(test_empty_range)
 TEST_FUNC(test_inverted_range)
 {
     struct MEMORY_RANGE ram[1];
-    ram[0].phys_start = 0x41200000ULL;
-    ram[0].phys_end   = 0x40200000ULL;
+    ram[0].phys_start = 0x42000000ULL;
+    ram[0].phys_end   = 0x41000000ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     struct aarch64_early_arena out;
     int rc = aarch64_early_arena_plan(ram, 1, &out);
@@ -475,7 +475,7 @@ TEST_FUNC(test_prepare_rejects_invalid_inputs_without_diagnostic_walk)
         alarm(2);
         const uint64_t sentinel = UINT64_C(0xdeadbeef);
         PMMngr.start_brk = sentinel;
-        struct MEMORY_RANGE huge = { .phys_start = 0x40200000,
+        struct MEMORY_RANGE huge = { .phys_start = 0x41000000,
             .phys_end = UINT64_C(1) << 60, .type = MEMORY_TYPE_RAM };
         /* Planner rejects immediately; diagnostics must also terminate. */
         if (aarch64_early_arena_prepare(&huge, 1) != -ERANGE) host_exit(1);
@@ -510,7 +510,7 @@ TEST_FUNC(test_prepare_success_sets_start_brk)
     PMMngr.start_brk = 0;
 
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 512ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 512ULL * 1024 * 1024, ram);
     int rc = aarch64_early_arena_prepare(ram, 1);
     assert_eq(0, rc);
     const struct aarch64_early_arena *a = aarch64_early_arena_get();
@@ -540,7 +540,7 @@ TEST_FUNC(test_prepare_success_sets_start_brk)
 TEST_FUNC(test_arena_table_pool_inside_arena)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 4ULL * 1024 * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 4ULL * 1024 * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -569,7 +569,7 @@ TEST_FUNC(test_arena_size_matches_full_formula_chain)
      * of truth — see test_arena_layout_chain.c for the per-step
      * invariants. */
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 4ULL * 1024 * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 4ULL * 1024 * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -589,7 +589,7 @@ TEST_FUNC(test_arena_size_matches_full_formula_chain)
 TEST_FUNC(test_layout_sizing_consistency)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 4ULL * 1024 * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 4ULL * 1024 * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);

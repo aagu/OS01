@@ -135,7 +135,7 @@ uint64_t alloc_4k_page(void) { return 0; }
 void free_4k_page(uint64_t phys) { (void)phys; }
 
 /* ── Test constants ──────────────────────────────────────────────── */
-#define VALID_PA      UINT64_C(0x40200000)   /* low M1 arena window */
+#define VALID_PA      UINT64_C(0x41000000)   /* low M1 arena window */
 #define VALID_TTBR1   VALID_PA               /* no ASID, no CnP */
 #define AT_1TIB_TTBR1 UINT64_C(0x10000000000) /* base bit 40 set */
 #define ABOVE_1TIB_TTBR1 UINT64_C(0x10000001000) /* bit 40 + bit 12 */

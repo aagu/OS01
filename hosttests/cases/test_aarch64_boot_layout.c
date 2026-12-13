@@ -15,8 +15,8 @@
  * file is an independent literal — deriving them from the production
  * headers would make a stale default satisfy the test.
  *
- * Fixtures (relocated B = [0x02000000, 0x02200000)):
- *   R = [0x01000000,0x02000000) + [0x02200000,0x06200000)
+ * Fixtures (relocated B = [0x02000000, 0x03000000)):
+ *   R = [0x01000000,0x02000000) + [0x03000000,0x06200000)
  *       + [0x40000000,0x44000000)  (the third range CONTAINS the old
  *       fixed default block — it must map as plain RAM NX).
  *   - aarch64_ram_normalize_boot on a single EFI RAM descriptor
@@ -46,10 +46,10 @@
 
 /* ── Independent expected literals (relocated layout) ─────────── */
 #define FIX_B_BASE   UINT64_C(0x02000000)
-#define FIX_B_END    UINT64_C(0x02200000)
+#define FIX_B_END    UINT64_C(0x03000000)
 #define FIX_D_BASE   UINT64_C(0x08000000)
 #define FIX_OLD_B    UINT64_C(0x40000000)
-#define FIX_ARENA_BASE UINT64_C(0x02200000)
+#define FIX_ARENA_BASE UINT64_C(0x03000000)
 
 /* Raw descriptor shapes produced by runtime_tree.c (mirrored from the
  * AArch64 block descriptor contract; asserted, not assumed). */
@@ -104,7 +104,7 @@ static size_t fill_ranges(struct MEMORY_RANGE *r)
     r[0].phys_start = UINT64_C(0x01000000);
     r[0].phys_end = UINT64_C(0x02000000);
     r[1].type = MEMORY_TYPE_RAM;
-    r[1].phys_start = UINT64_C(0x02200000);
+    r[1].phys_start = UINT64_C(0x03000000);
     r[1].phys_end = UINT64_C(0x06200000);
     r[2].type = MEMORY_TYPE_RAM;
     r[2].phys_start = UINT64_C(0x40000000);
@@ -258,18 +258,20 @@ static void test_tree_build_validate_maps_b_exec(void)
     pmd_high = pool_resolve(&pool, table_child(pud, 1));
     assert_true(pmd_low != NULL && pmd_high != NULL);
 
-    /* New B: Normal executable at EL1 (UXN set, PXN clear). */
-    d = block_desc(pmd_low, (unsigned)((FIX_B_BASE >> 21) & 511u));
-    assert_eq(DESC_NORMAL_BLOCK | FIX_B_BASE | DESC_UXN, d);
-    assert_eq(0u, (unsigned)((d & DESC_PXN) != 0));
+    /* New B: all 2 MiB blocks in [FIX_B_BASE, FIX_B_END) are Normal executable at EL1 (UXN set, PXN clear). */
+    for (uint64_t pa = FIX_B_BASE; pa < FIX_B_END; pa += UINT64_C(0x200000)) {
+        d = block_desc(pmd_low, (unsigned)((pa >> 21) & 511u));
+        assert_eq(DESC_NORMAL_BLOCK | pa | DESC_UXN, d);
+        assert_eq(0u, (unsigned)((d & DESC_PXN) != 0));
+    }
 
     /* D: Device NX at the first D slot. */
     d = block_desc(pmd_low, 0x40u);
     assert_eq(DESC_DEVICE_BLOCK | FIX_D_BASE | DESC_PXN | DESC_UXN, d);
 
     /* Low R block: plain Normal NX. */
-    d = block_desc(pmd_low, (unsigned)((UINT64_C(0x02200000) >> 21) & 511u));
-    assert_eq(DESC_NORMAL_BLOCK | UINT64_C(0x02200000) | DESC_PXN | DESC_UXN, d);
+    d = block_desc(pmd_low, (unsigned)((FIX_B_END >> 21) & 511u));
+    assert_eq(DESC_NORMAL_BLOCK | FIX_B_END | DESC_PXN | DESC_UXN, d);
 
     /* Old fixed default block: inside R, plain Normal NX. */
     d = block_desc(pmd_high, (unsigned)((FIX_OLD_B >> 21) & 511u));
@@ -333,7 +335,7 @@ static void test_bootstrap_table_descriptors(void)
                 uint64_t pa = ((table - 2) * 512 + slot) * UINT64_C(0x200000);
                 uint64_t attrs = pa >= dev_base && pa < dev_end
                     ? DESC_DEVICE_BLOCK : DESC_NORMAL_BLOCK;
-                uint64_t xn = DESC_UXN | (pa == boot_base ? 0 : DESC_PXN);
+                uint64_t xn = DESC_UXN | (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE ? 0 : DESC_PXN);
                 assert_eq(pa | attrs | xn, tables[table][slot]);
             }
         }
@@ -362,7 +364,7 @@ static void test_bootstrap_table_device_window_argument(void)
             uint64_t pa = ((table - 2) * 512 + slot) * UINT64_C(0x200000);
             uint64_t attrs = pa >= dev_base && pa < dev_end
                 ? DESC_DEVICE_BLOCK : DESC_NORMAL_BLOCK;
-            uint64_t xn = DESC_UXN | (pa == boot_base ? 0 : DESC_PXN);
+            uint64_t xn = DESC_UXN | (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE ? 0 : DESC_PXN);
             assert_eq(pa | attrs | xn, tables[table][slot]);
         }
     }
@@ -377,7 +379,7 @@ static void test_handoff_span_valid_boundaries(void)
 {
     const uint64_t map_end = UINT64_C(0x80000000);
     const uint64_t prod_b_base = UINT64_C(0x40000000);
-    const uint64_t prod_b_end = UINT64_C(0x40200000);
+    const uint64_t prod_b_end = UINT64_C(0x41000000);
     struct boot_context ctx;
 
     /* Numerical PA fixtures (never dereferenced). */

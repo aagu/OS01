@@ -1837,7 +1837,7 @@ class LmaLayoutEvidenceTests(unittest.TestCase):
 
     def test_zone_overlapping_b_rejected(self):
         # Move zone 0 (with its coverage/edge/walk bookkeeping) so it
-        # intersects B = [0x42000000, 0x42200000): everything else stays
+        # intersects B = [0x42000000, 0x43000000): everything else stays
         # M1-consistent, so the rejection is attributable to the
         # boot-block disjointness check.
         overlapped = (self.positive
@@ -1855,10 +1855,10 @@ class LmaLayoutEvidenceTests(unittest.TestCase):
         # The prune probe PA must be disjoint from the boot's ACTUAL
         # boot block, not the default-layout B window: 0x42000000 is
         # 2 MiB aligned, inside M0, outside D and outside the default
-        # B — but sits inside the relocated B [0x42000000, 0x42200000).
+        # B — but sits inside the relocated B [0x42000000, 0x43000000).
         pruned = self.positive.replace(
             "M1 PRUNE PASS pa=0x00200000 before=valid after=fault",
-            "M1 PRUNE PASS pa=0x42000000 before=valid after=fault")
+            "M1 PRUNE PASS pa=0x42e00000 before=valid after=fault")
         self.assertFalse(smp.lma_layout_evidence_ok(
             pruned, self.BASE, cpus=2, ram_mib=512))
 

@@ -102,7 +102,7 @@ TEST_FUNC(test_layout_chain_slab_meta_bytes)
     /* 64 MiB low window: enough for metadata + slab_meta + 8 * 2 MiB
      * + a small table pool. */
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 64ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 64ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -115,7 +115,7 @@ TEST_FUNC(test_layout_chain_slab_meta_bytes)
 TEST_FUNC(test_layout_chain_slab_page_start_end)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 64ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 64ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -133,7 +133,7 @@ TEST_FUNC(test_layout_chain_slab_page_start_end)
 TEST_FUNC(test_layout_chain_table_base_after_slab_end)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 64ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 64ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -147,7 +147,7 @@ TEST_FUNC(test_layout_chain_table_base_after_slab_end)
 TEST_FUNC(test_layout_chain_arena_end_aligns_2m)
 {
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 64ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 64ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -169,7 +169,7 @@ TEST_FUNC(test_layout_chain_full_formula_match)
      * helper. End-to-end contract: every field matches the spec
      * formula. */
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 64ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 64ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);
@@ -182,7 +182,7 @@ TEST_FUNC(test_layout_chain_arena_inside_input_range)
 {
     /* Sanity: arena must be fully inside the input range. */
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 64ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 64ULL * 1024 * 1024, ram);
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 1, &got);
     assert_eq(0, rc);

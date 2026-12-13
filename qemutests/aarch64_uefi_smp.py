@@ -906,10 +906,10 @@ def lma_layout_evidence_ok(text: str, base: int, cpus: int,
 
     ``base`` is the configured boot block base (never a hardcoded
     address): the kernel-side layout evidence must carry the ACTUAL
-    entry (base + 0x80000) and context (base + 0x1e0000), the M0 boot
-    map selftest must pass, the full M1 evidence (zones, coverage,
-    prune, AP) must hold, and NO M1 ZONE may intersect the boot block
-    B = [base, base + 2 MiB).
+    entry (base + 0x80000) and a valid dynamically allocated context
+    outside B, the M0 boot map selftest must pass, the full M1 evidence
+    (zones, coverage, prune, AP) must hold, and NO M1 ZONE may intersect
+    the boot block B = [base, base + 16 MiB).
     """
     text = text.replace("\r", "")
     entry = base + 0x80000
@@ -926,7 +926,7 @@ def lma_layout_evidence_ok(text: str, base: int, cpus: int,
         return False
     if observed_context >= 0x80000000:
         return False
-    if base <= observed_context < base + 0x200000:
+    if base <= observed_context < base + 0x1000000:
         return False
     if not re.search(r"^UEFI-A64: boot map selftest OK$", text, re.MULTILINE):
         return False
@@ -943,14 +943,14 @@ def lma_layout_evidence_ok(text: str, base: int, cpus: int,
     for line in re.findall(r"^M1 PRUNE PASS pa=(0x[0-9a-f]+) before=valid after=fault$",
                            text, re.MULTILINE):
         pa = int(line, 16)
-        if base <= pa < base + 0x200000:
+        if base <= pa < base + 0x1000000:
             return False
     for line in re.findall(
             r"^M1 ZONE id=\d+ start=(0x[0-9a-f]+) end=(0x[0-9a-f]+) frames=\d+$",
             text, re.MULTILINE):
         start = int(line[0], 16)
         end = int(line[1], 16)
-        if start < base + 0x200000 and end > base:
+        if start < base + 0x1000000 and end > base:
             return False
     return True
 
@@ -1361,7 +1361,7 @@ def main() -> int:
                         help="Positive lma-layout acceptance (LMA Task 5): "
                              "require the kernel-side layout evidence for the "
                              "configured boot block base (entry = BASE+0x80000, "
-                             "context = BASE+0x1e0000), the boot-map selftest, "
+                             "context dynamically allocated outside B), the boot-map selftest, "
                              "and the existing M1/SMP evidence. Mutually "
                              "exclusive with --expect-lma-mismatch.")
     parser.add_argument("--expect-lma-mismatch", action="store_true",

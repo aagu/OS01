@@ -204,7 +204,7 @@ static void test_flush_external_ext_pages_and_bounds(void)
         .boot_block_size = UINT64_C(0x1000),
         .trampoline_base = UINT64_C(0x401ff000),
         .page_size       = UINT64_C(0x1000),
-        .ctx_phys        = UINT64_C(0x40200000),
+        .ctx_phys        = UINT64_C(0x41000000),
         .ext_phys        = UINT64_C(0x40300000),
         .ext_pages       = 2u,
     };

@@ -68,7 +68,7 @@ size_t slab_init(void) { return 0; }
  * Keep the values equal to those used by the production TU; assert
  * any drift in a self-test. */
 #define T_B_BASE      UINT64_C(0x40000000)
-#define T_B_END       UINT64_C(0x40200000)
+#define T_B_END       UINT64_C(0x41000000)
 #define T_D_BASE      UINT64_C(0x08000000)
 #define T_D_END       UINT64_C(0x0a000000)
 #define T_PAGE_2M     UINT64_C(0x200000)
@@ -385,7 +385,7 @@ TEST_FUNC(test_happy_512_mib_low_window)
 
     fake_pool_init(&pool);
     setup_arena(&arena, 128u);  /* plenty */
-    build_single(0x40200000ULL, 0x40200000ULL + 512ULL * 1024 * 1024, ram);
+    build_single(0x41000000ULL, 0x41000000ULL + 512ULL * 1024 * 1024, ram);
     exp_blocks = count_expected(ram, 1);
     exp_pages = count_expected_pages(ram, 1);
     r = do_build(ram, 1, &arena, &pool);
@@ -395,7 +395,8 @@ TEST_FUNC(test_happy_512_mib_low_window)
     uint64_t *l1=fake_resolve(&pool,l0[0] & UINT64_C(0x000000fffffff000));
     uint64_t *low=fake_resolve(&pool,l1[0] & UINT64_C(0x000000fffffff000));
     uint64_t *dram=fake_resolve(&pool,l1[1] & UINT64_C(0x000000fffffff000));
-    assert_eq(UINT64_C(0x0060000040200705),dram[1]);
+    assert_eq(UINT64_C(0x0040000040200705),dram[1]);
+    assert_eq(UINT64_C(0x0060000041000705),dram[8]);
     assert_eq(UINT64_C(0x0040000040000705),dram[0]);
     assert_eq(UINT64_C(0x0060000008000401),low[64]);
     /* page_count must match the computed L0 + PUDs + PMDs. */
@@ -418,13 +419,13 @@ TEST_FUNC(test_happy_4_gib_with_b_d_accounting)
 
     fake_pool_init(&pool);
     setup_arena(&arena, 2048u);
-    build_single(0x40200000ULL, 0x40200000ULL + 4ULL * 1024 * 1024 * 1024,
+    build_single(0x41000000ULL, 0x41000000ULL + 4ULL * 1024 * 1024 * 1024,
                  ram);
     exp_blocks = count_expected(ram, 1);
     exp_pages  = count_expected_pages(ram, 1);
     r_blocks = (4ULL * 1024 * 1024 * 1024) / T_PAGE_2M;
     /* 4 GiB / 2 MiB = 2048 blocks in R. Add B (1) and D (16). */
-    assert_eq((size_t)(2048 + 1 + 16), exp_blocks);
+    assert_eq((size_t)(2048 + 8 + 16), exp_blocks);
     /* exp_blocks must be much greater than 5 — guard against the
      * hardcoded-5 bug. */
     assert_true(exp_blocks > 5u);
@@ -523,8 +524,8 @@ TEST_FUNC(test_happy_sparse_holes)
 
     fake_pool_init(&pool);
     setup_arena(&arena, 64u);
-    ram[0].phys_start = 0x40200000ULL;
-    ram[0].phys_end   = 0x40400000ULL;
+    ram[0].phys_start = 0x41000000ULL;
+    ram[0].phys_end   = 0x41200000ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     ram[1].phys_start = 0x60000000ULL;
     ram[1].phys_end   = 0x60200000ULL;
@@ -606,8 +607,8 @@ TEST_FUNC(test_input_non_ram_type)
 
     fake_pool_init(&pool);
     setup_arena(&arena, 1024u);
-    ram[0].phys_start = 0x40200000ULL;
-    ram[0].phys_end   = 0x41200000ULL;
+    ram[0].phys_start = 0x41000000ULL;
+    ram[0].phys_end   = 0x42000000ULL;
     ram[0].type       = MEMORY_TYPE_RESERVED;
     r = do_build(ram, 1, &arena, &pool);
     assert_eq(-EINVAL, r.rc);
@@ -623,8 +624,8 @@ TEST_FUNC(test_input_unaligned_start)
 
     fake_pool_init(&pool);
     setup_arena(&arena, 1024u);
-    ram[0].phys_start = 0x40200123ULL;
-    ram[0].phys_end   = 0x41200000ULL;
+    ram[0].phys_start = 0x41000123ULL;
+    ram[0].phys_end   = 0x42000000ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     r = do_build(ram, 1, &arena, &pool);
     assert_eq(-EINVAL, r.rc);
@@ -640,8 +641,8 @@ TEST_FUNC(test_input_unaligned_end)
 
     fake_pool_init(&pool);
     setup_arena(&arena, 1024u);
-    ram[0].phys_start = 0x40200000ULL;
-    ram[0].phys_end   = 0x41200800ULL;
+    ram[0].phys_start = 0x41000000ULL;
+    ram[0].phys_end   = 0x42000800ULL;
     ram[0].type       = MEMORY_TYPE_RAM;
     r = do_build(ram, 1, &arena, &pool);
     assert_eq(-EINVAL, r.rc);
@@ -713,7 +714,7 @@ TEST_FUNC(test_missing_one_page_from_pool)
      * share PUD[0][1], D uses PUD[0][0]. The expected page count
      * is 1 L0 + 1 PUD + 2 PMDs = 4. Compute it explicitly so any
      * future drift is caught. */
-    build_single(0x40200000ULL, 0x41200000ULL, ram);
+    build_single(0x41000000ULL, 0x42000000ULL, ram);
     {
         size_t exp_pages = count_expected_pages(ram, 1);
         /* Sanity guard against accidental reduction of the page count
@@ -743,7 +744,7 @@ static int build_small_tree(struct MEMORY_RANGE ram[1],
                             fake_pool_t *pool)
 {
     struct tree_result r;
-    build_single(0x40200000ULL, 0x40400000ULL, ram);
+    build_single(0x41000000ULL, 0x41200000ULL, ram);
     setup_arena(arena, 64u);
     fake_pool_init(pool);
     r = do_build(ram, 1, arena, pool);
@@ -1025,12 +1026,12 @@ TEST_FUNC(test_4_gib_block_count_is_not_5)
     /* Sanity check: the 4 GiB test's expected block count must be
      * 2048 + 1 + 16 = 2065, NOT 5. */
     struct MEMORY_RANGE ram[1];
-    build_single(0x40200000ULL, 0x40200000ULL + 4ULL * 1024 * 1024 * 1024,
+    build_single(0x41000000ULL, 0x41000000ULL + 4ULL * 1024 * 1024 * 1024,
                  ram);
     size_t n = count_expected(ram, 1);
     /* 2048 + 1 + 16 */
     assert_true(n > 100u);
-    assert_eq((size_t)2065, n);
+    assert_eq((size_t)2072, n);
 }
 
 /* ── Tree walker needs the iterator ─────────────────────────── */

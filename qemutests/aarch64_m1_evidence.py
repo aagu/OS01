@@ -29,7 +29,7 @@ _M0_END = WINDOW_END
 # GICC 0x08010000, PL011 0x09000000} = [0x08000000, 0x09200000)
 # (kernel log line: "[boot] early device window base=... end=...").
 _D_BASE, _D_END = 0x08000000, 0x09200000
-_B_BASE, _B_END = 0x40000000, 0x40200000
+_B_BASE, _B_END = 0x40000000, 0x41000000
 
 
 def _lines(text: str, prefix: str) -> list[str]:
@@ -465,19 +465,19 @@ def self_test() -> None:
     actual_m1 = [
         "M1 PRUNE PASS pa=0x00200000 before=valid after=fault",
         "M1 CLEANUP PASS slot=256",
-        "M1 EDGE PASS zone=0 first=0x40600000 last=0x43e00000",
+        "M1 EDGE PASS zone=0 first=0x41400000 last=0x43e00000",
         "M1 EDGE PASS zone=1 first=0x44200000 last=0x45c00000",
         "M1 EDGE PASS zone=2 first=0x48000000 last=0x5fc00000",
-        "M1 WALK PASS frames=236",
+        "M1 WALK PASS frames=229",
         "M1 SELFTEST PASS",
-        "M1 ZONE id=0 start=0x40200000 end=0x44000000 frames=31",
+        "M1 ZONE id=0 start=0x41000000 end=0x44000000 frames=24",
         "M1 ZONE id=1 start=0x44200000 end=0x45e00000 frames=14",
         "M1 ZONE id=2 start=0x48000000 end=0x5fe00000 frames=191",
-        "M1 COVERAGE id=0 start=0x40200000 end=0x44000000",
+        "M1 COVERAGE id=0 start=0x41000000 end=0x44000000",
         "M1 COVERAGE id=1 start=0x44200000 end=0x45e00000",
         "M1 COVERAGE id=2 start=0x48000000 end=0x5fe00000",
-        "M1 BSP PASS root=0x40206000 ranges=3",
-        "M1 PROBE PASS pa=0x40600000",
+        "M1 BSP PASS root=0x41006000 ranges=3",
+        "M1 PROBE PASS pa=0x41400000",
     ]
     real_log_lines = [line for line in _fixture(1, selftest=True).splitlines()
                       if not line.startswith("M1 ")]
@@ -581,11 +581,11 @@ def self_test() -> None:
         no_ap_ack + "M1 FATAL reason=unexpected\n",
         no_ap_ack + "PANIC: unrelated\n",
         no_ap_ack + "[unrelated] status=FAIL\n",
-        no_ap_ack.replace("root=0x40206000", "root=0"),
-        no_ap_ack.replace("root=0x40206000", "root=0x40206001"),
-        no_ap_ack.replace("root=0x40206000", "root=0x10000000000"),
-        no_ap_ack.replace("pa=0x40600000", "pa=0"),
-        no_ap_ack.replace("pa=0x40600000", "pa=0x20000000"),
+        no_ap_ack.replace("root=0x41006000", "root=0"),
+        no_ap_ack.replace("root=0x41006000", "root=0x41006001"),
+        no_ap_ack.replace("root=0x41006000", "root=0x10000000000"),
+        no_ap_ack.replace("pa=0x41400000", "pa=0"),
+        no_ap_ack.replace("pa=0x41400000", "pa=0x20000000"),
         no_ap_ack.replace("cpu=1 reason=online-timeout", "cpu=2 reason=online-timeout"),
         no_ap_ack.replace("[smp] cpu=1 reason=online-timeout\n", ""),
         no_ap_ack.replace("M1 AP FAIL cpu=1\n", ""),
@@ -593,8 +593,8 @@ def self_test() -> None:
         no_ap_ack.replace("[boot-1] FATAL cpu=1 stage=online\n", ""),
         no_ap_ack.replace("[boot-3] FATAL stage=smp component=online rc=-110 phase=-1 cpu=1\n", ""),
         no_ap_ack + "[smp] cpu=1 online mpidr=0x1\n",
-        no_ap_ack + "M1 BSP PASS root=0x40206000 ranges=3\n",
-        no_ap_ack + "M1 PROBE PASS pa=0x40600000\n",
+        no_ap_ack + "M1 BSP PASS root=0x41006000 ranges=3\n",
+        no_ap_ack + "M1 PROBE PASS pa=0x41400000\n",
         no_ap_ack + "[smp] requested=2 online=2 status=PASS\n",
         no_ap_ack + "[spinlock] status=SKIP\n",
         no_ap_ack + "[tick] 1\n",

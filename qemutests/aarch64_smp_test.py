@@ -33,7 +33,7 @@ _start: b _start
 .balign 32768
 .space 32768
 .section .bss,"aw",@nobits
-.space 0x170000
+.space 0xF80000
 '''
 
 
@@ -459,7 +459,7 @@ def elf_layout(path):
 
 def check_elf(path, boot_base=0x40000000, enforce_handoff=True):
     entry = boot_base + 0x80000
-    handoff = boot_base + 0x1e0000
+    boot_end = boot_base + 0x1000000
     page_offset = 0xffff000000000000
     header = struct.unpack_from("<16sHHIQQQIHHHHHH", path.read_bytes())
     assert header[4] == entry, \
@@ -471,8 +471,8 @@ def check_elf(path, boot_base=0x40000000, enforce_handoff=True):
     for seg in loads:
         assert entry <= seg["pa"], "PT_LOAD below the configured entry"
         if enforce_handoff:
-            assert seg["pa"] < handoff, "PT_LOAD outside boot RAM"
-            assert seg["pa"] + seg["memsz"] <= handoff, "PT_LOAD overlaps handoff"
+            assert seg["pa"] < boot_end, "PT_LOAD outside boot RAM"
+            assert seg["pa"] + seg["memsz"] <= boot_end, "PT_LOAD exceeds boot block"
         if seg["va"] >= page_offset:
             assert seg["va"] - page_offset == seg["pa"], \
                 "high-half runtime address differs from loader allocation/zeroing"
@@ -506,7 +506,7 @@ def check_elf(path, boot_base=0x40000000, enforce_handoff=True):
     start, end = bsp_stack, bsp_stack + bsp_stack_bytes
     assert start % 16 == end % 16 == 0, "misaligned BSP boot stack"
     if enforce_handoff:
-        assert symbols["_kernel_lma_end"][0] <= handoff
+        assert symbols["_kernel_lma_end"][0] <= boot_end
 
     # AArch64 vector ABI: EL1h sync slot (+0x200) → el1_sync_entry, IRQ slot
     # (+0x280) → el1_irq_entry.  Decode the 32-bit A64 unconditional B

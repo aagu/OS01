@@ -93,7 +93,7 @@ static int count_occurrences(const char *hay, const char *needle)
 /* ── boot_direct_map_init harness (mirrors test_page_table_install.c) ── */
 static struct aarch64_early_arena arena;
 static struct MEMORY_RANGE ram = {
-    .phys_start = 0x40200000, .phys_end = 0x41000000, .type = MEMORY_TYPE_RAM};
+    .phys_start = 0x41000000, .phys_end = 0x42000000, .type = MEMORY_TYPE_RAM};
 struct Physical_Memory_Manager PMMngr;
 uint32_t ZONE_NORMAL_INDEX, ZONE_UNMAPPED_INDEX;
 static struct Zone zone;
@@ -131,12 +131,12 @@ static void reset(void)
     installed = published = 0;
     install_calls = 0;
     arena = (struct aarch64_early_arena){
-        .base_pa = 0x40200000, .end_pa = 0x40400000,
-        .table_base_pa = 0x40210000, .table_end_pa = 0x40214000,
+        .base_pa = 0x41000000, .end_pa = 0x41200000,
+        .table_base_pa = 0x41010000, .table_end_pa = 0x41014000,
         .table_pages = 4};
     zone = (struct Zone){
         .zone_start_address = ram.phys_start, .zone_end_address = ram.phys_end,
-        .pages_length = 7};
+        .pages_length = 8};
     PMMngr.zones_struct = &zone;
     PMMngr.zones_size = 1;
 }
@@ -296,7 +296,7 @@ TEST_ENTRY(test_m1_installed_root_is_published),
     /* Same backing-region mmap as test_page_table_install.c — boot_direct_map.c
      * routes its table allocator through pool_cursor/pool_end which
      * touches the 0x40200000–0x41000000 region. */
-    void *p = mmap((void *)0x40200000, 0x200000, PROT_READ | PROT_WRITE,
+    void *p = mmap((void *)0x41000000, 0x200000, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (p == MAP_FAILED)
         return 2;

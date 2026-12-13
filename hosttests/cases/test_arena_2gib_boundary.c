@@ -13,18 +13,18 @@
  * the candidate intersection begins near the end of the LOW window,
  * so the 8-page slab block straddles 2 GiB.
  *
- *   ram = [0x40200000, 0x80000000)  // 1024 MiB = exactly the LOW..HI
+ *   ram = [0x41000000, 0x80000000)  // 1024 MiB = exactly the LOW..HI
  *   window itself; LOW..HI is the entire LOW window
  *
  * With the input exactly [LOW, HI), the planner's selected candidate
- * starts at 0x40200000. After metadata + slab_meta + 8 * 2 MiB, the
+ * starts at 0x41000000. After metadata + slab_meta + 8 * 2 MiB, the
  * slab_page_end_pa is around 0x40xxxxxx + ~16 MiB which is still
  * under 2 GiB. To force slab_page_end past 2 GiB we shift the input
  * higher so the candidate is closer to HI:
  *
  *   ram = [0x7E000000, 0x80200000)  // straddles 2 GiB
  *
- * The intersection with [LOW, HI) = [0x40200000, 0x80000000) is
+ * The intersection with [LOW, HI) = [0x41000000, 0x80000000) is
  * [0x7E000000, 0x80000000) = 32 MiB. The candidate is at 0x7E000000;
  * slab_page_end = 0x7E000000 + ~16 MiB > 0x80000000 → FATAL.
  *
@@ -165,10 +165,10 @@ TEST_FUNC(test_prepare_at_2gib_keeps_start_brk_canary)
 TEST_FUNC(test_arena_just_under_2gib_succeeds)
 {
     /* Negative control: a candidate whose slab_page_end stays under
-     * 2 GiB MUST still succeed. Place the candidate at 0x40200000
+     * 2 GiB MUST still succeed. Place the candidate at 0x41000000
      * with a wide input — slab_page_end stays well under 2 GiB. */
     struct MEMORY_RANGE ram[1] = {
-        { .phys_start = 0x40200000ULL, .phys_end = 0x7C000000ULL,
+        { .phys_start = 0x41000000ULL, .phys_end = 0x7C000000ULL,
           .type = MEMORY_TYPE_RAM },
     };
     struct aarch64_early_arena got;

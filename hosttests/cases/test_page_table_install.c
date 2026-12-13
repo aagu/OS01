@@ -8,7 +8,7 @@
 #include <memory/pmm.h>
 static struct aarch64_early_arena arena;
 static struct MEMORY_RANGE ram = {
-    .phys_start = 0x40200000, .phys_end = 0x41000000, .type = MEMORY_TYPE_RAM};
+    .phys_start = 0x41000000, .phys_end = 0x42000000, .type = MEMORY_TYPE_RAM};
 struct Physical_Memory_Manager PMMngr;
 uint32_t ZONE_NORMAL_INDEX, ZONE_UNMAPPED_INDEX;
 static struct Zone zone;
@@ -44,13 +44,13 @@ static void reset(void)
     arch_boot_direct_map__test_reset();
     installed = published = 0;
     smoke_rc = install_calls = 0;
-    arena = (struct aarch64_early_arena){.base_pa = 0x40200000,
-                                      .end_pa = 0x40400000,
-                                      .table_base_pa = 0x40210000,
-                                      .table_end_pa = 0x40214000,
+    arena = (struct aarch64_early_arena){.base_pa = 0x41000000,
+                                      .end_pa = 0x41200000,
+                                      .table_base_pa = 0x41010000,
+                                      .table_end_pa = 0x41014000,
                                       .table_pages = 4};
     zone = (struct Zone){
-        .zone_start_address = ram.phys_start, .zone_end_address = ram.phys_end, .pages_length = 7};
+        .zone_start_address = ram.phys_start, .zone_end_address = ram.phys_end, .pages_length = 8};
     PMMngr.zones_struct = &zone;
     PMMngr.zones_size = 1;
 }
@@ -93,7 +93,7 @@ TEST_ENTRY(test_ready_after_install_cleanup_and_validation),
     TEST_ENTRY(test_smoke_failure_never_publishes_and_cannot_retry),
     TEST_ENTRY(test_pool_exhaustion_before_install), TEST_LIST_END int main(void)
 {
-    void *p = mmap((void *)0x40200000, 0x200000, PROT_READ | PROT_WRITE,
+    void *p = mmap((void *)0x41000000, 0x200000, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (p == MAP_FAILED)
         return 2;

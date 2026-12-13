@@ -73,7 +73,7 @@ TEST_FUNC(test_candidate_scan_includes_slab_bytes)
     /* Two ranges, both 2 MiB-aligned. Range 0 is intentionally too
      * small for the full arena; range 1 is more than sufficient. */
     struct MEMORY_RANGE ram[2] = {
-        { .phys_start = 0x40200000ULL, .phys_end = 0x40400000ULL,
+        { .phys_start = 0x41000000ULL, .phys_end = 0x41200000ULL,
           .type = MEMORY_TYPE_RAM },
         { .phys_start = 0x50000000ULL, .phys_end = 0x60000000ULL,
           .type = MEMORY_TYPE_RAM },
@@ -85,7 +85,7 @@ TEST_FUNC(test_candidate_scan_includes_slab_bytes)
     assert_true(got.base_pa >= 0x50000000ULL);
     assert_true(got.end_pa   <= 0x60000000ULL);
     /* And specifically NOT inside range 0. */
-    assert_true(got.end_pa > 0x40400000ULL || got.base_pa >= 0x50000000ULL);
+    assert_true(got.end_pa > 0x41200000ULL || got.base_pa >= 0x50000000ULL);
 }
 
 TEST_FUNC(test_first_range_2mib_rejected)
@@ -98,7 +98,7 @@ TEST_FUNC(test_first_range_2mib_rejected)
     const uint64_t canary = UINT64_C(0xcafebabecafebabe);
     PMMngr.start_brk = canary;
     struct MEMORY_RANGE ram[1] = {
-        { .phys_start = 0x40200000ULL, .phys_end = 0x40400000ULL,
+        { .phys_start = 0x41000000ULL, .phys_end = 0x41200000ULL,
           .type = MEMORY_TYPE_RAM },
     };
     int rc = aarch64_early_arena_prepare(ram, 1);
@@ -113,7 +113,7 @@ TEST_FUNC(test_candidate_with_full_room_succeeds)
      * regression where the new candidate filter accidentally rejects
      * the first legal candidate. */
     struct MEMORY_RANGE ram[2] = {
-        { .phys_start = 0x40200000ULL, .phys_end = 0x60000000ULL,
+        { .phys_start = 0x41000000ULL, .phys_end = 0x60000000ULL,
           .type = MEMORY_TYPE_RAM },
         { .phys_start = 0x70000000ULL, .phys_end = 0x80000000ULL,
           .type = MEMORY_TYPE_RAM },
@@ -121,7 +121,7 @@ TEST_FUNC(test_candidate_with_full_room_succeeds)
     struct aarch64_early_arena got;
     int rc = aarch64_early_arena_plan(ram, 2, &got);
     assert_eq(0, rc);
-    assert_true(got.base_pa >= 0x40200000ULL);
+    assert_true(got.base_pa >= 0x41000000ULL);
     assert_true(got.end_pa   <= 0x60000000ULL);
 }
 

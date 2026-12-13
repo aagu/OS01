@@ -13,7 +13,7 @@
  * explicitly (see handoff_layout.h).
  *
  * All intervals are half-open [start, end). Defaults describe the
- * QEMU virt layout: B = [0x40000000, 0x40200000), M0 covers [0,
+ * QEMU virt layout: B = [0x40000000, 0x41000000), M0 covers [0,
  * 0x80000000), the boot device window D = [0x08000000, 0x0a000000).
  * D is the COMPILE-TIME FALLBACK: the UEFI loader derives the real
  * window from the firmware FDT and hands it to the kernel via the
@@ -37,7 +37,7 @@
 
 #define AARCH64_L2_BLOCK_SIZE     0x200000
 #ifndef AARCH64_BOOT_BLOCK_SIZE
-#define AARCH64_BOOT_BLOCK_SIZE   0x200000
+#define AARCH64_BOOT_BLOCK_SIZE   0x1000000
 #endif
 #define AARCH64_BOOT_DEVICE_BASE  0x08000000
 #define AARCH64_BOOT_DEVICE_END   0x0a000000

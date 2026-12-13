@@ -68,7 +68,7 @@ struct elf_fixture {
 static void fill_valid_fixture(struct elf_fixture *f, uint64_t base)
 {
     uint64_t entry = base + UINT64_C(0x80000);
-    uint64_t boot_block_end = base + UINT64_C(0x200000);
+    uint64_t boot_block_end = base + UINT64_C(0x1000000);
 
     memset(f, 0, sizeof(*f));
     f->entry = entry;

@@ -53,8 +53,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASE = 0x40000000
 ALT_BASE = 0x42000000
-BLOCK_SIZE = 0x200000
-HANDOFF_OFFSET = 0x1e0000
+BLOCK_SIZE = 0x1000000
 ENTRY_OFFSET = 0x80000
 DEFAULT_TREE = REPO_ROOT / "build/aarch64-clang"
 

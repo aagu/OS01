@@ -29,7 +29,7 @@ struct Slab_Cache kmalloc_cache_size[16] = {
 TEST_FUNC(test_reduced_capacity_reaches_planner_no_space)
 {
     const struct MEMORY_RANGE ram = {
-        .phys_start = 0x40200000, .phys_end = 0x60000000, .type = MEMORY_TYPE_RAM};
+        .phys_start = 0x41000000, .phys_end = 0x60000000, .type = MEMORY_TYPE_RAM};
     struct aarch64_early_arena out;
     assert_eq(-ENOSPC, aarch64_early_arena_plan(&ram, 1, &out));
     assert_eq(0, out.base_pa);
