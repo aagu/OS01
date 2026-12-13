@@ -1,5 +1,4 @@
 #include "gui_test_runtime.h"
-#include <src/display/lv_display_private.h>
 #include <gui_tick.h>
 
 #include <errno.h>
@@ -154,21 +153,6 @@ uint32_t g_gui_test_focus_rebuild_count = 0;
 int g_gui_test_fail_widget_create_countdown = 0;
 int g_gui_test_fail_focus_register_countdown = 0;
 
-#ifndef GUI_INTEGRATION_TEST
-bool g_gui_test_fail_lv_display_create = false;
-uint32_t g_gui_test_handler_delay = 20;
-
-lv_display_t *g_gui_test_last_display = NULL;
-
-struct queued_flush {
-    lv_area_t area;
-    const uint32_t *pixels;
-};
-/* Batch-present overflow test needs 65 areas in one refresh. */
-#define MAX_QUEUED_FLUSHES 66
-static struct queued_flush s_flush_queue[MAX_QUEUED_FLUSHES];
-static int s_flush_count = 0;
-#endif
 
 void gui_test_reset(void)
 {
@@ -243,13 +227,6 @@ void gui_test_reset(void)
     gui_test_device_reset(&g_gui_test_keyboard);
     gui_test_device_reset(&g_gui_test_mouse);
 
-#ifndef GUI_INTEGRATION_TEST
-    g_gui_test_fail_lv_display_create = false;
-    g_gui_test_handler_delay = 20;
-
-    g_gui_test_last_display = NULL;
-    s_flush_count = 0;
-#endif
 }
 
 void gui_test_set_now(uint64_t ms)
@@ -267,20 +244,6 @@ void gui_test_advance_now(uint64_t ms)
     g_gui_test_now_ms += ms;
 }
 
-#ifndef GUI_INTEGRATION_TEST
-void gui_test_queue_flush(const lv_area_t *area, const uint32_t *pixels)
-{
-    if (s_flush_count < MAX_QUEUED_FLUSHES) {
-        if (area) {
-            s_flush_queue[s_flush_count].area = *area;
-        } else {
-            memset(&s_flush_queue[s_flush_count].area, 0, sizeof(lv_area_t));
-        }
-        s_flush_queue[s_flush_count].pixels = pixels;
-        s_flush_count++;
-    }
-}
-#endif
 
 /* ── Wrappers ─────────────────────────────────────────────────── */
 
@@ -645,40 +608,3 @@ int __wrap_gfx_get_display_state(gfx_handle_t *h, gfx_display_state_t *out)
     return 0;
 }
 
-#ifndef GUI_INTEGRATION_TEST
-extern lv_display_t *__real_lv_display_create(int32_t hor_res, int32_t ver_res);
-lv_display_t *__wrap_lv_display_create(int32_t hor_res, int32_t ver_res)
-{
-    if (g_gui_test_fail_lv_display_create) {
-        return NULL;
-    }
-    lv_display_t *disp = __real_lv_display_create(hor_res, ver_res);
-    g_gui_test_last_display = disp;
-    return disp;
-}
-
-extern void __real_lv_display_flush_ready(lv_display_t *disp);
-void __wrap_lv_display_flush_ready(lv_display_t *disp)
-{
-    g_gui_test_counts.ready++;
-    __real_lv_display_flush_ready(disp);
-}
-
-uint32_t __wrap_lv_timer_handler(void)
-{
-    g_gui_test_counts.handler++;
-    if (g_gui_test_last_display && s_flush_count > 0) {
-        lv_display_flush_cb_t cb = g_gui_test_last_display->flush_cb;
-        if (cb) {
-            int count = s_flush_count;
-            s_flush_count = 0;
-            for (int i = 0; i < count; i++) {
-                cb(g_gui_test_last_display, &s_flush_queue[i].area, (uint8_t *)s_flush_queue[i].pixels);
-            }
-        } else {
-            s_flush_count = 0;
-        }
-    }
-    return g_gui_test_handler_delay;
-}
-#endif

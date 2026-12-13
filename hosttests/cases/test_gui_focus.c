@@ -293,44 +293,12 @@ TEST_FUNC(test_focus_registration_modes)
     assert_eq(EINVAL, errno);
     assert_eq(0, gui_focus_register(fx.input, button, GUI_FOCUS_TAB));
 
-    /* 全注销仍锁定：诊断(raw)登记被拒绝。 */
+    /* 全注销后焦点清空，仍可重新登记。 */
     assert_eq(0, gui_focus_unregister(fx.input, button));
-    errno = 0;
-    assert_eq(-1, gui_native_fixture_raw_focus_add_button(&fx));
-    assert_eq(EBUSY, errno);
-
-    gui_native_fixture_destroy(&fx);
-
-    /* ── RAW 模式：公共焦点 API 不支持 ─────────────────────────── */
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    root = make_root(&fx);
-    button = make_button(&fx, root, 10, 10);
-
-    assert_eq(0, gui_native_fixture_raw_focus_add_button(&fx));
-
-    /* 混用：原生登记被拒绝。 */
-    errno = 0;
-    assert_eq(-1, gui_focus_register(fx.input, button, GUI_FOCUS_TAB));
-    assert_eq(EBUSY, errno);
-
-    /* 其他公共焦点 API：EOPNOTSUPP，输出保持 NONE。 */
     out.id = 0x1234u;
-    errno = 0;
-    assert_eq(-1, gui_focus_get(fx.input, &out));
-    assert_eq(EOPNOTSUPP, errno);
+    assert_eq(0, gui_focus_get(fx.input, &out));
     assert_eq(0, out.id);
-
-    errno = 0;
-    assert_eq(-1, gui_focus_set_initial_policy(fx.input, GUI_FOCUS_INITIAL_MANUAL));
-    assert_eq(EOPNOTSUPP, errno);
-
-    errno = 0;
-    assert_eq(-1, gui_focus_set(fx.input, GUI_WIDGET_NONE));
-    assert_eq(EOPNOTSUPP, errno);
-
-    errno = 0;
-    assert_eq(-1, gui_focus_move(fx.input, GUI_FOCUS_FORWARD));
-    assert_eq(EOPNOTSUPP, errno);
+    assert_eq(0, gui_focus_register(fx.input, button, GUI_FOCUS_TAB));
 
     gui_native_fixture_destroy(&fx);
 }
@@ -1142,23 +1110,25 @@ TEST_FUNC(test_destroy_current_during_backend_callback_cancels)
     gui_native_fixture_destroy(&fx);
 
     /*
-     * 后端在回调里删掉当前焦点对象：观察者不递归 read，也不把释放投给新
-     * 对象。诊断(raw)登记与原生登记**互斥**，所以这里换一个新的夹具。
+     * 删除当前持有焦点的原生控件：焦点平稳落到后继上，已删除对象不再有效。
      */
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    assert_eq(0, gui_native_fixture_raw_focus_add_button(&fx));
-    assert_eq(0, gui_native_fixture_raw_focus_add_button(&fx));
+    root = make_root(&fx);
+    gui_widget_t first = make_button(&fx, root, 10, 10);
+    gui_widget_t second = make_button(&fx, root, 120, 10);
+    assert_eq(0, gui_focus_register(fx.input, first, GUI_FOCUS_TAB));
+    assert_eq(0, gui_focus_register(fx.input, second, GUI_FOCUS_TAB));
 
-    /* 首个登记的可用控件建立焦点。 */
-    assert_eq(1, gui_native_fixture_raw_is_focused(&fx, 0));
+    gui_widget_t cur = GUI_WIDGET_NONE;
+    assert_eq(0, gui_focus_get(fx.input, &cur));
+    assert_eq(first.id, cur.id);
 
-    /* 后端删掉当前持有焦点的对象。 */
-    assert_eq(0, gui_native_fixture_raw_delete_focused(&fx));
+    assert_eq(0, gui_widget_destroy(fx.platform, first));
     step(&fx, 20);
 
-    /* 焦点落到后继上；被释放的对象不会再收到任何东西。 */
-    assert_eq(1, gui_native_fixture_raw_is_focused(&fx, 1));
-    assert_eq(0, gui_native_fixture_raw_is_focused(&fx, 0));
+    assert_eq(0, gui_focus_get(fx.input, &cur));
+    assert_eq(second.id, cur.id);
+    assert_false(gui_widget_is_valid(fx.platform, first));
 
     gui_native_fixture_destroy(&fx);
 }

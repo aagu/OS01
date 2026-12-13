@@ -1,41 +1,35 @@
+/*
+ * widget.c — 原生控件树、注册表与 SLIDER / TEXTINPUT 公共 API（GUI-4）
+ *
+ * 控件状态与拓扑全部驻留在平台注册表（1024 槽）中，文本缓冲从平台 1 MiB
+ * 原生内存池分配，彻底移除 LVGL 对象依赖。
+ */
+
 #include <gui/gui_event.h>
+#include <gui/gui_input_ps2.h>
+#include <gui/gui_resource.h>
 #include <gui/gui_widget.h>
+#include <gui_font_private.h>
 #include <gui_input_private.h>
-#include <gui_lvgl_private.h>
 #include <gui_platform_private.h>
+#include <gui_render_private.h>
 #include <gui_widget_private.h>
 
 #include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * widget.c — 原生控件注册表与身份（GUI-2b）
- *
- * 本文件是 libgui 里**唯一**知道"控件身份"的地方。公共面只有一个值句柄
- * （uint64_t 身份号）；后端对象指针永远不离开本文件与私有头。
- */
-
-/* ── 进程全局身份号 ────────────────────────────────────────────────
- *
- * 身份号在**进程内**全局递增：平台销毁/重建都不重置，也绝不复用或
- * 回绕。0 保留给 GUI_WIDGET_NONE，因此发出的第一个身份号是 1。
- *
- * 计数器保存的是**最后发出的**身份号：0 表示一个都还没发出。
- */
 static uint64_t g_widget_last_id = 0;
+#ifdef OS01_HOST_TEST
+static gui_widget_test_delete_cb_t g_widget_test_delete_cb = NULL;
+#endif
 
 /* ── 内部辅助 ─────────────────────────────────────────────────────── */
 
-/* 删除事务：把一棵子树标成 DESTROYING、删原生对象、回收槽位。 */
 static void widget_destroy_subtree(gui_platform_t *platform, gui_widget_slot_t *root_slot);
 
-/**
- * @brief 按身份号查找槽
- *
- * 只比较身份号，从不解引用槽里的后端指针：失效对象的指针只是被比较，
- * 不会被读。
- */
 static gui_widget_slot_t *registry_find(gui_widget_registry_t *reg, uint64_t id)
 {
     if (!reg || id == 0) {
@@ -50,36 +44,28 @@ static gui_widget_slot_t *registry_find(gui_widget_registry_t *reg, uint64_t id)
     return NULL;
 }
 
-/**
- * @brief 复位一个槽的全部**残留元数据**
- *
- * 槽复用时必须走这里：旧身份、旧 handler、旧 userdata、旧文字、旧几何
- * 缓存与旧标志一个都不许残留。
- *
- * 清零的字段清单（32 个）：state、id、obj、parent_id、kind、handler、
- * userdata、text、geom_x、geom_y、geom_width、geom_height、
- * size_mode_w、size_value_w、size_mode_h、size_value_h、anchor、align_x、
- * align_y、absolute_pos、flow、main_align、cross_align、grow、gap、
- * pad_top、pad_bottom、pad_left、pad_right、scroll_h、scroll_v、text_mode、
- * text_align、flags、pending_free。
- *
- * 唯一**不清**的是 `index`：它是槽在表中的位置，不是上一任留下的元数据，
- * 只在注册表建立时写一次；清掉它等于毁掉槽自己的身份。
- */
 static void slot_reset(gui_widget_slot_t *slot)
 {
     slot->state = GUI_WIDGET_SLOT_FREE;
     slot->id = 0;
-    slot->obj = NULL;
     slot->parent_id = 0;
     slot->kind = GUI_WIDGET_CONTAINER;
+    slot->parent_idx = -1;
+    slot->first_child_idx = -1;
+    slot->last_child_idx = -1;
+    slot->prev_sibling_idx = -1;
+    slot->next_sibling_idx = -1;
     slot->handler = NULL;
     slot->userdata = NULL;
     slot->text = NULL;
+    slot->text_len = 0;
+    slot->icon = GUI_ICON_NONE;
     slot->geom_x = 0;
     slot->geom_y = 0;
     slot->geom_width = 0;
     slot->geom_height = 0;
+    slot->pos_x = 0;
+    slot->pos_y = 0;
     slot->size_mode_w = GUI_SIZE_MODE_CONTENT;
     slot->size_mode_h = GUI_SIZE_MODE_CONTENT;
     slot->size_value_w = 0;
@@ -99,44 +85,98 @@ static void slot_reset(gui_widget_slot_t *slot)
     slot->pad_right = 0;
     slot->scroll_h = false;
     slot->scroll_v = false;
+    slot->scroll_x = 0;
+    slot->scroll_y = 0;
+    slot->content_w = 0;
+    slot->content_h = 0;
     slot->text_mode = GUI_TEXT_MODE_WRAP;
     slot->text_align = GUI_TEXT_ALIGN_LEFT;
     memset(&slot->appearance, 0, sizeof(slot->appearance));
+    slot->slider_min = 0;
+    slot->slider_max = 100;
+    slot->slider_value = 0;
+    slot->textinput_max_len = GUI_TEXTINPUT_DEFAULT_MAX_LEN;
+    slot->textinput_cursor = 0;
+    slot->textinput_scroll_x = 0;
     slot->flags = 0;
+    slot->state_flags = 0;
+    slot->click_focusable = false;
     slot->pending_free = false;
+    slot->foreign_display = false;
 }
 
-/**
- * @brief 把一个槽放回空闲表
- *
- * 只能在这个槽的删除回调**返回之后**调用：回调期间槽必须留在表里，
- * 否则槽会在删除事件还没结束时被别的控件占用。
- */
-static void slot_release(gui_widget_registry_t *reg, gui_widget_slot_t *slot)
+static void tree_link_child(gui_widget_registry_t *reg, int32_t parent_idx, int32_t child_idx)
+{
+    gui_widget_slot_t *child = &reg->slots[child_idx];
+    child->parent_idx = parent_idx;
+    child->next_sibling_idx = -1;
+
+    if (parent_idx < 0) {
+        child->prev_sibling_idx = reg->root_last_idx;
+        if (reg->root_last_idx >= 0) {
+            reg->slots[reg->root_last_idx].next_sibling_idx = child_idx;
+        } else {
+            reg->root_first_idx = child_idx;
+        }
+        reg->root_last_idx = child_idx;
+    } else {
+        gui_widget_slot_t *parent = &reg->slots[parent_idx];
+        child->prev_sibling_idx = parent->last_child_idx;
+        if (parent->last_child_idx >= 0) {
+            reg->slots[parent->last_child_idx].next_sibling_idx = child_idx;
+        } else {
+            parent->first_child_idx = child_idx;
+        }
+        parent->last_child_idx = child_idx;
+    }
+}
+
+static void tree_unlink_child(gui_widget_registry_t *reg, int32_t child_idx)
+{
+    gui_widget_slot_t *child = &reg->slots[child_idx];
+    int32_t p = child->parent_idx;
+    int32_t prev = child->prev_sibling_idx;
+    int32_t next = child->next_sibling_idx;
+
+    if (prev >= 0) {
+        reg->slots[prev].next_sibling_idx = next;
+    } else if (p < 0) {
+        if (reg->root_first_idx == child_idx) reg->root_first_idx = next;
+    } else {
+        if (reg->slots[p].first_child_idx == child_idx) reg->slots[p].first_child_idx = next;
+    }
+
+    if (next >= 0) {
+        reg->slots[next].prev_sibling_idx = prev;
+    } else if (p < 0) {
+        if (reg->root_last_idx == child_idx) reg->root_last_idx = prev;
+    } else {
+        if (reg->slots[p].last_child_idx == child_idx) reg->slots[p].last_child_idx = prev;
+    }
+
+    child->parent_idx = -1;
+    child->prev_sibling_idx = -1;
+    child->next_sibling_idx = -1;
+}
+
+static void slot_release(gui_platform_t *platform, gui_widget_registry_t *reg,
+                         gui_widget_slot_t *slot)
 {
     if (slot->state == GUI_WIDGET_SLOT_FREE) {
         return;
     }
-    free(slot->text);
+    if (slot->text) {
+        gui_platform_pool_free(platform, slot->text);
+        slot->text = NULL;
+    }
     slot_reset(slot);
-    /* 释放的槽立刻成为下一次分配的候选：槽复用是确定的行为，残留的
-     * 元数据必须在下一次占用时被清干净。 */
     reg->cursor = (uint32_t)(slot - reg->slots);
     if (reg->count > 0) {
         reg->count--;
     }
 }
 
-/**
- * @brief 回收所有处于 DESTROYING 的槽
- *
- * 只在删除事务结束（原生删除回调全部返回）之后调用。
- *
- * 删除事务还在栈上时**一个槽都不许回收**：删除回调期间创建的控件必须
- * 拿到别的槽——旧槽此刻还站在删除回调的栈上，把它交给新控件会让旧身份
- * 指向新对象。
- */
-static void registry_reap(gui_widget_registry_t *reg)
+static void registry_reap(gui_platform_t *platform, gui_widget_registry_t *reg)
 {
     if (reg->delete_depth > 0) {
         return;
@@ -144,18 +184,11 @@ static void registry_reap(gui_widget_registry_t *reg)
     for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
         gui_widget_slot_t *slot = &reg->slots[i];
         if (slot->state == GUI_WIDGET_SLOT_DESTROYING && slot->pending_free) {
-            slot_release(reg, slot);
+            slot_release(platform, reg, slot);
         }
     }
 }
 
-/**
- * @brief 占用一个空槽
- *
- * 私有游标只是分配提示，**不计入容量**：容量恒为 1024。
- *
- * @return 槽下标；-1 失败（errno = ENOSPC）
- */
 static int registry_reserve(gui_widget_registry_t *reg)
 {
     for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
@@ -189,7 +222,6 @@ int gui_widget_registry_init(gui_platform_t *platform)
     }
 
 #ifdef OS01_HOST_TEST
-    /* 宿主私有故障桥：注册表表的分配失败。 */
     extern bool g_gui_test_fail_widget_registry;
     if (g_gui_test_fail_widget_registry) {
         errno = ENOMEM;
@@ -202,9 +234,10 @@ int gui_widget_registry_init(gui_platform_t *platform)
         errno = ENOMEM;
         return -1;
     }
+    reg->root_first_idx = -1;
+    reg->root_last_idx = -1;
     for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
         slot_reset(&reg->slots[i]);
-        /* 槽的位置只写一次：它是槽自己的身份，不是可被复用的残留元数据。 */
         reg->slots[i].index = i;
     }
     platform->registry = reg;
@@ -227,27 +260,19 @@ void gui_widget_registry_destroy_tree(gui_platform_t *platform)
     }
     gui_widget_registry_t *reg = platform->registry;
 
-    /* 平台关闭：先停输入、拆其组/观察者，再删 display。整棵树的删除共用
-     * 一个焦点删除批次。 */
     if (platform->input) {
         gui_input_focus_delete_batch_begin(platform->input);
     }
 
-    /* 树根先删：根的删除会带走它的整棵子树。 */
-    for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-        gui_widget_slot_t *slot = &reg->slots[i];
-        if (slot->state != GUI_WIDGET_SLOT_LIVE || slot->parent_id != 0) {
-            continue;
-        }
+    while (reg->root_first_idx >= 0) {
+        gui_widget_slot_t *slot = &reg->slots[reg->root_first_idx];
         widget_destroy_subtree(platform, slot);
     }
-    /* 剩下的活控件（父已经不在的孤儿）也要删掉。 */
     for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
         gui_widget_slot_t *slot = &reg->slots[i];
-        if (slot->state != GUI_WIDGET_SLOT_LIVE) {
-            continue;
+        if (slot->state == GUI_WIDGET_SLOT_LIVE) {
+            widget_destroy_subtree(platform, slot);
         }
-        widget_destroy_subtree(platform, slot);
     }
 
     if (platform->input) {
@@ -265,20 +290,43 @@ gui_widget_slot_t *gui_widget_slot_find(gui_platform_t *platform, uint64_t id)
     return registry_find(platform->registry, id);
 }
 
+bool gui_widget_slot_usable(gui_platform_t *platform, const gui_widget_slot_t *slot)
+{
+    if (!platform || !platform->registry || !slot) {
+        return false;
+    }
+    gui_widget_registry_t *reg = platform->registry;
+    const gui_widget_slot_t *cur = slot;
+    unsigned depth = 0;
+
+    while (cur && depth < GUI_WIDGET_REGISTRY_CAPACITY) {
+        if (cur->state != GUI_WIDGET_SLOT_LIVE) {
+            return false;
+        }
+        if ((cur->flags & GUI_WIDGET_FLAG_VISIBLE) == 0u ||
+            (cur->flags & GUI_WIDGET_FLAG_ENABLED) == 0u) {
+            return false;
+        }
+        if (cur->parent_idx < 0) {
+            break;
+        }
+        cur = &reg->slots[cur->parent_idx];
+        depth++;
+    }
+    return true;
+}
+
 bool gui_widget_is_valid(gui_platform_t *platform, gui_widget_t widget)
 {
     if (!platform || !platform->registry) {
         return false;
     }
     gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
-    /* 只有已发布的槽才算有效：RESERVED（还在建）与 DESTROYING（正在销毁）
-     * 的身份对公共查询一律不可见。 */
     return slot != NULL && slot->state == GUI_WIDGET_SLOT_LIVE;
 }
 
 int gui_widget_get_kind(gui_platform_t *platform, gui_widget_t widget, gui_widget_kind_t *out)
 {
-    /* 先校验输出指针，再清输出：失败的调用永远不留下上一次的结果。 */
     if (!out) {
         errno = EINVAL;
         return -1;
@@ -298,49 +346,56 @@ int gui_widget_get_kind(gui_platform_t *platform, gui_widget_t widget, gui_widge
     return 0;
 }
 
-/* ── 生命周期 ─────────────────────────────────────────────────────── */
+/* ── 子树销毁 ─────────────────────────────────────────────────────── */
 
-/**
- * @brief 原生删除观察者
- *
- * 原生对象被删除时，这个回调是"身份失效"的第一现场：
- *   - 回调**期间**该身份立刻不可用（槽进入 DESTROYING）：公共查询再也
- *     看不到它；
- *   - 槽**不**在回调里回到空闲表：观察者还要用它，等回调返回之后由删除
- *     事务统一回收。删除事件没结束就复用槽位，会让旧身份指向新对象。
- */
-static void gui_widget_on_native_delete(lv_event_t *event)
+static void widget_mark_subtree(gui_widget_registry_t *reg, int32_t idx)
 {
-    lv_obj_t *obj = lv_event_get_target(event);
-    /* 用户数据存的是"槽下标 + 1"：下标 0 也必须与"没有用户数据"区分开。 */
-    intptr_t index = (intptr_t)lv_event_get_user_data(event) - 1;
-
-    if (!obj || index < 0 || index >= (intptr_t)GUI_WIDGET_REGISTRY_CAPACITY) {
+    if (idx < 0 || idx >= GUI_WIDGET_REGISTRY_CAPACITY) {
         return;
     }
-
-    /* 平台从它自己的 display 上取回来：原生创建从不使用默认 display。 */
-    lv_display_t *disp = lv_obj_get_display(obj);
-    gui_platform_t *platform =
-        disp ? (gui_platform_t *)lv_display_get_user_data(disp) : NULL;
-    if (!platform || !platform->registry) {
+    gui_widget_slot_t *slot = &reg->slots[idx];
+    if (slot->state != GUI_WIDGET_SLOT_LIVE) {
         return;
     }
+    slot->state = GUI_WIDGET_SLOT_DESTROYING;
 
-    gui_widget_slot_t *slot = &platform->registry->slots[index];
-    if (slot->state == GUI_WIDGET_SLOT_FREE) {
+    int32_t cidx = slot->first_child_idx;
+    while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+        int32_t next = reg->slots[cidx].next_sibling_idx;
+        widget_mark_subtree(reg, cidx);
+        cidx = next;
+    }
+}
+
+static void widget_finalize_subtree(gui_platform_t *platform, int32_t idx)
+{
+    gui_widget_registry_t *reg = platform->registry;
+    if (idx < 0 || idx >= GUI_WIDGET_REGISTRY_CAPACITY) {
         return;
     }
-    /*
-     * 统计只统计**已发布**的控件。
-     *
-     * 槽在发布之前就带着身份号（id != 0）；被回滚删除的 RESERVED 槽
-     * 身份号还是 0：它从来没有对外可见过，因此**不得**触碰任何存活
-     * 计数。已发布的控件只算一次（pending_free 负责去重）。
-     */
+    gui_widget_slot_t *slot = &reg->slots[idx];
+
+    /* 先递归处理所有子节点 */
+    while (slot->first_child_idx >= 0) {
+        int32_t cidx = slot->first_child_idx;
+        tree_unlink_child(reg, cidx);
+        widget_finalize_subtree(platform, cidx);
+    }
+
+    uint64_t wid = slot->id;
+#ifdef OS01_HOST_TEST
+    if (g_widget_test_delete_cb && wid != 0) {
+        g_widget_test_delete_cb(platform, wid);
+    }
+#endif
+    if (platform->input && wid != 0) {
+        gui_input_focus_on_widget_deleted(platform->input, wid);
+        gui_input_dispatch_on_widget_deleted(platform->input, wid);
+    }
+
     if (!slot->pending_free) {
         slot->pending_free = true;
-        if (slot->id != 0) {
+        if (wid != 0) {
             platform->stat_widgets_destroyed++;
             if (platform->stat_widgets_live > 0) {
                 platform->stat_widgets_live--;
@@ -350,129 +405,34 @@ static void gui_widget_on_native_delete(lv_event_t *event)
     slot->state = GUI_WIDGET_SLOT_DESTROYING;
 }
 
-/**
- * @brief 按种类创建原生对象
- *
- * 父对象是本平台自己的屏幕或容器对象；**不**使用默认 display，也**不**
- * 加入任何全局组。
- */
-static lv_obj_t *widget_create_native(gui_widget_kind_t kind, lv_obj_t *parent)
-{
-    lv_obj_t *obj = NULL;
-
-    switch (kind) {
-    case GUI_WIDGET_CONTAINER:
-        obj = lv_obj_create(parent);
-        break;
-    case GUI_WIDGET_LABEL:
-        obj = lv_label_create(parent);
-        break;
-    case GUI_WIDGET_BUTTON:
-        obj = lv_button_create(parent);
-        break;
-    default:
-        break;
-    }
-    if (!obj) {
-        return NULL;
-    }
-
-    switch (kind) {
-    case GUI_WIDGET_CONTAINER:
-        /* 装饰性容器默认不可点击。 */
-        lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
-        break;
-    case GUI_WIDGET_LABEL:
-        /* 标签默认不抢命中。 */
-        lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
-        break;
-    case GUI_WIDGET_BUTTON:
-        lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
-        break;
-    default:
-        break;
-    }
-
-    /*
-     * 指针策略由焦点引擎管：未登记的原生对象**不**参与点击夺焦。
-     *
-     * LVGL 默认给所有对象 CLICK_FOCUSABLE；原生对象默认不带它，登记
-     * （或更新策略）时由焦点引擎立即同步。
-     */
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-    return obj;
-}
-
-/**
- * @brief 把一棵子树整棵标成 DESTROYING
- *
- * 递归标记：整棵待删子树在原生删除**之前**就全部不可用，公共查询立刻
- * 看到它们已经没了（不只是根和直接子项）。
- */
-static void widget_mark_subtree(gui_widget_registry_t *reg, uint32_t index)
-{
-    gui_widget_slot_t *slot = &reg->slots[index];
-    if (slot->state != GUI_WIDGET_SLOT_LIVE) {
-        return;
-    }
-    slot->state = GUI_WIDGET_SLOT_DESTROYING;
-
-    uint64_t id = slot->id;
-    for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-        gui_widget_slot_t *child = &reg->slots[i];
-        if (child->state == GUI_WIDGET_SLOT_LIVE && child->parent_id == id) {
-            widget_mark_subtree(reg, i);
-        }
-    }
-}
-
-/**
- * @brief 销毁一棵子树
- *
- * 顺序：先把整棵待删子树标成 DESTROYING（公共查询立刻失效），再删原生
- * 对象（删除回调在此期间运行），最后在回调全部返回之后回收槽位。
- *
- * 焦点引擎的删除批次也在此开始与结束：批次期间焦点组被整体 detach 到真实
- * NONE，后端不会转焦；批次结束后焦点引擎选一次跳过整棵待删子树的后继。
- */
 static void widget_destroy_subtree(gui_platform_t *platform, gui_widget_slot_t *root_slot)
 {
     gui_widget_registry_t *reg = platform->registry;
     gui_input_t *input = platform->input;
+    int32_t root_idx = (int32_t)(root_slot - reg->slots);
 
-    widget_mark_subtree(reg, (uint32_t)(root_slot - reg->slots));
+    widget_mark_subtree(reg, root_idx);
+    tree_unlink_child(reg, root_idx);
 
-    lv_obj_t *obj = root_slot->obj;
-    if (obj) {
-        /* 删除事务进行中：槽不许回到空闲表。删除回调（包括原生事件向
-         * 父级冒泡时跑到的回调）里创建的控件必须拿到别的槽。 */
-        reg->delete_depth++;
-        if (input) {
-            gui_input_focus_delete_batch_begin(input);
-        }
-        lv_obj_delete(obj);
-        if (input) {
-            gui_input_focus_delete_batch_end(input);
-        }
-        reg->delete_depth--;
-    } else {
-        /* 对象早已不在：删除回调不会再跑，这些槽直接确认死亡。 */
-        for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-            gui_widget_slot_t *slot = &reg->slots[i];
-            if (slot->state == GUI_WIDGET_SLOT_DESTROYING) {
-                slot->pending_free = true;
-            }
-        }
+    reg->delete_depth++;
+    if (input) {
+        gui_input_focus_delete_batch_begin(input);
     }
+    widget_finalize_subtree(platform, root_idx);
+    if (input) {
+        gui_input_focus_delete_batch_end(input);
+    }
+    reg->delete_depth--;
 
-    /* 回调返回之后，槽才回到空闲表。 */
-    registry_reap(reg);
+    registry_reap(platform, reg);
+    gui_platform_mark_layout_dirty(platform);
 }
+
+/* ── 控件创建 / 销毁 / 清空 ──────────────────────────────────────── */
 
 int gui_widget_create(gui_platform_t *platform, gui_widget_t parent, gui_widget_kind_t kind,
                       gui_widget_t *out)
 {
-    /* 1. 参数校验：任何资源都在校验通过之后才被消耗，失败不留半对象。 */
     if (!out) {
         errno = EINVAL;
         return -1;
@@ -491,12 +451,6 @@ int gui_widget_create(gui_platform_t *platform, gui_widget_t parent, gui_widget_
     gui_widget_registry_t *reg = platform->registry;
 
 #ifdef OS01_HOST_TEST
-    /*
-     * 宿主私有故障桥：第 N 次创建失败（倒计数）。
-     *
-     * 它让宿主测试能覆盖「提交的每一个创建步骤」：把倒计数设成第几步，
-     * 就能让那一步失败，而前面的步骤照常成功。
-     */
     extern int g_gui_test_fail_widget_create_countdown;
     if (g_gui_test_fail_widget_create_countdown > 0) {
         g_gui_test_fail_widget_create_countdown--;
@@ -507,19 +461,13 @@ int gui_widget_create(gui_platform_t *platform, gui_widget_t parent, gui_widget_
     }
 #endif
 
-    /* 业务回调里不允许改树：回调期间树结构必须保持稳定。 */
     if (reg->callback_depth > 0) {
         errno = EBUSY;
         return -1;
     }
 
-    /* 后端在注册表背后删掉对象时（内部删除 fixture），那些槽停在
-     * DESTROYING：它们的删除回调早就返回了，此刻回收是安全的。 */
-    registry_reap(reg);
+    registry_reap(platform, reg);
 
-    /* 2. 父控件校验：必须是本平台上活着的控件，且种类可以拥有子项。
-     *    CONTAINER 与 BUTTON 都可以拥有子项（Task 10 的卡片容器换成
-     *    BUTTON，按钮的标题必须是 LABEL 子项）；LABEL 是叶子，不能作父。 */
     gui_widget_slot_t *parent_slot = NULL;
     if (parent.id != 0) {
         parent_slot = registry_find(reg, parent.id);
@@ -537,109 +485,57 @@ int gui_widget_create(gui_platform_t *platform, gui_widget_t parent, gui_widget_
         return -1;
     }
 
-    /* 3. 先占槽：容量在造任何原生对象之前就被检查。 */
     int index = registry_reserve(reg);
     if (index < 0) {
-        return -1; /* ENOSPC */
+        return -1;
     }
     gui_widget_slot_t *slot = &reg->slots[index];
 
-    /* 4. 取身份：进程全局递增，不复用、不回绕。失败可以消耗一个身份号，
-     *    但它绝不会再被发出去。 */
     if (g_widget_last_id == UINT64_MAX) {
-        slot_release(reg, slot);
+        slot_release(platform, reg, slot);
         errno = EOVERFLOW;
         return -1;
     }
     uint64_t id = g_widget_last_id + 1;
     g_widget_last_id = id;
 
-    /* 5. 造原生对象。根挂在本平台自己的活动屏幕上。 */
-    lv_obj_t *parent_obj = NULL;
-    if (parent_slot) {
-        parent_obj = parent_slot->obj;
-    } else {
-        parent_obj = lv_display_get_screen_active(platform->disp);
-    }
-    if (!parent_obj) {
-        slot_release(reg, slot);
-        errno = ENOMEM;
-        return -1;
-    }
-
-    lv_obj_t *obj = widget_create_native(kind, parent_obj);
-    if (!obj) {
-        slot_release(reg, slot);
-        errno = ENOMEM;
-        return -1;
-    }
-
-    if (!parent_slot) {
-        /* 根铺满平台屏幕：它的尺寸来源是**固定像素**的视口，不是内容，
-         * 因此它不会和任何 FILL 子项构成尺寸循环。 */
-        lv_obj_set_size(obj, (int32_t)platform->width, (int32_t)platform->height);
-        lv_obj_align(obj, LV_ALIGN_TOP_LEFT, 0, 0);
-    }
-
-    /* 6. 挂注册表观察者：原生删除事件是身份失效的来源。 */
 #ifdef OS01_HOST_TEST
-    /* 宿主私有故障桥：观察者安装失败。 */
     extern bool g_gui_test_fail_widget_observer;
     if (g_gui_test_fail_widget_observer) {
-        lv_obj_delete(obj);
-        slot_release(reg, slot);
+        slot_release(platform, reg, slot);
         errno = ENOMEM;
         return -1;
     }
 #endif
-    lv_event_dsc_t *dsc = lv_obj_add_event_cb(obj, gui_widget_on_native_delete, LV_EVENT_DELETE,
-                                              (void *)(intptr_t)(index + 1));
-    if (!dsc) {
-        lv_obj_delete(obj);
-        slot_release(reg, slot);
-        errno = ENOMEM;
-        return -1;
-    }
 
-    /* 7. 事件桥接：每个新对象发布前装一次。装不上就当创建失败回滚。 */
-    if (gui_widget_bridge_install(obj, (uint32_t)index) != 0) {
-        lv_obj_delete(obj);
-        slot_release(reg, slot);
-        errno = ENOMEM;
-        return -1;
-    }
-
-    /* 8. 发布：身份此刻才对公共查询可见。 */
     slot->id = id;
-    slot->obj = obj;
     slot->parent_id = parent_slot ? parent_slot->id : 0;
     slot->kind = kind;
     slot->flags = GUI_WIDGET_FLAG_VISIBLE | GUI_WIDGET_FLAG_ENABLED;
-    if (kind == GUI_WIDGET_BUTTON) {
+    if (kind == GUI_WIDGET_BUTTON || kind == GUI_WIDGET_SLIDER || kind == GUI_WIDGET_TEXTINPUT) {
         slot->flags |= GUI_WIDGET_FLAG_CLICKABLE;
     }
     slot->state = GUI_WIDGET_SLOT_LIVE;
 
-    /* 统计：控件已经发布。 */
+    tree_link_child(reg, parent_slot ? (int32_t)parent_slot->index : -1, index);
+
     platform->stat_widgets_created++;
     platform->stat_widgets_live++;
 
-    /* 尺寸来源：根是视口（固定像素），子项默认由内容决定。 */
     if (!parent_slot) {
         slot->size_mode_w = GUI_SIZE_MODE_PX;
         slot->size_mode_h = GUI_SIZE_MODE_PX;
         slot->size_value_w = (int32_t)platform->width;
         slot->size_value_h = (int32_t)platform->height;
+        slot->geom_width = (int32_t)platform->width;
+        slot->geom_height = (int32_t)platform->height;
     } else {
         slot->size_mode_w = GUI_SIZE_MODE_CONTENT;
         slot->size_mode_h = GUI_SIZE_MODE_CONTENT;
-        slot->size_value_w = 0;
-        slot->size_value_h = 0;
     }
 
-    /* 外观：按种类给默认外观并落到后端对象上。 */
     gui_widget_appearance_init(kind, parent_slot == NULL, &slot->appearance);
-    gui_widget_appearance_apply(obj, &slot->appearance);
+    gui_platform_mark_layout_dirty(platform);
 
     out->id = id;
     return 0;
@@ -653,7 +549,6 @@ int gui_widget_destroy(gui_platform_t *platform, gui_widget_t widget)
     }
     gui_widget_registry_t *reg = platform->registry;
 
-    /* 业务回调里不允许改树：回调期间树结构必须保持稳定。 */
     if (reg->callback_depth > 0) {
         errno = EBUSY;
         return -1;
@@ -692,19 +587,11 @@ int gui_widget_clear(gui_platform_t *platform, gui_widget_t container)
         return -1;
     }
 
-    /* 容器留下，它的直接子项连同子树一起消失。 */
-    /* 整批删除共用一个焦点删除批次：焦点只在批次结束时投影一次。 */
     if (platform->input) {
         gui_input_focus_delete_batch_begin(platform->input);
     }
-    for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-        gui_widget_slot_t *child = &reg->slots[i];
-        if (child->state != GUI_WIDGET_SLOT_LIVE) {
-            continue;
-        }
-        if (child->parent_id != container.id) {
-            continue;
-        }
+    while (slot->first_child_idx >= 0) {
+        gui_widget_slot_t *child = &reg->slots[slot->first_child_idx];
         widget_destroy_subtree(platform, child);
     }
     if (platform->input) {
@@ -713,39 +600,204 @@ int gui_widget_clear(gui_platform_t *platform, gui_widget_t container)
     return 0;
 }
 
-/* ── 外观与状态 ───────────────────────────────────────────────────── */
+/* ── UTF-8 光标边界辅助 ───────────────────────────────────────────── */
 
-int gui_widget_set_text(gui_platform_t *platform, gui_widget_t label, const char *text)
+static bool is_utf8_cont(uint8_t b)
+{
+    return (b & 0xC0u) == 0x80u;
+}
+
+static size_t utf8_clamp_boundary(const char *s, size_t len, size_t pos)
+{
+    if (pos >= len) {
+        return len;
+    }
+    while (pos > 0 && is_utf8_cont((uint8_t)s[pos])) {
+        pos--;
+    }
+    return pos;
+}
+
+static size_t utf8_prev_boundary(const char *s, size_t pos)
+{
+    if (pos == 0) return 0;
+    pos--;
+    while (pos > 0 && is_utf8_cont((uint8_t)s[pos])) {
+        pos--;
+    }
+    return pos;
+}
+
+static size_t utf8_next_boundary(const char *s, size_t len, size_t pos)
+{
+    if (pos >= len) return len;
+    pos++;
+    while (pos < len && is_utf8_cont((uint8_t)s[pos])) {
+        pos++;
+    }
+    return pos;
+}
+
+static size_t utf8_encode(uint32_t cp, char out[4])
+{
+    if (cp <= 0x7Fu) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp <= 0x7FFu) {
+        out[0] = (char)(0xC0u | (cp >> 6));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp <= 0xFFFFu) {
+        out[0] = (char)(0xE0u | (cp >> 12));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    if (cp <= 0x10FFFFu) {
+        out[0] = (char)(0xF0u | (cp >> 18));
+        out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+        out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[3] = (char)(0x80u | (cp & 0x3Fu));
+        return 4;
+    }
+    return 0;
+}
+
+/* ── 文本 / 图标 / 可见 / 使能 / 边界 ────────────────────────────── */
+
+int gui_widget_set_text(gui_platform_t *platform, gui_widget_t widget, const char *text)
 {
     if (!platform || !platform->registry) {
         errno = EINVAL;
         return -1;
     }
-    gui_widget_slot_t *slot = registry_find(platform->registry, label.id);
+    gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
     if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
-    if (slot->kind != GUI_WIDGET_LABEL) {
+    if (slot->kind != GUI_WIDGET_LABEL && slot->kind != GUI_WIDGET_TEXTINPUT) {
         errno = EOPNOTSUPP;
         return -1;
     }
 
-    /* 文字是**副本**：调用方的缓冲可以在返回后立刻改掉或释放。 */
     char *copy = NULL;
-    if (text) {
-        size_t len = strlen(text);
-        copy = (char *)malloc(len + 1);
-        if (!copy) {
-            errno = ENOMEM;
-            return -1;
+    size_t len = 0;
+
+    if (text && text[0] != '\0') {
+        size_t raw_len = strlen(text);
+        if (slot->kind == GUI_WIDGET_TEXTINPUT) {
+            /* 单行 TEXTINPUT：去除 \r / \n 并按 UTF-8 字符边界截断到 textinput_max_len */
+            size_t cap = raw_len < slot->textinput_max_len ? raw_len : slot->textinput_max_len;
+            copy = (char *)gui_platform_pool_alloc(platform, cap + 1u);
+            if (!copy) {
+                errno = ENOMEM;
+                return -1;
+            }
+            size_t out_pos = 0;
+            size_t i = 0;
+            while (i < raw_len) {
+                uint8_t b = (uint8_t)text[i];
+                if (b == '\r' || b == '\n') {
+                    i++;
+                    continue;
+                }
+                size_t next = utf8_next_boundary(text, raw_len, i);
+                size_t clen = next - i;
+                if (out_pos + clen > cap) {
+                    break;
+                }
+                memcpy(copy + out_pos, text + i, clen);
+                out_pos += clen;
+                i = next;
+            }
+            copy[out_pos] = '\0';
+            len = out_pos;
+        } else {
+            copy = (char *)gui_platform_pool_alloc(platform, raw_len + 1u);
+            if (!copy) {
+                errno = ENOMEM;
+                return -1;
+            }
+            memcpy(copy, text, raw_len + 1u);
+            len = raw_len;
         }
-        memcpy(copy, text, len + 1);
     }
 
-    free(slot->text);
+    if (slot->text) {
+        gui_platform_pool_free(platform, slot->text);
+    }
     slot->text = copy;
-    lv_label_set_text(slot->obj, copy ? copy : "");
+    slot->text_len = len;
+    if (slot->kind == GUI_WIDGET_TEXTINPUT) {
+        slot->textinput_cursor = len;
+        slot->textinput_scroll_x = 0;
+    }
+
+    gui_platform_mark_layout_dirty(platform);
+    return 0;
+}
+
+int gui_widget_get_text(gui_platform_t *platform, gui_widget_t widget,
+                        char *buf, size_t buf_size, size_t *out_len)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (buf_size > 0 && !buf) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_LABEL && slot->kind != GUI_WIDGET_TEXTINPUT) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    const char *src = slot->text ? slot->text : "";
+    size_t len = slot->text_len;
+    if (out_len) {
+        *out_len = len;
+    }
+    if (buf && buf_size > 0) {
+        size_t copy_n = len < (buf_size - 1u) ? len : (buf_size - 1u);
+        if (copy_n > 0) {
+            memcpy(buf, src, copy_n);
+        }
+        buf[copy_n] = '\0';
+    }
+    return 0;
+}
+
+int gui_widget_set_icon(gui_platform_t *platform, gui_widget_t widget, gui_icon_id_t icon)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    if ((unsigned int)icon >= (unsigned int)GUI_ICON_COUNT) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_BUTTON) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    slot->icon = icon;
+    gui_platform_mark_full_dirty(platform);
     return 0;
 }
 
@@ -762,12 +814,11 @@ int gui_widget_set_visible(gui_platform_t *platform, gui_widget_t widget, bool v
     }
 
     if (visible) {
-        lv_obj_remove_flag(slot->obj, LV_OBJ_FLAG_HIDDEN);
         slot->flags |= GUI_WIDGET_FLAG_VISIBLE;
     } else {
-        lv_obj_add_flag(slot->obj, LV_OBJ_FLAG_HIDDEN);
         slot->flags &= ~GUI_WIDGET_FLAG_VISIBLE;
     }
+    gui_platform_mark_layout_dirty(platform);
     return 0;
 }
 
@@ -784,12 +835,12 @@ int gui_widget_set_enabled(gui_platform_t *platform, gui_widget_t widget, bool e
     }
 
     if (enabled) {
-        lv_obj_remove_state(slot->obj, LV_STATE_DISABLED);
         slot->flags |= GUI_WIDGET_FLAG_ENABLED;
     } else {
-        lv_obj_add_state(slot->obj, LV_STATE_DISABLED);
         slot->flags &= ~GUI_WIDGET_FLAG_ENABLED;
+        slot->state_flags &= ~(GUI_WIDGET_STATE_PRESSED | GUI_WIDGET_STATE_HOVERED);
     }
+    gui_platform_mark_full_dirty(platform);
     return 0;
 }
 
@@ -811,22 +862,455 @@ int gui_widget_get_bounds(gui_platform_t *platform, gui_widget_t widget, gui_rec
         return -1;
     }
 
-    /* 先让当前布局完成，返回的才是**布局之后**的矩形。 */
-    lv_obj_update_layout(slot->obj);
-    lv_area_t coords;
-    lv_obj_get_coords(slot->obj, &coords);
+    if (platform->needs_layout) {
+        gui_layout_update(platform);
+    }
 
-    out->x = coords.x1;
-    out->y = coords.y1;
-    out->width = coords.x2 - coords.x1 + 1;
-    out->height = coords.y2 - coords.y1 + 1;
-
-    slot->geom_x = out->x;
-    slot->geom_y = out->y;
-    slot->geom_width = out->width;
-    slot->geom_height = out->height;
+    out->x = slot->geom_x;
+    out->y = slot->geom_y;
+    out->width = slot->geom_width;
+    out->height = slot->geom_height;
     return 0;
 }
+
+/* ── SLIDER 公共 API ─────────────────────────────────────────────── */
+
+int gui_slider_set_range(gui_platform_t *platform, gui_widget_t slider,
+                         int32_t min_value, int32_t max_value)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (min_value >= max_value) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, slider.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_SLIDER) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    slot->slider_min = min_value;
+    slot->slider_max = max_value;
+    if (slot->slider_value < min_value) slot->slider_value = min_value;
+    if (slot->slider_value > max_value) slot->slider_value = max_value;
+    gui_platform_mark_full_dirty(platform);
+    return 0;
+}
+
+int gui_slider_set_value(gui_platform_t *platform, gui_widget_t slider, int32_t value)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, slider.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_SLIDER) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    if (value < slot->slider_min) value = slot->slider_min;
+    if (value > slot->slider_max) value = slot->slider_max;
+    slot->slider_value = value;
+    gui_platform_mark_full_dirty(platform);
+    return 0;
+}
+
+int gui_slider_get_value(gui_platform_t *platform, gui_widget_t slider, int32_t *out_value)
+{
+    if (!out_value) {
+        errno = EINVAL;
+        return -1;
+    }
+    *out_value = 0;
+
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, slider.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_SLIDER) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    *out_value = slot->slider_value;
+    return 0;
+}
+
+/* ── TEXTINPUT 公共 API ──────────────────────────────────────────── */
+
+int gui_textinput_set_max_len(gui_platform_t *platform, gui_widget_t input, size_t max_len)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (max_len == 0 || max_len > GUI_TEXTINPUT_MAX_LEN_LIMIT) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, input.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_TEXTINPUT) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    slot->textinput_max_len = max_len;
+    if (slot->text && slot->text_len > max_len) {
+        size_t cut = utf8_clamp_boundary(slot->text, slot->text_len, max_len);
+        slot->text[cut] = '\0';
+        slot->text_len = cut;
+        if (slot->textinput_cursor > cut) {
+            slot->textinput_cursor = cut;
+        }
+        gui_platform_mark_full_dirty(platform);
+    }
+    return 0;
+}
+
+int gui_textinput_set_cursor(gui_platform_t *platform, gui_widget_t input, size_t byte_pos)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, input.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_TEXTINPUT) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    const char *s = slot->text ? slot->text : "";
+    slot->textinput_cursor = utf8_clamp_boundary(s, slot->text_len, byte_pos);
+    gui_platform_mark_full_dirty(platform);
+    return 0;
+}
+
+int gui_textinput_get_cursor(gui_platform_t *platform, gui_widget_t input, size_t *out_pos)
+{
+    if (!out_pos) {
+        errno = EINVAL;
+        return -1;
+    }
+    *out_pos = 0;
+
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, input.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_TEXTINPUT) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    *out_pos = slot->textinput_cursor;
+    return 0;
+}
+
+/* ── 滚动查询与设置 ───────────────────────────────────────────────── */
+
+int gui_widget_get_scroll(gui_platform_t *platform, gui_widget_t widget,
+                          int32_t *out_x, int32_t *out_y)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (platform->needs_layout) {
+        gui_layout_update(platform);
+    }
+    if (out_x) *out_x = slot->scroll_x;
+    if (out_y) *out_y = slot->scroll_y;
+    return 0;
+}
+
+int gui_widget_set_scroll_pos(gui_platform_t *platform, gui_widget_t widget, int32_t x, int32_t y)
+{
+    if (!platform || !platform->registry) {
+        errno = EINVAL;
+        return -1;
+    }
+    gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (slot->kind != GUI_WIDGET_CONTAINER && slot->kind != GUI_WIDGET_BUTTON) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    if (platform->needs_layout) {
+        gui_layout_update(platform);
+    }
+
+    if (slot->scroll_h) {
+        int32_t max_sx = slot->content_w > slot->geom_width
+                             ? (slot->content_w - slot->geom_width)
+                             : 0;
+        if (x < 0) x = 0;
+        if (x > max_sx) x = max_sx;
+        slot->scroll_x = x;
+    } else {
+        slot->scroll_x = 0;
+    }
+
+    if (slot->scroll_v) {
+        int32_t max_sy = slot->content_h > slot->geom_height
+                             ? (slot->content_h - slot->geom_height)
+                             : 0;
+        if (y < 0) y = 0;
+        if (y > max_sy) y = max_sy;
+        slot->scroll_y = y;
+    } else {
+        slot->scroll_y = 0;
+    }
+
+    gui_platform_mark_layout_dirty(platform);
+    return 0;
+}
+
+/* ── 内部交互编辑辅助（input_dispatch.c 调用） ────────────────────── */
+
+bool gui_widget_scroll_by(gui_platform_t *platform, gui_widget_slot_t *slot,
+                          int32_t dx, int32_t dy)
+{
+    if (!platform || !slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
+        return false;
+    }
+    if (platform->needs_layout) {
+        gui_layout_update(platform);
+    }
+
+    int32_t old_x = slot->scroll_x;
+    int32_t old_y = slot->scroll_y;
+
+    if (slot->scroll_h && dx != 0) {
+        int32_t max_sx = slot->content_w > slot->geom_width
+                             ? (slot->content_w - slot->geom_width)
+                             : 0;
+        int32_t nx = slot->scroll_x + dx;
+        if (nx < 0) nx = 0;
+        if (nx > max_sx) nx = max_sx;
+        slot->scroll_x = nx;
+    }
+    if (slot->scroll_v && dy != 0) {
+        int32_t max_sy = slot->content_h > slot->geom_height
+                             ? (slot->content_h - slot->geom_height)
+                             : 0;
+        int32_t ny = slot->scroll_y + dy;
+        if (ny < 0) ny = 0;
+        if (ny > max_sy) ny = max_sy;
+        slot->scroll_y = ny;
+    }
+
+    if (slot->scroll_x != old_x || slot->scroll_y != old_y) {
+        gui_platform_mark_layout_dirty(platform);
+        return true;
+    }
+    return false;
+}
+
+bool gui_slider_handle_key(gui_platform_t *platform, gui_widget_slot_t *slot,
+                           uint16_t physical_key)
+{
+    if (!platform || !slot || slot->kind != GUI_WIDGET_SLIDER) {
+        return false;
+    }
+    int32_t delta = 0;
+    if (physical_key == GUI_PS2_KEY_RIGHT || physical_key == GUI_PS2_KEY_UP) {
+        delta = 1;
+    } else if (physical_key == GUI_PS2_KEY_LEFT || physical_key == GUI_PS2_KEY_DOWN) {
+        delta = -1;
+    } else if (physical_key == GUI_PS2_KEY_HOME) {
+        delta = slot->slider_min - slot->slider_value;
+    } else if (physical_key == GUI_PS2_KEY_END) {
+        delta = slot->slider_max - slot->slider_value;
+    } else {
+        return false;
+    }
+
+    int32_t nv = slot->slider_value + delta;
+    if (nv < slot->slider_min) nv = slot->slider_min;
+    if (nv > slot->slider_max) nv = slot->slider_max;
+    if (nv != slot->slider_value) {
+        slot->slider_value = nv;
+        gui_platform_mark_full_dirty(platform);
+        gui_widget_emit_event(platform, slot, GUI_EVENT_VALUE_CHANGED);
+    }
+    return true;
+}
+
+bool gui_slider_set_from_pointer(gui_platform_t *platform, gui_widget_slot_t *slot,
+                                 int32_t pointer_x)
+{
+    if (!platform || !slot || slot->kind != GUI_WIDGET_SLIDER) {
+        return false;
+    }
+    int32_t knob_r = 8;
+    int32_t track_x = slot->geom_x + knob_r;
+    int32_t track_w = slot->geom_width - 2 * knob_r;
+    if (track_w <= 0) {
+        track_x = slot->geom_x;
+        track_w = slot->geom_width > 0 ? slot->geom_width : 1;
+    }
+
+    int32_t rel = pointer_x - track_x;
+    if (rel < 0) rel = 0;
+    if (rel > track_w) rel = track_w;
+
+    int32_t range = slot->slider_max - slot->slider_min;
+    int32_t nv = slot->slider_min + (int32_t)(((int64_t)rel * (int64_t)range + track_w / 2)
+                                              / (int64_t)track_w);
+    if (nv < slot->slider_min) nv = slot->slider_min;
+    if (nv > slot->slider_max) nv = slot->slider_max;
+
+    if (nv != slot->slider_value) {
+        slot->slider_value = nv;
+        gui_platform_mark_full_dirty(platform);
+        gui_widget_emit_event(platform, slot, GUI_EVENT_VALUE_CHANGED);
+        return true;
+    }
+    return false;
+}
+
+bool gui_textinput_handle_key(gui_platform_t *platform, gui_widget_slot_t *slot,
+                              uint16_t physical_key, uint32_t codepoint)
+{
+    if (!platform || !slot || slot->kind != GUI_WIDGET_TEXTINPUT) {
+        return false;
+    }
+    const char *cur_txt = slot->text ? slot->text : "";
+
+    /* 方向键与 Home/End 移动光标 */
+    if (physical_key == GUI_PS2_KEY_LEFT) {
+        slot->textinput_cursor = utf8_prev_boundary(cur_txt, slot->textinput_cursor);
+        gui_platform_mark_full_dirty(platform);
+        return true;
+    }
+    if (physical_key == GUI_PS2_KEY_RIGHT) {
+        slot->textinput_cursor = utf8_next_boundary(cur_txt, slot->text_len, slot->textinput_cursor);
+        gui_platform_mark_full_dirty(platform);
+        return true;
+    }
+    if (physical_key == GUI_PS2_KEY_HOME) {
+        slot->textinput_cursor = 0;
+        gui_platform_mark_full_dirty(platform);
+        return true;
+    }
+    if (physical_key == GUI_PS2_KEY_END) {
+        slot->textinput_cursor = slot->text_len;
+        gui_platform_mark_full_dirty(platform);
+        return true;
+    }
+
+    /* Enter：单行输入框拒绝插入换行，直接忽略（保持 text 不含 \n） */
+    if (physical_key == GUI_PS2_KEY_ENTER) {
+        return true;
+    }
+
+    /* Backspace：删除光标前一个 UTF-8 字符 */
+    if (physical_key == GUI_PS2_KEY_BACKSPACE) {
+        if (slot->textinput_cursor == 0 || !slot->text) {
+            return true;
+        }
+        size_t prev = utf8_prev_boundary(slot->text, slot->textinput_cursor);
+        size_t del = slot->textinput_cursor - prev;
+        memmove(slot->text + prev, slot->text + slot->textinput_cursor,
+                slot->text_len - slot->textinput_cursor + 1u);
+        slot->text_len -= del;
+        slot->textinput_cursor = prev;
+        gui_platform_mark_full_dirty(platform);
+        gui_widget_emit_event(platform, slot, GUI_EVENT_VALUE_CHANGED);
+        return true;
+    }
+
+    /* Delete：删除光标后一个 UTF-8 字符 */
+    if (physical_key == GUI_PS2_KEY_DELETE) {
+        if (slot->textinput_cursor >= slot->text_len || !slot->text) {
+            return true;
+        }
+        size_t next = utf8_next_boundary(slot->text, slot->text_len, slot->textinput_cursor);
+        size_t del = next - slot->textinput_cursor;
+        memmove(slot->text + slot->textinput_cursor, slot->text + next,
+                slot->text_len - next + 1u);
+        slot->text_len -= del;
+        gui_platform_mark_full_dirty(platform);
+        gui_widget_emit_event(platform, slot, GUI_EVENT_VALUE_CHANGED);
+        return true;
+    }
+
+    /* 可打印字符（单行拒绝 \r / \n 与控制字符） */
+    if (codepoint >= 0x20u && codepoint != 0x7Fu) {
+        char enc[4];
+        size_t clen = utf8_encode(codepoint, enc);
+        if (clen == 0 || slot->text_len + clen > slot->textinput_max_len) {
+            return true;
+        }
+        size_t new_len = slot->text_len + clen;
+        char *nbuf = (char *)gui_platform_pool_alloc(platform, new_len + 1u);
+        if (!nbuf) {
+            return true;
+        }
+        if (slot->textinput_cursor > 0 && slot->text) {
+            memcpy(nbuf, slot->text, slot->textinput_cursor);
+        }
+        memcpy(nbuf + slot->textinput_cursor, enc, clen);
+        if (slot->text && slot->text_len > slot->textinput_cursor) {
+            memcpy(nbuf + slot->textinput_cursor + clen,
+                   slot->text + slot->textinput_cursor,
+                   slot->text_len - slot->textinput_cursor);
+        }
+        nbuf[new_len] = '\0';
+        if (slot->text) {
+            gui_platform_pool_free(platform, slot->text);
+        }
+        slot->text = nbuf;
+        slot->text_len = new_len;
+        slot->textinput_cursor += clen;
+        gui_platform_mark_full_dirty(platform);
+        gui_widget_emit_event(platform, slot, GUI_EVENT_VALUE_CHANGED);
+        return true;
+    }
+
+    return false;
+}
+
+/* ── 宿主测试私有接口 ─────────────────────────────────────────────── */
 
 #ifdef OS01_HOST_TEST
 
@@ -856,12 +1340,9 @@ int gui_widget_test_query_slot(gui_platform_t *platform, gui_widget_t widget, gu
         return 0;
     }
     *out = *slot;
-    /* 后端指针不外泄：查询结果里没有它。 */
-    out->obj = NULL;
     return 0;
 }
 
-/* 一个假的业务回调：只用来证明"陈旧 handler 被清掉"，从不被调用。 */
 static void gui_widget_test_stale_handler(const gui_event_t *event, void *userdata)
 {
     (void)event;
@@ -881,16 +1362,20 @@ int gui_widget_test_plant_slot(gui_platform_t *platform, gui_widget_t widget, ui
         return -1;
     }
 
-    free(slot->text);
-    slot->text = NULL;
+    if (slot->text) {
+        gui_platform_pool_free(platform, slot->text);
+        slot->text = NULL;
+        slot->text_len = 0;
+    }
     if (stale_text) {
         size_t len = strlen(stale_text);
-        slot->text = (char *)malloc(len + 1);
+        slot->text = (char *)gui_platform_pool_alloc(platform, len + 1u);
         if (!slot->text) {
             errno = ENOMEM;
             return -1;
         }
-        memcpy(slot->text, stale_text, len + 1);
+        memcpy(slot->text, stale_text, len + 1u);
+        slot->text_len = len;
     }
     slot->handler = gui_widget_test_stale_handler;
     slot->userdata = (void *)&slot->handler;
@@ -926,153 +1411,95 @@ int gui_widget_test_backend_delete(gui_platform_t *platform, gui_widget_t widget
         return -1;
     }
     gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
-    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE || !slot->obj) {
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
-    /* 后端在注册表背后自行删除：删除回调照常运行，身份立刻失效。
-     * 删除事务深度照样护住：删除回调期间创建的控件必须拿到别的槽。 */
     gui_widget_registry_t *reg = platform->registry;
+    int32_t idx = (int32_t)(slot - reg->slots);
+    widget_mark_subtree(reg, idx);
+    tree_unlink_child(reg, idx);
     reg->delete_depth++;
-    lv_obj_delete(slot->obj);
+    widget_finalize_subtree(platform, idx);
     reg->delete_depth--;
+    gui_platform_mark_layout_dirty(platform);
     return 0;
 }
 
-lv_obj_t *gui_widget_test_get_obj(gui_platform_t *platform, gui_widget_t widget)
-{
-    if (!platform || !platform->registry) {
-        errno = EINVAL;
-        return NULL;
-    }
-    gui_widget_slot_t *slot = registry_find(platform->registry, widget.id);
-    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
-        errno = EINVAL;
-        return NULL;
-    }
-    return slot->obj;
-}
-
-/*
- * 宿主私有：造一个"别的平台 / 别的 display"的控件身份。
- *
- * 生产平台是单例，第二个平台根本建不出来（EBUSY）。归属契约因此用宿主
- * 私有面构造：
- *
- *   mode 0  身份属于**第二个注册表**（外平台）：公共焦点 API 必须在解析层
- *           就拒绝它——本平台的注册表里查不到这个身份。
- *   mode 1  身份在本平台的注册表里，但对象在**第二个 display** 上（外
- *           display）：公共焦点 API 必须在归属层拒绝它。
- *
- * 它不是公共 adopt 入口：只存在于宿主测试构建，不安装、不导出到目标库。
- */
-static lv_display_t *g_foreign_display;
-static gui_widget_registry_t *g_foreign_registry;
-static gui_widget_slot_t *g_foreign_own_slot;
+static gui_widget_registry_t *g_foreign_registry = NULL;
+static gui_widget_slot_t *g_foreign_own_slot = NULL;
 
 static void foreign_release(void)
 {
-    if (g_foreign_own_slot && g_foreign_own_slot->state == GUI_WIDGET_SLOT_LIVE) {
-        lv_obj_t *obj = g_foreign_own_slot->obj;
+    if (g_foreign_own_slot) {
         g_foreign_own_slot->state = GUI_WIDGET_SLOT_FREE;
         g_foreign_own_slot->id = 0;
-        g_foreign_own_slot->obj = NULL;
-        if (obj) {
-            lv_obj_delete(obj);
-        }
+        g_foreign_own_slot->foreign_display = false;
         g_foreign_own_slot = NULL;
     }
     if (g_foreign_registry) {
         free(g_foreign_registry);
         g_foreign_registry = NULL;
     }
-    if (g_foreign_display) {
-        lv_display_delete(g_foreign_display);
-        g_foreign_display = NULL;
-    }
 }
 
 int gui_widget_test_create_foreign(gui_platform_t *platform, int mode, gui_widget_t *out)
 {
-    lv_obj_t *btn;
-    uint64_t id;
-
     if (!platform || !platform->registry || !out) {
         errno = EINVAL;
         return -1;
     }
     out->id = 0;
-
     foreign_release();
 
-    g_foreign_display = lv_display_create(64, 64);
-    if (!g_foreign_display) {
-        errno = ENOMEM;
-        return -1;
-    }
-    btn = lv_button_create(lv_display_get_screen_active(g_foreign_display));
-    if (!btn) {
-        foreign_release();
-        errno = ENOMEM;
-        return -1;
-    }
-
     if (g_widget_last_id == UINT64_MAX) {
-        foreign_release();
         errno = EOVERFLOW;
         return -1;
     }
-    id = g_widget_last_id + 1;
-    g_widget_last_id = id;
+    uint64_t id = ++g_widget_last_id;
 
     if (mode == 0) {
-        /* 第二个注册表：身份属于"别的平台"。 */
-        gui_widget_registry_t *reg2 = calloc(1, sizeof(*reg2));
-        uint32_t i;
-
-        if (!reg2) {
-            foreign_release();
+        g_foreign_registry = (gui_widget_registry_t *)calloc(1, sizeof(gui_widget_registry_t));
+        if (!g_foreign_registry) {
             errno = ENOMEM;
             return -1;
         }
-        for (i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-            reg2->slots[i].index = i;
-        }
-        reg2->count = 1;
-        reg2->slots[0].state = GUI_WIDGET_SLOT_LIVE;
-        reg2->slots[0].id = id;
-        reg2->slots[0].obj = btn;
-        reg2->slots[0].kind = GUI_WIDGET_BUTTON;
-        g_foreign_registry = reg2;
-    } else {
-        /* 本平台的注册表 + 别的 display：归属层必须拒绝。 */
-        int index = registry_reserve(platform->registry);
-        gui_widget_slot_t *slot;
-
-        if (index < 0) {
-            foreign_release();
-            return -1;
-        }
-        slot = &platform->registry->slots[index];
-        slot->id = id;
-        slot->obj = btn;
-        slot->kind = GUI_WIDGET_BUTTON;
-        slot->state = GUI_WIDGET_SLOT_LIVE;
-        slot->flags = GUI_WIDGET_FLAG_VISIBLE | GUI_WIDGET_FLAG_ENABLED |
-                      GUI_WIDGET_FLAG_CLICKABLE;
-        platform->stat_widgets_created++;
-        platform->stat_widgets_live++;
-        g_foreign_own_slot = slot;
+        g_foreign_registry->slots[0].state = GUI_WIDGET_SLOT_LIVE;
+        g_foreign_registry->slots[0].id = id;
+        g_foreign_registry->slots[0].kind = GUI_WIDGET_BUTTON;
+        out->id = id;
+        return 0;
     }
 
-    out->id = id;
-    return 0;
+    if (mode == 1) {
+        int idx = registry_reserve(platform->registry);
+        if (idx < 0) {
+            return -1;
+        }
+        gui_widget_slot_t *slot = &platform->registry->slots[idx];
+        slot->state = GUI_WIDGET_SLOT_LIVE;
+        slot->id = id;
+        slot->kind = GUI_WIDGET_BUTTON;
+        slot->flags = GUI_WIDGET_FLAG_VISIBLE | GUI_WIDGET_FLAG_ENABLED;
+        slot->foreign_display = true;
+        g_foreign_own_slot = slot;
+        out->id = id;
+        return 0;
+    }
+
+    errno = EINVAL;
+    return -1;
 }
 
 void gui_widget_test_free_foreign(gui_platform_t *platform)
 {
     (void)platform;
     foreign_release();
+}
+
+void gui_widget_test_set_delete_cb(gui_widget_test_delete_cb_t cb)
+{
+    g_widget_test_delete_cb = cb;
 }
 
 #endif /* OS01_HOST_TEST */

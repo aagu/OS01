@@ -36,14 +36,8 @@ static const uint32_t gui_cursor_pixels[16 * 24] = {
     0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x30FDFCFFu, 0xEBFDFCFFu, 0xEBFDFCFFu, 0x71FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
 };
 
-const lv_image_dsc_t gui_cursor_icon = {
-    .header = {
-        .magic  = LV_IMAGE_HEADER_MAGIC,
-        .cf     = LV_COLOR_FORMAT_ARGB8888,
-        .w      = 16,
-        .h      = 24,
-        .stride = 16 * 4,
-    },
-    .data_size = sizeof(gui_cursor_pixels),
-    .data      = (const uint8_t *)gui_cursor_pixels,
+const gui_bitmap_argb8888_t gui_cursor_icon = {
+    .width  = 16,
+    .height = 24,
+    .pixels = gui_cursor_pixels,
 };

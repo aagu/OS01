@@ -12,6 +12,7 @@
 #include <gui/gui_widget.h>
 
 #include "gui_native_fixture.h"
+#include "gui_assert.h"
 #include "gui_test_runtime.h"
 
 #include <errno.h>
@@ -37,11 +38,13 @@ bool g_gui_test_tamper_header = false;
 
 TEST_FUNC(test_public_widget_types_compile)
 {
-    /* 种类哨兵是公共契约的一部分：恰好三种，且 COUNT 不得省略。 */
-    assert_eq(3, GUI_WIDGET_KIND_COUNT);
+    /* 种类哨兵是公共契约的一部分：五种控件，且 COUNT 不得省略。 */
+    assert_eq(5, GUI_WIDGET_KIND_COUNT);
     assert_eq(0, GUI_WIDGET_CONTAINER);
     assert_eq(1, GUI_WIDGET_LABEL);
     assert_eq(2, GUI_WIDGET_BUTTON);
+    assert_eq(3, GUI_WIDGET_SLIDER);
+    assert_eq(4, GUI_WIDGET_TEXTINPUT);
 
     /* NONE 是零值构造表达式，不是指针、不是野值。 */
     gui_widget_t none = GUI_WIDGET_NONE;
@@ -780,18 +783,24 @@ static int run_backend_fatal_oom_child(gui_platform_t *platform)
         return 14;
     }
 
-    /* 一段比后端池还大的文字：桥接里的原生分配无法满足，后端按既有契约
-     * 直接终止进程（LV_ASSERT_HANDLER = _exit(1)）。 */
-    size_t huge = free_bytes - 256;
+    /* 一段比原生池还大的文字：公共 API 返回 -1 / ENOMEM 而不崩溃，
+     * 随后通过 GUI_ASSERT_MALLOC 触发既有的致命退出契约（_exit(1)）。 */
+    size_t huge = free_bytes + 4096;
     char *text = (char *)malloc(huge + 1);
     if (!text) {
         return 13;
     }
     memset(text, 'A', huge);
     text[huge] = '\0';
-    (void)gui_widget_set_text(platform, label, text);
+    errno = 0;
+    int rc = gui_widget_set_text(platform, label, text);
+    free(text);
+    if (rc != -1 || errno != ENOMEM) {
+        return 15;
+    }
+    GUI_ASSERT_MALLOC(NULL);
 
-    /* 走到这里说明 OOM 没有按契约终止：失败。 */
+    /* 走到这里说明致命断言没有按契约终止：失败。 */
     return 0;
 }
 

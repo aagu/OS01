@@ -1,7 +1,10 @@
 /* user/test_gui_fault/test_gui_fault.c — Fault injection tool for GUI QEMU suite */
 
 #include <gui/gui.h>
-#include <gui_lvgl_private.h>
+#include <gui_assert.h>
+#include <gui_platform_private.h>
+#include <gui_pool_private.h>
+#include <gfx.h>
 
 #include <errno.h>
 #include <poll.h>
@@ -49,25 +52,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    lv_display_t *disp = gui_platform_get_lv_display(platform);
-    if (!disp) {
-        fprintf(stderr, "[gui-fault] failed to get lv_display\n");
-        gui_platform_destroy(platform);
-        return 1;
-    }
-
-    lv_obj_t *scr = lv_display_get_screen_active(disp);
-    if (!scr) {
-        fprintf(stderr, "[gui-fault] failed to get active screen\n");
-        gui_platform_destroy(platform);
-        return 1;
-    }
-
-    /* Pure solid color UI: Magenta 0xFF00AA (R=255, G=0, B=170) */
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0xFF00AA), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-    /* Initial step to render and present the solid color */
+    /* Initial step to ensure view ownership is acquired */
     uint32_t delay_ms = 0;
     gui_status_t status = gui_platform_step(platform, &delay_ms);
     if (status != GUI_STATUS_OK) {
@@ -76,6 +61,18 @@ int main(int argc, char *argv[])
         gui_platform_destroy(platform);
         return 1;
     }
+
+    /* Pure solid color UI: Magenta 0x00FF00AA (R=255, G=0, B=170) */
+    gfx_handle_t *gfx = gui_platform_gfx_handle(platform);
+    if (!gfx) {
+        fprintf(stderr, "[gui-fault] failed to obtain gfx handle\n");
+        gui_platform_destroy(platform);
+        return 1;
+    }
+    uint32_t w = gui_platform_get_width(platform);
+    uint32_t h = gui_platform_get_height(platform);
+    gfx_fill_rect(gfx, 0, 0, w, h, 0x00FF00AAu);
+    gfx_present(gfx);
 
     const char *mode_str = (mode == FAULT_MODE_HOLD) ? "hold" : "oom";
     printf("[gui-fault] acquired pid=%d mode=%s\n", (int)getpid(), mode_str);
@@ -103,12 +100,12 @@ int main(int argc, char *argv[])
         /* Brief window to allow screendump before triggering OOM */
         poll(NULL, 0, 500); /* 500 ms */
 
-        /* Exhaust memory pool using 4096, 256, 16, 1 byte chunks */
+        /* Exhaust native 1 MiB memory pool using 4096, 256, 16, 1 byte chunks */
         size_t chunk_sizes[] = { 4096, 256, 16, 1 };
         for (int i = 0; i < 4; i++) {
             size_t sz = chunk_sizes[i];
             while (1) {
-                void *ptr = lv_malloc(sz);
+                void *ptr = gui_platform_pool_alloc(platform, sz);
                 if (!ptr) {
                     break;
                 }
@@ -116,16 +113,16 @@ int main(int argc, char *argv[])
         }
 
         /* Verify 1-byte allocation also fails */
-        void *probe = lv_malloc(1);
+        void *probe = gui_platform_pool_alloc(platform, 1);
         if (probe != NULL) {
-            fprintf(stderr, "[gui-fault] 1-byte malloc unexpectedly succeeded\n");
+            fprintf(stderr, "[gui-fault] 1-byte pool alloc unexpectedly succeeded\n");
             return 3;
         }
 
-        /* Trigger real LV_ASSERT_MALLOC in lv_timer_create */
-        lv_timer_create(NULL, 1, NULL);
+        /* Trigger native GUI_ASSERT_MALLOC */
+        GUI_ASSERT_MALLOC(probe);
 
-        /* If lv_timer_create returns unexpectedly, exit 2 so driver detects failure */
+        /* Unreachable; exit 2 if assertion unexpectedly returns */
         return 2;
     }
 

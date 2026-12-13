@@ -358,7 +358,10 @@ TEST_FUNC(test_no_direct_input_device_access)
  * The same rule the build audit applies to the published tree (it accepts
  * the header at usr/include/gui/<name> and rejects it everywhere else). */
 static const char *const g_private_headers[] = {
-    "gui_lvgl_private.h",
+    "gui_assert.h",
+    "gui_pool_private.h",
+    "gui_font_private.h",
+    "gui_render_private.h",
     "gui_input_private.h",
     "gui_platform_private.h",
     "gui_tick.h",
@@ -566,7 +569,7 @@ TEST_FUNC(test_published_ps2_header_is_not_a_private_header)
 
     /* the other private headers stay forbidden in every spelling */
     assert_true(has_private_header("#include <gui/gui_input_private.h>\n"));
-    assert_true(has_private_header("#include <gui_lvgl_private.h>\n"));
+    assert_true(has_private_header("#include <gui_render_private.h>\n"));
 }
 
 /* Counterexamples for the include-token matcher: a substring algorithm

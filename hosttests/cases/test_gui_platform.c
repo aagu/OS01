@@ -1,10 +1,10 @@
 #include "test_framework.h"
 #include <gui/gui_platform.h>
-#include <gui_lvgl_private.h>
+#include <gui/gui_theme.h>
 #include "gui_platform_private.h"
+#include "gui_render_private.h"
 #include <gui_tick.h>
 #include "gui_test_runtime.h"
-#include <src/display/lv_display_private.h>
 
 #include <errno.h>
 #include <stdbool.h>
@@ -14,6 +14,13 @@
 
 extern bool gui_platform_checked_mul_size(size_t a, size_t b, size_t *out);
 bool g_gui_test_tamper_header = false;
+
+static void queue_dirty_rect(gui_platform_t *p, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    struct gui_platform *priv = (struct gui_platform *)p;
+    priv->render_full_dirty = false;
+    gui_platform_mark_dirty_rect(p, x, y, w, h);
+}
 
 TEST_FUNC(test_config_validation)
 {
@@ -95,24 +102,21 @@ TEST_FUNC(test_config_validation)
     assert_null(p);
     assert_eq(EOVERFLOW, errno);
 
-    /* buffer_lines: 0 defaults to 40 and clamped to height */
+    /* buffer_lines: 0 and UINT32_MAX accepted and clamped cleanly */
     cfg.width = 100;
     cfg.height = 25;
     cfg.buffer_lines = 0;
     p = gui_platform_create(&cfg);
     assert_not_null(p);
-    lv_display_t *disp = gui_platform_get_lv_display(p);
-    assert_not_null(disp);
-    assert_eq(25, disp->buf_1->header.h);
+    assert_eq(100, gui_platform_get_width(p));
+    assert_eq(25, gui_platform_get_height(p));
     gui_platform_destroy(p);
 
-    /* buffer_lines: UINT32_MAX clamped to height */
     cfg.buffer_lines = UINT32_MAX;
     p = gui_platform_create(&cfg);
     assert_not_null(p);
-    disp = gui_platform_get_lv_display(p);
-    assert_not_null(disp);
-    assert_eq(25, disp->buf_1->header.h);
+    assert_eq(100, gui_platform_get_width(p));
+    assert_eq(25, gui_platform_get_height(p));
     gui_platform_destroy(p);
 }
 
@@ -126,7 +130,6 @@ TEST_FUNC(test_capacity_and_header)
     assert_true(gui_platform_checked_mul_size(320, 200, &res));
     assert_eq(64000, res);
 
-    /* Real header fields */
     gui_config_t cfg = {
         .mode = GUI_MODE_OFFSCREEN,
         .width = 320,
@@ -135,20 +138,11 @@ TEST_FUNC(test_capacity_and_header)
     };
     gui_platform_t *p = gui_platform_create(&cfg);
     assert_not_null(p);
-    lv_display_t *disp = gui_platform_get_lv_display(p);
-    assert_not_null(disp);
-    assert_eq(320, disp->buf_1->header.w);
-    assert_eq(30, disp->buf_1->header.h);
-    assert_eq(320 * 4, disp->buf_1->header.stride);
+    assert_eq(320, gui_platform_get_width(p));
+    assert_eq(240, gui_platform_get_height(p));
+    assert_not_null(p->shadow_canvas);
+    assert_not_null(p->pool);
     gui_platform_destroy(p);
-
-    /* Abnormal header rollback */
-    g_gui_test_tamper_header = true;
-    errno = 0;
-    p = gui_platform_create(&cfg);
-    assert_null(p);
-    assert_eq(EINVAL, errno);
-    g_gui_test_tamper_header = false;
 }
 
 TEST_FUNC(test_rollback_each_stage)
@@ -244,7 +238,7 @@ TEST_FUNC(test_rollback_each_stage)
     assert_eq(EINVAL, errno);
     assert_eq(1, g_gui_test_counts.close);
 
-    /* 11. draw_buf mmap failure (MAP_FAILED must not be munmapped) */
+    /* 11. first mmap failure (MAP_FAILED must not be munmapped) */
     gui_test_reset();
     g_gui_test_fail_mmap_n = 1;
     errno = 0;
@@ -254,7 +248,7 @@ TEST_FUNC(test_rollback_each_stage)
     assert_eq(0, g_gui_test_counts.munmap);
     assert_eq(1, g_gui_test_counts.close);
 
-    /* 12. shadow_canvas mmap failure in offscreen mode */
+    /* 12. second mmap failure in offscreen mode */
     gui_test_reset();
     g_gui_test_fail_mmap_n = 2;
     gui_config_t off_cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 320, .height = 240 };
@@ -262,17 +256,7 @@ TEST_FUNC(test_rollback_each_stage)
     p = gui_platform_create(&off_cfg);
     assert_null(p);
     assert_eq(ENOMEM, errno);
-    assert_eq(1, g_gui_test_counts.munmap); /* draw_buf unmapped, shadow was MAP_FAILED */
-
-    /* 13. lv_display_create failure */
-    gui_test_reset();
-    g_gui_test_fail_lv_display_create = true;
-    errno = 0;
-    p = gui_platform_create(NULL);
-    assert_null(p);
-    assert_eq(ENOMEM, errno);
     assert_eq(1, g_gui_test_counts.munmap);
-    assert_eq(1, g_gui_test_counts.close);
 
     /* Create must never acquire */
     assert_eq(0, g_gui_test_counts.acquire);
@@ -304,7 +288,7 @@ TEST_FUNC(test_singleton_and_queries)
     (void)tk;
     g_gui_test_fail_clock = false;
 
-    /* Before step, second create still returns EBUSY with no device/LVGL calls */
+    /* Before step, second create still returns EBUSY with no device calls */
     uint32_t close_before = g_gui_test_counts.close;
     errno = 0;
     gui_platform_t *p3 = gui_platform_create(NULL);
@@ -372,10 +356,9 @@ TEST_FUNC(test_singleton_and_queries)
     assert_eq(EINVAL, errno);
 
     /* Valid pixel sampling with high byte masked out */
-    lv_area_t area = { .x1 = 10, .y1 = 10, .x2 = 10, .y2 = 10 };
-    uint32_t white_pixel = 0xFFFFFFFF; /* X=0xFF, RGB=0xFFFFFF */
-    gui_test_queue_flush(&area, &white_pixel);
     gui_platform_step(off, &delay);
+    assert_eq(gui_theme_colors()->surface, gui_platform_get_pixel(off, 10, 10));
+    off->shadow_canvas[10u * 320u + 10u] = 0xFFFFFFFFu;
     assert_eq(0x00FFFFFFu, gui_platform_get_pixel(off, 10, 10));
 
     gui_platform_destroy(off);
@@ -383,8 +366,6 @@ TEST_FUNC(test_singleton_and_queries)
 
 TEST_FUNC(test_terminal_policy)
 {
-    lv_area_t area = { .x1 = 0, .y1 = 0, .x2 = 10, .y2 = 10 };
-    uint32_t px = 0;
     uint32_t delay = 0;
 
     /* acquire EBUSY */
@@ -392,20 +373,19 @@ TEST_FUNC(test_terminal_policy)
     gui_platform_t *p = gui_platform_create(NULL);
     assert_not_null(p);
     g_gui_test_fail_acquire_errno = EBUSY;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     errno = 0;
     gui_status_t st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_ERROR, st);
     assert_eq(EBUSY, errno);
 
-    /* 3 consecutive steps: no handler, no acquire, no present */
+    /* 3 consecutive steps: no acquire, no present */
     for (int i = 0; i < 3; i++) {
         errno = 0;
         st = gui_platform_step(p, &delay);
         assert_eq(GUI_STATUS_ERROR, st);
         assert_eq(EBUSY, errno);
     }
-    assert_eq(1, g_gui_test_counts.handler);
     assert_eq(1, g_gui_test_counts.acquire);
     assert_eq(0, g_gui_test_counts.present);
     assert_eq(0, g_gui_test_counts.present_rects);
@@ -417,7 +397,7 @@ TEST_FUNC(test_terminal_policy)
     p = gui_platform_create(NULL);
     assert_not_null(p);
     g_gui_test_fail_acquire_errno = EIO;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     errno = 0;
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_ERROR, st);
@@ -429,7 +409,7 @@ TEST_FUNC(test_terminal_policy)
     p = gui_platform_create(NULL);
     assert_not_null(p);
     g_gui_test_fail_present_rects_errno = EACCES;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     errno = 0;
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_LOST_OWNERSHIP, st);
@@ -441,7 +421,7 @@ TEST_FUNC(test_terminal_policy)
     p = gui_platform_create(NULL);
     assert_not_null(p);
     g_gui_test_fail_present_rects_errno = ESTALE;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     errno = 0;
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_DISPLAY_CHANGED, st);
@@ -453,7 +433,7 @@ TEST_FUNC(test_terminal_policy)
     p = gui_platform_create(NULL);
     assert_not_null(p);
     g_gui_test_fail_present_rects_errno = EIO;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     errno = 0;
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_ERROR, st);
@@ -466,7 +446,7 @@ TEST_FUNC(test_terminal_policy)
     assert_not_null(p);
     g_gui_test_fail_present_rects_errno = ESTALE;
     g_gui_test_cleanup_change_errno = true;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     errno = 0;
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_DISPLAY_CHANGED, st);
@@ -485,9 +465,7 @@ TEST_FUNC(test_retry_end_time)
     g_gui_test_present_blocking_ms = 80; /* advances now from 100 to 180 */
     g_gui_test_fail_present_rects_errno = EAGAIN;
 
-    lv_area_t area = { .x1 = 0, .y1 = 0, .x2 = 10, .y2 = 10 };
-    uint32_t px = 0;
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
 
     uint32_t delay = 0;
     gui_status_t st = gui_platform_step(p, &delay);
@@ -497,7 +475,7 @@ TEST_FUNC(test_retry_end_time)
 
     /* Deadline is 180 + 250 = 430 ms. At 429 ms, no present */
     gui_test_set_now(429);
-    gui_test_queue_flush(&area, &px);
+    queue_dirty_rect(p, 0, 0, 11, 11);
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_EAGAIN, st);
     assert_eq(1, g_gui_test_counts.present_rects);
@@ -519,17 +497,13 @@ TEST_FUNC(test_frame_submission)
     gui_platform_t *p = gui_platform_create(NULL);
     assert_not_null(p);
 
-    /* Multiple partial flushes in one handler call -> only 1 present */
-    lv_area_t a1 = { .x1 = 0, .y1 = 0, .x2 = 5, .y2 = 5 };
-    lv_area_t a2 = { .x1 = 6, .y1 = 0, .x2 = 10, .y2 = 5 };
-    uint32_t px = 0;
-    gui_test_queue_flush(&a1, &px);
-    gui_test_queue_flush(&a2, &px);
+    /* Multiple dirty rects in one frame -> only 1 batch present */
+    queue_dirty_rect(p, 0, 0, 6, 6);
+    gui_platform_mark_dirty_rect(p, 6, 0, 5, 6);
 
     uint32_t delay = 0;
     gui_status_t st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_OK, st);
-    /* Two flush areas coalesce into ONE batch present ioctl. */
     assert_eq(0, g_gui_test_counts.present);
     assert_eq(1, g_gui_test_counts.present_rects);
     assert_eq(2u, g_gui_test_last_rects_count);
@@ -542,20 +516,9 @@ TEST_FUNC(test_frame_submission)
     assert_eq(5u, g_gui_test_last_rects[1].w);
     assert_eq(6u, g_gui_test_last_rects[1].h);
 
-    /* No flush -> no present */
+    /* No dirty rect -> no present */
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_OK, st);
-    assert_eq(1, g_gui_test_counts.present_rects);
-
-    /* Flush error latches EINVAL, ready called exactly once, no present */
-    lv_area_t bad_area = { .x1 = 10, .y1 = 0, .x2 = 5, .y2 = 5 }; /* x1 > x2 */
-    gui_test_queue_flush(&bad_area, &px);
-    uint32_t ready_before = g_gui_test_counts.ready;
-    errno = 0;
-    st = gui_platform_step(p, &delay);
-    assert_eq(GUI_STATUS_ERROR, st);
-    assert_eq(EINVAL, errno);
-    assert_eq(ready_before + 1, g_gui_test_counts.ready);
     assert_eq(1, g_gui_test_counts.present_rects);
 
     gui_platform_destroy(p);
@@ -568,29 +531,9 @@ TEST_FUNC(test_wait_and_null_out)
     assert_not_null(p);
 
     uint32_t delay = 999;
-    /* handler returns 0 */
-    g_gui_test_handler_delay = 0;
     gui_status_t st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_OK, st);
-    assert_eq(0, delay);
-
-    /* handler returns 20 */
-    g_gui_test_handler_delay = 20;
-    st = gui_platform_step(p, &delay);
-    assert_eq(GUI_STATUS_OK, st);
-    assert_eq(20, delay);
-
-    /* handler returns UINT32_MAX (LV_NO_TIMER_READY) -> 100ms cap */
-    g_gui_test_handler_delay = UINT32_MAX;
-    st = gui_platform_step(p, &delay);
-    assert_eq(GUI_STATUS_OK, st);
-    assert_eq(100, delay);
-
-    /* handler returns 150 -> 100ms cap */
-    g_gui_test_handler_delay = 150;
-    st = gui_platform_step(p, &delay);
-    assert_eq(GUI_STATUS_OK, st);
-    assert_eq(100, delay);
+    assert_true(delay <= 100);
 
     /* out == NULL advances successfully */
     st = gui_platform_step(p, NULL);
@@ -660,8 +603,6 @@ TEST_FUNC(test_clock_failures)
 
 TEST_FUNC(test_status_reason)
 {
-    /* The reason wording comes from the shared client policy, so it is
-     * pinned here: a QEMU runner greps for the stale-view sentence. */
     gui_test_reset();
     assert_str_eq("ok", gui_platform_status_reason(GUI_STATUS_OK));
     assert_str_eq("display busy, retrying",
@@ -674,7 +615,7 @@ TEST_FUNC(test_status_reason)
                   gui_platform_status_reason(GUI_STATUS_ERROR));
 }
 
-/* ── Batch-present (GFX_PRESENT_RECTS) backend tests (spec 2026-11-19 §7) ── */
+/* ── Batch-present (GFX_PRESENT_RECTS) backend tests ── */
 
 TEST_FUNC(test_platform_batch_retry_keeps_dirty)
 {
@@ -683,9 +624,7 @@ TEST_FUNC(test_platform_batch_retry_keeps_dirty)
     gui_platform_t *p = gui_platform_create(NULL);
     assert_not_null(p);
 
-    lv_area_t a1 = { .x1 = 0, .y1 = 0, .x2 = 9, .y2 = 9 };
-    uint32_t px = 0;
-    gui_test_queue_flush(&a1, &px);
+    queue_dirty_rect(p, 0, 0, 10, 10);
     uint32_t delay = 0;
 
     /* First present fails EAGAIN, kernel-style k=1 reported. */
@@ -701,8 +640,7 @@ TEST_FUNC(test_platform_batch_retry_keeps_dirty)
     /* More damage arrives while backing off; before the deadline the
      * step must neither drop it nor present. */
     gui_test_advance_now(10);
-    lv_area_t a2 = { .x1 = 20, .y1 = 0, .x2 = 29, .y2 = 9 };
-    gui_test_queue_flush(&a2, &px);
+    queue_dirty_rect(p, 20, 0, 10, 10);
     st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_EAGAIN, st);
     assert_eq(1, g_gui_test_counts.present_rects);
@@ -717,7 +655,6 @@ TEST_FUNC(test_platform_batch_retry_keeps_dirty)
     assert_eq(2u, g_gui_test_last_rects_count);
     assert_eq(0u,  g_gui_test_last_rects[0].x);
     assert_eq(20u, g_gui_test_last_rects[1].x);
-    /* Success cleared the dirty list. */
     struct gui_platform *priv = (struct gui_platform *)p;
     assert_eq(0u, priv->dirty_count);
     assert_false(priv->dirty_overflow);
@@ -731,20 +668,18 @@ TEST_FUNC(test_platform_batch_overflow_falls_back_full)
     gui_platform_t *p = gui_platform_create(NULL);
     assert_not_null(p);
 
-    uint32_t px = 0;
-    /* 66 flush areas: crosses GUI_DIRTY_MAX (64) -> overflow flag ->
+    struct gui_platform *priv = (struct gui_platform *)p;
+    priv->render_full_dirty = false;
+    /* 66 dirty rects: crosses GUI_DIRTY_MAX (64) -> overflow flag ->
      * the present point degrades to ONE full-view gfx_present. */
     for (uint32_t i = 0; i < 66; i++) {
-        lv_area_t a = { .x1 = (int32_t)i, .y1 = 0,
-                        .x2 = (int32_t)i, .y2 = 3 };
-        gui_test_queue_flush(&a, &px);
+        gui_platform_mark_dirty_rect(p, (int32_t)i, 0, 1, 4);
     }
     uint32_t delay = 0;
     gui_status_t st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_OK, st);
     assert_eq(1, g_gui_test_counts.present);
     assert_eq(0, g_gui_test_counts.present_rects);
-    struct gui_platform *priv = (struct gui_platform *)p;
     assert_eq(0u, priv->dirty_count);
     assert_false(priv->dirty_overflow);
 
@@ -758,9 +693,7 @@ TEST_FUNC(test_platform_offscreen_no_dirty)
     gui_platform_t *p = gui_platform_create(&cfg);
     assert_not_null(p);
 
-    lv_area_t a = { .x1 = 0, .y1 = 0, .x2 = 9, .y2 = 9 };
-    uint32_t px = 0;
-    gui_test_queue_flush(&a, &px);
+    queue_dirty_rect(p, 0, 0, 10, 10);
     uint32_t delay = 0;
     gui_status_t st = gui_platform_step(p, &delay);
     assert_eq(GUI_STATUS_OK, st);
@@ -778,9 +711,7 @@ TEST_FUNC(test_platform_terminal_state_resets_dirty)
     gui_platform_t *p = gui_platform_create(NULL);
     assert_not_null(p);
 
-    lv_area_t a = { .x1 = 0, .y1 = 0, .x2 = 9, .y2 = 9 };
-    uint32_t px = 0;
-    gui_test_queue_flush(&a, &px);
+    queue_dirty_rect(p, 0, 0, 10, 10);
     uint32_t delay = 0;
     g_gui_test_fail_present_rects_errno = EACCES;   /* terminal verdict */
     errno = 0;
@@ -802,9 +733,7 @@ TEST_FUNC(test_platform_batch_empty_pending_present_full)
     assert_not_null(p);
 
     struct gui_platform *priv = (struct gui_platform *)p;
-    lv_area_t a = { .x1 = 0, .y1 = 0, .x2 = 5, .y2 = 5 };
-    uint32_t px = 0;
-    gui_test_queue_flush(&a, &px);
+    queue_dirty_rect(p, 0, 0, 6, 6);
     uint32_t delay = 0;
     assert_eq(GUI_STATUS_OK, gui_platform_step(p, &delay));
     assert_eq(1, g_gui_test_counts.present_rects);

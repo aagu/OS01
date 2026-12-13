@@ -33,36 +33,19 @@ $(TEST_BLD)/test_desktop_state.elf: $(TEST_BLD)/test_desktop_state.o $(TEST_BLD)
 
 # ── GUI platform host tests ─────────────────────────────────────
 GUI_HOST_DIR := $(TEST_BLD)/gui
-GUI_LVGL_DIR := $(GUI_HOST_DIR)/lvgl
 GUI_DETERMINISTIC_DIR := $(GUI_HOST_DIR)/deterministic
 GUI_INTEGRATION_DIR := $(GUI_HOST_DIR)/integration
-
-include $(TESTS_DIR)/thirdpart/lvgl.manifest
-
-# Sorted with a fixed collation: `find` returns entries in directory order,
-# which differs between filesystems, and a locale-aware sort would order the
-# list differently on another build machine.  LC_ALL=C pins the collation to
-# byte order, so the archive members are the same on every build machine.
-include $(TESTS_DIR)/libgui/lvgl_sources.mk
-GUI_LVGL_SOURCES := $(call lvgl_find_c_sources,$(TESTS_DIR)/$(LVGL_SOURCE)/src)
-GUI_LVGL_OBJS := $(patsubst $(TESTS_DIR)/$(LVGL_SOURCE)/src/%.c,$(GUI_LVGL_DIR)/obj/%.o,$(GUI_LVGL_SOURCES))
-GUI_LVGL_ARCHIVE := $(GUI_LVGL_DIR)/liblvgl-host.a
-
-# GUI-3: the Material theme unit (token table + LVGL theme).  Every host
-# test that links the REAL libgui platform must also link these two
-# translation units, because gui_platform_create() applies the theme and
-# gui_platform_destroy() releases it.
+# GUI-4: native libgui core units (pool, A8 fonts, .gfont loader, software renderer, icons).
 GUI_THEME_OBJS := $(GUI_INTEGRATION_DIR)/theme.o $(GUI_INTEGRATION_DIR)/theme_apply.o
 
-$(GUI_HOST_DIR)/lvgl-version.stamp: $(TESTS_DIR)/thirdpart/lvgl.manifest
-	@test -e "$(TESTS_DIR)/$(LVGL_SOURCE)/.git" || { echo "ERROR: $(LVGL_SOURCE) not a git submodule (.git missing)"; exit 1; }
-	@test -f "$(TESTS_DIR)/$(LVGL_SOURCE)/lvgl.h" || { echo "ERROR: $(LVGL_SOURCE) missing lvgl.h"; exit 1; }
-	@head=$$(git -C "$(TESTS_DIR)/$(LVGL_SOURCE)" rev-parse --verify HEAD 2>/dev/null) || { echo "ERROR: failed to get git commit for $(LVGL_SOURCE)"; exit 1; }; \
-	if [ "$$head" != "$(LVGL_REVISION)" ]; then \
-	  echo "ERROR: $(LVGL_SOURCE) revision $$head does not match manifest $(LVGL_REVISION)"; exit 1; \
-	fi
-	@mkdir -p $(dir $@)
-	@touch $@
+GUI_NATIVE_CORE_DIR := $(GUI_HOST_DIR)/native_core
+GUI_NATIVE_CORE_OBJS := \
+    $(GUI_NATIVE_CORE_DIR)/native_pool.o \
+    $(GUI_NATIVE_CORE_DIR)/font.o \
+    $(GUI_NATIVE_CORE_DIR)/font_builtin.o \
+    $(GUI_NATIVE_CORE_DIR)/icon_builtin.o \
+    $(GUI_NATIVE_CORE_DIR)/render_prim.o \
+    $(GUI_NATIVE_CORE_DIR)/render.o
 
 $(GUI_HOST_DIR)/include/uapi/gfx.h: $(TESTS_DIR)/kernel/include/uapi/gfx.h
 	@mkdir -p $(dir $@)
@@ -79,39 +62,9 @@ $(GUI_HOST_DIR)/include/uapi/mouse.h: $(TESTS_DIR)/kernel/include/uapi/mouse.h
 GUI_HOST_UAPI_HEADERS := $(GUI_HOST_DIR)/include/uapi/gfx.h $(GUI_HOST_DIR)/include/uapi/fb.h \
                         $(GUI_HOST_DIR)/include/uapi/mouse.h
 
-GUI_HOST_LVGL_CFLAGS := -O2 -g $(filter-out -O0,$(HOST_CFLAGS)) \
-    -I$(TESTS_DIR)/thirdpart \
-    -I$(TESTS_DIR)/thirdpart/lvgl \
-    -I$(TESTS_DIR)/config \
-    -DLV_CONF_INCLUDE_SIMPLE
-
-$(GUI_LVGL_OBJS): | $(GUI_HOST_DIR)/lvgl-version.stamp
-
-$(GUI_LVGL_DIR)/obj/%.o: $(TESTS_DIR)/$(LVGL_SOURCE)/src/%.c
+$(GUI_NATIVE_CORE_DIR)/%.o: $(TESTS_DIR)/libgui/src/%.c $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_LVGL_CFLAGS) -MMD -MP -c $< -o $@
-
-# The archive member list is part of the build contract (the same
-# mechanism as the LIBC_OBJLIST_STAMP pattern): `ar rcs` only ADDS and
-# replaces members, it never removes one, so a source list that shrank
-# would leave the removed member behind in the host LVGL archive.  The stamp
-# is a NORMAL prerequisite — an order-only prereq would not trigger the
-# rebuild when only the stamp changes — and the recipe passes
-# $(GUI_LVGL_OBJS) EXPLICITLY, because with `$^` the stamp text itself would
-# be archived.
-.PHONY: GUI_LVGL_OBJLIST_FORCE
-GUI_LVGL_OBJLIST_FORCE:
-
-GUI_LVGL_OBJLIST_STAMP := $(GUI_LVGL_DIR)/.lvgl_objlist.stamp
-$(GUI_LVGL_OBJLIST_STAMP): GUI_LVGL_OBJLIST_FORCE
-	@mkdir -p $(dir $@)
-	@printf '%s\n' $(GUI_LVGL_OBJS) > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
-
-$(GUI_LVGL_ARCHIVE): $(GUI_LVGL_OBJS) $(GUI_LVGL_OBJLIST_STAMP)
-	@mkdir -p $(dir $@)
-	@rm -f $@
-	ar rcs $@ $(GUI_LVGL_OBJS)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
 GUI_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(GUI_HOST_DIR)/include \
@@ -119,12 +72,9 @@ GUI_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/libgui/internal \
     -I$(TESTS_DIR)/libgfx \
     -I$(TESTS_DIR)/user/common \
-    -I$(TESTS_DIR)/thirdpart \
-    -I$(TESTS_DIR)/thirdpart/lvgl \
     -I$(TESTS_DIR)/config \
     -iquote $(TEST_INC) \
     -iquote $(TEST_MOCK) \
-    -DLV_CONF_INCLUDE_SIMPLE \
     -DOS01_BUILD_PROFILE=\"$(PROFILE)\"
 
 $(GUI_DETERMINISTIC_DIR)/platform.o: $(TESTS_DIR)/libgui/src/platform.c $(GUI_HOST_UAPI_HEADERS)
@@ -146,7 +96,7 @@ $(GUI_DETERMINISTIC_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_clien
 # input keeps the GUI-1 behaviour exactly.
 GUI_INPUT_UNIT_DIR := $(GUI_HOST_DIR)/input_unit
 GUI_INPUT_UNIT_OBJS := $(GUI_INPUT_UNIT_DIR)/input.o \
-                       $(GUI_INPUT_UNIT_DIR)/input_lvgl.o \
+                       $(GUI_INPUT_UNIT_DIR)/input_dispatch.o \
                        $(GUI_INPUT_UNIT_DIR)/input_focus.o \
                        $(GUI_INPUT_UNIT_DIR)/input_ps2.o \
                        $(GUI_INPUT_UNIT_DIR)/cursor_icon.o
@@ -211,10 +161,7 @@ GUI_PLATFORM_WRAPS := \
     -Wl,--wrap=gfx_sprite_blit \
     -Wl,--wrap=gfx_bind_input \
     -Wl,--wrap=gfx_unbind_input \
-    -Wl,--wrap=gfx_get_display_state \
-    -Wl,--wrap=lv_timer_handler \
-    -Wl,--wrap=lv_display_flush_ready \
-    -Wl,--wrap=lv_display_create
+    -Wl,--wrap=gfx_get_display_state
 
 $(TEST_BLD)/test_gui_platform.elf: \
 		$(GUI_DETERMINISTIC_DIR)/test_gui_platform.o \
@@ -225,7 +172,7 @@ $(TEST_BLD)/test_gui_platform.elf: \
 		$(GUI_DETERMINISTIC_DIR)/tick.o \
 		$(GUI_DETERMINISTIC_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -285,7 +232,7 @@ $(TEST_BLD)/test_gui_lvgl_integration.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -358,7 +305,7 @@ $(TEST_BLD)/test_gui_theme_apply.elf: \
 		$(GUI_INTEGRATION_DIR)/theme.o \
 		$(GUI_INTEGRATION_DIR)/theme_apply.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -411,7 +358,7 @@ $(TEST_BLD)/test_desktop_shell.elf: \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_THEME_OBJS) \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -451,7 +398,6 @@ $(GUI_WIDGET_DIR)/gui_native_fixture.o: $(TEST_MOCK)/gui_native_fixture.c \
 		$(TESTS_DIR)/libgui/internal/gui_widget_private.h \
 		$(TESTS_DIR)/libgui/internal/gui_platform_private.h \
 		$(TESTS_DIR)/libgui/internal/gui_input_private.h \
-		$(TESTS_DIR)/libgui/internal/gui_lvgl_private.h \
 		$(TESTS_DIR)/libgui/include/gui/gui_layout.h \
 		$(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
@@ -480,7 +426,7 @@ $(TEST_BLD)/test_gui_widget_layout.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -510,7 +456,7 @@ $(TEST_BLD)/test_gui_widget_appearance.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -538,7 +484,7 @@ $(TEST_BLD)/test_gui_widget_event.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -566,7 +512,7 @@ $(TEST_BLD)/test_gui_focus.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -587,7 +533,7 @@ $(TEST_BLD)/test_gui_widget.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -891,14 +837,10 @@ GUI_INPUT_WRAPS_COMMON := \
     -Wl,--wrap=gfx_bind_input \
     -Wl,--wrap=gfx_unbind_input \
     -Wl,--wrap=gfx_get_display_state \
-    -Wl,--wrap=lv_display_flush_ready \
-    -Wl,--wrap=lv_display_create \
-    -Wl,--wrap=lv_indev_read \
-    -Wl,--wrap=gui_input_lvgl_create
+    
 
 # input-platform 额外把 lv_timer_handler 换成只计数的桩（不渲染）。
-GUI_INPUT_PLATFORM_WRAPS := $(GUI_INPUT_WRAPS_COMMON) \
-    -Wl,--wrap=lv_timer_handler
+GUI_INPUT_PLATFORM_WRAPS := $(GUI_INPUT_WRAPS_COMMON)
 
 $(TEST_BLD)/test_gui_input_platform.elf: \
 		$(GUI_INPUT_DIR)/test_gui_input_platform.o \
@@ -909,7 +851,7 @@ $(TEST_BLD)/test_gui_input_platform.elf: \
 		$(GUI_INPUT_DIR)/tick.o \
 		$(GUI_INPUT_UNIT_OBJS) \
 		$(GUI_INPUT_DIR)/gfx_client_policy.o \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INPUT_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm
 
@@ -972,8 +914,7 @@ $(TEST_BLD)/test_gui_input_lvgl.elf: \
 		$(GUI_INPUT_LVGL_DIR)/tick.o \
 		$(GUI_INPUT_LVGL_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_LVGL_ARCHIVE)
+		$(GUI_NATIVE_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INPUT_LVGL_WRAPS) -o $@ $^ -lpthread -lm
 
-HOST_EXTRA_DEPFILES += $(GUI_LVGL_OBJS:.o=.d)

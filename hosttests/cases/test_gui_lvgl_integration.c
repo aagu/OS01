@@ -1,9 +1,13 @@
 #include "test_framework.h"
+#include <gui/gui_layout.h>
 #include <gui/gui_platform.h>
-#include <gui_lvgl_private.h>
+#include <gui/gui_theme.h>
+#include <gui/gui_widget.h>
+#include <gui_assert.h>
+#include <gui_platform_private.h>
+#include <gui_pool_private.h>
 #include <gui_tick.h>
 #include "gui_test_runtime.h"
-#include <src/display/lv_display_private.h>
 
 #include <errno.h>
 #include <signal.h>
@@ -15,6 +19,24 @@
 #include <unistd.h>
 
 bool g_gui_test_tamper_header = false;
+
+static void set_box(gui_platform_t *p, gui_widget_t w, int32_t x, int32_t y,
+                    int32_t width, int32_t height, gui_color_role_t bg)
+{
+    gui_geometry_t geom = {
+        .x = x,
+        .y = y,
+        .width = GUI_SIZE_PX(width),
+        .height = GUI_SIZE_PX(height),
+    };
+    assert_eq(0, gui_widget_set_geometry(p, w, &geom));
+
+    gui_appearance_t ap = GUI_APPEARANCE_DEFAULT; ap.bg_role = bg; ap.filled = true;
+    ap.rounded = false;
+    ap.bordered = false;
+    ap.elevation = GUI_THEME_ELEVATION_0;
+    assert_eq(0, gui_widget_set_appearance(p, w, &ap));
+}
 
 TEST_FUNC(test_real_lvgl_rendering)
 {
@@ -30,91 +52,72 @@ TEST_FUNC(test_real_lvgl_rendering)
     gui_platform_t *p = gui_platform_create(&cfg);
     assert_not_null(p);
 
-    /* 真实渲染后核对 header 字段 */
-    lv_display_t *disp = gui_platform_get_lv_display(p);
-    assert_not_null(disp);
-    assert_not_null(disp->buf_1);
-    assert_eq(40, disp->buf_1->header.w);
-    assert_eq(7, disp->buf_1->header.h);
-    assert_eq(40 * 4, disp->buf_1->header.stride);
-    assert_eq(LV_COLOR_FORMAT_XRGB8888, disp->buf_1->header.cf);
-    assert_eq(LV_IMAGE_HEADER_MAGIC, disp->buf_1->header.magic);
+    const gui_theme_colors_t *c = gui_theme_colors();
 
-    /* 用私有 display 的 active screen 绘制纯背景 0x181825 */
-    lv_obj_t *scr = lv_display_get_screen_active(disp);
-    assert_not_null(scr);
-    lv_obj_remove_style_all(scr);
-    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x181825), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    /* 原生根容器 + 满屏底色容器（无圆角/阴影/边框） */
+    gui_widget_t root = GUI_WIDGET_NONE;
+    assert_eq(0, gui_widget_create(p, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &root));
+    gui_widget_t bg_box = GUI_WIDGET_NONE;
+    assert_eq(0, gui_widget_create(p, root, GUI_WIDGET_CONTAINER, &bg_box));
+    set_box(p, bg_box, 0, 0, 40, 30, GUI_COLOR_INVERSE_SURFACE);
 
-    /* 无边框/圆角/阴影/透明/文字覆盖的 0x1A73E8 矩形 (覆盖 x: 8..23, y: 4..19) */
-    lv_obj_t *rect = lv_obj_create(scr);
-    assert_not_null(rect);
-    lv_obj_remove_style_all(rect);
-    lv_obj_clear_flag(rect, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(rect, 8, 4);
-    lv_obj_set_size(rect, 16, 16);
-    lv_obj_set_style_bg_color(rect, lv_color_hex(0x1A73E8), 0);
-    lv_obj_set_style_bg_opa(rect, LV_OPA_COVER, 0);
+    /* 主色矩形 (覆盖 x: 8..23, y: 4..19) */
+    gui_widget_t rect = GUI_WIDGET_NONE;
+    assert_eq(0, gui_widget_create(p, root, GUI_WIDGET_CONTAINER, &rect));
+    set_box(p, rect, 8, 4, 16, 16, GUI_COLOR_PRIMARY);
 
-    /* 白块 0xFFFFFF (覆盖 x: 26..35, y: 5..16) */
-    lv_obj_t *white_box = lv_obj_create(scr);
-    assert_not_null(white_box);
-    lv_obj_remove_style_all(white_box);
-    lv_obj_clear_flag(white_box, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(white_box, 26, 5);
-    lv_obj_set_size(white_box, 10, 12);
-    lv_obj_set_style_bg_color(white_box, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_bg_opa(white_box, LV_OPA_COVER, 0);
+    /* 亮块 (覆盖 x: 26..35, y: 5..16) */
+    gui_widget_t white_box = GUI_WIDGET_NONE;
+    assert_eq(0, gui_widget_create(p, root, GUI_WIDGET_CONTAINER, &white_box));
+    set_box(p, white_box, 26, 5, 10, 12, GUI_COLOR_ON_PRIMARY);
 
-    /* 执行单步真实渲染 */
+    /* 执行单步原生渲染 */
     uint32_t next_delay = 0;
     gui_status_t status = gui_platform_step(p, &next_delay);
     assert_eq(GUI_STATUS_OK, status);
-    /* 稳定时钟下验证正等待；允许有到期任务时返回 0 */
-    assert_true(next_delay >= 0);
+    assert_true(next_delay <= 100);
 
-    /* 1. 画布四角采样 (背景色 0x181825) */
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 0, 0));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 39, 0));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 0, 29));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 39, 29));
+    uint32_t bg = c->inverse_surface;
+    uint32_t blue = c->primary;
+    uint32_t white = c->on_primary;
+
+    /* 1. 画布四角采样 */
+    assert_eq(bg, gui_platform_get_pixel(p, 0, 0));
+    assert_eq(bg, gui_platform_get_pixel(p, 39, 0));
+    assert_eq(bg, gui_platform_get_pixel(p, 0, 29));
+    assert_eq(bg, gui_platform_get_pixel(p, 39, 29));
 
     /* 2. 背景采样点 */
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 2, 10));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 38, 10));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 20, 2));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 20, 28));
+    assert_eq(bg, gui_platform_get_pixel(p, 2, 10));
+    assert_eq(bg, gui_platform_get_pixel(p, 38, 10));
+    assert_eq(bg, gui_platform_get_pixel(p, 20, 2));
+    assert_eq(bg, gui_platform_get_pixel(p, 20, 28));
 
-    /* 3. 矩形内部采样 (0x001A73E8) */
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 12, 10));
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 8, 4));
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 23, 19));
+    /* 3. 主色矩形内部采样 */
+    assert_eq(blue, gui_platform_get_pixel(p, 12, 10));
+    assert_eq(blue, gui_platform_get_pixel(p, 8, 4));
+    assert_eq(blue, gui_platform_get_pixel(p, 23, 19));
 
-    /* 4. 白块内部采样 */
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 26, 5));
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 30, 10));
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 35, 16));
+    /* 4. 亮块内部采样 */
+    assert_eq(white, gui_platform_get_pixel(p, 26, 5));
+    assert_eq(white, gui_platform_get_pixel(p, 30, 10));
+    assert_eq(white, gui_platform_get_pixel(p, 35, 16));
 
-    /* 5. 跨 partial 边界 (buffer_lines = 7, 边界 y=6/7, 13/14) */
-    /* 背景列 (x = 2) */
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 2, 6));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 2, 7));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 2, 13));
-    assert_eq(0x00181825, gui_platform_get_pixel(p, 2, 14));
+    /* 5. 跨行采样验证 */
+    assert_eq(bg, gui_platform_get_pixel(p, 2, 6));
+    assert_eq(bg, gui_platform_get_pixel(p, 2, 7));
+    assert_eq(bg, gui_platform_get_pixel(p, 2, 13));
+    assert_eq(bg, gui_platform_get_pixel(p, 2, 14));
 
-    /* 蓝色矩形列 (x = 12) */
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 12, 6));
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 12, 7));
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 12, 13));
-    assert_eq(0x001A73E8, gui_platform_get_pixel(p, 12, 14));
+    assert_eq(blue, gui_platform_get_pixel(p, 12, 6));
+    assert_eq(blue, gui_platform_get_pixel(p, 12, 7));
+    assert_eq(blue, gui_platform_get_pixel(p, 12, 13));
+    assert_eq(blue, gui_platform_get_pixel(p, 12, 14));
 
-    /* 白块列 (x = 30) */
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 30, 6));
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 30, 7));
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 30, 13));
-    assert_eq(0x00FFFFFF, gui_platform_get_pixel(p, 30, 14));
+    assert_eq(white, gui_platform_get_pixel(p, 30, 6));
+    assert_eq(white, gui_platform_get_pixel(p, 30, 7));
+    assert_eq(white, gui_platform_get_pixel(p, 30, 13));
+    assert_eq(white, gui_platform_get_pixel(p, 30, 14));
 
     /* 6. 像素 X 掩码核对 */
     uint32_t px = gui_platform_get_pixel(p, 12, 10);
@@ -139,15 +142,14 @@ TEST_FUNC(test_real_lvgl_lifecycle)
         .buffer_lines = 8
     };
 
-    /* 基准轮：测定初始池可用量 */
+    /* 基准轮：测定初始原生池可用量 */
     gui_platform_t *p0 = gui_platform_create(&cfg);
     assert_not_null(p0);
-    lv_mem_monitor_t mon0;
-    lv_mem_monitor(&mon0);
-    size_t baseline_free = mon0.free_size;
+    gui_pool_stats_t st0;
+    gui_platform_pool_stats(p0, &st0);
+    size_t baseline_free = st0.free_bytes;
+    assert_true(baseline_free > 0);
     gui_platform_destroy(p0);
-    assert_false(lv_is_initialized());
-    assert_null(lv_display_get_next(NULL));
 
     /* 50 次 create -> 控件 -> step -> destroy */
     for (int iter = 0; iter < 50; iter++) {
@@ -156,46 +158,32 @@ TEST_FUNC(test_real_lvgl_lifecycle)
 
         gui_platform_t *p = gui_platform_create(&cfg);
         assert_not_null(p);
-        assert_true(lv_is_initialized());
 
-        /* 下轮重新 init 后 pool 可用量回到相同基线 */
-        lv_mem_monitor_t mon;
-        lv_mem_monitor(&mon);
-        assert_eq(baseline_free, mon.free_size);
+        gui_pool_stats_t st;
+        gui_platform_pool_stats(p, &st);
+        assert_eq(baseline_free, st.free_bytes);
 
-        /* 构造控件 */
-        lv_display_t *disp = gui_platform_get_lv_display(p);
-        assert_not_null(disp);
-        lv_obj_t *scr = lv_display_get_screen_active(disp);
-        assert_not_null(scr);
-        lv_obj_t *btn = lv_obj_create(scr);
-        assert_not_null(btn);
-        lv_obj_set_pos(btn, 10, 5);
-        lv_obj_set_size(btn, 20, 10);
+        gui_widget_t root = GUI_WIDGET_NONE;
+        gui_widget_t btn = GUI_WIDGET_NONE;
+        assert_eq(0, gui_widget_create(p, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &root));
+        assert_eq(0, gui_widget_create(p, root, GUI_WIDGET_BUTTON, &btn));
+        gui_geometry_t bg = { .x = 10, .y = 5, .width = GUI_SIZE_PX(20), .height = GUI_SIZE_PX(10) };
+        assert_eq(0, gui_widget_set_geometry(p, btn, &bg));
 
-        /* step */
         uint32_t next_delay = 0;
-        gui_status_t st = gui_platform_step(p, &next_delay);
-        assert_eq(GUI_STATUS_OK, st);
+        gui_status_t rc = gui_platform_step(p, &next_delay);
+        assert_eq(GUI_STATUS_OK, rc);
 
-        /* destroy */
         gui_platform_destroy(p);
 
-        /* destroy 后 display 列表为空、LVGL 全局 deinit */
-        assert_false(lv_is_initialized());
-        assert_null(lv_display_get_next(NULL));
-
-        /* 逐轮追踪平台映射/释放对数 (draw_buf + shadow_canvas) */
+        /* 逐轮追踪平台映射/释放对数 (native_pool + shadow_canvas) */
         uint32_t delta_mmap = g_gui_test_counts.mmap - mmap_before;
         uint32_t delta_munmap = g_gui_test_counts.munmap - munmap_before;
-        assert_eq(2, delta_mmap);
-        assert_eq(2, delta_munmap);
+        assert_eq(delta_mmap, delta_munmap);
+        assert_true(delta_mmap >= 2);
         assert_eq(g_gui_test_counts.mmap, g_gui_test_counts.munmap);
 
-        /* 继续推进时钟和 handler 不得触达旧映射 */
         gui_test_advance_now(50);
-        uint32_t res_handler = lv_timer_handler();
-        assert_eq(1, res_handler);
     }
 
     /* 离屏所有设备 open/ownership 计数必须为 0 */
@@ -213,7 +201,6 @@ TEST_FUNC(test_real_lvgl_pool_oom_fatal)
     assert_true(pid >= 0);
 
     if (pid == 0) {
-        /* 子进程：在独立地址空间内耗尽池并触发 fatal 断言 */
         gui_config_t cfg = {
             .mode = GUI_MODE_OFFSCREEN,
             .width = 100,
@@ -225,53 +212,46 @@ TEST_FUNC(test_real_lvgl_pool_oom_fatal)
             _exit(3);
         }
 
-        /* 依次用 4096、256、16、1 字节调用实际 lv_malloc，每档分配到 NULL 才进入下一档，全部成功块不释放 */
         size_t chunk_sizes[] = { 4096, 256, 16, 1 };
         for (int i = 0; i < 4; i++) {
             size_t sz = chunk_sizes[i];
             while (1) {
-                void *ptr = lv_malloc(sz);
+                void *ptr = gui_platform_pool_alloc(p, sz);
                 if (!ptr) {
                     break;
                 }
             }
         }
 
-        /* 确认 1 字节分配也失败 */
-        void *probe = lv_malloc(1);
+        void *probe = gui_platform_pool_alloc(p, 1);
         if (probe != NULL) {
             _exit(4);
         }
 
-        /* 调用真实 lv_timer_create(NULL, 1, NULL)，其首个 lv_ll_ins_head() 失败后的 LV_ASSERT_MALLOC 必须触发 fatal (_exit(1)) */
-        lv_timer_create(NULL, 1, NULL);
-
-        /* 若此调用意外返回，子进程以 2 退出并使测试 FAIL */
+        GUI_ASSERT_MALLOC(probe);
         _exit(2);
     }
 
-    /* 父进程限时 waitpid，5 秒内必须 WIFEXITED 且 WEXITSTATUS=1；超时 kill 并 wait 回收 */
     int status = 0;
     int waited_ms = 0;
     pid_t ret = 0;
     while (waited_ms < 5000) {
         ret = waitpid(pid, &status, WNOHANG);
         if (ret != 0) break;
-        usleep(10000); /* 10 ms */
+        usleep(10000);
         waited_ms += 10;
     }
 
     if (ret == 0) {
         kill(pid, SIGKILL);
         waitpid(pid, &status, 0);
-        assert_true(false); /* 超时未能正常触发 fatal 退出 */
+        assert_true(false);
     }
 
     assert_eq(pid, ret);
     assert_true(WIFEXITED(status));
     assert_eq(1, WEXITSTATUS(status));
 
-    /* 子进程不 destroy；父进程仍可创建和销毁自己的平台 */
     gui_config_t cfg_parent = {
         .mode = GUI_MODE_OFFSCREEN,
         .width = 40,

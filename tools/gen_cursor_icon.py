@@ -233,7 +233,7 @@ def compose(fill_cov: Coverage, outline_cov: Coverage) -> List[int]:
             alpha = int(round(min(1.0, cf + co) * 255))
             rgb = FILL_RGB if cf >= co else OUTLINE_RGB
             # 打包成 0xAARRGGBB：alpha 占最高字节，RGB 占低 24 位。
-            # LVGL 的 ARGB8888 就是这个布局（内存字节序 B,G,R,A），
+            # 原生 ARGB8888 光标格式就是这个布局（内存字节序 B,G,R,A），
             # 生成物头注释里的 "uint32 值即 0xAARRGGBB" 也是这个约定。
             pixels.append((alpha << 24) | rgb)
     return pixels
@@ -280,16 +280,10 @@ def render_c_source(pixels: List[int]) -> str:
         lines.append("    " + " ".join("0x%08Xu," % value for value in row))
     lines.append("};")
     lines.append("")
-    lines.append("const lv_image_dsc_t gui_cursor_icon = {")
-    lines.append("    .header = {")
-    lines.append("        .magic  = LV_IMAGE_HEADER_MAGIC,")
-    lines.append("        .cf     = LV_COLOR_FORMAT_ARGB8888,")
-    lines.append("        .w      = %d," % ICON_W)
-    lines.append("        .h      = %d," % ICON_H)
-    lines.append("        .stride = %d * 4," % ICON_W)
-    lines.append("    },")
-    lines.append("    .data_size = sizeof(gui_cursor_pixels),")
-    lines.append("    .data      = (const uint8_t *)gui_cursor_pixels,")
+    lines.append("const gui_bitmap_argb8888_t gui_cursor_icon = {")
+    lines.append("    .width  = %d," % ICON_W)
+    lines.append("    .height = %d," % ICON_H)
+    lines.append("    .pixels = gui_cursor_pixels,")
     lines.append("};")
     lines.append("")
     return "\n".join(lines)

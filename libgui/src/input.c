@@ -377,7 +377,7 @@ gui_input_t *gui_input_create(gui_platform_t *platform, const gui_input_config_t
     keyboard_fd = -1;
     mouse_fd = -1;
 
-    if (gui_input_lvgl_create(input) != 0) {
+    if (gui_input_dispatch_create(input) != 0) {
         saved = errno ? errno : ENOMEM;
         goto rollback;
     }
@@ -451,7 +451,7 @@ rollback:
             gfx_release(input->gfx);
             input->acquired_here = false;
         }
-        gui_input_lvgl_destroy(input);
+        gui_input_dispatch_destroy(input);
         if (input->mouse_fd >= 0) {
             close(input->mouse_fd);
             input->mouse_fd = -1;
@@ -523,7 +523,7 @@ void gui_input_destroy(gui_input_t *input)
     gui_input_stop(input, input->latched_errno);
 
     /* 删除 indev / group（destroy 不释放平台仍拥有的 gfx）。 */
-    gui_input_lvgl_destroy(input);
+    gui_input_dispatch_destroy(input);
 
     if (input->platform) {
         gui_platform_detach_input(input->platform, input);
@@ -708,7 +708,7 @@ static bool deliver_key_event(gui_input_t *input, const gui_key_event_t *ev,
         const uint16_t ctrl_alt = (uint16_t)(GUI_MOD_LCTRL | GUI_MOD_RCTRL |
                                              GUI_MOD_LALT | GUI_MOD_RALT);
         if ((now & ctrl_alt) && !(prev & ctrl_alt)) {
-            gui_input_lvgl_cancel(input);
+            gui_input_dispatch_cancel(input);
         }
         input->delivered_modifiers = now;
 
@@ -719,7 +719,7 @@ static bool deliver_key_event(gui_input_t *input, const gui_key_event_t *ev,
              *
              * 软件重复**不在这里**武装：只有真正到达 LVGL 的按键才允许重复。
              */
-            gui_input_lvgl_key_down(input, ev);
+            gui_input_dispatch_key_down(input, ev);
         }
 
         *consumed = false;
@@ -732,29 +732,29 @@ static bool deliver_key_event(gui_input_t *input, const gui_key_event_t *ev,
 
     /* Application callbacks can hide/disable the focus or its ancestors.
      * Synchronize before the current edge reaches LVGL, especially an UP. */
-    if (!gui_input_lvgl_pump(input)) {
+    if (!gui_input_dispatch_pump(input)) {
         return false;
     }
 
     if (!*consumed) {
-        int delivered = gui_input_lvgl_deliver(input, ev);
+        int delivered = gui_input_dispatch_deliver(input, ev);
         if (ev->action == GUI_KEY_DOWN) {
             /*
              * 只有**真正进入 LVGL** 的按键才武装软件重复：应用消费掉的
              * 按键从未进入 LVGL，不得为它产生 REPEAT（应用会执行一个自己
              * 并没有交给控件的动作）。
              */
-            gui_input_lvgl_repeat_after_down(input, ev, delivered != 0, now_ms);
+            gui_input_dispatch_repeat_after_down(input, ev, delivered != 0, now_ms);
         }
     } else if (ev->action == GUI_KEY_DOWN) {
         /* 被消费的按下从未进入 LVGL：不得为它产生 REPEAT。 */
-        gui_input_lvgl_repeat_after_down(input, ev, false, now_ms);
+        gui_input_dispatch_repeat_after_down(input, ev, false, now_ms);
     } else if (ev->action == GUI_KEY_UP) {
         /*
          * 被消费的释放仍然必须释放 LVGL 侧的活动键，否则 LVGL 会一直认为
          * 那个键处于按下状态。
          */
-        gui_input_lvgl_force_release(input, ev->physical_key);
+        gui_input_dispatch_force_release(input, ev->physical_key);
     }
     return true;
 }
@@ -773,12 +773,12 @@ static bool deliver_key(gui_input_t *input, gui_input_item_t *item)
 
 static void deliver_pointer(gui_input_t *input, const gui_input_item_t *item)
 {
-    gui_input_lvgl_pointer(input, &item->raw);
+    gui_input_dispatch_pointer(input, &item->raw);
 
     if (input->pointer_handler) {
         gui_pointer_event_t ev;
-        ev.x = input->lvgl.cursor_x;
-        ev.y = input->lvgl.cursor_y;
+        ev.x = input->dispatch.cursor_x;
+        ev.y = input->dispatch.cursor_y;
         ev.buttons = item->raw.buttons;
         ev.changed_buttons = item->changed_buttons;
         ev.wheel = item->raw.wheel;
@@ -847,7 +847,7 @@ gui_status_t gui_input_advance(gui_input_t *input, uint64_t now_ms, uint32_t *de
             /* Validate before the next key, including changes from callbacks.
              * Keep the FIFO head until cancellation and delivery finish; its
              * preparation flags prevent replaying native application callbacks. */
-            if (!gui_input_lvgl_pump(input) || !deliver_key(input, next)) {
+            if (!gui_input_dispatch_pump(input) || !deliver_key(input, next)) {
                 break;
             }
         } else {
@@ -863,7 +863,7 @@ gui_status_t gui_input_advance(gui_input_t *input, uint64_t now_ms, uint32_t *de
      * 适配层维护：焦点检查与待处理的取消协议（重新就绪）。
      * 取消尚未完成时不投递新键。
      */
-    bool keypad_ready = gui_input_lvgl_pump(input);
+    bool keypad_ready = gui_input_dispatch_pump(input);
 
     /*
      * 软件重复：首次 400 ms、之后 40 ms。

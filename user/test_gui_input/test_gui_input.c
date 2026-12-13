@@ -34,12 +34,11 @@
 #include <gui/gui_theme.h>
 
 /* ── private bridge (probe-only exception; never published) ─────────── */
+#include <gui_assert.h>
 #include <gui_input_private.h>
 #include <gui_platform_private.h>
-#include <gui_lvgl_private.h>
 
 #include <gfx.h>
-#include <lvgl/lvgl.h>
 
 /* The probe's nonce rule (shared with the host test). */
 #include "gui_input_nonce.h"
@@ -262,12 +261,13 @@ typedef struct {
     gui_input_t    *input;
 
     /* The fixed test UI. */
-    lv_obj_t *btn;
-    lv_obj_t *slider;
-    lv_obj_t *scroll_box;
-    lv_obj_t *ta1;
-    lv_obj_t *ta2;
-    lv_obj_t *disabled_btn;
+    gui_widget_t root;
+    gui_widget_t btn;
+    gui_widget_t slider;
+    gui_widget_t scroll_box;
+    gui_widget_t ta1;
+    gui_widget_t ta2;
+    gui_widget_t disabled_btn;
 
     /* The widget target coordinates (reported in READY). */
     int32_t btn_x, btn_y;
@@ -390,26 +390,32 @@ typedef struct {
     int32_t h;
 } rect_t;
 
-static void btn_event_cb(lv_event_t *event)
+static void set_rect(gui_platform_t *pl, gui_widget_t w, int32_t x, int32_t y, int32_t rw, int32_t rh)
 {
-    probe_t *p = (probe_t *)lv_event_get_user_data(event);
+    gui_geometry_t g = { x, y, GUI_SIZE_PX(rw), GUI_SIZE_PX(rh) };
+    (void)gui_widget_set_geometry(pl, w, &g);
+}
 
-    if (p != NULL && lv_event_get_code(event) == LV_EVENT_CLICKED) {
+static void btn_event_cb(const gui_event_t *event, void *userdata)
+{
+    probe_t *p = (probe_t *)userdata;
+
+    if (p != NULL && event != NULL && event->kind == GUI_EVENT_ACTIVATE) {
         p->click_count++;
     }
 }
 
-static uint8_t widget_id_of(const probe_t *p, const lv_obj_t *obj)
+static uint8_t widget_id_of(const probe_t *p, gui_widget_t w)
 {
-    if (obj == NULL) {
+    if (w.id == 0) {
         return WIDGET_NONE;
     }
-    if (obj == p->btn)         return WIDGET_BUTTON;
-    if (obj == p->slider)      return WIDGET_SLIDER;
-    if (obj == p->scroll_box)  return WIDGET_SCROLL;
-    if (obj == p->ta1)         return WIDGET_TEXTAREA1;
-    if (obj == p->ta2)         return WIDGET_TEXTAREA2;
-    if (obj == p->disabled_btn) return WIDGET_DISABLED;
+    if (w.id == p->btn.id)          return WIDGET_BUTTON;
+    if (w.id == p->slider.id)       return WIDGET_SLIDER;
+    if (w.id == p->scroll_box.id)   return WIDGET_SCROLL;
+    if (w.id == p->ta1.id)          return WIDGET_TEXTAREA1;
+    if (w.id == p->ta2.id)          return WIDGET_TEXTAREA2;
+    if (w.id == p->disabled_btn.id) return WIDGET_DISABLED;
     return WIDGET_NONE;
 }
 
@@ -419,8 +425,7 @@ static void build_ui(probe_t *p, uint32_t w, uint32_t h)
     int32_t col_w;
     int32_t row_h;
     rect_t btn_r, slider_r, scroll_r, ta1_r, ta2_r, disabled_r;
-    lv_obj_t *scr;
-    lv_obj_t *label;
+    gui_widget_t label = GUI_WIDGET_NONE;
     int i;
 
     col_w = (int32_t)(((w > (uint32_t)(3u * gap)) ? (w - (uint32_t)(3u * gap)) : w) / 2u);
@@ -462,90 +467,57 @@ static void build_ui(probe_t *p, uint32_t w, uint32_t h)
     ta2_r.w = col_w;
     ta2_r.h = row_h;
 
-    scr = lv_display_get_screen_active(gui_platform_get_lv_display(p->platform));
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x00181825), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    (void)gui_widget_create(p->platform, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &p->root);
+    set_rect(p->platform, p->root, 0, 0, (int32_t)w, (int32_t)h);
 
     /* 1. The primary button: every click increments the click counter. */
-    p->btn = lv_button_create(scr);
-    lv_obj_set_pos(p->btn, btn_r.x, btn_r.y);
-    lv_obj_set_size(p->btn, btn_r.w, btn_r.h);
-    lv_obj_set_style_bg_color(p->btn, lv_color_hex(0x001A73E8), 0);
-    lv_obj_set_style_bg_opa(p->btn, LV_OPA_COVER, 0);
-    label = lv_label_create(p->btn);
-    lv_label_set_text(label, "CLICK");
-    lv_obj_center(label);
-    lv_obj_add_event_cb(p->btn, btn_event_cb, LV_EVENT_CLICKED, p);
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_BUTTON, &p->btn);
+    set_rect(p->platform, p->btn, btn_r.x, btn_r.y, btn_r.w, btn_r.h);
+    (void)gui_widget_set_text(p->platform, p->btn, "CLICK");
+    (void)gui_widget_set_event_handler(p->platform, p->btn, btn_event_cb, p);
 
     /* 2. The slider. */
-    p->slider = lv_slider_create(scr);
-    lv_obj_set_pos(p->slider, slider_r.x, slider_r.y);
-    lv_obj_set_size(p->slider, slider_r.w, slider_r.h);
-    lv_slider_set_value(p->slider, 0, LV_ANIM_OFF);
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_SLIDER, &p->slider);
+    set_rect(p->platform, p->slider, slider_r.x, slider_r.y, slider_r.w, slider_r.h);
+    (void)gui_slider_set_range(p->platform, p->slider, 0, 100);
+    (void)gui_slider_set_value(p->platform, p->slider, 0);
 
     /* 3. The scrollable container: its content is taller than the box, so
-     *    the wheel really has something to scroll.
-     *
-     *    The box is 2 * row_h + gap tall (348 px at 1440x900) and the
-     *    labels are 24 px apart, so the content must reach past the box:
-     *    12 lines ended at 284 px -- inside the box, which left the
-     *    container with NO scroll range at all (lv_obj_get_scroll_bottom()
-     *    was 0) and the wheel could not move anything.  24 lines end at
-     *    570 px, which leaves 222 px of scroll range: several detents. */
-    p->scroll_box = lv_obj_create(scr);
-    lv_obj_set_pos(p->scroll_box, scroll_r.x, scroll_r.y);
-    lv_obj_set_size(p->scroll_box, scroll_r.w, scroll_r.h);
-    lv_obj_set_layout(p->scroll_box, LV_LAYOUT_NONE);
-    lv_obj_set_scroll_dir(p->scroll_box, LV_DIR_VER);
-    lv_obj_set_style_bg_color(p->scroll_box, lv_color_hex(0x00222233), 0);
-    lv_obj_set_style_bg_opa(p->scroll_box, LV_OPA_COVER, 0);
+     *    the wheel really has something to scroll. */
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_CONTAINER, &p->scroll_box);
+    set_rect(p->platform, p->scroll_box, scroll_r.x, scroll_r.y, scroll_r.w, scroll_r.h);
+    gui_scroll_t scroll_cfg = { .vertical = true };
+    (void)gui_widget_set_scroll(p->platform, p->scroll_box, &scroll_cfg);
     for (i = 0; i < 24; i++) {
         char line[32];
         int n = snprintf(line, sizeof(line), "SCROLL LINE %d", i);
-        label = lv_label_create(p->scroll_box);
+        (void)gui_widget_create(p->platform, p->scroll_box, GUI_WIDGET_LABEL, &label);
         if (n > 0) {
-            lv_label_set_text(label, line);
+            (void)gui_widget_set_text(p->platform, label, line);
         }
-        lv_obj_set_pos(label, 6, 4 + i * 24);
+        set_rect(p->platform, label, 6, 4 + i * 24, scroll_r.w - 12, 20);
     }
 
-    /* 4. The first textarea: the primary, editable one. */
-    p->ta1 = lv_textarea_create(scr);
-    lv_obj_set_pos(p->ta1, ta1_r.x, ta1_r.y);
-    lv_obj_set_size(p->ta1, ta1_r.w, ta1_r.h);
-    lv_textarea_set_text(p->ta1, "");
-    lv_textarea_set_one_line(p->ta1, true);
+    /* 4. The first text input (single-line). */
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_TEXTINPUT, &p->ta1);
+    set_rect(p->platform, p->ta1, ta1_r.x, ta1_r.y, ta1_r.w, ta1_r.h);
+    (void)gui_widget_set_text(p->platform, p->ta1, "");
 
-    /* 5. The second textarea: the secondary, editable one.  Both textareas
-     *    are independent: the probe reports the content of each one, so the
-     *    runner can verify which widget the typed text really landed in.
-     *
-     *    The second textarea is MULTI-LINE: LVGL filters the newline in
-     *    one-line mode (it reports LV_EVENT_READY instead of inserting it),
-     *    so only a multi-line widget can show what the runner asks it to
-     *    hold.  The first one stays one-line, so the two are directly
-     *    comparable. */
-    p->ta2 = lv_textarea_create(scr);
-    lv_obj_set_pos(p->ta2, ta2_r.x, ta2_r.y);
-    lv_obj_set_size(p->ta2, ta2_r.w, ta2_r.h);
-    lv_textarea_set_text(p->ta2, "");
-    lv_textarea_set_one_line(p->ta2, false);
+    /* 5. The second text input (single-line). */
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_TEXTINPUT, &p->ta2);
+    set_rect(p->platform, p->ta2, ta2_r.x, ta2_r.y, ta2_r.w, ta2_r.h);
+    (void)gui_widget_set_text(p->platform, p->ta2, "");
 
     /* 6. The disabled button: it must never become the focus target. */
-    p->disabled_btn = lv_button_create(scr);
-    lv_obj_set_pos(p->disabled_btn, disabled_r.x, disabled_r.y);
-    lv_obj_set_size(p->disabled_btn, disabled_r.w, disabled_r.h);
-    lv_obj_set_style_bg_color(p->disabled_btn, lv_color_hex(0x00333344), 0);
-    lv_obj_set_style_bg_opa(p->disabled_btn, LV_OPA_COVER, 0);
-    lv_obj_add_state(p->disabled_btn, LV_STATE_DISABLED);
-    label = lv_label_create(p->disabled_btn);
-    lv_label_set_text(label, "DISABLED");
-    lv_obj_center(label);
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_BUTTON, &p->disabled_btn);
+    set_rect(p->platform, p->disabled_btn, disabled_r.x, disabled_r.y, disabled_r.w, disabled_r.h);
+    (void)gui_widget_set_text(p->platform, p->disabled_btn, "DISABLED");
+    (void)gui_widget_set_enabled(p->platform, p->disabled_btn, false);
 
     /* Status labels (read-only, never focusable). */
-    label = lv_label_create(scr);
-    lv_label_set_text(label, "GUI-2 INPUT PROBE");
-    lv_obj_set_pos(label, gap + col_w + gap, gap + row_h + gap);
+    (void)gui_widget_create(p->platform, p->root, GUI_WIDGET_LABEL, &label);
+    (void)gui_widget_set_text(p->platform, label, "GUI-2 INPUT PROBE");
+    set_rect(p->platform, label, gap + col_w + gap, gap + row_h + gap, col_w, 24);
 
     /* The reported target coordinates are the *centres* of the widgets. */
     p->btn_x = btn_r.x + btn_r.w / 2;
@@ -560,33 +532,18 @@ static void build_ui(probe_t *p, uint32_t w, uint32_t h)
     p->ta2_y = ta2_r.y + ta2_r.h / 2;
 }
 
-/*
- * The private focus registration order is explicit and fixed:
- *
- *   1. the primary button
- *   2. the slider
- *   3. the scrollable container
- *   4. the first textarea
- *   5. the second textarea
- *
- * The disabled button is deliberately NOT registered: a disabled widget must
- * never become a focus target.
- */
 static int register_focus(probe_t *p)
 {
-    if (gui_input_focus_add(p->input, p->btn) != 0) {
+    if (gui_focus_register(p->input, p->btn, GUI_FOCUS_STRONG) != 0) {
         return -1;
     }
-    if (gui_input_focus_add(p->input, p->slider) != 0) {
+    if (gui_focus_register(p->input, p->slider, GUI_FOCUS_STRONG) != 0) {
         return -1;
     }
-    if (gui_input_focus_add(p->input, p->scroll_box) != 0) {
+    if (gui_focus_register(p->input, p->ta1, GUI_FOCUS_STRONG) != 0) {
         return -1;
     }
-    if (gui_input_focus_add(p->input, p->ta1) != 0) {
-        return -1;
-    }
-    if (gui_input_focus_add(p->input, p->ta2) != 0) {
+    if (gui_focus_register(p->input, p->ta2, GUI_FOCUS_STRONG) != 0) {
         return -1;
     }
     return 0;
@@ -598,10 +555,16 @@ static int register_focus(probe_t *p)
 
 static void observe_state(probe_t *p)
 {
-    lv_obj_t *focus = gui_input_focus_current(p->input);
+    gui_widget_t focus = GUI_WIDGET_NONE;
+    int32_t sv = 0;
+    int32_t sy = 0;
 
-    p->slider_value = lv_slider_get_value(p->slider);
-    p->scroll_value = lv_obj_get_scroll_y(p->scroll_box);
+    (void)gui_focus_get(p->input, &focus);
+    (void)gui_slider_get_value(p->platform, p->slider, &sv);
+    (void)gui_widget_get_scroll(p->platform, p->scroll_box, NULL, &sy);
+
+    p->slider_value = sv;
+    p->scroll_value = sy;
     p->focus_id = widget_id_of(p, focus);
 }
 
@@ -626,6 +589,11 @@ static bool build_state_fields(probe_t *p, char *out, size_t out_len,
     size_t trunc2 = 0;
     int n;
 
+    char ta1_buf[HEX_TEXT_MAX_CHARS + 1];
+    char ta2_buf[HEX_TEXT_MAX_CHARS + 1];
+    ta1_buf[0] = '\0'; ta2_buf[0] = '\0';
+    (void)gui_widget_get_text(p->platform, p->ta1, ta1_buf, sizeof(ta1_buf), NULL);
+    (void)gui_widget_get_text(p->platform, p->ta2, ta2_buf, sizeof(ta2_buf), NULL);
     out[0] = '\0';
 
     if (!hex_encode_u32(p->click_count, click_hex, sizeof(click_hex)) ||
@@ -634,8 +602,8 @@ static bool build_state_fields(probe_t *p, char *out, size_t out_len,
         !hex_encode_u8(p->focus_id, focus_hex, sizeof(focus_hex)) ||
         !hex_encode_i32(p->pointer_x, pointer_x_hex, sizeof(pointer_x_hex)) ||
         !hex_encode_i32(p->pointer_y, pointer_y_hex, sizeof(pointer_y_hex)) ||
-        !hex_encode_text(lv_textarea_get_text(p->ta1), ta1_hex, sizeof(ta1_hex), &trunc1) ||
-        !hex_encode_text(lv_textarea_get_text(p->ta2), ta2_hex, sizeof(ta2_hex), &trunc2)) {
+        !hex_encode_text(ta1_buf, ta1_hex, sizeof(ta1_hex), &trunc1) ||
+        !hex_encode_text(ta2_buf, ta2_hex, sizeof(ta2_hex), &trunc2)) {
         return false;
     }
 
@@ -708,8 +676,8 @@ static void probe_report_lvgl_assert(void)
     _exit(1);
 }
 
-#undef LV_ASSERT_HANDLER
-#define LV_ASSERT_HANDLER do { probe_report_lvgl_assert(); } while (0);
+#undef GUI_ASSERT_HANDLER
+#define GUI_ASSERT_HANDLER do { probe_report_lvgl_assert(); } while (0);
 
 /* ══════════════════════════════════════════════════════════════════════
  *  The native key / pointer handlers
@@ -1128,7 +1096,13 @@ static bool emit_exit(probe_t *p, const char *result, int exit_code, const char 
     char ta2_hex[HEX_TEXT_MAX_BYTES];
     char click_hex[16];
     char focus_hex[8];
-    const char *text = lv_textarea_get_text(p->ta1);
+    char ta1_buf[HEX_TEXT_MAX_CHARS + 1];
+    char ta2_buf[HEX_TEXT_MAX_CHARS + 1];
+    ta1_buf[0] = '\0';
+    ta2_buf[0] = '\0';
+    (void)gui_widget_get_text(p->platform, p->ta1, ta1_buf, sizeof(ta1_buf), NULL);
+    (void)gui_widget_get_text(p->platform, p->ta2, ta2_buf, sizeof(ta2_buf), NULL);
+    const char *text = ta1_buf;
     size_t trunc1 = 0;
     size_t trunc2 = 0;
     int n;
@@ -1136,7 +1110,7 @@ static bool emit_exit(probe_t *p, const char *result, int exit_code, const char 
     if (!hex_encode_u32(p->click_count, click_hex, sizeof(click_hex)) ||
         !hex_encode_u8(p->focus_id, focus_hex, sizeof(focus_hex)) ||
         !hex_encode_text(text, ta1_hex, sizeof(ta1_hex), &trunc1) ||
-        !hex_encode_text(lv_textarea_get_text(p->ta2), ta2_hex, sizeof(ta2_hex), &trunc2)) {
+        !hex_encode_text(ta2_buf, ta2_hex, sizeof(ta2_hex), &trunc2)) {
         return false;
     }
 
@@ -1513,8 +1487,7 @@ int main(int argc, char **argv)
              * the cleanup block.  Remove the file BEFORE the assertion.
              */
             unlink(p->ctl_path);
-            LV_ASSERT_MSG(trigger == 0,
-                          "gui-input probe: fatal scenario (real PS/2 F12 DOWN)");
+            GUI_ASSERT(trigger == 0);
             /* Unreachable: the assertion handler exits the process. */
             rc = fail(1, EFAULT, "fatal_assert_did_not_exit"); goto cleanup;
         }

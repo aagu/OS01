@@ -1,18 +1,19 @@
 /*
- * gui_native_fixture.c — 宿主私有的原生控件 fixture（GUI-2b）
+ * gui_native_fixture.c — 宿主私有的原生控件 fixture（GUI-4 原生版）
  *
  * fixture 只做三件事：建平台、（可选）建合成输入、把宿主注入桥接起来。
- * 它**不**模拟任何被测行为：平台、输入、解码器与后端对象都是真的。
+ * 它**不**模拟任何被测行为：平台、输入、解码器与原生控件树都是真的。
  */
 
 #include "gui_native_fixture.h"
 
 #include "gui_test_runtime.h"
+#include <gui/gui_theme.h>
+#include <gui_font_private.h>
 #include <gui_input_private.h>
-#include <gui_lvgl_private.h>
 #include <gui_platform_private.h>
+#include <gui_pool_private.h>
 #include <gui_widget_private.h>
-#include <lvgl/lvgl.h>
 
 #include <errno.h>
 #include <stdlib.h>
@@ -28,13 +29,6 @@ _Static_assert(GUI_NATIVE_SLOT_LIVE == GUI_WIDGET_SLOT_LIVE, "slot state drift")
 _Static_assert(GUI_NATIVE_SLOT_DESTROYING == GUI_WIDGET_SLOT_DESTROYING, "slot state drift");
 _Static_assert(GUI_NATIVE_CAPACITY == GUI_WIDGET_REGISTRY_CAPACITY, "capacity drift");
 
-/*
- * 诊断(raw)对象的清单：诊断登记没有公共身份，宿主测试靠下标访问它们。
- */
-#define GUI_NATIVE_RAW_MAX 8
-static lv_obj_t *g_raw_objects[GUI_NATIVE_RAW_MAX];
-static unsigned g_raw_count;
-
 int gui_native_fixture_create(gui_native_fixture_t *fx, bool with_input)
 {
     if (!fx) {
@@ -46,10 +40,7 @@ int gui_native_fixture_create(gui_native_fixture_t *fx, bool with_input)
 
     /* 先复位宿主 mock：假时钟、计数与故障注入都回到基线。 */
     gui_test_reset();
-
-    /* 诊断(raw)对象的清单也回到基线。 */
-    memset(g_raw_objects, 0, sizeof(g_raw_objects));
-    g_raw_count = 0;
+    gui_widget_test_set_delete_cb(NULL);
 
     gui_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -89,6 +80,7 @@ void gui_native_fixture_destroy(gui_native_fixture_t *fx)
     if (!fx) {
         return;
     }
+    gui_widget_test_set_delete_cb(NULL);
     if (fx->input) {
         gui_input_destroy(fx->input);
         fx->input = NULL;
@@ -210,14 +202,13 @@ uint64_t gui_native_fixture_get_identity_last_id(void)
 
 int gui_native_fixture_pool_free(gui_platform_t *platform, size_t *out_free_bytes)
 {
-    (void)platform;
-    if (!out_free_bytes) {
+    if (!platform || !platform->pool || !out_free_bytes) {
         errno = EINVAL;
         return -1;
     }
-    lv_mem_monitor_t monitor;
-    lv_mem_monitor(&monitor);
-    *out_free_bytes = monitor.free_size;
+    gui_pool_stats_t stats;
+    gui_pool_get_stats(platform->pool, &stats);
+    *out_free_bytes = stats.free_bytes;
     return 0;
 }
 
@@ -233,44 +224,25 @@ int gui_native_fixture_set_focus_visual(gui_native_fixture_t *fx, gui_widget_t w
         return -1;
     }
 
-    lv_obj_t *obj = gui_widget_test_get_obj(fx->platform, widget);
-    if (!obj) {
+    gui_widget_slot_t *slot = gui_widget_slot_find(fx->platform, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
 
-    /* 只改后端的焦点视觉状态位：输入登记与公共焦点 API 都不在这里。 */
     if (focused) {
-        lv_obj_add_state(obj, LV_STATE_FOCUSED);
+        slot->state_flags |= GUI_WIDGET_STATE_FOCUSED;
     } else {
-        lv_obj_remove_state(obj, LV_STATE_FOCUSED);
+        slot->state_flags &= ~GUI_WIDGET_STATE_FOCUSED;
     }
-    lv_obj_invalidate(obj);
+    fx->platform->render_full_dirty = true;
     return 0;
 }
 
 int gui_native_fixture_set_focus_key_visual(gui_native_fixture_t *fx, gui_widget_t widget,
                                             bool focused)
 {
-    if (!fx || !fx->platform) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    lv_obj_t *obj = gui_widget_test_get_obj(fx->platform, widget);
-    if (!obj) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    /* 键盘焦点状态位：与 FOCUSED 同样只改后端状态，不碰输入登记。 */
-    if (focused) {
-        lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
-    } else {
-        lv_obj_remove_state(obj, LV_STATE_FOCUS_KEY);
-    }
-    lv_obj_invalidate(obj);
-    return 0;
+    return gui_native_fixture_set_focus_visual(fx, widget, focused);
 }
 
 int gui_native_fixture_query_focus_receiver(gui_native_fixture_t *fx, gui_widget_t *out)
@@ -285,20 +257,7 @@ int gui_native_fixture_query_focus_receiver(gui_native_fixture_t *fx, gui_widget
         return 0;
     }
 
-    lv_obj_t *focused = lv_group_get_focused(fx->input->lvgl.group);
-    if (!focused) {
-        return 0;
-    }
-
-    /* 真实接收者背后是哪一个身份：遍历本平台的注册表。 */
-    gui_widget_registry_t *reg = fx->platform->registry;
-    for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-        gui_widget_slot_t *slot = &reg->slots[i];
-        if (slot->state == GUI_WIDGET_SLOT_LIVE && slot->obj == focused) {
-            out->id = slot->id;
-            break;
-        }
-    }
+    out->id = fx->input->focus.focus_id;
     return 0;
 }
 
@@ -308,7 +267,7 @@ int gui_native_fixture_query_has_focus_receiver(gui_native_fixture_t *fx)
         errno = EINVAL;
         return -1;
     }
-    return lv_group_get_focused(fx->input->lvgl.group) != NULL ? 1 : 0;
+    return fx->input->focus.focus_id != 0 ? 1 : 0;
 }
 
 int gui_native_fixture_create_foreign_widget(gui_platform_t *platform, bool own_registry,
@@ -331,12 +290,12 @@ int gui_native_fixture_query_click_focusable(gui_platform_t *platform, gui_widge
     }
     *out_click_focusable = false;
 
-    lv_obj_t *obj = gui_widget_test_get_obj(platform, widget);
-    if (!obj) {
+    gui_widget_slot_t *slot = gui_widget_slot_find(platform, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
-    *out_click_focusable = lv_obj_has_flag(obj, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    *out_click_focusable = slot->click_focusable;
     return 0;
 }
 
@@ -359,7 +318,7 @@ int gui_native_fixture_query_focus_order(gui_native_fixture_t *fx, gui_widget_t 
         if (count >= out_capacity) {
             break;
         }
-        out[count].id = entry->native_id;
+        out[count].id = entry->widget_id;
         count++;
     }
     return count;
@@ -413,238 +372,106 @@ int gui_native_fixture_query_focus_repair_state(gui_native_fixture_t *fx, bool *
 int gui_native_fixture_query_focus_radius(gui_native_fixture_t *fx, gui_widget_t widget,
                                           int32_t *out)
 {
-    lv_obj_t *obj;
-
     if (!fx || !fx->platform || !out) {
         errno = EINVAL;
         return -1;
     }
-    obj = gui_widget_test_get_obj(fx->platform, widget);
-    if (!obj) {
+    gui_widget_slot_t *slot = gui_widget_slot_find(fx->platform, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
-    /* 解析值：按控件**当前**的状态（含 FOCUSED / FOCUS_KEY）求值。 */
-    *out = (int32_t)lv_obj_get_style_radius(obj, LV_PART_MAIN);
+    if (!slot->appearance.rounded) {
+        *out = 0;
+    } else {
+        int px = gui_theme_radius(slot->appearance.radius);
+        *out = (px > 0) ? (int32_t)px : 0;
+    }
     return 0;
 }
 
-/* ── 诊断(raw)登记的宿主私有入口 ─────────────────────────────────── */
-
-/*
- * 诊断(raw)登记走的是**内部** hook（gui_input_focus_add）：它没有公共 API，
- * 也不得变成公共 adopt 入口。fixture 在这里替宿主测试触达它。
- */
-static lv_obj_t *raw_object(unsigned index)
-{
-    if (index >= g_raw_count) {
-        return NULL;
-    }
-    return g_raw_objects[index];
-}
+/* ── 诊断(raw)登记入口已随 GUI-4 退役 ──────────────────────────────── */
 
 int gui_native_fixture_raw_is_focused(gui_native_fixture_t *fx, unsigned index)
 {
-    if (!fx || !fx->input) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (raw_object(index) == NULL) {
-        return 0;
-    }
-    return lv_group_get_focused(fx->input->lvgl.group) == raw_object(index) ? 1 : 0;
+    (void)fx;
+    (void)index;
+    errno = ENOTSUP;
+    return -1;
 }
 
 int gui_native_fixture_raw_focus_add_button(gui_native_fixture_t *fx)
 {
-    lv_obj_t *btn;
-
-    if (!fx || !fx->input || !fx->platform) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (g_raw_count >= GUI_NATIVE_RAW_MAX) {
-        errno = ENOSPC;
-        return -1;
-    }
-    btn = lv_button_create(lv_display_get_screen_active(fx->platform->disp));
-    if (!btn) {
-        errno = ENOMEM;
-        return -1;
-    }
-    lv_obj_set_pos(btn, 20 + (int32_t)g_raw_count * 80, 20);
-    lv_obj_set_size(btn, 60, 30);
-
-    if (gui_input_focus_add(fx->input, btn) != 0) {
-        int saved = errno;
-
-        lv_obj_delete(btn);
-        errno = saved;
-        return -1;
-    }
-    g_raw_objects[g_raw_count++] = btn;
-    return 0;
+    (void)fx;
+    errno = ENOTSUP;
+    return -1;
 }
 
 int gui_native_fixture_raw_focus_add_textarea(gui_native_fixture_t *fx)
 {
-    lv_obj_t *ta;
-
-    if (!fx || !fx->input || !fx->platform) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (g_raw_count >= GUI_NATIVE_RAW_MAX) {
-        errno = ENOSPC;
-        return -1;
-    }
-    ta = lv_textarea_create(lv_display_get_screen_active(fx->platform->disp));
-    if (!ta) {
-        errno = ENOMEM;
-        return -1;
-    }
-    lv_textarea_set_one_line(ta, true);
-    lv_obj_set_pos(ta, 20 + (int32_t)g_raw_count * 80, 80);
-    lv_obj_set_size(ta, 120, 30);
-
-    if (gui_input_focus_add(fx->input, ta) != 0) {
-        int saved = errno;
-
-        lv_obj_delete(ta);
-        errno = saved;
-        return -1;
-    }
-    g_raw_objects[g_raw_count++] = ta;
-    return 0;
+    (void)fx;
+    errno = ENOTSUP;
+    return -1;
 }
 
 const char *gui_native_fixture_raw_textarea_text(gui_native_fixture_t *fx, unsigned index)
 {
-    lv_obj_t *obj = raw_object(index);
-
     (void)fx;
-    if (!obj || !lv_obj_check_type(obj, &lv_textarea_class)) {
-        return NULL;
-    }
-    return lv_textarea_get_text(obj);
+    (void)index;
+    return NULL;
 }
 
 int gui_native_fixture_raw_click(gui_native_fixture_t *fx, unsigned index)
 {
-    lv_obj_t *obj = raw_object(index);
-    lv_area_t area;
-    mouse_event_t ev;
-
-    if (!fx || !fx->input || !obj) {
-        errno = EINVAL;
-        return -1;
-    }
-    lv_obj_get_coords(obj, &area);
-
-    /* 指针的位移是相对的：先归到左上角，再移到目标中心。 */
-    memset(&ev, 0, sizeof(ev));
-    ev.dx = INT16_MIN;
-    ev.dy = INT16_MIN;
-    if (gui_native_fixture_mouse(fx, &ev, 1) != 0) {
-        return -1;
-    }
-    if (gui_native_fixture_step(fx, 50) != 0) {
-        return -1;
-    }
-
-    memset(&ev, 0, sizeof(ev));
-    ev.dx = (int16_t)(area.x1 + (area.x2 - area.x1) / 2);
-    ev.dy = (int16_t)(area.y1 + (area.y2 - area.y1) / 2);
-    if (gui_native_fixture_mouse(fx, &ev, 1) != 0) {
-        return -1;
-    }
-    if (gui_native_fixture_step(fx, 50) != 0) {
-        return -1;
-    }
-
-    memset(&ev, 0, sizeof(ev));
-    ev.buttons = 0x01u;
-    if (gui_native_fixture_mouse(fx, &ev, 1) != 0) {
-        return -1;
-    }
-    if (gui_native_fixture_step(fx, 50) != 0) {
-        return -1;
-    }
-
-    memset(&ev, 0, sizeof(ev));
-    if (gui_native_fixture_mouse(fx, &ev, 1) != 0) {
-        return -1;
-    }
-    if (gui_native_fixture_step(fx, 50) != 0) {
-        return -1;
-    }
-    return 0;
+    (void)fx;
+    (void)index;
+    errno = ENOTSUP;
+    return -1;
 }
 
 int gui_native_fixture_raw_delete_focused(gui_native_fixture_t *fx)
 {
-    lv_obj_t *focused;
-    unsigned i;
-
-    if (!fx || !fx->input) {
-        errno = EINVAL;
-        return -1;
-    }
-    focused = lv_group_get_focused(fx->input->lvgl.group);
-    if (!focused) {
-        errno = EINVAL;
-        return -1;
-    }
-    for (i = 0; i < g_raw_count; i++) {
-        if (g_raw_objects[i] == focused) {
-            lv_obj_delete(focused);
-            g_raw_objects[i] = NULL;
-            return 0;
-        }
-    }
-    errno = EINVAL;
+    (void)fx;
+    errno = ENOTSUP;
     return -1;
 }
 
-int gui_native_fixture_pool_bytes(gui_native_fixture_t *fx, uint64_t *out_total,                                  uint64_t *out_free, uint64_t *out_max_used)
+int gui_native_fixture_pool_bytes(gui_native_fixture_t *fx, uint64_t *out_total,
+                                  uint64_t *out_free, uint64_t *out_max_used)
 {
-    if (!fx) {
+    if (!fx || !fx->platform || !fx->platform->pool) {
         errno = EINVAL;
         return -1;
     }
 
-    lv_mem_monitor_t mon;
-    lv_mem_monitor(&mon);
+    gui_pool_stats_t stats;
+    gui_pool_get_stats(fx->platform->pool, &stats);
     if (out_total) {
-        *out_total = (uint64_t)mon.total_size;
+        *out_total = (uint64_t)stats.total;
     }
     if (out_free) {
-        *out_free = (uint64_t)mon.free_size;
+        *out_free = (uint64_t)stats.free_bytes;
     }
     if (out_max_used) {
-        *out_max_used = (uint64_t)mon.max_used;
+        *out_max_used = (uint64_t)stats.max_used;
     }
     return 0;
 }
 
-/* ── 删除期间的创建探针 ──────────────────────────────────────────────
- *
- * 探针挂在 victim **自己**身上：原生删除事件在删除事务内部送达它，
- * 那正是"删除回调期间创建控件"的真实场景。
- */
+/* ── 删除期间的创建探针 ────────────────────────────────────────────── */
+
 static gui_platform_t *g_delete_probe_platform;
 static gui_widget_t g_delete_probe_parent;
-static lv_obj_t *g_delete_probe_victim_obj;
+static uint64_t g_delete_probe_victim_id;
 static gui_widget_t *g_delete_probe_out;
 static bool g_delete_probe_armed;
 
-static void gui_native_delete_probe_cb(lv_event_t *event)
+static void gui_native_delete_probe_cb(gui_platform_t *platform, uint64_t widget_id)
 {
     if (!g_delete_probe_armed) {
         return;
     }
-    /* 只对 victim 自己的删除事件反应。 */
-    if (lv_event_get_target(event) != g_delete_probe_victim_obj) {
+    if (platform != g_delete_probe_platform || widget_id != g_delete_probe_victim_id) {
         return;
     }
     g_delete_probe_armed = false;
@@ -666,23 +493,18 @@ int gui_native_fixture_create_during_delete(gui_platform_t *platform, gui_widget
     }
     out->id = 0;
 
-    lv_obj_t *victim_obj = gui_widget_test_get_obj(platform, victim);
-    if (!victim_obj) {
+    gui_widget_slot_t *slot = gui_widget_slot_find(platform, victim.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
 
     g_delete_probe_platform = platform;
     g_delete_probe_parent = parent;
-    g_delete_probe_victim_obj = victim_obj;
+    g_delete_probe_victim_id = victim.id;
     g_delete_probe_out = out;
     g_delete_probe_armed = true;
-
-    if (!lv_obj_add_event_cb(victim_obj, gui_native_delete_probe_cb, LV_EVENT_DELETE, NULL)) {
-        g_delete_probe_armed = false;
-        errno = ENOMEM;
-        return -1;
-    }
+    gui_widget_test_set_delete_cb(gui_native_delete_probe_cb);
     return 0;
 }
 
@@ -695,37 +517,39 @@ int gui_native_fixture_query_backend(gui_platform_t *platform, gui_widget_t widg
     }
     memset(out, 0, sizeof(*out));
 
-    lv_obj_t *obj = gui_widget_test_get_obj(platform, widget);
-    if (!obj) {
+    gui_widget_slot_t *slot = gui_widget_slot_find(platform, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
 
-    out->clickable = lv_obj_has_flag(obj, LV_OBJ_FLAG_CLICKABLE);
-
-    lv_display_t *disp = lv_obj_get_display(obj);
-    lv_display_t *platform_disp = gui_platform_get_lv_display(platform);
-    out->platform_display = (disp != NULL && disp == platform_disp);
-    out->default_display = (disp != NULL && disp == lv_display_get_default());
-
-    out->in_group = (lv_obj_get_group(obj) != NULL);
+    out->clickable = (slot->flags & GUI_WIDGET_FLAG_CLICKABLE) != 0;
+    out->platform_display = !slot->foreign_display;
+    out->default_display = false;
+    out->in_group = false;
+    if (platform->input) {
+        for (unsigned i = 0; i < platform->input->focus.count; i++) {
+            if (platform->input->focus.entries[i].widget_id == widget.id) {
+                out->in_group = true;
+                break;
+            }
+        }
+    }
     return 0;
 }
 
 int gui_native_fixture_set_default_display_none(void)
 {
-    lv_display_set_default(NULL);
+    /* 原生 libgui 无全局默认 display 概念，直接返回成功。 */
     return 0;
 }
 
 int gui_native_fixture_restore_default_display(gui_platform_t *platform)
 {
-    lv_display_t *platform_disp = gui_platform_get_lv_display(platform);
-    if (!platform_disp) {
+    if (!platform) {
         errno = EINVAL;
         return -1;
     }
-    lv_display_set_default(platform_disp);
     return 0;
 }
 
@@ -735,36 +559,26 @@ int gui_native_fixture_query_font_line_height(gui_native_fixture_t *fx,
                                               gui_widget_t widget,
                                               int *out_line_height)
 {
-    lv_obj_t *obj;
-
     if (!fx || !fx->platform || !out_line_height) {
         errno = EINVAL;
         return -1;
     }
     *out_line_height = 0;
 
-    obj = gui_widget_test_get_obj(fx->platform, widget);
-    if (!obj) {
+    gui_widget_slot_t *slot = gui_widget_slot_find(fx->platform, widget.id);
+    if (!slot || slot->state != GUI_WIDGET_SLOT_LIVE) {
         errno = EINVAL;
         return -1;
     }
-    {
-        const lv_font_t *font = lv_obj_get_style_text_font(obj, LV_PART_MAIN);
-        if (!font) {
-            errno = EINVAL;
-            return -1;
-        }
-        *out_line_height = (int)font->line_height;
+    const gui_builtin_font_t *bf = gui_font_get_builtin(slot->appearance.font);
+    if (!bf) {
+        errno = EINVAL;
+        return -1;
     }
+    *out_line_height = (int)bf->line_height;
     return 0;
 }
 
-/*
- * 「外来输入」：它的 platform 指向一个没有注册表的假平台。
- *
- * 公共 API 造不出这种输入（平台是单例，输入不能跨平台），所以「输入与
- * 平台必须关联」这条拒绝路径只能靠宿主私有对象构造。
- */
 static gui_platform_t *g_foreign_platform;
 
 int gui_native_fixture_create_foreign_input(gui_input_t **out)
@@ -792,7 +606,6 @@ int gui_native_fixture_create_foreign_input(gui_input_t **out)
         errno = ENOMEM;
         return -1;
     }
-    /* fake->registry 保持 NULL：焦点解析会直接判 EINVAL。 */
     input->platform = fake;
     input->mode = GUI_INPUT_SYNTHETIC;
 
@@ -804,7 +617,6 @@ int gui_native_fixture_create_foreign_input(gui_input_t **out)
 void gui_native_fixture_destroy_foreign_input(gui_input_t *input)
 {
     if (!input) {
-        /* 没有外来输入：把上一次留下的假平台也清掉。 */
         free(g_foreign_platform);
         g_foreign_platform = NULL;
         return;

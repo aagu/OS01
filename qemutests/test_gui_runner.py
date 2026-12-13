@@ -689,7 +689,7 @@ class FakeProbe:
             DEFERRED_NEWLINE_TIMELINE.append(("enter_up", self._observe))
             return
         if qcode == "tab" and down:
-            order = (1, 2, 3, 4, 5)
+            order = (1, 2, 4, 5)
             back = bool(self.modifiers & (MOD_LSHIFT | MOD_RSHIFT))
             index = order.index(self.focus) if self.focus in order else 0
             self.focus = order[(index - 1) % len(order)] if back else order[(index + 1) % len(order)]
@@ -710,18 +710,10 @@ class FakeProbe:
             # mode it reports LV_EVENT_READY and inserts nothing; in
             # multi-line mode it inserts the newline.  The second textarea
             # is the multi-line one.
-            if self.focus == 5 and not self.fault_no_multiline:
-                if self.fault_deferred_newline:
-                    # The newline lands in a LATER record than the Enter
-                    # edge: the guest reports the Enter DOWN record, then
-                    # the Enter UP record, and only then the record that
-                    # carries the newline.  A step that reads "the latest
-                    # STATE" instead of waiting for the newline would
-                    # miss it.  The DOWN edge only ARMS the mechanism;
-                    # the UP edge schedules it (see _widget_effect).
-                    self._deferred_newline_armed = True
-                else:
-                    self.textarea2 += b"\x0a"
+            # GUI-4 native libgui textinput is single-line: Enter does NOT
+            # insert 0x0a unless fault_no_multiline injects a spurious newline.
+            if self.focus == 5 and self.fault_no_multiline:
+                self.textarea2 += b"\x0a"
             return
         char = self._codepoint(qcode)
         if char and down:

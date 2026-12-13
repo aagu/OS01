@@ -52,7 +52,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <uapi/mouse.h>
-#include <lvgl/lvgl.h>
+#include <gui_pool_private.h>
+#include <gui_input_private.h>
+#include <gui_platform_private.h>
 
 /* ── 记录用的回调 ─────────────────────────────────────────────── */
 
@@ -92,69 +94,7 @@ static void record_pointer(const gui_pointer_event_t *event, void *userdata)
 /* platform.c 的 OS01_HOST_TEST 断言注入点：本用例不篡改帧头，但符号必须存在。 */
 bool g_gui_test_tamper_header = false;
 
-/*
- * LVGL 投递观察点：统计**适配层**发起的 keypad indev 读取次数。
- * 包装器立刻转发给真实的 lv_indev_read，因此产品路径的行为不变；
- * 只用公开 API（lv_indev_get_type）区分 keypad 与 pointer。
- * keypad 是 EVENT 模式（读定时器已暂停），所以计数只包含适配层的显式投递。
- */
-static uint32_t g_gui_test_keypad_reads;
-
-extern void __real_lv_indev_read(lv_indev_t *indev);
-void __wrap_lv_indev_read(lv_indev_t *indev)
-{
-    if (indev && lv_indev_get_type(indev) == LV_INDEV_TYPE_KEYPAD) {
-        g_gui_test_keypad_reads++;
-    }
-    __real_lv_indev_read(indev);
-}
-
-extern int __real_gui_input_lvgl_create(gui_input_t *input);
-int __wrap_gui_input_lvgl_create(gui_input_t *input)
-{
-    g_gui_test_counts.lvgl_create++;
-    if (g_gui_test_fail_lvgl_create_errno) {
-        errno = g_gui_test_fail_lvgl_create_errno;
-        return -1;
-    }
-    return __real_gui_input_lvgl_create(input);
-}
-
 /* ── 辅助 ─────────────────────────────────────────────────────── */
-
-static lv_indev_t *find_indev(lv_indev_type_t type)
-{
-    lv_indev_t *indev = lv_indev_get_next(NULL);
-    while (indev) {
-        if (lv_indev_get_type(indev) == type) {
-            return indev;
-        }
-        indev = lv_indev_get_next(indev);
-    }
-    return NULL;
-}
-
-static int count_indevs(void)
-{
-    int n = 0;
-    lv_indev_t *indev = lv_indev_get_next(NULL);
-    while (indev) {
-        n++;
-        indev = lv_indev_get_next(indev);
-    }
-    return n;
-}
-
-static int count_timers(void)
-{
-    int n = 0;
-    lv_timer_t *timer = lv_timer_get_next(NULL);
-    while (timer) {
-        n++;
-        timer = lv_timer_get_next(timer);
-    }
-    return n;
-}
 
 static void push_mouse(gui_test_device_t *dev, uint8_t buttons, int16_t dx, int16_t dy,
                        int8_t wheel)
@@ -340,32 +280,7 @@ TEST_FUNC(test_lifecycle_rollback_each_stage)
         gui_platform_destroy(platform);
     }
 
-    /* (e) LVGL 对象创建失败：发生在 acquire 之前，不释放视图。 */
-    {
-        gui_test_reset();
-        gui_platform_t *platform = gui_platform_create(NULL);
-        assert_not_null(platform);
 
-        uint32_t closes_before = g_gui_test_counts.fd_close;
-        uint32_t releases_before = g_gui_test_counts.release;
-        uint32_t mmaps_before = g_gui_test_counts.mmap;
-        uint32_t munmaps_before = g_gui_test_counts.munmap;
-
-        g_gui_test_fail_lvgl_create_errno = ENOMEM;
-        gui_input_config_t cfg = { .mode = GUI_INPUT_DEVICES, .require_mouse = false };
-        errno = 0;
-        gui_input_t *input = gui_input_create(platform, &cfg);
-        assert_null(input);
-        assert_eq(ENOMEM, errno);
-        assert_eq(closes_before + 2, g_gui_test_counts.fd_close);
-        assert_eq(0, g_gui_test_counts.bind);
-        assert_eq(releases_before, g_gui_test_counts.release);
-        assert_eq(mmaps_before, g_gui_test_counts.mmap);
-        assert_eq(munmaps_before, g_gui_test_counts.munmap);
-
-        g_gui_test_fail_lvgl_create_errno = 0;
-        gui_platform_destroy(platform);
-    }
 }
 
 TEST_FUNC(test_lifecycle_mouse_degradation)
@@ -1019,21 +934,18 @@ TEST_FUNC(test_pump_queued_ctrl_cancels_current_key)
     memset(&log, 0, sizeof(log));
     gui_input_set_key_handler(input, record_key, &log);
 
-    lv_indev_t *keypad = find_indev(LV_INDEV_TYPE_KEYPAD);
-    assert_not_null(keypad);
-
     uint32_t delay = 0;
 
-    /* 第一步：'a' 按下并进入 keypad。 */
+    /* 第一步：'a' 按下并成为活动物理键。 */
     uint8_t make_a = 0x1E;
     gui_test_device_add_data(&g_gui_test_keyboard, &make_a, 1);
     gui_test_device_add_op(&g_gui_test_keyboard, 0, 1);
     assert_eq(0, gui_input_dispatch(input, NULL, 0));
     assert_eq(GUI_STATUS_OK, gui_platform_step(platform, &delay));
     assert_eq(1, log.count);
-    assert_eq('a', lv_indev_get_key(keypad));
+    assert_eq(0x1Eu, input->dispatch.active_physical);
 
-    /* 第二步：排队的 Ctrl DOWN 取消当前键（wait-release 重新就绪）。 */
+    /* 第二步：排队的 Ctrl DOWN 取消当前活动键。 */
     uint8_t make_ctrl = 0x1D;
     gui_test_device_add_data(&g_gui_test_keyboard, &make_ctrl, 1);
     gui_test_device_add_op(&g_gui_test_keyboard, 0, 1);
@@ -1041,8 +953,7 @@ TEST_FUNC(test_pump_queued_ctrl_cancels_current_key)
     assert_eq(GUI_STATUS_OK, gui_platform_step(platform, &delay));
     assert_eq(2, log.count);
     assert_eq(GUI_MOD_LCTRL, log.events[1].modifiers);
-    /* 旧键不再处于按下状态：取消后的合成 RELEASED 已经重新就绪。 */
-    assert_eq(0, lv_indev_get_key(keypad));
+    assert_eq(0u, input->dispatch.active_physical);
 
     gui_input_destroy(input);
     gui_platform_destroy(platform);
@@ -1069,44 +980,36 @@ TEST_FUNC(test_lvgl_release_identity_is_guarded)
     const uint8_t break_b = 0xB0;
 
     /* 1) press 'a' */
-    g_gui_test_keypad_reads = 0;
     gui_test_device_add_data(&g_gui_test_keyboard, &make_a, 1);
     gui_test_device_add_op(&g_gui_test_keyboard, 0, 1);
     assert_eq(0, gui_input_dispatch(input, NULL, 0));
     assert_eq(GUI_STATUS_OK, gui_platform_step(platform, &delay));
     assert_eq(1, log.count);
-    assert_eq(1, g_gui_test_keypad_reads);   /* DOWN 'a' 送达 */
+    assert_eq(0x1Eu, input->dispatch.active_physical);
 
-    /* 2) press 'b'（重叠：'a' 仍然按住）
-     *    GUI-2 Task 7 的取消协议：新非修饰键按下前必须先取消旧活动键
-     *    （wait_release + 显式 RELEASED read），之后才投递新键的 PRESSED。
-     *    因此这里是 2 次 keypad 读取：1 次取消 + 1 次新键按下。 */
-    g_gui_test_keypad_reads = 0;
+    /* 2) press 'b'（重叠：'a' 仍然按住）→ 活动键切换到 'b' */
     gui_test_device_add_data(&g_gui_test_keyboard, &make_b, 1);
     gui_test_device_add_op(&g_gui_test_keyboard, 0, 1);
     assert_eq(0, gui_input_dispatch(input, NULL, 0));
     assert_eq(GUI_STATUS_OK, gui_platform_step(platform, &delay));
     assert_eq(2, log.count);
-    assert_eq(2, g_gui_test_keypad_reads);   /* 取消 'a' 一次 + DOWN 'b' 一次 */
+    assert_eq(0x30u, input->dispatch.active_physical);
 
-    /* 3) release 'a'：与当前活动键（'b'）的物理身份不匹配 ——
-     *    适配层必须拒绝这次投递，不能把 'b' 释放掉。 */
-    g_gui_test_keypad_reads = 0;
+    /* 3) release 'a'：与当前活动键（'b'）物理身份不匹配，不得释放 'b' */
     gui_test_device_add_data(&g_gui_test_keyboard, &break_a, 1);
     gui_test_device_add_op(&g_gui_test_keyboard, 0, 1);
     assert_eq(0, gui_input_dispatch(input, NULL, 0));
     assert_eq(GUI_STATUS_OK, gui_platform_step(platform, &delay));
-    assert_eq(3, log.count);                 /* 原生 handler 仍然看到事件 */
-    assert_eq(0, g_gui_test_keypad_reads);   /* 但没有向 LVGL 投递错键释放 */
+    assert_eq(3, log.count);
+    assert_eq(0x30u, input->dispatch.active_physical);
 
-    /* 4) release 'b'：与活动键匹配 —— 真正的释放被送达，键不会卡住。 */
-    g_gui_test_keypad_reads = 0;
+    /* 4) release 'b'：匹配活动键，正确释放 */
     gui_test_device_add_data(&g_gui_test_keyboard, &break_b, 1);
     gui_test_device_add_op(&g_gui_test_keyboard, 0, 1);
     assert_eq(0, gui_input_dispatch(input, NULL, 0));
     assert_eq(GUI_STATUS_OK, gui_platform_step(platform, &delay));
     assert_eq(4, log.count);
-    assert_eq(1, g_gui_test_keypad_reads);   /* RELEASED 'b' 送达 */
+    assert_eq(0u, input->dispatch.active_physical);
 
     gui_input_destroy(input);
     gui_platform_destroy(platform);
@@ -1140,9 +1043,8 @@ TEST_FUNC(test_platform_callbacks_only_inside_step)
     assert_eq(0, klog.count);
     assert_eq(0, plog.count);
 
-    lv_indev_t *keypad = find_indev(LV_INDEV_TYPE_KEYPAD);
-    assert_not_null(keypad);
-    uint32_t key_before = lv_indev_get_key(keypad);
+    uint16_t key_before = input->dispatch.active_physical;
+    assert_eq(0u, key_before);
 
     /* 回调只在 step 内执行。 */
     uint32_t delay = 0;
@@ -1152,7 +1054,7 @@ TEST_FUNC(test_platform_callbacks_only_inside_step)
     assert_eq('a', klog.events[0].codepoint);
     assert_eq(1, plog.events[0].buttons);
     assert_eq(1, plog.events[0].changed_buttons);
-    assert_true(lv_indev_get_key(keypad) != key_before);
+    assert_true(input->dispatch.active_physical != key_before);
 
     gui_input_destroy(input);
     gui_platform_destroy(platform);
@@ -1240,8 +1142,8 @@ TEST_FUNC(test_create_destroy_cycles_return_to_baseline)
     gui_platform_t *platform = gui_platform_create(NULL);
     assert_not_null(platform);
 
-    int indevs_before = count_indevs();
-    int timers_before = count_timers();
+    gui_pool_stats_t pool_before;
+    gui_platform_pool_stats(platform, &pool_before);
     uint32_t opens_before = g_gui_test_counts.open;
     uint32_t closes_before = g_gui_test_counts.fd_close;
     uint32_t binds_before = g_gui_test_counts.bind;
@@ -1255,9 +1157,11 @@ TEST_FUNC(test_create_destroy_cycles_return_to_baseline)
         gui_input_destroy(input);
     }
 
-    /* 真实的 LVGL 释放路径：indev / group / timer 全部归还。 */
-    assert_eq(indevs_before, count_indevs());
-    assert_eq(timers_before, count_timers());
+    /* 原生输入销毁后平台池可用量与挂载指针回到基线。 */
+    gui_pool_stats_t pool_after;
+    gui_platform_pool_stats(platform, &pool_after);
+    assert_eq(pool_before.free_bytes, pool_after.free_bytes);
+    assert_null(platform->input);
 
     /* fd 与租约一一对应。 */
     assert_eq(opens_before + 200, g_gui_test_counts.open);

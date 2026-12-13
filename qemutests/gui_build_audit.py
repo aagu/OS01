@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit LVGL build and assertion configurations for OS01 GUI."""
+"""Audit native libgui build, publication, and assertion configurations for OS01 GUI."""
 
 from __future__ import annotations
 TEST_MANIFEST = {
@@ -53,9 +53,12 @@ GUI_PUBLIC_HEADERS = (
     # policy by an enum.
     "gui_focus.h",
     # D02: the pure userspace PS/2 Set 1 decoder.  It is backend-free (no
-    # LVGL types, no device IO), so an independent application can use it
-    # without the GUI platform layer.
+    # device IO), so an independent application can use it without the GUI
+    # platform layer.
     "gui_input_ps2.h",
+    # GUI-4: font and icon resource API (.gfont on-demand loader, fallback
+    # font chain, builtin icon IDs).
+    "gui_resource.h",
 )
 
 # Private / bridge headers of libgui.  They carry the internal state layout,
@@ -63,15 +66,16 @@ GUI_PUBLIC_HEADERS = (
 # published: a user program that could include them would depend on the
 # library internals (and on LVGL).
 GUI_PRIVATE_HEADERS = (
+    "gui_assert.h",
     "gui_input_private.h",
     "gui_platform_private.h",
     "gui_input_ps2.h",
-    "gui_lvgl_private.h",
+    "gui_font_private.h",
+    "gui_pool_private.h",
+    "gui_render_private.h",
+    "gui_theme_private.h",
     "gui_tick.h",
     "gui_cursor_icon.h",
-    # GUI-2b: the native widget registry bridge (fixed table, slot states,
-    # the identity counter).  It names the backend object, so it must never
-    # be published.
     "gui_widget_private.h",
 )
 
@@ -183,6 +187,20 @@ GUI_PUBLIC_WIDGET_SYMBOLS = (
     # GUI-2b Task 6: the event bridge setter and the platform statistics.
     "gui_widget_set_event_handler",
     "gui_platform_get_stats",
+    # GUI-4: native widget extensions, scroll, and resource APIs.
+    "gui_widget_get_text",
+    "gui_slider_set_range",
+    "gui_slider_set_value",
+    "gui_slider_get_value",
+    "gui_textinput_set_max_len",
+    "gui_textinput_set_cursor",
+    "gui_textinput_get_cursor",
+    "gui_widget_get_scroll",
+    "gui_widget_set_scroll_pos",
+    "gui_font_load_file",
+    "gui_font_unload",
+    "gui_font_set_fallback",
+    "gui_widget_set_icon",
 )
 
 # The public focus API (libgui/include/gui/gui_focus.h).  These are the
@@ -221,19 +239,20 @@ GUI_REQUIRED_ARCHIVE_MEMBERS = (
     "platform.o",
     "tick.o",
     "gfx_client_policy.o",
+    "native_pool.o",
+    "font.o",
+    "font_builtin.o",
+    "icon_builtin.o",
+    "render_prim.o",
+    "render.o",
     "input.o",
-    "input_lvgl.o",
+    "input_dispatch.o",
     "input_focus.o",
     "input_ps2.o",
-    # GUI-2b: the native widget registry ships with the library.
     "widget.o",
-    # GUI-2b Task 4: the typed geometry / layout / text-mode unit.
     "layout.o",
-    # GUI-2b Task 5: the Material appearance unit.
     "appearance.o",
-    # GUI-2b Task 6: the native event bridge unit.
     "event.o",
-    # GUI-2b Task 7: the public focus API unit.
     "focus.o",
 )
 
@@ -277,13 +296,10 @@ def run_cmd(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProc
 
 
 def audit_assert_config(repo_root: Path, host_cc: str) -> bool:
-    """Audit LVGL assertion configuration and real macro expansion."""
-    lvgl_inc = repo_root / "thirdpart" / "lvgl"
-    config_inc = repo_root / "config"
+    """Audit native libgui fatal assertion configuration and real macro expansion."""
+    internal_inc = repo_root / "libgui" / "internal"
     include_flags = [
-        f"-I{lvgl_inc}",
-        f"-I{config_inc}",
-        "-DLV_CONF_INCLUDE_SIMPLE",
+        f"-I{internal_inc}",
     ]
 
     errors: list[str] = []
@@ -291,9 +307,9 @@ def audit_assert_config(repo_root: Path, host_cc: str) -> bool:
     with tempfile.TemporaryDirectory(prefix="gui-assert-audit-") as td:
         temp_dir = Path(td)
 
-        # 1. Macro preprocessor audit: inspect defined macros from lv_conf.h via lv_assert.h
+        # 1. Macro preprocessor audit: inspect defined macros from gui_assert.h
         probe_c = temp_dir / "probe.c"
-        probe_c.write_text("#include <src/misc/lv_assert.h>\n")
+        probe_c.write_text("#include <gui_assert.h>\n")
 
         dm_res = run_cmd(
             [host_cc, "-E", "-dM", *include_flags, "-x", "c", str(probe_c)],
@@ -312,32 +328,32 @@ def audit_assert_config(repo_root: Path, host_cc: str) -> bool:
                     elif len(parts) == 1:
                         macro_defs[parts[0]] = ""
 
-            inc_val = macro_defs.get("LV_ASSERT_HANDLER_INCLUDE", "")
+            inc_val = macro_defs.get("GUI_ASSERT_HANDLER_INCLUDE", "")
             if "unistd.h" not in inc_val:
                 errors.append(
-                    f"LV_ASSERT_HANDLER_INCLUDE is '{inc_val}', expected to include <unistd.h>"
+                    f"GUI_ASSERT_HANDLER_INCLUDE is '{inc_val}', expected to include <unistd.h>"
                 )
 
-            handler_val = macro_defs.get("LV_ASSERT_HANDLER", "")
+            handler_val = macro_defs.get("GUI_ASSERT_HANDLER", "")
             if "_exit(1)" not in handler_val:
                 errors.append(
-                    f"LV_ASSERT_HANDLER is '{handler_val}', expected call to _exit(1)"
+                    f"GUI_ASSERT_HANDLER is '{handler_val}', expected call to _exit(1)"
                 )
             if "while(1)" in handler_val.replace(" ", ""):
                 errors.append(
-                    f"LV_ASSERT_HANDLER is '{handler_val}', still halts in an infinite loop"
+                    f"GUI_ASSERT_HANDLER is '{handler_val}', still halts in an infinite loop"
                 )
             if not handler_val.rstrip().endswith(";"):
                 errors.append(
-                    f"LV_ASSERT_HANDLER is '{handler_val}', must include trailing semicolon"
+                    f"GUI_ASSERT_HANDLER is '{handler_val}', must include trailing semicolon"
                 )
 
-        # Also inspect preprocessor expansion (-E) of LV_ASSERT(expr)
+        # Also inspect preprocessor expansion (-E) of GUI_ASSERT(expr)
         expand_c = temp_dir / "expand.c"
         expand_c.write_text(
-            "#include <src/misc/lv_assert.h>\n"
+            "#include <gui_assert.h>\n"
             "void probe_fn(void *p) {\n"
-            "    LV_ASSERT(p != (void *)0);\n"
+            "    GUI_ASSERT(p != (void *)0);\n"
             "}\n"
         )
         e_res = run_cmd(
@@ -349,21 +365,20 @@ def audit_assert_config(repo_root: Path, host_cc: str) -> bool:
         else:
             expanded_text = e_res.stdout
             if "_exit(1)" not in expanded_text:
-                errors.append("Expanded LV_ASSERT does not call _exit(1)")
+                errors.append("Expanded GUI_ASSERT does not call _exit(1)")
             if "while(1)" in expanded_text.replace(" ", ""):
-                errors.append("Expanded LV_ASSERT still contains while(1) loop")
+                errors.append("Expanded GUI_ASSERT still contains while(1) loop")
 
         # 2. Positive compilation test: real compilation expanding all assertion macros
         pos_c = temp_dir / "pos_assert.c"
         pos_o = temp_dir / "pos_assert.o"
         pos_c.write_text(
-            "#include <src/misc/lv_assert.h>\n"
+            "#include <gui_assert.h>\n"
             "\n"
             "void audit_positive_macro_expansion(void *p) {\n"
-            "    LV_ASSERT(p != (void *)0);\n"
-            "    LV_ASSERT_MSG(p != (void *)0, \"test assert message\");\n"
-            "    LV_ASSERT_FORMAT_MSG(p != (void *)0, \"formatted message: %d\", 123);\n"
-            "    LV_ASSERT_MALLOC(p);\n"
+            "    GUI_ASSERT(p != (void *)0);\n"
+            "    GUI_ASSERT_MSG(p != (void *)0, \"test assert message\");\n"
+            "    GUI_ASSERT_MALLOC(p);\n"
             "}\n"
         )
         pos_res = run_cmd(
@@ -374,19 +389,17 @@ def audit_assert_config(repo_root: Path, host_cc: str) -> bool:
             errors.append(f"Positive macro expansion compilation failed:\n{pos_res.stderr.strip()}")
 
         # 3. Negative compilation test: deliberately omit trailing semicolon
-        # The real LV_ASSERT definition does not append a semicolon after LV_ASSERT_HANDLER,
-        # so omitting the semicolon in LV_ASSERT_HANDLER must be rejected by the compiler.
         neg_c = temp_dir / "neg_missing_semicolon.c"
         neg_o = temp_dir / "neg_missing_semicolon.o"
         neg_c.write_text(
             "#include <unistd.h>\n"
-            "#include <src/misc/lv_assert.h>\n"
+            "#include <gui_assert.h>\n"
             "\n"
-            "#undef LV_ASSERT_HANDLER\n"
-            "#define LV_ASSERT_HANDLER do { _exit(1); } while (0)\n"
+            "#undef GUI_ASSERT_HANDLER\n"
+            "#define GUI_ASSERT_HANDLER do { _exit(1); } while (0)\n"
             "\n"
             "void audit_negative_missing_semicolon(void *p) {\n"
-            "    LV_ASSERT(p != (void *)0);\n"
+            "    GUI_ASSERT(p != (void *)0);\n"
             "}\n"
         )
         neg_res = run_cmd(
@@ -395,10 +408,9 @@ def audit_assert_config(repo_root: Path, host_cc: str) -> bool:
         )
         if neg_res.returncode == 0:
             errors.append(
-                "Negative audit failed: compiler unexpectedly accepted LV_ASSERT_HANDLER without trailing semicolon"
+                "Negative audit failed: compiler unexpectedly accepted GUI_ASSERT_HANDLER without trailing semicolon"
             )
         else:
-            # Confirm that the compiler error was due to missing semicolon
             err_lower = neg_res.stderr.lower()
             if ";" not in err_lower and "expected" not in err_lower and "error" not in err_lower:
                 errors.append(
@@ -443,6 +455,7 @@ def _profile_vars(
     probe_mk.write_text(
         f"OS01_PROFILE_FILE := {profile_file}\n"
         f"PROFILE := {profile}\n"
+        f"DRIVER_MODEL_FAULT := none\n"
         f"SYSROOT_GENERATION_DIR := {gen_dir}\n"
         f"include {repo_root / 'user' / 'Makefile'}\n"
         "gui-audit-profile-vars:\n"
@@ -785,6 +798,30 @@ int main(void)
         (void)gui_focus_move(input, GUI_FOCUS_FORWARD);
         (void)gui_focus_unregister(input, widget);
 
+        /* GUI-4 native widget extensions & resource APIs */
+        {
+            char tbuf[16];
+            size_t tlen = 0;
+            int32_t sval = 0;
+            size_t cpos = 0;
+            int32_t sx = 0, sy = 0;
+            gui_font_t *fnt = (gui_font_t *)0;
+
+            (void)gui_widget_get_text(platform, widget, tbuf, sizeof(tbuf), &tlen);
+            (void)gui_slider_set_range(platform, widget, 0, 100);
+            (void)gui_slider_set_value(platform, widget, 50);
+            (void)gui_slider_get_value(platform, widget, &sval);
+            (void)gui_textinput_set_max_len(platform, widget, 15);
+            (void)gui_textinput_set_cursor(platform, widget, 0);
+            (void)gui_textinput_get_cursor(platform, widget, &cpos);
+            (void)gui_widget_get_scroll(platform, widget, &sx, &sy);
+            (void)gui_widget_set_scroll_pos(platform, widget, 0, 0);
+            (void)gui_widget_set_icon(platform, widget, GUI_ICON_NONE);
+            fnt = gui_font_load_file("/nonexistent.gfont", 0);
+            (void)gui_font_set_fallback(platform, GUI_THEME_FONT_BODY, fnt);
+            gui_font_unload(fnt);
+        }
+
         (void)gui_widget_clear(platform, widget);
         (void)gui_widget_destroy(platform, widget);
     }
@@ -1050,7 +1087,7 @@ PS2_ALLOWED_LIBGUI_MEMBERS = frozenset({"input_ps2.o"})
 # platform layer, the full input adapter layer, the widget/layout/theme
 # layer and the shared gfx client policy.
 PS2_FORBIDDEN_LIBGUI_MEMBERS = frozenset({
-    "platform.o", "tick.o", "input.o", "input_lvgl.o", "input_focus.o",
+    "platform.o", "tick.o", "input.o", "input_dispatch.o", "input_focus.o", "native_pool.o", "render.o", "render_prim.o", "font.o",
     "widget.o", "layout.o", "appearance.o", "event.o", "focus.o",
     "theme.o", "theme_apply.o", "cursor_icon.o", "gfx_client_policy.o",
 })
@@ -1567,14 +1604,7 @@ def audit_host_fixture_contract(
     build_dir: Path,
     errors: list[str],
 ) -> None:
-    """The real native LVGL fixture must reuse the SINGLE host archive.
-
-    The GUI-2 host fixtures (input-platform's recording mock and
-    input-lvgl's real LVGL) must not grow a second, private copy of LVGL:
-    there is exactly ONE host LVGL archive, its version comes from
-    thirdpart/lvgl.manifest, and the two fixtures use separate object
-    directories so their objects can never be mixed up.
-    """
+    """Host fixtures must be 100% LVGL-free and keep input object dirs isolated."""
     host_mk = repo_root / "hosttests" / "Makefile"
     if not host_mk.is_file():
         errors.append(f"host fixture contract: {host_mk} not found")
@@ -1585,53 +1615,13 @@ def audit_host_fixture_contract(
     else:
         text = host_mk.read_text()
 
-    # (a) exactly one host LVGL archive definition
-    archive_defs = re.findall(r"^\s*GUI_LVGL_ARCHIVE\s*:?=\s*(\S+)", text, re.M)
-    if len(archive_defs) != 1:
+    # (a) no LVGL archive or thirdpart/lvgl references in hosttests/mk/gui.mk
+    if re.search(r"liblvgl|GUI_LVGL_ARCHIVE|thirdpart/lvgl|lv_conf\.h", text):
         errors.append(
-            f"host fixture contract: expected exactly one GUI_LVGL_ARCHIVE definition, "
-            f"found {len(archive_defs)}: {archive_defs}"
-        )
-    else:
-        if "liblvgl-host.a" not in archive_defs[0]:
-            errors.append(
-                f"host fixture contract: GUI_LVGL_ARCHIVE is '{archive_defs[0]}', "
-                "expected the single host archive liblvgl-host.a"
-            )
-
-    # (b) no second LVGL archive may appear anywhere in the host build file
-    lvgl_archive_mentions = re.findall(r"liblvgl-host\.a", text)
-    if len(lvgl_archive_mentions) != 1:
-        errors.append(
-            "host fixture contract: the host LVGL archive must be declared exactly "
-            f"once in hosttests/Makefile, found {len(lvgl_archive_mentions)} mentions"
-        )
-    other_archives = sorted(
-        {
-            m
-            for m in re.findall(r"[A-Za-z0-9_./-]*\.a\b", text)
-            if "liblvgl-host.a" not in m
-        }
-    )
-    if other_archives:
-        errors.append(
-            "host fixture contract: hosttests/Makefile references additional archives: "
-            f"{other_archives}"
+            "host fixture contract: hosttests/mk/gui.mk still references LVGL archive or sources"
         )
 
-    # (c) the real native LVGL fixture links the single host archive
-    lvgl_rule = _make_rule_block(text, "$(TEST_BLD)/test_gui_input_lvgl.elf")
-    if not lvgl_rule:
-        errors.append(
-            "host fixture contract: no rule found for $(TEST_BLD)/test_gui_input_lvgl.elf"
-        )
-    elif "$(GUI_LVGL_ARCHIVE)" not in lvgl_rule:
-        errors.append(
-            "host fixture contract: the real native LVGL fixture does not link "
-            "$(GUI_LVGL_ARCHIVE)"
-        )
-
-    # (d) the mock fixture and the real LVGL fixture use separate object dirs
+    # (b) the mock fixture and the native integration fixture use separate object dirs
     mock_dir = re.search(r"^\s*GUI_INPUT_DIR\s*:?=\s*(\S+)", text, re.M)
     real_dir = re.search(r"^\s*GUI_INPUT_LVGL_DIR\s*:?=\s*(\S+)", text, re.M)
     if not mock_dir or not real_dir:
@@ -1641,59 +1631,17 @@ def audit_host_fixture_contract(
     elif mock_dir.group(1) == real_dir.group(1):
         errors.append(
             "host fixture contract: the input-platform mock fixture and the "
-            "input-lvgl real LVGL fixture share the object directory "
+            "native integration fixture share the object directory "
             f"{mock_dir.group(1)}"
         )
 
-    # (e) the LVGL version comes from thirdpart/lvgl.manifest
-    stamp_rule = _make_rule_block(text, "$(GUI_HOST_DIR)/lvgl-version.stamp")
-    if not stamp_rule:
-        errors.append("host fixture contract: no rule found for $(GUI_HOST_DIR)/lvgl-version.stamp")
-    else:
-        if "thirdpart/lvgl.manifest" not in stamp_rule:
-            errors.append(
-                "host fixture contract: the LVGL version stamp does not depend on "
-                "thirdpart/lvgl.manifest"
-            )
-        if "LVGL_REVISION" not in stamp_rule:
-            errors.append(
-                "host fixture contract: the LVGL version stamp does not compare against "
-                "the manifest LVGL_REVISION"
-            )
-
-    # (f) the pinned revision really is the checked-out submodule revision
-    manifest = repo_root / "thirdpart" / "lvgl.manifest"
-    if not manifest.is_file():
-        errors.append(f"host fixture contract: {manifest} not found")
-    else:
-        rev_match = re.search(r"LVGL_REVISION\s*:?=\s*(\S+)", manifest.read_text())
-        if not rev_match:
-            errors.append("host fixture contract: thirdpart/lvgl.manifest has no LVGL_REVISION")
-        else:
-            pinned = rev_match.group(1)
-            git_res = run_cmd(
-                ["git", "-C", str(repo_root / "thirdpart" / "lvgl"), "rev-parse", "--verify", "HEAD"],
-                cwd=repo_root,
-            )
-            if git_res.returncode != 0:
-                errors.append(
-                    "host fixture contract: cannot read the LVGL submodule revision:\n"
-                    f"{git_res.stderr.strip()}"
-                )
-            elif git_res.stdout.strip() != pinned:
-                errors.append(
-                    f"host fixture contract: the LVGL submodule is at "
-                    f"{git_res.stdout.strip()} but thirdpart/lvgl.manifest pins {pinned}"
-                )
-
-    # (g) at runtime there must be exactly ONE host LVGL archive on disk
+    # (c) at runtime there must be ZERO host LVGL archives on disk
     host_build = build_dir / "host-test"
     if host_build.is_dir():
         found = sorted(str(p) for p in host_build.rglob("liblvgl*.a"))
-        if len(found) != 1:
+        if found:
             errors.append(
-                f"host fixture contract: expected exactly one built host LVGL archive, "
-                f"found {len(found)}: {found}"
+                f"host fixture contract: unexpected legacy host LVGL archive(s) on disk: {found}"
             )
 
 
@@ -1809,15 +1757,11 @@ def audit_gui_input_probe_build(
         )
         return
 
-    # The app's flags must switch LVGL's configuration include to the
-    # simple form: otherwise LVGL looks for its configuration header next
-    # to the vendored LVGL tree instead of in the repository's config/
-    # directory.  The switch is a compile-time property of the EVALUATED
-    # flags, so it is proved by the compiler and not by the manifest text.
+    # Verify the probe app builds with zero LVGL flags.
     flags_tu = work_dir / "gui_input_probe_flags.c"
     flags_tu.write_text(
-        "#ifndef LV_CONF_INCLUDE_SIMPLE\n"
-        "#error \"the guest input probe app flags must define "
+        "#ifdef LV_CONF_INCLUDE_SIMPLE\n"
+        "#error \"the guest input probe app flags must not define "
         "LV_CONF_INCLUDE_SIMPLE\"\n"
         "#endif\n"
         "\n"
@@ -1835,7 +1779,7 @@ def audit_gui_input_probe_build(
     )
     if flags_res.returncode != 0:
         errors.append(
-            "The guest input probe app flags do not define "
+            "The guest input probe app flags still define "
             f"LV_CONF_INCLUDE_SIMPLE:\n{flags_res.stderr.strip()}"
         )
         return
@@ -2016,7 +1960,8 @@ def audit_sysroot_and_build(
         "usr/include/gui/gui_layout.h",
         "usr/include/gui/gui_focus.h",
         "usr/include/gui/gui_input_ps2.h",
-        "usr/share/licenses/libgui/LVGL-LICENCE.txt",
+        "usr/include/gui/gui_resource.h",
+        "usr/share/licenses/libgui/LICENSE",
     ]
     for rel_path in required_files:
         p = sysroot / rel_path
@@ -2036,9 +1981,15 @@ def audit_sysroot_and_build(
         # published — the private BRIDGE (libgui/internal/gui_input_ps2.h)
         # is what must never reach the generation, and it is published
         # under no path.
+        "usr/include/gui/gui_assert.h",
+        "usr/include/gui/gui_font_private.h",
+        "usr/include/gui/gui_pool_private.h",
+        "usr/include/gui/gui_render_private.h",
+        "usr/include/gui/gui_theme_private.h",
         "usr/include/gui/gui_tick.h",
         "usr/include/gui/gui_cursor_icon.h",
         "usr/include/gui/gui_widget_private.h",
+        "usr/share/licenses/libgui/LVGL-LICENCE.txt",
         # The kernel's PS/2 Set 1 framer and the physical input route are
         # kernel-private interfaces: the userspace input ABI is
         # uapi/gfx.h + uapi/mouse.h and libgui decodes the raw Set 1 bytes
@@ -2130,9 +2081,9 @@ def audit_sysroot_and_build(
             errors.append(f"Failed to inspect archive members with {llvm_ar}: {ar_res.stderr.strip()}")
         else:
             members = ar_res.stdout.splitlines()
-            has_lvgl = any("lv_" in m for m in members)
-            if not has_lvgl:
-                errors.append("libgui.a missing LVGL core member objects")
+            lvgl_members = [m for m in members if m.startswith("lv_") or "lvgl" in m.lower()]
+            if lvgl_members:
+                errors.append(f"libgui.a must not contain LVGL member objects: {lvgl_members[:10]}")
             for member in GUI_REQUIRED_ARCHIVE_MEMBERS:
                 if member not in members:
                     errors.append(f"libgui.a missing member object: {member}")
@@ -2158,7 +2109,6 @@ def audit_sysroot_and_build(
                 "gui_platform_get_height",
                 "gui_platform_get_mode",
                 "gui_platform_get_pixel",
-                "gui_platform_get_lv_display",
                 # GUI-3: the Material design token table is public API.
                 "gui_theme_colors",
                 "gui_theme_font_size",
@@ -2168,8 +2118,6 @@ def audit_sysroot_and_build(
                 "gui_theme_elevation_shadow_offset_y",
                 "gui_theme_elevation_shadow_opa",
                 "gui_theme_elevation_surface",
-                "lv_init",
-                "lv_timer_handler",
                 "gfx_client_present_policy",
             ] + list(GUI_PUBLIC_INPUT_SYMBOLS) + list(GUI_PUBLIC_WIDGET_SYMBOLS) \
               + list(GUI_PUBLIC_FOCUS_SYMBOLS)
@@ -2192,6 +2140,27 @@ def audit_sysroot_and_build(
                     f"libgui.a exports the host-only test injection hook: {sym}"
                 )
 
+            lvgl_syms = sorted(s for s in defined_syms if s.startswith("lv_"))
+            if lvgl_syms:
+                errors.append(
+                    f"libgui.a must not export any lv_* symbols: {lvgl_syms[:10]}"
+                )
+
+    shared_lib = libgui_build / "lib" / "libgui.so"
+    if shared_lib.is_file():
+        so_nm = run_cmd([llvm_nm, "-D", "--defined-only", str(shared_lib)], cwd=repo_root)
+        if so_nm.returncode == 0:
+            so_lvgl = []
+            for line in so_nm.stdout.splitlines():
+                parts = line.strip().split()
+                sym = parts[-1] if parts else ""
+                if sym.startswith("lv_"):
+                    so_lvgl.append(sym)
+            if so_lvgl:
+                errors.append(
+                    f"libgui.so must not export any lv_* symbols: {sorted(so_lvgl)[:10]}"
+                )
+
     # 6. Public header hygiene and consumer compilation
     gui_h = sysroot / "usr" / "include" / "gui" / "gui.h"
     gui_platform_h = sysroot / "usr" / "include" / "gui" / "gui_platform.h"
@@ -2200,9 +2169,10 @@ def audit_sysroot_and_build(
     gui_event_h = sysroot / "usr" / "include" / "gui" / "gui_event.h"
     gui_layout_h = sysroot / "usr" / "include" / "gui" / "gui_layout.h"
     gui_focus_h = sysroot / "usr" / "include" / "gui" / "gui_focus.h"
+    gui_resource_h = sysroot / "usr" / "include" / "gui" / "gui_resource.h"
     if gui_h.is_file() and gui_platform_h.is_file():
         for hdr in [gui_h, gui_platform_h, gui_input_h, gui_widget_h, gui_event_h, gui_layout_h,
-                    gui_focus_h]:
+                    gui_focus_h, gui_resource_h]:
             if not hdr.is_file():
                 continue
             content = hdr.read_text()
@@ -2243,6 +2213,7 @@ def audit_sysroot_and_build(
                 "#include <gui/gui_event.h>\n"
                 "#include <gui/gui_layout.h>\n"
                 "#include <gui/gui_focus.h>\n"
+                "#include <gui/gui_resource.h>\n"
                 "/* Compiler-level LVGL isolation probe: public GUI headers must\n"
                 " * neither include lvgl.h nor expose lv_obj_t / lv_display_t. */\n"
                 "#ifdef LVGL_H\n"
@@ -2266,6 +2237,9 @@ def audit_sysroot_and_build(
                 "    rc += gui_focus_set_initial_policy(input, GUI_FOCUS_INITIAL_MANUAL);\n"
                 "    rc += gui_focus_register(input, widget, GUI_FOCUS_TAB);\n"
                 "    rc += gui_focus_move(input, GUI_FOCUS_FORWARD);\n"
+                "    rc += gui_slider_set_range(platform, widget, 0, 100);\n"
+                "    rc += gui_textinput_set_max_len(platform, widget, 32);\n"
+                "    rc += gui_widget_set_icon(platform, widget, GUI_ICON_NONE);\n"
                 "    (void)rc;\n"
                 "    (void)cfg;\n"
                 "    (void)widget;\n"
@@ -2308,6 +2282,7 @@ def audit_sysroot_and_build(
                 "#include <gui/gui_event.h>\n"
                 "#include <gui/gui_layout.h>\n"
                 "#include <gui/gui_focus.h>\n"
+                "#include <gui/gui_resource.h>\n"
                 "int test_consumer() {\n"
                 "    gui_config_t cfg = {};\n"
                 "    gui_widget_t widget = GUI_WIDGET_NONE;\n"
@@ -2324,6 +2299,9 @@ def audit_sysroot_and_build(
                 "    rc += gui_focus_set_initial_policy(input, GUI_FOCUS_INITIAL_MANUAL);\n"
                 "    rc += gui_focus_register(input, widget, GUI_FOCUS_TAB);\n"
                 "    rc += gui_focus_move(input, GUI_FOCUS_FORWARD);\n"
+                "    rc += gui_slider_set_range(platform, widget, 0, 100);\n"
+                "    rc += gui_textinput_set_max_len(platform, widget, 32);\n"
+                "    rc += gui_widget_set_icon(platform, widget, GUI_ICON_NONE);\n"
                 "    (void)rc;\n"
                 "    (void)cfg;\n"
                 "    (void)widget;\n"
@@ -2441,9 +2419,10 @@ GUI_STAGED_FILES = (
     "usr/include/gui/gui_layout.h",
     "usr/include/gui/gui_focus.h",
     "usr/include/gui/gui_input_ps2.h",
+    "usr/include/gui/gui_resource.h",
     "usr/lib/libgui.a",
     "usr/lib/libgui.so",
-    "usr/share/licenses/libgui/LVGL-LICENCE.txt",
+    "usr/share/licenses/libgui/LICENSE",
 )
 
 
@@ -3110,6 +3089,7 @@ def audit_incremental_state(
         "gui_layout.h",
         "gui_event.h",
         "gui_focus.h",
+        "gui_resource.h",
     )
     for hdr_name in incremental_headers:
         header = repo_root / "libgui" / "include" / "gui" / hdr_name
@@ -3188,6 +3168,8 @@ def audit_incremental_state(
                     f"private headers: {leaked}"
                 )
             for private in GUI_PRIVATE_HEADERS:
+                if private in GUI_PUBLIC_HEADERS:
+                    continue
                 if (gen / "usr" / "include" / "gui" / private).exists():
                     errors.append(
                         f"incremental: the published generation {gen.name} contains "

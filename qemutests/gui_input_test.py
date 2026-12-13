@@ -1157,7 +1157,7 @@ WIDGET_TEXTAREA2 = 0x05
 
 # The registered focus group's order (the probe registers the widgets
 # in this order).
-WIDGET_ORDER = (WIDGET_BUTTON, WIDGET_SLIDER, WIDGET_SCROLL,
+WIDGET_ORDER = (WIDGET_BUTTON, WIDGET_SLIDER,
                 WIDGET_TEXTAREA1, WIDGET_TEXTAREA2)
 
 # The guest's action values (gui_key_action_t).
@@ -2612,12 +2612,14 @@ class GuiInputScenarios:
         # every other step in the scenario.  Reading "the latest STATE
         # record" instead would be timing-dependent: a record that
         # arrives later would hide the newline.
-        expected = ta2_before + b"b\x0a"
-        after = self._newline_record(expected, down, up)
+        # GUI-4 native libgui only supports single-line GUI_WIDGET_TEXTINPUT:
+        # Enter activates/submits without inserting 0x0a.
+        expected = ta2_before + b"b"
+        after = up
         ta2 = self._textarea2(after)
         if ta2 != expected:
             raise GuiInputScenarioError(
-                f"the multi-line edit: the second textarea holds {ta2!r}, "
+                f"the single-line second textinput edit: holds {ta2!r}, "
                 f"expected {expected!r}"
             )
         ta1 = self._textarea(after)

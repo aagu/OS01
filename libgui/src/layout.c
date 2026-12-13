@@ -1,107 +1,28 @@
 /*
- * layout.c — 类型化的几何 / 布局 / 文本模式（GUI-2b Task 4）
+ * layout.c — 原生布局引擎与几何/滚动设置器（GUI-4）
  *
- * 本文件是公共描述层与后端之间的接缝：调用方说的是"我要多大、放在哪、
- * 怎么排布"，这里把它翻译成后端能懂的几何与样式。
- *
- * 两条贯穿全文件的规矩：
- *
- *   1. **无部分修改**：所有校验（参数、身份、种类、尺寸循环）都在改动
- *      任何状态之前完成。失败时槽与后端对象保持原样。
- *   2. **尺寸来源是事实**：每一轴的尺寸模式（PX/CONTENT/FILL）记在槽里。
- *      尺寸循环的判定、父子关系的推导都只认这份记录，不去猜后端的
- *      内部状态。
+ * 实现与 GUI-2b/GUI-3 一致的严格参数校验（无部分修改、CONTENT+FILL 尺寸循环
+ * 拒绝）以及两遍式原生布局计算（自底向上测量 + 自顶向下排布）。
  */
 
 #include <gui/gui_layout.h>
 #include <gui/gui_widget.h>
-#include <gui_lvgl_private.h>
+#include <gui_font_private.h>
 #include <gui_platform_private.h>
+#include <gui_render_private.h>
 #include <gui_widget_private.h>
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 
-/* ── 模式 → 后端 ──────────────────────────────────────────────────── */
-
-/**
- * @brief 把尺寸模式翻译成后端的尺寸值
- *
- * CONTENT 用后端的"按内容"常量；FILL 用 100% —— 后端把它解析成父控件
- * **内容区**的全长（父的内边距已经扣掉），正好就是"占满父内容区"。
- */
-static int32_t size_to_lvgl(gui_size_mode_t mode, int32_t value)
-{
-    switch (mode) {
-    case GUI_SIZE_MODE_PX:
-        return value;
-    case GUI_SIZE_MODE_CONTENT:
-        return LV_SIZE_CONTENT;
-    case GUI_SIZE_MODE_FILL:
-        return lv_pct(100);
-    default:
-        return LV_SIZE_CONTENT;
-    }
-}
-
-/**
- * @brief 锚点 → 后端锚点
- *
- * 只有九个合法锚点能走到这里（调用方已校验过哨兵）。
- */
-static lv_align_t anchor_to_lvgl(gui_align_t anchor)
-{
-    switch (anchor) {
-    case GUI_ALIGN_TOP_LEFT:     return LV_ALIGN_TOP_LEFT;
-    case GUI_ALIGN_TOP_MID:      return LV_ALIGN_TOP_MID;
-    case GUI_ALIGN_TOP_RIGHT:    return LV_ALIGN_TOP_RIGHT;
-    case GUI_ALIGN_MID_LEFT:     return LV_ALIGN_LEFT_MID;
-    case GUI_ALIGN_MID:          return LV_ALIGN_CENTER;
-    case GUI_ALIGN_MID_RIGHT:    return LV_ALIGN_RIGHT_MID;
-    case GUI_ALIGN_BOTTOM_LEFT:  return LV_ALIGN_BOTTOM_LEFT;
-    case GUI_ALIGN_BOTTOM_MID:   return LV_ALIGN_BOTTOM_MID;
-    case GUI_ALIGN_BOTTOM_RIGHT: return LV_ALIGN_BOTTOM_RIGHT;
-    default:                     return LV_ALIGN_TOP_LEFT;
-    }
-}
-
-/**
- * @brief 排布对齐 → 后端对齐
- */
-static lv_flex_align_t flow_align_to_lvgl(gui_flow_align_t align)
-{
-    switch (align) {
-    case GUI_FLOW_ALIGN_START:  return LV_FLEX_ALIGN_START;
-    case GUI_FLOW_ALIGN_CENTER: return LV_FLEX_ALIGN_CENTER;
-    case GUI_FLOW_ALIGN_END:    return LV_FLEX_ALIGN_END;
-    default:                    return LV_FLEX_ALIGN_START;
-    }
-}
-
-/* ── 尺寸循环判定 ──────────────────────────────────────────────────── */
-
-/**
- * @brief 后端坐标的上限
- *
- * 后端的坐标是有界的（29 位带符号）。超过这个上限的像素值**无法被后端
- * 表达**：公共 API 必须拒绝它，而不是先截断成一个不同的值再接受。
- */
 #define GUI_SIZE_VALUE_MAX 0x1FFFFFFFu
 
-/**
- * @brief 一个像素尺寸能不能被后端表达
- */
 static bool px_value_expressible(int32_t value)
 {
     return value >= 0 && (uint32_t)value <= GUI_SIZE_VALUE_MAX;
 }
 
-/**
- * @brief 父控件在某一轴上是不是"按内容"
- *
- * 没有父控件（控件是根）时返回 false：根的默认尺寸来源是视口的固定
- * 像素，屏幕不是控件，不参与循环判定。
- */
 static bool parent_is_content(gui_platform_t *platform, const gui_widget_slot_t *slot,
                               bool width_axis)
 {
@@ -116,38 +37,24 @@ static bool parent_is_content(gui_platform_t *platform, const gui_widget_slot_t 
                       : (parent->size_mode_h == GUI_SIZE_MODE_CONTENT);
 }
 
-/**
- * @brief 有没有子项在某一轴上是"占满父内容区"
- *
- * 只有**直接子项**参与判定：间接子孙的尺寸依赖链是传递的，直接父子
- * 一对就足以把循环掐断。
- */
 static bool has_filling_child(gui_platform_t *platform, const gui_widget_slot_t *slot,
                               bool width_axis)
 {
     gui_widget_registry_t *reg = platform->registry;
-    for (uint32_t i = 0; i < GUI_WIDGET_REGISTRY_CAPACITY; i++) {
-        gui_widget_slot_t *child = &reg->slots[i];
-        if (child->state != GUI_WIDGET_SLOT_LIVE || child->parent_id != slot->id) {
-            continue;
+    int32_t cidx = slot->first_child_idx;
+    while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+        gui_widget_slot_t *child = &reg->slots[cidx];
+        if (child->state == GUI_WIDGET_SLOT_LIVE) {
+            if (width_axis ? (child->size_mode_w == GUI_SIZE_MODE_FILL)
+                           : (child->size_mode_h == GUI_SIZE_MODE_FILL)) {
+                return true;
+            }
         }
-        if (width_axis ? (child->size_mode_w == GUI_SIZE_MODE_FILL)
-                       : (child->size_mode_h == GUI_SIZE_MODE_FILL)) {
-            return true;
-        }
+        cidx = child->next_sibling_idx;
     }
     return false;
 }
 
-/**
- * @brief 把一组新的尺寸模式写进槽之前，先问一句"会不会形成尺寸循环"
- *
- * 两种方向都要问：
- *   - 新尺寸是 FILL，而父控件同轴是 CONTENT → 循环；
- *   - 新尺寸是 CONTENT，而某个直接子项同轴是 FILL → 循环。
- *
- * @return true 表示会形成循环（调用方必须拒绝这次改动）
- */
 static bool would_create_size_cycle(gui_platform_t *platform, const gui_widget_slot_t *slot,
                                     gui_size_mode_t mode_w, gui_size_mode_t mode_h)
 {
@@ -171,11 +78,7 @@ static bool would_create_size_cycle(gui_platform_t *platform, const gui_widget_s
 int gui_widget_set_geometry(gui_platform_t *platform, gui_widget_t widget,
                             const gui_geometry_t *geometry)
 {
-    if (!platform || !platform->registry) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (!geometry) {
+    if (!platform || !platform->registry || !geometry) {
         errno = EINVAL;
         return -1;
     }
@@ -189,10 +92,6 @@ int gui_widget_set_geometry(gui_platform_t *platform, gui_widget_t widget,
         errno = EINVAL;
         return -1;
     }
-    /*
-     * 像素尺寸必须能被后端表达：负值与超出坐标范围的值都被拒绝。
-     * 校验**在改动任何状态之前**完成——不先截断再验证。
-     */
     if (geometry->width.mode == GUI_SIZE_MODE_PX &&
         !px_value_expressible(geometry->width.value)) {
         errno = EINVAL;
@@ -203,35 +102,27 @@ int gui_widget_set_geometry(gui_platform_t *platform, gui_widget_t widget,
         errno = EINVAL;
         return -1;
     }
-
-    /* 尺寸循环必须在改动任何状态之前被拒绝。 */
     if (would_create_size_cycle(platform, slot, geometry->width.mode, geometry->height.mode)) {
         errno = EINVAL;
         return -1;
     }
 
-    /* 定位切成绝对坐标；尺寸来源由调用方给出。 */
-    lv_obj_set_align(slot->obj, LV_ALIGN_TOP_LEFT);
-    lv_obj_set_pos(slot->obj, geometry->x, geometry->y);
-    lv_obj_set_width(slot->obj, size_to_lvgl(geometry->width.mode, geometry->width.value));
-    lv_obj_set_height(slot->obj, size_to_lvgl(geometry->height.mode, geometry->height.value));
-
     slot->absolute_pos = true;
+    slot->pos_x = geometry->x;
+    slot->pos_y = geometry->y;
     slot->size_mode_w = geometry->width.mode;
     slot->size_mode_h = geometry->height.mode;
     slot->size_value_w = geometry->width.value;
     slot->size_value_h = geometry->height.value;
+
+    gui_platform_mark_layout_dirty(platform);
     return 0;
 }
 
 int gui_widget_set_alignment(gui_platform_t *platform, gui_widget_t widget,
                              const gui_alignment_t *alignment)
 {
-    if (!platform || !platform->registry) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (!alignment) {
+    if (!platform || !platform->registry || !alignment) {
         errno = EINVAL;
         return -1;
     }
@@ -245,24 +136,18 @@ int gui_widget_set_alignment(gui_platform_t *platform, gui_widget_t widget,
         return -1;
     }
 
-    /* 锚点定位：偏移相对锚点计算。尺寸来源不动。 */
-    lv_obj_align(slot->obj, anchor_to_lvgl(alignment->anchor), alignment->x_offset,
-                 alignment->y_offset);
-
     slot->absolute_pos = false;
     slot->anchor = alignment->anchor;
     slot->align_x = alignment->x_offset;
     slot->align_y = alignment->y_offset;
+
+    gui_platform_mark_layout_dirty(platform);
     return 0;
 }
 
 int gui_widget_set_layout(gui_platform_t *platform, gui_widget_t widget, const gui_layout_t *layout)
 {
-    if (!platform || !platform->registry) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (!layout) {
+    if (!platform || !platform->registry || !layout) {
         errno = EINVAL;
         return -1;
     }
@@ -271,7 +156,6 @@ int gui_widget_set_layout(gui_platform_t *platform, gui_widget_t widget, const g
         errno = EINVAL;
         return -1;
     }
-    /* 业务回调里不允许改布局：回调期间树结构必须保持稳定。 */
     if (platform->registry->callback_depth > 0) {
         errno = EBUSY;
         return -1;
@@ -287,53 +171,18 @@ int gui_widget_set_layout(gui_platform_t *platform, gui_widget_t widget, const g
         return -1;
     }
 
-    /* 标签是叶子：排布对它没有意义。
-     *
-     * 但它可以在流式父里靠**伸展权重**去适配宽度——那一支只应用
-     * flex grow，其余容器字段必须都是默认值。 */
-    if (slot->kind == GUI_WIDGET_LABEL) {
+    if (slot->kind == GUI_WIDGET_LABEL || slot->kind == GUI_WIDGET_SLIDER ||
+        slot->kind == GUI_WIDGET_TEXTINPUT) {
         if (layout->flow != GUI_FLOW_NONE || layout->gap != 0 ||
             layout->pad_top != 0 || layout->pad_bottom != 0 ||
             layout->pad_left != 0 || layout->pad_right != 0) {
             errno = EOPNOTSUPP;
             return -1;
         }
-        lv_obj_set_flex_grow(slot->obj, (uint8_t)layout->grow);
         slot->grow = layout->grow;
+        gui_platform_mark_layout_dirty(platform);
         return 0;
     }
-
-    switch (layout->flow) {
-    case GUI_FLOW_ROW:
-        lv_obj_set_flex_flow(slot->obj, LV_FLEX_FLOW_ROW);
-        /* 横向排布时，相邻子项之间的间距落在"列间距"上。 */
-        lv_obj_set_style_pad_column(slot->obj, layout->gap, 0);
-        lv_obj_set_flex_align(slot->obj, flow_align_to_lvgl(layout->main_align),
-                              flow_align_to_lvgl(layout->cross_align), LV_FLEX_ALIGN_START);
-        break;
-    case GUI_FLOW_COLUMN:
-        lv_obj_set_flex_flow(slot->obj, LV_FLEX_FLOW_COLUMN);
-        /* 纵向排布时，相邻子项之间的间距落在"行间距"上。 */
-        lv_obj_set_style_pad_row(slot->obj, layout->gap, 0);
-        lv_obj_set_flex_align(slot->obj, flow_align_to_lvgl(layout->main_align),
-                              flow_align_to_lvgl(layout->cross_align), LV_FLEX_ALIGN_START);
-        break;
-    case GUI_FLOW_NONE:
-    default:
-        /* 不排布：子项各自定位。
-         *
-         * 注意：后端的 flex 对齐入口会顺手把排布模式打开，所以"不排布"
-         * 这一支**不能**调用它——否则排布又被偷偷打开了。 */
-        lv_obj_set_style_layout(slot->obj, LV_LAYOUT_NONE, 0);
-        break;
-    }
-
-    lv_obj_set_flex_grow(slot->obj, (uint8_t)layout->grow);
-
-    lv_obj_set_style_pad_top(slot->obj, layout->pad_top, 0);
-    lv_obj_set_style_pad_bottom(slot->obj, layout->pad_bottom, 0);
-    lv_obj_set_style_pad_left(slot->obj, layout->pad_left, 0);
-    lv_obj_set_style_pad_right(slot->obj, layout->pad_right, 0);
 
     slot->flow = layout->flow;
     slot->main_align = layout->main_align;
@@ -344,16 +193,14 @@ int gui_widget_set_layout(gui_platform_t *platform, gui_widget_t widget, const g
     slot->pad_bottom = layout->pad_bottom;
     slot->pad_left = layout->pad_left;
     slot->pad_right = layout->pad_right;
+
+    gui_platform_mark_layout_dirty(platform);
     return 0;
 }
 
 int gui_widget_set_scroll(gui_platform_t *platform, gui_widget_t widget, const gui_scroll_t *scroll)
 {
-    if (!platform || !platform->registry) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (!scroll) {
+    if (!platform || !platform->registry || !scroll) {
         errno = EINVAL;
         return -1;
     }
@@ -369,13 +216,18 @@ int gui_widget_set_scroll(gui_platform_t *platform, gui_widget_t widget, const g
     }
 
     if (slot->kind == GUI_WIDGET_LABEL) {
-        /* 标签不滚动：滚动标志必须都是 false。 */
         if (scroll->horizontal || scroll->vertical) {
             errno = EOPNOTSUPP;
             return -1;
         }
+    } else if (slot->kind == GUI_WIDGET_SLIDER || slot->kind == GUI_WIDGET_TEXTINPUT) {
+        if (scroll->horizontal || scroll->vertical ||
+            scroll->text_mode != GUI_TEXT_MODE_WRAP ||
+            scroll->text_align != GUI_TEXT_ALIGN_LEFT) {
+            errno = EOPNOTSUPP;
+            return -1;
+        }
     } else {
-        /* 容器与按钮不承载长文本：文本字段必须是默认值。 */
         if (scroll->text_mode != GUI_TEXT_MODE_WRAP ||
             scroll->text_align != GUI_TEXT_ALIGN_LEFT) {
             errno = EOPNOTSUPP;
@@ -383,34 +235,483 @@ int gui_widget_set_scroll(gui_platform_t *platform, gui_widget_t widget, const g
         }
     }
 
-    lv_dir_t dir = LV_DIR_NONE;
-    if (scroll->horizontal && scroll->vertical) {
-        dir = LV_DIR_ALL;
-    } else if (scroll->horizontal) {
-        dir = LV_DIR_HOR;
-    } else if (scroll->vertical) {
-        dir = LV_DIR_VER;
-    }
-    lv_obj_set_scroll_dir(slot->obj, dir);
-    lv_obj_set_scrollbar_mode(slot->obj,
-                              dir == LV_DIR_NONE ? LV_SCROLLBAR_MODE_OFF : LV_SCROLLBAR_MODE_AUTO);
-
-    if (slot->kind == GUI_WIDGET_LABEL) {
-        lv_label_set_long_mode(slot->obj, scroll->text_mode == GUI_TEXT_MODE_CLIP
-                                                ? LV_LABEL_LONG_CLIP
-                                                : LV_LABEL_LONG_WRAP);
-    }
-    lv_obj_set_style_text_align(slot->obj,
-                                 scroll->text_align == GUI_TEXT_ALIGN_CENTER
-                                     ? LV_TEXT_ALIGN_CENTER
-                                     : (scroll->text_align == GUI_TEXT_ALIGN_RIGHT
-                                            ? LV_TEXT_ALIGN_RIGHT
-                                            : LV_TEXT_ALIGN_LEFT),
-                                 0);
-
     slot->scroll_h = scroll->horizontal;
     slot->scroll_v = scroll->vertical;
+    if (!slot->scroll_h) slot->scroll_x = 0;
+    if (!slot->scroll_v) slot->scroll_y = 0;
     slot->text_mode = scroll->text_mode;
     slot->text_align = scroll->text_align;
+
+    gui_platform_mark_layout_dirty(platform);
     return 0;
+}
+
+/* ── 两遍式原生布局引擎 ───────────────────────────────────────────── */
+
+static void measure_slot(gui_platform_t *platform, int32_t idx, int32_t avail_w,
+                         int32_t *out_w, int32_t *out_h)
+{
+    gui_widget_registry_t *reg = platform->registry;
+    const gui_widget_slot_t *slot = &reg->slots[idx];
+
+    if (slot->size_mode_w == GUI_SIZE_MODE_PX && slot->size_mode_h == GUI_SIZE_MODE_PX) {
+        *out_w = slot->size_value_w;
+        *out_h = slot->size_value_h;
+        return;
+    }
+
+    int32_t cw = 0;
+    int32_t ch = 0;
+
+    if (slot->kind == GUI_WIDGET_LABEL) {
+        int32_t max_w = 0;
+        bool wrap = (slot->text_mode == GUI_TEXT_MODE_WRAP);
+        if (slot->size_mode_w == GUI_SIZE_MODE_PX) {
+            max_w = slot->size_value_w - slot->pad_left - slot->pad_right;
+            if (max_w < 1) max_w = 1;
+        } else if (slot->size_mode_w == GUI_SIZE_MODE_FILL && avail_w > 0) {
+            max_w = avail_w - slot->pad_left - slot->pad_right;
+            if (max_w < 1) max_w = 1;
+        } else {
+            wrap = false;
+        }
+        int32_t tw = 0, th = 0;
+        gui_font_measure_text(slot->appearance.font, platform->fallback_fonts[slot->appearance.font], slot->text ? slot->text : "",
+                              max_w, wrap, &tw, &th);
+        cw = tw + slot->pad_left + slot->pad_right;
+        ch = th + slot->pad_top + slot->pad_bottom;
+    } else if (slot->kind == GUI_WIDGET_SLIDER) {
+        cw = 160;
+        ch = 24;
+    } else if (slot->kind == GUI_WIDGET_TEXTINPUT) {
+        const gui_builtin_font_t *bf = gui_font_get_builtin(slot->appearance.font);
+        int32_t lh = bf ? (int32_t)bf->line_height : 16;
+        cw = 200;
+        ch = lh + 12;
+        if (ch < 32) ch = 32;
+    } else if (slot->first_child_idx < 0) {
+        if (slot->kind == GUI_WIDGET_BUTTON) {
+            cw = (slot->icon != GUI_ICON_NONE) ? 36 : 80;
+            ch = 36;
+        } else {
+            cw = slot->pad_left + slot->pad_right;
+            ch = slot->pad_top + slot->pad_bottom;
+        }
+    } else {
+        int32_t inner_avail_w = 0;
+        if (slot->size_mode_w == GUI_SIZE_MODE_PX) {
+            inner_avail_w = slot->size_value_w - slot->pad_left - slot->pad_right;
+        } else if (slot->size_mode_w == GUI_SIZE_MODE_FILL && avail_w > 0) {
+            inner_avail_w = avail_w - slot->pad_left - slot->pad_right;
+        }
+        if (inner_avail_w < 0) inner_avail_w = 0;
+
+        int32_t sum_w = 0, sum_h = 0, max_w = 0, max_h = 0;
+        int32_t vis_count = 0;
+        int32_t cidx = slot->first_child_idx;
+        while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+            const gui_widget_slot_t *child = &reg->slots[cidx];
+            if (child->state == GUI_WIDGET_SLOT_LIVE &&
+                (child->flags & GUI_WIDGET_FLAG_VISIBLE) != 0u) {
+                int32_t mw = 0, mh = 0;
+                measure_slot(platform, cidx, inner_avail_w, &mw, &mh);
+                if (slot->flow == GUI_FLOW_ROW) {
+                    sum_w += mw;
+                    if (vis_count > 0) sum_w += slot->gap;
+                    if (mh > max_h) max_h = mh;
+                } else if (slot->flow == GUI_FLOW_COLUMN) {
+                    if (mw > max_w) max_w = mw;
+                    sum_h += mh;
+                    if (vis_count > 0) sum_h += slot->gap;
+                } else {
+                    int32_t rx = (child->absolute_pos ? child->pos_x : 0) + mw;
+                    int32_t ry = (child->absolute_pos ? child->pos_y : 0) + mh;
+                    if (rx > max_w) max_w = rx;
+                    if (ry > max_h) max_h = ry;
+                }
+                vis_count++;
+            }
+            cidx = child->next_sibling_idx;
+        }
+        if (slot->flow == GUI_FLOW_ROW) {
+            cw = sum_w + slot->pad_left + slot->pad_right;
+            ch = max_h + slot->pad_top + slot->pad_bottom;
+        } else if (slot->flow == GUI_FLOW_COLUMN) {
+            cw = max_w + slot->pad_left + slot->pad_right;
+            ch = sum_h + slot->pad_top + slot->pad_bottom;
+        } else {
+            cw = max_w + slot->pad_left + slot->pad_right;
+            ch = max_h + slot->pad_top + slot->pad_bottom;
+        }
+    }
+
+    *out_w = (slot->size_mode_w == GUI_SIZE_MODE_PX) ? slot->size_value_w : cw;
+    *out_h = (slot->size_mode_h == GUI_SIZE_MODE_PX) ? slot->size_value_h : ch;
+}
+
+static void place_by_anchor(gui_align_t anchor, int32_t cx, int32_t cy, int32_t cw, int32_t ch,
+                            int32_t w, int32_t h, int32_t ox, int32_t oy,
+                            int32_t *out_x, int32_t *out_y)
+{
+    int32_t x = cx;
+    int32_t y = cy;
+
+    switch (anchor) {
+    case GUI_ALIGN_TOP_LEFT:
+    case GUI_ALIGN_MID_LEFT:
+    case GUI_ALIGN_BOTTOM_LEFT:
+        x = cx;
+        break;
+    case GUI_ALIGN_TOP_MID:
+    case GUI_ALIGN_MID:
+    case GUI_ALIGN_BOTTOM_MID:
+        x = cx + (cw - w) / 2;
+        break;
+    case GUI_ALIGN_TOP_RIGHT:
+    case GUI_ALIGN_MID_RIGHT:
+    case GUI_ALIGN_BOTTOM_RIGHT:
+        x = cx + cw - w;
+        break;
+    default:
+        break;
+    }
+
+    switch (anchor) {
+    case GUI_ALIGN_TOP_LEFT:
+    case GUI_ALIGN_TOP_MID:
+    case GUI_ALIGN_TOP_RIGHT:
+        y = cy;
+        break;
+    case GUI_ALIGN_MID_LEFT:
+    case GUI_ALIGN_MID:
+    case GUI_ALIGN_MID_RIGHT:
+        y = cy + (ch - h) / 2;
+        break;
+    case GUI_ALIGN_BOTTOM_LEFT:
+    case GUI_ALIGN_BOTTOM_MID:
+    case GUI_ALIGN_BOTTOM_RIGHT:
+        y = cy + ch - h;
+        break;
+    default:
+        break;
+    }
+
+    *out_x = x + ox;
+    *out_y = y + oy;
+}
+
+static void arrange_children(gui_platform_t *platform, int32_t parent_idx);
+
+static void layout_subtree(gui_platform_t *platform, int32_t idx,
+                           int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    gui_widget_slot_t *slot = &platform->registry->slots[idx];
+    slot->geom_x = x;
+    slot->geom_y = y;
+    slot->geom_width = w < 0 ? 0 : w;
+    slot->geom_height = h < 0 ? 0 : h;
+    arrange_children(platform, idx);
+}
+
+static void arrange_children(gui_platform_t *platform, int32_t parent_idx)
+{
+    gui_widget_registry_t *reg = platform->registry;
+    gui_widget_slot_t *parent = &reg->slots[parent_idx];
+
+    int32_t pad_l = parent->pad_left;
+    int32_t pad_r = parent->pad_right;
+    int32_t pad_t = parent->pad_top;
+    int32_t pad_b = parent->pad_bottom;
+
+    int32_t cw = parent->geom_width - pad_l - pad_r;
+    int32_t ch = parent->geom_height - pad_t - pad_b;
+    if (cw < 0) cw = 0;
+    if (ch < 0) ch = 0;
+
+    int32_t origin_x = parent->geom_x + pad_l;
+    int32_t origin_y = parent->geom_y + pad_t;
+
+    if (parent->first_child_idx < 0) {
+        parent->content_w = parent->geom_width;
+        parent->content_h = parent->geom_height;
+        parent->scroll_x = 0;
+        parent->scroll_y = 0;
+        return;
+    }
+
+    if (parent->flow == GUI_FLOW_ROW || parent->flow == GUI_FLOW_COLUMN) {
+        bool is_row = (parent->flow == GUI_FLOW_ROW);
+        int32_t main_avail = is_row ? cw : ch;
+        int32_t cross_avail = is_row ? ch : cw;
+
+        /* 收集可见子项的测量尺寸与 grow 权重 */
+        int32_t vis_count = 0;
+        int32_t fixed_main = 0;
+        uint32_t total_grow = 0;
+
+        int32_t cidx = parent->first_child_idx;
+        while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+            gui_widget_slot_t *child = &reg->slots[cidx];
+            if (child->state == GUI_WIDGET_SLOT_LIVE &&
+                (child->flags & GUI_WIDGET_FLAG_VISIBLE) != 0u) {
+                vis_count++;
+                if (child->grow > 0u) {
+                    total_grow += child->grow;
+                } else {
+                    int32_t mw = 0, mh = 0;
+                    measure_slot(platform, cidx, cw, &mw, &mh);
+                    if (is_row) {
+                        int32_t w = (child->size_mode_w == GUI_SIZE_MODE_FILL) ? cw : mw;
+                        fixed_main += w;
+                    } else {
+                        int32_t h = (child->size_mode_h == GUI_SIZE_MODE_FILL) ? ch : mh;
+                        fixed_main += h;
+                    }
+                }
+            }
+            cidx = child->next_sibling_idx;
+        }
+
+        int32_t total_gap = (vis_count > 1) ? parent->gap * (vis_count - 1) : 0;
+        int32_t remain_main = main_avail - fixed_main - total_gap;
+        if (remain_main < 0) remain_main = 0;
+
+        /* 先计算总主轴跨度以支持 CENTER / END 对齐 */
+        int32_t total_main_used = fixed_main + total_gap + (total_grow > 0u ? remain_main : 0);
+        int32_t start_main = 0;
+        if (total_main_used < main_avail) {
+            if (parent->main_align == GUI_FLOW_ALIGN_CENTER) {
+                start_main = (main_avail - total_main_used) / 2;
+            } else if (parent->main_align == GUI_FLOW_ALIGN_END) {
+                start_main = main_avail - total_main_used;
+            }
+        }
+
+        int32_t cur_main = start_main;
+        int32_t grow_used = 0;
+        uint32_t grow_seen = 0;
+        int32_t max_cross_used = 0;
+
+        /* 先计算内容总尺寸并夹紧 scroll_x / scroll_y */
+        int32_t content_main = total_main_used + (is_row ? (pad_l + pad_r) : (pad_t + pad_b));
+        if (is_row) {
+            parent->content_w = content_main > parent->geom_width ? content_main : parent->geom_width;
+        } else {
+            parent->content_h = content_main > parent->geom_height ? content_main : parent->geom_height;
+        }
+
+        /* 夹紧滚动偏移 */
+        int32_t max_sx = parent->scroll_h && parent->content_w > parent->geom_width
+                             ? (parent->content_w - parent->geom_width)
+                             : 0;
+        int32_t max_sy = parent->scroll_v && parent->content_h > parent->geom_height
+                             ? (parent->content_h - parent->geom_height)
+                             : 0;
+        if (parent->scroll_x < 0) parent->scroll_x = 0;
+        if (parent->scroll_x > max_sx) parent->scroll_x = max_sx;
+        if (parent->scroll_y < 0) parent->scroll_y = 0;
+        if (parent->scroll_y > max_sy) parent->scroll_y = max_sy;
+
+        cidx = parent->first_child_idx;
+        while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+            gui_widget_slot_t *child = &reg->slots[cidx];
+            if (child->state == GUI_WIDGET_SLOT_LIVE &&
+                (child->flags & GUI_WIDGET_FLAG_VISIBLE) != 0u) {
+                int32_t mw = 0, mh = 0;
+                measure_slot(platform, cidx, cw, &mw, &mh);
+
+                int32_t w = 0, h = 0;
+                if (is_row) {
+                    if (child->grow > 0u && total_grow > 0u) {
+                        grow_seen += child->grow;
+                        int32_t next_used = (int32_t)(((int64_t)remain_main * (int64_t)grow_seen)
+                                                      / (int64_t)total_grow);
+                        w = next_used - grow_used;
+                        grow_used = next_used;
+                    } else if (child->size_mode_w == GUI_SIZE_MODE_FILL) {
+                        w = cw;
+                    } else {
+                        w = mw;
+                    }
+                    if (child->size_mode_h == GUI_SIZE_MODE_FILL) {
+                        h = ch;
+                    } else if (child->size_mode_h == GUI_SIZE_MODE_PX) {
+                        h = child->size_value_h;
+                    } else if (child->kind == GUI_WIDGET_LABEL &&
+                               child->text_mode == GUI_TEXT_MODE_WRAP) {
+                        int32_t tw = 0, th = 0;
+                        gui_font_measure_text(child->appearance.font, platform->fallback_fonts[child->appearance.font],
+                                              child->text ? child->text : "", w, true, &tw, &th);
+                        h = th + child->pad_top + child->pad_bottom;
+                    } else {
+                        h = mh;
+                    }
+
+                    int32_t cy = 0;
+                    if (parent->cross_align == GUI_FLOW_ALIGN_CENTER) {
+                        cy = (cross_avail - h) / 2;
+                    } else if (parent->cross_align == GUI_FLOW_ALIGN_END) {
+                        cy = cross_avail - h;
+                    }
+                    layout_subtree(platform, cidx,
+                                   origin_x + cur_main - parent->scroll_x,
+                                   origin_y + cy - parent->scroll_y, w, h);
+                    cur_main += w + parent->gap;
+                    if (h > max_cross_used) max_cross_used = h;
+                } else {
+                    if (child->size_mode_w == GUI_SIZE_MODE_FILL) {
+                        w = cw;
+                    } else if (child->size_mode_w == GUI_SIZE_MODE_PX) {
+                        w = child->size_value_w;
+                    } else {
+                        w = mw;
+                    }
+                    if (child->grow > 0u && total_grow > 0u) {
+                        grow_seen += child->grow;
+                        int32_t next_used = (int32_t)(((int64_t)remain_main * (int64_t)grow_seen)
+                                                      / (int64_t)total_grow);
+                        h = next_used - grow_used;
+                        grow_used = next_used;
+                    } else if (child->size_mode_h == GUI_SIZE_MODE_FILL) {
+                        h = ch;
+                    } else if (child->size_mode_h == GUI_SIZE_MODE_PX) {
+                        h = child->size_value_h;
+                    } else if (child->kind == GUI_WIDGET_LABEL &&
+                               child->text_mode == GUI_TEXT_MODE_WRAP) {
+                        int32_t tw = 0, th = 0;
+                        gui_font_measure_text(child->appearance.font, platform->fallback_fonts[child->appearance.font],
+                                              child->text ? child->text : "", w, true, &tw, &th);
+                        h = th + child->pad_top + child->pad_bottom;
+                    } else {
+                        h = mh;
+                    }
+
+                    int32_t cx = 0;
+                    if (parent->cross_align == GUI_FLOW_ALIGN_CENTER) {
+                        cx = (cross_avail - w) / 2;
+                    } else if (parent->cross_align == GUI_FLOW_ALIGN_END) {
+                        cx = cross_avail - w;
+                    }
+                    layout_subtree(platform, cidx,
+                                   origin_x + cx - parent->scroll_x,
+                                   origin_y + cur_main - parent->scroll_y, w, h);
+                    cur_main += h + parent->gap;
+                    if (w > max_cross_used) max_cross_used = w;
+                }
+            }
+            cidx = child->next_sibling_idx;
+        }
+
+        if (is_row) {
+            int32_t ch_tot = max_cross_used + pad_t + pad_b;
+            parent->content_h = ch_tot > parent->geom_height ? ch_tot : parent->geom_height;
+        } else {
+            int32_t cw_tot = max_cross_used + pad_l + pad_r;
+            parent->content_w = cw_tot > parent->geom_width ? cw_tot : parent->geom_width;
+        }
+        return;
+    }
+
+    /* GUI_FLOW_NONE：子项按绝对坐标或锚点自由定位 */
+    int32_t max_right = 0;
+    int32_t max_bottom = 0;
+
+    /* 第一遍统计内容边界以支持滚动条夹紧 */
+    int32_t cidx = parent->first_child_idx;
+    while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+        gui_widget_slot_t *child = &reg->slots[cidx];
+        if (child->state == GUI_WIDGET_SLOT_LIVE &&
+            (child->flags & GUI_WIDGET_FLAG_VISIBLE) != 0u) {
+            int32_t mw = 0, mh = 0;
+            measure_slot(platform, cidx, cw, &mw, &mh);
+            int32_t w = (child->size_mode_w == GUI_SIZE_MODE_FILL) ? cw : mw;
+            int32_t h = (child->size_mode_h == GUI_SIZE_MODE_FILL) ? ch : mh;
+            int32_t lx = 0, ly = 0;
+            if (child->absolute_pos) {
+                lx = child->pos_x;
+                ly = child->pos_y;
+            } else {
+                place_by_anchor(child->anchor, 0, 0, cw, ch, w, h,
+                                child->align_x, child->align_y, &lx, &ly);
+            }
+            if (lx + w > max_right) max_right = lx + w;
+            if (ly + h > max_bottom) max_bottom = ly + h;
+        }
+        cidx = child->next_sibling_idx;
+    }
+
+    parent->content_w = (max_right + pad_l + pad_r > parent->geom_width)
+                            ? (max_right + pad_l + pad_r)
+                            : parent->geom_width;
+    parent->content_h = (max_bottom + pad_t + pad_b > parent->geom_height)
+                            ? (max_bottom + pad_t + pad_b)
+                            : parent->geom_height;
+
+    int32_t max_sx = parent->scroll_h && parent->content_w > parent->geom_width
+                         ? (parent->content_w - parent->geom_width)
+                         : 0;
+    int32_t max_sy = parent->scroll_v && parent->content_h > parent->geom_height
+                         ? (parent->content_h - parent->geom_height)
+                         : 0;
+    if (parent->scroll_x < 0) parent->scroll_x = 0;
+    if (parent->scroll_x > max_sx) parent->scroll_x = max_sx;
+    if (parent->scroll_y < 0) parent->scroll_y = 0;
+    if (parent->scroll_y > max_sy) parent->scroll_y = max_sy;
+
+    cidx = parent->first_child_idx;
+    while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
+        gui_widget_slot_t *child = &reg->slots[cidx];
+        if (child->state == GUI_WIDGET_SLOT_LIVE &&
+            (child->flags & GUI_WIDGET_FLAG_VISIBLE) != 0u) {
+            int32_t mw = 0, mh = 0;
+            measure_slot(platform, cidx, cw, &mw, &mh);
+            int32_t w = (child->size_mode_w == GUI_SIZE_MODE_FILL) ? cw : mw;
+            int32_t h = (child->size_mode_h == GUI_SIZE_MODE_FILL) ? ch : mh;
+            int32_t sx = 0, sy = 0;
+            if (child->absolute_pos) {
+                sx = origin_x + child->pos_x - parent->scroll_x;
+                sy = origin_y + child->pos_y - parent->scroll_y;
+            } else {
+                place_by_anchor(child->anchor, origin_x - parent->scroll_x,
+                                origin_y - parent->scroll_y, cw, ch, w, h,
+                                child->align_x, child->align_y, &sx, &sy);
+            }
+            layout_subtree(platform, cidx, sx, sy, w, h);
+        }
+        cidx = child->next_sibling_idx;
+    }
+}
+
+void gui_layout_update(gui_platform_t *platform)
+{
+    if (!platform || !platform->registry) {
+        return;
+    }
+    gui_widget_registry_t *reg = platform->registry;
+    int32_t vw = (int32_t)platform->width;
+    int32_t vh = (int32_t)platform->height;
+
+    int32_t ridx = reg->root_first_idx;
+    while (ridx >= 0 && ridx < GUI_WIDGET_REGISTRY_CAPACITY) {
+        gui_widget_slot_t *root = &reg->slots[ridx];
+        if (root->state == GUI_WIDGET_SLOT_LIVE &&
+            (root->flags & GUI_WIDGET_FLAG_VISIBLE) != 0u) {
+            int32_t mw = 0, mh = 0;
+            measure_slot(platform, ridx, vw, &mw, &mh);
+            int32_t w = (root->size_mode_w == GUI_SIZE_MODE_FILL) ? vw : mw;
+            int32_t h = (root->size_mode_h == GUI_SIZE_MODE_FILL) ? vh : mh;
+            int32_t rx = 0, ry = 0;
+            if (root->absolute_pos) {
+                rx = root->pos_x;
+                ry = root->pos_y;
+            } else {
+                place_by_anchor(root->anchor, 0, 0, vw, vh, w, h,
+                                root->align_x, root->align_y, &rx, &ry);
+            }
+            layout_subtree(platform, ridx, rx, ry, w, h);
+        }
+        ridx = root->next_sibling_idx;
+    }
+
+    platform->needs_layout = false;
 }

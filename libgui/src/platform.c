@@ -1,14 +1,15 @@
 #include <gui/gui_platform.h>
+#include <gui/gui_resource.h>
+#include <gui_font_private.h>
 #include <gui_input_private.h>
-#include <gui_lvgl_private.h>
 #include <gui_platform_private.h>
-#include <gui_theme_private.h>
+#include <gui_pool_private.h>
+#include <gui_render_private.h>
 #include <gui_tick.h>
 #include <gui_widget_private.h>
 #include <gfx.h>
 #include "gfx_client_policy.h"
 #include <uapi/fb.h>
-#include <src/display/lv_display_private.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -19,12 +20,9 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/* struct gui_platform 迁移到 libgui/internal/gui_platform_private.h：
- * 字段原样保留，只新增 `gui_input_t *input`。 */
-
 static gui_platform_t *g_active_platform = NULL;
 
-/* ── 平台内部辅助（供 libgui/src/input.c 使用） ─────────────────── */
+/* ── 平台内部辅助 ─────────────────────────────────────────────────── */
 
 bool gui_platform_alive(const gui_platform_t *platform)
 {
@@ -82,7 +80,6 @@ int gui_platform_acquire_view(gui_platform_t *platform, bool *acquired_here)
         return -1;
     }
     if (platform->acquired) {
-        /* 平台已经持有显示所有权：本次调用不取得所有权。 */
         return 0;
     }
 
@@ -98,6 +95,35 @@ int gui_platform_acquire_view(gui_platform_t *platform, bool *acquired_here)
     return 0;
 }
 
+void *gui_platform_pool_alloc(gui_platform_t *platform, size_t size)
+{
+    if (!platform) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return gui_pool_alloc(platform->pool, size);
+}
+
+void gui_platform_pool_free(gui_platform_t *platform, void *ptr)
+{
+    if (!platform) {
+        return;
+    }
+    gui_pool_free(platform->pool, ptr);
+}
+
+void gui_platform_pool_stats(const gui_platform_t *platform, gui_pool_stats_t *out)
+{
+    if (!out) {
+        return;
+    }
+    if (!platform) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    gui_pool_get_stats(platform->pool, out);
+}
+
 bool gui_platform_checked_mul_size(size_t a, size_t b, size_t *out)
 {
 #if defined(__has_builtin) && __has_builtin(__builtin_mul_overflow)
@@ -109,79 +135,38 @@ bool gui_platform_checked_mul_size(size_t a, size_t b, size_t *out)
 #endif
 }
 
-/* 脏矩形累积（spec 2026-11-19 §7）。容量满置 overflow 并清空列表：
- * 后续 present 点回退整帧，绝不截断损伤。仅 ONSCREEN 且有 gfx 的
- * flush 路径调用。 */
-static void gui_dirty_record(gui_platform_t *platform, uint32_t x, uint32_t y,
-                             uint32_t w, uint32_t h)
+/* ── 字体回退绑定（gui_resource.h） ───────────────────────────────── */
+
+int gui_font_set_fallback(gui_platform_t *platform, gui_theme_font_t role, gui_font_t *font)
 {
-    if (platform->dirty_overflow) return;
-    if (platform->dirty_count >= GUI_DIRTY_MAX) {
-        platform->dirty_count = 0;
-        platform->dirty_overflow = true;
-        return;
-    }
-    platform->dirty_rects[platform->dirty_count].x = x;
-    platform->dirty_rects[platform->dirty_count].y = y;
-    platform->dirty_rects[platform->dirty_count].w = w;
-    platform->dirty_rects[platform->dirty_count].h = h;
-    platform->dirty_count++;
-}
-
-static void platform_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map){
-    gui_platform_t *platform = (gui_platform_t *)lv_display_get_user_data(disp);
     if (!platform) {
-        lv_display_flush_ready(disp);
-        return;
+        errno = EINVAL;
+        return -1;
     }
-
-    if (!area || !px_map ||
-        area->x1 < 0 || area->y1 < 0 ||
-        area->x1 > area->x2 || area->y1 > area->y2 ||
-        (uint32_t)area->x2 >= platform->width ||
-        (uint32_t)area->y2 >= platform->height) {
-        platform->flush_error = EINVAL;
-        lv_display_flush_ready(disp);
-        return;
+    if ((unsigned int)role >= GUI_THEME_FONT_COUNT) {
+        errno = EINVAL;
+        return -1;
     }
-
-    int32_t area_w = area->x2 - area->x1 + 1;
-    int32_t area_h = area->y2 - area->y1 + 1;
-    size_t stride_bytes = (size_t)area_w * sizeof(uint32_t);
-    size_t total_bytes = stride_bytes * (size_t)area_h;
-
-    if (total_bytes > platform->draw_buf_bytes) {
-        platform->flush_error = EINVAL;
-        lv_display_flush_ready(disp);
-        return;
+    gui_font_t *old = platform->fallback_fonts[role];
+    if (old == font) {
+        return 0;
     }
-
-    if (platform->mode == GUI_MODE_ONSCREEN) {
-        if (platform->gfx) {
-            gfx_sprite_blit(platform->gfx, area->x1, area->y1,
-                            (const uint32_t *)px_map, (uint32_t)stride_bytes,
-                            (uint32_t)area_w, (uint32_t)area_h, false, 0);
-            gui_dirty_record(platform, (uint32_t)area->x1, (uint32_t)area->y1,
-                             (uint32_t)area_w, (uint32_t)area_h);
-            platform->pending_present = true;
-        }
-    } else {
-        const uint32_t *src = (const uint32_t *)px_map;
-        for (int32_t row = 0; row < area_h; row++) {
-            size_t dst_offset = ((size_t)area->y1 + (size_t)row) * (size_t)platform->width + (size_t)area->x1;
-            size_t src_offset = (size_t)row * (size_t)area_w;
-            memcpy(&platform->shadow_canvas[dst_offset], &src[src_offset], stride_bytes);
-        }
-        platform->pending_present = true;
+    if (font) {
+        gui_font_ref_inc(font);
     }
-
-    platform->flush_count++;
-    lv_display_flush_ready(disp);
+    platform->fallback_fonts[role] = font;
+    if (old) {
+        gui_font_ref_dec(old);
+    }
+    gui_platform_mark_full_dirty(platform);
+    return 0;
 }
+
+/* ── 平台生命周期 ─────────────────────────────────────────────────── */
 
 gui_platform_t *gui_platform_create(const gui_config_t *cfg)
 {
-    /* 1. Single instance check */
+    /* 1. 单例检查 */
     if (g_active_platform != NULL) {
         errno = EBUSY;
         return NULL;
@@ -225,7 +210,8 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
             errno = saved_read_err;
             return NULL;
         }
-        if ((size_t)n < sizeof(fb) || fb.width == 0 || fb.height == 0 || fb.format != FB_FORMAT_RGB32) {
+        if ((size_t)n < sizeof(fb) || fb.width == 0 || fb.height == 0 ||
+            fb.format != FB_FORMAT_RGB32) {
             errno = EINVAL;
             return NULL;
         }
@@ -239,7 +225,7 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         }
     }
 
-    /* 2. Bounds check */
+    /* 2. 尺寸与缓冲上限检查 */
     if (req_w > 16383 || req_h > 65535) {
         errno = EOVERFLOW;
         return NULL;
@@ -282,13 +268,13 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         }
     }
 
-    /* 3. Clock availability */
+    /* 3. 时钟可用性 */
     uint64_t init_now = 0;
     if (gui_tick_now_ms(&init_now) != 0) {
         return NULL;
     }
 
-    /* 4. Allocate platform struct */
+    /* 4. 分配平台结构 */
     gui_platform_t *platform = (gui_platform_t *)calloc(1, sizeof(gui_platform_t));
     if (!platform) {
         errno = ENOMEM;
@@ -299,19 +285,10 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
     platform->width = req_w;
     platform->height = req_h;
     platform->buffer_lines = lines;
+    platform->pixel_format = GUI_PIXEL_FORMAT_XRGB8888;
     platform->draw_buf = (uint32_t *)MAP_FAILED;
     platform->shadow_canvas = (uint32_t *)MAP_FAILED;
 
-    /*
-     * 渲染器标识与版本：**创建时**按实际绑定的后端定下来，之后只是被
-     * 读出来。名字不是每次调用现编的字符串。
-     *
-     *   - 屏幕模式：平台绑定的是 OS01 的 2D 图形设备（libgfx 打开的
-     *     那一个 gfx 设备），因此标识是 "os01-gfx0"。
-     *   - 离屏模式：渲染落在进程内的内存画布上，标识是 "os01-offscreen"。
-     *
-     * 版本是被锁定的光栅化库（LVGL）的版本。
-     */
     {
         static const char *const renderer_names[2] = { "os01-gfx0", "os01-offscreen" };
         const char *name = renderer_names[mode == GUI_MODE_OFFSCREEN ? 1 : 0];
@@ -321,15 +298,14 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         }
         memcpy(platform->renderer_name, name, n);
         platform->renderer_name[n] = '\0';
-        platform->renderer_version_major = LVGL_VERSION_MAJOR;
-        platform->renderer_version_minor = LVGL_VERSION_MINOR;
-        platform->renderer_version_patch = LVGL_VERSION_PATCH;
+        platform->renderer_version_major = GUI_NATIVE_RENDERER_VERSION_MAJOR;
+        platform->renderer_version_minor = GUI_NATIVE_RENDERER_VERSION_MINOR;
+        platform->renderer_version_patch = GUI_NATIVE_RENDERER_VERSION_PATCH;
     }
 
     int saved = 0;
-    bool lv_inited = false;
 
-    /* 5. Screen mode gfx initialization */
+    /* 5. 屏幕模式 gfx 初始化 */
     if (mode == GUI_MODE_ONSCREEN) {
         platform->gfx = gfx_open(0, 0, req_w, req_h);
         if (!platform->gfx) {
@@ -345,7 +321,7 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         }
     }
 
-    /* 6. Allocate memory mappings */
+    /* 6. 分配绘制条带缓冲与离屏影子画布 */
     platform->draw_buf = (uint32_t *)mmap(NULL, draw_bytes, PROT_READ | PROT_WRITE,
                                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (platform->draw_buf == MAP_FAILED) {
@@ -365,70 +341,30 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         memset(platform->shadow_canvas, 0, canvas_bytes);
     }
 
-    /* 7. Initialize LVGL */
-    lv_init();
-    lv_inited = true;
-    lv_tick_set_cb(gui_tick_get_cb);
-
-    platform->disp = lv_display_create((int32_t)req_w, (int32_t)req_h);
-    if (!platform->disp) {
-        saved = ENOMEM;
+    /* 7. 初始化 1 MiB 原生内存池 */
+    platform->pool = gui_pool_create(GUI_NATIVE_POOL_BYTES);
+    if (!platform->pool) {
+        saved = errno ? errno : ENOMEM;
         goto rollback;
     }
 
-    lv_display_set_color_format(platform->disp, LV_COLOR_FORMAT_XRGB8888);
-    lv_display_set_user_data(platform->disp, platform);
-    lv_display_set_flush_cb(platform->disp, platform_flush_cb);
-    lv_display_set_buffers(platform->disp, platform->draw_buf, NULL,
-                           (uint32_t)draw_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
-
-    /* GUI-3：平台一律以 Material 设计系统出场。主题落地是 libgui 的
-     * 内部职责（令牌表 → LVGL 主题），业务应用不需要也不能自己调用，
-     * 因为已发布的公共头不得出现 LVGL 符号。
-     * 主题与平台同生共死：样式缓冲在 LVGL 内存池里，必须在 lv_deinit()
-     * 之前释放。 */
-    platform->theme = gui_theme_create(platform->disp);
-    if (platform->theme == NULL) {
-        saved = ENOMEM;
-        goto rollback;
-    }
-
-#ifdef OS01_HOST_TEST
-    extern bool g_gui_test_tamper_header;
-    if (g_gui_test_tamper_header && platform->disp->buf_1) {
-        platform->disp->buf_1->header.stride = 0xbeef;
-    }
-#endif
-
-    /* GUI-2b：原生控件注册表随平台存在。它由平台 calloc 出来，不依赖
-     * 后端内存池（池在平台销毁时被整体释放，注册表必须活得比它久）。
-     * 控件创建在平台对外可见之后才可能发生，所以这里建立注册表正好。 */
+    /* 8. 建立原生控件注册表 */
     if (gui_widget_registry_init(platform) != 0) {
         saved = errno ? errno : ENOMEM;
         goto rollback;
     }
 
-    if (!platform->disp->buf_1 ||
-        platform->disp->buf_1->header.w != req_w ||
-        platform->disp->buf_1->header.h != lines ||
-        platform->disp->buf_1->header.stride != (uint32_t)stride) {
-        saved = EINVAL;
-        goto rollback;
-    }
+    /* 首帧标记为全屏脏，确保第一次 step 即绘出壁纸与控件 */
+    platform->render_full_dirty = true;
+    platform->needs_layout = true;
 
     g_active_platform = platform;
     return platform;
 
 rollback:
-    if (platform->disp) {
-        lv_display_delete(platform->disp);
-        platform->disp = NULL;
-    }
-    /* GUI-2b：注册表在 display 之后释放（与正常销毁路径同序）。 */
     gui_widget_registry_fini(platform);
-    if (lv_inited) {
-        lv_deinit();
-    }
+    gui_pool_destroy(platform->pool);
+    platform->pool = NULL;
     if (platform->shadow_canvas != MAP_FAILED && platform->shadow_canvas_bytes > 0) {
         munmap(platform->shadow_canvas, platform->shadow_canvas_bytes);
         platform->shadow_canvas = (uint32_t *)MAP_FAILED;
@@ -453,51 +389,22 @@ void gui_platform_destroy(gui_platform_t *platform)
 {
     if (!platform) return;
 
-    /*
-     * 仍挂接的输入先销毁：它的 indev 对象还需要活着的 display。
-     *
-     * 所有权转移：gui_input_create() 挂接成功后，输入对象的**所有权归
-     * 平台**——本函数会销毁并释放它，调用方此后不得再使用该指针，也不得
-     * 再调用 gui_input_destroy()（否则重复释放）。调用方若要自己掌控
-     * 生命周期，必须在销毁平台**之前**先调用 gui_input_destroy()，
-     * 那会把输入从平台上摘除，平台随后不再持有它。
-     */
     if (platform->input) {
-        gui_input_destroy(platform->input);   /* 自行解除挂接 */
+        gui_input_destroy(platform->input);
     }
 
-    /*
-     * GUI-2b：原生控件树先于 display 消失。删除回调把每个身份立即置为
-     * 失效，而它还要用到注册表——所以树必须在这里删，注册表必须活得比
-     * display 久。
-     */
     gui_widget_registry_destroy_tree(platform);
-
-    /*
-     * 销毁顺序有讲究：**先删 display，再拆主题**。
-     *
-     * 主题的样式缓冲在 LVGL 内存池里，而 display 的屏幕对象上还挂着这些
-     * 样式。lv_display_delete() 会删掉屏幕并摘掉它们的样式；若在这之前
-     * 就把主题释放掉，屏幕删除过程会读到已释放的样式（use-after-free），
-     * 且症状是偶发的堆破坏。
-     *
-     * 主题必须在 lv_deinit() 之前释放：lv_deinit() 会把整个 LVGL 内存池
-     * 释放掉，池没了之后再去 free 样式就是 double free。
-     */
-    if (platform->disp) {
-        lv_display_delete(platform->disp);
-        platform->disp = NULL;
-    }
-
-    /* GUI-2b：注册表在 display 之后释放（删除回调已经跑完）。 */
     gui_widget_registry_fini(platform);
 
-    if (platform->theme) {
-        gui_theme_destroy(platform->theme);
-        platform->theme = NULL;
+    for (uint32_t i = 0; i < GUI_THEME_FONT_COUNT; i++) {
+        if (platform->fallback_fonts[i]) {
+            gui_font_ref_dec(platform->fallback_fonts[i]);
+            platform->fallback_fonts[i] = NULL;
+        }
     }
 
-    lv_deinit();
+    gui_pool_destroy(platform->pool);
+    platform->pool = NULL;
 
     if (platform->gfx) {
         if (platform->acquired) {
@@ -551,15 +458,6 @@ gui_mode_t gui_platform_get_mode(const gui_platform_t *platform)
     return platform->mode;
 }
 
-lv_display_t *gui_platform_get_lv_display(gui_platform_t *platform)
-{
-    if (!platform) {
-        errno = EINVAL;
-        return NULL;
-    }
-    return platform->disp;
-}
-
 uint32_t gui_platform_get_pixel(const gui_platform_t *platform, uint32_t x, uint32_t y)
 {
     if (!platform || platform->mode != GUI_MODE_OFFSCREEN) {
@@ -574,53 +472,32 @@ uint32_t gui_platform_get_pixel(const gui_platform_t *platform, uint32_t x, uint
     return platform->shadow_canvas[offset] & 0x00FFFFFFu;
 }
 
-/**
- * @brief 原生颜色格式 → 公共像素格式
- *
- * 映射不上就是 UNKNOWN：那是一个**事实**，不是失败。
- */
-static gui_pixel_format_t map_color_format(lv_color_format_t native)
-{
-    switch (native) {
-    case LV_COLOR_FORMAT_XRGB8888: return GUI_PIXEL_FORMAT_XRGB8888;
-    case LV_COLOR_FORMAT_RGB565:   return GUI_PIXEL_FORMAT_RGB565;
-    case LV_COLOR_FORMAT_ARGB8888: return GUI_PIXEL_FORMAT_ARGB8888;
-    case LV_COLOR_FORMAT_I8:       return GUI_PIXEL_FORMAT_I8;
-    default:                       return GUI_PIXEL_FORMAT_UNKNOWN;
-    }
-}
-
 int gui_platform_get_stats(gui_platform_t *platform, gui_platform_stats_t *out)
 {
     if (!out) {
         errno = EINVAL;
         return -1;
     }
-    /* 失败清输出：不留半份数据。 */
     memset(out, 0, sizeof(*out));
 
-    if (!platform || !platform->disp) {
+    if (!platform || !platform->registry) {
         errno = EINVAL;
         return -1;
     }
 
-    /* format：从**真实** display 回读，不是抄创建时写死的那个值。 */
-    out->format = map_color_format(lv_display_get_color_format(platform->disp));
+    out->format = platform->pixel_format;
     out->width = platform->width;
     out->height = platform->height;
     out->widget_count = (uint32_t)platform->stat_widgets_live;
 
-    /* 池字节：渲染内存池的真实占用。 */
-    lv_mem_monitor_t mon;
-    lv_mem_monitor(&mon);
-    out->pool_total = (uint64_t)mon.total_size;
-    out->pool_used = out->pool_total - (uint64_t)mon.free_size;
-    out->pool_max_used = (uint64_t)mon.max_used;
+    gui_pool_stats_t pstats;
+    gui_pool_get_stats(platform->pool, &pstats);
+    out->pool_total = pstats.total;
+    out->pool_used = pstats.used;
+    out->pool_max_used = pstats.max_used;
 
-    /* 注册表自己的字节预算：与渲染池分开报告的两笔账。 */
     out->registry_bytes = (uint64_t)sizeof(gui_widget_registry_t);
 
-    /* 渲染器标识与版本：创建时定下的真实来源。 */
     memcpy(out->renderer_name, platform->renderer_name, sizeof(out->renderer_name));
     out->renderer_name[sizeof(out->renderer_name) - 1] = '\0';
     out->renderer_version_major = platform->renderer_version_major;
@@ -629,9 +506,6 @@ int gui_platform_get_stats(gui_platform_t *platform, gui_platform_stats_t *out)
     return 0;
 }
 
-/* The human-readable cause of a platform status.  The wording comes from
- * the shared client policy (user/common/gfx_client_policy.h), so every
- * libgui consumer reports the same cause. */
 const char *gui_platform_status_reason(gui_status_t status)
 {
     switch (status) {
@@ -647,7 +521,6 @@ const char *gui_platform_status_reason(gui_status_t status)
 static gui_status_t enter_terminal_state(gui_platform_t *platform, gui_status_t status, int err)
 {
     int saved_errno = err;
-    /* 输入先停止（释放租约与 fd），再释放显示。 */
     if (platform->input) {
         gui_input_stop(platform->input, saved_errno);
     }
@@ -669,26 +542,15 @@ static gui_status_t enter_terminal_state(gui_platform_t *platform, gui_status_t 
     return status;
 }
 
-static gui_status_t compute_wait_and_return(gui_platform_t *platform, uint32_t lv_delay,
-                                            uint64_t t_before_handler, gui_status_t status,
+static gui_status_t compute_wait_and_return(gui_platform_t *platform, gui_status_t status,
                                             uint32_t input_delay_ms, uint32_t *out_next_delay_ms)
 {
-    uint64_t now = 0;    if (gui_tick_now_ms(&now) != 0) {
+    uint64_t now = 0;
+    if (gui_tick_now_ms(&now) != 0) {
         return enter_terminal_state(platform, GUI_STATUS_ERROR, errno);
     }
 
     uint32_t wait_ms = 100;
-    if (lv_delay != UINT32_MAX /* LV_NO_TIMER_READY */) {
-        uint64_t elapsed = now >= t_before_handler ? (now - t_before_handler) : 0;
-        if (lv_delay > elapsed) {
-            uint32_t remaining = lv_delay - (uint32_t)elapsed;
-            wait_ms = remaining > 100 ? 100 : remaining;
-        } else {
-            wait_ms = 0;
-        }
-    }
-
-    /* 输入的等待上限（FIFO 余项 / 前缀截止）参与取最小值。 */
     if (input_delay_ms != UINT32_MAX && input_delay_ms < wait_ms) {
         wait_ms = input_delay_ms;
     }
@@ -711,19 +573,11 @@ static gui_status_t compute_wait_and_return(gui_platform_t *platform, uint32_t l
     return status;
 }
 
-/*
- * 步进的真正身体。它与外层的区别只有一处：外层负责**嵌套**防护与统计，
- * 身体只管跑一步。
- */
 static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_next_delay_ms);
 
 gui_status_t gui_platform_step(gui_platform_t *platform, uint32_t *out_next_delay_ms)
 {
     if (!platform) {
-        /*
-         * 平台句柄非法：输出参数仍给出一个**确定**的值（GUI-2 的既有
-         * 契约：调用方拿到的延迟永远是可用的默认值）。
-         */
         if (out_next_delay_ms) {
             *out_next_delay_ms = 100;
         }
@@ -731,34 +585,20 @@ gui_status_t gui_platform_step(gui_platform_t *platform, uint32_t *out_next_dela
         return GUI_STATUS_ERROR;
     }
 
-    /*
-     * 嵌套步进：一步还没走完就再走一步（例如业务回调里调了步进）。
-     *
-     * 它返回错误，但**不**锁存终止态：外层那一步走完之后平台照常可用。
-     * 锁存会让一次回调里的误用变成永久死亡，代价太大。
-     *
-     * 它也**不写输出参数**：错误路径不许留下一个"成功样"的延迟值。
-     */
     if (platform->step_depth > 0) {
         errno = EBUSY;
         return GUI_STATUS_ERROR;
     }
 
-    /* 已经终止的平台同样直接返回：错误路径**不**写输出参数。 */
     if (platform->terminal_status != GUI_STATUS_OK) {
         errno = platform->terminal_errno;
         return platform->terminal_status;
     }
 
-    /*
-     * 输出参数只在**成功**路径上被写：成功时 compute_wait_and_return()
-     * 给出真实的建议等待时间；任何失败都让调用方的缓冲区保持原样。
-     */
     platform->step_depth++;
     gui_status_t status = platform_step_body(platform, out_next_delay_ms);
     platform->step_depth--;
 
-    /* 真实统计：步进次数与最近一次的建议等待时间。 */
     platform->stat_steps++;
     if (status == GUI_STATUS_OK && out_next_delay_ms) {
         platform->stat_last_delay_ms = *out_next_delay_ms;
@@ -766,10 +606,6 @@ gui_status_t gui_platform_step(gui_platform_t *platform, uint32_t *out_next_dela
     return status;
 }
 
-/*
- * 步进的真正身体。它与外层的区别只有一处：外层负责**嵌套**防护与统计，
- * 身体只管跑一步。
- */
 static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_next_delay_ms)
 {
     if (platform->terminal_status != GUI_STATUS_OK) {
@@ -782,28 +618,26 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
         return enter_terminal_state(platform, GUI_STATUS_ERROR, err);
     }
 
-    uint64_t t_before_handler = 0;
-    if (gui_tick_now_ms(&t_before_handler) != 0) {
+    uint64_t t_before = 0;
+    if (gui_tick_now_ms(&t_before) != 0) {
         return enter_terminal_state(platform, GUI_STATUS_ERROR, errno);
     }
 
-    /*
-     * GUI-2：先检查显示所有权与已锁存的输入错误，再投递 FIFO。
-     * 健康的队列**不会**在 step 里被偷读——设备读取只发生在
-     * gui_input_dispatch() 里。没有输入时本段完全不执行，GUI-1 的
-     * 顺序保持原样。
-     */
     uint32_t input_delay_ms = UINT32_MAX;
     if (platform->input) {
-        gui_status_t input_status = gui_input_advance(platform->input, t_before_handler,
-                                                      &input_delay_ms);
+        gui_status_t input_status = gui_input_advance(platform->input, t_before, &input_delay_ms);
         if (input_status != GUI_STATUS_OK) {
             int err = errno ? errno : EIO;
             return enter_terminal_state(platform, input_status, err);
         }
     }
 
-    uint32_t lv_delay = lv_timer_handler();
+    if (platform->input) {
+        gui_input_focus_refresh(platform->input);
+    }
+
+    /* 原生布局与光栅化 */
+    gui_render_frame(platform);
 
     if (gui_tick_error() != 0) {
         int err = gui_tick_error();
@@ -816,8 +650,7 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
 
     if (platform->mode == GUI_MODE_OFFSCREEN) {
         platform->pending_present = false;
-        return compute_wait_and_return(platform, lv_delay, t_before_handler, GUI_STATUS_OK,
-                                         input_delay_ms, out_next_delay_ms);
+        return compute_wait_and_return(platform, GUI_STATUS_OK, input_delay_ms, out_next_delay_ms);
     }
 
     gui_status_t ret_status = GUI_STATUS_OK;
@@ -841,10 +674,6 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
             }
 
             errno = 0;
-            /* 脏矩形批量 present（spec 2026-11-19 §7）：列表溢出或为空
-             * 时回退整帧；合法列表一次 GFX_PRESENT_RECTS 提交。成功
-             * （任一路径）清列表与 overflow；失败保留，等待期新增的
-             * flush 继续累积，重试提交并集。 */
             int prc;
             if (platform->dirty_overflow || platform->dirty_count == 0) {
                 prc = gfx_present(platform->gfx);
@@ -861,10 +690,8 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                 ret_status = GUI_STATUS_OK;
             } else {
                 int err = errno ? errno : EIO;
-                /* The verdict (and its wording) is the shared client policy's
-                 * single decision: no client re-classifies the errno. */
                 gfx_client_verdict_t verdict = gfx_client_classify(err);
-                if (verdict == GFX_CLIENT_RETRY) { /* EAGAIN */
+                if (verdict == GFX_CLIENT_RETRY) {
                     uint64_t now_after = 0;
                     if (gui_tick_now_ms(&now_after) != 0) {
                         return enter_terminal_state(platform, GUI_STATUS_ERROR, errno);
@@ -882,6 +709,5 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
         }
     }
 
-    return compute_wait_and_return(platform, lv_delay, t_before_handler, ret_status,
-                                     input_delay_ms, out_next_delay_ms);
+    return compute_wait_and_return(platform, ret_status, input_delay_ms, out_next_delay_ms);
 }
