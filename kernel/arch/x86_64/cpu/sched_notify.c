@@ -25,3 +25,9 @@ bool arch_sched_scan_blockers(void)
 {
     return true;
 }
+
+bool arch_task_migratable(const struct task_struct *task)
+{
+    (void)task;
+    return true;
+}

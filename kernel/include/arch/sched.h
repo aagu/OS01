@@ -15,6 +15,8 @@
 #include <stdbool.h>
 #include <lib/cpumask.h>
 
+struct task_struct;
+
 /* Default affinity mask for an UNPINNED kernel thread.
  *
  *   x86_64:  every CPU up to num_cpus (the historical reach; unchanged).
@@ -45,6 +47,15 @@ void arch_sched_notify_remote(unsigned cpu);
  *            the AP restriction with the SGI wakeup protocol.
  */
 bool arch_sched_scan_blockers(void);
+
+/* Whether an off-CPU runnable user task is currently safe for the
+ * arch-neutral load balancer to migrate to another CPU.
+ *
+ *   x86_64:  always true.
+ *   aarch64: false while a user VM transaction is actively editing the
+ *            task's address space (!aarch64_vm_task_editing(task)).
+ */
+bool arch_task_migratable(const struct task_struct *task);
 #endif
 
 #endif /* KERNEL_ARCH_SCHED_H */

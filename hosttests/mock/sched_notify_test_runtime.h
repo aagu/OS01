@@ -164,7 +164,7 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t f) { (void)f; 
 
 #ifdef SCHED_AARCH64_MIGRATION_HOST
 struct task_struct;
-bool aarch64_vm_task_editing(const struct task_struct *task);
+bool arch_task_migratable(const struct task_struct *task);
 #ifndef _KERNEL_SCHED_INTERNAL_H
 void mock_on_spin_lock(spinlock_T *l);
 #endif

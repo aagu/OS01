@@ -15,10 +15,6 @@
 
 #include <arch/features.h>
 
-#if OS01_HAS_SCHED_USER_MIGRATION
-bool aarch64_vm_task_editing(const struct task_struct *task);
-#endif
-
 /* ── sched_balance_init: per-CPU candidate buffers (P3 §3.3.1) ──
  * Each running CPU gets its own preallocated candidate array of
  * `ncpus` entries, so sched_balance() performs zero heap allocation
@@ -245,7 +241,7 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
             cpumask_test(dst->cpu_id, &t->allowed_cpus) &&
             !__atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) &&
             t->irq_return_migratable &&
-            !aarch64_vm_task_editing(t)) {
+            arch_task_migratable(t)) {
 #ifdef AARCH64_USER_RUNTIME_TEST
             if (aarch64_user_runtime_test_migration_veto(t)) {
                 node = prev;

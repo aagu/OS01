@@ -14,9 +14,9 @@
 
 static const struct task_struct *g_editing_task = NULL;
 
-bool aarch64_vm_task_editing(const struct task_struct *task)
+bool arch_task_migratable(const struct task_struct *task)
 {
-    return task && task == g_editing_task;
+    return !(task && task == g_editing_task);
 }
 
 static void (*g_lock_hook)(spinlock_T *l) = NULL;

@@ -13,6 +13,7 @@
 #include <arch/aarch64/user_mm.h>
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/user_vm.h>
+#include <arch/sched.h>
 #include <arch/aarch64/user_vm_policy.h>  /* policy entry points */
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/cpu.h>
@@ -97,6 +98,11 @@ bool aarch64_vm_task_editing(const struct task_struct *task)
 {
     const struct aarch64_user_task *owner = aarch64_user_task_owner(task);
     return owner ? owner->vm.edit_active : false;
+}
+
+bool arch_task_migratable(const struct task_struct *task)
+{
+    return !aarch64_vm_task_editing(task);
 }
 
 void aarch64_vm_native_enter(pt_regs_t *regs, uint64_t nr)

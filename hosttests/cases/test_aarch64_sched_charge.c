@@ -76,10 +76,10 @@ static void schedule_charge_regression(void)
 }
 
 #if !EXPECT_SCHED_CHARGE
-bool aarch64_vm_task_editing(const struct task_struct *task)
+bool arch_task_migratable(const struct task_struct *task)
 {
     (void)task;
-    return false;
+    return true;
 }
 
 static void aarch64_balance_vetoes_pf_process(void)
