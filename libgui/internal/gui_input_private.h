@@ -88,6 +88,12 @@ typedef struct {
 
     mouse_event_t raw;
     uint8_t       changed_buttons;
+    bool          is_abs;
+    int32_t       abs_x;
+    int32_t       abs_y;
+    uint8_t       abs_buttons;
+    int8_t        abs_wheel;
+    uint8_t       abs_kind;
     bool key_prepared;
     bool key_consumed;
 } gui_input_item_t;
@@ -180,6 +186,9 @@ void gui_input_dispatch_repeat_after_down(gui_input_t *input, const gui_key_even
 bool gui_input_dispatch_repeatable(gui_input_t *input, const gui_key_event_t *event);
 int  gui_input_dispatch_deliver(gui_input_t *input, const gui_key_event_t *event);
 int  gui_input_dispatch_pointer(gui_input_t *input, const mouse_event_t *event);
+int  gui_input_dispatch_pointer_abs(gui_input_t *input, int32_t x, int32_t y,
+                                    uint8_t buttons, int8_t wheel, uint8_t kind);
+void gui_input_on_resize(gui_input_t *input, uint32_t width, uint32_t height);
 void gui_input_dispatch_force_release(gui_input_t *input, uint16_t physical_key);
 bool gui_input_dispatch_pump(gui_input_t *input);
 void gui_input_dispatch_on_widget_deleted(gui_input_t *input, uint64_t widget_id);
@@ -207,6 +216,13 @@ void     gui_input_focus_delete_batch_end(gui_input_t *input);
 
 gui_status_t gui_input_advance(gui_input_t *input, uint64_t now_ms, uint32_t *delay_ms);
 void gui_input_stop(gui_input_t *input, int reason);
+void gui_input_wm_enqueue_key(gui_input_t *input, uint16_t physical_key,
+                              uint16_t modifiers, uint32_t codepoint,
+                              uint32_t action);
+void gui_input_wm_enqueue_pointer(gui_input_t *input, int32_t x, int32_t y,
+                                  uint32_t kind, uint8_t buttons,
+                                  uint8_t changed_buttons, int8_t wheel);
+void gui_input_wm_on_focus(gui_input_t *input, bool focused);
 
 #ifdef OS01_HOST_TEST
 int gui_input_test_feed_keybytes(gui_input_t *input, const uint8_t *bytes, size_t len);

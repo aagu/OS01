@@ -190,7 +190,7 @@ static void test_gfont_load_fallback_and_render(void)
     assert_true(font);
 
     gui_test_reset();
-    gui_config_t cfg = { GUI_MODE_OFFSCREEN, 160, 64, 16 };
+    gui_config_t cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 160, .height = 64, .buffer_lines = 16 };
     gui_platform_t *plat = gui_platform_create(&cfg);
     assert_true(plat);
 

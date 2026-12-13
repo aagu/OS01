@@ -161,7 +161,7 @@ int gui_input_dispatch_create(gui_input_t *input)
     input->dispatch.height = gui_platform_get_height(input->platform);
     input->dispatch.cursor_x = (int32_t)(input->dispatch.width / 2u);
     input->dispatch.cursor_y = (int32_t)(input->dispatch.height / 2u);
-    input->dispatch.cursor_shown = gui_input_has_mouse(input);
+    input->dispatch.cursor_shown = (input->mode != GUI_INPUT_WINDOWED) && gui_input_has_mouse(input);
 
     if (gui_input_focus_create(input) != 0) {
         errno = ENOMEM;
@@ -401,43 +401,32 @@ int gui_input_dispatch_deliver(gui_input_t *input, const gui_key_event_t *event)
 
 /* ── 指针分发 ─────────────────────────────────────────────────────── */
 
-int gui_input_dispatch_pointer(gui_input_t *input, const mouse_event_t *event)
+void gui_input_on_resize(gui_input_t *input, uint32_t width, uint32_t height)
 {
-    if (!input || !input->platform || !event) {
-        return 0;
+    if (!input) {
+        return;
     }
+    gui_input_dispatch_t *d = &input->dispatch;
+    d->width = width;
+    d->height = height;
+    if (d->cursor_x < 0) d->cursor_x = 0;
+    if (d->cursor_y < 0) d->cursor_y = 0;
+    if (width > 0 && (uint32_t)d->cursor_x >= width) {
+        d->cursor_x = (int32_t)width - 1;
+    }
+    if (height > 0 && (uint32_t)d->cursor_y >= height) {
+        d->cursor_y = (int32_t)height - 1;
+    }
+}
+
+static void dispatch_pointer_widgets(gui_input_t *input, int32_t x, int32_t y,
+                                     uint8_t buttons, int8_t wheel)
+{
     gui_platform_t *platform = input->platform;
     gui_input_dispatch_t *d = &input->dispatch;
 
-    int32_t old_x = d->cursor_x;
-    int32_t old_y = d->cursor_y;
-    bool was_shown = d->cursor_shown;
-
-    if (!d->cursor_shown) {
-        d->cursor_shown = true;
-    }
-
-    int32_t x = d->cursor_x + (int32_t)event->dx;
-    int32_t y = d->cursor_y + (int32_t)event->dy;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    if (d->width > 0 && (uint32_t)x >= d->width) x = (int32_t)d->width - 1;
-    if (d->height > 0 && (uint32_t)y >= d->height) y = (int32_t)d->height - 1;
-
-    d->cursor_x = x;
-    d->cursor_y = y;
-
-    if (!was_shown || old_x != x || old_y != y) {
-        gui_platform_mark_dirty_rect(platform, old_x, old_y,
-                                     (int32_t)gui_cursor_icon.width,
-                                     (int32_t)gui_cursor_icon.height);
-        gui_platform_mark_dirty_rect(platform, x, y,
-                                     (int32_t)gui_cursor_icon.width,
-                                     (int32_t)gui_cursor_icon.height);
-    }
-
     bool prev_left = d->pointer_pressed;
-    bool now_left = (event->buttons & 0x01u) != 0u;
+    bool now_left = (buttons & 0x01u) != 0u;
     d->pointer_pressed = now_left;
 
     /* 更新悬停态 */
@@ -458,8 +447,8 @@ int gui_input_dispatch_pointer(gui_input_t *input, const mouse_event_t *event)
     }
 
     /* 滚轮（左键未按住时） */
-    if (event->wheel != 0 && !now_left) {
-        wheel_scroll(input, (int32_t)event->wheel);
+    if (wheel != 0 && !now_left) {
+        wheel_scroll(input, (int32_t)wheel);
     }
 
     /* 左键按下边沿 */
@@ -499,6 +488,79 @@ int gui_input_dispatch_pointer(gui_input_t *input, const mouse_event_t *event)
             }
         }
     }
+}
 
+int gui_input_dispatch_pointer(gui_input_t *input, const mouse_event_t *event)
+{
+    if (!input || !input->platform || !event) {
+        return 0;
+    }
+    gui_platform_t *platform = input->platform;
+    gui_input_dispatch_t *d = &input->dispatch;
+
+    int32_t old_x = d->cursor_x;
+    int32_t old_y = d->cursor_y;
+    bool was_shown = d->cursor_shown;
+
+    if (!d->cursor_shown) {
+        d->cursor_shown = true;
+    }
+
+    int32_t x = d->cursor_x + (int32_t)event->dx;
+    int32_t y = d->cursor_y + (int32_t)event->dy;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (d->width > 0 && (uint32_t)x >= d->width) x = (int32_t)d->width - 1;
+    if (d->height > 0 && (uint32_t)y >= d->height) y = (int32_t)d->height - 1;
+
+    d->cursor_x = x;
+    d->cursor_y = y;
+
+    if (!was_shown || old_x != x || old_y != y) {
+        gui_platform_mark_dirty_rect(platform, old_x, old_y,
+                                     (int32_t)gui_cursor_icon.width,
+                                     (int32_t)gui_cursor_icon.height);
+        gui_platform_mark_dirty_rect(platform, x, y,
+                                     (int32_t)gui_cursor_icon.width,
+                                     (int32_t)gui_cursor_icon.height);
+    }
+
+    dispatch_pointer_widgets(input, x, y, event->buttons, event->wheel);
+    return 1;
+}
+
+int gui_input_dispatch_pointer_abs(gui_input_t *input, int32_t x, int32_t y,
+                                   uint8_t buttons, int8_t wheel, uint8_t kind)
+{
+    if (!input || !input->platform) {
+        return 0;
+    }
+    gui_platform_t *platform = input->platform;
+    gui_input_dispatch_t *d = &input->dispatch;
+
+    /* 窗口模式下光标由合成器绘制，绝不置位 cursor_shown */
+    d->cursor_shown = false;
+
+    if (kind == WM_POINTER_LEAVE) {
+        if (d->hovered_widget_id != 0) {
+            gui_widget_slot_t *old_h = gui_widget_slot_find(platform, d->hovered_widget_id);
+            if (old_h) {
+                old_h->state_flags &= ~GUI_WIDGET_STATE_HOVERED;
+            }
+            d->hovered_widget_id = 0;
+            gui_platform_mark_full_dirty(platform);
+        }
+        return 1;
+    }
+
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (d->width > 0 && (uint32_t)x >= d->width) x = (int32_t)d->width - 1;
+    if (d->height > 0 && (uint32_t)y >= d->height) y = (int32_t)d->height - 1;
+
+    d->cursor_x = x;
+    d->cursor_y = y;
+
+    dispatch_pointer_widgets(input, x, y, buttons, wheel);
     return 1;
 }

@@ -19,6 +19,7 @@
 #include <gui_pool_private.h>
 #include <gui_widget_private.h>
 #include <gfx.h>
+#include <wm/wm.h>
 
 /* 脏矩形批量 present 的固定容量：与 UAPI 的 GFX_PRESENT_RECTS_MAX 一致 */
 #define GUI_DIRTY_MAX 64u
@@ -49,6 +50,21 @@ struct gui_platform {
     /* 离屏模式影子画幅（匿名 mmap 分配，仅离屏模式有效） */
     uint32_t *shadow_canvas;
     size_t shadow_canvas_bytes;
+
+    /* 窗口模式（GUI_MODE_WINDOWED）合成器客户端与双缓冲同步状态 */
+    wm_client_t  *wm_client;
+    wm_surface_t *wm_surface;
+    bool          wm_slot_full_sync[2];
+    int           wm_last_committed_slot;
+    gfx_rect_t    wm_prev_dirty[GUI_DIRTY_MAX];
+    uint32_t      wm_prev_dirty_count;
+    bool          wm_prev_dirty_full;
+    bool          wm_pending_configure;
+    uint32_t      wm_pending_cfg_serial;
+    uint32_t      wm_pending_cfg_w;
+    uint32_t      wm_pending_cfg_h;
+    bool          wm_closed;
+    int           wm_disconnect_errno;
 
     /* 屏幕模式关联设备 */
     gfx_handle_t *gfx;
@@ -109,6 +125,7 @@ bool gui_platform_input_attached(const gui_platform_t *platform);
 void gui_platform_attach_input(gui_platform_t *platform, gui_input_t *input);
 void gui_platform_detach_input(gui_platform_t *platform, gui_input_t *input);
 gfx_handle_t *gui_platform_gfx_handle(gui_platform_t *platform);
+wm_client_t *gui_platform_wm_client(gui_platform_t *platform);
 int  gui_platform_acquire_view(gui_platform_t *platform, bool *acquired_here);
 
 

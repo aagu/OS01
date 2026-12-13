@@ -19,7 +19,8 @@ typedef struct gui_input gui_input_t;
  */
 typedef enum {
     GUI_INPUT_DEVICES   = 0,  /* 真实设备：独占物理输入租约，读取 /dev/keyboard 与 /dev/mouse */
-    GUI_INPUT_SYNTHETIC = 1   /* 合成输入：不打开输入设备、不占用 gfx 物理输入租约 */
+    GUI_INPUT_SYNTHETIC = 1,  /* 合成输入：不打开输入设备、不占用 gfx 物理输入租约 */
+    GUI_INPUT_WINDOWED  = 2   /* 窗口输入：由合成器经 libwm 事件流投递，不访问物理设备 */
 } gui_input_mode_t;
 
 /**

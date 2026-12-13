@@ -71,6 +71,7 @@ GUI_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/libgui/include \
     -I$(TESTS_DIR)/libgui/internal \
     -I$(TESTS_DIR)/libgfx \
+    -I$(TESTS_DIR)/libwm/include \
     -I$(TESTS_DIR)/user/common \
     -I$(TESTS_DIR)/config \
     -iquote $(TEST_INC) \
@@ -172,9 +173,10 @@ $(TEST_BLD)/test_gui_platform.elf: \
 		$(GUI_DETERMINISTIC_DIR)/tick.o \
 		$(GUI_DETERMINISTIC_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-platform
 test-gui-platform: $(TEST_BLD)/test_gui_platform.elf
@@ -232,9 +234,10 @@ $(TEST_BLD)/test_gui_lvgl_integration.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-lvgl
 test-gui-lvgl: $(TEST_BLD)/test_gui_lvgl_integration.elf
@@ -305,9 +308,10 @@ $(TEST_BLD)/test_gui_theme_apply.elf: \
 		$(GUI_INTEGRATION_DIR)/theme.o \
 		$(GUI_INTEGRATION_DIR)/theme_apply.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-theme-apply
 test-gui-theme-apply: $(TEST_BLD)/test_gui_theme_apply.elf
@@ -358,9 +362,10 @@ $(TEST_BLD)/test_desktop_shell.elf: \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_THEME_OBJS) \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-desktop-shell
 test-gui-desktop-shell: $(TEST_BLD)/test_desktop_shell.elf
@@ -426,9 +431,10 @@ $(TEST_BLD)/test_gui_widget_layout.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-widget-layout
 test-gui-widget-layout: $(TEST_BLD)/test_gui_widget_layout.elf
@@ -456,9 +462,10 @@ $(TEST_BLD)/test_gui_widget_appearance.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-widget-appearance
 test-gui-widget-appearance: $(TEST_BLD)/test_gui_widget_appearance.elf
@@ -484,9 +491,10 @@ $(TEST_BLD)/test_gui_widget_event.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-widget-event
 test-gui-widget-event: $(TEST_BLD)/test_gui_widget_event.elf
@@ -512,9 +520,10 @@ $(TEST_BLD)/test_gui_focus.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-focus
 test-gui-focus: $(TEST_BLD)/test_gui_focus.elf
@@ -533,9 +542,10 @@ $(TEST_BLD)/test_gui_widget.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 # The publication boundary of the widget API: a PURE type consumer (only
 # the published headers) must compile as C11 and as C++17, and the
@@ -851,9 +861,10 @@ $(TEST_BLD)/test_gui_input_platform.elf: \
 		$(GUI_INPUT_DIR)/tick.o \
 		$(GUI_INPUT_UNIT_OBJS) \
 		$(GUI_INPUT_DIR)/gfx_client_policy.o \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INPUT_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INPUT_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 # GUI-2 plan Task 7: the keyboard half of the LVGL adapter — keypad indev
 # behaviour, the software repeat policy, native shortcut delivery and the
@@ -914,9 +925,10 @@ $(TEST_BLD)/test_gui_input_lvgl.elf: \
 		$(GUI_INPUT_LVGL_DIR)/tick.o \
 		$(GUI_INPUT_LVGL_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INPUT_LVGL_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INPUT_LVGL_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 
 # GUI-4: builtin A8 fonts, .gfont v1 on-demand loader, LRU cache, and fallback chain.
@@ -935,9 +947,10 @@ $(TEST_BLD)/test_gui_font.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-font
 test-gui-font: $(TEST_BLD)/test_gui_font.elf
@@ -962,9 +975,10 @@ $(TEST_BLD)/test_gui_widgets_ext.elf: \
 		$(GUI_INTEGRATION_DIR)/tick.o \
 		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
 		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS)
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-widgets-ext
 test-gui-widgets-ext: $(TEST_BLD)/test_gui_widgets_ext.elf

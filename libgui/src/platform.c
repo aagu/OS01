@@ -66,6 +66,97 @@ gfx_handle_t *gui_platform_gfx_handle(gui_platform_t *platform)
     return platform->gfx;
 }
 
+wm_client_t *gui_platform_wm_client(gui_platform_t *platform)
+{
+    if (!platform) {
+        return NULL;
+    }
+    return platform->wm_client;
+}
+
+/* ── 窗口模式（libwm）事件回调 ────────────────────────────────────── */
+
+static void wm_on_configure(wm_surface_t *surface,
+                            const wm_evt_configure_t *ev,
+                            void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || !ev || surface != p->wm_surface) {
+        return;
+    }
+    p->wm_pending_configure = true;
+    p->wm_pending_cfg_serial = ev->serial;
+    p->wm_pending_cfg_w = ev->width;
+    p->wm_pending_cfg_h = ev->height;
+}
+
+static void wm_on_key(wm_surface_t *surface,
+                      const wm_evt_key_t *ev,
+                      void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || !ev || surface != p->wm_surface || !p->input) {
+        return;
+    }
+    gui_input_wm_enqueue_key(p->input, ev->physical_key, ev->modifiers,
+                             ev->codepoint, ev->action);
+}
+
+static void wm_on_pointer(wm_surface_t *surface,
+                          const wm_evt_pointer_t *ev,
+                          void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || !ev || surface != p->wm_surface || !p->input) {
+        return;
+    }
+    gui_input_wm_enqueue_pointer(p->input, ev->x, ev->y, ev->kind,
+                                 ev->buttons, ev->changed_buttons, ev->wheel);
+}
+
+static void wm_on_focus(wm_surface_t *surface,
+                        const wm_evt_focus_t *ev,
+                        void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || !ev || surface != p->wm_surface || !p->input) {
+        return;
+    }
+    gui_input_wm_on_focus(p->input, ev->focused != 0u);
+}
+
+static void wm_on_close(wm_surface_t *surface, void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || surface != p->wm_surface) {
+        return;
+    }
+    p->wm_closed = true;
+}
+
+static void wm_on_disconnect(wm_client_t *client, int err, void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || client != p->wm_client) {
+        return;
+    }
+    p->wm_closed = true;
+    if (p->wm_disconnect_errno == 0) {
+        p->wm_disconnect_errno = err ? err : ECONNRESET;
+    }
+}
+
+static const wm_callbacks_t g_wm_callbacks = {
+    .on_configure  = wm_on_configure,
+    .on_key        = wm_on_key,
+    .on_pointer    = wm_on_pointer,
+    .on_focus      = wm_on_focus,
+    .on_grab_state = NULL,
+    .on_close      = wm_on_close,
+    .on_error      = NULL,
+    .on_disconnect = wm_on_disconnect,
+};
+
 int gui_platform_acquire_view(gui_platform_t *platform, bool *acquired_here)
 {
     if (!platform) {
@@ -185,7 +276,8 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         req_lines = cfg->buffer_lines;
     }
 
-    if (mode != GUI_MODE_ONSCREEN && mode != GUI_MODE_OFFSCREEN) {
+    if (mode != GUI_MODE_ONSCREEN && mode != GUI_MODE_OFFSCREEN &&
+        mode != GUI_MODE_WINDOWED) {
         errno = EINVAL;
         return NULL;
     }
@@ -257,7 +349,7 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
     }
 
     size_t canvas_bytes = 0;
-    if (mode == GUI_MODE_OFFSCREEN) {
+    if (mode == GUI_MODE_OFFSCREEN || mode == GUI_MODE_WINDOWED) {
         if (!gui_platform_checked_mul_size(stride, (size_t)req_h, &canvas_bytes)) {
             errno = EOVERFLOW;
             return NULL;
@@ -290,8 +382,12 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
     platform->shadow_canvas = (uint32_t *)MAP_FAILED;
 
     {
-        static const char *const renderer_names[2] = { "os01-gfx0", "os01-offscreen" };
-        const char *name = renderer_names[mode == GUI_MODE_OFFSCREEN ? 1 : 0];
+        const char *name = "os01-gfx0";
+        if (mode == GUI_MODE_OFFSCREEN) {
+            name = "os01-offscreen";
+        } else if (mode == GUI_MODE_WINDOWED) {
+            name = "os01-wm";
+        }
         size_t n = strlen(name);
         if (n >= sizeof(platform->renderer_name)) {
             n = sizeof(platform->renderer_name) - 1;
@@ -305,7 +401,7 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
 
     int saved = 0;
 
-    /* 5. 屏幕模式 gfx 初始化 */
+    /* 5. 屏幕模式 gfx 初始化 / 窗口模式 libwm 连接与表面创建 */
     if (mode == GUI_MODE_ONSCREEN) {
         platform->gfx = gfx_open(0, 0, req_w, req_h);
         if (!platform->gfx) {
@@ -319,18 +415,39 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
             saved = EINVAL;
             goto rollback;
         }
+    } else if (mode == GUI_MODE_WINDOWED) {
+        const char *sock_path = cfg ? cfg->wm_socket_path : NULL;
+        const char *win_title = cfg ? cfg->window_title : NULL;
+        uint32_t win_flags = cfg ? cfg->window_flags : 0u;
+
+        platform->wm_client = wm_connect(sock_path, &g_wm_callbacks, platform);
+        if (!platform->wm_client) {
+            saved = errno ? errno : EIO;
+            goto rollback;
+        }
+        platform->wm_surface = wm_surface_create(platform->wm_client, req_w, req_h,
+                                                 win_flags, win_title);
+        if (!platform->wm_surface) {
+            saved = errno ? errno : EIO;
+            goto rollback;
+        }
+        platform->wm_slot_full_sync[0] = true;
+        platform->wm_slot_full_sync[1] = true;
+        platform->wm_last_committed_slot = -1;
     }
 
-    /* 6. 分配绘制条带缓冲与离屏影子画布 */
-    platform->draw_buf = (uint32_t *)mmap(NULL, draw_bytes, PROT_READ | PROT_WRITE,
-                                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (platform->draw_buf == MAP_FAILED) {
-        saved = errno;
-        goto rollback;
+    /* 6. 分配绘制条带缓冲（窗口模式不需 draw_buf）与影子画布 */
+    if (mode != GUI_MODE_WINDOWED) {
+        platform->draw_buf = (uint32_t *)mmap(NULL, draw_bytes, PROT_READ | PROT_WRITE,
+                                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (platform->draw_buf == MAP_FAILED) {
+            saved = errno;
+            goto rollback;
+        }
+        platform->draw_buf_bytes = draw_bytes;
     }
-    platform->draw_buf_bytes = draw_bytes;
 
-    if (mode == GUI_MODE_OFFSCREEN) {
+    if (mode == GUI_MODE_OFFSCREEN || mode == GUI_MODE_WINDOWED) {
         platform->shadow_canvas = (uint32_t *)mmap(NULL, canvas_bytes, PROT_READ | PROT_WRITE,
                                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (platform->shadow_canvas == MAP_FAILED) {
@@ -373,6 +490,14 @@ rollback:
         munmap(platform->draw_buf, platform->draw_buf_bytes);
         platform->draw_buf = (uint32_t *)MAP_FAILED;
     }
+    if (platform->wm_surface) {
+        wm_surface_destroy(platform->wm_surface);
+        platform->wm_surface = NULL;
+    }
+    if (platform->wm_client) {
+        wm_disconnect(platform->wm_client);
+        platform->wm_client = NULL;
+    }
     if (platform->gfx) {
         if (platform->acquired) {
             gfx_release(platform->gfx);
@@ -406,6 +531,14 @@ void gui_platform_destroy(gui_platform_t *platform)
     gui_pool_destroy(platform->pool);
     platform->pool = NULL;
 
+    if (platform->wm_surface) {
+        wm_surface_destroy(platform->wm_surface);
+        platform->wm_surface = NULL;
+    }
+    if (platform->wm_client) {
+        wm_disconnect(platform->wm_client);
+        platform->wm_client = NULL;
+    }
     if (platform->gfx) {
         if (platform->acquired) {
             gfx_release(platform->gfx);
@@ -513,6 +646,7 @@ const char *gui_platform_status_reason(gui_status_t status)
     case GUI_STATUS_EAGAIN:          return gfx_client_verdict_reason(GFX_CLIENT_RETRY);
     case GUI_STATUS_LOST_OWNERSHIP:  return gfx_client_verdict_reason(GFX_CLIENT_LOST_OWNERSHIP);
     case GUI_STATUS_DISPLAY_CHANGED: return gfx_client_verdict_reason(GFX_CLIENT_DISPLAY_CHANGED);
+    case GUI_STATUS_CLOSED:          return "window closed";
     case GUI_STATUS_ERROR:           return gfx_client_verdict_reason(GFX_CLIENT_FATAL);
     }
     return gfx_client_verdict_reason(GFX_CLIENT_FATAL);
@@ -523,6 +657,14 @@ static gui_status_t enter_terminal_state(gui_platform_t *platform, gui_status_t 
     int saved_errno = err;
     if (platform->input) {
         gui_input_stop(platform->input, saved_errno);
+    }
+    if (platform->wm_surface) {
+        wm_surface_destroy(platform->wm_surface);
+        platform->wm_surface = NULL;
+    }
+    if (platform->wm_client) {
+        wm_disconnect(platform->wm_client);
+        platform->wm_client = NULL;
     }
     if (platform->gfx) {
         if (platform->acquired) {
@@ -606,6 +748,96 @@ gui_status_t gui_platform_step(gui_platform_t *platform, uint32_t *out_next_dela
     return status;
 }
 
+static void wm_copy_rect(uint32_t *dst, uint32_t dst_stride_px,
+                         const uint32_t *src, uint32_t width, uint32_t height,
+                         const gfx_rect_t *r)
+{
+    if (!dst || !src || !r || r->w == 0 || r->h == 0) {
+        return;
+    }
+    if (r->x >= width || r->y >= height) {
+        return;
+    }
+    uint32_t cw = r->w;
+    uint32_t ch = r->h;
+    if (cw > width - r->x) cw = width - r->x;
+    if (ch > height - r->y) ch = height - r->y;
+    for (uint32_t row = 0; row < ch; row++) {
+        uint32_t y = r->y + row;
+        memcpy(dst + (size_t)y * (size_t)dst_stride_px + (size_t)r->x,
+               src + (size_t)y * (size_t)width + (size_t)r->x,
+               (size_t)cw * sizeof(uint32_t));
+    }
+}
+
+static int wm_apply_pending_configure(gui_platform_t *platform)
+{
+    if (!platform->wm_pending_configure) {
+        return 0;
+    }
+    platform->wm_pending_configure = false;
+
+    uint32_t serial = platform->wm_pending_cfg_serial;
+    uint32_t new_w = platform->wm_pending_cfg_w;
+    uint32_t new_h = platform->wm_pending_cfg_h;
+
+    if (new_w > 0 && new_h > 0 &&
+        (new_w != platform->width || new_h != platform->height)) {
+        if (new_w > WM_MAX_SURFACE_DIM || new_h > WM_MAX_SURFACE_DIM) {
+            errno = EINVAL;
+            return -1;
+        }
+        size_t stride = 0;
+        size_t new_bytes = 0;
+        if (!gui_platform_checked_mul_size((size_t)new_w, sizeof(uint32_t), &stride) ||
+            !gui_platform_checked_mul_size(stride, (size_t)new_h, &new_bytes) ||
+            new_bytes == 0 || new_bytes > WM_MAX_SHM_BYTES) {
+            errno = EOVERFLOW;
+            return -1;
+        }
+
+        uint32_t *new_canvas = (uint32_t *)mmap(NULL, new_bytes, PROT_READ | PROT_WRITE,
+                                                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (new_canvas == MAP_FAILED) {
+            return -1;
+        }
+
+        if (wm_surface_resize(platform->wm_surface, new_w, new_h) != 0) {
+            int saved = errno;
+            munmap(new_canvas, new_bytes);
+            errno = saved ? saved : EIO;
+            return -1;
+        }
+
+        memset(new_canvas, 0, new_bytes);
+        if (platform->shadow_canvas != MAP_FAILED && platform->shadow_canvas_bytes > 0) {
+            munmap(platform->shadow_canvas, platform->shadow_canvas_bytes);
+        }
+        platform->shadow_canvas = new_canvas;
+        platform->shadow_canvas_bytes = new_bytes;
+        platform->width = new_w;
+        platform->height = new_h;
+
+        if (platform->input) {
+            gui_input_on_resize(platform->input, new_w, new_h);
+        }
+
+        platform->wm_slot_full_sync[0] = true;
+        platform->wm_slot_full_sync[1] = true;
+        platform->wm_last_committed_slot = -1;
+        platform->wm_prev_dirty_count = 0;
+        platform->wm_prev_dirty_full = false;
+        platform->dirty_count = 0;
+        platform->dirty_overflow = false;
+        gui_platform_mark_layout_dirty(platform);
+    }
+
+    if (wm_surface_ack_configure(platform->wm_surface, serial) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_next_delay_ms)
 {
     if (platform->terminal_status != GUI_STATUS_OK) {
@@ -616,6 +848,23 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
     if (gui_tick_error() != 0) {
         int err = gui_tick_error();
         return enter_terminal_state(platform, GUI_STATUS_ERROR, err);
+    }
+
+    if (platform->mode == GUI_MODE_WINDOWED) {
+        if (platform->wm_client && wm_client_dispatch(platform->wm_client) < 0) {
+            if (!platform->wm_closed) {
+                platform->wm_closed = true;
+                platform->wm_disconnect_errno = errno ? errno : EIO;
+            }
+        }
+        if (platform->wm_closed) {
+            return enter_terminal_state(platform, GUI_STATUS_CLOSED,
+                                        platform->wm_disconnect_errno);
+        }
+        if (wm_apply_pending_configure(platform) != 0) {
+            return enter_terminal_state(platform, GUI_STATUS_ERROR,
+                                        errno ? errno : EIO);
+        }
     }
 
     uint64_t t_before = 0;
@@ -651,6 +900,94 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
     if (platform->mode == GUI_MODE_OFFSCREEN) {
         platform->pending_present = false;
         return compute_wait_and_return(platform, GUI_STATUS_OK, input_delay_ms, out_next_delay_ms);
+    }
+
+    if (platform->mode == GUI_MODE_WINDOWED) {
+        gui_status_t wstatus = GUI_STATUS_OK;
+        if (platform->pending_present) {
+            wm_buffer_t buf;
+            memset(&buf, 0, sizeof(buf));
+            errno = 0;
+            if (wm_surface_acquire_buffer(platform->wm_surface, &buf) != 0) {
+                int err = errno ? errno : EIO;
+                if (err == EAGAIN) {
+                    wstatus = GUI_STATUS_EAGAIN;
+                } else {
+                    return enter_terminal_state(platform, GUI_STATUS_ERROR, err);
+                }
+            } else {
+                uint32_t slot = buf.buffer_id & 1u;
+                if ((int)slot == platform->wm_last_committed_slot) {
+                    platform->wm_slot_full_sync[1u - slot] = true;
+                }
+
+                uint32_t dst_stride_px = buf.stride / 4u;
+                bool full_copy = platform->wm_slot_full_sync[slot] ||
+                                 platform->dirty_overflow ||
+                                 platform->wm_prev_dirty_full ||
+                                 platform->dirty_count == 0u;
+                if (full_copy) {
+                    gfx_rect_t full = { 0, 0, platform->width, platform->height };
+                    wm_copy_rect(buf.pixels, dst_stride_px,
+                                 platform->shadow_canvas,
+                                 platform->width, platform->height, &full);
+                } else {
+                    for (uint32_t i = 0; i < platform->wm_prev_dirty_count; i++) {
+                        wm_copy_rect(buf.pixels, dst_stride_px,
+                                     platform->shadow_canvas,
+                                     platform->width, platform->height,
+                                     &platform->wm_prev_dirty[i]);
+                    }
+                    for (uint32_t i = 0; i < platform->dirty_count; i++) {
+                        wm_copy_rect(buf.pixels, dst_stride_px,
+                                     platform->shadow_canvas,
+                                     platform->width, platform->height,
+                                     &platform->dirty_rects[i]);
+                    }
+                }
+
+                int drc;
+                if (platform->dirty_overflow || platform->dirty_count == 0u) {
+                    wm_rect_t full = { 0, 0, platform->width, platform->height };
+                    drc = wm_surface_damage(platform->wm_surface, &full, 1u);
+                } else {
+                    wm_rect_t wrects[GUI_DIRTY_MAX];
+                    for (uint32_t i = 0; i < platform->dirty_count; i++) {
+                        wrects[i].x = platform->dirty_rects[i].x;
+                        wrects[i].y = platform->dirty_rects[i].y;
+                        wrects[i].w = platform->dirty_rects[i].w;
+                        wrects[i].h = platform->dirty_rects[i].h;
+                    }
+                    drc = wm_surface_damage(platform->wm_surface, wrects,
+                                            platform->dirty_count);
+                }
+
+                if (drc != 0 || wm_surface_commit(platform->wm_surface, &buf) != 0) {
+                    int err = errno ? errno : EIO;
+                    return enter_terminal_state(platform, GUI_STATUS_ERROR, err);
+                }
+
+                if (platform->dirty_overflow || platform->dirty_count == 0u) {
+                    platform->wm_prev_dirty_full = true;
+                    platform->wm_prev_dirty_count = 0;
+                } else {
+                    platform->wm_prev_dirty_full = false;
+                    platform->wm_prev_dirty_count = platform->dirty_count;
+                    memcpy(platform->wm_prev_dirty, platform->dirty_rects,
+                           platform->dirty_count * sizeof(gfx_rect_t));
+                }
+                platform->wm_slot_full_sync[slot] = false;
+                platform->wm_last_committed_slot = (int)slot;
+                platform->pending_present = false;
+                platform->dirty_count = 0;
+                platform->dirty_overflow = false;
+            }
+        }
+
+        if (platform->wm_client && wm_client_has_pending_tx(platform->wm_client)) {
+            (void)wm_client_flush(platform->wm_client);
+        }
+        return compute_wait_and_return(platform, wstatus, input_delay_ms, out_next_delay_ms);
     }
 
     gui_status_t ret_status = GUI_STATUS_OK;

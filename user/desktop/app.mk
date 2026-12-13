@@ -8,4 +8,4 @@ APP_CFLAGS := -I$(OS01_ROOT)/config
 # The system app reports the build profile; the name comes from the build
 # system, never from a literal inside the desktop sources.
 APP_CFLAGS += -DOS01_BUILD_PROFILE=\"$(PROFILE)\"
-APP_LDLIBS := -lgui -lgfx
+APP_LDLIBS := -lgui -lwm -lgfx

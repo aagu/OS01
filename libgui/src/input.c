@@ -323,7 +323,8 @@ gui_input_t *gui_input_create(gui_platform_t *platform, const gui_input_config_t
         return NULL;
     }
 
-    if (mode != GUI_INPUT_DEVICES && mode != GUI_INPUT_SYNTHETIC) {
+    if (mode != GUI_INPUT_DEVICES && mode != GUI_INPUT_SYNTHETIC &&
+        mode != GUI_INPUT_WINDOWED) {
         errno = EINVAL;
         return NULL;
     }
@@ -335,6 +336,10 @@ gui_input_t *gui_input_create(gui_platform_t *platform, const gui_input_config_t
     }
     if (mode == GUI_INPUT_SYNTHETIC && pmode != GUI_MODE_OFFSCREEN) {
         errno = EINVAL;   /* 合成输入只允许离屏平台 */
+        return NULL;
+    }
+    if (mode == GUI_INPUT_WINDOWED && pmode != GUI_MODE_WINDOWED) {
+        errno = EINVAL;   /* 窗口输入只允许窗口平台 */
         return NULL;
     }
 
@@ -552,6 +557,18 @@ int gui_input_get_pollfds(gui_input_t *input, struct pollfd out[2])
     if (input->mode == GUI_INPUT_SYNTHETIC) {
         return 0;   /* 合成输入没有设备 */
     }
+    if (input->mode == GUI_INPUT_WINDOWED) {
+        wm_client_t *wm = gui_platform_wm_client(input->platform);
+        int wfd = wm ? wm_client_get_fd(wm) : -1;
+        if (wfd < 0) {
+            errno = EBADF;
+            return -1;
+        }
+        out[0].fd = wfd;
+        out[0].events = (short)(POLLIN | (wm_client_has_pending_tx(wm) ? POLLOUT : 0));
+        out[0].revents = 0;
+        return 1;
+    }
 
     int count = 0;
     out[count].fd = input->keyboard_fd;
@@ -572,6 +589,9 @@ bool gui_input_has_mouse(const gui_input_t *input)
 {
     if (!input) {
         return false;
+    }
+    if (input->mode == GUI_INPUT_WINDOWED) {
+        return true;
     }
     return input->mouse_fd >= 0;
 }
@@ -616,6 +636,30 @@ int gui_input_dispatch(gui_input_t *input, const struct pollfd *fds, unsigned co
     }
     if (input->mode == GUI_INPUT_SYNTHETIC) {
         return 0;   /* 合成输入不接触设备 */
+    }
+    if (input->mode == GUI_INPUT_WINDOWED) {
+        if ((!fds && count != 0) || count > 1) {
+            errno = EINVAL;
+            return -1;
+        }
+        wm_client_t *wm = gui_platform_wm_client(input->platform);
+        int wfd = wm ? wm_client_get_fd(wm) : -1;
+        if (!wm || wfd < 0) {
+            /* 若已断开，留待 gui_platform_step 收敛为 GUI_STATUS_CLOSED */
+            return 0;
+        }
+        if (fds && count == 1) {
+            if (fds[0].fd != wfd) {
+                errno = EINVAL;
+                return -1;
+            }
+            if (fds[0].revents & POLLNVAL) {
+                latch_error(input, EBADF);
+                return -1;
+            }
+        }
+        (void)wm_client_dispatch(wm);
+        return 0;
     }
 
     /* 校验 fd/count：(NULL, 0) 合法，表示立即检查本对象的设备。 */
@@ -773,6 +817,22 @@ static bool deliver_key(gui_input_t *input, gui_input_item_t *item)
 
 static void deliver_pointer(gui_input_t *input, const gui_input_item_t *item)
 {
+    if (item->is_abs) {
+        gui_input_dispatch_pointer_abs(input, item->abs_x, item->abs_y,
+                                       item->abs_buttons, item->abs_wheel,
+                                       item->abs_kind);
+        if (input->pointer_handler) {
+            gui_pointer_event_t ev;
+            ev.x = input->dispatch.cursor_x;
+            ev.y = input->dispatch.cursor_y;
+            ev.buttons = item->abs_buttons;
+            ev.changed_buttons = item->changed_buttons;
+            ev.wheel = item->abs_wheel;
+            input->pointer_handler(&ev, input->pointer_userdata);
+        }
+        return;
+    }
+
     gui_input_dispatch_pointer(input, &item->raw);
 
     if (input->pointer_handler) {
@@ -783,6 +843,68 @@ static void deliver_pointer(gui_input_t *input, const gui_input_item_t *item)
         ev.changed_buttons = item->changed_buttons;
         ev.wheel = item->raw.wheel;
         input->pointer_handler(&ev, input->pointer_userdata);
+    }
+}
+
+void gui_input_wm_enqueue_key(gui_input_t *input, uint16_t physical_key,
+                              uint16_t modifiers, uint32_t codepoint,
+                              uint32_t action)
+{
+    if (!input || input->stopped || input->mode != GUI_INPUT_WINDOWED) {
+        return;
+    }
+    uint64_t now_ms = 0;
+    if (gui_tick_now_ms(&now_ms) != 0) {
+        return;
+    }
+    gui_key_event_t ev;
+    ev.physical_key = physical_key;
+    ev.modifiers = modifiers;
+    ev.codepoint = codepoint;
+    if (action == WM_KEY_UP) {
+        ev.action = GUI_KEY_UP;
+    } else if (action == WM_KEY_REPEAT) {
+        ev.action = GUI_KEY_REPEAT;
+    } else {
+        ev.action = GUI_KEY_DOWN;
+    }
+    (void)key_event_push(input, &ev, now_ms);
+}
+
+void gui_input_wm_enqueue_pointer(gui_input_t *input, int32_t x, int32_t y,
+                                  uint32_t kind, uint8_t buttons,
+                                  uint8_t changed_buttons, int8_t wheel)
+{
+    if (!input || input->stopped || input->mode != GUI_INPUT_WINDOWED) {
+        return;
+    }
+    uint64_t now_ms = 0;
+    if (gui_tick_now_ms(&now_ms) != 0) {
+        return;
+    }
+    gui_input_item_t item;
+    memset(&item, 0, sizeof(item));
+    item.kind = GUI_INPUT_ITEM_POINTER;
+    item.time_ms = now_ms;
+    item.is_abs = true;
+    item.abs_x = x;
+    item.abs_y = y;
+    item.abs_buttons = buttons;
+    item.abs_wheel = wheel;
+    item.abs_kind = (uint8_t)kind;
+    item.changed_buttons = changed_buttons ? changed_buttons
+                                           : (uint8_t)(buttons ^ input->pointer_buttons);
+    input->pointer_buttons = buttons;
+    (void)fifo_push(input, &item);
+}
+
+void gui_input_wm_on_focus(gui_input_t *input, bool focused)
+{
+    if (!input || input->stopped || input->mode != GUI_INPUT_WINDOWED) {
+        return;
+    }
+    if (!focused) {
+        gui_input_dispatch_cancel_key(input);
     }
 }
 

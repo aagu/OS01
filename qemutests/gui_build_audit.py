@@ -851,7 +851,7 @@ extern int PROBE_NEGATIVE_SYMBOL(void);
 
 int main(void)
 {
-    gui_config_t cfg = { GUI_MODE_OFFSCREEN, 0, 0, 0 };
+    gui_config_t cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 0, .height = 0, .buffer_lines = 0 };
     (void)cfg;
     return PROBE_NEGATIVE_SYMBOL();
 }
@@ -988,6 +988,7 @@ def audit_link_probe(
         str(crt0_o),
         str(consumer_o),
         "-lgui",
+        "-lwm",
         "-lgfx",
         "-lc",
     ]
@@ -1047,6 +1048,7 @@ def audit_link_probe(
         str(crt0_o),
         str(neg_o),
         "-lgui",
+        "-lwm",
         "-lgfx",
         "-lc",
     ]
@@ -1465,6 +1467,7 @@ def audit_ps2_decoder_link_map(
         str(crt0_o),
         str(probe_o),
         "-lgui",
+        "-lwm",
         "-lgfx",
         "-lc",
     ]
@@ -1486,6 +1489,7 @@ def audit_ps2_decoder_link_map(
 
     libgui_members = sorted({m for a, m in members if a.startswith("libgui.a")})
     libgfx_members = sorted({m for a, m in members if a.startswith("libgfx.a")})
+    libwm_members = sorted({m for a, m in members if a.startswith("libwm.a")})
     lvgl_members = sorted(
         {m for _a, m in members if m.startswith(PS2_FORBIDDEN_MEMBER_PREFIXES)}
     )
@@ -1519,6 +1523,12 @@ def audit_ps2_decoder_link_map(
         errors.append(
             "decoder_only_link_map: the gfx library was linked in: "
             f"{libgfx_members}"
+        )
+        ok = False
+    if libwm_members:
+        errors.append(
+            "decoder_only_link_map: the wm library was linked in: "
+            f"{libwm_members}"
         )
         ok = False
 

@@ -60,7 +60,7 @@ static void feed_ps2_make_break(gui_input_t *input, uint8_t make_code, bool exte
 static void test_slider_contract_and_keyboard(void)
 {
     gui_test_reset();
-    gui_config_t cfg = { GUI_MODE_OFFSCREEN, 320, 200, 32 };
+    gui_config_t cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 320, .height = 200, .buffer_lines = 32 };
     gui_platform_t *plat = gui_platform_create(&cfg);
     assert_true(plat);
     gui_input_config_t icfg;
@@ -149,7 +149,7 @@ static void test_slider_contract_and_keyboard(void)
 static void test_textinput_editing_and_utf8_bounds(void)
 {
     gui_test_reset();
-    gui_config_t cfg = { GUI_MODE_OFFSCREEN, 320, 200, 32 };
+    gui_config_t cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 320, .height = 200, .buffer_lines = 32 };
     gui_platform_t *plat = gui_platform_create(&cfg);
     assert_true(plat);
     gui_input_config_t icfg;
@@ -229,7 +229,7 @@ static void test_textinput_editing_and_utf8_bounds(void)
 static void test_scroll_and_icon_apis(void)
 {
     gui_test_reset();
-    gui_config_t cfg = { GUI_MODE_OFFSCREEN, 240, 160, 32 };
+    gui_config_t cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 240, .height = 160, .buffer_lines = 32 };
     gui_platform_t *plat = gui_platform_create(&cfg);
     assert_true(plat);
 

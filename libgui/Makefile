@@ -30,6 +30,7 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
           -I$(STAGING_DIR)/kernel-headers/usr/include \
           -isystem $(STAGING_DIR)/libc/usr/include \
           -I$(STAGING_DIR)/libgfx/usr/include \
+          -I$(STAGING_DIR)/libwm/usr/include \
           -I$(LIBGUI_DIR)/include \
           -I$(LIBGUI_DIR)/internal \
           -I$(OS01_ROOT)/user/common
@@ -131,10 +132,10 @@ $(LIBGUI_SO_LINK_KEY): LIBGUI_KEY_FORCE
 	@printf '%s\n' 'objects=$(strip $(PIC_OBJS))' > $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
 
-$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGUI_COMPILE_KEY) $(LIBGUI_SO_LINK_KEY) $(LOCAL_MAKEFILE)
+$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libwm/usr/lib/libwm.so $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGUI_COMPILE_KEY) $(LIBGUI_SO_LINK_KEY) $(LOCAL_MAKEFILE)
 	@mkdir -p $(dir $@)
 	@rm -f $@
-	$(TARGET_LD) $(LIBGUI_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so
+	$(TARGET_LD) $(LIBGUI_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libwm/usr/lib/libwm.so $(STAGING_DIR)/libgfx/usr/lib/libgfx.so $(STAGING_DIR)/libc/usr/lib/libc.so
 
 install: $(ARCHIVE) $(SHARED)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }

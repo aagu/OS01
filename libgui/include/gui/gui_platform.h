@@ -14,6 +14,7 @@ extern "C" {
 typedef enum {
     GUI_MODE_ONSCREEN  = 0,  /* 屏幕模式：绑定 /dev/fb 与 /dev/gfx0，受前台协调器管控 */
     GUI_MODE_OFFSCREEN = 1,  /* 离屏模式：纯内存画布，用于自动化单测、headless smoke */
+    GUI_MODE_WINDOWED  = 2,  /* 窗口模式：经 libwm 连接合成器，共享内存双缓冲呈现 */
 } gui_mode_t;
 
 /**
@@ -24,6 +25,7 @@ typedef enum {
     GUI_STATUS_EAGAIN          = 1,   /* present 暂时失败，保留视图，按等待时间重试 */
     GUI_STATUS_LOST_OWNERSHIP  = 2,   /* 终止态：失去前台所有权 (EACCES)，需销毁 */
     GUI_STATUS_DISPLAY_CHANGED = 3,   /* 分辨率或内核视图失效 (ESTALE)，需重建或重启 */
+    GUI_STATUS_CLOSED          = 4,   /* 窗口已关闭或与合成器断开连接 */
     GUI_STATUS_ERROR           = -1   /* 严重底层设备或内存错误 */
 } gui_status_t;
 
@@ -32,9 +34,12 @@ typedef enum {
  */
 typedef struct {
     gui_mode_t mode;               /* 运行模式 (默认 GUI_MODE_ONSCREEN) */
-    uint32_t width;                /* 离屏必填；屏幕模式必须为 0，自动查询 */
-    uint32_t height;               /* 离屏必填；屏幕模式必须为 0，自动查询 */
+    uint32_t width;                /* 离屏/窗口必填；屏幕模式必须为 0，自动查询 */
+    uint32_t height;               /* 离屏/窗口必填；屏幕模式必须为 0，自动查询 */
     uint32_t buffer_lines;         /* 局部绘制缓冲行数，若为 0 则使用默认值 40 行 */
+    const char *window_title;      /* GUI_MODE_WINDOWED 窗口标题（可为 NULL；非窗口模式不读取） */
+    const char *wm_socket_path;    /* GUI_MODE_WINDOWED 合成器路径（NULL = 默认 /tmp/wm.sock） */
+    uint32_t window_flags;         /* GUI_MODE_WINDOWED 表面创建标志位（WM_SURFACE_FLAG_*） */
 } gui_config_t;
 
 /* 不透明平台上下文句柄 */

@@ -429,8 +429,9 @@ static void render_region_into_surface(gui_platform_t *platform, const gui_surfa
         }
     }
 
-    /* 顶层叠加 ARGB8888 鼠标光标 */
-    if (platform->input && platform->input->dispatch.cursor_shown) {
+    /* 顶层叠加 ARGB8888 鼠标光标（窗口模式由合成器统一绘制，不自绘） */
+    if (platform->mode != GUI_MODE_WINDOWED &&
+        platform->input && platform->input->dispatch.cursor_shown) {
         gui_prim_blit_argb8888(s,
                                platform->input->dispatch.cursor_x,
                                platform->input->dispatch.cursor_y,
@@ -472,7 +473,7 @@ void gui_render_frame(gui_platform_t *platform)
     platform->render_full_dirty = false;
     platform->render_dirty_count = 0;
 
-    if (platform->mode == GUI_MODE_OFFSCREEN) {
+    if (platform->mode == GUI_MODE_OFFSCREEN || platform->mode == GUI_MODE_WINDOWED) {
         if (!platform->shadow_canvas) {
             return;
         }
@@ -489,6 +490,14 @@ void gui_render_frame(gui_platform_t *platform)
             s.clip.x2 = (int32_t)(rects[i].x + rects[i].w);
             s.clip.y2 = (int32_t)(rects[i].y + rects[i].h);
             render_region_into_surface(platform, &s);
+            if (platform->mode == GUI_MODE_WINDOWED) {
+                if (was_full) {
+                    platform->dirty_overflow = true;
+                } else {
+                    record_present_dirty(platform, rects[i].x, rects[i].y,
+                                         rects[i].w, rects[i].h);
+                }
+            }
             platform->flush_count++;
             platform->pending_present = true;
         }
