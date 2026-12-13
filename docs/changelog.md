@@ -1,7 +1,21 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-12）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-13）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-13
+
+- verify(aarch64,rpi5): **RPi5 真机取证闭环（`rp1-eth` MSI-X + 8 MiB DMA / UDM `/proc/devices` / VideoCore `setres -l` / `ospkg` 热更新）**：
+  - **`ospkg` 热更新**：本地启动 HTTP 仓库，`ospkg update && ospkg install kernel-rpi5` 在 RPi5（`192.168.2.134`）完成 `kernel-rpi5 (0.1.0)` 热更新并重启生效（`OS01 os01 0.1.0 0.1.0 aarch64`，4 核 `cpu0..cpu3` 在线、`TickHz=100`）。
+  - **`rp1-eth` IRQ / DMA 取证**：`/proc/netstat` 确认 `irq_mode=msix`；8 MiB 随机数据经 SSH 往返传输 SHA256 完全一致（`031b10c6518b6f375dc47be38b9d3e682a9721fdb7794ac5983ed476bd355f14`，下行 `7.79 MiB/s`、上行 `0.36 MiB/s`），期间 `irq_count=681->10115`、`irq_rx_frames=681->10072`、`timer_rx_frames=0`（零轮询回退）。
+  - **UDM `/proc/devices` 取证**：`summary buses=4 devices=4 bound=3 failed=0 unbound=1 quarantined=0`（`rp1-eth-0`、`rp1-xhci-0`、`rp1-xhci-1` 均 `state=bound`，`pci:0000:01:00.0` `unbound`），`root_diag stage=mounted source=firmware-guid candidates=1 disk=usba part=usba2 err=0`。
+  - **显示模式取证**：`setres -l` 枚举 9 种模式（`640x480` 至 `1920x1080` `bpp=32`），当前模式 `1920x1080 bpp=32 stride=7680`（`generation: 1`）。
+
+- feat(pci,aarch64,virtio): **PCIe 总线二期闭环（Type 1 桥 INTx swizzle / 祖先 BME / `dma-ranges` / Modern `virtio-pci` & `virtio-net-pci`）**：
+  - **PCI 核心与中断**：`kernel/bus/pci/core.c` 建立 `parent_bridge` 拓扑、祖先 BME 递归使能（保护高 16 位 RW1C Status）与 `pci_dma_translate()` / `pci_dma_to_phys()`；`kernel/include/arch/irq.h` 与双架构 `gic.c` / `irq_hooks.c` 落地 `arch_irq_register_gsi()` / `arch_irq_unregister_gsi()`。
+  - **AArch64 DTB / PCIe**：`dtb_parse_pcie.c` 以 `.bss` scratch 解析 `dma-ranges` 并做祖先平移；`arch/aarch64/bus/pci.c` 实现桥接 INTx swizzle、DMA 平移与 Stage-3 VirtIO BAR 预映射（测长前清除固件遗留 BME）。
+  - **Modern VirtIO PCI 网卡**：新增中立传输层 `kernel/bus/virtio/virtio_pci.c`、`virtio_net_core` 的 `dma_map` 回调与跨架构驱动 `kernel/driver/virtio_net_pci.c`（`0x1af4:0x1041`，补充 `PCI_ID_ANY` subvendor/subdevice 匹配）。
+  - **验证**：`make test-host`（337 二进制全绿）、`make test-static` 全绿、`qemutests/aarch64_pcie_test.py` 7 项全过；QEMU AArch64 `virtio-net-pci` 在 MSI-X 与强制 INTx（`vectors=0`）双模式下均通过 DHCP（`10.0.2.15`）+ HTTP/TCP `wget` 实测；x86_64 `make test-qemu SUITE=network` 11/11 全绿。
 
 ## 2026-12-12
 

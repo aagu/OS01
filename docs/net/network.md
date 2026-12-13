@@ -44,7 +44,7 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 | E1000 | x86_64（架构专属），PCI + MSI-X | `kernel/arch/x86_64/driver/e1000.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API |
 | virtio-net（PCI legacy） | x86_64，PCI | 附着 `kernel/arch/x86_64/driver/virtio-net.c`，协议在 `kernel/driver/virtio_net_core.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API；2026-12-12 改走共用核心 |
 | virtio-net（virtio-mmio） | aarch64，MMIO | 附着 `kernel/driver/virtio_net_mmio.c`，协议在 `kernel/driver/virtio_net_core.c` | 已在用（QEMU `virt` 首期网络栈闭环）；2026-12-12 改走共用核心 |
-| **Cadence GEM / MACB** | aarch64 / RPi 5，RP1 PCIe BAR1 | 中立 `kernel/driver/cadence_gem.c` + `kernel/arch/aarch64/driver/rp1_eth.c` | **2026-12-09 落地**，真机 IRQ / DMA 取证待做 |
+| **Cadence GEM / MACB** | aarch64 / RPi 5，RP1 PCIe BAR1 | 中立 `kernel/driver/cadence_gem.c` + `kernel/arch/aarch64/driver/rp1_eth.c` | **2026-12-13 RPi5 真机取证闭环**（`irq_mode=msix`、`timer_rx_frames=0`、8 MiB 往返 SHA256 一致） |
 | **TC956x / QPS615** | aarch64 / Dragon Q8B，PCIe BAR0（桥配置 / TAMAP）+ BAR4（SFR / GPIO） | 中立 `kernel/driver/dwxgmac.c`（Synopsys XGMAC v3.01a）+ `kernel/driver/tc956x_net.c` + QCA8081 PHY | **2026-12-11 落地**，真机 IRQ / DMA 取证待做 |
 
 **Cadence GEM 驱动要点**（详见 [`../driver/driver.md`](../driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09)

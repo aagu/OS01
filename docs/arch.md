@@ -197,9 +197,8 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 > roadmap 只保留状态指针。范围 = 能力门（`kernel/include/arch/features.h`）+ 共享 syscall 表
 > （`kernel/syscall/dispatch.c`）+ 驱动/设备注册面 + userland 应用与 E2E 套件的全量对比。
 > 差距呈「外设与生态 > syscall > 执行体细节」梯度：执行体核心（fork/exec/信号/SMP 用户调度）已收口。
-> 网络栈与输入设备已齐平（2026-12-09 补齐 RPi 5 板载千兆网卡驱动，2026-12-11 补齐 Dragon Q8B
-> PCIe 网卡 TC956x/QPS615 驱动，剩余真机 IRQ / DMA 取证），
-> 剩余集中在 PCIe 二期与 E2E 套件。
+> 网络栈与输入设备已齐平（RPi 5 `rp1-eth` MSI-X 与 Dragon Q8B `tc956x` 均已完成真机 IRQ / DMA 取证），
+> 剩余集中在非 1:1 `dma-ranges` 硬件端点实测与 E2E 套件。
 
 ### 能力门现状（2026-12-11 复核）
 
@@ -217,8 +216,8 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 
 | # | 项 | 状态 |
 |---|---|------|
-| ① | Type 1 PCIe 桥（`pcie-root-port`）下游设备 INTx swizzle 路由与祖先 BME | **软件闭环（2026-12-12）**——PCI 核心新增 `parent_bridge` / `dev.parent` 父子拓扑、`pci_swizzle_intx_pin()` 多级 swizzle、`pci_set_bus_master()` 祖先 BME 传播（保护高 16 位 RW1C Status）与架构中立 `arch_irq_register_gsi()` / `arch_irq_unregister_gsi()`；aarch64 `aarch64_pci_route_gsi()` 沿桥链 swizzle 至根总线查 `interrupt-map`。已通过宿主单测、双架构编译与 `qemutests/aarch64_pcie_test.py` `root-port` 套件自检（QEMU 实机镜像 E2E / 真机验证待测） |
-| ② | `DMA` / `dma-ranges` 翻译与跨架构 Modern `virtio-pci` / `virtio-net-pci` | **软件闭环（2026-12-12）**——`dtb_parse_pcie.c` 新增 `.bss` 静态 scratch `dma-ranges` 解析与祖先向上平移（fail-closed，`dtb_init` 栈帧 `<= 512 B`）；PCI 核心提供 `pci_dma_translate()` / `pci_dma_to_phys()`；新增架构中立 Modern VirtIO 1.0+ PCI 传输层（`kernel/driver/virtio_pci.c`）与跨架构 `virtio-net-pci` 驱动（`0x1af4:0x1041`，MSI-X → INTx → Poll 降级，aarch64 Stage-3 预映射 VirtIO/MSI-X MMIO64 BAR，x86_64 Legacy `virtio-net` 零回归）。RPi5 `dma-ranges` / Q8B 真机验证待硬件实测 |
+| ① | Type 1 PCIe 桥（`pcie-root-port`）下游设备 INTx swizzle 路由与祖先 BME | **已闭环（2026-12-13）**——PCI 核心新增 `parent_bridge` / `dev.parent` 父子拓扑、`pci_swizzle_intx_pin()` 多级 swizzle、`pci_set_bus_master()` 祖先 BME 传播（保护高 16 位 RW1C Status）与架构中立 `arch_irq_register_gsi()` / `arch_irq_unregister_gsi()`；aarch64 `aarch64_pci_route_gsi()` 沿桥链 swizzle 至根总线查 `interrupt-map`。已通过宿主单测、双架构编译、`qemutests/aarch64_pcie_test.py`（`root-port`）及 QEMU `virtio-net-pci` `vectors=0` 强制 INTx 数据面 E2E |
+| ② | `DMA` / `dma-ranges` 翻译与跨架构 Modern `virtio-pci` / `virtio-net-pci` | **软件与 QEMU E2E 已闭环（2026-12-13）**——`dtb_parse_pcie.c` 新增 `.bss` 静态 scratch `dma-ranges` 解析与祖先向上平移（fail-closed，`dtb_init` 栈帧 `<= 512 B`）；PCI 核心提供 `pci_dma_translate()` / `pci_dma_to_phys()`；新增架构中立 Modern VirtIO 1.0+ PCI 传输层（`kernel/bus/virtio/virtio_pci.c`）与跨架构 `virtio-net-pci` 驱动（`0x1af4:0x1041`，MSI-X → INTx → Poll 降级，aarch64 Stage-3 预映射 VirtIO/MSI-X MMIO64 BAR，x86_64 Legacy `virtio-net` 零回归）。QEMU `virtio-net-pci` 在 MSI-X 与 INTx 双模式下均已跑通 DHCP + HTTP/TCP `wget`；**仅余**带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证 |
 
 Q8B 已知接受项：本期不解析 ACPI `_CRS` 资源窗口，非零 BAR 翻译失败会记 `BARx translate failed` 告警并把设备置 `DEV_FAILED`（不阻断启动，`/dev/pci` 仍发布全部属性节点）。
 

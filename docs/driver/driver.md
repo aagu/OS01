@@ -517,7 +517,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 **aarch64 侧仍缺（如实记录）**：
 
 - virtio-input MMIO 驱动**全树无实现**（`virtio_input` / `VIRTIO_ID_INPUT` 零命中）。
-- PCIe 二期剩余：Type 1 桥（`pcie-root-port`）INTx swizzle、`dma-ranges` 翻译。
+- PCIe 二期剩余：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Type 1 桥 `pcie-root-port` INTx swizzle、`dma-ranges` 解析与 `virtio-net-pci` MSI-X/INTx 数据面已在宿主及 QEMU 闭环）。
 
 **aarch64 USB 设备节点面（2026-11-29 已闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`
 （`kernel/include/arch/features.h`），`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile`），
@@ -530,8 +530,8 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 
 设计与验收范围见 [`../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)，
 实施计划见 [`../superpowers/plans/2026-12-09-rpi5-rp1-macb-nic.md`](../superpowers/plans/2026-12-09-rpi5-rp1-macb-nic.md)，
-闭环记录见 [`../changelog.md`](../changelog.md#2026-12-09)。**驱动已落地，真机 IRQ / DMA 验证尚未进行**
-（本环境无 RPi 5 实机）。
+闭环记录见 [`../changelog.md`](../changelog.md#2026-12-09) 与 [`../changelog.md`](../changelog.md#2026-12-13)。**驱动与 RPi5 真机 IRQ / DMA 取证均已闭环（2026-12-13）**：
+实机运行 `irq_mode=msix`，8 MiB 随机数据经 SSH 往返传输 SHA256 一致（下行 `7.79 MiB/s`、上行 `0.36 MiB/s`），`/proc/netstat` 记录 `irq_count=681->10115`、`irq_rx_frames=681->10072`、`timer_rx_frames=0`（零轮询回退）。
 
 * **架构分层**：Cadence GEM 协议层、描述符环、MDIO / PHY 状态机与 `net_device_ops` 收进架构中立
   `kernel/driver/cadence_gem.c`（1379 行，随 `NEUTRAL_KERNEL_C_SOURCES` 的 lwIP 门控块编入，
@@ -552,8 +552,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   任何一步无法确认静止即保留 DMA 页并标记 `retired`。
 * **本轮明确不做**（见 spec §1.2）：64 位扩展 DMA 描述符、PTP / 1588 扩展描述符、硬件校验和卸载、多队列、
   Jumbo 帧、EEE、Wake-on-LAN、VLAN 硬件剥离、主动配置 RP1 时钟树 / pinmux。
-* **roadmap 归属**：P2「真机联网」项据此收窄——RPi 5 侧**驱动已完成**，剩余为真机 IRQ / DMA 取证；
-  Dragon Q8B 侧已由 PCIe 网卡 TC956x/QPS615 补齐（2026-12-11，见下节），其真机取证已于 2026-12-12 完成。
+* **roadmap 归属**：RPi 5（`rp1-eth` MSI-X）与 Dragon Q8B（TC956x/QPS615）两块真机的网卡驱动及 IRQ / DMA 取证均已闭环；UDM `/proc/devices` 亦已在双真机完成取证（RPi 5：`buses=4 devices=4 bound=3 failed=0 unbound=1 quarantined=0`）。
 
 ### Dragon Q8B PCIe 网卡（TC956x / QPS615，2026-12-11）
 
