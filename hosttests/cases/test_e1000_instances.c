@@ -589,11 +589,13 @@ static void test_success_remove_one_of_two(void)
     assert_true(inst1->msix_owned);
     assert_eq(false, inst1->irq_owned);
     assert_eq(NIC_MSIX, inst1->irq_mode);
+    assert_eq(NIC_MSIX, inst1->ndev->irq_mode);
 
     assert_eq(12, inst2->gsi);
     assert_true(inst2->irq_owned);
     assert_eq(false, inst2->msix_owned);
     assert_eq(NIC_INTX, inst2->irq_mode);
+    assert_eq(NIC_INTX, inst2->ndev->irq_mode);
 
     uint32_t frees_before_remove = fake_free_pages_count + fake_free_4k_count;
 
@@ -650,6 +652,9 @@ static void test_poll_mode_does_not_register_irq(void)
     int second_irq_owned = inst->irq_owned ? 1 : 0;
 
     assert_eq(NIC_POLL, second_irq_mode);
+    assert_eq(NIC_POLL, inst->ndev->irq_mode);
+    assert_true(inst->ndev->ops->get_irq_count != NULL);
+    assert_eq(0ULL, inst->ndev->ops->get_irq_count(inst->ndev));
     assert_eq(0, second_irq_owned);
     assert_eq(false, inst->msix_owned);
     assert_eq(cand_handler, irq_table[intx_gsi].handler);
@@ -668,6 +673,7 @@ static void test_poll_mode_does_not_register_irq(void)
 
     inst = (struct e1000_instance *)fix.pdev.driver_data;
     assert_eq(NIC_INTX, inst->irq_mode);
+    assert_eq(NIC_INTX, inst->ndev->irq_mode);
     assert_eq(1, inst->irq_owned);
     assert_eq(11, inst->gsi);
     assert_eq(false, inst->msix_owned);
@@ -771,6 +777,8 @@ static void test_rx_single_consumer(void)
     *(volatile uint32_t *)(fix.mmio_space + E1000_REG_ICR) = E1000_ICR_RXT0;
 
     fake_sys_mbox_wake_count = 0;
+    assert_true(inst->ndev->ops->get_irq_count != NULL);
+    assert_eq(0ULL, inst->ndev->ops->get_irq_count(inst->ndev));
 
     // Fire interrupt handler via cross-arch MSI-X handler
     assert_true(inst->msix_owned);
@@ -779,8 +787,12 @@ static void test_rx_single_consumer(void)
     memset(&regs, 0, sizeof(regs));
     s_mock_msi_handler(s_mock_msi_irq, s_mock_msi_ctx, &regs);
 
-    // Verify handler woke receiver but DID NOT consume descriptor
+    // Verify handler woke receiver, counted IRQ, and DID NOT consume descriptor
     assert_eq(1, fake_sys_mbox_wake_count);
+    assert_eq(1ULL, inst->ndev->ops->get_irq_count(inst->ndev));
+    *(volatile uint32_t *)(fix.mmio_space + E1000_REG_ICR) = 0;
+    s_mock_msi_handler(s_mock_msi_irq, s_mock_msi_ctx, &regs);
+    assert_eq(1ULL, inst->ndev->ops->get_irq_count(inst->ndev));
     assert_eq(E1000_RXD_STAT_DD | E1000_RXD_STAT_EOP, inst->rx_descs[0].status);
     assert_eq(0, inst->rx_tail);
 

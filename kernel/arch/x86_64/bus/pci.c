@@ -108,7 +108,7 @@ static int x86_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
 
     /* Q35/ICH9 routing: PIRQ[A-D] -> GSI[16-19], PIRQ = (slot + pin - 1) & 3 */
     uint32_t gsi = 16 + ((pdev->slot + int_pin - 1) & 3);
-    if (int_line >= 16) {
+    if (int_line != 0 && int_line != 0xFF) {
         *out = int_line;
     } else {
         *out = gsi;

@@ -247,6 +247,8 @@ void e1000_handler(uint64_t nr, uint64_t param, pt_regs_t *regs)
     uint32_t icr = e1000_read(inst, E1000_REG_ICR);
     if (!icr) return;
 
+    __atomic_fetch_add(&inst->irq_count, 1ULL, __ATOMIC_RELAXED);
+
     // RX: descriptor done — ack and wake only, sole consumer is poll_rx
     if (icr & (E1000_ICR_RXQ0 | E1000_ICR_RXT0 | E1000_ICR_RXDMT0)) {
         sys_mbox_wake();
@@ -327,11 +329,20 @@ static int e1000_ndev_stop(struct net_device *dev)
     return 0;
 }
 
+static uint64_t e1000_ndev_get_irq_count(const struct net_device *dev)
+{
+    const struct e1000_instance *inst = dev ? dev->priv : NULL;
+    if (!inst)
+        return 0ULL;
+    return __atomic_load_n(&inst->irq_count, __ATOMIC_RELAXED);
+}
+
 static const struct net_device_ops e1000_net_ops = {
     .xmit = e1000_ndev_xmit,
     .poll_rx = e1000_ndev_poll_rx,
     .get_link = e1000_ndev_get_link,
     .stop = e1000_ndev_stop,
+    .get_irq_count = e1000_ndev_get_irq_count,
 };
 
 // ── Driver probe ──────────────────────────────────────────────
@@ -460,6 +471,7 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
             }
             if (arch_irq_register_gsi(gsi_to_register, e1000_msi_handler,
                                       inst, "e1000") == 0) {
+                (void)pci_set_intx(pdev, true);
                 inst->irq_mode = NIC_INTX;
                 inst->gsi = gsi_to_register;
                 inst->irq_owned = true;
@@ -506,6 +518,7 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
     ndev->parent = &pdev->dev;
     ndev->ops = &e1000_net_ops;
     ndev->priv = inst;
+    ndev->irq_mode = inst->irq_mode;
 
     /* ARCH-9 Task 9: mark initialized BEFORE net_device_register so
      * that get_link() observes `initialized == true` during the

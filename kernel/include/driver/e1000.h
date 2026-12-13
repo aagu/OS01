@@ -149,6 +149,7 @@ struct e1000_instance {
     uint32_t           gsi;
     bool               irq_owned;
     bool               msix_owned;
+    uint64_t           irq_count;
 
     // Descriptors and DMA
     e1000_rx_desc_t   *rx_descs;

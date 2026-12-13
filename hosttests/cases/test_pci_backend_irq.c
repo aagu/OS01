@@ -476,13 +476,19 @@ static void test_pci_wrappers(void)
     assert_eq(0, rc);
     assert_eq(0, s_fake_config_space[1] & (1U << 10));
 
-    /* GSI route with backend */
-    s_fake_config_space[0x3C / 4] = 0x0000010B; /* pin=1 (INTA), line=11 */
+    /* GSI route with backend: unassigned line falls back to Q35 PIRQ formula */
+    s_fake_config_space[0x3C / 4] = 0x000001FF; /* pin=1 (INTA), line=0xFF */
     uint32_t gsi = 0;
     rc = pci_route_gsi(&dev, &gsi);
     assert_eq(0, rc);
     /* Q35 formula: 16 + ((slot + pin - 1) & 3) = 16 + ((3 + 1 - 1) & 3) = 16 + 3 = 19 */
     assert_eq(19, gsi);
+
+    /* Firmware pre-assigned line < 16 */
+    s_fake_config_space[0x3C / 4] = 0x0000010B; /* pin=1 (INTA), line=11 */
+    rc = pci_route_gsi(&dev, &gsi);
+    assert_eq(0, rc);
+    assert_eq(11, gsi);
 
     /* Firmware pre-assigned line >= 16 */
     s_fake_config_space[0x3C / 4] = 0x00000115; /* line=21 */
