@@ -61,18 +61,9 @@ QEMU_STORAGE_ARGS = -drive file=$(QEMU_IMAGE),format=raw,if=none,id=disk \
   -device usb-tablet,bus=xhci.0
 endif
 
-# SSH port forwarding for `run` / `run-kvm` / `run-virtio` / `debug`:
-#   SSH=off (default) — standard user-mode networking
-#   SSH=on            — forward host 127.0.0.1:2222 -> guest :22
-SSH ?= off
-ifeq ($(filter $(SSH),on off),)
-$(error ERROR: invalid SSH='$(SSH)' (expected 'on' or 'off'))
-endif
-ifeq ($(SSH),on)
+# User-mode networking with SSH port forwarding (host 127.0.0.1:2222 -> guest :22)
+# enabled by default for `run` / `run-kvm` / `run-virtio` / `debug` / `run-aarch64-uefi`.
 QEMU_NETDEV_USER_ARGS = user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22
-else
-QEMU_NETDEV_USER_ARGS = user,id=net0
-endif
 
 .PHONY: run run-kvm run-virtio run-usb debug
 
@@ -121,16 +112,15 @@ run-aarch64-uefi_SMP = $(if $(filter-out file undefined,$(origin SMP)),$(SMP),1)
 .PHONY: run-aarch64-uefi
 AARCH64_QEMU_DISPLAY ?= bochs-display
 
-# roadmap P2 1B: opt-in modern virtio-mmio NIC for the aarch64 QEMU run.
-# `off` (the default) leaves the QEMU argv byte-for-byte unchanged; `on`
-# adds the modern transport switch plus a user-mode NIC.  force-legacy is a
-# -global, so the blk device also comes up as modern v2 on this path.
+# Modern virtio-mmio NIC + user-mode networking (with SSH port forwarding) for
+# aarch64 QEMU runs, enabled by default (`AARCH64_NET=off` disables the NIC).
+# force-legacy is a -global, so the blk device also comes up as modern v2.
 # AARCH64_NET_SEP keeps the empty (off) expansion from leaving a stray
 # space in the emitted recipe.
-AARCH64_NET ?= off
+AARCH64_NET ?= on
 AARCH64_NET_SEP := $(subst x,,x x)
 ifeq ("$(AARCH64_NET)","on")
-AARCH64_NET_ARGS := $(AARCH64_NET_SEP)-global virtio-mmio.force-legacy=off -device virtio-net-device,netdev=net0 -netdev user,id=net0
+AARCH64_NET_ARGS := $(AARCH64_NET_SEP)-global virtio-mmio.force-legacy=off -device virtio-net-device,netdev=net0 -netdev $(QEMU_NETDEV_USER_ARGS)
 else ifeq ("$(AARCH64_NET)","off")
 AARCH64_NET_ARGS :=
 else

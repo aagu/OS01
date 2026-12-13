@@ -85,7 +85,7 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
   `make PROFILE=aarch64-clang test-aarch64-network AARCH64_NET_E2E_CASE=all`。
   设计 spec 见 [`../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md`](../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md)。
 
-**roadmap 归属**：P2「aarch64 网络栈后续」项据此收窄为**剩余一项**——QEMU 端口转发（`SSH=on`）下的
+**roadmap 归属**：P2「aarch64 网络栈后续」项据此收窄为**剩余一项**——QEMU 端口转发（默认 `127.0.0.1:2222 -> :22`）下的
 aarch64 自动化 SSH 登录验收；两块真机的网卡驱动与 IRQ / DMA 取证均已闭环（RPi 5 `rp1-eth` MSI-X
 2026-12-13、Dragon Q8B `tc956x` Poll 2026-12-12），
 底账见 [`../roadmap.md`](../roadmap.md#aarch64-网络栈接入)。
