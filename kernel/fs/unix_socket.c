@@ -293,10 +293,11 @@ static uint32_t unix_poll(file_t *f, uint32_t requested, poll_table_t *pt)
     unix_dir_t *rd = &u->pair->dir[u->side ^ 1];   // this side reads it
     unix_dir_t *wd = &u->pair->dir[u->side];       // this side writes it
     uint32_t mask = 0;
-    int read_local_open;
+    int read_local_open, read_peer_open;
 
     uint64_t fl = spin_lock_irqsave(&rd->lock);
     read_local_open = rd->recv_open;
+    read_peer_open = rd->send_open;
     if (!rd->recv_open || rd->count > 0 || !rd->send_open) {
         /* Data, local SHUT_RD or peer SHUT_WR: read returns at once. */
         mask |= POLLIN | POLLRDNORM;
@@ -310,8 +311,12 @@ static uint32_t unix_poll(file_t *f, uint32_t requested, poll_table_t *pt)
         if (!wd->recv_open)
             mask |= POLLERR;
     }
-    if (!wd->send_open && !read_local_open)
-        mask |= POLLHUP;    // both directions permanently closed
+    /* HUP once this endpoint can neither receive (local SHUT_RD, or the
+     * peer stopped sending) nor send (local SHUT_WR, or the peer stopped
+     * receiving).  A peer that only half-closed keeps HUP clear. */
+    if ((!read_local_open || !read_peer_open) &&
+        (!wd->send_open || !wd->recv_open))
+        mask |= POLLHUP;
     spin_unlock_irqrestore(&wd->lock, fl);
 
     /* One registration per direction, even for events==0 and even when

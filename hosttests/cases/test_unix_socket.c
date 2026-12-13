@@ -220,6 +220,7 @@ TEST_FUNC(test_unix_socket_poll_wakes_on_peer_close)
     uint32_t after = reader->f_ops->poll(reader, 0, NULL);
     assert_true((after & POLLIN) != 0);     /* EOF */
     assert_true((after & POLLERR) != 0);    /* peer stopped receiving */
+    assert_true((after & POLLHUP) != 0);    /* both directions dead */
 
     poll_table_destroy(&pt);
     fd_close(fs, sv[0]);

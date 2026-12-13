@@ -484,7 +484,9 @@ void test_unix_socketpair_shutdown(void)
             int pr = poll(&pfd, 1, 2000);
             int status = 0;
             waitpid(pid, &status, 0);
-            CHECKF(pr == 1 && (pfd.revents & (POLLHUP | POLLERR)) != 0,
+            CHECKF(pr == 1 &&
+                   (pfd.revents & POLLHUP) != 0 &&
+                   (pfd.revents & POLLERR) != 0,
                    "events=0 poll wakes on peer close", "rc=%d revents=%d", "rc=%d revents=%d",
                    pr, pfd.revents);
         }
