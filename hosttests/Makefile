@@ -32,6 +32,7 @@ include mk/net.mk
 include mk/display.mk
 include mk/terminal.mk
 include mk/monitor.mk
+include mk/wm.mk
 include mk/gui.mk
 include mk/doom.mk
 include mk/ospkg.mk

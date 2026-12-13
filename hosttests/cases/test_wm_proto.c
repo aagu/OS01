@@ -1,0 +1,183 @@
+/* @os01-test
+ * id: test_wm_proto
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: pr
+ * scenarios: [gui.wm.proto]
+ */
+#include <test_framework.h>
+#include <wm/wm_proto.h>
+
+#include <stdint.h>
+#include <string.h>
+
+static void test_abi_sizes(void) {
+    TEST_SUITE("wm_proto ABI sizes");
+    assert_eq(sizeof(wm_msg_hdr_t), 16u);
+    assert_eq(sizeof(wm_rect_t), 16u);
+    assert_eq(sizeof(wm_req_hello_t), 16u);
+    assert_eq(sizeof(wm_evt_welcome_t), 24u);
+    assert_eq(sizeof(wm_evt_error_t), 16u);
+    assert_eq(sizeof(wm_req_create_surface_t), 88u);
+    assert_eq(sizeof(wm_req_set_title_t), 64u);
+    assert_eq(sizeof(wm_req_attach_shm_t), 96u);
+    assert_eq(sizeof(wm_req_damage_t), 8u);
+    assert_eq(sizeof(wm_req_commit_t), 12u);
+    assert_eq(sizeof(wm_req_ack_configure_t), 8u);
+    assert_eq(sizeof(wm_req_grab_t), 8u);
+    assert_eq(sizeof(wm_req_ping_t), 8u);
+    assert_eq(sizeof(wm_evt_configure_t), 24u);
+    assert_eq(sizeof(wm_evt_buffer_release_t), 8u);
+    assert_eq(sizeof(wm_evt_key_t), 16u);
+    assert_eq(sizeof(wm_evt_pointer_t), 24u);
+    assert_eq(sizeof(wm_evt_focus_t), 8u);
+    assert_eq(sizeof(wm_evt_grab_state_t), 8u);
+    assert_eq(sizeof(wm_evt_pong_t), 8u);
+}
+
+static void test_encode_decode_roundtrip_and_splitting(void) {
+    TEST_SUITE("wm_proto encode/decode, partial reads, coalesced frames");
+    uint8_t buf[256];
+    size_t len1 = 0, len2 = 0;
+
+    wm_req_ping_t ping = { .serial = 0x12345678u, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u,
+                                    &ping, sizeof(ping), &len1), 0);
+    assert_eq(len1, sizeof(wm_msg_hdr_t) + sizeof(ping));
+
+    /* Append a second zero-length frame (WM_EVT_CLOSE) into the same buffer. */
+    assert_eq(wm_proto_encode_frame(buf + len1, sizeof(buf) - len1,
+                                    WM_EVT_CLOSE, 42u, NULL, 0u, &len2), 0);
+    assert_eq(len2, sizeof(wm_msg_hdr_t));
+
+    /* Byte-by-byte partial decode of frame 1 must return 0 until complete. */
+    wm_msg_hdr_t hdr;
+    const uint8_t *payload = NULL;
+    size_t consumed = 0;
+    for (size_t i = 0; i < len1; i++) {
+        assert_eq(wm_proto_try_decode_frame(buf, i, &hdr, &payload, &consumed), 0);
+    }
+
+    assert_eq(wm_proto_try_decode_frame(buf, len1 + len2, &hdr, &payload, &consumed), 1);
+    assert_eq(consumed, len1);
+    assert_eq(hdr.magic, WM_PROTO_MAGIC);
+    assert_eq(hdr.version, WM_PROTO_VERSION);
+    assert_eq(hdr.type, WM_REQ_PING);
+    assert_eq(hdr.object_id, 0u);
+    assert_eq(hdr.length, sizeof(ping));
+    assert_not_null(payload);
+
+    wm_req_ping_t decoded_ping;
+    memcpy(&decoded_ping, payload, sizeof(decoded_ping));
+    assert_eq(decoded_ping.serial, 0x12345678u);
+
+    /* Second coalesced frame decodes cleanly from buf + consumed. */
+    size_t consumed2 = 0;
+    assert_eq(wm_proto_try_decode_frame(buf + consumed, len2, &hdr, &payload, &consumed2), 1);
+    assert_eq(consumed2, len2);
+    assert_eq(hdr.type, WM_EVT_CLOSE);
+    assert_eq(hdr.object_id, 42u);
+    assert_eq(hdr.length, 0u);
+    assert_null(payload);
+}
+
+static void test_malformed_frames(void) {
+    TEST_SUITE("wm_proto malformed frames & arg checks");
+    uint8_t buf[64];
+    size_t out_len = 0;
+    wm_msg_hdr_t hdr;
+    const uint8_t *payload = NULL;
+    size_t consumed = 0;
+
+    /* Encode rejections */
+    assert_eq(wm_proto_encode_frame(NULL, sizeof(buf), WM_REQ_PING, 0u, NULL, 0u, &out_len), -1);
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u, NULL, 0u, NULL), -1);
+    assert_eq(wm_proto_encode_frame(buf, 8u, WM_REQ_PING, 0u, NULL, 0u, &out_len), -1);
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u, NULL, 4u, &out_len), -1);
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u, buf,
+                                    WM_MAX_PAYLOAD_BYTES + 1u, &out_len), -1);
+
+    /* Bad magic */
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_CLOSE, 1u, NULL, 0u, &out_len), 0);
+    buf[0] ^= 0xFFu;
+    assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+
+    /* Bad version */
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_CLOSE, 1u, NULL, 0u, &out_len), 0);
+    memcpy(&hdr, buf, sizeof(hdr));
+    hdr.version = WM_PROTO_VERSION + 1u;
+    memcpy(buf, &hdr, sizeof(hdr));
+    assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+
+    /* Oversized payload length */
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_CLOSE, 1u, NULL, 0u, &out_len), 0);
+    memcpy(&hdr, buf, sizeof(hdr));
+    hdr.length = WM_MAX_PAYLOAD_BYTES + 1u;
+    memcpy(buf, &hdr, sizeof(hdr));
+    assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+}
+
+static void test_shm_name_validation(void) {
+    TEST_SUITE("wm_proto_validate_shm_name");
+    assert_eq(wm_proto_validate_shm_name("wm_1234_1_1_0", 1234u), 0);
+    assert_eq(wm_proto_validate_shm_name("wm_42_9_100_1", 42u), 0);
+
+    /* Cross-PID spoof rejected */
+    assert_eq(wm_proto_validate_shm_name("wm_9999_1_1_0", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_12340_1_1_0", 1234u), -1);
+
+    /* Leading slash / path traversal / illegal chars / empty / peer_pid==0 */
+    assert_eq(wm_proto_validate_shm_name("/wm_1234_1_1_0", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_../etc", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_1..2", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_a/b", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_a b", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name(".wm_1234_1", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name(NULL, 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_0_1_1_0", 0u), -1);
+
+    /* Non-NUL-terminated within WM_SHM_NAME_MAX */
+    char long_name[WM_SHM_NAME_MAX + 8];
+    memset(long_name, 'a', sizeof(long_name));
+    memcpy(long_name, "wm_1234_", 8);
+    long_name[WM_SHM_NAME_MAX + 7] = '\0';
+    assert_eq(wm_proto_validate_shm_name(long_name, 1234u), -1);
+}
+
+static void test_surface_dims_validation(void) {
+    TEST_SUITE("wm_proto_validate_surface_dims");
+    assert_eq(wm_proto_validate_surface_dims(640u, 480u, 640u * 4u,
+                                             WM_FORMAT_XRGB8888, 640u * 480u * 4u), 0);
+    assert_eq(wm_proto_validate_surface_dims(1u, 1u, 4u, WM_FORMAT_XRGB8888, 4u), 0);
+
+    /* Zero / oversized dims */
+    assert_eq(wm_proto_validate_surface_dims(0u, 480u, 4u, WM_FORMAT_XRGB8888, 4096u), -1);
+    assert_eq(wm_proto_validate_surface_dims(640u, 0u, 640u * 4u, WM_FORMAT_XRGB8888, 4096u), -1);
+    assert_eq(wm_proto_validate_surface_dims(WM_MAX_SURFACE_DIM + 1u, 1u,
+                                             (WM_MAX_SURFACE_DIM + 1u) * 4u,
+                                             WM_FORMAT_XRGB8888, 65536u), -1);
+
+    /* Bad format, short stride, unaligned stride, short byte_size, >64MiB overflow */
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 256u, 99u, 64u * 256u), -1);
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 252u, WM_FORMAT_XRGB8888, 64u * 256u), -1);
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 258u, WM_FORMAT_XRGB8888, 64u * 260u), -1);
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 256u, WM_FORMAT_XRGB8888, 64u * 256u - 4u), -1);
+    assert_eq(wm_proto_validate_surface_dims(8192u, 8192u, 8192u * 4u,
+                                             WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES), -1);
+    assert_eq(wm_proto_validate_surface_dims(100u, 100u, 400u,
+                                             WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES + 4u), -1);
+}
+
+int main(void) {
+    printf("=== test_wm_proto ===\n");
+    test_abi_sizes();
+    test_encode_decode_roundtrip_and_splitting();
+    test_malformed_frames();
+    test_shm_name_validation();
+    test_surface_dims_validation();
+    TEST_RESULTS();
+    return (__test_stats.failed == 0) ? 0 : 1;
+}
