@@ -412,6 +412,20 @@ void task_list_add(struct task_struct *tsk);
 extern spinlock_T task_list_lock;
 list_t *task_list_next(list_t *pos);
 
+/* Locate a task by PID on the global task list.
+ * Caller MUST hold task_list_lock (with IRQs disabled). */
+static inline task_t *task_find_by_pid_locked(int pid)
+{
+    list_t *pos = init_task_union.task.list.next;
+    while (pos && pos != &init_task_union.task.list) {
+        task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
+        if ((int)t->pid == pid)
+            return t;
+        pos = pos->next;
+    }
+    return NULL;
+}
+
 // ── SMP-safe signal delivery ──────────────────────
 // Finds task by pid and delivers signal under
 // task_list_lock.  Returns 0 on success, -ESRCH if

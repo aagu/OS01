@@ -45,15 +45,9 @@ int64_t sys_proc_dispatch(syscall_ctx_t *ctx)
             ret = -EINVAL; break;
         }
         uint64_t f = spin_lock_irqsave(&task_list_lock);
-        task_t *target = NULL;
-        list_t *pos = init_task_union.task.list.next;
-        while (pos != &init_task_union.task.list) {
-            task_t *t = container_of(pos, task_t, list);
-            pos = task_list_next(pos);
-            if (t->pid == pid && !(t->flags & PF_KTHREAD)) {
-                target = t; break;
-            }
-        }
+        task_t *target = task_find_by_pid_locked(pid);
+        if (target && (target->flags & PF_KTHREAD))
+            target = NULL;
         if (!target) {
             spin_unlock_irqrestore(&task_list_lock, f);
             ret = -ESRCH; break;
@@ -100,13 +94,8 @@ int64_t sys_proc_dispatch(syscall_ctx_t *ctx)
         int pid = (int)(int64_t)ctx->args[0];
         if (pid == 0) pid = current->pid;
         uint64_t f = spin_lock_irqsave(&task_list_lock);
-        ret = -ESRCH;
-        list_t *pos = init_task_union.task.list.next;
-        while (pos != &init_task_union.task.list) {
-            task_t *t = container_of(pos, task_t, list);
-            pos = task_list_next(pos);
-            if (t->pid == pid) { ret = t->pgrp; break; }
-        }
+        task_t *t = task_find_by_pid_locked(pid);
+        ret = t ? t->pgrp : -ESRCH;
         spin_unlock_irqrestore(&task_list_lock, f);
         break;
     }

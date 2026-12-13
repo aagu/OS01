@@ -171,16 +171,7 @@ int task_send_signal(int pid, int sig)
 {
     int ret = 0;
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-    list_t *pos = init_task_union.task.list.next;
-    task_t *target = NULL;
-    while (pos != &init_task_union.task.list) {
-        task_t *t = container_of(pos, task_t, list);
-        pos = task_list_next(pos);
-        if (t->pid == pid) {
-            target = t;
-            break;
-        }
-    }
+    task_t *target = task_find_by_pid_locked(pid);
     if (!target) {
         ret = -ESRCH;
     } else if (target->flags & PF_KTHREAD) {

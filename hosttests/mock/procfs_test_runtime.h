@@ -116,6 +116,19 @@ typedef union {
 extern procfs_test_task_union_t procfs_test_init_task_union;
 #define init_task_union procfs_test_init_task_union
 
+static inline task_t *task_find_by_pid_locked(int pid)
+{
+    list_t *pos = init_task_union.task.list.next;
+    while (pos && pos != &init_task_union.task.list) {
+        task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
+        if ((int)t->pid == pid)
+            return t;
+        pos = pos->next;
+    }
+    return NULL;
+}
+
+
 /* P3 §3.3.3: build_stat() sizes the /proc/stat snapshot and text
  * buffer by the published CPU count.  The test TU defines it. */
 extern uint32_t num_cpus;

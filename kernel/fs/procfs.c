@@ -28,19 +28,6 @@
 // (Moved to fs/procfs_snap.c in monitor plan Task 4 — the statistics
 // snapshot producers live there now.)
 
-// ── Find task by PID (lockless — caller holds spinlock) ──────
-static task_t *find_task_by_pid(int pid)
-{
-    list_t *pos = init_task_union.task.list.next;
-    while (pos != &init_task_union.task.list) {
-        task_t *t = container_of(pos, task_t, list);
-        if ((int)t->pid == pid)
-            return t;
-        pos = pos->next;
-    }
-    return NULL;
-}
-
 // ── Strict decimal fd parse ────────────────────────────────
 // Rejects negative, leading garbage, trailing chars, and overflow.
 // NOT atoi(): we own the name (from readdir) but parse defensively.
@@ -853,7 +840,7 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
         if (procfs_parse_uint(name, &target_pid) != 0 || target_pid == 0)
             return -ENOENT;
         uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-        task_t *t = find_task_by_pid((int)target_pid);
+        task_t *t = task_find_by_pid_locked((int)target_pid);
         int valid = (t && t->pid > 0 && !(t->flags & PF_KTHREAD));
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
         if (!valid) return -ENOENT;
@@ -866,7 +853,7 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
     case PROCFS_TYPE_PID_DIR: {
         if (dir_type == PROCFS_TYPE_PID_DIR) {
             uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-            task_t *t = find_task_by_pid((int)pid);
+            task_t *t = task_find_by_pid_locked((int)pid);
             int valid = (t && t->pid > 0 && !(t->flags & PF_KTHREAD));
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
             if (!valid) return -ENOENT;

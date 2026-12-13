@@ -354,6 +354,7 @@ static void test_sched_exec_no_reader_initial_and_exit_coexist(void)
 }
 
 static void dummy_sig_handler(int s) { (void)s; }
+static void dummy_sig_restorer(void) {}
 
 static void test_sched_exec_errors_preserve_state(void)
 {
@@ -431,6 +432,40 @@ static void test_task_mm_get_by_pid_edge_cases(void)
     assert_null(task_mm_get_by_pid(0));
 }
 
+static void test_sched_exec_resets_caught_signals_preserves_sig_ign(void)
+{
+    reset_exec_env(true);
+    g_task.sighand[SIGINT].sa_handler = dummy_sig_handler;
+    g_task.sighand[SIGINT].sa_flags = 0x42;
+    g_task.sighand[SIGINT].sa_mask = 0x100;
+    g_task.sighand[SIGINT].sa_restorer = dummy_sig_restorer;
+
+    g_task.sighand[SIGPIPE].sa_handler = SIG_IGN;
+    g_task.sighand[SIGPIPE].sa_flags = 0x11;
+    g_task.sighand[SIGPIPE].sa_mask = 0x200;
+    g_task.sighand[SIGPIPE].sa_restorer = dummy_sig_restorer;
+
+    g_task.sighand[SIGTERM].sa_handler = SIG_DFL;
+
+    uint64_t frame_buf[2] = { 0 };
+    assert_eq(0, sched_exec(frame_buf, "/bin/next", NULL, NULL));
+
+    assert_true(g_task.sighand[SIGINT].sa_handler == SIG_DFL);
+    assert_eq(0ULL, g_task.sighand[SIGINT].sa_flags);
+    assert_eq(0ULL, (uint64_t)g_task.sighand[SIGINT].sa_mask);
+    assert_null(g_task.sighand[SIGINT].sa_restorer);
+
+    assert_true(g_task.sighand[SIGPIPE].sa_handler == SIG_IGN);
+    assert_eq(0ULL, g_task.sighand[SIGPIPE].sa_flags);
+    assert_eq(0ULL, (uint64_t)g_task.sighand[SIGPIPE].sa_mask);
+    assert_null(g_task.sighand[SIGPIPE].sa_restorer);
+
+    assert_true(g_task.sighand[SIGTERM].sa_handler == SIG_DFL);
+
+    mm_put(g_task.mm);
+    g_task.mm = NULL;
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_mm_refcount_irq_enabled_entry),
     TEST_ENTRY(test_mm_refcount_irq_disabled_entry),
@@ -440,6 +475,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_sched_exec_errors_preserve_state),
     TEST_ENTRY(test_sched_exec_comm_truncation_and_empty_basename),
     TEST_ENTRY(test_task_mm_get_by_pid_edge_cases),
+    TEST_ENTRY(test_sched_exec_resets_caught_signals_preserves_sig_ign),
 TEST_LIST_END
 
 int main(void)

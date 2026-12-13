@@ -88,17 +88,8 @@ static int test_tty_vintr_on_cpu(unsigned cpu, bool early_release)
     // Pin before publication so the same-CPU regression is deterministic,
     // even with SMP load balancing. The worker stays alive until release.
     int pid = kernel_thread_on_cpu(vintr_thread_fn, 0, cpu);
-    task_t *t = NULL;
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
-    list_t *pos = init_task_union.task.list.next;
-    while (pos != &init_task_union.task.list) {
-        task_t *candidate = (task_t *)((char *)pos - offsetof(task_t, list));
-        if (candidate->pid == pid) {
-            t = candidate;
-            break;
-        }
-        pos = task_list_next(pos);
-    }
+    task_t *t = task_find_by_pid_locked(pid);
     spin_unlock_irqrestore(&task_list_lock, flags);
     if (!t) {
         serial_printk("[selftest] tty_vintr: FAIL: create worker pid=%d\n", pid);

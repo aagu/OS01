@@ -257,18 +257,11 @@ static bool check_task_tuple(int32_t pid, const char *want_comm,
 {
     bool ok = false;
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
-    list_t *pos = init_task_union.task.list.next;
-    while (pos != &init_task_union.task.list) {
-        task_t *t = container_of(pos, task_t, list);
-        if ((int32_t)t->pid == pid) {
-            if (t->mm && strcmp(t->comm, want_comm) == 0) {
-                if (out_pgdir)
-                    *out_pgdir = (uintptr_t)t->mm->pgdir;
-                ok = true;
-            }
-            break;
-        }
-        pos = task_list_next(pos);
+    task_t *t = task_find_by_pid_locked(pid);
+    if (t && t->mm && strcmp(t->comm, want_comm) == 0) {
+        if (out_pgdir)
+            *out_pgdir = (uintptr_t)t->mm->pgdir;
+        ok = true;
     }
     spin_unlock_irqrestore(&task_list_lock, flags);
     return ok;
@@ -281,24 +274,17 @@ static bool er_capture_target_tuple(int64_t pid, const char *want_comm,
 {
     bool ok = false;
     uint64_t flags = spin_lock_irqsave(&task_list_lock);
-    list_t *pos = init_task_union.task.list.next;
-    while (pos != &init_task_union.task.list) {
-        task_t *t = container_of(pos, task_t, list);
-        if (t->pid == pid) {
-            if (t->mm && t->mm != &init_mm && t->mm->pgdir &&
-                t->birth_id != 0 &&
-                strcmp(t->comm, want_comm) == 0 &&
-                __atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE) == want_cpu &&
-                cpumask_test(want_cpu, &t->allowed_cpus)) {
-                if (out_pgdir)
-                    *out_pgdir = (uintptr_t)t->mm->pgdir;
-                if (out_birth_id)
-                    *out_birth_id = t->birth_id;
-                ok = true;
-            }
-            break;
-        }
-        pos = task_list_next(pos);
+    task_t *t = task_find_by_pid_locked((int)pid);
+    if (t && t->mm && t->mm != &init_mm && t->mm->pgdir &&
+        t->birth_id != 0 &&
+        strcmp(t->comm, want_comm) == 0 &&
+        __atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE) == want_cpu &&
+        cpumask_test(want_cpu, &t->allowed_cpus)) {
+        if (out_pgdir)
+            *out_pgdir = (uintptr_t)t->mm->pgdir;
+        if (out_birth_id)
+            *out_birth_id = t->birth_id;
+        ok = true;
     }
     spin_unlock_irqrestore(&task_list_lock, flags);
     return ok;

@@ -85,19 +85,6 @@ static char snap_state_char(int64_t state)
     return '?';
 }
 
-/* Find a task by pid.  Caller MUST hold task_list_lock. */
-static task_t *snap_find_task_locked(int pid)
-{
-    list_t *pos = init_task_union.task.list.next;
-    while (pos != &init_task_union.task.list) {
-        task_t *t = container_of(pos, task_t, list);
-        if ((int)t->pid == pid)
-            return t;
-        pos = pos->next;
-    }
-    return NULL;
-}
-
 // ── /proc/<pid>/status ────────────────────────────────────────────
 static int build_status(uint32_t pid, struct procfs_snapshot **out)
 {
@@ -111,7 +98,7 @@ static int build_status(uint32_t pid, struct procfs_snapshot **out)
 
     int found = 0;
     uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-    task_t *t = snap_find_task_locked((int)pid);
+    task_t *t = task_find_by_pid_locked((int)pid);
     if (t) {
         ts.pid  = (uint64_t)t->pid;
         /* parent's PID is read under the same lock that protects the

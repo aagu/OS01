@@ -340,6 +340,19 @@ extern uint32_t num_cpus;
 extern uint32_t percpu_table_capacity(void);
 extern spinlock_T task_list_lock;
 extern task_union_t init_task_union;
+
+static inline task_t *task_find_by_pid_locked(int pid)
+{
+    list_t *pos = init_task_union.task.list.next;
+    while (pos && pos != &init_task_union.task.list) {
+        task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
+        if ((int)t->pid == pid)
+            return t;
+        pos = pos->next;
+    }
+    return NULL;
+}
+
 extern mm_t mock_init_mm;
 extern thread_t init_thread;
 extern task_t *user_init_task;

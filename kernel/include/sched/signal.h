@@ -67,4 +67,19 @@ struct signal_delivery_action signal_dequeue_action(struct task_struct *task);
  * @task->signal. */
 void signal_commit_handler(struct task_struct *task, int sig, uint64_t sa_mask);
 
+/* POSIX execve(2): reset caught signal handlers to SIG_DFL while preserving
+ * SIG_IGN dispositions across exec; clear sa_flags/sa_mask/sa_restorer. */
+static inline void signal_reset_exec(struct task_struct *task)
+{
+    if (!task)
+        return;
+    for (int sig = 1; sig < NSIG; sig++) {
+        if (task->sighand[sig].sa_handler != SIG_IGN)
+            task->sighand[sig].sa_handler = SIG_DFL;
+        task->sighand[sig].sa_flags = 0;
+        task->sighand[sig].sa_mask = 0;
+        task->sighand[sig].sa_restorer = NULL;
+    }
+}
+
 #endif /* KERNEL_SCHED_SIGNAL_H */

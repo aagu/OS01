@@ -73,6 +73,18 @@ void schedule(void);
 extern spinlock_T task_list_lock;
 extern poll_test_task_union_t init_task_union;
 list_t *task_list_next(list_t *pos);
+
+static inline task_t *task_find_by_pid_locked(int pid)
+{
+    list_t *pos = init_task_union.task.list.next;
+    while (pos && pos != &init_task_union.task.list) {
+        task_t *t = (task_t *)((char *)pos - __builtin_offsetof(task_t, list));
+        if ((int)t->pid == pid)
+            return t;
+        pos = pos->next;
+    }
+    return NULL;
+}
 int signal_pgrp(pid_t target, int sig);
 static inline void arch_local_irq_enable(void) {}
 static inline uint64_t arch_cycle_counter(void) { return 0; }

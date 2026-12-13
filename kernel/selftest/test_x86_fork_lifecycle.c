@@ -288,23 +288,11 @@ static bool check_stack_commit_snapshot(
     return true;
 }
 
-static task_t *find_task_locked(pid_t pid)
-{
-    list_t *pos = init_task_union.task.list.next;
-    while (pos != &init_task_union.task.list) {
-        task_t *t = container_of(pos, task_t, list);
-        if (t->pid == pid)
-            return t;
-        pos = task_list_next(pos);
-    }
-    return NULL;
-}
-
 static bool check_task_pte_empty(pid_t pid, uint64_t va)
 {
     bool empty = false;
     uint64_t tflags = spin_lock_irqsave(&task_list_lock);
-    task_t *t = find_task_locked(pid);
+    task_t *t = task_find_by_pid_locked(pid);
     if (t && t->mm && t->mm->pgdir) {
         uint64_t mflags = spin_lock_irqsave(&t->mm->lock);
         uint64_t *root = (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);

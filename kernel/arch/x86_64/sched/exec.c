@@ -592,7 +592,7 @@ int64_t x86_spawn_waitable_selftest(const char *path, const char *const *argv,
 //     checked 2 MiB stack PMD, SysV initial stack), preserving the
 //     old mm/CR3/FS/frame on any error;
 //   - arch_exec_commit:   runs under task_list_lock + IRQs off;
-//     publishes new_mm, switches CR3, installs FS, resets sighand,
+//     publishes new_mm, switches CR3, installs FS,
 //     overwrites pt_regs, and returns old_mm for deferred mm_put;
 //   - arch_exec_finish:   frees the transient arch_exec_image shell.
 
@@ -788,9 +788,6 @@ mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
                                 (uintptr_t)hw_cr3);
     }
 #endif
-
-    for (int sig = 1; sig < NSIG; sig++)
-        tsk->sighand[sig].sa_handler = SIG_DFL;
 
     if (out_abi_flag)
         *out_abi_flag = image->abi_flag;

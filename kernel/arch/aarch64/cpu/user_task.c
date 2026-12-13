@@ -966,7 +966,6 @@ mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
     owner->tpidrro_el0 = 0;
     memset(&owner->vm, 0, sizeof(owner->vm));
     tsk->mm = aarch64_user_image_mm(pkg->image);
-    memset(tsk->sighand, 0, sizeof(tsk->sighand));
     if (out_abi_flag)
         *out_abi_flag = 0;
 
