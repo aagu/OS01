@@ -555,22 +555,27 @@ static uint64_t irq_worker(uint64_t unused)
 static uint64_t ap_cpu_probe_worker(uint64_t target)
 {
     unsigned cpu = (unsigned)target;
+    /* The two AP workers run on different CPUs and share these
+     * counters: every increment is a cross-CPU read-modify-write, so
+     * a plain "++" can lose an update (the aarch64 memory model does
+     * not order the load against the store).  Count atomically — the
+     * same idiom the other cross-CPU counters in this file use. */
     if (!cpumask_test(cpu, &current->allowed_cpus) ||
         cpumask_first(&current->allowed_cpus) != cpu ||
         cpumask_next(cpu, &current->allowed_cpus) < num_cpus)
-        ap_worker_bad_affinity++;
+        __atomic_fetch_add(&ap_worker_bad_affinity, 1, __ATOMIC_RELAXED);
     if (cpu_id() == cpu && current->cpu == cpu)
-        ap_worker_on_target++;
+        __atomic_fetch_add(&ap_worker_on_target, 1, __ATOMIC_RELAXED);
     else
-        ap_worker_bad_cpu++;
+        __atomic_fetch_add(&ap_worker_bad_cpu, 1, __ATOMIC_RELAXED);
     /* P2 (spec §5.2a): the AP blocker_wait refusal is gone — the
      * worker sees the already-true condition return 0 immediately,
      * without ever blocking and with no blocker installed. */
     int rc = blocker_wait(blocker_condition, BLOCKER_NANOSLEEP, false);
     if (rc != 0 || current->state != TASK_RUNNING ||
         current->blocker.type != BLOCKER_NONE)
-        ap_worker_bad_blocker++;
-    ap_worker_finished++;
+        __atomic_fetch_add(&ap_worker_bad_blocker, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&ap_worker_finished, 1, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -1135,8 +1140,11 @@ static int case_ap(void)
      * runqueue.  Completion waits on worker counters with a jiffies
      * deadline — never on saved self-reaping task pointers. */
     uint32_t count = num_cpus;
-    ap_worker_finished = ap_worker_on_target = 0;
-    ap_worker_bad_cpu = ap_worker_bad_affinity = ap_worker_bad_blocker = 0;
+    __atomic_store_n(&ap_worker_finished, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ap_worker_on_target, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ap_worker_bad_cpu, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ap_worker_bad_affinity, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&ap_worker_bad_blocker, 0, __ATOMIC_RELAXED);
     blocker_cond = 1;   /* the BSP worker's check returns immediately */
     uint64_t expected = 1;
     if (!create_kthread(ap_cpu_probe_worker, 0, "sched-ap-cpu-proof"))
@@ -1149,15 +1157,22 @@ static int case_ap(void)
     }
     expected++;   /* the explicit pin worker (SMP: an AP; UP: CPU0) */
     uint64_t deadline = jiffies + 200;
-    while (ap_worker_finished < expected && jiffies < deadline)
+    while (__atomic_load_n(&ap_worker_finished, __ATOMIC_ACQUIRE) < expected &&
+           jiffies < deadline)
         kthread_yield();
-    uint64_t default_cpu0 = ap_worker_finished >= 1 &&
-                            ap_worker_on_target >= 1 &&
-                            !ap_worker_bad_cpu && !ap_worker_bad_affinity;
-    uint64_t pinned_ap_ok = ap_worker_finished == expected &&
-                            ap_worker_on_target == expected &&
-                            !ap_worker_bad_blocker && !ap_worker_bad_cpu &&
-                            !ap_worker_bad_affinity;
+    /* Read the counters once, atomically: the workers keep counting on
+     * their own CPUs while the BSP judges the case. */
+    uint64_t finished = __atomic_load_n(&ap_worker_finished, __ATOMIC_ACQUIRE);
+    uint64_t on_target = __atomic_load_n(&ap_worker_on_target, __ATOMIC_ACQUIRE);
+    uint64_t bad_cpu = __atomic_load_n(&ap_worker_bad_cpu, __ATOMIC_ACQUIRE);
+    uint64_t bad_affinity = __atomic_load_n(&ap_worker_bad_affinity,
+                                           __ATOMIC_ACQUIRE);
+    uint64_t bad_blocker = __atomic_load_n(&ap_worker_bad_blocker,
+                                           __ATOMIC_ACQUIRE);
+    uint64_t default_cpu0 = finished >= 1 && on_target >= 1 &&
+                            !bad_cpu && !bad_affinity;
+    uint64_t pinned_ap_ok = finished == expected && on_target == expected &&
+                            !bad_blocker && !bad_cpu && !bad_affinity;
     /* P4 Task 12b (spec §4.1 row 2): the production shootdown probe runs
      * one full tlb_shootdown() over every online+ipi_ready AP.  Record
      * the LAST admitted CPU's ACK generation advancement explicitly (the
