@@ -596,11 +596,15 @@ def check_vector_branches(path, vectors_va, symbols):
 
 def _objdump_symbol_insns(path, sym_name):
     objdump = os.environ.get("OBJDUMP", "llvm-objdump")
-    res = subprocess.run([objdump, "-d", "--disassemble-symbols=" + sym_name, str(path)],
+    res = subprocess.run([objdump, "-d", "--no-show-raw-insn",
+                          "--disassemble-symbols=" + sym_name, str(path)],
                          text=True, capture_output=True, check=True)
     insns = []
     for line in res.stdout.splitlines():
-        m = re.match(r"^\s*[0-9a-fA-F]+:\s+[0-9a-fA-F]+\s+(.+)$", line)
+        m = re.match(
+            r"^\s*[0-9a-fA-F]+:\s+(?:(?:[0-9a-fA-F]{2}\s+){4}|[0-9a-fA-F]{8}\s+)?(.+)$",
+            line,
+        )
         if m:
             insns.append(m.group(1).strip().lower())
     return insns

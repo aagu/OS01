@@ -135,10 +135,10 @@ def build_round(root: Path, base: int, firmware_source: str,
     fat_kernel = fat_dir / "kernel.elf"
     fat_efi = fat_dir / "BOOTAA64.EFI"
     log_call(f"extract FAT {tag}",
-             ["mcopy", "-i", str(image), "::/kernel.elf", str(fat_kernel)],
+             ["mcopy", "-i", f"{image}@@1M", "::/kernel.elf", str(fat_kernel)],
              work_dir / f"mcopy-{tag}.log")
     log_call(f"extract EFI {tag}",
-             ["mcopy", "-i", str(image), "::/EFI/BOOT/BOOTAA64.EFI",
+             ["mcopy", "-i", f"{image}@@1M", "::/EFI/BOOT/BOOTAA64.EFI",
               str(fat_efi)],
              work_dir / f"mcopy-{tag}.log")
     if sha256_file(fat_kernel) != sha256_file(kernel):
@@ -234,7 +234,7 @@ def main() -> int:
     mismatch_img = work_dir / "mismatch.img"
     shutil.copyfile(restored_fat_copy, mismatch_img)
     log_call("swap relocated kernel into default FAT",
-             ["mcopy", "-i", str(mismatch_img), "-o",
+             ["mcopy", "-i", f"{mismatch_img}@@1M", "-o",
               str(relocated.fat_kernel), "::/kernel.elf"],
              work_dir / "mcopy-mismatch.log")
     boot_round(root, mismatch_img, firmware, args.qemu, 60,

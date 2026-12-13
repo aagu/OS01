@@ -11,8 +11,9 @@ def valid_sequence(disassembly: str) -> bool:
     if not match:
         return False
     instructions = [re.sub(r"\s+", " ", m.group(1).strip().lower())
-                    for m in re.finditer(r"^\s*[0-9a-f]+:\s+[0-9a-f]{8}\s+(.+)$",
-                                         match.group(1), re.M)]
+                    for m in re.finditer(
+                        r"^\s*[0-9a-f]+:\s+(?:(?:[0-9a-f]{2}\s+){4}|[0-9a-f]{8}\s+)?(.+)$",
+                        match.group(1), re.M)]
     roots = [i for i, op in enumerate(instructions) if op.startswith("msr ttbr1_el1,")]
     enables = [i for i, op in enumerate(instructions) if op.startswith("msr sctlr_el1,")]
     if len(roots) != 1 or len(enables) != 1 or roots[0] >= enables[0]:
@@ -47,7 +48,8 @@ def main() -> int:
     if not args.elf and not args.self_test:
         parser.error("--elf or --self-test required")
     for elf in args.elf:
-        result = subprocess.run([args.llvm_objdump, "-d", elf], capture_output=True, text=True)
+        result = subprocess.run([args.llvm_objdump, "-d", "--no-show-raw-insn", elf],
+                                capture_output=True, text=True)
         if result.returncode or not valid_sequence(result.stdout):
             print(f"FAIL: AP-local TTBR1/TLBI/MMU sequence: {elf}")
             return 1

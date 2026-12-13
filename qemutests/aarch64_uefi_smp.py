@@ -914,7 +914,7 @@ def lma_layout_evidence_ok(text: str, base: int, cpus: int,
     text = text.replace("\r", "")
     entry = base + 0x80000
     layout = re.findall(
-        r"^UEFI-A64: layout entry=(0x[0-9a-f]+) context=(0x[0-9a-f]+)$",
+        r"^UEFI-A64: layout entry=((?:0x)?[0-9a-f]+) context=((?:0x)?[0-9a-f]+)(?:\s+size=\d+)?$",
         text, re.MULTILINE)
     if len(layout) != 1:
         return False
