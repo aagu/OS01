@@ -18,9 +18,6 @@
 #include <core/assert.h>
 #include <arch/features.h>
 #include <selftest/sched_selftest_hooks.h>
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-#include <selftest/aarch64_user_runtime.h>
-#endif
 
 // ── Preemption flag ──────────────────────────────────────
 // Now per-CPU (percpu_t.need_resched, offset 8 from GS base).
@@ -98,10 +95,8 @@ bool task_finish_switch(task_t *prev)
      * needs is captured while the locks are held, and after the
      * unlock ONLY captured values are used — a waiter may reclaim a
      * zombie prev the instant on_cpu drops. */
-#ifdef AARCH64_AP_SCHED_WAKE_TEST
     /* prev is still valid here: on_cpu has not been cleared. */
-    aarch64_ap_sched_before_finish(prev);
-#endif
+    sched_hook_before_finish_switch(prev);
     bool is_zombie = (__atomic_load_n(&prev->state, __ATOMIC_ACQUIRE) == TASK_ZOMBIE);
     uint64_t tl_flags = 0;
     if (is_zombie)
@@ -120,15 +115,11 @@ bool task_finish_switch(task_t *prev)
         enqueue_task(prev, rq);
         __atomic_store_n(&rq->need_resched, 1, __ATOMIC_RELEASE);
         reenqueued = true;
-#ifdef AARCH64_AP_SCHED_WAKE_TEST
-        aarch64_ap_sched_finish_enqueued(prev);
-#endif
+        sched_hook_finish_enqueued(prev);
     }
     __atomic_store_n(&prev->on_cpu, 0, __ATOMIC_RELEASE);
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
     if (!self_reap)
-        aarch64_user_mig_note_tail(prev);
-#endif
+        sched_hook_note_mig_tail(prev);
     spin_unlock_irqrestore(&rq->rq_lock, flags);
 
     if (is_zombie) {
@@ -487,13 +478,8 @@ void sched_unblock_blocked(void)
         if (t->blocker.type == BLOCKER_NONE)
             continue;
 
-#ifdef AARCH64_AP_SCHED_WAKE_TEST
-        /* Test-only scan filter: skip the EXPLICIT wake's target so the
-         * scan=0 evidence proves the SGI wake path (the scan itself
-         * keeps running for every other task). */
-        if (aarch64_ap_sched_skip_scan(t))
+        if (sched_hook_skip_blocker_scan(t))
             continue;
-#endif
         bool was_scan_woken = t->blocker.check && t->blocker.check(t);
         uint64_t abort_mask = __atomic_load_n(&t->abort_wait_signals,
                                               __ATOMIC_ACQUIRE);
@@ -502,9 +488,7 @@ void sched_unblock_blocked(void)
                             abort_mask) != 0;
         if (was_scan_woken || signal_wake) {
             blocker_wake_locked(t);
-#ifdef AARCH64_AP_SCHED_WAKE_TEST
-            aarch64_ap_sched_scan_woke(t);
-#endif
+            sched_hook_ap_scan_woke(t);
             sched_hook_observe_scan_wake(t);
         }
         /* (both branches clear-then-wake inside blocker_wake_locked) */
@@ -668,11 +652,9 @@ void schedule(void)
     current->thread->sched_flags = arch_local_irq_save();
 
     rq->schedule_count++;
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-    aarch64_user_mig_note_sched_entry(
+    sched_hook_note_sched_entry(
         rq->cpu_id, current == rq->idle,
         __atomic_load_n(&rq->need_resched, __ATOMIC_RELAXED));
-#endif
 
     // ── Hang detector ──────────────────────────────────
     if (rq->watchdog_counter >= HANG_THRESHOLD) {
@@ -696,9 +678,7 @@ void schedule(void)
         spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
     }
     sched_hook_observe_block_enqueue(current);
-#ifdef AARCH64_AP_SCHED_WAKE_TEST
-    aarch64_ap_sched_after_dequeue(current);
-#endif
+    sched_hook_after_dequeue(current);
 
     // ── 3. Wake blocked tasks whose condition is now met ──
     // (was inside the old zombie-reaper critical section; now
@@ -738,9 +718,7 @@ void schedule(void)
             // the window: task_wake skips on_cpu tasks.
             // RELEASE: paired with task_wake's ACQUIRE on_cpu load.
             __atomic_store_n(&next->on_cpu, 1, __ATOMIC_RELEASE);
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-            aarch64_user_mig_note_pick(next, rq->cpu_id);
-#endif
+            sched_hook_note_mig_pick(next, rq->cpu_id);
             // [FIX-cpu-sync] keep t->cpu == the runqueue it sits on.
             // schedule() never updated next->cpu at pick time, so a
             // task could run on CPU0 with a stale t->cpu=1.  task_wake

@@ -9,9 +9,7 @@
 #include <core/debug.h>
 #include <log/log.h>
 #include <kernel.h>
-#ifdef AARCH64_USER_RUNTIME_TEST
-#include <selftest/aarch64_user_runtime.h>
-#endif
+#include <selftest/sched_selftest_hooks.h>
 
 #include <arch/features.h>
 
@@ -242,12 +240,10 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
             !__atomic_load_n(&t->on_cpu, __ATOMIC_ACQUIRE) &&
             t->irq_return_migratable &&
             arch_task_migratable(t)) {
-#ifdef AARCH64_USER_RUNTIME_TEST
-            if (aarch64_user_runtime_test_migration_veto(t)) {
+            if (sched_hook_migration_veto(t)) {
                 node = prev;
                 continue;
             }
-#endif
             dequeue_task(t, src);
             __atomic_store_n(&t->cpu, dst->cpu_id, __ATOMIC_RELEASE);
             uint64_t dst_floor = __atomic_load_n(&dst->min_vruntime,
@@ -255,9 +251,7 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
             if (t->vruntime < dst_floor)
                 t->vruntime = dst_floor;
             enqueue_task(t, dst);
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-            aarch64_user_mig_note_commit(t, src->cpu_id, dst->cpu_id);
-#endif
+            sched_hook_note_mig_commit(t, src->cpu_id, dst->cpu_id);
             moved = true;
             break;
         }
