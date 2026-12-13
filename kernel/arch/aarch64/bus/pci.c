@@ -91,6 +91,15 @@ static struct aarch64_pci_bar_window s_bochs_bar0_window;
 static struct aarch64_pci_bar_window s_tc956x_bar_windows[AARCH64_PCIE_MAX_TC956X_BARS];
 static uint32_t s_tc956x_bar_count = 0U;
 
+#define AARCH64_PCIE_MAX_VIRTIO_BARS 16U
+#define AARCH64_VIRTIO_VENDOR_ID     0x1AF4U
+#define AARCH64_VIRTIO_DEV_MIN       0x1040U
+#define AARCH64_VIRTIO_DEV_MAX       0x107FU
+#define AARCH64_VIRTIO_BAR_MAX_MAP   (16ULL * 1024ULL * 1024ULL)
+
+static struct aarch64_pci_bar_window s_virtio_pci_bar_windows[AARCH64_PCIE_MAX_VIRTIO_BARS];
+static uint32_t s_virtio_pci_bar_count = 0U;
+
 /* Exact-match a pre-mapped BAR window by BDF + BAR index + raw PCI bus
  * address.  Single matcher for every consumer (prepared-bar-size
  * queries, device-probe lookups) so the record identities cannot drift
@@ -289,11 +298,25 @@ static int aarch64_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
         return -ENOTSUP;
     }
 
-    uint32_t phys_hi = ((uint32_t)pdev->bus << 16)
-                     | ((uint32_t)pdev->slot << 11)
-                     | ((uint32_t)pdev->fn << 8);
+    const struct pci_device *cur = pdev;
+    uint8_t pin = int_pin;
+    uint32_t steps = 0U;
+    while (cur->bus != r->bus_start && cur->parent_bridge != NULL) {
+        if (++steps > PCI_MAX_BRIDGE_DEPTH) {
+            return -ELOOP;
+        }
+        pin = pci_swizzle_intx_pin(pin, cur->slot);
+        if (pin == 0U) {
+            return -EINVAL;
+        }
+        cur = cur->parent_bridge;
+    }
+
+    uint32_t phys_hi = ((uint32_t)cur->bus << 16)
+                     | ((uint32_t)cur->slot << 11)
+                     | ((uint32_t)cur->fn << 8);
     uint32_t masked_hi = phys_hi & r->int_map_mask[0];
-    uint32_t masked_pin = (uint32_t)int_pin & r->int_map_mask[3];
+    uint32_t masked_pin = (uint32_t)pin & r->int_map_mask[3];
 
     for (uint8_t i = 0U; i < r->int_map_count; i++) {
         const struct aarch64_pcie_intmap_entry *e = &r->int_map[i];
@@ -350,6 +373,78 @@ static int aarch64_pci_translate_resource(uint16_t domain, uint8_t space,
     return -ENOENT;
 }
 
+static int aarch64_pci_translate_dma(uint16_t domain, uint64_t cpu_phys,
+                                     uint64_t size, uint64_t *out_dma_addr)
+{
+    if (!out_dma_addr || size == 0ULL) {
+        return -EINVAL;
+    }
+    if (cpu_phys > UINT64_MAX - size) {
+        return -EOVERFLOW;
+    }
+    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
+    if (!r) {
+        return -ENODEV;
+    }
+    if (!r->has_dma_ranges) {
+        *out_dma_addr = cpu_phys;
+        return 0;
+    }
+    for (uint8_t i = 0U; i < r->dma_range_count; i++) {
+        const struct aarch64_pcie_dma_range *rng = &r->dma_ranges[i];
+        uint64_t off = 0ULL;
+        if (!pcie_range_contains(rng->cpu_base, rng->size, cpu_phys, size, &off)) {
+            continue;
+        }
+        if (rng->pci_base > UINT64_MAX - off) {
+            return -EOVERFLOW;
+        }
+        uint64_t dma_addr = rng->pci_base + off;
+        if (size > UINT64_MAX - dma_addr) {
+            return -EOVERFLOW;
+        }
+        *out_dma_addr = dma_addr;
+        return 0;
+    }
+    return -ERANGE;
+}
+
+static int aarch64_pci_translate_dma_to_cpu(uint16_t domain, uint64_t dma_addr,
+                                            uint64_t size, uint64_t *out_cpu_phys)
+{
+    if (!out_cpu_phys || size == 0ULL) {
+        return -EINVAL;
+    }
+    if (dma_addr > UINT64_MAX - size) {
+        return -EOVERFLOW;
+    }
+    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
+    if (!r) {
+        return -ENODEV;
+    }
+    if (!r->has_dma_ranges) {
+        *out_cpu_phys = dma_addr;
+        return 0;
+    }
+    for (uint8_t i = 0U; i < r->dma_range_count; i++) {
+        const struct aarch64_pcie_dma_range *rng = &r->dma_ranges[i];
+        uint64_t off = 0ULL;
+        if (!pcie_range_contains(rng->pci_base, rng->size, dma_addr, size, &off)) {
+            continue;
+        }
+        if (rng->cpu_base > UINT64_MAX - off) {
+            return -EOVERFLOW;
+        }
+        uint64_t cpu_pa = rng->cpu_base + off;
+        if (size > UINT64_MAX - cpu_pa) {
+            return -EOVERFLOW;
+        }
+        *out_cpu_phys = cpu_pa;
+        return 0;
+    }
+    return -ERANGE;
+}
+
 static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t length, void **out_virt)
 {
     if (!out_virt || length == 0ULL) {
@@ -391,6 +486,14 @@ static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len
     }
     for (uint32_t i = 0U; i < s_tc956x_bar_count; i++) {
         const struct aarch64_pci_bar_window *win = &s_tc956x_bar_windows[i];
+        if (win->valid && win->domain == domain &&
+            pcie_range_contains(win->cpu_pa, win->map_size, cpu_phys, length, NULL)) {
+            *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
+            return 0;
+        }
+    }
+    for (uint32_t i = 0U; i < s_virtio_pci_bar_count; i++) {
+        const struct aarch64_pci_bar_window *win = &s_virtio_pci_bar_windows[i];
         if (win->valid && win->domain == domain &&
             pcie_range_contains(win->cpu_pa, win->map_size, cpu_phys, length, NULL)) {
             *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
@@ -466,6 +569,12 @@ static uint64_t aarch64_pci_prepared_bar_size(struct pci_bdf bdf, unsigned int i
         return win->bar_size;
     }
     win = pci_bar_window_match(
+        s_virtio_pci_bar_windows, s_virtio_pci_bar_count,
+        bdf.domain, bdf.bus, bdf.slot, bdf.fn, index, raw_pci_addr);
+    if (win) {
+        return win->bar_size;
+    }
+    win = pci_bar_window_match(
         &s_bochs_bar0_window, 1U,
         bdf.domain, bdf.bus, bdf.slot, bdf.fn, index, raw_pci_addr);
     if (win) {
@@ -494,6 +603,8 @@ static struct pci_backend s_aarch64_pci_backend = {
     .route_gsi = aarch64_pci_route_gsi,
     .max_config_offset = 4092U,
     .translate_resource = aarch64_pci_translate_resource,
+    .translate_dma = aarch64_pci_translate_dma,
+    .translate_dma_to_cpu = aarch64_pci_translate_dma_to_cpu,
     .bus_range = aarch64_pci_bus_range,
     .map_mmio = aarch64_pci_map_mmio,
     .can_size_bar = aarch64_pci_can_size_bar,
@@ -1022,6 +1133,257 @@ static bool aarch64_pcie_tc956x_bars_ready(const struct pci_device *pdev)
     return (pdev->fn == 0U) ? (have_bar0 && have_bar4) : have_bar4;
 }
 
+static bool pcie_range_is_mapped_mmio32(const struct aarch64_pcie_root_desc *ready,
+                                        uint64_t cpu_pa, uint64_t length)
+{
+    for (uint8_t i = 0U; i < ready->range_count && i < AARCH64_PCIE_MAX_RANGES; i++) {
+        const struct aarch64_pcie_range *rng = &ready->ranges[i];
+        if (rng->mapped && pcie_range_contains(rng->cpu_base, rng->size, cpu_pa, length, NULL)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static __attribute__((noinline)) int pcie_prepare_virtio_pci_dev(
+    const struct aarch64_pcie_root_desc *ready,
+    uint8_t bus, uint8_t slot, uint8_t fn,
+    const struct aarch64_boot_mmio_ctx *mmio_ctx)
+{
+    struct pci_bdf bdf = {
+        .domain = ready->domain,
+        .bus = bus,
+        .slot = slot,
+        .fn = fn,
+    };
+    if (!aarch64_pci_can_size_bar(bdf)) {
+        return 0;
+    }
+
+    uint32_t cmd_sts = 0U;
+    if (aarch64_pci_read32(ready->domain, bus, slot, fn, 0x04U, &cmd_sts, NULL) != 0) {
+        return 0;
+    }
+    if ((cmd_sts & (1U << 20)) == 0U) {
+        return 0; /* No Capabilities List */
+    }
+    uint32_t cap_reg = 0U;
+    if (aarch64_pci_read32(ready->domain, bus, slot, fn, 0x34U, &cap_reg, NULL) != 0) {
+        return 0;
+    }
+
+    uint8_t bar_mask = 0U;
+    uint64_t cap_visited[4] = { 0ULL, 0ULL, 0ULL, 0ULL };
+    uint8_t ptr = (uint8_t)(cap_reg & 0xFCU);
+    for (uint32_t steps = 0U; ptr >= 0x40U && steps < 48U; steps++) {
+        uint32_t idx = (uint32_t)(ptr >> 6);
+        uint64_t bit = 1ULL << (ptr & 63U);
+        if ((cap_visited[idx] & bit) != 0ULL) {
+            break;
+        }
+        cap_visited[idx] |= bit;
+
+        uint32_t dw0 = 0U;
+        if (aarch64_pci_read32(ready->domain, bus, slot, fn, ptr, &dw0, NULL) != 0) {
+            break;
+        }
+        uint8_t cap_id = (uint8_t)(dw0 & 0xFFU);
+        uint8_t next = (uint8_t)((dw0 >> 8) & 0xFCU);
+
+        if (cap_id == 0x09U) {
+            uint8_t cfg_type = (uint8_t)((dw0 >> 24) & 0xFFU);
+            if (cfg_type >= 1U && cfg_type <= 4U && (uint32_t)ptr + 4U <= 0xFCU) {
+                uint32_t dw1 = 0U;
+                if (aarch64_pci_read32(ready->domain, bus, slot, fn,
+                                       (uint16_t)(ptr + 4U), &dw1, NULL) == 0) {
+                    uint8_t bir = (uint8_t)(dw1 & 0xFFU);
+                    if (bir < 6U) {
+                        bar_mask |= (uint8_t)(1U << bir);
+                    }
+                }
+            }
+        } else if (cap_id == 0x11U) {
+            if ((uint32_t)ptr + 4U <= 0xFCU) {
+                uint32_t dw1 = 0U;
+                if (aarch64_pci_read32(ready->domain, bus, slot, fn,
+                                       (uint16_t)(ptr + 4U), &dw1, NULL) == 0) {
+                    uint8_t bir = (uint8_t)(dw1 & 0x07U);
+                    if (bir < 6U) {
+                        bar_mask |= (uint8_t)(1U << bir);
+                    }
+                }
+            }
+        }
+        ptr = next;
+    }
+
+    for (unsigned int bar = 0U; bar < 6U; bar++) {
+        if ((bar_mask & (1U << bar)) == 0U) {
+            continue;
+        }
+        uint16_t bar_off = (uint16_t)(0x10U + bar * 4U);
+        uint32_t bar_lo = 0U;
+        if (aarch64_pci_read32(ready->domain, bus, slot, fn, bar_off, &bar_lo, NULL) != 0) {
+            continue;
+        }
+        if ((bar_lo & 0x1U) != 0U) {
+            continue; /* I/O BAR */
+        }
+
+        uint8_t bar_type = (uint8_t)((bar_lo >> 1) & 0x3U);
+        uint64_t pci_addr = 0ULL;
+        uint8_t space = PCI_SPACE_MMIO32;
+        enum pci_bar_kind bar_kind = PCI_BAR_MMIO32;
+
+        if (bar_type == 0x2U) {
+            if (bar >= 5U) {
+                continue;
+            }
+            uint32_t bar_hi = 0U;
+            if (aarch64_pci_read32(ready->domain, bus, slot, fn,
+                                   (uint16_t)(bar_off + 4U), &bar_hi, NULL) != 0) {
+                continue;
+            }
+            pci_addr = ((uint64_t)bar_hi << 32) | (uint64_t)(bar_lo & ~0xFULL);
+            space = PCI_SPACE_MMIO64;
+            bar_kind = PCI_BAR_MMIO64;
+        } else if (bar_type == 0x0U) {
+            pci_addr = (uint64_t)(bar_lo & ~0xFULL);
+        } else {
+            continue;
+        }
+        if (pci_addr == 0ULL) {
+            continue;
+        }
+
+        uint64_t bar_size = 0ULL;
+        enum pci_error_scope scope = PCI_ERROR_FUNCTION;
+        int sz_rc = pci_probe_bar_size(&s_aarch64_pci_backend, bdf, bar,
+                                       bar_kind, &bar_size, &scope);
+        if (sz_rc == DEVICE_UNSAFE) {
+            return DEVICE_UNSAFE;
+        }
+        if (sz_rc != 0 || bar_size == 0ULL || bar_size > AARCH64_VIRTIO_BAR_MAX_MAP) {
+            continue;
+        }
+
+        uint64_t cpu_pa = 0ULL;
+        int trc = aarch64_pci_translate_resource(ready->domain, space,
+                                                 pci_addr, bar_size, &cpu_pa);
+        if (trc != 0 && space == PCI_SPACE_MMIO64 && pci_addr < 0x100000000ULL) {
+            trc = aarch64_pci_translate_resource(ready->domain, PCI_SPACE_MMIO32,
+                                                 pci_addr, bar_size, &cpu_pa);
+        }
+        if (trc != 0) {
+            continue;
+        }
+
+        if (pcie_range_is_mapped_mmio32(ready, cpu_pa, bar_size)) {
+            continue;
+        }
+        if (s_virtio_pci_bar_count >= AARCH64_PCIE_MAX_VIRTIO_BARS) {
+            log_warn("pcie: virtio BAR window table full (max=%u)\n",
+                     (unsigned int)AARCH64_PCIE_MAX_VIRTIO_BARS);
+            break;
+        }
+        if (!pcie_map_device_window_2m(ready->domain, "VirtIO-BAR", cpu_pa,
+                                       bar_size, mmio_ctx)) {
+            continue;
+        }
+        s_virtio_pci_bar_windows[s_virtio_pci_bar_count++] = (struct aarch64_pci_bar_window){
+            .valid = true,
+            .domain = ready->domain,
+            .bus = bus,
+            .slot = slot,
+            .fn = fn,
+            .bar_idx = (uint8_t)bar,
+            .pci_addr = pci_addr,
+            .cpu_pa = cpu_pa,
+            .bar_size = bar_size,
+            .map_size = bar_size,
+        };
+    }
+
+    return 0;
+}
+
+static __attribute__((noinline)) int pcie_prepare_virtio_pci_bars(
+    const struct aarch64_pcie_root_desc *ready,
+    const struct aarch64_boot_mmio_ctx *mmio_ctx)
+{
+#ifdef AARCH64_PCIE_HOST_TEST
+    if (msync((void *)(uintptr_t)(ARCH_PAGE_OFFSET + ready->reg_cpu_base),
+              4096U, MS_ASYNC) != 0) {
+        return 0;
+    }
+#endif
+    uint8_t bus_queue[32];
+    uint8_t visited[32];
+    for (uint32_t i = 0U; i < 32U; i++) {
+        visited[i] = 0U;
+    }
+
+    uint32_t q_head = 0U;
+    uint32_t q_tail = 0U;
+    bus_queue[q_tail++] = ready->bus_start;
+    visited[ready->bus_start >> 3] |= (uint8_t)(1U << (ready->bus_start & 7U));
+
+    while (q_head < q_tail) {
+        uint8_t bus = bus_queue[q_head++];
+        for (uint8_t slot = 0U; slot < 32U; slot++) {
+            uint32_t id0 = 0U;
+            if (aarch64_pci_read32(ready->domain, bus, slot, 0U, 0x00U, &id0, NULL) != 0 ||
+                (id0 & 0xFFFFU) == 0xFFFFU) {
+                continue;
+            }
+            uint32_t hdr0 = 0U;
+            if (aarch64_pci_read32(ready->domain, bus, slot, 0U, 0x0CU, &hdr0, NULL) != 0) {
+                continue;
+            }
+            uint8_t fn_limit = ((hdr0 & 0x00800000U) != 0U) ? 8U : 1U;
+            for (uint8_t fn = 0U; fn < fn_limit; fn++) {
+                uint32_t id = id0;
+                uint32_t hdr = hdr0;
+                if (fn > 0U) {
+                    if (aarch64_pci_read32(ready->domain, bus, slot, fn, 0x00U, &id, NULL) != 0 ||
+                        (id & 0xFFFFU) == 0xFFFFU) {
+                        continue;
+                    }
+                    if (aarch64_pci_read32(ready->domain, bus, slot, fn, 0x0CU, &hdr, NULL) != 0) {
+                        continue;
+                    }
+                }
+                uint8_t hdr_type = (uint8_t)((hdr >> 16) & 0x7FU);
+                if (hdr_type == 0x01U) {
+                    uint32_t bus_reg = 0U;
+                    if (aarch64_pci_read32(ready->domain, bus, slot, fn, 0x18U, &bus_reg, NULL) == 0) {
+                        uint8_t sec = (uint8_t)((bus_reg >> 8) & 0xFFU);
+                        if (sec >= ready->bus_start && sec <= ready->bus_end &&
+                            sec != bus &&
+                            (visited[sec >> 3] & (uint8_t)(1U << (sec & 7U))) == 0U &&
+                            q_tail < 32U) {
+                            visited[sec >> 3] |= (uint8_t)(1U << (sec & 7U));
+                            bus_queue[q_tail++] = sec;
+                        }
+                    }
+                } else if (hdr_type == 0x00U) {
+                    uint16_t vid = (uint16_t)(id & 0xFFFFU);
+                    uint16_t did = (uint16_t)((id >> 16) & 0xFFFFU);
+                    if (vid == AARCH64_VIRTIO_VENDOR_ID &&
+                        did >= AARCH64_VIRTIO_DEV_MIN &&
+                        did <= AARCH64_VIRTIO_DEV_MAX) {
+                        int vrc = pcie_prepare_virtio_pci_dev(ready, bus, slot, fn, mmio_ctx);
+                        if (vrc == DEVICE_UNSAFE) {
+                            return DEVICE_UNSAFE;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 int aarch64_pcie_prepare(const struct boot_context *ctx)
 {
     s_ready_root_count = 0U;
@@ -1036,6 +1398,10 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
     s_tc956x_bar_count = 0U;
     for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_TC956X_BARS; i++) {
         s_tc956x_bar_windows[i] = (struct aarch64_pci_bar_window){0};
+    }
+    s_virtio_pci_bar_count = 0U;
+    for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_VIRTIO_BARS; i++) {
+        s_virtio_pci_bar_windows[i] = (struct aarch64_pci_bar_window){0};
     }
     for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_XHCI; i++) {
         s_xhci_bar0_windows[i] = (struct aarch64_pci_bar_window){0};
@@ -1168,6 +1534,11 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
 
         pcie_prepare_xhci_bar0(ready, &mmio_ctx);
         pcie_prepare_tc956x_bars(ready, pci_bars, &mmio_ctx);
+        if (pcie_prepare_virtio_pci_bars(ready, &mmio_ctx) == DEVICE_UNSAFE) {
+            s_ready_root_count--;
+            kfree(ready);
+            return DEVICE_UNSAFE;
+        }
     }
 
     if (s_ready_root_count > 0U) {

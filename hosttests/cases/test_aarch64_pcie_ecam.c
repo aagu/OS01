@@ -46,6 +46,9 @@ static unsigned ttbr1_read_count;
 
 static struct aarch64_pcie_topology mock_topo;
 
+static bool s_mock_qemu_virt = false;
+bool dtb_is_qemu_virt(void) { return s_mock_qemu_virt; }
+
 int g_log_level = LOG_INFO;
 void _log_info_impl(const char *fmt, ...) { (void)fmt; }
 void _log_warn_impl(const char *fmt, ...) { (void)fmt; }
@@ -109,6 +112,7 @@ static void setup_fixture(struct boot_context *ctx,
                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     assert_true(pt_arena != MAP_FAILED);
     pt_arena_used = 0;
+    s_mock_qemu_virt = false;
 
     mmap_low = mmap((void *)(uintptr_t)0x20000000u, 0x10000u,
                     PROT_READ | PROT_WRITE,
@@ -1119,6 +1123,205 @@ static void case_bcm2712_rp1_pci_root_backend(void)
     assert_eq(-ENOENT, be->map_mmio(0U, 0x1f00500000ULL, 64ULL, &va));
 }
 
+
+static void case_bridge_intx_swizzle_and_cycle_guard(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u },
+    };
+    setup_fixture(&ctx, descs, 1u);
+
+    ecam_arena = mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x10000000ULL),
+                      0x300000ULL, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(ecam_arena != MAP_FAILED);
+    memset(ecam_arena, 0xFF, 0x300000ULL);
+
+    /* Bus 1 slot 0 fn 0: INTA (pin 1) behind root port bus 0 slot 1 */
+    uint8_t *b1s0 = ecam_arena + ((1ULL << 20) | (0ULL << 15));
+    *(volatile uint32_t *)(b1s0 + 0x3CU) = (1U << 8);
+    /* Bus 2 slot 3 fn 0: INTB (pin 2) behind bridge bus 1 slot 2 -> root port bus 0 slot 1 */
+    uint8_t *b2s3 = ecam_arena + ((2ULL << 20) | (3ULL << 15));
+    *(volatile uint32_t *)(b2s3 + 0x3CU) = (2U << 8);
+
+    mock_topo.root_count = 1;
+    mock_topo.roots[0].valid = true;
+    mock_topo.roots[0].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[0].domain = 0;
+    mock_topo.roots[0].bus_start = 0;
+    mock_topo.roots[0].bus_end = 2;
+    mock_topo.roots[0].reg_cpu_base = 0x10000000ULL;
+    mock_topo.roots[0].reg_size = 0x300000ULL;
+    mock_topo.roots[0].has_int_map = true;
+    mock_topo.roots[0].int_map_mask[0] = 0x00FFF800U; /* bus + slot */
+    mock_topo.roots[0].int_map_mask[3] = 0x00000007U; /* pin */
+    mock_topo.roots[0].int_map_count = 4;
+    for (uint32_t pin = 1U; pin <= 4U; pin++) {
+        mock_topo.roots[0].int_map[pin - 1U] = (struct aarch64_pcie_intmap_entry){
+            .addr_hi = (0U << 16) | (1U << 11), /* root port bus 0 slot 1 */
+            .int_pin = pin,
+            .gic_intid = 35U + pin, /* pin 1->36, 2->37, 3->38, 4->39 */
+        };
+    }
+
+    assert_eq(0, aarch64_pcie_prepare(&ctx));
+    const struct pci_backend *be = arch_pci_backend();
+    assert_not_null(be);
+
+    struct pci_device rp0 = { .domain = 0, .bus = 0, .slot = 1, .fn = 0 };
+    struct pci_device ep1 = { .domain = 0, .bus = 1, .slot = 0, .fn = 0, .parent_bridge = &rp0 };
+    uint32_t gsi = 0;
+    /* Single bridge: pin 1, slot 0 -> swizzle(1, 0) = 1 -> rp0 pin 1 -> GSI 36 */
+    assert_eq(0, be->route_gsi(&ep1, &gsi));
+    assert_eq(36U, gsi);
+
+    /* Two-level bridge: ep2(bus 2, slot 3, pin 2) -> br1(bus 1, slot 2) -> rp0(bus 0, slot 1)
+     * Level 1: swizzle(2, 3) = ((1 + 3) % 4) + 1 = 1
+     * Level 2: swizzle(1, 2) = ((0 + 2) % 4) + 1 = 3 -> rp0 pin 3 -> GSI 38 */
+    struct pci_device br1 = { .domain = 0, .bus = 1, .slot = 2, .fn = 0, .parent_bridge = &rp0 };
+    struct pci_device ep2 = { .domain = 0, .bus = 2, .slot = 3, .fn = 0, .parent_bridge = &br1 };
+    assert_eq(0, be->route_gsi(&ep2, &gsi));
+    assert_eq(38U, gsi);
+
+    /* Cycle guard -> -ELOOP */
+    br1.parent_bridge = &ep2;
+    assert_eq(-ELOOP, be->route_gsi(&ep2, &gsi));
+}
+
+static void case_dma_translation_identity_offset_and_bounds(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u },
+    };
+    setup_fixture(&ctx, descs, 1u);
+
+    mock_topo.root_count = 2;
+    /* Domain 0: no dma-ranges (identity) */
+    mock_topo.roots[0].valid = true;
+    mock_topo.roots[0].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[0].domain = 0;
+    mock_topo.roots[0].bus_start = 0;
+    mock_topo.roots[0].bus_end = 0;
+    mock_topo.roots[0].reg_cpu_base = 0x10000000ULL;
+    mock_topo.roots[0].reg_size = 0x100000ULL;
+    mock_topo.roots[0].has_dma_ranges = false;
+
+    /* Domain 1: RPi5-like offset PCI 0x10_00000000 <-> CPU 0x0, size 4 GiB */
+    mock_topo.roots[1].valid = true;
+    mock_topo.roots[1].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[1].domain = 1;
+    mock_topo.roots[1].bus_start = 0;
+    mock_topo.roots[1].bus_end = 0;
+    mock_topo.roots[1].reg_cpu_base = 0x11000000ULL;
+    mock_topo.roots[1].reg_size = 0x100000ULL;
+    mock_topo.roots[1].has_dma_ranges = true;
+    mock_topo.roots[1].dma_range_count = 1;
+    mock_topo.roots[1].dma_ranges[0] = (struct aarch64_pcie_dma_range){
+        .pci_base = 0x1000000000ULL,
+        .cpu_base = 0x0ULL,
+        .size = 0x100000000ULL,
+    };
+
+    assert_eq(0, aarch64_pcie_prepare(&ctx));
+    const struct pci_backend *be = arch_pci_backend();
+    assert_not_null(be);
+    assert_not_null(be->translate_dma);
+    assert_not_null(be->translate_dma_to_cpu);
+
+    uint64_t out = 0ULL;
+    /* Identity */
+    assert_eq(0, be->translate_dma(0, 0x41234000ULL, 4096ULL, &out));
+    assert_eq(0x41234000ULL, out);
+    assert_eq(0, be->translate_dma_to_cpu(0, 0x41234000ULL, 4096ULL, &out));
+    assert_eq(0x41234000ULL, out);
+
+    /* Offset */
+    assert_eq(0, be->translate_dma(1, 0x41234000ULL, 4096ULL, &out));
+    assert_eq(0x1041234000ULL, out);
+    assert_eq(0, be->translate_dma_to_cpu(1, 0x1041234000ULL, 4096ULL, &out));
+    assert_eq(0x41234000ULL, out);
+
+    /* Out of range / invalid / overflow */
+    assert_eq(-ERANGE, be->translate_dma(1, 0x100000000ULL, 4096ULL, &out));
+    assert_eq(-ERANGE, be->translate_dma_to_cpu(1, 0x0ULL, 4096ULL, &out));
+    assert_eq(-EINVAL, be->translate_dma(1, 0x1000ULL, 0ULL, &out));
+    assert_eq(-EOVERFLOW, be->translate_dma(1, UINT64_MAX - 10ULL, 20ULL, &out));
+}
+
+static void case_stage3_virtio_pci_behind_bridge_bar_premap(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u },
+    };
+    setup_fixture(&ctx, descs, 1u);
+    s_mock_qemu_virt = true;
+
+    ecam_arena = mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x10000000ULL),
+                      0x200000ULL, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(ecam_arena != MAP_FAILED);
+    memset(ecam_arena, 0xFF, 0x200000ULL);
+
+    /* Bus 0 slot 1 fn 0: Type 1 Root Port -> secondary bus 1 */
+    uint8_t *rp = ecam_arena + (1ULL << 15);
+    *(volatile uint32_t *)(rp + 0x00U) = 0x000C1B36U;
+    *(volatile uint32_t *)(rp + 0x0CU) = (0x01U << 16);
+    *(volatile uint32_t *)(rp + 0x18U) = 0x00010100U; /* pri=0, sec=1, sub=1 */
+
+    /* Bus 1 slot 0 fn 0: Modern virtio-net-pci (0x1af4:0x1041) with MMIO64 BAR4 */
+    uint8_t *vdev = ecam_arena + (1ULL << 20);
+    *(volatile uint32_t *)(vdev + 0x00U) = 0x10411AF4U;
+    *(volatile uint32_t *)(vdev + 0x04U) = (1U << 20) | 0x0002U; /* CapList + MemSpace */
+    *(volatile uint32_t *)(vdev + 0x0CU) = 0x00000000U; /* Type 0 */
+    /* BAR4 (offset 0x20) = 64-bit MMIO at 0x80_00000000 */
+    *(volatile uint32_t *)(vdev + 0x20U) = 0x00000004U; /* 64-bit */
+    *(volatile uint32_t *)(vdev + 0x24U) = 0x00000080U;
+    /* Cap pointer = 0x40 */
+    *(volatile uint32_t *)(vdev + 0x34U) = 0x00000040U;
+    /* Cap 0x09 (cfg_type=1, bar=4) at 0x40 -> next 0x50 */
+    *(volatile uint32_t *)(vdev + 0x40U) = (1U << 24) | (16U << 16) | (0x50U << 8) | 0x09U;
+    *(volatile uint32_t *)(vdev + 0x44U) = 4U; /* bar=4 */
+    /* Cap 0x11 (MSI-X, BIR=4) at 0x50 -> next 0x00 */
+    *(volatile uint32_t *)(vdev + 0x50U) = (0U << 8) | 0x11U;
+    *(volatile uint32_t *)(vdev + 0x54U) = 0x00001004U; /* offset 0x1000, BIR=4 */
+
+    /* Note: in host test, ECAM memory is plain RAM so pci_probe_bar_size writing
+     * 0xFFFFFFFF reads back 0xFFFFFFFF (~0xF = 0xFFFFFFF0 -> size 16 B) — wait:
+     * writing 0xFFFFFFFF to bar_lo and 0xFFFFFFFF to bar_hi yields mask = ~0xF,
+     * so ~mask + 1 = 16 B (valid non-zero <= 16 MiB) and pci_probe_bar_size restores
+     * bar_lo/bar_hi! */
+    mock_topo.root_count = 1;
+    mock_topo.roots[0].valid = true;
+    mock_topo.roots[0].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[0].domain = 0;
+    mock_topo.roots[0].bus_start = 0;
+    mock_topo.roots[0].bus_end = 1;
+    mock_topo.roots[0].reg_cpu_base = 0x10000000ULL;
+    mock_topo.roots[0].reg_size = 0x200000ULL;
+    mock_topo.roots[0].range_count = 1;
+    mock_topo.roots[0].ranges[0] = (struct aarch64_pcie_range){
+        .space = PCI_SPACE_MMIO64,
+        .pci_base = 0x8000000000ULL,
+        .cpu_base = 0x8000000000ULL,
+        .size = 0x10000000ULL,
+    };
+
+    assert_eq(0, aarch64_pcie_prepare(&ctx));
+    const struct pci_backend *be = arch_pci_backend();
+    assert_not_null(be);
+
+    struct pci_bdf vbdf = { .domain = 0, .bus = 1, .slot = 0, .fn = 0 };
+    uint64_t prep_sz = be->prepared_bar_size(vbdf, 4U, 0x8000000000ULL);
+    assert_true(prep_sz > 0ULL);
+
+    void *va = NULL;
+    assert_eq(0, be->map_mmio(0U, 0x8000000000ULL, prep_sz, &va));
+    assert_eq((uintptr_t)(ARCH_PAGE_OFFSET + 0x8000000000ULL), (uintptr_t)va);
+}
+
 int main(void)
 {
     TEST_SUITE("aarch64_pcie_ecam");
@@ -1136,6 +1339,9 @@ int main(void)
     run_isolated(case_gicv2m_msi_alloc_pow2_skip_static_and_rollback);
     run_isolated(case_gicv2m_msi_bind_dispatch_unbind);
     run_isolated(case_bcm2712_rp1_pci_root_backend);
+    run_isolated(case_bridge_intx_swizzle_and_cycle_guard);
+    run_isolated(case_dma_translation_identity_offset_and_bounds);
+    run_isolated(case_stage3_virtio_pci_behind_bridge_bar_premap);
     TEST_RESULTS();
     return __test_stats.failed ? 1 : 0;
 }
