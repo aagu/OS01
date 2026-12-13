@@ -1,0 +1,917 @@
+#include "wm_server.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static void unmap_slot(wm_shm_slot_t *s)
+{
+    if (s && s->mapped && s->addr && s->byte_size > 0u) {
+        munmap(s->addr, s->byte_size);
+    }
+    if (s) {
+        memset(s, 0, sizeof(*s));
+    }
+}
+
+static void unmap_window_shm(wm_win_shm_state_t *st)
+{
+    if (!st) {
+        return;
+    }
+    unmap_slot(&st->slots[0]);
+    unmap_slot(&st->slots[1]);
+    unmap_slot(&st->pending_slots[0]);
+    unmap_slot(&st->pending_slots[1]);
+    memset(st, 0, sizeof(*st));
+}
+
+static void queue_release_event(wm_win_shm_state_t *st, uint32_t buffer_id, uint32_t buffer_gen)
+{
+    if (!st || buffer_gen == 0u) {
+        return;
+    }
+    for (size_t i = 0; i < st->pending_release_count; ++i) {
+        if (st->pending_release[i].buffer_id == buffer_id &&
+            st->pending_release[i].buffer_gen == buffer_gen) {
+            return;
+        }
+    }
+    if (st->pending_release_count < WM_PENDING_RELEASE_CAP) {
+        st->pending_release[st->pending_release_count++] = (wm_evt_buffer_release_t){
+            .buffer_id = buffer_id,
+            .buffer_gen = buffer_gen,
+        };
+    }
+}
+
+static void queue_client_frame(wm_server_t *srv, uint32_t client_idx,
+                               uint16_t type, uint32_t object_id,
+                               const void *payload, uint32_t payload_len)
+{
+    if (!srv || client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_client_conn_t *c = &srv->clients[client_idx];
+    if (!c->in_use || c->drop_requested) {
+        return;
+    }
+    size_t needed = sizeof(wm_msg_hdr_t) + payload_len;
+    if (c->tx_len + needed > WM_CLIENT_TX_CAP) {
+        /* Try flushing once before declaring slow-client overflow */
+        wm_server_flush_client(srv, client_idx);
+        if (!c->in_use || c->drop_requested || c->tx_len + needed > WM_CLIENT_TX_CAP) {
+            c->drop_requested = true;
+            return;
+        }
+    }
+    size_t out_len = 0;
+    if (wm_proto_encode_frame(c->tx_buf + c->tx_len,
+                              WM_CLIENT_TX_CAP - c->tx_len,
+                              type, object_id, payload, payload_len,
+                              &out_len) == 0) {
+        c->tx_len += out_len;
+    }
+}
+
+static void send_error(wm_server_t *srv, uint32_t client_idx,
+                       uint32_t object_id, wm_err_t code,
+                       uint32_t req_type, uint32_t detail)
+{
+    wm_evt_error_t err = {
+        .code = (uint32_t)code,
+        .req_type = req_type,
+        .detail = detail,
+        .reserved = 0,
+    };
+    queue_client_frame(srv, client_idx, WM_EVT_ERROR, object_id, &err, sizeof(err));
+}
+
+/* Scene callbacks */
+static void ops_emit_configure(void *ctx, const wm_window_t *win,
+                               const wm_evt_configure_t *evt)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    queue_client_frame(srv, win->client_idx, WM_EVT_CONFIGURE,
+                       win->surface_id, evt, sizeof(*evt));
+}
+
+static void ops_emit_key(void *ctx, const wm_window_t *win,
+                         const wm_evt_key_t *evt)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    queue_client_frame(srv, win->client_idx, WM_EVT_KEY,
+                       win->surface_id, evt, sizeof(*evt));
+}
+
+static void ops_emit_pointer(void *ctx, const wm_window_t *win,
+                             const wm_evt_pointer_t *evt)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    queue_client_frame(srv, win->client_idx, WM_EVT_POINTER,
+                       win->surface_id, evt, sizeof(*evt));
+}
+
+static void ops_emit_focus(void *ctx, const wm_window_t *win,
+                           const wm_evt_focus_t *evt)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    queue_client_frame(srv, win->client_idx, WM_EVT_FOCUS,
+                       win->surface_id, evt, sizeof(*evt));
+}
+
+static void ops_emit_grab_state(void *ctx, const wm_window_t *win,
+                                const wm_evt_grab_state_t *evt)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    queue_client_frame(srv, win->client_idx, WM_EVT_GRAB_STATE,
+                       win->surface_id, evt, sizeof(*evt));
+}
+
+static void ops_emit_close(void *ctx, const wm_window_t *win)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    queue_client_frame(srv, win->client_idx, WM_EVT_CLOSE,
+                       win->surface_id, NULL, 0);
+}
+
+static void ops_on_window_destroy(void *ctx, wm_window_t *win)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    if (win->handle >= 1u && win->handle <= WM_MAX_WINDOWS) {
+        unmap_window_shm(&srv->win_shm[win->handle - 1u]);
+    }
+}
+
+void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
+{
+    memset(srv, 0, sizeof(*srv));
+    srv->listen_fd = -1;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        srv->clients[i].fd = -1;
+    }
+    wm_scene_ops_t ops = {
+        .emit_configure = ops_emit_configure,
+        .emit_key = ops_emit_key,
+        .emit_pointer = ops_emit_pointer,
+        .emit_focus = ops_emit_focus,
+        .emit_grab_state = ops_emit_grab_state,
+        .emit_close = ops_emit_close,
+        .on_window_destroy = ops_on_window_destroy,
+    };
+    wm_scene_init(&srv->scene, screen_w, screen_h, &ops, srv);
+}
+
+int wm_server_listen(wm_server_t *srv, const char *sock_path)
+{
+    if (!srv || !sock_path || sock_path[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t plen = strlen(sock_path);
+    struct sockaddr_un addr;
+    if (plen >= sizeof(addr.sun_path) || plen >= sizeof(srv->sock_path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return -1;
+    }
+
+    unlink(sock_path);
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, sock_path, plen + 1u);
+
+    if (bind(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(fd, 16) != 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+
+    srv->listen_fd = fd;
+    memcpy(srv->sock_path, sock_path, plen + 1u);
+    return 0;
+}
+
+void wm_server_shutdown(wm_server_t *srv)
+{
+    if (!srv) {
+        return;
+    }
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        if (srv->clients[i].in_use) {
+            wm_server_drop_client(srv, i);
+        }
+    }
+    if (srv->listen_fd >= 0) {
+        close(srv->listen_fd);
+        srv->listen_fd = -1;
+    }
+    if (srv->sock_path[0] != '\0') {
+        unlink(srv->sock_path);
+        srv->sock_path[0] = '\0';
+    }
+}
+
+void wm_server_accept_pending(wm_server_t *srv)
+{
+    if (!srv || srv->listen_fd < 0) {
+        return;
+    }
+    for (;;) {
+        int cfd = accept(srv->listen_fd, NULL, NULL);
+        if (cfd < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                break;
+            }
+            break;
+        }
+
+        int fl = fcntl(cfd, F_GETFL, 0);
+        if (fl >= 0) {
+            (void)fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
+        }
+        (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+
+        struct ucred cred;
+        socklen_t clen = sizeof(cred);
+        memset(&cred, 0, sizeof(cred));
+        if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) != 0 ||
+            cred.pid <= 0) {
+            close(cfd);
+            continue;
+        }
+
+        uint32_t slot = WM_MAX_CLIENTS;
+        for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+            if (!srv->clients[i].in_use) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot == WM_MAX_CLIENTS) {
+            close(cfd);
+            continue;
+        }
+
+        wm_client_conn_t *c = &srv->clients[slot];
+        memset(c, 0, sizeof(*c));
+        c->in_use = true;
+        c->fd = cfd;
+        c->peer_pid = (uint32_t)cred.pid;
+    }
+}
+
+void wm_server_drop_client(wm_server_t *srv, uint32_t client_idx)
+{
+    if (!srv || client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_client_conn_t *c = &srv->clients[client_idx];
+    if (!c->in_use) {
+        return;
+    }
+
+    for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+        wm_window_t *w = &srv->scene.windows[i];
+        if (w->in_use && w->client_idx == client_idx) {
+            wm_scene_destroy_window(&srv->scene, w->handle);
+        }
+    }
+
+    if (c->fd >= 0) {
+        close(c->fd);
+    }
+    memset(c, 0, sizeof(*c));
+    c->fd = -1;
+}
+
+static bool has_nul_terminated(const char *s, size_t max_len)
+{
+    for (size_t i = 0; i < max_len; ++i) {
+        if (s[i] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void handle_attach_shm(wm_server_t *srv, uint32_t client_idx,
+                              wm_window_t *win, const uint8_t *payload,
+                              uint32_t length)
+{
+    if (length != sizeof(wm_req_attach_shm_t)) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_PROTOCOL,
+                   WM_REQ_ATTACH_SHM, length);
+        return;
+    }
+    wm_req_attach_shm_t req;
+    memcpy(&req, payload, sizeof(req));
+
+    if (req.buffer_id >= 2u || req.buffer_gen == 0u || req.reserved != 0u ||
+        !has_nul_terminated(req.shm_name, sizeof(req.shm_name))) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_ATTACH_SHM, req.buffer_id);
+        return;
+    }
+
+    wm_client_conn_t *c = &srv->clients[client_idx];
+    if (wm_proto_validate_shm_name(req.shm_name, c->peer_pid) != 0 ||
+        wm_proto_validate_surface_dims(req.width, req.height, req.stride,
+                                       req.format, req.byte_size) != 0) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_ATTACH_SHM, req.buffer_id);
+        return;
+    }
+
+    char posix_name[WM_SHM_NAME_MAX + 2u];
+    int n = snprintf(posix_name, sizeof(posix_name), "/%s", req.shm_name);
+    if (n <= 1 || (size_t)n >= sizeof(posix_name)) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_ATTACH_SHM, req.buffer_id);
+        return;
+    }
+
+    int shm_fd = shm_open(posix_name, O_RDONLY, 0);
+    if (shm_fd < 0) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_SHM_FAILED,
+                   WM_REQ_ATTACH_SHM, (uint32_t)errno);
+        return;
+    }
+    /* Immediately unlink regardless of subsequent fstat/mmap outcome */
+    shm_unlink(posix_name);
+
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    if (fstat(shm_fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < 0 || (uint64_t)st.st_size < (uint64_t)req.byte_size) {
+        close(shm_fd);
+        send_error(srv, client_idx, win->surface_id, WM_ERR_SHM_FAILED,
+                   WM_REQ_ATTACH_SHM, req.buffer_id);
+        return;
+    }
+
+    void *addr = mmap(NULL, req.byte_size, PROT_READ, MAP_SHARED, shm_fd, 0);
+    close(shm_fd);
+    if (addr == MAP_FAILED) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_SHM_FAILED,
+                   WM_REQ_ATTACH_SHM, (uint32_t)errno);
+        return;
+    }
+
+    wm_win_shm_state_t *wst = &srv->win_shm[win->handle - 1u];
+    wm_shm_slot_t new_slot = {
+        .mapped = true,
+        .buffer_gen = req.buffer_gen,
+        .width = req.width,
+        .height = req.height,
+        .stride = req.stride,
+        .format = req.format,
+        .byte_size = req.byte_size,
+        .addr = addr,
+    };
+
+    bool slot_is_active = wst->has_active && wst->active_slot == req.buffer_id;
+    if (slot_is_active) {
+        /* Preserve active front-buffer for redraws until new COMMIT; prevent leak on repeated resize */
+        unmap_slot(&wst->pending_slots[req.buffer_id]);
+        wst->pending_slots[req.buffer_id] = new_slot;
+    } else {
+        unmap_slot(&wst->slots[req.buffer_id]);
+        wst->slots[req.buffer_id] = new_slot;
+    }
+}
+
+static void handle_damage(wm_server_t *srv, uint32_t client_idx,
+                          wm_window_t *win, const uint8_t *payload,
+                          uint32_t length)
+{
+    if (length < sizeof(wm_req_damage_t)) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_PROTOCOL,
+                   WM_REQ_DAMAGE, length);
+        return;
+    }
+    wm_req_damage_t hdr;
+    memcpy(&hdr, payload, sizeof(hdr));
+    if (hdr.count == 0u || hdr.count > WM_MAX_DAMAGE_RECTS || hdr.reserved != 0u ||
+        length != sizeof(wm_req_damage_t) + hdr.count * sizeof(wm_rect_t)) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_DAMAGE, hdr.count);
+        return;
+    }
+
+    wm_win_shm_state_t *wst = &srv->win_shm[win->handle - 1u];
+    const uint8_t *rects_ptr = payload + sizeof(wm_req_damage_t);
+    for (uint32_t i = 0; i < hdr.count; ++i) {
+        wm_rect_t r;
+        memcpy(&r, rects_ptr + i * sizeof(wm_rect_t), sizeof(r));
+        if (r.w == 0u || r.h == 0u) {
+            continue;
+        }
+        int32_t x = r.x > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)r.x;
+        int32_t y = r.y > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)r.y;
+        int32_t w = r.w > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)r.w;
+        int32_t h = r.h > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)r.h;
+        wm_irect_t ir = {x, y, w, h};
+        wm_rect_list_push(wst->pending_damage, &wst->pending_damage_count,
+                          WM_WIN_DAMAGE_CAP, ir,
+                          (int32_t)WM_MAX_SURFACE_DIM,
+                          (int32_t)WM_MAX_SURFACE_DIM);
+    }
+}
+
+static void handle_commit(wm_server_t *srv, uint32_t client_idx,
+                          wm_window_t *win, const uint8_t *payload,
+                          uint32_t length)
+{
+    if (length != sizeof(wm_req_commit_t)) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_PROTOCOL,
+                   WM_REQ_COMMIT, length);
+        return;
+    }
+    wm_req_commit_t req;
+    memcpy(&req, payload, sizeof(req));
+    if (req.buffer_id >= 2u || req.buffer_gen == 0u || req.flags != 0u) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_COMMIT, req.buffer_id);
+        return;
+    }
+
+    wm_win_shm_state_t *wst = &srv->win_shm[win->handle - 1u];
+    bool in_pending = wst->pending_slots[req.buffer_id].mapped &&
+                      wst->pending_slots[req.buffer_id].buffer_gen == req.buffer_gen;
+    bool in_slots = wst->slots[req.buffer_id].mapped &&
+                    wst->slots[req.buffer_id].buffer_gen == req.buffer_gen;
+    if (!in_pending && !in_slots) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_COMMIT, req.buffer_id);
+        return;
+    }
+
+    if (wst->has_active &&
+        (wst->active_slot != req.buffer_id || wst->active_gen != req.buffer_gen)) {
+        queue_release_event(wst, wst->active_slot, wst->active_gen);
+    }
+
+    if (in_pending) {
+        unmap_slot(&wst->slots[req.buffer_id]);
+        wst->slots[req.buffer_id] = wst->pending_slots[req.buffer_id];
+        memset(&wst->pending_slots[req.buffer_id], 0,
+               sizeof(wst->pending_slots[req.buffer_id]));
+    }
+
+    /* Promote any other pending slot from the same generation so future draws stay consistent */
+    uint32_t other = 1u - req.buffer_id;
+    if (wst->pending_slots[other].mapped &&
+        wst->pending_slots[other].buffer_gen == req.buffer_gen) {
+        unmap_slot(&wst->slots[other]);
+        wst->slots[other] = wst->pending_slots[other];
+        memset(&wst->pending_slots[other], 0, sizeof(wst->pending_slots[other]));
+    }
+
+    wst->has_active = true;
+    wst->active_slot = req.buffer_id;
+    wst->active_gen = req.buffer_gen;
+
+    const wm_shm_slot_t *active = &wst->slots[wst->active_slot];
+    bool size_changed = (active->width != win->content_w ||
+                         active->height != win->content_h);
+    if (size_changed) {
+        wm_scene_apply_commit_size(&srv->scene, win->handle,
+                                   active->width, active->height);
+    }
+
+    bool first_map = !win->mapped;
+    if (first_map) {
+        wm_scene_mark_mapped(&srv->scene, win->handle);
+    } else if (wst->pending_damage_count == 0u) {
+        wm_scene_damage_content(&srv->scene, win->handle,
+                                (wm_irect_t){0, 0,
+                                             (int32_t)win->content_w,
+                                             (int32_t)win->content_h});
+    } else {
+        for (size_t i = 0; i < wst->pending_damage_count; ++i) {
+            wm_scene_damage_content(&srv->scene, win->handle,
+                                    wst->pending_damage[i]);
+        }
+    }
+    wst->pending_damage_count = 0u;
+}
+
+static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
+                           const wm_msg_hdr_t *hdr, const uint8_t *payload)
+{
+    wm_client_conn_t *c = &srv->clients[client_idx];
+
+    if (!c->greeted) {
+        if (hdr->type != WM_REQ_HELLO || hdr->object_id != 0u ||
+            hdr->length != sizeof(wm_req_hello_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       hdr->type, 0);
+            c->drop_requested = true;
+            return;
+        }
+        wm_req_hello_t hello;
+        memcpy(&hello, payload, sizeof(hello));
+        if (hello.client_version != WM_PROTO_VERSION) {
+            send_error(srv, client_idx, 0, WM_ERR_PROTOCOL,
+                       WM_REQ_HELLO, hello.client_version);
+            c->drop_requested = true;
+            return;
+        }
+        c->greeted = true;
+        wm_evt_welcome_t welcome = {
+            .server_version = WM_PROTO_VERSION,
+            .capabilities = 0,
+            .screen_width = (uint32_t)srv->scene.screen_w,
+            .screen_height = (uint32_t)srv->scene.screen_h,
+            .format = WM_FORMAT_XRGB8888,
+            .reserved = 0,
+        };
+        queue_client_frame(srv, client_idx, WM_EVT_WELCOME, 0,
+                           &welcome, sizeof(welcome));
+        return;
+    }
+
+    switch (hdr->type) {
+    case WM_REQ_HELLO:
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                   WM_REQ_HELLO, 0);
+        c->drop_requested = true;
+        return;
+
+    case WM_REQ_PING: {
+        if (hdr->object_id != 0u || hdr->length != sizeof(wm_req_ping_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_PING, hdr->length);
+            return;
+        }
+        wm_req_ping_t ping;
+        memcpy(&ping, payload, sizeof(ping));
+        if (ping.reserved != 0u) {
+            send_error(srv, client_idx, 0, WM_ERR_INVALID_ARG,
+                       WM_REQ_PING, ping.reserved);
+            return;
+        }
+        wm_evt_pong_t pong = {.serial = ping.serial, .reserved = 0};
+        queue_client_frame(srv, client_idx, WM_EVT_PONG, 0,
+                           &pong, sizeof(pong));
+        return;
+    }
+
+    case WM_REQ_CREATE_SURFACE: {
+        if (hdr->length != sizeof(wm_req_create_surface_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CREATE_SURFACE, hdr->length);
+            return;
+        }
+        wm_req_create_surface_t req;
+        memcpy(&req, payload, sizeof(req));
+        uint32_t allowed_flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+        if (req.surface_id == 0u ||
+            (hdr->object_id != 0u && hdr->object_id != req.surface_id) ||
+            req.width == 0u || req.width > WM_MAX_SURFACE_DIM ||
+            req.height == 0u || req.height > WM_MAX_SURFACE_DIM ||
+            (req.flags & ~allowed_flags) != 0u ||
+            req.reserved0 != 0u || req.reserved1 != 0u ||
+            !has_nul_terminated(req.title, sizeof(req.title))) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_CREATE_SURFACE, req.surface_id);
+            return;
+        }
+        if (wm_scene_find_by_client_surface(&srv->scene, client_idx, req.surface_id)) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CREATE_SURFACE, req.surface_id);
+            return;
+        }
+        wm_window_t *w = wm_scene_create_window(&srv->scene, client_idx,
+                                                req.surface_id, req.width,
+                                                req.height, req.flags, req.title);
+        if (!w) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_NO_MEMORY,
+                       WM_REQ_CREATE_SURFACE, req.surface_id);
+            return;
+        }
+        return;
+    }
+
+    case WM_REQ_DESTROY_SURFACE: {
+        if (hdr->length != 0u) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_DESTROY_SURFACE, hdr->length);
+            return;
+        }
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_DESTROY_SURFACE, hdr->object_id);
+            return;
+        }
+        wm_scene_destroy_window(&srv->scene, w->handle);
+        return;
+    }
+
+    case WM_REQ_SET_TITLE: {
+        if (hdr->length != sizeof(wm_req_set_title_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_SET_TITLE, hdr->length);
+            return;
+        }
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_SET_TITLE, hdr->object_id);
+            return;
+        }
+        wm_req_set_title_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (!has_nul_terminated(req.title, sizeof(req.title))) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_SET_TITLE, 0);
+            return;
+        }
+        wm_scene_set_title(&srv->scene, w->handle, req.title);
+        return;
+    }
+
+    case WM_REQ_ATTACH_SHM: {
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_ATTACH_SHM, hdr->object_id);
+            return;
+        }
+        handle_attach_shm(srv, client_idx, w, payload, hdr->length);
+        return;
+    }
+
+    case WM_REQ_DAMAGE: {
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_DAMAGE, hdr->object_id);
+            return;
+        }
+        handle_damage(srv, client_idx, w, payload, hdr->length);
+        return;
+    }
+
+    case WM_REQ_COMMIT: {
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_COMMIT, hdr->object_id);
+            return;
+        }
+        handle_commit(srv, client_idx, w, payload, hdr->length);
+        return;
+    }
+
+    case WM_REQ_ACK_CONFIGURE: {
+        if (hdr->length != sizeof(wm_req_ack_configure_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_ACK_CONFIGURE, hdr->length);
+            return;
+        }
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_ACK_CONFIGURE, hdr->object_id);
+            return;
+        }
+        wm_req_ack_configure_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (req.serial == 0u || req.reserved != 0u) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_ACK_CONFIGURE, req.serial);
+            return;
+        }
+        w->acked_cfg_serial = req.serial;
+        return;
+    }
+
+    case WM_REQ_REQUEST_GRAB: {
+        if (hdr->length != sizeof(wm_req_grab_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_REQUEST_GRAB, hdr->length);
+            return;
+        }
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_REQUEST_GRAB, hdr->object_id);
+            return;
+        }
+        wm_req_grab_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (wm_scene_request_grab(&srv->scene, w->handle,
+                                  req.grab_mask, req.flags) != 0) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_REQUEST_GRAB, req.grab_mask);
+        }
+        return;
+    }
+
+    default:
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                   hdr->type, 0);
+        return;
+    }
+}
+
+void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
+{
+    if (!srv || client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_client_conn_t *c = &srv->clients[client_idx];
+    if (!c->in_use) {
+        return;
+    }
+
+    for (;;) {
+        if (c->rx_len >= WM_CLIENT_RX_CAP) {
+            wm_server_drop_client(srv, client_idx);
+            return;
+        }
+        ssize_t n = recv(c->fd, c->rx_buf + c->rx_len,
+                         WM_CLIENT_RX_CAP - c->rx_len, MSG_DONTWAIT);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            if (errno == EINTR) {
+                continue;
+            }
+            wm_server_drop_client(srv, client_idx);
+            return;
+        }
+        if (n == 0) {
+            wm_server_drop_client(srv, client_idx);
+            return;
+        }
+        c->rx_len += (size_t)n;
+
+        size_t offset = 0;
+        while (offset < c->rx_len && !c->drop_requested) {
+            wm_msg_hdr_t hdr;
+            const uint8_t *payload = NULL;
+            size_t consumed = 0;
+            int rc = wm_proto_try_decode_frame(c->rx_buf + offset,
+                                               c->rx_len - offset,
+                                               &hdr, &payload, &consumed);
+            if (rc == 0) {
+                break;
+            }
+            if (rc < 0) {
+                send_error(srv, client_idx, 0, WM_ERR_PROTOCOL, 0, 0);
+                c->drop_requested = true;
+                break;
+            }
+            dispatch_frame(srv, client_idx, &hdr, payload);
+            offset += consumed;
+        }
+
+        if (offset > 0 && offset < c->rx_len) {
+            memmove(c->rx_buf, c->rx_buf + offset, c->rx_len - offset);
+        }
+        c->rx_len -= offset;
+
+        if (c->drop_requested) {
+            wm_server_flush_client(srv, client_idx);
+            wm_server_drop_client(srv, client_idx);
+            return;
+        }
+    }
+}
+
+void wm_server_flush_client(wm_server_t *srv, uint32_t client_idx)
+{
+    if (!srv || client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_client_conn_t *c = &srv->clients[client_idx];
+    if (!c->in_use || c->tx_len == 0u) {
+        return;
+    }
+
+    size_t sent_total = 0;
+    while (sent_total < c->tx_len) {
+        ssize_t n = send(c->fd, c->tx_buf + sent_total,
+                         c->tx_len - sent_total, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            if (errno == EINTR) {
+                continue;
+            }
+            wm_server_drop_client(srv, client_idx);
+            return;
+        }
+        if (n == 0) {
+            break;
+        }
+        sent_total += (size_t)n;
+    }
+
+    if (sent_total > 0u) {
+        if (sent_total < c->tx_len) {
+            memmove(c->tx_buf, c->tx_buf + sent_total, c->tx_len - sent_total);
+        }
+        c->tx_len -= sent_total;
+    }
+}
+
+void wm_server_flush_all(wm_server_t *srv)
+{
+    if (!srv) {
+        return;
+    }
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        if (srv->clients[i].in_use) {
+            wm_server_flush_client(srv, i);
+        }
+    }
+}
+
+void wm_server_drain_releases(wm_server_t *srv)
+{
+    if (!srv) {
+        return;
+    }
+    for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+        wm_window_t *w = &srv->scene.windows[i];
+        if (!w->in_use) {
+            continue;
+        }
+        wm_win_shm_state_t *wst = &srv->win_shm[i];
+        for (size_t ri = 0; ri < wst->pending_release_count; ++ri) {
+            queue_client_frame(srv, w->client_idx, WM_EVT_BUFFER_RELEASE,
+                               w->surface_id, &wst->pending_release[ri],
+                               sizeof(wst->pending_release[ri]));
+        }
+        wst->pending_release_count = 0u;
+    }
+}
+
+const wm_shm_slot_t *wm_server_get_active_slot(const wm_server_t *srv,
+                                                wm_win_handle_t h)
+{
+    if (!srv || h == 0 || h > WM_MAX_WINDOWS) {
+        return NULL;
+    }
+    const wm_win_shm_state_t *wst = &srv->win_shm[h - 1u];
+    if (!wst->has_active) {
+        return NULL;
+    }
+    const wm_shm_slot_t *s = &wst->slots[wst->active_slot];
+    return s->mapped ? s : NULL;
+}
+
+uint32_t wm_server_client_count(const wm_server_t *srv)
+{
+    if (!srv) {
+        return 0;
+    }
+    uint32_t cnt = 0;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        if (srv->clients[i].in_use) {
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
+uint32_t wm_server_mapped_window_count(const wm_server_t *srv)
+{
+    if (!srv) {
+        return 0;
+    }
+    uint32_t cnt = 0;
+    for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+        if (srv->scene.windows[i].in_use && srv->scene.windows[i].mapped) {
+            cnt++;
+        }
+    }
+    return cnt;
+}

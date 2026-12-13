@@ -1,0 +1,101 @@
+#ifndef OS01_WM_SERVER_H
+#define OS01_WM_SERVER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <wm/wm_proto.h>
+#include "wm_scene.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WM_MAX_CLIENTS         16u
+#define WM_CLIENT_RX_CAP       8192u
+#define WM_CLIENT_TX_CAP       16384u
+#define WM_PENDING_RELEASE_CAP 16u
+#define WM_WIN_DAMAGE_CAP      64u
+
+typedef struct wm_shm_slot {
+    bool     mapped;
+    uint32_t buffer_gen;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t format;
+    uint32_t byte_size;
+    void    *addr;
+} wm_shm_slot_t;
+
+typedef struct wm_win_shm_state {
+    wm_shm_slot_t           slots[2];
+    wm_shm_slot_t           pending_slots[2];
+    bool                    has_active;
+    uint32_t                active_slot;
+    uint32_t                active_gen;
+    wm_evt_buffer_release_t pending_release[WM_PENDING_RELEASE_CAP];
+    size_t                  pending_release_count;
+    wm_irect_t              pending_damage[WM_WIN_DAMAGE_CAP];
+    size_t                  pending_damage_count;
+} wm_win_shm_state_t;
+
+typedef struct wm_client_conn {
+    bool     in_use;
+    bool     greeted;
+    bool     drop_requested;
+    int      fd;
+    uint32_t peer_pid;
+    uint8_t  rx_buf[WM_CLIENT_RX_CAP];
+    size_t   rx_len;
+    uint8_t  tx_buf[WM_CLIENT_TX_CAP];
+    size_t   tx_len;
+} wm_client_conn_t;
+
+typedef struct wm_server {
+    int                listen_fd;
+    char               sock_path[128];
+    wm_scene_t         scene;
+    wm_client_conn_t   clients[WM_MAX_CLIENTS];
+    wm_win_shm_state_t win_shm[WM_MAX_WINDOWS];
+} wm_server_t;
+
+void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h);
+int wm_server_listen(wm_server_t *srv, const char *sock_path);
+void wm_server_shutdown(wm_server_t *srv);
+
+/* Accept all pending connections from listen_fd (non-blocking). */
+void wm_server_accept_pending(wm_server_t *srv);
+
+/* Read and process incoming frames from client[idx]. */
+void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx);
+
+/* Flush pending non-blocking TX bytes for client[idx]. */
+void wm_server_flush_client(wm_server_t *srv, uint32_t client_idx);
+
+/* Flush all active clients' TX queues. */
+void wm_server_flush_all(wm_server_t *srv);
+
+/* Atomically drop client[idx], reclaiming all windows, shm, grabs, focus, and damage. */
+void wm_server_drop_client(wm_server_t *srv, uint32_t client_idx);
+
+/*
+ * Unconditionally drain pending WM_EVT_BUFFER_RELEASE entries for all windows
+ * and enqueue them into client TX buffers. Call once per event loop tick.
+ */
+void wm_server_drain_releases(wm_server_t *srv);
+
+/* Access active committed front-buffer slot for rendering (or NULL if none). */
+const wm_shm_slot_t *wm_server_get_active_slot(const wm_server_t *srv,
+                                                wm_win_handle_t h);
+
+/* Count currently connected clients / mapped windows (for probes & tests). */
+uint32_t wm_server_client_count(const wm_server_t *srv);
+uint32_t wm_server_mapped_window_count(const wm_server_t *srv);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* OS01_WM_SERVER_H */

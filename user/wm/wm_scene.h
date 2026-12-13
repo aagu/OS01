@@ -1,0 +1,165 @@
+#ifndef OS01_WM_SCENE_H
+#define OS01_WM_SCENE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <wm/wm_proto.h>
+#include "wm_rect.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WM_MAX_WINDOWS        32u
+#define WM_SCENE_DAMAGE_CAP   64u
+
+#define WM_SSD_BORDER         2
+#define WM_SSD_TITLE_H        24
+#define WM_SSD_CLOSE_W        20
+#define WM_SSD_CLOSE_H        18
+#define WM_SSD_RESIZE_GRIP    12
+#define WM_MIN_CONTENT_W      96
+#define WM_MIN_CONTENT_H      64
+#define WM_TITLE_KEEP_VISIBLE 32
+
+#define WM_MOD_LCTRL_BIT      (1u << 2)
+#define WM_MOD_RCTRL_BIT      (1u << 3)
+#define WM_MOD_LALT_BIT       (1u << 4)
+#define WM_MOD_RALT_BIT       (1u << 5)
+
+typedef uint32_t wm_win_handle_t; /* 1..WM_MAX_WINDOWS; 0 == none */
+
+typedef enum wm_hit_zone {
+    WM_HIT_NONE      = 0,
+    WM_HIT_CLIENT    = 1,
+    WM_HIT_TITLEBAR  = 2,
+    WM_HIT_CLOSE_BTN = 3,
+    WM_HIT_RESIZE_BR = 4,
+    WM_HIT_BORDER    = 5
+} wm_hit_zone_t;
+
+typedef enum wm_interact_mode {
+    WM_INTERACT_NONE        = 0,
+    WM_INTERACT_MOVE        = 1,
+    WM_INTERACT_CLOSE_PRESS = 2,
+    WM_INTERACT_RESIZE      = 3
+} wm_interact_mode_t;
+
+typedef struct wm_window {
+    bool            in_use;
+    bool            mapped;
+    wm_win_handle_t handle;
+    uint32_t        client_idx;
+    uint32_t        surface_id;
+    uint32_t        flags;
+    int32_t         frame_x;
+    int32_t         frame_y;
+    uint32_t        content_w;
+    uint32_t        content_h;
+    uint32_t        pending_cfg_serial;
+    uint32_t        acked_cfg_serial;
+    char            title[WM_TITLE_MAX];
+    void           *server_priv;
+} wm_window_t;
+
+typedef struct wm_scene_ops {
+    void (*emit_configure)(void *ctx, const wm_window_t *win,
+                           const wm_evt_configure_t *evt);
+    void (*emit_key)(void *ctx, const wm_window_t *win,
+                     const wm_evt_key_t *evt);
+    void (*emit_pointer)(void *ctx, const wm_window_t *win,
+                         const wm_evt_pointer_t *evt);
+    void (*emit_focus)(void *ctx, const wm_window_t *win,
+                       const wm_evt_focus_t *evt);
+    void (*emit_grab_state)(void *ctx, const wm_window_t *win,
+                            const wm_evt_grab_state_t *evt);
+    void (*emit_close)(void *ctx, const wm_window_t *win);
+    void (*on_window_destroy)(void *ctx, wm_window_t *win);
+} wm_scene_ops_t;
+
+typedef struct wm_scene {
+    int32_t            screen_w;
+    int32_t            screen_h;
+    wm_window_t        windows[WM_MAX_WINDOWS];
+    wm_win_handle_t    z_order[WM_MAX_WINDOWS];
+    uint32_t           z_count;
+    wm_win_handle_t    focused_win;
+    wm_win_handle_t    hovered_win;
+    wm_win_handle_t    pointer_grab_win;
+    wm_win_handle_t    keyboard_grab_win;
+    wm_interact_mode_t interact_mode;
+    wm_win_handle_t    interact_win;
+    int32_t            anchor_ptr_x;
+    int32_t            anchor_ptr_y;
+    int32_t            orig_frame_x;
+    int32_t            orig_frame_y;
+    uint32_t           orig_content_w;
+    uint32_t           orig_content_h;
+    uint32_t           last_cfg_w;
+    uint32_t           last_cfg_h;
+    bool               resize_changed;
+    uint32_t           cascade_idx;
+    uint32_t           next_serial;
+    int32_t            ptr_x;
+    int32_t            ptr_y;
+    uint8_t            ptr_buttons;
+    wm_irect_t         damage[WM_SCENE_DAMAGE_CAP];
+    size_t             damage_count;
+    wm_scene_ops_t     ops;
+    void              *ops_ctx;
+} wm_scene_t;
+
+void wm_scene_init(wm_scene_t *scene, int32_t screen_w, int32_t screen_h,
+                   const wm_scene_ops_t *ops, void *ops_ctx);
+
+wm_window_t *wm_scene_get_window(wm_scene_t *scene, wm_win_handle_t h);
+const wm_window_t *wm_scene_get_window_const(const wm_scene_t *scene, wm_win_handle_t h);
+wm_window_t *wm_scene_find_by_client_surface(wm_scene_t *scene,
+                                             uint32_t client_idx,
+                                             uint32_t surface_id);
+
+wm_irect_t wm_window_frame_rect(const wm_window_t *win);
+wm_irect_t wm_window_content_rect(const wm_window_t *win);
+wm_irect_t wm_window_titlebar_rect(const wm_window_t *win);
+wm_irect_t wm_window_close_btn_rect(const wm_window_t *win);
+wm_irect_t wm_window_resize_grip_rect(const wm_window_t *win);
+
+wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
+                                    uint32_t surface_id, uint32_t width,
+                                    uint32_t height, uint32_t flags,
+                                    const char *title);
+void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h);
+
+void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title);
+void wm_scene_damage_screen(wm_scene_t *scene, wm_irect_t rect);
+void wm_scene_damage_content(wm_scene_t *scene, wm_win_handle_t h, wm_irect_t local_rect);
+void wm_scene_clear_damage(wm_scene_t *scene);
+
+void wm_scene_raise(wm_scene_t *scene, wm_win_handle_t h);
+void wm_scene_set_focus(wm_scene_t *scene, wm_win_handle_t new_win);
+void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h);
+void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
+                                uint32_t new_w, uint32_t new_h);
+
+wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
+                                wm_win_handle_t *out_win);
+
+/*
+ * Process WM_REQ_REQUEST_GRAB.
+ * Returns 0 on success (valid flags/mask; emits WM_EVT_GRAB_STATE) or -1 for invalid args.
+ */
+int wm_scene_request_grab(wm_scene_t *scene, wm_win_handle_t h,
+                          uint32_t grab_mask, uint32_t flags);
+void wm_scene_release_all_grabs(wm_scene_t *scene);
+
+void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
+                             uint8_t buttons, uint8_t changed_buttons,
+                             int8_t wheel);
+void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* OS01_WM_SCENE_H */
