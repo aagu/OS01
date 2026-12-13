@@ -5311,6 +5311,19 @@
       "source": "hosttests/cases/test_pci_msi_core.c"
     },
     {
+      "id": "test_pci_phase2_bridge_dma",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.pci.phase2_bridge_dma"
+      ],
+      "link": "pci-extended-config",
+      "source": "hosttests/cases/test_pci_phase2_bridge_dma.c"
+    },
+    {
       "id": "test_percpu_dynamic",
       "layer": "host",
       "subsystem": "sched",

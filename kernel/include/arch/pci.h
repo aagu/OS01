@@ -44,6 +44,12 @@ struct pci_backend {
     int (*map_mmio)(uint16_t domain, uint64_t cpu_phys, uint64_t length, void **out_virt);
     bool (*can_size_bar)(struct pci_bdf bdf);
     uint64_t (*prepared_bar_size)(struct pci_bdf bdf, unsigned int index, uint64_t raw_pci_addr);
+
+    /* Phase-2 extensions: zero/NULL preserves 1:1 identity DMA mapping */
+    int (*translate_dma)(uint16_t domain, uint64_t cpu_phys, uint64_t size,
+                         uint64_t *out_dma_addr);
+    int (*translate_dma_to_cpu)(uint16_t domain, uint64_t dma_addr, uint64_t size,
+                                uint64_t *out_cpu_phys);
 };
 
 const struct pci_backend *arch_pci_backend(void);

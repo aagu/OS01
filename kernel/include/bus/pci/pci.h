@@ -77,8 +77,25 @@ struct pci_device {
     void *driver_data;
     bool enum_error;
     struct pci_msi_state msi;
+    struct pci_device *parent_bridge;
+    uint8_t header_type;
+    uint8_t secondary_bus;
+    uint8_t subordinate_bus;
     struct pci_device *next;
 };
+
+#define PCI_MAX_BRIDGE_DEPTH 32U
+
+/* PCI-to-PCI Bridge Arch Spec Table 9-1:
+ * pin in 1..4 (INTA..INTD), slot in 0..31 -> swizzled pin in 1..4;
+ * invalid pin (0 or >4) returns 0. */
+static inline uint8_t pci_swizzle_intx_pin(uint8_t pin, uint8_t slot)
+{
+    if (pin < 1U || pin > 4U) {
+        return 0U;
+    }
+    return (uint8_t)((((uint32_t)(pin - 1U) + (uint32_t)(slot & 0x1FU)) & 3U) + 1U);
+}
 
 struct bus_type *pci_bus_type_get(void);
 int pci_bus_init(void);
@@ -108,6 +125,10 @@ int pci_set_intx(struct pci_device *pdev, bool enabled);
 int pci_set_decode(struct pci_device *pdev, bool io, bool mmio);
 int pci_route_gsi(struct pci_device *pdev, uint32_t *out);
 int pci_interrupts_disable(struct pci_device *pdev);
+int pci_dma_translate(const struct pci_device *pdev, uint64_t cpu_phys,
+                      uint64_t size, uint64_t *out_dma_addr);
+int pci_dma_to_phys(const struct pci_device *pdev, uint64_t dma_addr,
+                    uint64_t size, uint64_t *out_cpu_phys);
 
 #ifdef OS01_HOST_TEST
 void pci_core_reset_for_test(void);

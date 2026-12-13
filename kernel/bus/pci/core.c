@@ -273,10 +273,11 @@ static int pci_decode_standard_bars(const struct pci_backend *backend,
     return 0;
 }
 
-static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t bus);
+static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t bus, struct pci_device *parent_bridge);
 
 static int pci_scan_function(const struct pci_backend *backend, uint16_t domain, uint8_t bus,
-                             uint8_t slot, uint8_t fn, bool *out_present)
+                             uint8_t slot, uint8_t fn, struct pci_device *parent_bridge,
+                             bool *out_present)
 {
     if (out_present) {
         *out_present = false;
@@ -301,6 +302,8 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
         pdev->bus = bus;
         pdev->slot = slot;
         pdev->fn = fn;
+        pdev->parent_bridge = parent_bridge;
+        pdev->dev.parent = parent_bridge ? &parent_bridge->dev : NULL;
         pdev->dev.state = DEV_FAILED;
         pdev->dev.last_error = rc;
         pdev->enum_error = true;
@@ -345,6 +348,8 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
         pdev->fn = fn;
         pdev->vendor = vendor;
         pdev->device = device;
+        pdev->parent_bridge = parent_bridge;
+        pdev->dev.parent = parent_bridge ? &parent_bridge->dev : NULL;
         pdev->dev.state = DEV_FAILED;
         pdev->dev.last_error = rc;
         pdev->enum_error = true;
@@ -376,6 +381,8 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
         pdev->vendor = vendor;
         pdev->device = device;
         pdev->class_code = class_code;
+        pdev->parent_bridge = parent_bridge;
+        pdev->dev.parent = parent_bridge ? &parent_bridge->dev : NULL;
         pdev->dev.state = DEV_FAILED;
         pdev->dev.last_error = rc;
         pdev->enum_error = true;
@@ -400,9 +407,12 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
     pdev->vendor = vendor;
     pdev->device = device;
     pdev->class_code = class_code;
+    pdev->parent_bridge = parent_bridge;
+    pdev->dev.parent = parent_bridge ? &parent_bridge->dev : NULL;
     pdev->dev.state = DEV_DISCOVERED;
 
     uint8_t hdr_layout = header_type & 0x7F;
+    pdev->header_type = hdr_layout;
     if (hdr_layout == 0) {
         /* Standard Type 0 header */
         uint32_t sub_reg = 0;
@@ -448,6 +458,8 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
                          (unsigned int)secondary, (unsigned int)subordinate);
                 pdev->enum_error = true;
             } else {
+                pdev->secondary_bus = secondary;
+                pdev->subordinate_bus = subordinate;
                 int ins_rc = insert_device_sorted(pdev);
                 if (ins_rc != 0) {
                     kfree(pdev);
@@ -456,7 +468,7 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
                 for (uint16_t b = secondary; b <= subordinate; b++) {
                     if (!bus_is_visited(domain, (uint8_t)b)) {
                         bus_mark_visited(domain, (uint8_t)b);
-                        int b_rc = scan_bus(backend, domain, (uint8_t)b);
+                        int b_rc = scan_bus(backend, domain, (uint8_t)b, pdev);
                         if (b_rc != 0) {
                             return b_rc;
                         }
@@ -475,11 +487,12 @@ static int pci_scan_function(const struct pci_backend *backend, uint16_t domain,
     return 0;
 }
 
-static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t bus)
+static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t bus,
+                    struct pci_device *parent_bridge)
 {
     for (uint8_t slot = 0; slot < 32; slot++) {
         bool fn0_present = false;
-        int rc = pci_scan_function(backend, domain, bus, slot, 0, &fn0_present);
+        int rc = pci_scan_function(backend, domain, bus, slot, 0, parent_bridge, &fn0_present);
         if (rc != 0) {
             return rc;
         }
@@ -487,7 +500,7 @@ static int scan_bus(const struct pci_backend *backend, uint16_t domain, uint8_t 
         if (fn0_present) {
             for (uint8_t fn = 1; fn < 8; fn++) {
                 bool dummy_present = false;
-                rc = pci_scan_function(backend, domain, bus, slot, fn, &dummy_present);
+                rc = pci_scan_function(backend, domain, bus, slot, fn, parent_bridge, &dummy_present);
                 if (rc != 0) {
                     return rc;
                 }
@@ -526,7 +539,7 @@ int pci_enumerate(void)
 
         if (!bus_is_visited(domain, bus)) {
             bus_mark_visited(domain, bus);
-            int rc = scan_bus(backend, domain, bus);
+            int rc = scan_bus(backend, domain, bus, NULL);
             if (rc != 0) {
                 return rc;
             }
@@ -846,17 +859,40 @@ int pci_set_bus_master(struct pci_device *pdev, bool enabled)
     if (!pdev) {
         return -EINVAL;
     }
+    if (enabled) {
+        struct pci_device *anc = pdev->parent_bridge;
+        unsigned int steps = 0;
+        while (anc) {
+            if (++steps > PCI_MAX_BRIDGE_DEPTH) {
+                return -ELOOP;
+            }
+            uint32_t anc_reg = 0;
+            int anc_rc = pci_config_read32(anc, 0x04, &anc_reg);
+            if (anc_rc != 0) {
+                return anc_rc;
+            }
+            if ((anc_reg & (1U << 2)) == 0U) {
+                uint32_t anc_cmd = (anc_reg & 0xFFFFU) | (1U << 2);
+                anc_rc = pci_config_write32(anc, 0x04, anc_cmd);
+                if (anc_rc != 0) {
+                    return anc_rc;
+                }
+            }
+            anc = anc->parent_bridge;
+        }
+    }
     uint32_t reg = 0;
     int rc = pci_config_read32(pdev, 0x04, &reg);
     if (rc != 0) {
         return rc;
     }
+    uint32_t cmd = reg & 0xFFFFU;
     if (enabled) {
-        reg |= (1U << 2);
+        cmd |= (1U << 2);
     } else {
-        reg &= ~(1U << 2);
+        cmd &= ~(1U << 2);
     }
-    return pci_config_write32(pdev, 0x04, reg);
+    return pci_config_write32(pdev, 0x04, cmd);
 }
 
 int pci_set_decode(struct pci_device *pdev, bool io, bool mmio)
@@ -910,6 +946,46 @@ int pci_route_gsi(struct pci_device *pdev, uint32_t *out)
         return BUS_UNAVAILABLE;
     }
     return backend->route_gsi(pdev, out);
+}
+
+int pci_dma_translate(const struct pci_device *pdev, uint64_t cpu_phys,
+                      uint64_t size, uint64_t *out_dma_addr)
+{
+    if (!pdev || !out_dma_addr || size == 0ULL) {
+        return -EINVAL;
+    }
+    if (cpu_phys > UINT64_MAX - size) {
+        return -EOVERFLOW;
+    }
+    const struct pci_backend *backend = arch_pci_backend();
+    if (!backend) {
+        return BUS_UNAVAILABLE;
+    }
+    if (!backend->translate_dma) {
+        *out_dma_addr = cpu_phys;
+        return 0;
+    }
+    return backend->translate_dma(pdev->domain, cpu_phys, size, out_dma_addr);
+}
+
+int pci_dma_to_phys(const struct pci_device *pdev, uint64_t dma_addr,
+                    uint64_t size, uint64_t *out_cpu_phys)
+{
+    if (!pdev || !out_cpu_phys || size == 0ULL) {
+        return -EINVAL;
+    }
+    if (dma_addr > UINT64_MAX - size) {
+        return -EOVERFLOW;
+    }
+    const struct pci_backend *backend = arch_pci_backend();
+    if (!backend) {
+        return BUS_UNAVAILABLE;
+    }
+    if (!backend->translate_dma_to_cpu) {
+        *out_cpu_phys = dma_addr;
+        return 0;
+    }
+    return backend->translate_dma_to_cpu(pdev->domain, dma_addr, size, out_cpu_phys);
 }
 
 int pci_interrupts_disable(struct pci_device *pdev)
@@ -983,12 +1059,16 @@ int pci_interrupts_disable(struct pci_device *pdev)
 #ifdef OS01_HOST_TEST
 void pci_core_reset_for_test(void)
 {
-    struct pci_device *p = s_pci_devices_head;
-    while (p) {
-        struct pci_device *next = p->next;
+    /* Pass 1: unregister all devices while parent pointers remain valid. */
+    for (struct pci_device *p = s_pci_devices_head; p; p = p->next) {
         if (p->dev.registered) {
             device_unregister(&p->dev);
         }
+    }
+    /* Pass 2: free all device nodes after UDM teardown completes. */
+    struct pci_device *p = s_pci_devices_head;
+    while (p) {
+        struct pci_device *next = p->next;
         kfree(p);
         p = next;
     }

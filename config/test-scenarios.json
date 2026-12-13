@@ -3001,6 +3001,30 @@
       }
     },
     {
+      "id": "drivers.pci.phase2_bridge_dma",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "pci",
+      "trigger": "host runner invokes test_pci_phase2_bridge_dma.elf",
+      "assertions": [
+        "test_pci_phase2_bridge_dma passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_pci_phase2_bridge_dma"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_pci_phase2_bridge_dma.c",
+        "selector": "test_pci_phase2_bridge_dma",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying PCIe Phase 2 bridge hierarchy, INTx swizzle, ancestor BME, and DMA translation core"
+      }
+    },
+    {
       "id": "drivers.pci.driver_model",
       "owner": "host",
       "component": "drivers",
