@@ -117,6 +117,7 @@ struct desktop_shell {
     /* 文件导航：意图槽与表面版本。目录版本由文件应用的状态持有。 */
     desktop_nav_t nav;
     uint64_t surface_version;
+    bool quit_requested;
 };
 
 /* ── 令牌化外观辅助 ───────────────────────────────────────────────── */
@@ -399,6 +400,22 @@ static void on_setting_activate(const gui_event_t *event, void *userdata)
     desktop_shell_request_setting(ctx->shell, ctx->setting);
 }
 
+static void on_quit_activate(const gui_event_t *event, void *userdata)
+{
+    desktop_shell_t *shell = (desktop_shell_t *)userdata;
+
+    (void)event;
+    if (shell == NULL) {
+        return;
+    }
+    shell->quit_requested = true;
+}
+
+bool desktop_shell_should_quit(const desktop_shell_t *shell)
+{
+    return shell != NULL && shell->quit_requested;
+}
+
 /* ── 时钟 ──────────────────────────────────────────────────────────── */
 
 /*
@@ -557,13 +574,40 @@ static bool build_status_bar(desktop_shell_t *shell, gui_widget_t parent)
         return false;
     }
 
-    /* 右侧：指示区 */
+    /* 右侧：指示区与退出按钮 */
     gui_widget_t ind = make_label(shell, bar, "x86_64  lvgl", GUI_THEME_FONT_LABEL,
                                   GUI_COLOR_ON_SURFACE_VARIANT);
     if (ind.id == 0) {
         return false;
     }
-    if (!set_alignment(shell, ind, GUI_ALIGN_TOP_RIGHT, -12, 9)) {
+    if (!set_alignment(shell, ind, GUI_ALIGN_TOP_RIGHT, -68, 9)) {
+        return false;
+    }
+
+    gui_widget_t quit_btn = make_widget(shell, bar, GUI_WIDGET_BUTTON);
+    if (quit_btn.id == 0) {
+        return false;
+    }
+    appearance = make_appearance(GUI_VARIANT_PLAIN,
+                                 GUI_COLOR_SURFACE_CONTAINER_HIGHEST,
+                                 GUI_COLOR_ON_SURFACE, GUI_THEME_FONT_LABEL,
+                                 GUI_THEME_RADIUS_SM, GUI_THEME_ELEVATION_0,
+                                 true, false, true);
+    if (!apply_appearance(shell, quit_btn, &appearance)) {
+        return false;
+    }
+    if (!set_layout_none(shell, quit_btn, 0, 0, 0, 0) ||
+        !set_scroll_none(shell, quit_btn) ||
+        !set_geometry(shell, quit_btn, w - 56, 4, 48, 24)) {
+        return false;
+    }
+    gui_widget_t quit_lbl = make_label(shell, quit_btn, "Exit",
+                                       GUI_THEME_FONT_LABEL,
+                                       GUI_COLOR_ON_SURFACE);
+    if (quit_lbl.id == 0 ||
+        !set_alignment(shell, quit_lbl, GUI_ALIGN_MID, 0, 0) ||
+        gui_widget_set_event_handler(shell->platform, quit_btn,
+                                     on_quit_activate, shell) != 0) {
         return false;
     }
 
@@ -1811,6 +1855,12 @@ bool desktop_shell_handle_key(desktop_shell_t *shell, const gui_key_event_t *ev)
                                  forward ? GUI_FOCUS_FORWARD : GUI_FOCUS_BACKWARD);
         }
         return true;
+    case 0x10u: /* Q */
+        if ((ev->modifiers & (uint16_t)(GUI_MOD_LCTRL | GUI_MOD_RCTRL)) != 0u) {
+            shell->quit_requested = true;
+            return true;
+        }
+        break;
     default:
         break;
     }

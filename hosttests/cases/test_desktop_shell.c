@@ -1276,6 +1276,55 @@ TEST_FUNC(test_nav_build_failure_exits_cleanly)
     remove_temp_tree(root);
 }
 
+TEST_FUNC(test_status_bar_exit_button_and_ctrl_q)
+{
+    gui_native_fixture_t fx;
+    desktop_shell_t *shell;
+    mouse_event_t move;
+    mouse_event_t press;
+    mouse_event_t release;
+
+    assert_eq(0, gui_native_fixture_create(&fx, true));
+    shell = desktop_shell_create(fx.platform, fx.input);
+    assert_not_null(shell);
+    attach_shell(&fx, shell);
+    assert_false(desktop_shell_should_quit(shell));
+
+    /* 1. 点击状态栏右上角 Exit 按钮 (w - 56, 4, 48, 24) -> 触发退出 */
+    memset(&move, 0, sizeof(move));
+    memset(&press, 0, sizeof(press));
+    memset(&release, 0, sizeof(release));
+    move.dx = (int16_t)((TEST_W - 32) - TEST_W / 2);
+    move.dy = (int16_t)(16 - TEST_H / 2);
+    press.buttons = 0x01u;
+    assert_eq(0, gui_native_fixture_mouse(&fx, &move, 1));
+    assert_eq(0, gui_native_fixture_mouse(&fx, &press, 1));
+    assert_eq(0, gui_native_fixture_step(&fx, 20));
+    assert_eq(0, gui_native_fixture_mouse(&fx, &release, 1));
+    assert_eq(0, gui_native_fixture_step(&fx, 20));
+    assert_true(desktop_shell_should_quit(shell));
+
+    desktop_shell_destroy(shell);
+    gui_native_fixture_destroy(&fx);
+
+    /* 2. Ctrl+Q 快捷键同样触发退出 */
+    assert_eq(0, gui_native_fixture_create(&fx, true));
+    shell = desktop_shell_create(fx.platform, fx.input);
+    assert_not_null(shell);
+    attach_shell(&fx, shell);
+    assert_false(desktop_shell_should_quit(shell));
+
+    {
+        uint8_t keys[] = { 0x1Du, 0x10u, 0x90u, 0x9Du }; /* LCtrl+Q down/up */
+        assert_eq(0, gui_native_fixture_keys(&fx, keys, sizeof(keys)));
+        assert_eq(0, gui_native_fixture_step(&fx, 20));
+    }
+    assert_true(desktop_shell_should_quit(shell));
+
+    desktop_shell_destroy(shell);
+    gui_native_fixture_destroy(&fx);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_home_surface_matches_the_token_table),
     TEST_ENTRY(test_surface_transition_leaves_no_residue),
@@ -1295,6 +1344,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_stale_nav_and_esc_priority),
     TEST_ENTRY(test_nav_long_path_and_open_failure_leave_view),
     TEST_ENTRY(test_nav_build_failure_exits_cleanly),
+    TEST_ENTRY(test_status_bar_exit_button_and_ctrl_q),
 TEST_LIST_END
 
 int main(void)

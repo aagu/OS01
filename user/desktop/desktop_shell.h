@@ -230,6 +230,11 @@ void desktop_shell_tick(desktop_shell_t *shell);
 bool desktop_shell_handle_key(desktop_shell_t *shell, const gui_key_event_t *ev);
 
 /**
+ * @brief 查询用户是否已触发退出桌面（点击状态栏 Exit 按钮或 Ctrl+Q）
+ */
+bool desktop_shell_should_quit(const desktop_shell_t *shell);
+
+/**
  * @brief 取得某布局区域的取样坐标
  *
  * 几何与外壳构建共用同一套常量，因此测试取样点始终落在对应区域内。

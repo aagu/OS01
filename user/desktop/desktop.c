@@ -248,6 +248,10 @@ int main(int argc, char **argv)
         }
         desktop_shell_tick(shell);
 
+        if (desktop_shell_should_quit(shell)) {
+            break;
+        }
+
         if (probe) {
             desktop_probe_state_t cur_probe_st;
             if (desktop_shell_probe_get_state(shell, &cur_probe_st) == 0) {
