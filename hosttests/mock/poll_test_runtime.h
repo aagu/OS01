@@ -76,7 +76,6 @@ list_t *task_list_next(list_t *pos);
 int signal_pgrp(pid_t target, int sig);
 static inline void arch_local_irq_enable(void) {}
 static inline uint64_t arch_cycle_counter(void) { return 0; }
-static inline int arch_signal_pending_fatal(void) { return 0; }
 static inline int arch_do_signal_delivery(void *regs)
 {
     (void)regs;

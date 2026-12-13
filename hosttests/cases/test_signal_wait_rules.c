@@ -196,6 +196,60 @@ static void suite_sig_zero_probe(void)
     list_init(&init_task_union.task.list);
 }
 
+static void suite_pending_fatal_rules(void)
+{
+    TEST_SUITE("signal_pending_fatal: fatal vs ignored, caught, blocked, PID 1, SIGKILL");
+    task_t t;
+    init_user_task(&t, 42);
+    mock_sched_current = &t;
+
+    /* Empty pending mask -> false */
+    assert_false(signal_pending_fatal_for(NULL));
+    assert_false(signal_pending_fatal_for(&t));
+    assert_false(signal_pending_fatal());
+
+    /* Default-ignored signals are not fatal */
+    __atomic_store_n(&t.signal,
+                     (1ULL << SIGCHLD) | (1ULL << SIGURG) |
+                     (1ULL << SIGWINCH) | (1ULL << SIGCONT) |
+                     (1ULL << SIGTSTP) | (1ULL << SIGTTIN) |
+                     (1ULL << SIGTTOU),
+                     __ATOMIC_RELAXED);
+    assert_false(signal_pending_fatal());
+
+    /* Caught or explicitly ignored SIGTERM is not fatal */
+    __atomic_store_n(&t.signal, 1ULL << SIGTERM, __ATOMIC_RELAXED);
+    t.sighand[SIGTERM].sa_handler = dummy_handler;
+    assert_false(signal_pending_fatal());
+    t.sighand[SIGTERM].sa_handler = SIG_IGN;
+    assert_false(signal_pending_fatal());
+
+    /* SIG_DFL SIGTERM is fatal unless blocked */
+    t.sighand[SIGTERM].sa_handler = SIG_DFL;
+    assert_true(signal_pending_fatal());
+    /* Must not clear pending signal bit */
+    assert_eq(1ULL << SIGTERM, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+
+    t.blocked = (1ULL << (SIGTERM - 1));
+    assert_false(signal_pending_fatal());
+
+    /* SIGKILL and SIGSTOP ignore blocked mask */
+    t.blocked = ~0ULL;
+    __atomic_store_n(&t.signal, 1ULL << SIGKILL, __ATOMIC_RELAXED);
+    assert_true(signal_pending_fatal());
+    __atomic_store_n(&t.signal, 1ULL << SIGSTOP, __ATOMIC_RELAXED);
+    assert_true(signal_pending_fatal());
+
+    /* PID 1 is immune to SIG_DFL fatal signals */
+    t.pid = 1;
+    t.blocked = 0;
+    __atomic_store_n(&t.signal, (1ULL << SIGTERM) | (1ULL << SIGKILL),
+                     __ATOMIC_RELAXED);
+    assert_false(signal_pending_fatal());
+
+    mock_sched_current = &init_task_union.task;
+}
+
 int main(void)
 {
     suite_handler_and_default_fatal();
@@ -204,6 +258,7 @@ int main(void)
     suite_blocked_and_adjacent_bits();
     suite_kill_and_stop_unblockable();
     suite_sig_zero_probe();
+    suite_pending_fatal_rules();
 
     printf("\n%s: %d total, %d passed, %d failed\n", "test_signal_wait_rules",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

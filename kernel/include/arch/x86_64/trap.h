@@ -6,7 +6,6 @@
 #include <arch/x86_64/regs.h>
 
 int  arch_do_signal_delivery(pt_regs_t *regs);
-int  arch_signal_pending_fatal(void);   // non-zero if a fatal signal is pending
 
 void divide_error();
 void debug();

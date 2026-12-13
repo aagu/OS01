@@ -457,7 +457,7 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
     int wake_hint = 0;
 
     for (;;) {
-        if (arch_signal_pending_fatal()) {
+        if (signal_pending_fatal()) {
             destroy_timer(idle_timer);
             return SYS_ARCH_TIMEOUT;
         }

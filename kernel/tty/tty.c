@@ -1,6 +1,7 @@
 #include <tty/tty.h>
 #include <arch/irq.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <core/printk.h>
 #include <log/log.h>
 #include <percpu/percpu.h>
@@ -302,7 +303,7 @@ int tty_read(tty_t *tty, char *buf, int size, bool nonblock)
             return 0;
 
         // ── Signal check before blocking sleep ───────────────
-        if (arch_signal_pending_fatal())
+        if (signal_pending_fatal())
             return 0;
 
         // ── Phase 2 (block path): blocking sleep on wait queue ──
@@ -326,7 +327,7 @@ int tty_read(tty_t *tty, char *buf, int size, bool nonblock)
 
         arch_do_signal_delivery(NULL);
 
-        if (arch_signal_pending_fatal()) {
+        if (signal_pending_fatal()) {
             uint64_t wq_flags = spin_lock_irqsave(&tty->read_wait_lock);
             if (!list_is_empty(&current->io_wait_node))
                 list_del_init(&current->io_wait_node);

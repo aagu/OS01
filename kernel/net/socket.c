@@ -5,6 +5,7 @@
 #include <net/lwip.h>
 #include <fs/file.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <memory/slab.h>   // kmalloc, kfree
 #include <fs/poll.h>
 #include <sync/wait.h>   // wait_queue_wake_all
@@ -171,9 +172,9 @@ int64_t do_connect(int fd, uint32_t ip, uint16_t port)
 
     ip_addr_t addr;
     ip4_addr_set_u32(&addr, ip);
-    if (arch_signal_pending_fatal()) return -EINTR;
+    if (signal_pending_fatal()) return -EINTR;
     err_t err = netconn_connect((struct netconn *)s->conn, &addr, port);
-    if (arch_signal_pending_fatal()) return -EINTR;
+    if (signal_pending_fatal()) return -EINTR;
     if (err == ERR_OK) {
         s->state = SOCK_CONNECTED;
         return 0;
@@ -201,7 +202,7 @@ int64_t do_sendto(int fd, const void *buf, uint64_t len, int flags,
         // TCP: chunked bounce → netconn_write_partly.  lwIP
         // touches ONLY kernel memory; user ptr never escapes.
         (void)ip; (void)port;
-        if (arch_signal_pending_fatal()) return -EINTR;
+        if (signal_pending_fatal()) return -EINTR;
 
         uint8_t *kbuf = kmalloc(16 * 1024);
         if (!kbuf) return -ENOMEM;
@@ -236,7 +237,7 @@ int64_t do_sendto(int fd, const void *buf, uint64_t len, int flags,
             }
             committed += written;
             if (written < chunk) break;
-            if (arch_signal_pending_fatal()) {
+            if (signal_pending_fatal()) {
                 ret = (committed == 0) ? -EINTR : (int64_t)committed;
                 break;
             }

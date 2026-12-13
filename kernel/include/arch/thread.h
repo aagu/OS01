@@ -26,7 +26,6 @@ static inline void  arch_task_init_early(void)              { }
 static inline void *arch_task_boot_state(void)               { return (void *)0; }
 static inline void  arch_task_init_platform(void)           { }
 static inline int   arch_do_signal_delivery(pt_regs_t *regs) { (void)regs; return 0; }
-static inline int   arch_signal_pending_fatal(void)         { return 0; }
 
 #else
 
@@ -45,7 +44,6 @@ void arch_task_init_platform(void);
 // Signal delivery — arch-specific because it manipulates the user-mode
 // register frame on the kernel stack before returning to userspace.
 int  arch_do_signal_delivery(pt_regs_t *regs);
-int  arch_signal_pending_fatal(void);
 
 #endif
 

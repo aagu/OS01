@@ -71,7 +71,7 @@ int  log_get_level(void) { return g_log_level; }
 void schedule(void) { }
 void task_wake(struct task_struct *t) { (void)t; }
 int  signal_pgrp(pid_t target, int sig) { (void)target; (void)sig; return 0; }
-int  arch_signal_pending_fatal(void) { return 0; }
+bool signal_pending_fatal(void) { return false; }
 
 /* ── VFS / devfs stubs ──────────────────────────────────────── */
 void vfs_node_put(struct vfs_node *node) { (void)node; }

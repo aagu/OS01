@@ -23,4 +23,14 @@ uint64_t signal_abort_mask(const struct task_struct *owner);
  * an interruptible wait.  Does not clear pending signal bits. */
 bool signal_wait_should_abort(const struct task_struct *owner);
 
+/* Return true if @owner currently has an unblocked pending fatal
+ * (SIG_DFL, non-default-ignored) signal.  PID 1 is immune to SIG_DFL
+ * fatal signals.  Does not clear pending signal bits. */
+bool signal_pending_fatal_for(const struct task_struct *owner);
+
+/* Return true if the current task has an unblocked pending fatal signal.
+ * Used by blocking I/O loops to break out with -EINTR before returning
+ * to userspace. */
+bool signal_pending_fatal(void);
+
 #endif /* KERNEL_SCHED_SIGNAL_H */

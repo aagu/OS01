@@ -2,6 +2,7 @@
 #include <fs/vfs.h>
 #include <core/debug.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <sched/resource.h>
 #include <arch/irq.h>
 #include <memory/slab.h>
@@ -737,7 +738,7 @@ static int64_t pipe_read_flags(pipe_t *p, void *buf, uint64_t size, int nonblock
             current->state = TASK_RUNNING;
         }
 
-        if (arch_signal_pending_fatal()) {
+        if (signal_pending_fatal()) {
             result = -EINTR;
             goto out_release;
         }
@@ -1143,7 +1144,7 @@ static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
             current->state = TASK_RUNNING;
         }
 
-        if (arch_signal_pending_fatal()) {
+        if (signal_pending_fatal()) {
             ret = -EINTR;
             goto out;
         }
@@ -1292,7 +1293,7 @@ static int64_t socket_file_write(file_t *f, const void *buf, uint64_t size)
 {
     socket_t *s = f->sock;
     if (!s || !s->conn) return -EIO;
-    if (arch_signal_pending_fatal()) return -EINTR;
+    if (signal_pending_fatal()) return -EINTR;
 
     uint8_t *kbuf = kmalloc(16 * 1024);
     if (!kbuf) return -ENOMEM;
@@ -1329,7 +1330,7 @@ static int64_t socket_file_write(file_t *f, const void *buf, uint64_t size)
         committed += written;
         f->offset += written;
         if (written < chunk) break;
-        if (arch_signal_pending_fatal()) {
+        if (signal_pending_fatal()) {
             ret = (committed == 0) ? -EINTR : (int64_t)committed;
             break;
         }

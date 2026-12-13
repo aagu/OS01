@@ -43,6 +43,35 @@ bool signal_wait_should_abort(const struct task_struct *owner)
     return (pending & signal_abort_mask(owner)) != 0;
 }
 
+bool signal_pending_fatal_for(const struct task_struct *owner)
+{
+    if (!owner || owner->pid == 1)
+        return false;
+
+    uint64_t pending = (uint64_t)__atomic_load_n(&owner->signal,
+                                                 __ATOMIC_ACQUIRE);
+    if (!pending)
+        return false;
+
+    for (int sig = 1; sig < NSIG; sig++) {
+        if (!(pending & (1ULL << sig)))
+            continue;
+        if (sig != SIGKILL && sig != SIGSTOP &&
+            (owner->blocked & (1ULL << (sig - 1))))
+            continue;
+        if (owner->sighand[sig].sa_handler != SIG_DFL)
+            continue;
+        if (!signal_is_default_ignored(sig))
+            return true;
+    }
+    return false;
+}
+
+bool signal_pending_fatal(void)
+{
+    return signal_pending_fatal_for(current);
+}
+
 // ── task_send_signal ────────────────────────────────────────
 // SMP-safe signal delivery: find task by pid under
 // task_list_lock, check PF_KTHREAD / init protection,

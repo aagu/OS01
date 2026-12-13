@@ -89,7 +89,7 @@ extern task_t *mock_current;
 
 void schedule(void);
 bool signal_wait_should_abort(const struct task_struct *owner);
-int arch_signal_pending_fatal(void);
+bool signal_pending_fatal(void);
 task_t *create_kthread(uint64_t (*fn)(uint64_t), uint64_t arg, const char *name);
 static inline uint32_t cpu_id(void) { return 0; }
 

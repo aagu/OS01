@@ -55,7 +55,7 @@ bool signal_wait_should_abort(const struct task_struct *owner)
     return mock_abort_signal;
 }
 
-int arch_signal_pending_fatal(void) { return 0; }
+bool signal_pending_fatal(void) { return false; }
 
 void wait_queue_wake_one(wait_queue_t *wq) { (void)wq; }
 void wait_queue_wake_all(wait_queue_t *wq) { (void)wq; }

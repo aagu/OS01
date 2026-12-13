@@ -1104,27 +1104,6 @@ int arch_do_signal_delivery(pt_regs_t *regs)
     return 0;  // nothing deliverable
 }
 
-int arch_signal_pending_fatal(void)
-{
-    uint64_t pending = (uint64_t)__atomic_load_n(&current->signal,
-                                                 __ATOMIC_ACQUIRE);
-    if (!pending)
-        return false;
-
-    for (int sig = 1; sig < NSIG; sig++) {
-        if (!(pending & (1ULL << sig)))
-            continue;
-        if (sig != SIGKILL && sig != SIGSTOP &&
-            (current->blocked & (1ULL << (sig - 1))))
-            continue;
-        if (current->sighand[sig].sa_handler != SIG_DFL)
-            continue;
-        if (!signal_is_default_ignored(sig))
-            return true;
-    }
-    return false;
-}
-
 void do_system_call(pt_regs_t *regs, uint64_t error_code __attribute__((unused)))
 {
 #ifndef NDEBUG
