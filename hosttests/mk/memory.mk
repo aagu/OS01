@@ -1383,6 +1383,7 @@ $(TEST_BLD)/pci_bar_aarch64_production.o: $(TESTS_DIR)/kernel/bus/pci/bar.c
 
 $(TEST_BLD)/gicv2m_msi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv2m_msi.c \
 		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
 	@mkdir -p $(TEST_BLD)

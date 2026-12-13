@@ -316,8 +316,19 @@ $(TEST_BLD)/pci_msi_mip_production.o: $(TESTS_DIR)/kernel/bus/pci/msi.c \
 
 $(TEST_BLD)/gicv2m_msi_mip_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv2m_msi.c \
 		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
+
+# AArch64 PCI MSI domain dispatcher (probed through three strong getters;
+# the ITS getter resolves against the test fixture's strong definition).
+$(TEST_BLD)/pci_msi_dispatch_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/pci_msi.c \
+		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/bcm2712_mip.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gicv3_its.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
 
@@ -327,6 +338,7 @@ LINK_GROUP_rp1-mip-msi := \
     $(TEST_BLD)/bcm2712_mip_production.o \
     $(TEST_BLD)/gicv2m_msi_mip_production.o \
     $(TEST_BLD)/pci_msi_mip_production.o \
+    $(TEST_BLD)/pci_msi_dispatch_production.o \
     $(TEST_BLD)/rp1_mip_pcie_production.o \
     $(TEST_BLD)/gic_driver_mmio_trace.o \
     $(TEST_BLD)/cpumask_production.o \

@@ -9,8 +9,10 @@
  */
 #include "test_framework.h"
 #include <arch/pci_msi.h>
+#include <arch/aarch64/pci_msi.h>
 #include <arch/aarch64/bcm2712_mip.h>
 #include <arch/aarch64/gic.h>
+#include <arch/aarch64/gicv3_its.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <bus/pci/msi.h>
@@ -58,13 +60,30 @@ void *kmalloc(size_t size, int flags)
 struct gic_dev *gic_dev_current(void) { return &g_gic_dev; }
 uint8_t gic_target_bit_get(uint32_t cpu) { return cpu == 0 ? g_bsp_target : 0u; }
 
+/* Strong ITS getter fixture: the dispatcher probes gicv3_its_msi_domain_ops()
+ * first; the switch selects it without linking the real GICv3 ITS backend. */
+static bool g_test_its_enabled = false;
+
+static bool test_its_msi_supported(const struct pci_device *pdev)
+{
+    return pdev != NULL && g_test_its_enabled;
+}
+
+static const struct pci_msi_domain_ops s_test_its_domain_ops = {
+    .supported = test_its_msi_supported,
+};
+
+const struct pci_msi_domain_ops *gicv3_its_msi_domain_ops(void)
+{
+    return &s_test_its_domain_ops;
+}
+
 bool aarch64_v2m_query(const struct pci_device *pdev,
                        uint64_t *out_doorbell_phys,
                        uint32_t *out_base_spi,
                        uint32_t *out_num_spis)
 {
-    (void)pdev;
-    if (!g_v2m_enabled) {
+    if (!pdev || !g_v2m_enabled) {
         return false;
     }
     if (out_doorbell_phys) *out_doorbell_phys = 0x08020040ULL;
@@ -243,6 +262,7 @@ static void reset_env(void)
 
     g_bsp_target = 0x01u;
     g_v2m_enabled = false;
+    g_test_its_enabled = false;
     g_drop_mip_cfg_write = false;
     g_drop_mip_cfg_slot = 0xFFFFFFFFu;
     g_rc_write_count = 0;
@@ -316,13 +336,35 @@ static void test_supported_and_domain_selection(void)
 
     assert_false(bcm2712_mip_msi_domain_ops()->supported(NULL));
     assert_true(bcm2712_mip_msi_domain_ops()->supported(&pdev));
-    /* When GICv2m is off, arch_pci_msi_domain() selects BCM2712 MIP */
+    assert_false(gicv3_its_msi_domain_ops()->supported(NULL));
+
+    /* MIP ready and both other switches on: dispatcher short-circuits to ITS */
+    g_test_its_enabled = true;
+    g_v2m_enabled = true;
+    assert_true(arch_pci_msi_domain(&pdev) == gicv3_its_msi_domain_ops());
+
+    /* ITS off, GICv2m active: routes to the GICv2m getter */
+    g_test_its_enabled = false;
+    assert_true(arch_pci_msi_domain(&pdev) == gicv2m_msi_domain_ops());
+
+    /* GICv2m off too: the real MIP getter */
+    g_v2m_enabled = false;
     assert_true(arch_pci_msi_domain(&pdev) == bcm2712_mip_msi_domain_ops());
 
-    /* When GICv2m is active, arch_pci_msi_domain() selects GICv2m */
+    /* Total mismatch: fallback is the GICv2m getter, whose supported() is
+     * false here; PCI core reports -ENOTSUP through the fallback ops */
+    bcm2712_mip_msi_set_platform_for_test(NULL);
+    assert_true(arch_pci_msi_domain(&pdev) == gicv2m_msi_domain_ops());
+    assert_false(arch_pci_msi_domain(&pdev)->supported(&pdev));
+    assert_eq(-ENOTSUP, pci_alloc_irq_vectors(&pdev, 1u, 1u, PCI_IRQ_FLAG_MSI));
+    bcm2712_mip_msi_set_platform_for_test(&g_plat);
+
+    /* NULL device: the fallback getter is returned; its supported(NULL) is
+     * false and PCI core rejects the NULL allocation with -EINVAL */
     g_v2m_enabled = true;
-    assert_true(arch_pci_msi_domain(&pdev) != bcm2712_mip_msi_domain_ops());
-    assert_true(arch_pci_msi_domain(&pdev)->supported(&pdev));
+    assert_true(arch_pci_msi_domain(NULL) == gicv2m_msi_domain_ops());
+    assert_false(gicv2m_msi_domain_ops()->supported(NULL));
+    assert_eq(-EINVAL, pci_alloc_irq_vectors(NULL, 1u, 1u, PCI_IRQ_FLAG_MSI));
     g_v2m_enabled = false;
 
     /* Invalid platform or GICv3 or zero BSP target -> unsupported */

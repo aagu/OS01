@@ -20,7 +20,8 @@ int  gicv3_its_init(const struct boot_context *bootctx);
 int  gicv3_its_init_cpu(uint32_t cpu_id);
 bool gicv3_its_ready(void);
 
-/* PCI MSI/MSI-X domain backend ops (weakly referenced by gicv2m_msi.c). */
+/* PCI MSI/MSI-X domain backend ops (probed directly by the dispatcher in
+ * pci_msi.c; no weak references anywhere). */
 const struct pci_msi_domain_ops *gicv3_its_msi_domain_ops(void);
 
 #ifdef OS01_HOST_TEST

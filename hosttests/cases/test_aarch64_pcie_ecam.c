@@ -13,6 +13,7 @@
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/gic.h>
 #include <arch/pci_msi.h>
+#include <arch/aarch64/pci_msi.h>
 
 extern void gicv2m_msi_set_gic_dev_for_test(struct gic_dev *dev);
 extern void gicv2m_msi_reset_for_test(void);
@@ -879,7 +880,7 @@ static void case_gicv2m_msi_supported_and_clamping(void)
     dev.bus = 0;
     dev.slot = 1;
 
-    const struct pci_msi_domain_ops *ops = arch_pci_msi_domain(&dev);
+    const struct pci_msi_domain_ops *ops = gicv2m_msi_domain_ops();
     assert_not_null(ops);
 
     /* GICv3 must not use GICv2m backend */
@@ -919,7 +920,7 @@ static void case_gicv2m_msi_alloc_pow2_skip_static_and_rollback(void)
     memset(&dev, 0, sizeof(dev));
     dev.domain = 0;
 
-    const struct pci_msi_domain_ops *ops = arch_pci_msi_domain(&dev);
+    const struct pci_msi_domain_ops *ops = gicv2m_msi_domain_ops();
     assert_not_null(ops);
 
     /* Pre-register static SPI 80; allocator must skip it */
@@ -974,7 +975,7 @@ static void case_gicv2m_msi_bind_dispatch_unbind(void)
     memset(&dev, 0, sizeof(dev));
     dev.domain = 0;
 
-    const struct pci_msi_domain_ops *ops = arch_pci_msi_domain(&dev);
+    const struct pci_msi_domain_ops *ops = gicv2m_msi_domain_ops();
     assert_not_null(ops);
 
     struct pci_msi_vector vec;

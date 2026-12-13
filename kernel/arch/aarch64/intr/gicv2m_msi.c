@@ -1,5 +1,5 @@
 /* kernel/arch/aarch64/intr/gicv2m_msi.c — AArch64 QEMU virt GICv2m PCI MSI / MSI-X backend */
-#include <arch/pci_msi.h>
+#include <arch/aarch64/pci_msi.h>
 #include <bus/pci/pci.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/aarch64/gic.h>
@@ -339,26 +339,8 @@ static const struct pci_msi_domain_ops s_gicv2m_msi_domain_ops = {
     .unmap_msix_table = gicv2m_msi_unmap_table,
 };
 
-extern const struct pci_msi_domain_ops *gicv3_its_msi_domain_ops(void) __attribute__((weak));
-extern const struct pci_msi_domain_ops *bcm2712_mip_msi_domain_ops(void) __attribute__((weak));
-
-const struct pci_msi_domain_ops *arch_pci_msi_domain(const struct pci_device *pdev)
+const struct pci_msi_domain_ops *gicv2m_msi_domain_ops(void)
 {
-    if (gicv3_its_msi_domain_ops) {
-        const struct pci_msi_domain_ops *its = gicv3_its_msi_domain_ops();
-        if (its && its->supported && its->supported(pdev)) {
-            return its;
-        }
-    }
-    if (gicv2m_msi_supported(pdev)) {
-        return &s_gicv2m_msi_domain_ops;
-    }
-    if (bcm2712_mip_msi_domain_ops) {
-        const struct pci_msi_domain_ops *mip = bcm2712_mip_msi_domain_ops();
-        if (mip && mip->supported && mip->supported(pdev)) {
-            return mip;
-        }
-    }
     return &s_gicv2m_msi_domain_ops;
 }
 
