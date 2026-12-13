@@ -215,10 +215,10 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 
 一期（QEMU `virt` ECAM + `interrupt-map` INTx + `GICv2m` MSI-X + `pci_iomap_range()` + `ahci`，2026-11-27）、RPi5 `brcm,bcm2712-pcie` RC 间接配置访问与 Outbound ATU（`kernel/arch/aarch64/bus/rp1_pcie.c`，真机实测通过）、Dragon Q8B ACPI `MCFG` → ECAM（2026-12-05：UEFI 可选打包首个合法 `MCFG` + `shared/src/acpi_parse.c` 的 `parse_mcfg()` + `kernel/arch/aarch64/platform/dtb.c` 写 `s_pcie_topology` + UEFI PCI BDF 白名单，真机 `lspci` 验收通过）均已接入。**剩余**：
 
-| # | 剩余项 | 状态 |
-|---|--------|------|
-| ① | Type 1 PCIe 桥（`pcie-root-port`）下游设备 INTx swizzle 路由 | **仍开放**——`kernel/arch/aarch64/` 下无 root-port / Type-1 处理，架构中立核心只有通用 bus-range 校验（`kernel/bus/pci/core.c:365-376`） |
-| ② | 更多 PCIe 设备驱动跨架构接入与 `DMA` / `dma-ranges` 翻译 | **部分**——`xhci` 已跨架构，`virtio-pci` 未接（aarch64 用 `kernel/arch/aarch64/driver/virtio_mmio.c`，MMIO 非 PCI）；**已有首个真实 PCIe 跨架构驱动样本**——Dragon Q8B 的 TC956x/QPS615 网卡（2026-12-11，架构中立 XGMAC 核心 `kernel/driver/dwxgmac.c` + `kernel/driver/tc956x_net.c`，UEFI 侧采集 BAR 并预映射 BAR0/BAR4）；**跨架构 MSI / MSI-X 中断核心已就位**（2026-12-08，见 [`driver/driver.md`](driver/driver.md#跨架构-pci-msi--msi-x-中断核心2026-12-08)），后续驱动接入不再受中断机制阻挡；**`dma-ranges` 翻译仍缺失**（全树零命中，`dtb_parse_pcie.c` 只解析 `ranges` 与祖先平移） |
+| # | 项 | 状态 |
+|---|---|------|
+| ① | Type 1 PCIe 桥（`pcie-root-port`）下游设备 INTx swizzle 路由与祖先 BME | **软件闭环（2026-12-12）**——PCI 核心新增 `parent_bridge` / `dev.parent` 父子拓扑、`pci_swizzle_intx_pin()` 多级 swizzle、`pci_set_bus_master()` 祖先 BME 传播（保护高 16 位 RW1C Status）与架构中立 `arch_irq_register_gsi()` / `arch_irq_unregister_gsi()`；aarch64 `aarch64_pci_route_gsi()` 沿桥链 swizzle 至根总线查 `interrupt-map`。已通过宿主单测、双架构编译与 `qemutests/aarch64_pcie_test.py` `root-port` 套件自检（QEMU 实机镜像 E2E / 真机验证待测） |
+| ② | `DMA` / `dma-ranges` 翻译与跨架构 Modern `virtio-pci` / `virtio-net-pci` | **软件闭环（2026-12-12）**——`dtb_parse_pcie.c` 新增 `.bss` 静态 scratch `dma-ranges` 解析与祖先向上平移（fail-closed，`dtb_init` 栈帧 `<= 512 B`）；PCI 核心提供 `pci_dma_translate()` / `pci_dma_to_phys()`；新增架构中立 Modern VirtIO 1.0+ PCI 传输层（`kernel/driver/virtio_pci.c`）与跨架构 `virtio-net-pci` 驱动（`0x1af4:0x1041`，MSI-X → INTx → Poll 降级，aarch64 Stage-3 预映射 VirtIO/MSI-X MMIO64 BAR，x86_64 Legacy `virtio-net` 零回归）。RPi5 `dma-ranges` / Q8B 真机验证待硬件实测 |
 
 Q8B 已知接受项：本期不解析 ACPI `_CRS` 资源窗口，非零 BAR 翻译失败会记 `BARx translate failed` 告警并把设备置 `DEV_FAILED`（不阻断启动，`/dev/pci` 仍发布全部属性节点）。
 

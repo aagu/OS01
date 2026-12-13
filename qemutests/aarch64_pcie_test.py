@@ -15,6 +15,13 @@ no-ecam   : Replaces ``pci-host-ecam-generic`` with ``brcm,bcm2712-pcie`` in
             the diagnostic DTB, verifies graceful fallback without
             ``FATAL``/``PANIC``, reaches the shell, and verifies ``lspci``
             exits cleanly with status 1.
+root-port : Boots QEMU ``virt`` with a ``pcie-root-port`` bridge and a
+            downstream ``virtio-rng-pci`` device on bus 1, verifies INTx
+            swizzle routing (valid non-``none`` IRQ) and parent-child
+            hierarchy in ``/proc/devices``.
+virtio-net-pci : Boots QEMU ``virt`` with a ``pcie-root-port`` bridge and a
+            Modern ``virtio-net-pci`` (``disable-legacy=on``) downstream
+            device, verifies binding and ``lspci -v`` visibility.
 
 ``--self-test`` validates command construction, DTS transformation, and output
 checkers against synthetic transcripts without invoking QEMU.
@@ -58,7 +65,8 @@ _USB_DEVICE_LINE_RE = re.compile(
 
 def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
                  attach_pci_rng: bool, ahci_disk: str | None = None,
-                 usb_devices: bool = False, bochs_display: bool = False) -> list[str]:
+                 usb_devices: bool = False, bochs_display: bool = False,
+                 root_port: bool = False, virtio_net_pci: bool = False) -> list[str]:
     """Build the QEMU argv for one AArch64 PCIe acceptance boot."""
     command = [
         args.qemu,
@@ -74,7 +82,13 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
         "-no-reboot",
         "-no-shutdown",
     ]
-    if attach_pci_rng:
+    if root_port:
+        command += [
+            "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
+            "-object", "rng-random,filename=/dev/urandom,id=rng0",
+            "-device", "virtio-rng-pci,bus=rp0,rng=rng0",
+        ]
+    elif attach_pci_rng:
         command += [
             "-object", "rng-random,filename=/dev/urandom,id=rng0",
             "-device", "virtio-rng-pci,rng=rng0",
@@ -82,6 +96,12 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
     else:
         command += [
             "-device", "virtio-rng-device",
+        ]
+    if virtio_net_pci:
+        command += [
+            "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
+            "-netdev", "user,id=net0",
+            "-device", "virtio-net-pci,bus=rp0,netdev=net0,disable-legacy=on",
         ]
     if ahci_disk:
         command += [
@@ -367,6 +387,45 @@ def check_ahci_virt(text: str) -> list[str]:
     return failures
 
 
+def check_root_port(text: str) -> list[str]:
+    """Validate QEMU virt pcie-root-port + downstream virtio-rng-pci swizzle & hierarchy."""
+    text = text.replace("\r", "")
+    failures = _has_fatal_or_panic(text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+        failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
+    for tag in ("__RP_LSPCI_V_RC=0__", "__RP_PROC_DEVICES_RC=0__"):
+        if not _marker(text, tag):
+            failures.append(f"missing standalone marker {tag!r}")
+    lspci_idx = text.find("__RP_LSPCI_V_RC=")
+    lspci_part = text[:lspci_idx] if lspci_idx >= 0 else text
+    if "01:00.0" not in lspci_part:
+        failures.append("missing downstream device '01:00.0' in lspci -v output")
+    dev_idx = lspci_part.find("01:00.0")
+    if dev_idx >= 0:
+        dev_block = lspci_part[dev_idx:]
+        if not re.search(r"IRQ:\s+[1-9]\d*\b", dev_block):
+            failures.append("missing routed numeric 'IRQ: <num>' for downstream 01:00.0")
+    if "pci:0000:01:00.0" not in text:
+        failures.append("missing 'pci:0000:01:00.0' in /proc/devices output")
+    return failures
+
+
+def check_virtio_net_pci(text: str) -> list[str]:
+    """Validate QEMU virt pcie-root-port + Modern virtio-net-pci bind."""
+    text = text.replace("\r", "")
+    failures = _has_fatal_or_panic(text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+        failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
+    if not _marker(text, "__VNP_LSPCI_V_RC=0__"):
+        failures.append("missing standalone marker '__VNP_LSPCI_V_RC=0__'")
+    if "01:00.0" not in text:
+        failures.append("missing downstream '01:00.0' in lspci -v output")
+    if ("virtio-net-pci: bound" not in text
+            and "Kernel driver in use: virtio-net-pci" not in text):
+        failures.append("missing virtio-net-pci bind marker or 'Kernel driver in use: virtio-net-pci'")
+    return failures
+
+
 def _send_chunked(session, cmd: str) -> None:
     """Send a shell command in 8-byte chunks to avoid overflowing PL011 RX FIFO."""
     raw = cmd.encode("utf-8")
@@ -408,7 +467,9 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
             ahci_disk = str(ahci_path)
         command = qemu_command(args, diagnostic_dtb, attach_pci_rng, ahci_disk=ahci_disk,
                                usb_devices=(check_name == "usb-devfs"),
-                               bochs_display=(check_name == "bochs-virt"))
+                               bochs_display=(check_name == "bochs-virt"),
+                               root_port=(check_name == "root-port"),
+                               virtio_net_pci=(check_name == "virtio-net-pci"))
         (run_dir / "command.json").write_text(
             json.dumps(command, indent=2) + "\n", encoding="utf-8")
 
@@ -477,6 +538,21 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 session.send(raw[i:i + 8])
                 time.sleep(0.01)
             session.wait_for(lambda s: bool(re.search(r"(?m)^__BOCHS_DONE__$", s.replace("\r", ""))))
+        elif check_name == "root-port":
+            cmd = (
+                "lspci -v; echo __RP_LSPCI_V''_RC=$?__\n"
+                "cat /proc/devices; echo __RP_PROC_DEVICES''_RC=$?__\n"
+                "echo __RP''_DONE__\n"
+            )
+            _send_chunked(session, cmd)
+            session.wait_for(lambda s: bool(re.search(r"(?m)^__RP_DONE__$", s.replace("\r", ""))))
+        elif check_name == "virtio-net-pci":
+            cmd = (
+                "lspci -v; echo __VNP_LSPCI_V''_RC=$?__\n"
+                "echo __VNP''_DONE__\n"
+            )
+            _send_chunked(session, cmd)
+            session.wait_for(lambda s: bool(re.search(r"(?m)^__VNP_DONE__$", s.replace("\r", ""))))
         else:
             cmd = (
                 "lspci; echo __NOECAM''_RC=$?__\n"
@@ -659,10 +735,50 @@ def self_test() -> None:
     assert check_usb_devfs(
         good_usb_log.replace("lsusb; echo", "lsusb: cannot open /dev/usb\nlsusb; echo")) != []
 
+    cmd_rp = qemu_command(args, "/tmp/virt.dtb", False, root_port=True)
+    assert "pcie-root-port,id=rp0,slot=1,chassis=1" in cmd_rp
+    assert "virtio-rng-pci,bus=rp0,rng=rng0" in cmd_rp
+    assert "virtio-rng-device" not in cmd_rp
+
+    cmd_vnp = qemu_command(args, "/tmp/virt.dtb", False, virtio_net_pci=True)
+    assert "pcie-root-port,id=rp0,slot=1,chassis=1" in cmd_vnp
+    assert "virtio-net-pci,bus=rp0,netdev=net0,disable-legacy=on" in cmd_vnp
+
+    good_rp_log = "\n".join([
+        "subsys: init  device-boot ... ok",
+        "00:01.0 PCI bridge: Red Hat, Inc. QEMU PCIe Root port",
+        "01:00.0 Unclassified device: Red Hat, Inc. Virtio modern RNG device (rev 01)",
+        "\tIRQ: 37",
+        "__RP_LSPCI_V_RC=0__",
+        "dev id=3 name=pci:0000:01:00.0 bus=pci class=misc driver=none state=unbound",
+        "__RP_PROC_DEVICES_RC=0__",
+        "__RP_DONE__",
+    ])
+    assert check_root_port(good_rp_log) == []
+    assert check_root_port(good_rp_log.replace("IRQ: 37", "IRQ: none")) != []
+    assert check_root_port(good_rp_log.replace("01:00.0", "00:02.0")) != []
+    assert check_root_port(good_rp_log + "\nPANIC: boom") != []
+
+    good_vnp_log = "\n".join([
+        "subsys: init  device-boot ... ok",
+        "virtio-net-pci: bound 0000:01:00.0 mac=52:54:00:12:34:56",
+        "01:00.0 Ethernet controller: Red Hat, Inc. Virtio 1.0 network device (rev 01)",
+        "\tKernel driver in use: virtio-net-pci",
+        "__VNP_LSPCI_V_RC=0__",
+        "__VNP_DONE__",
+    ])
+    assert check_virtio_net_pci(good_vnp_log) == []
+    assert check_virtio_net_pci(
+        good_vnp_log.replace("virtio-net-pci: bound", "unbound")
+                    .replace("Kernel driver in use: virtio-net-pci", "Kernel driver in use: none")
+    ) != []
+    assert check_virtio_net_pci(good_vnp_log.replace("01:00.0", "00:02.0")) != []
+    assert check_virtio_net_pci(good_vnp_log + "\nFATAL: boom") != []
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="OS01 AArch64 PCIe acceptance suite")
-    parser.add_argument("--check", choices=("all", "ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam"), default="all")
+    parser.add_argument("--check", choices=("all", "ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam", "root-port", "virtio-net-pci"), default="all")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--firmware", default=None)
     parser.add_argument("--image", default=None)
@@ -688,13 +804,15 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: qemutests.harness.process is unavailable", file=sys.stderr)
         return 2
 
-    checks = ("ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam") if args.check == "all" else (args.check,)
+    checks = ("ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam", "root-port", "virtio-net-pci") if args.check == "all" else (args.check,)
     checkers = {
         "ecam-virt": check_ecam_virt,
         "ahci-virt": check_ahci_virt,
         "usb-devfs": check_usb_devfs,
         "bochs-virt": check_bochs_virt,
         "no-ecam": check_no_ecam,
+        "root-port": check_root_port,
+        "virtio-net-pci": check_virtio_net_pci,
     }
 
     failures: list[str] = []
