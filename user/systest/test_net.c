@@ -4,7 +4,7 @@
 
 // ── Local AF_UNIX socketpair helpers ────────────────────────
 
-#define MSG_DONTWAIT_FLAG 0x40  // Linux MSG_DONTWAIT value
+#define MSG_UNSUPPORTED_FLAG 0x1  // MSG_OOB (unsupported)
 
 static int net_write_all(int fd, const char *buf, size_t n)
 {
@@ -41,15 +41,22 @@ void unix_socketpair_exec_probe(int argc, char **argv)
 }
 
 // ── Network syscall boundary checks ─────────────────────────
-// socket() accepts only AF_INET: any other domain is rejected before the
-// network-ready check, so the answer does not depend on NIC presence.
+// socket() accepts AF_UNIX and AF_INET: any other domain is rejected before
+// the network-ready check, so the answer does not depend on NIC presence.
 void test_socket_domain(void)
 {
     errno = 0;
+    int bad_fd = socket(99, SOCK_STREAM, 0);
+    CHECKF(bad_fd == -1 && errno == EAFNOSUPPORT,
+           "socket(unknown domain) rejected with EAFNOSUPPORT",
+           "fd=%d errno=%d", "fd=%d errno=%d", bad_fd, errno);
+    if (bad_fd >= 0) close(bad_fd);
+
+    errno = 0;
     int unix_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    CHECKF(unix_fd == -1 && errno == EAFNOSUPPORT,
-           "socket(AF_UNIX) rejected with EAFNOSUPPORT",
-           "fd=%d errno=%d", "fd=%d errno=%d", unix_fd, errno);
+    CHECKF(unix_fd >= 0,
+           "socket(AF_UNIX, SOCK_STREAM) succeeds",
+           "fd=%d", "fd=%d errno=%d", unix_fd, errno);
     if (unix_fd >= 0) close(unix_fd);
 
     // This suite boots without a NIC, so a legal AF_INET request reports
@@ -195,9 +202,18 @@ void test_unix_socketpair_errors(void)
            "socketpair rejects SOCK_DGRAM", "errno=%d", "errno=%d", errno);
 
     errno = 0;
-    CHECKF(socketpair(AF_UNIX, SOCK_STREAM | 0x80000, 0, sv) == -1 &&
+    CHECKF(socketpair(AF_UNIX, SOCK_STREAM | 0x100000, 0, sv) == -1 &&
            errno == ESOCKTNOSUPPORT,
            "socketpair rejects unknown type flags", "errno=%d", "errno=%d", errno);
+
+    errno = 0;
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) == 0) {
+        PASS("socketpair accepts SOCK_CLOEXEC");
+        close(sv[0]);
+        close(sv[1]);
+    } else {
+        FAIL("socketpair accepts SOCK_CLOEXEC");
+    }
 
     errno = 0;
     CHECKF(socketpair(AF_UNIX, SOCK_STREAM, 1, sv) == -1 &&
@@ -245,13 +261,21 @@ void test_unix_socketpair_errors(void)
     // ── Message flags and addresses ────────────────────────
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) {
         errno = 0;
-        CHECKF(send(sv[0], "x", 1, MSG_DONTWAIT_FLAG) == -1 &&
+        CHECKF(send(sv[0], "x", 1, MSG_UNSUPPORTED_FLAG) == -1 &&
                errno == EOPNOTSUPP,
-               "send rejects message flags", "errno=%d", "errno=%d", errno);
+               "send rejects unsupported message flags", "errno=%d", "errno=%d", errno);
         errno = 0;
-        CHECKF(recv(sv[1], sv, 1, MSG_DONTWAIT_FLAG) == -1 &&
+        CHECKF(recv(sv[1], sv, 1, MSG_UNSUPPORTED_FLAG) == -1 &&
                errno == EOPNOTSUPP,
-               "recv rejects message flags", "errno=%d", "errno=%d", errno);
+               "recv rejects unsupported message flags", "errno=%d", "errno=%d", errno);
+
+        char mch = 0;
+        errno = 0;
+        CHECKF(recv(sv[1], &mch, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN,
+               "recv(MSG_DONTWAIT) returns EAGAIN on empty", "errno=%d", "errno=%d", errno);
+        CHECK3(send(sv[0], "m", 1, MSG_DONTWAIT) == 1 &&
+               recv(sv[1], &mch, 1, MSG_DONTWAIT) == 1 && mch == 'm',
+               "send/recv(MSG_DONTWAIT) transfers byte", "m");
 
         struct sockaddr_in dst;
         memset(&dst, 0, sizeof(dst));
@@ -439,6 +463,7 @@ void test_unix_socketpair_shutdown(void)
     CHECK3(write(h[1], "XYZ", 3) == 3 &&
            net_read_exact(h[0], buf, 3) == 0 && memcmp(buf, "XYZ", 3) == 0,
            "reverse stream survives SHUT_WR", "XYZ");
+    void (*old_sigpipe)(int) = signal(SIGPIPE, SIG_IGN);
     errno = 0;
     CHECKF(write(h[0], "x", 1) == -1 && errno == EPIPE,
            "write after SHUT_WR is EPIPE", "errno=%d", "errno=%d", errno);
@@ -451,6 +476,7 @@ void test_unix_socketpair_shutdown(void)
     errno = 0;
     CHECKF(write(h[0], "y", 1) == -1 && errno == EPIPE,
            "peer SHUT_RD makes writes EPIPE", "errno=%d", "errno=%d", errno);
+    signal(SIGPIPE, old_sigpipe);
     pfd = (struct pollfd){ .fd = h[0], .events = POLLOUT, .revents = 0 };
     CHECK3(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLERR) != 0,
            "peer SHUT_RD reports POLLERR", "POLLERR");
@@ -462,6 +488,44 @@ void test_unix_socketpair_shutdown(void)
            "SHUT_RDWR is idempotent", "repeated");
     close(h[0]);
     close(h[1]);
+
+    // ── SIGPIPE default termination vs MSG_NOSIGNAL ────────
+    {
+        pid_t pid = fork();
+        if (pid == 0) {
+            int sp1[2] = { -1, -1 };
+            signal(SIGPIPE, SIG_DFL);
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp1) != 0)
+                _exit(2);
+            close(sp1[1]);
+            (void)write(sp1[0], "z", 1);
+            _exit(0);
+        }
+        int st = 0;
+        if (pid > 0) waitpid(pid, &st, 0);
+        CHECKF(pid > 0 && WIFSIGNALED(st) && WTERMSIG(st) == SIGPIPE,
+               "write to closed peer delivers SIGPIPE",
+               "sig=%d", "st=0x%x", WTERMSIG(st), st);
+    }
+
+    {
+        pid_t pid = fork();
+        if (pid == 0) {
+            int sp2[2] = { -1, -1 };
+            signal(SIGPIPE, SIG_DFL);
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp2) != 0)
+                _exit(2);
+            close(sp2[1]);
+            errno = 0;
+            ssize_t r = send(sp2[0], "z", 1, MSG_NOSIGNAL);
+            _exit((r == -1 && errno == EPIPE) ? 0 : 1);
+        }
+        int st = 0;
+        if (pid > 0) waitpid(pid, &st, 0);
+        CHECKF(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+               "send(MSG_NOSIGNAL) returns EPIPE without SIGPIPE",
+               "rc=%d", "st=0x%x", WEXITSTATUS(st), st);
+    }
 
     // ── events=0 poll wakes on peer close ──────────────────
     int ev[2] = { -1, -1 };
