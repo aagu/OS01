@@ -9,8 +9,8 @@ int64_t waitpid(int64_t pid, int *status, int options)
     (void)pid; (void)status; (void)options;
     return -1;
 #else
-    int64_t ret = syscall4(SYS_waitpid, (uint64_t)pid, (uint64_t)status,
-                           (uint64_t)options, 0);
+    int64_t ret = syscall3(SYS_waitpid, (uint64_t)pid, (uint64_t)status,
+                           (uint64_t)options);
     if (ret < 0) {
         errno = (int)(-ret);
         return -1;
@@ -25,7 +25,7 @@ pid_t wait4(pid_t pid, int *status, int options, struct rusage *rusage)
     (void)pid; (void)status; (void)options; (void)rusage;
     return -1;
 #else
-    int64_t ret = syscall4(SYS_waitpid, (uint64_t)pid, (uint64_t)status,
+    int64_t ret = syscall4(SYS_wait4, (uint64_t)pid, (uint64_t)status,
                            (uint64_t)options, (uint64_t)rusage);
     if (ret < 0) {
         errno = (int)(-ret);

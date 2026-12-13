@@ -20,8 +20,8 @@ int64_t compat_sys_rt_sigaction(syscall_ctx_t *ctx)
 
 int64_t compat_sys_wait4(syscall_ctx_t *ctx)
 {
-    /* Linux wait4(pid, status, options, rusage) -> SYS_waitpid(pid, status, options) */
-    ctx->nr = SYS_waitpid;
+    /* Linux wait4(pid, status, options, rusage) -> SYS_wait4 */
+    ctx->nr = SYS_wait4;
     return syscall_dispatch(ctx);
 }
 

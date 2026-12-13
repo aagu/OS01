@@ -46,6 +46,7 @@ int64_t sys_proc_dispatch(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_exit(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_fork(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_waitpid(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
+int64_t sys_native_wait4(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_exec(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_kill(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_native_signal(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }

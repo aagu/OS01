@@ -112,6 +112,7 @@
 #define SYS_alarm         85   // alarm(seconds)
 #define SYS_setitimer     86   // setitimer(which, new_value, old_value)
 #define SYS_getitimer     87   // getitimer(which, curr_value)
+#define SYS_wait4         88   // wait4(pid, status, options, rusage)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

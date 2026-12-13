@@ -5,6 +5,11 @@
 
 ## 2026-12-13
 
+- fix(syscall,aarch64,selftest): **修复 `roadmap.md` Parked 项——`aarch64` `MODE=el0-selftest` 回归（`SYS_wait4` 拆分与 `waitpid`/`exec_retire` 调度竞态）**：
+  - **UAPI / ABI 恢复**：`b509a0fa` 为 `SYS_waitpid`（12）增加第 4 参数 `rusage`（`ctx->args[3]`），导致裸汇编调用方（`aarch64_user_exec.S`、`aarch64_user_waitpid.S` 等）未清零 `x3` 时触发 `-EFAULT`。现将 4 参数 `SYS_wait4` 独立为号 `88`（`kernel/include/uapi/syscall.h`、`libc/include/sys/syscall.h`、`kernel/syscall/dispatch.c`、`compat/proc.c`、`compat/table_x86_64.c`、`libc/unistd/waitpid.c`），`sys_native_waitpid()` 恢复严格 3 参数语义并忽略 `args[3]`；同步更新 `qemutests/syscall_boundary_audit.py`、`docs/syscall/syscall.md` 与 `hosttests/cases/test_{waitpid,compat_linux,syscall_dispatch,nofile_limits}.c`。
+  - **EL0 自测调度竞态修复**：`kernel/selftest/fixtures/aarch64_user_waitpid.S` 的 `.Lchild2` 改用 `SYS_clock_gettime(CLOCK_MONOTONIC)` + `WP_SVC_YIELD` 保持存活 50 ms，避免 SMP=2 下 CPU1 空转耗尽 128 次 yield 导致 `WNOHANG` 提前回收；`kernel/selftest/test_exec_retire.c` 的 aarch64 `test_exec_retire()` 改在 `kernel_thread_on_cpu(..., 0)` 线程执行（而非 `rq->idle`），避免被暂停在 CPU0 的用户任务饿死至 `bounded_pause` 超时。
+  - **验证**：`make PROFILE=aarch64-clang test-aarch64 MODE=el0-selftest` 转绿（`PASS: aarch64 el0-selftest total=29 passed=25 failed=4 skipped=0`，4 项必需用例全过）；`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static`（含 `syscall-boundary` 89/89）全绿。
+
 - refactor(thermal,time): **ABS-S9 闭环——净化 `arch/thermal.h` 中的 x86 MSR 泄漏并上提 `timekeeping_epoch_to_datetime()` 至中立时间层**：
   - **thermal 边界净化**：新增 `kernel/include/arch/x86_64/thermal.h` 声明 Intel DTS 专有函数 `thermal_decode_core()` 并从 `kernel/include/arch/thermal.h` 移除（更新 `arch/x86_64/cpu/{thermal,thermal_decode}.c`、`kernel/selftest/test_thermal_decode.c` 与 `hosttests/cases/test_thermal_decode.c` 引用）；`enum thermal_reason` 的 `NO_DTS`/`MSR`/`TARGET` 收敛为中立枚举名 `THERMAL_REASON_NO_SENSOR`/`THERMAL_REASON_REG_READ`/`THERMAL_REASON_CALIBRATION`，保持枚举值与 `procfs_fmt.c` 输出字符串兼容。
   - **时间换算上提**：`kernel/include/arch/aarch64/rtc.h` 的 `aarch64_rtc_epoch_to_datetime()` 上提为中立 `timekeeping_epoch_to_datetime()` 收入 `kernel/time/timekeeping.c` 与 `kernel/include/time/timekeeping.h`，与 `timekeeping_datetime_to_epoch()` 成对提供；更新 `arch/aarch64/platform/rtc.c` 与 `hosttests/cases/test_timekeeping.c`。

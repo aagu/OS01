@@ -99,6 +99,7 @@
 #define SYS_alarm         85   // alarm(seconds)
 #define SYS_setitimer     86   // setitimer(which, new_value, old_value)
 #define SYS_getitimer     87   // getitimer(which, curr_value)
+#define SYS_wait4         88   // wait4(pid, status, options, rusage)
 
 // Compile-time cross-check: libc SYS_* values must mirror kernel/include/uapi/syscall.h.
 // If the kernel side changes these numbers, update this assertion or libc will
@@ -115,6 +116,7 @@ _Static_assert(SYS_arch_prctl == 79, "SYS_arch_prctl drift vs kernel/include/uap
 _Static_assert(SYS_alarm     == 85, "SYS_alarm drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_setitimer == 86, "SYS_setitimer drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_getitimer == 87, "SYS_getitimer drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_wait4     == 88, "SYS_wait4 drift vs kernel/include/uapi/syscall.h");
 
 // ── Generic syscall helper ─────────────────────────────────
 // The declarations below are given C language linkage so a C++ consumer

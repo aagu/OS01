@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`dd70712a`（master，2026-12-13）　**日期**：2026-12-13
+> **基准**：`8cd79e6`（master，2026-12-13）　**日期**：2026-12-13
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 0 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（历轮治理任务 28 项已全部闭环；后续新硬件驱动如 NVMe 归入 P4） |
+| **P2** | 架构治理 / 扩展性 | 9 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前三轮 28 项已全部闭环；第四轮基于 `8cd79e6` 聚焦进程与调度系统新增 **9 项**：代码去重 `DUP-13..15`、抽象过浅 `ABS-S11..14`、抽象过深 `ABS-D7..8`） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1（真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -61,7 +61,36 @@
 
 ## P2 子系统与跨架构治理（代码去重与抽象校准）
 
-历轮治理任务已全部闭环（共 28 项：`DUP-1..12`、`ABS-S1..10`、`ABS-D1..6`），**当前待办 0 项**；闭环详情见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」。
+前三轮（`1de664c8` / `77c1948` / `9e6fd29`）识别的 28 项治理任务（`DUP-1..12`、`ABS-S1..10`、`ABS-D1..6`）已全部闭环，详情见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」。第四轮基于 `8cd79e6`（2026-12-13）**重点扫描进程管理与调度系统**（`kernel/sched/`、`kernel/arch/{x86_64,aarch64}/{sched,cpu,intr}/` 及相关架构门面头），新增 **9 项**可独立验收原子任务。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
+
+### 一、进程与调度冗余 / 重复代码收敛（DUP-13 ~ DUP-15）
+
+| 任务 | 冗余对象与现状证据 | 重构范围与目标 | 独立验收标准 | 依赖 |
+|---|---|---|---|---|
+| **DUP-13：双架构信号出队与默认动作分发状态机上提至中立 `kernel/sched/signal.c`** | `kernel/arch/x86_64/intr/trap.c:923-1035`（`arch_do_signal_delivery`）与 `kernel/arch/aarch64/cpu/user_task.c:1073-1125`（`aarch64_do_signal_delivery`）各自重复实现整套 POSIX 信号出队状态机（`pending & ~blocked` 过滤、`SIGKILL`/`SIGSTOP` 不可屏蔽、`SIG_IGN` 清除、`SIG_DFL` 默认忽略 / PID 1 免疫 / 致命退出、`sa_restorer == NULL` 终止），并出现语义漂移（x86_64 按 `1..NSIG-1` 顺序扫描、aarch64 优先 `SIGKILL` + `ctzll`；x86_64 另含 `regs == NULL` 清理分支） | 在 `kernel/sched/signal.c` 抽提中立信号出队与动作决策器（`signal_dequeue_action()`，覆盖默认动作、PID 1 免疫与 `NULL` 帧清理），架构层仅保留用户态 `sigframe` 构造、FP 保存/恢复与寄存器帧改写 | 双架构信号出队优先级、PID 1 免疫与 `SIG_DFL`/`SIG_IGN` 行为完全一致；双架构 `signal` hosttest 与 `systest` 信号用例全绿 | 可与 `ABS-S11` 同批 |
+| **DUP-14：收敛全局进程链表 PID 线性查找重复循环与 `exec` 信号重置漂移** | ① 8 个文件（`kernel/sched/{core.c,diag.c,signal.c,task_mm.c,wait.c}`、`kernel/syscall/{sys_native.c,sys_proc.c}`、`kernel/fs/{procfs.c,procfs_snap.c}`）存在 19 处手写 `init_task_union.task.list` 遍历，其中 9 处为重复的按 PID 查找循环（`core.c:245,884`、`signal.c:54`、`task_mm.c:10`、`sys_proc.c:49,104`、`procfs.c:34`、`procfs_snap.c:91`），且混用 `pos->next` 与 `task_list_next(pos)` ② `arch_exec_commit()` 在 `x86_64/sched/exec.c:792` 与 `aarch64/cpu/user_task.c:971` 各自重置 `tsk->sighand` 且语义分叉（x86 仅改 `sa_handler` 遗留旧 `sa_mask`/`sa_restorer`，aarch64 整表 `memset(0)`，两者均未按 POSIX `execve` 保留 `SIG_IGN`） | ① 在 `kernel/sched/core.c` 与 `sched/internal.h` 抽提统一的 `task_find_by_pid_locked(pid_t)` 与 `for_each_task_locked()`，收敛 9 处 PID 查找（同步归并 24 行的 `kernel/sched/task_mm.c`）② 将 `exec` 信号重置上提至 `kernel/sched/exec.c:sched_exec_commit_prepared()` 的 `task_list_lock` 临界区统一处理（保留 `SIG_IGN`，其余归位 `SIG_DFL` 并清空辅助字段） | 消除分散手写 PID 查找循环；`arch_exec_commit()` 不再直接操作 `tsk->sighand`；双架构 `exec`/`signal`/`procfs` 测试全绿 | 无 |
+| **DUP-15：统一双架构 FPU 保存区分配与 `idle` 停机主循环** | ① `kernel/arch/x86_64/sched/exec.c:52-61` 与 `kernel/arch/aarch64/cpu/task_arch.c:404-412` 各自实现相同逻辑的 16 字节对齐 `fpu_area_alloc()`（分配 `size + 16`、对齐清零，且 x86 用 `malloc`、aarch64 用 `kmalloc`）② `kernel/sched/core.c:848-857`（`idle_task_resume`）与 `kernel/arch/x86_64/cpu/sched_boot.c:29-37`（`arch_sched_boot_idle`）重复相同的 `arch_cpu_halt()` + `need_resched` + `schedule()` + `arch_local_irq_enable()` 循环 | 提供中立 `fpu_area_alloc()`（按 `ARCH_FPU_STATE_SIZE` 统一走 `kmalloc` 并调用 `arch_fpu_init_state(void *aligned)` 初始化架构控制字）；抽提中立 `sched_idle_loop()` 供 `idle_task_resume()` 与 `x86_64/cpu/sched_boot.c` 复用 | 全树仅一份 `fpu_area_alloc()` 与一份通用 `sched_idle_loop()`；双架构 FP/FPU、SMP idle 与 `systest` 全绿 | 无 |
+
+### 二、硬件架构中立抽象过浅治理（ABS-S11 ~ ABS-S14）
+
+| 任务 | 架构边界泄漏与现状证据 | 重构范围与目标 | 独立验收标准 | 依赖 |
+|---|---|---|---|---|
+| **ABS-S11：修复 `arch/thread.h` 在 aarch64 上将 `arch_signal_pending_fatal()` 静默桩死为 0 并上提至中立信号层** | `kernel/include/arch/thread.h:22-29` 保留历史 `#ifdef __aarch64__` 静态内联空桩，使 `arch_signal_pending_fatal()` 与 `arch_do_signal_delivery()` 在 aarch64 上恒返回 `0`；但中立层 `kernel/fs/file.c:740,1146,1295,1332`、`kernel/net/socket.c:174,176,204,239`、`kernel/net/sys_arch.c:460` 与 `kernel/tty/tty.c:305,327,329` 共 12 处调用它们检测阻塞 I/O 的 `-EINTR` 中断，导致 aarch64 阻塞管道/socket/TTY 无法被致命信号打断；该函数仅读取 `current->{signal,blocked,sighand,pid}`，完全架构中立（`kernel/sched/signal.c:36` 已有等价的 `signal_wait_should_abort()`） | 将致命信号检测收敛为中立 `signal_pending_fatal()`（位于 `kernel/sched/signal.c`）替换 12 处 `arch_signal_pending_fatal()` 调用；移除 `arch/thread.h` 的 `#ifdef __aarch64__` 空桩，并将 aarch64 信号投递入口对齐为统一的 `arch_do_signal_delivery()` 强契约 | 全树零 `arch_signal_pending_fatal` 空桩；双架构下阻塞管道/socket/TTY 读均可被致命信号按 `-EINTR` 唤醒，双架构 `systest` 全绿 | 可与 `DUP-13`、`ABS-D7` 协同 |
+| **ABS-S12：消除中立负载均衡器 `kernel/sched/balance.c` 对 `aarch64_vm_task_editing()` 的直接架构耦合** | `kernel/sched/balance.c:18-20,248` 在中立跨核迁移热路径直接前向声明并调用 `aarch64_vm_task_editing(t)`（受 `OS01_HAS_SCHED_USER_MIGRATION` 宏门控），破坏调度核心与架构 VM 层的边界，且阻碍 x86_64 复用用户态跨核迁移路径 | 在 `kernel/include/arch/sched.h` 新增中立谓词 `bool arch_task_migratable(const task_t *t)`（x86_64 返回 `true`，aarch64 返回 `!aarch64_vm_task_editing(t)`），清除 `balance.c` 中的 `aarch64_*` 符号引用 | `kernel/sched/balance.c` 零 `aarch64_*` 符号；双架构编译、负载均衡 hosttest 与 aarch64 migration E2E 全绿 | 无 |
+| **ABS-S13：将中立调度层 13 处 `#ifdef AARCH64_*` 自测钩子收口至 `sched_selftest_hooks.h`** | 第一轮 `ABS-S2` 已建立中立 `kernel/include/selftest/sched_selftest_hooks.h`，但后续 aarch64 SMP/迁移自测在 `kernel/sched/core.c:21,101,123,128,490,505,671,699,741`（9 处）、`kernel/sched/balance.c:12,249,262`（3 处）与 `kernel/sched/wait.c:181`（1 处，含内联 `extern` 声明）重新引入 13 处 `#ifdef AARCH64_*` 条件编译并直接 `#include <selftest/aarch64_user_runtime.h>` | 将上述观测与迁移否决点统一收口为 `sched_selftest_hooks.h` 中的架构中立内联钩子（如 `sched_hook_before_finish()`、`sched_hook_migration_veto()`、`sched_hook_wait_reaped()`），非自测构建编译为零开销空宏 | `grep -rn AARCH64_ kernel/sched/` 为 0 命中；aarch64 `ap-wake`、`user-runtime`（含 `migration`）与双架构 `hosttest`/QEMU 门禁全绿 | 无 |
+| **ABS-S14：拆分 1540 行巨石文件 `arch/aarch64/cpu/user_task.c`，对齐双架构 `arch/<arch>/sched/` 结构** | `x86_64` 已按职责拆分为 `arch/x86_64/sched/{fork.c,exec.c,exit.c}` 与 `intr/trap.c`，而 `kernel/arch/aarch64/cpu/user_task.c`（1540 行）混装了 EL0 运行时/MM/TLS 切换、`arch_exec_*`（170 行，`arch/aarch64/sched/exec.c` 仅剩 1 个 ELF 读取函数）、`arch_exit_*`、`arch_fork_*`、`aarch64_do_signal_delivery`/`sigreturn`（150 行）、EL0 同步异常路由与自测统计桩 | 将 `arch_fork_*` 拆至 `arch/aarch64/sched/fork.c`、`arch_exec_*` 归并至 `arch/aarch64/sched/exec.c`、`arch_exit_*` 拆至 `arch/aarch64/sched/exit.c`、信号帧与 `sigreturn` 拆至 `arch/aarch64/intr/signal.c`，令 `user_task.c` 聚焦 EL0 运行时与地址空间切换 | `user_task.c` 缩减为纯 EL0 运行时/切换职责（< 600 行），双架构 `arch/<arch>/sched/{fork,exec,exit}.c` 对称；aarch64 全部 EL0/fork/exec/signal/systest 门禁全绿 | 建议在 `DUP-13` / `ABS-S11` 后或协同执行 |
+
+### 三、硬件架构中立抽象过深治理（ABS-D7 ~ ABS-D8）
+
+| 任务 | 过深抽象表现与现状证据 | 简化范围与目标 | 独立验收标准 | 依赖 |
+|---|---|---|---|---|
+| **ABS-D7：下沉 `include/arch/thread.h` 中仅 x86_64 使用的三项 TSS 启动钩子并移除伪中立门面** | `kernel/include/arch/thread.h:25-27,35-43` 将 `arch_task_init_early()`、`arch_task_boot_state()`、`arch_task_init_platform()` 包装为跨架构门面并为 aarch64 提供静态内联空桩，但全树审计显示中立层与 aarch64 零调用——三者仅在 `kernel/arch/x86_64/{platform/boot.c:108,smp/boot.c:136,cpu/sched_boot.c:26}` 内部调用（本质为 x86 TSS 专属初始化） | 将三项函数下沉为 `x86_task_init_early()` / `x86_task_boot_state()` / `x86_task_init_platform()` 并迁至 `kernel/include/arch/x86_64/task_arch.h`；配合 `ABS-S11` 移除冗余的 `kernel/include/arch/thread.h` 门面头 | `kernel/include/arch/thread.h` 已移除（不再包含 x86 TSS 钩子与 `#ifdef __aarch64__` 空桩）；双架构编译与宿主/QEMU 回归全绿 | 依赖 `ABS-S11` |
+| **ABS-D8：消除 `core.c` 弱符号 `arch_context_run_deferred_work()` 并收敛微型进程生命周期头文件** | ① `kernel/sched/core.c:864` 为 `arch_context_run_deferred_work()` 保留 `__attribute__((weak))` 空默认，但双架构均已提供强实现（`x86_64/intr/context_return.c:8` 与 `aarch64/intr/trap.c:63`），且逻辑仅差 `cpu_id() == 0` 门控 ② `kernel/include/sched/` 与 `kernel/include/arch/` 存在多份 10–20 行单函数碎片头（`sched/fork.h` 10 行、`sched/boot_stdio.h` 14 行、`sched/exec.h` 15 行、`arch/exec.h` 17 行、`arch/exit.h` 17 行、`sched/diag.h` 20 行） | ① 去除 `arch_context_run_deferred_work()` 弱默认，收敛为强链接契约（或在 `context_run_return_work()` 内经 `arch_sched_run_softirq()` 谓词直接调 `do_softirq()`）② 将 `sched/{fork,exec}.h` 收拢至 `sched/process.h`，`arch/{fork,exec,exit}.h` 收拢至 `arch/process.h`，减少微型碎片头 | `kernel/sched/core.c` 零 `weak` 符号；进程生命周期头文件收敛清晰，双架构构建与 `hosttest`/QEMU 门禁全绿 | 无 |
+
+**推荐推进批次**（全部可按单任务开独立 PR 验收）：
+1. **缺陷修复与高收益快赢（消除 aarch64 `-EINTR` 静默缺陷与伪中立空桩）**：`ABS-S11` → `ABS-D7` → `DUP-13`
+2. **中立调度核心净化（去 `aarch64_*` 泄漏与弱符号）**：`ABS-S12` → `ABS-S13` → `ABS-D8`
+3. **进程生命周期与运行时收敛（去重与结构对称）**：`DUP-14` → `DUP-15` → `ABS-S14`
 
 ## P3 GUI
 
@@ -152,10 +181,6 @@
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
-
-- **aarch64 审计门与 EL0 自测的既有失败（2026-12-05 网络任务 2 验收时复核，2026-12-13 复跑 EL0 自测，均未修、未声称已修）**：
-  - ~~`make PROFILE=aarch64-clang test-aarch64-audit` 失败于 `intr-dispatch-audit` 的 3 条错误~~（**已随 ABS-D2 修复并在完整 `aarch64-clang` `kernel.elf` 实测 `PASS: intr-dispatch-audit`，2026-12-10**）：aarch64 **产品**镜像里 `do_futex_wait` / `do_futex_wake` 为强定义（`SYS_futex` 应留在 x86-only 块）、`arch_context_run_deferred_work` 非弱定义。**与本轮网络改动无因果关系**：任务 1 前的基线产品内核（= 改动前 master）与合并后的 master 各自复跑，得到的 3 条错误完全相同。该失败使目标在 intr-dispatch 之后中止、后续套件不执行；同目标里的 `stack-frame-audit` 单独跑为 `PASS (limit=512B, audited 2123 functions, 2 baseline exceptions tracked, 0 new violations)`。
-  - `make PROFILE=aarch64-clang test-aarch64 MODE=el0-selftest` **2026-12-13 复跑（master `dd70712a`）实测 `total=29 passed=22 failed=7 skipped=0`**，较 2026-12-05 记录的 `passed=24 failed=5` **回归且门禁转红**：新增失败 `aarch64_user_waitpid`（`rc_1`，串口 `[waitpid-test] resource mismatch: s_rel=4 t_rel=4 created=8 obs_rc=0 exits=4 reaps=4`——期望 7 个子进程全部回收，实测 300 jiffies 截止前只完成 4 个）、`aarch64_user_exec`（`rc_1`，`[user-exec-test] missing expected exit status (reaps=2)`）、`exec_retire`（`rc_-1`，`[exec_retire] a64 pre-exec tuple mismatch`）；同时 `aarch64_user_fork_cow` 已转 PASS（pt-tree residency 重构后）。**门禁影响**：该 MODE 要求 `aarch64_user_exec` / `aarch64_user_vm` / `aarch64_user_waitpid` / `exec_retire` 四项全 PASS，现 **3 项失败**（2026-12-05 时四项均 PASS）；CI 未纳入该 MODE（`.github/workflows/ci.yml` 无 `MODE=el0-selftest`）故未触发红灯。**未定位**：`user_waitpid` 呈「7 个子进程只回收 4 个」的超时特征，`user_exec` / `exec_retire` 呈退出状态 / 元组不匹配，与 2026-12-12 的 `wait4` / `rusage` 改动是否相关**尚未取证**。既有记录见 [changelog](changelog.md#2026-12-05)。
 
 
 ## 近期闭环索引（2026-12-10 ~ 2026-12-13）

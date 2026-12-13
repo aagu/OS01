@@ -1786,15 +1786,38 @@ out:
     return rc;
 }
 
+static volatile bool g_er_a64_done;
+static volatile int g_er_a64_rc;
+
+static uint64_t er_a64_worker(uint64_t arg)
+{
+    (void)arg;
+    int rc = 0;
+    if (run_a64_catalog_retire_test() != 0)
+        rc = -1;
+    else if (run_a64_vm_edit_active_test() != 0)
+        rc = -1;
+    else if (num_cpus >= 2U && run_a64_exit_retire_test() != 0)
+        rc = -1;
+    g_er_a64_rc = rc;
+    __atomic_store_n(&g_er_a64_done, true, __ATOMIC_RELEASE);
+    return (uint64_t)rc;
+}
+
 int test_exec_retire(void)
 {
-    if (run_a64_catalog_retire_test() != 0)
-        return -1;
-    if (run_a64_vm_edit_active_test() != 0)
-        return -1;
-    if (num_cpus >= 2U && run_a64_exit_retire_test() != 0)
-        return -1;
-    return 0;
+    /* Run on a real PF_KTHREAD rather than rq->idle so kthread_yield()
+     * in paused user tasks schedules the observer promptly. */
+    __atomic_store_n(&g_er_a64_done, false, __ATOMIC_RELEASE);
+    g_er_a64_rc = -1;
+    kernel_thread_on_cpu(er_a64_worker, 0, 0);
+
+    uint64_t deadline = jiffies + 8000;
+    while (!__atomic_load_n(&g_er_a64_done, __ATOMIC_ACQUIRE) &&
+           jiffies < deadline)
+        kthread_yield();
+
+    return __atomic_load_n(&g_er_a64_done, __ATOMIC_ACQUIRE) ? g_er_a64_rc : -1;
 }
 
 #else

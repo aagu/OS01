@@ -94,13 +94,9 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx)
     return 0;
 }
 
-int64_t sys_native_waitpid(syscall_ctx_t *ctx)
+static int64_t do_native_wait(int64_t pid, uint64_t status_addr,
+                              int options, uint64_t rusage_addr)
 {
-    int64_t pid = (int64_t)(int)ctx->args[0];
-    uint64_t status_addr = ctx->args[1];
-    int options = (int)ctx->args[2];
-    uint64_t rusage_addr = ctx->args[3]; /* wait4(); 0 from plain waitpid */
-
     if (status_addr) {
         int rc = syscall_prepare_user_write(status_addr, sizeof(int));
         if (rc < 0)
@@ -113,6 +109,19 @@ int64_t sys_native_waitpid(syscall_ctx_t *ctx)
     }
     return do_wait4(pid, (int *)(uintptr_t)status_addr, options,
                     (struct rusage *)(uintptr_t)rusage_addr);
+}
+
+int64_t sys_native_waitpid(syscall_ctx_t *ctx)
+{
+    /* 3-arg ABI: callers only set args[0..2]; args[3] is uninitialized. */
+    return do_native_wait((int64_t)(int)ctx->args[0], ctx->args[1],
+                          (int)ctx->args[2], 0);
+}
+
+int64_t sys_native_wait4(syscall_ctx_t *ctx)
+{
+    return do_native_wait((int64_t)(int)ctx->args[0], ctx->args[1],
+                          (int)ctx->args[2], ctx->args[3]);
 }
 
 static void free_deep_argv(char **kargv, char **kenvp)

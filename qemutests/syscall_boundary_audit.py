@@ -53,7 +53,7 @@ SHARED_HANDLER_DIR = "kernel/syscall"
 ARCH_HANDLER_DIR = "kernel/arch/x86_64/syscall"
 UAPI_HEADER = "uapi/syscall.h"
 
-EXPECTED_SYSCALLS = 88
+EXPECTED_SYSCALLS = 89
 # SYS_getpeername used to be the one defined-but-unimplemented slot.  The Dropbear
 # SSH server landed a real do_getpeername() behind it, so every slot in the table
 # must now dispatch; the number itself stays pinned so the UAPI cannot drift.
@@ -246,7 +246,7 @@ def split_target(target: str) -> Tuple[str, int]:
 def probe_uapi_syscall_numbers(
     repo_root: Path, tmpdir: Path
 ) -> Tuple[Dict[str, int], List[str]]:
-    """COMPILE-TIME probe: the UAPI must define exactly SYS_0..SYS_87."""
+    """COMPILE-TIME probe: the UAPI must define exactly SYS_0..SYS_88."""
     errors: List[str] = []
     numbers: Dict[str, int] = {}
 
@@ -271,7 +271,7 @@ def probe_uapi_syscall_numbers(
     values = sorted(numbers.values())
     if values != list(range(EXPECTED_SYSCALLS)):
         errors.append(
-            "kernel UAPI syscall definitions are not the complete 0..87 range "
+            f"kernel UAPI syscall definitions are not the complete 0..{EXPECTED_SYSCALLS - 1} range "
             f"(found {len(numbers)} definitions)"
         )
         return numbers, errors
@@ -604,8 +604,8 @@ def run_audit(repo_root: Path) -> int:
 
     print(
         "syscall boundary audit: PASS (entry delegates to the shared dispatch table, "
-        "generic handlers stay arch-neutral, docs/UAPI 0..87 aligned, "
-        "88 handlers, no null slot)"
+        "generic handlers stay arch-neutral, docs/UAPI 0..88 aligned, "
+        "89 handlers, no null slot)"
     )
     return 0
 

@@ -45,6 +45,7 @@ int64_t sys_resource_dispatch(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; r
 int64_t sys_native_exit(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_fork(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_waitpid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_wait4(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_exec(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_kill(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_signal(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return 12345; }
@@ -239,8 +240,8 @@ int main(void)
         .args = { 100, 0x2000, 1, 0x3000 }, // pid=100, status, WNOHANG, rusage
     };
     last_dispatched_ctx = NULL;
-    if (compat_linux_dispatch(&ctx) != 12345 || ctx.nr != SYS_waitpid) {
-        printf("FAIL: wait4 must remap to SYS_waitpid\n");
+    if (compat_linux_dispatch(&ctx) != 12345 || ctx.nr != SYS_wait4) {
+        printf("FAIL: wait4 must remap to SYS_wait4\n");
         return 1;
     }
 

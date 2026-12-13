@@ -129,12 +129,28 @@ _start:
     b       .Lstage3
 
 .Lchild2:
-    /* Keep child2 alive across parent's fork(child3) + WNOHANG probe. */
-    mov     x9, #128
+    /* Keep child2 alive for ~50 ms across parent's fork(child3) + WNOHANG probe. */
+    sub     sp, sp, #32
+    mov     x0, #1                  /* CLOCK_MONOTONIC */
+    mov     x1, sp
+    WP_SYSCALL SYS_clock_gettime
+    ldp     x10, x11, [sp]
+    WP_LDR64 x12, 1000000000
+    mul     x10, x10, x12
+    add     x10, x10, x11
+    WP_LDR64 x13, 50000000
+    add     x13, x10, x13           /* x13 = start_ns + 50 ms */
 .Lchild2_yield:
     svc     #WP_SVC_YIELD
-    subs    x9, x9, #1
-    b.gt    .Lchild2_yield
+    mov     x0, #1
+    add     x1, sp, #16
+    WP_SYSCALL SYS_clock_gettime
+    ldp     x10, x11, [sp, #16]
+    mul     x10, x10, x12
+    add     x10, x10, x11
+    cmp     x10, x13
+    b.lt    .Lchild2_yield
+    add     sp, sp, #32
     WP_EXIT 0x11
 
 .Lchild3:

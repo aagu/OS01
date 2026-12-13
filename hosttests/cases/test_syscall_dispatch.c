@@ -59,6 +59,12 @@ int64_t sys_native_waitpid(syscall_ctx_t *ctx)
     return NATIVE_WAITPID_MARK;
 }
 
+int64_t sys_native_wait4(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_WAITPID_MARK;
+}
+
 int64_t sys_native_exec(syscall_ctx_t *ctx)
 {
     received = ctx;

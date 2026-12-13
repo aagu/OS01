@@ -22,6 +22,7 @@ int64_t arch_syscall_user_vm(uint64_t nr, const uint64_t args[6]);
 
 int64_t arch_syscall_sigreturn(void *arch_frame);
 int64_t sys_native_waitpid(syscall_ctx_t *ctx);
+int64_t sys_native_wait4(syscall_ctx_t *ctx);
 int64_t sys_native_exec(syscall_ctx_t *ctx);
 int64_t sys_native_kill(syscall_ctx_t *ctx);
 int64_t sys_native_signal(syscall_ctx_t *ctx);

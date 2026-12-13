@@ -94,6 +94,7 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 85 | `SYS_alarm` | rdi=seconds | Schedule `SIGALRM` after `seconds` (0 cancels); returns remaining whole seconds (rounded from `ITIMER_REAL`), never fails |
 | 86 | `SYS_setitimer` | rdi=which, rsi=new_value, rdx=old_value | Arm or disarm `ITIMER_REAL` (0), `ITIMER_VIRTUAL` (1), or `ITIMER_PROF` (2); optionally writes previous `struct itimerval` to `old_value`; bad `which` or invalid `timeval` returns `-EINVAL`, bad user pointer returns `-EFAULT` |
 | 87 | `SYS_getitimer` | rdi=which, rsi=curr_value | Read remaining time and interval of `which` into `curr_value`; bad `which` returns `-EINVAL`, bad user pointer returns `-EFAULT` |
+| 88 | `SYS_wait4` | rdi=pid, rsi=status, rdx=options, r10=rusage | Wait for child process and optionally copy `struct rusage` (`ru_utime`/`ru_stime`); `SYS_waitpid` (12) remains a 3-arg ABI without `rusage` |
 
 ## Definitions
 
@@ -128,7 +129,7 @@ Higher-level libc functions (`read()`, `exec()`, etc.) call these wrappers.
 
 The adapter writes the handler result to `rax` unless `sigreturn` successfully restored a saved frame and set `suppress_writeback`. After the syscall, it delivers pending signals only when the saved frame has user CPL=3. Return goes through `ret_from_exception` → `RESTORE_ALL` → `iretq`.
 
-Out-of-range numbers return `-EINVAL`; every number the UAPI defines now has a handler. The UAPI table covers 0..87; all 88 numbers have handlers. Changing the Linux ABI translation table, its signed 8-bit representation, or unknown-number conventions is deferred to ARCH-2.
+Out-of-range numbers return `-EINVAL`; every number the UAPI defines now has a handler. The UAPI table covers 0..88; all 89 numbers have handlers. Changing the Linux ABI translation table, its signed 8-bit representation, or unknown-number conventions is deferred to ARCH-2.
 
 ## 跨架构共享 syscall 表（2026-11-12）
 
@@ -184,8 +185,8 @@ static const syscall_entry_t syscall_table[SYS_setrlimit + 1] = {
     `readv` / `writev` / `openat` / `dup3` / `pipe2`
   - **合计 71 项**（2026-11-28 复核）。net 组 13 项与 `arch_prctl` 1 项仍隐藏
     （`kernel/syscall/dispatch.c:132-153`）。
-- **x86_64 全表 88 项**（`kernel/include/uapi/syscall.h` 定义 `SYS_*` 0..87 无空洞），
-  全部表项都有 handler，**实际可达 88 项**；
+- **x86_64 全表 89 项**（`kernel/include/uapi/syscall.h` 定义 `SYS_*` 0..88 无空洞），
+  全部表项都有 handler，**实际可达 89 项**；
   与 aarch64 的缺口恒为 **14 项** = 网络 13 + `arch_prctl` 1。
 - **arch-neutral 的 native handler**：`exit` / `getpid` / `getppid` / `clock_gettime`
   抽到 `kernel/syscall/sys_native.c`，它们不访问寄存器帧（参数由 `syscall_ctx_t` 携带），

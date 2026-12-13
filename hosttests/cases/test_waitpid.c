@@ -226,6 +226,7 @@ int64_t sched_exec(void *arch_frame, const char *path,
 }
 
 extern int64_t sys_native_waitpid(syscall_ctx_t *ctx);
+extern int64_t sys_native_wait4(syscall_ctx_t *ctx);
 extern int64_t sys_native_exec(syscall_ctx_t *ctx);
 extern int64_t sys_native_kill(syscall_ctx_t *ctx);
 extern int64_t sys_native_signal(syscall_ctx_t *ctx);
@@ -585,11 +586,11 @@ static void test_wait4_fills_rusage_from_child_ticks(void)
     struct rusage ru;
     memset(&ru, 0xaa, sizeof(ru));
     syscall_ctx_t ctx = {
-        .nr = SYS_waitpid,
+        .nr = SYS_wait4,
         .args = { 120, (uint64_t)(uintptr_t)&status, 0,
                   (uint64_t)(uintptr_t)&ru }
     };
-    assert_eq(120, sys_native_waitpid(&ctx));
+    assert_eq(120, sys_native_wait4(&ctx));
     assert_eq(0x22 << 8, status);
     assert_eq(2, g_prepare_calls);
     assert_eq(2, g_copy_to_user_calls);
@@ -613,10 +614,23 @@ static void test_wait4_null_rusage_skips_copy(void)
 
     int status = 0;
     syscall_ctx_t ctx = {
-        .nr = SYS_waitpid,
+        .nr = SYS_wait4,
         .args = { 121, (uint64_t)(uintptr_t)&status, 0 }
     };
-    assert_eq(121, sys_native_waitpid(&ctx));
+    assert_eq(121, sys_native_wait4(&ctx));
+    assert_eq(1, g_prepare_calls);
+    assert_eq(1, g_copy_to_user_calls);
+
+    /* 3-arg SYS_waitpid must ignore uninitialized garbage in args[3]. */
+    reset_env();
+    task_t c2;
+    init_child(&c2, 123, 0, TASK_ZOMBIE, 0);
+    g_prepare_fail_call = 2; /* would fail if args[3] were checked */
+    syscall_ctx_t ctx3 = {
+        .nr = SYS_waitpid,
+        .args = { 123, (uint64_t)(uintptr_t)&status, 0, 0xdeadbeefULL }
+    };
+    assert_eq(123, sys_native_waitpid(&ctx3));
     assert_eq(1, g_prepare_calls);
     assert_eq(1, g_copy_to_user_calls);
 }
@@ -633,11 +647,11 @@ static void test_wait4_bad_rusage_pointer_preserves_zombie(void)
     struct rusage ru;
     g_prepare_fail_call = 2; /* status ok, rusage prepare fails */
     syscall_ctx_t ctx = {
-        .nr = SYS_waitpid,
+        .nr = SYS_wait4,
         .args = { 122, (uint64_t)(uintptr_t)&status, 0,
                   (uint64_t)(uintptr_t)&ru }
     };
-    assert_eq(-EFAULT, sys_native_waitpid(&ctx));
+    assert_eq(-EFAULT, sys_native_wait4(&ctx));
     assert_eq(2, g_prepare_calls);
     assert_eq(0, g_copy_to_user_calls);
     assert_eq(0, g_free_calls);
@@ -645,7 +659,7 @@ static void test_wait4_bad_rusage_pointer_preserves_zombie(void)
 
     /* Retrying with a valid rusage pointer still reaps the preserved zombie. */
     g_prepare_fail_call = 0;
-    assert_eq(122, sys_native_waitpid(&ctx));
+    assert_eq(122, sys_native_wait4(&ctx));
     assert_eq(0x44 << 8, status);
     assert_eq(1, g_free_calls);
     assert_true(g_freed_tasks[0] == &c1);
