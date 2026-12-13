@@ -11,6 +11,7 @@ struct aarch64_rp1_irq_platform;
 
 #define AARCH64_PCIE_MAX_ROOTS    4U
 #define AARCH64_PCIE_MAX_RANGES   8U
+#define AARCH64_PCIE_MAX_DMA_RANGES 8U
 #define AARCH64_PCIE_MAX_INTMAP   32U
 #define AARCH64_GIC_MAX_ITS       4U
 #define AARCH64_PCIE_MAX_MSI_MAPS 8U
@@ -25,6 +26,12 @@ struct aarch64_pcie_range {
     uint8_t space;        /* PCI_SPACE_IO / PCI_SPACE_MMIO32 / PCI_SPACE_MMIO64 */
     bool prefetchable;
     bool mapped;          /* true iff Stage-3 pre-mapped this window as Device-nGnRnE */
+    uint64_t pci_base;
+    uint64_t cpu_base;
+    uint64_t size;
+};
+
+struct aarch64_pcie_dma_range {
     uint64_t pci_base;
     uint64_t cpu_base;
     uint64_t size;
@@ -79,6 +86,9 @@ struct aarch64_pcie_root_desc {
     uint8_t int_map_count;
     uint32_t int_map_mask[4];
     struct aarch64_pcie_intmap_entry int_map[AARCH64_PCIE_MAX_INTMAP];
+    bool has_dma_ranges;
+    uint8_t dma_range_count;
+    struct aarch64_pcie_dma_range dma_ranges[AARCH64_PCIE_MAX_DMA_RANGES];
 };
 
 struct aarch64_pcie_topology {

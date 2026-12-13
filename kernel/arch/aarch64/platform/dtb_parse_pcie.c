@@ -29,6 +29,7 @@ struct pcie_fdt_node {
     struct pcie_prop bus_range;
     struct pcie_prop pci_domain;
     struct pcie_prop ranges;
+    struct pcie_prop dma_ranges;
     struct pcie_prop interrupt_map;
     struct pcie_prop interrupt_map_mask;
     struct pcie_prop phandle;
@@ -49,10 +50,16 @@ struct pcie_fdt_view {
 struct pcie_bus_frame {
     uint32_t ranges_off;
     uint32_t ranges_len;
+    uint32_t dma_ranges_off;
+    uint32_t dma_ranges_len;
     uint32_t address_cells;
     uint32_t size_cells;
     bool has_ranges;
+    bool has_dma_ranges;
 };
+
+static struct pcie_bus_frame s_pcie_parse_stack[AARCH64_PCIE_FDT_MAX_DEPTH];
+static struct pcie_fdt_node s_pcie_parse_node;
 
 static uint32_t pcie_be32(const uint8_t *p)
 {
@@ -141,6 +148,95 @@ static bool pcie_to_cpu_pa(const uint8_t *b, const struct pcie_bus_frame *stack,
     return true;
 }
 
+static __attribute__((noinline)) bool pcie_dma_to_cpu_pa(
+    const uint8_t *b, const struct pcie_bus_frame *stack,
+    uint32_t depth, uint64_t size, uint64_t *addr)
+{
+    for (uint32_t d = depth - 1U; d > 1U; --d) {
+        const struct pcie_bus_frame *bus = &stack[d - 1U];
+        if (!bus->has_dma_ranges || bus->dma_ranges_len == 0U) {
+            continue;
+        }
+        struct aarch64_fdt_bus fbus = {
+            .ranges = b + bus->dma_ranges_off,
+            .ranges_len = bus->dma_ranges_len,
+            .child_cells = bus->address_cells,
+            .parent_cells = stack[d - 2U].address_cells,
+            .size_cells = bus->size_cells,
+            .has_ranges = true,
+        };
+        if (!aarch64_fdt_translate_reg_step(&fbus, size, addr)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static __attribute__((noinline)) bool pcie_decode_dma_ranges(
+    const uint8_t *b, const struct pcie_fdt_node *n,
+    uint32_t depth, const struct pcie_bus_frame *stack,
+    uint32_t pac, struct aarch64_pcie_root_desc *desc)
+{
+    if (n->dma_ranges.off == 0U || n->dma_ranges.len == 0U) {
+        desc->has_dma_ranges = false;
+        desc->dma_range_count = 0U;
+        return true;
+    }
+    if (!n->has_address_cells || n->address_cells != 3U ||
+        !n->has_size_cells || n->size_cells != 2U) {
+        log_warn("pcie-dtb: dma-ranges requires #address-cells=<3> #size-cells=<2>\n");
+        return false;
+    }
+    uint32_t tuple_bytes = (3U + pac + 2U) * 4U;
+    if ((n->dma_ranges.len % tuple_bytes) != 0U) {
+        log_warn("pcie-dtb: unaligned dma-ranges property len=%u\n",
+                 (unsigned int)n->dma_ranges.len);
+        return false;
+    }
+
+    for (uint32_t off = 0U; off < n->dma_ranges.len; off += tuple_bytes) {
+        const uint8_t *e = b + n->dma_ranges.off + off;
+        uint32_t phys_hi = pcie_be32(e);
+        uint32_t space_code = (phys_hi >> 24) & 0x03U;
+        if (space_code != 2U && space_code != 3U) {
+            continue; /* Only MEM32 (2) and MEM64 (3) are valid DMA spaces */
+        }
+        uint64_t pci_base = aarch64_fdt_decode_cells(e + 4U, 2U);
+        uint64_t cpu_base = aarch64_fdt_decode_cells(e + 12U, pac);
+        uint64_t rsize = aarch64_fdt_decode_cells(e + 12U + pac * 4U, 2U);
+
+        if (rsize == 0ULL) {
+            continue;
+        }
+        if (pci_base > UINT64_MAX - rsize || cpu_base > UINT64_MAX - rsize) {
+            log_warn("pcie-dtb: dma-ranges entry overflow\n");
+            return false;
+        }
+        if (!pcie_dma_to_cpu_pa(b, stack, depth, rsize, &cpu_base) ||
+            cpu_base > UINT64_MAX - rsize) {
+            log_warn("pcie-dtb: dma-ranges ancestor translation failed\n");
+            return false;
+        }
+        if (desc->dma_range_count >= AARCH64_PCIE_MAX_DMA_RANGES) {
+            log_warn("pcie-dtb: dma-ranges exceed max=%u\n",
+                     (unsigned int)AARCH64_PCIE_MAX_DMA_RANGES);
+            return false;
+        }
+        struct aarch64_pcie_dma_range *dst =
+            &desc->dma_ranges[desc->dma_range_count++];
+        dst->pci_base = pci_base;
+        dst->cpu_base = cpu_base;
+        dst->size = rsize;
+    }
+
+    if (desc->dma_range_count == 0U) {
+        log_warn("pcie-dtb: non-empty dma-ranges yielded 0 valid windows\n");
+        return false;
+    }
+    desc->has_dma_ranges = true;
+    return true;
+}
+
 static bool pcie_domain_bus_conflicts(const struct aarch64_pcie_topology *out,
                                       uint16_t domain, uint8_t bus_start, uint8_t bus_end)
 {
@@ -195,6 +291,8 @@ static int pcie_prop_record(const uint8_t *b, struct pcie_fdt_node *n,
         dst = &n->pci_domain;
     } else if (pcie_streq(name, "ranges")) {
         dst = &n->ranges;
+    } else if (pcie_streq(name, "dma-ranges")) {
+        dst = &n->dma_ranges;
     } else if (pcie_streq(name, "interrupt-map")) {
         dst = &n->interrupt_map;
     } else if (pcie_streq(name, "interrupt-map-mask")) {
@@ -745,6 +843,11 @@ static void finish_pcie_node(const struct pcie_fdt_view *fdt,
         }
     }
 
+    if (!pcie_decode_dma_ranges(b, n, depth, stack, pac, desc)) {
+        pcie_zero(desc, sizeof(*desc));
+        return;
+    }
+
     pcie_decode_interrupt_map(fdt, n, desc);
     out->root_count++;
 }
@@ -793,10 +896,10 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
     }
 
     struct pcie_fdt_view fdt = { b, so, ss, no, ns };
-    struct pcie_bus_frame stack[AARCH64_PCIE_FDT_MAX_DEPTH];
-    struct pcie_fdt_node current;
-    pcie_zero(stack, sizeof(stack));
-    pcie_zero(&current, sizeof(current));
+    struct pcie_bus_frame *stack = s_pcie_parse_stack;
+    struct pcie_fdt_node *cur = &s_pcie_parse_node;
+    pcie_zero(stack, sizeof(s_pcie_parse_stack));
+    pcie_zero(cur, sizeof(*cur));
 
     uint32_t pos = 0U;
     uint32_t depth = 0U;
@@ -819,12 +922,15 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
                 return -1;
             }
             if (pending) {
-                finish_pcie_node(&fdt, &current, depth, stack, out);
-                stack[depth - 1U].address_cells = current.address_cells;
-                stack[depth - 1U].size_cells = current.size_cells;
-                stack[depth - 1U].has_ranges = current.ranges.off != 0U;
-                stack[depth - 1U].ranges_len = current.ranges.len;
-                stack[depth - 1U].ranges_off = current.ranges.off;
+                finish_pcie_node(&fdt, cur, depth, stack, out);
+                stack[depth - 1U].address_cells = cur->address_cells;
+                stack[depth - 1U].size_cells = cur->size_cells;
+                stack[depth - 1U].has_ranges = cur->ranges.off != 0U;
+                stack[depth - 1U].ranges_len = cur->ranges.len;
+                stack[depth - 1U].ranges_off = cur->ranges.off;
+                stack[depth - 1U].has_dma_ranges = cur->dma_ranges.off != 0U;
+                stack[depth - 1U].dma_ranges_len = cur->dma_ranges.len;
+                stack[depth - 1U].dma_ranges_off = cur->dma_ranges.off;
             }
             uint32_t start = pos;
             while (pos < ss && st[pos]) {
@@ -842,13 +948,13 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
             }
             pos += pad;
 
-            pcie_zero(&current, sizeof(current));
-            current.name_off = so + start;
-            current.address_cells = 2U;
-            current.size_cells = 1U;
+            pcie_zero(cur, sizeof(*cur));
+            cur->name_off = so + start;
+            cur->address_cells = 2U;
+            cur->size_cells = 1U;
             if (depth > 0U) {
-                current.parent_address_cells = stack[depth - 1U].address_cells;
-                current.parent_size_cells = stack[depth - 1U].size_cells;
+                cur->parent_address_cells = stack[depth - 1U].address_cells;
+                cur->parent_size_cells = stack[depth - 1U].size_cells;
             } else {
                 if (st[start]) {
                     pcie_zero(out, sizeof(*out));
@@ -864,7 +970,7 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
                 return -1;
             }
             if (pending) {
-                finish_pcie_node(&fdt, &current, depth, stack, out);
+                finish_pcie_node(&fdt, cur, depth, stack, out);
                 pending = false;
             }
             --depth;
@@ -889,7 +995,7 @@ int aarch64_dtb_parse_pcie(const void *blob, uint32_t size,
                 return -1;
             }
             struct pcie_prop p = { so + pos, len };
-            if (pcie_prop_record(b, &current, b + no + nameoff, p) != 0) {
+            if (pcie_prop_record(b, cur, b + no + nameoff, p) != 0) {
                 pcie_zero(out, sizeof(*out));
                 return -1;
             }

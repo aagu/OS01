@@ -617,6 +617,248 @@ TEST_FUNC(test_gicv3_its_and_msi_map_dtb)
     assert_eq(0x8005U, topo.roots[1].msi_phandle);
 }
 
+
+TEST_FUNC(test_dma_ranges_identity_and_rpi5_multi_window)
+{
+    struct fdt_buf f;
+    fb_init(&f);
+    fb_begin_node(&f, "");
+    fb_prop_u32(&f, "#address-cells", 2);
+    fb_prop_u32(&f, "#size-cells", 2);
+
+    /* Root 0: no dma-ranges -> identity */
+    fb_begin_node(&f, "pcie@10000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 0);
+    {
+        uint32_t reg[] = { 0x0U, 0x10000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    fb_end_node(&f);
+
+    /* Root 1: empty dma-ranges -> identity */
+    fb_begin_node(&f, "pcie@20000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 1);
+    {
+        uint32_t reg[] = { 0x0U, 0x20000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    fb_prop_raw(&f, "dma-ranges", NULL, 0);
+    fb_end_node(&f);
+
+    /* Root 2: RPi5-style single + second MEM64 window */
+    fb_begin_node(&f, "pcie@30000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 2);
+    {
+        uint32_t reg[] = { 0x0U, 0x30000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    {
+        uint32_t dma_ranges[] = {
+            /* MEM64: PCI 0x10_00000000 -> CPU 0x0, size 4 GiB */
+            0x03000000U, 0x00000010U, 0x00000000U,
+            0x00000000U, 0x00000000U,
+            0x00000001U, 0x00000000U,
+            /* MEM32: PCI 0x80000000 -> CPU 0x02_00000000, size 512 MiB */
+            0x02000000U, 0x00000000U, 0x80000000U,
+            0x00000002U, 0x00000000U,
+            0x00000000U, 0x20000000U,
+        };
+        fb_prop_cells(&f, "dma-ranges", dma_ranges, 14);
+    }
+    fb_end_node(&f);
+
+    fb_end_node(&f);
+    fb_finish(&f);
+
+    struct aarch64_pcie_topology topo;
+    s_warn_count = 0;
+    assert_eq(0, aarch64_dtb_parse_pcie(f.blob, f.blob_len, &topo));
+    assert_eq(0, s_warn_count);
+    assert_eq(3U, topo.root_count);
+
+    assert_false(topo.roots[0].has_dma_ranges);
+    assert_eq(0U, topo.roots[0].dma_range_count);
+
+    assert_false(topo.roots[1].has_dma_ranges);
+    assert_eq(0U, topo.roots[1].dma_range_count);
+
+    assert_true(topo.roots[2].has_dma_ranges);
+    assert_eq(2U, topo.roots[2].dma_range_count);
+    assert_eq(0x1000000000ULL, topo.roots[2].dma_ranges[0].pci_base);
+    assert_eq(0x0ULL, topo.roots[2].dma_ranges[0].cpu_base);
+    assert_eq(0x100000000ULL, topo.roots[2].dma_ranges[0].size);
+    assert_eq(0x80000000ULL, topo.roots[2].dma_ranges[1].pci_base);
+    assert_eq(0x200000000ULL, topo.roots[2].dma_ranges[1].cpu_base);
+    assert_eq(0x20000000ULL, topo.roots[2].dma_ranges[1].size);
+}
+
+TEST_FUNC(test_dma_ranges_ancestor_translation_isolated_from_ranges)
+{
+    struct fdt_buf f;
+    fb_init(&f);
+    fb_begin_node(&f, "");
+    fb_prop_u32(&f, "#address-cells", 2);
+    fb_prop_u32(&f, "#size-cells", 2);
+
+    /* simple-bus with distinct outbound ranges and inbound dma-ranges */
+    fb_begin_node(&f, "soc");
+    fb_prop_str(&f, "compatible", "simple-bus");
+    fb_prop_u32(&f, "#address-cells", 2);
+    fb_prop_u32(&f, "#size-cells", 2);
+    {
+        /* outbound ranges: bus 0x0 -> CPU 0x40000000 (size 0x20000000) */
+        uint32_t ranges[] = {
+            0x0U, 0x0U,
+            0x0U, 0x40000000U,
+            0x0U, 0x20000000U,
+        };
+        fb_prop_cells(&f, "ranges", ranges, 6);
+    }
+    {
+        /* inbound dma-ranges: bus 0x0 -> CPU 0x80000000 (size 0x40000000) */
+        uint32_t dma_ranges[] = {
+            0x0U, 0x0U,
+            0x0U, 0x80000000U,
+            0x0U, 0x40000000U,
+        };
+        fb_prop_cells(&f, "dma-ranges", dma_ranges, 6);
+    }
+
+    fb_begin_node(&f, "pcie@10000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 0);
+    {
+        /* ECAM at bus 0x10000000 -> CPU 0x50000000 via outbound ranges */
+        uint32_t reg[] = { 0x0U, 0x10000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    {
+        /* PCI dma-ranges: PCI 0x0 -> bus 0x10000000 -> CPU 0x90000000 via ancestor dma-ranges */
+        uint32_t dma_ranges[] = {
+            0x03000000U, 0x0U, 0x0U,
+            0x0U, 0x10000000U,
+            0x0U, 0x10000000U,
+        };
+        fb_prop_cells(&f, "dma-ranges", dma_ranges, 7);
+    }
+    fb_end_node(&f);
+
+    fb_end_node(&f);
+    fb_end_node(&f);
+    fb_finish(&f);
+
+    struct aarch64_pcie_topology topo;
+    s_warn_count = 0;
+    assert_eq(0, aarch64_dtb_parse_pcie(f.blob, f.blob_len, &topo));
+    assert_eq(0, s_warn_count);
+    assert_eq(1U, topo.root_count);
+    assert_eq(0x50000000ULL, topo.roots[0].reg_cpu_base);
+    assert_true(topo.roots[0].has_dma_ranges);
+    assert_eq(1U, topo.roots[0].dma_range_count);
+    assert_eq(0x0ULL, topo.roots[0].dma_ranges[0].pci_base);
+    assert_eq(0x90000000ULL, topo.roots[0].dma_ranges[0].cpu_base);
+    assert_eq(0x10000000ULL, topo.roots[0].dma_ranges[0].size);
+}
+
+TEST_FUNC(test_dma_ranges_malformed_fail_closed)
+{
+    struct fdt_buf f;
+    fb_init(&f);
+    fb_begin_node(&f, "");
+    fb_prop_u32(&f, "#address-cells", 2);
+    fb_prop_u32(&f, "#size-cells", 2);
+
+    /* Bad root 1: unaligned dma-ranges length */
+    fb_begin_node(&f, "pcie@10000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 0);
+    {
+        uint32_t reg[] = { 0x0U, 0x10000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    {
+        uint32_t bad_dma[] = { 0x03000000U, 0x0U, 0x0U };
+        fb_prop_cells(&f, "dma-ranges", bad_dma, 3);
+    }
+    fb_end_node(&f);
+
+    /* Bad root 2: overflow in pci_base + size */
+    fb_begin_node(&f, "pcie@20000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 1);
+    {
+        uint32_t reg[] = { 0x0U, 0x20000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    {
+        uint32_t ovf_dma[] = {
+            0x03000000U, 0xFFFFFFFFU, 0xFFFFF000U,
+            0x0U, 0x0U,
+            0x0U, 0x00002000U,
+        };
+        fb_prop_cells(&f, "dma-ranges", ovf_dma, 7);
+    }
+    fb_end_node(&f);
+
+    /* Bad root 3: non-empty dma-ranges but all size=0 -> fail closed */
+    fb_begin_node(&f, "pcie@30000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 2);
+    {
+        uint32_t reg[] = { 0x0U, 0x30000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    {
+        uint32_t zero_dma[] = {
+            0x03000000U, 0x0U, 0x0U,
+            0x0U, 0x0U,
+            0x0U, 0x0U,
+        };
+        fb_prop_cells(&f, "dma-ranges", zero_dma, 7);
+    }
+    fb_end_node(&f);
+
+    /* Good root: preserved despite bad siblings */
+    fb_begin_node(&f, "pcie@40000000");
+    fb_prop_str(&f, "compatible", "pci-host-ecam-generic");
+    fb_prop_u32(&f, "#address-cells", 3);
+    fb_prop_u32(&f, "#size-cells", 2);
+    fb_prop_u32(&f, "linux,pci-domain", 3);
+    {
+        uint32_t reg[] = { 0x0U, 0x40000000U, 0x0U, 0x00400000U };
+        fb_prop_cells(&f, "reg", reg, 4);
+    }
+    fb_end_node(&f);
+
+    fb_end_node(&f);
+    fb_finish(&f);
+
+    struct aarch64_pcie_topology topo;
+    s_warn_count = 0;
+    assert_eq(0, aarch64_dtb_parse_pcie(f.blob, f.blob_len, &topo));
+    assert_true(s_warn_count >= 3);
+    assert_eq(1U, topo.root_count);
+    assert_eq(3U, topo.roots[0].domain);
+    assert_eq(0x40000000ULL, topo.roots[0].reg_cpu_base);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_qemu_virt_ecam_dtb),
     TEST_ENTRY(test_interrupt_map_parent_zero_ac_and_bad_phandle),
@@ -624,6 +866,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_simple_bus_ancestor_translation),
     TEST_ENTRY(test_bad_node_isolation_and_fdt_errors),
     TEST_ENTRY(test_gicv3_its_and_msi_map_dtb),
+    TEST_ENTRY(test_dma_ranges_identity_and_rpi5_multi_window),
+    TEST_ENTRY(test_dma_ranges_ancestor_translation_isolated_from_ranges),
+    TEST_ENTRY(test_dma_ranges_malformed_fail_closed),
 TEST_LIST_END
 
 int main(void)
