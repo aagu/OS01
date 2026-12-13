@@ -4084,6 +4084,18 @@
       "source": "hosttests/cases/test_gui_widgets_ext.c"
     },
     {
+      "id": "test_gui_windowed",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui.windowed"
+      ],
+      "source": "hosttests/cases/test_gui_windowed.c"
+    },
+    {
       "id": "test_harness_process",
       "layer": "harness",
       "subsystem": "test-framework",

@@ -986,3 +986,28 @@ test-gui-widgets-ext: $(TEST_BLD)/test_gui_widgets_ext.elf
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
+
+# GUI-5b: libgui GUI_MODE_WINDOWED + GUI_INPUT_WINDOWED over real libwm + mock WM server.
+$(GUI_HOST_DIR)/test_gui_windowed.o: $(TEST_CASES)/test_gui_windowed.c $(GUI_HOST_UAPI_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -D_GNU_SOURCE -MMD -MP -c $< -o $@
+
+$(TEST_BLD)/test_gui_windowed.elf: \
+		$(GUI_HOST_DIR)/test_gui_windowed.o \
+		$(GUI_DETERMINISTIC_DIR)/platform.o \
+		$(GUI_WIDGET_UNIT_OBJS) \
+		$(GUI_THEME_OBJS) \
+		$(GUI_DETERMINISTIC_DIR)/tick.o \
+		$(GUI_DETERMINISTIC_DIR)/gfx_client_policy.o \
+		$(GUI_INPUT_UNIT_OBJS) \
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -o $@ $^ -lpthread -lm -lrt
+
+.PHONY: test-gui-windowed
+test-gui-windowed: $(TEST_BLD)/test_gui_windowed.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<

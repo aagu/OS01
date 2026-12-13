@@ -12340,6 +12340,30 @@
         "action": "unique",
         "reason": "Primary host unit test verifying libwm client protocol, double-buffered shm lifecycle, and mock server integration"
       }
+    },
+    {
+      "id": "gui.gui.windowed",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "windowed",
+      "trigger": "host runner invokes test_gui_windowed.elf",
+      "assertions": [
+        "test_gui_windowed passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gui_windowed"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui_windowed.c",
+        "selector": "test_gui_windowed",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host integration test verifying libgui GUI_MODE_WINDOWED and GUI_INPUT_WINDOWED over libwm and mock AF_UNIX+shm server"
+      }
     }
   ]
 }
