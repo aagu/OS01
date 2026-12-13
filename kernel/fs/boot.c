@@ -64,6 +64,11 @@ __attribute__((weak)) int device_class_publish_all(void)
     return 0;
 }
 
+__attribute__((weak)) int devfs_publish_deferred(void)
+{
+    return 0;
+}
+
 __attribute__((weak)) int device_class_publish_block_node(
     const struct block_device *bdev, bool *owned)
 {
@@ -82,6 +87,7 @@ int fs_boot_prepare(void)
         return ret;
     }
     device_class_set_devfs_ready(true);
+    (void)devfs_publish_deferred();
     return 0;
 }
 

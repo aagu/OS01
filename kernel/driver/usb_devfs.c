@@ -1,7 +1,9 @@
 /* kernel/driver/usb_devfs.c — USB devfs node registration and attributes */
+#include <arch/features.h>
 #include <driver/usb_devfs.h>
 #include <driver/xhci.h>
 #include <fs/devfs.h>
+#include <subsys/subsys.h>
 #include <memory/slab.h>
 #include <log/log.h>
 #include <errno.h>
@@ -162,3 +164,11 @@ int usb_devfs_register_all(void)
     log_info("[usb_devfs] registered %d USB device(s)\n", registered);
     return registered;
 }
+
+#if OS01_HAS_USB && !defined(OS01_HOST_TEST)
+static int usb_devfs_publisher_init(void)
+{
+    return devfs_register_publisher("usb_devfs", usb_devfs_register_all);
+}
+SUBSYS_INITCALL(usb_devfs_publisher_init);
+#endif

@@ -389,6 +389,151 @@ TEST_FUNC(test_devfs_hierarchy_lookup_node_multi_segment) {
     assert_null(missing);
 }
 
+/* ── Deferred devfs publisher registry tests (ABS-S10) ─────── */
+static int s_pub_order[8];
+static int s_pub_order_len = 0;
+static int s_pub_a_calls = 0;
+static int s_pub_b_calls = 0;
+static int s_pub_c_calls = 0;
+static int s_pub_fail_calls = 0;
+static int s_pub_late_calls = 0;
+
+static void pub_test_reset_counters(void) {
+    memset(s_pub_order, 0, sizeof(s_pub_order));
+    s_pub_order_len = 0;
+    s_pub_a_calls = 0;
+    s_pub_b_calls = 0;
+    s_pub_c_calls = 0;
+    s_pub_fail_calls = 0;
+    s_pub_late_calls = 0;
+}
+
+static int pub_fn_a(void) {
+    s_pub_a_calls++;
+    if (s_pub_order_len < 8) s_pub_order[s_pub_order_len++] = 1;
+    return devfs_register_path("pub_test/a", (void *)(uintptr_t)0x1111, &s_hier_ops);
+}
+
+static int pub_fn_b(void) {
+    s_pub_b_calls++;
+    if (s_pub_order_len < 8) s_pub_order[s_pub_order_len++] = 2;
+    return devfs_register_path("pub_test/b", (void *)(uintptr_t)0x2222, &s_hier_ops);
+}
+
+static int pub_fn_c(void) {
+    s_pub_c_calls++;
+    if (s_pub_order_len < 8) s_pub_order[s_pub_order_len++] = 3;
+    return 0;
+}
+
+static int pub_fn_fail(void) {
+    s_pub_fail_calls++;
+    if (s_pub_order_len < 8) s_pub_order[s_pub_order_len++] = -1;
+    return -EIO;
+}
+
+static int pub_fn_late(void) {
+    s_pub_late_calls++;
+    return devfs_register_path("pub_test/late", (void *)(uintptr_t)0x3333, &s_hier_ops);
+}
+
+static int pub_fn_noop(void) { return 0; }
+
+TEST_FUNC(test_devfs_publisher_deferred_and_idempotent) {
+    vfs_init();
+    devfs_publishers_reset_for_test();
+    pub_test_reset_counters();
+
+    assert_false(devfs_publishers_ready());
+    assert_eq(0, devfs_register_publisher("pub-a", pub_fn_a));
+    assert_eq(0, devfs_register_publisher("pub-b", pub_fn_b));
+    /* Before devfs_publish_deferred(), neither callback has run. */
+    assert_eq(0, s_pub_a_calls);
+    assert_eq(0, s_pub_b_calls);
+
+    /* Bring /dev online and flush deferred publishers. */
+    assert_eq(0, devfs_init());
+    assert_eq(2, devfs_publish_deferred());
+    assert_true(devfs_publishers_ready());
+    assert_eq(1, s_pub_a_calls);
+    assert_eq(1, s_pub_b_calls);
+    assert_eq(2, s_pub_order_len);
+    assert_eq(1, s_pub_order[0]);
+    assert_eq(2, s_pub_order[1]);
+
+    /* Nodes published by deferred callbacks are reachable through devfs. */
+    vfs_node_t *na = NULL;
+    assert_eq(0, devfs_lookup_node("pub_test/a", &na));
+    assert_not_null(na);
+    if (na) vfs_node_put(na);
+
+    vfs_node_t *nb = NULL;
+    assert_eq(0, devfs_lookup_node("pub_test/b", &nb));
+    assert_not_null(nb);
+    if (nb) vfs_node_put(nb);
+
+    /* Second flush is idempotent. */
+    assert_eq(0, devfs_publish_deferred());
+    assert_eq(1, s_pub_a_calls);
+    assert_eq(1, s_pub_b_calls);
+}
+
+TEST_FUNC(test_devfs_publisher_immediate_after_ready) {
+    vfs_init();
+    devfs_publishers_reset_for_test();
+    pub_test_reset_counters();
+
+    assert_eq(0, devfs_init());
+    assert_eq(0, devfs_publish_deferred());
+    assert_true(devfs_publishers_ready());
+
+    /* Registering after ready executes immediately. */
+    assert_eq(0, devfs_register_publisher("pub-late", pub_fn_late));
+    assert_eq(1, s_pub_late_calls);
+
+    vfs_node_t *nl = NULL;
+    assert_eq(0, devfs_lookup_node("pub_test/late", &nl));
+    assert_not_null(nl);
+    if (nl) vfs_node_put(nl);
+
+    /* Duplicate registration after ready is a no-op. */
+    assert_eq(0, devfs_register_publisher("pub-late", pub_fn_late));
+    assert_eq(1, s_pub_late_calls);
+}
+
+TEST_FUNC(test_devfs_publisher_validation_dedup_and_error_isolation) {
+    devfs_publishers_reset_for_test();
+    pub_test_reset_counters();
+
+    /* Invalid inputs */
+    assert_eq(-EINVAL, devfs_register_publisher(NULL, pub_fn_c));
+    assert_eq(-EINVAL, devfs_register_publisher("", pub_fn_c));
+    assert_eq(-EINVAL, devfs_register_publisher("no-fn", NULL));
+
+    /* Dedup by name and by function pointer before flush */
+    assert_eq(0, devfs_register_publisher("fail-first", pub_fn_fail));
+    assert_eq(0, devfs_register_publisher("pub-c", pub_fn_c));
+    assert_eq(0, devfs_register_publisher("pub-c", pub_fn_c));
+    assert_eq(0, devfs_register_publisher("pub-c-alias", pub_fn_c));
+
+    /* Failing publisher does not block subsequent publishers, and returns first errno */
+    assert_eq(-EIO, devfs_publish_deferred());
+    assert_eq(1, s_pub_fail_calls);
+    assert_eq(1, s_pub_c_calls);
+
+    /* Capacity limit enforcement */
+    devfs_publishers_reset_for_test();
+    static char names[DEVFS_MAX_PUBLISHERS + 1][16];
+    for (int i = 0; i < DEVFS_MAX_PUBLISHERS; i++) {
+        snprintf(names[i], sizeof(names[i]), "cap-%d", i);
+        /* Use distinct names + dummy fn? Note fn dedup triggers if same fn,
+         * so test same-fn dedup succeeds without consuming extra slots. */
+        assert_eq(0, devfs_register_publisher(names[i], pub_fn_noop));
+    }
+    /* All 32 registrations deduplicated onto 1 slot because fn == pub_fn_noop. */
+    assert_eq(1, devfs_publish_deferred());
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_devfs_hierarchy_register_and_lookup),
     TEST_ENTRY(test_devfs_hierarchy_readdir_per_level),
@@ -400,6 +545,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_devfs_hierarchy_vfs_walk_through_mount),
     TEST_ENTRY(test_devfs_hierarchy_remount),
     TEST_ENTRY(test_devfs_hierarchy_lookup_node_multi_segment),
+    TEST_ENTRY(test_devfs_publisher_deferred_and_idempotent),
+    TEST_ENTRY(test_devfs_publisher_immediate_after_ready),
+    TEST_ENTRY(test_devfs_publisher_validation_dedup_and_error_isolation),
 TEST_LIST_END
 
 int main(void) {

@@ -388,6 +388,33 @@ TEST_FUNC(test_pci_devfs_read_slices_by_offset) {
     vfs_node_put(node);
 }
 
+static int pci_devfs_test_deferred_cb(void) {
+    return pci_devfs_register_device(&s_mock_device);
+}
+
+TEST_FUNC(test_pci_devfs_deferred_publisher_integration) {
+    vfs_init();
+    devfs_publishers_reset_for_test();
+
+    /* Queue publisher before devfs is mounted */
+    assert_eq(0, devfs_register_publisher("pci_devfs_test", pci_devfs_test_deferred_cb));
+    assert_false(devfs_publishers_ready());
+
+    /* Mount devfs and flush deferred publishers (same order as fs_boot_prepare) */
+    assert_eq(0, devfs_init());
+    assert_eq(1, devfs_publish_deferred());
+
+    vfs_node_t *node = vfs_lookup("/dev/pci/0000:00:1f.2/vendor");
+    assert_not_null(node);
+    if (node) {
+        char buf[16];
+        memset(buf, 0, sizeof(buf));
+        assert_eq(7, vfs_read(node, 0, sizeof(buf), buf));
+        assert_mem_eq("0x8086\n", buf, 7);
+        vfs_node_put(node);
+    }
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_pci_devfs_attr_vendor_device_class),
     TEST_ENTRY(test_pci_devfs_attr_config_is_256_raw_bytes),
@@ -396,6 +423,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_pci_devfs_format_reports_full_length),
     TEST_ENTRY(test_pci_devfs_register_publishes_paths),
     TEST_ENTRY(test_pci_devfs_read_slices_by_offset),
+    TEST_ENTRY(test_pci_devfs_deferred_publisher_integration),
 TEST_LIST_END
 
 int main(void) {

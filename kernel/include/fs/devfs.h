@@ -1,6 +1,7 @@
 #ifndef _FS_DEVFS_H
 #define _FS_DEVFS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <fs/vfs.h>
 #include <block/blockdev.h>
@@ -151,5 +152,23 @@ void *devfs_get_private(struct vfs_node *node);
 
 // Retrieve devfs_ops from an open device file.
 const struct devfs_ops *devfs_get_file_ops(struct file *f);
+
+// ── Deferred devfs publisher registry ─────────────────────────
+// Subsystems that populate devfs namespaces (/dev/pci/*, /dev/usb/*,
+// /dev/fan0, etc.) register a publisher callback during early init or
+// driver registration.  Callbacks registered before fs_boot_prepare()
+// are queued and flushed automatically in registration order once devfs
+// is mounted; callbacks registered afterwards execute immediately.
+#define DEVFS_MAX_PUBLISHERS 32
+
+typedef int (*devfs_publisher_fn)(void);
+
+int  devfs_register_publisher(const char *name, devfs_publisher_fn fn);
+int  devfs_publish_deferred(void);
+bool devfs_publishers_ready(void);
+
+#ifdef OS01_HOST_TEST
+void devfs_publishers_reset_for_test(void);
+#endif
 
 #endif

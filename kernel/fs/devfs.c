@@ -1114,3 +1114,119 @@ const struct devfs_ops *devfs_get_file_ops(file_t *f)
         return NULL;
     return dev->ops;
 }
+
+// ── Deferred devfs publisher registry ─────────────────────────
+struct devfs_publisher_entry {
+    const char        *name;
+    devfs_publisher_fn fn;
+    bool               published;
+};
+
+static spinlock_T s_pub_lock = { 1 };
+static struct devfs_publisher_entry s_publishers[DEVFS_MAX_PUBLISHERS];
+static unsigned int s_publisher_count = 0;
+static bool s_publishers_ready = false;
+
+int devfs_register_publisher(const char *name, devfs_publisher_fn fn)
+{
+    if (!name || name[0] == '\0' || !fn)
+        return -EINVAL;
+
+    uint64_t flags = spin_lock_irqsave(&s_pub_lock);
+    for (unsigned int i = 0; i < s_publisher_count; i++) {
+        if (s_publishers[i].fn == fn || strcmp(s_publishers[i].name, name) == 0) {
+            bool run_now = s_publishers_ready && !s_publishers[i].published;
+            if (run_now)
+                s_publishers[i].published = true;
+            spin_unlock_irqrestore(&s_pub_lock, flags);
+            if (run_now) {
+                int rc = fn();
+                if (rc < 0) {
+                    log_warn("devfs: publisher '%s' failed (%d)\n", name, rc);
+                    return rc;
+                }
+            }
+            return 0;
+        }
+    }
+
+    if (s_publisher_count >= DEVFS_MAX_PUBLISHERS) {
+        spin_unlock_irqrestore(&s_pub_lock, flags);
+        return -ENOSPC;
+    }
+
+    bool run_now = s_publishers_ready;
+    s_publishers[s_publisher_count].name = name;
+    s_publishers[s_publisher_count].fn = fn;
+    s_publishers[s_publisher_count].published = run_now;
+    s_publisher_count++;
+    spin_unlock_irqrestore(&s_pub_lock, flags);
+
+    if (run_now) {
+        int rc = fn();
+        if (rc < 0) {
+            log_warn("devfs: publisher '%s' failed (%d)\n", name, rc);
+            return rc;
+        }
+    }
+    return 0;
+}
+
+int devfs_publish_deferred(void)
+{
+    uint64_t flags = spin_lock_irqsave(&s_pub_lock);
+    s_publishers_ready = true;
+    spin_unlock_irqrestore(&s_pub_lock, flags);
+
+    int flushed = 0;
+    int first_err = 0;
+    unsigned int i = 0;
+
+    for (;;) {
+        flags = spin_lock_irqsave(&s_pub_lock);
+        if (i >= s_publisher_count) {
+            spin_unlock_irqrestore(&s_pub_lock, flags);
+            break;
+        }
+        if (s_publishers[i].published) {
+            spin_unlock_irqrestore(&s_pub_lock, flags);
+            i++;
+            continue;
+        }
+        const char *name = s_publishers[i].name;
+        devfs_publisher_fn fn = s_publishers[i].fn;
+        s_publishers[i].published = true;
+        spin_unlock_irqrestore(&s_pub_lock, flags);
+
+        int rc = fn();
+        if (rc < 0) {
+            log_warn("devfs: publisher '%s' failed (%d)\n", name, rc);
+            if (first_err == 0)
+                first_err = rc;
+        } else {
+            flushed++;
+        }
+        i++;
+    }
+
+    return first_err != 0 ? first_err : flushed;
+}
+
+bool devfs_publishers_ready(void)
+{
+    uint64_t flags = spin_lock_irqsave(&s_pub_lock);
+    bool ready = s_publishers_ready;
+    spin_unlock_irqrestore(&s_pub_lock, flags);
+    return ready;
+}
+
+#ifdef OS01_HOST_TEST
+void devfs_publishers_reset_for_test(void)
+{
+    uint64_t flags = spin_lock_irqsave(&s_pub_lock);
+    memset(s_publishers, 0, sizeof(s_publishers));
+    s_publisher_count = 0;
+    s_publishers_ready = false;
+    spin_unlock_irqrestore(&s_pub_lock, flags);
+}
+#endif

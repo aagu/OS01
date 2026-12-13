@@ -159,23 +159,6 @@ int fs_boot_prepare(void)
     return fail_fs_prep ? -EIO : 0;
 }
 
-int pci_devfs_register_all(void)
-{
-    trace_record("pci_devfs_register_all");
-    return 0;
-}
-
-int usb_devfs_register_all(void)
-{
-    trace_record("usb_devfs_register_all");
-    return 0;
-}
-
-void fan_devfs_register_all(void)
-{
-    trace_record("fan_devfs_register_all");
-}
-
 int pty_init(void)
 {
     trace_record("pty_init");

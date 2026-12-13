@@ -9,9 +9,11 @@
  * The attribute CONTENT is produced by pci_devfs_format_attr(); the devfs
  * nodes are produced by pci_devfs_register_device() / pci_devfs_register_all().
  */
+#include <arch/features.h>
 #include <bus/pci/pci_devfs.h>
 #include <bus/pci/driver.h>
 #include <fs/devfs.h>
+#include <subsys/subsys.h>
 #include <fs/vfs.h>
 #include <log/log.h>
 #include <memory/slab.h>
@@ -270,3 +272,11 @@ int pci_devfs_register_all(void)
              total, count);
     return total;
 }
+
+#if OS01_HAS_PCI && !defined(OS01_HOST_TEST)
+static int pci_devfs_publisher_init(void)
+{
+    return devfs_register_publisher("pci_devfs", pci_devfs_register_all);
+}
+SUBSYS_INITCALL(pci_devfs_publisher_init);
+#endif

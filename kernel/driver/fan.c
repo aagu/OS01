@@ -416,6 +416,14 @@ static const struct devfs_ops s_fan_devfs_ops = {
     .write = fan_devfs_write,
 };
 
+#ifndef OS01_HOST_TEST
+static int fan_devfs_publish(void)
+{
+    fan_devfs_register_all();
+    return 0;
+}
+#endif
+
 int fan_register(const struct fan_config *cfg, struct fan_device **out_dev)
 {
     if (!cfg || !cfg->ops || !cfg->ops->set_raw ||
@@ -466,6 +474,10 @@ int fan_register(const struct fan_config *cfg, struct fan_device **out_dev)
              s_fan_dev.inverted ? 1u : 0u,
              (unsigned)s_fan_dev.freq_hz,
              (unsigned)s_fan_dev.watchdog_sec);
+
+#ifndef OS01_HOST_TEST
+    (void)devfs_register_publisher("fan", fan_devfs_publish);
+#endif
     return 0;
 }
 
