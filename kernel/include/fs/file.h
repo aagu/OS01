@@ -141,6 +141,7 @@ typedef struct files_struct {
     spinlock_T   lock;       // 护 fd[] 槽位
     int          refcount;   // 表生命周期（__sync 原子增减）
     file_t      *fd[NOFILE];
+    uint8_t      fd_reserved[NOFILE];  // transactional install (fd[] still NULL)
     char        *cwd;        // heap-allocated current working directory
 } files_t;
 
@@ -192,6 +193,26 @@ int          fd_alloc_limit(files_t *fs, file_t *f, uint32_t min_fd,
 //   -EMFILE no free slot below the limit, or no descriptor table
 //   -EINVAL a malformed request (NULL file)
 int          fd_alloc(files_t *fs, file_t *f);
+
+// Install two already-created files into two reserved slots below
+// `exclusive_limit`, publishing both descriptors only after the user
+// copy succeeds.
+//
+// While the copy runs both slots are reserved: invisible to lookup,
+// allocation, dup and fork; a dup2 onto a reserved target is refused
+// with -EBUSY.  `first`/`second` are copied to `user_fds[0..1]`.
+//
+// The caller holds a live files_t reference for the whole call and
+// passes one snapshot of the task's RLIMIT_NOFILE soft limit; it is
+// clamped to NOFILE here.
+//
+// Ownership: on success both file references become the slots'.  On
+// failure neither is taken — the caller still owns both.
+//   -EMFILE fewer than two free slots below the limit (or no table)
+//   -EINVAL NULL file or user pointer
+//   -EFAULT the user copy failed; both reservations are released
+int          files_install_pair(files_t *fs, file_t *first, file_t *second,
+                                int *user_fds, uint32_t exclusive_limit);
 
 // Close one fd (release reference)
 void         fd_close(files_t *fs, int fd);

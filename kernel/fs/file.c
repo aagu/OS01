@@ -321,6 +321,14 @@ files_t *files_dup(files_t *fs)
     return new_fs;
 }
 
+/* A slot is installable only when it holds no file and is not reserved
+ * by a transactional install (files_install_pair).  Every allocation
+ * and dup search uses this same predicate. */
+static inline int fd_slot_free(const files_t *fs, uint32_t i)
+{
+    return fs->fd[i] == NULL && !fs->fd_reserved[i];
+}
+
 // ── Find lowest free fd slot ────────────────────────────────
 // Install f into the lowest free slot of [min_fd, exclusive_limit).
 //
@@ -347,7 +355,7 @@ int fd_alloc_limit(files_t *fs, file_t *f, uint32_t min_fd, uint32_t exclusive_l
     uint64_t fl = spin_lock_irqsave(&fs->lock);
     int ret = -1;
     for (uint32_t i = min_fd; i < exclusive_limit; i++) {
-        if (fs->fd[i] == NULL) {
+        if (fd_slot_free(fs, i)) {
             fs->fd[i] = f;
             ret = (int)i;
             break;
@@ -371,6 +379,58 @@ int fd_alloc(files_t *fs, file_t *f)
     // release it BEFORE taking files_t.lock (lock order contract).
     uint64_t soft = task_nofile_soft_current();
     return fd_alloc_limit(fs, f, 0, (uint32_t)soft);
+}
+
+// ── Transactional pair install ──────────────────────────────
+// Reserve two slots below exclusive_limit, copy their numbers to the
+// user, then publish both fd[] entries in one critical section.  A
+// failed copy releases the reservations; fd[] stays NULL throughout, so
+// lookup/alloc/dup/fork never see a half-installed pair.
+int files_install_pair(files_t *fs, file_t *first, file_t *second,
+                       int *user_fds, uint32_t exclusive_limit)
+{
+    if (!fs) return -EMFILE;
+    if (!first || !second || !user_fds) return -EINVAL;
+    if (exclusive_limit > NOFILE) exclusive_limit = NOFILE;
+
+    int slots[2] = { -1, -1 };
+    int n = 0;
+
+    uint64_t fl = spin_lock_irqsave(&fs->lock);
+    for (uint32_t i = 0; i < exclusive_limit && n < 2; i++) {
+        if (fd_slot_free(fs, i)) {
+            fs->fd_reserved[i] = 1;
+            slots[n++] = (int)i;
+        }
+    }
+    spin_unlock_irqrestore(&fs->lock, fl);
+
+    if (n < 2) {
+        fl = spin_lock_irqsave(&fs->lock);
+        if (n > 0) fs->fd_reserved[slots[0]] = 0;
+        spin_unlock_irqrestore(&fs->lock, fl);
+        log_debug("fd: pair install refused — need two slots below %u\n",
+                  exclusive_limit);
+        return -EMFILE;
+    }
+
+    int fds[2] = { slots[0], slots[1] };
+    ssize_t rc = copy_to_user_ft(user_fds, fds, sizeof(fds));
+    if (rc < 0) {
+        fl = spin_lock_irqsave(&fs->lock);
+        fs->fd_reserved[slots[0]] = 0;
+        fs->fd_reserved[slots[1]] = 0;
+        spin_unlock_irqrestore(&fs->lock, fl);
+        return (int)rc;
+    }
+
+    fl = spin_lock_irqsave(&fs->lock);
+    fs->fd[slots[0]] = first;
+    fs->fd[slots[1]] = second;
+    fs->fd_reserved[slots[0]] = 0;
+    fs->fd_reserved[slots[1]] = 0;
+    spin_unlock_irqrestore(&fs->lock, fl);
+    return 0;
 }
 
 // ── Close a single fd ───────────────────────────────────────
@@ -433,7 +493,7 @@ static int fd_dup_install(files_t *fs, int oldfd, uint32_t min_fd, uint32_t limi
 
     int newfd = -1;
     for (uint32_t i = min_fd; i < limit; i++) {
-        if (fs->fd[i] == NULL) { newfd = (int)i; break; }
+        if (fd_slot_free(fs, i)) { newfd = (int)i; break; }
     }
     if (newfd < 0) { spin_unlock_irqrestore(&fs->lock, fl); return -EMFILE; }
 
@@ -528,6 +588,12 @@ int fd_dup2(files_t *fs, int oldfd, int newfd)
     uint64_t fl = spin_lock_irqsave(&fs->lock);
     file_t *f = fs->fd[oldfd];
     if (!f) { spin_unlock_irqrestore(&fs->lock, fl); return -EBADF; }
+    /* Source and target range are validated first; a reserved target is
+     * refused without closing whatever it will later hold. */
+    if (fs->fd_reserved[newfd]) {
+        spin_unlock_irqrestore(&fs->lock, fl);
+        return -EBUSY;
+    }
     file_get(f);
     old_target = fs->fd[newfd];
     fs->fd[newfd] = f;

@@ -92,12 +92,22 @@ ssize_t copy_from_user_ft_res(void *dst, const void *src, size_t n,
     return (ssize_t)n;
 }
 
+/* Fires once inside the next successful copy_to_user_ft_res, after the
+ * copy would otherwise start.  Used to re-enter the FD APIs while
+ * files_install_pair holds its two slots reserved. */
+static void (*g_copy_to_hook)(void);
+
 ssize_t copy_to_user_ft_res(void *dst, const void *src, size_t n,
                             void (*on_fault)(void *), void *arg)
 {
     (void)on_fault; (void)arg;
     if (!dst || g_fault_copy_to)
-        return -1;
+        return -EFAULT;
+    if (g_copy_to_hook) {
+        void (*hook)(void) = g_copy_to_hook;
+        g_copy_to_hook = NULL;
+        hook();
+    }
     memcpy(dst, src, n);
     return (ssize_t)n;
 }
@@ -669,6 +679,152 @@ TEST_FUNC(test_install_socket_rejects_non_ipv4_domain)
     fake_net_service_ready = true;
 }
 
+/* ── Transactional pair publication ───────────────────────────── */
+
+/* Re-entrant probe: files_install_pair copies the two slot numbers out
+ * while both slots are reserved.  The copyout fixture calls this hook
+ * from inside the copy so every other FD path is exercised against the
+ * reservations. */
+static files_t *g_pair_fs;
+static int g_pair_src_fd = -1;
+static int g_pair_slot0 = -1;
+static int g_pair_slot1 = -1;
+static bool g_pair_slot0_visible, g_pair_slot1_visible;
+static bool g_pair_fork_inherited;
+static int g_pair_alloc_rc, g_pair_dup_rc, g_pair_dupfd_rc, g_pair_dup2_rc;
+static bool g_pair_bad_source_badf;
+
+static void pair_reservation_probe(void)
+{
+    file_t *v0 = files_get_file(g_pair_fs, g_pair_slot0);
+    file_t *v1 = files_get_file(g_pair_fs, g_pair_slot1);
+    g_pair_slot0_visible = v0 != NULL;
+    g_pair_slot1_visible = v1 != NULL;
+    files_put_file(v0);
+    files_put_file(v1);
+
+    /* fork/dup-table copy must not inherit a reserved slot. */
+    files_t *child = files_dup(g_pair_fs);
+    g_pair_fork_inherited = child && child->fd[g_pair_slot0] != NULL;
+    files_unpin(child);
+
+    /* Every allocation search skips the reservations. */
+    file_t *probe = file_alloc();
+    assert_not_null(probe);
+    g_pair_alloc_rc = fd_alloc_limit(g_pair_fs, probe, 0, 3);
+    if (g_pair_alloc_rc < 0) file_put(probe);
+    else fd_close(g_pair_fs, g_pair_alloc_rc);
+
+    g_pair_dup_rc = fd_dup(g_pair_fs, g_pair_src_fd);
+    if (g_pair_dup_rc >= 0) fd_close(g_pair_fs, g_pair_dup_rc);
+
+    g_pair_dupfd_rc = fd_dupfd(g_pair_fs, g_pair_src_fd, 1);
+    if (g_pair_dupfd_rc >= 0) fd_close(g_pair_fs, g_pair_dupfd_rc);
+
+    /* A reserved target is refused after the source is validated. */
+    g_pair_dup2_rc = fd_dup2(g_pair_fs, g_pair_src_fd, g_pair_slot0);
+    g_pair_bad_source_badf =
+        fd_dup2(g_pair_fs, NOFILE + 1, g_pair_slot0) == -EBADF;
+}
+
+TEST_FUNC(test_install_pair_reserves_slots)
+{
+    files_t *fs = install_table_new(3);
+    int src = install_placeholder(fs);          /* slot 0: dup source */
+    assert_eq(0, src);
+
+    file_t *first = file_alloc();
+    file_t *second = file_alloc();
+    assert_not_null(first);
+    assert_not_null(second);
+
+    g_pair_fs = fs;
+    g_pair_src_fd = src;
+    g_pair_slot0 = 1;
+    g_pair_slot1 = 2;
+    g_copy_to_hook = pair_reservation_probe;
+
+    int fds[2] = { -1, -1 };
+    assert_eq(0, files_install_pair(fs, first, second, fds, 3));
+
+    assert_eq(1, fds[0]);
+    assert_eq(2, fds[1]);
+    assert_eq(first, fs->fd[1]);
+    assert_eq(second, fs->fd[2]);
+    assert_eq(1, first->refcount);
+    assert_eq(1, second->refcount);
+
+    assert_false(g_pair_slot0_visible);
+    assert_false(g_pair_slot1_visible);
+    assert_false(g_pair_fork_inherited);
+    assert_eq(-EMFILE, g_pair_alloc_rc);
+    assert_eq(-EMFILE, g_pair_dup_rc);
+    assert_eq(-EMFILE, g_pair_dupfd_rc);
+    assert_eq(-EBUSY, g_pair_dup2_rc);
+    assert_true(g_pair_bad_source_badf);
+
+    fd_close(fs, 1);
+    fd_close(fs, 2);
+    fd_close(fs, 0);
+}
+
+TEST_FUNC(test_install_pair_rolls_back_on_failure)
+{
+    /* Only one slot below the limit: the pair is refused before any
+     * reference is taken, and the same slots work once room exists. */
+    files_t *fs = install_table_new(2);
+    assert_eq(0, install_placeholder(fs));
+
+    file_t *a = file_alloc();
+    file_t *b = file_alloc();
+    assert_not_null(a);
+    assert_not_null(b);
+
+    int fds[2] = { -1, -1 };
+    assert_eq(-EMFILE, files_install_pair(fs, a, b, fds, 2));
+    assert_eq(1, a->refcount);
+    assert_eq(1, b->refcount);
+    assert_eq(-1, fds[0]);
+    assert_eq(-1, fds[1]);
+    assert_null(fs->fd[1]);
+
+    fd_close(fs, 0);
+    assert_eq(0, files_install_pair(fs, a, b, fds, 2));
+    assert_eq(0, fds[0]);
+    assert_eq(1, fds[1]);
+    fd_close(fs, 0);
+    fd_close(fs, 1);
+
+    /* Copyout failure releases both reservations and takes no
+     * reference; the same call then succeeds. */
+    files_t *fs2 = install_table_new(2);
+    file_t *c = file_alloc();
+    file_t *d = file_alloc();
+    assert_not_null(c);
+    assert_not_null(d);
+
+    g_fault_copy_to = true;
+    int fds2[2] = { -1, -1 };
+    assert_eq(-EFAULT, files_install_pair(fs2, c, d, fds2, 2));
+    g_fault_copy_to = false;
+
+    assert_eq(1, c->refcount);
+    assert_eq(1, d->refcount);
+    assert_null(fs2->fd[0]);
+    assert_null(fs2->fd[1]);
+
+    /* No reservation leaked: a plain install takes slot 0 again. */
+    file_t *probe = file_alloc();
+    assert_eq(0, fd_alloc_limit(fs2, probe, 0, 2));
+    fd_close(fs2, 0);
+
+    assert_eq(0, files_install_pair(fs2, c, d, fds2, 2));
+    assert_eq(0, fds2[0]);
+    assert_eq(1, fds2[1]);
+    fd_close(fs2, 0);
+    fd_close(fs2, 1);
+}
+
 TEST_FUNC(test_install_accept_failure_releases_socket)
 {
     install_table_new(OS01_NOFILE_CAPACITY);
@@ -990,6 +1146,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_install_pipe_needs_two_slots),
     TEST_ENTRY(test_install_socket_failure_releases_socket),
     TEST_ENTRY(test_install_socket_rejects_non_ipv4_domain),
+    TEST_ENTRY(test_install_pair_reserves_slots),
+    TEST_ENTRY(test_install_pair_rolls_back_on_failure),
     TEST_ENTRY(test_install_accept_failure_releases_socket),
     TEST_ENTRY(test_install_ptmx_failure_releases_pty),
     TEST_ENTRY(test_install_open_fd_survives_limit_lowering),
