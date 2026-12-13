@@ -13,6 +13,7 @@
 #include <memory/memory.h>
 #include <memory/slab.h>
 #include <kernel.h>
+#include <arch/features.h>
 #include <fs/file.h>   // file_t / files_t full definition
 #include <tty/pty.h>    // pty_struct full definition (file.h only fwd-declares)
 #if OS01_HAS_NET

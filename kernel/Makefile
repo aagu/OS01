@@ -526,12 +526,10 @@ ALL_CFLAGS += -I$(CURDIR)/../libc/include
 # derives every other layout constant. The same flags feed the
 # preprocessed linker script (LINKER_SCRIPT below).
 ALL_CFLAGS += $(AARCH64_LAYOUT_CFLAGS)
-# 网络门（roadmap P2「aarch64 网络栈接入」任务 2）：产品内核的 OS01_HAS_NET
-# 与源表门控共用同一个 ARCH_ENABLE_LWIP（arch/aarch64/make.config 按
-# KERNEL_SELFTEST 取值），自测变体保持 0。kernel/include/arch/features.h 的
-# aarch64 裸编译默认仍为 0，只有产品内核的 Kbuild 参数显式开启。
-ALL_CFLAGS += -DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)
 endif
+# 网络门（roadmap P2「aarch64 网络栈接入」任务 2）：双架构产品内核的 OS01_HAS_NET
+# 与源表门控共用同一个 ARCH_ENABLE_LWIP（x86_64 恒为 1，aarch64 按 KERNEL_SELFTEST 取值）。
+ALL_CFLAGS += -DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)
 # ../runtime/builtins/udivti3.c (single-source __udivti3, see
 # docs/arch/cross-boundary-symbols.md §2.1) includes <os01/compiler_rt.h>
 # from the runtime component's own include tree.
