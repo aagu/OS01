@@ -1,6 +1,6 @@
 # UDM 生产接线与驱动迁移规范
 
-对应 [ARCH-9 二期后续](../../docs/roadmap.md#udm-生产接线与驱动迁移arch-9-二期后续)。基于 `feat/udm` 的 `3b20013e`，延续 [UDM-1..4](../../docs/driver/driver.md)。
+对应 [ARCH-9 二期后续](../../../docs/roadmap.md#udm-生产接线与驱动迁移arch-9-二期后续)。基于 `feat/udm` 的 `3b20013e`，延续 [UDM-1..4](../../../docs/driver/driver.md)。
 
 ## 目标与交付范围
 
@@ -45,4 +45,4 @@
 - 宿主测试覆盖 BAR 类型、掩码、边界/翻译、W1C、注入错误后的状态恢复、禁止写的后端、注册容量与重复调用；验证原 PCI probe 只一次和失败归因。根盘夹具覆盖无盘、GUID 歧义、profile 过滤、整盘 FAT32、ext2 成功与失败、`/boot` 非致命。
 - 宿主测试覆盖三个总线的实际适配入口、boot phase 顺序、class 延迟/即时发布、冲突及重试、HID 组回滚、共享输入 ABI。确定性并发夹具交错 Inspect、remove/PM、open/release；核对回滚顺序、遗留 DMA 的隔离及重试后恰好一次拔出。
 - x86_64 产品 QEMU 核对 `/proc/devices` 实际 BDF/资源、AHCI 与 USB 根盘、失败串口记录和键鼠退役；aarch64 QEMU 核对 VirtIO MMIO 根盘及节点、PCI/USB 根盘回归。使用 QMP 现有 USB HID 拔出场景验证对应接口记录消失，存活实例、共享输入和根盘仍可访问。保留无设备负向控制。现有 host/static、boot-failure、driver-model、USB boot/HID 套件与 aarch64 PCIe、USB boot 复验纳入实现计划。
-- RPi5、Q8B 分别以 [USB 真机引导资格](../../docs/driver/aarch64-usb-boot-qualification.md) 的实际 profile 验证 xHCI、UDM 条目、串口与 USB 根盘；无板时明确记录待验，QEMU 证据只用于其覆盖的路径。实现落地之后同步现行驱动文档和路线图状态。
+- RPi5、Q8B 分别以 [USB 真机引导资格](../../../docs/driver/aarch64-usb-boot-qualification.md) 的实际 profile 验证 xHCI、UDM 条目、串口与 USB 根盘；无板时明确记录待验，QEMU 证据只用于其覆盖的路径。实现落地之后同步现行驱动文档和路线图状态。

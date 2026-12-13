@@ -12,7 +12,7 @@
 
 ## 全局约束
 
-- 在 `/home/aagu/OS01/.worktrees/udm` 的 `feat/udm` 上按任务顺序实现。保持双架构、现有启动顺序、根盘策略、设备名、I/O 和错误等级。架构边界遵循 [AGENTS.md](../../AGENTS.md)。
+- 在 `/home/aagu/OS01/.worktrees/udm` 的 `feat/udm` 上按任务顺序实现。保持双架构、现有启动顺序、根盘策略、设备名、I/O 和错误等级。架构边界遵循 [AGENTS.md](../../../AGENTS.md)。
 - `DEVICE_MAX_DEVICES=128`，其中 16 槽留给首批生产非 PCI 对象。输出保留 `Version: 1`；设备快照文本上限 256 KiB 含 NUL。
 - sizing 仅用于后端明确授权、BDF 可访问且初始 BME 为 0 的启动枚举。aarch64 真机交接和白名单受限路径走只读。现有 block/GPT、PCI/USB 的用户态枚举 ABI 继续可用。
 - IRQ 只传事件。首批运行时拔出只接 xHCI Boot HID 内部接口，USB MSC、根盘与独立 class devfs 节点不进入拔出入口。维持现有 DMA 隔离和生命周期。
@@ -127,5 +127,5 @@ make PROFILE=aarch64-clang AARCH64_PLATFORM=rpi5 aarch64-uefi
 make PROFILE=aarch64-clang AARCH64_PLATFORM=dragon-q8b aarch64-uefi
 ```
 
-- [ ] 在两块板按 [USB 真机引导资格](../../docs/driver/aarch64-usb-boot-qualification.md) 的实际 profile 入 ash，留存串口及 `cat /proc/devices`，核对对应 platform xHCI 条目、root/boot 设备、USB 根盘读写与 HID。无板则分别登记待验与具体剩余入口，QEMU 和构建证据保持各自口径。
+- [ ] 在两块板按 [USB 真机引导资格](../../../docs/driver/aarch64-usb-boot-qualification.md) 的实际 profile 入 ash，留存串口及 `cat /proc/devices`，核对对应 platform xHCI 条目、root/boot 设备、USB 根盘读写与 HID。无板则分别登记待验与具体剩余入口，QEMU 和构建证据保持各自口径。
 - [ ] 依据实际结果更新现行驱动文档、路线图和 changelog。保留未取得的真机验证及 spec 明示的后续范围，禁止改动只读档案。提交 `test(docs): qualify UDM production wiring`。

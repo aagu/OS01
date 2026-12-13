@@ -2,7 +2,7 @@
 
 ## 范围与落位
 
-[路线图 DUP-5](../../docs/roadmap.md#一同类对象冗余与重复代码收敛dup-5--dup-9) 要求 PCI Legacy 与现代 MMIO 共用 VirtIO-net 协议核心，同时保留已有网络、IRQ 降级和故障隔离能力。PCI 继续匹配 `1af4:1000` 与有效 I/O BAR0，MMIO 继续在 QEMU virt 的 coherent 槽位接入 v2 网卡。
+[路线图 DUP-5](../../../docs/roadmap.md#一同类对象冗余与重复代码收敛dup-5--dup-9) 要求 PCI Legacy 与现代 MMIO 共用 VirtIO-net 协议核心，同时保留已有网络、IRQ 降级和故障隔离能力。PCI 继续匹配 `1af4:1000` 与有效 I/O BAR0，MMIO 继续在 QEMU virt 的 coherent 槽位接入 v2 网卡。
 
 核心落在 `kernel/driver/virtio_net_core.c`，内部契约放 `kernel/include/driver/virtio_net_core.h`。核心负责 VirtIO-net 描述符、包头、pbuf 与 NIC 生命周期，归属驱动层。`kernel/net/` 持有多种 NIC 使用的注册表和 lwIP 适配，放入 VirtIO 协议会引入设备专属依赖。只抽出 split-ring helper 会留下两套收发、注册和清理路径。沿用现有 PCI 与 MMIO 附着文件，并将 split-ring 类型与访存 helper 从 `driver/virtio_mmio.h` 提取到 `bus/virtio/vring.h`，供网卡与既有 MMIO 调用者共用。
 

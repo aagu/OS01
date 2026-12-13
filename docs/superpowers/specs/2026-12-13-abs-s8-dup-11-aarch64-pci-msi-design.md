@@ -2,7 +2,7 @@
 
 ## 目标与边界
 
-落实[路线图 ABS-S8 与 DUP-11](../../docs/roadmap.md#p2-子系统与跨架构治理代码去重与抽象校准)。把 PCI MSI 域选择从 GICv2m 后端移到 AArch64 独立模块，提取 GICv2m 与 BCM2712 MIP 共用的 GICv2 SPI 生命周期，以及三个后端共用的 MSI-X 表空解绑。QEMU virt GICv2m、QEMU virt GICv3 ITS、RPi 5 RP1 MIP 与 x86_64 的原有行为均需保持。
+落实[路线图 ABS-S8 与 DUP-11](../../../docs/roadmap.md#p2-子系统与跨架构治理代码去重与抽象校准)。把 PCI MSI 域选择从 GICv2m 后端移到 AArch64 独立模块，提取 GICv2m 与 BCM2712 MIP 共用的 GICv2 SPI 生命周期，以及三个后端共用的 MSI-X 表空解绑。QEMU virt GICv2m、QEMU virt GICv3 ITS、RPi 5 RP1 MIP 与 x86_64 的原有行为均需保持。
 
 本批次涵盖 AArch64 架构实现及其宿主链接和回归用例。沿用 PCI MSI 域接口、向量和映射的所有权、固件拓扑发现、控制器初始化及中断发布 API。ABS-S10、ITS 的 LPI 生命周期、RP1 legacy IRQ、PCI 核心和 x86_64 实现继续按现有路径工作。
 

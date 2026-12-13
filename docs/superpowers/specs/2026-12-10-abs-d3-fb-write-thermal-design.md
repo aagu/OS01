@@ -2,7 +2,7 @@
 
 ## 目标与现状
 
-[路线图 ABS-D3](../../docs/roadmap.md) 包含两个可独立验收的改动。帧缓冲写入视图归入共享协调器，三个帧缓冲弱定义退出内核构建。共享 thermal 缓存归入中立驱动目录，保留采样、发布和启动行为。
+[路线图 ABS-D3](../../../docs/roadmap.md) 包含两个可独立验收的改动。帧缓冲写入视图归入共享协调器，三个帧缓冲弱定义退出内核构建。共享 thermal 缓存归入中立驱动目录，保留采样、发布和启动行为。
 
 当前两个架构的 `OS01_HAS_FB_WRITER_LEASE` 都是 1。`arch_fb_write_begin/end` 的 x86_64 强实现和 aarch64 实际编译到的弱实现都使用 lease。aarch64 在早期映射成功后先发布 GOP snapshot，再绘制 boot logo。aarch64 也已有 BCM2712 温度后端，所以 thermal 迁移须同时保留 x86 DTS 和 aarch64 的强实现。
 

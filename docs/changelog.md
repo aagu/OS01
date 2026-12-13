@@ -5,6 +5,12 @@
 
 ## 2026-12-13
 
+- docs(superpowers): **归档归位——把根目录错位的 `superpowers/` 迁入 `docs/superpowers/`**：
+  - 根目录 `superpowers/` 下的 **8 份 spec 与 7 份 plan**（DUP-5 / DUP-6 / DUP-8 / ABS-D3 / ABS-S8 + DUP-11 / UDM 生产接线 / AF_UNIX socketpair / aarch64 early MMIO window）此前落在仓库根，与 `docs/superpowers/`（spec / plan / report 只读归档）分离；现整体迁入 `docs/superpowers/{specs,plans}/`，git 识别为 15 个纯重命名，无内容删除。
+  - **相对链接深度同步**：迁入后目录深度由 2 层变 3 层，文件内指向仓库根的 `../../` 相对链接统一改为 `../../../`（`../../docs/roadmap.md` → `../../../docs/roadmap.md`，`../../AGENTS.md` → `../../../AGENTS.md`），与归档内既有写法一致；`../specs/...` 同级引用不受影响。
+  - **入链恢复**：`docs/net/network.md` 与 `docs/changelog.md` 中指向这些 spec 的相对链接（相对 `docs/`）现已可解析；`docs/changelog.md` 的 DUP-5 条目此前因 spec 尚未入库而摘除的链接一并恢复。
+  - 根目录 `superpowers/` 已删除；`.superpowers/`（工具侧 SDD 工作区产物，`.gitignore` 忽略）保持原位不动。
+
 - refactor(sched,signal): **DUP-13 + ABS-S11 闭环——POSIX 信号出队状态机上提中立层，致命信号检测中立化**：
   - **出队状态机统一**：`kernel/sched/signal.c` 抽提中立 `signal_dequeue_action()`（声明于 `kernel/include/sched/signal.h`），双架构共用同一套出队与默认动作判定（`pending & ~blocked` 过滤、`SIGKILL` / `SIGSTOP` 不可屏蔽、`SIG_IGN` 清除、`SIG_DFL` 默认忽略 / PID 1 免疫 / 致命退出、`sa_restorer == NULL` 终止）；架构层只保留用户态 `sigframe` 构造、FP 保存 / 恢复与寄存器帧改写（x86_64 `kernel/arch/x86_64/intr/trap.c`、aarch64 `kernel/arch/aarch64/intr/signal.c`）。消除原有「x86_64 按 `1..NSIG-1` 顺序扫描 vs aarch64 优先 `SIGKILL` + `ctzll`」的语义漂移。
   - **致命信号检测中立化**：`arch_signal_pending_fatal()` 全树 0 命中，改由 `kernel/sched/signal.c` 的 `signal_pending_fatal()` / `signal_pending_fatal_for()` 承担；`kernel/fs/file.c`、`kernel/fs/unix_socket.c`、`kernel/net/socket.c`、`kernel/net/sys_arch.c`、`kernel/tty/tty.c` 共 13 处调用点的阻塞 I/O `-EINTR` 判定双架构一致——aarch64 阻塞管道 / socket / TTY 此前无法被致命信号打断的静默缺陷闭环。
@@ -179,7 +185,7 @@
   - **共享磁盘命名分配**：在 `kernel/include/block/blockdev.h` 与 `kernel/block/blockdev.c` 新增 `block_alloc_disk_name(prefix, out_name, max_len)`，在 `g_registry_lock` 下扫描 `<prefix><a..z>` 避让已注册名称；`kernel/driver/ahci.c` 删除私有 `ahci_alloc_disk_name()` 改用该接口，`kernel/driver/virtio_blk.c` 去掉 `'a' + s_dev_count` 硬编码改为调用 `block_alloc_disk_name("hd", ...)`，消除 `ahci` 先占用 `hda` 时 `virtio-blk` `-EEXIST` 失败。
   - **测试与验证**：`hosttests/cases/test_virtio_blk_udm.c` 新增 `test_remove_reset_fail_preserves_dev_failed` 与 `test_disk_name_skips_existing_hda`（`test_virtio_blk_udm.elf` 371/371 PASS）；`qemutests/aarch64_pcie_test.py` 的 `ahci-virt` 对齐为读取 `/dev/hda`（因 `ahci` 在 `device-boot` 阶段先于 `virtio-blk` 探测），`make PROFILE=aarch64-clang test-aarch64-pcie` 中 `ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam` 均 PASS（`bochs-virt` 在 `thermal` 后挂起，属既有问题）；`make test-host` 与 `make test-static` 全绿。
 
-- refactor(net,virtio): **DUP-5 闭环——VirtIO-net 协议层与传输层解耦，PCI Legacy 与现代 MMIO 共用同一份协议核心**（分支 `feat/dup-5-virtio-net-core`）：
+- refactor(net,virtio): **DUP-5 闭环——VirtIO-net 协议层与传输层解耦，PCI Legacy 与现代 MMIO 共用同一份协议核心**（分支 `feat/dup-5-virtio-net-core`，设计 [`superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md`](superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md)）：
   - **架构分层**：协议层（vring 描述符/avail/used、RX 有界快照与 pbuf 交付、TX 页所有权与 used-id 回收、`net_device_ops`、stop 状态机与在途引用）上提为架构中立 `kernel/driver/virtio_net_core.c`（接口 `kernel/include/driver/virtio_net_core.h`，环类型与屏障 helper 在 `kernel/include/bus/virtio/vring.h`）；PCI Legacy `kernel/arch/x86_64/driver/virtio-net.c` 与 virtio-mmio `kernel/driver/virtio_net_mmio.c` 只保留传输附着（槽位/BDF 发现、reset 与 feature 握手、环分配与发布、中断归属、拆解顺序）。
   - **核心中立性**：核心不含任何 PCI/MMIO 寄存器偏移、I/O 端口操作或按架构的条件编译；传输差异一律经 `struct virtio_net_profile` 表达——PCI 为 10 字节头 / RX 载荷 1599 / poll 上限 64 / 保留一个 TX 槽 / poll 返回已消费数 / 不上报 IRQ 计数，MMIO 为 12 字节头 / RX 载荷 1600 / poll 上限 16 / TX 用满全部槽 / poll 返回已交付数 / 上报 IRQ 计数。
   - **行为收紧**：`virtio_net_core_irq` 改为只在传输确认了已定义 ISR 位时才计数并唤醒——未定义位单独出现时既不 ack、不计数也不唤醒；MMIO 的 IRQ 计数因此与旧驱动一致。

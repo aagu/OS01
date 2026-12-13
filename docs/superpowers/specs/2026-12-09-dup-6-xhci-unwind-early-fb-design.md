@@ -1,6 +1,6 @@
 # DUP-6 板级 xHCI、DMA、异常回溯与早期 framebuffer
 
-[DUP-6](../../docs/roadmap.md) 分两批实施。第一批收敛 RP1 和 Dragon Q8B 的 DWC3/xHCI 附着与 DMA cache 操作。第二批收敛双架构异常回溯的公共帧逻辑和启动期 `Pos` 初始化。ABS-S5 已将中立 `kernel/driver/xhci_dma.c` 的架构分支替换为 `arch_dma_mb()`。本次处理仍在 aarch64 xHCI 后端内联的 cache 维护。
+[DUP-6](../../../docs/roadmap.md) 分两批实施。第一批收敛 RP1 和 Dragon Q8B 的 DWC3/xHCI 附着与 DMA cache 操作。第二批收敛双架构异常回溯的公共帧逻辑和启动期 `Pos` 初始化。ABS-S5 已将中立 `kernel/driver/xhci_dma.c` 的架构分支替换为 `arch_dma_mb()`。本次处理仍在 aarch64 xHCI 后端内联的 cache 维护。
 
 ## 第一批　板级 xHCI 和 DMA
 

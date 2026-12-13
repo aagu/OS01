@@ -2,7 +2,7 @@
 
 ## 目标
 
-[路线图 DUP-8](../../docs/roadmap.md) 要求将 VirtIO-MMIO 的 UDM 适配、槽位枚举和注册从块驱动上提。现有 `kernel/driver/virtio_mmio.c` 已供块和网卡复用寄存器、状态、队列和中断原语。本次在此基础上提供可按 VirtIO device ID 调用的启动期扫描入口，由真实的 `virtio_driver` 经 VirtIO bus 匹配。DUP-5 可用这个入口迁移网卡，届时再迁移现有网卡的特性协商、IRQ 和 DMA 生命周期。
+[路线图 DUP-8](../../../docs/roadmap.md) 要求将 VirtIO-MMIO 的 UDM 适配、槽位枚举和注册从块驱动上提。现有 `kernel/driver/virtio_mmio.c` 已供块和网卡复用寄存器、状态、队列和中断原语。本次在此基础上提供可按 VirtIO device ID 调用的启动期扫描入口，由真实的 `virtio_driver` 经 VirtIO bus 匹配。DUP-5 可用这个入口迁移网卡，届时再迁移现有网卡的特性协商、IRQ 和 DMA 生命周期。
 
 ## 落位与启动契约
 
