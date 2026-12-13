@@ -5,6 +5,12 @@
 
 ## 2026-12-13
 
+- refactor(net,e1000): **ABS-S7 闭环——将 `e1000.c` 迁至中立 `kernel/driver/e1000.c` 并复用 `pci_map_bar_mmio()` 与 `arch_irq_register_gsi()`**：
+  - **中立化迁移**：`kernel/arch/x86_64/driver/e1000.c` 迁至 `kernel/driver/e1000.c` 并纳入 `kernel/Makefile` 的 `NEUTRAL_KERNEL_C_SOURCES`（`ARCH_ENABLE_LWIP` 门控块）；移除 `<arch/x86_64/pte.h>`、`<arch/x86_64/vmm.h>`、`<memory/vmm.h>` 与 `<intr/interrupt.h>` 依赖。
+  - **跨架构原语替换**：BAR0 映射改为 `pci_map_bar_mmio(pdev, 0U, 0x20000ULL, &mmio_phys, &mmio_virt, NULL)`；INTx 注册/注销改为 `arch_irq_register_gsi()` / `arch_irq_unregister_gsi()`；MDIC 轮询内的内联 `pause` 改为 `<arch/cpu.h>` 的 `arch_cpu_pause()`。
+  - **宿主测试与文档同步**：`hosttests/mk/net.mk` 更新源路径，`hosttests/cases/test_e1000_instances.c` 补齐 `s_fake_backend.map_mmio`、`bars[0].size` 与 `arch_irq_{register,unregister}_gsi` 委托；同步更新 `docs/net/network.md` 与 `docs/roadmap.md`。
+  - **门禁**：`kernel/driver/e1000.c` 零 `arch/x86_64`/`x86_` 泄漏；`make lib && make test-host` 全绿、`make test-static` 全绿；x86_64 `make test-qemu SUITE=network` 11/11 全绿；`aarch64-clang` 编译链接通过并在 QEMU `-device e1000,netdev=net0` 探活成功（`e1000: eth0 irq_mode=INTX irq=36` + `DHCP_ACK received`）。
+
 - docs(roadmap): **路线图清理——移除已完成项、滚动裁剪闭环索引并同步配套文档**：
   - **移除已完成项**：删除「UDM 生产接线与驱动迁移（ARCH-9 二期后续）」整节（UDM-1..4 底座、首批生产驱动与 Dragon Q8B / RPi5 双真机 `/proc/devices` 取证均已闭环，后续新驱动归入 P4）；删除「非 BSP CPU 强制 `enable-method=psci`」行（有意不支持、非待修 bug，边界改记入 `docs/arch.md`）；压缩各行内已闭环描述（E2E 套件 aarch64 化的 `poll` SMP 与 `MODE=systest` 门禁、PCIe 二期的软件与 QEMU E2E 段、GICv2 取证的 Q8B 侧、P5 动态链接器 T1..T4 与 clone 前置与 `/proc` / HTTPS / apk 的相邻进展）；治理小节改为指针式表述（历轮已闭环 22 项，待办 6 项：`DUP-9` / `DUP-11` / `ABS-S7..S10`）；基准刷新至 `dd70712a`。
   - **闭环索引滚动裁剪**：「近期闭环索引」窗口由 2026-12-05 ~ 2026-12-13 前移为 2026-12-10 ~ 2026-12-13，移除 26 条旧条目（完整记录仍在本文档），保留 16 条。

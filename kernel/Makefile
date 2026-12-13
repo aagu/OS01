@@ -229,7 +229,7 @@ NEUTRAL_KERNEL_C_SOURCES += \
     net/socket.c net/sys_arch.c \
     ipc/mbox.c syscall/sys_net.c \
     driver/virtio_net_core.c driver/virtio_net_mmio.c driver/virtio_net_pci.c \
-    driver/cadence_gem.c driver/dwxgmac.c driver/tc956x_net.c
+    driver/cadence_gem.c driver/dwxgmac.c driver/tc956x_net.c driver/e1000.c
 endif
 
 ifneq ($(OS01_ENABLE_USERSPACE),0)

@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 6 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（历轮治理任务仅余 **6 项**：代码去重 `DUP-9` / `DUP-11`，抽象过浅 `ABS-S7..10`；后续新硬件驱动如 NVMe 归入 P4） |
+| **P2** | 架构治理 / 扩展性 | 5 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（历轮治理任务仅余 **5 项**：代码去重 `DUP-9` / `DUP-11`，抽象过浅 `ABS-S8..10`；后续新硬件驱动如 NVMe 归入 P4） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1（真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -61,7 +61,7 @@
 
 ## P2 子系统与跨架构治理（代码去重与抽象校准）
 
-历轮治理任务已闭环 22 项（`DUP-1..8`、`ABS-S1..6`、`ABS-D1..6`、`DUP-10`、`DUP-12`），**当前待办 6 项**：代码去重 2 项（`DUP-9`、`DUP-11`）与架构抽象校准 4 项（`ABS-S7..S10`）。第三轮全树复扫基于 `9e6fd29`（含新落地的 GICv3/ITS、TC956x/XGMAC、Cadence GEM、SDHCI/Q8B、Fan 子系统与 RTC/Thermal 演进）；闭环详情见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
+历轮治理任务已闭环 23 项（`DUP-1..8`、`ABS-S1..7`、`ABS-D1..6`、`DUP-10`、`DUP-12`），**当前待办 5 项**：代码去重 2 项（`DUP-9`、`DUP-11`）与架构抽象校准 3 项（`ABS-S8..S10`）。第三轮全树复扫基于 `9e6fd29`（含新落地的 GICv3/ITS、TC956x/XGMAC、Cadence GEM、SDHCI/Q8B、Fan 子系统与 RTC/Thermal 演进）；闭环详情见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」。所有任务均默认保持双架构零行为回归，且不阻塞主线功能开发。
 
 ### 一、同类对象冗余与重复代码收敛（DUP-9 / DUP-11）
 
@@ -70,17 +70,16 @@
 | **DUP-9：双架构 CPU 特性缓存 / 熵降级状态机与 `file.c`/`poll.c` FD 分发收敛** | ① `kernel/arch/{x86_64,aarch64}/cpu/features.c`（48 vs 40 行，61.4% 相似）重复实现原子单例缓存；`kernel/arch/{x86_64,aarch64}/cpu/random.c`（114 vs 159 行，51.3% 相似）重复「强源×4 → 弱源×4 → 失败清零」状态机 ② `kernel/fs/file.c`（1525 行，第 847/1189/1417 行共 3 处大型 `switch (f->type)`）与 `kernel/fs/poll.c:191` 按 `FD_*` 枚举集中扇出，新增 FD 类型须跨 4 处同步修改 | 拆为两小步独立验收：① 将 `cpu_features` 缓存与 `random` 降级状态机上提为中立实现（架构仅提供单次探测/64 位取数原语）② 为 `file_t` 引入轻量 `struct file_ops`（`read`/`write`/`ioctl`/`poll`/`close`），收敛 `file.c` 与 `poll.c` 中的重复 `switch (f->type)` 扇出 | ① `test_entropy_quality` / `test_at_random*` / `test_aarch64_rndr_encoding` 与双架构 `cpu_features` hosttests 全绿 ② `file.c`/`poll.c` 消除集中式 `switch (f->type)`，双架构 `systest`（含 pipe/pty/socket/regular/devfs/poll/select）全绿 | 无 |
 | **DUP-11：AArch64 GICv2m 与 BCM2712 MIP MSI 后端抽提共享 SPI 绑定/解绑辅助** | `kernel/arch/aarch64/intr/gicv2m_msi.c:226-310` 与 `kernel/arch/aarch64/intr/bcm2712_mip_msi.c:165-280` 几乎逐行重复 GICv2 SPI 型 MSI 向量的 `bind_handler` / `unbind_handler`（校验 `GIC_INTID_SPI_FIRST..nr_intids` → 注册 trampoline → `publish_handlers` → `gic_spi_set_edge(true)` → `gic_clear_pending` → `gic_irq_config*` → 失败回滚）；且 `gicv2m_msi.c:319`、`bcm2712_mip_msi.c:309`、`gicv3_its.c:1629` 三处均各自重复 `unmap_msix_table` 空实现与 `aarch64_pci_map_mmio_dev()` 包装 | 在 `kernel/arch/aarch64/intr/` 下抽提共享的 `gic_spi_msi_bind_handler()` / `gic_spi_msi_unbind_handler()` 与通用 `aarch64_msi_unmap_table_noop()`，令 `gicv2m_msi.c` 与 `bcm2712_mip_msi.c` 仅保留硬件门铃地址与槽位分配差异 | GICv2m 与 BCM2712 MIP 共享同一套 GIC SPI 绑定/解绑实现；`gicv2m_msi`、`bcm2712_mip_msi`、`gicv3_its` hosttest 及 QEMU GICv2m/GICv3-ITS PCI MSI E2E 门禁全绿 | 无（可与 `ABS-S8` 同批） |
 
-### 二、硬件架构中立抽象过浅治理（ABS-S7 ~ ABS-S10）
+### 二、硬件架构中立抽象过浅治理（ABS-S8 ~ ABS-S10）
 
 | 任务 | 架构边界泄漏与现状证据 | 重构范围与目标 | 独立验收标准 | 依赖 |
 |---|---|---|---|---|
-| **ABS-S7：将架构中立的 PCI 网卡 `e1000.c` 迁至 `kernel/driver/` 并复用 `pci_map_bar_mmio()`** | `kernel/bus/pci/core.c:741` 已提供跨架构 `pci_map_bar_mmio()`（已被 `tc956x_net.c:800,810` 与 `xhci_pci.c:63` 复用），`e1000.c` 的中断（`pci_alloc_irq_vectors`/`pci_irq_request`）、屏障与 `net_device` 均已中立；仅因 `e1000.c:9-10,433` 硬编码 `<arch/x86_64/pte.h>` / `x86_vmm_map_2m(..., PAGE_KERNEL_PMD_NOCACHE)` 而滞留 `kernel/arch/x86_64/driver/e1000.c` | 将 BAR0 映射改为 `pci_map_bar_mmio(pdev, 0, 0x20000ULL, ...)`，移除 `<arch/x86_64/{pte,vmm}.h>` 依赖，将文件迁至 `kernel/driver/e1000.c` 并纳入 `NEUTRAL_KERNEL_C_SOURCES` | `kernel/driver/e1000.c` 零 `arch/x86_64` 头文件引用；x86_64 e1000 回归全绿，aarch64 编译链接通过（并可探活 QEMU `-device e1000`） | 无（前置 `DUP-12` 已闭环） |
 | **ABS-S8：将 AArch64 `arch_pci_msi_domain()` 路由从 `gicv2m_msi.c` 弱符号链拆分为独立分发层** | `kernel/arch/aarch64/intr/gicv2m_msi.c:342-361` 既实现具体 GICv2m 硬件驱动，又承担全局 `arch_pci_msi_domain()` 路由职责，通过 `__attribute__((weak))` 声明硬编码探测 `gicv3_its_msi_domain_ops()` 与 `bcm2712_mip_msi_domain_ops()` 并回退自身；三套 MSI 控制器反向耦合在单一具体驱动内，后续扩展或裁剪易触发静默回退 | 在 `kernel/arch/aarch64/intr/` 新增独立路由模块 `pci_msi.c` 唯一实现 `arch_pci_msi_domain()`（维护显式有序后端表 `gicv3_its` → `gicv2m` → `bcm2712_mip`）；`gicv2m_msi.c` 退回纯硬件后端并导出 `gicv2m_msi_domain_ops()` | `gicv2m_msi.c` 不再定义 `arch_pci_msi_domain` 或声明其他后端的 `weak` 符号；`gicv2m`/`gicv3_its`/`bcm2712_mip` hosttest 与 QEMU PCI MSI E2E 全绿 | 无（可与 `DUP-11` 同批） |
 | **ABS-S9：净化 `include/arch/thermal.h` 中的 x86 MSR 泄漏并上提 `epoch_to_datetime()` 至中立时间层** | ① `kernel/include/arch/thermal.h:106` 直接暴露 Intel DTS 专有函数 `thermal_decode_core(target, status, temp_mc)`（语义绑定 `MSR_TEMPERATURE_TARGET` TjMax 与 `IA32_THERM_STATUS`，AArch64 解码器已放 `<arch/aarch64/thermal_dtb.h>`），且 `enum thermal_reason` 混入 `NO_DTS`/`MSR`/`TARGET` 等 x86 硬件词汇 ② `kernel/include/arch/aarch64/rtc.h:25` 的纯公历换算 `aarch64_rtc_epoch_to_datetime()` 与中立 `kernel/time/timekeeping.c:34` 的 `timekeeping_datetime_to_epoch()` 互为反函数却拆落两处 | ① 将 `thermal_decode_core()` 下沉至 `kernel/include/arch/x86_64/thermal.h`，并将 `enum thermal_reason` 硬件专有枚举收敛为中立错误码（保持 `/proc/thermal` 输出兼容）② 将 `aarch64_rtc_epoch_to_datetime()` 上提为 `timekeeping_epoch_to_datetime()` 收入 `kernel/time/timekeeping.c` 与 `<time/timekeeping.h>` | `kernel/include/arch/thermal.h` 零 Intel MSR/TjMax 专有符号；`timekeeping_{datetime_to_epoch,epoch_to_datetime}` 成对提供并通过往返单测；双架构 `thermal`/`rtc`/`procfs` 测试全绿 | 无 |
 | **ABS-S10：消除 `kernel/core/main.c` 中逐子系统硬编码的 `*_devfs_register_all()` 启动挂钩** | `kernel/fs/boot.c:77,116` 已建立 UDM 延迟发布机制（`device_class_set_devfs_ready(true)` + `device_class_publish_all()`），但 `kernel/core/main.c:134-139` 仍需按外设子系统手工堆叠 `pci_devfs_register_all()`、`usb_devfs_register_all()`、`fan_devfs_register_all()`（及 `#if OS01_HAS_PCI`/`OS01_HAS_USB` 门控），每新增子系统均须改 `main.c` 并在 hosttest 中补桩（如 `9e6fd29` 刚因漏桩导致 CI 失败） | 将 `pci_devfs`、`usb_devfs`、`fan` 的 devfs 节点发布统一接入 UDM `device_class`（或 `devfs` 延迟发布注册表），在 `fs_boot_prepare()` 就绪后自动刷出；从 `kernel/core/main.c` 移除三处硬编码调用与冗余 hosttest 桩 | `kernel/core/main.c` 零 `*_devfs_register_all()` 直接调用；`/dev/pci/*`、`/dev/usb/*`、`/dev/fan0` 在双架构 QEMU 与 hosttest 中行为不变 | 无 |
 
 **推荐推进批次**（全部可按单任务开独立 PR 验收）：
-1. **跨架构统一与边界校准（中立层净化与驱动解锁）**：`ABS-S7` → `ABS-S9`
+1. **跨架构统一与边界校准（中立层净化）**：`ABS-S9`
 2. **MSI 与启动发布机制收口（结构解耦）**：`ABS-S8` + `DUP-11` → `ABS-S10`
 3. **深水区架构收敛（高收益、需完整双架构 E2E 门禁）**：`DUP-9`
 
@@ -184,6 +183,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **子系统与跨架构治理 ABS-S7：`e1000.c` 迁至中立 `kernel/driver/` 并复用 `pci_map_bar_mmio()` / `arch_irq_register_gsi()`** | 12-13 | [changelog](changelog.md#2026-12-13) · [net](net/network.md) |
 | **RPi5 真机取证（`rp1-eth` MSI-X + 8 MiB DMA SHA256 / UDM `/proc/devices` / VideoCore `setres -l` / `ospkg` 热更新）** | 12-13 | [changelog](changelog.md#2026-12-13) · [driver](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) |
 | **PCIe 总线二期（Type 1 桥 INTx swizzle / 祖先 BME / `dma-ranges` / Modern `virtio-pci` & `virtio-net-pci` + QEMU MSI-X & INTx 数据面 E2E）** | 12-13 | [changelog](changelog.md#2026-12-13) · [arch](arch.md#缺口-1pcie-总线二期与设备生态) |
 | **子系统与跨架构治理 DUP-10：aarch64 日志格式化并回中立 `log/log.c`**（删除 `arch/aarch64/runtime/{log_impl,memcpy,strcmp}.c` 历史副本（与 `-lk` 冗余），`kernel/log/log.c` 迁入 `NEUTRAL_KERNEL_C_SOURCES`；统一 `%lx`/SMP 行级锁/`g_log_level`；修复 `Pos.lock` BSS 零值=已锁导致 aarch64 FB 路径首调挂死的潜伏缺陷；Q8B 取证的 `%04u` 原样打印异常随之消除） | 12-12 | [changelog](changelog.md#2026-12-12) |

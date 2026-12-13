@@ -1,4 +1,4 @@
-// kernel/arch/x86_64/driver/e1000.c — Intel 82540EM (e1000) NIC driver
+// kernel/driver/e1000.c — Intel 82540EM (e1000) NIC driver
 #include <driver/e1000.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/msi.h>
@@ -6,19 +6,17 @@
 #include <net/device.h>
 #include <device/test_fault.h>
 #include <ipc/mbox.h>
-#include <memory/vmm.h>       // x86_vmm_map_2m, kernel_map
-#include <arch/x86_64/pte.h>  // PAGE_KERNEL_PMD_NOCACHE
-#include <memory/pmm.h>       // PAGE_2M_MASK, alloc_pages, alloc_4k_page, free_pages, free_4k_page
+#include <memory/pmm.h>       // alloc_pages, alloc_4k_page, free_pages, free_4k_page
 #include <memory/memory.h>    // Phy_To_Virt
-#include <intr/interrupt.h> // register_irq, unregister_irq
+#include <arch/irq.h>         // arch_irq_register_gsi, arch_irq_unregister_gsi
 #include <arch/spinlock.h>
 #include <arch/barrier.h>
+#include <arch/cpu.h>
 #include <log/log.h>
 #include <memory/slab.h>
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
-#include <arch/x86_64/vmm.h>
 
 #ifndef OS01_HOST_TEST
 #include "lwip/pbuf.h"
@@ -166,7 +164,7 @@ static int e1000_setup_hw(struct e1000_instance *inst)
             if (e1000_read(inst, 0x0020) & (1u << 28))
                 break;
             for (volatile int d = 0; d < 1000; d++)
-                __asm__ volatile("pause");
+                arch_cpu_pause();
         }
     }
 #endif
@@ -395,18 +393,12 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
     }
 
     uint64_t mmio_phys = 0;
-    rc = pci_bar_window(pdev, 0, PCI_BAR_MMIO32, 0, 0x20000, &mmio_phys);
-    if (rc != 0) {
-        rc = pci_bar_window(pdev, 0, PCI_BAR_MMIO64, 0, 0x20000, &mmio_phys);
-    }
-    if (rc != 0 && pdev->bars[0].valid) {
-        mmio_phys = pdev->bars[0].address;
-        rc = 0;
-    }
-    if (rc != 0 || !mmio_phys) {
+    void *mmio_virt = NULL;
+    rc = pci_map_bar_mmio(pdev, 0U, 0x20000ULL, &mmio_phys, &mmio_virt, NULL);
+    if (rc != 0 || !mmio_virt) {
         pci_set_decode(pdev, false, false);
         pci_set_bus_master(pdev, false);
-        return rc != 0 ? rc : -ENODEV;
+        return (rc != 0) ? rc : -ENODEV;
     }
 
     struct e1000_instance *inst = kmalloc(sizeof(struct e1000_instance));
@@ -419,12 +411,7 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
 
     inst->pdev = pdev;
     inst->mmio_phys = mmio_phys;
-
-#ifndef OS01_HOST_TEST
-    uint64_t bar_page = mmio_phys & PAGE_2M_MASK;
-    x86_vmm_map_2m(kernel_map, bar_page, (uintptr_t)Phy_To_Virt(bar_page), PAGE_KERNEL_PMD_NOCACHE);
-#endif
-    inst->mmio = (volatile uint8_t *)Phy_To_Virt(mmio_phys);
+    inst->mmio = (volatile uint8_t *)mmio_virt;
 
     rc = e1000_setup_hw(inst);
     if (rc != 0) {
@@ -471,10 +458,8 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
                 log_info("e1000: irq-conflict fault: redirecting INTX GSI %u to first-card slot %u\n",
                           intx_gsi, gsi_to_register);
             }
-            int irq_res = register_irq(gsi_to_register, NULL, &e1000_handler,
-                                       (uint64_t)(uintptr_t)inst,
-                                       IRQF_TRIGGER_LEVEL, "e1000");
-            if (irq_res == 1) {
+            if (arch_irq_register_gsi(gsi_to_register, e1000_msi_handler,
+                                      inst, "e1000") == 0) {
                 inst->irq_mode = NIC_INTX;
                 inst->gsi = gsi_to_register;
                 inst->irq_owned = true;
@@ -581,7 +566,7 @@ err_unwind_irq:
         inst->msix_owned = false;
     }
     if (inst->irq_owned) {
-        unregister_irq(inst->gsi);
+        (void)arch_irq_unregister_gsi(inst->gsi);
         inst->irq_owned = false;
     }
     pci_set_bus_master(pdev, false);
@@ -612,7 +597,7 @@ void e1000_remove(struct pci_device *pdev)
         inst->msix_owned = false;
     }
     if (inst->irq_owned) {
-        unregister_irq(inst->gsi);
+        (void)arch_irq_unregister_gsi(inst->gsi);
         inst->irq_owned = false;
     }
 

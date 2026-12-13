@@ -377,13 +377,65 @@ static int fake_route_gsi(const struct pci_device *pdev, uint32_t *out)
     return 0;
 }
 
+static int fake_pci_map_mmio(uint16_t domain, uint64_t cpu_phys,
+                             uint64_t length, void **out_virt)
+{
+    (void)domain;
+    (void)length;
+    if (!out_virt || cpu_phys == 0ULL) {
+        return -EINVAL;
+    }
+    *out_virt = (void *)(uintptr_t)cpu_phys;
+    return 0;
+}
+
 static struct pci_backend s_fake_backend = {
     .roots = NULL,
     .root_count = 0,
     .read32 = fake_pci_read32,
     .write32 = fake_pci_write32,
     .route_gsi = fake_route_gsi,
+    .map_mmio = fake_pci_map_mmio,
 };
+
+struct mock_gsi_slot {
+    arch_gsi_handler_fn handler;
+    void *ctx;
+};
+static struct mock_gsi_slot s_mock_gsi_slots[NR_IQRS];
+
+static void mock_gsi_trampoline(uint64_t nr, uint64_t param, pt_regs_t *regs)
+{
+    (void)param;
+    if (nr < NR_IQRS && s_mock_gsi_slots[nr].handler != NULL) {
+        s_mock_gsi_slots[nr].handler((uint32_t)nr, s_mock_gsi_slots[nr].ctx, regs);
+    }
+}
+
+int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
+                          void *ctx, const char *name)
+{
+    if (!handler || !name || gsi >= NR_IQRS) {
+        return -EINVAL;
+    }
+    if (register_irq(gsi, NULL, mock_gsi_trampoline, 0, IRQF_TRIGGER_LEVEL, name) != 1) {
+        return -EIO;
+    }
+    s_mock_gsi_slots[gsi].handler = handler;
+    s_mock_gsi_slots[gsi].ctx = ctx;
+    return 0;
+}
+
+int arch_irq_unregister_gsi(uint32_t gsi)
+{
+    if (gsi >= NR_IQRS) {
+        return -EINVAL;
+    }
+    s_mock_gsi_slots[gsi].handler = NULL;
+    s_mock_gsi_slots[gsi].ctx = NULL;
+    (void)unregister_irq(gsi);
+    return 0;
+}
 
 const struct pci_backend *arch_pci_backend(void)
 {
@@ -412,6 +464,7 @@ static void setup_fixture(struct fake_e1000_fixture *fix, uint8_t slot)
     fix->pdev.bars[0].kind = PCI_BAR_MMIO64;
     fix->pdev.bars[0].valid = true;
     fix->pdev.bars[0].address = (uint64_t)(uintptr_t)fix->mmio_space;
+    fix->pdev.bars[0].size = 0x20000ULL;
 
     // Set up MAC address in RAL0/RAH0
     uint32_t ral = 0x12005452; // 52:54:00:12
