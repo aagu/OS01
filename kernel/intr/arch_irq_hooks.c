@@ -48,3 +48,21 @@ int arch_irq_route_prepare(uint32_t gsi, uint64_t *vector)
     *vector = arch_irq_gsi_to_vector(gsi);
     return 0;
 }
+
+__attribute__((weak))
+int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
+                          void *ctx, const char *name)
+{
+    (void)gsi;
+    (void)handler;
+    (void)ctx;
+    (void)name;
+    return -ENOTSUP;
+}
+
+__attribute__((weak))
+int arch_irq_unregister_gsi(uint32_t gsi)
+{
+    (void)gsi;
+    return -ENOTSUP;
+}

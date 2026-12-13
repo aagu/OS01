@@ -11,6 +11,8 @@
 #include <percpu/percpu.h>
 #include <arch/mmu.h>
 #include <memory/slab.h>
+#include <arch/irq.h>
+#include <errno.h>
 
 static struct gic_dev g_gic;
 struct gic_dev *gic_dev_current(void) { return &g_gic; }
@@ -178,5 +180,114 @@ uint32_t gic_dbg_last_iar(void)
 uint32_t unregister_irq(uint32_t gsi)
 {
     (void)gic_irq_configure(gsi, false, 0x00, 0x00);
+    return 0;
+}
+
+#define AARCH64_GSI_SLOTS 32u
+
+struct aarch64_gsi_slot {
+    bool in_use;
+    uint32_t gsi;
+    arch_gsi_handler_fn handler;
+    void *ctx;
+};
+
+static struct aarch64_gsi_slot s_aarch64_gsi_slots[AARCH64_GSI_SLOTS];
+
+static void aarch64_gsi_trampoline(uint32_t intid, uint64_t param, pt_regs_t *regs)
+{
+    struct aarch64_gsi_slot *slot = (struct aarch64_gsi_slot *)(uintptr_t)param;
+    if (slot != NULL && slot->in_use && slot->handler != NULL) {
+        slot->handler(intid, slot->ctx, regs);
+    }
+}
+
+int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
+                          void *ctx, const char *name)
+{
+    if (handler == NULL || name == NULL || name[0] == '\0') {
+        return -EINVAL;
+    }
+    struct gic_dev *dev = gic_dev_current();
+    if (dev == NULL || gsi < GIC_INTID_SPI_FIRST || gsi > GIC_INTID_SPI_LAST ||
+        gsi >= dev->nr_intids) {
+        return -EINVAL;
+    }
+
+    arch_irq_state_t flags = arch_local_irq_save();
+    struct aarch64_gsi_slot *free_slot = NULL;
+    for (uint32_t i = 0; i < AARCH64_GSI_SLOTS; i++) {
+        if (s_aarch64_gsi_slots[i].in_use) {
+            if (s_aarch64_gsi_slots[i].gsi == gsi) {
+                arch_local_irq_restore(flags);
+                return -EBUSY;
+            }
+        } else if (free_slot == NULL) {
+            free_slot = &s_aarch64_gsi_slots[i];
+        }
+    }
+    if (free_slot == NULL) {
+        arch_local_irq_restore(flags);
+        return -ENOSPC;
+    }
+
+    free_slot->in_use = true;
+    free_slot->gsi = gsi;
+    free_slot->handler = handler;
+    free_slot->ctx = ctx;
+    arch_local_irq_restore(flags);
+
+    if (gic_register_handler(gsi, aarch64_gsi_trampoline,
+                             (uint64_t)(uintptr_t)free_slot, name) != 0) {
+        flags = arch_local_irq_save();
+        free_slot->in_use = false;
+        free_slot->gsi = 0;
+        free_slot->handler = NULL;
+        free_slot->ctx = NULL;
+        arch_local_irq_restore(flags);
+        return -EBUSY;
+    }
+
+    if (gic_spi_set_edge(dev, gsi, false) != 0 ||
+        gic_irq_configure_cpu(gsi, true, 0x00, 0u) != 0) {
+        (void)gic_irq_configure_cpu(gsi, false, 0x00, 0u);
+        (void)gic_unregister_handler(gsi);
+        flags = arch_local_irq_save();
+        free_slot->in_use = false;
+        free_slot->gsi = 0;
+        free_slot->handler = NULL;
+        free_slot->ctx = NULL;
+        arch_local_irq_restore(flags);
+        return -EIO;
+    }
+
+    return 0;
+}
+
+int arch_irq_unregister_gsi(uint32_t gsi)
+{
+    arch_irq_state_t flags = arch_local_irq_save();
+    struct aarch64_gsi_slot *found = NULL;
+    for (uint32_t i = 0; i < AARCH64_GSI_SLOTS; i++) {
+        if (s_aarch64_gsi_slots[i].in_use && s_aarch64_gsi_slots[i].gsi == gsi) {
+            found = &s_aarch64_gsi_slots[i];
+            break;
+        }
+    }
+    if (found == NULL) {
+        arch_local_irq_restore(flags);
+        return -ENOENT;
+    }
+    found->handler = NULL;
+    arch_local_irq_restore(flags);
+
+    (void)gic_irq_configure_cpu(gsi, false, 0x00, 0u);
+    (void)gic_unregister_handler(gsi);
+
+    flags = arch_local_irq_save();
+    found->in_use = false;
+    found->gsi = 0;
+    found->ctx = NULL;
+    arch_local_irq_restore(flags);
     return 0;
 }

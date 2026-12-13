@@ -131,6 +131,8 @@ class ArchIrqLinkContractTests(unittest.TestCase):
             "arch_irq_vector_to_gsi",
             "arch_irq_isa_to_gsi",
             "arch_irq_route_prepare",
+            "arch_irq_register_gsi",
+            "arch_irq_unregister_gsi",
         ):
             self.assertEqual(
                 syms.get(optional),

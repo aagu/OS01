@@ -58,6 +58,13 @@ int arch_irq_route_prepare(uint32_t gsi, uint64_t *vector);
 // it with the GIC INTID.
 void arch_irq_dispatch(pt_regs_t *regs, uint64_t hwirq);
 
+// Architecture-neutral GSI handler registration (e.g. PCI INTx level-triggered).
+// Returns 0 on success or negative errno (-EINVAL, -EBUSY, -ENOSPC, -EIO, -ENOTSUP).
+typedef void (*arch_gsi_handler_fn)(uint32_t gsi, void *ctx, pt_regs_t *regs);
+int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
+                          void *ctx, const char *name);
+int arch_irq_unregister_gsi(uint32_t gsi);
+
 #if defined(OS01_HOST_TEST)
 static inline void arch_local_irq_enable(void)  {}
 static inline void arch_local_irq_disable(void) {}

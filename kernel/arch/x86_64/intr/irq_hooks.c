@@ -25,6 +25,7 @@
 #include <log/log.h>                    // log_err (for spurious-vector log)
 #include <arch/cpu.h>              // arch_local_irq_disable
 #include <stddef.h>                       // NULL
+#include <errno.h>
 
 // IDs ISA IRQs 0-15. GSI 16+ come from PIRQ routing on Q35/ICH9.
 // These are the historical ISA IRQ numbers; modern firmware maps
@@ -133,4 +134,96 @@ __attribute__((weak)) bool x86_msi_dispatch(pt_regs_t *regs, uint64_t hwirq)
     (void)regs;
     (void)hwirq;
     return false;
+}
+
+#define X86_GSI_SLOTS 32u
+
+struct x86_gsi_slot {
+    bool in_use;
+    uint32_t gsi;
+    arch_gsi_handler_fn handler;
+    void *ctx;
+};
+
+static struct x86_gsi_slot s_x86_gsi_slots[X86_GSI_SLOTS];
+
+static void x86_gsi_trampoline(uint64_t nr, uint64_t parameter, pt_regs_t *regs)
+{
+    (void)nr;
+    struct x86_gsi_slot *slot = (struct x86_gsi_slot *)(uintptr_t)parameter;
+    if (slot != NULL && slot->in_use && slot->handler != NULL) {
+        slot->handler(slot->gsi, slot->ctx, regs);
+    }
+}
+
+int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
+                          void *ctx, const char *name)
+{
+    if (handler == NULL || name == NULL || name[0] == '\0') {
+        return -EINVAL;
+    }
+
+    arch_irq_state_t flags = arch_local_irq_save();
+    struct x86_gsi_slot *free_slot = NULL;
+    for (uint32_t i = 0; i < X86_GSI_SLOTS; i++) {
+        if (s_x86_gsi_slots[i].in_use) {
+            if (s_x86_gsi_slots[i].gsi == gsi) {
+                arch_local_irq_restore(flags);
+                return -EBUSY;
+            }
+        } else if (free_slot == NULL) {
+            free_slot = &s_x86_gsi_slots[i];
+        }
+    }
+    if (free_slot == NULL) {
+        arch_local_irq_restore(flags);
+        return -ENOSPC;
+    }
+
+    free_slot->in_use = true;
+    free_slot->gsi = gsi;
+    free_slot->handler = handler;
+    free_slot->ctx = ctx;
+    arch_local_irq_restore(flags);
+
+    int32_t rc = register_irq(gsi, NULL, x86_gsi_trampoline,
+                              (uint64_t)(uintptr_t)free_slot,
+                              IRQF_TRIGGER_LEVEL, name);
+    if (rc == 0) {
+        flags = arch_local_irq_save();
+        free_slot->in_use = false;
+        free_slot->gsi = 0;
+        free_slot->handler = NULL;
+        free_slot->ctx = NULL;
+        arch_local_irq_restore(flags);
+        return -EIO;
+    }
+    return 0;
+}
+
+int arch_irq_unregister_gsi(uint32_t gsi)
+{
+    arch_irq_state_t flags = arch_local_irq_save();
+    struct x86_gsi_slot *found = NULL;
+    for (uint32_t i = 0; i < X86_GSI_SLOTS; i++) {
+        if (s_x86_gsi_slots[i].in_use && s_x86_gsi_slots[i].gsi == gsi) {
+            found = &s_x86_gsi_slots[i];
+            break;
+        }
+    }
+    if (found == NULL) {
+        arch_local_irq_restore(flags);
+        return -ENOENT;
+    }
+    found->handler = NULL;
+    arch_local_irq_restore(flags);
+
+    (void)unregister_irq(gsi);
+
+    flags = arch_local_irq_save();
+    found->in_use = false;
+    found->gsi = 0;
+    found->ctx = NULL;
+    arch_local_irq_restore(flags);
+    return 0;
 }
