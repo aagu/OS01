@@ -154,10 +154,17 @@ static int fb_mmap(struct vfs_node *node, struct vma *vma_,
             fb_control_unlock();
             return -EPERM;
         }
+        if (fb_is_compositor_active()) {
+            fb_control_unlock();
+            return -EACCES;
+        }
         if (fb_has_owner_or_fallback()) {
             fb_control_unlock();
             return -EBUSY;
         }
+    } else if (fb_is_compositor_active()) {
+        fb_control_unlock();
+        return -EACCES;
     }
 
     if (!commit) {
@@ -199,12 +206,18 @@ static int fb_ioctl(struct vfs_node *node, int cmd, void *arg)
         // Userspace (terminal.elf) is taking over the framebuffer.
         // Stop kernel console rendering to the framebuffer, and
         // divert fb_write to serial only.
+        fb_control_lock();
+        if (fb_is_compositor_active()) {
+            fb_control_unlock();
+            return -EACCES;
+        }
         console_surrender_fb();
         {
             uint64_t flags = spin_lock_irqsave(&Pos.lock);
             fb_surrendered = true;
             spin_unlock_irqrestore(&Pos.lock, flags);
         }
+        fb_control_unlock();
         return 0;
 
     case FBIOGET_CURR_MODE: {

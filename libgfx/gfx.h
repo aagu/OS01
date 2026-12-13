@@ -165,6 +165,7 @@ int gfx_present_rects(gfx_handle_t *h,
  * Issues GFX_ACQUIRE ioctl with explicit third argument (uint64_t)0.
  * Returns 0 on success, -1 on failure (e.g. EBUSY if another GUI owns the screen). */
 int gfx_acquire(gfx_handle_t *h);
+int gfx_acquire_compositor(gfx_handle_t *h);
 
 /* Relinquish exclusive display ownership, restoring fallback if registered
  * or returning to the kernel console.

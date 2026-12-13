@@ -298,6 +298,8 @@ int fb_get_info(struct fb_info *out)
 
 static uint64_t test_mode_generation = 1;
 
+static bool g_test_owner_is_compositor = false;
+
 int fb_snapshot_read(fb_snapshot_t *out)
 {
     if (!out) return -EINVAL;
@@ -311,6 +313,7 @@ int fb_snapshot_read(fb_snapshot_t *out)
     out->state.reserved    = 0;
     out->addr = test_fb_buf;
     out->mapped_size = TEST_FB_SIZE;
+    out->compositor_active = g_test_owner_is_compositor;
     return 0;
 }
 
@@ -353,21 +356,43 @@ void fb_writer_end(fb_lease_t *lease)
     }
 }
 
-int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
+int fb_owner_acquire_ex(const void *cookie, uint64_t expected_mode,
+                        uint32_t flags, const gfx_view_desc_t *view_rect)
 {
     if (!cookie) return -EINVAL;
+    if ((flags & ~GFX_ACQUIRE_FLAG_COMPOSITOR) != 0) return -EINVAL;
+    bool want_comp = (flags & GFX_ACQUIRE_FLAG_COMPOSITOR) != 0;
+    if (want_comp && !view_rect) return -EINVAL;
     fb_snapshot_t snap;
     int rc = fb_snapshot_read(&snap);
     if (rc < 0) return rc;
     if (expected_mode != 0 && expected_mode != snap.state.generation)
         return -ESTALE;
-    if (g_test_owner != NULL && g_test_owner != g_test_fallback && g_test_owner != cookie)
-        return -EBUSY;
-    if (g_test_owner != cookie) {
-        g_test_owner = cookie;
-        g_test_owner_generation++;
+    if (want_comp) {
+        if (cookie == g_test_fallback ||
+            view_rect->x != 0 || view_rect->y != 0 ||
+            view_rect->w != snap.state.info.width ||
+            view_rect->h != snap.state.info.height)
+            return -EINVAL;
     }
+    if (g_test_owner == cookie) {
+        if (want_comp && !g_test_owner_is_compositor) {
+            g_test_owner_is_compositor = true;
+            g_test_owner_generation++;
+        }
+        return 0;
+    }
+    if (g_test_owner != NULL && g_test_owner != g_test_fallback)
+        return g_test_owner_is_compositor ? -EACCES : -EBUSY;
+    g_test_owner = cookie;
+    g_test_owner_is_compositor = want_comp;
+    g_test_owner_generation++;
     return 0;
+}
+
+int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
+{
+    return fb_owner_acquire_ex(cookie, expected_mode, 0, NULL);
 }
 
 int fb_owner_release(const void *cookie)
@@ -375,6 +400,7 @@ int fb_owner_release(const void *cookie)
     if (!cookie) return -EINVAL;
     if (g_test_owner == cookie && g_test_owner != g_test_fallback) {
         g_test_owner = g_test_fallback;
+        g_test_owner_is_compositor = false;
         g_test_owner_generation++;
     }
     return 0;
@@ -388,6 +414,8 @@ int fb_owner_register_fallback(const void *cookie, uint64_t expected_mode)
     if (rc < 0) return rc;
     if (expected_mode != 0 && expected_mode != snap.state.generation)
         return -ESTALE;
+    if (g_test_owner_is_compositor && g_test_owner != cookie)
+        return -EACCES;
     if (g_test_fallback != NULL && g_test_fallback != cookie)
         return -EBUSY;
     g_test_fallback = cookie;
@@ -420,6 +448,7 @@ void fb_owner_detach(const void *cookie)
     if (g_test_fallback == cookie) { g_test_fallback = NULL; changed = true; }
     if (g_test_owner == cookie) {
         g_test_owner = g_test_fallback;
+        g_test_owner_is_compositor = false;
         changed = true;
     }
     if (changed) g_test_owner_generation++;
@@ -431,6 +460,7 @@ int fb_owner_get_state(const void *cookie, gfx_display_state_t *out)
     uint32_t flags = 0;
     if (cookie && g_test_owner == cookie) flags |= GFX_DISPLAY_STATE_FOREGROUND;
     if (cookie && g_test_fallback == cookie) flags |= GFX_DISPLAY_STATE_FALLBACK;
+    if (g_test_owner_is_compositor) flags |= GFX_DISPLAY_STATE_COMPOSITOR;
     out->generation = g_test_owner_generation;
     out->flags = flags;
     out->reserved = 0;
@@ -587,6 +617,7 @@ static void reset_test_state(void)
     g_user_sim.range_check_count = 0;
 
     g_test_owner = NULL;
+    g_test_owner_is_compositor = false;
     g_test_fallback = NULL;
     g_test_owner_generation = 1;
     g_test_active_writers = 0;
@@ -2541,6 +2572,60 @@ TEST_FUNC(test_rects_overlap_in_order) {
     file_put(f);
 }
 
+
+TEST_FUNC(test_compositor_acquire_ex_and_create_view_rejection) {
+    reset_test_state();
+
+    file_t *comp = open_gfx0();
+    assert_not_null(comp);
+    file_t *other = open_gfx0();
+    assert_not_null(other);
+    file_t *other_full = open_gfx0();
+    assert_not_null(other_full);
+
+    /* Non-fullscreen view cannot acquire compositor lease */
+    gfx_view_desc_t partial = { 0, 0, 8, 8 };
+    assert_eq(0, do_create_view(other, &partial));
+    gfx_acquire_req_t req = { GFX_ACQUIRE_FLAG_COMPOSITOR, 0 };
+    assert_eq(-EINVAL, fd_ioctl(other, GFX_ACQUIRE_EX, (void *)&req));
+
+    /* Invalid flags or reserved -> -EINVAL */
+    gfx_view_desc_t full = { 0, 0, TEST_FB_WIDTH, TEST_FB_HEIGHT };
+    assert_eq(0, do_create_view(comp, &full));
+    assert_eq(0, do_create_view(other_full, &full));
+    gfx_acquire_req_t bad_flags = { 0x80000000u, 0 };
+    assert_eq(-EINVAL, fd_ioctl(comp, GFX_ACQUIRE_EX, (void *)&bad_flags));
+    gfx_acquire_req_t bad_rsv = { GFX_ACQUIRE_FLAG_COMPOSITOR, 1 };
+    assert_eq(-EINVAL, fd_ioctl(comp, GFX_ACQUIRE_EX, (void *)&bad_rsv));
+
+    /* Fullscreen view acquires compositor lease */
+    assert_eq(0, fd_ioctl(comp, GFX_ACQUIRE_EX, (void *)&req));
+
+    /* Display state reflects GFX_DISPLAY_STATE_COMPOSITOR */
+    gfx_display_state_t st;
+    assert_eq(0, do_get_display_state(comp, &st));
+    assert_eq(GFX_DISPLAY_STATE_FOREGROUND | GFX_DISPLAY_STATE_COMPOSITOR,
+              st.flags & (GFX_DISPLAY_STATE_FOREGROUND | GFX_DISPLAY_STATE_COMPOSITOR));
+
+    /* Unauthorized fd cannot GFX_CREATE_VIEW while compositor lease is active */
+    file_t *late = open_gfx0();
+    assert_not_null(late);
+    assert_eq(-EACCES, do_create_view(late, &partial));
+
+    /* Unauthorized fd cannot GFX_ACQUIRE or GFX_REGISTER_FALLBACK either */
+    assert_eq(-EACCES, do_acquire(other));
+    assert_eq(-EACCES, do_register_fallback(other_full));
+
+    /* Releasing compositor lease restores normal admission */
+    assert_eq(0, do_release(comp));
+    assert_eq(0, do_create_view(late, &partial));
+
+    file_put(late);
+    file_put(other_full);
+    file_put(other);
+    file_put(comp);
+}
+
 TEST_LIST_BEGIN    TEST_ENTRY(test_create_view_rejects_zero_size),
     TEST_ENTRY(test_create_view_rejects_uint32_max_overflow),
     TEST_ENTRY(test_create_view_rejects_stride_overflow),
@@ -2589,6 +2674,7 @@ TEST_LIST_BEGIN    TEST_ENTRY(test_create_view_rejects_zero_size),
     TEST_ENTRY(test_rects_eacces_zero_writes),
     TEST_ENTRY(test_rects_enomem_cleanup),
     TEST_ENTRY(test_rects_overlap_in_order),
+    TEST_ENTRY(test_compositor_acquire_ex_and_create_view_rejection),
 TEST_LIST_END
 
 int main(void) {

@@ -11,6 +11,7 @@ typedef struct fb_snapshot {
     struct fb_state state;
     uint32_t *addr;
     uint64_t mapped_size;
+    bool compositor_active;
 } fb_snapshot_t;
 
 typedef struct {
@@ -98,6 +99,9 @@ int fb_get_modes(uint32_t capacity, struct fb_modes_req *out);
 /* ── Display coordinator exclusive ownership & writer leases (Spec Task 1) ── */
 int  fb_gfx_writer_begin(fb_lease_t *lease, uint64_t mode_seq, const void *cookie);
 int  fb_owner_acquire(const void *cookie, uint64_t expected_mode);
+int  fb_owner_acquire_ex(const void *cookie, uint64_t expected_mode,
+                         uint32_t flags, const gfx_view_desc_t *view_rect);
+bool fb_is_compositor_active(void);
 int  fb_owner_release(const void *cookie);
 int  fb_owner_register_fallback(const void *cookie, uint64_t expected_mode);
 int  fb_owner_replace_fallback(const void *old_cookie, const void *new_cookie, uint64_t expected_mode);

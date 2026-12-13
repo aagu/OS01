@@ -164,6 +164,7 @@ static int gfx_ioctl_create_view(file_t *f, const gfx_view_desc_t *kdesc)
     fb_snapshot_t snap;
     int grc = fb_snapshot_read(&snap);
     if (grc < 0) return grc;
+    if (snap.compositor_active) return -EACCES;
 
     // Spec §3 — only RGB32 framebuffers are supported.  A different
     // bpp / format means libgfx's stride assumption (width*4) would
@@ -1053,6 +1054,35 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
             spin_unlock_irqrestore(&g_gfx_table.lock, flags);
         }
         return fb_owner_acquire(v, mode_seq);
+    }
+    case GFX_ACQUIRE_EX: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg,
+                                      sizeof(gfx_acquire_req_t), false))
+            return -EFAULT;
+        gfx_acquire_req_t kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.reserved != 0)
+            return -EINVAL;
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        uint64_t mode_seq;
+        gfx_view_desc_t rect;
+        {
+            uint64_t flags = spin_lock_irqsave(&g_gfx_table.lock);
+            if (!v->configured) {
+                spin_unlock_irqrestore(&g_gfx_table.lock, flags);
+                return -EINVAL;
+            }
+            mode_seq = v->mode_seq;
+            rect.x = v->desc_x;
+            rect.y = v->desc_y;
+            rect.w = v->desc_w;
+            rect.h = v->desc_h;
+            spin_unlock_irqrestore(&g_gfx_table.lock, flags);
+        }
+        return fb_owner_acquire_ex(v, mode_seq, kreq.flags, &rect);
     }
     case GFX_RELEASE: {
         gfx_view_t *v = (gfx_view_t *)f->dev_private;

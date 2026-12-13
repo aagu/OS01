@@ -1026,6 +1026,73 @@ TEST_FUNC(test_fb_write_view_geometry_and_drain)
     Pos.YResolution = saved_y;
 }
 
+static void test_compositor_exclusive_lease_and_fallback(void)
+{
+    struct fb_info info = { 640, 480, 640 * 4, 32, FB_FORMAT_RGB32 };
+    static uint32_t dummy_fb[640 * 4];
+    fb_bootstrap_state(0xE0000000ULL, sizeof(dummy_fb), &info);
+    fb_publish_initial_mapping(dummy_fb, sizeof(dummy_fb));
+
+    int fb_cookie = 1, comp_cookie = 2, rogue_cookie = 3;
+    gfx_view_desc_t full = { 0, 0, 640, 480 };
+    gfx_view_desc_t partial = { 10, 10, 100, 100 };
+
+    /* Register fallback first (terminal.elf) */
+    assert_eq(0, fb_owner_register_fallback(&fb_cookie, 1));
+    assert_eq(0, fb_is_compositor_active());
+
+    /* Invalid flags / NULL rect / partial rect / fallback upgrading / stale mode */
+    assert_eq(-EINVAL, fb_owner_acquire_ex(&comp_cookie, 1, 0x2u, &full));
+    assert_eq(-EINVAL, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, NULL));
+    assert_eq(-EINVAL, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &partial));
+    assert_eq(-EINVAL, fb_owner_acquire_ex(&fb_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+    assert_eq(-ESTALE, fb_owner_acquire_ex(&comp_cookie, 99, GFX_ACQUIRE_FLAG_COMPOSITOR, &partial));
+
+    /* Compositor acquires exclusive lease */
+    assert_eq(0, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+    assert_eq(1, fb_is_compositor_active());
+
+    fb_snapshot_t snap;
+    assert_eq(0, fb_snapshot_read(&snap));
+    assert_eq(1, snap.compositor_active);
+
+    gfx_display_state_t st;
+    assert_eq(0, fb_owner_get_state(&comp_cookie, &st));
+    assert_eq(GFX_DISPLAY_STATE_FOREGROUND | GFX_DISPLAY_STATE_COMPOSITOR, st.flags);
+
+    /* Non-owner acquire / register_fallback / replace_fallback rejected with -EACCES */
+    assert_eq(-EACCES, fb_owner_acquire(&rogue_cookie, 1));
+    assert_eq(-EACCES, fb_owner_acquire_ex(&rogue_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+    assert_eq(-EACCES, fb_owner_register_fallback(&rogue_cookie, 1));
+    assert_eq(-EACCES, fb_owner_replace_fallback(&fb_cookie, &rogue_cookie, 1));
+
+    /* Owner idempotent re-acquire (with flags=0) preserves compositor lease */
+    assert_eq(0, fb_owner_acquire(&comp_cookie, 1));
+    assert_eq(1, fb_is_compositor_active());
+
+    /* Crash / final close detach restores fallback and clears compositor lease */
+    fb_owner_detach(&comp_cookie);
+    assert_eq(0, fb_is_compositor_active());
+    assert_eq(0, fb_owner_get_state(&fb_cookie, &st));
+    assert_eq(GFX_DISPLAY_STATE_FOREGROUND | GFX_DISPLAY_STATE_FALLBACK, st.flags);
+
+    /* Normal acquire works again; replace_fallback still forbids aliasing g_owner */
+    assert_eq(0, fb_owner_acquire(&rogue_cookie, 1));
+    assert_eq(-EINVAL, fb_owner_replace_fallback(&fb_cookie, &rogue_cookie, 1));
+
+    /* Upgrade to compositor then release back to fallback */
+    assert_eq(0, fb_owner_acquire_ex(&rogue_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+    assert_eq(1, fb_is_compositor_active());
+    assert_eq(0, fb_owner_release(&rogue_cookie));
+    assert_eq(0, fb_is_compositor_active());
+
+    /* Backend failure clears compositor lease */
+    assert_eq(0, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+    assert_eq(1, fb_is_compositor_active());
+    fb_mark_failed();
+    assert_eq(0, fb_is_compositor_active());
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_headless_before_bootstrap),
     TEST_ENTRY(test_fb_write_view_admission),
@@ -1046,6 +1113,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_fb_cache_policy_rollback_preserves_attributes),
     TEST_ENTRY(test_fb_early_alias_revocation),
     TEST_ENTRY(test_fb_publish_precedes_early_alias_revoke),
+    TEST_ENTRY(test_compositor_exclusive_lease_and_fallback),
 TEST_LIST_END
 
 int main(void)

@@ -715,6 +715,26 @@ static void test_unprobed_bga(void)
     CHECK_EQ(0, rc);
 }
 
+static void test_compositor_blocks_surrender_and_set_mode(void)
+{
+    printf("\n--- test_compositor_blocks_surrender_and_set_mode ---\n");
+    setup_test_environment();
+    probe_test_bga();
+
+    int comp_cookie = 77;
+    gfx_view_desc_t full = { 0, 0, 800, 600 };
+    CHECK_EQ(0, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+
+    CHECK_EQ(-EACCES, fb_ops.ioctl(NULL, FBIOSURRENDER, NULL));
+
+    struct fb_set_mode_req req = { 640, 480, 32 };
+    CHECK_EQ(-EACCES, fb_ops.ioctl(NULL, FBIOSET_MODE, &req));
+
+    /* After compositor exits/detaches, FBIOSURRENDER succeeds again */
+    fb_owner_detach(&comp_cookie);
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOSURRENDER, NULL));
+}
+
 /* ── Main Test Runner ── */
 int main(void)
 {
@@ -727,6 +747,7 @@ int main(void)
     test_set_failed_backend();
     test_raw_sticky_behavior();
     test_unprobed_bga();
+    test_compositor_blocks_surrender_and_set_mode();
 
     printf("\n  ---\n  Total: %u | Passed: %u | Failed: %u\n",
            __test_stats.total, __test_stats.passed, g_failed);

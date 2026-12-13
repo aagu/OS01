@@ -39,6 +39,21 @@
 
 #define GFX_DISPLAY_STATE_FOREGROUND (1u << 0)
 #define GFX_DISPLAY_STATE_FALLBACK   (1u << 1)
+#define GFX_DISPLAY_STATE_COMPOSITOR (1u << 2)
+
+/* GUI-5b: extended foreground acquire with compositor-exclusive lease. */
+#define GFX_ACQUIRE_EX               0x470E
+#define GFX_ACQUIRE_FLAG_COMPOSITOR  (1u << 0)
+
+typedef struct {
+    uint32_t flags;     /* 0 or GFX_ACQUIRE_FLAG_COMPOSITOR */
+    uint32_t reserved;  /* must be 0 */
+} gfx_acquire_req_t;
+
+_Static_assert(sizeof(gfx_acquire_req_t) == 8,
+               "gfx_acquire_req_t must be 8 bytes (ABI)");
+_Static_assert(offsetof(gfx_acquire_req_t, flags) == 0, "flags offset");
+_Static_assert(offsetof(gfx_acquire_req_t, reserved) == 4, "reserved offset");
 
 /* GFX_GET_DISPLAY_STATE — output; queries current ownership generation and
  * foreground/fallback role flags for the caller's view cookie. reserved is 0. */

@@ -317,6 +317,19 @@ int gfx_acquire(gfx_handle_t *h)
     return ioctl(h->fd, GFX_ACQUIRE, (uint64_t)0);
 }
 
+int gfx_acquire_compositor(gfx_handle_t *h)
+{
+    if (!h) {
+        errno = EINVAL;
+        return -1;
+    }
+    gfx_acquire_req_t req = {
+        .flags = GFX_ACQUIRE_FLAG_COMPOSITOR,
+        .reserved = 0
+    };
+    return ioctl(h->fd, GFX_ACQUIRE_EX, (uint64_t)(uintptr_t)&req);
+}
+
 /* Issue GFX_RELEASE ioctl with explicit third argument (uint64_t)0.
  * Error returns -1 with errno set from ioctl; success returns 0 without
  * altering errno. h == NULL returns -1 with errno=EINVAL without ioctl. */

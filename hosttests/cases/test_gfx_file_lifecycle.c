@@ -199,11 +199,12 @@ list_t *task_list_next(list_t *p) { (void)p; return NULL; }
 int signal_pgrp(pid_t t, int s) { (void)t; (void)s; return -1; }
 
 /* ── Framebuffer & Display Coordinator Stubs ── */
-int fb_snapshot_read(fb_snapshot_t *out) { (void)out; return 0; }
+int fb_snapshot_read(fb_snapshot_t *out) { if (out) out->compositor_active = false; return 0; }
 int fb_gfx_writer_begin(fb_lease_t *l, uint64_t m, const void *c) { (void)l; (void)m; (void)c; return 0; }
 void fb_writer_end(fb_lease_t *l) { (void)l; }
 int fb_write_row_leased(const fb_lease_t *l, uint32_t x, uint32_t y, const void *p, uint32_t b) { (void)l; (void)x; (void)y; (void)p; (void)b; return 0; }
 int fb_owner_acquire(const void *c, uint64_t m) { (void)c; (void)m; return 0; }
+int fb_owner_acquire_ex(const void *c, uint64_t m, uint32_t f, const gfx_view_desc_t *r) { (void)c; (void)m; (void)f; (void)r; return 0; }
 int fb_owner_release(const void *c) { (void)c; return 0; }
 int fb_owner_register_fallback(const void *c, uint64_t m) { (void)c; (void)m; return 0; }
 int fb_owner_replace_fallback(const void *o, const void *n, uint64_t m) { (void)o; (void)n; (void)m; return 0; }

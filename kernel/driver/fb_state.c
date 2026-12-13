@@ -73,6 +73,8 @@ static bool            g_initialized;
 static const void     *g_owner;
 static const void     *g_fallback;
 static uint64_t        g_owner_generation = 1;
+static bool            g_owner_is_compositor = false;
+static uint64_t        g_compositor_mode_seq = 0;
 
 /* ── The physical-input lease (GUI-2 plan Task 4) ────────────────
  * The lease lives with the DISPLAY OWNER: it is granted inside the
@@ -194,6 +196,8 @@ void fb_bootstrap_state(uint64_t phys, uint64_t gop_bytes, const struct fb_info 
     g_owner = NULL;
     g_fallback = NULL;
     g_owner_generation = 1;
+    g_owner_is_compositor = false;
+    g_compositor_mode_seq = 0;
 
     /* No lease exists before the first bind. */
     g_input_lease.state = FB_INPUT_LEASE_NONE;
@@ -334,6 +338,7 @@ int fb_snapshot_read(fb_snapshot_t *out)
     out->state = g_fb_state;
     out->addr = g_fb_mapped_addr;
     out->mapped_size = g_fb_mapped_size;
+    out->compositor_active = g_owner_is_compositor;
 
     spin_unlock_irqrestore(&display_state_lock, flags);
     return 0;
@@ -594,6 +599,8 @@ void fb_mark_failed(void)
     fb_input_revoke_locked(EIO);
     g_owner = NULL;
     g_fallback = NULL;
+    g_owner_is_compositor = false;
+    g_compositor_mode_seq = 0;
     g_owner_generation++;
     fb_update_console_ownership_locked();
     spin_unlock_irqrestore(&display_state_lock, flags);
@@ -642,6 +649,14 @@ bool fb_has_owner_or_fallback(void)
     return has;
 }
 
+bool fb_is_compositor_active(void)
+{
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    bool active = g_owner_is_compositor;
+    spin_unlock_irqrestore(&display_state_lock, flags);
+    return active;
+}
+
 bool fb_is_raw_writable_allowed(void)
 {
 #if defined(FB_RESOLUTION_TEST) && (FB_RESOLUTION_TEST != 0)
@@ -674,6 +689,8 @@ static void fb_commit_layout_locked(const struct fb_info *info,
      * can act on it any more. */
     if (info || redraw_invalidated || new_va != NULL || new_phys != 0) {
         fb_input_revoke_locked(ESTALE);
+        g_owner_is_compositor = false;
+        g_compositor_mode_seq = 0;
     }
 
     if (new_va != NULL && new_mapped_size > 0) {
@@ -803,6 +820,10 @@ int fb_set_mode(const struct fb_set_mode_req *req)
     if (!g_backend_ready) {
         fb_control_unlock();
         return -ENODEV;
+    }
+    if (fb_is_compositor_active()) {
+        fb_control_unlock();
+        return -EACCES;
     }
 
     /* Check whitelist */
@@ -1019,6 +1040,9 @@ int fb_owner_get_state(const void *cookie, gfx_display_state_t *out)
     if (cookie != NULL) {
         if (g_owner == cookie) {
             role_flags |= GFX_DISPLAY_STATE_FOREGROUND;
+            if (g_owner_is_compositor) {
+                role_flags |= GFX_DISPLAY_STATE_COMPOSITOR;
+            }
         }
         if (g_fallback == cookie) {
             role_flags |= GFX_DISPLAY_STATE_FALLBACK;
@@ -1223,6 +1247,11 @@ int fb_owner_register_fallback(const void *cookie, uint64_t expected_mode)
     }
 
     uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    if (g_owner_is_compositor) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        fb_control_unlock();
+        return -EACCES;
+    }
     if (g_raw_writable_mmap_seen) {
         spin_unlock_irqrestore(&display_state_lock, flags);
         fb_control_unlock();
@@ -1321,9 +1350,17 @@ int fb_owner_register_fallback(const void *cookie, uint64_t expected_mode)
     return 0;
 }
 
-int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
+int fb_owner_acquire_ex(const void *cookie, uint64_t expected_mode,
+                        uint32_t req_flags, const gfx_view_desc_t *view_rect)
 {
     if (!cookie) {
+        return -EINVAL;
+    }
+    if ((req_flags & ~GFX_ACQUIRE_FLAG_COMPOSITOR) != 0) {
+        return -EINVAL;
+    }
+    bool want_comp = (req_flags & GFX_ACQUIRE_FLAG_COMPOSITOR) != 0;
+    if (want_comp && !view_rect) {
         return -EINVAL;
     }
 
@@ -1349,15 +1386,27 @@ int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
         fb_control_unlock();
         return -ESTALE;
     }
-    if (g_owner == cookie) {
-        spin_unlock_irqrestore(&display_state_lock, flags);
-        fb_control_unlock();
-        return 0;
+    if (want_comp) {
+        if (cookie == g_fallback ||
+            view_rect->x != 0 || view_rect->y != 0 ||
+            view_rect->w != g_fb_state.info.width ||
+            view_rect->h != g_fb_state.info.height) {
+            spin_unlock_irqrestore(&display_state_lock, flags);
+            fb_control_unlock();
+            return -EINVAL;
+        }
     }
-    if (g_owner != NULL && g_owner != g_fallback) {
+    if (g_owner == cookie) {
+        if (!want_comp || g_owner_is_compositor) {
+            spin_unlock_irqrestore(&display_state_lock, flags);
+            fb_control_unlock();
+            return 0;
+        }
+    } else if (g_owner != NULL && g_owner != g_fallback) {
+        int rc = g_owner_is_compositor ? -EACCES : -EBUSY;
         spin_unlock_irqrestore(&display_state_lock, flags);
         fb_control_unlock();
-        return -EBUSY;
+        return rc;
     }
     spin_unlock_irqrestore(&display_state_lock, flags);
 
@@ -1394,12 +1443,26 @@ int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
         return -ESTALE;
     }
 
+    if (want_comp) {
+        if (cookie == g_fallback ||
+            view_rect->x != 0 || view_rect->y != 0 ||
+            view_rect->w != g_fb_state.info.width ||
+            view_rect->h != g_fb_state.info.height) {
+            spin_unlock_irqrestore(&display_state_lock, flags);
+            spin_unlock_irqrestore(&Pos.lock, pos_flags);
+            fb_transition_end();
+            fb_control_unlock();
+            return -EINVAL;
+        }
+    }
+
     if (g_owner != NULL && g_owner != g_fallback && g_owner != cookie) {
+        int rc = g_owner_is_compositor ? -EACCES : -EBUSY;
         spin_unlock_irqrestore(&display_state_lock, flags);
         spin_unlock_irqrestore(&Pos.lock, pos_flags);
         fb_transition_end();
         fb_control_unlock();
-        return -EBUSY;
+        return rc;
     }
 
     if (g_owner != cookie) {
@@ -1408,8 +1471,14 @@ int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
          * be freed. */
         fb_input_revoke_locked(EACCES);
         g_owner = cookie;
+        g_owner_is_compositor = want_comp;
+        g_compositor_mode_seq = want_comp ? g_fb_state.generation : 0;
         g_owner_generation++;
         fb_update_console_ownership_locked();
+    } else if (want_comp && !g_owner_is_compositor) {
+        g_owner_is_compositor = true;
+        g_compositor_mode_seq = g_fb_state.generation;
+        g_owner_generation++;
     }
 
     spin_unlock_irqrestore(&display_state_lock, flags);
@@ -1418,6 +1487,11 @@ int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
     fb_transition_end();
     fb_control_unlock();
     return 0;
+}
+
+int fb_owner_acquire(const void *cookie, uint64_t expected_mode)
+{
+    return fb_owner_acquire_ex(cookie, expected_mode, 0, NULL);
 }
 
 int fb_owner_release(const void *cookie)
@@ -1466,6 +1540,8 @@ int fb_owner_release(const void *cookie)
         /* The view gives the display up: its input lease goes with it. */
         fb_input_revoke_locked(EACCES);
         g_owner = g_fallback;
+        g_owner_is_compositor = false;
+        g_compositor_mode_seq = 0;
         g_owner_generation++;
         fb_update_console_ownership_locked();
     }
@@ -1501,6 +1577,11 @@ int fb_owner_replace_fallback(const void *old_cookie, const void *new_cookie, ui
         fb_control_unlock();
         return -ESTALE;
     }
+    if (g_owner_is_compositor) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        fb_control_unlock();
+        return -EACCES;
+    }
     if (g_fallback != old_cookie) {
         spin_unlock_irqrestore(&display_state_lock, flags);
         fb_control_unlock();
@@ -1510,6 +1591,11 @@ int fb_owner_replace_fallback(const void *old_cookie, const void *new_cookie, ui
         spin_unlock_irqrestore(&display_state_lock, flags);
         fb_control_unlock();
         return 0;
+    }
+    if (new_cookie == g_owner) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        fb_control_unlock();
+        return -EINVAL;
     }
     bool old_was_owner = (g_owner == old_cookie);
     spin_unlock_irqrestore(&display_state_lock, flags);
@@ -1598,6 +1684,8 @@ void fb_owner_detach(const void *cookie)
         /* The view goes away: its input lease must die with it, and it
          * must die BEFORE the view memory is freed. */
         fb_input_revoke_locked(EACCES);
+        g_owner_is_compositor = false;
+        g_compositor_mode_seq = 0;
         if (g_fallback != NULL) {
             g_owner = g_fallback;
         } else {

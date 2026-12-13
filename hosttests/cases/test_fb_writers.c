@@ -1452,6 +1452,33 @@ static void test_console_scroll_coalescing(void)
     CHECK_EQ(0, plan.scroll_lines);
 }
 
+static void test_fb_mmap_compositor_rejection(void)
+{
+    printf("\n--- test_fb_mmap_compositor_rejection ---\n");
+    struct fb_info info = { 640, 480, 640 * 4, 32, FB_FORMAT_RGB32 };
+    static uint32_t fb_mem[640 * 4];
+    fb_bootstrap_state(0xE0000000ULL, sizeof(fb_mem), &info);
+    fb_publish_initial_mapping(fb_mem, sizeof(fb_mem));
+
+    int comp_cookie = 42;
+    gfx_view_desc_t full = { 0, 0, 640, 480 };
+    CHECK_EQ(0, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+
+    vma_t vma;
+    memset(&vma, 0, sizeof(vma));
+    vma.vm_start = 0x10000000ULL;
+    vma.vm_end   = 0x10000000ULL + 4096ULL;
+    vma.vm_flags = VMA_SHARED | VMA_PROT_READ;
+
+    /* Read-only /dev/fb mmap rejected while compositor holds lease */
+    g_mock_commit_rc = 0;
+    CHECK_EQ(-EACCES, fb_ops.mmap(NULL, (struct vma *)&vma, mock_commit, &vma));
+
+    /* Detach compositor -> read-only /dev/fb mmap allowed again */
+    fb_owner_detach(&comp_cookie);
+    CHECK_EQ(0, fb_ops.mmap(NULL, (struct vma *)&vma, mock_commit, &vma));
+}
+
 int main(void)
 {
     printf("=== Test Runner: Framebuffer Writers Admission ===\n");
@@ -1470,6 +1497,7 @@ int main(void)
     test_write_row_leased_rejects();
     test_fb_scroll_geometry();
     test_console_scroll_coalescing();
+    test_fb_mmap_compositor_rejection();
 
     printf("\n  ---\n  Total: %u | Passed: %u | Failed: %d\n",
            __test_stats.total, __test_stats.passed, g_failed);
