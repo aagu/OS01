@@ -14,10 +14,6 @@
 	path = thirdpart/mbedtls
 	url = https://github.com/Mbed-TLS/mbedtls.git
 	shallow = true
-[submodule "thirdpart/lvgl"]
-	path = thirdpart/lvgl
-	url = https://github.com/lvgl/lvgl.git
-	shallow = true
 [submodule "thirdpart/doomgeneric"]
 	path = thirdpart/doomgeneric
 	url = https://github.com/ozkl/doomgeneric

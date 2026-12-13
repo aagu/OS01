@@ -254,7 +254,7 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 
 | 项 | 内容 / 完成条件 | 依赖 |
 |----|-----------------|------|
-| **GUI-4 字体与资源** | 先使用裁剪的抗锯齿位图字体与编译内置图标，覆盖桌面所需字号；单列中文字符集、字库容量与输入方案。按需再引入动态字体或文件资源加载，并审计依赖、许可证及缓存开销 | GUI-1 ✅、GUI-2 ✅、GUI-3 ✅、GUI-2b ✅ |
+| **GUI-4 原生 `libgui`（去 LVGL 化 + 字体与资源）** ✅ | 已一次性移除 LVGL 依赖并切换为原生 C11 控件/布局/渲染/输入引擎；内置 5 档（`24/20/16/14/12` px）A8 抗锯齿 ASCII 位图字体与 16×16 A8 图标；提供 `.gfont` v1 文件按需加载（`lseek` + `read` + 定容 LRU 缓存 + 引用计数）与回退链；正式纳入 `GUI_WIDGET_SLIDER` 与单行 `GUI_WIDGET_TEXTINPUT` | GUI-1 ✅、GUI-2 ✅、GUI-3 ✅、GUI-2b ✅ |
 | **GUI-5 Window Server + compositor** | 单独设计 surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取与进程退出回收；可信窗口服务器统一呈现，收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。IPC/共享内存能力先评估，缺项独立补齐；客户端允许使用 LVGL 或其他绘制库 | GUI-1 ✅、GUI-2 ✅、GUI-2b ✅；IPC/共享缓冲与图形权限设计 |
 | **GUI-6 terminal 窗口化** | 保留 PTY/VT100 核心，将渲染输出接入窗口 surface；键盘只投递到焦点终端，验证 Ctrl-C、alt-screen、窗口关闭和 shell 存活；缩放时更新 PTY winsize 并接通 SIGWINCH | GUI-5；terminal/PTY ✅；SIGWINCH ✅ |
 
@@ -306,7 +306,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 ### 依赖链
 
 ```
-P3: fb ✅ → 2D API ✅ → 字体（GUI-4）→ Window Server（GUI-5）→ terminal 窗口化（GUI-6）；
+P3: fb ✅ → 2D API ✅ → 原生 libgui 与字体资源（GUI-4 ✅）→ Window Server（GUI-5）→ terminal 窗口化（GUI-6）；
      PS/2 鼠标 ✅ 并行；aarch64 显示驱动 ✅（2026-11-28），aarch64 GUI 套件待解禁
 ```
 

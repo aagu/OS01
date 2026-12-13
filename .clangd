@@ -59,9 +59,7 @@ CompileFlags:
     - -I/home/aagu/OS01/libgui/include
     - -I/home/aagu/OS01/libgfx/include
     - -I/home/aagu/OS01/user/common
-    - -I/home/aagu/OS01/thirdpart/lvgl
-    - -I/home/aagu/OS01/thirdpart
-    - -I/home/aagu/OS01/config
+    - -I/home/aagu/OS01/libgui/internal
 
 ---
 If:

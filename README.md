@@ -48,7 +48,6 @@ covered by Craton's license:
 | doomgeneric | GPL-2.0 | submodule (`thirdpart/doomgeneric`) |
 | lwIP | BSD-3-Clause | submodule (`thirdpart/lwip`) |
 | mbedtls | Apache-2.0 OR GPL-2.0-or-later | submodule (`thirdpart/mbedtls`) |
-| LVGL | MIT | submodule (`thirdpart/lvgl`) |
 | posix-uefi | MIT | submodule (`thirdpart/posix-uefi`) |
 | musl algorithms (floatscan/strtod) | MIT | pinned archive (`thirdpart/musl-libc-algorithms/`, manifest records provenance + SHA256) |
 
