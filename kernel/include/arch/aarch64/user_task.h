@@ -217,4 +217,14 @@ void aarch64_user_restore_kernel_root(void);
 /* Physical address of the shared empty kernel TTBR0 root. */
 uint64_t aarch64_user_kernel_root_pa(void);
 
+
+/* Arch-internal lifecycle hooks split into arch/aarch64/sched/{exec,exit}.c. */
+void aarch64_user_task_exec(pt_regs_t *regs);
+__attribute__((noreturn)) void aarch64_user_task_exit(uint64_t status);
+
+#if AARCH64_EL0_TEST
+void aarch64_user_task_test_note_exec(int rc, size_t index);
+void aarch64_user_task_test_note_exit(int pid, uint64_t status);
+#endif
+
 #endif /* OS01_AARCH64_USER_TASK_H */
