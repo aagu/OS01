@@ -496,6 +496,44 @@ dev id=10 name=pci:0000:00:14.0 bus=pci class=none driver=xhci state=bound pm=ac
         with self.assertRaises(ValueError):
             uh.parse_proc_devices_hid_ids("cat /proc/devices\n", "abc")
 
+    def test_proc_devices_blocks_accept_the_guest_serial_framing(self) -> None:
+        # The guest serial stream frames the shell output with a bare CR:
+        # the END marker is preceded by "\r\n\r", and the shell's own
+        # fork trace ("fork: pid=7 returned 18") lands inside the block.
+        # The block parse must accept that framing, and the teardown
+        # check must not mistake "pid=7 " for the device row "id=7 ".
+        pre = (
+            "===PROC_DEVICES_PRE_abc===; cat /proc/devices; "
+            "echo ===END_PROC_DEVICES_PRE_abc===\r\n"
+            "\r===PROC_DEVICES_PRE_abc===\r\n"
+            "\rfork: pid=7 returned 13\n\rVersion: 1\r\n\r"
+            "dev id=3 name=pci:0000:00:02.0 bus=pci class=none driver=xhci "
+            "state=bound pm=active err=0 refs=1 opens=0\r\n"
+            "  dev id=7 name=xhci-hid-kbd bus=usb class=input driver=xhci-hid "
+            "state=bound pm=active err=0 refs=1 opens=0\r\n"
+            "  dev id=8 name=xhci-hid-mouse bus=usb class=input driver=xhci-hid "
+            "state=bound pm=active err=0 refs=1 opens=0\r\n"
+            "\rfork: pid=7 returned 18\n"
+            "\r===END_PROC_DEVICES_PRE_abc===\r\n"
+        )
+        kbd_id, mouse_id = uh.parse_proc_devices_hid_ids(pre, "abc")
+        self.assertEqual(kbd_id, "7")
+        self.assertEqual(mouse_id, "8")
+        post = (
+            "===PROC_DEVICES_POST_abc===\r\n"
+            "\rfork: pid=7 returned 19\n\rVersion: 1\r\n\r"
+            "dev id=3 name=pci:0000:00:02.0 bus=pci class=none driver=xhci "
+            "state=bound pm=active err=0 refs=1 opens=0\r\n"
+            "\rfork: pid=7 returned 20\n"
+            "\r===END_PROC_DEVICES_POST_abc===\r\n"
+        )
+        self.assertTrue(uh.verify_proc_devices_teardown(post, "abc", kbd_id, mouse_id))
+        # A retired device that is still listed must still be rejected.
+        listed = post.replace(
+            "dev id=3 name=pci:0000:00:02.0",
+            "  dev id=7 name=xhci-hid-kbd bus=usb class=input driver=xhci-hid")
+        self.assertFalse(uh.verify_proc_devices_teardown(listed, "abc", kbd_id, mouse_id))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -302,7 +302,7 @@ def parse_proc_devices_hid_ids(text: str, nonce: str) -> tuple[str, str]:
     begin_marker = f"===PROC_DEVICES_PRE_{nonce}==="
     end_marker = f"===END_PROC_DEVICES_PRE_{nonce}==="
     pat = re.compile(
-        re.escape(begin_marker) + r"\r?\n(.*?)\r?\n" + re.escape(end_marker),
+        re.escape(begin_marker) + r"\r?\n(.*?)\r?\n\r?" + re.escape(end_marker),
         re.DOTALL,
     )
     m = pat.search(text)
@@ -320,14 +320,18 @@ def verify_proc_devices_teardown(text: str, nonce: str, kbd_id: str, mouse_id: s
     begin_marker = f"===PROC_DEVICES_POST_{nonce}==="
     end_marker = f"===END_PROC_DEVICES_POST_{nonce}==="
     pat = re.compile(
-        re.escape(begin_marker) + r"\r?\n(.*?)\r?\n" + re.escape(end_marker),
+        re.escape(begin_marker) + r"\r?\n(.*?)\r?\n\r?" + re.escape(end_marker),
         re.DOTALL,
     )
     m = pat.search(text)
     if not m:
         return False
     block = m.group(1)
-    if f"id={kbd_id} " in block or f"id={mouse_id} " in block:
+    # Match the device rows ("dev id=N name=...") only: the shell's own
+    # "fork: pid=N returned M" trace inside the block contains "id=N "
+    # as a substring ("p" + "id=7 "), which a plain substring test
+    # would misread as the retired device still being listed.
+    if re.search(rf"\bdev\s+id=(?:{kbd_id}|{mouse_id})\b", block):
         return False
     if "xhci-hid-kbd" in block or "xhci-hid-mouse" in block:
         return False
