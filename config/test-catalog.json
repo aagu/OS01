@@ -7221,6 +7221,33 @@
       "source": "qemutests/suites.py"
     },
     {
+      "id": "wm",
+      "layer": "qemu_e2e",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.e2e"
+      ],
+      "kind": "suite",
+      "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=wm",
+      "capability": "x86-qemu",
+      "variant": "none",
+      "cpus": "1,2",
+      "memory_mib": 512,
+      "timeout_s": 120,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "_test-suite-prepare",
+      "run_target": "_test-suite-run",
+      "flavor": "",
+      "image_var": "$(NORMAL_IMAGE)",
+      "runner_module": "qemutests.wm_e2e_test",
+      "source": "qemutests/suites.py"
+    },
+    {
       "id": "x86_64_kernel_layout_test",
       "layer": "static",
       "subsystem": "memory",

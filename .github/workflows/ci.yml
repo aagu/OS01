@@ -498,6 +498,7 @@ jobs:
           make test-qemu SUITE=usb-hid
           ( tolerant_suite make test-qemu SUITE=gui ) || true
           ( tolerant_suite make test-qemu SUITE=gui-desktop ) || true
+          make test-qemu SUITE=wm
           make test-syscall-repeat
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)

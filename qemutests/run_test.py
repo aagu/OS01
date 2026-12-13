@@ -1257,6 +1257,9 @@ def main():
             # screendumps.  Imported lazily to mirror the gui dispatch.
             from qemutests.gui_desktop_test import test_gui_desktop
             result = test_gui_desktop(tester)
+        elif args.test_name == "wm":
+            from qemutests.wm_e2e_test import test_wm
+            result = test_wm(tester)
         elif args.test_name == "arch10-capacity":
             from qemutests.arch10_capacity import test_arch10_capacity
             result = test_arch10_capacity(tester)

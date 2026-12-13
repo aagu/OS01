@@ -220,6 +220,11 @@
       "suite": "usb-hid",
       "tier": "nightly",
       "timing": "strict"
+    },
+    {
+      "suite": "wm",
+      "tier": "nightly",
+      "timing": "strict"
     }
   ]
 }
