@@ -1164,6 +1164,12 @@ static __attribute__((noinline)) int pcie_prepare_virtio_pci_dev(
     if (aarch64_pci_read32(ready->domain, bus, slot, fn, 0x04U, &cmd_sts, NULL) != 0) {
         return 0;
     }
+    if ((cmd_sts & 0x0004U) != 0U) {
+        /* UEFI firmware may leave Bus Master Enable set on VirtIO devices;
+         * ExitBootServices() has already run, so clear BME before BAR sizing. */
+        (void)aarch64_pci_write32(ready->domain, bus, slot, fn, 0x04U,
+                                  (cmd_sts & 0xFFFBU), NULL);
+    }
     if ((cmd_sts & (1U << 20)) == 0U) {
         return 0; /* No Capabilities List */
     }

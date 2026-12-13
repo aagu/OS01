@@ -343,6 +343,9 @@ static int virtio_net_pci_probe(struct pci_device *pdev, const struct pci_device
 
     int rc = virtio_pci_modern_init(&inst->vp, pdev);
     if (rc != 0) {
+        log_warn("virtio-net-pci: %04x:%02x:%02x.%u modern_init failed rc=%d\n",
+                 (unsigned int)pdev->domain, (unsigned int)pdev->bus,
+                 (unsigned int)pdev->slot, (unsigned int)pdev->fn, rc);
         kfree(inst);
         return rc;
     }
@@ -356,6 +359,9 @@ static int virtio_net_pci_probe(struct pci_device *pdev, const struct pci_device
     uint64_t want = dev_feats & (VIRTIO_PCI_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS);
     rc = virtio_pci_modern_finalize_features(&inst->vp, want);
     if (rc != 0) {
+        log_warn("virtio-net-pci: %04x:%02x:%02x.%u finalize_features failed rc=%d\n",
+                 (unsigned int)pdev->domain, (unsigned int)pdev->bus,
+                 (unsigned int)pdev->slot, (unsigned int)pdev->fn, rc);
         virtio_pci_modern_set_status(&inst->vp, VIRTIO_PCI_STATUS_FAILED);
         kfree(inst);
         return rc;
@@ -408,6 +414,9 @@ static int virtio_net_pci_probe(struct pci_device *pdev, const struct pci_device
     return 0;
 
 fail_stop:
+    log_warn("virtio-net-pci: %04x:%02x:%02x.%u probe failed rc=%d\n",
+             (unsigned int)pdev->domain, (unsigned int)pdev->bus,
+             (unsigned int)pdev->slot, (unsigned int)pdev->fn, rc);
     if (virtio_net_core_stop(&inst->core) == DEVICE_UNSAFE) {
         virtio_net_core_retire(&inst->core);
         device_quarantine(&pdev->dev, inst);
@@ -442,6 +451,8 @@ static const struct pci_device_id virtio_net_pci_ids[] = {
     {
         .vendor = VIRTIO_NET_PCI_VENDOR,
         .device = VIRTIO_NET_PCI_DEVICE,
+        .subvendor = PCI_ID_ANY,
+        .subdevice = PCI_ID_ANY,
     },
 };
 
