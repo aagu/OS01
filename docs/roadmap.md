@@ -14,7 +14,7 @@
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
 | **P2** | 架构治理 / 扩展性 | 1 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（四轮 37 项 `DUP-1..15` / `ABS-S1..14` / `ABS-D1..8` 已全部闭环；余 1 项收尾残留：aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约） |
-| **P3** | GUI | 7 | GUI-5/6 + 优化验证 4 + aarch64 GUI 栈 1（GUI-4 原生 `libgui` 已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
+| **P3** | GUI | 9 | GUI-5a/5b/5c + GUI-6 + 优化验证 4 + aarch64 GUI 栈 1（GUI-4 原生 `libgui` 已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 权限收紧与事件队列（根设备诊断快照已随 UDM-3 闭环） |
@@ -90,15 +90,17 @@
 
 | 项 | 剩余范围 | 依赖 |
 |----|----------|------|
-| GUI-5 Window Server + compositor | surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取、进程退出回收；收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。设备层的损伤矩形与批量提交已就绪，但合成层仍缺 | GUI-1/2/2b ✅ |
-| GUI-6 terminal 窗口化 | 渲染输出接入窗口 surface；键盘只投递到焦点终端；缩放时更新 PTY winsize 并接通 SIGWINCH（SIGWINCH ✅ 已闭环）。当前 terminal 仍直接构造单个全屏 gfx view | GUI-5 |
+| GUI-5a 命名 `AF_UNIX` + `SO_PEERCRED` | 拆自 GUI-5 阶段 1，基于 `master` 已落地的匿名 `socketpair`/`unix_pair_t`（`c430fb0`）增量补齐：命名路径 `socket(AF_UNIX)`/`bind`/`listen`/`accept`/`connect`/`getsockname`/`getpeername`、`SYS_unlink` 回退清理、监听者关闭排空 `accept_q`、`SO_PEERCRED` 凭证、`MSG_DONTWAIT`/`MSG_NOSIGNAL`、`SOCK_CLOEXEC` 校验与 Linux `SYS_socketpair` 兼容映射（同步承接 P5 `AF_UNIX` 命名地址余项）。**独立验收**：扩展 `test_unix_socket` 与 `test_syscall_dispatch` 宿主测试、双架构无网卡离线 QEMU E2E（含 `SIGKILL` 断开与重连）及 `test-libc-api-audit` 全绿。规格见 [`2026-12-13-gui-5a-af-unix-ipc-design.md`](superpowers/specs/2026-12-13-gui-5a-af-unix-ipc-design.md)，计划见 [`2026-12-13-gui-5a-af-unix-ipc.md`](superpowers/plans/2026-12-13-gui-5a-af-unix-ipc.md) | 匿名 `AF_UNIX` `socketpair` ✅ |
+| GUI-5b 图形旁路收紧 + 窗口协议与客户端库（`libwm`） | 拆自 GUI-5 阶段 2。收紧 `/dev/fb` 只读 `mmap`/`FBIOSURRENDER` 与 `/dev/gfx0` 合成器独占租约（防未授权 `GFX_ACQUIRE` 与重叠 view 旁路，保留崩溃回退 `terminal.elf`/console）；定版二进制窗口协议（surface、`/tmp/.shm_*` + `MAP_SHARED` 双缓冲、damage commit、`configure`/`ack_configure`、buffer release、输入/焦点/抓取事件）；实现零控件依赖的 `libwm` 与 `libgui` windowed 后端。**独立验收**：内核越权拒绝与回退回归全绿，`libwm` 编解码与 mock server 宿主测试全绿，双架构构建与 sysroot 审计通过 | GUI-5a；`MAP_SHARED`/`shm_open` ✅ |
+| GUI-5c Window Server + 合成器 | 拆自 GUI-5 阶段 3。实现可信 `user/wm`（`poll` 复用 `AF_UNIX` + `/dev/keyboard` + `/dev/mouse`）、Z-order 窗口栈与服务端装饰（SSD）、移动/缩放、指针/键盘 grab、不透明遮挡裁剪与 `GFX_PRESENT_RECTS` 批提交、客户端 `SIGKILL` 经 `POLLHUP` 原子回收；接入 2+ 独立客户端进程（含 `libgui` 与原生 `libwm` 客户端）及 `desktop` 入口衔接。**独立验收**：合成器几何/遮挡/状态机宿主测试全绿，SMP=1/2 QEMU E2E 覆盖多窗口重叠、拖拽缩放、焦点/抓取、崩溃回收与旁路拒绝 | GUI-5b |
+| GUI-6 terminal 窗口化 | 渲染输出接入窗口 surface；键盘只投递到焦点终端；缩放时更新 PTY winsize 并接通 SIGWINCH（SIGWINCH ✅ 已闭环）。当前 terminal 仍直接构造单个全屏 gfx view | GUI-5c |
 | 帧耗时与呈现能力 | **仍缺跨分辨率帧耗时分布统计与统一帧时序子系统**——现有计时均为诊断级（内核 present 统计、`GFX_TEST_PRESENT_AB`、terminal `[term-present]`、Tetris `elapsed_ns`），全树无 frame-timing 符号 | — |
 | 内存池与资源生命周期 | 原生池已随 GUI-4 改为**每平台 1 MiB 匿名 mmap**（`GUI_NATIVE_POOL_BYTES`），不再是每进程静态 BSS 数组；但**资源生命周期管理仍缺**（`.gfont` 按需加载已带 LRU 与引用计数，图片解码器、layer/surface 对象仍无）；反复创建/销毁、低内存、池耗尽测试均未做 | — |
 | libc / 可选能力 | ① `lseek` 归位到 `libc/include/unistd.h`（声明仍在 `libc/include/sys/stat.h`）② pthread 后端（现仅非递归 mutex）③ 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计 | — |
 | 构建与版本维护 | **「归档成员 == 当前对象清单」无断言目标**；`libk.a` 直接 `ar rcs` 不删包——删源码后旧成员残留（`libc.a` / `libm.a` 已修） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 
-顺序：**GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
+顺序：**GUI-5a** → **GUI-5b** → **GUI-5c** → **GUI-6**；GUI-5 拆为三个可独立合入与验收的阶段，不与首版单进程桌面捆绑。
 
 ## P4 硬件适配
 
@@ -128,7 +130,7 @@
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
 | /proc 完善 | **剩余**：`/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失。**相邻但不属本项**：per-open 的 `/proc/<pid>/maps` 快照、`/proc/platform` 与 `/proc/boot_id`（平台/启动标识而非 per-pid 内容） |
 | HTTPS/TLS | **剩余**：aarch64 网络套件不启用 HTTPS 用例（矩阵维持 11 项）；`libmbedtls.a` 仍未链接，`ospkg` 只复用其 SHA-256（不含握手） |
-| AF_UNIX/socketpair | **剩余**：命名/抽象地址（Unix socket path）、`SOCK_CLOEXEC`、数据报（`SOCK_DGRAM`）、辅助消息（`SCM_RIGHTS` 等）、Linux 兼容表映射 |
+| AF_UNIX/socketpair | **剩余**：命名地址、`SOCK_CLOEXEC`（校验）与 Linux 兼容表映射由 P3 **GUI-5a** 增量承接；抽象地址、数据报（`SOCK_DGRAM`）、辅助消息（`SCM_RIGHTS` 等）待后续按需补齐 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
 
 ## 其他 OS 设计借鉴
