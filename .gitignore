@@ -36,3 +36,4 @@ __pycache__/
 config/dropbear/id_ed25519
 config/dropbear/id_ed25519.pub
 config/dropbear/dropbear_ed25519_host_key
+.zed/.qemu.pid

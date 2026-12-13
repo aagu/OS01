@@ -35,7 +35,7 @@
             "label": "Build AArch64 kernel (debug)",
             "type": "shell",
             "command": "make",
-            "args": ["PROFILE=aarch64-clang", "aarch64-uefi-kernel"],
+            "args": ["PROFILE=aarch64-clang", "KERNEL_EXTRA_CFLAGS=-g", "kernel"],
             "group": "build",
             "problemMatcher": []
         },
@@ -47,7 +47,7 @@
                 "command": "bash",
                 "args": [
                     "-c",
-                    "set -e; make PROFILE=aarch64-clang DEBUG=1 aarch64-uefi && mkdir -p build/aarch64-clang/logs/aarch64-uefi-dtb && qemu-system-aarch64 -M virt,gic-version=2 -cpu cortex-a53 -smp 1 -machine 'dumpdtb=build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb.sparse' -display none -m 512 && dtc -I dtb -O dtb -o build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb.sparse && rm -f build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb.sparse && exec qemu-system-aarch64 -M virt,gic-version=2,acpi=off -cpu cortex-a53 -smp 1 -m 512 -S -s -drive if=pflash,format=raw,readonly=on,file=build/aarch64-clang/image/QEMU_EFI.fd -drive if=none,file=build/aarch64-clang/image/aarch64-uefi.img,format=raw,readonly=on,id=disk -device virtio-blk-device,drive=disk -device virtio-rng-device -dtb build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb -serial stdio -display none -no-reboot"
+                    "set -e; make PROFILE=aarch64-clang KERNEL_EXTRA_CFLAGS=-g image && mkdir -p build/aarch64-clang/logs/aarch64-uefi-dtb && qemu-system-aarch64 -M virt,gic-version=2 -cpu cortex-a53 -smp 1 -machine 'dumpdtb=build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb.sparse' -display none -m 512 && dtc -I dtb -O dtb -o build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb.sparse && rm -f build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb.sparse && exec qemu-system-aarch64 -M virt,gic-version=2,acpi=off -cpu cortex-a53 -smp 1 -m 512 -S -s -drive if=pflash,format=raw,readonly=on,file=build/aarch64-clang/firmware/QEMU_EFI.fd -drive if=none,file=build/aarch64-clang/image/disk.img,format=raw,readonly=on,id=disk -device virtio-blk-device,drive=disk -device virtio-rng-device -device bochs-display -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 -dtb build/aarch64-clang/logs/aarch64-uefi-dtb/qemu-virt.dtb -serial stdio -display gtk -no-reboot"
                 ]
             },
             "options": {

@@ -31,6 +31,10 @@
                     "description": "Find kernel sources"
                 },
                 {
+                    "text": "set breakpoint auto-hw on",
+                    "description": "Use hardware breakpoints for unmapped addresses"
+                },
+                {
                     "description": "Enable pretty-printing for gdb",
                     "text": "-enable-pretty-printing",
                     "ignoreFailures": true
@@ -48,7 +52,9 @@
                 "settings set target.source-map . ${workspaceFolder}/kernel"
             ],
             "attachCommands": [
-                "gdb-remote 1234"
+                "gdb-remote 1234",
+                "breakpoint set -H -n kernel_main",
+                "continue"
             ],
             "preLaunchTask": "Launch QEMU"
         },
@@ -75,7 +81,9 @@
                 "settings set target.source-map . ${workspaceFolder}/kernel"
             ],
             "attachCommands": [
-                "gdb-remote 1234"
+                "gdb-remote 1234",
+                "breakpoint set -H -n kernel_main",
+                "continue"
             ],
             "preLaunchTask": "Launch QEMU (aarch64, paused for debug)"
         },
@@ -98,6 +106,10 @@
                 }
             ],
             "setupCommands": [
+                {
+                    "text": "set breakpoint auto-hw on",
+                    "description": "Use hardware breakpoints for unmapped addresses"
+                },
                 {
                     "description": "Enable pretty-printing for gdb",
                     "text": "-enable-pretty-printing",

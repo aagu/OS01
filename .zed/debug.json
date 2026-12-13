@@ -1,0 +1,109 @@
+[
+  {
+    "label": "Launch with GDB",
+    "adapter": "GDB",
+    "request": "attach",
+    "build": {
+      "command": "bash",
+      "args": [".zed/debug-prepare.sh", "x86_64"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    },
+    "program": "$ZED_WORKTREE_ROOT/build/x86_64-clang/kernel/selftest/kernel.elf",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "target": "localhost:1234",
+    "setupCommands": [
+      {
+        "text": "directory $ZED_WORKTREE_ROOT/kernel"
+      },
+      {
+        "text": "set breakpoint auto-hw on"
+      },
+      {
+        "text": "-enable-pretty-printing",
+        "ignoreFailures": true
+      }
+    ]
+  },
+  {
+    "label": "Launch with LLDB",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "build": {
+      "command": "bash",
+      "args": [".zed/debug-prepare.sh", "x86_64"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    },
+    "program": "$ZED_WORKTREE_ROOT/build/x86_64-clang/kernel/selftest/kernel.elf",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "targetCreateCommands": [
+      "target create $ZED_WORKTREE_ROOT/build/x86_64-clang/kernel/selftest/kernel.elf",
+      "settings set target.source-map . $ZED_WORKTREE_ROOT/kernel"
+    ],
+    "processCreateCommands": [
+      "gdb-remote 1234",
+      "breakpoint set -H -n kernel_main",
+      "continue"
+    ]
+  },
+  {
+    "label": "debug systest with LLDB",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "build": {
+      "command": "bash",
+      "args": [".zed/debug-prepare.sh", "x86_64"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    },
+    "program": "$ZED_WORKTREE_ROOT/build/x86_64/user/systest.elf",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "targetCreateCommands": [
+      "target create $ZED_WORKTREE_ROOT/build/x86_64/user/systest.elf"
+    ],
+    "processCreateCommands": [
+      "gdb-remote 1234"
+    ]
+  },
+  {
+    "label": "Launch AArch64 with LLDB",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "build": {
+      "command": "bash",
+      "args": [".zed/debug-prepare.sh", "aarch64"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    },
+    "program": "$ZED_WORKTREE_ROOT/build/aarch64-clang/artifacts/kernel.elf",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "targetCreateCommands": [
+      "target create $ZED_WORKTREE_ROOT/build/aarch64-clang/artifacts/kernel.elf",
+      "settings set target.source-map . $ZED_WORKTREE_ROOT/kernel"
+    ],
+    "processCreateCommands": [
+      "gdb-remote 1234",
+      "breakpoint set -H -n kernel_main",
+      "continue"
+    ]
+  },
+  {
+    "label": "Launch AArch64 with GDB",
+    "adapter": "GDB",
+    "request": "attach",
+    "build": {
+      "command": "bash",
+      "args": [".zed/debug-prepare.sh", "aarch64"],
+      "cwd": "$ZED_WORKTREE_ROOT"
+    },
+    "program": "$ZED_WORKTREE_ROOT/build/aarch64-clang/artifacts/kernel.elf",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "target": "localhost:1234",
+    "setupCommands": [
+      {
+        "text": "set breakpoint auto-hw on"
+      },
+      {
+        "text": "-enable-pretty-printing",
+        "ignoreFailures": true
+      }
+    ]
+  }
+]
