@@ -10,14 +10,23 @@ Shared by both x86_64 (`qemutests/run_test.py`) and aarch64
   * TCP 10004 — coordination server (`test_sock_eintr`, `test_sock_masked`)
   * TCP 18080 — HTTP `/payload` (`test_wget`)
   * TCP 18081 — stalled HTTP server (`test_wget_stalled`)
+  * TCP 18443 — HTTPS `/payload` (`test_wget_https`, x86_64 only; opt-in
+    through ``NetworkServices(enable_https=True)``)
 """
 
 import http.server
 import os
+import shutil
 import socket
 import socketserver
+import ssl
+import subprocess
+import tempfile
 import threading
 import time
+
+HTTPS_PORT = 18443
+HTTPS_PAYLOAD = b"OS01 HTTPS test\n"
 
 
 class _EchoTCPHandler(socketserver.BaseRequestHandler):
@@ -77,6 +86,23 @@ class _PayloadHTTPHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def log_message(self, format, *args):
+        pass
+
+
+class _HTTPSPayloadHandler(http.server.BaseHTTPRequestHandler):
+    """`/payload` over TLS; records that this run's request arrived."""
+
+    def do_GET(self):
+        if self.path != "/payload":
+            self.send_error(404)
+            return
+        self.server.requested_event.set()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(HTTPS_PAYLOAD)))
+        self.end_headers()
+        self.wfile.write(HTTPS_PAYLOAD)
 
     def log_message(self, format, *args):
         pass
@@ -147,12 +173,15 @@ class _ReusableTCPServer(socketserver.ThreadingTCPServer):
 class NetworkServices:
     """Deterministic host endpoints reachable from QEMU as 10.0.2.2."""
 
-    def __init__(self):
+    def __init__(self, enable_https=False):
         self.stop_event = threading.Event()
         self.stalled_http_requested = threading.Event()
+        self.https_requested = threading.Event()
+        self.enable_https = enable_https
         self.servers = []
         self.threads = []
         self.udp_socket = None
+        self._tls_tmpdir = None
         self.tcp_echo_delay_ms = int(os.environ.get("OS01_TCP_ECHO_DELAY_MS", "0"))
         if self.tcp_echo_delay_ms < 0:
             raise ValueError("OS01_TCP_ECHO_DELAY_MS must be non-negative")
@@ -179,6 +208,22 @@ class NetworkServices:
             thread.start()
             self.threads.append(thread)
 
+        if self.enable_https:
+            server = _ReusableTCPServer(("127.0.0.1", HTTPS_PORT),
+                                        _HTTPSPayloadHandler)
+            server.stop_event = self.stop_event
+            server.requested_event = self.https_requested
+            server.daemon_threads = True
+            # BusyBox wget negotiates TLS 1.2 with this exact suite; the
+            # certificate is self-signed and the guest passes
+            # --no-check-certificate.
+            server.socket = self._tls_context().wrap_socket(
+                server.socket, server_side=True)
+            self.servers.append(server)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
         self.udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.udp_socket.bind(("127.0.0.1", 10001))
@@ -198,6 +243,31 @@ class NetworkServices:
         thread.start()
         self.threads.append(thread)
 
+    def _tls_context(self):
+        """Temporary RSA-2048 self-signed cert, TLS 1.2 + AES128-GCM only."""
+        tmpdir = tempfile.mkdtemp(prefix="os01-tls-")
+        self._tls_tmpdir = tmpdir
+        cert = os.path.join(tmpdir, "cert.pem")
+        key = os.path.join(tmpdir, "key.pem")
+        try:
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                 "-days", "1", "-subj", "/CN=10.0.2.2",
+                 "-keyout", key, "-out", cert],
+                check=True, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise RuntimeError(
+                "HTTPS fixture needs the openssl CLI to mint a test cert"
+            ) from exc
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        ctx.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256")
+        ctx.load_cert_chain(cert, key)
+        return ctx
+
     def connect_accept(self, port, timeout=5.0):
         return socket.create_connection(("127.0.0.1", port), timeout=timeout)
 
@@ -210,3 +280,6 @@ class NetworkServices:
             server.server_close()
         for thread in self.threads:
             thread.join(timeout=2)
+        if self._tls_tmpdir:
+            shutil.rmtree(self._tls_tmpdir, ignore_errors=True)
+            self._tls_tmpdir = None

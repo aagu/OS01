@@ -944,7 +944,7 @@ from qemutests.net_services import (  # noqa: E402
 
 def test_network(tester):
     """Exercise DHCP, UDP, DNS, TCP, socket signal recovery, and wget through QEMU user networking."""
-    services = NetworkServices()
+    services = NetworkServices(enable_https=True)
     accept_conn = None
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -1003,6 +1003,7 @@ def test_network(tester):
             "[NET TEST] sock_eintr: PASS",
             "[NET TEST] sock_accept_eintr: PASS",
             "[NET TEST] sock_masked: PASS",
+            "[NET TEST] wget_https: PASS",
             "[NET TEST] wget_stalled: PASS",
         )
         for marker in required_markers:
@@ -1014,6 +1015,9 @@ def test_network(tester):
         if not services.stalled_http_requested.is_set():
             print("FAIL: stalled HTTP endpoint did not receive a full request in this run")
             return False
+        if not services.https_requested.is_set():
+            print("FAIL: HTTPS endpoint did not receive a full request in this run")
+            return False
         timeout_msg_at = output.find("download timed out")
         if timeout_msg_at < 0 or not (dhcp_at < timeout_msg_at < result_at):
             print("FAIL: wget_stalled did not emit 'download timed out' in this run")
@@ -1021,11 +1025,12 @@ def test_network(tester):
         if failed:
             print(f"FAIL: network regression: {passed} passed, {failed} failed")
             return False
-        if passed != 11:
+        if passed != 12:
             print(f"FAIL: network regression: {passed} passed, {failed} failed")
             return False
         print("PASS: DHCP, UDP, DNS, TCP, shutdown, wget, socket_exit, "
-              "sock_eintr, sock_accept_eintr, sock_masked, and wget_stalled")
+              "sock_eintr, sock_accept_eintr, sock_masked, wget_https, "
+              "and wget_stalled")
         return True
     finally:
         if accept_conn is not None:

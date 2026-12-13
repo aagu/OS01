@@ -24,6 +24,7 @@
 #define ACCEPT_PORT 10005
 #define HTTP_PORT 18080
 #define STALLED_HTTP_PORT 18081
+#define HTTPS_PORT 18443
 
 #define COORD_REQ_TOKEN "OS01-COORD-REQ\n"
 #define COORD_DELAY_TOKEN "OS01-COORD-DELAY\n"
@@ -246,6 +247,38 @@ static int test_wget(void)
     unlink(output);
     return n == (int)payload_len && !memcmp(data, payload, payload_len);
 }
+
+// BusyBox built-in TLS over the native AF_UNIX/TCP stack: the wget TLS
+// helper is driven by fork/dup2/shutdown(SHUT_WR).  x86_64 only; the
+// aarch64 matrix keeps its existing 11-case count.
+#if defined(__x86_64__)
+static int test_wget_https(void)
+{
+    const char *output = "/home/nettest_https.out";
+    static const char payload[] = "OS01 HTTPS test\n";
+    const size_t payload_len = sizeof(payload) - 1;
+    unlink(output);
+    int64_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        char url[64];
+        snprintf(url, sizeof(url), "https://%s:%d/payload", HOST_IP, HTTPS_PORT);
+        char *argv[] = { "/bin/wget", "-q", "-O", (char *)output, url, NULL };
+        exec("/bin/wget", argv, NULL);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status) ||
+        WEXITSTATUS(status) != 0)
+        return 0;
+    int fd = open(output, O_RDONLY);
+    char data[32] = {0};
+    int n = fd >= 0 ? (int)read(fd, data, sizeof(data)) : -1;
+    if (fd >= 0) close(fd);
+    unlink(output);
+    return n == (int)payload_len && !memcmp(data, payload, payload_len);
+}
+#endif
 
 // A task holding an open socket exits WITHOUT closing it: its do_exit →
 // files_unpin → file_free → netconn_delete must complete (blocking on a
@@ -531,6 +564,9 @@ int main(void)
     result("sock_eintr", test_sock_eintr());
     result("sock_accept_eintr", test_sock_accept_eintr());
     result("sock_masked", test_sock_masked());
+#if defined(__x86_64__)
+    result("wget_https", test_wget_https());
+#endif
     result("wget_stalled", test_wget_stalled());
     printf("[NET TEST] RESULT: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

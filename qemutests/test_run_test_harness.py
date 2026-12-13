@@ -1080,8 +1080,9 @@ class NetworkSuiteTests(unittest.TestCase):
         b"[NET TEST] sock_accept_eintr: PASS\n",
         b"[NET TEST] sock_masked: PASS\n",
         b"wget: download timed out\n",
+        b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
     ]
 
     CHUNKS_NEGATIVE = [
@@ -1092,7 +1093,7 @@ class NetworkSuiteTests(unittest.TestCase):
     CHUNKS_OLD_PASS_REPLAY = [
         b"PASS: 2025-08-01 old network run completed\n",
         b"[NET TEST] accept_ready\n",
-        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
     ]
 
     CHUNKS_LATE_PANIC = [
@@ -1103,8 +1104,9 @@ class NetworkSuiteTests(unittest.TestCase):
         b"[NET TEST] sock_accept_eintr: PASS\n",
         b"[NET TEST] sock_masked: PASS\n",
         b"wget: download timed out\n",
+        b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
         b"Kernel panic: post-net\n",
     ]
 
@@ -1118,8 +1120,9 @@ class NetworkSuiteTests(unittest.TestCase):
         b"[NET TEST] sock_accept_eintr: PASS\n",
         b"[NET TEST] sock_masked: PASS\n",
         b"wget: download timed out\n",
+        b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
     ]
 
     # A shutdown marker replayed from an older run: it sits BEFORE this
@@ -1133,8 +1136,9 @@ class NetworkSuiteTests(unittest.TestCase):
         b"[NET TEST] sock_accept_eintr: PASS\n",
         b"[NET TEST] sock_masked: PASS\n",
         b"wget: download timed out\n",
+        b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 11 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
     ]
 
     # The guest reported the shutdown case as failed (the service timed
@@ -1169,10 +1173,11 @@ class NetworkSuiteTests(unittest.TestCase):
         try:
             # test_network creates a UDP echo service — skip the
             # QEMU launch via direct chunk feeding.
-            self.rt.NetworkServices = lambda: stub
+            self.rt.NetworkServices = lambda **_kw: stub
             self.assertTrue(self.rt.test_network(tester))
             self.assertEqual(len(stub.accept_connected_ports), 1)
             self.assertTrue(stub.accept_closed)
+            self.assertTrue(stub.https_requested.is_set())
         finally:
             tester.cleanup()
 
@@ -1209,6 +1214,11 @@ class NetworkSuiteTests(unittest.TestCase):
              0, {}),
             ("missing-stalled-request-event",
              self.CHUNKS_POSITIVE, 0, {"stalled_requested": False}),
+            ("missing-wget-https-marker",
+             [c for c in self.CHUNKS_POSITIVE if b"wget_https" not in c],
+             0, {}),
+            ("missing-https-request-event",
+             self.CHUNKS_POSITIVE, 0, {"https_requested": False}),
             ("missing-download-timed-out",
              [c for c in self.CHUNKS_POSITIVE if b"download timed out" not in c],
              0, {}),
@@ -1224,7 +1234,7 @@ class NetworkSuiteTests(unittest.TestCase):
                 tester = self._runner_with(chunks, returncode=returncode)
                 stub = _NetworkStub(**stub_kwargs)
                 try:
-                    self.rt.NetworkServices = lambda: stub
+                    self.rt.NetworkServices = lambda **_kw: stub
                     self.assertFalse(self.rt.test_network(tester))
                 finally:
                     tester.cleanup()
@@ -1247,12 +1257,15 @@ class NetworkSuiteTests(unittest.TestCase):
 class _NetworkStub:
     """No-op NetworkServices substitute for the network fixtures."""
 
-    def __init__(self, stalled_requested=True):
+    def __init__(self, stalled_requested=True, https_requested=True):
         import threading
         self.servers = []
         self.stalled_http_requested = threading.Event()
         if stalled_requested:
             self.stalled_http_requested.set()
+        self.https_requested = threading.Event()
+        if https_requested:
+            self.https_requested.set()
         self.accept_connected_ports = []
         self.accept_closed = False
 

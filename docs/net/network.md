@@ -6,7 +6,7 @@
 
 ## lwIP 网络栈 + E1000 驱动（已完成，合并于 7416f40）
 
-**状态:** 已合并到主线。具备 lwIP 2.2.1、E1000/virtio-net、DHCP/DNS、TCP/UDP socket、poll/select 网络就绪通知和 HTTP wget。
+**状态:** 已合并到主线。具备 lwIP 2.2.1、E1000/virtio-net、DHCP/DNS、TCP/UDP socket、poll/select 网络就绪通知、HTTP wget、匿名 `AF_UNIX` 流式 `socketpair`，以及 x86_64 上经 BusyBox 内建 TLS 的 HTTPS wget 端到端验收。
 
 | 任务 | 工作量 | 借鉴 |
 |------|--------|------|
@@ -14,11 +14,37 @@
 | E1000/virtio-net 驱动 | ✅ | PCI、MSI-X、IRQ RX 缓冲 |
 | socket syscall 层 | ✅ | TCP/UDP、DNS、shutdown、部分读缓存 |
 | poll/select 网络集成 | ✅ | `FD_SOCKET` readiness 回调 |
-| HTTPS/TLS | ⏳ | mbedTLS 已引入，尚未集成到 BusyBox wget |
+| HTTPS/TLS | ✅（x86_64） | BusyBox 内建 TLS；`wget_https` 从 host TLS fixture（TLS 1.2 + AES128-GCM）下载已知 payload |
+| 匿名 `AF_UNIX` socketpair | ✅ | 本地双向有界环，无 lwIP 也可用；命名/抽象地址留给后续 |
 
 **收益:** 网络栈是从"玩具 OS"到"可用 OS"的最大一步。
 
 下一步重点不是继续堆 socket API，而是把 DNS、TCP、UDP、DHCP 和 wget 的成功路径纳入稳定的 QEMU 自动化回归。
+
+---
+
+## 匿名 AF_UNIX 流式 socketpair（2026-12-13 首版）
+
+`SYS_socketpair = 89` 返回一对 `FD_UNIX_SOCKET`，每对持有两条有界环
+（`UNIX_RING_SIZE = 4096`）、独立的半关闭位与等待队列。它只依赖 VFS 与调度：
+产品配置即使 `ARCH_ENABLE_LWIP=0` 也提供 `socketpair` 与本地
+`sendto/recvfrom/shutdown`；`socket()` 只接受 `AF_INET`，其它域在就绪检查前返回
+`EAFNOSUPPORT`，无 IPv4 后端时合法 `AF_INET` 返回 `ENETDOWN`。
+
+- 支持 `SOCK_STREAM` 与 `SOCK_STREAM | SOCK_NONBLOCK`，protocol 0；非阻塞标志落在
+  open file description 上，`dup` 共享、两端独立（`fcntl` 验证）。
+- 每端 `read/write`、`readv/writev`、`send/recv`（flags 0）、`poll/select`、
+  `dup/dup2/fork/exec`、`close`；`fstat` 报 `S_IFSOCK | 0600`，`/proc/self/fd`
+  显示 `socket:[?]`。
+- `SHUT_WR` 后排空已发字节再给 EOF；`SHUT_RD` 让本地读 EOF、对端写 `EPIPE`；
+  `SHUT_RDWR` 幂等；两方向都永久关闭时 poll 报 `POLLHUP`，对端停止接收报
+  `POLLERR`。
+- 事务式建对：两个槽位先预留（对查找/分配/dup/fork 不可见，`dup2` 覆盖预留目标得
+  `EBUSY`），copyout 成功后在单次锁内发布；失败撤销预留且不取文件引用。
+
+**首版范围外**：命名与抽象地址、数据报、辅助消息、`SOCK_CLOEXEC`、Linux 兼容表映射、
+`getsockname/getpeername/setsockopt` 的本地语义。aarch64 冻结自测表继续隐藏
+52–64 与 89。
 
 ---
 
@@ -93,6 +119,6 @@ aarch64 自动化 SSH 登录验收；两块真机的网卡驱动与 IRQ / DMA �
 ## 网络相关依赖链（规划中，见 roadmap P5）
 
 ```
-P5: socket ✅ → AF_UNIX/socketpair（原 P2#11）
-    mbedTLS ✅ → HTTPS/TLS（BusyBox wget，原 P2#10）
+P5: socket ✅ → 匿名 AF_UNIX 流式 socketpair ✅（2026-12-13；命名地址待做）
+    BusyBox 内建 TLS ✅ → HTTPS wget E2E ✅（x86_64，2026-12-13）
 ```

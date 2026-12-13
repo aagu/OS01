@@ -136,8 +136,8 @@
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符。**控制终端与前台进程组语义已具备**（`fg_pgrp`、`tcsetpgrp`、`SYS_setpgid` 自动同步、`tcsetpgrp` 的 guest 侧覆盖），无需重做 |
 | /proc 完善 | `/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime（`task_t` 用户/内核 tick 记账前置已随 itimer 闭环）；`cmdline` 完全缺失。**相邻但不属本项**：per-open 的 `/proc/<pid>/maps` 快照、`/proc/platform` 与 `/proc/boot_id`（随 `ospkg` 落地，2026-12-10）——后两者是平台/启动标识而非 per-pid 内容 |
-| HTTPS/TLS | **HTTPS 能力本身已具备**（BusyBox 1.36 自带 TLS 客户端）；`libmbedtls.a` 已入库但 wget 不链接它。**剩余二选一——接进 BusyBox，或改用 BusyBox 内建 TLS 并放弃 mbedTLS 路线**（现状事实上已冻结为「库侧入库但未链接」）；**并补 guest 端 HTTPS 端到端验证**（当前无 guest 端 `wget https://` 实测证据）。**相邻但不改变本项裁决**：`ospkg` 已直接编译 `thirdpart/mbedtls/library/sha256.c` 做包完整性校验（2026-12-10），但**不含 TLS 握手** |
-| AF_UNIX/socketpair | `socketpair()` 是 ENOSYS 桩；内核 `socket_alloc()` **不校验 domain**，请求 `AF_UNIX` 会拿到 TCP/UDP socket 而非报错——**这是正确性缺口，不只是缺功能** |
+| HTTPS/TLS | **首版已闭环（2026-12-13）**：冻结 BusyBox 内建 TLS 路线，x86_64 网络套件新增 `wget_https`——guest 经 `10.0.2.2:18443` 下载已知 payload，host fixture 记录本轮 TLS 请求；`make test-qemu SUITE=network` 以 `12 passed` 为门禁。**剩余**：aarch64 网络套件不启用 HTTPS 用例（矩阵维持 11 项）；`libmbedtls.a` 仍未链接，`ospkg` 只复用其 SHA-256（不含握手） |
+| AF_UNIX/socketpair | **匿名流式首版已闭环（2026-12-13）**：`SYS_socketpair = 89` + `FD_UNIX_SOCKET` 双向有界环，支持双向字节流、`send/recv` flags 0、`readv/writev`、poll/select（含 `events=0` 终止唤醒）、`dup/fork/exec`、`fstat`/`/proc/self/fd`、`SHUT_RD/WR/RDWR` 与 `EPIPE`；`socket()` 现在对非 `AF_INET` 在就绪检查前返回 `EAFNOSUPPORT`。**剩余**：命名/抽象地址、`SOCK_CLOEXEC`、数据报、辅助消息、Linux 兼容表映射 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端，2026-12-10）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
 
 ## 其他 OS 设计借鉴

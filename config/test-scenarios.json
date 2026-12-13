@@ -11117,6 +11117,31 @@
       }
     },
     {
+      "id": "net.wget.https",
+      "owner": "qemu_e2e",
+      "component": "net",
+      "behavior": "wget",
+      "trigger": "make test-qemu SUITE=network (nettest wget_https)",
+      "assertions": [
+        "BusyBox built-in TLS downloads the known payload from the host HTTPS fixture over 10.0.2.2:18443",
+        "the host fixture records this run's HTTPS request"
+      ],
+      "failure_modes": [
+        "nettest wget_https fails, hangs, or times out in QEMU network suite"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "user/nettest.c",
+        "selector": "wget_https",
+        "evidence": "NETTEST_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test for BusyBox TLS over the native socket stack (x86_64)"
+      }
+    },
+    {
       "id": "net.probe.udp_retry",
       "owner": "host",
       "component": "net",
