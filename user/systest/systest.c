@@ -380,6 +380,7 @@ static const test_case_t tests[] = {
     {"signal_handler_sync", "signal handler sync", test_signal_handler_sync, 1, 0},
     {"poll",              "poll syscall",      test_poll,                    1, 0},
     {"putchar",           "putchar syscall",   test_putchar,                 1, 1},
+    {"socket_domain",     "socket domain validation", test_socket_domain,       1, 0},
     {"sendto_user_boundaries", "sendto user boundaries", test_sendto_user_boundaries, 0, 0},
     {"write",             "write syscall",     test_write,                   1, 1},
     {"brk",               "brk heap",          test_brk,                     1, 0},

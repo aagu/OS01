@@ -8744,6 +8744,30 @@
       }
     },
     {
+      "id": "net.socket.domain",
+      "owner": "systest",
+      "component": "net",
+      "behavior": "socket",
+      "trigger": "systest executes case socket_domain",
+      "assertions": [
+        "systest socket_domain reports PASS"
+      ],
+      "failure_modes": [
+        "systest socket_domain fails or times out"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_net.c",
+        "selector": "socket_domain",
+        "evidence": "SYSTEST_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for net (socket domain validation)"
+      }
+    },
+    {
       "id": "memory.brk.read_fresh_page",
       "owner": "systest",
       "component": "memory",

@@ -179,6 +179,7 @@ void test_select_timeout(void);
 void test_select_write(void);
 void test_select_zero_timeout(void);
 void test_sendto_user_boundaries(void);
+void test_socket_domain(void);
 void test_setpgid_auto_fg_pgrp(void);
 void test_setpgid_getpgid(void);
 void test_setsid(void);

@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#define AF_UNIX     1
 #define AF_INET     2
 
 struct sockaddr_in {

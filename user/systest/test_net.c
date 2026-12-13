@@ -2,6 +2,27 @@
 
 
 // ── Network syscall boundary checks ─────────────────────────
+// socket() accepts only AF_INET: any other domain is rejected before the
+// network-ready check, so the answer does not depend on NIC presence.
+void test_socket_domain(void)
+{
+    errno = 0;
+    int unix_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECKF(unix_fd == -1 && errno == EAFNOSUPPORT,
+           "socket(AF_UNIX) rejected with EAFNOSUPPORT",
+           "fd=%d errno=%d", "fd=%d errno=%d", unix_fd, errno);
+    if (unix_fd >= 0) close(unix_fd);
+
+    // This suite boots without a NIC, so a legal AF_INET request reports
+    // the stack as down rather than creating a netconn.
+    errno = 0;
+    int inet_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECKF(inet_fd == -1 && errno == ENETDOWN,
+           "socket(AF_INET) reports ENETDOWN",
+           "fd=%d errno=%d", "fd=%d errno=%d", inet_fd, errno);
+    if (inet_fd >= 0) close(inet_fd);
+}
+
 // Use the six-argument entry directly so sendto's destination and
 // addrlen arrive in arguments five and six at the common dispatcher.
 void test_sendto_user_boundaries(void)

@@ -149,6 +149,7 @@ extern int fake_netconn_delete_calls;
 extern int fake_netconn_accept_calls;
 extern int fake_netconn_set_callback_calls;
 extern int fake_netconn_listen_calls;
+extern bool fake_net_service_ready;
 
 /* Kernel allocator call counters — the pipe case uses them to prove
  * that the pipe object itself was released (not just its slots). */

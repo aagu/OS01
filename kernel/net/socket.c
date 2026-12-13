@@ -134,6 +134,11 @@ socket_t *socket_get(int fd)
 
 int64_t do_socket(int domain, int type, int protocol)
 {
+    /* This entry backs IPv4 only.  Refuse other domains before the
+     * readiness probe so the answer never depends on NIC state. */
+    if (domain != AF_INET)
+        return -EAFNOSUPPORT;
+
     /* Task 10 (phase C) readiness guard: refuse early if the stack is
      * not ONLINE.  Returns -ENETDOWN (not -ENOMEM) so callers can
      * distinguish "no network" from genuine OOM.  Only ONLINE means

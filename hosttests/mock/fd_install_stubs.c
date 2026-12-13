@@ -116,7 +116,8 @@ int devfs_register_chrdev(const char *name, void *private_data,
 }
 
 /* ── Network readiness (socket.c asks before creating a socket) ─ */
-bool net_service_ready(void) { return true; }
+bool fake_net_service_ready = true;
+bool net_service_ready(void) { return fake_net_service_ready; }
 
 uint32_t net_default_ipv4(void) { return 0; }
 
@@ -137,6 +138,7 @@ void fake_fd_install_runtime_reset(void)
     fake_kmalloc_calls = 0;
     fake_kfree_calls = 0;
     fake_fd_install_ptmx_ops = NULL;
+    fake_net_service_ready = true;
 }
 
 struct netconn *netconn_new_with_proto_and_callback(int type, uint8_t protocol,

@@ -632,6 +632,43 @@ TEST_FUNC(test_install_socket_failure_releases_socket)
         assert_not_null(fs->fd[i]);
 }
 
+/* Non-IPv4 creation domains are rejected before the network-ready guard,
+ * so the answer does not depend on the stack state and no netconn is
+ * allocated.  Valid AF_INET keeps its existing semantics. */
+TEST_FUNC(test_install_socket_rejects_non_ipv4_domain)
+{
+    install_table_new(OS01_NOFILE_CAPACITY);
+
+    for (int ready = 0; ready < 2; ready++) {
+        fake_net_service_ready = (ready != 0);
+        int new_before = fake_netconn_new_calls;
+        int delete_before = fake_netconn_delete_calls;
+
+        assert_eq(-EAFNOSUPPORT, do_socket(AF_UNIX, SOCK_STREAM, 0));
+        assert_eq(-EAFNOSUPPORT, do_socket(10, SOCK_DGRAM, 0));
+
+        /* Rejection happens before any netconn allocation. */
+        assert_eq(new_before, fake_netconn_new_calls);
+        assert_eq(delete_before, fake_netconn_delete_calls);
+    }
+
+    /* Valid AF_INET still allocates when the stack is ready. */
+    fake_net_service_ready = true;
+    int new_before = fake_netconn_new_calls;
+    int64_t fd = do_socket(AF_INET, SOCK_STREAM, 6);
+    assert_true(fd >= 0);
+    assert_eq(new_before + 1, fake_netconn_new_calls);
+    fd_close(g_current_task.files, (int)fd);
+
+    /* ... and still reports ENETDOWN when it is not. */
+    fake_net_service_ready = false;
+    new_before = fake_netconn_new_calls;
+    assert_eq(-ENETDOWN, do_socket(AF_INET, SOCK_STREAM, 6));
+    assert_eq(new_before, fake_netconn_new_calls);
+
+    fake_net_service_ready = true;
+}
+
 TEST_FUNC(test_install_accept_failure_releases_socket)
 {
     install_table_new(OS01_NOFILE_CAPACITY);
@@ -952,6 +989,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_install_fd_alloc_limit_range),
     TEST_ENTRY(test_install_pipe_needs_two_slots),
     TEST_ENTRY(test_install_socket_failure_releases_socket),
+    TEST_ENTRY(test_install_socket_rejects_non_ipv4_domain),
     TEST_ENTRY(test_install_accept_failure_releases_socket),
     TEST_ENTRY(test_install_ptmx_failure_releases_pty),
     TEST_ENTRY(test_install_open_fd_survives_limit_lowering),
