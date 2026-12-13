@@ -6,6 +6,7 @@
 #include <memory/uaccess.h>
 #include <memory/shared_backing.h>
 #include <fs/vfs.h>
+#include <fs/unix_socket.h>
 #include <fs/devfs.h>
 #include <fs/file.h>
 #include <fs/poll.h>
@@ -986,6 +987,8 @@ case SYS_ioctl: {
 
         const char *cwd = current->files ? current->files->cwd : "/";
         int ret = vfs_unlink(path_copy, cwd);
+        if (ret == -ENOENT)
+            ret = unix_bind_unlink_path(path_copy, cwd);
         kfree(path_copy);
 
         syscall_result = (int64_t)ret;

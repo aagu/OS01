@@ -162,6 +162,18 @@ extern int fake_kfree_calls;
 struct devfs_ops;
 extern const struct devfs_ops *fake_fd_install_ptmx_ops;
 
+/* Signal delivery observation (used by AF_UNIX SIGPIPE / MSG_NOSIGNAL tests). */
+extern int fake_signal_calls;
+extern int fake_last_signal_pid;
+extern int fake_last_signal_sig;
+
+/* Configurable VFS lookup stub & node refcount tracker for AF_UNIX bind tests. */
+struct vfs_node;
+typedef int (*fake_vfs_lookup_fn)(int dirfd, const char *path, int flags,
+                                  struct vfs_node **out);
+extern fake_vfs_lookup_fn fake_vfs_lookup_hook;
+extern int fake_vfs_node_live_refs;
+
 void fake_fd_install_runtime_reset(void);
 
 #endif /* OS01_FD_INSTALL_TEST_RUNTIME_H */

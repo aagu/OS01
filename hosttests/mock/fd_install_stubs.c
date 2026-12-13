@@ -86,11 +86,54 @@ void task_wake(struct task_struct *t)
     if (t)
         t->state = TASK_RUNNING;
 }
+int fake_signal_calls = 0;
+int fake_last_signal_pid = 0;
+int fake_last_signal_sig = 0;
+
+int task_send_signal(int pid, int sig)
+{
+    fake_signal_calls++;
+    fake_last_signal_pid = pid;
+    fake_last_signal_sig = sig;
+    return 0;
+}
+
 int  signal_pgrp(pid_t target, int sig) { (void)target; (void)sig; return 0; }
 bool signal_pending_fatal(void) { return false; }
 
 /* ── VFS / devfs stubs ──────────────────────────────────────── */
-void vfs_node_put(struct vfs_node *node) { (void)node; }
+fake_vfs_lookup_fn fake_vfs_lookup_hook = NULL;
+int fake_vfs_node_live_refs = 0;
+static vfs_node_t fake_default_dir_node = {
+    .type = VFS_DIR,
+    .node_flags = 0,
+};
+
+int vfs_lookup_at(int dirfd, const char *path, lookup_flags_t flags,
+                  vfs_node_t **out)
+{
+    if (fake_vfs_lookup_hook)
+        return fake_vfs_lookup_hook(dirfd, path, (int)flags, out);
+
+    (void)dirfd;
+    if (!path || !out)
+        return -EINVAL;
+    if (flags == LOOKUP_FOLLOW) {
+        /* Default parent-dir lookup succeeds as a live VFS_DIR. */
+        *out = &fake_default_dir_node;
+        fake_vfs_node_live_refs++;
+        return 0;
+    }
+    /* Default LOOKUP_NOFOLLOW leaf existence check reports no shadowing file. */
+    *out = NULL;
+    return -ENOENT;
+}
+
+void vfs_node_put(struct vfs_node *node)
+{
+    if (node)
+        fake_vfs_node_live_refs--;
+}
 
 struct vfs_node *vfs_node_get(struct vfs_node *node)
 {
@@ -155,6 +198,11 @@ void fake_fd_install_runtime_reset(void)
     fake_kfree_calls = 0;
     fake_fd_install_ptmx_ops = NULL;
     fake_net_service_ready = true;
+    fake_signal_calls = 0;
+    fake_last_signal_pid = 0;
+    fake_last_signal_sig = 0;
+    fake_vfs_lookup_hook = NULL;
+    fake_vfs_node_live_refs = 0;
 }
 
 struct netconn *netconn_new_with_proto_and_callback(int type, uint8_t protocol,
