@@ -361,7 +361,10 @@ static int fake_pci_write32(uint16_t d, uint8_t b, uint8_t s, uint8_t f, uint16_
 {
     (void)d; (void)b; (void)f; (void)scope;
     uint8_t idx = s < MAX_CONFIG_DEVS ? s : 0;
-    if (offset / 4 < 64) {
+    if (offset == 0x04) {
+        /* Preserve read-only PCI Status bits (e.g. PCI_STATUS_CAP_LIST) in upper 16 bits. */
+        s_config_spaces[idx][1] = (s_config_spaces[idx][1] & 0xFFFF0000U) | (value & 0x0000FFFFU);
+    } else if (offset / 4 < 64) {
         s_config_spaces[idx][offset / 4] = value;
     }
     return 0;

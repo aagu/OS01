@@ -49,3 +49,8 @@ static inline void arch_local_irq_restore(arch_irq_state_t flags)
 typedef void (*arch_intr_handler_fn)(uint64_t, uint64_t, pt_regs_t *);
 extern arch_intr_handler_fn intr_handler_table[256];
 extern void *intr_handler_param[256];
+
+typedef void (*arch_gsi_handler_fn)(uint32_t gsi, void *ctx, pt_regs_t *regs);
+int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
+                          void *ctx, const char *name);
+int arch_irq_unregister_gsi(uint32_t gsi);
