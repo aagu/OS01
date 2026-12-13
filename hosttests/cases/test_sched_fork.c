@@ -9,8 +9,8 @@
  */
 #include "test_framework.h"
 #include "../mock/sched_fork_test_runtime.h"
-#include <sched/fork.h>
-#include <arch/fork.h>
+#include <sched/process.h>
+#include <arch/process.h>
 #ifdef OS01_SELFTEST
 #include <selftest/fork.h>
 #endif

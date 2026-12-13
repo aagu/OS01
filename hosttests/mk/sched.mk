@@ -1152,8 +1152,8 @@ $(TEST_BLD)/aslr_exec_mm_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
 $(TEST_BLD)/aslr_exec_sched_exec_production.o: $(TESTS_DIR)/kernel/sched/exec.c \
-		$(TESTS_DIR)/kernel/include/sched/exec.h \
-		$(TESTS_DIR)/kernel/include/arch/exec.h
+		$(TESTS_DIR)/kernel/include/sched/process.h \
+		$(TESTS_DIR)/kernel/include/arch/process.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
@@ -1633,8 +1633,8 @@ SCHED_FORK_PROD_CFLAGS := $(SCHED_FORK_HOST_CFLAGS) \
 	-include $(TEST_MOCK)/sched_fork_test_runtime.h
 
 $(TEST_BLD)/sched_fork_production.o: $(TESTS_DIR)/kernel/sched/fork.c \
-		$(TESTS_DIR)/kernel/include/sched/fork.h \
-		$(TESTS_DIR)/kernel/include/arch/fork.h \
+		$(TESTS_DIR)/kernel/include/sched/process.h \
+		$(TESTS_DIR)/kernel/include/arch/process.h \
 		$(TESTS_DIR)/kernel/include/selftest/fork.h \
 		$(TEST_MOCK)/sched_fork_test_runtime.h
 	@mkdir -p $(TEST_BLD)
@@ -1657,8 +1657,8 @@ $(TEST_BLD)/sched_exec_mm_production.o: $(TESTS_DIR)/kernel/memory/mm.c \
 	$(HOST_CC) $(SCHED_EXEC_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/sched_exec_exec_production.o: $(TESTS_DIR)/kernel/sched/exec.c \
-		$(TESTS_DIR)/kernel/include/sched/exec.h \
-		$(TESTS_DIR)/kernel/include/arch/exec.h \
+		$(TESTS_DIR)/kernel/include/sched/process.h \
+		$(TESTS_DIR)/kernel/include/arch/process.h \
 		$(TESTS_DIR)/kernel/include/sched/task.h \
 		$(TEST_MOCK)/sched_exec/arch/irq.h \
 		$(TEST_MOCK)/sched_exec/arch/spinlock.h
@@ -1699,7 +1699,7 @@ ARCH_FORK_VALIDATE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 -DARCH_PAGE_O
 $(TEST_BLD)/arch_fork_production.o: \
 		$(TESTS_DIR)/kernel/arch/x86_64/sched/fork.c \
 		$(TESTS_DIR)/kernel/include/sched/task.h \
-		$(TESTS_DIR)/kernel/include/arch/fork.h
+		$(TESTS_DIR)/kernel/include/arch/process.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ARCH_FORK_VALIDATE_HOST_CFLAGS) -c $< -o $@
 

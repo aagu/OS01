@@ -839,10 +839,6 @@ __attribute__((noreturn)) static void idle_task_resume(void)
 #include <arch/context.h>
 #include <fs/file.h>
 
-__attribute__((weak)) void arch_context_run_deferred_work(void)
-{
-}
-
 void context_run_return_work(struct pt_regs *frame, enum context_return_mode mode)
 {
     if (mode == CONTEXT_RETURN_FULL) {

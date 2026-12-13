@@ -1,6 +1,6 @@
 #include <sched/task.h>
 #include <sched/internal.h>
-#include <arch/exit.h>
+#include <arch/process.h>
 #include <arch/mmu.h>
 #include <arch/x86_64/mmu.h>
 #include <memory/mm.h>

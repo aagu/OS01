@@ -30,7 +30,7 @@
 
 #include <sched/task.h>
 #include <sched/internal.h>
-#include <arch/fork.h>
+#include <arch/process.h>
 #include <arch/x86_64/regs.h>
 #include <arch/x86_64/pte.h>
 #include <arch/x86_64/vma.h>

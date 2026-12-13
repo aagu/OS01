@@ -1,5 +1,5 @@
-#include <sched/exec.h>
-#include <arch/exec.h>
+#include <sched/process.h>
+#include <arch/process.h>
 #include <sched/task.h>
 #include <memory/mm.h>
 #include <arch/spinlock.h>

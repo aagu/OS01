@@ -18,7 +18,7 @@
  */
 
 #include <arch/context.h>          /* STACK_SIZE + the aarch64 thread_t */
-#include <arch/exit.h>
+#include <arch/process.h>
 #include <sched/internal.h>
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/mmu.h>
@@ -39,12 +39,10 @@
 #include <time/itimer.h>
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/cpu.h>
-#include <arch/exec.h>
-#include <arch/fork.h>
 #include <arch/syscall.h>
 #include <arch/irq.h>
 #include <arch/spinlock.h>
-#include <sched/exec.h>
+#include <sched/process.h>
 #include <memory/mm.h>
 #include <errno.h>
 #include <fs/file.h>               /* files_dup / files_unpin (fd inheritance) */

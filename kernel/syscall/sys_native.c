@@ -5,8 +5,7 @@
 #include <uapi/time.h>
 #include <uapi/resource.h>
 #include <sched/task.h>
-#include <sched/exec.h>
-#include <sched/fork.h>
+#include <sched/process.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
 #include <arch/clocksource.h>

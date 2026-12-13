@@ -28,7 +28,7 @@
 #include <memory/mm_rss.h>
 #include <arch/x86_64/vma.h>
 #include <arch/x86_64/user_layout.h>
-#include <arch/fork.h>
+#include <arch/process.h>
 #include <lib/cpumask.h>
 #ifdef OS01_SELFTEST
 #include <selftest/fork.h>

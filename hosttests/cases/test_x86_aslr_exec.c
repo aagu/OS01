@@ -41,7 +41,7 @@
 #include <arch/x86_64/pte.h>
 #include <arch/x86_64/user_stack.h>
 #include <sched/task.h>
-#include <sched/exec.h>
+#include <sched/process.h>
 #include <sched/internal.h>
 #include <sched/boot.h>
 #include "../mock/test_cpu_capacity.h"

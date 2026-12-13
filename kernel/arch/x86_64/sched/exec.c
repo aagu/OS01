@@ -2,7 +2,7 @@
 #include <sched/internal.h>
 #include <sched/resource.h>
 #include <sched/boot.h>
-#include <arch/exec.h>
+#include <arch/process.h>
 #include <selftest/process_exit.h>
 #include <memory/mm.h>
 #include <percpu/percpu.h>

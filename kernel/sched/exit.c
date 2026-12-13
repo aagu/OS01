@@ -1,6 +1,6 @@
 #include <sched/task.h>
 #include <sched/internal.h>
-#include <arch/exit.h>
+#include <arch/process.h>
 #include <arch/cpu.h>
 #include <arch/irq.h>
 #include <arch/spinlock.h>

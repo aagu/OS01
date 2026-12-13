@@ -1,8 +1,8 @@
-#include <sched/fork.h>
+#include <sched/process.h>
 #include <sched/internal.h>
 #include <sched/resource.h>
 #include <sched/task.h>
-#include <arch/fork.h>
+#include <arch/process.h>
 #include <fs/file.h>
 #include <lib/cpumask.h>
 #include <errno.h>

@@ -8,12 +8,12 @@
  * scenarios: [sched.exec.image_replace]
  */
 #include "test_framework.h"
-#include <arch/exec.h>
+#include <arch/process.h>
 #include <arch/irq.h>
 #include <arch/spinlock.h>
 #include <errno.h>
 #include <memory/mm.h>
-#include <sched/exec.h>
+#include <sched/process.h>
 #include <sched/task.h>
 
 #include <stdbool.h>

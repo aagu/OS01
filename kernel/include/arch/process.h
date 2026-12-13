@@ -1,10 +1,15 @@
-#ifndef KERNEL_ARCH_FORK_H
-#define KERNEL_ARCH_FORK_H
+#ifndef KERNEL_ARCH_PROCESS_H
+#define KERNEL_ARCH_PROCESS_H
 
 #include <lib/cpumask.h>
 #include <sched/task.h>
+#include <stdint.h>
 
 struct arch_fork_child; /* 架构不透明子任务载荷 */
+struct arch_exec_image;
+struct mm_struct;
+
+/* --- Fork --- */
 
 /* 公共发布回调：架构在构造完子地址空间（并处于必要的 VM 事务窗口内）后调用 */
 typedef int (*sched_fork_publish_fn)(void *ctx, struct arch_fork_child *child);
@@ -33,4 +38,27 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child);
 /* 6. 在锁内校验拒绝发布后，撤销 prepare 挂载的架构侧状态。 */
 void arch_fork_discard_child(task_t *tsk, struct arch_fork_child *child);
 
-#endif
+/* --- Exec --- */
+
+int arch_exec_validate(task_t *tsk, void *arch_frame, const char *path);
+int arch_exec_prepare(task_t *tsk, const char *path,
+                      const char *const *argv, const char *const *envp,
+                      struct arch_exec_image **out);
+struct mm_struct *arch_exec_commit(task_t *tsk, void *arch_frame,
+                                   struct arch_exec_image *image,
+                                   uint64_t *out_abi_flag);
+void arch_exec_finish(struct arch_exec_image *image);
+
+/* --- Exit --- */
+
+/* Detach tsk->mm under IRQ-off task_list_lock, switch away from tsk's
+ * retired user address space / EL0 binding, return the detached mm owner
+ * reference for lock-free release via mm_put(), and stash any arch-private
+ * handoff handle in *arch_retired for arch_exit_finish(). */
+struct mm_struct *arch_exit_detach_mm(task_t *tsk, void **arch_retired);
+
+/* Complete architecture-specific exit teardown outside locks with IRQs enabled
+ * after files_unpin() and mm_put(). */
+void arch_exit_finish(task_t *tsk, void *arch_retired, uint64_t status);
+
+#endif /* KERNEL_ARCH_PROCESS_H */
