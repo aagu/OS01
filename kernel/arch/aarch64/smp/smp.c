@@ -290,7 +290,27 @@ static int a64_start_publish(void *ctx, uint32_t cpu_count)
 {
     struct a64_start_ctx *c = ctx;
     (void)cpu_count;
-    return aarch64_smp_publish_boot(c->topology, c->entry) == 0 ? 0 : -EIO;
+    if (aarch64_smp_publish_boot(c->topology, c->entry) != 0)
+        return -EIO;
+#if AARCH64_M1_AP_BAD_ROOT
+    /* Deliberate fault: the AP must come up on a broken runtime root.
+     * The BSP publishes a VALID root first, so the Fail-Closed publish
+     * check (a zero root is refused) stays satisfied and the BSP keeps
+     * running; the cell is broken only AFTER the publication, so the
+     * failing consumer is the AP's own runtime-root verify
+     * (aarch64_page_table_ap_verify): the AP never publishes its boot
+     * ACK and the BSP stops Fail-Closed at the online stage.  The write
+     * uses the same identity alias the AP reads and is cleaned plus
+     * barriered before the CPU_ON that starts the AP. */
+    uint64_t root_cell = aarch64_runtime_root_address();
+    *(volatile uint64_t *)(uintptr_t)root_cell = 0;
+    uint64_t ctr;
+    __asm__ __volatile__("mrs %0, ctr_el0" : "=r"(ctr));
+    uint64_t line_size = UINT64_C(4) << ((ctr >> 16) & 0xf);
+    clean_to_poc(root_cell, root_cell + sizeof(uint64_t), line_size);
+    __asm__ __volatile__("dsb sy" ::: "memory");
+#endif
+    return 0;
 }
 
 static int a64_start_boot_run(void *ctx)

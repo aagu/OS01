@@ -578,11 +578,21 @@ _test-aarch64-run-m1-ram:
 # run consumes the m1-<variant> disk through aarch64_m1_matrix.py.
 # m1-ram above is deliberately explicit (it needs the normal AND the
 # selftest image).
-AARCH64_M1_FAULT_CASES := m1-sparse:sparse m1-arena-exhaust:arena-exhaust m1-table-exhaust:table-exhaust m1-ap-bad-root:ap-bad-root
+#
+# The third field is the no-ACK CPU index the image is built with: 0
+# leaves the BSP alone, 1 makes the AP withhold its boot ACK — the
+# ap-bad-root contract (the AP times out, the BSP survives in DEGRADED
+# mode).  A no-ACK index of 0 is not "no fault": CPU 0 is the BSP, so
+# the BSP itself never ACKs and the boot dies at the prepare stage.
+# The prep drops the variant tree first — the flag set is forced here,
+# and a stale object tree would keep the previous value (the same trap
+# the no-ack gate documents with its clean/build/clean recipe).
+AARCH64_M1_FAULT_CASES := m1-sparse:sparse:0 m1-arena-exhaust:arena-exhaust:0 m1-table-exhaust:table-exhaust:0 m1-ap-bad-root:ap-bad-root:1
 define _aarch64_m1_pair
 .PHONY: _test-aarch64-prep-$(1) _test-aarch64-run-$(1)
 _test-aarch64-prep-$(1):
-	$$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST=$(2) AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	rm -rf "$(BUILD_DIR)/kernel/$(1)" "$(BUILD_DIR)/image/$(1)"
+	$$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST=$(2) AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=$(3) image
 _test-aarch64-run-$(1):
 	python3 qemutests/aarch64_m1_matrix.py --variant $(2) \
 	  --image "$$(call aarch64_variant_disk,$(1))" \
@@ -590,7 +600,7 @@ _test-aarch64-run-$(1):
 	  --build-dir "$$(BUILD_DIR)" --profile "$$(PROFILE)" \
 	  --log-dir "$$(OS01_ROOT)/test-results/$(1)"
 endef
-$(foreach p,$(AARCH64_M1_FAULT_CASES),$(eval $(call _aarch64_m1_pair,$(word 1,$(subst :, ,$(p))),$(word 2,$(subst :, ,$(p))))))
+$(foreach p,$(AARCH64_M1_FAULT_CASES),$(eval $(call _aarch64_m1_pair,$(word 1,$(subst :, ,$(p))),$(word 2,$(subst :, ,$(p))),$(word 3,$(subst :, ,$(p))))))
 
 
 # ── PCI MSI / MSI-X dual-arch E2E (AArch64 QEMU virt GICv2m backend) ──
