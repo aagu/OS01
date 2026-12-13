@@ -17,6 +17,7 @@
 #include <gui/gui_input.h>
 #include <gui/gui_platform.h>
 #include <gui/gui_theme.h>
+#include <wm/wm_proto.h>
 
 #include "desktop_shell.h"
 #include "desktop_state.h"
@@ -119,6 +120,10 @@ int main(int argc, char **argv)
 {
     bool smoke = (argc > 1 && argv[1] != NULL && strcmp(argv[1], "smoke") == 0);
     bool probe = false;
+    bool windowed = false;
+    const char *wm_sock = NULL;
+    uint32_t win_w = 520;
+    uint32_t win_h = 360;
     const char *probe_nonce = NULL;
     if (argc >= 2 && argv[1] != NULL && strcmp(argv[1], "probe") == 0) {
         if (argc < 3 || argv[2] == NULL) {
@@ -141,6 +146,28 @@ int main(int argc, char **argv)
         probe = true;
     }
 
+    if (!smoke && !probe) {
+        for (int i = 1; i < argc; i++) {
+            if (argv[i] == NULL) continue;
+            if (strcmp(argv[i], "--windowed") == 0) {
+                windowed = true;
+            } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
+                wm_sock = argv[++i];
+            } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
+                win_w = (uint32_t)strtoul(argv[++i], NULL, 10);
+            } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
+                win_h = (uint32_t)strtoul(argv[++i], NULL, 10);
+            }
+        }
+        if (!windowed) {
+            const char *env_sock = getenv("WM_SOCKET");
+            if (env_sock != NULL && env_sock[0] != '\0') {
+                windowed = true;
+                wm_sock = env_sock;
+            }
+        }
+    }
+
     gui_config_t pcfg = {
         .mode = GUI_MODE_ONSCREEN,
         .width = 0,
@@ -151,6 +178,12 @@ int main(int argc, char **argv)
         pcfg.mode = GUI_MODE_OFFSCREEN;
         pcfg.width = SMOKE_WIDTH;
         pcfg.height = SMOKE_HEIGHT;
+    } else if (windowed) {
+        pcfg.mode = GUI_MODE_WINDOWED;
+        pcfg.width = win_w > 0 ? win_w : 520;
+        pcfg.height = win_h > 0 ? win_h : 360;
+        pcfg.wm_socket_path = wm_sock;
+        pcfg.window_flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
     }
 
     gui_platform_t *platform = gui_platform_create(&pcfg);
@@ -168,7 +201,7 @@ int main(int argc, char **argv)
      * 输入 —— 它不碰 /dev/keyboard，也不占显示租约。
      */
     gui_input_config_t icfg = {
-        .mode = smoke ? GUI_INPUT_SYNTHETIC : GUI_INPUT_DEVICES,
+        .mode = smoke ? GUI_INPUT_SYNTHETIC : (windowed ? GUI_INPUT_WINDOWED : GUI_INPUT_DEVICES),
         .require_mouse = false,
     };
     gui_input_t *input = gui_input_create(platform, &icfg);
@@ -224,6 +257,10 @@ int main(int argc, char **argv)
         gui_status_t status = gui_platform_step(platform, &next_delay);
         if (status == GUI_STATUS_EAGAIN) {
             continue;
+        }
+        if (windowed && status == GUI_STATUS_CLOSED) {
+            rc = 0;
+            break;
         }
         if (status != GUI_STATUS_OK) {
             fprintf(stderr, "desktop: the display platform reached a terminal state (status=%d, reason=%s, errno=%d)\n",
