@@ -18,6 +18,7 @@
  */
 
 #include <arch/thermal.h>
+#include <arch/x86_64/thermal.h>
 #include <percpu/percpu.h>
 #include <sched/task.h>
 #include <stdbool.h>

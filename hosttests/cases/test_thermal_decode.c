@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include <arch/thermal.h>
+#include <arch/x86_64/thermal.h>
 
 /* Local spinlock_T stub — <sched/task.h> transitively references it
  * via inline thread->spin members; keep parity with the affinity
@@ -112,10 +113,10 @@ static int test_enum_reason_distinct(void)
      * a few we know must be different — if a future patch collapses
      * them, the procfs string table silently prints wrong strings. */
     if (THERMAL_REASON_NONE == THERMAL_REASON_HYPERVISOR) return 1;
-    if (THERMAL_REASON_VENDOR == THERMAL_REASON_NO_DTS)    return 1;
-    if (THERMAL_REASON_MODEL == THERMAL_REASON_NOT_READY)  return 1;
-    if (THERMAL_REASON_MSR == THERMAL_REASON_READING)      return 1;
-    if (THERMAL_REASON_TARGET == THERMAL_REASON_WORKER_START) return 1;
+    if (THERMAL_REASON_VENDOR == THERMAL_REASON_NO_SENSOR)    return 1;
+    if (THERMAL_REASON_MODEL == THERMAL_REASON_NOT_READY)   return 1;
+    if (THERMAL_REASON_REG_READ == THERMAL_REASON_READING)  return 1;
+    if (THERMAL_REASON_CALIBRATION == THERMAL_REASON_WORKER_START) return 1;
     return 0;
 }
 

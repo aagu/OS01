@@ -173,12 +173,12 @@ const char *procfs_thermal_reason_str(uint32_t reason)
     case THERMAL_REASON_BACKEND_UNAVAILABLE: return "backend_unavailable";
     case THERMAL_REASON_HYPERVISOR:         return "hypervisor";
     case THERMAL_REASON_VENDOR:             return "vendor";
-    case THERMAL_REASON_NO_DTS:             return "no_dts";
+    case THERMAL_REASON_NO_SENSOR:          return "no_dts";
     case THERMAL_REASON_MODEL:              return "model";
     case THERMAL_REASON_NOT_READY:          return "not_ready";
     case THERMAL_REASON_WORKER_START:       return "worker_start";
-    case THERMAL_REASON_MSR:                return "msr";
-    case THERMAL_REASON_TARGET:             return "target";
+    case THERMAL_REASON_REG_READ:           return "msr";
+    case THERMAL_REASON_CALIBRATION:        return "target";
     case THERMAL_REASON_READING:            return "reading";
     default:                                return "unknown";
     }

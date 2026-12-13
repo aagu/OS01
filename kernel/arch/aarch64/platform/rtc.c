@@ -190,7 +190,7 @@ bool rtc_read_datetime(datetime_t *out)
     /* Priority 1: ARM PL031 MMIO hardware RTC */
     if (s_pl031_ready && s_pl031_va) {
         uint64_t epoch_sec = (uint64_t)pl031_read32(PL031_RTCDR);
-        if (epoch_sec > 0ULL && aarch64_rtc_epoch_to_datetime(epoch_sec, out))
+        if (epoch_sec > 0ULL && timekeeping_epoch_to_datetime(epoch_sec, out))
             return true;
     }
 
@@ -198,7 +198,7 @@ bool rtc_read_datetime(datetime_t *out)
     {
         uint64_t epoch_sec = 0ULL;
         if (rpi5_mbox_rtc_read_epoch(&epoch_sec) &&
-            aarch64_rtc_epoch_to_datetime(epoch_sec, out))
+            timekeeping_epoch_to_datetime(epoch_sec, out))
             return true;
     }
 
@@ -211,7 +211,7 @@ bool rtc_read_datetime(datetime_t *out)
             if (freq > 0ULL && now_cnt >= s_uefi_boot_cntpct)
                 epoch_sec += (now_cnt - s_uefi_boot_cntpct) / freq;
         }
-        return aarch64_rtc_epoch_to_datetime(epoch_sec, out);
+        return timekeeping_epoch_to_datetime(epoch_sec, out);
     }
 
     return false;

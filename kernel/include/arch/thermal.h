@@ -12,9 +12,9 @@
  * cached sample (thermal_read) and formats /proc/thermal.
  *
  * The sample carries a machine-readable reason alongside the state so
- * the (future) backend can transport WHY it is unsupported (hypervisor
- * detected, no DTS, MSR read failed, ...) through the same field; the
- * mapping to /proc/thermal strings lives in procfs_fmt.c.
+ * a backend can transport WHY it is unsupported (hypervisor detected,
+ * sensor absent, register read failed, ...) through the same field;
+ * the mapping to /proc/thermal strings lives in procfs_fmt.c.
  */
 
 #include <stdint.h>
@@ -28,19 +28,18 @@ enum thermal_state {
 };
 
 /* Fixed transport enum — /proc/thermal prints these via a fixed string
- * table (procfs_fmt.c): none/backend_unavailable/hypervisor/vendor/
- * no_dts/model/not_ready/worker_start/msr/target/reading. */
+ * table (procfs_fmt.c) to preserve user-space wire compatibility. */
 enum thermal_reason {
     THERMAL_REASON_NONE = 0,
     THERMAL_REASON_BACKEND_UNAVAILABLE,
     THERMAL_REASON_HYPERVISOR,
     THERMAL_REASON_VENDOR,
-    THERMAL_REASON_NO_DTS,
+    THERMAL_REASON_NO_SENSOR,
     THERMAL_REASON_MODEL,
     THERMAL_REASON_NOT_READY,
     THERMAL_REASON_WORKER_START,
-    THERMAL_REASON_MSR,
-    THERMAL_REASON_TARGET,
+    THERMAL_REASON_REG_READ,
+    THERMAL_REASON_CALIBRATION,
     THERMAL_REASON_READING,
 };
 
@@ -70,8 +69,7 @@ struct thermal_sample {
 
 /* Per-arch backend hooks.  Weak defaults live in kernel/driver/thermal.c
  * (unsupported / backend_unavailable / source none) so an arch without
- * a real backend links cleanly.  Backends must not probe CPUID from
- * here — MSR-safe probing is a separate prerequisite (spec §3.3). */
+ * a real backend links cleanly. */
 int  arch_thermal_init(void);
 void arch_thermal_read(struct thermal_sample *out);
 int  arch_thermal_start_worker(void);
@@ -98,12 +96,5 @@ void thermal_publish(unsigned cpu);
  * cache[cpu].lock (e.g. worker start error). No-op if thermal is not
  * ready, sample is NULL, or cpu >= cache_capacity. */
 void thermal_publish_sample(uint32_t cpu, const struct thermal_sample *sample);
-
-/* Decode a (target, status) pair into mC.  Pure function: no MSR
- * access, no global state.  Returns 0 on success; -EINVAL when the
- * status is invalid (bit 31 = 0) or the reading field is zero
- * (chip reporting no current reading).  target is TjMax in °C;
- * result is millidegrees Celsius and may be negative. */
-int  thermal_decode_core(uint64_t target, uint64_t status, int32_t *temp_mc);
 
 #endif /* _ARCH_THERMAL_H */

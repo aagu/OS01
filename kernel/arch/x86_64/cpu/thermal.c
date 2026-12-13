@@ -58,6 +58,7 @@
  */
 
 #include <arch/thermal.h>
+#include <arch/x86_64/thermal.h>
 #include <arch/x86_64/msr_safe.h>     /* Task 1 primitive */
 #include <arch/clocksource.h>
 #include <arch/spinlock.h>
@@ -160,7 +161,7 @@ int arch_thermal_init(void)
     __asm__ __volatile__("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
                                      : "a"(6));
     if ((eax & 0x1U) == 0) {
-        backend_reason = THERMAL_REASON_NO_DTS;
+        backend_reason = THERMAL_REASON_NO_SENSOR;
         log_info("[thermal] DTS bit (CPUID.6.EAX[0]) not set; "
                  "publishing NO_DTS unsupported\n");
         return 0;
@@ -215,11 +216,8 @@ int arch_thermal_init(void)
 /* ── Pure decode — see kernel/arch/x86_64/cpu/thermal_decode.c.
  * That file is compiled into BOTH the kernel image AND the host
  * fixture (test_thermal_decode.c) so the decoder's contract is
- * tested independently of MSR access.  Forward-declaration keeps
- * the strong backend self-contained even if the linker reorders
- * the two .o files. */
-extern int thermal_decode_core(uint64_t target, uint64_t status,
-                               int32_t *temp_mc);
+ * tested independently of MSR access.  <arch/x86_64/thermal.h>
+ * declares thermal_decode_core(). */
 
 /* ── Worker (BSP-pinned sampler) ─────────────────────────────── */
 

@@ -5,6 +5,11 @@
 
 ## 2026-12-13
 
+- refactor(thermal,time): **ABS-S9 闭环——净化 `arch/thermal.h` 中的 x86 MSR 泄漏并上提 `timekeeping_epoch_to_datetime()` 至中立时间层**：
+  - **thermal 边界净化**：新增 `kernel/include/arch/x86_64/thermal.h` 声明 Intel DTS 专有函数 `thermal_decode_core()` 并从 `kernel/include/arch/thermal.h` 移除（更新 `arch/x86_64/cpu/{thermal,thermal_decode}.c`、`kernel/selftest/test_thermal_decode.c` 与 `hosttests/cases/test_thermal_decode.c` 引用）；`enum thermal_reason` 的 `NO_DTS`/`MSR`/`TARGET` 收敛为中立枚举名 `THERMAL_REASON_NO_SENSOR`/`THERMAL_REASON_REG_READ`/`THERMAL_REASON_CALIBRATION`，保持枚举值与 `procfs_fmt.c` 输出字符串兼容。
+  - **时间换算上提**：`kernel/include/arch/aarch64/rtc.h` 的 `aarch64_rtc_epoch_to_datetime()` 上提为中立 `timekeeping_epoch_to_datetime()` 收入 `kernel/time/timekeeping.c` 与 `kernel/include/time/timekeeping.h`，与 `timekeeping_datetime_to_epoch()` 成对提供；更新 `arch/aarch64/platform/rtc.c` 与 `hosttests/cases/test_timekeeping.c`。
+  - **门禁**：`make test-host` 全绿（含 `test_timekeeping` 往返单测、`test_thermal_decode`、`test_monitor_procfs`、`test_rtc_pie_calibration`）；`make test-static` 全绿；`aarch64-clang`（`qemu-virt`/`rpi5`）与 `x86_64-clang` 内核编译通过；`make KERNEL_SELFTEST=1 test-kernel-selftest` 通过。
+
 - refactor(net,e1000): **ABS-S7 闭环——将 `e1000.c` 迁至中立 `kernel/driver/e1000.c` 并复用 `pci_map_bar_mmio()` 与 `arch_irq_register_gsi()`**：
   - **中立化迁移**：`kernel/arch/x86_64/driver/e1000.c` 迁至 `kernel/driver/e1000.c` 并纳入 `kernel/Makefile` 的 `NEUTRAL_KERNEL_C_SOURCES`（`ARCH_ENABLE_LWIP` 门控块）；移除 `<arch/x86_64/pte.h>`、`<arch/x86_64/vmm.h>`、`<memory/vmm.h>` 与 `<intr/interrupt.h>` 依赖。
   - **跨架构原语替换**：BAR0 映射改为 `pci_map_bar_mmio(pdev, 0U, 0x20000ULL, &mmio_phys, &mmio_virt, NULL)`；INTx 注册/注销改为 `arch_irq_register_gsi()` / `arch_irq_unregister_gsi()`；MDIC 轮询内的内联 `pause` 改为 `<arch/cpu.h>` 的 `arch_cpu_pause()`。

@@ -22,7 +22,6 @@
 #include <stdbool.h>
 #include <stdarg.h>
 #include <time/timekeeping.h>
-#include <arch/aarch64/rtc.h>
 #include <subsys/subsys.h>
 
 /* ── Host mocks for kernel/time/timekeeping.c dependencies ── */
@@ -138,7 +137,7 @@ static void suite_wall_clock_tracking(void)
 
 static void suite_epoch_to_datetime_roundtrip(void)
 {
-    TEST_SUITE("aarch64_rtc_epoch_to_datetime round-trip");
+    TEST_SUITE("timekeeping_epoch_to_datetime round-trip");
 
     static const struct {
         uint64_t epoch;
@@ -156,7 +155,7 @@ static void suite_epoch_to_datetime_roundtrip(void)
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         datetime_t dt;
         uint64_t back = 0;
-        assert_true(aarch64_rtc_epoch_to_datetime(cases[i].epoch, &dt));
+        assert_true(timekeeping_epoch_to_datetime(cases[i].epoch, &dt));
         assert_eq(cases[i].century, dt.century);
         assert_eq(cases[i].year,    dt.year);
         assert_eq(cases[i].month,   dt.month);
@@ -170,8 +169,8 @@ static void suite_epoch_to_datetime_roundtrip(void)
 
     /* Overflow past 9999-12-31 23:59:59 and NULL pointer rejected */
     datetime_t dt;
-    assert_true(!aarch64_rtc_epoch_to_datetime(253402300800ULL, &dt));
-    assert_true(!aarch64_rtc_epoch_to_datetime(0ULL, NULL));
+    assert_true(!timekeeping_epoch_to_datetime(253402300800ULL, &dt));
+    assert_true(!timekeeping_epoch_to_datetime(0ULL, NULL));
 }
 
 int main(void)

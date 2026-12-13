@@ -9,6 +9,12 @@
  * Returns false if any field is out of range or before 1970-01-01. */
 bool timekeeping_datetime_to_epoch(const datetime_t *dt, uint64_t *epoch_sec_out);
 
+/* Convert Unix epoch seconds (UTC, >= 0) to broken-down datetime_t.
+ * Exact inverse of timekeeping_datetime_to_epoch(); populates
+ * century = full_year / 100 and year = full_year % 100.
+ * Returns false if out is NULL or full_year exceeds 9999. */
+bool timekeeping_epoch_to_datetime(uint64_t epoch_sec, datetime_t *out);
+
 /* Anchor wall-clock time from the platform RTC + monotonic clocksource. */
 void timekeeping_init(void);
 

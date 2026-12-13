@@ -23,6 +23,7 @@
  */
 
 #include <arch/thermal.h>
+#include <arch/x86_64/thermal.h>
 #include <errno.h>
 #include <stdint.h>
 
