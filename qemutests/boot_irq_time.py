@@ -95,7 +95,13 @@ _OPEN_RE = re.compile(r"^\[boot-2\] runtime-open source=pit$", re.MULTILINE)
 _BOOT1_COMPLETE_RE = re.compile(
     r"^\[boot-1\] complete discovered=(\d+) ready=(\d+)$", re.MULTILINE)
 _PID1_RE = re.compile(r"^init: running as PID 1$", re.MULTILINE)
-_SHELL_RE = re.compile(r"(?m)^# ?$")
+# The shell prompt is written by the shell process, but the serial line
+# it lands on can carry another process' output (init's child-reap
+# notice, the SSH daemon) appended behind it — two writers share one
+# UART and nothing keeps their writes on separate lines.  The prompt
+# itself is still proof that the shell is up, so accept a prompt with
+# trailing content instead of demanding a bare "#" line.
+_SHELL_RE = re.compile(r"(?m)^#(?: .*)?$")
 
 # Fixture evidence (boot-irq-time variants only).
 _VARIANT_RE = re.compile(

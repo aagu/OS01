@@ -109,7 +109,10 @@ _ANY_BOOT1_RE = re.compile(r"^\[boot-1\].*$", re.MULTILINE)
 
 # PID 1 / init / shell continuation evidence (normal cases only).
 _PID1_RE = re.compile(r"^init: running as PID 1$", re.MULTILINE)
-_SHELL_RE = re.compile(r"(?m)^# ?$")
+# The prompt may share its serial line with another writer's output (the
+# shell and init write to the same UART without line atomicity), so
+# accept a prompt with trailing content instead of a bare "#" line.
+_SHELL_RE = re.compile(r"(?m)^#(?: .*)?$")
 
 # A panic line is NEVER acceptable: the unified Fail-Closed path stops
 # through boot_failure_stop ("[boot-3] FATAL ...") and halts silently —
