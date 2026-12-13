@@ -43,6 +43,7 @@ const compat_syscall_nr_t linux_x86_64_table[LINUX_X86_64_NR_MAX] = {
     [49]  = SYS_bind,
     [50]  = SYS_listen,
     [51]  = SYS_getsockname,
+    [53]  = SYS_socketpair,
     [54]  = SYS_setsockopt,
     [55]  = SYS_getsockopt,
     [56]  = SYS_fork,          // clone

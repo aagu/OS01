@@ -135,6 +135,7 @@ int main(void)
         { 49,  SYS_bind },
         { 50,  SYS_listen },
         { 51,  SYS_getsockname },
+        { 53,  SYS_socketpair },
         { 54,  SYS_setsockopt },
         { 55,  SYS_getsockopt },
         { 56,  SYS_fork },

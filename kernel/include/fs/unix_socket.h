@@ -1,16 +1,25 @@
-// kernel/include/fs/unix_socket.h — anonymous AF_UNIX stream endpoints
+// kernel/include/fs/unix_socket.h — AF_UNIX stream sockets
 #ifndef _KERNEL_UNIX_SOCKET_H
 #define _KERNEL_UNIX_SOCKET_H
 
 #include <stdint.h>
 #include <fs/file.h>
 
-// Per-direction byte ring for one socketpair.  Bounded so a blocking
+// Per-direction byte ring for one connection.  Bounded so a blocking
 // writer has a well-defined EAGAIN/EINTR point.
-#define UNIX_RING_SIZE  4096
+#define UNIX_RING_SIZE  16384
 
-// socketpair(2) type flag: the open file description starts non-blocking.
+// socket(2) / socketpair(2) type mask and flags (shared userspace ABI).
+#define SOCK_TYPE_MASK  0x0F
 #define SOCK_NONBLOCK   0x800
+#define SOCK_CLOEXEC    0x80000
+
+// sendto(2) / recvfrom(2) flags supported on AF_UNIX sockets.
+#define MSG_DONTWAIT    0x40
+#define MSG_NOSIGNAL    0x4000
+
+// getsockopt(2) peer credentials option (SOL_SOCKET level).
+#define SO_PEERCRED     17
 
 // shutdown(2) `how` values (shared userspace ABI).
 #define SHUT_RD     0

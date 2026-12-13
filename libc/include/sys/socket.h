@@ -14,7 +14,13 @@ extern "C" {
 #define SOCK_RAW       3
 #define SOCK_RDM       4
 #define SOCK_SEQPACKET 5
-#define SOCK_NONBLOCK  0x800   // type flag: start the description non-blocking
+#define SOCK_TYPE_MASK 0x0F
+#define SOCK_NONBLOCK  0x800   /* type flag: start the description non-blocking */
+#define SOCK_CLOEXEC   0x80000 /* type flag: matches O_CLOEXEC (no-op in OS01) */
+
+/* Message flags */
+#define MSG_DONTWAIT   0x40
+#define MSG_NOSIGNAL   0x4000
 
 /* Address families */
 #define AF_UNSPEC       0
@@ -32,6 +38,7 @@ extern "C" {
 #define SO_REUSEADDR   2
 #define SO_BROADCAST   6
 #define SO_KEEPALIVE   9
+#define SO_PEERCRED    17
 
 /* shutdown() how */
 #define SHUT_RD    0
@@ -40,6 +47,12 @@ extern "C" {
 
 typedef unsigned int socklen_t;
 typedef unsigned short sa_family_t;
+
+struct ucred {
+    pid_t pid;
+    uid_t uid;
+    gid_t gid;
+};
 
 struct sockaddr {
     unsigned short sa_family;
