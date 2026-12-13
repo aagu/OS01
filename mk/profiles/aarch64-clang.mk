@@ -89,6 +89,7 @@ TARGET_INCLUDEDIR := $(SYSROOT)/usr/include
 TARGET_LIBDIR := $(SYSROOT)/usr/lib
 LIBC_BUILD_DIR := $(BUILD_DIR)/libc
 LIBGFX_BUILD_DIR := $(BUILD_DIR)/libgfx
+LIBWM_BUILD_DIR  := $(BUILD_DIR)/libwm
 LIBGUI_BUILD_DIR := $(BUILD_DIR)/libgui
 
 # Compile-affecting variant — mirror x86_64 profile's KERNEL_VARIANT block
@@ -389,7 +390,7 @@ STAGING_DIR := $(BUILD_DIR)/staging
 # libk.a), libgfx/libgui and the compat stubs — mbedTLS is still x86-only.
 # SYSROOT_ARCH selects the libc cross-arch for the staging sub-make.
 SYSROOT_ARCH   := aarch64
-SYSROOT_STAGES := kernel-headers libc libgfx gui compat-libs
+SYSROOT_STAGES := kernel-headers libc libgfx libwm gui compat-libs
 
 # ── aarch64 compiler / QEMU settings (retained from the legacy Makefile) ──
 # This profile does NOT include mk/toolchains/clang.mk — that is the x86

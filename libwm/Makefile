@@ -1,0 +1,97 @@
+# ── libwm Makefile (staging component — spec: single-writer sysroot)
+#
+# Builds the standalone, zero-widget window-manager client library
+# (libwm.a and libwm.so) with SONAME /lib/libwm.so. Links only libc.so
+# (zero libgfx / libgui dependencies) so terminal.elf and native apps
+# can link -lwm independently.
+#
+# Profile-only contract — the root Makefile is the only supported entry.
+LOCAL_MAKEFILE := $(abspath $(lastword $(MAKEFILE_LIST)))
+
+ifeq ($(strip $(OS01_PROFILE_FILE)),)
+$(error invoke from the repository root: make PROFILE=x86_64-clang <target>)
+endif
+ifeq ($(wildcard $(OS01_PROFILE_FILE)),)
+$(error OS01_PROFILE_FILE='$(OS01_PROFILE_FILE)' does not exist; invoke from the repository root)
+endif
+include $(OS01_PROFILE_FILE)
+
+BUILD_DIR := $(LIBWM_BUILD_DIR)
+LIBWM_DIR := $(abspath $(dir $(LOCAL_MAKEFILE)))
+
+LIBWM_ARCH_CFLAGS := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE $(filter -mgeneral-regs-only,$(RUNTIME_CFLAGS_user)),-fPIE -mcmodel=small -mno-red-zone)
+CFLAGS := --sysroot=$(STAGING_DIR)/libc \
+          -ffreestanding -fno-builtin -Wall -Wextra -O2 \
+          $(LIBWM_ARCH_CFLAGS) \
+          -I$(LIBWM_DIR)/include \
+          -I$(LIBWM_DIR)/internal \
+          -isystem $(STAGING_DIR)/libc/usr/include
+
+C_SOURCES := $(sort $(wildcard $(LIBWM_DIR)/src/*.c))
+OBJS      := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.o)))
+PIC_OBJS  := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.pic.o)))
+PIC_CFLAGS := $(subst -fPIE,-fPIC,$(CFLAGS))
+
+ARCHIVE := $(BUILD_DIR)/lib/libwm.a
+SHARED  := $(BUILD_DIR)/lib/libwm.so
+SONAME  := /lib/libwm.so
+LIBWM_SO_LD_EMUL := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64elf,elf_x86_64)
+LIBWM_SO_LDFLAGS := -m $(LIBWM_SO_LD_EMUL) -shared --hash-style=sysv -z now -z norelro \
+                    -z max-page-size=4096 --pack-dyn-relocs=none -z defs
+
+TARGET_AR ?= $(AR)
+
+.PHONY: all clean install
+
+all: $(ARCHIVE) $(SHARED)
+
+$(ARCHIVE): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(TARGET_AR) rcs $@ $^
+
+$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBWM_COMPILE_KEY) $(LOCAL_MAKEFILE)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_LD) $(LIBWM_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so
+
+LIBWM_COMPILE_KEY := $(BUILD_DIR)/.compile.key
+
+.PHONY: LIBWM_KEY_FORCE
+LIBWM_KEY_FORCE:
+
+$(LIBWM_COMPILE_KEY): LIBWM_KEY_FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' 'compiler=$(EFFECTIVE_CC) toolchain=$(shell $(EFFECTIVE_CC) --version 2>/dev/null | head -1) cflags=$(strip $(CFLAGS))' > $@.new
+	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(BUILD_DIR)/%.o: $(LIBWM_DIR)/src/%.c \
+		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm.h \
+		$(LIBWM_DIR)/internal/wm_internal.h \
+		$(LIBWM_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/%.pic.o: $(LIBWM_DIR)/src/%.c \
+		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm.h \
+		$(LIBWM_DIR)/internal/wm_internal.h \
+		$(LIBWM_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
+
+install: $(ARCHIVE) $(SHARED)
+	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }
+	rm -rf $(INSTALL_ROOT)
+	mkdir -p $(INSTALL_ROOT)/usr/include/wm $(INSTALL_ROOT)/usr/lib
+	cp $(LIBWM_DIR)/include/wm/wm_proto.h $(INSTALL_ROOT)/usr/include/wm/wm_proto.h
+	cp $(LIBWM_DIR)/include/wm/wm.h $(INSTALL_ROOT)/usr/include/wm/wm.h
+	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libwm.a
+	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libwm.so
+	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | sort > $(INSTALL_ROOT)/manifest
+
+clean:
+	rm -rf $(BUILD_DIR)
+
+ALL_DEPS := $(patsubst %.o,%.d,$(OBJS)) $(patsubst %.pic.o,%.pic.d,$(PIC_OBJS))
+-include $(ALL_DEPS)

@@ -239,7 +239,7 @@ $(BUILD_DIR)/lib%.so: $(SYSROOT_DIR)/usr/lib/lib%.so
 # link against symbols no stub defines.
 ifneq ($(wildcard $(T3_LIBC_SO)),)
 INTERP_RUNTIME_ELF := $(INTERP_LDSO_ELF) $(T3_LIBC_LOCAL) \
-	$(foreach lib,m gfx gui,$(if $(wildcard $(SYSROOT_DIR)/usr/lib/lib$(lib).so),$(BUILD_DIR)/lib$(lib).so))
+	$(foreach lib,m gfx wm gui,$(if $(wildcard $(SYSROOT_DIR)/usr/lib/lib$(lib).so),$(BUILD_DIR)/lib$(lib).so))
 endif
 
 ifeq ($(OS01_SYSTEST),1)
@@ -538,7 +538,7 @@ $(OBJ_DIR)/%.o: %.S $(USER_COMPILE_KEY)
 user_objects = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(basename $(1))))
 USER_OBJECTS := $(call user_objects,$(USER_FLAT_SOURCES))
 
-USER_SHARED_LIBS := m gfx gui
+USER_SHARED_LIBS := m gfx wm gui
 user_dyn_lib_dep = $(foreach tok,$(filter -l%,$(1)),$(if $(filter $(patsubst -l%,%,$(tok)),$(USER_SHARED_LIBS)),$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).so,$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).a)) $(filter %.a,$(1))
 user_dyn_ldlibs  = $(foreach tok,$(1),$(if $(filter $(patsubst -l%,%,$(tok)),$(USER_SHARED_LIBS)),$(TARGET_LIBDIR_LOCAL)/lib$(patsubst -l%,%,$(tok)).so,$(tok)))
 

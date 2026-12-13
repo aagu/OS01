@@ -1,0 +1,431 @@
+#include "wm_internal.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+static void wm_shm_slot_unmap(wm_shm_slot_t *slot) {
+    if (slot && slot->pixels && slot->byte_size > 0u) {
+        munmap(slot->pixels, slot->byte_size);
+    }
+    if (slot) {
+        memset(slot, 0, sizeof(*slot));
+    }
+}
+
+void wm_surface_unmap_all_slots(wm_surface_t *surface) {
+    if (!surface) {
+        return;
+    }
+    for (uint32_t i = 0; i < WM_BUFFER_SLOTS; i++) {
+        wm_shm_slot_unmap(&surface->slots[i]);
+    }
+}
+
+static uint32_t wm_surface_next_gen(wm_surface_t *surface) {
+    uint32_t gen = ++surface->next_buffer_gen;
+    if (gen == 0u) {
+        gen = ++surface->next_buffer_gen;
+    }
+    return gen;
+}
+
+static int wm_surface_alloc_pair(wm_surface_t *surface,
+                                 uint32_t width,
+                                 uint32_t height,
+                                 wm_shm_slot_t out_slots[WM_BUFFER_SLOTS]) {
+    uint32_t stride;
+    uint32_t byte_size;
+    pid_t pid;
+
+    memset(out_slots, 0, sizeof(wm_shm_slot_t) * WM_BUFFER_SLOTS);
+
+    if (width == 0u || height == 0u ||
+        width > WM_MAX_SURFACE_DIM || height > WM_MAX_SURFACE_DIM) {
+        errno = EINVAL;
+        return -1;
+    }
+    stride = width * 4u;
+    if ((uint64_t)stride * (uint64_t)height > (uint64_t)WM_MAX_SHM_BYTES) {
+        errno = EINVAL;
+        return -1;
+    }
+    byte_size = stride * height;
+    if (wm_proto_validate_surface_dims(width, height, stride,
+                                       WM_FORMAT_XRGB8888, byte_size) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    pid = getpid();
+    if (pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    for (uint32_t slot = 0; slot < WM_BUFFER_SLOTS; slot++) {
+        char wire_name[WM_SHM_NAME_MAX];
+        char posix_name[WM_SHM_NAME_MAX + 2];
+        uint32_t gen = 0u;
+        int fd = -1;
+
+        for (uint32_t attempt = 0; attempt < WM_SHM_CREATE_RETRIES; attempt++) {
+            int n;
+            gen = wm_surface_next_gen(surface);
+            n = snprintf(wire_name, sizeof(wire_name), "wm_%u_%u_%u_%u",
+                         (unsigned)pid, (unsigned)surface->id,
+                         (unsigned)gen, (unsigned)slot);
+            if (n <= 0 || (size_t)n >= sizeof(wire_name)) {
+                errno = ENAMETOOLONG;
+                goto fail;
+            }
+            posix_name[0] = '/';
+            memcpy(posix_name + 1, wire_name, (size_t)n + 1u);
+
+            fd = shm_open(posix_name, O_RDWR | O_CREAT | O_EXCL, 0600);
+            if (fd >= 0) {
+                break;
+            }
+            if (errno != EEXIST) {
+                goto fail;
+            }
+        }
+
+        if (fd < 0) {
+            errno = EEXIST;
+            goto fail;
+        }
+
+        if (ftruncate(fd, (off_t)byte_size) < 0) {
+            int saved = errno;
+            close(fd);
+            shm_unlink(posix_name);
+            errno = saved;
+            goto fail;
+        }
+
+        void *addr = mmap(NULL, byte_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        int map_err = errno;
+        close(fd);
+        if (addr == MAP_FAILED) {
+            shm_unlink(posix_name);
+            errno = map_err;
+            goto fail;
+        }
+
+        wm_req_attach_shm_t req;
+        memset(&req, 0, sizeof(req));
+        req.buffer_id = slot;
+        req.buffer_gen = gen;
+        req.width = width;
+        req.height = height;
+        req.stride = stride;
+        req.format = WM_FORMAT_XRGB8888;
+        req.byte_size = byte_size;
+        req.reserved = 0u;
+        strncpy(req.shm_name, wire_name, sizeof(req.shm_name) - 1u);
+        req.shm_name[sizeof(req.shm_name) - 1u] = '\0';
+
+        if (wm_client_send_msg(surface->client, WM_REQ_ATTACH_SHM, surface->id,
+                               &req, sizeof(req)) < 0) {
+            int saved = errno;
+            munmap(addr, byte_size);
+            shm_unlink(posix_name);
+            errno = saved;
+            goto fail;
+        }
+
+        out_slots[slot].pixels = (uint32_t *)addr;
+        out_slots[slot].byte_size = byte_size;
+        out_slots[slot].width = width;
+        out_slots[slot].height = height;
+        out_slots[slot].stride = stride;
+        out_slots[slot].gen = gen;
+        out_slots[slot].busy = false;
+        out_slots[slot].valid = true;
+    }
+
+    return 0;
+
+fail:
+    {
+        int saved = errno;
+        for (uint32_t i = 0; i < WM_BUFFER_SLOTS; i++) {
+            wm_shm_slot_unmap(&out_slots[i]);
+        }
+        errno = saved;
+        return -1;
+    }
+}
+
+wm_surface_t *wm_surface_create(wm_client_t *client,
+                                uint32_t width,
+                                uint32_t height,
+                                uint32_t flags,
+                                const char *title) {
+    wm_surface_t *surface;
+    wm_req_create_surface_t req;
+    uint32_t id;
+
+    if (!client || !client->connected) {
+        errno = client ? EPIPE : EINVAL;
+        return NULL;
+    }
+    if (width == 0u || height == 0u ||
+        width > WM_MAX_SURFACE_DIM || height > WM_MAX_SURFACE_DIM) {
+        errno = EINVAL;
+        return NULL;
+    }
+
+    surface = (wm_surface_t *)calloc(1, sizeof(*surface));
+    if (!surface) {
+        errno = ENOMEM;
+        return NULL;
+    }
+
+    id = ++client->next_surface_id;
+    if (id == 0u) {
+        id = ++client->next_surface_id;
+    }
+
+    surface->client = client;
+    surface->id = id;
+    surface->width = width;
+    surface->height = height;
+    surface->flags = flags;
+    surface->alive = true;
+
+    if (wm_client_register_surface(client, surface) < 0) {
+        free(surface);
+        return NULL;
+    }
+
+    memset(&req, 0, sizeof(req));
+    req.surface_id = id;
+    req.width = width;
+    req.height = height;
+    req.flags = flags;
+    if (title) {
+        strncpy(req.title, title, sizeof(req.title) - 1u);
+        req.title[sizeof(req.title) - 1u] = '\0';
+    }
+
+    if (wm_client_send_msg(client, WM_REQ_CREATE_SURFACE, 0u, &req, sizeof(req)) < 0) {
+        int saved = errno;
+        wm_client_unregister_surface(client, surface);
+        free(surface);
+        errno = saved;
+        return NULL;
+    }
+
+    if (wm_surface_alloc_pair(surface, width, height, surface->slots) < 0) {
+        int saved = errno;
+        if (client->connected) {
+            (void)wm_client_send_msg(client, WM_REQ_DESTROY_SURFACE, id, NULL, 0u);
+        }
+        wm_client_unregister_surface(client, surface);
+        free(surface);
+        errno = saved;
+        return NULL;
+    }
+
+    return surface;
+}
+
+void wm_surface_destroy(wm_surface_t *surface) {
+    if (!surface) {
+        return;
+    }
+    if (surface->client) {
+        if (surface->alive && surface->client->connected) {
+            (void)wm_client_send_msg(surface->client, WM_REQ_DESTROY_SURFACE,
+                                     surface->id, NULL, 0u);
+        }
+        wm_client_unregister_surface(surface->client, surface);
+    }
+    wm_surface_unmap_all_slots(surface);
+    surface->alive = false;
+    surface->client = NULL;
+    free(surface);
+}
+
+uint32_t wm_surface_get_id(const wm_surface_t *surface) {
+    return surface ? surface->id : 0u;
+}
+
+uint32_t wm_surface_get_width(const wm_surface_t *surface) {
+    return surface ? surface->width : 0u;
+}
+
+uint32_t wm_surface_get_height(const wm_surface_t *surface) {
+    return surface ? surface->height : 0u;
+}
+
+int wm_surface_set_title(wm_surface_t *surface, const char *title) {
+    wm_req_set_title_t req;
+
+    if (!surface || !surface->alive || !surface->client) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&req, 0, sizeof(req));
+    if (title) {
+        strncpy(req.title, title, sizeof(req.title) - 1u);
+        req.title[sizeof(req.title) - 1u] = '\0';
+    }
+    return wm_client_send_msg(surface->client, WM_REQ_SET_TITLE, surface->id,
+                              &req, sizeof(req));
+}
+
+int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial) {
+    wm_req_ack_configure_t req;
+
+    if (!surface || !surface->alive || !surface->client) {
+        errno = EINVAL;
+        return -1;
+    }
+    req.serial = serial;
+    req.reserved = 0u;
+    return wm_client_send_msg(surface->client, WM_REQ_ACK_CONFIGURE, surface->id,
+                              &req, sizeof(req));
+}
+
+int wm_surface_resize(wm_surface_t *surface, uint32_t width, uint32_t height) {
+    wm_shm_slot_t new_slots[WM_BUFFER_SLOTS];
+
+    if (!surface || !surface->alive || !surface->client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!surface->client->connected) {
+        errno = EPIPE;
+        return -1;
+    }
+
+    if (wm_surface_alloc_pair(surface, width, height, new_slots) < 0) {
+        return -1;
+    }
+
+    wm_surface_unmap_all_slots(surface);
+    memcpy(surface->slots, new_slots, sizeof(surface->slots));
+    surface->width = width;
+    surface->height = height;
+    surface->next_acquire_slot = 0u;
+    return 0;
+}
+
+int wm_surface_acquire_buffer(wm_surface_t *surface, wm_buffer_t *out_buf) {
+    if (!surface || !surface->alive || !out_buf) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    for (uint32_t i = 0; i < WM_BUFFER_SLOTS; i++) {
+        uint32_t idx = (surface->next_acquire_slot + i) % WM_BUFFER_SLOTS;
+        wm_shm_slot_t *slot = &surface->slots[idx];
+        if (slot->valid && !slot->busy) {
+            out_buf->pixels = slot->pixels;
+            out_buf->width = slot->width;
+            out_buf->height = slot->height;
+            out_buf->stride = slot->stride;
+            out_buf->buffer_id = idx;
+            out_buf->buffer_gen = slot->gen;
+            return 0;
+        }
+    }
+
+    errno = EAGAIN;
+    return -1;
+}
+
+int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t count) {
+    uint8_t payload[sizeof(wm_req_damage_t) + WM_MAX_DAMAGE_RECTS * sizeof(wm_rect_t)];
+    wm_req_damage_t hdr;
+    uint32_t payload_len;
+
+    if (!surface || !surface->alive || !surface->client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!rects || count == 0u || count > WM_MAX_DAMAGE_RECTS) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    hdr.count = count;
+    hdr.reserved = 0u;
+    memcpy(payload, &hdr, sizeof(hdr));
+    memcpy(payload + sizeof(hdr), rects, count * sizeof(wm_rect_t));
+    payload_len = (uint32_t)(sizeof(hdr) + count * sizeof(wm_rect_t));
+
+    return wm_client_send_msg(surface->client, WM_REQ_DAMAGE, surface->id,
+                              payload, payload_len);
+}
+
+int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
+    wm_req_commit_t req;
+    wm_shm_slot_t *slot;
+
+    if (!surface || !surface->alive || !surface->client || !buf) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (buf->buffer_id >= WM_BUFFER_SLOTS) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    slot = &surface->slots[buf->buffer_id];
+    if (!slot->valid || slot->gen != buf->buffer_gen || slot->busy) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    req.buffer_id = buf->buffer_id;
+    req.buffer_gen = buf->buffer_gen;
+    req.flags = 0u;
+
+    slot->busy = true;
+    if (wm_client_send_msg(surface->client, WM_REQ_COMMIT, surface->id,
+                           &req, sizeof(req)) < 0) {
+        slot->busy = false;
+        return -1;
+    }
+
+    surface->next_acquire_slot = (buf->buffer_id + 1u) % WM_BUFFER_SLOTS;
+    return 0;
+}
+
+int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t flags) {
+    wm_req_grab_t req;
+
+    if (!surface || !surface->alive || !surface->client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if ((grab_mask & ~(WM_GRAB_POINTER | WM_GRAB_KEYBOARD)) != 0u) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    req.grab_mask = grab_mask;
+    req.flags = flags;
+    return wm_client_send_msg(surface->client, WM_REQ_REQUEST_GRAB, surface->id,
+                              &req, sizeof(req));
+}
+
+void wm_surface_handle_buffer_release(wm_surface_t *surface,
+                                      uint32_t buffer_id,
+                                      uint32_t buffer_gen) {
+    if (!surface || buffer_id >= WM_BUFFER_SLOTS) {
+        return;
+    }
+    wm_shm_slot_t *slot = &surface->slots[buffer_id];
+    if (slot->valid && slot->gen == buffer_gen) {
+        slot->busy = false;
+    }
+}

@@ -17,6 +17,7 @@ ROOTFS_INTERP_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
                        /lib/libc.so=$(USER_ARTIFACT_DIR)/libc.so:0755 \
                        /lib/libm.so=$(USER_ARTIFACT_DIR)/libm.so:0755 \
                        /lib/libgfx.so=$(USER_ARTIFACT_DIR)/libgfx.so:0755 \
+                       /lib/libwm.so=$(USER_ARTIFACT_DIR)/libwm.so:0755 \
                        /lib/libgui.so=$(USER_ARTIFACT_DIR)/libgui.so:0755
 endif
 ifeq ($(filter 1,$(OS01_SYSTEST))$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),1x86_64-unknown-none)

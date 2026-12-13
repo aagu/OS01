@@ -18,7 +18,7 @@ RECEIPTS_DIR := $(BUILD_DIR)/receipts
 # mbedTLS yet) and must name the libc cross-arch (libc/Makefile derives
 # HOSTARCH from the ARCH command line).
 SYSROOT_ARCH   ?= x86_64
-SYSROOT_STAGES ?= kernel-headers libc libgfx gui mbedtls compat-libs
+SYSROOT_STAGES ?= kernel-headers libc libgfx libwm gui mbedtls compat-libs
 SYSROOT_STAMP_PREREQS := $(foreach s,$(SYSROOT_STAGES),$(STAMPS_DIR)/$(s)-install.stamp)
 
 # ── Content-gated staging stamps (R1) ─────────────────────────────
@@ -112,15 +112,29 @@ $(STAMPS_DIR)/libgfx-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
 	} | sha256sum | cut -d' ' -f1 ); \
 	$(call staging_stamp_tail,libgfx,libgfx,install,)
 
+# ── libwm staging (GUI-5b) ───────────────────────────────────────
+$(STAMPS_DIR)/libwm-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
+	@in_key=$$( { \
+	  find $(OS01_ROOT)/libwm -type f -exec sha256sum {} + 2>/dev/null | sort; \
+	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
+	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \
+	  printf 'launcher: %s\n' "$(COMPILER_LAUNCHER)"; \
+	  printf 'user_cflags: %s\n' "$(RUNTIME_CFLAGS_user)"; \
+	} | sha256sum | cut -d' ' -f1 ); \
+	$(call staging_stamp_tail,libwm,libwm,install,)
+
 # ── libgui staging ───────────────────────────────────────────────
 $(STAMPS_DIR)/gui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
                                  $(STAMPS_DIR)/libc-install.stamp \
-                                 $(STAMPS_DIR)/libgfx-install.stamp FORCE
+                                 $(STAMPS_DIR)/libgfx-install.stamp \
+                                 $(STAMPS_DIR)/libwm-install.stamp FORCE
 	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
 	@in_key=$$( { \
 	  find $(OS01_ROOT)/libgui -type f -exec sha256sum {} + 2>/dev/null | sort; \
 	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
 	  if [ -f "$(STAMPS_DIR)/libgfx-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libgfx-install.stamp.receipt"; fi; \
+	  if [ -f "$(STAMPS_DIR)/libwm-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libwm-install.stamp.receipt"; fi; \
 	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \
 	  printf 'launcher: %s\n' "$(COMPILER_LAUNCHER)"; \
 	  printf 'user_cflags: %s\n' "$(RUNTIME_CFLAGS_user)"; \

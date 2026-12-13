@@ -119,6 +119,7 @@ endif
 KERNEL_BUILD_DIR := $(BUILD_DIR)/kernel$(if $(KERNEL_VARIANT),/$(KERNEL_VARIANT))
 LIBC_BUILD_DIR := $(BUILD_DIR)/libc
 LIBGFX_BUILD_DIR := $(BUILD_DIR)/libgfx
+LIBWM_BUILD_DIR  := $(BUILD_DIR)/libwm
 LIBGUI_BUILD_DIR := $(BUILD_DIR)/libgui
 # Compile-affecting variant (OS01_SYSTEST / FB_RESOLUTION_TEST / USER_DEBUG
 # re-key the user dirs).

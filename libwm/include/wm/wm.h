@@ -1,0 +1,103 @@
+#ifndef OS01_WM_H
+#define OS01_WM_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <wm/wm_proto.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct wm_client wm_client_t;
+typedef struct wm_surface wm_surface_t;
+
+typedef struct wm_screen_info {
+    uint32_t width;
+    uint32_t height;
+    uint32_t format;
+    uint32_t capabilities;
+    uint32_t server_version;
+} wm_screen_info_t;
+
+typedef struct wm_buffer {
+    uint32_t *pixels;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride; /* bytes per row */
+    uint32_t buffer_id;
+    uint32_t buffer_gen;
+} wm_buffer_t;
+
+typedef struct wm_callbacks {
+    void (*on_configure)(wm_surface_t *surface,
+                         const wm_evt_configure_t *ev,
+                         void *user_data);
+    void (*on_key)(wm_surface_t *surface,
+                   const wm_evt_key_t *ev,
+                   void *user_data);
+    void (*on_pointer)(wm_surface_t *surface,
+                       const wm_evt_pointer_t *ev,
+                       void *user_data);
+    void (*on_focus)(wm_surface_t *surface,
+                     const wm_evt_focus_t *ev,
+                     void *user_data);
+    void (*on_grab_state)(wm_surface_t *surface,
+                          const wm_evt_grab_state_t *ev,
+                          void *user_data);
+    void (*on_close)(wm_surface_t *surface, void *user_data);
+    void (*on_error)(wm_client_t *client,
+                     uint32_t object_id,
+                     const wm_evt_error_t *ev,
+                     void *user_data);
+    void (*on_disconnect)(wm_client_t *client, int err, void *user_data);
+} wm_callbacks_t;
+
+/* Connection lifecycle and event loop integration */
+wm_client_t *wm_connect(const char *socket_path,
+                        const wm_callbacks_t *callbacks,
+                        void *user_data);
+void wm_disconnect(wm_client_t *client);
+
+int wm_client_get_fd(const wm_client_t *client);
+bool wm_client_is_connected(const wm_client_t *client);
+bool wm_client_has_pending_tx(const wm_client_t *client);
+int wm_client_get_screen_info(const wm_client_t *client, wm_screen_info_t *out_info);
+
+/* Non-blocking TX flush and RX dispatch. Return 0 on success, -1 with errno on error. */
+int wm_client_flush(wm_client_t *client);
+int wm_client_dispatch(wm_client_t *client);
+int wm_client_roundtrip(wm_client_t *client, int timeout_ms);
+
+/* Surface lifecycle and double-buffered presentation */
+wm_surface_t *wm_surface_create(wm_client_t *client,
+                                uint32_t width,
+                                uint32_t height,
+                                uint32_t flags,
+                                const char *title);
+void wm_surface_destroy(wm_surface_t *surface);
+
+uint32_t wm_surface_get_id(const wm_surface_t *surface);
+uint32_t wm_surface_get_width(const wm_surface_t *surface);
+uint32_t wm_surface_get_height(const wm_surface_t *surface);
+
+int wm_surface_set_title(wm_surface_t *surface, const char *title);
+int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial);
+int wm_surface_resize(wm_surface_t *surface, uint32_t width, uint32_t height);
+
+/*
+ * Acquire a free double-buffer slot for CPU rendering.
+ * Returns 0 on success; returns -1 with errno=EAGAIN if both slots are busy.
+ */
+int wm_surface_acquire_buffer(wm_surface_t *surface, wm_buffer_t *out_buf);
+int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t count);
+int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf);
+int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t flags);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* OS01_WM_H */
