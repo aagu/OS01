@@ -14,6 +14,9 @@ _COVERAGE = re.compile(rf"^M1 COVERAGE id=(\d+) start=({_HEX}) end=({_HEX})$")
 _EDGE = re.compile(rf"^M1 EDGE PASS zone=(\d+) first=({_HEX}) last=({_HEX})$")
 _BSP = re.compile(rf"^M1 BSP PASS root=({_HEX}) ranges=(\d+)$")
 _AP = re.compile(rf"^M1 AP PASS cpu=(\d+) root=({_HEX}) probe=(none|{_HEX})$")
+# The deliberate ap-bad-root fault: the AP's own runtime-root verify
+# fails, so it never publishes its boot ACK.
+_AP_FAIL = re.compile(r"^M1 AP FAIL cpu=(\d+)$")
 _PROBE = re.compile(rf"^M1 PROBE PASS pa=({_HEX})$")
 _PRUNE_PASS = re.compile(rf"^M1 PRUNE PASS pa=({_HEX}) before=valid after=fault$")
 _PRUNE_SKIP = re.compile(r"^M1 PRUNE SKIP reason=no-candidate$")
@@ -35,7 +38,11 @@ def _lines(text: str, prefix: str) -> list[str]:
 
 def _records(text: str, prefix: str, pattern: re.Pattern[str],
              hex_fields: tuple[int, ...]) -> list[tuple[int, ...]] | None:
-    lines = _lines(text, prefix)
+    return _records_from_lines(_lines(text, prefix), pattern, hex_fields)
+
+
+def _records_from_lines(lines: list[str], pattern: re.Pattern[str],
+                        hex_fields: tuple[int, ...]) -> list[tuple[int, ...]] | None:
     result: list[tuple[int, ...]] = []
     for line in lines:
         match = pattern.fullmatch(line)
@@ -67,11 +74,15 @@ def _intervals_match(zones: list[tuple[int, int, int, int]],
 
 
 def _m1_evidence_ok(text: str, cpus: int, selftest: bool, ram_mib: int,
-                    variant: str = "normal", *, bsp_only: bool = False) -> bool:
+                    variant: str = "normal", *, fault: bool = False) -> bool:
     if cpus < 1 or ram_mib < 1 or variant not in ("normal", "sparse"):
         return False
     text = text.replace("\r", "")
-    forbidden = (r"\b(?:FATAL|PANIC|AP FAIL)\b|QEMU TIMEOUT" if bsp_only else
+    # A fault variant boots into a deliberate failure: its FATAL record
+    # and the AP's own FAIL line are the EXPECTED evidence, so only a
+    # panic or a lost guest stays forbidden.  The normal path keeps the
+    # strict "no failure word at all" rule.
+    forbidden = (r"\bPANIC\b|QEMU TIMEOUT" if fault else
                  r"\b(?:FATAL|PANIC|DEGRADED|AP FAIL)\b|\b(?:QEMU )?TIMEOUT\b")
     if re.search(forbidden, text, re.I):
         return False
@@ -80,7 +91,16 @@ def _m1_evidence_ok(text: str, cpus: int, selftest: bool, ram_mib: int,
     coverage = _records(text, "M1 COVERAGE", _COVERAGE, (1, 2))
     edges = _records(text, "M1 EDGE", _EDGE, (1, 2))
     bsps = _records(text, "M1 BSP", _BSP, (0,))
-    aps = _records(text, "M1 AP", _AP, (1, 2))
+    ap_lines = _lines(text, "M1 AP")
+    ap_pass_lines = [line for line in ap_lines if line.startswith("M1 AP PASS")]
+    ap_fail_lines = [line for line in ap_lines if line.startswith("M1 AP FAIL")]
+    if len(ap_pass_lines) + len(ap_fail_lines) != len(ap_lines):
+        return False
+    aps = _records_from_lines(ap_pass_lines, _AP, (1, 2))
+    ap_fails = [int(match.group(1)) for match in
+                (_AP_FAIL.fullmatch(line) for line in ap_fail_lines) if match]
+    if aps is None or len(ap_fails) != len(ap_fail_lines):
+        return False
     probes = _records(text, "M1 PROBE", _PROBE, (0,))
     if zones is None or coverage is None or edges is None or bsps is None or aps is None or probes is None:
         return False
@@ -223,8 +243,17 @@ def _m1_evidence_ok(text: str, cpus: int, selftest: bool, ram_mib: int,
         return False
     if variant != "sparse" and (_lines(text, "M1 SPARSE INPUT") or _lines(text, "M1 SPARSE PASS")):
         return False
-    if bsp_only:
-        return not aps
+    if fault:
+        # The deliberate fault keeps every AP from passing, and the boot
+        # stops Fail-Closed: there is no SMP success evidence left to
+        # check — the caller validates the fault signature instead.
+        if aps or sorted(ap_fails) != list(range(1, cpus)):
+            return False
+        if any(lines.index(line) <= bsp_index for line in ap_lines):
+            return False
+        return True
+    if ap_fails:
+        return False
     expected_ap_ids = list(range(1, cpus))
     if len(aps) != len(expected_ap_ids):
         return False
@@ -327,28 +356,47 @@ def m1_failure_evidence_ok(text: str, variant: str, cpus: int,
     if variant == "ap-bad-root":
         if cpus < 2:
             return False
-        # Reuse all normal BSP/coverage/selftest gates, then validate the
-        # deliberate no-ACK outcome separately. No success evidence is forged.
+        # The AP is started with a deliberately broken runtime root: the
+        # AP's own root verify fails, it never publishes its boot ACK,
+        # and the BSP stops Fail-Closed at the online stage (spec
+        # 2026-11-19 §4.2.3 — no degraded continuation).  Reuse all
+        # normal BSP/coverage/selftest gates, then validate the
+        # deliberate failure separately.  No success evidence is forged.
         try:
-            if not _m1_evidence_ok(text, cpus, True, 512, bsp_only=True):
+            if not _m1_evidence_ok(text, cpus, True, 512, fault=True):
                 return False
         except (IndexError, StopIteration, ValueError):
             return False
-        summaries = re.findall(
-            r"^\[smp\] (?:summary )?requested=(\d+) online=(\d+) status=DEGRADED$", text, re.M)
+        expected_fail_cpus = list(range(1, cpus))
+        ap_fail_lines = _lines(text, "M1 AP FAIL")
+        if [int(match.group(1)) for match in
+                (_AP_FAIL.fullmatch(line) for line in ap_fail_lines)
+                if match] != expected_fail_cpus:
+            return False
         timeouts = re.findall(r"^\[smp\] cpu=(\d+) reason=online-timeout$", text, re.M)
-        if (len(summaries) != 1 or tuple(map(int, summaries[0])) != (cpus, 1)
-                or sorted(map(int, timeouts)) != list(range(1, cpus))
+        topology = re.findall(r"^\[smp\] topology source=uefi-dtb cpus=(\d+)$", text, re.M)
+        if (sorted(map(int, timeouts)) != expected_fail_cpus
+                or topology != [str(cpus)]
                 or ap_pass or ap_online
                 or len(re.findall(r"^\[smp\] cpu=0 online(?:\s.*)?$", text, re.M)) != 1
-                or _lines(text, "[spinlock]") != ["[spinlock] status=SKIP"]):
+                or re.findall(r"^\[boot-1\] FATAL cpu=(\d+) stage=online$", text, re.M) != ["1"]
+                or re.findall(r"^\[boot-3\] FATAL stage=smp component=online rc=-110 phase=-1 cpu=(\d+)$",
+                              text, re.M) != ["1"]
+                or not re.search(r"^\[smp-test\] no_ack_cpu=1$", text, re.M)):
             return False
+        # The Fail-Closed stop is terminal: no continuation evidence may
+        # follow it (the retired DEGRADED shape included).
+        for pattern in (r"^\[spinlock\]", r"^\[tick\]", r"^SHOOTDOWN-PROBE",
+                        r"^\[ipi\]", r"^\[smp\] requested=",
+                        r"^\[smp\] (?:summary )?requested=\d+ online=\d+ status=DEGRADED"):
+            if re.search(pattern, text, re.M):
+                return False
+        allowed = {f"M1 AP FAIL cpu={cpu}" for cpu in expected_fail_cpus}
+        allowed.update(f"[smp] cpu={cpu} reason=online-timeout" for cpu in expected_fail_cpus)
+        allowed.add("[boot-1] FATAL cpu=1 stage=online")
+        allowed.add("[boot-3] FATAL stage=smp component=online rc=-110 phase=-1 cpu=1")
         for line in lines:
-            if failure_pattern.search(line):
-                if re.fullmatch(r"\[smp\] cpu=\d+ reason=online-timeout", line):
-                    continue
-                if line == f"[ipi] summary targets={cpus - 1} received=0 status=FAIL":
-                    continue  # Deliberate missing APs cannot service the IPI.
+            if failure_pattern.search(line) and line not in allowed:
                 return False
         root = int(bsp[0][0], 16)
         coverage = _records(text, "M1 COVERAGE", _COVERAGE, (1, 2))
@@ -521,10 +569,13 @@ def self_test() -> None:
         "M1 FATAL reason=arena-exhaust\n", "table-exhaust", 1, True)
     assert not m1_failure_evidence_ok("UEFI: booting OS01\n", "arena-exhaust", 1, True)
     no_ap_ack = ("\n".join(actual_m1) + "\n"
+                 "[smp] topology source=uefi-dtb cpus=2\n"
+                 "[smp-test] no_ack_cpu=1\n"
+                 "M1 AP FAIL cpu=1\n"
                  "[smp] cpu=0 online mpidr=0x0\n"
                  "[smp] cpu=1 reason=online-timeout\n"
-                 "[smp] requested=2 online=1 status=DEGRADED\n"
-                 "[spinlock] status=SKIP\n[tick] 1\n")
+                 "[boot-1] FATAL cpu=1 stage=online\n"
+                 "[boot-3] FATAL stage=smp component=online rc=-110 phase=-1 cpu=1\n")
     assert m1_failure_evidence_ok(no_ap_ack, "ap-bad-root", 2, True)
     negative_mutations = [
         no_ap_ack + "M1 FATAL reason=unexpected\n",
@@ -537,9 +588,16 @@ def self_test() -> None:
         no_ap_ack.replace("pa=0x40600000", "pa=0x20000000"),
         no_ap_ack.replace("cpu=1 reason=online-timeout", "cpu=2 reason=online-timeout"),
         no_ap_ack.replace("[smp] cpu=1 reason=online-timeout\n", ""),
+        no_ap_ack.replace("M1 AP FAIL cpu=1\n", ""),
+        no_ap_ack.replace("[smp-test] no_ack_cpu=1\n", ""),
+        no_ap_ack.replace("[boot-1] FATAL cpu=1 stage=online\n", ""),
+        no_ap_ack.replace("[boot-3] FATAL stage=smp component=online rc=-110 phase=-1 cpu=1\n", ""),
         no_ap_ack + "[smp] cpu=1 online mpidr=0x1\n",
         no_ap_ack + "M1 BSP PASS root=0x40206000 ranges=3\n",
         no_ap_ack + "M1 PROBE PASS pa=0x40600000\n",
+        no_ap_ack + "[smp] requested=2 online=2 status=PASS\n",
+        no_ap_ack + "[spinlock] status=SKIP\n",
+        no_ap_ack + "[tick] 1\n",
     ]
     for prefix in ("M1 ZONE", "M1 COVERAGE", "M1 SELFTEST", "M1 CLEANUP", "M1 PRUNE", "M1 EDGE", "M1 WALK"):
         negative_mutations.append("\n".join(line for line in no_ap_ack.splitlines() if not line.startswith(prefix)))

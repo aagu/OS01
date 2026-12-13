@@ -878,6 +878,50 @@ class M1EvidenceTests(unittest.TestCase):
         self.assertFalse(m1ev.m1_failure_evidence_ok(
             kernel_text, "arena-exhaust", 1, stayed_alive=False))
 
+    def test_ap_bad_root_evidence_matches_kernel(self):
+        # Verbatim output captured from a local run of the M1 ap-bad-root
+        # variant (2026-12-13, aarch64-clang profile).  The AP is started
+        # with a deliberately broken runtime root: the AP's own root
+        # verify fails, it never publishes its boot ACK, and the BSP stops
+        # Fail-Closed at the online stage (spec 2026-11-19 §4.2.3 — no
+        # degraded continuation).  If the kernel text drifts, this fails
+        # locally instead of in the schedule job.  Update the ap-bad-root
+        # branch in qemutests/aarch64_m1_evidence.py AND this fixture
+        # together.
+        kernel_text = (
+            "M1 PRUNE PASS pa=200000 before=valid after=fault\n"
+            "M1 CLEANUP PASS slot=256\n"
+            "M1 EDGE PASS zone=0 first=41800000 last=43e00000\n"
+            "M1 EDGE PASS zone=1 first=44200000 last=45a00000\n"
+            "M1 EDGE PASS zone=2 first=48000000 last=5fc00000\n"
+            "M1 WALK PASS frames=235\n"
+            "M1 SELFTEST PASS\n"
+            "M1 ZONE id=0 start=40200000 end=44000000 frames=31\n"
+            "M1 ZONE id=1 start=44200000 end=45c00000 frames=13\n"
+            "M1 ZONE id=2 start=48000000 end=5fe00000 frames=191\n"
+            "M1 COVERAGE id=0 start=40200000 end=44000000\n"
+            "M1 COVERAGE id=1 start=44200000 end=45c00000\n"
+            "M1 COVERAGE id=2 start=48000000 end=5fe00000\n"
+            "M1 BSP PASS root=41400000 ranges=3\n"
+            "M1 PROBE PASS pa=41800000\n"
+            "[smp] topology source=uefi-dtb cpus=2\n"
+            "[smp-test] no_ack_cpu=1\n"
+            "M1 AP FAIL cpu=1\n"
+            "[smp] cpu=0 online mpidr=0x0\n"
+            "[smp] cpu=1 reason=online-timeout\n"
+            "[boot-1] FATAL cpu=1 stage=online\n"
+            "[boot-3] FATAL stage=smp component=online rc=-110 phase=-1 cpu=1\n"
+        )
+        self.assertTrue(
+            m1ev.m1_failure_evidence_ok(
+                kernel_text, "ap-bad-root", 2, stayed_alive=True),
+            "kernel output for ap-bad-root must be accepted (regex drift "
+            "between the SMP Fail-Closed stop and aarch64_m1_evidence.py)",
+        )
+        # stayed_alive=False still rejects, even with the full kernel text.
+        self.assertFalse(m1ev.m1_failure_evidence_ok(
+            kernel_text, "ap-bad-root", 2, stayed_alive=False))
+
 
 class M1ExpectedFailureLifecycleTests(SuiteUnitAdapterTests):
     """``run_expected_failure`` is the expected-fatal adapter: PASS only
