@@ -11,6 +11,10 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#ifndef EWOULDBLOCK
+#define EWOULDBLOCK EAGAIN
+#endif
+
 static void unmap_slot(wm_shm_slot_t *s)
 {
     if (s && s->mapped && s->addr && s->byte_size > 0u) {
