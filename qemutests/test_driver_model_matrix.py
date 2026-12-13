@@ -167,15 +167,19 @@ class TestMatrixCoverage(unittest.TestCase):
         self.assertIn("bdf[8086:100e].adapter_registrations", assertions,
                       "unsupported must assert e1000 adapter_registrations >= 1")
 
-    def test_modern_only_uses_per_bdf_assertions(self):
-        """modern-only must assert per-BDF counters on the unmatched
-        device (1af4:1041) — no aggregate fallbacks."""
+    def test_modern_only_is_a_positive_case(self):
+        """modern-only drives a modern-only virtio-net device (1af4:1041).
+
+        The Modern virtio-net-pci driver binds it, so the case expects
+        the card and a traffic probe.  The "0x1041 stays UNBOUND" rule
+        only held while the OS01 virtio-net driver was legacy-only; the
+        unmatched-device coverage lives in the "unsupported" case."""
         c = DMM.case_dict("modern-only")
-        assertions = c.get("observation_assertions", {})
-        self.assertIn("bdf[1af4:1041].probe_calls", assertions,
-                      "modern-only must assert modern virtio probe == 0")
-        self.assertIn("bdf[1af4:1041].bar_writes", assertions,
-                      "modern-only must assert modern virtio bar_writes == 0")
+        self.assertEqual(c.get("probe"), "udp 10.0.2.2 10001")
+        self.assertEqual(tuple(c.get("expected_cards", ())), ("eth0",))
+        self.assertNotIn(
+            "observation_assertions", c,
+            "modern-only must not assert the unmatched-device counters")
 
 
 class TestPerBdfObservationParsing(unittest.TestCase):

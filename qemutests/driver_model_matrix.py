@@ -221,18 +221,16 @@ CASES = (
         "nic0": ("virtio-net-pci,disable-legacy=on,disable-modern=off",
                  "user,id=net0,dhcpstart=10.0.2.20"),
         "nic1": None,
-        "probe": "no-nic",
+        "probe": "udp 10.0.2.2 10001",
         "smp": (1, 2),
-        # Modern-only virtio-net (1af4:1041) does NOT match the
-        # OS01 driver (1af4:1000).  pci_match_id rejects it before
-        # probe() fires, so no per-BDF counter increments for
-        # 1af4:1041.  Brief §Step 3: matrix校验 UNBOUND、不写BAR.
-        "expected_cards": (),
-        "observation_assertions": {
-            "bdf[1af4:1041].probe_calls": "==0",
-            "bdf[1af4:1041].bar_writes": "==0",
-            "bdf[1af4:1041].adapter_registrations": "==0",
-        },
+        # Modern-only virtio-net (1af4:1041) is served by the Modern
+        # virtio-net-pci driver (kernel/driver/virtio_net_pci.c): the
+        # device binds, registers eth0 and carries traffic over the
+        # 1.0+ transport only.  The 2026-10-05 arch9 design kept
+        # 0x1041 UNBOUND while the OS01 virtio-net driver was
+        # legacy-only; the unmatched-device coverage now lives in the
+        # "unsupported" case (e1000e 8086:10d3).
+        "expected_cards": ("eth0",),
     },
     {
         "name": "irq-conflict",
