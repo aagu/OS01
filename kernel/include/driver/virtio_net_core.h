@@ -74,6 +74,8 @@ struct virtio_net_transport_ops {
     /* Confirm that the device is quiet: IRQ revoked and the device
      * reset read back zero.  DEVICE_UNSAFE keeps every resource. */
     int  (*quiesce)(void *ctx);
+    /* Optional CPU PA -> bus DMA address translation (NULL = identity). */
+    int  (*dma_map)(void *ctx, uint64_t cpu_pa, uint64_t size, uint64_t *out_dma_addr);
 };
 
 /* ── Transport profile ─────────────────────────────────────────────── */
@@ -116,6 +118,7 @@ struct virtio_net_core {
     /* RX */
     uint64_t rx_buf_pa[VIRTIO_NET_CORE_MAX_QUEUE];
     uint8_t *rx_buf_va[VIRTIO_NET_CORE_MAX_QUEUE];
+    uint64_t rx_buf_dma[VIRTIO_NET_CORE_MAX_QUEUE];
     uint16_t rx_last_used_idx;
     uint16_t rx_snapshot_end;
     bool     rx_snapshot_valid;

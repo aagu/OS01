@@ -33,6 +33,19 @@
 #include <lwip/err.h>
 #include <lwip/pbuf.h>
 
+static int core_dma_map(struct virtio_net_core *core, uint64_t pa,
+                        uint64_t size, uint64_t *out_dma)
+{
+    if (!out_dma) {
+        return -EINVAL;
+    }
+    if (core && core->ops && core->ops->dma_map) {
+        return core->ops->dma_map(core->ctx, pa, size, out_dma);
+    }
+    *out_dma = pa;
+    return 0;
+}
+
 /* ── Operation gate ─────────────────────────────────────────────────── */
 /* The gate is the only place that decides whether the data plane may
  * run.  An admitted operation holds a reference until it returns, so a
@@ -212,14 +225,22 @@ static int core_xmit(struct net_device *dev, struct pbuf *p)
         goto out;
     }
 
+    uint32_t total_len = (uint32_t)(core->profile.header_size + p->tot_len);
+    uint64_t dma_addr = 0;
+    if (core_dma_map(core, pa, (uint64_t)total_len, &dma_addr) != 0) {
+        free_4k_page(pa);
+        rc = -EIO;
+        goto out;
+    }
+
     core->tx_buf_pa[id] = pa;
     core->tx_buf_va[id] = va;
     core->tx_busy[id] = true;
     core->tx_inflight++;
 
     volatile struct vring_desc *desc = core->tx.desc;
-    desc[id].addr = pa;
-    desc[id].len = (uint32_t)(core->profile.header_size + p->tot_len);
+    desc[id].addr = dma_addr;
+    desc[id].len = total_len;
     desc[id].flags = 0;
     desc[id].next = 0;
 
@@ -396,7 +417,7 @@ static unsigned core_poll_rx(struct net_device *dev, unsigned budget)
 
                 /* Refill the descriptor: the frame was copied out. */
                 volatile struct vring_desc *desc = core->rx.desc;
-                desc[id].addr = core->rx_buf_pa[id];
+                desc[id].addr = core->rx_buf_dma[id];
                 desc[id].len = VIRTIO_NET_CORE_RX_BUF_SIZE;
                 desc[id].flags = VRING_DESC_F_WRITE;
                 desc[id].next = 0;
@@ -509,10 +530,17 @@ int virtio_net_core_prefill_rx(struct virtio_net_core *core)
             free_4k_page(pa);
             return -ENOMEM;
         }
+        uint64_t dma_addr = 0;
+        int map_rc = core_dma_map(core, pa, VIRTIO_NET_CORE_PAGE_SIZE, &dma_addr);
+        if (map_rc != 0) {
+            free_4k_page(pa);
+            return map_rc;
+        }
         core->rx_buf_pa[i] = pa;
         core->rx_buf_va[i] = va;
+        core->rx_buf_dma[i] = dma_addr;
         volatile struct vring_desc *desc = core->rx.desc;
-        desc[i].addr = pa;
+        desc[i].addr = dma_addr;
         desc[i].len = VIRTIO_NET_CORE_RX_BUF_SIZE;
         desc[i].flags = VRING_DESC_F_WRITE;
         desc[i].next = 0;
@@ -659,6 +687,7 @@ int virtio_net_core_stop(struct virtio_net_core *core)
             free_4k_page(core->rx_buf_pa[i]);
             core->rx_buf_pa[i] = 0;
             core->rx_buf_va[i] = NULL;
+            core->rx_buf_dma[i] = 0;
         }
         if (core->tx_buf_pa[i]) {
             free_4k_page(core->tx_buf_pa[i]);
