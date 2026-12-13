@@ -1384,6 +1384,7 @@ $(TEST_BLD)/pci_bar_aarch64_production.o: $(TESTS_DIR)/kernel/bus/pci/bar.c
 $(TEST_BLD)/gicv2m_msi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv2m_msi.c \
 		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/gic_spi_msi.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h
 	@mkdir -p $(TEST_BLD)
@@ -1396,6 +1397,7 @@ LINK_CFLAGS_aarch64-pcie-ecam = $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
 LINK_GROUP_aarch64-pcie-ecam := \
 	$(TEST_BLD)/aarch64_pcie_production.o \
 	$(TEST_BLD)/gicv2m_msi_production.o \
+	$(TEST_BLD)/gic_spi_msi_production.o \
 	$(TEST_BLD)/gic_driver_production.o \
 	$(TEST_BLD)/pci_bar_aarch64_production.o \
 	$(TEST_BLD)/boot_mmio_production.o \

@@ -1,5 +1,6 @@
 /* kernel/arch/aarch64/intr/bcm2712_mip_msi.c — RPi 5 BCM2712 MIP PCI MSI / MSI-X domain backend */
 #include <arch/pci_msi.h>
+#include <arch/aarch64/gic_spi_msi.h>
 #include <arch/aarch64/bcm2712_mip.h>
 #include <arch/aarch64/gic.h>
 #include <arch/aarch64/ipi.h>
@@ -22,11 +23,6 @@ static const struct aarch64_rp1_irq_platform *mip_msi_platform(void)
     return s_test_plat;
 }
 
-static inline void mip_msi_publish_handlers(void)
-{
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-}
-
 #define MIP_MSI_LOCK_IRQ(flags)   do { (void)(flags); } while (0)
 #define MIP_MSI_UNLOCK_IRQ(flags) do { (void)(flags); } while (0)
 #else
@@ -38,11 +34,6 @@ static spinlock_T s_mip_msi_lock = { .lock = 1UL };
 static const struct aarch64_rp1_irq_platform *mip_msi_platform(void)
 {
     return aarch64_rp1_irq_platform_get();
-}
-
-static inline void mip_msi_publish_handlers(void)
-{
-    arch_publish_handler_table();
 }
 
 #define MIP_MSI_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_mip_msi_lock); } while (0)
@@ -154,36 +145,11 @@ static int bcm2712_mip_msi_alloc_vectors(const struct pci_device *pdev,
     return 0;
 }
 
-static void bcm2712_mip_msi_trampoline(uint32_t intid, uint64_t param, pt_regs_t *regs)
-{
-    struct pci_msi_vector *vec = (struct pci_msi_vector *)(uintptr_t)param;
-    if (vec && vec->handler) {
-        vec->handler(intid, vec->ctx, regs);
-    }
-}
-
 static int bcm2712_mip_msi_unbind_handler(const struct pci_device *pdev,
                                           struct pci_msi_vector *vec)
 {
     (void)pdev;
-    if (!vec) {
-        return -EINVAL;
-    }
-    struct gic_dev *dev = gic_dev_current();
-    if (!dev || dev->is_v3) {
-        return -ENOTSUP;
-    }
-
-    uint32_t spi = vec->arch_irq;
-    if (spi < GIC_INTID_SPI_FIRST || spi >= GIC_HANDLER_MAX || spi >= dev->nr_intids) {
-        return -EINVAL;
-    }
-
-    (void)gic_spi_disable_sync(dev, spi);
-    gic_clear_pending(dev, spi);
-    (void)gic_unregister_handler(spi);
-    mip_msi_publish_handlers();
-    return 0;
+    return gic_spi_msi_unbind_handler(gic_dev_current(), vec);
 }
 
 static void bcm2712_mip_msi_free_vectors(const struct pci_device *pdev,
@@ -233,55 +199,11 @@ static int bcm2712_mip_msi_bind_handler(const struct pci_device *pdev,
                                         const char *name)
 {
     (void)pdev;
-    if (!vec || !handler) {
-        return -EINVAL;
-    }
-    struct gic_dev *dev = gic_dev_current();
-    uint8_t bsp_target = gic_target_bit_get(0U);
-    if (!dev || dev->is_v3 || bsp_target == 0U) {
-        return -ENOTSUP;
-    }
-
-    uint32_t spi = vec->arch_irq;
-    if (spi < GIC_INTID_SPI_FIRST || spi >= GIC_HANDLER_MAX || spi >= dev->nr_intids) {
-        return -EINVAL;
-    }
-
-    vec->handler = handler;
-    vec->ctx = ctx;
-
-    int rc = gic_register_handler(spi, bcm2712_mip_msi_trampoline,
-                                  (uint64_t)(uintptr_t)vec,
-                                  name ? name : "bcm2712-mip-msi");
-    if (rc != 0) {
-        vec->handler = NULL;
-        vec->ctx = NULL;
-        return (rc == -2) ? -EBUSY : -EINVAL;
-    }
-
-    mip_msi_publish_handlers();
-
-    rc = gic_spi_set_edge(dev, spi, true);
-    if (rc != 0) {
-        goto fail;
-    }
-
-    gic_clear_pending(dev, spi);
-
-    rc = gic_irq_config(dev, spi, true, 0xA0U, bsp_target);
-    if (rc != 0) {
-        goto fail;
-    }
-
-    return 0;
-
-fail:
-    (void)gic_spi_disable_sync(dev, spi);
-    (void)gic_unregister_handler(spi);
-    mip_msi_publish_handlers();
-    vec->handler = NULL;
-    vec->ctx = NULL;
-    return rc;
+    /* The MIP domain follows the BSP: gic_dev_current() for the GIC device
+     * and gic_target_bit_get(0U) for the target byte (may differ from 0x01). */
+    return gic_spi_msi_bind_handler(gic_dev_current(), vec, handler, ctx,
+                                    name ? name : "bcm2712-mip-msi",
+                                    gic_target_bit_get(0U));
 }
 
 static int bcm2712_mip_msi_map_table(const struct pci_device *pdev,

@@ -420,6 +420,8 @@ static void test_msix_e2e_lifecycle_and_dispatch(void)
     struct gic_spi_state st;
     assert_eq(0, gic_spi_get_state(&g_gic_dev, 160u, &st));
     assert_true(st.enable);
+    /* Default BSP target bit routes SPI 160 to 0x01 */
+    assert_eq(0x01u, st.target);
 
     uint64_t param = 0;
     gic_handler_fn fn = gic_get_handler(160u, &param);
@@ -428,6 +430,14 @@ static void test_msix_e2e_lifecycle_and_dispatch(void)
     assert_eq(1u, g_cb_count);
     assert_eq(160u, g_cb_last_irq);
     assert_true(g_cb_last_ctx == &marker);
+
+    /* A non-default BSP target bit must be honored by the SPI bind path */
+    assert_eq(0, pci_irq_free(&pdev, 0u));
+    g_bsp_target = 0x04u;
+    assert_eq(0, pci_irq_request(&pdev, 0u, pci_test_handler, &marker, "rp1-test"));
+    assert_eq(0, gic_spi_get_state(&g_gic_dev, 160u, &st));
+    assert_eq(0x04u, st.target);
+    assert_eq(0xA0u, st.priority);
 
     /* Mask / Unmask MSI-X vector 0 */
     assert_eq(0, pci_irq_mask(&pdev, 0u));
@@ -444,6 +454,105 @@ static void test_msix_e2e_lifecycle_and_dispatch(void)
     assert_eq(0u, g_mip_regs[0x60u / 4u]);
     assert_eq(0u, g_rc_regs[0x40d4u / 4u]);
     assert_eq(0u, g_rc_regs[0x410cu / 4u]);
+}
+
+static void test_spi_bind_errors_and_unbind_ownership(void)
+{
+    const struct pci_msi_domain_ops *ops = bcm2712_mip_msi_domain_ops();
+    struct pci_device pdev;
+    reset_env();
+    init_mock_pdev(&pdev);
+    int cookie = 0;
+
+    /* NULL vector / NULL handler are rejected before any GIC access */
+    struct pci_msi_vector probe;
+    memset(&probe, 0, sizeof(probe));
+    assert_eq(-EINVAL, ops->bind_handler(&pdev, NULL, pci_test_handler, NULL, "t"));
+    assert_eq(-EINVAL, ops->bind_handler(&pdev, &probe, NULL, NULL, "t"));
+
+    /* SPI range: below SPI_FIRST, at nr_intids, at GIC_HANDLER_MAX */
+    probe.arch_irq = 31u;
+    assert_eq(-EINVAL, ops->bind_handler(&pdev, &probe, pci_test_handler, NULL, "t"));
+    probe.arch_irq = g_gic_dev.nr_intids;
+    assert_eq(-EINVAL, ops->bind_handler(&pdev, &probe, pci_test_handler, NULL, "t"));
+    probe.arch_irq = GIC_HANDLER_MAX;
+    assert_eq(-EINVAL, ops->bind_handler(&pdev, &probe, pci_test_handler, NULL, "t"));
+    assert_null(gic_get_handler(probe.arch_irq, NULL));
+
+    /* GICv3 or a zero BSP target bit: a valid bind is rejected with
+     * -ENOTSUP and leaves no vector field or GIC handler changes */
+    probe.arch_irq = 160u;
+    g_gic_dev.is_v3 = true;
+    assert_eq(-ENOTSUP, ops->bind_handler(&pdev, &probe, pci_test_handler, &cookie, "t"));
+    g_gic_dev.is_v3 = false;
+    assert_null(probe.handler);
+    assert_null(probe.ctx);
+    assert_null(gic_get_handler(160u, NULL));
+
+    g_bsp_target = 0u;
+    assert_eq(-ENOTSUP, ops->bind_handler(&pdev, &probe, pci_test_handler, &cookie, "t"));
+    g_bsp_target = 0x01u;
+    assert_null(gic_get_handler(160u, NULL));
+
+    /* SPI 160 occupied by a legacy handler: bind fails with -EBUSY, the
+     * original handler is retained and the vector stays clean */
+    struct bcm2712_mip_route route;
+    assert_eq(0, bcm2712_mip_reserve(&g_plat, legacy_dummy_handler, 7u, &route));
+    assert_eq(160u, route.intid);
+    assert_eq(-EBUSY, ops->bind_handler(&pdev, &probe, pci_test_handler, &cookie, "t"));
+    assert_null(probe.handler);
+    assert_null(probe.ctx);
+    assert_true(gic_get_handler(160u, NULL) == legacy_dummy_handler);
+
+    /* Free the SPI and preset its enable bit: set_edge fails with -1 and the
+     * bind rolls back (disable, unregister, clear handler/ctx) */
+    assert_eq(0, bcm2712_mip_release(&route, true));
+    (void)gic_unregister_handler(160u);
+    g_gicd[(0x100u / 4u) + (160u / 32u)] |= (1u << (160u % 32u));
+    struct gic_spi_state st;
+    assert_eq(-1, ops->bind_handler(&pdev, &probe, pci_test_handler, &cookie, "t"));
+    assert_eq(0, gic_spi_get_state(&g_gic_dev, 160u, &st));
+    assert_false(st.enable);
+    assert_null(gic_get_handler(160u, NULL));
+    assert_null(probe.handler);
+    assert_null(probe.ctx);
+
+    /* Immediate rebind succeeds now that the SPI is disabled again */
+    assert_eq(0, ops->bind_handler(&pdev, &probe, pci_test_handler, &cookie, "t"));
+
+    /* Preset pending and clear the target bit: direct unbind ignores the
+     * target bit, clears enable/pending/GIC handler, and leaves the vector
+     * fields owned by the caller untouched */
+    g_gicd[(0x200u / 4u) + (160u / 32u)] |= (1u << (160u % 32u));
+    g_bsp_target = 0u;
+    assert_eq(0, ops->unbind_handler(&pdev, &probe));
+    assert_eq(0, gic_spi_get_state(&g_gic_dev, 160u, &st));
+    assert_false(st.enable);
+    assert_false(st.pending);
+    assert_null(gic_get_handler(160u, NULL));
+    assert_false(probe.registered);
+    assert_true(probe.handler == pci_test_handler);
+    assert_true(probe.ctx == &cookie);
+    g_bsp_target = 0x01u;
+
+    /* Fresh environment: alloc + bind through the real ops, mark the vector
+     * registered as the PCI core would, then free_vectors must fully clean
+     * up the GIC handler, vector fields, MIP slot, and inbound window */
+    reset_env();
+    init_mock_pdev(&pdev);
+    struct pci_msi_vector vec2;
+    memset(&vec2, 0, sizeof(vec2));
+    assert_eq(0, ops->alloc_vectors(&pdev, 1u, false, &vec2));
+    assert_eq(160u, vec2.arch_irq);
+    assert_eq(0, ops->bind_handler(&pdev, &vec2, pci_test_handler, &cookie, "t"));
+    vec2.registered = true;
+    ops->free_vectors(&pdev, &vec2, 1u);
+    assert_null(gic_get_handler(160u, NULL));
+    assert_false(vec2.registered);
+    assert_null(vec2.handler);
+    assert_null(vec2.ctx);
+    assert_eq(0u, g_mip_regs[0x20u / 4u]);
+    assert_eq(0u, g_rc_regs[0x40d4u / 4u]);
 }
 
 static void test_coexistence_with_legacy_rp1_irq_and_window_borrow(void)
@@ -545,6 +654,7 @@ static void test_rollback_on_mip_write_failure_and_enospc(void)
 TEST_LIST_BEGIN
     TEST_ENTRY(test_supported_and_domain_selection),
     TEST_ENTRY(test_msix_e2e_lifecycle_and_dispatch),
+    TEST_ENTRY(test_spi_bind_errors_and_unbind_ownership),
     TEST_ENTRY(test_coexistence_with_legacy_rp1_irq_and_window_borrow),
     TEST_ENTRY(test_multi_vector_msi_pow2_alignment_and_32bit_rejection),
     TEST_ENTRY(test_rollback_on_mip_write_failure_and_enospc),

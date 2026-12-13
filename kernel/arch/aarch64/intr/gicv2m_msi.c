@@ -1,5 +1,6 @@
 /* kernel/arch/aarch64/intr/gicv2m_msi.c — AArch64 QEMU virt GICv2m PCI MSI / MSI-X backend */
 #include <arch/aarch64/pci_msi.h>
+#include <arch/aarch64/gic_spi_msi.h>
 #include <bus/pci/pci.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/aarch64/gic.h>
@@ -19,11 +20,6 @@ static struct gic_dev *v2m_gic_dev(void)
     return s_test_gic_dev;
 }
 
-static inline void v2m_publish_handlers(void)
-{
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-}
-
 #define V2M_LOCK_IRQ(flags)   do { (void)(flags); } while (0)
 #define V2M_UNLOCK_IRQ(flags) do { (void)(flags); } while (0)
 #else
@@ -35,11 +31,6 @@ static spinlock_T s_v2m_lock = { .lock = 1UL };
 static struct gic_dev *v2m_gic_dev(void)
 {
     return gic_dev_current();
-}
-
-static inline void v2m_publish_handlers(void)
-{
-    arch_publish_handler_table();
 }
 
 #define V2M_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_v2m_lock); } while (0)
@@ -215,14 +206,6 @@ static void gicv2m_msi_free_vectors(const struct pci_device *pdev,
     V2M_UNLOCK_IRQ(flags);
 }
 
-static void gicv2m_msi_trampoline(uint32_t intid, uint64_t param, pt_regs_t *regs)
-{
-    struct pci_msi_vector *vec = (struct pci_msi_vector *)(uintptr_t)param;
-    if (vec && vec->handler) {
-        vec->handler(intid, vec->ctx, regs);
-    }
-}
-
 static int gicv2m_msi_bind_handler(const struct pci_device *pdev,
                                    struct pci_msi_vector *vec,
                                    pci_irq_handler_fn handler,
@@ -230,79 +213,17 @@ static int gicv2m_msi_bind_handler(const struct pci_device *pdev,
                                    const char *name)
 {
     (void)pdev;
-    if (!vec || !handler) {
-        return -EINVAL;
-    }
-    struct gic_dev *dev = v2m_gic_dev();
-    if (!dev || dev->is_v3) {
-        return -ENOTSUP;
-    }
-
-    uint32_t spi = vec->arch_irq;
-    if (spi < GIC_INTID_SPI_FIRST || spi >= GIC_HANDLER_MAX || spi >= dev->nr_intids) {
-        return -EINVAL;
-    }
-
-    /* Set handler/ctx before publishing so trampoline observes valid state immediately. */
-    vec->handler = handler;
-    vec->ctx = ctx;
-
-    int rc = gic_register_handler(spi, gicv2m_msi_trampoline,
-                                  (uint64_t)(uintptr_t)vec,
-                                  name ? name : "pci-msi");
-    if (rc != 0) {
-        vec->handler = NULL;
-        vec->ctx = NULL;
-        return (rc == -2) ? -EBUSY : -EINVAL;
-    }
-
-    v2m_publish_handlers();
-
-    rc = gic_spi_set_edge(dev, spi, true);
-    if (rc != 0) {
-        goto fail;
-    }
-
-    gic_clear_pending(dev, spi);
-
-    rc = gic_irq_config_cpu(dev, spi, true, 0xA0U, 0U);
-    if (rc != 0) {
-        goto fail;
-    }
-
-    return 0;
-
-fail:
-    (void)gic_spi_disable_sync(dev, spi);
-    (void)gic_unregister_handler(spi);
-    v2m_publish_handlers();
-    vec->handler = NULL;
-    vec->ctx = NULL;
-    return rc;
+    /* GICv2m SPIs always target CPU 0: target bit 0x01, same byte the old
+     * gic_irq_config_cpu(..., 0U) call produced. */
+    return gic_spi_msi_bind_handler(v2m_gic_dev(), vec, handler, ctx,
+                                    name ? name : "pci-msi", 0x01U);
 }
 
 static int gicv2m_msi_unbind_handler(const struct pci_device *pdev,
                                      struct pci_msi_vector *vec)
 {
     (void)pdev;
-    if (!vec) {
-        return -EINVAL;
-    }
-    struct gic_dev *dev = v2m_gic_dev();
-    if (!dev || dev->is_v3) {
-        return -ENOTSUP;
-    }
-
-    uint32_t spi = vec->arch_irq;
-    if (spi < GIC_INTID_SPI_FIRST || spi >= GIC_HANDLER_MAX || spi >= dev->nr_intids) {
-        return -EINVAL;
-    }
-
-    (void)gic_spi_disable_sync(dev, spi);
-    gic_clear_pending(dev, spi);
-    (void)gic_unregister_handler(spi);
-    v2m_publish_handlers();
-    return 0;
+    return gic_spi_msi_unbind_handler(v2m_gic_dev(), vec);
 }
 
 static int gicv2m_msi_map_table(const struct pci_device *pdev,

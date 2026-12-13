@@ -987,6 +987,12 @@ static void case_gicv2m_msi_bind_dispatch_unbind(void)
     assert_eq(0, ops->bind_handler(&dev, &vec, test_msi_cb, &st, "xhci-msi"));
     assert_not_null(gic_get_handler(80U, NULL));
 
+    /* GICv2m binds its SPI with target bit 0x01 at priority 0xA0 */
+    struct gic_spi_state spi_st;
+    assert_eq(0, gic_spi_get_state(&gdev, 80U, &spi_st));
+    assert_eq(0x01u, spi_st.target);
+    assert_eq(0xA0u, spi_st.priority);
+
     /* GICD_ISENABLER[80/32] bit (80%32) must be set */
     uint32_t isenabler = s_v2m_gicd_mock[(0x100U / 4U) + (80U / 32U)];
     assert_true((isenabler & (1U << (80U % 32U))) != 0);
@@ -1006,6 +1012,11 @@ static void case_gicv2m_msi_bind_dispatch_unbind(void)
     assert_null(gic_get_handler(80U, NULL));
     uint32_t icenabler = s_v2m_gicd_mock[(0x180U / 4U) + (80U / 32U)];
     assert_true((icenabler & (1U << (80U % 32U))) != 0);
+
+    /* Direct unbind removes the GIC handler but leaves the vector's
+     * handler/ctx ownership with the caller */
+    assert_true(vec.handler == test_msi_cb);
+    assert_true(vec.ctx == &st);
 
     /* MSI-X table mapping hook delegates to pre-mapped PCI MMIO window */
     void *tbl = NULL;
