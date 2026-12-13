@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——Q8B 实为 GICv3 不适用、余 RPi5 侧；非 BSP `psci` 为有意不支持的边界，不计待办） |
-| **P2** | 架构治理 / 扩展性 | 11 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；剩余 RPi5 真机 `cat /proc/devices` 取证（Dragon Q8B 已于 2026-12-12 完成）及后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（第一轮 `DUP-1..4` / `ABS-S1..4` 与第二轮 10 项均已闭环；当前待办 **6 项**：第二轮遗留 `DUP-9` + 第三轮基于 `9e6fd29` 新增 9 项中的 5 项——代码去重 `DUP-11`、抽象过浅 `ABS-S7..10`；第三轮 `DUP-10`、`DUP-12`、`ABS-D5` 与 `ABS-D6` 已于 2026-12-12 闭环） |
+| **P2** | 架构治理 / 扩展性 | 11 | [UDM 生产接线与驱动迁移](#udm-生产接线与驱动迁移arch-9-二期后续)（PCI/VirtIO-MMIO/Platform-xHCI/USB-HID/Inspect 已完成生产接线与宿主+x86 QEMU 验收；Dragon Q8B 与 RPi5 真机 `cat /proc/devices` 取证均已完成，余后续新驱动如 NVMe） · [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（第一轮 `DUP-1..4` / `ABS-S1..4` 与第二轮 10 项均已闭环；当前待办 **6 项**：第二轮遗留 `DUP-9` + 第三轮基于 `9e6fd29` 新增 9 项中的 5 项——代码去重 `DUP-11`、抽象过浅 `ABS-S7..10`；第三轮 `DUP-10`、`DUP-12`、`ABS-D5` 与 `ABS-D6` 已于 2026-12-12 闭环） |
 | **P3** | GUI | 8 | GUI-4/5/6 + 优化验证 4 + aarch64 GUI 栈 1（真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -37,8 +37,8 @@
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| [aarch64 网络栈后续](#aarch64-网络栈接入) | 首期 QEMU `virt`（1A / 1B / 任务 2 / 任务 3）已闭环。**剩余**：① aarch64 SSH 实际登录验证（Dropbear 已随两架构镜像装盘，aarch64 侧也已由 `config/inittab.aarch64` 的 `sshd:once` 自启）② **两块真机的网卡驱动均已落地**——RPi5 侧为架构中立 `kernel/driver/cadence_gem.c` + aarch64 板级 `kernel/arch/aarch64/driver/rp1_eth.c`（2026-12-09），Dragon Q8B 侧为 PCIe 网卡 `kernel/driver/tc956x_net.c` + 中立 XGMAC 核心 `kernel/driver/dwxgmac.c`（2026-12-11），剩余为**真机 IRQ / DMA 取证** | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
-| PCIe 总线二期 | **软件实现与宿主/双架构编译已落地（2026-12-12）**：① Type 1 桥父子拓扑 + 多级 INTx swizzle + 祖先 BME 传播 + 架构中立 GSI 注册 ② DTB `dma-ranges`（`.bss` scratch + 祖先平移）与跨架构 `pci_dma_translate()` / `pci_dma_to_phys()` ③ 架构中立 Modern `virtio-pci` 1.0+ 传输层与跨架构 `virtio-net-pci`（`0x1af4:0x1041`）驱动及 aarch64 Stage-3 BAR 预映射。**剩余**：QEMU 完整镜像 `root-port`/`virtio-net-pci` E2E 实跑与 RPi5 `dma-ranges` / Q8B 真机硬件取证。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
+| [aarch64 网络栈后续](#aarch64-网络栈接入) | 首期 QEMU `virt`（1A / 1B / 任务 2 / 任务 3）已闭环；**RPi5（Cadence GEM / `rp1-eth`，`irq_mode=msix`）与 Dragon Q8B（TC956x / XGMAC，`irq_mode=poll`）真机 IRQ / DMA 取证均已闭环**。**剩余**：QEMU 端口转发（`SSH=on`）下的 aarch64 SSH 自动化登录验收（实机 Dropbear SSH 已在 RPi5 与 Q8B 验证通过） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
+| PCIe 总线二期 | **软件实现、宿主/双架构编译与 QEMU `root-port`/`virtio-net-pci`（MSI-X + INTx 双模式 DHCP/TCP 数据面）E2E 实跑均已闭环（2026-12-13）**：① Type 1 桥父子拓扑 + 多级 INTx swizzle + 祖先 BME 传播 + 架构中立 GSI 注册 ② DTB `dma-ranges`（`.bss` scratch + 祖先平移）与跨架构 `pci_dma_translate()` / `pci_dma_to_phys()` ③ 架构中立 Modern `virtio-pci` 1.0+ 传输层与跨架构 `virtio-net-pci`（`0x1af4:0x1041`）驱动及 aarch64 Stage-3 BAR 预映射。**剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` **17 项**（含 `aarch64-systest`）+ `test-contract`。**2026-12-10 已闭环 `poll` SMP 竞态排查与 `MODE=systest` CI 门禁**：`wait_queue_disarm_wq()` 持 `wq->lock` 串行摘链、`poll_core_release()` 先清理订阅再摘链、`do_poll_core()` 在 `schedule()` 返回后显式开中断；`qemutests/aarch64_systest.py` 支持 `QEMU_SMP_MATRIX` 多核矩阵、`RunArchive`/`RunReport` 归档与 `poll`/`select_*` 显式门禁，`MODE=systest` 已进入 `aarch64-checks`（PR `1 2` 核）与 `full-matrix-aarch64`（nightly `1 2 4` 核）并由 `check_ci_schedule.py` 强制校验；两个作业的**整包超时预算**钉为 `SYSTEST_TIMEOUT=300`（每档位一个预算跑完整个 149 用例套件，实测单档位约 89 s、负载 runner 上约 147 s）。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
 
 ### aarch64 网络栈接入
@@ -48,7 +48,7 @@
 | 后续项 | 剩余范围与验收 |
 |--------|----------------|
 | aarch64 SSH 登录验证 | Dropbear 已随两架构镜像装盘（`config/rootfs.mk` 的 `/bin/dropbear`）并由 `config/inittab` 的 `sshd:once` 自启，`mk/components/dropbear.mk` 支持 aarch64；**2026-12-09 补齐 `config/inittab.aarch64` 的 `dropbear_dir` / `sshd:once`**（此前 aarch64 只装盘不拉起）；**剩余**为 QEMU 端口转发（`SSH=on`）下的实际登录验证 |
-| 真机联网 | **两块真机的网卡驱动均已落地**：RPi5 侧为架构中立 Cadence GEM 协议层 + aarch64 板级附着（2026-12-09，`rp1_irq` MSI-X 接入），Dragon Q8B 侧为 PCIe 网卡 TC956x/QPS615 + 中立 XGMAC 核心（2026-12-11）；**Q8B XGMAC 路径已于 2026-12-12 完成真机取证**（链路 100M FD、DHCP、8 MiB 往返 sha256 一致的 DMA 完整性、`irq_mode=poll` 设计内轮询；剩余为 50 ms 轮询节奏造成的收方向吞吐/时延限制与 MSI-X / ITS 升级）；**RPi5 GEM 路径仍待真机 IRQ / DMA 取证**。底账见 [`driver/driver.md`](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) 与 [`driver/driver.md`](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |
+| 真机联网 | **两块真机的网卡驱动与 IRQ / DMA 取证均已闭环**：RPi5 侧（Cadence GEM + `rp1_eth`）已于 2026-12-13 完成真机取证（`irq_mode=msix`、`irq_count=681->10115`、`irq_rx_frames=681->10072`、`timer_rx_frames=0`、8 MiB 往返 SHA256 一致、下行 `7.79 MiB/s`）；Dragon Q8B 侧（TC956x/QPS615 + XGMAC）已于 2026-12-12 完成真机取证（链路 100M FD、DHCP、8 MiB 往返 sha256 一致的 DMA 完整性、`irq_mode=poll` 设计内轮询；剩余为 50 ms 轮询节奏造成的收方向吞吐/时延限制与 MSI-X / ITS 升级）。底账见 [`driver/driver.md`](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) 与 [`driver/driver.md`](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |
 
 ### 真机阻断：树莓派 5 & Radxa Dragon Q8B
 
@@ -67,7 +67,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| **UDM 真机取证与后续驱动扩展** | ① **Dragon Q8B 已完成**（2026-12-12：TF 卡启动 `devices=8 bound=3 failed=0`、U 盘启动 `devices=10 bound=5 failed=0`，含 `q8b-xhci-0` + `xhci-hid-kbd` / `xhci-hid-mouse` 与 `usba` / `usba1` / `usba2`；匹配键 `os01,q8b-xhci` 在快照中体现为设备名 `q8b-xhci-0`）；**RPi5 侧仍未测**（本环境无 RPi5 真机；另 headless aarch64 QEMU 在 `[sched] idle-ready` 卡死属 `10e3c32b` 基线既有问题）；② 后续新硬件（NVMe、ACPI S3 等）按 [`driver/driver.md`](driver/driver.md#udm-生产接线2026-12-06) 接入 UDM——**首个按此路径接入的新驱动是 Dragon Q8B 的 TC956x PCIe 网卡（2026-12-11）** | UDM 生产接线 ✅ |
+| **UDM 真机取证与后续驱动扩展** | ① **Dragon Q8B 与 RPi5 均已完成**：Q8B（2026-12-12：TF 卡 `devices=8 bound=3 failed=0`、U 盘 `devices=10 bound=5 failed=0`）；**RPi5（2026-12-13：`buses=4 devices=4 bound=3 failed=0 unbound=1 quarantined=0`，含 `rp1-eth-0`、`rp1-xhci-0`、`rp1-xhci-1` 与 `pci:0000:01:00.0`，`root_diag` `disk=usba part=usba2 err=0`）**；② 后续新硬件（NVMe、ACPI S3 等）按 [`driver/driver.md`](driver/driver.md#udm-生产接线2026-12-06) 接入 UDM——**首个按此路径接入的新驱动是 Dragon Q8B 的 TC956x PCIe 网卡（2026-12-11）** | UDM 生产接线 ✅ |
 
 ## P2 子系统与跨架构治理（代码去重与抽象校准）
 
@@ -107,7 +107,7 @@ UDM-1..4 底座及首批生产驱动（PCI 枚举/BAR 探测、`root_diag` + `/p
 | 内存池与资源生命周期 | 4 MiB TLSF 池实体是**每进程静态 BSS 数组**；**资源生命周期管理完全缺失**（无字体/图片加载器、无 layer/surface 对象、无引用计数；LVGL 全部图片解码器关闭）；反复创建/销毁、低内存、池耗尽测试均未做 | — |
 | libc / 可选 LVGL 能力 | ① `lseek` 归位到 `libc/include/unistd.h`（声明仍在 `libc/include/sys/stat.h`）② pthread 后端（现仅非递归 mutex）③ FreeType/ThorVG/图片解码库逐项审计（源码已 vendor 但配置全关，且无审计文档） | — |
 | 构建与版本维护 | **「归档成员 == 当前对象清单」无断言目标**；`libk.a` 直接 `ar rcs` 不删包——删源码后旧成员残留（`libc.a` / `libm.a` 已修） | — |
-| aarch64 GUI 栈 | **显示基础已就绪**（2026-11-28，Bochs Display PCIe 驱动 + aarch64 默认 QEMU 显示；2026-12-10 追加 RPi5 真机后端——架构中立 VideoCore 属性 mailbox 帧缓冲核心 `kernel/driver/vc_mbox_fb.c` + BCM2712 mailbox 传输 + `rpi5_fb.c` 板级附着，内核可自行设置显示模式）。**仍缺**：① `gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only ② 真机显示模式需在 RPi5 实机上取证（mailbox 路径已具备，但 TF 卡 `config.txt` 仍可能影响固件初始模式与 DTB 侧配置） | 显示驱动 ✅ |
+| aarch64 GUI 栈 | **显示基础已就绪**（2026-11-28，Bochs Display PCIe 驱动 + aarch64 默认 QEMU 显示；2026-12-10 追加 RPi5 真机后端——架构中立 VideoCore 属性 mailbox 帧缓冲核心 `kernel/driver/vc_mbox_fb.c` + BCM2712 mailbox 传输 + `rpi5_fb.c` 板级附着；**2026-12-13 RPi5 实机 `setres -l` 已取证**，枚举 9 种模式，当前 `1920x1080 bpp=32 stride=7680`）。**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 
 顺序：**GUI-4** → **GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
 
