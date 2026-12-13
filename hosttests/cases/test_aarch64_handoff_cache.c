@@ -245,12 +245,72 @@ static void test_flush_external_ext_pages_and_bounds(void)
     assert_eq(192u, t.dc_count);
 }
 
+static void test_flush_exact_kernel_spans_skips_holes(void)
+{
+    struct cache_trace t;
+    memset(&t, 0, sizeof(t));
+    t.ctr_val = UINT64_C(4) << 16; /* 64-byte line */
+
+    const struct aarch64_cache_span spans[2] = {
+        { .base = UINT64_C(0x40080000), .size = UINT64_C(0x2000) },
+        { .base = UINT64_C(0x40120000), .size = UINT64_C(0x1000) },
+    };
+    const struct aarch64_handoff_cache_regions regions = {
+        .boot_block_base   = UINT64_C(0x40000000),
+        .boot_block_size   = UINT64_C(0x200000), /* ignored when kernel_span_count > 0 */
+        .kernel_spans      = spans,
+        .kernel_span_count = 2u,
+        .trampoline_base   = UINT64_C(0x37f40000),
+        .page_size         = UINT64_C(0x1000),
+        .ctx_phys          = UINT64_C(0x37f43000),
+    };
+
+    aarch64_flush_handoff_caches(&regions, &g_mock_ops, &t);
+    assert_false(t.overflow);
+    /* (8K + 4K + 4K + 4K) / 64 = 20K / 64 = 320 lines */
+    assert_eq(320u, t.dc_count);
+    assert_true(range_covered(&t, spans[0].base, spans[0].size, 64u));
+    assert_true(range_covered(&t, spans[1].base, spans[1].size, 64u));
+    assert_true(range_covered(&t, regions.trampoline_base, regions.page_size, 64u));
+    assert_true(range_covered(&t, regions.ctx_phys, regions.page_size, 64u));
+    /* Hole between spans [0x40082000, 0x40120000) must not be touched. */
+    for (uint32_t i = 0; i < t.dc_count; i++) {
+        assert_false(t.dc_addrs[i] >= UINT64_C(0x40082000) &&
+                     t.dc_addrs[i] < UINT64_C(0x40120000));
+    }
+}
+
+static void test_null_kernel_spans_and_zero_trampoline_safe(void)
+{
+    struct cache_trace t;
+    memset(&t, 0, sizeof(t));
+    t.ctr_val = UINT64_C(4) << 16;
+
+    const struct aarch64_handoff_cache_regions regions = {
+        .kernel_spans      = NULL,
+        .kernel_span_count = 3u,
+        .trampoline_base   = 0u,
+        .page_size         = UINT64_C(0x1000),
+        .ctx_phys          = UINT64_C(0x37f43000),
+    };
+
+    aarch64_flush_handoff_caches(&regions, &g_mock_ops, &t);
+    assert_false(t.overflow);
+    /* Only ctx_phys (4K / 64 = 64 lines) cleaned; PA 0 never touched. */
+    assert_eq(64u, t.dc_count);
+    for (uint32_t i = 0; i < t.dc_count; i++)
+        assert_true(t.dc_addrs[i] >= UINT64_C(0x37f43000));
+    assert_eq(68u, t.total_ops);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_ctr_dminline_decode),
     TEST_ENTRY(test_unaligned_range_rounding),
     TEST_ENTRY(test_flush_all_handoff_regions_and_barriers),
     TEST_ENTRY(test_skip_absent_optional_regions),
     TEST_ENTRY(test_flush_external_ext_pages_and_bounds),
+    TEST_ENTRY(test_flush_exact_kernel_spans_skips_holes),
+    TEST_ENTRY(test_null_kernel_spans_and_zero_trampoline_safe),
 TEST_LIST_END
 
 int main(void)

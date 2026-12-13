@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 /* boot/uefi consumes the shared handoff layout via -I$(ROOT)/shared/include.
- * The layout constants (AARCH64_KERNEL_ENTRY, AARCH64_HANDOFF_*,
- * AARCH64_TRAMPOLINE_BASE, AARCH64_PAGE_OFFSET) are bare build-time
+ * The layout constants (AARCH64_KERNEL_ENTRY, AARCH64_BOOT_BLOCK_*,
+ * AARCH64_L2_BLOCK_SIZE, AARCH64_PAGE_OFFSET) are bare build-time
  * constants: the profile forwards -DAARCH64_BOOT_BLOCK_BASE to this
  * compile, and boot_layout.h derives everything else — one build loads
  * exactly the kernel that was linked for the same value. */
@@ -14,12 +14,13 @@
 
 #define AARCH64_PAGE_SIZE          UINT64_C(0x1000)
 
-/* The trampoline page must sit one page below the boot block's end.
- * A drift between the shared header's literal and this derived invariant
- * is a layout bug that bricks the BSP jump — lock them at compile time. */
-_Static_assert(AARCH64_TRAMPOLINE_BASE ==
-               (AARCH64_BOOT_BLOCK_END - AARCH64_PAGE_SIZE),
-               "AARCH64_TRAMPOLINE_BASE drifted from boot block end - page size");
+/* Lock boot-block geometry invariants at compile time. */
+_Static_assert(AARCH64_BOOT_BLOCK_SIZE > 0 &&
+               (AARCH64_BOOT_BLOCK_SIZE % AARCH64_L2_BLOCK_SIZE) == 0,
+               "AARCH64_BOOT_BLOCK_SIZE must be a positive multiple of 2 MiB");
+_Static_assert(AARCH64_KERNEL_ENTRY >= AARCH64_BOOT_BLOCK_BASE &&
+               AARCH64_KERNEL_ENTRY < AARCH64_BOOT_BLOCK_END,
+               "AARCH64_KERNEL_ENTRY must lie within the boot block");
 
 #define AARCH64_EI_MAG0            0
 #define AARCH64_EI_MAG1            1

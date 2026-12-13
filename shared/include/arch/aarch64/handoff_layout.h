@@ -6,7 +6,8 @@
  * memory map buffer below AARCH64_BOOT_MAP_END (disjoint from the boot
  * block) and passes their physical addresses via x0 (`boot_context *`),
  * `ctx->firmware.dtb`, and `ctx->memory.entries`. The trampoline page
- * sits just below the end of the boot block and carries the
+ * is dynamically allocated by the UEFI loader as EfiLoaderCode below
+ * AARCH64_BOOT_MAP_END (disjoint from the boot block) and carries the
  * `aarch64_handoff_stub` the BSP jumps through to drop to EL1.
  *
  * The handoff window constants are owned by boot_layout.h as bare

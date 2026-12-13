@@ -1067,7 +1067,7 @@ $(BUILD_DIR)/lwip/%.o: $(LWIP_SRC_DIR)/%.c $(FLAGS_STAMP)
 # ── Special objects ────────────────────────────────────────
 ifeq ($(ARCH):$(AARCH64_EL0_TEST),aarch64:1)
 # Compile EL0 selftest TUs with -Os so the m4-1 image stays comfortably
-# below the 32 KiB .data.init_task alignment boundary and UEFI trampoline.
+# below the 32 KiB .data.init_task alignment boundary.
 $(BUILD_DIR)/selftest/%.o: selftest/%.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) -Os -MD -MP -c $< -o $@

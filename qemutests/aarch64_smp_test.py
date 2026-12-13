@@ -805,8 +805,8 @@ def check_linker_guard(tmp, clang, linker_script):
                              str(linker_script),
                              str(obj), "-o", str(tmp / "oversized.elf")],
                             text=True, capture_output=True)
-    assert result.returncode != 0, "linker accepted a kernel overlapping the UEFI trampoline"
-    assert "kernel overlaps UEFI trampoline" in result.stderr, result.stderr
+    assert result.returncode != 0, "linker accepted a kernel exceeding the AArch64 boot block"
+    assert "kernel exceeds AArch64 boot block" in result.stderr, result.stderr
 
 
 def snapshot_tree(root):

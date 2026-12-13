@@ -3,15 +3,16 @@
  * Kernel: validated ELF loaded at fixed PT_LOAD physical addresses
  *   inside the configured boot block (entry = AARCH64_KERNEL_ENTRY,
  *   see loader.h / boot_layout.h).
- * Handoff: boot_context, firmware FDT copy, and raw UEFI memory map
- *   are dynamically allocated below AARCH64_BOOT_MAP_END (disjoint
- *   from the boot block) and passed by physical pointer; the 1-page
- *   trampoline sits at AARCH64_TRAMPOLINE_BASE.
+ * Handoff: boot_context, firmware FDT copy, raw UEFI memory map, and
+ *   the 1-page EfiLoaderCode trampoline are dynamically allocated below
+ *   AARCH64_BOOT_MAP_END (disjoint from the boot block) and passed by
+ *   physical pointer.
  * Memory map: raw UEFI descriptors (BOOT_MEMORY_FORMAT_UEFI_RAW).
  */
 #include <uefi.h>
 #include "../arch.h"
 #include "loader.h"
+#include "cache_handoff.h"
 #include "rp1_pci.h"
 #include "ext_alloc.h"
 #include <arch/aarch64/boot_ext.h>
@@ -50,6 +51,7 @@ struct aarch64_fixed_allocation {
 };
 
 static struct aarch64_fixed_allocation *kernel_allocations;
+static struct aarch64_cache_span *kernel_cache_spans;
 static uint16_t kernel_allocation_count;
 static efi_physical_address_t aarch64_ctx_phys;
 static efi_physical_address_t aarch64_fdt_phys;
@@ -58,7 +60,7 @@ static efi_physical_address_t aarch64_acpi_phys;
 static uintn_t aarch64_acpi_pages;
 static efi_physical_address_t aarch64_mmap_phys;
 static uintn_t aarch64_mmap_pages;
-static int aarch64_trampoline_reserved;  /* AARCH64_TRAMPOLINE_BASE, 1 page */
+static efi_physical_address_t aarch64_trampoline_phys;
 static struct aarch64_ext_alloc_state aarch64_ext_state;
 
 static efi_serial_io_protocol_t *serial_io_protocol(void)
@@ -209,20 +211,26 @@ static void release_kernel_allocations(void)
         free(kernel_allocations);
         kernel_allocations = NULL;
     }
+    if (kernel_cache_spans) {
+        free(kernel_cache_spans);
+        kernel_cache_spans = NULL;
+    }
 }
 
 static EFI_STATUS prepare_trampoline(void)
 {
     uint64_t stub_size =
         (uint64_t)(aarch64_handoff_stub_end - aarch64_handoff_stub_start);
-    void *destination = (void *)(uintptr_t)AARCH64_TRAMPOLINE_BASE;
+    void *destination;
 
-    if (!aarch64_handoff_el_supported(read_current_el()) ||
+    if (aarch64_trampoline_phys == 0 ||
+        !aarch64_handoff_el_supported(read_current_el()) ||
         stub_size == 0 || stub_size > AARCH64_PAGE_SIZE) {
         uefi_puts("UEFI-A64: trampoline unreachable\r\n");
         return EFI_UNSUPPORTED;
     }
 
+    destination = (void *)(uintptr_t)aarch64_trampoline_phys;
     memcpy(destination, aarch64_handoff_stub_start, (size_t)stub_size);
     if (memcmp(destination, aarch64_handoff_stub_start,
                (size_t)stub_size) != 0) {
@@ -382,8 +390,9 @@ const char_t *arch_kernel_path(void)
     return L"\\kernel.elf";
 }
 
-static EFI_STATUS alloc_handoff_pages(uintn_t pages,
-                                      efi_physical_address_t *addr_out)
+static EFI_STATUS alloc_handoff_pages_typed(uintn_t pages,
+                                            efi_memory_type_t mem_type,
+                                            efi_physical_address_t *addr_out)
 {
     uint64_t bytes;
     efi_physical_address_t addr;
@@ -399,11 +408,11 @@ static EFI_STATUS alloc_handoff_pages(uintn_t pages,
 
     /* Kernel M0 boot page tables only map [0, AARCH64_BOOT_MAP_END),
      * and the boot block [AARCH64_BOOT_BLOCK_BASE, AARCH64_BOOT_BLOCK_END)
-     * is reserved for kernel ELF segments + trampoline. Allocate from
-     * the highest free pages below AARCH64_BOOT_MAP_END, retrying below
+     * is reserved for kernel ELF segments. Allocate from the highest free
+     * pages below AARCH64_BOOT_MAP_END, retrying below
      * AARCH64_BOOT_BLOCK_BASE if the first attempt lands inside B. */
     addr = (efi_physical_address_t)(AARCH64_BOOT_MAP_END - 1);
-    status = BS->AllocatePages(AllocateMaxAddress, EfiLoaderData, pages, &addr);
+    status = BS->AllocatePages(AllocateMaxAddress, mem_type, pages, &addr);
     if (!EFI_ERROR(status)) {
         if (addr != 0 &&
             (addr + bytes <= AARCH64_BOOT_BLOCK_BASE ||
@@ -414,7 +423,7 @@ static EFI_STATUS alloc_handoff_pages(uintn_t pages,
         (void)BS->FreePages(addr, pages);
         if (AARCH64_BOOT_BLOCK_BASE >= bytes + AARCH64_PAGE_SIZE) {
             addr = (efi_physical_address_t)(AARCH64_BOOT_BLOCK_BASE - 1);
-            status = BS->AllocatePages(AllocateMaxAddress, EfiLoaderData,
+            status = BS->AllocatePages(AllocateMaxAddress, mem_type,
                                        pages, &addr);
             if (!EFI_ERROR(status)) {
                 if (addr != 0 && addr + bytes <= AARCH64_BOOT_BLOCK_BASE) {
@@ -429,6 +438,12 @@ static EFI_STATUS alloc_handoff_pages(uintn_t pages,
     return status;
 }
 
+static EFI_STATUS alloc_handoff_pages(uintn_t pages,
+                                      efi_physical_address_t *addr_out)
+{
+    return alloc_handoff_pages_typed(pages, EfiLoaderData, addr_out);
+}
+
 efi_status_t arch_init_handoff(struct boot_context **ctx_out)
 {
     efi_physical_address_t addr;
@@ -440,15 +455,10 @@ efi_status_t arch_init_handoff(struct boot_context **ctx_out)
         return status;
     aarch64_ctx_phys = addr;
 
-    addr = (efi_physical_address_t)AARCH64_TRAMPOLINE_BASE;
-    status = BS->AllocatePages(AllocateAddress, EfiLoaderCode, 1, &addr);
-    if (EFI_ERROR(status) || addr != AARCH64_TRAMPOLINE_BASE) {
-        if (!EFI_ERROR(status))
-            (void)BS->FreePages(addr, 1);
-        status = EFI_ERROR(status) ? status : EFI_OUT_OF_RESOURCES;
+    status = alloc_handoff_pages_typed(1, EfiLoaderCode,
+                                       &aarch64_trampoline_phys);
+    if (EFI_ERROR(status))
         goto fail;
-    }
-    aarch64_trampoline_reserved = 1;
 
     memset((void *)(uintptr_t)aarch64_ctx_phys, 0, (size_t)AARCH64_PAGE_SIZE);
     ctx = (struct boot_context *)(uintptr_t)aarch64_ctx_phys;
@@ -501,6 +511,13 @@ efi_status_t arch_load_kernel(const void *image, uint64_t image_size,
     kernel_allocations =
         malloc((size_t)ehdr->e_phnum * sizeof(*kernel_allocations));
     if (!kernel_allocations) {
+        uefi_puts("UEFI-A64: load allocation failed\r\n");
+        return EFI_OUT_OF_RESOURCES;
+    }
+    kernel_cache_spans =
+        malloc((size_t)ehdr->e_phnum * sizeof(*kernel_cache_spans));
+    if (!kernel_cache_spans) {
+        release_kernel_allocations();
         uefi_puts("UEFI-A64: load allocation failed\r\n");
         return EFI_OUT_OF_RESOURCES;
     }
@@ -605,6 +622,9 @@ efi_status_t arch_load_kernel(const void *image, uint64_t image_size,
         kernel_allocations[kernel_allocation_count].address = allocation;
         kernel_allocations[kernel_allocation_count].pages =
             (uintn_t)component_pages;
+        kernel_cache_spans[kernel_allocation_count].base = (uint64_t)allocation;
+        kernel_cache_spans[kernel_allocation_count].size =
+            (uint64_t)component_pages * (uint64_t)AARCH64_PAGE_SIZE;
         kernel_allocation_count++;
     }
 
@@ -1534,7 +1554,8 @@ efi_status_t arch_build_memory(struct boot_context *ctx,
     ctx->flags |= BOOT_CONTEXT_HAS_MEMORY_MAP;
 
     if (!aarch64_early_mmio_map_safe(ctx) ||
-        range_overlaps_mmio((uint64_t)AARCH64_TRAMPOLINE_BASE,
+        aarch64_trampoline_phys == 0 ||
+        range_overlaps_mmio((uint64_t)aarch64_trampoline_phys,
                             (uint64_t)AARCH64_PAGE_SIZE, ctx) ||
         range_overlaps_mmio((uint64_t)aarch64_ctx_phys,
                             (uint64_t)AARCH64_PAGE_SIZE, ctx) ||
@@ -1575,9 +1596,9 @@ efi_status_t arch_build_memory(struct boot_context *ctx,
 void arch_release(void)
 {
     release_kernel_allocations();
-    if (aarch64_trampoline_reserved) {
-        (void)BS->FreePages((efi_physical_address_t)AARCH64_TRAMPOLINE_BASE, 1);
-        aarch64_trampoline_reserved = 0;
+    if (aarch64_trampoline_phys != 0) {
+        (void)BS->FreePages(aarch64_trampoline_phys, 1);
+        aarch64_trampoline_phys = 0;
     }
     if (aarch64_mmap_phys) {
         (void)BS->FreePages(aarch64_mmap_phys, aarch64_mmap_pages);
@@ -1617,7 +1638,6 @@ void arch_puts(const char *s)
  * hang) or reads a stale boot_context. QEMU does not model caches, so this
  * only shows up on hardware. Per-VA `dc civac` over the exact regions
  * avoids depending on cache geometry from CCSIDR. */
-#include "cache_handoff.h"
 
 static uint64_t hw_read_ctr(void *ctx)
 {
@@ -1654,10 +1674,11 @@ static void hw_isb(void *ctx)
 static void flush_handoff_caches(void)
 {
     const struct aarch64_handoff_cache_regions regions = {
-        .boot_block_base = (uint64_t)AARCH64_BOOT_BLOCK_BASE,
-        .boot_block_size = (uint64_t)(AARCH64_BOOT_BLOCK_END -
-                                      AARCH64_BOOT_BLOCK_BASE),
-        .trampoline_base = (uint64_t)AARCH64_TRAMPOLINE_BASE,
+        .boot_block_base = 0u,
+        .boot_block_size = 0u,
+        .kernel_spans = kernel_cache_spans,
+        .kernel_span_count = (uint32_t)kernel_allocation_count,
+        .trampoline_base = (uint64_t)aarch64_trampoline_phys,
         .page_size = (uint64_t)AARCH64_PAGE_SIZE,
         .ctx_phys = (uint64_t)aarch64_ctx_phys,
         .fdt_phys = (uint64_t)(aarch64_fdt_phys ? aarch64_fdt_phys : aarch64_acpi_phys),
@@ -1682,5 +1703,5 @@ __attribute__((noreturn)) void arch_enter_kernel(uint64_t entry,
                                                  uint64_t context_phys)
 {
     flush_handoff_caches();
-    aarch64_enter_kernel(entry, context_phys, AARCH64_TRAMPOLINE_BASE);
+    aarch64_enter_kernel(entry, context_phys, (uint64_t)aarch64_trampoline_phys);
 }

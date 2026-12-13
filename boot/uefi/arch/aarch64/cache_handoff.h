@@ -4,9 +4,16 @@
 #include <stdint.h>
 #include <core/boot_ext.h>
 
+struct aarch64_cache_span {
+    uint64_t base;
+    uint64_t size;
+};
+
 struct aarch64_handoff_cache_regions {
     uint64_t boot_block_base;
     uint64_t boot_block_size;
+    const struct aarch64_cache_span *kernel_spans;
+    uint32_t kernel_span_count;
     uint64_t trampoline_base;
     uint64_t page_size;
     uint64_t ctx_phys;
@@ -55,10 +62,22 @@ static inline void aarch64_flush_handoff_caches(
         return;
     uint32_t line = aarch64_ctr_dminline_bytes(ops->read_ctr(ctx));
 
-    aarch64_clean_invalidate_dcache_range(r->boot_block_base,
-                                          r->boot_block_size, line, ops, ctx);
-    aarch64_clean_invalidate_dcache_range(r->trampoline_base,
-                                          r->page_size, line, ops, ctx);
+    if (r->kernel_span_count > 0u) {
+        if (r->kernel_spans != NULL) {
+            for (uint32_t i = 0u; i < r->kernel_span_count; i++) {
+                if (r->kernel_spans[i].size != 0u)
+                    aarch64_clean_invalidate_dcache_range(
+                        r->kernel_spans[i].base, r->kernel_spans[i].size,
+                        line, ops, ctx);
+            }
+        }
+    } else if (r->boot_block_size != 0u) {
+        aarch64_clean_invalidate_dcache_range(r->boot_block_base,
+                                              r->boot_block_size, line, ops, ctx);
+    }
+    if (r->trampoline_base != 0u && r->page_size != 0u)
+        aarch64_clean_invalidate_dcache_range(r->trampoline_base,
+                                              r->page_size, line, ops, ctx);
     if (r->ctx_phys != 0u)
         aarch64_clean_invalidate_dcache_range(r->ctx_phys,
                                               r->page_size, line, ops, ctx);
