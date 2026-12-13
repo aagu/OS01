@@ -843,24 +843,28 @@ class M1EvidenceTests(unittest.TestCase):
             "M1 FATAL reason=arena-exhaust\n", "table-exhaust", 1, True))
 
     def test_arena_exhaust_evidence_matches_kernel(self):
-        # Verbatim output captured from a CI run (run 38870209038, 2026-10-16
-        # full-matrix job, AArch64 M1 RAM-exhaustion MODEs /
+        # Verbatim output captured from a CI run (run 49005681025, 2026-12-12
+        # full-matrix aarch64 job, AArch64 M1 RAM-exhaustion MODEs /
         # arena-exhaust variant).  If the kernel FATAL text drifts, this
         # fails locally instead of in the schedule job.  Update
         # allowed_diagnostics in qemutests/aarch64_m1_evidence.py AND
-        # this fixture together.
+        # this fixture together.  The kernel prints its addresses with a
+        # plain "%lx" (no "0x" prefix) — the fixture keeps that shape.
         kernel_text = (
-            "UEFI firmware (version  built at 04:08:44 on Oct 16 2026)\n"
-            "BdsDxe: loading Boot0002 \"UEFI Non-Block Boot Device\" "
+            "UEFI firmware (version  built at 14:28:13 on Dec 12 2026)\n"
+            "BdsDxe: loading Boot0002 \"UEFI Misc Device\" "
             "from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)\n"
-            "BdsDxe: starting Boot0002 \"UEFI Non-Block Boot Device\" "
+            "BdsDxe: starting Boot0002 \"UEFI Misc Device\" "
             "from VenHw(837DCA9E-E874-4D82-B29A-23FE0E23D1E2,003E000A00000000)\n"
-            "UEFI-A64: RAM ranges=3 pages2m=236 bytes=494927872\n"
+            "UEFI-A64: layout entry=40080000 context=45d6d000 size=216\n"
+            "[cpu] MIDR_EL1 = 410fd034 (arch=f)\n"
+            "[boot] early device window base=8000000 end=9200000\n"
+            "UEFI-A64: RAM ranges=3 pages2m=235 bytes=492830720\n"
             "M1 FATAL reason=arena-exhaust\n"
             "[smp] FATAL: aarch64 M1 arena preflight failed\n"
             "[smp] FATAL: arena need=20 MiB (metadata + slab_meta + 8 * 2 MiB + "
             "table pool, 2 MiB-aligned)\n"
-            "[smp] FATAL: no RAM in [0x40200000, 0x80000000) window\n"
+            "[smp] FATAL: no RAM in [40200000, 80000000) window\n"
             "[smp] FATAL: aarch64 M1 arena preflight failed\n"
         )
         self.assertTrue(
