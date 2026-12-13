@@ -8768,6 +8768,102 @@
       }
     },
     {
+      "id": "net.socket.unix_pair",
+      "owner": "systest",
+      "component": "net",
+      "behavior": "socket",
+      "trigger": "systest executes case unix_socketpair",
+      "assertions": [
+        "systest unix_socketpair reports PASS"
+      ],
+      "failure_modes": [
+        "systest unix_socketpair fails or times out"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_net.c",
+        "selector": "unix_socketpair",
+        "evidence": "SYSTEST_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for the anonymous AF_UNIX stream pair"
+      }
+    },
+    {
+      "id": "net.socket.unix_pair_errors",
+      "owner": "systest",
+      "component": "net",
+      "behavior": "socket",
+      "trigger": "systest executes case unix_socketpair_errors",
+      "assertions": [
+        "systest unix_socketpair_errors reports PASS"
+      ],
+      "failure_modes": [
+        "systest unix_socketpair_errors fails or times out"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_net.c",
+        "selector": "unix_socketpair_errors",
+        "evidence": "SYSTEST_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for socketpair argument and resource errors"
+      }
+    },
+    {
+      "id": "net.socket.unix_pair_shutdown",
+      "owner": "systest",
+      "component": "net",
+      "behavior": "socket",
+      "trigger": "systest executes case unix_socketpair_shutdown",
+      "assertions": [
+        "systest unix_socketpair_shutdown reports PASS"
+      ],
+      "failure_modes": [
+        "systest unix_socketpair_shutdown fails or times out"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_net.c",
+        "selector": "unix_socketpair_shutdown",
+        "evidence": "SYSTEST_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for blocking, half-close and poll semantics"
+      }
+    },
+    {
+      "id": "net.socket.unix_pair_whitebox",
+      "owner": "host",
+      "component": "net",
+      "behavior": "socket",
+      "trigger": "host runner invokes test_unix_socket.elf",
+      "assertions": [
+        "test_unix_socket passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_unix_socket"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_unix_socket.c",
+        "selector": "test_unix_socket",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Deterministic interleavings (SHUT_RD mid-read, faulted copy, poll owner lifetime) that the guest suite cannot pin"
+      }
+    },
+    {
       "id": "memory.brk.read_fresh_page",
       "owner": "systest",
       "component": "memory",

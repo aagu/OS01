@@ -118,6 +118,7 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)       { (void)ctx; return -EBADF; }
 int64_t sys_mm_dispatch(syscall_ctx_t *ctx)       { (void)ctx; return -EBADF; }
 int64_t sys_misc_dispatch(syscall_ctx_t *ctx)     { (void)ctx; return -EBADF; }
 int64_t sys_net_dispatch(syscall_ctx_t *ctx)      { (void)ctx; return -EBADF; }
+int64_t sys_socket_dispatch(syscall_ctx_t *ctx)   { (void)ctx; return -EBADF; }
 int64_t sys_proc_dispatch(syscall_ctx_t *ctx)     { (void)ctx; return -EBADF; }
 int64_t sys_resource_dispatch(syscall_ctx_t *ctx) { (void)ctx; return -EBADF; }
 

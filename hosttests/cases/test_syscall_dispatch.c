@@ -21,7 +21,12 @@ int64_t sys_misc_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
  * here, so its stand-in reports a dedicated sentinel: a row wired to the
  * wrong family can no longer hide behind the shared -EBADF value. */
 #define NET_DISPATCH_MARK (-1012)
+/* socketpair plus the four local-capable entries are routed by
+ * sys_socket_dispatch (which then picks local vs IPv4); the remaining
+ * transport rows still reach sys_net_dispatch directly. */
+#define SOCKET_DISPATCH_MARK (-1013)
 int64_t sys_net_dispatch(syscall_ctx_t *ctx) { received = ctx; return NET_DISPATCH_MARK; }
+int64_t sys_socket_dispatch(syscall_ctx_t *ctx) { received = ctx; return SOCKET_DISPATCH_MARK; }
 int64_t sys_proc_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
 int64_t sys_resource_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBADF; }
 
@@ -129,19 +134,20 @@ static int64_t expected_return(uint64_t nr)
     case SYS_getpid:        return NATIVE_GETPID_MARK;
     case SYS_getppid:       return NATIVE_GETPPID_MARK;
     case SYS_clock_gettime: return NATIVE_CLOCK_GETTIME_MARK;
-    case SYS_socket:        return NET_DISPATCH_MARK;
+    case SYS_socket:        return SOCKET_DISPATCH_MARK;
+    case SYS_socketpair:    return SOCKET_DISPATCH_MARK;
     case SYS_bind:          return NET_DISPATCH_MARK;
     case SYS_connect:       return NET_DISPATCH_MARK;
     case SYS_listen:        return NET_DISPATCH_MARK;
     case SYS_accept:        return NET_DISPATCH_MARK;
-    case SYS_sendto:        return NET_DISPATCH_MARK;
-    case SYS_recvfrom:      return NET_DISPATCH_MARK;
+    case SYS_sendto:        return SOCKET_DISPATCH_MARK;
+    case SYS_recvfrom:      return SOCKET_DISPATCH_MARK;
     case SYS_setsockopt:    return NET_DISPATCH_MARK;
     case SYS_getsockopt:    return NET_DISPATCH_MARK;
     case SYS_getsockname:   return NET_DISPATCH_MARK;
     case SYS_getpeername:   return NET_DISPATCH_MARK;
     case SYS_getifaddr:     return NET_DISPATCH_MARK;
-    case SYS_shutdown:      return NET_DISPATCH_MARK;
+    case SYS_shutdown:      return SOCKET_DISPATCH_MARK;
     default:                return -EBADF;
     }
 }
@@ -158,6 +164,7 @@ struct net_syscall_row {
 
 static const struct net_syscall_row net_rows[] = {
     { 52, SYS_socket,      "socket" },
+    { 89, SYS_socketpair,  "socketpair" },
     { 53, SYS_bind,        "bind" },
     { 54, SYS_connect,     "connect" },
     { 55, SYS_listen,      "listen" },
@@ -199,8 +206,8 @@ static int check_net_rows(void)
         ctx.arch_frame = &ctx;
         received = NULL;
         int64_t ret = syscall_dispatch(&ctx);
-        if (ret != NET_DISPATCH_MARK || received != &ctx) {
-            fprintf(stderr, "net syscall %llu did not reach sys_net_dispatch\n",
+        if (ret != expected_return(row->nr) || received != &ctx) {
+            fprintf(stderr, "socket syscall %llu did not reach its family\n",
                     (unsigned long long)row->nr);
             return 1;
         }
@@ -356,7 +363,7 @@ int main(void)
         SYS_brk, SYS_mmap, SYS_mprotect, SYS_munmap, SYS_futex,
         SYS_time, SYS_gettimeofday, SYS_clock_gettime, SYS_nanosleep, SYS_times,
         SYS_putchar, SYS_getrandom, SYS_sync, SYS_reboot, SYS_uname,
-        SYS_socket, SYS_connect, SYS_sendto, SYS_recvfrom, SYS_bind,
+        SYS_socket, SYS_socketpair, SYS_connect, SYS_sendto, SYS_recvfrom, SYS_bind,
         SYS_listen, SYS_accept, SYS_setsockopt, SYS_getsockname,
         SYS_getpeername, SYS_getifaddr, SYS_getsockopt, SYS_shutdown,
         SYS_exit, SYS_getpid, SYS_exec, SYS_fork, SYS_waitpid, SYS_getppid,

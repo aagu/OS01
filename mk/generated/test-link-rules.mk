@@ -468,6 +468,12 @@ $(TEST_BLD)/test_uefi_boot_config.o: $(TEST_CASES)/test_uefi_boot_config.c
 $(TEST_BLD)/test_uefi_boot_config.elf: $(TEST_BLD)/test_uefi_boot_config.o $(LINK_GROUP_uefi-boot-config)
 	$(HOST_CC) $(LINK_LDFLAGS_uefi-boot-config) -o $@ $^
 
+$(TEST_BLD)/test_unix_socket.o: $(TEST_CASES)/test_unix_socket.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_unix-socket)),$(LINK_CFLAGS_unix-socket),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_unix_socket.elf: $(TEST_BLD)/test_unix_socket.o $(LINK_GROUP_unix-socket)
+	$(HOST_CC) $(LINK_LDFLAGS_unix-socket) -o $@ $^
+
 $(TEST_BLD)/test_usb_hid_report.o: $(TEST_CASES)/test_usb_hid_report.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-hid-report)),$(LINK_CFLAGS_usb-hid-report),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

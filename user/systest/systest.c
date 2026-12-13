@@ -381,6 +381,9 @@ static const test_case_t tests[] = {
     {"poll",              "poll syscall",      test_poll,                    1, 0},
     {"putchar",           "putchar syscall",   test_putchar,                 1, 1},
     {"socket_domain",     "socket domain validation", test_socket_domain,       1, 0},
+    {"unix_socketpair",   "unix stream socketpair", test_unix_socketpair,       1, 0},
+    {"unix_socketpair_errors", "unix socketpair errors", test_unix_socketpair_errors, 1, 0},
+    {"unix_socketpair_shutdown", "unix socketpair shutdown", test_unix_socketpair_shutdown, 1, 0},
     {"sendto_user_boundaries", "sendto user boundaries", test_sendto_user_boundaries, 0, 0},
     {"write",             "write syscall",     test_write,                   1, 1},
     {"brk",               "brk heap",          test_brk,                     1, 0},
@@ -567,6 +570,7 @@ static int print_case_list(void)
 int main(int argc, char **argv, char **envp)
 {
     startup_probe(argc, argv);
+    unix_socketpair_exec_probe(argc, argv);
     aslr_probe(argc, argv);
     aslr_pie_probe(argc, argv);
     itimer_exec_probe(argc, argv);

@@ -47,8 +47,10 @@ int getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
 }
 
 int socketpair(int domain, int type, int protocol, int sv[2]) {
-    (void)domain; (void)type; (void)protocol; (void)sv;
-    errno = ENOSYS; return -1;
+    int64_t ret = syscall4(SYS_socketpair, (uint64_t)domain, (uint64_t)type,
+                           (uint64_t)protocol, (uint64_t)sv);
+    if (ret < 0) { errno = (int)(-ret); return -1; }
+    return (int)ret;
 }
 
 int getnameinfo(const struct sockaddr *sa, socklen_t salen,

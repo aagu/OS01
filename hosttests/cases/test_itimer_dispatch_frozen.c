@@ -34,7 +34,7 @@ int main(void)
 
     const uint64_t hidden[] = {
         SYS_alarm, SYS_setitimer, SYS_getitimer,
-        SYS_time, SYS_nanosleep, SYS_socket,
+        SYS_time, SYS_nanosleep, SYS_socket, SYS_socketpair,
     };
     for (unsigned i = 0; i < sizeof(hidden) / sizeof(hidden[0]); i++) {
         if (syscall_has_handler(hidden[i])) {
@@ -68,6 +68,20 @@ int main(void)
         if (syscall_dispatch(&ctx) != -EINVAL) {
             fprintf(stderr, "FAIL: frozen socket syscall %llu must return -EINVAL\n",
                     (unsigned long long)nr);
+            return 1;
+        }
+    }
+
+    /* socketpair (89) is a product-userspace number: the frozen
+     * selftest table must hide it too. */
+    if (syscall_has_handler(SYS_socketpair) || syscall_name(SYS_socketpair)) {
+        fprintf(stderr, "FAIL: frozen subset exposed SYS_socketpair\n");
+        return 1;
+    }
+    {
+        syscall_ctx_t ctx = { .nr = SYS_socketpair };
+        if (syscall_dispatch(&ctx) != -EINVAL) {
+            fprintf(stderr, "FAIL: frozen SYS_socketpair must return -EINVAL\n");
             return 1;
         }
     }

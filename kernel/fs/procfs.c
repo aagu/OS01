@@ -67,6 +67,7 @@ static int gen_fd_target(file_t *f, char *buf, int bufsz)
         return snprintf(buf, bufsz, "/dev/pts%d\n", idx);
     }
     case FD_SOCKET:
+    case FD_UNIX_SOCKET:
         return snprintf(buf, bufsz, "socket:[?]\n");
     default:
         return 0;

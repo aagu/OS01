@@ -667,6 +667,7 @@ TEST_FUNC(test_select_ignores_unmonitored_closed_and_hup_fds)
     hup_pipe.writers = 0;
     file_t hup_file;
     memset(&hup_file, 0, sizeof(hup_file));
+    hup_file.refcount = 1;   /* the fd table slot holds a reference */
     hup_file.type = FD_PIPE;
     hup_file.flags = O_RDONLY;
     hup_file.pipe = &hup_pipe;
@@ -723,6 +724,7 @@ TEST_FUNC(test_select_reverse_mapping_respects_requested_sets)
     p.tail = 0;
     file_t f;
     memset(&f, 0, sizeof(f));
+    f.refcount = 1;   /* the fd table slot holds a reference */
     f.type = FD_PIPE;
     f.flags = O_WRONLY;
     f.pipe = &p;

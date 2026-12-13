@@ -326,8 +326,7 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
         const void *buf = (const void *)ctx->args[1];
         uint64_t size = ctx->args[2];
 
-        if (fd < 0 || fd >= NOFILE || !current->files ||
-            !current->files->fd[fd]) {
+        if (fd < 0 || fd >= NOFILE || !current->files) {
             syscall_result = -EBADF;
             break;
         }
@@ -336,8 +335,13 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
             break;
         }
 
-        file_t *f = current->files->fd[fd];
+        file_t *f = files_get_file(current->files, fd);
+        if (!f) {
+            syscall_result = -EBADF;
+            break;
+        }
         syscall_result = fd_write(f, buf, size);
+        files_put_file(f);
         break;
     }
     case SYS_read: {
@@ -346,8 +350,7 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
         void *buf = (void *)ctx->args[1];
         uint64_t size = ctx->args[2];
 
-        if (fd < 0 || fd >= NOFILE || !current->files ||
-            !current->files->fd[fd]) {
+        if (fd < 0 || fd >= NOFILE || !current->files) {
             syscall_result = -EBADF;
             break;
         }
@@ -356,8 +359,13 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
             break;
         }
 
-        file_t *f = current->files->fd[fd];
+        file_t *f = files_get_file(current->files, fd);
+        if (!f) {
+            syscall_result = -EBADF;
+            break;
+        }
         syscall_result = fd_read(f, buf, size);
+        files_put_file(f);
         break;
     }
     case SYS_readv:
@@ -422,7 +430,12 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
             break;
         }
 
-        file_t *f = current->files->fd[fd];
+        file_t *f = files_get_file(current->files, fd);
+        if (!f) {
+            kfree(kiov);
+            syscall_result = -EBADF;
+            break;
+        }
         int64_t total = 0;
         for (int i = 0; i < iovcnt; i++) {
             if (kiov[i].iov_len == 0)
@@ -440,6 +453,7 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
         }
         syscall_result = total;
 rwv_done:
+        files_put_file(f);
         kfree(kiov);
         break;
     }
@@ -671,6 +685,8 @@ rwv_done:
                 kstat.st_mode = S_IFCHR | 0600;
             else if (f->type == FD_PIPE)
                 kstat.st_mode = S_IFIFO | 0600;
+            else if (f->type == FD_UNIX_SOCKET)
+                kstat.st_mode = S_IFSOCK | 0600;
             else { syscall_result = -ENOENT; break; }
             ssize_t r = copy_to_user_ft(buf, &kstat, sizeof(kstat));
             if (r < 0) { syscall_result = r; break; }

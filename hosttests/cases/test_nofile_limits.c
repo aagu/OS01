@@ -39,6 +39,7 @@ int64_t sys_mm_dispatch(syscall_ctx_t *ctx)   { (void)ctx; return -ENOSYS; }
 int64_t sys_time_dispatch(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_misc_dispatch(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_net_dispatch(syscall_ctx_t *ctx)  { (void)ctx; return -ENOSYS; }
+int64_t sys_socket_dispatch(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 int64_t sys_proc_dispatch(syscall_ctx_t *ctx) { (void)ctx; return -ENOSYS; }
 
 /* The four shared native entries (kernel/syscall/sys_native.c) are

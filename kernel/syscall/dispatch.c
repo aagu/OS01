@@ -11,6 +11,7 @@ int64_t sys_mm_dispatch(syscall_ctx_t *ctx);
 int64_t sys_time_dispatch(syscall_ctx_t *ctx);
 int64_t sys_misc_dispatch(syscall_ctx_t *ctx);
 int64_t sys_net_dispatch(syscall_ctx_t *ctx);
+int64_t sys_socket_dispatch(syscall_ctx_t *ctx);
 int64_t sys_proc_dispatch(syscall_ctx_t *ctx);
 int64_t sys_resource_dispatch(syscall_ctx_t *ctx);
 int64_t sys_native_exit(syscall_ctx_t *ctx);
@@ -34,7 +35,7 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx);
  * are the entries every architecture serves, so the AArch64 port
  * compiles this very table with OS01_SYSCALL_A64_SUBSET=1 and hides
  * every other entry instead of carrying a second, divergent table. */
-static const syscall_entry_t syscall_table[SYS_wait4 + 1] = {
+static const syscall_entry_t syscall_table[SYS_socketpair + 1] = {
     [SYS_exit] = { sys_native_exit, "exit" },
     [SYS_getpid] = { sys_native_getpid, "getpid" },
     [SYS_getppid] = { sys_native_getppid, "getppid" },
@@ -143,15 +144,20 @@ static const syscall_entry_t syscall_table[SYS_wait4 + 1] = {
     [SYS_uname] = { sys_misc_dispatch, "uname" },
     [SYS_arch_prctl] = { sys_misc_dispatch, "arch_prctl" },
 #endif
-/* The socket group is served by the arch-neutral kernel/syscall/sys_net.c.
- * x86 serves it unconditionally; aarch64 serves it together with the
- * network gate (OS01_HAS_NET=1 in the product kernel), so the selftest
- * variants keep their frozen subset contract. */
+/* socketpair and the anonymous local-data calls are served by the
+ * arch-neutral kernel/syscall/sys_socket.c: they need VFS + userspace,
+ * not lwIP, so a product build with ARCH_ENABLE_LWIP=0 still gets them.
+ * AArch64 selftest variants keep the frozen table (OS01_HAS_USERSPACE=0). */
+#if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_USERSPACE
+    [SYS_socket] = { sys_socket_dispatch, "socket" },
+    [SYS_socketpair] = { sys_socket_dispatch, "socketpair" },
+    [SYS_sendto] = { sys_socket_dispatch, "sendto" },
+    [SYS_recvfrom] = { sys_socket_dispatch, "recvfrom" },
+    [SYS_shutdown] = { sys_socket_dispatch, "shutdown" },
+#endif
+/* The IPv4 transport calls stay behind the lwIP gate (sys_net.c). */
 #if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_NET
-    [SYS_socket] = { sys_net_dispatch, "socket" },
     [SYS_connect] = { sys_net_dispatch, "connect" },
-    [SYS_sendto] = { sys_net_dispatch, "sendto" },
-    [SYS_recvfrom] = { sys_net_dispatch, "recvfrom" },
     [SYS_bind] = { sys_net_dispatch, "bind" },
     [SYS_listen] = { sys_net_dispatch, "listen" },
     [SYS_accept] = { sys_net_dispatch, "accept" },
@@ -160,7 +166,6 @@ static const syscall_entry_t syscall_table[SYS_wait4 + 1] = {
     [SYS_getpeername] = { sys_net_dispatch, "getpeername" },
     [SYS_getifaddr] = { sys_net_dispatch, "getifaddr" },
     [SYS_getsockopt] = { sys_net_dispatch, "getsockopt" },
-    [SYS_shutdown] = { sys_net_dispatch, "shutdown" },
 #endif
 };
 bool syscall_has_handler(uint64_t nr)

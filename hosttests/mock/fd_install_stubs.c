@@ -67,9 +67,25 @@ void _log_info_impl(const char *fmt, ...) { (void)fmt; }
 void log_set_level(int level) { g_log_level = level; }
 int  log_get_level(void) { return g_log_level; }
 
-/* ── Scheduler / signal stubs (never reached by the cases) ──── */
-void schedule(void) { }
-void task_wake(struct task_struct *t) { (void)t; }
+/* ── Scheduler / signal stubs ───────────────────────────────── */
+/* Tests that drive a real blocking wait install a strong hook here and
+ * re-enter the peer from inside schedule(); the descriptor-installation
+ * cases never do, so for them schedule() stays a no-op. */
+__attribute__((weak)) void (*host_test_schedule_hook)(void) = NULL;
+
+void schedule(void)
+{
+    if (host_test_schedule_hook)
+        host_test_schedule_hook();
+}
+
+/* wait_queue_wake_all() runs inside the fd-direction lock, so this must
+ * only touch task state (never take another lock). */
+void task_wake(struct task_struct *t)
+{
+    if (t)
+        t->state = TASK_RUNNING;
+}
 int  signal_pgrp(pid_t target, int sig) { (void)target; (void)sig; return 0; }
 bool signal_pending_fatal(void) { return false; }
 

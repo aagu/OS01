@@ -128,7 +128,8 @@ void poll_table_destroy(poll_table_t *pt)
 // records the failure (pt->error = -ENOMEM) and the core aborts the
 // call before it sleeps.
 
-void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock)
+void poll_wait_file(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock,
+                    struct file *owner)
 {
     if (!pt || !pt->entries || !poll_list || !fd_lock ||
         pt->nent < 0 || pt->triggered)
@@ -142,8 +143,16 @@ void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock)
     poll_wait_entry_t *e = &pt->entries[pt->nent++];
     e->poll_wq = &pt->wq;
     e->fd_lock = fd_lock;
+    e->owner = owner;
+    if (owner)
+        file_get(owner);
 
     list_add_to_before(poll_list, &e->node);
+}
+
+void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock)
+{
+    poll_wait_file(pt, poll_list, fd_lock, NULL);
 }
 
 // ── poll_table_cleanup — remove all entries from fd lists ──
@@ -161,6 +170,12 @@ void poll_table_cleanup(poll_table_t *pt)
                 list_del_init(&e->node);
             spin_unlock_irqrestore(e->fd_lock, flags);
         }
+        /* Released outside every lock: drop-to-zero enters file_free,
+         * which tears the endpoint down and may wake waiters. */
+        struct file *owner = e->owner;
+        e->owner = NULL;
+        if (owner)
+            file_put(owner);
     }
     pt->nent = 0;
 }
@@ -430,10 +445,11 @@ static int poll_scan(struct pollfd *kfds, uint64_t nfds, poll_table_t *pt)
             continue;
 
         uint32_t requested = (uint32_t)kfds[i].events;
-        file_t *f = NULL;
-        if ((uint32_t)kfds[i].fd < NOFILE && current->files)
-            f = current->files->fd[kfds[i].fd];
+        file_t *f = current->files
+                        ? files_get_file(current->files, kfds[i].fd)
+                        : NULL;
         uint32_t revents = f ? fd_poll(f, requested, pt) : POLLNVAL;
+        files_put_file(f);
         uint32_t filtered = (revents & requested)
                           | (revents & (POLLHUP | POLLERR | POLLNVAL));
 

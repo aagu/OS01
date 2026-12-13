@@ -53,6 +53,7 @@ enum file_type {
     FD_PTY_MASTER,   // PTY master
     FD_PTY_SLAVE,    // PTY slave (blocking I/O via pipe directly)
     FD_SOCKET,       // network socket (lwIP netconn)
+    FD_UNIX_SOCKET,  // anonymous AF_UNIX stream endpoint (local pair)
 };
 
 // ── Pipe ───────────────────────────────────────────────────
@@ -118,6 +119,8 @@ typedef struct file {
     pty_t          *pty;
     // FD_SOCKET
     socket_t       *sock;
+    // FD_UNIX_SOCKET — opaque local endpoint (kernel/fs/unix_socket.c)
+    struct unix_sock *unix_sock;
     // spec §4.1.1: 标记此 fd 指向控制台 TTY（仅由两个控制台 TTY open 路径设置）
     struct tty_struct *tty;
     // 设备打开时由 devfs_open_node 或 device open 回调分配；release_file

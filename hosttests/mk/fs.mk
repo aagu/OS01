@@ -355,8 +355,13 @@ $(TEST_BLD)/serial_sink_stub.o: $(TEST_MOCK)/serial_sink_stub.c \
 		-include $(TEST_MOCK)/test_platform.h \
 		$(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) -c $< -o $@
 
+$(TEST_BLD)/poll_vfs_stubs.o: $(TEST_MOCK)/poll_vfs_stubs.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
+
 POLL_PRODUCTION_OBJS := \
     $(TEST_BLD)/poll_production.o \
+    $(TEST_BLD)/poll_vfs_stubs.o \
     $(TEST_BLD)/select_production.o \
     $(TEST_BLD)/file_poll_production.o \
     $(TEST_BLD)/tty_poll_production.o \
@@ -458,8 +463,13 @@ $(POLL64_BLD)/nofile_soft_stub.o: $(TEST_MOCK)/nofile_soft_stub.c
 	@mkdir -p $(POLL64_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_NOFILE_CAPACITY=64 $(KERNEL_INC) -c $< -o $@
 
+$(POLL64_BLD)/poll_vfs_stubs.o: $(TEST_MOCK)/poll_vfs_stubs.c
+	@mkdir -p $(POLL64_BLD)
+	$(HOST_CC) $(POLL64_HOST_CFLAGS) -c $< -o $@
+
 POLL64_PRODUCTION_OBJS := \
     $(POLL64_BLD)/poll_production.o \
+    $(POLL64_BLD)/poll_vfs_stubs.o \
     $(POLL64_BLD)/select_production.o \
     $(POLL64_BLD)/file_poll_production.o \
     $(POLL64_BLD)/tty_poll_production.o \
@@ -636,6 +646,40 @@ $(TEST_BLD)/test_nofile_limits.elf: $(TEST_BLD)/test_nofile_limits.o \
 .PHONY: test-nofile-limits
 test-nofile-limits: $(TEST_BLD)/test_nofile_limits.elf
 	$<
+
+# ── AF_UNIX socketpair white-box timing tests ─────────────────
+#
+# Links the PRODUCTION local socket implementation and the REAL poll
+# wait-entry registration/cleanup, on the same descriptor-installation
+# runtime as test_nofile_limits.  The case drives the deterministic
+# interleavings the guest suite cannot hit (SHUT_RD mid-read, faulted
+# user copy, producer-detached poll entries, enqueue-before-schedule).
+# The generated link rule force-includes test_platform.h (source for the
+# framework include) whose TSC/CR3 stubs collide with the real x86_64
+# cpu.h that task.h pulls in.  These TUs never use the TSC: skip the real
+# header and let test_platform supply the two helpers.
+UNIX_SOCKET_HOST_CFLAGS := $(FD_INSTALL_HOST_CFLAGS) -D_ARCH_CPU_H
+
+$(TEST_BLD)/unix_socket_production.o: $(TESTS_DIR)/kernel/fs/unix_socket.c \
+		$(TESTS_DIR)/kernel/include/fs/unix_socket.h \
+		$(TEST_MOCK)/fd_install_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UNIX_SOCKET_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/unix_poll_production.o: $(TESTS_DIR)/kernel/fs/poll.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UNIX_SOCKET_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_unix-socket := $(UNIX_SOCKET_HOST_CFLAGS)
+LINK_LDFLAGS_unix-socket := -Wl,--gc-sections
+LINK_GROUP_unix-socket := \
+	$(TEST_BLD)/unix_socket_production.o \
+	$(TEST_BLD)/unix_poll_production.o \
+	$(TEST_BLD)/fd_install_file_production.o \
+	$(TEST_BLD)/fd_install_wait_production.o \
+	$(TEST_BLD)/fd_install_stubs.o \
+	$(TEST_BLD)/sched_resource_production.o \
+	$(VFS_APPEND_LINK_STUB_OBJ)
 
 # ── ARCH-12: the PCI device namespace in devfs ────────────────
 #

@@ -12,9 +12,9 @@ never matches production source text (docs/testing/testing-policy.md §7).
     TWO-ARCHITECTURE COMPILE probe: every shared handler TU compiles for
     x86_64 AND aarch64 with the production flags; the architecture specific
     handler compiles without any register-frame type.
-  * the UAPI defines exactly SYS_0..SYS_87
+  * the UAPI defines exactly SYS_0..SYS_89
     COMPILE-TIME probe: ``_Static_assert(SYS_x == N)`` for every definition
-    plus the complete 0..87 range check.
+    plus the complete 0..89 range check.
   * the dispatch table keys / trace names match the UAPI
     ELF RELOCATION probe on the compiled dispatch table (slot -> handler
     symbol, slot -> trace name) plus a LINK-TIME probe: every handler
@@ -53,7 +53,7 @@ SHARED_HANDLER_DIR = "kernel/syscall"
 ARCH_HANDLER_DIR = "kernel/arch/x86_64/syscall"
 UAPI_HEADER = "uapi/syscall.h"
 
-EXPECTED_SYSCALLS = 89
+EXPECTED_SYSCALLS = 90
 # SYS_getpeername used to be the one defined-but-unimplemented slot.  The Dropbear
 # SSH server landed a real do_getpeername() behind it, so every slot in the table
 # must now dispatch; the number itself stays pinned so the UAPI cannot drift.
@@ -246,7 +246,7 @@ def split_target(target: str) -> Tuple[str, int]:
 def probe_uapi_syscall_numbers(
     repo_root: Path, tmpdir: Path
 ) -> Tuple[Dict[str, int], List[str]]:
-    """COMPILE-TIME probe: the UAPI must define exactly SYS_0..SYS_88."""
+    """COMPILE-TIME probe: the UAPI must define exactly SYS_0..SYS_89."""
     errors: List[str] = []
     numbers: Dict[str, int] = {}
 
@@ -604,8 +604,8 @@ def run_audit(repo_root: Path) -> int:
 
     print(
         "syscall boundary audit: PASS (entry delegates to the shared dispatch table, "
-        "generic handlers stay arch-neutral, docs/UAPI 0..88 aligned, "
-        "89 handlers, no null slot)"
+        "generic handlers stay arch-neutral, docs/UAPI 0..89 aligned, "
+        "90 handlers, no null slot)"
     )
     return 0
 

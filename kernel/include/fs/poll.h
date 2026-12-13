@@ -69,6 +69,7 @@ typedef struct poll_wait_entry {
     list_t       node;        // link in fd's poll list
     wait_queue_t *poll_wq;    // cascade target — pt.wq
     spinlock_T   *fd_lock;    // lock protecting the poll list
+    struct file *owner;       // optional held reference (poll_wait_file)
 } poll_wait_entry_t;
 
 // ── Poll table ─────────────────────────────────────────
@@ -122,6 +123,13 @@ void poll_table_destroy(poll_table_t *pt);
 // pt->error is set to -ENOMEM — the wait is never dropped silently,
 // because a dropped registration would sleep forever.
 void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock);
+
+// Same registration, but the entry additionally holds a reference to
+// `owner` until poll_table_cleanup() drops it OUTSIDE the fd lock.  A
+// producer may detach the node first and still cascade-wake it; the
+// owner therefore has to outlive the list membership.
+void poll_wait_file(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock,
+                    struct file *owner);
 
 // Remove all entries from their fd poll lists.  Uses entry.fd_lock
 // for mutual exclusion with fd wake paths.

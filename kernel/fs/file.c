@@ -210,6 +210,7 @@ void file_free(file_t *f)
     f->pipe = NULL;
     f->pty  = NULL;
     f->sock = NULL;
+    f->unix_sock = NULL;
     free(f);
 }
 
@@ -1074,7 +1075,14 @@ static int64_t (*const read_ops_table[])(file_t *, void *, uint64_t) = {
 
 int64_t fd_read(file_t *f, void *buf, uint64_t size)
 {
-    if (!f || !buf || size == 0) return -1;
+    if (!f) return -1;
+
+    /* Local endpoints own the zero-length/NULL contract: a valid socket
+     * returns 0 for size == 0 even with a NULL buffer. */
+    if (f->type == FD_UNIX_SOCKET && f->f_ops && f->f_ops->read)
+        return f->f_ops->read(f, buf, size);
+
+    if (!buf || size == 0) return -1;
 
     if (f->f_ops)
         return f->f_ops->read ? f->f_ops->read(f, buf, size) : -1;
@@ -1423,7 +1431,13 @@ static int64_t (*const write_ops_table[])(file_t *, const void *, uint64_t) = {
 
 int64_t fd_write(file_t *f, const void *buf, uint64_t size)
 {
-    if (!f || !buf || size == 0) return -1;
+    if (!f) return -1;
+
+    /* Same local-endpoint contract as fd_read. */
+    if (f->type == FD_UNIX_SOCKET && f->f_ops && f->f_ops->write)
+        return f->f_ops->write(f, buf, size);
+
+    if (!buf || size == 0) return -1;
 
     if (f->f_ops)
         return f->f_ops->write ? f->f_ops->write(f, buf, size) : -1;

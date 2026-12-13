@@ -14,6 +14,7 @@ extern "C" {
 #define SOCK_RAW       3
 #define SOCK_RDM       4
 #define SOCK_SEQPACKET 5
+#define SOCK_NONBLOCK  0x800   // type flag: start the description non-blocking
 
 /* Address families */
 #define AF_UNSPEC       0
