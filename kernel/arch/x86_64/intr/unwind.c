@@ -156,7 +156,7 @@ bool x86_unwind_resolve_stack(uintptr_t gs_base, uintptr_t sp,
             cand_low = (base + sizeof(task_t) + 7u) & ~(uintptr_t)7u;
             cand_high = (uintptr_t)rsp0;
         } else if (cpu == 0) {
-            /* BSP between percpu online and arch_task_init_platform() still
+            /* BSP between percpu online and x86_task_init_platform() still
              * has boot rsp0=0x7c00 in TSS64_Table while running on init_task_union. */
             uintptr_t base = (uintptr_t)&init_task_union;
             cand_low = (base + sizeof(task_t) + 7u) & ~(uintptr_t)7u;

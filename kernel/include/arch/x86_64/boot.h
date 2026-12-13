@@ -31,7 +31,7 @@ extern uint64_t arch_boot_rsdp;
 
 // ── Boot-stage helpers (Task 4) ────────────────────────────────
 // The original kernel_main() carried three ordered boot blocks inline:
-//   • early      — framebuffer Pos, arch_task_init_early, IDT, serial, NXE
+//   • early      — framebuffer Pos, x86_task_init_early, IDT, serial, NXE
 //   • memory     — PMMngr boundaries, early FB + logo, pmm/vmm, FB remap
 //   • subsystems — arch_boot_rsdp, arch_register_subsys, subsys_init_all
 // Each is now a thin helper that takes the boot context by pointer for

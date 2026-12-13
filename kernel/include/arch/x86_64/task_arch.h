@@ -39,4 +39,19 @@ int arch_kthread_prepare(task_t *t, uint64_t (*fn)(uint64_t), uint64_t arg);
  * happen under task_list_lock. */
 void arch_kthread_drop_files(task_t *t);
 
+/* ── x86_64-only BSP TSS / boot-state helpers ─────────────────
+ * Only called from kernel/arch/x86_64/ boot and SMP bringup. */
+
+/* Early BSP init: capture boot CR3 into init_mm/init_thread, load TR,
+ * and program initial boot-stack TSS entries before IDT setup. */
+void x86_task_init_early(void);
+
+/* Returns the legacy BSP hardware TSS table (TSS64_Table) for per-CPU
+ * boot-state registration. */
+void *x86_task_boot_state(void);
+
+/* Programs the BSP hardware TSS with init_thread.rsp0 and IST entries
+ * during scheduler boot preparation. */
+void x86_task_init_platform(void);
+
 #endif /* KERNEL_ARCH_X86_64_TASK_ARCH_H */

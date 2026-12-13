@@ -109,7 +109,7 @@ void percpu_install_gs(uint32_t cpu_id)
     (void)cpu_id;
 }
 
-void *arch_task_boot_state(void)
+void *x86_task_boot_state(void)
 {
     return NULL;
 }

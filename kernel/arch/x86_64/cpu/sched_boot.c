@@ -7,7 +7,7 @@
 #include <arch/boot.h>
 #include <arch/cpu.h>
 #include <arch/irq.h>
-#include <arch/thread.h>
+#include <arch/x86_64/task_arch.h>
 #include <percpu/percpu.h>
 #include <sched/task.h>
 
@@ -23,7 +23,7 @@ void arch_canary_selftest_trip(void)
 
 void arch_sched_boot_prepare(void)
 {
-    arch_task_init_platform();
+    x86_task_init_platform();
 }
 
 void arch_sched_boot_idle(void)

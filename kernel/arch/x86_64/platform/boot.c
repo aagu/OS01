@@ -4,7 +4,7 @@
 //
 //   • x86_64_boot_device_nodes()  — register keyboard/mouse/fb chrdevs
 //                                    (Task 2).
-//   • x86_64_boot_early()         — framebuffer Pos + arch_task_init_early
+//   • x86_64_boot_early()         — framebuffer Pos + x86_task_init_early
 //                                    + IDT (sys_vector + irq_install) +
 //                                    serial + EFER NXE (Task 4).
 //   • x86_64_boot_subsystems()    — arch_boot_rsdp + arch_register_subsys
@@ -14,9 +14,9 @@
 //
 // x86_64_boot_early() lives here (under platform/) because its payload is
 // tightly bound to x86-only infrastructure: the EFER.NXE MSR, the IDT
-// install helpers, and the 8250-style serial port.  arch_task_init_early()
-// is a no-op on x86 (per arch/thread.h) — it remains in the call list to
-// keep symmetry with aarch64, which uses it to set up TPIDR_EL1.
+// install helpers, and the 8250-style serial port.  x86_task_init_early()
+// captures the boot CR3 into init_mm/init_thread, loads TR, and programs
+// the early BSP TSS.
 //
 // x86_64_boot_subsystems() must run BEFORE any device driver that reads
 // RSDP (acpi, ahci), which is why arch_boot_rsdp is assigned here, ahead
@@ -54,7 +54,7 @@
 #include <driver/serial.h>         /* init_serial, serial_printk,
                                       write_serial                       */
 #include <arch/cpu.h>              /* arch_cpu_enable_nx, arch_cpu_halt  */
-#include <arch/thread.h>           /* arch_task_init_early               */
+#include <arch/x86_64/task_arch.h> /* x86_task_init_early                */
 #include <arch/x86_64/gate.h>             /* sys_vector_install                 */
 #include <intr/interrupt.h>        /* irq_install                        */
 #include <arch/x86_64/spinlock.h>   /* spin_init                          */
@@ -105,7 +105,7 @@ void x86_64_boot_early(const struct boot_context *bootctx)
                        bootctx->graphics.FrameBufferSize,
                        &info);
 
-    arch_task_init_early();
+    x86_task_init_early();
 
     sys_vector_install();      // syscall + exception IDT entries
     irq_install();             // IRQ 0x20–0x37 IDT entries

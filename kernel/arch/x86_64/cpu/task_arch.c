@@ -22,7 +22,6 @@
 #include <arch/x86_64/regs.h>
 #include <arch/x86_64/gate.h>
 #include <arch/x86_64/task_arch.h>
-#include <arch/thread.h>
 #include <arch/x86_64/tss.h>
 #include <arch/mmu.h>
 #include <memory/slab.h>
@@ -55,7 +54,7 @@ thread_t init_thread = {
     .error_code = 0,
 };
 
-void arch_task_init_early(void)
+void x86_task_init_early(void)
 {
     // AP idle tasks and boot-time kthreads inherit this before task_init().
     // A zero saved CR3 makes switch_to leave a user's page table active
@@ -84,12 +83,12 @@ void arch_task_init_early(void)
 #endif
 }
 
-void *arch_task_boot_state(void)
+void *x86_task_boot_state(void)
 {
     return TSS64_Table;
 }
 
-void arch_task_init_platform(void)
+void x86_task_init_platform(void)
 {
     // Program BSP TSS with kernel stack pointers and IST entries.
     // BSP uses the legacy global TSS64_Table as its hardware TSS.

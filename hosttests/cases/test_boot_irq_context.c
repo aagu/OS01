@@ -82,9 +82,9 @@ extern struct apic_info_stub { int _; };
 /* set_tss_descriptor spy (machine boundary: GDT slot write) */
 unsigned long boot2_tss_desc_calls;
 void set_tss_descriptor(int sel, void *tss) { (void)sel; (void)tss; boot2_tss_desc_calls++; }
-/* arch_task_boot_state (legacy TSS base) — machine boundary. */
+/* x86_task_boot_state (legacy TSS base) — machine boundary. */
 void *boot2_fake_boot_tss;
-void *arch_task_boot_state(void) { return &boot2_fake_boot_tss; }
+void *x86_task_boot_state(void) { return &boot2_fake_boot_tss; }
 /* BSP TSS shadow (task_arch.c is not linked); only its address is used. */
 char init_tss[128];
 void kpanic(const char *msg, ...);

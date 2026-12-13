@@ -125,7 +125,7 @@ vfs_node_t *vfs_node_get(vfs_node_t *n) { return n; }
 int fd_alloc_limit(files_t *fs, file_t *f, uint32_t min, uint32_t lim) { (void)fs; (void)f; (void)min; (void)lim; return 0; }
 void file_put(file_t *f) { (void)f; }
 
-void arch_task_init_platform(void) {}
+void x86_task_init_platform(void) {}
 void sched_boot_publish_idle(void) {}
 void sched_boot_creation_begin(void) {}
 void futex_init(void) {}
