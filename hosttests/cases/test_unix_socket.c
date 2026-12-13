@@ -7,17 +7,21 @@
  * link: unix-socket
  */
 /*
- * test_unix_socket.c — white-box timing tests for kernel/fs/unix_socket.c
+ * test_unix_socket.c — white-box unit & timing tests for kernel/fs/unix_socket.c
  *
- * The guest systest cases prove the byte-stream behavior end to end; the
- * windows they cannot hit deterministically are pinned here with the
- * fd-installation runtime:
- *   - SHUT_RD lands between the read's reservation and the user copy;
- *   - a faulted user copy consumes nothing;
- *   - poll registers one entry per direction even with events == 0, and
- *     the entry keeps a file reference after the producer detaches it;
- *   - a blocking read/write really enqueues before schedule() re-enters
- *     the peer (the test_poll_waitqueue_handshake hook pattern).
+ * Covers:
+ *   - socketpair byte-stream timing windows (SHUT_RD during copy, EFAULT
+ *     non-consumption, poll owner refcount, peer-close HUP/ERR, blocking
+ *     waitqueue enqueue);
+ *   - named AF_UNIX SOCK_STREAM lifecycle (socket/bind/listen/connect/accept/
+ *     getsockname/getpeername/unlink/rebind/zero-leak close);
+ *   - SO_PEERCRED for socketpair and named connect/accept (distinct PIDs)
+ *     plus error cases;
+ *   - MSG_DONTWAIT, MSG_NOSIGNAL, and SIGPIPE delivery;
+ *   - path normalization, VFS parent validation (ENOENT/ENOTDIR/orphaned/
+ *     existing target) with vfs_node_put refcount verification;
+ *   - backlog exhaustion, nonblocking accept, listening close draining
+ *     queued clients with POLLHUP, self-connect, and zero unix_sock leaks.
  */
 #include "test_framework.h"
 
@@ -30,8 +34,10 @@
 #include <sched/resource.h>
 #include <fs/file.h>
 #include <fs/poll.h>
+#include <fs/vfs.h>
 #include <fs/unix_socket.h>
 #include <uapi/sockaddr.h>
+#include <uapi/time.h>
 
 /* Mock current task (the production task_t, like test_nofile_limits). */
 static task_t g_task;
@@ -86,6 +92,10 @@ bool syscall_check_user_range(uint64_t addr, uint64_t size, bool writable)
 
 static files_t *new_table(void)
 {
+    fake_fd_install_runtime_reset();
+    unix_bind_table_reset_for_test();
+    memset(&g_task, 0, sizeof(g_task));
+    g_task.pid = 42;
     files_t *fs = files_alloc();
     assert_not_null(fs);
     task_nofile_init(&g_task);
@@ -107,6 +117,17 @@ static file_t *pair_file(files_t *fs, int fd)
     assert_not_null(f);
     assert_eq((int)FD_UNIX_SOCKET, (int)f->type);
     return f;
+}
+
+static void make_sun(struct sockaddr_un *sun, const char *path, uint32_t *len_out)
+{
+    memset(sun, 0, sizeof(*sun));
+    sun->sun_family = AF_UNIX;
+    size_t n = strlen(path);
+    assert_true(n < sizeof(sun->sun_path));
+    memcpy(sun->sun_path, path, n + 1);
+    if (len_out)
+        *len_out = (uint32_t)(offsetof(struct sockaddr_un, sun_path) + n + 1);
 }
 
 /* ── 1. SHUT_RD between reservation and user copy ─────────── */
@@ -138,6 +159,7 @@ TEST_FUNC(test_unix_socket_read_shut_rd_commits)
 
     fd_close(fs, sv[0]);
     fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
 }
 
 /* ── 2. A faulted user copy consumes nothing ──────────────── */
@@ -159,6 +181,7 @@ TEST_FUNC(test_unix_socket_read_fault_does_not_consume)
 
     fd_close(fs, sv[0]);
     fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
 }
 
 /* ── 3. poll entries, owner lifetime and terminal wake ────── */
@@ -195,6 +218,7 @@ TEST_FUNC(test_unix_socket_poll_owner_lifetime)
 
     fd_close(fs, sv[0]);
     fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
 }
 
 TEST_FUNC(test_unix_socket_poll_wakes_on_peer_close)
@@ -225,6 +249,7 @@ TEST_FUNC(test_unix_socket_poll_wakes_on_peer_close)
     poll_table_destroy(&pt);
     fd_close(fs, sv[0]);
     fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
 }
 
 /* ── 4. Blocking waits enqueue before schedule() ──────────── */
@@ -261,6 +286,7 @@ TEST_FUNC(test_unix_socket_blocking_read_enqueues)
     host_test_schedule_hook = NULL;
     fd_close(fs, sv[0]);
     fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
 }
 
 static file_t *g_drain_file;
@@ -292,15 +318,15 @@ TEST_FUNC(test_unix_socket_blocking_write_enqueues)
     writer->flags |= O_NONBLOCK;
     char chunk[512];
     memset(chunk, 'F', sizeof(chunk));
-    int filled = 0;
+    uint32_t filled = 0;
     while (filled < UNIX_RING_SIZE) {
         int64_t n = fd_write(writer, chunk, sizeof(chunk));
         if (n == -EAGAIN)
             break;
         assert_true(n > 0);
-        filled += (int)n;
+        filled += (uint32_t)n;
     }
-    assert_eq((int)UNIX_RING_SIZE, filled);
+    assert_eq(UNIX_RING_SIZE, filled);
     writer->flags &= ~O_NONBLOCK;
 
     g_saw_queued = false;
@@ -316,6 +342,287 @@ TEST_FUNC(test_unix_socket_blocking_write_enqueues)
     host_test_schedule_hook = NULL;
     fd_close(fs, sv[0]);
     fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 5. Named AF_UNIX lifecycle, getsockname/getpeername, SO_PEERCRED ── */
+TEST_FUNC(test_unix_named_lifecycle_and_peercred)
+{
+    files_t *fs = new_table();
+    g_task.pid = 202;
+
+    int lfd = (int)do_unix_socket(1 /* SOCK_STREAM */, 0);
+    assert_true(lfd >= 0);
+    file_t *lf = pair_file(fs, lfd);
+
+    /* Unconnected socket SO_PEERCRED -> -ENOTCONN */
+    struct os01_ucred cred;
+    uint32_t clen = sizeof(cred);
+    assert_eq(-ENOTCONN, unix_socket_getsockopt(lf, SOL_SOCKET, SO_PEERCRED,
+                                                &cred, &clen));
+
+    struct sockaddr_un addr;
+    uint32_t alen = 0;
+    make_sun(&addr, "/tmp//./sub/../gui.sock", &alen);
+    assert_eq(0, unix_socket_bind(lf, &addr, alen));
+    assert_eq(0, fake_vfs_node_live_refs);
+
+    /* Duplicate bind -> -EADDRINUSE */
+    int lfd2 = (int)do_unix_socket(1, 0);
+    assert_true(lfd2 >= 0);
+    assert_eq(-EADDRINUSE, unix_socket_bind(pair_file(fs, lfd2), &addr, alen));
+    fd_close(fs, lfd2);
+
+    /* Connect before listen -> -ECONNREFUSED */
+    int cfd0 = (int)do_unix_socket(1, 0);
+    assert_true(cfd0 >= 0);
+    struct sockaddr_un canonical;
+    uint32_t can_len = 0;
+    make_sun(&canonical, "/tmp/gui.sock", &can_len);
+    assert_eq(-ECONNREFUSED, unix_socket_connect(pair_file(fs, cfd0),
+                                                 &canonical, can_len));
+    fd_close(fs, cfd0);
+
+    assert_eq(0, unix_socket_listen(lf, 4));
+
+    /* Self-connect on listener -> -EINVAL */
+    assert_eq(-EINVAL, unix_socket_connect(lf, &canonical, can_len));
+
+    /* Client connects under distinct PID */
+    g_task.pid = 101;
+    int cfd = (int)do_unix_socket(1, 0);
+    assert_true(cfd >= 0);
+    file_t *cf = pair_file(fs, cfd);
+    assert_eq(0, unix_socket_connect(cf, &canonical, can_len));
+
+    /* Listener poll reports POLLIN when accept_q non-empty */
+    assert_true((lf->f_ops->poll(lf, POLLIN, NULL) & POLLIN) != 0);
+
+    /* Server accepts under PID 202 */
+    g_task.pid = 202;
+    struct sockaddr_un peer_sun;
+    uint32_t peer_len = 0;
+    int afd = (int)unix_socket_accept(lf, &peer_sun, &peer_len);
+    assert_true(afd >= 0);
+    file_t *af = pair_file(fs, afd);
+
+    /* Unnamed client -> peer_len == sizeof(uint16_t) */
+    assert_eq((uint32_t)sizeof(uint16_t), peer_len);
+    assert_eq((uint16_t)AF_UNIX, peer_sun.sun_family);
+
+    /* Server accepted fd getsockname == "/tmp/gui.sock" */
+    struct sockaddr_un sn;
+    uint32_t sn_len = 0;
+    assert_eq(0, unix_socket_getsockname(af, &sn, &sn_len));
+    assert_eq((uint16_t)AF_UNIX, sn.sun_family);
+    assert_eq(0, strcmp(sn.sun_path, "/tmp/gui.sock"));
+
+    /* Client getpeername == "/tmp/gui.sock" */
+    memset(&sn, 0, sizeof(sn));
+    assert_eq(0, unix_socket_getpeername(cf, &sn, &sn_len));
+    assert_eq(0, strcmp(sn.sun_path, "/tmp/gui.sock"));
+
+    /* SO_PEERCRED: accepted fd sees client PID 101; client fd sees server PID 202 */
+    clen = sizeof(cred);
+    assert_eq(0, unix_socket_getsockopt(af, SOL_SOCKET, SO_PEERCRED, &cred, &clen));
+    assert_eq((uint32_t)sizeof(cred), clen);
+    assert_eq(101, cred.pid);
+    assert_eq(0u, cred.uid);
+    assert_eq(0u, cred.gid);
+
+    clen = sizeof(cred);
+    assert_eq(0, unix_socket_getsockopt(cf, SOL_SOCKET, SO_PEERCRED, &cred, &clen));
+    assert_eq(202, cred.pid);
+
+    /* Short optlen -> -EINVAL; setsockopt -> -ENOPROTOOPT */
+    clen = 4;
+    assert_eq(-EINVAL, unix_socket_getsockopt(cf, SOL_SOCKET, SO_PEERCRED, &cred, &clen));
+    assert_eq(-ENOPROTOOPT, unix_socket_setsockopt(cf, SOL_SOCKET, SO_PEERCRED, &cred, sizeof(cred)));
+
+    /* Bidirectional I/O */
+    assert_eq(4, fd_write(cf, "ping", 4));
+    char buf[8] = { 0 };
+    assert_eq(4, fd_read(af, buf, 4));
+    assert_eq(0, memcmp(buf, "ping", 4));
+    assert_eq(4, fd_write(af, "pong", 4));
+    memset(buf, 0, sizeof(buf));
+    assert_eq(4, fd_read(cf, buf, 4));
+    assert_eq(0, memcmp(buf, "pong", 4));
+
+    /* Unlink removes binding and allows rebind; second unlink -> -ENOENT */
+    assert_eq(0, unix_bind_unlink_path("/tmp/gui.sock", NULL));
+    assert_eq(-ENOENT, unix_bind_unlink_path("/tmp/gui.sock", NULL));
+
+    fd_close(fs, afd);
+    fd_close(fs, cfd);
+    fd_close(fs, lfd);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 6. MSG_DONTWAIT, MSG_NOSIGNAL, and SIGPIPE ───────────── */
+TEST_FUNC(test_unix_msg_flags_and_sigpipe)
+{
+    files_t *fs = new_table();
+    g_task.pid = 77;
+    int sv[2];
+    make_pair(fs, sv);
+    file_t *a = pair_file(fs, sv[0]);
+
+    /* SO_PEERCRED on socketpair reports creator PID */
+    struct os01_ucred cred;
+    uint32_t clen = sizeof(cred);
+    assert_eq(0, unix_socket_getsockopt(a, SOL_SOCKET, SO_PEERCRED, &cred, &clen));
+    assert_eq(77, cred.pid);
+
+    /* MSG_DONTWAIT read on empty blocking socket -> -EAGAIN, no schedule */
+    g_schedule_calls = 0;
+    host_test_schedule_hook = read_producer_hook;
+    char ch = 0;
+    assert_eq(-EAGAIN, unix_read_flags(a, &ch, 1, MSG_DONTWAIT));
+    assert_eq(0, g_schedule_calls);
+    host_test_schedule_hook = NULL;
+
+    /* Close peer B -> write to A without MSG_NOSIGNAL delivers SIGPIPE */
+    fd_close(fs, sv[1]);
+    assert_eq(0, fake_signal_calls);
+    assert_eq(-EPIPE, unix_write_flags(a, "x", 1, 0));
+    assert_eq(1, fake_signal_calls);
+    assert_eq(77, fake_last_signal_pid);
+    assert_eq(SIGPIPE, fake_last_signal_sig);
+
+    /* Write with MSG_NOSIGNAL suppresses SIGPIPE */
+    assert_eq(-EPIPE, unix_write_flags(a, "x", 1, MSG_NOSIGNAL));
+    assert_eq(1, fake_signal_calls);
+
+    fd_close(fs, sv[0]);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 7. VFS parent validation & refcount hygiene ──────────── */
+static vfs_node_t g_mock_parent;
+static vfs_node_t g_mock_existing;
+static int g_vfs_mode;
+
+static int vfs_bind_hook(int dirfd, const char *path, int flags,
+                         vfs_node_t **out)
+{
+    (void)dirfd; (void)path;
+    if (g_vfs_mode == 1) /* missing parent */
+        return -ENOENT;
+    if (g_vfs_mode == 2 && !(flags & LOOKUP_NOFOLLOW)) {
+        memset(&g_mock_parent, 0, sizeof(g_mock_parent));
+        g_mock_parent.type = VFS_FILE;
+        fake_vfs_node_live_refs++;
+        *out = &g_mock_parent;
+        return 0;
+    }
+    if (g_vfs_mode == 3 && !(flags & LOOKUP_NOFOLLOW)) {
+        memset(&g_mock_parent, 0, sizeof(g_mock_parent));
+        g_mock_parent.type = VFS_DIR;
+        g_mock_parent.node_flags = VFS_NODE_ORPHANED;
+        fake_vfs_node_live_refs++;
+        *out = &g_mock_parent;
+        return 0;
+    }
+    if (g_vfs_mode == 4) {
+        if (!(flags & LOOKUP_NOFOLLOW)) {
+            memset(&g_mock_parent, 0, sizeof(g_mock_parent));
+            g_mock_parent.type = VFS_DIR;
+            fake_vfs_node_live_refs++;
+            *out = &g_mock_parent;
+            return 0;
+        }
+        memset(&g_mock_existing, 0, sizeof(g_mock_existing));
+        g_mock_existing.type = VFS_FILE;
+        fake_vfs_node_live_refs++;
+        *out = &g_mock_existing;
+        return 0;
+    }
+    return -ENOENT;
+}
+
+TEST_FUNC(test_unix_bind_vfs_validation_and_invalid_paths)
+{
+    files_t *fs = new_table();
+    int sfd = (int)do_unix_socket(1, 0);
+    assert_true(sfd >= 0);
+    file_t *sf = pair_file(fs, sfd);
+
+    /* Invalid addresses: wrong family, empty path, abstract namespace */
+    struct sockaddr_un bad;
+    memset(&bad, 0, sizeof(bad));
+    bad.sun_family = AF_INET;
+    assert_eq(-EAFNOSUPPORT, unix_socket_bind(sf, &bad, sizeof(bad)));
+
+    memset(&bad, 0, sizeof(bad));
+    bad.sun_family = AF_UNIX;
+    assert_eq(-EINVAL, unix_socket_bind(sf, &bad, (uint32_t)sizeof(uint16_t)));
+    bad.sun_path[1] = 'x'; /* abstract namespace */
+    assert_eq(-EINVAL, unix_socket_bind(sf, &bad, (uint32_t)(sizeof(uint16_t) + 2)));
+
+    struct sockaddr_un addr;
+    uint32_t alen = 0;
+    make_sun(&addr, "/tmp/test.sock", &alen);
+
+    fake_vfs_lookup_hook = vfs_bind_hook;
+
+    g_vfs_mode = 1; /* missing parent */
+    assert_eq(-ENOENT, unix_socket_bind(sf, &addr, alen));
+    assert_eq(0, fake_vfs_node_live_refs);
+
+    g_vfs_mode = 2; /* parent is VFS_FILE */
+    assert_eq(-ENOTDIR, unix_socket_bind(sf, &addr, alen));
+    assert_eq(0, fake_vfs_node_live_refs);
+
+    g_vfs_mode = 3; /* orphaned parent dir */
+    assert_eq(-ENOENT, unix_socket_bind(sf, &addr, alen));
+    assert_eq(0, fake_vfs_node_live_refs);
+
+    g_vfs_mode = 4; /* target already exists in VFS */
+    assert_eq(-EADDRINUSE, unix_socket_bind(sf, &addr, alen));
+    assert_eq(0, fake_vfs_node_live_refs);
+
+    fake_vfs_lookup_hook = NULL;
+    fd_close(fs, sfd);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 8. Backlog full, nonblocking accept, listener close drain ── */
+TEST_FUNC(test_unix_backlog_and_listener_close_drain)
+{
+    files_t *fs = new_table();
+    int lfd = (int)do_unix_socket(1 | SOCK_NONBLOCK, 0);
+    assert_true(lfd >= 0);
+    file_t *lf = pair_file(fs, lfd);
+
+    struct sockaddr_un addr;
+    uint32_t alen = 0;
+    make_sun(&addr, "/tmp/bl.sock", &alen);
+    assert_eq(0, unix_socket_bind(lf, &addr, alen));
+    assert_eq(0, unix_socket_listen(lf, 2));
+
+    /* Nonblocking accept with empty queue -> -EAGAIN */
+    assert_eq(-EAGAIN, unix_socket_accept(lf, NULL, NULL));
+
+    /* Connect 2 clients (fills backlog=2), 3rd -> -EAGAIN */
+    int c1 = (int)do_unix_socket(1, 0);
+    int c2 = (int)do_unix_socket(1, 0);
+    int c3 = (int)do_unix_socket(1, 0);
+    assert_eq(0, unix_socket_connect(pair_file(fs, c1), &addr, alen));
+    assert_eq(0, unix_socket_connect(pair_file(fs, c2), &addr, alen));
+    assert_eq(-EAGAIN, unix_socket_connect(pair_file(fs, c3), &addr, alen));
+    fd_close(fs, c3);
+
+    /* Close listener without accepting: queued clients must see POLLHUP|POLLERR */
+    fd_close(fs, lfd);
+    uint32_t m1 = pair_file(fs, c1)->f_ops->poll(pair_file(fs, c1), 0, NULL);
+    uint32_t m2 = pair_file(fs, c2)->f_ops->poll(pair_file(fs, c2), 0, NULL);
+    assert_true((m1 & (POLLHUP | POLLERR)) == (POLLHUP | POLLERR));
+    assert_true((m2 & (POLLHUP | POLLERR)) == (POLLHUP | POLLERR));
+
+    fd_close(fs, c1);
+    fd_close(fs, c2);
+    assert_eq(0, unix_sock_live_count_for_test());
 }
 
 /* ── Registration ─────────────────────────────────────────── */
@@ -327,6 +634,10 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_unix_socket_poll_wakes_on_peer_close),
     TEST_ENTRY(test_unix_socket_blocking_read_enqueues),
     TEST_ENTRY(test_unix_socket_blocking_write_enqueues),
+    TEST_ENTRY(test_unix_named_lifecycle_and_peercred),
+    TEST_ENTRY(test_unix_msg_flags_and_sigpipe),
+    TEST_ENTRY(test_unix_bind_vfs_validation_and_invalid_paths),
+    TEST_ENTRY(test_unix_backlog_and_listener_close_drain),
 TEST_LIST_END
 
 int main(void)

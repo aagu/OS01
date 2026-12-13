@@ -144,28 +144,30 @@ static const syscall_entry_t syscall_table[SYS_socketpair + 1] = {
     [SYS_uname] = { sys_misc_dispatch, "uname" },
     [SYS_arch_prctl] = { sys_misc_dispatch, "arch_prctl" },
 #endif
-/* socketpair and the anonymous local-data calls are served by the
- * arch-neutral kernel/syscall/sys_socket.c: they need VFS + userspace,
- * not lwIP, so a product build with ARCH_ENABLE_LWIP=0 still gets them.
- * AArch64 selftest variants keep the frozen table (OS01_HAS_USERSPACE=0). */
+/* Socket syscalls are routed through the arch-neutral kernel/syscall/sys_socket.c:
+ * AF_UNIX endpoints need VFS + userspace, not lwIP, so a product build with
+ * ARCH_ENABLE_LWIP=0 still provides full local IPC (socket/bind/listen/accept/
+ * connect/socketpair/sendto/recvfrom/getsockname/getpeername/getsockopt/
+ * setsockopt/shutdown).  AArch64 selftest variants keep the frozen table
+ * (OS01_HAS_USERSPACE=0). */
 #if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_USERSPACE
     [SYS_socket] = { sys_socket_dispatch, "socket" },
     [SYS_socketpair] = { sys_socket_dispatch, "socketpair" },
+    [SYS_bind] = { sys_socket_dispatch, "bind" },
+    [SYS_connect] = { sys_socket_dispatch, "connect" },
+    [SYS_listen] = { sys_socket_dispatch, "listen" },
+    [SYS_accept] = { sys_socket_dispatch, "accept" },
     [SYS_sendto] = { sys_socket_dispatch, "sendto" },
     [SYS_recvfrom] = { sys_socket_dispatch, "recvfrom" },
+    [SYS_setsockopt] = { sys_socket_dispatch, "setsockopt" },
+    [SYS_getsockopt] = { sys_socket_dispatch, "getsockopt" },
+    [SYS_getsockname] = { sys_socket_dispatch, "getsockname" },
+    [SYS_getpeername] = { sys_socket_dispatch, "getpeername" },
     [SYS_shutdown] = { sys_socket_dispatch, "shutdown" },
 #endif
-/* The IPv4 transport calls stay behind the lwIP gate (sys_net.c). */
+/* The IPv4-only interface query stays behind the lwIP gate (sys_net.c). */
 #if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_NET
-    [SYS_connect] = { sys_net_dispatch, "connect" },
-    [SYS_bind] = { sys_net_dispatch, "bind" },
-    [SYS_listen] = { sys_net_dispatch, "listen" },
-    [SYS_accept] = { sys_net_dispatch, "accept" },
-    [SYS_setsockopt] = { sys_net_dispatch, "setsockopt" },
-    [SYS_getsockname] = { sys_net_dispatch, "getsockname" },
-    [SYS_getpeername] = { sys_net_dispatch, "getpeername" },
     [SYS_getifaddr] = { sys_net_dispatch, "getifaddr" },
-    [SYS_getsockopt] = { sys_net_dispatch, "getsockopt" },
 #endif
 };
 bool syscall_has_handler(uint64_t nr)
