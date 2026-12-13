@@ -262,3 +262,27 @@ LINK_GROUP_tc956x := $(TEST_BLD)/tc956x_net_production.o $(TEST_BLD)/dwxgmac_pro
 .PHONY: test-tc956x
 test-tc956x: $(TEST_BLD)/test_tc956x.elf
 	$<
+
+# Modern VirtIO 1.0+ PCI transport and virtio-net-pci driver host test
+$(TEST_BLD)/virtio_pci_production.o: $(TESTS_DIR)/kernel/bus/virtio/virtio_pci.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/virtio_net_pci_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_pci.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_virtio-pci-net = $(VIRTIO_HOST_CFLAGS)
+LINK_GROUP_virtio-pci-net := \
+    $(TEST_BLD)/virtio_pci_production.o \
+    $(TEST_BLD)/virtio_net_pci_production.o \
+    $(TEST_BLD)/virtio_net_core_production.o \
+    $(TEST_BLD)/net_device_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
+    $(TEST_BLD)/pci_msi_production.o \
+    $(LIBC_OBJS)
