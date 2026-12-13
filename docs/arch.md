@@ -233,6 +233,15 @@ Q8B 已知接受项：本期不解析 ACPI `_CRS` 资源窗口，非零 BAR 翻�
 
 PA 上限 40-bit / 1 TiB（`kernel/arch/aarch64/head.S:334-351` TCR IPS=0b010、`kernel/arch/aarch64/memory/page_table.c:51-53` `AARCH64_PT_PA_LIMIT`，未实现 `ID_AA64MMFR0_EL1.PARange` 动态探测）；早期 identity map 默认 [0x0, 0x80000000)，`AARCH64_BOOT_BLOCK_BASE >= 0x80000000` 时扩展为 [0x0, 0xC0000000)（`kernel/include/arch/aarch64/boot_layout.h:53-58`）。
 
+### 平台边界（非待修）：非 BSP CPU 的 `enable-method=psci` 要求
+
+**有意不支持**，不是待修 bug，也不计入 roadmap 待办：DTB 解析对 CPU 节点的 `enable-method` 做
+fail-closed 门禁——多于一个非 `psci` CPU，或唯一非 `psci` CPU 不是 BSP 时，`dtb_parse_internal()`
+直接返回 `-3`（FATAL，拓扑清零，见 `kernel/arch/aarch64/platform/dtb_parse.c:699-703`）；多 CPU
+且 DTB 未提供 PSCI 节点同样 `-3`（`:704`）。全树**无 spin-table 实现**（`kernel/` / `boot/` /
+`shared/` 零命中），要支持需另写 AP 启动路径。RPi 5 与 Dragon Q8B 均不受影响——两板的 DTB 声明
+`psci` 启动方法（Q8B 真机 8 核 PSCI SMP 已跑通），不触发该门。
+
 ---
 
 ## aarch64 平台值解绑（2026-11-18 ~ 2026-11-19）

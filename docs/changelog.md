@@ -5,6 +5,12 @@
 
 ## 2026-12-13
 
+- docs(roadmap): **路线图清理——移除已完成项、滚动裁剪闭环索引并同步配套文档**：
+  - **移除已完成项**：删除「UDM 生产接线与驱动迁移（ARCH-9 二期后续）」整节（UDM-1..4 底座、首批生产驱动与 Dragon Q8B / RPi5 双真机 `/proc/devices` 取证均已闭环，后续新驱动归入 P4）；删除「非 BSP CPU 强制 `enable-method=psci`」行（有意不支持、非待修 bug，边界改记入 `docs/arch.md`）；压缩各行内已闭环描述（E2E 套件 aarch64 化的 `poll` SMP 与 `MODE=systest` 门禁、PCIe 二期的软件与 QEMU E2E 段、GICv2 取证的 Q8B 侧、P5 动态链接器 T1..T4 与 clone 前置与 `/proc` / HTTPS / apk 的相邻进展）；治理小节改为指针式表述（历轮已闭环 22 项，待办 6 项：`DUP-9` / `DUP-11` / `ABS-S7..S10`）；基准刷新至 `dd70712a`。
+  - **闭环索引滚动裁剪**：「近期闭环索引」窗口由 2026-12-05 ~ 2026-12-13 前移为 2026-12-10 ~ 2026-12-13，移除 26 条旧条目（完整记录仍在本文档），保留 16 条。
+  - **Parked 复核（aarch64 EL0 自测）**：复跑 `make PROFILE=aarch64-clang test-aarch64 MODE=el0-selftest`（master `dd70712a`）实测 `total=29 passed=22 failed=7 skipped=0`，较 2026-12-05 记录的 `passed=24 failed=5` **回归且门禁转红**——新增 `aarch64_user_waitpid`（串口 `[waitpid-test] resource mismatch: s_rel=4 t_rel=4 created=8 obs_rc=0 exits=4 reaps=4`）、`aarch64_user_exec`（`[user-exec-test] missing expected exit status (reaps=2)`）、`exec_retire`（`[exec_retire] a64 pre-exec tuple mismatch`），同时 `aarch64_user_fork_cow` 转 PASS。该 MODE 要求 `aarch64_user_exec` / `aarch64_user_vm` / `aarch64_user_waitpid` / `exec_retire` 四项全 PASS，现 3 项失败；CI 未纳入该 MODE（`.github/workflows/ci.yml` 无 `MODE=el0-selftest`）故未触发红灯。**未定位、未修复、未声称已修**。
+  - **配套文档同步**：`docs/net/network.md` 订正 TC956x 行状态（「真机 IRQ / DMA 取证待做」→「2026-12-12 Dragon Q8B 真机取证闭环」）与「roadmap 归属」（原引已不存在的 P2「真机联网」项）；`docs/driver/driver.md` 订正 Q8B 网卡与 VideoCore 帧缓冲两处「roadmap 归属」（RPi 5 GEM 路径 2026-12-13 已取证、帧缓冲实机取证 2026-12-13 已闭环）；`docs/arch.md` 新增「平台边界（非待修）：非 BSP CPU 的 `enable-method=psci` 要求」节（`dtb_parse_internal()` 的 `-3` fail-closed 门禁与全树无 spin-table 实现）。
+
 - verify(aarch64,rpi5): **RPi5 真机取证闭环（`rp1-eth` MSI-X + 8 MiB DMA / UDM `/proc/devices` / VideoCore `setres -l` / `ospkg` 热更新）**：
   - **`ospkg` 热更新**：本地启动 HTTP 仓库，`ospkg update && ospkg install kernel-rpi5` 在 RPi5（`192.168.2.134`）完成 `kernel-rpi5 (0.1.0)` 热更新并重启生效（`OS01 os01 0.1.0 0.1.0 aarch64`，4 核 `cpu0..cpu3` 在线、`TickHz=100`）。
   - **`rp1-eth` IRQ / DMA 取证**：`/proc/netstat` 确认 `irq_mode=msix`；8 MiB 随机数据经 SSH 往返传输 SHA256 完全一致（`031b10c6518b6f375dc47be38b9d3e682a9721fdb7794ac5983ed476bd355f14`，下行 `7.79 MiB/s`、上行 `0.36 MiB/s`），期间 `irq_count=681->10115`、`irq_rx_frames=681->10072`、`timer_rx_frames=0`（零轮询回退）。

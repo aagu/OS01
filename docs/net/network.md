@@ -45,7 +45,7 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 | virtio-net（PCI legacy） | x86_64，PCI | 附着 `kernel/arch/x86_64/driver/virtio-net.c`，协议在 `kernel/driver/virtio_net_core.c` | 已在用，2026-12-08 迁到跨架构 MSI/MSI-X API；2026-12-12 改走共用核心 |
 | virtio-net（virtio-mmio） | aarch64，MMIO | 附着 `kernel/driver/virtio_net_mmio.c`，协议在 `kernel/driver/virtio_net_core.c` | 已在用（QEMU `virt` 首期网络栈闭环）；2026-12-12 改走共用核心 |
 | **Cadence GEM / MACB** | aarch64 / RPi 5，RP1 PCIe BAR1 | 中立 `kernel/driver/cadence_gem.c` + `kernel/arch/aarch64/driver/rp1_eth.c` | **2026-12-13 RPi5 真机取证闭环**（`irq_mode=msix`、`timer_rx_frames=0`、8 MiB 往返 SHA256 一致） |
-| **TC956x / QPS615** | aarch64 / Dragon Q8B，PCIe BAR0（桥配置 / TAMAP）+ BAR4（SFR / GPIO） | 中立 `kernel/driver/dwxgmac.c`（Synopsys XGMAC v3.01a）+ `kernel/driver/tc956x_net.c` + QCA8081 PHY | **2026-12-11 落地**，真机 IRQ / DMA 取证待做 |
+| **TC956x / QPS615** | aarch64 / Dragon Q8B，PCIe BAR0（桥配置 / TAMAP）+ BAR4（SFR / GPIO） | 中立 `kernel/driver/dwxgmac.c`（Synopsys XGMAC v3.01a）+ `kernel/driver/tc956x_net.c` + QCA8081 PHY | **2026-12-12 Dragon Q8B 真机取证闭环**（`irq_mode=poll` 属设计内轮询、8 MiB 往返 SHA256 一致；余 RX 轮询节奏与 MSI-X / ITS 升级） |
 
 **Cadence GEM 驱动要点**（详见 [`../driver/driver.md`](../driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09)
 与设计 spec [`../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md`](../superpowers/specs/2026-12-09-rpi5-rp1-macb-nic-design.md)）：
@@ -85,7 +85,9 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
   `make PROFILE=aarch64-clang test-aarch64-network AARCH64_NET_E2E_CASE=all`。
   设计 spec 见 [`../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md`](../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md)。
 
-**roadmap 归属**：P2「真机联网」项据此收窄为剩余真机取证（RPi 5 GEM 与 Q8B XGMAC 两条路径各自待实测），
+**roadmap 归属**：P2「aarch64 网络栈后续」项据此收窄为**剩余一项**——QEMU 端口转发（`SSH=on`）下的
+aarch64 自动化 SSH 登录验收；两块真机的网卡驱动与 IRQ / DMA 取证均已闭环（RPi 5 `rp1-eth` MSI-X
+2026-12-13、Dragon Q8B `tc956x` Poll 2026-12-12），
 底账见 [`../roadmap.md`](../roadmap.md#aarch64-网络栈接入)。
 
 ## 网络相关依赖链（规划中，见 roadmap P5）

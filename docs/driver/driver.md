@@ -581,7 +581,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   TX 环、MDIO C22/C45）与 `hosttests/cases/test_tc956x.c`（TAMAP 64 GiB 翻译、PF0/PF1 顺序与反向
   `-ENODEV`、Q8B pre-PMA EMAC_CTL 顺序、GPIO 0/1 PHY 复位、XPCS SGMII/2500BASE-X 序列、QCA8081
   1G/2.5G 切速）均已登记进 `config/test-scenarios.json`（`net.driver.dwxgmac` / `net.driver.tc956x`）。
-* **roadmap 归属**：P2「真机联网」项据此收窄为**真机取证**——Q8B 的 XGMAC 路径已于 2026-12-12 取证完成（剩余为 RX 轮询节奏与 MSI-X / ITS 升级）；RPi 5 的 GEM 路径仍待实测。
+* **roadmap 归属**：P2「aarch64 网络栈后续」项的两条真机路径均已闭环——Q8B 的 XGMAC 路径 2026-12-12 取证完成（剩余为 RX 轮询节奏与 MSI-X / ITS 升级），RPi 5 的 GEM 路径 2026-12-13 取证完成（`irq_mode=msix`、`timer_rx_frames=0`、8 MiB 往返 SHA256 一致）。
 
 ### USB devfs 驱动（ARCH-14）
 
@@ -617,7 +617,8 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   `kernel/include/arch/aarch64/fb_remap.h`（4K ping-pong 重映射）。
 * **验证**：宿主单测 `hosttests/cases/test_fb_state.c` 等回归 + 场景 `display.fb.vc_mbox_fb`。
 * **roadmap 归属**：P3「aarch64 GUI 栈」项的**真机分辨率约束**据此收窄——真机显示模式不再只能靠
-  TF 卡 `config.txt`，内核可经 mailbox 自行设置；仍缺 aarch64 侧 GUI E2E 套件与实机取证。
+  TF 卡 `config.txt`，内核可经 mailbox 自行设置；实机取证已于 2026-12-13 闭环（`setres -l` 枚举 9 种模式，
+  当前 `1920x1080 bpp=32 stride=7680`），仍缺 aarch64 侧 GUI E2E 套件。
 
 #### 帧缓冲协调器与显示所有权（Display Ownership Coordinator，2026-10-11）
 
