@@ -204,19 +204,16 @@ static const char *boot_map_check_exact_block(const char *what, uint64_t desc,
  *   - a device window — the handoff's, plus the console's own block when
  *     it lies outside it (the slots its PA range covers in this table):
  *     Device, PXN|UXN;
- *   - the configured boot block B (the one table/slot picked by
- *     base>>30 / (base>>21)&511): Normal, UXN set, PXN clear;
+ *   - the configured boot region B ([AARCH64_BOOT_BLOCK_BASE,
+ *     AARCH64_BOOT_BLOCK_END)): Normal, UXN set, PXN clear;
  *   - everything else: plain Normal PXN|UXN.
  * No assumption is made about where B sits relative to the two tables —
- * a B=0 build must route its executable block through PMD_low0 exactly
+ * a B=0 build must route its executable blocks through PMD_low0 exactly
  * like a 1..2 GiB B routes through PMD_low1. */
 static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
                                            const char *name,
                                            uint64_t pa_base,
-                                           const struct aarch64_device_windows *dev,
-                                           unsigned b_table,
-                                           unsigned b_slot,
-                                           unsigned table_index)
+                                           const struct aarch64_device_windows *dev)
 {
     for (unsigned i = 0; i < 512; i++) {
         char what[32];
@@ -234,7 +231,7 @@ static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
 
         if (device)
             expected_desc = pa | UINT64_C(0x60000000000401);
-        else if (table_index == b_table && i == b_slot)
+        else if (pa >= (uint64_t)AARCH64_BOOT_BLOCK_BASE && pa < (uint64_t)AARCH64_BOOT_BLOCK_END)
             expected_desc = pa | UINT64_C(0x40000000000705);
         else
             expected_desc = pa | UINT64_C(0x60000000000705);
@@ -308,24 +305,19 @@ static void aarch64_boot_map_selftest(void)
 
     /* Step 3: walk BOTH installed L2 tables in place — all 1024 full
      * descriptors classified by B / D / plain Normal (Task 3). The
-     * configured base decides which table holds the single executable
-     * block; a B in the low table (e.g. B=0) must not be misclassified
-     * by any "low slot 0 is never executable" assumption. */
+     * configured range [AARCH64_BOOT_BLOCK_BASE, AARCH64_BOOT_BLOCK_END)
+     * decides which blocks are executable; a B in the low table (e.g. B=0)
+     * must not be misclassified by any "low slot 0 is never executable"
+     * assumption. */
     {
-        const uint64_t b = (uint64_t)AARCH64_BOOT_BLOCK_BASE;
-        const unsigned b_table = (unsigned)(b >> 30);
-        const unsigned b_slot = (unsigned)((b >> 21) & 511);
-
         aarch64_device_windows_get(&dev);
-        r = boot_map_walk_pmd_table(pmd_low0, "PMD_low0[", 0,
-                                    &dev, b_table, b_slot, 0);
+        r = boot_map_walk_pmd_table(pmd_low0, "PMD_low0[", 0, &dev);
         if (r != NULL) {
             fail_reason = r;
             goto fail;
         }
         r = boot_map_walk_pmd_table(pmd_low1, "PMD_low1[",
-                                    UINT64_C(0x40000000),
-                                    &dev, b_table, b_slot, 1);
+                                    UINT64_C(0x40000000), &dev);
         if (r != NULL) {
             fail_reason = r;
             goto fail;

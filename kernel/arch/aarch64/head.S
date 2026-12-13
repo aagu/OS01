@@ -236,8 +236,11 @@ _start:
     cmp     x1, x0
     b.hi    5f                               /* above the identity map */
     ldr     x0, =AARCH64_BOOT_BLOCK_BASE
-    cmp     x23, x0                          /* B is one 2 MiB block */
-    b.eq    .Ldev_window_bad
+    cmp     x23, x0
+    b.lo    3f                               /* strictly below B */
+    ldr     x0, =AARCH64_BOOT_BLOCK_END
+    cmp     x23, x0
+    b.lo    .Ldev_window_bad                 /* inside [B_BASE, B_END) */
     b       3f
 5:  ldr     x0, =AARCH64_BOOT_HIGH_END
     cmp     x1, x0

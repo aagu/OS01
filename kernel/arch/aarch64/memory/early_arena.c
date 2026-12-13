@@ -7,7 +7,7 @@
  * arena is the physical address range reserved for PMM metadata and
  * the runtime page-table pool; it must lie inside the input RAM map AND
  * inside the spec-mandated window [AARCH64_M1_ARENA_LOW,
- * AARCH64_M1_ARENA_HI) (0x40200000..0x80000000) so the pre-MMU BSP
+ * AARCH64_M1_ARENA_HI) ([AARCH64_BOOT_BLOCK_END, AARCH64_BOOT_MAP_END)) so the pre-MMU BSP
  * can reach its base through the existing M0 direct-map alias.
  *
  * Architecture:
@@ -152,7 +152,7 @@ static int validate_ranges(const struct MEMORY_RANGE *ram, size_t count)
         if (e > AARCH64_M1_PA_LIMIT) return -ERANGE;
 
         /* kernel/handoff exclusion: any RAM range overlapping the
-         * M0 normal block B = [0x40000000, 0x40200000) is illegal;
+         * M0 normal block B = [AARCH64_BOOT_BLOCK_BASE, AARCH64_BOOT_BLOCK_END) is illegal;
          * the normalizer subtracts them upstream but the planner
          * refuses defensively. */
         if (s < AARCH64_B_END && e > AARCH64_B_BASE) return -EINVAL;

@@ -124,11 +124,13 @@ void aarch64_build_boot_page_tables(uint64_t tables[AARCH64_BOOT_PT_COUNT][512],
 
     uint64_t pa = 0;
     for (unsigned table = 2; table < 2 + AARCH64_BOOT_MAP_L2_COUNT; ++table) {
-        for (unsigned slot = 0; slot < 512; ++slot, pa += AARCH64_BOOT_BLOCK_SIZE) {
+        for (unsigned slot = 0; slot < 512; ++slot, pa += AARCH64_L2_BLOCK_SIZE) {
             uint64_t attrs = pa >= device_base && pa < device_end
                 ? AARCH64_PT_ATTR_DEVICE
                 : AARCH64_PT_ATTR_NORMAL | BOOT_INNER_SHAREABLE;
-            uint64_t pxn = pa == boot_base ? 0 : AARCH64_PT_DESC_PXN;
+            uint64_t pxn = (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE)
+                ? 0
+                : AARCH64_PT_DESC_PXN;
             tables[table][slot] = pa | block_flags | attrs | pxn;
         }
     }
@@ -148,7 +150,7 @@ void aarch64_build_boot_window(uint64_t tables[AARCH64_BOOT_PT_COUNT][512], unsi
 {
     const uint64_t table_flags = AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE;
     const uint64_t low_end = (uint64_t)AARCH64_BOOT_MAP_END;
-    const uint64_t block = (uint64_t)AARCH64_BOOT_BLOCK_SIZE;
+    const uint64_t block = (uint64_t)AARCH64_L2_BLOCK_SIZE;
 
     if (base < low_end) {
         /* Inside the identity map: the builder left these blocks Normal. */

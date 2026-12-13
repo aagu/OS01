@@ -5,7 +5,7 @@
  *
  * The runtime tree covers exactly three sets per spec §5:
  *   R = the published PMM RAM map (sorted, 2 MiB aligned, ≤16 entries)
- *   B = [0x40000000, 0x40200000) — kernel + handoff normal block
+ *   B = [AARCH64_BOOT_BLOCK_BASE, AARCH64_BOOT_BLOCK_END) — kernel boot normal block(s)
  *   D = runtime early device window (boot_context handoff; the
  *       compile-time fallback is [0x08000000, 0x0a000000)) —
  *       Device-nGnRnE blocks

@@ -194,10 +194,10 @@ static int rt_validate_ram(const struct MEMORY_RANGE *ram, size_t count,
         if (s >= e) { *err = -EINVAL; return -1; }
         if (e > RT_PA_LIMIT) { *err = -ERANGE; return -1; }
 
-        /* R/B kernel-handoff exclusion: any RAM range that overlaps
-         * [0x40000000, 0x40200000) is illegal — the kernel + handoff
-         * window is already excluded upstream, but it is re-checked
-         * here defensively. */
+        /* R/B kernel-boot exclusion: any RAM range that overlaps
+         * [AARCH64_BOOT_BLOCK_BASE, AARCH64_BOOT_BLOCK_END) is illegal —
+         * the kernel boot region is already excluded upstream, but it is
+         * re-checked here defensively. */
         if (s < RT_B_END && e > RT_B_BASE) { *err = -EINVAL; return -1; }
 
         /* R/D Device conflict: any RAM range that touches a device
@@ -805,7 +805,7 @@ static int rt_iter_take(rt_tree_iter_t *it, uint64_t *out_pa,
  * above parts of R):
  *   - D: every 2 MiB block of the device windows, as one PA-ascending
  *     sequence (rt_d_blocks / rt_d_block_pa).
- *   - B: 1 entry at RT_B_BASE.
+ *   - B: every 2 MiB block in [RT_B_BASE, RT_B_END), PA-ascending.
  *   - R: per ram range, PA-ascending.
  */
 typedef struct rt_exp_iter {
@@ -813,6 +813,7 @@ typedef struct rt_exp_iter {
     size_t count;
     size_t d_idx;
     int d_done;
+    uint64_t b_pa;
     int b_done;
     size_t r_idx;
     uint64_t r_pa;
@@ -835,8 +836,9 @@ static void rt_exp_iter_init(rt_exp_iter_t *it,
     it->count = count;
     /* D: one entry per 2 MiB block of every device window. */
     it->d_done = rt_d_blocks() == 0u;
-    /* B: 1 entry. */
-    it->b_done = 0;
+    /* B: one entry per 2 MiB block in [RT_B_BASE, RT_B_END). */
+    it->b_pa = (uint64_t)RT_B_BASE;
+    it->b_done = ((uint64_t)RT_B_BASE >= (uint64_t)RT_B_END);
     /* R: start at ram[0].phys_start if count > 0. */
     if (count > 0u && ram != NULL) {
         it->r_pa = ram[0].phys_start;
@@ -861,7 +863,7 @@ static int rt_exp_iter_advance(rt_exp_iter_t *it)
         if (p < best_pa) { best_pa = p; source = 0; perm = AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE; }
     }
     if (!it->b_done) {
-        if (RT_B_BASE < best_pa) { best_pa = RT_B_BASE; source = 1; perm = AARCH64_PT_KERNEL_RW | AARCH64_PT_EXEC; }
+        if (it->b_pa < best_pa) { best_pa = it->b_pa; source = 1; perm = AARCH64_PT_KERNEL_RW | AARCH64_PT_EXEC; }
     }
     if (!it->r_done) {
         if (it->r_pa < best_pa) { best_pa = it->r_pa; source = 2; perm = AARCH64_PT_KERNEL_RW; }
@@ -880,7 +882,10 @@ static int rt_exp_iter_advance(rt_exp_iter_t *it)
         }
         break;
     case 1:
-        it->b_done = 1;
+        it->b_pa += RT_PAGE_2M;
+        if (it->b_pa >= (uint64_t)RT_B_END) {
+            it->b_done = 1;
+        }
         break;
     case 2: {
         uint64_t end = it->ram[it->r_idx].phys_end;

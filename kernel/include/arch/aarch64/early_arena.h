@@ -4,7 +4,7 @@
  *
  * The arena is the physical address range reserved for PMM metadata
  * + the strict M1 runtime page-table pool. It must live inside the
- * RAM map AND in the spec-mandated window [0x40200000, 0x80000000),
+ * RAM map AND in the spec-mandated window [AARCH64_BOOT_BLOCK_END, AARCH64_BOOT_MAP_END),
  * because the pre-MMU BSP uses M0's identity map at the head of LMA
  * (kernel + handoff) and the runtime TTBR1 is not installed yet, so
  * PA must be reachable via the existing M0 direct-map aliases.
@@ -127,7 +127,7 @@ struct aarch64_early_arena {
  * no entry overlapping the runtime D window (aarch64 device_window,
  * from the boot handoff; compile-time QEMU window when absent), no
  * entry ending past AARCH64_M1_PA_LIMIT, no entry overlapping the
- * kernel/handoff B window [0x40000000, 0x40200000)), checks that the
+ * kernel boot B window [AARCH64_BOOT_BLOCK_BASE, AARCH64_BOOT_BLOCK_END)), checks that the
  * non-empty zone count is <= MAX_NR_ZONES (10), computes the bucket
  * counts and metadata size with checked overflow, picks the first
  * contiguous intersection in [AARCH64_M1_ARENA_LOW,
