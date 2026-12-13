@@ -213,7 +213,7 @@ Tasks register a blocking condition instead of busy-waiting:
 ## Task exit
 
 - `sched_process_exit(status)`（`kernel/sched/exit.c`）：统一的进程退出路径，顺序是**摘除地址空间 → 退休引用 → 收尾 → 发布僵尸 → 接管孤儿**
-  - `arch_exit_detach_mm()` 在 `task_list_lock` 内摘除地址空间（架构后端：`kernel/arch/x86_64/sched/exit.c` / `kernel/arch/aarch64/cpu/user_task.c`）
+  - `arch_exit_detach_mm()` 在 `task_list_lock` 内摘除地址空间（架构后端：`kernel/arch/x86_64/sched/exit.c` / `kernel/arch/aarch64/sched/exit.c`）
   - `mm_put(old_mm)` 在锁外退休引用
   - `arch_exit_finish()` 收尾架构状态
   - `task_publish_process_exit()`（`kernel/sched/core.c`）发布僵尸：孤儿改挂 init / idle，`PF_SELF_REAP` 路径就地回收，并向等待的父进程发 SIGCHLD

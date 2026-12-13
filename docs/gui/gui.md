@@ -2,6 +2,7 @@
 
 > 本文档归集图形/终端/游戏相关工作的实施总结与后续计划。
 > 范围：fb 像素渲染、VT100 终端、alt-screen 协议、Tetris 游戏（已完成），P3 GUI「2D 图形 API」闭环（2026-09-30），以及后续路线图。
+> **注意**：GUI-4（2026-12-13）已一次性移除 LVGL 依赖（submodule + `config/lv_conf.h`），`libgui` 改为原生 C11 引擎。下文 GUI-2 / GUI-3 章节保留了当时基于 LVGL 的实现叙述；**现行**实现与缺口见 [P3 GUI 后续](#p3-gui-后续规划中) 与 `libgui/` 源码。
 
 ---
 
@@ -131,7 +132,7 @@ typedef struct {            /* 32 B；completed_rects 入 0 / 出 k */
 roadmap P3「脏矩形与批量提交」交付（spec：`docs/superpowers/specs/2026-11-19-gfx-damage-batch-present-design.md`）：
 
 - **`GFX_PRESENT_RECTS=0x470D`**：一次 ioctl 携带 ≤`GFX_PRESENT_RECTS_MAX`=64 个 view-local 矩形（`gfx_rect_t` 数组用户指针 + `count`），逐矩形减法式校验；任一矩形非法（或 `count==0`/`>MAX`/`reserved!=0`/`completed_rects!=0` 入向非零/rects 数组不可读）→ 整批拒绝、**零 framebuffer 写入**。批内矩形按数组顺序执行、允许重叠（后者覆盖）。单租约、单 setjmp、整批共用一个 `max_w*4` bounce。`completed_rects` IN/OUT：入 0，成功写回 `count`，失败写回失败点前完整写成的矩形数 k（best-effort，写回 fault 不改变返回值）。`gfx_present_stats` 追加 `batch=/batch_avg_ns=` 字段。
-- **一次逻辑刷新最多一次提交**：terminal `display_submit` 列表路径从「每矩形一次 `GFX_PRESENT_RECT`」（≤64 次 ioctl）改为一次批量 ioctl（NULL hook 保留旧逐矩形路径做注入测试兼容）；LVGL 后端（libgui）在 `flush_cb` 累积本次刷新的 flush area（容量 64，满则 overflow → 整帧回退），present 点一次批量替代原整视图 present。静态界面两侧均为零提交。
+- **一次逻辑刷新最多一次提交**：terminal `display_submit` 列表路径从「每矩形一次 `GFX_PRESENT_RECT`」（≤64 次 ioctl）改为一次批量 ioctl（NULL hook 保留旧逐矩形路径做注入测试兼容）；原生 `libgui` 后端在渲染 flush 点累积本次刷新的 flush area（容量 64，满则 overflow → 整帧回退），present 点一次批量替代原整视图 present（`libgui/src/platform.c:682` 的 `gfx_present_rects()`）。静态界面两侧均为零提交。
 - **复制评估（只评估不实现）**：present 路径每行两次拷贝（user→bounce memcpy + bounce→fb 宽写）。去掉 bounce、user 直写 fb 被否决：模糊 uaccess/fb 层边界、绕过 `fb_write_row_leased` 目的端校验，而收益上限小（bounce 源为 WB 内存，历史实测 fb 宽写 ≈33 ns/pixel 主导；`GFX_TEST_PRESENT_AB` 的 `copy_ns/fb_ns` 可实测占比）。批量路径已把 bounce 从每矩形一个降为整批一个。进一步降复制的正确方向是 page flip/双缓冲（另列 roadmap）。
 - **验收**：hosttests（kernel 48 例含批中 fault/整批拒绝零写入/`completed_rects` 协议；libgfx 31；terminal 598；gui 15）+ QEMU 像素级（`fb_pixel_test` FRAME_BATCH 两矩形一次 ioctl，`fb_pixel_verify.py` 逐像素比对 1440×900 三步全 0 mismatch）+ `SUITE=gfx`/`terminal-present` 门禁不回归。
 
@@ -255,17 +256,18 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 | 项 | 内容 / 完成条件 | 依赖 |
 |----|-----------------|------|
 | **GUI-4 原生 `libgui`（去 LVGL 化 + 字体与资源）** ✅ | 已一次性移除 LVGL 依赖并切换为原生 C11 控件/布局/渲染/输入引擎；内置 5 档（`24/20/16/14/12` px）A8 抗锯齿 ASCII 位图字体与 16×16 A8 图标；提供 `.gfont` v1 文件按需加载（`lseek` + `read` + 定容 LRU 缓存 + 引用计数）与回退链；正式纳入 `GUI_WIDGET_SLIDER` 与单行 `GUI_WIDGET_TEXTINPUT` | GUI-1 ✅、GUI-2 ✅、GUI-3 ✅、GUI-2b ✅ |
-| **GUI-5 Window Server + compositor** | 单独设计 surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取与进程退出回收；可信窗口服务器统一呈现，收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。IPC/共享内存能力先评估，缺项独立补齐；客户端允许使用 LVGL 或其他绘制库 | GUI-1 ✅、GUI-2 ✅、GUI-2b ✅；IPC/共享缓冲与图形权限设计 |
+| **GUI-5 Window Server + compositor** | 单独设计 surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取与进程退出回收；可信窗口服务器统一呈现，收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。IPC/共享内存能力先评估，缺项独立补齐；客户端允许使用任意绘制库 | GUI-1 ✅、GUI-2 ✅、GUI-2b ✅；IPC/共享缓冲与图形权限设计 |
 | **GUI-6 terminal 窗口化** | 保留 PTY/VT100 核心，将渲染输出接入窗口 surface；键盘只投递到焦点终端，验证 Ctrl-C、alt-screen、窗口关闭和 shell 存活；缩放时更新 PTY winsize 并接通 SIGWINCH | GUI-5；terminal/PTY ✅；SIGWINCH ✅ |
 
-顺序：**GUI-4** → **GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
+顺序：**GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
 
 #### GUI-4 的现状边界
 
-- **GUI/LVGL 栈当前字体仍为内置 `lv_font_montserrat_{12,14,16,20,24}`**（`config/lv_conf.h:659-665`），CJK 源全关（`:682-683`），默认 `lv_font_montserrat_14`（`:701`）；字形集为 ASCII + U+00B0/U+2022 + FontAwesome 图标。**无中文字形、无自建裁剪位图字体**。
-- **构建产物实为 6 个字体对象**——`lv_font_montserrat_14_aligned` 也被编入（其自有宏默认 1，`thirdpart/lvgl/src/font/lv_font_montserrat_14_aligned.c:25-27`，bpp 8 / stride 16，字形集相同）。
-- **唯一自建位图资源是图标而非字体**：`libgui/assets/cursor-arrow.png` → `libgui/src/cursor_icon.c`（16×24 ARGB8888，`tools/gen_cursor_icon.py`）——即「编译内置图标」已部分落地。
-- **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关，**不可据此认为 GUI-4 已部分落地**。
+- **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
+- **`.gfont` v1 按需加载已落地**：`libgui/include/gui/gui_resource.h` 提供 `gui_font_load_file()`（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）、`gui_font_unload()` 与 `gui_font_set_fallback()`；后者按主题角色绑定回退字体，渲染器在目标码点缺失时自动查询。
+- **图标**：内嵌 16×16 A8 图标（`libgui/src/icon_builtin.c`）；另有 16×24 指针图标由 `tools/gen_cursor_icon.py` 从 `libgui/assets/cursor-arrow.png` 离线生成（`libgui/src/cursor_icon.c`）。
+- **资源生命周期仍不完整**：`.gfont` 字体带引用计数与 LRU 缓存，但**无图片解码器**（全树无 PNG / JPEG 路径）、无 layer / surface 对象与引用计数。
+- **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关。
 
 #### GUI-6 的既有支撑
 
@@ -276,21 +278,21 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 | 项 | 当前边界 / 后续工作 | 验收依据 |
 |----|---------------------|----------|
 | 帧耗时与呈现能力 | 分别测量绘制、复制、内核提交和等待开销，覆盖多分辨率及实际阴影/滚动/动画场景；按瓶颈优化。vsync、page flip、write-combining 或 GPU 后端另行设计；当前私有缓冲不保证无撕裂 | 记录帧耗时分布、CPU 占用与上传量；优化前后使用同一场景比较 |
-| 内存池与资源生命周期 | 评估 4 MiB TLSF 池是否适合桌面；大型绘制缓冲使用 mmap，预算包含字体、图片、图层与多窗口 surface。测试反复创建/销毁、低内存和池耗尽，明确失败处理 | 内存占用有上限；长期运行无持续增长；耗尽不崩溃或破坏状态 |
-| libc / 可选 LVGL 能力 | `lseek` 归位、pthread 后端、FreeType/ThorVG/图片解码库逐项审计（详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
+| 内存池与资源生命周期 | 评估现有每平台 1 MiB 匿名 mmap 池是否适合桌面；大型绘制缓冲使用 mmap，预算包含字体、图片、图层与多窗口 surface。测试反复创建/销毁、低内存和池耗尽，明确失败处理 | 内存占用有上限；长期运行无持续增长；耗尽不崩溃或破坏状态 |
+| libc / 可选能力 | `lseek` 归位、pthread 后端、图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
 | 构建与版本维护 | 持续验证无修改构建、配置/头文件变更重编、staging 孤立文件清除及已发布 sysroot 编译；审计实际 archive 与当前对象清单一致，删除源码时重建归档。保留固定版本，升级单独回归 | 增量结果与干净构建一致；无陈旧归档成员；符号审计与 GUI 回归通过 |
 
 #### 帧耗时的现状边界
 
-**仍缺**：跨分辨率的帧耗时分布统计与统一帧时序子系统——现有计时是诊断级（内核 present 统计 `kernel/driver/gfx.c:352`、present A/B 诊断 ioctl `GFX_TEST_PRESENT_AB`（`kernel/driver/gfx.c:1081`）、Tetris 的 `elapsed_ns`（`user/tetris/tetris.c:259-264`）、terminal `[term-present]` 的 `begin_ns/end_ns/success_ns` 上报（`user/terminal/terminal_display.c:286-291`）），**全树无 frame-timing 符号**；`user/terminal/terminal.c:33` 的 `FRAME_INTERVAL_MS 33` 是**节流**常量而非计时测量，`config/lv_conf.h:1117` 的 LVGL FPS 监视器关闭。
+**仍缺**：跨分辨率的帧耗时分布统计与统一帧时序子系统——现有计时是诊断级（内核 present 统计 `kernel/driver/gfx.c:352`、present A/B 诊断 ioctl `GFX_TEST_PRESENT_AB`（`kernel/driver/gfx.c:1081`）、Tetris 的 `elapsed_ns`（`user/tetris/tetris.c:259-264`）、terminal `[term-present]` 的 `begin_ns/end_ns/success_ns` 上报（`user/terminal/terminal_display.c:286-291`）），**全树无 frame-timing 符号**；`user/terminal/terminal.c:33` 的 `FRAME_INTERVAL_MS 33` 是**节流**常量而非计时测量。
 
 #### 内存池的现状边界
 
-4 MiB 池定义在 `config/lv_conf.h:72`（`LV_MEM_SIZE`），但实体是**每进程静态 BSS 数组**（`thirdpart/lvgl/src/stdlib/builtin/lv_mem_core_builtin.c:80-83` 的 `work_mem_int[]` → `lv_tlsf_create_with_pool`），**GUI 进程数增加即是实打实的预算问题**；大型绘制缓冲已走 mmap（`libgui/src/platform.c:349-350` draw buffer、`:358-359` 离屏 shadow canvas，释放 `:436-438,515-517`）；已有内存**统计**接口 `gui_platform_stats.pool_total/pool_used/pool_max_used`（`libgui/include/gui/gui_platform.h:134-136`，取自 `libgui/src/platform.c:614-618` 的 `lv_mem_monitor`），但**资源生命周期管理完全缺失**（无字体/图片加载器、无 layer/surface 对象、无引用计数；LVGL 全部图片解码器关闭：`config/lv_conf.h:986,989,992,1000,1003,1006`），反复创建/销毁、低内存、池耗尽测试均未做。
+池已随 GUI-4 改为**每平台 1 MiB 匿名 mmap**（`libgui/internal/gui_pool_private.h` 的 `GUI_NATIVE_POOL_BYTES`；`libgui/src/native_pool.c` 实现 16 字节对齐边界标记双向合并分配器，`libgui/src/platform.c:345` 创建、平台销毁时 `munmap` 归还）——不再是每进程静态 BSS 数组，GUI 进程数增加不再是实打实的预算问题；大型绘制缓冲同样走 mmap（`libgui/src/platform.c:349-350` draw buffer、`:358-359` 离屏 shadow canvas，释放 `:436-438,515-517`）；已有内存**统计**接口 `gui_platform_stats.pool_total/pool_used/pool_max_used`（`libgui/include/gui/gui_platform.h:134-136`）。但**资源生命周期管理仍不完整**：`.gfont` 外部字体已带引用计数与 LRU 字形缓存，**图片解码器仍缺**（全树无 PNG / JPEG 路径）、无 layer / surface 对象与引用计数，反复创建/销毁、低内存、池耗尽测试亦未做。
 
 #### 构建与版本维护的现状边界
 
-**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（busybox / doomgeneric / lvgl / musl-libc-algorithms / posix-uefi——**mbedtls 无 manifest**，走 `config/mbedtls-sources.mk`）。
+**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（busybox / doomgeneric / musl-libc-algorithms / posix-uefi——**mbedtls 无 manifest**，走 `config/mbedtls-sources.mk`；LVGL 已随 GUI-4 移除）。
 
 **缺口**：「删除源码时重建归档」对 `libm.a` 与 `libc.a` 成立（libc.a 自 T3 起对象清单 stamp **普通前置** + `rm -f` 重建，2026-11-28，见 `libc/Makefile:142-151`），但 `libk.a` 直接 `ar rcs` 不删包（`libc/Makefile:153-155`）——删源码后旧成员会残留；且**没有任何目标断言「归档成员 == 当前对象清单」**（仅 mbedtls 有对应回归 `qemutests/test_build_incremental.py:88`）。
 

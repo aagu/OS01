@@ -5,6 +5,63 @@
 
 ## 2026-12-13
 
+- refactor(sched,signal): **DUP-13 + ABS-S11 闭环——POSIX 信号出队状态机上提中立层，致命信号检测中立化**：
+  - **出队状态机统一**：`kernel/sched/signal.c` 抽提中立 `signal_dequeue_action()`（声明于 `kernel/include/sched/signal.h`），双架构共用同一套出队与默认动作判定（`pending & ~blocked` 过滤、`SIGKILL` / `SIGSTOP` 不可屏蔽、`SIG_IGN` 清除、`SIG_DFL` 默认忽略 / PID 1 免疫 / 致命退出、`sa_restorer == NULL` 终止）；架构层只保留用户态 `sigframe` 构造、FP 保存 / 恢复与寄存器帧改写（x86_64 `kernel/arch/x86_64/intr/trap.c`、aarch64 `kernel/arch/aarch64/intr/signal.c`）。消除原有「x86_64 按 `1..NSIG-1` 顺序扫描 vs aarch64 优先 `SIGKILL` + `ctzll`」的语义漂移。
+  - **致命信号检测中立化**：`arch_signal_pending_fatal()` 全树 0 命中，改由 `kernel/sched/signal.c` 的 `signal_pending_fatal()` / `signal_pending_fatal_for()` 承担；`kernel/fs/file.c`、`kernel/fs/unix_socket.c`、`kernel/net/socket.c`、`kernel/net/sys_arch.c`、`kernel/tty/tty.c` 共 13 处调用点的阻塞 I/O `-EINTR` 判定双架构一致——aarch64 阻塞管道 / socket / TTY 此前无法被致命信号打断的静默缺陷闭环。
+  - **残留（已在 roadmap 记为治理收尾项）**：aarch64 投递入口仍是架构专名 `aarch64_do_signal_delivery()`，`kernel/include/arch/thread.h` 的 aarch64 分支仍保留 `arch_do_signal_delivery()` 空桩，故 `kernel/tty/tty.c` 的 `arch_do_signal_delivery(NULL)` 清理路径双架构仍不一致（x86_64 已用 `signal_clear_ignored()` 清理被忽略的挂起信号，aarch64 为空操作）。
+  - **门禁**：`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(sched): **DUP-14 闭环——全局进程链表 PID 查找统一 + `exec` 信号重置上提中立层**：
+  - **PID 查找收敛**：新增 `task_find_by_pid_locked()`（`kernel/include/sched/task.h`）替代 9 处手写 `init_task_union.task.list` 遍历循环——`kernel/sched/{core.c,signal.c,task_mm.c}`、`kernel/syscall/sys_proc.c`、`kernel/fs/{procfs.c,procfs_snap.c}` 与 3 个内核自测用例统一调用；`kernel/sched/task_mm.c` 的 24 行查找逻辑归并进公共实现，`pos->next` 与 `task_list_next(pos)` 混用随之收敛。
+  - **`exec` 信号重置上提**：新增 `signal_reset_exec()`（`kernel/include/sched/signal.h`），在 `kernel/sched/exec.c` 的 `sched_exec_commit_prepared()` 的 `task_list_lock` 临界区内统一执行——按 POSIX `execve` 保留 `SIG_IGN` 处置，其余归位 `SIG_DFL` 并清空 `sa_flags` / `sa_mask` / `sa_restorer`；双架构 `arch_exec_commit()` 不再各自直接操作 `tsk->sighand`，消除 x86_64 与 aarch64 的重置语义分叉。
+  - **门禁**：`make PROFILE=x86_64-clang test-host`（含 `test_sched_exec`）与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(sched): **DUP-15 闭环——双架构 FPU 保存区分配与 idle 停机主循环统一**：
+  - **FPU 分配统一**：中立 `fpu_area_alloc()`（`kernel/sched/core.c`）按 `ARCH_FPU_STATE_SIZE` 统一走 `kmalloc` 并调用 `arch_fpu_init_state(void *aligned)` 初始化架构控制字，取代 `kernel/arch/x86_64/sched/exec.c`（用 `malloc`）与 `kernel/arch/aarch64/cpu/task_arch.c`（用 `kmalloc`）两份同逻辑实现（各自 16 字节对齐 + 清零）。
+  - **idle 主循环统一**：中立 `sched_idle_loop()`（`kernel/sched/core.c`）抽提 `arch_cpu_halt()` + `need_resched` + `schedule()` + `arch_local_irq_enable()` 循环，供 `idle_task_resume()`、`kernel/arch/x86_64/cpu/sched_boot.c` 与 `kernel/arch/x86_64/smp/smp.c` 复用。
+  - **门禁**：`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(sched): **ABS-S12 闭环——中立负载均衡器去 `aarch64_vm_task_editing()` 直接架构耦合**：
+  - `kernel/include/arch/sched.h` 新增中立谓词 `bool arch_task_migratable(const task_t *t)`：x86_64 实现恒返回 `true`（`kernel/arch/x86_64/cpu/sched_notify.c`），aarch64 实现返回 `!aarch64_vm_task_editing(task)`（`kernel/arch/aarch64/memory/user_vm.c`）；`kernel/sched/balance.c` 的跨核迁移热路径改调该谓词，不再前向声明并直接调用 `aarch64_vm_task_editing()`，恢复调度核心与架构 VM 层的边界。
+  - 残留（不影响行为，未单列待办）：`kernel/sched/balance.c` 内两个静态局部 helper `aarch64_rq_ready_locked()` / `pull_aarch64_user_task()` 仍带 `aarch64_` 前缀。
+  - **门禁**：`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(sched): **ABS-S13 闭环——中立调度层 13 处 `#ifdef AARCH64_*` 自测钩子收口至 `sched_selftest_hooks.h`**：
+  - `kernel/sched/core.c`（9 处）、`kernel/sched/balance.c`（3 处）与 `kernel/sched/wait.c`（1 处，含内联 `extern` 声明）的架构专属条件编译与 `<selftest/aarch64_user_runtime.h>` 直接包含，统一改为 `kernel/include/selftest/sched_selftest_hooks.h` 中的架构中立内联钩子（`sched_hook_before_finish()` / `sched_hook_migration_veto()` / `sched_hook_wait_reaped()` 等）；非自测构建下编译为零开销空宏。
+  - **门禁**：`grep -rn AARCH64_ kernel/sched/` 0 命中；`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(aarch64,sched): **ABS-S14 闭环——拆分 `kernel/arch/aarch64/cpu/user_task.c` 巨石文件，对齐双架构 `arch/<arch>/sched/` 结构**：
+  - `arch_fork_*` 拆至 `kernel/arch/aarch64/sched/fork.c`、`arch_exec_*` 归并至 `kernel/arch/aarch64/sched/exec.c`、`arch_exit_*` 拆至 `kernel/arch/aarch64/sched/exit.c`、信号帧与 `sigreturn` 拆至 `kernel/arch/aarch64/intr/signal.c`；`user_task.c` 收敛为 EL0 运行时 / MM / TLS 切换与 EL0 同步异常路由（1540 → 943 行）。双架构形成对称的 `arch/<arch>/sched/{fork,exec,exit}.c` 结构。
+  - 残留（不影响行为，未单列待办）：`user_task.c` 943 行未进一步压到原验收标准设想的 600 行以内。
+  - **门禁**：`make PROFILE=aarch64-clang validate-kernel` 通过（`kernel.elf` 无未定义符号、机器类型 `EM_AARCH64`、`_start` 与 `kernel_main` 就位）；`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(arch): **ABS-D7 闭环——x86 TSS 启动钩子下沉出中立 `arch/thread.h` 门面**：
+  - `arch_task_init_early()` / `arch_task_boot_state()` / `arch_task_init_platform()` 三项仅 x86_64 内部使用的 TSS 专属初始化钩子，重命名为 `x86_task_init_early()` / `x86_task_boot_state()` / `x86_task_init_platform()` 并迁至 `kernel/include/arch/x86_64/task_arch.h`，实现落在 `kernel/arch/x86_64/cpu/task_arch.c`；中立层与 aarch64 零调用的伪中立门面及其 aarch64 空桩一并移除。
+  - 残留（不影响行为，未单列待办）：`kernel/include/arch/thread.h` 未整体删除，仍保留 `ARCH_FPU_STATE_SIZE` 与 `arch_do_signal_delivery()` 门面（其 aarch64 空桩见 DUP-13 / ABS-S11 条目的残留说明）。
+  - **门禁**：`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- refactor(sched,arch): **ABS-D8 闭环——消除 `core.c` 弱符号 `arch_context_run_deferred_work()` 并收敛进程生命周期碎片头**：
+  - `kernel/sched/core.c` 为 `arch_context_run_deferred_work()` 保留的 `__attribute__((weak))` 空默认移除，转为强链接契约——双架构均已提供强实现（`kernel/arch/x86_64/intr/context_return.c` 与 `kernel/arch/aarch64/intr/trap.c`），二者逻辑仅差 `cpu_id() == 0` 门控。
+  - 进程生命周期碎片头收敛：`kernel/include/sched/{fork,exec}.h` → `kernel/include/sched/process.h`，`kernel/include/arch/{fork,exec,exit}.h` → `kernel/include/arch/process.h`。
+  - **门禁**：`kernel/sched/core.c` 零 `weak` 符号；`make PROFILE=x86_64-clang test-host` 与 `make PROFILE=x86_64-clang test-static` 全绿。
+
+- feat(gui): **GUI-4 闭环——`libgui` 去 LVGL 化，切换原生 C11 引擎并交付字体 / 图标资源体系**：
+  - **一次性移除 LVGL 依赖**：删除 `thirdpart/lvgl` submodule、`config/lv_conf.h`（1530 行）、`libgui/lvgl_sources.mk` 与 `scripts/audit_lvgl_symbols.sh`；`libgui` 换为原生 C11 控件 / 布局 / 渲染 / 输入引擎，已发布公共头无 `lv_*` 符号。
+  - **字体与图标资源**：内嵌 5 档（24 / 20 / 16 / 14 / 12 px）A8 抗锯齿 ASCII 位图字体与 16×16 A8 图标；新增 `libgui/include/gui/gui_resource.h` 提供 `.gfont` v1 按需加载（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）+ 引用计数 + 按主题字号角色的回退字体链。
+  - **控件扩展**：公共头纳入 `GUI_WIDGET_SLIDER` 与单行 `GUI_WIDGET_TEXTINPUT`；内存池改为每平台 1 MiB 匿名 mmap（`GUI_NATIVE_POOL_BYTES`），不再是每进程静态 BSS 数组。
+  - **门禁**：`make PROFILE=x86_64-clang test-host`（含 `test_gui_font` / `test_gui_widgets_ext` / `test_gui_platform` / `test_gui_theme` 等）与 `make PROFILE=x86_64-clang test-static`（含 `gui-build-audit`）全绿。
+
+- fix(hosttests): **闭环 `docs/roadmap.md` Parked 项——`test_aarch64_geni_console` 宿主用例红灯根因定位并修复**：
+  - **根因**：`shared/include/arch/aarch64/acpi.h` 的 GENI SPCR 接口 ID 被误改——`AARCH64_ACPI_SPCR_IFACE_QCOM_GENI` 曾被写成 `0x0eu`（该值实为 SBSA），正确的 QCOM GENI 值是 `0x13u`；fixture 因此让 `aarch64_uart_is_geni()` 恒返回假，GENI SE 寄存器读全 0，控制台 RX 通道不投递字节。`9e6fd298` 恢复接口 ID（`0x0eu` 归 `AARCH64_ACPI_SPCR_IFACE_SBSA`，GENI 改 `0x13u`）并补 `fan_devfs_register_all` hosttest stub。
+  - **复核时序**：该 Parked 项于 2026-12-12 17:41 在 `cfcb8dfa` 上复核仍为红灯（失败签名逐字一致），而根因修复 `9e6fd298` 于同日 18:02 落地，故当时只能记为「根因待定位」。复跑 `test_aarch64_geni_console.elf`：`Total: 75 | Passed: 75 | Failed: 0`，套件 `total=8 passed=8 failed=0 skipped=0`。
+  - **门禁**：`make PROFILE=x86_64-clang test-host` 全绿（`[hosttests] all host test binaries passed`）。
+
+- docs(roadmap): **路线图清理——移除已完成项、滚动裁剪闭环索引并同步配套文档**：
+  - **移除已完成项**：删除 P2 治理小节的 9 项任务表（`DUP-13..15` / `ABS-S11..14` / `ABS-D7..8`；四轮 37 项治理任务现已全部闭环），改写为指针式表述 + 最近一轮落地要点；删除 P3 的 GUI-4 行并把推进顺序改为 GUI-5 → GUI-6；压缩 P5 各行中已闭环的叙述段（动态链接器 T1–T4、clone 线程上下文、`exec` itimer 语义、HTTPS 首版、AF_UNIX 匿名流式首版、`ospkg`），只保留剩余范围；P3「内存池与资源生命周期」与「libc / 可选能力」两行按 GUI-4 后的真实状态订正（每平台 1 MiB 匿名 mmap 池、图片解码库随 LVGL 移除后全树无 vendored 源码）；「待办总览」计数与基准提交同步（P2 治理 9 → 1 收尾残留，P3 8 → 7，基准 `8cd79e6` → `c430fb04`）。
+  - **闭环索引滚动**：窗口由 2026-12-10 ~ 2026-12-13 前移为 2026-12-12 ~ 2026-12-13，移除 8 条更早条目（完整记录仍在本文档），新增 13 条（9 项治理闭环 + GUI-4 + BusyBox HTTPS + AF_UNIX socketpair + aarch64 el0-selftest 回归修复 + GENI 红灯闭环）。
+  - **Parked 核销**：`test_aarch64_geni_console` 红灯项根因已定位并修复（`9e6fd298`），复跑 75/75 全过，条目移出 Parked；其余 5 项（RP1 MSI-X deferred minors、GUI `test_lvgl` 偶发 SIGSEGV、ash 偶发 SIGSEGV、动态 SMP deferred minors、Craton 改名暂缓）仍挂起。
+  - **配套文档同步**：`docs/arch.md` facade 矩阵订正 `arch_context_run_deferred_work` 的弱默认已去除（双架构均强定义）；`docs/sched/scheduler.md` 与 `docs/memory/memory.md` 订正 aarch64 `arch_exit_detach_mm` / fork 后端的文件路径（ABS-S14 拆分后为 `kernel/arch/aarch64/sched/{exit,fork}.c`）；`docs/signal/signal.md` 订正 aarch64 `exec` 路径；`docs/gui/gui.md` 同步 GUI-4 后的字体 / 图标 / 内存池现状，清理已不存在的 `config/lv_conf.h` 与 `thirdpart/lvgl` 引用。
+
 - fix(syscall,aarch64,selftest): **修复 `roadmap.md` Parked 项——`aarch64` `MODE=el0-selftest` 回归（`SYS_wait4` 拆分与 `waitpid`/`exec_retire` 调度竞态）**：
   - **UAPI / ABI 恢复**：`b509a0fa` 为 `SYS_waitpid`（12）增加第 4 参数 `rusage`（`ctx->args[3]`），导致裸汇编调用方（`aarch64_user_exec.S`、`aarch64_user_waitpid.S` 等）未清零 `x3` 时触发 `-EFAULT`。现将 4 参数 `SYS_wait4` 独立为号 `88`（`kernel/include/uapi/syscall.h`、`libc/include/sys/syscall.h`、`kernel/syscall/dispatch.c`、`compat/proc.c`、`compat/table_x86_64.c`、`libc/unistd/waitpid.c`），`sys_native_waitpid()` 恢复严格 3 参数语义并忽略 `args[3]`；同步更新 `qemutests/syscall_boundary_audit.py`、`docs/syscall/syscall.md` 与 `hosttests/cases/test_{waitpid,compat_linux,syscall_dispatch,nofile_limits}.c`。
   - **EL0 自测调度竞态修复**：`kernel/selftest/fixtures/aarch64_user_waitpid.S` 的 `.Lchild2` 改用 `SYS_clock_gettime(CLOCK_MONOTONIC)` + `WP_SVC_YIELD` 保持存活 50 ms，避免 SMP=2 下 CPU1 空转耗尽 128 次 yield 导致 `WNOHANG` 提前回收；`kernel/selftest/test_exec_retire.c` 的 aarch64 `test_exec_retire()` 改在 `kernel_thread_on_cpu(..., 0)` 线程执行（而非 `rq->idle`），避免被暂停在 CPU0 的用户任务饿死至 `bounded_pause` 超时。
@@ -122,7 +179,7 @@
   - **共享磁盘命名分配**：在 `kernel/include/block/blockdev.h` 与 `kernel/block/blockdev.c` 新增 `block_alloc_disk_name(prefix, out_name, max_len)`，在 `g_registry_lock` 下扫描 `<prefix><a..z>` 避让已注册名称；`kernel/driver/ahci.c` 删除私有 `ahci_alloc_disk_name()` 改用该接口，`kernel/driver/virtio_blk.c` 去掉 `'a' + s_dev_count` 硬编码改为调用 `block_alloc_disk_name("hd", ...)`，消除 `ahci` 先占用 `hda` 时 `virtio-blk` `-EEXIST` 失败。
   - **测试与验证**：`hosttests/cases/test_virtio_blk_udm.c` 新增 `test_remove_reset_fail_preserves_dev_failed` 与 `test_disk_name_skips_existing_hda`（`test_virtio_blk_udm.elf` 371/371 PASS）；`qemutests/aarch64_pcie_test.py` 的 `ahci-virt` 对齐为读取 `/dev/hda`（因 `ahci` 在 `device-boot` 阶段先于 `virtio-blk` 探测），`make PROFILE=aarch64-clang test-aarch64-pcie` 中 `ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam` 均 PASS（`bochs-virt` 在 `thermal` 后挂起，属既有问题）；`make test-host` 与 `make test-static` 全绿。
 
-- refactor(net,virtio): **DUP-5 闭环——VirtIO-net 协议层与传输层解耦，PCI Legacy 与现代 MMIO 共用同一份协议核心**（分支 `feat/dup-5-virtio-net-core`，设计 [`superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md`](superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md)）：
+- refactor(net,virtio): **DUP-5 闭环——VirtIO-net 协议层与传输层解耦，PCI Legacy 与现代 MMIO 共用同一份协议核心**（分支 `feat/dup-5-virtio-net-core`）：
   - **架构分层**：协议层（vring 描述符/avail/used、RX 有界快照与 pbuf 交付、TX 页所有权与 used-id 回收、`net_device_ops`、stop 状态机与在途引用）上提为架构中立 `kernel/driver/virtio_net_core.c`（接口 `kernel/include/driver/virtio_net_core.h`，环类型与屏障 helper 在 `kernel/include/bus/virtio/vring.h`）；PCI Legacy `kernel/arch/x86_64/driver/virtio-net.c` 与 virtio-mmio `kernel/driver/virtio_net_mmio.c` 只保留传输附着（槽位/BDF 发现、reset 与 feature 握手、环分配与发布、中断归属、拆解顺序）。
   - **核心中立性**：核心不含任何 PCI/MMIO 寄存器偏移、I/O 端口操作或按架构的条件编译；传输差异一律经 `struct virtio_net_profile` 表达——PCI 为 10 字节头 / RX 载荷 1599 / poll 上限 64 / 保留一个 TX 槽 / poll 返回已消费数 / 不上报 IRQ 计数，MMIO 为 12 字节头 / RX 载荷 1600 / poll 上限 16 / TX 用满全部槽 / poll 返回已交付数 / 上报 IRQ 计数。
   - **行为收紧**：`virtio_net_core_irq` 改为只在传输确认了已定义 ISR 位时才计数并唤醒——未定义位单独出现时既不 ack、不计数也不唤醒；MMIO 的 IRQ 计数因此与旧驱动一致。

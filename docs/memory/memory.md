@@ -478,7 +478,7 @@ PTE 位与 MMU 指令——两个架构的语义因此互相渗透。
 起初下沉到 `kernel/arch/x86_64/sched/`，但「进程生命周期与用户 VM 统一」落地后这三个文件
 **回到架构中立的 `kernel/sched/`**（`fork.c` / `exec.c` / `exit.c` / `wait.c` / `task_mm.c`），
 架构侧只保留后端实现 `kernel/arch/x86_64/sched/{fork,exec,exit}.c` 与
-`kernel/arch/aarch64/sched/exec.c`（aarch64 的 fork 后端在 `kernel/arch/aarch64/cpu/user_task.c`）。
+`kernel/arch/aarch64/sched/{fork,exec,exit}.c`。
 
 **DUP-1 / DUP-4 再次把「架构侧重复实现」上提为架构中立**：`kernel/sync/futex.c`、
 `kernel/syscall/sys_misc.c` 与 `kernel/driver/bga.c` 一度下沉到 `kernel/arch/x86_64/` 的对应目录，

@@ -84,7 +84,7 @@ POSIX 间隔定时器（`SYS_alarm`=85、`SYS_setitimer`=86、`SYS_getitimer`=87
 2. **`ITIMER_VIRTUAL` → `SIGVTALRM` (26)**：仅在用户态时钟 tick（`itimer_virt_prof_tick(cur, in_user=true)`）递减，睡眠不消耗预算，到期置位 `SIGVTALRM` 并按周期重装。
 3. **`ITIMER_PROF` → `SIGPROF` (27)**：在用户态与内核态时钟 tick（`itimer_virt_prof_tick`）均递减，睡眠不消耗预算，到期置位 `SIGPROF` 并按周期重装。
 
-`fork()` 清空子进程全部三类定时器；`execve()` **保留全部三类定时器**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF`——`exec` 复用同一 `task_struct` 只换 `mm`，不动 `it_real` / `it_virt_*` / `it_prof_*` 字段；两架构一致，见 `kernel/arch/x86_64/sched/exec.c` 与 `kernel/arch/aarch64/cpu/user_task.c`），但按 POSIX 把**已捕获**信号的处置重置为 `SIG_DFL`；进程退出（`itimer_task_exit`）卸载定时器节点。
+`fork()` 清空子进程全部三类定时器；`execve()` **保留全部三类定时器**（`ITIMER_REAL` / `ITIMER_VIRTUAL` / `ITIMER_PROF`——`exec` 复用同一 `task_struct` 只换 `mm`，不动 `it_real` / `it_virt_*` / `it_prof_*` 字段；两架构一致，见 `kernel/arch/x86_64/sched/exec.c` 与 `kernel/arch/aarch64/sched/exec.c`），但按 POSIX 把**已捕获**信号的处置重置为 `SIG_DFL`；进程退出（`itimer_task_exit`）卸载定时器节点。
 
 ### 可中断等待判定与锁序
 
