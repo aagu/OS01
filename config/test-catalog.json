@@ -3857,6 +3857,18 @@
       }
     },
     {
+      "id": "test_gui_font",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.font.gfont_and_fallback"
+      ],
+      "source": "hosttests/cases/test_gui_font.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_gui_input_decode",
       "layer": "host",
@@ -4058,6 +4070,18 @@
       "origin": {
         "from": "hosttests/special_target"
       }
+    },
+    {
+      "id": "test_gui_widgets_ext",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.widgets.slider_textinput_scroll"
+      ],
+      "source": "hosttests/cases/test_gui_widgets_ext.c"
     },
     {
       "id": "test_harness_process",

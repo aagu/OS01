@@ -12099,6 +12099,54 @@
         "action": "unique",
         "reason": "Primary host unit test verifying Modern VirtIO 1.0+ PCI transport and virtio-net-pci driver"
       }
+    },
+    {
+      "id": "gui.font.gfont_and_fallback",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "font",
+      "trigger": "host runner invokes test_gui_font.elf",
+      "assertions": [
+        "builtin 5-size A8 ASCII fonts, UTF-8 decoding, .gfont v1 on-demand loader, LRU cache eviction, fallback rendering, refcounting, and corrupt file rejection pass all assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gui_font"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui_font.c",
+        "selector": "test_gui_font",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-4 builtin A8 fonts and .gfont v1 on-demand fallback loader"
+      }
+    },
+    {
+      "id": "gui.widgets.slider_textinput_scroll",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "widgets",
+      "trigger": "host runner invokes test_gui_widgets_ext.elf",
+      "assertions": [
+        "GUI_WIDGET_SLIDER, single-line GUI_WIDGET_TEXTINPUT, gui_widget_get_text, scroll APIs, GUI_EVENT_VALUE_CHANGED, and gui_widget_set_icon pass all assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gui_widgets_ext"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui_widgets_ext.c",
+        "selector": "test_gui_widgets_ext",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-4 slider, textinput, scroll, and icon widget contracts"
+      }
     }
   ]
 }

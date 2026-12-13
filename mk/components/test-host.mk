@@ -14,6 +14,7 @@ test-host: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	python3 tools/tests/check_ptls_fixture.py --selftest
 	python3 tools/tests/test_kernel_headers.py
 	python3 tools/tests/test_cursor_icon.py
+	python3 tools/gen_gfont.py --check
 
 .PHONY: test-host-case
 test-host-case: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
@@ -256,7 +257,7 @@ _test-resolution-host-run-hooks:
 # CASE accepts any registered case or all (default); unknown cases abort
 # non-zero before invoking submake.  The per-case spec contracts live in
 # the matching hosttests/cases/test_gui_* sources and plan docs, not here.
-$(eval $(call host_case_group,test-gui-host,platform lvgl devfs-input input-frame input-route input-decode input-nonce input-platform input-lvgl theme theme-apply desktop-state desktop-shell desktop-audit widget widget-layout widget-appearance widget-event focus,rootfs,CASE,,platform:test-gui-platform lvgl:test-gui-lvgl devfs-input:test-gui-devfs-input input-frame:test-gui-input-frame input-route:test-gui-input-route input-decode:test-gui-input-decode input-nonce:test-gui-input-nonce input-platform:test-gui-input-platform input-lvgl:test-gui-input-lvgl theme:test-gui-theme theme-apply:test-gui-theme-apply desktop-state:test-gui-desktop-state desktop-shell:test-gui-desktop-shell desktop-audit:test-gui-desktop-audit widget:test-gui-widget widget-layout:test-gui-widget-layout widget-appearance:test-gui-widget-appearance widget-event:test-gui-widget-event focus:test-gui-focus))
+$(eval $(call host_case_group,test-gui-host,platform lvgl devfs-input input-frame input-route input-decode input-nonce input-platform input-lvgl theme theme-apply desktop-state desktop-shell desktop-audit widget widget-layout widget-appearance widget-event focus font widgets-ext,rootfs,CASE,,platform:test-gui-platform lvgl:test-gui-lvgl devfs-input:test-gui-devfs-input input-frame:test-gui-input-frame input-route:test-gui-input-route input-decode:test-gui-input-decode input-nonce:test-gui-input-nonce input-platform:test-gui-input-platform input-lvgl:test-gui-input-lvgl theme:test-gui-theme theme-apply:test-gui-theme-apply desktop-state:test-gui-desktop-state desktop-shell:test-gui-desktop-shell desktop-audit:test-gui-desktop-audit widget:test-gui-widget widget-layout:test-gui-widget-layout widget-appearance:test-gui-widget-appearance widget-event:test-gui-widget-event focus:test-gui-focus font:test-gui-font widgets-ext:test-gui-widgets-ext))
 
 # ── D03: the Doom engine work package ───────────────────────────
 # make test-doom-host DOOM_CASE=build|config|video|input|runtime|diag|all.
