@@ -21,6 +21,12 @@
 #define ARCH_CPU_FEAT_CACHE_COHERENCY  (1ULL << 2) /* Hardware SMP cache coherency */
 
 /*
+ * Architecture-specific single-probe primitive; called once and cached by
+ * arch_cpu_features().
+ */
+uint64_t arch_cpu_features_probe(void);
+
+/*
  * Probe and return the unified CPU feature bitmap.
  * Results are cached after the first probe; safe to call from any context
  * after early boot, including SMP APs.

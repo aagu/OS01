@@ -178,182 +178,174 @@ void poll_table_cleanup(poll_table_t *pt)
 static inline int pipe_empty(pipe_t *p) { return p->head == p->tail; }
 static inline int pipe_full(pipe_t *p)  { return ((p->head + 1) % PIPE_SIZE) == p->tail; }
 
+static void poll_access_flags(const file_t *f, uint32_t requested,
+                              bool *can_read, bool *can_write,
+                              bool *want_read, bool *want_write)
+{
+    int acc = f->flags & 3;
+    *can_read = (acc == O_RDONLY || acc == O_RDWR);
+    *can_write = (acc == O_WRONLY || acc == O_RDWR);
+    *want_read = *can_read && poll_requested_read(requested);
+    *want_write = *can_write && poll_requested_write(requested);
+}
+
+uint32_t fd_poll_vfs(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    (void)pt;
+    bool can_read, can_write, want_read, want_write;
+    poll_access_flags(f, requested, &can_read, &can_write, &want_read, &want_write);
+
+    // Plain files are always ready for read and write
+    uint32_t mask = 0;
+    if (can_read)
+        mask |= POLLIN | POLLRDNORM;
+    if (can_write)
+        mask |= POLLOUT | POLLWRNORM;
+    return mask;
+}
+
+uint32_t fd_poll_dev(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    // /dev devices — delegate to devfs_poll_file() so the device
+    // sees the open file description, not just the node.
+    return devfs_poll_file(f, requested, pt);
+}
+
+uint32_t fd_poll_pipe(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    pipe_t *p = f->pipe;
+    if (!p) return POLLERR;
+
+    bool can_read, can_write, want_read, want_write;
+    poll_access_flags(f, requested, &can_read, &can_write, &want_read, &want_write);
+
+    uint32_t mask = 0;
+    uint64_t flags = spin_lock_irqsave(&p->lock);
+
+    if (can_read) {
+        if (!pipe_empty(p)) {
+            mask |= POLLIN;
+            if (p->writers == 0)
+                mask |= POLLHUP;
+        } else if (p->writers == 0) {
+            mask |= POLLIN | POLLHUP;  // EOF: read() returns 0 immediately
+        } else if (want_read && pt && !pt->triggered) {
+            poll_wait(pt, &p->read_poll, &p->lock);
+        }
+    }
+
+    if (can_write) {
+        if (!pipe_full(p)) {
+            mask |= POLLOUT;
+        } else if (p->readers == 0) {
+            mask |= POLLOUT | POLLERR;  // EPIPE: write() errors immediately
+        } else if (want_write && pt && !pt->triggered) {
+            poll_wait(pt, &p->write_poll, &p->lock);
+        }
+    }
+
+    spin_unlock_irqrestore(&p->lock, flags);
+    return mask;
+}
+
+static uint32_t poll_pty_pipes(pipe_t *in_pipe, pipe_t *out_pipe,
+                               bool want_read, bool want_write, poll_table_t *pt)
+{
+    uint32_t mask = 0;
+    if (in_pipe) {
+        uint64_t fl = spin_lock_irqsave(&in_pipe->lock);
+        if (!pipe_empty(in_pipe)) {
+            mask |= POLLIN | POLLRDNORM;
+            if (in_pipe->writers == 0)
+                mask |= POLLHUP;
+        } else if (in_pipe->writers == 0) {
+            mask |= POLLIN | POLLHUP;
+        } else if (want_read && pt && !pt->triggered) {
+            poll_wait(pt, &in_pipe->read_poll, &in_pipe->lock);
+        }
+        spin_unlock_irqrestore(&in_pipe->lock, fl);
+    }
+    if (out_pipe) {
+        uint64_t fl = spin_lock_irqsave(&out_pipe->lock);
+        if (!pipe_full(out_pipe)) {
+            mask |= POLLOUT | POLLWRNORM;
+            if (out_pipe->readers == 0)
+                mask |= POLLERR;
+        } else if (out_pipe->readers == 0) {
+            mask |= POLLOUT | POLLERR;
+        } else if (want_write && pt && !pt->triggered) {
+            poll_wait(pt, &out_pipe->write_poll, &out_pipe->lock);
+        }
+        spin_unlock_irqrestore(&out_pipe->lock, fl);
+    }
+    return mask;
+}
+
+uint32_t fd_poll_pty_master(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    pty_t *pty = f->pty;
+    if (!pty) return POLLERR;
+    bool can_read, can_write, want_read, want_write;
+    poll_access_flags(f, requested, &can_read, &can_write, &want_read, &want_write);
+    return poll_pty_pipes(pty->slave_to_master, pty->master_to_slave,
+                          want_read, want_write, pt);
+}
+
+uint32_t fd_poll_pty_slave(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    // symmetric: slave reads master_to_slave, writes slave_to_master
+    pty_t *pty = f->pty;
+    if (!pty) return POLLERR;
+    bool can_read, can_write, want_read, want_write;
+    poll_access_flags(f, requested, &can_read, &can_write, &want_read, &want_write);
+    return poll_pty_pipes(pty->master_to_slave, pty->slave_to_master,
+                          want_read, want_write, pt);
+}
+
+uint32_t fd_poll_socket(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    socket_t *s = f->sock;
+    if (!s) return POLLNVAL;
+    uint32_t revents = 0;
+    uint64_t flags = spin_lock_irqsave(&s->lock);
+    if (s->state == SOCK_CONNECTED) {
+        revents |= POLLOUT;
+    }
+    // netconn reports queued datagrams on unconnected UDP sockets too.
+    // Connected sockets may also use rx_pending to report peer closure;
+    // listeners use it for queued connections.
+    if ((s->rx_pending || s->rx_nb != NULL) &&
+        (s->state == SOCK_CONNECTED || s->state == SOCK_LISTENING ||
+         (s->state == SOCK_UNCONNECTED && s->type == SOCK_DGRAM)))
+        revents |= POLLIN | POLLRDNORM;
+    uint32_t read_class = POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND;
+    bool socket_want_read = poll_requested_read(requested);
+    bool read_ready = (revents & requested & read_class) != 0;
+    if (socket_want_read && !read_ready && pt && !pt->triggered)
+        poll_wait(pt, &s->poll_list, &s->lock);
+    spin_unlock_irqrestore(&s->lock, flags);
+    return revents;
+}
+
+static uint32_t (*const poll_ops_table[])(file_t *, uint32_t, poll_table_t *) = {
+    [FD_NONE]       = NULL,
+    [FD_VFS]        = fd_poll_vfs,
+    [FD_PIPE]       = fd_poll_pipe,
+    [FD_DEV]        = fd_poll_dev,
+    [FD_PTY_MASTER] = fd_poll_pty_master,
+    [FD_PTY_SLAVE]  = fd_poll_pty_slave,
+    [FD_SOCKET]     = fd_poll_socket,
+};
+
 uint32_t fd_poll(file_t *f, uint32_t requested, poll_table_t *pt)
 {
     if (!f) return POLLNVAL;
-
-    int acc = f->flags & 3;
-    bool can_read = acc == O_RDONLY || acc == O_RDWR;
-    bool can_write = acc == O_WRONLY || acc == O_RDWR;
-    bool want_read = can_read && poll_requested_read(requested);
-    bool want_write = can_write && poll_requested_write(requested);
-
-    switch (f->type) {
-
-    case FD_VFS: {
-        // Plain files are always ready for read and write
-        uint32_t mask = 0;
-        if (can_read)
-            mask |= POLLIN | POLLRDNORM;
-        if (can_write)
-            mask |= POLLOUT | POLLWRNORM;
-        return mask;
-    }
-
-    case FD_DEV:
-        // /dev devices — delegate to devfs_poll_file() so the device
-        // sees the open file description, not just the node.
-        return devfs_poll_file(f, requested, pt);
-
-    case FD_PIPE: {
-        pipe_t *p = f->pipe;
-        if (!p) return POLLERR;
-
-        uint32_t mask = 0;
-        uint64_t flags = spin_lock_irqsave(&p->lock);
-
-        if (can_read && !can_write) {
-            if (!pipe_empty(p)) {
-                mask |= POLLIN;
-                if (p->writers == 0)
-                    mask |= POLLHUP;
-            } else if (p->writers == 0) {
-                mask |= POLLIN | POLLHUP;  // EOF: read() returns 0 immediately
-            } else if (want_read && pt && !pt->triggered) {
-                poll_wait(pt, &p->read_poll, &p->lock);
-            }
-        }
-
-        if (can_write && !can_read) {
-            if (!pipe_full(p)) {
-                mask |= POLLOUT;
-            } else if (p->readers == 0) {
-                mask |= POLLOUT | POLLERR;  // EPIPE: write() errors immediately
-            } else if (want_write && pt && !pt->triggered) {
-                poll_wait(pt, &p->write_poll, &p->lock);
-            }
-        }
-
-        if (can_read && can_write) {
-            if (!pipe_empty(p)) {
-                mask |= POLLIN;
-                if (p->writers == 0)
-                    mask |= POLLHUP;
-            } else if (p->writers == 0) {
-                mask |= POLLIN | POLLHUP;
-            } else if (want_read && pt && !pt->triggered) {
-                poll_wait(pt, &p->read_poll, &p->lock);
-            }
-
-            if (!pipe_full(p)) {
-                mask |= POLLOUT;
-            } else if (p->readers == 0) {
-                mask |= POLLOUT | POLLERR;
-            } else if (want_write && pt && !pt->triggered) {
-                poll_wait(pt, &p->write_poll, &p->lock);
-            }
-        }
-
-        spin_unlock_irqrestore(&p->lock, flags);
-        return mask;
-    }
-
-    case FD_PTY_MASTER: {
-        pty_t *pty = f->pty;
-        if (!pty) return POLLERR;
-        uint32_t mask = 0;
-        if (pty->slave_to_master) {
-            uint64_t fl = spin_lock_irqsave(&pty->slave_to_master->lock);
-            pipe_t *p = pty->slave_to_master;
-            if (!pipe_empty(p)) {
-                mask |= POLLIN | POLLRDNORM;
-                if (p->writers == 0)
-                    mask |= POLLHUP;
-            } else if (p->writers == 0) {
-                mask |= POLLIN | POLLHUP;
-            } else if (want_read && pt && !pt->triggered) {
-                poll_wait(pt, &p->read_poll, &p->lock);
-            }
-            spin_unlock_irqrestore(&pty->slave_to_master->lock, fl);
-        }
-        if (pty->master_to_slave) {
-            uint64_t fl = spin_lock_irqsave(&pty->master_to_slave->lock);
-            pipe_t *p = pty->master_to_slave;
-            if (!pipe_full(p)) {
-                mask |= POLLOUT | POLLWRNORM;
-                if (p->readers == 0)
-                    mask |= POLLERR;
-            } else if (p->readers == 0) {
-                mask |= POLLOUT | POLLERR;
-            } else if (want_write && pt && !pt->triggered) {
-                poll_wait(pt, &p->write_poll, &p->lock);
-            }
-            spin_unlock_irqrestore(&pty->master_to_slave->lock, fl);
-        }
-        return mask;
-    }
-    case FD_PTY_SLAVE: {
-        // symmetric: slave reads master_to_slave, writes slave_to_master
-        pty_t *pty = f->pty;
-        if (!pty) return POLLERR;
-        uint32_t mask = 0;
-        if (pty->master_to_slave) {
-            uint64_t fl = spin_lock_irqsave(&pty->master_to_slave->lock);
-            pipe_t *p = pty->master_to_slave;
-            if (!pipe_empty(p)) {
-                mask |= POLLIN | POLLRDNORM;
-                if (p->writers == 0)
-                    mask |= POLLHUP;
-            } else if (p->writers == 0) {
-                mask |= POLLIN | POLLHUP;
-            } else if (want_read && pt && !pt->triggered) {
-                poll_wait(pt, &p->read_poll, &p->lock);
-            }
-            spin_unlock_irqrestore(&pty->master_to_slave->lock, fl);
-        }
-        if (pty->slave_to_master) {
-            uint64_t fl = spin_lock_irqsave(&pty->slave_to_master->lock);
-            pipe_t *p = pty->slave_to_master;
-            if (!pipe_full(p)) {
-                mask |= POLLOUT | POLLWRNORM;
-                if (p->readers == 0)
-                    mask |= POLLERR;
-            } else if (p->readers == 0) {
-                mask |= POLLOUT | POLLERR;
-            } else if (want_write && pt && !pt->triggered) {
-                poll_wait(pt, &p->write_poll, &p->lock);
-            }
-            spin_unlock_irqrestore(&pty->slave_to_master->lock, fl);
-        }
-        return mask;
-    }
-    case FD_SOCKET: {
-        socket_t *s = f->sock;
-        if (!s) return POLLNVAL;
-        uint32_t revents = 0;
-        uint64_t flags = spin_lock_irqsave(&s->lock);
-        if (s->state == SOCK_CONNECTED) {
-            revents |= POLLOUT;
-        }
-        // netconn reports queued datagrams on unconnected UDP sockets too.
-        // Connected sockets may also use rx_pending to report peer closure;
-        // listeners use it for queued connections.
-        if ((s->rx_pending || s->rx_nb != NULL) &&
-            (s->state == SOCK_CONNECTED || s->state == SOCK_LISTENING ||
-             (s->state == SOCK_UNCONNECTED && s->type == SOCK_DGRAM)))
-            revents |= POLLIN | POLLRDNORM;
-        uint32_t read_class = POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND;
-        bool socket_want_read = poll_requested_read(requested);
-        bool read_ready = (revents & requested & read_class) != 0;
-        if (socket_want_read && !read_ready && pt && !pt->triggered)
-            poll_wait(pt, &s->poll_list, &s->lock);
-        spin_unlock_irqrestore(&s->lock, flags);
-        return revents;
-    }
-
-    default:
-        return POLLNVAL;
-    }
+    if (f->f_ops)
+        return f->f_ops->poll ? f->f_ops->poll(f, requested, pt) : POLLNVAL;
+    if ((unsigned)f->type < (sizeof(poll_ops_table) / sizeof(poll_ops_table[0])) &&
+        poll_ops_table[f->type])
+        return poll_ops_table[f->type](f, requested, pt);
+    return POLLNVAL;
 }
 
 // ── do_poll — poll syscall implementation ────────────────

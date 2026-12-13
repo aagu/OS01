@@ -201,6 +201,8 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/sd_card.c \
     driver/usb_devfs.c \
     subsys/subsys.c \
+    arch/cpu_features.c \
+    arch/random.c \
     random/random.c \
     driver/thermal.c \
     driver/fan.c \

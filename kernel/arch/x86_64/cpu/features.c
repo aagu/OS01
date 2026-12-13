@@ -21,14 +21,8 @@ uint64_t x86_cpu_features_from_cpuid(uint32_t leaf1_ecx, uint32_t leaf1_edx,
     return feat;
 }
 
-uint64_t arch_cpu_features(void)
+uint64_t arch_cpu_features_probe(void)
 {
-    static int cached = 0;
-    static uint64_t cached_features = 0;
-
-    if (__atomic_load_n(&cached, __ATOMIC_ACQUIRE))
-        return __atomic_load_n(&cached_features, __ATOMIC_RELAXED);
-
     uint32_t eax = 0, ebx = 0, ecx1 = 0, edx1 = 0;
     cpuid(1U, &eax, &ebx, &ecx1, &edx1);
 
@@ -41,8 +35,5 @@ uint64_t arch_cpu_features(void)
         cpuid(0x80000001U, &ext_eax, &ext_ebx, &ext1_ecx, &ext_edx);
     }
 
-    uint64_t feat = x86_cpu_features_from_cpuid(ecx1, edx1, ext_max, ext1_ecx);
-    __atomic_store_n(&cached_features, feat, __ATOMIC_RELAXED);
-    __atomic_store_n(&cached, 1, __ATOMIC_RELEASE);
-    return feat;
+    return x86_cpu_features_from_cpuid(ecx1, edx1, ext_max, ext1_ecx);
 }

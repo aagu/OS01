@@ -12,6 +12,14 @@ typedef enum {
     ARCH_ENTROPY_STRONG = 2,
 } arch_entropy_source_t;
 
+#define ARCH_RANDOM_CAP_WEAK   (1U << 0)
+#define ARCH_RANDOM_CAP_STRONG (1U << 1)
+
+/* Architecture primitives consumed by the arch-neutral entropy state machine. */
+uint32_t arch_random_probe_caps(void);
+bool arch_random_strong64(uint64_t *out);
+bool arch_random_weak64(uint64_t *out);
+
 /* 一次性产出 32B entropy + 质量标签（spec §3）。
  *
  *   out[32]   成功（*quality != NONE）时填满 32B；失败时 memset(out, 0, 32)。

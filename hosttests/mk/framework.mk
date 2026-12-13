@@ -124,7 +124,12 @@ $(TEST_BLD)/test_mock_core.elf: $(TEST_BLD)/test_mock_core.o $(TEST_BLD)/libmock
 
 # Fixture v2 (test_fixture_v2.o / .elf rules generated in mk/generated/test-link-rules.mk)
 
-# CPU features facade (x86_64 + aarch64 decoders)
+# CPU features facade (neutral cache + x86_64 / aarch64 decoders)
+$(TEST_BLD)/cpu_features_production.o: $(TESTS_DIR)/kernel/arch/cpu_features.c \
+		$(TESTS_DIR)/kernel/include/arch/cpu_features.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+
 $(TEST_BLD)/x86_cpu_features_production.o: $(TESTS_DIR)/kernel/arch/x86_64/cpu/features.c \
 		$(TESTS_DIR)/kernel/include/arch/cpu_features.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/cpu_features.h \
@@ -141,7 +146,8 @@ $(TEST_BLD)/aarch64_cpu_features_production.o: $(TESTS_DIR)/kernel/arch/aarch64/
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) -c $< -o $@
 
 LINK_CFLAGS_cpu-features = $(KERNEL_INC) $(FRAMEWORK_INC)
-LINK_GROUP_cpu-features := $(TEST_BLD)/x86_cpu_features_production.o \
+LINK_GROUP_cpu-features := $(TEST_BLD)/cpu_features_production.o \
+                           $(TEST_BLD)/x86_cpu_features_production.o \
                            $(TEST_BLD)/aarch64_cpu_features_production.o
 
 # Wall-clock timekeeping

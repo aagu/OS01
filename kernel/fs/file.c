@@ -55,135 +55,149 @@ file_t *file_alloc(void)
     return f;
 }
 
+// ── Per-type close callbacks ────────────────────────────────
+
+static void pipe_file_close(file_t *f)
+{
+    if (!f->pipe) return;
+    pipe_t *p = f->pipe;
+    int need_wake_r = 0, need_wake_w = 0;
+
+    uint64_t flags = spin_lock_irqsave(&p->lock);
+    if (f->flags == O_RDONLY) {
+        p->readers--;
+        if (p->readers == 0) need_wake_w = 1;
+    } else {
+        p->writers--;
+        if (p->writers == 0) need_wake_r = 1;
+    }
+    int last = (p->readers == 0 && p->writers == 0);
+    spin_unlock_irqrestore(&p->lock, flags);
+
+    f->pipe = NULL;  // break link to avoid UAF from the other end
+    if (need_wake_r) pipe_wake_readers(p);
+    if (need_wake_w) pipe_wake_writers(p);
+    if (last)         pipe_free(p);
+}
+
+static void pty_file_close(file_t *f)
+{
+    if (!f->pty) return;
+    pty_t *pty = f->pty;
+    // Hold pty_lock to prevent concurrent pty_alloc reusing this slot (SMP)
+    uint64_t pty_flags = spin_lock_irqsave(&pty_lock);
+    int need_rd_a = 0, need_wr_a = 0, need_rd_b = 0, need_wr_b = 0;
+
+    if (f->type == FD_PTY_MASTER) {
+        // master reads slave_to_master, writes master_to_slave
+        if (pty->slave_to_master) {
+            uint64_t fl = spin_lock_irqsave(&pty->slave_to_master->lock);
+            pty->slave_to_master->readers--;           // master stopped reading
+            need_wr_b = (pty->slave_to_master->readers == 0);
+            spin_unlock_irqrestore(&pty->slave_to_master->lock, fl);
+        }
+        if (pty->master_to_slave) {
+            uint64_t fl = spin_lock_irqsave(&pty->master_to_slave->lock);
+            pty->master_to_slave->writers--;            // master stopped writing
+            need_rd_a = (pty->master_to_slave->writers == 0);
+            spin_unlock_irqrestore(&pty->master_to_slave->lock, fl);
+        }
+    } else { // FD_PTY_SLAVE
+        // slave reads master_to_slave, writes slave_to_master
+        if (pty->master_to_slave) {
+            uint64_t fl = spin_lock_irqsave(&pty->master_to_slave->lock);
+            pty->master_to_slave->readers--;            // slave stopped reading
+            need_wr_a = (pty->master_to_slave->readers == 0);
+            spin_unlock_irqrestore(&pty->master_to_slave->lock, fl);
+        }
+        if (pty->slave_to_master) {
+            uint64_t fl = spin_lock_irqsave(&pty->slave_to_master->lock);
+            pty->slave_to_master->writers--;            // slave stopped writing
+            need_rd_b = (pty->slave_to_master->writers == 0);
+            spin_unlock_irqrestore(&pty->slave_to_master->lock, fl);
+        }
+        uint64_t sl_fl = spin_lock_irqsave(&pty->state_lock);
+        pty->pgrp = 0;  // reset on slave close
+        spin_unlock_irqrestore(&pty->state_lock, sl_fl);
+    }
+
+    // Wake blocked sides
+    if (need_rd_a) pipe_wake_readers(pty->master_to_slave);
+    if (need_wr_a) pipe_wake_writers(pty->master_to_slave);
+    if (need_rd_b) pipe_wake_readers(pty->slave_to_master);
+    if (need_wr_b) pipe_wake_writers(pty->slave_to_master);
+
+    // Check if both pipes are fully closed -> free them + reclaim slot
+    int m2s_done = (!pty->master_to_slave->readers && !pty->master_to_slave->writers);
+    int s2m_done = (!pty->slave_to_master->readers && !pty->slave_to_master->writers);
+    // A master that never had a slave (e.g. the descriptor install
+    // that followed the PTMX open failed) leaves the pty slot and
+    // its two pipes allocated: the phantom "other end" counters
+    // never reach zero.  Reclaim them so a failed install leaks
+    // neither the pty nor its pipes.
+    int master_without_slave =
+        (f->type == FD_PTY_MASTER) && !pty->slave_opened;
+    if ((m2s_done && s2m_done) || master_without_slave) {
+        pipe_free(pty->master_to_slave);
+        pipe_free(pty->slave_to_master);
+        pty->master_to_slave = NULL;
+        pty->slave_to_master = NULL;
+        pty->allocated = false;  // slot reusable
+    }
+
+    spin_unlock_irqrestore(&pty_lock, pty_flags);
+    f->pty = NULL;
+}
+
+static void vfs_dev_file_close(file_t *f)
+{
+    if (f->node) {
+        vfs_file_release(f);
+        devfs_release_file(f);
+        vfs_node_put(f->node);
+        f->node = NULL;
+    }
+}
+
+#if OS01_HAS_NET
+static void socket_file_close(file_t *f)
+{
+    if (f->sock) {
+        socket_free(f->sock);
+    }
+}
+#endif
+
+static void (*const close_ops_table[])(file_t *) = {
+    [FD_NONE]       = NULL,
+    [FD_VFS]        = vfs_dev_file_close,
+    [FD_PIPE]       = pipe_file_close,
+    [FD_DEV]        = vfs_dev_file_close,
+    [FD_PTY_MASTER] = pty_file_close,
+    [FD_PTY_SLAVE]  = pty_file_close,
+#if OS01_HAS_NET
+    [FD_SOCKET]     = socket_file_close,
+#else
+    [FD_SOCKET]     = NULL,
+#endif
+};
+
 // ── Release a file_t ────────────────────────────────────────
 void file_free(file_t *f)
 {
     if (!f) return;
 
-    // Pipe cleanup: when the last reference to a pipe-end
-    // file descriptor goes away, decrement reader/writer count
-    // and wake the other end if needed.  Defer the wake calls
-    // to after p->lock is released — avoids lock-order inversion
-    // with fd_read/fd_write's wq->lock → p->lock path.
-    if (f->type == FD_PIPE && f->pipe) {
-        pipe_t *p = f->pipe;
-        int need_wake_r = 0, need_wake_w = 0;
-
-        {
-            uint64_t flags = spin_lock_irqsave(&p->lock);
-            if (f->flags == O_RDONLY) {
-                p->readers--;
-                if (p->readers == 0) need_wake_w = 1;
-            } else {
-                p->writers--;
-                if (p->writers == 0) need_wake_r = 1;
-            }
-            int last = (p->readers == 0 && p->writers == 0);
-            spin_unlock_irqrestore(&p->lock, flags);
-
-            f->pipe = NULL;  // break link to avoid UAF from the other end
-            if (need_wake_r) pipe_wake_readers(p);
-            if (need_wake_w) pipe_wake_writers(p);
-            if (last)         pipe_free(p);
-        }
+    if (f->f_ops) {
+        if (f->f_ops->close)
+            f->f_ops->close(f);
+    } else if ((unsigned)f->type < (sizeof(close_ops_table) / sizeof(close_ops_table[0])) &&
+               close_ops_table[f->type]) {
+        close_ops_table[f->type](f);
     }
 
-    // ── PTY cleanup ──────────────────────────────────────────────
-    if ((f->type == FD_PTY_MASTER || f->type == FD_PTY_SLAVE) && f->pty) {
-        pty_t *pty = f->pty;
-        // Hold pty_lock to prevent concurrent pty_alloc reusing this slot (SMP)
-        uint64_t pty_flags = spin_lock_irqsave(&pty_lock);
-        int need_rd_a = 0, need_wr_a = 0, need_rd_b = 0, need_wr_b = 0;
-
-        if (f->type == FD_PTY_MASTER) {
-            // master reads slave_to_master, writes master_to_slave
-            if (pty->slave_to_master) {
-                uint64_t fl = spin_lock_irqsave(&pty->slave_to_master->lock);
-                pty->slave_to_master->readers--;           // master stopped reading
-                need_wr_b = (pty->slave_to_master->readers == 0);
-                spin_unlock_irqrestore(&pty->slave_to_master->lock, fl);
-            }
-            if (pty->master_to_slave) {
-                uint64_t fl = spin_lock_irqsave(&pty->master_to_slave->lock);
-                pty->master_to_slave->writers--;            // master stopped writing
-                need_rd_a = (pty->master_to_slave->writers == 0);
-                spin_unlock_irqrestore(&pty->master_to_slave->lock, fl);
-            }
-        } else { // FD_PTY_SLAVE
-            // slave reads master_to_slave, writes slave_to_master
-            if (pty->master_to_slave) {
-                uint64_t fl = spin_lock_irqsave(&pty->master_to_slave->lock);
-                pty->master_to_slave->readers--;            // slave stopped reading
-                need_wr_a = (pty->master_to_slave->readers == 0);
-                spin_unlock_irqrestore(&pty->master_to_slave->lock, fl);
-            }
-            if (pty->slave_to_master) {
-                uint64_t fl = spin_lock_irqsave(&pty->slave_to_master->lock);
-                pty->slave_to_master->writers--;            // slave stopped writing
-                need_rd_b = (pty->slave_to_master->writers == 0);
-                spin_unlock_irqrestore(&pty->slave_to_master->lock, fl);
-            }
-            uint64_t sl_fl = spin_lock_irqsave(&pty->state_lock);
-            pty->pgrp = 0;  // reset on slave close
-            spin_unlock_irqrestore(&pty->state_lock, sl_fl);
-        }
-
-        // Wake blocked sides
-        if (need_rd_a) pipe_wake_readers(pty->master_to_slave);
-        if (need_wr_a) pipe_wake_writers(pty->master_to_slave);
-        if (need_rd_b) pipe_wake_readers(pty->slave_to_master);
-        if (need_wr_b) pipe_wake_writers(pty->slave_to_master);
-
-        // Check if both pipes are fully closed -> free them + reclaim slot
-        int m2s_done = (!pty->master_to_slave->readers && !pty->master_to_slave->writers);
-        int s2m_done = (!pty->slave_to_master->readers && !pty->slave_to_master->writers);
-        // A master that never had a slave (e.g. the descriptor install
-        // that followed the PTMX open failed) leaves the pty slot and
-        // its two pipes allocated: the phantom "other end" counters
-        // never reach zero.  Reclaim them so a failed install leaks
-        // neither the pty nor its pipes.
-        int master_without_slave =
-            (f->type == FD_PTY_MASTER) && !pty->slave_opened;
-        if ((m2s_done && s2m_done) || master_without_slave) {
-            pipe_free(pty->master_to_slave);
-            pipe_free(pty->slave_to_master);
-            pty->master_to_slave = NULL;
-            pty->slave_to_master = NULL;
-            pty->allocated = false;  // slot reusable
-        }
-
-        spin_unlock_irqrestore(&pty_lock, pty_flags);
-        f->pty = NULL;
-    }
-
-    // Spec §3: per-file device release fires BEFORE the node ref is
-    // released, so the release callback can reach f->dev_private
-    // (and through the live node ref, the device's private_data)
-    // while the device state is still coherent.  devfs_release_file
-    // is a no-op when no release_file callback is registered —
-    // /dev/fb, tty, pty, random, serial, null, zero are unaffected.
-    // Also wipe f->dev_private so a buggy re-entry path can't see a
-    // dangling pointer; release_file has already freed it.
-    //
-    // Invariant (monitor review parked ②): fs_private is attached
-    // only by the procfs snapshot hook (procfs_snap.c), which runs
-    // after the node is pinned and rolls back its own open failures —
-    // a live fs_private always has f->node != NULL here.  The fs
-    // release hook is looked up through the node's f_ops, so the
-    // theoretical "fs_private without node" state has no generic
-    // cleanup path; the open-side contract keeps it unreachable and
-    // the f->fs_private wipe below runs either way.  The safety
-    // behavior of that state is pinned by
-    // hosttests/cases/test_monitor_file.c
-    // (orphan_fs_private_without_node_is_safe).
+    // Defensive fallback: if a hosttest/legacy caller attached f->node
+    // without setting a VFS/DEV type, still release it cleanly.
     if (f->node) {
-        // spec §6: the fs snapshot release fires first, mirroring the
-        // devfs order (per-file release BEFORE the node ref goes
-        // away, never under the file reference lock).  No-op without
-        // a release_file hook; device files keep devfs_release_file
-        // below — the devfs per-device callback lives on struct
-        // devfs_ops, never on vfs_ops, so the two protocols cannot
-        // double-release one file.
         vfs_file_release(f);
         devfs_release_file(f);
         vfs_node_put(f->node);
@@ -191,11 +205,6 @@ void file_free(file_t *f)
     }
     f->dev_private = NULL;
     f->fs_private = NULL;
-#if OS01_HAS_NET
-    if (f->type == FD_SOCKET && f->sock) {
-        socket_free(f->sock);
-    }
-#endif
     // Poison to catch use-after-free
     f->pipe = NULL;
     f->pty  = NULL;
@@ -840,189 +849,172 @@ int64_t pipe_read_internal(pipe_t *p, void *buf, uint64_t size)
     return pipe_read_flags(p, buf, size, 0);
 }
 
+static int64_t vfs_dev_file_read(file_t *f, void *buf, uint64_t size)
+{
+#ifndef OS01_HOST_TEST
+    if (!f->node || !f->node->f_ops ||
+        (uint64_t)f->node->f_ops < ARCH_PAGE_OFFSET ||
+        (!f->node->f_ops->read && !f->node->f_ops->read_file))
+        return -1;
+#else
+    if (!f->node || !f->node->f_ops ||
+        (!f->node->f_ops->read && !f->node->f_ops->read_file))
+        return -1;
+#endif
+    int acc = f->flags & 3;
+    if (!(acc == O_RDONLY || acc == O_RDWR))
+        return -1;
+
+    void *kbuf = kmalloc(UACCESS_BOUNCE_SIZE);
+    if (!kbuf) return -1;
+
+    bool lock_pos = (f->type == FD_VFS);
+    if (lock_pos)
+        mutex_lock(&f->pos_lock);
+
+    uint64_t committed = 0;
+    int64_t last_err = 0;
+    for (;;) {
+        uint64_t remaining = size - committed;
+        if (remaining == 0) break;
+        uint64_t chunk = remaining < UACCESS_BOUNCE_SIZE
+                         ? remaining : UACCESS_BOUNCE_SIZE;
+
+        int64_t n = vfs_file_read(f, f->offset, chunk, kbuf);
+        if (n < 0) { last_err = n; break; }
+        if (n == 0) break;
+        if (f->type == FD_VFS && !f->node->f_ops->read_file)
+            shared_backing_read_overlay(f->node, f->offset,
+                                        (uint64_t)n, kbuf);
+
+        void *dst = (uint8_t *)buf + committed;
+        ssize_t rc = uaccess_prefault((uint64_t)dst, (size_t)n, true);
+        if (rc == 0)
+            rc = copy_to_user_ft(dst, kbuf, (size_t)n);
+        if (rc < 0) {
+            if (committed == 0) {
+                if (lock_pos)
+                    mutex_unlock(&f->pos_lock);
+                kfree(kbuf);
+                return rc;
+            }
+            break;
+        }
+        f->offset += (uint64_t)n;
+        committed += (uint64_t)n;
+        if ((uint64_t)n < chunk) break;
+    }
+    if (lock_pos)
+        mutex_unlock(&f->pos_lock);
+    kfree(kbuf);
+    if (committed == 0 && last_err != 0) return last_err;
+    return (int64_t)committed;
+}
+
+static int64_t pipe_file_read(file_t *f, void *buf, uint64_t size)
+{
+    return pipe_read_flags(f->pipe, buf, size, (f->flags & O_NONBLOCK) != 0);
+}
+
+static int64_t pty_master_file_read(file_t *f, void *buf, uint64_t size)
+{
+    if (!f->pty || !f->pty->slave_to_master) return -1;
+    return pipe_read_flags(f->pty->slave_to_master, buf, size, (f->flags & O_NONBLOCK) != 0);
+}
+
+static int64_t pty_slave_file_read(file_t *f, void *buf, uint64_t size)
+{
+    if (!f->pty || !f->pty->master_to_slave) return -1;
+    return pipe_read_flags(f->pty->master_to_slave, buf, size, (f->flags & O_NONBLOCK) != 0);
+}
+
+#if OS01_HAS_NET
+static int64_t socket_file_read(file_t *f, void *buf, uint64_t size)
+{
+    socket_t *s = f->sock;
+    if (!s || !s->conn) return -1;
+
+    if (s->rx_nb) {
+        struct netbuf *nb = (struct netbuf *)s->rx_nb;
+        void *data; u16_t data_len;
+        netbuf_data(nb, &data, &data_len);
+        u16_t avail = (data_len > (u16_t)s->rx_off)
+                      ? (u16_t)(data_len - s->rx_off) : 0;
+        size_t copy = (avail < size) ? avail : size;
+        if (copy > 0) {
+            ssize_t rc = copy_to_user_ft(
+                buf, (uint8_t *)data + s->rx_off, copy);
+            if (rc < 0) return rc;
+            s->rx_off += (int)copy;
+            if (s->rx_off >= data_len) {
+                s->rx_off = 0;
+                if (netbuf_next(nb) < 0) {
+                    netbuf_delete(nb);
+                    s->rx_nb = NULL;
+                }
+            }
+        }
+        if (copy > 0) return (int64_t)copy;
+        return -EAGAIN;
+    }
+    struct netbuf *nb;
+    err_t err = netconn_recv((struct netconn *)s->conn, &nb);
+    if (err == ERR_OK) {
+        void *data; u16_t data_len;
+        netbuf_data(nb, &data, &data_len);
+        size_t copy = (data_len < size) ? data_len : size;
+        if (copy > 0) {
+            ssize_t rc = copy_to_user_ft(buf, data, copy);
+            if (rc < 0) {
+                netbuf_delete(nb);
+                return rc;
+            }
+        }
+        if (copy < data_len) {
+            s->rx_nb = nb;
+            s->rx_off = (int)copy;
+        } else {
+            if (netbuf_next(nb) >= 0) {
+                s->rx_nb = nb;
+                s->rx_off = 0;
+            } else {
+                netbuf_delete(nb);
+            }
+        }
+        if (copy > 0) return (int64_t)copy;
+        return -EAGAIN;
+    }
+    if (err == ERR_OS01_INTERRUPTED) return -EINTR;
+    if (err == ERR_CLSD) return 0;
+    if (err == ERR_WOULDBLOCK) return -EAGAIN;
+    return -EIO;
+}
+#endif /* OS01_HAS_NET */
+
+static int64_t (*const read_ops_table[])(file_t *, void *, uint64_t) = {
+    [FD_NONE]       = NULL,
+    [FD_VFS]        = vfs_dev_file_read,
+    [FD_PIPE]       = pipe_file_read,
+    [FD_DEV]        = vfs_dev_file_read,
+    [FD_PTY_MASTER] = pty_master_file_read,
+    [FD_PTY_SLAVE]  = pty_slave_file_read,
+#if OS01_HAS_NET
+    [FD_SOCKET]     = socket_file_read,
+#else
+    [FD_SOCKET]     = NULL,
+#endif
+};
+
 int64_t fd_read(file_t *f, void *buf, uint64_t size)
 {
     if (!f || !buf || size == 0) return -1;
 
-    switch (f->type) {
-    case FD_VFS:
-    case FD_DEV: {
-#ifndef OS01_HOST_TEST
-        if (!f->node || !f->node->f_ops ||
-            (uint64_t)f->node->f_ops < ARCH_PAGE_OFFSET ||
-            (!f->node->f_ops->read && !f->node->f_ops->read_file))
-            return -1;
-#else
-        /* OS01_HOST_TEST: production's kernel-half ops-pointer guard
-         * cannot be satisfied by host-heap ops (all < ARCH_PAGE_OFFSET
-         * on Linux x86_64).  The read-pointer check alone is enough for
-         * the host harness; the guard is preserved in every non-host
-         * build below. */
-        if (!f->node || !f->node->f_ops ||
-            (!f->node->f_ops->read && !f->node->f_ops->read_file))
-            return -1;
-#endif
-        // Check access mode (low 2 bits) — ignore O_CREAT etc.
-        int acc = f->flags & 3;
-        if (!(acc == O_RDONLY || acc == O_RDWR))
-            return -1;
-
-        // Task 8: chunk bounce through kernel buffer.  vfs_read
-        // never sees a user pointer (writes into kbuf); _ft copies
-        // to user; offset advances ONLY after a successful _ft copy.
-        // submitted==0 → -EFAULT (block never made it past user).
-        //
-        // Task 2 (PS/2 mouse plan): when vfs_read returns a negative
-        // errno (e.g. -EAGAIN, -EINVAL) and NO bytes have been
-        // committed to the user yet, propagate the original errno to
-        // the caller.  Once any bytes are committed, the existing
-        // "return short count" path is preserved — a partial read
-        // must never be discarded in favour of a later error
-        // (POSIX: a successful short read is final for that syscall).
-        void *kbuf = kmalloc(UACCESS_BOUNCE_SIZE);
-        if (!kbuf) return -1;
-
-        bool lock_pos = (f->type == FD_VFS);
-        if (lock_pos)
-            mutex_lock(&f->pos_lock);
-
-        uint64_t committed = 0;
-        int64_t last_err = 0;
-        for (;;) {
-            uint64_t remaining = size - committed;
-            if (remaining == 0) break;
-            uint64_t chunk = remaining < UACCESS_BOUNCE_SIZE
-                             ? remaining : UACCESS_BOUNCE_SIZE;
-
-            // spec §6: snapshot files read slices of the open-time
-            // snapshot via read_file; every other node takes the
-            // legacy vfs_read path.  Offset still advances only after
-            // a successful copy below.
-            int64_t n = vfs_file_read(f, f->offset, chunk, kbuf);
-            if (n < 0) { last_err = n; break; }   // I/O error (preserved)
-            if (n == 0) break;                    // EOF
-            if (f->type == FD_VFS && !f->node->f_ops->read_file)
-                shared_backing_read_overlay(f->node, f->offset,
-                                            (uint64_t)n, kbuf);
-
-            void *dst = (uint8_t *)buf + committed;
-            // vfs_file_read has returned. The only lock here is pos_lock,
-            // which orders before backing filesystem operations.
-            ssize_t rc = uaccess_prefault((uint64_t)dst, (size_t)n, true);
-            if (rc == 0)
-                rc = copy_to_user_ft(dst, kbuf, (size_t)n);
-            if (rc < 0) {
-                // User buffer fault: stop here.  If we already
-                // committed bytes, return the short count; else -EFAULT.
-                if (committed == 0) {
-                    if (lock_pos)
-                        mutex_unlock(&f->pos_lock);
-                    kfree(kbuf);
-                    return rc;
-                }
-                break;
-            }
-            f->offset += (uint64_t)n;
-            committed += (uint64_t)n;
-            if ((uint64_t)n < chunk) break;   // short read (EOF)
-        }
-        if (lock_pos)
-            mutex_unlock(&f->pos_lock);
-        kfree(kbuf);
-        /* Task 2: when no bytes were committed and vfs_read returned a
-         * negative errno, propagate that errno verbatim so userspace
-         * (e.g. libc fdread / PS/2 mouse non-blocking read) can
-         * distinguish -EAGAIN from -EINVAL.  The legacy "-1 on
-         * committed==0 + error" behaviour is gone.
-         *
-         * EOF (vfs_read returned 0, no bytes committed) still returns
-         * 0: a clean read-at-EOF must not look like an I/O error
-         * (libc maps -1 to EPERM), which broke busybox tail's
-         * read-to-EOF loops. */
-        if (committed == 0 && last_err != 0) return last_err;
-        return (int64_t)committed;
-    }
-    case FD_PIPE:
-        return pipe_read_flags(f->pipe, buf, size, (f->flags & O_NONBLOCK) != 0);
-    case FD_PTY_MASTER:
-        if (!f->pty || !f->pty->slave_to_master) return -1;
-        return pipe_read_flags(f->pty->slave_to_master, buf, size, (f->flags & O_NONBLOCK) != 0);
-    case FD_PTY_SLAVE:
-        if (!f->pty || !f->pty->master_to_slave) return -1;
-        return pipe_read_flags(f->pty->master_to_slave, buf, size, (f->flags & O_NONBLOCK) != 0);
-#if OS01_HAS_NET
-    case FD_SOCKET: {
-        socket_t *s = f->sock;
-        if (!s || !s->conn) return -1;
-
-        // Drain a partially-consumed netbuf first (a 1-byte fgets
-        // read must not lose the rest of the 370-byte response).
-        if (s->rx_nb) {
-            struct netbuf *nb = (struct netbuf *)s->rx_nb;
-            void *data; u16_t data_len;
-            netbuf_data(nb, &data, &data_len);
-            u16_t avail = (data_len > (u16_t)s->rx_off)
-                          ? (u16_t)(data_len - s->rx_off) : 0;
-            size_t copy = (avail < size) ? avail : size;
-            if (copy > 0) {
-                // Task 8: bounce through kernel, _ft to user, advance
-                // rx_off only on _ft success.
-                ssize_t rc = copy_to_user_ft(
-                    buf, (uint8_t *)data + s->rx_off, copy);
-                if (rc < 0) return rc;
-                s->rx_off += (int)copy;
-                if (s->rx_off >= data_len) {
-                    s->rx_off = 0;
-                    if (netbuf_next(nb) < 0) {
-                        netbuf_delete(nb);
-                        s->rx_nb = NULL;
-                    }
-                }
-            }
-            if (copy > 0) return (int64_t)copy;
-            return -EAGAIN;
-        }
-        struct netbuf *nb;
-        err_t err = netconn_recv((struct netconn *)s->conn, &nb);
-        if (err == ERR_OK) {
-            void *data; u16_t data_len;
-            netbuf_data(nb, &data, &data_len);
-            size_t copy = (data_len < size) ? data_len : size;
-            if (copy > 0) {
-                // Task 8: same _ft-first commit-later discipline.
-                ssize_t rc = copy_to_user_ft(buf, data, copy);
-                if (rc < 0) {
-                    // Drop nb (one-shot netbuf, can't safely cache
-                    // here without state inflation).  POSIX recv on
-                    // bad user ptr is a documented loss.
-                    netbuf_delete(nb);
-                    return rc;
-                }
-            }
-            if (copy < data_len) {
-                // Keep the rest for the next read.
-                s->rx_nb = nb;
-                s->rx_off = (int)copy;
-            } else {
-                if (netbuf_next(nb) >= 0) {
-                    s->rx_nb = nb;
-                    s->rx_off = 0;
-                } else {
-                    netbuf_delete(nb);
-                }
-            }
-            if (copy > 0) return (int64_t)copy;
-            return -EAGAIN;
-        }
-        if (err == ERR_OS01_INTERRUPTED) return -EINTR;
-        if (err == ERR_CLSD) return 0;
-        if (err == ERR_WOULDBLOCK) return -EAGAIN;
-        return -EIO;
-    }
-#endif /* OS01_HAS_NET */
-    default:
-        return -1;
-    }
+    if (f->f_ops)
+        return f->f_ops->read ? f->f_ops->read(f, buf, size) : -1;
+    if ((unsigned)f->type < (sizeof(read_ops_table) / sizeof(read_ops_table[0])) &&
+        read_ops_table[f->type])
+        return read_ops_table[f->type](f, buf, size);
+    return -1;
 }
 
 // ── Pipe write internal (blocking, exported for PTY) ────────
@@ -1182,197 +1174,196 @@ int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
 //                       netconn_write_partly (Task 8g chunked bounce)
 //
 // Returns bytes written or negative on error.
+static int64_t vfs_dev_file_write(file_t *f, const void *buf, uint64_t size)
+{
+#ifndef OS01_HOST_TEST
+    if (!f->node || !f->node->f_ops ||
+        (uint64_t)f->node->f_ops < ARCH_PAGE_OFFSET ||
+        !f->node->f_ops->write)
+        return -1;
+#else
+    if (!f->node || !f->node->f_ops || !f->node->f_ops->write)
+        return -1;
+#endif
+    int acc = f->flags & 3;
+    if (!(acc == O_WRONLY || acc == O_RDWR))
+        return -1;
+
+    if (f->type == FD_VFS && (f->flags & O_APPEND)) {
+        void *abuf = kmalloc(UACCESS_BOUNCE_SIZE);
+        if (!abuf) return -ENOMEM;
+
+        uint64_t chunk = size < UACCESS_BOUNCE_SIZE
+                         ? size : UACCESS_BOUNCE_SIZE;
+
+        ssize_t arc = fd_copy_from_user(abuf, buf, (size_t)chunk);
+        if (arc < 0) { kfree(abuf); return arc; }
+
+        mutex_lock(&f->pos_lock);
+        int64_t n = vfs_append(f, chunk, abuf);
+        if (n > 0) {
+            uint64_t write_off = (f->offset >= (uint64_t)n)
+                                     ? (f->offset - (uint64_t)n)
+                                     : 0;
+            shared_backing_write_overlay(f->node, write_off,
+                                         (uint64_t)n, abuf);
+        }
+        mutex_unlock(&f->pos_lock);
+        kfree(abuf);
+        if (n < 0) return n;
+        if (n == 0) return -1;
+        return n;
+    }
+
+    void *kbuf = kmalloc(UACCESS_BOUNCE_SIZE);
+    if (!kbuf) return -1;
+
+    bool lock_pos = (f->type == FD_VFS);
+    if (lock_pos)
+        mutex_lock(&f->pos_lock);
+
+    uint64_t committed = 0;
+    for (;;) {
+        uint64_t remaining = size - committed;
+        if (remaining == 0) break;
+        uint64_t chunk = remaining < UACCESS_BOUNCE_SIZE
+                         ? remaining : UACCESS_BOUNCE_SIZE;
+
+        ssize_t rc = fd_copy_from_user(
+            kbuf, (const uint8_t *)buf + committed, (size_t)chunk);
+        if (rc < 0) {
+            if (committed == 0) {
+                if (lock_pos)
+                    mutex_unlock(&f->pos_lock);
+                kfree(kbuf);
+                return rc;
+            }
+            break;
+        }
+
+        int64_t n = vfs_write(f->node, f->offset, chunk, kbuf);
+        if (n <= 0) {
+            if (committed == 0) {
+                if (lock_pos)
+                    mutex_unlock(&f->pos_lock);
+                kfree(kbuf);
+                return (n < 0) ? n : -1;
+            }
+            break;
+        }
+        if (f->type == FD_VFS)
+            shared_backing_write_overlay(f->node, f->offset,
+                                         (uint64_t)n, kbuf);
+        f->offset += (uint64_t)n;
+        committed += (uint64_t)n;
+        if ((uint64_t)n < chunk) break;
+    }
+    if (lock_pos)
+        mutex_unlock(&f->pos_lock);
+    kfree(kbuf);
+    if (committed == 0) return -1;
+    return (int64_t)committed;
+}
+
+static int64_t pipe_file_write(file_t *f, const void *buf, uint64_t size)
+{
+    return pipe_write_internal(f->pipe, buf, size);
+}
+
+static int64_t pty_master_file_write(file_t *f, const void *buf, uint64_t size)
+{
+    if (!f->pty || !f->pty->master_to_slave) return -1;
+    return pipe_write_internal(f->pty->master_to_slave, buf, size);
+}
+
+static int64_t pty_slave_file_write(file_t *f, const void *buf, uint64_t size)
+{
+    if (!f->pty || !f->pty->slave_to_master) return -1;
+    tcflag_t oflag;
+    uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
+    oflag = f->pty->term.c_oflag;
+    spin_unlock_irqrestore(&f->pty->state_lock, fl);
+    return pipe_write_impl(f->pty->slave_to_master, buf, size,
+                           (oflag & (OPOST | ONLCR)) == (OPOST | ONLCR));
+}
+
+#if OS01_HAS_NET
+static int64_t socket_file_write(file_t *f, const void *buf, uint64_t size)
+{
+    socket_t *s = f->sock;
+    if (!s || !s->conn) return -EIO;
+    if (arch_signal_pending_fatal()) return -EINTR;
+
+    uint8_t *kbuf = kmalloc(16 * 1024);
+    if (!kbuf) return -ENOMEM;
+
+    uint64_t committed = 0;
+    int64_t ret = 0;
+    while (committed < size) {
+        uint64_t remaining = size - committed;
+        uint64_t chunk = remaining < (16 * 1024)
+                         ? remaining : (16 * 1024);
+
+        ssize_t rc = fd_copy_from_user(
+            kbuf, (const uint8_t *)buf + committed, (size_t)chunk);
+        if (rc < 0) {
+            if (committed == 0) ret = -EFAULT;
+            else ret = (int64_t)committed;
+            break;
+        }
+
+        size_t written = 0;
+        err_t err = netconn_write_partly(
+            (struct netconn *)s->conn, kbuf, (size_t)chunk,
+            NETCONN_COPY, &written);
+        if (err != ERR_OK) {
+            if (committed == 0) {
+                if (err == ERR_WOULDBLOCK) ret = -EAGAIN;
+                else if (err == ERR_OS01_INTERRUPTED) ret = -EINTR;
+                else ret = -EIO;
+            } else {
+                ret = (int64_t)committed;
+            }
+            break;
+        }
+        committed += written;
+        f->offset += written;
+        if (written < chunk) break;
+        if (arch_signal_pending_fatal()) {
+            ret = (committed == 0) ? -EINTR : (int64_t)committed;
+            break;
+        }
+    }
+    kfree(kbuf);
+    if (ret < 0) return ret;
+    return (int64_t)committed;
+}
+#endif /* OS01_HAS_NET */
+
+static int64_t (*const write_ops_table[])(file_t *, const void *, uint64_t) = {
+    [FD_NONE]       = NULL,
+    [FD_VFS]        = vfs_dev_file_write,
+    [FD_PIPE]       = pipe_file_write,
+    [FD_DEV]        = vfs_dev_file_write,
+    [FD_PTY_MASTER] = pty_master_file_write,
+    [FD_PTY_SLAVE]  = pty_slave_file_write,
+#if OS01_HAS_NET
+    [FD_SOCKET]     = socket_file_write,
+#else
+    [FD_SOCKET]     = NULL,
+#endif
+};
+
 int64_t fd_write(file_t *f, const void *buf, uint64_t size)
 {
     if (!f || !buf || size == 0) return -1;
 
-    switch (f->type) {
-    case FD_VFS:
-    case FD_DEV: {
-#ifndef OS01_HOST_TEST
-        if (!f->node || !f->node->f_ops ||
-            (uint64_t)f->node->f_ops < ARCH_PAGE_OFFSET ||
-            !f->node->f_ops->write)
-            return -1;
-#else
-        /* OS01_HOST_TEST: see fd_read above; same guard-neuter rationale. */
-        if (!f->node || !f->node->f_ops || !f->node->f_ops->write)
-            return -1;
-#endif
-        // Check access mode (low 2 bits) — ignore O_CREAT etc.
-        int acc = f->flags & 3;
-        if (!(acc == O_WRONLY || acc == O_RDWR))
-            return -1;
-
-        // O_APPEND: the bytes must land at the REAL end of the file, and
-        // the choice of that end has to be serialized with the other
-        // appenders.  The filesystem's own append hook does both inside
-        // its mount mutex.
-        //
-        // This path therefore copies at most ONE bounce buffer (outside
-        // the mutex), calls the hook ONCE and returns.  A larger request
-        // is answered with a legal short write; the libc continues with
-        // the rest.  The hook updates the file's offset itself, so this
-        // path must NOT advance it again on the way out — a late returner
-        // must not overwrite a newer position.
-        //
-        // Only a regular file on a filesystem goes through the VFS
-        // append: a character device, a pipe and a socket keep the plain
-        // write path, because O_APPEND does not make them seekable.
-        if (f->type == FD_VFS && (f->flags & O_APPEND)) {
-            void *abuf = kmalloc(UACCESS_BOUNCE_SIZE);
-            if (!abuf) return -ENOMEM;
-
-            uint64_t chunk = size < UACCESS_BOUNCE_SIZE
-                             ? size : UACCESS_BOUNCE_SIZE;
-
-            // The user memory is touched BEFORE the filesystem's mutex is
-            // taken: the hook never sees a user pointer.
-            ssize_t arc = fd_copy_from_user(abuf, buf, (size_t)chunk);
-            if (arc < 0) { kfree(abuf); return arc; }
-
-            mutex_lock(&f->pos_lock);
-            int64_t n = vfs_append(f, chunk, abuf);
-            if (n > 0) {
-                uint64_t write_off = (f->offset >= (uint64_t)n)
-                                         ? (f->offset - (uint64_t)n)
-                                         : 0;
-                shared_backing_write_overlay(f->node, write_off,
-                                             (uint64_t)n, abuf);
-            }
-            mutex_unlock(&f->pos_lock);
-            kfree(abuf);
-            if (n < 0) return n;
-            if (n == 0) return -1;      /* nothing was committed */
-            return n;                   /* a short write is legal */
-        }
-
-        // Task 8: chunk bounce through kernel buffer.  We _ft-copy
-        // a chunk into kbuf, then vfs_write it; offset advances
-        // after the _ft succeeds (so user-fault on chunk N leaves
-        // chunks 0..N-1 committed).  submitted==0 → -EFAULT.
-        void *kbuf = kmalloc(UACCESS_BOUNCE_SIZE);
-        if (!kbuf) return -1;
-
-        bool lock_pos = (f->type == FD_VFS);
-        if (lock_pos)
-            mutex_lock(&f->pos_lock);
-
-        uint64_t committed = 0;
-        for (;;) {
-            uint64_t remaining = size - committed;
-            if (remaining == 0) break;
-            uint64_t chunk = remaining < UACCESS_BOUNCE_SIZE
-                             ? remaining : UACCESS_BOUNCE_SIZE;
-
-            ssize_t rc = fd_copy_from_user(
-                kbuf, (const uint8_t *)buf + committed, (size_t)chunk);
-            if (rc < 0) {
-                if (committed == 0) {
-                    if (lock_pos)
-                        mutex_unlock(&f->pos_lock);
-                    kfree(kbuf);
-                    return rc;
-                }
-                break;          // short count
-            }
-
-            int64_t n = vfs_write(f->node, f->offset, chunk, kbuf);
-            if (n <= 0) {
-                if (committed == 0) {
-                    if (lock_pos)
-                        mutex_unlock(&f->pos_lock);
-                    kfree(kbuf);
-                    return (n < 0) ? n : -1;   // propagate error
-                }
-                break;
-            }
-            if (f->type == FD_VFS)
-                shared_backing_write_overlay(f->node, f->offset,
-                                             (uint64_t)n, kbuf);
-            f->offset += (uint64_t)n;
-            committed += (uint64_t)n;
-            if ((uint64_t)n < chunk) break;    // short write
-        }
-        if (lock_pos)
-            mutex_unlock(&f->pos_lock);
-        kfree(kbuf);
-        if (committed == 0) return -1;
-        return (int64_t)committed;
-    }
-    case FD_PIPE:
-        return pipe_write_internal(f->pipe, buf, size);
-    case FD_PTY_MASTER:
-        if (!f->pty || !f->pty->master_to_slave) return -1;
-        return pipe_write_internal(f->pty->master_to_slave, buf, size);
-    case FD_PTY_SLAVE: {
-        if (!f->pty || !f->pty->slave_to_master) return -1;
-        tcflag_t oflag;
-        uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
-        oflag = f->pty->term.c_oflag;
-        spin_unlock_irqrestore(&f->pty->state_lock, fl);
-        return pipe_write_impl(f->pty->slave_to_master, buf, size,
-                               (oflag & (OPOST | ONLCR)) == (OPOST | ONLCR));
-    }
-#if OS01_HAS_NET
-    case FD_SOCKET: {
-        socket_t *s = f->sock;
-        if (!s || !s->conn) return -EIO;
-        if (arch_signal_pending_fatal()) return -EINTR;
-
-        // Task 8g: chunked bounce.  lwIP never touches user memory.
-        // 16 KiB chunk keeps TCP segmentation efficient without
-        // ballooning kernel memory.  netconn_write_partly blocks
-        // internally on its own mbox; we loop until the user
-        // buffer is exhausted or a fatal error occurs.
-        uint8_t *kbuf = kmalloc(16 * 1024);
-        if (!kbuf) return -ENOMEM;
-
-        uint64_t committed = 0;
-        int64_t ret = 0;
-        while (committed < size) {
-            uint64_t remaining = size - committed;
-            uint64_t chunk = remaining < (16 * 1024)
-                             ? remaining : (16 * 1024);
-
-            ssize_t rc = fd_copy_from_user(
-                kbuf, (const uint8_t *)buf + committed, (size_t)chunk);
-            if (rc < 0) {
-                if (committed == 0) ret = -EFAULT;
-                else ret = (int64_t)committed;     // short count
-                break;
-            }
-
-            size_t written = 0;
-            err_t err = netconn_write_partly(
-                (struct netconn *)s->conn, kbuf, (size_t)chunk,
-                NETCONN_COPY, &written);
-            if (err != ERR_OK) {
-                if (committed == 0) {
-                    if (err == ERR_WOULDBLOCK) ret = -EAGAIN;
-                    else if (err == ERR_OS01_INTERRUPTED) ret = -EINTR;
-                    else ret = -EIO;
-                } else {
-                    ret = (int64_t)committed;     // short count
-                }
-                break;
-            }
-            committed += written;
-            f->offset += written;
-            if (written < chunk) break;
-            if (arch_signal_pending_fatal()) {
-                ret = (committed == 0) ? -EINTR : (int64_t)committed;
-                break;
-            }
-        }
-        kfree(kbuf);
-        if (ret < 0) return ret;
-        return (int64_t)committed;
-    }
-#endif /* OS01_HAS_NET */
-    default:
-        return -1;
-    }
+    if (f->f_ops)
+        return f->f_ops->write ? f->f_ops->write(f, buf, size) : -1;
+    if ((unsigned)f->type < (sizeof(write_ops_table) / sizeof(write_ops_table[0])) &&
+        write_ops_table[f->type])
+        return write_ops_table[f->type](f, buf, size);
+    return -1;
 }
 
 // ── Weak stubs for pty ioctls (real impl in pty.c) ─
@@ -1409,37 +1400,45 @@ __attribute__((weak)) int pty_master_ioctl(pty_t *pty, int cmd, void *arg)
     return pty_ioctl(pty, cmd, arg);
 }
 
+static int64_t vfs_dev_file_ioctl(file_t *f, int cmd, void *arg)
+{
+    if (!f->node) return -ENOTTY;
+    return devfs_ioctl_file(f, cmd, arg);
+}
+
+static int64_t pty_master_file_ioctl(file_t *f, int cmd, void *arg)
+{
+    if (!f->pty) return -ENOTTY;
+    return pty_master_ioctl(f->pty, cmd, arg);
+}
+
+static int64_t pty_slave_file_ioctl(file_t *f, int cmd, void *arg)
+{
+    if (!f->pty) return -ENOTTY;
+    return pty_slave_ioctl(f->pty, cmd, arg);
+}
+
+static int64_t (*const ioctl_ops_table[])(file_t *, int, void *) = {
+    [FD_NONE]       = NULL,
+    [FD_VFS]        = vfs_dev_file_ioctl,
+    [FD_PIPE]       = NULL,
+    [FD_DEV]        = vfs_dev_file_ioctl,
+    [FD_PTY_MASTER] = pty_master_file_ioctl,
+    [FD_PTY_SLAVE]  = pty_slave_file_ioctl,
+    [FD_SOCKET]     = NULL,
+};
+
 // ── ioctl through a file descriptor ───────────────────────
 int64_t fd_ioctl(file_t *f, int cmd, void *arg)
 {
     if (!f) return -EBADF;
 
-    switch (f->type) {
-    case FD_VFS:
-    case FD_DEV: {
-        // Spec §3: prefer the file-aware dispatch (reaches
-        // f->dev_private); devfs_ioctl_file falls through to the
-        // legacy node callback when ioctl_file returns -ENOTTY.
-        // Preserves /dev/fb, tty, pty, random, serial, null, zero
-        // behaviour — none of them set ioctl_file, so the legacy
-        // node callback fires as before.
-        if (!f->node) return -ENOTTY;
-        return devfs_ioctl_file(f, cmd, arg);
-    }
-    case FD_PTY_MASTER: {
-        pty_t *pty = f->pty;
-        if (!pty) return -ENOTTY;
-        return pty_master_ioctl(pty, cmd, arg);
-    }
-    case FD_PTY_SLAVE: {
-        pty_t *pty = f->pty;
-        if (!pty) return -ENOTTY;
-        return pty_slave_ioctl(pty, cmd, arg);
-    }
-    case FD_PIPE:
-    default:
-        return -ENOTTY;
-    }
+    if (f->f_ops)
+        return f->f_ops->ioctl ? f->f_ops->ioctl(f, cmd, arg) : -ENOTTY;
+    if ((unsigned)f->type < (sizeof(ioctl_ops_table) / sizeof(ioctl_ops_table[0])) &&
+        ioctl_ops_table[f->type])
+        return ioctl_ops_table[f->type](f, cmd, arg);
+    return -ENOTTY;
 }
 
 // ── Create a pipe ──────────────────────────────────────────

@@ -29,7 +29,19 @@
 struct vfs_node;
 struct pty_struct;
 struct tty_struct;       // v2: forward decl for file_t->tty field
+struct poll_table;
+struct file;
 typedef struct pty_struct pty_t;
+
+// ── File operations ────────────────────────────────────────
+
+typedef struct file_ops {
+    int64_t  (*read)(struct file *f, void *buf, uint64_t size);
+    int64_t  (*write)(struct file *f, const void *buf, uint64_t size);
+    int64_t  (*ioctl)(struct file *f, int cmd, void *arg);
+    uint32_t (*poll)(struct file *f, uint32_t requested, struct poll_table *pt);
+    void     (*close)(struct file *f);
+} file_ops_t;
 
 // ── File types ─────────────────────────────────────────────
 
@@ -94,6 +106,7 @@ typedef struct socket {
 
 typedef struct file {
     enum file_type type;
+    const file_ops_t *f_ops;
     uint32_t       refcount;   // incremented by fork / dup
     int            flags;       // O_RDONLY / O_WRONLY / O_RDWR
     uint64_t       offset;      // current read/write position

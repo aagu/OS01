@@ -21,20 +21,11 @@ uint64_t aarch64_cpu_features_from_id_regs(uint64_t id_aa64pfr0)
 }
 
 #ifndef OS01_HOST_TEST
-uint64_t arch_cpu_features(void)
+uint64_t arch_cpu_features_probe(void)
 {
-    static int cached = 0;
-    static uint64_t cached_features = 0;
-
-    if (__atomic_load_n(&cached, __ATOMIC_ACQUIRE))
-        return __atomic_load_n(&cached_features, __ATOMIC_RELAXED);
-
     uint64_t pfr0 = 0;
     __asm__ __volatile__("mrs %0, id_aa64pfr0_el1" : "=r"(pfr0));
 
-    uint64_t feat = aarch64_cpu_features_from_id_regs(pfr0);
-    __atomic_store_n(&cached_features, feat, __ATOMIC_RELAXED);
-    __atomic_store_n(&cached, 1, __ATOMIC_RELEASE);
-    return feat;
+    return aarch64_cpu_features_from_id_regs(pfr0);
 }
 #endif
