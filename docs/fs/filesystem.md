@@ -324,8 +324,8 @@ VFS 侧的路径解析本身已支持多级分量（`__vfs_lookup_raw()` 逐分�
 
 ### USB 设备命名空间（ARCH-14）
 
-内核在 `fs_boot_prepare()` 之后（devfs 已挂载且 xHCI 控制器与设备枚举配置完毕）
-调用 `usb_devfs_register_all()`，将所有已枚举配置的 USB 设备发布成 `/dev/usb/<bus>-<port>/<attr>`：
+`usb_devfs` 通过 `SUBSYS_INITCALL` 向 `devfs` 延迟发布注册表注册 `usb_devfs_register_all()`；
+内核在 `fs_boot_prepare()` 中 devfs 就绪后由 `devfs_publish_deferred()` 自动刷出，将所有已枚举配置的 USB 设备发布成 `/dev/usb/<bus>-<port>/<attr>`：
 
 | 路径 | 内容 |
 |------|------|

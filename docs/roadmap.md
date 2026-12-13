@@ -73,10 +73,10 @@
 
 | 任务 | 架构边界泄漏与现状证据 | 重构范围与目标 | 独立验收标准 | 依赖 |
 |---|---|---|---|---|
-| **ABS-S10：消除 `kernel/core/main.c` 中逐子系统硬编码的 `*_devfs_register_all()` 启动挂钩** | `kernel/fs/boot.c:77,116` 已建立 UDM 延迟发布机制（`device_class_set_devfs_ready(true)` + `device_class_publish_all()`），但 `kernel/core/main.c:134-139` 仍需按外设子系统手工堆叠 `pci_devfs_register_all()`、`usb_devfs_register_all()`、`fan_devfs_register_all()`（及 `#if OS01_HAS_PCI`/`OS01_HAS_USB` 门控），每新增子系统均须改 `main.c` 并在 hosttest 中补桩（如 `9e6fd29` 刚因漏桩导致 CI 失败） | 将 `pci_devfs`、`usb_devfs`、`fan` 的 devfs 节点发布统一接入 UDM `device_class`（或 `devfs` 延迟发布注册表），在 `fs_boot_prepare()` 就绪后自动刷出；从 `kernel/core/main.c` 移除三处硬编码调用与冗余 hosttest 桩 | `kernel/core/main.c` 零 `*_devfs_register_all()` 直接调用；`/dev/pci/*`、`/dev/usb/*`、`/dev/fan0` 在双架构 QEMU 与 hosttest 中行为不变 | 无 |
+| **ABS-S10：消除 `kernel/core/main.c` 中逐子系统硬编码的 `*_devfs_register_all()` 启动挂钩 ✅** | `kernel/fs/boot.c:77,116` 已建立 UDM 延迟发布机制（`device_class_set_devfs_ready(true)` + `device_class_publish_all()`），但 `kernel/core/main.c:134-139` 仍需按外设子系统手工堆叠 `pci_devfs_register_all()`、`usb_devfs_register_all()`、`fan_devfs_register_all()`（及 `#if OS01_HAS_PCI`/`OS01_HAS_USB` 门控），每新增子系统均须改 `main.c` 并在 hosttest 中补桩（如 `9e6fd29` 刚因漏桩导致 CI 失败） | 将 `pci_devfs`、`usb_devfs`、`fan` 的 devfs 节点发布统一接入 UDM `device_class`（或 `devfs` 延迟发布注册表），在 `fs_boot_prepare()` 就绪后自动刷出；从 `kernel/core/main.c` 移除三处硬编码调用与冗余 hosttest 桩 | `kernel/core/main.c` 零 `*_devfs_register_all()` 直接调用；`/dev/pci/*`、`/dev/usb/*`、`/dev/fan0` 在双架构 QEMU 与 hosttest 中行为不变 | 无 |
 
 **推荐推进批次**（全部可按单任务开独立 PR 验收）：
-1. **启动发布机制收口（结构解耦）**：`ABS-S10`
+1. **启动发布机制收口（结构解耦）**：`ABS-S10` ✅（已引入 `devfs_register_publisher()` / `devfs_publish_deferred()`，在 `fs_boot_prepare()` 自动刷出 `pci_devfs` / `usb_devfs` / `fan`，`kernel/core/main.c` 零直接调用）
 2. **深水区架构收敛（高收益、需完整双架构 E2E 门禁）**：`DUP-9`
 
 ## P3 GUI

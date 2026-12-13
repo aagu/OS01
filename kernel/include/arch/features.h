@@ -44,13 +44,14 @@
 #endif
 
 /* OS01_HAS_PCI / OS01_HAS_USB: device-node registration surfaces on top of
- * devfs (pci_devfs_register_all / usb_devfs_register_all).
+ * devfs (deferred publisher initcalls in pci_devfs.c / usb_devfs.c, flushed
+ * automatically by devfs_publish_deferred() inside fs_boot_prepare()).
  *
  * OS01_HAS_PCI is 1 on both architectures since the 2026-11-27 PCIe phase-1
  * landing (QEMU virt ECAM + DTB interrupt-map INTx + GICv2m MSI-X + AHCI).
  *
- * OS01_HAS_USB only gates usb_devfs_register_all() — i.e. the /dev/usb
- * attribute tree.  It does NOT gate the USB stack itself: the xHCI
+ * OS01_HAS_USB only gates usb_devfs's deferred publisher initcall — i.e. the
+ * /dev/usb attribute tree.  It does NOT gate the USB stack itself: the xHCI
  * controller core, the PCI frontend, MSC and HID are architecture-neutral
  * since 2026-11-28 and build into the aarch64 kernel too
  * (kernel/driver/xhci*.c).

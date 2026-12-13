@@ -176,7 +176,7 @@ Init phases ordered by dependency. Under the unified boot stage contracts (BOOT-
 7. `arch_boot_devices(bootctx)` — Phase 4 时间源初始化与校准、打开 runtime window、Phase 5 设备 IRQ、Phase 6 存储与设备发现。
 8. **Checkpoint `ARCH_BOOT_CHECK_DEVICES`** — 校验 BSP 本地中断状态、控制器/时间源就绪、设备引导摘要，输出 `[boot-4] checkpoint=devices status=ok`。
 9. `random_init(bootctx)` — CSPRNG seed (BSP, once)。
-10. `fs_boot_prepare()` → `pci_devfs_register_all()` → `usb_devfs_register_all()` → `pty_init()` → `arch_boot_device_nodes()` → `fs_boot_mounts()` → `tty_boot_init()` → `fs_boot_probe_devfs()` — VFS / devfs / PCI & USB 设备节点 / chrdevs / mounts / console TTY / `/dev/null` smoke probe。根挂载、console TTY 与 PTY 缺失触发 `boot_failure_stop` 停机。
+10. `fs_boot_prepare()`（含 `devfs_publish_deferred()` 自动刷出 `pci_devfs` / `usb_devfs` / `fan` 延迟发布器） → `pty_init()` → `arch_boot_device_nodes()` → `fs_boot_mounts()` → `tty_boot_init()` → `fs_boot_probe_devfs()` — VFS / devfs / PCI & USB & fan 设备节点 / chrdevs / mounts / console TTY / `/dev/null` smoke probe。根挂载、console TTY 与 PTY 缺失触发 `boot_failure_stop` 停机。
 11. `arch_boot_smp_prepare()` — 调度器 accounting 发布，准备多核时钟源。
 12. **Checkpoint `ARCH_BOOT_CHECK_PRE_SMP`** — 校验单核 tick 独占递送、调度器 accounting 就绪，输出 `[boot-4] checkpoint=pre-smp status=ok`。
 13. `arch_boot_aps()` — 启动 APs，并在 BSP 上为每个发现的 CPU 执行 `subsys_prepare_cpus()`。

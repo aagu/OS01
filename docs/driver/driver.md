@@ -521,7 +521,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 
 **aarch64 USB 设备节点面（2026-11-29 已闭环）**：`OS01_HAS_USB` 在 aarch64 翻为 `1`
 （`kernel/include/arch/features.h`），`driver/usb_devfs.c` 纳入 aarch64 源表（`kernel/Makefile`），
-`usb_devfs_register_all()` 随 `kernel/core/main.c` 进入 aarch64 产品内核——aarch64 与 x86_64 发布同构的
+`usb_devfs` 通过 `SUBSYS_INITCALL` 向 `devfs` 延迟发布注册表注册并在 `fs_boot_prepare()` 中自动刷出——aarch64 与 x86_64 发布同构的
 `/dev/usb/<bus>-<port>/<attr>` 属性树，用户态 `/bin/lsusb` 两架构齐平。翻门前 aarch64 的 `lsusb` 只能报
 `lsusb: cannot open /dev/usb`（节点面缺失，与 xHCI 控制器本身无关）。证据见 `qemutests/aarch64_pcie_test.py`
 的 `usb-devfs` 检查（`make PROFILE=aarch64-clang test-aarch64-pcie`）。
@@ -587,7 +587,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 
 位于 `kernel/driver/usb_devfs.c`，头文件 `kernel/include/driver/usb_devfs.h`：
 
-* **devfs 命名空间发布**：在系统引导阶段（`fs_boot_prepare()` 之后）通过 `usb_devfs_register_all()` 遍历所有活跃 USB 设备，挂载 `/dev/usb/<bus>-<port>/<attr>` 目录树。
+* **devfs 命名空间发布**：通过 `SUBSYS_INITCALL` 向 `devfs` 延迟发布注册表注册 `usb_devfs_register_all()`，在系统引导阶段 `fs_boot_prepare()` 就绪后由 `devfs_publish_deferred()` 自动刷出并遍历所有活跃 USB 设备，挂载 `/dev/usb/<bus>-<port>/<attr>` 目录树。
 * **属性集合**：
   - 文本属性：`bus`、`devnum`、`port`、`vendor`、`product`、`class`、`subclass`、`protocol`、`speed`。
   - 二进制属性：`descriptors`（拼接 Device Descriptor 与完整 Configuration 描述符层次树），实现 `usb_attr_read()` 支持任意 `offset` 与 `count` 的切片读取与 EOF 截断。
