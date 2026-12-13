@@ -6900,6 +6900,18 @@
       "source": "hosttests/cases/test_wm_client.c"
     },
     {
+      "id": "test_wm_compositor",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.compositor"
+      ],
+      "source": "hosttests/cases/test_wm_compositor.c"
+    },
+    {
       "id": "test_wm_proto",
       "layer": "host",
       "subsystem": "gui",
