@@ -216,7 +216,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \
     bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
     bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c bus/pci/msi.c \
-    bus/platform/core.c bus/usb/core.c bus/virtio/core.c \
+    bus/platform/core.c bus/usb/core.c bus/virtio/core.c bus/virtio/virtio_pci.c \
     selftest/selftest.c selftest/result.c \
     selftest/test_slab_selftest.c selftest/test_arch_atomic_u64.c \
     selftest/test_exec_retire.c \
