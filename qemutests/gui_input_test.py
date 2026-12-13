@@ -1743,7 +1743,7 @@ class GuiInputScenarios:
         offset = len(self.session.text)
         self.session.send(full)
 
-        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\n|$)")
+        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
         deadline = time.monotonic() + min(timeout, self._remaining())
         while time.monotonic() < deadline:
             text = self.session.text[offset:]

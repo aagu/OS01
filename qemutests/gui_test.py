@@ -234,7 +234,7 @@ class GuiCaseRunner:
         offset_before = len(self.session.text)
         self.session.send(cmd)
 
-        pat = re.compile(rf"(^|\n)__SHELL_{re.escape(nonce)}__(\n|$)")
+        pat = re.compile(rf"(^|\n)__SHELL_{re.escape(nonce)}__(\r?\n|$)")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             slice_text = self.session.text[offset_before:]
@@ -254,7 +254,7 @@ class GuiCaseRunner:
         offset_before = len(self.session.text)
         self.session.send(full_cmd)
 
-        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\n|$)")
+        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             slice_text = self.session.text[offset_before:]
@@ -511,7 +511,7 @@ class GuiCaseRunner:
                 return False, reasons, outcomes
 
             # Wait for exit code
-            pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\n|$)")
+            pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
             deadline = time.monotonic() + 6.0
             normal_ok = False
             rc = -1
@@ -592,7 +592,7 @@ class GuiCaseRunner:
             offset_exit = len(self.session.text)
             self.session.send(cmd)
 
-            pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\n|$)")
+            pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
             deadline = time.monotonic() + 5.0
             wait_ok = False
             rc = -1

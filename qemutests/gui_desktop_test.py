@@ -202,7 +202,7 @@ class DesktopCaseRunner:
         offset_before = len(self.session.text)
         self.session.send(cmd)
 
-        pat = re.compile(rf"(^|\n)__SHELL_{re.escape(nonce)}__(\n|$)")
+        pat = re.compile(rf"(^|\n)__SHELL_{re.escape(nonce)}__(\r?\n|$)")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if pat.search(self.session.text[offset_before:]):
@@ -219,7 +219,7 @@ class DesktopCaseRunner:
         offset_before = len(self.session.text)
         self.session.send(full_cmd)
 
-        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\n|$)")
+        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             m = pat.search(self.session.text[offset_before:])

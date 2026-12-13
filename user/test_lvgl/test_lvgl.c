@@ -77,9 +77,14 @@ static gui_widget_t build_showcase_ui(gui_platform_t *platform, uint32_t w, uint
     }
     gui_geometry_t btn_geom = { 60, 60, GUI_SIZE_PX(200), GUI_SIZE_PX(60) };
     gui_widget_set_geometry(platform, btn, &btn_geom);
-    gui_widget_set_text(platform, btn, "OS01 Native GUI");
-    btn_sample_x = 100;
-    btn_sample_y = 80;
+    gui_widget_t btn_lbl = GUI_WIDGET_NONE;
+    if (gui_widget_create(platform, btn, GUI_WIDGET_LABEL, &btn_lbl) == 0) {
+        gui_geometry_t lbl_geom = { 12, 18, GUI_SIZE_PX(176), GUI_SIZE_PX(24) };
+        gui_widget_set_geometry(platform, btn_lbl, &lbl_geom);
+        gui_widget_set_text(platform, btn_lbl, "OS01 Native GUI");
+    }
+    btn_sample_x = 70;
+    btn_sample_y = 65;
 
     if (w >= 640 && h >= 480) {
         gui_widget_t hdr = GUI_WIDGET_NONE;
