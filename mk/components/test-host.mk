@@ -14,6 +14,11 @@ test-host: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	python3 tools/tests/check_ptls_fixture.py --selftest
 	python3 tools/tests/test_kernel_headers.py
 	python3 tools/tests/test_cursor_icon.py
+
+# Offline font asset regeneration check (requires Pillow + DejaVuSans.ttf; kept
+# out of default test-host so CI containers without PIL/FreeType parity stay green).
+.PHONY: check-gfont
+check-gfont:
 	python3 tools/gen_gfont.py --check
 
 .PHONY: test-host-case
