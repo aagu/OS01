@@ -1398,6 +1398,7 @@ LINK_GROUP_aarch64-pcie-ecam := \
 	$(TEST_BLD)/aarch64_pcie_production.o \
 	$(TEST_BLD)/gicv2m_msi_production.o \
 	$(TEST_BLD)/gic_spi_msi_production.o \
+	$(TEST_BLD)/pci_msi_table_production.o \
 	$(TEST_BLD)/gic_driver_production.o \
 	$(TEST_BLD)/pci_bar_aarch64_production.o \
 	$(TEST_BLD)/boot_mmio_production.o \

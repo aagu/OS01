@@ -353,6 +353,16 @@ static void test_its_msi_lifecycle_and_stall_rollback(void)
     s_stall_next_cmd = false;
     s_last_read_off = *(uint64_t *)(s_gits_regs + 0x0088U);
 
+    /* MSI-X table mapping: the host fixture treats a resolved physical
+     * address as a direct pointer, and the shared unmap is a no-op */
+    void *tbl = (void *)(uintptr_t)0xDEADULL;
+    assert_eq(0, ops->map_msix_table(&pdev, 0x1000ULL, 16ULL, &tbl));
+    assert_true(tbl == (void *)(uintptr_t)0x1000ULL);
+    ops->unmap_msix_table(&pdev, tbl, 16ULL);
+    tbl = (void *)(uintptr_t)0xDEADULL;
+    assert_eq(-ENOTSUP, ops->map_msix_table(NULL, 0x1000ULL, 16ULL, &tbl));
+    assert_null(tbl);
+
     /* Free vectors -> MAPD(V=0) + SYNC, LPIs returned to pool */
     s_captured_count = 0U;
     ops->free_vectors(&pdev, vecs, 4U);

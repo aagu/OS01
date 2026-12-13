@@ -240,16 +240,6 @@ static int gicv2m_msi_map_table(const struct pci_device *pdev,
     return aarch64_pci_map_mmio_dev(pdev, table_phys, table_bytes, out_virt);
 }
 
-static void gicv2m_msi_unmap_table(const struct pci_device *pdev,
-                                   void *virt,
-                                   uint64_t table_bytes)
-{
-    /* Pre-mapped Device-nGnRnE PCI MMIO windows stay intact. */
-    (void)pdev;
-    (void)virt;
-    (void)table_bytes;
-}
-
 static const struct pci_msi_domain_ops s_gicv2m_msi_domain_ops = {
     .supported = gicv2m_msi_supported,
     .alloc_vectors = gicv2m_msi_alloc_vectors,
@@ -257,7 +247,7 @@ static const struct pci_msi_domain_ops s_gicv2m_msi_domain_ops = {
     .bind_handler = gicv2m_msi_bind_handler,
     .unbind_handler = gicv2m_msi_unbind_handler,
     .map_msix_table = gicv2m_msi_map_table,
-    .unmap_msix_table = gicv2m_msi_unmap_table,
+    .unmap_msix_table = aarch64_msi_unmap_table_noop,
 };
 
 const struct pci_msi_domain_ops *gicv2m_msi_domain_ops(void)

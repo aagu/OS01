@@ -1,5 +1,6 @@
 /* kernel/arch/aarch64/intr/bcm2712_mip_msi.c — RPi 5 BCM2712 MIP PCI MSI / MSI-X domain backend */
 #include <arch/pci_msi.h>
+#include <arch/aarch64/pci_msi.h>
 #include <arch/aarch64/gic_spi_msi.h>
 #include <arch/aarch64/bcm2712_mip.h>
 #include <arch/aarch64/gic.h>
@@ -39,11 +40,6 @@ static const struct aarch64_rp1_irq_platform *mip_msi_platform(void)
 #define MIP_MSI_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_mip_msi_lock); } while (0)
 #define MIP_MSI_UNLOCK_IRQ(flags) spin_unlock_irqrestore(&s_mip_msi_lock, (flags))
 #endif
-
-extern int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
-                                    uint64_t cpu_phys,
-                                    uint64_t length,
-                                    void **out_virt) __attribute__((weak));
 
 static struct aarch64_rp1_msi_window s_mip_msi_win;
 static bool s_mip_has_win = false;
@@ -227,21 +223,7 @@ static int bcm2712_mip_msi_map_table(const struct pci_device *pdev,
         }
     }
 
-    if (aarch64_pci_map_mmio_dev) {
-        return aarch64_pci_map_mmio_dev(pdev, table_phys, table_bytes, out_virt);
-    }
-
-    return -ENOTSUP;
-}
-
-static void bcm2712_mip_msi_unmap_table(const struct pci_device *pdev,
-                                        void *virt,
-                                        uint64_t table_bytes)
-{
-    /* Pre-mapped Device-nGnRnE RP1 / PCI MMIO windows stay intact. */
-    (void)pdev;
-    (void)virt;
-    (void)table_bytes;
+    return aarch64_pci_map_mmio_dev(pdev, table_phys, table_bytes, out_virt);
 }
 
 static const struct pci_msi_domain_ops s_bcm2712_mip_msi_domain_ops = {
@@ -251,7 +233,7 @@ static const struct pci_msi_domain_ops s_bcm2712_mip_msi_domain_ops = {
     .bind_handler = bcm2712_mip_msi_bind_handler,
     .unbind_handler = bcm2712_mip_msi_unbind_handler,
     .map_msix_table = bcm2712_mip_msi_map_table,
-    .unmap_msix_table = bcm2712_mip_msi_unmap_table,
+    .unmap_msix_table = aarch64_msi_unmap_table_noop,
 };
 
 const struct pci_msi_domain_ops *bcm2712_mip_msi_domain_ops(void)

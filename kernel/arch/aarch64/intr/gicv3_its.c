@@ -14,6 +14,7 @@
 #include <arch/aarch64/gic.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/pci_msi.h>
+#include <arch/aarch64/pci_msi.h>
 #include <bus/pci/pci.h>
 #include <errno.h>
 #include <stddef.h>
@@ -1630,15 +1631,6 @@ static int gicv3_its_msi_map_table(const struct pci_device *pdev,
 #endif
 }
 
-static void gicv3_its_msi_unmap_table(const struct pci_device *pdev,
-                                      void *virt,
-                                      uint64_t table_bytes)
-{
-    (void)pdev;
-    (void)virt;
-    (void)table_bytes;
-}
-
 static const struct pci_msi_domain_ops s_gicv3_its_msi_domain_ops = {
     .supported = gicv3_its_msi_supported,
     .alloc_vectors = gicv3_its_msi_alloc_vectors,
@@ -1646,7 +1638,7 @@ static const struct pci_msi_domain_ops s_gicv3_its_msi_domain_ops = {
     .bind_handler = gicv3_its_msi_bind_handler,
     .unbind_handler = gicv3_its_msi_unbind_handler,
     .map_msix_table = gicv3_its_msi_map_table,
-    .unmap_msix_table = gicv3_its_msi_unmap_table,
+    .unmap_msix_table = aarch64_msi_unmap_table_noop,
 };
 
 const struct pci_msi_domain_ops *gicv3_its_msi_domain_ops(void)

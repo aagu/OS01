@@ -14,4 +14,10 @@ const struct pci_msi_domain_ops *gicv2m_msi_domain_ops(void);
  * kernel/arch/aarch64/intr/pci_msi.c. */
 const struct pci_msi_domain_ops *arch_pci_msi_domain(const struct pci_device *pdev);
 
+/* Shared no-op MSI-X table unmap: the table windows are pre-mapped
+ * Device-nGnRnE PCI/RP1 MMIO and stay intact. All three AArch64 PCI MSI
+ * backends point unmap_msix_table at this function. */
+void aarch64_msi_unmap_table_noop(const struct pci_device *pdev,
+                                  void *virt, uint64_t table_bytes);
+
 #endif /* OS01_AARCH64_PCI_MSI_H */

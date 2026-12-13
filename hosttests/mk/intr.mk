@@ -253,6 +253,7 @@ $(TEST_BLD)/gicv3_its_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv3_
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
 		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
 		$(TESTS_DIR)/kernel/include/bus/pci/pci.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_GICV3_HOST_CFLAGS) -c $< -o $@
@@ -260,6 +261,7 @@ $(TEST_BLD)/gicv3_its_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv3_
 LINK_CFLAGS_aarch64-gicv3-its = $(AARCH64_GICV3_HOST_CFLAGS)
 LINK_GROUP_aarch64-gicv3-its := \
 	$(TEST_BLD)/gicv3_its_production.o \
+	$(TEST_BLD)/pci_msi_table_production.o \
 	$(TEST_BLD)/gic_driver_production.o \
 	$(TEST_BLD)/cpumask_production.o \
 	$(TEST_BLD)/cpumask_alloc_stub.o
@@ -299,6 +301,7 @@ test-aarch64-bcm2712-mip: $(TEST_BLD)/test_aarch64_bcm2712_mip.elf
 # BCM2712 MIP PCI MSI/MSI-X domain backend
 $(TEST_BLD)/bcm2712_mip_msi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/bcm2712_mip_msi.c \
 		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gic_spi_msi.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/bcm2712_mip.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h \
@@ -332,6 +335,13 @@ $(TEST_BLD)/gic_spi_msi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_GICV3_HOST_CFLAGS) -c $< -o $@
 
+# Shared no-op MSI-X table unmap behind all three AArch64 MSI backends.
+$(TEST_BLD)/pci_msi_table_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/pci_msi_table.c \
+		$(TESTS_DIR)/kernel/include/arch/pci_msi.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_GICV3_HOST_CFLAGS) -c $< -o $@
+
 # AArch64 PCI MSI domain dispatcher (probed through three strong getters;
 # the ITS getter resolves against the test fixture's strong definition).
 $(TEST_BLD)/pci_msi_dispatch_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/pci_msi.c \
@@ -350,6 +360,7 @@ LINK_GROUP_rp1-mip-msi := \
     $(TEST_BLD)/gic_spi_msi_production.o \
     $(TEST_BLD)/pci_msi_mip_production.o \
     $(TEST_BLD)/pci_msi_dispatch_production.o \
+    $(TEST_BLD)/pci_msi_table_production.o \
     $(TEST_BLD)/rp1_mip_pcie_production.o \
     $(TEST_BLD)/gic_driver_mmio_trace.o \
     $(TEST_BLD)/cpumask_production.o \

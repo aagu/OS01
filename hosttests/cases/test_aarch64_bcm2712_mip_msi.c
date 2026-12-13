@@ -92,16 +92,26 @@ bool aarch64_v2m_query(const struct pci_device *pdev,
     return true;
 }
 
+/* Recording PCI MMIO mapper fixture: captures the latest request and
+ * returns a caller-chosen code/output (default keeps the old -ENOTSUP). */
+static int g_map_mmio_ret = -ENOTSUP;
+static void *g_map_mmio_out = NULL;
+static int g_map_mmio_calls = 0;
+static const struct pci_device *g_map_mmio_last_pdev = NULL;
+static uint64_t g_map_mmio_last_phys = 0;
+static uint64_t g_map_mmio_last_len = 0;
+
 int aarch64_pci_map_mmio_dev(const struct pci_device *pdev,
                              uint64_t cpu_phys,
                              uint64_t length,
                              void **out_virt)
 {
-    (void)pdev;
-    (void)cpu_phys;
-    (void)length;
-    if (out_virt) *out_virt = NULL;
-    return -ENOTSUP;
+    g_map_mmio_calls++;
+    g_map_mmio_last_pdev = pdev;
+    g_map_mmio_last_phys = cpu_phys;
+    g_map_mmio_last_len = length;
+    if (out_virt) *out_virt = g_map_mmio_out;
+    return g_map_mmio_ret;
 }
 
 int pci_config_read32(struct pci_device *pdev, uint16_t offset, uint32_t *out)
@@ -263,6 +273,12 @@ static void reset_env(void)
     g_bsp_target = 0x01u;
     g_v2m_enabled = false;
     g_test_its_enabled = false;
+    g_map_mmio_ret = -ENOTSUP;
+    g_map_mmio_out = NULL;
+    g_map_mmio_calls = 0;
+    g_map_mmio_last_pdev = NULL;
+    g_map_mmio_last_phys = 0;
+    g_map_mmio_last_len = 0;
     g_drop_mip_cfg_write = false;
     g_drop_mip_cfg_slot = 0xFFFFFFFFu;
     g_rc_write_count = 0;
@@ -555,6 +571,76 @@ static void test_spi_bind_errors_and_unbind_ownership(void)
     assert_eq(0u, g_rc_regs[0x40d4u / 4u]);
 }
 
+static void test_msix_table_mapping(void)
+{
+    const struct pci_msi_domain_ops *mip_ops = bcm2712_mip_msi_domain_ops();
+    const struct pci_msi_domain_ops *v2m_ops = gicv2m_msi_domain_ops();
+
+    reset_env();
+    struct pci_device pdev;
+    init_mock_pdev(&pdev);
+
+    /* Both SPI backends share the same no-op MSI-X table unmap */
+    assert_true(mip_ops->unmap_msix_table == v2m_ops->unmap_msix_table);
+
+    uint64_t table_base = g_plat.endpoint.bar0_cpu + g_plat.bar0.table_offset;
+    uint64_t table_span = (uint64_t)g_plat.table_span;
+    void *sentinel = (void *)(uintptr_t)0xDEADBEEFULL;
+    void *virt = sentinel;
+
+    /* Last complete 16-byte entry of the pre-mapped RP1 window maps
+     * directly through table_va without entering the PCI mapper */
+    uint64_t pa = table_base + table_span - 16ULL;
+    assert_eq(0, mip_ops->map_msix_table(&pdev, pa, 16ULL, &virt));
+    assert_true(virt == (void *)((uintptr_t)g_plat.table_va + table_span - 16ULL));
+    assert_eq(0, g_map_mmio_calls);
+
+    /* The no-op unmap keeps the window intact: same range maps again with
+     * the identical address */
+    mip_ops->unmap_msix_table(&pdev, virt, 16ULL);
+    virt = sentinel;
+    assert_eq(0, mip_ops->map_msix_table(&pdev, pa, 16ULL, &virt));
+    assert_true(virt == (void *)((uintptr_t)g_plat.table_va + table_span - 16ULL));
+    assert_eq(0, g_map_mmio_calls);
+
+    /* Crossing past the window end hands the request to the PCI mapper */
+    g_map_mmio_calls = 0;
+    g_map_mmio_ret = -ENOENT;
+    virt = sentinel;
+    assert_eq(-ENOENT, mip_ops->map_msix_table(&pdev, pa, 17ULL, &virt));
+    assert_null(virt);
+    assert_eq(1, g_map_mmio_calls);
+    assert_true(g_map_mmio_last_pdev == &pdev);
+    assert_eq(pa, g_map_mmio_last_phys);
+    assert_eq(17ULL, g_map_mmio_last_len);
+
+    /* A mapper success passes its output straight through */
+    g_map_mmio_calls = 0;
+    g_map_mmio_ret = 0;
+    g_map_mmio_out = sentinel;
+    virt = NULL;
+    assert_eq(0, mip_ops->map_msix_table(&pdev, pa, 17ULL, &virt));
+    assert_true(virt == sentinel);
+    assert_eq(1, g_map_mmio_calls);
+    g_map_mmio_ret = -ENOTSUP;
+    g_map_mmio_out = NULL;
+
+    /* Invalid parameters are rejected without touching the mapper */
+    g_map_mmio_calls = 0;
+    virt = sentinel;
+    assert_eq(-EINVAL, mip_ops->map_msix_table(&pdev, pa, 0ULL, &virt));
+    assert_eq(-EINVAL, mip_ops->map_msix_table(&pdev, pa, 16ULL, NULL));
+    assert_eq(-EINVAL, mip_ops->map_msix_table(NULL, pa, 16ULL, &virt));
+    assert_eq(0, g_map_mmio_calls);
+
+    /* GICv2m without an active frame: cleared output and -ENOTSUP, mapper
+     * untouched (the supported-path mapping cases live in the ECAM suite) */
+    virt = sentinel;
+    assert_eq(-ENOTSUP, v2m_ops->map_msix_table(&pdev, pa, 16ULL, &virt));
+    assert_null(virt);
+    assert_eq(0, g_map_mmio_calls);
+}
+
 static void test_coexistence_with_legacy_rp1_irq_and_window_borrow(void)
 {
     reset_env();
@@ -655,6 +741,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_supported_and_domain_selection),
     TEST_ENTRY(test_msix_e2e_lifecycle_and_dispatch),
     TEST_ENTRY(test_spi_bind_errors_and_unbind_ownership),
+    TEST_ENTRY(test_msix_table_mapping),
     TEST_ENTRY(test_coexistence_with_legacy_rp1_irq_and_window_borrow),
     TEST_ENTRY(test_multi_vector_msi_pow2_alignment_and_32bit_rejection),
     TEST_ENTRY(test_rollback_on_mip_write_failure_and_enospc),
