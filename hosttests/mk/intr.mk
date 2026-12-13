@@ -1146,9 +1146,17 @@ $(TEST_BLD)/test_arch_signal_delivery.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/arch_signal_delivery_signal_production.o: \
+		$(TESTS_DIR)/kernel/sched/signal.c \
+		$(TESTS_DIR)/kernel/include/sched/signal.h \
+		$(TESTS_DIR)/kernel/include/sched/task.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/test_arch_signal_delivery.elf: \
 		$(TEST_BLD)/test_arch_signal_delivery.o \
 		$(TEST_BLD)/x86_trap_production.o \
 		$(TEST_BLD)/x86_syscall_frame_production.o \
+		$(TEST_BLD)/arch_signal_delivery_signal_production.o \
 		$(TEST_BLD)/arch_signal_delivery_stubs.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^

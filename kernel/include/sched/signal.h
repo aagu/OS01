@@ -33,4 +33,38 @@ bool signal_pending_fatal_for(const struct task_struct *owner);
  * to userspace. */
 bool signal_pending_fatal(void);
 
+/* ── Shared POSIX signal dequeue state machine ──────────────── */
+
+enum signal_action_kind {
+    SIGNAL_ACTION_NONE = 0,         /* no deliverable signal pending */
+    SIGNAL_ACTION_TERMINATE,        /* SIG_DFL fatal signal (bit cleared) */
+    SIGNAL_ACTION_NO_RESTORER,      /* handler lacks sa_restorer (bit cleared) */
+    SIGNAL_ACTION_HANDLE,           /* user handler ready (bit kept until commit) */
+};
+
+struct signal_delivery_action {
+    enum signal_action_kind kind;
+    int sig;
+    void (*handler)(int);
+    void (*restorer)(void);
+    uint64_t sa_mask;
+};
+
+/* Clear pending unblocked signals that never interrupt or kill @task
+ * (SIG_IGN, default-ignored SIG_DFL, and SIG_DFL on PID 1).  Fatal
+ * signals and registered handlers stay pending for user-mode return. */
+void signal_clear_ignored(struct task_struct *task);
+
+/* Dequeue the next deliverable signal for @task.  SIGKILL has highest
+ * priority, followed by the lowest-numbered unblocked signal (1..NSIG-1).
+ * Silently consumes SIG_IGN, default-ignored SIG_DFL, and PID 1 SIG_DFL.
+ * For SIGNAL_ACTION_HANDLE the pending bit remains set until the arch
+ * delivery path writes the user sigframe and calls signal_commit_handler(). */
+struct signal_delivery_action signal_dequeue_action(struct task_struct *task);
+
+/* Commit delivery of a registered handler: add @sig and @sa_mask to
+ * @task->blocked (never masking SIGKILL or SIGSTOP) and clear @sig from
+ * @task->signal. */
+void signal_commit_handler(struct task_struct *task, int sig, uint64_t sa_mask);
+
 #endif /* KERNEL_SCHED_SIGNAL_H */

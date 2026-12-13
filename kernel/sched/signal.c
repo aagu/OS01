@@ -72,6 +72,97 @@ bool signal_pending_fatal(void)
     return signal_pending_fatal_for(current);
 }
 
+static uint64_t signal_deliverable_bits(const struct task_struct *task)
+{
+    uint64_t pending = (uint64_t)__atomic_load_n(&task->signal,
+                                                 __ATOMIC_ACQUIRE);
+    uint64_t unblocked = ~(((uint64_t)task->blocked) << 1) |
+                         (1ULL << SIGKILL) | (1ULL << SIGSTOP);
+    return pending & unblocked & ((1ULL << NSIG) - 2ULL);
+}
+
+void signal_clear_ignored(struct task_struct *task)
+{
+    if (!task)
+        return;
+
+    uint64_t deliverable = signal_deliverable_bits(task);
+    if (!deliverable)
+        return;
+
+    for (int sig = 1; sig < NSIG; sig++) {
+        if (!(deliverable & (1ULL << sig)))
+            continue;
+        void (*handler)(int) = task->sighand[sig].sa_handler;
+        if (handler == SIG_IGN) {
+            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+        } else if (handler == SIG_DFL &&
+                   (signal_is_default_ignored(sig) || task->pid == 1)) {
+            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+        }
+    }
+}
+
+struct signal_delivery_action signal_dequeue_action(struct task_struct *task)
+{
+    struct signal_delivery_action act = { .kind = SIGNAL_ACTION_NONE };
+    if (!task)
+        return act;
+
+    for (;;) {
+        uint64_t deliverable = signal_deliverable_bits(task);
+        if (!deliverable)
+            return act;
+
+        int sig = (deliverable & (1ULL << SIGKILL))
+                  ? SIGKILL
+                  : __builtin_ctzll(deliverable);
+
+        void (*handler)(int) = task->sighand[sig].sa_handler;
+        if (handler == SIG_IGN) {
+            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            continue;
+        }
+
+        if (handler == SIG_DFL) {
+            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            if (signal_is_default_ignored(sig) || task->pid == 1)
+                continue;
+            act.kind = SIGNAL_ACTION_TERMINATE;
+            act.sig = sig;
+            return act;
+        }
+
+        void (*restorer)(void) = task->sighand[sig].sa_restorer;
+        if (!restorer) {
+            __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+            if (task->pid == 1)
+                continue;
+            act.kind = SIGNAL_ACTION_NO_RESTORER;
+            act.sig = sig;
+            return act;
+        }
+
+        act.kind = SIGNAL_ACTION_HANDLE;
+        act.sig = sig;
+        act.handler = handler;
+        act.restorer = restorer;
+        act.sa_mask = (uint64_t)task->sighand[sig].sa_mask;
+        return act;
+    }
+}
+
+void signal_commit_handler(struct task_struct *task, int sig, uint64_t sa_mask)
+{
+    if (!task || sig <= 0 || sig >= NSIG)
+        return;
+
+    uint64_t add_mask = (1ULL << (sig - 1)) | sa_mask;
+    add_mask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
+    task->blocked |= (int64_t)add_mask;
+    __atomic_fetch_and(&task->signal, ~(1ULL << sig), __ATOMIC_ACQ_REL);
+}
+
 // ── task_send_signal ────────────────────────────────────────
 // SMP-safe signal delivery: find task by pid under
 // task_list_lock, check PF_KTHREAD / init protection,

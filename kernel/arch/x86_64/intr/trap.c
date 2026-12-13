@@ -922,186 +922,100 @@ void x86_handle_virtualization_exception(pt_regs_t * regs, uint64_t error_code)
 
 int arch_do_signal_delivery(pt_regs_t *regs)
 {
-    uint64_t pending = (uint64_t)__atomic_load_n(&current->signal,
-                                                 __ATOMIC_ACQUIRE);
-    if (!pending)
-        return 0;
-
-    // ── NULL regs path (tty.c inline signal clear) ─────────
-    // tty.c calls arch_do_signal_delivery(NULL) when a direct
-    // switch bypassed ret_from_intr.  A CPL0 return keeps pending
-    // signals pending (unmap/TLB ownership plan Task 1): here we
-    // ONLY clear SIG_IGN and non-fatal SIG_DFL signals.  Fatal
-    // signals stay pending and are delivered on the normal return
-    // to ring3, where the fatal path below runs.
-    if (!regs) {
-        for (int sig = 1; sig < NSIG; sig++) {
-            if (!(pending & (1ULL << sig)))
-                continue;
-            void (*handler)(int) = current->sighand[sig].sa_handler;
-            if (handler == SIG_IGN) {
-                __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                                   __ATOMIC_ACQ_REL);
-                continue;
-            }
-            if (handler == SIG_DFL) {
-                if (signal_is_default_ignored(sig)) {
-                    __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                                       __ATOMIC_ACQ_REL);
-                } else if (current->pid == 1) {
-                    // Fatal on a NULL frame: keep pending for the
-                    // normal ring3 return (PID 1 also just clears,
-                    // matching the init contract).
-                    __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                                       __ATOMIC_ACQ_REL);
-                }
-            }
-        }
+    /* NULL regs (tty.c inline cleanup) and CPL0 IRQ-return frames only
+     * clear ignored/non-fatal signals; fatal signals and registered
+     * handlers stay pending until the normal ring-3 return path. */
+    if (!regs || !(regs->cs & 3)) {
+        signal_clear_ignored(current);
         return 0;
     }
 
-    for (int sig = 1; sig < NSIG; sig++) {
-        if (!(pending & (1ULL << sig)))
-            continue;
+    struct signal_delivery_action act = signal_dequeue_action(current);
+    if (act.kind == SIGNAL_ACTION_NONE)
+        return 0;
 
-        // Skip blocked signals (sigset uses BSD numbering: bit N-1 = signal N)
-        if (sig != SIGKILL && sig != SIGSTOP &&
-            current->blocked & (1ULL << (sig - 1)))
-            continue;
-
-        void (*handler)(int) = current->sighand[sig].sa_handler;
-
-        if (handler == SIG_IGN) {
-            __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                               __ATOMIC_ACQ_REL);
-            continue;
+    if (act.kind == SIGNAL_ACTION_TERMINATE) {
+        log_err("task %d killed by signal %d (default)\n",
+                (int)current->pid, act.sig);
+        /* do_exit can block; the IRQ-return path may reach here with
+         * interrupts disabled.  Restore the IF flag saved in the user
+         * frame before entering the exit path. */
+        if (regs->rflags & 0x200ULL) {
+            __asm__ __volatile__("sti" ::: "memory");
         }
+        do_exit((uint64_t)act.sig);
+        return 1;  // unreachable — do_exit switches away
+    }
 
-        if (handler == SIG_DFL) {
-            __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                               __ATOMIC_ACQ_REL);
-            if (!signal_is_default_ignored(sig)) {
-                // PID 1 is special: ignore signals that would
-                // otherwise kill, matching Linux behaviour.
-                // Init must explicitly register handlers for
-                // signals it wants to receive (SIGUSR1, SIGUSR2, SIGTERM).
-                if (current->pid != 1) {
-                    /* Fatal delivery runs ONLY on ring3 frames (spec:
-                     * "IRQ 返回仅在 ring3 交付致命信号").  A CPL0
-                     * IRQ-return frame — the task was interrupted inside
-                     * a syscall — keeps the signal pending: it dies at
-                     * the syscall return, where the delivery runs with
-                     * the user frame and no kernel locks are abandoned
-                     * mid-syscall. */
-                    if (!(regs->cs & 3)) {
-                        __atomic_fetch_or(&current->signal, (1ULL << sig),
-                                          __ATOMIC_RELEASE);
-                    } else {
-                        log_err("task %d killed by signal %d (default)\n",
-                                (int)current->pid, sig);
-                        /* do_exit can block; the IRQ-return path may reach
-                         * here with interrupts disabled.  Restore the IF
-                         * flag the user frame saved before entering the
-                         * exit path (unmap/TLB ownership plan Task 1). */
-                        if (regs->rflags & 0x200ULL) {
-                            __asm__ __volatile__("sti" ::: "memory");
-                        }
-                        do_exit((uint64_t)sig);
-                        return 1;  // unreachable — do_exit switches away
-                    }
-                }
-            }
-            continue;
-        }
+    if (act.kind == SIGNAL_ACTION_NO_RESTORER) {
+        log_err("task %d: signal %d handler has no restorer, "
+                "killing\n", (int)current->pid, act.sig);
+        do_exit((uint64_t)act.sig);
+        return 1;  // unreachable
+    }
 
-        // ── Registered handler ─────────────────────────────
-        uint64_t restorer = (uint64_t)current->sighand[sig].sa_restorer;
+    /* ── Registered handler (SIGNAL_ACTION_HANDLE) ──────────
+     * 1. Compute aligned user RSP (SysV ABI: RSP%16==8 after iretq,
+     *    so sigframe at new_rsp+8 and sigframe.fp at new_rsp+216 are
+     *    both 16-byte aligned). */
+    size_t total = sizeof(struct sigframe) + 8;  // 720 + 8 = 728
+    uint64_t new_rsp = ((regs->rsp - total - 8) & ~15UL) + 8;
 
-        // CPL guard: only deliver to ring-3 frames
-        if (!(regs->cs & 3)) {
-            continue;  // leave pending, retry on next return-to-userspace
-        }
+    /* 2. Fast-reject before allocating the staged frame. */
+    if (!syscall_check_user_range(new_rsp, total, true))
+        return 0;  // keep pending, retry
 
-        // sa_restorer NULL guard
-        if (!restorer) {
-            log_err("task %d: signal %d handler has no restorer, "
-                    "killing\n", (int)current->pid, sig);
-            __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                               __ATOMIC_ACQ_REL);
-            do_exit((uint64_t)sig);
-            return 1;  // unreachable
-        }
+    /* 3. Build sigframe on heap: 720 bytes would exceed the kernel's
+     *    -Wframe-larger-than=512 stack budget.  Align up to 16 bytes
+     *    so frame->fp (offset 208) satisfies FXSAVE64 alignment, and
+     *    zero first so reserved[8] and unwritten FXSAVE tail bytes
+     *    never leak stale heap contents to user space. */
+    void *frame_raw = kmalloc(sizeof(struct sigframe) + 16u);
+    if (!frame_raw)
+        return 0;  // transient shortage — keep pending, retry
+    struct sigframe *frame =
+        (struct sigframe *)(((uintptr_t)frame_raw + 15u) & ~(uintptr_t)15u);
+    memset(frame, 0, sizeof(*frame));
+    frame->r15 = regs->r15; frame->r14 = regs->r14; frame->r13 = regs->r13;
+    frame->r12 = regs->r12; frame->r11 = regs->r11; frame->r10 = regs->r10;
+    frame->r9  = regs->r9;  frame->r8  = regs->r8;
+    frame->rbx = regs->rbx; frame->rcx = regs->rcx; frame->rdx = regs->rdx;
+    frame->rsi = regs->rsi; frame->rdi = regs->rdi; frame->rbp = regs->rbp;
+    frame->ds  = regs->ds;  frame->es  = regs->es;  frame->rax = regs->rax;
+    frame->rip = regs->rip; frame->cs  = regs->cs;  frame->rflags = regs->rflags;
+    frame->rsp = regs->rsp; frame->ss  = regs->ss;
+    frame->blocked = current->blocked;
+    /* Stash the interrupted task's live x87/SSE state (the kernel never
+     * uses FPU/SSE, so the hardware registers still belong to current). */
+    x86_fpu_save(frame->fp);
 
-        // 1. Compute aligned user RSP (SysV ABI: RSP%16==8 after iretq,
-        //    so sigframe at new_rsp+8 and sigframe.fp at new_rsp+216 are
-        //    both 16-byte aligned).
-        size_t total = sizeof(struct sigframe) + 8;  // 720 + 8 = 728
-        uint64_t new_rsp = ((regs->rsp - total - 8) & ~15UL) + 8;
-
-        // 2. Fast-reject before allocating the staged frame.
-        if (!syscall_check_user_range(new_rsp, total, true))
-            continue;   // keep pending, retry
-
-        // 3. Build sigframe on heap: 720 bytes would exceed the kernel's
-        //    -Wframe-larger-than=512 stack budget.  Align up to 16 bytes
-        //    so frame->fp (offset 208) satisfies FXSAVE64 alignment, and
-        //    zero first so reserved[8] and unwritten FXSAVE tail bytes
-        //    never leak stale heap contents to user space.
-        void *frame_raw = kmalloc(sizeof(struct sigframe) + 16u);
-        if (!frame_raw)
-            continue;   // transient shortage — keep pending, retry
-        struct sigframe *frame =
-            (struct sigframe *)(((uintptr_t)frame_raw + 15u) & ~(uintptr_t)15u);
-        memset(frame, 0, sizeof(*frame));
-        frame->r15 = regs->r15; frame->r14 = regs->r14; frame->r13 = regs->r13;
-        frame->r12 = regs->r12; frame->r11 = regs->r11; frame->r10 = regs->r10;
-        frame->r9  = regs->r9;  frame->r8  = regs->r8;
-        frame->rbx = regs->rbx; frame->rcx = regs->rcx; frame->rdx = regs->rdx;
-        frame->rsi = regs->rsi; frame->rdi = regs->rdi; frame->rbp = regs->rbp;
-        frame->ds  = regs->ds;  frame->es  = regs->es;  frame->rax = regs->rax;
-        frame->rip = regs->rip; frame->cs  = regs->cs;  frame->rflags = regs->rflags;
-        frame->rsp = regs->rsp; frame->ss  = regs->ss;
-        frame->blocked = current->blocked;
-        // Stash the interrupted task's live x87/SSE state (the kernel never
-        // uses FPU/SSE, so the hardware registers still belong to current).
-        x86_fpu_save(frame->fp);
-
-        // 4. Authoritative write via user VIRTUAL addresses.
-        //    copy_to_user_ft walks pgd per page, so a write that crosses
-        //    a 4KB page boundary lands in the correct second page.
-        //    If either copy fails the signal stays pending and regs are
-        //    untouched — the next return-to-userspace retries with a
-        //    possibly fixed user stack.
-        uint64_t tramp = restorer;
-        if (copy_to_user_ft((void *)new_rsp, &tramp, 8) < 0) {
-            kfree(frame_raw);
-            continue;   // keep pending — do NOT touch regs
-        }
-        if (copy_to_user_ft((void *)(new_rsp + 8), frame,
-                            sizeof(*frame)) < 0) {
-            kfree(frame_raw);
-            continue;   // keep pending — do NOT touch regs
-        }
+    /* 4. Authoritative write via user VIRTUAL addresses.
+     *    If either copy fails the signal stays pending and regs are
+     *    untouched — the next return-to-userspace retries. */
+    uint64_t tramp = (uint64_t)(uintptr_t)act.restorer;
+    if (copy_to_user_ft((void *)new_rsp, &tramp, 8) < 0) {
         kfree(frame_raw);
-
-        // 4. Rewrite pt_regs → RESTORE_ALL → iretq → handler
-        regs->rdi = sig;
-        regs->rip = (uint64_t)handler;
-        regs->rsp = new_rsp;
-        regs->cs  = ARCH_USER_CS;  // 0x2b: ring 3 code (GDT index 5 | RPL 3)
-        regs->ss  = ARCH_USER_DS;  // 0x33: ring 3 data (GDT index 6 | RPL 3)
-        regs->ds  = ARCH_USER_DS;
-        regs->es  = ARCH_USER_DS;
-
-        // 6. Block signal during handler execution
-        current->blocked |= (1ULL << (sig - 1));
-        current->blocked |= current->sighand[sig].sa_mask;
-
-        __atomic_fetch_and(&current->signal, ~(1ULL << sig),
-                           __ATOMIC_ACQ_REL);
-        return 1;  // handler delivered
+        return 0;  // keep pending — do NOT touch regs
     }
-    return 0;  // nothing deliverable
+    if (copy_to_user_ft((void *)(new_rsp + 8), frame,
+                        sizeof(*frame)) < 0) {
+        kfree(frame_raw);
+        return 0;  // keep pending — do NOT touch regs
+    }
+    kfree(frame_raw);
+
+    /* 5. Rewrite pt_regs → RESTORE_ALL → iretq → handler */
+    regs->rdi = (uint64_t)act.sig;
+    regs->rip = (uint64_t)(uintptr_t)act.handler;
+    regs->rsp = new_rsp;
+    regs->cs  = ARCH_USER_CS;  // 0x2b: ring 3 code (GDT index 5 | RPL 3)
+    regs->ss  = ARCH_USER_DS;  // 0x33: ring 3 data (GDT index 6 | RPL 3)
+    regs->ds  = ARCH_USER_DS;
+    regs->es  = ARCH_USER_DS;
+
+    /* 6. Commit mask update and clear pending bit. */
+    signal_commit_handler(current, act.sig, act.sa_mask);
+    return 1;  // handler delivered
 }
 
 void do_system_call(pt_regs_t *regs, uint64_t error_code __attribute__((unused)))

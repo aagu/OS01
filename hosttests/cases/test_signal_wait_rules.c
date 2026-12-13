@@ -250,6 +250,117 @@ static void suite_pending_fatal_rules(void)
     mock_sched_current = &init_task_union.task;
 }
 
+static void dummy_restorer(void) {}
+
+static void suite_dequeue_priority_and_states(void)
+{
+    TEST_SUITE("signal_dequeue_action: SIGKILL priority, ordering, SIG_IGN, SIG_DFL, PID 1");
+    task_t t;
+    init_user_task(&t, 42);
+
+    /* NULL and empty return NONE */
+    struct signal_delivery_action act = signal_dequeue_action(NULL);
+    assert_eq(SIGNAL_ACTION_NONE, act.kind);
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_NONE, act.kind);
+
+    /* SIGKILL takes priority over lower-numbered caught/fatal signals */
+    t.sighand[SIGHUP].sa_handler = dummy_handler;
+    t.sighand[SIGHUP].sa_restorer = dummy_restorer;
+    t.blocked = ~0ULL; /* SIGKILL is unblockable */
+    __atomic_store_n(&t.signal, (1ULL << SIGHUP) | (1ULL << SIGKILL),
+                     __ATOMIC_RELAXED);
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_TERMINATE, act.kind);
+    assert_eq(SIGKILL, act.sig);
+    /* SIGKILL bit cleared, SIGHUP remains pending */
+    assert_eq(1ULL << SIGHUP, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+
+    /* Lowest-numbered unblocked signal wins when SIGKILL not pending;
+     * SIG_IGN and default-ignored SIG_DFL are consumed transparently. */
+    t.blocked = 0;
+    t.sighand[SIGINT].sa_handler = SIG_IGN;
+    t.sighand[SIGUSR1].sa_handler = dummy_handler;
+    t.sighand[SIGUSR1].sa_restorer = dummy_restorer;
+    t.sighand[SIGUSR1].sa_mask = (1ULL << (SIGUSR2 - 1)) |
+                                 (1ULL << (SIGKILL - 1)) |
+                                 (1ULL << (SIGSTOP - 1));
+    __atomic_store_n(&t.signal,
+                     (1ULL << SIGINT) | (1ULL << SIGCHLD) |
+                     (1ULL << SIGUSR1) | (1ULL << SIGTERM),
+                     __ATOMIC_RELAXED);
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+    assert_eq(SIGUSR1, act.sig);
+    assert_true(act.handler == dummy_handler);
+    assert_true(act.restorer == dummy_restorer);
+    /* SIGINT (SIG_IGN) cleared, SIGCHLD > SIGUSR1 not yet scanned,
+     * SIGUSR1 pending bit preserved until signal_commit_handler(). */
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << SIGINT)) == 0);
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << SIGUSR1)) != 0);
+
+    /* Commit masks SIGUSR1 + sa_mask, strips SIGKILL/SIGSTOP, clears pending bit */
+    signal_commit_handler(&t, act.sig, act.sa_mask);
+    assert_true((__atomic_load_n(&t.signal, __ATOMIC_RELAXED) & (1ULL << SIGUSR1)) == 0);
+    assert_true((t.blocked & (1ULL << (SIGUSR1 - 1))) != 0);
+    assert_true((t.blocked & (1ULL << (SIGUSR2 - 1))) != 0);
+    assert_true((t.blocked & (1ULL << (SIGKILL - 1))) == 0);
+    assert_true((t.blocked & (1ULL << (SIGSTOP - 1))) == 0);
+
+    /* Handler without restorer -> SIGNAL_ACTION_NO_RESTORER on non-PID-1 */
+    init_user_task(&t, 42);
+    t.sighand[SIGUSR1].sa_handler = dummy_handler;
+    t.sighand[SIGUSR1].sa_restorer = NULL;
+    __atomic_store_n(&t.signal, 1ULL << SIGUSR1, __ATOMIC_RELAXED);
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_NO_RESTORER, act.kind);
+    assert_eq(SIGUSR1, act.sig);
+    assert_eq(0ULL, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+
+    /* PID 1 ignores SIG_DFL fatal and missing-restorer, honors valid handler */
+    init_user_task(&t, 1);
+    t.sighand[SIGUSR1].sa_handler = dummy_handler;
+    t.sighand[SIGUSR1].sa_restorer = NULL;
+    t.sighand[SIGUSR2].sa_handler = dummy_handler;
+    t.sighand[SIGUSR2].sa_restorer = dummy_restorer;
+    __atomic_store_n(&t.signal,
+                     (1ULL << SIGTERM) | (1ULL << SIGUSR1) | (1ULL << SIGUSR2),
+                     __ATOMIC_RELAXED);
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_HANDLE, act.kind);
+    assert_eq(SIGUSR2, act.sig);
+    /* SIGUSR1 (10) cleared; SIGUSR2 (12) pending until commit; SIGTERM (15) not yet scanned. */
+    assert_eq((1ULL << SIGUSR2) | (1ULL << SIGTERM),
+              __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+    signal_commit_handler(&t, act.sig, act.sa_mask);
+    /* Next dequeue consumes PID 1's SIG_DFL SIGTERM and returns NONE. */
+    act = signal_dequeue_action(&t);
+    assert_eq(SIGNAL_ACTION_NONE, act.kind);
+    assert_eq(0ULL, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+}
+
+static void suite_clear_ignored(void)
+{
+    TEST_SUITE("signal_clear_ignored: clears ignored/PID1, preserves fatal and caught");
+    task_t t;
+    init_user_task(&t, 42);
+    t.sighand[SIGINT].sa_handler = SIG_IGN;
+    t.sighand[SIGUSR1].sa_handler = dummy_handler;
+    t.sighand[SIGUSR1].sa_restorer = dummy_restorer;
+    __atomic_store_n(&t.signal,
+                     (1ULL << SIGINT) | (1ULL << SIGCHLD) |
+                     (1ULL << SIGTERM) | (1ULL << SIGUSR1),
+                     __ATOMIC_RELAXED);
+    signal_clear_ignored(&t);
+    assert_eq((1ULL << SIGTERM) | (1ULL << SIGUSR1),
+              __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+
+    /* PID 1 clears SIG_DFL fatal too */
+    t.pid = 1;
+    signal_clear_ignored(&t);
+    assert_eq(1ULL << SIGUSR1, __atomic_load_n(&t.signal, __ATOMIC_RELAXED));
+}
+
 int main(void)
 {
     suite_handler_and_default_fatal();
@@ -259,6 +370,8 @@ int main(void)
     suite_kill_and_stop_unblockable();
     suite_sig_zero_probe();
     suite_pending_fatal_rules();
+    suite_dequeue_priority_and_states();
+    suite_clear_ignored();
 
     printf("\n%s: %d total, %d passed, %d failed\n", "test_signal_wait_rules",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

@@ -1079,87 +1079,57 @@ void aarch64_do_signal_delivery(pt_regs_t *regs)
     if (!aarch64_user_task_is_user(cur))
         return;
 
-    for (;;) {
-        uint64_t sig_bits = (uint64_t)__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE);
-        uint64_t unblocked_mask = ~(((uint64_t)cur->blocked) << 1) |
-                                  (1ULL << SIGKILL) | (1ULL << SIGSTOP);
-        uint64_t deliverable = sig_bits & unblocked_mask & ((1ULL << NSIG) - 2ULL);
-        if (!deliverable)
-            return;
-
-        int sig = (deliverable & (1ULL << SIGKILL))
-                  ? SIGKILL
-                  : __builtin_ctzll(deliverable);
-        __atomic_fetch_and(&cur->signal, ~(1ULL << sig), __ATOMIC_SEQ_CST);
-
-        void (*handler)(int) = cur->sighand[sig].sa_handler;
-        if (handler == SIG_IGN)
-            continue;
-
-        if (handler == SIG_DFL) {
-            if (signal_is_default_ignored(sig))
-                continue;
-            if (cur->pid == 1)
-                continue;
-            log_info("signal: task %d killed by signal %d (default)\n",
-                     (int)cur->pid, sig);
-            aarch64_vm_native_leave();
-            arch_syscall_exit((uint64_t)sig);
-        }
-
-        void (*restorer)(void) = cur->sighand[sig].sa_restorer;
-        if (!restorer) {
-            if (cur->pid == 1)
-                continue;
-            log_warn("signal: task %d sig %d has no restorer, killing\n",
-                     (int)cur->pid, sig);
-            aarch64_vm_native_leave();
-            arch_syscall_exit((uint64_t)sig);
-        }
-
-        /* The staged frame is heap-allocated: 816 bytes would blow the
-         * kernel's -Wframe-larger-than=512 stack budget (the same rule
-         * the ELF loader's program-header array follows).  Zero it
-         * first: the reserved[8] pad and the fp[520..527] tail are
-         * never written by aarch64_fp_save, and the whole frame is
-         * copied to user memory — stale heap bytes must not leak. */
-        struct aarch64_sigframe *frame = kmalloc(sizeof(*frame));
-        if (!frame) {
-            /* Transient shortage: restore the pending bit and retry on
-             * the next return-work pass. */
-            __atomic_fetch_or(&cur->signal, (1ULL << sig), __ATOMIC_SEQ_CST);
-            return;
-        }
-        memset(frame, 0, sizeof(*frame));
-        frame->regs    = *regs;
-        frame->blocked = (uint64_t)cur->blocked;
-        /* The interrupted task's FP state is live in the hardware at
-         * delivery time (the kernel never touches FP/SIMD); stash it
-         * so the handler may clobber the registers freely.  sigreturn
-         * restores it from frame->fp. */
-        aarch64_fp_save(frame->fp);
-        uint64_t new_sp = (regs->sp_el0 - sizeof(struct aarch64_sigframe)) & ~UINT64_C(0xf);
-
-        aarch64_vm_native_enter(regs, SYS_sigreturn);
-        ssize_t copy_rc = copy_to_user_ft((void *)(uintptr_t)new_sp, frame, sizeof(*frame));
-        aarch64_vm_native_leave();
-        kfree(frame);
-        if (copy_rc < 0) {
-            __atomic_fetch_or(&cur->signal, (1ULL << sig), __ATOMIC_SEQ_CST);
-            return;
-        }
-
-        uint64_t add_mask = (1ULL << (sig - 1)) | (uint64_t)cur->sighand[sig].sa_mask;
-        add_mask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
-        cur->blocked |= (int64_t)add_mask;
-
-        regs->x0       = (uint64_t)sig;
-        regs->x30      = (uint64_t)(uintptr_t)restorer;
-        regs->sp_el0   = new_sp;
-        regs->elr_el1  = (uint64_t)(uintptr_t)handler;
-        regs->spsr_el1 = AARCH64_USER_TASK_PSTATE;
+    struct signal_delivery_action act = signal_dequeue_action(cur);
+    if (act.kind == SIGNAL_ACTION_NONE)
         return;
+
+    if (act.kind == SIGNAL_ACTION_TERMINATE) {
+        log_info("signal: task %d killed by signal %d (default)\n",
+                 (int)cur->pid, act.sig);
+        aarch64_vm_native_leave();
+        arch_syscall_exit((uint64_t)act.sig);
     }
+
+    if (act.kind == SIGNAL_ACTION_NO_RESTORER) {
+        log_warn("signal: task %d sig %d has no restorer, killing\n",
+                 (int)cur->pid, act.sig);
+        aarch64_vm_native_leave();
+        arch_syscall_exit((uint64_t)act.sig);
+    }
+
+    /* The staged frame is heap-allocated: 816 bytes would blow the
+     * kernel's -Wframe-larger-than=512 stack budget (the same rule
+     * the ELF loader's program-header array follows).  Zero it
+     * first: the reserved[8] pad and the fp[520..527] tail are
+     * never written by aarch64_fp_save, and the whole frame is
+     * copied to user memory — stale heap bytes must not leak. */
+    struct aarch64_sigframe *frame = kmalloc(sizeof(*frame));
+    if (!frame)
+        return;  /* pending bit kept — retry on next return-work pass */
+    memset(frame, 0, sizeof(*frame));
+    frame->regs    = *regs;
+    frame->blocked = (uint64_t)cur->blocked;
+    /* The interrupted task's FP state is live in the hardware at
+     * delivery time (the kernel never touches FP/SIMD); stash it
+     * so the handler may clobber the registers freely.  sigreturn
+     * restores it from frame->fp. */
+    aarch64_fp_save(frame->fp);
+    uint64_t new_sp = (regs->sp_el0 - sizeof(struct aarch64_sigframe)) & ~UINT64_C(0xf);
+
+    aarch64_vm_native_enter(regs, SYS_sigreturn);
+    ssize_t copy_rc = copy_to_user_ft((void *)(uintptr_t)new_sp, frame, sizeof(*frame));
+    aarch64_vm_native_leave();
+    kfree(frame);
+    if (copy_rc < 0)
+        return;  /* pending bit kept — do not touch regs */
+
+    signal_commit_handler(cur, act.sig, act.sa_mask);
+
+    regs->x0       = (uint64_t)act.sig;
+    regs->x30      = (uint64_t)(uintptr_t)act.restorer;
+    regs->sp_el0   = new_sp;
+    regs->elr_el1  = (uint64_t)(uintptr_t)act.handler;
+    regs->spsr_el1 = AARCH64_USER_TASK_PSTATE;
 }
 
 int64_t arch_syscall_sigreturn(void *arch_frame)
