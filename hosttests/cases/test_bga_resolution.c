@@ -584,11 +584,45 @@ TEST_FUNC(test_apply_readback)
     CHECK_EQ(BGA_FAILED, res);
 }
 
+static void test_pageflip_helpers(void)
+{
+    fake_hw_reset();
+    struct fb_info init_info = { 800, 600, 800 * 4, 32, FB_FORMAT_RGB32 };
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+
+    /* Unbound -> false / -ENODEV */
+    CHECK_TRUE(!bochs_dispi_can_pageflip(768));
+    CHECK_EQ(-ENODEV, bochs_dispi_set_y_offset(768));
+
+    struct pci_device pdev;
+    struct pci_device_id id;
+    memset(&pdev, 0, sizeof(pdev));
+    memset(&id, 0, sizeof(id));
+    CHECK_EQ(0, bga_probe(&pdev, &id));
+
+    /* Fake BGA starts with virt_height=4096 -> can page-flip 768 and 1080, not 2049 */
+    CHECK_TRUE(bochs_dispi_can_pageflip(768));
+    CHECK_TRUE(bochs_dispi_can_pageflip(1080));
+    CHECK_TRUE(!bochs_dispi_can_pageflip(2049));
+    CHECK_TRUE(!bochs_dispi_can_pageflip(0));
+
+    s_dispi_index = VBE_DISPI_INDEX_XRES;
+    CHECK_EQ(0, bochs_dispi_set_y_offset(768));
+    CHECK_EQ(768, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+    CHECK_EQ(VBE_DISPI_INDEX_XRES, s_dispi_index);
+
+    CHECK_EQ(0, bochs_dispi_set_y_offset(0));
+    CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_probe_preserves_pci_and_dispi),
     TEST_ENTRY(test_probe_identity),
     TEST_ENTRY(test_filter_capacity),
     TEST_ENTRY(test_apply_readback),
+    TEST_ENTRY(test_pageflip_helpers),
 TEST_LIST_END
 
 int main(void)

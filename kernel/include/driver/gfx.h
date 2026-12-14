@@ -36,14 +36,20 @@ struct devfs_ops;
 // dispatch).  `slot` is -1 until GFX_CREATE_VIEW succeeds; thereafter
 // it indexes the global gfx_view_table[] slot array (kernel/driver/gfx.c).
 typedef struct gfx_view {
-    int      slot;           // -1 or 0..GFX_MAX_VIEWS-1
-    uint32_t desc_x;
-    uint32_t desc_y;
-    uint32_t desc_w;
-    uint32_t desc_h;
-    uint32_t format;
-    uint64_t mode_seq;
-    bool     configured;
+    int        slot;           // -1 or 0..GFX_MAX_VIEWS-1
+    uint32_t   desc_x;
+    uint32_t   desc_y;
+    uint32_t   desc_w;
+    uint32_t   desc_h;
+    uint32_t   format;
+    uint64_t   mode_seq;
+    bool       configured;
+    /* Hardware double-buffered BGA page-flip state (full-screen compositor). */
+    bool       pf_active;
+    bool       pf_need_full_sync;
+    uint32_t   pf_front_page;
+    uint32_t   pf_prev_count;
+    gfx_rect_t pf_prev_rects[GFX_PRESENT_RECTS_MAX];
 } gfx_view_t;
 
 // Maximum simultaneous views (spec §3 — 固定视图表最多 16 个).

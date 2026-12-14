@@ -42,6 +42,38 @@
 
 #include <driver/gfx.h>
 #include <driver/fb.h>
+#include <driver/bga.h>
+
+#ifdef OS01_HOST_TEST
+__attribute__((weak)) bool bochs_dispi_can_pageflip(uint32_t height)
+{
+    (void)height;
+    return false;
+}
+__attribute__((weak)) int bochs_dispi_set_y_offset(uint16_t y_off)
+{
+    (void)y_off;
+    return -ENODEV;
+}
+__attribute__((weak)) int fb_write_row_page_leased(const fb_lease_t *lease,
+                                                   uint32_t x, uint32_t y,
+                                                   uint32_t y_offset,
+                                                   const void *pixels,
+                                                   uint32_t bytes)
+{
+    (void)y_offset;
+    return fb_write_row_leased(lease, x, y, pixels, bytes);
+}
+__attribute__((weak)) int fb_copy_page_leased(const fb_lease_t *lease,
+                                              uint32_t dst_y_offset,
+                                              uint32_t src_y_offset)
+{
+    (void)lease;
+    (void)dst_y_offset;
+    (void)src_y_offset;
+    return 0;
+}
+#endif
 #include <driver/fb_state.h>
 #include <uapi/gfx.h>
 #include <fs/file.h>
@@ -129,10 +161,84 @@ static int gfx_open(const char *name, file_t **out_file)
 // ── gfx_release_file: free the slot + view ──────────────────
 // Fires from file_free (Task 1) on the final file_put.  We do
 // NOT free(f) here — file_free does that immediately after.
+static void gfx_pageflip_reset(gfx_view_t *v)
+{
+    if (!v || !v->pf_active) {
+        return;
+    }
+    if (v->pf_front_page != 0u) {
+        fb_lease_t lease;
+        if (fb_gfx_writer_begin(&lease, v->mode_seq, v) == 0) {
+            uint32_t fb_h = lease.snapshot.state.info.height;
+            (void)fb_copy_page_leased(&lease, 0u, v->pf_front_page * fb_h);
+            __sync_synchronize();
+            (void)bochs_dispi_set_y_offset(0u);
+            fb_writer_end(&lease);
+        } else {
+            (void)bochs_dispi_set_y_offset(0u);
+        }
+    }
+    v->pf_active = false;
+    v->pf_need_full_sync = false;
+    v->pf_front_page = 0u;
+    v->pf_prev_count = 0u;
+}
+
+static bool gfx_rect_overlaps(const gfx_rect_t *a, const gfx_rect_t *b)
+{
+    uint64_t ax2 = (uint64_t)a->x + (uint64_t)a->w;
+    uint64_t ay2 = (uint64_t)a->y + (uint64_t)a->h;
+    uint64_t bx2 = (uint64_t)b->x + (uint64_t)b->w;
+    uint64_t by2 = (uint64_t)b->y + (uint64_t)b->h;
+    return (uint64_t)a->x < bx2 && (uint64_t)b->x < ax2 &&
+           (uint64_t)a->y < by2 && (uint64_t)b->y < ay2;
+}
+
+static void gfx_coalesce_upload_rects(gfx_rect_t *rects, uint32_t *count)
+{
+    bool merged = true;
+    while (merged && *count > 1u) {
+        merged = false;
+        for (uint32_t i = 0; i < *count; ++i) {
+            for (uint32_t j = i + 1u; j < *count; ++j) {
+                if (!gfx_rect_overlaps(&rects[i], &rects[j])) {
+                    continue;
+                }
+                uint32_t x1 = rects[i].x < rects[j].x ? rects[i].x : rects[j].x;
+                uint32_t y1 = rects[i].y < rects[j].y ? rects[i].y : rects[j].y;
+                uint64_t ax2 = (uint64_t)rects[i].x + (uint64_t)rects[i].w;
+                uint64_t ay2 = (uint64_t)rects[i].y + (uint64_t)rects[i].h;
+                uint64_t bx2 = (uint64_t)rects[j].x + (uint64_t)rects[j].w;
+                uint64_t by2 = (uint64_t)rects[j].y + (uint64_t)rects[j].h;
+                uint64_t x2 = ax2 > bx2 ? ax2 : bx2;
+                uint64_t y2 = ay2 > by2 ? ay2 : by2;
+                uint64_t area_u = (x2 - x1) * (y2 - y1);
+                uint64_t area_sum = (uint64_t)rects[i].w * (uint64_t)rects[i].h +
+                                    (uint64_t)rects[j].w * (uint64_t)rects[j].h;
+                if (area_u <= area_sum) {
+                    rects[i].x = x1;
+                    rects[i].y = y1;
+                    rects[i].w = (uint32_t)(x2 - x1);
+                    rects[i].h = (uint32_t)(y2 - y1);
+                    rects[j] = rects[*count - 1u];
+                    (*count)--;
+                    merged = true;
+                    break;
+                }
+            }
+            if (merged) {
+                break;
+            }
+        }
+    }
+}
+
 static void gfx_release_file(file_t *f)
 {
     if (!f || !f->dev_private) return;
     gfx_view_t *v = (gfx_view_t *)f->dev_private;
+
+    gfx_pageflip_reset(v);
 
     // Detach view unconditionally from display coordinator before
     // clearing slot and freeing view memory.
@@ -875,9 +981,80 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
         return lrc;
     }
 
-    // Stage 7: one shared bounce buffer sized to the widest rect.
-    void *row_buf = kmalloc((size_t)max_w * 4u);
+    /* Stage 6.5: Check hardware double-buffered BGA page-flip eligibility
+     * for the full-screen compositor. When active, all writes target the
+     * off-screen back page (y_offset = back_page * fb_h), then an atomic
+     * VBE_DISPI_INDEX_Y_OFFSET flip publishes the complete frame tear-free. */
+    uint32_t fb_w = lease.snapshot.state.info.width;
+    uint32_t fb_h = lease.snapshot.state.info.height;
+    uint64_t fb_stride = (uint64_t)lease.snapshot.state.info.stride;
+    if (fb_stride == 0u) fb_stride = (uint64_t)fb_w * 4u;
+
+    bool use_pageflip =
+        lease.snapshot.compositor_active &&
+        v_x == 0u && v_y == 0u && v_w == fb_w && v_h == fb_h &&
+        fb_h <= 0x7FFFu &&
+        (uint64_t)fb_h * 2u * fb_stride <= lease.snapshot.mapped_size &&
+        bochs_dispi_can_pageflip(fb_h);
+
+    gfx_rect_t *upload_rects = krects;
+    uint32_t upload_count = kreq.count;
+    uint32_t upload_max_w = max_w;
+    bool upload_rects_owned = false;
+    uint32_t back_page = 0u;
+    uint32_t back_y_off = 0u;
+
+    if (use_pageflip) {
+        uint64_t full_bytes = (uint64_t)v_h * (uint64_t)kreq.stride;
+        if (!syscall_check_user_range(kreq.pixels, full_bytes, false)) {
+            use_pageflip = false;
+        } else {
+            back_page = v->pf_active ? (1u - v->pf_front_page) : 1u;
+            back_y_off = back_page * fb_h;
+
+            if (!v->pf_active || v->pf_need_full_sync) {
+                upload_rects = kmalloc(sizeof(gfx_rect_t));
+                if (!upload_rects) {
+                    use_pageflip = false;
+                    upload_rects = krects;
+                } else {
+                    upload_rects[0] = (gfx_rect_t){ 0u, 0u, fb_w, fb_h };
+                    upload_count = 1u;
+                    upload_max_w = fb_w;
+                    upload_rects_owned = true;
+                }
+            } else {
+                uint32_t total_cap = v->pf_prev_count + kreq.count;
+                upload_rects = kmalloc((size_t)total_cap * sizeof(gfx_rect_t));
+                if (!upload_rects) {
+                    use_pageflip = false;
+                    upload_rects = krects;
+                } else {
+                    uint32_t n = 0u;
+                    for (uint32_t i = 0; i < v->pf_prev_count; ++i) {
+                        upload_rects[n++] = v->pf_prev_rects[i];
+                    }
+                    for (uint32_t i = 0; i < kreq.count; ++i) {
+                        upload_rects[n++] = krects[i];
+                    }
+                    gfx_coalesce_upload_rects(upload_rects, &n);
+                    upload_count = n;
+                    upload_max_w = 0u;
+                    for (uint32_t i = 0; i < n; ++i) {
+                        if (upload_rects[i].w > upload_max_w) {
+                            upload_max_w = upload_rects[i].w;
+                        }
+                    }
+                    upload_rects_owned = true;
+                }
+            }
+        }
+    }
+
+    // Stage 7: one shared bounce buffer sized to the widest upload rect.
+    void *row_buf = kmalloc((size_t)upload_max_w * 4u);
     if (!row_buf) {
+        if (upload_rects_owned) kfree(upload_rects);
         fb_writer_end(&lease);
         kfree(krects);
         atomic_add_u64(&g_present_stats.failed_attempts, 1);
@@ -891,8 +1068,8 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     int rc = 0;
     struct uaccess_fault_state uf;
     uaccess_fault_begin(uf) {
-        for (uint32_t i = 0; i < kreq.count; i++) {
-            const gfx_rect_t *r = &krects[i];
+        for (uint32_t i = 0; i < upload_count; i++) {
+            const gfx_rect_t *r = &upload_rects[i];
             uint32_t row_bytes = r->w * 4u;
             for (uint32_t row = 0; row < r->h; row++) {
                 uint64_t row_addr = kreq.pixels +
@@ -907,15 +1084,23 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
                     rc = -EFAULT;
                     break;
                 }
-                int wrc = fb_write_row_leased(&lease,
-                                              v_x + r->x,
-                                              v_y + r->y + row,
-                                              row_buf, row_bytes);
+                int wrc = use_pageflip
+                    ? fb_write_row_page_leased(&lease,
+                                               v_x + r->x,
+                                               v_y + r->y + row,
+                                               back_y_off,
+                                               row_buf, row_bytes)
+                    : fb_write_row_leased(&lease,
+                                          v_x + r->x,
+                                          v_y + r->y + row,
+                                          row_buf, row_bytes);
                 if (wrc < 0) { rc = wrc; break; }
                 prefix_bytes_this_attempt += (uint64_t)row_bytes;
             }
             if (rc < 0) break;
-            completed++;
+            if (!use_pageflip) {
+                completed++;
+            }
         }
     } else {
         /* Longjmp from an inline-memcpy fault: the failing rect's
@@ -927,7 +1112,33 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     }
     uaccess_fault_end(uf);
 
+    if (use_pageflip) {
+        if (rc == 0) {
+            __sync_synchronize();
+            if (bochs_dispi_set_y_offset((uint16_t)back_y_off) == 0) {
+                bool was_active = v->pf_active;
+                v->pf_active = true;
+                v->pf_front_page = back_page;
+                /* Frame 0 initialized page 1; Frame 1 initializes page 0;
+                 * Frame 2+ has both pages synchronized for partial deltas. */
+                v->pf_need_full_sync = !was_active;
+                v->pf_prev_count = kreq.count;
+                memcpy(v->pf_prev_rects, krects,
+                       (size_t)kreq.count * sizeof(gfx_rect_t));
+                completed = kreq.count;
+            } else {
+                v->pf_need_full_sync = true;
+                rc = -EIO;
+            }
+        } else {
+            /* Back buffer may be partially written; keep front page intact
+             * and force a clean full sync on the next valid frame. */
+            v->pf_need_full_sync = true;
+        }
+    }
+
     kfree(row_buf);
+    if (upload_rects_owned) kfree(upload_rects);
     kfree(krects);
     fb_writer_end(&lease);
 
@@ -1095,6 +1306,7 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
             }
             spin_unlock_irqrestore(&g_gfx_table.lock, flags);
         }
+        gfx_pageflip_reset(v);
         return fb_owner_release(v);
     }
     case GFX_REGISTER_FALLBACK: {

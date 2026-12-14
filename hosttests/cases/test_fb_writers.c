@@ -1479,6 +1479,42 @@ static void test_fb_mmap_compositor_rejection(void)
     CHECK_EQ(0, fb_ops.mmap(NULL, (struct vma *)&vma, mock_commit, &vma));
 }
 
+static void test_write_row_page_and_copy(void)
+{
+    printf("Running: test_write_row_page_and_copy\n");
+    uint32_t backing[16 * 8];
+    memset(backing, 0, sizeof(backing));
+
+    fb_lease_t lease;
+    memset(&lease, 0, sizeof(lease));
+    lease.held = true;
+    lease.snapshot.addr = backing;
+    lease.snapshot.mapped_size = sizeof(backing);
+    lease.snapshot.state.info.width = 16;
+    lease.snapshot.state.info.height = 4;
+    lease.snapshot.state.info.stride = 16 * 4;
+    lease.snapshot.state.info.bpp = 32;
+    lease.snapshot.state.info.format = FB_FORMAT_RGB32;
+
+    uint32_t row_data[4] = { 0x11223344u, 0x55667788u, 0x99AABBCCu, 0xDDEEFF00u };
+    /* Write into page 1 (y_offset=4, local y=1 -> backing row 5, cols 2..5) */
+    CHECK_EQ(0, fb_write_row_page_leased(&lease, 2, 1, 4, row_data, sizeof(row_data)));
+    CHECK_EQ(0u, backing[1 * 16 + 2]);
+    CHECK_EQ(0x11223344u, backing[5 * 16 + 2]);
+    CHECK_EQ(0xDDEEFF00u, backing[5 * 16 + 5]);
+
+    /* Out-of-bounds y_offset rejected */
+    CHECK_EQ(-EINVAL, fb_write_row_page_leased(&lease, 0, 1, 8, row_data, sizeof(row_data)));
+
+    /* Copy page 1 -> page 0 */
+    CHECK_EQ(0, fb_copy_page_leased(&lease, 0, 4));
+    CHECK_EQ(0x11223344u, backing[1 * 16 + 2]);
+    CHECK_EQ(0xDDEEFF00u, backing[1 * 16 + 5]);
+
+    /* Out-of-bounds page copy rejected */
+    CHECK_EQ(-EINVAL, fb_copy_page_leased(&lease, 0, 8));
+}
+
 int main(void)
 {
     printf("=== Test Runner: Framebuffer Writers Admission ===\n");
@@ -1498,6 +1534,7 @@ int main(void)
     test_fb_scroll_geometry();
     test_console_scroll_coalescing();
     test_fb_mmap_compositor_rejection();
+    test_write_row_page_and_copy();
 
     printf("\n  ---\n  Total: %u | Passed: %u | Failed: %d\n",
            __test_stats.total, __test_stats.passed, g_failed);
