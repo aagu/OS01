@@ -121,6 +121,20 @@ void gfx_sprite_blit(gfx_handle_t *h, int32_t dx, int32_t dy,
 
     size_t sx0 = (size_t)((int64_t)fx - (int64_t)dx);
     size_t sy0 = (size_t)((int64_t)fy - (int64_t)dy);
+    if (!use_color_key) {
+        size_t row_bytes = (size_t)fw * 4u;
+        size_t sx0_bytes = sx0 * 4u;
+        for (uint32_t row = 0; row < fh; ++row) {
+            const uint8_t *src_row =
+                (const uint8_t *)src + (sy0 + (size_t)row) * (size_t)src_stride +
+                sx0_bytes;
+            uint32_t *dst_row =
+                h->pixels + ((size_t)fy + (size_t)row) * width + (size_t)fx;
+            memcpy(dst_row, src_row, row_bytes);
+        }
+        return;
+    }
+
     for (uint32_t row = 0; row < fh; ++row) {
         const uint8_t *src_row =
             (const uint8_t *)src + (sy0 + (size_t)row) * (size_t)src_stride;
@@ -129,7 +143,7 @@ void gfx_sprite_blit(gfx_handle_t *h, int32_t dx, int32_t dy,
         for (uint32_t col = 0; col < fw; ++col) {
             uint32_t px;
             memcpy(&px, src_row + (sx0 + (size_t)col) * 4u, sizeof(px));
-            if (use_color_key && px == color_key) {
+            if (px == color_key) {
                 continue;
             }
             dst_row[col] = px;
