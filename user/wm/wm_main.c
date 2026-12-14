@@ -259,6 +259,9 @@ int main(int argc, char **argv)
     if (exec_cmd && exec_cmd[0] != '\0') {
         pid_t pid = fork();
         if (pid == 0) {
+            for (int fd = 3; fd < 64; ++fd) {
+                close(fd);
+            }
             setenv("WM_SOCKET", sock_path, 1);
             execl("/bin/sh", "sh", "-c", exec_cmd, (char *)NULL);
             _exit(127);
