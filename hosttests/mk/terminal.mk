@@ -62,10 +62,31 @@ $(TEST_BLD)/test_terminal_display.elf: $(TEST_BLD)/test_terminal_display.o \
 		$(TEST_BLD)/libgfx_sprite_production.o
 	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
 
-test-terminal-display: $(TEST_BLD)/test_terminal_core.elf $(TEST_BLD)/test_terminal_render.elf $(TEST_BLD)/test_terminal_display.elf
+
+# Windowed terminal unit test — compiles REAL terminal_key.c + terminal_wm_render.c + terminal_core.c (zero <gfx.h> deps)
+$(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c $(TESTS_DIR)/user/terminal/terminal_key.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
+
+$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_types.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
+
+$(TEST_BLD)/test_terminal_wm.o: $(TEST_CASES)/test_terminal_wm.c $(TESTS_DIR)/user/terminal/terminal_key.h $(TESTS_DIR)/user/terminal/terminal_wm_render.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
+
+$(TEST_BLD)/test_terminal_wm.elf: $(TEST_BLD)/test_terminal_wm.o \
+		$(TEST_BLD)/terminal_key.o \
+		$(TEST_BLD)/terminal_wm_render.o \
+		$(TEST_BLD)/terminal_core.o
+	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
+
+test-terminal-display: $(TEST_BLD)/test_terminal_core.elf $(TEST_BLD)/test_terminal_render.elf $(TEST_BLD)/test_terminal_display.elf $(TEST_BLD)/test_terminal_wm.elf
 	$(TEST_BLD)/test_terminal_core.elf
 	$(TEST_BLD)/test_terminal_render.elf
 	$(TEST_BLD)/test_terminal_display.elf
+	$(TEST_BLD)/test_terminal_wm.elf
 
 # ── User-space debug log facade (user/common/user_log.c) ────────────
 # The log_debug() facade the terminal's [term-present] / [term-probe]

@@ -6194,6 +6194,18 @@
       }
     },
     {
+      "id": "test_terminal_wm",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.terminal.windowed"
+      ],
+      "source": "hosttests/cases/test_terminal_wm.c"
+    },
+    {
       "id": "test_test_doctor",
       "layer": "harness",
       "subsystem": "test-framework",
