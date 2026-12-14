@@ -15,6 +15,17 @@ int fb_get_info(struct fb_info *out);
 int fb_write_row_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
                         const void *pixels, uint32_t bytes);
 
+// Write a row into an alternate hardware page starting at scanline `y_offset`
+// (for double-buffered BGA page-flipping).
+int fb_write_row_page_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
+                             uint32_t y_offset, const void *pixels,
+                             uint32_t bytes);
+
+// Copy one full framebuffer page (starting at scanline `src_y_offset`) to
+// another page (`dst_y_offset`) under an active lease.
+int fb_copy_page_leased(const fb_lease_t *lease, uint32_t dst_y_offset,
+                        uint32_t src_y_offset);
+
 #ifdef OS01_TEST_GFX_PRESENT_AB
 // Diagnostic A of the present A/B fixture: the historic BYTE copy.
 // The normal writer above already uses the wide write, so the A/B

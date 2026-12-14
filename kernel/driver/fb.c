@@ -324,19 +324,10 @@ typedef enum {
 #endif
 } fb_writer_mode_t;
 
-static int fb_write_row(const fb_lease_t *lease, uint32_t x, uint32_t y,
-                        const void *pixels, uint32_t bytes,
-                        fb_writer_mode_t mode)
+static int fb_write_row_at(const fb_lease_t *lease, uint32_t x, uint32_t y,
+                           uint32_t y_offset, const void *pixels, uint32_t bytes,
+                           fb_writer_mode_t mode)
 {
-    /* Terminal-CPU investigation (commit tty-cpu-probe-v1). Per-row
-     * wall time is needed to understand how much of gfx_ioctl_present
-     * is fb memcpy vs setjmp+PT walk. We dump every 1024 calls so
-     * the cost on a busy terminal is one printk every ~50 ms. The
-     * cost on idle fb activity (one present every few seconds) is
-     * negligible. Removed once partial-present ABI lands (see
-     * docs/roadmap.md parked "terminal 长时间占用 CPU 约 16%"). */
-    uint64_t t_row0 = arch_clocksource_read_ns();
-
     if (!lease || !lease->held) return -EINVAL;
     if (!pixels) return -EINVAL;
     if (!lease->snapshot.addr) return -EINVAL;
@@ -358,7 +349,10 @@ static int fb_write_row(const fb_lease_t *lease, uint32_t x, uint32_t y,
     uint64_t stride = (uint64_t)lease->snapshot.state.info.stride;
     if (stride == 0) stride = (uint64_t)fb_w * 4u;
 
-    uint64_t byte_offset = (uint64_t)y * stride + (uint64_t)x * 4u;
+    uint64_t total_y = (uint64_t)y + (uint64_t)y_offset;
+    uint64_t byte_offset = total_y * stride + (uint64_t)x * 4u;
+    if (byte_offset < total_y * stride) return -EINVAL;
+    if (byte_offset + (uint64_t)bytes < byte_offset) return -EINVAL;
     if (byte_offset + (uint64_t)bytes > lease->snapshot.mapped_size) return -EINVAL;
 
     uint8_t *dst = (uint8_t *)lease->snapshot.addr + byte_offset;
@@ -372,29 +366,50 @@ static int fb_write_row(const fb_lease_t *lease, uint32_t x, uint32_t y,
     {
         fb_copy_rgb32(dst, pixels, bytes);
     }
-
-    {
-        static uint64_t s_row_ns;
-        static uint64_t s_row_count;
-        static uint64_t s_row_bytes;
-        uint64_t dt = arch_clocksource_read_ns() - t_row0;
-        s_row_ns += dt;
-        s_row_count++;
-        s_row_bytes += bytes;
-        if ((s_row_count & 0x3ffu) == 0 && s_row_count > 0) {
-            log_debug("fb_write_row: count=%llu total_ns=%llu avg_ns=%llu ns/pixel=%llu\n",
-                      s_row_count, s_row_ns,
-                      s_row_ns / s_row_count,
-                      s_row_ns * 4 / s_row_bytes);
-        }
-    }
     return 0;
 }
 
 int fb_write_row_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
                         const void *pixels, uint32_t bytes)
 {
-    return fb_write_row(lease, x, y, pixels, bytes, FB_WRITER_WIDE);
+    return fb_write_row_at(lease, x, y, 0u, pixels, bytes, FB_WRITER_WIDE);
+}
+
+int fb_write_row_page_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
+                             uint32_t y_offset, const void *pixels,
+                             uint32_t bytes)
+{
+    return fb_write_row_at(lease, x, y, y_offset, pixels, bytes, FB_WRITER_WIDE);
+}
+
+int fb_copy_page_leased(const fb_lease_t *lease, uint32_t dst_y_offset,
+                        uint32_t src_y_offset)
+{
+    if (!lease || !lease->held || !lease->snapshot.addr) return -EINVAL;
+    uint32_t fb_w = lease->snapshot.state.info.width;
+    uint32_t fb_h = lease->snapshot.state.info.height;
+    if (fb_w == 0 || fb_h == 0) return -EINVAL;
+    if (dst_y_offset == src_y_offset) return 0;
+
+    uint64_t stride = (uint64_t)lease->snapshot.state.info.stride;
+    if (stride == 0) stride = (uint64_t)fb_w * 4u;
+
+    uint64_t page_bytes = (uint64_t)fb_h * stride;
+    uint64_t dst_off = (uint64_t)dst_y_offset * stride;
+    uint64_t src_off = (uint64_t)src_y_offset * stride;
+    if (dst_off + page_bytes < dst_off || dst_off + page_bytes > lease->snapshot.mapped_size)
+        return -EINVAL;
+    if (src_off + page_bytes < src_off || src_off + page_bytes > lease->snapshot.mapped_size)
+        return -EINVAL;
+
+    uint8_t *base = (uint8_t *)lease->snapshot.addr;
+    uint32_t row_bytes = fb_w * 4u;
+    for (uint32_t row = 0; row < fb_h; ++row) {
+        fb_copy_rgb32(base + dst_off + (uint64_t)row * stride,
+                      base + src_off + (uint64_t)row * stride,
+                      row_bytes);
+    }
+    return 0;
 }
 
 #ifdef OS01_TEST_GFX_PRESENT_AB
@@ -402,13 +417,13 @@ int fb_write_row_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
 int fb_write_row_byte_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
                              const void *pixels, uint32_t bytes)
 {
-    return fb_write_row(lease, x, y, pixels, bytes, FB_WRITER_BYTE);
+    return fb_write_row_at(lease, x, y, 0u, pixels, bytes, FB_WRITER_BYTE);
 }
 
 int fb_write_row_wide_leased(const fb_lease_t *lease, uint32_t x, uint32_t y,
                              const void *pixels, uint32_t bytes)
 {
-    return fb_write_row(lease, x, y, pixels, bytes, FB_WRITER_WIDE);
+    return fb_write_row_at(lease, x, y, 0u, pixels, bytes, FB_WRITER_WIDE);
 }
 #endif
 

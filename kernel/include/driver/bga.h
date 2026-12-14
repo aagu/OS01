@@ -77,6 +77,8 @@ struct bochs_dispi_ops {
 void bochs_dispi_register(const struct bochs_dispi_ops *ops);
 void bochs_dispi_unregister(void);
 bool bochs_dispi_is_bound(void);
+bool bochs_dispi_can_pageflip(uint32_t height);
+int bochs_dispi_set_y_offset(uint16_t y_off);
 void bochs_dispi_program_mode(const struct bochs_dispi_ops *ops,
                               uint16_t width, uint16_t height, uint16_t bpp,
                               uint16_t enable_flags);

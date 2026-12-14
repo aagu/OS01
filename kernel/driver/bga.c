@@ -44,6 +44,35 @@ bool bochs_dispi_is_bound(void)
     return s_dispi_ops != NULL;
 }
 
+bool bochs_dispi_can_pageflip(uint32_t height)
+{
+    const struct bochs_dispi_ops *ops = s_dispi_ops;
+    if (!ops || !ops->read16 || !ops->write16 || height == 0U || height > 0x7FFFU) {
+        return false;
+    }
+    uint16_t orig_index = ops->save_index ? ops->save_index() : 0U;
+    uint16_t virt_h = ops->read16(VBE_DISPI_INDEX_VIRT_HEIGHT);
+    if (ops->restore_index) {
+        ops->restore_index(orig_index);
+    }
+    return virt_h >= (uint16_t)(height * 2U);
+}
+
+int bochs_dispi_set_y_offset(uint16_t y_off)
+{
+    const struct bochs_dispi_ops *ops = s_dispi_ops;
+    if (!ops || !ops->read16 || !ops->write16) {
+        return -ENODEV;
+    }
+    uint16_t orig_index = ops->save_index ? ops->save_index() : 0U;
+    ops->write16(VBE_DISPI_INDEX_Y_OFFSET, y_off);
+    uint16_t rb = ops->read16(VBE_DISPI_INDEX_Y_OFFSET);
+    if (ops->restore_index) {
+        ops->restore_index(orig_index);
+    }
+    return (rb == y_off) ? 0 : -EIO;
+}
+
 uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
                           struct fb_info out[FB_MAX_MODES])
 {
