@@ -1,3 +1,5 @@
+#include <stdbool.h>
+#include <stddef.h>
 /*
  * hosttests/mock/vfs_append_link_stub.c
  *
