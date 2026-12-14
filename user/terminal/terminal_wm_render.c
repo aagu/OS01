@@ -75,7 +75,6 @@ static void add_damage_to_slot(term_damage_t *d,
 
     uint32_t cur_x = x, cur_y = y, cur_w = w, cur_h = h;
     uint32_t touched = UINT32_MAX;
-    bool absorbed = false;
 
     for (;;) {
         bool did = false;
@@ -83,25 +82,30 @@ static void add_damage_to_slot(term_damage_t *d,
             if (i == touched) continue;
             term_damage_rect_t *r2 = &d->rects[i];
             if (try_merge_into(r2, &cur_x, &cur_y, &cur_w, &cur_h)) {
-                did = true;
-                absorbed = true;
-                cur_x = r2->x; cur_y = r2->y;
-                cur_w = r2->w; cur_h = r2->h;
+                if (touched != UINT32_MAX) {
+                    /* Remove the previously-merged slot so it cannot ping-pong
+                     * with r2 on the next iteration. */
+                    d->rects[touched] = d->rects[--d->count];
+                    if (i == d->count) {
+                        i = touched;
+                    }
+                }
                 touched = i;
+                did = true;
                 break;
             }
         }
         if (!did) break;
     }
 
-    if (absorbed) return;
+    if (touched != UINT32_MAX) return;
 
     if (d->count >= TERM_DAMAGE_MAX_RECTS) {
         mark_slot_full(d);
         return;
     }
     term_damage_rect_t *dst = &d->rects[d->count++];
-    dst->x = x; dst->y = y; dst->w = w; dst->h = h;
+    dst->x = cur_x; dst->y = cur_y; dst->w = cur_w; dst->h = cur_h;
 }
 
 static void add_damage_both(term_wm_render_t *r,

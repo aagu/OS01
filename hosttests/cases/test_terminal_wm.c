@@ -522,6 +522,51 @@ TEST_FUNC(test_wm_render_two_phase_resize_padding_and_oom)
     term_core_free(&core);
 }
 
+TEST_FUNC(test_wm_render_damage_bridge_merge_terminates)
+{
+    init_test_font();
+    term_core_t core; memset(&core, 0, sizeof(core));
+    term_core_init(&core, 4, 8);
+    core.cursor_visible = false;
+    const uint32_t W = 8u * TEST_FONT_W;
+    const uint32_t H = 4u * TEST_FONT_H;
+
+    term_wm_render_t r;
+    assert_true(term_wm_render_init(&r, &g_font.hdr, &core, W, H,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+
+    /* Acknowledge initial full damage so slot 0 starts with count == 0 and
+     * last_cursor_visible == false. */
+    term_wm_render_flush(&r);
+    uint32_t *pix0 = (uint32_t *)calloc(W * H, sizeof(uint32_t));
+    wm_buffer_t b0 = { pix0, W, H, W * 4u, 0u, 1u };
+    wm_rect_t rects[WM_MAX_DAMAGE_RECTS];
+    uint32_t rcount = 0u;
+    assert_true(term_wm_render_copy_to_buffer(&r, &b0, rects, WM_MAX_DAMAGE_RECTS, &rcount));
+    term_wm_render_ack_slot(&r, 0u);
+
+    /* Add two disjoint rects on the same row: col 0 [0..8] and col 2 [16..24]. */
+    core.dirty[0] = true;
+    term_wm_render_flush(&r);
+    core.dirty[2] = true;
+    term_wm_render_flush(&r);
+    assert_eq(r.slot_damage[0].count, 2u);
+
+    /* Now add bridging rect at col 1 [8..16]: must merge all
+     * into one [0..24] without ping-ponging between slots 0 and 1. */
+    core.dirty[1] = true;
+    term_wm_render_flush(&r);
+
+    assert_false(r.slot_damage[0].full);
+    assert_eq(r.slot_damage[0].count, 1u);
+    assert_eq(r.slot_damage[0].rects[0].x, 0u);
+    assert_eq(r.slot_damage[0].rects[0].w, 24u);
+
+    free(pix0);
+    term_wm_render_free(&r);
+    term_core_free(&core);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_key_printable_and_focus_guard),
     TEST_ENTRY(test_key_special_and_vt100_nav),
@@ -533,6 +578,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_wm_render_alt_screen_clear_and_restore),
     TEST_ENTRY(test_wm_render_scroll_and_bounds_clipping),
     TEST_ENTRY(test_wm_render_two_phase_resize_padding_and_oom),
+    TEST_ENTRY(test_wm_render_damage_bridge_merge_terminates),
 TEST_LIST_END
 
 int main(void)
