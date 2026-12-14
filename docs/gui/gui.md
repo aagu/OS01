@@ -257,7 +257,7 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 |----|-----------------|------|
 | **GUI-4 原生 `libgui`（去 LVGL 化 + 字体与资源）** ✅ | 已一次性移除 LVGL 依赖并切换为原生 C11 控件/布局/渲染/输入引擎；内置 5 档（`24/20/16/14/12` px）A8 抗锯齿 ASCII 位图字体与 16×16 A8 图标；提供 `.gfont` v1 文件按需加载（`lseek` + `read` + 定容 LRU 缓存 + 引用计数）与回退链；正式纳入 `GUI_WIDGET_SLIDER` 与单行 `GUI_WIDGET_TEXTINPUT` | GUI-1 ✅、GUI-2 ✅、GUI-3 ✅、GUI-2b ✅ |
 | **GUI-5 Window Server + compositor** | 单独设计 surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取与进程退出回收；可信窗口服务器统一呈现，收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。IPC/共享内存能力先评估，缺项独立补齐；客户端允许使用任意绘制库 | GUI-1 ✅、GUI-2 ✅、GUI-2b ✅；IPC/共享缓冲与图形权限设计 |
-| **GUI-6 terminal 窗口化** | 保留 PTY/VT100 核心，将渲染输出接入窗口 surface；键盘只投递到焦点终端，验证 Ctrl-C、alt-screen、窗口关闭和 shell 存活；缩放时更新 PTY winsize 并接通 SIGWINCH | GUI-5；terminal/PTY ✅；SIGWINCH ✅ |
+| **GUI-6 terminal 窗口化** ✅ | 已落地：保留 PTY/VT100 核心与内嵌 PSF2 字体，新增 `libwm` 窗口化后端（`--windowed`/`WM_SOCKET`，SHM 双缓冲脏矩形渲染，`ptsname_r()` 多实例 PTY），保留全屏回退模式；已通过 `test_terminal_wm` 宿主单测与 SMP=1/2 `SUITE=terminal-wm` E2E（焦点隔离键入、`Ctrl-C`、alt-screen、resize `TIOCSWINSZ`+`SIGWINCH`、关闭隔离与兄弟窗口存活） | GUI-5c ✅；terminal/PTY ✅；SIGWINCH ✅ |
 
 顺序：**GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
 
@@ -308,7 +308,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 ### 依赖链
 
 ```
-P3: fb ✅ → 2D API ✅ → 原生 libgui 与字体资源（GUI-4 ✅）→ Window Server（GUI-5）→ terminal 窗口化（GUI-6）；
+P3: fb ✅ → 2D API ✅ → 原生 libgui 与字体资源（GUI-4 ✅）→ Window Server（GUI-5b/5c ✅）→ terminal 窗口化（GUI-6 ✅）；
      PS/2 鼠标 ✅ 并行；aarch64 显示驱动 ✅（2026-11-28），aarch64 GUI 套件待解禁
 ```
 
