@@ -1,5 +1,5 @@
-APP_SOURCES := terminal.c terminal_core.c terminal_render.c terminal_display.c
-APP_LDLIBS := -lgfx
+APP_SOURCES := terminal.c terminal_core.c terminal_render.c terminal_display.c terminal_key.c terminal_wm_render.c terminal_wm.c
+APP_LDLIBS := -lgfx -lwm
 
 # Shared user-space debug log (user/common/user_log.{c,h}): the log_debug()
 # facade the [term-present] / [term-probe] records are emitted through.

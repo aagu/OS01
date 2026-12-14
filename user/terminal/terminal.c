@@ -23,7 +23,9 @@
 #include <gfx.h>
 #include "terminal_core.h"
 #include "terminal_render.h"
+#include <pty.h>
 #include "terminal_display.h"
+#include "terminal_wm.h"
 #include "user_log.h"
 #include <uapi/fb.h>
 #include <sys/wait.h>
@@ -84,8 +86,52 @@ static int send_winsize(int pty_fd)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    /* Parse CLI arguments BEFORE installing signal(SIGINT, SIG_IGN) so
+     * --winch-probe and windowed mode own their own signal disposition. */
+    bool force_windowed = false;
+    bool force_fullscreen = false;
+    terminal_wm_config_t wm_cfg;
+    memset(&wm_cfg, 0, sizeof(wm_cfg));
+
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--winch-probe") == 0) {
+            if (i + 2 >= argc) return 2;
+            return terminal_winch_probe_run(argv[i + 1], atoi(argv[i + 2]));
+        } else if (strcmp(argv[i], "--windowed") == 0) {
+            force_windowed = true;
+        } else if (strcmp(argv[i], "--fullscreen") == 0) {
+            force_fullscreen = true;
+        } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
+            wm_cfg.socket_path = argv[++i];
+            force_windowed = true;
+        } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
+            wm_cfg.width = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
+            wm_cfg.height = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
+            wm_cfg.title = argv[++i];
+        } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
+            wm_cfg.exec_cmd = argv[++i];
+        } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
+            wm_cfg.probe_path = argv[++i];
+        }
+    }
+
+    const char *env_wm_sock = getenv("WM_SOCKET");
+    bool use_windowed = !force_fullscreen &&
+        (force_windowed || (env_wm_sock && env_wm_sock[0] != '\0'));
+
+    if (use_windowed) {
+        size_t wm_font_size = (size_t)(_binary_terminal_font_psf_end - _binary_terminal_font_psf_start);
+        const psf2_t *wm_font = NULL;
+        if (!term_font_validate(_binary_terminal_font_psf_start, wm_font_size, &wm_font)) {
+            return 1;
+        }
+        return terminal_wm_run(&wm_cfg, wm_font);
+    }
+
     struct stat st;
     bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
     const char *shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
@@ -204,9 +250,18 @@ int main(void)
         exec(shell_path, ash_argv, environ);
         return 1;
     }
-    int slave = open("/dev/pts0", O_RDWR);
+    char slave_path[64];
+    if (ptsname_r(pty_fd, slave_path, sizeof(slave_path)) != 0) {
+        serial_msg(serial_fd, "[terminal] ERROR: ptsname_r failed\r\n");
+        close(pty_fd); term_core_free(&core); terminal_display_close(&disp);
+        close(fb_fd);
+        dup2(tty_fd, 0); close(tty_fd);
+        exec(shell_path, ash_argv, environ);
+        return 1;
+    }
+    int slave = open(slave_path, O_RDWR);
     if (slave < 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: open /dev/pts0 failed\r\n");
+        serial_msg(serial_fd, "[terminal] ERROR: open PTY slave failed\r\n");
         close(pty_fd); term_core_free(&core); terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);

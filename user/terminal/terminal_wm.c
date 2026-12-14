@@ -1,0 +1,849 @@
+#include "terminal_wm.h"
+#include "terminal_core.h"
+#include "terminal_key.h"
+#include "terminal_wm_render.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pty.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+#include <wm/wm.h>
+
+extern char **environ;
+
+#define BUSYBOX_PATH       "/bin/busybox"
+#define SH_PATH            "/bin/sh"
+#define DEFAULT_WM_SOCKET  "/tmp/wm.sock"
+#define DEFAULT_WIDTH      640u
+#define DEFAULT_HEIGHT     400u
+#define FRAME_INTERVAL_MS  33u
+#define PTY_TX_CAP         4096u
+#define PTY_TX_BURST_MAX   256u
+#define CHILD_FD_SWEEP_MAX 64
+
+#define TERM_WM_FG               0x00F0F0F0u
+#define TERM_WM_BG               0x00101418u
+#define TERM_WM_CURSOR_UNFOCUSED 0x00606870u
+
+static volatile int g_wm_stop = 0;
+
+static void on_wm_stop(int sig)
+{
+    (void)sig;
+    g_wm_stop = 1;
+}
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0u;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static bool write_file_atomic(const char *path, const char *content, size_t len)
+{
+    if (!path || !path[0]) return false;
+    char tmp[320];
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
+
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+
+    size_t off = 0u;
+    while (off < len) {
+        ssize_t w = write(fd, content + off, len - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            unlink(tmp);
+            return false;
+        }
+        off += (size_t)w;
+    }
+    close(fd);
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
+/* ── --winch-probe auxiliary helper ───────────────────────────────── */
+
+static volatile int g_probe_winch = 0;
+static volatile int g_probe_stop  = 0;
+
+static void on_probe_winch(int sig)
+{
+    (void)sig;
+    g_probe_winch = 1;
+}
+
+static void on_probe_stop(int sig)
+{
+    (void)sig;
+    g_probe_stop = 1;
+}
+
+static void write_winch_probe_file(const char *out_path, unsigned count,
+                                   const struct winsize *ws)
+{
+    char buf[256];
+    int n = snprintf(buf, sizeof(buf),
+                     "ready=1\n"
+                     "sigwinch_count=%u\n"
+                     "ws_row=%u\n"
+                     "ws_col=%u\n"
+                     "ws_xpixel=%u\n"
+                     "ws_ypixel=%u\n",
+                     count,
+                     (unsigned)ws->ws_row,
+                     (unsigned)ws->ws_col,
+                     (unsigned)ws->ws_xpixel,
+                     (unsigned)ws->ws_ypixel);
+    if (n > 0 && (size_t)n < sizeof(buf)) {
+        (void)write_file_atomic(out_path, buf, (size_t)n);
+    }
+}
+
+int terminal_winch_probe_run(const char *out_path, int secs)
+{
+    if (!out_path || !out_path[0]) return 2;
+    if (secs < 1) secs = 1;
+    if (secs > 60) secs = 60;
+
+    g_probe_winch = 0;
+    g_probe_stop  = 0;
+
+    struct sigaction sa_w;
+    memset(&sa_w, 0, sizeof(sa_w));
+    sa_w.sa_handler = on_probe_winch;
+    sigaction(SIGWINCH, &sa_w, NULL);
+
+    struct sigaction sa_s;
+    memset(&sa_s, 0, sizeof(sa_s));
+    sa_s.sa_handler = on_probe_stop;
+    sigaction(SIGINT, &sa_s, NULL);
+    sigaction(SIGTERM, &sa_s, NULL);
+
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    (void)ioctl(0, TIOCGWINSZ, &ws);
+
+    unsigned winch_count = 0u;
+    write_winch_probe_file(out_path, winch_count, &ws);
+
+    uint64_t deadline = monotonic_ms() + (uint64_t)secs * 1000u;
+    while (!g_probe_stop) {
+        if (g_probe_winch) {
+            g_probe_winch = 0;
+            winch_count++;
+            memset(&ws, 0, sizeof(ws));
+            (void)ioctl(0, TIOCGWINSZ, &ws);
+            write_winch_probe_file(out_path, winch_count, &ws);
+        }
+        uint64_t now = monotonic_ms();
+        if (now >= deadline) break;
+        (void)poll(NULL, 0, 100);
+    }
+
+    if (g_probe_winch) {
+        g_probe_winch = 0;
+        winch_count++;
+        memset(&ws, 0, sizeof(ws));
+        (void)ioctl(0, TIOCGWINSZ, &ws);
+        write_winch_probe_file(out_path, winch_count, &ws);
+    }
+    return 0;
+}
+
+/* ── Windowed terminal application state ──────────────────────────── */
+
+typedef struct {
+    wm_client_t      *client;
+    wm_surface_t     *surface;
+    const psf2_t     *font;
+    term_core_t       core;
+    term_wm_render_t  render;
+
+    int               pty_fd;
+    pid_t             ash_pid;
+    char              pty_path[64];
+    const char       *probe_path;
+
+    uint32_t          width;
+    uint32_t          height;
+    bool              focused;
+    bool              close_requested;
+    bool              disconnected;
+    bool              shell_exited;
+    bool              dirty_pending;
+    bool              commit_backpressure;
+    bool              immediate_present;
+    bool              pending_winsize;
+    bool              probe_dirty;
+
+    uint64_t          key_events;
+    uint64_t          resize_count;
+    uint64_t          frames;
+
+    /* 4 KiB non-blocking ring buffer for outgoing PTY master writes */
+    uint8_t           pty_tx_buf[PTY_TX_CAP];
+    size_t            pty_tx_head;
+    size_t            pty_tx_len;
+} term_wm_app_t;
+
+static void pty_tx_enqueue(term_wm_app_t *app, const uint8_t *data, size_t n)
+{
+    for (size_t i = 0u; i < n; ++i) {
+        if (app->pty_tx_len >= PTY_TX_CAP) break;
+        size_t tail = (app->pty_tx_head + app->pty_tx_len) % PTY_TX_CAP;
+        app->pty_tx_buf[tail] = data[i];
+        app->pty_tx_len++;
+    }
+}
+
+/* Drain outgoing key bytes to pty_fd 1 byte at a time, re-checking POLLOUT
+ * before each byte after the first so kernel pipe_write_impl() can never
+ * block the WM event loop. */
+static void pty_tx_drain(term_wm_app_t *app)
+{
+    if (app->pty_fd < 0 || app->pty_tx_len == 0u) return;
+
+    size_t sent = 0u;
+    while (app->pty_tx_len > 0u && sent < PTY_TX_BURST_MAX) {
+        if (sent > 0u) {
+            struct pollfd pfd;
+            pfd.fd = app->pty_fd;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            int pr = poll(&pfd, 1, 0);
+            if (pr <= 0 || (pfd.revents & POLLOUT) == 0) break;
+        }
+
+        uint8_t ch = app->pty_tx_buf[app->pty_tx_head];
+        ssize_t w = write(app->pty_fd, &ch, 1u);
+        if (w == 1) {
+            app->pty_tx_head = (app->pty_tx_head + 1u) % PTY_TX_CAP;
+            app->pty_tx_len--;
+            sent++;
+        } else if (w < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+}
+
+static bool send_pty_winsize(term_wm_app_t *app)
+{
+    if (app->pty_fd < 0 || app->core.rows <= 0 || app->core.cols <= 0) return false;
+    struct winsize ws;
+    ws.ws_row    = (unsigned short)app->core.rows;
+    ws.ws_col    = (unsigned short)app->core.cols;
+    ws.ws_xpixel = (unsigned short)app->width;
+    ws.ws_ypixel = (unsigned short)app->height;
+    if (ioctl(app->pty_fd, TIOCSWINSZ, &ws) < 0) {
+        app->pending_winsize = true;
+        return false;
+    }
+    app->pending_winsize = false;
+    return true;
+}
+
+static void write_app_probe(term_wm_app_t *app)
+{
+    if (!app->probe_path || !app->probe_path[0]) return;
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf),
+                     "ready=1\n"
+                     "surface_id=%u\n"
+                     "width=%u\n"
+                     "height=%u\n"
+                     "rows=%d\n"
+                     "cols=%d\n"
+                     "focused=%d\n"
+                     "alt_active=%d\n"
+                     "key_events=%llu\n"
+                     "resize_count=%llu\n"
+                     "frames=%llu\n"
+                     "close_received=%d\n"
+                     "shell_pid=%d\n"
+                     "pty_path=%s\n",
+                     app->surface ? wm_surface_get_id(app->surface) : 0u,
+                     app->width,
+                     app->height,
+                     app->core.rows,
+                     app->core.cols,
+                     app->focused ? 1 : 0,
+                     app->core.alt_active ? 1 : 0,
+                     (unsigned long long)app->key_events,
+                     (unsigned long long)app->resize_count,
+                     (unsigned long long)app->frames,
+                     app->close_requested ? 1 : 0,
+                     (int)app->ash_pid,
+                     app->pty_path);
+    if (n > 0 && (size_t)n < sizeof(buf)) {
+        (void)write_file_atomic(app->probe_path, buf, (size_t)n);
+    }
+    app->probe_dirty = false;
+}
+
+/* ── libwm callbacks ──────────────────────────────────────────────── */
+
+static void on_wm_focus(wm_surface_t *surface, const wm_evt_focus_t *ev, void *user_data)
+{
+    (void)surface;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev) return;
+
+    bool next_focus = (ev->focused != 0u);
+    if (next_focus != app->focused) {
+        app->focused = next_focus;
+        term_wm_render_set_focused(&app->render, next_focus);
+        if (term_wm_render_cursor_update(&app->render)) {
+            app->dirty_pending = true;
+            app->immediate_present = true;
+        }
+        app->probe_dirty = true;
+    }
+}
+
+static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_data)
+{
+    (void)surface;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev) return;
+
+    term_key_result_t kr;
+    if (!term_key_translate(ev, app->focused, &kr)) return;
+
+    app->key_events++;
+    app->probe_dirty = true;
+
+    if (kr.send_sigint && app->pty_fd >= 0) {
+        pid_t fg_pgrp = -1;
+        pid_t self_pgrp = getpgrp();
+        if (ioctl(app->pty_fd, TIOCGPGRP, &fg_pgrp) == 0 &&
+            fg_pgrp > 0 && fg_pgrp != self_pgrp) {
+            (void)killpg(fg_pgrp, SIGINT);
+        } else if (app->ash_pid > 0) {
+            (void)kill(app->ash_pid, SIGINT);
+        }
+    }
+
+    if (kr.len > 0u) {
+        pty_tx_enqueue(app, kr.bytes, kr.len);
+    }
+}
+
+static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev, void *user_data)
+{
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !surface || !ev) return;
+
+    /* Protocol requirement: always acknowledge configure serial. */
+    (void)wm_surface_ack_configure(surface, ev->serial);
+
+    uint32_t new_w = ev->width;
+    uint32_t new_h = ev->height;
+    if (new_w == 0u || new_h == 0u) return;
+    if (new_w > WM_MAX_SURFACE_DIM) new_w = WM_MAX_SURFACE_DIM;
+    if (new_h > WM_MAX_SURFACE_DIM) new_h = WM_MAX_SURFACE_DIM;
+    if (new_w == app->width && new_h == app->height) return;
+
+    int new_cols = (int)(new_w / app->font->width);
+    int new_rows = (int)(new_h / app->font->height);
+    if (new_cols < 1) new_cols = 1;
+    if (new_rows < 1) new_rows = 1;
+
+    /* Two-phase atomic resize: allocate shadow first, resize SHM surface,
+     * resize term_core (checked!), then commit shadow. Roll back on failure. */
+    uint32_t *new_shadow = term_wm_render_alloc_shadow(new_w, new_h, TERM_WM_BG);
+    if (!new_shadow) return;
+
+    if (wm_surface_resize(surface, new_w, new_h) != 0) {
+        free(new_shadow);
+        return;
+    }
+
+    if (term_core_resize(&app->core, new_rows, new_cols) != 0) {
+        free(new_shadow);
+        (void)wm_surface_resize(surface, app->width, app->height);
+        return;
+    }
+
+    term_wm_render_commit_shadow(&app->render, new_shadow, new_w, new_h);
+    term_core_mark_all_dirty(&app->core);
+    app->width = new_w;
+    app->height = new_h;
+    app->resize_count++;
+    app->dirty_pending = true;
+    app->immediate_present = true;
+    app->probe_dirty = true;
+
+    (void)send_pty_winsize(app);
+}
+
+static void on_wm_close(wm_surface_t *surface, void *user_data)
+{
+    (void)surface;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app) return;
+    app->close_requested = true;
+    app->probe_dirty = true;
+}
+
+static void on_wm_disconnect(wm_client_t *client, int err, void *user_data)
+{
+    (void)client;
+    (void)err;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app) return;
+    app->disconnected = true;
+}
+
+/* ── Present helper ───────────────────────────────────────────────── */
+
+static void try_present_frame(term_wm_app_t *app, uint64_t *last_present_ms)
+{
+    if (!app->surface || app->disconnected) return;
+
+    term_wm_render_flush(&app->render);
+    if (!term_wm_render_has_damage(&app->render)) {
+        app->dirty_pending = false;
+        app->commit_backpressure = false;
+        app->immediate_present = false;
+        return;
+    }
+
+    wm_buffer_t buf;
+    memset(&buf, 0, sizeof(buf));
+    if (wm_surface_acquire_buffer(app->surface, &buf) != 0) {
+        if (errno == EAGAIN) {
+            app->commit_backpressure = true;
+            app->immediate_present = false;
+        }
+        return;
+    }
+
+    wm_rect_t rects[WM_MAX_DAMAGE_RECTS];
+    uint32_t rcount = 0u;
+    if (!term_wm_render_copy_to_buffer(&app->render, &buf, rects, WM_MAX_DAMAGE_RECTS, &rcount)) {
+        return;
+    }
+    if (rcount == 0u) {
+        term_wm_render_ack_slot(&app->render, buf.buffer_id);
+        app->dirty_pending = false;
+        app->commit_backpressure = false;
+        app->immediate_present = false;
+        return;
+    }
+
+    if (wm_surface_damage(app->surface, rects, rcount) != 0) {
+        app->commit_backpressure = true;
+        return;
+    }
+    if (wm_surface_commit(app->surface, &buf) != 0) {
+        app->commit_backpressure = true;
+        return;
+    }
+
+    term_wm_render_ack_slot(&app->render, buf.buffer_id);
+    (void)wm_client_flush(app->client);
+
+    app->frames++;
+    app->dirty_pending = false;
+    app->commit_backpressure = false;
+    app->immediate_present = false;
+    app->probe_dirty = true;
+    if (last_present_ms) *last_present_ms = monotonic_ms();
+}
+
+/* ── Bounded child teardown ───────────────────────────────────────── */
+
+static bool wait_child_bounded(pid_t pid, uint32_t timeout_ms)
+{
+    uint64_t deadline = monotonic_ms() + timeout_ms;
+    for (;;) {
+        int wst = 0;
+        pid_t r = waitpid(pid, &wst, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) return true;
+        if (monotonic_ms() >= deadline) return false;
+        (void)poll(NULL, 0, 10);
+    }
+}
+
+static void teardown_child_and_pty(term_wm_app_t *app)
+{
+    if (app->ash_pid <= 0) {
+        if (app->pty_fd >= 0) {
+            close(app->pty_fd);
+            app->pty_fd = -1;
+        }
+        return;
+    }
+
+    if (app->shell_exited) {
+        if (app->pty_fd >= 0) {
+            close(app->pty_fd);
+            app->pty_fd = -1;
+        }
+        int wst = 0;
+        (void)waitpid(app->ash_pid, &wst, 0);
+        app->ash_pid = -1;
+        return;
+    }
+
+    pid_t fg_pgrp = -1;
+    pid_t self_pgrp = getpgrp();
+    if (app->pty_fd >= 0) {
+        if (ioctl(app->pty_fd, TIOCGPGRP, &fg_pgrp) != 0 ||
+            fg_pgrp <= 0 || fg_pgrp == self_pgrp) {
+            fg_pgrp = -1;
+        }
+        close(app->pty_fd);
+        app->pty_fd = -1;
+    }
+
+    /* Phase 1: SIGHUP (500 ms) */
+    if (fg_pgrp > 0) (void)killpg(fg_pgrp, SIGHUP);
+    (void)kill(app->ash_pid, SIGHUP);
+    if (wait_child_bounded(app->ash_pid, 500u)) {
+        app->ash_pid = -1;
+        return;
+    }
+
+    /* Phase 2: SIGTERM (200 ms) */
+    if (fg_pgrp > 0) (void)killpg(fg_pgrp, SIGTERM);
+    (void)kill(app->ash_pid, SIGTERM);
+    if (wait_child_bounded(app->ash_pid, 200u)) {
+        app->ash_pid = -1;
+        return;
+    }
+
+    /* Phase 3: SIGKILL + blocking waitpid */
+    if (fg_pgrp > 0) (void)killpg(fg_pgrp, SIGKILL);
+    (void)kill(app->ash_pid, SIGKILL);
+    int wst = 0;
+    (void)waitpid(app->ash_pid, &wst, 0);
+    app->ash_pid = -1;
+}
+
+/* ── Main windowed runtime entry ──────────────────────────────────── */
+
+int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
+{
+    if (!font || font->width == 0u || font->height == 0u) return 1;
+
+    term_wm_app_t app;
+    memset(&app, 0, sizeof(app));
+    app.font = font;
+    app.pty_fd = -1;
+    app.ash_pid = -1;
+    app.probe_path = cfg ? cfg->probe_path : NULL;
+
+    uint32_t init_w = (cfg && cfg->width  > 0u) ? cfg->width  : DEFAULT_WIDTH;
+    uint32_t init_h = (cfg && cfg->height > 0u) ? cfg->height : DEFAULT_HEIGHT;
+    if (init_w < font->width)       init_w = font->width;
+    if (init_h < font->height)      init_h = font->height;
+    if (init_w > WM_MAX_SURFACE_DIM) init_w = WM_MAX_SURFACE_DIM;
+    if (init_h > WM_MAX_SURFACE_DIM) init_h = WM_MAX_SURFACE_DIM;
+    app.width = init_w;
+    app.height = init_h;
+
+    const char *sock_path = (cfg && cfg->socket_path && cfg->socket_path[0])
+        ? cfg->socket_path : getenv("WM_SOCKET");
+    if (!sock_path || !sock_path[0]) sock_path = DEFAULT_WM_SOCKET;
+
+    const char *title = (cfg && cfg->title && cfg->title[0]) ? cfg->title : "Terminal";
+
+    g_wm_stop = 0;
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGINT, on_wm_stop);
+    signal(SIGTERM, on_wm_stop);
+
+    wm_callbacks_t cbs;
+    memset(&cbs, 0, sizeof(cbs));
+    cbs.on_configure  = on_wm_configure;
+    cbs.on_key        = on_wm_key;
+    cbs.on_focus      = on_wm_focus;
+    cbs.on_close      = on_wm_close;
+    cbs.on_disconnect = on_wm_disconnect;
+
+    app.client = wm_connect(sock_path, &cbs, &app);
+    if (!app.client) {
+        return 1;
+    }
+
+    app.surface = wm_surface_create(app.client, init_w, init_h,
+                                    WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                    title);
+    if (!app.surface) {
+        wm_disconnect(app.client);
+        return 1;
+    }
+
+    int init_cols = (int)(init_w / font->width);
+    int init_rows = (int)(init_h / font->height);
+    if (init_cols < 1) init_cols = 1;
+    if (init_rows < 1) init_rows = 1;
+
+    term_core_init(&app.core, init_rows, init_cols);
+    if (!app.core.main_buf || !app.core.alt_buf || !app.core.dirty) {
+        term_core_free(&app.core);
+        wm_surface_destroy(app.surface);
+        wm_disconnect(app.client);
+        return 1;
+    }
+
+    if (!term_wm_render_init(&app.render, font, &app.core, init_w, init_h,
+                             TERM_WM_FG, TERM_WM_BG, TERM_WM_CURSOR_UNFOCUSED)) {
+        term_core_free(&app.core);
+        wm_surface_destroy(app.surface);
+        wm_disconnect(app.client);
+        return 1;
+    }
+    app.focused = true;
+    term_wm_render_set_focused(&app.render, true);
+
+    /* Allocate PTY master and resolve unique slave path via ptsname_r(). */
+    app.pty_fd = open("/dev/ptmx", O_RDWR);
+    if (app.pty_fd < 0 || ptsname_r(app.pty_fd, app.pty_path, sizeof(app.pty_path)) != 0) {
+        if (app.pty_fd >= 0) close(app.pty_fd);
+        term_wm_render_free(&app.render);
+        term_core_free(&app.core);
+        wm_surface_destroy(app.surface);
+        wm_disconnect(app.client);
+        return 1;
+    }
+
+    (void)send_pty_winsize(&app);
+
+    /* Create sync_pipe so child opens slave AFTER setsid() + TIOCSCTTY before
+     * parent reads/writes PTY master or queries TIOCGPGRP. */
+    int sync_pipe[2] = { -1, -1 };
+    if (pipe(sync_pipe) != 0) {
+        close(app.pty_fd);
+        term_wm_render_free(&app.render);
+        term_core_free(&app.core);
+        wm_surface_destroy(app.surface);
+        wm_disconnect(app.client);
+        return 1;
+    }
+
+    struct stat st;
+    bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
+    const char *exec_cmd = (cfg && cfg->exec_cmd && cfg->exec_cmd[0]) ? cfg->exec_cmd : NULL;
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(sync_pipe[0]);
+        close(sync_pipe[1]);
+        close(app.pty_fd);
+        term_wm_render_free(&app.render);
+        term_core_free(&app.core);
+        wm_surface_destroy(app.surface);
+        wm_disconnect(app.client);
+        return 1;
+    }
+
+    if (pid == 0) {
+        close(sync_pipe[0]);
+        (void)setsid();
+        int slave = open(app.pty_path, O_RDWR);
+        if (slave < 0) {
+            char err_tag = 'E';
+            (void)write(sync_pipe[1], &err_tag, 1u);
+            _exit(127);
+        }
+        (void)ioctl(slave, TIOCSCTTY, 0);
+        (void)dup2(slave, 0);
+        (void)dup2(slave, 1);
+        (void)dup2(slave, 2);
+
+        char ok_tag = 'O';
+        (void)write(sync_pipe[1], &ok_tag, 1u);
+
+        /* Explicitly sweep fd 3..63 because kernel exec does not enforce FD_CLOEXEC. */
+        for (int fd = 3; fd < CHILD_FD_SWEEP_MAX; ++fd) {
+            close(fd);
+        }
+
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
+
+        if (exec_cmd) {
+            char *argv_cmd[] = { (char *)"sh", (char *)"-c", (char *)exec_cmd, NULL };
+            exec(SH_PATH, argv_cmd, environ);
+        } else {
+            const char *shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
+            char *argv_sh[] = { (char *)(has_busybox ? "ash" : "sh"), NULL };
+            exec(shell_path, argv_sh, environ);
+        }
+        _exit(127);
+    }
+
+    /* Parent: wait for child setsid() + TIOCSCTTY handshake. */
+    close(sync_pipe[1]);
+    char sync_tag = 0;
+    ssize_t sr = -1;
+    do {
+        sr = read(sync_pipe[0], &sync_tag, 1u);
+    } while (sr < 0 && errno == EINTR);
+    close(sync_pipe[0]);
+
+    if (sr != 1 || sync_tag != 'O') {
+        int wst = 0;
+        (void)waitpid(pid, &wst, 0);
+        close(app.pty_fd);
+        term_wm_render_free(&app.render);
+        term_core_free(&app.core);
+        wm_surface_destroy(app.surface);
+        wm_disconnect(app.client);
+        return 1;
+    }
+
+    app.ash_pid = pid;
+
+    int fl = fcntl(app.pty_fd, F_GETFL, 0);
+    if (fl >= 0) {
+        (void)fcntl(app.pty_fd, F_SETFL, fl | O_NONBLOCK);
+    }
+
+    /* Initial full-frame present + flush so WM maps the window immediately. */
+    uint64_t last_present_ms = 0u;
+    app.dirty_pending = true;
+    app.immediate_present = true;
+    try_present_frame(&app, &last_present_ms);
+    write_app_probe(&app);
+
+    uint8_t pty_rx_buf[2048];
+    int wm_fd = wm_client_get_fd(app.client);
+
+    while (!app.close_requested && !app.disconnected && !app.shell_exited && !g_wm_stop) {
+        if (wm_client_has_pending_tx(app.client)) {
+            (void)wm_client_flush(app.client);
+        }
+
+        struct pollfd fds[2];
+        fds[0].fd = wm_fd;
+        fds[0].events = POLLIN | (wm_client_has_pending_tx(app.client) ? POLLOUT : 0);
+        fds[0].revents = 0;
+
+        fds[1].fd = app.pty_fd;
+        fds[1].events = POLLIN | (app.pty_tx_len > 0u ? POLLOUT : 0);
+        fds[1].revents = 0;
+
+        int timeout_ms = 250;
+        if (app.immediate_present) {
+            timeout_ms = 0;
+        } else if (app.dirty_pending || app.commit_backpressure) {
+            uint64_t now = monotonic_ms();
+            uint64_t elapsed = (now >= last_present_ms) ? (now - last_present_ms) : FRAME_INTERVAL_MS;
+            timeout_ms = (elapsed >= FRAME_INTERVAL_MS) ? 0 : (int)(FRAME_INTERVAL_MS - elapsed);
+        }
+
+        int pr = poll(fds, 2, timeout_ms);
+        if (pr < 0 && errno != EINTR) {
+            break;
+        }
+
+        if (pr > 0) {
+            if (fds[0].revents & POLLOUT) {
+                (void)wm_client_flush(app.client);
+            }
+            if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+                if (wm_client_dispatch(app.client) < 0 && !wm_client_is_connected(app.client)) {
+                    app.disconnected = true;
+                }
+                if (app.commit_backpressure) {
+                    app.immediate_present = true;
+                }
+            }
+            if (fds[1].revents & POLLOUT) {
+                pty_tx_drain(&app);
+            }
+            if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
+                for (int reads = 0; reads < 8; ++reads) {
+                    ssize_t n = read(app.pty_fd, pty_rx_buf, sizeof(pty_rx_buf));
+                    if (n > 0) {
+                        bool prev_alt = app.core.alt_active;
+                        for (ssize_t i = 0; i < n; ++i) {
+                            if (term_core_input(&app.core, pty_rx_buf[i])) {
+                                app.dirty_pending = true;
+                            }
+                        }
+                        if (app.core.alt_active != prev_alt) {
+                            app.immediate_present = true;
+                            app.probe_dirty = true;
+                        }
+                    } else if (n == 0) {
+                        app.shell_exited = true;
+                        break;
+                    } else {
+                        if (errno == EAGAIN) break;
+                        if (errno == EINTR) continue;
+                        app.shell_exited = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (app.pending_winsize) {
+            (void)send_pty_winsize(&app);
+        }
+
+        /* Always check cursor/focus state before frame-commit gate (Spec §6.2). */
+        if (term_wm_render_cursor_update(&app.render)) {
+            app.dirty_pending = true;
+        }
+
+        if (app.dirty_pending || app.commit_backpressure) {
+            uint64_t now = monotonic_ms();
+            uint64_t elapsed = (now >= last_present_ms) ? (now - last_present_ms) : FRAME_INTERVAL_MS;
+            if (app.immediate_present || elapsed >= FRAME_INTERVAL_MS) {
+                try_present_frame(&app, &last_present_ms);
+            }
+        }
+
+        if (app.probe_dirty) {
+            write_app_probe(&app);
+        }
+    }
+
+    if (app.shell_exited && !app.disconnected && (app.dirty_pending || term_wm_render_has_damage(&app.render))) {
+        try_present_frame(&app, &last_present_ms);
+    }
+
+    write_app_probe(&app);
+    teardown_child_and_pty(&app);
+
+    if (app.surface) {
+        wm_surface_destroy(app.surface);
+        app.surface = NULL;
+    }
+    if (app.client) {
+        (void)wm_client_flush(app.client);
+        wm_disconnect(app.client);
+        app.client = NULL;
+    }
+    term_wm_render_free(&app.render);
+    term_core_free(&app.core);
+    return 0;
+}

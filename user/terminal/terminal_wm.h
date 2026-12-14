@@ -1,0 +1,22 @@
+#ifndef _TERMINAL_WM_H
+#define _TERMINAL_WM_H
+
+#include <stdint.h>
+#include "terminal_types.h"
+
+typedef struct {
+    const char *socket_path; /* NULL -> WM_SOCKET env or "/tmp/wm.sock" */
+    const char *title;       /* NULL -> "Terminal" */
+    const char *exec_cmd;    /* NULL -> interactive ash/sh */
+    const char *probe_path;  /* NULL -> disabled */
+    uint32_t    width;       /* 0 -> default 640 */
+    uint32_t    height;      /* 0 -> default 400 */
+} terminal_wm_config_t;
+
+/* Run terminal in windowed libwm mode. Returns process exit code. */
+int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font);
+
+/* Auxiliary SIGWINCH + TIOCGWINSZ probe helper for QEMU E2E (--winch-probe). */
+int terminal_winch_probe_run(const char *out_path, int secs);
+
+#endif /* _TERMINAL_WM_H */
