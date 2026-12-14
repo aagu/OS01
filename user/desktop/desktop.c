@@ -26,11 +26,54 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char **environ;
+
+#define DESKTOP_CHILD_FD_SWEEP_MAX 64
+
+static bool launch_windowed_terminal(void *userdata)
+{
+    const char *wm_sock = (const char *)userdata;
+    pid_t pid = fork();
+    if (pid < 0) {
+        fprintf(stderr, "desktop: failed to fork terminal (errno=%d)\n", errno);
+        return false;
+    }
+    if (pid == 0) {
+        for (int fd = 3; fd < DESKTOP_CHILD_FD_SWEEP_MAX; fd++) {
+            close(fd);
+        }
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
+        if (wm_sock != NULL && wm_sock[0] != '\0') {
+            char *argv[] = {
+                (char *)"/bin/terminal",
+                (char *)"--windowed",
+                (char *)"--socket",
+                (char *)wm_sock,
+                NULL
+            };
+            exec("/bin/terminal", argv, environ);
+        } else {
+            char *argv[] = {
+                (char *)"/bin/terminal",
+                (char *)"--windowed",
+                NULL
+            };
+            exec("/bin/terminal", argv, environ);
+        }
+        _exit(127);
+    }
+    return true;
+}
 
 /* 离屏冒烟模式的分辨率（仅供自动化测试取像素）。 */
 #define SMOKE_WIDTH  640
@@ -225,6 +268,10 @@ int main(int argc, char **argv)
     }
 
     gui_input_set_key_handler(input, on_native_key, shell);
+    if (windowed) {
+        desktop_shell_set_terminal_launcher(shell, launch_windowed_terminal,
+                                            (void *)wm_sock);
+    }
 
     uint64_t probe_seq = 1;
     desktop_probe_state_t last_probe_st;
@@ -284,6 +331,10 @@ int main(int argc, char **argv)
             return 1;
         }
         desktop_shell_tick(shell);
+        if (windowed) {
+            while (waitpid(-1, NULL, WNOHANG) > 0) {
+            }
+        }
 
         if (desktop_shell_should_quit(shell)) {
             break;

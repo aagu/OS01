@@ -118,6 +118,9 @@ struct desktop_shell {
     desktop_nav_t nav;
     uint64_t surface_version;
     bool quit_requested;
+
+    desktop_terminal_launcher_fn terminal_launcher;
+    void *terminal_launcher_userdata;
 };
 
 /* ── 令牌化外观辅助 ───────────────────────────────────────────────── */
@@ -1516,6 +1519,13 @@ int desktop_shell_apply_pending(desktop_shell_t *shell)
     shell->pending = DESKTOP_INTENT_NONE;
     shell->pending_app[0] = '\0';
 
+    if (intent == DESKTOP_INTENT_OPEN_APP &&
+        strcmp(app_id, "terminal") == 0 &&
+        shell->terminal_launcher != NULL) {
+        (void)shell->terminal_launcher(shell->terminal_launcher_userdata);
+        return 0;
+    }
+
     desktop_state_t next = desktop_state_next(shell->state, intent, app_id);
     if (next == DESKTOP_STATE_INVALID) {
         /* 非法迁移被忽略：状态机已经把它判为「不允许」。 */
@@ -1932,6 +1942,17 @@ void desktop_shell_get_settings(const desktop_shell_t *shell,
     if (clock_24h != NULL) {
         *clock_24h = shell->clock_24h;
     }
+}
+
+void desktop_shell_set_terminal_launcher(desktop_shell_t *shell,
+                                         desktop_terminal_launcher_fn fn,
+                                         void *userdata)
+{
+    if (shell == NULL) {
+        return;
+    }
+    shell->terminal_launcher = fn;
+    shell->terminal_launcher_userdata = userdata;
 }
 
 int desktop_shell_probe_get_state(desktop_shell_t *shell, desktop_probe_state_t *out)
