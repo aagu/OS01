@@ -20,6 +20,14 @@
 #define F_GETFL     3
 #define F_SETFL     4
 #define F_DUPFD_CLOEXEC 1030
+#define F_ADD_SEALS     1033
+#define F_GET_SEALS     1034
+
+#define F_SEAL_SEAL         0x0001u
+#define F_SEAL_SHRINK       0x0002u
+#define F_SEAL_GROW         0x0004u
+#define F_SEAL_WRITE        0x0008u
+#define F_SEAL_FUTURE_WRITE 0x0010u
 
 #define FD_CLOEXEC  1
 

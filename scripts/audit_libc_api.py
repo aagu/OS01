@@ -483,6 +483,7 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "msync",
         "shm_open",
         "shm_unlink",
+        "memfd_create",
     ],
     "sys/param.h": [],
     "sys/prctl.h": [
@@ -515,6 +516,8 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "getpeername",
         "socketpair",
         "shutdown",
+        "sendmsg",
+        "recvmsg",
     ],
     "sys/ssp.h": [
         "__stack_chk_fail",

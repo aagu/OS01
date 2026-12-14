@@ -35,7 +35,7 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx);
  * are the entries every architecture serves, so the AArch64 port
  * compiles this very table with OS01_SYSCALL_A64_SUBSET=1 and hides
  * every other entry instead of carrying a second, divergent table. */
-static const syscall_entry_t syscall_table[SYS_socketpair + 1] = {
+static const syscall_entry_t syscall_table[SYS_memfd_create + 1] = {
     [SYS_exit] = { sys_native_exit, "exit" },
     [SYS_getpid] = { sys_native_getpid, "getpid" },
     [SYS_getppid] = { sys_native_getppid, "getppid" },
@@ -134,6 +134,7 @@ static const syscall_entry_t syscall_table[SYS_socketpair + 1] = {
     [SYS_openat] = { sys_fs_dispatch, "openat" },
     [SYS_dup3] = { sys_fs_dispatch, "dup3" },
     [SYS_pipe2] = { sys_fs_dispatch, "pipe2" },
+    [SYS_memfd_create] = { sys_fs_dispatch, "memfd_create" },
 #endif /* !OS01_SYSCALL_A64_SUBSET || OS01_HAS_VFS */
 #ifndef OS01_SYSCALL_A64_SUBSET
     [SYS_msync] = { sys_mm_dispatch, "msync" },
@@ -164,6 +165,8 @@ static const syscall_entry_t syscall_table[SYS_socketpair + 1] = {
     [SYS_getsockname] = { sys_socket_dispatch, "getsockname" },
     [SYS_getpeername] = { sys_socket_dispatch, "getpeername" },
     [SYS_shutdown] = { sys_socket_dispatch, "shutdown" },
+    [SYS_sendmsg] = { sys_socket_dispatch, "sendmsg" },
+    [SYS_recvmsg] = { sys_socket_dispatch, "recvmsg" },
 #endif
 /* The IPv4-only interface query stays behind the lwIP gate (sys_net.c). */
 #if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_NET

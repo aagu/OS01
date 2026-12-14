@@ -3,6 +3,8 @@
 
 #include <sys/cdefs.h>
 #include <sys/types.h>
+#include <sys/uio.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,8 +21,13 @@ extern "C" {
 #define SOCK_CLOEXEC   0x80000 /* type flag: matches O_CLOEXEC (no-op in OS01) */
 
 /* Message flags */
-#define MSG_DONTWAIT   0x40
-#define MSG_NOSIGNAL   0x4000
+#define MSG_CTRUNC        0x08
+#define MSG_DONTWAIT      0x40
+#define MSG_NOSIGNAL      0x4000
+#define MSG_CMSG_CLOEXEC  0x40000000
+
+/* Ancillary data control message types */
+#define SCM_RIGHTS        1
 
 /* Address families */
 #define AF_UNSPEC       0
@@ -74,6 +81,51 @@ struct sockaddr_in {
     unsigned char   sin_zero[8];
 };
 
+struct msghdr {
+    void         *msg_name;
+    socklen_t     msg_namelen;
+    struct iovec *msg_iov;
+    size_t        msg_iovlen;
+    void         *msg_control;
+    size_t        msg_controllen;
+    int           msg_flags;
+};
+
+struct cmsghdr {
+    size_t cmsg_len;
+    int    cmsg_level;
+    int    cmsg_type;
+};
+
+#if !defined(__cplusplus)
+_Static_assert(sizeof(struct msghdr) == 56, "struct msghdr ABI mismatch");
+_Static_assert(offsetof(struct msghdr, msg_iov) == 16, "msg_iov offset mismatch");
+_Static_assert(offsetof(struct msghdr, msg_control) == 32, "msg_control offset mismatch");
+_Static_assert(offsetof(struct msghdr, msg_flags) == 48, "msg_flags offset mismatch");
+_Static_assert(sizeof(struct cmsghdr) == 16, "struct cmsghdr ABI mismatch");
+#endif
+
+#define CMSG_ALIGN(len) (((size_t)(len) + sizeof(size_t) - 1u) & ~(sizeof(size_t) - 1u))
+#define CMSG_SPACE(len) (CMSG_ALIGN(sizeof(struct cmsghdr)) + CMSG_ALIGN(len))
+#define CMSG_LEN(len)   (CMSG_ALIGN(sizeof(struct cmsghdr)) + (size_t)(len))
+#define CMSG_DATA(cmsg) ((unsigned char *)((struct cmsghdr *)(cmsg) + 1))
+#define CMSG_FIRSTHDR(mhdr) \
+    ((size_t)(mhdr)->msg_controllen >= sizeof(struct cmsghdr) \
+        ? (struct cmsghdr *)(mhdr)->msg_control : (struct cmsghdr *)0)
+static inline struct cmsghdr *__os01_cmsg_nxthdr(const struct msghdr *mhdr,
+                                                 const struct cmsghdr *cmsg)
+{
+    if (!mhdr || !cmsg || cmsg->cmsg_len < sizeof(struct cmsghdr))
+        return (struct cmsghdr *)0;
+    const unsigned char *base = (const unsigned char *)mhdr->msg_control;
+    const unsigned char *end = base + mhdr->msg_controllen;
+    const unsigned char *next = (const unsigned char *)cmsg + CMSG_ALIGN(cmsg->cmsg_len);
+    if (next < base || next > end || (size_t)(end - next) < sizeof(struct cmsghdr))
+        return (struct cmsghdr *)0;
+    return (struct cmsghdr *)next;
+}
+#define CMSG_NXTHDR(mhdr, cmsg) __os01_cmsg_nxthdr((mhdr), (cmsg))
+
 int  socket(int domain, int type, int protocol);
 int  bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 int  listen(int sockfd, int backlog);
@@ -89,6 +141,8 @@ int  getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
 int  getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
 int  socketpair(int domain, int type, int protocol, int sv[2]);
 int  shutdown(int sockfd, int how);
+ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags);
+ssize_t recvmsg(int sockfd, struct msghdr *msg, int flags);
 
 #ifdef __cplusplus
 }

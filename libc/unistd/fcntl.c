@@ -30,13 +30,15 @@ int fcntl(int fd, int cmd, ...)
     switch (cmd) {
     case F_GETFL:
     case F_GETFD:
+    case F_GET_SEALS:
         r = (int64_t)syscall(SYS_fcntl, (uint64_t)fd, (uint64_t)cmd, 0UL);
         break;
 
     case F_SETFL:
     case F_SETFD:
     case F_DUPFD:
-    case F_DUPFD_CLOEXEC: {
+    case F_DUPFD_CLOEXEC:
+    case F_ADD_SEALS: {
         va_list ap;
         va_start(ap, cmd);
         int arg = va_arg(ap, int);

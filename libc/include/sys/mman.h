@@ -20,6 +20,9 @@
 #define MS_INVALIDATE 2
 #define MS_SYNC       4
 
+#define MFD_CLOEXEC       0x0001u
+#define MFD_ALLOW_SEALING 0x0002u
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -30,6 +33,7 @@ int   mprotect(void *addr, size_t length, int prot);
 int   msync(void *addr, size_t length, int flags);
 int   shm_open(const char *name, int oflag, mode_t mode);
 int   shm_unlink(const char *name);
+int   memfd_create(const char *name, unsigned int flags);
 #ifdef __cplusplus
 }
 #endif

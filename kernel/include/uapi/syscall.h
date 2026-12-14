@@ -114,6 +114,9 @@
 #define SYS_getitimer     87   // getitimer(which, curr_value)
 #define SYS_wait4         88   // wait4(pid, status, options, rusage)
 #define SYS_socketpair    89   // socketpair(domain, type, protocol, sv)
+#define SYS_sendmsg       90   // sendmsg(sockfd, msg, flags)
+#define SYS_recvmsg       91   // recvmsg(sockfd, msg, flags)
+#define SYS_memfd_create  92   // memfd_create(name, flags)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

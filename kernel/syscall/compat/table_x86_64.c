@@ -39,6 +39,8 @@ const compat_syscall_nr_t linux_x86_64_table[LINUX_X86_64_NR_MAX] = {
     [43]  = SYS_accept,
     [44]  = SYS_sendto,
     [45]  = SYS_recvfrom,
+    [46]  = SYS_sendmsg,
+    [47]  = SYS_recvmsg,
     [48]  = SYS_shutdown,
     [49]  = SYS_bind,
     [50]  = SYS_listen,
@@ -79,4 +81,5 @@ const compat_syscall_nr_t linux_x86_64_table[LINUX_X86_64_NR_MAX] = {
     [293] = SYS_pipe2,
     [302] = SYS_getrlimit,     // prlimit64 (adapter)
     [318] = SYS_getrandom,
+    [319] = SYS_memfd_create,
 };

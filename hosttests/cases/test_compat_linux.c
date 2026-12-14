@@ -131,6 +131,8 @@ int main(void)
         { 43,  SYS_accept },
         { 44,  SYS_sendto },
         { 45,  SYS_recvfrom },
+        { 46,  SYS_sendmsg },
+        { 47,  SYS_recvmsg },
         { 48,  SYS_shutdown },
         { 49,  SYS_bind },
         { 50,  SYS_listen },
@@ -162,6 +164,7 @@ int main(void)
         { 231, SYS_exit },
         { 262, SYS_fstatat },
         { 318, SYS_getrandom },
+        { 319, SYS_memfd_create },
         { 158, SYS_arch_prctl },  /* arch_prctl */
     };
 

@@ -148,6 +148,8 @@ static int64_t expected_return(uint64_t nr)
     case SYS_getpeername:   return SOCKET_DISPATCH_MARK;
     case SYS_getifaddr:     return NET_DISPATCH_MARK;
     case SYS_shutdown:      return SOCKET_DISPATCH_MARK;
+    case SYS_sendmsg:       return SOCKET_DISPATCH_MARK;
+    case SYS_recvmsg:       return SOCKET_DISPATCH_MARK;
     default:                return -EBADF;
     }
 }
@@ -165,6 +167,8 @@ struct net_syscall_row {
 static const struct net_syscall_row net_rows[] = {
     { 52, SYS_socket,      "socket" },
     { 89, SYS_socketpair,  "socketpair" },
+    { 90, SYS_sendmsg,     "sendmsg" },
+    { 91, SYS_recvmsg,     "recvmsg" },
     { 53, SYS_bind,        "bind" },
     { 54, SYS_connect,     "connect" },
     { 55, SYS_listen,      "listen" },
@@ -366,6 +370,7 @@ int main(void)
         SYS_socket, SYS_socketpair, SYS_connect, SYS_sendto, SYS_recvfrom, SYS_bind,
         SYS_listen, SYS_accept, SYS_setsockopt, SYS_getsockname,
         SYS_getpeername, SYS_getifaddr, SYS_getsockopt, SYS_shutdown,
+        SYS_sendmsg, SYS_recvmsg, SYS_memfd_create,
         SYS_exit, SYS_getpid, SYS_exec, SYS_fork, SYS_waitpid, SYS_getppid,
         SYS_umask, SYS_kill, SYS_signal, SYS_sigprocmask, SYS_sigreturn,
         SYS_setpgid, SYS_getpgid, SYS_setsid, SYS_getsid,
