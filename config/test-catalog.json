@@ -1312,6 +1312,33 @@
       "source": "qemutests/suites.py"
     },
     {
+      "id": "terminal-wm",
+      "layer": "qemu_e2e",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.terminal.wm_e2e"
+      ],
+      "kind": "suite",
+      "profile": "x86_64-clang",
+      "entrypoint": "test-qemu SUITE=terminal-wm",
+      "capability": "x86-qemu",
+      "variant": "none",
+      "cpus": "1,2",
+      "memory_mib": 512,
+      "timeout_s": 150,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "_test-suite-prepare",
+      "run_target": "_test-suite-run",
+      "flavor": "",
+      "image_var": "$(NORMAL_IMAGE)",
+      "runner_module": "qemutests.terminal_wm_e2e",
+      "source": "qemutests/suites.py"
+    },
+    {
       "id": "test_aarch64_ap_boot_contract",
       "layer": "harness",
       "subsystem": "test-framework",

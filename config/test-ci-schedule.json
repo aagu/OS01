@@ -212,6 +212,11 @@
       "timing": "tolerant"
     },
     {
+      "suite": "terminal-wm",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "usb-boot",
       "tier": "nightly",
       "timing": "strict"

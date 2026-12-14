@@ -345,7 +345,7 @@ endif
 endif
 endif
 TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services
-TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present gui gui-desktop wm dynamic-smp-product
+TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present terminal-wm gui gui-desktop wm dynamic-smp-product
 TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-boot usb-hid
 
 # Shared doom asset gate + build (used by both test-qemu and _test-suite-prepare).

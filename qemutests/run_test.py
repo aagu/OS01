@@ -1260,6 +1260,9 @@ def main():
         elif args.test_name == "wm":
             from qemutests.wm_e2e_test import test_wm
             result = test_wm(tester)
+        elif args.test_name == "terminal-wm":
+            from qemutests.terminal_wm_e2e import test_terminal_wm
+            result = test_terminal_wm(tester)
         elif args.test_name == "arch10-capacity":
             from qemutests.arch10_capacity import test_arch10_capacity
             result = test_arch10_capacity(tester)
