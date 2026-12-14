@@ -360,6 +360,7 @@ int main(int argc, char **argv)
             break;
         }
 
+        bool immediate_present = false;
         for (nfds_t pi = 0; pi < nfds; ++pi) {
             short rev = pfds[pi].revents;
             if (rev == 0) {
@@ -373,6 +374,7 @@ int main(int argc, char **argv)
             } else if (tag == -2) {
                 if ((rev & POLLIN) != 0) {
                     drain_keyboard(kbd_fd, &ps2, &srv.scene);
+                    immediate_present = true;
                 }
             } else if (tag == -3) {
                 if ((rev & POLLIN) != 0) {
@@ -382,10 +384,12 @@ int main(int argc, char **argv)
                 uint32_t ci = (uint32_t)tag;
                 if ((rev & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
                     wm_server_drop_client(&srv, ci);
+                    immediate_present = true;
                     continue;
                 }
                 if ((rev & POLLIN) != 0) {
                     wm_server_handle_client_read(&srv, ci);
+                    immediate_present = true;
                 }
                 if ((rev & POLLOUT) != 0 && srv.clients[ci].in_use) {
                     wm_server_flush_client(&srv, ci);
@@ -400,7 +404,9 @@ int main(int argc, char **argv)
                             rs.prev_cursor_rect.y != srv.scene.ptr_y;
         bool frame_dirty = (srv.scene.damage_count > 0u) || cursor_dirty;
         if (frame_dirty) {
-            if (now_ms < last_present_ms || (now_ms - last_present_ms) >= frame_interval_ms) {
+            if (immediate_present ||
+                now_ms < last_present_ms ||
+                (now_ms - last_present_ms) >= frame_interval_ms) {
                 wm_render_frame(gfx, &srv, &rs);
                 last_present_ms = monotonic_ms();
                 render_pending = false;
