@@ -625,6 +625,224 @@ TEST_FUNC(test_unix_backlog_and_listener_close_drain)
     assert_eq(0, unix_sock_live_count_for_test());
 }
 
+
+/* ── 9. SCM_RIGHTS: single & max-16 fd passing + refcount ─── */
+static file_t *make_dummy_file(void)
+{
+    file_t *f = file_alloc();
+    assert_not_null(f);
+    f->type = FD_VFS;
+    f->flags = O_RDWR;
+    return f;
+}
+
+TEST_FUNC(test_unix_scm_rights_single_and_max_fds)
+{
+    files_t *fs = new_table();
+    int sv[2];
+    make_pair(fs, sv);
+    file_t *r = pair_file(fs, sv[0]);
+    file_t *w = pair_file(fs, sv[1]);
+
+    /* Single fd round-trip */
+    file_t *f1 = make_dummy_file();
+    assert_eq(1, (int)f1->refcount);
+    file_get(f1); /* transfer this ref to sendmsg */
+    assert_eq(2, (int)f1->refcount);
+
+    const uint8_t payload[] = "hi";
+    assert_eq(2, unix_socket_sendmsg(w, payload, 2, &f1, 1, 0));
+    assert_eq(2, (int)f1->refcount);
+
+    char rx[8] = { 0 };
+    struct iovec iov = { .iov_base = rx, .iov_len = sizeof(rx) };
+    file_t *out[UNIX_SCM_MAX_FDS];
+    size_t out_n = 0;
+    int mflags = 0;
+    assert_eq(2, unix_socket_recvmsg(r, &iov, 1, out, UNIX_SCM_MAX_FDS, &out_n, &mflags, 0));
+    assert_eq(0, memcmp(rx, "hi", 2));
+    assert_eq(1, (int)out_n);
+    assert_eq(0, mflags);
+    assert_true(out[0] == f1);
+    file_put(out[0]);
+    assert_eq(1, (int)f1->refcount);
+    file_put(f1);
+
+    /* Max-16 fds round-trip */
+    file_t *batch[UNIX_SCM_MAX_FDS];
+    for (size_t i = 0; i < UNIX_SCM_MAX_FDS; i++) {
+        batch[i] = make_dummy_file();
+        file_get(batch[i]);
+    }
+    assert_eq(1, unix_socket_sendmsg(w, (const uint8_t *)"X", 1, batch, UNIX_SCM_MAX_FDS, 0));
+
+    memset(rx, 0, sizeof(rx));
+    out_n = 0;
+    mflags = 0;
+    assert_eq(1, unix_socket_recvmsg(r, &iov, 1, out, UNIX_SCM_MAX_FDS, &out_n, &mflags, 0));
+    assert_eq('X', rx[0]);
+    assert_eq((int)UNIX_SCM_MAX_FDS, (int)out_n);
+    assert_eq(0, mflags);
+    for (size_t i = 0; i < UNIX_SCM_MAX_FDS; i++) {
+        assert_true(out[i] == batch[i]);
+        file_put(out[i]);
+        assert_eq(1, (int)batch[i]->refcount);
+        file_put(batch[i]);
+    }
+
+    /* Validation errors */
+    assert_eq(-EINVAL, unix_socket_sendmsg(w, payload, 0, &f1, 1, 0));
+    assert_eq(-EOPNOTSUPP, unix_socket_sendmsg(w, payload, 1, NULL, 0, 0x10000));
+    assert_eq(-EOPNOTSUPP, unix_socket_recvmsg(r, &iov, 1, out, 1, &out_n, &mflags, 0x10000));
+
+    fd_close(fs, sv[0]);
+    fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 10. SCM_RIGHTS stream boundary preservation ──────────── */
+TEST_FUNC(test_unix_scm_rights_stream_boundaries)
+{
+    files_t *fs = new_table();
+    int sv[2];
+    make_pair(fs, sv);
+    file_t *r = pair_file(fs, sv[0]);
+    file_t *w = pair_file(fs, sv[1]);
+
+    file_t *f1 = make_dummy_file();
+    file_t *f2 = make_dummy_file();
+    file_get(f1);
+    file_get(f2);
+
+    /* Plain "AB", then rights f1 + "CD", then rights f2 + "EF" */
+    assert_eq(2, fd_write(w, "AB", 2));
+    assert_eq(2, unix_socket_sendmsg(w, (const uint8_t *)"CD", 2, &f1, 1, 0));
+    assert_eq(2, unix_socket_sendmsg(w, (const uint8_t *)"EF", 2, &f2, 1, 0));
+
+    char rx[16];
+    struct iovec iov = { .iov_base = rx, .iov_len = sizeof(rx) };
+    file_t *out[4];
+    size_t out_n = 0;
+    int mflags = 0;
+
+    /* First recvmsg must stop before f1 boundary -> "AB", 0 fds */
+    memset(rx, 0, sizeof(rx));
+    assert_eq(2, unix_socket_recvmsg(r, &iov, 1, out, 4, &out_n, &mflags, 0));
+    assert_eq(0, memcmp(rx, "AB", 2));
+    assert_eq(0, (int)out_n);
+
+    /* Second recvmsg must deliver f1 and stop before f2 -> "CD", 1 fd */
+    memset(rx, 0, sizeof(rx));
+    assert_eq(2, unix_socket_recvmsg(r, &iov, 1, out, 4, &out_n, &mflags, 0));
+    assert_eq(0, memcmp(rx, "CD", 2));
+    assert_eq(1, (int)out_n);
+    assert_true(out[0] == f1);
+    file_put(out[0]);
+
+    /* Third recvmsg delivers f2 -> "EF", 1 fd */
+    memset(rx, 0, sizeof(rx));
+    assert_eq(2, unix_socket_recvmsg(r, &iov, 1, out, 4, &out_n, &mflags, 0));
+    assert_eq(0, memcmp(rx, "EF", 2));
+    assert_eq(1, (int)out_n);
+    assert_true(out[0] == f2);
+    file_put(out[0]);
+
+    assert_eq(1, (int)f1->refcount);
+    assert_eq(1, (int)f2->refcount);
+    file_put(f1);
+    file_put(f2);
+    fd_close(fs, sv[0]);
+    fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 11. SCM_RIGHTS queue backpressure & POLLOUT ──────────── */
+TEST_FUNC(test_unix_scm_rights_queue_backpressure_and_poll)
+{
+    files_t *fs = new_table();
+    int sv[2];
+    make_pair(fs, sv);
+    file_t *r = pair_file(fs, sv[0]);
+    file_t *w = pair_file(fs, sv[1]);
+
+    file_t *keeper = make_dummy_file();
+    for (uint32_t i = 0; i < UNIX_SCM_MAX_QUEUE; i++) {
+        file_get(keeper);
+        assert_eq(1, unix_socket_sendmsg(w, (const uint8_t *)"a", 1, &keeper, 1, MSG_DONTWAIT));
+    }
+
+    /* Queue is full: poll must NOT report POLLOUT, nonblocking sendmsg -> -EAGAIN */
+    uint32_t mask = w->f_ops->poll(w, POLLOUT, NULL);
+    assert_eq(0u, mask & POLLOUT);
+    assert_eq(-EAGAIN, unix_socket_sendmsg(w, (const uint8_t *)"b", 1, &keeper, 1, MSG_DONTWAIT));
+
+    /* Drain one entry via plain read() -> discards rights & restores POLLOUT */
+    char ch = 0;
+    assert_eq(1, fd_read(r, &ch, 1));
+    assert_eq('a', ch);
+
+    mask = w->f_ops->poll(w, POLLOUT, NULL);
+    assert_true((mask & POLLOUT) != 0);
+
+    /* Close both endpoints while 15 rights entries remain queued -> must release all refs */
+    fd_close(fs, sv[0]);
+    fd_close(fs, sv[1]);
+    assert_eq(1, (int)keeper->refcount);
+    file_put(keeper);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
+/* ── 12. SCM_RIGHTS MSG_CTRUNC & EFAULT non-consumption ───── */
+TEST_FUNC(test_unix_scm_rights_ctrunc_and_efault)
+{
+    files_t *fs = new_table();
+    int sv[2];
+    make_pair(fs, sv);
+    file_t *r = pair_file(fs, sv[0]);
+    file_t *w = pair_file(fs, sv[1]);
+
+    file_t *f1 = make_dummy_file();
+    file_t *f2 = make_dummy_file();
+    file_t *f3 = make_dummy_file();
+    file_t *send_arr[3] = { f1, f2, f3 };
+    for (int i = 0; i < 3; i++)
+        file_get(send_arr[i]);
+
+    assert_eq(4, unix_socket_sendmsg(w, (const uint8_t *)"test", 4, send_arr, 3, 0));
+
+    /* EFAULT during recvmsg must NOT consume bytes or rights */
+    char rx[8] = { 0 };
+    struct iovec iov = { .iov_base = rx, .iov_len = sizeof(rx) };
+    file_t *out[3] = { NULL, NULL, NULL };
+    size_t out_n = 0;
+    int mflags = 0;
+    g_fault_copy_to_once = true;
+    assert_eq(-EFAULT, unix_socket_recvmsg(r, &iov, 1, out, 3, &out_n, &mflags, 0));
+    assert_eq(0, (int)out_n);
+    assert_eq(2, (int)f1->refcount);
+    assert_eq(2, (int)f2->refcount);
+    assert_eq(2, (int)f3->refcount);
+
+    /* Retry with max_rights=1 -> MSG_CTRUNC, delivers f1, releases f2 & f3 */
+    assert_eq(4, unix_socket_recvmsg(r, &iov, 1, out, 1, &out_n, &mflags, 0));
+    assert_eq(0, memcmp(rx, "test", 4));
+    assert_eq(1, (int)out_n);
+    assert_true((mflags & MSG_CTRUNC) != 0);
+    assert_true(out[0] == f1);
+    file_put(out[0]);
+
+    assert_eq(1, (int)f1->refcount);
+    assert_eq(1, (int)f2->refcount);
+    assert_eq(1, (int)f3->refcount);
+    file_put(f1);
+    file_put(f2);
+    file_put(f3);
+
+    fd_close(fs, sv[0]);
+    fd_close(fs, sv[1]);
+    assert_eq(0, unix_sock_live_count_for_test());
+}
+
 /* ── Registration ─────────────────────────────────────────── */
 
 TEST_LIST_BEGIN
@@ -638,6 +856,10 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_unix_msg_flags_and_sigpipe),
     TEST_ENTRY(test_unix_bind_vfs_validation_and_invalid_paths),
     TEST_ENTRY(test_unix_backlog_and_listener_close_drain),
+    TEST_ENTRY(test_unix_scm_rights_single_and_max_fds),
+    TEST_ENTRY(test_unix_scm_rights_stream_boundaries),
+    TEST_ENTRY(test_unix_scm_rights_queue_backpressure_and_poll),
+    TEST_ENTRY(test_unix_scm_rights_ctrunc_and_efault),
 TEST_LIST_END
 
 int main(void)

@@ -40,12 +40,24 @@ typedef enum {
     UNIX_STATE_CLOSED,
 } unix_state_t;
 
+typedef struct unix_rights_entry {
+    uint64_t  byte_seq;
+    uint32_t  count;
+    file_t   *files[UNIX_SCM_MAX_FDS];
+} unix_rights_entry_t;
+
 typedef struct unix_dir {
     uint8_t      *buf;
     uint32_t      size;
     uint32_t      head;       // producer writes here
     uint32_t      tail;       // consumer reads here
     uint32_t      count;      // bytes buffered
+    uint64_t      write_seq;  // total bytes ever written to this direction
+    uint64_t      read_seq;   // total bytes ever consumed from this direction
+    unix_rights_entry_t rights_q[UNIX_SCM_MAX_QUEUE];
+    uint32_t      rights_head;
+    uint32_t      rights_tail;
+    uint32_t      rights_count;
     spinlock_T    lock;
     wait_queue_t  read_wait;  // direct blocking readers
     wait_queue_t  write_wait; // direct blocking writers
@@ -188,6 +200,11 @@ static int unix_dir_init(unix_dir_t *d)
     d->head = 0;
     d->tail = 0;
     d->count = 0;
+    d->write_seq = 0;
+    d->read_seq = 0;
+    d->rights_head = 0;
+    d->rights_tail = 0;
+    d->rights_count = 0;
     spin_init(&d->lock);
     wait_queue_init(&d->read_wait);
     wait_queue_init(&d->write_wait);
@@ -203,9 +220,23 @@ static void unix_pair_free(unix_pair_t *p)
 {
     if (!p)
         return;
-    for (int i = 0; i < 2; i++)
-        if (p->dir[i].buf)
-            kfree(p->dir[i].buf);
+    for (int i = 0; i < 2; i++) {
+        unix_dir_t *d = &p->dir[i];
+        while (d->rights_count > 0) {
+            unix_rights_entry_t *e = &d->rights_q[d->rights_head];
+            for (uint32_t j = 0; j < e->count; j++) {
+                if (e->files[j]) {
+                    file_put(e->files[j]);
+                    e->files[j] = NULL;
+                }
+            }
+            e->count = 0;
+            d->rights_head = (d->rights_head + 1) % UNIX_SCM_MAX_QUEUE;
+            d->rights_count--;
+        }
+        if (d->buf)
+            kfree(d->buf);
+    }
     kfree(p);
 }
 
@@ -502,20 +533,53 @@ int64_t unix_read_flags(file_t *f, void *buf, uint64_t size, int flags)
                 n = contiguous;
             if ((uint64_t)n > size)
                 n = (uint32_t)size;
+            if (d->rights_count > 0) {
+                uint64_t head_seq = d->rights_q[d->rights_head].byte_seq;
+                if (head_seq > d->read_seq) {
+                    uint64_t limit = head_seq - d->read_seq;
+                    if ((uint64_t)n > limit)
+                        n = (uint32_t)limit;
+                } else if (d->rights_count >= 2) {
+                    uint32_t next_idx = (d->rights_head + 1) % UNIX_SCM_MAX_QUEUE;
+                    uint64_t limit = d->rights_q[next_idx].byte_seq - d->read_seq;
+                    if ((uint64_t)n > limit)
+                        n = (uint32_t)limit;
+                }
+            }
             const uint8_t *src = d->buf + d->tail;
             spin_unlock_irqrestore(&d->lock, fl);
 
             ssize_t rc = copy_to_user_ft(buf, src, n);
+
+            file_t *discard[UNIX_SCM_MAX_FDS];
+            uint32_t discard_n = 0;
 
             fl = spin_lock_irqsave(&d->lock);
             d->reading = 0;
             if (rc >= 0) {
                 d->tail = (d->tail + n) % d->size;
                 d->count -= n;
+                d->read_seq += n;
+                if (d->rights_count > 0 &&
+                    d->rights_q[d->rights_head].byte_seq < d->read_seq) {
+                    unix_rights_entry_t *e = &d->rights_q[d->rights_head];
+                    for (uint32_t j = 0; j < e->count && discard_n < UNIX_SCM_MAX_FDS; j++) {
+                        discard[discard_n++] = e->files[j];
+                        e->files[j] = NULL;
+                    }
+                    e->count = 0;
+                    d->rights_head = (d->rights_head + 1) % UNIX_SCM_MAX_QUEUE;
+                    d->rights_count--;
+                }
                 unix_wake_writers_locked(d);
             }
             unix_wake_readers_locked(d);
             spin_unlock_irqrestore(&d->lock, fl);
+
+            for (uint32_t j = 0; j < discard_n; j++) {
+                if (discard[j])
+                    file_put(discard[j]);
+            }
             return rc < 0 ? rc : (int64_t)n;
         }
         if (d->count == 0 && !d->send_open) {
@@ -627,6 +691,7 @@ int64_t unix_write_flags(file_t *f, const void *buf, uint64_t size, int flags)
                 memcpy(d->buf, bounce + first, n - first);
             d->head = (d->head + n) % d->size;
             d->count += n;
+            d->write_seq += n;
             unix_wake_readers_locked(d);
             spin_unlock_irqrestore(&d->lock, fl);
             committed += n;
@@ -676,6 +741,306 @@ static int64_t unix_write(file_t *f, const void *buf, uint64_t size)
     return unix_write_flags(f, buf, size, 0);
 }
 
+// ── sendmsg / recvmsg (SCM_RIGHTS) ──────────────────────────
+
+int64_t unix_socket_sendmsg(file_t *f, const uint8_t *kbuf, size_t len,
+                            file_t **rights, size_t nrights, int flags)
+{
+    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL))
+        return -EOPNOTSUPP;
+    if (nrights > UNIX_SCM_MAX_FDS)
+        return -EINVAL;
+    if (nrights > 0 && (!rights || len == 0))
+        return -EINVAL;
+    if (len > 0 && !kbuf)
+        return -EFAULT;
+
+    struct unix_sock *u = f ? f->unix_sock : NULL;
+    if (!u)
+        return -EBADF;
+
+    unix_pair_t *p = NULL;
+    int side = 0;
+    if (unix_snapshot_conn(u, &p, &side) != UNIX_STATE_CONNECTED || !p)
+        return -ENOTCONN;
+
+    if (len == 0)
+        return 0;
+
+    unix_dir_t *d = &p->dir[side];
+    bool nonblock = ((f->flags & O_NONBLOCK) != 0) || ((flags & MSG_DONTWAIT) != 0);
+    bool rights_attached = (nrights == 0);
+    size_t committed = 0;
+    int64_t ret = 0;
+    bool hit_epipe = false;
+
+    for (;;) {
+        if (committed == len) {
+            ret = (int64_t)committed;
+            break;
+        }
+
+        uint64_t fl = spin_lock_irqsave(&d->lock);
+        if (!d->send_open || !d->recv_open) {
+            spin_unlock_irqrestore(&d->lock, fl);
+            if (committed > 0) {
+                ret = (int64_t)committed;
+            } else {
+                ret = -EPIPE;
+                hit_epipe = true;
+            }
+            break;
+        }
+
+        uint32_t space = d->size - d->count;
+        bool can_attach = rights_attached || (d->rights_count < UNIX_SCM_MAX_QUEUE);
+        if (space > 0 && can_attach) {
+            if (!rights_attached) {
+                unix_rights_entry_t *e = &d->rights_q[d->rights_tail];
+                e->byte_seq = d->write_seq;
+                e->count = (uint32_t)nrights;
+                for (size_t j = 0; j < nrights; j++)
+                    e->files[j] = rights[j];
+                d->rights_tail = (d->rights_tail + 1) % UNIX_SCM_MAX_QUEUE;
+                d->rights_count++;
+                rights_attached = true;
+            }
+
+            size_t rem = len - committed;
+            uint32_t n = rem < (size_t)space ? (uint32_t)rem : space;
+            uint32_t first = d->size - d->head;
+            if (first > n)
+                first = n;
+            memcpy(d->buf + d->head, kbuf + committed, first);
+            if (n > first)
+                memcpy(d->buf, kbuf + committed + first, n - first);
+            d->head = (d->head + n) % d->size;
+            d->count += n;
+            d->write_seq += n;
+            unix_wake_readers_locked(d);
+            spin_unlock_irqrestore(&d->lock, fl);
+            committed += n;
+            continue;
+        }
+
+        if (nonblock) {
+            spin_unlock_irqrestore(&d->lock, fl);
+            ret = committed > 0 ? (int64_t)committed : -EAGAIN;
+            break;
+        }
+
+        wait_queue_t *wq = &d->write_wait;
+        uint64_t wf = spin_lock_irqsave(&wq->lock);
+        list_add_to_before(&wq->head, &current->io_wait_node);
+        __atomic_store_n(&current->state, TASK_INTERRUPTIBLE, __ATOMIC_SEQ_CST);
+        spin_unlock_irqrestore(&wq->lock, wf);
+        spin_unlock_irqrestore(&d->lock, fl);
+
+        if (!signal_pending_fatal()) {
+            schedule();
+            arch_local_irq_enable();
+        }
+
+        wf = spin_lock_irqsave(&wq->lock);
+        if (!list_is_empty(&current->io_wait_node))
+            list_del_init(&current->io_wait_node);
+        spin_unlock_irqrestore(&wq->lock, wf);
+        current->state = TASK_RUNNING;
+
+        if (signal_pending_fatal()) {
+            ret = committed > 0 ? (int64_t)committed : -EINTR;
+            break;
+        }
+    }
+
+    if (hit_epipe && !(flags & MSG_NOSIGNAL) && current)
+        task_send_signal((int)current->pid, SIGPIPE);
+
+    return ret;
+}
+
+static ssize_t unix_copy_ring_to_iov(const uint8_t *ring, uint32_t ring_size,
+                                     uint32_t tail, uint32_t n,
+                                     const struct iovec *iov, size_t iovcnt)
+{
+    uint32_t copied = 0;
+    for (size_t i = 0; i < iovcnt && copied < n; i++) {
+        size_t iov_rem = iov[i].iov_len;
+        uint8_t *dst = (uint8_t *)iov[i].iov_base;
+        while (iov_rem > 0 && copied < n) {
+            uint32_t pos = (tail + copied) % ring_size;
+            uint32_t contig = ring_size - pos;
+            uint32_t need = n - copied;
+            uint32_t step = need < contig ? need : contig;
+            if ((size_t)step > iov_rem)
+                step = (uint32_t)iov_rem;
+            ssize_t rc = copy_to_user_ft(dst, ring + pos, step);
+            if (rc < 0)
+                return rc;
+            dst += step;
+            iov_rem -= step;
+            copied += step;
+        }
+    }
+    return (ssize_t)copied;
+}
+
+int64_t unix_socket_recvmsg(file_t *f, const struct iovec *iov, size_t iovcnt,
+                            file_t **out_rights, size_t max_rights,
+                            size_t *out_nrights, int *out_msg_flags,
+                            int flags)
+{
+    if (out_nrights)
+        *out_nrights = 0;
+    if (out_msg_flags)
+        *out_msg_flags = 0;
+
+    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL | MSG_CMSG_CLOEXEC))
+        return -EOPNOTSUPP;
+    if (iovcnt > UNIX_MSG_MAX_IOV)
+        return -EMSGSIZE;
+
+    struct unix_sock *u = f ? f->unix_sock : NULL;
+    if (!u)
+        return -EBADF;
+
+    unix_pair_t *p = NULL;
+    int side = 0;
+    if (unix_snapshot_conn(u, &p, &side) != UNIX_STATE_CONNECTED || !p)
+        return -ENOTCONN;
+
+    uint64_t total_len = 0;
+    for (size_t i = 0; i < iovcnt; i++) {
+        if (iov[i].iov_len > 0 && !iov[i].iov_base)
+            return -EFAULT;
+        if (iov[i].iov_len > (uint64_t)0x7FFFFFFFu - total_len)
+            return -EINVAL;
+        total_len += iov[i].iov_len;
+    }
+    if (total_len == 0)
+        return 0;
+
+    unix_dir_t *d = &p->dir[side ^ 1];
+    bool nonblock = ((f->flags & O_NONBLOCK) != 0) || ((flags & MSG_DONTWAIT) != 0);
+
+    for (;;) {
+        uint64_t fl = spin_lock_irqsave(&d->lock);
+
+        if (!d->recv_open) {
+            spin_unlock_irqrestore(&d->lock, fl);
+            return 0;
+        }
+        if (d->count > 0 && !d->reading) {
+            d->reading = 1;
+            uint32_t n = d->count;
+            if ((uint64_t)n > total_len)
+                n = (uint32_t)total_len;
+
+            bool take_rights = false;
+            if (d->rights_count > 0) {
+                uint64_t head_seq = d->rights_q[d->rights_head].byte_seq;
+                if (head_seq > d->read_seq) {
+                    uint64_t limit = head_seq - d->read_seq;
+                    if ((uint64_t)n > limit)
+                        n = (uint32_t)limit;
+                } else {
+                    take_rights = true;
+                    if (d->rights_count >= 2) {
+                        uint32_t next_idx = (d->rights_head + 1) % UNIX_SCM_MAX_QUEUE;
+                        uint64_t limit = d->rights_q[next_idx].byte_seq - d->read_seq;
+                        if ((uint64_t)n > limit)
+                            n = (uint32_t)limit;
+                    }
+                }
+            }
+
+            uint32_t snap_tail = d->tail;
+            uint32_t snap_size = d->size;
+            const uint8_t *ring = d->buf;
+            spin_unlock_irqrestore(&d->lock, fl);
+
+            ssize_t rc = unix_copy_ring_to_iov(ring, snap_size, snap_tail, n,
+                                               iov, iovcnt);
+
+            file_t *to_put[UNIX_SCM_MAX_FDS];
+            size_t to_put_n = 0;
+            size_t delivered = 0;
+            int mflags = 0;
+
+            fl = spin_lock_irqsave(&d->lock);
+            d->reading = 0;
+            if (rc >= 0) {
+                d->tail = (d->tail + n) % d->size;
+                d->count -= n;
+                d->read_seq += n;
+                if (take_rights && d->rights_count > 0 &&
+                    d->rights_q[d->rights_head].byte_seq < d->read_seq) {
+                    unix_rights_entry_t *e = &d->rights_q[d->rights_head];
+                    size_t cap = out_rights ? max_rights : 0;
+                    delivered = e->count <= cap ? (size_t)e->count : cap;
+                    if (delivered < (size_t)e->count)
+                        mflags |= MSG_CTRUNC;
+                    for (size_t j = 0; j < delivered; j++) {
+                        out_rights[j] = e->files[j];
+                        e->files[j] = NULL;
+                    }
+                    for (size_t j = delivered; j < e->count; j++) {
+                        to_put[to_put_n++] = e->files[j];
+                        e->files[j] = NULL;
+                    }
+                    e->count = 0;
+                    d->rights_head = (d->rights_head + 1) % UNIX_SCM_MAX_QUEUE;
+                    d->rights_count--;
+                }
+                unix_wake_writers_locked(d);
+            }
+            unix_wake_readers_locked(d);
+            spin_unlock_irqrestore(&d->lock, fl);
+
+            for (size_t j = 0; j < to_put_n; j++) {
+                if (to_put[j])
+                    file_put(to_put[j]);
+            }
+            if (rc < 0)
+                return rc;
+            if (out_nrights)
+                *out_nrights = delivered;
+            if (out_msg_flags)
+                *out_msg_flags = mflags;
+            return (int64_t)n;
+        }
+        if (d->count == 0 && !d->send_open) {
+            spin_unlock_irqrestore(&d->lock, fl);
+            return 0;
+        }
+        if (nonblock) {
+            spin_unlock_irqrestore(&d->lock, fl);
+            return -EAGAIN;
+        }
+
+        wait_queue_t *wq = &d->read_wait;
+        uint64_t wf = spin_lock_irqsave(&wq->lock);
+        list_add_to_before(&wq->head, &current->io_wait_node);
+        __atomic_store_n(&current->state, TASK_INTERRUPTIBLE, __ATOMIC_SEQ_CST);
+        spin_unlock_irqrestore(&wq->lock, wf);
+        spin_unlock_irqrestore(&d->lock, fl);
+
+        if (!signal_pending_fatal()) {
+            schedule();
+            arch_local_irq_enable();
+        }
+
+        wf = spin_lock_irqsave(&wq->lock);
+        if (!list_is_empty(&current->io_wait_node))
+            list_del_init(&current->io_wait_node);
+        spin_unlock_irqrestore(&wq->lock, wf);
+        current->state = TASK_RUNNING;
+
+        if (signal_pending_fatal())
+            return -EINTR;
+    }
+}
+
 // ── poll ────────────────────────────────────────────────────
 
 static uint32_t unix_poll(file_t *f, uint32_t requested, poll_table_t *pt)
@@ -718,7 +1083,8 @@ static uint32_t unix_poll(file_t *f, uint32_t requested, poll_table_t *pt)
     spin_unlock_irqrestore(&rd->lock, fl);
 
     fl = spin_lock_irqsave(&wd->lock);
-    if (!wd->send_open || !wd->recv_open || wd->count < wd->size) {
+    if (!wd->send_open || !wd->recv_open ||
+        (wd->count < wd->size && wd->rights_count < UNIX_SCM_MAX_QUEUE)) {
         mask |= POLLOUT | POLLWRNORM;
         if (!wd->recv_open)
             mask |= POLLERR;
