@@ -355,6 +355,14 @@ __attribute__((weak)) int vfs_read(struct vfs_node *n, uint64_t o, uint64_t s, v
 
 struct shared_backing;
 struct vfs_node;
+__attribute__((weak)) void shared_backing_get(struct shared_backing *backing)
+{
+    (void)backing;
+}
+__attribute__((weak)) void shared_backing_put(struct shared_backing *backing)
+{
+    (void)backing;
+}
 __attribute__((weak)) void shared_backing_write_get(struct shared_backing *backing)
 {
     (void)backing;
