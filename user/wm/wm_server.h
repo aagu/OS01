@@ -17,6 +17,7 @@ extern "C" {
 #define WM_CLIENT_TX_CAP       16384u
 #define WM_PENDING_RELEASE_CAP 16u
 #define WM_WIN_DAMAGE_CAP      64u
+#define WM_SERVER_MAX_RX_FDS   16u
 
 typedef struct wm_shm_slot {
     bool     mapped;
@@ -41,16 +42,23 @@ typedef struct wm_win_shm_state {
     size_t                  pending_damage_count;
 } wm_win_shm_state_t;
 
+typedef struct wm_rx_fd {
+    int    fd;
+    size_t rx_offset;
+} wm_rx_fd_t;
+
 typedef struct wm_client_conn {
-    bool     in_use;
-    bool     greeted;
-    bool     drop_requested;
-    int      fd;
-    uint32_t peer_pid;
-    uint8_t  rx_buf[WM_CLIENT_RX_CAP];
-    size_t   rx_len;
-    uint8_t  tx_buf[WM_CLIENT_TX_CAP];
-    size_t   tx_len;
+    bool       in_use;
+    bool       greeted;
+    bool       drop_requested;
+    int        fd;
+    uint32_t   peer_pid;
+    uint8_t    rx_buf[WM_CLIENT_RX_CAP];
+    size_t     rx_len;
+    wm_rx_fd_t rx_fds[WM_SERVER_MAX_RX_FDS];
+    size_t     rx_fd_count;
+    uint8_t    tx_buf[WM_CLIENT_TX_CAP];
+    size_t     tx_len;
 } wm_client_conn_t;
 
 typedef struct wm_server {

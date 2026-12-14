@@ -488,12 +488,123 @@ static void test_wm_server_af_unix_and_shm(void)
     unlink(sock_path);
 }
 
+
+static int send_raw_frame_opt_fd(int fd, uint16_t type, uint32_t obj_id,
+                                 const void *payload, uint32_t len, int attach_fd)
+{
+    uint8_t buf[256];
+    size_t out_len = 0;
+    if (wm_proto_encode_frame(buf, sizeof(buf), type, obj_id, payload, len, &out_len) != 0)
+        return -1;
+    struct iovec iov = { .iov_base = buf, .iov_len = out_len };
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } cbuf;
+    memset(&cbuf, 0, sizeof(cbuf));
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    if (attach_fd >= 0) {
+        msg.msg_control = cbuf.buf;
+        msg.msg_controllen = sizeof(cbuf.buf);
+        struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+        cm->cmsg_level = SOL_SOCKET;
+        cm->cmsg_type = SCM_RIGHTS;
+        cm->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cm), &attach_fd, sizeof(int));
+    }
+    ssize_t n = sendmsg(fd, &msg, MSG_NOSIGNAL);
+    return (n == (ssize_t)out_len) ? 0 : -1;
+}
+
+static void test_wm_server_shm_fd_security_and_caps(void)
+{
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/test_wm_shmfd_%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t srv;
+    wm_server_init(&srv, 800, 600);
+    assert_eq(wm_server_listen(&srv, sock_path), 0);
+
+    srv_thread_t st = { .srv = &srv, .stop = false };
+    pthread_t th;
+    assert_eq(pthread_create(&th, NULL, srv_loop, &st), 0);
+
+    /* 1. Verify WM_CAP_SHM_FD is advertised in WELCOME */
+    cli_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_callbacks_t cbs = { .on_error = cli_on_error };
+    wm_client_t *c = wm_connect(sock_path, &cbs, &rec);
+    assert_not_null(c);
+    wm_screen_info_t info;
+    assert_eq(wm_client_get_screen_info(c, &info), 0);
+    assert_true((info.capabilities & WM_CAP_SHM_FD) != 0u);
+
+    wm_surface_t *s = wm_surface_create(c, 64, 64, WM_SURFACE_FLAG_DECORATED, "Sec");
+    assert_not_null(s);
+    assert_eq(wm_client_roundtrip(c, 200), 0);
+    assert_eq(rec.error_count, 0);
+
+    /* 2. Unsealed memfd (missing F_SEAL_SHRINK) -> WM_ERR_SHM_FAILED */
+    int unsealed = memfd_create("unsealed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(unsealed >= 0);
+    assert_eq(ftruncate(unsealed, 64 * 64 * 4), 0);
+    wm_req_attach_shm_t req;
+    memset(&req, 0, sizeof(req));
+    req.buffer_id = 0;
+    req.buffer_gen = 99;
+    req.width = 64;
+    req.height = 64;
+    req.stride = 64 * 4;
+    req.format = WM_FORMAT_XRGB8888;
+    req.byte_size = 64 * 64 * 4;
+    assert_eq(send_raw_frame_opt_fd(wm_client_get_fd(c), WM_REQ_ATTACH_SHM_FD,
+                                    wm_surface_get_id(s), &req, sizeof(req), unsealed), 0);
+    close(unsealed);
+    assert_eq(wm_client_roundtrip(c, 200), 0);
+    assert_true(rec.error_count >= 1);
+
+    /* 3. ATTACH_SHM_FD without attached fd -> protocol error + drop */
+    assert_eq(send_raw_frame_opt_fd(wm_client_get_fd(c), WM_REQ_ATTACH_SHM_FD,
+                                    wm_surface_get_id(s), &req, sizeof(req), -1), 0);
+    for (int i = 0; i < 30 && wm_server_client_count(&srv) > 0u; ++i) {
+        usleep(10000);
+    }
+    assert_eq(wm_server_client_count(&srv), 0u);
+    wm_surface_destroy(s);
+    wm_disconnect(c);
+
+    /* 4. Stray fd attached to WM_REQ_PING -> protocol error + drop */
+    wm_client_t *c2 = wm_connect(sock_path, &cbs, &rec);
+    assert_not_null(c2);
+    int stray = memfd_create("stray", MFD_CLOEXEC);
+    assert_true(stray >= 0);
+    wm_req_ping_t ping = { .serial = 77, .reserved = 0 };
+    assert_eq(send_raw_frame_opt_fd(wm_client_get_fd(c2), WM_REQ_PING, 0,
+                                    &ping, sizeof(ping), stray), 0);
+    close(stray);
+    for (int i = 0; i < 30 && wm_server_client_count(&srv) > 0u; ++i) {
+        usleep(10000);
+    }
+    assert_eq(wm_server_client_count(&srv), 0u);
+    wm_disconnect(c2);
+
+    st.stop = true;
+    pthread_join(th, NULL);
+    wm_server_shutdown(&srv);
+    unlink(sock_path);
+}
+
 int main(void)
 {
     test_wm_rect_subtract_and_occlude();
     test_wm_scene_layout_ssd_and_interactions();
     test_wm_scene_focus_pointer_and_grab();
     test_wm_server_af_unix_and_shm();
+    test_wm_server_shm_fd_security_and_caps();
     TEST_RESULTS();
     return (__test_stats.failed == 0) ? 0 : 1;
 }

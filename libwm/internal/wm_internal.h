@@ -65,6 +65,12 @@ int wm_client_send_msg(wm_client_t *client,
                        uint32_t object_id,
                        const void *payload,
                        uint32_t payload_len);
+int wm_client_send_msg_fd(wm_client_t *client,
+                          uint16_t type,
+                          uint32_t object_id,
+                          const void *payload,
+                          uint32_t payload_len,
+                          int fd);
 void wm_client_mark_disconnected(wm_client_t *client, int err);
 int wm_client_register_surface(wm_client_t *client, wm_surface_t *surface);
 void wm_client_unregister_surface(wm_client_t *client, wm_surface_t *surface);

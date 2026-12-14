@@ -188,6 +188,121 @@ int wm_client_send_msg(wm_client_t *client,
     return 0;
 }
 
+int wm_client_send_msg_fd(wm_client_t *client,
+                          uint16_t type,
+                          uint32_t object_id,
+                          const void *payload,
+                          uint32_t payload_len,
+                          int fd) {
+    uint8_t frame[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
+    size_t encoded_len = 0;
+
+    if (!client || fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = EPIPE;
+        return -1;
+    }
+    if (payload_len > WM_MAX_PAYLOAD_BYTES) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+
+    /* Drain any queued plain bytes first so the fd attaches to byte 0 of this frame. */
+    while (client->tx_off < client->tx_len) {
+        if (wm_client_flush(client) < 0) {
+            return -1;
+        }
+        if (client->tx_off < client->tx_len) {
+            int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+            if (rev < 0) {
+                return -1;
+            }
+            if (rev & (POLLERR | POLLHUP)) {
+                wm_client_mark_disconnected(client, EPIPE);
+                errno = EPIPE;
+                return -1;
+            }
+        }
+    }
+
+    if (wm_proto_encode_frame(frame, sizeof(frame),
+                              type, object_id, payload, payload_len,
+                              &encoded_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    struct iovec iov;
+    iov.iov_base = frame;
+    iov.iov_len = encoded_len;
+
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } cbuf;
+    memset(&cbuf, 0, sizeof(cbuf));
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.buf;
+    msg.msg_controllen = sizeof(cbuf.buf);
+
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cm), &fd, sizeof(int));
+
+    ssize_t n;
+    for (;;) {
+        n = sendmsg(client->fd, &msg, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n > 0) {
+            break;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0 && wm_is_wouldblock(errno)) {
+            int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+            if (rev < 0) {
+                return -1;
+            }
+            if (rev & (POLLERR | POLLHUP)) {
+                wm_client_mark_disconnected(client, EPIPE);
+                errno = EPIPE;
+                return -1;
+            }
+            continue;
+        }
+        int saved = (n < 0) ? errno : EPIPE;
+        wm_client_mark_disconnected(client, saved);
+        errno = saved;
+        return -1;
+    }
+
+    if ((size_t)n < encoded_len) {
+        size_t rem = encoded_len - (size_t)n;
+        if (rem > WM_TX_BUF_CAP) {
+            wm_client_mark_disconnected(client, EMSGSIZE);
+            errno = EMSGSIZE;
+            return -1;
+        }
+        memcpy(client->tx_buf, frame + (size_t)n, rem);
+        client->tx_off = 0;
+        client->tx_len = rem;
+        if (wm_client_flush(client) < 0) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
 static int wm_client_handle_frame(wm_client_t *client,
                                   const wm_msg_hdr_t *hdr,
                                   const uint8_t *payload) {
@@ -477,7 +592,7 @@ static int wm_client_handshake(wm_client_t *client) {
     wm_req_hello_t hello;
     memset(&hello, 0, sizeof(hello));
     hello.client_version = WM_PROTO_VERSION;
-    hello.capabilities = 0u;
+    hello.capabilities = WM_CAP_SHM_FD;
 
     if (wm_client_send_msg(client, WM_REQ_HELLO, 0u, &hello, sizeof(hello)) < 0) {
         return -1;

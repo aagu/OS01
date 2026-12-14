@@ -33,6 +33,9 @@ extern "C" {
 #define WM_SURFACE_FLAG_RESIZABLE (1u << 0)
 #define WM_SURFACE_FLAG_DECORATED (1u << 1)
 
+/* Capability bitmask (HELLO / WELCOME) */
+#define WM_CAP_SHM_FD        (1u << 0)
+
 /* Input grab bitmask */
 #define WM_GRAB_POINTER      (1u << 0)
 #define WM_GRAB_KEYBOARD     (1u << 1)
@@ -50,6 +53,7 @@ typedef enum wm_msg_type {
     WM_REQ_ACK_CONFIGURE   = 0x0008u,
     WM_REQ_REQUEST_GRAB    = 0x0009u,
     WM_REQ_PING            = 0x000Au,
+    WM_REQ_ATTACH_SHM_FD   = 0x000Bu,
 
     /* Server -> Client events (0x0100..0x01FF) */
     WM_EVT_WELCOME         = 0x0100u,

@@ -67,76 +67,131 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
         return -1;
     }
 
+    bool use_shm_fd = (surface->client->screen.capabilities & WM_CAP_SHM_FD) != 0u;
+
     for (uint32_t slot = 0; slot < WM_BUFFER_SLOTS; slot++) {
-        char wire_name[WM_SHM_NAME_MAX];
-        char posix_name[WM_SHM_NAME_MAX + 2];
         uint32_t gen = 0u;
-        int fd = -1;
+        void *addr = MAP_FAILED;
 
-        for (uint32_t attempt = 0; attempt < WM_SHM_CREATE_RETRIES; attempt++) {
-            int n;
-            gen = wm_surface_next_gen(surface);
-            n = snprintf(wire_name, sizeof(wire_name), "wm_%u_%u_%u_%u",
-                         (unsigned)pid, (unsigned)surface->id,
-                         (unsigned)gen, (unsigned)slot);
-            if (n <= 0 || (size_t)n >= sizeof(wire_name)) {
-                errno = ENAMETOOLONG;
+        if (use_shm_fd) {
+            int fd = memfd_create("wm-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+            if (fd < 0 && errno == ENOSYS) {
+                use_shm_fd = false;
+            } else if (fd < 0) {
                 goto fail;
-            }
-            posix_name[0] = '/';
-            memcpy(posix_name + 1, wire_name, (size_t)n + 1u);
+            } else {
+                gen = wm_surface_next_gen(surface);
+                if (ftruncate(fd, (off_t)byte_size) < 0 ||
+                    fcntl(fd, F_ADD_SEALS,
+                          F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0) {
+                    int saved = errno;
+                    close(fd);
+                    errno = saved;
+                    goto fail;
+                }
 
-            fd = shm_open(posix_name, O_RDWR | O_CREAT | O_EXCL, 0600);
-            if (fd >= 0) {
-                break;
-            }
-            if (errno != EEXIST) {
-                goto fail;
+                addr = mmap(NULL, byte_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+                if (addr == MAP_FAILED) {
+                    int saved = errno;
+                    close(fd);
+                    errno = saved;
+                    goto fail;
+                }
+
+                wm_req_attach_shm_t req;
+                memset(&req, 0, sizeof(req));
+                req.buffer_id = slot;
+                req.buffer_gen = gen;
+                req.width = width;
+                req.height = height;
+                req.stride = stride;
+                req.format = WM_FORMAT_XRGB8888;
+                req.byte_size = byte_size;
+                req.reserved = 0u;
+                req.shm_name[0] = '\0';
+
+                int rc = wm_client_send_msg_fd(surface->client, WM_REQ_ATTACH_SHM_FD,
+                                               surface->id, &req, sizeof(req), fd);
+                int saved = errno;
+                close(fd);
+                if (rc < 0) {
+                    munmap(addr, byte_size);
+                    errno = saved;
+                    goto fail;
+                }
             }
         }
 
-        if (fd < 0) {
-            errno = EEXIST;
-            goto fail;
-        }
+        if (!use_shm_fd) {
+            char wire_name[WM_SHM_NAME_MAX];
+            char posix_name[WM_SHM_NAME_MAX + 2];
+            int fd = -1;
 
-        if (ftruncate(fd, (off_t)byte_size) < 0) {
-            int saved = errno;
+            for (uint32_t attempt = 0; attempt < WM_SHM_CREATE_RETRIES; attempt++) {
+                int n;
+                gen = wm_surface_next_gen(surface);
+                n = snprintf(wire_name, sizeof(wire_name), "wm_%u_%u_%u_%u",
+                             (unsigned)pid, (unsigned)surface->id,
+                             (unsigned)gen, (unsigned)slot);
+                if (n <= 0 || (size_t)n >= sizeof(wire_name)) {
+                    errno = ENAMETOOLONG;
+                    goto fail;
+                }
+                posix_name[0] = '/';
+                memcpy(posix_name + 1, wire_name, (size_t)n + 1u);
+
+                fd = shm_open(posix_name, O_RDWR | O_CREAT | O_EXCL, 0600);
+                if (fd >= 0) {
+                    break;
+                }
+                if (errno != EEXIST) {
+                    goto fail;
+                }
+            }
+
+            if (fd < 0) {
+                errno = EEXIST;
+                goto fail;
+            }
+
+            if (ftruncate(fd, (off_t)byte_size) < 0) {
+                int saved = errno;
+                close(fd);
+                shm_unlink(posix_name);
+                errno = saved;
+                goto fail;
+            }
+
+            addr = mmap(NULL, byte_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            int map_err = errno;
             close(fd);
-            shm_unlink(posix_name);
-            errno = saved;
-            goto fail;
-        }
+            if (addr == MAP_FAILED) {
+                shm_unlink(posix_name);
+                errno = map_err;
+                goto fail;
+            }
 
-        void *addr = mmap(NULL, byte_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        int map_err = errno;
-        close(fd);
-        if (addr == MAP_FAILED) {
-            shm_unlink(posix_name);
-            errno = map_err;
-            goto fail;
-        }
+            wm_req_attach_shm_t req;
+            memset(&req, 0, sizeof(req));
+            req.buffer_id = slot;
+            req.buffer_gen = gen;
+            req.width = width;
+            req.height = height;
+            req.stride = stride;
+            req.format = WM_FORMAT_XRGB8888;
+            req.byte_size = byte_size;
+            req.reserved = 0u;
+            strncpy(req.shm_name, wire_name, sizeof(req.shm_name) - 1u);
+            req.shm_name[sizeof(req.shm_name) - 1u] = '\0';
 
-        wm_req_attach_shm_t req;
-        memset(&req, 0, sizeof(req));
-        req.buffer_id = slot;
-        req.buffer_gen = gen;
-        req.width = width;
-        req.height = height;
-        req.stride = stride;
-        req.format = WM_FORMAT_XRGB8888;
-        req.byte_size = byte_size;
-        req.reserved = 0u;
-        strncpy(req.shm_name, wire_name, sizeof(req.shm_name) - 1u);
-        req.shm_name[sizeof(req.shm_name) - 1u] = '\0';
-
-        if (wm_client_send_msg(surface->client, WM_REQ_ATTACH_SHM, surface->id,
-                               &req, sizeof(req)) < 0) {
-            int saved = errno;
-            munmap(addr, byte_size);
-            shm_unlink(posix_name);
-            errno = saved;
-            goto fail;
+            if (wm_client_send_msg(surface->client, WM_REQ_ATTACH_SHM, surface->id,
+                                   &req, sizeof(req)) < 0) {
+                int saved = errno;
+                munmap(addr, byte_size);
+                shm_unlink(posix_name);
+                errno = saved;
+                goto fail;
+            }
         }
 
         out_slots[slot].pixels = (uint32_t *)addr;

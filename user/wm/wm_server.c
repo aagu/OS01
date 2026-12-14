@@ -37,6 +37,42 @@ static void unmap_window_shm(wm_win_shm_state_t *st)
     memset(st, 0, sizeof(*st));
 }
 
+static void close_all_rx_fds(wm_client_conn_t *c)
+{
+    if (!c) {
+        return;
+    }
+    for (size_t i = 0; i < c->rx_fd_count; ++i) {
+        if (c->rx_fds[i].fd >= 0) {
+            close(c->rx_fds[i].fd);
+            c->rx_fds[i].fd = -1;
+        }
+    }
+    c->rx_fd_count = 0u;
+}
+
+static int pop_rx_fd_at(wm_client_conn_t *c, size_t frame_start)
+{
+    if (!c || c->rx_fd_count == 0u) {
+        return -1;
+    }
+    if (c->rx_fds[0].rx_offset != frame_start) {
+        return -1;
+    }
+    int fd = c->rx_fds[0].fd;
+    if (c->rx_fd_count > 1u) {
+        memmove(&c->rx_fds[0], &c->rx_fds[1],
+                (c->rx_fd_count - 1u) * sizeof(c->rx_fds[0]));
+    }
+    c->rx_fd_count--;
+    return fd;
+}
+
+static bool has_stray_rx_fd_before(const wm_client_conn_t *c, size_t frame_end)
+{
+    return c && c->rx_fd_count > 0u && c->rx_fds[0].rx_offset < frame_end;
+}
+
 static void queue_release_event(wm_win_shm_state_t *st, uint32_t buffer_id, uint32_t buffer_gen)
 {
     if (!st || buffer_gen == 0u) {
@@ -295,6 +331,7 @@ void wm_server_drop_client(wm_server_t *srv, uint32_t client_idx)
         }
     }
 
+    close_all_rx_fds(c);
     if (c->fd >= 0) {
         close(c->fd);
     }
@@ -390,6 +427,97 @@ static void handle_attach_shm(wm_server_t *srv, uint32_t client_idx,
     bool slot_is_active = wst->has_active && wst->active_slot == req.buffer_id;
     if (slot_is_active) {
         /* Preserve active front-buffer for redraws until new COMMIT; prevent leak on repeated resize */
+        unmap_slot(&wst->pending_slots[req.buffer_id]);
+        wst->pending_slots[req.buffer_id] = new_slot;
+    } else {
+        unmap_slot(&wst->slots[req.buffer_id]);
+        wst->slots[req.buffer_id] = new_slot;
+    }
+}
+
+static void handle_attach_shm_fd(wm_server_t *srv, uint32_t client_idx,
+                                 const wm_msg_hdr_t *hdr, const uint8_t *payload,
+                                 int shm_fd)
+{
+    wm_client_conn_t *c = &srv->clients[client_idx];
+
+    if (!c->greeted) {
+        close(shm_fd);
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                   WM_REQ_ATTACH_SHM_FD, 0);
+        c->drop_requested = true;
+        return;
+    }
+
+    wm_window_t *win = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                       hdr->object_id);
+    if (!win) {
+        close(shm_fd);
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                   WM_REQ_ATTACH_SHM_FD, hdr->object_id);
+        return;
+    }
+
+    if (hdr->length != sizeof(wm_req_attach_shm_t)) {
+        close(shm_fd);
+        send_error(srv, client_idx, win->surface_id, WM_ERR_PROTOCOL,
+                   WM_REQ_ATTACH_SHM_FD, hdr->length);
+        return;
+    }
+
+    wm_req_attach_shm_t req;
+    memcpy(&req, payload, sizeof(req));
+
+    if (req.buffer_id >= 2u || req.buffer_gen == 0u || req.reserved != 0u ||
+        req.shm_name[0] != '\0' ||
+        wm_proto_validate_surface_dims(req.width, req.height, req.stride,
+                                       req.format, req.byte_size) != 0) {
+        close(shm_fd);
+        send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_ATTACH_SHM_FD, req.buffer_id);
+        return;
+    }
+
+    int seals = fcntl(shm_fd, F_GET_SEALS);
+    if (seals < 0 || (seals & F_SEAL_SHRINK) == 0) {
+        close(shm_fd);
+        send_error(srv, client_idx, win->surface_id, WM_ERR_SHM_FAILED,
+                   WM_REQ_ATTACH_SHM_FD, req.buffer_id);
+        return;
+    }
+
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    if (fstat(shm_fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < 0 || (uint64_t)st.st_size < (uint64_t)req.byte_size) {
+        close(shm_fd);
+        send_error(srv, client_idx, win->surface_id, WM_ERR_SHM_FAILED,
+                   WM_REQ_ATTACH_SHM_FD, req.buffer_id);
+        return;
+    }
+
+    void *addr = mmap(NULL, req.byte_size, PROT_READ, MAP_SHARED, shm_fd, 0);
+    close(shm_fd);
+    if (addr == MAP_FAILED) {
+        send_error(srv, client_idx, win->surface_id, WM_ERR_SHM_FAILED,
+                   WM_REQ_ATTACH_SHM_FD, (uint32_t)errno);
+        return;
+    }
+
+    wm_win_shm_state_t *wst = &srv->win_shm[win->handle - 1u];
+    wm_shm_slot_t new_slot = {
+        .mapped = true,
+        .buffer_gen = req.buffer_gen,
+        .width = req.width,
+        .height = req.height,
+        .stride = req.stride,
+        .format = req.format,
+        .byte_size = req.byte_size,
+        .addr = addr,
+    };
+
+    bool slot_is_active = wst->has_active && wst->active_slot == req.buffer_id;
+    if (slot_is_active) {
         unmap_slot(&wst->pending_slots[req.buffer_id]);
         wst->pending_slots[req.buffer_id] = new_slot;
     } else {
@@ -538,7 +666,7 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
         c->greeted = true;
         wm_evt_welcome_t welcome = {
             .server_version = WM_PROTO_VERSION,
-            .capabilities = 0,
+            .capabilities = WM_CAP_SHM_FD,
             .screen_width = (uint32_t)srv->scene.screen_w,
             .screen_height = (uint32_t)srv->scene.screen_h,
             .format = WM_FORMAT_XRGB8888,
@@ -757,8 +885,26 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
             wm_server_drop_client(srv, client_idx);
             return;
         }
-        ssize_t n = recv(c->fd, c->rx_buf + c->rx_len,
-                         WM_CLIENT_RX_CAP - c->rx_len, MSG_DONTWAIT);
+
+        size_t recv_start = c->rx_len;
+        struct iovec iov = {
+            .iov_base = c->rx_buf + c->rx_len,
+            .iov_len = WM_CLIENT_RX_CAP - c->rx_len,
+        };
+        union {
+            char buf[CMSG_SPACE(sizeof(int) * 8u)];
+            struct cmsghdr align;
+        } cbuf;
+        memset(&cbuf, 0, sizeof(cbuf));
+
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cbuf.buf;
+        msg.msg_controllen = sizeof(cbuf.buf);
+
+        ssize_t n = recvmsg(c->fd, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 break;
@@ -773,6 +919,42 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
             wm_server_drop_client(srv, client_idx);
             return;
         }
+
+        bool cmsg_err = (msg.msg_flags & MSG_CTRUNC) != 0;
+        for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+             cm != NULL;
+             cm = CMSG_NXTHDR(&msg, cm)) {
+            if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS &&
+                cm->cmsg_len >= CMSG_LEN(0)) {
+                size_t data_len = (size_t)cm->cmsg_len - (size_t)CMSG_LEN(0);
+                size_t fd_cnt = data_len / sizeof(int);
+                const unsigned char *data = CMSG_DATA(cm);
+                for (size_t i = 0; i < fd_cnt; ++i) {
+                    int rfd = -1;
+                    memcpy(&rfd, data + i * sizeof(int), sizeof(int));
+                    if (cmsg_err || c->rx_fd_count >= WM_SERVER_MAX_RX_FDS) {
+                        if (rfd >= 0) {
+                            close(rfd);
+                        }
+                        cmsg_err = true;
+                    } else if (rfd >= 0) {
+                        c->rx_fds[c->rx_fd_count].fd = rfd;
+                        c->rx_fds[c->rx_fd_count].rx_offset = recv_start;
+                        c->rx_fd_count++;
+                    }
+                }
+            }
+        }
+
+        if (cmsg_err) {
+            close_all_rx_fds(c);
+            send_error(srv, client_idx, 0, WM_ERR_PROTOCOL, 0, 0);
+            c->drop_requested = true;
+            wm_server_flush_client(srv, client_idx);
+            wm_server_drop_client(srv, client_idx);
+            return;
+        }
+
         c->rx_len += (size_t)n;
 
         size_t offset = 0;
@@ -787,18 +969,52 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
                 break;
             }
             if (rc < 0) {
+                close_all_rx_fds(c);
                 send_error(srv, client_idx, 0, WM_ERR_PROTOCOL, 0, 0);
                 c->drop_requested = true;
                 break;
             }
-            dispatch_frame(srv, client_idx, &hdr, payload);
-            offset += consumed;
+            size_t frame_start = offset;
+            size_t frame_end = offset + consumed;
+            if (hdr.type == WM_REQ_ATTACH_SHM_FD) {
+                int shm_fd = pop_rx_fd_at(c, frame_start);
+                if (shm_fd < 0 || has_stray_rx_fd_before(c, frame_end)) {
+                    if (shm_fd >= 0) {
+                        close(shm_fd);
+                    }
+                    close_all_rx_fds(c);
+                    send_error(srv, client_idx, hdr.object_id, WM_ERR_PROTOCOL,
+                               WM_REQ_ATTACH_SHM_FD, 0);
+                    c->drop_requested = true;
+                    break;
+                }
+                handle_attach_shm_fd(srv, client_idx, &hdr, payload, shm_fd);
+            } else {
+                if (has_stray_rx_fd_before(c, frame_end)) {
+                    close_all_rx_fds(c);
+                    send_error(srv, client_idx, hdr.object_id, WM_ERR_PROTOCOL,
+                               hdr.type, 0);
+                    c->drop_requested = true;
+                    break;
+                }
+                dispatch_frame(srv, client_idx, &hdr, payload);
+            }
+            offset = frame_end;
         }
 
         if (offset > 0 && offset < c->rx_len) {
             memmove(c->rx_buf, c->rx_buf + offset, c->rx_len - offset);
         }
         c->rx_len -= offset;
+        if (offset > 0u) {
+            for (size_t i = 0; i < c->rx_fd_count; ++i) {
+                if (c->rx_fds[i].rx_offset >= offset) {
+                    c->rx_fds[i].rx_offset -= offset;
+                } else {
+                    c->rx_fds[i].rx_offset = 0u;
+                }
+            }
+        }
 
         if (c->drop_requested) {
             wm_server_flush_client(srv, client_idx);
