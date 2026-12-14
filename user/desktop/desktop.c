@@ -17,6 +17,7 @@
 #include <gui/gui_input.h>
 #include <gui/gui_platform.h>
 #include <gui/gui_theme.h>
+#include <wm/wm.h>
 #include <wm/wm_proto.h>
 
 #include "desktop_shell.h"
@@ -164,6 +165,7 @@ int main(int argc, char **argv)
     bool smoke = (argc > 1 && argv[1] != NULL && strcmp(argv[1], "smoke") == 0);
     bool probe = false;
     bool windowed = false;
+    bool desktop_bg = false;
     const char *wm_sock = NULL;
     uint32_t win_w = 520;
     uint32_t win_h = 360;
@@ -194,6 +196,11 @@ int main(int argc, char **argv)
             if (argv[i] == NULL) continue;
             if (strcmp(argv[i], "--windowed") == 0) {
                 windowed = true;
+            } else if (strcmp(argv[i], "--desktop") == 0) {
+                windowed = true;
+                desktop_bg = true;
+                win_w = 0;
+                win_h = 0;
             } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
                 wm_sock = argv[++i];
             } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
@@ -222,11 +229,25 @@ int main(int argc, char **argv)
         pcfg.width = SMOKE_WIDTH;
         pcfg.height = SMOKE_HEIGHT;
     } else if (windowed) {
+        if (desktop_bg && (win_w == 0 || win_h == 0)) {
+            wm_client_t *probe_cli = wm_connect(wm_sock, NULL, NULL);
+            if (probe_cli != NULL) {
+                wm_screen_info_t sinfo;
+                if (wm_client_get_screen_info(probe_cli, &sinfo) == 0 &&
+                    sinfo.width > 0 && sinfo.height > 0) {
+                    win_w = sinfo.width;
+                    win_h = sinfo.height;
+                }
+                wm_disconnect(probe_cli);
+            }
+        }
         pcfg.mode = GUI_MODE_WINDOWED;
         pcfg.width = win_w > 0 ? win_w : 520;
         pcfg.height = win_h > 0 ? win_h : 360;
         pcfg.wm_socket_path = wm_sock;
-        pcfg.window_flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+        pcfg.window_flags = desktop_bg
+            ? WM_SURFACE_FLAG_BACKGROUND
+            : (WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE);
     }
 
     gui_platform_t *platform = gui_platform_create(&pcfg);
