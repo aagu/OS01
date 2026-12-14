@@ -234,17 +234,22 @@ wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
     w->content_w = width;
     w->content_h = height;
 
-    int32_t max_x = scene->screen_w > WM_TITLE_KEEP_VISIBLE
-                        ? scene->screen_w - WM_TITLE_KEEP_VISIBLE
-                        : 0;
-    int32_t max_y = scene->screen_h > WM_SSD_TITLE_H
-                        ? scene->screen_h - WM_SSD_TITLE_H
-                        : 0;
-    int32_t raw_x = 40 + (int32_t)((scene->cascade_idx % 8u) * 28u);
-    int32_t raw_y = 40 + (int32_t)((scene->cascade_idx % 8u) * 24u);
-    scene->cascade_idx++;
-    w->frame_x = clamp_i32(raw_x, 0, max_x);
-    w->frame_y = clamp_i32(raw_y, 0, max_y);
+    if ((flags & WM_SURFACE_FLAG_BACKGROUND) != 0u) {
+        w->frame_x = 0;
+        w->frame_y = 0;
+    } else {
+        int32_t max_x = scene->screen_w > WM_TITLE_KEEP_VISIBLE
+                            ? scene->screen_w - WM_TITLE_KEEP_VISIBLE
+                            : 0;
+        int32_t max_y = scene->screen_h > WM_SSD_TITLE_H
+                            ? scene->screen_h - WM_SSD_TITLE_H
+                            : 0;
+        int32_t raw_x = 40 + (int32_t)((scene->cascade_idx % 8u) * 28u);
+        int32_t raw_y = 40 + (int32_t)((scene->cascade_idx % 8u) * 24u);
+        scene->cascade_idx++;
+        w->frame_x = clamp_i32(raw_x, 0, max_x);
+        w->frame_y = clamp_i32(raw_y, 0, max_y);
+    }
 
     if (title && title[0] != '\0') {
         size_t len = strlen(title);
@@ -255,7 +260,15 @@ wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
         w->title[len] = '\0';
     }
 
-    scene->z_order[scene->z_count++] = w->handle;
+    if ((flags & WM_SURFACE_FLAG_BACKGROUND) != 0u) {
+        for (uint32_t i = scene->z_count; i > 0u; --i) {
+            scene->z_order[i] = scene->z_order[i - 1u];
+        }
+        scene->z_order[0] = w->handle;
+        scene->z_count++;
+    } else {
+        scene->z_order[scene->z_count++] = w->handle;
+    }
     return w;
 }
 
@@ -375,6 +388,9 @@ void wm_scene_raise(wm_scene_t *scene, wm_win_handle_t h)
     if (!w || scene->z_count == 0) {
         return;
     }
+    if ((w->flags & WM_SURFACE_FLAG_BACKGROUND) != 0u) {
+        return;
+    }
     if (scene->z_order[scene->z_count - 1u] == h) {
         return;
     }
@@ -442,7 +458,9 @@ void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h)
     wm_scene_damage_screen(scene, wm_window_frame_rect(w));
     if (scene->interact_mode == WM_INTERACT_NONE && scene->keyboard_grab_win == 0) {
         wm_scene_raise(scene, h);
-        wm_scene_set_focus(scene, h);
+        if ((w->flags & WM_SURFACE_FLAG_BACKGROUND) == 0u || scene->focused_win == 0) {
+            wm_scene_set_focus(scene, h);
+        }
     }
 }
 

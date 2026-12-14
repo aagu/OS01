@@ -709,7 +709,9 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
         }
         wm_req_create_surface_t req;
         memcpy(&req, payload, sizeof(req));
-        uint32_t allowed_flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+        uint32_t allowed_flags = WM_SURFACE_FLAG_DECORATED |
+                                 WM_SURFACE_FLAG_RESIZABLE |
+                                 WM_SURFACE_FLAG_BACKGROUND;
         if (req.surface_id == 0u ||
             (hdr->object_id != 0u && hdr->object_id != req.surface_id) ||
             req.width == 0u || req.width > WM_MAX_SURFACE_DIM ||
@@ -726,9 +728,13 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
                        WM_REQ_CREATE_SURFACE, req.surface_id);
             return;
         }
+        uint32_t win_flags = req.flags;
+        if ((win_flags & WM_SURFACE_FLAG_BACKGROUND) != 0u) {
+            win_flags &= ~(WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE);
+        }
         wm_window_t *w = wm_scene_create_window(&srv->scene, client_idx,
                                                 req.surface_id, req.width,
-                                                req.height, req.flags, req.title);
+                                                req.height, win_flags, req.title);
         if (!w) {
             send_error(srv, client_idx, req.surface_id, WM_ERR_NO_MEMORY,
                        WM_REQ_CREATE_SURFACE, req.surface_id);

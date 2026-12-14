@@ -30,8 +30,9 @@ extern "C" {
 #define WM_STATE_MAXIMIZED   (1u << 2)
 
 /* Surface creation flags */
-#define WM_SURFACE_FLAG_RESIZABLE (1u << 0)
-#define WM_SURFACE_FLAG_DECORATED (1u << 1)
+#define WM_SURFACE_FLAG_RESIZABLE  (1u << 0)
+#define WM_SURFACE_FLAG_DECORATED  (1u << 1)
+#define WM_SURFACE_FLAG_BACKGROUND (1u << 2)
 
 /* Capability bitmask (HELLO / WELCOME) */
 #define WM_CAP_SHM_FD        (1u << 0)

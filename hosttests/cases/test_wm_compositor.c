@@ -598,6 +598,47 @@ static void test_wm_server_shm_fd_security_and_caps(void)
     unlink(sock_path);
 }
 
+static void test_wm_scene_background_layer(void)
+{
+    wm_scene_t sc;
+    wm_scene_init(&sc, 1440, 900, NULL, NULL);
+
+    wm_window_t *norm = wm_scene_create_window(&sc, 0, 1, 400, 300,
+                                               WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                               "Normal");
+    assert_not_null(norm);
+    wm_scene_mark_mapped(&sc, norm->handle);
+
+    /* Background surface created AFTER a normal window must still sit at z_order[0]
+     * at (0, 0) borderless, and must not steal focus or raise above norm. */
+    wm_window_t *bg = wm_scene_create_window(&sc, 1, 1, 1440, 900,
+                                             WM_SURFACE_FLAG_BACKGROUND,
+                                             "Desktop");
+    assert_not_null(bg);
+    assert_eq(bg->frame_x, 0);
+    assert_eq(bg->frame_y, 0);
+    wm_irect_t fr = wm_window_frame_rect(bg);
+    assert_eq(fr.x, 0);
+    assert_eq(fr.y, 0);
+    assert_eq(fr.w, 1440);
+    assert_eq(fr.h, 900);
+    wm_scene_mark_mapped(&sc, bg->handle);
+
+    assert_eq(sc.z_count, 2u);
+    assert_eq(sc.z_order[0], bg->handle);
+    assert_eq(sc.z_order[1], norm->handle);
+    assert_eq(sc.focused_win, norm->handle);
+
+    /* Raising or clicking background keeps it below norm in Z-order. */
+    wm_scene_raise(&sc, bg->handle);
+    assert_eq(sc.z_order[0], bg->handle);
+    assert_eq(sc.z_order[1], norm->handle);
+    wm_scene_handle_pointer(&sc, 10, 10, 1u, 1u, 0);
+    assert_eq(sc.focused_win, bg->handle);
+    assert_eq(sc.z_order[0], bg->handle);
+    assert_eq(sc.z_order[1], norm->handle);
+}
+
 int main(void)
 {
     test_wm_rect_subtract_and_occlude();
@@ -605,6 +646,7 @@ int main(void)
     test_wm_scene_focus_pointer_and_grab();
     test_wm_server_af_unix_and_shm();
     test_wm_server_shm_fd_security_and_caps();
+    test_wm_scene_background_layer();
     TEST_RESULTS();
     return (__test_stats.failed == 0) ? 0 : 1;
 }
