@@ -6,6 +6,8 @@
  * Any stage failure prints "test_af_unix: FAIL <stage>" and exits non-zero.
  */
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -227,6 +229,124 @@ int main(void)
     if (bind(listen_fd2, (const struct sockaddr *)&addr, sizeof(addr)) != 0)
         fail("rebind-bind");
     close(listen_fd2);
+
+
+    /* ── Phase 4: memfd_create + seals + SCM_RIGHTS fd passing ── */
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0)
+        fail("scm-socketpair");
+
+    pid_t pid_c = fork();
+    if (pid_c < 0)
+        fail("fork-c");
+
+    if (pid_c == 0) {
+        close(sv[0]);
+        int mfd = memfd_create("e2e-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        if (mfd < 0)
+            fail("child-memfd-create");
+        if (ftruncate(mfd, 4096) != 0)
+            fail("child-memfd-ftruncate");
+        uint32_t *map = (uint32_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                                         MAP_SHARED, mfd, 0);
+        if (map == MAP_FAILED)
+            fail("child-memfd-mmap");
+        map[0] = 0x11223344u;
+        map[1] = 0x55667788u;
+        munmap(map, 4096);
+
+        if (fcntl(mfd, F_ADD_SEALS,
+                  F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0)
+            fail("child-memfd-add-seals");
+        errno = 0;
+        if (ftruncate(mfd, 2048) != -1 || errno != EPERM)
+            fail("child-memfd-shrink-sealed");
+
+        char tag[4] = {'m', 'f', 'd', '1'};
+        struct iovec iov = { .iov_base = tag, .iov_len = sizeof(tag) };
+        union {
+            char buf[CMSG_SPACE(sizeof(int))];
+            struct cmsghdr align;
+        } cbuf;
+        memset(&cbuf, 0, sizeof(cbuf));
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cbuf.buf;
+        msg.msg_controllen = sizeof(cbuf.buf);
+        struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+        cm->cmsg_level = SOL_SOCKET;
+        cm->cmsg_type = SCM_RIGHTS;
+        cm->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cm), &mfd, sizeof(int));
+
+        if (sendmsg(sv[1], &msg, MSG_NOSIGNAL) != (ssize_t)sizeof(tag))
+            fail("child-sendmsg");
+        close(mfd);
+        close(sv[1]);
+        _exit(0);
+    }
+
+    close(sv[1]);
+    char rtag[4] = {0};
+    struct iovec riov = { .iov_base = rtag, .iov_len = sizeof(rtag) };
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } rcbuf;
+    memset(&rcbuf, 0, sizeof(rcbuf));
+    struct msghdr rmsg;
+    memset(&rmsg, 0, sizeof(rmsg));
+    rmsg.msg_iov = &riov;
+    rmsg.msg_iovlen = 1;
+    rmsg.msg_control = rcbuf.buf;
+    rmsg.msg_controllen = sizeof(rcbuf.buf);
+
+    ssize_t rn = recvmsg(sv[0], &rmsg, MSG_CMSG_CLOEXEC);
+    if (rn != (ssize_t)sizeof(rtag) || memcmp(rtag, "mfd1", 4) != 0)
+        fail("parent-recvmsg");
+
+    int rfd = -1;
+    for (struct cmsghdr *cm = CMSG_FIRSTHDR(&rmsg);
+         cm != NULL;
+         cm = CMSG_NXTHDR(&rmsg, cm)) {
+        if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS &&
+            cm->cmsg_len >= CMSG_LEN(sizeof(int))) {
+            memcpy(&rfd, CMSG_DATA(cm), sizeof(int));
+        }
+    }
+    if (rfd < 0)
+        fail("parent-no-scm-fd");
+
+    int fd_flags = fcntl(rfd, F_GETFD);
+    if (fd_flags < 0 || (fd_flags & FD_CLOEXEC) == 0)
+        fail("parent-fd-cloexec");
+
+    int seals = fcntl(rfd, F_GET_SEALS);
+    if (seals < 0 ||
+        (seals & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) !=
+        (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL))
+        fail("parent-get-seals");
+
+    errno = 0;
+    if (ftruncate(rfd, 1024) != -1 || errno != EPERM)
+        fail("parent-shrink-sealed");
+
+    const uint32_t *rmap = (const uint32_t *)mmap(NULL, 4096, PROT_READ,
+                                                  MAP_SHARED, rfd, 0);
+    if (rmap == MAP_FAILED)
+        fail("parent-memfd-mmap");
+    if (rmap[0] != 0x11223344u || rmap[1] != 0x55667788u)
+        fail("parent-memfd-content");
+    munmap((void *)rmap, 4096);
+    close(rfd);
+    close(sv[0]);
+
+    int st_c = 0;
+    if (waitpid(pid_c, &st_c, 0) != pid_c ||
+        !WIFEXITED(st_c) || WEXITSTATUS(st_c) != 0)
+        fail("waitpid-c");
 
     printf("test_af_unix: PASS\n");
     fflush(stdout);
