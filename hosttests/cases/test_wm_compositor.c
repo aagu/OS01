@@ -639,9 +639,44 @@ static void test_wm_scene_background_layer(void)
     assert_eq(sc.z_order[1], norm->handle);
 }
 
+static void test_wm_rect_finalize_disjoint(void)
+{
+    /* Diagonal drag: old_fr and new_fr overlap heavily -> coalesced into 1 union rect */
+    wm_irect_t drag[8] = {
+        {100, 100, 400, 300},
+        {110, 108, 400, 300},
+    };
+    size_t n = 2;
+    wm_rect_list_finalize_disjoint(drag, &n, 8);
+    assert_eq(n, 1u);
+    assert_eq(drag[0].x, 100);
+    assert_eq(drag[0].y, 100);
+    assert_eq(drag[0].w, 410);
+    assert_eq(drag[0].h, 308);
+
+    /* Cross-shaped overlap where union area > sum of areas -> split disjoint & Y-sorted */
+    wm_irect_t cross[16] = {
+        {100, 0, 20, 200},
+        {0, 90, 220, 20},
+    };
+    n = 2;
+    wm_rect_list_finalize_disjoint(cross, &n, 16);
+    assert_true(n >= 3u);
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0u) {
+            assert_true(cross[i - 1u].y < cross[i].y ||
+                        (cross[i - 1u].y == cross[i].y && cross[i - 1u].x <= cross[i].x));
+        }
+        for (size_t j = i + 1u; j < n; ++j) {
+            assert_false(wm_irect_intersect(cross[i], cross[j], NULL));
+        }
+    }
+}
+
 int main(void)
 {
     test_wm_rect_subtract_and_occlude();
+    test_wm_rect_finalize_disjoint();
     test_wm_scene_layout_ssd_and_interactions();
     test_wm_scene_focus_pointer_and_grab();
     test_wm_server_af_unix_and_shm();

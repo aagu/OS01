@@ -56,6 +56,13 @@ void wm_rect_list_push(wm_irect_t *list, size_t *count, size_t cap,
 void wm_rect_list_merge(wm_irect_t *list, size_t *count, size_t max_out);
 
 /*
+ * Coalesce overlapping rectangles whose union area does not exceed the sum of
+ * their areas (e.g. diagonal window drag old_fr + new_fr), split any remaining
+ * overlaps into pairwise-disjoint rectangles, and sort top-to-bottom (y, x).
+ */
+void wm_rect_list_finalize_disjoint(wm_irect_t *list, size_t *count, size_t cap);
+
+/*
  * Subtract all occluders[0..occ_count) from in_rects[0..in_count), writing
  * visible sub-rectangles into out_rects[0..out_cap).
  * Uses bounded static work array (WM_OCCLUDE_WORK_MAX); folds to bbox if exceeded.

@@ -146,7 +146,12 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
     if (mouse_fd < 0) {
         return;
     }
-    mouse_event_t evs[16];
+    mouse_event_t evs[32];
+    int32_t acc_x = scene->ptr_x;
+    int32_t acc_y = scene->ptr_y;
+    uint8_t cur_buttons = scene->ptr_buttons;
+    bool has_pending_motion = false;
+
     for (;;) {
         ssize_t n = read(mouse_fd, evs, sizeof(evs));
         if (n <= 0) {
@@ -155,11 +160,34 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
         size_t count = (size_t)n / sizeof(mouse_event_t);
         for (size_t i = 0; i < count; ++i) {
             const mouse_event_t *me = &evs[i];
-            int32_t nx = scene->ptr_x + (int32_t)me->dx;
-            int32_t ny = scene->ptr_y + (int32_t)me->dy;
-            uint8_t changed = (uint8_t)(scene->ptr_buttons ^ me->buttons);
-            wm_scene_handle_pointer(scene, nx, ny, me->buttons, changed, me->wheel);
+            uint8_t changed = (uint8_t)(cur_buttons ^ me->buttons);
+            acc_x += (int32_t)me->dx;
+            acc_y += (int32_t)me->dy;
+            if (acc_x < 0) {
+                acc_x = 0;
+            } else if (scene->screen_w > 0 && acc_x >= scene->screen_w) {
+                acc_x = scene->screen_w - 1;
+            }
+            if (acc_y < 0) {
+                acc_y = 0;
+            } else if (scene->screen_h > 0 && acc_y >= scene->screen_h) {
+                acc_y = scene->screen_h - 1;
+            }
+
+            if (changed == 0u && me->wheel == 0) {
+                has_pending_motion = true;
+                continue;
+            }
+            has_pending_motion = false;
+            cur_buttons = me->buttons;
+            wm_scene_handle_pointer(scene, acc_x, acc_y, me->buttons, changed, me->wheel);
+            acc_x = scene->ptr_x;
+            acc_y = scene->ptr_y;
+            cur_buttons = scene->ptr_buttons;
         }
+    }
+    if (has_pending_motion) {
+        wm_scene_handle_pointer(scene, acc_x, acc_y, cur_buttons, 0u, 0);
     }
 }
 
@@ -270,6 +298,10 @@ int main(int argc, char **argv)
 
     write_probe_state(probe_nonce, &srv, true);
 
+    const uint64_t frame_interval_ms = 16ull;
+    uint64_t last_present_ms = monotonic_ms();
+    bool render_pending = false;
+
     while (!g_stop) {
         struct pollfd pfds[3u + WM_MAX_CLIENTS];
         int client_map[3u + WM_MAX_CLIENTS];
@@ -314,7 +346,13 @@ int main(int argc, char **argv)
             client_map[nfds++] = (int)i;
         }
 
-        int pr = poll(pfds, nfds, 20);
+        int poll_timeout = 20;
+        if (render_pending) {
+            uint64_t now_ms = monotonic_ms();
+            uint64_t elapsed = (now_ms >= last_present_ms) ? (now_ms - last_present_ms) : frame_interval_ms;
+            poll_timeout = (elapsed >= frame_interval_ms) ? 0 : (int)(frame_interval_ms - elapsed);
+        }
+        int pr = poll(pfds, nfds, poll_timeout);
         if (pr < 0) {
             if (errno == EINTR) {
                 continue;
@@ -355,8 +393,23 @@ int main(int argc, char **argv)
             }
         }
 
-        gui_ps2_expire(&ps2, monotonic_ms());
-        wm_render_frame(gfx, &srv, &rs);
+        uint64_t now_ms = monotonic_ms();
+        gui_ps2_expire(&ps2, now_ms);
+        bool cursor_dirty = !rs.has_prev_cursor ||
+                            rs.prev_cursor_rect.x != srv.scene.ptr_x ||
+                            rs.prev_cursor_rect.y != srv.scene.ptr_y;
+        bool frame_dirty = (srv.scene.damage_count > 0u) || cursor_dirty;
+        if (frame_dirty) {
+            if (now_ms < last_present_ms || (now_ms - last_present_ms) >= frame_interval_ms) {
+                wm_render_frame(gfx, &srv, &rs);
+                last_present_ms = monotonic_ms();
+                render_pending = false;
+            } else {
+                render_pending = true;
+            }
+        } else {
+            render_pending = false;
+        }
         wm_server_drain_releases(&srv);
         wm_server_flush_all(&srv);
 

@@ -301,3 +301,96 @@ size_t wm_occlude_rects(const wm_irect_t *in_rects, size_t in_count,
     }
     return cur_n;
 }
+
+static int64_t rect_area(wm_irect_t r)
+{
+    if (!wm_irect_valid(r)) {
+        return 0;
+    }
+    return (int64_t)r.w * (int64_t)r.h;
+}
+
+void wm_rect_list_finalize_disjoint(wm_irect_t *list, size_t *count, size_t cap)
+{
+    if (!list || !count || *count == 0u || cap == 0u) {
+        return;
+    }
+
+    wm_rect_list_merge(list, count, cap);
+
+    /* Phase 1: coalesce overlapping pairs when union saves or equals area. */
+    bool merged_any = true;
+    while (merged_any && *count > 1u) {
+        merged_any = false;
+        for (size_t i = 0; i < *count; ++i) {
+            for (size_t j = i + 1u; j < *count; ++j) {
+                if (!wm_irect_intersect(list[i], list[j], NULL)) {
+                    continue;
+                }
+                wm_irect_t u = wm_irect_union(list[i], list[j]);
+                if (rect_area(u) <= rect_area(list[i]) + rect_area(list[j])) {
+                    list[i] = u;
+                    list[j] = list[*count - 1u];
+                    (*count)--;
+                    merged_any = true;
+                    break;
+                }
+            }
+            if (merged_any) {
+                break;
+            }
+        }
+    }
+
+    /* Phase 2: eliminate any remaining overlaps via subtraction so no pixel is
+     * composited or uploaded to VRAM more than once per frame. */
+    if (*count > 1u) {
+        wm_irect_t disjoint[WM_OCCLUDE_WORK_MAX];
+        size_t dis_n = 0;
+        size_t limit = cap < WM_OCCLUDE_WORK_MAX ? cap : WM_OCCLUDE_WORK_MAX;
+        bool overflow = false;
+
+        for (size_t i = 0; i < *count; ++i) {
+            if (!wm_irect_valid(list[i])) {
+                continue;
+            }
+            if (dis_n == 0u) {
+                disjoint[dis_n++] = list[i];
+                continue;
+            }
+            wm_irect_t pieces[WM_OCCLUDE_WORK_MAX];
+            size_t pn = wm_occlude_rects(&list[i], 1u, disjoint, dis_n,
+                                         pieces, WM_OCCLUDE_WORK_MAX);
+            if (dis_n + pn > limit) {
+                overflow = true;
+                break;
+            }
+            for (size_t k = 0; k < pn; ++k) {
+                disjoint[dis_n++] = pieces[k];
+            }
+        }
+
+        if (overflow) {
+            list[0] = fold_bbox(list, *count);
+            *count = wm_irect_valid(list[0]) ? 1u : 0u;
+        } else {
+            for (size_t i = 0; i < dis_n; ++i) {
+                list[i] = disjoint[i];
+            }
+            *count = dis_n;
+        }
+    }
+
+    /* Phase 3: sort top-to-bottom (y ascending, then x ascending) for monotonic
+     * scanline presentation order. */
+    for (size_t i = 1u; i < *count; ++i) {
+        wm_irect_t key = list[i];
+        size_t j = i;
+        while (j > 0u && (list[j - 1u].y > key.y ||
+                          (list[j - 1u].y == key.y && list[j - 1u].x > key.x))) {
+            list[j] = list[j - 1u];
+            j--;
+        }
+        list[j] = key;
+    }
+}

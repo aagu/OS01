@@ -238,6 +238,8 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
         return;
     }
 
+    wm_rect_list_finalize_disjoint(dirty, &dirty_count, GFX_PRESENT_RECTS_MAX);
+
     /* Collect all mapped window frame rectangles in Z-order */
     wm_irect_t frames[WM_MAX_WINDOWS];
     const wm_window_t *mapped_wins[WM_MAX_WINDOWS];
