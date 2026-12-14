@@ -23,6 +23,9 @@
 #define O_APPEND   02000
 #define O_NONBLOCK 04000
 #define O_CLOEXEC  02000000
+#ifndef FD_CLOEXEC
+#define FD_CLOEXEC 1
+#endif
 
 // ── Forward declarations ───────────────────────────────────
 
@@ -145,6 +148,7 @@ typedef struct files_struct {
     int          refcount;   // 表生命周期（__sync 原子增减）
     file_t      *fd[NOFILE];
     uint8_t      fd_reserved[NOFILE];  // transactional install (fd[] still NULL)
+    uint8_t      fd_flags[NOFILE];     // per-fd flags (FD_CLOEXEC)
     char        *cwd;        // heap-allocated current working directory
 } files_t;
 
@@ -219,6 +223,9 @@ int          files_install_pair(files_t *fs, file_t *first, file_t *second,
 
 // Close one fd (release reference)
 void         fd_close(files_t *fs, int fd);
+// Per-descriptor flags (FD_CLOEXEC)
+int          fd_get_flags(files_t *fs, int fd);
+int          fd_set_flags(files_t *fs, int fd, int flags);
 
 // ── Reference protocol (concurrency-safe fd table access) ──
 // Table lifecycle: pin/unpin.  file lifecycle: get/put.

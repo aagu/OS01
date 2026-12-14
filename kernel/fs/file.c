@@ -317,6 +317,7 @@ files_t *files_dup(files_t *fs)
         if (fs->fd[i]) {
             file_get(fs->fd[i]);
             new_fs->fd[i] = fs->fd[i];
+            new_fs->fd_flags[i] = fs->fd_flags[i];
         }
     }
     spin_unlock_irqrestore(&fs->lock, fl);
@@ -359,6 +360,7 @@ int fd_alloc_limit(files_t *fs, file_t *f, uint32_t min_fd, uint32_t exclusive_l
     for (uint32_t i = min_fd; i < exclusive_limit; i++) {
         if (fd_slot_free(fs, i)) {
             fs->fd[i] = f;
+            fs->fd_flags[i] = 0;
             ret = (int)i;
             break;
         }
@@ -429,6 +431,8 @@ int files_install_pair(files_t *fs, file_t *first, file_t *second,
     fl = spin_lock_irqsave(&fs->lock);
     fs->fd[slots[0]] = first;
     fs->fd[slots[1]] = second;
+    fs->fd_flags[slots[0]] = 0;
+    fs->fd_flags[slots[1]] = 0;
     fs->fd_reserved[slots[0]] = 0;
     fs->fd_reserved[slots[1]] = 0;
     spin_unlock_irqrestore(&fs->lock, fl);
@@ -444,9 +448,32 @@ void fd_close(files_t *fs, int fd)
     uint64_t fl = spin_lock_irqsave(&fs->lock);
     f = fs->fd[fd];
     fs->fd[fd] = NULL;
+    fs->fd_flags[fd] = 0;
     spin_unlock_irqrestore(&fs->lock, fl);
 
     if (f) file_put(f);   // outside lock: drop-to-zero → file_free
+}
+
+int fd_get_flags(files_t *fs, int fd)
+{
+    if (!fs || fd < 0 || fd >= NOFILE) return -EBADF;
+    uint64_t fl = spin_lock_irqsave(&fs->lock);
+    int ret = fs->fd[fd] ? (int)fs->fd_flags[fd] : -EBADF;
+    spin_unlock_irqrestore(&fs->lock, fl);
+    return ret;
+}
+
+int fd_set_flags(files_t *fs, int fd, int flags)
+{
+    if (!fs || fd < 0 || fd >= NOFILE) return -EBADF;
+    uint64_t fl = spin_lock_irqsave(&fs->lock);
+    if (!fs->fd[fd]) {
+        spin_unlock_irqrestore(&fs->lock, fl);
+        return -EBADF;
+    }
+    fs->fd_flags[fd] = (uint8_t)(flags & FD_CLOEXEC);
+    spin_unlock_irqrestore(&fs->lock, fl);
+    return 0;
 }
 
 // ── files_t reference protocol ─────────────────────────────
@@ -501,6 +528,7 @@ static int fd_dup_install(files_t *fs, int oldfd, uint32_t min_fd, uint32_t limi
 
     file_get(f);
     fs->fd[newfd] = f;
+    fs->fd_flags[newfd] = 0;
     spin_unlock_irqrestore(&fs->lock, fl);
     return newfd;
 }
@@ -599,6 +627,7 @@ int fd_dup2(files_t *fs, int oldfd, int newfd)
     file_get(f);
     old_target = fs->fd[newfd];
     fs->fd[newfd] = f;
+    fs->fd_flags[newfd] = 0;
     spin_unlock_irqrestore(&fs->lock, fl);
 
     if (old_target) files_put_file(old_target);   // outside lock

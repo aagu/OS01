@@ -442,6 +442,8 @@ static __attribute__((noinline)) int64_t unix_do_recvmsg_syscall(
                 fs = NULL;
                 break;
             }
+            if (flags & MSG_CMSG_CLOEXEC)
+                fd_set_flags(fs, new_fd, FD_CLOEXEC);
             installed_fds[installed++] = new_fd;
         }
         if (fs)

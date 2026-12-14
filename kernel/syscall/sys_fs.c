@@ -367,6 +367,8 @@ static __attribute__((noinline)) int64_t sys_memfd_create_impl(
         file_free(f);
         return newfd;
     }
+    if (flags & MFD_CLOEXEC)
+        fd_set_flags(current->files, newfd, FD_CLOEXEC);
     return newfd;
 }
 
@@ -823,6 +825,8 @@ rwv_done:
             int start = (int)arg;
             if (start < 0) start = 0;
             syscall_result = fd_dupfd(current->files, fd, start);
+            if (syscall_result >= 0 && cmd == F_DUPFD_CLOEXEC)
+                fd_set_flags(current->files, (int)syscall_result, FD_CLOEXEC);
             break;
         }
 
@@ -839,12 +843,10 @@ rwv_done:
 
         switch (cmd) {
         case F_GETFD:
-            // close-on-exec flag (always 0 for now)
-            syscall_result = 0;
+            syscall_result = fd_get_flags(current->files, fd);
             break;
         case F_SETFD:
-            // ignore close-on-exec for now
-            syscall_result = 0;
+            syscall_result = fd_set_flags(current->files, fd, (int)(arg & FD_CLOEXEC));
             break;
         case F_GETFL:
             syscall_result = (int64_t)f->flags;

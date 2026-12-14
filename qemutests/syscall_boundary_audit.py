@@ -12,9 +12,9 @@ never matches production source text (docs/testing/testing-policy.md §7).
     TWO-ARCHITECTURE COMPILE probe: every shared handler TU compiles for
     x86_64 AND aarch64 with the production flags; the architecture specific
     handler compiles without any register-frame type.
-  * the UAPI defines exactly SYS_0..SYS_89
+  * the UAPI defines exactly SYS_0..SYS_92
     COMPILE-TIME probe: ``_Static_assert(SYS_x == N)`` for every definition
-    plus the complete 0..89 range check.
+    plus the complete 0..92 range check.
   * the dispatch table keys / trace names match the UAPI
     ELF RELOCATION probe on the compiled dispatch table (slot -> handler
     symbol, slot -> trace name) plus a LINK-TIME probe: every handler
@@ -53,7 +53,7 @@ SHARED_HANDLER_DIR = "kernel/syscall"
 ARCH_HANDLER_DIR = "kernel/arch/x86_64/syscall"
 UAPI_HEADER = "uapi/syscall.h"
 
-EXPECTED_SYSCALLS = 90
+EXPECTED_SYSCALLS = 93
 # SYS_getpeername used to be the one defined-but-unimplemented slot.  The Dropbear
 # SSH server landed a real do_getpeername() behind it, so every slot in the table
 # must now dispatch; the number itself stays pinned so the UAPI cannot drift.
