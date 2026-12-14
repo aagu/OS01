@@ -51,12 +51,15 @@ static void close_all_rx_fds(wm_client_conn_t *c)
     c->rx_fd_count = 0u;
 }
 
-static int pop_rx_fd_at(wm_client_conn_t *c, size_t frame_start)
+static int pop_rx_fd_for_frame(wm_client_conn_t *c, size_t frame_start)
 {
     if (!c || c->rx_fd_count == 0u) {
         return -1;
     }
-    if (c->rx_fds[0].rx_offset != frame_start) {
+    /* On SOCK_STREAM (POSIX/Linux/OS01), an SCM_RIGHTS fd arrives at or
+     * before byte 0 of its frame (preceding non-fd bytes may coalesce into
+     * the same recvmsg), never after frame_start. */
+    if (c->rx_fds[0].rx_offset > frame_start) {
         return -1;
     }
     int fd = c->rx_fds[0].fd;
@@ -66,11 +69,6 @@ static int pop_rx_fd_at(wm_client_conn_t *c, size_t frame_start)
     }
     c->rx_fd_count--;
     return fd;
-}
-
-static bool has_stray_rx_fd_before(const wm_client_conn_t *c, size_t frame_end)
-{
-    return c && c->rx_fd_count > 0u && c->rx_fds[0].rx_offset < frame_end;
 }
 
 static void queue_release_event(wm_win_shm_state_t *st, uint32_t buffer_id, uint32_t buffer_gen)
@@ -977,11 +975,8 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
             size_t frame_start = offset;
             size_t frame_end = offset + consumed;
             if (hdr.type == WM_REQ_ATTACH_SHM_FD) {
-                int shm_fd = pop_rx_fd_at(c, frame_start);
-                if (shm_fd < 0 || has_stray_rx_fd_before(c, frame_end)) {
-                    if (shm_fd >= 0) {
-                        close(shm_fd);
-                    }
+                int shm_fd = pop_rx_fd_for_frame(c, frame_start);
+                if (shm_fd < 0) {
                     close_all_rx_fds(c);
                     send_error(srv, client_idx, hdr.object_id, WM_ERR_PROTOCOL,
                                WM_REQ_ATTACH_SHM_FD, 0);
@@ -990,13 +985,6 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
                 }
                 handle_attach_shm_fd(srv, client_idx, &hdr, payload, shm_fd);
             } else {
-                if (has_stray_rx_fd_before(c, frame_end)) {
-                    close_all_rx_fds(c);
-                    send_error(srv, client_idx, hdr.object_id, WM_ERR_PROTOCOL,
-                               hdr.type, 0);
-                    c->drop_requested = true;
-                    break;
-                }
                 dispatch_frame(srv, client_idx, &hdr, payload);
             }
             offset = frame_end;
@@ -1014,6 +1002,13 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
                     c->rx_fds[i].rx_offset = 0u;
                 }
             }
+        }
+        /* Any fd still queued after draining all complete frames with no
+         * partial frame remaining is a stray/unmatched fd -> protocol error. */
+        if (!c->drop_requested && c->rx_len == 0u && c->rx_fd_count > 0u) {
+            close_all_rx_fds(c);
+            send_error(srv, client_idx, 0, WM_ERR_PROTOCOL, 0, 0);
+            c->drop_requested = true;
         }
 
         if (c->drop_requested) {
