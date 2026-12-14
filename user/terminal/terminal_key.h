@@ -1,0 +1,33 @@
+#ifndef _TERMINAL_KEY_H
+#define _TERMINAL_KEY_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <wm/wm_proto.h>
+
+/* Modifier bitmasks matching gui_modifier_t in libgui/include/gui/gui_event.h */
+#define TERM_MOD_LSHIFT (1u << 0)
+#define TERM_MOD_RSHIFT (1u << 1)
+#define TERM_MOD_LCTRL  (1u << 2)
+#define TERM_MOD_RCTRL  (1u << 3)
+#define TERM_MOD_LALT   (1u << 4)
+#define TERM_MOD_RALT   (1u << 5)
+#define TERM_MOD_CAPS   (1u << 6)
+
+#define TERM_MOD_SHIFT  (TERM_MOD_LSHIFT | TERM_MOD_RSHIFT)
+#define TERM_MOD_CTRL   (TERM_MOD_LCTRL  | TERM_MOD_RCTRL)
+#define TERM_MOD_ALT    (TERM_MOD_LALT   | TERM_MOD_RALT)
+
+typedef struct {
+    uint8_t bytes[16];
+    size_t  len;
+    bool    send_sigint; /* true for Ctrl+C so caller can deliver SIGINT to fg pgrp */
+} term_key_result_t;
+
+/* Translate a libwm key event into VT100/ASCII bytes for the PTY master.
+ * Returns true if at least one byte was produced (out->len > 0), false if
+ * the event should be ignored (unfocused, key release, pure modifier, etc.). */
+bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t *out);
+
+#endif /* _TERMINAL_KEY_H */
