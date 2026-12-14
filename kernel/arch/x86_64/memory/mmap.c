@@ -20,7 +20,8 @@
 #include <memory/shared_backing.h>
 #include <memory/user_vm_range.h>
 #include <memory/user_vm_fault.h>
-#include <fs/file.h>            // files_get_file / files_put_file
+#include <fs/file.h>
+#include <fs/tmpfs.h>            // files_get_file / files_put_file
 #include <arch/spinlock.h>      // mm->lock
 #include <arch/x86_64/pte.h>    // PAGE_* hardware bits, x86_pte_4k_*
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR / stack window
@@ -221,9 +222,15 @@ static int x86_edit_check_vma(void *ctxp, enum user_vm_edit_kind kind,
         if (vma->vm_flags & VMA_IO)
             return -EPERM;
         if ((vma->vm_flags & VMA_SHARED) && vma->vm_shared_backing &&
-            (prot & VMA_PROT_WRITE) &&
-            !(vma->vm_flags & VMA_SHARED_MAYWRITE))
-            return -EACCES;
+            (prot & VMA_PROT_WRITE)) {
+            if (!(vma->vm_flags & VMA_SHARED_MAYWRITE))
+                return -EACCES;
+            uint32_t seals = 0;
+            if (vma->vm_file &&
+                tmpfs_memfd_get_seals(vma->vm_file, &seals) == 0 &&
+                (seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)))
+                return -EACCES;
+        }
         if ((vma->vm_start < ctx->start || vma->vm_end > ctx->end) &&
             vma->vm_file && !vma_file_window_valid(vma))
             return -EINVAL;
@@ -745,7 +752,7 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         int gap_rc = mmap_find_gap_locked(mm, length, limit, &addr);
         if (gap_rc != 0 || mm_user_range_protected(mm, addr, addr + length)) {
             spin_unlock(&mm->lock);
-            if (backing) shared_backing_put(backing);
+            if (backing) { if (vm_flags_base & VMA_SHARED_MAYWRITE) shared_backing_write_put(backing); shared_backing_put(backing); }
             if (file_node) vfs_node_put(file_node);
             if (file) files_put_file(file);
             return -ENOMEM;
@@ -761,7 +768,7 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
                                 &x86_vm_edit_ops, &ectx, &edit);
         if (rc != 0) {
             spin_unlock(&mm->lock);
-            if (backing) shared_backing_put(backing);
+            if (backing) { if (vm_flags_base & VMA_SHARED_MAYWRITE) shared_backing_write_put(backing); shared_backing_put(backing); }
             if (file_node) vfs_node_put(file_node);
             if (file) files_put_file(file);
             return rc;
@@ -769,7 +776,7 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         rc = user_vm_edit_prepare(&edit);
         if (rc != 0) {
             spin_unlock(&mm->lock);
-            if (backing) shared_backing_put(backing);
+            if (backing) { if (vm_flags_base & VMA_SHARED_MAYWRITE) shared_backing_write_put(backing); shared_backing_put(backing); }
             if (file_node) vfs_node_put(file_node);
             if (file) files_put_file(file);
             return rc;
@@ -781,7 +788,7 @@ int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         if (flags & MAP_FIXED)
             user_vm_edit_cancel(&edit);
         spin_unlock(&mm->lock);
-        if (backing) shared_backing_put(backing);
+        if (backing) { if (vm_flags_base & VMA_SHARED_MAYWRITE) shared_backing_write_put(backing); shared_backing_put(backing); }
         if (file_node) vfs_node_put(file_node);
         if (file) files_put_file(file);
         return -ENOMEM;

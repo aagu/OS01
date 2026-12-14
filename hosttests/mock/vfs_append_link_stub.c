@@ -69,3 +69,15 @@ __attribute__((weak)) void shared_backing_truncate(
 {
     (void)node; (void)new_size;
 }
+
+__attribute__((weak)) int tmpfs_node_check_write_seals(
+    struct vfs_node *node, uint64_t offset, size_t size, bool is_append)
+{
+    (void)node; (void)offset; (void)size; (void)is_append;
+    return 0;
+}
+__attribute__((weak)) uint32_t shared_backing_writable_count(struct vfs_node *node)
+{
+    (void)node;
+    return 0;
+}

@@ -54,3 +54,9 @@ __attribute__((weak)) void shared_backing_truncate(
 {
     (void)node; (void)new_size;
 }
+
+__attribute__((weak)) uint32_t shared_backing_writable_count(struct vfs_node *node)
+{
+    (void)node;
+    return 0;
+}

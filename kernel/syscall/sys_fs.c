@@ -6,6 +6,7 @@
 #include <memory/uaccess.h>
 #include <memory/shared_backing.h>
 #include <fs/vfs.h>
+#include <fs/tmpfs.h>
 #include <fs/unix_socket.h>
 #include <fs/devfs.h>
 #include <fs/file.h>
@@ -315,6 +316,58 @@ out_open:
     if (f) file_free(f);
     if (path_copy) kfree(path_copy);
     return ret;
+}
+
+static __attribute__((noinline)) int64_t sys_memfd_create_impl(
+    const char *user_name, unsigned int flags)
+{
+    if (!current || !current->files)
+        return -EBADF;
+    if (!user_name)
+        return -EFAULT;
+    if (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING))
+        return -EINVAL;
+
+    char *kname = kmalloc(256);
+    if (!kname)
+        return -ENOMEM;
+
+    int nlen = syscall_strnlen_user((uint64_t)(uintptr_t)user_name, 256);
+    if (nlen < 0) {
+        kfree(kname);
+        return -EFAULT;
+    }
+    if (nlen >= 256 || nlen > 249) {
+        kfree(kname);
+        return -EINVAL;
+    }
+    if (nlen > 0 && copy_from_user_ft(kname, user_name, (size_t)nlen) < 0) {
+        kfree(kname);
+        return -EFAULT;
+    }
+    kname[nlen] = '\0';
+
+    vfs_node_t *node = NULL;
+    int rc = tmpfs_memfd_create(kname, flags, &node);
+    kfree(kname);
+    if (rc < 0)
+        return rc;
+
+    file_t *f = file_alloc();
+    if (!f) {
+        vfs_node_put(node);
+        return -ENOMEM;
+    }
+    f->type  = FD_VFS;
+    f->node  = node;
+    f->flags = O_RDWR | ((flags & MFD_CLOEXEC) ? O_CLOEXEC : 0);
+
+    int newfd = fd_alloc(current->files, f);
+    if (newfd < 0) {
+        file_free(f);
+        return newfd;
+    }
+    return newfd;
 }
 
 int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
@@ -773,13 +826,16 @@ rwv_done:
             break;
         }
 
-        if (fd < 0 || fd >= NOFILE || !current->files ||
-            !current->files->fd[fd]) {
+        if (fd < 0 || fd >= NOFILE || !current->files) {
             syscall_result = -EBADF;
             break;
         }
 
-        file_t *f = current->files->fd[fd];
+        file_t *f = files_get_file(current->files, fd);
+        if (!f) {
+            syscall_result = -EBADF;
+            break;
+        }
 
         switch (cmd) {
         case F_GETFD:
@@ -804,10 +860,34 @@ rwv_done:
             syscall_result = 0;
             break;
         }
+        case F_GET_SEALS: {
+            if (f->type != FD_VFS || !f->node) {
+                syscall_result = -EINVAL;
+            } else {
+                uint32_t seals = 0;
+                int src = tmpfs_memfd_get_seals(f->node, &seals);
+                syscall_result = (src == 0) ? (int64_t)seals : (int64_t)src;
+            }
+            break;
+        }
+        case F_ADD_SEALS: {
+            if (f->type != FD_VFS || !f->node) {
+                syscall_result = -EINVAL;
+            } else {
+                int acc = f->flags & 3;
+                if (acc != O_WRONLY && acc != O_RDWR) {
+                    syscall_result = -EPERM;
+                } else {
+                    syscall_result = (int64_t)tmpfs_memfd_add_seals(f->node, (uint32_t)arg);
+                }
+            }
+            break;
+        }
         default:
             syscall_result = -EINVAL;
             break;
         }
+        files_put_file(f);
         break;
     }
 case SYS_ioctl: {
@@ -1133,17 +1213,40 @@ case SYS_ioctl: {
         int fd = (int)ctx->args[0];
         int64_t length = (int64_t)ctx->args[1];
 
-        if (fd < 0 || fd >= NOFILE || !current->files ||
-            !current->files->fd[fd]) {
+        if (length < 0) {
+            syscall_result = -EINVAL;
+            break;
+        }
+        if (fd < 0 || fd >= NOFILE || !current->files) {
             syscall_result = -EBADF;
             break;
         }
 
-        file_t *f = current->files->fd[fd];
-        if (!f->node) { syscall_result = -ENOENT; break; }
+        file_t *f = files_get_file(current->files, fd);
+        if (!f) {
+            syscall_result = -EBADF;
+            break;
+        }
+        if (f->type != FD_VFS || !f->node) {
+            files_put_file(f);
+            syscall_result = -EINVAL;
+            break;
+        }
+        int acc = f->flags & 3;
+        if (acc != O_WRONLY && acc != O_RDWR) {
+            files_put_file(f);
+            syscall_result = -EINVAL;
+            break;
+        }
 
         int ret = vfs_truncate(f->node, (uint64_t)length);
+        files_put_file(f);
         syscall_result = (int64_t)ret;
+        break;
+    }
+    case SYS_memfd_create: {
+        syscall_result = sys_memfd_create_impl(
+            (const char *)ctx->args[0], (unsigned int)ctx->args[1]);
         break;
     }
     case SYS_fsync: {

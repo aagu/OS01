@@ -48,6 +48,7 @@ struct shared_page_node {
 
 struct shared_backing {
     uint32_t refs;
+    uint32_t write_refs;
     bool     anon;
     uint64_t sync_gen;
     struct vfs_node *node;              /* file-backed: held reference */
@@ -305,6 +306,36 @@ void shared_backing_put(struct shared_backing *backing)
 
     if (destroy)
         backing_destroy(backing);
+}
+
+void shared_backing_write_get(struct shared_backing *backing)
+{
+    if (!backing)
+        return;
+    uint64_t flags = REGISTRY_LOCK();
+    backing->write_refs++;
+    REGISTRY_UNLOCK(flags);
+}
+
+void shared_backing_write_put(struct shared_backing *backing)
+{
+    if (!backing)
+        return;
+    uint64_t flags = REGISTRY_LOCK();
+    if (backing->write_refs > 0)
+        backing->write_refs--;
+    REGISTRY_UNLOCK(flags);
+}
+
+uint32_t shared_backing_writable_count(struct vfs_node *node)
+{
+    if (!node || !node->mount || node->ino == 0)
+        return 0;
+    uint64_t flags = REGISTRY_LOCK();
+    struct shared_backing *found = file_find_locked(node->mount, node->ino);
+    uint32_t n = found ? found->write_refs : 0;
+    REGISTRY_UNLOCK(flags);
+    return n;
 }
 
 static int backing_get_page(struct shared_backing *backing, uint64_t index,

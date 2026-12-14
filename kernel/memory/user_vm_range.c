@@ -35,8 +35,11 @@ static void split_vma_with_spare(const struct user_vm_edit *edit,
     }
     if (right->vm_file)
         vfs_node_get(right->vm_file);
-    if (right->vm_shared_backing)
+    if (right->vm_shared_backing) {
         shared_backing_get(right->vm_shared_backing);
+        if (right->vm_flags & VMA_SHARED_MAYWRITE)
+            shared_backing_write_get(right->vm_shared_backing);
+    }
     left->vm_end = at;
     vm_area_insert_sorted(edit->mm, right);
 }
@@ -307,6 +310,8 @@ void user_vm_retired_put(list_t *retired)
         vma_t *v = container_of(retired->next, vma_t, list);
         list_del(&v->list);
         if (v->vm_shared_backing) {
+            if (v->vm_flags & VMA_SHARED_MAYWRITE)
+                shared_backing_write_put(v->vm_shared_backing);
             shared_backing_put(v->vm_shared_backing);
             v->vm_shared_backing = NULL;
         }

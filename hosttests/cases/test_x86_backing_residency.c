@@ -526,3 +526,9 @@ int main(void)
     RUN_ALL_TESTS();
     return __test_stats.failed == 0 ? 0 : 1;
 }
+
+__attribute__((weak)) int tmpfs_memfd_get_seals(vfs_node_t *node, uint32_t *out_seals)
+{
+    (void)node; (void)out_seals;
+    return -EINVAL;
+}

@@ -36,8 +36,11 @@ void x86_vma_destroy_node(vma_t *vma)
 {
     if (!vma) return;
     vm_area_unlink(vma);
-    if (vma->vm_shared_backing)
+    if (vma->vm_shared_backing) {
+        if (vma->vm_flags & VMA_SHARED_MAYWRITE)
+            shared_backing_write_put(vma->vm_shared_backing);
         shared_backing_put(vma->vm_shared_backing);
+    }
     if (vma->vm_file)
         vfs_node_put(vma->vm_file);
     kfree(vma);
@@ -143,8 +146,11 @@ int fork_vma_copy(mm_t *child_mm, mm_t *parent_mm)
         list_init(&cv->list);
         if (cv->vm_file)
             vfs_node_get(cv->vm_file);
-        if (cv->vm_shared_backing)
+        if (cv->vm_shared_backing) {
             shared_backing_get(cv->vm_shared_backing);
+            if (cv->vm_flags & VMA_SHARED_MAYWRITE)
+                shared_backing_write_get(cv->vm_shared_backing);
+        }
         vm_area_insert_sorted(child_mm, cv);
 
         pos = pos->next;

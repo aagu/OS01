@@ -39,3 +39,9 @@ __attribute__((weak)) void shared_backing_write_overlay(
 {
     (void)node; (void)offset; (void)size; (void)buf;
 }
+
+__attribute__((weak)) uint32_t shared_backing_writable_count(struct vfs_node *node)
+{
+    (void)node;
+    return 0;
+}

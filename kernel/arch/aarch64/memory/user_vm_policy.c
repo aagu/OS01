@@ -25,7 +25,8 @@
 
 #include <arch/mmu.h>           /* AARCH64_USER_MIN / AARCH64_USER_LIMIT */
 #include <errno.h>
-#include <fs/file.h>                    /* files_get_file (mmap fd) */
+#include <fs/file.h>
+#include <fs/tmpfs.h>                    /* files_get_file (mmap fd) */
 #include <kernel.h>             /* container_of */
 #ifdef AARCH64_USER_RUNTIME_TEST
 #include <selftest/aarch64_user_runtime.h>
@@ -127,16 +128,22 @@ void aarch64_user_vm_vma_get_refs(vma_t *v)
         return;
     if (v->vm_file)
         vfs_node_get(v->vm_file);
-    if (v->vm_shared_backing)
+    if (v->vm_shared_backing) {
         shared_backing_get(v->vm_shared_backing);
+        if (v->vm_flags & VMA_SHARED_MAYWRITE)
+            shared_backing_write_get(v->vm_shared_backing);
+    }
 }
 
 void aarch64_user_vm_vma_put_refs(vma_t *v)
 {
     if (!v)
         return;
-    if (v->vm_shared_backing)
+    if (v->vm_shared_backing) {
+        if (v->vm_flags & VMA_SHARED_MAYWRITE)
+            shared_backing_write_put(v->vm_shared_backing);
         shared_backing_put(v->vm_shared_backing);
+    }
     if (v->vm_file)
         vfs_node_put(v->vm_file);
 }
@@ -679,8 +686,15 @@ static int a64_edit_check_vma(void *ctxp, enum user_vm_edit_kind kind,
         if (!policy_vma_is_mmap(vma))
             return -ENOMEM;
         if ((prot & VMA_PROT_WRITE) && (vma->vm_flags & VMA_SHARED) &&
-            vma->vm_shared_backing && !(vma->vm_flags & VMA_SHARED_MAYWRITE))
-            return -EACCES;
+            vma->vm_shared_backing) {
+            if (!(vma->vm_flags & VMA_SHARED_MAYWRITE))
+                return -EACCES;
+            uint32_t seals = 0;
+            if (vma->vm_file &&
+                tmpfs_memfd_get_seals(vma->vm_file, &seals) == 0 &&
+                (seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)))
+                return -EACCES;
+        }
         return 0;
     }
     return 0;
@@ -809,10 +823,14 @@ static const struct user_vm_edit_ops a64_vm_edit_ops = {
 /* Release the mmap entry's transient references (node + object):
  * the VMA never took ownership. */
 static void mmap_release_transient(vfs_node_t *file_node,
-                                   struct shared_backing *backing)
+                                   struct shared_backing *backing,
+                                   bool maywrite)
 {
-    if (backing)
+    if (backing) {
+        if (maywrite)
+            shared_backing_write_put(backing);
         shared_backing_put(backing);
+    }
     if (file_node)
         vfs_node_put(file_node);
 }
@@ -964,7 +982,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
             file_backed ? (uint32_t)f->flags : 0,
             off, alen, &cap_flags, &backing);
         if (orc != 0) {
-            mmap_release_transient(file_node, backing);
+            mmap_release_transient(file_node, backing, maywrite);
             MMAP_RETURN(orc);
         }
         maywrite = (cap_flags & VMA_SHARED_MAYWRITE) != 0;
@@ -976,7 +994,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
         if ((hint & ((uint64_t)PAGE_4K_SIZE - 1)) ||
             hint < USER_VM_MMAP_BASE || hint >= AARCH64_USER_LIMIT ||
             alen > AARCH64_USER_LIMIT - hint) {
-        mmap_release_transient(file_node, backing);
+        mmap_release_transient(file_node, backing, maywrite);
             MMAP_RETURN(-EINVAL);
         }
         if (fixed) {
@@ -992,7 +1010,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     }
 
     if (cand == 0 && fixed) {
-        mmap_release_transient(file_node, backing);
+        mmap_release_transient(file_node, backing, maywrite);
         MMAP_RETURN(-EINVAL);      /* MAP_FIXED without a usable hint */
     }
 
@@ -1014,7 +1032,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
         }
         if (cursor >= AARCH64_USER_LIMIT ||
             alen > AARCH64_USER_LIMIT - cursor) {
-        mmap_release_transient(file_node, backing);
+        mmap_release_transient(file_node, backing, maywrite);
             MMAP_RETURN(-ENOMEM);
         }
         cand = cursor;
@@ -1023,7 +1041,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     if (!fixed) {
         vma_t *v = kmalloc(sizeof(*v));
         if (!v) {
-            mmap_release_transient(file_node, backing);
+            mmap_release_transient(file_node, backing, maywrite);
             MMAP_RETURN(-ENOMEM);
         }
         list_init(&v->list);
@@ -1053,13 +1071,13 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     int erc = user_vm_edit_check(mm, cand, end, USER_VM_REPLACE, 0,
                                  &a64_vm_edit_ops, &ectx, &edit);
     if (erc != 0) {
-        mmap_release_transient(file_node, backing);
+        mmap_release_transient(file_node, backing, maywrite);
         MMAP_RETURN(erc);
     }
 
     vma_t *v = kmalloc(sizeof(*v));
     if (!v) {
-        mmap_release_transient(file_node, backing);
+        mmap_release_transient(file_node, backing, maywrite);
         MMAP_RETURN(-ENOMEM);
     }
     list_init(&v->list);
@@ -1076,7 +1094,7 @@ int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
     erc = user_vm_edit_prepare(&edit);
     if (erc != 0) {
         kfree(v);
-        mmap_release_transient(file_node, backing);
+        mmap_release_transient(file_node, backing, maywrite);
         MMAP_RETURN(erc);
     }
 

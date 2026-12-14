@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <fs/file.h>
+#include <fs/tmpfs.h>
 #include <fs/vfs.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
@@ -161,6 +162,7 @@ int user_vm_open_backing(vfs_node_t *file, uint32_t fd_flags,
         struct shared_backing *sb = NULL;
         if (shared_backing_create_anon(&sb) != 0)
             return -ENOMEM;
+        shared_backing_write_get(sb);
         *vma_flags |= VMA_SHARED_MAYWRITE;
         *out = sb;
         return 0;
@@ -181,8 +183,24 @@ int user_vm_open_backing(vfs_node_t *file, uint32_t fd_flags,
     if (rc != 0)
         return rc;
 
-    if (mode == O_RDWR)
-        *vma_flags |= VMA_SHARED_MAYWRITE;
+    if (mode == O_RDWR) {
+        /* Increment write_refs BEFORE checking memfd seals under g_memfd_ctx.lock
+         * to close the Dekker race with concurrent F_ADD_SEALS(F_SEAL_WRITE). */
+        shared_backing_write_get(sb);
+        uint32_t seals = 0;
+        if (tmpfs_memfd_get_seals(file, &seals) == 0 &&
+            (seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) {
+            shared_backing_write_put(sb);
+            if (*vma_flags & VMA_PROT_WRITE) {
+                shared_backing_put(sb);
+                return -EPERM;
+            }
+            /* Read-only MAP_SHARED on an O_RDWR write-sealed memfd:
+             * succeed without VMA_SHARED_MAYWRITE so mprotect cannot upgrade it. */
+        } else {
+            *vma_flags |= VMA_SHARED_MAYWRITE;
+        }
+    }
     *out = sb;
     return 0;
 }

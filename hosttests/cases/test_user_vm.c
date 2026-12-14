@@ -36,6 +36,7 @@
 #include <memory/vma.h>
 #include <memory/vmm.h>
 #include <memory/shared_backing.h>
+#include <fs/tmpfs.h>
 #include <uapi/syscall.h>
 #include "../mock/test_cpu_capacity.h"
 
@@ -3979,6 +3980,82 @@ TEST_FUNC(test_dirty_child_root_rejected)
     destroy_mm(parent);
 }
 
+
+static struct vfs_node *g_memfd_seal_node = NULL;
+static uint32_t g_memfd_seal_bits = 0;
+
+int tmpfs_memfd_get_seals(struct vfs_node *node, uint32_t *out_seals)
+{
+    if (node && node == g_memfd_seal_node && out_seals) {
+        *out_seals = g_memfd_seal_bits;
+        return 0;
+    }
+    return -EINVAL;
+}
+
+TEST_FUNC(test_shared_backing_write_refs_and_memfd_seals)
+{
+    user_vm_test_reset();
+    struct vfs_mount *m = user_vm_test_make_mount("tmpfs");
+    static const unsigned char backend[16384] = { [0] = 0x5A };
+    struct vfs_node *na = user_vm_test_make_mount_node(m, 142, backend,
+                                                       sizeof(backend));
+    file_t wr = sb_fd(na, O_RDWR);
+    user_vm_test_set_files(&wr);
+
+    g_memfd_seal_node = na;
+    g_memfd_seal_bits = 0;
+
+    mm_t *mm = new_mm(HEAP_BASE);
+    /* Writable MAP_SHARED increments shared_backing_writable_count. */
+    assert_eq((int64_t)BASE,
+              test_mmap_file_call(mm, BASE, 2 * PAGE_4K_SIZE,
+                                  PROT_RW, MAP_SHARED, 0, 0));
+    assert_eq(1u, shared_backing_writable_count(na));
+
+    /* Unmapping one page splits the VMA (still 1 writable VMA). */
+    assert_eq(0, user_vm_munmap(mm, BASE, PAGE_4K_SIZE));
+    assert_eq(1u, shared_backing_writable_count(na));
+
+    /* F_SEAL_FUTURE_WRITE blocks new writable MAP_SHARED while existing stays. */
+    g_memfd_seal_bits = F_SEAL_FUTURE_WRITE;
+    assert_eq(-EPERM,
+              test_mmap_file_call(mm, BASE + 0x4000, PAGE_4K_SIZE,
+                                  PROT_RW, MAP_SHARED, 0, 0));
+    assert_eq(1u, shared_backing_writable_count(na));
+
+    /* New read-only MAP_SHARED on O_RDWR fd succeeds without adding write_ref,
+     * and cannot be upgraded via mprotect(PROT_RW). */
+    assert_eq((int64_t)(BASE + 0x4000),
+              test_mmap_file_call(mm, BASE + 0x4000, PAGE_4K_SIZE,
+                                  PROT_READ, MAP_SHARED, 0, 0));
+    assert_eq(1u, shared_backing_writable_count(na));
+    assert_eq(-EACCES,
+              user_vm_mprotect(mm, BASE + 0x4000, PAGE_4K_SIZE, PROT_RW));
+
+    /* Destroy drops all write_refs back to 0. */
+    destroy_mm(mm);
+    assert_eq(0u, shared_backing_writable_count(na));
+
+    /* F_SEAL_WRITE blocks writable MAP_SHARED, allows read-only MAP_SHARED. */
+    g_memfd_seal_bits = F_SEAL_WRITE;
+    mm_t *mm2 = new_mm(HEAP_BASE);
+    assert_eq(-EPERM,
+              test_mmap_file_call(mm2, BASE, PAGE_4K_SIZE,
+                                  PROT_RW, MAP_SHARED, 0, 0));
+    assert_eq(0u, shared_backing_writable_count(na));
+    assert_eq((int64_t)BASE,
+              test_mmap_file_call(mm2, BASE, PAGE_4K_SIZE,
+                                  PROT_READ, MAP_SHARED, 0, 0));
+    assert_eq(0u, shared_backing_writable_count(na));
+    assert_eq(-EACCES,
+              user_vm_mprotect(mm2, BASE, PAGE_4K_SIZE, PROT_RW));
+
+    destroy_mm(mm2);
+    g_memfd_seal_node = NULL;
+    g_memfd_seal_bits = 0;
+}
+
 TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
     TEST_ENTRY(test_munmap_across_holes_and_fragments),
@@ -4059,6 +4136,7 @@ TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_prot_none_to_rx_roundtrip),
     TEST_ENTRY(test_invalidate_backing_boundaries),
     TEST_ENTRY(test_dirty_child_root_rejected),
+    TEST_ENTRY(test_shared_backing_write_refs_and_memfd_seals),
 TEST_LIST_END
 
 int main(void)

@@ -13,6 +13,7 @@
 #include <fs/tmpfs.h>
 #include <fs/vfs.h>
 #include <fs/file.h>
+#include <memory/shared_backing.h>
 #include <core/debug.h>
 #include <memory/pmm.h>      // alloc_4k_page, free_4k_page
 #include <memory/memory.h>    // Phy_To_Virt, Virt_To_Phy
@@ -40,7 +41,10 @@ typedef struct tmpfs_block_ptr {
 typedef struct tmpfs_node {
     char               name[256];
     uint8_t            type;
+    bool               is_memfd;
+    uint32_t           seals;
     uint32_t           refcount;
+    uint64_t           ino;
     uint64_t           size;
     uint32_t           mode;
     uint32_t           uid;
@@ -294,8 +298,9 @@ static int tmpfs_write_locked(tmpfs_node_t *tn, struct vfs_node *node,
     if (node->mount) {
         /* Lock order: the mount mutex is held, the active lock is taken
          * inside it. */
+        uint64_t sync_ino = tn->ino ? tn->ino : (uint64_t)(uintptr_t)tn;
         spin_lock(&node->mount->active_lock);
-        vfs_active_nodes_sync_size_locked(node->mount, (uint64_t)(uintptr_t)tn,
+        vfs_active_nodes_sync_size_locked(node->mount, sync_ino,
                                           tn->size, tn->mtime);
         spin_unlock(&node->mount->active_lock);
     }
@@ -328,6 +333,16 @@ static int tmpfs_vfs_append(struct file *f, uint64_t size, const void *buffer)
     tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
     if (!tn) { tmpfs_unlock_ctx(ctx); return -EINVAL; }
+    if (tn->is_memfd) {
+        if (tn->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) {
+            tmpfs_unlock_ctx(ctx);
+            return -EPERM;
+        }
+        if (size > 0 && (tn->seals & F_SEAL_GROW)) {
+            tmpfs_unlock_ctx(ctx);
+            return -EPERM;
+        }
+    }
 
     uint64_t offset = tn->size;              /* the real end of the file */
     int n = tmpfs_write_locked(tn, node, offset, size, (void *)buffer);
@@ -678,17 +693,32 @@ static int tmpfs_vfs_rename(struct vfs_node *olddir, const char *oldname,
 
 static int tmpfs_vfs_truncate(struct vfs_node *node, uint64_t new_size)
 {
-    if (!node) return -1;
+    if (!node) return -EINVAL;
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(node);
     tmpfs_lock_ctx(ctx);
     tmpfs_node_t *tn = tmpfs_get_node(node);
-    if (!tn) { tmpfs_unlock_ctx(ctx); return -1; }
+    if (!tn) { tmpfs_unlock_ctx(ctx); return -EINVAL; }
+    if (tn->is_memfd) {
+        if (tn->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) {
+            tmpfs_unlock_ctx(ctx);
+            return -EPERM;
+        }
+        if (new_size < tn->size && (tn->seals & F_SEAL_SHRINK)) {
+            tmpfs_unlock_ctx(ctx);
+            return -EPERM;
+        }
+        if (new_size > tn->size && (tn->seals & F_SEAL_GROW)) {
+            tmpfs_unlock_ctx(ctx);
+            return -EPERM;
+        }
+    }
     tmpfs_truncate_blocks(tn, new_size);
     tn->size = new_size;
     node->size = new_size;
     if (node->mount) {
+        uint64_t sync_ino = tn->ino ? tn->ino : (uint64_t)(uintptr_t)tn;
         spin_lock(&node->mount->active_lock);
-        vfs_active_nodes_sync_size_locked(node->mount, (uint64_t)(uintptr_t)tn,
+        vfs_active_nodes_sync_size_locked(node->mount, sync_ino,
                                           tn->size, tn->mtime);
         spin_unlock(&node->mount->active_lock);
     }
@@ -902,8 +932,171 @@ int tmpfs_register_fs(void)
     return vfs_register_filesystem(&tmpfs_fs_type);
 }
 
+// ═══════════════════════════════════════════════════════════════════
+//  memfd_create & File Sealing (anonymous tmpfs mount)
+// ═══════════════════════════════════════════════════════════════════
+
+static struct vfs_mount g_memfd_mount;
+static tmpfs_mount_ctx_t g_memfd_ctx;
+static volatile uint32_t g_memfd_inited = 0;
+static uint64_t g_memfd_next_ino = 0;
+
+static void tmpfs_memfd_ensure_init(void)
+{
+    if (__atomic_load_n(&g_memfd_inited, __ATOMIC_ACQUIRE) == 2u)
+        return;
+    uint32_t expected = 0;
+    if (__atomic_compare_exchange_n(&g_memfd_inited, &expected, 1u, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        memset(&g_memfd_mount, 0, sizeof(g_memfd_mount));
+        memset(&g_memfd_ctx, 0, sizeof(g_memfd_ctx));
+        g_memfd_mount.fs_type = &tmpfs_fs_type;
+        g_memfd_mount.i_ops   = &tmpfs_iops;
+        g_memfd_mount.f_ops   = &tmpfs_fops;
+        g_memfd_mount.fs_data = &g_memfd_ctx;
+        spin_init(&g_memfd_mount.active_lock);
+        mutex_init(&g_memfd_ctx.lock);
+        __atomic_store_n(&g_memfd_inited, 2u, __ATOMIC_RELEASE);
+    } else {
+        while (__atomic_load_n(&g_memfd_inited, __ATOMIC_ACQUIRE) != 2u) {
+            /* spin until one-time init completes */
+        }
+    }
+}
+
+int tmpfs_memfd_create(const char *name, unsigned int flags, struct vfs_node **out_node)
+{
+    if (!out_node || !name)
+        return -EINVAL;
+    *out_node = NULL;
+    if (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING))
+        return -EINVAL;
+    size_t nlen = strlen(name);
+    if (nlen > 249)
+        return -EINVAL;
+
+    tmpfs_memfd_ensure_init();
+
+    tmpfs_node_t *tn = calloc(1, sizeof(tmpfs_node_t));
+    struct vfs_node *vn = calloc(1, sizeof(struct vfs_node));
+    char *vn_name = kmalloc(VFS_NAME_MAX);
+    if (!tn || !vn || !vn_name) {
+        if (tn) kfree(tn);
+        if (vn) free(vn);
+        if (vn_name) kfree(vn_name);
+        return -ENOMEM;
+    }
+
+    uint64_t ino = __sync_add_and_fetch(&g_memfd_next_ino, 1);
+    memcpy(tn->name, "memfd:", 6);
+    memcpy(tn->name + 6, name, nlen);
+    tn->name[6 + nlen] = '\0';
+
+    tn->type     = VFS_FILE;
+    tn->is_memfd = true;
+    tn->seals    = (flags & MFD_ALLOW_SEALING) ? 0u : F_SEAL_SEAL;
+    tn->refcount = 1;
+    tn->ino      = ino;
+    tn->size     = 0;
+    tn->mode     = S_IFREG | 0600;
+    tn->nlink    = 1;
+
+    strncpy(vn_name, tn->name, VFS_NAME_MAX - 1);
+    vn_name[VFS_NAME_MAX - 1] = '\0';
+
+    vn->name     = vn_name;
+    vn->type     = VFS_FILE;
+    vn->ino      = ino;
+    vn->size     = 0;
+    vn->mode     = tn->mode;
+    vn->nlink    = 1;
+    vn->fs_data  = tn;
+    vn->i_ops    = &tmpfs_iops;
+    vn->f_ops    = &tmpfs_fops;
+    vn->mount    = &g_memfd_mount;
+    vn->parent   = NULL;
+    vn->refcount = 1;
+
+    tmpfs_lock_ctx(&g_memfd_ctx);
+    vfs_active_node_register(vn);
+    tmpfs_unlock_ctx(&g_memfd_ctx);
+
+    *out_node = vn;
+    return 0;
+}
+
+int tmpfs_memfd_get_seals(struct vfs_node *node, uint32_t *out_seals)
+{
+    if (!node || !out_seals)
+        return -EINVAL;
+    if (node->mount != &g_memfd_mount)
+        return -EINVAL;
+    tmpfs_lock_ctx(&g_memfd_ctx);
+    tmpfs_node_t *tn = (tmpfs_node_t *)node->fs_data;
+    if (!tn || !tn->is_memfd) {
+        tmpfs_unlock_ctx(&g_memfd_ctx);
+        return -EINVAL;
+    }
+    *out_seals = tn->seals;
+    tmpfs_unlock_ctx(&g_memfd_ctx);
+    return 0;
+}
+
+int tmpfs_memfd_add_seals(struct vfs_node *node, uint32_t seals)
+{
+    if (!node)
+        return -EINVAL;
+    if (seals & ~TMPFS_MEMFD_KNOWN_SEALS)
+        return -EINVAL;
+    if (node->mount != &g_memfd_mount)
+        return -EINVAL;
+    tmpfs_lock_ctx(&g_memfd_ctx);
+    tmpfs_node_t *tn = (tmpfs_node_t *)node->fs_data;
+    if (!tn || !tn->is_memfd) {
+        tmpfs_unlock_ctx(&g_memfd_ctx);
+        return -EINVAL;
+    }
+    if (tn->seals & F_SEAL_SEAL) {
+        tmpfs_unlock_ctx(&g_memfd_ctx);
+        return -EPERM;
+    }
+    if ((seals & F_SEAL_WRITE) && shared_backing_writable_count(node) > 0) {
+        tmpfs_unlock_ctx(&g_memfd_ctx);
+        return -EBUSY;
+    }
+    tn->seals |= seals;
+    tmpfs_unlock_ctx(&g_memfd_ctx);
+    return 0;
+}
+
+int tmpfs_node_check_write_seals(struct vfs_node *node, uint64_t offset,
+                                 size_t size, bool is_append)
+{
+    if (!node || node->mount != &g_memfd_mount)
+        return 0;
+    tmpfs_lock_ctx(&g_memfd_ctx);
+    tmpfs_node_t *tn = (tmpfs_node_t *)node->fs_data;
+    if (!tn || !tn->is_memfd) {
+        tmpfs_unlock_ctx(&g_memfd_ctx);
+        return 0;
+    }
+    if (tn->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) {
+        tmpfs_unlock_ctx(&g_memfd_ctx);
+        return -EPERM;
+    }
+    if (size > 0 && (tn->seals & F_SEAL_GROW)) {
+        if (is_append || offset > UINT64_MAX - size || offset + size > tn->size) {
+            tmpfs_unlock_ctx(&g_memfd_ctx);
+            return -EPERM;
+        }
+    }
+    tmpfs_unlock_ctx(&g_memfd_ctx);
+    return 0;
+}
+
 int tmpfs_init(void)
 {
+    tmpfs_memfd_ensure_init();
     int reg = tmpfs_register_fs();
     if (reg != 0 && reg != -EEXIST) {
         return reg;

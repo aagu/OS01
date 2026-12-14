@@ -352,3 +352,19 @@ __attribute__((weak)) int shared_backing_page(struct shared_backing *b, uint64_t
 __attribute__((weak)) int shared_backing_create_anon(struct shared_backing **o) { (void)o; return -ENOMEM; }
 __attribute__((weak)) int shared_backing_open_file(struct vfs_node *n, struct shared_backing **o) { (void)n; (void)o; return -EOPNOTSUPP; }
 __attribute__((weak)) int vfs_read(struct vfs_node *n, uint64_t o, uint64_t s, void *b) { (void)n; (void)o; (void)s; (void)b; return -EIO; }
+
+struct shared_backing;
+struct vfs_node;
+__attribute__((weak)) void shared_backing_write_get(struct shared_backing *backing)
+{
+    (void)backing;
+}
+__attribute__((weak)) void shared_backing_write_put(struct shared_backing *backing)
+{
+    (void)backing;
+}
+__attribute__((weak)) int tmpfs_memfd_get_seals(struct vfs_node *node, uint32_t *out_seals)
+{
+    (void)node; (void)out_seals;
+    return -EINVAL;
+}

@@ -1094,3 +1094,9 @@ void user_vm_test_reset(void)
     spin_init(&g_alloc_lock);
 }
 
+
+__attribute__((weak)) int tmpfs_memfd_get_seals(vfs_node_t *node, uint32_t *out_seals)
+{
+    (void)node; (void)out_seals;
+    return -EINVAL;
+}

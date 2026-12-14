@@ -1,4 +1,5 @@
 #include <fs/file.h>
+#include <fs/tmpfs.h>
 #include <fs/vfs.h>
 #include <core/debug.h>
 #include <sched/task.h>
@@ -1294,8 +1295,15 @@ static int64_t vfs_dev_file_write(file_t *f, const void *buf, uint64_t size)
     if (!kbuf) return -1;
 
     bool lock_pos = (f->type == FD_VFS);
-    if (lock_pos)
+    if (lock_pos) {
         mutex_lock(&f->pos_lock);
+        int seal_rc = tmpfs_node_check_write_seals(f->node, f->offset, size, false);
+        if (seal_rc < 0) {
+            mutex_unlock(&f->pos_lock);
+            kfree(kbuf);
+            return seal_rc;
+        }
+    }
 
     uint64_t committed = 0;
     for (;;) {

@@ -47,6 +47,12 @@ int shared_backing_create_anon(struct shared_backing **out);
 void shared_backing_get(struct shared_backing *backing);
 void shared_backing_put(struct shared_backing *backing);
 
+/* Track active writable MAP_SHARED VMA references (VMA_SHARED_MAYWRITE)
+ * for memfd F_SEAL_WRITE mutual exclusion. */
+void shared_backing_write_get(struct shared_backing *backing);
+void shared_backing_write_put(struct shared_backing *backing);
+uint32_t shared_backing_writable_count(struct vfs_node *node);
+
 /* Look up (or fill) the page at `index` pages into the object.
  * File-backed fills read one 4 KiB page from the backend at byte
  * offset index << PAGE_4K_SHIFT and zero-fill any short read or hole;

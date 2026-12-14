@@ -142,8 +142,11 @@ static vma_t *add_vma(mm_t *mm, uint64_t start, uint64_t end, uint64_t flags,
     v->vm_shared_backing = sb;
     if (file)
         vfs_node_get(file);
-    if (sb)
+    if (sb) {
         shared_backing_get(sb);
+        if (flags & VMA_SHARED_MAYWRITE)
+            shared_backing_write_get(sb);
+    }
     assert_eq(0, vm_area_insert_sorted(mm, v));
     return v;
 }
