@@ -11405,6 +11405,36 @@
       }
     },
     {
+      "id": "intr.signal.aarch64_delivery",
+      "owner": "host",
+      "component": "intr",
+      "behavior": "signal",
+      "trigger": "host runner links the production aarch64 signal TU and invokes arch_do_signal_delivery()",
+      "assertions": [
+        "a NULL current task or kernel thread (user_task == NULL) returns 0 without touching pending signals or regs",
+        "a NULL or non-EL0t frame clears default-ignored, SIG_IGN, and PID 1 SIG_DFL signals while preserving fatal and handler signals",
+        "an EL0t frame builds the 816-byte 16B-aligned sigframe, brackets copy_to_user_ft with vm_native_enter/leave, pairs kmalloc/kfree, and rolls back cleanly on allocation or copy failure",
+        "fatal default and missing-restorer paths call aarch64_vm_native_leave() before arch_syscall_exit(sig)"
+      ],
+      "failure_modes": [
+        "regs == NULL on aarch64 acts as a no-op stub and leaves default-ignored signals pending",
+        "non-EL0t frame delivers a user signal or corrupts kernel regs",
+        "sigframe copy or kmalloc failure leaks heap memory or mutates regs/pending",
+        "fatal signal path exits without leaving native VM authorization"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_signal_delivery.c",
+        "selector": "test_aarch64_signal_delivery",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test observing the unified aarch64 arch_do_signal_delivery() contract in the linked production TU"
+      }
+    },
+    {
       "id": "memory.brk.dispatcher",
       "owner": "host",
       "component": "memory",

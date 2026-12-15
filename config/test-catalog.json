@@ -1881,6 +1881,16 @@
       }
     },
     {
+      "id": "test_aarch64_signal_delivery",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_aarch64_signal_delivery.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_aarch64_sync_fault",
       "layer": "host",

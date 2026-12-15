@@ -442,7 +442,7 @@ ffff000040097bc0 T sys_native_signal
 ffff000040097c00 T sys_native_sigprocmask
 ffff000040097c40 T sys_native_sigreturn
 ffff000040097c80 T arch_syscall_sigreturn
-ffff000040097cc0 T aarch64_do_signal_delivery
+ffff000040097cc0 T arch_do_signal_delivery
 ffff0000400a4300 T context_run_return_work
 ffff0000400a4340 T arch_context_run_deferred_work
 ffff0000400a4380 T arch_context_reschedule_return
@@ -527,7 +527,7 @@ ffff0000400a4308: 9400002e     	bl	0xffff0000400a43c0 <arch_context_deliver_retu
 ffff0000400a430c: d65f03c0     	ret
 
 ffff0000400a43c0 <arch_context_deliver_return_signals>:
-ffff0000400a43c0: 97ffd640     	bl	0xffff000040097cc0 <aarch64_do_signal_delivery>
+ffff0000400a43c0: 97ffd640     	bl	0xffff000040097cc0 <arch_do_signal_delivery>
 ffff0000400a43c4: d65f03c0     	ret
 
 ffff0000400a3900 <el1_sync_entry>:
@@ -661,7 +661,7 @@ ffff000040097c48: d65f03c0     	ret
 ffff000040097c80 <arch_syscall_sigreturn>:
 ffff000040097c84: d65f03c0     	ret
 
-ffff000040097cc0 <aarch64_do_signal_delivery>:
+ffff000040097cc0 <arch_do_signal_delivery>:
 ffff000040097cc4: d65f03c0     	ret
 
 ffff000040094104 <arch_intr_dispatch>:
@@ -2078,6 +2078,7 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
             ("arch_context_run_deferred_work", "T", "W"),
             ("arch_context_reschedule_return", "T", "W"),
             ("arch_context_deliver_return_signals", "T", "W"),
+            ("arch_do_signal_delivery", "T", "W"),
         ):
             with self.subTest(arch="x86_64", sym=sym):
                 bad_nm = X86_NM.replace(f" {from_t} {sym}\n", f" {to_t} {sym}\n")
@@ -2090,6 +2091,7 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
             ("arch_context_run_deferred_work", "T", "W"),
             ("arch_context_reschedule_return", "T", "W"),
             ("arch_context_deliver_return_signals", "T", "W"),
+            ("arch_do_signal_delivery", "T", "W"),
         ):
             with self.subTest(arch="aarch64", sym=sym):
                 bad_nm = A64_NM.replace(f" {from_t} {sym}\n", f" {to_t} {sym}\n")
@@ -2111,6 +2113,15 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
         )
         self.stage_a64(disasm_text=bad_a64)
         self.assertTrue(any("arch_context_deliver_return_signals" in e for e in self.audit()))
+
+    def test_aarch64_return_signal_hook_missing_delivery_edge(self):
+        bad_a64 = A64_DISASM.replace(
+            "ffff0000400a43c0: 97ffd640     \tbl\t0xffff000040097cc0 <arch_do_signal_delivery>\n",
+            "",
+        )
+        self.assertNotEqual(bad_a64, A64_DISASM)
+        self.stage_a64(disasm_text=bad_a64)
+        self.assertTrue(any("arch_do_signal_delivery" in e for e in self.audit()))
 
     def test_x86_ret_from_intr_adapter_mutations(self):
         from qemutests.intr_dispatch_audit import Instr

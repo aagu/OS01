@@ -1160,3 +1160,64 @@ $(TEST_BLD)/test_arch_signal_delivery.elf: \
 		$(TEST_BLD)/arch_signal_delivery_signal_production.o \
 		$(TEST_BLD)/arch_signal_delivery_stubs.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+# ── AArch64 production-TU signal delivery behavior test ───────────────
+# Compiles the real kernel/arch/aarch64/intr/signal.c and kernel/sched/signal.c
+# on the host with the AArch64 pt_regs_t layout (via mock arch/regs.h) and
+# --gc-sections so only the delivery path symbols need host stubs.
+AARCH64_SIGDELIV_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
+	-I$(TEST_MOCK)/aarch64_signal_delivery \
+	-I$(TEST_MOCK)/intr_dispatch/aarch64 \
+	$(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
+	-ffunction-sections -fdata-sections
+
+AARCH64_SIGDELIV_MOCK_HDRS := \
+	$(TEST_MOCK)/aarch64_signal_delivery/arch/cpu.h \
+	$(TEST_MOCK)/aarch64_signal_delivery/arch/context.h \
+	$(TEST_MOCK)/aarch64_signal_delivery/arch/spinlock.h \
+	$(TEST_MOCK)/intr_dispatch/aarch64/arch/regs.h
+
+$(TEST_BLD)/aarch64_signal_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/intr/signal.c \
+		$(TESTS_DIR)/kernel/include/arch/thread.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/syscall.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/user_task.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/user_vm.h \
+		$(TESTS_DIR)/kernel/include/sched/signal.h \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(AARCH64_SIGDELIV_MOCK_HDRS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_SIGDELIV_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/aarch64_sigdeliv_signal_production.o: \
+		$(TESTS_DIR)/kernel/sched/signal.c \
+		$(TESTS_DIR)/kernel/include/sched/signal.h \
+		$(TESTS_DIR)/kernel/include/sched/task.h \
+		$(AARCH64_SIGDELIV_MOCK_HDRS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_SIGDELIV_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/aarch64_signal_delivery_stubs.o: \
+		$(TEST_MOCK)/aarch64_signal_delivery/aarch64_signal_delivery_stubs.c \
+		$(TEST_MOCK)/aarch64_signal_delivery/aarch64_signal_delivery_stubs.h \
+		$(AARCH64_SIGDELIV_MOCK_HDRS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_SIGDELIV_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_aarch64_signal_delivery.o: \
+		$(TEST_CASES)/test_aarch64_signal_delivery.c \
+		$(TEST_MOCK)/aarch64_signal_delivery/aarch64_signal_delivery_stubs.h \
+		$(TESTS_DIR)/kernel/include/arch/thread.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/syscall.h \
+		$(AARCH64_SIGDELIV_MOCK_HDRS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_SIGDELIV_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_aarch64_signal_delivery.elf: \
+		$(TEST_BLD)/test_aarch64_signal_delivery.o \
+		$(TEST_BLD)/aarch64_signal_production.o \
+		$(TEST_BLD)/aarch64_sigdeliv_signal_production.o \
+		$(TEST_BLD)/aarch64_signal_delivery_stubs.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^

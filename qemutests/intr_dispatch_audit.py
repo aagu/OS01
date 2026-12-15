@@ -580,7 +580,7 @@ _A64_DISASM_SYMS = (
     + ["sys_native_kill", "task_send_signal", "signal_pgrp",
        "sys_native_signal", "sys_native_sigprocmask",
        "sys_native_sigreturn", "arch_syscall_sigreturn",
-       "aarch64_do_signal_delivery"]
+       "arch_do_signal_delivery"]
 )
 
 # The formal user-copy surface a production image must link: the two
@@ -1168,6 +1168,7 @@ def _audit_x86_context_facade(symtab, blocks, errors, notes):
         "arch_context_run_deferred_work",
         "arch_context_reschedule_return",
         "arch_context_deliver_return_signals",
+        "arch_do_signal_delivery",
     ):
         _check_unique_global_text(symtab, sym, errors, notes, label="return work")
 
@@ -2114,6 +2115,7 @@ def _audit_aarch64_context_facade(symtab, blocks, errors, notes):
         "arch_context_run_deferred_work",
         "arch_context_reschedule_return",
         "arch_context_deliver_return_signals",
+        "arch_do_signal_delivery",
     ):
         _check_unique_global_text(symtab, sym, errors, notes, label="return work")
 
@@ -2132,8 +2134,8 @@ def _audit_aarch64_context_facade(symtab, blocks, errors, notes):
     sig_hook = _block(blocks, "arch_context_deliver_return_signals", errors, "return signal hook")
     if sig_hook is not None:
         es = a64_edges(sig_hook, symtab)
-        if not any(e.kind in ("call", "branch") and e.target == "aarch64_do_signal_delivery" for e in es):
-            errors.append("arch_context_deliver_return_signals: missing edge to aarch64_do_signal_delivery")
+        if not any(e.kind in ("call", "branch") and e.target == "arch_do_signal_delivery" for e in es):
+            errors.append("arch_context_deliver_return_signals: missing edge to arch_do_signal_delivery")
 
     # Caller w1 checks and IRQ ordering
     for caller, want in (
