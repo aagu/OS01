@@ -165,8 +165,6 @@ static void run_debugfs(const char *fmt, ...)
     }
 }
 
-#define MAX_MANIFEST_ENTRIES 128
-
 typedef struct {
     int is_symlink;
     char dest[512];
@@ -176,14 +174,15 @@ typedef struct {
 } manifest_entry_t;
 
 // Read the tab-separated rootfs manifest. Returns the number of entries or
-// -1 on error. Exceeding MAX_MANIFEST_ENTRIES is an error, not a silent
-// truncation: a silently dropped row would produce an image missing files.
-static int read_manifest(const char *path, manifest_entry_t *entries)
+// -1 on error, allocating *entries_out dynamically.
+static int read_manifest(const char *path, manifest_entry_t **entries_out)
 {
     FILE *f = fopen(path, "r");
     if (!f) { perror(path); return -1; }
     char line[2048];
+    manifest_entry_t *entries = NULL;
     int n = 0;
+    int cap = 0;
     while (fgets(line, sizeof(line), f)) {
         size_t len = strlen(line);
         while (len && (line[len-1] == '\n' || line[len-1] == '\r')) line[--len] = 0;
@@ -193,28 +192,34 @@ static int read_manifest(const char *path, manifest_entry_t *entries)
         *rest++ = 0;
         if (strcmp(line, "file") && strcmp(line, "symlink"))
             continue;   // unknown row type: ignore
-        if (n >= MAX_MANIFEST_ENTRIES) {
-            fprintf(stderr, "ERROR: rootfs manifest %s exceeds %d entries\n",
-                    path, MAX_MANIFEST_ENTRIES);
-            fclose(f);
-            return -1;
+        if (n >= cap) {
+            int new_cap = cap ? cap * 2 : 128;
+            manifest_entry_t *tmp = realloc(entries, (size_t)new_cap * sizeof(*entries));
+            if (!tmp) {
+                perror("realloc");
+                free(entries);
+                fclose(f);
+                return -1;
+            }
+            entries = tmp;
+            cap = new_cap;
         }
         if (!strcmp(line, "file")) {
             // file<TAB>dest<TAB>src<TAB>mode
             char *dest = rest;
             char *p1 = strchr(dest, '\t');
-            if (!p1) { fprintf(stderr, "ERROR: malformed file row '%s' (missing src field)\n", dest); fclose(f); return -1; }
+            if (!p1) { fprintf(stderr, "ERROR: malformed file row '%s' (missing src field)\n", dest); free(entries); fclose(f); return -1; }
             *p1++ = 0;
             char *src = p1;
             char *p2 = strchr(src, '\t');
-            if (!p2) { fprintf(stderr, "ERROR: malformed file row for '%s' (missing mode field)\n", dest); fclose(f); return -1; }
+            if (!p2) { fprintf(stderr, "ERROR: malformed file row for '%s' (missing mode field)\n", dest); free(entries); fclose(f); return -1; }
             *p2++ = 0;
             char *mode = p2;
-            if (!*mode) { fprintf(stderr, "ERROR: file row for '%s' missing mode\n", dest); fclose(f); return -1; }
+            if (!*mode) { fprintf(stderr, "ERROR: file row for '%s' missing mode\n", dest); free(entries); fclose(f); return -1; }
             for (char *m = mode; *m; m++) {
                 if (*m < '0' || *m > '9') {
                     fprintf(stderr, "ERROR: file row for '%s' has non-numeric mode '%s'\n", dest, mode);
-                    fclose(f); return -1;
+                    free(entries); fclose(f); return -1;
                 }
             }
             entries[n].is_symlink = 0;
@@ -234,19 +239,30 @@ static int read_manifest(const char *path, manifest_entry_t *entries)
         }
     }
     fclose(f);
+    *entries_out = entries;
     return n;
 }
 
 // Directories to create in the ext2 image (deduplicated, parent-before-child).
-static char dirs[MAX_MANIFEST_ENTRIES * 8][256];
+static char (*dirs)[256] = NULL;
 static int ndirs = 0;
+static int dirs_cap = 0;
 
 static void add_dir(const char *d)
 {
     for (int i = 0; i < ndirs; i++)
         if (!strcmp(dirs[i], d)) return;
-    if (ndirs < (int)(MAX_MANIFEST_ENTRIES * 8))
-        snprintf(dirs[ndirs++], 256, "%s", d);
+    if (ndirs >= dirs_cap) {
+        int new_cap = dirs_cap ? dirs_cap * 2 : 128;
+        char (*tmp)[256] = realloc(dirs, (size_t)new_cap * sizeof(*dirs));
+        if (!tmp) {
+            perror("realloc");
+            exit(1);
+        }
+        dirs = tmp;
+        dirs_cap = new_cap;
+    }
+    snprintf(dirs[ndirs++], 256, "%s", d);
 }
 
 // Add every absolute parent directory of an in-image destination.
@@ -308,11 +324,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    manifest_entry_t entries[MAX_MANIFEST_ENTRIES];
-    int nentries = read_manifest(manifest_path, entries);
+    manifest_entry_t *entries = NULL;
+    int nentries = read_manifest(manifest_path, &entries);
     if (nentries < 0) return 1;
     if (nentries == 0) {
         fprintf(stderr, "ERROR: empty rootfs manifest: %s\n", manifest_path);
+        free(entries);
         return 1;
     }
 
@@ -482,5 +499,7 @@ int main(int argc, char **argv)
     printf("Done: %s (%u MB)\n",
            output_path,
            (unsigned)((TOTAL_SIZE) / 1024 / 1024));
+    free(entries);
+    free(dirs);
     return 0;
 }
