@@ -73,6 +73,15 @@ static void serial_msg(int serial_fd, const char *msg)
     if (serial_fd >= 0) write(serial_fd, msg, strlen(msg));
 }
 
+// exec() must not hand the terminal's SIG_IGN disposition to the shell:
+// POSIX keeps ignored signals across exec, and BusyBox ash treats an
+// inherited SIG_IGN on SIGINT as permanent (S_HARD_IGN), disabling ^C.
+static int exec_shell(const char *path, char **argv)
+{
+    signal(SIGINT, SIG_DFL);
+    return exec(path, argv, environ);
+}
+
 // Deliver the current view geometry to the PTY master (4 winsize fields).
 // Returns 0 on success (pending cleared) or -1 (still pending, caller retries).
 static int send_winsize(int pty_fd)
@@ -144,7 +153,7 @@ int main(int argc, char **argv)
     int tty_fd = open("/dev/tty", O_RDONLY);
     if (tty_fd < 0) {
         serial_msg(serial_fd, "[terminal] ERROR: cannot open /dev/tty\r\n");
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -153,7 +162,7 @@ int main(int argc, char **argv)
     if (!term_font_validate(_binary_terminal_font_psf_start, font_size, &font)) {
         serial_msg(serial_fd, "[terminal] ERROR: invalid embedded PSF2 font\r\n");
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -164,7 +173,7 @@ int main(int argc, char **argv)
     if (fb_fd < 0) {
         serial_msg(serial_fd, "[terminal] ERROR: cannot open /dev/fb\r\n");
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -173,7 +182,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[terminal] ERROR: invalid /dev/fb state\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -183,7 +192,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[terminal] ERROR: non-positive terminal geometry\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -193,7 +202,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[terminal] ERROR: gfx_open failed\r\n");
         close(fb_fd); // Do NOT surrender kernel console
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -205,7 +214,7 @@ int main(int argc, char **argv)
         gfx_close(gfx);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -221,7 +230,7 @@ int main(int argc, char **argv)
         terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
     terminal_display_sync_owner(&disp);
@@ -237,7 +246,7 @@ int main(int argc, char **argv)
         terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -247,7 +256,7 @@ int main(int argc, char **argv)
         serial_msg(serial_fd, "[terminal] ERROR: open /dev/ptmx failed\r\n");
         term_core_free(&core); terminal_display_close(&disp); close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
     char slave_path[64];
@@ -256,7 +265,7 @@ int main(int argc, char **argv)
         close(pty_fd); term_core_free(&core); terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
     int slave = open(slave_path, O_RDWR);
@@ -265,7 +274,7 @@ int main(int argc, char **argv)
         close(pty_fd); term_core_free(&core); terminal_display_close(&disp);
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
-        exec(shell_path, ash_argv, environ);
+        exec_shell(shell_path, ash_argv);
         return 1;
     }
 
@@ -283,7 +292,7 @@ int main(int argc, char **argv)
         gfx_close(disp.gfx);
         dup2(slave, 0); dup2(slave, 1); dup2(slave, 2);
         close(slave); close(pty_fd); close(tty_fd); close(fb_fd);
-        int erc = exec(shell_path, ash_argv, environ);
+        int erc = exec_shell(shell_path, ash_argv);
         char ebuf[112];
         snprintf(ebuf, sizeof ebuf,
                  "[terminal] ERROR: exec %s failed rc=%d errno=%d\r\n",

@@ -14,6 +14,7 @@
 
 static int32_t btn_sample_x = 100;
 static int32_t btn_sample_y = 80;
+static gui_widget_t showcase_label = GUI_WIDGET_NONE;
 
 static int get_monotonic_ms(uint64_t *out_ms)
 {
@@ -82,6 +83,7 @@ static gui_widget_t build_showcase_ui(gui_platform_t *platform, uint32_t w, uint
         gui_geometry_t lbl_geom = { 12, 18, GUI_SIZE_PX(176), GUI_SIZE_PX(24) };
         gui_widget_set_geometry(platform, btn_lbl, &lbl_geom);
         gui_widget_set_text(platform, btn_lbl, "OS01 Native GUI");
+        showcase_label = btn_lbl;
     }
     btn_sample_x = 70;
     btn_sample_y = 65;
@@ -283,8 +285,12 @@ int main(int argc, char **argv)
         }
         uint32_t watch_tick = 0;
         while (1) {
-            if (watch_display) {
-                gui_widget_set_text(platform, btn, (watch_tick++ & 1u) ? "OS01 Native GUI" : "OS01 Native GUI ");
+            if (watch_display && showcase_label.id != 0) {
+                /* Update the label child: gui_widget_set_text only accepts
+                 * LABEL/TEXTINPUT, and a real text change marks layout dirty
+                 * so every tick produces a present (and observes ESTALE). */
+                gui_widget_set_text(platform, showcase_label,
+                                    (watch_tick++ & 1u) ? "OS01 Native GUI" : "OS01 Native GUI ");
             }
             uint32_t delay_ms = 100;
             gui_status_t status = gui_platform_step(platform, &delay_ms);
