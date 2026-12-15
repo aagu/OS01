@@ -380,6 +380,7 @@ int fb_writer_begin(fb_lease_t *lease, uint64_t expected_generation)
     lease->snapshot.state = g_fb_state;
     lease->snapshot.addr = g_fb_mapped_addr;
     lease->snapshot.mapped_size = g_fb_mapped_size;
+    lease->snapshot.compositor_active = g_owner_is_compositor;
     lease->held = true;
     g_active_writers++;
 
@@ -1013,6 +1014,7 @@ int fb_gfx_writer_begin(fb_lease_t *lease, uint64_t mode_seq, const void *cookie
     lease->snapshot.state = g_fb_state;
     lease->snapshot.addr = g_fb_mapped_addr;
     lease->snapshot.mapped_size = g_fb_mapped_size;
+    lease->snapshot.compositor_active = g_owner_is_compositor;
     lease->held = true;
     g_active_writers++;
 
