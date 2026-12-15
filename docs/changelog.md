@@ -5,6 +5,11 @@
 
 ## 2026-12-15
 
+- refactor(wm,gui): **DUP-18 闭环——`user/wm` 复用 `libgui` 共享光标位图资产与完整 ASCII 内嵌字形**：
+  - **共享静态资产导出**：在 `libgui/include/gui/gui_resource.h` 新增零控件树依赖的 `gui_cursor_icon_get()`（返回 `tools/gen_cursor_icon.py` 生成的 16x24 ARGB8888 光标 `gui_cursor_icon`）与 `gui_builtin_ascii_glyph()`（查询 `font_builtin.c` 全 95 个可打印 ASCII A8 字形），实现于 `libgui/src/font.c`；`libgui/internal/gui_cursor_icon.h` 改为复用 `<gui/gui_resource.h>` 中的 `gui_bitmap_argb8888_t` 定义。
+  - **WM 合成器去重**：`user/wm/wm_render.c` 移除私有残缺 `ascii_glyph_8x8()`（68 字符）与硬编码 12x16 `draw_cursor()` 数组，改调 `gui_builtin_ascii_glyph(GUI_THEME_FONT_LABEL, ...)` + `gfx_draw_glyph()` 与 `gui_cursor_icon_get()` + `gfx_sprite_blit_mask()`，标题栏支持完整 ASCII 字符且光标与桌面完全一致。
+  - **验证**：`test_wm_compositor`、`test_gui_input_lvgl`、`test_desktop_audit`、`tools/tests/test_cursor_icon.py`、`tools/gen_cursor_icon.py --check` 与双架构 `make user` 全绿。
+
 - refactor(terminal,gui): **DUP-17 闭环——`terminal_key.c` 复用 `<gui/gui_input_ps2.h>` 共享 PS/2 Set 1 键码转换与修饰键判定**：
   - **公共辅助导出**：在 `libgui/include/gui/gui_input_ps2.h` 新增零控件/零库链接依赖的 `GUI_PS2_KEY_*` 常量、`gui_ps2_is_modifier_key()` 与 `gui_ps2_scancode_to_ascii()`，`libgui/src/input_ps2.c` 移除重复 `g_ascii[0x80]` 表改调公共辅助。
   - **终端去重**：`user/terminal/terminal_key.c` 删除私有 `sc1_normal[0x3A]`、`sc1_shifted[0x3A]` 与 `is_pure_modifier_scancode()`，改调 `<gui/gui_input_ps2.h>`（同步更新 `hosttests/mk/terminal.mk`）。

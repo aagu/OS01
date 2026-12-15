@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include <gui_font_private.h>
+#include <gui_cursor_icon.h>
 
 /* ── LRU 字形缓存节点 ──────────────────────────────────────────────── */
 
@@ -455,6 +456,31 @@ const gui_builtin_font_t *gui_font_get_builtin(gui_theme_font_t role)
     if (idx >= GUI_THEME_FONT_ROLE_COUNT)
         idx = (unsigned)GUI_THEME_FONT_BODY;
     return &g_gui_builtin_fonts[idx];
+}
+
+const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
+{
+    return &gui_cursor_icon;
+}
+
+bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
+                             gui_builtin_ascii_glyph_t *out)
+{
+    if (!out)
+        return false;
+    const gui_builtin_font_t *bf = gui_font_get_builtin(role);
+    if (codepoint < GUI_BUILTIN_ASCII_FIRST || codepoint > GUI_BUILTIN_ASCII_LAST)
+        codepoint = '?';
+    const gui_builtin_glyph_t *g = &bf->glyphs[codepoint - GUI_BUILTIN_ASCII_FIRST];
+    out->bitmap      = (g->width > 0 && g->height > 0) ? (bf->bitmap_data + g->data_offset) : NULL;
+    out->width       = g->width;
+    out->height      = g->height;
+    out->bearing_x   = g->bearing_x;
+    out->bearing_y   = g->bearing_y;
+    out->advance     = g->advance;
+    out->ascender    = bf->ascender;
+    out->line_height = bf->line_height;
+    return true;
 }
 
 uint32_t gui_font_utf8_next(const char **cursor)

@@ -10,16 +10,11 @@
  */
 
 #include <stdint.h>
+#include <gui/gui_resource.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef struct {
-    uint16_t width;
-    uint16_t height;
-    const uint32_t *pixels; /* straight alpha 0xAARRGGBB，行优先 */
-} gui_bitmap_argb8888_t;
 
 extern const gui_bitmap_argb8888_t gui_cursor_icon;
 

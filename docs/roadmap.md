@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 1 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项及收尾残留均已闭环；余第五轮图形与显示系统专项 1 项，`DUP-16..17`、`ABS-D9..10`、`ABS-S15..16` 已闭环：`DUP-18`） |
+| **P2** | 架构治理 / 扩展性 | 0 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项及收尾残留、第五轮图形与显示系统专项 7 项均已全部闭环） |
 | **P3** | GUI | 9 | GUI-5a/5b/5c + GUI-6 + 优化验证 4 + aarch64 GUI 栈 1（GUI-4 原生 `libgui` 已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -78,18 +78,9 @@
 
 另有两处不影响行为的收敛项未单列：`kernel/sched/balance.c` 内两个静态局部 helper 仍带 `aarch64_` 前缀；`kernel/arch/aarch64/cpu/user_task.c` 943 行未进一步压到 600 行以内。
 
-### 第五轮专项：图形与显示系统（`d6376ff`，2026-12-15，余 1 项）
+### 第五轮专项：图形与显示系统（`d6376ff`，2026-12-15，7 项已全部闭环）
 
-本轮聚焦内核显示子系统（`kernel/driver/{fb_state,gfx,bga,vc_mbox_fb}.c`、`kernel/arch/*/driver/{bga,fb_copy}.c`）与用户态图形栈（`libgfx` / `libgui` / `libwm` / `user/wm` / `user/terminal`），原拆分为 7 项可独立验收的原子任务（`DUP-16..17`、`ABS-D9..10`、`ABS-S15..16` 已闭环，余 1 项）：
-
-#### 1. 同类对象间的冗余与重复代码（`DUP-18`）
-
-| 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
-|------|--------|-----------|----------|--------------|
-| **`DUP-18`** | **中** | `user/wm/wm_render.c`（20–160 行）内嵌私有残缺 8x8 ASCII 位图字体（`ascii_glyph_8x8()`，仅 68 个字符）与硬编码 12x16 箭头光标（`draw_cursor()`），与 `libgui/src/font_builtin.c` 及 `libgui/src/cursor_icon.c`（`tools/gen_cursor_icon.py` 生成的 16x24 ARGB 黄金光标）形成两套视觉资产与渲染路径 | 将生成的光标位图资产与基础等宽 ASCII 位图字形抽离为轻量共享静态资产模块（零控件树依赖），供 `libgui` 与 `user/wm` 共用 | `user/wm/wm_render.c` 移除手工维护的 `ascii_glyph_8x8()` 与硬编码 12x16 光标数组；WM 合成器与桌面共享统一光标与完整 ASCII 标题栏字符，`test_wm_compositor` 与 `SUITE=wm` 通过 |
-
-**第五轮建议推进批次**：
-1. **轻量化去重**：`DUP-18`。
+本轮聚焦内核显示子系统（`kernel/driver/{fb_state,gfx,bga,vc_mbox_fb}.c`、`kernel/arch/*/driver/{bga,fb_copy}.c`）与用户态图形栈（`libgfx` / `libgui` / `libwm` / `user/wm` / `user/terminal`），7 项原子任务（`DUP-16..18`、`ABS-S15..16`、`ABS-D9..10`）已全部闭环；逐项详情见 [`changelog.md`](changelog.md#2026-12-15) 与文末「近期闭环索引」。
 
 ## P3 GUI
 
@@ -183,6 +174,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **子系统与跨架构治理 DUP-18：`user/wm` 复用 `libgui` 内嵌 16x24 光标资产与完整 ASCII 字形**（移除 `wm_render.c` 私有 `ascii_glyph_8x8()` 与硬编码 12x16 光标数组，从 `<gui/gui_resource.h>` 导出零控件依赖 `gui_cursor_icon_get()` / `gui_builtin_ascii_glyph()`；`test_wm_compositor` / `test_gui_input_lvgl` / `test_desktop_audit` / `test_cursor_icon.py` 与双架构 `make user` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-17：`terminal_key.c` 复用 `<gui/gui_input_ps2.h>` 共享 PS/2 Set 1 键码转换与修饰键判定**（删除私有 `sc1_normal`/`sc1_shifted` 与 `is_pure_modifier_scancode()`，零 `libgui` 链接依赖；`test_gui_input_decode` / `test_terminal_wm` / `test_desktop_audit` 与双架构 `make user` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 ABS-D10：`fb_copy_rgb32()` / `fb_zero_rgb32()` 上提为单一中立实现 `kernel/driver/fb_copy.c`**（撤销双架构 `fb_copy.c` 与 `kernel/include/arch/x86_64/fb_copy.h`；双架构 `validate-kernel` 与 `fb_copy` 宿主回归全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 ABS-D9 + ABS-S15 + ABS-S16：内核显示后端解耦（`fb_state` 去 BGA 桥接、翻页入 `fb_backend_ops`、双架构 BGA 探测提交收敛）**（`fb_state.c` 零引用 `bga`，`gfx.c` 零引用 `bga`/`bochs_dispi`，`arch/x86_64/driver/bga.c` 移除非 x86 桩；双架构 `validate-kernel` 与全量 `test-host` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |

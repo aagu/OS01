@@ -10,6 +10,7 @@
  * 按需加载并缓存。
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -82,6 +83,42 @@ typedef enum {
     GUI_ICON_CHECK,
     GUI_ICON_COUNT /* 非法哨兵 */
 } gui_icon_id_t;
+
+/**
+ * @brief ARGB8888 位图资产（straight alpha 0xAARRGGBB，行优先）
+ */
+typedef struct {
+    uint16_t        width;
+    uint16_t        height;
+    const uint32_t *pixels;
+} gui_bitmap_argb8888_t;
+
+/**
+ * @brief 获取内嵌 16x24 ARGB8888 箭头光标资产（零控件依赖）
+ */
+const gui_bitmap_argb8888_t *gui_cursor_icon_get(void);
+
+/**
+ * @brief 内嵌 ASCII A8 字形视图（零控件依赖）
+ */
+typedef struct {
+    const uint8_t *bitmap;      /* A8 行优先位图；空白字形为 NULL */
+    uint16_t       width;
+    uint16_t       height;
+    int16_t        bearing_x;
+    int16_t        bearing_y;
+    uint16_t       advance;
+    int16_t        ascender;
+    uint16_t       line_height;
+} gui_builtin_ascii_glyph_t;
+
+/**
+ * @brief 查询内嵌 ASCII A8 字形（覆盖全部 0x20..0x7E，零控件依赖）
+ *
+ * 非可打印 ASCII 码点回退到 '?'。
+ */
+bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
+                             gui_builtin_ascii_glyph_t *out);
 
 /**
  * @brief 给按钮或标签设置内嵌图标（GUI_ICON_NONE 表示清除）
