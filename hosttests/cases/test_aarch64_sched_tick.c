@@ -414,15 +414,25 @@ static void bsp_idle_requests_scan_ap_idle_does_not(void)
     mock_sched_this_cpu = &percpu_data[0];
     mock_sched_current = &g_idle[0];
     percpu_data[0].need_resched = 0;
+    percpu_data[0].watchdog_counter = 0;
     aarch64_sched_tick(false);
     assert_eq(1, (int)percpu_data[0].need_resched);
+    assert_eq(1u, (unsigned)percpu_data[0].watchdog_counter);
 
-    /* The AP: an idle tick must NOT request a schedule. */
+    /* The AP: an idle tick without a pending reschedule request must NOT
+     * request a schedule and must NOT charge the watchdog counter. */
     mock_sched_this_cpu = &percpu_data[1];
     mock_sched_current = &g_idle[1];
     percpu_data[1].need_resched = 0;
+    percpu_data[1].watchdog_counter = 5;
     aarch64_sched_tick(false);
     assert_eq(0, (int)percpu_data[1].need_resched);
+    assert_eq(0u, (unsigned)percpu_data[1].watchdog_counter);
+
+    /* An idle AP with a pending reschedule request still charges watchdog. */
+    percpu_data[1].need_resched = 1;
+    aarch64_sched_tick(false);
+    assert_eq(1u, (unsigned)percpu_data[1].watchdog_counter);
 }
 
 /* ── Task 2: a repeated start is idempotent ───────────────────── */

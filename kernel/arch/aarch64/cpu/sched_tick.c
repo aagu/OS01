@@ -222,10 +222,17 @@ void aarch64_sched_tick(bool in_user)
 
     /* Scheduler fields: the running task's vruntime and the per-CPU
      * watchdog counter.  IRQs are masked in the interrupt handler, so
-     * `current` cannot change under us. */
+     * `current` cannot change under us.  An idle AP without a pending
+     * reschedule request stays in WFI intentionally without calling
+     * schedule(), so do not charge watchdog ticks against it. */
     uint64_t flags = spin_lock_irqsave(&rq->rq_lock);
     update_curr(current);
-    rq->watchdog_counter++;
+    if (cpu == 0 || current != idle ||
+        __atomic_load_n(&rq->need_resched, __ATOMIC_RELAXED)) {
+        rq->watchdog_counter++;
+    } else {
+        rq->watchdog_counter = 0;
+    }
     spin_unlock_irqrestore(&rq->rq_lock, flags);
 
     /* The BSP requests a cooperative reschedule on EVERY valid tick —
