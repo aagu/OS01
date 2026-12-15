@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 8 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项已全部闭环；余第四轮收尾 1 项 + 第五轮图形与显示系统专项新增 7 项：`DUP-16..18` / `ABS-S15..16` / `ABS-D9..10`） |
+| **P2** | 架构治理 / 扩展性 | 7 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项及收尾残留均已闭环；余第五轮图形与显示系统专项新增 7 项：`DUP-16..18` / `ABS-S15..16` / `ABS-D9..10`） |
 | **P3** | GUI | 9 | GUI-5a/5b/5c + GUI-6 + 优化验证 4 + aarch64 GUI 栈 1（GUI-4 原生 `libgui` 已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -67,7 +67,7 @@
 
 | 任务 | 落地要点 |
 |------|----------|
-| `DUP-13` + `ABS-S11` | POSIX 信号出队状态机上提至中立 `kernel/sched/signal.c`（`signal_dequeue_action()`），致命信号检测中立化为 `signal_pending_fatal()`——全树零 `arch_signal_pending_fatal` 空桩，aarch64 阻塞管道 / socket / TTY 的 `-EINTR` 静默缺陷闭环 |
+| `DUP-13` + `ABS-S11` | POSIX 信号出队状态机上提至中立 `kernel/sched/signal.c`（`signal_dequeue_action()`），致命信号检测中立化为 `signal_pending_fatal()`——全树零 `arch_signal_pending_fatal` 空桩，aarch64 阻塞管道 / socket / TTY 的 `-EINTR` 静默缺陷闭环；aarch64 投递入口已并入统一强契约 `arch_do_signal_delivery()`（删除空桩，双架构 `NULL`/非用户帧一致走 `signal_clear_ignored()`） |
 | `DUP-14` | 统一 `task_find_by_pid_locked()` 收敛 9 处 PID 查找；`exec` 信号重置上提至 `sched_exec_commit_prepared()` 的 `task_list_lock` 临界区（按 POSIX 保留 `SIG_IGN`） |
 | `DUP-15` | 中立 `fpu_area_alloc()` 与 `sched_idle_loop()` 各一份，双架构复用 |
 | `ABS-S12` | 中立谓词 `arch_task_migratable()` 取代 `balance.c` 对 `aarch64_vm_task_editing()` 的直接架构耦合 |
@@ -75,12 +75,6 @@
 | `ABS-S14` | 拆分 `arch/aarch64/cpu/user_task.c`（1540 → 943 行）：`sched/{fork,exec,exit}.c` + `intr/signal.c`，对齐双架构结构 |
 | `ABS-D7` | x86 TSS 启动钩子下沉为 `x86_task_{init_early,boot_state,init_platform}`，移出中立 `arch/thread.h` 门面 |
 | `ABS-D8` | `arch_context_run_deferred_work()` 去除弱默认、转强链接契约；`sched/{fork,exec}.h` → `sched/process.h`、`arch/{fork,exec,exit}.h` → `arch/process.h` |
-
-**治理收尾残留（1 项，不阻塞主线）**：
-
-| 项 | 现状 | 剩余 |
-|----|------|------|
-| aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约 | `ABS-S11` 已把出队状态机与致命信号检测中立化，但 aarch64 的投递入口仍是架构专名 `aarch64_do_signal_delivery()`（`kernel/arch/aarch64/intr/signal.c`），`kernel/include/arch/thread.h` 的 aarch64 分支仍保留 `arch_do_signal_delivery()` 空桩 | 让 aarch64 提供同名强实现并删除空桩，使 `kernel/tty/tty.c` 的 `arch_do_signal_delivery(NULL)` 清理路径双架构一致——x86_64 已用 `signal_clear_ignored()` 清理被忽略的挂起信号，aarch64 目前为空操作 |
 
 另有两处不影响行为的收敛项未单列：`kernel/sched/balance.c` 内两个静态局部 helper 仍带 `aarch64_` 前缀；`kernel/arch/aarch64/cpu/user_task.c` 943 行未进一步压到 600 行以内。
 
@@ -201,12 +195,13 @@
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
 
 
-## 近期闭环索引（2026-12-12 ~ 2026-12-13）
+## 近期闭环索引（2026-12-12 ~ 2026-12-15）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **子系统与跨架构治理 DUP-13 + ABS-S11 收尾：aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**（删除 `arch/thread.h` 中 aarch64 内联空桩与 `aarch64_do_signal_delivery()` 专名，aarch64 `NULL`/非 `EL0t` 帧复用 `signal_clear_ignored()` 使 `tty.c` 双架构行为一致；双架构 ELF 强符号审计 + 生产 TU 宿主测试 `test_aarch64_signal_delivery` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-13 + ABS-S11：信号出队状态机上提中立层 + 致命信号检测中立化**（`signal_dequeue_action()` 收敛双架构 POSIX 信号出队与默认动作分发；`signal_pending_fatal()` 取代 `arch_signal_pending_fatal()`，全树零 aarch64 空桩，aarch64 阻塞管道 / socket / TTY 的 `-EINTR` 静默缺陷闭环） | 12-13 | [changelog](changelog.md#2026-12-13) |
 | **子系统与跨架构治理 DUP-14：全局进程链表 PID 查找统一 + `exec` 信号重置上提**（`task_find_by_pid_locked()` 收敛 9 处手写 PID 查找；`signal_reset_exec()` 移入 `sched_exec_commit_prepared()` 的 `task_list_lock` 临界区并按 POSIX 保留 `SIG_IGN`） | 12-13 | [changelog](changelog.md#2026-12-13) |
 | **子系统与跨架构治理 DUP-15：双架构 FPU 保存区分配与 idle 停机主循环统一**（中立 `fpu_area_alloc()` 与 `sched_idle_loop()` 各一份，双架构复用） | 12-13 | [changelog](changelog.md#2026-12-13) |

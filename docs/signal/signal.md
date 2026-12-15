@@ -62,10 +62,10 @@ All dispatched from `do_system_call` in `kernel/arch/x86_64/intr/trap.c`:
 
 ## Signal delivery
 
-`do_signal_delivery()` in `kernel/arch/x86_64/intr/trap.c:645` runs at two points:
+Both architectures implement the unified strong contract `int arch_do_signal_delivery(pt_regs_t *regs)` declared in `kernel/include/arch/thread.h` (`kernel/arch/x86_64/intr/trap.c` on x86_64, `kernel/arch/aarch64/intr/signal.c` on aarch64), backed by the shared neutral state machine `signal_dequeue_action()` / `signal_clear_ignored()` in `kernel/sched/signal.c`:
 
-1. **After every syscall** that returns to ring 3 (tail of `do_system_call`)
-2. **After every interrupt** that returns to ring 3 (via `ret_from_intr`)
+1. **On return to userspace** (ring 3 on x86_64, `EL0t` on aarch64) via `context_run_return_work()` → `arch_context_deliver_return_signals()` → `arch_do_signal_delivery(frame)` — returns `1` if a user handler frame was installed, `0` otherwise; fatal signals terminate without returning.
+2. **With `regs == NULL` or a kernel-mode frame** (e.g. `kernel/tty/tty.c` calling `arch_do_signal_delivery(NULL)`) — clears default-ignored, `SIG_IGN`, and PID 1 `SIG_DFL` pending signals via `signal_clear_ignored(cur)` without delivering handlers or terminating, and returns `0`.
 
 For each pending signal (iterating 1..NSIG-1):
 

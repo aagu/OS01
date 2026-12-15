@@ -1,7 +1,15 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-13）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-15）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-15
+
+- refactor(arch,signal): **DUP-13 + ABS-S11 收尾闭环——aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**：
+  - **强链接门面统一**：删除 `kernel/include/arch/thread.h` 中 aarch64 的 `static inline int arch_do_signal_delivery()` 空桩及 `kernel/include/arch/aarch64/syscall.h` 中的 `aarch64_do_signal_delivery()` 专名声明，改为双架构共享唯一外部强声明 `int arch_do_signal_delivery(pt_regs_t *regs)`（返回 `1` 表示安装了用户态 handler 帧，`0` 表示无投递/仅清理/暂缓重试，致命信号不返回）。
+  - **AArch64 语义对齐**：`kernel/arch/aarch64/intr/signal.c` 将 `aarch64_do_signal_delivery()` 更名为 `int arch_do_signal_delivery(pt_regs_t *regs)`，保持先检查 `aarch64_user_task_is_user(cur)`，并在 `regs == NULL` 或非 `EL0t` 帧时调用中立 `signal_clear_ignored(cur)` 返回 `0`，使 `kernel/tty/tty.c` 的 `arch_do_signal_delivery(NULL)` 清理路径与 x86_64 语义一致；`kernel/arch/aarch64/intr/trap.c` 改调 `(void)arch_do_signal_delivery(frame)`。全树 `kernel/`、`qemutests/`、`hosttests/` 零 `aarch64_do_signal_delivery` 残留。
+  - **审计与宿主测试**：`qemutests/intr_dispatch_audit.py` 与 `test_intr_dispatch_audit.py` 在双架构 ELF 审计中将 `arch_do_signal_delivery` 纳入唯一全局强文本符号（`T`）校验并校验 aarch64 `arch_context_deliver_return_signals -> arch_do_signal_delivery` 出边；新增链接生产 TU `kernel/arch/aarch64/intr/signal.c` 与 `kernel/sched/signal.c` 的宿主行为测试 `test_aarch64_signal_delivery`（场景 `intr.signal.aarch64_delivery`），覆盖 `cur == NULL`、内核线程、`regs == NULL`、`EL1h`、`EL0t` 正常/致命/无 restorer/`kmalloc` 失败/`copy_to_user_ft` 失败 10 项用例。
+  - **规格与计划**：[`2026-12-15-dup-13-abs-s11-signal-delivery-design.md`](superpowers/specs/2026-12-15-dup-13-abs-s11-signal-delivery-design.md) · [`2026-12-15-dup-13-abs-s11-signal-delivery.md`](superpowers/plans/2026-12-15-dup-13-abs-s11-signal-delivery.md)。
 
 ## 2026-12-13
 

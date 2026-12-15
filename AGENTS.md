@@ -42,7 +42,7 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 - 两套 UEFI 引导器与内核共用 `boot_context` ABI（`shared/include/core/bootinfo.h`）；`boot/` 不得引用 `kernel/` 头文件或源文件。整数用固定宽度类型，不用 `unsigned long`（LLP64 与 LP64 宽度不同）。修改此 ABI 后，用 `make test-host` 运行包含 `hosttests/cases/test_bootinfo_abi.c` 的宿主测试；改动其他结构体或寄存器布局时，运行对应布局检查。
 - x86_64 的 `set_intr_gate_raw` 只能接汇编桩；C 中断处理程序用 `DEFINE_INTR_STUB` + `REGISTER_INTR_HANDLER`。不要重载 GS 选择子。`set_tss64` 写入传入的 TSS，而不是 GDT；BSP 用 `TSS64_Table`，AP 用各自的 TSS，上下文切换通过 `cpu->tss_hw` 更新。
 - `alloc_pages` 返回物理地址，解引用前先用 `Phy_To_Virt`。`vmm_unmap_4k_page` 必须在清除 PTE 前识别 `PAGE_COW` 并保留释放引用所需的物理地址。
-- x86_64 的 `arch_do_signal_delivery` 只在返回用户态时交付信号（检查 `regs->cs & 3`）；TTY 调用的 `NULL` 路径只清理部分挂起信号，不向用户态交付。排查 Ctrl-C 时区分 `/dev/tty` 和 ash 所在的 PTY；`terminal.elf` 在 `exec` 后必须显式忽略 `SIGINT`。
+- 双架构统一的 `arch_do_signal_delivery()`（`kernel/include/arch/thread.h` 强契约）只在返回用户态时交付信号（x86_64 检查 `regs->cs & 3`，aarch64 检查 `EL0t` 且为用户任务）；TTY 调用的 `NULL` 路径（及非用户态帧）经中立 `signal_clear_ignored()` 仅清理被忽略/默认忽略/PID 1 `SIG_DFL` 挂起信号，不向用户态交付或终止任务。排查 Ctrl-C 时区分 `/dev/tty` 和 ash 所在的 PTY；`terminal.elf` 在 `exec` 后必须显式忽略 `SIGINT`。
 - 新增或修改的内核运行日志用 `log_err` / `log_warn` / `log_info` / `log_debug` 或 `debug_<channel>()`，不用 `serial_printk` / `color_printk`；豁免以[日志规范](docs/log/log.md)为准。
 - 新硬件接入走[子系统注册](docs/subsys/subsys.md)和对应驱动框架，不在 `kernel_main` 硬编码设备初始化。
 
