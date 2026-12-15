@@ -1018,6 +1018,60 @@ TEST_FUNC(test_damage_blank_overwrite_stays_partial)
     free(g_render.gfx);
 }
 
+TEST_FUNC(test_damage_bridge_merge_terminates)
+{
+    TEST_SUITE("terminal_render: bridging rect merge terminates without ping-pong");
+    load_font_once();
+    const int ROWS = 4, COLS = 8;
+    fresh_render_no_cursor(ROWS, COLS);
+
+    /* Horizontal bridge: col 0 [0..FONT_W] and col 2 [2*FONT_W..3*FONT_W],
+     * then col 1 [FONT_W..2*FONT_W] bridges them into [0..3*FONT_W]. */
+    mark_one(0, 0, 'A');
+    term_render_flush(&g_render);
+    mark_one(0, 2, 'C');
+    term_render_flush(&g_render);
+
+    term_damage_t d;
+    term_render_get_damage(&g_render, &d);
+    assert_false(d.full);
+    assert_eq(2u, d.count);
+
+    mark_one(0, 1, 'B');
+    term_render_flush(&g_render);
+
+    term_render_get_damage(&g_render, &d);
+    assert_false(d.full);
+    assert_eq(1u, d.count);
+    assert_eq(0u, d.rects[0].x);
+    assert_eq(0u, d.rects[0].y);
+    assert_eq((uint32_t)(3 * FONT_W), d.rects[0].w);
+    assert_eq((uint32_t)FONT_H, d.rects[0].h);
+
+    /* Vertical bridge: row 1 col 0 and row 3 col 0, then row 2 col 0
+     * bridges them into a single 3-row rect. */
+    term_render_ack_damage(&g_render);
+    mark_one(1, 0, 'X');
+    term_render_flush(&g_render);
+    mark_one(3, 0, 'Z');
+    term_render_flush(&g_render);
+    term_render_get_damage(&g_render, &d);
+    assert_eq(2u, d.count);
+
+    mark_one(2, 0, 'Y');
+    term_render_flush(&g_render);
+    term_render_get_damage(&g_render, &d);
+    assert_false(d.full);
+    assert_eq(1u, d.count);
+    assert_eq(0u, d.rects[0].x);
+    assert_eq((uint32_t)FONT_H, d.rects[0].y);
+    assert_eq((uint32_t)FONT_W, d.rects[0].w);
+    assert_eq((uint32_t)(3 * FONT_H), d.rects[0].h);
+
+    term_core_free(&g_core);
+    free(g_render.gfx);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_font_validation),
     TEST_ENTRY(test_render_high_bit_chars),
@@ -1037,6 +1091,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_damage_reinit_resets_to_full),
     TEST_ENTRY(test_damage_sort_order_yx),
     TEST_ENTRY(test_damage_blank_overwrite_stays_partial),
+    TEST_ENTRY(test_damage_bridge_merge_terminates),
     TEST_ENTRY(test_glyph_8wide_fastpath),
 TEST_LIST_END
 

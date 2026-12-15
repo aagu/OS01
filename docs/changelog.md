@@ -5,6 +5,11 @@
 
 ## 2026-12-15
 
+- refactor(terminal): **DUP-16 闭环——抽离共享 `terminal_damage` 模块，消除直写与 WM 渲染器损坏矩形重复与死循环分叉**：
+  - **共享损坏矩形与光标脏区**：新增 `user/terminal/terminal_damage.{c,h}`，提供 `term_damage_mark_full()`、`term_damage_ack()`、`term_damage_add()`、`term_damage_sort()` 与 `term_damage_mark_cursor_dirty()`；采用固定点合并时摘除已合并槽位（`d->rects[touched] = d->rects[--d->count]`）的策略，彻底消除桥接矩形反复合并导致的 ping-pong 死循环。
+  - **双渲染器收敛**：`user/terminal/terminal_render.c` 与 `user/terminal/terminal_wm_render.c` 均移除各自私有的 `try_merge_into()`、`add_damage_span()` / `add_damage_to_slot()`、`sort_damage()` / `sort_slot_damage()`、`mark_slot_full()` 及重复光标脏区标记逻辑，接入唯一共享实现，并同步更新 `user/terminal/app.mk` 与 `hosttests/mk/terminal.mk`。
+  - **验证**：`test_terminal_render` 新增水平/垂直桥接矩形合并用例 `test_damage_bridge_merge_terminates`，与 `test_terminal_wm`、`test_terminal_display`、`test_terminal_core` 全绿，双架构 `make user` 编译通过。
+
 - refactor(arch,signal): **DUP-13 + ABS-S11 收尾闭环——aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**：
   - **强链接门面统一**：删除 `kernel/include/arch/thread.h` 中 aarch64 的 `static inline int arch_do_signal_delivery()` 空桩及 `kernel/include/arch/aarch64/syscall.h` 中的 `aarch64_do_signal_delivery()` 专名声明，改为双架构共享唯一外部强声明 `int arch_do_signal_delivery(pt_regs_t *regs)`（返回 `1` 表示安装了用户态 handler 帧，`0` 表示无投递/仅清理/暂缓重试，致命信号不返回）。
   - **AArch64 语义对齐**：`kernel/arch/aarch64/intr/signal.c` 将 `aarch64_do_signal_delivery()` 更名为 `int arch_do_signal_delivery(pt_regs_t *regs)`，保持先检查 `aarch64_user_task_is_user(cur)`，并在 `regs == NULL` 或非 `EL0t` 帧时调用中立 `signal_clear_ignored(cur)` 返回 `0`，使 `kernel/tty/tty.c` 的 `arch_do_signal_delivery(NULL)` 清理路径与 x86_64 语义一致；`kernel/arch/aarch64/intr/trap.c` 改调 `(void)arch_do_signal_delivery(frame)`。全树 `kernel/`、`qemutests/`、`hosttests/` 零 `aarch64_do_signal_delivery` 残留。

@@ -13,8 +13,19 @@ $(TEST_BLD)/test_terminal_core.o: $(TEST_CASES)/test_terminal_core.c
 $(TEST_BLD)/test_terminal_core.elf: $(TEST_BLD)/test_terminal_core.o $(TEST_BLD)/terminal_core.o
 	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
 
-# Terminal render test — compiles REAL user/terminal/terminal_render.c + terminal_core.c + libgfx
-$(TEST_BLD)/terminal_render.o: $(TESTS_DIR)/user/terminal/terminal_render.c
+# Terminal damage helper — shared by fullscreen and WM renderers
+$(TEST_BLD)/terminal_damage.o: $(TESTS_DIR)/user/terminal/terminal_damage.c \
+		$(TESTS_DIR)/user/terminal/terminal_damage.h \
+		$(TESTS_DIR)/user/terminal/terminal_types.h \
+		$(TESTS_DIR)/user/terminal/terminal_core.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -c $< -o $@
+
+# Terminal render test — compiles REAL user/terminal/terminal_render.c + terminal_damage.c + terminal_core.c + libgfx
+$(TEST_BLD)/terminal_render.o: $(TESTS_DIR)/user/terminal/terminal_render.c \
+		$(TESTS_DIR)/user/terminal/terminal_render.h \
+		$(TESTS_DIR)/user/terminal/terminal_damage.h \
+		$(TESTS_DIR)/user/terminal/terminal_types.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -c $< -o $@
 
@@ -24,6 +35,7 @@ $(TEST_BLD)/test_terminal_render.o: $(TEST_CASES)/test_terminal_render.c
 
 $(TEST_BLD)/test_terminal_render.elf: $(TEST_BLD)/test_terminal_render.o \
 		$(TEST_BLD)/terminal_render.o \
+		$(TEST_BLD)/terminal_damage.o \
 		$(TEST_BLD)/terminal_core.o \
 		$(TEST_BLD)/libgfx_gfx_production.o \
 		$(TEST_BLD)/libgfx_line_production.o \
@@ -56,6 +68,7 @@ $(TEST_BLD)/test_terminal_display.elf: $(TEST_BLD)/test_terminal_display.o \
 		$(TEST_BLD)/terminal_display.o \
 		$(TEST_BLD)/user_log.o \
 		$(TEST_BLD)/terminal_render.o \
+		$(TEST_BLD)/terminal_damage.o \
 		$(TEST_BLD)/terminal_core.o \
 		$(TEST_BLD)/libgfx_gfx_production.o \
 		$(TEST_BLD)/libgfx_line_production.o \
@@ -68,7 +81,7 @@ $(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c $(TESTS_DI
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
 
-$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_types.h
+$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
 
@@ -79,6 +92,7 @@ $(TEST_BLD)/test_terminal_wm.o: $(TEST_CASES)/test_terminal_wm.c $(TESTS_DIR)/us
 $(TEST_BLD)/test_terminal_wm.elf: $(TEST_BLD)/test_terminal_wm.o \
 		$(TEST_BLD)/terminal_key.o \
 		$(TEST_BLD)/terminal_wm_render.o \
+		$(TEST_BLD)/terminal_damage.o \
 		$(TEST_BLD)/terminal_core.o
 	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
 

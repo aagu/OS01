@@ -1,4 +1,5 @@
 #include "terminal_wm_render.h"
+#include "terminal_damage.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,90 +23,10 @@ static void fill_u32(uint32_t *dst, size_t count, uint32_t value)
     }
 }
 
-static void mark_slot_full(term_damage_t *d)
-{
-    d->full = true;
-    d->count = 0u;
-}
-
 static void mark_both_slots_full(term_wm_render_t *r)
 {
-    mark_slot_full(&r->slot_damage[0]);
-    mark_slot_full(&r->slot_damage[1]);
-}
-
-static bool try_merge_into(term_damage_rect_t *r2,
-                           uint32_t *cur_x, uint32_t *cur_y,
-                           uint32_t *cur_w, uint32_t *cur_h)
-{
-    if (r2->y == *cur_y && r2->h == *cur_h) {
-        uint32_t r1l = r2->x,  r1r = r2->x + r2->w;
-        uint32_t r2l = *cur_x, r2r = *cur_x + *cur_w;
-        if (r1r >= r2l && r1l <= r2r) {
-            uint32_t nl = (r1l < r2l) ? r1l : r2l;
-            uint32_t nr = (r1r > r2r) ? r1r : r2r;
-            r2->x = nl;
-            r2->w = nr - nl;
-            *cur_x = r2->x; *cur_y = r2->y;
-            *cur_w = r2->w; *cur_h = r2->h;
-            return true;
-        }
-    }
-    if (r2->x == *cur_x && r2->w == *cur_w) {
-        uint32_t r1t = r2->y,  r1b = r2->y + r2->h;
-        uint32_t r2t = *cur_y, r2b = *cur_y + *cur_h;
-        if (r1b >= r2t && r1t <= r2b) {
-            uint32_t nt = (r1t < r2t) ? r1t : r2t;
-            uint32_t nb = (r1b > r2b) ? r1b : r2b;
-            r2->y = nt;
-            r2->h = nb - nt;
-            *cur_x = r2->x; *cur_y = r2->y;
-            *cur_w = r2->w; *cur_h = r2->h;
-            return true;
-        }
-    }
-    return false;
-}
-
-static void add_damage_to_slot(term_damage_t *d,
-                               uint32_t x, uint32_t y, uint32_t w, uint32_t h)
-{
-    if (w == 0u || h == 0u) return;
-    if (d->full) return;
-
-    uint32_t cur_x = x, cur_y = y, cur_w = w, cur_h = h;
-    uint32_t touched = UINT32_MAX;
-
-    for (;;) {
-        bool did = false;
-        for (uint32_t i = 0; i < d->count; ++i) {
-            if (i == touched) continue;
-            term_damage_rect_t *r2 = &d->rects[i];
-            if (try_merge_into(r2, &cur_x, &cur_y, &cur_w, &cur_h)) {
-                if (touched != UINT32_MAX) {
-                    /* Remove the previously-merged slot so it cannot ping-pong
-                     * with r2 on the next iteration. */
-                    d->rects[touched] = d->rects[--d->count];
-                    if (i == d->count) {
-                        i = touched;
-                    }
-                }
-                touched = i;
-                did = true;
-                break;
-            }
-        }
-        if (!did) break;
-    }
-
-    if (touched != UINT32_MAX) return;
-
-    if (d->count >= TERM_DAMAGE_MAX_RECTS) {
-        mark_slot_full(d);
-        return;
-    }
-    term_damage_rect_t *dst = &d->rects[d->count++];
-    dst->x = cur_x; dst->y = cur_y; dst->w = cur_w; dst->h = cur_h;
+    term_damage_mark_full(&r->slot_damage[0]);
+    term_damage_mark_full(&r->slot_damage[1]);
 }
 
 static void add_damage_both(term_wm_render_t *r,
@@ -115,28 +36,8 @@ static void add_damage_both(term_wm_render_t *r,
     if (w > r->width - x)  w = r->width - x;
     if (h > r->height - y) h = r->height - y;
     if (w == 0u || h == 0u) return;
-    add_damage_to_slot(&r->slot_damage[0], x, y, w, h);
-    add_damage_to_slot(&r->slot_damage[1], x, y, w, h);
-}
-
-static void sort_slot_damage(term_damage_t *d)
-{
-    uint32_t n = d->count;
-    if (n < 2u) return;
-    for (uint32_t i = 1u; i < n; ++i) {
-        term_damage_rect_t cur = d->rects[i];
-        int32_t j = (int32_t)i;
-        while (j > 0) {
-            term_damage_rect_t *prev = &d->rects[j - 1];
-            if (prev->y > cur.y || (prev->y == cur.y && prev->x > cur.x)) {
-                d->rects[j] = *prev;
-                --j;
-            } else {
-                break;
-            }
-        }
-        d->rects[j] = cur;
-    }
+    term_damage_add(&r->slot_damage[0], x, y, w, h);
+    term_damage_add(&r->slot_damage[1], x, y, w, h);
 }
 
 uint32_t *term_wm_render_alloc_shadow(uint32_t width, uint32_t height, uint32_t bg)
@@ -219,28 +120,12 @@ void term_wm_render_set_focused(term_wm_render_t *r, bool focused)
 
 bool term_wm_render_cursor_update(term_wm_render_t *r)
 {
-    if (!r || !r->core) return false;
-    term_core_t *core = r->core;
-    if (!core->main_buf || !core->dirty || core->rows <= 0 || core->cols <= 0)
-        return false;
-
-    bool cursor_changed = (core->col != r->last_cursor_col ||
-                           core->row != r->last_cursor_row ||
-                           core->cursor_visible != r->last_cursor_visible ||
-                           r->focused != r->last_focused);
-
-    if (cursor_changed) {
-        if (r->last_cursor_row >= 0 && r->last_cursor_row < core->rows &&
-            r->last_cursor_col >= 0 && r->last_cursor_col < core->cols) {
-            core->dirty[r->last_cursor_row * core->cols + r->last_cursor_col] = true;
-        }
-        if (core->row >= 0 && core->row < core->rows &&
-            core->col >= 0 && core->col < core->cols) {
-            core->dirty[core->row * core->cols + core->col] = true;
-        }
-        return true;
-    }
-    return false;
+    if (!r) return false;
+    return term_damage_mark_cursor_dirty(r->core,
+                                         r->last_cursor_col,
+                                         r->last_cursor_row,
+                                         r->last_cursor_visible,
+                                         r->focused != r->last_focused);
 }
 
 static void draw_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t dst_y,
@@ -375,8 +260,8 @@ void term_wm_render_flush(term_wm_render_t *r)
         }
     }
 
-    sort_slot_damage(&r->slot_damage[0]);
-    sort_slot_damage(&r->slot_damage[1]);
+    term_damage_sort(&r->slot_damage[0]);
+    term_damage_sort(&r->slot_damage[1]);
 
     r->last_cursor_col = core->col;
     r->last_cursor_row = core->row;
@@ -422,7 +307,7 @@ bool term_wm_render_copy_to_buffer(term_wm_render_t *r,
     term_damage_t *d = &r->slot_damage[slot];
 
     if (buf->buffer_gen != r->slot_gen[slot]) {
-        mark_slot_full(d);
+        term_damage_mark_full(d);
         r->slot_gen[slot] = buf->buffer_gen;
     }
 
@@ -469,6 +354,5 @@ bool term_wm_render_copy_to_buffer(term_wm_render_t *r,
 void term_wm_render_ack_slot(term_wm_render_t *r, uint32_t buffer_id)
 {
     if (!r || buffer_id >= 2u) return;
-    r->slot_damage[buffer_id].full = false;
-    r->slot_damage[buffer_id].count = 0u;
+    term_damage_ack(&r->slot_damage[buffer_id]);
 }

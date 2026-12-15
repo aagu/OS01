@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 7 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项及收尾残留均已闭环；余第五轮图形与显示系统专项新增 7 项：`DUP-16..18` / `ABS-S15..16` / `ABS-D9..10`） |
+| **P2** | 架构治理 / 扩展性 | 6 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项及收尾残留均已闭环；余第五轮图形与显示系统专项 6 项，`DUP-16` 已闭环：`DUP-17..18` / `ABS-S15..16` / `ABS-D9..10`） |
 | **P3** | GUI | 9 | GUI-5a/5b/5c + GUI-6 + 优化验证 4 + aarch64 GUI 栈 1（GUI-4 原生 `libgui` 已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
@@ -78,15 +78,14 @@
 
 另有两处不影响行为的收敛项未单列：`kernel/sched/balance.c` 内两个静态局部 helper 仍带 `aarch64_` 前缀；`kernel/arch/aarch64/cpu/user_task.c` 943 行未进一步压到 600 行以内。
 
-### 第五轮专项：图形与显示系统（`d6376ff`，2026-12-15，7 项）
+### 第五轮专项：图形与显示系统（`d6376ff`，2026-12-15，余 6 项）
 
-本轮聚焦内核显示子系统（`kernel/driver/{fb_state,gfx,bga,vc_mbox_fb}.c`、`kernel/arch/*/driver/{bga,fb_copy}.c`）与用户态图形栈（`libgfx` / `libgui` / `libwm` / `user/wm` / `user/terminal`），拆分为 **7 项**可独立验收的原子任务：
+本轮聚焦内核显示子系统（`kernel/driver/{fb_state,gfx,bga,vc_mbox_fb}.c`、`kernel/arch/*/driver/{bga,fb_copy}.c`）与用户态图形栈（`libgfx` / `libgui` / `libwm` / `user/wm` / `user/terminal`），原拆分为 7 项可独立验收的原子任务（`DUP-16` 已闭环，余 6 项）：
 
-#### 1. 同类对象间的冗余与重复代码（`DUP-16` ~ `DUP-18`）
+#### 1. 同类对象间的冗余与重复代码（`DUP-17` ~ `DUP-18`）
 
 | 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
 |------|--------|-----------|----------|--------------|
-| **`DUP-16`** | **高** | `user/terminal/terminal_render.c`（105–145 行）与 `user/terminal/terminal_wm_render.c`（70–105 行）重复实现损坏矩形合并、排序与光标脏区更新（`try_merge_into()`、`add_damage_span()` vs `add_damage_to_slot()`、`sort_damage()` vs `sort_slot_damage()`），且已出现缺陷分叉：`terminal_wm_render.c` 已修复桥接矩形反复合并死循环，而直写模式 `terminal_render.c` 仍残留未修复路径 | 抽离共享 `user/terminal/terminal_damage.c`（提供 `term_damage_add()`、`term_damage_sort()`、`term_damage_mark_full()` 与统一光标脏区辅助），让直写 FB 渲染器与 WM 窗口渲染器共用唯一实现 | 两份渲染器不再保留私有 `try_merge_into()` / 合并排序逻辑；宿主单测覆盖桥接矩形合并用例，直写模式与 WM 模式均无死循环且输出一致 |
 | **`DUP-17`** | **中** | `user/terminal/terminal_key.c`（7–55 行）与 `libgui/src/input_ps2.c` 重复维护 PS/2 Set 1 扫描码到 ASCII 映射表及纯修饰键判定（`sc1_normal[0x3A]`、`sc1_shifted[0x3A]`、`is_pure_modifier_scancode()`，注释直接标明 *"Matches libgui/src/input_ps2.c"*），而 `user/wm/wm_main.c` 已直接复用 `<gui/gui_input_ps2.h>` | 从 `libgui/include/gui/gui_input_ps2.h` 导出轻量的 Set 1 键码转换与修饰键判定接口（或拆出零 `libgui` 控件依赖的共享 PS/2 键码辅助），由 `terminal_key.c` 直接复用 | `terminal_key.c` 删除私有 `sc1_normal` / `sc1_shifted` 表；宿主键盘与 `test_terminal_wm` 单测全绿，终端按键映射无回退 |
 | **`DUP-18`** | **中** | `user/wm/wm_render.c`（20–160 行）内嵌私有残缺 8x8 ASCII 位图字体（`ascii_glyph_8x8()`，仅 68 个字符）与硬编码 12x16 箭头光标（`draw_cursor()`），与 `libgui/src/font_builtin.c` 及 `libgui/src/cursor_icon.c`（`tools/gen_cursor_icon.py` 生成的 16x24 ARGB 黄金光标）形成两套视觉资产与渲染路径 | 将生成的光标位图资产与基础等宽 ASCII 位图字形抽离为轻量共享静态资产模块（零控件树依赖），供 `libgui` 与 `user/wm` 共用 | `user/wm/wm_render.c` 移除手工维护的 `ascii_glyph_8x8()` 与硬编码 12x16 光标数组；WM 合成器与桌面共享统一光标与完整 ASCII 标题栏字符，`test_wm_compositor` 与 `SUITE=wm` 通过 |
 
@@ -105,9 +104,8 @@
 | **`ABS-D10`** | **中** | `fb_copy_rgb32()` / `fb_zero_rgb32()` 强制经架构分派门面（`kernel/include/arch/fb_copy.h` + `kernel/include/arch/x86_64/fb_copy.h` + 22 行透传壳 `kernel/arch/x86_64/driver/fb_copy.c` + `kernel/arch/aarch64/driver/fb_copy.c`），但双架构实际代码是逐行一致的可移植 64/32 位 `volatile` 宽写循环、零架构指令，形成「三文件一逻辑」的过度分层与跨架构重复 | 将可移植 `fb_copy_rgb32()` / `fb_zero_rgb32()` 上提至单一架构中立实现 `kernel/driver/fb_copy.c`，撤销双架构 `fb_copy.c` 与 `kernel/include/arch/x86_64/fb_copy.h` 私有内联头（未来若单架构需专用指令再引入显式 arch hook） | 仓库内仅保留一份 `fb_copy_rgb32()` / `fb_zero_rgb32()` 实现；x86_64 与 aarch64 构建无缺失/重复符号，宿主 `fb_copy` 回归测试全绿 |
 
 **第五轮建议推进批次**：
-1. **缺陷修复优先**：先做 `DUP-16`（消除直写终端残留的损坏矩形死循环分叉）。
-2. **内核显示后端解耦（强关联，可同 PR 或连批合入）**：`ABS-D9` → `ABS-S15` → `ABS-S16`（先清掉 `fb_state.c` 旧 BGA 桥接层，再把翻页收进 `fb_backend_ops` 并收敛双架构 BGA 探测）。
-3. **轻量化去重与减层**：`ABS-D10`、`DUP-17`、`DUP-18`（相互独立，可并行按需合入）。
+1. **内核显示后端解耦（强关联，可同 PR 或连批合入）**：`ABS-D9` → `ABS-S15` → `ABS-S16`（先清掉 `fb_state.c` 旧 BGA 桥接层，再把翻页收进 `fb_backend_ops` 并收敛双架构 BGA 探测）。
+2. **轻量化去重与减层**：`ABS-D10`、`DUP-17`、`DUP-18`（相互独立，可并行按需合入）。
 
 ## P3 GUI
 
@@ -201,6 +199,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **子系统与跨架构治理 DUP-16：终端直写与 WM 渲染器共用 `terminal_damage` 损坏矩形与光标脏区模块**（抽离 `user/terminal/terminal_damage.{c,h}`，消除直写终端 `terminal_render.c` 桥接矩形合并死循环分叉；`test_terminal_render` / `test_terminal_wm` / `test_terminal_display` / `test_terminal_core` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-13 + ABS-S11 收尾：aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**（删除 `arch/thread.h` 中 aarch64 内联空桩与 `aarch64_do_signal_delivery()` 专名，aarch64 `NULL`/非 `EL0t` 帧复用 `signal_clear_ignored()` 使 `tty.c` 双架构行为一致；双架构 ELF 强符号审计 + 生产 TU 宿主测试 `test_aarch64_signal_delivery` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-13 + ABS-S11：信号出队状态机上提中立层 + 致命信号检测中立化**（`signal_dequeue_action()` 收敛双架构 POSIX 信号出队与默认动作分发；`signal_pending_fatal()` 取代 `arch_signal_pending_fatal()`，全树零 aarch64 空桩，aarch64 阻塞管道 / socket / TTY 的 `-EINTR` 静默缺陷闭环） | 12-13 | [changelog](changelog.md#2026-12-13) |
 | **子系统与跨架构治理 DUP-14：全局进程链表 PID 查找统一 + `exec` 信号重置上提**（`task_find_by_pid_locked()` 收敛 9 处手写 PID 查找；`signal_reset_exec()` 移入 `sched_exec_commit_prepared()` 的 `task_list_lock` 临界区并按 POSIX 保留 `SIG_IGN`） | 12-13 | [changelog](changelog.md#2026-12-13) |
