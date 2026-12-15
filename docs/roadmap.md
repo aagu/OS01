@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`d6376ff`（master，2026-12-15）　**日期**：2026-12-15
+> **基准**：`9066cdc8`（master，2026-12-15）　**日期**：2026-12-15
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -13,11 +13,10 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 0 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前四轮 37 项及收尾残留、第五轮图形与显示系统专项 7 项均已全部闭环） |
-| **P3** | GUI | 9 | GUI-5a/5b/5c + GUI-6 + 优化验证 4 + aarch64 GUI 栈 1（GUI-4 原生 `libgui` 已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
+| **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
-| **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)；`ospkg` 原生包管理客户端已闭环（2026-12-10），但不覆盖本表的 musl / TLS / 线程等 ABI 缺口 |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 权限收紧与事件队列（根设备诊断快照已随 UDM-3 闭环） |
+| **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 权限收紧与事件队列 |
 
 推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
 
@@ -37,13 +36,13 @@
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| [aarch64 网络栈后续](#aarch64-网络栈接入) | 首期 QEMU `virt` 与双真机（RPi5 `rp1-eth` MSI-X、Dragon Q8B `tc956x` Poll）IRQ/DMA 取证均已闭环。**剩余**：QEMU 端口转发（默认 `127.0.0.1:2222 -> :22`）下的 aarch64 自动化 SSH 登录验收（实机 Dropbear SSH 已在 RPi5 与 Q8B 验证通过） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
-| PCIe 总线二期 | **软件实现、宿主/双架构编译与 QEMU `root-port`/`virtio-net-pci`（MSI-X + INTx 双模式 DHCP/TCP 数据面）E2E 实跑均已闭环（2026-12-13）**。**剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
-| E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` **17 项**（含 `aarch64-systest`）+ `test-contract`；`poll` SMP 竞态修复与 `MODE=systest` CI 门禁已于 2026-12-10 闭环（`aarch64-checks` PR `1 2` 核 + `full-matrix-aarch64` nightly `1 2 4` 核，整包预算 `SYSTEST_TIMEOUT=300`）。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
+| [aarch64 网络栈后续](#aarch64-网络栈接入) | **剩余**：QEMU 端口转发（默认 `127.0.0.1:2222 -> :22`）下的 aarch64 自动化 SSH 登录验收（实机 Dropbear SSH 已在 RPi5 与 Q8B 验证通过） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
+| PCIe 总线二期 | **剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
+| E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` **17 项**（含 `aarch64-systest`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
 
 ### aarch64 网络栈接入
 
-首期（QEMU `virt` 上开放 `OS01_HAS_NET` 并跑通 `SUITE=network` 等价验收）已于 2026-12-05 闭环：产品内核开放网络栈与 `/proc/netstat` 唤醒归因，`make PROFILE=aarch64-clang test-aarch64-network`（`qemutests/aarch64_network_e2e.py`）覆盖单核 IRQ、单核轮询回退与双核 SMP 全链路；首期通过 virtio-mmio 接入，独立于 PCIe 二期。闭环记录见 [`changelog.md`](changelog.md#2026-12-05)。
+首期 QEMU `virt` 网络栈与双真机（RPi5 `rp1-eth` MSI-X、Dragon Q8B `tc956x` Poll）IRQ/DMA 取证已完成（闭环记录见 [`changelog.md`](changelog.md#2026-12-05)）。
 
 | 后续项 | 剩余范围与验收 |
 |--------|----------------|
@@ -59,46 +58,17 @@
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
 
-## P2 子系统与跨架构治理（代码去重与抽象校准）
-
-四轮治理扫描（`1de664c8` / `77c1948` / `9e6fd29` / `8cd79e6`）识别的 **37 项**原子任务（`DUP-1..15`、`ABS-S1..14`、`ABS-D1..8`）已全部闭环。逐项做了什么、关键结论与验证证据见 [`changelog.md`](changelog.md)，条目名见文末「近期闭环索引」。
-
-最近一轮（第四轮，聚焦进程管理与调度系统）的 9 项落地要点（`DUP-13` 与 `ABS-S11` 同批落地，合并为一行）：
-
-| 任务 | 落地要点 |
-|------|----------|
-| `DUP-13` + `ABS-S11` | POSIX 信号出队状态机上提至中立 `kernel/sched/signal.c`（`signal_dequeue_action()`），致命信号检测中立化为 `signal_pending_fatal()`——全树零 `arch_signal_pending_fatal` 空桩，aarch64 阻塞管道 / socket / TTY 的 `-EINTR` 静默缺陷闭环；aarch64 投递入口已并入统一强契约 `arch_do_signal_delivery()`（删除空桩，双架构 `NULL`/非用户帧一致走 `signal_clear_ignored()`） |
-| `DUP-14` | 统一 `task_find_by_pid_locked()` 收敛 9 处 PID 查找；`exec` 信号重置上提至 `sched_exec_commit_prepared()` 的 `task_list_lock` 临界区（按 POSIX 保留 `SIG_IGN`） |
-| `DUP-15` | 中立 `fpu_area_alloc()` 与 `sched_idle_loop()` 各一份，双架构复用 |
-| `ABS-S12` | 中立谓词 `arch_task_migratable()` 取代 `balance.c` 对 `aarch64_vm_task_editing()` 的直接架构耦合 |
-| `ABS-S13` | 调度层 13 处 `#ifdef AARCH64_*` 自测钩子收口至 `sched_selftest_hooks.h`（`grep -rn AARCH64_ kernel/sched/` 0 命中） |
-| `ABS-S14` | 拆分 `arch/aarch64/cpu/user_task.c`（1540 → 943 行）：`sched/{fork,exec,exit}.c` + `intr/signal.c`，对齐双架构结构 |
-| `ABS-D7` | x86 TSS 启动钩子下沉为 `x86_task_{init_early,boot_state,init_platform}`，移出中立 `arch/thread.h` 门面 |
-| `ABS-D8` | `arch_context_run_deferred_work()` 去除弱默认、转强链接契约；`sched/{fork,exec}.h` → `sched/process.h`、`arch/{fork,exec,exit}.h` → `arch/process.h` |
-
-另有两处不影响行为的收敛项未单列：`kernel/sched/balance.c` 内两个静态局部 helper 仍带 `aarch64_` 前缀；`kernel/arch/aarch64/cpu/user_task.c` 943 行未进一步压到 600 行以内。
-
-### 第五轮专项：图形与显示系统（`d6376ff`，2026-12-15，7 项已全部闭环）
-
-本轮聚焦内核显示子系统（`kernel/driver/{fb_state,gfx,bga,vc_mbox_fb}.c`、`kernel/arch/*/driver/{bga,fb_copy}.c`）与用户态图形栈（`libgfx` / `libgui` / `libwm` / `user/wm` / `user/terminal`），7 项原子任务（`DUP-16..18`、`ABS-S15..16`、`ABS-D9..10`）已全部闭环；逐项详情见 [`changelog.md`](changelog.md#2026-12-15) 与文末「近期闭环索引」。
-
 ## P3 GUI
 
 底账：[`gui/gui.md`](gui/gui.md#p3-gui-后续规划中)
 
 | 项 | 剩余范围 | 依赖 |
 |----|----------|------|
-| GUI-5a 命名 `AF_UNIX` + `SO_PEERCRED` | 拆自 GUI-5 阶段 1，基于 `master` 已落地的匿名 `socketpair`/`unix_pair_t`（`c430fb0`）增量补齐：命名路径 `socket(AF_UNIX)`/`bind`/`listen`/`accept`/`connect`/`getsockname`/`getpeername`、`SYS_unlink` 回退清理、监听者关闭排空 `accept_q`、`SO_PEERCRED` 凭证、`MSG_DONTWAIT`/`MSG_NOSIGNAL`、`SOCK_CLOEXEC` 校验与 Linux `SYS_socketpair` 兼容映射（同步承接 P5 `AF_UNIX` 命名地址余项）。**独立验收**：扩展 `test_unix_socket` 与 `test_syscall_dispatch` 宿主测试、双架构无网卡离线 QEMU E2E（含 `SIGKILL` 断开与重连）及 `test-libc-api-audit` 全绿。规格见 [`2026-12-13-gui-5a-af-unix-ipc-design.md`](superpowers/specs/2026-12-13-gui-5a-af-unix-ipc-design.md)，计划见 [`2026-12-13-gui-5a-af-unix-ipc.md`](superpowers/plans/2026-12-13-gui-5a-af-unix-ipc.md) | 匿名 `AF_UNIX` `socketpair` ✅ |
-| GUI-5b 图形旁路收紧 + 窗口协议与客户端库（`libwm`） ✅ | 已落地：内核 `/dev/gfx0` 合成器独占租约（`GFX_ACQUIRE_EX` + `GFX_ACQUIRE_FLAG_COMPOSITOR`）与 `/dev/fb` 只读 `mmap`/`FBIOSURRENDER`/`FBIOSET_MODE` 旁路收紧（保留崩溃回退 `terminal.elf`/console）；零控件依赖的独立客户端库 `libwm.a`/`libwm.so`（`wm_proto` 线协议 + 服务端 `SO_PEERCRED` 校验与即时 `shm_unlink` 双缓冲）；`libgui` 新增 `GUI_MODE_WINDOWED` 与 `GUI_INPUT_WINDOWED`。规格见 [`2026-12-13-gui-5b-wm-protocol-libwm-design.md`](superpowers/specs/2026-12-13-gui-5b-wm-protocol-libwm-design.md)，计划见 [`2026-12-13-gui-5b-wm-protocol-libwm.md`](superpowers/plans/2026-12-13-gui-5b-wm-protocol-libwm.md) | GUI-5a ✅；`MAP_SHARED`/`shm_open` ✅ |
-| GUI-5c Window Server + 合成器 ✅ | 已落地：可信 `user/wm`（`poll` 复用 `AF_UNIX` + `/dev/keyboard` + `/dev/mouse`）、Z-order 窗口栈与服务端装饰（SSD）、移动/缩放、指针/键盘 grab（含 `Ctrl+Alt+Esc` 逃生）、不透明遮挡裁剪与 `GFX_PRESENT_RECTS` 批提交、客户端 `SIGKILL` 经 `POLLHUP` 原子回收；接入 `user/wm_demo`（原生 `libwm`）、`user/wm_gui_app`（`libgui` 窗口化）与 `user/desktop --windowed`；宿主单测 `test_wm_compositor` 与 SMP=1/2 QEMU E2E `SUITE=wm` 闭环验证。规格见 [`2026-12-13-gui-5c-window-server-design.md`](superpowers/specs/2026-12-13-gui-5c-window-server-design.md)，计划见 [`2026-12-13-gui-5c-window-server.md`](superpowers/plans/2026-12-13-gui-5c-window-server.md) | GUI-5b ✅ |
-| GUI-6 terminal 窗口化 ✅ | 已落地：保留 PTY/VT100 核心（`term_core_t` + alt-screen）与内嵌 PSF2 字体，新增 `libwm` 窗口化后端（`--windowed` / `--socket` / `WM_SOCKET`，SHM 双缓冲增量脏矩形提交，零 `/dev/fb`/`/dev/gfx0`/`/dev/keyboard`/`/dev/tty` 旁路）；以 `ptsname_r()` 取代 `/dev/pts0` 硬编码支持多终端实例；窗口缩放同步 `TIOCSWINSZ` + `SIGWINCH`；焦点隔离键入、`Ctrl-C` 前台进程组信号、alt-screen 与 SSD 关闭隔离（`WM_EVT_CLOSE` 仅关闭当前终端）；完整保留全屏回退模式。宿主单测 `test_terminal_wm` 与 SMP=1/2 QEMU E2E `SUITE=terminal-wm` 闭环验证。规格见 [`2026-12-14-gui-6-terminal-windowed-design.md`](superpowers/specs/2026-12-14-gui-6-terminal-windowed-design.md)，计划见 [`2026-12-14-gui-6-terminal-windowed.md`](superpowers/plans/2026-12-14-gui-6-terminal-windowed.md) | GUI-5c ✅ |
 | 帧耗时与呈现能力 | **仍缺跨分辨率帧耗时分布统计与统一帧时序子系统**——现有计时均为诊断级（内核 present 统计、`GFX_TEST_PRESENT_AB`、terminal `[term-present]`、Tetris `elapsed_ns`），全树无 frame-timing 符号 | — |
 | 内存池与资源生命周期 | 原生池已随 GUI-4 改为**每平台 1 MiB 匿名 mmap**（`GUI_NATIVE_POOL_BYTES`），不再是每进程静态 BSS 数组；但**资源生命周期管理仍缺**（`.gfont` 按需加载已带 LRU 与引用计数，图片解码器、layer/surface 对象仍无）；反复创建/销毁、低内存、池耗尽测试均未做 | — |
 | libc / 可选能力 | ① `lseek` 归位到 `libc/include/unistd.h`（声明仍在 `libc/include/sys/stat.h`）② pthread 后端（现仅非递归 mutex）③ 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计 | — |
 | 构建与版本维护 | **「归档成员 == 当前对象清单」无断言目标**；`libk.a` 直接 `ar rcs` 不删包——删源码后旧成员残留（`libc.a` / `libm.a` 已修） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
-
-顺序：**GUI-5a** → **GUI-5b** → **GUI-5c** → **GUI-6**；GUI-5 拆为三个可独立合入与验收的阶段，不与首版单进程桌面捆绑。
 
 ## P4 硬件适配
 
@@ -128,7 +98,7 @@
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
 | /proc 完善 | **剩余**：`/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失。**相邻但不属本项**：per-open 的 `/proc/<pid>/maps` 快照、`/proc/platform` 与 `/proc/boot_id`（平台/启动标识而非 per-pid 内容） |
 | HTTPS/TLS | **剩余**：aarch64 网络套件不启用 HTTPS 用例（矩阵维持 11 项）；`libmbedtls.a` 仍未链接，`ospkg` 只复用其 SHA-256（不含握手） |
-| AF_UNIX/socketpair | **剩余**：命名地址、`SOCK_CLOEXEC`（校验）与 Linux 兼容表映射由 P3 **GUI-5a** 增量承接；抽象地址、数据报（`SOCK_DGRAM`）、辅助消息（`SCM_RIGHTS` 等）待后续按需补齐 |
+| AF_UNIX/socketpair | **剩余**：抽象地址、数据报（`SOCK_DGRAM`）待后续按需补齐 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
 
 ## 其他 OS 设计借鉴
@@ -159,16 +129,20 @@
   - **验证/框架**：`kernel/selftest/test_aarch64_user_migration.c` 只由既有已坏的 `MODE=user-runtime USER_RUNTIME_CASE=migration` 变体编译，需手工确认链接后再修该变体。
   - **高核数覆盖**：spec §3.5.3 的 128 核 sched 选核 / IPI 目标遍历 / TLB shootdown 单测未单独存在（65 核已覆盖多字路径，`cpumask` 有 128 核用例）。x86 `dynamic-smp` 无 bit64 握手行（靠 online/ipi_ready/scheduler_ok + 末核证据覆盖）。AArch64 GICv3 16/65 未进 CI，建议加 nightly job。
   - **测试夹具**：host mock 用固定 128 槽 arena 而非 spec 的动态分配（fail-closed，65/128 已覆盖）。
-  - **KASAN/构建**：KASAN leg 会在共享 `build/x86_64-clang` 留下 ASAN 对象，其后非 KASAN 套件链接失败，需 `make clean` 或隔离 build root；全用户态 KASAN `sched_unblock_blocked` #GP 的既有债已于 2026-11-30 根因闭环并修复——根因不是链表写坏，而是 KASan 构建把栈保护 guard 切成 linux-gnu 三元组的 TLS guard（`%fs:0x28`），内核态无 FS base，修复为 `-mstack-protector-guard=global`（见 [`build/build.md`](build/build.md) 的 `san-ubsan` / `san-kasan` 段与定位报告）。
+  - **KASAN/构建**：KASAN leg 会在共享 `build/x86_64-clang` 留下 ASAN 对象，其后非 KASAN 套件链接失败，需 `make clean` 或隔离 build root（栈保护 guard 已固定为 `-mstack-protector-guard=global`，见 [`build/build.md`](build/build.md) 的 `san-ubsan` / `san-kasan` 段）。
   - **代码 minor**：`gic_send_sgi_mask` GICv2 分支合成 `1u<<cpu` 而非 banked target byte；`gic_irq_config` v3 把 legacy `uint8_t targets` 当逻辑 CPU。
   - **其它**：`user/monitor/collect.h` 保留 `MONITOR_MAX_CPU=8` 与 1024 字节 `/proc/stat` 读取上限，65 核下 monitor 读不全；`test_aarch64_sched_tick` / `test_aarch64_user_migration` 的 256 槽诊断 arena 对 >256 核拓扑无界。
+
+- **跨架构治理收尾 minor（不影响行为）**：
+  - `kernel/sched/balance.c` 内两个静态 helper（`aarch64_rq_ready_locked` / `pull_aarch64_user_task`）仍带 `aarch64_` 前缀。
+  - `kernel/arch/aarch64/cpu/user_task.c` 943 行，未进一步压到 600 行以内。
 
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。
 
 
-## 近期闭环索引（2026-12-12 ~ 2026-12-15）
+## 近期闭环索引（2026-12-15）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
@@ -180,29 +154,3 @@
 | **子系统与跨架构治理 ABS-D9 + ABS-S15 + ABS-S16：内核显示后端解耦（`fb_state` 去 BGA 桥接、翻页入 `fb_backend_ops`、双架构 BGA 探测提交收敛）**（`fb_state.c` 零引用 `bga`，`gfx.c` 零引用 `bga`/`bochs_dispi`，`arch/x86_64/driver/bga.c` 移除非 x86 桩；双架构 `validate-kernel` 与全量 `test-host` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-16：终端直写与 WM 渲染器共用 `terminal_damage` 损坏矩形与光标脏区模块**（抽离 `user/terminal/terminal_damage.{c,h}`，消除直写终端 `terminal_render.c` 桥接矩形合并死循环分叉；`test_terminal_render` / `test_terminal_wm` / `test_terminal_display` / `test_terminal_core` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-13 + ABS-S11 收尾：aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**（删除 `arch/thread.h` 中 aarch64 内联空桩与 `aarch64_do_signal_delivery()` 专名，aarch64 `NULL`/非 `EL0t` 帧复用 `signal_clear_ignored()` 使 `tty.c` 双架构行为一致；双架构 ELF 强符号审计 + 生产 TU 宿主测试 `test_aarch64_signal_delivery` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
-| **子系统与跨架构治理 DUP-13 + ABS-S11：信号出队状态机上提中立层 + 致命信号检测中立化**（`signal_dequeue_action()` 收敛双架构 POSIX 信号出队与默认动作分发；`signal_pending_fatal()` 取代 `arch_signal_pending_fatal()`，全树零 aarch64 空桩，aarch64 阻塞管道 / socket / TTY 的 `-EINTR` 静默缺陷闭环） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 DUP-14：全局进程链表 PID 查找统一 + `exec` 信号重置上提**（`task_find_by_pid_locked()` 收敛 9 处手写 PID 查找；`signal_reset_exec()` 移入 `sched_exec_commit_prepared()` 的 `task_list_lock` 临界区并按 POSIX 保留 `SIG_IGN`） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 DUP-15：双架构 FPU 保存区分配与 idle 停机主循环统一**（中立 `fpu_area_alloc()` 与 `sched_idle_loop()` 各一份，双架构复用） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S12：负载均衡器去 `aarch64_vm_task_editing()` 直接架构耦合**（新增中立谓词 `arch_task_migratable()`） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S13：调度层 13 处 `#ifdef AARCH64_*` 自测钩子收口至 `sched_selftest_hooks.h`**（`grep -rn AARCH64_ kernel/sched/` 0 命中） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S14：拆分 aarch64 巨石文件 `user_task.c`**（1540 → 943 行，拆出 `sched/{fork,exec,exit}.c` 与 `intr/signal.c`） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-D7：x86 TSS 启动钩子下沉出中立 `arch/thread.h`**（`x86_task_{init_early,boot_state,init_platform}`） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-D8：消除 `core.c` 弱符号 `arch_context_run_deferred_work()` + 收敛进程生命周期碎片头**（`sched/process.h` / `arch/process.h`） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **GUI-4 原生 `libgui` 与字体资源（去 LVGL 化）**（一次性移除 LVGL 依赖、submodule 与 `config/lv_conf.h`，切换原生 C11 控件 / 布局 / 渲染 / 输入引擎；内嵌 5 档 A8 ASCII 字体与 16×16 图标；`.gfont` v1 按需加载 + LRU 缓存 + 引用计数 + 回退链） | 12-13 | [changelog](changelog.md#2026-12-13) · [gui](gui/gui.md) |
-| **BusyBox HTTPS 端到端验收（x86_64）**（冻结 BusyBox 内建 TLS 路线；`SUITE=network` 新增 `wget_https`，guest 经 `10.0.2.2:18443` 下载已知 payload，host fixture 记录本轮 TLS 请求） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **AF_UNIX 匿名流式 socketpair 首版**（`SYS_socketpair = 89` + `FD_UNIX_SOCKET` 双向有界环；`socket()` 对非 `AF_INET` 在就绪检查前返回 `EAFNOSUPPORT`） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **aarch64 `MODE=el0-selftest` 回归修复**（`SYS_wait4` 拆为独立号 88 以恢复 `SYS_waitpid` 严格 3 参语义；`aarch64_user_waitpid` / `exec_retire` 调度竞态修复） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **`test_aarch64_geni_console` 宿主用例红灯闭环**（GENI SPCR iface ID 恢复，`9e6fd298`；复跑 `total=8 passed=8 failed=0`、75/75 断言全过，`test-host` 恢复全绿） | 12-12 | [changelog](changelog.md#2026-12-12) |
-| **子系统与跨架构治理 DUP-9：双架构 CPU 特性缓存 / 熵降级状态机与 `file.c`/`poll.c` FD 分发收敛**（新增中立 `kernel/arch/cpu_features.c` 与 `kernel/arch/random.c` 收敛原子缓存与 STRONG×4/WEAK×4/NONE 降级状态机；`file.h` 引入 `struct file_ops` 消除 `file.c`/`poll.c` 集中式 `switch (f->type)` 扇出；双架构 `systest`、`test-host` 全绿） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S10：devfs 延迟发布注册表与 `main.c` 解耦**（`devfs_register_publisher()` / `devfs_publish_deferred()` 在 `fs_boot_prepare()` 自动刷出 `pci_devfs` / `usb_devfs` / `fan`，`kernel/core/main.c` 零硬编码 `*_devfs_register_all()` 调用；`test-aarch64-pcie` 与双架构 `systest` 全绿） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S8 + DUP-11：AArch64 PCI MSI 独立域分发与 GICv2 SPI 生命周期 / MSI-X 表空解绑共享**（新增 `pci_msi.c` 以强 getter 有序表（`gicv3_its` → `gicv2m` → `bcm2712_mip`）唯一实现 `arch_pci_msi_domain()`，失配/NULL 回退 GICv2m，`gicv2m_msi.c` 退回纯后端；`gic_spi_msi.c` 收敛 GICv2m 与 BCM2712 MIP 逐行重复的 SPI bind/unbind（v2m 钉目标位 `0x01`，MIP 传 BSP 目标位）；`pci_msi_table.c` 三后端共用 `aarch64_msi_unmap_table_noop()`，MIP 删弱 mapper 声明改直调） | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S9：净化 `arch/thermal.h` 的 x86 MSR 泄漏并上提 `timekeeping_epoch_to_datetime()`** | 12-13 | [changelog](changelog.md#2026-12-13) |
-| **子系统与跨架构治理 ABS-S7：`e1000.c` 迁至中立 `kernel/driver/` 并复用 `pci_map_bar_mmio()` / `arch_irq_register_gsi()`** | 12-13 | [changelog](changelog.md#2026-12-13) · [net](net/network.md) |
-| **RPi5 真机取证（`rp1-eth` MSI-X + 8 MiB DMA SHA256 / UDM `/proc/devices` / VideoCore `setres -l` / `ospkg` 热更新）** | 12-13 | [changelog](changelog.md#2026-12-13) · [driver](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) |
-| **PCIe 总线二期（Type 1 桥 INTx swizzle / 祖先 BME / `dma-ranges` / Modern `virtio-pci` & `virtio-net-pci` + QEMU MSI-X & INTx 数据面 E2E）** | 12-13 | [changelog](changelog.md#2026-12-13) · [arch](arch.md#缺口-1pcie-总线二期与设备生态) |
-| **子系统与跨架构治理 DUP-10：aarch64 日志格式化并回中立 `log/log.c`**（删除 `arch/aarch64/runtime/{log_impl,memcpy,strcmp}.c` 历史副本（与 `-lk` 冗余），`kernel/log/log.c` 迁入 `NEUTRAL_KERNEL_C_SOURCES`；统一 `%lx`/SMP 行级锁/`g_log_level`；修复 `Pos.lock` BSS 零值=已锁导致 aarch64 FB 路径首调挂死的潜伏缺陷；Q8B 取证的 `%04u` 原样打印异常随之消除） | 12-12 | [changelog](changelog.md#2026-12-12) |
-| **子系统与跨架构治理 ABS-D6：拍平 RTC 双层透传封装**（删除 `kernel/driver/rtc.c` 弱默认 + 判空转发与空壳 `<arch/rtc.h>`，双架构 `rtc_cmos.c` / `platform/rtc.c` 直接实现 `<driver/rtc.h>` 的 `rtc_read/write_datetime` 强契约；头文件四层收敛两层；x86 补 NULL 守卫） | 12-12 | [changelog](changelog.md#2026-12-12) |
-| **子系统与跨架构治理 ABS-D5：删除 PCI 旧 MSI-X 双轨抽象层**（删除 `pci/core.c` 150 行零调用者的 `pci_msix_{find_table,prepare,unmask,enable}` 与双架构 `arch_pci_msix_{map,unmap}` / `arch_pci_msi_address` 弱/强钩子（含中立层硬编码 LAPIC 地址的弱默认），全树收敛至唯一 `arch_pci_msi_domain()` 抽象；宿主 mock 并入 `pci_msi_domain_ops`，GICv2m 宿主用例改 `aarch64_v2m_query()`） | 12-12 | [changelog](changelog.md#2026-12-12) |
-| **子系统与跨架构治理 DUP-12：清理 `e1000.c` 零调用者的旧单实例 lwIP/启动双轨代码**（删除 7 个零外部调用者的旧过渡 API 与全局单例及仅服务旧路径的实例字段，仅保留单一 `net_device` + `pci_driver` 路径；为 `ABS-S7` 中立化迁移解障） | 12-12 | [changelog](changelog.md#2026-12-12) |
-| **子系统与跨架构治理 DUP-5：VirtIO-net 协议层与传输层解耦**（架构中立核心 `kernel/driver/virtio_net_core.c` + `kernel/include/driver/virtio_net_core.h` + `kernel/include/bus/virtio/vring.h`；PCI Legacy `kernel/arch/x86_64/driver/virtio-net.c` 与 virtio-mmio `kernel/driver/virtio_net_mmio.c` 只留传输附着，差异经 `struct virtio_net_profile` 表达；新增宿主用例 `test_virtio_net_mmio` 与场景 `net.virtio.mmio_core`） | 12-12 | [changelog](changelog.md#2026-12-12) · [net](net/network.md#网卡驱动面现状2026-12-11-复核) |
-| **Dragon Q8B 真机取证（UDM `/proc/devices` + TC956x 网卡 DMA + xHCI / USB 根盘 / HID）**（TF 卡与 U 盘两轮启动；8 MiB 往返 sha256 一致；`irq_mode=poll` 属设计内；收方向 50 ms 轮询节奏限制已定位） | 12-12 | [changelog](changelog.md#2026-12-12) · [driver](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |

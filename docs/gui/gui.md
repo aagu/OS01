@@ -249,19 +249,13 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 ## P3 GUI 后续（规划中）
 
 > 本节是 roadmap P3 的**技术底账**——现状、缺口与完成条件。roadmap 只保留状态指针。
-> 基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**
+> 基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**、原生 `libgui`（GUI-4）✅、Window Server（GUI-5a/5b/5c）✅、terminal 窗口化（GUI-6）✅
 
 ### 功能任务（按依赖推进）
 
-| 项 | 内容 / 完成条件 | 依赖 |
-|----|-----------------|------|
-| **GUI-4 原生 `libgui`（去 LVGL 化 + 字体与资源）** ✅ | 已一次性移除 LVGL 依赖并切换为原生 C11 控件/布局/渲染/输入引擎；内置 5 档（`24/20/16/14/12` px）A8 抗锯齿 ASCII 位图字体与 16×16 A8 图标；提供 `.gfont` v1 文件按需加载（`lseek` + `read` + 定容 LRU 缓存 + 引用计数）与回退链；正式纳入 `GUI_WIDGET_SLIDER` 与单行 `GUI_WIDGET_TEXTINPUT` | GUI-1 ✅、GUI-2 ✅、GUI-3 ✅、GUI-2b ✅ |
-| **GUI-5 Window Server + compositor** | 单独设计 surface、IPC、缓冲共享、损伤区域、Z-order、移动/缩放、遮挡、焦点/输入抓取与进程退出回收；可信窗口服务器统一呈现，收紧 `/dev/fb` 与重叠 gfx view 的旁路访问。IPC/共享内存能力先评估，缺项独立补齐；客户端允许使用任意绘制库 | GUI-1 ✅、GUI-2 ✅、GUI-2b ✅；IPC/共享缓冲与图形权限设计 |
-| **GUI-6 terminal 窗口化** ✅ | 已落地：保留 PTY/VT100 核心与内嵌 PSF2 字体，新增 `libwm` 窗口化后端（`--windowed`/`WM_SOCKET`，SHM 双缓冲脏矩形渲染，`ptsname_r()` 多实例 PTY），保留全屏回退模式；已通过 `test_terminal_wm` 宿主单测与 SMP=1/2 `SUITE=terminal-wm` E2E（焦点隔离键入、`Ctrl-C`、alt-screen、resize `TIOCSWINSZ`+`SIGWINCH`、关闭隔离与兄弟窗口存活） | GUI-5c ✅；terminal/PTY ✅；SIGWINCH ✅ |
+当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环，详见 [`changelog.md`](../changelog.md)）。
 
-顺序：**GUI-5** → **GUI-6**；GUI-5/6 是独立系统工程，不与首版单进程桌面捆绑。
-
-#### GUI-4 的现状边界
+#### 原生 libgui 的现状边界
 
 - **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
 - **`.gfont` v1 按需加载已落地**：`libgui/include/gui/gui_resource.h` 提供 `gui_font_load_file()`（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）、`gui_font_unload()` 与 `gui_font_set_fallback()`；后者按主题角色绑定回退字体，渲染器在目标码点缺失时自动查询。
@@ -269,7 +263,7 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 - **资源生命周期仍不完整**：`.gfont` 字体带引用计数与 LRU 缓存，但**无图片解码器**（全树无 PNG / JPEG 路径）、无 layer / surface 对象与引用计数。
 - **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关。
 
-#### GUI-6 的既有支撑
+#### terminal 窗口化的既有支撑
 
 SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。
 
@@ -308,8 +302,8 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 ### 依赖链
 
 ```
-P3: fb ✅ → 2D API ✅ → 原生 libgui 与字体资源（GUI-4 ✅）→ Window Server（GUI-5b/5c ✅）→ terminal 窗口化（GUI-6 ✅）；
-     PS/2 鼠标 ✅ 并行；aarch64 显示驱动 ✅（2026-11-28），aarch64 GUI 套件待解禁
+P3 剩余：优化与验证项（帧耗时 / 内存池与资源生命周期 / libc 与可选能力 / 构建与版本维护）与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
+     aarch64 显示驱动 ✅（2026-11-28），其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
 ```
 
 ---

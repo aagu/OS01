@@ -5,6 +5,12 @@
 
 ## 2026-12-15
 
+- docs(roadmap): **路线图清理——移除已完成项、滚动裁剪闭环索引并同步配套文档**：
+  - **移除已完成项**：删除 P2「子系统与跨架构治理」整节（四轮 37 项与第五轮 7 项均已闭环）及待办总览对应 0 计数行；删除 P3 的 GUI-5a/5b/5c/6 四行与推进顺序，待办总览 P3 计数 9 → 5；P2 网络/PCIe 行压缩为剩余范围；P5 `AF_UNIX/socketpair` 剩余范围收窄为抽象地址与 `SOCK_DGRAM`（GUI-5a 命名 `AF_UNIX` 与 `SCM_RIGHTS` 辅助消息均已落地）；基准更新至 `9066cdc8`。
+  - **闭环索引滚动**：窗口由 2026-12-12 ~ 2026-12-15 收窄为 2026-12-15，移除 12-12 / 12-13 已入 changelog 的条目。
+  - **Parked 核销**：移除动态 SMP 评审条目中已闭环的 KASAN 栈保护 guard 欠账叙述；将已移除治理小节的 2 项不影响行为收尾 residual（`balance.c` helper 前缀、`user_task.c` 行数）移入 Parked。
+  - **配套文档同步**：`docs/gui/gui.md` 移除 P3 已完成功能任务表并更新依赖链与现状边界标题；`docs/syscall/syscall.md` 的 AF_UNIX/socketpair 底账更新为命名套接字与 SCM_RIGHTS 已闭环、剩余抽象地址与 SOCK_DGRAM；`docs/libc/libc.md` 移出已闭环的命名 AF_UNIX 地址缺口。
+
 - refactor(wm,gui): **DUP-18 闭环——`user/wm` 复用 `libgui` 共享光标位图资产与完整 ASCII 内嵌字形**：
   - **共享静态资产导出**：在 `libgui/include/gui/gui_resource.h` 新增零控件树依赖的 `gui_cursor_icon_get()`（返回 `tools/gen_cursor_icon.py` 生成的 16x24 ARGB8888 光标 `gui_cursor_icon`）与 `gui_builtin_ascii_glyph()`（查询 `font_builtin.c` 全 95 个可打印 ASCII A8 字形），实现于 `libgui/src/font.c`；`libgui/internal/gui_cursor_icon.h` 改为复用 `<gui/gui_resource.h>` 中的 `gui_bitmap_argb8888_t` 定义。
   - **WM 合成器去重**：`user/wm/wm_render.c` 移除私有残缺 `ascii_glyph_8x8()`（68 字符）与硬编码 12x16 `draw_cursor()` 数组，改调 `gui_builtin_ascii_glyph(GUI_THEME_FONT_LABEL, ...)` + `gfx_draw_glyph()` 与 `gui_cursor_icon_get()` + `gfx_sprite_blit_mask()`，标题栏支持完整 ASCII 字符且光标与桌面完全一致。

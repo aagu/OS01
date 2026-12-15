@@ -342,7 +342,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **AF_UNIX / socketpair** | **匿名流式首版已闭环（2026-12-13）**：`SYS_socketpair = 89`，`FD_UNIX_SOCKET` 双向有界环（`kernel/fs/unix_socket.c`），`socket()` 在就绪检查前拒绝非 `AF_INET`（`kernel/net/socket.c::do_socket`），本地 `sendto/recvfrom/shutdown` 走 `sys_socket_dispatch`。**剩余**：命名/抽象地址、数据报、辅助消息、`SOCK_CLOEXEC`、Linux 兼容表映射 | —（首版已落地；命名地址另立任务） |
+| **AF_UNIX / socketpair** | **流式 AF_UNIX 已闭环**：匿名首版（2026-12-13，`SYS_socketpair = 89` / `FD_UNIX_SOCKET` 双向有界环）与 GUI-5a 命名 `AF_UNIX` `SOCK_STREAM`（`socket`/`bind`/`listen`/`accept`/`connect`/`getsockname`/`getpeername`、`SO_PEERCRED`、`MSG_DONTWAIT`/`MSG_NOSIGNAL`、`SOCK_CLOEXEC` 与 Linux 兼容表映射，`kernel/fs/unix_socket.c`）均已落地；`SYS_sendmsg`/`SYS_recvmsg` 支持 `SCM_RIGHTS` 辅助消息（2026-12-14）。**剩余**：抽象地址、数据报（`SOCK_DGRAM`） | —（流式已落地） |
 | **HTTPS / TLS** | **首版已闭环（2026-12-13）**：路线裁决冻结为 BusyBox 1.36 内建 TLS（`CONFIG_TLS=y` / `CONFIG_FEATURE_WGET_HTTPS=y`），`libmbedtls.a` 仍只入库不链接（`ospkg` 仅复用其 SHA-256）。x86_64 网络套件新增 `wget_https`：guest 从 `10.0.2.2:18443` 下载 `OS01 HTTPS test\n`，host fixture 记录本轮 TLS 请求，`make test-qemu SUITE=network` 以 `12 passed` 为门禁。**剩余**：aarch64 网络套件维持 11 项、不启用 HTTPS；mbedTLS 接入路线保持冻结 | —（首版已落地） |
 
 ### libc 侧相关缺口
