@@ -35,6 +35,7 @@
 #include <arch/regs.h>
 #include <arch/context.h>
 #include <arch/intr.h>
+#include <arch/thread.h>
 #include <arch/aarch64/syscall.h>
 #include <arch/aarch64/sync_fault.h>
 #include <arch/aarch64/uaccess.h>
@@ -123,7 +124,7 @@ void arch_context_deliver_return_signals(struct pt_regs *frame,
                                          enum context_return_mode mode)
 {
     (void)mode;
-    aarch64_do_signal_delivery(frame);
+    (void)arch_do_signal_delivery(frame);
 }
 
 /* entry.S el1_sync_entry 的 C 落点（sync 适配器，offset 0x200）。

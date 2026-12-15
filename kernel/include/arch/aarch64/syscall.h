@@ -53,7 +53,4 @@ _Static_assert(offsetof(struct aarch64_sigframe, fp) == 288 &&
                (offsetof(struct aarch64_sigframe, fp) & 0xf) == 0,
                "fp area 16-byte aligned at 288");
 
-/* Deliver pending unblocked signal(s) before returning to EL0. */
-void aarch64_do_signal_delivery(pt_regs_t *regs);
-
 #endif /* OS01_AARCH64_SYSCALL_H */

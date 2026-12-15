@@ -2,6 +2,7 @@
 
 #include <arch/context.h>
 #include <arch/syscall.h>
+#include <arch/thread.h>
 #include <arch/aarch64/el0.h>
 #include <arch/aarch64/fp.h>
 #include <arch/aarch64/regs.h>
@@ -24,18 +25,20 @@
 
 /* ── Signal delivery and sigreturn ────────────────────────────── */
 
-void aarch64_do_signal_delivery(pt_regs_t *regs)
+int arch_do_signal_delivery(pt_regs_t *regs)
 {
-    if (!regs || (regs->spsr_el1 & AARCH64_SPSR_MODE_MASK) != AARCH64_SPSR_MODE_EL0T)
-        return;
-
     task_t *cur = arch_current_task();
     if (!aarch64_user_task_is_user(cur))
-        return;
+        return 0;
+
+    if (!regs || (regs->spsr_el1 & AARCH64_SPSR_MODE_MASK) != AARCH64_SPSR_MODE_EL0T) {
+        signal_clear_ignored(cur);
+        return 0;
+    }
 
     struct signal_delivery_action act = signal_dequeue_action(cur);
     if (act.kind == SIGNAL_ACTION_NONE)
-        return;
+        return 0;
 
     if (act.kind == SIGNAL_ACTION_TERMINATE) {
         log_info("signal: task %d killed by signal %d (default)\n",
@@ -59,7 +62,7 @@ void aarch64_do_signal_delivery(pt_regs_t *regs)
      * copied to user memory — stale heap bytes must not leak. */
     struct aarch64_sigframe *frame = kmalloc(sizeof(*frame));
     if (!frame)
-        return;  /* pending bit kept — retry on next return-work pass */
+        return 0;  /* pending bit kept — retry on next return-work pass */
     memset(frame, 0, sizeof(*frame));
     frame->regs    = *regs;
     frame->blocked = (uint64_t)cur->blocked;
@@ -75,7 +78,7 @@ void aarch64_do_signal_delivery(pt_regs_t *regs)
     aarch64_vm_native_leave();
     kfree(frame);
     if (copy_rc < 0)
-        return;  /* pending bit kept — do not touch regs */
+        return 0;  /* pending bit kept — do not touch regs */
 
     signal_commit_handler(cur, act.sig, act.sa_mask);
 
@@ -84,6 +87,7 @@ void aarch64_do_signal_delivery(pt_regs_t *regs)
     regs->sp_el0   = new_sp;
     regs->elr_el1  = (uint64_t)(uintptr_t)act.handler;
     regs->spsr_el1 = AARCH64_USER_TASK_PSTATE;
+    return 1;
 }
 
 int64_t arch_syscall_sigreturn(void *arch_frame)
