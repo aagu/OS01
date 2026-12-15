@@ -4,12 +4,8 @@
 // kernel/include/arch/fb_copy.h — the ARCH-NEUTRAL framebuffer copy
 // facade and the VISIBLE-row geometry helpers.
 //
-// The implementation is selected by ARCHITECTURE: every kernel links
-// exactly ONE strong fb_copy_rgb32() and fb_zero_rgb32(), so a missing
-// implementation is a link error instead of a silent weak default.
-//
-//   kernel/arch/x86_64/driver/fb_copy.c    wide 64/32-bit sequential store
-//   kernel/arch/aarch64/driver/fb_copy.c   wide 64/32-bit sequential store
+// The portable wide 64/32-bit sequential store implementation lives in:
+//   kernel/driver/fb_copy.c
 //
 // The geometry helpers are pure address arithmetic: they compute WHERE
 // a visible pixel row lives in a framebuffer whose real byte pitch may

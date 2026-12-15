@@ -175,6 +175,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     core/smp.c \
     driver/logo.c \
     driver/fb.c \
+    driver/fb_copy.c \
     driver/fb_state.c \
     driver/vc_mbox_fb.c \
     driver/bga.c \

@@ -341,7 +341,7 @@ $(TEST_BLD)/fb_state_no_lease.o: $(TESTS_DIR)/kernel/driver/fb_state.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@
 
-$(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/fb_copy.c \
+$(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/driver/fb_copy.c \
 		$(TESTS_DIR)/hosttests/mk/display.mk \
 		$(TESTS_DIR)/kernel/include/arch/fb_copy.h
 	@mkdir -p $(TEST_BLD)
@@ -392,9 +392,8 @@ $(TEST_BLD)/fb_production.o: $(TESTS_DIR)/kernel/driver/fb.c
 # The x86_64 strong override of the arch-neutral framebuffer copy
 # facade (kernel/include/arch/fb_copy.h).  Linked in so the writers
 # regression exercises the REAL wide write, not a mock.
-$(TEST_BLD)/fb_copy_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/fb_copy.c \
-		$(TESTS_DIR)/kernel/include/arch/fb_copy.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/fb_copy.h
+$(TEST_BLD)/fb_copy_production.o: $(TESTS_DIR)/kernel/driver/fb_copy.c \
+		$(TESTS_DIR)/kernel/include/arch/fb_copy.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_WRITERS_HOST_CFLAGS) -c $< -o $@
 

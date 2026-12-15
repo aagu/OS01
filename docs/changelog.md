@@ -5,6 +5,10 @@
 
 ## 2026-12-15
 
+- refactor(driver,fb): **ABS-D10 闭环——将 `fb_copy_rgb32()` / `fb_zero_rgb32()` 上提至单一架构中立实现**：
+  - **去重与减层**：新增 `kernel/driver/fb_copy.c`（纳入 `kernel/Makefile` 的 `NEUTRAL_KERNEL_C_SOURCES`），提供唯一一份可移植 64/32 位 `volatile` 宽写实现；删除冗余的 `kernel/arch/x86_64/driver/fb_copy.c`、`kernel/arch/aarch64/driver/fb_copy.c` 与 `kernel/include/arch/x86_64/fb_copy.h`。
+  - **构建与测试**：同步更新 `hosttests/mk/display.mk` 与 `kernel/include/arch/fb_copy.h`；`test_fb_writers`、`test_fb_write_no_lease`、`test_fb_resolution_ioctl`、`test_fb_resolution_hooks` 及双架构 `validate-kernel` 全绿。
+
 - refactor(driver,fb): **ABS-D9 + ABS-S15 + ABS-S16 闭环——内核显示后端解耦（`fb_state` 去 BGA 桥接、翻页入 `fb_backend_ops`、BGA 探测提交收敛）**：
   - **`ABS-D9`（`fb_state.c` 去 BGA 兼容桥接层）**：在 `kernel/driver/bga.c` 直接定义并导出 `bga_fb_backend_ops`，删除 `kernel/driver/fb_state.c` 中的 `<driver/bga.h>` 依赖、弱符号 `bga_filter_modes()`/`bga_apply_mode()`、`legacy_bga_*`、`s_legacy_bga_ops` 与 `fb_install_backend()` 兼容壳，并将 `test_display_owner`、`fb_mode_fixture` 与 `test_fb_resolution_hooks` 迁至 `fb_install_backend_ops()`。
   - **`ABS-S15`（硬件翻页能力纳入 `struct fb_backend_ops`）**：在 `kernel/include/driver/fb_backend.h` 扩展可选回调 `can_pageflip` 与 `set_scanout_y_offset`，在 `fb_state.c` 提供中立入口 `fb_backend_can_pageflip()` / `fb_backend_set_y_offset()` 并由 `bga_fb_backend_ops` 实现；`kernel/driver/gfx.c` 移除 `<driver/bga.h>` 引用与 `bochs_dispi_*` 弱桩，改调 `fb_backend_*` 中立接口。

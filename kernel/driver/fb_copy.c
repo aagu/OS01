@@ -1,14 +1,14 @@
-// kernel/arch/aarch64/driver/fb_copy.c — the aarch64 strong implementation of
-// the arch-neutral framebuffer copy facade (kernel/include/arch/fb_copy.h).
-//
-// Every architecture links exactly ONE strong fb_copy_rgb32() and
-// fb_zero_rgb32(): the copy is selected by architecture and a missing
-// implementation is a LINK error instead of a silent weak default.
-//
-// Uses integer GPR wide sequential stores (64-bit when 8-byte aligned,
-// 32-bit when 4-byte aligned, byte fallback otherwise) with volatile
-// destination pointers so Clang does not lower the loop back to the
-// byte-wide freestanding memcpy/memset.  Does not use kernel FP/SIMD.
+/*
+ * kernel/driver/fb_copy.c
+ *
+ * Architecture-neutral framebuffer copy and zero-fill primitives
+ * (kernel/include/arch/fb_copy.h).
+ *
+ * Uses integer GPR wide sequential stores (64-bit when 8-byte aligned,
+ * 32-bit when 4-byte aligned, byte fallback otherwise) with volatile
+ * destination pointers so Clang does not lower the loop back to the
+ * byte-wide freestanding memcpy/memset.  Does not use kernel FP/SIMD.
+ */
 
 #include <arch/fb_copy.h>
 #include <stdint.h>
