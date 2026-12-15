@@ -55,6 +55,12 @@ struct fb_backend_ops {
      * committed=false means the result was discarded (backend drops pending
      * state and aborts any prepared VA slot). */
     void (*post_commit)(void *ctx, bool committed);
+    /* Optional: return true if the backend supports hardware page-flipping
+     * for the given visible height (e.g. virtual height >= 2 * height). */
+    bool (*can_pageflip)(void *ctx, uint32_t height);
+    /* Optional: set the hardware scanout Y offset (in pixels).  Returns 0
+     * on success or a negative errno on failure. */
+    int (*set_scanout_y_offset)(void *ctx, uint16_t y_off);
 };
 
 #endif /* _DRIVER_FB_BACKEND_H */

@@ -72,12 +72,12 @@ void fb_write_end(struct fb_write_view *view);
 int  fb_transition_begin(bool boot_probe); /* boot无等待；runtime有界排空 */
 void fb_transition_end(void); /* 故障状态不重新开放 */
 void fb_mark_failed(void);
-struct bga_caps;
-int  fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size);
 int  fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
                             const fb_backend_caps_t *caps,
                             uint32_t *addr, uint64_t mapped_size);
 bool fb_has_backend(void);
+bool fb_backend_can_pageflip(uint32_t height);
+int  fb_backend_set_y_offset(uint16_t y_off);
 void fb_sync_initial_stride(uint32_t stride);
 
 void fb_control_lock(void);

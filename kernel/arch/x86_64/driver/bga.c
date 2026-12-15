@@ -20,56 +20,9 @@
 #include <stdbool.h>
 #include <string.h>
 
-/* s_candidate_modes[], bga_filter_modes(), bga_apply_mode(), and
- * bga_sample_regs() live in the shared kernel/driver/bga.c. */
-
-#if !defined(__x86_64__) || defined(OS01_HOST_TEST_NON_X86)
-
-/* ── Non-x86 Architecture Stub (Spec §1, §4) ─────────────────────── */
-/* Non-x86 branches must return -ENODEV and contain no x86 port operations. */
-
-int bga_probe(struct pci_device *pdev, const struct pci_device_id *id)
-{
-    (void)pdev;
-    (void)id;
-    return -ENODEV;
-}
-
-static const struct pci_device_id bga_pci_ids[] = {
-    {
-        .vendor = BGA_PCI_VENDOR_ID,
-        .device = BGA_PCI_DEVICE_ID,
-        .subvendor = PCI_ID_ANY,
-        .subdevice = PCI_ID_ANY,
-        .class_value = (PCI_CLASS_DISPLAY << 16) | (PCI_SUBCLASS_VGA << 8),
-        .class_mask = 0xFFFF00,
-    },
-};
-
-const struct pci_driver bga_pci_driver = {
-    .name = "bga",
-    .id_table = bga_pci_ids,
-    .id_count = sizeof(bga_pci_ids) / sizeof(bga_pci_ids[0]),
-    .probe = bga_probe,
-    .remove = NULL,
-};
-
-PCI_DRIVER_DECLARE(bga_pci_driver);
-
-#ifdef OS01_HOST_TEST
-void bga_set_transport_for_test(bga_io_read_fn r_io, bga_io_write_fn w_io,
-                                bga_pci_read_fn r_pci, bga_pci_write_fn w_pci)
-{
-    (void)r_io; (void)w_io; (void)r_pci; (void)w_pci;
-}
-
-void bga_reset_for_test(void)
-{
-    bochs_dispi_unregister();
-}
-#endif
-
-#else
+/* s_candidate_modes[], bga_filter_modes(), bga_apply_mode(),
+ * bga_commit_probe(), and bga_sample_regs() live in the shared
+ * kernel/driver/bga.c. */
 
 /* ── x86_64 Production & x86 Host Test Implementation ───────────── */
 
@@ -356,9 +309,10 @@ int bga_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return -ENODEV;
     }
 
-    /* 8. Install backend into coordinator */
+    /* 8. Install backend into coordinator, prepare shadow, and bind DISPI */
     caps.vram_bytes = vram_capacity;
-    int inst_rc = fb_install_backend(&caps, mapped_addr, vram_capacity);
+    int inst_rc = bga_commit_probe(&caps, mapped_addr, vram_capacity,
+                                   &s_x86_dispi_ops);
 
     /* Restore original ID and index on all probe exits */
     x86_dispi_write16(VBE_DISPI_INDEX_ID, orig_id);
@@ -376,9 +330,7 @@ int bga_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return inst_rc;
     }
 
-    printk_fb_shadow_prepare();
     g_bga_bound = true;
-    bochs_dispi_register(&s_x86_dispi_ops);
     pdev->driver_data = (void *)1;
     return 0;
 }
@@ -403,5 +355,3 @@ const struct pci_driver bga_pci_driver = {
 };
 
 PCI_DRIVER_DECLARE(bga_pci_driver);
-
-#endif

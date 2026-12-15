@@ -42,15 +42,15 @@
 
 #include <driver/gfx.h>
 #include <driver/fb.h>
-#include <driver/bga.h>
+#include <errno.h>
 
 #ifdef OS01_HOST_TEST
-__attribute__((weak)) bool bochs_dispi_can_pageflip(uint32_t height)
+__attribute__((weak)) bool fb_backend_can_pageflip(uint32_t height)
 {
     (void)height;
     return false;
 }
-__attribute__((weak)) int bochs_dispi_set_y_offset(uint16_t y_off)
+__attribute__((weak)) int fb_backend_set_y_offset(uint16_t y_off)
 {
     (void)y_off;
     return -ENODEV;
@@ -172,10 +172,10 @@ static void gfx_pageflip_reset(gfx_view_t *v)
             uint32_t fb_h = lease.snapshot.state.info.height;
             (void)fb_copy_page_leased(&lease, 0u, v->pf_front_page * fb_h);
             __sync_synchronize();
-            (void)bochs_dispi_set_y_offset(0u);
+            (void)fb_backend_set_y_offset(0u);
             fb_writer_end(&lease);
         } else {
-            (void)bochs_dispi_set_y_offset(0u);
+            (void)fb_backend_set_y_offset(0u);
         }
     }
     v->pf_active = false;
@@ -995,7 +995,7 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
         v_x == 0u && v_y == 0u && v_w == fb_w && v_h == fb_h &&
         fb_h <= 0x7FFFu &&
         (uint64_t)fb_h * 2u * fb_stride <= lease.snapshot.mapped_size &&
-        bochs_dispi_can_pageflip(fb_h);
+        fb_backend_can_pageflip(fb_h);
 
     gfx_rect_t *upload_rects = krects;
     uint32_t upload_count = kreq.count;
@@ -1115,7 +1115,7 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     if (use_pageflip) {
         if (rc == 0) {
             __sync_synchronize();
-            if (bochs_dispi_set_y_offset((uint16_t)back_y_off) == 0) {
+            if (fb_backend_set_y_offset((uint16_t)back_y_off) == 0) {
                 bool was_active = v->pf_active;
                 v->pf_active = true;
                 v->pf_front_page = back_page;

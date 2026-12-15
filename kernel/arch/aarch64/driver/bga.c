@@ -212,9 +212,9 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
          * live — no runtime remap/commit is needed to take over. */
     }
 
-    int inst_rc = fb_install_backend(&caps, vram_va, mapped_size);
+    int inst_rc = bga_commit_probe(&caps, vram_va, mapped_size, &s_mmio_dispi_ops);
     if (inst_rc != 0) {
-        log_warn("[bochs-display] fb_install_backend failed rc=%d\n", inst_rc);
+        log_warn("[bochs-display] bga_commit_probe failed rc=%d\n", inst_rc);
         if (has_gop) {
             fb_transition_end();
         }
@@ -223,9 +223,7 @@ static int bochs_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return inst_rc;
     }
 
-    printk_fb_shadow_prepare();
     s_bochs_bound = true;
-    bochs_dispi_register(&s_mmio_dispi_ops);
     pdev->driver_data = (void *)1;
     log_info("[bochs-display] bound %ux%u (vram=%u MiB, max=%ux%u)\n",
              (unsigned)Pos.XResolution, (unsigned)Pos.YResolution,

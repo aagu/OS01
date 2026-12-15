@@ -64,12 +64,16 @@ static spinlock_T *g_initialized_lock;
 static unsigned g_lock_inits, g_lock_acquires, g_uninitialized_acquires;
 static bool g_fail_backend_install;
 
-int __real_fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size);
-int __wrap_fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size)
+int __real_fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
+                                  const fb_backend_caps_t *caps,
+                                  uint32_t *addr, uint64_t mapped_size);
+int __wrap_fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
+                                  const fb_backend_caps_t *caps,
+                                  uint32_t *addr, uint64_t mapped_size)
 {
     if (g_fail_backend_install)
         return -EINVAL;
-    return __real_fb_install_backend(caps, addr, mapped_size);
+    return __real_fb_install_backend_ops(ops, ctx, caps, addr, mapped_size);
 }
 
 void fb_resolution_test_spin_init(spinlock_T *lock)

@@ -592,9 +592,11 @@ static void test_pageflip_helpers(void)
     bga_reset_for_test();
     bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
 
-    /* Unbound -> false / -ENODEV */
+    /* Unbound -> false / -ENODEV (both direct DISPI and neutral fb_backend) */
     CHECK_TRUE(!bochs_dispi_can_pageflip(768));
     CHECK_EQ(-ENODEV, bochs_dispi_set_y_offset(768));
+    CHECK_TRUE(!fb_backend_can_pageflip(768));
+    CHECK_EQ(-ENODEV, fb_backend_set_y_offset(768));
 
     struct pci_device pdev;
     struct pci_device_id id;
@@ -614,6 +616,14 @@ static void test_pageflip_helpers(void)
     CHECK_EQ(VBE_DISPI_INDEX_XRES, s_dispi_index);
 
     CHECK_EQ(0, bochs_dispi_set_y_offset(0));
+    CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+
+    /* Neutral fb_backend_ops dispatch (ABS-S15) */
+    CHECK_TRUE(fb_backend_can_pageflip(768));
+    CHECK_TRUE(!fb_backend_can_pageflip(2049));
+    CHECK_EQ(0, fb_backend_set_y_offset(1080));
+    CHECK_EQ(1080, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+    CHECK_EQ(0, fb_backend_set_y_offset(0));
     CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
 }
 

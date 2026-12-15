@@ -7,7 +7,10 @@
  */
 
 #include <driver/bga.h>
+#include <driver/fb_backend.h>
+#include <driver/fb_state.h>
 #include <driver/fb_test.h>
+#include <core/printk.h>
 #include <errno.h>
 #include <stddef.h>
 
@@ -263,6 +266,92 @@ enum bga_result bga_apply_mode(const struct fb_info *target)
         ops->restore_index(orig_index);
     }
     return roll_match ? BGA_ROLLED_BACK : BGA_FAILED;
+}
+
+static uint32_t bga_fb_filter_modes(void *ctx, const fb_backend_caps_t *caps,
+                                    uint64_t mapped_size,
+                                    struct fb_info out[FB_MAX_MODES])
+{
+    (void)ctx;
+    if (!caps) {
+        return 0;
+    }
+    bga_caps_t bga_caps = {
+        .vram_bytes = caps->vram_bytes,
+        .max_width  = caps->max_width,
+        .max_height = caps->max_height,
+        .max_bpp    = caps->max_bpp,
+    };
+    return bga_filter_modes(&bga_caps, mapped_size, out);
+}
+
+static enum fb_backend_result bga_fb_apply_mode(void *ctx,
+                                                const struct fb_info *target,
+                                                struct fb_mode_result *out)
+{
+    (void)ctx;
+    enum bga_result bres = bga_apply_mode(target);
+    if (bres == BGA_APPLIED) {
+        out->info = *target;
+        out->phys_addr = 0;
+        out->mapped_addr = NULL;
+        out->mapped_size = 0;
+        return FB_BACKEND_APPLIED;
+    }
+    if (bres == BGA_ROLLED_BACK) {
+        out->phys_addr = 0;
+        out->mapped_addr = NULL;
+        out->mapped_size = 0;
+        return FB_BACKEND_ROLLED_BACK;
+    }
+    return FB_BACKEND_FAILED;
+}
+
+static bool bga_fb_can_pageflip(void *ctx, uint32_t height)
+{
+    (void)ctx;
+    return bochs_dispi_can_pageflip(height);
+}
+
+static int bga_fb_set_scanout_y_offset(void *ctx, uint16_t y_off)
+{
+    (void)ctx;
+    return bochs_dispi_set_y_offset(y_off);
+}
+
+const struct fb_backend_ops bga_fb_backend_ops = {
+    .name                 = "bga",
+    .filter_modes         = bga_fb_filter_modes,
+    .apply_mode           = bga_fb_apply_mode,
+    .post_commit          = NULL,
+    .can_pageflip         = bga_fb_can_pageflip,
+    .set_scanout_y_offset = bga_fb_set_scanout_y_offset,
+};
+
+int bga_commit_probe(const bga_caps_t *caps, uint32_t *mapped_addr,
+                     uint64_t mapped_size,
+                     const struct bochs_dispi_ops *dispi_ops)
+{
+    if (!caps || !dispi_ops) {
+        return -EINVAL;
+    }
+
+    fb_backend_caps_t bcaps = {
+        .vram_bytes = caps->vram_bytes,
+        .max_width  = caps->max_width,
+        .max_height = caps->max_height,
+        .max_bpp    = caps->max_bpp,
+        .flags      = 0,
+    };
+    int inst_rc = fb_install_backend_ops(&bga_fb_backend_ops, NULL,
+                                         &bcaps, mapped_addr, mapped_size);
+    if (inst_rc != 0) {
+        return inst_rc;
+    }
+
+    printk_fb_shadow_prepare();
+    bochs_dispi_register(dispi_ops);
+    return 0;
 }
 
 #ifdef FB_RESOLUTION_TEST

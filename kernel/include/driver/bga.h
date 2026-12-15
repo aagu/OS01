@@ -63,7 +63,9 @@ int bga_probe(struct pci_device *pdev, const struct pci_device_id *id);
 enum bga_result bga_apply_mode(const struct fb_info *target);
 uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
                           struct fb_info out[FB_MAX_MODES]);
-int fb_install_backend(const bga_caps_t *caps, uint32_t *addr, uint64_t mapped_size);
+
+struct fb_backend_ops;
+extern const struct fb_backend_ops bga_fb_backend_ops;
 
 /* Transport-adapter interface for the shared Bochs DISPI core
  * (kernel/driver/bga.c). */
@@ -79,6 +81,9 @@ void bochs_dispi_unregister(void);
 bool bochs_dispi_is_bound(void);
 bool bochs_dispi_can_pageflip(uint32_t height);
 int bochs_dispi_set_y_offset(uint16_t y_off);
+int bga_commit_probe(const bga_caps_t *caps, uint32_t *mapped_addr,
+                     uint64_t mapped_size,
+                     const struct bochs_dispi_ops *dispi_ops);
 void bochs_dispi_program_mode(const struct bochs_dispi_ops *ops,
                               uint16_t width, uint16_t height, uint16_t bpp,
                               uint16_t enable_flags);

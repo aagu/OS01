@@ -145,14 +145,13 @@ static void route_drop_lease(void)
     g_route_live_generation = 0;
 }
 
-/* The resolution switcher stand-in: one published mode, and a mode
- * change that applies cleanly.  The fb host runtime's weak defaults
- * publish no mode at all, so the resolution path could not be
- * exercised with them. */
-uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
-                           struct fb_info out[FB_MAX_MODES])
+#include <driver/fb_backend.h>
+
+static uint32_t owner_filter_modes(void *ctx, const fb_backend_caps_t *caps,
+                                   uint64_t mapped_size,
+                                   struct fb_info out[FB_MAX_MODES])
 {
-    (void)caps; (void)mapped_size;
+    (void)ctx; (void)caps; (void)mapped_size;
     memset(&out[0], 0, sizeof(out[0]));
     out[0].width = 800;
     out[0].height = 600;
@@ -162,11 +161,23 @@ uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
     return 1;
 }
 
-enum bga_result bga_apply_mode(const struct fb_info *target)
+static enum fb_backend_result owner_apply_mode(void *ctx,
+                                               const struct fb_info *target,
+                                               struct fb_mode_result *out)
 {
-    (void)target;
-    return BGA_APPLIED;
+    (void)ctx;
+    out->info = *target;
+    out->phys_addr = 0;
+    out->mapped_addr = NULL;
+    out->mapped_size = 0;
+    return FB_BACKEND_APPLIED;
 }
+
+static const struct fb_backend_ops s_owner_ops = {
+    .name = "owner-test",
+    .filter_modes = owner_filter_modes,
+    .apply_mode = owner_apply_mode,
+};
 
 /* The route files are only identities for the coordinator: the stand-in
  * route never dereferences them. */
@@ -736,13 +747,14 @@ TEST_FUNC(test_input_lease_is_revoked_by_the_display_state_commits)
     CHECK_EQ(0, fb_owner_register_fallback(COOKIE_A, 1));
     CHECK_EQ(0, fb_input_bind(COOKIE_A, 1, FAKE_KBD_FILE,
                               FAKE_MOUSE_FILE, &generation, &modifiers));
-    bga_caps_t caps = {
+    fb_backend_caps_t caps = {
         .vram_bytes = sizeof(g_fake_vram),
         .max_width = 1024,
         .max_height = 768,
         .max_bpp = 32,
     };
-    CHECK_EQ(0, fb_install_backend(&caps, g_fake_vram, sizeof(g_fake_vram)));
+    CHECK_EQ(0, fb_install_backend_ops(&s_owner_ops, NULL, &caps,
+                                       g_fake_vram, sizeof(g_fake_vram)));
     route_reset_counters();
     struct fb_set_mode_req req = { .width = 800, .height = 600, .bpp = 32 };
     CHECK_EQ(0, fb_set_mode(&req));

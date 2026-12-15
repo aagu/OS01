@@ -9,7 +9,6 @@
 #include <arch/features.h>
 #include <driver/fb_cache.h>
 #include <driver/fb.h>
-#include <driver/bga.h>
 #include <driver/fb_test.h>
 #include <driver/input_route.h>
 #include <core/printk.h>
@@ -104,68 +103,6 @@ static void                       *g_backend_ctx;
 static fb_backend_caps_t           g_backend_caps;
 static struct fb_info              g_backend_modes[FB_MAX_MODES];
 static uint32_t                    g_backend_modes_count;
-
-/* Weak defaults for architectures/hosttests without PCI BGA linked in.
- * kernel/driver/bga.c (or hosttest fixtures) provide the strong symbols. */
-__attribute__((weak))
-uint32_t bga_filter_modes(const bga_caps_t *caps, uint64_t mapped_size,
-                          struct fb_info out[FB_MAX_MODES])
-{
-    (void)caps;
-    (void)mapped_size;
-    (void)out;
-    return 0;
-}
-
-__attribute__((weak))
-enum bga_result bga_apply_mode(const struct fb_info *target)
-{
-    (void)target;
-    return BGA_FAILED;
-}
-
-static uint32_t legacy_bga_filter_modes(void *ctx, const fb_backend_caps_t *caps,
-                                        uint64_t mapped_size,
-                                        struct fb_info out[FB_MAX_MODES])
-{
-    (void)ctx;
-    bga_caps_t bga_caps = {
-        .vram_bytes = caps->vram_bytes,
-        .max_width = caps->max_width,
-        .max_height = caps->max_height,
-        .max_bpp = caps->max_bpp,
-    };
-    return bga_filter_modes(&bga_caps, mapped_size, out);
-}
-
-static enum fb_backend_result legacy_bga_apply_mode(void *ctx,
-                                                    const struct fb_info *target,
-                                                    struct fb_mode_result *out)
-{
-    (void)ctx;
-    enum bga_result bres = bga_apply_mode(target);
-    if (bres == BGA_APPLIED) {
-        out->info = *target;
-        out->phys_addr = 0;
-        out->mapped_addr = NULL;
-        out->mapped_size = 0;
-        return FB_BACKEND_APPLIED;
-    }
-    if (bres == BGA_ROLLED_BACK) {
-        out->phys_addr = 0;
-        out->mapped_addr = NULL;
-        out->mapped_size = 0;
-        return FB_BACKEND_ROLLED_BACK;
-    }
-    return FB_BACKEND_FAILED;
-}
-
-static const struct fb_backend_ops s_legacy_bga_ops = {
-    .name = "bga",
-    .filter_modes = legacy_bga_filter_modes,
-    .apply_mode = legacy_bga_apply_mode,
-    .post_commit = NULL,
-};
 
 void fb_bootstrap_state(uint64_t phys, uint64_t gop_bytes, const struct fb_info *info)
 {
@@ -273,28 +210,40 @@ int fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
     return 0;
 }
 
-int fb_install_backend(const struct bga_caps *caps, uint32_t *addr, uint64_t mapped_size)
-{
-    if (!caps) {
-        return -EINVAL;
-    }
-
-    fb_backend_caps_t bcaps = {
-        .vram_bytes = caps->vram_bytes,
-        .max_width = caps->max_width,
-        .max_height = caps->max_height,
-        .max_bpp = caps->max_bpp,
-        .flags = 0,
-    };
-    return fb_install_backend_ops(&s_legacy_bga_ops, NULL, &bcaps, addr, mapped_size);
-}
-
 bool fb_has_backend(void)
 {
     uint64_t flags = spin_lock_irqsave(&display_state_lock);
     bool ready = g_backend_ready;
     spin_unlock_irqrestore(&display_state_lock, flags);
     return ready;
+}
+
+bool fb_backend_can_pageflip(uint32_t height)
+{
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    const struct fb_backend_ops *ops =
+        (g_backend_ready && !g_backend_failed) ? g_backend_ops : NULL;
+    void *ctx = g_backend_ctx;
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!ops || !ops->can_pageflip) {
+        return false;
+    }
+    return ops->can_pageflip(ctx, height);
+}
+
+int fb_backend_set_y_offset(uint16_t y_off)
+{
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    const struct fb_backend_ops *ops =
+        (g_backend_ready && !g_backend_failed) ? g_backend_ops : NULL;
+    void *ctx = g_backend_ctx;
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!ops || !ops->set_scanout_y_offset) {
+        return -ENODEV;
+    }
+    return ops->set_scanout_y_offset(ctx, y_off);
 }
 
 void fb_sync_initial_stride(uint32_t stride)

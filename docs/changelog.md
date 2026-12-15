@@ -5,6 +5,12 @@
 
 ## 2026-12-15
 
+- refactor(driver,fb): **ABS-D9 + ABS-S15 + ABS-S16 闭环——内核显示后端解耦（`fb_state` 去 BGA 桥接、翻页入 `fb_backend_ops`、BGA 探测提交收敛）**：
+  - **`ABS-D9`（`fb_state.c` 去 BGA 兼容桥接层）**：在 `kernel/driver/bga.c` 直接定义并导出 `bga_fb_backend_ops`，删除 `kernel/driver/fb_state.c` 中的 `<driver/bga.h>` 依赖、弱符号 `bga_filter_modes()`/`bga_apply_mode()`、`legacy_bga_*`、`s_legacy_bga_ops` 与 `fb_install_backend()` 兼容壳，并将 `test_display_owner`、`fb_mode_fixture` 与 `test_fb_resolution_hooks` 迁至 `fb_install_backend_ops()`。
+  - **`ABS-S15`（硬件翻页能力纳入 `struct fb_backend_ops`）**：在 `kernel/include/driver/fb_backend.h` 扩展可选回调 `can_pageflip` 与 `set_scanout_y_offset`，在 `fb_state.c` 提供中立入口 `fb_backend_can_pageflip()` / `fb_backend_set_y_offset()` 并由 `bga_fb_backend_ops` 实现；`kernel/driver/gfx.c` 移除 `<driver/bga.h>` 引用与 `bochs_dispi_*` 弱桩，改调 `fb_backend_*` 中立接口。
+  - **`ABS-S16`（双架构 BGA 探测提交收敛 & 移除非 x86 桩）**：`kernel/driver/bga.c` 新增 `bga_commit_probe()` 统一编排 `fb_install_backend_ops()`、`printk_fb_shadow_prepare()` 与 `bochs_dispi_register()`，双架构 `bga.c`（`x86_64` 与 `aarch64`）仅保留传输层与 VRAM 映射策略；将 `OS01_HOST_TEST_NON_X86` 非 x86 宿主桩从生产 `kernel/arch/x86_64/driver/bga.c` 迁入 `hosttests/cases/test_bga_non_x86.c`。
+  - **验证**：`test_bga_resolution` 补充 `fb_backend_can_pageflip()`/`fb_backend_set_y_offset()` 中立分派断言；双架构 `validate-kernel`（`x86_64-clang`、`aarch64-clang`）与全量 `make PROFILE=x86_64-clang test-host` 全绿。
+
 - refactor(terminal): **DUP-16 闭环——抽离共享 `terminal_damage` 模块，消除直写与 WM 渲染器损坏矩形重复与死循环分叉**：
   - **共享损坏矩形与光标脏区**：新增 `user/terminal/terminal_damage.{c,h}`，提供 `term_damage_mark_full()`、`term_damage_ack()`、`term_damage_add()`、`term_damage_sort()` 与 `term_damage_mark_cursor_dirty()`；采用固定点合并时摘除已合并槽位（`d->rects[touched] = d->rects[--d->count]`）的策略，彻底消除桥接矩形反复合并导致的 ping-pong 死循环。
   - **双渲染器收敛**：`user/terminal/terminal_render.c` 与 `user/terminal/terminal_wm_render.c` 均移除各自私有的 `try_merge_into()`、`add_damage_span()` / `add_damage_to_slot()`、`sort_damage()` / `sort_slot_damage()`、`mark_slot_full()` 及重复光标脏区标记逻辑，接入唯一共享实现，并同步更新 `user/terminal/app.mk` 与 `hosttests/mk/terminal.mk`。

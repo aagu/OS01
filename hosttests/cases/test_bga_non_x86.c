@@ -21,6 +21,25 @@
 
 position Pos;
 
+/* Non-x86 BGA stub moved out of production kernel/arch/x86_64/driver/bga.c. */
+int bga_probe(struct pci_device *pdev, const struct pci_device_id *id)
+{
+    (void)pdev;
+    (void)id;
+    return -ENODEV;
+}
+
+void bga_set_transport_for_test(bga_io_read_fn r_io, bga_io_write_fn w_io,
+                                bga_pci_read_fn r_pci, bga_pci_write_fn w_pci)
+{
+    (void)r_io; (void)w_io; (void)r_pci; (void)w_pci;
+}
+
+void bga_reset_for_test(void)
+{
+    bochs_dispi_unregister();
+}
+
 static int g_failed = 0;
 
 #define CHECK_TRUE(cond) do { \
