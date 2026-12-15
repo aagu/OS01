@@ -77,9 +77,11 @@ $(TEST_BLD)/test_terminal_display.elf: $(TEST_BLD)/test_terminal_display.o \
 
 
 # Windowed terminal unit test — compiles REAL terminal_key.c + terminal_wm_render.c + terminal_core.c (zero <gfx.h> deps)
-$(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c $(TESTS_DIR)/user/terminal/terminal_key.h
+$(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c \
+		$(TESTS_DIR)/user/terminal/terminal_key.h \
+		$(TESTS_DIR)/libgui/include/gui/gui_input_ps2.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgui/include -c $< -o $@
 
 $(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h
 	@mkdir -p $(TEST_BLD)

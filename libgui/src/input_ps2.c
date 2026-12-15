@@ -50,13 +50,13 @@
 
 /* ── 修饰键与 Caps 的 Set 1 身份 ─────────────────────────────── */
 
-#define PS2_KEY_LSHIFT 0x02Au
-#define PS2_KEY_RSHIFT 0x036u
-#define PS2_KEY_LCTRL  0x01Du
-#define PS2_KEY_RCTRL  0x11Du
-#define PS2_KEY_LALT   0x038u
-#define PS2_KEY_RALT   0x138u
-#define PS2_KEY_CAPS   0x03Au
+#define PS2_KEY_LSHIFT GUI_PS2_KEY_LSHIFT
+#define PS2_KEY_RSHIFT GUI_PS2_KEY_RSHIFT
+#define PS2_KEY_LCTRL  GUI_PS2_KEY_LCTRL
+#define PS2_KEY_RCTRL  GUI_PS2_KEY_RCTRL
+#define PS2_KEY_LALT   GUI_PS2_KEY_LALT
+#define PS2_KEY_RALT   GUI_PS2_KEY_RALT
+#define PS2_KEY_CAPS   GUI_PS2_KEY_CAPS
 
 /* ── 解析阶段 ───────────────────────────────────────────────── */
 
@@ -74,45 +74,6 @@ enum {
     PS2_PH_PAUSE_E1,     /* 已消费 E1 1D 45，等待 E1 */
     PS2_PH_PAUSE_9D,     /* 已消费 E1 1D 45 E1，等待 9D */
     PS2_PH_PAUSE_C5      /* 已消费 E1 1D 45 E1 9D，等待 C5 */
-};
-
-/* ── US ASCII 布局 ─────────────────────────────────────────── */
-
-/* 只有**主键区**产生字符。E0 键（导航区、keypad、Enter 等）以及
- * keypad 区的普通扫描码（数字、'.'、'-'、'+'、'*'）只报告物理键
- * 身份：v1 的 keypad NumLock 布局不产生控件操作，也不得冒充文本
- * 或方向键。 */
-typedef struct {
-    char    base;    /* 未按 Shift 时的字符 */
-    char    shifted; /* 按下 Shift 时的字符 */
-    uint8_t alpha;   /* 1 = 字母（Shift XOR Caps），0 = 只受 Shift 影响 */
-} ps2_ascii_t;
-
-static const ps2_ascii_t g_ascii[0x80] = {
-    [0x02] = { '1', '!', 0 },  [0x03] = { '2', '@', 0 },
-    [0x04] = { '3', '#', 0 },  [0x05] = { '4', '$', 0 },
-    [0x06] = { '5', '%', 0 },  [0x07] = { '6', '^', 0 },
-    [0x08] = { '7', '&', 0 },  [0x09] = { '8', '*', 0 },
-    [0x0A] = { '9', '(', 0 },  [0x0B] = { '0', ')', 0 },
-    [0x0C] = { '-', '_', 0 },  [0x0D] = { '=', '+', 0 },
-    [0x10] = { 'q', 'Q', 1 },  [0x11] = { 'w', 'W', 1 },
-    [0x12] = { 'e', 'E', 1 },  [0x13] = { 'r', 'R', 1 },
-    [0x14] = { 't', 'T', 1 },  [0x15] = { 'y', 'Y', 1 },
-    [0x16] = { 'u', 'U', 1 },  [0x17] = { 'i', 'I', 1 },
-    [0x18] = { 'o', 'O', 1 },  [0x19] = { 'p', 'P', 1 },
-    [0x1A] = { '[', '{', 0 },  [0x1B] = { ']', '}', 0 },
-    [0x1E] = { 'a', 'A', 1 },  [0x1F] = { 's', 'S', 1 },
-    [0x20] = { 'd', 'D', 1 },  [0x21] = { 'f', 'F', 1 },
-    [0x22] = { 'g', 'G', 1 },  [0x23] = { 'h', 'H', 1 },
-    [0x24] = { 'j', 'J', 1 },  [0x25] = { 'k', 'K', 1 },
-    [0x26] = { 'l', 'L', 1 },  [0x27] = { ';', ':', 0 },
-    [0x28] = { '\'', '"', 0 }, [0x29] = { '`', '~', 0 },
-    [0x2B] = { '\\', '|', 0 }, [0x2C] = { 'z', 'Z', 1 },
-    [0x2D] = { 'x', 'X', 1 },  [0x2E] = { 'c', 'C', 1 },
-    [0x2F] = { 'v', 'V', 1 },  [0x30] = { 'b', 'B', 1 },
-    [0x31] = { 'n', 'N', 1 },  [0x32] = { 'm', 'M', 1 },
-    [0x33] = { ',', '<', 0 },  [0x34] = { '.', '>', 0 },
-    [0x35] = { '/', '?', 0 },  [0x39] = { ' ', ' ', 0 },
 };
 
 /* ── 位图与小工具 ───────────────────────────────────────────── */
@@ -156,24 +117,14 @@ static int ps2_ctrl_alt_active(uint16_t modifiers)
 /* 按当前修饰键快照翻译一个主键区扫描码。 */
 static uint32_t ps2_translate(uint8_t code, int extended, uint16_t modifiers)
 {
-    const ps2_ascii_t *entry;
-    int shift;
-    int caps;
-
     /* E0 键（导航区、keypad、Enter 等）只报告物理身份，不产生字符。 */
     if (extended)
         return 0;
 
-    entry = &g_ascii[code];
-    if (entry->base == 0)
-        return 0;   /* 未知扫描码：无字符 */
-
-    shift = (modifiers & (GUI_MOD_LSHIFT | GUI_MOD_RSHIFT)) != 0;
-    caps  = (modifiers & GUI_MOD_CAPS) != 0;
-
-    if (entry->alpha)
-        return (uint32_t)((shift ^ caps) ? entry->shifted : entry->base);
-    return (uint32_t)(shift ? entry->shifted : entry->base);
+    return gui_ps2_scancode_to_ascii(
+        code,
+        (modifiers & (GUI_MOD_LSHIFT | GUI_MOD_RSHIFT)) != 0,
+        (modifiers & GUI_MOD_CAPS) != 0);
 }
 
 /* ── 序列恢复 ───────────────────────────────────────────────── */

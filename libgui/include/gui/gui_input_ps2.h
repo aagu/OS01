@@ -32,6 +32,97 @@ extern "C" {
 /* E0 前缀键的物理身份：0x100 | Set 1 扫描码（如 0x11D = 右 Ctrl）。 */
 #define GUI_PS2_KEY_E0 0x100u
 
+/* 修饰键与锁存键的 Set 1 物理身份。 */
+#define GUI_PS2_KEY_LSHIFT     0x02Au
+#define GUI_PS2_KEY_RSHIFT     0x036u
+#define GUI_PS2_KEY_LCTRL      0x01Du
+#define GUI_PS2_KEY_RCTRL      0x11Du
+#define GUI_PS2_KEY_LALT       0x038u
+#define GUI_PS2_KEY_RALT       0x138u
+#define GUI_PS2_KEY_CAPS       0x03Au
+#define GUI_PS2_KEY_NUMLOCK    0x045u
+#define GUI_PS2_KEY_SCROLLLOCK 0x046u
+#define GUI_PS2_KEY_LSUPER     0x15Bu
+#define GUI_PS2_KEY_RSUPER     0x15Cu
+
+/**
+ * @brief 判断物理键身份是否为纯修饰键或锁存键（Shift/Ctrl/Alt/Caps/Num/Scroll/Super）
+ */
+static inline int gui_ps2_is_modifier_key(uint32_t physical_key)
+{
+    switch (physical_key) {
+    case GUI_PS2_KEY_LSHIFT:
+    case GUI_PS2_KEY_RSHIFT:
+    case GUI_PS2_KEY_LCTRL:
+    case GUI_PS2_KEY_RCTRL:
+    case GUI_PS2_KEY_LALT:
+    case GUI_PS2_KEY_RALT:
+    case GUI_PS2_KEY_CAPS:
+    case GUI_PS2_KEY_NUMLOCK:
+    case GUI_PS2_KEY_SCROLLLOCK:
+    case GUI_PS2_KEY_LSUPER:
+    case GUI_PS2_KEY_RSUPER:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/**
+ * @brief 将主键区 Set 1 物理键身份按 Shift / Caps 状态翻译为 US ASCII（0 = 无字符）
+ *
+ * 只有主键区（0x00..0x7F，且非 E0 前缀）产生字符；字母受 Shift XOR Caps
+ * 影响，数字与标点只受 Shift 影响。零控件与库链接依赖。
+ */
+static inline uint32_t gui_ps2_scancode_to_ascii(uint32_t physical_key,
+                                                 int shift, int caps)
+{
+    typedef struct {
+        char    base;
+        char    shifted;
+        uint8_t alpha;
+    } gui_ps2_ascii_t;
+
+    static const gui_ps2_ascii_t ascii_map[0x80] = {
+        [0x02] = { '1', '!', 0 },  [0x03] = { '2', '@', 0 },
+        [0x04] = { '3', '#', 0 },  [0x05] = { '4', '$', 0 },
+        [0x06] = { '5', '%', 0 },  [0x07] = { '6', '^', 0 },
+        [0x08] = { '7', '&', 0 },  [0x09] = { '8', '*', 0 },
+        [0x0A] = { '9', '(', 0 },  [0x0B] = { '0', ')', 0 },
+        [0x0C] = { '-', '_', 0 },  [0x0D] = { '=', '+', 0 },
+        [0x10] = { 'q', 'Q', 1 },  [0x11] = { 'w', 'W', 1 },
+        [0x12] = { 'e', 'E', 1 },  [0x13] = { 'r', 'R', 1 },
+        [0x14] = { 't', 'T', 1 },  [0x15] = { 'y', 'Y', 1 },
+        [0x16] = { 'u', 'U', 1 },  [0x17] = { 'i', 'I', 1 },
+        [0x18] = { 'o', 'O', 1 },  [0x19] = { 'p', 'P', 1 },
+        [0x1A] = { '[', '{', 0 },  [0x1B] = { ']', '}', 0 },
+        [0x1E] = { 'a', 'A', 1 },  [0x1F] = { 's', 'S', 1 },
+        [0x20] = { 'd', 'D', 1 },  [0x21] = { 'f', 'F', 1 },
+        [0x22] = { 'g', 'G', 1 },  [0x23] = { 'h', 'H', 1 },
+        [0x24] = { 'j', 'J', 1 },  [0x25] = { 'k', 'K', 1 },
+        [0x26] = { 'l', 'L', 1 },  [0x27] = { ';', ':', 0 },
+        [0x28] = { '\'', '"', 0 }, [0x29] = { '`', '~', 0 },
+        [0x2B] = { '\\', '|', 0 }, [0x2C] = { 'z', 'Z', 1 },
+        [0x2D] = { 'x', 'X', 1 },  [0x2E] = { 'c', 'C', 1 },
+        [0x2F] = { 'v', 'V', 1 },  [0x30] = { 'b', 'B', 1 },
+        [0x31] = { 'n', 'N', 1 },  [0x32] = { 'm', 'M', 1 },
+        [0x33] = { ',', '<', 0 },  [0x34] = { '.', '>', 0 },
+        [0x35] = { '/', '?', 0 },  [0x39] = { ' ', ' ', 0 },
+    };
+
+    if (physical_key >= 0x80u)
+        return 0;
+
+    const gui_ps2_ascii_t *entry = &ascii_map[physical_key];
+    if (entry->base == 0)
+        return 0;
+
+    if (entry->alpha)
+        return (uint32_t)(((shift != 0) ^ (caps != 0)) ? entry->shifted : entry->base);
+
+    return (uint32_t)(shift ? entry->shifted : entry->base);
+}
+
 /* 被跟踪的物理键槽位：128 个普通 Set 1 扫描码 + 128 个 E0 扫描码。
  * 扫描码的 break 位（0x80）在归一化时被去掉，因此每个槽位对应
  * 一个物理键身份。 */

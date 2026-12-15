@@ -5,6 +5,11 @@
 
 ## 2026-12-15
 
+- refactor(terminal,gui): **DUP-17 闭环——`terminal_key.c` 复用 `<gui/gui_input_ps2.h>` 共享 PS/2 Set 1 键码转换与修饰键判定**：
+  - **公共辅助导出**：在 `libgui/include/gui/gui_input_ps2.h` 新增零控件/零库链接依赖的 `GUI_PS2_KEY_*` 常量、`gui_ps2_is_modifier_key()` 与 `gui_ps2_scancode_to_ascii()`，`libgui/src/input_ps2.c` 移除重复 `g_ascii[0x80]` 表改调公共辅助。
+  - **终端去重**：`user/terminal/terminal_key.c` 删除私有 `sc1_normal[0x3A]`、`sc1_shifted[0x3A]` 与 `is_pure_modifier_scancode()`，改调 `<gui/gui_input_ps2.h>`（同步更新 `hosttests/mk/terminal.mk`）。
+  - **验证**：`test_gui_input_decode`、`test_terminal_wm`、`test_desktop_audit` 全绿，双架构 `make user` 编译通过。
+
 - refactor(driver,fb): **ABS-D10 闭环——将 `fb_copy_rgb32()` / `fb_zero_rgb32()` 上提至单一架构中立实现**：
   - **去重与减层**：新增 `kernel/driver/fb_copy.c`（纳入 `kernel/Makefile` 的 `NEUTRAL_KERNEL_C_SOURCES`），提供唯一一份可移植 64/32 位 `volatile` 宽写实现；删除冗余的 `kernel/arch/x86_64/driver/fb_copy.c`、`kernel/arch/aarch64/driver/fb_copy.c` 与 `kernel/include/arch/x86_64/fb_copy.h`。
   - **构建与测试**：同步更新 `hosttests/mk/display.mk` 与 `kernel/include/arch/fb_copy.h`；`test_fb_writers`、`test_fb_write_no_lease`、`test_fb_resolution_ioctl`、`test_fb_resolution_hooks` 及双架构 `validate-kernel` 全绿。
