@@ -12577,6 +12577,30 @@
         "action": "unique",
         "reason": "Direct host unit test for thread_group_t lifecycle, tgkill, clear_child_tid, and multi-thread exit."
       }
+    },
+    {
+      "id": "fs.flock.fcntl_record_lock",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "flock",
+      "trigger": "host runner invokes test_fcntl_lock.elf",
+      "assertions": [
+        "test_fcntl_lock passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_fcntl_lock"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fcntl_lock.c",
+        "selector": "test_fcntl_lock",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "White-box unit tests for POSIX fcntl(F_GETLK/F_SETLK/F_SETLKW) advisory byte-range locking required by SQLite3 unix VFS"
+      }
     }
   ]
 }

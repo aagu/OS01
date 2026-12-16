@@ -216,6 +216,12 @@ $(TEST_BLD)/test_fb_write_no_lease.o: $(TEST_CASES)/test_fb_write_no_lease.c
 $(TEST_BLD)/test_fb_write_no_lease.elf: $(TEST_BLD)/test_fb_write_no_lease.o $(LINK_GROUP_fb-write-no-lease)
 	$(HOST_CC) $(LINK_LDFLAGS_fb-write-no-lease) -o $@ $^
 
+$(TEST_BLD)/test_fcntl_lock.o: $(TEST_CASES)/test_fcntl_lock.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fcntl-lock)),$(LINK_CFLAGS_fcntl-lock),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fcntl_lock.elf: $(TEST_BLD)/test_fcntl_lock.o $(LINK_GROUP_fcntl-lock)
+	$(HOST_CC) $(LINK_LDFLAGS_fcntl-lock) -o $@ $^
+
 $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_ISOLATION_FORK=1 $(FRAMEWORK_INC) -c $< -o $@

@@ -48,6 +48,18 @@ int fcntl(int fd, int cmd, ...)
         break;
     }
 
+    case F_GETLK:
+    case F_SETLK:
+    case F_SETLKW: {
+        va_list ap;
+        va_start(ap, cmd);
+        struct flock *fl = va_arg(ap, struct flock *);
+        va_end(ap);
+        r = (int64_t)syscall(SYS_fcntl, (uint64_t)fd, (uint64_t)cmd,
+                             (uint64_t)(uintptr_t)fl);
+        break;
+    }
+
     default:
         errno = EINVAL;
         return -1;

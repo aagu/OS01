@@ -1,4 +1,12 @@
 #include <fs/file.h>
+#include <fs/flock.h>
+#ifdef OS01_HOST_TEST
+__attribute__((weak)) void flock_release_file(files_t *owner, file_t *f)
+{
+    (void)owner;
+    (void)f;
+}
+#endif
 #include <fs/tmpfs.h>
 #include <fs/vfs.h>
 #include <core/debug.h>
@@ -285,6 +293,7 @@ void files_free(files_t *fs)
     // refcount==0 here: no concurrent readers, no lock needed.
     for (int i = 0; i < NOFILE; i++) {
         if (fs->fd[i]) {
+            flock_release_file(fs, fs->fd[i]);
             file_put(fs->fd[i]);
             fs->fd[i] = NULL;
         }
@@ -451,7 +460,10 @@ void fd_close(files_t *fs, int fd)
     fs->fd_flags[fd] = 0;
     spin_unlock_irqrestore(&fs->lock, fl);
 
-    if (f) file_put(f);   // outside lock: drop-to-zero → file_free
+    if (f) {
+        flock_release_file(fs, f);
+        file_put(f);   // outside lock: drop-to-zero → file_free
+    }
 }
 
 int fd_get_flags(files_t *fs, int fd)
@@ -630,7 +642,10 @@ int fd_dup2(files_t *fs, int oldfd, int newfd)
     fs->fd_flags[newfd] = 0;
     spin_unlock_irqrestore(&fs->lock, fl);
 
-    if (old_target) files_put_file(old_target);   // outside lock
+    if (old_target) {
+        flock_release_file(fs, old_target);
+        files_put_file(old_target);   // outside lock
+    }
     return newfd;
 }
 

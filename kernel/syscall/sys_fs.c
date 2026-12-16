@@ -10,6 +10,7 @@
 #include <fs/unix_socket.h>
 #include <fs/devfs.h>
 #include <fs/file.h>
+#include <fs/flock.h>
 #include <fs/poll.h>
 #include <fs/select.h>
 #include <sys/stat.h>
@@ -883,6 +884,28 @@ rwv_done:
                     syscall_result = (int64_t)tmpfs_memfd_add_seals(f->node, (uint32_t)arg);
                 }
             }
+            break;
+        }
+        case F_GETLK:
+        case F_SETLK:
+        case F_SETLKW: {
+            struct flock kfl;
+            void *ufl = (void *)(uintptr_t)arg;
+            if (!ufl) {
+                syscall_result = -EFAULT;
+                break;
+            }
+            if (copy_from_user_ft(&kfl, ufl, sizeof(kfl)) < 0) {
+                syscall_result = -EFAULT;
+                break;
+            }
+            pid_t owner_pid = current->tgid ? (pid_t)current->tgid : (pid_t)current->pid;
+            int frc = flock_fcntl(f, current->files, owner_pid, cmd, &kfl);
+            if (frc == 0 && cmd == F_GETLK) {
+                if (copy_to_user_ft(ufl, &kfl, sizeof(kfl)) < 0)
+                    frc = -EFAULT;
+            }
+            syscall_result = (int64_t)frc;
             break;
         }
         default:

@@ -41,6 +41,7 @@ char *strerror(int errnum)
     case EDOM:        return "Math argument out of domain";
     case ERANGE:      return "Math result not representable";
     case ENAMETOOLONG: return "File name too long";
+    case ENOLCK:       return "No record locks available";
     case ENOSYS:      return "Function not implemented";
     case ENOTEMPTY:   return "Directory not empty";
     case ELOOP:       return "Too many symbolic links";

@@ -903,3 +903,20 @@ LINK_GROUP_fat32-atomic-rename := \
 		$(TEST_BLD)/rwlock.o \
 		$(LIBC_OBJS) $(MOCK_OBJS)
 LINK_LDFLAGS_fat32-atomic-rename = -Wl,--gc-sections
+
+# POSIX advisory byte-range record locking (fcntl F_GETLK/F_SETLK/F_SETLKW)
+$(TEST_BLD)/flock_production.o: $(TESTS_DIR)/kernel/fs/flock.c \
+		$(TESTS_DIR)/kernel/include/fs/flock.h \
+		$(TEST_MOCK)/fd_install_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UNIX_SOCKET_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_fcntl-lock := $(UNIX_SOCKET_HOST_CFLAGS)
+LINK_LDFLAGS_fcntl-lock := -Wl,--gc-sections
+LINK_GROUP_fcntl-lock := \
+	$(TEST_BLD)/flock_production.o \
+	$(TEST_BLD)/fd_install_file_production.o \
+	$(TEST_BLD)/fd_install_wait_production.o \
+	$(TEST_BLD)/fd_install_stubs.o \
+	$(TEST_BLD)/sched_resource_production.o \
+	$(VFS_APPEND_LINK_STUB_OBJ)

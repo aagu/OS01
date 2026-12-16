@@ -212,7 +212,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     ../runtime/builtins/udivti3.c \
     fs/elf_layout.c fs/elf_pie.c fs/elf_load.c \
     fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
-    fs/file.c fs/fat.c fs/ext2.c fs/tmpfs.c \
+    fs/file.c fs/flock.c fs/fat.c fs/ext2.c fs/tmpfs.c \
     fs/procfs.c fs/procfs_fmt.c fs/procfs_snap.c \
     fs/gpt.c fs/poll.c fs/select.c fs/unix_socket.c \
     tty/tty.c tty/canon.c tty/console.c tty/boot.c tty/pty.c \

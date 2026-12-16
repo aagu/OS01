@@ -435,7 +435,7 @@ TEST_FUNC(test_fcntl_wrapper_contract) {
 
     /* An unsupported command is rejected without a syscall. */
     errno = 0;
-    assert_eq(-1, fcntl(fd, 7 /* not implemented */));
+    assert_eq(-1, fcntl(fd, 99 /* not implemented */));
     assert_read_errno();
 
     /* A bad descriptor maps to -1/EBADF (kernel's -EBADF answer). */

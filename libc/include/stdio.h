@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 #define EOF (-1)
+#define FILENAME_MAX 4096
 
 /* FILE is an OPAQUE type: the public header declares the tag only, and the
  * real definition lives in the private header <stdio/file.h>.  A caller can
