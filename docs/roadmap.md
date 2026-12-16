@@ -159,3 +159,7 @@
 
 - **AArch64 Cross-Core IPI Remote `mm` / TLB Quiesce**: Replace the v1 same-core `allowed_cpus` pinning for `PF_THREAD` tasks on AArch64 with an IPI-based remote `mm` and TLB quiesce barrier so threads within one process can execute concurrently across multiple AArch64 cores.
 - **Additional POSIX Synchronization Primitives**: Implement `pthread_rwlock_*`, `pthread_barrier_*`, and `pthread_atfork` on top of the exact-address futex and TCB infrastructure.
+
+## AArch64 ELF Loader Follow-up
+
+- **Streaming / Demand-Paged ELF Loading (Align with x86_64)**: Replace `aarch64_exec_read_elf()`'s whole-file buffer pre-read (currently `kmalloc` up to 1 MiB and 2 MiB PMM pages above 1 MiB) with streaming `elf64_ehdr_t` / `elf64_phdr_t` reads and per-`PT_LOAD` page mapping/demand-fault loading like `kernel/arch/x86_64/fs/elf.c`, eliminating the contiguous multi-megabyte kernel buffer allocation and `AARCH64_SPAWN_ELF_MAX_BYTES` ceiling.
