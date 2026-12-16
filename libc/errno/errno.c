@@ -1,3 +1,8 @@
 #if !defined(__is_libk)
-int errno = 0;
+#include <pthread/tcb.h>
+
+int *__errno_location(void)
+{
+    return &__libc_tcb_current()->errno_val;
+}
 #endif

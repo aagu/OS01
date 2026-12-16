@@ -64,7 +64,13 @@ struct __FILE {
     int last_op;   /* __STDIO_OP_* — direction of the last I/O */
     int closed;    /* the stream was closed and must not be used again */
     int owns_fd;   /* fclose() closes the underlying fd */
+    int lock;      /* per-stream futex mutex word */
+    void *lock_owner;
+    int lock_depth;
 };
+
+void __stdio_lock(FILE *st);
+void __stdio_unlock(FILE *st);
 
 /* ── The internal resolver ───────────────────────────────────────────
  *

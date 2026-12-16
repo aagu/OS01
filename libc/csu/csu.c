@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include <sys/ssp.h>
 #include <sys/random.h>
+#if !defined(__is_libk)
+#include <pthread/tcb.h>
+#endif
 
 extern char **environ;
 
@@ -43,6 +46,7 @@ int __libc_start_main(int (*main)(int, char **, char **),
     __libc_auxv = NULL;                    /* no AT_NULL within 64 pairs */
 found:
 #if !defined(__is_libk)
+    __libc_tcb_init_main();
     /* 栈 canary 播种：每次 exec 单站点（spec 2026-09-17 §6.1）。
      * fork 不经过这里——子进程继承父 guard（R9 已知弱点）；
      * exec/spawn 每次重新拉 8B CSPRNG。 */

@@ -11,6 +11,11 @@
 #include <fcntl.h>
 #include <stdio/file.h>
 #include <stdio/internal.h>
+#if !defined(__is_libk) && !defined(OS01_HOST_TEST)
+#include <pthread/tcb.h>
+#include <sys/futex.h>
+#include <libc_arch/atomic.h>
+#endif
 
 /* ── The three standard-stream states ────────────────────────────────
  *
@@ -63,35 +68,102 @@ static struct __FILE stdio_stderr_state = {
 static FILE *open_files[OPEN_FILES_MAX];
 static int   open_files_count = 0;
 
+#if !defined(__is_libk) && !defined(OS01_HOST_TEST)
+static int g_stdio_reg_lock = 0;
+
+static void stdio_futex_lock(int *m)
+{
+    if (libc_atomic_cas32(m, 0, 1) == 0)
+        return;
+    for (;;) {
+        if (libc_atomic_xchg32(m, 2) == 0)
+            return;
+        futex(m, FUTEX_WAIT, 2);
+    }
+}
+
+static void stdio_futex_unlock(int *m)
+{
+    if (libc_atomic_cas32(m, 1, 0) == 1)
+        return;
+    libc_atomic_store32_release(m, 0);
+    futex(m, FUTEX_WAKE, 1);
+}
+
+void __stdio_lock(FILE *st)
+{
+    if (!st) return;
+    void *me = (void *)__libc_tcb_current();
+    if (__atomic_load_n(&st->lock_owner, __ATOMIC_RELAXED) == me) {
+        st->lock_depth++;
+        return;
+    }
+    stdio_futex_lock(&st->lock);
+    __atomic_store_n(&st->lock_owner, me, __ATOMIC_RELAXED);
+    st->lock_depth = 1;
+}
+
+void __stdio_unlock(FILE *st)
+{
+    if (!st) return;
+    if (--st->lock_depth > 0)
+        return;
+    __atomic_store_n(&st->lock_owner, NULL, __ATOMIC_RELAXED);
+    stdio_futex_unlock(&st->lock);
+}
+
+#define STDIO_REG_LOCK()   stdio_futex_lock(&g_stdio_reg_lock)
+#define STDIO_REG_UNLOCK() stdio_futex_unlock(&g_stdio_reg_lock)
+#else
+void __stdio_lock(FILE *st) { (void)st; }
+void __stdio_unlock(FILE *st) { (void)st; }
+#define STDIO_REG_LOCK()   ((void)0)
+#define STDIO_REG_UNLOCK() ((void)0)
+#endif
+
 static int register_file(FILE *f)
 {
     if (!f) return -1;
+    STDIO_REG_LOCK();
     for (int i = 0; i < open_files_count; i++) {
         if (open_files[i] == NULL) {
             open_files[i] = f;
+            STDIO_REG_UNLOCK();
             return 0;
         }
     }
-    if (open_files_count >= OPEN_FILES_MAX) return -1;
+    if (open_files_count >= OPEN_FILES_MAX) {
+        STDIO_REG_UNLOCK();
+        return -1;
+    }
     open_files[open_files_count++] = f;
+    STDIO_REG_UNLOCK();
     return 0;
 }
 
 static void unregister_file(FILE *f)
 {
+    STDIO_REG_LOCK();
     for (int i = 0; i < open_files_count; i++) {
         if (open_files[i] == f) {
             open_files[i] = NULL;
+            STDIO_REG_UNLOCK();
             return;
         }
     }
+    STDIO_REG_UNLOCK();
 }
 
 static int is_open_file(FILE *f)
 {
+    STDIO_REG_LOCK();
     for (int i = 0; i < open_files_count; i++) {
-        if (open_files[i] == f) return 1;
+        if (open_files[i] == f) {
+            STDIO_REG_UNLOCK();
+            return 1;
+        }
     }
+    STDIO_REG_UNLOCK();
     return 0;
 }
 
@@ -311,22 +383,26 @@ long __stdio_write(FILE *f, const char *buf, size_t len)
 {
     FILE *st = __stdio_resolve(f);
     if (!st) return -1;
+    __stdio_lock(st);
     if (!(st->caps & __STDIO_WRITE)) {
-        /* Writing to a read-only stream is a programming error, but it
-         * must be visible: the error indicator is set and the call
-         * fails, rather than silently succeeding. */
         st->error = 1;
+        __stdio_unlock(st);
         errno = EBADF;
         return -1;
     }
     st->last_op = __STDIO_OP_WRITE;
-    if (len == 0) return 0;
+    if (len == 0) {
+        __stdio_unlock(st);
+        return 0;
+    }
 
     ssize_t w = write_all(st->fd, buf, len);
     if (w < 0) {
         st->error = 1;
+        __stdio_unlock(st);
         return -1;
     }
+    __stdio_unlock(st);
     return (long)w;
 }
 
@@ -378,21 +454,24 @@ int __stdio_read_byte(FILE *f)
 {
     FILE *st = __stdio_resolve(f);
     if (!st) return EOF;
+    __stdio_lock(st);
     if (!(st->caps & __STDIO_READ)) {
         st->error = 1;
+        __stdio_unlock(st);
         errno = EBADF;
         return EOF;
     }
     st->last_op = __STDIO_OP_READ;
 
-    /* The EOF indicator is sticky: once a read hit end-of-file, further
-     * reads keep returning EOF until clearerr() (or a successful
-     * ungetc()) clears it. */
-    if (st->eof) return EOF;
+    if (st->eof) {
+        __stdio_unlock(st);
+        return EOF;
+    }
 
     if (st->pending >= 0) {
         int c = (unsigned char)st->pending;
         st->pending = -1;
+        __stdio_unlock(st);
         return c;
     }
 
@@ -401,15 +480,16 @@ int __stdio_read_byte(FILE *f)
         int64_t n = read(st->fd, &c, 1);
         if (n < 0) {
             if (errno == EINTR) continue;
-            /* An I/O error is NOT an end-of-file: only the error
-             * indicator is set. */
             st->error = 1;
+            __stdio_unlock(st);
             return EOF;
         }
         if (n == 0) {
             st->eof = 1;
+            __stdio_unlock(st);
             return EOF;
         }
+        __stdio_unlock(st);
         return (int)c;
     }
 }
@@ -478,14 +558,17 @@ size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f)
 
     FILE *st = __stdio_resolve(f);
     if (!st) return 0;
+    __stdio_lock(st);
     if (!(st->caps & __STDIO_READ)) {
         st->error = 1;
+        __stdio_unlock(st);
         errno = EBADF;
         return 0;
     }
     st->last_op = __STDIO_OP_READ;
 
     long got = stream_read(st, ptr, size * nmemb);
+    __stdio_unlock(st);
     if (got <= 0) return 0;
     return (size_t)got / size;
 }
@@ -498,20 +581,15 @@ size_t fwrite(const void *p, size_t s, size_t n, FILE *f)
 
     FILE *st = __stdio_resolve(f);
     if (!st) return 0;
+    __stdio_lock(st);
     if (!(st->caps & __STDIO_WRITE)) {
         st->error = 1;
+        __stdio_unlock(st);
         errno = EBADF;
         return 0;
     }
     st->last_op = __STDIO_OP_WRITE;
 
-    /* Byte loop (write_all's discipline: EINTR retries, a zero write
-     * with bytes remaining is an error), but with the POSIX item
-     * accounting: the return value counts FULL items, and the bytes
-     * that did land stay landed — a short-then-fail write must report
-     * the completed items, not zero, and must not lose the successful
-     * bytes.  write_all() itself stays all-or-nothing for the printf
-     * paths, which have no item size to report against. */
     size_t total = s * n;
     size_t done = 0;
     while (done < total) {
@@ -528,6 +606,7 @@ size_t fwrite(const void *p, size_t s, size_t n, FILE *f)
         }
         done += (size_t)w;
     }
+    __stdio_unlock(st);
     return done / s;
 }
 

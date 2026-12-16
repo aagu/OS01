@@ -12,6 +12,10 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <signal.h>
+#if !defined(OS01_HOST_TEST)
+#include <sys/futex.h>
+#include <libc_arch/atomic.h>
+#endif
 #endif
 
 // ── Freelist allocator ───────────────────────────────────────
@@ -49,6 +53,35 @@ typedef struct free_block {
 static free_block_t *freelist = NULL;
 static int heap_initialized = 0;
 static uintptr_t heap_base = 0;
+
+#if !defined(__is_libk) && !defined(OS01_HOST_TEST)
+static int g_malloc_lock = 0;
+
+static void malloc_lock_acquire(void)
+{
+    if (libc_atomic_cas32(&g_malloc_lock, 0, 1) == 0)
+        return;
+    for (;;) {
+        if (libc_atomic_xchg32(&g_malloc_lock, 2) == 0)
+            return;
+        futex(&g_malloc_lock, FUTEX_WAIT, 2);
+    }
+}
+
+static void malloc_lock_release(void)
+{
+    if (libc_atomic_cas32(&g_malloc_lock, 1, 0) == 1)
+        return;
+    libc_atomic_store32_release(&g_malloc_lock, 0);
+    futex(&g_malloc_lock, FUTEX_WAKE, 1);
+}
+
+#define MALLOC_LOCK()   malloc_lock_acquire()
+#define MALLOC_UNLOCK() malloc_lock_release()
+#else
+#define MALLOC_LOCK()   ((void)0)
+#define MALLOC_UNLOCK() ((void)0)
+#endif
 
 #ifndef __is_libk
 // Query or set the program break
@@ -491,13 +524,8 @@ static void *alloc_aligned(size_t alignment, size_t size)
         return alloc_finish_block((block_header_t *)head, need, size);
     }
 }
-#endif /* __is_libk */
-
-void *malloc(size_t size)
+static void *malloc_locked(size_t size)
 {
-#if defined(__is_libk)
-    return kmalloc(size);
-#else
     size_t total;
 
     if (size == 0)
@@ -572,15 +600,10 @@ void *malloc(size_t size)
     }
 
     return alloc_finish_block((block_header_t *)brk, total, size);
-#endif
 }
 
-void free(void *ptr)
+static void free_locked(void *ptr)
 {
-#if defined(__is_libk)
-    kfree(ptr);
-    return;
-#else
     if (!ptr)
         return;
 
@@ -600,6 +623,32 @@ void free(void *ptr)
 
     // Try to coalesce with the next block
     try_coalesce(fb);
+}
+#endif /* __is_libk */
+
+void *malloc(size_t size)
+{
+#if defined(__is_libk)
+    return kmalloc(size);
+#else
+    MALLOC_LOCK();
+    void *p = malloc_locked(size);
+    MALLOC_UNLOCK();
+    return p;
+#endif
+}
+
+void free(void *ptr)
+{
+#if defined(__is_libk)
+    kfree(ptr);
+    return;
+#else
+    if (!ptr)
+        return;
+    MALLOC_LOCK();
+    free_locked(ptr);
+    MALLOC_UNLOCK();
 #endif
 }
 
@@ -613,16 +662,25 @@ void *realloc(void *ptr, size_t size) {
      * the slab object size (an upper bound on the original request). */
     extern size_t ksize(void *);
     size_t old_usable = ksize(ptr);
-#else
-    block_header_t *hdr = alloc_validate_live_block(ptr);
-    size_t old_usable = hdr->req_size;
-    void *new = malloc(size);
-    if (!new) return NULL;
-#endif
     size_t copy = old_usable < size ? old_usable : size;
     memcpy(new, ptr, copy);
     free(ptr);
     return new;
+#else
+    MALLOC_LOCK();
+    block_header_t *hdr = alloc_validate_live_block(ptr);
+    size_t old_usable = hdr->req_size;
+    void *new = malloc_locked(size);
+    if (!new) {
+        MALLOC_UNLOCK();
+        return NULL;
+    }
+    size_t copy = old_usable < size ? old_usable : size;
+    memcpy(new, ptr, copy);
+    free_locked(ptr);
+    MALLOC_UNLOCK();
+    return new;
+#endif
 }
 
 #ifndef __is_libk
@@ -647,7 +705,9 @@ int posix_memalign(void **memptr, size_t alignment, size_t size)
     // never through errno, so the caller's errno is restored.
     {
         int saved = errno;
+        MALLOC_LOCK();
         ptr = alloc_aligned(alignment, size);
+        MALLOC_UNLOCK();
         errno = saved;
     }
     if (ptr == NULL)
@@ -671,7 +731,9 @@ void *aligned_alloc(size_t alignment, size_t size)
         return NULL;
     }
 
+    MALLOC_LOCK();
     ptr = alloc_aligned(alignment, size);
+    MALLOC_UNLOCK();
     if (ptr == NULL) {
         errno = ENOMEM;
         return NULL;
