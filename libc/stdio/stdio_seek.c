@@ -44,6 +44,13 @@ int fseeko(FILE *f, long off, int whence)
         return -1;
     }
 
+    __stdio_lock(st);
+    if (st->wpos > 0 && __stdio_flush_locked(st) != 0) {
+        __stdio_unlock(st);
+        return -1;
+    }
+    __stdio_unlock(st);
+
     /* SEEK_CUR is relative to the stream's LOGICAL position: a byte
      * pushed back by ungetc is re-readable, so the descriptor sits one
      * byte ahead of where the caller believes the stream to be.  The
@@ -82,6 +89,13 @@ off_t ftello(FILE *f)
         errno = EBADF;
         return -1;
     }
+
+    __stdio_lock(st);
+    if (st->wpos > 0 && __stdio_flush_locked(st) != 0) {
+        __stdio_unlock(st);
+        return -1;
+    }
+    __stdio_unlock(st);
 
     int64_t r = lseek(st->fd, 0, SEEK_CUR);
     if (r < 0)
@@ -145,6 +159,10 @@ FILE *freopen(const char *path, const char *mode, FILE *f)
      * eventual fclose; we keep it simple and honour the close error
      * only when the re-open fails, where it is the errno the caller
      * sees). */
+    __stdio_lock(st);
+    (void)__stdio_flush_locked(st);
+    __stdio_unlock(st);
+
     int close_errno = 0;
     if (st->owns_fd && st->fd >= 0) {
         if (close(st->fd) < 0)

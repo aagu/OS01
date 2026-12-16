@@ -220,14 +220,14 @@ TEST_FUNC(test_readonly_and_bounds)
     assert_eq(0, fake_read_calls);
     assert_eq(0, fake_write_calls);
 
-    /* Valid read reaches driver per-sector (ARCH-6 cache split) */
+    /* Valid multi-sector read coalesces misses + bounded readahead into one call. */
     assert_eq(0, block_device_read(dev, 10, 5, buffer));
-    assert_eq(5, fake_read_calls);
-    assert_eq(14, fake_last_lba);
-    assert_eq(1, fake_last_count);
+    assert_eq(1, fake_read_calls);
+    assert_eq(10, fake_last_lba);
+    assert_eq(64, fake_last_count);
     /* Second identical read is served from the cache: no backend calls. */
     assert_eq(0, block_device_read(dev, 10, 5, buffer));
-    assert_eq(5, fake_read_calls);
+    assert_eq(1, fake_read_calls);
 
     /* Write is write-back: nothing reaches the driver until a flush. */
     assert_eq(0, block_device_write(dev, 20, 2, buffer));
@@ -375,12 +375,12 @@ TEST_FUNC(test_partition_parent_dispatch)
 
     uint8_t buffer[4096] = {0};
 
-    /* Read from partition: lba 10, count 5 -> per-sector calls at the
-       parent, LBAs 110..114, count 1 each (cached under the disk key). */
+    /* Read from partition: lba 10, count 5 -> coalesced parent read starting
+       at LBA 110 with bounded readahead (cached under the disk key). */
     assert_eq(0, block_device_read(part_dev, 10, 5, buffer));
-    assert_eq(5, fake_read_calls);
-    assert_eq((uint64_t)(100 + 14), fake_last_lba);
-    assert_eq(1, fake_last_count);
+    assert_eq(1, fake_read_calls);
+    assert_eq((uint64_t)(100 + 10), fake_last_lba);
+    assert_eq(64, fake_last_count);
 
     /* Write to partition: lba 20, count 2 -> write-back caches at the
        parent disk key; a flush drains per-sector (LBA 120 and 121). */

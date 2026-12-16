@@ -287,15 +287,10 @@ int block_device_read(block_device_t *dev, uint64_t lba,
     // forward through their ops to the parent's wrapper (which caches
     // under the disk key), so physical blocks have exactly one key.
     if (dev->parent == NULL) {
-        uint8_t *out = buffer;
-        for (uint32_t i = 0; i < count; i++) {
-            int ret = bcache_read_sector(dev, lba + i, out + (size_t)i * BCACHE_SECTOR);
-            if (ret != 0) {
-                dev->last_error = ret;     // first error wins; done sectors stay
-                return ret;
-            }
-        }
-        return 0;
+        int ret = bcache_read_sectors(dev, lba, count, buffer);
+        if (ret != 0)
+            dev->last_error = ret;
+        return ret;
     }
 
     int ret = dev->ops->read(dev, lba, count, buffer);

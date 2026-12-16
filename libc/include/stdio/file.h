@@ -67,10 +67,14 @@ struct __FILE {
     int lock;      /* per-stream futex mutex word */
     void *lock_owner;
     int lock_depth;
+    unsigned char *wbuf; /* lazy write buffer (NULL for unbuffered/std streams) */
+    size_t wpos;         /* pending bytes in wbuf */
+    size_t wcap;         /* capacity of wbuf (0 = unbuffered) */
 };
 
 void __stdio_lock(FILE *st);
 void __stdio_unlock(FILE *st);
+int  __stdio_flush_locked(FILE *st);
 
 /* ── The internal resolver ───────────────────────────────────────────
  *

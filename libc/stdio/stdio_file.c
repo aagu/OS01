@@ -341,12 +341,105 @@ FILE *fdopen(int fd, const char *mode)
     return st;
 }
 
+#define __STDIO_WBUF_SIZE 4096u
+
+static inline int __stdio_is_std_stream(const FILE *st)
+{
+    return st == &stdio_stdin_state || st == &stdio_stdout_state ||
+           st == &stdio_stderr_state;
+}
+
+int __stdio_flush_locked(FILE *st)
+{
+    if (!st || st->wpos == 0)
+        return 0;
+    size_t pending = st->wpos;
+    st->wpos = 0;
+    if (write_all(st->fd, (const char *)st->wbuf, pending) < 0) {
+        st->error = 1;
+        return EOF;
+    }
+    return 0;
+}
+
+/* Direct fd write loop that preserves exact completed-byte count on partial
+ * write failure (required by POSIX fwrite() return value contract). */
+static size_t __stdio_write_fd_partial(FILE *st, const char *buf, size_t len)
+{
+    size_t done = 0;
+    while (done < len) {
+        ssize_t w = write(st->fd, buf + done, (uint64_t)(len - done));
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            st->error = 1;
+            break;
+        }
+        if (w == 0) {
+            st->error = 1;
+            break;
+        }
+        done += (size_t)w;
+    }
+    return done;
+}
+
+static size_t __stdio_write_locked(FILE *st, const char *buf, size_t len)
+{
+    if (len == 0)
+        return 0;
+
+    /* Lazily attach a 4 KiB write buffer to non-standard writable streams.
+     * Standard streams stay unbuffered so interactive prompts/logs flush
+     * immediately without requiring explicit fflush(). */
+    if (!st->wbuf && !__stdio_is_std_stream(st)) {
+        unsigned char *nb = malloc(__STDIO_WBUF_SIZE);
+        if (nb) {
+            st->wbuf = nb;
+            st->wcap = __STDIO_WBUF_SIZE;
+            st->wpos = 0;
+        }
+    }
+
+    if (st->wcap == 0)
+        return __stdio_write_fd_partial(st, buf, len);
+
+    /* Fast path: fits entirely in the remaining buffer space. */
+    if (len <= st->wcap - st->wpos) {
+        memcpy(st->wbuf + st->wpos, buf, len);
+        st->wpos += len;
+        return len;
+    }
+
+    /* Drain any buffered data first to preserve write ordering. */
+    if (st->wpos > 0 && __stdio_flush_locked(st) != 0)
+        return 0;
+
+    /* Large write: bypass the buffer and write directly. */
+    if (len >= st->wcap)
+        return __stdio_write_fd_partial(st, buf, len);
+
+    memcpy(st->wbuf, buf, len);
+    st->wpos = len;
+    return len;
+}
+
 int fclose(FILE *f)
 {
     FILE *st = __stdio_resolve(f);
     if (!st) return EOF;          /* unknown / already closed */
 
     int rc = 0;
+    __stdio_lock(st);
+    if (__stdio_flush_locked(st) != 0)
+        rc = EOF;
+    if (st->wbuf) {
+        free(st->wbuf);
+        st->wbuf = NULL;
+        st->wpos = 0;
+        st->wcap = 0;
+    }
+    __stdio_unlock(st);
+
     if (st->owns_fd && st->fd >= 0) {
         /* The close error is propagated, but the stream is invalidated
          * either way: a stream whose fd could not be closed must not be
@@ -355,8 +448,7 @@ int fclose(FILE *f)
             rc = EOF;
     }
 
-    if (st == &stdio_stdin_state || st == &stdio_stdout_state ||
-        st == &stdio_stderr_state) {
+    if (__stdio_is_std_stream(st)) {
         /* A standard stream keeps its (static) state object, but the
          * state now says "closed": every later operation on it fails
          * instead of writing to a descriptor that is no longer ours. */
@@ -391,19 +483,9 @@ long __stdio_write(FILE *f, const char *buf, size_t len)
         return -1;
     }
     st->last_op = __STDIO_OP_WRITE;
-    if (len == 0) {
-        __stdio_unlock(st);
-        return 0;
-    }
-
-    ssize_t w = write_all(st->fd, buf, len);
-    if (w < 0) {
-        st->error = 1;
-        __stdio_unlock(st);
-        return -1;
-    }
+    size_t w = __stdio_write_locked(st, buf, len);
     __stdio_unlock(st);
-    return (long)w;
+    return (w < len) ? -1 : (long)w;
 }
 
 int __stdio_write_byte(FILE *f, int c)
@@ -459,6 +541,10 @@ int __stdio_read_byte(FILE *f)
         st->error = 1;
         __stdio_unlock(st);
         errno = EBADF;
+        return EOF;
+    }
+    if (st->wpos > 0 && __stdio_flush_locked(st) != 0) {
+        __stdio_unlock(st);
         return EOF;
     }
     st->last_op = __STDIO_OP_READ;
@@ -565,6 +651,10 @@ size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f)
         errno = EBADF;
         return 0;
     }
+    if (st->wpos > 0 && __stdio_flush_locked(st) != 0) {
+        __stdio_unlock(st);
+        return 0;
+    }
     st->last_op = __STDIO_OP_READ;
 
     long got = stream_read(st, ptr, size * nmemb);
@@ -591,23 +681,9 @@ size_t fwrite(const void *p, size_t s, size_t n, FILE *f)
     st->last_op = __STDIO_OP_WRITE;
 
     size_t total = s * n;
-    size_t done = 0;
-    while (done < total) {
-        ssize_t w = write(st->fd, (const char *)p + done,
-                          (uint64_t)(total - done));
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            st->error = 1;
-            break;
-        }
-        if (w == 0) {
-            st->error = 1;
-            break;
-        }
-        done += (size_t)w;
-    }
+    size_t w = __stdio_write_locked(st, (const char *)p, total);
     __stdio_unlock(st);
-    return done / s;
+    return w / s;
 }
 
 int fflush(FILE *f)
@@ -626,9 +702,26 @@ int fflush(FILE *f)
      *
      * NULL is the only FILE consumer that bypasses the resolver (there
      * is no single fd to resolve for "flush everything"). */
-    if (f == NULL) return 0;
-    if (!__stdio_resolve(f)) return EOF;
-    return 0;
+    if (f == NULL) {
+        int rc = 0;
+        STDIO_REG_LOCK();
+        for (int i = 0; i < open_files_count; i++) {
+            FILE *st = open_files[i];
+            if (!st) continue;
+            __stdio_lock(st);
+            if (__stdio_flush_locked(st) != 0)
+                rc = EOF;
+            __stdio_unlock(st);
+        }
+        STDIO_REG_UNLOCK();
+        return rc;
+    }
+    FILE *st = __stdio_resolve(f);
+    if (!st) return EOF;
+    __stdio_lock(st);
+    int rc = __stdio_flush_locked(st);
+    __stdio_unlock(st);
+    return rc;
 }
 
 ssize_t write_all(int fd, const char *buf, size_t len)

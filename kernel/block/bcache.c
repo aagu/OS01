@@ -56,8 +56,28 @@ typedef struct bcache_buf {
 } bcache_buf_t;
 
 // ── Pool state (all under bcache_lock) ────────────────────────────────
-static bcache_buf_t *g_bufs;                 // metadata pool
-static uint8_t      *g_data_pool;            // BCACHE_BUFS * BCACHE_SECTOR
+// kmalloc() caps individual allocations at 1 MiB (slab.c), so both the
+// metadata and sector-data pools are allocated in <= 1 MiB chunks.
+#define BCACHE_DATA_CHUNK_BUFS 2048u         // 2048 * 512 B = 1 MiB per chunk
+#define BCACHE_DATA_CHUNKS     (BCACHE_BUFS / BCACHE_DATA_CHUNK_BUFS)
+#define BCACHE_META_CHUNK_BUFS 8192u         // 8192 * sizeof(bcache_buf_t) <= 512 KiB
+#define BCACHE_META_CHUNKS     (BCACHE_BUFS / BCACHE_META_CHUNK_BUFS)
+
+_Static_assert((BCACHE_BUFS % BCACHE_DATA_CHUNK_BUFS) == 0,
+               "BCACHE_BUFS must be a multiple of BCACHE_DATA_CHUNK_BUFS");
+_Static_assert((BCACHE_BUFS % BCACHE_META_CHUNK_BUFS) == 0,
+               "BCACHE_BUFS must be a multiple of BCACHE_META_CHUNK_BUFS");
+_Static_assert(sizeof(bcache_buf_t) * BCACHE_META_CHUNK_BUFS <= 1048576u,
+               "bcache metadata chunk exceeds kmalloc 1 MiB limit");
+
+static bcache_buf_t *g_buf_chunks[BCACHE_META_CHUNKS];
+static uint8_t      *g_data_chunks[BCACHE_DATA_CHUNKS];
+
+static inline bcache_buf_t *bcache_buf_at(int idx)
+{
+    return &g_buf_chunks[(uint32_t)idx / BCACHE_META_CHUNK_BUFS]
+                        [(uint32_t)idx % BCACHE_META_CHUNK_BUFS];
+}
 static bcache_buf_t *g_hash[BCACHE_BUCKETS];
 static bcache_buf_t *g_free_stack[BCACHE_BUFS];
 static int           g_free_top;
@@ -114,31 +134,48 @@ int bcache_init(void)
     if (g_bcache_ready)
         return 0;
 
-    // Metadata pool (metadata + hash buckets) and the exactly-1-MiB data
-    // pool are separate allocations; neither allocation happens under any
-    // lock.  On failure free what was taken — never half-publish.
-    bcache_buf_t *bufs = kmalloc(sizeof(bcache_buf_t) * BCACHE_BUFS);
-    if (!bufs) {
-        debug_block("bcache: metadata pool allocation failed\n");
-        return -ENOMEM;
-    }
-    memset(bufs, 0, sizeof(bcache_buf_t) * BCACHE_BUFS);
+    // Metadata and data pools are allocated in <= 1 MiB chunks outside any
+    // lock.  On failure free everything allocated so far — never half-publish.
+    bcache_buf_t *meta_chunks[BCACHE_META_CHUNKS] = { 0 };
+    uint8_t *data_chunks[BCACHE_DATA_CHUNKS] = { 0 };
 
-    uint8_t *data = kmalloc(BCACHE_SECTOR * BCACHE_BUFS);
-    if (!data) {
-        kfree(bufs);
-        debug_block("bcache: data pool allocation failed\n");
-        return -ENOMEM;
+    for (uint32_t c = 0; c < BCACHE_META_CHUNKS; c++) {
+        meta_chunks[c] = kmalloc(sizeof(bcache_buf_t) * BCACHE_META_CHUNK_BUFS);
+        if (!meta_chunks[c]) {
+            for (uint32_t j = 0; j < c; j++)
+                kfree(meta_chunks[j]);
+            debug_block("bcache: metadata pool allocation failed\n");
+            return -ENOMEM;
+        }
+        memset(meta_chunks[c], 0, sizeof(bcache_buf_t) * BCACHE_META_CHUNK_BUFS);
     }
+
+    for (uint32_t c = 0; c < BCACHE_DATA_CHUNKS; c++) {
+        data_chunks[c] = kmalloc((size_t)BCACHE_SECTOR * BCACHE_DATA_CHUNK_BUFS);
+        if (!data_chunks[c]) {
+            for (uint32_t j = 0; j < c; j++)
+                kfree(data_chunks[j]);
+            for (uint32_t j = 0; j < BCACHE_META_CHUNKS; j++)
+                kfree(meta_chunks[j]);
+            debug_block("bcache: data pool allocation failed\n");
+            return -ENOMEM;
+        }
+    }
+
+    for (uint32_t c = 0; c < BCACHE_META_CHUNKS; c++)
+        g_buf_chunks[c] = meta_chunks[c];
+    for (uint32_t c = 0; c < BCACHE_DATA_CHUNKS; c++)
+        g_data_chunks[c] = data_chunks[c];
 
     for (int i = 0; i < BCACHE_BUFS; i++) {
-        bufs[i].data     = data + (size_t)i * BCACHE_SECTOR;
-        spin_init(&bufs[i].data_lock);
-        g_free_stack[i]  = &bufs[i];
+        bcache_buf_t *b = bcache_buf_at(i);
+        uint32_t dc = (uint32_t)i / BCACHE_DATA_CHUNK_BUFS;
+        uint32_t di = (uint32_t)i % BCACHE_DATA_CHUNK_BUFS;
+        b->data         = g_data_chunks[dc] + (size_t)di * BCACHE_SECTOR;
+        spin_init(&b->data_lock);
+        g_free_stack[i] = b;
     }
-    g_free_top   = BCACHE_BUFS;
-    g_bufs       = bufs;
-    g_data_pool  = data;
+    g_free_top = BCACHE_BUFS;
     for (int i = 0; i < BCACHE_BUCKETS; i++)
         g_hash[i] = NULL;
     g_lru_head = g_lru_tail = NULL;
@@ -582,6 +619,221 @@ int bcache_read_sector(struct block_device *dev, uint64_t lba, void *buf)
     }
 }
 
+// Non-blocking slot pick for speculative follower reservation during a
+// multi-sector read/readahead burst (caller holds g_bcache_lock).
+// Never sleeps or triggers dirty writeback.
+static bcache_buf_t *bcache_try_pick_clean_slot(void)
+{
+    if (g_free_top > 0)
+        return g_free_stack[--g_free_top];
+    bcache_buf_t *v = g_lru_tail;
+    for (int steps = 0; v && steps < 8; steps++, v = v->lru_prev) {
+        if (!(v->flags & (BC_BUSY | BC_DIRTY)) && v->refcnt == 0)
+            return v;
+    }
+    return NULL;
+}
+
+// Reclaim followers [1..run_len-1] after a failed or OOM-aborted batch read.
+static void bcache_reclaim_followers(struct block_device *dev, uint64_t lba0,
+                                     uint32_t run_len)
+{
+    if (run_len <= 1u)
+        return;
+    uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
+    for (uint32_t k = 1u; k < run_len; k++) {
+        bcache_buf_t *nb = bcache_hash_lookup(dev, lba0 + k);
+        if (nb) {
+            bcache_hash_remove(nb);
+            bcache_lru_remove(nb);
+            bcache_return_slot(nb);
+        }
+    }
+    spin_unlock_irqrestore(&g_bcache_lock, flags);
+    wait_queue_wake_all(&g_bcache_wq);
+}
+
+int bcache_read_sectors(struct block_device *dev, uint64_t lba,
+                        uint32_t count, void *buf)
+{
+    if (!g_bcache_ready)
+        return -ENOMEM;
+    if (!dev || !dev->present || (count > 0 && !buf))
+        return -EINVAL;
+    if (dev->sector_size != BCACHE_SECTOR)
+        return -EINVAL;
+    if (count == 0)
+        return 0;
+    if (count == 1)
+        return bcache_read_sector(dev, lba, buf);
+
+    uint8_t *out = (uint8_t *)buf;
+    for (uint32_t i = 0; i < count; ) {
+        uint64_t cur_lba = lba + i;
+        uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
+        bcache_buf_t *b = bcache_hash_lookup(dev, cur_lba);
+        if (b && (b->flags & BC_BUSY)) {
+            spin_unlock_irqrestore(&g_bcache_lock, flags);
+            b = bcache_wait_key_ready(dev, cur_lba);
+            if (!b)
+                continue;                  // key vanished: retry
+            bcache_pin_copy_out(b, out + (size_t)i * BCACHE_SECTOR);
+            bcache_unpin(b);
+            i++;
+            continue;
+        }
+        if (b && (b->flags & BC_VALID)) {
+            b->refcnt++;
+            bcache_lru_remove(b);
+            bcache_lru_push_front(b);
+            spin_unlock_irqrestore(&g_bcache_lock, flags);
+
+            uint64_t dflags = spin_lock_irqsave(&b->data_lock);
+            memcpy(out + (size_t)i * BCACHE_SECTOR, b->data, BCACHE_SECTOR);
+            spin_unlock_irqrestore(&b->data_lock, dflags);
+
+            flags = spin_lock_irqsave(&g_bcache_lock);
+            int last = (--b->refcnt == 0);
+            spin_unlock_irqrestore(&g_bcache_lock, flags);
+            if (last)
+                wait_queue_wake_all(&g_bcache_wq);
+            i++;
+            continue;
+        }
+        spin_unlock_irqrestore(&g_bcache_lock, flags);
+
+        // Cache miss at cur_lba: reserve head via full allocation path
+        // (handles dirty LRU eviction and pool exhaustion wait).
+        int aerr = 0;
+        bcache_buf_t *b0 = bcache_alloc_for_key(dev, cur_lba, &aerr);
+        if (!b0) {
+            if (aerr)
+                return aerr;
+            continue;                      // key appeared: retry
+        }
+
+        // Coalesce contiguous missing demand sectors plus bounded sequential
+        // readahead (when reading >= 4 sectors, e.g. 4 KiB filesystem blocks).
+        uint32_t rem = count - i;
+        uint32_t target_run = rem;
+        if (count >= 4u && target_run < BCACHE_READ_MAX_SECTORS)
+            target_run = BCACHE_READ_MAX_SECTORS;
+        if (target_run > BCACHE_READ_MAX_SECTORS)
+            target_run = BCACHE_READ_MAX_SECTORS;
+        if (dev->sector_count > cur_lba) {
+            uint64_t avail = dev->sector_count - cur_lba;
+            if ((uint64_t)target_run > avail)
+                target_run = (uint32_t)avail;
+        } else {
+            target_run = 1u;
+        }
+
+        uint32_t run_len = 1u;
+        if (target_run > 1u) {
+            flags = spin_lock_irqsave(&g_bcache_lock);
+            while (run_len < target_run) {
+                uint64_t next_lba = cur_lba + run_len;
+                if (bcache_hash_lookup(dev, next_lba))
+                    break;
+                bcache_buf_t *nb = bcache_try_pick_clean_slot();
+                if (!nb)
+                    break;
+                bcache_publish_on(nb, dev, next_lba);
+                run_len++;
+            }
+            spin_unlock_irqrestore(&g_bcache_lock, flags);
+        }
+
+        if (run_len == 1u) {
+            int ret = dev->ops->read(dev, cur_lba, 1u, b0->data);
+            if (ret != 0) {
+                bcache_fill_failed(b0);
+                return ret;
+            }
+            bcache_fill_success(b0);
+            uint64_t dflags = spin_lock_irqsave(&b0->data_lock);
+            memcpy(out + (size_t)i * BCACHE_SECTOR, b0->data, BCACHE_SECTOR);
+            spin_unlock_irqrestore(&b0->data_lock, dflags);
+            bcache_unpin(b0);
+            i++;
+            continue;
+        }
+
+        uint8_t *staging = kmalloc((size_t)run_len * BCACHE_SECTOR);
+        if (!staging) {
+            // OOM fallback: drop followers and read head sector alone.
+            bcache_reclaim_followers(dev, cur_lba, run_len);
+            int ret = dev->ops->read(dev, cur_lba, 1u, b0->data);
+            if (ret != 0) {
+                bcache_fill_failed(b0);
+                return ret;
+            }
+            bcache_fill_success(b0);
+            uint64_t dflags = spin_lock_irqsave(&b0->data_lock);
+            memcpy(out + (size_t)i * BCACHE_SECTOR, b0->data, BCACHE_SECTOR);
+            spin_unlock_irqrestore(&b0->data_lock, dflags);
+            bcache_unpin(b0);
+            i++;
+            continue;
+        }
+
+        int ret = dev->ops->read(dev, cur_lba, run_len, staging);
+        if (ret != 0) {
+            kfree(staging);
+            bcache_reclaim_followers(dev, cur_lba, run_len);
+            // If speculative readahead extended past the demand range, retry
+            // the head demand sector alone so readahead never injects errors.
+            if (run_len > rem) {
+                ret = dev->ops->read(dev, cur_lba, 1u, b0->data);
+                if (ret == 0) {
+                    bcache_fill_success(b0);
+                    uint64_t dflags = spin_lock_irqsave(&b0->data_lock);
+                    memcpy(out + (size_t)i * BCACHE_SECTOR, b0->data, BCACHE_SECTOR);
+                    spin_unlock_irqrestore(&b0->data_lock, dflags);
+                    bcache_unpin(b0);
+                    i++;
+                    continue;
+                }
+            }
+            bcache_fill_failed(b0);
+            return ret;
+        }
+
+        // Copy fetched sectors into their BUSY-pinned cache buffers, then
+        // publish VALID and release BUSY + our pins in one lock acquire.
+        memcpy(b0->data, staging, BCACHE_SECTOR);
+        for (uint32_t k = 1u; k < run_len; k++) {
+            flags = spin_lock_irqsave(&g_bcache_lock);
+            bcache_buf_t *nb = bcache_hash_lookup(dev, cur_lba + k);
+            uint8_t *dst = nb ? nb->data : NULL;
+            spin_unlock_irqrestore(&g_bcache_lock, flags);
+            if (dst)
+                memcpy(dst, staging + (size_t)k * BCACHE_SECTOR, BCACHE_SECTOR);
+        }
+
+        uint32_t demand_filled = (run_len < rem) ? run_len : rem;
+        memcpy(out + (size_t)i * BCACHE_SECTOR, staging,
+               (size_t)demand_filled * BCACHE_SECTOR);
+
+        flags = spin_lock_irqsave(&g_bcache_lock);
+        b0->flags = (b0->flags & ~BC_BUSY) | BC_VALID;
+        b0->refcnt--;
+        for (uint32_t k = 1u; k < run_len; k++) {
+            bcache_buf_t *nb = bcache_hash_lookup(dev, cur_lba + k);
+            if (nb) {
+                nb->flags = (nb->flags & ~BC_BUSY) | BC_VALID;
+                nb->refcnt--;
+            }
+        }
+        spin_unlock_irqrestore(&g_bcache_lock, flags);
+        wait_queue_wake_all(&g_bcache_wq);
+
+        kfree(staging);
+        i += demand_filled;
+    }
+    return 0;
+}
+
 // ── Wait helpers for the write/flush paths ────────────────────────────
 
 // Reserve the key BUSY (no pin of our own) for exclusive maintenance.
@@ -756,7 +1008,7 @@ int bcache_flush_device(struct block_device *dev)
     uint32_t ntargets = 0;
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
     for (int i = 0; i < BCACHE_BUFS; i++) {
-        bcache_buf_t *b = &g_bufs[i];
+        bcache_buf_t *b = bcache_buf_at(i);
         if (b->dev == dev && (b->flags & BC_DIRTY) && ntargets < BCACHE_BUFS) {
             targets[ntargets][0] = (uint64_t)(uintptr_t)b->dev;
             targets[ntargets][1] = b->lba;
@@ -916,7 +1168,7 @@ void bcache_reset_for_test(void)
     g_lru_head = g_lru_tail = NULL;
     g_free_top = 0;
     for (int i = 0; i < BCACHE_BUFS; i++) {
-        bcache_buf_t *b = &g_bufs[i];
+        bcache_buf_t *b = bcache_buf_at(i);
         b->dev = NULL;
         b->lba = 0;
         b->flags = 0;
@@ -946,7 +1198,7 @@ void bcache_debug_stats(struct block_device *dev, bcache_test_stats_t *out)
     if (!g_bcache_ready || !dev) return;
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
     for (int i = 0; i < BCACHE_BUFS; i++) {
-        bcache_buf_t *b = &g_bufs[i];
+        bcache_buf_t *b = bcache_buf_at(i);
         if (b->dev != dev) continue;
         out->entries++;
         if (b->refcnt > 0) out->pinned++;

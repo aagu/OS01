@@ -380,6 +380,7 @@ TEST_FUNC(test_fgetc_fputc_fileno) {
     assert_not_null(w);
     assert_eq('Z', putc('Z', w));
     assert_eq('Y', fputc('Y', w));
+    assert_eq(0, fflush(w));
     size_t len = 0;
     const char *out = stream_rt_written(wfd, &len);
     assert_eq(2, (size_t)len);

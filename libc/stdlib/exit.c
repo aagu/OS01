@@ -16,12 +16,15 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <stdio.h>
+
 extern void __call_atexit_handlers(void);
 
 __attribute__((__noreturn__))
 void exit(int status)
 {
     __call_atexit_handlers();
+    fflush(NULL);
     _exit(status);
     __builtin_unreachable();
 }

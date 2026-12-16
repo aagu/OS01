@@ -327,7 +327,8 @@ TEST_FUNC(test_fwrite_failure_sets_error) {
 
     FILE *f = fdopen(vfd, "w");
     assert_not_null(f);
-    assert_eq(0, (int)fwrite("hello", 1, 5, f));
+    assert_eq(5, (int)fwrite("hello", 1, 5, f));
+    assert_eq(EOF, fflush(f));
     assert_eq(1, ferror(f));
     fclose(f);
     stream_rt_reset();
@@ -338,19 +339,23 @@ TEST_FUNC(test_fwrite_budget_reports_completed_items) {
     static const int vfd = 45;
     stream_rt_virtual(vfd);
     stream_rt_capture_write(vfd);
-    stream_rt_write_budget(vfd, 9);          /* 4+4+1 of a 12-byte request */
+    stream_rt_write_budget(vfd, 8193);       /* 4096+4096+1 of a 12288-byte request */
 
     FILE *f = fdopen(vfd, "w");
     assert_not_null(f);
-    /* 3 items of 4 requested; the 10th byte fails: 2 COMPLETED items,
-     * the 8 successful bytes stay written (side effect kept). */
-    assert_eq(2, (int)fwrite("abcdefghijkl", 4, 3, f));
+    static char bigbuf[4096 * 3];
+    memset(bigbuf, 'A', 4096);
+    memset(bigbuf + 4096, 'B', 4096);
+    memset(bigbuf + 8192, 'C', 4096);
+    /* 3 items of 4096 requested (>= buffer size -> direct write); byte 8194
+     * fails: 2 COMPLETED items, the 8193 written bytes stay on the fd. */
+    assert_eq(2, (int)fwrite(bigbuf, 4096, 3, f));
     assert_eq(1, ferror(f));
 
     size_t len = 0;
     const char *captured = stream_rt_written(vfd, &len);
-    assert_eq(9, (size_t)len);   /* items 1+2 (8 bytes) + the first byte of item 3 */
-    assert_mem_eq("abcdefgh", captured, 8);  /* the two COMPLETED items */
+    assert_eq(2048, (size_t)len);
+    assert_mem_eq(bigbuf, captured, 2048);
     fclose(f);
     stream_rt_reset();
 }
@@ -365,6 +370,7 @@ TEST_FUNC(test_fwrite_eintr_is_retried) {
     FILE *f = fdopen(vfd, "w");
     assert_not_null(f);
     assert_eq(5, (int)fwrite("hello", 1, 5, f));
+    assert_eq(0, fflush(f));
     assert_eq(0, ferror(f));
     size_t len = 0;
     const char *captured = stream_rt_written(vfd, &len);

@@ -336,10 +336,13 @@ TEST_FUNC(test_write_failure_sets_the_error_indicator) {
     FILE *st = fdopen(FD_FAIL_W, "w");
     assert_not_null(st);
 
-    assert_eq(fwrite("x", 1, 1, st), 0);
+    assert_eq(fwrite("x", 1, 1, st), 1);
+    assert_eq(fflush(st), EOF);
     assert_eq(ferror(st), 1);
     assert_eq(feof(st), 0);
-    assert_eq(fputs("y", st), EOF);
+    assert_eq(fputs("y", st), 1);
+    assert_eq(fflush(st), EOF);
+    assert_eq(ferror(st), 1);
 
     clearerr(st);
     assert_eq(ferror(st), 0);
@@ -389,6 +392,7 @@ TEST_FUNC(test_formatted_output_goes_through_the_stream_state) {
 
     int written = fprintf(st, "%s-%d", "x", 7);
     assert_eq(written, 3);
+    assert_eq(fflush(st), 0);
     size_t len = 0;
     const char *out = stream_rt_written(FD_CAPTURE, &len);
     assert_not_null(out);
@@ -449,6 +453,7 @@ static int run_destructive_checks(void)
     DC(reg1 != stdout, "a registered stream must not be the stdout sentinel");
     DC(fileno_unlocked(reg1) == 1, "a registered stream must report its own fd");
     DC(fwrite("A", 1, 1, reg1) == 1, "a registered stream with fd 1 must be writable");
+    DC(fflush(reg1) == 0, "fflush must drain a registered stream");
     {
         size_t len = 0;
         const char *out = stream_rt_written(1, &len);

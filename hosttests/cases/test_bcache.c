@@ -1097,6 +1097,44 @@ TEST_FUNC(flush_coalesces_contiguous_dirty_run) {
     bcache_reset_for_test();
 }
 
+TEST_FUNC(read_coalesces_and_readahead)
+{
+    fake_init(&s_big, s_big_backend, BIG_SECTORS);
+    s_write_hook = NULL;
+    struct block_device_desc desc = {
+        .name = "bcachefakera", .sector_count = BIG_SECTORS,
+        .sector_size = BCACHE_SECTOR,
+        .ops = &fake_ops, .private_data = &s_big, .parent = NULL,
+        .kind = BLOCK_DISK,
+    };
+    assert_eq(0, block_device_register(&desc, &s_disk));
+    for (uint32_t i = 0; i < 128; i++)
+        memset(s_big.backend[i], (int)((i + 1) & 0xFF), 512);
+
+    uint8_t buf[8 * 512];
+    // 8-sector (4 KiB) read coalesces misses + bounded sequential readahead
+    // into a single backend read of BCACHE_READ_MAX_SECTORS (64) sectors.
+    assert_eq(0, block_device_read(s_disk, 0, 8, buf));
+    assert_eq(1, s_big.reads);
+    assert_eq(0ULL, s_big.last_lba);
+    assert_eq((int)BCACHE_READ_MAX_SECTORS, s_big.last_count);
+    for (uint32_t i = 0; i < 8; i++)
+        assert_eq((uint8_t)((i + 1) & 0xFF), buf[i * 512]);
+
+    // Subsequent sequential 8-sector reads inside the readahead window hit cache
+    // with zero additional backend reads.
+    for (uint32_t off = 8; off < BCACHE_READ_MAX_SECTORS; off += 8) {
+        assert_eq(0, block_device_read(s_disk, off, 8, buf));
+        assert_eq(1, s_big.reads);
+        for (uint32_t i = 0; i < 8; i++)
+            assert_eq((uint8_t)((off + i + 1) & 0xFF), buf[i * 512]);
+    }
+
+    block_device_unregister_boot(s_disk);
+    s_disk = NULL;
+    bcache_reset_for_test();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(init_oom_retry),
     TEST_ENTRY(read_miss_fills),
@@ -1125,6 +1163,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(exhaustion_wake_windows),
     TEST_ENTRY(evict_coalesces_contiguous_dirty_run),
     TEST_ENTRY(flush_coalesces_contiguous_dirty_run),
+    TEST_ENTRY(read_coalesces_and_readahead),
 TEST_LIST_END
 
 int main(void)

@@ -13,9 +13,10 @@
 
 struct block_device;
 
-#define BCACHE_BUFS    2048
-#define BCACHE_BUCKETS 512
+#define BCACHE_BUFS    16384               // 8 MiB sector cache (chunked <= 1 MiB)
+#define BCACHE_BUCKETS 4096
 #define BCACHE_SECTOR  512   // this phase: fixed 512-byte sectors only
+#define BCACHE_READ_MAX_SECTORS      64u   // 32 KiB coalesced read / readahead burst
 #define BCACHE_WRITEBACK_MAX_SECTORS 128u  // 64 KiB coalesced writeback burst
 
 // Initialize the buffer pool.  Returns 0, or -ENOMEM when either pool
@@ -27,6 +28,8 @@ int bcache_init(void);
 // other sector sizes return -EINVAL.  Synchronous; may sleep waiting for
 // a BUSY reservation (process context only).
 int bcache_read_sector(struct block_device *dev, uint64_t lba, void *buf);
+int bcache_read_sectors(struct block_device *dev, uint64_t lba,
+                        uint32_t count, void *buf);
 int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf);
 
 // Write back every dirty buffer keyed by dev.  Snapshot semantics:
