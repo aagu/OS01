@@ -273,6 +273,12 @@ void arch_smp_ap_enter_idle(uint32_t cpu_id, struct percpu *cpu)
     debug_sched("SMP: AP %u online (idle pid=%d), entering idle\n",
                   cpu_id, cpu->idle->pid);
 
+    /* AP ticks start before scheduler_ok is published and that timer
+     * handler increments watchdog_counter.  Reset it here so the AP's
+     * first schedule() does not report the pre-scheduler boot interval
+     * as a hang. */
+    __atomic_store_n(&cpu->watchdog_counter, 0, __ATOMIC_RELAXED);
+
     /* RELEASE: paired with the acquire loads in the constructor /
      * placement / balance / schedule readers (P1 spec §6). */
     __atomic_store_n(&cpu->scheduler_ok, 1, __ATOMIC_RELEASE);

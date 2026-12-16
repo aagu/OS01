@@ -369,9 +369,13 @@ static void suite_window_close_permanent(void)
     boot_phase_cpu0_up();
     assert_true(sched_boot_creation_open());
 
+    /* Ticks before scheduler_ok publication (slow SMP boot) must not
+     * make the first schedule() report a hang. */
+    percpu_data[0].watchdog_counter = 61;
     sched_boot_start();
     assert_true(!sched_boot_creation_open());
     assert_eq(1, (int)percpu_data[0].scheduler_ok);
+    assert_eq(0, (int)percpu_data[0].watchdog_counter);
 
     /* A later begin() must NOT reopen it... */
     sched_boot_creation_begin();

@@ -102,12 +102,19 @@ void arch_task_check_prev(task_t *t)
  */
 void arch_dump_task_context(task_t *t)
 {
-    if (t->thread) {
-        serial_printk("    rip=%#lx rsp=%#lx cr3=%#lx\n",
-                      (unsigned long)t->thread->rip,
-                      (unsigned long)t->thread->rsp,
-                      (unsigned long)t->thread->cr3);
+    /* Validate task/thread pointers before dereferencing: a stale or
+     * corrupted task in the dump must not escalate a hang report into
+     * a fatal #GP. */
+    const char *reason = NULL;
+    if (!arch_task_context_valid(t, &reason)) {
+        serial_printk("    <invalid task context: %s>\n",
+                      reason ? reason : "unknown");
+        return;
     }
+    serial_printk("    rip=%#lx rsp=%#lx cr3=%#lx\n",
+                  (unsigned long)t->thread->rip,
+                  (unsigned long)t->thread->rsp,
+                  (unsigned long)t->thread->cr3);
 }
 
 /**

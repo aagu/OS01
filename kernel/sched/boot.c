@@ -78,6 +78,12 @@ void sched_boot_publish_idle(void)
 void sched_boot_start(void)
 {
     boot_creation_state = 2;        /* closed, permanently */
+    /* The watchdog counter starts counting at tick_start(), while CPU0
+     * is still in early boot and cannot call schedule().  Reset it at
+     * publication so the first real schedule() does not mistake boot
+     * time for a scheduler stall (slow SMP boot can exceed
+     * HANG_THRESHOLD ticks before scheduler_ok is published). */
+    __atomic_store_n(&percpu_data[0].watchdog_counter, 0, __ATOMIC_RELAXED);
     /* RELEASE: the constructor/placement/balance/schedule readers
      * acquire-load scheduler_ok (P1 spec §6). */
     __atomic_store_n(&percpu_data[0].scheduler_ok, 1, __ATOMIC_RELEASE);
