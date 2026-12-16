@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/thread.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <stdint.h>
 
@@ -35,12 +36,20 @@ static int is_prime(uint64_t n)
     return 1;
 }
 
-static uint64_t count_primes(uint64_t limit)
+static uint64_t count_primes_range(uint64_t lo, uint64_t hi)
 {
     uint64_t cnt = 0;
-    for (uint64_t n = 2; n <= limit; n++)
+    for (uint64_t n = lo; n < hi; n++)
         if (is_prime(n)) cnt++;
     return cnt;
+}
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
 /* ── Shared CPU-bound worker loop ─────────────────────────── */
@@ -49,29 +58,33 @@ static void worker_run(int id, int duration_sec)
     pid_t pid = getpid();
     pid_t tid = gettid();
     uint64_t base = (uint64_t)id * 100000ULL;
-    uint64_t step = 5000ULL;
+    uint64_t step = 10000ULL;
     int      rounds = 0;
+    uint64_t start_ms = monotonic_ms();
+    uint64_t dur_ms = (uint64_t)duration_sec * 1000ULL;
+    uint64_t next_report_ms = start_ms + 500ULL;
 
     printf("[%d] pid=%d tid=%d  start  base=%lu\n",
            id, (int)pid, (int)tid, (unsigned long)base);
 
     for (;;) {
         /* CPU-bound work: count primes in [base, base+step) */
-        uint64_t cnt = count_primes(base + step);
+        uint64_t cnt = count_primes_range(base, base + step);
         (void)cnt;  /* prevent optimiser from removing the loop */
         rounds++;
         base += step;
 
-        /* Progress line every ~0.5 s of work (tuned for QEMU) */
-        if (rounds % 20 == 0) {
+        uint64_t now_ms = monotonic_ms();
+        if (now_ms >= next_report_ms) {
             printf("[%d] pid=%d tid=%d  round=%d  n=%lu  primes=%lu\n",
                    id, (int)pid, (int)tid, rounds,
-                   (unsigned long)(base + step), (unsigned long)cnt);
+                   (unsigned long)base, (unsigned long)cnt);
+            next_report_ms = now_ms + 500ULL;
         }
 
         /* nanosleep is NOT called here so the task stays
          * on the runqueue and is eligible for migration. */
-        if (rounds > duration_sec * 40)
+        if (now_ms - start_ms >= dur_ms)
             break;
     }
 
