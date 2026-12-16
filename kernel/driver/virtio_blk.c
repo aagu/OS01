@@ -165,16 +165,26 @@ static int virtio_blk_read(block_device_t *dev, uint64_t lba, uint32_t count,
 {
     if (!dev || !dev->private_data) return -ENODEV;
     struct virtio_blk_dev *d = (struct virtio_blk_dev *)dev->private_data;
-    if (count == 0 || count > VIRTIO_BLK_MAX_SECTORS) return -EINVAL;
-    if (lba + count > dev->sector_count) return -EINVAL;
+    if (count == 0 || !buffer) return -EINVAL;
+    if (lba + count < lba || lba + count > dev->sector_count) return -EINVAL;
 
     uint64_t flags = spin_lock_irqsave(&d->lock);
     if (!d->ready || !d->mmio) {
         spin_unlock_irqrestore(&d->lock, flags);
         return -ENODEV;
     }
-    int rc = virtio_blk_transfer(d, VIRTIO_BLK_T_IN, lba, buffer,
-                                 count * VIRTIO_BLK_SECTOR);
+    int rc = 0;
+    uint32_t done = 0;
+    uint8_t *dst = (uint8_t *)buffer;
+    while (done < count) {
+        uint32_t chunk = count - done;
+        if (chunk > VIRTIO_BLK_MAX_SECTORS) chunk = VIRTIO_BLK_MAX_SECTORS;
+        rc = virtio_blk_transfer(d, VIRTIO_BLK_T_IN, lba + done,
+                                 dst + (size_t)done * VIRTIO_BLK_SECTOR,
+                                 chunk * VIRTIO_BLK_SECTOR);
+        if (rc != 0) break;
+        done += chunk;
+    }
     spin_unlock_irqrestore(&d->lock, flags);
     return rc;
 }
@@ -184,17 +194,26 @@ static int virtio_blk_write(block_device_t *dev, uint64_t lba, uint32_t count,
 {
     if (!dev || !dev->private_data) return -ENODEV;
     struct virtio_blk_dev *d = (struct virtio_blk_dev *)dev->private_data;
-    if (count == 0 || count > VIRTIO_BLK_MAX_SECTORS) return -EINVAL;
-    if (lba + count > dev->sector_count) return -EINVAL;
+    if (count == 0 || !buffer) return -EINVAL;
+    if (lba + count < lba || lba + count > dev->sector_count) return -EINVAL;
 
     uint64_t flags = spin_lock_irqsave(&d->lock);
     if (!d->ready || !d->mmio) {
         spin_unlock_irqrestore(&d->lock, flags);
         return -ENODEV;
     }
-    int rc = virtio_blk_transfer(d, VIRTIO_BLK_T_OUT, lba,
-                                 (void *)(uintptr_t)buffer,
-                                 count * VIRTIO_BLK_SECTOR);
+    int rc = 0;
+    uint32_t done = 0;
+    const uint8_t *src = (const uint8_t *)buffer;
+    while (done < count) {
+        uint32_t chunk = count - done;
+        if (chunk > VIRTIO_BLK_MAX_SECTORS) chunk = VIRTIO_BLK_MAX_SECTORS;
+        rc = virtio_blk_transfer(d, VIRTIO_BLK_T_OUT, lba + done,
+                                 (void *)(uintptr_t)(src + (size_t)done * VIRTIO_BLK_SECTOR),
+                                 chunk * VIRTIO_BLK_SECTOR);
+        if (rc != 0) break;
+        done += chunk;
+    }
     spin_unlock_irqrestore(&d->lock, flags);
     return rc;
 }
