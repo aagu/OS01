@@ -1,32 +1,30 @@
 #!/usr/bin/env python3
-"""AArch64 QEMU end-to-end verification harness for ospkg.
+"""AArch64 and x86_64 QEMU end-to-end verification harness for ospkg.
 
-Boots OS01 AArch64 in QEMU with virtio-mmio networking (SLIRP) and a writable
+Boots OS01 (AArch64 or x86_64) in QEMU with SLIRP networking and a writable
 GPT disk image (FAT32 ESP + ext2 rootfs), serves a live HTTP package repository
 from the host, and verifies:
 
-  1. /proc/platform == qemu-virt and /proc/boot_id is a non-empty UUID.
-  2. ospkg update / list / install (user + config packages over HTTP).
+  1. /proc/platform matches the target platform (qemu-virt / x86_64-uefi) and
+     /proc/boot_id is a non-empty UUID v4.
+  2. ospkg update / list / install (user .tar.zst + config .tar.lz4 over HTTP).
   3. OS01_SYSTEST failpoint injection (OSPKG_TEST_FAIL_AT=COMMIT_MID -> exit 99)
      followed by ospkg recover rolling back to v1.
   4. ospkg upgrade v1 -> v2:
      - orphan file removal on user package;
      - 3-way hash local-edit protection (.ospkg.new) on config package.
   5. ospkg rollback demo -> v1.
-  6. ospkg install kernel-qemu-virt -> FAT32 atomic /boot/KERNEL.BIN update,
-     /boot/KERNEL.BAK backup, and reboot_pending flag creation.
+  6. ospkg install kernel-<platform> -> FAT32 atomic /boot/KERNEL.{ELF,BIN}
+     update, /boot/KERNEL.BAK backup, and reboot_pending flag creation.
   7. Cold reboot on the same writable disk image -> new /proc/boot_id ->
      ospkg recover automatically clears reboot_pending.
 """
 
 import argparse
-import gzip
 import hashlib
 import io
-import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tarfile
@@ -44,6 +42,7 @@ if str(_ROOT) not in sys.path:
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.aarch64_user_runtime import parse_product_boot_evidence, qemu_command  # noqa: E402
 from qemutests.harness.process import ProcessSession  # noqa: E402
+from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 from scripts.mk_pkg_repo import COMPRESSION_EXT, compress_tar_bytes  # noqa: E402
 
 PL011_CHUNK_BYTES = 8
@@ -72,6 +71,52 @@ BUSYBOX_APPLETS = (
     "[",
 )
 
+ARCH_CONFIG = {
+    "aarch64": {
+        "profile": "aarch64-clang",
+        "platform": "qemu-virt",
+        "efi_name": "BOOTAA64.EFI",
+        "kernel_artifact": "kernel.elf",
+        "kernel_boot_path": "/boot/KERNEL.ELF",
+        "default_qemu": "qemu-system-aarch64",
+    },
+    "x86_64": {
+        "profile": "x86_64-clang",
+        "platform": "x86_64-uefi",
+        "efi_name": "BOOTX64.EFI",
+        "kernel_artifact": "kernel.bin",
+        "kernel_boot_path": "/boot/KERNEL.BIN",
+        "default_qemu": "qemu-system-x86_64",
+    },
+}
+
+
+def _default_firmware(arch: str) -> str:
+    cfg = ARCH_CONFIG[arch]
+    fw_name = "QEMU_EFI.fd" if arch == "aarch64" else "OVMF.fd"
+    build_fw = _ROOT / "build" / cfg["profile"] / "firmware" / fw_name
+    if build_fw.exists():
+        return str(build_fw)
+    if arch == "aarch64":
+        candidates = (
+            Path("/usr/share/OVMF/aarch64/QEMU_EFI.fd"),
+            Path("/usr/share/OVMF/aa64/AAVMF_CODE.fd"),
+            Path("/usr/share/edk2/aarch64/QEMU_EFI.fd"),
+        )
+    else:
+        candidates = (
+            Path("/usr/share/ovmf/OVMF.fd"),
+            Path("/usr/share/OVMF/OVMF_CODE.fd"),
+            Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+            Path("/usr/share/OVMF/x64/OVMF_CODE.4m.fd"),
+            Path("/usr/share/edk2/x64/OVMF.4m.fd"),
+            Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
+        )
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return str(build_fw)
+
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -86,6 +131,7 @@ def _build_pkg_archive(
     files: dict[str, tuple[bytes, int]],
     deps: str = "-",
     compression: str = "zstd",
+    build_dir: Path | None = None,
 ) -> tuple[bytes, str]:
     """Build a deterministic compressed POSIX ustar package and return (bytes, sha256)."""
     buf = io.BytesIO()
@@ -126,10 +172,11 @@ def _build_pkg_archive(
             fi.gname = "root"
             tf.addfile(fi, io.BytesIO(content))
 
+    profile = ARCH_CONFIG[arch]["profile"]
     raw = compress_tar_bytes(
         buf.getvalue(),
         compression,
-        build_dir=_ROOT / "build" / "aarch64-clang",
+        build_dir=build_dir or (_ROOT / "build" / profile),
     )
     return raw, _sha256_bytes(raw)
 
@@ -142,9 +189,10 @@ class QuietHandler(SimpleHTTPRequestHandler):
 class RepoServer:
     """Host-side HTTP server serving a mutable pkg-repo/<arch>/ tree."""
 
-    def __init__(self, root_dir: Path):
+    def __init__(self, root_dir: Path, arch: str = "aarch64"):
         self.root_dir = root_dir
-        self.repo_dir = root_dir / "pkg-repo" / "aarch64"
+        self.arch = arch
+        self.repo_dir = root_dir / "pkg-repo" / arch
         self.repo_dir.mkdir(parents=True, exist_ok=True)
         handler = partial(QuietHandler, directory=str(self.root_dir))
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -167,21 +215,21 @@ class RepoServer:
             raw, digest = _build_pkg_archive(
                 name=pkg["name"],
                 version=pkg["version"],
-                arch="aarch64",
+                arch=self.arch,
                 platform=pkg["platform"],
                 pkg_type=pkg["type"],
                 files=pkg["files"],
                 deps=pkg.get("deps", "-"),
                 compression=comp,
             )
-            fname = f"{pkg['name']}-{pkg['version']}-aarch64{ext}"
+            fname = f"{pkg['name']}-{pkg['version']}-{self.arch}{ext}"
             (self.repo_dir / fname).write_bytes(raw)
             lines.append(
                 "\t".join(
                     [
                         pkg["name"],
                         pkg["version"],
-                        "aarch64",
+                        self.arch,
                         pkg["platform"],
                         pkg["type"],
                         str(len(raw)),
@@ -215,8 +263,10 @@ def _run_cmd(session: ProcessSession, cmd: str, marker: str, timeout: float = 45
     pattern = re.compile(rf"(?:^|\r|\n){re.escape(marker)}:(\d+)\r?$", re.M)
     chunk = session.wait_for(lambda text: bool(pattern.search(text)))
     if session.timed_out or not pattern.search(chunk):
-        raise TimeoutError(f"Timed out waiting for marker {marker!r} after command: {cmd}\n"
-                           f"Recent output:\n{session.text[-1200:]}")
+        raise TimeoutError(
+            f"Timed out waiting for marker {marker!r} after command: {cmd}\n"
+            f"Recent output:\n{session.text[-1200:]}"
+        )
     return chunk
 
 
@@ -227,14 +277,19 @@ def _extract_rc(output: str, marker: str) -> int:
     return int(m.group(1))
 
 
-def build_minimal_disk(work_dir: Path, repo_port: int) -> Path:
-    """Construct a writable AArch64 bootable disk image for ospkg E2E via mkdisk."""
-    build = _ROOT / "build" / "aarch64-clang"
+def build_minimal_disk(work_dir: Path, repo_port: int, arch: str = "aarch64") -> Path:
+    """Construct a writable bootable disk image for ospkg E2E via mkdisk."""
+    cfg = ARCH_CONFIG[arch]
+    build = _ROOT / "build" / cfg["profile"]
     mkdisk = build / "host-tools" / "mkdisk"
-    efi = build / "uefi" / "BOOTAA64.EFI"
-    kernel = build / "artifacts" / "kernel.elf"
+    efi = build / "artifacts" / "uefi" / cfg["efi_name"]
+    if not efi.exists():
+        efi = build / "uefi" / cfg["efi_name"]
+    kernel = build / "artifacts" / cfg["kernel_artifact"]
     e2e_bin = build / "user" / "e2e_minimal"
     systest_bin = build / "artifacts" / "user" / "systest"
+    if not (e2e_bin / "init.elf").exists():
+        e2e_bin = build / "user" / "systest" if (build / "user" / "systest" / "init.elf").exists() else systest_bin
     sysroot_lib = build / "sysroot" / "usr" / "lib"
 
     required = [
@@ -252,7 +307,7 @@ def build_minimal_disk(work_dir: Path, repo_port: int) -> Path:
     ]
     missing = [str(p) for p in required if not p.exists()]
     if missing:
-        raise FileNotFoundError(f"Missing required build artifacts for E2E disk: {missing}")
+        raise FileNotFoundError(f"Missing required build artifacts for {arch} E2E disk: {missing}")
 
     inittab = work_dir / "inittab"
     inittab.write_text("tty1:respawn:/bin/sh\n", encoding="utf-8")
@@ -281,50 +336,86 @@ def build_minimal_disk(work_dir: Path, repo_port: int) -> Path:
     disk_img = work_dir / "disk.img"
     mk_tmp = work_dir / "mkdisk-tmp"
     mk_tmp.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            str(mkdisk),
-            "--output", str(disk_img),
-            "--efi", str(efi),
-            "--temp-dir", str(mk_tmp),
-            "--rootfs-manifest", str(manifest),
+    cmd = [
+        str(mkdisk),
+        "--output", str(disk_img),
+        "--efi", str(efi),
+        "--temp-dir", str(mk_tmp),
+        "--rootfs-manifest", str(manifest),
+        "--esp-kernel-src", str(kernel),
+    ]
+    if arch == "aarch64":
+        cmd.extend([
             "--esp-kernel", "kernel.elf",
             "--esp-config", str(_ROOT / "config" / "aarch64" / "uefi-qemu-virt.txt"),
-            "--esp-kernel-src", str(kernel),
-        ],
-        check=True,
-    )
+        ])
+    subprocess.run(cmd, check=True)
     return disk_img
 
 
-def _boot_session(qemu: str, firmware: Path, disk: Path, dtb: Path, run_dir: Path, timeout: float) -> ProcessSession:
-    extra = (
-        "-global", "virtio-mmio.force-legacy=off",
-        "-device", "virtio-net-device,netdev=net0",
-        "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
-    )
-    argv = qemu_command(
-        qemu,
-        1,
-        str(disk),
-        str(firmware),
-        str(dtb),
-        writable=True,
-        gic_version=2,
-    ) + list(extra)
-    session = ProcessSession(argv, run_dir, timeout, writable_stdin=True)
-    session.start()
-    session.wait_for(lambda text: parse_product_boot_evidence(text, check_shell_io=False)[0] and _has_shell_prompt(text))
+def _boot_session(
+    arch: str,
+    qemu: str,
+    firmware: Path,
+    disk: Path,
+    dtb: Path | None,
+    run_dir: Path,
+    timeout: float,
+) -> ProcessSession:
+    if arch == "aarch64":
+        assert dtb is not None
+        extra = (
+            "-global", "virtio-mmio.force-legacy=off",
+            "-device", "virtio-net-device,netdev=net0",
+            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+        )
+        argv = qemu_command(
+            qemu,
+            1,
+            str(disk),
+            str(firmware),
+            str(dtb),
+            writable=True,
+            gic_version=2,
+        ) + list(extra)
+        session = ProcessSession(argv, run_dir, timeout, writable_stdin=True)
+        session.start()
+        session.wait_for(lambda text: parse_product_boot_evidence(text, check_shell_io=False)[0] and _has_shell_prompt(text))
+    else:
+        argv = build_qemu_x86(
+            qemu=qemu,
+            firmware=str(firmware),
+            image=str(disk),
+            smp=1,
+            serial="stdio",
+            snapshot=False,
+            machine="q35",
+            memory="512",
+            extra=(
+                "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+                "-device", "e1000,netdev=net0",
+            ),
+        )
+        session = ProcessSession(argv, run_dir, timeout, writable_stdin=True)
+        session.start()
+        session.wait_for(_has_shell_prompt)
+
     if session.timed_out:
         raise TimeoutError(f"Timed out waiting for shell prompt.\nSerial:\n{session.text[-1500:]}")
     return session
 
 
 def run_e2e(args) -> int:
-    work_dir = Path(tempfile.mkdtemp(prefix="os01-ospkg-e2e-"))
-    print(f"[ospkg-e2e] work_dir={work_dir}")
-    server = RepoServer(work_dir / "http")
-    kernel_bytes = (_ROOT / "build" / "aarch64-clang" / "artifacts" / "kernel.elf").read_bytes()
+    arch = args.arch
+    cfg = ARCH_CONFIG[arch]
+    platform = cfg["platform"]
+    kernel_pkg_name = f"kernel-{platform}"
+    kernel_boot_path = cfg["kernel_boot_path"]
+
+    work_dir = Path(tempfile.mkdtemp(prefix=f"os01-ospkg-e2e-{arch}-"))
+    print(f"[ospkg-e2e] arch={arch} platform={platform} work_dir={work_dir}")
+    server = RepoServer(work_dir / "http", arch=arch)
+    kernel_bytes = (_ROOT / "build" / cfg["profile"] / "artifacts" / cfg["kernel_artifact"]).read_bytes()
 
     try:
         # Publish v1 repo
@@ -355,33 +446,35 @@ def run_e2e(args) -> int:
         server.start()
         print(f"[ospkg-e2e] HTTP repo serving on 127.0.0.1:{server.port}")
 
-        disk = build_minimal_disk(work_dir, server.port)
-        extra = (
-            "-global", "virtio-mmio.force-legacy=off",
-            "-device", "virtio-net-device,netdev=net0",
-            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
-        )
-        dtb = Path(
-            generate_diagnostic_dtb(
-                args.qemu,
-                str(work_dir),
-                1,
-                ram_mib=512,
-                gic_version=2,
-                extra_qemu_args=extra,
+        disk = build_minimal_disk(work_dir, server.port, arch=arch)
+        dtb: Path | None = None
+        if arch == "aarch64":
+            extra = (
+                "-global", "virtio-mmio.force-legacy=off",
+                "-device", "virtio-net-device,netdev=net0",
+                "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
             )
-        )
+            dtb = Path(
+                generate_diagnostic_dtb(
+                    args.qemu,
+                    str(work_dir),
+                    1,
+                    ram_mib=512,
+                    gic_version=2,
+                    extra_qemu_args=extra,
+                )
+            )
 
         # ── Boot 1 ────────────────────────────────────────────────────────
-        print("[ospkg-e2e] Boot 1: starting QEMU AArch64...")
+        print(f"[ospkg-e2e] Boot 1: starting QEMU {arch}...")
         boot1_dir = work_dir / "boot1"
         boot1_dir.mkdir(exist_ok=True)
-        s1 = _boot_session(args.qemu, Path(args.firmware), disk, dtb, boot1_dir, args.timeout)
+        s1 = _boot_session(arch, args.qemu, Path(args.firmware), disk, dtb, boot1_dir, args.timeout)
         try:
             out = _run_cmd(s1, "cat /proc/platform", "M_PLAT")
             assert _extract_rc(out, "M_PLAT") == 0
-            assert "qemu-virt" in out, f"Expected qemu-virt in /proc/platform, got:\n{out}"
-            print("[ospkg-e2e] PASS: /proc/platform == qemu-virt")
+            assert platform in out, f"Expected {platform} in /proc/platform, got:\n{out}"
+            print(f"[ospkg-e2e] PASS: /proc/platform == {platform}")
 
             out = _run_cmd(s1, "cat /proc/boot_id", "M_BID1")
             assert _extract_rc(out, "M_BID1") == 0
@@ -402,9 +495,9 @@ def run_e2e(args) -> int:
 
             out = _run_cmd(s1, "cat /usr/share/demo/ver.txt; cat /usr/share/demo/orphan.txt; cat /etc/cfg.conf", "M_CHK1")
             assert "demo-v1" in out and "old-orphan" in out and "default=v1" in out, f"v1 files mismatch:\n{out}"
-            print("[ospkg-e2e] PASS: update + list + install v1 (demo, cfg)")
+            print("[ospkg-e2e] PASS: update + list + install v1 (demo .tar.zst, cfg .tar.lz4)")
 
-            # 2. Switch repo to v2 (adds kernel-qemu-virt, removes orphan.txt, updates cfg)
+            # 2. Switch repo to v2 (adds kernel package, removes orphan.txt, updates cfg)
             server.publish(
                 [
                     {
@@ -427,12 +520,12 @@ def run_e2e(args) -> int:
                         },
                     },
                     {
-                        "name": "kernel-qemu-virt",
+                        "name": kernel_pkg_name,
                         "version": "1.0.1",
-                        "platform": "qemu-virt",
+                        "platform": platform,
                         "type": "kernel",
                         "files": {
-                            "/boot/KERNEL.ELF": (kernel_bytes, 0o644),
+                            kernel_boot_path: (kernel_bytes, 0o644),
                         },
                     },
                 ]
@@ -475,9 +568,9 @@ def run_e2e(args) -> int:
             assert "demo-v1" in out, f"Expected demo-v1 after rollback:\n{out}"
             print("[ospkg-e2e] PASS: ospkg rollback demo -> v1")
 
-            # 6. Kernel package install on FAT32 ESP -> /boot/KERNEL.BIN + /boot/KERNEL.BAK + reboot_pending
-            out = _run_cmd(s1, "ospkg install kernel-qemu-virt", "M_KERN")
-            assert _extract_rc(out, "M_KERN") == 0, f"ospkg install kernel-qemu-virt failed:\n{out}"
+            # 6. Kernel package install on FAT32 ESP -> /boot/KERNEL.{ELF,BIN} + /boot/KERNEL.BAK + reboot_pending
+            out = _run_cmd(s1, f"ospkg install {kernel_pkg_name}", "M_KERN")
+            assert _extract_rc(out, "M_KERN") == 0, f"ospkg install {kernel_pkg_name} failed:\n{out}"
             out = _run_cmd(
                 s1,
                 "test -f /boot/KERNEL.BAK && echo BAK_OK; "
@@ -486,7 +579,7 @@ def run_e2e(args) -> int:
             )
             assert "BAK_OK" in out, f"Expected /boot/KERNEL.BAK:\n{out}"
             assert boot_id_1 in out, f"Expected boot_id_1 in reboot_pending:\n{out}"
-            print("[ospkg-e2e] PASS: kernel-qemu-virt FAT32 atomic update + reboot_pending")
+            print(f"[ospkg-e2e] PASS: {kernel_pkg_name} FAT32 atomic update + reboot_pending")
 
             # Clean poweroff to flush ext2/FAT32 before reboot
             _send_paced(s1, b"/bin/poweroff\n")
@@ -497,10 +590,10 @@ def run_e2e(args) -> int:
             s1.close()
 
         # ── Boot 2 (cold reboot on same writable disk image) ──────────────
-        print("[ospkg-e2e] Boot 2: rebooting QEMU on updated disk image...")
+        print(f"[ospkg-e2e] Boot 2: rebooting QEMU {arch} on updated disk image...")
         boot2_dir = work_dir / "boot2"
         boot2_dir.mkdir(exist_ok=True)
-        s2 = _boot_session(args.qemu, Path(args.firmware), disk, dtb, boot2_dir, args.timeout)
+        s2 = _boot_session(arch, args.qemu, Path(args.firmware), disk, dtb, boot2_dir, args.timeout)
         try:
             out = _run_cmd(s2, "cat /proc/boot_id", "M_BID2")
             assert _extract_rc(out, "M_BID2") == 0
@@ -521,7 +614,7 @@ def run_e2e(args) -> int:
             s2.stop()
             s2.close()
 
-        print("[ospkg-e2e] ALL CHECKS PASSED")
+        print(f"[ospkg-e2e] ALL CHECKS PASSED ({arch})")
         return 0
     finally:
         server.stop()
@@ -530,15 +623,17 @@ def run_e2e(args) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="OS01 AArch64 ospkg QEMU E2E test")
-    parser.add_argument("--qemu", default="qemu-system-aarch64")
-    parser.add_argument(
-        "--firmware",
-        default=str(_ROOT / "build" / "aarch64-clang" / "firmware" / "QEMU_EFI.fd"),
-    )
+    parser = argparse.ArgumentParser(description="OS01 ospkg QEMU E2E test (AArch64 / x86_64)")
+    parser.add_argument("--arch", choices=("aarch64", "x86_64"), default="aarch64")
+    parser.add_argument("--qemu", default=None)
+    parser.add_argument("--firmware", default=None)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--keep-workdir", action="store_true")
     args = parser.parse_args()
+    if args.qemu is None:
+        args.qemu = ARCH_CONFIG[args.arch]["default_qemu"]
+    if args.firmware is None:
+        args.firmware = _default_firmware(args.arch)
     return run_e2e(args)
 
 
