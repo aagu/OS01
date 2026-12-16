@@ -7,6 +7,7 @@ ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DI
                 /bin/busybox=$(USER_ARTIFACT_DIR)/busybox.elf:0755 \
                 /bin/dropbear=$(USER_ARTIFACT_DIR)/dropbear.elf:0755 \
                 /bin/ospkg=$(USER_ARTIFACT_DIR)/ospkg.elf:0755 \
+                /bin/sqlite3=$(USER_ARTIFACT_DIR)/sqlite3.elf:0755 \
                 /etc/inittab=$(INITTAB_FILE):0644 \
                 /etc/passwd=$(OS01_ROOT)/config/passwd:0644
 # Interpreter RUNTIME: ships in every x86_64 and aarch64 image (dynamic

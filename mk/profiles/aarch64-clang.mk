@@ -390,7 +390,7 @@ STAGING_DIR := $(BUILD_DIR)/staging
 # libk.a), libgfx/libgui and the compat stubs — mbedTLS is still x86-only.
 # SYSROOT_ARCH selects the libc cross-arch for the staging sub-make.
 SYSROOT_ARCH   := aarch64
-SYSROOT_STAGES := kernel-headers libc libgfx libwm gui zstd lz4 compat-libs
+SYSROOT_STAGES := kernel-headers libc libgfx libwm gui zstd lz4 sqlite3 compat-libs
 
 # ── aarch64 compiler / QEMU settings (retained from the legacy Makefile) ──
 # This profile does NOT include mk/toolchains/clang.mk — that is the x86

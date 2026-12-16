@@ -178,7 +178,7 @@ $(ROOTFS_INPUTS_STAMP): FORCE
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
 
 ROOTFS_MANIFEST_DEPS := $(ROOTFS_INPUTS_STAMP) $(OS01_ROOT)/config/rootfs.mk \
-		$(USER_ARTIFACTS) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/ospkg.elf $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(USER_ARTIFACT_DIR)/tcc.elf $(USER_ARTIFACT_DIR)/libtcc1.a $(USER_ARTIFACT_DIR)/crti.o $(USER_ARTIFACT_DIR)/crtn.o $(SYSROOT_STAMP)) \
+		$(USER_ARTIFACTS) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/ospkg.elf $(USER_ARTIFACT_DIR)/sqlite3.elf $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(USER_ARTIFACT_DIR)/tcc.elf $(USER_ARTIFACT_DIR)/libtcc1.a $(USER_ARTIFACT_DIR)/crti.o $(USER_ARTIFACT_DIR)/crtn.o $(SYSROOT_STAMP)) \
 		$(IMAGE_KERNEL_ARTIFACT) $(INITTAB_FILE) \
 		$(if $(filter 4,$(DOOM_ASSET_COUNT)),$(DOOM_ASSET_STAMP)) \
 		$(if $(filter doom,$(ROOTFS_USER_PROGRAMS)),$(DOOM_NOTICE_STAMP))
