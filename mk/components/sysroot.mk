@@ -18,7 +18,7 @@ RECEIPTS_DIR := $(BUILD_DIR)/receipts
 # mbedTLS yet) and must name the libc cross-arch (libc/Makefile derives
 # HOSTARCH from the ARCH command line).
 SYSROOT_ARCH   ?= x86_64
-SYSROOT_STAGES ?= kernel-headers libc libgfx libwm gui mbedtls compat-libs
+SYSROOT_STAGES ?= kernel-headers libc libgfx libwm gui mbedtls zstd lz4 compat-libs
 SYSROOT_STAMP_PREREQS := $(foreach s,$(SYSROOT_STAGES),$(STAMPS_DIR)/$(s)-install.stamp)
 
 # ── Content-gated staging stamps (R1) ─────────────────────────────
@@ -236,6 +236,153 @@ $(STAMPS_DIR)/mbedtls-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
 	  touch "$@"; \
 	else \
 	  echo "  [mbedtls] input unchanged"; \
+	fi
+
+
+# ── zstd adapter (v1.5.7) ─────────────────────────────────────────
+# Static libzstd.a staged into $(STAGING_DIR)/zstd with content-gated input
+# digest. Compiled freestanding with -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0
+# for both x86_64 and aarch64.
+include $(OS01_ROOT)/config/zstd-sources.mk
+
+ZSTD_SRC_DIR   := $(OS01_ROOT)/thirdpart/zstd/lib
+ZSTD_BUILD_DIR := $(BUILD_DIR)/thirdparty/zstd-build
+ZSTD_STAGING   := $(STAGING_DIR)/zstd
+ZSTD_ALL_SRCS  := $(ZSTD_COMMON_SOURCES) $(ZSTD_COMPRESS_SOURCES) $(ZSTD_DECOMPRESS_SOURCES)
+ZSTD_CC_FLAGS  := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
+                  -std=gnu11 -O2 -w -ffreestanding -fno-stack-protector \
+                  -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 \
+                  $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
+                  -I$(ZSTD_SRC_DIR) -I$(ZSTD_SRC_DIR)/common
+
+$(STAMPS_DIR)/zstd-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
+	@digest=$$( { cd $(OS01_ROOT) && \
+	  for s in $(ZSTD_ALL_SRCS); do \
+	    sha256sum "thirdpart/zstd/lib/$$s"; \
+	  done; \
+	  for h in $(ZSTD_PUBLIC_HEADERS); do \
+	    sha256sum "thirdpart/zstd/lib/$$h"; \
+	  done; \
+	  sha256sum config/zstd-sources.mk; \
+	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
+	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
+	  fi; \
+	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
+	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
+	  printf 'flags: %s\n' "$(ZSTD_CC_FLAGS)"; \
+	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
+	} | sha256sum | cut -d' ' -f1 ); \
+	old=""; \
+	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
+	if [ "$$digest" != "$$old" ] || [ ! -d "$(ZSTD_STAGING)" ]; then \
+	  echo "  [zstd] input changed, rebuilding staging"; \
+	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/zstd.input.digest"; \
+	  rm -rf $(ZSTD_BUILD_DIR) $(ZSTD_STAGING).tmp; \
+	  mkdir -p $(ZSTD_BUILD_DIR) $(ZSTD_STAGING).tmp/usr/lib $(ZSTD_STAGING).tmp/usr/include; \
+	  set -e; \
+	  jobs=$$(nproc 2>/dev/null || echo 1); \
+	  pids=""; \
+	  running=0; \
+	  for src_file in $(ZSTD_ALL_SRCS); do \
+	    src="$(ZSTD_SRC_DIR)/$$src_file"; \
+	    obj_name=$$(printf '%s' "$$src_file" | tr '/' '_'); \
+	    obj="$(ZSTD_BUILD_DIR)/$${obj_name%.c}.o"; \
+	    $(TARGET_CC) $(ZSTD_CC_FLAGS) -c "$$src" -o "$$obj" & \
+	    pids="$$pids $$!"; \
+	    running=$$((running + 1)); \
+	    if [ "$$running" -ge "$$jobs" ]; then \
+	      for pid in $$pids; do \
+	        if ! wait "$$pid"; then \
+	          echo "  [zstd] ERROR: compilation failed" >&2; \
+	          rm -rf $(ZSTD_STAGING).tmp; \
+	          exit 1; \
+	        fi; \
+	      done; \
+	      pids=""; \
+	      running=0; \
+	    fi; \
+	  done; \
+	  for pid in $$pids; do \
+	    if ! wait "$$pid"; then \
+	      echo "  [zstd] ERROR: compilation failed" >&2; \
+	      rm -rf $(ZSTD_STAGING).tmp; \
+	      exit 1; \
+	    fi; \
+	  done; \
+	  $(LLVM_AR) rcs $(ZSTD_STAGING).tmp/usr/lib/libzstd.a $(ZSTD_BUILD_DIR)/*.o; \
+	  for h in $(ZSTD_PUBLIC_HEADERS); do \
+	    cp --preserve=timestamps "$(ZSTD_SRC_DIR)/$$h" "$(ZSTD_STAGING).tmp/usr/include/$$h"; \
+	  done; \
+	  find $(ZSTD_STAGING).tmp -type f ! -name manifest | sed 's|^$(ZSTD_STAGING).tmp/||' | sort > $(ZSTD_STAGING).tmp/manifest; \
+	  rm -rf $(ZSTD_STAGING); \
+	  mv $(ZSTD_STAGING).tmp $(ZSTD_STAGING); \
+	  printf '%s\n' "$$digest" > "$@.receipt"; \
+	  touch "$@"; \
+	else \
+	  echo "  [zstd] input unchanged"; \
+	fi
+
+# ── lz4 adapter (v1.10.0) ─────────────────────────────────────────
+# Static liblz4.a staged into $(STAGING_DIR)/lz4. Compiled with
+# -DXXH_NAMESPACE=LZ4_ so xxHash symbols never collide with libzstd.a.
+include $(OS01_ROOT)/config/lz4-sources.mk
+
+LZ4_SRC_DIR   := $(OS01_ROOT)/thirdpart/lz4/lib
+LZ4_BUILD_DIR := $(BUILD_DIR)/thirdparty/lz4-build
+LZ4_STAGING   := $(STAGING_DIR)/lz4
+LZ4_CC_FLAGS  := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
+                 -std=gnu11 -O2 -w -ffreestanding -fno-stack-protector \
+                 -DXXH_NAMESPACE=LZ4_ \
+                 $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
+                 -I$(LZ4_SRC_DIR)
+
+$(STAMPS_DIR)/lz4-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
+	@digest=$$( { cd $(OS01_ROOT) && \
+	  for s in $(LZ4_SOURCES); do \
+	    sha256sum "thirdpart/lz4/lib/$$s"; \
+	  done; \
+	  for h in $(LZ4_PUBLIC_HEADERS); do \
+	    sha256sum "thirdpart/lz4/lib/$$h"; \
+	  done; \
+	  sha256sum config/lz4-sources.mk; \
+	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
+	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
+	  fi; \
+	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
+	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
+	  printf 'flags: %s\n' "$(LZ4_CC_FLAGS)"; \
+	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
+	} | sha256sum | cut -d' ' -f1 ); \
+	old=""; \
+	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
+	if [ "$$digest" != "$$old" ] || [ ! -d "$(LZ4_STAGING)" ]; then \
+	  echo "  [lz4] input changed, rebuilding staging"; \
+	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/lz4.input.digest"; \
+	  rm -rf $(LZ4_BUILD_DIR) $(LZ4_STAGING).tmp; \
+	  mkdir -p $(LZ4_BUILD_DIR) $(LZ4_STAGING).tmp/usr/lib $(LZ4_STAGING).tmp/usr/include; \
+	  set -e; \
+	  for src_file in $(LZ4_SOURCES); do \
+	    src="$(LZ4_SRC_DIR)/$$src_file"; \
+	    name=$$(basename "$$src_file" .c); \
+	    if ! $(TARGET_CC) $(LZ4_CC_FLAGS) -c "$$src" -o "$(LZ4_BUILD_DIR)/$$name.o"; then \
+	      echo "  [lz4] ERROR: compilation failed" >&2; \
+	      rm -rf $(LZ4_STAGING).tmp; \
+	      exit 1; \
+	    fi; \
+	  done; \
+	  $(LLVM_AR) rcs $(LZ4_STAGING).tmp/usr/lib/liblz4.a $(LZ4_BUILD_DIR)/*.o; \
+	  for h in $(LZ4_PUBLIC_HEADERS); do \
+	    cp --preserve=timestamps "$(LZ4_SRC_DIR)/$$h" "$(LZ4_STAGING).tmp/usr/include/$$h"; \
+	  done; \
+	  find $(LZ4_STAGING).tmp -type f ! -name manifest | sed 's|^$(LZ4_STAGING).tmp/||' | sort > $(LZ4_STAGING).tmp/manifest; \
+	  rm -rf $(LZ4_STAGING); \
+	  mv $(LZ4_STAGING).tmp $(LZ4_STAGING); \
+	  printf '%s\n' "$$digest" > "$@.receipt"; \
+	  touch "$@"; \
+	else \
+	  echo "  [lz4] input unchanged"; \
 	fi
 
 # ── compat-libs staging (R8) ─────────────────────────────────────

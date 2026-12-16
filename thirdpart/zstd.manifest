@@ -1,0 +1,10 @@
+# thirdpart/zstd.manifest — Third-party provenance manifest for Zstandard
+name: zstd
+upstream_url: https://github.com/facebook/zstd.git
+pinned_ref: v1.5.7
+pinned_commit: f8745da6ff1ad1e7bab384bd1f9d742439278e99
+license: BSD-3-Clause OR GPL-2.0-only
+submodule_path: thirdpart/zstd
+local_patches: none
+build_integration: config/zstd-sources.mk, mk/components/sysroot.mk
+notes: Built as static archive libzstd.a into OS01 sysroot for x86_64 and aarch64 with -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0.

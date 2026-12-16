@@ -22,3 +22,11 @@
 	path = thirdpart/dropbear
 	url = https://github.com/mkj/dropbear.git
 	shallow = true
+[submodule "thirdpart/zstd"]
+	path = thirdpart/zstd
+	url = https://github.com/facebook/zstd.git
+	shallow = true
+[submodule "thirdpart/lz4"]
+	path = thirdpart/lz4
+	url = https://github.com/lz4/lz4.git
+	shallow = true

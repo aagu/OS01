@@ -1,0 +1,10 @@
+# thirdpart/lz4.manifest — Third-party provenance manifest for LZ4
+name: lz4
+upstream_url: https://github.com/lz4/lz4.git
+pinned_ref: v1.10.0
+pinned_commit: ebb370ca83af193212df4dcbadcc5d87bc0de2f0
+license: BSD-2-Clause
+submodule_path: thirdpart/lz4
+local_patches: none
+build_integration: config/lz4-sources.mk, mk/components/sysroot.mk
+notes: Built as static archive liblz4.a into OS01 sysroot for x86_64 and aarch64 with -DXXH_NAMESPACE=LZ4_ to avoid xxHash symbol collisions with libzstd.a.
