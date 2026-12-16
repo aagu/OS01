@@ -6,6 +6,8 @@
 #include <uapi/resource.h>
 #include <sched/task.h>
 #include <sched/process.h>
+#include <sched/thread.h>
+#include <uapi/thread.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
 #include <arch/clocksource.h>
@@ -58,14 +60,50 @@ int64_t sys_native_fork(syscall_ctx_t *ctx)
 int64_t sys_native_getpid(syscall_ctx_t *ctx)
 {
     (void)ctx;
-    return current->pid;
+    return task_tgid(current);
 }
 
 int64_t sys_native_getppid(syscall_ctx_t *ctx)
 {
     (void)ctx;
-    // getppid() → parent PID (or 0 for init)
-    return current->parent ? current->parent->pid : 0;
+    task_t *leader = task_group_leader(current);
+    return (leader && leader->parent) ? task_tgid(leader->parent) : 0;
+}
+
+int64_t sys_native_thread_create(syscall_ctx_t *ctx)
+{
+    const struct os01_thread_create_args *uargs =
+        (const struct os01_thread_create_args *)(uintptr_t)ctx->args[0];
+    if (!uargs)
+        return -EFAULT;
+    struct os01_thread_create_args kargs;
+    if (copy_from_user_ft(&kargs, uargs, sizeof(kargs)) < 0)
+        return -EFAULT;
+    return sched_thread_create(&kargs, ctx ? ctx->arch_frame : NULL);
+}
+
+int64_t sys_native_gettid(syscall_ctx_t *ctx)
+{
+    (void)ctx;
+    return current->pid;
+}
+
+int64_t sys_native_thread_exit(syscall_ctx_t *ctx)
+{
+    sched_thread_exit(ctx->args[0], 0);
+    __builtin_unreachable();
+}
+
+int64_t sys_native_sched_yield(syscall_ctx_t *ctx)
+{
+    (void)ctx;
+    sched_yield_current();
+    return 0;
+}
+
+int64_t sys_native_tgkill(syscall_ctx_t *ctx)
+{
+    return sched_tgkill((int)ctx->args[0], (int)ctx->args[1], (int)ctx->args[2]);
 }
 
 int64_t sys_native_clock_gettime(syscall_ctx_t *ctx)

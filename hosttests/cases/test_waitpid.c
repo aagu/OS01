@@ -920,6 +920,15 @@ static void test_waitpid_idle_filtering_and_blocking_einval(void)
     assert_eq(1, g_free_calls);
 }
 
+struct os01_thread_create_args;
+int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame)
+{ (void)args; (void)arch_frame; return -ENOSYS; }
+_Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
+{ (void)status; (void)exit_flags; for (;;) {} }
+void sched_yield_current(void) {}
+int sched_tgkill(int tgid, int tid, int sig)
+{ (void)tgid; (void)tid; (void)sig; return -ENOSYS; }
+
 int main(void)
 {
     test_waitpid_reap_specific_and_any();

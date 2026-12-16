@@ -8,6 +8,7 @@
 struct arch_fork_child; /* 架构不透明子任务载荷 */
 struct arch_exec_image;
 struct mm_struct;
+struct os01_thread_create_args;
 
 /* --- Fork --- */
 
@@ -60,5 +61,11 @@ struct mm_struct *arch_exit_detach_mm(task_t *tsk, void **arch_retired);
 /* Complete architecture-specific exit teardown outside locks with IRQs enabled
  * after files_unpin() and mm_put(). */
 void arch_exit_finish(task_t *tsk, void *arch_retired, uint64_t status);
+
+/* --- Thread creation --- */
+int arch_thread_pick_cpu(task_t *parent, cpumask_t *allowed_out);
+int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
+                              const struct os01_thread_create_args *args);
+void arch_thread_discard_child(task_t *tsk);
 
 #endif /* KERNEL_ARCH_PROCESS_H */

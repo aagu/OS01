@@ -186,11 +186,24 @@ int aarch64_vm_edit_begin(mm_t *mm)
     if (!aarch64_user_vm_root_published(live))
         return -EPERM;
 
+#ifndef OS01_HOST_TEST
+    for (;;) {
+        uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
+        if (!mm->maps_edit_active) {
+            mm->maps_edit_active = true;
+            spin_unlock_irqrestore(&mm->lock, mlock_flags);
+            break;
+        }
+        spin_unlock_irqrestore(&mm->lock, mlock_flags);
+        schedule();
+    }
+#else
     {
         uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
         mm->maps_edit_active = true;
         spin_unlock_irqrestore(&mm->lock, mlock_flags);
     }
+#endif
     exec_retire_a64_on_vm_edit_active(mm);
 
     owner->vm.edit_root_pa = live;

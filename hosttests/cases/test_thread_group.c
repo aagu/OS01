@@ -133,6 +133,27 @@ void exec_retire_test_record(task_t *self, int ev, uintptr_t a, uintptr_t b)
     (void)self; (void)ev; (void)a; (void)b;
 }
 void kpanic(const char *fmt, ...) { (void)fmt; abort(); }
+void task_nofile_inherit(task_t *dst, const task_t *src) { (void)dst; (void)src; }
+void files_pin(files_t *fs) { (void)fs; }
+void cpumask_free(cpumask_t *m) { (void)m; }
+int arch_thread_pick_cpu(task_t *parent, cpumask_t *allowed_out)
+{ (void)parent; (void)allowed_out; return 0; }
+int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
+                              const struct os01_thread_create_args *args)
+{ (void)tsk; (void)parent; (void)arch_frame; (void)args; return 0; }
+void arch_thread_discard_child(task_t *tsk) { (void)tsk; }
+int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
+                                 uint64_t flags, const char *name,
+                                 int (*prepare)(task_t *, void *),
+                                 void (*commit)(task_t *, void *),
+                                 void (*discard)(task_t *, void *),
+                                 void *arg, task_t **out_task, int *out_pid)
+{
+    (void)cpu; (void)allowed_cpus; (void)flags; (void)name;
+    (void)prepare; (void)commit; (void)discard; (void)arg;
+    (void)out_task; (void)out_pid;
+    return -ENOSYS;
+}
 list_t *task_list_next(list_t *pos) { return pos->next; }
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */

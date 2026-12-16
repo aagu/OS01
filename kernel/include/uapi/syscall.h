@@ -117,6 +117,11 @@
 #define SYS_sendmsg       90   // sendmsg(sockfd, msg, flags)
 #define SYS_recvmsg       91   // recvmsg(sockfd, msg, flags)
 #define SYS_memfd_create  92   // memfd_create(name, flags)
+#define SYS_thread_create 93   // thread_create(const struct os01_thread_create_args *args)
+#define SYS_gettid        94   // gettid()
+#define SYS_thread_exit   95   // thread_exit(int status)
+#define SYS_sched_yield   96   // sched_yield()
+#define SYS_tgkill        97   // tgkill(int tgid, int tid, int sig)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

@@ -45,6 +45,11 @@ int64_t sys_resource_dispatch(syscall_ctx_t *ctx) { received = ctx; return -EBAD
 #define NATIVE_GETPID_MARK        (-1002)
 #define NATIVE_GETPPID_MARK       (-1003)
 #define NATIVE_CLOCK_GETTIME_MARK (-1004)
+#define NATIVE_THREAD_CREATE_MARK  113
+#define NATIVE_GETTID_MARK         114
+#define NATIVE_THREAD_EXIT_MARK    115
+#define NATIVE_SCHED_YIELD_MARK    116
+#define NATIVE_TGKILL_MARK         117
 
 int64_t sys_native_exit(syscall_ctx_t *ctx)
 {
@@ -118,6 +123,36 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx)
     return NATIVE_CLOCK_GETTIME_MARK;
 }
 
+int64_t sys_native_thread_create(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_THREAD_CREATE_MARK;
+}
+
+int64_t sys_native_gettid(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_GETTID_MARK;
+}
+
+int64_t sys_native_thread_exit(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_THREAD_EXIT_MARK;
+}
+
+int64_t sys_native_sched_yield(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_SCHED_YIELD_MARK;
+}
+
+int64_t sys_native_tgkill(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_TGKILL_MARK;
+}
+
 /* The value the shared native handler must report for `nr`; every other
  * entry belongs to a family stub. */
 static int64_t expected_return(uint64_t nr)
@@ -134,6 +169,11 @@ static int64_t expected_return(uint64_t nr)
     case SYS_getpid:        return NATIVE_GETPID_MARK;
     case SYS_getppid:       return NATIVE_GETPPID_MARK;
     case SYS_clock_gettime: return NATIVE_CLOCK_GETTIME_MARK;
+    case SYS_thread_create: return NATIVE_THREAD_CREATE_MARK;
+    case SYS_gettid:        return NATIVE_GETTID_MARK;
+    case SYS_thread_exit:   return NATIVE_THREAD_EXIT_MARK;
+    case SYS_sched_yield:   return NATIVE_SCHED_YIELD_MARK;
+    case SYS_tgkill:        return NATIVE_TGKILL_MARK;
     case SYS_socket:        return SOCKET_DISPATCH_MARK;
     case SYS_socketpair:    return SOCKET_DISPATCH_MARK;
     case SYS_bind:          return SOCKET_DISPATCH_MARK;

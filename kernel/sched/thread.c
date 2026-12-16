@@ -1,5 +1,8 @@
 #include <sched/thread.h>
 #include <sched/internal.h>
+#include <sched/resource.h>
+#include <uapi/thread.h>
+#include <lib/cpumask.h>
 #include <arch/process.h>
 #include <arch/cpu.h>
 #include <arch/irq.h>
@@ -338,4 +341,113 @@ void sched_yield_current(void)
 {
     schedule();
     arch_local_irq_enable();
+}
+
+struct sched_thread_ctx {
+    task_t *parent;
+    task_t *leader;
+    thread_group_t *tg;
+    void *arch_frame;
+    const struct os01_thread_create_args *args;
+    files_t *shared_files;
+};
+
+static int sched_thread_task_prepare(task_t *tsk, void *arg)
+{
+    struct sched_thread_ctx *ctx = (struct sched_thread_ctx *)arg;
+    tsk->parent = ctx->leader->parent;
+    tsk->tgid = ctx->tg->tgid;
+    tsk->tg = ctx->tg;
+    thread_group_get(ctx->tg);
+    tsk->clear_child_tid = (int *)(uintptr_t)ctx->args->clear_child_tid;
+    task_nofile_inherit(tsk, ctx->parent);
+
+    int rc = arch_thread_prepare_child(tsk, ctx->parent, ctx->arch_frame, ctx->args);
+    if (rc != 0) {
+        tsk->tg = NULL;
+        thread_group_put(ctx->tg);
+        return rc;
+    }
+
+    tsk->files = ctx->shared_files;
+    return 0;
+}
+
+static void sched_thread_task_commit(task_t *tsk, void *arg)
+{
+    struct sched_thread_ctx *ctx = (struct sched_thread_ctx *)arg;
+    thread_group_t *tg = ctx->tg;
+    uint64_t tgf = spin_lock_irqsave(&tg->lock);
+    list_add_to_before(&tg->members, &tsk->tg_node);
+    __atomic_add_fetch(&tg->live_threads, 1, __ATOMIC_RELEASE);
+    spin_unlock_irqrestore(&tg->lock, tgf);
+}
+
+static void sched_thread_task_discard(task_t *tsk, void *arg)
+{
+    struct sched_thread_ctx *ctx = (struct sched_thread_ctx *)arg;
+    tsk->files = NULL;
+    if (tsk->tg) {
+        tsk->tg = NULL;
+        thread_group_put(ctx->tg);
+    }
+    arch_thread_discard_child(tsk);
+}
+
+int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame)
+{
+    task_t *parent = current;
+    if (!parent || !args || !(parent->flags & PF_PROCESS))
+        return -EINVAL;
+    if (args->flags != 0 || args->entry == 0 || args->stack_top == 0)
+        return -EINVAL;
+
+    task_t *leader = task_group_leader(parent);
+    thread_group_t *tg = thread_group_ensure(leader);
+    if (!tg)
+        return -ENOMEM;
+
+    /* Reject thread creation if group exit or exec drain is already in progress. */
+    {
+        uint64_t tgf = spin_lock_irqsave(&tg->lock);
+        bool busy = tg->exiting || tg->execing;
+        spin_unlock_irqrestore(&tg->lock, tgf);
+        if (busy)
+            return -EINVAL;
+    }
+
+    cpumask_t allowed = {0};
+    int cpu = arch_thread_pick_cpu(parent, &allowed);
+    if (cpu < 0) {
+        cpumask_free(&allowed);
+        return cpu;
+    }
+
+    files_t *shared_files = parent->files;
+    if (shared_files)
+        files_pin(shared_files);
+
+    struct sched_thread_ctx ctx = {
+        .parent = parent,
+        .leader = leader,
+        .tg = tg,
+        .arch_frame = arch_frame,
+        .args = args,
+        .shared_files = shared_files,
+    };
+
+    uint64_t flags = PF_PROCESS | PF_THREAD | (parent->flags & PF_LINUX_ABI);
+    int child_tid = 0;
+    int rc = sched_alloc_and_publish_task((unsigned)cpu, &allowed, flags,
+                                          leader->comm,
+                                          sched_thread_task_prepare,
+                                          sched_thread_task_commit,
+                                          sched_thread_task_discard,
+                                          &ctx,
+                                          NULL, &child_tid);
+    if (rc != 0 && shared_files)
+        files_unpin(shared_files);
+
+    cpumask_free(&allowed);
+    return (rc == 0) ? (int64_t)child_tid : (int64_t)rc;
 }

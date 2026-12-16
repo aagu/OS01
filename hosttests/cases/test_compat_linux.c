@@ -55,6 +55,11 @@ int64_t sys_native_sigreturn(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; re
 int64_t sys_native_getpid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_getppid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_clock_gettime(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_thread_create(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_gettid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_thread_exit(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_sched_yield(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_tgkill(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 
 int main(void)
 {

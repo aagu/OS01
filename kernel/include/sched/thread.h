@@ -54,6 +54,11 @@ static inline void thread_group_put(thread_group_t *tg)
         kfree(tg);
 }
 
+struct os01_thread_create_args;
+
+/* Create a new user thread in the calling process's thread group. */
+int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame);
+
 /* Ensure leader has an initialized thread_group_t (lazy creation). */
 thread_group_t *thread_group_ensure(task_t *leader);
 

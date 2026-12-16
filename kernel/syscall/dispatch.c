@@ -26,6 +26,11 @@ int64_t sys_native_sigreturn(syscall_ctx_t *ctx);
 int64_t sys_native_getpid(syscall_ctx_t *ctx);
 int64_t sys_native_getppid(syscall_ctx_t *ctx);
 int64_t sys_native_clock_gettime(syscall_ctx_t *ctx);
+int64_t sys_native_thread_create(syscall_ctx_t *ctx);
+int64_t sys_native_gettid(syscall_ctx_t *ctx);
+int64_t sys_native_thread_exit(syscall_ctx_t *ctx);
+int64_t sys_native_sched_yield(syscall_ctx_t *ctx);
+int64_t sys_native_tgkill(syscall_ctx_t *ctx);
 
 
 /* The fixed UAPI number and trace name live beside their handler.
@@ -35,7 +40,7 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx);
  * are the entries every architecture serves, so the AArch64 port
  * compiles this very table with OS01_SYSCALL_A64_SUBSET=1 and hides
  * every other entry instead of carrying a second, divergent table. */
-static const syscall_entry_t syscall_table[SYS_memfd_create + 1] = {
+static const syscall_entry_t syscall_table[SYS_tgkill + 1] = {
     [SYS_exit] = { sys_native_exit, "exit" },
     [SYS_getpid] = { sys_native_getpid, "getpid" },
     [SYS_getppid] = { sys_native_getppid, "getppid" },
@@ -89,6 +94,11 @@ static const syscall_entry_t syscall_table[SYS_memfd_create + 1] = {
     [SYS_setsid] = { sys_proc_dispatch, "setsid" },
     [SYS_getsid] = { sys_proc_dispatch, "getsid" },
     [SYS_futex] = { sys_mm_dispatch, "futex" },
+    [SYS_thread_create] = { sys_native_thread_create, "thread_create" },
+    [SYS_gettid] = { sys_native_gettid, "gettid" },
+    [SYS_thread_exit] = { sys_native_thread_exit, "thread_exit" },
+    [SYS_sched_yield] = { sys_native_sched_yield, "sched_yield" },
+    [SYS_tgkill] = { sys_native_tgkill, "tgkill" },
 #endif
 
 /* The fs syscall group is served by the arch-neutral kernel/syscall/sys_fs.c.

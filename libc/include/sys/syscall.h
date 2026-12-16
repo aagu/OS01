@@ -104,6 +104,11 @@
 #define SYS_sendmsg       90   // sendmsg(sockfd, msg, flags)
 #define SYS_recvmsg       91   // recvmsg(sockfd, msg, flags)
 #define SYS_memfd_create  92   // memfd_create(name, flags)
+#define SYS_thread_create 93   // thread_create(const struct os01_thread_create_args *args)
+#define SYS_gettid        94   // gettid()
+#define SYS_thread_exit   95   // thread_exit(int status)
+#define SYS_sched_yield   96   // sched_yield()
+#define SYS_tgkill        97   // tgkill(int tgid, int tid, int sig)
 
 // Compile-time cross-check: libc SYS_* values must mirror kernel/include/uapi/syscall.h.
 // If the kernel side changes these numbers, update this assertion or libc will
@@ -125,6 +130,11 @@ _Static_assert(SYS_socketpair == 89, "SYS_socketpair drift vs kernel/include/uap
 _Static_assert(SYS_sendmsg == 90, "SYS_sendmsg drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_recvmsg == 91, "SYS_recvmsg drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_memfd_create == 92, "SYS_memfd_create drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_thread_create == 93, "SYS_thread_create drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_gettid == 94, "SYS_gettid drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_thread_exit == 95, "SYS_thread_exit drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_sched_yield == 96, "SYS_sched_yield drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_tgkill == 97, "SYS_tgkill drift vs kernel/include/uapi/syscall.h");
 
 // ── Generic syscall helper ─────────────────────────────────
 // The declarations below are given C language linkage so a C++ consumer
