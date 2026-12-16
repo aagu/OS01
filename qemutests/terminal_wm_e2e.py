@@ -249,6 +249,33 @@ class TerminalWmCaseRunner:
                 reasons.append(f"QMP screendump failed at {label}: {exc}")
             return None
 
+    def _wait_for_surface_change(
+        self, baseline: Surface, label: str, timeout: float = 8.0
+    ) -> Optional[Surface]:
+        """Poll screendumps until the framebuffer differs visibly from baseline.
+
+        The app probe file (for example alt_active=1) is updated as soon as the
+        terminal parses the escape sequence, but the WM compositor may still
+        need several frames before the new content reaches the framebuffer.
+        Under heavily loaded CI QEMU (TCG) that can exceed a fixed sleep, so
+        wait for actual pixels instead. Pump the serial log each round so guest
+        output is never left unread.
+        """
+        deadline = time.monotonic() + timeout
+        latest: Optional[Surface] = None
+        while time.monotonic() < deadline:
+            shot = self._screendump(label)
+            if shot is not None:
+                latest = shot
+                if surface_diff(baseline, shot) >= 0.002:
+                    return shot
+            try:
+                self.session.observe(0.1)
+            except Exception:
+                pass
+            time.sleep(0.15)
+        return latest
+
     def _observe_check_panic(self, label: str, reasons: List[str]) -> bool:
         try:
             self.session.observe(0.2)
@@ -558,6 +585,9 @@ class TerminalWmCaseRunner:
             # ── 4. Alt-screen (\e[?1049h / \e[?1049l) rendering & restore ──
             case_name = "term_wm_alt_screen"
             self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            shot_pre_alt = self._screendump("03_pre_alt", reasons)
+            if shot_pre_alt is None:
+                return self._fail(reasons, outcomes, case_name, "screendump failed before alt_on")
             self._type_ascii_line("sh /tmp/salt.sh")
             alt_on_txt = self._wait_file_contains("/tmp/alt_on", "ON", timeout=12.0)
             if not alt_on_txt or "ON" not in alt_on_txt:
@@ -567,10 +597,11 @@ class TerminalWmCaseRunner:
             if not ta_kv or ta_kv.get("alt_active") != "1":
                 return self._fail(reasons, outcomes, case_name, f"TermA alt_active did not become 1: {ta_kv}")
 
-            time.sleep(0.25)
-            shot_alt_on = self._screendump("04_alt_on", reasons)
+            shot_alt_on = self._wait_for_surface_change(shot_pre_alt, "04_alt_on")
             if shot_alt_on is None:
                 return self._fail(reasons, outcomes, case_name, "screendump failed at alt_on")
+            if surface_diff(shot_pre_alt, shot_alt_on) < 0.002:
+                return self._fail(reasons, outcomes, case_name, "alt-screen content did not become visible")
 
             self._tap_key("ret")
             alt_off_txt = self._wait_file_contains("/tmp/alt_off", "OFF", timeout=12.0)
@@ -581,8 +612,7 @@ class TerminalWmCaseRunner:
             if not ta_kv or ta_kv.get("alt_active") != "0":
                 return self._fail(reasons, outcomes, case_name, f"TermA alt_active did not return to 0: {ta_kv}")
 
-            time.sleep(0.25)
-            shot_alt_off = self._screendump("05_alt_off", reasons)
+            shot_alt_off = self._wait_for_surface_change(shot_alt_on, "05_alt_off")
             if shot_alt_off is None:
                 return self._fail(reasons, outcomes, case_name, "screendump failed at alt_off")
             if surface_diff(shot_alt_on, shot_alt_off) < 0.002:
