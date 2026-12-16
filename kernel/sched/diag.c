@@ -12,6 +12,7 @@
 #include <sched/internal.h>
 #include <sched/diag.h>
 #include <percpu/percpu.h>
+#include <arch/spinlock.h>
 #include <log/log.h>
 #include <kernel.h>
 #include <time/timer.h>
@@ -37,8 +38,13 @@ void hang_dump_all(void)
                       (unsigned long)cpu->schedule_count);
     }
 
-    // Walk the global task list
+    // Walk the global task list under task_list_lock: concurrent
+    // fork/exit/reap on other CPUs mutates the list and frees detached
+    // tasks, so an unlocked walk can dereference a freed/reused task.
+    // IRQs are already masked on the schedule() hang path; irqsave
+    // keeps the dump safe from any other caller.
     extern union task_union init_task_union;
+    uint64_t list_flags = spin_lock_irqsave(&task_list_lock);
     list_t *pos = init_task_union.task.list.next;
     int task_idx = 0;
     while (pos != &init_task_union.task.list && task_idx < 64) {
@@ -62,6 +68,7 @@ void hang_dump_all(void)
          * thread->rip / thread->rsp / thread->cr3 directly. */
         arch_dump_task_context(t);
     }
+    spin_unlock_irqrestore(&task_list_lock, list_flags);
     log_err("  (%d tasks total at jiffies=%lu)\n",
                   task_idx, (unsigned long)jif);
     log_err("=====================================\n\n");
