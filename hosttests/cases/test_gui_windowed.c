@@ -455,8 +455,12 @@ static void mock_send_event(mock_wm_server_t *srv, uint16_t type,
 static void mock_force_disconnect(mock_wm_server_t *srv) {
     pthread_mutex_lock(&srv->mu);
     if (srv->client_fd >= 0) {
-        close(srv->client_fd);
-        srv->client_fd = -1;
+        /* shutdown() makes the peer observe EOF immediately even if the
+         * server thread currently holds a file reference in poll()/recv().
+         * A bare close() can defer the FIN until that syscall returns, so
+         * the client's fixed-sleep step may still see EAGAIN.  The server
+         * thread closes the fd itself after recv() reports EOF. */
+        shutdown(srv->client_fd, SHUT_RDWR);
     }
     pthread_mutex_unlock(&srv->mu);
 }
