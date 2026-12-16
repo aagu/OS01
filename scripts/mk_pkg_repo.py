@@ -1,18 +1,94 @@
 #!/usr/bin/env python3
-"""Build a static HTTP ospkg repository (INDEX.txt + POSIX ustar .tar.gz packages)."""
+"""Build a static HTTP ospkg repository (INDEX.txt + POSIX ustar .tar.zst/.tar.lz4/.tar.gz packages)."""
 
 import argparse
 import gzip
 import hashlib
 import io
-import os
+import shutil
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 
-def make_pkg_tar_gz(pkginfo_text: str, files: list[tuple[str, Path, int]], out_path: Path) -> tuple[int, str]:
-    """Create a deterministic POSIX ustar .tar.gz package and return (size, sha256)."""
+COMPRESSION_EXT = {
+    "zstd": ".tar.zst",
+    "lz4": ".tar.lz4",
+    "gzip": ".tar.gz",
+}
+
+
+def _find_compressor(compressor: Path | None, build_dir: Path | None) -> Path | None:
+    if compressor and compressor.is_file():
+        return compressor
+    if build_dir:
+        cand = build_dir / "host-tools" / "ospkg-compress"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def compress_tar_bytes(raw_tar: bytes, compression: str,
+                       compressor: Path | None = None,
+                       build_dir: Path | None = None) -> bytes:
+    """Compress raw POSIX ustar bytes deterministically using zstd, lz4, or gzip."""
+    if compression == "gzip":
+        gz_buf = io.BytesIO()
+        with gzip.GzipFile(filename="", mode="wb", fileobj=gz_buf, mtime=0) as gf:
+            gf.write(raw_tar)
+        return gz_buf.getvalue()
+
+    if compression not in ("zstd", "lz4"):
+        raise ValueError(f"unsupported compression: {compression}")
+
+    helper = _find_compressor(compressor, build_dir)
+    if helper is not None:
+        res = subprocess.run(
+            [str(helper), compression],
+            input=raw_tar,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"{helper} {compression} failed (rc={res.returncode}): "
+                f"{res.stderr.decode('utf-8', errors='replace')}"
+            )
+        return res.stdout
+
+    # Fallback to system CLI if host-tools/ospkg-compress is not present
+    if compression == "zstd" and shutil.which("zstd"):
+        res = subprocess.run(
+            ["zstd", "-q", "-c", "-3", "--check"],
+            input=raw_tar,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+        return res.stdout
+
+    if compression == "lz4" and shutil.which("lz4"):
+        res = subprocess.run(
+            ["lz4", "-q", "-c", "--content-checksum"],
+            input=raw_tar,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+        return res.stdout
+
+    raise RuntimeError(
+        f"no {compression} compressor found (build 'make ospkg-compress' or pass --compressor)"
+    )
+
+
+def make_pkg_archive(pkginfo_text: str, files: list[tuple[str, Path, int]],
+                     out_path: Path, compression: str = "zstd",
+                     compressor: Path | None = None,
+                     build_dir: Path | None = None) -> tuple[int, str]:
+    """Create a deterministic compressed POSIX ustar package and return (size, sha256)."""
     tar_buf = io.BytesIO()
     with tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
         pi_bytes = pkginfo_text.encode("utf-8")
@@ -36,17 +112,24 @@ def make_pkg_tar_gz(pkginfo_text: str, files: list[tuple[str, Path, int]], out_p
             tf.addfile(fi, io.BytesIO(data))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_tar = tar_buf.getvalue()
-    gz_buf = io.BytesIO()
-    with gzip.GzipFile(filename="", mode="wb", fileobj=gz_buf, mtime=0) as gf:
-        gf.write(raw_tar)
-    gz_bytes = gz_buf.getvalue()
-    out_path.write_bytes(gz_bytes)
-    sha = hashlib.sha256(gz_bytes).hexdigest()
-    return len(gz_bytes), sha
+    comp_bytes = compress_tar_bytes(
+        tar_buf.getvalue(), compression, compressor=compressor, build_dir=build_dir
+    )
+    out_path.write_bytes(comp_bytes)
+    sha = hashlib.sha256(comp_bytes).hexdigest()
+    return len(comp_bytes), sha
 
 
-def build_repo(build_dir: Path, arch: str, platform: str, version: str, out_root: Path) -> None:
+def make_pkg_tar_gz(pkginfo_text: str, files: list[tuple[str, Path, int]],
+                    out_path: Path) -> tuple[int, str]:
+    """Backward-compatible helper for creating a .tar.gz package."""
+    return make_pkg_archive(pkginfo_text, files, out_path, compression="gzip")
+
+
+def build_repo(build_dir: Path, arch: str, platform: str, version: str,
+               out_root: Path, compression: str = "zstd",
+               compressor: Path | None = None) -> None:
+    ext = COMPRESSION_EXT[compression]
     arch_dir = out_root / arch
     pkg_dir = arch_dir / "packages"
     pkg_dir.mkdir(parents=True, exist_ok=True)
@@ -58,7 +141,7 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str, out_root
                 files: list[tuple[str, Path, int]], reboot_req: int = 0) -> None:
         if not files or not all(src.is_file() for _, src, _ in files):
             return
-        rel_fn = f"packages/{name}-{version}-{arch}.tar.gz"
+        rel_fn = f"packages/{name}-{version}-{arch}{ext}"
         pkginfo = (
             f"pkg_format=1\n"
             f"name={name}\n"
@@ -70,7 +153,10 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str, out_root
             f"deps={deps}\n"
             f"description={desc}\n"
         )
-        size, sha = make_pkg_tar_gz(pkginfo, files, arch_dir / rel_fn)
+        size, sha = make_pkg_archive(
+            pkginfo, files, arch_dir / rel_fn,
+            compression=compression, compressor=compressor, build_dir=build_dir,
+        )
         records.append((name, version, arch, pkg_plat, pkg_type, size, sha, rel_fn, deps))
 
     # 1. Core dynamic runtime (libc = /lib/ld.so + /lib/libc.so)
@@ -132,7 +218,7 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str, out_root
         lines.append("\t".join(str(x) for x in rec))
     index_path = arch_dir / "INDEX.txt"
     index_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-    print(f"[mk_pkg_repo] wrote {len(records)} package(s) to {index_path}")
+    print(f"[mk_pkg_repo] wrote {len(records)} {compression} package(s) to {index_path}")
 
 
 def main() -> int:
@@ -141,10 +227,16 @@ def main() -> int:
     ap.add_argument("--arch", required=True, choices=["x86_64", "aarch64"])
     ap.add_argument("--platform", required=True)
     ap.add_argument("--version", default="0.1.0")
+    ap.add_argument("--compression", default="zstd", choices=["zstd", "lz4", "gzip"])
+    ap.add_argument("--compressor", default=None, type=Path,
+                    help="Path to host ospkg-compress binary")
     ap.add_argument("--output", required=True, type=Path)
     args = ap.parse_args()
 
-    build_repo(args.build_dir, args.arch, args.platform, args.version, args.output)
+    build_repo(
+        args.build_dir, args.arch, args.platform, args.version, args.output,
+        compression=args.compression, compressor=args.compressor,
+    )
     return 0
 
 

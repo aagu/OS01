@@ -39,12 +39,40 @@ static int make_files_list_path(const ospkg_ctx_t *ctx, const char *name,
     return ospkg_pkg_path(ctx, rel, out, out_sz);
 }
 
+static const char *pkg_archive_suffix(const char *filename)
+{
+    if (!filename) return ".tar.zst";
+    size_t len = strlen(filename);
+    if (len >= 8 && strcmp(filename + len - 8, ".tar.zst") == 0) return ".tar.zst";
+    if (len >= 8 && strcmp(filename + len - 8, ".tar.lz4") == 0) return ".tar.lz4";
+    if (len >= 7 && strcmp(filename + len - 7, ".tar.gz") == 0)  return ".tar.gz";
+    return ".tar.zst";
+}
+
 static int make_cache_pkg_path(const ospkg_ctx_t *ctx, const char *name,
-                               const char *ver, char *out, size_t out_sz)
+                               const char *ver, const char *suffix,
+                               char *out, size_t out_sz)
 {
     char rel[OSPKG_MAX_PATH];
-    snprintf(rel, sizeof(rel), "cache/%s-%s.tar.gz", name, ver);
+    snprintf(rel, sizeof(rel), "cache/%s-%s%s", name, ver,
+             (suffix && suffix[0]) ? suffix : ".tar.zst");
     return ospkg_pkg_path(ctx, rel, out, out_sz);
+}
+
+static void unlink_cache_pkg_variants(const ospkg_ctx_t *ctx, const char *name,
+                                      const char *ver)
+{
+    static const char *const k_exts[] = { ".tar.zst", ".tar.lz4", ".tar.gz" };
+    for (size_t i = 0; i < sizeof(k_exts) / sizeof(k_exts[0]); i++) {
+        char pkg_path[OSPKG_MAX_PATH], part_path[OSPKG_MAX_PATH];
+        if (make_cache_pkg_path(ctx, name, ver, k_exts[i],
+                                pkg_path, sizeof(pkg_path)) == 0) {
+            (void)unlink(pkg_path);
+            if (snprintf(part_path, sizeof(part_path), "%s.part", pkg_path) < (int)sizeof(part_path)) {
+                (void)unlink(part_path);
+            }
+        }
+    }
 }
 
 static bool file_list_contains(const ospkg_file_list_t *fl, const char *path,
@@ -246,14 +274,7 @@ static int do_abort_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
     }
 
     if (txn->target_version[0] && strcmp(txn->target_version, "-") != 0) {
-        char pkg_path[OSPKG_MAX_PATH], part_path[OSPKG_MAX_PATH];
-        if (make_cache_pkg_path(ctx, txn->name, txn->target_version,
-                                pkg_path, sizeof(pkg_path)) == 0) {
-            (void)unlink(pkg_path);
-            if (snprintf(part_path, sizeof(part_path), "%s.part", pkg_path) < (int)sizeof(part_path)) {
-                (void)unlink(part_path);
-            }
-        }
+        unlink_cache_pkg_variants(ctx, txn->name, txn->target_version);
     }
 
     /* NOTE: NEVER delete cache/INDEX.txt */
@@ -281,14 +302,7 @@ static int do_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
     }
 
     if (txn->target_version[0] && strcmp(txn->target_version, "-") != 0) {
-        char pkg_path[OSPKG_MAX_PATH], part_path[OSPKG_MAX_PATH];
-        if (make_cache_pkg_path(ctx, txn->name, txn->target_version,
-                                pkg_path, sizeof(pkg_path)) == 0) {
-            (void)unlink(pkg_path);
-            if (snprintf(part_path, sizeof(part_path), "%s.part", pkg_path) < (int)sizeof(part_path)) {
-                (void)unlink(part_path);
-            }
-        }
+        unlink_cache_pkg_variants(ctx, txn->name, txn->target_version);
     }
 
     if (txn->op == OSPKG_OP_ROLLBACK) {
@@ -644,6 +658,7 @@ int ospkg_apply_package(const ospkg_ctx_t *ctx,
     snprintf(url, sizeof(url), "%s/%s/%s", repo_url, ctx->arch, entry->filename);
     char pkg_path[OSPKG_MAX_PATH];
     if (make_cache_pkg_path(ctx, entry->name, entry->version_str,
+                            pkg_archive_suffix(entry->filename),
                             pkg_path, sizeof(pkg_path)) != 0) {
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;

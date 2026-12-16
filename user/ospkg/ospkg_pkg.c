@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 #include "mbedtls/sha256.h"
+#include "zstd.h"
+#include "lz4frame.h"
 
 void ospkg_file_list_free(ospkg_file_list_t *fl)
 {
@@ -182,14 +184,339 @@ static bool is_zero_block(const uint8_t blk[512])
     return true;
 }
 
-static int read_exact(int fd, void *buf, size_t n)
+/* ---- Streaming archive decompressor (zstd / lz4 in-process, gzip legacy) ---- */
+
+typedef enum {
+    OSPKG_COMP_NONE = 0,
+    OSPKG_COMP_ZSTD,
+    OSPKG_COMP_LZ4,
+    OSPKG_COMP_GZIP,
+} ospkg_comp_t;
+
+#define OSPKG_STREAM_IN_CAP  16384u
+#define OSPKG_STREAM_OUT_CAP 16384u
+/* Upper bound on total decompressed stream bytes (payload + tar headers/padding) */
+#define OSPKG_MAX_STREAM_BYTES (OSPKG_MAX_UNPACK_BYTES + (4ULL * 1024ULL * 1024ULL))
+
+typedef struct {
+    ospkg_comp_t codec;
+    int arch_fd;
+    /* In-process codecs (zstd / lz4) */
+    ZSTD_DCtx *zctx;
+    LZ4F_dctx *lctx;
+    uint8_t *in_buf;
+    size_t in_cap;
+    size_t in_size;
+    size_t in_pos;
+    uint8_t *out_buf;
+    size_t out_cap;
+    size_t out_size;
+    size_t out_pos;
+    bool in_eof;
+    bool frame_done;
+    bool stream_eof;
+    /* Legacy gzip child process */
+    int pipe_rfd;
+    pid_t gunzip_pid;
+    /* Total decompressed bytes emitted */
+    uint64_t total_out;
+} ospkg_stream_t;
+
+static const char *find_gunzip_bin(void)
+{
+    struct stat st;
+    if (stat("/bin/gunzip", &st) == 0) return "/bin/gunzip";
+    if (stat("/usr/bin/gunzip", &st) == 0) return "/usr/bin/gunzip";
+    return "/bin/gunzip";
+}
+
+static void ospkg_stream_close(ospkg_stream_t *st)
+{
+    if (!st) return;
+    if (st->zctx) {
+        ZSTD_freeDCtx(st->zctx);
+        st->zctx = NULL;
+    }
+    if (st->lctx) {
+        LZ4F_freeDecompressionContext(st->lctx);
+        st->lctx = NULL;
+    }
+    free(st->in_buf);
+    free(st->out_buf);
+    st->in_buf = NULL;
+    st->out_buf = NULL;
+    if (st->arch_fd >= 0) {
+        close(st->arch_fd);
+        st->arch_fd = -1;
+    }
+    if (st->pipe_rfd >= 0) {
+        close(st->pipe_rfd);
+        st->pipe_rfd = -1;
+    }
+    if (st->gunzip_pid > 0) {
+        kill(st->gunzip_pid, SIGKILL);
+        int wst = 0;
+        while (waitpid(st->gunzip_pid, &wst, 0) < 0 && errno == EINTR) {}
+        st->gunzip_pid = -1;
+    }
+}
+
+static int ospkg_stream_open(ospkg_stream_t *st, const char *archive_path)
+{
+    memset(st, 0, sizeof(*st));
+    st->arch_fd = -1;
+    st->pipe_rfd = -1;
+    st->gunzip_pid = -1;
+
+    int fd = open(archive_path, O_RDONLY);
+    if (fd < 0) {
+        return OSPKG_ERR_IO;
+    }
+    st->arch_fd = fd;
+
+    /* Read 4-byte magic prefix to detect compression format */
+    uint8_t magic[4];
+    size_t got = 0;
+    while (got < sizeof(magic)) {
+        ssize_t r = read(fd, magic + got, sizeof(magic) - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            ospkg_stream_close(st);
+            return OSPKG_ERR_IO;
+        }
+        if (r == 0) {
+            break;
+        }
+        got += (size_t)r;
+    }
+    if (got < 4) {
+        ospkg_stream_close(st);
+        return OSPKG_ERR_VERIFY;
+    }
+
+    if (magic[0] == 0x28u && magic[1] == 0xB5u &&
+        magic[2] == 0x2Fu && magic[3] == 0xFDu) {
+        st->codec = OSPKG_COMP_ZSTD;
+    } else if (magic[0] == 0x04u && magic[1] == 0x22u &&
+               magic[2] == 0x4Du && magic[3] == 0x18u) {
+        st->codec = OSPKG_COMP_LZ4;
+    } else if (magic[0] == 0x1Fu && magic[1] == 0x8Bu) {
+        st->codec = OSPKG_COMP_GZIP;
+    } else {
+        ospkg_stream_close(st);
+        return OSPKG_ERR_VERIFY;
+    }
+
+    if (st->codec == OSPKG_COMP_ZSTD || st->codec == OSPKG_COMP_LZ4) {
+        st->in_cap = OSPKG_STREAM_IN_CAP;
+        st->out_cap = OSPKG_STREAM_OUT_CAP;
+        st->in_buf = (uint8_t *)malloc(st->in_cap);
+        st->out_buf = (uint8_t *)malloc(st->out_cap);
+        if (!st->in_buf || !st->out_buf) {
+            ospkg_stream_close(st);
+            return OSPKG_ERR_IO;
+        }
+        memcpy(st->in_buf, magic, 4);
+        st->in_size = 4;
+        st->in_pos = 0;
+
+        if (st->codec == OSPKG_COMP_ZSTD) {
+            st->zctx = ZSTD_createDCtx();
+            if (!st->zctx) {
+                ospkg_stream_close(st);
+                return OSPKG_ERR_IO;
+            }
+        } else {
+            LZ4F_errorCode_t err = LZ4F_createDecompressionContext(&st->lctx, LZ4F_VERSION);
+            if (LZ4F_isError(err)) {
+                ospkg_stream_close(st);
+                return OSPKG_ERR_IO;
+            }
+        }
+        return OSPKG_OK;
+    }
+
+    /* Legacy gzip fallback: rewind arch_fd and fork/execve gunzip -c */
+    if (lseek(fd, 0, SEEK_SET) != 0) {
+        ospkg_stream_close(st);
+        return OSPKG_ERR_IO;
+    }
+    int pipefd[2];
+    if (pipe(pipefd) != 0) {
+        ospkg_stream_close(st);
+        return OSPKG_ERR_IO;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        ospkg_stream_close(st);
+        return OSPKG_ERR_IO;
+    }
+    if (pid == 0) {
+        dup2(fd, STDIN_FILENO);
+        dup2(pipefd[1], STDOUT_FILENO);
+        close(fd);
+        close(pipefd[0]);
+        close(pipefd[1]);
+        const char *gbin = find_gunzip_bin();
+        char *const argv_g[] = { (char *)"gunzip", (char *)"-c", NULL };
+        char *const envp_g[] = { (char *)"PATH=/bin:/usr/bin:/sbin:/usr/sbin", NULL };
+        execve(gbin, argv_g, envp_g);
+        _exit(127);
+    }
+    close(fd);
+    st->arch_fd = -1;
+    close(pipefd[1]);
+    st->pipe_rfd = pipefd[0];
+    st->gunzip_pid = pid;
+    return OSPKG_OK;
+}
+
+static int stream_check_no_trailing_input(ospkg_stream_t *st)
+{
+    if (st->in_pos < st->in_size) {
+        return -1; /* unconsumed trailing bytes after frame end */
+    }
+    if (!st->in_eof) {
+        uint8_t extra;
+        for (;;) {
+            ssize_t r = read(st->arch_fd, &extra, 1);
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                return -1;
+            }
+            if (r == 0) {
+                st->in_eof = true;
+                break;
+            }
+            return -1; /* trailing bytes after frame end */
+        }
+    }
+    return 0;
+}
+
+static int stream_fill_input(ospkg_stream_t *st)
+{
+    if (st->in_pos < st->in_size || st->in_eof) {
+        return 0;
+    }
+    for (;;) {
+        ssize_t r = read(st->arch_fd, st->in_buf, st->in_cap);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (r == 0) {
+            st->in_eof = true;
+            st->in_pos = 0;
+            st->in_size = 0;
+            return 0;
+        }
+        st->in_pos = 0;
+        st->in_size = (size_t)r;
+        return 0;
+    }
+}
+
+/* Read up to len decompressed bytes. Returns >0 bytes read, 0 on clean EOF, -1 on error. */
+static ssize_t ospkg_stream_read(ospkg_stream_t *st, void *dst, size_t len)
+{
+    if (len == 0) return 0;
+
+    if (st->codec == OSPKG_COMP_GZIP) {
+        for (;;) {
+            ssize_t r = read(st->pipe_rfd, dst, len);
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                return -1;
+            }
+            if (r > 0) {
+                if (st->total_out + (uint64_t)r > OSPKG_MAX_STREAM_BYTES) {
+                    return -1;
+                }
+                st->total_out += (uint64_t)r;
+            }
+            return r;
+        }
+    }
+
+    for (;;) {
+        if (st->out_pos < st->out_size) {
+            size_t avail = st->out_size - st->out_pos;
+            size_t take = (avail < len) ? avail : len;
+            memcpy(dst, st->out_buf + st->out_pos, take);
+            st->out_pos += take;
+            if (st->total_out + (uint64_t)take > OSPKG_MAX_STREAM_BYTES) {
+                return -1;
+            }
+            st->total_out += (uint64_t)take;
+            return (ssize_t)take;
+        }
+
+        if (st->stream_eof) {
+            return 0;
+        }
+
+        if (st->frame_done) {
+            if (stream_check_no_trailing_input(st) != 0) {
+                return -1;
+            }
+            st->stream_eof = true;
+            return 0;
+        }
+
+        if (stream_fill_input(st) != 0) {
+            return -1;
+        }
+        if (st->in_pos == st->in_size && st->in_eof) {
+            /* Reached EOF before compressed frame terminated -> truncated archive */
+            return -1;
+        }
+
+        st->out_pos = 0;
+        st->out_size = 0;
+
+        if (st->codec == OSPKG_COMP_ZSTD) {
+            ZSTD_inBuffer input = { st->in_buf, st->in_size, st->in_pos };
+            ZSTD_outBuffer output = { st->out_buf, st->out_cap, 0 };
+            size_t ret = ZSTD_decompressStream(st->zctx, &output, &input);
+            if (ZSTD_isError(ret)) {
+                return -1;
+            }
+            st->in_pos = input.pos;
+            st->out_size = output.pos;
+            if (ret == 0) {
+                st->frame_done = true;
+            } else if (output.pos == 0 && st->in_pos == st->in_size && st->in_eof) {
+                return -1;
+            }
+        } else {
+            size_t src_sz = st->in_size - st->in_pos;
+            size_t dst_sz = st->out_cap;
+            size_t ret = LZ4F_decompress(st->lctx, st->out_buf, &dst_sz,
+                                         st->in_buf + st->in_pos, &src_sz, NULL);
+            if (LZ4F_isError(ret)) {
+                return -1;
+            }
+            st->in_pos += src_sz;
+            st->out_size = dst_sz;
+            if (ret == 0) {
+                st->frame_done = true;
+            } else if (src_sz == 0 && dst_sz == 0) {
+                return -1;
+            }
+        }
+    }
+}
+
+static int ospkg_stream_read_exact(ospkg_stream_t *st, void *buf, size_t n)
 {
     uint8_t *p = (uint8_t *)buf;
     size_t got = 0;
     while (got < n) {
-        ssize_t r = read(fd, p + got, n - got);
+        ssize_t r = ospkg_stream_read(st, p + got, n - got);
         if (r < 0) {
-            if (errno == EINTR) continue;
             return -1;
         }
         if (r == 0) {
@@ -198,6 +525,31 @@ static int read_exact(int fd, void *buf, size_t n)
         got += (size_t)r;
     }
     return 1;
+}
+
+static int ospkg_stream_finish(ospkg_stream_t *st)
+{
+    if (st->codec == OSPKG_COMP_GZIP) {
+        if (st->pipe_rfd >= 0) {
+            close(st->pipe_rfd);
+            st->pipe_rfd = -1;
+        }
+        int status = 0;
+        pid_t pid = st->gunzip_pid;
+        st->gunzip_pid = -1;
+        if (pid > 0) {
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    if (!st->frame_done || !st->stream_eof) {
+        return -1;
+    }
+    return stream_check_no_trailing_input(st);
 }
 
 static int parse_tar_octal(const uint8_t *field, size_t len, uint64_t *out)
@@ -335,14 +687,6 @@ static bool path_is_under_boot(const char *abs_path)
            strncmp(abs_path, "/boot/", 6) == 0;
 }
 
-static const char *find_gunzip_bin(void)
-{
-    struct stat st;
-    if (stat("/bin/gunzip", &st) == 0) return "/bin/gunzip";
-    if (stat("/usr/bin/gunzip", &st) == 0) return "/usr/bin/gunzip";
-    return "/bin/gunzip";
-}
-
 static void sha256_bytes_to_hex(const uint8_t d[32], char out[OSPKG_MAX_SHA256])
 {
     static const char h[] = "0123456789abcdef";
@@ -381,41 +725,12 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
         return OSPKG_ERR_IO;
     }
 
-    int arch_fd = open(archive_path, O_RDONLY);
-    if (arch_fd < 0) {
-        return OSPKG_ERR_IO;
+    ospkg_stream_t stream;
+    int open_rc = ospkg_stream_open(&stream, archive_path);
+    if (open_rc != OSPKG_OK) {
+        (void)ospkg_rm_rf(stage_dir);
+        return open_rc;
     }
-
-    int pipefd[2];
-    if (pipe(pipefd) != 0) {
-        close(arch_fd);
-        return OSPKG_ERR_IO;
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(arch_fd);
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return OSPKG_ERR_IO;
-    }
-    if (pid == 0) {
-        /* Child: execve gunzip -c */
-        dup2(arch_fd, STDIN_FILENO);
-        dup2(pipefd[1], STDOUT_FILENO);
-        close(arch_fd);
-        close(pipefd[0]);
-        close(pipefd[1]);
-        const char *gbin = find_gunzip_bin();
-        char *const argv_g[] = { (char *)"gunzip", (char *)"-c", NULL };
-        char *const envp_g[] = { (char *)"PATH=/bin:/usr/bin:/sbin:/usr/sbin", NULL };
-        execve(gbin, argv_g, envp_g);
-        _exit(127);
-    }
-
-    close(arch_fd);
-    close(pipefd[1]);
-    int rfd = pipefd[0];
 
     bool saw_pkginfo = false;
     bool saw_eof = false;
@@ -425,22 +740,21 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
 
     uint8_t hdr[512];
     for (;;) {
-        int rr = read_exact(rfd, hdr, 512);
+        int rr = ospkg_stream_read_exact(&stream, hdr, 512);
         if (rr <= 0) {
             /* Unexpected EOF before two zero blocks */
             goto fail;
         }
         if (is_zero_block(hdr)) {
             uint8_t hdr2[512];
-            if (read_exact(rfd, hdr2, 512) != 1 || !is_zero_block(hdr2)) {
+            if (ospkg_stream_read_exact(&stream, hdr2, 512) != 1 || !is_zero_block(hdr2)) {
                 goto fail;
             }
             /* Reject any non-zero trailing data after EOF blocks */
             uint8_t extra[512];
             for (;;) {
-                ssize_t tr = read(rfd, extra, sizeof(extra));
+                ssize_t tr = ospkg_stream_read(&stream, extra, sizeof(extra));
                 if (tr < 0) {
-                    if (errno == EINTR) continue;
                     goto fail;
                 }
                 if (tr == 0) break;
@@ -503,14 +817,14 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
                 rc = OSPKG_ERR_IO;
                 goto fail;
             }
-            if (read_exact(rfd, pbuf, (size_t)fsize) != 1) {
+            if (ospkg_stream_read_exact(&stream, pbuf, (size_t)fsize) != 1) {
                 free(pbuf);
                 goto fail;
             }
             pbuf[fsize] = '\0';
             if (pad > 0) {
                 uint8_t ptmp[512];
-                if (read_exact(rfd, ptmp, pad) != 1) {
+                if (ospkg_stream_read_exact(&stream, ptmp, pad) != 1) {
                     free(pbuf);
                     goto fail;
                 }
@@ -594,7 +908,7 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
         uint8_t io_buf[8192];
         while (rem > 0) {
             size_t chunk = (rem > sizeof(io_buf)) ? sizeof(io_buf) : (size_t)rem;
-            if (read_exact(rfd, io_buf, chunk) != 1) {
+            if (ospkg_stream_read_exact(&stream, io_buf, chunk) != 1) {
                 mbedtls_sha256_free(&sctx);
                 close(wfd);
                 goto fail;
@@ -616,7 +930,7 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
         }
         if (pad > 0) {
             uint8_t ptmp[512];
-            if (read_exact(rfd, ptmp, pad) != 1) {
+            if (ospkg_stream_read_exact(&stream, ptmp, pad) != 1) {
                 mbedtls_sha256_free(&sctx);
                 close(wfd);
                 goto fail;
@@ -640,15 +954,10 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
         }
     }
 
-    close(rfd);
-    rfd = -1;
-
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    pid = -1;
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    if (ospkg_stream_finish(&stream) != 0) {
         goto fail;
     }
+    ospkg_stream_close(&stream);
 
     if (!saw_eof || !saw_pkginfo) {
         goto fail;
@@ -704,12 +1013,7 @@ int ospkg_verify_and_stage_pkg(const ospkg_ctx_t *ctx,
     return OSPKG_OK;
 
 fail:
-    if (rfd >= 0) close(rfd);
-    if (pid > 0) {
-        kill(pid, SIGKILL);
-        int st = 0;
-        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    }
+    ospkg_stream_close(&stream);
     ospkg_file_list_free(out_files);
     (void)ospkg_rm_rf(stage_dir);
     return rc;
