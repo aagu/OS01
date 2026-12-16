@@ -168,7 +168,9 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
         }
     } else {
-        /* Worker thread (PF_THREAD): remove from tg->members and self-reap. */
+        /* Worker thread (PF_THREAD): roll up CPU ticks, remove from tg->members, and self-reap. */
+        tg->dead_utime_ticks += self->utime_ticks;
+        tg->dead_stime_ticks += self->stime_ticks;
         if (!list_is_empty(&self->tg_node))
             list_del_init(&self->tg_node);
         uint32_t rem = __atomic_sub_fetch(&tg->live_threads, 1, __ATOMIC_ACQ_REL);

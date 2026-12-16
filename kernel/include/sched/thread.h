@@ -21,6 +21,8 @@ typedef struct thread_group {
     bool leader_exited;      /* leader exited via thread_exit while workers alive */
     int64_t exit_code;       /* process exit status to publish to parent */
     task_t *exec_waiter;     /* leader sleeping until live_threads == 1 */
+    uint64_t dead_utime_ticks; /* accumulated utime from exited worker threads */
+    uint64_t dead_stime_ticks; /* accumulated stime from exited worker threads */
 } thread_group_t;
 
 static inline int64_t task_tgid(const task_t *t)

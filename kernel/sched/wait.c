@@ -147,8 +147,8 @@ int64_t do_wait4(int64_t pid, int *user_status, int options,
                 child_pid      = t->pid;
                 child_birth_id = t->birth_id;
                 exit_code      = t->exit_code;
-                child_utime    = t->utime_ticks;
-                child_stime    = t->stime_ticks;
+                child_utime    = t->utime_ticks + (t->tg ? t->tg->dead_utime_ticks : 0);
+                child_stime    = t->stime_ticks + (t->tg ? t->tg->dead_stime_ticks : 0);
                 list_del(&t->list);
                 t->list.next = NULL;
                 t->list.prev = NULL;
