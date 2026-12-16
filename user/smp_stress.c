@@ -1,28 +1,26 @@
 /* smp_stress.c — SMP load balance verification
  *
- * Spawns N CPU-bound processes that compute prime numbers in a tight
- * loop. Each process periodically prints [pid] <progress> so you can
- * watch concurrent execution across cores.
- *
- * Build (inside OS01 userspace):
- *   x86_64-elf-gcc -o smp_stress.elf smp_stress.c -O2
+ * Spawns N CPU-bound workers (threads by default, or processes with -p) that
+ * compute prime numbers in a tight loop. Each worker periodically prints
+ * progress so you can watch concurrent execution across cores.
  *
  * Run:
- *   /smp_stress.elf [num_procs] [duration_sec]
+ *   /smp_stress.elf [-t|-p] [-n workers] [-d sec] [workers] [sec]
  *
  * Watch kernel debug output for balance activity:
  *   -smp 2 -serial stdio -no-reboot
  *
- * Expected behaviour with 2 CPUs and 4 procs:
- *   - All 4 processes make progress concurrently (interleaved output)
+ * Expected behaviour with 2 CPUs and 4 workers (on x86_64):
+ *   - All 4 workers make progress concurrently (interleaved output)
  *   - Kernel log shows "balance: CPU0 ← N tasks from CPU1" etc.
  *   - nr_running stabilises near 2 per CPU
  */
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <sys/syscall.h>
+#include <sys/thread.h>
 #include <sys/wait.h>
 #include <stdint.h>
 
@@ -45,16 +43,17 @@ static uint64_t count_primes(uint64_t limit)
     return cnt;
 }
 
-/* ── Worker process ───────────────────────────────────────── */
-static void worker(int id, int duration_sec)
+/* ── Shared CPU-bound worker loop ─────────────────────────── */
+static void worker_run(int id, int duration_sec)
 {
     pid_t pid = getpid();
+    pid_t tid = gettid();
     uint64_t base = (uint64_t)id * 100000ULL;
     uint64_t step = 5000ULL;
     int      rounds = 0;
 
-    printf("[%d] pid=%d  start  base=%lu\n", id, (int)pid,
-           (unsigned long)base);
+    printf("[%d] pid=%d tid=%d  start  base=%lu\n",
+           id, (int)pid, (int)tid, (unsigned long)base);
 
     for (;;) {
         /* CPU-bound work: count primes in [base, base+step) */
@@ -65,78 +64,141 @@ static void worker(int id, int duration_sec)
 
         /* Progress line every ~0.5 s of work (tuned for QEMU) */
         if (rounds % 20 == 0) {
-            printf("[%d] pid=%d  round=%d  n=%lu  primes=%lu\n",
-                   id, (int)pid, rounds, (unsigned long)(base + step),
-                   (unsigned long)cnt);
+            printf("[%d] pid=%d tid=%d  round=%d  n=%lu  primes=%lu\n",
+                   id, (int)pid, (int)tid, rounds,
+                   (unsigned long)(base + step), (unsigned long)cnt);
         }
 
-        /* Check elapsed wall time crudely via getpid count —
-         * nanosleep is NOT called here so the task stays
+        /* nanosleep is NOT called here so the task stays
          * on the runqueue and is eligible for migration. */
         if (rounds > duration_sec * 40)
             break;
     }
 
-    printf("[%d] pid=%d  DONE  rounds=%d\n", id, (int)pid, rounds);
-    _exit(0);
+    printf("[%d] pid=%d tid=%d  DONE  rounds=%d\n",
+           id, (int)pid, (int)tid, rounds);
+}
+
+struct thread_worker_arg {
+    int id;
+    int duration_sec;
+};
+
+static void *thread_worker(void *arg)
+{
+    const struct thread_worker_arg *a = (const struct thread_worker_arg *)arg;
+    worker_run(a->id, a->duration_sec);
+    return NULL;
+}
+
+static int run_threads(int nworkers, int dur_sec)
+{
+    pthread_t *threads = (pthread_t *)calloc((size_t)nworkers, sizeof(pthread_t));
+    struct thread_worker_arg *args =
+        (struct thread_worker_arg *)calloc((size_t)nworkers, sizeof(*args));
+    if (!threads || !args) {
+        perror("calloc");
+        free(threads);
+        free(args);
+        return 1;
+    }
+
+    int spawned = 0;
+    int err = 0;
+    for (int i = 0; i < nworkers; i++) {
+        args[i].id = i;
+        args[i].duration_sec = dur_sec;
+        int rc = pthread_create(&threads[i], NULL, thread_worker, &args[i]);
+        if (rc != 0) {
+            fprintf(stderr, "pthread_create(%d) failed: %d\n", i, rc);
+            err = 1;
+            break;
+        }
+        spawned++;
+    }
+
+    for (int i = 0; i < spawned; i++)
+        (void)pthread_join(threads[i], NULL);
+
+    free(args);
+    free(threads);
+    return err;
+}
+
+static int run_processes(int nworkers, int dur_sec)
+{
+    pid_t *children = (pid_t *)calloc((size_t)nworkers, sizeof(pid_t));
+    if (!children) {
+        perror("calloc");
+        return 1;
+    }
+
+    int spawned = 0;
+    int err = 0;
+    for (int i = 0; i < nworkers; i++) {
+        pid_t p = fork();
+        if (p < 0) {
+            perror("fork");
+            err = 1;
+            break;
+        }
+        if (p == 0) {
+            /* Child: don't free(children) — COW pages belong to both. */
+            worker_run(i, dur_sec);
+            _exit(0);
+        }
+        children[i] = p;
+        spawned++;
+    }
+
+    for (int i = 0; i < spawned; i++) {
+        int status;
+        waitpid(children[i], &status, 0);
+    }
+    free(children);
+    return err;
 }
 
 /* ── Entry ────────────────────────────────────────────────── */
 int main(int argc, char **argv)
 {
-    int nproc   = 4;
-    int dur_sec = 10;
+    int nworkers = 4;
+    int dur_sec  = 10;
+    int use_threads = 1;
+    int pos_idx = 0;
 
-    /* Minimal argument parser: -n <procs>  -d <seconds>  -h  positional */
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] == '-') {
-            if (argv[i][1] == 'n' && argv[i][2] == '\0' && i + 1 < argc)
-                nproc   = atoi(argv[++i]);
+            if (argv[i][1] == 't' && argv[i][2] == '\0')
+                use_threads = 1;
+            else if (argv[i][1] == 'p' && argv[i][2] == '\0')
+                use_threads = 0;
+            else if (argv[i][1] == 'n' && argv[i][2] == '\0' && i + 1 < argc)
+                nworkers = atoi(argv[++i]);
             else if (argv[i][1] == 'd' && argv[i][2] == '\0' && i + 1 < argc)
                 dur_sec = atoi(argv[++i]);
             else if (argv[i][1] == 'h' && argv[i][2] == '\0') {
-                printf("usage: smp_stress [-n procs] [-d sec] [procs] [sec]\n");
+                printf("usage: smp_stress [-t|-p] [-n workers] [-d sec] [workers] [sec]\n");
                 return 0;
             }
-            /* ignore unknown flags */
         } else {
-            /* positional fallback */
-            if (i == 1) nproc   = atoi(argv[i]);
-            if (i == 2) dur_sec = atoi(argv[i]);
+            if (pos_idx == 0) nworkers = atoi(argv[i]);
+            else if (pos_idx == 1) dur_sec = atoi(argv[i]);
+            pos_idx++;
         }
     }
 
-    if (nproc < 1)  nproc = 1;
-    if (dur_sec < 1) dur_sec = 1;
+    if (nworkers < 1) nworkers = 1;
+    if (dur_sec < 1)  dur_sec = 1;
 
-    printf("smp_stress: %d procs, %d sec each (-h for help)\n", nproc, dur_sec);
+    const char *mode = use_threads ? "threads" : "procs";
+    printf("smp_stress: %d %s, %d sec each (-h for help)\n", nworkers, mode, dur_sec);
 
-    pid_t *children = (pid_t *)calloc((size_t)nproc, sizeof(pid_t));
-    if (!children) { perror("calloc"); return 1; }
+    int rc = use_threads ? run_threads(nworkers, dur_sec)
+                         : run_processes(nworkers, dur_sec);
+    if (rc != 0)
+        return rc;
 
-    for (int i = 0; i < nproc; i++) {
-        pid_t p = fork();
-        if (p < 0) {
-            perror("fork");
-            return 1;
-        }
-        if (p == 0) {
-            /* Child: don't free(children) — it was allocated before
-             * fork and the COW pages belong to both processes.
-             * Just work, then _exit. */
-            worker(i, dur_sec);
-            /* unreachable */
-        }
-        children[i] = p;
-    }
-
-    /* Parent: wait for all children */
-    for (int i = 0; i < nproc; i++) {
-        int status;
-        waitpid(children[i], &status, 0);
-    }
-    free(children);
-
-    printf("\nsmp_stress: all %d procs finished\n", nproc);
+    printf("\nsmp_stress: all %d %s finished\n", nworkers, mode);
     return 0;
 }
