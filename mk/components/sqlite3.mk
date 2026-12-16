@@ -15,6 +15,21 @@ SQLITE3_CLI_CFG_DIR   := $(OS01_ROOT)/config/sqlite3
 SQLITE3_CLI_BUILD_DIR := $(BUILD_DIR)/thirdparty/sqlite3-cli
 SQLITE3_BIN           := $(USER_ARTIFACT_DIR)/sqlite3.elf
 
+# Fetch + SHA-256-verify the amalgamation before any consumer needs its
+# sources. thirdpart/sqlite3/ is gitignored and absent in a fresh checkout;
+# make resolves file prerequisites before running recipes, so without this
+# rule the CLI's shell.c dependency fails with "No rule to make target"
+# before the sysroot stage can fetch it. The sysroot staging rule and the
+# CLI shell.c share this stamp so parallel builds never double-fetch.
+SQLITE3_FETCH_STAMP ?= $(STAMPS_DIR)/sqlite3-fetch.stamp
+
+$(SQLITE3_FETCH_STAMP): $(OS01_ROOT)/thirdpart/sqlite3.manifest $(OS01_ROOT)/scripts/fetch_sqlite3.py FORCE
+	@mkdir -p $(dir $@)
+	@python3 $(OS01_ROOT)/scripts/fetch_sqlite3.py
+	@touch $@
+
+$(SQLITE3_CLI_SRC_ROOT)/shell.c: $(SQLITE3_FETCH_STAMP)
+
 SQLITE3_ARCH_CFLAGS := $(if $(SQLITE3_A64),-fPIE,-fPIE -mcmodel=small -mno-red-zone)
 
 SQLITE3_CLI_CFLAGS := \

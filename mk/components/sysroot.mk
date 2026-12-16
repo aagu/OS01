@@ -396,6 +396,9 @@ include $(OS01_ROOT)/config/sqlite3/sqlite3-flags.mk
 SQLITE3_SRC_DIR   := $(OS01_ROOT)/$(SQLITE3_SOURCE)
 SQLITE3_BUILD_DIR := $(BUILD_DIR)/thirdparty/sqlite3-build
 SQLITE3_STAGING   := $(STAGING_DIR)/sqlite3
+# Shared fetch stamp (rule in sqlite3.mk): the sysroot stage and the CLI
+# build both need the amalgamation present before make resolves sources.
+SQLITE3_FETCH_STAMP ?= $(STAMPS_DIR)/sqlite3-fetch.stamp
 SQLITE3_LIB_CFLAGS := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
                       -std=gnu11 -O2 -w -ffreestanding -fno-builtin -fno-stack-protector \
                       -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -404,9 +407,8 @@ SQLITE3_LIB_CFLAGS := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc
                       $(SQLITE3_FEATURE_DEFS) \
                       -I$(SQLITE3_SRC_DIR)
 
-$(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+$(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(SQLITE3_FETCH_STAMP) FORCE
 	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
-	@python3 $(OS01_ROOT)/scripts/fetch_sqlite3.py
 	@digest=$$( { cd $(OS01_ROOT) && \
 	  sha256sum "$(SQLITE3_SOURCE)/sqlite3.c"; \
 	  for h in $(SQLITE3_PUBLIC_HEADERS); do \
