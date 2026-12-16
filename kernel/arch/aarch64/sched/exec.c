@@ -30,6 +30,7 @@
 #include <fs/vfs.h>
 #include <log/log.h>
 #include <memory/memory.h>
+#include <memory/pmm.h>
 #include <memory/slab.h>
 #include <sched/boot.h>
 #include <sched/internal.h>
@@ -52,6 +53,27 @@
  * negative errno otherwise.  The node reference stays with the
  * caller.  Shared by spawn_user_task and the product arch_syscall_exec
  * path (cpu/user_task.c). */
+#define AARCH64_EXEC_KMALLOC_MAX_BYTES UINT64_C(0x100000)
+
+struct aarch64_exec_page_hdr {
+    struct Page *page;
+    int32_t pages;
+    uint32_t _pad;
+};
+
+void aarch64_exec_free_elf(void *buf, size_t size)
+{
+    if (!buf)
+        return;
+    if (size <= AARCH64_EXEC_KMALLOC_MAX_BYTES) {
+        kfree(buf);
+        return;
+    }
+    struct aarch64_exec_page_hdr *hdr =
+        (struct aarch64_exec_page_hdr *)((char *)buf - sizeof(*hdr));
+    free_pages(hdr->page, hdr->pages);
+}
+
 int aarch64_exec_read_elf(vfs_node_t *node, void **out, size_t *out_size)
 {
     if (!node || node->type != VFS_FILE)
@@ -60,7 +82,22 @@ int aarch64_exec_read_elf(vfs_node_t *node, void **out, size_t *out_size)
         return -ENOEXEC;
 
     size_t size = (size_t)node->size;
-    void *buf = kmalloc(size);
+    void *buf = NULL;
+    if (size <= AARCH64_EXEC_KMALLOC_MAX_BYTES) {
+        buf = kmalloc(size);
+    } else {
+        size_t total = size + sizeof(struct aarch64_exec_page_hdr);
+        int32_t pages = (int32_t)((total + PAGE_2M_SIZE - 1) / PAGE_2M_SIZE);
+        struct Page *p = alloc_pages(ZONE_NORMAL, (uint64_t)pages, 0);
+        if (p) {
+            struct aarch64_exec_page_hdr *hdr =
+                (struct aarch64_exec_page_hdr *)Phy_To_Virt(p->phy_address);
+            hdr->page = p;
+            hdr->pages = pages;
+            hdr->_pad = 0;
+            buf = (void *)(hdr + 1);
+        }
+    }
     if (!buf)
         return -ENOMEM;
 
@@ -68,7 +105,7 @@ int aarch64_exec_read_elf(vfs_node_t *node, void **out, size_t *out_size)
     while (off < size) {
         int n = vfs_read(node, off, size - off, (char *)buf + off);
         if (n <= 0) {
-            kfree(buf);
+            aarch64_exec_free_elf(buf, size);
             return (n < 0) ? (int)n : -EIO;
         }
         off += (uint64_t)n;
@@ -120,7 +157,7 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     struct aarch64_user_image *image = NULL;
     rc = aarch64_user_image_load(bytes, size,
                                  AARCH64_PRODUCT_STACK_PAGES, &image);
-    kfree(bytes);
+    aarch64_exec_free_elf(bytes, size);
     bytes = NULL;
     if (rc) {
         cpumask_free(&picked_mask);
@@ -338,14 +375,14 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     rc = aarch64_user_image_check_stack_args(argv, envp, stack_pages);
     if (rc < 0) {
         if (owned_bytes)
-            kfree(owned_bytes);
+            aarch64_exec_free_elf(owned_bytes, size);
         return rc;
     }
 
     struct arch_exec_image *pkg = kmalloc(sizeof(*pkg));
     if (!pkg) {
         if (owned_bytes)
-            kfree(owned_bytes);
+            aarch64_exec_free_elf(owned_bytes, size);
         return -ENOMEM;
     }
     pkg->image = NULL;
@@ -369,7 +406,7 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     arch_local_irq_restore(irq_state);
 
     if (owned_bytes)
-        kfree(owned_bytes);
+        aarch64_exec_free_elf(owned_bytes, size);
     owned_bytes = NULL;
 
     if (rc < 0) {

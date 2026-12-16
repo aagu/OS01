@@ -80,6 +80,13 @@ struct aarch64_user_image {
 #define AARCH64_ELF_INTERP_RETRIES 16u
 
 __attribute__((weak))
+void aarch64_exec_free_elf(void *buf, size_t size)
+{
+    (void)size;
+    kfree(buf);
+}
+
+__attribute__((weak))
 int aarch64_user_image_read_interp(const char *path, void **out_bytes,
                                    size_t *out_size)
 {
@@ -249,7 +256,7 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
 
     struct aarch64_elf_view *iview = kmalloc(sizeof(*iview));
     if (!iview) {
-        kfree(ibytes);
+        aarch64_exec_free_elf(ibytes, isize);
         return -ENOMEM;
     }
     rc = aarch64_elf_view_parse_ex(ibytes, isize, true, false,
@@ -259,7 +266,7 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
             rc = -ENOEXEC;
         aarch64_elf_view_release(iview);
         kfree(iview);
-        kfree(ibytes);
+        aarch64_exec_free_elf(ibytes, isize);
         return rc;
     }
 
@@ -287,7 +294,7 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
 
     aarch64_elf_view_release(iview);
     kfree(iview);
-    kfree(ibytes);
+    aarch64_exec_free_elf(ibytes, isize);
     return rc;
 }
 

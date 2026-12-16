@@ -32,5 +32,6 @@ struct vfs_node;
  * of *out_size bytes; the node reference stays with the caller. */
 int aarch64_exec_read_elf(struct vfs_node *node, void **out,
                           size_t *out_size);
+void aarch64_exec_free_elf(void *buf, size_t size);
 
 #endif /* OS01_AARCH64_EXEC_H */
