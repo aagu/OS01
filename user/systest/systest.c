@@ -550,6 +550,17 @@ static const test_case_t tests[] = {
     {"exec_dyn_link_baddyn",      "dyn link bad dyn 98",       test_exec_dyn_link_baddyn,      1, 0},
 #endif
 #endif
+    // ── Single-process multithreading ──
+    {"thread_basic_join",         "thread basic join",         test_thread_basic_join,         1, 0},
+    {"thread_mutex_contention",   "thread mutex contention",   test_thread_mutex_contention,   1, 0},
+    {"thread_futex_same_page",    "thread futex same page",    test_thread_futex_same_page,    1, 0},
+    {"thread_cond_and_timeout",   "thread cond and timeout",   test_thread_cond_and_timeout,   1, 0},
+    {"thread_once_and_tsd",       "thread once and tsd",       test_thread_once_and_tsd,       1, 0},
+    {"thread_errno_isolation",    "thread errno isolation",    test_thread_errno_isolation,    1, 0},
+    {"thread_malloc_stdio_stress","thread malloc stdio stress",test_thread_malloc_stdio_stress,1, 0},
+    {"thread_detach_churn",       "thread detach churn",       test_thread_detach_churn,       1, 0},
+    {"thread_main_exit_group_exit","thread main/group exit",   test_thread_main_exit_group_exit,1, 0},
+    {"thread_vm_smp_stress",      "thread vm smp stress",      test_thread_vm_smp_stress,      1, 0},
 };
 
 // ── CLI: --list ────────────────────────────────────────────

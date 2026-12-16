@@ -970,6 +970,7 @@ void test_exec_hostile_argv(void) {
     char *argv_nonul[] = { (char *)"/bin/spin", (char *)big, NULL };
     int64_t r2 = exec("/bin/spin", (char *const *)argv_nonul, NULL);
     CHECK3(r2 < 0, "exec_hostile_argv", "no-NUL string -> <0 (kernel survives)");
+    (void)syscall(SYS_brk, (uint64_t)brk, 0, 0);
 
     // Case 3: MAX_ARGV+1 elements.  Allocate MAX_ARGV+2 slots and put
     // valid NUL-terminated strings in MAX_ARGV+1 of them.  Kernel must

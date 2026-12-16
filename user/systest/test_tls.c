@@ -224,12 +224,12 @@ void test_arch_prctl_fs(void)
     }
     PASS("arch_prctl fs mapping", "mmap succeeded");
 
-    /* Save the initial value: the systest image carries no PT_TLS, so the
-     * kernel installed base 0. */
+    /* Save the initial value: libc csu installs the main-thread TCB on %fs
+     * when the kernel starts with base 0, so the initial base is non-zero. */
     int64_t rc;
     uint64_t saved = get_fs_or(TLS_NR_NATIVE, &rc);
-    CHECK3(rc == 0 && saved == 0, "arch_prctl GET initial",
-           "x86 FS base starts at 0");
+    CHECK3(rc == 0 && saved != 0, "arch_prctl GET initial",
+           "x86 FS base initialized by libc TCB");
     /* Without the entry there is no safe %fs base to read from; report the
      * one failure and leave the rest of the suite alone. */
     if (rc != 0) {

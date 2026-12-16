@@ -237,5 +237,15 @@ void test_user_stack_bounds_cow(void);
 void test_user_stack_exec_payload(void);
 void test_user_stack_signal_cow(void);
 void stack_payload_probe(int argc, char **argv, char **envp);
+void test_thread_basic_join(void);
+void test_thread_mutex_contention(void);
+void test_thread_futex_same_page(void);
+void test_thread_cond_and_timeout(void);
+void test_thread_once_and_tsd(void);
+void test_thread_errno_isolation(void);
+void test_thread_malloc_stdio_stress(void);
+void test_thread_detach_churn(void);
+void test_thread_main_exit_group_exit(void);
+void test_thread_vm_smp_stress(void);
 
 #endif /* OS01_USER_SYSTEST_H */

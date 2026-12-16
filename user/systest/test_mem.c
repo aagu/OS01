@@ -116,6 +116,7 @@ void test_brk_read_fresh_page(void)
     if (fd < 0) {
         FAIL("brk_read_fresh_page", "re-open file failed errno=%d", errno);
         unlink(path);
+        (void)syscall(SYS_brk, (uint64_t)cur, 0, 0);
         return;
     }
     int64_t rn = read(fd, buf, n_want);
@@ -132,6 +133,7 @@ void test_brk_read_fresh_page(void)
         FAIL("brk_read_fresh_page", "read failed rc=%ld errno=%d",
              (long)rn, rerr);
     }
+    (void)syscall(SYS_brk, (uint64_t)cur, 0, 0);
 }
 
 
