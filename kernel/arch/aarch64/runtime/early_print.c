@@ -32,5 +32,8 @@ void arch_early_putc(char c)
 
 void arch_early_puts(const char *s)
 {
-    kputs(s);
+    if (!s)
+        return;
+    while (*s)
+        pl011_putc(*s++);
 }
