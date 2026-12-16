@@ -85,6 +85,12 @@ int do_futex_wait(int *uaddr, int val)
     return -ENOSYS;
 }
 
+int do_futex_wait_timeout(int *uaddr, int val, uint64_t timeout_ns)
+{
+    (void)uaddr; (void)val; (void)timeout_ns;
+    return -ENOSYS;
+}
+
 int do_futex_wake(int *uaddr, int val)
 {
     (void)uaddr; (void)val;

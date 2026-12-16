@@ -164,6 +164,10 @@ $(TEST_BLD)/libc_resource_production.o: $(TESTS_DIR)/libc/resource/resource.c
 $(TEST_BLD)/test_wait_basic.elf: $(TEST_BLD)/test_wait_basic.o
 	$(HOST_CC) -o $@ $<
 
+# Standalone exact-address futex test
+$(TEST_BLD)/test_futex_exact.elf: $(TEST_BLD)/test_futex_exact.o
+	$(HOST_CC) -o $@ $<
+
 # Sync primitive test — compiles the real rwlock/seqlock implementations.
 $(TEST_BLD)/test_sync_primitives.o: $(TEST_CASES)/test_sync_primitives.c
 	@mkdir -p $(TEST_BLD)

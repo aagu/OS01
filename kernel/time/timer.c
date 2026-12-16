@@ -215,7 +215,7 @@ void del_timer(timer_t * timer)
     spin_unlock_irqrestore(&timer_lock, flags);
 }
 
-void destroy_timer(timer_t *timer)
+void del_timer_sync(timer_t *timer)
 {
     if (!timer) return;
 
@@ -234,6 +234,13 @@ void destroy_timer(timer_t *timer)
          * architecture (see kernel/include/arch/cpu.h). */
         arch_cpu_pause();
     }
+}
+
+void destroy_timer(timer_t *timer)
+{
+    if (!timer) return;
+
+    del_timer_sync(timer);
     free(timer);
 }
 

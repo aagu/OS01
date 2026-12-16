@@ -40,6 +40,8 @@ int64_t sys_mm_dispatch(syscall_ctx_t *ctx)
             return do_futex_wait(uaddr, val);
         case FUTEX_WAKE:
             return do_futex_wake(uaddr, val);
+        case FUTEX_WAIT_TIMEOUT:
+            return do_futex_wait_timeout(uaddr, val, ctx->args[3]);
         default:
             return -EINVAL;
         }
@@ -119,6 +121,9 @@ int64_t sys_mm_dispatch(syscall_ctx_t *ctx)
             break;
         case FUTEX_WAKE:
             syscall_result = do_futex_wake(uaddr, val);
+            break;
+        case FUTEX_WAIT_TIMEOUT:
+            syscall_result = do_futex_wait_timeout(uaddr, val, ctx->args[3]);
             break;
         default:
             syscall_result = -EINVAL;
