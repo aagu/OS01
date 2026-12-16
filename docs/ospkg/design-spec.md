@@ -2,7 +2,7 @@
 
 - **文档状态**: Approved (已通过新一轮深度工程评审)
 - **适用系统**: Craton (OS01) — `x86_64-clang` 与 `aarch64-clang` (`qemu-virt`, `rpi5`, `dragon-q8b`)
-- **前置依赖**: lwIP IPv4 有线网络、BusyBox (`wget`/`gunzip`)、`thirdpart/mbedtls` (SHA-256)、VFS `rename()`/`fsync()`/`sync()`/`lstat()`、`FAT32` 同目录原子覆盖 `rename()` 与 LFN 写入、`/proc/platform` 与 `/proc/boot_id`
+- **前置依赖**: lwIP IPv4 有线网络、BusyBox (`wget`；`gunzip` 仅作为旧版 `.tar.gz` 兼容回退)、`thirdpart/zstd` (`libzstd.a`)、`thirdpart/lz4` (`liblz4.a`)、`thirdpart/mbedtls` (SHA-256)、VFS `rename()`/`fsync()`/`sync()`/`lstat()`、`FAT32` 同目录原子覆盖 `rename()` 与 LFN 写入、`/proc/platform` 与 `/proc/boot_id`
 
 ---
 
@@ -45,18 +45,18 @@ pkg-repo/
 │   ├── INDEX.txt
 │   ├── INDEX.txt.sig                  # (Phase 2 可选) Ed25519/ECDSA 签名
 │   └── packages/
-│       ├── monitor-0.2.0-x86_64.tar.gz
-│       ├── libc-0.1.4-x86_64.tar.gz
-│       └── kernel-x86_64-0.9.1-x86_64.tar.gz
+│       ├── monitor-0.2.0-x86_64.tar.zst
+│       ├── libc-0.1.4-x86_64.tar.zst
+│       └── kernel-x86_64-0.9.1-x86_64.tar.zst
 └── aarch64/
     ├── INDEX.txt
     └── packages/
-        ├── monitor-0.2.0-aarch64.tar.gz
-        ├── libc-0.1.4-aarch64.tar.gz
-        ├── boot-rpi5-0.9.1-aarch64.tar.gz
-        ├── kernel-rpi5-0.9.1-aarch64.tar.gz
-        ├── boot-qemu-virt-0.9.1-aarch64.tar.gz
-        └── kernel-qemu-virt-0.9.1-aarch64.tar.gz
+        ├── monitor-0.2.0-aarch64.tar.zst
+        ├── libc-0.1.4-aarch64.tar.zst
+        ├── boot-rpi5-0.9.1-aarch64.tar.zst
+        ├── kernel-rpi5-0.9.1-aarch64.tar.zst
+        ├── boot-qemu-virt-0.9.1-aarch64.tar.zst
+        └── kernel-qemu-virt-0.9.1-aarch64.tar.zst
 ```
 
 ### 2.2 `INDEX.txt` 语法规范与解析限制
@@ -68,9 +68,9 @@ pkg-repo/
 
 ```text
 # name	version	arch	platform	type	size	sha256	filename	deps
-monitor	0.2.0	aarch64	any	user	48230	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	packages/monitor-0.2.0-aarch64.tar.gz	libc>=0.1.0
-libc	0.1.4	aarch64	any	lib	196608	8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4	packages/libc-0.1.4-aarch64.tar.gz	-
-kernel-rpi5	0.9.1	aarch64	rpi5	kernel	1572864	2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae	packages/kernel-rpi5-0.9.1-aarch64.tar.gz	-
+monitor	0.2.0	aarch64	any	user	48230	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	packages/monitor-0.2.0-aarch64.tar.zst	libc>=0.1.0
+libc	0.1.4	aarch64	any	lib	196608	8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4	packages/libc-0.1.4-aarch64.tar.zst	-
+kernel-rpi5	0.9.1	aarch64	rpi5	kernel	1572864	2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae	packages/kernel-rpi5-0.9.1-aarch64.tar.zst	-
 ```
 
 #### 字段定义与校验规则
@@ -83,18 +83,18 @@ kernel-rpi5	0.9.1	aarch64	rpi5	kernel	1572864	2c26b46b68ffc68ff99b453c1d30413413
 | 4 | `platform` | `any` \| `x86_64-uefi` \| `qemu-virt` \| `rpi5` \| `dragon-q8b` | 供 `ospkg list` 过滤与下载前预拦截；`platform != any` 且与本机 `/proc/platform` 不匹配的包在安装/升级时直接拒绝（无需下载） |
 | 5 | `type` | `user` \| `lib` \| `config` \| `kernel` \| `boot` | 决定路径前缀白名单、替换策略、更新顺序与是否需重启 |
 | 6 | `size` | 十进制 `uint64_t` (`> 0`) | 压缩归档精确字节数，用于下载前空间预检与流式下载硬上限 |
-| 7 | `sha256` | 64 位小写十六进制字符串 | `.tar.gz` 归档 SHA-256 摘要 |
+| 7 | `sha256` | 64 位小写十六进制字符串 | 压缩归档（`.tar.zst` / `.tar.lz4` / `.tar.gz`）SHA-256 摘要 |
 | 8 | `filename` | 相对 `<arch>/` 目录的路径 | 仅允许 `[a-zA-Z0-9._/-]`，禁止以 `/` 开头、禁止 `..`、`.` 路径段或 `//` |
 | 9 | `deps` | 逗号分隔的 `name` 或 `name>=version`，无依赖写 `-` | 最多 16 项，禁止空格与重复依赖名；Phase 1 仅支持 `>=` 与无版本要求；检测到环依赖直接拒绝 |
 
 ---
 
-## 3. 包结构规范 (`.tar.gz`)
+## 3. 包结构规范 (`.tar.zst` / `.tar.lz4` / `.tar.gz`)
 
-每个组件包是一个标准的 gzip 压缩 POSIX `ustar` 归档文件：
+每个组件包是一个经过压缩的 POSIX `ustar` 归档文件：默认使用 **zstd** (`.tar.zst`，高压缩比 + 快速流式解压)，同时支持 **lz4** 帧格式 (`.tar.lz4`，极速解压)，并向后兼容旧版 **gzip** (`.tar.gz`)：
 
 ```text
-<name>-<version>-<arch>.tar.gz
+<name>-<version>-<arch>.tar.{zst|lz4|gz}
 ├── PKGINFO
 └── rootfs/
     ├── usr/bin/monitor
@@ -126,7 +126,7 @@ description=OS01 system resource monitor
 
 ### 3.2 `ustar` 原生校验、解压炸弹防护与路径归属
 
-`ospkg` 在 `[VERIFY]`/`[STAGE]` 阶段通过 `fork()` + `execve()` 启动 BusyBox `gunzip -c` 管道解压，**在 C 代码中直接流式解析 512 字节 POSIX `ustar` 头**（绝不调用外部 `tar -xf`）：
+`ospkg` 在 `[VERIFY]`/`[STAGE]` 阶段通过读取归档头部魔数自动识别压缩格式：**zstd**（`28 B5 2F FD`，调用静态链接的 `libzstd` `ZSTD_DCtx` 进程内流式解压）、**lz4** 帧格式（`04 22 4D 18`，调用静态链接的 `liblz4` `LZ4F_dctx` 进程内流式解压），以及向后兼容的 **gzip**（`1F 8B`，通过 `fork()` + `execve()` 启动 BusyBox `gunzip -c` 管道回退解压），拒绝未压缩原始 `.tar` 与未知魔数，并**在 C 代码中直接流式解析 512 字节 POSIX `ustar` 头**（绝不调用外部 `tar -xf`）：
 
 1. **头部完整性校验**：
    - 验证 `magic` 字段（`"ustar\0"` + `"00"` 或 `"ustar "`）；
@@ -142,7 +142,7 @@ description=OS01 system resource monitor
    - 仅允许 `'0'`/`'\0'` (`REGTYPE`) 与 `'5'` (`DIRTYPE`)；**严格拒绝** `'1'`（硬链接）、`'2'`（符号链接）、字符/块设备、FIFO 以及 PAX/GNU 扩展头（`'x'`, `'g'`, `'L'`, `'K'`）。
    - 剥离 `setuid`/`setgid`/`sticky` 位；目录权限归一化为 `(mode & 0755) | 0700`（保证 owner 可读写遍历），普通文件归一化为 `(mode & 0755) | 0600`。
 4. **解压炸弹硬上限**：
-   - 流式解压过程中实时累计：单包解压总字节数 `<= 64 MiB`，单文件 `<= 32 MiB`，归档总条目数 `<= 1024`。超限立即终止 `gunzip` 子进程并清理暂存区（退出码 `2`）。
+   - 流式解压过程中实时累计：压缩流解压输出总量 `<= 68 MiB`、单包解压载荷总字节数 `<= 64 MiB`、单文件 `<= 32 MiB`、归档总条目数 `<= 1024`；同时强制要求 zstd/lz4 帧完整结束且无尾随垃圾字节（拒绝截断帧、损坏帧及帧后附加数据）。超限或帧校验失败立即中止流式解压（若为 gzip 回退则终止 `gunzip` 子进程）并清理暂存区（退出码 `2`）。
 5. **按 `type` 强制路径前缀与跨包/类型冲突检测**：
    - **路径归属**：`kernel` 与 `boot` 包内所有载荷必须严格位于 `rootfs/boot/...`；`user`、`lib`、`config` 包严禁包含 `rootfs/boot/...`（违反直接退出码 `2`）。
    - **跨包文件冲突**：遍历 `<ROOT>/var/lib/pkg/files/*.list`（排除当前包自身），若新包任一目标文件路径已归属于其他已安装包，fail-closed 拒绝（退出码 `2`）。
@@ -160,7 +160,7 @@ description=OS01 system resource monitor
 ├── lock                          # 运行时互斥锁 (flock + 原子 link 降级锁)
 ├── cache/
 │   ├── INDEX.txt                 # 当前已同步索引 (ABORT_CLEANUP 绝不删除)
-│   └── <name>-<ver>.tar.gz.part  # 下载中临时文件
+│   └── <name>-<ver>.tar.{zst|lz4|gz}.part  # 下载中临时文件
 ├── stage/<name>/                 # 当前事务解包暂存区
 ├── backup/<name>.prev/           # 已提交的回滚快照目录 (BACKUP 阶段先写 .prev.tmp)
 │   ├── PKGINFO.prev              # 上一版本 installed.db 行 (新装为 NONE)
@@ -239,7 +239,7 @@ pkg_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - **`op=remove` 与 `op=rollback` 事务流程**：
   - `remove`：`BACKUP`（将待删文件与元数据备份到 `.prev.tmp` 并切换为 `.prev`）-> `COMMIT`（按 `files/<name>.list` 删除普通文件、原子更新 `installed.db` 与删除 `files/<name>.list`）-> `CLEANUP`。若在 `COMMIT` 崩溃，恢复时走 `ROLLBACK_APPLY` 完整还原被删文件与数据库。
   - `rollback`：直接写入 `state=ROLLBACK_APPLY` -> 幂等还原目标文件、`files/<name>.list` 与 `installed.db` -> `CLEANUP`。
-- **`ABORT_CLEANUP` 边界**：若存在 `backup/<name>.prev.old/` 且 `backup/<name>.prev/` 不存在（`BACKUP` 切换中途断电），先将 `.prev.old` 恢复为 `.prev` 以保留上一次有效回滚点；随后仅删除本次失败的 `.tar.gz.part`、待校验 `.tar.gz`、`stage/<name>/`、`backup/<name>.prev.tmp/`、残留 `/boot/*.bak.tmp` 与 `txn.log`，**绝不删除 `cache/INDEX.txt`**。
+- **`ABORT_CLEANUP` 边界**：若存在 `backup/<name>.prev.old/` 且 `backup/<name>.prev/` 不存在（`BACKUP` 切换中途断电），先将 `.prev.old` 恢复为 `.prev` 以保留上一次有效回滚点；随后仅删除本次失败的 `.tar.{zst|lz4|gz}.part`、待校验 `.tar.{zst|lz4|gz}`、`stage/<name>/`、`backup/<name>.prev.tmp/`、残留 `/boot/*.bak.tmp` 与 `txn.log`，**绝不删除 `cache/INDEX.txt`**。
 - **崩溃恢复 (`txn.log` 存在)**：
   - `DOWNLOAD`、`VERIFY`、`STAGE`、`BACKUP`：线上文件未被修改，执行 `ABORT_CLEANUP` 后回到 `IDLE`。
   - `COMMIT`、`ROLLBACK_APPLY`：推进/保持 `state=ROLLBACK_APPLY`，清理残留 `*.ospkg.tmp` 与 `/boot/*.new`（绝不误删 `type=config` 的 `*.ospkg.new` 合并提示文件），幂等执行恢复：
@@ -308,7 +308,7 @@ pkg_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ### 8.1 `Makefile` 集成 (`make pkg-repo`)
 
-在顶层 `Makefile` 中新增 `pkg-repo` 目标，调用 `scripts/mk_pkg_repo.py` 自动打包：
+在顶层 `Makefile` 中新增 `pkg-repo` 目标（并配套构建宿主机自包含压缩工具 `ospkg-compress`，链接 `thirdpart/zstd` 与 `thirdpart/lz4`），通过 `PKG_COMPRESSION ?= zstd`（可选 `zstd` / `lz4` / `gzip`）调用 `scripts/mk_pkg_repo.py` 自动打包：
 - `x86_64-clang`：打包 userland、`libc`（含 `/lib/ld.so` + `/lib/libc.so`）、`kernel-x86_64` 与 `boot-x86_64`（后两者 `platform=x86_64-uefi`）。
 - `aarch64-clang`：userland 与 `libc` 标为 `platform=any`；遍历 `AARCH64_PLATFORM`（`qemu-virt`, `rpi5`, `dragon-q8b`）生成带对应 `platform=` 标记的 `kernel-<plat>` 与 `boot-<plat>` 包并汇总至 `build/pkg-repo/aarch64/INDEX.txt`。
 

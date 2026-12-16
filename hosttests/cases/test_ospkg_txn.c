@@ -9,6 +9,8 @@
  */
 
 #include "ospkg.h"
+#include "zstd.h"
+#include "lz4frame.h"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -97,10 +99,13 @@ static void build_pkg(const char *repo_arch_dir,
     snprintf(pkg_dir, sizeof(pkg_dir), "%s/packages", repo_arch_dir);
     assert(ospkg_mkdir_p(pkg_dir, 0755) == 0);
 
-    snprintf(out_rel, OSPKG_MAX_PATH, "packages/%s-%s-%s.tar.gz", name, ver, arch);
-    char tar_p[OSPKG_MAX_PATH], gz_p[OSPKG_MAX_PATH];
+    /* Exercise both .tar.zst (default) and .tar.lz4 (config packages) in txn tests */
+    bool use_lz4 = (strcmp(type, "config") == 0);
+    const char *ext = use_lz4 ? ".tar.lz4" : ".tar.zst";
+    snprintf(out_rel, OSPKG_MAX_PATH, "packages/%s-%s-%s%s", name, ver, arch, ext);
+    char tar_p[OSPKG_MAX_PATH], pkg_p[OSPKG_MAX_PATH];
     snprintf(tar_p, sizeof(tar_p), "%s/%s-%s-%s.tar", pkg_dir, name, ver, arch);
-    snprintf(gz_p, sizeof(gz_p), "%s/%s", repo_arch_dir, out_rel);
+    snprintf(pkg_p, sizeof(pkg_p), "%s/%s", repo_arch_dir, out_rel);
 
     char pi[1024];
     snprintf(pi, sizeof(pi),
@@ -118,15 +123,55 @@ static void build_pkg(const char *repo_arch_dir,
     assert(fwrite(z, 1, sizeof(z), f) == sizeof(z));
     fclose(f);
 
-    char cmd[1024];
-    snprintf(cmd, sizeof(cmd), "gzip -n -c '%s' > '%s'", tar_p, gz_p);
-    assert(system(cmd) == 0);
+    /* Read tar and compress in-process with zstd or lz4 */
+    FILE *tf = fopen(tar_p, "rb");
+    assert(tf != NULL);
+    assert(fseek(tf, 0, SEEK_END) == 0);
+    long raw_sz = ftell(tf);
+    assert(raw_sz > 0);
+    assert(fseek(tf, 0, SEEK_SET) == 0);
+    uint8_t *raw = (uint8_t *)malloc((size_t)raw_sz);
+    assert(raw != NULL);
+    assert(fread(raw, 1, (size_t)raw_sz, tf) == (size_t)raw_sz);
+    fclose(tf);
     unlink(tar_p);
 
+    uint8_t *comp = NULL;
+    size_t comp_sz = 0;
+    if (use_lz4) {
+        LZ4F_preferences_t prefs;
+        memset(&prefs, 0, sizeof(prefs));
+        prefs.frameInfo.blockSizeID = LZ4F_max64KB;
+        prefs.frameInfo.contentChecksumFlag = LZ4F_contentChecksumEnabled;
+        size_t cap = LZ4F_compressFrameBound((size_t)raw_sz, &prefs);
+        comp = (uint8_t *)malloc(cap);
+        assert(comp != NULL);
+        comp_sz = LZ4F_compressFrame(comp, cap, raw, (size_t)raw_sz, &prefs);
+        assert(!LZ4F_isError(comp_sz));
+    } else {
+        size_t cap = ZSTD_compressBound((size_t)raw_sz);
+        comp = (uint8_t *)malloc(cap);
+        assert(comp != NULL);
+        ZSTD_CCtx *cctx = ZSTD_createCCtx();
+        assert(cctx != NULL);
+        assert(!ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, 3)));
+        assert(!ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1)));
+        comp_sz = ZSTD_compress2(cctx, comp, cap, raw, (size_t)raw_sz);
+        assert(!ZSTD_isError(comp_sz));
+        ZSTD_freeCCtx(cctx);
+    }
+    free(raw);
+
+    int wfd = open(pkg_p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(wfd >= 0);
+    assert(write(wfd, comp, comp_sz) == (ssize_t)comp_sz);
+    close(wfd);
+    free(comp);
+
     struct stat st;
-    assert(stat(gz_p, &st) == 0);
+    assert(stat(pkg_p, &st) == 0);
     *out_size = (uint64_t)st.st_size;
-    assert(ospkg_sha256_file(gz_p, out_sha) == 0);
+    assert(ospkg_sha256_file(pkg_p, out_sha) == 0);
 }
 
 static int run_ospkg(const char *root, const char *arg1, const char *arg2, const char *arg3)

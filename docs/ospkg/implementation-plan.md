@@ -32,9 +32,10 @@
    - 任何新增或修改的 `libc` 公开符号均注册至 `scripts/audit_libc_api.py`，确认 `python3 scripts/audit_libc_api.py --audit` 输出 `[audit] OK`。
 4. **平台与启动唯一标识 (`/proc/platform`, `/proc/boot_id`)**
    - 检查并在 `kernel/fs/proc/` 补齐只读节点 `/proc/platform`（输出 `x86_64-uefi` / `qemu-virt` / `rpi5` / `dragon-q8b`）与 `/proc/boot_id`（内核启动时生成的单次启动唯一非时钟依赖 ID，不受 RTC/NTP 影响）。
-5. **BusyBox 与 `thirdpart/mbedtls` 边界确认**
-   - 确认 `config/busybox.config.in` 已启用 `wget`（支持 `-T 30 -q -O -`）与 `gunzip`（支持 `-c`）；明确 `wget`/`gunzip` 仅允许在 `DOWNLOAD`/`VERIFY`/`STAGE` 阶段通过 `fork()` + `execve()` 调用（绝不使用 `system()`/`sh -c`，且在 `BACKUP`/`COMMIT`/`ROLLBACK_APPLY`/`CLEANUP` 阶段零外部进程调用）。
-   - 确认 `thirdpart/mbedtls/library/sha256.c` 可按目标架构独立以 `-fPIE` 编译并静态链接进 `user/ospkg`。
+5. **BusyBox、`thirdpart/mbedtls` 与 `thirdpart/{zstd,lz4}` 边界确认**
+   - 将 `thirdpart/zstd` (`v1.5.7`) 与 `thirdpart/lz4` (`v1.10.0`) 作为标准浅克隆子模块引入并构建至双架构 sysroot（`libzstd.a`、`liblz4.a` 及公开头文件，其中 `lz4` 使用 `-DXXH_NAMESPACE=LZ4_` 避免与 `zstd` 的 `xxhash` 符号冲突）。
+   - 确认 `config/busybox.config.in` 已启用 `wget`（支持 `-T 30 -q -O -`）与 `gunzip`（支持 `-c`，仅用于旧版 `.tar.gz` 回退）；明确 `wget`/`gunzip` 仅允许在 `DOWNLOAD`/`VERIFY`/`STAGE` 阶段通过 `fork()` + `execve()` 调用（绝不使用 `system()`/`sh -c`，且在 `BACKUP`/`COMMIT`/`ROLLBACK_APPLY`/`CLEANUP` 阶段零外部进程调用）。
+   - 确认 `thirdpart/mbedtls/library/sha256.c`、`libzstd.a`、`liblz4.a` 可按目标架构静态链接进 static-PIE `user/ospkg`。
 6. **Phase 0 退出门禁**
    - 运行 `python3 scripts/audit_libc_api.py --audit`、`TMPDIR=/tmp make -j4 PROFILE=x86_64-clang check-test-catalog test-host lib kernel.bin`，以及 `TMPDIR=/tmp make -j4 PROFILE=aarch64-clang lib aarch64-uefi-kernel`，确保跨架构内核与 `libc` 零回归后再进入 Phase 1。
 
@@ -52,7 +53,7 @@
 2. **`ospkg_pkg.c/.h` — 原生 `ustar` 校验与 `PKGINFO` 解析**
    - 原生 C 流式解析 512 字节 POSIX `ustar` 头：校验 `magic`、头部 checksum、严格 ASCII 八进制 `size`/`mode`（拒绝溢出与 GNU base-256）、`prefix + "/" + name` 拼接（总长 `<= 255` 字节）、尾部双全零 EOF 块（拒绝截断与尾随垃圾）。
    - 严格路径与类型安全：仅放行 `REGTYPE` (`'0'`/`'\0'`) 与 `DIRTYPE` (`'5'`)，拒绝硬链接/符号链接/设备/FIFO/PAX/GNU 扩展头；允许 `rootfs/` 目录占位项（剥离后跳过）；拒绝 `./`、`..`、`//`、前导 `/`、重复路径、以 `/` 结尾的 `REGTYPE` 以及 `\n`/`\r`/`\t`/控制字符/NUL；权限清洗为目录 `(mode & 0755) | 0700`、文件 `(mode & 0755) | 0600`。
-   - 实时解压炸弹拦截：单包解压总字节 `<= 64 MiB`、单文件 `<= 32 MiB`、条目 `<= 1024`。
+   - 实时解压炸弹拦截：压缩流解压输出总量 `<= 68 MiB`、单包解压载荷总字节 `<= 64 MiB`、单文件 `<= 32 MiB`、条目 `<= 1024`，并强制要求 zstd/lz4 帧完整结束且无尾随垃圾字节。
    - 解析 `PKGINFO`（`<= 8 KiB`、单行 `<= 256 B`、LF-only、禁 NUL、封闭白名单 key、拒绝未知/重复 key、`pkg_format=1`、`kernel`/`boot` 强制 `reboot_required=1`），与 `INDEX.txt` 做 **6 字段交叉核对**（`name`/`version`/`arch`/`platform`/`type`/`deps`），对 `<ROOT>/proc/platform` 做 fail-closed 平台匹配，并按 `type` 强制路径归属（`kernel`/`boot` 仅允许 `rootfs/boot/...`；`user`/`lib`/`config` 严禁触碰 `rootfs/boot/...`）。
 3. **`ospkg_db.c/.h` & `ospkg_txn.c/.h` — 数据库、互斥锁与事务日志**
    - `sources.conf` 单源校验（仅允许 1 条 `http://` URL，禁止空白/控制字符/shell 元字符，去尾部 `/` 后拼接 `/<host_arch>/INDEX.txt` 与 `/<host_arch>/<filename>`）。
@@ -72,8 +73,8 @@
      - 若 `platform != any`，读取 `<ROOT>/proc/platform` 做 fail-closed 匹配，不匹配或不可读直接拒绝（退出码 `2`，无需下载归档）；
      - 若目标为 `kernel`/`boot`，立即校验 `/boot` 可写挂载以及 `state/reboot_pending`（若记录的 `boot_id == current_boot_id` 且未传 `--force` 则直接拒绝，防止在 `BACKUP` 阶段误覆写已知可启动的 `.bak`）；
      - 依据 `INDEX.txt` `size` 预检缓存分区可用空间。
-   - **流式下载**：`ospkg update` 与 `DOWNLOAD` 阶段先 `unlink` 残留 `.part`，再通过 `fork()` + `execve()` 调用 `/bin/busybox wget -T 30 -q -O - <url>`（`OS01_HOST_TEST` 支持本地环回 HTTP/mock），由 C 层边读管道边写 `.part` 并实时强制 `1 MiB`（`INDEX.txt`）或 `INDEX.txt` 声明的 `size`（`.tar.gz`）硬上限；下载后精确比对字节数与 `mbedtls_sha256` 再重命名为 `.tar.gz`。
-   - **校验与暂存**：`VERIFY`/`STAGE` 阶段通过 `fork()` + `execve()` 调用 `gunzip -c` 管道喂给 `ospkg_pkg` 校验并落盘 `stage/<name>/`，随后执行跨包 `files/*.list` 冲突检测与 `lstat()` 符号链接/文件类型冲突检测；进入 `BACKUP` 前按实际解压大小复核目标与备份分区空间（对于 `kernel`/`boot`，精确校验 `/boot` 可用空间 `>= sum(old_i + new_i + 64 KiB)`）。
+   - **流式下载**：`ospkg update` 与 `DOWNLOAD` 阶段先 `unlink` 残留 `.part`，再通过 `fork()` + `execve()` 调用 `/bin/busybox wget -T 30 -q -O - <url>`（`OS01_HOST_TEST` 支持本地环回 HTTP/mock），由 C 层边读管道边写 `.part` 并实时强制 `1 MiB`（`INDEX.txt`）或 `INDEX.txt` 声明的 `size`（`.tar.{zst,lz4,gz}`）硬上限；下载后精确比对字节数与 `mbedtls_sha256` 再重命名为带对应压缩扩展名的缓存归档。
+   - **校验与暂存**：`VERIFY`/`STAGE` 阶段按魔数自动分发——`.tar.zst` 与 `.tar.lz4` 通过 `libzstd`/`liblz4` 在进程内流式解压（零 `fork`/`exec`），`.tar.gz` 通过 `gunzip -c` 管道向后兼容回退——喂给 `ospkg_pkg` 校验并落盘 `stage/<name>/`，随后执行跨包 `files/*.list` 冲突检测与 `lstat()` 符号链接/文件类型冲突检测；进入 `BACKUP` 前按实际解压大小复核目标与备份分区空间（对于 `kernel`/`boot`，精确校验 `/boot` 可用空间 `>= sum(old_i + new_i + 64 KiB)`）。
 2. **分层替换引擎与幂等恢复 (`ospkg_apply.c`)**
    - **`BACKUP` 阶段**：
      - 对 `install`/`upgrade`：计算 `overwritten`、`added.list`、`removed.list`，在 `backup/<name>.prev.tmp/` 暂存旧文件副本与元数据（`PKGINFO.prev`、`files.prev.list`、`added.list`、`removed.list`；`kernel`/`boot` 额外复制各现有 `/boot/<f>` 至 `.bak.tmp -> .bak` 并写 `backup/<name>.prev.tmp/boot_bak.sha256`）；
@@ -95,12 +96,12 @@
 ## Phase 3: Static-PIE 构建、双 Rootfs 与 `pkg-repo` 打包
 
 1. **构建系统 (`mk/components/ospkg.mk` & `Makefile`)**
-   - 编写架构参数化的 `mk/components/ospkg.mk`，由 `$(RUNTIME_TARGET_user)` 派生目标三元组与链接脚本 `libc/arch/<arch>/user-pie.ld`，为 `x86_64-clang` 与 `aarch64-clang` 分别以 `-fPIE` 编译 `user/ospkg/*.c` 及 `thirdpart/mbedtls/library/sha256.c`，显式传递 `-static-pie -Wl,-pie -Wl,-Bstatic` 静态链接（并在 `OS01_SYSTEST=1` 时传递 `-DOS01_SYSTEST=1`），引入顶层 `Makefile`。
+   - 编写架构参数化的 `mk/components/ospkg.mk`，由 `$(RUNTIME_TARGET_user)` 派生目标三元组与链接脚本 `libc/arch/<arch>/user-pie.ld`，为 `x86_64-clang` 与 `aarch64-clang` 分别以 `-fPIE` 编译 `user/ospkg/*.c` 及 `thirdpart/mbedtls/library/sha256.c`，显式传递 `-static-pie -Wl,-pie -Wl,-Bstatic` 静态链接 `-lzstd -llz4 -lc`（并在 `OS01_SYSTEST=1` 时传递 `-DOS01_SYSTEST=1`），同时构建宿主机压缩工具 `ospkg-compress` 并引入顶层 `Makefile`。
    - **Phase 3 退出门禁**：双架构编译后分别执行 `python3 tools/tests/audit_user_pie.py --machine x86_64 ...` 与 `python3 tools/tests/audit_user_pie.py --machine aarch64 ...` 验证 `ospkg` 为合法 static-PIE 且无 `DT_NEEDED`。
 2. **双架构 Rootfs 清单同步 (`config/rootfs.mk` & `mk/components/image.mk`)**
    - 在 `config/rootfs.mk`（`x86_64`）与 `mk/components/image.mk` 中 `$(AARCH64_UEFI_DISK)` 的 `rootfs.product.manifest`（`aarch64`）**同步**加入 `/usr/bin/ospkg`、`/var/lib/pkg/` 初始目录及默认 `sources.conf`。
 3. **仓库打包脚本 (`scripts/mk_pkg_repo.py` & `make pkg-repo`)**
-   - 使用 Python `tarfile` 以严格 POSIX `USTAR_FORMAT`（无 PAX/GNU 扩展头、无 `./` 前缀、规范权限）打包：
+   - 使用 Python `tarfile` 以严格 POSIX `USTAR_FORMAT`（无 PAX/GNU 扩展头、无 `./` 前缀、规范权限）生成 tar 流，并按 `--compression {zstd,lz4,gzip}`（默认 `zstd`，通过 `ospkg-compress` 完成压缩）输出 `.tar.zst` / `.tar.lz4` / `.tar.gz`：
      - `x86_64-clang`：userland、`libc`（合并 `/lib/ld.so` + `/lib/libc.so`）、`kernel-x86_64` 与 `boot-x86_64`（`platform=x86_64-uefi`）；
      - `aarch64-clang`：userland 与 `libc` 标为 `platform=any`；遍历 `AARCH64_PLATFORM`（`qemu-virt`, `rpi5`, `dragon-q8b`）生成带对应 `platform=` 标记的 `kernel-<plat>`（支持多文件如 `kernel.bin` + `.dtb`）与 `boot-<plat>`；
    - 自动生成 9 列 `INDEX.txt`（含 `platform`、`size`、`sha256`、`deps`）及每个包内的 `PKGINFO`。

@@ -9,6 +9,8 @@
  */
 
 #include "ospkg.h"
+#include "zstd.h"
+#include "lz4frame.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -27,6 +29,32 @@ static void write_file_str(const char *path, const char *s)
     size_t len = strlen(s);
     assert(write(fd, s, len) == (ssize_t)len);
     close(fd);
+}
+
+static void write_file_bytes(const char *path, const void *buf, size_t len)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(fd >= 0);
+    assert(write(fd, buf, len) == (ssize_t)len);
+    close(fd);
+}
+
+static uint8_t *read_file_bytes(const char *path, size_t *out_len)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f != NULL);
+    assert(fseek(f, 0, SEEK_END) == 0);
+    long sz = ftell(f);
+    assert(sz >= 0);
+    assert(fseek(f, 0, SEEK_SET) == 0);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
+    assert(buf != NULL);
+    if (sz > 0) {
+        assert(fread(buf, 1, (size_t)sz, f) == (size_t)sz);
+    }
+    fclose(f);
+    *out_len = (size_t)sz;
+    return buf;
 }
 
 /* Helper: build a raw POSIX ustar header */
@@ -61,6 +89,50 @@ static void gzip_file(const char *tar_path, const char *gz_path)
     assert(system(cmd) == 0);
 }
 
+static void zstd_file(const char *tar_path, const char *zst_path)
+{
+    size_t raw_len = 0;
+    uint8_t *raw = read_file_bytes(tar_path, &raw_len);
+    size_t cap = ZSTD_compressBound(raw_len);
+    uint8_t *out = (uint8_t *)malloc(cap);
+    assert(out != NULL);
+
+    ZSTD_CCtx *cctx = ZSTD_createCCtx();
+    assert(cctx != NULL);
+    assert(!ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, 3)));
+    assert(!ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1)));
+    size_t csz = ZSTD_compress2(cctx, out, cap, raw, raw_len);
+    assert(!ZSTD_isError(csz));
+    ZSTD_freeCCtx(cctx);
+
+    write_file_bytes(zst_path, out, csz);
+    free(out);
+    free(raw);
+}
+
+static void lz4_file(const char *tar_path, const char *lz4_path)
+{
+    size_t raw_len = 0;
+    uint8_t *raw = read_file_bytes(tar_path, &raw_len);
+
+    LZ4F_preferences_t prefs;
+    memset(&prefs, 0, sizeof(prefs));
+    prefs.frameInfo.blockSizeID = LZ4F_max64KB;
+    prefs.frameInfo.blockMode = LZ4F_blockLinked;
+    prefs.frameInfo.contentChecksumFlag = LZ4F_contentChecksumEnabled;
+
+    size_t cap = LZ4F_compressFrameBound(raw_len, &prefs);
+    uint8_t *out = (uint8_t *)malloc(cap);
+    assert(out != NULL);
+
+    size_t csz = LZ4F_compressFrame(out, cap, raw, raw_len, &prefs);
+    assert(!LZ4F_isError(csz));
+
+    write_file_bytes(lz4_path, out, csz);
+    free(out);
+    free(raw);
+}
+
 static void append_tar_reg(FILE *f, const char *name, const char *content, mode_t mode)
 {
     uint8_t hdr[512];
@@ -81,6 +153,67 @@ static void append_tar_eof(FILE *f)
 {
     uint8_t z[1024] = {0};
     assert(fwrite(z, 1, sizeof(z), f) == sizeof(z));
+}
+
+static void test_zstd_lz4_roundtrip(void)
+{
+    const size_t sizes[] = { 0, 1, 37, 4096, 262144 };
+    for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+        size_t n = sizes[si];
+        uint8_t *src = (uint8_t *)malloc(n ? n : 1);
+        assert(src != NULL);
+        for (size_t i = 0; i < n; i++) {
+            src[i] = (uint8_t)((i * 31u + (i >> 8)) & 0xFFu);
+        }
+
+        /* Zstd round-trip */
+        size_t zcap = ZSTD_compressBound(n);
+        uint8_t *zbuf = (uint8_t *)malloc(zcap);
+        uint8_t *zout = (uint8_t *)malloc(n ? n : 1);
+        assert(zbuf && zout);
+        size_t zsz = ZSTD_compress(zbuf, zcap, src, n, 3);
+        assert(!ZSTD_isError(zsz));
+        size_t zdec = ZSTD_decompress(zout, n, zbuf, zsz);
+        assert(!ZSTD_isError(zdec));
+        assert(zdec == n);
+        if (n > 0) {
+            assert(memcmp(src, zout, n) == 0);
+        }
+        free(zbuf);
+        free(zout);
+
+        /* LZ4 frame round-trip */
+        LZ4F_preferences_t prefs;
+        memset(&prefs, 0, sizeof(prefs));
+        prefs.frameInfo.blockSizeID = LZ4F_max64KB;
+        prefs.frameInfo.contentChecksumFlag = LZ4F_contentChecksumEnabled;
+        size_t lcap = LZ4F_compressFrameBound(n, &prefs);
+        uint8_t *lbuf = (uint8_t *)malloc(lcap);
+        uint8_t *lout = (uint8_t *)malloc(n ? n : 1);
+        assert(lbuf && lout);
+        size_t lsz = LZ4F_compressFrame(lbuf, lcap, src, n, &prefs);
+        assert(!LZ4F_isError(lsz));
+
+        LZ4F_dctx *dctx = NULL;
+        assert(!LZ4F_isError(LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION)));
+        size_t src_pos = 0, dst_pos = 0, hint = 1;
+        while (src_pos < lsz && hint != 0) {
+            size_t srem = lsz - src_pos;
+            size_t drem = n - dst_pos;
+            hint = LZ4F_decompress(dctx, lout + dst_pos, &drem, lbuf + src_pos, &srem, NULL);
+            assert(!LZ4F_isError(hint));
+            src_pos += srem;
+            dst_pos += drem;
+        }
+        assert(hint == 0 && src_pos == lsz && dst_pos == n);
+        if (n > 0) {
+            assert(memcmp(src, lout, n) == 0);
+        }
+        LZ4F_freeDecompressionContext(dctx);
+        free(lbuf);
+        free(lout);
+        free(src);
+    }
 }
 
 static void test_semver(void)
@@ -115,9 +248,9 @@ static void test_index_parsing(void)
     /* Valid with host arch preference over any and non-matching arch skipped */
     snprintf(buf, sizeof(buf),
              "# comment\n"
-             "demo\t0.1.0\tany\tany\tuser\t100\t%s\tpackages/demo-any.tar.gz\t-\n"
-             "demo\t0.2.0\tx86_64\tany\tuser\t200\t%s\tpackages/demo-x86.tar.gz\tlibc>=0.1.0\n"
-             "onlyarm\t0.1.0\taarch64\trpi5\tkernel\t300\t%s\tpackages/k.tar.gz\t-\n",
+             "demo\t0.1.0\tany\tany\tuser\t100\t%s\tpackages/demo-any.tar.zst\t-\n"
+             "demo\t0.2.0\tx86_64\tany\tuser\t200\t%s\tpackages/demo-x86.tar.zst\tlibc>=0.1.0\n"
+             "onlyarm\t0.1.0\taarch64\trpi5\tkernel\t300\t%s\tpackages/k.tar.lz4\t-\n",
              sha, sha, sha);
     ospkg_index_t idx;
     assert(ospkg_parse_index_buf(buf, strlen(buf), "x86_64", &idx) == 0);
@@ -129,19 +262,19 @@ static void test_index_parsing(void)
 
     /* CRLF rejected */
     snprintf(buf, sizeof(buf),
-             "demo\t0.1.0\tx86_64\tany\tuser\t100\t%s\tpackages/d.tar.gz\t-\r\n", sha);
+             "demo\t0.1.0\tx86_64\tany\tuser\t100\t%s\tpackages/d.tar.zst\t-\r\n", sha);
     assert(ospkg_parse_index_buf(buf, strlen(buf), "x86_64", &idx) != 0);
 
     /* Duplicate (name, arch) rejected */
     snprintf(buf, sizeof(buf),
-             "demo\t0.1.0\tx86_64\tany\tuser\t100\t%s\tpackages/d1.tar.gz\t-\n"
-             "demo\t0.2.0\tx86_64\tany\tuser\t100\t%s\tpackages/d2.tar.gz\t-\n",
+             "demo\t0.1.0\tx86_64\tany\tuser\t100\t%s\tpackages/d1.tar.zst\t-\n"
+             "demo\t0.2.0\tx86_64\tany\tuser\t100\t%s\tpackages/d2.tar.zst\t-\n",
              sha, sha);
     assert(ospkg_parse_index_buf(buf, strlen(buf), "x86_64", &idx) != 0);
 
     /* Embedded NUL rejected */
     snprintf(buf, sizeof(buf),
-             "demo\t0.1.0\tx86_64\tany\tuser\t100\t%s\tpackages/d.tar.gz\t-\n", sha);
+             "demo\t0.1.0\tx86_64\tany\tuser\t100\t%s\tpackages/d.tar.zst\t-\n", sha);
     size_t n = strlen(buf);
     buf[n] = '\0';
     buf[n + 1] = '\n';
@@ -224,24 +357,28 @@ static void test_pkginfo_and_ustar_security(void)
     ospkg_ctx_t ctx;
     ospkg_ctx_init(&ctx, tmpdir);
 
-    char tar_p[OSPKG_MAX_PATH], gz_p[OSPKG_MAX_PATH], stg_p[OSPKG_MAX_PATH];
+    char tar_p[OSPKG_MAX_PATH], zst_p[OSPKG_MAX_PATH], lz4_p[OSPKG_MAX_PATH],
+         gz_p[OSPKG_MAX_PATH], bad_p[OSPKG_MAX_PATH], stg_p[OSPKG_MAX_PATH];
     snprintf(tar_p, sizeof(tar_p), "%s/test.tar", tmpdir);
+    snprintf(zst_p, sizeof(zst_p), "%s/test.tar.zst", tmpdir);
+    snprintf(lz4_p, sizeof(lz4_p), "%s/test.tar.lz4", tmpdir);
     snprintf(gz_p, sizeof(gz_p), "%s/test.tar.gz", tmpdir);
+    snprintf(bad_p, sizeof(bad_p), "%s/bad.pkg", tmpdir);
     snprintf(stg_p, sizeof(stg_p), "%s/stage", tmpdir);
 
-    /* 1. Zip-Slip ("rootfs/../etc/pwn") rejected */
+    /* 1. Zip-Slip ("rootfs/../etc/pwn") rejected (tested via zstd) */
     FILE *f = fopen(tar_p, "wb");
     assert(f != NULL);
     append_tar_reg(f, "PKGINFO", good_pi, 0644);
     append_tar_reg(f, "rootfs/../etc/pwn", "bad", 0644);
     append_tar_eof(f);
     fclose(f);
-    gzip_file(tar_p, gz_p);
+    zstd_file(tar_p, zst_p);
 
     ospkg_file_list_t fl;
-    assert(ospkg_verify_and_stage_pkg(&ctx, gz_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+    assert(ospkg_verify_and_stage_pkg(&ctx, zst_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
 
-    /* 2. Symlink entry rejected */
+    /* 2. Symlink entry rejected (tested via lz4) */
     f = fopen(tar_p, "wb");
     assert(f != NULL);
     append_tar_reg(f, "PKGINFO", good_pi, 0644);
@@ -250,31 +387,106 @@ static void test_pkginfo_and_ustar_security(void)
     assert(fwrite(sym_hdr, 1, 512, f) == 512);
     append_tar_eof(f);
     fclose(f);
-    gzip_file(tar_p, gz_p);
-    assert(ospkg_verify_and_stage_pkg(&ctx, gz_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+    lz4_file(tar_p, lz4_p);
+    assert(ospkg_verify_and_stage_pkg(&ctx, lz4_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
 
-    /* 3. user package touching /boot/ rejected */
+    /* 3. user package touching /boot/ rejected (tested via zstd) */
     f = fopen(tar_p, "wb");
     assert(f != NULL);
     append_tar_reg(f, "PKGINFO", good_pi, 0644);
     append_tar_reg(f, "rootfs/boot/KERNEL.BIN", "bad", 0644);
     append_tar_eof(f);
     fclose(f);
-    gzip_file(tar_p, gz_p);
-    assert(ospkg_verify_and_stage_pkg(&ctx, gz_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+    zstd_file(tar_p, zst_p);
+    assert(ospkg_verify_and_stage_pkg(&ctx, zst_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
 
-    /* 4. Valid user package accepted */
+    /* 4. Valid user package accepted in .tar.zst, .tar.lz4, and legacy .tar.gz */
     f = fopen(tar_p, "wb");
     assert(f != NULL);
     append_tar_reg(f, "PKGINFO", good_pi, 0644);
     append_tar_reg(f, "rootfs/usr/bin/demo", "hello-v1", 0755);
     append_tar_eof(f);
     fclose(f);
+
+    /* 4a. Uncompressed raw .tar rejected */
+    assert(ospkg_verify_and_stage_pkg(&ctx, tar_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+
+    /* 4b. .tar.zst accepted */
+    zstd_file(tar_p, zst_p);
+    assert(ospkg_verify_and_stage_pkg(&ctx, zst_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_OK);
+    assert(fl.count == 1);
+    assert(strcmp(fl.entries[0].path, "/usr/bin/demo") == 0);
+    ospkg_file_list_free(&fl);
+
+    /* 4c. .tar.lz4 accepted */
+    lz4_file(tar_p, lz4_p);
+    assert(ospkg_verify_and_stage_pkg(&ctx, lz4_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_OK);
+    assert(fl.count == 1);
+    assert(strcmp(fl.entries[0].path, "/usr/bin/demo") == 0);
+    ospkg_file_list_free(&fl);
+
+    /* 4d. legacy .tar.gz accepted */
     gzip_file(tar_p, gz_p);
     assert(ospkg_verify_and_stage_pkg(&ctx, gz_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_OK);
     assert(fl.count == 1);
     assert(strcmp(fl.entries[0].path, "/usr/bin/demo") == 0);
     ospkg_file_list_free(&fl);
+
+    /* 4e. Corrupted, truncated, and trailing-garbage .tar.zst rejected */
+    {
+        size_t zlen = 0;
+        uint8_t *zraw = read_file_bytes(zst_p, &zlen);
+        assert(zlen > 16);
+
+        /* Truncated */
+        write_file_bytes(bad_p, zraw, zlen - 4);
+        assert(ospkg_verify_and_stage_pkg(&ctx, bad_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+
+        /* Bit-flipped checksum / payload */
+        zraw[zlen - 1] ^= 0xFFu;
+        write_file_bytes(bad_p, zraw, zlen);
+        assert(ospkg_verify_and_stage_pkg(&ctx, bad_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+        zraw[zlen - 1] ^= 0xFFu;
+
+        /* Trailing garbage after valid zstd frame */
+        uint8_t *trail = (uint8_t *)malloc(zlen + 4);
+        assert(trail != NULL);
+        memcpy(trail, zraw, zlen);
+        trail[zlen] = 0xDE; trail[zlen + 1] = 0xAD;
+        trail[zlen + 2] = 0xBE; trail[zlen + 3] = 0xEF;
+        write_file_bytes(bad_p, trail, zlen + 4);
+        assert(ospkg_verify_and_stage_pkg(&ctx, bad_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+        free(trail);
+        free(zraw);
+    }
+
+    /* 4f. Corrupted, truncated, and trailing-garbage .tar.lz4 rejected */
+    {
+        size_t llen = 0;
+        uint8_t *lraw = read_file_bytes(lz4_p, &llen);
+        assert(llen > 16);
+
+        /* Truncated */
+        write_file_bytes(bad_p, lraw, llen - 4);
+        assert(ospkg_verify_and_stage_pkg(&ctx, bad_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+
+        /* Bit-flipped checksum */
+        lraw[llen - 1] ^= 0xFFu;
+        write_file_bytes(bad_p, lraw, llen);
+        assert(ospkg_verify_and_stage_pkg(&ctx, bad_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+        lraw[llen - 1] ^= 0xFFu;
+
+        /* Trailing garbage after valid lz4 frame */
+        uint8_t *trail = (uint8_t *)malloc(llen + 4);
+        assert(trail != NULL);
+        memcpy(trail, lraw, llen);
+        trail[llen] = 0xCA; trail[llen + 1] = 0xFE;
+        trail[llen + 2] = 0xBA; trail[llen + 3] = 0xBE;
+        write_file_bytes(bad_p, trail, llen + 4);
+        assert(ospkg_verify_and_stage_pkg(&ctx, bad_p, NULL, stg_p, &pi, &fl, NULL) == OSPKG_ERR_VERIFY);
+        free(trail);
+        free(lraw);
+    }
 
     /* 5. Lock tests: fallback link() lock + stale boot_id recovery */
     setenv("OSPKG_TEST_FORCE_LINK_LOCK", "1", 1);
@@ -296,6 +508,7 @@ static void test_pkginfo_and_ustar_security(void)
 
 int main(void)
 {
+    test_zstd_lz4_roundtrip();
     test_semver();
     test_index_parsing();
     test_topo_sort();

@@ -44,6 +44,7 @@ if str(_ROOT) not in sys.path:
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.aarch64_user_runtime import parse_product_boot_evidence, qemu_command  # noqa: E402
 from qemutests.harness.process import ProcessSession  # noqa: E402
+from scripts.mk_pkg_repo import COMPRESSION_EXT, compress_tar_bytes  # noqa: E402
 
 PL011_CHUNK_BYTES = 8
 PL011_CHUNK_DELAY_SECONDS = 0.05
@@ -76,7 +77,7 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _build_pkg_tar_gz(
+def _build_pkg_archive(
     name: str,
     version: str,
     arch: str,
@@ -84,48 +85,52 @@ def _build_pkg_tar_gz(
     pkg_type: str,
     files: dict[str, tuple[bytes, int]],
     deps: str = "-",
+    compression: str = "zstd",
 ) -> tuple[bytes, str]:
-    """Build a deterministic POSIX ustar .tar.gz package and return (bytes, sha256)."""
+    """Build a deterministic compressed POSIX ustar package and return (bytes, sha256)."""
     buf = io.BytesIO()
-    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz:
-        with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tf:
-            reboot_req = 1 if pkg_type in ("kernel", "boot") else 0
-            pkginfo_lines = [
-                "pkg_format=1",
-                f"name={name}",
-                f"version={version}",
-                f"arch={arch}",
-                f"platform={platform}",
-                f"type={pkg_type}",
-                f"reboot_required={reboot_req}",
-                f"deps={deps if deps else '-'}",
-            ]
-            pkginfo_bytes = ("\n".join(pkginfo_lines) + "\n").encode("utf-8")
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+        reboot_req = 1 if pkg_type in ("kernel", "boot") else 0
+        pkginfo_lines = [
+            "pkg_format=1",
+            f"name={name}",
+            f"version={version}",
+            f"arch={arch}",
+            f"platform={platform}",
+            f"type={pkg_type}",
+            f"reboot_required={reboot_req}",
+            f"deps={deps if deps else '-'}",
+        ]
+        pkginfo_bytes = ("\n".join(pkginfo_lines) + "\n").encode("utf-8")
 
-            ti = tarfile.TarInfo("PKGINFO")
-            ti.size = len(pkginfo_bytes)
-            ti.mode = 0o644
-            ti.mtime = 0
-            ti.uid = 0
-            ti.gid = 0
-            ti.uname = "root"
-            ti.gname = "root"
-            tf.addfile(ti, io.BytesIO(pkginfo_bytes))
+        ti = tarfile.TarInfo("PKGINFO")
+        ti.size = len(pkginfo_bytes)
+        ti.mode = 0o644
+        ti.mtime = 0
+        ti.uid = 0
+        ti.gid = 0
+        ti.uname = "root"
+        ti.gname = "root"
+        tf.addfile(ti, io.BytesIO(pkginfo_bytes))
 
-            for rel_path in sorted(files.keys()):
-                content, mode = files[rel_path]
-                arcname = "rootfs/" + rel_path.lstrip("/")
-                fi = tarfile.TarInfo(arcname)
-                fi.size = len(content)
-                fi.mode = mode
-                fi.mtime = 0
-                fi.uid = 0
-                fi.gid = 0
-                fi.uname = "root"
-                fi.gname = "root"
-                tf.addfile(fi, io.BytesIO(content))
+        for rel_path in sorted(files.keys()):
+            content, mode = files[rel_path]
+            arcname = "rootfs/" + rel_path.lstrip("/")
+            fi = tarfile.TarInfo(arcname)
+            fi.size = len(content)
+            fi.mode = mode
+            fi.mtime = 0
+            fi.uid = 0
+            fi.gid = 0
+            fi.uname = "root"
+            fi.gname = "root"
+            tf.addfile(fi, io.BytesIO(content))
 
-    raw = buf.getvalue()
+    raw = compress_tar_bytes(
+        buf.getvalue(),
+        compression,
+        build_dir=_ROOT / "build" / "aarch64-clang",
+    )
     return raw, _sha256_bytes(raw)
 
 
@@ -154,10 +159,12 @@ class RepoServer:
         self.httpd.server_close()
 
     def publish(self, packages: list[dict]) -> None:
-        """Write package .tar.gz files and atomic INDEX.txt."""
+        """Write compressed package archives (.tar.zst/.tar.lz4/.tar.gz) and atomic INDEX.txt."""
         lines = []
         for pkg in packages:
-            raw, digest = _build_pkg_tar_gz(
+            comp = pkg.get("compression", "zstd")
+            ext = COMPRESSION_EXT[comp]
+            raw, digest = _build_pkg_archive(
                 name=pkg["name"],
                 version=pkg["version"],
                 arch="aarch64",
@@ -165,8 +172,9 @@ class RepoServer:
                 pkg_type=pkg["type"],
                 files=pkg["files"],
                 deps=pkg.get("deps", "-"),
+                compression=comp,
             )
-            fname = f"{pkg['name']}-{pkg['version']}-aarch64.tar.gz"
+            fname = f"{pkg['name']}-{pkg['version']}-aarch64{ext}"
             (self.repo_dir / fname).write_bytes(raw)
             lines.append(
                 "\t".join(
@@ -335,6 +343,7 @@ def run_e2e(args) -> int:
                 {
                     "name": "cfg",
                     "version": "1.0.0",
+                    "compression": "lz4",
                     "platform": "any",
                     "type": "config",
                     "files": {
@@ -410,6 +419,7 @@ def run_e2e(args) -> int:
                     {
                         "name": "cfg",
                         "version": "2.0.0",
+                        "compression": "lz4",
                         "platform": "any",
                         "type": "config",
                         "files": {
