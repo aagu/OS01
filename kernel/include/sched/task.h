@@ -23,6 +23,7 @@
 #define BLOCKER_NANOSLEEP 2
 
 struct task_struct;
+struct thread_group;
 typedef bool (*blocker_check_t)(struct task_struct *waiter);
 
 typedef struct blocker {
@@ -275,6 +276,12 @@ typedef struct task_struct
      * 「投递 → 桩读 CR2」窗口原子化，该日志再现即代表窗口被重新打开。 */
     uint64_t pf_entry_cr2;   /* 由 entry.S 的 #PF 桩写入 */
     uint64_t pf_cr2_raced;   /* 1 = do_page_fault 发现两次 CR2 读值不同 */
+
+    /* ── Single-process multithreading (thread_group_t) ─────── */
+    int64_t tgid;                    /* process ID (equals group leader->pid) */
+    struct thread_group *tg;         /* NULL for single-threaded tasks until first thread */
+    list_t tg_node;                  /* node on tg->members */
+    int *clear_child_tid;            /* user address zeroed + futex-woken on thread exit */
 } task_t;
 
 union task_union

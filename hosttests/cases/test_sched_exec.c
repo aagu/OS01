@@ -466,6 +466,8 @@ static void test_sched_exec_resets_caught_signals_preserves_sig_ign(void)
     g_task.mm = NULL;
 }
 
+void sched_exec_drain_siblings(task_t *leader) { (void)leader; }
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_mm_refcount_irq_enabled_entry),
     TEST_ENTRY(test_mm_refcount_irq_disabled_entry),

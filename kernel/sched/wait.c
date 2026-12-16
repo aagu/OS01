@@ -1,4 +1,5 @@
 #include <sched/task.h>
+#include <sched/thread.h>
 #include <sched/internal.h>
 #include <percpu/percpu.h>
 #include <arch/spinlock.h>
@@ -25,7 +26,9 @@ static bool waitpid_matches(task_t *waiter, task_t *child, int64_t pid)
 {
     if (!waiter || !child)
         return false;
-    if (child->parent != waiter)
+    if (child->flags & PF_THREAD)
+        return false;
+    if (child->parent != task_group_leader(waiter))
         return false;
     if (wait_caller_is_idle(waiter) && !(child->flags & PF_KERNEL_WAIT))
         return false;
@@ -36,9 +39,13 @@ static bool waitpid_matches(task_t *waiter, task_t *child, int64_t pid)
 
 static bool waitpid_is_ready(task_t *child)
 {
-    return child &&
-           child->state == TASK_ZOMBIE &&
-           __atomic_load_n(&child->on_cpu, __ATOMIC_ACQUIRE) == 0;
+    if (!child ||
+        child->state != TASK_ZOMBIE ||
+        __atomic_load_n(&child->on_cpu, __ATOMIC_ACQUIRE) != 0)
+        return false;
+    if (child->tg && __atomic_load_n(&child->tg->live_threads, __ATOMIC_ACQUIRE) > 0)
+        return false;
+    return true;
 }
 
 /*

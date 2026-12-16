@@ -30,11 +30,17 @@ typedef struct files {
     int refcount;
 } files_t;
 
+struct thread_group;
 typedef struct task_struct {
     pid_t pid;
     uint64_t flags;
     files_t *files;
     uint64_t nofile_limit;
+    struct task_struct *parent;
+    int64_t tgid;
+    struct thread_group *tg;
+    struct { void *prev, *next; } tg_node;
+    int *clear_child_tid;
 } task_t;
 
 task_t *arch_current_task(void);

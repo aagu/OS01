@@ -1,6 +1,7 @@
 #include <sched/process.h>
 #include <arch/process.h>
 #include <sched/task.h>
+#include <sched/thread.h>
 #include <sched/signal.h>
 #include <memory/mm.h>
 #include <arch/spinlock.h>
@@ -31,6 +32,8 @@ int64_t sched_exec(void *arch_frame, const char *path,
                    const char *const *argv, const char *const *envp)
 {
     task_t *tsk = current;
+    if (tsk && (tsk->flags & PF_THREAD))
+        return -EINVAL;
     int rc = arch_exec_validate(tsk, arch_frame, path);
     if (rc != 0)
         return rc;
@@ -44,6 +47,8 @@ int64_t sched_exec(void *arch_frame, const char *path,
     if (rc != 0)
         return rc;
 
+    if (tsk->tg)
+        sched_exec_drain_siblings(tsk);
     sched_exec_commit_prepared(tsk, arch_frame, image, prepared_comm);
     return 0;
 }

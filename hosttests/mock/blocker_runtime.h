@@ -229,6 +229,7 @@ typedef struct {
     bool signal_can_wake;
 } blocker_t;
 
+struct thread_group;
 typedef struct task_struct {
     list_t list;
     volatile int64_t state;
@@ -272,6 +273,10 @@ typedef struct task_struct {
 
     struct sigaction sighand[NSIG];
     uint64_t abort_wait_signals;
+    int64_t tgid;
+    struct thread_group *tg;
+    list_t tg_node;
+    int *clear_child_tid;
 } task_t;
 
 typedef union task_union {

@@ -1,5 +1,6 @@
 #include <sched/task.h>
 #include <sched/internal.h>
+#include <sched/thread.h>
 #include <arch/process.h>
 #include <arch/cpu.h>
 #include <arch/irq.h>
@@ -12,7 +13,7 @@
 #include <time/itimer.h>
 #include <kernel.h>
 
-_Noreturn void sched_process_exit(uint64_t status)
+_Noreturn void sched_process_exit_single(uint64_t status)
 {
     task_t *self = current;
     task_t *init_task = __atomic_load_n(&user_init_task, __ATOMIC_ACQUIRE);
@@ -64,4 +65,13 @@ _Noreturn void sched_process_exit(uint64_t status)
     schedule();
     for (;;)
         arch_cpu_halt();
+}
+
+_Noreturn void sched_process_exit(uint64_t status)
+{
+    task_t *self = current;
+    if (self && self->tg) {
+        sched_group_exit(status);
+    }
+    sched_process_exit_single(status);
 }

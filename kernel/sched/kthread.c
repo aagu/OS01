@@ -15,6 +15,7 @@
  */
 
 #include <sched/task.h>
+#include <sched/thread.h>
 #include <sched/resource.h>
 #include <sched/internal.h>
 #include <sched/boot.h>
@@ -313,6 +314,10 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     itimer_task_init(tsk);
     task_nofile_init(tsk);
     tsk->pid        = alloc_pid();
+    tsk->tgid       = tsk->pid;
+    tsk->tg         = NULL;
+    list_init(&tsk->tg_node);
+    tsk->clear_child_tid = NULL;
 #ifdef OS01_SELFTEST
     if (is_fork_publish)
         sched_fork_test_record(fork_parent_pid, SCHED_FORK_EVENT_PID_ALLOCATED, tsk->pid);
@@ -711,6 +716,7 @@ void task_switch_complete(task_t *actual_prev)
     void      *fpu  = actual_prev->fpu_save;
     void      *stk  = actual_prev->stack_alloc_base;
     uint64_t  *mask_bits = actual_prev->allowed_cpus.bits;
+    thread_group_t *tg = actual_prev->tg;
 
     sched_hook_observe_reap(actual_prev, STACK_SIZE);
 
@@ -730,6 +736,9 @@ void task_switch_complete(task_t *actual_prev)
         }
         if (mask_bits && mask_bits != &sched_bsp_early_cpumask_word) {
             kfree(mask_bits);
+        }
+        if (tg) {
+            thread_group_put(tg);
         }
         if (stk) {
             kfree(stk);
@@ -754,6 +763,11 @@ void sched_free_reaped_task(task_t *child)
         kthread_observe_free(child->thread, 2);
     if (child->fpu_save)
         kthread_observe_free(child->fpu_save, 3);
+    if (child->tg) {
+        thread_group_t *tg = child->tg;
+        child->tg = NULL;
+        thread_group_put(tg);
+    }
     if (child->stack_alloc_base)
         kthread_observe_free(child->stack_alloc_base, 1);
 }

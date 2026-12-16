@@ -69,11 +69,11 @@ test_boot_lifecycle_all: test_boot_lifecycle_construction test_boot_lifecycle_wa
 # Focused boundary test links the production dispatcher.
 $(TEST_BLD)/syscall_dispatch_production.o: $(TESTS_DIR)/kernel/syscall/dispatch.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/test_syscall_dispatch.elf: $(TEST_BLD)/test_syscall_dispatch.o $(TEST_BLD)/syscall_dispatch_production.o
 	$(HOST_CC) -o $@ $^
@@ -113,11 +113,11 @@ $(TEST_BLD)/test_syscall_dispatch_subset.elf: \
 
 $(TEST_BLD)/compat_dispatch_production.o: $(TESTS_DIR)/kernel/syscall/compat/dispatch.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/compat_table_x86_64_production.o: $(TESTS_DIR)/kernel/syscall/compat/table_x86_64.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/compat_proc_production.o: $(TESTS_DIR)/kernel/syscall/compat/proc.c
 	@mkdir -p $(TEST_BLD)
@@ -125,7 +125,7 @@ $(TEST_BLD)/compat_proc_production.o: $(TESTS_DIR)/kernel/syscall/compat/proc.c
 
 $(TEST_BLD)/compat_fs_production.o: $(TESTS_DIR)/kernel/syscall/compat/fs.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/test_compat_linux.o: $(TEST_CASES)/test_compat_linux.c
 	@mkdir -p $(TEST_BLD)
@@ -1726,3 +1726,16 @@ $(TEST_BLD)/test_arch_fork_validate.elf: \
 		$(TEST_BLD)/user_resident_production.o \
 		$(TEST_BLD)/arch_fork_validate_stubs.o
 	$(HOST_CC) -Wl,--wrap=calloc -o $@ $^
+
+# ── thread_group_t lifecycle host test ──
+$(TEST_BLD)/test_thread_group.o: $(TEST_CASES)/test_thread_group.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TESTS_DIR)/hosttests/include -c $< -o $@
+
+$(TEST_BLD)/thread_group_production.o: $(TESTS_DIR)/kernel/sched/thread.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
+$(TEST_BLD)/test_thread_group.elf: $(TEST_BLD)/test_thread_group.o \
+		$(TEST_BLD)/thread_group_production.o
+	$(HOST_CC) -o $@ $^

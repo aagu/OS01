@@ -24,6 +24,7 @@
 #endif
 
 struct files_struct;
+struct thread_group;
 
 typedef struct task_struct {
     list_t list;
@@ -31,6 +32,9 @@ typedef struct task_struct {
     uint64_t flags;
     uint64_t addr_limit;
     int64_t pid;
+    int64_t tgid;
+    struct thread_group *tg;
+    list_t tg_node;
     pid_t pgrp;
     pid_t session;
     int64_t signal;
@@ -50,6 +54,7 @@ typedef struct {
 
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
+#define TASK_ZOMBIE        (1 << 3)
 #define CTTY_PTY           2
 
 extern task_t *poll_test_current;

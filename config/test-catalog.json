@@ -6323,6 +6323,16 @@
       }
     },
     {
+      "id": "test_thread_group",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_thread_group.c"
+    },
+    {
       "id": "test_timekeeping",
       "layer": "host",
       "subsystem": "sched",

@@ -165,10 +165,15 @@ typedef struct mm_struct {
 struct files_struct;
 typedef struct files_struct files_t;
 
+struct thread_group;
 typedef struct task_struct {
     mm_t   *mm;
     files_t *files;
     uint64_t addr_limit;
+    int64_t tgid;
+    struct thread_group *tg;
+    list_t tg_node;
+    int *clear_child_tid;
 } task_t;
 
 /* `current` (production macro expanding to get_current_task())

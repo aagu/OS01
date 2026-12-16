@@ -1,4 +1,5 @@
 #include <sched/task.h>
+#include <sched/thread.h>
 #include <sched/signal.h>
 #include <sched/internal.h>
 #include <arch/spinlock.h>
@@ -177,6 +178,20 @@ int task_send_signal(int pid, int sig)
     } else if (target->flags & PF_KTHREAD) {
         ret = -EPERM;
     } else if (sig != 0) {
+        if (target->state == TASK_ZOMBIE && target->tg) {
+            thread_group_t *tg = target->tg;
+            uint64_t tgf = spin_lock_irqsave(&tg->lock);
+            list_t *pos = tg->members.next;
+            while (pos != &tg->members) {
+                task_t *m = container_of(pos, task_t, tg_node);
+                pos = pos->next;
+                if (m->state != TASK_ZOMBIE) {
+                    target = m;
+                    break;
+                }
+            }
+            spin_unlock_irqrestore(&tg->lock, tgf);
+        }
         __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
         if (target->state == TASK_INTERRUPTIBLE)
             task_wake(target);

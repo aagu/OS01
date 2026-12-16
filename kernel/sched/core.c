@@ -1,4 +1,5 @@
 #include <sched/task.h>
+#include <sched/thread.h>
 #include <sched/signal.h>
 #include <sched/internal.h>
 #include <sched/diag.h>
@@ -81,7 +82,7 @@ void task_list_add(task_t *tsk)
 
 __attribute__((noreturn)) static void idle_task_resume(void);
 static int64_t blocker_state_snapshot(task_t *task);
-static void notify_wait_parent_locked(task_t *parent);
+void sched_notify_wait_parent_locked(task_t *parent);
 
 /* Called on the incoming stack, after the architecture has stopped using
  * prev. A wake between schedule's dequeue and this point observes on_cpu
@@ -108,7 +109,9 @@ bool task_finish_switch(task_t *prev)
     bool reenqueued = false;
     uint64_t flags = spin_lock_irqsave(&rq->rq_lock);
     bool self_reap = (prev->flags & PF_SELF_REAP) != 0;
-    task_t *wake_parent = (prev->state == TASK_ZOMBIE && !self_reap)
+    bool suppress_parent_wake = prev->tg &&
+        __atomic_load_n(&prev->tg->live_threads, __ATOMIC_ACQUIRE) > 0;
+    task_t *wake_parent = (prev->state == TASK_ZOMBIE && !self_reap && !suppress_parent_wake)
         ? prev->parent : NULL;
 
     if (prev->state == TASK_RUNNING && !prev->on_rq && prev != rq->idle) {
@@ -126,7 +129,7 @@ bool task_finish_switch(task_t *prev)
         /* Wake waiting user parent after prev->on_cpu == 0 (reapable),
          * while task_list_lock still protects wake_parent from reap. */
         if (wake_parent)
-            notify_wait_parent_locked(wake_parent);
+            sched_notify_wait_parent_locked(wake_parent);
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
     }
 
@@ -356,7 +359,7 @@ void blocker_wake(task_t *task)
     spin_unlock_irqrestore(&task_list_lock, flags);
 }
 
-static bool task_parent_waitable_locked(const task_t *self, const task_t *parent)
+bool sched_task_parent_waitable_locked(const task_t *self, const task_t *parent)
 {
     if (!self || !parent || parent == self)
         return false;
@@ -367,7 +370,7 @@ static bool task_parent_waitable_locked(const task_t *self, const task_t *parent
            __atomic_load_n(&parent->state, __ATOMIC_ACQUIRE) != TASK_ZOMBIE;
 }
 
-static void notify_wait_parent_locked(task_t *parent)
+void sched_notify_wait_parent_locked(task_t *parent)
 {
     task_t *bsp_idle = percpu_data[0].idle;
     if (!parent || parent == bsp_idle ||
@@ -388,9 +391,8 @@ static void notify_wait_parent_locked(task_t *parent)
 #endif
 }
 
-void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
+void sched_reparent_children_locked(task_t *self, list_t *reap_head)
 {
-    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
     task_t *bsp_idle = percpu_data[0].idle;
     task_t *init_task = __atomic_load_n(&user_init_task, __ATOMIC_ACQUIRE);
     task_t *init_target = (init_task && self != init_task)
@@ -425,10 +427,16 @@ void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
     }
 
     if (notify_init_orphan)
-        notify_wait_parent_locked(init_target);
+        sched_notify_wait_parent_locked(init_target);
+}
+
+void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
+{
+    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    sched_reparent_children_locked(self, reap_head);
 
     task_t *parent = self->parent;
-    bool waitable_parent = task_parent_waitable_locked(self, parent);
+    bool waitable_parent = sched_task_parent_waitable_locked(self, parent);
 
     percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu, __ATOMIC_ACQUIRE)];
     uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);

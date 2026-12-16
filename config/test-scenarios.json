@@ -12553,6 +12553,30 @@
         "action": "unique",
         "reason": "Direct host unit test for exact-address futex queueing and timeout semantics."
       }
+    },
+    {
+      "id": "sched.thread.group",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "thread_group",
+      "trigger": "host runner invokes test_thread_group.elf",
+      "assertions": [
+        "test_thread_group passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_thread_group"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_thread_group.c",
+        "selector": "test_thread_group",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Direct host unit test for thread_group_t lifecycle, tgkill, clear_child_tid, and multi-thread exit."
+      }
     }
   ]
 }

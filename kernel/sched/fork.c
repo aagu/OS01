@@ -2,6 +2,7 @@
 #include <sched/internal.h>
 #include <sched/resource.h>
 #include <sched/task.h>
+#include <sched/thread.h>
 #include <arch/process.h>
 #include <fs/file.h>
 #include <lib/cpumask.h>
@@ -36,6 +37,8 @@ static int sched_fork_task_prepare(task_t *tsk, void *arg)
     if (rc != 0)
         return rc;
 
+    /* Normalize child->parent to the calling process's thread group leader. */
+    tsk->parent = task_group_leader(ctx->parent);
     /* Attach the duplicated file table only after arch preparation succeeds,
      * so a prepare failure never leaves a dangling files pointer on tsk. */
     tsk->files = pctx->child_files;

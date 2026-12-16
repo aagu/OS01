@@ -144,6 +144,7 @@ typedef struct {
  * task_switch_complete() reads flags/thread/fpu_save/stack_alloc_base
  * and compares against current; kthread_alloc_and_publish() touches the
  * identity/metadata/affinity/publication fields below. */
+struct thread_group;
 typedef struct task_struct {
     list_t list;
     volatile int64_t state;
@@ -188,6 +189,10 @@ typedef struct task_struct {
     void *ctty;
     uint64_t abort_wait_signals;
     rbtree_node_t rb_node;
+    int64_t tgid;
+    struct thread_group *tg;
+    list_t tg_node;
+    int *clear_child_tid;
 } task_t;
 
 #define KERNEL_SCHED_SIGNAL_H

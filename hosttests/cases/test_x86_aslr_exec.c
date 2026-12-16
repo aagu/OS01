@@ -1611,6 +1611,9 @@ TEST_FUNC(test_sched_process_exit_retirement_order)
     assert_eq(1, publish_exit_calls);
 }
 
+void sched_exec_drain_siblings(task_t *leader) { (void)leader; }
+_Noreturn void sched_group_exit(uint64_t status) { (void)status; for (;;) {} }
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_spawn_aslr_strong_success),
     TEST_ENTRY(test_spawn_aslr_entropy_fail_closed),
