@@ -162,8 +162,12 @@ void aarch64_ap_sched_idle_hook(unsigned cpu, unsigned stage)
      * restore ACK.  The BSP's own time source is never touched. */
     if (LOAD(&gates[cpu].restore_request) && !LOAD(&gates[cpu].restored)) {
         aarch64_sched_tick_test_restore_local(LOAD(&gates[cpu].saved_ctl));
-        STORE(&gates[cpu].restored, 1);
+        /* Publish the completed-restore count BEFORE the restore ACK:
+         * the BSP samples restore_total as soon as it observes
+         * restored==1, so incrementing after the release store lets the
+         * final round's count lag behind the ACK. */
         INC(&gates[cpu].restore_total);
+        STORE(&gates[cpu].restored, 1);
         return;
     }
 
