@@ -30,3 +30,7 @@
 	path = thirdpart/lz4
 	url = https://github.com/lz4/lz4.git
 	shallow = true
+[submodule "thirdpart/tinycc"]
+	path = thirdpart/tinycc
+	url = https://github.com/TinyCC/tinycc.git
+	shallow = true

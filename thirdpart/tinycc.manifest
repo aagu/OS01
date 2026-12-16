@@ -1,0 +1,13 @@
+# thirdpart/tinycc.manifest
+# TinyCC input manifest (spec: third-party source manifests).
+#
+# The upstream submodule is pinned at a known-good mob revision and kept
+# pristine; OS01's minimal patches are applied to a staged build copy under
+# $(BUILD_DIR)/thirdparty/tinycc/src.
+TINYCC_SOURCE   := thirdpart/tinycc
+TINYCC_REVISION := 6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634
+
+# Patch set applied to the pinned upstream, IN ORDER.
+TINYCC_PATCHES := \
+  0001-os01-static-elf-layout.patch \
+  0002-os01-full-read-zero-len.patch
