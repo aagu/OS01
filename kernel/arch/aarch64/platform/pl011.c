@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <errno.h>
+#include <string.h>
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/boot_layout.h>
 #include <arch/aarch64/dtb.h>
@@ -171,8 +172,10 @@ void pl011_putc(char c)
 
 void kputs(const char *s)
 {
-    while (*s)
-        pl011_putc(*s++);
+    if (!s)
+        return;
+    struct uart_port *port = console_port_refresh(false);
+    serial_core_write(port, s, strlen(s));
 }
 
 void kputu(uint64_t v)
