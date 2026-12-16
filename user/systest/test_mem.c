@@ -1338,9 +1338,21 @@ void test_mmap_execute_protection(void)
 
 #define ASLR_RND_BASE 0x0000400000000000UL
 #define ASLR_RND_END  0x0000410000000000UL
+#if defined(__aarch64__)
+/* AArch64 randomizes the stack base at 4 KiB granularity over a 256 MiB
+ * window (16 bits << 12): 65536 slots.  Measuring uniqueness at 2 MiB
+ * would collapse 512 slots into one bucket and leave only 128 buckets,
+ * making the 10-probe >= 8 unique assertion flaky. */
+#define ASLR_STACK_RND_BASE 0x20400000UL
+#define ASLR_STACK_RND_END  0x30400000UL
+#define ASLR_STACK_ALIGN    0x1000UL
+#else
+/* x86_64 randomizes 2 MiB PMD-aligned stack bases over a 128 GiB window
+ * (16 bits << 21): 65536 slots. */
 #define ASLR_STACK_RND_BASE 0x20400000UL
 #define ASLR_STACK_RND_END  0x2020400000UL
-#define ASLR_STACK_SIZE     0x200000UL
+#define ASLR_STACK_ALIGN    0x200000UL
+#endif
 
 static int aslr_in_window(uint64_t addr)
 {
@@ -1349,7 +1361,7 @@ static int aslr_in_window(uint64_t addr)
 
 static int aslr_stack_in_window(uint64_t sp)
 {
-    uint64_t base = sp & ~(ASLR_STACK_SIZE - 1UL);
+    uint64_t base = sp & ~(ASLR_STACK_ALIGN - 1UL);
     return base >= ASLR_STACK_RND_BASE && base < ASLR_STACK_RND_END;
 }
 
@@ -1607,7 +1619,7 @@ void test_aslr_stack_randomized(void)
                  "iter %d sp=%016lx out of stack ASLR window", i, (unsigned long)sp);
             return;
         }
-        uint64_t base = sp & ~(ASLR_STACK_SIZE - 1UL);
+        uint64_t base = sp & ~(ASLR_STACK_ALIGN - 1UL);
         bases[i] = base;
         int seen = 0;
         for (int j = 0; j < i; j++) {
@@ -1625,14 +1637,14 @@ void test_aslr_stack_randomized(void)
 
     /* fork() preserves parent's randomized stack base */
     volatile uint64_t parent_marker = 0;
-    uint64_t parent_base = (uint64_t)(uintptr_t)&parent_marker & ~(ASLR_STACK_SIZE - 1UL);
+    uint64_t parent_base = (uint64_t)(uintptr_t)&parent_marker & ~(ASLR_STACK_ALIGN - 1UL);
     int fds[2];
     if (pipe(fds) == 0) {
         int64_t pid = fork();
         if (pid == 0) {
             close(fds[0]);
             volatile uint64_t child_marker = 0;
-            uint64_t child_base = (uint64_t)(uintptr_t)&child_marker & ~(ASLR_STACK_SIZE - 1UL);
+            uint64_t child_base = (uint64_t)(uintptr_t)&child_marker & ~(ASLR_STACK_ALIGN - 1UL);
             write(fds[1], &child_base, sizeof(child_base));
             close(fds[1]);
             _exit(0);
