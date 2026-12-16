@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`9066cdc8`（master，2026-12-15）　**日期**：2026-12-15
+> **基准**：`a00492d`（master，2026-12-16）　**日期**：2026-12-17
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -13,6 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
+| **P2** | 架构治理 / 扩展性 | 5 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前五轮 44 项 `DUP-1..18` / `ABS-S1..16` / `ABS-D1..10` 已全部闭环；第六轮基于多线程、`libc` 与 `ospkg` 新提交新增 5 项：`DUP-19..21` / `ABS-S17` / `ABS-D11`） |
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -57,6 +58,39 @@
 | **GICv2 Group 0 / NS Group 1 交接取证** | 条件阻断 | ✅ 软件侧已就绪（PMR 写后读回审计已在代码中）；**仍待** TF-A Group 1 实测 + 实机 IRQ 覆盖（CNTP 每核 / 定向 SGI / **物理 SError 注入**）——**仅余 RPi5 侧**（PL011 RX→TTY 已由 RPi5 取得真机证据，2026-11-28，MSI-X 路径，**不属** TF-A Group 1 交接）；**Q8B 实为 GICv3（`intids=992`）不适用本项**，其 CNTP 每核 / 跨核 shootdown / `dynamic_smp_probe` 已于 2026-12-12 取得真机证据 | [`arch.md`](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · [RP1 IRQ](testing/aarch64-rp1-irq.md) |
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
+
+## P2 子系统与跨架构治理（代码去重与抽象校准）
+
+前五轮治理扫描识别的 **44 项**原子任务（`DUP-1..18`、`ABS-S1..16`、`ABS-D1..10` 及第四轮信号投递收尾）已全部闭环（详见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。
+
+### 第六轮扫描：多线程、libc 并发原语与 ospkg 压缩栈（`a00492d`，2026-12-17，5 项）
+
+本轮基于 `d6376ff..a00492d` 新增的单进程多线程内核/libc 栈、`fcntl` 记录锁与 `ospkg` zstd/lz4 压缩链路扫描，拆分为 **5 项**可独立验收的原子任务（已跳过 `roadmap.md` 末尾已单独建档的 AArch64 跨核 IPI quiesce 与流式 ELF 加载）：
+
+#### 1. 同类对象间的冗余与重复代码（`DUP-19` ~ `DUP-21`）
+
+| 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
+|------|--------|-----------|----------|--------------|
+| **`DUP-19`** | **高** | `libc/` 内三处各自复制了完全相同的三态（`0/1/2`）futex 互斥锁加解锁循环：`libc/pthread/mutex.c`（33–40、66–71 行）、`libc/stdio/stdio_file.c`（74–91 行 `stdio_futex_lock`/`unlock`）与 `libc/stdlib/malloc.c`（60–77 行 `malloc_lock_acquire`/`release`） | 抽离内部共享头文件 `libc/include/pthread/futex_lock.h`（提供 `static inline` 的 `__libc_futex_lock(int *)` / `__libc_futex_unlock(int *)`），由 `mutex.c`、`stdio_file.c` 与 `malloc.c` 统一复用 | 三处源码不再各自实现三态 futex 状态机；双架构 `libc` 构建与 `systest` 多线程套件（`test_thread`）全绿 |
+| **`DUP-20`** | **中** | 双架构用户线程准备与丢弃路径（`kernel/arch/x86_64/sched/thread.c:37-56, 77-92` 与 `kernel/arch/aarch64/sched/thread.c:59-89, 116-133`）重复实现相同的用户指针边界与 16 字节栈对齐校验（`entry`/`stack_top`/`tls_base`/`clear_child_tid`）以及 `fpu_area_alloc()` + `mm_get()` / `kfree(fpu_save)` + `mm_put()` 生命周期管理；同时 x86 `arch_thread_pick_cpu()`（16–28 行）与 `arch_fork_pick_cpu()`（`x86_64/sched/fork.c:574-587`）重复同一套全核 `cpumask_alloc` + `sched_pick_cpu_mask` 逻辑 | 将共享的 `parent->addr_limit` 参数校验、`fpu_area_alloc()` 与 `mm_get()`/`mm_put()`、`kfree(fpu_save)` 上提至中立 `kernel/sched/thread.c`（`sched_thread_task_prepare`/`discard`），双架构仅保留寄存器帧、TLS 与 `aarch64_user_task` 初始化；x86 侧收敛 `arch_thread_pick_cpu()` 与 `arch_fork_pick_cpu()` 的全核选核逻辑 | 双架构 `sched/thread.c` 不再重复参数校验与 `fpu_save`/`mm` 引用管理；双架构编译、宿主测试与 `systest` `test_thread` 全绿 |
+| **`DUP-21`** | **低** | `tools/ospkg_compress.c`（108–169、255–321 行）与 `user/ospkg/ospkg_pkg.c`（297–336、480–509 行）各自维护 zstd/lz4 魔数常量与流式解压循环（帧结束、尾随字节与截断错误判定） | 抽离共享的压缩魔数头文件与可复用流式解压核心（供宿主工具 `tools/ospkg_compress.c` 与目标端 `user/ospkg/ospkg_pkg.c` 共编） | 宿主压缩工具与目标端 `ospkg` 共用同一份魔数与流式解压状态机；宿主 `ospkg` 单测与双架构 `ospkg-e2e` 全绿 |
+
+#### 2. 硬件架构中立抽象过浅 / 抽象泄露（`ABS-S17`）
+
+| 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
+|------|--------|-----------|----------|--------------|
+| **`ABS-S17`** | **高** | 中立文件 `libc/pthread/thread.c` 内嵌 4 处 `#if defined(__x86_64__)` / `#elif defined(__aarch64__)` 条件编译与内联汇编（17–20 行 `OS01_ARCH_SET_FS/GET_FS`、39–60 行 `install_main_tls()`、79–83 行 `__libc_tcb_current()` 的 `movq %%fs:0` / `mrs tpidr_el0`、149–168 行 `__pthread_entry_stub()` 裸汇编入口），破坏 `libc/include/libc_arch/` 既有的架构隔离边界 | 新增 `libc/include/libc_arch/tls.h`（分派至 `libc_arch/{x86_64,aarch64}/tls.h`）封装 `libc_arch_tls_get()` / `libc_arch_tls_set()`，并将 `__pthread_entry_stub` 迁至 `libc/arch/{x86_64,aarch64}/` 独立汇编或架构头文件 | `grep -rn "__x86_64__\|__aarch64__" libc/pthread/` 返回 0 命中；双架构 `libc` 构建与 `systest` `test_thread` / `test_tls` 全绿 |
+
+#### 3. 硬件架构中立抽象过深 / 冗余封装（`ABS-D11`）
+
+| 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
+|------|--------|-----------|----------|--------------|
+| **`ABS-D11`** | **中** | `libc/include/libc_arch/atomic.h` 连同 `libc_arch/x86_64/atomic.h`（32 行）与 `libc_arch/aarch64/atomic.h`（59 行）仅为 3 个 32 位原语（`libc_atomic_xchg32` / `cas32` / `store32_release`）维护三文件架构分派层与手写汇编；但 `x86_64/atomic.h:29` 本身已直接调 `__atomic_store_n`，且同批 `libc/pthread/{mutex,cond,thread,once,key}.c` 与 `libc/stdio/stdio_file.c` 已全面采用 Clang 标准 `__atomic_*` 内建原语，导致两套原子 API 混用 | 结合 `DUP-19` 将 3 个原语统一替换为中立的 Clang `__atomic_exchange_n` / `__atomic_compare_exchange_n` / `__atomic_store_n`（ARMv8.0-A 目标下 Clang 默认生成等价 `ldaxr`/`stlxr` 且不依赖 LSE），删除 `libc/include/libc_arch/{x86_64,aarch64}/atomic.h` 冗余分派层 | `libc/` 统一使用 `__atomic_*` 风格，删除 `libc_arch/*/atomic.h`；确认 aarch64 目标反汇编无 LSE 指令且双架构 `test_thread` 全绿 |
+
+**第六轮建议推进批次**：
+1. **libc 线程与并发层收敛（强关联，可同 PR 合入）**：`ABS-D11` + `DUP-19` + `ABS-S17`（清退手写原子分派层 → 收口三处 futex 锁 → 抽离 `libc_arch/tls.h` 彻底净化 `libc/pthread/`）。
+2. **内核线程创建去重**：`DUP-20`（独立内核改动，双架构 `test_thread` 验收）。
+3. **ospkg 解压共享**：`DUP-21`（低优先级，可在下次扩展压缩格式或包结构时顺带合入）。
 
 ## P3 GUI
 
