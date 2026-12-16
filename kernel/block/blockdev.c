@@ -330,15 +330,10 @@ int block_device_write(block_device_t *dev, uint64_t lba,
 
     // ARCH-6: same physical-disk-only rule as the read path above.
     if (dev->parent == NULL) {
-        const uint8_t *in = buffer;
-        for (uint32_t i = 0; i < count; i++) {
-            int ret = bcache_write_sector(dev, lba + i, in + (size_t)i * BCACHE_SECTOR);
-            if (ret != 0) {
-                dev->last_error = ret;
-                return ret;
-            }
-        }
-        return 0;
+        int ret = bcache_write_sectors(dev, lba, count, buffer);
+        if (ret != 0)
+            dev->last_error = ret;
+        return ret;
     }
 
     int ret = dev->ops->write(dev, lba, count, buffer);

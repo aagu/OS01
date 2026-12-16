@@ -31,7 +31,6 @@ static inline void ext2_unlock(ext2_fs_t *fs)
 // Forward declarations for the index-chain helpers defined further
 // down (the "Indirect index tables" section): the orphan-reclaim path
 // frees a whole chain and sits above their definition.
-static void ext2_free_tree(ext2_fs_t *fs, uint32_t tbl, uint32_t depth);
 
 #ifdef OS01_SELFTEST
 static ext2_fs_t *ext2_selftest_fs;  // set by ext2_init, used by selftests
@@ -245,6 +244,102 @@ static __attribute__((noinline)) void free_block(ext2_fs_t *fs, uint32_t block)
     ext2_write_superblock(fs);
 }
 
+// ── Batched data-block free (1 bitmap RMW per group, 1 superblock write) ─
+typedef struct {
+    ext2_fs_t *fs;
+    uint32_t   cur_group;
+    uint8_t   *bitmap_buf;
+    bool       bitmap_dirty;
+    bool       sb_dirty;
+} ext2_free_batch_t;
+
+static void ext2_free_batch_init(ext2_free_batch_t *b, ext2_fs_t *fs)
+{
+    b->fs           = fs;
+    b->cur_group    = UINT32_MAX;
+    b->bitmap_buf   = kmalloc(4096);
+    b->bitmap_dirty = false;
+    b->sb_dirty     = false;
+}
+
+static void ext2_free_batch_flush_group(ext2_free_batch_t *b)
+{
+    if (!b || !b->bitmap_dirty || !b->bitmap_buf)
+        return;
+    if (b->cur_group < b->fs->num_block_groups) {
+        uint32_t bitmap_block = b->fs->bgdesc_table[b->cur_group].bg_block_bitmap;
+        ext2_write_block(b->fs, bitmap_block, b->bitmap_buf);
+    }
+    b->bitmap_dirty = false;
+}
+
+static void ext2_free_batch_add(ext2_free_batch_t *b, uint32_t block)
+{
+    if (block == 0)
+        return;
+    if (!b)
+        return;
+    ext2_fs_t *fs = b->fs;
+    if (!b->bitmap_buf) {
+        free_block(fs, block);
+        return;
+    }
+
+    uint32_t group = block / fs->blocks_per_group;
+    if (group >= fs->num_block_groups)
+        return;
+
+    if (group != b->cur_group) {
+        ext2_free_batch_flush_group(b);
+        uint32_t bitmap_block = fs->bgdesc_table[group].bg_block_bitmap;
+        if (ext2_read_block(fs, bitmap_block, b->bitmap_buf) != 0) {
+            b->cur_group = UINT32_MAX;
+            return;
+        }
+        b->cur_group = group;
+    }
+
+    uint32_t index    = block % fs->blocks_per_group;
+    uint32_t byte_idx = index / 8;
+    uint32_t bit      = index % 8;
+
+    b->bitmap_buf[byte_idx] &= ~(1u << bit);
+    b->bitmap_dirty = true;
+
+    fs->bgdesc_table[group].bg_free_blocks_count++;
+    fs->sb_raw.s_free_blocks_count++;
+    b->sb_dirty = true;
+}
+
+static void ext2_free_batch_finish(ext2_free_batch_t *b)
+{
+    if (!b)
+        return;
+    ext2_free_batch_flush_group(b);
+    if (b->sb_dirty) {
+        ext2_write_superblock(b->fs);
+        b->sb_dirty = false;
+    }
+    if (b->bitmap_buf) {
+        kfree(b->bitmap_buf);
+        b->bitmap_buf = NULL;
+    }
+    b->cur_group = UINT32_MAX;
+}
+
+static inline void ext2_free_block_maybe_batched(ext2_fs_t *fs,
+                                                 ext2_free_batch_t *batch,
+                                                 uint32_t block)
+{
+    if (batch)
+        ext2_free_batch_add(batch, block);
+    else
+        free_block(fs, block);
+}
+
+static void ext2_free_tree_batched(ext2_fs_t *fs, uint32_t tbl,
+                                   uint32_t depth, ext2_free_batch_t *batch);
+
 // ── Allocate and initialize an inode ────────────────────
 // Returns inode number or 0 on failure.
 static __attribute__((noinline)) uint32_t alloc_inode(ext2_fs_t *fs, uint16_t mode)
@@ -395,15 +490,18 @@ static int ext2_reclaim_orphan_inode_locked(ext2_fs_t *fs, uint32_t target_ino)
         return -EIO;
     }
 
+    ext2_free_batch_t batch;
+    ext2_free_batch_init(&batch, fs);
+
     if ((inode.i_mode & EXT2_S_IFMT) == EXT2_S_IFLNK) {
         if (inode.i_blocks > 0 && inode.i_block[0] != 0) {
-            free_block(fs, inode.i_block[0]);
+            ext2_free_batch_add(&batch, inode.i_block[0]);
             inode.i_block[0] = 0;
         }
     } else {
         for (int i = 0; i < 12; i++) {
             if (inode.i_block[i] != 0) {
-                free_block(fs, inode.i_block[i]);
+                ext2_free_batch_add(&batch, inode.i_block[i]);
                 inode.i_block[i] = 0;
             }
         }
@@ -411,6 +509,7 @@ static int ext2_reclaim_orphan_inode_locked(ext2_fs_t *fs, uint32_t target_ino)
             uint32_t ptrs_per_block = fs->block_size / sizeof(uint32_t);
             uint32_t *indirect = kmalloc(4096);
             if (!indirect) {
+                ext2_free_batch_finish(&batch);
                 for (int i = 0; i < EXT2_MAX_ORPHANS; i++) {
                     if (fs->orphans[i].ino == target_ino && fs->orphans[i].state == 2) {
                         fs->orphans[i].state = 1;
@@ -422,6 +521,7 @@ static int ext2_reclaim_orphan_inode_locked(ext2_fs_t *fs, uint32_t target_ino)
             }
             if (ext2_read_block(fs, inode.i_block[12], indirect) != 0) {
                 kfree(indirect);
+                ext2_free_batch_finish(&batch);
                 for (int i = 0; i < EXT2_MAX_ORPHANS; i++) {
                     if (fs->orphans[i].ino == target_ino && fs->orphans[i].state == 2) {
                         fs->orphans[i].state = 1;
@@ -432,10 +532,10 @@ static int ext2_reclaim_orphan_inode_locked(ext2_fs_t *fs, uint32_t target_ino)
                 return -EIO;
             }
             for (uint32_t i = 0; i < ptrs_per_block; i++) {
-                if (indirect[i] != 0) free_block(fs, indirect[i]);
+                if (indirect[i] != 0) ext2_free_batch_add(&batch, indirect[i]);
             }
             kfree(indirect);
-            free_block(fs, inode.i_block[12]);
+            ext2_free_batch_add(&batch, inode.i_block[12]);
             inode.i_block[12] = 0;
         }
         // Double indirect (block 13) and triple indirect (block 14):
@@ -443,15 +543,16 @@ static int ext2_reclaim_orphan_inode_locked(ext2_fs_t *fs, uint32_t target_ino)
         // whose tail lives past the single-indirect range does not leak
         // its blocks when the inode is reclaimed.
         if (inode.i_block[13] != 0) {
-            ext2_free_tree(fs, inode.i_block[13], 2);
+            ext2_free_tree_batched(fs, inode.i_block[13], 2, &batch);
             inode.i_block[13] = 0;
         }
         if (inode.i_block[14] != 0) {
-            ext2_free_tree(fs, inode.i_block[14], 3);
+            ext2_free_tree_batched(fs, inode.i_block[14], 3, &batch);
             inode.i_block[14] = 0;
         }
     }
 
+    ext2_free_batch_finish(&batch);
     inode.i_blocks = 0;
     inode.i_size = 0;
     ext2_write_inode(fs, target_ino, &inode);
@@ -714,7 +815,8 @@ static __attribute__((noinline)) uint32_t ext2_bmap_alloc(ext2_fs_t *fs, ext2_in
 // The return value reports whether the LEVEL-0 table is now empty —
 // the caller then frees it and clears the inode entry that named it.
 static __attribute__((noinline)) bool ext2_free_chain(ext2_fs_t *fs, uint32_t *tables,
-                                uint32_t *path, uint32_t depth, bool *removed)
+                                uint32_t *path, uint32_t depth, bool *removed,
+                                ext2_free_batch_t *batch)
 {
     uint32_t ptrs_per_block = fs->block_size / sizeof(uint32_t);
     uint32_t *buf = kmalloc(4096);
@@ -725,16 +827,16 @@ static __attribute__((noinline)) bool ext2_free_chain(ext2_fs_t *fs, uint32_t *t
         uint32_t child = buf[path[0]];
         if (child != 0) {
             if (depth == 1) {
-                free_block(fs, child);
+                ext2_free_block_maybe_batched(fs, batch, child);
                 buf[path[0]] = 0;
                 if (removed) *removed = true;
             } else {
                 tables[1] = child;
                 bool inner_removed = false;
                 if (ext2_free_chain(fs, tables + 1, path + 1, depth - 1,
-                                    &inner_removed)) {
+                                    &inner_removed, batch)) {
                     /* the nested table is empty now — release it */
-                    free_block(fs, child);
+                    ext2_free_block_maybe_batched(fs, batch, child);
                     buf[path[0]] = 0;
                 }
                 if (inner_removed && removed) *removed = true;
@@ -752,12 +854,13 @@ static __attribute__((noinline)) bool ext2_free_chain(ext2_fs_t *fs, uint32_t *t
 // Remove the mapping of one logical block: free the data block it
 // pointed at and clear the pointer.  Returns true when a mapping was
 // removed.
-static __attribute__((noinline)) bool ext2_bmap_free(ext2_fs_t *fs, ext2_inode_t *inode,
-                                uint32_t logical_block)
+static __attribute__((noinline)) bool ext2_bmap_free_batched(ext2_fs_t *fs,
+                                ext2_inode_t *inode, uint32_t logical_block,
+                                ext2_free_batch_t *batch)
 {
     if (logical_block < 12) {
         if (inode->i_block[logical_block] == 0) return false;
-        free_block(fs, inode->i_block[logical_block]);
+        ext2_free_block_maybe_batched(fs, batch, inode->i_block[logical_block]);
         inode->i_block[logical_block] = 0;
         return true;
     }
@@ -795,12 +898,12 @@ static __attribute__((noinline)) bool ext2_bmap_free(ext2_fs_t *fs, ext2_inode_t
     if (tables[0] == 0) return false;
 
     bool removed = false;
-    bool empty = ext2_free_chain(fs, tables, path, depth, &removed);
+    bool empty = ext2_free_chain(fs, tables, path, depth, &removed, batch);
     if (!removed) return false;
 
     /* The level-0 table is empty: release it and clear the inode entry. */
     if (empty) {
-        free_block(fs, tables[0]);
+        ext2_free_block_maybe_batched(fs, batch, tables[0]);
         if (depth == 1) {
             inode->i_block[12] = 0;
         } else if (depth == 2) {
@@ -816,8 +919,9 @@ static __attribute__((noinline)) bool ext2_bmap_free(ext2_fs_t *fs, ext2_inode_t
 // Free every data block reachable through an index chain and then the
 // chain's own tables.  `tbl` is the outermost table and `depth` the
 // number of table levels below it (1 = single, 2 = double, 3 = triple).
-static __attribute__((noinline)) void ext2_free_tree(ext2_fs_t *fs, uint32_t tbl,
-                                uint32_t depth)
+static __attribute__((noinline)) void ext2_free_tree_batched(ext2_fs_t *fs,
+                                uint32_t tbl, uint32_t depth,
+                                ext2_free_batch_t *batch)
 {
     if (tbl == 0) return;
     uint32_t ptrs_per_block = fs->block_size / sizeof(uint32_t);
@@ -826,19 +930,19 @@ static __attribute__((noinline)) void ext2_free_tree(ext2_fs_t *fs, uint32_t tbl
         /* Without a buffer the children cannot be enumerated: release
          * the table itself and leak its children rather than risk a
          * double free. */
-        free_block(fs, tbl);
+        ext2_free_block_maybe_batched(fs, batch, tbl);
         return;
     }
     if (ext2_read_block(fs, tbl, buf) == 0) {
         for (uint32_t i = 0; i < ptrs_per_block; i++) {
             uint32_t child = buf[i];
             if (child == 0) continue;
-            if (depth <= 1) free_block(fs, child);
-            else ext2_free_tree(fs, child, depth - 1);
+            if (depth <= 1) ext2_free_block_maybe_batched(fs, batch, child);
+            else ext2_free_tree_batched(fs, child, depth - 1, batch);
         }
     }
     kfree(buf);
-    free_block(fs, tbl);
+    ext2_free_block_maybe_batched(fs, batch, tbl);
 }
 
 // ── Find a directory entry by name ──────────────────────
@@ -1135,12 +1239,14 @@ static int ext2_write_locked(ext2_fs_t *fs, struct vfs_node *node,
         uint32_t phys = ext2_bmap(fs, inode, logical_block);
         if (phys == 0) { write_err = -EIO; break; }
 
-        if (ext2_read_block(fs, phys, block_buf) != 0) {
-            write_err = -EIO; break;
-        }
-
         uint32_t chunk = fs->block_size - block_off;
         if (chunk > remaining) chunk = (uint32_t)remaining;
+
+        if (block_off != 0 || chunk < fs->block_size) {
+            if (ext2_read_block(fs, phys, block_buf) != 0) {
+                write_err = -EIO; break;
+            }
+        }
 
         memcpy(block_buf + block_off, src, chunk);
         if (ext2_write_block(fs, phys, block_buf) != 0) {
@@ -1274,26 +1380,21 @@ static __attribute__((noinline)) int ext2_vfs_truncate(struct vfs_node *node, ui
             }
         }
     } else if (new_size < inode.i_size) {
-        // Shrink: free excess blocks
+        // Shrink: free excess blocks in a single bitmap/superblock batch
+        ext2_free_batch_t batch;
+        ext2_free_batch_init(&batch, fs);
         for (uint32_t lb = new_blocks; lb < old_blocks; lb++) {
             uint32_t phys = ext2_bmap(fs, &inode, lb);
             if (phys == 0) continue;
 
-            // Free the data block and clear its pointer.  ext2_bmap_free()
-            // walks the SAME index chain the read and write paths use, so
-            // the double- and triple-indirect levels are handled too — the
-            // previous single-indirect-only code indexed the table with
-            // `lb - 12`, which ran past the end of the table for any
-            // logical block in the double-indirect range.
-            if (!ext2_bmap_free(fs, &inode, lb)) {
-                /* The chain could not be updated.  Releasing the block
-                 * here would leave the inode pointing at it, so abort
-                 * the truncate instead and keep the file intact. */
+            if (!ext2_bmap_free_batched(fs, &inode, lb, &batch)) {
+                ext2_free_batch_finish(&batch);
                 ext2_unlock(fs);
                 return -EIO;
             }
             inode.i_blocks -= fs->block_size / 512;
         }
+        ext2_free_batch_finish(&batch);
     }
 
     inode.i_size = new_size;

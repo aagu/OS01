@@ -31,6 +31,8 @@ int bcache_read_sector(struct block_device *dev, uint64_t lba, void *buf);
 int bcache_read_sectors(struct block_device *dev, uint64_t lba,
                         uint32_t count, void *buf);
 int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf);
+int bcache_write_sectors(struct block_device *dev, uint64_t lba,
+                         uint32_t count, const void *buf);
 
 // Write back every dirty buffer keyed by dev.  Snapshot semantics:
 // dirty keys present when the call starts are on the backend when this

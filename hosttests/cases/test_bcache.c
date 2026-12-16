@@ -1135,6 +1135,43 @@ TEST_FUNC(read_coalesces_and_readahead)
     bcache_reset_for_test();
 }
 
+TEST_FUNC(write_sectors_batched)
+{
+    fake_init(&s_big, s_big_backend, BIG_SECTORS);
+    s_write_hook = NULL;
+    struct block_device_desc desc = {
+        .name = "bcachefakewb", .sector_count = BIG_SECTORS,
+        .sector_size = BCACHE_SECTOR,
+        .ops = &fake_ops, .private_data = &s_big, .parent = NULL,
+        .kind = BLOCK_DISK,
+    };
+    assert_eq(0, block_device_register(&desc, &s_disk));
+
+    uint8_t bulk[20 * 512];
+    uint8_t out[20 * 512];
+
+    // First write misses cache and populates 20 contiguous sectors.
+    for (uint32_t i = 0; i < 20; i++)
+        memset(bulk + i * 512, (int)(0x30u + i), 512);
+    assert_eq(0, bcache_write_sectors(s_disk, 200, 20, bulk));
+
+    // Second write hits all 20 resident sectors via the batched fast path.
+    for (uint32_t i = 0; i < 20; i++)
+        memset(bulk + i * 512, (int)(0x70u + i), 512);
+    assert_eq(0, bcache_write_sectors(s_disk, 200, 20, bulk));
+
+    assert_eq(0, bcache_read_sectors(s_disk, 200, 20, out));
+    assert_eq(0, memcmp(out, bulk, sizeof(bulk)));
+
+    assert_eq(0, bcache_flush_device(s_disk));
+    for (uint32_t i = 0; i < 20; i++)
+        assert_eq(0, memcmp(s_big.backend[200 + i], bulk + i * 512, 512));
+
+    block_device_unregister_boot(s_disk);
+    s_disk = NULL;
+    bcache_reset_for_test();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(init_oom_retry),
     TEST_ENTRY(read_miss_fills),
@@ -1164,6 +1201,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(evict_coalesces_contiguous_dirty_run),
     TEST_ENTRY(flush_coalesces_contiguous_dirty_run),
     TEST_ENTRY(read_coalesces_and_readahead),
+    TEST_ENTRY(write_sectors_batched),
 TEST_LIST_END
 
 int main(void)

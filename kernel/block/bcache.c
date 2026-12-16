@@ -987,6 +987,80 @@ int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf)
     }
 }
 
+// Batched multi-sector write: amortizes g_bcache_lock across contiguous
+// resident non-BUSY hits while delegating misses and BUSY entries to
+// bcache_write_sector() so all eviction and serialization invariants stay
+// identical.
+int bcache_write_sectors(struct block_device *dev, uint64_t lba,
+                         uint32_t count, const void *buf)
+{
+    if (!g_bcache_ready)
+        return -ENOMEM;
+    if (!dev || !dev->present)
+        return -EINVAL;
+    if (dev->sector_size != BCACHE_SECTOR)
+        return -EINVAL;
+    if (count == 0)
+        return 0;
+    if (!buf)
+        return -EINVAL;
+
+    const uint8_t *in = (const uint8_t *)buf;
+    uint32_t pos = 0;
+
+    while (pos < count) {
+        bcache_buf_t *hits[16];
+        uint32_t nhits = 0;
+        uint32_t max_batch = count - pos;
+        if (max_batch > 16u)
+            max_batch = 16u;
+
+        uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
+        for (uint32_t k = 0; k < max_batch; k++) {
+            bcache_buf_t *b = bcache_hash_lookup(dev, lba + pos + k);
+            if (!b || (b->flags & BC_BUSY))
+                break;
+            b->refcnt++;
+            bcache_lru_remove(b);
+            bcache_lru_push_front(b);
+            hits[nhits++] = b;
+        }
+        spin_unlock_irqrestore(&g_bcache_lock, flags);
+
+        if (nhits == 0) {
+            int ret = bcache_write_sector(dev, lba + pos,
+                                          in + (size_t)pos * BCACHE_SECTOR);
+            if (ret != 0)
+                return ret;
+            pos++;
+            continue;
+        }
+
+        for (uint32_t k = 0; k < nhits; k++) {
+            uint64_t dflags = spin_lock_irqsave(&hits[k]->data_lock);
+            memcpy(hits[k]->data,
+                   in + (size_t)(pos + k) * BCACHE_SECTOR,
+                   BCACHE_SECTOR);
+            spin_unlock_irqrestore(&hits[k]->data_lock, dflags);
+        }
+
+        int wake_any = 0;
+        flags = spin_lock_irqsave(&g_bcache_lock);
+        for (uint32_t k = 0; k < nhits; k++) {
+            hits[k]->flags |= BC_VALID | BC_DIRTY;
+            if (--hits[k]->refcnt == 0)
+                wake_any = 1;
+        }
+        spin_unlock_irqrestore(&g_bcache_lock, flags);
+        if (wake_any)
+            wait_queue_wake_all(&g_bcache_wq);
+
+        pos += nhits;
+    }
+
+    return 0;
+}
+
 // ── Flush (spec §5.5: DIRTY-key snapshot + per-key BUSY drain) ────────
 int bcache_flush_device(struct block_device *dev)
 {
