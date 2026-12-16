@@ -154,3 +154,8 @@
 | **子系统与跨架构治理 ABS-D9 + ABS-S15 + ABS-S16：内核显示后端解耦（`fb_state` 去 BGA 桥接、翻页入 `fb_backend_ops`、双架构 BGA 探测提交收敛）**（`fb_state.c` 零引用 `bga`，`gfx.c` 零引用 `bga`/`bochs_dispi`，`arch/x86_64/driver/bga.c` 移除非 x86 桩；双架构 `validate-kernel` 与全量 `test-host` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-16：终端直写与 WM 渲染器共用 `terminal_damage` 损坏矩形与光标脏区模块**（抽离 `user/terminal/terminal_damage.{c,h}`，消除直写终端 `terminal_render.c` 桥接矩形合并死循环分叉；`test_terminal_render` / `test_terminal_wm` / `test_terminal_display` / `test_terminal_core` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-13 + ABS-S11 收尾：aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**（删除 `arch/thread.h` 中 aarch64 内联空桩与 `aarch64_do_signal_delivery()` 专名，aarch64 `NULL`/非 `EL0t` 帧复用 `signal_clear_ignored()` 使 `tty.c` 双架构行为一致；双架构 ELF 强符号审计 + 生产 TU 宿主测试 `test_aarch64_signal_delivery` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
+
+## Single-Process Multithreading Follow-ups
+
+- **AArch64 Cross-Core IPI Remote `mm` / TLB Quiesce**: Replace the v1 same-core `allowed_cpus` pinning for `PF_THREAD` tasks on AArch64 with an IPI-based remote `mm` and TLB quiesce barrier so threads within one process can execute concurrently across multiple AArch64 cores.
+- **Additional POSIX Synchronization Primitives**: Implement `pthread_rwlock_*`, `pthread_barrier_*`, and `pthread_atfork` on top of the exact-address futex and TCB infrastructure.
