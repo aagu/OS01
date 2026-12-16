@@ -99,6 +99,11 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 90 | `SYS_sendmsg` | rdi=sockfd, rsi=msg, rdx=flags | Send message and optional `SCM_RIGHTS` file descriptors over an `AF_UNIX` stream socket |
 | 91 | `SYS_recvmsg` | rdi=sockfd, rsi=msg, rdx=flags | Receive message and optional `SCM_RIGHTS` file descriptors from an `AF_UNIX` stream socket (supports `MSG_CMSG_CLOEXEC`) |
 | 92 | `SYS_memfd_create` | rdi=name, rsi=flags | Create an anonymous tmpfs-backed memory file (`MFD_CLOEXEC`, `MFD_ALLOW_SEALING`) with `fcntl` seal support |
+| 93 | `SYS_thread_create` | rdi=args | Create a new user thread sharing `mm` and `files` via `struct os01_thread_create_args`; returns new TID on success |
+| 94 | `SYS_gettid` | (none) | Return the caller's thread ID (`current->pid`), whereas `SYS_getpid` returns the thread-group ID (`tgid`) |
+| 95 | `SYS_thread_exit` | rdi=status | Exit only the calling thread (clearing `clear_child_tid` and waking 1 futex waiter if set); last thread triggers process exit |
+| 96 | `SYS_sched_yield` | (none) | Voluntarily yield the CPU to another runnable task |
+| 97 | `SYS_tgkill` | rdi=tgid, rsi=tid, rdx=sig | Send signal `sig` to thread `tid` within thread group `tgid` (`-ESRCH` if not found or group mismatch) |
 
 ## Definitions
 
