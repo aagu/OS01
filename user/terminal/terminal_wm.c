@@ -208,10 +208,18 @@ typedef struct {
 
 static void pty_tx_enqueue(term_wm_app_t *app, const uint8_t *data, size_t n)
 {
+    bool raw_cr = false;
+    struct termios tio;
+    if (app->pty_fd >= 0 && tcgetattr(app->pty_fd, &tio) == 0 &&
+        !(tio.c_iflag & ICRNL)) {
+        raw_cr = true;
+    }
     for (size_t i = 0u; i < n; ++i) {
         if (app->pty_tx_len >= PTY_TX_CAP) break;
         size_t tail = (app->pty_tx_head + app->pty_tx_len) % PTY_TX_CAP;
-        app->pty_tx_buf[tail] = data[i];
+        uint8_t b = data[i];
+        if (b == '\n' && raw_cr) b = '\r';
+        app->pty_tx_buf[tail] = b;
         app->pty_tx_len++;
     }
 }

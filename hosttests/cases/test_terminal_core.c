@@ -394,6 +394,34 @@ TEST_FUNC(test_resize_rejects_bad_dims) {
     assert_eq(3, core.rows);
 }
 
+static void feed_str(const char *s) {
+    for (size_t i = 0; s[i]; i++)
+        term_core_input(&core, (uint8_t)s[i]);
+}
+
+TEST_FUNC(test_tui_csi_params_sgr_osc_utf8) {
+    term_core_init(&core, 24, 80);
+
+    /* CSI row;col H (CUP) and SGR 38;5;231m + DECSCUSR \e[2 q + OSC + \e(B */
+    feed_str("\x1b(B\x1b]0;dte\x07\x1b[2 q\x1b[38;5;231m\x1b[5;12HX");
+    assert_eq(4, core.row);
+    assert_eq(12, core.col);
+    assert_eq('X', term_core_screen(&core)[4 * 80 + 11].glyph);
+
+    /* CHA (\e[3G) and VPA (\e[10d) */
+    feed_str("\x1b[10d\x1b[3GY");
+    assert_eq(9, core.row);
+    assert_eq(3, core.col);
+    assert_eq('Y', term_core_screen(&core)[9 * 80 + 2].glyph);
+
+    /* UTF-8 box-drawing '─' (E2 94 80) advances 1 column, not 3 */
+    feed_str("\x1b[2;1H\xe2\x94\x80Z");
+    assert_eq(1, core.row);
+    assert_eq(2, core.col);
+    assert_eq('-', term_core_screen(&core)[1 * 80 + 0].glyph);
+    assert_eq('Z', term_core_screen(&core)[1 * 80 + 1].glyph);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_init_blank),
     TEST_ENTRY(test_write_glyph),
@@ -415,6 +443,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_resize_expand_blank_and_parser_state),
     TEST_ENTRY(test_resize_enomem_each_array_unchanged),
     TEST_ENTRY(test_resize_rejects_bad_dims),
+    TEST_ENTRY(test_tui_csi_params_sgr_osc_utf8),
 TEST_LIST_END
 
 int main() {

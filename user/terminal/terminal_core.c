@@ -14,7 +14,41 @@
 #include <stdlib.h>
 #include <stdint.h>
 
-enum { CS_NORMAL = 0, CS_ESC = 1, CS_CSI = 2 };
+enum {
+    CS_NORMAL    = 0,
+    CS_ESC       = 1,
+    CS_CSI       = 2,
+    CS_ESC_SKIP1 = 3,
+    CS_OSC       = 4,
+    CS_OSC_ESC   = 5,
+};
+
+static uint8_t map_unicode_to_glyph(uint32_t cp)
+{
+    if (cp >= 0x20 && cp <= 0x7e)
+        return (uint8_t)cp;
+    switch (cp) {
+    case 0x2500: case 0x2501: return '-'; /* ─ ━ */
+    case 0x2502: case 0x2503: return '|'; /* │ ┃ */
+    case 0x250c: case 0x2510: case 0x2514: case 0x2518:
+    case 0x251c: case 0x2524: case 0x252c: case 0x2534:
+    case 0x253c: return '+';
+    case 0x2026: return '.'; /* … */
+    case 0x2190: return '<'; /* ← */
+    case 0x2192: return '>'; /* → */
+    case 0x2191: return '^'; /* ↑ */
+    case 0x2193: return 'v'; /* ↓ */
+    default:     return '?';
+    }
+}
+
+static void clamp_cursor(term_core_t *t)
+{
+    if (t->row < 0) t->row = 0;
+    if (t->rows > 0 && t->row >= t->rows) t->row = t->rows - 1;
+    if (t->col < 0) t->col = 0;
+    if (t->cols > 0 && t->col >= t->cols) t->col = t->cols - 1;
+}
 
 // Flat index into a [rows * cols] buffer.
 static inline int cell_idx(const term_core_t *t, int r, int c)
@@ -191,11 +225,45 @@ bool term_core_input(term_core_t *t, uint8_t c)
     bool changed = false;
 
     if (t->csi_state == CS_NORMAL && c == 0x1b) {
+        t->utf8_rem = 0;
         t->csi_state = CS_ESC;
         return false;
     }
+    if (t->csi_state == CS_ESC_SKIP1) {
+        t->csi_state = CS_NORMAL;
+        return false;
+    }
+    if (t->csi_state == CS_OSC) {
+        if (c == 0x07) {
+            t->csi_state = CS_NORMAL;
+        } else if (c == 0x1b) {
+            t->csi_state = CS_OSC_ESC;
+        }
+        return false;
+    }
+    if (t->csi_state == CS_OSC_ESC) {
+        t->csi_state = CS_NORMAL;
+        return false;
+    }
     if (t->csi_state == CS_ESC) {
-        if (c == '[') { t->csi_state = CS_CSI; t->csi_param = 0; t->csi_qmark = false; return false; }
+        if (c == '[') {
+            t->csi_state = CS_CSI;
+            t->csi_param = 0;
+            t->csi_qmark = false;
+            t->csi_nparams = 0;
+            t->csi_has_digit = false;
+            t->csi_prefix = 0;
+            memset(t->csi_params, 0, sizeof(t->csi_params));
+            return false;
+        }
+        if (c == ']') {
+            t->csi_state = CS_OSC;
+            return false;
+        }
+        if (c == '(' || c == ')' || c == '*' || c == '+') {
+            t->csi_state = CS_ESC_SKIP1;
+            return false;
+        }
         if (c == '7') { // DECSC: Save Cursor
             t->saved_row = t->row;
             t->saved_col = t->col;
@@ -205,10 +273,12 @@ bool term_core_input(term_core_t *t, uint8_t c)
         if (c == '8') { // DECRC: Restore Cursor
             t->row = t->saved_row;
             t->col = t->saved_col;
-            if (t->row < 0) t->row = 0;
-            if (t->row >= t->rows) t->row = t->rows - 1;
-            if (t->col < 0) t->col = 0;
-            if (t->col >= t->cols) t->col = t->cols - 1;
+            clamp_cursor(t);
+            t->csi_state = CS_NORMAL;
+            return true;
+        }
+        if (c == 'M') { // RI: Reverse Index
+            if (t->row > 0) t->row--;
             t->csi_state = CS_NORMAL;
             return true;
         }
@@ -217,13 +287,49 @@ bool term_core_input(term_core_t *t, uint8_t c)
     }
     if (t->csi_state == CS_CSI) {
         if (c == '?') { t->csi_qmark = true; return false; }
-        if (c >= '0' && c <= '9') { t->csi_param = t->csi_param * 10 + (c - '0'); return false; }
-        int p = t->csi_param ? t->csi_param : 1;
+        if (c == '>' || c == '<' || c == '=') { t->csi_prefix = c; return false; }
+        if (c >= '0' && c <= '9') {
+            if (t->csi_param < 100000)
+                t->csi_param = t->csi_param * 10 + (c - '0');
+            t->csi_has_digit = true;
+            return false;
+        }
+        if (c == ';' || c == ':') {
+            if (t->csi_nparams < 8)
+                t->csi_params[t->csi_nparams++] = t->csi_param;
+            t->csi_param = 0;
+            t->csi_has_digit = false;
+            return false;
+        }
+        /* Intermediate bytes (0x20..0x2f, e.g. space in DECSCUSR "\e[2 q") */
+        if (c >= 0x20 && c <= 0x2f) {
+            return false;
+        }
+        /* Finalize parameter list */
+        if ((t->csi_has_digit || t->csi_nparams > 0) && t->csi_nparams < 8) {
+            t->csi_params[t->csi_nparams++] = t->csi_param;
+        }
+        int p0 = (t->csi_nparams >= 1 && t->csi_params[0] > 0) ? t->csi_params[0] : 1;
+        int p1 = (t->csi_nparams >= 2 && t->csi_params[1] > 0) ? t->csi_params[1] : 1;
+        int raw0 = (t->csi_nparams >= 1) ? t->csi_params[0] : t->csi_param;
+
         switch (c) {
-        case 'A': t->row -= p; if (t->row < 0) t->row = 0; break;
-        case 'B': t->row += p; if (t->row >= t->rows) t->row = t->rows - 1; break;
-        case 'C': t->col += p; if (t->col >= t->cols) t->col = t->cols - 1; break;
-        case 'D': t->col -= p; if (t->col < 0) t->col = 0; break;
+        case 'A': t->row -= p0; clamp_cursor(t); changed = true; break;
+        case 'B': t->row += p0; clamp_cursor(t); changed = true; break;
+        case 'C': t->col += p0; clamp_cursor(t); changed = true; break;
+        case 'D': t->col -= p0; clamp_cursor(t); changed = true; break;
+        case 'E': t->row += p0; t->col = 0; clamp_cursor(t); changed = true; break;
+        case 'F': t->row -= p0; t->col = 0; clamp_cursor(t); changed = true; break;
+        case 'G':
+        case '`': t->col = p0 - 1; clamp_cursor(t); changed = true; break;
+        case 'd': t->row = p0 - 1; clamp_cursor(t); changed = true; break;
+        case 'H':
+        case 'f':
+            t->row = p0 - 1;
+            t->col = p1 - 1;
+            clamp_cursor(t);
+            changed = true;
+            break;
         case 's': // ANSI.SYS: Save Cursor
             t->saved_row = t->row;
             t->saved_col = t->col;
@@ -231,20 +337,24 @@ bool term_core_input(term_core_t *t, uint8_t c)
         case 'u': // ANSI.SYS: Restore Cursor
             t->row = t->saved_row;
             t->col = t->saved_col;
-            if (t->row < 0) t->row = 0;
-            if (t->row >= t->rows) t->row = t->rows - 1;
-            if (t->col < 0) t->col = 0;
-            if (t->col >= t->cols) t->col = t->cols - 1;
+            clamp_cursor(t);
             changed = true;
             break;
         case 'K':
-            if (t->csi_param == 0)      clear_line(t, t->col, t->cols);
-            else if (t->csi_param == 1) clear_line(t, 0, t->col + 1);
-            else                        clear_line(t, 0, t->cols);
+            if (raw0 == 0)      clear_line(t, t->col, t->cols);
+            else if (raw0 == 1) clear_line(t, 0, t->col + 1);
+            else                clear_line(t, 0, t->cols);
             changed = true;
             break;
+        case 'X': {
+            int end = t->col + p0;
+            if (end > t->cols) end = t->cols;
+            clear_line(t, t->col, end);
+            changed = true;
+            break;
+        }
         case 'J':
-            if (t->csi_param == 0) {
+            if (raw0 == 0) {
                 term_cell_t *buf = term_core_screen(t);
                 clear_line(t, t->col, t->cols);
                 for (int r = t->row + 1; r < t->rows; r++) {
@@ -254,7 +364,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
                 if (t->row == 0 && t->col == 0)
                     t->scroll_lines_pending = 0;
                 changed = true;
-            } else if (t->csi_param == 1) {
+            } else if (raw0 == 1) {
                 term_cell_t *buf = term_core_screen(t);
                 for (int r = 0; r < t->row; r++) {
                     for (int x = 0; x < t->cols; x++)
@@ -262,16 +372,15 @@ bool term_core_input(term_core_t *t, uint8_t c)
                 }
                 clear_line(t, 0, t->col + 1);
                 changed = true;
-            } else if (t->csi_param == 2) {
+            } else if (raw0 == 2 || raw0 == 3) {
                 clear_screen(t);
                 t->row = 0; t->col = 0;
                 changed = true;
             }
             break;
-        case 'H': t->row = 0; t->col = 0; break;
         case 'h':
-            if (t->csi_qmark && t->csi_param == 25) t->cursor_visible = true;
-            if (t->csi_qmark && t->csi_param == 1049) {
+            if (t->csi_qmark && raw0 == 25) t->cursor_visible = true;
+            if (t->csi_qmark && raw0 == 1049) {
                 t->saved_row = t->row;
                 t->saved_col = t->col;
                 t->alt_active = true;
@@ -282,23 +391,58 @@ bool term_core_input(term_core_t *t, uint8_t c)
             }
             break;
         case 'l':
-            if (t->csi_qmark && t->csi_param == 25) t->cursor_visible = false;
-            if (t->csi_qmark && t->csi_param == 1049) {
+            if (t->csi_qmark && raw0 == 25) t->cursor_visible = false;
+            if (t->csi_qmark && raw0 == 1049) {
                 t->alt_active = false;      // back to main buffer
                 term_core_mark_all_dirty(t); // full redraw of main
                 t->row = t->saved_row;
                 t->col = t->saved_col;
-                if (t->row < 0) t->row = 0;
-                if (t->row >= t->rows) t->row = t->rows - 1;
-                if (t->col < 0) t->col = 0;
-                if (t->col >= t->cols) t->col = t->cols - 1;
+                clamp_cursor(t);
                 changed = true;
             }
+            break;
+        default:
+            /* Consume unsupported CSI sequences (m SGR, r DECSTBM, etc.) */
             break;
         }
         t->csi_state = CS_NORMAL;
         return changed;
     }
+
+    // UTF-8 multi-byte decoding
+    if ((c & 0x80) != 0) {
+        if ((c & 0xe0) == 0xc0) {
+            t->utf8_cp = c & 0x1f;
+            t->utf8_rem = 1;
+            return false;
+        }
+        if ((c & 0xf0) == 0xe0) {
+            t->utf8_cp = c & 0x0f;
+            t->utf8_rem = 2;
+            return false;
+        }
+        if ((c & 0xf8) == 0xf0) {
+            t->utf8_cp = c & 0x07;
+            t->utf8_rem = 3;
+            return false;
+        }
+        if ((c & 0xc0) == 0x80 && t->utf8_rem > 0) {
+            t->utf8_cp = (t->utf8_cp << 6) | (c & 0x3f);
+            t->utf8_rem--;
+            if (t->utf8_rem > 0)
+                return false;
+            uint8_t g = map_unicode_to_glyph(t->utf8_cp);
+            set_glyph(t, t->col, t->row, g);
+            t->col++;
+            changed = true;
+            if (t->col >= t->cols) { t->col = 0; t->row++; }
+            if (t->row >= t->rows) scroll_active(t);
+            return changed;
+        }
+        t->utf8_rem = 0;
+        return false;
+    }
+    t->utf8_rem = 0;
 
 
     // Normal character

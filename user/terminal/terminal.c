@@ -54,12 +54,19 @@ static terminal_display_t disp;
 
 static void handle_input(char *buf, int n, int pty_fd, int ash_pid)
 {
+    bool raw_cr = false;
+    struct termios tio;
+    if (tcgetattr(pty_fd, &tio) == 0 && !(tio.c_iflag & ICRNL))
+        raw_cr = true;
+
     for (int i = 0; i < n; i++) {
         char c = buf[i];
         if (c == '\x03') {
             // ^C → send SIGINT directly (ash handles it even in raw mode)
             kill(ash_pid, SIGINT);
         }
+        if (c == '\n' && raw_cr)
+            c = '\r';
         write(pty_fd, &c, 1);
     }
 }

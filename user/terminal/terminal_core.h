@@ -29,10 +29,16 @@ typedef struct {
     bool cursor_visible;                // \e[?25h/l
     int  rows, cols;                    // usable dimensions
 
-    // CSI parser state
-    int  csi_state;                     // 0=normal 1=esc 2=csi
+    // CSI / ESC / UTF-8 parser state
+    int  csi_state;                     // 0=normal 1=esc 2=csi 3=esc_skip1 4=osc 5=osc_esc
     int  csi_param;
     bool csi_qmark;
+    int  csi_params[8];
+    int  csi_nparams;
+    bool csi_has_digit;
+    uint8_t csi_prefix;
+    uint32_t utf8_cp;
+    uint8_t  utf8_rem;
 
     // Scrolling state
     int  scroll_lines_pending;          // lines scrolled since last render flush
