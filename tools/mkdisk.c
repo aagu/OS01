@@ -429,18 +429,18 @@ int main(int argc, char **argv)
     for (int i = 0; i < nentries; i++)
         add_parent_dirs(entries[i].dest);
     for (int i = 0; i < ndirs; i++)
-        run_debugfs("debugfs -w %s -R \"mkdir %s\"", rootfs_tmp, dirs[i]);
+        run_debugfs("debugfs -w -R \"mkdir %s\" %s", dirs[i], rootfs_tmp);
 
     // Fill the root from the manifest rows.
     for (int i = 0; i < nentries; i++) {
         if (entries[i].is_symlink) {
-            run_debugfs("debugfs -w %s -R \"symlink %s %s\"",
-                        rootfs_tmp, entries[i].dest, entries[i].target);
+            run_debugfs("debugfs -w -R \"symlink %s %s\" %s",
+                        entries[i].dest, entries[i].target, rootfs_tmp);
         } else {
-            run_debugfs("debugfs -w %s -R \"write %s %s\"",
-                        rootfs_tmp, entries[i].src, entries[i].dest);
-            run_debugfs("debugfs -w %s -R \"set_inode_field %s mode 010%s\"",
-                        rootfs_tmp, entries[i].dest, entries[i].mode);
+            run_debugfs("debugfs -w -R \"write %s %s\" %s",
+                        entries[i].src, entries[i].dest, rootfs_tmp);
+            run_debugfs("debugfs -w -R \"set_inode_field %s mode 010%s\" %s",
+                        entries[i].dest, entries[i].mode, rootfs_tmp);
         }
     }
 
