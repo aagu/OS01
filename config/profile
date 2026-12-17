@@ -1,0 +1,6 @@
+# OS01 /etc/profile — system-wide login shell environment
+export PATH=/bin:/usr/bin
+export HOME=/root
+export TERM="${TERM:-xterm-256color}"
+[ -d "$HOME" ] && [ "$(pwd)" = "/" ] && cd "$HOME"
+

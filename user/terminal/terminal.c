@@ -144,7 +144,7 @@ int main(int argc, char **argv)
     struct stat st;
     bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
     const char *shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
-    char *ash_argv[] = { has_busybox ? "ash" : "sh", NULL };
+    char *ash_argv[] = { has_busybox ? "-ash" : "-sh", NULL };
     signal(SIGINT, SIG_IGN);
 
     int serial_fd = open("/dev/serial", O_WRONLY);

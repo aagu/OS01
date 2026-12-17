@@ -10,7 +10,8 @@ ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DI
                 /bin/sqlite3=$(USER_ARTIFACT_DIR)/sqlite3.elf:0755 \
                 /bin/dte=$(USER_ARTIFACT_DIR)/dte.elf:0755 \
                 /etc/inittab=$(INITTAB_FILE):0644 \
-                /etc/passwd=$(OS01_ROOT)/config/passwd:0644
+                /etc/passwd=$(OS01_ROOT)/config/passwd:0644 \
+                /etc/profile=$(OS01_ROOT)/config/profile:0644
 # Interpreter RUNTIME: ships in every x86_64 and aarch64 image (dynamic
 # mains need it, static programs lose nothing).
 ROOTFS_INTERP_FILES :=

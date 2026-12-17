@@ -692,7 +692,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
             exec(SH_PATH, argv_cmd, environ);
         } else {
             const char *shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
-            char *argv_sh[] = { (char *)(has_busybox ? "ash" : "sh"), NULL };
+            char *argv_sh[] = { (char *)(has_busybox ? "-ash" : "-sh"), NULL };
             exec(shell_path, argv_sh, environ);
         }
         _exit(127);
