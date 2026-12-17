@@ -1,0 +1,15 @@
+# thirdpart/dte.manifest
+# dte (craigbarnes/dte) input manifest (spec: third-party source manifests).
+#
+# The upstream submodule is pinned at release tag v1.11.1 and kept pristine;
+# OS01's minimal patches are applied to a staged build copy under
+# $(BUILD_DIR)/thirdparty/dte/src with generated build/ headers and
+# OS01 compatibility shims in config/dte/.
+DTE_SOURCE   := thirdpart/dte
+DTE_REVISION := 892aade3b33fce047b89d5daaff3c5775b50452f
+DTE_VERSION  := 1.11.1
+
+# Patch set applied to the pinned upstream, IN ORDER.
+DTE_PATCHES := \
+  0001-os01-stat-mtime.patch \
+  0002-os01-zero-len-rw.patch

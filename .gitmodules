@@ -34,3 +34,7 @@
 	path = thirdpart/tinycc
 	url = https://github.com/TinyCC/tinycc.git
 	shallow = true
+[submodule "thirdpart/dte"]
+	path = thirdpart/dte
+	url = https://github.com/craigbarnes/dte.git
+	shallow = true
