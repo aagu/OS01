@@ -129,7 +129,8 @@ bool term_wm_render_cursor_update(term_wm_render_t *r)
 }
 
 static void draw_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t dst_y,
-                              const uint8_t *mask, uint32_t mask_stride)
+                              const uint8_t *mask, uint32_t mask_stride,
+                              uint32_t fg, uint32_t bg)
 {
     uint32_t fw = r->font->width;
     uint32_t fh = r->font->height;
@@ -143,7 +144,7 @@ static void draw_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t dst_
         uint32_t *drow = r->shadow + (size_t)(dst_y + row) * (size_t)r->width + dst_x;
         for (uint32_t col = 0u; col < draw_w; ++col) {
             uint8_t bit = (uint8_t)(0x80u >> (col & 7u));
-            drow[col] = (mrow[col >> 3] & bit) ? r->fg : r->bg;
+            drow[col] = (mrow[col >> 3] & bit) ? fg : bg;
         }
     }
 }
@@ -225,7 +226,8 @@ void term_wm_render_flush(term_wm_render_t *r)
 
         for (int col = 0; col < core->cols; ++col) {
             if (term_core_is_dirty(core, row, col)) {
-                uint8_t g = screen[row * core->cols + col].glyph;
+                const term_cell_t *cell = &screen[row * core->cols + col];
+                uint8_t g = cell->glyph;
                 uint32_t glyph_idx;
                 if (g > 0u && (uint32_t)g < font->numglyph)
                     glyph_idx = (uint32_t)g;
@@ -237,7 +239,10 @@ void term_wm_render_flush(term_wm_render_t *r)
                 const uint8_t *mask = (const uint8_t *)font + font->headersize
                     + (size_t)glyph_idx * (size_t)font->bytesperglyph;
 
-                draw_glyph_shadow(r, (uint32_t)col * font->width, py, mask, mask_stride);
+                uint32_t cell_fg, cell_bg;
+                term_cell_resolve_colors(cell, r->fg, r->bg, &cell_fg, &cell_bg);
+                draw_glyph_shadow(r, (uint32_t)col * font->width, py, mask, mask_stride,
+                                  cell_fg, cell_bg);
                 term_core_clear_dirty(core, row, col);
             }
         }

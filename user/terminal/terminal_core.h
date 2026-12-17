@@ -15,9 +15,30 @@
 // actual framebuffer size (rows × cols), so any resolution works — there is
 // no hardcoded cell cap.  Buffers are laid out flat (row * cols + col).
 
+#define TERM_ATTR_BOLD    0x01u
+#define TERM_ATTR_REVERSE 0x02u
+
 typedef struct {
-    uint8_t glyph;     // 0 = blank
+    uint8_t  glyph;     // 0 = blank
+    uint8_t  attrs;     // TERM_ATTR_*
+    uint32_t fg;        // 0 = default fg, else 0xFF000000u | 0x00RRGGBB
+    uint32_t bg;        // 0 = default bg, else 0xFF000000u | 0x00RRGGBB
 } term_cell_t;
+
+static inline void term_cell_resolve_colors(const term_cell_t *cell,
+                                            uint32_t def_fg, uint32_t def_bg,
+                                            uint32_t *out_fg, uint32_t *out_bg)
+{
+    uint32_t cfg = cell->fg ? (cell->fg & 0x00FFFFFFu) : def_fg;
+    uint32_t cbg = cell->bg ? (cell->bg & 0x00FFFFFFu) : def_bg;
+    if (cell->attrs & TERM_ATTR_REVERSE) {
+        uint32_t tmp = cfg;
+        cfg = cbg;
+        cbg = tmp;
+    }
+    *out_fg = cfg;
+    *out_bg = cbg;
+}
 
 typedef struct {
     term_cell_t *main_buf;   // [rows * cols]
@@ -34,12 +55,17 @@ typedef struct {
     int  csi_state;                     // 0=normal 1=esc 2=csi 3=esc_skip1 4=osc 5=osc_esc
     int  csi_param;
     bool csi_qmark;
-    int  csi_params[8];
+    int  csi_params[16];
     int  csi_nparams;
     bool csi_has_digit;
     uint8_t csi_prefix;
     uint32_t utf8_cp;
     uint8_t  utf8_rem;
+
+    // Active SGR state
+    uint32_t cur_fg;
+    uint32_t cur_bg;
+    uint8_t  cur_attrs;
 
     // Scrolling state
     int  scroll_lines_pending;          // lines scrolled since last render flush

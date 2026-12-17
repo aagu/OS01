@@ -42,6 +42,99 @@ static uint8_t map_unicode_to_glyph(uint32_t cp)
     }
 }
 
+static uint32_t sgr_ansi_color(int idx, bool bright)
+{
+    static const uint32_t normal[8] = {
+        0x000000u, 0xCD3131u, 0x0DBC79u, 0xE5E510u,
+        0x2472C8u, 0xBC3FBCu, 0x11A8CDu, 0xE5E5E5u,
+    };
+    static const uint32_t hi[8] = {
+        0x666666u, 0xF14C4Cu, 0x23D18Bu, 0xF5F543u,
+        0x3B8EEAu, 0xD670D6u, 0x29B8DBu, 0xFFFFFFu,
+    };
+    if (idx < 0 || idx > 7) return 0xFF000000u;
+    return 0xFF000000u | (bright ? hi[idx] : normal[idx]);
+}
+
+static uint32_t sgr_256_color(int n)
+{
+    if (n < 0) n = 0;
+    if (n < 8)  return sgr_ansi_color(n, false);
+    if (n < 16) return sgr_ansi_color(n - 8, true);
+    if (n < 232) {
+        int c = n - 16;
+        int b = c % 6;
+        int g = (c / 6) % 6;
+        int r = c / 36;
+        uint32_t rv = r ? (uint32_t)(55 + r * 40) : 0u;
+        uint32_t gv = g ? (uint32_t)(55 + g * 40) : 0u;
+        uint32_t bv = b ? (uint32_t)(55 + b * 40) : 0u;
+        return 0xFF000000u | (rv << 16) | (gv << 8) | bv;
+    }
+    uint32_t gray = (uint32_t)(8 + (n - 232) * 10);
+    if (gray > 255u) gray = 255u;
+    return 0xFF000000u | (gray << 16) | (gray << 8) | gray;
+}
+
+static void apply_sgr(term_core_t *t)
+{
+    int count = t->csi_nparams;
+    if (count == 0) {
+        t->cur_fg = 0;
+        t->cur_bg = 0;
+        t->cur_attrs = 0;
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        int p = t->csi_params[i];
+        if (p == 0) {
+            t->cur_fg = 0;
+            t->cur_bg = 0;
+            t->cur_attrs = 0;
+        } else if (p == 1) {
+            t->cur_attrs |= TERM_ATTR_BOLD;
+        } else if (p == 22) {
+            t->cur_attrs &= (uint8_t)~TERM_ATTR_BOLD;
+        } else if (p == 7) {
+            t->cur_attrs |= TERM_ATTR_REVERSE;
+        } else if (p == 27) {
+            t->cur_attrs &= (uint8_t)~TERM_ATTR_REVERSE;
+        } else if (p >= 30 && p <= 37) {
+            t->cur_fg = sgr_ansi_color(p - 30, (t->cur_attrs & TERM_ATTR_BOLD) != 0);
+        } else if (p == 39) {
+            t->cur_fg = 0;
+        } else if (p >= 40 && p <= 47) {
+            t->cur_bg = sgr_ansi_color(p - 40, false);
+        } else if (p == 49) {
+            t->cur_bg = 0;
+        } else if (p >= 90 && p <= 97) {
+            t->cur_fg = sgr_ansi_color(p - 90, true);
+        } else if (p >= 100 && p <= 107) {
+            t->cur_bg = sgr_ansi_color(p - 100, true);
+        } else if ((p == 38 || p == 48) && i + 1 < count) {
+            int mode = t->csi_params[i + 1];
+            uint32_t col = 0;
+            bool ok = false;
+            if (mode == 5 && i + 2 < count) {
+                col = sgr_256_color(t->csi_params[i + 2]);
+                ok = true;
+                i += 2;
+            } else if (mode == 2 && i + 4 < count) {
+                uint32_t r = (uint32_t)(t->csi_params[i + 2] & 0xff);
+                uint32_t g = (uint32_t)(t->csi_params[i + 3] & 0xff);
+                uint32_t b = (uint32_t)(t->csi_params[i + 4] & 0xff);
+                col = 0xFF000000u | (r << 16) | (g << 8) | b;
+                ok = true;
+                i += 4;
+            }
+            if (ok) {
+                if (p == 38) t->cur_fg = col;
+                else         t->cur_bg = col;
+            }
+        }
+    }
+}
+
 static void clamp_cursor(term_core_t *t)
 {
     if (t->row < 0) t->row = 0;
@@ -67,8 +160,12 @@ static void blank_cell(term_core_t *t, term_cell_t *buf, int r, int c)
     if (r < 0 || r >= t->rows || c < 0 || c >= t->cols) return;
     if (!has_buffers(t)) return;
     int i = cell_idx(t, r, c);
-    if (buf[i].glyph != 0) {
+    if (buf[i].glyph != 0 || buf[i].attrs != 0 ||
+        buf[i].fg != 0 || buf[i].bg != t->cur_bg) {
         buf[i].glyph = 0;
+        buf[i].attrs = 0;
+        buf[i].fg = 0;
+        buf[i].bg = t->cur_bg;
         t->dirty[i] = true;
     }
 }
@@ -80,8 +177,12 @@ static void set_glyph(term_core_t *t, int col, int row, uint8_t g)
     if (!has_buffers(t)) return;
     term_cell_t *buf = t->alt_active ? t->alt_buf : t->main_buf;
     int i = cell_idx(t, row, col);
-    if (buf[i].glyph != g) {
+    if (buf[i].glyph != g || buf[i].attrs != t->cur_attrs ||
+        buf[i].fg != t->cur_fg || buf[i].bg != t->cur_bg) {
         buf[i].glyph = g;
+        buf[i].attrs = t->cur_attrs;
+        buf[i].fg = t->cur_fg;
+        buf[i].bg = t->cur_bg;
         t->dirty[i] = true;
     }
 }
@@ -94,8 +195,13 @@ static void scroll_active(term_core_t *t)
         // Move rows 1..rows-1 up by one row, then clear the new bottom row.
         memmove(buf, buf + row_elems,
                 (size_t)(t->rows - 1) * row_elems * sizeof(term_cell_t));
-        for (int c = 0; c < t->cols; c++)
-            buf[cell_idx(t, t->rows - 1, c)].glyph = 0;
+        for (int c = 0; c < t->cols; c++) {
+            term_cell_t *cell = &buf[cell_idx(t, t->rows - 1, c)];
+            cell->glyph = 0;
+            cell->attrs = 0;
+            cell->fg = 0;
+            cell->bg = t->cur_bg;
+        }
 
         // Shift dirty flags up by one row as well
         memmove(t->dirty, t->dirty + row_elems,
@@ -295,7 +401,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
             return false;
         }
         if (c == ';' || c == ':') {
-            if (t->csi_nparams < 8)
+            if (t->csi_nparams < 16)
                 t->csi_params[t->csi_nparams++] = t->csi_param;
             t->csi_param = 0;
             t->csi_has_digit = false;
@@ -306,7 +412,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
             return false;
         }
         /* Finalize parameter list */
-        if ((t->csi_has_digit || t->csi_nparams > 0) && t->csi_nparams < 8) {
+        if ((t->csi_has_digit || t->csi_nparams > 0) && t->csi_nparams < 16) {
             t->csi_params[t->csi_nparams++] = t->csi_param;
         }
         int p0 = (t->csi_nparams >= 1 && t->csi_params[0] > 0) ? t->csi_params[0] : 1;
@@ -405,8 +511,12 @@ bool term_core_input(term_core_t *t, uint8_t c)
                 changed = true;
             }
             break;
+        case 'm':
+            if (t->csi_prefix == 0 && !t->csi_qmark)
+                apply_sgr(t);
+            break;
         default:
-            /* Consume unsupported CSI sequences (m SGR, r DECSTBM, etc.) */
+            /* Consume unsupported CSI sequences (r DECSTBM, etc.) */
             break;
         }
         t->csi_state = CS_NORMAL;

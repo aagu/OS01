@@ -127,7 +127,8 @@ void term_render_flush(term_render_t *r)
         /* Step 2: actually draw the dirty cells (existing logic). */
         for (int col = 0; col < core->cols; col++) {
             if (term_core_is_dirty(core, row, col)) {
-                uint8_t g = screen[row * core->cols + col].glyph;
+                const term_cell_t *cell = &screen[row * core->cols + col];
+                uint8_t g = cell->glyph;
                 uint32_t glyph_idx;
                 if (g > 0 && (uint32_t)g < font->numglyph)
                     glyph_idx = (uint32_t)g;
@@ -139,12 +140,14 @@ void term_render_flush(term_render_t *r)
                 const uint8_t *mask = (const uint8_t *)font + font->headersize
                     + (size_t)glyph_idx * (size_t)font->bytesperglyph;
 
+                uint32_t cell_fg, cell_bg;
+                term_cell_resolve_colors(cell, r->fg, r->bg, &cell_fg, &cell_bg);
                 gfx_draw_glyph(r->gfx,
                                col * (int32_t)font->width,
                                row * (int32_t)font->height,
                                mask, mask_stride,
                                font->width, font->height,
-                               r->fg, r->bg, true);
+                               cell_fg, cell_bg, true);
 
                 term_core_clear_dirty(core, row, col);
             }

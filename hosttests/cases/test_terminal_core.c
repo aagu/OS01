@@ -441,6 +441,45 @@ TEST_FUNC(test_alt_screen_preserves_cursor_across_xtsave) {
     assert_eq(14, core.col);
 }
 
+TEST_FUNC(test_sgr_colors_and_attributes) {
+    term_core_init(&core, 4, 16);
+
+    /* Bold + red fg (31) + 256-color bg (48;5;236 = #303030) */
+    feed_str("\x1b[1;31;48;5;236mA");
+    term_cell_t *c0 = &term_core_screen(&core)[0];
+    assert_eq('A', c0->glyph);
+    assert_true((c0->attrs & TERM_ATTR_BOLD) != 0);
+    assert_eq(0xFFF14C4Cu, c0->fg);
+    assert_eq(0xFF303030u, c0->bg);
+
+    uint32_t rfg = 0, rbg = 0;
+    term_cell_resolve_colors(c0, 0x00FFFFFFu, 0x00000000u, &rfg, &rbg);
+    assert_eq(0x00F14C4Cu, rfg);
+    assert_eq(0x00303030u, rbg);
+
+    /* Reverse video swaps resolved fg/bg */
+    feed_str("\x1b[7mB");
+    term_cell_t *c1 = &term_core_screen(&core)[1];
+    term_cell_resolve_colors(c1, 0x00FFFFFFu, 0x00000000u, &rfg, &rbg);
+    assert_eq(0x00303030u, rfg);
+    assert_eq(0x00F14C4Cu, rbg);
+
+    /* Truecolor fg (38;2;10;20;30) and \e[K preserves current bg */
+    feed_str("\x1b[27;38;2;10;20;30mC\x1b[K");
+    term_cell_t *c2 = &term_core_screen(&core)[2];
+    term_cell_t *c3 = &term_core_screen(&core)[3];
+    assert_eq(0xFF0A141Eu, c2->fg);
+    assert_eq(0, c3->glyph);
+    assert_eq(0xFF303030u, c3->bg);
+
+    /* Reset \e[0m restores defaults (written at col 3 where \e[K left cursor) */
+    feed_str("\x1b[0mD");
+    assert_eq('D', c3->glyph);
+    assert_eq(0u, c3->fg);
+    assert_eq(0u, c3->bg);
+    assert_eq(0u, c3->attrs);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_init_blank),
     TEST_ENTRY(test_write_glyph),
@@ -464,6 +503,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_resize_rejects_bad_dims),
     TEST_ENTRY(test_tui_csi_params_sgr_osc_utf8),
     TEST_ENTRY(test_alt_screen_preserves_cursor_across_xtsave),
+    TEST_ENTRY(test_sgr_colors_and_attributes),
 TEST_LIST_END
 
 int main() {
