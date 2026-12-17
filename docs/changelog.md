@@ -5,10 +5,36 @@
 
 ## 2026-12-17
 
+- feat(terminal): **终端仿真与登录体验升级（SGR 16/256/RGB 色彩、多参数 CSI/OSC/UTF-8、alt-screen 光标隔离与 `/etc/profile`）**（`5925821`..`ea6f4c2`）：
+  - **色彩与文本属性**：`user/terminal/terminal_core.{c,h}` 及直写/WM 双渲染器（`terminal_render.c`、`terminal_wm_render.c`）支持标准 16 色、256 色与 24-bit RGB 真彩 SGR，以及粗体（bold）与反显（reverse video）。
+  - **控制序列与编码**：支持多参数 CSI/SGR/OSC 序列解析与 UTF-8 解码，在 `!ICRNL` 模式下正确执行 `LF -> CR` 转换；隔离 alt-screen 保存光标与 `XTSAVE`/ANSI 保存恢复光标状态，避免全屏编辑器退出后光标错位。
+  - **登录 Shell**：`user/terminal/{terminal,terminal_wm}.c` 以登录 shell（`ash -l`）启动并加载新增的 `config/profile`（安装为 `/etc/profile`）；同步补充 `hosttests/cases/test_terminal_core.c` 单元测试（+89 行）与 `tools/tests/test_user_build.py` 夹具校验。
+
+- feat(user,dte,libc): **移植 `dte` 文本编辑器（v1.11.1，双架构 static-PIE）并补齐 `libc` 配套能力**（`d4aab97`、`cb1ed1b`、`0de84cf`、`0cd20de`）：
+  - **子模块与构建集成**：引入浅克隆子模块 `thirdpart/dte`（`craigbarnes/dte` v1.11.1）与 `thirdpart/dte.manifest`；新增 `mk/components/dte.mk` 与 `config/dte/`（含静态特性/版本头、最小 UTF-8 locale/POSIX 兼容层、自包含 POSIX ERE/BRE 正则引擎 `dte_regex.c` 及 2 份保持上游干净的 staged 补丁），经 `config2c.awk` 内嵌全部语法高亮与默认配置，产出双架构（`x86_64` / `aarch64`）static-PIE `/bin/dte` 并纳入 rootfs 镜像。
+  - **配套修复**：`libc/stdio/vsprintf.c` 的 `vformatter` 补齐 C99 `%j`（`intmax_t`/`uintmax_t`）与 `%t`（`ptrdiff_t`）长度修饰符，解决 `dte` 使用 `%jd`/`%ju` 导致的栈参数错位；`libc/include/signal.h` 修正 `sigaction.sa_mask` 类型定义，`mk/components/dte.mk` 兼容 Clang 18+ 编译标志。
+
+- feat(aarch64,mm): **AArch64 流式 ELF 加载闭环与 `mm/cow` SMP TOCTOU 修复**（`c9b37ba`、`3a9e24f`）：
+  - **流式 ELF 加载**：重构 `kernel/arch/aarch64/fs/user_elf.c`、`memory/user_image.c` 与 `sched/exec.c`，改为从 VFS 流式读取 `elf64_ehdr_t`/`elf64_phdr_t` 并按 `PT_LOAD` 页加载，移除 `aarch64_exec_read_elf()` 整文件连续内存预读及 `AARCH64_SPAWN_ELF_MAX_BYTES` 上限；同步扩展 `hosttests/cases/test_aarch64_user_image_stack.c`（+205 行）。
+  - **`mm/cow` SMP 竞态修复**：`kernel/memory/{user_resident,user_vm_cow}.c` 与 `kernel/arch/aarch64/memory/user_vm_policy.c` 精确上报 last-free 状态，消除 aarch64 `user-runtime` 在 SMP 下的 COW 释放 TOCTOU。
+
+- refactor(sched): **DUP-20 闭环——用户线程 prepare/discard 上提中立层与 x86 选核去重**（`d585965`）：
+  - 将双架构 `sched/thread.c` 重复的用户指针边界、16 字节栈对齐校验以及 `fpu_area_alloc()`/`mm_get()`/`mm_put()` 生命周期上提至中立 `kernel/sched/thread.c`（`sched_thread_task_prepare`/`discard`），并收敛 x86 `arch_thread_pick_cpu()` 与 `arch_fork_pick_cpu()` 的全核选核逻辑；同步补充 `hosttests/cases/test_thread_group.c`。
+
+- fix(boot,kallsyms,build,test): **底层引导、工具链与自测修复集**（`14327dd`、`eb9f223`、`e78e88b`、`35938a4`、`6ebbb25`）：
+  - `kernel/arch/x86_64/head.S` 在进入 C 代码前显式清零 `.bss`；`kernel/core/kallsyms.c` 在 `read_map()` 中零初始化栈上 `symbol_entry` 并检查 `read_symbol()` 返回值与 `ferror()`，修复非地址行触发的未初始化解引用崩溃；`tools/mkdisk.c` 将 `debugfs -R` 置于镜像路径前以兼容 POSIX/BSD/Bionic `getopt()`；`mk/components/{sqlite3,sysroot}.mk` 新增共享 `sqlite3-fetch` stamp 规则确保冷检出依赖顺序正确；`user/systest/test_mem.c` 对齐 aarch64 4 KiB 栈 ASLR 槽粒度。
+
 - refactor(libc,pthread): **ABS-D11 + DUP-19 + ABS-S17 闭环——`libc` 线程与并发层收敛**：
   - **`ABS-D11` + `DUP-19`（统一 `__atomic_*` 与共享三态 futex 互斥锁）**：新增内部私有头文件 `libc/include/pthread/futex_lock.h`，基于 Clang 标准 `__atomic_compare_exchange_n` / `__atomic_exchange_n` / `__atomic_store_n` 提供共享的 `__libc_futex_trylock()` / `__libc_futex_lock()` / `__libc_futex_unlock()`；`libc/pthread/mutex.c`、`libc/stdio/stdio_file.c` 与 `libc/stdlib/malloc.c` 统一复用该头文件并删除各自复制的三态 futex 锁循环；删除冗余的三文件手写原子分派层 `libc/include/libc_arch/{,x86_64/,aarch64/}atomic.h`。`llvm-objdump -d` 确认 aarch64 目标 `mutex.o` / `stdio_file.o` / `malloc.o` 均生成 ARMv8.0-A LL/SC（`ldaxr`/`stlxr`/`stlr`），零 LSE 指令。
   - **`ABS-S17`（抽离 TLS 与线程入口桩，净化 `libc/pthread/thread.c`）**：新增 `libc/include/libc_arch/tls.h` 及双架构实现 `libc/include/libc_arch/{x86_64,aarch64}/tls.h`，封装 `libc_arch_tls_get()`、`libc_arch_tls_get_base()` 与 `libc_arch_tls_set()`；将 `__pthread_entry_stub` 迁出至独立汇编 `libc/arch/{x86_64,aarch64}/pthread_entry.S` 并纳入 `ARCH_HOSTEDOBJS`（同时链接入 `libc.a` 与 `libc.so`）。移除 `libc/pthread/thread.c` 内全部 4 处架构 `#if` 分支，`grep -rn "__x86_64__\|__aarch64__" libc/pthread/` 返回 0 命中。
   - **审计与验证**：同步更新 `scripts/audit_libc_api.py` 的 `EXCLUDED_HEADERS`；双架构（`x86_64-clang`、`aarch64-clang`）`libc`（`libc.a`/`libk.a`/`libm.a`/`crt0.o`/`libc.so`/`libm.so`）与 `user/systest/{test_thread,test_tls}.c` 编译通过，`audit_libc_api.py --audit`、`check-test-catalog` 及 6 项 libc 宿主测试（`test_libc_api` / `test_libc_alloc` / `test_libc_stream_state` / `test_libc_stdio_io` / `test_libc_stdio_registry` / `test_libc_fread_fwrite_validate`）全绿。
+
+## 2026-12-16
+
+- perf(fs,bcache,libc): **`ext2` / `bcache` / `libc` `FILE*` I/O 批量化与写缓冲优化**（`4566503`、`0c523bb`）：
+  - **`libc` `FILE*` 写缓冲**：`libc/stdio/stdio_file.c` 为非标准 `FILE*` 流增加 4 KiB 惰性写缓冲（满缓冲、`fflush`/`fclose`/`fseeko`/`ftello`/`freopen`、写后读及 `exit()` 时刷新），消除 `tcc` 逐字节填充 ELF 节导致的 `write(2)` 写放大。
+  - **`bcache` 扩容与批量读写**：`kernel/block/bcache.c` 将块缓存由 1 MiB（2048 扇区）扩至 8 MiB（16384 扇区、4096 哈希桶，分块 `<= 1 MiB` `kmalloc`），新增 `bcache_read_sectors()`（多扇区合并 + 有界 32 KiB 顺序预读）与 `bcache_write_sectors()`（连续命中批量写以分摊 `g_bcache_lock`）。
+  - **`ext2` 批量释放与零多余读覆写**：`kernel/fs/ext2.c` 新增 `ext2_free_batch_t` 合并同块组位图与超级块/组描述符写回，并在 `ext2_write_locked()` 对整块对齐覆写跳过冗余 `ext2_read_block()`；同步扩展 `hosttests/cases/test_bcache.c` 与 `test_libc_stdio_io.c`。
 
 ## 2026-12-15
 

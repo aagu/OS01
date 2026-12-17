@@ -265,7 +265,7 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 
 #### terminal 窗口化的既有支撑
 
-SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。
+SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。`user/terminal` 现以登录 shell（`ash -l`）启动并加载 `/etc/profile`，直写与 WM 双渲染器均已支持多参数 CSI/SGR/OSC/UTF-8、SGR 16/256/RGB 真彩、粗体、反显及独立的 alt-screen 光标保存（`5925821`..`ea6f4c2`），可直接流畅运行 `/bin/dte` 等 TUI 编辑器。
 
 ### 优化与验证项
 
@@ -273,7 +273,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 |----|---------------------|----------|
 | 帧耗时与呈现能力 | 分别测量绘制、复制、内核提交和等待开销，覆盖多分辨率及实际阴影/滚动/动画场景；按瓶颈优化。vsync、page flip、write-combining 或 GPU 后端另行设计；当前私有缓冲不保证无撕裂 | 记录帧耗时分布、CPU 占用与上传量；优化前后使用同一场景比较 |
 | 内存池与资源生命周期 | 评估现有每平台 1 MiB 匿名 mmap 池是否适合桌面；大型绘制缓冲使用 mmap，预算包含字体、图片、图层与多窗口 surface。测试反复创建/销毁、低内存和池耗尽，明确失败处理 | 内存占用有上限；长期运行无持续增长；耗尽不崩溃或破坏状态 |
-| libc / 可选能力 | `lseek` 归位、pthread 后端、图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
+| libc / 可选能力 | `lseek` 归位、图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
 | 构建与版本维护 | 持续验证无修改构建、配置/头文件变更重编、staging 孤立文件清除及已发布 sysroot 编译；审计实际 archive 与当前对象清单一致，删除源码时重建归档。保留固定版本，升级单独回归 | 增量结果与干净构建一致；无陈旧归档成员；符号审计与 GUI 回归通过 |
 
 #### 帧耗时的现状边界
@@ -286,7 +286,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 #### 构建与版本维护的现状边界
 
-**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（busybox / doomgeneric / musl-libc-algorithms / posix-uefi——**mbedtls 无 manifest**，走 `config/mbedtls-sources.mk`；LVGL 已随 GUI-4 移除）。
+**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
 
 **缺口**：「删除源码时重建归档」对 `libm.a` 与 `libc.a` 成立（libc.a 自 T3 起对象清单 stamp **普通前置** + `rm -f` 重建，2026-11-28，见 `libc/Makefile:142-151`），但 `libk.a` 直接 `ar rcs` 不删包（`libc/Makefile:153-155`）——删源码后旧成员会残留；且**没有任何目标断言「归档成员 == 当前对象清单」**（仅 mbedtls 有对应回归 `qemutests/test_build_incremental.py:88`）。
 

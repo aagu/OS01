@@ -54,9 +54,15 @@ A static table of up to `BLOCKDEV_MAX` (8) devices is maintained.
 ### Block cache (Phase 2)
 
 - `block_device_read/write` on a **physical disk** (`dev->parent == NULL`) go
-  through the sector-granular cache (2048 × 512 B slots, (dev, LBA) hash).
-  **Partition devices never enter the cache**: their ops forward to the
-  parent's wrapper, so a physical block has exactly one key.
+  through the sector-granular cache (expanded to **16384 × 512 B slots = 8 MiB**,
+  4096 hash buckets allocated in `<= 1 MiB` chunks, keyed by `(dev, LBA)`).
+  Multi-sector paths use `bcache_read_sectors()` (coalesced reads with bounded
+  32 KiB sequential readahead) and `bcache_write_sectors()` (batched writes
+  across contiguous resident hits to amortize `g_bcache_lock`); `ext2` further
+  uses `ext2_free_batch_t` to coalesce per-group bitmap/superblock updates on
+  unlink/truncate and skips redundant `ext2_read_block()` on full-block aligned
+  overwrites. **Partition devices never enter the cache**: their ops forward to
+  the parent's wrapper, so a physical block has exactly one key.
 - Write-back: writes update the cached sector and mark it `VALID|DIRTY`
   without touching the backend; reads are served from the cache
   (read-your-writes). Consistency contract: the cache is the single source of

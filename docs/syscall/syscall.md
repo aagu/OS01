@@ -332,7 +332,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **clone / pthread** | `kernel/include/uapi/syscall.h` **无 `SYS_clone`**（Linux nr 56 在兼容表里直接映射到 `SYS_fork`，`kernel/syscall/compat/table_x86_64.c:43`）；`libc/include/pthread.h:10-14` 只声明 5 个 mutex 函数，`libc/pthread/mutex.c`（45 行）仅非递归 mutex，无 `pthread_create` / 线程 / 条件变量 / 信号量 / 递归 mutex（全树零命中） | 线程模型 + `pthread_create`。**x86_64 线程上下文前置已闭环（2026-11-24）**：ELF `PT_TLS`（Variant II）静态 TLS 在 spawn / exec 初始化、`%fs:0` 发布 TP、`arch_prctl`(79) 原生实现 + Linux 158→79 兼容映射、`IA32_FS_BASE` 上下文切换保存/恢复、fork 快照调用者 selector + base；aarch64 侧 `futex` 已于 2026-11-26 闭环 |
+| **clone / pthread** | **原生 1:1 线程 + `pthread` v1 已闭环（2026-12-16）**：内核提供 `SYS_thread_create`(93) / `SYS_gettid`(94) / `SYS_thread_exit`(95) / `SYS_sched_yield`(96) / `SYS_tgkill`(97) 与 `FUTEX_WAIT_TIMEOUT`，用户态 `libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`mutex`（含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`）/`cond`/`once`/TSD；`kernel/include/uapi/syscall.h` 仍**无 `SYS_clone`**（Linux nr 56 兼容表直接映射到 `SYS_fork`） | Linux 兼容 `SYS_clone`、`pthread_rwlock_*` / `pthread_barrier_*` / `pthread_atfork` / 信号量，以及 AArch64 跨核 IPI `mm` quiesce（替代 v1 同核绑定） |
 | **FIFO 命名管道** | 仅有 pipe 的**合成 stat** `S_IFIFO`（`kernel/syscall/sys_fs.c:670`，PTY 分支 `:668`）；**无 mkfifo**（`kernel/`、`libc/`、`user/` 零命中） | `S_IFIFO` 真实语义 + `mkfifo` syscall |
 
 ### 文件系统接口缺口
@@ -347,7 +347,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **AF_UNIX / socketpair** | **流式 AF_UNIX 已闭环**：匿名首版（2026-12-13，`SYS_socketpair = 89` / `FD_UNIX_SOCKET` 双向有界环）与 GUI-5a 命名 `AF_UNIX` `SOCK_STREAM`（`socket`/`bind`/`listen`/`accept`/`connect`/`getsockname`/`getpeername`、`SO_PEERCRED`、`MSG_DONTWAIT`/`MSG_NOSIGNAL`、`SOCK_CLOEXEC` 与 Linux 兼容表映射，`kernel/fs/unix_socket.c`）均已落地；`SYS_sendmsg`/`SYS_recvmsg` 支持 `SCM_RIGHTS` 辅助消息（2026-12-14）。**剩余**：抽象地址、数据报（`SOCK_DGRAM`） | —（流式已落地） |
+| **AF_UNIX / socketpair** | **流式 AF_UNIX + `SCM_RIGHTS` + `memfd_create` 已闭环**：匿名首版（`SYS_socketpair = 89`）与 GUI-5a 命名 `AF_UNIX` `SOCK_STREAM`（`kernel/fs/unix_socket.c`）均已落地；`SYS_sendmsg`(90)/`SYS_recvmsg`(91) 支持 `SCM_RIGHTS` 文件描述符传递，`SYS_memfd_create`(92) + 文件封存（`F_SEAL_SHRINK`/`GROW`/`WRITE`/`SEAL`）已落地并接入 `user/wm`/`libwm`。**剩余**：抽象地址、数据报（`SOCK_DGRAM`） | —（流式与 FD 传递已落地） |
 | **HTTPS / TLS** | **首版已闭环（2026-12-13）**：路线裁决冻结为 BusyBox 1.36 内建 TLS（`CONFIG_TLS=y` / `CONFIG_FEATURE_WGET_HTTPS=y`），`libmbedtls.a` 仍只入库不链接（`ospkg` 仅复用其 SHA-256）。x86_64 网络套件新增 `wget_https`：guest 从 `10.0.2.2:18443` 下载 `OS01 HTTPS test\n`，host fixture 记录本轮 TLS 请求，`make test-qemu SUITE=network` 以 `12 passed` 为门禁。**剩余**：aarch64 网络套件维持 11 项、不启用 HTTPS；mbedTLS 接入路线保持冻结 | —（首版已落地） |
 
 ### libc 侧相关缺口

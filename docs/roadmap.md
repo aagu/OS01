@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`a00492d`（master，2026-12-16）　**日期**：2026-12-17
+> **基准**：`ea6f4c2`（master，2026-12-17）　**日期**：2026-12-17
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 2 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前五轮 44 项及第六轮第一批 3 项 `ABS-D11` / `DUP-19` / `ABS-S17` 已闭环；第六轮余 2 项：`DUP-20` / `DUP-21`） |
+| **P2** | 架构治理 / 扩展性 | 1 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前五轮 44 项及第六轮 4 项 `ABS-D11` / `DUP-19` / `ABS-S17` / `DUP-20` 已闭环；第六轮余 1 项：`DUP-21`） |
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -63,20 +63,13 @@
 
 前五轮治理扫描识别的 **44 项**原子任务（`DUP-1..18`、`ABS-S1..16`、`ABS-D1..10` 及第四轮信号投递收尾）已全部闭环（详见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。
 
-### 第六轮扫描：多线程、libc 并发原语与 ospkg 压缩栈（`a00492d`，2026-12-17，余 2 项）
+### 第六轮扫描：多线程、libc 并发原语与 ospkg 压缩栈（`ea6f4c2`，2026-12-17，余 1 项）
 
-本轮基于 `d6376ff..a00492d` 新增的单进程多线程内核/libc 栈、`fcntl` 记录锁与 `ospkg` zstd/lz4 压缩链路扫描，共拆分 5 项原子任务；其中第一批 libc 线程与并发层收敛（`ABS-D11` + `DUP-19` + `ABS-S17`）已闭环，剩余 **2 项**待推进（已跳过 `roadmap.md` 末尾已单独建档的 AArch64 跨核 IPI quiesce 与流式 ELF 加载）：
-
-#### 1. 同类对象间的冗余与重复代码（`DUP-20` ~ `DUP-21`）
+本轮基于 `d6376ff..a00492d` 新增的单进程多线程内核/libc 栈、`fcntl` 记录锁与 `ospkg` zstd/lz4 压缩链路扫描，共拆分 5 项原子任务；其中 `ABS-D11` / `DUP-19` / `ABS-S17`（libc 线程与并发层收敛）与 `DUP-20`（内核用户线程 prepare/discard 上提中立层 + x86 选核去重，`d585965`）均已闭环，剩余 **1 项**低优先级任务待推进：
 
 | 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
 |------|--------|-----------|----------|--------------|
-| **`DUP-20`** | **中** | 双架构用户线程准备与丢弃路径（`kernel/arch/x86_64/sched/thread.c:37-56, 77-92` 与 `kernel/arch/aarch64/sched/thread.c:59-89, 116-133`）重复实现相同的用户指针边界与 16 字节栈对齐校验（`entry`/`stack_top`/`tls_base`/`clear_child_tid`）以及 `fpu_area_alloc()` + `mm_get()` / `kfree(fpu_save)` + `mm_put()` 生命周期管理；同时 x86 `arch_thread_pick_cpu()`（16–28 行）与 `arch_fork_pick_cpu()`（`x86_64/sched/fork.c:574-587`）重复同一套全核 `cpumask_alloc` + `sched_pick_cpu_mask` 逻辑 | 将共享的 `parent->addr_limit` 参数校验、`fpu_area_alloc()` 与 `mm_get()`/`mm_put()`、`kfree(fpu_save)` 上提至中立 `kernel/sched/thread.c`（`sched_thread_task_prepare`/`discard`），双架构仅保留寄存器帧、TLS 与 `aarch64_user_task` 初始化；x86 侧收敛 `arch_thread_pick_cpu()` 与 `arch_fork_pick_cpu()` 的全核选核逻辑 | 双架构 `sched/thread.c` 不再重复参数校验与 `fpu_save`/`mm` 引用管理；双架构编译、宿主测试与 `systest` `test_thread` 全绿 |
 | **`DUP-21`** | **低** | `tools/ospkg_compress.c`（108–169、255–321 行）与 `user/ospkg/ospkg_pkg.c`（297–336、480–509 行）各自维护 zstd/lz4 魔数常量与流式解压循环（帧结束、尾随字节与截断错误判定） | 抽离共享的压缩魔数头文件与可复用流式解压核心（供宿主工具 `tools/ospkg_compress.c` 与目标端 `user/ospkg/ospkg_pkg.c` 共编） | 宿主压缩工具与目标端 `ospkg` 共用同一份魔数与流式解压状态机；宿主 `ospkg` 单测与双架构 `ospkg-e2e` 全绿 |
-
-**第六轮剩余推进批次**：
-1. **内核线程创建去重**：`DUP-20`（独立内核改动，双架构 `test_thread` 验收）。
-2. **ospkg 解压共享**：`DUP-21`（低优先级，可在下次扩展压缩格式或包结构时顺带合入）。
 
 ## P3 GUI
 
@@ -86,7 +79,7 @@
 |----|----------|------|
 | 帧耗时与呈现能力 | **仍缺跨分辨率帧耗时分布统计与统一帧时序子系统**——现有计时均为诊断级（内核 present 统计、`GFX_TEST_PRESENT_AB`、terminal `[term-present]`、Tetris `elapsed_ns`），全树无 frame-timing 符号 | — |
 | 内存池与资源生命周期 | 原生池已随 GUI-4 改为**每平台 1 MiB 匿名 mmap**（`GUI_NATIVE_POOL_BYTES`），不再是每进程静态 BSS 数组；但**资源生命周期管理仍缺**（`.gfont` 按需加载已带 LRU 与引用计数，图片解码器、layer/surface 对象仍无）；反复创建/销毁、低内存、池耗尽测试均未做 | — |
-| libc / 可选能力 | ① `lseek` 归位到 `libc/include/unistd.h`（声明仍在 `libc/include/sys/stat.h`）② pthread 后端（现仅非递归 mutex）③ 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计 | — |
+| libc / 可选能力 | ① `lseek` 归位到 `libc/include/unistd.h`（声明仍在 `libc/include/sys/stat.h`）② 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`pthread` v1 含递归 mutex / cond / TSD 已于单进程多线程专题闭环） | — |
 | 构建与版本维护 | **「归档成员 == 当前对象清单」无断言目标**；`libk.a` 直接 `ar rcs` 不删包——删源码后旧成员残留（`libc.a` / `libm.a` 已修） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 
@@ -107,13 +100,13 @@
 
 底账：[`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) · [`libc/libc.md`](libc/libc.md#5-已知限制) · [`signal/signal.md`](signal/signal.md#信号侧缺口汇总roadmap-p5) · [`fs/filesystem.md`](fs/filesystem.md#procfs-缺口roadmap-p5)
 
-依赖链：`ELF loader ✅ → 动态链接器 T1/T2/T3/T4 ✅（双架构）→ Alpine apk/musl`；`futex ✅ → clone → pthread`；`socket ✅ → AF_UNIX`；`mbedTLS ✅（仅入库为 `libmbedtls.a`；`ospkg` 已直接使用其 SHA-256 做包校验，但未接入 BusyBox）→ HTTPS`；`ospkg ✅（原生包管理客户端，2026-12-10）→ 自有包生态`。
+依赖链：`ELF loader ✅ → 动态链接器 T1/T2/T3/T4 ✅（双架构）→ Alpine apk/musl`；`futex ✅ → 原生 1:1 线程 + pthread v1 ✅（剩余 Linux SYS_clone 与 rwlock/barrier/atfork）`；`socket ✅ → AF_UNIX 流式 + SCM_RIGHTS + memfd_create ✅`；`mbedTLS ✅（仅入库为 `libmbedtls.a`；`ospkg` 已直接使用其 SHA-256 做包校验，但未接入 BusyBox）→ HTTPS`；`ospkg ✅（原生包管理客户端，2026-12-10）→ 自有包生态`。
 
 | 项 | 剩余范围 |
 |----|----------|
 | 动态链接器 | **剩余**：① dlopen/dlsym ② GNU hash（库侧严格拒绝）③ `.so` 内 TLS ④ lazy PLT（当前 eager）⑤ 解释器 ABI 裁决——GNU-note 主镜像 + PT_INTERP 维持 exec 两入口 `-ENOEXEC`，打开前须先裁决「解释器任务级 ABI 分流」 |
 | rt_sigaction | 现代信号语义（SA_RESTART / si_value / 实时信号）——**载体已有**（`sys_native_signal` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**但三项语义 0/3**：内核仍无原生 `SYS_sigaction`，兼容层只转发到 `SYS_signal`，`SA_RESTART` 全树零消费、无 `si_value`、无实时信号（`NSIG 32`） |
-| clone/pthread | **剩余**：内核无 `SYS_clone`（Linux nr 56 直接映射到 `SYS_fork`）；libc 只声明 mutex 一族，无 `pthread_create` / 线程 / 条件变量 / 信号量 / 递归 mutex |
+| clone/pthread | **原生多线程 + `pthread` v1 已闭环**（`SYS_thread_create`/`gettid`/`thread_exit`/`sched_yield`/`tgkill` + `pthread_create`/`join`/`detach`/`mutex`[NORMAL/RECURSIVE/ERRORCHECK]/`cond`/`once`/TSD）；**剩余**：Linux 兼容 `SYS_clone`（nr 56 仍映射 `SYS_fork`）、`pthread_rwlock_*` / `pthread_barrier_*` / `pthread_atfork` / POSIX 信号量，以及 AArch64 跨核 IPI `mm` quiesce |
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
 | /proc 完善 | **剩余**：`/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失。**相邻但不属本项**：per-open 的 `/proc/<pid>/maps` 快照、`/proc/platform` 与 `/proc/boot_id`（平台/启动标识而非 per-pid 内容） |
@@ -168,7 +161,13 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
-| **子系统与跨架构治理 ABS-D11 + DUP-19 + ABS-S17：`libc` 线程与并发层收敛（清退手写原子分派层、收口三处 futex 锁、抽离 `libc_arch/tls.h` 与独立线程入口汇编）**（删除 `libc_arch/{,x86_64/,aarch64/}atomic.h`，新增 `pthread/futex_lock.h`、`libc_arch/{,x86_64/,aarch64/}tls.h` 与 `libc/arch/{x86_64,aarch64}/pthread_entry.S`；`libc/pthread/` 零 `__x86_64__`/`__aarch64__` 残留，aarch64 反汇编零 LSE 指令，双架构 `libc` 构建、`audit_libc_api.py --audit` 与 libc 宿主测试全绿） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **`user/terminal` 终端仿真与登录环境升级（SGR 16/256/RGB 色彩、粗体与反显、多参数 CSI/SGR/OSC/UTF-8、alt-screen 光标隔离、`ash -l` + `/etc/profile`）**（`ea6f4c2` / `bb6073c` / `82c09ef` / `5925821`，直写与 WM 双渲染器同步支持，配套 `test_terminal_core` 新增用例） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **`user/dte` 文本编辑器移植（`craigbarnes/dte` v1.11.1 双架构 static-PIE `/bin/dte`）与 `libc` 配套修复**（`cb1ed1b` / `0de84cf` / `0cd20de` / `d4aab97`：新增 `thirdpart/dte` 子模块、`config/dte/` 含内置 POSIX 正则引擎与最小补丁、`mk/components/dte.mk`；`libc/stdio/vsprintf.c` 补齐 C99 `%j`/`%t` 长度修饰符，`libc/include/signal.h` 修正 `sigaction.sa_mask` 类型） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **AArch64 流式 ELF 加载与 `mm/cow` 精确末次释放修复**（`c9b37ba`：用按页流式读取与按段映射替代 `aarch64_exec_read_elf()` 整文件预读，消除 `AARCH64_SPAWN_ELF_MAX_BYTES` 上限；`3a9e24f`：`mm/cow` 精确上报 last-free 状态以消除 aarch64 `user-runtime` SMP TOCTOU） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **子系统与跨架构治理 DUP-20：内核用户线程 prepare/discard 上提中立层 + x86 选核去重**（`d585965`：将双架构重复的参数校验与 `fpu_save`/`mm` 生命周期上提至 `kernel/sched/thread.c`，收敛 x86 选核辅助） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **子系统与跨架构治理 ABS-D11 + DUP-19 + ABS-S17：`libc` 线程与并发层收敛（清退手写原子分派层、收口三处 futex 锁、抽离 `libc_arch/tls.h` 与独立线程入口汇编）**（`09e9891` / `9508c5d`） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **底层稳定性与构建修复集**（`6ebbb25` x86_64 `head.S` 进入 C 前清零 `.bss`、`e78e88b` `kallsyms` 修复未初始化 `symbol_entry`、`35938a4` `tools/mkdisk` 调整 `debugfs -R` 选项顺序兼容非 glibc 宿主、`14327dd` `sqlite3` 按需拉取前置依赖、`eb9f223` `systest` 对齐 aarch64 栈 ASLR 槽粒度） | 12-17 | [changelog](changelog.md#2026-12-17) |
+| **`ext2` / `bcache` / `libc` `FILE*` I/O 性能优化**（`4566503` / `0c523bb`：非标准 `FILE*` 惰性 4 KiB 写缓冲、`bcache` 扩容至 8 MiB / 16384 扇区 + 32 KiB 顺序预读 + `bcache_write_sectors()` 批量写、`ext2_free_batch_t` 批量释放块与整块对齐覆写跳过多余读） | 12-16 | [changelog](changelog.md#2026-12-16) |
 | **子系统与跨架构治理 DUP-18：`user/wm` 复用 `libgui` 内嵌 16x24 光标资产与完整 ASCII 字形**（移除 `wm_render.c` 私有 `ascii_glyph_8x8()` 与硬编码 12x16 光标数组，从 `<gui/gui_resource.h>` 导出零控件依赖 `gui_cursor_icon_get()` / `gui_builtin_ascii_glyph()`；`test_wm_compositor` / `test_gui_input_lvgl` / `test_desktop_audit` / `test_cursor_icon.py` 与双架构 `make user` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-17：`terminal_key.c` 复用 `<gui/gui_input_ps2.h>` 共享 PS/2 Set 1 键码转换与修饰键判定**（删除私有 `sc1_normal`/`sc1_shifted` 与 `is_pure_modifier_scancode()`，零 `libgui` 链接依赖；`test_gui_input_decode` / `test_terminal_wm` / `test_desktop_audit` 与双架构 `make user` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 ABS-D10：`fb_copy_rgb32()` / `fb_zero_rgb32()` 上提为单一中立实现 `kernel/driver/fb_copy.c`**（撤销双架构 `fb_copy.c` 与 `kernel/include/arch/x86_64/fb_copy.h`；双架构 `validate-kernel` 与 `fb_copy` 宿主回归全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
@@ -180,6 +179,3 @@
 
 - **Additional POSIX Synchronization Primitives**: Implement `pthread_rwlock_*`, `pthread_barrier_*`, and `pthread_atfork` on top of the exact-address futex and TCB infrastructure.
 
-## AArch64 ELF Loader Follow-up
-
-- **Streaming / Demand-Paged ELF Loading (Align with x86_64)**: Replace `aarch64_exec_read_elf()`'s whole-file buffer pre-read (currently `kmalloc` up to 1 MiB and 2 MiB PMM pages above 1 MiB) with streaming `elf64_ehdr_t` / `elf64_phdr_t` reads and per-`PT_LOAD` page mapping/demand-fault loading like `kernel/arch/x86_64/fs/elf.c`, eliminating the contiguous multi-megabyte kernel buffer allocation and `AARCH64_SPAWN_ELF_MAX_BYTES` ceiling.

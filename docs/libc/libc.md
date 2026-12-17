@@ -77,7 +77,9 @@ make PROFILE=x86_64-clang test-libc-dir-red
 
 **堆加固（2026-11-18）**：`libc/stdlib/malloc.c` 引入 32 字节 block header（`magic` + `req_size` + `canary`）、16 字节尾 redzone（`0xFD`）与 free 后毒化（`0xDE`），在 `free`/`realloc` 实时校验 double-free、头损坏/下溢、尾溢出与越界/未对齐指针，命中时向 `stderr` 报错并 `raise(SIGABRT)` 终止（`test_libc_alloc` + `test-syscall` 123 项通过）。
 
-**printf 的长度修饰符。** 格式化核心 `vformatter`（`libc/stdio/vsprintf.c`）识别 `h` / `l` / `ll` / `L` / `Z` / `z`：`l` 取 `long`；`ll`、`L`、`Z` 取 `long long`（`L`/`Z` 是本实现沿用的历史拼写，非标准）；`z` 取 `size_t`——`%zu`/`%zo`/`%zx`/`%zX` 读 `size_t`，`%zd`/`%zi` 读 `ssize_t`，`%zn` 写 `size_t *`；`h` 目前仍按 `int` 处理。`z` **只**对 `d`/`i`/`o`/`u`/`x`/`X`/`n` 有效——`%zs`、`%zc`、`%zf` 这类无效规格**原样输出且不消费 `va_arg`**（消费一个类型不对的参数会让后面所有转换错位）。`j`（`intmax_t`）与 `t`（`ptrdiff_t`）仍未支持。
+**printf 的长度修饰符。** 格式化核心 `vformatter`（`libc/stdio/vsprintf.c`）识别 `h` / `l` / `ll` / `L` / `Z` / `z`：`l` 取 `long`；`ll`、`L`、`Z` 取 `long long`（`L`/`Z` 是本实现沿用的历史拼写，非标准）；`z` 取 `size_t`——`%zu`/`%zo`/`%zx`/`%zX` 读 `size_t`，`%zd`/`%zi` 读 `ssize_t`，`%zn` 写 `size_t *`；`h` 目前仍按 `int` 处理。`z` / `j` / `t`（C99 `size_t` / `intmax_t` / `ptrdiff_t`，其中 `j` 与 `t` 于 `d4aab97` 补齐）**只**对 `d`/`i`/`o`/`u`/`x`/`X`/`n` 有效——`%zs`、`%zc`、`%zf` 这类无效规格**原样输出且不消费 `va_arg`**（消费一个类型不对的参数会让后面所有转换错位）。
+
+**非标准 `FILE*` 的 4 KiB 惰性写缓冲（`4566503`）。** 普通文件流在首次写入时按需启用 4 KiB 写缓冲，在缓冲满、`fflush`/`fclose`/`fseeko`/`ftello`/`freopen`、写后转读及进程 `exit()` 时自动冲刷，避免逐字节 `fputc` 造成 `write(2)` 放大。
 
 **流的条数上限 32。** `OPEN_FILES_MAX = 32`（`libc/stdio/stdio_file.c`）：同一时刻最多
 32 个普通流。超出的 `fopen` 失败。
@@ -196,7 +198,7 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 | 10 | **`long double` 是 x87 80 位** | `strtold` 保留 double 之外的位（guest 里 `0.1L != (long double)0.1`）。 |
 | 11 | **整数转换越界答饱和值 + ERANGE** | `strtol`/`strtoll` 等越界时饱和到目标边界并置 `errno = ERANGE`（POSIX 要求）。 |
 | 12 | **`lseek` 声明未归位** | `lseek` 的声明仍在 `libc/include/sys/stat.h:145`，**未归位到 `libc/include/unistd.h`**（该头文件里没有它）；实现 `libc/unistd/lseek.c:13` 本身是对的，只是声明放在了错误的头上。 |
-| 13 | **`pthread` 只有 mutex 一族** | `libc/include/pthread.h:10-14` 只声明 5 个 mutex 函数，实现 `libc/pthread/mutex.c`（45 行）**仅非递归 mutex**。**无** `pthread_create`、无线程、无条件变量、无信号量、无递归 mutex（全树零命中）。内核侧的 `futex` 已就绪（aarch64 2026-11-26 闭环），x86_64 的线程上下文前置（`PT_TLS` Variant II、`%fs:0` 发布 TP、`arch_prctl`、上下文切换保存/恢复）已于 2026-11-24 闭环——**用户态 pthread 后端是唯一剩余的一段**。 |
+| 13 | **`pthread` 进阶同步原语未补齐** | `pthread` v1 已在双架构闭环（`libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`exit`/`self`/`equal`、`pthread_attr_*`、`pthread_mutex_*` 含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`、`pthread_cond_*`、`pthread_once` 与 TSD `pthread_key_*`，底层统一复用 `libc/include/pthread/futex_lock.h` 与 `libc_arch/tls.h`）。**剩余缺口**：`pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`、POSIX 信号量（`sem_*`），以及 AArch64 跨核 IPI `mm` quiesce（当前 v1 线程绑核运行）。 |
 | 14 | **`fnmatch` 只消费 `FNM_NOESCAPE`** | `fnmatch` 已实现（`*` / `?` / `[]`），但 `libc/string/fnmatch.c:12` 的 `(void)flags;` 注释明说「most flags not supported」，**实际只有 `FNM_NOESCAPE` 被消费**（消费点在 `:55` 的 `*p == '\\' && !(flags & FNM_NOESCAPE)`），其余 flags 全忽略。 |
 
 > 与 syscall 侧的对应缺口（`rt_sigaction`、`clone`/`SYS_clone`、FIFO `mkfifo`、

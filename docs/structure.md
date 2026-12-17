@@ -167,9 +167,12 @@
 系统根目录，用于安装编译好的头文件和库文件（libk.a, libc.a），模拟完整的系统环境。
 
 ### thirdpart 目录
-包含第三方依赖：
+包含第三方依赖（均通过 `.gitmodules` 浅克隆子模块或 `thirdpart/*.manifest` 固定版本）：
 * `posix-uefi/` - UEFI 引导程序框架
-* `busybox-1.36.1/` - BusyBox 用户空间工具（需 `git submodule update --init`）
+* `busybox-1.36.1/` - BusyBox 用户空间工具
+* `lwip/`、`mbedtls/` - 内核 TCP/IP 协议栈与加密/摘要库
+* `dropbear/`、`dte/`、`doomgeneric/`、`tinycc/`、`sqlite3/` - SSH 服务、终端文本编辑器、Doom、自举 C 编译器与嵌入式数据库
+* `zstd/`、`lz4/` - `ospkg` 压缩库
 
 ### user 目录
 用户空间程序：
@@ -203,9 +206,10 @@
 * `mkdisk.c` - GPT 双分区磁盘镜像创建工具（FAT32 ESP + ext2 rootfs）
 
 ### config 目录
-* `busybox.config.in` - BusyBox 构建配置模板（adapter 生成 .config 用）
+* `busybox.config.in` / `busybox.overlay/` - BusyBox 构建配置模板与受控 overlay
+* `dte/` / `dropbear/` / `tinycc/` / `sqlite3/` - 第三方用户态组件的静态配置、兼容层与最小补丁
+* `profile` - 默认 `/etc/profile` 登录 shell 环境配置
 * `rootfs.mk` - 磁盘镜像输入清单（dest=source:mode / busybox applet 项，image.mk 解析）
-* `busybox.overlay/` - BusyBox adapter 的受控 overlay（crt0/sigreturn/Kbuild.src）
 
 ### hosttests / qemutests 目录
 * `hosttests/` - 单元测试代码和 mock
