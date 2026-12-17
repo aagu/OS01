@@ -64,6 +64,14 @@ uint32_t aarch64_pt_registry_capacity(void);
  * TLB.  Runtime interface (the M4 user-task switch path uses it). */
 void aarch64_pt_root_unpublish_local(uint64_t root_pa);
 
+/* Refcounted root publication for formal user mm roots shared across
+ * multiple CPUs (cross-core IPI mm quiesce).  acquire() increments the
+ * active CPU reference count if root_pa is already present (or inserts
+ * it with refs=1); release() decrements refs and clears the slot only
+ * when the final holder detaches. */
+bool aarch64_pt_root_acquire(uint64_t root_pa);
+void aarch64_pt_root_release(uint64_t root_pa);
+
 #if AARCH64_EL0_TEST
 bool aarch64_vmm_pre_smp(void);
 #endif

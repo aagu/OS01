@@ -32,7 +32,8 @@ __attribute__((weak)) void ipi_panic_unsupported_vector(uint32_t vector)
  * resched → 4, spec §5.1; further vectors get entries here as their
  * consumers land). */
 #define AARCH64_IPI_SGI_TLB     3u
-#define AARCH64_IPI_SGI_RESCHED 4u
+#define AARCH64_IPI_SGI_RESCHED    4u
+#define AARCH64_IPI_SGI_MM_QUIESCE 5u
 
 #ifdef __aarch64__
 #include <percpu/percpu.h>
@@ -99,7 +100,8 @@ static uint32_t ipi_vector_to_sgi(uint32_t vector)
 {
     switch (vector) {
     case IPI_VECTOR_TLB:     return AARCH64_IPI_SGI_TLB;
-    case IPI_VECTOR_RESCHED: return AARCH64_IPI_SGI_RESCHED;
+    case IPI_VECTOR_RESCHED:            return AARCH64_IPI_SGI_RESCHED;
+    case AARCH64_IPI_VECTOR_MM_QUIESCE: return AARCH64_IPI_SGI_MM_QUIESCE;
     default:
         ipi_panic_unsupported_vector(vector);
         return 0; /* unreachable (hook does not return) */

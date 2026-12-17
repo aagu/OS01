@@ -419,7 +419,7 @@ static void suite_cpu_init_for_explicit_id(void)
     assert_eq(0xffffffffu, gicr_mock[base64 + M_GICR_IGROUPR0 / 4u]);
     uint32_t enabled = gicr_mock[base64 + M_GICR_ISENABLER0 / 4u];
     assert_eq((uint32_t)((1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) |
-                         (1u << 4) | (1u << 30)), enabled);
+                         (1u << 4) | (1u << 5) | (1u << 30)), enabled);
     /* CPU 0's SGI frame stayed untouched. */
     assert_eq(0u, gicr_mock[(M_GICR_SGI_OFF + M_GICR_IGROUPR0) / 4u]);
 

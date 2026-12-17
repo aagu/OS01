@@ -62,6 +62,16 @@ typedef struct { unsigned long lock; } spinlock_T;
 static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline void spin_lock(spinlock_T *l) { (void)l; }
 static inline void spin_unlock(spinlock_T *l) { (void)l; }
+static inline uint64_t spin_lock_irqsave(spinlock_T *l)
+{
+    spin_lock(l);
+    return 0;
+}
+static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t flags)
+{
+    (void)flags;
+    spin_unlock(l);
+}
 
 /* Controllable cpu_id() for the production gate object (aarch64 M4
  * user-mm runtime check). The production <percpu/percpu.h> provides

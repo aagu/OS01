@@ -37,8 +37,13 @@ __attribute__((weak)) void vmm_gate_violation(const char *reason)
  * publication); aarch64_pt_registry_init(num_cpus) swaps in a
  * heap table of 2 * num_cpus + 8 slots once the heap and num_cpus
  * are up, copying every early root across under the lock. */
-static uint64_t early_published_roots[AARCH64_PT_EARLY_ROOTS];
-static uint64_t *published_roots = early_published_roots;
+struct aarch64_pt_root_slot {
+    uint64_t root_pa;
+    uint32_t refs;
+};
+
+static struct aarch64_pt_root_slot early_published_slots[AARCH64_PT_EARLY_ROOTS];
+static struct aarch64_pt_root_slot *published_slots = early_published_slots;
 static uint32_t published_roots_cap = AARCH64_PT_EARLY_ROOTS;
 static spinlock_T published_roots_lock = { .lock = 1UL };
 
@@ -55,31 +60,29 @@ int aarch64_pt_registry_init(uint32_t ncpus)
     if (new_cap <= __atomic_load_n(&published_roots_cap, __ATOMIC_ACQUIRE))
         return 0;   /* the current table already suffices: reuse it */
 
-    uint64_t *new_table = kzalloc((size_t)new_cap * sizeof(uint64_t));
+    struct aarch64_pt_root_slot *new_table =
+        kzalloc((size_t)new_cap * sizeof(*new_table));
     if (!new_table)
         return -ENOMEM;
 
-    /* Copy every early published root under the lock (same slot index),
-     * then swap the pointer + capacity.  The swap runs once on the BSP
-     * before APs start, so no concurrent publisher can observe a torn
-     * pair; the lock still keeps publish/is_published consistent with
-     * the copy. */
-    spin_lock(&published_roots_lock);
-    uint64_t *old_table = published_roots;
+    /* Copy every early published root and its refcount under the IRQ-safe
+     * lock (same slot index), then swap the pointer + capacity. */
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
+    struct aarch64_pt_root_slot *old_table = published_slots;
     uint32_t old_cap = published_roots_cap;
     if (new_cap <= old_cap) {
-        spin_unlock(&published_roots_lock);
+        spin_unlock_irqrestore(&published_roots_lock, irq_flags);
         kfree(new_table);
         return 0;
     }
     for (uint32_t i = 0; i < old_cap; i++) {
-        if (old_table[i] != 0)
+        if (old_table[i].root_pa != 0)
             new_table[i] = old_table[i];
     }
-    published_roots = new_table;
+    published_slots = new_table;
     published_roots_cap = new_cap;
-    spin_unlock(&published_roots_lock);
-    if (old_table != early_published_roots)
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
+    if (old_table != early_published_slots)
         kfree(old_table);
     return 0;
 }
@@ -94,37 +97,97 @@ bool aarch64_pt_root_publish(uint64_t root_pa)
     if (root_pa == 0)
         return false;
 
-    spin_lock(&published_roots_lock);
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
-        if (published_roots[i] == root_pa) {         /* idempotent */
-            spin_unlock(&published_roots_lock);
+        if (published_slots[i].root_pa == root_pa) { /* idempotent */
+            if (published_slots[i].refs == 0)
+                published_slots[i].refs = 1u;
+            spin_unlock_irqrestore(&published_roots_lock, irq_flags);
             return true;
         }
     }
     for (uint32_t i = 0; i < cap; i++) {
-        if (published_roots[i] == 0) {
-            published_roots[i] = root_pa;
-            spin_unlock(&published_roots_lock);
+        if (published_slots[i].root_pa == 0) {
+            published_slots[i].root_pa = root_pa;
+            published_slots[i].refs = 1u;
+            spin_unlock_irqrestore(&published_roots_lock, irq_flags);
             return true;
         }
     }
-    spin_unlock(&published_roots_lock);
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
     vmm_gate_violation("aarch64_pt_root_publish: registry full");
     return false;
 }
 
 void aarch64_pt_root_unpublish_local(uint64_t root_pa)
 {
-    spin_lock(&published_roots_lock);
+    if (root_pa == 0)
+        return;
+
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
-        if (published_roots[i] == root_pa) {
-            published_roots[i] = 0;
+        if (published_slots[i].root_pa == root_pa) {
+            published_slots[i].root_pa = 0;
+            published_slots[i].refs = 0;
             break;
         }
     }
-    spin_unlock(&published_roots_lock);
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
+}
+
+bool aarch64_pt_root_acquire(uint64_t root_pa)
+{
+    if (root_pa == 0)
+        return false;
+
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
+    uint32_t cap = published_roots_cap;
+    for (uint32_t i = 0; i < cap; i++) {
+        if (published_slots[i].root_pa == root_pa) {
+            if (published_slots[i].refs == UINT32_MAX) {
+                spin_unlock_irqrestore(&published_roots_lock, irq_flags);
+                vmm_gate_violation("aarch64_pt_root_acquire: refcount overflow");
+                return false;
+            }
+            published_slots[i].refs++;
+            spin_unlock_irqrestore(&published_roots_lock, irq_flags);
+            return true;
+        }
+    }
+    for (uint32_t i = 0; i < cap; i++) {
+        if (published_slots[i].root_pa == 0) {
+            published_slots[i].root_pa = root_pa;
+            published_slots[i].refs = 1u;
+            spin_unlock_irqrestore(&published_roots_lock, irq_flags);
+            return true;
+        }
+    }
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
+    vmm_gate_violation("aarch64_pt_root_acquire: registry full");
+    return false;
+}
+
+void aarch64_pt_root_release(uint64_t root_pa)
+{
+    if (root_pa == 0)
+        return;
+
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
+    uint32_t cap = published_roots_cap;
+    for (uint32_t i = 0; i < cap; i++) {
+        if (published_slots[i].root_pa == root_pa) {
+            if (published_slots[i].refs > 1u) {
+                published_slots[i].refs--;
+            } else {
+                published_slots[i].refs = 0;
+                published_slots[i].root_pa = 0;
+            }
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
 }
 
 bool aarch64_pt_root_is_published(const uint64_t *root)
@@ -132,15 +195,15 @@ bool aarch64_pt_root_is_published(const uint64_t *root)
     if (root == NULL || *root == 0)
         return false;
 
-    spin_lock(&published_roots_lock);
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
-        if (published_roots[i] == *root) {
-            spin_unlock(&published_roots_lock);
+        if (published_slots[i].root_pa == *root) {
+            spin_unlock_irqrestore(&published_roots_lock, irq_flags);
             return true;
         }
     }
-    spin_unlock(&published_roots_lock);
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
     return false;
 }
 
@@ -148,13 +211,13 @@ unsigned aarch64_pt_published_root_count(void)
 {
     unsigned count = 0;
 
-    spin_lock(&published_roots_lock);
+    uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
-        if (published_roots[i])
+        if (published_slots[i].root_pa != 0)
             count++;
     }
-    spin_unlock(&published_roots_lock);
+    spin_unlock_irqrestore(&published_roots_lock, irq_flags);
     return count;
 }
 

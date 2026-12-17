@@ -28,6 +28,11 @@
  * by full MPIDR (spec §3.4.3 point 3/5). */
 #define AARCH64_GICV2_MAX_CPUS 8u
 
+/* Arch-private logical vector for cross-core remote mm/TLB quiesce (SGI 5).
+ * Kept in arch/aarch64/ipi.h so x86_64's 0x42..0x7f extended GSI pool is
+ * unaffected. */
+#define AARCH64_IPI_VECTOR_MM_QUIESCE 0x42u
+
 /* Broadcast the IPI `vector` to every logical CPU set in `target_mask`.
  * An empty mask sends nothing. Unsupported vectors reach the weak hook
  * ipi_panic_unsupported_vector() (default: spin forever; the hosttest
@@ -76,6 +81,11 @@ void gic_target_bit_init(uint32_t cpu_id);
 void aarch64_sched_kick(unsigned cpu);
 void aarch64_resched_sgi_handler(uint32_t intid, uint64_t param,
                                  pt_regs_t *regs);
+
+/* Cross-core remote mm/TLB quiesce SGI 5 handler and dynamic per-CPU init. */
+int aarch64_mm_quiesce_init(uint32_t ncpus);
+void aarch64_mm_quiesce_sgi_handler(uint32_t intid, uint64_t param,
+                                    pt_regs_t *regs);
 
 /* Per-CPU need_resched slot resolution for the handler.  The target
  * build inlines the arch per-CPU pointer read (TPIDR_EL1 +

@@ -1,6 +1,7 @@
 #ifndef _ARCH_IRQ_H
 #define _ARCH_IRQ_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <arch/regs.h>   // for pt_regs_t (via the arch-neutral facade)
 
@@ -117,6 +118,14 @@ void arch_irq_install(void);
 // register (used by save/restore) has a DIFFERENT layout (bit7=I); the
 // two must not be conflated.
 #define DAIF_IRQ_BIT  (1UL << 1)
+#define AARCH64_DAIF_REG_I_BIT (1UL << 7)
+
+static inline bool arch_irqs_disabled(void)
+{
+    uint64_t daif;
+    __asm__ __volatile__("mrs %0, daif" : "=r"(daif));
+    return (daif & AARCH64_DAIF_REG_I_BIT) != 0;
+}
 
 static inline void arch_local_irq_enable(void)
 {

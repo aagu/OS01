@@ -110,14 +110,25 @@ static void suite_resched_vector(void)
     assert_eq((uint32_t)((3u << 0) | (0x02u << 16)), rd(gicd_mock, M_GICD_SGIR));
 }
 
+static void suite_mm_quiesce_vector(void)
+{
+    TEST_SUITE("ipi_broadcast MM_QUIESCE (0x42) -> SGI 5");
+    mock_reset();
+    gic_target_bit_inject(1, 0x02);
+    ipi_broadcast(AARCH64_IPI_VECTOR_MM_QUIESCE,
+                  &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
+    assert_eq((uint32_t)((5u << 0) | (0x02u << 16) | (0u << 24)),
+              rd(gicd_mock, M_GICD_SGIR));
+}
+
 static void suite_unsupported_vector(void)
 {
-    TEST_SUITE("ipi_broadcast unsupported vector panics (0x42, P2)");
+    TEST_SUITE("ipi_broadcast unsupported vector panics (0x43)");
     mock_reset();
     gic_target_bit_inject(1, 0x02);
     if (setjmp(panic_jb) == 0) {
         panic_armed = 1;
-        ipi_broadcast(0x42, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });   /* 期望 kpanic → longjmp (0x41 已映射) */
+        ipi_broadcast(0x43, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });   /* 期望 kpanic → longjmp (0x42 已映射) */
         panic_armed = 0;
         assert_true(0);             /* 未 panic = 失败 */
     } else {
@@ -129,6 +140,7 @@ static void suite_unsupported_vector(void)
 int main(void)
 {
     suite_sgi_mapping(); suite_empty_mask(); suite_resched_vector();
+    suite_mm_quiesce_vector();
     suite_unsupported_vector();
     printf("\n%s: %d total, %d passed, %d failed\n", "test_aarch64_ipi_broadcast",
            __test_stats.total, __test_stats.passed, __test_stats.failed);

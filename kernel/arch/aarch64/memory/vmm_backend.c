@@ -219,21 +219,19 @@ static int check_kernel_map(void)
  *     (they run before SMP bring-up and don't need the assertion). */
 
 #ifdef __aarch64__
+#include <arch/irq.h>
 /* `irqs_disabled` is the converse of the entry-time invariant.  Reads
- * DAIF and returns true when the I bit (bit 1) is set.  Wrapped in
- * __aarch64__ because the host-test harness (x86 clang) doesn't have
- * DAIF; a separate DEBUG-only mock is unnecessary since the assertion
- * is a no-op in host tests anyway. */
+ * DAIF and returns true when DAIF.I (bit 7 in `mrs daif`) is set.
+ * Wrapped in __aarch64__ because the host-test harness (x86 clang)
+ * doesn't have DAIF. */
 static inline int vmm_irqs_disabled(void)
 {
-    uint64_t daif;
-    __asm__ __volatile__("mrs %0, daif" : "=r"(daif));
-    return (daif & (1UL << 1)) != 0;
+    return arch_irqs_disabled() ? 1 : 0;
 }
 
 static inline void vmm_debug_assert_irqs_enabled(const char *where)
 {
-    if (vmm_irqs_disabled()) {
+    if (ipi_ready_count_get() > 0 && vmm_irqs_disabled()) {
         /* DEBUG build: spin forever with a kputs note.  Production
          * release builds (NDEBUG) skip this entirely. */
         __asm__ __volatile__("" ::: "memory");
@@ -472,8 +470,10 @@ static int prepare_4k_root(uint64_t *pgdir, bool write, bool *user)
     if (write && aarch64_user_mm_root_busy((const uint64_t *)pgdir))
         return -EBUSY;
     vmm_gate_check();
-    if (write)
-        vmm_debug_assert_irqs_enabled("prepare_4k_root(user)");
+    /* Detached user roots never issue kernel TLB shootdown IPIs, so
+     * SVC paths (fork/exec) may legitimately edit an unpublished user
+     * root while DAIF.I is masked. */
+    (void)write;
     return 0;
 }
 

@@ -661,7 +661,7 @@ void gic_cpu_init_for(uint32_t cpu_id)
             gic_init_fatal(cpu_id);
             return;
         }
-        for (uint32_t intid = 0; intid <= 4u; intid++)
+        for (uint32_t intid = 0; intid <= 5u; intid++)
             (void)gicv3_banked_config(dev, rd, intid, true, 0x00);
         (void)gicv3_banked_config(dev, rd, gic_platform_cntp_ppi(), true, 0x00);
         gic_sync_barrier();
@@ -675,7 +675,7 @@ void gic_cpu_init_for(uint32_t cpu_id)
         gic_init_fatal(cpu_id);
         return;
     }
-    for (uint32_t intid = 0; intid <= 4u; intid++)
+    for (uint32_t intid = 0; intid <= 5u; intid++)
         (void)gic_irq_config(dev, intid, true, 0x00, 0x00);
     (void)gic_irq_config(dev, gic_platform_cntp_ppi(), true, 0x00, 0x00);
     gic_sync_barrier();
