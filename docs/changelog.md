@@ -1,7 +1,14 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-15）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-17）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-17
+
+- refactor(libc,pthread): **ABS-D11 + DUP-19 + ABS-S17 闭环——`libc` 线程与并发层收敛**：
+  - **`ABS-D11` + `DUP-19`（统一 `__atomic_*` 与共享三态 futex 互斥锁）**：新增内部私有头文件 `libc/include/pthread/futex_lock.h`，基于 Clang 标准 `__atomic_compare_exchange_n` / `__atomic_exchange_n` / `__atomic_store_n` 提供共享的 `__libc_futex_trylock()` / `__libc_futex_lock()` / `__libc_futex_unlock()`；`libc/pthread/mutex.c`、`libc/stdio/stdio_file.c` 与 `libc/stdlib/malloc.c` 统一复用该头文件并删除各自复制的三态 futex 锁循环；删除冗余的三文件手写原子分派层 `libc/include/libc_arch/{,x86_64/,aarch64/}atomic.h`。`llvm-objdump -d` 确认 aarch64 目标 `mutex.o` / `stdio_file.o` / `malloc.o` 均生成 ARMv8.0-A LL/SC（`ldaxr`/`stlxr`/`stlr`），零 LSE 指令。
+  - **`ABS-S17`（抽离 TLS 与线程入口桩，净化 `libc/pthread/thread.c`）**：新增 `libc/include/libc_arch/tls.h` 及双架构实现 `libc/include/libc_arch/{x86_64,aarch64}/tls.h`，封装 `libc_arch_tls_get()`、`libc_arch_tls_get_base()` 与 `libc_arch_tls_set()`；将 `__pthread_entry_stub` 迁出至独立汇编 `libc/arch/{x86_64,aarch64}/pthread_entry.S` 并纳入 `ARCH_HOSTEDOBJS`（同时链接入 `libc.a` 与 `libc.so`）。移除 `libc/pthread/thread.c` 内全部 4 处架构 `#if` 分支，`grep -rn "__x86_64__\|__aarch64__" libc/pthread/` 返回 0 命中。
+  - **审计与验证**：同步更新 `scripts/audit_libc_api.py` 的 `EXCLUDED_HEADERS`；双架构（`x86_64-clang`、`aarch64-clang`）`libc`（`libc.a`/`libk.a`/`libm.a`/`crt0.o`/`libc.so`/`libm.so`）与 `user/systest/{test_thread,test_tls}.c` 编译通过，`audit_libc_api.py --audit`、`check-test-catalog` 及 6 项 libc 宿主测试（`test_libc_api` / `test_libc_alloc` / `test_libc_stream_state` / `test_libc_stdio_io` / `test_libc_stdio_registry` / `test_libc_fread_fwrite_validate`）全绿。
 
 ## 2026-12-15
 
