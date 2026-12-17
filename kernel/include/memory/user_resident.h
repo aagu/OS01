@@ -30,6 +30,9 @@ struct user_resident_leaf {
 };
 
 int user_resident_validate(const struct user_resident_leaf *leaf);
+int user_resident_release_ex(struct user_resident_leaf *leaf,
+                             void (*free_2m)(uint64_t pa),
+                             bool *freed_out);
 int user_resident_release(struct user_resident_leaf *leaf,
                           void (*free_2m)(uint64_t pa));
 int user_resident_cow_keep(uint64_t pa);

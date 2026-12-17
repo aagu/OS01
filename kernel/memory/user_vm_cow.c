@@ -53,8 +53,10 @@ void user_vm_cow_cancel(struct user_vm_cow *staged)
     staged->old.owner = USER_RESIDENT_NO_OWNER;
 }
 
-int user_vm_cow_finish(struct user_vm_cow *staged)
+int user_vm_cow_finish_ex(struct user_vm_cow *staged, bool *freed_out)
 {
+    if (freed_out)
+        *freed_out = false;
     if (!staged || staged->old.state != USER_RESIDENT_PRESENT ||
         staged->old.owner != USER_RESIDENT_COW)
         return -EINVAL;
@@ -65,8 +67,13 @@ int user_vm_cow_finish(struct user_vm_cow *staged)
         staged->old.state = USER_RESIDENT_ABSENT;
         staged->old.owner = USER_RESIDENT_NO_OWNER;
     } else {
-        rc = user_resident_release(&staged->old, NULL);
+        rc = user_resident_release_ex(&staged->old, NULL, freed_out);
         staged->new_pa = 0;
     }
     return rc;
+}
+
+int user_vm_cow_finish(struct user_vm_cow *staged)
+{
+    return user_vm_cow_finish_ex(staged, NULL);
 }

@@ -67,9 +67,13 @@ int user_resident_validate(const struct user_resident_leaf *leaf)
     return 0;
 }
 
-int user_resident_release(struct user_resident_leaf *leaf,
-                          void (*free_2m)(uint64_t pa))
+int user_resident_release_ex(struct user_resident_leaf *leaf,
+                             void (*free_2m)(uint64_t pa),
+                             bool *freed_out)
 {
+    if (freed_out)
+        *freed_out = false;
+
     int rc = user_resident_validate(leaf);
     if (rc < 0)
         return rc;
@@ -77,6 +81,7 @@ int user_resident_release(struct user_resident_leaf *leaf,
     if (leaf->state == USER_RESIDENT_ABSENT)
         return 0;
 
+    bool freed = false;
     switch (leaf->owner) {
     case USER_RESIDENT_EXCLUSIVE:
         if (leaf->span == USER_RESIDENT_SPAN_4K) {
@@ -86,6 +91,7 @@ int user_resident_release(struct user_resident_leaf *leaf,
                 return -EINVAL;
             free_2m(leaf->pa);
         }
+        freed = true;
         break;
 
     case USER_RESIDENT_COW: {
@@ -93,8 +99,10 @@ int user_resident_release(struct user_resident_leaf *leaf,
         rc = pmm_cow_release(leaf->pa, &last);
         if (rc < 0)
             return rc;
-        if (last)
+        if (last) {
             free_4k_page(leaf->pa);
+            freed = true;
+        }
         break;
     }
 
@@ -107,7 +115,15 @@ int user_resident_release(struct user_resident_leaf *leaf,
     }
 
     *leaf = (struct user_resident_leaf){0};
+    if (freed_out)
+        *freed_out = freed;
     return 0;
+}
+
+int user_resident_release(struct user_resident_leaf *leaf,
+                          void (*free_2m)(uint64_t pa))
+{
+    return user_resident_release_ex(leaf, free_2m, NULL);
 }
 
 int user_resident_cow_keep(uint64_t pa)

@@ -296,11 +296,15 @@ static int cow_private_page(mm_t *mm, uint64_t *root, uint64_t va,
     aarch64_user_runtime_test_cow_barrier(va, old_pa);
 #endif
 
+#ifdef AARCH64_USER_RUNTIME_TEST
+    bool last_freed = false;
+    if (user_vm_cow_finish_ex(&staged, &last_freed) < 0)
+        arch_user_vm_invariant("cow copy release mismatch");
+    if (last_freed)
+        aarch64_user_runtime_test_cow_last_free(old_pa);
+#else
     if (user_vm_cow_finish(&staged) < 0)
         arch_user_vm_invariant("cow copy release mismatch");
-#ifdef AARCH64_USER_RUNTIME_TEST
-    if (!pmm_4k_page_allocated(old_pa))
-        aarch64_user_runtime_test_cow_last_free(old_pa);
 #endif
     return 0;
 }
