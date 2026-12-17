@@ -2,6 +2,7 @@
 
 #include <pthread.h>
 #include <pthread/tcb.h>
+#include <libc_arch/tls.h>
 #include <sys/thread.h>
 #include <sys/futex.h>
 #include <sys/mman.h>
@@ -14,10 +15,6 @@
 #define PTHREAD_MIN_STACK_SIZE     (16u * 1024u)
 #define PTHREAD_GUARD_SIZE         4096u
 
-#if defined(__x86_64__)
-#define OS01_ARCH_SET_FS 0x1002ULL
-#define OS01_ARCH_GET_FS 0x1003ULL
-#endif
 
 static os01_tcb_t g_main_tcb = {
     .self         = &g_main_tcb,
@@ -36,28 +33,9 @@ static os01_tcb_t     *g_reap_head = NULL;
 
 static void install_main_tls(int force)
 {
-#if defined(__x86_64__)
-    if (!force) {
-        uint64_t cur_fs = 0;
-        if (syscall2(SYS_arch_prctl, OS01_ARCH_GET_FS,
-                     (uint64_t)(uintptr_t)&cur_fs) == 0 && cur_fs != 0)
-            return;
-    }
-    (void)syscall2(SYS_arch_prctl, OS01_ARCH_SET_FS,
-                   (uint64_t)(uintptr_t)&g_main_tcb);
-#elif defined(__aarch64__)
-    if (!force) {
-        uint64_t cur_tp = 0;
-        __asm__ __volatile__("mrs %0, tpidr_el0" : "=r"(cur_tp));
-        if (cur_tp != 0)
-            return;
-    }
-    __asm__ __volatile__("msr tpidr_el0, %0"
-                         :: "r"((uint64_t)(uintptr_t)&g_main_tcb)
-                         : "memory");
-#else
-    (void)force;
-#endif
+    if (!force && libc_arch_tls_get_base() != NULL)
+        return;
+    libc_arch_tls_set(&g_main_tcb);
 }
 
 void __libc_tcb_init_main(void)
@@ -75,12 +53,7 @@ os01_tcb_t *__libc_tcb_current(void)
     if (__atomic_load_n(&__libc_multithreaded, __ATOMIC_ACQUIRE) == 0)
         return &g_main_tcb;
 
-    os01_tcb_t *tcb = NULL;
-#if defined(__x86_64__)
-    __asm__ __volatile__("movq %%fs:0, %0" : "=r"(tcb));
-#elif defined(__aarch64__)
-    __asm__ __volatile__("mrs %0, tpidr_el0" : "=r"(tcb));
-#endif
+    os01_tcb_t *tcb = (os01_tcb_t *)libc_arch_tls_get();
     if (tcb && tcb->magic == OS01_TCB_MAGIC)
         return tcb;
     return &g_main_tcb;
@@ -145,28 +118,6 @@ void __pthread_start(os01_tcb_t *tcb)
     pthread_exit(ret);
 }
 
-__attribute__((naked, noreturn))
-static void __pthread_entry_stub(void)
-{
-#if defined(__x86_64__)
-    __asm__ __volatile__(
-        "xorq %%rbp, %%rbp\n\t"
-        "call __pthread_start\n\t"
-        "ud2\n\t"
-        ::: "memory"
-    );
-#elif defined(__aarch64__)
-    __asm__ __volatile__(
-        "mov x29, #0\n\t"
-        "mov x30, #0\n\t"
-        "b __pthread_start\n\t"
-        ::: "memory"
-    );
-#else
-    for (;;) {
-    }
-#endif
-}
 
 int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                    void *(*start_routine)(void *), void *arg)

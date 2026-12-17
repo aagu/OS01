@@ -104,14 +104,17 @@ EXCLUDED_HEADERS: dict[str, str] = {
     "libc_arch/float_abi.h": "private arch facade (floatscan ABI), not a public libc interface",
     "libc_arch/setjmp.h": "private arch facade (jmp_buf layout), not a public libc interface",
     "libc_arch/syscall.h": "private arch facade (syscall trap), not a public libc interface",
+    "libc_arch/tls.h": "private arch facade (TLS and thread entry), not a public libc interface",
     "libc_arch/x86_64/div.h": "private x86_64 arch override (do_div)",
     "libc_arch/x86_64/float_abi.h": "private x86_64 arch override (floatscan ABI)",
     "libc_arch/x86_64/setjmp.h": "private x86_64 arch override (jmp_buf layout)",
     "libc_arch/x86_64/syscall.h": "private x86_64 arch override (syscall trap)",
+    "libc_arch/x86_64/tls.h": "private x86_64 arch override (TLS)",
     "libc_arch/aarch64/div.h": "private aarch64 arch override (do_div)",
     "libc_arch/aarch64/float_abi.h": "private aarch64 arch override (floatscan ABI)",
     "libc_arch/aarch64/setjmp.h": "private aarch64 arch override (jmp_buf layout)",
     "libc_arch/aarch64/syscall.h": "private aarch64 arch override (syscall trap)",
+    "libc_arch/aarch64/tls.h": "private aarch64 arch override (TLS)",
 }
 
 # Symbols a header declares only under a host-test-only condition.  They
