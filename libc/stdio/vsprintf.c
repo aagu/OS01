@@ -154,6 +154,10 @@ static __attribute__((noinline)) void vf_int(vf_state_t *st, VF_INT_DECL ap, int
 			long long sval;
 			if (is_ll || qualifier == 'L' || qualifier == 'Z')
 				sval = va_arg(VF_GET_INNER(ap), long long);
+			else if (qualifier == 'j')
+				sval = (long long)va_arg(VF_GET_INNER(ap), intmax_t);
+			else if (qualifier == 't')
+				sval = (long long)va_arg(VF_GET_INNER(ap), ptrdiff_t);
 			else if (qualifier == 'z')
 				sval = (long long)va_arg(VF_GET_INNER(ap), ssize_t);
 			else if (qualifier == 'l')
@@ -170,6 +174,10 @@ static __attribute__((noinline)) void vf_int(vf_state_t *st, VF_INT_DECL ap, int
 		} else {
 			if (is_ll || qualifier == 'L' || qualifier == 'Z')
 				mag = va_arg(VF_GET_INNER(ap), unsigned long long);
+			else if (qualifier == 'j')
+				mag = (unsigned long long)va_arg(VF_GET_INNER(ap), uintmax_t);
+			else if (qualifier == 't')
+				mag = (unsigned long long)(size_t)va_arg(VF_GET_INNER(ap), ptrdiff_t);
 			else if (qualifier == 'z')
 				mag = (unsigned long long)va_arg(VF_GET_INNER(ap), size_t);
 			else if (qualifier == 'l')
@@ -183,6 +191,10 @@ static __attribute__((noinline)) void vf_int(vf_state_t *st, VF_INT_DECL ap, int
 		unsigned long long uval;
 		if (is_ll || qualifier == 'L' || qualifier == 'Z')
 			uval = va_arg(VF_GET_INNER(ap), unsigned long long);
+		else if (qualifier == 'j')
+			uval = (unsigned long long)va_arg(VF_GET_INNER(ap), uintmax_t);
+		else if (qualifier == 't')
+			uval = (unsigned long long)(size_t)va_arg(VF_GET_INNER(ap), ptrdiff_t);
 		else if (qualifier == 'z')
 			uval = (unsigned long long)va_arg(VF_GET_INNER(ap), size_t);
 		else if (qualifier == 'l')
@@ -293,7 +305,7 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 		/* qualifier */
 		qualifier = -1;
 		is_ll = 0;
-		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' || *fmt == 'Z' || *fmt == 'z') {
+		if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L' || *fmt == 'Z' || *fmt == 'z' || *fmt == 'j' || *fmt == 't') {
 			qualifier = *fmt;
 			fmt++;
 			if (qualifier == 'l' && *fmt == 'l') {
@@ -308,9 +320,9 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 		 * behaviour this formatter had before 'z' existed.  Consuming an
 		 * argument of the wrong type here would silently misalign every
 		 * conversion that follows. */
-		if (qualifier == 'z' && (*fmt == '\0' || !strchr("diouxXn", *fmt))) {
+		if ((qualifier == 'z' || qualifier == 'j' || qualifier == 't') && (*fmt == '\0' || !strchr("diouxXn", *fmt))) {
 			vf_out(&st, '%');
-			vf_out(&st, 'z');
+			vf_out(&st, (char)qualifier);
 			if (*fmt)
 				vf_out(&st, *fmt);
 			else
@@ -371,6 +383,14 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 					size_t *zp = va_arg(ap, size_t *);
 					if (perform_assign)
 						*zp = st.total;
+				} else if (qualifier == 'j') {
+					intmax_t *jp = va_arg(ap, intmax_t *);
+					if (perform_assign)
+						*jp = (intmax_t)st.total;
+				} else if (qualifier == 't') {
+					ptrdiff_t *tp = va_arg(ap, ptrdiff_t *);
+					if (perform_assign)
+						*tp = (ptrdiff_t)st.total;
 				} else if (is_ll || qualifier == 'L' || qualifier == 'Z') {
 					long long *ip = va_arg(ap, long long *);
 					if (perform_assign)
