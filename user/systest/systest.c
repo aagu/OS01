@@ -561,6 +561,7 @@ static const test_case_t tests[] = {
     {"thread_detach_churn",       "thread detach churn",       test_thread_detach_churn,       1, 0},
     {"thread_main_exit_group_exit","thread main/group exit",   test_thread_main_exit_group_exit,1, 0},
     {"thread_vm_smp_stress",      "thread vm smp stress",      test_thread_vm_smp_stress,      1, 0},
+    {"thread_cross_core_mm_quiesce","thread cross-core mm quiesce",test_thread_cross_core_mm_quiesce,1, 0},
 };
 
 // ── CLI: --list ────────────────────────────────────────────

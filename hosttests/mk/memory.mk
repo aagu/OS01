@@ -1684,3 +1684,27 @@ LINK_GROUP_aarch64-user-image-stack := \
 	$(TEST_BLD)/shared_backing_production.o \
 	$(TEST_BLD)/user_resident_production.o \
 	$(TEST_BLD)/user_vm_runtime.o
+
+# ── AArch64 cross-core IPI remote mm/TLB quiesce engine ─────────
+MM_QUIESCE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) \
+                          -include $(TEST_MOCK)/mm_quiesce_test_runtime.h
+
+$(TEST_BLD)/vmm_gate_mm_quiesce_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/memory/vmm_gate.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_gate.h \
+		$(TEST_MOCK)/mm_quiesce_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(MM_QUIESCE_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/user_mm_quiesce_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/memory/user_mm_quiesce.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_gate.h \
+		$(TEST_MOCK)/mm_quiesce_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(MM_QUIESCE_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_aarch64-mm-quiesce = $(MM_QUIESCE_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_aarch64-mm-quiesce := \
+	$(TEST_BLD)/user_mm_quiesce_production.o \
+	$(TEST_BLD)/vmm_gate_mm_quiesce_production.o \
+	$(TEST_BLD)/cpumask_production.o

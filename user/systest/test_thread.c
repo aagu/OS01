@@ -1,5 +1,5 @@
 /*
- * OS01 Syscall & Libc Test Suite — Single-Process Multithreading (10 cases).
+ * OS01 Syscall & Libc Test Suite — Single-Process Multithreading (11 cases).
  *
  * NOTE: Do NOT include <stdatomic.h> here (it pulls <stddef.h>/wchar_t under
  * freestanding aarch64-clang); use GCC/Clang __atomic_* builtins instead.
@@ -803,4 +803,119 @@ void test_thread_vm_smp_stress(void)
     }
     CHECK3(all_ok, "thread_vm_smp_stress",
            "4-thread concurrent mmap/mprotect/munmap stress passed");
+}
+
+/* ── Case 11: thread_cross_core_mm_quiesce ────────────────── */
+
+#define QUIESCE_WORKERS 3
+#define QUIESCE_ITERS   40
+
+struct quiesce_stress_ctx {
+    int id;
+    int *start_flag;
+    int ok;
+};
+
+static void quiesce_stress_run(int id, int *start_flag, int *ok_out)
+{
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        *ok_out = 0;
+        return;
+    }
+
+    while (!__atomic_load_n(start_flag, __ATOMIC_ACQUIRE))
+        sched_yield();
+
+    int ok = 1;
+    for (int i = 0; i < QUIESCE_ITERS; i++) {
+        unsigned char *p = (unsigned char *)mmap(
+            NULL, 4096, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) {
+            ok = 0;
+            break;
+        }
+
+        unsigned char pat = (unsigned char)(0x40 + (id * 17) + (i & 0x1F));
+        p[0] = pat;
+        p[2048] = (unsigned char)(pat ^ 0xA5);
+        p[4095] = (unsigned char)(pat ^ 0x5A);
+
+        /* Exercise copy_from_user and copy_to_user concurrently with
+         * sibling threads running mmap/mprotect/munmap (IPI quiesce). */
+        ssize_t wn = write(pfd[1], p, 64);
+        if (wn != 64) {
+            munmap(p, 4096);
+            ok = 0;
+            break;
+        }
+        ssize_t rn = read(pfd[0], p + 128, 64);
+        if (rn != 64 || p[128] != pat) {
+            munmap(p, 4096);
+            ok = 0;
+            break;
+        }
+
+        if (mprotect(p, 4096, PROT_READ) != 0) {
+            munmap(p, 4096);
+            ok = 0;
+            break;
+        }
+        if (p[0] != pat ||
+            p[128] != pat ||
+            p[2048] != (unsigned char)(pat ^ 0xA5) ||
+            p[4095] != (unsigned char)(pat ^ 0x5A)) {
+            munmap(p, 4096);
+            ok = 0;
+            break;
+        }
+        if (munmap(p, 4096) != 0) {
+            ok = 0;
+            break;
+        }
+    }
+
+    close(pfd[0]);
+    close(pfd[1]);
+    *ok_out = ok;
+}
+
+static void *quiesce_stress_worker(void *arg)
+{
+    struct quiesce_stress_ctx *c = (struct quiesce_stress_ctx *)arg;
+    quiesce_stress_run(c->id, c->start_flag, &c->ok);
+    return NULL;
+}
+
+void test_thread_cross_core_mm_quiesce(void)
+{
+    int start_flag = 0;
+    pthread_t th[QUIESCE_WORKERS];
+    struct quiesce_stress_ctx ctx[QUIESCE_WORKERS];
+    int created = 0;
+
+    for (int i = 0; i < QUIESCE_WORKERS; i++) {
+        ctx[i].id = i + 1;
+        ctx[i].start_flag = &start_flag;
+        ctx[i].ok = 0;
+        if (pthread_create(&th[i], NULL, quiesce_stress_worker, &ctx[i]) == 0)
+            created++;
+    }
+
+    __atomic_store_n(&start_flag, 1, __ATOMIC_RELEASE);
+
+    int main_ok = 0;
+    quiesce_stress_run(0, &start_flag, &main_ok);
+
+    for (int i = 0; i < created; i++)
+        pthread_join(th[i], NULL);
+
+    int all_ok = (created == QUIESCE_WORKERS && main_ok);
+    for (int i = 0; i < created; i++) {
+        if (!ctx[i].ok)
+            all_ok = 0;
+    }
+    CHECK3(all_ok, "thread_cross_core_mm_quiesce",
+           "4-thread cross-core mmap/mprotect/munmap + pipe uaccess quiesce stress passed");
 }

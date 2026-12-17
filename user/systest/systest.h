@@ -247,5 +247,6 @@ void test_thread_malloc_stdio_stress(void);
 void test_thread_detach_churn(void);
 void test_thread_main_exit_group_exit(void);
 void test_thread_vm_smp_stress(void);
+void test_thread_cross_core_mm_quiesce(void);
 
 #endif /* OS01_USER_SYSTEST_H */

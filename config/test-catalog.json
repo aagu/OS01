@@ -1615,6 +1615,19 @@
       }
     },
     {
+      "id": "test_aarch64_mm_quiesce",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.aarch64.mm_quiesce"
+      ],
+      "link": "aarch64-mm-quiesce",
+      "source": "hosttests/cases/test_aarch64_mm_quiesce.c"
+    },
+    {
       "id": "test_aarch64_network_boot",
       "layer": "harness",
       "subsystem": "test-framework",

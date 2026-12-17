@@ -178,7 +178,6 @@
 
 ## Single-Process Multithreading Follow-ups
 
-- **AArch64 Cross-Core IPI Remote `mm` / TLB Quiesce**: Replace the v1 same-core `allowed_cpus` pinning for `PF_THREAD` tasks on AArch64 with an IPI-based remote `mm` and TLB quiesce barrier so threads within one process can execute concurrently across multiple AArch64 cores.
 - **Additional POSIX Synchronization Primitives**: Implement `pthread_rwlock_*`, `pthread_barrier_*`, and `pthread_atfork` on top of the exact-address futex and TCB infrastructure.
 
 ## AArch64 ELF Loader Follow-up
