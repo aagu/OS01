@@ -422,6 +422,25 @@ TEST_FUNC(test_tui_csi_params_sgr_osc_utf8) {
     assert_eq('Z', term_core_screen(&core)[1 * 80 + 1].glyph);
 }
 
+TEST_FUNC(test_alt_screen_preserves_cursor_across_xtsave) {
+    term_core_init(&core, 24, 80);
+    feed_str("\x1b[7;15H");
+    assert_eq(6, core.row);
+    assert_eq(14, core.col);
+
+    /* Enter alt screen, then emit XTSAVE \e[?1036;1039s + \e[s inside alt */
+    feed_str("\x1b[?1049h\x1b[?1036;1039s\x1b[s");
+    assert_true(core.alt_active);
+    assert_eq(0, core.row);
+    assert_eq(0, core.col);
+
+    /* Exit alt screen: main-screen cursor must be restored to (6, 14) */
+    feed_str("\x1b[?1049l");
+    assert_false(core.alt_active);
+    assert_eq(6, core.row);
+    assert_eq(14, core.col);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_init_blank),
     TEST_ENTRY(test_write_glyph),
@@ -444,6 +463,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_resize_enomem_each_array_unchanged),
     TEST_ENTRY(test_resize_rejects_bad_dims),
     TEST_ENTRY(test_tui_csi_params_sgr_osc_utf8),
+    TEST_ENTRY(test_alt_screen_preserves_cursor_across_xtsave),
 TEST_LIST_END
 
 int main() {

@@ -256,7 +256,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
             memset(t->csi_params, 0, sizeof(t->csi_params));
             return false;
         }
-        if (c == ']') {
+        if (c == ']' || c == 'P') {
             t->csi_state = CS_OSC;
             return false;
         }
@@ -330,15 +330,19 @@ bool term_core_input(term_core_t *t, uint8_t c)
             clamp_cursor(t);
             changed = true;
             break;
-        case 's': // ANSI.SYS: Save Cursor
-            t->saved_row = t->row;
-            t->saved_col = t->col;
+        case 's': // ANSI.SYS: Save Cursor (only bare \e[s, not \e[?1036;1039s XTSAVE)
+            if (!t->csi_qmark && t->csi_prefix == 0 && t->csi_nparams == 0) {
+                t->saved_row = t->row;
+                t->saved_col = t->col;
+            }
             break;
-        case 'u': // ANSI.SYS: Restore Cursor
-            t->row = t->saved_row;
-            t->col = t->saved_col;
-            clamp_cursor(t);
-            changed = true;
+        case 'u': // ANSI.SYS: Restore Cursor (only bare \e[u, not \e[<u kitty)
+            if (!t->csi_qmark && t->csi_prefix == 0 && t->csi_nparams == 0) {
+                t->row = t->saved_row;
+                t->col = t->saved_col;
+                clamp_cursor(t);
+                changed = true;
+            }
             break;
         case 'K':
             if (raw0 == 0)      clear_line(t, t->col, t->cols);
@@ -381,8 +385,8 @@ bool term_core_input(term_core_t *t, uint8_t c)
         case 'h':
             if (t->csi_qmark && raw0 == 25) t->cursor_visible = true;
             if (t->csi_qmark && raw0 == 1049) {
-                t->saved_row = t->row;
-                t->saved_col = t->col;
+                t->alt_saved_row = t->row;
+                t->alt_saved_col = t->col;
                 t->alt_active = true;
                 clear_screen(t);            // alt starts blank
                 term_core_mark_all_dirty(t); // full redraw of alt buffer
@@ -395,8 +399,8 @@ bool term_core_input(term_core_t *t, uint8_t c)
             if (t->csi_qmark && raw0 == 1049) {
                 t->alt_active = false;      // back to main buffer
                 term_core_mark_all_dirty(t); // full redraw of main
-                t->row = t->saved_row;
-                t->col = t->saved_col;
+                t->row = t->alt_saved_row;
+                t->col = t->alt_saved_col;
                 clamp_cursor(t);
                 changed = true;
             }
