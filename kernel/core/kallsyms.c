@@ -94,10 +94,13 @@ static int read_symbol(FILE *filp, struct symbol_entry *sym_entry)
 
 static void read_map(FILE *filp)
 {
-    struct symbol_entry tmp;
+    struct symbol_entry tmp = {0};
 
-    while (read_symbol(filp, &tmp) == 0 || !feof(filp)) {
-        if (tmp.symbol == NULL) {
+    while (true) {
+        if (read_symbol(filp, &tmp) != 0) {
+            if (feof(filp) || ferror(filp)) {
+                break;
+            }
             continue;
         }
         if (strcmp(tmp.symbol, "__trace_text_start") == 0) {
