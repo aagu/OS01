@@ -111,6 +111,18 @@ setup_TSS64:
 	shrq	$32,	%rdx
 	movq	%rdx,	72(%rdi)	//tss+1 segment offset
 
+	/* Clear .bss before entering C.  kernel.bin is a raw image whose
+	 * file-backed bytes end at _edata; the UEFI loader reserves only the
+	 * loaded pages, so the memory backing [_bss, _ebss) may hold stale
+	 * firmware data.  Zero it while still in assembly so no C global
+	 * (like arch_boot_direct_map's state) can observe garbage. */
+	cld
+	leaq	_bss(%rip), %rdi
+	leaq	_ebss(%rip), %rcx
+	subq	%rdi, %rcx
+	xorl	%eax, %eax
+	rep stosb
+
 //=======	call kernel_main
 
 	movq    BOOT_CONTEXT(%rip),    %rax
