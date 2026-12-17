@@ -42,7 +42,6 @@
 #include <sys/auxv.h>
 #include <arch/aarch64/user_vm_policy.h>
 #ifndef OS01_HOST_TEST
-#include <arch/aarch64/exec.h>
 #include <fs/vfs.h>
 #endif
 
@@ -79,41 +78,43 @@ struct aarch64_user_image {
 
 #define AARCH64_ELF_INTERP_RETRIES 16u
 
-__attribute__((weak))
-void aarch64_exec_free_elf(void *buf, size_t size)
-{
-    (void)size;
-    kfree(buf);
-}
-
-__attribute__((weak))
-int aarch64_user_image_read_interp(const char *path, void **out_bytes,
-                                   size_t *out_size)
-{
-#ifndef OS01_HOST_TEST
-    vfs_node_t *node = vfs_lookup(path);
-    if (!node)
-        return -ENOENT;
-    if (node->type != VFS_FILE) {
-        vfs_node_put(node);
-        return -ENOEXEC;
-    }
-    int rc = aarch64_exec_read_elf(node, out_bytes, out_size);
-    vfs_node_put(node);
-    return rc;
-#else
-    (void)path;
-    (void)out_bytes;
-    (void)out_size;
-    return -ENOENT;
-#endif
-}
-
 static uint32_t user_image_perm(uint32_t p_flags);
+
+struct a64_mem_load_src {
+    const unsigned char *bytes;
+    size_t size;
+};
+
+static int a64_mem_read(void *ctx, uint64_t off, void *dst, size_t len)
+{
+    const struct a64_mem_load_src *src = ctx;
+    if (off > src->size || len > src->size - off)
+        return -ENOEXEC;
+    __builtin_memcpy(dst, src->bytes + off, len);
+    return 0;
+}
+
+#ifndef OS01_HOST_TEST
+static int a64_vfs_read(void *ctx, uint64_t off, void *dst, size_t len)
+{
+    vfs_node_t *node = (vfs_node_t *)ctx;
+    if (off > node->size || len > node->size - off)
+        return -ENOEXEC;
+    size_t done = 0;
+    while (done < len) {
+        int n = vfs_read(node, off + done, len - done, (char *)dst + done);
+        if (n <= 0)
+            return (n < 0) ? n : -EIO;
+        done += (size_t)n;
+    }
+    return 0;
+}
+#endif
 
 struct a64_seg_load_ctx {
     mm_t *mm;
-    const unsigned char *src;
+    aarch64_elf_read_fn read_fn;
+    void *read_ctx;
     const struct aarch64_elf_view *view;
     uint64_t bias;
     bool allow_fail_inject;
@@ -140,8 +141,7 @@ static int a64_seg_read_bytes(void *raw_ctx, uint64_t off, void *dst,
                               size_t len)
 {
     const struct a64_seg_load_ctx *ctx = raw_ctx;
-    __builtin_memcpy(dst, ctx->src + off, len);
-    return 0;
+    return ctx->read_fn(ctx->read_ctx, off, dst, len);
 }
 
 static int a64_seg_finish_page(void *raw_ctx, const elf64_phdr_t *ph,
@@ -154,18 +154,18 @@ static int a64_seg_finish_page(void *raw_ctx, const elf64_phdr_t *ph,
 
     if (view->is_pie && (ph->p_flags & PF_W) && view->rela_count > 0) {
         uint64_t page_link_end = link_va + PAGE_4K_SIZE;
-        for (uint32_t ri = 0; ri < view->rela_count; ri++) {
-            elf64_rela_t rela;
-            __builtin_memcpy(&rela,
-                             ctx->src + view->rela_off +
-                                 (size_t)ri * sizeof(elf64_rela_t),
-                             sizeof(rela));
-            if (ELF64_R_TYPE(rela.r_info) != R_AARCH64_RELATIVE)
-                continue;
-            if (rela.r_offset >= link_va && rela.r_offset < page_link_end) {
-                uint64_t val = ctx->bias + (uint64_t)rela.r_addend;
-                __builtin_memcpy(page + (rela.r_offset - link_va),
-                                 &val, sizeof(val));
+        for (uint32_t c = 0; c < view->rela_chunk_count; c++) {
+            const struct a64_pie_rela_chunk *chk = view->rela_chunks[c];
+            for (uint32_t ri = 0; ri < chk->count; ri++) {
+                const elf64_rela_t *rela = &chk->items[ri];
+                if (ELF64_R_TYPE(rela->r_info) != R_AARCH64_RELATIVE)
+                    continue;
+                if (rela->r_offset >= link_va &&
+                    rela->r_offset < page_link_end) {
+                    uint64_t val = ctx->bias + (uint64_t)rela->r_addend;
+                    __builtin_memcpy(page + (rela->r_offset - link_va),
+                                     &val, sizeof(val));
+                }
             }
         }
     }
@@ -192,13 +192,15 @@ static int a64_seg_finish_page(void *raw_ctx, const elf64_phdr_t *ph,
     return 0;
 }
 
-static int map_elf_segments(mm_t *mm, const unsigned char *src,
+static int map_elf_segments(mm_t *mm, aarch64_elf_read_fn read_fn,
+                            void *read_ctx,
                             const struct aarch64_elf_view *view,
                             uint64_t bias, bool allow_fail_inject)
 {
     struct a64_seg_load_ctx ctx = {
         .mm                = mm,
-        .src               = src,
+        .read_fn           = read_fn,
+        .read_ctx          = read_ctx,
         .view              = view,
         .bias              = bias,
         .allow_fail_inject = allow_fail_inject,
@@ -248,25 +250,35 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
                                           const char *interp_path,
                                           uint64_t main_lo, uint64_t main_hi)
 {
-    void *ibytes = NULL;
-    size_t isize = 0;
-    int rc = aarch64_user_image_read_interp(interp_path, &ibytes, &isize);
-    if (rc)
-        return rc;
+#ifdef OS01_HOST_TEST
+    (void)image;
+    (void)interp_path;
+    (void)main_lo;
+    (void)main_hi;
+    return -ENOENT;
+#else
+    vfs_node_t *inode = vfs_lookup(interp_path);
+    if (!inode)
+        return -ENOENT;
+    if (inode->type != VFS_FILE || inode->size == 0) {
+        vfs_node_put(inode);
+        return -ENOEXEC;
+    }
 
     struct aarch64_elf_view *iview = kmalloc(sizeof(*iview));
     if (!iview) {
-        aarch64_exec_free_elf(ibytes, isize);
+        vfs_node_put(inode);
         return -ENOMEM;
     }
-    rc = aarch64_elf_view_parse_ex(ibytes, isize, true, false,
-                                   AARCH64_PRODUCT_ELF_MAX_PAGES, iview);
+    int rc = aarch64_elf_view_parse_stream(a64_vfs_read, inode, inode->size,
+                                           true, false,
+                                           AARCH64_PRODUCT_ELF_MAX_PAGES, iview);
     if (rc || !iview->is_pie) {
         if (rc == 0)
             rc = -ENOEXEC;
         aarch64_elf_view_release(iview);
         kfree(iview);
-        aarch64_exec_free_elf(ibytes, isize);
+        vfs_node_put(inode);
         return rc;
     }
 
@@ -284,7 +296,7 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
     if (rc == 0 && !placed)
         rc = -ENOMEM;
     if (rc == 0)
-        rc = map_elf_segments(image->mm, (const unsigned char *)ibytes,
+        rc = map_elf_segments(image->mm, a64_vfs_read, inode,
                               iview, interp_bias, false);
     if (rc == 0) {
         image->has_interp = true;
@@ -294,8 +306,9 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
 
     aarch64_elf_view_release(iview);
     kfree(iview);
-    aarch64_exec_free_elf(ibytes, isize);
+    vfs_node_put(inode);
     return rc;
+#endif
 }
 
 static inline uint64_t user_image_stack_base(const struct aarch64_user_image *image)
@@ -354,26 +367,26 @@ static void aarch64_image_mm_release(mm_t *mm)
     exec_retire_test_record(NULL, FINAL_RELEASE, root, 0);
 }
 
-int aarch64_user_image_load(const void *bytes, size_t size,
-                             unsigned stack_pages,
-                             struct aarch64_user_image **out)
+static int aarch64_user_image_load_common(aarch64_elf_read_fn read_fn,
+                                          void *read_ctx, uint64_t file_size,
+                                          unsigned stack_pages,
+                                          struct aarch64_user_image **out)
 {
     if (!out)
         return -EINVAL;
     *out = NULL;
-    if (!bytes || !size || !stack_pages ||
+    if (!read_fn || !file_size || !stack_pages ||
         stack_pages > AARCH64_PRODUCT_STACK_PAGES)
         return -EINVAL;
 
     struct aarch64_elf_view *view = kmalloc(sizeof(*view));
     if (!view)
         return -ENOMEM;
-    int rc = aarch64_elf_view_parse_ex(bytes, size,
-                                        true /* the production image has no
-                                              * TLS support yet */,
-                                        true /* allow PT_INTERP for dynamic
-                                              * user images */,
-                                        AARCH64_PRODUCT_ELF_MAX_PAGES, view);
+    int rc = aarch64_elf_view_parse_stream(
+        read_fn, read_ctx, file_size,
+        true /* the production image has no TLS support yet */,
+        true /* allow PT_INTERP for dynamic user images */,
+        AARCH64_PRODUCT_ELF_MAX_PAGES, view);
     if (rc) {
         kfree(view);
 #if AARCH64_EL0_TEST
@@ -434,8 +447,7 @@ int aarch64_user_image_load(const void *bytes, size_t size,
     if (rc)
         goto fail;
 
-    rc = map_elf_segments(image->mm, (const unsigned char *)bytes,
-                          view, bias, true);
+    rc = map_elf_segments(image->mm, read_fn, read_ctx, view, bias, true);
     if (rc)
         goto fail;
 
@@ -545,6 +557,40 @@ fail:
     aarch64_user_image_destroy(image);
     return rc;
 }
+
+int aarch64_user_image_load(const void *bytes, size_t size,
+                            unsigned stack_pages,
+                            struct aarch64_user_image **out)
+{
+    if (!out)
+        return -EINVAL;
+    *out = NULL;
+    if (!bytes || !size || !stack_pages ||
+        stack_pages > AARCH64_PRODUCT_STACK_PAGES)
+        return -EINVAL;
+    struct a64_mem_load_src src = {
+        .bytes = (const unsigned char *)bytes,
+        .size = size,
+    };
+    return aarch64_user_image_load_common(a64_mem_read, &src, size,
+                                          stack_pages, out);
+}
+
+#ifndef OS01_HOST_TEST
+int aarch64_user_image_load_node(struct vfs_node *node, unsigned stack_pages,
+                                 struct aarch64_user_image **out)
+{
+    if (!out)
+        return -EINVAL;
+    *out = NULL;
+    if (!stack_pages || stack_pages > AARCH64_PRODUCT_STACK_PAGES)
+        return -EINVAL;
+    if (!node || node->type != VFS_FILE || node->size == 0)
+        return -ENOEXEC;
+    return aarch64_user_image_load_common(a64_vfs_read, node, node->size,
+                                          stack_pages, out);
+}
+#endif
 
 int aarch64_user_image_fork_shell(const struct aarch64_user_image *parent,
                                   struct aarch64_user_image **out)

@@ -12,18 +12,26 @@
 
 /* Per-image resident-page cap for the M4 production image constructor.
  * The M4 design's 16-page bound (§映像构造与所有权) was the BSP EL0
- * probe's fixed-array bound; the production constructor maps pages
- * dynamically and needs real binaries — busybox (2026-11-21) alone
- * needs ~64 text pages.  1024 pages = 4 MiB resident, mirroring the
- * AARCH64_SPAWN_ELF_MAX_BYTES file cap so an accepted image can never
- * exceed one 4 MiB-scale budget for pages + stack. */
-#define AARCH64_PRODUCT_ELF_MAX_PAGES 1024
+ * probe's fixed-array bound; the production constructor streams ELF
+ * segments page-by-page (aligned with x86_64's MAX_LOAD_LEAVES) up to
+ * 8192 pages = 32 MiB resident. */
+#define AARCH64_PRODUCT_ELF_MAX_PAGES 8192
 
 /* Program-header cap shared by the legacy probe loader and the M4
  * production image constructor (M4 design §映像构造与所有权: "限制 32 个
  * 程序头和 16 个装载页"). */
 #define AARCH64_ELF_MAX_PHDRS 32
 #define AARCH64_ELF_INTERP_PATH_MAX 128
+
+#define AARCH64_PIE_RELA_CHUNK 256U
+
+struct a64_pie_rela_chunk {
+    uint32_t count;
+    elf64_rela_t items[AARCH64_PIE_RELA_CHUNK];
+};
+
+typedef int (*aarch64_elf_read_fn)(void *ctx, uint64_t off, void *dst,
+                                   size_t len);
 
 /* A parsed, bounded ELF view.
  *
@@ -43,10 +51,17 @@ struct aarch64_elf_view {
     uint64_t heap_base;
     bool is_pie;
     bool has_interp;
-    uint64_t rela_off;
+    struct a64_pie_rela_chunk **rela_chunks;
+    uint32_t rela_chunk_count;
     uint32_t rela_count;
     char interp_path[AARCH64_ELF_INTERP_PATH_MAX];
 };
+
+/* Parse and validate a streaming or memory-resident ELF64 image. */
+int aarch64_elf_view_parse_stream(aarch64_elf_read_fn read_fn, void *read_ctx,
+                                  uint64_t file_size, bool reject_tls,
+                                  bool allow_interp, unsigned max_pages,
+                                  struct aarch64_elf_view *out);
 
 /* Parse and validate a memory-resident ET_EXEC image.
  *

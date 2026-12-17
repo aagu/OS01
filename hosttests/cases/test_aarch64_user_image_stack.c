@@ -681,6 +681,208 @@ TEST_FUNC(test_product_stack_fork_parent_and_child)
     assert_eq(g_mm_created, g_mm_destroyed);
 }
 
+struct stream_test_ctx {
+    const unsigned char *buf;
+    size_t buf_len;
+    uint64_t fail_at_off;
+    bool fail_enabled;
+    elf64_ehdr_t ehdr;
+    elf64_phdr_t phdrs[3];
+    elf64_dyn_t dyn[5];
+    uint64_t rela_off;
+    uint32_t rela_count;
+};
+
+static int stream_buf_read(void *raw_ctx, uint64_t off, void *dst, size_t len)
+{
+    const struct stream_test_ctx *ctx = raw_ctx;
+    if (ctx->fail_enabled && off >= ctx->fail_at_off)
+        return -EIO;
+    if (off > ctx->buf_len || len > ctx->buf_len - off)
+        return -ENOEXEC;
+    memcpy(dst, ctx->buf + off, len);
+    return 0;
+}
+
+static int stream_synth_read(void *raw_ctx, uint64_t off, void *dst, size_t len)
+{
+    const struct stream_test_ctx *ctx = raw_ctx;
+    if (ctx->fail_enabled && off >= ctx->fail_at_off)
+        return -EIO;
+    memset(dst, 0, len);
+    if (off == 0 && len == sizeof(ctx->ehdr)) {
+        memcpy(dst, &ctx->ehdr, len);
+        return 0;
+    }
+    if (off == ctx->ehdr.e_phoff &&
+        len <= (size_t)ctx->ehdr.e_phnum * sizeof(elf64_phdr_t)) {
+        memcpy(dst, ctx->phdrs, len);
+        return 0;
+    }
+    if (ctx->rela_count > 0 && off >= ctx->rela_off &&
+        off + len <= ctx->rela_off + (uint64_t)ctx->rela_count * sizeof(elf64_rela_t)) {
+        uint8_t *out = dst;
+        for (size_t pos = 0; pos < len; ) {
+            uint64_t cur = off + pos;
+            uint32_t idx = (uint32_t)((cur - ctx->rela_off) / sizeof(elf64_rela_t));
+            size_t in_rec = (size_t)((cur - ctx->rela_off) % sizeof(elf64_rela_t));
+            size_t chunk = sizeof(elf64_rela_t) - in_rec;
+            if (chunk > len - pos)
+                chunk = len - pos;
+            elf64_rela_t rela = {
+                .r_offset = 0x10000ULL + (uint64_t)(idx % 100U) * 8ULL,
+                .r_info = (uint64_t)R_AARCH64_RELATIVE,
+                .r_addend = 0x2000 + (int64_t)idx,
+            };
+            memcpy(out + pos, (const uint8_t *)&rela + in_rec, chunk);
+            pos += chunk;
+        }
+        return 0;
+    }
+    if (ctx->ehdr.e_type == ET_DYN && off >= 0x3800ULL &&
+        off + len <= 0x3800ULL + sizeof(ctx->dyn)) {
+        memcpy(dst, (const uint8_t *)ctx->dyn + (off - 0x3800ULL), len);
+        return 0;
+    }
+    return 0;
+}
+
+TEST_FUNC(test_stream_parse_read_failure_rollback)
+{
+    struct aarch64_elf_view view;
+
+    /* Fail reading ehdr at offset 0. */
+    struct stream_test_ctx ctx = {
+        .buf = g_elf,
+        .buf_len = sizeof(g_elf),
+        .fail_at_off = 0,
+        .fail_enabled = true,
+    };
+    assert_eq(-EIO, aarch64_elf_view_parse_stream(
+        stream_buf_read, &ctx, sizeof(g_elf), true, true,
+        AARCH64_PRODUCT_ELF_MAX_PAGES, &view));
+    assert_null(view.phdrs);
+    assert_null(view.rela_chunks);
+
+    /* Fail reading phdrs at e_phoff (sizeof(elf64_ehdr_t)). */
+    ctx.fail_at_off = sizeof(elf64_ehdr_t);
+    assert_eq(-EIO, aarch64_elf_view_parse_stream(
+        stream_buf_read, &ctx, sizeof(g_elf), true, true,
+        AARCH64_PRODUCT_ELF_MAX_PAGES, &view));
+    assert_null(view.phdrs);
+    assert_null(view.rela_chunks);
+}
+
+TEST_FUNC(test_stream_parse_large_elf_beyond_4mb)
+{
+    /* 1025 pages (> 4 MiB old AARCH64_SPAWN_ELF_MAX_BYTES / 1024-page cap). */
+    const uint64_t seg_bytes = 1025ULL * PAGE_BYTES;
+    const uint64_t file_size = PAGE_BYTES + seg_bytes;
+    struct stream_test_ctx ctx = {
+        .ehdr = {
+            .e_ident = { ELFMAG0, ELFMAG1, ELFMAG2, ELFMAG3,
+                         ELFCLASS64, ELFDATA2LSB, 1 },
+            .e_type = ET_EXEC,
+            .e_machine = EM_AARCH64,
+            .e_version = 1,
+            .e_entry = 0x400000ULL,
+            .e_phoff = sizeof(elf64_ehdr_t),
+            .e_ehsize = sizeof(elf64_ehdr_t),
+            .e_phentsize = sizeof(elf64_phdr_t),
+            .e_phnum = 1,
+        },
+        .phdrs = {
+            [0] = {
+                .p_type = PT_LOAD,
+                .p_flags = PF_R | PF_X,
+                .p_offset = PAGE_BYTES,
+                .p_vaddr = 0x400000ULL,
+                .p_paddr = 0x400000ULL,
+                .p_filesz = seg_bytes,
+                .p_memsz = seg_bytes,
+                .p_align = PAGE_BYTES,
+            },
+        },
+    };
+    struct aarch64_elf_view view;
+    assert_eq(0, aarch64_elf_view_parse_stream(
+        stream_synth_read, &ctx, file_size, true, true,
+        AARCH64_PRODUCT_ELF_MAX_PAGES, &view));
+    assert_eq(0x400000ULL + seg_bytes, view.heap_base);
+    aarch64_elf_view_release(&view);
+}
+
+TEST_FUNC(test_stream_parse_pie_multi_chunk_rela)
+{
+    const uint32_t total_rela = AARCH64_PIE_RELA_CHUNK + 44U; /* 300 > 256 */
+    const uint64_t file_size = 0x4000ULL;
+    struct stream_test_ctx ctx = {
+        .ehdr = {
+            .e_ident = { ELFMAG0, ELFMAG1, ELFMAG2, ELFMAG3,
+                         ELFCLASS64, ELFDATA2LSB, 1 },
+            .e_type = ET_DYN,
+            .e_machine = EM_AARCH64,
+            .e_version = 1,
+            .e_entry = 0x2d00ULL,
+            .e_phoff = sizeof(elf64_ehdr_t),
+            .e_ehsize = sizeof(elf64_ehdr_t),
+            .e_phentsize = sizeof(elf64_phdr_t),
+            .e_phnum = 3,
+        },
+        .phdrs = {
+            [0] = {
+                .p_type = PT_LOAD,
+                .p_flags = PF_R | PF_X,
+                .p_offset = 0,
+                .p_vaddr = 0,
+                .p_filesz = 0x3000ULL,
+                .p_memsz = 0x3000ULL,
+                .p_align = PAGE_BYTES,
+            },
+            [1] = {
+                .p_type = PT_LOAD,
+                .p_flags = PF_R | PF_W,
+                .p_offset = 0x3000ULL,
+                .p_vaddr = 0x10000ULL,
+                .p_filesz = 0x1000ULL,
+                .p_memsz = 0x1000ULL,
+                .p_align = PAGE_BYTES,
+            },
+            [2] = {
+                .p_type = PT_DYNAMIC,
+                .p_flags = PF_R | PF_W,
+                .p_offset = 0x3800ULL,
+                .p_vaddr = 0x10800ULL,
+                .p_filesz = sizeof(ctx.dyn),
+                .p_memsz = sizeof(ctx.dyn),
+                .p_align = 8,
+            },
+        },
+        .dyn = {
+            { .d_tag = DT_FLAGS_1, .d_val = DF_1_PIE },
+            { .d_tag = DT_RELA,    .d_val = 0x1000ULL },
+            { .d_tag = DT_RELASZ,  .d_val = (uint64_t)total_rela * sizeof(elf64_rela_t) },
+            { .d_tag = DT_RELAENT, .d_val = sizeof(elf64_rela_t) },
+            { .d_tag = DT_NULL,    .d_val = 0 },
+        },
+        .rela_off = 0x1000ULL,
+        .rela_count = total_rela,
+    };
+    struct aarch64_elf_view view;
+    assert_eq(0, aarch64_elf_view_parse_stream(
+        stream_synth_read, &ctx, file_size, true, true,
+        AARCH64_PRODUCT_ELF_MAX_PAGES, &view));
+    assert_true(view.is_pie);
+    assert_eq(total_rela, view.rela_count);
+    assert_eq(2U, view.rela_chunk_count);
+    if (view.rela_chunks && view.rela_chunk_count == 2U) {
+        assert_eq(AARCH64_PIE_RELA_CHUNK, view.rela_chunks[0]->count);
+        assert_eq(44U, view.rela_chunks[1]->count);
+    }
+    aarch64_elf_view_release(&view);
+    assert_null(view.rela_chunks);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_raw_single_page_stack_load),
     TEST_ENTRY(test_product_stack_capacity_at_window_end),
@@ -688,6 +890,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_product_stack_argv_caps),
     TEST_ENTRY(test_stack_install_failure_rolls_back_once),
     TEST_ENTRY(test_product_stack_fork_parent_and_child),
+    TEST_ENTRY(test_stream_parse_read_failure_rollback),
+    TEST_ENTRY(test_stream_parse_large_elf_beyond_4mb),
+    TEST_ENTRY(test_stream_parse_pie_multi_chunk_rela),
 TEST_LIST_END
 
 int main(void)

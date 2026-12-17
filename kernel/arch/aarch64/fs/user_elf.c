@@ -95,28 +95,63 @@ void aarch64_elf_sync_icache(void)
 }
 #endif /* OS01_AARCH64_USER_ELF_HOST_NO_CACHE_ASM */
 
-struct a64_pie_src {
-    const unsigned char *bytes;
-    size_t size;
+struct a64_pie_ctx {
+    aarch64_elf_read_fn read_fn;
+    void *read_ctx;
+    struct aarch64_elf_view *view;
+    uint32_t rela_cap;
 };
 
-static int a64_pie_read(void *ctx, uint64_t off, void *dst, uint64_t len)
+static int a64_pie_read(void *raw_ctx, uint64_t off, void *dst, uint64_t len)
 {
-    const struct a64_pie_src *src = ctx;
-    if (off > src->size || len > src->size - off)
+    struct a64_pie_ctx *pctx = raw_ctx;
+    if (len > SIZE_MAX)
         return -ENOEXEC;
-    __builtin_memcpy(dst, src->bytes + off, (size_t)len);
+    return pctx->read_fn(pctx->read_ctx, off, dst, (size_t)len);
+}
+
+static int a64_pie_rela_sink(void *raw_ctx, uint32_t first,
+                             const elf64_rela_t *recs, uint32_t n,
+                             uint32_t total)
+{
+    (void)first;
+    struct a64_pie_ctx *pctx = raw_ctx;
+    struct aarch64_elf_view *view = pctx->view;
+    if (!n)
+        return 0;
+    if (!view->rela_chunks) {
+        uint32_t max_chunks =
+            (total + AARCH64_PIE_RELA_CHUNK - 1U) / AARCH64_PIE_RELA_CHUNK;
+        if (max_chunks == 0)
+            return -ENOEXEC;
+        view->rela_chunks =
+            kmalloc((size_t)max_chunks * sizeof(*view->rela_chunks));
+        if (!view->rela_chunks)
+            return -ENOMEM;
+        __builtin_memset(view->rela_chunks, 0,
+                         (size_t)max_chunks * sizeof(*view->rela_chunks));
+        pctx->rela_cap = max_chunks;
+    }
+    if (view->rela_chunk_count >= pctx->rela_cap || n > AARCH64_PIE_RELA_CHUNK)
+        return -ENOEXEC;
+    struct a64_pie_rela_chunk *chk = kmalloc(sizeof(*chk));
+    if (!chk)
+        return -ENOMEM;
+    chk->count = n;
+    __builtin_memcpy(chk->items, recs, (size_t)n * sizeof(*recs));
+    view->rela_chunks[view->rela_chunk_count++] = chk;
+    view->rela_count += n;
     return 0;
 }
 
 /* Binds the shared PIE validator (kernel/fs/elf_pie.c) to the AArch64
  * policy, then copies out what the production constructor consumes. */
-static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
-                                     const elf64_ehdr_t *ehdr,
-                                     const elf64_phdr_t *phdrs,
-                                     bool reject_tls, bool allow_interp,
-                                     unsigned max_pages,
-                                     struct aarch64_elf_view *out)
+static int aarch64_elf_pie_validate(aarch64_elf_read_fn read_fn, void *read_ctx,
+                                    uint64_t size, const elf64_ehdr_t *ehdr,
+                                    const elf64_phdr_t *phdrs,
+                                    bool reject_tls, bool allow_interp,
+                                    unsigned max_pages,
+                                    struct aarch64_elf_view *out)
 {
     struct elf_pie_policy pol = {
         .machine = EM_AARCH64,
@@ -134,30 +169,116 @@ static bool aarch64_elf_pie_validate(const unsigned char *bytes, size_t size,
         .allow_reloc_none = true,
         .reject_tls = reject_tls,
     };
-    struct a64_pie_src src = { .bytes = bytes, .size = size };
+    struct a64_pie_ctx pctx = {
+        .read_fn = read_fn,
+        .read_ctx = read_ctx,
+        .view = out,
+        .rela_cap = 0,
+    };
     struct elf_pie_info info;
 
-    if (elf_pie_validate(&pol, ehdr, phdrs, size, allow_interp,
-                         a64_pie_read, NULL, &src, &info))
-        return false;
+    int rc = elf_pie_validate(&pol, ehdr, phdrs, size, allow_interp,
+                              a64_pie_read, a64_pie_rela_sink, &pctx, &info);
+    if (rc)
+        return rc;
 
     if (info.has_interp) {
-        const unsigned char *ip = bytes + info.interp_offset;
         size_t ilen = (size_t)info.interp_filesz;
+        if (ilen == 0 || ilen > AARCH64_ELF_INTERP_PATH_MAX)
+            return -ENOEXEC;
+        rc = read_fn(read_ctx, info.interp_offset, out->interp_path, ilen);
+        if (rc)
+            return rc;
+        const char *ip = out->interp_path;
         if (ip[0] != '/' || ip[ilen - 1] != '\0')
-            return false;
+            return -ENOEXEC;
         for (size_t k = 1; k + 1 < ilen; k++) {
             if (ip[k] == '\0')
-                return false;
+                return -ENOEXEC;
         }
-        __builtin_memcpy(out->interp_path, ip, ilen);
         out->has_interp = true;
     }
-    out->rela_off = info.rela_file_off;
-    out->rela_count = info.rela_count;
     out->is_pie = true;
     out->heap_base = info.image_page_end;
-    return true;
+    return 0;
+}
+
+int aarch64_elf_view_parse_stream(aarch64_elf_read_fn read_fn, void *read_ctx,
+                                  uint64_t file_size, bool reject_tls,
+                                  bool allow_interp, unsigned max_pages,
+                                  struct aarch64_elf_view *out)
+{
+    if (!out || max_pages == 0)
+        return -EINVAL;
+    __builtin_memset(out, 0, sizeof(*out));
+
+    if (!read_fn || file_size < sizeof(elf64_ehdr_t))
+        return -ENOEXEC;
+
+    /* Aligned local copy of the file header. */
+    elf64_ehdr_t ehdr;
+    int rc = read_fn(read_ctx, 0, &ehdr, sizeof(ehdr));
+    if (rc)
+        return rc;
+
+    if (ehdr.e_ehsize != sizeof(ehdr) ||
+        ehdr.e_ident[EI_VERSION] != ELF_CURRENT_VERSION ||
+        ehdr.e_version != ELF_CURRENT_VERSION ||
+        (ehdr.e_entry & 3) ||
+        ehdr.e_phnum == 0 ||
+        ehdr.e_phnum > AARCH64_ELF_MAX_PHDRS ||
+        ehdr.e_phoff < sizeof(ehdr) || ehdr.e_phoff > file_size ||
+        ehdr.e_phnum > (file_size - ehdr.e_phoff) / sizeof(elf64_phdr_t))
+        return -ENOEXEC;
+
+    /* Aligned heap copy of the program headers — never on the stack. */
+    size_t ph_bytes = (size_t)ehdr.e_phnum * sizeof(elf64_phdr_t);
+    elf64_phdr_t *phdrs = kmalloc(ph_bytes);
+    if (!phdrs)
+        return -ENOMEM;
+    rc = read_fn(read_ctx, ehdr.e_phoff, phdrs, ph_bytes);
+    if (rc) {
+        kfree(phdrs);
+        return rc;
+    }
+
+    out->ehdr = ehdr;
+    out->phdrs = phdrs;
+    out->phnum = ehdr.e_phnum;
+
+    if (ehdr.e_type == ET_DYN) {
+        rc = aarch64_elf_pie_validate(read_fn, read_ctx, file_size,
+                                      &ehdr, phdrs, reject_tls, allow_interp,
+                                      max_pages, out);
+        if (rc) {
+            aarch64_elf_view_release(out);
+            return rc;
+        }
+        return 0;
+    }
+
+    elf_layout_t layout;
+    if (elf_layout_validate_machine(&ehdr, phdrs, file_size, EM_AARCH64, &layout) ||
+        !aarch64_elf_segments_ok(&ehdr, phdrs, reject_tls, max_pages)) {
+        aarch64_elf_view_release(out);
+        return -ENOEXEC;
+    }
+    out->heap_base = layout.heap_base;
+    return 0;
+}
+
+struct a64_mem_view_src {
+    const unsigned char *bytes;
+    size_t size;
+};
+
+static int a64_mem_view_read(void *ctx, uint64_t off, void *dst, size_t len)
+{
+    const struct a64_mem_view_src *src = ctx;
+    if (off > src->size || len > src->size - off)
+        return -ENOEXEC;
+    __builtin_memcpy(dst, src->bytes + off, len);
+    return 0;
 }
 
 int aarch64_elf_view_parse_ex(const void *bytes, size_t size, bool reject_tls,
@@ -167,53 +288,15 @@ int aarch64_elf_view_parse_ex(const void *bytes, size_t size, bool reject_tls,
     if (!out || max_pages == 0)
         return -EINVAL;
     __builtin_memset(out, 0, sizeof(*out));
-
     if (!bytes || size < sizeof(elf64_ehdr_t))
         return -ENOEXEC;
-
-    /* Aligned local copy of the file header. */
-    elf64_ehdr_t ehdr;
-    __builtin_memcpy(&ehdr, bytes, sizeof(ehdr));
-
-    if (ehdr.e_ehsize != sizeof(ehdr) ||
-        ehdr.e_ident[EI_VERSION] != ELF_CURRENT_VERSION ||
-        ehdr.e_version != ELF_CURRENT_VERSION ||
-        (ehdr.e_entry & 3) ||
-        ehdr.e_phnum == 0 ||
-        ehdr.e_phnum > AARCH64_ELF_MAX_PHDRS ||
-        ehdr.e_phoff < sizeof(ehdr) || ehdr.e_phoff > size ||
-        ehdr.e_phnum > (size - ehdr.e_phoff) / sizeof(elf64_phdr_t))
-        return -ENOEXEC;
-
-    /* Aligned heap copy of the program headers — never on the stack. */
-    elf64_phdr_t *phdrs = kmalloc((size_t)ehdr.e_phnum * sizeof(elf64_phdr_t));
-    if (!phdrs)
-        return -ENOMEM;
-    __builtin_memcpy(phdrs, (const unsigned char *)bytes + ehdr.e_phoff,
-                     (size_t)ehdr.e_phnum * sizeof(elf64_phdr_t));
-
-    out->ehdr = ehdr;
-    out->phdrs = phdrs;
-    out->phnum = ehdr.e_phnum;
-
-    if (ehdr.e_type == ET_DYN) {
-        if (!aarch64_elf_pie_validate((const unsigned char *)bytes, size,
-                                      &ehdr, phdrs, reject_tls, allow_interp,
-                                      max_pages, out)) {
-            aarch64_elf_view_release(out);
-            return -ENOEXEC;
-        }
-        return 0;
-    }
-
-    elf_layout_t layout;
-    if (elf_layout_validate_machine(&ehdr, phdrs, size, EM_AARCH64, &layout) ||
-        !aarch64_elf_segments_ok(&ehdr, phdrs, reject_tls, max_pages)) {
-        aarch64_elf_view_release(out);
-        return -ENOEXEC;
-    }
-    out->heap_base = layout.heap_base;
-    return 0;
+    struct a64_mem_view_src src = {
+        .bytes = (const unsigned char *)bytes,
+        .size = size,
+    };
+    return aarch64_elf_view_parse_stream(a64_mem_view_read, &src, size,
+                                         reject_tls, allow_interp,
+                                         max_pages, out);
 }
 
 int aarch64_elf_view_parse(const void *bytes, size_t size, bool reject_tls,
@@ -227,6 +310,13 @@ void aarch64_elf_view_release(struct aarch64_elf_view *view)
 {
     if (!view)
         return;
+    if (view->rela_chunks) {
+        for (uint32_t i = 0; i < view->rela_chunk_count; i++) {
+            if (view->rela_chunks[i])
+                kfree(view->rela_chunks[i]);
+        }
+        kfree(view->rela_chunks);
+    }
     if (view->phdrs)
         kfree(view->phdrs);
     __builtin_memset(view, 0, sizeof(*view));

@@ -26,6 +26,7 @@
 
 struct mm_struct;
 typedef struct mm_struct mm_t;
+struct vfs_node;
 
 struct aarch64_user_image;
 
@@ -81,6 +82,11 @@ struct aarch64_user_image;
 int aarch64_user_image_load(const void *bytes, size_t size,
                              unsigned stack_pages,
                              struct aarch64_user_image **out);
+
+/* Build an image by streaming ELF64 headers and PT_LOAD pages directly
+ * from a VFS file node (no whole-file buffer pre-allocation). */
+int aarch64_user_image_load_node(struct vfs_node *node, unsigned stack_pages,
+                                 struct aarch64_user_image **out);
 
 /* Build the empty fork shell: a new image record that copies the
  * parent's entry and owns a fresh, unpublished, empty mm (no VMA, no

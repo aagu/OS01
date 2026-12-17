@@ -3,14 +3,10 @@
  * The aarch64 counterpart of kernel/arch/x86_64/sched/exec.c
  * (spawn_user_task) and the product-side arch_syscall_exec path.
  *
- * The image machinery (kernel/arch/aarch64/memory/user_image.c) builds
- * the private address space out of a memory-resident ET_EXEC buffer;
- * this file owns the VFS half: resolve the path, read the ELF bytes,
- * and hand them to the staged-failure construction that ends in a
- * single publication point (sched_alloc_and_publish_task).  The ELF
- * buffer is transient — aarch64_user_image_load copies every segment
- * page into mm-owned pages, so the buffer is released as soon as the
- * load returns.
+ * The image machinery (kernel/arch/aarch64/memory/user_image.c) streams
+ * ELF headers and PT_LOAD pages directly from the VFS file node into
+ * mm-owned 4 KiB pages without pre-reading the whole file into a
+ * contiguous kernel buffer.
  *
  * The staged-failure shape mirrors the x86 implementation: every
  * fallible preparation runs PRIVATELY before the task becomes visible,
@@ -48,73 +44,6 @@
 #include <selftest/aarch64_user_vm.h>
 #endif
 
-/* Read the whole file behind `node` into a kmalloc'd buffer.  Returns
- * 0 with *out/*out_size on success (caller owns the buffer), a
- * negative errno otherwise.  The node reference stays with the
- * caller.  Shared by spawn_user_task and the product arch_syscall_exec
- * path (cpu/user_task.c). */
-#define AARCH64_EXEC_KMALLOC_MAX_BYTES UINT64_C(0x100000)
-
-struct aarch64_exec_page_hdr {
-    struct Page *page;
-    int32_t pages;
-    uint32_t _pad;
-};
-
-void aarch64_exec_free_elf(void *buf, size_t size)
-{
-    if (!buf)
-        return;
-    if (size <= AARCH64_EXEC_KMALLOC_MAX_BYTES) {
-        kfree(buf);
-        return;
-    }
-    struct aarch64_exec_page_hdr *hdr =
-        (struct aarch64_exec_page_hdr *)((char *)buf - sizeof(*hdr));
-    free_pages(hdr->page, hdr->pages);
-}
-
-int aarch64_exec_read_elf(vfs_node_t *node, void **out, size_t *out_size)
-{
-    if (!node || node->type != VFS_FILE)
-        return -ENOEXEC;
-    if (node->size == 0 || node->size > AARCH64_SPAWN_ELF_MAX_BYTES)
-        return -ENOEXEC;
-
-    size_t size = (size_t)node->size;
-    void *buf = NULL;
-    if (size <= AARCH64_EXEC_KMALLOC_MAX_BYTES) {
-        buf = kmalloc(size);
-    } else {
-        size_t total = size + sizeof(struct aarch64_exec_page_hdr);
-        int32_t pages = (int32_t)((total + PAGE_2M_SIZE - 1) / PAGE_2M_SIZE);
-        struct Page *p = alloc_pages(ZONE_NORMAL, (uint64_t)pages, 0);
-        if (p) {
-            struct aarch64_exec_page_hdr *hdr =
-                (struct aarch64_exec_page_hdr *)Phy_To_Virt(p->phy_address);
-            hdr->page = p;
-            hdr->pages = pages;
-            hdr->_pad = 0;
-            buf = (void *)(hdr + 1);
-        }
-    }
-    if (!buf)
-        return -ENOMEM;
-
-    uint64_t off = 0;
-    while (off < size) {
-        int n = vfs_read(node, off, size - off, (char *)buf + off);
-        if (n <= 0) {
-            aarch64_exec_free_elf(buf, size);
-            return (n < 0) ? (int)n : -EIO;
-        }
-        off += (uint64_t)n;
-    }
-    *out = buf;
-    *out_size = size;
-    return 0;
-}
-
 int64_t spawn_user_task(const char *path, const char *const *argv)
 {
     if (!path || path[0] == '\0')
@@ -132,9 +61,8 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
     if (target_cpu < 0)
         return target_cpu;
 
-    /* 1. Resolve the ELF through VFS.  The node reference is released
-     * before the image construction — the bytes buffer carries all the
-     * data the loader needs. */
+    /* 1. Resolve the ELF through VFS and stream headers + PT_LOAD
+     * pages directly into mm-owned 4 KiB pages. */
     vfs_node_t *node = vfs_lookup(path);
     if (!node) {
         debug_task("spawn: cannot open '%s'\n", path);
@@ -142,24 +70,13 @@ int64_t spawn_user_task(const char *path, const char *const *argv)
         return -ENOENT;
     }
 
-    void *bytes = NULL;
-    size_t size = 0;
-    rc = aarch64_exec_read_elf(node, &bytes, &size);
+    /* 2. Build the image (ELF validation + mm-owned pages + stack). */
+    struct aarch64_user_image *image = NULL;
+    rc = aarch64_user_image_load_node(node, AARCH64_PRODUCT_STACK_PAGES, &image);
     vfs_node_put(node);
     node = NULL;
     if (rc) {
-        debug_task("spawn: ELF read failed for '%s' rc=%d\n", path, rc);
-        cpumask_free(&picked_mask);
-        return rc;
-    }
-
-    /* 2. Build the image (ELF validation + mm-owned pages + stack). */
-    struct aarch64_user_image *image = NULL;
-    rc = aarch64_user_image_load(bytes, size,
-                                 AARCH64_PRODUCT_STACK_PAGES, &image);
-    aarch64_exec_free_elf(bytes, size);
-    bytes = NULL;
-    if (rc) {
+        debug_task("spawn: ELF load failed for '%s' rc=%d\n", path, rc);
         cpumask_free(&picked_mask);
         return rc;
     }
@@ -332,16 +249,15 @@ int arch_exec_prepare(task_t *tsk, const char *path,
 
     /* The image bytes source differs per build: the selftest variants
      * exec against the kernel-provided in-memory catalog; the product
-     * build reads the ELF through the VFS.  Both feed the same staged
+     * build streams the ELF through the VFS.  Both feed the same staged
      * construction below. */
-    const void *bytes = NULL;
-    size_t size = 0;
-    void *owned_bytes = NULL;
     unsigned stack_pages = AARCH64_USER_STACK_PAGES_SELFTEST;
     size_t index = 0;
     int rc;
 
 #if AARCH64_EL0_TEST
+    const void *bytes = NULL;
+    size_t size = 0;
     if (!owner->catalog)
         return -EINVAL;
     index = owner->catalog_count;
@@ -361,28 +277,25 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     vfs_node_t *node = vfs_lookup(path);
     if (!node)
         return -ENOENT;
-    if (node->type != VFS_FILE) {
+    if (node->type != VFS_FILE || node->size == 0) {
         vfs_node_put(node);
         return -ENOEXEC;
     }
-    rc = aarch64_exec_read_elf(node, &owned_bytes, &size);
-    vfs_node_put(node);
-    if (rc)
-        return rc;
-    bytes = owned_bytes;
 #endif
 
     rc = aarch64_user_image_check_stack_args(argv, envp, stack_pages);
     if (rc < 0) {
-        if (owned_bytes)
-            aarch64_exec_free_elf(owned_bytes, size);
+#if !AARCH64_EL0_TEST
+        vfs_node_put(node);
+#endif
         return rc;
     }
 
     struct arch_exec_image *pkg = kmalloc(sizeof(*pkg));
     if (!pkg) {
-        if (owned_bytes)
-            aarch64_exec_free_elf(owned_bytes, size);
+#if !AARCH64_EL0_TEST
+        vfs_node_put(node);
+#endif
         return -ENOMEM;
     }
     pkg->image = NULL;
@@ -395,7 +308,12 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     arch_irq_state_t irq_state = arch_local_irq_save();
     arch_local_irq_enable();
     struct aarch64_user_image *image = NULL;
+#if AARCH64_EL0_TEST
     rc = aarch64_user_image_load(bytes, size, stack_pages, &image);
+#else
+    rc = aarch64_user_image_load_node(node, stack_pages, &image);
+    vfs_node_put(node);
+#endif
     if (rc == 0) {
         rc = aarch64_user_image_setup_stack(image, argv, envp, stack_pages);
         if (rc < 0) {
@@ -404,10 +322,6 @@ int arch_exec_prepare(task_t *tsk, const char *path,
         }
     }
     arch_local_irq_restore(irq_state);
-
-    if (owned_bytes)
-        aarch64_exec_free_elf(owned_bytes, size);
-    owned_bytes = NULL;
 
     if (rc < 0) {
         kfree(pkg);
