@@ -197,72 +197,88 @@ static ssize_t copy_user_common(uint64_t user_addr, const void *kern, size_t n,
     if (n > (size_t)SSIZE_MAX)
         return user_copy_fault(on_fault, arg);
 
-    arch_irq_state_t state = arch_local_irq_save();
+    struct mm_struct *cur_mm = aarch64_user_current_mm();
+    bool can_reinstall = cur_mm && cur_mm->pgdir &&
+                         !aarch64_vm_task_editing(arch_current_task());
+    bool prepared = false;
 
-    /* A nested copy or missing per-CPU identity is refused before any
-     * other check; an outer window is preserved. */
-    struct aarch64_uaccess_window *win = uaccess_cpu_window();
-    if (!win || win->present)
-        goto fault;
+    for (;;) {
+        if (can_reinstall)
+            aarch64_user_ensure_mm_installed(cur_mm);
 
-    struct mm_struct *mm = NULL;
-    uint64_t root_pa = 0;
+        arch_irq_state_t state = arch_local_irq_save();
 
-    enum aarch64_range_result r =
-        aarch64_user_range_precheck(user_addr, n, write, skip_permission,
-                                    &mm, &root_pa);
-    if (r == AARCH64_RANGE_DENIED)
-        goto fault;
-
-    if (r == AARCH64_RANGE_PERMISSION) {
-        /* Only an authorized formal copy may instantiate anonymous
-         * pages.  The adapter refuses (without switching roots) when
-         * this is not a returning native dispatch or a demand fault;
-         * -ENOMEM is preserved for the caller. */
-        int prc = aarch64_user_vm_prepare_copy(mm, user_addr, n, write);
-        if (prc == -ENOMEM) {
+        /* A sibling's SGI 5 may have detached TTBR0_EL1 before irq_save
+         * (even if the sibling already finished vm_edit_end()). */
+        if (can_reinstall &&
+            aarch64_user_vm_read_ttbr0() != (uint64_t)(uintptr_t)cur_mm->pgdir) {
             arch_local_irq_restore(state);
-            return user_copy_fault_ret(on_fault, arg, -ENOMEM);
+            continue;
         }
-        if (prc != 0)
-            goto fault;
 
-        /* The transaction reinstalled the root: re-check the live
-         * published root and the complete page permissions before the
-         * exact window is opened. */
-        mm = NULL;
-        root_pa = 0;
-        if (aarch64_user_range_precheck(user_addr, n, write, false,
-                                        &mm, &root_pa) != AARCH64_RANGE_OK)
-            goto fault;
-    }
+        /* A nested copy or missing per-CPU identity is refused before any
+         * other check; an outer window is preserved. */
+        struct aarch64_uaccess_window *win = uaccess_cpu_window();
+        if (!win || win->present) {
+            arch_local_irq_restore(state);
+            goto fault_unlocked;
+        }
 
-    *win = (struct aarch64_uaccess_window){
-        .present = true,
-        .write   = write,
-        .lo      = user_addr,
-        .hi      = user_addr + n,
-        .task    = (const void *)current,
-        .mm      = (const void *)mm,
-        .root_pa = root_pa,
-    };
+        struct mm_struct *mm = NULL;
+        uint64_t root_pa = 0;
 
-    int rc = write
-        ? aarch64_copy_to_user_raw(user_addr, kern, n)
-        : aarch64_copy_from_user_raw((void *)kern, user_addr, n);
+        enum aarch64_range_result r =
+            aarch64_user_range_precheck(user_addr, n, write,
+                                        prepared ? false : skip_permission,
+                                        &mm, &root_pa);
+        if (r == AARCH64_RANGE_DENIED) {
+            arch_local_irq_restore(state);
+            goto fault_unlocked;
+        }
 
-    *win = (struct aarch64_uaccess_window){0};
-    if (rc < 0)
-        goto fault;
-    arch_local_irq_restore(state);
+        if (r == AARCH64_RANGE_PERMISSION) {
+            arch_local_irq_restore(state);
+            if (prepared)
+                goto fault_unlocked;
+
+            /* Release IRQ mask BEFORE vm_prepare_copy so aarch64_vm_edit_begin()
+             * never runs inside an outer IRQ-masked uaccess window. */
+            int prc = aarch64_user_vm_prepare_copy(mm, user_addr, n, write);
+            if (prc == -ENOMEM)
+                return user_copy_fault_ret(on_fault, arg, -ENOMEM);
+            if (prc != 0)
+                goto fault_unlocked;
+
+            prepared = true;
+            continue;
+        }
+
+        *win = (struct aarch64_uaccess_window){
+            .present = true,
+            .write   = write,
+            .lo      = user_addr,
+            .hi      = user_addr + n,
+            .task    = (const void *)current,
+            .mm      = (const void *)mm,
+            .root_pa = root_pa,
+        };
+
+        int rc = write
+            ? aarch64_copy_to_user_raw(user_addr, kern, n)
+            : aarch64_copy_from_user_raw((void *)kern, user_addr, n);
+
+        *win = (struct aarch64_uaccess_window){0};
+        arch_local_irq_restore(state);
+        if (rc < 0)
+            goto fault_unlocked;
 
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-    aarch64_user_mig_note_copy(arch_current_task(), write, user_addr, (int64_t)n);
+        aarch64_user_mig_note_copy(arch_current_task(), write, user_addr, (int64_t)n);
 #endif
-    return (ssize_t)n;
+        return (ssize_t)n;
+    }
 
-fault:
-    arch_local_irq_restore(state);
+fault_unlocked:
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
     aarch64_user_mig_note_copy(arch_current_task(), write, user_addr, -EFAULT);
 #endif
@@ -343,19 +359,34 @@ bool syscall_check_user_range(uint64_t addr, uint64_t len, bool writable)
     if (len > (uint64_t)SSIZE_MAX)
         return false;
 
-    arch_irq_state_t state = arch_local_irq_save();
-    struct mm_struct *mm = NULL;
-    uint64_t root_pa = 0;
-    enum aarch64_range_result r =
-        aarch64_user_range_precheck(addr, (size_t)len, writable, false,
-                                    &mm, &root_pa);
-    bool ok = false;
-    if (r == AARCH64_RANGE_OK)
-        ok = true;
-    else if (r == AARCH64_RANGE_PERMISSION)
-        ok = user_vm_range_accessible(mm, addr, (size_t)len, writable);
-    arch_local_irq_restore(state);
-    return ok;
+    struct mm_struct *cur_mm = aarch64_user_current_mm();
+    bool can_reinstall = cur_mm && cur_mm->pgdir &&
+                         !aarch64_vm_task_editing(arch_current_task());
+
+    for (;;) {
+        if (can_reinstall)
+            aarch64_user_ensure_mm_installed(cur_mm);
+
+        arch_irq_state_t state = arch_local_irq_save();
+        if (can_reinstall &&
+            aarch64_user_vm_read_ttbr0() != (uint64_t)(uintptr_t)cur_mm->pgdir) {
+            arch_local_irq_restore(state);
+            continue;
+        }
+
+        struct mm_struct *mm = NULL;
+        uint64_t root_pa = 0;
+        enum aarch64_range_result r =
+            aarch64_user_range_precheck(addr, (size_t)len, writable, false,
+                                        &mm, &root_pa);
+        bool ok = false;
+        if (r == AARCH64_RANGE_OK)
+            ok = true;
+        else if (r == AARCH64_RANGE_PERMISSION)
+            ok = user_vm_range_accessible(mm, addr, (size_t)len, writable);
+        arch_local_irq_restore(state);
+        return ok;
+    }
 }
 
 #if AARCH64_EL0_TEST
@@ -464,37 +495,49 @@ int syscall_prepare_user_write(uint64_t addr, uint64_t len)
     if (len > (uint64_t)SSIZE_MAX)
         return -EFAULT;
 
-    arch_irq_state_t state = arch_local_irq_save();
-    struct mm_struct *mm = NULL;
-    uint64_t root_pa = 0;
-    enum aarch64_range_result r =
-        aarch64_user_range_precheck(addr, (size_t)len, true, false,
-                                    &mm, &root_pa);
-    if (r == AARCH64_RANGE_OK) {
-        arch_local_irq_restore(state);
-        return 0;
-    }
-    if (r == AARCH64_RANGE_DENIED) {
-        arch_local_irq_restore(state);
-        return -EFAULT;
-    }
+    struct mm_struct *cur_mm = aarch64_user_current_mm();
+    bool can_reinstall = cur_mm && cur_mm->pgdir &&
+                         !aarch64_vm_task_editing(arch_current_task());
+    bool prepared = false;
 
-    int prc = aarch64_user_vm_prepare_copy(mm, addr, (size_t)len, true);
-    if (prc == -ENOMEM) {
-        arch_local_irq_restore(state);
-        return -ENOMEM;
-    }
-    if (prc != 0) {
-        arch_local_irq_restore(state);
-        return -EFAULT;
-    }
+    for (;;) {
+        if (can_reinstall)
+            aarch64_user_ensure_mm_installed(cur_mm);
 
-    mm = NULL;
-    root_pa = 0;
-    bool ok = (aarch64_user_range_precheck(addr, (size_t)len, true, false,
-                                           &mm, &root_pa) == AARCH64_RANGE_OK);
-    arch_local_irq_restore(state);
-    return ok ? 0 : -EFAULT;
+        arch_irq_state_t state = arch_local_irq_save();
+        if (can_reinstall &&
+            aarch64_user_vm_read_ttbr0() != (uint64_t)(uintptr_t)cur_mm->pgdir) {
+            arch_local_irq_restore(state);
+            continue;
+        }
+
+        struct mm_struct *mm = NULL;
+        uint64_t root_pa = 0;
+        enum aarch64_range_result r =
+            aarch64_user_range_precheck(addr, (size_t)len, true, false,
+                                        &mm, &root_pa);
+        if (r == AARCH64_RANGE_OK) {
+            arch_local_irq_restore(state);
+            return 0;
+        }
+        if (r == AARCH64_RANGE_DENIED) {
+            arch_local_irq_restore(state);
+            return -EFAULT;
+        }
+
+        /* AARCH64_RANGE_PERMISSION */
+        arch_local_irq_restore(state);
+        if (prepared)
+            return -EFAULT;
+
+        int prc = aarch64_user_vm_prepare_copy(mm, addr, (size_t)len, true);
+        if (prc == -ENOMEM)
+            return -ENOMEM;
+        if (prc != 0)
+            return -EFAULT;
+
+        prepared = true;
+    }
 }
 
 int syscall_strnlen_user(uint64_t addr, size_t max)

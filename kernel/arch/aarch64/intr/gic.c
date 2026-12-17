@@ -145,6 +145,11 @@ void gic_init(void)
         log_err("[gic] FATAL: register SGI 4 (resched)\n");
         for (;;) __asm__ __volatile__("wfi" ::: "memory");
     }
+    if (gic_register_handler(5, aarch64_mm_quiesce_sgi_handler, 0,
+                             "mm-quiesce") != 0) {
+        log_err("[gic] FATAL: register SGI 5 (mm-quiesce)\n");
+        for (;;) __asm__ __volatile__("wfi" ::: "memory");
+    }
     /* R2-3: intids marker 独占一行（harness 的 --expect-gic 全行 regex
      * 要求 `^\[gic\] GICv2 driver: intids=\d+$`），CPU interface 另起一行。 */
     kputs(is_v3 ? "[gic] GICv3 driver: intids=" : "[gic] GICv2 driver: intids=");

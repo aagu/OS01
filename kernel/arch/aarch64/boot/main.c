@@ -770,6 +770,7 @@ void arch_boot_percpu(void)
     {
         extern int sched_init_bsp_cpumask(uint32_t ncpus);
         extern int tlb_shootdown_init(uint32_t ncpus);
+        extern int aarch64_mm_quiesce_init(uint32_t ncpus);
         extern int sched_balance_init(uint32_t ncpus);
         extern int ap_work_init(uint32_t ncpus);
         extern int aarch64_uaccess_init(uint32_t ncpus);
@@ -778,6 +779,8 @@ void arch_boot_percpu(void)
             arch_early_panic("SMP: failed to allocate BSP cpumask\n");
         if (tlb_shootdown_init(num_cpus) != 0)
             arch_early_panic("SMP: failed to allocate TLB shootdown buffers\n");
+        if (aarch64_mm_quiesce_init(num_cpus) != 0)
+            arch_early_panic("SMP: failed to allocate mm quiesce buffers\n");
         /* §3.3.2: grow the published-root registry (the M1 root from
          * arch_boot_direct_map_init sits in the early table) before any
          * AP can publish a root. */

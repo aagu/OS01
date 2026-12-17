@@ -118,6 +118,7 @@ void aarch64_el0_irq(pt_regs_t *regs)
         aarch64_user_task_test_mark() == switches_before);
 #endif
     context_run_return_work(regs, CONTEXT_RETURN_FULL);
+    aarch64_user_el0_return_sync();
 }
 
 void arch_context_deliver_return_signals(struct pt_regs *frame,

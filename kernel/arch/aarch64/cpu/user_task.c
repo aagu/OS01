@@ -214,7 +214,8 @@ uint64_t aarch64_user_task_frame(const struct task_struct *tsk){
 }
 
 __attribute__((no_stack_protector))
-bool aarch64_user_frame_is_valid(const struct pt_regs *regs)
+static bool user_frame_is_valid_impl(const struct pt_regs *regs,
+                                     bool allow_detached)
 {
     if (!regs)
         return false;
@@ -244,19 +245,45 @@ bool aarch64_user_frame_is_valid(const struct pt_regs *regs)
     if (!mm || mm != aarch64_user_image_mm(owner->image))
         return false;
     /* ... and the TTBR0_EL1 value (PA + ASID) actually installed must
-     * match that task's mm. */
+     * match that task's mm (or g_kernel_root_pa when detached is allowed). */
     uint64_t expected_ttbr0 = aarch64_user_ttbr0_value(mm);
     if (!expected_ttbr0)
         return false;
+
+    arch_irq_state_t irq = arch_local_irq_save();
     uint64_t installed;
     __asm__ volatile("mrs %0, ttbr0_el1" : "=r"(installed));
-    if (installed != expected_ttbr0)
+    uint32_t is_user = __atomic_load_n(&cpu->user_live_root_is_user,
+                                       __ATOMIC_ACQUIRE);
+    arch_local_irq_restore(irq);
+
+    uint64_t match_root_pa = 0;
+    if (installed == expected_ttbr0 && is_user) {
+        match_root_pa = installed & AARCH64_TTBR_BASE_MASK;
+    } else if (allow_detached &&
+               installed == __atomic_load_n(&g_kernel_root_pa, __ATOMIC_ACQUIRE) &&
+               !is_user) {
+        match_root_pa = (uint64_t)(uintptr_t)mm->pgdir;
+    } else {
         return false;
-    installed &= AARCH64_TTBR_BASE_MASK;
+    }
+
     return aarch64_user_frame_matches(regs, aarch64_user_sync_frame(),
                                        (uint64_t)(uintptr_t)mm->pgdir,
                                        aarch64_user_image_root_pa(owner->image),
-                                       installed);
+                                       match_root_pa);
+}
+
+__attribute__((no_stack_protector))
+bool aarch64_user_frame_is_valid(const struct pt_regs *regs)
+{
+    return user_frame_is_valid_impl(regs, false);
+}
+
+__attribute__((no_stack_protector))
+bool aarch64_user_frame_is_valid_allow_detached(const struct pt_regs *regs)
+{
+    return user_frame_is_valid_impl(regs, true);
 }
 
 __attribute__((no_stack_protector))
@@ -300,10 +327,10 @@ void aarch64_user_runtime_init_cpu(void)
     }
 
     percpu_t *pcpu = &percpu_data[cpu];
-    pcpu->user_live_ttbr0 = empty_pa;
-    pcpu->user_live_root_pa = empty_pa;
-    pcpu->user_live_asid = 0;
-    pcpu->user_live_root_is_user = 0;
+    __atomic_store_n(&pcpu->user_live_root_is_user, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_root_pa, empty_pa, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_ttbr0, empty_pa, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_asid, 0, __ATOMIC_RELEASE);
 
     /* Install the shared immutable empty ASID-0 TTBR0 root with a local
      * full TLB invalidation on first install; all subsequent kernel and
@@ -390,19 +417,29 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
     uint64_t target_pa = target_ttbr0 & AARCH64_TTBR_BASE_MASK;
     uint8_t target_asid = (uint8_t)(target_ttbr0 >> 48);
 
+    arch_irq_state_t irq_state = arch_local_irq_save();
     percpu_t *pcpu = &percpu_data[cpu];
-    if (pcpu->user_live_root_is_user &&
-        pcpu->user_live_ttbr0 == target_ttbr0)
+    if (__atomic_load_n(&pcpu->user_live_root_is_user, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&pcpu->user_live_ttbr0, __ATOMIC_ACQUIRE) == target_ttbr0) {
+        arch_local_irq_restore(irq_state);
         return;
+    }
 
-    /* Publish BEFORE the install: a root that is not published may not
+    /* Acquire BEFORE the install: a root that is not published may not
      * be installed. */
-    if (!aarch64_pt_root_publish(target_pa))
-        vmm_gate_violation("aarch64_user_install_mm: root publish failed");
+    if (!aarch64_pt_root_acquire(target_pa)) {
+        arch_local_irq_restore(irq_state);
+        vmm_gate_violation("aarch64_user_install_mm: root acquire failed");
+    }
+
+    uint32_t old_was_user = pcpu->user_live_root_is_user;
+    uint64_t old_pa = pcpu->user_live_root_pa;
+    uint64_t old_ttbr0 = pcpu->user_live_ttbr0;
+    uint32_t old_asid = pcpu->user_live_asid;
+    (void)old_ttbr0;
 
     bool need_full_flush =
-        (target_asid == 0) || (pcpu->user_live_root_is_user &&
-                               pcpu->user_live_asid == 0);
+        (target_asid == 0) || (old_was_user && old_asid == 0);
 
     if (need_full_flush) {
         __asm__ volatile("dsb ishst\n\tmsr ttbr0_el1, %0\n\tisb\n\t"
@@ -416,21 +453,21 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
 #ifdef AARCH64_USER_RUNTIME_TEST
     extern void aarch64_user_runtime_test_note_ttbr_switch(
         uint64_t old_ttbr0, uint64_t new_ttbr0, bool full_flush);
-    aarch64_user_runtime_test_note_ttbr_switch(pcpu->user_live_ttbr0,
+    aarch64_user_runtime_test_note_ttbr_switch(old_ttbr0,
                                                target_ttbr0, need_full_flush);
 #endif
 
-    /* The old user root is revoked only AFTER the new one is
-     * installed: each CPU keeps at most two user roots published at a
-     * time across a switch. */
-    if (pcpu->user_live_root_is_user &&
-        pcpu->user_live_root_pa != target_pa)
-        aarch64_pt_root_unpublish_local(pcpu->user_live_root_pa);
+    __atomic_store_n(&pcpu->user_live_root_pa, target_pa, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_ttbr0, target_ttbr0, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_asid, target_asid, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_root_is_user, 1, __ATOMIC_RELEASE);
 
-    pcpu->user_live_ttbr0 = target_ttbr0;
-    pcpu->user_live_root_pa = target_pa;
-    pcpu->user_live_asid = target_asid;
-    pcpu->user_live_root_is_user = 1;
+    /* Release the previous user root only AFTER the new one is installed
+     * and published in percpu_data. */
+    if (old_was_user)
+        aarch64_pt_root_release(old_pa);
+
+    arch_local_irq_restore(irq_state);
 }
 
 void aarch64_user_restore_kernel_root(void)
@@ -439,46 +476,126 @@ void aarch64_user_restore_kernel_root(void)
     if (cpu >= num_cpus)
         return;
 
+    arch_irq_state_t irq_state = arch_local_irq_save();
     percpu_t *pcpu = &percpu_data[cpu];
-    if (!pcpu->user_live_root_is_user &&
-        pcpu->user_live_ttbr0 == g_kernel_root_pa)
+    uint64_t kroot = __atomic_load_n(&g_kernel_root_pa, __ATOMIC_ACQUIRE);
+    if (!__atomic_load_n(&pcpu->user_live_root_is_user, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&pcpu->user_live_ttbr0, __ATOMIC_ACQUIRE) == kroot) {
+        arch_local_irq_restore(irq_state);
         return;
+    }
 
-    bool need_full_flush = (pcpu->user_live_root_is_user &&
-                            pcpu->user_live_asid == 0);
+    uint32_t old_was_user = pcpu->user_live_root_is_user;
+    uint64_t old_pa = pcpu->user_live_root_pa;
+    uint64_t old_ttbr0 = pcpu->user_live_ttbr0;
+    uint8_t old_asid = (uint8_t)pcpu->user_live_asid;
+    (void)old_ttbr0;
+    bool need_full_flush = (old_was_user && old_asid == 0);
 
     if (need_full_flush) {
         __asm__ volatile("dsb ishst\n\tmsr ttbr0_el1, %0\n\tisb\n\t"
                          "tlbi vmalle1\n\tdsb ish\n\tisb"
-                         :: "r"(g_kernel_root_pa) : "memory");
+                         :: "r"(kroot) : "memory");
     } else {
         __asm__ volatile("dsb ishst\n\tmsr ttbr0_el1, %0\n\tisb"
-                         :: "r"(g_kernel_root_pa) : "memory");
+                         :: "r"(kroot) : "memory");
     }
 
 #ifdef AARCH64_USER_RUNTIME_TEST
     extern void aarch64_user_runtime_test_note_ttbr_switch(
         uint64_t old_ttbr0, uint64_t new_ttbr0, bool full_flush);
-    aarch64_user_runtime_test_note_ttbr_switch(pcpu->user_live_ttbr0,
-                                               g_kernel_root_pa, need_full_flush);
+    aarch64_user_runtime_test_note_ttbr_switch(old_ttbr0,
+                                               kroot, need_full_flush);
 #endif
 
-    if (pcpu->user_live_root_is_user) {
-        uint64_t old_pa = pcpu->user_live_root_pa;
-        uint8_t old_asid = (uint8_t)pcpu->user_live_asid;
+    if (old_was_user) {
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
         aarch64_user_mig_note_hw_detach(arch_current_task(), old_pa, old_asid);
 #endif
-        aarch64_pt_root_unpublish_local(old_pa);
+        aarch64_pt_root_release(old_pa);
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
         aarch64_user_mig_note_root_unpublish(arch_current_task(), old_pa, old_asid);
 #endif
     }
 
-    pcpu->user_live_ttbr0 = g_kernel_root_pa;
-    pcpu->user_live_root_pa = g_kernel_root_pa;
-    pcpu->user_live_asid = 0;
-    pcpu->user_live_root_is_user = 0;
+    /* Clear user_live_root_is_user BEFORE overwriting root_pa/ttbr0/asid. */
+    __atomic_store_n(&pcpu->user_live_root_is_user, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_root_pa, kroot, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_ttbr0, kroot, __ATOMIC_RELEASE);
+    __atomic_store_n(&pcpu->user_live_asid, 0, __ATOMIC_RELEASE);
+    arch_local_irq_restore(irq_state);
+}
+
+bool aarch64_user_install_mm_if_allowed(struct mm_struct *mm)
+{
+    if (!mm || !mm->pgdir)
+        return false;
+
+    uint64_t flags = spin_lock_irqsave(&mm->lock);
+    if (mm->maps_edit_active) {
+        spin_unlock_irqrestore(&mm->lock, flags);
+        aarch64_user_restore_kernel_root();
+        return false;
+    }
+    aarch64_user_install_mm(mm);
+    spin_unlock_irqrestore(&mm->lock, flags);
+    return true;
+}
+
+void aarch64_user_el0_return_sync(void)
+{
+    arch_local_irq_disable();
+    task_t *t = arch_current_task();
+    if (!aarch64_user_task_is_user(t) || !t->mm || aarch64_vm_task_editing(t))
+        return; /* leaves IRQs disabled for ARCH_CONTEXT_RESTORE_FRAME */
+
+    mm_t *mm = t->mm;
+    for (;;) {
+        uint64_t expected = aarch64_user_ttbr0_value(mm);
+        percpu_t *pcpu = this_cpu();
+        if (pcpu && expected != 0 &&
+            __atomic_load_n(&pcpu->user_live_root_is_user, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&pcpu->user_live_ttbr0, __ATOMIC_ACQUIRE) == expected &&
+            !__atomic_load_n(&mm->maps_edit_active, __ATOMIC_ACQUIRE)) {
+            return; /* fast path: TTBR0 installed, IRQs masked -> ERET */
+        }
+        if (aarch64_user_install_mm_if_allowed(mm))
+            return; /* installed atomically under mm->lock, IRQs masked -> ERET */
+        /* mm->maps_edit_active is true: unmask IRQs and yield until edit ends. */
+        arch_local_irq_enable();
+        schedule();
+        arch_cpu_pause();
+        arch_local_irq_disable();
+    }
+}
+
+void aarch64_user_ensure_mm_installed(struct mm_struct *mm)
+{
+    if (!mm || !mm->pgdir)
+        return;
+    if (aarch64_vm_task_editing(arch_current_task()))
+        return;
+
+    arch_irq_state_t irq = arch_local_irq_save();
+    for (;;) {
+        uint64_t expected = aarch64_user_ttbr0_value(mm);
+        percpu_t *pcpu = this_cpu();
+        if (pcpu && expected != 0 &&
+            __atomic_load_n(&pcpu->user_live_root_is_user, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&pcpu->user_live_ttbr0, __ATOMIC_ACQUIRE) == expected &&
+            !__atomic_load_n(&mm->maps_edit_active, __ATOMIC_ACQUIRE)) {
+            arch_local_irq_restore(irq);
+            return;
+        }
+        if (aarch64_user_install_mm_if_allowed(mm)) {
+            arch_local_irq_restore(irq);
+            return;
+        }
+        arch_local_irq_enable();
+        schedule();
+        arch_cpu_pause();
+        arch_local_irq_disable();
+    }
 }
 
 void aarch64_user_switch_mm(struct task_struct *prev,
@@ -499,23 +616,26 @@ void aarch64_user_switch_mm(struct task_struct *prev,
                                  &prev_owner->tpidrro_el0);
     }
 
-    /* 2. Switch TTBR0 root.  Paused-edit tasks run on the kernel root
-     *    until their original edit_end restores their user root. */
-    uint64_t next_ttbr0 = g_kernel_root_pa;
+    /* 2. Switch TTBR0 root.  Paused-edit tasks and tasks whose mm is
+     *    currently being edited by a sibling run on the kernel root until
+     *    uaccess / EL0 return reinstalls their user root. */
+    uint64_t next_ttbr0 = __atomic_load_n(&g_kernel_root_pa, __ATOMIC_ACQUIRE);
     bool next_user_active = aarch64_user_task_is_user(next) &&
                             !aarch64_vm_task_editing(next);
     if (next_user_active)
         next_ttbr0 = aarch64_user_ttbr0_value(next->mm);
 
     if (cpu < num_cpus &&
-        next_ttbr0 != percpu_data[cpu].user_live_ttbr0) {
+        next_ttbr0 != __atomic_load_n(&percpu_data[cpu].user_live_ttbr0,
+                                      __ATOMIC_ACQUIRE)) {
         if (next_user_active) {
-            aarch64_user_install_mm(next->mm);
+            if (aarch64_user_install_mm_if_allowed(next->mm)) {
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-            aarch64_user_mig_note_hw_install(next,
-                                             percpu_data[cpu].user_live_root_pa,
-                                             percpu_data[cpu].user_live_asid);
+                aarch64_user_mig_note_hw_install(next,
+                                                 percpu_data[cpu].user_live_root_pa,
+                                                 percpu_data[cpu].user_live_asid);
 #endif
+            }
         } else {
             aarch64_user_restore_kernel_root();
         }
@@ -548,6 +668,7 @@ static void aarch64_user_first_entry(void)
         (struct pt_regs *)(uintptr_t)aarch64_user_task_frame(t);
 
     context_run_return_work(frame, CONTEXT_RETURN_SIGNAL_ONLY);
+    aarch64_user_el0_return_sync();
 #ifdef AARCH64_USER_RUNTIME_TEST
     aarch64_user_runtime_test_explicit_pin_el0(t);
 #endif
@@ -565,7 +686,7 @@ void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)
 
 bool arch_context_reschedule_return(struct pt_regs *frame)
 {
-    if (!aarch64_user_frame_is_valid(frame))
+    if (!aarch64_user_frame_is_valid_allow_detached(frame))
         return false;
 
     task_t *cur = arch_current_task();
@@ -597,7 +718,7 @@ bool arch_context_reschedule_return(struct pt_regs *frame)
 
     if (arch_current_task() != cur)
         return false;
-    if (!aarch64_user_frame_is_valid(frame))
+    if (!aarch64_user_frame_is_valid_allow_detached(frame))
         return false;
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
     aarch64_user_mig_note_irq_resume(cur, frame);
@@ -640,6 +761,7 @@ bool aarch64_el0_sync_route(pt_regs_t *regs, uint64_t esr, uint64_t far)
     /* Report the real entry: the lower-EL sync slot. */
     ev.native_vector = AARCH64_EL0_SYNC_SLOT;
     arch_intr_dispatch(&ev, regs);
+    aarch64_user_el0_return_sync();
     return true;
 }
 

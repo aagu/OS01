@@ -48,7 +48,7 @@ static int arch_fork_clone_publish(void *arg)
 int arch_fork_validate(task_t *parent, void *arch_frame)
 {
     const pt_regs_t *regs = (const pt_regs_t *)arch_frame;
-    if (!regs || !aarch64_user_frame_is_valid(regs))
+    if (!regs || !aarch64_user_frame_is_valid_allow_detached(regs))
         return -EFAULT;
     if (!parent || !aarch64_user_task_is_user(parent))
         return -EINVAL;

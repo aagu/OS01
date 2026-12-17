@@ -93,7 +93,7 @@ int arch_do_signal_delivery(pt_regs_t *regs)
 int64_t arch_syscall_sigreturn(void *arch_frame)
 {
     pt_regs_t *regs = (pt_regs_t *)arch_frame;
-    if (!aarch64_user_frame_is_valid(regs))
+    if (!aarch64_user_frame_is_valid_allow_detached(regs))
         return -EFAULT;
 
     if ((regs->sp_el0 & UINT64_C(0xf)) != 0)

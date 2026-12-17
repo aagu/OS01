@@ -1,9 +1,7 @@
 /* kernel/arch/aarch64/sched/thread.c — AArch64 user thread creation backend.
  *
- * v1 strategy: pin all threads of a multi-threaded process to the creator's
- * current CPU so aarch64_user_mm_quiesce() never observes a sibling running
- * with the same TTBR0_EL1 on another core. Cross-core IPI quiesce is tracked
- * as a follow-up in docs/roadmap.md.
+ * Cross-core IPI remote mm/TLB quiesce (SGI 5) allows sibling threads to run
+ * and load-balance across all ready AArch64 cores.
  */
 
 #include <arch/process.h>
@@ -12,6 +10,7 @@
 #include <arch/aarch64/user_mm.h>
 #include <arch/aarch64/user_task.h>
 #include <arch/aarch64/user_vm.h>
+#include <arch/aarch64/vmm_gate.h>
 #include <arch/spinlock.h>
 #include <sched/task.h>
 #include <sched/internal.h>
@@ -25,24 +24,10 @@
 
 int arch_thread_pick_cpu(task_t *parent, cpumask_t *allowed_out)
 {
-    if (!parent || !allowed_out)
+    (void)parent;
+    if (!allowed_out)
         return -EINVAL;
-    if (cpumask_alloc(allowed_out) != 0)
-        return -ENOMEM;
-
-    /* Pin both parent (currently running on this CPU) and child to this CPU. */
-    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-    unsigned cpu = cpu_id();
-    percpu_t *rq = &percpu_data[cpu];
-    uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
-    cpumask_zero(&parent->allowed_cpus);
-    cpumask_set(cpu, &parent->allowed_cpus);
-    spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
-    spin_unlock_irqrestore(&task_list_lock, tl_flags);
-
-    cpumask_zero(allowed_out);
-    cpumask_set(cpu, allowed_out);
-    return (int)cpu;
+    return aarch64_user_pick_cpu(allowed_out);
 }
 
 int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,

@@ -59,9 +59,13 @@ bool aarch64_user_mm_root_busy(const uint64_t *root);
  * is NULL or not registered. */
 uint64_t aarch64_user_ttbr0_value(const struct mm_struct *mm);
 
-/* Verify `mm`'s root is uninstalled/unpublished and complete ASID TLB
- * invalidation (ASIDE1IS, or VMALLE1IS for ASID 0) before offline page
- * teardown.  Returns 0, -EINVAL, -EBUSY, or runtime-gate errno. */
+/* Verify `mm`'s root is uninstalled/unpublished (detaching remote CPUs
+ * via SGI 5 if needed) and complete ASID TLB invalidation (ASIDE1IS, or
+ * VMALLE1IS for ASID 0) before offline page teardown.  Returns 0,
+ * -EINVAL, -EBUSY, or runtime-gate errno. */
 int aarch64_user_mm_quiesce(struct mm_struct *mm);
+
+/* Core root quiesce engine (also directly unit-tested under OS01_HOST_TEST). */
+int aarch64_mm_quiesce_root(uint64_t root_pa, uint8_t asid);
 
 #endif /* OS01_AARCH64_USER_MM_H */

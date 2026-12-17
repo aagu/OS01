@@ -118,6 +118,11 @@ bool aarch64_user_task_is_user(const struct task_struct *tsk);
  * task's root. */
 bool aarch64_user_frame_is_valid(const pt_regs_t *regs);
 
+/* Post-entry variant of aarch64_user_frame_is_valid(): accepts TTBR0_EL1
+ * holding either the task's live mm root or g_kernel_root_pa (when detached
+ * by a sibling's SGI 5 mm-quiesce IPI or a deferred switch_mm). */
+bool aarch64_user_frame_is_valid_allow_detached(const pt_regs_t *regs);
+
 /* The PURE admission rule of a formal EL0 frame.
  *
  * The function reads no runtime state: the caller supplies the facts,
@@ -208,11 +213,24 @@ int user_task_prepare(struct task_struct *tsk, void *arg);
 void user_task_discard(struct task_struct *tsk, void *arg);
 
 /* Publish, install and track a user mm (PA + ASID).  The previous user
- * root is revoked only after the new one is installed. */
+ * root is released only after the new one is installed. */
 void aarch64_user_install_mm(const struct mm_struct *mm);
 
-/* Install the kernel root again and revoke the live user root. */
+/* Atomically check !mm->maps_edit_active under mm->lock and install mm.
+ * If an edit is active, ensures the local CPU is on g_kernel_root_pa and
+ * returns false. */
+bool aarch64_user_install_mm_if_allowed(struct mm_struct *mm);
+
+/* Install the kernel root again and release the live user root. */
 void aarch64_user_restore_kernel_root(void);
+
+/* EL0 return barrier: ensures the current user task's mm is installed in
+ * TTBR0_EL1 with DAIF.I masked before ERET. */
+void aarch64_user_el0_return_sync(void);
+
+/* Ensure `mm` is installed in TTBR0_EL1 before EL1 uaccess, waiting if a
+ * sibling currently holds mm->maps_edit_active.  Restores caller IRQ state. */
+void aarch64_user_ensure_mm_installed(struct mm_struct *mm);
 
 /* Physical address of the shared empty kernel TTBR0 root. */
 uint64_t aarch64_user_kernel_root_pa(void);

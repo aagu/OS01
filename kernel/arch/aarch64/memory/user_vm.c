@@ -121,18 +121,31 @@ void aarch64_vm_native_enter(pt_regs_t *regs, uint64_t nr)
      * dispatch: neither may hold an edit authorization. */
     if (nr == SYS_exit || !syscall_has_handler(nr))
         return;
+#ifndef OS01_HOST_TEST
+    if (!aarch64_user_frame_is_valid_allow_detached(regs))
+        return;
+#else
     if (!aarch64_user_frame_is_valid(regs))
         return;
+#endif
 
     mm_t *mm = aarch64_user_current_mm();
     if (!mm || !mm->pgdir)
         return;
 
     uint64_t root_pa = aarch64_user_vm_read_ttbr0();
+#ifndef OS01_HOST_TEST
+    bool root_ok = (root_pa == (uint64_t)(uintptr_t)mm->pgdir &&
+                    aarch64_user_vm_root_published(root_pa)) ||
+                   (root_pa == aarch64_user_kernel_root_pa());
+    if (!root_pa || !root_ok)
+        return;
+#else
     if (!root_pa || root_pa != (uint64_t)(uintptr_t)mm->pgdir)
         return;
     if (!aarch64_user_vm_root_published(root_pa))
         return;
+#endif
 
     owner->vm.native_auth = true;
     owner->vm.auth_task = tsk;
@@ -173,9 +186,86 @@ int aarch64_vm_edit_begin(mm_t *mm)
         return -EPERM;
     if (!mm || mm != owner->vm.auth_mm || mm != aarch64_user_current_mm())
         return -EPERM;
-    if (!owner->vm.auth_frame || !aarch64_user_frame_is_valid(owner->vm.auth_frame))
+    if (!owner->vm.auth_frame || !mm->pgdir)
         return -EPERM;
-    if (!mm->pgdir)
+
+#ifndef OS01_HOST_TEST
+    arch_irq_state_t entry_irq = arch_local_irq_save();
+    for (;;) {
+        uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
+        if (!mm->maps_edit_active) {
+            mm->maps_edit_active = true;
+            spin_unlock_irqrestore(&mm->lock, mlock_flags);
+            break;
+        }
+        spin_unlock_irqrestore(&mm->lock, mlock_flags);
+        /* Detach local CPU and unmask IRQs so a sibling's SGI 5 / TLB IPI
+         * can complete without deadlocking even when entered from EL0 sync. */
+        aarch64_user_restore_kernel_root();
+        arch_local_irq_enable();
+        schedule();
+        arch_cpu_pause();
+        arch_local_irq_disable();
+    }
+    exec_retire_a64_on_vm_edit_active(mm);
+
+    uint64_t target_pa = (uint64_t)(uintptr_t)mm->pgdir;
+    uint64_t live = aarch64_user_vm_read_ttbr0();
+    bool root_ok = (live == target_pa && aarch64_user_vm_root_published(live)) ||
+                   (live == aarch64_user_kernel_root_pa());
+    if (!aarch64_user_frame_is_valid_allow_detached(owner->vm.auth_frame) ||
+        !root_ok) {
+        uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
+        mm->maps_edit_active = false;
+        spin_unlock_irqrestore(&mm->lock, mlock_flags);
+        exec_retire_a64_on_vm_edit_done(mm);
+        arch_local_irq_restore(entry_irq);
+        return -EPERM;
+    }
+
+    owner->vm.edit_root_pa = target_pa;
+    owner->vm.edit_irq = (uint64_t)entry_irq;
+#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
+    aarch64_user_mig_note_vm_begin(aarch64_user_current_task());
+#endif
+    aarch64_user_vm_save_tls(&owner->vm.edit_tpidr_el0,
+                             &owner->vm.edit_tpidrro_el0);
+    aarch64_user_restore_kernel_root();
+    aarch64_user_clear_tls();
+    owner->vm.edit_active = true;         /* mark before IRQs on */
+    arch_local_irq_enable();              /* IPI quiesce + policy run with IRQs */
+
+    int rc = aarch64_user_mm_quiesce(mm);
+    if (rc != 0) {
+        arch_local_irq_disable();
+        if (rc == -EBUSY || rc == -EINVAL) {
+            /* Detached root is still busy or registration disappeared:
+             * fail-stop with IRQs masked. */
+            vmm_gate_violation("aarch64_vm_edit_begin: quiesce failed");
+            for (;;)
+                arch_cpu_halt();
+        }
+        owner->vm.edit_active = false;
+        {
+            uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
+            mm->maps_edit_active = false;
+            aarch64_user_install_mm(mm);
+            spin_unlock_irqrestore(&mm->lock, mlock_flags);
+        }
+        aarch64_user_vm_restore_tls(owner->vm.edit_tpidr_el0,
+                                    owner->vm.edit_tpidrro_el0);
+        owner->vm.edit_irq = 0;
+        owner->vm.edit_tpidr_el0 = 0;
+        owner->vm.edit_tpidrro_el0 = 0;
+        owner->vm.edit_root_pa = 0;
+        arch_local_irq_restore(entry_irq);
+        exec_retire_a64_on_vm_edit_done(mm);
+        return rc;
+    }
+
+    return 0;
+#else
+    if (!aarch64_user_frame_is_valid(owner->vm.auth_frame))
         return -EPERM;
 
     /* The root that will be reinstalled must be the live, published
@@ -186,30 +276,14 @@ int aarch64_vm_edit_begin(mm_t *mm)
     if (!aarch64_user_vm_root_published(live))
         return -EPERM;
 
-#ifndef OS01_HOST_TEST
-    for (;;) {
-        uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
-        if (!mm->maps_edit_active) {
-            mm->maps_edit_active = true;
-            spin_unlock_irqrestore(&mm->lock, mlock_flags);
-            break;
-        }
-        spin_unlock_irqrestore(&mm->lock, mlock_flags);
-        schedule();
-    }
-#else
     {
         uint64_t mlock_flags = spin_lock_irqsave(&mm->lock);
         mm->maps_edit_active = true;
         spin_unlock_irqrestore(&mm->lock, mlock_flags);
     }
-#endif
     exec_retire_a64_on_vm_edit_active(mm);
 
     owner->vm.edit_root_pa = live;
-#ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
-    aarch64_user_mig_note_vm_begin(aarch64_user_current_task());
-#endif
     owner->vm.edit_irq = (uint64_t)arch_local_irq_save(); /* save + mask */
     aarch64_user_vm_save_tls(&owner->vm.edit_tpidr_el0,
                              &owner->vm.edit_tpidrro_el0);
@@ -217,8 +291,7 @@ int aarch64_vm_edit_begin(mm_t *mm)
     int rc = aarch64_user_mm_quiesce(mm);
     if (rc != 0) {
         if (rc == -EBUSY || rc == -EINVAL) {
-            /* Detached root is still busy or registration disappeared:
-             * fail-stop without re-publishing or enabling IRQs. */
+            arch_local_irq_disable();
             vmm_gate_violation("aarch64_vm_edit_begin: quiesce failed");
             for (;;)
                 arch_cpu_halt();
@@ -245,6 +318,7 @@ int aarch64_vm_edit_begin(mm_t *mm)
     arch_local_irq_enable();              /* policy runs with IRQs */
 
     return 0;
+#endif
 }
 
 void aarch64_vm_edit_end(void)
@@ -255,13 +329,22 @@ void aarch64_vm_edit_end(void)
         return;
 
     arch_local_irq_disable();
-    aarch64_user_install_mm(owner->vm.auth_mm); /* publish + install */
-    if (owner->vm.auth_mm) {
-        uint64_t mlock_flags = spin_lock_irqsave(&owner->vm.auth_mm->lock);
-        owner->vm.auth_mm->maps_edit_active = false;
-        spin_unlock_irqrestore(&owner->vm.auth_mm->lock, mlock_flags);
-    }
     mm_t *done_mm = owner->vm.auth_mm;
+#ifndef OS01_HOST_TEST
+    if (done_mm) {
+        uint64_t mlock_flags = spin_lock_irqsave(&done_mm->lock);
+        done_mm->maps_edit_active = false;
+        aarch64_user_install_mm(done_mm); /* acquire + install atomically */
+        spin_unlock_irqrestore(&done_mm->lock, mlock_flags);
+    }
+#else
+    aarch64_user_install_mm(done_mm); /* publish + install */
+    if (done_mm) {
+        uint64_t mlock_flags = spin_lock_irqsave(&done_mm->lock);
+        done_mm->maps_edit_active = false;
+        spin_unlock_irqrestore(&done_mm->lock, mlock_flags);
+    }
+#endif
     aarch64_user_vm_restore_tls(owner->vm.edit_tpidr_el0,
                                 owner->vm.edit_tpidrro_el0);
     owner->vm.edit_active = false;

@@ -224,7 +224,7 @@ void aarch64_user_task_exec(pt_regs_t *regs)
 int arch_exec_validate(task_t *tsk, void *arch_frame, const char *path)
 {
     pt_regs_t *regs = (pt_regs_t *)arch_frame;
-    if (!aarch64_user_frame_is_valid(regs))
+    if (!aarch64_user_frame_is_valid_allow_detached(regs))
         return -EFAULT;
     if (!aarch64_user_task_is_user(tsk))
         return -EINVAL;

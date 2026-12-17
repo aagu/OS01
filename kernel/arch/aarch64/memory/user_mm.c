@@ -288,10 +288,5 @@ int aarch64_user_mm_quiesce(struct mm_struct *mm)
     if (!found)
         return -EINVAL;
 
-    const uint64_t *root = (const uint64_t *)Phy_To_Virt(root_pa);
-    if (aarch64_user_mm_root_busy(root))
-        return -EBUSY;
-
-    aarch64_asid_tlbi(asid);
-    return 0;
+    return aarch64_mm_quiesce_root(root_pa, asid);
 }
