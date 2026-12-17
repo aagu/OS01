@@ -13,8 +13,7 @@
 #include <unistd.h>
 #include <signal.h>
 #if !defined(OS01_HOST_TEST)
-#include <sys/futex.h>
-#include <libc_arch/atomic.h>
+#include <pthread/futex_lock.h>
 #endif
 #endif
 
@@ -57,27 +56,8 @@ static uintptr_t heap_base = 0;
 #if !defined(__is_libk) && !defined(OS01_HOST_TEST)
 static int g_malloc_lock = 0;
 
-static void malloc_lock_acquire(void)
-{
-    if (libc_atomic_cas32(&g_malloc_lock, 0, 1) == 0)
-        return;
-    for (;;) {
-        if (libc_atomic_xchg32(&g_malloc_lock, 2) == 0)
-            return;
-        futex(&g_malloc_lock, FUTEX_WAIT, 2);
-    }
-}
-
-static void malloc_lock_release(void)
-{
-    if (libc_atomic_cas32(&g_malloc_lock, 1, 0) == 1)
-        return;
-    libc_atomic_store32_release(&g_malloc_lock, 0);
-    futex(&g_malloc_lock, FUTEX_WAKE, 1);
-}
-
-#define MALLOC_LOCK()   malloc_lock_acquire()
-#define MALLOC_UNLOCK() malloc_lock_release()
+#define MALLOC_LOCK()   __libc_futex_lock(&g_malloc_lock)
+#define MALLOC_UNLOCK() __libc_futex_unlock(&g_malloc_lock)
 #else
 #define MALLOC_LOCK()   ((void)0)
 #define MALLOC_UNLOCK() ((void)0)

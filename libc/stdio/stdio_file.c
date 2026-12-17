@@ -13,8 +13,7 @@
 #include <stdio/internal.h>
 #if !defined(__is_libk) && !defined(OS01_HOST_TEST)
 #include <pthread/tcb.h>
-#include <sys/futex.h>
-#include <libc_arch/atomic.h>
+#include <pthread/futex_lock.h>
 #endif
 
 /* ── The three standard-stream states ────────────────────────────────
@@ -71,25 +70,6 @@ static int   open_files_count = 0;
 #if !defined(__is_libk) && !defined(OS01_HOST_TEST)
 static int g_stdio_reg_lock = 0;
 
-static void stdio_futex_lock(int *m)
-{
-    if (libc_atomic_cas32(m, 0, 1) == 0)
-        return;
-    for (;;) {
-        if (libc_atomic_xchg32(m, 2) == 0)
-            return;
-        futex(m, FUTEX_WAIT, 2);
-    }
-}
-
-static void stdio_futex_unlock(int *m)
-{
-    if (libc_atomic_cas32(m, 1, 0) == 1)
-        return;
-    libc_atomic_store32_release(m, 0);
-    futex(m, FUTEX_WAKE, 1);
-}
-
 void __stdio_lock(FILE *st)
 {
     if (!st) return;
@@ -98,7 +78,7 @@ void __stdio_lock(FILE *st)
         st->lock_depth++;
         return;
     }
-    stdio_futex_lock(&st->lock);
+    __libc_futex_lock(&st->lock);
     __atomic_store_n(&st->lock_owner, me, __ATOMIC_RELAXED);
     st->lock_depth = 1;
 }
@@ -109,11 +89,11 @@ void __stdio_unlock(FILE *st)
     if (--st->lock_depth > 0)
         return;
     __atomic_store_n(&st->lock_owner, NULL, __ATOMIC_RELAXED);
-    stdio_futex_unlock(&st->lock);
+    __libc_futex_unlock(&st->lock);
 }
 
-#define STDIO_REG_LOCK()   stdio_futex_lock(&g_stdio_reg_lock)
-#define STDIO_REG_UNLOCK() stdio_futex_unlock(&g_stdio_reg_lock)
+#define STDIO_REG_LOCK()   __libc_futex_lock(&g_stdio_reg_lock)
+#define STDIO_REG_UNLOCK() __libc_futex_unlock(&g_stdio_reg_lock)
 #else
 void __stdio_lock(FILE *st) { (void)st; }
 void __stdio_unlock(FILE *st) { (void)st; }

@@ -1,7 +1,6 @@
 #include <pthread.h>
-#include <sys/futex.h>
+#include <pthread/futex_lock.h>
 #include <errno.h>
-#include <libc_arch/atomic.h>
 
 int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *attr)
 {
@@ -30,14 +29,7 @@ int pthread_mutex_lock(pthread_mutex_t *m)
         }
     }
 
-    if (libc_atomic_cas32(&m->state, 0, 1) != 0) {
-        do {
-            int old = libc_atomic_xchg32(&m->state, 2);
-            if (old == 0)
-                break;
-            futex(&m->state, FUTEX_WAIT, 2);
-        } while (1);
-    }
+    __libc_futex_lock(&m->state);
 
     if (m->type != PTHREAD_MUTEX_NORMAL) {
         __atomic_store_n(&m->owner, (void *)pthread_self(), __ATOMIC_RELAXED);
@@ -63,11 +55,7 @@ int pthread_mutex_unlock(pthread_mutex_t *m)
         __atomic_store_n(&m->owner, NULL, __ATOMIC_RELAXED);
     }
 
-    if (libc_atomic_cas32(&m->state, 1, 0) == 1)
-        return 0;
-
-    libc_atomic_store32_release(&m->state, 0);
-    futex(&m->state, FUTEX_WAKE, 1);
+    __libc_futex_unlock(&m->state);
     return 0;
 }
 
@@ -84,7 +72,7 @@ int pthread_mutex_trylock(pthread_mutex_t *m)
         }
     }
 
-    if (libc_atomic_cas32(&m->state, 0, 1) != 0)
+    if (!__libc_futex_trylock(&m->state))
         return EBUSY;
 
     if (m->type != PTHREAD_MUTEX_NORMAL) {
