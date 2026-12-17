@@ -103,7 +103,10 @@ void arch_exit_finish(task_t *self, void *retired, uint64_t status)
     (void)self; (void)retired; (void)status;
 }
 void files_unpin(files_t *fs) { (void)fs; }
+mm_t init_mm;
+void mm_get(mm_t *mm) { (void)mm; }
 void mm_put(mm_t *mm) { (void)mm; }
+void *fpu_area_alloc(void) { return calloc(1, 512); }
 void itimer_task_exit(task_t *self) { (void)self; }
 void sched_free_reaped_task(task_t *t) { (void)t; }
 void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)

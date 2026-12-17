@@ -354,20 +354,77 @@ struct sched_thread_ctx {
     files_t *shared_files;
 };
 
+static int sched_thread_validate_args(const task_t *parent,
+                                      const struct os01_thread_create_args *args)
+{
+    if (!parent || !args || !parent->mm || parent->mm == &init_mm)
+        return -EINVAL;
+
+    uint64_t limit = parent->addr_limit;
+    if (args->entry == 0 || args->entry >= limit)
+        return -EINVAL;
+    if (args->stack_top == 0 || args->stack_top >= limit ||
+        (args->stack_top & 0xfULL) != 0)
+        return -EINVAL;
+    if (args->tls_base >= limit)
+        return -EINVAL;
+    if (args->clear_child_tid >= limit)
+        return -EINVAL;
+    return 0;
+}
+
+static void sched_thread_task_discard(task_t *tsk, void *arg)
+{
+    struct sched_thread_ctx *ctx = (struct sched_thread_ctx *)arg;
+    tsk->files = NULL;
+    if (tsk->tg) {
+        tsk->tg = NULL;
+        thread_group_put(ctx->tg);
+    }
+    arch_thread_discard_child(tsk);
+    if (tsk->fpu_save) {
+        kfree(tsk->fpu_save);
+        tsk->fpu_save = NULL;
+    }
+    if (tsk->mm) {
+        mm_t *m = tsk->mm;
+        tsk->mm = NULL;
+        mm_put(m);
+    }
+}
+
 static int sched_thread_task_prepare(task_t *tsk, void *arg)
 {
     struct sched_thread_ctx *ctx = (struct sched_thread_ctx *)arg;
+    task_t *parent = ctx->parent;
+    const struct os01_thread_create_args *args = ctx->args;
+
+    if (!tsk)
+        return -EINVAL;
+
+    int rc = sched_thread_validate_args(parent, args);
+    if (rc != 0)
+        return rc;
+
+    void *fpu = fpu_area_alloc();
+    if (!fpu)
+        return -ENOMEM;
+
+    tsk->fpu_save = fpu;
+    tsk->addr_limit = parent->addr_limit;
+    mm_get(parent->mm);
+    tsk->mm = parent->mm;
+
     tsk->parent = ctx->leader->parent;
     tsk->tgid = ctx->tg->tgid;
     tsk->tg = ctx->tg;
     thread_group_get(ctx->tg);
-    tsk->clear_child_tid = (int *)(uintptr_t)ctx->args->clear_child_tid;
-    task_nofile_inherit(tsk, ctx->parent);
+    tsk->clear_child_tid = (int *)(uintptr_t)args->clear_child_tid;
+    task_nofile_inherit(tsk, parent);
 
-    int rc = arch_thread_prepare_child(tsk, ctx->parent, ctx->arch_frame, ctx->args);
+    rc = arch_thread_prepare_child(tsk, parent, ctx->arch_frame, args);
     if (rc != 0) {
-        tsk->tg = NULL;
-        thread_group_put(ctx->tg);
+        sched_thread_task_discard(tsk, arg);
         return rc;
     }
 
@@ -383,17 +440,6 @@ static void sched_thread_task_commit(task_t *tsk, void *arg)
     list_add_to_before(&tg->members, &tsk->tg_node);
     __atomic_add_fetch(&tg->live_threads, 1, __ATOMIC_RELEASE);
     spin_unlock_irqrestore(&tg->lock, tgf);
-}
-
-static void sched_thread_task_discard(task_t *tsk, void *arg)
-{
-    struct sched_thread_ctx *ctx = (struct sched_thread_ctx *)arg;
-    tsk->files = NULL;
-    if (tsk->tg) {
-        tsk->tg = NULL;
-        thread_group_put(ctx->tg);
-    }
-    arch_thread_discard_child(tsk);
 }
 
 int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame)

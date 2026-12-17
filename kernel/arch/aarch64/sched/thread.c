@@ -53,28 +53,12 @@ int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
         return -EINVAL;
 
     struct aarch64_user_task *parent_owner = parent->thread->user_task;
-    if (!parent_owner || !parent_owner->image || !parent->mm || parent->mm == &init_mm)
+    if (!parent_owner || !parent_owner->image)
         return -EINVAL;
-
-    if (args->entry == 0 || args->entry >= AARCH64_USER_LIMIT)
-        return -EINVAL;
-    if (args->stack_top == 0 || args->stack_top >= AARCH64_USER_LIMIT ||
-        (args->stack_top & 0xfULL) != 0)
-        return -EINVAL;
-    if (args->tls_base >= AARCH64_USER_LIMIT)
-        return -EINVAL;
-    if (args->clear_child_tid >= AARCH64_USER_LIMIT)
-        return -EINVAL;
-
-    void *fpu = fpu_area_alloc();
-    if (!fpu)
-        return -ENOMEM;
 
     struct aarch64_user_task *child_owner = kmalloc(sizeof(*child_owner));
-    if (!child_owner) {
-        kfree(fpu);
+    if (!child_owner)
         return -ENOMEM;
-    }
     memset(child_owner, 0, sizeof(*child_owner));
     child_owner->image         = parent_owner->image;
     child_owner->catalog       = parent_owner->catalog;
@@ -82,11 +66,6 @@ int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
     child_owner->catalog_index = parent_owner->catalog_index;
     child_owner->tpidr_el0     = args->tls_base;
     child_owner->tpidrro_el0   = 0;
-
-    mm_get(parent->mm);
-    tsk->mm         = parent->mm;
-    tsk->addr_limit = AARCH64_USER_LIMIT;
-    tsk->fpu_save   = fpu;
 
     uintptr_t base = (uintptr_t)tsk;
     uintptr_t top  = base + STACK_SIZE;
@@ -115,19 +94,8 @@ int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
 
 void arch_thread_discard_child(task_t *tsk)
 {
-    if (!tsk)
-        return;
-    if (tsk->thread && tsk->thread->user_task) {
+    if (tsk && tsk->thread && tsk->thread->user_task) {
         kfree(tsk->thread->user_task);
         tsk->thread->user_task = NULL;
-    }
-    if (tsk->fpu_save) {
-        kfree(tsk->fpu_save);
-        tsk->fpu_save = NULL;
-    }
-    if (tsk->mm) {
-        mm_t *m = tsk->mm;
-        tsk->mm = NULL;
-        mm_put(m);
     }
 }
