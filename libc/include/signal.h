@@ -69,7 +69,7 @@ struct sigaction {
     void     (*sa_handler)(int);
     uint64_t   sa_flags;
     void     (*sa_restorer)(void);
-    uint64_t   sa_mask;
+    sigset_t   sa_mask;
 };
 
 int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact);

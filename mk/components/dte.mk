@@ -37,7 +37,8 @@ DTE_CFLAGS := \
 	-ffunction-sections -fdata-sections \
 	$(DTE_ARCH_CFLAGS) \
 	-Wno-unused-parameter -Wno-sign-compare -Wno-pointer-sign \
-	-Wno-deprecated-declarations -Wno-unused-function
+	-Wno-deprecated-declarations -Wno-unused-function \
+	-Wno-incompatible-pointer-types
 
 DTE_LDFLAGS := \
 	--target=$(RUNTIME_TARGET_user) -fuse-ld=lld \
