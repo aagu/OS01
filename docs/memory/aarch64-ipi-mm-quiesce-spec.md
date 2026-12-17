@@ -68,8 +68,8 @@ struct aarch64_pt_root_slot {
   - `bool aarch64_pt_root_acquire(uint64_t root_pa)`: if `root_pa` is already present, increments `slot.refs` (with `UINT32_MAX` overflow guard via `vmm_gate_violation`) and returns `true`; otherwise allocates an empty slot with `slot.root_pa = root_pa`, `slot.refs = 1`. Calls `vmm_gate_violation` if full.
   - `void aarch64_pt_root_release(uint64_t root_pa)`: if `root_pa` is present and `slot.refs > 1`, decrements `slot.refs`; otherwise clears `slot.refs = 0` and `slot.root_pa = 0`.
 - **Callers**:
-  - `aarch64_user_install_mm()` calls `aarch64_pt_root_acquire(target_pa)` before switching `TTBR0_EL1`, and `aarch64_pt_root_release(old_pa)` after switching away from a previous user root.
-  - `aarch64_user_restore_kernel_root()` calls `aarch64_pt_root_release(old_pa)` after switching `TTBR0_EL1` to `g_kernel_root_pa`.
+  - `aarch64_user_install_mm()` calls `aarch64_pt_root_acquire(target_pa)` before switching `TTBR0_EL1`, and `aarch64_pt_root_release(old_pa)` after switching away from a previous user root but **before** publishing the new root in `percpu_data[cpu].user_live_*`.
+  - `aarch64_user_restore_kernel_root()` calls `aarch64_pt_root_release(old_pa)` after switching `TTBR0_EL1` to `g_kernel_root_pa` and before clearing/overwriting `percpu_data[cpu].user_live_*`.
 
 ### 3.2 IRQ-Mask Query Fix (`kernel/include/arch/irq.h`, `vmm_backend.c`)
 
@@ -102,8 +102,9 @@ To avoid altering `percpu_t` / `PERCPU_DATA_SIZE` or adding AArch64-only fields 
 The complete lock ordering across all participating paths is strictly:
 
 ```
-mm_quiesce_lock (plain, IRQs ENABLED, never in IRQ)
-  └── (released before taking any other lock; never nested with mm->lock)
+mm_quiesce_lock (plain, IRQs ENABLED, never in IRQ; held across IPI ACK poll)
+  └── published_roots_lock (irqsave, leaf; via aarch64_pt_root_is_published)
+  (never nested with mm->lock or any other core lock)
 
 mm->lock (irqsave)
   └── user_mm_records_lock (irqsave, leaf)
@@ -111,15 +112,15 @@ mm->lock (irqsave)
 ```
 
 Key invariants:
-1. `mm_quiesce_lock` is **never** acquired while holding `mm->lock`, `rq_lock`, `task_list_lock`, `user_mm_records_lock`, or `published_roots_lock`, and is **never** acquired with local IRQs disabled.
+1. `mm_quiesce_lock` is **never** acquired while holding `mm->lock`, `rq_lock`, `task_list_lock`, `user_mm_records_lock`, or `published_roots_lock`, and is **never** acquired with local IRQs disabled. While held, it may nest only the leaf `published_roots_lock` (via `aarch64_pt_root_is_published()`); no path takes `mm_quiesce_lock` while holding `published_roots_lock`.
 2. **Self-IRQ-safe root switch helpers**: Both `aarch64_user_install_mm()` and `aarch64_user_restore_kernel_root()` wrap their entire `TTBR0_EL1` write + `published_roots` acquire/release + `percpu_data[cpu].user_live_*` update inside `arch_local_irq_save()`/`arch_local_irq_restore()`. This makes it impossible for SGI 5 on the same CPU to interrupt mid-switch and double-release `published_refs`.
 3. **Atomic release/acquire ordering on `percpu_data[cpu].user_live_*`**:
    - In `aarch64_user_runtime_init_cpu()`: release-store `user_live_root_is_user = 0`, `user_live_root_pa = g_kernel_root_pa`, `user_live_ttbr0 = g_kernel_root_pa`, `user_live_asid = 0`.
    - In `aarch64_user_install_mm(mm)`:
      1. Acquire `aarch64_pt_root_acquire(target_pa)`.
      2. Write `TTBR0_EL1` (`dsb ishst; msr ttbr0_el1, ttbr0; isb; [tlbi vmalle1 if asid==0]`).
-     3. Release-store `pcpu->user_live_root_pa = target_pa`, `pcpu->user_live_ttbr0 = ttbr0`, `pcpu->user_live_asid = asid`, and **then** release-store `pcpu->user_live_root_is_user = 1`.
-     4. If switching from a previous user root `old_pa != target_pa`, call `aarch64_pt_root_release(old_pa)`.
+     3. If switching from a previous user root (`old_was_user`), call `aarch64_pt_root_release(old_pa)` **before** updating the per-CPU published description.
+     4. Release-store `pcpu->user_live_root_pa = target_pa`, `pcpu->user_live_ttbr0 = ttbr0`, `pcpu->user_live_asid = asid`, and **then** release-store `pcpu->user_live_root_is_user = 1`.
    - In `aarch64_user_restore_kernel_root()`:
      1. Write `TTBR0_EL1` to `g_kernel_root_pa` (`dsb ishst; msr ttbr0_el1, ...; isb; [tlbi vmalle1 if old_asid==0]`).
      2. Call `aarch64_pt_root_release(old_pa)`.
@@ -173,16 +174,18 @@ int aarch64_user_mm_quiesce(struct mm_struct *mm):
               arch_cpu_halt();
           store_release(&g_quiesce_target_root_pa, 0);
      g. spin_unlock(&mm_quiesce_lock);
-  6. Final verification: if aarch64_user_mm_root_busy(root) → return -EBUSY.
+  6. Final verification: if local TTBR0 PA == root_pa || aarch64_pt_root_is_published(&root_pa) → return -EBUSY.
   7. aarch64_asid_tlbi(asid);  /* dsb ishst; tlbi aside1is/vmalle1is; dsb ish; isb */
   8. return 0;
 ```
 
-**Mid-detach race analysis (Step 5e)**:
-Consider CPU 1 running `aarch64_user_restore_kernel_root()` concurrently with CPU 0 entering Step 5e:
-- Because `aarch64_user_restore_kernel_root()` runs with IRQs masked and calls `aarch64_pt_root_release()` *before* clearing `user_live_root_is_user = 0`:
-  - If CPU 1 has already called `aarch64_pt_root_release()` (dropping `published_refs` to 0): Step 5d returns early, or if `target_mask` includes CPU 1, CPU 1 takes a harmless no-op SGI 5 and ACKs immediately.
-  - If CPU 1 has *not* yet called `aarch64_pt_root_release()`: `user_live_root_is_user` is STILL `1` and `user_live_root_pa` is STILL `root_pa`, so `target_mask` is **guaranteed** to include CPU 1. When CPU 1 finishes `aarch64_user_restore_kernel_root()` and unmasks IRQs, it takes SGI 5 and ACKs; by the time CPU 1 ACKs, `aarch64_pt_root_release()` has already completed.
+**Mid-detach / root-switch race analysis (Step 5e)**:
+Consider CPU 1 switching away from `root_pa` (either `aarch64_user_restore_kernel_root()` or `aarch64_user_install_mm()` to another user root) concurrently with CPU 0 entering Step 5e. Both helpers run with IRQs masked and call `aarch64_pt_root_release(old_pa)` *after* the `TTBR0_EL1` switch but *before* publishing the new per-CPU root description:
+- `aarch64_user_restore_kernel_root()`: hardware switch → `release(old_pa)` → clear `user_live_root_is_user = 0` → store kernel fields.
+- `aarch64_user_install_mm()`: `acquire(target_pa)` → hardware switch → `release(old_pa)` → store target fields (ending with `user_live_root_is_user = 1`).
+Case analysis:
+- If CPU 1 has not yet called `aarch64_pt_root_release()`: `user_live_root_is_user` is still `1` and `user_live_root_pa` is still `root_pa`, so `target_mask` is **guaranteed** to include CPU 1. CPU 1 has IRQs masked through its stores; when it unmasks, it takes SGI 5 and ACKs, and by then `release(old_pa)` has already completed.
+- If CPU 1 has already called `aarch64_pt_root_release()`: either the scanner still observes the old fields (CPU 1 is included in `target_mask`, takes a harmless no-op SGI 5 after its stores and ACKs) or it observes the newly published fields (CPU 1 is excluded, but the release completed before the stores the scanner observed, so the final `aarch64_pt_root_is_published(&root_pa)` check is false).
 - Therefore, if `target_mask` is empty while `aarch64_pt_root_is_published(&root_pa)` is true, the root was published by a non-formal path (e.g. `el0.c` probe), and returning `-EBUSY` is exact.
 
 ### 3.7 SGI 5 Handler (`aarch64_mm_quiesce_sgi_handler`)

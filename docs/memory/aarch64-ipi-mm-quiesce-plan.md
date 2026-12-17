@@ -88,7 +88,7 @@ All work is organized into 4 self-contained, bisectable commits on `feat/aarch64
    - Wrap `aarch64_user_install_mm()` and `aarch64_user_restore_kernel_root()` in `arch_local_irq_save()`/`arch_local_irq_restore()`.
    - Switch `aarch64_user_install_mm()` / `aarch64_user_restore_kernel_root()` from `aarch64_pt_root_publish`/`unpublish_local` to `aarch64_pt_root_acquire`/`release`.
    - Use `__atomic_store_n(..., __ATOMIC_RELEASE)` on all `percpu_data[cpu].user_live_*` updates in the exact order specified in Spec §3.5:
-     - `install_mm`: `acquire(target_pa)` → `msr ttbr0_el1` + `isb` → release-store `user_live_root_pa`, `user_live_ttbr0`, `user_live_asid` → release-store `user_live_root_is_user = 1` → `release(old_pa)` (if switching user roots).
+     - `install_mm`: `acquire(target_pa)` → `msr ttbr0_el1` + `isb` → `release(old_pa)` (if switching user roots) → release-store `user_live_root_pa`, `user_live_ttbr0`, `user_live_asid` → release-store `user_live_root_is_user = 1`.
      - `restore_kernel_root`: `msr ttbr0_el1` (`g_kernel_root_pa`) + `isb` → `release(old_pa)` → release-store `user_live_root_is_user = 0` → release-store `user_live_root_pa`, `user_live_ttbr0`, `user_live_asid`.
    - Add `bool aarch64_user_install_mm_if_allowed(struct mm_struct *mm)` (Spec §3.5.4).
    - Update `aarch64_user_switch_mm()` to use `aarch64_user_install_mm_if_allowed(next->mm)`.

@@ -430,6 +430,7 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
     if (!aarch64_pt_root_acquire(target_pa)) {
         arch_local_irq_restore(irq_state);
         vmm_gate_violation("aarch64_user_install_mm: root acquire failed");
+        return;
     }
 
     uint32_t old_was_user = pcpu->user_live_root_is_user;
@@ -457,15 +458,20 @@ void aarch64_user_install_mm(const struct mm_struct *mm)
                                                target_ttbr0, need_full_flush);
 #endif
 
+    /* Release the previous user root immediately after the hardware switch,
+     * BEFORE publishing the new root in percpu_data.  A concurrent quiesce
+     * scanner must either observe the old root (so this CPU's SGI 5 ACK
+     * orders the release) or observe that the release already completed;
+     * releasing after the stores would let the scanner skip this CPU while
+     * the old root is still published, racing the final published-root
+     * verification. */
+    if (old_was_user)
+        aarch64_pt_root_release(old_pa);
+
     __atomic_store_n(&pcpu->user_live_root_pa, target_pa, __ATOMIC_RELEASE);
     __atomic_store_n(&pcpu->user_live_ttbr0, target_ttbr0, __ATOMIC_RELEASE);
     __atomic_store_n(&pcpu->user_live_asid, target_asid, __ATOMIC_RELEASE);
     __atomic_store_n(&pcpu->user_live_root_is_user, 1, __ATOMIC_RELEASE);
-
-    /* Release the previous user root only AFTER the new one is installed
-     * and published in percpu_data. */
-    if (old_was_user)
-        aarch64_pt_root_release(old_pa);
 
     arch_local_irq_restore(irq_state);
 }
