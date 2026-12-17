@@ -17,9 +17,48 @@
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 权限收紧与事件队列 |
+| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 5 | `VER-1` ~ `VER-5`（AArch64 跨核 IPI quiesce / 崩溃一致性 / 锁序与确定性并发 / UDM+DUP-21 收尾 / 实机 Bring-up 手册） |
+| **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 4 | `WB-1` ~ `WB-4`（事件驱动合成器 / 原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 权限收紧与事件队列（其中事件队列与 `WB-1` 联动） |
 
-推进顺序：**P0 → P1 → P2 → P3 / P4 → P5**；P3 与 P4 可并行。
+推进顺序：聚焦 **主线 A（可验证双架构参考内核）** 与 **主线 B（垂直整合极简图形工作台）** 双轨并进；原有 P1–P5 遗留项按需服务于两条主线，不盲目扩张通用 Linux 兼容清单。
+
+---
+
+## 长期差异化主线与任务拆解（2026-12-17 确立）
+
+OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospkg`、自研合成器 `user/wm`、`tcc` 与 `dte` 等完备基座。为避免个人项目陷入无止境的“低配版 Linux 兼容清单”，后续聚焦**两条可长期维持且互为支撑的差异化主线**：
+
+- **范围守门原则**：① **拒绝非必要大依赖**——不为了移植重型通用桌面/GNU 套件引入庞大兼容层；② **新机制必带自动化门禁**——内核与 IPC 改动同步固化 hosttest 或双架构 QEMU E2E 回归；③ **小步独立交付**——每项任务控制在 1–2 周可合并粒度，保持 `master` 随时可实机启动。
+
+### 主线 A：可验证双架构参考内核（方向三）
+
+目标：打造开源界稀缺的“纯 C 现代代码 + 真双架构实机运行 + 确定性高可测”内核工程范本。
+
+| 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
+|------|--------|-----------|------------|--------------|
+| **`VER-1`** | **高** | **AArch64 跨核 IPI 远程 `mm` / TLB Quiesce**：替换当前 `PF_THREAD` 在 AArch64 下的同核 `allowed_cpus` 绑定，实现基于跨核 IPI 的 `aarch64_user_mm_quiesce` 与远程 TLB 同步，解除双架构多线程并发语义的最后一块不对称 | 已有 GICv2/GICv3 IPI 与 `vm_edit_lock` | 移除 `PF_THREAD` 同核限制后，AArch64 `SMP=2/4` 下多线程 `mmap`/`munmap`/`exec`/`exit` 压测与 `aarch64-systest` 连续多轮 0 失败 |
+| **`VER-2`** | **高** | **文件系统掉电崩溃一致性测试框架（Crash Consistency）**：在 hosttest 块设备模拟层新增写入点故障注入与重放校验器，覆盖 `ext2`（含 `ext2_free_batch_t`、`bcache_write_sectors()`、`unlink`/`rename`/`truncate`），定位并修复任意扇区断电后的元数据不一致（必要时引入轻量写序 barrier） | 已有 `hosttests/cases/test_bcache.c` 与 `ext2` 批量化改动 | 宿主测试可在数秒内穷举/采样关键元数据写点断电，断言重挂后目录树、位图与孤儿 inode 一致，纳入 `test-host` 门禁 |
+| **`VER-3`** | **中** | **轻量级锁序检查器（mini-lockdep）与确定性并发测试**：在调试构建 / hosttest 为 `spinlock`/`mutex` 增加锁类依赖有向图检测与可控调度点注入，覆盖 `bcache`/VFS/`futex`/调度器热路径，将 SMP 死锁与丢唤醒转为可 100% 复现的单元测试 | 已有 340+ hosttests 与 `ARCH6` 锁序契约 | 构造负向用例可确定性捕获 AB-BA 锁序反转；正向回归覆盖 `bcache` / `unix_socket` / `futex` 热路径全绿且非调试构建零开销 |
+| **`VER-4`** | **中** | **Serial/TTY 驱动模型 Phase 2 接线与 `DUP-21` 收尾**：将已完成的一期 `uart_ops`/`uart_port`/`serial_core.c` 与中立 `uart_{ns16550,pl011,geni}.c` 接入双架构生产启动路径，并完成第六轮最后 1 项治理 `DUP-21`（`ospkg` 宿主与目标端共享压缩魔数与流式解压核心） | UDM Phase 1 ✅ · 第六轮余 `DUP-21` | 双架构串口路径统一经 `serial_core` 分发且 QEMU/实机控制台无回归；`tools/ospkg_compress.c` 与 `user/ospkg/ospkg_pkg.c` 共用解压状态机，`ospkg-e2e` 全绿 |
+| **`VER-5`** | **中** | **现代双架构实机 Bring-up 架构手册与驱动接入模板**：沉淀 RPi 5（BCM2712/RP1/MIP/VideoCore mailbox）、Dragon Q8B（SC8280XP/ACPI/GICv3 ITS/SPMI/SDHCI-MSM）与 `x86_64` 的共性硬件抽象文档与极简驱动接入范例 | 已有三平台实机取证与 `docs/driver/` | 输出可独立阅读的双架构实机 Bring-up 指南与标准驱动接入清单，并纳入 `docs/README.md` 索引 |
+
+### 主线 B：垂直整合极简图形工作台（方向四）
+
+目标：不追逐 X11/Wayland/浏览器生态，围绕自研 `user/wm` + `libwm` + `libgui` + `terminal` + `dte` + `tcc` 打造低延迟、架构纯净的极简开发者工作台。
+
+| 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
+|------|--------|-----------|------------|--------------|
+| **`WB-1`** | **高** | **事件驱动合成器与唤醒原语（消除 20ms 轮询）**：基于已落地的 `SCM_RIGHTS` + `memfd_create`/`F_SEAL_SHRINK` 零拷贝底座，引入轻量内核事件唤醒原语（`eventfd`/`signalfd` 或首版 `kqueue` 定时器+FD 订阅），替换 `user/wm/wm_main.c:349` 固定的 `poll_timeout = 20`，实现空闲零唤醒与低延迟合成 | 关联「其他 OS 设计借鉴」事件队列 | `user/wm` 空闲时 `poll()` 阻塞无 20ms 空转；鼠标/键盘/客户端 surface 提交延迟显著降低；`SUITE=wm` / `SUITE=terminal-wm` 双架构 SMP=1/2 全绿 |
+| **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**：依托已落地的真彩窗口化终端、`/bin/dte` 与 `/bin/tcc`，补齐跨窗口文本剪贴板 IPC、将 `user/monitor` 接入 `libwm`/`libgui` 窗口化面板，并解禁 aarch64 `wm`/`terminal-wm` E2E 套件 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ | 在 `user/wm` 下可多窗口并行完成 `dte` 编辑 → 剪贴板粘贴 → `tcc` 编译运行 → `monitor` 实时观测；`wm`/`terminal-wm` 在 x86_64 与 aarch64 均通过 E2E |
+| **`WB-3`** | **中** | **`wm_proto` 网络透明传输（v2）**：将 `libwm` 与 `user/wm` 的传输层抽象为支持本地 `AF_UNIX` 与 TCP/SSH 隧道转发（无共享内存通道自动回退为脏矩形 `lz4` 压缩增量帧），支持在主力机远程低延迟操作 RPi 5 / Dragon Q8B 上的原生 GUI 窗口 | 已有 `libwm`、`thirdpart/lz4`、Dropbear SSH | 本地 `AF_UNIX` 零拷贝路径保持零退化；经 TCP/SSH 转发可远程渲染并交互操作 `terminal` / `monitor` 窗口，配套 host/QEMU 协议回归全绿 |
+| **`WB-4`** | **低** | **`libgui` 资源生命周期、帧时序与归档审计收口**：补齐统一帧耗时统计、surface/layer 显式引用计数与反复创建销毁/低内存/池耗尽回归测试，并修复 `libk.a` 删源码残留与补齐归档成员一致性断言（收口原 P3 优化验证项） | 对应原 P3 优化验证遗留项 | 新增 `libgui` 生命周期/池耗尽 hosttest 全绿；`libk.a` 与 `libc.a` 均通过「归档成员 == 当前对象清单」构建审计 |
+
+### 推荐三阶段推进节奏
+
+1. **阶段一（近期收敛）**：`VER-1`（AArch64 跨核 IPI quiesce）与 `WB-1`（消除 `user/wm` 20ms 轮询）——先消除双架构并发与合成器主循环的最后两处明显妥协。
+2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架）→ `VER-3`（mini-lockdep 与确定性并发测试）→ `VER-4`（UDM Phase 2 + `DUP-21`）。
+3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
 ---
 
@@ -174,8 +213,4 @@
 | **子系统与跨架构治理 ABS-D9 + ABS-S15 + ABS-S16：内核显示后端解耦（`fb_state` 去 BGA 桥接、翻页入 `fb_backend_ops`、双架构 BGA 探测提交收敛）**（`fb_state.c` 零引用 `bga`，`gfx.c` 零引用 `bga`/`bochs_dispi`，`arch/x86_64/driver/bga.c` 移除非 x86 桩；双架构 `validate-kernel` 与全量 `test-host` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-16：终端直写与 WM 渲染器共用 `terminal_damage` 损坏矩形与光标脏区模块**（抽离 `user/terminal/terminal_damage.{c,h}`，消除直写终端 `terminal_render.c` 桥接矩形合并死循环分叉；`test_terminal_render` / `test_terminal_wm` / `test_terminal_display` / `test_terminal_core` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
 | **子系统与跨架构治理 DUP-13 + ABS-S11 收尾：aarch64 信号投递入口并入 `arch_do_signal_delivery()` 强契约**（删除 `arch/thread.h` 中 aarch64 内联空桩与 `aarch64_do_signal_delivery()` 专名，aarch64 `NULL`/非 `EL0t` 帧复用 `signal_clear_ignored()` 使 `tty.c` 双架构行为一致；双架构 ELF 强符号审计 + 生产 TU 宿主测试 `test_aarch64_signal_delivery` 全绿） | 12-15 | [changelog](changelog.md#2026-12-15) |
-
-## Single-Process Multithreading Follow-ups
-
-- **Additional POSIX Synchronization Primitives**: Implement `pthread_rwlock_*`, `pthread_barrier_*`, and `pthread_atfork` on top of the exact-address futex and TCB infrastructure.
 
