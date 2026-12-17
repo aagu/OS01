@@ -56,6 +56,7 @@ include $(base)/mk/components/dropbear.mk
 include $(base)/mk/components/tinycc.mk
 include $(base)/mk/components/ospkg.mk
 include $(base)/mk/components/sqlite3.mk
+include $(base)/mk/components/dte.mk
 include $(base)/mk/components/uefi.mk
 include $(base)/mk/components/image.mk
 
@@ -121,5 +122,5 @@ sysroot: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 # built against the leased immutable sysroot generation. Only defined for
 # userland-capable profiles; on others the recipe fires the capability gate.
 .PHONY: user
-user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(TINYCC_BIN) $(TINYCC_LIBTCC1) $(TINYCC_CRTI_O) $(TINYCC_CRTN_O) $(USER_ARTIFACT_DIR)/sqlite3.elf)
+user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(TINYCC_BIN) $(TINYCC_LIBTCC1) $(TINYCC_CRTI_O) $(TINYCC_CRTN_O) $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
 	$(call require_capability,userland)
