@@ -959,42 +959,32 @@ def _write_report(
     ok: bool,
     outcomes: List[dict],
 ) -> None:
-    try:
-        from qemutests.harness.result import RunReport
-        report = RunReport(
-            schema_version=1,
-            run_id=archive.run_dir.name,
-            git_revision="unknown",
-            git_dirty=False,
-            profile=os.environ.get("OS01_PROFILE", "default"),
-            suite="gui",
-            request=None,
-            declared_ids=None,
-            observed_ids=None,
-            argv=[],
-            cpu_count=cpus[-1] if cpus else 1,
-            memory_mib=512,
-            tool_versions={},
-            firmware_path=str(firmware),
-            firmware_sha256_before=fw_before,
-            firmware_sha256_after=fw_after,
-            image_path=str(image),
-            image_sha256_before=img_before,
-            image_sha256_after=img_after,
-            utc_started_at=datetime.now(timezone.utc).isoformat(),
-            duration_s=0.0,
-            runner_exit_code=0 if ok else 1,
-            child_exit_code=None,
-            stopped_by_runner=False,
-            status="PASS" if ok else "FAIL",
-            count_unit="case",
-            outcomes=outcomes,
-            stdout_log=str(archive.run_dir / "stdout.log"),
-            stderr_log=str(archive.run_dir / "stderr.log"),
-        )
-        archive.write(report)
-    except Exception as exc:
-        print(f"  [gui] warning: failed to write RunReport: {exc}")
+    from qemutests.boot_suite import write_suite_report
+
+    write_suite_report(
+        archive,
+        suite="gui",
+        argv=[],
+        profile=os.environ.get("OS01_PROFILE", "default"),
+        session=None,
+        started_monotonic=time.monotonic(),
+        status="PASS" if ok else "FAIL",
+        runner_exit_code=0 if ok else 1,
+        errors=[],
+        cpu=cpus[-1] if cpus else 1,
+        memory_mib=512,
+        firmware=firmware,
+        image=image,
+        firmware_sha256_before=fw_before,
+        image_sha256_before=img_before,
+        firmware_sha256_after=fw_after,
+        image_sha256_after=img_after,
+        stopped_by_runner=False,
+        count_unit="case",
+        outcomes=outcomes,
+        skip_git=True,
+        warn_only=True,
+    )
 
 
 def _env_path(name: str) -> Optional[Path]:

@@ -513,42 +513,31 @@ def run_matrix(image, firmware, log=print, build_dir=None,
 
 
 def _write_report(archive, image, firmware, cpu_count, ok, reasons):
-    try:
-        from qemutests.harness.result import RunReport
-        report = RunReport(
-            schema_version=1,
-            run_id=archive.run_dir.name,
-            git_revision="unknown",
-            git_dirty=False,
-            profile=os.environ.get("OS01_PROFILE", "default"),
-            suite="monitor",
-            request=None,
-            declared_ids=None,
-            observed_ids=None,
-            argv=[],
-            cpu_count=cpu_count,
-            memory_mib=512,
-            tool_versions={},
-            firmware_path=str(firmware),
-            firmware_sha256_before=None,
-            firmware_sha256_after=None,
-            image_path=str(image),
-            image_sha256_before=None,
-            image_sha256_after=None,
-            utc_started_at=datetime.now(timezone.utc).isoformat(),
-            duration_s=0.0,
-            runner_exit_code=0 if ok else 1,
-            child_exit_code=None,
-            stopped_by_runner=False,
-            status="PASS" if ok else "FAIL",
-            count_unit="case",
-            outcomes=[],
-            stdout_log=str(archive.run_dir / "stdout.log"),
-            stderr_log=str(archive.run_dir / "stderr.log"),
-        )
-        archive.write(report)
-    except Exception as exc:  # pragma: no cover
-        print(f"  [monitor] warning: failed to write RunReport: {exc}")
+    import time
+    from qemutests.boot_suite import write_suite_report
+
+    write_suite_report(
+        archive,
+        suite="monitor",
+        argv=[],
+        profile=os.environ.get("OS01_PROFILE", "default"),
+        session=None,
+        started_monotonic=time.monotonic(),
+        status="PASS" if ok else "FAIL",
+        runner_exit_code=0 if ok else 1,
+        errors=[],
+        cpu=cpu_count,
+        memory_mib=512,
+        firmware=firmware,
+        image=image,
+        firmware_sha256_after=None,
+        image_sha256_after=None,
+        stopped_by_runner=False,
+        count_unit="case",
+        outcomes=[],
+        skip_git=True,
+        warn_only=True,
+    )
 
 
 def _env_path(name: str):

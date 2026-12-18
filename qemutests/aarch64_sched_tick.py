@@ -61,6 +61,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
+from qemutests.boot_suite import write_suite_report as _write_suite_report  # noqa: E402
 
 try:  # noqa: E402 — path bootstrap must precede this import
     from qemutests.harness.process import ProcessSession
@@ -619,46 +620,28 @@ def _write_report(archive, *, argv, profile, cpu, variant, firmware, image,
                   extra=None):
     if archive is None or RunReport is None:
         return
-    try:
-        rev, dirty = _git_revision()
-        outcomes = [{"variant": variant, "errors": list(errors)}]
-        if extra:
-            outcomes[0].update(extra)
-        report = RunReport(
-            schema_version=1,
-            run_id=archive.run_dir.name,
-            git_revision=rev,
-            git_dirty=dirty,
-            profile=profile,
-            suite=SUITE,
-            request=None,
-            declared_ids=list(EXPECTED_IDS),
-            observed_ids=None,
-            argv=list(argv),
-            cpu_count=int(cpu),
-            memory_mib=MEMORY_MIB,
-            tool_versions={},
-            firmware_path=str(firmware),
-            firmware_sha256_before=None,
-            firmware_sha256_after=_sha256(firmware),
-            image_path=str(image),
-            image_sha256_before=None,
-            image_sha256_after=_sha256(image),
-            utc_started_at=datetime.now(timezone.utc).isoformat(),
-            duration_s=max(0.0, time.monotonic() - started),
-            runner_exit_code=runner_exit_code,
-            child_exit_code=(session.returncode if session is not None else None),
-            stopped_by_runner=bool(session is not None and session.stopped_by_runner),
-            status=status,
-            count_unit="case",
-            outcomes=outcomes,
-            stdout_log=str(archive.run_dir / "stdout.log"),
-            stderr_log=str(archive.run_dir / "stderr.log"),
-        )
-        archive.write(report)
-    except Exception as exc:  # the evidence must never mask the result
-        print(f"[{SUITE}] warning: failed to write RunReport: {exc}",
-              file=sys.stderr)
+    outcomes = [{"variant": variant, "errors": list(errors)}]
+    if extra:
+        outcomes[0].update(extra)
+    _write_suite_report(
+        archive,
+        suite=SUITE,
+        argv=argv,
+        profile=profile,
+        session=session,
+        started_monotonic=started,
+        status=status,
+        runner_exit_code=runner_exit_code,
+        errors=errors,
+        cpu=cpu,
+        memory_mib=MEMORY_MIB,
+        firmware=firmware,
+        image=image,
+        declared_ids=list(EXPECTED_IDS),
+        count_unit="case",
+        outcomes=outcomes,
+        warn_only=True,
+    )
 
 
 def run_boot(args, cpus, repetition, deadline_s=None, dtb_factory=None):

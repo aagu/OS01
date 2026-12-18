@@ -67,18 +67,30 @@ def write_suite_report(
     image: str | Path | None = None,
     firmware_sha256_before: str | None = None,
     image_sha256_before: str | None = None,
+    firmware_sha256_after: str | None = None,
+    image_sha256_after: str | None = None,
     stopped_by_runner: bool | None = None,
     extra: dict[str, Any] | None = None,
     warn_only: bool = False,
+    declared_ids: Any = None,
+    observed_ids: Any = None,
+    count_unit: str = "suite",
+    outcomes: list[dict[str, Any]] | None = None,
+    stdout_log: str | None = None,
+    stderr_log: str | None = None,
+    child_exit_code: int | None = None,
+    skip_git: bool = False,
 ) -> bool:
     """Persist a suite-unit RunReport with schema_version=1."""
     if archive is None or RunReport is None:
         return True
     try:
-        rev, dirty = git_revision()
-        outcomes: list[dict[str, Any]] = [{"errors": list(errors)}]
-        if extra:
-            outcomes[0].update(extra)
+        rev, dirty = ("unknown", False) if skip_git else git_revision()
+        final_outcomes = outcomes
+        if final_outcomes is None:
+            final_outcomes = [{"errors": list(errors)}]
+            if extra:
+                final_outcomes[0].update(extra)
         fw_path = str(Path(firmware).resolve()) if firmware else None
         img_path = str(Path(image).resolve()) if image else None
         report = RunReport(
@@ -89,32 +101,40 @@ def write_suite_report(
             profile=profile,
             suite=suite,
             request=None,
-            declared_ids=None,
-            observed_ids=None,
+            declared_ids=declared_ids,
+            observed_ids=observed_ids,
             argv=list(argv),
             cpu_count=int(cpu),
             memory_mib=int(memory_mib),
             tool_versions={},
             firmware_path=fw_path,
             firmware_sha256_before=firmware_sha256_before,
-            firmware_sha256_after=file_sha256(firmware),
+            firmware_sha256_after=(
+                firmware_sha256_after if firmware_sha256_after is not None else file_sha256(firmware)
+            ),
             image_path=img_path,
             image_sha256_before=image_sha256_before,
-            image_sha256_after=file_sha256(image),
+            image_sha256_after=(
+                image_sha256_after if image_sha256_after is not None else file_sha256(image)
+            ),
             utc_started_at=datetime.now(timezone.utc).isoformat(),
             duration_s=max(0.0, time.monotonic() - started_monotonic),
             runner_exit_code=runner_exit_code,
-            child_exit_code=(session.returncode if session is not None else None),
+            child_exit_code=(
+                child_exit_code
+                if child_exit_code is not None
+                else (session.returncode if session is not None else None)
+            ),
             stopped_by_runner=(
                 bool(stopped_by_runner)
                 if stopped_by_runner is not None
                 else bool(session is not None and session.stopped_by_runner)
             ),
             status=status,
-            count_unit="suite",
-            outcomes=outcomes,
-            stdout_log=str(archive.run_dir / "stdout.log"),
-            stderr_log=str(archive.run_dir / "stderr.log"),
+            count_unit=count_unit,
+            outcomes=final_outcomes,
+            stdout_log=stdout_log or str(archive.run_dir / "stdout.log"),
+            stderr_log=stderr_log or str(archive.run_dir / "stderr.log"),
         )
         archive.write(report)
         return True

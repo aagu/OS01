@@ -548,6 +548,7 @@ def _sched_qemu_command(qemu, cpus, image, firmware, dtb):
 from qemutests.boot_suite import (
     file_sha256 as _sha256,
     git_revision as _git_revision,
+    write_suite_report as _write_suite_report,
 )
 
 
@@ -556,46 +557,28 @@ def _write_report(archive, *, argv, profile, cpu, variant, firmware, image,
                   extra=None):
     if archive is None or RunReport is None:
         return
-    try:
-        rev, dirty = _git_revision()
-        outcomes = [{"variant": variant, "errors": list(errors)}]
-        if extra:
-            outcomes[0].update(extra)
-        report = RunReport(
-            schema_version=1,
-            run_id=archive.run_dir.name,
-            git_revision=rev,
-            git_dirty=dirty,
-            profile=profile,
-            suite=SUITE,
-            request=None,
-            declared_ids=list(EXPECTED_IDS),
-            observed_ids=None,
-            argv=list(argv),
-            cpu_count=int(cpu),
-            memory_mib=512,
-            tool_versions={},
-            firmware_path=str(firmware),
-            firmware_sha256_before=None,
-            firmware_sha256_after=_sha256(firmware),
-            image_path=str(image),
-            image_sha256_before=None,
-            image_sha256_after=_sha256(image),
-            utc_started_at=datetime.now(timezone.utc).isoformat(),
-            duration_s=max(0.0, time.monotonic() - started),
-            runner_exit_code=runner_exit_code,
-            child_exit_code=(session.returncode if session is not None else None),
-            stopped_by_runner=bool(session is not None and session.stopped_by_runner),
-            status=status,
-            count_unit="case",
-            outcomes=outcomes,
-            stdout_log=str(archive.run_dir / "stdout.log"),
-            stderr_log=str(archive.run_dir / "stderr.log"),
-        )
-        archive.write(report)
-    except Exception as exc:  # evidence must never mask the run result
-        print(f"[{SUITE}] warning: failed to write RunReport: {exc}",
-              file=sys.stderr)
+    outcomes = [{"variant": variant, "errors": list(errors)}]
+    if extra:
+        outcomes[0].update(extra)
+    _write_suite_report(
+        archive,
+        suite=SUITE,
+        argv=argv,
+        profile=profile,
+        session=session,
+        started_monotonic=started,
+        status=status,
+        runner_exit_code=runner_exit_code,
+        errors=errors,
+        cpu=cpu,
+        memory_mib=512,
+        firmware=firmware,
+        image=image,
+        declared_ids=list(EXPECTED_IDS),
+        count_unit="case",
+        outcomes=outcomes,
+        warn_only=True,
+    )
 
 
 def run_sched_boot(args, variant, cpus, repetition, paths, session_factory=None):

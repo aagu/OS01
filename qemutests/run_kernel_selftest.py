@@ -53,6 +53,7 @@ except ImportError:  # pragma: no cover
 from qemutests.boot_suite import (  # noqa: E402
     file_sha256 as _sha256_path,
     git_revision as _git_revision,
+    write_suite_report as _write_suite_report,
 )
 from qemutests.harness.observe import panic_in as _panic_in  # noqa: E402
 
@@ -93,46 +94,31 @@ def _write_report(
 ) -> None:
     if archive is None or RunReport is None:
         return
-    try:
-        rev, dirty = _git_revision()
-        img_path = Path(image) if image else None
-        duration_s = max(0.0, time.monotonic() - started_monotonic)
-        report = RunReport(
-            schema_version=1,
-            run_id=archive.run_dir.name,
-            git_revision=rev,
-            git_dirty=dirty,
-            profile=profile,
-            suite=SUITE,
-            request=None,
-            declared_ids=declared_ids,
-            observed_ids=observed_ids,
-            argv=list(argv),
-            cpu_count=int(cpu),
-            memory_mib=_memory_mib(memory),
-            tool_versions={},
-            firmware_path=firmware or None,
-            firmware_sha256_before=None,
-            firmware_sha256_after=None,
-            image_path=str(img_path) if img_path else None,
-            image_sha256_before=None,
-            image_sha256_after=_sha256_path(img_path),
-            utc_started_at=datetime.now(timezone.utc).isoformat(),
-            duration_s=duration_s,
-            runner_exit_code=runner_exit_code,
-            child_exit_code=child_exit_code,
-            stopped_by_runner=stopped_by_runner,
-            status=status,
-            count_unit=("case" if declared_ids is not None else "suite"),
-            outcomes=[{"errors": list(errors),
-                       "cases": dict(case_outcomes or {})}],
-            stdout_log=str(archive.run_dir / "serial.log"),
-            stderr_log=str(archive.run_dir / "qemu.log"),
-        )
-        archive.write(report)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[run_kernel_selftest] warning: failed to write RunReport: {exc}",
-              file=sys.stderr)
+    _write_suite_report(
+        archive,
+        suite=SUITE,
+        argv=argv,
+        profile=profile,
+        session=None,
+        started_monotonic=started_monotonic,
+        status=status,
+        runner_exit_code=runner_exit_code,
+        errors=errors,
+        cpu=cpu,
+        memory_mib=_memory_mib(memory),
+        firmware=firmware or None,
+        image=image or None,
+        stopped_by_runner=stopped_by_runner,
+        child_exit_code=child_exit_code,
+        declared_ids=declared_ids,
+        observed_ids=observed_ids,
+        count_unit=("case" if declared_ids is not None else "suite"),
+        outcomes=[{"errors": list(errors),
+                   "cases": dict(case_outcomes or {})}],
+        stdout_log=str(archive.run_dir / "serial.log"),
+        stderr_log=str(archive.run_dir / "qemu.log"),
+        warn_only=True,
+    )
 
 
 def run_kernel_selftest(

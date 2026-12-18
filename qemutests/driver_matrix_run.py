@@ -42,6 +42,7 @@ if str(WORKTREE_ROOT) not in sys.path:
 sys.path.insert(0, str(HERE))
 
 import driver_model_matrix as DMM  # noqa: E402
+from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 
 DEFAULT_TIMEOUT = 45  # seconds per case; boot ~18s + probe window
 
@@ -89,67 +90,39 @@ def _build_for_fault(fault):
     return p.returncode == 0
 
 
+def _nic_args(spec):
+    netdev, dev = spec[1], spec[0]
+    if "netdev=" not in dev:
+        for tok in netdev.split(","):
+            if tok.startswith("id="):
+                dev = f"{dev},netdev={tok[3:]}"
+                break
+    return ["-netdev", netdev, "-device", dev]
+
+
 def _qemu_argv_for(case, smp, image_path, firmware_path, udp_echo_port=10001,
                    *, fw_cfg_test=None, testchan_log=None, pvpanic=False):
     c = DMM.case_dict(case)
-    argv = [
-        "qemu-system-x86_64",
-        "-M", c.get("machine", "q35"),
-        "-drive", f"if=pflash,format=raw,readonly=on,file={firmware_path}",
-        "-m", "512",
-        "-smp", str(smp),
-        "-display", "none",
-        "-serial", "stdio",
-        "-no-reboot",
-        "-no-shutdown",
-        "-snapshot",  # mandatory per brief
-        # entropy
-        "-object", "rng-random,filename=/dev/urandom,id=rng0",
-        "-device", "virtio-rng-pci,rng=rng0",
-    ]
-    if c.get("machine") == "pc":
-        argv += ["-drive", f"file={image_path},format=raw,if=none,id=disk"]
-        argv += ["-device", "virtio-blk-pci,drive=disk"]
-    else:
-        argv += ["-drive", f"file={image_path},format=raw,if=none,id=disk"]
-        argv += ["-device", "ahci,id=ahci"]
-        argv += ["-device", "ide-hd,drive=disk,bus=ahci.0"]
-
+    extra = []
     if c["nic0"]:
-        # NIC 0: slirp NATs guest→10.0.2.2:<port> to host:<port>
-        # by default.  No hostfwd needed (matches the existing
-        # run_test.py network suite which works for port 10001).
-        argv += ["-netdev", c["nic0"][1]]
-        nic0_dev = c["nic0"][0]
-        if "netdev=" not in nic0_dev:
-            for tok in c["nic0"][1].split(","):
-                if tok.startswith("id="):
-                    nic0_dev = f"{nic0_dev},netdev={tok[3:]}"
-                    break
-        argv += ["-device", nic0_dev]
+        extra += _nic_args(c["nic0"])
     else:
-        argv += ["-nic", "none"]
+        extra += ["-nic", "none"]
     if c["nic1"]:
-        argv += ["-netdev", c["nic1"][1]]
-        nic1_dev = c["nic1"][0]
-        if "netdev=" not in nic1_dev:
-            for tok in c["nic1"][1].split(","):
-                if tok.startswith("id="):
-                    nic1_dev = f"{nic1_dev},netdev={tok[3:]}"
-                    break
-        argv += ["-device", nic1_dev]
+        extra += _nic_args(c["nic1"])
     for ed in c.get("extra_device", ()):
-        argv += ["-device", ed]
-    if fw_cfg_test:
-        argv += ["-fw_cfg", f"name=opt/os01/test,string={fw_cfg_test}"]
-    if testchan_log:
-        argv += [
-            "-chardev", f"file,id=os01test,path={testchan_log}",
-            "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
-        ]
-    if pvpanic:
-        argv += ["-device", "pvpanic"]
-    return argv
+        extra += ["-device", ed]
+    return build_qemu_x86(
+        firmware=firmware_path,
+        image=image_path,
+        smp=smp,
+        machine=c.get("machine", "q35"),
+        snapshot=True,
+        fw_cfg_test=fw_cfg_test,
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
+        extra=extra,
+    )
 
 
 class UdpEchoHost:

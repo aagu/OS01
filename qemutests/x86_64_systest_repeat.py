@@ -63,9 +63,11 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 from qemutests.boot_suite import (  # noqa: E402
     file_sha256 as _sha256_path,
     git_revision as _git_revision,
+    write_suite_report as _write_suite_report,
 )
 
 try:  # noqa: E402 — path bootstrap must precede this import
@@ -215,28 +217,14 @@ def wait_stage(session, stage: int) -> str:
 
 def qemu_argv(qemu: str, firmware: str, image: str,
               smp: int, memory: str) -> List[str]:
-    """Assemble the explicit QEMU argv for the normal-image boot.
-
-    Mirrors the historical recipe (q35 + OVMF pflash + ahci root disk +
-    virtio-rng for the AAGU STRONG-only AT_RANDOM source + ``-serial stdio``
-    + ``-no-reboot``).  The disk is the caller's *private copy*.
-    """
-    return [
-        qemu,
-        "-M", "q35",
-        "-m", str(memory),
-        "-smp", str(smp),
-        # virtio-rng-pci: gives OVMF a UEFI GetRNG source; without it AAGU-5
-        # STRONG-only AT_RANDOM fails closed and exec/init never comes up.
-        "-device", "virtio-rng-pci",
-        "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
-        "-drive", f"file={image},format=raw,if=none,id=disk",
-        "-device", "ahci,id=ahci",
-        "-device", "ide-hd,drive=disk,bus=ahci.0",
-        "-display", "none",
-        "-serial", "stdio",
-        "-no-reboot",
-    ]
+    """Assemble the explicit QEMU argv for the normal-image boot."""
+    return build_qemu_x86(
+        qemu=qemu,
+        firmware=firmware,
+        image=image,
+        smp=smp,
+        memory=memory,
+    )
 
 
 def _memory_mib(memory: str) -> int:
@@ -275,51 +263,30 @@ def _write_report(
     """Persist the suite-unit RunReport; best-effort (never raises)."""
     if archive is None or RunReport is None:
         return
-    try:
-        rev, dirty = _git_revision()
-        outcomes = [{
-            "errors": list(errors),
-            "stages": list(stages or []),
-            "private_image": (str(private_disk) if private_disk else None),
-        }]
-        report = RunReport(
-            schema_version=1,
-            run_id=archive.run_dir.name,
-            git_revision=rev,
-            git_dirty=dirty,
-            profile=profile,
-            suite=SUITE,
-            request=None,
-            # Legacy/repeat suite: no guest v1 cases exist, so the report
-            # counts by suite and fabricates no case ids.
-            declared_ids=None,
-            observed_ids=None,
-            argv=list(argv),
-            cpu_count=int(smp),
-            memory_mib=_memory_mib(memory),
-            tool_versions={},
-            firmware_path=firmware or None,
-            firmware_sha256_before=None,
-            firmware_sha256_after=_sha256_path(firmware),
-            image_path=disk or None,
-            image_sha256_before=image_sha256_before,
-            image_sha256_after=_sha256_path(private_disk),
-            utc_started_at=datetime.now(timezone.utc).isoformat(),
-            duration_s=max(0.0, time.monotonic() - started_monotonic),
-            runner_exit_code=runner_exit_code,
-            child_exit_code=(session.returncode if session is not None else None),
-            stopped_by_runner=bool(
-                session is not None and session.stopped_by_runner),
-            status=status,
-            count_unit="suite",
-            outcomes=outcomes,
-            stdout_log=str(archive.run_dir / "stdout.log"),
-            stderr_log=str(archive.run_dir / "stderr.log"),
-        )
-        archive.write(report)
-    except Exception as exc:  # noqa: BLE001 — evidence must not mask the run
-        print(f"[{SUITE}] warning: failed to write RunReport: {exc}",
-              file=sys.stderr)
+    outcomes = [{
+        "errors": list(errors),
+        "stages": list(stages or []),
+        "private_image": (str(private_disk) if private_disk else None),
+    }]
+    _write_suite_report(
+        archive,
+        suite=SUITE,
+        argv=argv,
+        profile=profile,
+        session=session,
+        started_monotonic=started_monotonic,
+        status=status,
+        runner_exit_code=runner_exit_code,
+        errors=errors,
+        cpu=smp,
+        memory_mib=_memory_mib(memory),
+        firmware=firmware or None,
+        image=disk or None,
+        image_sha256_before=image_sha256_before,
+        image_sha256_after=_sha256_path(private_disk),
+        outcomes=outcomes,
+        warn_only=True,
+    )
 
 
 # ────────────────────────────────────────────────────────────────────
