@@ -411,6 +411,28 @@
       "source": "qemutests/suites.py"
     },
     {
+      "id": "aarch64-user-runtime",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "kind": "suite",
+      "profile": "aarch64-clang",
+      "entrypoint": "test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=dynamic-smp-product AARCH64_GIC_VERSION=3",
+      "capability": "uefi",
+      "variant": "user-runtime",
+      "cpus": "16,65",
+      "memory_mib": 512,
+      "timeout_s": 300,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "-",
+      "run_target": "-",
+      "source": "qemutests/suites.py"
+    },
+    {
       "id": "arch-irq-link-contract",
       "layer": "harness",
       "subsystem": "intr",
