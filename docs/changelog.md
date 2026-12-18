@@ -5,6 +5,12 @@
 
 ## 2026-12-18
 
+- refactor(ospkg,ext2,test): **第六轮治理 `DUP-21` 闭环——`ospkg` 宿主工具与目标端共用压缩魔数与流式解压核心，并修复 `ospkg-e2e` 离线 fsck 前置**：
+  - **共享解码器**：新增 `user/ospkg/ospkg_codec.h` / `ospkg_codec.c`，集中 zstd/lz4/gzip 魔数检测（`ospkg_codec_detect()`）与基于 pull 读回调的 16 KiB 流式解压状态机（`ospkg_codec_stream_{init,read,finish,close}`），统一帧结束、截断、尾随字节与 `max_out` 上限错误分类；`tools/ospkg_compress.c` 删除私有 `decompress_zstd`/`decompress_lz4`，`user/ospkg/ospkg_pkg.c` 删除内嵌 zstd/lz4 解压循环（保留 gzip `gunzip` legacy 路径）并改由共享解码器处理预读魔数与 fd 流。
+  - **构建与测试**：`mk/components/ospkg.mk` 将 `ospkg_codec.c` 纳入目标端与宿主工具源码清单，`hosttests/mk/ospkg.mk` 链接 `ospkg_codec.o`；`hosttests/cases/test_ospkg_core.c` 新增 `test_codec_stream()` 直接验证魔数检测、zstd/lz4 小分块解码、截断/尾随/输出上限错误。
+  - **E2E 前置修复**：`kernel/fs/ext2.c` / `kernel/include/fs/ext2.h` 写回超级块时保留 204 字节前缀之外的 820 字节（含 `s_reserved_gdt_blocks`、哈希种子等），`free_inode()` 写入合法非零 `i_dtime` 并清零已删除 inode 的块/大小/链接，消除 `ospkg-e2e` 离线 `e2fsck -fn` 的 deleted-inode 与块位图告警；`qemutests/ospkg_e2e.py` 修正不存在的 `run_e2fsck` 导入为 `check_ext2_fsck()`，增加等待 HTTP 源可达的 guest 侧探测（新增 `sleep` applet）并避免 `RepoServer.stop()` 在服务未启动时死锁。
+  - **验证**：宿主测试 `test_ospkg_core`、`test_ospkg_txn`、`test_ext2_bmap`、`test_vfs_append`、`test_memfd_seals` 全绿；双架构 `make PROFILE=... ospkg-compress` 与 `OS01_SYSTEST=1 image` 构建通过；`python3 qemutests/ospkg_e2e.py --arch x86_64` 与 `--arch aarch64` 均 `ALL CHECKS PASSED`（含 Boot 1 离线 `e2fsck -fn` 与重启后 `ospkg recover` 清理 `reboot_pending`）。
+
 - feat(fs,libc,wm): **主线 B `WB-1` 与 P5 事件队列闭环——BSD `kqueue`/`kevent` 持久事件队列与事件驱动 `user/wm`**（设计文档 `docs/superpowers/specs/2026-12-18-wb1-kqueue-event-driven-wm-design.md`）：
   - **UAPI 与 `libc`**：新增 `kernel/include/uapi/event.h`（`struct kevent`、`EV_*` / `EVFILT_*` / `NOTE_*` / `EV_SET`）与 `libc/include/sys/event.h`，新增双架构系统调用 `SYS_kqueue=98`、`SYS_kevent=99` 及 `libc/unistd/kqueue.c` 包装（导出至 `libc.a` 与 `libc.so`）。
   - **内核 `kqueue` 核心与生命周期钩子**：新增 `kernel/include/fs/kqueue.h` 与 `kernel/fs/kqueue.c`，支持 `EVFILT_READ` / `EVFILT_WRITE` / `EVFILT_SIGNAL` / `EVFILT_TIMER` / `EVFILT_USER` 五类过滤器；通过 `FD_KQUEUE` 接入 `fd_close()` / `fd_dup2()` / `files_dup()`（`O_CLOEXEC` 语义、`fork` 不继承、FD 关闭/覆盖自动清理防旧订阅污染）；引入 `task_struct.kq_sig_interest` 解决阻塞信号唤醒与 `EINTR` 隔离，并为 `keyboard_poll()` 补齐 `kbd_lock` 锁保护。

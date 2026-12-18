@@ -13,11 +13,10 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P2** | 架构治理 / 扩展性 | 1 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前五轮 44 项及第六轮 4 项 `ABS-D11` / `DUP-19` / `ABS-S17` / `DUP-20` 已闭环；第六轮余 1 项：`DUP-21`） |
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 4 | `VER-2` ~ `VER-5`（`VER-1` 已闭环；余崩溃一致性 / 锁序与确定性并发 / UDM+DUP-21 收尾 / 实机 Bring-up 手册） |
+| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 4 | `VER-2` ~ `VER-5`（`VER-1`、`DUP-21` 已闭环；余崩溃一致性 / 锁序与确定性并发 / UDM Phase 2 收尾 / 实机 Bring-up 手册） |
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 3 | `WB-2` ~ `WB-4`（`WB-1` 已闭环；余原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
@@ -39,7 +38,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 |------|--------|-----------|------------|--------------|
 | **`VER-2`** | **高** | **文件系统掉电崩溃一致性测试框架（Crash Consistency）**：在 hosttest 块设备模拟层新增写入点故障注入与重放校验器，覆盖 `ext2`（含 `ext2_free_batch_t`、`bcache_write_sectors()`、`unlink`/`rename`/`truncate`），定位并修复任意扇区断电后的元数据不一致（必要时引入轻量写序 barrier） | 已有 `hosttests/cases/test_bcache.c` 与 `ext2` 批量化改动 | 宿主测试可在数秒内穷举/采样关键元数据写点断电，断言重挂后目录树、位图与孤儿 inode 一致，纳入 `test-host` 门禁 |
 | **`VER-3`** | **中** | **轻量级锁序检查器（mini-lockdep）与确定性并发测试**：在调试构建 / hosttest 为 `spinlock`/`mutex` 增加锁类依赖有向图检测与可控调度点注入，覆盖 `bcache`/VFS/`futex`/调度器热路径，将 SMP 死锁与丢唤醒转为可 100% 复现的单元测试 | 已有 340+ hosttests 与 `ARCH6` 锁序契约 | 构造负向用例可确定性捕获 AB-BA 锁序反转；正向回归覆盖 `bcache` / `unix_socket` / `futex` 热路径全绿且非调试构建零开销 |
-| **`VER-4`** | **中** | **Serial/TTY 驱动模型 Phase 2 接线与 `DUP-21` 收尾**：将已完成的一期 `uart_ops`/`uart_port`/`serial_core.c` 与中立 `uart_{ns16550,pl011,geni}.c` 接入双架构生产启动路径，并完成第六轮最后 1 项治理 `DUP-21`（`ospkg` 宿主与目标端共享压缩魔数与流式解压核心） | UDM Phase 1 ✅ · 第六轮余 `DUP-21` | 双架构串口路径统一经 `serial_core` 分发且 QEMU/实机控制台无回归；`tools/ospkg_compress.c` 与 `user/ospkg/ospkg_pkg.c` 共用解压状态机，`ospkg-e2e` 全绿 |
+| **`VER-4`** | **中** | **Serial/TTY 驱动模型 Phase 2 接线**：将已完成的一期 `uart_ops`/`uart_port`/`serial_core.c` 与中立 `uart_{ns16550,pl011,geni}.c` 接入双架构生产启动路径（第六轮治理 `DUP-21` 已闭环） | UDM Phase 1 ✅ · `DUP-21` ✅ | 双架构串口路径统一经 `serial_core` 分发且 QEMU/实机控制台无回归 |
 | **`VER-5`** | **中** | **现代双架构实机 Bring-up 架构手册与驱动接入模板**：沉淀 RPi 5（BCM2712/RP1/MIP/VideoCore mailbox）、Dragon Q8B（SC8280XP/ACPI/GICv3 ITS/SPMI/SDHCI-MSM）与 `x86_64` 的共性硬件抽象文档与极简驱动接入范例 | 已有三平台实机取证与 `docs/driver/` | 输出可独立阅读的双架构实机 Bring-up 指南与标准驱动接入清单，并纳入 `docs/README.md` 索引 |
 
 ### 主线 B：垂直整合极简图形工作台（方向四）
@@ -55,7 +54,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 ### 推荐三阶段推进节奏
 
 1. **阶段一（已闭环）**：`VER-1`（AArch64 跨核 IPI quiesce ✅）与 `WB-1`（BSD `kqueue`/`kevent` + 事件驱动 `user/wm` 消除 20ms 轮询 ✅）均已完成。
-2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架）→ `VER-3`（mini-lockdep 与确定性并发测试）→ `VER-4`（UDM Phase 2 + `DUP-21`）。
+2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架）→ `VER-3`（mini-lockdep 与确定性并发测试）→ `VER-4`（UDM Phase 2）。
 3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
 ---
@@ -95,18 +94,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 | **GICv2 Group 0 / NS Group 1 交接取证** | 条件阻断 | ✅ 软件侧已就绪（PMR 写后读回审计已在代码中）；**仍待** TF-A Group 1 实测 + 实机 IRQ 覆盖（CNTP 每核 / 定向 SGI / **物理 SError 注入**）——**仅余 RPi5 侧**（PL011 RX→TTY 已由 RPi5 取得真机证据，2026-11-28，MSI-X 路径，**不属** TF-A Group 1 交接）；**Q8B 实为 GICv3（`intids=992`）不适用本项**，其 CNTP 每核 / 跨核 shootdown / `dynamic_smp_probe` 已于 2026-12-12 取得真机证据 | [`arch.md`](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · [RP1 IRQ](testing/aarch64-rp1-irq.md) |
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
-
-## P2 子系统与跨架构治理（代码去重与抽象校准）
-
-前五轮治理扫描识别的 **44 项**原子任务（`DUP-1..18`、`ABS-S1..16`、`ABS-D1..10` 及第四轮信号投递收尾）已全部闭环（详见 [`changelog.md`](changelog.md) 与文末「近期闭环索引」）。
-
-### 第六轮扫描：多线程、libc 并发原语与 ospkg 压缩栈（`ea6f4c2`，2026-12-17，余 1 项）
-
-本轮基于 `d6376ff..a00492d` 新增的单进程多线程内核/libc 栈、`fcntl` 记录锁与 `ospkg` zstd/lz4 压缩链路扫描，共拆分 5 项原子任务；其中 `ABS-D11` / `DUP-19` / `ABS-S17`（libc 线程与并发层收敛）与 `DUP-20`（内核用户线程 prepare/discard 上提中立层 + x86 选核去重，`d585965`）均已闭环，剩余 **1 项**低优先级任务待推进：
-
-| 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
-|------|--------|-----------|----------|--------------|
-| **`DUP-21`** | **低** | `tools/ospkg_compress.c`（108–169、255–321 行）与 `user/ospkg/ospkg_pkg.c`（297–336、480–509 行）各自维护 zstd/lz4 魔数常量与流式解压循环（帧结束、尾随字节与截断错误判定） | 抽离共享的压缩魔数头文件与可复用流式解压核心（供宿主工具 `tools/ospkg_compress.c` 与目标端 `user/ospkg/ospkg_pkg.c` 共编） | 宿主压缩工具与目标端 `ospkg` 共用同一份魔数与流式解压状态机；宿主 `ospkg` 单测与双架构 `ospkg-e2e` 全绿 |
 
 ## P3 GUI
 
@@ -181,6 +168,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **子系统与跨架构治理 DUP-21：`ospkg` 宿主工具与目标端共用压缩魔数与流式解压核心**（新增 `user/ospkg/ospkg_codec.{h,c}`，统一 zstd/lz4 魔数检测与流式解压状态机、尾随/截断/输出上限错误分类；同步修复 ext2 超级块尾部保留与删除 inode `dtime` 以通过 `ospkg-e2e` 离线 `e2fsck -fn`；双架构 `ospkg-e2e` 全绿） | 12-18 | [changelog](changelog.md#2026-12-18) |
 | **测试框架 v2 可观测性与基础设施升级（TEST-1）**：落地双架构独立事件通道 `@OS01EV v=2`（`isa-debugcon` / `virtio-console` + `/dev/testchan` + CRC-16/CCITT-FALSE）、`pvpanic`（PCI MMIO + x86 ISA `0x505`）+ QMP `GUEST_PANICKED` + `forensics.json`、`KTEST_FAILPOINT()` + `fw_cfg` 单构建多故障注入、`user/testd`（`OS01_TESTD=1` 隔离）+ `disk_inspect`（`e2fsck -fn` / `debugfs`）、`MachineSession` 统一会话与 `no-freeform-console-scrape` 静态审计门禁 | 12-18 | [testing-policy](testing/testing-policy.md#9-测试框架-v2-可观测性与编写规范test-1) |
 | **主线 B `WB-1` + P5 事件队列：BSD `kqueue`/`kevent` 持久事件队列与事件驱动 `user/wm` 合成器**（新增 `SYS_kqueue=98` / `SYS_kevent=99`、`EVFILT_{READ,WRITE,SIGNAL,TIMER,USER}`、`FD_KQUEUE` 生命周期钩子与 `kq_sig_interest` 信号路由；`user/wm` 主循环由 20ms `poll()` 切换为 `kevent(..., NULL)` 零空闲唤醒并新增 `loop_wakes` E2E 门禁；配套 `test_kqueue` 宿主单测与 `systest` `kqueue` 用例） | 12-18 | [changelog](changelog.md#2026-12-18) |
 | **主线 A `VER-1`：AArch64 跨核 IPI 远程 `mm` / TLB Quiesce**（实现 `aarch64_user_mm_quiesce()` 跨核 IPI 同步并解除 `PF_THREAD` 同核绑定限制） | 12-17 | [changelog](changelog.md#2026-12-18) |
