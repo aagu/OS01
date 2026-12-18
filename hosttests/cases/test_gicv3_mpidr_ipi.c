@@ -403,6 +403,13 @@ static void suite_gicd_irouter(void)
     router = gicv3_gicd_irouter_encode(mock_mpidr_for(0u));
     off = (M_GICD_IROUTER + 32u * 8u) / 4u;
     assert_eq((uint32_t)router, gicd_mock[off]);
+
+    /* Legacy 8-bit targets mask (0x04 -> CPU 2, not CPU 4). */
+    assert_eq(0, gic_irq_config(&dev, 34u, true, 0x00u, 0x04u));
+    router = gicv3_gicd_irouter_encode(mock_mpidr_for(2u));
+    off = (M_GICD_IROUTER + 34u * 8u) / 4u;
+    assert_eq((uint32_t)router, gicd_mock[off]);
+    assert_eq((uint32_t)(router >> 32), gicd_mock[off + 1u]);
 }
 
 /* ── Explicit-cpu_id per-CPU registration ─────────────────────── */
