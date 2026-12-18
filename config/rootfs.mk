@@ -104,3 +104,10 @@ endif
 ifneq ($(strip $(DROPBEAR_AUTH_KEYS)),)
 ROOTFS_FILES += /root/.ssh/authorized_keys=$(DROPBEAR_AUTH_KEYS):0600
 endif
+
+# Default GUI wallpaper for /bin/wm (override with WM_WALLPAPER_FILE=<path>,
+# or pass WM_WALLPAPER_FILE= to omit from rootfs).
+WM_WALLPAPER_FILE ?= $(OS01_ROOT)/assets/wallpapers/default.jpg
+ifneq ($(strip $(WM_WALLPAPER_FILE)),)
+ROOTFS_FILES += /usr/share/wallpapers/default.jpg=$(WM_WALLPAPER_FILE):0644
+endif
