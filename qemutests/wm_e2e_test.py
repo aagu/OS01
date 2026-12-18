@@ -37,6 +37,7 @@ from qemutests.gui_test import (  # noqa: E402
     _qemu_argv,
     _sha256,
     is_fault_pure_color,
+    parse_ppm,
     surface_diff,
 )
 
@@ -186,7 +187,10 @@ class WmCaseRunner:
     def _screendump(self, label: str, reasons: Optional[List[str]] = None) -> Optional[Surface]:
         shot_path = self.run_dir / f"{label}.ppm"
         try:
-            return self.qmp.screendump(shot_path)
+            res = self.qmp.screendump(shot_path)
+            if isinstance(res, Surface):
+                return res
+            return parse_ppm(shot_path.read_bytes())
         except Exception as exc:
             if reasons is not None:
                 reasons.append(f"QMP screendump failed at {label}: {exc}")

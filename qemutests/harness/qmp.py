@@ -100,6 +100,13 @@ class QmpClient:
     def screendump(self, path: str | Path) -> None:
         self.execute("screendump", {"filename": str(path)})
 
+    def input_events(self, events: list[dict[str, Any]]) -> None:
+        self.execute("input-send-event", {"events": events})
+        if self._transcript_path is not None:
+            with self._transcript_path.open("a", encoding="utf-8") as fp:
+                for ev in events:
+                    fp.write(json.dumps(ev) + "\n")
+
     def poll_events(self, timeout: float = 0.0) -> list[dict[str, Any]]:
         if self._sock is None:
             return []
