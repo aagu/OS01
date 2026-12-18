@@ -31,4 +31,21 @@ SAN_LOW_VA_LIST := \
     arch/x86_64/memory/uaccess.c \
     arch/x86_64/memory/pmm_arch.c
 
-SAN_EARLY_STACK_LIST :=
+SAN_EARLY_STACK_LIST := \
+    core/main.c \
+    core/printk.c \
+    core/panic.c \
+    core/boot_failure.c \
+    log/log.c \
+    driver/logo.c \
+    driver/serial_core.c \
+    memory/pmm.c \
+    memory/pmm_boot.c \
+    memory/slab.c \
+    arch/x86_64/driver/serial.c \
+    arch/x86_64/intr/trap.c \
+    arch/x86_64/platform/boot.c \
+    arch/x86_64/memory/boot.c \
+    arch/x86_64/memory/boot_direct_map.c \
+    arch/x86_64/memory/vmm.c \
+    arch/x86_64/runtime/printk_fb.c

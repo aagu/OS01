@@ -83,6 +83,14 @@ int kasan_shadow_prepare(uintptr_t va, unsigned long size);
 // after the target mapping has been torn down and TLB-synchronized.
 void kasan_shadow_release(uintptr_t va, unsigned long size);
 
+// kasan_stack_release: clear stack/alloca redzones over [base, base + size)
+// after leaving the stack and before freeing or reusing it.
+void kasan_stack_release(uintptr_t base, unsigned long size);
+
+// Uninstrumented shadow inspection helpers for the alloca stack probe.
+int kasan_verify_alloca_shadow(uintptr_t addr, unsigned long size);
+int kasan_verify_shadow_zero(uintptr_t addr, unsigned long size);
+
 #ifdef OS01_HOST_TEST
 void kasan_shadow_mark_installed_for_test(void);
 #endif
@@ -117,6 +125,10 @@ static inline int kasan_shadow_prepare(uintptr_t va, unsigned long size)
 static inline void kasan_shadow_release(uintptr_t va, unsigned long size)
 {
     (void)va; (void)size;
+}
+static inline void kasan_stack_release(uintptr_t base, unsigned long size)
+{
+    (void)base; (void)size;
 }
 
 #endif /* OS01_KASAN */

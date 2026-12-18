@@ -158,8 +158,12 @@ class SanitizerBuildContract(unittest.TestCase):
         self.assertNotIn("-fno-sanitize=kernel-address", ubsan_runtime)
 
         kasan_main = compile_command(kasan, "core/main.c")
-        self.assertIn("-fsanitize=kernel-address -mllvm -asan-globals=0 "
-                      "-mllvm -asan-stack=0 -DOS01_KASAN=1", kasan_main)
+        self.assertIn("-fsanitize=kernel-address -mllvm -asan-globals=0 ",
+                      kasan_main)
+        self.assertIn("-mllvm -asan-stack=0", kasan_main)
+        self.assertIn("-DOS01_KASAN=1", kasan_main)
+        kasan_late = compile_command(kasan, "sched/kthread.c")
+        self.assertIn("-mllvm -asan-stack=1", kasan_late)
         # clang rejects -fsanitize=kernel-address on the freestanding
         # triple, so the KASan build must be retargeted.
         self.assertIn("--target=x86_64-unknown-linux-gnu", kasan_main)
@@ -438,48 +442,59 @@ class SanitizerLiveProbe(unittest.TestCase):
                          "test-kernel-sanitizers) to build + boot")
     def test_probe_reports_and_panics(self):
         cases = (
-            ("ubsan", "KERNEL_UBSAN=1",
+            ("ubsan", "ubsan", "KERNEL_UBSAN=1",
              ["[san-probe] armed:ubsan",
               "ubsan: signed integer add overflow at "
               "selftest/test_kernel_sanitizers.c",
               "[kernel panic] ubsan: undefined behavior detected"]),
-            ("kasan", "KERNEL_KASAN=1",
+            ("kasan", "kasan", "KERNEL_KASAN=1",
              ["[san-probe] armed:kasan",
               "WRITE of 1 byte(s) at ",
               "heap redzone (past requested size)",
               "[kernel panic] kasan: invalid memory access detected"]),
+            ("kasan-stack", "kasan", "KERNEL_KASAN=1",
+             ["alloca-ok",
+              "[san-probe] armed:kasan-stack",
+              "WRITE of 1 byte(s) at ",
+              "stack/alloca redzone",
+              "[kernel panic] kasan: invalid memory access detected"]),
         )
-        for name, knob, needles in cases:
-            with self.subTest(probe=name):
+        for test_name, variant, knob, needles in cases:
+            with self.subTest(probe=test_name):
                 # Always (re)build the probe image: the image directory is
                 # shared with the no-probe variant, so an already existing
                 # disk.img may carry the plain (probe-free) kernel and the
                 # armed marker would never appear.  KERNEL_SANITIZER_TEST
                 # folds into ALL_CFLAGS, so the flags stamp invalidates and
                 # the fixture is rebuilt.
-                self._build_probe(name, knob)
-                log = self._run_probe(name, knob)
+                self._build_probe(test_name, variant, knob)
+                log = self._run_probe(test_name, variant, knob)
                 for needle in needles:
                     self.assertIn(needle, log, needle)
+                if test_name == "kasan-stack":
+                    self.assertLess(log.index("alloca-ok"),
+                                    log.index("[san-probe] armed:kasan-stack"))
+                    self.assertLess(log.index("[san-probe] armed:kasan-stack"),
+                                    log.index("stack/alloca redzone"))
 
-    def _build_probe(self, name: str, knob: str) -> None:
+    def _build_probe(self, test_name: str, variant: str, knob: str) -> None:
         subprocess.run(
-            ["make", f"KERNEL_SANITIZER_TEST={name}",
+            ["make", f"KERNEL_SANITIZER_TEST={test_name}",
              f"{knob}",
-             str(BUILD_DIR / "image" / f"san-{name}" / "disk.img")],
+             str(BUILD_DIR / "image" / f"san-{variant}" / "disk.img")],
             cwd=ROOT, check=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
-    def _run_probe(self, name: str, knob: str) -> str:
+    def _run_probe(self, test_name: str, variant: str, knob: str) -> str:
         # make run serves -serial stdio: the probe kpanic HALTS the kernel,
         # so QEMU never exits on its own.  Hold the pipe open for the boot
         # window (delayed-pipe shape the interactive smokes use), then
         # kill the process group and keep whatever reached the serial log.
-        image = BUILD_DIR / "image" / f"san-{name}" / "disk.img"
+        image = BUILD_DIR / "image" / f"san-{variant}" / "disk.img"
         proc = subprocess.Popen(
             ["sh", "-c",
              "(sleep 55) | make run " + knob + " "
-             f"KERNEL_SANITIZER_TEST={name} QEMU_IMAGE={image} DISPLAY=none"],
+             f"KERNEL_SANITIZER_TEST={test_name} QEMU_IMAGE={image} DISPLAY=none"],
             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, start_new_session=True)
         try:

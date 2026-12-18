@@ -19,6 +19,7 @@
 #include <sched/thread.h>
 #include <sched/resource.h>
 #include <sched/internal.h>
+#include <kasan/kasan.h>
 #include <sched/boot.h>
 #include <arch/sched.h>
 #include <percpu/percpu.h>
@@ -745,6 +746,7 @@ void task_switch_complete(task_t *actual_prev)
         }
         lockdep_task_free(actual_prev);
         if (stk) {
+            kasan_stack_release((uintptr_t)stk, STACK_SIZE);
             kfree(stk);
             __atomic_add_fetch(&g_self_reap_stacks, 1, __ATOMIC_ACQ_REL);
             sched_hook_observe_free_complete(stk_tok);
@@ -773,6 +775,8 @@ void sched_free_reaped_task(task_t *child)
         thread_group_put(tg);
     }
     lockdep_task_free(child);
-    if (child->stack_alloc_base)
+    if (child->stack_alloc_base) {
+        kasan_stack_release((uintptr_t)child->stack_alloc_base, STACK_SIZE);
         kthread_observe_free(child->stack_alloc_base, 1);
+    }
 }

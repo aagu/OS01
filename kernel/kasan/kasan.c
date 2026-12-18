@@ -217,26 +217,67 @@ void __asan_handle_no_return(void)
 {
 }
 
-// Dynamic allocas (VLAs): poison the redzones around [addr, addr+size).
-// Only fully-aligned granules are poisoned; the partial granule at the VLA
-// end keeps whatever validity it had (fresh shadow = valid) so no valid VLA
-// byte can ever trip a report — at the cost of missing checks on its first
-// few redzone bytes.
+// Dynamic allocas (VLAs): poison the left/right redzones and unpoison the
+// active payload including its partial tail granule.
 void __asan_alloca_poison(unsigned long addr, unsigned long size)
 {
     // Left redzone: 32 bytes before the (32-aligned) VLA.
     if (addr >= 32)
         kasan_poison_aligned(addr - 32, 32, KASAN_SHADOW_ALLOCA_LEFT);
-    // Right redzone: from the first granule past the end, 32 bytes.
+    // Active payload: 0 for full granules, (size & 7) for partial tail granule.
+    kasan_unpoison_payload(addr, size);
+    // Right redzone: from the first granule past the end, padded to 32-byte
+    // alignment plus 32 bytes of right redzone.
     unsigned long end = addr + size;
     unsigned long right = (end + 7UL) & ~7UL;
-    kasan_poison_aligned(right, 32, KASAN_SHADOW_STACK_RIGHT);
+    unsigned long right_end = ((end + 31UL) & ~31UL) + 32UL;
+    kasan_poison_aligned(right, right_end - right, KASAN_SHADOW_ALLOCA_RIGHT);
 }
 
 void __asan_allocas_unpoison(unsigned long top, unsigned long bottom)
 {
     if (bottom > top)
-        kasan_unpoison_payload(top, bottom - top);
+        kasan_poison_aligned(top, (bottom - top + 7UL) & ~7UL,
+                             KASAN_SHADOW_VALID);
+}
+
+void kasan_stack_release(uintptr_t base, unsigned long size)
+{
+    if (!kasan_poison_ready || base == 0 || size == 0)
+        return;
+    kasan_shadow_release(base, size);
+}
+
+int kasan_verify_alloca_shadow(uintptr_t addr, unsigned long size)
+{
+    if (addr < 32 || size == 0)
+        return -1;
+    for (unsigned long off = 0; off < 32; off += 8) {
+        if (*kasan_shadow_byte(addr - 32 + off) != KASAN_SHADOW_ALLOCA_LEFT)
+            return -1;
+    }
+    unsigned long tail_addr = addr + ((size - 1UL) & ~7UL);
+    unsigned char expected_tail = (unsigned char)(size & 7UL);
+    if (*kasan_shadow_byte(tail_addr) != expected_tail)
+        return -1;
+    unsigned long right = (addr + size + 7UL) & ~7UL;
+    if (*kasan_shadow_byte(right) != KASAN_SHADOW_ALLOCA_RIGHT)
+        return -1;
+    return 0;
+}
+
+int kasan_verify_shadow_zero(uintptr_t addr, unsigned long size)
+{
+    if (addr == 0 || size == 0)
+        return -1;
+    unsigned long cur = addr & ~7UL;
+    unsigned long end = (addr + size + 7UL) & ~7UL;
+    while (cur < end) {
+        if (*kasan_shadow_byte(cur) != KASAN_SHADOW_VALID)
+            return -1;
+        cur += 8;
+    }
+    return 0;
 }
 
 // ── fast constant poisoning ──────────────────────────────────
@@ -258,5 +299,6 @@ KASAN_SET_SHADOW_FUNC(f3, 0xf3)
 KASAN_SET_SHADOW_FUNC(f5, 0xf5)
 KASAN_SET_SHADOW_FUNC(f8, 0xf8)
 KASAN_SET_SHADOW_FUNC(ca, 0xca)
+KASAN_SET_SHADOW_FUNC(cb, 0xcb)
 
 #endif /* OS01_KASAN */

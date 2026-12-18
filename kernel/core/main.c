@@ -134,7 +134,8 @@ int kernel_main(const struct boot_context *bootctx)
     arch10_capacity_fixture_init();
 #endif
 
-#if defined(KERNEL_SANITIZER_TEST_UBSAN) || defined(KERNEL_SANITIZER_TEST_KASAN)
+#if defined(KERNEL_SANITIZER_TEST_UBSAN) || defined(KERNEL_SANITIZER_TEST_KASAN) || \
+    defined(KERNEL_SANITIZER_TEST_KASAN_STACK)
     // Sanitizer probe fixture (KERNEL_SANITIZER_TEST=ubsan|kasan): trigger
     // one genuine compiler-instrumented violation, report + panic.  The
     // fixture source is only linked in sanitizer-probe builds; the normal

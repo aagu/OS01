@@ -1735,9 +1735,17 @@ $(TEST_BLD)/x86_vmm_kasan_host.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(KASAN_BOUNDARIES_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
+$(TEST_BLD)/kasan_core_host.o: \
+		$(TESTS_DIR)/kernel/kasan/kasan.c \
+		$(TESTS_DIR)/kernel/include/kasan/kasan.h \
+		$(TESTS_DIR)/kernel/include/arch/kasan.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(KASAN_BOUNDARIES_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 LINK_CFLAGS_kasan-boundaries = $(KASAN_BOUNDARIES_HOST_CFLAGS) $(FRAMEWORK_INC)
 LINK_LDFLAGS_kasan-boundaries = -Wl,--gc-sections -Wl,--wrap=calloc
 LINK_GROUP_kasan-boundaries := \
 	$(TEST_BLD)/kasan_shadow_host.o \
+	$(TEST_BLD)/kasan_core_host.o \
 	$(TEST_BLD)/x86_vmm_kasan_host.o \
 	$(TEST_BLD)/user_resident_production.o

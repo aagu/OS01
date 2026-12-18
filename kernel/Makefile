@@ -125,6 +125,9 @@ KERNEL_SANITIZER_TEST_FLAGS := -DKERNEL_SANITIZER_TEST_UBSAN=1
 else ifeq ($(KERNEL_SANITIZER_TEST),kasan)
 KERNEL_SANITIZER_FIXTURE_C_SOURCES := selftest/test_kernel_sanitizers.c
 KERNEL_SANITIZER_TEST_FLAGS := -DKERNEL_SANITIZER_TEST_KASAN=1
+else ifeq ($(KERNEL_SANITIZER_TEST),kasan-stack)
+KERNEL_SANITIZER_FIXTURE_C_SOURCES := selftest/test_kernel_sanitizers.c
+KERNEL_SANITIZER_TEST_FLAGS := -DKERNEL_SANITIZER_TEST_KASAN_STACK=1
 endif
 # De-instrumentation flag for the sanitizer runtime objects.  NB: kernel
 # -address is its own sanitizer kind — -fno-sanitize=address does NOT turn
@@ -652,7 +655,7 @@ ifeq ($(KERNEL_KASAN),1)
 # relocation plus the global __stack_chk_fail the stack-canary audit
 # (qemutests/stack_canary_audit.py) requires.
 KERNEL_SANITIZER_CFLAGS += -mstack-protector-guard=global
-KERNEL_SANITIZER_CFLAGS += -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=0 -DOS01_KASAN=1
+KERNEL_SANITIZER_CFLAGS += -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=1 -DOS01_KASAN=1
 endif
 ALL_CFLAGS += $(KERNEL_SANITIZER_CFLAGS)
 ALL_CFLAGS += $(KERNEL_SANITIZER_TEST_FLAGS)

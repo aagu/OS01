@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include <kasan/kasan.h>
 #include <arch/kasan.h>
@@ -80,11 +81,6 @@ struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_fla
 }
 
 void tlb_shootdown(void) { g_tlb_shootdown_calls++; }
-void kasan_poison_arm(void) {}
-void kasan_report_access(unsigned long addr, unsigned long size, int is_write)
-{
-    (void)addr; (void)size; (void)is_write;
-}
 void kpanic(const char *fmt, ...) { (void)fmt; g_panic_calls++; }
 int _log_write(int level, const char *fmt, ...) { (void)level; (void)fmt; return 0; }
 int arch_boot_direct_map_ranges(const struct MEMORY_RANGE **out, size_t *count)
@@ -280,6 +276,43 @@ static void test_mapping_lifetime_2m(void)
     test_mapping_lifetime_for_size(KASAN_KERNEL_VA_BASE + 0x800000ULL, 2097152);
 }
 
+static void test_alloca_poison_and_unpoison(void)
+{
+    void *shadow_win = mmap((void *)(uintptr_t)KASAN_SHADOW_BASE, PAGE_2M_SIZE,
+                            PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                            -1, 0);
+    assert(shadow_win != MAP_FAILED);
+
+    extern void __asan_alloca_poison(unsigned long addr, unsigned long size);
+    extern void __asan_allocas_unpoison(unsigned long top, unsigned long bottom);
+
+    const unsigned long lens[3] = { 1, 8, 9 };
+    const unsigned char tails[3] = { 1, 0, 1 };
+    uintptr_t base = KASAN_KERNEL_VA_BASE + 0x10000ULL;
+    uint8_t *sh = (uint8_t *)shadow_win + (0x10000ULL >> 3);
+
+    for (size_t i = 0; i < 3; i++) {
+        memset(shadow_win, 0, PAGE_2M_SIZE);
+        __asan_alloca_poison(base, lens[i]);
+        /* 32B left redzone -> 4 shadow bytes of 0xca */
+        for (int k = -4; k < 0; k++)
+            assert(sh[k] == KASAN_SHADOW_ALLOCA_LEFT);
+        /* Partial tail granule: 1, 0, 1 */
+        size_t tail_idx = (lens[i] - 1) >> 3;
+        assert(sh[tail_idx] == tails[i]);
+        /* Right redzone starts right after rounded-up end: 0xcb */
+        size_t right_idx = ((lens[i] + 7) >> 3);
+        assert(sh[right_idx] == KASAN_SHADOW_ALLOCA_RIGHT);
+
+        __asan_allocas_unpoison(base - 32, base + 64);
+        for (int k = -4; k < 8; k++)
+            assert(sh[k] == 0);
+    }
+
+    munmap(shadow_win, PAGE_2M_SIZE);
+}
+
 static void test_no_panics_seen(void)
 {
     assert(g_panic_calls == 0);
@@ -290,6 +323,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_mapping_lifetime_4k),
     TEST_ENTRY(test_mapping_lifetime_2m),
     TEST_ENTRY(test_aliases_independent),
+    TEST_ENTRY(test_alloca_poison_and_unpoison),
     TEST_ENTRY(test_no_panics_seen),
 TEST_LIST_END
 

@@ -10,6 +10,7 @@
 // kpanic.  The QEMU E2E suite (qemutests/test_kernel_sanitizers.py) asserts
 // the marker AND the runtime's report line on the serial log.
 
+#include <kasan/kasan.h>
 #include <memory/slab.h>
 #include <log/log.h>
 
@@ -65,6 +66,53 @@ static void sanitizer_probe_kasan_gp(void)
 }
 #endif
 
+#if defined(KERNEL_SANITIZER_TEST_KASAN_STACK)
+__attribute__((noinline))
+static int alloca_probe_once(volatile unsigned long len,
+                             uintptr_t *out_addr, unsigned long *out_size)
+{
+    unsigned long n = len;
+    volatile unsigned char *p = (volatile unsigned char *)__builtin_alloca(n);
+    p[n - 1] = 0x5a;
+    if (p[n - 1] != 0x5a)
+        return -1;
+    if (kasan_verify_alloca_shadow((uintptr_t)p, n) != 0)
+        return -1;
+    *out_addr = (uintptr_t)p;
+    *out_size = n;
+    return 0;
+}
+
+__attribute__((noinline))
+static void stack_oob_trigger(volatile unsigned long idx)
+{
+    volatile unsigned char buf[16];
+    buf[0] = 0x11;
+    buf[idx] = 0x41; // OOB into stack right redzone
+}
+
+static void sanitizer_probe_stack(void)
+{
+    static const unsigned long lens[3] = { 1, 8, 9 };
+    for (unsigned long i = 0; i < 3; i++) {
+        uintptr_t addr = 0;
+        unsigned long size = 0;
+        if (alloca_probe_once(lens[i], &addr, &size) != 0) {
+            log_err("[san-probe] alloca check failed (len=%lu)\n", lens[i]);
+            return;
+        }
+        if (kasan_verify_shadow_zero(addr, size) != 0) {
+            log_err("[san-probe] alloca unpoison failed (len=%lu)\n", lens[i]);
+            return;
+        }
+    }
+    log_info("[san-probe] alloca-ok\n");
+    log_info("[san-probe] armed:kasan-stack\n");
+    stack_oob_trigger(20);
+    log_info("[san-probe] kasan-stack did not trip\n");
+}
+#endif
+
 // Dispatched from kernel_main under the KERNEL_SANITIZER_TEST_* macros.
 void sanitizer_probe_run(void)
 {
@@ -77,5 +125,8 @@ void sanitizer_probe_run(void)
 #else
     sanitizer_probe_kasan();
 #endif
+#endif
+#if defined(KERNEL_SANITIZER_TEST_KASAN_STACK)
+    sanitizer_probe_stack();
 #endif
 }
