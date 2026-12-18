@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <arch/boot.h>
+#include <kasan/kasan.h>
 #include <arch/boot_memory.h>
 #include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/boot_layout.h>
@@ -405,10 +406,12 @@ static void aarch64_boot_fb_init(const struct boot_context *handoff)
      * zero-init leaves .lock == 0, which means LOCKED per spinlock_T's
      * contract (1=unlocked); the explicit init keeps the lock usable on
      * every code path. */
-    if (handoff->flags & BOOT_CONTEXT_HAS_FRAMEBUFFER)
-        printk_boot_fb_init(&handoff->graphics);
-    else
+    if (handoff->flags & BOOT_CONTEXT_HAS_FRAMEBUFFER) {
+        struct GRAPHICS_INFO gfx_copy = handoff->graphics;
+        printk_boot_fb_init(&gfx_copy);
+    } else {
         printk_boot_fb_init(NULL);
+    }
 
     if (!(handoff->flags & BOOT_CONTEXT_HAS_FRAMEBUFFER)) {
         log_info("[fb] no framebuffer in handoff; color_printk disabled\n");
@@ -584,6 +587,8 @@ void arch_boot_memory(const struct boot_context *bootctx)
         for (;;) arch_cpu_halt();
     }
 
+    kasan_shadow_install(bootctx);
+
     {
         int rc = arch_vmm_init();
         if (rc) {
@@ -681,8 +686,30 @@ void arch_pre_subsys_selftest(const struct boot_context *bootctx)
 #endif
 }
 
+static struct boot_context s_hi_bootctx;
+static uint8_t s_hi_boot_ext[4096] __attribute__((aligned(16)));
+
+const struct boot_context *aarch64_hi_bootctx(const struct boot_context *ctx)
+{
+    if (!ctx)
+        return NULL;
+    if ((uintptr_t)ctx >= UINT64_C(0xffff000000000000))
+        return ctx;
+    s_hi_bootctx = *ctx;
+    if ((s_hi_bootctx.flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
+        s_hi_bootctx.ext.phys != 0ULL &&
+        s_hi_bootctx.ext.size > 0U &&
+        s_hi_bootctx.ext.size <= sizeof(s_hi_boot_ext)) {
+        memcpy(s_hi_boot_ext, (const void *)(uintptr_t)s_hi_bootctx.ext.phys,
+               s_hi_bootctx.ext.size);
+        s_hi_bootctx.ext.phys = (uint64_t)(uintptr_t)s_hi_boot_ext;
+    }
+    return &s_hi_bootctx;
+}
+
 void arch_boot_controllers(const struct boot_context *bootctx)
 {
+    bootctx = aarch64_hi_bootctx(bootctx);
     dtb_init(bootctx);
     pl011_init();
     {

@@ -130,11 +130,12 @@ class SanitizerBuildContract(unittest.TestCase):
         self.assertNotEqual(normal_dir, kasan_dir)
         self.assertNotEqual(ubsan_dir, kasan_dir)
 
-        # -- 3. the aarch64 profile rejects KASan (until Task 7) ----
-        r = self._project_make(f"PROFILE={AARCH64_PROFILE}", "KERNEL_KASAN=1")
+        # -- 3. the aarch64 profile rejects dual-open -----------------
+        r = self._project_make(f"PROFILE={AARCH64_PROFILE}",
+                               "KERNEL_UBSAN=1", "KERNEL_KASAN=1")
         self.assertNotEqual(r.returncode, 0,
-                            "KERNEL_KASAN=1 must be rejected on the aarch64 profile")
-        self.assertIn("not yet supported on aarch64", r.stdout + r.stderr)
+                            "dual-open must be rejected on the aarch64 profile")
+        self.assertIn("cannot be combined", r.stdout + r.stderr)
 
         # -- 4. the compile flags of each variant -----------------
         normal = self._kernel_dry_run()
@@ -413,13 +414,15 @@ class SanitizerBuildContract(unittest.TestCase):
         self.assertIn("san-ubsan", r_def_k.stdout)
         self.assertIn("san-ubsan", r_def_i.stdout)
 
-        # Reject rpi5, dragon-q8b, unknown, dual-open, and KASan at both layers
+        # Reject rpi5, dragon-q8b, unknown, and dual-open at both layers
         bad_cases = (
             ["KERNEL_UBSAN=1", "AARCH64_PLATFORM=rpi5"],
             ["KERNEL_UBSAN=1", "AARCH64_PLATFORM=dragon-q8b"],
             ["KERNEL_UBSAN=1", "AARCH64_PLATFORM=unknown"],
+            ["KERNEL_KASAN=1", "AARCH64_PLATFORM=rpi5"],
+            ["KERNEL_KASAN=1", "AARCH64_PLATFORM=dragon-q8b"],
+            ["KERNEL_KASAN=1", "AARCH64_PLATFORM=unknown"],
             ["KERNEL_UBSAN=1", "KERNEL_KASAN=1"],
-            ["KERNEL_KASAN=1"],
         )
         for args in bad_cases:
             top = subprocess.run(
@@ -437,6 +440,30 @@ class SanitizerBuildContract(unittest.TestCase):
             )
             self.assertNotEqual(sub.returncode, 0, f"sub-make accepted {args}")
             self.assertTrue(sub.stderr.strip(), f"sub-make silent on {args}")
+
+    def test_arm_shadow_geometry(self):
+        """ARM64 KASan shadow endpoints stay canonical and non-overlapping."""
+        offset = 0xdffffc0000000000
+        mask = (1 << 64) - 1
+        windows = (
+            (0xffff000000000000, 0xffff000080000000),  # direct map / RAM / devices
+            (0xffff800000000000, 0xffff800000200000),  # selftest VA
+            (0xffff900000000000, 0xffff900001000000),  # FB
+            (0xffff910000000000, 0xffff910000200000),  # cmd db
+        )
+        shadow_ranges = []
+        for va_start, va_end in windows:
+            s_lo = ((va_start >> 3) + offset) & mask
+            s_hi = ((va_end >> 3) + offset) & mask
+            self.assertGreaterEqual(s_lo, 0xffff000000000000)
+            self.assertLess(s_lo, s_hi)
+            shadow_ranges.append((s_lo, s_hi))
+        for i in range(len(shadow_ranges)):
+            for j in range(i + 1, len(shadow_ranges)):
+                a0, a1 = shadow_ranges[i]
+                b0, b1 = shadow_ranges[j]
+                self.assertFalse(a0 < b1 and b0 < a1,
+                                 f"shadow collision {(a0, a1)} vs {(b0, b1)}")
 
     def test_runtime_is_arch_neutral(self):
         """The KASan runtime core must not reach into x86 page tables.
@@ -547,6 +574,22 @@ class SanitizerLiveProbe(unittest.TestCase):
               "ubsan: signed integer add overflow at "
               "selftest/test_kernel_sanitizers.c",
               "[kernel panic] ubsan: undefined behavior detected"]),
+            ("aarch64-clang", "kasan", "kasan", "KERNEL_KASAN=1",
+             ["[san-probe] armed:kasan",
+              "WRITE of 1 byte(s) at ",
+              "heap redzone (past requested size)",
+              "[kernel panic] kasan: invalid memory access detected"]),
+            ("aarch64-clang", "kasan-stack", "kasan", "KERNEL_KASAN=1",
+             ["alloca-ok",
+              "[san-probe] armed:kasan-stack",
+              "WRITE of 1 byte(s) at ",
+              "stack/alloca redzone",
+              "[kernel panic] kasan: invalid memory access detected"]),
+            ("aarch64-clang", "kasan-global", "kasan", "KERNEL_KASAN=1",
+             ["[san-probe] armed:kasan-global",
+              "WRITE of 1 byte(s) at ",
+              "global redzone (past object end)",
+              "[kernel panic] kasan: invalid memory access detected"]),
         )
         for profile, test_name, variant, knob, needles in cases:
             with self.subTest(profile=profile, probe=test_name):

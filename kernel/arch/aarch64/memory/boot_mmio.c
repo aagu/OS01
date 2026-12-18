@@ -6,6 +6,7 @@
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/uefi_memory_map.h>
 #include <arch/mmu.h>
+#include <kasan/kasan.h>
 #include <memory/pmm.h>
 #include <errno.h>
 #include <log/log.h>
@@ -119,6 +120,12 @@ static int boot_mmio_map_blocks(const struct aarch64_boot_mmio_ctx *ctx,
             if (normal_nc)
                 boot_mmio_rollback_created(ctx, map_start, done, normal_nc);
             return -EFAULT;
+        }
+        if (kasan_shadow_prepare((uintptr_t)ARCH_PAGE_OFFSET + blk_pa,
+                                 PAGE_2M_SIZE) != 0) {
+            if (normal_nc)
+                boot_mmio_rollback_created(ctx, map_start, done, normal_nc);
+            return -ENOMEM;
         }
         int mrc = normal_nc
                       ? aarch64_pt_ensure_normal_nc_2m(ctx->ttbr1_root,

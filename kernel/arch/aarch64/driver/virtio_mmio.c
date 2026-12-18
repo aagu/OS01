@@ -11,6 +11,7 @@
 #include <arch/aarch64/boot_direct_map.h>  // aarch64_read_ttbr1
 #include <arch/aarch64/uefi_memory_map.h>
 #include <arch/mmu.h>
+#include <kasan/kasan.h>
 #include <core/bootinfo.h>
 #include <errno.h>
 
@@ -27,6 +28,9 @@ static int map_one_block(uint64_t *root, const void *mmap_ptr,
 
     if (overlap != 0)
         return -EFAULT;
+    if (kasan_shadow_prepare((uintptr_t)ARCH_PAGE_OFFSET + blk_pa,
+                             VIRTIO_MMIO_BLOCK_SZ) != 0)
+        return -ENOMEM;
     return aarch64_pt_ensure_device_2m(root, ARCH_PAGE_OFFSET + blk_pa, blk_pa);
 }
 

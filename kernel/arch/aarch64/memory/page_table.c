@@ -36,6 +36,8 @@
                                      * spin_unlock (Task 17 §5.4) */
 #include <arch/mmu.h>
 #include <arch/aarch64/page_table.h>
+#include <kasan/kasan.h>
+#include <errno.h>
 #include <arch/aarch64/vmm_backend.h>
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/aarch64/boot_direct_map.h>
@@ -860,6 +862,12 @@ int aarch64_pt_map_4k_ext(uint64_t *root, uint64_t va, uint64_t pa,
     rv = build_leaf_desc(pa, perm, software_bits, &desc);
     if (rv != AARCH64_PT_OK) return rv;
 
+    if (va >= ARCH_PAGE_OFFSET) {
+        int krc = kasan_shadow_prepare(va, PAGE_4K_SIZE);
+        if (krc != 0)
+            return (krc == -EINVAL) ? AARCH64_PT_EINVAL : AARCH64_PT_ENOMEM;
+    }
+
     /* L2-slot lock (Task 17 / spec §5.4).  Held around the whole walk
      * + PTE-store so the L2 slot stays stable and the slot's leaf
      * read-then-write is atomic w.r.t. other CPUs touching the same
@@ -990,6 +998,8 @@ int aarch64_pt_unmap_4k_ext(uint64_t *root, uint64_t va,
     dsb_ishst();
     if (is_active_root(root)) tlb_invalidate_local(va);
     spin_unlock(pt_lock);
+    if (va >= ARCH_PAGE_OFFSET)
+        kasan_shadow_release(va, PAGE_4K_SIZE);
     return AARCH64_PT_OK;
 }
 
@@ -1157,6 +1167,12 @@ int aarch64_pt_map_2m_block(uint64_t *root, uint64_t va, uint64_t pa,
     /* Build the full descriptor.  No software bits for blocks yet. */
     uint64_t desc = aarch64_pt_encode_block_desc(pa, perm, 0);
 
+    if (va >= ARCH_PAGE_OFFSET) {
+        int krc = kasan_shadow_prepare(va, PAGE_2M_SIZE);
+        if (krc != 0)
+            return (krc == -EINVAL) ? AARCH64_PT_EINVAL : AARCH64_PT_ENOMEM;
+    }
+
     /* L2-slot lock around walk + pmd[l2] write (spec §5.2 / §5.4).
      * Caller-held pattern — walk_to_l2 internally takes pt_upper_lock
      * around L0/L1 ensure, releasing before returning; we hold
@@ -1308,6 +1324,8 @@ int aarch64_pt_unmap_2m_block(uint64_t *root, uint64_t va,
     dsb_ishst();
     if (is_active_root(root)) tlb_invalidate_local(va);
     spin_unlock(pt_lock);
+    if (va >= ARCH_PAGE_OFFSET)
+        kasan_shadow_release(va, PAGE_2M_SIZE);
     return AARCH64_PT_OK;
 }
 

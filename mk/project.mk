@@ -203,8 +203,8 @@ ifneq ($(filter 1,$(TERM_PRESENT_TEST)),)
 $(error KERNEL_UBSAN/KERNEL_KASAN cannot be combined with TERM_PRESENT_TEST=1)
 endif
 ifeq ($(PROFILE),aarch64-clang)
-ifneq ($(filter 1,$(KERNEL_KASAN)),)
-$(error KERNEL_KASAN is not yet supported on aarch64-clang)
+ifeq ($(KERNEL_UBSAN)$(KERNEL_KASAN),11)
+$(error KERNEL_UBSAN and KERNEL_KASAN cannot be combined on aarch64-clang)
 endif
 else ifeq ($(filter x86_64-clang x86_64-clang-fixture,$(PROFILE)),)
 $(error KERNEL_UBSAN/KERNEL_KASAN are only supported on x86_64 or aarch64-clang profiles; PROFILE='$(PROFILE)')

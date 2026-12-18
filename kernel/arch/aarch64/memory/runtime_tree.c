@@ -726,6 +726,11 @@ static int rt_iter_advance(rt_tree_iter_t *it)
         is_table = desc & RT_DESC_TABLE;
 
         if (valid == 0u) continue;   /* V=0 — skip to next slot */
+#ifdef OS01_KASAN
+        /* L0[440] holds the phase-1 KASan zero shadow preserved across the
+         * TTBR1_EL1 switch until kasan_shadow_install() replaces it. */
+        if (top->level == 0 && top->slot == 441u) continue;
+#endif
 
         if (is_table) {
             uint64_t bits_outside = desc & ~(RT_DESC_VALID |

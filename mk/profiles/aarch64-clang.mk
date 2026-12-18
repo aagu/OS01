@@ -126,12 +126,12 @@ ifneq ($(filter 1,$(CAPACITY_TEST)),)
 $(error CAPACITY_TEST=1 is x86-only; aarch64 profile must keep CAPACITY_TEST=0)
 endif
 
-ifneq ($(filter 1,$(KERNEL_KASAN)),)
-$(error KERNEL_KASAN is not yet supported on aarch64)
+ifeq ($(KERNEL_UBSAN)$(KERNEL_KASAN),11)
+$(error KERNEL_UBSAN and KERNEL_KASAN cannot be combined on aarch64)
 endif
-ifneq ($(filter 1,$(KERNEL_UBSAN)),)
+ifneq ($(filter 1,$(KERNEL_UBSAN) $(KERNEL_KASAN)),)
 ifneq ($(AARCH64_PLATFORM),qemu-virt)
-$(error KERNEL_UBSAN=1 on aarch64 is only supported on AARCH64_PLATFORM=qemu-virt (got AARCH64_PLATFORM='$(AARCH64_PLATFORM)'))
+$(error KERNEL_UBSAN/KERNEL_KASAN on aarch64 is only supported on AARCH64_PLATFORM=qemu-virt (got AARCH64_PLATFORM='$(AARCH64_PLATFORM)'))
 endif
 endif
 
@@ -372,6 +372,8 @@ else ifneq ($(filter 1,$(KERNEL_CANARY_SELFTEST)),)
 KERNEL_VARIANT := canary-selftest
 else ifneq ($(filter 1,$(KERNEL_UBSAN)),)
 KERNEL_VARIANT := san-ubsan
+else ifneq ($(filter 1,$(KERNEL_KASAN)),)
+KERNEL_VARIANT := san-kasan
 else
 KERNEL_VARIANT :=
 endif

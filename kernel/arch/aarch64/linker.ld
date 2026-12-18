@@ -78,6 +78,9 @@ SECTIONS
         KEEP(*(.bss.boot))
     } :boot
     _boot_bss_end = .;
+    .boot.kasan_zero ALIGN(0x200000) (NOLOAD) : {
+        KEEP(*(.boot.kasan_zero))
+    } :boot
     /* Align the .boot region end to a page so that .text's LMA and VMA keep
      * the identity relationship VMA = LMA + ARCH_PAGE_OFFSET.  Without this,
      * VMA (ALIGNed up) and LMA (= _boot_end, unaligned) diverge by <4 KiB and

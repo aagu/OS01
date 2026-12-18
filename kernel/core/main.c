@@ -73,7 +73,11 @@ int kernel_main(const struct boot_context *bootctx)
 #endif
 
     // ═══ 0.5. Handoff sanity ══════════════════════════════════
+#ifdef __aarch64__
+    if (!boot_context_valid((const struct boot_context *)Phy_To_Virt((uint64_t)(uintptr_t)bootctx))) {
+#else
     if (!boot_context_valid(bootctx)) {
+#endif
         arch_early_panic("corrupt UEFI handoff");
     }
 
@@ -116,6 +120,12 @@ int kernel_main(const struct boot_context *bootctx)
     }
 
     // ═══ 5.2. Seed the CSPRNG pool ════════════════════════════
+#ifdef __aarch64__
+    {
+        extern const struct boot_context *aarch64_hi_bootctx(const struct boot_context *ctx);
+        bootctx = aarch64_hi_bootctx(bootctx);
+    }
+#endif
     random_init(bootctx);
 
 #if defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)

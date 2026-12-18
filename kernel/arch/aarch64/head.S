@@ -9,6 +9,23 @@ boot_page_tables:
 .globl boot_page_tables_end
 boot_page_tables_end:
 
+#ifdef OS01_KASAN
+.balign 0x1000
+.globl aarch64_kasan_boot_l1
+aarch64_kasan_boot_l1:
+    .skip   0x1000
+.balign 0x1000
+.globl aarch64_kasan_boot_l2
+aarch64_kasan_boot_l2:
+    .skip   0x1000
+.section .boot.kasan_zero, "aw", @nobits
+.balign 0x200000
+.globl aarch64_kasan_zero_frame
+aarch64_kasan_zero_frame:
+    .skip   0x200000
+.section .boot.bss, "aw", @nobits
+#endif
+
 /* Entry address recorded by the low boot path (adr _start, Task 3):
  * consumed via aarch64_boot_observed_entry() by arch_early_init. */
 .globl aarch64_boot_observed_entry_value
@@ -368,6 +385,32 @@ aarch64_boot_install_translation:
     ldr     x0, =boot_page_tables
     msr     ttbr0_el1, x0
     isb
+
+#ifdef OS01_KASAN
+    /* Phase-1 KASan read-only zero shadow: L0[440] -> L1[0] -> 512 x 2 MiB
+     * RO Normal blocks pointing to aarch64_kasan_zero_frame (covers 1 GiB
+     * shadow = 8 GiB kernel VA starting at ARCH_PAGE_OFFSET). */
+    ldr     x1, =aarch64_kasan_boot_l1
+    orr     x2, x1, #0x3                /* VALID | TABLE */
+    add     x3, x0, #(440 * 8)
+    str     x2, [x3]
+
+    ldr     x4, =aarch64_kasan_boot_l2
+    orr     x2, x4, #0x3                /* VALID | TABLE */
+    str     x2, [x1]
+
+    ldr     x5, =aarch64_kasan_zero_frame
+    /* Block RO Normal: VALID(1) | ATTR_NORMAL(1<<2=4) | AP_EL1_RO(2<<6=0x80)
+     * | SH_INNER(3<<8=0x300) | AF(1<<10=0x400) | PXN(1<<53) | UXN(1<<54) */
+    mov     x6, #0x0785
+    movk    x6, #0x0060, lsl #48
+    orr     x5, x5, x6
+    mov     x7, #512
+1:
+    str     x5, [x4], #8
+    subs    x7, x7, #1
+    b.ne    1b
+#endif
 
     /* TTBR1_EL1: same PGD physical base. */
     ldr     x0, =boot_page_tables

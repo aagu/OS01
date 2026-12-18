@@ -41,6 +41,8 @@ OBJ_CPY ?= llvm-objcopy
 ifeq ($(KERNEL_KASAN),1)
 ifneq ($(filter x86_64,$(ARCH)),)
 EFFECTIVE_CC := $(subst --target=x86_64-unknown-none,--target=x86_64-unknown-linux-gnu,$(EFFECTIVE_CC))
+else ifneq ($(filter aarch64,$(ARCH)),)
+EFFECTIVE_CC := $(subst aarch64-none-elf,aarch64-unknown-linux-gnu,$(EFFECTIVE_CC))
 endif
 endif
 
@@ -113,9 +115,16 @@ SANITIZER_RUNTIME_C_SOURCES += kasan/kasan.c kasan/globals.c
 endif
 # Sanitizer boot entry: linked for EITHER knob (GS pre-seed serves both;
 # the low-VA handoff copy only matters under KASan).  x86-only.
-ifneq ($(KERNEL_UBSAN)$(KERNEL_KASAN),00)
+ifeq ($(KERNEL_KASAN),1)
 ifeq ($(ARCH),x86_64)
-SANITIZER_RUNTIME_C_SOURCES += arch/x86_64/memory/kasan_shadow.c
+SANITIZER_RUNTIME_C_SOURCES += arch/x86_64/memory/kasan_shadow.c kasan/kasan_boot.c
+endif
+ifneq ($(filter aarch64,$(ARCH)),)
+SANITIZER_RUNTIME_C_SOURCES += arch/aarch64/memory/kasan_shadow.c
+endif
+endif
+ifeq ($(KERNEL_UBSAN),1)
+ifeq ($(ARCH),x86_64)
 SANITIZER_RUNTIME_C_SOURCES += kasan/kasan_boot.c
 endif
 endif
@@ -657,8 +666,13 @@ ifeq ($(KERNEL_KASAN),1)
 # global restores the normal build's contract: a direct __stack_chk_guard
 # relocation plus the global __stack_chk_fail the stack-canary audit
 # (qemutests/stack_canary_audit.py) requires.
+ifeq ($(ARCH),x86_64)
 KERNEL_SANITIZER_CFLAGS += -mstack-protector-guard=global
+endif
 KERNEL_SANITIZER_CFLAGS += -fsanitize=kernel-address -mllvm -asan-globals=1 -mllvm -asan-stack=1 -DOS01_KASAN=1
+ifeq ($(ARCH),aarch64)
+KERNEL_SANITIZER_CFLAGS += -mllvm -asan-mapping-offset=0xdffffc0000000000
+endif
 endif
 ALL_CFLAGS += $(KERNEL_SANITIZER_CFLAGS)
 ALL_CFLAGS += $(KERNEL_SANITIZER_TEST_FLAGS)

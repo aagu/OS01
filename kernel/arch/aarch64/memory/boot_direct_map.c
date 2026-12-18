@@ -94,6 +94,16 @@ int arch_boot_direct_map_init(void)
         rc = -ENOSPC;
         goto fail;
     }
+#ifdef OS01_KASAN
+    /* Preserve phase-1 read-only zero shadow across the TTBR1_EL1 switch
+     * until kasan_shadow_install() swaps in the real writable shadow. */
+    {
+        uint64_t boot_pa = aarch64_read_ttbr1() & UINT64_C(0x0000fffffffff000);
+        uint64_t *boot_root = (uint64_t *)Phy_To_Virt(boot_pa);
+        uint64_t *root_va = (uint64_t *)Phy_To_Virt(tree.root_pa);
+        root_va[440] = boot_root[440];
+    }
+#endif
     aarch64_install_ttbr1(tree.root_pa);
     installed_root = tree.root_pa;
     ZONE_NORMAL_INDEX = (uint32_t)(PMMngr.zones_size - 1);

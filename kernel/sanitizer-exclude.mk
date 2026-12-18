@@ -27,11 +27,30 @@ SAN_RUNTIME_LIST := \
     kasan/globals.c \
     kasan/kasan_boot.c \
     arch/x86_64/memory/kasan_shadow.c \
-    arch/aarch64/boot/early_mmu.c
+    arch/aarch64/boot/early_mmu.c \
+    arch/aarch64/memory/kasan_shadow.c \
+    arch/aarch64/memory/boot_direct_map.c \
+    arch/aarch64/memory/runtime_tree.c
 
 SAN_LOW_VA_LIST := \
     arch/x86_64/memory/uaccess.c \
-    arch/x86_64/memory/pmm_arch.c
+    arch/x86_64/memory/pmm_arch.c \
+    arch/aarch64/memory/uaccess.c \
+    arch/aarch64/memory/pmm_arch.c \
+    arch/aarch64/boot/main.c \
+    arch/aarch64/memory/early_arena.c \
+    arch/aarch64/memory/ram.c \
+    arch/aarch64/platform/pl011.c \
+    arch/aarch64/platform/boot_contract.c \
+    arch/aarch64/platform/dtb.c \
+    arch/aarch64/platform/dtb_parse.c \
+    arch/aarch64/platform/dtb_parse_pcie.c \
+    arch/aarch64/platform/dtb_parse_rp1.c \
+    arch/aarch64/platform/dtb_parse_thermal.c \
+    arch/aarch64/runtime/early_print.c \
+    arch/aarch64/memory/device_window.c \
+    arch/aarch64/memory/boot_mmio.c \
+    arch/aarch64/driver/virtio_mmio.c
 
 SAN_EARLY_STACK_LIST := \
     core/main.c \
@@ -50,4 +69,8 @@ SAN_EARLY_STACK_LIST := \
     arch/x86_64/memory/boot.c \
     arch/x86_64/memory/boot_direct_map.c \
     arch/x86_64/memory/vmm.c \
-    arch/x86_64/runtime/printk_fb.c
+    arch/x86_64/runtime/printk_fb.c \
+    arch/aarch64/boot/boot_percpu.c \
+    arch/aarch64/memory/ram_core.c \
+    arch/aarch64/intr/trap.c \
+    arch/aarch64/cpu/features.c
