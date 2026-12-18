@@ -580,6 +580,19 @@ static int print_case_list(void)
     return 0;
 }
 
+
+static int systest_tc_open(void)
+{
+    return open("/dev/testchan", O_WRONLY | O_CLOEXEC);
+}
+
+static void systest_tc_emit(int fd, const char *json)
+{
+    if (fd < 0 || !json) return;
+    size_t len = strlen(json);
+    if (len > 0) (void)write(fd, json, len);
+}
+
 int main(int argc, char **argv, char **envp)
 {
     startup_probe(argc, argv);
@@ -636,6 +649,14 @@ int main(int argc, char **argv, char **envp)
         for (int i = 0; i < n; i++) sel[nsel++] = i;
     }
 
+    int tc_fd = systest_tc_open();
+    if (tc_fd >= 0) {
+        char jbuf[192];
+        snprintf(jbuf, sizeof(jbuf),
+                 "{\"ev\":\"suite_start\",\"suite\":\"systest\",\"expected\":%d}", nsel);
+        systest_tc_emit(tc_fd, jbuf);
+    }
+
     // Protocol v1 (spec §6.1): declare the whole selection before any
     // case runs, then one BEGIN + terminal per case.
     printf("[TEST] START v=1 suite=systest expected=%d\n", nsel);
@@ -652,6 +673,13 @@ int main(int argc, char **argv, char **envp)
         // the body runs — parse_v1 anchors the terminal to this open
         // BEGIN, so a body that never returns still yields no terminal.
         printf("[TEST] BEGIN %s\n", tc->id);
+        if (tc_fd >= 0) {
+            char jbuf[192];
+            snprintf(jbuf, sizeof(jbuf),
+                     "{\"ev\":\"case_start\",\"suite\":\"systest\",\"id\":\"%s\"}",
+                     tc->id);
+            systest_tc_emit(tc_fd, jbuf);
+        }
         // Per-case status derives from the assertion-failure delta
         // across the case body (no child isolation).  A body that
         // cannot run at all (its prerequisite is absent in this boot
@@ -666,13 +694,34 @@ int main(int argc, char **argv, char **envp)
         if (case_skip_reason != NULL) {
             case_skipped++;
             printf("[TEST] SKIP %s reason=%s\n", tc->id, case_skip_reason);
+            if (tc_fd >= 0) {
+                char jbuf[192];
+                snprintf(jbuf, sizeof(jbuf),
+                         "{\"ev\":\"case_end\",\"suite\":\"systest\",\"id\":\"%s\",\"status\":\"skip\"}",
+                         tc->id);
+                systest_tc_emit(tc_fd, jbuf);
+            }
         } else if (delta == 0) {
             case_passed++;
             printf("[TEST] PASS %s\n", tc->id);
+            if (tc_fd >= 0) {
+                char jbuf[192];
+                snprintf(jbuf, sizeof(jbuf),
+                         "{\"ev\":\"case_end\",\"suite\":\"systest\",\"id\":\"%s\",\"status\":\"pass\"}",
+                         tc->id);
+                systest_tc_emit(tc_fd, jbuf);
+            }
         } else {
             case_failed++;
             printf("[TEST] FAIL %s reason=assertion_failures_%d\n",
                    tc->id, delta);
+            if (tc_fd >= 0) {
+                char jbuf[192];
+                snprintf(jbuf, sizeof(jbuf),
+                         "{\"ev\":\"case_end\",\"suite\":\"systest\",\"id\":\"%s\",\"status\":\"fail\"}",
+                         tc->id);
+                systest_tc_emit(tc_fd, jbuf);
+            }
         }
     }
 
@@ -680,6 +729,14 @@ int main(int argc, char **argv, char **envp)
     printf("\n[SYS TEST] RESULT: %d passed, %d failed\n", pass_count, fail_count);
     printf("[TEST] END suite=systest total=%d passed=%d failed=%d skipped=%d\n",
            nsel, case_passed, case_failed, case_skipped);
+    if (tc_fd >= 0) {
+        char jbuf[192];
+        snprintf(jbuf, sizeof(jbuf),
+                 "{\"ev\":\"suite_end\",\"suite\":\"systest\",\"total\":%d,\"passed\":%d,\"failed\":%d,\"skipped\":%d}",
+                 nsel, case_passed, case_failed, case_skipped);
+        systest_tc_emit(tc_fd, jbuf);
+        close(tc_fd);
+    }
 
     return fail_count > 255 ? 255 : (int)fail_count;
 }

@@ -351,3 +351,33 @@ CI 整轮耗时有待改动后的远端运行验证。
   秒级失败并直接点名缺失的场景，而不是等框架回归。
 - `tools/tests/check_ci_schedule.py` 规则 2c 反向守护：harness job 缺 `make check-scenarios`
   即判定失败，避免这道门禁被静默删掉。
+
+---
+
+## 9. 测试框架 v2 可观测性与编写规范（TEST-1）
+
+为消除串口文本混流、编译期多副本故障注入与弱断言问题，TEST-1 建立双通道结构化测试框架（设计底账见 `docs/superpowers/plans/2026-12-18-test-framework-v2-observability-plan.md`）：
+
+### 9.1 架构与核心原语
+
+- **独立事件通道 (`@OS01EV v=2`)**：
+  - 帧格式：`@OS01EV v=2 seq=<uint64> crc=<4hex> <compact_json>\n`（CRC-16/CCITT-FALSE 覆盖 payload，全局单调 `seq`，内核 16 KiB 早期缓冲并在首个后端注册时原子重放）。
+  - 传输后端：x86_64 优先走 `isa-debugcon` (`0xe9`) 与 `virtio-console`；AArch64 走 `virtio-mmio` (v1/v2) `virtio-console`；用户态通过 `/dev/testchan` 字符设备写入（`systest`、`user/testd`、`user/wm` 均采用「存在即上报、缺省静默无副作用」原则）。
+- **运行时故障注入 (`KTEST_FAILPOINT` + `fw_cfg`)**：
+  - 生产构建下 `KTEST_FAILPOINT(name)` 常量折叠为 `(0)`，零代码体积与运行时开销。
+  - 测试构建下通过 QEMU `-fw_cfg name=opt/os01/test,string="ktest.fault=<slug>"` 运行时注入（x86_64 I/O `0x510/0x511`，AArch64 MMIO），实现「单次构建、多次启动覆盖全故障矩阵」。
+- **硬件级崩溃检测与取证 (`pvpanic` + `forensics.json`)**：
+  - 内核 `kpanic()` 与双架构致命 trap 路径在停机前调用 `pvpanic_notify(PVPANIC_PANICKED)`（支持 PCI MMIO 与 x86 ISA `0x505`），触发 QEMU QMP `GUEST_PANICKED` 事件。
+  - `MachineSession.capture_failure()` 自动通过 QMP 采集寄存器、状态、截屏与事件流，并输出 `forensics.json`。
+- **用户态执行代理 (`user/testd`) 与磁盘离线校验 (`disk_inspect.py`)**：
+  - `OS01_TESTD=1` 时编译并装盘 `/bin/testd`，由 `init.c` 自动拉起，读取 `/etc/testplan.txt`、设置单步超时并通过 `/dev/testchan` 上报结构化结果；生产构建默认 `OS01_TESTD=0` 零残留。
+  - `disk_inspect.py` 提供 GPT/ext2 分区定位、`prepare_scratch_image()` 注入、`extract_file()` 提取与 `e2fsck -fn` 离线文件系统一致性校验。
+
+### 9.2 六条测试编写准则
+
+1. **禁止串口自由文本抓取断言**：新增 QEMU 端到端测试必须断言 `@OS01EV v=2` 事件流、进程退出码或离线磁盘检查，禁止通过 `re.search` / 子串匹配抓取串口自由日志（由 `assertion_policy_audit.py` 的 `no-freeform-console-scrape` 规则强制门禁）。
+2. **单次构建多故障注入**：故障注入用例必须优先使用 `KTEST_FAILPOINT()` + `fw_cfg`，禁止为单个故障点新增独立的内核重编矩阵。
+3. **统一会话生命周期**：新 QEMU 测试统一基于 `qemutests/harness/machine.py` 的 `MachineProfile` / `MachineSession` 与 `qemu_cmd.py` 构建器，自动启用 QMP、`testchan` 与失败取证。
+4. **生产构建零污染**：所有测试代理（`OS01_TESTD=0`）、故障钩子（`DRIVER_MODEL_FAULT=none`、`KERNEL_SELFTEST=0`）与观测通道在生产构建中必须无行为侵入或编译期折叠。
+5. **崩溃即取证**：预期外 `GUEST_PANICKED` 或超时必须落盘 `forensics.json` 与原始 `serial.log` / `testchan.log`，不得静默吞掉异常。
+6. **场景目录同步登记**：任何新增测试模块或套件必须同步更新 `config/test-catalog.json` 与 `config/test-scenarios.json`，并通过 `make regen-test-catalog` 与 `make check-scenarios`。

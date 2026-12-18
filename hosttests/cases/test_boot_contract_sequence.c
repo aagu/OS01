@@ -141,6 +141,11 @@ void arch_boot_percpu(void)
     trace_record("arch_boot_percpu");
 }
 
+int ktest_config_init(void) { return 0; }
+void virtio_console_init(void) {}
+void pvpanic_init(void) {}
+int testchan_devfs_init(void) { return 0; }
+
 void arch_boot_devices(const struct boot_context *bootctx)
 {
     (void)bootctx;

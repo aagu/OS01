@@ -383,6 +383,8 @@ int main(int argc, char **argv)
 
     uint64_t loop_wakes = 0;
     write_probe_state(probe_nonce, &srv, loop_wakes, true);
+    int tc_fd = open("/dev/testchan", O_WRONLY | O_CLOEXEC);
+    uint64_t last_metric_ms = monotonic_ms();
 
     const uint64_t frame_interval_ms = 16ull;
     uint64_t last_present_ms = monotonic_ms();
@@ -525,8 +527,24 @@ int main(int argc, char **argv)
         wm_server_flush_all(&srv);
 
         write_probe_state(probe_nonce, &srv, loop_wakes, false);
+        if (tc_fd >= 0 && now_ms >= last_metric_ms && (now_ms - last_metric_ms) >= 1000ull) {
+            char jbuf[192];
+            int n = snprintf(jbuf, sizeof(jbuf),
+                             "{\"ev\":\"metric\",\"id\":\"wm.loop_wakes\",\"wakes\":%llu,\"clients\":%u,\"windows\":%u}",
+                             (unsigned long long)loop_wakes,
+                             wm_server_client_count(&srv),
+                             wm_server_mapped_window_count(&srv));
+            if (n > 0) {
+                size_t len = (size_t)n < sizeof(jbuf) ? (size_t)n : sizeof(jbuf) - 1;
+                (void)write(tc_fd, jbuf, len);
+            }
+            last_metric_ms = now_ms;
+        }
     }
 
+    if (tc_fd >= 0) {
+        close(tc_fd);
+    }
     close(kq);
     wm_server_shutdown(&srv);
     gfx_unbind_input(gfx);

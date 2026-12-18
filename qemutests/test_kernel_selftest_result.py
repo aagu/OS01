@@ -1115,3 +1115,31 @@ class KernelSelftestScriptModeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class KernelSelftestProtoV2Tests(unittest.TestCase):
+    """Verify @OS01EV v=2 event stream framing for kernel selftest suites."""
+
+    def test_v2_suite_lifecycle_and_panic_detection(self):
+        from qemutests.harness.proto_v2 import TestChanParser, format_v2_frame
+
+        frames = [
+            format_v2_frame(1, {"ev": "suite_start", "suite": "kernel_selftest", "expected": 2}),
+            format_v2_frame(2, {"ev": "case_start", "suite": "kernel_selftest", "id": "ktest_a"}),
+            format_v2_frame(3, {"ev": "case_end", "suite": "kernel_selftest", "id": "ktest_a", "status": "pass"}),
+            format_v2_frame(4, {"ev": "case_start", "suite": "kernel_selftest", "id": "ktest_b"}),
+            format_v2_frame(5, {"ev": "case_end", "suite": "kernel_selftest", "id": "ktest_b", "status": "pass"}),
+            format_v2_frame(6, {"ev": "suite_end", "suite": "kernel_selftest", "total": 2, "passed": 2, "failed": 0, "skipped": 0}),
+        ]
+        parser = TestChanParser()
+        parser.feed(b"".join(frames))
+        res = parser.finish()
+        self.assertTrue(res.ok, res.errors)
+        self.assertEqual(len(res.events), 6)
+        self.assertIsNone(res.panic_payload)
+
+        # Panic frame must set saw_panic
+        p2 = TestChanParser()
+        p2.feed(format_v2_frame(1, {"ev": "panic", "msg": "ktest controlled panic"}))
+        r2 = p2.finish()
+        self.assertIsNotNone(r2.panic_payload)

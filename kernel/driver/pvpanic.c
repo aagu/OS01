@@ -40,7 +40,9 @@ void pvpanic_notify(uint8_t events)
         return;
     uint8_t masked = (uint8_t)(events & g_pvpanic_events);
     if (masked == 0u)
-        masked = events;
+        masked = (uint8_t)(PVPANIC_PANICKED & g_pvpanic_events);
+    if (masked == 0u)
+        return;
     __asm__ __volatile__("" ::: "memory");
     if (g_pvpanic_mmio) {
         *g_pvpanic_mmio = masked;

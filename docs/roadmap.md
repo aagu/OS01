@@ -181,6 +181,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **测试框架 v2 可观测性与基础设施升级（TEST-1）**：落地双架构独立事件通道 `@OS01EV v=2`（`isa-debugcon` / `virtio-console` + `/dev/testchan` + CRC-16/CCITT-FALSE）、`pvpanic`（PCI MMIO + x86 ISA `0x505`）+ QMP `GUEST_PANICKED` + `forensics.json`、`KTEST_FAILPOINT()` + `fw_cfg` 单构建多故障注入、`user/testd`（`OS01_TESTD=1` 隔离）+ `disk_inspect`（`e2fsck -fn` / `debugfs`）、`MachineSession` 统一会话与 `no-freeform-console-scrape` 静态审计门禁 | 12-18 | [testing-policy](testing/testing-policy.md#9-测试框架-v2-可观测性与编写规范test-1) |
 | **主线 B `WB-1` + P5 事件队列：BSD `kqueue`/`kevent` 持久事件队列与事件驱动 `user/wm` 合成器**（新增 `SYS_kqueue=98` / `SYS_kevent=99`、`EVFILT_{READ,WRITE,SIGNAL,TIMER,USER}`、`FD_KQUEUE` 生命周期钩子与 `kq_sig_interest` 信号路由；`user/wm` 主循环由 20ms `poll()` 切换为 `kevent(..., NULL)` 零空闲唤醒并新增 `loop_wakes` E2E 门禁；配套 `test_kqueue` 宿主单测与 `systest` `kqueue` 用例） | 12-18 | [changelog](changelog.md#2026-12-18) |
 | **主线 A `VER-1`：AArch64 跨核 IPI 远程 `mm` / TLB Quiesce**（实现 `aarch64_user_mm_quiesce()` 跨核 IPI 同步并解除 `PF_THREAD` 同核绑定限制） | 12-17 | [changelog](changelog.md#2026-12-18) |
 | **`user/terminal` 终端仿真与登录环境升级（SGR 16/256/RGB 色彩、粗体与反显、多参数 CSI/SGR/OSC/UTF-8、alt-screen 光标隔离、`ash -l` + `/etc/profile`）**（`ea6f4c2` / `bb6073c` / `82c09ef` / `5925821`，直写与 WM 双渲染器同步支持，配套 `test_terminal_core` 新增用例） | 12-17 | [changelog](changelog.md#2026-12-17) |

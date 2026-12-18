@@ -22,8 +22,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 try:
+    from qemutests.harness.qemu_cmd import build_qemu_aarch64
     from qemutests.harness.result import RunArchive, RunReport
 except Exception:  # pragma: no cover - fallback when run standalone without harness
+    build_qemu_aarch64 = None  # type: ignore[assignment]
     RunArchive = None  # type: ignore[assignment]
     RunReport = None  # type: ignore[assignment]
 
@@ -124,7 +126,25 @@ def build_qemu_cmd(
     image: str,
     dtb_path: str,
     gic_version: int = 2,
+    testchan_log: str | None = None,
+    pvpanic: bool = False,
+    qmp_socket: str | None = None,
 ) -> list[str]:
+    if build_qemu_aarch64 is not None and gic_version == 2:
+        return build_qemu_aarch64(
+            firmware=firmware,
+            image=image,
+            cpus=cpus,
+            dtb=dtb_path,
+            snapshot=True,
+            memory=memory,
+            qemu=qemu,
+            qmp_socket=qmp_socket,
+            testchan_log=testchan_log,
+            pvpanic=pvpanic,
+            modern_virtio_mmio=True,
+            extra=["-device", "ramfb"],
+        )
     return [
         qemu,
         "-M", f"virt,gic-version={gic_version},acpi=off",
