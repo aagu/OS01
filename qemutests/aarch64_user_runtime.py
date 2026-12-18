@@ -182,6 +182,15 @@ def _as_int(val, default=None):
         return default
 
 
+def _as_hex(val, default=None):
+    if val is None:
+        return default
+    try:
+        return int(val, 16)
+    except ValueError:
+        return default
+
+
 def _validate_migration_events(lines):
     errors = []
     events = []
@@ -359,16 +368,16 @@ def _validate_migration_events(lines):
         errors.append("old_load/remap/new_load/permission_abort/parent_check ordering invalid")
     if old_ev.get("pa") == new_ev.get("pa"):
         errors.append("old_load and new_load PA must differ")
-    if _as_int(par_ev.get("pa"), 0) != _as_int(old_ev.get("pa"), -1):
+    if _as_hex(par_ev.get("pa"), 0) != _as_hex(old_ev.get("pa"), -1):
         errors.append(f"parent_check PA {par_ev.get('pa')} != old_load PA {old_ev.get('pa')}")
-    if _as_int(rem_ev.get("pa"), 0) != _as_int(new_ev.get("pa"), -1):
+    if _as_hex(rem_ev.get("pa"), 0) != _as_hex(new_ev.get("pa"), -1):
         errors.append(f"remap PA {rem_ev.get('pa')} != new_load PA {new_ev.get('pa')}")
-    if (_as_int(old_ev.get("data"), -1) != 0x1111 or
-        _as_int(par_ev.get("data"), -1) != 0x1111 or
-        _as_int(par_ev.get("cow_val"), -1) != 0x1111 or
-        _as_int(cow_ev.get("cow_val"), -1) != 0x2222 or
-        _as_int(rem_ev.get("data"), -1) != 0x3333 or
-        _as_int(new_ev.get("data"), -1) != 0x3333):
+    if (_as_hex(old_ev.get("data"), -1) != 0x1111 or
+        _as_hex(par_ev.get("data"), -1) != 0x1111 or
+        _as_hex(par_ev.get("cow_val"), -1) != 0x1111 or
+        _as_hex(cow_ev.get("cow_val"), -1) != 0x2222 or
+        _as_hex(rem_ev.get("data"), -1) != 0x3333 or
+        _as_hex(new_ev.get("data"), -1) != 0x3333):
         errors.append("unexpected data/cow_val pattern in VM/COW checks")
     if _as_int(old_ev.get("asid"), 0) <= 0 or old_ev.get("asid") != new_ev.get("asid"):
         errors.append("main child ASID must stay nonzero and constant")
@@ -381,13 +390,13 @@ def _validate_migration_events(lines):
         mid = _as_int(ev.get("move_id"), 0)
         if mid in expected_el0 and "x13" in ev and "tpidr" in ev:
             exp_x13, exp_tp = expected_el0[mid]
-            if _as_int(ev.get("x13"), -1) != exp_x13 or _as_int(ev.get("tpidr"), -1) != exp_tp:
+            if _as_hex(ev.get("x13"), -1) != exp_x13 or _as_hex(ev.get("tpidr"), -1) != exp_tp:
                 errors.append(f"move {mid} el0_after sentinel mismatch: {ev}")
     for _p, _s, ev in by_kind.get("hw_detach", []):
-        if "ttbr0" in ev and _as_int(ev.get("ttbr0"), 0) == _as_int(ev.get("root"), -1):
+        if "ttbr0" in ev and _as_hex(ev.get("ttbr0"), 0) == _as_hex(ev.get("root"), -1):
             errors.append(f"hw_detach ttbr0 still equals user root: {ev}")
-    if (_as_int(abt_ev.get("ec")), _as_int(abt_ev.get("fsc")),
-        _as_int(abt_ev.get("far")), _as_int(abt_ev.get("wnr"))) != (0x24, 0x0f, 0x40000000, 1):
+    if (_as_hex(abt_ev.get("ec")), _as_hex(abt_ev.get("fsc")),
+        _as_hex(abt_ev.get("far")), _as_int(abt_ev.get("wnr"))) != (0x24, 0x0f, 0x40000000, 1):
         errors.append(f"unexpected permission_abort ESR/FAR fields: {abt_ev}")
 
     # Edit tx ordering
