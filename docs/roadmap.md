@@ -48,7 +48,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**：依托已落地的真彩窗口化终端、`/bin/dte` 与 `/bin/tcc`，补齐跨窗口文本剪贴板 IPC、将 `user/monitor` 接入 `libwm`/`libgui` 窗口化面板，并解禁 aarch64 `wm`/`terminal-wm` E2E 套件 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ | 在 `user/wm` 下可多窗口并行完成 `dte` 编辑 → 剪贴板粘贴 → `tcc` 编译运行 → `monitor` 实时观测；`wm`/`terminal-wm` 在 x86_64 与 aarch64 均通过 E2E |
+| **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**：依托已落地的真彩窗口化终端、`/bin/dte` 与 `/bin/tcc`，补齐跨窗口文本剪贴板 IPC、将 `user/monitor` 接入 `libwm`/`libgui` 窗口化面板（同步突破当前 8 核 / 1024 字节 `/proc/stat` 采集上限），并解禁 aarch64 `wm`/`terminal-wm` E2E 套件 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ | 在 `user/wm` 下可多窗口并行完成 `dte` 编辑 → 剪贴板粘贴 → `tcc` 编译运行 → `monitor` 实时观测；`wm`/`terminal-wm` 在 x86_64 与 aarch64 均通过 E2E |
 | **`WB-3`** | **中** | **`wm_proto` 网络透明传输（v2）**：将 `libwm` 与 `user/wm` 的传输层抽象为支持本地 `AF_UNIX` 与 TCP/SSH 隧道转发（无共享内存通道自动回退为脏矩形 `lz4` 压缩增量帧），支持在主力机远程低延迟操作 RPi 5 / Dragon Q8B 上的原生 GUI 窗口 | 已有 `libwm`、`thirdpart/lz4`、Dropbear SSH | 本地 `AF_UNIX` 零拷贝路径保持零退化；经 TCP/SSH 转发可远程渲染并交互操作 `terminal` / `monitor` 窗口，配套 host/QEMU 协议回归全绿 |
 | **`WB-4`** | **低** | **`libgui` 资源生命周期、帧时序与归档审计收口**：补齐统一帧耗时统计、surface/layer 显式引用计数与反复创建销毁/低内存/池耗尽回归测试，并修复 `libk.a` 删源码残留与补齐归档成员一致性断言（收口原 P3 优化验证项） | 对应原 P3 优化验证遗留项 | 新增 `libgui` 生命周期/池耗尽 hosttest 全绿；`libk.a` 与 `libc.a` 均通过「归档成员 == 当前对象清单」构建审计 |
 
@@ -168,15 +168,8 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 - **aarch64 RP1 MSI-X / 控制台 RX 中断评审 deferred minors（2026-11-28）**：
   - RPi5 实机 `rp1_irq_probe` A/B 诊断计数对比（可选）：标准镜像已完成 RPi5 实机冷启动 `PL011 console RX armed via RP1 source=25 intid=160` 与 `ash` 交互验证；如需留存 `irq` vs `poll` 字节计数对比，可再重编诊断镜像执行 `tools/tests/aarch64_rp1_irq_board.py`（详见 `testing/aarch64-rp1-irq.md`）。
 
-- **GUI QEMU suite 中 guest 侧 `test_lvgl` 的用户态 SIGSEGV（2026-10-22 偶发）**：
-  - 第二轮修复期间观察到一次（SMP 1 `smoke` 报 `rc=139`，`0x49884D` memset），后续运行与最终干净门禁均未复现。未修、未声称已修。后续需在能复现时抓寄存器/栈再定位。详见 [GUI-2 验证报告](superpowers/reports/2026-10-22-gui-2-validation.md) §7.5。
-
 - **测试配置 QEMU 中 ash 用户态 SIGSEGV（2026-10-24 偶发）**：
   - 验证 terminal ARM 时观察到一次，后续放慢命令发送后通过。尚未定位，详见 [terminal ARM 调查](debug/2026-10-24-fbtest-terminal-arm-validation.md)。
-
-- **消除 NR_CPUS / 动态 SMP 评审 deferred minors（2026-11-29，均 Minor，不阻塞主线）**：
-  - **测试夹具**：host mock 用固定 128 槽 arena 而非 spec 的动态分配（fail-closed，65/128 已覆盖）。
-  - **其它**：`user/monitor/collect.h` 保留 `MONITOR_MAX_CPU=8` 与 1024 字节 `/proc/stat` 读取上限，65 核下 monitor 读不全。
 
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
