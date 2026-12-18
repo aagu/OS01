@@ -1,7 +1,18 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-17）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-18）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-18
+
+- feat(fs,libc,wm): **主线 B `WB-1` 与 P5 事件队列闭环——BSD `kqueue`/`kevent` 持久事件队列与事件驱动 `user/wm`**（设计文档 `docs/superpowers/specs/2026-12-18-wb1-kqueue-event-driven-wm-design.md`）：
+  - **UAPI 与 `libc`**：新增 `kernel/include/uapi/event.h`（`struct kevent`、`EV_*` / `EVFILT_*` / `NOTE_*` / `EV_SET`）与 `libc/include/sys/event.h`，新增双架构系统调用 `SYS_kqueue=98`、`SYS_kevent=99` 及 `libc/unistd/kqueue.c` 包装（导出至 `libc.a` 与 `libc.so`）。
+  - **内核 `kqueue` 核心与生命周期钩子**：新增 `kernel/include/fs/kqueue.h` 与 `kernel/fs/kqueue.c`，支持 `EVFILT_READ` / `EVFILT_WRITE` / `EVFILT_SIGNAL` / `EVFILT_TIMER` / `EVFILT_USER` 五类过滤器；通过 `FD_KQUEUE` 接入 `fd_close()` / `fd_dup2()` / `files_dup()`（`O_CLOEXEC` 语义、`fork` 不继承、FD 关闭/覆盖自动清理防旧订阅污染）；引入 `task_struct.kq_sig_interest` 解决阻塞信号唤醒与 `EINTR` 隔离，并为 `keyboard_poll()` 补齐 `kbd_lock` 锁保护。
+  - **事件驱动 `user/wm`**：将 `user/wm/wm_main.c` 由固定 20ms `poll()` 迁移至无界阻塞 `kevent(..., NULL)`，统一监听键鼠、监听 socket、已连接客户端读写与阻塞后的 `SIGINT`/`SIGTERM`/`SIGCHLD`，仅在有脏区或 PS/2 扩展前缀待超时时按需挂载 `EV_ONESHOT` 定时器，实现空闲零自旋；`wm_probe` 输出 `loop_wakes` 并在 `qemutests/wm_e2e_test.py` 新增 `wm_idle_zero_spin` 断言。
+  - **测试与文档**：新增宿主测试 `hosttests/cases/test_kqueue.c`（10 组用例，纳入 `config/test-scenarios.json` `fs.kqueue.core`）与 `user/systest/test_time_poll.c` `kqueue` 用例（同步纳入 `qemutests/aarch64_systest.py`）；同步更新 `docs/fs/io-multiplexing.md` 与 `docs/roadmap.md`。
+
+- feat(aarch64,mm,sched): **主线 A `VER-1` 闭环——AArch64 跨核 IPI 远程 `mm` / TLB Quiesce**：
+  - `kernel/arch/aarch64/memory/user_mm.c`（`aarch64_user_mm_quiesce()`）及 `user_vm.c` / `user_image.c` 完成基于跨核 IPI 的远程 `mm` quiesce 与 TLB 同步，解除 AArch64 下 `PF_THREAD` 的同核绑定限制。
 
 ## 2026-12-17
 

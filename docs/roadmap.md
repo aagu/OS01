@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`ea6f4c2`（master，2026-12-17）　**日期**：2026-12-17
+> **基准**：`2a63c00` + `feat/wb1-kqueue-event-driven-wm`（2026-12-18）　**日期**：2026-12-18
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -17,9 +17,9 @@
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 5 | `VER-1` ~ `VER-5`（AArch64 跨核 IPI quiesce / 崩溃一致性 / 锁序与确定性并发 / UDM+DUP-21 收尾 / 实机 Bring-up 手册） |
-| **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 4 | `WB-1` ~ `WB-4`（事件驱动合成器 / 原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 权限收紧与事件队列（其中事件队列与 `WB-1` 联动） |
+| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 4 | `VER-2` ~ `VER-5`（`VER-1` 已闭环；余崩溃一致性 / 锁序与确定性并发 / UDM+DUP-21 收尾 / 实机 Bring-up 手册） |
+| **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 3 | `WB-2` ~ `WB-4`（`WB-1` 已闭环；余原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：聚焦 **主线 A（可验证双架构参考内核）** 与 **主线 B（垂直整合极简图形工作台）** 双轨并进；原有 P1–P5 遗留项按需服务于两条主线，不盲目扩张通用 Linux 兼容清单。
 
@@ -37,7 +37,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`VER-1`** | **高** | **AArch64 跨核 IPI 远程 `mm` / TLB Quiesce**：替换当前 `PF_THREAD` 在 AArch64 下的同核 `allowed_cpus` 绑定，实现基于跨核 IPI 的 `aarch64_user_mm_quiesce` 与远程 TLB 同步，解除双架构多线程并发语义的最后一块不对称 | 已有 GICv2/GICv3 IPI 与 `vm_edit_lock` | 移除 `PF_THREAD` 同核限制后，AArch64 `SMP=2/4` 下多线程 `mmap`/`munmap`/`exec`/`exit` 压测与 `aarch64-systest` 连续多轮 0 失败 |
 | **`VER-2`** | **高** | **文件系统掉电崩溃一致性测试框架（Crash Consistency）**：在 hosttest 块设备模拟层新增写入点故障注入与重放校验器，覆盖 `ext2`（含 `ext2_free_batch_t`、`bcache_write_sectors()`、`unlink`/`rename`/`truncate`），定位并修复任意扇区断电后的元数据不一致（必要时引入轻量写序 barrier） | 已有 `hosttests/cases/test_bcache.c` 与 `ext2` 批量化改动 | 宿主测试可在数秒内穷举/采样关键元数据写点断电，断言重挂后目录树、位图与孤儿 inode 一致，纳入 `test-host` 门禁 |
 | **`VER-3`** | **中** | **轻量级锁序检查器（mini-lockdep）与确定性并发测试**：在调试构建 / hosttest 为 `spinlock`/`mutex` 增加锁类依赖有向图检测与可控调度点注入，覆盖 `bcache`/VFS/`futex`/调度器热路径，将 SMP 死锁与丢唤醒转为可 100% 复现的单元测试 | 已有 340+ hosttests 与 `ARCH6` 锁序契约 | 构造负向用例可确定性捕获 AB-BA 锁序反转；正向回归覆盖 `bcache` / `unix_socket` / `futex` 热路径全绿且非调试构建零开销 |
 | **`VER-4`** | **中** | **Serial/TTY 驱动模型 Phase 2 接线与 `DUP-21` 收尾**：将已完成的一期 `uart_ops`/`uart_port`/`serial_core.c` 与中立 `uart_{ns16550,pl011,geni}.c` 接入双架构生产启动路径，并完成第六轮最后 1 项治理 `DUP-21`（`ospkg` 宿主与目标端共享压缩魔数与流式解压核心） | UDM Phase 1 ✅ · 第六轮余 `DUP-21` | 双架构串口路径统一经 `serial_core` 分发且 QEMU/实机控制台无回归；`tools/ospkg_compress.c` 与 `user/ospkg/ospkg_pkg.c` 共用解压状态机，`ospkg-e2e` 全绿 |
@@ -49,14 +48,13 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`WB-1`** | **高** | **事件驱动合成器与唤醒原语（消除 20ms 轮询）**：基于已落地的 `SCM_RIGHTS` + `memfd_create`/`F_SEAL_SHRINK` 零拷贝底座，引入轻量内核事件唤醒原语（`eventfd`/`signalfd` 或首版 `kqueue` 定时器+FD 订阅），替换 `user/wm/wm_main.c:349` 固定的 `poll_timeout = 20`，实现空闲零唤醒与低延迟合成 | 关联「其他 OS 设计借鉴」事件队列 | `user/wm` 空闲时 `poll()` 阻塞无 20ms 空转；鼠标/键盘/客户端 surface 提交延迟显著降低；`SUITE=wm` / `SUITE=terminal-wm` 双架构 SMP=1/2 全绿 |
 | **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**：依托已落地的真彩窗口化终端、`/bin/dte` 与 `/bin/tcc`，补齐跨窗口文本剪贴板 IPC、将 `user/monitor` 接入 `libwm`/`libgui` 窗口化面板，并解禁 aarch64 `wm`/`terminal-wm` E2E 套件 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ | 在 `user/wm` 下可多窗口并行完成 `dte` 编辑 → 剪贴板粘贴 → `tcc` 编译运行 → `monitor` 实时观测；`wm`/`terminal-wm` 在 x86_64 与 aarch64 均通过 E2E |
 | **`WB-3`** | **中** | **`wm_proto` 网络透明传输（v2）**：将 `libwm` 与 `user/wm` 的传输层抽象为支持本地 `AF_UNIX` 与 TCP/SSH 隧道转发（无共享内存通道自动回退为脏矩形 `lz4` 压缩增量帧），支持在主力机远程低延迟操作 RPi 5 / Dragon Q8B 上的原生 GUI 窗口 | 已有 `libwm`、`thirdpart/lz4`、Dropbear SSH | 本地 `AF_UNIX` 零拷贝路径保持零退化；经 TCP/SSH 转发可远程渲染并交互操作 `terminal` / `monitor` 窗口，配套 host/QEMU 协议回归全绿 |
 | **`WB-4`** | **低** | **`libgui` 资源生命周期、帧时序与归档审计收口**：补齐统一帧耗时统计、surface/layer 显式引用计数与反复创建销毁/低内存/池耗尽回归测试，并修复 `libk.a` 删源码残留与补齐归档成员一致性断言（收口原 P3 优化验证项） | 对应原 P3 优化验证遗留项 | 新增 `libgui` 生命周期/池耗尽 hosttest 全绿；`libk.a` 与 `libc.a` 均通过「归档成员 == 当前对象清单」构建审计 |
 
 ### 推荐三阶段推进节奏
 
-1. **阶段一（近期收敛）**：`VER-1`（AArch64 跨核 IPI quiesce）与 `WB-1`（消除 `user/wm` 20ms 轮询）——先消除双架构并发与合成器主循环的最后两处明显妥协。
+1. **阶段一（已闭环）**：`VER-1`（AArch64 跨核 IPI quiesce ✅）与 `WB-1`（BSD `kqueue`/`kevent` + 事件驱动 `user/wm` 消除 20ms 轮询 ✅）均已完成。
 2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架）→ `VER-3`（mini-lockdep 与确定性并发测试）→ `VER-4`（UDM Phase 2 + `DUP-21`）。
 3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
@@ -158,9 +156,8 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 | 建议优先级 | 新任务与首版范围 | 完成条件 | 设计来源 |
 |---|---|---|---|
 | P1 | **让用户程序主动收紧系统调用权限**。借鉴单向收紧原则，首版允许程序在打开输入后放弃后续路径打开权限；原生和兼容入口共用策略，限制随 fork/exec 继承。 | 两架构 systest 证明：已打开的 FD 仍可读，`open` 和 `openat` 均被拒绝，子进程和替换后的程序维持限制，再次调用也无法恢复权限。兼容入口在支持它的 profile 上覆盖。 | OpenBSD 允许进程逐步放弃一组操作。[pledge(2)](https://man.openbsd.org/pledge.2) |
-| P5 | **为用户态事件循环提供持久订阅**。在现有 poll 就绪判定上试做 BSD 风格的事件队列，首版只接管道可读和单调时钟定时器，供终端或桌面循环一次等待两类事件。 | systest 覆盖先写后订阅、先订阅后写、定时器到期和删除订阅；关闭管道再复用同一 FD 编号时，新管道不得收到旧订阅的通知。**前置**：`poll` SMP 竞态修复与 `MODE=systest` PR/nightly CI 门禁已于 2026-12-10 闭环。 | BSD kqueue 的注册、就绪检查与批量取回机制。[kqueue(2)](https://man.openbsd.org/kqueue.2) |
 
-权限收紧和事件队列涉及新用户态 ABI，各自先用一个调用方验证语义，再扩大覆盖范围。
+权限收紧涉及新用户态 ABI，先用一个调用方验证语义，再扩大覆盖范围（事件队列 P5 已随 `WB-1` 闭环）。
 
 ---
 
@@ -189,12 +186,14 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
 
-## 近期闭环索引（2026-12-15 ~ 2026-12-17）
+## 近期闭环索引（2026-12-15 ~ 2026-12-18）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **主线 B `WB-1` + P5 事件队列：BSD `kqueue`/`kevent` 持久事件队列与事件驱动 `user/wm` 合成器**（新增 `SYS_kqueue=98` / `SYS_kevent=99`、`EVFILT_{READ,WRITE,SIGNAL,TIMER,USER}`、`FD_KQUEUE` 生命周期钩子与 `kq_sig_interest` 信号路由；`user/wm` 主循环由 20ms `poll()` 切换为 `kevent(..., NULL)` 零空闲唤醒并新增 `loop_wakes` E2E 门禁；配套 `test_kqueue` 宿主单测与 `systest` `kqueue` 用例） | 12-18 | [changelog](changelog.md#2026-12-18) |
+| **主线 A `VER-1`：AArch64 跨核 IPI 远程 `mm` / TLB Quiesce**（实现 `aarch64_user_mm_quiesce()` 跨核 IPI 同步并解除 `PF_THREAD` 同核绑定限制） | 12-17 | [changelog](changelog.md#2026-12-18) |
 | **`user/terminal` 终端仿真与登录环境升级（SGR 16/256/RGB 色彩、粗体与反显、多参数 CSI/SGR/OSC/UTF-8、alt-screen 光标隔离、`ash -l` + `/etc/profile`）**（`ea6f4c2` / `bb6073c` / `82c09ef` / `5925821`，直写与 WM 双渲染器同步支持，配套 `test_terminal_core` 新增用例） | 12-17 | [changelog](changelog.md#2026-12-17) |
 | **`user/dte` 文本编辑器移植（`craigbarnes/dte` v1.11.1 双架构 static-PIE `/bin/dte`）与 `libc` 配套修复**（`cb1ed1b` / `0de84cf` / `0cd20de` / `d4aab97`：新增 `thirdpart/dte` 子模块、`config/dte/` 含内置 POSIX 正则引擎与最小补丁、`mk/components/dte.mk`；`libc/stdio/vsprintf.c` 补齐 C99 `%j`/`%t` 长度修饰符，`libc/include/signal.h` 修正 `sigaction.sa_mask` 类型） | 12-17 | [changelog](changelog.md#2026-12-17) |
 | **AArch64 流式 ELF 加载与 `mm/cow` 精确末次释放修复**（`c9b37ba`：用按页流式读取与按段映射替代 `aarch64_exec_read_elf()` 整文件预读，消除 `AARCH64_SPAWN_ELF_MAX_BYTES` 上限；`3a9e24f`：`mm/cow` 精确上报 last-free 状态以消除 aarch64 `user-runtime` SMP TOCTOU） | 12-17 | [changelog](changelog.md#2026-12-17) |
