@@ -46,6 +46,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 # package.  Mirror what run_test.py does.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.gui_test import (  # noqa: E402
     QmpClient,
     Surface,
@@ -196,7 +197,17 @@ class DesktopCaseRunner:
                 pass
         return False
 
+    def _serial_text(self) -> str:
+        if isinstance(self.session, MachineSession):
+            if self.session.serial_log.is_file():
+                return self.session.serial_log.read_text(encoding="utf-8", errors="replace")
+            return ""
+        return getattr(self.session, "text", "")
+
     def _send_canary(self, timeout: float = 5.0) -> bool:
+        if isinstance(self.session, MachineSession):
+            ok, rc, _ = self._run_cmd_with_rc("true", timeout=timeout)
+            return ok and rc == 0
         nonce = f"CANARY_{self.smp}_{time.time_ns()}"
         cmd = f"printf '__SHELL_%s__\\n' {nonce}\n".encode()
         offset_before = len(self.session.text)
@@ -214,6 +225,12 @@ class DesktopCaseRunner:
         return False
 
     def _run_cmd_with_rc(self, cmd: str, timeout: float = 10.0) -> Tuple[bool, int, str]:
+        if isinstance(self.session, MachineSession):
+            try:
+                rc, out = self.session.exec_cmd(cmd, timeout=timeout)
+                return True, rc, out
+            except TimeoutError:
+                return False, -1, ""
         nonce = f"CMD_{self.smp}_{time.time_ns()}"
         full_cmd = f"{cmd}\nprintf '__EXIT_%s_%d__\\n' {nonce} $?\n".encode()
         offset_before = len(self.session.text)
@@ -234,18 +251,25 @@ class DesktopCaseRunner:
     def _screendump(self, label: str, reasons: Optional[List[str]] = None) -> Optional[Surface]:
         shot_path = self.run_dir / f"{label}.ppm"
         try:
-            return self.qmp.screendump(shot_path)
+            res = self.qmp.screendump(shot_path)
+            if isinstance(res, Surface):
+                return res
+            return parse_ppm(shot_path.read_bytes())
         except Exception as exc:
             if reasons is not None:
                 reasons.append(f"QMP screendump failed at {label}: {exc}")
             return None
 
     def _observe_check_panic(self, label: str, reasons: List[str]) -> bool:
-        try:
-            self.session.observe(0.2)
-        except Exception:
-            pass
-        text = self.session.text
+        if isinstance(self.session, MachineSession):
+            time.sleep(0.2)
+            text = self._serial_text()
+        else:
+            try:
+                self.session.observe(0.2)
+            except Exception:
+                pass
+            text = self.session.text
         if _panic_in(text):
             reasons.append(f"[{label}] kernel panic detected in the serial log")
             return False
@@ -332,10 +356,11 @@ class DesktopCaseRunner:
                 latest = shot
                 if material_fraction(shot) >= MIN_MATERIAL_FRACTION:
                     return shot
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
+            if not isinstance(self.session, MachineSession):
+                try:
+                    self.session.observe(0.1)
+                except Exception:
+                    pass
             time.sleep(0.3)
         return latest
 
@@ -355,17 +380,18 @@ class DesktopCaseRunner:
                 latest = shot
                 if surface_diff(baseline, shot) >= MIN_SURFACE_DIFF:
                     return shot
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
+            if not isinstance(self.session, MachineSession):
+                try:
+                    self.session.observe(0.1)
+                except Exception:
+                    pass
             time.sleep(0.3)
         return latest
 
     def _serial_tail(self, limit: int = 1200) -> str:
         """serial 日志的尾部：失败原因里必须带上它。"""
         try:
-            text = self.session.text
+            text = self._serial_text()
         except Exception:
             return ""
         if not text:
@@ -391,50 +417,41 @@ class DesktopCaseRunner:
         reasons: List[str] = []
         outcomes: List[dict] = []
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        # AF_UNIX 的路径长度上限是 107 字节：socket 放 /tmp，证据留 run_dir。
-        qmp_sock = f"/tmp/os01-gd-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
-        testchan_log = self.run_dir / "testchan.log"
-        argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
-        if not self.session_factory:
-            argv.extend([
-                "-chardev", f"file,id=os01test,path={testchan_log}",
-                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
-                "-device", "pvpanic",
-            ])
-
         try:
             if self.session_factory:
+                qmp_sock = f"/tmp/os01-gd-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
+                argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
                 self.session = self.session_factory(
                     argv, self.run_dir, self.timeout, writable_stdin=True
                 )
+                self.session.start()
+                self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
+                self.qmp.connect()
             else:
-                from qemutests.harness.process import ProcessSession
-
-                self.session = ProcessSession(
-                    argv=argv,
-                    run_dir=self.run_dir,
-                    timeout_s=self.timeout,
-                    writable_stdin=True,
+                profile = MachineProfile(
+                    arch="x86_64",
+                    firmware=str(self.firmware),
+                    image=str(self.image),
+                    cpus=self.smp,
+                    memory="512",
+                    snapshot=True,
+                    interactive=True,
+                    pvpanic=True,
+                    extra_qemu_args=["-accel", "tcg"],
                 )
-            self.session.start()
+                self.session = MachineSession(profile, run_dir=self.run_dir)
+                self.session.start()
+                self.qmp = self.qmp_factory(str(self.session.qmp_socket)) if self.qmp_factory else self.session.qmp
+                if self.qmp_factory:
+                    self.qmp.connect()
         except Exception as exc:
-            reasons.append(f"QEMU launch failed: {exc}")
-            # The launch may have got as far as spawning QEMU (the log
-            # files are opened AFTER the spawn): close() must still run,
-            # or a half-started child becomes an orphan holding the disk
-            # image lock.
+            reasons.append(f"QEMU/QMP launch failed: {exc}")
             self.close()
             return False, reasons, outcomes
 
         try:
-            try:
-                if self.qmp_factory:
-                    self.qmp = self.qmp_factory(qmp_sock)
-                else:
-                    self.qmp = QmpClient(qmp_sock, timeout=15.0)
-                self.qmp.connect()
-            except Exception as exc:
-                reasons.append(f"QMP connect failed: {exc}")
+            if self.qmp is None:
+                reasons.append("QMP connect failed")
                 return False, reasons, outcomes
 
             # QMP 事件转录：注入的每一个按键都留证据。
@@ -450,7 +467,15 @@ class DesktopCaseRunner:
             # ── 场景 1：启动与握手 ──
             case_name = "boot/handshake"
             self.log(f"  [gui-desktop smp={self.smp}] starting {case_name}")
-            if not self._wait_shell():
+            if isinstance(self.session, MachineSession):
+                try:
+                    self.session.wait_ready(timeout=self.boot_timeout)
+                except TimeoutError:
+                    reasons.append(f"[{case_name}] boot timeout before testd ready")
+                    outcomes.append({"smp": self.smp, "case": case_name,
+                                     "status": "FAIL", "reason": reasons[-1]})
+                    return False, reasons, outcomes
+            elif not self._wait_shell():
                 reasons.append(f"[{case_name}] boot timeout before the shell prompt")
                 outcomes.append({"smp": self.smp, "case": case_name,
                                  "status": "FAIL", "reason": reasons[-1]})
@@ -493,7 +518,13 @@ class DesktopCaseRunner:
             # 后台启动：桌面接管显示后不退出，shell 仍然可用。
             # ``$!`` 与后台任务在同一条命令行里展开，不用依赖 shell 的
             # 跨命令行状态。PID 写进 /tmp/gd.pid，最后用它杀掉桌面。
-            self.session.send(b"/bin/desktop & printf '%s\\n' \"$!\" > /tmp/gd.pid\n")
+            if isinstance(self.session, MachineSession):
+                self._run_cmd_with_rc(
+                    "/bin/desktop & printf '%s\\n' \"$!\" > /tmp/gd.pid",
+                    timeout=self.cmd_timeout,
+                )
+            else:
+                self.session.send(b"/bin/desktop & printf '%s\\n' \"$!\" > /tmp/gd.pid\n")
 
             home = self._wait_for_desktop_surface(
                 "02_desktop_home", TAKEOVER_TIMEOUT_SECONDS
@@ -612,9 +643,15 @@ class DesktopCaseRunner:
                 reasons.append("failed to create 96 fixture directories")
                 return False, reasons, outcomes
 
-            self.session.send(
-                f"/bin/desktop probe {probe_nonce} & printf '%s\\n' \"$!\" > /tmp/gd_probe.pid\n".encode()
-            )
+            if isinstance(self.session, MachineSession):
+                self._run_cmd_with_rc(
+                    f"/bin/desktop probe {probe_nonce} & printf '%s\\n' \"$!\" > /tmp/gd_probe.pid",
+                    timeout=self.cmd_timeout,
+                )
+            else:
+                self.session.send(
+                    f"/bin/desktop probe {probe_nonce} & printf '%s\\n' \"$!\" > /tmp/gd_probe.pid\n".encode()
+                )
 
             st = self._wait_for_probe_seq(probe_nonce, 1, timeout=TAKEOVER_TIMEOUT_SECONDS)
             if st is None or st.get("nonce") != probe_nonce or st.get("surface") != "home":
@@ -1079,6 +1116,15 @@ class DesktopCaseRunner:
                     reasons, outcomes, case_name,
                     reasons[-1] if reasons else "panic",
                 )
+            if isinstance(self.session, MachineSession):
+                self.session.quit_testd(timeout=15.0)
+                v2_res = self.session.finish_testchan()
+                for perr in v2_res.errors:
+                    reasons.append(f"testchan v2 {perr.kind}: {perr.detail}")
+                if v2_res.failure_class:
+                    reasons.append(f"testchan v2 failure_class={v2_res.failure_class}")
+                if reasons:
+                    return False, reasons, outcomes
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
             return True, reasons, outcomes
@@ -1116,15 +1162,18 @@ class DesktopCaseRunner:
         errors: List[str] = []
         if self.qmp is not None:
             qmp, self.qmp = self.qmp, None
-            try:
-                qmp.close()
-            except Exception as exc:
-                errors.append(f"QMP close failed: {exc}")
+            if not (isinstance(self.session, MachineSession) and qmp is self.session.qmp):
+                try:
+                    qmp.close()
+                except Exception as exc:
+                    errors.append(f"QMP close failed: {exc}")
         if self.session is not None:
-            # ProcessSession 的收尾方法是 close()（不是 cleanup()）。
             session, self.session = self.session, None
             try:
-                session.close()
+                if isinstance(session, MachineSession):
+                    session.stop()
+                else:
+                    session.close()
             except Exception as exc:
                 errors.append(f"QEMU session close failed: {exc}")
         for err in errors:

@@ -14,7 +14,7 @@ TEST_QEMU_FLAVOR_dynamic-smp = KERNEL_SELFTEST=1
 TEST_QEMU_FLAVOR_dynamic-smp-product = 
 TEST_QEMU_FLAVOR_gfx = 
 TEST_QEMU_FLAVOR_gui = 
-TEST_QEMU_FLAVOR_gui-desktop = 
+TEST_QEMU_FLAVOR_gui-desktop = OS01_TESTD=1
 TEST_QEMU_FLAVOR_inittab-phase = INITTAB_FILE=config/inittab.test
 TEST_QEMU_FLAVOR_intr-x86 = 
 TEST_QEMU_FLAVOR_monitor = 
@@ -41,7 +41,7 @@ TEST_QEMU_IMG_dynamic-smp = $(TEST_SELFTEST_IMAGE)
 TEST_QEMU_IMG_dynamic-smp-product = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_gfx = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_gui = $(NORMAL_IMAGE)
-TEST_QEMU_IMG_gui-desktop = $(NORMAL_IMAGE)
+TEST_QEMU_IMG_gui-desktop = $(BUILD_DIR)/image/testd/disk.img
 TEST_QEMU_IMG_inittab-phase = $(TEST_INITTAB_IMAGE)
 TEST_QEMU_IMG_intr-x86 = $(BUILD_DIR)/image/intr-x86-fault-bp/disk.img
 TEST_QEMU_IMG_monitor = $(NORMAL_IMAGE)
@@ -86,7 +86,7 @@ dynamic-smp	x86_64-clang	x86-qemu	selftest	16,65	512	240	read-only	shared	nightl
 dynamic-smp-product	x86_64-clang	x86-qemu	none	16,65	512	300	read-only	shared	nightly	test-qemu SUITE=dynamic-smp-product	_test-suite-prepare	_test-suite-run	strict
 gfx	x86_64-clang	x86-qemu	none	1	512	60	read-only	shared	nightly	test-qemu SUITE=gfx	_test-suite-prepare	_test-suite-run	strict
 gui	x86_64-clang	x86-qemu	none	1,2	512	60	read-only	shared	nightly	test-qemu SUITE=gui	_test-suite-prepare	_test-suite-run	tolerant
-gui-desktop	x86_64-clang	x86-qemu	none	1	512	60	read-only	shared	nightly	test-qemu SUITE=gui-desktop	_test-suite-prepare	_test-suite-run	tolerant
+gui-desktop	x86_64-clang	x86-qemu	testd	1	512	60	read-only	shared	nightly	test-qemu SUITE=gui-desktop	_test-suite-prepare	_test-suite-run	tolerant
 inittab-phase	x86_64-clang	x86-qemu	inittab-test	1	512	60	isolated	shared	nightly	test-qemu SUITE=inittab-phase	_test-suite-prepare	_test-suite-run	strict
 intr-x86	x86_64-clang	x86-qemu	intr-x86	1	512	120	isolated	shared	nightly	test-qemu SUITE=intr-x86	_test-suite-prepare	_test-suite-run	strict
 kernel-selftest	x86_64-clang	x86-qemu	selftest	8	512	75	isolated	shared	pr	test-kernel-selftest	-	-	strict
