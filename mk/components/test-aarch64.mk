@@ -449,7 +449,7 @@ _test-aarch64-prep-systest:
 _test-aarch64-run-systest:
 	python3 qemutests/aarch64_systest.py \
 	  --gic-version $(AARCH64_GIC_VERSION) \
-	  --image "$(DISK_IMG)" \
+	  --image "$(call aarch64_variant_disk,systest)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --build-dir "$(BUILD_DIR)" \
