@@ -29,8 +29,8 @@
 #include <driver/fb.h>                /* fb_ops */
 #include <driver/fb_state.h>          /* fb_bootstrap_state, fb_publish_initial_mapping */
 #include <driver/gfx.h>               /* gfx_ops, gfx_init */
-#include <core/selftest.h>
-#include <sync/lockdep.h> /* for selftest_run_all (OS01_SELFTEST builds) */
+#include <core/selftest.h> /* for selftest_run_all (OS01_SELFTEST builds) */
+#include <sync/lockdep.h>
 #include <selftest/result.h> /* protocol-v1 coordinator (OS01_SELFTEST builds) */
 #include <memory/memory.h>   /* for struct boot_context / Virt_To_Phy */
 #include <memory/pmm.h>      /* for PMMngr, struct Page, alloc_pages, free_pages, ZONE_NORMAL */
