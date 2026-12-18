@@ -11,7 +11,8 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 ## Development requirements
 
 - `docs/` 下的文档只描述当前生效的内容，不记录历史状态。`docs/archive/`、`docs/superpowers/`、`docs/roadmap.md` 和 `docs/changelog.md` 除外。
-- `docs/superpowers/`（spec / plan / report 过程档案）与 `docs/archive/` 是**只读归档**：不新增、不修改、不回填其中的链接或路径，即使指针因后续重构失效也保持原样。需要更正的事实写进 `docs/` 现行文档或 `docs/changelog.md`。
+- `docs/superpowers/` 用于归档开发过程文档。新任务的 spec、plan、report 分别写入 `specs/`、`plans/`、`reports/` 子目录，评审期间可直接修订本任务的文档。**仅在文档清理时将该目录视为只读**。
+- `docs/archive/` 始终只读，不新增、不修改。清理文档时，保留两个归档目录的原貌，即使后续重构导致链接或路径失效也不回填。需要更正的事实写进 `docs/` 现行文档或 `docs/changelog.md`。
 - 按需使用 superpowers 技能集合。代码变更少于 100 行的小型修改直接实施。
 - 各内核子系统的代码保持架构中立，仅在逻辑需要操作硬件时使用架构专属实现。
 
