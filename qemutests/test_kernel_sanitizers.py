@@ -158,7 +158,7 @@ class SanitizerBuildContract(unittest.TestCase):
         self.assertNotIn("-fno-sanitize=kernel-address", ubsan_runtime)
 
         kasan_main = compile_command(kasan, "core/main.c")
-        self.assertIn("-fsanitize=kernel-address -mllvm -asan-globals=0 ",
+        self.assertIn("-fsanitize=kernel-address -mllvm -asan-globals=1 ",
                       kasan_main)
         self.assertIn("-mllvm -asan-stack=0", kasan_main)
         self.assertIn("-DOS01_KASAN=1", kasan_main)
@@ -359,6 +359,31 @@ class SanitizerBuildContract(unittest.TestCase):
                 "an instrumented object must still reference the report "
                 "handlers")
 
+    def test_global_registration_rejects_mixed_ctor(self):
+        """A non-asan.module_ctor entry in .init_array.1 must fail the link."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_c = Path(tmp) / "bad_ctor.c"
+            bad_o = Path(tmp) / "bad_ctor.o"
+            bad_c.write_text(
+                "static void stray_ctor(void) {}\n"
+                "__attribute__((section(\".init_array.1\"), used))\n"
+                "void (*stray_ptr)(void) = stray_ctor;\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                ["clang", "--target=x86_64-unknown-linux-gnu", "-c",
+                 str(bad_c), "-o", str(bad_o)],
+                check=True,
+            )
+            res = subprocess.run(
+                ["make", "KERNEL_KASAN=1",
+                 f"KERNEL_EXTRA_LDFLAGS={bad_o}",
+                 str(BUILD_DIR / "artifacts" / "kernel" / "san-kasan" / "kernel.bin")],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0,
+                                "mixed .init_array.1 ctor must be rejected")
+
     def test_runtime_is_arch_neutral(self):
         """The KASan runtime core must not reach into x86 page tables.
 
@@ -457,6 +482,11 @@ class SanitizerLiveProbe(unittest.TestCase):
               "[san-probe] armed:kasan-stack",
               "WRITE of 1 byte(s) at ",
               "stack/alloca redzone",
+              "[kernel panic] kasan: invalid memory access detected"]),
+            ("kasan-global", "kasan", "KERNEL_KASAN=1",
+             ["[san-probe] armed:kasan-global",
+              "WRITE of 1 byte(s) at ",
+              "global redzone (past object end)",
               "[kernel panic] kasan: invalid memory access detected"]),
         )
         for test_name, variant, knob, needles in cases:

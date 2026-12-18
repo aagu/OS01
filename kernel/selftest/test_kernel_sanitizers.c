@@ -113,6 +113,24 @@ static void sanitizer_probe_stack(void)
 }
 #endif
 
+#if defined(KERNEL_SANITIZER_TEST_KASAN_GLOBAL)
+static volatile unsigned char g_san_probe_buf[16] = { 1 };
+
+static void sanitizer_probe_global(void)
+{
+    volatile unsigned long valid_idx = 15;
+    g_san_probe_buf[valid_idx] = 0x55;
+    if (g_san_probe_buf[valid_idx] != 0x55) {
+        log_err("[san-probe] kasan-global valid tail mismatch\n");
+        return;
+    }
+    log_info("[san-probe] armed:kasan-global\n");
+    volatile unsigned long oob_idx = 20;
+    g_san_probe_buf[oob_idx] = 0x41; // global right redzone (0xf9)
+    log_info("[san-probe] kasan-global did not trip\n");
+}
+#endif
+
 // Dispatched from kernel_main under the KERNEL_SANITIZER_TEST_* macros.
 void sanitizer_probe_run(void)
 {
@@ -128,5 +146,8 @@ void sanitizer_probe_run(void)
 #endif
 #if defined(KERNEL_SANITIZER_TEST_KASAN_STACK)
     sanitizer_probe_stack();
+#endif
+#if defined(KERNEL_SANITIZER_TEST_KASAN_GLOBAL)
+    sanitizer_probe_global();
 #endif
 }

@@ -185,15 +185,15 @@ KERNEL_SANITIZER_TEST ?= none
 $(eval $(call _require_bool_var,KERNEL_UBSAN))
 $(eval $(call _require_bool_var,KERNEL_KASAN))
 $(eval $(call _require_bool_var,KERNEL_LOCKDEP))
-ifeq ($(filter $(KERNEL_SANITIZER_TEST),none ubsan kasan kasan-stack),)
-$(error KERNEL_SANITIZER_TEST='$(KERNEL_SANITIZER_TEST)' is not one of: none ubsan kasan kasan-stack)
+ifeq ($(filter $(KERNEL_SANITIZER_TEST),none ubsan kasan kasan-stack kasan-global),)
+$(error KERNEL_SANITIZER_TEST='$(KERNEL_SANITIZER_TEST)' is not one of: none ubsan kasan kasan-stack kasan-global)
 endif
 ifeq ($(KERNEL_SANITIZER_TEST),ubsan)
 ifneq ($(KERNEL_UBSAN),1)
 $(error KERNEL_SANITIZER_TEST=ubsan requires KERNEL_UBSAN=1)
 endif
 endif
-ifneq ($(filter $(KERNEL_SANITIZER_TEST),kasan kasan-stack),)
+ifneq ($(filter $(KERNEL_SANITIZER_TEST),kasan kasan-stack kasan-global),)
 ifneq ($(KERNEL_KASAN),1)
 $(error KERNEL_SANITIZER_TEST=$(KERNEL_SANITIZER_TEST) requires KERNEL_KASAN=1)
 endif

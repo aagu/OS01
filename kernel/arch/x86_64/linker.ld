@@ -56,6 +56,14 @@ SECTIONS
 		PROVIDE(__ktest_cases_end = .);
 	} :text
 
+	.kasan_init :
+	{
+		. = ALIGN(8);
+		PROVIDE(__kasan_init_start = .);
+		KEEP(*(.init_array.1))
+		PROVIDE(__kasan_init_end = .);
+	} :text
+
 	_erodata = .;
 
 	. = ALIGN(8);

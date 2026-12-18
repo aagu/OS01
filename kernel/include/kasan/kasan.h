@@ -91,8 +91,13 @@ void kasan_stack_release(uintptr_t base, unsigned long size);
 int kasan_verify_alloca_shadow(uintptr_t addr, unsigned long size);
 int kasan_verify_shadow_zero(uintptr_t addr, unsigned long size);
 
+// Register compiler-emitted global redzones (.init_array.1) after the
+// writable shadow is installed and before kasan_poison_arm().
+void kasan_register_image_globals(void);
+
 #ifdef OS01_HOST_TEST
 void kasan_shadow_mark_installed_for_test(void);
+void kasan_globals_set_image_bounds_for_test(uintptr_t lo, uintptr_t hi);
 #endif
 
 // Report path — also used by the sanitizer probe fixture.  Always fatal.
@@ -129,6 +134,9 @@ static inline void kasan_shadow_release(uintptr_t va, unsigned long size)
 static inline void kasan_stack_release(uintptr_t base, unsigned long size)
 {
     (void)base; (void)size;
+}
+static inline void kasan_register_image_globals(void)
+{
 }
 
 #endif /* OS01_KASAN */

@@ -24,6 +24,7 @@
 SAN_RUNTIME_LIST := \
     ubsan/ubsan.c \
     kasan/kasan.c \
+    kasan/globals.c \
     kasan/kasan_boot.c \
     arch/x86_64/memory/kasan_shadow.c
 

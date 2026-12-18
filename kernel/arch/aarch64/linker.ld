@@ -112,6 +112,10 @@ SECTIONS
         PROVIDE(__ktest_cases_start = .);
         KEEP(*(.ktest_cases))
         PROVIDE(__ktest_cases_end = .);
+        . = ALIGN(8);
+        PROVIDE(__kasan_init_start = .);
+        KEEP(*(.init_array.1))
+        PROVIDE(__kasan_init_end = .);
         _rodata_end = .;
     } :text
 

@@ -232,6 +232,7 @@ void kasan_shadow_install(const struct boot_context *bootctx)
     kernel_map[KASAN_FB_PML4_INDEX] = fbpud_pa | PAGE_KERNEL_PGD;
     tlb_shootdown();
     kasan_shadow_installed = 1;
+    kasan_register_image_globals();
     kasan_poison_arm();
 
     log_info("kasan: real shadow installed (%lu 2MiB frames, %u spans)\n",
@@ -350,6 +351,36 @@ void kasan_shadow_release(uintptr_t va, unsigned long size)
         shadow_cur = chunk_end;
     }
     spin_unlock_irqrestore(&kasan_shadow_lock, irq_flags);
+}
+
+int arch_kasan_shadow_mapped(uintptr_t va, unsigned long size)
+{
+    if (!kasan_shadow_installed || size == 0 || va < KASAN_KERNEL_VA_BASE ||
+        va > UINTPTR_MAX - size)
+        return 0;
+
+    uint64_t shadow_cur = ((uint64_t)va >> 3) + KASAN_SHADOW_OFFSET;
+    uint64_t shadow_end = (((uint64_t)va + (uint64_t)size) >> 3) + KASAN_SHADOW_OFFSET;
+    if (shadow_end <= shadow_cur)
+        return 0;
+
+    while (shadow_cur < shadow_end) {
+        size_t slot = (size_t)((shadow_cur >> 39) & 511);
+        if ((slot != KASAN_SHADOW_PML4_INDEX && slot != KASAN_FB_PML4_INDEX) ||
+            !(kernel_map[slot] & PAGE_VALID))
+            return 0;
+        uint64_t *pud = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(kernel_map[slot]));
+        size_t pud_idx = (size_t)((shadow_cur >> 30) & 511);
+        if (!(pud[pud_idx] & PAGE_VALID) || (pud[pud_idx] & PAGE_HUGE))
+            return 0;
+        uint64_t *pd = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pud[pud_idx]));
+        size_t pmd_idx = (size_t)((shadow_cur >> 21) & 511);
+        if ((pd[pmd_idx] & (PAGE_VALID | PAGE_HUGE)) != (PAGE_VALID | PAGE_HUGE))
+            return 0;
+        uint64_t next_2m = (shadow_cur & PAGE_2M_MASK) + PAGE_2M_SIZE;
+        shadow_cur = (shadow_end < next_2m) ? shadow_end : next_2m;
+    }
+    return 1;
 }
 
 // ── arch diagnostic callback ─────────────────────────────────

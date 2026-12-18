@@ -24,6 +24,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <kasan/kasan.h>
 #include <arch/kasan.h>
@@ -80,8 +82,19 @@ struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_fla
     return pg;
 }
 
+static int g_panic_exit_77 = 0;
+
+extern int host_fork_for_test(void);
+extern void host_exit_for_test(int code);
+
 void tlb_shootdown(void) { g_tlb_shootdown_calls++; }
-void kpanic(const char *fmt, ...) { (void)fmt; g_panic_calls++; }
+void kpanic(const char *fmt, ...)
+{
+    (void)fmt;
+    g_panic_calls++;
+    if (g_panic_exit_77)
+        host_exit_for_test(77);
+}
 int _log_write(int level, const char *fmt, ...) { (void)level; (void)fmt; return 0; }
 int arch_boot_direct_map_ranges(const struct MEMORY_RANGE **out, size_t *count)
 {
@@ -313,6 +326,104 @@ static void test_alloca_poison_and_unpoison(void)
     munmap(shadow_win, PAGE_2M_SIZE);
 }
 
+struct host_kasan_global {
+    uintptr_t beg;
+    uintptr_t size;
+    uintptr_t size_with_redzone;
+    uintptr_t name;
+    uintptr_t module_name;
+    uintptr_t has_dynamic_init;
+    uintptr_t location;
+    uintptr_t odr_indicator;
+};
+
+extern void __asan_register_globals(void *table, unsigned long count);
+
+static void run_panic_77_case(void (*fn)(void))
+{
+    int pid = host_fork_for_test();
+    assert(pid >= 0);
+    if (pid == 0) {
+        g_panic_exit_77 = 1;
+        fn();
+        host_exit_for_test(0);
+    }
+    int status = 0;
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 77);
+}
+
+static uintptr_t g_bad_base;
+static void bad_count_overflow(void)
+{
+    struct host_kasan_global tbl = { .beg = g_bad_base, .size = 9, .size_with_redzone = 32 };
+    __asan_register_globals(&tbl, (~0UL / sizeof(tbl)) + 1UL);
+}
+static void bad_misaligned_tbl(void)
+{
+    __asan_register_globals((void *)(g_bad_base + 1), 1);
+}
+static void bad_truncated_tbl(void)
+{
+    struct host_kasan_global tbl = { .beg = g_bad_base, .size = 9, .size_with_redzone = 32 };
+    kasan_globals_set_image_bounds_for_test((uintptr_t)&tbl, (uintptr_t)&tbl + 32);
+    __asan_register_globals(&tbl, 1);
+}
+static void bad_unmapped_shadow(void)
+{
+    struct host_kasan_global tbl = { .beg = g_bad_base, .size = 9, .size_with_redzone = 32 };
+    kasan_globals_set_image_bounds_for_test(g_bad_base, g_bad_base + 0x10000);
+    __asan_register_globals(&tbl, 1);
+}
+
+static void test_globals_registration(void)
+{
+    setup_installed_shadow();
+    uintptr_t base = KASAN_KERNEL_VA_BASE + 0x10000ULL;
+    assert(kasan_shadow_prepare(base, PAGE_2M_SIZE) == 0);
+    uint8_t *sh = lookup_shadow_ptr(base);
+    assert(sh != NULL);
+
+    void *shadow_win = mmap((void *)(uintptr_t)KASAN_SHADOW_BASE, PAGE_2M_SIZE,
+                            PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                            -1, 0);
+    assert(shadow_win != MAP_FAILED);
+    uint8_t *sh_win = (uint8_t *)shadow_win + (0x10000ULL >> 3);
+
+    struct host_kasan_global g9 = {
+        .beg = base,
+        .size = 9,
+        .size_with_redzone = 32,
+    };
+    uintptr_t tbl_lo = (uintptr_t)&g9 < base ? (uintptr_t)&g9 : base;
+    uintptr_t tbl_hi = ((uintptr_t)(&g9 + 1) > base + 64) ? (uintptr_t)(&g9 + 1) : (base + 64);
+    kasan_globals_set_image_bounds_for_test(tbl_lo, tbl_hi);
+
+    __asan_register_globals(&g9, 1);
+    assert(sh_win[0] == 0x00);
+    assert(sh_win[1] == 0x01);
+    assert(sh_win[2] == KASAN_SHADOW_GLOBAL_RIGHT);
+    assert(sh_win[3] == KASAN_SHADOW_GLOBAL_RIGHT);
+
+    /* Idempotent re-registration preserves [0, 1, 0xf9, 0xf9] */
+    __asan_register_globals(&g9, 1);
+    assert(sh_win[0] == 0x00 && sh_win[1] == 0x01 && sh_win[2] == KASAN_SHADOW_GLOBAL_RIGHT);
+
+    /* Malformed tables panic (exit 77 in child) without touching shadow */
+    memset(shadow_win, 0xAA, PAGE_2M_SIZE);
+    g_bad_base = base;
+    run_panic_77_case(bad_count_overflow);
+    run_panic_77_case(bad_misaligned_tbl);
+    run_panic_77_case(bad_truncated_tbl);
+    /* Clear shadow PUD so bad_unmapped_shadow sees unmapped shadow */
+    memset(g_shadow_pud, 0, PAGE_4K_SIZE);
+    run_panic_77_case(bad_unmapped_shadow);
+    assert(sh_win[0] == 0xAA);
+
+    munmap(shadow_win, PAGE_2M_SIZE);
+}
+
 static void test_no_panics_seen(void)
 {
     assert(g_panic_calls == 0);
@@ -324,6 +435,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_mapping_lifetime_2m),
     TEST_ENTRY(test_aliases_independent),
     TEST_ENTRY(test_alloca_poison_and_unpoison),
+    TEST_ENTRY(test_globals_registration),
     TEST_ENTRY(test_no_panics_seen),
 TEST_LIST_END
 

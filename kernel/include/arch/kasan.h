@@ -101,6 +101,7 @@ extern "C" {
 // shadow bytes).  Runs from the fatal report path only.
 struct boot_context;
 void arch_kasan_dump_shadow(uintptr_t va);
+int arch_kasan_shadow_mapped(uintptr_t va, unsigned long size);
 
 #ifdef __cplusplus
 }

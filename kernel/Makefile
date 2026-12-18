@@ -109,7 +109,7 @@ ifeq ($(KERNEL_UBSAN),1)
 SANITIZER_RUNTIME_C_SOURCES += ubsan/ubsan.c
 endif
 ifeq ($(KERNEL_KASAN),1)
-SANITIZER_RUNTIME_C_SOURCES += kasan/kasan.c
+SANITIZER_RUNTIME_C_SOURCES += kasan/kasan.c kasan/globals.c
 endif
 # Sanitizer boot entry: linked for EITHER knob (GS pre-seed serves both;
 # the low-VA handoff copy only matters under KASan).  x86-only.
@@ -128,6 +128,9 @@ KERNEL_SANITIZER_TEST_FLAGS := -DKERNEL_SANITIZER_TEST_KASAN=1
 else ifeq ($(KERNEL_SANITIZER_TEST),kasan-stack)
 KERNEL_SANITIZER_FIXTURE_C_SOURCES := selftest/test_kernel_sanitizers.c
 KERNEL_SANITIZER_TEST_FLAGS := -DKERNEL_SANITIZER_TEST_KASAN_STACK=1
+else ifeq ($(KERNEL_SANITIZER_TEST),kasan-global)
+KERNEL_SANITIZER_FIXTURE_C_SOURCES := selftest/test_kernel_sanitizers.c
+KERNEL_SANITIZER_TEST_FLAGS := -DKERNEL_SANITIZER_TEST_KASAN_GLOBAL=1
 endif
 # De-instrumentation flag for the sanitizer runtime objects.  NB: kernel
 # -address is its own sanitizer kind — -fno-sanitize=address does NOT turn
@@ -655,7 +658,7 @@ ifeq ($(KERNEL_KASAN),1)
 # relocation plus the global __stack_chk_fail the stack-canary audit
 # (qemutests/stack_canary_audit.py) requires.
 KERNEL_SANITIZER_CFLAGS += -mstack-protector-guard=global
-KERNEL_SANITIZER_CFLAGS += -fsanitize=kernel-address -mllvm -asan-globals=0 -mllvm -asan-stack=1 -DOS01_KASAN=1
+KERNEL_SANITIZER_CFLAGS += -fsanitize=kernel-address -mllvm -asan-globals=1 -mllvm -asan-stack=1 -DOS01_KASAN=1
 endif
 ALL_CFLAGS += $(KERNEL_SANITIZER_CFLAGS)
 ALL_CFLAGS += $(KERNEL_SANITIZER_TEST_FLAGS)
@@ -1536,6 +1539,19 @@ $(BUILD_DIR)/kernel.elf.stage1: $(KERNEL_OBJECTS) $(LIBC_BUILD_DIR)/lib/libk.a $
 	set -- $(EFFECTIVE_CC) $(ALL_LDFLAGS) -o "$$elf_tmp" $(KERNEL_OBJECTS) -T $(LINKER_SCRIPT) $(LIBS) $(KERNEL_RUNTIME_INPUTS); \
 	if [ "$(KERNEL_LINK_FAULT_INJECT)" = stage1-link ]; then echo "ERROR: injected stage1 link failure" >&2; false; fi; \
 	"$$@"; \
+	if [ "$(KERNEL_KASAN)" = 1 ]; then \
+	  kasan_bin="$$elf_tmp.kasan_init.bin"; \
+	  $(OBJ_CPY) --dump-section .kasan_init="$$kasan_bin" "$$elf_tmp" 2>/dev/null || : > "$$kasan_bin"; \
+	  python3 -c 'import struct, subprocess, sys; \
+	    data = open(sys.argv[1], "rb").read(); \
+	    ptrs = [struct.unpack("<Q", data[i:i+8])[0] for i in range(0, len(data), 8) if struct.unpack("<Q", data[i:i+8])[0] != 0]; \
+	    nm = subprocess.check_output([sys.argv[2], sys.argv[3]], text=True); \
+	    ctors = {int(l.split()[0], 16) for l in nm.splitlines() if len(l.split()) >= 3 and "asan.module_ctor" in l.split()[2]}; \
+	    bad = [hex(p) for p in ptrs if p not in ctors]; \
+	    sys.exit(0 if not bad else f"ERROR: non-asan.module_ctor entries in .kasan_init: {bad}")' \
+	    "$$kasan_bin" "$(HOST_NM)" "$$elf_tmp"; \
+	  rm -f "$$kasan_bin"; \
+	fi; \
 	write_command stage1 "$$@" > "$$partial_tmp"; \
 	if [ "$(KERNEL_LINK_FAULT_INJECT)" = stage1-publish ]; then echo "ERROR: injected stage1 publish failure" >&2; false; fi; \
 	mv "$$elf_tmp" "$@"; \
