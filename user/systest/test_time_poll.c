@@ -623,3 +623,94 @@ void test_tiocspgrp_roundtrip(void) {
     close(fd);
 }
 
+
+// ── kqueue/kevent syscall (WB-1) ─────────────────────────────
+void test_kqueue_basic(void) {
+    int kq = kqueue();
+    CHECK3(kq >= 0, "kqueue", "kqueue() returns valid fd");
+    if (kq < 0) return;
+
+    struct timespec zero = { 0, 0 };
+    struct kevent ch, ev;
+
+    // 1. Write-before-subscribe on pipe
+    int p1[2];
+    if (pipe(p1) != 0) { FAIL("kqueue", "pipe1 failed"); close(kq); return; }
+    char byte = 'A';
+    write(p1[1], &byte, 1);
+    EV_SET(&ch, (uintptr_t)p1[0], EVFILT_READ, EV_ADD, 0, 0, (void *)0x101);
+    int n = kevent(kq, &ch, 1, &ev, 1, &zero);
+    CHECK3(n == 1 && ev.ident == (uintptr_t)p1[0] && ev.filter == EVFILT_READ && ev.udata == (void *)0x101,
+           "kqueue", "write-before-subscribe pipe read ready");
+    read(p1[0], &byte, 1);
+
+    // 2. Subscribe-before-write via fork child
+    pid_t pid = fork();
+    if (pid == 0) {
+        struct timespec slp = { 0, 20000000 }; // 20ms
+        nanosleep(&slp, NULL);
+        char b = 'B';
+        write(p1[1], &b, 1);
+        _exit(0);
+    }
+    struct timespec tmo = { 1, 0 };
+    n = kevent(kq, NULL, 0, &ev, 1, &tmo);
+    CHECK3(n == 1 && ev.ident == (uintptr_t)p1[0] && ev.filter == EVFILT_READ,
+           "kqueue", "subscribe-before-write blocking wakeup");
+    read(p1[0], &byte, 1);
+    waitpid(pid, NULL, 0);
+
+    // 3. EV_DELETE removes subscription
+    EV_SET(&ch, (uintptr_t)p1[0], EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    n = kevent(kq, &ch, 1, NULL, 0, &zero);
+    CHECK3(n == 0, "kqueue", "EV_DELETE returns 0");
+    write(p1[1], &byte, 1);
+    n = kevent(kq, NULL, 0, &ev, 1, &zero);
+    CHECK3(n == 0, "kqueue", "deleted fd produces no event");
+    read(p1[0], &byte, 1);
+
+    // 4. Close pipe and reuse fd number -> no stale subscription pollution
+    EV_SET(&ch, (uintptr_t)p1[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+    kevent(kq, &ch, 1, NULL, 0, &zero);
+    int old_fd = p1[0];
+    close(p1[0]);
+    close(p1[1]);
+    int p2[2];
+    if (pipe(p2) == 0) {
+        write(p2[1], &byte, 1);
+        n = kevent(kq, NULL, 0, &ev, 1, &zero);
+        CHECK3(p2[0] == old_fd && n == 0, "kqueue", "fd close + reuse has no stale knote");
+        close(p2[0]);
+        close(p2[1]);
+    } else {
+        FAIL("kqueue", "pipe2 failed");
+    }
+
+    // 5. EVFILT_TIMER oneshot expiration
+    EV_SET(&ch, 42, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 25, (void *)0x42);
+    struct timespec tmo2 = { 1, 0 };
+    n = kevent(kq, &ch, 1, &ev, 1, &tmo2);
+    CHECK3(n == 1 && ev.ident == 42 && ev.filter == EVFILT_TIMER && ev.data == 1 && ev.udata == (void *)0x42,
+           "kqueue", "EVFILT_TIMER EV_ONESHOT fires");
+
+    // 6. EVFILT_USER trigger
+    EV_SET(&ch, 7, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 99, (void *)0x7);
+    n = kevent(kq, &ch, 1, &ev, 1, &zero);
+    CHECK3(n == 1 && ev.ident == 7 && ev.filter == EVFILT_USER && ev.data == 99,
+           "kqueue", "EVFILT_USER NOTE_TRIGGER fires");
+
+    // 7. EVFILT_SIGNAL with blocked SIGUSR1
+    sigset_t set, oldset;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &set, &oldset);
+    EV_SET(&ch, SIGUSR1, EVFILT_SIGNAL, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+    kevent(kq, &ch, 1, NULL, 0, &zero);
+    kill(getpid(), SIGUSR1);
+    n = kevent(kq, NULL, 0, &ev, 1, &tmo2);
+    CHECK3(n == 1 && ev.ident == SIGUSR1 && ev.filter == EVFILT_SIGNAL && ev.data == 1,
+           "kqueue", "EVFILT_SIGNAL delivers blocked SIGUSR1");
+    sigprocmask(SIG_SETMASK, &oldset, NULL);
+
+    close(kq);
+}

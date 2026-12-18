@@ -379,6 +379,7 @@ static const test_case_t tests[] = {
     {"time_conversion",   "time conversion",   test_time_conversion,        1, 0},
     {"signal_handler_sync", "signal handler sync", test_signal_handler_sync, 1, 0},
     {"poll",              "poll syscall",      test_poll,                    1, 0},
+    {"kqueue",            "kqueue/kevent syscall", test_kqueue_basic,        1, 0},
     {"putchar",           "putchar syscall",   test_putchar,                 1, 1},
     {"socket_domain",     "socket domain validation", test_socket_domain,       1, 0},
     {"unix_socketpair",   "unix stream socketpair", test_unix_socketpair,       1, 0},

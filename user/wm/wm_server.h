@@ -51,6 +51,8 @@ typedef struct wm_client_conn {
     bool       in_use;
     bool       greeted;
     bool       drop_requested;
+    bool       kq_registered;
+    bool       kq_write_armed;
     int        fd;
     uint32_t   peer_pid;
     uint8_t    rx_buf[WM_CLIENT_RX_CAP];

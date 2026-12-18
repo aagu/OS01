@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <poll.h>
+#include <sys/event.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -112,6 +113,7 @@ void test_getrandom(void);
 void test_gettimeofday(void);
 void test_hostile(void);
 void test_integer_conversions(void);
+void test_kqueue_basic(void);
 void itimer_exec_probe(int argc, char **argv);
 void test_itimer_one_shot(void);
 void test_itimer_cancel(void);

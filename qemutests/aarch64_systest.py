@@ -45,6 +45,7 @@ REQUIRED_CASES: tuple[str, ...] = (
     "exec_dyn_link_missing",
     "exec_dyn_link_baddyn",
     "poll",
+    "kqueue",
     "select_basic",
     "select_timeout",
     "select_multifd",

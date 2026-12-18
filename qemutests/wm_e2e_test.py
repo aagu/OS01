@@ -557,6 +557,36 @@ class WmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, f"release grab 'u' failed in wm: {wm_kv}")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
+
+            # ── 5b. Event-driven idle zero-spin check (WB-1) ──
+            case_name = "wm_idle_zero_spin"
+            self.log(f"  [wm smp={self.smp}] {case_name}")
+            idle_kv0 = self._read_kv_file(wm_probe, timeout=3.0)
+            if not idle_kv0 or "loop_wakes" not in idle_kv0:
+                return self._fail(reasons, outcomes, case_name, f"missing loop_wakes in wm probe: {idle_kv0}")
+            wakes_before = int(idle_kv0["loop_wakes"])
+            ptr_before_x = int(idle_kv0.get("ptr_x", "0"))
+            time.sleep(0.30)
+            # Trigger a single probe refresh via small pointer nudge
+            self._move_rel(4, 0)
+            idle_kv1 = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("ptr_x", "0")) != ptr_before_x,
+                timeout=4.0,
+            )
+            if not idle_kv1 or "loop_wakes" not in idle_kv1:
+                return self._fail(reasons, outcomes, case_name, f"probe did not refresh after idle nudge: {idle_kv1}")
+            wakes_after = int(idle_kv1["loop_wakes"])
+            wake_delta = wakes_after - wakes_before
+            if wake_delta > 3:
+                return self._fail(
+                    reasons,
+                    outcomes,
+                    case_name,
+                    f"idle 300ms wake_delta={wake_delta} > 3 (before={wakes_before}, after={wakes_after})",
+                )
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
             # ── 6. SIGKILL foreground client -> wm survives & focus falls back ──
             case_name = "wm_sigkill_reclaim"
             self.log(f"  [wm smp={self.smp}] {case_name}")

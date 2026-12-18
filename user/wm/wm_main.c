@@ -1,12 +1,12 @@
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,13 +21,15 @@
 #include "wm_scene.h"
 #include "wm_server.h"
 
-static volatile int g_stop = 0;
+#define WM_TIMER_FRAME  1u
+#define WM_TIMER_PS2    2u
 
-static void on_stop_signal(int sig)
-{
-    (void)sig;
-    g_stop = 1;
-}
+#define WM_UDATA_LISTEN ((void *)(uintptr_t)0xFFFF0001u)
+#define WM_UDATA_KBD    ((void *)(uintptr_t)0xFFFF0002u)
+#define WM_UDATA_MOUSE  ((void *)(uintptr_t)0xFFFF0003u)
+
+#define WM_MAX_CHANGES  (4u + 2u * WM_MAX_CLIENTS)
+#define WM_MAX_EVENTS   (8u + 2u * WM_MAX_CLIENTS)
 
 static uint64_t monotonic_ms(void)
 {
@@ -38,7 +40,8 @@ static uint64_t monotonic_ms(void)
     return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
 }
 
-static void write_probe_state(const char *nonce, const wm_server_t *srv, bool force)
+static void write_probe_state(const char *nonce, const wm_server_t *srv,
+                              uint64_t loop_wakes, bool force)
 {
     if (!nonce || nonce[0] == '\0' || !srv) {
         return;
@@ -84,7 +87,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv, bool fo
     }
     fprintf(fp,
             "ready=1\nscreen_w=%d\nscreen_h=%d\nclients=%u\nwindows=%u\n"
-            "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n",
+            "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n"
+            "loop_wakes=%llu\n",
             sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
@@ -92,7 +96,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv, bool fo
             sc->pointer_grab_win,
             sc->keyboard_grab_win,
             sc->ptr_x,
-            sc->ptr_y);
+            sc->ptr_y,
+            (unsigned long long)loop_wakes);
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
         if (!w) {
@@ -191,6 +196,33 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
     }
 }
 
+static int wm_kq_sync_clients(wm_server_t *srv, struct kevent *changes, int cap)
+{
+    int n = 0;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        wm_client_conn_t *c = &srv->clients[i];
+        if (!c->in_use || c->fd < 0) {
+            continue;
+        }
+        if (!c->kq_registered && n < cap) {
+            EV_SET(&changes[n++], (uintptr_t)c->fd, EVFILT_READ,
+                   EV_ADD, 0, 0, (void *)(uintptr_t)i);
+            c->kq_registered = true;
+        }
+        bool want_write = (c->tx_len > 0u);
+        if (want_write && !c->kq_write_armed && n < cap) {
+            EV_SET(&changes[n++], (uintptr_t)c->fd, EVFILT_WRITE,
+                   EV_ADD, 0, 0, (void *)(uintptr_t)i);
+            c->kq_write_armed = true;
+        } else if (!want_write && c->kq_write_armed && n < cap) {
+            EV_SET(&changes[n++], (uintptr_t)c->fd, EVFILT_WRITE,
+                   EV_DELETE, 0, 0, NULL);
+            c->kq_write_armed = false;
+        }
+    }
+    return n;
+}
+
 int main(int argc, char **argv)
 {
     const char *sock_path = WM_DEFAULT_SOCKET_PATH;
@@ -211,8 +243,15 @@ int main(int argc, char **argv)
     }
 
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGINT, on_stop_signal);
-    signal(SIGTERM, on_stop_signal);
+
+    /* Block SIGINT/SIGTERM/SIGCHLD before fork() so EVFILT_SIGNAL consumes them
+     * race-free without signal-before-wait or signal_clear_ignored() races. */
+    sigset_t kq_sigs;
+    sigemptyset(&kq_sigs);
+    sigaddset(&kq_sigs, SIGINT);
+    sigaddset(&kq_sigs, SIGTERM);
+    sigaddset(&kq_sigs, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &kq_sigs, NULL);
 
     int fb_fd = open("/dev/fb", O_RDONLY);
     if (fb_fd < 0) {
@@ -280,6 +319,47 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    int kq = kqueue();
+    if (kq < 0) {
+        fprintf(stderr, "wm: kqueue() failed (errno=%d)\n", errno);
+        wm_server_shutdown(&srv);
+        gfx_unbind_input(gfx);
+        if (mouse_fd >= 0) {
+            close(mouse_fd);
+        }
+        close(kbd_fd);
+        gfx_release(gfx);
+        gfx_close(gfx);
+        return 1;
+    }
+
+    struct kevent init_ev[6];
+    int ninit = 0;
+    EV_SET(&init_ev[ninit++], (uintptr_t)srv.listen_fd, EVFILT_READ,
+           EV_ADD, 0, 0, WM_UDATA_LISTEN);
+    EV_SET(&init_ev[ninit++], (uintptr_t)kbd_fd, EVFILT_READ,
+           EV_ADD, 0, 0, WM_UDATA_KBD);
+    if (mouse_fd >= 0) {
+        EV_SET(&init_ev[ninit++], (uintptr_t)mouse_fd, EVFILT_READ,
+               EV_ADD, 0, 0, WM_UDATA_MOUSE);
+    }
+    EV_SET(&init_ev[ninit++], SIGINT,  EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+    EV_SET(&init_ev[ninit++], SIGTERM, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+    EV_SET(&init_ev[ninit++], SIGCHLD, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+    if (kevent(kq, init_ev, ninit, NULL, 0, NULL) < 0) {
+        fprintf(stderr, "wm: initial kevent registration failed (errno=%d)\n", errno);
+        close(kq);
+        wm_server_shutdown(&srv);
+        gfx_unbind_input(gfx);
+        if (mouse_fd >= 0) {
+            close(mouse_fd);
+        }
+        close(kbd_fd);
+        gfx_release(gfx);
+        gfx_close(gfx);
+        return 1;
+    }
+
     wm_render_state_t rs;
     wm_render_init(&rs);
     wm_render_frame(gfx, &srv, &rs);
@@ -287,6 +367,11 @@ int main(int argc, char **argv)
     if (exec_cmd && exec_cmd[0] != '\0') {
         pid_t pid = fork();
         if (pid == 0) {
+            /* Restore default signal mask and SIGPIPE for launched child. */
+            sigset_t empty_sigs;
+            sigemptyset(&empty_sigs);
+            sigprocmask(SIG_SETMASK, &empty_sigs, NULL);
+            signal(SIGPIPE, SIG_DFL);
             for (int fd = 3; fd < 64; ++fd) {
                 close(fd);
             }
@@ -296,105 +381,125 @@ int main(int argc, char **argv)
         }
     }
 
-    write_probe_state(probe_nonce, &srv, true);
+    uint64_t loop_wakes = 0;
+    write_probe_state(probe_nonce, &srv, loop_wakes, true);
 
     const uint64_t frame_interval_ms = 16ull;
     uint64_t last_present_ms = monotonic_ms();
     bool render_pending = false;
+    bool frame_timer_armed = false;
+    bool ps2_timer_armed = false;
+    bool stop_requested = false;
 
-    while (!g_stop) {
-        struct pollfd pfds[3u + WM_MAX_CLIENTS];
-        int client_map[3u + WM_MAX_CLIENTS];
-        nfds_t nfds = 0;
+    while (!stop_requested) {
+        struct kevent changes[WM_MAX_CHANGES];
+        struct kevent events[WM_MAX_EVENTS];
+        int nchanges = wm_kq_sync_clients(&srv, changes, (int)WM_MAX_CHANGES - 2);
 
-        pfds[nfds] = (struct pollfd){
-            .fd = srv.listen_fd,
-            .events = POLLIN,
-            .revents = 0,
-        };
-        client_map[nfds++] = -1;
-
-        pfds[nfds] = (struct pollfd){
-            .fd = kbd_fd,
-            .events = POLLIN,
-            .revents = 0,
-        };
-        client_map[nfds++] = -2;
-
-        if (mouse_fd >= 0) {
-            pfds[nfds] = (struct pollfd){
-                .fd = mouse_fd,
-                .events = POLLIN,
-                .revents = 0,
-            };
-            client_map[nfds++] = -3;
-        }
-
-        for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
-            if (!srv.clients[i].in_use) {
-                continue;
-            }
-            short ev = POLLIN;
-            if (srv.clients[i].tx_len > 0u) {
-                ev |= POLLOUT;
-            }
-            pfds[nfds] = (struct pollfd){
-                .fd = srv.clients[i].fd,
-                .events = ev,
-                .revents = 0,
-            };
-            client_map[nfds++] = (int)i;
-        }
-
-        int poll_timeout = 20;
-        if (render_pending) {
+        /* On-demand oneshot frame pacing timer (zero idle wakeups). */
+        if (render_pending && !frame_timer_armed) {
             uint64_t now_ms = monotonic_ms();
-            uint64_t elapsed = (now_ms >= last_present_ms) ? (now_ms - last_present_ms) : frame_interval_ms;
-            poll_timeout = (elapsed >= frame_interval_ms) ? 0 : (int)(frame_interval_ms - elapsed);
+            uint64_t elapsed = (now_ms >= last_present_ms)
+                                   ? (now_ms - last_present_ms)
+                                   : frame_interval_ms;
+            int64_t rem = (elapsed >= frame_interval_ms)
+                              ? 1
+                              : (int64_t)(frame_interval_ms - elapsed);
+            EV_SET(&changes[nchanges++], WM_TIMER_FRAME, EVFILT_TIMER,
+                   EV_ADD | EV_ONESHOT, 0, rem, NULL);
+            frame_timer_armed = true;
+        } else if (!render_pending && frame_timer_armed) {
+            EV_SET(&changes[nchanges++], WM_TIMER_FRAME, EVFILT_TIMER,
+                   EV_DELETE, 0, 0, NULL);
+            frame_timer_armed = false;
         }
-        int pr = poll(pfds, nfds, poll_timeout);
-        if (pr < 0) {
+
+        /* On-demand oneshot PS/2 truncated-prefix expiration timer. */
+        if (ps2.prefix != 0u && !ps2_timer_armed) {
+            uint64_t now_ms = monotonic_ms();
+            uint64_t elapsed = (now_ms >= ps2.prefix_ms)
+                                   ? (now_ms - ps2.prefix_ms)
+                                   : GUI_PS2_PREFIX_TIMEOUT_MS;
+            int64_t rem = (elapsed >= GUI_PS2_PREFIX_TIMEOUT_MS)
+                              ? 1
+                              : (int64_t)(GUI_PS2_PREFIX_TIMEOUT_MS - elapsed);
+            EV_SET(&changes[nchanges++], WM_TIMER_PS2, EVFILT_TIMER,
+                   EV_ADD | EV_ONESHOT, 0, rem, NULL);
+            ps2_timer_armed = true;
+        } else if (ps2.prefix == 0u && ps2_timer_armed) {
+            EV_SET(&changes[nchanges++], WM_TIMER_PS2, EVFILT_TIMER,
+                   EV_DELETE, 0, 0, NULL);
+            ps2_timer_armed = false;
+        }
+
+        int nev = kevent(kq, nchanges > 0 ? changes : NULL, nchanges,
+                         events, (int)WM_MAX_EVENTS, NULL);
+        if (nev < 0) {
             if (errno == EINTR) {
                 continue;
             }
             break;
         }
 
+        loop_wakes++;
         bool immediate_present = false;
-        for (nfds_t pi = 0; pi < nfds; ++pi) {
-            short rev = pfds[pi].revents;
-            if (rev == 0) {
+
+        for (int ei = 0; ei < nev; ++ei) {
+            const struct kevent *ev = &events[ei];
+            if ((ev->flags & EV_ERROR) != 0u) {
                 continue;
             }
-            int tag = client_map[pi];
-            if (tag == -1) {
-                if ((rev & POLLIN) != 0) {
-                    wm_server_accept_pending(&srv);
+            if (ev->filter == EVFILT_SIGNAL) {
+                if (ev->ident == SIGINT || ev->ident == SIGTERM) {
+                    stop_requested = true;
+                } else if (ev->ident == SIGCHLD) {
+                    while (waitpid(-1, NULL, WNOHANG) > 0) {
+                    }
                 }
-            } else if (tag == -2) {
-                if ((rev & POLLIN) != 0) {
-                    drain_keyboard(kbd_fd, &ps2, &srv.scene);
+                continue;
+            }
+            if (ev->filter == EVFILT_TIMER) {
+                if (ev->ident == WM_TIMER_FRAME) {
+                    frame_timer_armed = false;
                     immediate_present = true;
+                } else if (ev->ident == WM_TIMER_PS2) {
+                    ps2_timer_armed = false;
                 }
-            } else if (tag == -3) {
-                if ((rev & POLLIN) != 0) {
-                    drain_mouse(mouse_fd, &srv.scene);
-                }
+                continue;
+            }
+            if (ev->udata == WM_UDATA_LISTEN) {
+                wm_server_accept_pending(&srv);
+            } else if (ev->udata == WM_UDATA_KBD) {
+                drain_keyboard(kbd_fd, &ps2, &srv.scene);
+                immediate_present = true;
+            } else if (ev->udata == WM_UDATA_MOUSE) {
+                drain_mouse(mouse_fd, &srv.scene);
             } else {
-                uint32_t ci = (uint32_t)tag;
-                if ((rev & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                uintptr_t ci_raw = (uintptr_t)ev->udata;
+                if (ci_raw >= WM_MAX_CLIENTS) {
+                    continue;
+                }
+                uint32_t ci = (uint32_t)ci_raw;
+                wm_client_conn_t *c = &srv.clients[ci];
+                if (!c->in_use || c->fd != (int)ev->ident) {
+                    continue;
+                }
+                if ((ev->flags & EV_EOF) != 0u) {
                     wm_server_drop_client(&srv, ci);
                     immediate_present = true;
                     continue;
                 }
-                if ((rev & POLLIN) != 0) {
+                if (ev->filter == EVFILT_READ) {
                     wm_server_handle_client_read(&srv, ci);
                     immediate_present = true;
-                }
-                if ((rev & POLLOUT) != 0 && srv.clients[ci].in_use) {
+                } else if (ev->filter == EVFILT_WRITE) {
                     wm_server_flush_client(&srv, ci);
                 }
             }
+        }
+
+        if (stop_requested) {
+            break;
         }
 
         uint64_t now_ms = monotonic_ms();
@@ -419,12 +524,10 @@ int main(int argc, char **argv)
         wm_server_drain_releases(&srv);
         wm_server_flush_all(&srv);
 
-        while (waitpid(-1, NULL, WNOHANG) > 0) {
-        }
-
-        write_probe_state(probe_nonce, &srv, false);
+        write_probe_state(probe_nonce, &srv, loop_wakes, false);
     }
 
+    close(kq);
     wm_server_shutdown(&srv);
     gfx_unbind_input(gfx);
     if (mouse_fd >= 0) {
