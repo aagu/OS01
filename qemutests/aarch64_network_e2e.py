@@ -41,6 +41,7 @@ from qemutests.aarch64_user_runtime import (  # noqa: E402
     qemu_command,
 )
 from qemutests.harness.process import ProcessSession  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.net_services import NetworkServices  # noqa: E402
 
 SUITE = "aarch64-network-e2e"
@@ -406,6 +407,7 @@ def run_case(
         stripped_irqs = patch_dtb_strip_virtio_irqs(dtb, patched_dtb)
         dtb = patched_dtb
 
+    testchan_log = run_dir / "testchan.log"
     argv = qemu_command(
         args.qemu,
         cpus,
@@ -414,7 +416,11 @@ def run_case(
         str(dtb),
         writable=True,
         gic_version=2,
-    ) + list(extra)
+    ) + list(extra) + [
+        "-chardev", f"file,id=os01test,path={testchan_log}",
+        "-device", "virtio-serial-device",
+        "-device", "virtconsole,chardev=os01test",
+    ]
 
     services = NetworkServices()
     accept_conn = None
@@ -519,6 +525,12 @@ def run_case(
         except FileNotFoundError:
             pass
 
+    if testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        if v2_res.failure_class:
+            errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
     return errors, artifacts
 
 

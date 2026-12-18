@@ -41,7 +41,9 @@ if str(_ROOT) not in sys.path:
 
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.aarch64_user_runtime import parse_product_boot_evidence, qemu_command  # noqa: E402
+from qemutests.harness.disk_inspect import run_e2fsck  # noqa: E402
 from qemutests.harness.process import ProcessSession  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 from scripts.mk_pkg_repo import COMPRESSION_EXT, compress_tar_bytes  # noqa: E402
 
@@ -368,6 +370,9 @@ def _boot_session(
             "-global", "virtio-mmio.force-legacy=off",
             "-device", "virtio-net-device,netdev=net0",
             "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+            "-chardev", f"file,id=os01test,path={run_dir / 'testchan.log'}",
+            "-device", "virtio-serial-device",
+            "-device", "virtconsole,chardev=os01test",
         )
         argv = qemu_command(
             qemu,
@@ -391,6 +396,8 @@ def _boot_session(
             snapshot=False,
             machine="q35",
             memory="512",
+            testchan_log=str(run_dir / "testchan.log"),
+            pvpanic=True,
             extra=(
                 "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
                 "-device", "e1000,netdev=net0",
@@ -588,6 +595,13 @@ def run_e2e(args) -> int:
         finally:
             s1.stop()
             s1.close()
+        tc1 = boot1_dir / "testchan.log"
+        if tc1.exists():
+            v2_1 = TestChanReader(tc1).finish()
+            assert not v2_1.errors and v2_1.failure_class is None, f"Boot 1 testchan v2 failure: {v2_1.errors} {v2_1.failure_class}"
+        fsck_res = run_e2fsck(disk)
+        assert fsck_res.ok, f"Boot 1 persistent ext2 fsck failed (rc={fsck_res.returncode}):\n{fsck_res.output}"
+        print("[ospkg-e2e] PASS: Boot 1 offline e2fsck -fn clean")
 
         # ── Boot 2 (cold reboot on same writable disk image) ──────────────
         print(f"[ospkg-e2e] Boot 2: rebooting QEMU {arch} on updated disk image...")
@@ -613,6 +627,10 @@ def run_e2e(args) -> int:
         finally:
             s2.stop()
             s2.close()
+        tc2 = boot2_dir / "testchan.log"
+        if tc2.exists():
+            v2_2 = TestChanReader(tc2).finish()
+            assert not v2_2.errors and v2_2.failure_class is None, f"Boot 2 testchan v2 failure: {v2_2.errors} {v2_2.failure_class}"
 
         print(f"[ospkg-e2e] ALL CHECKS PASSED ({arch})")
         return 0

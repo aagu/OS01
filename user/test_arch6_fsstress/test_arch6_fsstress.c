@@ -22,6 +22,28 @@
 #define SEG_SIZE 512
 #define EVT_BUDGET_MS 120000
 
+static int g_tc_fd = -1;
+
+static void tc_emit_worker(const char *ev, const char *fs, int id)
+{
+    if (g_tc_fd < 0)
+        return;
+    char buf[128];
+    int n = snprintf(buf, sizeof(buf), "{\"ev\":\"%s\",\"id\":\"%s_worker%d\"}", ev, fs, id);
+    if (n > 0 && (size_t)n < sizeof(buf))
+        (void)write(g_tc_fd, buf, (size_t)n);
+}
+
+static void tc_emit_suite(const char *ev, int failed)
+{
+    if (g_tc_fd < 0)
+        return;
+    char buf[128];
+    int n = snprintf(buf, sizeof(buf), "{\"ev\":\"%s\",\"id\":\"arch6-fsstress\",\"failed\":%d}", ev, failed);
+    if (n > 0 && (size_t)n < sizeof(buf))
+        (void)write(g_tc_fd, buf, (size_t)n);
+}
+
 enum phase { FILES, CROSS, DELETE, SHARED_READY, SHARED_CREATE, SHARED_DELETE, PHASES };
 struct event {
     uint32_t worker, fs, phase;
@@ -147,6 +169,7 @@ static void worker_barrier(int evfd, int relfd, unsigned fs, unsigned phase, int
         printf("[arch6-fsstress] %s worker%d FAIL(%s errno=%d)\n",
                FS_NAME[fs], g_worker_id, PHASE_NAME[phase], errno);
         fflush(stdout);
+        tc_emit_worker("fail", FS_NAME[fs], g_worker_id);
     }
     ssize_t n;
     do { n = write(evfd, &event, sizeof(event)); } while (n < 0 && errno == EINTR);
@@ -168,6 +191,7 @@ static void worker_main(int id, int evfd, int relfd)
         worker_barrier(evfd, relfd, fs, SHARED_DELETE, remove_own(root, "shared", "u", id));
         printf("[arch6-fsstress] %s worker%d PASS\n", FS_NAME[fs], id);
         fflush(stdout);
+        tc_emit_worker("pass", FS_NAME[fs], id);
     }
     _exit(0);
 }
@@ -222,6 +246,8 @@ static int reap_child(pid_t pid)
 
 int main(void)
 {
+    g_tc_fd = open("/dev/testchan", O_WRONLY | O_CLOEXEC);
+    tc_emit_suite("start", 0);
     int ev[2] = { -1, -1 }, rel[WORKERS][2];
     pid_t pids[WORKERS] = { 0 };
     int failure = 1;
@@ -305,5 +331,8 @@ cleanup:
     }
     printf("[arch6-fsstress] %s\n", failure ? "FAIL" : "PASS");
     fflush(stdout);
+    tc_emit_suite("end", failure ? 1 : 0);
+    if (g_tc_fd >= 0)
+        close(g_tc_fd);
     return failure;
 }
