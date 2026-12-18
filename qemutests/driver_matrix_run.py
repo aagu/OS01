@@ -334,11 +334,11 @@ def _run_case_body(case, smp, timeout, session_factory, archive):
             return False, "", {"error": f"build failed for {build_fault}"}
 
     is_real_session = (session_factory is None)
-    testchan_path = str((archive.run_dir / "testchan.log") if archive is not None else (Path(LOG_DIR) / f"{case}-smp{smp}.testchan.log"))
+    testchan_path = str(archive.run_dir / "testchan.log") if (is_real_session and archive is not None) else None
     argv = _qemu_argv_for(
         case, smp, img, fw,
         fw_cfg_test=(f"ktest.fault={fault}" if fault != "none" else None),
-        testchan_log=(testchan_path if is_real_session else None),
+        testchan_log=testchan_path,
         pvpanic=is_real_session,
     )
     # Snapshot is mandatory; verify before launching.

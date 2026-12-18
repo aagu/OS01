@@ -62,6 +62,7 @@ except ImportError:  # pragma: no cover
     RunReport = None  # type: ignore[assignment]
 
 from qemutests.boot_suite import write_suite_report as _shared_write_suite_report  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 
 
@@ -328,7 +329,8 @@ def check_evidence(text: str, case: str, cpus: int) -> tuple[bool, list[str]]:
     return (not errors), errors
 
 
-def qemu_command(args: argparse.Namespace) -> list[str]:
+def qemu_command(args: argparse.Namespace, *, testchan_log: str | None = None,
+                 pvpanic: bool = False) -> list[str]:
     """The QEMU command for one case.  Normal runs the normal image
     read-only (-snapshot); fault cases run their isolated image."""
     return build_qemu_x86(
@@ -338,6 +340,8 @@ def qemu_command(args: argparse.Namespace) -> list[str]:
         smp=args.cpus,
         serial="stdio",
         snapshot=(args.case == CASE_NORMAL),
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
     )
 
 
@@ -436,6 +440,7 @@ def run_case(args, *, session_factory=None) -> int:
         print(f"[{SUITE}] ERROR: invalid cpus {args.cpus}")
         return 2
 
+    is_real_session = (session_factory is None)
     if session_factory is None:
         session_factory = ProcessSession
     if session_factory is None:
@@ -457,8 +462,13 @@ def run_case(args, *, session_factory=None) -> int:
         run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
+    testchan_log = run_dir / "testchan.log"
 
-    command = qemu_command(args)
+    command = qemu_command(
+        args,
+        testchan_log=(str(testchan_log) if is_real_session else None),
+        pvpanic=is_real_session,
+    )
     metadata = {
         "case": args.case,
         "cpus": args.cpus,
@@ -561,6 +571,10 @@ def run_case(args, *, session_factory=None) -> int:
 
     accepted, parser_errors = check_evidence(text, args.case, args.cpus)
     errors.extend(parser_errors)
+    if is_real_session and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
     # Weak evidence: the guest stopped producing output and QEMU exited
     # on its own — the runner did not observe the quiet window it owns.
     qemu_self_exited = (accepted and session is not None

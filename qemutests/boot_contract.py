@@ -34,6 +34,7 @@ try:
 except ImportError:
     ProcessSession = None
 
+from qemutests.harness.proto_v2 import TestChanReader
 from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86
 
 ARCH_X86_64 = "x86_64"
@@ -303,7 +304,8 @@ def _elf_identity_ok(case: str, kernel_elf: str | Path) -> tuple[bool, str]:
     return True, ""
 
 
-def qemu_command(args: argparse.Namespace, dtb: str | None = None) -> list[str]:
+def qemu_command(args: argparse.Namespace, dtb: str | None = None, *,
+                 testchan_log: str | None = None, pvpanic: bool = False) -> list[str]:
     if args.arch == ARCH_X86_64:
         return build_qemu_x86(
             qemu=str(getattr(args, "qemu", None) or "qemu-system-x86_64"),
@@ -312,6 +314,8 @@ def qemu_command(args: argparse.Namespace, dtb: str | None = None) -> list[str]:
             smp=args.cpus,
             serial="stdio",
             snapshot=(args.case == CASE_NORMAL),
+            testchan_log=testchan_log,
+            pvpanic=pvpanic,
         )
     elif args.arch == ARCH_AARCH64:
         return build_qemu_aarch64(
@@ -321,6 +325,8 @@ def qemu_command(args: argparse.Namespace, dtb: str | None = None) -> list[str]:
             cpus=args.cpus,
             dtb=dtb,
             snapshot=(args.case == CASE_NORMAL),
+            testchan_log=testchan_log,
+            pvpanic=pvpanic,
         )
     raise ValueError(f"Unknown arch: {args.arch}")
 
@@ -369,7 +375,12 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
         except Exception as exc:
             print(f"[boot-contract] warning: could not generate diagnostic dtb: {exc}")
 
-    command = qemu_command(args, dtb=dtb)
+    testchan_log = run_dir / "testchan.log"
+    command = qemu_command(
+        args, dtb=dtb,
+        testchan_log=(str(testchan_log) if real_run else None),
+        pvpanic=real_run,
+    )
     metadata: dict[str, Any] = {
         "arch": args.arch,
         "case": args.case,
@@ -442,6 +453,10 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
 
     parse_res = parse_serial(text, args.arch, args.case, args.cpus)
     errors.extend(parse_res.errors)
+    if real_run and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
 
     qemu_self_exited = (
         parse_res.ok

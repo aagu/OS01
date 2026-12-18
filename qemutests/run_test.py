@@ -109,6 +109,7 @@ except ImportError:  # pragma: no cover
     parse_v1 = None  # type: ignore[assignment]
 
 from qemutests.harness.observe import panic_in as _panic_in, panic_window
+from qemutests.harness.proto_v2 import TestChanReader
 from qemutests.harness.qemu_cmd import build_qemu_x86
 
 
@@ -172,6 +173,7 @@ class TestRunner:
         self.process = None        # ProcessSession (or FakeProcessSession)
         self.proc = None           # legacy alias for `process`
         self.serial_path = None
+        self.testchan_log = None
         self._serial_stdout_fp = None
         self._run_dir = None
         self._is_serial_stdio = False
@@ -285,6 +287,10 @@ class TestRunner:
                 netdev_arg += f",hostfwd={net_hostfwd}"
             net_extra = ["-netdev", netdev_arg,
                          "-device", nic_dev]
+        is_real_session = (
+            ProcessSession is not None and self._session_factory is ProcessSession
+        )
+        self.testchan_log = str(Path(run_dir) / "testchan.log") if is_real_session else None
         args = build_qemu_x86(
             qemu=QEMU,
             firmware=OVMF_FIRMWARE,
@@ -294,6 +300,8 @@ class TestRunner:
             serial_path=None if serial_stdio else self.serial_path,
             snapshot=use_snapshot,
             machine=machine,
+            testchan_log=self.testchan_log,
+            pvpanic=is_real_session,
             extra=net_extra + all_extra,
         )
 
@@ -312,6 +320,12 @@ class TestRunner:
         # Legacy alias: tests that imported `_FakePopen.last_instance`
         # can read ``tester.proc.args`` against the session's argv.
         self.proc = self.process
+
+    def finish_testchan(self):
+        """Parse and validate @OS01EV v=2 events if testchan_log was enabled."""
+        if not self.testchan_log or not os.path.exists(self.testchan_log):
+            return None
+        return TestChanReader(self.testchan_log).finish()
 
     def _read_available(self):
         """Read the serial log file (file-serial mode).  ProcessSession's
