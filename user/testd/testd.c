@@ -1,22 +1,38 @@
 /* user/testd/testd.c — Guest-side deterministic test orchestrator
  *
- * Reads /etc/test.plan (or argv[1]), executes each step via fork+exec,
- * and writes raw JSON events directly to /dev/testchan (the kernel assigns
- * the global monotonic sequence number and CRC-16/CCITT-FALSE framing).
+ * Reads /etc/test.plan (or argv[1]), executes each step via fork+setpgid+exec
+ * with bounded timeout enforcement (poll + clock_gettime + WNOHANG + SIGKILL
+ * on the step's process group), and writes raw JSON events directly to
+ * /dev/testchan (the kernel assigns the global monotonic sequence number and
+ * CRC-16/CCITT-FALSE framing).
  */
 #include "plan_parse.h"
 #include <os01/test_proto.h>
 
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#define TESTD_DEFAULT_TIMEOUT_S 30u
 
 static char g_plan_buf[8192];
 static char g_json_buf[OS01_TEST_MAX_PAYLOAD];
 static struct testd_plan g_plan;
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0u;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+}
 
 static void emit_raw(int tc_fd, const char *json, size_t len)
 {
@@ -60,22 +76,46 @@ static void emit_select(int tc_fd, const struct testd_step *st)
         emit_raw(tc_fd, jb.buf, jb.len);
 }
 
+/* Returns exit status (>=0), -2 on timeout, or -1 on fork/wait/signal error. */
 static int run_step(const struct testd_step *st)
 {
     pid_t pid = fork();
     if (pid < 0)
         return -1;
     if (pid == 0) {
+        (void)setpgid(0, 0);
         char *argv[] = { "/bin/sh", "-c", (char *)st->cmd, NULL };
         execve("/bin/sh", argv, NULL);
         _exit(127);
     }
-    int status = 0;
-    if (waitpid(pid, &status, 0) < 0)
-        return -1;
-    if (WIFEXITED(status))
-        return WEXITSTATUS(status);
-    return -1;
+    (void)setpgid(pid, pid);
+
+    uint32_t timeout_s = st->timeout_s ? st->timeout_s : TESTD_DEFAULT_TIMEOUT_S;
+    uint64_t deadline_ms = monotonic_ms() + (uint64_t)timeout_s * 1000u;
+
+    for (;;) {
+        int status = 0;
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) {
+            if (WIFEXITED(status))
+                return WEXITSTATUS(status);
+            return -1;
+        }
+        if (w < 0)
+            return -1;
+
+        uint64_t now = monotonic_ms();
+        if (now >= deadline_ms) {
+            (void)kill(-(int64_t)pid, SIGKILL);
+            for (int tries = 0; tries < 20; tries++) {
+                if (waitpid(pid, &status, WNOHANG) == pid)
+                    break;
+                (void)poll(NULL, 0, 25);
+            }
+            return -2;
+        }
+        (void)poll(NULL, 0, 50);
+    }
 }
 
 int main(int argc, char **argv)
@@ -106,6 +146,7 @@ int main(int argc, char **argv)
     int failed = 0;
     for (int i = 0; i < g_plan.step_count; i++) {
         const struct testd_step *st = &g_plan.steps[i];
+        emit_kv(tc_fd, "begin", st->id, 0, 0);
         int rc = run_step(st);
         if (rc == 0) {
             emit_kv(tc_fd, "pass", st->id, 0, 0);
@@ -119,5 +160,6 @@ int main(int argc, char **argv)
     emit_kv(tc_fd, "end", g_plan.suite, failed, 1);
     if (tc_fd >= 0)
         close(tc_fd);
+    (void)sync();
     return (failed == 0) ? 0 : 1;
 }

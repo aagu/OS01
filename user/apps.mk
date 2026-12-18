@@ -2,6 +2,9 @@
 # Only immediate user/*/app.mk directories define applications; common/ has none.
 USER_SOURCE_DIR := $(OS01_ROOT)/user
 USER_APP_MAKEFILES := $(sort $(wildcard $(USER_SOURCE_DIR)/*/app.mk))
+ifneq ($(OS01_TESTD),1)
+USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/testd/app.mk,$(USER_APP_MAKEFILES))
+endif
 ifeq ($(filter 1,$(DOOM_TEST))$(filter doom-diag,$(USER_VARIANT)),)
 USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/doom_testctl/app.mk,$(USER_APP_MAKEFILES))
 endif

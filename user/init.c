@@ -523,6 +523,48 @@ static void setup_fallback_actions(void)
     add_action(ACT_RESPAWN, "", "/bin/terminal");
 }
 
+// ── Non-interactive testd hook (TEST-1) ─────────────────────
+// When /etc/test.plan and /bin/testd are both present (OS01_TESTD=1 test
+// images with an injected plan), bypass interactive inittab actions, run
+// /bin/testd to completion, and power off cleanly.
+static void run_testd_if_present(void)
+{
+    int pfd = open("/etc/test.plan", O_RDONLY);
+    if (pfd < 0)
+        return;
+    close(pfd);
+
+    int tfd = open("/bin/testd", O_RDONLY);
+    if (tfd < 0)
+        return;
+    close(tfd);
+
+    printf("init: /etc/test.plan detected, launching /bin/testd\n");
+    pid_t pid = fork();
+    if (pid < 0) {
+        printf("init: fork failed for /bin/testd\n");
+        do_shutdown(RB_POWER_OFF);
+    }
+    if (pid == 0) {
+        char *argv[] = { "/bin/testd", "/etc/test.plan", NULL };
+        execve("/bin/testd", argv, NULL);
+        _exit(127);
+    }
+
+    int status = 0;
+    for (;;) {
+        pid_t w = waitpid(-1, &status, WNOHANG);
+        if (w == pid)
+            break;
+        if (w < 0)
+            break;
+        poll(NULL, 0, 50);
+    }
+
+    printf("init: /bin/testd finished (status=%d), powering off\n", status);
+    do_shutdown(RB_POWER_OFF);
+}
+
 // ── Main ────────────────────────────────────────────────────
 int main(void)
 {
@@ -551,6 +593,9 @@ int main(void)
 
     // 3. Ensure stdin/stdout/stderr are open
     // They should already be inherited from the kernel init thread.
+
+    // 3b. Non-interactive testd mode when /etc/test.plan is present
+    run_testd_if_present();
 
     // 4. Load inittab actions
     parse_inittab();

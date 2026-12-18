@@ -15,7 +15,9 @@ from qemutests.harness.disk_inspect import (
     EXT2_SUPER_MAGIC,
     GPT_SIGNATURE,
     SECTOR_SIZE,
+    extract_ext2_partition,
     find_ext2_partition,
+    splice_ext2_partition,
     read_ext2_superblock,
     read_gpt_partitions,
 )
@@ -96,6 +98,30 @@ class TestDiskInspect(unittest.TestCase):
             img.write_bytes(b"\x00" * 4096)
             with self.assertRaises(ValueError):
                 read_gpt_partitions(img)
+
+
+    def test_extract_and_splice_ext2_partition(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "disk.img"
+            _make_synthetic_gpt_ext2(img)
+            orig_gpt = img.read_bytes()[: 4 * SECTOR_SIZE]
+
+            part_file = Path(td) / "part.ext2"
+            out_path, offset, length = extract_ext2_partition(img, part_file)
+            self.assertEqual(out_path, part_file)
+            self.assertEqual(offset, 4 * SECTOR_SIZE)
+            self.assertEqual(part_file.stat().st_size, length)
+
+            # Mutate the last 8 bytes inside the extracted partition and splice back
+            buf = bytearray(part_file.read_bytes())
+            buf[-8:] = b"OS01TEST"
+            part_file.write_bytes(buf)
+            splice_ext2_partition(img, part_file, offset)
+
+            final = img.read_bytes()
+            self.assertEqual(final[: 4 * SECTOR_SIZE], orig_gpt)
+            end_off = offset + length
+            self.assertEqual(final[end_off - 8 : end_off], b"OS01TEST")
 
 
 if __name__ == "__main__":

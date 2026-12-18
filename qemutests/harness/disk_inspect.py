@@ -1,7 +1,9 @@
 """qemutests/harness/disk_inspect.py — Offline rootless GPT + ext2 image inspector."""
 from __future__ import annotations
 
+import shutil
 import struct
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -132,3 +134,100 @@ def find_ext2_partition(image_path: str | Path) -> tuple[GptPartition, Ext2Info]
         except ValueError:
             continue
     return None
+
+
+def _find_debugfs() -> str:
+    for cand in ("debugfs", "/sbin/debugfs", "/usr/sbin/debugfs"):
+        found = shutil.which(cand)
+        if found:
+            return found
+        if Path(cand).is_file():
+            return cand
+    raise FileNotFoundError("debugfs not found (install e2fsprogs)")
+
+
+def extract_ext2_partition(
+    image_path: str | Path, dest_slice: str | Path
+) -> tuple[Path, int, int]:
+    """Extract the first ext2 GPT partition from image_path into dest_slice."""
+    img = Path(image_path)
+    out = Path(dest_slice)
+    found = find_ext2_partition(img)
+    if found is None:
+        raise ValueError(f"{img}: no ext2 partition found")
+    part, _info = found
+    offset = part.offset_bytes
+    length = part.size_bytes
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with img.open("rb") as src, out.open("wb") as dst:
+        src.seek(offset)
+        remaining = length
+        buf_sz = 1024 * 1024
+        while remaining > 0:
+            chunk = src.read(min(buf_sz, remaining))
+            if not chunk:
+                raise ValueError(f"{img}: unexpected EOF while extracting ext2 slice")
+            dst.write(chunk)
+            remaining -= len(chunk)
+    return out, offset, length
+
+
+def splice_ext2_partition(
+    image_path: str | Path, slice_path: str | Path, offset: int
+) -> None:
+    """Write a modified ext2 slice back into image_path at byte offset."""
+    img = Path(image_path)
+    slc = Path(slice_path)
+    with slc.open("rb") as src, img.open("r+b") as dst:
+        dst.seek(offset)
+        buf_sz = 1024 * 1024
+        while True:
+            chunk = src.read(buf_sz)
+            if not chunk:
+                break
+            dst.write(chunk)
+
+
+def prepare_scratch_image(
+    base_image: str | Path,
+    run_dir: str | Path,
+    plan_text: str | None = None,
+) -> Path:
+    """Clone base_image into run_dir/scratch.img and optionally inject /etc/test.plan."""
+    base = Path(base_image)
+    out_dir = Path(run_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    scratch = out_dir / "scratch.img"
+    res = subprocess.run(
+        ["cp", "--reflink=auto", str(base), str(scratch)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if res.returncode != 0:
+        shutil.copy2(base, scratch)
+
+    if plan_text is not None:
+        slice_path = out_dir / "rootfs.ext2.slice"
+        plan_host = out_dir / "test.plan"
+        plan_host.write_text(plan_text, encoding="utf-8")
+        _, offset, _ = extract_ext2_partition(scratch, slice_path)
+        debugfs = _find_debugfs()
+        # Remove any existing /etc/test.plan first (ignore error if absent), then write new one
+        subprocess.run(
+            [debugfs, "-w", "-R", "rm /etc/test.plan", str(slice_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        wres = subprocess.run(
+            [debugfs, "-w", "-R", f"write {plan_host} /etc/test.plan", str(slice_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if wres.returncode != 0:
+            raise RuntimeError(f"debugfs write /etc/test.plan failed: {wres.stderr.strip()}")
+        splice_ext2_partition(scratch, slice_path, offset)
+        slice_path.unlink(missing_ok=True)
+
+    return scratch

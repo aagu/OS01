@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from qemutests.harness.disk_inspect import prepare_scratch_image
 from qemutests.harness.forensics import capture_forensics
 from qemutests.harness.proto_v2 import TestChanReader, TestChanResult
 from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86
@@ -29,6 +30,7 @@ class MachineProfile:
     modern_virtio_mmio: bool = False
     dtb: str | None = None
     kernel_elf: str | None = None
+    plan_text: str | None = None
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -50,17 +52,19 @@ class MachineSession:
         self._serial_fp: Any = None
         self._qemu_fp: Any = None
         self._forensics_captured = False
+        self._active_image: str = profile.image
+        self._active_snapshot: bool = profile.snapshot
 
     def build_command(self) -> list[str]:
         if self.profile.arch == "x86_64":
             return build_qemu_x86(
                 firmware=self.profile.firmware,
-                image=self.profile.image,
+                image=self._active_image,
                 smp=self.profile.cpus,
                 memory=self.profile.memory,
                 serial="file",
                 serial_path=str(self.serial_log),
-                snapshot=self.profile.snapshot,
+                snapshot=self._active_snapshot,
                 qmp_socket=str(self.qmp_socket),
                 testchan_log=str(self.testchan_log),
                 pvpanic=self.profile.pvpanic,
@@ -70,11 +74,11 @@ class MachineSession:
         if self.profile.arch == "aarch64":
             return build_qemu_aarch64(
                 firmware=self.profile.firmware,
-                image=self.profile.image,
+                image=self._active_image,
                 cpus=self.profile.cpus,
                 memory=self.profile.memory,
                 dtb=self.profile.dtb,
-                snapshot=self.profile.snapshot,
+                snapshot=self._active_snapshot,
                 qmp_socket=str(self.qmp_socket),
                 testchan_log=str(self.testchan_log),
                 pvpanic=self.profile.pvpanic,
@@ -84,7 +88,11 @@ class MachineSession:
             )
         raise ValueError(f"unsupported arch: {self.profile.arch}")
 
-    def start(self) -> None:
+    def start(self, plan_text: str | None = None) -> None:
+        effective_plan = plan_text if plan_text is not None else self.profile.plan_text
+        if effective_plan is not None:
+            scratch = prepare_scratch_image(self.profile.image, self.run_dir, plan_text=effective_plan)
+            self._active_image = str(scratch)
         cmd = self.build_command()
         self._qemu_fp = self.qemu_log.open("wb")
         if self.profile.arch == "x86_64":
@@ -118,6 +126,12 @@ class MachineSession:
                     if case_id is None or (p.get("id") or p.get("case")) == case_id:
                         return p
             if self.proc is not None and self.proc.poll() is not None:
+                # Drain any trailing events flushed right before QEMU exit
+                for ev in self.reader.poll():
+                    p = ev.payload
+                    if (p.get("ev") or p.get("type")) == ev_type:
+                        if case_id is None or (p.get("id") or p.get("case")) == case_id:
+                            return p
                 break
             time.sleep(0.05)
         return None

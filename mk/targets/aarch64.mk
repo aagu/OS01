@@ -23,7 +23,7 @@ $(error AARCH64_PLATFORM=$(AARCH64_PLATFORM) only supports the normal image (got
 endif
 endif
 
-IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(KERNEL_VARIANT))
+IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(if $(KERNEL_VARIANT),$(KERNEL_VARIANT),$(IMAGE_VARIANT)))
 AARCH64_ESP_CONFIG    := $(OS01_ROOT)/config/aarch64/uefi-$(AARCH64_PLATFORM).txt
 AARCH64_UEFI_FIRMWARE ?= $(BUILD_DIR)/firmware/QEMU_EFI.fd
 UEFI_FIRMWARE         ?= $(AARCH64_UEFI_FIRMWARE)

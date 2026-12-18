@@ -366,7 +366,7 @@ KERNEL_BUILD_DIR := $(BUILD_DIR)/kernel$(if $(KERNEL_VARIANT),/$(KERNEL_VARIANT)
 # lets component sub-makes that include ONLY the profile resolve it from
 # OS01_SYSTEST. Since the 2026-11-18 userland capability the aarch64 build
 # produces user ELFs, keyed the same way.
-USER_VARIANT ?= $(if $(filter 1,$(OS01_SYSTEST)),systest)$(if $(filter 1,$(USER_DEBUG)),user-debug)
+USER_VARIANT ?= $(if $(filter 1,$(OS01_SYSTEST)),systest)$(if $(filter 1,$(USER_DEBUG)),user-debug)$(if $(filter 1,$(OS01_TESTD)),testd)
 USER_BUILD_DIR := $(BUILD_DIR)/user$(if $(USER_VARIANT),/$(USER_VARIANT))
 USER_ARTIFACT_DIR := $(BUILD_DIR)/artifacts/user$(if $(USER_VARIANT),/$(USER_VARIANT))
 # Directory apps that link the mbedTLS sysroot library are
