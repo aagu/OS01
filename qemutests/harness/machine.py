@@ -49,6 +49,7 @@ class MachineSession:
         self.proc: subprocess.Popen[bytes] | None = None
         self.qmp: QmpClient | None = None
         self.reader = TestChanReader(self.testchan_log)
+        self._event_cursor = 0
         self._serial_fp: Any = None
         self._qemu_fp: Any = None
         self._forensics_captured = False
@@ -116,23 +117,30 @@ class MachineSession:
         except QmpError:
             self.qmp = None
 
+    def _scan_events_from_cursor(self, ev_type: str, case_id: str | None) -> dict[str, Any] | None:
+        events = self.reader.result.events
+        while self._event_cursor < len(events):
+            p = events[self._event_cursor].payload
+            self._event_cursor += 1
+            if (p.get("ev") or p.get("type")) == ev_type:
+                if case_id is None or (p.get("id") or p.get("case")) == case_id:
+                    return p
+        return None
+
     def wait_for_event(self, ev_type: str, *, case_id: str | None = None, timeout: float = 30.0) -> dict[str, Any] | None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            events = self.reader.poll()
-            for ev in events:
-                p = ev.payload
-                if (p.get("ev") or p.get("type")) == ev_type:
-                    if case_id is None or (p.get("id") or p.get("case")) == case_id:
-                        return p
+            hit = self._scan_events_from_cursor(ev_type, case_id)
+            if hit is not None:
+                return hit
+            self.reader.poll()
+            hit = self._scan_events_from_cursor(ev_type, case_id)
+            if hit is not None:
+                return hit
             if self.proc is not None and self.proc.poll() is not None:
                 # Drain any trailing events flushed right before QEMU exit
-                for ev in self.reader.poll():
-                    p = ev.payload
-                    if (p.get("ev") or p.get("type")) == ev_type:
-                        if case_id is None or (p.get("id") or p.get("case")) == case_id:
-                            return p
-                break
+                self.reader.poll()
+                return self._scan_events_from_cursor(ev_type, case_id)
             time.sleep(0.05)
         return None
 

@@ -16,7 +16,7 @@
 #include <arch/spinlock.h>
 #include <fs/devfs.h>
 #include <fs/vfs.h>
-#include <core/printk.h>
+#include <log/log.h>
 #else
 /* Minimal stubs for hosttests */
 typedef struct { volatile unsigned long lock; } spinlock_T;
@@ -233,7 +233,7 @@ int testchan_devfs_init(void)
 {
     int rc = devfs_register_chrdev("testchan", NULL, &g_testchan_devfs_ops);
     if (rc < 0) {
-        serial_printk("[testchan] devfs register failed: %d\n", rc);
+        log_err("[testchan] devfs register failed: %d\n", rc);
         return rc;
     }
     return 0;

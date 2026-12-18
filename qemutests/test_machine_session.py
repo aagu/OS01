@@ -66,6 +66,8 @@ class TestMachineSession(unittest.TestCase):
             )
             ev = s.wait_for_event("pass", case_id="wm_ready", timeout=1.0)
             self.assertIsNotNone(ev)
+            ev_end = s.wait_for_event("end", timeout=0.2)
+            self.assertIsNotNone(ev_end)
             res = s.finish_testchan()
             self.assertTrue(res.ok)
             self.assertEqual(res.suite, "wm")

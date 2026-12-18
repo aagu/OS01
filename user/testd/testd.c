@@ -106,7 +106,7 @@ static int run_step(const struct testd_step *st)
 
         uint64_t now = monotonic_ms();
         if (now >= deadline_ms) {
-            (void)kill(-(int64_t)pid, SIGKILL);
+            (void)kill(-(pid_t)pid, SIGKILL);
             for (int tries = 0; tries < 20; tries++) {
                 if (waitpid(pid, &status, WNOHANG) == pid)
                     break;
