@@ -326,6 +326,15 @@ static void clear_screen(term_core_t *t)
     t->scroll_lines_pending = 0;
 }
 
+static bool emit_glyph(term_core_t *t, uint8_t g)
+{
+    set_glyph(t, t->col, t->row, g);
+    t->col++;
+    if (t->col >= t->cols) { t->col = 0; t->row++; }
+    if (t->row >= t->rows) scroll_active(t);
+    return true;
+}
+
 bool term_core_input(term_core_t *t, uint8_t c)
 {
     bool changed = false;
@@ -525,6 +534,19 @@ bool term_core_input(term_core_t *t, uint8_t c)
 
     // UTF-8 multi-byte decoding
     if ((c & 0x80) != 0) {
+        if (t->utf8_rem > 0) {
+            if ((c & 0xc0) == 0x80) {
+                t->utf8_cp = (t->utf8_cp << 6) | (c & 0x3f);
+                t->utf8_rem--;
+                if (t->utf8_rem > 0)
+                    return false;
+                return emit_glyph(t, map_unicode_to_glyph(t->utf8_cp));
+            }
+            /* Invalid continuation: emit a sanitized space for the abandoned
+             * sequence, then process this byte as a fresh lead/invalid byte. */
+            emit_glyph(t, ' ');
+            t->utf8_rem = 0;
+        }
         if ((c & 0xe0) == 0xc0) {
             t->utf8_cp = c & 0x1f;
             t->utf8_rem = 1;
@@ -540,21 +562,9 @@ bool term_core_input(term_core_t *t, uint8_t c)
             t->utf8_rem = 3;
             return false;
         }
-        if ((c & 0xc0) == 0x80 && t->utf8_rem > 0) {
-            t->utf8_cp = (t->utf8_cp << 6) | (c & 0x3f);
-            t->utf8_rem--;
-            if (t->utf8_rem > 0)
-                return false;
-            uint8_t g = map_unicode_to_glyph(t->utf8_cp);
-            set_glyph(t, t->col, t->row, g);
-            t->col++;
-            changed = true;
-            if (t->col >= t->cols) { t->col = 0; t->row++; }
-            if (t->row >= t->rows) scroll_active(t);
-            return changed;
-        }
-        t->utf8_rem = 0;
-        return false;
+        /* Stray continuation or invalid lead byte: sanitize to space and
+         * advance the cursor instead of swallowing the byte. */
+        return emit_glyph(t, ' ');
     }
     t->utf8_rem = 0;
 
@@ -567,9 +577,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
     case '\t': t->col = (t->col + 8) & ~7; break;
     default:
         if ((unsigned char)c >= ' ') {
-            set_glyph(t, t->col, t->row, c);
-            t->col++;
-            changed = true;
+            return emit_glyph(t, c);
         }
         break;
     }

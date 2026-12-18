@@ -422,6 +422,27 @@ TEST_FUNC(test_tui_csi_params_sgr_osc_utf8) {
     assert_eq('Z', term_core_screen(&core)[1 * 80 + 1].glyph);
 }
 
+TEST_FUNC(test_invalid_utf8_bytes_sanitized_to_space) {
+    term_core_init(&core, 24, 80);
+
+    /* Stray continuation byte 0x80 and invalid lead byte 0xFF must render a
+     * space and advance the cursor (legacy high-bit sanitization). */
+    term_core_input(&core, 0x80);
+    term_core_input(&core, 0xFF);
+    assert_eq(0, core.row);
+    assert_eq(2, core.col);
+    assert_eq(' ', term_core_screen(&core)[0].glyph);
+    assert_eq(' ', term_core_screen(&core)[1].glyph);
+
+    /* A malformed lead interrupted by a new lead must not swallow the new
+     * sequence: 0xE2 (incomplete) followed by valid UTF-8 'é' (C3 A9). */
+    feed_str("\x1b[2;1H\xe2\xc3\xa9");
+    assert_eq(1, core.row);
+    assert_eq(2, core.col);
+    assert_eq(' ', term_core_screen(&core)[1 * 80 + 0].glyph);
+    assert_eq('?', term_core_screen(&core)[1 * 80 + 1].glyph);
+}
+
 TEST_FUNC(test_alt_screen_preserves_cursor_across_xtsave) {
     term_core_init(&core, 24, 80);
     feed_str("\x1b[7;15H");
@@ -502,6 +523,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_resize_enomem_each_array_unchanged),
     TEST_ENTRY(test_resize_rejects_bad_dims),
     TEST_ENTRY(test_tui_csi_params_sgr_osc_utf8),
+    TEST_ENTRY(test_invalid_utf8_bytes_sanitized_to_space),
     TEST_ENTRY(test_alt_screen_preserves_cursor_across_xtsave),
     TEST_ENTRY(test_sgr_colors_and_attributes),
 TEST_LIST_END
