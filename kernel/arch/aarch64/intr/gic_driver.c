@@ -295,6 +295,7 @@ static uint32_t g_trace_cpus;
  * early v3 paths that need to resolve this PE's logical CPU. */
 static uint32_t (*cpu_index_fn)(void);
 static uint64_t (*mpidr_lookup_fn)(uint32_t);
+static uint8_t (*v2_target_byte_fn)(uint32_t);
 
 static inline uint32_t gic_current_cpu_id(void)
 {
@@ -704,8 +705,10 @@ void gic_send_sgi_mask(struct gic_dev *dev, uint32_t sgi,
         if (!targets || !targets->bits) return;
         uint8_t byte = 0;
         for (uint32_t cpu = 0; cpu < 8u; cpu++) {
-            if (cpumask_test(cpu, targets))
-                byte |= (uint8_t)(1u << cpu);
+            if (cpumask_test(cpu, targets)) {
+                byte |= v2_target_byte_fn ? v2_target_byte_fn(cpu)
+                                          : (uint8_t)(1u << cpu);
+            }
         }
         if (byte != 0u)
             gic_send_sgi(dev, sgi, byte, filter);
@@ -1174,6 +1177,9 @@ void gic_driver_set_cpu_index(uint32_t (*fn)(void))
 
 void gic_driver_set_mpidr_lookup(uint64_t (*fn)(uint32_t cpu))
 { mpidr_lookup_fn = fn; }
+
+void gic_driver_set_v2_target_byte(uint8_t (*fn)(uint32_t cpu))
+{ v2_target_byte_fn = fn; }
 
 uint32_t gic_driver_trace_get(uint32_t cpu)
 { return (g_trace_iar && cpu < g_trace_cpus) ? g_trace_iar[cpu] : 0u; }

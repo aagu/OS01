@@ -124,6 +124,7 @@ void gic_init(void)
     gic_driver_set_unexpected(log_unexpected);        /* R1-3 */
     gic_driver_set_cpu_index(k_cpu_index);            /* R2-6: per-CPU IAR trace */
     gic_driver_set_mpidr_lookup(dtb_mpidr);
+    gic_driver_set_v2_target_byte(gic_target_bit_get);
     if (gic_dev_dist_enable_checked(&g_gic) != 0) {
         log_err("[gic] FATAL: GICD enable RWP timeout\n");
         for (;;) __asm__ __volatile__("wfi" ::: "memory");

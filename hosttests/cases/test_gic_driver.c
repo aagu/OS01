@@ -17,6 +17,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <arch/aarch64/gic.h>
+#include <lib/cpumask.h>
 
 /* ── Production seams (Task 11): this fixture is GICv2, so
  * gic_prepare_targets() only has to size the per-CPU IAR evidence
@@ -302,6 +303,13 @@ static void suite_dispatch(void)
     gic_unregister_handler(7);
 }
 
+static uint8_t mock_v2_target_byte(uint32_t cpu)
+{
+    if (cpu == 0u) return 0x04u;
+    if (cpu == 1u) return 0x08u;
+    return 0u;
+}
+
 static void suite_sgi(void)
 {
     TEST_SUITE("SGIR + set/clear pending");
@@ -312,6 +320,21 @@ static void suite_sgi(void)
     assert_eq((int)(1u << 24), (int)rd(gicd_mock, M_GICD_SGIR));
     gic_send_sgi(&dev, 1, 0x01, GICD_SGIR_FILTER_LIST);   /* AP1→BSP 回发编码 */
     assert_eq((int)((1u << 16) | 1u), (int)rd(gicd_mock, M_GICD_SGIR));
+
+    /* gic_send_sgi_mask GICv2: default identity fallback vs banked target hook */
+    cpumask_t mask = {0};
+    assert_eq(0, cpumask_alloc_n(&mask, 8u));
+    cpumask_set(0u, &mask);
+    cpumask_set(1u, &mask);
+    gic_driver_set_v2_target_byte(NULL);
+    gic_send_sgi_mask(&dev, 2u, &mask, GICD_SGIR_FILTER_LIST);
+    assert_eq((int)((0x03u << 16) | 2u), (int)rd(gicd_mock, M_GICD_SGIR));
+    gic_driver_set_v2_target_byte(mock_v2_target_byte);
+    gic_send_sgi_mask(&dev, 2u, &mask, GICD_SGIR_FILTER_LIST);
+    assert_eq((int)((0x0cu << 16) | 2u), (int)rd(gicd_mock, M_GICD_SGIR));
+    gic_driver_set_v2_target_byte(NULL);
+    cpumask_free(&mask);
+
     gic_set_pending(&dev, 40);                        /* ISPENDR 测试注入 (R1-2) */
     assert_eq((uint32_t)(1u << 8), rd(gicd_mock, M_GICD_ISPENDR + 4));
     gic_clear_pending(&dev, 40);                      /* ICPENDR 测试拆除 (R1-2) */

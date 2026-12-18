@@ -171,6 +171,7 @@ void gic_driver_set_unexpected(void (*cb)(uint32_t intid));
  * admitted topology instead of a fixed 8-slot cap (spec §3.4.3). */
 void gic_driver_set_cpu_index(uint32_t (*fn)(void));
 void gic_driver_set_mpidr_lookup(uint64_t (*fn)(uint32_t cpu));
+void gic_driver_set_v2_target_byte(uint8_t (*fn)(uint32_t cpu));
 void gic_driver_set_sgi1r_writer(void (*fn)(uint64_t value)); /* host capture */
 uint32_t gic_driver_trace_get(uint32_t cpu);
 uint32_t gic_driver_trace_capacity(void);
