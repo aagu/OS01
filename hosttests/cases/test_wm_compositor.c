@@ -13,6 +13,7 @@
 #include "wm_rect.h"
 #include "wm_scene.h"
 #include "wm_server.h"
+#include "wm_wallpaper.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -673,6 +674,124 @@ static void test_wm_rect_finalize_disjoint(void)
     }
 }
 
+
+/* ── Wallpaper Decoder & Scaler Tests ─────────────────────────────────────── */
+
+static void test_wm_wallpaper_decode_scale_and_errors(void)
+{
+    TEST_SUITE("wm_wallpaper JPEG/BMP/PPM decode, scaling, and error handling");
+
+    /* 1. Mode parsing */
+    wm_wallpaper_mode_t mode = WM_WALLPAPER_COVER;
+    assert_eq(wm_wallpaper_parse_mode("cover", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_COVER);
+    assert_eq(wm_wallpaper_parse_mode("contain", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_CONTAIN);
+    assert_eq(wm_wallpaper_parse_mode("stretch", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_STRETCH);
+    assert_eq(wm_wallpaper_parse_mode("center", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_CENTER);
+    assert_eq(wm_wallpaper_parse_mode("tile", &mode), -1);
+    assert_eq(wm_wallpaper_parse_mode(NULL, &mode), -1);
+
+    /* 2. Binary PPM (P6) with comment */
+    static const uint8_t ppm_2x2[] = {
+        'P','6','\n','#',' ','c','o','m','m','e','n','t','\n',
+        '2',' ','2','\n','2','5','5','\n',
+        0xFF, 0x00, 0x00,   0x00, 0xFF, 0x00,
+        0x00, 0x00, 0xFF,   0x12, 0x34, 0x56,
+    };
+    uint32_t *pix = NULL;
+    uint32_t w = 0, h = 0;
+    assert_eq(wm_wallpaper_decode_mem(ppm_2x2, sizeof(ppm_2x2), &pix, &w, &h), 0);
+    assert_eq(w, 2u);
+    assert_eq(h, 2u);
+    assert_eq(pix[0], 0x00FF0000u);
+    assert_eq(pix[1], 0x0000FF00u);
+    assert_eq(pix[2], 0x000000FFu);
+    assert_eq(pix[3], 0x00123456u);
+    free(pix);
+
+    /* 3. Uncompressed 24-bit bottom-up BMP (2x2 with 2-byte row padding) */
+    uint8_t bmp_2x2[54 + 16];
+    memset(bmp_2x2, 0, sizeof(bmp_2x2));
+    bmp_2x2[0] = 'B'; bmp_2x2[1] = 'M';
+    bmp_2x2[10] = 54; /* pixel offset */
+    bmp_2x2[14] = 40; /* BITMAPINFOHEADER */
+    bmp_2x2[18] = 2;  /* width = 2 */
+    bmp_2x2[22] = 2;  /* height = +2 (bottom-up) */
+    bmp_2x2[26] = 1;  /* planes = 1 */
+    bmp_2x2[28] = 24; /* bpp = 24 */
+    /* Bottom row (y=1): BGR = (0x56, 0x34, 0x12), (0xAA, 0xBB, 0xCC) */
+    bmp_2x2[54 + 0] = 0x56; bmp_2x2[54 + 1] = 0x34; bmp_2x2[54 + 2] = 0x12;
+    bmp_2x2[54 + 3] = 0xAA; bmp_2x2[54 + 4] = 0xBB; bmp_2x2[54 + 5] = 0xCC;
+    /* Top row (y=0): BGR = (0x00, 0x00, 0xFF), (0x00, 0xFF, 0x00) */
+    bmp_2x2[54 + 8] = 0x00; bmp_2x2[54 + 9] = 0x00; bmp_2x2[54 + 10] = 0xFF;
+    bmp_2x2[54 + 11] = 0x00; bmp_2x2[54 + 12] = 0xFF; bmp_2x2[54 + 13] = 0x00;
+
+    pix = NULL; w = 0; h = 0;
+    assert_eq(wm_wallpaper_decode_mem(bmp_2x2, sizeof(bmp_2x2), &pix, &w, &h), 0);
+    assert_eq(w, 2u);
+    assert_eq(h, 2u);
+    assert_eq(pix[0], 0x00FF0000u);
+    assert_eq(pix[1], 0x0000FF00u);
+    assert_eq(pix[2], 0x00123456u);
+    assert_eq(pix[3], 0x00CCBBAAu);
+    free(pix);
+
+    /* 4. Scaling modes (center & contain padding) */
+    wm_wallpaper_t wp;
+    wm_wallpaper_init(&wp);
+    assert_eq(wm_wallpaper_load_mem(&wp, ppm_2x2, sizeof(ppm_2x2),
+                                    8u, 4u, WM_WALLPAPER_CENTER, 0x001B2838u), 0);
+    assert_eq(wp.width, 8u);
+    assert_eq(wp.height, 4u);
+    assert_eq(wp.pixels[0], 0x001B2838u);
+    assert_eq(wp.pixels[1u * 8u + 3u], 0x00FF0000u);
+
+    assert_eq(wm_wallpaper_load_mem(&wp, ppm_2x2, sizeof(ppm_2x2),
+                                    8u, 4u, WM_WALLPAPER_CONTAIN, 0x001B2838u), 0);
+    assert_eq(wp.pixels[0], 0x001B2838u); /* left letterbox bar */
+    assert_eq(wp.pixels[7], 0x001B2838u); /* right letterbox bar */
+
+    /* 5. Real rootfs default wallpaper JPEG decode + cover scaling */
+#ifdef OS01_SOURCE_ROOT
+    const char *default_jpg = OS01_SOURCE_ROOT "/assets/wallpapers/default.jpg";
+    assert_eq(wm_wallpaper_load_file(&wp, default_jpg, 1024u, 768u,
+                                     WM_WALLPAPER_COVER, 0x001B2838u), 0);
+    assert_true(wp.pixels != NULL);
+    assert_eq(wp.width, 1024u);
+    assert_eq(wp.height, 768u);
+    /* Verify non-uniform, rich RGB content (not blank or solid fallback) */
+    uint32_t distinct = 0u;
+    uint32_t prev = wp.pixels[0];
+    for (uint32_t y = 0u; y < 768u; y += 32u) {
+        for (uint32_t x = 0u; x < 1024u; x += 32u) {
+            uint32_t c = wp.pixels[(size_t)y * 1024u + x];
+            if (c != prev) {
+                distinct++;
+                prev = c;
+            }
+        }
+    }
+    assert_true(distinct > 100u);
+#endif
+
+    /* 6. Malformed / missing inputs leave existing wallpaper intact and fail cleanly */
+    uint32_t *saved_ptr = wp.pixels;
+    static const uint8_t bad_magic[] = { 0x00, 0x01, 0x02, 0x03, 0x04 };
+    assert_eq(wm_wallpaper_load_mem(&wp, bad_magic, sizeof(bad_magic),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    assert_eq(wp.pixels, saved_ptr);
+    static const uint8_t trunc_jpg[] = { 0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02 };
+    assert_eq(wm_wallpaper_load_mem(&wp, trunc_jpg, sizeof(trunc_jpg),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    assert_eq(wm_wallpaper_load_file(&wp, "/nonexistent/wallpaper.jpg",
+                                     64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    wm_wallpaper_free(&wp);
+    assert_true(wp.pixels == NULL);
+}
+
 int main(void)
 {
     test_wm_rect_subtract_and_occlude();
@@ -682,6 +801,7 @@ int main(void)
     test_wm_server_af_unix_and_shm();
     test_wm_server_shm_fd_security_and_caps();
     test_wm_scene_background_layer();
+    test_wm_wallpaper_decode_scale_and_errors();
     TEST_RESULTS();
     return (__test_stats.failed == 0) ? 0 : 1;
 }

@@ -41,6 +41,7 @@ static uint64_t monotonic_ms(void)
 }
 
 static void write_probe_state(const char *nonce, const wm_server_t *srv,
+                              const wm_render_state_t *rs,
                               uint64_t loop_wakes, bool force)
 {
     if (!nonce || nonce[0] == '\0' || !srv) {
@@ -88,7 +89,7 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     fprintf(fp,
             "ready=1\nscreen_w=%d\nscreen_h=%d\nclients=%u\nwindows=%u\n"
             "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n"
-            "loop_wakes=%llu\n",
+            "wallpaper=%d\nloop_wakes=%llu\n",
             sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
@@ -97,6 +98,7 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             sc->keyboard_grab_win,
             sc->ptr_x,
             sc->ptr_y,
+            (rs && rs->wallpaper.pixels != NULL) ? 1 : 0,
             (unsigned long long)loop_wakes);
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
@@ -228,6 +230,10 @@ int main(int argc, char **argv)
     const char *sock_path = WM_DEFAULT_SOCKET_PATH;
     const char *probe_nonce = NULL;
     const char *exec_cmd = NULL;
+    const char *wallpaper_path = WM_DEFAULT_WALLPAPER_PATH;
+    bool wallpaper_explicit = false;
+    bool disable_wallpaper = false;
+    wm_wallpaper_mode_t wallpaper_mode = WM_WALLPAPER_COVER;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -236,6 +242,18 @@ int main(int argc, char **argv)
             probe_nonce = argv[++i];
         } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
             exec_cmd = argv[++i];
+        } else if (strcmp(argv[i], "--wallpaper") == 0 && i + 1 < argc) {
+            wallpaper_path = argv[++i];
+            wallpaper_explicit = true;
+            disable_wallpaper = false;
+        } else if (strcmp(argv[i], "--no-wallpaper") == 0) {
+            disable_wallpaper = true;
+        } else if (strcmp(argv[i], "--wallpaper-mode") == 0 && i + 1 < argc) {
+            if (wm_wallpaper_parse_mode(argv[++i], &wallpaper_mode) != 0) {
+                fprintf(stderr, "wm: invalid wallpaper mode '%s' (expected cover|contain|stretch|center)\n",
+                        argv[i]);
+                return 1;
+            }
         } else {
             fprintf(stderr, "wm: unknown argument '%s'\n", argv[i]);
             return 1;
@@ -362,6 +380,14 @@ int main(int argc, char **argv)
 
     wm_render_state_t rs;
     wm_render_init(&rs);
+    if (!disable_wallpaper && wallpaper_path && wallpaper_path[0] != '\0') {
+        if (wm_render_load_wallpaper(&rs, wallpaper_path, wallpaper_mode,
+                                     fb.width, fb.height) != 0 &&
+            wallpaper_explicit) {
+            fprintf(stderr, "wm: failed to load wallpaper '%s', falling back to solid background\n",
+                    wallpaper_path);
+        }
+    }
     wm_render_frame(gfx, &srv, &rs);
 
     if (exec_cmd && exec_cmd[0] != '\0') {
@@ -382,7 +408,7 @@ int main(int argc, char **argv)
     }
 
     uint64_t loop_wakes = 0;
-    write_probe_state(probe_nonce, &srv, loop_wakes, true);
+    write_probe_state(probe_nonce, &srv, &rs, loop_wakes, true);
     int tc_fd = open("/dev/testchan", O_WRONLY | O_CLOEXEC);
     uint64_t last_metric_ms = monotonic_ms();
 
@@ -526,7 +552,7 @@ int main(int argc, char **argv)
         wm_server_drain_releases(&srv);
         wm_server_flush_all(&srv);
 
-        write_probe_state(probe_nonce, &srv, loop_wakes, false);
+        write_probe_state(probe_nonce, &srv, &rs, loop_wakes, false);
         if (tc_fd >= 0 && now_ms >= last_metric_ms && (now_ms - last_metric_ms) >= 1000ull) {
             char jbuf[192];
             int n = snprintf(jbuf, sizeof(jbuf),
@@ -545,6 +571,7 @@ int main(int argc, char **argv)
     if (tc_fd >= 0) {
         close(tc_fd);
     }
+    wm_render_destroy(&rs);
     close(kq);
     wm_server_shutdown(&srv);
     gfx_unbind_input(gfx);

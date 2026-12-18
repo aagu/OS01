@@ -121,7 +121,28 @@ void wm_render_init(wm_render_state_t *rs)
 {
     if (rs) {
         memset(rs, 0, sizeof(*rs));
+        wm_wallpaper_init(&rs->wallpaper);
     }
+}
+
+void wm_render_destroy(wm_render_state_t *rs)
+{
+    if (rs) {
+        wm_wallpaper_free(&rs->wallpaper);
+    }
+}
+
+int wm_render_load_wallpaper(wm_render_state_t *rs,
+                             const char *path,
+                             wm_wallpaper_mode_t mode,
+                             uint32_t screen_w,
+                             uint32_t screen_h)
+{
+    if (!rs || !path || path[0] == '\0') {
+        return -1;
+    }
+    return wm_wallpaper_load_file(&rs->wallpaper, path, screen_w, screen_h,
+                                  mode, WM_WALLPAPER_COLOR);
 }
 
 void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
@@ -192,9 +213,21 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
                                    bg_rects, GFX_PRESENT_RECTS_MAX);
     gfx_set_clip(gfx, 0, 0, (uint32_t)scene->screen_w, (uint32_t)scene->screen_h);
     for (size_t i = 0; i < bg_n; ++i) {
-        gfx_fill_rect(gfx, bg_rects[i].x, bg_rects[i].y,
-                      (uint32_t)bg_rects[i].w, (uint32_t)bg_rects[i].h,
-                      WM_WALLPAPER_COLOR);
+        wm_irect_t r = bg_rects[i];
+        if (rs->wallpaper.pixels &&
+            rs->wallpaper.width == (uint32_t)scene->screen_w &&
+            rs->wallpaper.height == (uint32_t)scene->screen_h) {
+            const uint32_t *src = rs->wallpaper.pixels +
+                                  (size_t)r.y * (size_t)rs->wallpaper.width +
+                                  (size_t)r.x;
+            gfx_sprite_blit(gfx, r.x, r.y, src,
+                            rs->wallpaper.width * 4u,
+                            (uint32_t)r.w, (uint32_t)r.h, false, 0);
+        } else {
+            gfx_fill_rect(gfx, r.x, r.y,
+                          (uint32_t)r.w, (uint32_t)r.h,
+                          WM_WALLPAPER_COLOR);
+        }
     }
 
     /* 2. Window layer (bottom -> top) with opaque upper-window occlusion culling */
