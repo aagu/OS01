@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 import struct
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -136,14 +137,19 @@ def find_ext2_partition(image_path: str | Path) -> tuple[GptPartition, Ext2Info]
     return None
 
 
-def _find_debugfs() -> str:
-    for cand in ("debugfs", "/sbin/debugfs", "/usr/sbin/debugfs"):
+def find_e2fsprogs_tool(name: str) -> str:
+    """Locate an e2fsprogs binary (debugfs, e2fsck, mke2fs) including /usr/sbin:/sbin."""
+    for cand in (name, f"/sbin/{name}", f"/usr/sbin/{name}"):
         found = shutil.which(cand)
         if found:
             return found
         if Path(cand).is_file():
             return cand
-    raise FileNotFoundError("debugfs not found (install e2fsprogs)")
+    raise FileNotFoundError(f"{name} not found (install e2fsprogs)")
+
+
+def _find_debugfs() -> str:
+    return find_e2fsprogs_tool("debugfs")
 
 
 def extract_ext2_partition(
@@ -231,3 +237,44 @@ def prepare_scratch_image(
         slice_path.unlink(missing_ok=True)
 
     return scratch
+
+
+def check_ext2_fsck(image_path: str | Path) -> tuple[bool, str]:
+    """Extract the ext2 partition from a GPT image and run `e2fsck -fn` (read-only).
+
+    Returns (ok, combined_output). Zero root required.
+    """
+    e2fsck = find_e2fsprogs_tool("e2fsck")
+    with tempfile.TemporaryDirectory(prefix="os01-fsck-") as td:
+        slice_path = Path(td) / "rootfs.ext2"
+        extract_ext2_partition(image_path, slice_path)
+        res = subprocess.run(
+            [e2fsck, "-fn", str(slice_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        return (res.returncode == 0, res.stdout)
+
+
+def extract_file(
+    image_path: str | Path, guest_path: str, dest_path: str | Path
+) -> Path:
+    """Extract a file from the ext2 partition of a GPT disk image using debugfs."""
+    debugfs = find_e2fsprogs_tool("debugfs")
+    dst = Path(dest_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="os01-extract-") as td:
+        slice_path = Path(td) / "rootfs.ext2"
+        extract_ext2_partition(image_path, slice_path)
+        res = subprocess.run(
+            [debugfs, "-R", f"dump {guest_path} {dst}", str(slice_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if res.returncode != 0 or not dst.is_file():
+            raise FileNotFoundError(
+                f"debugfs dump {guest_path} failed: {(res.stderr or res.stdout).strip()}"
+            )
+    return dst

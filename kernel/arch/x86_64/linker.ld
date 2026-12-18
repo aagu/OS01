@@ -48,6 +48,14 @@ SECTIONS
 		PROVIDE(__pci_drivers_end = .);
 	} :text
 
+	.ktest_cases :
+	{
+		. = ALIGN(8);
+		PROVIDE(__ktest_cases_start = .);
+		KEEP(*(.ktest_cases))
+		PROVIDE(__ktest_cases_end = .);
+	} :text
+
 	_erodata = .;
 
 	. = ALIGN(8);

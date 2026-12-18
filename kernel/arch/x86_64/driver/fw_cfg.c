@@ -23,12 +23,6 @@ static uint16_t be16(const uint8_t *p)
 
 static int fw_cfg_present(void)
 {
-    uint32_t eax = 1u, ebx = 0u, ecx = 0u, edx = 0u;
-    __asm__ __volatile__("cpuid"
-                         : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
-    if ((ecx & (1u << 31)) == 0u)
-        return 0;
-
     outw(FW_CFG_PORT_SEL, FW_CFG_SIGNATURE);
     char sig[4];
     for (int i = 0; i < 4; i++)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,10 @@ from qemutests.harness.disk_inspect import (
     SECTOR_SIZE,
     extract_ext2_partition,
     find_ext2_partition,
+    check_ext2_fsck,
+    extract_file,
+    find_e2fsprogs_tool,
+    prepare_scratch_image,
     splice_ext2_partition,
     read_ext2_superblock,
     read_gpt_partitions,
@@ -122,6 +127,74 @@ class TestDiskInspect(unittest.TestCase):
             self.assertEqual(final[: 4 * SECTOR_SIZE], orig_gpt)
             end_off = offset + length
             self.assertEqual(final[end_off - 8 : end_off], b"OS01TEST")
+
+
+    def test_real_ext2_plan_inject_extract_and_fsck(self) -> None:
+        try:
+            mke2fs = find_e2fsprogs_tool("mke2fs")
+            debugfs = find_e2fsprogs_tool("debugfs")
+            find_e2fsprogs_tool("e2fsck")
+        except FileNotFoundError:
+            self.skipTest("e2fsprogs not installed")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # Build a 2 MiB ext2 partition inside a 3 MiB GPT disk
+            part_lba = 2048
+            part_sectors = 4096  # 2 MiB
+            total_sectors = part_lba + part_sectors + 64
+            ext2_raw = td_p / "part.ext2"
+            ext2_raw.write_bytes(b"\x00" * (part_sectors * SECTOR_SIZE))
+            subprocess.run(
+                [mke2fs, "-q", "-t", "ext2", "-b", "1024", "-F", str(ext2_raw)],
+                check=True,
+            )
+            subprocess.run(
+                [debugfs, "-w", "-R", "mkdir /etc", str(ext2_raw)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            disk = td_p / "base.img"
+            buf = bytearray(total_sectors * SECTOR_SIZE)
+            hdr = struct.pack(
+                "<8sIIIIQQQQ16sQIII",
+                GPT_SIGNATURE, 0x00010000, 92, 0, 0,
+                1, total_sectors - 1, 34, total_sectors - 34,
+                b"\x11" * 16, 2, 4, 128, 0,
+            )
+            buf[SECTOR_SIZE : SECTOR_SIZE + len(hdr)] = hdr
+            name_u16 = "ROOT".encode("utf-16le").ljust(72, b"\x00")
+            ent = (b"\x22" * 16) + (b"\x33" * 16) + struct.pack(
+                "<QQQ", part_lba, part_lba + part_sectors - 1, 0
+            ) + name_u16
+            buf[2 * SECTOR_SIZE : 2 * SECTOR_SIZE + 128] = ent
+            ext2_bytes = ext2_raw.read_bytes()
+            buf[part_lba * SECTOR_SIZE : (part_lba + part_sectors) * SECTOR_SIZE] = ext2_bytes
+            disk.write_bytes(buf)
+
+            # 1. Clean fsck passes
+            ok, out = check_ext2_fsck(disk)
+            self.assertTrue(ok, out)
+
+            # 2. prepare_scratch_image injects /etc/test.plan without touching base
+            plan = "suite=unit\nstep id=s1 timeout=5 req=1 cmd=/bin/true\n"
+            scratch = prepare_scratch_image(disk, td_p / "run", plan_text=plan)
+            ok2, out2 = check_ext2_fsck(scratch)
+            self.assertTrue(ok2, out2)
+
+            # 3. extract_file reads back the exact injected plan
+            extracted = extract_file(scratch, "/etc/test.plan", td_p / "got.plan")
+            self.assertEqual(extracted.read_text(encoding="utf-8"), plan)
+
+            # 4. Corrupting the free-blocks count in the superblock causes fsck failure
+            sb_off = part_lba * SECTOR_SIZE + 1024
+            raw_s = bytearray(scratch.read_bytes())
+            struct.pack_into("<I", raw_s, sb_off + 32, 0)
+            scratch.write_bytes(raw_s)
+            ok3, _out3 = check_ext2_fsck(scratch)
+            self.assertFalse(ok3)
 
 
 if __name__ == "__main__":

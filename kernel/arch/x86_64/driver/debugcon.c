@@ -42,3 +42,16 @@ void debugcon_init(void)
         return;
     (void)testchan_register_backend(&g_debugcon_backend);
 }
+
+/* QEMU x86_64 ISA pvpanic device on I/O port 0x505 */
+#define PVPANIC_ISA_PORT 0x505u
+
+uint8_t arch_pvpanic_isa_probe(void)
+{
+    return arch_inb(PVPANIC_ISA_PORT);
+}
+
+void arch_pvpanic_isa_notify(uint8_t events)
+{
+    arch_outb(PVPANIC_ISA_PORT, events);
+}

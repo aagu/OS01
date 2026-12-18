@@ -149,7 +149,7 @@ def build_qemu_x86(
     if testchan_log:
         cmd.extend(["-chardev", f"file,id=testchan,path={testchan_log}", "-device", "isa-debugcon,iobase=0xe9,chardev=testchan"])
     if pvpanic:
-        cmd.extend(["-device", "pvpanic-pci"])
+        cmd.extend(["-device", "pvpanic"])
     if fw_cfg_test:
         cmd.extend(["-fw_cfg", f"name=opt/os01/test,string={fw_cfg_test}"])
     if extra:

@@ -108,6 +108,10 @@ SECTIONS
         *(.rodata.*)
         *(.got)
         *(.got.*)
+        . = ALIGN(8);
+        PROVIDE(__ktest_cases_start = .);
+        KEEP(*(.ktest_cases))
+        PROVIDE(__ktest_cases_end = .);
         _rodata_end = .;
     } :text
 

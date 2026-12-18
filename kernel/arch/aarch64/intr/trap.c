@@ -42,6 +42,7 @@
 #include <arch/aarch64/user_vm.h>
 #include <arch/aarch64/unwind.h>
 #include <core/trace.h>
+#include <driver/pvpanic.h>
 #if AARCH64_EL0_TEST
 #include <arch/aarch64/el0.h>
 #include <arch/aarch64/timer.h>
@@ -297,6 +298,7 @@ void aarch64_el1_sync_fatal(struct pt_regs *regs, uint64_t esr, uint64_t far)
     arch_early_putc('\n');
 
     trace_exception(regs, TRACE_FULL);
+    pvpanic_notify(PVPANIC_PANICKED);
 
     /* 5. Park.  Diagnostic is delivered; never eret from this path. */
     for (;;) arch_cpu_halt();
@@ -347,6 +349,7 @@ void aarch64_serror_fatal(struct pt_regs *regs, uint64_t esr)
     arch_early_puts(" far=n/a\n");
 
     trace_exception(regs, TRACE_PC_ONLY);
+    pvpanic_notify(PVPANIC_PANICKED);
 
     aarch64_serror_park();
     __builtin_unreachable();

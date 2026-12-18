@@ -37,7 +37,7 @@ class TestMachineSession(unittest.TestCase):
             s_x86 = MachineSession(p_x86, run_dir=td)
             cmd = s_x86.build_command()
             self.assertIn("-qmp", cmd)
-            self.assertIn("pvpanic-pci", cmd)
+            self.assertIn("pvpanic", cmd)
             self.assertIn("name=opt/os01/test,string=ktest.fault=ahci_dma", cmd)
             self.assertTrue(any("isa-debugcon" in a for a in cmd))
 

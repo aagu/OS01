@@ -35,6 +35,7 @@
 #include <syscall/compat.h>
 #include <string.h>
 #include <core/debug.h>
+#include <driver/pvpanic.h>
 #include <memory/uaccess.h>
 #include <kernel.h>
 #include <memory/vma.h>
@@ -229,6 +230,7 @@ static _Noreturn void x86_fatal_exception(const char *name, unsigned vector,
 {
     x86_fatal_begin(name, vector, regs, error);
     trace_exception(regs, mode);
+    pvpanic_notify(PVPANIC_PANICKED);
     for (;;) {
         hlt();
     }
@@ -251,6 +253,7 @@ static _Noreturn void x86_fatal_page_fault(const struct pt_regs *regs,
     x86_fatal_put_hex64(cr2);
     arch_early_putc('\n');
     trace_exception(regs, TRACE_FULL);
+    pvpanic_notify(PVPANIC_PANICKED);
     for (;;) {
         hlt();
     }

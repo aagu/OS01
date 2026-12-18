@@ -16,6 +16,9 @@
 #ifndef OS01_HOST_TEST
 #include <core/debug.h>
 #include <log/log.h>
+#include <driver/testchan.h>
+#include <selftest/ktest.h>
+#include <stdio.h>
 #include <subsys/subsys.h>
 #endif
 
@@ -91,15 +94,31 @@ int arch9_fault_get_active(void)
 
 static int _fault_dispatch_at_init(void)
 {
-    s_active_fault = resolve_slug(DRIVER_MODEL_FAULT_NAME);
-    log_info("arch9-fault: slug=%s active=%d\n",
-              DRIVER_MODEL_FAULT_NAME, s_active_fault);
+    const char *rt = ktest_fault_name();
+    const char *slug = (rt && rt[0] != '\0') ? rt : DRIVER_MODEL_FAULT_NAME;
+    s_active_fault = resolve_slug(slug);
+    if (s_active_fault != OS01_TEST_FAULT_NONE ||
+        strcmp(DRIVER_MODEL_FAULT_NAME, "none") != 0) {
+        log_info("arch9-fault: slug=%s active=%d\n", slug, s_active_fault);
+    }
     return 0;
 }
 
 /* One-shot dump so the matrix harness can grep the boot log. */
 static int _fault_dump_subsys_init(void)
 {
+    if (s_active_fault == OS01_TEST_FAULT_NONE &&
+        strcmp(DRIVER_MODEL_FAULT_NAME, "none") == 0) {
+        return 0;
+    }
+    {
+        char jbuf[192];
+        snprintf(jbuf, sizeof(jbuf),
+                 "{\"ev\":\"metric\",\"id\":\"arch9-fault\",\"active\":%d,\"probe\":%u,\"adapters\":%u,\"publishes\":%u}",
+                 s_active_fault, g_arch9_obs.probe_calls,
+                 g_arch9_obs.adapter_registrations, g_arch9_obs.adapter_publishes);
+        (void)testchan_emit_json(jbuf, strlen(jbuf));
+    }
     log_info("arch9-fault: active=%d drivers=%u probe=%u unbound_no_match=%u "
              "unbound_after_id=%u bar_writes=%u adapters=%u publishes=%u "
              "ahci_ports=%u\n",

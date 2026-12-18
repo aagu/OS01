@@ -101,10 +101,10 @@ int kernel_main(const struct boot_context *bootctx)
     arch_boot_percpu();
 
     // ═══ 5. Devices & time facilities ═════════════════════════
+    ktest_config_init();
     arch_boot_devices(bootctx);
     virtio_console_init();
     pvpanic_init();
-    ktest_config_init();
 
     // ═══ 5.1. Checkpoint: devices ═════════════════════════════
     {
@@ -150,6 +150,11 @@ int kernel_main(const struct boot_context *bootctx)
     if (arch_boot_device_nodes() != 0)
         kpanic("arch_boot_device_nodes failed\n");
     (void)testchan_devfs_init();
+#ifdef OS01_SELFTEST
+    if (ktest_fault_active("panic")) {
+        kpanic("ktest controlled panic");
+    }
+#endif
 
     fs_boot_mounts(boot_context_valid(bootctx) ? bootctx : NULL);
 
