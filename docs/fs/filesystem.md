@@ -220,6 +220,21 @@ Read-only filesystem driver for ext2. `ext2_init(dev, &fs)` reads the superblock
 `test_ext2_double_indirect_block_mapping`、`test_ext2_tail_of_double_indirect_file`、
 `test_ext2_write_builds_double_indirect_chain`（断言 `i_block[13] != 0 && i_block[14] == 0`）。
 
+### ext2 掉电崩溃一致性与写序契约（VER-2）
+
+> 2026-12-18 闭环（设计文档 `docs/superpowers/specs/2026-12-18-ver2-ext2-crash-consistency-design.md`）。
+
+在无日志的 `ext2` + 写回 `bcache` 架构下，内核通过显式写序屏障与延迟位图回收保证任意扇区断电或写回 `-EIO` 后满足 Tier-1 结构不变式（无悬空目录项/块指针、无跨文件块交叉链接、无目录环或损坏 `rec_len` 链、无 `i_links_count` 低于实际引用）：
+
+- **写序屏障 `ext2_write_barrier(fs)`**：封装 `bcache_flush_device(fs->dev)` 与 `block_device_flush(fs->dev)`，在元数据依赖边界划分持久化 epoch；非分配覆写（已有块的原地写）保持零额外 barrier。
+- **延迟批量释放 `ext2_free_batch_t`**：`truncate` / `unlink` / 孤儿 inode 回收期间仅在内存中收集待释放块号（内联 64 项 + 按需堆扩容），待清除 inode/间接表指针并通过 `ext2_write_barrier()` 后才由 `ext2_free_batch_finish()` 排序去重并按组单次 RMW 提交块位图与超级块；若 barrier 失败则调用 `ext2_free_batch_discard()` 丢弃批次（宁可有界泄漏，绝不提前释放位图导致二次分配交叉链接）。
+- **关键元数据写序**：
+  - 分配写与间接表扩展：新数据块/清零后的新间接表 → barrier → 指向它们的父表项或 inode；
+  - 目录项新增与目录块增长：新 inode（及目录的 `.`/`..`、长符号链接目标块）→ barrier → 目录项落盘；跨 512B 扇区的目录项拆分/复用先写高扇区再 barrier 后写低扇区；
+  - 删除与目录移除：`dirent_del()` → barrier → 递减 `i_links_count` / 回收 inode 与数据块，并按目标 inode 所在块组精确维护 `bg_used_dirs_count`；
+  - 原子 `rename`：补齐 POSIX `-EISDIR`/`-ENOTDIR`/`-ENOTEMPTY` 校验；原地覆写目录项落在同一 512B 扇区时单扇区原位更新，跨 512B 扇区且变更 `file_type`（`off % 512 == 508`）时采用 `EXT2_FT_UNKNOWN` 三步安全切换（读取侧按 `i_mode` 回退解析）。
+- **宿主回归门禁**：`hosttests/cases/test_ext2_crash_consistency.c`（场景 `fs.ext2.crash_consistency`）通过 `crash_disk` 模拟 M1（写边界前缀）、M2（写内 512B 扇区撕裂）、M3（epoch 内乱序/子集）断电与实时 `-EIO` 注入，结合 `ext2_fsck_checker` 两级结构校验与生产 VFS 重挂遍历，在 1.3s 内覆盖全部元数据变更路径。
+
 ---
 
 ## tmpfs (`kernel/fs/tmpfs.c`, `kernel/include/fs/tmpfs.h`)

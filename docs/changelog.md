@@ -5,6 +5,12 @@
 
 ## 2026-12-18
 
+- feat(fs,ext2,test): **主线 A `VER-2` 闭环——`ext2` / `bcache` 掉电崩溃一致性测试框架与写序加固**（设计文档 `docs/superpowers/specs/2026-12-18-ver2-ext2-crash-consistency-design.md`、实施计划 `docs/superpowers/plans/2026-12-18-ver2-ext2-crash-consistency-plan.md`）：
+  - **崩溃模拟与结构校验基础设施**：新增 `hosttests/mock/crash_disk.{h,c}`（双态 RAM 块设备、完整记录 `write`/`flush` 日志、确定性生成 M1 写边界前缀 / M2 写内 512B 扇区撕裂 / M3 epoch 内乱序与子集三类断电镜像，支持实时 `-EIO` 故障注入与 1-group/2-group 4 KiB ext2 格式化）与 `hosttests/mock/ext2_fsck_checker.{h,c}`（纯 C 进程内 `ext2` 结构校验器，覆盖 Tier-1 崩溃不变式与 Tier-2 干净检查点精确记账，以及基于生产 `ext2_mount()` + `vfs_readdir()`/`vfs_read()` 的重挂遍历校验）。
+  - **内核 `ext2` 写序加固（`kernel/fs/ext2.c`）**：引入 `ext2_write_barrier()`（`bcache_flush_device()` + `block_device_flush()`），并重写 `ext2_free_batch_t` 为内存延迟收集器，严格保证在清除 inode/间接表指针并完成 barrier 之后才提交位图释放（`ext2_free_batch_finish()` 排序去重、按组单次 RMW；barrier 失败时丢弃批次宁漏不重）；按数据/间接表 → barrier → inode、inode/`.`/`..` → barrier → dirent、dirent 删除 → barrier → inode/块释放顺序加固 `write`/`truncate`/`create`/`symlink`/`mkdir`/`unlink`/`rmdir`/`rename`；补齐跨 512B 扇区目录项拆分/复用写序、`EXT2_FT_UNKNOWN` 读回退与 `off % 512 == 508` 跨扇区 `rename` 覆写三步安全切换、POSIX `rename` 语义校验（`-EISDIR`/`-ENOTDIR`/`-ENOTEMPTY`）及按目标 inode 所在组精确维护 `bg_used_dirs_count`。
+  - **测试与目录接入**：新增宿主回归套件 `hosttests/cases/test_ext2_crash_consistency.c`（2 组负向/基线校验 + 10 组全路径崩溃一致性与实时 `-EIO` 恢复用例，单次运行覆盖 4,081 个 M1/M2/M3 断电切片与生产 VFS 重挂遍历），纳入 `hosttests/mk/fs.mk`、`config/test-scenarios.json`（`fs.ext2.crash_consistency`）与 `config/test-catalog.json`；同步更新 `docs/fs/filesystem.md` 与 `docs/roadmap.md`。
+  - **验证**：`test_ext2_crash_consistency` 12/12 用例（392 断言）1.30s 全绿；全部 17 个文件系统/VFS/bcache/blockdev 宿主测试全绿；`x86_64-clang` 与 `aarch64-clang` freestanding `kernel/fs/ext2.o` 在 `-Wall -Wextra -Wframe-larger-than=512` 下零告警编译通过；`python3 qemutests/scenario_catalog.py --check` 通过（508 scenarios）。
+
 - refactor(ospkg,ext2,test): **第六轮治理 `DUP-21` 闭环——`ospkg` 宿主工具与目标端共用压缩魔数与流式解压核心，并修复 `ospkg-e2e` 离线 fsck 前置**：
   - **共享解码器**：新增 `user/ospkg/ospkg_codec.h` / `ospkg_codec.c`，集中 zstd/lz4/gzip 魔数检测（`ospkg_codec_detect()`）与基于 pull 读回调的 16 KiB 流式解压状态机（`ospkg_codec_stream_{init,read,finish,close}`），统一帧结束、截断、尾随字节与 `max_out` 上限错误分类；`tools/ospkg_compress.c` 删除私有 `decompress_zstd`/`decompress_lz4`，`user/ospkg/ospkg_pkg.c` 删除内嵌 zstd/lz4 解压循环（保留 gzip `gunzip` legacy 路径）并改由共享解码器处理预读魔数与 fd 流。
   - **构建与测试**：`mk/components/ospkg.mk` 将 `ospkg_codec.c` 纳入目标端与宿主工具源码清单，`hosttests/mk/ospkg.mk` 链接 `ospkg_codec.o`；`hosttests/cases/test_ospkg_core.c` 新增 `test_codec_stream()` 直接验证魔数检测、zstd/lz4 小分块解码、截断/尾随/输出上限错误。
