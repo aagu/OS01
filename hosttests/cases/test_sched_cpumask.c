@@ -147,6 +147,29 @@ static void test_notify_remote_cpu_64(void)
     assert_eq(0, (long)percpu_data[65].need_resched);
 }
 
+static void test_pick_cpu_128(void)
+{
+    setup_env(128);
+    assert_eq(0, sched_init_bsp_cpumask(128));
+    percpu_data[127].online = 1;
+    percpu_data[127].scheduler_ok = 1;
+
+    cpumask_t allowed = {0};
+    assert_eq(0, cpumask_alloc(&allowed));
+    cpumask_set(127, &allowed);
+
+    unsigned picked = sched_pick_cpu_mask(&allowed);
+    assert_eq(127, (long)picked);
+
+    sched_notify_remote_cpu(127);
+    assert_eq(1, (long)percpu_data[127].need_resched);
+    assert_eq(0, (long)percpu_data[0].need_resched);
+
+    sched_notify_remote_cpu(128);
+    assert_eq(0, (long)percpu_data[128].need_resched);
+    cpumask_free(&allowed);
+}
+
 static void test_smp_boot_status_has_cpumask_online_mask(void)
 {
     struct arch_smp_boot_status st;
@@ -162,6 +185,7 @@ int main(void)
     test_alloc_oom_rollback_and_reap_free();
     test_pick_cpu_64();
     test_notify_remote_cpu_64();
+    test_pick_cpu_128();
     test_smp_boot_status_has_cpumask_online_mask();
 
     TEST_RESULTS();

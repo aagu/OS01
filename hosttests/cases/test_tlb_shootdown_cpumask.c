@@ -184,12 +184,61 @@ static void test_smp_boot_65_and_tlb_shootdown_cpu64(void)
     cpumask_free(&res.online_mask);
 }
 
+static void test_smp_boot_128_and_tlb_shootdown_cpu127(void)
+{
+    reset_tlb_env(128);
+    assert_eq(0, tlb_shootdown_init(128));
+
+    uint64_t mpidrs[128];
+    for (uint32_t i = 0; i < 128; i++)
+        mpidrs[i] = (uint64_t)i;
+    struct smp_boot_topology_view topo = { .mpidr = mpidrs, .cpu_count = 128 };
+    struct mock_psci_ctx pctx;
+    memset(&pctx, 0, sizeof(pctx));
+    struct smp_boot_ops ops = {
+        .ctx = &pctx,
+        .counter = mock_counter,
+        .cpu_on = mock_cpu_on,
+        .online_acquire = mock_online_acquire,
+        .command_release = mock_command_release,
+        .relax = mock_relax,
+    };
+    int32_t psci_rc[128];
+    enum smp_failure failure[128];
+    struct smp_boot_result res = {
+        .psci_rc = psci_rc,
+        .failure = failure,
+    };
+    assert_eq(0, cpumask_alloc_n(&res.online_mask, 128));
+
+    int rc = smp_boot_run(&topo, 0x40080000ULL, 62500000ULL, &ops, &res);
+    assert_eq(0, rc);
+    assert_eq(128, (long)res.requested);
+    assert_eq(128, (long)res.online);
+    assert_true(cpumask_test(127, &res.online_mask));
+
+    percpu_data[0].online = 1;
+    percpu_data[0].ipi_ready = 1;
+    percpu_data[127].online = 1;
+    percpu_data[127].ipi_ready = 1;
+    percpu_data[127].tlb_ack_gen = 99;
+
+    tlb_shootdown();
+    assert_eq(1, (long)ipi_calls);
+    assert_eq(IPI_VECTOR_TLB, (long)last_ipi_vector);
+    assert_true((ipi_target_words[1] & (1ULL << 63)) != 0ULL); /* bit 127 */
+    assert_eq(100, (long)percpu_data[127].tlb_ack_gen);
+
+    cpumask_free(&res.online_mask);
+}
+
 int main(void)
 {
     TEST_SUITE("tlb shootdown cpumask test_tlb_shootdown_cpumask");
 
     test_pre_init_tlb_shootdown_local_only();
     test_smp_boot_65_and_tlb_shootdown_cpu64();
+    test_smp_boot_128_and_tlb_shootdown_cpu127();
 
     TEST_RESULTS();
     return 0;
