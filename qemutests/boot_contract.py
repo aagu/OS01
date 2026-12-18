@@ -34,6 +34,7 @@ try:
 except ImportError:
     ProcessSession = None
 
+from qemutests.boot_suite import file_sha256
 from qemutests.harness.proto_v2 import TestChanReader
 from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86
 
@@ -268,19 +269,6 @@ def parse_serial(text: str, arch: str, case: str, cpus: int) -> ParseResult:
         checkpoints=checkpoints,
         fatal=fatal_dict,
     )
-
-
-def file_sha256(path: str | Path | None) -> str | None:
-    if path is None:
-        return None
-    try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(65536), b""):
-                h.update(chunk)
-        return h.hexdigest()
-    except OSError:
-        return None
 
 
 def _elf_identity_ok(case: str, kernel_elf: str | Path) -> tuple[bool, str]:

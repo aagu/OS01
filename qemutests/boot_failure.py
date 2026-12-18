@@ -45,7 +45,11 @@ except ImportError:
     RunArchive = None
     RunReport = None
 
-from qemutests.boot_suite import write_suite_report as _shared_write_suite_report
+from qemutests.boot_suite import (
+    file_sha256,
+    git_revision as _git_revision,
+    write_suite_report as _shared_write_suite_report,
+)
 from qemutests.harness.qemu_cmd import build_qemu_x86
 from qemutests.harness.proto_v2 import TestChanReader
 
@@ -311,17 +315,6 @@ def check_evidence(text: str, case: str, cpus: int) -> tuple[bool, list[str]]:
     return (not errors), errors
 
 
-def file_sha256(path: str | Path) -> str | None:
-    try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(65536), b""):
-                h.update(chunk)
-        return h.hexdigest()
-    except OSError:
-        return None
-
-
 def _elf_identity_ok(case: str, kernel_elf: str | Path) -> tuple[bool, str]:
     try:
         raw = Path(kernel_elf).read_bytes()
@@ -353,22 +346,6 @@ def qemu_command(args, *, testchan_log: str | None = None,
         testchan_log=testchan_log,
         pvpanic=pvpanic,
     )
-
-
-def _git_revision() -> tuple[str, bool]:
-    rev, dirty = "unknown", False
-    try:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if r.returncode == 0 and r.stdout.strip():
-            rev = r.stdout.strip()
-        d = subprocess.run(["git", "status", "--porcelain"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if d.returncode == 0:
-            dirty = bool(d.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return rev, dirty
 
 
 def _write_suite_report(archive, command, args, session, started_monotonic,

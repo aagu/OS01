@@ -63,6 +63,11 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from qemutests.boot_suite import (  # noqa: E402
+    file_sha256 as _sha256_path,
+    git_revision as _git_revision,
+)
+
 try:  # noqa: E402 — path bootstrap must precede this import
     from qemutests.harness.process import ProcessSession
 except ImportError:  # pragma: no cover
@@ -234,20 +239,6 @@ def qemu_argv(qemu: str, firmware: str, image: str,
     ]
 
 
-def _sha256_path(path) -> Optional[str]:
-    """Return the hex SHA-256 of ``path``, or None if it is unreadable."""
-    if path is None:
-        return None
-    try:
-        digest = hashlib.sha256()
-        with open(path, "rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
-    except (OSError, TypeError):
-        return None
-
-
 def _memory_mib(memory: str) -> int:
     """Best-effort MiB integer from a QEMU memory string (``512M`` -> 512)."""
     text = str(memory).strip().upper()
@@ -261,25 +252,6 @@ def _memory_mib(memory: str) -> int:
         return int(float(text))
     except ValueError:
         return 0
-
-
-def _git_revision():
-    """Best-effort (revision, dirty) for the RunReport."""
-    rev, dirty = "unknown", False
-    try:
-        r = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=_ROOT,
-            capture_output=True, text=True, timeout=5)
-        if r.returncode == 0 and r.stdout.strip():
-            rev = r.stdout.strip()
-        d = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=_ROOT,
-            capture_output=True, text=True, timeout=5)
-        if d.returncode == 0:
-            dirty = bool(d.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return rev, dirty
 
 
 def _write_report(

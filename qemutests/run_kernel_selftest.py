@@ -50,24 +50,14 @@ except ImportError:  # pragma: no cover
     RunArchive = None  # type: ignore[assignment]
     RunReport = None  # type: ignore[assignment]
 
+from qemutests.boot_suite import (  # noqa: E402
+    file_sha256 as _sha256_path,
+    git_revision as _git_revision,
+)
 from qemutests.harness.observe import panic_in as _panic_in  # noqa: E402
 
 SUITE = "kernel-selftest"
 OBSERVE_SECONDS = 1.0
-
-
-def _sha256_path(path: Optional[Path]) -> Optional[str]:
-    if path is None:
-        return None
-    try:
-        import hashlib
-        h = hashlib.sha256()
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-        return h.hexdigest()
-    except OSError:
-        return None
 
 
 def _memory_mib(memory: str) -> int:
@@ -80,26 +70,6 @@ def _memory_mib(memory: str) -> int:
         return int(s)
     except ValueError:
         return 0
-
-
-def _git_revision() -> "tuple[str, bool]":
-    rev, dirty = "unknown", False
-    try:
-        r = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=str(_ROOT), capture_output=True, text=True, timeout=5,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            rev = r.stdout.strip()
-        d = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=str(_ROOT), capture_output=True, text=True, timeout=5,
-        )
-        if d.returncode == 0:
-            dirty = bool(d.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return rev, dirty
 
 
 def _write_report(

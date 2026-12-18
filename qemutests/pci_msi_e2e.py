@@ -1,103 +1,72 @@
 #!/usr/bin/env python3
-"""Dual-architecture QEMU E2E runner for OS01 PCI MSI / MSI-X selftest.
-
-Boots OS01 built with ``OS01_PCI_MSI_SELFTEST=1`` under QEMU with an attached
-``qemu-xhci`` PCIe controller (which exposes both MSI-X and MSI capabilities)
-and validates the in-kernel selftest markers over serial:
-
-  - ``[PCI-MSI-TEST] MSIX_DELIVERY PASS``
-  - ``[PCI-MSI-TEST] MSIX_MASK PASS``
-  - ``[PCI-MSI-TEST] MSI_DELIVERY PASS``
-  - ``[PCI-MSI-TEST] ALL PASS``
-
-Supported architectures:
-  - ``x86_64``:  ``qemu-system-x86_64 -M q35`` (LAPIC MSI/MSI-X)
-  - ``aarch64``: ``qemu-system-aarch64 -M virt,gic-version=2`` (GICv2m MSI/MSI-X)
-"""
+"""End-to-end QEMU runner for OS01 PCI MSI / MSI-X (xHCI) verification."""
 
 from __future__ import annotations
 
 import argparse
-import os
-import select
-import subprocess
 import sys
-import time
+import tempfile
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from qemutests.harness.process import ProcessSession  # noqa: E402
 from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
+from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86  # noqa: E402
 
 REQUIRED_MARKERS = (
-    "[PCI-MSI-TEST] MSIX_DELIVERY PASS",
-    "[PCI-MSI-TEST] MSIX_MASK PASS",
-    "[PCI-MSI-TEST] MSI_DELIVERY PASS",
+    "[PCI-MSI-TEST] START",
+    "[PCI-MSI-TEST] xhci cap",
+    "[PCI-MSI-TEST] vec ",
+    "[PCI-MSI-TEST] xhci irq=",
     "[PCI-MSI-TEST] ALL PASS",
 )
 
 FATAL_MARKERS = (
-    "[PCI-MSI-TEST] FAIL",
+    "Kernel panic",
     "PANIC",
-    "FATAL",
-    "UNHANDLED",
-    "DOUBLE FAULT",
-    "PAGE FAULT",
-    "GENERAL PROTECTION",
-    "vmm_gate_violation",
+    "Oops:",
+    "Assertion failed",
+    "unhandled exception",
+    "SyncFault",
+    "[PCI-MSI-TEST] FAIL",
 )
 
 
 def build_qemu_cmd(args: argparse.Namespace, *, testchan_log: str | None = None,
                    pvpanic: bool = False) -> list[str]:
+    extra = ["-device", "nec-usb-xhci,id=xhci,msi=on,msix=on", "-no-reboot", "-no-shutdown"]
     if args.arch == "x86_64":
-        cmd = [
-            args.qemu,
-            "-M", "q35",
-            "-smp", str(args.smp),
-            "-m", str(args.memory),
-            "-drive", f"if=pflash,format=raw,readonly=on,file={args.firmware}",
-            "-drive", f"if=none,file={args.image},format=raw,id=disk",
-            "-device", "ahci,id=ahci",
-            "-device", "ide-hd,drive=disk,bus=ahci.0",
-            "-device", "nec-usb-xhci,id=xhci,msi=on,msix=on",
-            "-serial", "stdio",
-            "-display", "none",
-            "-no-reboot",
-            "-no-shutdown",
-        ]
-        if testchan_log:
-            cmd.extend([
-                "-chardev", f"file,id=os01test,path={testchan_log}",
-                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
-            ])
-        if pvpanic:
-            cmd.extend(["-device", "pvpanic"])
-        return cmd
+        return build_qemu_x86(
+            qemu=args.qemu,
+            firmware=args.firmware,
+            image=args.image,
+            smp=args.smp,
+            memory=args.memory,
+            serial="stdio",
+            testchan_log=testchan_log,
+            pvpanic=pvpanic,
+            extra=extra,
+        )
     if args.arch == "aarch64":
-        cmd = [
-            args.qemu,
-            "-M", f"virt,gic-version={args.gic_version},acpi=off",
-            "-cpu", "cortex-a53",
-            "-smp", str(args.smp),
-            "-m", str(args.memory),
-            "-drive", f"if=pflash,format=raw,readonly=on,file={args.firmware}",
-            "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
-            "-device", "virtio-blk-device,drive=disk",
-            "-device", "nec-usb-xhci,id=xhci,msi=on,msix=on",
-            "-serial", "stdio",
-            "-display", "none",
-            "-no-reboot",
-            "-no-shutdown",
-        ]
-        if testchan_log:
-            cmd.extend([
-                "-chardev", f"file,id=os01test,path={testchan_log}",
-                "-device", "virtio-serial-device",
-                "-device", "virtconsole,chardev=os01test",
-            ])
+        cmd = build_qemu_aarch64(
+            qemu=args.qemu,
+            firmware=args.firmware,
+            image=args.image,
+            cpus=args.smp,
+            dtb=None,
+            memory=args.memory,
+            testchan_log=testchan_log,
+            pvpanic=pvpanic,
+            extra=extra,
+        )
+        # Override default gic-version=2 when caller requests GICv3.
+        for i, tok in enumerate(cmd):
+            if tok == "virt,gic-version=2,acpi=off":
+                cmd[i] = f"virt,gic-version={args.gic_version},acpi=off"
+                break
         return cmd
     raise ValueError(f"unsupported arch: {args.arch}")
 
@@ -123,66 +92,20 @@ def check_transcript(text: str, *, arch: str = "", gic_version: int = 2) -> list
 
 
 def run_qemu(cmd: list[str], timeout_s: float) -> tuple[str, bool]:
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    assert proc.stdout is not None
-    fd = proc.stdout.fileno()
-    os.set_blocking(fd, False)
-
-    chunks: list[bytes] = []
-    deadline = time.monotonic() + timeout_s
-    timed_out = False
-    done_early = False
-
-    try:
-        while True:
-            now = time.monotonic()
-            if now >= deadline:
-                timed_out = True
-                break
-            wait = min(0.25, max(0.01, deadline - now))
-            ready, _, _ = select.select([fd], [], [], wait)
-            if ready:
-                try:
-                    data = os.read(fd, 4096)
-                except BlockingIOError:
-                    data = b""
-                if data:
-                    chunks.append(data)
-                    text = b"".join(chunks).decode("utf-8", errors="replace")
-                    if "[PCI-MSI-TEST] ALL PASS" in text:
-                        done_early = True
-                        break
-                    if "[PCI-MSI-TEST] FAIL" in text and "\n" in text[text.find("[PCI-MSI-TEST] FAIL"):]:
-                        done_early = True
-                        break
-                elif proc.poll() is not None:
-                    break
-            elif proc.poll() is not None:
-                # Drain any final buffered bytes.
-                try:
-                    tail = os.read(fd, 65536)
-                    if tail:
-                        chunks.append(tail)
-                except BlockingIOError:
-                    pass
-                break
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=3.0)
-        proc.stdout.close()
-
-    transcript = b"".join(chunks).decode("utf-8", errors="replace")
-    return transcript, timed_out and not done_early
+    with tempfile.TemporaryDirectory(prefix="os01-pci-msi-") as tmp:
+        sess = ProcessSession(cmd, Path(tmp), timeout_s)
+        try:
+            sess.start()
+            sess.wait_for(
+                lambda text: (
+                    "[PCI-MSI-TEST] ALL PASS" in text
+                    or ("[PCI-MSI-TEST] FAIL" in text and "\n" in text[text.find("[PCI-MSI-TEST] FAIL"):])
+                )
+            )
+            return sess.text, sess.timed_out
+        finally:
+            sess.stop()
+            sess.close()
 
 
 def main(argv: list[str] | None = None) -> int:

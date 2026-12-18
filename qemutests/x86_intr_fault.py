@@ -74,7 +74,11 @@ except ImportError:  # pragma: no cover
     RunArchive = None  # type: ignore[assignment]
     RunReport = None  # type: ignore[assignment]
 
-from qemutests.boot_suite import write_suite_report as _shared_write_suite_report  # noqa: E402
+from qemutests.boot_suite import (  # noqa: E402
+    file_sha256 as _sha256_path,
+    git_revision as _git_revision,
+    write_suite_report as _shared_write_suite_report,
+)
 from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 from qemutests.harness.qmp import QmpClient  # noqa: E402
@@ -428,31 +432,6 @@ def qemu_command(args, qmp_socket: str, *, testchan_log: str | None = None,
 def file_sha256(path: str) -> str:
     with open(path, "rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def _sha256_path(path) -> str | None:
-    if path is None:
-        return None
-    try:
-        return file_sha256(str(path))
-    except (OSError, TypeError):
-        return None
-
-
-def _git_revision() -> tuple[str, bool]:
-    rev, dirty = "unknown", False
-    try:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if r.returncode == 0 and r.stdout.strip():
-            rev = r.stdout.strip()
-        d = subprocess.run(["git", "status", "--porcelain"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if d.returncode == 0:
-            dirty = bool(d.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return rev, dirty
 
 
 def _write_suite_report(archive, *, argv, profile, session, started_monotonic,
