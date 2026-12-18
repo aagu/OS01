@@ -824,6 +824,7 @@ def usb_argv(
         memory=MEMORY_MIB,
         storage="usb",
         usb_readonly=readonly,
+        pvpanic=True,
     )
 
 
@@ -841,6 +842,7 @@ def superspeed_argv(
         storage="usb",
         usb_speed="3.0",
         usb_readonly=True,
+        pvpanic=True,
     )
 
 
@@ -859,6 +861,7 @@ def hub_argv(
         usb_speed="2.0",
         usb_readonly=True,
         usb_hub=True,
+        pvpanic=True,
     )
 
 
@@ -875,6 +878,7 @@ def dual_argv(
         serial="stdio",
         memory=MEMORY_MIB,
         storage="dual",
+        pvpanic=True,
     )
 
 
@@ -890,6 +894,7 @@ def ahci_argv(
         serial="stdio",
         memory=MEMORY_MIB,
         storage="ahci",
+        pvpanic=True,
     )
 
 
