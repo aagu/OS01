@@ -12,6 +12,10 @@
  *
  * Phase 1: Checker negative self-tests (7 Tier-1 + 2 Tier-2 corruptions) and
  * clean 1-group / 2-group baseline verification.
+ * Phase 3: Exhaustive M1/M2/M3 crash-cut verification across all ext2
+ * metadata mutation paths, cross-512B-sector dirent splits and overwrites,
+ * multi-group deferred free batches, production VFS remount-and-walk, and
+ * live -EIO fault injection + recovery.
  */
 
 #include "test_framework.h"
@@ -76,13 +80,91 @@ static void assert_clean_image(const uint8_t *img, size_t img_bytes)
     ext2_check_report_t rep;
     int rc = ext2_check_image(img, img_bytes, EXT2_CHK_CLEAN, 0, 0, &rep);
     if (rc != 0) {
-        fprintf(stderr, "CLEAN CHECK FAILED: t1=%u t2=%u err=%s\n",
-                rep.tier1_errors, rep.tier2_errors, rep.first_err);
+        printf("CLEAN CHECK FAILED: t1=%u t2=%u leaked_ino=%u leaked_blk=%u err=%s\n",
+                rep.tier1_errors, rep.tier2_errors,
+                rep.leaked_inodes, rep.leaked_blocks, rep.first_err);
     }
     assert_eq(0, rc);
     assert_eq(1, rep.ok);
     assert_eq(0u, rep.tier1_errors);
     assert_eq(0u, rep.tier2_errors);
+}
+
+typedef struct {
+    const char *test_name;
+    uint32_t    max_leaked_inodes;
+    uint32_t    max_leaked_blocks;
+    bool        remount_sample;
+    uint32_t    checked;
+    uint32_t    remounted;
+} crash_verify_ctx_t;
+
+static int crash_verify_cb(const uint8_t *img,
+                           size_t img_bytes,
+                           const crash_point_info_t *info,
+                           void *ctx)
+{
+    crash_verify_ctx_t *v = (crash_verify_ctx_t *)ctx;
+    ext2_check_report_t rep;
+    int rc = ext2_check_image(img, img_bytes, EXT2_CHK_CRASH,
+                              v->max_leaked_inodes, v->max_leaked_blocks, &rep);
+    if (rc != 0) {
+        fprintf(stderr,
+                "[%s] CRASH CUT FAILED: model=%u label=%s widx=%u split=%u epoch=%u sample=%u "
+                "t1=%u leaked_ino=%u leaked_blk=%u err=%s\n",
+                v->test_name, info->model, info->label ? info->label : "?",
+                info->write_index, info->split_sec, info->epoch, info->sample_id,
+                rep.tier1_errors, rep.leaked_inodes, rep.leaked_blocks, rep.first_err);
+        return -1;
+    }
+
+    if (v->remount_sample &&
+        (info->model == CRASH_MODEL_M1_PREFIX ||
+         (info->model == CRASH_MODEL_M3_REORDER && info->sample_id == 0))) {
+        uint32_t files = 0, dirs = 0;
+        char err_buf[192];
+        int rrc = ext2_check_remount_and_walk(img, img_bytes, &files, &dirs,
+                                              err_buf, sizeof(err_buf));
+        if (rrc != 0) {
+            fprintf(stderr,
+                    "[%s] CRASH REMOUNT FAILED: model=%u label=%s widx=%u epoch=%u err=%s\n",
+                    v->test_name, info->model, info->label ? info->label : "?",
+                    info->write_index, info->epoch, err_buf);
+            return -1;
+        }
+        v->remounted++;
+    }
+
+    v->checked++;
+    return 0;
+}
+
+static uint32_t verify_crash_cuts(const crash_disk_t *cd,
+                                  const char *test_name,
+                                  uint32_t model_flags,
+                                  uint64_t seed,
+                                  uint32_t max_leaked_inodes,
+                                  uint32_t max_leaked_blocks,
+                                  bool remount_sample)
+{
+    crash_verify_ctx_t v;
+    memset(&v, 0, sizeof(v));
+    v.test_name = test_name;
+    v.max_leaked_inodes = max_leaked_inodes;
+    v.max_leaked_blocks = max_leaked_blocks;
+    v.remount_sample = remount_sample;
+
+    int rc = crash_disk_foreach_crash_image(cd, model_flags, seed, crash_verify_cb, &v);
+    assert_true(rc >= 0);
+    assert_true(v.checked > 0u);
+    return v.checked;
+}
+
+static void fill_pattern(uint8_t *buf, size_t len, uint8_t seed)
+{
+    for (size_t i = 0; i < len; i++) {
+        buf[i] = (uint8_t)((seed + i * 31u) & 0xFFu);
+    }
 }
 
 /* ── Phase 1 Test 1: Clean 1G and 2G baselines ─────────────────── */
@@ -266,9 +348,608 @@ static void test_checker_detects_all_tier1_and_tier2_corruptions(void)
     crash_disk_destroy(&cd);
 }
 
+/* ── Phase 3 Test 1: create + write + unlink ───────────────────── */
+
+static void test_crash_create_and_unlink(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    crash_disk_begin_record(&cd);
+
+    uint8_t buf[4096];
+    fill_pattern(buf, sizeof(buf), 0x21u);
+
+    vfs_node_t *f1 = NULL;
+    assert_eq(0, vfs_create_file("/f1", "/", &f1));
+    assert_eq(512, vfs_write(f1, 0, 512, buf));
+    vfs_node_put(f1);
+
+    vfs_node_t *f2 = NULL;
+    assert_eq(0, vfs_create_file("/f2", "/", &f2));
+    assert_eq(4096, vfs_write(f2, 0, 4096, buf));
+    vfs_node_put(f2);
+
+    assert_eq(0, vfs_unlink("/f1", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    assert_true(crash_disk_flush_count(&cd) >= 3u);
+    verify_crash_cuts(&cd, "create_and_unlink", CRASH_MODEL_ALL, 0x1001ULL, 2u, 4u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(1u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 2: mkdir + nested create/unlink + rmdir ──────── */
+
+static void test_crash_mkdir_and_rmdir(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    crash_disk_begin_record(&cd);
+
+    assert_eq(0, vfs_mkdir("/d1", "/"));
+    assert_eq(0, vfs_mkdir("/d1/sub", "/"));
+
+    vfs_node_t *fx = NULL;
+    assert_eq(0, vfs_create_file("/d1/sub/x", "/", &fx));
+    char payload[] = "nested-data";
+    assert_eq((int)sizeof(payload), vfs_write(fx, 0, sizeof(payload), payload));
+    vfs_node_put(fx);
+
+    assert_eq(0, vfs_unlink("/d1/sub/x", "/"));
+    assert_eq(0, vfs_rmdir("/d1/sub", "/"));
+    assert_eq(0, vfs_rmdir("/d1", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "mkdir_and_rmdir", CRASH_MODEL_ALL, 0x1002ULL, 3u, 6u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(0u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 3: fast + long symlink + unlink ──────────────── */
+
+static void test_crash_symlink_fast_and_long(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    crash_disk_begin_record(&cd);
+
+    const char *short_target = "/target/short";
+    const char *long_target =
+        "/very/long/symlink/target/path/that/exceeds/sixty/bytes/and/allocates/a/data/block/for/real";
+    assert_true(strlen(long_target) >= 60u);
+
+    assert_eq(0, vfs_symlink(short_target, "/sym_fast", "/"));
+    assert_eq(0, vfs_symlink(long_target, "/sym_long", "/"));
+    assert_eq(0, vfs_unlink("/sym_long", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "symlink_fast_and_long", CRASH_MODEL_ALL, 0x1003ULL, 2u, 4u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(1u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 4: write past direct -> indirect + truncate ──── */
+
+static void test_crash_write_past_direct_and_truncate(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *f = NULL;
+    assert_eq(0, vfs_create_file("/big", "/", &f));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_begin_record(&cd);
+
+    /* Allocate 13 blocks (0..12: crosses direct -> single-indirect) */
+    uint8_t *buf13 = (uint8_t *)malloc(13u * 4096u);
+    assert_true(buf13 != NULL);
+    fill_pattern(buf13, 13u * 4096u, 0x44u);
+    assert_eq((int)(13u * 4096u), vfs_write(f, 0, 13u * 4096u, buf13));
+
+    /* Append 1 more block into the already-live single-indirect table */
+    uint8_t blk13[4096];
+    fill_pattern(blk13, sizeof(blk13), 0x88u);
+    assert_eq(4096, vfs_write(f, 13u * 4096u, 4096u, blk13));
+
+    /* Non-allocating overwrite of block 0 must issue 0 extra barriers */
+    uint32_t flushes_before_overwrite = crash_disk_flush_count(&cd);
+    fill_pattern(blk13, sizeof(blk13), 0x99u);
+    assert_eq(4096, vfs_write(f, 0, 4096u, blk13));
+    assert_eq(flushes_before_overwrite, crash_disk_flush_count(&cd));
+
+    /* Shrink across indirect boundary to 3 blocks, then to 0 */
+    assert_eq(0, vfs_truncate(f, 3u * 4096u));
+    assert_eq(0, vfs_truncate(f, 0u));
+
+    vfs_node_put(f);
+    free(buf13);
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "write_past_direct_and_truncate", CRASH_MODEL_ALL,
+                      0x1004ULL, 1u, 20u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(1u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 5: rename new + cross-512B-sector reg<->sym ──── */
+
+static void test_crash_rename_new_and_overwrite_file(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 128u * 8u));
+    assert_eq(0, crash_disk_format_ext2_2g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+
+    /*
+     * Construct root directory layout so /dst starts at byte offset 508:
+     *   "." (12B) + ".." (12B) = 24B
+     *   14 entries of 32B (21-char name: (8+21+3)&~3 = 32) = 448B -> 472B
+     *    1 entry  of 36B (25-char name: (8+25+3)&~3 = 36) =  36B -> 508B
+     */
+    for (int i = 0; i < 14; i++) {
+        char path[40];
+        snprintf(path, sizeof(path), "/pad_%02d_xxxxxxxxxxxxxx", i);
+        assert_eq(21u, strlen(path + 1));
+        vfs_node_t *p = NULL;
+        assert_eq(0, vfs_create_file(path, "/", &p));
+        vfs_node_put(p);
+    }
+    {
+        const char *p14 = "/pad_14_xxxxxxxxxxxxxxxxxx";
+        assert_eq(25u, strlen(p14 + 1));
+        vfs_node_t *p = NULL;
+        assert_eq(0, vfs_create_file(p14, "/", &p));
+        vfs_node_put(p);
+    }
+
+    /* /dst now lives at offset 508 (inode in sector 0, file_type in sector 1) */
+    vfs_node_t *dst = NULL;
+    assert_eq(0, vfs_create_file("/dst", "/", &dst));
+    char dst_data[] = "original-dst-payload";
+    assert_eq((int)sizeof(dst_data), vfs_write(dst, 0, sizeof(dst_data), dst_data));
+    vfs_node_put(dst);
+
+    vfs_node_t *src_reg = NULL;
+    assert_eq(0, vfs_create_file("/src_reg", "/", &src_reg));
+    char src_data[] = "replacement-reg-payload";
+    assert_eq((int)sizeof(src_data), vfs_write(src_reg, 0, sizeof(src_data), src_data));
+    vfs_node_put(src_reg);
+
+    assert_eq(0, vfs_symlink("/sym/target", "/src_sym", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    /* Confirm /dst is indeed placed at byte offset 508 in root dir block 0 */
+    const ext2_inode_t *root_ino =
+        (const ext2_inode_t *)(cd.live_img + 4u * 4096u + (EXT2_ROOT_INO - 1u) * 128u);
+    const uint8_t *root_blk = cd.live_img + (size_t)root_ino->i_block[0] * 4096u;
+    const ext2_dirent_t *dst_de = (const ext2_dirent_t *)(root_blk + 508u);
+    assert_eq(3u, dst_de->name_len);
+    assert_true(memcmp(dst_de->name, "dst", 3u) == 0);
+
+    crash_disk_begin_record(&cd);
+
+    /* 1. Non-overwrite rename */
+    assert_eq(0, vfs_rename("/src_reg", "/new_reg", "/"));
+    /* 2. Overwrite regular file at offset 508 with symlink (3-step FT_UNKNOWN) */
+    assert_eq(0, vfs_rename("/src_sym", "/dst", "/"));
+    /* 3. Overwrite symlink at offset 508 back with regular file (3-step FT_UNKNOWN) */
+    assert_eq(0, vfs_rename("/new_reg", "/dst", "/"));
+
+    assert_eq(0, block_device_flush(dev));
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "rename_new_and_overwrite_file", CRASH_MODEL_ALL,
+                      0x1005ULL, 4u, 8u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(16u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 6: dir rename + overwrite empty dir + POSIX ──── */
+
+static void test_crash_rename_dir_and_overwrite_empty_dir(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+
+    assert_eq(0, vfs_mkdir("/p1", "/"));
+    assert_eq(0, vfs_mkdir("/p2", "/"));
+    assert_eq(0, vfs_mkdir("/p1/dir_a", "/"));
+    vfs_node_t *f = NULL;
+    assert_eq(0, vfs_create_file("/p1/dir_a/inside", "/", &f));
+    assert_eq(4, vfs_write(f, 0, 4, "data"));
+    vfs_node_put(f);
+
+    assert_eq(0, vfs_mkdir("/p2/empty_dst", "/"));
+    assert_eq(0, vfs_mkdir("/p2/nonempty_dst", "/"));
+    vfs_node_t *k = NULL;
+    assert_eq(0, vfs_create_file("/p2/nonempty_dst/keep", "/", &k));
+    vfs_node_put(k);
+
+    vfs_node_t *r = NULL;
+    assert_eq(0, vfs_create_file("/regfile", "/", &r));
+    vfs_node_put(r);
+    assert_eq(0, block_device_flush(dev));
+
+    /* Verify POSIX error semantics before crash recording */
+    assert_eq(-ENOTDIR, vfs_rename("/p1/dir_a", "/regfile", "/"));
+    assert_eq(-EISDIR, vfs_rename("/regfile", "/p2/empty_dst", "/"));
+    assert_eq(-ENOTEMPTY, vfs_rename("/p1/dir_a", "/p2/nonempty_dst", "/"));
+
+    crash_disk_begin_record(&cd);
+
+    /* Same-directory rename */
+    assert_eq(0, vfs_rename("/p1/dir_a", "/p1/dir_b", "/"));
+    /* Cross-directory move (updates .. and parent i_links_count) */
+    assert_eq(0, vfs_rename("/p1/dir_b", "/p2/dir_moved", "/"));
+    /* Overwrite empty directory */
+    assert_eq(0, vfs_rename("/p2/dir_moved", "/p2/empty_dst", "/"));
+
+    assert_eq(0, block_device_flush(dev));
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "rename_dir_and_overwrite_empty_dir", CRASH_MODEL_ALL,
+                      0x1006ULL, 3u, 6u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(3u, files);
+    assert_eq(5u, dirs); /* /, /p1, /p2, /p2/empty_dst, /p2/nonempty_dst */
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 7: dirent block growth & cross-sector split ──── */
+
+static void test_crash_dirent_growth_and_cross_sector_split(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 128u * 8u));
+    assert_eq(0, crash_disk_format_ext2_2g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    assert_eq(0, vfs_mkdir("/bigdir", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_begin_record(&cd);
+
+    /*
+     * 200-byte filenames give rec_len = 208B.
+     * 22 entries -> 24 + 22*208 = 4600B > 4096B -> forces phys==0 growth to
+     * block 1, and multiple entries straddle 512B sector boundaries.
+     */
+    char path[240];
+    for (int i = 0; i < 22; i++) {
+        char name[205];
+        memset(name, 'a' + (i % 26), 200);
+        name[0] = (char)('0' + (i / 10));
+        name[1] = (char)('0' + (i % 10));
+        name[200] = '\0';
+        snprintf(path, sizeof(path), "/bigdir/%s", name);
+        vfs_node_t *f = NULL;
+        assert_eq(0, vfs_create_file(path, "/", &f));
+        vfs_node_put(f);
+    }
+
+    /* Delete entry #2 (offset 24 + 2*208 = 440..648, straddles sector 0|1) */
+    {
+        char name[205];
+        memset(name, 'c', 200);
+        name[0] = '0';
+        name[1] = '2';
+        name[200] = '\0';
+        snprintf(path, sizeof(path), "/bigdir/%s", name);
+        assert_eq(0, vfs_unlink(path, "/"));
+    }
+
+    /* Re-create a new entry that reuses the freed cross-sector slot */
+    {
+        char name[205];
+        memset(name, 'z', 180);
+        name[0] = '9';
+        name[1] = '9';
+        name[180] = '\0';
+        snprintf(path, sizeof(path), "/bigdir/%s", name);
+        vfs_node_t *f = NULL;
+        assert_eq(0, vfs_create_file(path, "/", &f));
+        vfs_node_put(f);
+    }
+
+    assert_eq(0, block_device_flush(dev));
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "dirent_growth_and_cross_sector_split", CRASH_MODEL_ALL,
+                      0x1007ULL, 4u, 8u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(22u, files);
+    assert_eq(2u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 8: multi-group batch free & bg_used_dirs_count ─ */
+
+static void test_crash_multigroup_batch_free_and_dirs(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 128u * 8u));
+    assert_eq(0, crash_disk_format_ext2_2g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+
+    /* Fill group 0 inodes (22 free inodes in group 0) so subsequent ops hit group 1 */
+    for (int i = 0; i < 22; i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "/g0_%02d", i);
+        vfs_node_t *f = NULL;
+        assert_eq(0, vfs_create_file(path, "/", &f));
+        /* Allocate 2 blocks per file -> 44 blocks in group 0 */
+        uint8_t b[8192];
+        fill_pattern(b, sizeof(b), (uint8_t)i);
+        assert_eq(8192, vfs_write(f, 0, sizeof(b), b));
+        vfs_node_put(f);
+    }
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_begin_record(&cd);
+
+    /* Directory created in group 1 */
+    assert_eq(0, vfs_mkdir("/g1_dir", "/"));
+    vfs_node_t *span = NULL;
+    assert_eq(0, vfs_create_file("/g1_dir/span", "/", &span));
+    assert_true(span->ino > 32u); /* Confirm inode is in group 1 */
+
+    /* Write 16 blocks spanning group 0's remaining blocks and group 1 */
+    uint8_t *big = (uint8_t *)malloc(16u * 4096u);
+    assert_true(big != NULL);
+    fill_pattern(big, 16u * 4096u, 0x5Au);
+    assert_eq((int)(16u * 4096u), vfs_write(span, 0, 16u * 4096u, big));
+    free(big);
+    vfs_node_put(span);
+
+    /* Unlink spanning file (triggers multi-group deferred free batch) and rmdir group-1 dir */
+    assert_eq(0, vfs_unlink("/g1_dir/span", "/"));
+    assert_eq(0, vfs_rmdir("/g1_dir", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "multigroup_batch_free_and_dirs", CRASH_MODEL_ALL,
+                      0x1008ULL, 4u, 24u, false);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(22u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 9: mixed workload + M1/M3 remount-and-walk ───── */
+
+static void test_crash_mixed_workload_and_remount(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 128u * 8u));
+    assert_eq(0, crash_disk_format_ext2_2g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    crash_disk_begin_record(&cd);
+
+    assert_eq(0, vfs_mkdir("/work", "/"));
+    assert_eq(0, vfs_mkdir("/work/sub", "/"));
+
+    vfs_node_t *fa = NULL;
+    assert_eq(0, vfs_create_file("/work/a", "/", &fa));
+    uint8_t *buf6 = (uint8_t *)malloc(6u * 4096u);
+    assert_true(buf6 != NULL);
+    fill_pattern(buf6, 6u * 4096u, 0xA1u);
+    assert_eq((int)(6u * 4096u), vfs_write(fa, 0, 6u * 4096u, buf6));
+    vfs_node_put(fa);
+
+    assert_eq(0, vfs_symlink("/work/sub/a_moved", "/work/link_a", "/"));
+    assert_eq(0, vfs_rename("/work/a", "/work/sub/a_moved", "/"));
+
+    vfs_node_t *fb = NULL;
+    assert_eq(0, vfs_create_file("/work/b", "/", &fb));
+    assert_eq(8192, vfs_write(fb, 0, 8192, buf6));
+    vfs_node_put(fb);
+    free(buf6);
+
+    vfs_node_t *fam = vfs_lookup("/work/sub/a_moved");
+    assert_true(fam != NULL);
+    assert_eq(0, vfs_truncate(fam, 4096u));
+    vfs_node_put(fam);
+
+    assert_eq(0, vfs_unlink("/work/link_a", "/"));
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_stop_record(&cd);
+    unmount_crash_disk();
+
+    verify_crash_cuts(&cd, "mixed_workload_and_remount", CRASH_MODEL_ALL,
+                      0x1009ULL, 6u, 16u, true);
+    assert_clean_image(cd.live_img, cd.img_bytes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(2u, files);
+    assert_eq(3u, dirs); /* /, /work, /work/sub */
+
+    crash_disk_destroy(&cd);
+}
+
+/* ── Phase 3 Test 10: live -EIO preserves BC_DIRTY & recovers ──── */
+
+static void test_crash_live_eio_preserves_dirty_and_recovers(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *v = NULL;
+    assert_eq(0, vfs_create_file("/victim", "/", &v));
+    uint8_t *buf14 = (uint8_t *)malloc(14u * 4096u);
+    assert_true(buf14 != NULL);
+    fill_pattern(buf14, 14u * 4096u, 0x77u);
+    assert_eq((int)(14u * 4096u), vfs_write(v, 0, 14u * 4096u, buf14));
+    free(buf14);
+    assert_eq(0, block_device_flush(dev));
+
+    /* Arm -EIO to fire on the 2nd write during truncate(0) */
+    crash_disk_arm_eio(&cd, 1u);
+    int trc = vfs_truncate(v, 0u);
+    assert_true(trc < 0);
+    assert_true(cd.eio_hits > 0u);
+
+    /* bcache must retain BC_DIRTY for the failed writeback */
+    bcache_test_stats_t st;
+    bcache_debug_stats(dev, &st);
+    assert_true(st.dirty > 0u);
+
+    /* On-disk image at the moment of -EIO must have 0 Tier-1 errors (no premature free) */
+    ext2_check_report_t rep;
+    int crc = ext2_check_image(cd.live_img, cd.img_bytes, EXT2_CHK_CRASH, 2u, 20u, &rep);
+    if (crc != 0) {
+        printf("LIVE EIO IMAGE CHECK FAILED: t1=%u err=%s\n",
+                rep.tier1_errors, rep.first_err);
+    }
+    assert_eq(0, crc);
+    assert_eq(0u, rep.tier1_errors);
+
+    /* Clear fault, flush retained dirty buffers, verify dirty count drains to 0 */
+    crash_disk_disarm_eio(&cd);
+    assert_eq(0, block_device_flush(dev));
+    bcache_debug_stats(dev, &st);
+    assert_eq(0u, st.dirty);
+
+    /* Unlink /victim and verify filesystem remains Tier-1 clean (bounded leak only) */
+    vfs_node_put(v);
+    assert_eq(0, vfs_unlink("/victim", "/"));
+    assert_eq(0, block_device_flush(dev));
+    unmount_crash_disk();
+
+    /*
+     * Because the aborted truncate(0) intentionally discarded its deferred free
+     * batch rather than risking premature bitmap release, the 15 blocks (14
+     * data + 1 indirect) remain safely allocated (bounded leak, 0 Tier-1).
+     */
+    crc = ext2_check_image(cd.live_img, cd.img_bytes, EXT2_CHK_CRASH, 0u, 15u, &rep);
+    if (crc != 0) {
+        printf("POST-EIO RECOVERY CHECK FAILED: t1=%u leaked_ino=%u leaked_blk=%u err=%s\n",
+               rep.tier1_errors, rep.leaked_inodes, rep.leaked_blocks, rep.first_err);
+    }
+    assert_eq(0, crc);
+    assert_eq(0u, rep.tier1_errors);
+    assert_eq(0u, rep.leaked_inodes);
+
+    uint32_t files = 0, dirs = 0;
+    char err_buf[192];
+    assert_eq(0, ext2_check_remount_and_walk(cd.live_img, cd.img_bytes,
+                                             &files, &dirs, err_buf, sizeof(err_buf)));
+    assert_eq(0u, files);
+    assert_eq(1u, dirs);
+
+    crash_disk_destroy(&cd);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_checker_clean_1g_and_2g_baseline),
     TEST_ENTRY(test_checker_detects_all_tier1_and_tier2_corruptions),
+    TEST_ENTRY(test_crash_create_and_unlink),
+    TEST_ENTRY(test_crash_mkdir_and_rmdir),
+    TEST_ENTRY(test_crash_symlink_fast_and_long),
+    TEST_ENTRY(test_crash_write_past_direct_and_truncate),
+    TEST_ENTRY(test_crash_rename_new_and_overwrite_file),
+    TEST_ENTRY(test_crash_rename_dir_and_overwrite_empty_dir),
+    TEST_ENTRY(test_crash_dirent_growth_and_cross_sector_split),
+    TEST_ENTRY(test_crash_multigroup_batch_free_and_dirs),
+    TEST_ENTRY(test_crash_mixed_workload_and_remount),
+    TEST_ENTRY(test_crash_live_eio_preserves_dirty_and_recovers),
 TEST_LIST_END
 
 int main(void)
