@@ -397,9 +397,16 @@ size_t slab_init()
     i = Virt_To_Phy(PMMngr.end_of_struct) >> PAGE_2M_SHIFT;
     for (j = PAGE_2M_ALIGN(Virt_To_Phy(tmp_address)) >> PAGE_2M_SHIFT; j <= i; j++)
     {
-        page = Phy_to_2M_Page(j << PAGE_2M_SHIFT);
+        uint64_t pa = j << PAGE_2M_SHIFT;
+        if (PMMngr.pages_size == 0 || pa < PMMngr.pages_struct[0].phy_address) {
+            continue;
+        }
+        page = Phy_to_2M_Page(pa);
         /* Reserve the descriptor's RAM-relative bit, not its physical PFN. */
         uint64_t page_index = (uint64_t)(page - PMMngr.pages_struct);
+        if (page_index >= PMMngr.pages_size || page->zone_struct == NULL) {
+            continue;
+        }
         uint64_t bm_word = page_index >> 6;
         uint64_t bm_bit  = 1UL << (page_index & 63);
         if (PMMngr.bits_map[bm_word] & bm_bit) {
@@ -417,18 +424,36 @@ size_t slab_init()
     debug_mm("2.PMMngr.bits_map:%#018lx\tzone_struct->page_using_count:%d\tzone_struct->page_free_count:%d\n",*PMMngr.bits_map,PMMngr.zones_struct->page_using_count,PMMngr.zones_struct->page_free_count);
 
 	uint64_t slab_page_start = (PMMngr.end_of_struct + PAGE_2M_SIZE - 1) & PAGE_2M_MASK;
+	if (PMMngr.pages_size > 0 &&
+	    Virt_To_Phy(slab_page_start) < PMMngr.pages_struct[0].phy_address) {
+		slab_page_start = (uint64_t)Phy_To_Virt(PMMngr.pages_struct[0].phy_address);
+	}
 	uint64_t page_offset = 0;
     // Pre-allocate 2MB pages only for caches 0-7 (32..4096 bytes).
     // Caches 8-15 allocate pages on first malloc via kmalloc_create.
     for(i = 0; i < 8; i++)
 	{
-		uint64_t page_addr = slab_page_start + page_offset;
-		virtual = (uint64_t *)page_addr;
-		page_offset += PAGE_2M_SIZE;
-		page = Virt_To_2M_Page(virtual);
+		uint64_t page_index = 0;
+		for (;;) {
+			uint64_t page_addr = slab_page_start + page_offset;
+			virtual = (uint64_t *)page_addr;
+			page_offset += PAGE_2M_SIZE;
+			uint64_t pa = Virt_To_Phy(virtual);
+			if (PMMngr.pages_size > 0 && pa < PMMngr.pages_struct[0].phy_address) {
+				continue;
+			}
+			page = Phy_to_2M_Page(pa);
+			page_index = (uint64_t)(page - PMMngr.pages_struct);
+			if (page_index >= PMMngr.pages_size) {
+				log_err("slab_init() FATAL: out of PMM pages while preallocating slab caches\n");
+				arch_cpu_halt();
+			}
+			if (page->zone_struct != NULL) {
+				break;
+			}
+		}
 
 		/* Reserve the descriptor's RAM-relative bit, not its physical PFN. */
-        uint64_t page_index = (uint64_t)(page - PMMngr.pages_struct);
         uint64_t bm_word = page_index >> 6;
         uint64_t bm_bit  = 1UL << (page_index & 63);
         if (PMMngr.bits_map[bm_word] & bm_bit) {
