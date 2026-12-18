@@ -165,13 +165,11 @@ int selftest_run_all(void)
         if (rc == 0) {
             serial_printk("PASS\n");
             serial_printk("[TEST] PASS %s\n", id);
-        st_v2_id_event("pass", id);
             st_v2_id_event("pass", id);
             n_pass++;
         } else {
             serial_printk("FAIL (%d)\n", rc);
             serial_printk("[TEST] FAIL %s reason=rc_%d\n", id, rc);
-        st_v2_id_event("fail", id);
             st_v2_id_event("fail", id);
             n_fail++;
             failed++;
@@ -232,6 +230,7 @@ int selftest_end_run(void)
             serial_printk("[TEST] BEGIN %s\n", late_table[i].id);
             serial_printk("[TEST] FAIL %s reason=late_case_not_run\n",
                           late_table[i].id);
+            st_v2_id_event("fail", late_table[i].id);
             n_fail++;
             run_error = 1;
         }

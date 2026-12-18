@@ -41,12 +41,14 @@ class MachineSession:
         self.run_dir = Path(run_dir) if run_dir is not None else Path(tempfile.mkdtemp(prefix="os01-ms-"))
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.serial_log = self.run_dir / "serial.log"
+        self.qemu_log = self.run_dir / "qemu.log"
         self.testchan_log = self.run_dir / "testchan.log"
         self.qmp_socket = self.run_dir / "qmp.sock"
         self.proc: subprocess.Popen[bytes] | None = None
         self.qmp: QmpClient | None = None
         self.reader = TestChanReader(self.testchan_log)
         self._serial_fp: Any = None
+        self._qemu_fp: Any = None
         self._forensics_captured = False
 
     def build_command(self) -> list[str]:
@@ -84,11 +86,20 @@ class MachineSession:
 
     def start(self) -> None:
         cmd = self.build_command()
-        self._serial_fp = self.serial_log.open("wb")
+        self._qemu_fp = self.qemu_log.open("wb")
+        if self.profile.arch == "x86_64":
+            # build_qemu_x86 uses -serial file:<serial_log>; keep Popen stdio separate
+            stdout_target = self._qemu_fp
+            stderr_target = subprocess.STDOUT
+        else:
+            # build_qemu_aarch64 uses -serial stdio
+            self._serial_fp = self.serial_log.open("wb")
+            stdout_target = self._serial_fp
+            stderr_target = self._qemu_fp
         self.proc = subprocess.Popen(
             cmd,
-            stdout=self._serial_fp,
-            stderr=subprocess.STDOUT,
+            stdout=stdout_target,
+            stderr=stderr_target,
             stdin=subprocess.DEVNULL,
         )
         self.qmp = QmpClient(self.qmp_socket)
@@ -142,6 +153,9 @@ class MachineSession:
         if self._serial_fp is not None:
             self._serial_fp.close()
             self._serial_fp = None
+        if self._qemu_fp is not None:
+            self._qemu_fp.close()
+            self._qemu_fp = None
 
     def __enter__(self) -> "MachineSession":
         self.start()
