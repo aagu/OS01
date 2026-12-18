@@ -223,6 +223,7 @@ typedef struct { unsigned long lock; } spinlock_T;
 void mock_record_lock_op(spinlock_T *l, int is_lock);
 static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline void spin_lock(spinlock_T *l) { mock_record_lock_op(l, 1); }
+static inline void spin_lock_nested(spinlock_T *l, unsigned int subclass) { (void)subclass; spin_lock(l); }
 static inline void spin_unlock(spinlock_T *l) { mock_record_lock_op(l, 0); }
 #ifndef SWITCH_COMPLETE_WITH_PROD_CORE
 static inline uint64_t spin_lock_irqsave(spinlock_T *l) { mock_record_lock_op(l, 1); return 0; }

@@ -2913,6 +2913,54 @@
       }
     },
     {
+      "id": "test_conc_bcache",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "fs.conc.bcache"
+      ],
+      "source": "hosttests/cases/test_conc_bcache.c"
+    },
+    {
+      "id": "test_conc_mutex_futex",
+      "layer": "host",
+      "subsystem": "sync",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sync.conc.mutex_futex"
+      ],
+      "source": "hosttests/cases/test_conc_mutex_futex.c"
+    },
+    {
+      "id": "test_conc_sched",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.conc.rq_balance"
+      ],
+      "source": "hosttests/cases/test_conc_sched.c"
+    },
+    {
+      "id": "test_conc_unix_socket",
+      "layer": "host",
+      "subsystem": "ipc",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "ipc.conc.unix_socket"
+      ],
+      "source": "hosttests/cases/test_conc_unix_socket.c"
+    },
+    {
       "id": "test_context_facade",
       "layer": "harness",
       "subsystem": "test-framework",

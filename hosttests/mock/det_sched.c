@@ -24,6 +24,7 @@ typedef struct det_fiber {
     void                *task_obj;
     det_fiber_fn_t       entry;
     void                *arg;
+    bool                 wake_pending;
 } det_fiber_t;
 
 typedef struct det_trace_ev {
@@ -63,6 +64,8 @@ typedef struct det_sched_state {
 
     /* Diagnostics & hooks */
     det_timer_poll_fn_t timer_poll;
+    lockdep_ctx_t       timer_lockdep_ctx;
+    void (*switch_hook)(void *task_obj);
     bool                allow_lockdep_violations;
     int                 steps;
     det_trace_ev_t      trace[DET_TRACE_MAX];
@@ -129,6 +132,11 @@ void det_sched_set_timer_poll(det_timer_poll_fn_t fn)
     g_det.timer_poll = fn;
 }
 
+void det_sched_set_switch_hook(void (*fn)(void *task_obj))
+{
+    g_det.switch_hook = fn;
+}
+
 void det_sched_set_allow_lockdep_violations(bool allow)
 {
     g_det.allow_lockdep_violations = allow;
@@ -163,6 +171,10 @@ void det_sched_sleep(void)
     if (!g_det.in_fiber) {
         return;
     }
+    if (g_det.fibers[g_det.cur_fiber].wake_pending) {
+        g_det.fibers[g_det.cur_fiber].wake_pending = false;
+        return;
+    }
     g_det.fibers[g_det.cur_fiber].state = DET_FIBER_SLEEPING;
     yield_to_scheduler("sleep");
 }
@@ -178,9 +190,12 @@ void det_sched_wake(void *task_obj)
         return;
     }
     for (int i = 0; i < g_det.num_fibers; i++) {
-        if (g_det.fibers[i].task_obj == task_obj &&
-            g_det.fibers[i].state == DET_FIBER_SLEEPING) {
-            g_det.fibers[i].state = DET_FIBER_RUNNABLE;
+        if (g_det.fibers[i].task_obj == task_obj) {
+            if (g_det.fibers[i].state == DET_FIBER_SLEEPING) {
+                g_det.fibers[i].state = DET_FIBER_RUNNABLE;
+            } else if (g_det.fibers[i].state == DET_FIBER_RUNNABLE) {
+                g_det.fibers[i].wake_pending = true;
+            }
             return;
         }
     }
@@ -309,9 +324,20 @@ void conc_sched_point(const char *tag, const char *file, int line)
                 target = runnables[(r >> 1) % (uint64_t)nrun];
             }
         }
-        /* Occasionally tick simulated timers in random mode */
+        /* Occasionally tick simulated timers in random mode (only when no fiber holds a spinlock) */
         if (g_det.timer_poll && (splitmix64_next(&g_det.rng_state) & 7ULL) == 0) {
-            g_det.timer_poll();
+            bool any_lock = false;
+            for (int fi = 0; fi < g_det.num_fibers; fi++) {
+                if (g_det.fibers[fi].lockdep_ctx.depth > 0) {
+                    any_lock = true;
+                    break;
+                }
+            }
+            if (!any_lock) {
+                memset(&g_det.timer_lockdep_ctx, 0, sizeof(g_det.timer_lockdep_ctx));
+                lockdep_host_set_ctx(&g_det.timer_lockdep_ctx);
+                g_det.timer_poll();
+            }
         }
     } else if (g_det.mode == DET_MODE_DFS) {
         int pt = g_det.dfs_point_idx++;
@@ -392,6 +418,10 @@ static det_err_t run_single_execution(det_setup_fn_t setup_fn, void *ctx,
                 break;
             }
             /* Poll simulated timers once before declaring lost wakeup */
+            if (g_det.timer_poll) {
+                memset(&g_det.timer_lockdep_ctx, 0, sizeof(g_det.timer_lockdep_ctx));
+                lockdep_host_set_ctx(&g_det.timer_lockdep_ctx);
+            }
             if (g_det.timer_poll && g_det.timer_poll()) {
                 refresh_spinning_fibers();
                 next = find_next_runnable(0);
@@ -406,6 +436,9 @@ static det_err_t run_single_execution(det_setup_fn_t setup_fn, void *ctx,
         g_det.cur_fiber = next;
         g_det.in_fiber = true;
         lockdep_host_set_ctx(&g_det.fibers[next].lockdep_ctx);
+        if (g_det.switch_hook) {
+            g_det.switch_hook(g_det.fibers[next].task_obj);
+        }
         swapcontext(&g_det.main_ctx, &g_det.fibers[next].uctx);
         g_det.in_fiber = false;
 

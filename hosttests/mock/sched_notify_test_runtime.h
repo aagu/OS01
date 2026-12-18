@@ -700,4 +700,8 @@ void sched_notify_reset(void)
 
 #endif /* TEST_PLATFORM_H */
 
+#ifndef spin_lock_nested
+#define spin_lock_nested(l, subclass) spin_lock(l)
+#endif
+
 #endif /* SCHED_NOTIFY_TEST_RUNTIME_H */

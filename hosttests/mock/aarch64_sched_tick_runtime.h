@@ -146,6 +146,7 @@ void mock_assert_failed(const char *expr, const char *file, int line);
 
 static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline void spin_lock(spinlock_T *l) { mock_lock_record(l, 1); }
+static inline void spin_lock_nested(spinlock_T *l, unsigned int subclass) { (void)subclass; spin_lock(l); }
 static inline void spin_unlock(spinlock_T *l) { mock_lock_record(l, 0); }
 static inline uint64_t spin_lock_irqsave(spinlock_T *l)
 {

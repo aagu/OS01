@@ -24,12 +24,24 @@
 #include <sync/conc_point.h>
 #include "det_sched.h"
 
-/* Minimal task_t compatible with mutex.c, wait.c, futex.c, bcache.c, unix_socket.c */
+/* Minimal kernel header guards compatible with mutex.c, wait.c, futex.c, bcache.c */
+#define KERNEL_TASK_H
 #define _KERNEL_TASK_H
+#define KERNEL_H
 #define _KERNEL_H
+#define _KERNEL_PERCPU_H
+#define _PERCPU_H
+#define KERNEL_PERCPU_H
 #define _PERCPU_PERCPU_H
 #define _ARCH_ATOMIC_H
+#define KERNEL_ARCH_CONTEXT_H
 #define _ARCH_CONTEXT_H
+#define _ARCH_MMU_H
+#define _KERNEL_MEMORY_H
+#define _KERNEL_UACCESS_H
+#define _KERNEL_SLAB_H
+#define _CORE_DEBUG_H
+#define _KERNEL_DEBUG_H
 
 #define TASK_RUNNING         0
 #define TASK_INTERRUPTIBLE   1
@@ -41,8 +53,21 @@
     ((type *)((char *)(ptr) - offsetof(type, member)))
 #endif
 
-struct mm_struct;
-typedef struct mm_struct mm_t;
+#ifndef Phy_To_Virt
+#define Phy_To_Virt(paddr) ((void *)(uintptr_t)(paddr))
+#endif
+
+#ifndef KASSERT
+#define KASSERT(cond) do { (void)(cond); } while (0)
+#endif
+
+#ifndef serial_printk
+#define serial_printk(...) do { } while (0)
+#endif
+
+typedef struct mm_struct {
+    void *pgdir;
+} mm_t;
 
 typedef struct task_struct {
     int64_t            pid;
@@ -94,11 +119,38 @@ static inline uint64_t arch_atomic_read(const volatile uint64_t *ptr)
     return __atomic_load_n(ptr, __ATOMIC_ACQUIRE);
 }
 
+/* Host slab shims for bcache.c */
+static inline void *kmalloc(size_t size)
+{
+    return malloc(size);
+}
+
+#ifndef debug_block
+#define debug_block(...) do { } while (0)
+#endif
+
+static inline void kfree(void *ptr)
+{
+    free(ptr);
+}
+
+/* Futex MMU / uaccess stub declarations (implemented in conc_futex_stubs.c) */
+uint64_t arch_user_va_to_phys(mm_t *mm, uint64_t va);
+bool     syscall_check_user_range(uint64_t addr, size_t len, bool write);
+bool     uaccess_addr_is_user(uint64_t addr);
+
+/* Timer stub control helpers (implemented in conc_futex_stubs.c) */
+void conc_timer_reset(void);
+bool conc_timer_poll(void);
+
+static mm_t g_det_default_mm = { .pgdir = (void *)0x1000 };
+
 static inline void det_task_init(task_t *t, int64_t pid)
 {
     memset(t, 0, sizeof(*t));
     t->pid = pid;
     t->state = TASK_RUNNING;
+    t->mm = &g_det_default_mm;
     list_init(&t->io_wait_node);
 }
 

@@ -108,6 +108,7 @@ void poll_test_spinlock_acquire(spinlock_T *lock) __attribute__((weak));
 void poll_test_spinlock_release(spinlock_T *lock) __attribute__((weak));
 static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline void spin_lock(spinlock_T *l) { (void)l; }
+static inline void spin_lock_nested(spinlock_T *l, unsigned int subclass) { (void)subclass; spin_lock(l); }
 static inline void spin_unlock(spinlock_T *l) { (void)l; }
 static inline uint64_t spin_lock_irqsave(spinlock_T *l)
 {

@@ -199,6 +199,7 @@ uint64_t arch_local_irq_save(void);
 void arch_local_irq_restore(uint64_t flags);
 static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline void spin_lock(spinlock_T *l) { mock_record_lock_op(l, 1); }
+static inline void spin_lock_nested(spinlock_T *l, unsigned int subclass) { (void)subclass; spin_lock(l); }
 static inline void spin_unlock(spinlock_T *l) { mock_record_lock_op(l, 0); }
 static inline uint64_t spin_lock_irqsave(spinlock_T *l) { uint64_t flags=arch_local_irq_save(); mock_record_lock_op(l, 1); return flags; }
 static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t f) { mock_record_lock_op(l, 0); arch_local_irq_restore(f); }

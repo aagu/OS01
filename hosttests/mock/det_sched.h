@@ -36,6 +36,7 @@ typedef bool (*det_timer_poll_fn_t)(void);
 /* Fiber & lifecycle registration (called inside setup_fn). */
 int  det_sched_add_fiber(det_fiber_fn_t fn, void *arg, void *task_obj);
 void det_sched_set_timer_poll(det_timer_poll_fn_t fn);
+void det_sched_set_switch_hook(void (*fn)(void *task_obj));
 void det_sched_set_allow_lockdep_violations(bool allow);
 
 /* Runtime hooks invoked by production kernel TUs under OS01_CONC_TEST. */

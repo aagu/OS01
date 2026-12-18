@@ -1759,3 +1759,115 @@ $(TEST_BLD)/test_lockdep.o: $(TEST_CASES)/test_lockdep.c \
 $(TEST_BLD)/test_lockdep.elf: $(TEST_BLD)/test_lockdep.o \
 		$(TEST_BLD)/lockdep_core.o
 	$(HOST_CC) -o $@ $^
+
+# ── VER-3 deterministic concurrency + mini-lockdep host suites ──
+CONC_HOST_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_CONC_TEST=1 \
+	-I$(TEST_MOCK) -I$(TEST_INC) $(LIBC_INC) $(KERNEL_INC)
+
+CONC_RUNTIME_CFLAGS := $(CONC_HOST_CFLAGS) -include $(TEST_MOCK)/det_conc_runtime.h
+
+$(TEST_BLD)/conc_det_sched.o: $(TEST_MOCK)/det_sched.c $(TEST_MOCK)/det_sched.h \
+		$(TESTS_DIR)/kernel/include/sync/lockdep.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_CONC_TEST=1 -I$(TEST_MOCK) -I$(TEST_INC) $(KERNEL_INC) -c $< -o $@
+
+$(TEST_BLD)/conc_lockdep_core.o: $(TESTS_DIR)/kernel/sync/lockdep.c \
+		$(TESTS_DIR)/kernel/include/sync/lockdep.h \
+		$(TESTS_DIR)/kernel/include/sync/lockdep_spin.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LOCKDEP_HOST_CFLAGS) -DOS01_CONC_TEST=1 -c $< -o $@
+
+$(TEST_BLD)/conc_futex_stubs.o: $(TEST_MOCK)/conc_futex_stubs.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_mutex_production.o: $(TESTS_DIR)/kernel/sync/mutex.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_wait_production.o: $(TESTS_DIR)/kernel/sync/wait.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_futex_production.o: $(TESTS_DIR)/kernel/sync/futex.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_bcache_production.o: $(TESTS_DIR)/kernel/block/bcache.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_conc_mutex_futex.o: $(TEST_CASES)/test_conc_mutex_futex.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_conc_mutex_futex.elf: $(TEST_BLD)/test_conc_mutex_futex.o \
+		$(TEST_BLD)/conc_mutex_production.o \
+		$(TEST_BLD)/conc_wait_production.o \
+		$(TEST_BLD)/conc_futex_production.o \
+		$(TEST_BLD)/conc_futex_stubs.o \
+		$(TEST_BLD)/conc_det_sched.o \
+		$(TEST_BLD)/conc_lockdep_core.o
+	$(HOST_CC) -o $@ $^
+
+$(TEST_BLD)/test_conc_bcache.o: $(TEST_CASES)/test_conc_bcache.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_conc_bcache.elf: $(TEST_BLD)/test_conc_bcache.o \
+		$(TEST_BLD)/conc_bcache_production.o \
+		$(TEST_BLD)/conc_wait_production.o \
+		$(TEST_BLD)/conc_det_sched.o \
+		$(TEST_BLD)/conc_lockdep_core.o
+	$(HOST_CC) -o $@ $^
+
+$(TEST_BLD)/test_conc_sched.o: $(TEST_CASES)/test_conc_sched.c $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_conc_sched.elf: $(TEST_BLD)/test_conc_sched.o \
+		$(TEST_BLD)/conc_det_sched.o \
+		$(TEST_BLD)/conc_lockdep_core.o
+	$(HOST_CC) -o $@ $^
+
+CONC_UNIX_CFLAGS = $(UNIX_SOCKET_HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_CONC_TEST=1
+
+$(TEST_BLD)/conc_unix_socket_production.o: $(TESTS_DIR)/kernel/fs/unix_socket.c \
+		$(TESTS_DIR)/kernel/include/fs/unix_socket.h \
+		$(TEST_MOCK)/fd_install_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_unix_poll_production.o: $(TESTS_DIR)/kernel/fs/poll.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_unix_file_production.o: $(TESTS_DIR)/kernel/fs/file.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_unix_wait_production.o: $(TESTS_DIR)/kernel/sync/wait.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/conc_unix_mutex_production.o: $(TESTS_DIR)/kernel/sync/mutex.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_conc_unix_socket.o: $(TEST_CASES)/test_conc_unix_socket.c \
+		$(TEST_MOCK)/fd_install_test_runtime.h $(TEST_MOCK)/det_sched.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_conc_unix_socket.elf: $(TEST_BLD)/test_conc_unix_socket.o \
+		$(TEST_BLD)/conc_unix_socket_production.o \
+		$(TEST_BLD)/conc_unix_poll_production.o \
+		$(TEST_BLD)/conc_unix_file_production.o \
+		$(TEST_BLD)/conc_unix_wait_production.o \
+		$(TEST_BLD)/conc_unix_mutex_production.o \
+		$(TEST_BLD)/fd_install_stubs.o \
+		$(TEST_BLD)/sched_resource_production.o \
+		$(VFS_APPEND_LINK_STUB_OBJ) \
+		$(TEST_BLD)/conc_det_sched.o \
+		$(TEST_BLD)/conc_lockdep_core.o
+	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=task_wake -o $@ $^
