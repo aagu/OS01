@@ -115,6 +115,7 @@ int det_sched_add_fiber(det_fiber_fn_t fn, void *arg, void *task_obj)
     f->state = DET_FIBER_RUNNABLE;
     f->spin_target = NULL;
     f->irq_enabled = true;
+    f->wake_pending = false; /* slot reuse must not inherit a stale wake */
     f->task_obj = task_obj;
     f->entry = fn;
     f->arg = arg;
