@@ -104,6 +104,8 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 95 | `SYS_thread_exit` | rdi=status | Exit only the calling thread (clearing `clear_child_tid` and waking 1 futex waiter if set); last thread triggers process exit |
 | 96 | `SYS_sched_yield` | (none) | Voluntarily yield the CPU to another runnable task |
 | 97 | `SYS_tgkill` | rdi=tgid, rsi=tid, rdx=sig | Send signal `sig` to thread `tid` within thread group `tgid` (`-ESRCH` if not found or group mismatch) |
+| 98 | `SYS_kqueue` | (none) | Create a BSD `kqueue` event queue descriptor (`O_CLOEXEC`, not inherited across `fork`) |
+| 99 | `SYS_kevent` | rdi=kq, rsi=changelist, rdx=nchanges, r10=eventlist, r8=nevents, r9=timeout | Apply changelist (`EVFILT_{READ,WRITE,SIGNAL,TIMER,USER}`) and/or wait for ready events |
 
 ## Definitions
 
