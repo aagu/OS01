@@ -44,6 +44,7 @@ def build_qemu_x86(
     readonly: bool = False,
     usb_hub: bool = False,
     usb_input: str = "off",
+    pci_rng: bool = True,
 ) -> list[str]:
     """Build an x86_64 QEMU argv list with the paired virtio-rng device.
 
@@ -184,6 +185,7 @@ def build_qemu_aarch64(
     usb_readonly: bool = True,
     usb_hub: bool = False,
     usb_input: str = "off",
+    pci_rng: bool = True,
 ) -> list[str]:
     """Build an aarch64 QEMU argv list with the paired virtio-rng device."""
     if usb_input not in ("off", "direct", "hub"):
@@ -246,6 +248,8 @@ def build_qemu_aarch64(
             "-device", "usb-mouse,id=mouse,bus=xhci.0,port=1.4,usb_version=1",
         ])
 
+    rng_args = _RNG_PAIR if pci_rng else ("-device", "virtio-rng-device")
+
     cmd = [
         str(qemu),
         "-M", machine,
@@ -254,7 +258,7 @@ def build_qemu_aarch64(
         "-m", str(memory),
         "-drive", pflash_arg,
         *storage_args,
-        *_RNG_PAIR,
+        *rng_args,
         "-serial", "stdio",
         "-display", "none",
         "-no-reboot",

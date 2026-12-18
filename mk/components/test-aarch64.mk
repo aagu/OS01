@@ -513,7 +513,7 @@ define _aarch64_check_all_test
 $(1):
 	$$(call require_aarch64)
 	$$(call require_capability,uefi)
-	$$(MAKE) --no-print-directory $(3) image
+	$$(MAKE) --no-print-directory image
 	python3 $(2) \
 	  --check all \
 	  --diagnostic-dtb=auto \
@@ -521,8 +521,21 @@ $(1):
 	  $$(_aarch64_standalone_tail)
 endef
 
-$(eval $(call _aarch64_check_all_test,test-aarch64-boot-logo,qemutests/aarch64_boot_logo.py,))
-$(eval $(call _aarch64_check_all_test,test-aarch64-pcie,qemutests/aarch64_pcie_test.py,OS01_TESTD=1))
+$(eval $(call _aarch64_check_all_test,test-aarch64-boot-logo,qemutests/aarch64_boot_logo.py))
+
+.PHONY: test-aarch64-pcie
+test-aarch64-pcie:
+	$(call require_aarch64)
+	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory OS01_TESTD=1 image
+	python3 qemutests/aarch64_pcie_test.py \
+	  --check all \
+	  --diagnostic-dtb=auto \
+	  --timeout 120 \
+	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
+	  --image "$(BUILD_DIR)/image/testd/disk.img" \
+	  --qemu "$(AARCH64_QEMU)" \
+	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
 
 define _aarch64_case_standalone_test
 .PHONY: $(1)

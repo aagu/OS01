@@ -432,7 +432,6 @@ def run_e2e(args) -> int:
         boot1_dir.mkdir(exist_ok=True)
         profile = _boot_profile(arch, args.qemu, Path(args.firmware), disk, dtb)
         with MachineSession(profile, run_dir=boot1_dir) as s1:
-            s1.start()
             s1.wait_ready(timeout=args.timeout)
 
             rc, out = s1.exec_cmd("cat /proc/platform", step_id="plat", timeout=45.0)
@@ -569,7 +568,6 @@ def run_e2e(args) -> int:
         boot2_dir = work_dir / "boot2"
         boot2_dir.mkdir(exist_ok=True)
         with MachineSession(profile, run_dir=boot2_dir) as s2:
-            s2.start()
             s2.wait_ready(timeout=args.timeout)
 
             rc, out = s2.exec_cmd("cat /proc/boot_id", step_id="bid2", timeout=45.0)

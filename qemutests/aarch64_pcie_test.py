@@ -66,18 +66,19 @@ _USB_DEVICE_LINE_RE = re.compile(
 
 def _extra_args_for_check(*, attach_pci_rng: bool = False, ahci_disk: str | None = None,
                           usb_devices: bool = False, bochs_display: bool = False,
-                          root_port: bool = False, virtio_net_pci: bool = False) -> list[str]:
+                          root_port: bool = False, virtio_net_pci: bool = False,
+                          rng_id: str = "rng0") -> list[str]:
     extra: list[str] = []
     if root_port:
         extra += [
             "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
-            "-object", "rng-random,filename=/dev/urandom,id=rng0",
-            "-device", "virtio-rng-pci,bus=rp0,rng=rng0",
+            "-object", f"rng-random,filename=/dev/urandom,id={rng_id}",
+            "-device", f"virtio-rng-pci,bus=rp0,rng={rng_id}",
         ]
     elif attach_pci_rng:
         extra += [
-            "-object", "rng-random,filename=/dev/urandom,id=rng0",
-            "-device", "virtio-rng-pci,rng=rng0",
+            "-object", f"rng-random,filename=/dev/urandom,id={rng_id}",
+            "-device", f"virtio-rng-pci,rng={rng_id}",
         ]
     if virtio_net_pci:
         extra += [
@@ -491,13 +492,15 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 f.truncate(2 * 1024 * 1024)
             ahci_disk = str(ahci_path)
         extra_args = _extra_args_for_check(
-            attach_pci_rng=(check_name == "ecam-virt"),
+            attach_pci_rng=False,  # build_qemu_aarch64 already attaches rng0 + virtio-rng-pci
             ahci_disk=ahci_disk,
             usb_devices=(check_name == "usb-devfs"),
             bochs_display=(check_name == "bochs-virt"),
             root_port=(check_name == "root-port"),
             virtio_net_pci=(check_name == "virtio-net-pci"),
+            rng_id="rng_rp",
         )
+        use_pci_rng = check_name in ("ecam-virt", "root-port")
         profile = MachineProfile(
             arch="aarch64",
             firmware=args.firmware,
@@ -506,7 +509,8 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
             memory=ram_mib,
             dtb=diagnostic_dtb,
             interactive=True,
-            pvpanic=True,
+            pvpanic=(check_name not in ("no-ecam", "bochs-virt")),
+            pci_rng=use_pci_rng,
             qemu_bin=args.qemu,
             extra_qemu_args=extra_args,
         )
@@ -514,7 +518,6 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
             command = session.build_command()
             (run_dir / "command.json").write_text(
                 json.dumps(command, indent=2) + "\n", encoding="utf-8")
-            session.start()
             session.wait_ready(timeout=args.timeout)
             steps: dict[str, tuple[int, str]] = {}
             for step_id, cmd in _CHECK_COMMANDS[check_name]:

@@ -34,6 +34,7 @@ class MachineProfile:
     plan_text: str | None = None
     qemu_bin: str | None = None
     interactive: bool = False
+    pci_rng: bool = True
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -109,6 +110,7 @@ class MachineSession:
                 pvpanic=self.profile.pvpanic,
                 fw_cfg_test=self.profile.fw_cfg_test,
                 modern_virtio_mmio=self.profile.modern_virtio_mmio,
+                pci_rng=self.profile.pci_rng,
                 extra=self.profile.extra_qemu_args,
                 **kw,
             )
