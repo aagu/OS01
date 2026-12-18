@@ -124,7 +124,8 @@ typedef struct {
     uint32_t           inode_size;
     ext2_bgdesc_t     *bgdesc_table;
     mutex_t           lock;         // scheduler-backed per-mount lock (ARCH-6)
-    ext2_superblock_t  sb_raw;              // cached superblock for writeback
+    ext2_superblock_t  sb_raw;              // cached superblock prefix for writeback
+    uint8_t            sb_tail[1024 - sizeof(ext2_superblock_t)]; // preserved superblock tail
     uint32_t           bgdesc_block;         // bgdesc table start block number
     uint32_t           bgdesc_table_blocks;  // number of blocks in bgdesc table
     ext2_orphan_slot_t orphans[EXT2_MAX_ORPHANS];

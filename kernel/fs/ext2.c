@@ -8,6 +8,9 @@
 #include <errno.h>
 #include <kernel.h>
 #include <selftest/boot_services_fixture.h>
+#ifndef OS01_HOST_TEST
+#include <time/timekeeping.h>
+#endif
 
 // ── Per-mount big lock (ARCH-6) ──────────────────────────
 // Scheduler-backed mutex in process context. vfs_sched_ready() is false
@@ -146,8 +149,8 @@ static __attribute__((noinline)) int ext2_write_superblock(ext2_fs_t *fs)
 {
     uint8_t *sb_buf = kmalloc(1024);
     if (!sb_buf) return -ENOMEM;
-    memset(sb_buf, 0, 1024);
     memcpy(sb_buf, &fs->sb_raw, sizeof(ext2_superblock_t));
+    memcpy(sb_buf + sizeof(ext2_superblock_t), fs->sb_tail, sizeof(fs->sb_tail));
     if (block_device_write(fs->dev, 2, 2, sb_buf) != 0) {
         kfree(sb_buf);
         return -1;
@@ -396,12 +399,41 @@ static __attribute__((noinline)) uint32_t alloc_inode(ext2_fs_t *fs, uint16_t mo
 }
 
 // ── Free an inode ──────────────────────────────────────
+// Returns a representative epoch timestamp for a deleted inode.  e2fsck
+// rejects deleted inodes with i_dtime == 0, and also misreads very small
+// values as orphan-chain pointers, so fall back to a fixed past date when
+// the kernel wall clock is not anchored by an RTC.
+static uint32_t ext2_deleted_dtime(void)
+{
+#ifndef OS01_HOST_TEST
+    uint64_t sec = timekeeping_real_ns() / 1000000000ULL;
+    if (sec >= 946684800ULL && sec <= 0xFFFFFFFFULL)
+        return (uint32_t)sec;
+#endif
+    return 1700000000U;
+}
+
 static __attribute__((noinline)) void free_inode(ext2_fs_t *fs, uint32_t ino)
 {
     if (ino == 0) return;
 
     uint32_t group = (ino - 1) / fs->inodes_per_group;
     if (group >= fs->num_block_groups) return;
+
+    // Preserve the deleted inode as an all-zero slot except for a valid
+    // nonzero dtime and zero link count; e2fsck treats bitmap-cleared
+    // inode slots with stale fields as filesystem corruption otherwise.
+    ext2_inode_t inode;
+    if (ext2_read_inode(fs, ino, &inode) == 0) {
+        inode.i_links_count = 0;
+        inode.i_blocks = 0;
+        inode.i_size = 0;
+        memset(inode.i_block, 0, sizeof(inode.i_block));
+        inode.i_file_acl = 0;
+        inode.i_dir_acl = 0;
+        inode.i_dtime = ext2_deleted_dtime();
+        ext2_write_inode(fs, ino, &inode);
+    }
 
     uint32_t index = (ino - 1) % fs->inodes_per_group;
     uint32_t byte_idx = index / 8;
@@ -2380,9 +2412,11 @@ int ext2_init(block_device_t *dev, ext2_fs_t **out_fs)
         kfree(sb_buf); kfree(fs); return -1;
     }
 
-    // Cache superblock for writeback
+    // Cache superblock for writeback without dropping fields beyond the
+    // prefix we actively maintain (s_reserved_gdt_blocks, hash seed, ...).
     memcpy(&fs->sb_raw, sb_buf, sizeof(ext2_superblock_t));
-    kfree(sb_buf);  // sb_buf no longer needed — data cached in fs->sb_raw
+    memcpy(fs->sb_tail, sb_buf + sizeof(ext2_superblock_t), sizeof(fs->sb_tail));
+    kfree(sb_buf);  // sb_buf no longer needed — data cached in fs->sb_raw/sb_tail
 
     fs->block_size   = 1024u << fs->sb_raw.s_log_block_size;
     if (fs->block_size > 4096) { kfree(fs); return -1; }
