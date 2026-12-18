@@ -640,6 +640,9 @@ jobs:
         # whole suite on a loaded runner too.
         run: make PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300
 
+      - name: AArch64 GICv3 dynamic SMP product E2E (16 and 65 CPUs)
+        run: make PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=dynamic-smp-product AARCH64_GIC_VERSION=3 AARCH64_SMP_MATRIX="16 65"
+
       - name: Upload aarch64 run logs
         if: always()
         uses: actions/upload-artifact@v4

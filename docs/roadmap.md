@@ -175,7 +175,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
   - 验证 terminal ARM 时观察到一次，后续放慢命令发送后通过。尚未定位，详见 [terminal ARM 调查](debug/2026-10-24-fbtest-terminal-arm-validation.md)。
 
 - **消除 NR_CPUS / 动态 SMP 评审 deferred minors（2026-11-29，均 Minor，不阻塞主线）**：
-  - **高核数覆盖**：128 核 sched 选核 / 通知 / TLB shootdown / GICv3 IPI 单测已覆盖（`test_sched_cpumask` / `test_tlb_shootdown_cpumask` / `test_gicv3_mpidr_ipi`）；x86 `dynamic-smp` 无 bit64 握手行（靠 online/ipi_ready/scheduler_ok + 末核证据覆盖）；AArch64 GICv3 16/65 未进 CI，建议加 nightly job。
+  - **高核数覆盖**：128 核 sched 选核 / 通知 / TLB shootdown / GICv3 IPI 单测已覆盖（`test_sched_cpumask` / `test_tlb_shootdown_cpumask` / `test_gicv3_mpidr_ipi`）；AArch64 GICv3 16/65 核 `dynamic-smp-product` 已接入 nightly CI（`.github/workflows/ci.yml`）；x86 `dynamic-smp` 无 bit64 握手行（靠 online/ipi_ready/scheduler_ok + 末核证据覆盖）。
   - **测试夹具**：host mock 用固定 128 槽 arena 而非 spec 的动态分配（fail-closed，65/128 已覆盖）。
   - **其它**：`user/monitor/collect.h` 保留 `MONITOR_MAX_CPU=8` 与 1024 字节 `/proc/stat` 读取上限，65 核下 monitor 读不全。
 
