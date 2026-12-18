@@ -185,10 +185,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
   - **代码 minor**：`gic_send_sgi_mask` GICv2 分支合成 `1u<<cpu` 而非 banked target byte；`gic_irq_config` v3 把 legacy `uint8_t targets` 当逻辑 CPU。
   - **其它**：`user/monitor/collect.h` 保留 `MONITOR_MAX_CPU=8` 与 1024 字节 `/proc/stat` 读取上限，65 核下 monitor 读不全；`test_aarch64_sched_tick` / `test_aarch64_user_migration` 的 256 槽诊断 arena 对 >256 核拓扑无界。
 
-- **跨架构治理收尾 minor（不影响行为）**：
-  - `kernel/sched/balance.c` 内两个静态 helper（`aarch64_rq_ready_locked` / `pull_aarch64_user_task`）仍带 `aarch64_` 前缀。
-  - `kernel/arch/aarch64/cpu/user_task.c` 943 行，未进一步压到 600 行以内。
-
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
   - aarch64 boot logo 字标区缝隙透出灰色 (152,152,152) 底层小字（2026-11-08 起既有，疑为固件/早期控制台文字残留，logo 不做整带清除）：可作日后清理项（画字标前清带）。

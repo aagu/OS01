@@ -186,14 +186,14 @@ void sched_notify_remote(task_t *tsk)
 #include <arch/features.h>
 
 #if OS01_HAS_SCHED_USER_MIGRATION
-static bool aarch64_rq_ready_locked(const percpu_t *rq)
+static bool rq_ready_locked(const percpu_t *rq)
 {
     return __atomic_load_n(&rq->online, __ATOMIC_ACQUIRE) &&
            __atomic_load_n(&rq->ipi_ready, __ATOMIC_ACQUIRE) &&
            __atomic_load_n(&rq->scheduler_ok, __ATOMIC_ACQUIRE);
 }
 
-static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
+static bool pull_user_task(percpu_t *dst, percpu_t *src)
 {
     if (!dst || !src || dst == src)
         return false;
@@ -213,7 +213,7 @@ static bool pull_aarch64_user_task(percpu_t *dst, percpu_t *src)
         spin_lock(hi);
 
     bool moved = false;
-    if (!aarch64_rq_ready_locked(dst) || !aarch64_rq_ready_locked(src))
+    if (!rq_ready_locked(dst) || !rq_ready_locked(src))
         goto out_unlock;
 
     uint32_t dst_nr = __atomic_load_n(&dst->nr_running, __ATOMIC_RELAXED);
@@ -270,7 +270,7 @@ void sched_balance(percpu_t *rq)
 {
     if (!rq || num_cpus < 2)
         return;
-    if (!aarch64_rq_ready_locked(rq))
+    if (!rq_ready_locked(rq))
         return;
 
     /* P3 §3.3.1: the candidate buffer is preallocated per running CPU
@@ -292,7 +292,7 @@ void sched_balance(percpu_t *rq)
 
     uint32_t ncpus = num_cpus < stride ? num_cpus : stride;
     for (uint32_t i = 0; i < ncpus; i++) {
-        if (i == rq->cpu_id || !aarch64_rq_ready_locked(&percpu_data[i]))
+        if (i == rq->cpu_id || !rq_ready_locked(&percpu_data[i]))
             continue;
         uint32_t nr = __atomic_load_n(&percpu_data[i].nr_running,
                                       __ATOMIC_RELAXED);
@@ -320,7 +320,7 @@ void sched_balance(percpu_t *rq)
     }
 
     for (uint32_t i = 0; i < count; i++) {
-        if (pull_aarch64_user_task(rq, &percpu_data[cands[i].cpu]))
+        if (pull_user_task(rq, &percpu_data[cands[i].cpu]))
             break;
     }
 
