@@ -4,7 +4,7 @@
  * back 0xE9 (QEMU isa-debugcon contract). Registers as the testchan backend.
  */
 #include <driver/testchan.h>
-#include <arch/x86_64/io.h>
+#include <arch/x86_64/port_io.h>
 #include <stddef.h>
 #include <stdint.h>
 

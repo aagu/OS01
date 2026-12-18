@@ -2,6 +2,9 @@
 #include <core/bootinfo.h>    // struct boot_context (used by signature)
 #include <core/boot_failure.h>
 #include <core/panic.h>
+#include <driver/testchan.h>
+#include <driver/pvpanic.h>
+#include <selftest/ktest.h>
 #include <log/log.h>
 #include <memory/memory.h>
 #include <arch/cpu.h>         // arch_cycle_counter, arch_cpu_halt
@@ -99,6 +102,9 @@ int kernel_main(const struct boot_context *bootctx)
 
     // ═══ 5. Devices & time facilities ═════════════════════════
     arch_boot_devices(bootctx);
+    virtio_console_init();
+    pvpanic_init();
+    ktest_config_init();
 
     // ═══ 5.1. Checkpoint: devices ═════════════════════════════
     {
@@ -143,6 +149,7 @@ int kernel_main(const struct boot_context *bootctx)
 
     if (arch_boot_device_nodes() != 0)
         kpanic("arch_boot_device_nodes failed\n");
+    (void)testchan_devfs_init();
 
     fs_boot_mounts(boot_context_valid(bootctx) ? bootctx : NULL);
 

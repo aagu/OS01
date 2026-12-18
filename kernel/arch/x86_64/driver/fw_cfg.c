@@ -1,6 +1,6 @@
 /* kernel/arch/x86_64/driver/fw_cfg.c — QEMU x86_64 fw_cfg I/O port reader */
 #include <selftest/ktest.h>
-#include <arch/x86_64/io.h>
+#include <arch/x86_64/port_io.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>

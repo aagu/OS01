@@ -136,12 +136,14 @@ void selftest_begin_run(unsigned int expected_late)
     st_v2_id_event("start", SELFTEST_SUITE_NAME);
     serial_printk("[TEST] START v=1 suite=" SELFTEST_SUITE_NAME
                   " expected=%d\n", total);
-    for (int i = 0; i < early_count; i++)
+    for (int i = 0; i < early_count; i++) {
         serial_printk("[TEST] SELECT %s required=1\n", early_table[i].id);
         st_v2_id_event("select", early_table[i].id);
-    for (int i = 0; i < late_count; i++)
+    }
+    for (int i = 0; i < late_count; i++) {
         serial_printk("[TEST] SELECT %s required=1\n", late_table[i].id);
         st_v2_id_event("select", late_table[i].id);
+    }
     if (run_error)
         serial_printk("[TEST] SELECT __selftest_contract_error__ required=1\n");
 }

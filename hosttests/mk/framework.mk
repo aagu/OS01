@@ -173,17 +173,38 @@ LINK_GROUP_itimer-math :=
 LINK_GROUP_init-backoff :=
 
 # testchan host tests (@os01-test link: testchan)
+$(TEST_BLD)/testchan_production.o: $(TESTS_DIR)/kernel/driver/testchan.c \
+		$(TESTS_DIR)/kernel/include/driver/testchan.h \
+		$(TESTS_DIR)/shared/include/os01/test_proto.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -c $< -o $@
+
 LINK_CFLAGS_testchan := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
-LINK_GROUP_testchan := $(TESTS_DIR)/kernel/driver/testchan.c
+LINK_GROUP_testchan := $(TEST_BLD)/testchan_production.o
 
 # pvpanic host tests (@os01-test link: pvpanic)
+$(TEST_BLD)/pvpanic_production.o: $(TESTS_DIR)/kernel/driver/pvpanic.c \
+		$(TESTS_DIR)/kernel/include/driver/pvpanic.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -c $< -o $@
+
 LINK_CFLAGS_pvpanic := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
-LINK_GROUP_pvpanic := $(TESTS_DIR)/kernel/driver/pvpanic.c
+LINK_GROUP_pvpanic := $(TEST_BLD)/pvpanic_production.o
 
 # testd plan parser host tests (@os01-test link: testd-plan)
+$(TEST_BLD)/testd_plan_production.o: $(TESTS_DIR)/user/testd/plan_parse.c \
+		$(TESTS_DIR)/user/testd/plan_parse.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR) -c $< -o $@
+
 LINK_CFLAGS_testd-plan := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)
-LINK_GROUP_testd-plan := $(TESTS_DIR)/user/testd/plan_parse.c
+LINK_GROUP_testd-plan := $(TEST_BLD)/testd_plan_production.o
 
 # ktest runtime config host tests (@os01-test link: ktest-config)
+$(TEST_BLD)/ktest_config_production.o: $(TESTS_DIR)/kernel/selftest/ktest_config.c \
+		$(TESTS_DIR)/kernel/include/selftest/ktest.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -c $< -o $@
+
 LINK_CFLAGS_ktest-config := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -DOS01_HOST_TEST
-LINK_GROUP_ktest-config := $(TESTS_DIR)/kernel/selftest/ktest_config.c
+LINK_GROUP_ktest-config := $(TEST_BLD)/ktest_config_production.o

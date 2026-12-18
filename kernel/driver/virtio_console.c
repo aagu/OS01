@@ -6,8 +6,7 @@
  */
 #include <driver/testchan.h>
 #include <driver/virtio_mmio.h>
-#include <arch/mmio.h>
-#include <kernel/klog.h>
+#include <core/printk.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -122,16 +121,19 @@ void virtio_console_init(void)
         return;
 
     /* Reject MULTIPORT devices; only single-port console is supported. */
-    if (virtio_mmio_negotiate(&g_vcon_dev, 0u, 1u) != 0)
+    uint32_t got_lo = 0u, got_hi = 0u;
+    if (virtio_mmio_negotiate(&g_vcon_dev, 0u, 1u, &got_lo, &got_hi) != 0)
+        return;
+    if ((got_lo & VIRTIO_CONSOLE_F_MULTIPORT) != 0u)
         return;
 
-    uint16_t qsize = 0u;
+    uint32_t qsize = 0u;
     if (virtio_mmio_queue_limit(&g_vcon_dev, VCON_TX_QUEUE, &qsize) != 0 || qsize == 0u)
         return;
     if (qsize > 8u)
         qsize = 8u;
 
-    if (virtio_mmio_ring_alloc(&g_vcon_tx, qsize, 2u) != 0)
+    if (virtio_mmio_ring_alloc(&g_vcon_tx, (uint16_t)qsize, false) != 0)
         return;
 
     if (virtio_mmio_queue_program(&g_vcon_dev, VCON_TX_QUEUE, &g_vcon_tx) != 0)

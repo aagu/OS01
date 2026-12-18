@@ -10,7 +10,6 @@
 #ifndef OS01_HOST_TEST
 #include <core/printk.h>
 #include <bus/pci/pci.h>
-#include <arch/mmio.h>
 #else
 #define serial_printk(...) ((void)0)
 #endif

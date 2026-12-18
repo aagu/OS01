@@ -265,6 +265,8 @@ int x86_64_boot_device_nodes(void)
 void arch_early_init(const struct boot_context *bootctx)
 {
     x86_64_boot_early(bootctx);
+    extern void debugcon_init(void);
+    debugcon_init();
 }
 
 void arch_boot_controllers(const struct boot_context *bootctx)
