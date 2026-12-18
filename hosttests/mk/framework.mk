@@ -179,3 +179,11 @@ LINK_GROUP_testchan := $(TESTS_DIR)/kernel/driver/testchan.c
 # pvpanic host tests (@os01-test link: pvpanic)
 LINK_CFLAGS_pvpanic := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
 LINK_GROUP_pvpanic := $(TESTS_DIR)/kernel/driver/pvpanic.c
+
+# testd plan parser host tests (@os01-test link: testd-plan)
+LINK_CFLAGS_testd-plan := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)
+LINK_GROUP_testd-plan := $(TESTS_DIR)/user/testd/plan_parse.c
+
+# ktest runtime config host tests (@os01-test link: ktest-config)
+LINK_CFLAGS_ktest-config := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -DOS01_HOST_TEST
+LINK_GROUP_ktest-config := $(TESTS_DIR)/kernel/selftest/ktest_config.c

@@ -3032,6 +3032,16 @@
       }
     },
     {
+      "id": "test_disk_inspect",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_disk_inspect.py"
+    },
+    {
       "id": "test_dispatch_generated",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -4517,6 +4527,19 @@
       "source": "hosttests/cases/test_kqueue.c"
     },
     {
+      "id": "test_ktest_config",
+      "layer": "host",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.ktest.runtime_config"
+      ],
+      "link": "ktest-config",
+      "source": "hosttests/cases/test_ktest_config.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_kthread_ctor",
       "layer": "host",
@@ -4923,6 +4946,16 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_machine_session",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_machine_session.py"
     },
     {
       "id": "test_make_qemu_failure",
@@ -6357,6 +6390,19 @@
       ],
       "link": "testchan",
       "source": "hosttests/cases/test_testchan.c"
+    },
+    {
+      "id": "test_testd_plan",
+      "layer": "host",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.testd.plan_parse"
+      ],
+      "link": "testd-plan",
+      "source": "hosttests/cases/test_testd_plan.c"
     },
     {
       "kind": "host_test",

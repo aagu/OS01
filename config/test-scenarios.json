@@ -12730,6 +12730,54 @@
         "action": "unique",
         "reason": "Verifies pvpanic absent no-op and supported-event bit masking"
       }
+    },
+    {
+      "id": "test_framework.testd.plan_parse",
+      "owner": "host",
+      "component": "test_framework",
+      "behavior": "testd",
+      "trigger": "host runner invokes test_testd_plan.elf",
+      "assertions": [
+        "Verifies /etc/test.plan parsing and invalid line rejection"
+      ],
+      "failure_modes": [
+        "regression in test_testd_plan"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_testd_plan.c",
+        "selector": "test_testd_plan",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Verifies /etc/test.plan parsing and invalid line rejection"
+      }
+    },
+    {
+      "id": "test_framework.ktest.runtime_config",
+      "owner": "host",
+      "component": "test_framework",
+      "behavior": "ktest",
+      "trigger": "host runner invokes test_ktest_config.elf",
+      "assertions": [
+        "Verifies runtime ktest.fault/ktest.suite/ktest.expect_panic parsing and wildcard activation"
+      ],
+      "failure_modes": [
+        "regression in test_ktest_config"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_ktest_config.c",
+        "selector": "test_ktest_config",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Verifies runtime ktest.fault/ktest.suite/ktest.expect_panic parsing and wildcard activation"
+      }
     }
   ]
 }

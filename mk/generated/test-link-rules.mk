@@ -300,6 +300,12 @@ $(TEST_BLD)/test_kqueue.o: $(TEST_CASES)/test_kqueue.c
 $(TEST_BLD)/test_kqueue.elf: $(TEST_BLD)/test_kqueue.o $(LINK_GROUP_kqueue)
 	$(HOST_CC) $(LINK_LDFLAGS_kqueue) -o $@ $^
 
+$(TEST_BLD)/test_ktest_config.o: $(TEST_CASES)/test_ktest_config.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ktest-config)),$(LINK_CFLAGS_ktest-config),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_ktest_config.elf: $(TEST_BLD)/test_ktest_config.o $(LINK_GROUP_ktest-config)
+	$(HOST_CC) $(LINK_LDFLAGS_ktest-config) -o $@ $^
+
 $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-math)),$(LINK_CFLAGS_libc-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -461,6 +467,12 @@ $(TEST_BLD)/test_testchan.o: $(TEST_CASES)/test_testchan.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_testchan)),$(LINK_CFLAGS_testchan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_testchan.elf: $(TEST_BLD)/test_testchan.o $(LINK_GROUP_testchan)
 	$(HOST_CC) $(LINK_LDFLAGS_testchan) -o $@ $^
+
+$(TEST_BLD)/test_testd_plan.o: $(TEST_CASES)/test_testd_plan.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_testd-plan)),$(LINK_CFLAGS_testd-plan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_testd_plan.elf: $(TEST_BLD)/test_testd_plan.o $(LINK_GROUP_testd-plan)
+	$(HOST_CC) $(LINK_LDFLAGS_testd-plan) -o $@ $^
 
 $(TEST_BLD)/test_timekeeping.o: $(TEST_CASES)/test_timekeeping.c
 	@mkdir -p $(TEST_BLD)

@@ -1,0 +1,155 @@
+"""qemutests/harness/machine.py — Unified MachineProfile & MachineSession lifecycle."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from qemutests.harness.forensics import capture_forensics
+from qemutests.harness.proto_v2 import TestChanReader, TestChanResult
+from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86
+from qemutests.harness.qmp import QmpClient, QmpError
+
+
+@dataclass
+class MachineProfile:
+    arch: str  # "x86_64" | "aarch64"
+    firmware: str
+    image: str
+    cpus: int = 2
+    memory: int | str = "512"
+    snapshot: bool = True
+    pvpanic: bool = False
+    fw_cfg_test: str | None = None
+    has_display: bool = False
+    modern_virtio_mmio: bool = False
+    dtb: str | None = None
+    kernel_elf: str | None = None
+    extra_qemu_args: list[str] = field(default_factory=list)
+
+
+class MachineSession:
+    """Context manager managing QEMU process, testchan log, QMP socket, and forensics."""
+
+    def __init__(self, profile: MachineProfile, run_dir: str | Path | None = None) -> None:
+        self.profile = profile
+        self._owns_dir = run_dir is None
+        self.run_dir = Path(run_dir) if run_dir is not None else Path(tempfile.mkdtemp(prefix="os01-ms-"))
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.serial_log = self.run_dir / "serial.log"
+        self.testchan_log = self.run_dir / "testchan.log"
+        self.qmp_socket = self.run_dir / "qmp.sock"
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.qmp: QmpClient | None = None
+        self.reader = TestChanReader(self.testchan_log)
+        self._serial_fp: Any = None
+        self._forensics_captured = False
+
+    def build_command(self) -> list[str]:
+        if self.profile.arch == "x86_64":
+            return build_qemu_x86(
+                firmware=self.profile.firmware,
+                image=self.profile.image,
+                smp=self.profile.cpus,
+                memory=self.profile.memory,
+                serial="file",
+                serial_path=str(self.serial_log),
+                snapshot=self.profile.snapshot,
+                qmp_socket=str(self.qmp_socket),
+                testchan_log=str(self.testchan_log),
+                pvpanic=self.profile.pvpanic,
+                fw_cfg_test=self.profile.fw_cfg_test,
+                extra=self.profile.extra_qemu_args,
+            )
+        if self.profile.arch == "aarch64":
+            return build_qemu_aarch64(
+                firmware=self.profile.firmware,
+                image=self.profile.image,
+                cpus=self.profile.cpus,
+                memory=self.profile.memory,
+                dtb=self.profile.dtb,
+                snapshot=self.profile.snapshot,
+                qmp_socket=str(self.qmp_socket),
+                testchan_log=str(self.testchan_log),
+                pvpanic=self.profile.pvpanic,
+                fw_cfg_test=self.profile.fw_cfg_test,
+                modern_virtio_mmio=self.profile.modern_virtio_mmio,
+                extra=self.profile.extra_qemu_args,
+            )
+        raise ValueError(f"unsupported arch: {self.profile.arch}")
+
+    def start(self) -> None:
+        cmd = self.build_command()
+        self._serial_fp = self.serial_log.open("wb")
+        self.proc = subprocess.Popen(
+            cmd,
+            stdout=self._serial_fp,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+        )
+        self.qmp = QmpClient(self.qmp_socket)
+        try:
+            self.qmp.connect(wait_timeout=5.0)
+        except QmpError:
+            self.qmp = None
+
+    def wait_for_event(self, ev_type: str, *, case_id: str | None = None, timeout: float = 30.0) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            events = self.reader.poll()
+            for ev in events:
+                p = ev.payload
+                if (p.get("ev") or p.get("type")) == ev_type:
+                    if case_id is None or (p.get("id") or p.get("case")) == case_id:
+                        return p
+            if self.proc is not None and self.proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        return None
+
+    def capture_failure(self, reason: str, panic_event: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._forensics_captured = True
+        return capture_forensics(
+            self.qmp,
+            self.run_dir,
+            arch=self.profile.arch,
+            reason=reason,
+            kernel_elf=self.profile.kernel_elf,
+            has_display=self.profile.has_display,
+            panic_event=panic_event,
+        )
+
+    def finish_testchan(self) -> TestChanResult:
+        return self.reader.finish()
+
+    def stop(self) -> None:
+        if self.qmp is not None:
+            self.qmp.quit()
+            self.qmp = None
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(timeout=3.0)
+            self.proc = None
+        if self._serial_fp is not None:
+            self._serial_fp.close()
+            self._serial_fp = None
+
+    def __enter__(self) -> "MachineSession":
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None and not self._forensics_captured:
+            self.capture_failure(f"exception:{exc_type.__name__}")
+        self.stop()
+        if self._owns_dir and exc_type is None and not self._forensics_captured:
+            shutil.rmtree(self.run_dir, ignore_errors=True)
