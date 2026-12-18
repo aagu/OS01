@@ -44,6 +44,7 @@ typedef struct task_struct {
     list_t io_wait_node;
     int ctty_type;
     void *ctty;
+    uint64_t kq_sig_interest;
 } task_t;
 
 typedef struct {

@@ -52,6 +52,19 @@ _Static_assert(offsetof(struct kevent, data) == 16,
                "struct kevent.data offset must be 16");
 _Static_assert(offsetof(struct kevent, udata) == 24,
                "struct kevent.udata offset must be 24");
+
+#ifndef EV_SET
+#define EV_SET(kevp, a, b, c, d, e, f) do { \
+    struct kevent *__kevp = (kevp);         \
+    __kevp->ident  = (a);                   \
+    __kevp->filter = (b);                   \
+    __kevp->flags  = (c);                   \
+    __kevp->fflags = (d);                   \
+    __kevp->data   = (e);                   \
+    __kevp->udata  = (f);                   \
+} while (0)
+#endif
+
 #endif
 
 #endif /* _UAPI_EVENT_H */

@@ -3401,6 +3401,30 @@
       }
     },
     {
+      "id": "fs.kqueue.core",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "kqueue",
+      "trigger": "host runner invokes test_kqueue.elf",
+      "assertions": [
+        "test_kqueue passes all internal assertions for kqueue/kevent filters, EV_CLEAR, fd close/dup2 reuse safety, timer/signal/user filters, and capacity limits"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_kqueue"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_kqueue.c",
+        "selector": "test_kqueue",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying BSD kqueue/kevent core semantics and fd lifecycle hooks"
+      }
+    },
+    {
       "id": "sched.process.image_lifecycle",
       "owner": "host",
       "component": "sched",

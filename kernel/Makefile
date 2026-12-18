@@ -214,7 +214,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     fs/boot.c fs/vfs.c fs/devfs.c fs/dcache.c \
     fs/file.c fs/flock.c fs/fat.c fs/ext2.c fs/tmpfs.c \
     fs/procfs.c fs/procfs_fmt.c fs/procfs_snap.c \
-    fs/gpt.c fs/poll.c fs/select.c fs/unix_socket.c \
+    fs/gpt.c fs/poll.c fs/select.c fs/kqueue.c fs/unix_socket.c \
     tty/tty.c tty/canon.c tty/console.c tty/boot.c tty/pty.c \
     block/blockdev.c block/bcache.c \
     device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \

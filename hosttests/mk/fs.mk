@@ -406,6 +406,17 @@ LINK_CFLAGS_poll = $(POLL_HOST_CFLAGS)
 LINK_LDFLAGS_poll = -Wl,--gc-sections
 LINK_GROUP_poll := $(POLL_PRODUCTION_OBJS)
 
+# BSD kqueue/kevent host test link group (link: kqueue).
+$(TEST_BLD)/kqueue_production.o: $(TESTS_DIR)/kernel/fs/kqueue.c \
+		$(TESTS_DIR)/kernel/include/fs/kqueue.h \
+		$(TESTS_DIR)/kernel/include/uapi/event.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_kqueue = $(POLL_HOST_CFLAGS)
+LINK_LDFLAGS_kqueue = -Wl,--gc-sections
+LINK_GROUP_kqueue := $(TEST_BLD)/kqueue_production.o $(POLL_PRODUCTION_OBJS)
+
 $(TEST_BLD)/test_poll_requested.o: $(TEST_CASES)/test_poll_requested.c
 	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 

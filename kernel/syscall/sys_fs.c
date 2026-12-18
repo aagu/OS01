@@ -13,6 +13,7 @@
 #include <fs/flock.h>
 #include <fs/poll.h>
 #include <fs/select.h>
+#include <fs/kqueue.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1361,6 +1362,19 @@ case SYS_ioctl: {
                                 (void *)ctx->args[1], (void *)ctx->args[2],
                                 (void *)ctx->args[3], (void *)ctx->args[4],
                                 (const void *)ctx->args[5]);
+        break;
+    }
+    case SYS_kqueue: {
+        syscall_result = do_kqueue();
+        break;
+    }
+    case SYS_kevent: {
+        syscall_result = do_kevent((int)ctx->args[0],
+                                   (const struct kevent *)ctx->args[1],
+                                   (int)ctx->args[2],
+                                   (struct kevent *)ctx->args[3],
+                                   (int)ctx->args[4],
+                                   (const struct timespec *)ctx->args[5]);
         break;
     }
     default:

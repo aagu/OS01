@@ -322,7 +322,8 @@ int main(void)
      * (kernel/syscall/sys_fs.c, OS01_HAS_VFS=1 on aarch64 since
      * 2026-11-18). */
     if (!syscall_has_handler(SYS_read) || !syscall_has_handler(SYS_open) ||
-        !syscall_has_handler(SYS_close)) {
+        !syscall_has_handler(SYS_close) || !syscall_has_handler(SYS_kqueue) ||
+        !syscall_has_handler(SYS_kevent)) {
         fprintf(stderr, "AArch64 VFS-gated fs group must be served\n");
         return 1;
     }
@@ -410,7 +411,7 @@ int main(void)
         SYS_socket, SYS_socketpair, SYS_connect, SYS_sendto, SYS_recvfrom, SYS_bind,
         SYS_listen, SYS_accept, SYS_setsockopt, SYS_getsockname,
         SYS_getpeername, SYS_getifaddr, SYS_getsockopt, SYS_shutdown,
-        SYS_sendmsg, SYS_recvmsg, SYS_memfd_create,
+        SYS_sendmsg, SYS_recvmsg, SYS_memfd_create, SYS_kqueue, SYS_kevent,
         SYS_exit, SYS_getpid, SYS_exec, SYS_fork, SYS_waitpid, SYS_getppid,
         SYS_umask, SYS_kill, SYS_signal, SYS_sigprocmask, SYS_sigreturn,
         SYS_setpgid, SYS_getpgid, SYS_setsid, SYS_getsid,

@@ -4496,6 +4496,17 @@
       "source": "qemutests/test_kernel_selftest_result.py"
     },
     {
+      "id": "test_kqueue",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "kqueue",
+      "source": "hosttests/cases/test_kqueue.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_kthread_ctor",
       "layer": "host",

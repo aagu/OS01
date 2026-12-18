@@ -294,6 +294,12 @@ $(TEST_BLD)/test_itimer_protocol.o: $(TEST_CASES)/test_itimer_protocol.c
 $(TEST_BLD)/test_itimer_protocol.elf: $(TEST_BLD)/test_itimer_protocol.o $(LINK_GROUP_itimer-protocol)
 	$(HOST_CC) $(LINK_LDFLAGS_itimer-protocol) -o $@ $^
 
+$(TEST_BLD)/test_kqueue.o: $(TEST_CASES)/test_kqueue.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kqueue)),$(LINK_CFLAGS_kqueue),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_kqueue.elf: $(TEST_BLD)/test_kqueue.o $(LINK_GROUP_kqueue)
+	$(HOST_CC) $(LINK_LDFLAGS_kqueue) -o $@ $^
+
 $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-math)),$(LINK_CFLAGS_libc-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
