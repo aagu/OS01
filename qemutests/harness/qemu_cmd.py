@@ -36,6 +36,11 @@ def build_qemu_x86(
     ahci_image: str | None = None,
     usb_speed: str = "2.0",
     usb_readonly: bool = True,
+    qmp_socket: str | None = None,
+    testchan_log: str | None = None,
+    pvpanic: bool = False,
+    fw_cfg_test: str | None = None,
+    readonly: bool = False,
     usb_hub: bool = False,
     usb_input: str = "off",
 ) -> list[str]:
@@ -139,6 +144,14 @@ def build_qemu_x86(
     ]
     if snapshot:
         cmd.append("-snapshot")
+    if qmp_socket:
+        cmd.extend(["-qmp", f"unix:{qmp_socket},server=on,wait=off"])
+    if testchan_log:
+        cmd.extend(["-chardev", f"file,id=testchan,path={testchan_log}", "-device", "isa-debugcon,iobase=0xe9,chardev=testchan"])
+    if pvpanic:
+        cmd.extend(["-device", "pvpanic-pci"])
+    if fw_cfg_test:
+        cmd.extend(["-fw_cfg", f"name=opt/os01/test,string={fw_cfg_test}"])
     if extra:
         cmd.extend(extra)
     return cmd
@@ -154,6 +167,11 @@ def build_qemu_aarch64(
     memory: int | str = "512",
     qemu: str = "qemu-system-aarch64",
     extra: Sequence[str] = (),
+    qmp_socket: str | None = None,
+    testchan_log: str | None = None,
+    pvpanic: bool = False,
+    fw_cfg_test: str | None = None,
+    modern_virtio_mmio: bool = False,
     storage: str = "virtio",
     decoy_image: str | None = None,
     usb_readonly: bool = True,
@@ -239,6 +257,16 @@ def build_qemu_aarch64(
         cmd.extend(["-dtb", dtb])
     if snapshot:
         cmd.append("-snapshot")
+    if modern_virtio_mmio:
+        cmd.extend(["-global", "virtio-mmio.force-legacy=false"])
+    if qmp_socket:
+        cmd.extend(["-qmp", f"unix:{qmp_socket},server=on,wait=off"])
+    if testchan_log:
+        cmd.extend(["-chardev", f"file,id=testchan,path={testchan_log}", "-device", "virtio-serial-device", "-device", "virtconsole,chardev=testchan"])
+    if pvpanic:
+        cmd.extend(["-device", "pvpanic-pci"])
+    if fw_cfg_test:
+        cmd.extend(["-fw_cfg", f"name=opt/os01/test,string={fw_cfg_test}"])
     if extra:
         cmd.extend(extra)
     return cmd

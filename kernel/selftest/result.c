@@ -13,6 +13,23 @@
 #include <selftest/result.h>
 #include <core/printk.h>   /* serial_printk */
 #include <string.h>        /* strcmp */
+#include <driver/testchan.h>
+#include <os01/test_proto.h>
+
+static char g_st_v2_buf[OS01_TEST_MAX_PAYLOAD];
+
+static void st_v2_id_event(const char *ev, const char *id)
+{
+    struct os01_test_jbuf jb;
+    os01_test_jbuf_init(&jb, g_st_v2_buf, sizeof(g_st_v2_buf));
+    os01_test_jbuf_puts(&jb, "{\"ev\":");
+    os01_test_jbuf_put_json_str(&jb, ev);
+    os01_test_jbuf_puts(&jb, ",\"id\":");
+    os01_test_jbuf_put_json_str(&jb, id);
+    os01_test_jbuf_putc(&jb, '}');
+    if (!jb.overflow)
+        (void)testchan_emit_json(jb.buf, jb.len);
+}
 
 /* The registry is intentionally a fixed array — no allocator is
  * available at every point the coordinator runs (AArch64 declares its
@@ -116,12 +133,15 @@ void selftest_begin_run(unsigned int expected_late)
      * begun, so the emitted trace is rejected rather than silently
      * under-selected. */
     int total = early_count + late_count + (run_error ? 1 : 0);
+    st_v2_id_event("start", SELFTEST_SUITE_NAME);
     serial_printk("[TEST] START v=1 suite=" SELFTEST_SUITE_NAME
                   " expected=%d\n", total);
     for (int i = 0; i < early_count; i++)
         serial_printk("[TEST] SELECT %s required=1\n", early_table[i].id);
+        st_v2_id_event("select", early_table[i].id);
     for (int i = 0; i < late_count; i++)
         serial_printk("[TEST] SELECT %s required=1\n", late_table[i].id);
+        st_v2_id_event("select", late_table[i].id);
     if (run_error)
         serial_printk("[TEST] SELECT __selftest_contract_error__ required=1\n");
 }
@@ -143,10 +163,14 @@ int selftest_run_all(void)
         if (rc == 0) {
             serial_printk("PASS\n");
             serial_printk("[TEST] PASS %s\n", id);
+        st_v2_id_event("pass", id);
+            st_v2_id_event("pass", id);
             n_pass++;
         } else {
             serial_printk("FAIL (%d)\n", rc);
             serial_printk("[TEST] FAIL %s reason=rc_%d\n", id, rc);
+        st_v2_id_event("fail", id);
+            st_v2_id_event("fail", id);
             n_fail++;
             failed++;
         }
@@ -174,9 +198,11 @@ void selftest_record_late(const char *id, int rc)
     serial_printk("[TEST] BEGIN %s\n", id);
     if (rc == 0) {
         serial_printk("[TEST] PASS %s\n", id);
+        st_v2_id_event("pass", id);
         n_pass++;
     } else {
         serial_printk("[TEST] FAIL %s reason=rc_%d\n", id, rc);
+        st_v2_id_event("fail", id);
         n_fail++;
     }
 }
@@ -213,6 +239,7 @@ int selftest_end_run(void)
      * always 0 (the "no SKIP of a required case" rule rests entirely on
      * parse_v1). */
     int total = n_pass + n_fail;
+    st_v2_id_event("end", SELFTEST_SUITE_NAME);
     serial_printk("[TEST] END suite=" SELFTEST_SUITE_NAME
                   " total=%d passed=%d failed=%d skipped=%d\n",
                   total, n_pass, n_fail, 0);

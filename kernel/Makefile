@@ -186,6 +186,9 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/mouse.c \
     driver/virtio_blk.c \
     driver/virtio_mmio.c \
+    driver/virtio_console.c \
+    driver/testchan.c \
+    driver/pvpanic.c \
     driver/ahci.c \
     driver/ahci_lifecycle.c \
     driver/xhci.c \

@@ -3645,6 +3645,16 @@
       "source": "qemutests/test_flake_report.py"
     },
     {
+      "id": "test_forensics",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_forensics.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_fork_user_map",
       "layer": "host",
@@ -5630,6 +5640,18 @@
       "source": "hosttests/cases/test_procfs_stat_dynamic.c"
     },
     {
+      "id": "test_proto_v2",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.proto_v2.framing"
+      ],
+      "source": "qemutests/test_proto_v2.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_pty_winsize",
       "layer": "host",
@@ -5643,6 +5665,19 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_pvpanic",
+      "layer": "host",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.pvpanic.notify"
+      ],
+      "link": "pvpanic",
+      "source": "hosttests/cases/test_pvpanic.c"
     },
     {
       "id": "test_q8b_fan",
@@ -6296,6 +6331,32 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_test_doctor.py"
+    },
+    {
+      "id": "test_test_proto",
+      "layer": "host",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.proto_v2.framing"
+      ],
+      "link": "test-proto",
+      "source": "hosttests/cases/test_test_proto.c"
+    },
+    {
+      "id": "test_testchan",
+      "layer": "host",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.testchan.replay_and_framing"
+      ],
+      "link": "testchan",
+      "source": "hosttests/cases/test_testchan.c"
     },
     {
       "kind": "host_test",

@@ -366,6 +366,12 @@ $(TEST_BLD)/test_procfs_stat_dynamic.o: $(TEST_CASES)/test_procfs_stat_dynamic.c
 $(TEST_BLD)/test_procfs_stat_dynamic.elf: $(TEST_BLD)/test_procfs_stat_dynamic.o $(LINK_GROUP_procfs-stat-dynamic)
 	$(HOST_CC) $(LINK_LDFLAGS_procfs-stat-dynamic) -o $@ $^
 
+$(TEST_BLD)/test_pvpanic.o: $(TEST_CASES)/test_pvpanic.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pvpanic)),$(LINK_CFLAGS_pvpanic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_pvpanic.elf: $(TEST_BLD)/test_pvpanic.o $(LINK_GROUP_pvpanic)
+	$(HOST_CC) $(LINK_LDFLAGS_pvpanic) -o $@ $^
+
 $(TEST_BLD)/test_q8b_fan.o: $(TEST_CASES)/test_q8b_fan.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-fan)),$(LINK_CFLAGS_q8b-fan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -443,6 +449,18 @@ $(TEST_BLD)/test_tc956x.o: $(TEST_CASES)/test_tc956x.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tc956x)),$(LINK_CFLAGS_tc956x),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_tc956x.elf: $(TEST_BLD)/test_tc956x.o $(LINK_GROUP_tc956x)
 	$(HOST_CC) $(LINK_LDFLAGS_tc956x) -o $@ $^
+
+$(TEST_BLD)/test_test_proto.o: $(TEST_CASES)/test_test_proto.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_test-proto)),$(LINK_CFLAGS_test-proto),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_test_proto.elf: $(TEST_BLD)/test_test_proto.o $(LINK_GROUP_test-proto)
+	$(HOST_CC) $(LINK_LDFLAGS_test-proto) -o $@ $^
+
+$(TEST_BLD)/test_testchan.o: $(TEST_CASES)/test_testchan.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_testchan)),$(LINK_CFLAGS_testchan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_testchan.elf: $(TEST_BLD)/test_testchan.o $(LINK_GROUP_testchan)
+	$(HOST_CC) $(LINK_LDFLAGS_testchan) -o $@ $^
 
 $(TEST_BLD)/test_timekeeping.o: $(TEST_CASES)/test_timekeeping.c
 	@mkdir -p $(TEST_BLD)

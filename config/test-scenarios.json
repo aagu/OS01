@@ -12649,6 +12649,87 @@
         "action": "unique",
         "reason": "Sole host contract test for AArch64 cross-core IPI remote mm/TLB quiesce engine and refcounted PT root registry"
       }
+    },
+    {
+      "id": "test_framework.proto_v2.framing",
+      "owner": "host",
+      "component": "test_framework",
+      "behavior": "proto_v2",
+      "trigger": "host runner invokes test_test_proto.elf and unittest runs qemutests.test_proto_v2",
+      "assertions": [
+        "C and Python OS01EV v2 CRC-16/CCITT-FALSE match standard vector 0x29B1",
+        "frame formatting, JSON escaping, size limits, sequence continuity, and error classification match contract"
+      ],
+      "failure_modes": [
+        "CRC mismatch or framing divergence between shared/include/os01/test_proto.h and qemutests/harness/proto_v2.py"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_test_proto.c",
+        "selector": "test_test_proto",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [
+        {
+          "layer": "harness",
+          "source": "qemutests/test_proto_v2.py",
+          "selector": "test_proto_v2",
+          "evidence": "UNITTEST_OK",
+          "distinct_risk": "Verifies Python incremental parser, CRC-16 parity, seq_gap detection, and file tailing against C wire format"
+        }
+      ],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary contract test for OS01EV v2 wire protocol"
+      }
+    },
+    {
+      "id": "test_framework.testchan.replay_and_framing",
+      "owner": "host",
+      "component": "test_framework",
+      "behavior": "testchan",
+      "trigger": "host runner invokes test_testchan.elf",
+      "assertions": [
+        "Verifies early 16 KiB BSS replay, global seq, validation, and panic emission"
+      ],
+      "failure_modes": [
+        "regression in test_testchan"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_testchan.c",
+        "selector": "test_testchan",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Verifies early 16 KiB BSS replay, global seq, validation, and panic emission"
+      }
+    },
+    {
+      "id": "test_framework.pvpanic.notify",
+      "owner": "host",
+      "component": "test_framework",
+      "behavior": "pvpanic",
+      "trigger": "host runner invokes test_pvpanic.elf",
+      "assertions": [
+        "Verifies pvpanic absent no-op and supported-event bit masking"
+      ],
+      "failure_modes": [
+        "regression in test_pvpanic"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_pvpanic.c",
+        "selector": "test_pvpanic",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Verifies pvpanic absent no-op and supported-event bit masking"
+      }
     }
   ]
 }

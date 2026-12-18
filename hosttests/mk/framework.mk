@@ -7,6 +7,11 @@ LINK_GROUP_standalone :=
 LINK_CFLAGS_boot-ext-tlv := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
 LINK_GROUP_boot-ext-tlv :=
 
+# Standalone OS01EV v2 protocol unit tests (@os01-test link: test-proto)
+LINK_CFLAGS_test-proto := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
+LINK_GROUP_test-proto :=
+
+
 
 
 # Negative-contract binary: framework exit-code integrity
@@ -166,3 +171,11 @@ LINK_CFLAGS_itimer-math = $(KERNEL_INC) $(LIBC_INC) $(FRAMEWORK_INC)
 LINK_GROUP_itimer-math :=
 
 LINK_GROUP_init-backoff :=
+
+# testchan host tests (@os01-test link: testchan)
+LINK_CFLAGS_testchan := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
+LINK_GROUP_testchan := $(TESTS_DIR)/kernel/driver/testchan.c
+
+# pvpanic host tests (@os01-test link: pvpanic)
+LINK_CFLAGS_pvpanic := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
+LINK_GROUP_pvpanic := $(TESTS_DIR)/kernel/driver/pvpanic.c

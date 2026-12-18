@@ -14,6 +14,9 @@
 #include <driver/fb_state.h>
 #endif
 #include <tty/console.h>
+#include <driver/pvpanic.h>
+#include <driver/testchan.h>
+#include <os01/test_proto.h>
 
 char buf[4096] = {'[','k','e','r','n','e','l',' ','p','a','n','i','c',']',' ',0};
 
@@ -37,6 +40,17 @@ void kpanic(const char * msg,...)
     vsprintf(buf+15, msg, args);
     va_end(args);
     serial_printk(buf);
+    {
+        static char pjson[OS01_TEST_MAX_PAYLOAD];
+        struct os01_test_jbuf jb;
+        os01_test_jbuf_init(&jb, pjson, sizeof(pjson));
+        os01_test_jbuf_puts(&jb, "{\"ev\":\"panic\",\"msg\":");
+        os01_test_jbuf_put_json_str(&jb, buf);
+        os01_test_jbuf_putc(&jb, '}');
+        if (!jb.overflow)
+            (void)testchan_emit_panic_json(jb.buf, jb.len);
+    }
+    pvpanic_notify(PVPANIC_PANICKED);
 
     panic_enable_fb_if_possible();
 

@@ -608,6 +608,11 @@ class RunReport:
     outcomes: List[Any]
     stdout_log: str
     stderr_log: str
+    # Optional v2 observability fields
+    testchan_log: Optional[str] = None
+    forensics_json: Optional[str] = None
+    failure_class: Optional[str] = None
+    proto_version: Optional[int] = None
 
 
 # ────────────────────────────────────────────────────────────────────

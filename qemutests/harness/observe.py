@@ -4,7 +4,7 @@ from __future__ import annotations
 
 _PANIC_TOKENS = (
     "kernel panic",
-    "panic:",
+    "(?<!pv)panic:",
     "fatal exception",
 )
 
