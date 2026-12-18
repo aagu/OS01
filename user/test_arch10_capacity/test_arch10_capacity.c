@@ -13,6 +13,18 @@
 
 #define PIPE_COUNT 16
 
+static int g_tc_fd = -1;
+
+static void tc_emit(const char *ev, const char *id)
+{
+    if (g_tc_fd < 0)
+        return;
+    char buf[128];
+    int n = snprintf(buf, sizeof(buf), "{\"ev\":\"%s\",\"id\":\"%s\"}", ev, id);
+    if (n > 0 && (size_t)n < sizeof(buf))
+        (void)write(g_tc_fd, buf, (size_t)n);
+}
+
 static int get_handshake_state(int hfd)
 {
     char buf[16];
@@ -136,6 +148,7 @@ static void test_poll(void)
         }
     }
     printf("[arch10-capacity] poll32 PASS\n");
+    tc_emit("pass", "poll32");
 
     // 2. poll64 (64 entries)
     struct pollfd pfd64[64];
@@ -182,6 +195,7 @@ static void test_poll(void)
         read(pipes[i][0], &dummy, 1);
     }
     printf("[arch10-capacity] poll64 PASS\n");
+    tc_emit("pass", "poll64");
 
     int status = 0;
     waitpid(pid, &status, 0);
@@ -260,6 +274,7 @@ static void test_limits(void)
 
     close(high_fd);
     printf("[arch10-capacity] limit PASS\n");
+    tc_emit("pass", "limit");
 }
 
 static void test_block12(void)
@@ -288,6 +303,7 @@ static void test_block12(void)
         }
     }
     printf("[arch10-capacity] block12 PASS\n");
+    tc_emit("pass", "block12");
 }
 
 static void test_devfs40(void)
@@ -316,10 +332,13 @@ static void test_devfs40(void)
         }
     }
     printf("[arch10-capacity] devfs40 PASS\n");
+    tc_emit("pass", "devfs40");
 }
 
 int main(void)
 {
+    g_tc_fd = open("/dev/testchan", O_WRONLY | O_CLOEXEC);
+    tc_emit("start", "arch10-capacity");
     printf("[arch10-capacity] starting tests...\n");
 
     test_poll();
@@ -328,5 +347,8 @@ int main(void)
     test_devfs40();
 
     printf("[arch10-capacity] PASS\n");
+    tc_emit("end", "arch10-capacity");
+    if (g_tc_fd >= 0)
+        close(g_tc_fd);
     return 0;
 }

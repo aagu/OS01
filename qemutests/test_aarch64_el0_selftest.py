@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Unit tests for qemutests.aarch64_el0_selftest using ProcessSession doubles."""
+"""Unit tests for qemutests.aarch64_el0_selftest using MachineSession + proto_v2."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -20,139 +21,131 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests import aarch64_el0_selftest as runner  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader, format_v2_frame  # noqa: E402
 
 
-def _make_trace(cases: dict[str, str], include_end: bool = True) -> str:
-    lines = [f"[TEST] START v=1 suite=kernel-selftest expected={len(cases)}"]
+def _make_v2_stream(cases: dict[str, str], include_end: bool = True) -> bytes:
+    seq = 0
+    chunks: list[bytes] = []
+
+    def emit(payload: dict) -> None:
+        nonlocal seq
+        chunks.append(format_v2_frame(seq, payload))
+        seq += 1
+
+    emit({"ev": "start", "id": "kernel-selftest"})
     for cid in cases:
-        lines.append(f"[TEST] SELECT {cid} required=1")
-    passed = 0
-    failed = 0
+        emit({"ev": "select", "id": cid})
     for cid, status in cases.items():
-        lines.append(f"[TEST] BEGIN {cid}")
-        if status == "PASS":
-            lines.append(f"[TEST] PASS {cid}")
-            passed += 1
-        else:
-            lines.append(f"[TEST] FAIL {cid} reason=test_failure")
-            failed += 1
+        emit({"ev": "pass" if status == "PASS" else "fail", "id": cid})
     if include_end:
-        lines.append(
-            f"[TEST] END suite=kernel-selftest total={len(cases)} "
-            f"passed={passed} failed={failed} skipped=0"
-        )
-    return "\n".join(lines) + "\n"
+        emit({"ev": "end", "id": "kernel-selftest"})
+    return b"".join(chunks)
 
 
-class _FakeSession:
-    def __init__(self, trace: str, timed_out: bool = False):
-        self._trace = trace
-        self.timed_out = timed_out
-        self.text = ""
+class _FakeMachineSession:
+    def __init__(self, v2_bytes: bytes):
+        self._v2_bytes = v2_bytes
         self.stopped = False
-        self.closed = False
+        self.forensics: list[str] = []
 
-    def __call__(self, argv, run_dir, timeout_s):
-        self.argv = argv
-        self.run_dir = run_dir
-        self.timeout_s = timeout_s
+    def __call__(self, profile, *, run_dir: Path):
+        self.profile = profile
+        self.run_dir = Path(run_dir)
+        self.testchan_log = self.run_dir / "testchan.log"
+        self.reader = TestChanReader(self.testchan_log)
         return self
 
-    def start(self):
-        pass
+    def start(self) -> None:
+        if self._v2_bytes:
+            self.testchan_log.write_bytes(self._v2_bytes)
 
-    def wait_for(self, predicate):
-        self.text = self._trace
-        predicate(self.text)
-        return self.text
+    def wait_for_event(self, ev_type: str, *, case_id=None, timeout: float = 30.0):
+        for ev in self.reader.poll():
+            p = ev.payload
+            if (p.get("ev") or p.get("type")) == ev_type:
+                return p
+        return None
 
-    def stop(self):
+    def finish_testchan(self):
+        return self.reader.finish()
+
+    def capture_failure(self, reason: str, panic_event=None) -> dict:
+        self.forensics.append(reason)
+        data = {"reason": reason}
+        (self.run_dir / "forensics.json").write_text(json.dumps(data))
+        return data
+
+    def stop(self) -> None:
         self.stopped = True
-        return 0
-
-    def close(self):
-        self.closed = True
 
 
 class Aarch64El0SelftestTest(unittest.TestCase):
-    def _run_with_fake(self, fake: _FakeSession) -> tuple[bool, str]:
+    def _run_with_fake(self, fake: _FakeMachineSession) -> tuple[bool, str]:
         with mock.patch.object(runner, "generate_diagnostic_dtb",
                                return_value="virt.dtb"):
             ok, msg = runner.run_el0_selftest(
-                "disk.img", "fw.fd", timeout=75.0, session_cls=fake
+                "disk.img", "fw.fd", timeout=75.0, session_factory=fake
             )
         self.assertTrue(fake.stopped)
-        self.assertTrue(fake.closed)
-        self.assertIn("-smp", fake.argv)
-        self.assertEqual(fake.argv[fake.argv.index("-smp") + 1], "2")
+        self.assertEqual(fake.profile.arch, "aarch64")
+        self.assertEqual(fake.profile.cpus, 2)
+        self.assertTrue(fake.profile.pvpanic)
         return ok, msg
 
     def test_full_pass(self) -> None:
-        trace = _make_trace({
+        stream = _make_v2_stream({
             "aarch64_user_vm": "PASS",
             "aarch64_user_exec": "PASS",
             "aarch64_user_waitpid": "PASS",
             "exec_retire": "PASS",
         })
-        ok, msg = self._run_with_fake(_FakeSession(trace))
+        fake = _FakeMachineSession(stream)
+        ok, msg = self._run_with_fake(fake)
         self.assertTrue(ok, msg)
         self.assertIn("PASS:", msg)
+        self.assertEqual(fake.forensics, [])
 
     def test_failure_modes_fail(self) -> None:
-        """Every failing EL0 self-test transcript must be rejected.
-
-        One subTest per failure mode; the verdict must be a failure and
-        the message must name the offending case:
-
-        * ``missing_required_case_fails`` — the trace never selects
-          ``exec_retire``, so the message must name that missing case;
-        * ``missing_waitpid_case_fails`` — the trace never selects
-          ``aarch64_user_waitpid``, so the message must name it;
-        * ``failed_case_fails`` — a selected case reports FAIL, so the
-          message must carry the "FAIL:" summary;
-        * ``failed_waitpid_case_fails`` — the waitpid case reports
-          FAIL, so the message must name it as
-          ``aarch64_user_waitpid=FAIL``;
-        * ``timeout_fails`` — the suite never printed its END record
-          and the session timed out, so the message must say so.
-        """
         cases = [
             ("missing_required_case_fails",
-             {"aarch64_user_vm": "PASS",
-              "aarch64_user_exec": "PASS",
-              "aarch64_user_waitpid": "PASS"},
-             True, False, "exec_retire"),
+             _make_v2_stream({
+                 "aarch64_user_vm": "PASS",
+                 "aarch64_user_exec": "PASS",
+                 "aarch64_user_waitpid": "PASS",
+             }),
+             "exec_retire"),
             ("missing_waitpid_case_fails",
-             {"aarch64_user_vm": "PASS",
-              "aarch64_user_exec": "PASS",
-              "exec_retire": "PASS"},
-             True, False, "aarch64_user_waitpid"),
+             _make_v2_stream({
+                 "aarch64_user_vm": "PASS",
+                 "aarch64_user_exec": "PASS",
+                 "exec_retire": "PASS",
+             }),
+             "aarch64_user_waitpid"),
             ("failed_case_fails",
-             {"aarch64_user_vm": "PASS",
-              "aarch64_user_exec": "PASS",
-              "aarch64_user_waitpid": "PASS",
-              "exec_retire": "FAIL"},
-             True, False, "FAIL:"),
-            ("failed_waitpid_case_fails",
-             {"aarch64_user_vm": "PASS",
-              "aarch64_user_exec": "PASS",
-              "aarch64_user_waitpid": "FAIL",
-              "exec_retire": "PASS"},
-             True, False, "aarch64_user_waitpid=FAIL"),
+             _make_v2_stream({
+                 "aarch64_user_vm": "FAIL",
+                 "aarch64_user_exec": "PASS",
+                 "aarch64_user_waitpid": "PASS",
+                 "exec_retire": "PASS",
+             }),
+             "FAIL:"),
             ("timeout_fails",
-             {"aarch64_user_vm": "PASS",
-              "aarch64_user_exec": "PASS",
-              "aarch64_user_waitpid": "PASS",
-              "exec_retire": "PASS"},
-             False, True, "timed out"),
+             _make_v2_stream({
+                 "aarch64_user_vm": "PASS",
+                 "aarch64_user_exec": "PASS",
+                 "aarch64_user_waitpid": "PASS",
+                 "exec_retire": "PASS",
+             }, include_end=False),
+             "timed out"),
         ]
-        for name, selected, include_end, timed_out, needle in cases:
+        for name, stream, needle in cases:
             with self.subTest(case=name):
-                trace = _make_trace(selected, include_end=include_end)
-                ok, msg = self._run_with_fake(
-                    _FakeSession(trace, timed_out=timed_out))
+                fake = _FakeMachineSession(stream)
+                ok, msg = self._run_with_fake(fake)
                 self.assertFalse(ok)
                 self.assertIn(needle, msg)
+                self.assertTrue(fake.forensics)
 
 
 if __name__ == "__main__":

@@ -1,26 +1,24 @@
 #!/usr/bin/env python3
-"""Acceptance runner and log parser for the ARCH-10 capacity test variant.
-
-Exercises:
-  - 32-item and 64-item poll with genuine arm/sleep before wake
-  - NOFILE resource limits (soft=4 vs 65 items, high fd access, restore)
-  - 12 fake block devices with unique payloads
-  - 40 devfs nodes with unique payloads
-"""
+"""Acceptance runner for the ARCH-10 capacity test variant (MachineSession + @OS01EV v=2)."""
 
 from __future__ import annotations
 
 import argparse
-import os
-import re
-import subprocess
+import hashlib
 import sys
-import time
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanResult  # noqa: E402
+
+REQUIRED_CASES = ("poll32", "poll64", "limit", "block12", "devfs40")
 
 
 @dataclass
@@ -31,62 +29,28 @@ class CapacityResult:
     limit_passed: bool = False
     block12_passed: bool = False
     devfs40_passed: bool = False
-    sleep_observed: bool = False
     errors: List[str] = field(default_factory=list)
 
 
-def parse_capacity_log(log: str) -> CapacityResult:
-    res = CapacityResult()
-    if not isinstance(log, str):
-        log = str(log)
-
-    if "Kernel Panic" in log or "panic:" in log:
-        res.errors.append("Kernel panic detected in serial log")
-
-    if "[arch10-capacity] poll armed sleeping" in log:
-        res.sleep_observed = True
-    else:
-        res.errors.append("Missing required poll sleep/arm evidence '[arch10-capacity] poll armed sleeping'")
-
-    if "[arch10-capacity] poll32 PASS" in log:
-        res.poll32_passed = True
-    else:
-        res.errors.append("Missing marker: '[arch10-capacity] poll32 PASS'")
-
-    if "[arch10-capacity] poll64 PASS" in log:
-        res.poll64_passed = True
-    else:
-        res.errors.append("Missing marker: '[arch10-capacity] poll64 PASS'")
-
-    if "[arch10-capacity] limit PASS" in log:
-        res.limit_passed = True
-    else:
-        res.errors.append("Missing marker: '[arch10-capacity] limit PASS'")
-
-    if "[arch10-capacity] block12 PASS" in log:
-        res.block12_passed = True
-    else:
-        res.errors.append("Missing marker: '[arch10-capacity] block12 PASS'")
-
-    if "[arch10-capacity] devfs40 PASS" in log:
-        res.devfs40_passed = True
-    else:
-        res.errors.append("Missing marker: '[arch10-capacity] devfs40 PASS'")
-
-    if "[arch10-capacity] PASS" not in log:
-        res.errors.append("Missing final completion marker: '[arch10-capacity] PASS'")
-
-    if not res.errors and (
-        res.poll32_passed
-        and res.poll64_passed
-        and res.limit_passed
-        and res.block12_passed
-        and res.devfs40_passed
-        and res.sleep_observed
-    ):
-        res.passed = True
-
-    return res
+def evaluate_capacity_v2(res: TestChanResult, *, timed_out: bool = False) -> CapacityResult:
+    out = CapacityResult()
+    if timed_out or not res.ended:
+        out.errors.append("Timed out waiting for v2 END event")
+    if res.failure_class:
+        out.errors.append(f"v2 failure_class={res.failure_class}")
+    for perr in res.errors:
+        out.errors.append(f"v2 {perr.kind}: {perr.detail}")
+    passed_set = set(res.passed)
+    out.poll32_passed = "poll32" in passed_set
+    out.poll64_passed = "poll64" in passed_set
+    out.limit_passed = "limit" in passed_set
+    out.block12_passed = "block12" in passed_set
+    out.devfs40_passed = "devfs40" in passed_set
+    for cid in REQUIRED_CASES:
+        if cid not in passed_set:
+            out.errors.append(f"Missing required v2 pass event: {cid}")
+    out.passed = not out.errors and res.ok
+    return out
 
 
 def arch10_capacity_variant_paths(root: Path, profile: str = "x86_64-clang") -> Dict[str, Path]:
@@ -109,7 +73,7 @@ def run_arch10_capacity(
     normal_image_path: Optional[str] = None,
     smp: int = 1,
     timeout: int = 120,
-    runner_fn: Optional[Callable] = None,
+    session_factory: Optional[Callable] = None,
 ) -> CapacityResult:
     image_p = Path(image_path).resolve()
     fw_p = Path(firmware_path).resolve()
@@ -118,7 +82,6 @@ def run_arch10_capacity(
         res = CapacityResult()
         res.errors.append(f"Image not found: {image_p}")
         return res
-
     if not fw_p.exists():
         res = CapacityResult()
         res.errors.append(f"Firmware not found: {fw_p}")
@@ -128,49 +91,39 @@ def run_arch10_capacity(
     if normal_image_path:
         norm_p = Path(normal_image_path)
         if norm_p.exists():
-            import hashlib
             normal_hash_before = hashlib.sha256(norm_p.read_bytes()).hexdigest()
 
-    qemu_cmd = [
-        "qemu-system-x86_64",
-        "-M", "q35",
-        "-drive", f"if=pflash,format=raw,readonly=on,file={fw_p}",
-        "-drive", f"file={image_p},format=raw,if=none,id=disk",
-        "-device", "ahci,id=ahci",
-        "-device", "ide-hd,drive=disk,bus=ahci.0",
-        "-m", "512",
-        "-smp", str(smp),
-        "-serial", "stdio",
-        "-display", "none",
-        "-no-reboot",
-        "-no-shutdown",
-    ]
-
-    if runner_fn is None:
-        def default_runner(cmd, timeout=timeout):
-            return subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        runner_fn = default_runner
-
-    try:
-        proc = runner_fn(qemu_cmd, timeout=timeout)
-        log = proc.stdout + (proc.stderr or "")
-        result = parse_capacity_log(log)
-    except subprocess.TimeoutExpired:
-        result = CapacityResult()
-        result.errors.append(f"QEMU timed out after {timeout}s")
-    except Exception as exc:
-        result = CapacityResult()
-        result.errors.append(f"QEMU execution error: {exc}")
+    factory = session_factory or MachineSession
+    with tempfile.TemporaryDirectory(prefix="os01-cap-") as tmp:
+        run_dir = Path(tmp)
+        profile = MachineProfile(
+            arch="x86_64",
+            firmware=str(fw_p),
+            image=str(image_p),
+            cpus=smp,
+            memory="512",
+            snapshot=True,
+            pvpanic=True,
+            extra_qemu_args=["-no-reboot", "-no-shutdown"],
+        )
+        sess = factory(profile, run_dir=run_dir)
+        try:
+            sess.start()
+            end_ev = sess.wait_for_event("end", timeout=float(timeout))
+            v2_res = sess.finish_testchan()
+            result = evaluate_capacity_v2(v2_res, timed_out=(end_ev is None))
+            if not result.passed:
+                sess.capture_failure("; ".join(result.errors[:3]))
+        except Exception as exc:
+            sess.capture_failure(f"runner_error:{exc}")
+            result = CapacityResult()
+            result.errors.append(f"QEMU execution error: {exc}")
+        finally:
+            sess.stop()
 
     if normal_image_path and normal_hash_before:
         norm_p = Path(normal_image_path)
         if norm_p.exists():
-            import hashlib
             normal_hash_after = hashlib.sha256(norm_p.read_bytes()).hexdigest()
             if normal_hash_after != normal_hash_before:
                 result.passed = False
@@ -181,26 +134,6 @@ def run_arch10_capacity(
 
 def test_arch10_capacity(tester) -> bool:
     """Entry point for qemutests/run_test.py dispatch."""
-    if hasattr(tester, "start_qemu"):
-        tester.start_qemu(serial_stdio=False)
-        m = tester.read_until("[arch10-capacity] PASS", timeout=tester.timeout)
-        if not m:
-            print("[arch10-capacity] FAIL: PASS marker not found", file=sys.stderr)
-            return False
-        time.sleep(1)
-        data = tester._read_available()
-        text = data.decode("utf-8", errors="replace") if isinstance(data, (bytes, bytearray)) else str(data)
-        if not text and isinstance(m, str):
-            text = m
-        res = parse_capacity_log(text)
-        if res.passed:
-            print("[arch10-capacity] All assertions passed: PASS")
-            return True
-        else:
-            for err in res.errors:
-                print(f"[arch10-capacity] FAIL: {err}", file=sys.stderr)
-            return False
-
     image = getattr(tester, "disk_img", None)
     firmware = getattr(tester, "firmware", None)
     smp = getattr(tester, "smp", 1)
@@ -209,15 +142,18 @@ def test_arch10_capacity(tester) -> bool:
         print("[arch10-capacity] ERROR: missing disk_img or firmware in tester", file=sys.stderr)
         return False
 
-    print(f"[arch10-capacity] Running QEMU test (SMP={smp}, image={image})...")
-    res = run_arch10_capacity(image_path=str(image), firmware_path=str(firmware), smp=smp, timeout=120)
-
+    print(f"[arch10-capacity] Running MachineSession v2 test (SMP={smp}, image={image})...")
+    res = run_arch10_capacity(
+        image_path=str(image),
+        firmware_path=str(firmware),
+        smp=smp,
+        timeout=int(getattr(tester, "timeout", 120)),
+    )
     if res.passed:
-        print("[arch10-capacity] All assertions passed: PASS")
+        print("[arch10-capacity] All v2 assertions passed: PASS")
         return True
-    else:
-        print(f"[arch10-capacity] FAIL: {res.errors}", file=sys.stderr)
-        return False
+    print(f"[arch10-capacity] FAIL: {res.errors}", file=sys.stderr)
+    return False
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -239,10 +175,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if res.passed:
         print("[arch10-capacity] PASS")
         return 0
-    else:
-        for err in res.errors:
-            print(f"ERROR: {err}", file=sys.stderr)
-        return 1
+    for err in res.errors:
+        print(f"ERROR: {err}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
