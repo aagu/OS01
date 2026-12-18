@@ -45,23 +45,10 @@ static void kasan_image_bounds(uintptr_t *lo, uintptr_t *hi)
     *lo = g_test_image_lo;
     *hi = g_test_image_hi;
 }
-#elif defined(__aarch64__)
-extern char _text_start[];
-extern char _kernel_end[];
-
-static void kasan_image_bounds(uintptr_t *lo, uintptr_t *hi)
-{
-    *lo = (uintptr_t)_text_start;
-    *hi = (uintptr_t)_kernel_end;
-}
 #else
-extern char _text[];
-extern char _end[];
-
 static void kasan_image_bounds(uintptr_t *lo, uintptr_t *hi)
 {
-    *lo = (uintptr_t)_text;
-    *hi = (uintptr_t)_end;
+    arch_kasan_image_bounds(lo, hi);
 }
 #endif
 

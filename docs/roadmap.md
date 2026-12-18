@@ -11,7 +11,7 @@
 | 优先级 | 主题 | 未完成项 | 备注 |
 |-------|------|---------|------|
 | **P0** | 工程与测试基础设施 | 0 | — |
-| **P1** | 安全加固 | 1 | UBSan/KASan 后续 3 项（栈插桩 / 全局插桩 / aarch64 接入） |
+| **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
@@ -56,12 +56,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
 ---
-
-## P1 安全加固
-
-| 项 | 剩余范围 | 底账 |
-|----|----------|------|
-| UBSan + KASan 后续项 | ① 栈插桩（需 Linux 式早期文件排除清单——当前去插桩 TU 是 `kernel/Makefile` 里逐文件硬编码规则：运行时 4 条 + `KERNEL_KASAN=1` 下 `uaccess.c` / `pmm_arch.c` 2 条，尚非可维护的排除清单机制）② 全局插桩 / 全局红 zone（需 `.init_array.1` 扫描；当前 `-mllvm -asan-globals=0` 直接关闭）③ aarch64 接入（UBSan 运行时架构中立，但两个 knob 门禁在 x86_64 profile） | [`build/build.md`](build/build.md#插桩剩余项roadmap-p1-待办) |
 
 ## P2 aarch64 适配
 

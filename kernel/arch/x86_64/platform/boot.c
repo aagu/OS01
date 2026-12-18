@@ -63,6 +63,11 @@
 #include <arch/x86_64/platform/boot_irq.h>  /* BOOT-2 context/runtime  */
 #include <arch/x86_64/apic.h>
 #include <arch/x86_64/pat.h>
+
+const struct boot_context *arch_boot_context_virt(const struct boot_context *bootctx)
+{
+    return bootctx;
+}
 #include <driver/fb_cache.h>             /* lapic_timer_calibrate (BOOT-2)     */
 #include <arch/x86_64/smp_boot.h> /* x86_64_boot_percpu (BOOT-2 early)  */
 #include <percpu/percpu.h>

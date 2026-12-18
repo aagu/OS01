@@ -324,4 +324,12 @@ void arch_kasan_dump_shadow(uintptr_t va)
             (unsigned)l2_idx, (unsigned long)l2_e);
 }
 
+void arch_kasan_image_bounds(uintptr_t *lo, uintptr_t *hi)
+{
+    extern char _text_start[];
+    extern char _kernel_end[];
+    *lo = (uintptr_t)_text_start;
+    *hi = (uintptr_t)_kernel_end;
+}
+
 #endif /* OS01_KASAN */

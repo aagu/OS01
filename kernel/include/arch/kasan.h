@@ -102,6 +102,7 @@ extern "C" {
 struct boot_context;
 void arch_kasan_dump_shadow(uintptr_t va);
 int arch_kasan_shadow_mapped(uintptr_t va, unsigned long size);
+void arch_kasan_image_bounds(uintptr_t *lo, uintptr_t *hi);
 
 #ifdef __cplusplus
 }

@@ -118,10 +118,6 @@ void pmm_init(const struct boot_context *ctx)
         log_err("[smp] FATAL: pmm_init null ctx\n");
         arch_cpu_halt();
     }
-#ifdef __aarch64__
-    if ((uint64_t)(uintptr_t)ctx < ARCH_PAGE_OFFSET)
-        ctx = (const struct boot_context *)Phy_To_Virt((uint64_t)(uintptr_t)ctx);
-#endif
     if (!boot_context_valid(ctx)) {
         log_err("[smp] FATAL: pmm_init invalid handoff\n");
         arch_cpu_halt();

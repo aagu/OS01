@@ -105,6 +105,11 @@ void arch_early_panic(const char *msg)
 
 static int fail_boot_ext_required = 0;
 
+const struct boot_context *arch_boot_context_virt(const struct boot_context *bootctx)
+{
+    return bootctx;
+}
+
 void arch_early_init(const struct boot_context *bootctx)
 {
     (void)bootctx;

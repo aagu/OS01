@@ -546,68 +546,86 @@ class SanitizerLiveProbe(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("OS01_SANITIZER_LIVE") == "1",
                          "set OS01_SANITIZER_LIVE=1 (or make "
                          "test-kernel-sanitizers) to build + boot")
-    def test_probe_reports_and_panics(self):
-        cases = (
-            ("x86_64-clang", "ubsan", "ubsan", "KERNEL_UBSAN=1",
-             ["[san-probe] armed:ubsan",
-              "ubsan: signed integer add overflow at "
-              "selftest/test_kernel_sanitizers.c",
-              "[kernel panic] ubsan: undefined behavior detected"]),
-            ("x86_64-clang", "kasan", "kasan", "KERNEL_KASAN=1",
-             ["[san-probe] armed:kasan",
-              "WRITE of 1 byte(s) at ",
-              "heap redzone (past requested size)",
-              "[kernel panic] kasan: invalid memory access detected"]),
-            ("x86_64-clang", "kasan-stack", "kasan", "KERNEL_KASAN=1",
-             ["alloca-ok",
-              "[san-probe] armed:kasan-stack",
-              "WRITE of 1 byte(s) at ",
-              "stack/alloca redzone",
-              "[kernel panic] kasan: invalid memory access detected"]),
-            ("x86_64-clang", "kasan-global", "kasan", "KERNEL_KASAN=1",
-             ["[san-probe] armed:kasan-global",
-              "WRITE of 1 byte(s) at ",
-              "global redzone (past object end)",
-              "[kernel panic] kasan: invalid memory access detected"]),
-            ("aarch64-clang", "ubsan", "ubsan", "KERNEL_UBSAN=1",
-             ["[san-probe] armed:ubsan",
-              "ubsan: signed integer add overflow at "
-              "selftest/test_kernel_sanitizers.c",
-              "[kernel panic] ubsan: undefined behavior detected"]),
-            ("aarch64-clang", "kasan", "kasan", "KERNEL_KASAN=1",
-             ["[san-probe] armed:kasan",
-              "WRITE of 1 byte(s) at ",
-              "heap redzone (past requested size)",
-              "[kernel panic] kasan: invalid memory access detected"]),
-            ("aarch64-clang", "kasan-stack", "kasan", "KERNEL_KASAN=1",
-             ["alloca-ok",
-              "[san-probe] armed:kasan-stack",
-              "WRITE of 1 byte(s) at ",
-              "stack/alloca redzone",
-              "[kernel panic] kasan: invalid memory access detected"]),
-            ("aarch64-clang", "kasan-global", "kasan", "KERNEL_KASAN=1",
-             ["[san-probe] armed:kasan-global",
-              "WRITE of 1 byte(s) at ",
-              "global redzone (past object end)",
-              "[kernel panic] kasan: invalid memory access detected"]),
+    def test_complete_boot_matrix(self):
+        injections = (
+            ("x86_64-clang", "KERNEL_UBSAN=1", "ubsan",
+             "[san-probe] armed:ubsan",
+             "ubsan: signed integer add overflow at "
+             "selftest/test_kernel_sanitizers.c",
+             "[kernel panic] ubsan: undefined behavior detected"),
+            ("x86_64-clang", "KERNEL_KASAN=1", "kasan",
+             "[san-probe] armed:kasan",
+             "heap redzone (past requested size)",
+             "[kernel panic] kasan: invalid memory access detected"),
+            ("x86_64-clang", "KERNEL_KASAN=1", "kasan-stack",
+             "[san-probe] armed:kasan-stack",
+             "stack/alloca redzone",
+             "[kernel panic] kasan: invalid memory access detected"),
+            ("x86_64-clang", "KERNEL_KASAN=1", "kasan-global",
+             "[san-probe] armed:kasan-global",
+             "global redzone (past object end)",
+             "[kernel panic] kasan: invalid memory access detected"),
+            ("aarch64-clang", "KERNEL_UBSAN=1", "ubsan",
+             "[san-probe] armed:ubsan",
+             "ubsan: signed integer add overflow at "
+             "selftest/test_kernel_sanitizers.c",
+             "[kernel panic] ubsan: undefined behavior detected"),
+            ("aarch64-clang", "KERNEL_KASAN=1", "kasan",
+             "[san-probe] armed:kasan",
+             "heap redzone (past requested size)",
+             "[kernel panic] kasan: invalid memory access detected"),
+            ("aarch64-clang", "KERNEL_KASAN=1", "kasan-stack",
+             "[san-probe] armed:kasan-stack",
+             "stack/alloca redzone",
+             "[kernel panic] kasan: invalid memory access detected"),
+            ("aarch64-clang", "KERNEL_KASAN=1", "kasan-global",
+             "[san-probe] armed:kasan-global",
+             "global redzone (past object end)",
+             "[kernel panic] kasan: invalid memory access detected"),
         )
-        for profile, test_name, variant, knob, needles in cases:
-            with self.subTest(profile=profile, probe=test_name):
-                # Always (re)build the probe image: the image directory is
-                # shared with the no-probe variant, so an already existing
-                # disk.img may carry the plain (probe-free) kernel and the
-                # armed marker would never appear.  KERNEL_SANITIZER_TEST
-                # folds into ALL_CFLAGS, so the flags stamp invalidates and
-                # the fixture is rebuilt.
-                self._build_probe(profile, test_name, variant, knob)
-                log = self._run_probe(profile, test_name, variant, knob)
-                for needle in needles:
-                    self.assertIn(needle, log, needle)
-                if test_name == "kasan-stack":
-                    self.assertLess(log.index("alloca-ok"),
-                                    log.index("[san-probe] armed:kasan-stack"))
-                    self.assertLess(log.index("[san-probe] armed:kasan-stack"),
-                                    log.index("stack/alloca redzone"))
+        clean_cases = (
+            ("x86_64-clang", "KERNEL_UBSAN=1", "none"),
+            ("x86_64-clang", "KERNEL_KASAN=1", "none"),
+            ("aarch64-clang", "KERNEL_UBSAN=1", "none"),
+            ("aarch64-clang", "KERNEL_KASAN=1", "none"),
+        )
+
+        logs = {}
+        for profile, knob, probe, armed, report, panic_line in injections:
+            with self.subTest(profile=profile, knob=knob, probe=probe):
+                log = self._run_case(profile, knob, probe)
+                logs[(profile, knob, probe)] = log
+                self.assertIn(armed, log, armed)
+                self.assertIn(report, log, report)
+                self.assertIn(panic_line, log, panic_line)
+                self.assertLess(log.index(armed), log.index(report))
+                self.assertLess(log.index(report), log.index("[kernel panic]"))
+                if probe == "kasan-stack":
+                    self.assertIn("alloca-ok", log)
+                    self.assertLess(log.index("alloca-ok"), log.index(armed))
+                if knob == "KERNEL_KASAN=1":
+                    self.assertIn("WRITE of 1 byte(s) at ", log)
+
+        for profile, knob, probe in clean_cases:
+            with self.subTest(profile=profile, knob=knob, probe=probe):
+                log = self._run_case(profile, knob, probe)
+                logs[(profile, knob, probe)] = log
+                self.assertIn("SAN_USER_OK", log)
+                self.assertNotIn("[kernel panic]", log)
+                self.assertNotIn("UBSAN:", log)
+                self.assertNotIn("kasan: invalid memory access", log)
+                self.assertNotIn("[aarch64-sync] FATAL", log)
+
+        self.assertEqual(len(logs), 12)
+
+    def _run_case(self, profile: str, knob: str, probe: str) -> str:
+        variant = "ubsan" if knob == "KERNEL_UBSAN=1" else "kasan"
+        self._build_probe(profile, probe, variant, knob)
+        log = self._run_probe(profile, probe, variant, knob)
+        archive_dir = ROOT / "build" / "sanitizer-matrix"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        (archive_dir / f"{profile}-san-{variant}-{probe}.log").write_text(log)
+        return log
 
     def _build_probe(self, profile: str, test_name: str, variant: str, knob: str) -> None:
         subprocess.run(
@@ -618,25 +636,63 @@ class SanitizerLiveProbe(unittest.TestCase):
             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
     def _run_probe(self, profile: str, test_name: str, variant: str, knob: str) -> str:
+        import time
         image = ROOT / "build" / profile / "image" / f"san-{variant}" / "disk.img"
         run_target = "run-aarch64-uefi" if profile == "aarch64-clang" else "run"
-        sleep_s = 120 if profile == "aarch64-clang" else 55
-        timeout_s = 220 if profile == "aarch64-clang" else 150
+        timeout_s = 240 if profile == "aarch64-clang" else 120
+        cmd = (
+            f"make PROFILE={profile} {run_target} {knob} "
+            f"KERNEL_SANITIZER_TEST={test_name} QEMU_IMAGE={image} DISPLAY=none"
+        )
         proc = subprocess.Popen(
-            ["sh", "-c",
-             f"(sleep {sleep_s}) | make PROFILE={profile} {run_target} " + knob + " "
-             f"KERNEL_SANITIZER_TEST={test_name} QEMU_IMAGE={image} DISPLAY=none"],
-            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, start_new_session=True)
+            ["sh", "-c", cmd],
+            cwd=ROOT, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            start_new_session=True)
+        os.set_blocking(proc.stdout.fileno(), False)
+        chunks = []
+        deadline = time.monotonic() + timeout_s
+        last_send = 0.0
         try:
-            out, _ = proc.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, 15)
+            while time.monotonic() < deadline:
+                try:
+                    data = proc.stdout.read(4096)
+                except BlockingIOError:
+                    data = None
+                if data:
+                    chunks.append(data.decode("utf-8", errors="replace"))
+                    joined = "".join(chunks)
+                    if test_name == "none" and "\nSAN_USER_OK" in joined:
+                        break
+                    if test_name != "none" and "[kernel panic]" in joined:
+                        time.sleep(0.5)
+                        break
+                elif proc.poll() is not None:
+                    break
+                if test_name == "none" and time.monotonic() - last_send >= 2.0:
+                    try:
+                        proc.stdin.write(b'\necho SAN_USER_"OK"\n')
+                        proc.stdin.flush()
+                    except OSError:
+                        pass
+                    last_send = time.monotonic()
+                time.sleep(0.2)
+        finally:
             try:
-                out, _ = proc.communicate(timeout=20)
+                os.killpg(proc.pid, 15)
+            except ProcessLookupError:
+                pass
+            try:
+                rest, _ = proc.communicate(timeout=5)
+                if rest:
+                    chunks.append(rest.decode("utf-8", errors="replace"))
             except subprocess.TimeoutExpired:
-                out = ""
-        return out
+                try:
+                    os.killpg(proc.pid, 9)
+                except ProcessLookupError:
+                    pass
+                proc.wait(timeout=5)
+        return "".join(chunks)
 
 
 if __name__ == "__main__":

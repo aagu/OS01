@@ -571,7 +571,7 @@ void arch_boot_memory(const struct boot_context *bootctx)
 
     aarch64_early_arena_preflight(bootctx);
 
-    pmm_init(bootctx);
+    pmm_init(arch_boot_context_virt(bootctx));
 
 #if OS01_SELFTEST
     {
@@ -705,6 +705,11 @@ const struct boot_context *aarch64_hi_bootctx(const struct boot_context *ctx)
         s_hi_bootctx.ext.phys = (uint64_t)(uintptr_t)s_hi_boot_ext;
     }
     return &s_hi_bootctx;
+}
+
+const struct boot_context *arch_boot_context_virt(const struct boot_context *bootctx)
+{
+    return aarch64_hi_bootctx(bootctx);
 }
 
 void arch_boot_controllers(const struct boot_context *bootctx)

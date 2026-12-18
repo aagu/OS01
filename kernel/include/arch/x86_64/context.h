@@ -115,8 +115,12 @@ static inline task_t *arch_current_task(void)
  * prev->rsp/rip, load next->rsp, push next->rip, jmp __switch_to. */
 #define arch_task_switch(prev, next) \
     do { \
-        task_t *__switch_prev = (prev); \
-        task_t *__switch_next = (next); \
+        thread_t *__switch_prev_thd = (prev)->thread; \
+        thread_t *__switch_next_thd = (next)->thread; \
+        uint64_t __switch_next_rsp = __switch_next_thd->rsp; \
+        uint64_t __switch_next_rip = __switch_next_thd->rip; \
+        char __switch_canary_pad[8]; \
+        __asm__ __volatile__("" : "=m"(__switch_canary_pad) : : "memory"); \
         __asm__ __volatile__(                \
             "pushq %%rbp \n\t"       \
             "pushq %%rbx \n\t"       \
@@ -125,13 +129,11 @@ static inline task_t *arch_current_task(void)
             "pushq %%r14 \n\t"       \
             "pushq %%r15 \n\t"       \
             "cli \n\t"               /* disable IRQs during stack switch */ \
-            "movq %%rsp, %0 \n\t"    /* save prev->rsp */ \
+            "movq %%rsp, (%[prev_rsp]) \n\t"    /* save prev->rsp */ \
             "leaq 1f(%%rip), %%rax \n\t" \
-            "movq %%rax, %1 \n\t"    /* save prev->rip = resume label */ \
-            "movq %4, %%rdi \n\t"    /* 1st arg: prev (SysV) */ \
-            "movq %5, %%rsi \n\t"    /* 2nd arg: next (SysV) */ \
-            "movq %2, %%rsp \n\t"    /* load next->rsp */ \
-            "pushq %3 \n\t"          /* push next->rip */ \
+            "movq %%rax, (%[prev_rip]) \n\t"    /* save prev->rip = resume label */ \
+            "movq %[next_rsp], %%rsp \n\t"    /* load next->rsp */ \
+            "pushq %[next_rip] \n\t"          /* push next->rip */ \
             "jmp __switch_to \n\t"   \
             "1: \n\t"                \
             /* IRQ state restored by schedule() after switch */ \
@@ -141,10 +143,13 @@ static inline task_t *arch_current_task(void)
             "popq %%r12 \n\t"        \
             "popq %%rbx \n\t"        \
             "popq %%rbp \n\t"        \
-            : "=m"(__switch_prev->thread->rsp), "=m"(__switch_prev->thread->rip) \
-            : "m"(__switch_next->thread->rsp), "m"(__switch_next->thread->rip), \
-              "m"(__switch_prev), "m"(__switch_next) \
-            : "memory", "rax", "rcx", "rdx", "rdi", "rsi", \
+            : \
+            : [prev_rsp] "r"(&__switch_prev_thd->rsp), \
+              [prev_rip] "r"(&__switch_prev_thd->rip), \
+              [next_rsp] "r"(__switch_next_rsp), \
+              [next_rip] "r"(__switch_next_rip), \
+              "D"((prev)), "S"((next)) \
+            : "memory", "rax", "rcx", "rdx", \
               "r8", "r9", "r10", "r11", "cc" \
         ); \
     } while (0)
