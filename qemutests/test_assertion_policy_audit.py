@@ -255,5 +255,14 @@ class AssertionPolicyAuditTests(unittest.TestCase):
                     combined = proc.stdout + proc.stderr
                     self.assertIn(expected_substring, combined)
 
+
+    def test_no_freeform_console_scrape_rule(self) -> None:
+        from qemutests.assertion_policy_audit import find_console_scrape_hits
+        bad = 'assert "boot ok" in serial_out\n'
+        good = 'assert "@OS01EV" in serial_out\n'
+        self.assertEqual(len(find_console_scrape_hits(bad)), 1)
+        self.assertEqual(len(find_console_scrape_hits(good)), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

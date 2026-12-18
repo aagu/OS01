@@ -108,12 +108,10 @@ void virtio_console_init(void)
 
     /* Probe via virtio_mmio_scan if available on this arch */
     int found = 0;
-#ifdef __aarch64__
-    extern int aarch64_virtio_console_probe(struct virtio_mmio_dev *out_dev) __attribute__((weak));
-    if (aarch64_virtio_console_probe && aarch64_virtio_console_probe(&g_vcon_dev) == 0) {
+    extern int arch_virtio_console_probe(struct virtio_mmio_dev *out_dev) __attribute__((weak));
+    if (arch_virtio_console_probe && arch_virtio_console_probe(&g_vcon_dev) == 0) {
         found = 1;
     }
-#endif
     if (!found)
         return;
 
