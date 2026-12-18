@@ -41,7 +41,7 @@ if str(_ROOT) not in sys.path:
 
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.aarch64_user_runtime import parse_product_boot_evidence, qemu_command  # noqa: E402
-from qemutests.harness.disk_inspect import run_e2fsck  # noqa: E402
+from qemutests.harness.disk_inspect import check_ext2_fsck  # noqa: E402
 from qemutests.harness.process import ProcessSession  # noqa: E402
 from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
@@ -71,6 +71,7 @@ BUSYBOX_APPLETS = (
     "ln",
     "test",
     "[",
+    "sleep",
 )
 
 ARCH_CONFIG = {
@@ -205,7 +206,8 @@ class RepoServer:
         self.thread.start()
 
     def stop(self) -> None:
-        self.httpd.shutdown()
+        if self.thread.is_alive():
+            self.httpd.shutdown()
         self.httpd.server_close()
 
     def publish(self, packages: list[dict]) -> None:
@@ -491,6 +493,15 @@ def run_e2e(args) -> int:
             print(f"[ospkg-e2e] PASS: /proc/boot_id (boot 1) = {boot_id_1}")
 
             # 1. ospkg update + list + install v1
+            # lwIP DHCP completes asynchronously after the shell prompt; wait
+            # until the HTTP repo is reachable before invoking ospkg.
+            _run_cmd(
+                s1,
+                "i=0; while ! wget -q -O /dev/null "
+                f"http://10.0.2.2:{server.port}/pkg-repo/{arch}/INDEX.txt; do "
+                "i=$((i+1)); [ $i -ge 20 ] && break; sleep 1; done",
+                "M_NET",
+            )
             out = _run_cmd(s1, "ospkg update", "M_UPD1")
             assert _extract_rc(out, "M_UPD1") == 0, f"ospkg update failed:\n{out}"
             out = _run_cmd(s1, "ospkg list", "M_LIST1")
@@ -599,8 +610,8 @@ def run_e2e(args) -> int:
         if tc1.exists():
             v2_1 = TestChanReader(tc1).finish()
             assert not v2_1.errors and v2_1.failure_class is None, f"Boot 1 testchan v2 failure: {v2_1.errors} {v2_1.failure_class}"
-        fsck_res = run_e2fsck(disk)
-        assert fsck_res.ok, f"Boot 1 persistent ext2 fsck failed (rc={fsck_res.returncode}):\n{fsck_res.output}"
+        fsck_ok, fsck_out = check_ext2_fsck(disk)
+        assert fsck_ok, f"Boot 1 persistent ext2 fsck failed:\n{fsck_out}"
         print("[ospkg-e2e] PASS: Boot 1 offline e2fsck -fn clean")
 
         # ── Boot 2 (cold reboot on same writable disk image) ──────────────
