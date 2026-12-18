@@ -124,7 +124,11 @@ static void test_mutex_interruptible_signal(void)
     mutex_eintr_ctx_t ctx;
     det_script_rule_t rules[] = {
         { .from_fiber = 0, .tag = "eintr_holder_locked", .hit_count = 1, .to_fiber = 1 },
-        { .from_fiber = 1, .tag = "mutex_post_unlock_pre_sched", .hit_count = 1, .to_fiber = 0 },
+        /* Production unlock runs on the holder (fiber 0); the
+         * "mutex_pre_wake" point sits after owner=0 but before
+         * wait_queue_wake_one, so switching to the waiter here makes it
+         * observe the signal before the unlock's wake_one arrives. */
+        { .from_fiber = 0, .tag = "mutex_pre_wake", .hit_count = 1, .to_fiber = 1 },
     };
     det_err_t err = det_sched_run_script(mutex_eintr_setup, &ctx,
                                          rules, sizeof(rules) / sizeof(rules[0]),
