@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover
     RunArchive = None  # type: ignore[assignment]
 
 from qemutests.boot_suite import write_suite_report as _shared_write_suite_report  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86  # noqa: E402
 
 SUITE = "exception-trace"
@@ -227,7 +228,8 @@ def _build_diagnostic_dtb(qemu: str, out_dtb: Path) -> None:
     sparse.unlink(missing_ok=True)
 
 
-def qemu_command(args, *, dtb_path: str | None = None) -> list[str]:
+def qemu_command(args, *, dtb_path: str | None = None,
+                 testchan_log: str | None = None, pvpanic: bool = False) -> list[str]:
     if args.profile.startswith("x86_64"):
         return build_qemu_x86(
             qemu=str(args.qemu),
@@ -236,6 +238,8 @@ def qemu_command(args, *, dtb_path: str | None = None) -> list[str]:
             smp=1,
             serial="stdio",
             snapshot=True,
+            testchan_log=testchan_log,
+            pvpanic=pvpanic,
             extra=["-no-reboot"],
         )
     cpus = 2 if dtb_path else 1
@@ -247,6 +251,8 @@ def qemu_command(args, *, dtb_path: str | None = None) -> list[str]:
         snapshot=True,
         memory="512",
         qemu=str(args.qemu),
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
         extra=["-no-reboot"],
     )
 
@@ -258,6 +264,7 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         print(f"[{SUITE}] ERROR: unknown case {case!r}")
         return 2
 
+    is_real_session = (session_factory is None)
     if session_factory is None:
         session_factory = ProcessSession
     if session_factory is None:
@@ -291,7 +298,12 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         _build_diagnostic_dtb(str(args.qemu), dtb_file)
         dtb_path = str(dtb_file)
 
-    command = qemu_command(args, dtb_path=dtb_path)
+    testchan_log = run_dir / "testchan.log"
+    command = qemu_command(
+        args, dtb_path=dtb_path,
+        testchan_log=(str(testchan_log) if is_real_session else None),
+        pvpanic=is_real_session,
+    )
 
     session = None
     errors: list[str] = []
@@ -368,6 +380,11 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         errors.append("QEMU exited on its own before runner stop")
 
     passed = ev_ok and not errors and not timed_out and stopped_by_runner
+    if is_real_session and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+            passed = False
     status = "PASS" if passed else "FAIL"
     exit_code = 0 if passed else 1
 

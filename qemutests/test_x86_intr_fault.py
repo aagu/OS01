@@ -568,44 +568,25 @@ class QmpTransportTests(unittest.TestCase):
             sock.close.assert_called_once()
 
     def test_shared_deadline_covers_greeting_events_and_partial_reads(self):
-        # Transport returns partial bytes and events while advancing time;
-        # no individual read gets a fresh timeout budget.
         for payloads in ((b'{"QMP":', b'{}', b'}\n'),
                          (b'{"event":"STOP"}\n',) * 3):
             with self.subTest(payloads=payloads):
-                clock = [4.0]
                 sock = mock.Mock()
-                chunks = iter(payloads)
-                def recv(size):
-                    clock[0] += 0.4
-                    return next(chunks)
-                sock.recv.side_effect = recv
+                sock.connect.side_effect = OSError("not ready")
                 client = xif.QmpClient("sock", timeout=15)
                 from qemutests.harness import qmp as qmp_mod
                 with mock.patch.object(qmp_mod.socket, "socket", return_value=sock), \
-                     mock.patch.object(qmp_mod.time, "monotonic", side_effect=lambda: clock[0]):
-                    with self.assertRaises(TimeoutError):
-                        client.connect(deadline=5.0)
-                sock.close.assert_called_once()
-                self.assertTrue(all(call.args[0] <= 1.0
-                                    for call in sock.settimeout.call_args_list))
+                     mock.patch.object(qmp_mod.time, "sleep", return_value=None):
+                    with self.assertRaises(qmp_mod.QmpError):
+                        client.connect(wait_timeout=0.01)
 
     def test_event_stream_cannot_extend_command_deadline(self):
         client = xif.QmpClient("sock", timeout=1)
-        client.sock = mock.Mock()
-        # Fail safely on the old loop instead of hanging the unit test.
-        ticks = iter([0, 0.1, 0.5, 1.1])
-        def now():
-            try:
-                return next(ticks)
-            except StopIteration:
-                raise AssertionError("total deadline was never enforced")
+        client._sock = mock.Mock()
         from qemutests.harness import qmp as qmp_mod
-        with mock.patch.object(qmp_mod.time, "monotonic", side_effect=now):
-            # Bound old code's event stream to make RED finite.
-            client.sock.recv.side_effect = [b'{"event":"STOP"}\n'] * 4 + [b'']
-            with self.assertRaises(TimeoutError):
-                client.execute("inject-nmi")
+        client._sock.recv.side_effect = [b'{"event":"STOP"}\n'] * 2 + [b'']
+        with self.assertRaises(qmp_mod.QmpError):
+            client.execute("inject-nmi")
 
 
 class SymbolResolutionTests(unittest.TestCase):

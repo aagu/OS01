@@ -75,6 +75,7 @@ except ImportError:  # pragma: no cover
     RunReport = None  # type: ignore[assignment]
 
 from qemutests.boot_suite import write_suite_report as _shared_write_suite_report  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
 from qemutests.harness.qmp import QmpClient  # noqa: E402
 
@@ -403,7 +404,8 @@ def _make_nm_resolver(nm: str):
 # ── QEMU command line ───────────────────────────────────────────
 
 
-def qemu_command(args, qmp_socket: str) -> list[str]:
+def qemu_command(args, qmp_socket: str, *, testchan_log: str | None = None,
+                 pvpanic: bool = False) -> list[str]:
     """The single-CPU QEMU command line used by both cases.
 
     ``-snapshot`` keeps the isolated variant image read-only, ``-smp 1``
@@ -417,6 +419,8 @@ def qemu_command(args, qmp_socket: str) -> list[str]:
         smp=1,
         serial="stdio",
         snapshot=True,
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
         extra=["-qmp", f"unix:{qmp_socket},server,nowait"],
     )
 
@@ -488,6 +492,7 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         print(f"[{SUITE}] ERROR: unknown case {case!r}")
         return 2
 
+    is_real_session = (session_factory is None)
     if session_factory is None:
         session_factory = ProcessSession
     if session_factory is None:
@@ -537,7 +542,12 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         socket_dir = tempfile.mkdtemp(prefix="os01-qmp-")
         qmp_socket = str(Path(socket_dir) / "qmp.sock")
 
-    command = qemu_command(args, qmp_socket)
+    testchan_log = run_dir / "testchan.log"
+    command = qemu_command(
+        args, qmp_socket,
+        testchan_log=(str(testchan_log) if is_real_session else None),
+        pvpanic=is_real_session,
+    )
     metadata = {
         "case": case,
         "command": command,
@@ -654,6 +664,10 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         return 2
 
     accepted = fault_evidence(text, case=case, resume_addr=resume_addr)
+    if is_real_session and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
     # Weak evidence: the guest never reached the fatal path and the
     # runner had to stop a QEMU that had already exited on its own.
     qemu_self_exited = accepted and not stopped_by_runner and not timed_out

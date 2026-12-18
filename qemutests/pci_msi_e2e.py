@@ -25,6 +25,12 @@ import sys
 import time
 from pathlib import Path
 
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
+
 REQUIRED_MARKERS = (
     "[PCI-MSI-TEST] MSIX_DELIVERY PASS",
     "[PCI-MSI-TEST] MSIX_MASK PASS",
@@ -44,9 +50,10 @@ FATAL_MARKERS = (
 )
 
 
-def build_qemu_cmd(args: argparse.Namespace) -> list[str]:
+def build_qemu_cmd(args: argparse.Namespace, *, testchan_log: str | None = None,
+                   pvpanic: bool = False) -> list[str]:
     if args.arch == "x86_64":
-        return [
+        cmd = [
             args.qemu,
             "-M", "q35",
             "-smp", str(args.smp),
@@ -61,8 +68,16 @@ def build_qemu_cmd(args: argparse.Namespace) -> list[str]:
             "-no-reboot",
             "-no-shutdown",
         ]
+        if testchan_log:
+            cmd.extend([
+                "-chardev", f"file,id=os01test,path={testchan_log}",
+                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
+            ])
+        if pvpanic:
+            cmd.extend(["-device", "pvpanic"])
+        return cmd
     if args.arch == "aarch64":
-        return [
+        cmd = [
             args.qemu,
             "-M", f"virt,gic-version={args.gic_version},acpi=off",
             "-cpu", "cortex-a53",
@@ -77,6 +92,13 @@ def build_qemu_cmd(args: argparse.Namespace) -> list[str]:
             "-no-reboot",
             "-no-shutdown",
         ]
+        if testchan_log:
+            cmd.extend([
+                "-chardev", f"file,id=os01test,path={testchan_log}",
+                "-device", "virtio-serial-device",
+                "-device", "virtconsole,chardev=os01test",
+            ])
+        return cmd
     raise ValueError(f"unsupported arch: {args.arch}")
 
 
@@ -181,7 +203,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {label} not found: {path}", file=sys.stderr)
             return 2
 
-    cmd = build_qemu_cmd(args)
+    testchan_log = (Path(args.log_dir) / f"pci-msi-{args.arch}.testchan.log") if args.log_dir else None
+    cmd = build_qemu_cmd(
+        args,
+        testchan_log=(str(testchan_log) if testchan_log else None),
+        pvpanic=True,
+    )
     print(f"[pci-msi-e2e] arch={args.arch} smp={args.smp} timeout={args.timeout}s")
     transcript, timed_out = run_qemu(cmd, args.timeout)
 
@@ -193,6 +220,12 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     errors = check_transcript(transcript, arch=args.arch, gic_version=args.gic_version)
+    if testchan_log is not None and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        if v2_res.failure_class:
+            errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
     if timed_out and not errors:
         errors.append(f"timed out after {args.timeout}s")
 
