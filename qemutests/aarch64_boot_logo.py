@@ -1093,27 +1093,10 @@ def check_no_fb(capture: dict) -> list[str]:
     return failures
 
 
-def _sha256_path(path: str | None) -> str | None:
-    if path is None:
-        return None
-    try:
-        with open(path, "rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    except (OSError, ValueError):
-        return None
-
-
-def _git_revision() -> tuple[str, bool]:
-    try:
-        revision = subprocess.run(["git", "rev-parse", "HEAD"],
-                                  capture_output=True, text=True,
-                                  check=False).stdout.strip()
-        status = subprocess.run(["git", "status", "--porcelain"],
-                                capture_output=True, text=True,
-                                check=False).stdout.strip()
-        return revision, bool(status)
-    except OSError:
-        return "", False
+from qemutests.boot_suite import (
+    file_sha256 as _sha256_path,
+    git_revision as _git_revision,
+)
 
 
 def _write_suite_report(archive, *, argv, profile, cpu, memory_mib, firmware,

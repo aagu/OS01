@@ -25,7 +25,12 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
+from qemutests.boot_suite import (  # noqa: E402
+    file_sha256 as _sha256,
+    git_revision as _git_revision,
+)
 from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
+from qemutests.harness.qemu_cmd import build_qemu_aarch64  # noqa: E402
 
 try:  # noqa: E402
     from qemutests.harness.process import ProcessSession
@@ -119,14 +124,6 @@ FORBIDDEN_PRODUCT_PREFIXES = (
     "aarch64_sched_tick_mig_",
     "aarch64_asid_test_",
 )
-
-
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def audit_elf(elf_path, llvm_nm, case="irq"):
@@ -728,33 +725,23 @@ def parse_map_shared_evidence(text):
 
 def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False,
                  gic_version=2, *, testchan_log=None, pvpanic=False):
-    # The virtio disk drive is readonly unless the caller explicitly
-    # boots a private writable COPY (map-shared); pflash stays
-    # readonly in every configuration.
-    disk_ro = "off" if writable else "on"
-    cmd = [
-        qemu_bin,
-        "-M", f"virt,gic-version={gic_version},acpi=off",
-        "-cpu", "cortex-a53",
-        "-smp", str(cpus),
-        "-m", str(MEMORY_MB),
-        "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
-        "-drive", f"if=none,file={image},format=raw,readonly={disk_ro},id=disk",
-        "-device", "virtio-blk-device,drive=disk",
-        "-device", "virtio-rng-device",
-        "-dtb", str(dtb),
-        "-serial", "stdio",
-        "-display", "none",
-        "-no-reboot",
-    ]
-    if testchan_log:
-        cmd.extend([
-            "-chardev", f"file,id=os01test,path={testchan_log}",
-            "-device", "virtio-serial-device",
-            "-device", "virtconsole,chardev=os01test",
-        ])
-    if pvpanic:
-        cmd.extend(["-device", "pvpanic-pci"])
+    cmd = build_qemu_aarch64(
+        qemu=qemu_bin,
+        firmware=firmware,
+        image=image,
+        cpus=cpus,
+        dtb=str(dtb),
+        memory=MEMORY_MB,
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
+    )
+    for i, tok in enumerate(cmd):
+        if tok.startswith("if=pflash,format=raw,file="):
+            cmd[i] = tok.replace("if=pflash,format=raw,file=", "if=pflash,format=raw,readonly=on,file=")
+        elif writable and tok.startswith("if=none,file=") and ",readonly=on,id=disk" in tok:
+            cmd[i] = tok.replace(",readonly=on,id=disk", ",readonly=off,id=disk")
+        elif gic_version != 2 and tok == "virt,gic-version=2,acpi=off":
+            cmd[i] = f"virt,gic-version={gic_version},acpi=off"
     return cmd
 
 
@@ -769,21 +756,6 @@ def _make_dtb(args, dtb_factory, run_dir, cpus):
     return generate_diagnostic_dtb(
         args.qemu, str(run_dir), cpus, gic_version=getattr(args, "gic_version", 2)
     )
-
-
-def _git_revision():
-    try:
-        rev = subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=str(_ROOT), text=True, stderr=subprocess.DEVNULL,
-        ).strip()
-        dirty = bool(subprocess.check_output(
-            ["git", "status", "--porcelain"],
-            cwd=str(_ROOT), text=True, stderr=subprocess.DEVNULL,
-        ).strip())
-        return rev or "unknown", dirty
-    except Exception:
-        return "unknown", False
 
 
 def _write_report(archive, *, argv, profile, cpu, variant, firmware, image,

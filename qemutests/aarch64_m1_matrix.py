@@ -66,30 +66,10 @@ def _aggregate_exit_codes(codes: list[int]) -> int:
     return 1
 
 
-def _sha256_path(path) -> str | None:
-    if path is None:
-        return None
-    try:
-        with open(path, "rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    except (OSError, TypeError):
-        return None
-
-
-def _git_revision() -> tuple[str, bool]:
-    rev, dirty = "unknown", False
-    try:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if r.returncode == 0 and r.stdout.strip():
-            rev = r.stdout.strip()
-        d = subprocess.run(["git", "status", "--porcelain"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if d.returncode == 0:
-            dirty = bool(d.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return rev, dirty
+from qemutests.boot_suite import (
+    file_sha256 as _sha256_path,
+    git_revision as _git_revision,
+)
 
 
 def _write_suite_report(archive, *, argv, profile, session, started_monotonic,

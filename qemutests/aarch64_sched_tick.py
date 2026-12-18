@@ -597,28 +597,10 @@ def audit_artifacts(llvm_nm, build_dir, profile, image, firmware, elf):
 
 # ── the live runner ──────────────────────────────────────────────────
 
-def _git_revision():
-    rev, dirty = "unknown", False
-    try:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if r.returncode == 0 and r.stdout.strip():
-            rev = r.stdout.strip()
-        d = subprocess.run(["git", "status", "--porcelain"], cwd=_ROOT,
-                           capture_output=True, text=True, timeout=5)
-        if d.returncode == 0:
-            dirty = bool(d.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return rev, dirty
-
-
-def _sha256(path):
-    try:
-        with open(path, "rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    except (OSError, TypeError):
-        return None
+from qemutests.boot_suite import (
+    file_sha256 as _sha256,
+    git_revision as _git_revision,
+)
 
 
 def qemu_command(qemu, cpus, image, firmware, dtb):

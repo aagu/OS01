@@ -79,47 +79,10 @@ _BEGIN_ID_RE = re.compile(r"^\[TEST\] BEGIN ([A-Za-z0-9_.-]+)\b", re.MULTILINE)
 DEFAULT_TIMEOUT_S = 300
 
 
-def _git_revision() -> tuple[str, bool]:
-    rev = "unknown"
-    dirty = False
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=_REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if out.returncode == 0 and out.stdout.strip():
-            rev = out.stdout.strip()
-        st = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=_REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if st.returncode == 0:
-            dirty = bool(st.stdout.strip())
-    except OSError:
-        pass
-    return rev, dirty
-
-
-def _sha256_file(path: str | Path) -> Optional[str]:
-    try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            while True:
-                chunk = f.read(65536)
-                if not chunk:
-                    break
-                h.update(chunk)
-        return h.hexdigest()
-    except OSError:
-        return None
+from qemutests.boot_suite import (
+    file_sha256 as _sha256_file,
+    git_revision as _git_revision,
+)
 
 
 def build_qemu_cmd(
