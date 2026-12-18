@@ -10,6 +10,9 @@ struct testchan_backend {
     /* Optional lockless/best-effort write used during panic.
      * Falls back to write_bytes if NULL. */
     int (*write_panic)(const void *buf, size_t len);
+    /* Optional non-blocking host->guest RX read for interactive testd RPC.
+     * Returns bytes read (>= 0) or negative errno. */
+    int (*read_bytes)(void *buf, size_t max_len);
 };
 
 /* Register an output backend (e.g. debugcon on x86_64, virtio-console on aarch64).

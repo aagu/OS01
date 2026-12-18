@@ -56,6 +56,30 @@ class TestProtoV2(unittest.TestCase):
         self.assertTrue(res.ended)
         self.assertEqual(len(res.errors), 0)
 
+    def test_output_chunk_reassembly_and_interactive_events(self) -> None:
+        stream = b"".join(
+            [
+                format_v2_frame(0, {"ev": "start", "suite": "interactive"}),
+                format_v2_frame(1, {"ev": "ready", "id": "interactive", "mode": "interactive"}),
+                format_v2_frame(2, {"ev": "begin", "id": "pci"}),
+                format_v2_frame(3, {"ev": "output", "id": "pci", "stream": "stdout", "chunk": 0, "data": "00:01.0 Host bridge\n"}),
+                format_v2_frame(4, {"ev": "output", "id": "pci", "stream": "stdout", "chunk": 1, "data": "Region 0: Memory at 0xfebc0000\n", "truncated": True}),
+                format_v2_frame(5, {"ev": "pass", "id": "pci"}),
+                format_v2_frame(6, {"ev": "spawned", "id": "wm", "pid": 17}),
+                format_v2_frame(7, {"ev": "killed", "id": "wm", "rc": 0}),
+                format_v2_frame(8, {"ev": "end", "id": "interactive", "rc": 0}),
+            ]
+        )
+        res = parse_testchan_bytes(stream)
+        self.assertTrue(res.ok)
+        self.assertEqual(
+            res.outputs["pci"],
+            "00:01.0 Host bridge\nRegion 0: Memory at 0xfebc0000\n",
+        )
+        self.assertIn("pci", res.output_truncated)
+        self.assertEqual(res.passed, ["pci"])
+        self.assertTrue(res.ended)
+
     def test_crc_mismatch_sets_corruption(self) -> None:
         bad = b'@OS01EV v=2 seq=0 crc=0000 {"ev":"start"}\n'
         res = parse_testchan_bytes(bad)
@@ -108,10 +132,12 @@ class TestProtoV2(unittest.TestCase):
             self.assertEqual(len(evs), 1)
             self.assertEqual(reader.get_metric("fps"), 60)
             with log.open("ab") as f:
-                f.write(format_v2_frame(1, {"ev": "end"}))
+                f.write(format_v2_frame(1, {"ev": "output", "id": "s1", "stream": "stdout", "chunk": 0, "data": "hello\n"}))
+                f.write(format_v2_frame(2, {"ev": "end"}))
             res = reader.finish()
             self.assertTrue(res.ok)
-            self.assertEqual(len(res.events), 2)
+            self.assertEqual(reader.get_output("s1"), "hello\n")
+            self.assertEqual(len(res.events), 3)
             self.assertTrue(parse_testchan_file(log).ok)
 
 

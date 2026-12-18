@@ -219,9 +219,16 @@ static int testchan_dev_read(struct vfs_node *node, uint64_t offset,
 {
     (void)node;
     (void)offset;
-    (void)size;
-    (void)buffer;
-    return 0;
+    if (!buffer || size == 0u)
+        return 0;
+    size_t cap = (size > 1024u) ? 1024u : (size_t)size;
+    uint64_t flags = spin_lock_irqsave(&g_tc_lock);
+    int n = 0;
+    if (g_tc_backend && g_tc_backend->read_bytes) {
+        n = g_tc_backend->read_bytes(buffer, cap);
+    }
+    spin_unlock_irqrestore(&g_tc_lock, flags);
+    return n;
 }
 
 static const struct devfs_ops g_testchan_devfs_ops = {

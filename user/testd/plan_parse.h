@@ -17,12 +17,14 @@ struct testd_step {
 
 struct testd_plan {
     char suite[TESTD_MAX_ID_LEN];
+    int interactive;
     struct testd_step steps[TESTD_MAX_STEPS];
     int step_count;
 };
 
 /* Parse a simple key=value line-oriented /etc/test.plan file:
  *   suite=<name>
+ *   mode=<plan|interactive>
  *   step id=<id> timeout=<sec> req=<0|1> cmd=<command line...>
  * Blank lines and '#' comments are ignored.
  * Returns 0 on success, -1 on syntax/overflow error. */

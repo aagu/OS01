@@ -38,6 +38,7 @@ def build_qemu_x86(
     usb_readonly: bool = True,
     qmp_socket: str | None = None,
     testchan_log: str | None = None,
+    testctl_socket: str | None = None,
     pvpanic: bool = False,
     fw_cfg_test: str | None = None,
     readonly: bool = False,
@@ -148,6 +149,11 @@ def build_qemu_x86(
         cmd.extend(["-qmp", f"unix:{qmp_socket},server=on,wait=off"])
     if testchan_log:
         cmd.extend(["-chardev", f"file,id=testchan,path={testchan_log}", "-device", "isa-debugcon,iobase=0xe9,chardev=testchan"])
+    if testctl_socket:
+        cmd.extend([
+            "-chardev", f"socket,id=testctl,path={testctl_socket},server=on,wait=off",
+            "-device", "isa-serial,iobase=0x2f8,irq=3,chardev=testctl",
+        ])
     if pvpanic:
         cmd.extend(["-device", "pvpanic"])
     if fw_cfg_test:
@@ -169,6 +175,7 @@ def build_qemu_aarch64(
     extra: Sequence[str] = (),
     qmp_socket: str | None = None,
     testchan_log: str | None = None,
+    testctl_socket: str | None = None,
     pvpanic: bool = False,
     fw_cfg_test: str | None = None,
     modern_virtio_mmio: bool = False,
@@ -261,8 +268,24 @@ def build_qemu_aarch64(
         cmd.extend(["-global", "virtio-mmio.force-legacy=false"])
     if qmp_socket:
         cmd.extend(["-qmp", f"unix:{qmp_socket},server=on,wait=off"])
-    if testchan_log:
-        cmd.extend(["-chardev", f"file,id=testchan,path={testchan_log}", "-device", "virtio-serial-device", "-device", "virtconsole,chardev=testchan"])
+    if testctl_socket and testchan_log:
+        cmd.extend([
+            "-chardev", f"socket,id=testchan,path={testctl_socket},server=on,wait=off,logfile={testchan_log}",
+            "-device", "virtio-serial-device",
+            "-device", "virtconsole,chardev=testchan",
+        ])
+    elif testctl_socket:
+        cmd.extend([
+            "-chardev", f"socket,id=testchan,path={testctl_socket},server=on,wait=off",
+            "-device", "virtio-serial-device",
+            "-device", "virtconsole,chardev=testchan",
+        ])
+    elif testchan_log:
+        cmd.extend([
+            "-chardev", f"file,id=testchan,path={testchan_log}",
+            "-device", "virtio-serial-device",
+            "-device", "virtconsole,chardev=testchan",
+        ])
     if pvpanic:
         cmd.extend(["-device", "pvpanic-pci"])
     if fw_cfg_test:

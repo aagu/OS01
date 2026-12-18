@@ -92,6 +92,14 @@ int testd_parse_plan(const char *text, size_t len, struct testd_plan *out)
         if (llen > 0u && s[0] != '#') {
             if (llen > 6u && strncmp(s, "suite=", 6) == 0) {
                 copy_str(out->suite, sizeof(out->suite), s + 6, llen - 6u);
+            } else if (llen > 5u && strncmp(s, "mode=", 5) == 0) {
+                if (llen == 16u && strncmp(s + 5, "interactive", 11) == 0) {
+                    out->interactive = 1;
+                } else if (llen == 9u && strncmp(s + 5, "plan", 4) == 0) {
+                    out->interactive = 0;
+                } else {
+                    return -1;
+                }
             } else if (llen > 5u && strncmp(s, "step ", 5) == 0) {
                 if (out->step_count >= TESTD_MAX_STEPS)
                     return -1;

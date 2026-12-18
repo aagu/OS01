@@ -2,8 +2,9 @@
  *
  * Supports modern (v2) and legacy (v1) virtio-mmio VIRTIO_ID_CONSOLE (3)
  * devices in single-port mode (declining VIRTIO_CONSOLE_F_MULTIPORT).
- * Uses port 0 TX virtqueue (queue index 1) in synchronous polled mode so
- * testchan events work both normally and in panic context.
+ * Uses port 0 TX virtqueue (queue index 1) in synchronous polled mode and
+ * port 0 RX virtqueue (queue index 0) in non-blocking polled mode for
+ * host->guest interactive testd commands.
  */
 #include <arch/virtio_mmio.h>
 #include <driver/testchan.h>
@@ -16,8 +17,13 @@
 
 #define VIRTIO_ID_CONSOLE     3u
 #define VMMIO_GUEST_PAGE_SIZE 0x028u
+#define VCON_RX_QUEUE         0u
 #define VCON_TX_QUEUE         1u
 #define VCON_TX_BUF_SIZE      1024u
+#define VCON_RX_OFFSET        2048u
+#define VCON_RX_SLOTS         4u
+#define VCON_RX_SLOT_SIZE     512u
+#define VIRTQ_DESC_F_WRITE    2u
 
 struct vq_desc {
     uint64_t addr;
@@ -45,9 +51,15 @@ struct vq_used {
 
 static struct virtio_mmio_dev g_vcon_dev;
 static struct virtio_mmio_ring g_vcon_tx;
+static struct virtio_mmio_ring g_vcon_rx;
 static uint8_t *g_vcon_tx_buf = NULL;
 static uint64_t g_vcon_tx_pa = 0u;
 static int g_vcon_ready = 0;
+static int g_vcon_rx_ready = 0;
+
+static uint8_t g_vcon_rx_stash[VCON_RX_SLOT_SIZE];
+static size_t g_vcon_rx_off = 0u;
+static size_t g_vcon_rx_len = 0u;
 
 static int vcon_write_bytes(const void *buf, size_t len)
 {
@@ -90,10 +102,72 @@ static int vcon_write_bytes(const void *buf, size_t len)
     return 0;
 }
 
+static void vcon_rx_post_slot(uint16_t slot)
+{
+    volatile struct vq_desc *desc = (volatile struct vq_desc *)g_vcon_rx.desc;
+    volatile struct vq_avail *avail = (volatile struct vq_avail *)g_vcon_rx.avail;
+
+    desc[slot].addr  = g_vcon_tx_pa + VCON_RX_OFFSET + (uint64_t)slot * VCON_RX_SLOT_SIZE;
+    desc[slot].len   = VCON_RX_SLOT_SIZE;
+    desc[slot].flags = VIRTQ_DESC_F_WRITE;
+    desc[slot].next  = 0u;
+
+    uint16_t aidx = avail->idx;
+    avail->ring[aidx % g_vcon_rx.size] = slot;
+    __sync_synchronize();
+    avail->idx = (uint16_t)(aidx + 1u);
+    __sync_synchronize();
+}
+
+static int vcon_read_bytes(void *buf, size_t max_len)
+{
+    if (!g_vcon_ready || !g_vcon_rx_ready || !buf || max_len == 0u)
+        return 0;
+
+    uint8_t *out = (uint8_t *)buf;
+    size_t copied = 0u;
+    volatile struct vq_used *used = (volatile struct vq_used *)g_vcon_rx.used;
+
+    while (copied < max_len) {
+        if (g_vcon_rx_off < g_vcon_rx_len) {
+            size_t avail_n = g_vcon_rx_len - g_vcon_rx_off;
+            size_t take = (max_len - copied < avail_n) ? (max_len - copied) : avail_n;
+            memcpy(out + copied, g_vcon_rx_stash + g_vcon_rx_off, take);
+            g_vcon_rx_off += take;
+            copied += take;
+            continue;
+        }
+
+        __sync_synchronize();
+        if (used->idx == g_vcon_rx.last_used_idx)
+            break;
+
+        uint16_t slot_idx = g_vcon_rx.last_used_idx % g_vcon_rx.size;
+        uint32_t id = used->ring[slot_idx].id;
+        uint32_t len = used->ring[slot_idx].len;
+        g_vcon_rx.last_used_idx++;
+
+        if (id < VCON_RX_SLOTS) {
+            size_t n = (len > VCON_RX_SLOT_SIZE) ? VCON_RX_SLOT_SIZE : (size_t)len;
+            if (n > 0u) {
+                memcpy(g_vcon_rx_stash,
+                       g_vcon_tx_buf + VCON_RX_OFFSET + (size_t)id * VCON_RX_SLOT_SIZE,
+                       n);
+                g_vcon_rx_off = 0u;
+                g_vcon_rx_len = n;
+            }
+            vcon_rx_post_slot((uint16_t)id);
+            virtio_mmio_queue_notify(&g_vcon_dev, VCON_RX_QUEUE);
+        }
+    }
+    return (int)copied;
+}
+
 static const struct testchan_backend g_vcon_backend = {
     .name        = "virtio-console",
     .write_bytes = vcon_write_bytes,
     .write_panic = vcon_write_bytes,
+    .read_bytes  = vcon_read_bytes,
 };
 
 void virtio_console_init(void)
@@ -125,7 +199,7 @@ void virtio_console_init(void)
     if (virtio_mmio_reset_and_ack(&g_vcon_dev, 100000u) != 0)
         return;
 
-    /* Decline MULTIPORT (want_lo = 0) so port 0 uses TX queue 1 directly. */
+    /* Decline MULTIPORT (want_lo = 0) so port 0 uses RX queue 0 / TX queue 1. */
     uint32_t got_lo = 0u, got_hi = 0u;
     if (virtio_mmio_negotiate(&g_vcon_dev, 0u, VMMIO_F_VERSION_1_WORD,
                               &got_lo, &got_hi) != 0)
@@ -163,10 +237,33 @@ void virtio_console_init(void)
         return;
     }
 
+    /* Optional RX queue 0 (reuses upper 2 KiB of the same 4 KiB DMA page). */
+    uint32_t rx_qsize = 0u;
+    int rx_ok = 0;
+    if (virtio_mmio_queue_limit(&g_vcon_dev, VCON_RX_QUEUE, &rx_qsize) == 0 &&
+        rx_qsize >= VCON_RX_SLOTS) {
+        if (rx_qsize > 8u)
+            rx_qsize = 8u;
+        if (virtio_mmio_ring_alloc(&g_vcon_rx, (uint16_t)rx_qsize, legacy) == 0) {
+            if (virtio_mmio_queue_program(&g_vcon_dev, VCON_RX_QUEUE, &g_vcon_rx) == 0) {
+                rx_ok = 1;
+            } else {
+                virtio_mmio_ring_free(&g_vcon_rx);
+            }
+        }
+    }
+
     virtio_mmio_set_driver_ok(&g_vcon_dev);
 
     g_vcon_tx_pa = tx_pa;
     g_vcon_tx_buf = tx_va;
     g_vcon_ready = 1;
+    if (rx_ok) {
+        for (uint16_t i = 0u; i < VCON_RX_SLOTS; i++) {
+            vcon_rx_post_slot(i);
+        }
+        virtio_mmio_queue_notify(&g_vcon_dev, VCON_RX_QUEUE);
+        g_vcon_rx_ready = 1;
+    }
     (void)testchan_register_backend(&g_vcon_backend);
 }

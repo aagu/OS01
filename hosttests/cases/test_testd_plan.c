@@ -23,6 +23,7 @@ TEST_FUNC(test_parse_valid_plan)
     struct testd_plan plan;
     assert_eq(0, testd_parse_plan(src, strlen(src), &plan));
     assert_str_eq("smoke", plan.suite);
+    assert_eq(0, plan.interactive);
     assert_eq(2, plan.step_count);
     assert_str_eq("echo_ok", plan.steps[0].id);
     assert_eq(10u, plan.steps[0].timeout_s);
@@ -32,6 +33,22 @@ TEST_FUNC(test_parse_valid_plan)
     assert_eq(30u, plan.steps[1].timeout_s);
     assert_eq(0, plan.steps[1].required);
     assert_str_eq("true", plan.steps[1].cmd);
+}
+
+TEST_FUNC(test_parse_interactive_mode)
+{
+    struct testd_plan plan;
+    const char *src =
+        "suite=gui_rpc\n"
+        "mode=interactive\n";
+    assert_eq(0, testd_parse_plan(src, strlen(src), &plan));
+    assert_str_eq("gui_rpc", plan.suite);
+    assert_eq(1, plan.interactive);
+    assert_eq(0, plan.step_count);
+
+    const char *src_plan = "suite=s\nmode=plan\n";
+    assert_eq(0, testd_parse_plan(src_plan, strlen(src_plan), &plan));
+    assert_eq(0, plan.interactive);
 }
 
 TEST_FUNC(test_parse_rejects_bad_lines)
@@ -45,10 +62,14 @@ TEST_FUNC(test_parse_rejects_bad_lines)
 
     const char *bad_req = "step id=r req=2 cmd=true\n";
     assert_eq(-1, testd_parse_plan(bad_req, strlen(bad_req), &plan));
+
+    const char *bad_mode = "mode=unknown\n";
+    assert_eq(-1, testd_parse_plan(bad_mode, strlen(bad_mode), &plan));
 }
 
 TEST_LIST_BEGIN
     TEST_ENTRY(test_parse_valid_plan),
+    TEST_ENTRY(test_parse_interactive_mode),
     TEST_ENTRY(test_parse_rejects_bad_lines),
 TEST_LIST_END
 

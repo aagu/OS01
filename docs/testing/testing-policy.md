@@ -369,8 +369,10 @@ CI 整轮耗时有待改动后的远端运行验证。
 - **硬件级崩溃检测与取证 (`pvpanic` + `forensics.json`)**：
   - 内核 `kpanic()` 与双架构致命 trap 路径在停机前调用 `pvpanic_notify(PVPANIC_PANICKED)`（支持 PCI MMIO 与 x86 ISA `0x505`），触发 QEMU QMP `GUEST_PANICKED` 事件。
   - `MachineSession.capture_failure()` 自动通过 QMP 采集寄存器、状态、截屏与事件流，并输出 `forensics.json`。
-- **用户态执行代理 (`user/testd`) 与磁盘离线校验 (`disk_inspect.py`)**：
-  - `OS01_TESTD=1` 时编译并装盘 `/bin/testd`，由 `init.c` 自动拉起，读取 `/etc/testplan.txt`、设置单步超时并通过 `/dev/testchan` 上报结构化结果；生产构建默认 `OS01_TESTD=0` 零残留。
+- **用户态执行代理 (`user/testd`)、stdout 结构化回传与双向交互 RPC**：
+  - `OS01_TESTD=1` 时编译并装盘 `/bin/testd`，由 `init.c` 自动拉起，读取 `/etc/test.plan`、设置单步超时并通过 `/dev/testchan` 上报结构化结果；生产构建默认 `OS01_TESTD=0` 零残留。
+  - **stdout 结构化回传**：`testd` 通过管道捕获每一步的标准输出（上限 16 KiB，超限时标记 `truncated:true`），在 `pass`/`fail` 之前按分片（每片 200 字节）发出 `{"ev":"output","id":"<step>","stream":"stdout","chunk":<k>,"data":"..."}` 帧；宿主机通过 `TestChanResult.outputs[step_id]` / `MachineSession.get_step_output(step_id)` 直接获取原文并解析（如 `lspci` 的 BAR/IRQ 字段），无需抓取串口。
+  - **运行时双向交互 (`mode=interactive`)**：`/dev/testchan` 支持宿主机到 guest 的反向输入（x86_64 经独立 COM2 `0x2F8` 串口 + Unix socket；AArch64 复用 `virtio-console` RX virtqueue + 双向 socket `logfile`）。在计划中声明 `mode=interactive`（或 `MachineProfile(interactive=True)`）后，`testd` 发出 `{"ev":"ready","mode":"interactive"}` 并按行接收 `exec <id> <timeout_s> <cmd>`、`spawn <id> <cmd>`、`kill <id> [sig]`、`quit` 指令，支持在后台进程运行期间由宿主机穿插 QMP 键鼠注入、截屏与后续 guest 探针命令。
   - `disk_inspect.py` 提供 GPT/ext2 分区定位、`prepare_scratch_image()` 注入、`extract_file()` 提取与 `e2fsck -fn` 离线文件系统一致性校验。
 
 ### 9.2 六条测试编写准则

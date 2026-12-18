@@ -73,6 +73,8 @@ class TestChanResult:
     failed: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+    outputs: dict[str, str] = field(default_factory=dict)
+    output_truncated: set[str] = field(default_factory=set)
     ended: bool = False
     end_payload: dict[str, Any] | None = None
     panic_payload: dict[str, Any] | None = None
@@ -198,6 +200,13 @@ class TestChanParser:
                     self.result.selected_required.add(cid)
                 else:
                     self.result.selected_optional.add(cid)
+        elif ev_type == "output":
+            cid = payload.get("id") or payload.get("case")
+            data = payload.get("data")
+            if isinstance(cid, str) and isinstance(data, str):
+                self.result.outputs[cid] = self.result.outputs.get(cid, "") + data
+                if payload.get("truncated"):
+                    self.result.output_truncated.add(cid)
         elif ev_type == "pass":
             cid = payload.get("id") or payload.get("case")
             if isinstance(cid, str):
@@ -260,6 +269,9 @@ class TestChanReader:
 
     def get_metric(self, key: str, default: Any = None) -> Any:
         return self.parser.result.metrics.get(key, default)
+
+    def get_output(self, step_id: str, default: str = "") -> str:
+        return self.parser.result.outputs.get(step_id, default)
 
 
 def parse_testchan_bytes(data: bytes) -> TestChanResult:

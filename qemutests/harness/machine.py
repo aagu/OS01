@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -32,11 +33,12 @@ class MachineProfile:
     kernel_elf: str | None = None
     plan_text: str | None = None
     qemu_bin: str | None = None
+    interactive: bool = False
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
 class MachineSession:
-    """Context manager managing QEMU process, testchan log, QMP socket, and forensics."""
+    """Context manager managing QEMU process, testchan log, QMP socket, interactive RPC, and forensics."""
 
     def __init__(self, profile: MachineProfile, run_dir: str | Path | None = None) -> None:
         self.profile = profile
@@ -47,14 +49,18 @@ class MachineSession:
         self.qemu_log = self.run_dir / "qemu.log"
         self.testchan_log = self.run_dir / "testchan.log"
         cand_qmp = self.run_dir / "qmp.sock"
-        if len(str(cand_qmp).encode("utf-8")) >= 100:
+        cand_ctl = self.run_dir / "testctl.sock"
+        if len(str(cand_qmp).encode("utf-8")) >= 100 or len(str(cand_ctl).encode("utf-8")) >= 100:
             self._qmp_tmp_dir: Path | None = Path(tempfile.mkdtemp(prefix="os01qmp-"))
             self.qmp_socket = self._qmp_tmp_dir / "qmp.sock"
+            self.testctl_socket = self._qmp_tmp_dir / "testctl.sock"
         else:
             self._qmp_tmp_dir = None
             self.qmp_socket = cand_qmp
+            self.testctl_socket = cand_ctl
         self.proc: subprocess.Popen[bytes] | None = None
         self.qmp: QmpClient | None = None
+        self._ctl_sock: socket.socket | None = None
         self.reader = TestChanReader(self.testchan_log)
         self._event_cursor = 0
         self._serial_fp: Any = None
@@ -62,8 +68,10 @@ class MachineSession:
         self._forensics_captured = False
         self._active_image: str = profile.image
         self._active_snapshot: bool = profile.snapshot
+        self._exec_seq = 0
 
     def build_command(self) -> list[str]:
+        ctl_sock = str(self.testctl_socket) if self.profile.interactive else None
         if self.profile.arch == "x86_64":
             kw: dict[str, Any] = {}
             if self.profile.qemu_bin:
@@ -78,6 +86,7 @@ class MachineSession:
                 snapshot=self._active_snapshot,
                 qmp_socket=str(self.qmp_socket),
                 testchan_log=str(self.testchan_log),
+                testctl_socket=ctl_sock,
                 pvpanic=self.profile.pvpanic,
                 fw_cfg_test=self.profile.fw_cfg_test,
                 extra=self.profile.extra_qemu_args,
@@ -96,6 +105,7 @@ class MachineSession:
                 snapshot=self._active_snapshot,
                 qmp_socket=str(self.qmp_socket),
                 testchan_log=str(self.testchan_log),
+                testctl_socket=ctl_sock,
                 pvpanic=self.profile.pvpanic,
                 fw_cfg_test=self.profile.fw_cfg_test,
                 modern_virtio_mmio=self.profile.modern_virtio_mmio,
@@ -104,8 +114,42 @@ class MachineSession:
             )
         raise ValueError(f"unsupported arch: {self.profile.arch}")
 
+    def _connect_ctl_socket(self, wait_timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + wait_timeout
+        last_err: OSError | None = None
+        while time.monotonic() < deadline:
+            if self.testctl_socket.exists():
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    sock.connect(str(self.testctl_socket))
+                    sock.setblocking(False)
+                    self._ctl_sock = sock
+                    return
+                except OSError as exc:
+                    last_err = exc
+                    sock.close()
+            time.sleep(0.05)
+        raise RuntimeError(f"failed to connect testctl socket {self.testctl_socket}: {last_err}")
+
+    def _drain_ctl_rx(self) -> None:
+        """Discard echoed/mirrored bytes on testctl socket (testchan.log is authoritative)."""
+        if self._ctl_sock is None:
+            return
+        self._ctl_sock.setblocking(False)
+        while True:
+            try:
+                chunk = self._ctl_sock.recv(4096)
+                if not chunk:
+                    break
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+
     def start(self, plan_text: str | None = None) -> None:
         effective_plan = plan_text if plan_text is not None else self.profile.plan_text
+        if self.profile.interactive and effective_plan is None:
+            effective_plan = "suite=interactive\nmode=interactive\n"
         if effective_plan is not None:
             scratch = prepare_scratch_image(self.profile.image, self.run_dir, plan_text=effective_plan)
             self._active_image = str(scratch)
@@ -131,33 +175,138 @@ class MachineSession:
             self.qmp.connect(wait_timeout=5.0)
         except QmpError:
             self.qmp = None
+        if self.profile.interactive:
+            self._connect_ctl_socket(wait_timeout=5.0)
 
-    def _scan_events_from_cursor(self, ev_type: str, case_id: str | None) -> dict[str, Any] | None:
-        events = self.reader.result.events
-        while self._event_cursor < len(events):
-            p = events[self._event_cursor].payload
-            self._event_cursor += 1
-            if (p.get("ev") or p.get("type")) == ev_type:
-                if case_id is None or (p.get("id") or p.get("case")) == case_id:
-                    return p
-        return None
+    def send_ctl(self, line: str) -> None:
+        if self._ctl_sock is None:
+            raise RuntimeError("interactive control channel is not connected (set interactive=True)")
+        self._drain_ctl_rx()
+        payload = (line.rstrip("\r\n") + "\n").encode("utf-8")
+        self._ctl_sock.settimeout(2.0)
+        try:
+            self._ctl_sock.sendall(payload)
+        finally:
+            self._ctl_sock.setblocking(False)
 
-    def wait_for_event(self, ev_type: str, *, case_id: str | None = None, timeout: float = 30.0) -> dict[str, Any] | None:
+    def wait_for_event(
+        self,
+        ev_type: str | tuple[str, ...],
+        *,
+        case_id: str | None = None,
+        timeout: float = 30.0,
+        from_index: int = 0,
+    ) -> dict[str, Any] | None:
+        wanted = (ev_type,) if isinstance(ev_type, str) else ev_type
         deadline = time.monotonic() + timeout
+        scan_idx = from_index
         while time.monotonic() < deadline:
-            hit = self._scan_events_from_cursor(ev_type, case_id)
-            if hit is not None:
-                return hit
+            self._drain_ctl_rx()
             self.reader.poll()
-            hit = self._scan_events_from_cursor(ev_type, case_id)
-            if hit is not None:
-                return hit
+            all_events = self.reader.result.events
+            while scan_idx < len(all_events):
+                p = all_events[scan_idx].payload
+                scan_idx += 1
+                if (p.get("ev") or p.get("type")) in wanted:
+                    if case_id is None or (p.get("id") or p.get("case")) == case_id:
+                        return p
             if self.proc is not None and self.proc.poll() is not None:
-                # Drain any trailing events flushed right before QEMU exit
                 self.reader.poll()
-                return self._scan_events_from_cursor(ev_type, case_id)
-            time.sleep(0.05)
+                all_events = self.reader.result.events
+                while scan_idx < len(all_events):
+                    p = all_events[scan_idx].payload
+                    scan_idx += 1
+                    if (p.get("ev") or p.get("type")) in wanted:
+                        if case_id is None or (p.get("id") or p.get("case")) == case_id:
+                            return p
+                break
+            time.sleep(0.02)
         return None
+
+    def wait_ready(self, timeout: float = 30.0) -> dict[str, Any]:
+        ev = self.wait_for_event("ready", timeout=timeout)
+        if ev is None:
+            raise TimeoutError(f"timed out waiting for testd interactive ready event ({timeout}s)")
+        return ev
+
+    def get_step_output(self, step_id: str) -> str:
+        self.reader.poll()
+        return self.reader.get_output(step_id)
+
+    def exec_cmd(
+        self,
+        cmd: str,
+        *,
+        step_id: str | None = None,
+        timeout: float = 30.0,
+    ) -> tuple[int, str]:
+        if step_id is None:
+            self._exec_seq += 1
+            step_id = f"cmd_{self._exec_seq}"
+        self.reader.poll()
+        self.reader.result.outputs.pop(step_id, None)
+        start_idx = len(self.reader.result.events)
+        self.send_ctl(f"exec {step_id} {max(1, int(timeout))} {cmd}")
+        ev = self.wait_for_event(
+            ("pass", "fail"),
+            case_id=step_id,
+            timeout=timeout + 5.0,
+            from_index=start_idx,
+        )
+        if ev is None:
+            raise TimeoutError(f"testd exec timed out for step {step_id!r}: {cmd}")
+        rc = 0 if (ev.get("ev") == "pass") else int(ev.get("rc", 1))
+        return rc, self.get_step_output(step_id)
+
+    def spawn_cmd(
+        self,
+        step_id: str,
+        cmd: str,
+        *,
+        timeout: float = 15.0,
+    ) -> int:
+        self.reader.poll()
+        start_idx = len(self.reader.result.events)
+        self.send_ctl(f"spawn {step_id} {cmd}")
+        ev = self.wait_for_event(
+            ("spawned", "fail"),
+            case_id=step_id,
+            timeout=timeout,
+            from_index=start_idx,
+        )
+        if ev is None:
+            raise TimeoutError(f"testd spawn timed out for {step_id!r}: {cmd}")
+        if ev.get("ev") != "spawned":
+            raise RuntimeError(f"testd spawn failed for {step_id!r}: {ev}")
+        return int(ev["pid"])
+
+    def kill_cmd(
+        self,
+        step_id: str,
+        sig: int = 15,
+        *,
+        timeout: float = 15.0,
+    ) -> int:
+        self.reader.poll()
+        start_idx = len(self.reader.result.events)
+        self.send_ctl(f"kill {step_id} {sig}")
+        ev = self.wait_for_event(
+            "killed",
+            case_id=step_id,
+            timeout=timeout,
+            from_index=start_idx,
+        )
+        if ev is None:
+            raise TimeoutError(f"testd kill timed out for {step_id!r}")
+        return int(ev.get("rc", 0))
+
+    def quit_testd(self, timeout: float = 10.0) -> None:
+        self.reader.poll()
+        start_idx = len(self.reader.result.events)
+        self.send_ctl("quit")
+        ev = self.wait_for_event("end", timeout=timeout, from_index=start_idx)
+        if ev is None:
+            raise TimeoutError(f"testd quit timed out waiting for end event ({timeout}s)")
 
     def capture_failure(self, reason: str, panic_event: dict[str, Any] | None = None) -> dict[str, Any]:
         self._forensics_captured = True
@@ -175,6 +324,12 @@ class MachineSession:
         return self.reader.finish()
 
     def stop(self) -> None:
+        if self._ctl_sock is not None:
+            try:
+                self._ctl_sock.close()
+            except OSError:
+                pass
+            self._ctl_sock = None
         if self.qmp is not None:
             self.qmp.quit()
             self.qmp = None
