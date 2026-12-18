@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import socket
 import time
+from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class QmpError(RuntimeError):
@@ -20,13 +21,18 @@ class QmpClient:
         self.timeout = timeout
         self._sock: socket.socket | None = None
         self._buf = bytearray()
-        self.events: list[dict[str, Any]] = []
+        self.events: deque[dict[str, Any]] = deque(maxlen=64)
+        self._events = self.events
         self.greeting: dict[str, Any] | None = None
+        self._transcript_path: Path | None = None
 
-    def connect(self, wait_timeout: float = 5.0) -> None:
-        deadline = time.monotonic() + wait_timeout
+    def set_transcript(self, path: str | Path) -> None:
+        self._transcript_path = Path(path)
+
+    def connect(self, wait_timeout: float = 5.0, *, deadline: float | None = None) -> None:
+        end = (time.monotonic() + wait_timeout) if deadline is None else deadline
         last_err: Exception | None = None
-        while time.monotonic() < deadline:
+        while time.monotonic() < end:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
             try:
@@ -71,6 +77,9 @@ class QmpClient:
         req: dict[str, Any] = {"execute": command}
         if arguments is not None:
             req["arguments"] = arguments
+        if self._transcript_path is not None:
+            with self._transcript_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(req) + "\n")
         self._sock.sendall((json.dumps(req) + "\n").encode("utf-8"))
         while True:
             msg = self._read_msg()
@@ -105,12 +114,34 @@ class QmpClient:
                 msg = self._read_msg(timeout=wait)
             except (TimeoutError, socket.timeout, BlockingIOError):
                 break
+            except QmpError:
+                if found:
+                    break
+                raise
             if "event" in msg:
                 self.events.append(msg)
                 found.append(msg)
             if timeout <= 0:
                 break
         return found
+
+    def wait_event(
+        self,
+        event_name: str,
+        predicate: Callable[[dict[str, Any]], bool] | None = None,
+        *,
+        deadline: float | None = None,
+    ) -> dict[str, Any]:
+        end = (time.monotonic() + self.timeout) if deadline is None else deadline
+        while True:
+            for idx, ev in enumerate(self.events):
+                if ev.get("event") == event_name and (predicate is None or predicate(ev)):
+                    del self.events[idx]
+                    return ev
+            rem = end - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError(f"timed out waiting for QMP event {event_name!r}")
+            self.poll_events(timeout=min(0.05, rem))
 
     def quit(self) -> None:
         if self._sock is None:

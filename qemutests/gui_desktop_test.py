@@ -393,7 +393,14 @@ class DesktopCaseRunner:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         # AF_UNIX 的路径长度上限是 107 字节：socket 放 /tmp，证据留 run_dir。
         qmp_sock = f"/tmp/os01-gd-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
+        testchan_log = self.run_dir / "testchan.log"
         argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
+        if not self.session_factory:
+            argv.extend([
+                "-chardev", f"file,id=os01test,path={testchan_log}",
+                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
+                "-device", "pvpanic",
+            ])
 
         try:
             if self.session_factory:

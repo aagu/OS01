@@ -92,6 +92,7 @@ def direct_argv(
             memory=MEMORY_MIB,
             storage="virtio",
             usb_input="direct",
+            pvpanic=True,
             extra=extra,
         )
     return build_qemu_x86(
@@ -103,6 +104,7 @@ def direct_argv(
         memory=MEMORY_MIB,
         storage="ahci",
         usb_input="direct",
+        pvpanic=True,
         extra=extra,
     )
 
@@ -138,6 +140,7 @@ def hub_argv(
             usb_readonly=False,
             usb_hub=True,
             usb_input="hub",
+            pvpanic=True,
             extra=extra,
         )
     return build_qemu_x86(
@@ -152,6 +155,7 @@ def hub_argv(
         usb_readonly=False,
         usb_hub=True,
         usb_input="hub",
+        pvpanic=True,
         extra=extra,
     )
 

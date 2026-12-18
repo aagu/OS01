@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from qemutests.gui_input_test import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.gui_test import (  # noqa: E402
     QmpClient,
     Surface,
@@ -378,7 +379,14 @@ class TerminalWmCaseRunner:
         outcomes: List[dict] = []
         self.run_dir.mkdir(parents=True, exist_ok=True)
         qmp_sock = f"/tmp/os01-term-wm-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
+        testchan_log = self.run_dir / "testchan.log"
         argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
+        if not self.session_factory:
+            argv.extend([
+                "-chardev", f"file,id=os01test,path={testchan_log}",
+                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
+                "-device", "pvpanic",
+            ])
 
         try:
             if self.session_factory:

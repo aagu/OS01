@@ -25,6 +25,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
+from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 
 try:  # noqa: E402
     from qemutests.harness.process import ProcessSession
@@ -726,12 +727,12 @@ def parse_map_shared_evidence(text):
 
 
 def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False,
-                 gic_version=2):
+                 gic_version=2, *, testchan_log=None, pvpanic=False):
     # The virtio disk drive is readonly unless the caller explicitly
     # boots a private writable COPY (map-shared); pflash stays
     # readonly in every configuration.
     disk_ro = "off" if writable else "on"
-    return [
+    cmd = [
         qemu_bin,
         "-M", f"virt,gic-version={gic_version},acpi=off",
         "-cpu", "cortex-a53",
@@ -746,6 +747,15 @@ def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False,
         "-display", "none",
         "-no-reboot",
     ]
+    if testchan_log:
+        cmd.extend([
+            "-chardev", f"file,id=os01test,path={testchan_log}",
+            "-device", "virtio-serial-device",
+            "-device", "virtconsole,chardev=os01test",
+        ])
+    if pvpanic:
+        cmd.extend(["-device", "pvpanic-pci"])
+    return cmd
 
 
 def _make_dtb(args, dtb_factory, run_dir, cpus):
@@ -826,8 +836,13 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
     sub_dir = run_dir / f"cpu-{cpus}"
     sub_dir.mkdir(parents=True, exist_ok=True)
     dtb = _make_dtb(args, dtb_factory, sub_dir, cpus)
-    command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb,
-                           gic_version=getattr(args, "gic_version", 2))
+    testchan_log = run_dir / "testchan.log"
+    command = qemu_command(
+        args.qemu, cpus, args.image, args.firmware, dtb,
+        gic_version=getattr(args, "gic_version", 2),
+        testchan_log=str(testchan_log),
+        pvpanic=True,
+    )
     if ProcessSession is None:
         return False, ["spawn error: ProcessSession is unavailable"], None, False, False, command
 
@@ -1126,8 +1141,13 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
         return 1
 
     dtb = _make_dtb(args, dtb_factory, run_dir, cpus)
-    command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb,
-                           gic_version=getattr(args, "gic_version", 2))
+    testchan_log = run_dir / "testchan.log"
+    command = qemu_command(
+        args.qemu, cpus, args.image, args.firmware, dtb,
+        gic_version=getattr(args, "gic_version", 2),
+        testchan_log=str(testchan_log),
+        pvpanic=True,
+    )
     metadata = {
         "case": args.case,
         "command": command,
@@ -1191,7 +1211,14 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
         errors.append("absolute 120s boot deadline expired before evidence completed")
     if child_exited_before_runner_stop:
         errors.append("QEMU exited before runner completed observation drain")
+    if testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        if v2_res.failure_class:
+            errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
     errors.extend(why)
+    result = result and not errors
 
     metadata.update({
         "elapsed_seconds": time.monotonic() - started,
