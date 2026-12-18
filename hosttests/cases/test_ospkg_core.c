@@ -9,6 +9,7 @@
  */
 
 #include "ospkg.h"
+#include "ospkg_codec.h"
 #include "zstd.h"
 #include "lz4frame.h"
 
@@ -214,6 +215,138 @@ static void test_zstd_lz4_roundtrip(void)
         free(lout);
         free(src);
     }
+}
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    size_t pos;
+    size_t chunk;
+} mem_reader_t;
+
+static int mem_read_cb(void *ctx, uint8_t *buf, size_t cap, size_t *got)
+{
+    mem_reader_t *r = (mem_reader_t *)ctx;
+    size_t n = r->len - r->pos;
+    if (n > cap) n = cap;
+    if (r->chunk != 0 && n > r->chunk) n = r->chunk;
+    if (n > 0) {
+        memcpy(buf, r->data + r->pos, n);
+    }
+    r->pos += n;
+    *got = n;
+    return 0;
+}
+
+static ssize_t codec_decode_all(ospkg_codec_t codec,
+                                const uint8_t *in, size_t in_len, size_t chunk,
+                                uint64_t max_out,
+                                uint8_t *out, size_t out_cap,
+                                int *finish_rc, ospkg_codec_error_t *err)
+{
+    mem_reader_t r = { in, in_len, 0, chunk };
+    ospkg_codec_stream_t st;
+    assert(ospkg_codec_stream_init(&st, codec, mem_read_cb, &r, max_out) == 0);
+    size_t produced = 0;
+    ssize_t n;
+    for (;;) {
+        uint8_t tmp[97];
+        n = ospkg_codec_stream_read(&st, tmp, sizeof(tmp));
+        if (n <= 0) break;
+        assert(produced + (size_t)n <= out_cap);
+        memcpy(out + produced, tmp, (size_t)n);
+        produced += (size_t)n;
+    }
+    *err = st.error;
+    if (n == 0) {
+        *finish_rc = ospkg_codec_stream_finish(&st);
+        if (*finish_rc != 0) *err = st.error;
+    } else {
+        *finish_rc = -1;
+    }
+    ospkg_codec_stream_close(&st);
+    return n;
+}
+
+static void test_codec_stream(void)
+{
+    const uint8_t zmagic[4] = { OSPKG_CODEC_ZSTD_MAGIC_0, OSPKG_CODEC_ZSTD_MAGIC_1,
+                                OSPKG_CODEC_ZSTD_MAGIC_2, OSPKG_CODEC_ZSTD_MAGIC_3 };
+    const uint8_t lmagic[4] = { OSPKG_CODEC_LZ4_MAGIC_0, OSPKG_CODEC_LZ4_MAGIC_1,
+                                OSPKG_CODEC_LZ4_MAGIC_2, OSPKG_CODEC_LZ4_MAGIC_3 };
+    const uint8_t gmagic[2] = { OSPKG_CODEC_GZIP_MAGIC_0, OSPKG_CODEC_GZIP_MAGIC_1 };
+    assert(ospkg_codec_detect(zmagic, sizeof(zmagic)) == OSPKG_CODEC_ZSTD);
+    assert(ospkg_codec_detect(lmagic, sizeof(lmagic)) == OSPKG_CODEC_LZ4);
+    assert(ospkg_codec_detect(gmagic, sizeof(gmagic)) == OSPKG_CODEC_GZIP);
+    assert(ospkg_codec_detect(zmagic, 3) == OSPKG_CODEC_NONE);
+    assert(ospkg_codec_detect((const uint8_t *)"raw!", 4) == OSPKG_CODEC_NONE);
+    assert(ospkg_codec_detect(NULL, 4) == OSPKG_CODEC_NONE);
+
+    const size_t n = 40000;
+    uint8_t *src = (uint8_t *)malloc(n);
+    uint8_t *out = (uint8_t *)malloc(n);
+    assert(src && out);
+    for (size_t i = 0; i < n; i++) {
+        src[i] = (uint8_t)((i * 17u + (i >> 7)) & 0xFFu);
+    }
+
+    /* Zstd round-trip through the shared streaming decoder with tiny chunks. */
+    size_t zcap = ZSTD_compressBound(n);
+    uint8_t *zbuf = (uint8_t *)malloc(zcap + 4);
+    assert(zbuf);
+    size_t zsz = ZSTD_compress(zbuf, zcap, src, n, 3);
+    assert(!ZSTD_isError(zsz));
+
+    int finish_rc = 0;
+    ospkg_codec_error_t err = OSPKG_CODEC_ERR_NONE;
+    ssize_t rc = codec_decode_all(OSPKG_CODEC_ZSTD, zbuf, zsz, 7, 0,
+                                  out, n, &finish_rc, &err);
+    assert(rc == 0 && finish_rc == 0 && err == OSPKG_CODEC_ERR_NONE);
+    assert(memcmp(out, src, n) == 0);
+
+    /* Truncated + trailing + output-cap handling. */
+    rc = codec_decode_all(OSPKG_CODEC_ZSTD, zbuf, zsz - 4, 13, 0,
+                          out, n, &finish_rc, &err);
+    assert(rc == -1 && err == OSPKG_CODEC_ERR_TRUNCATED);
+
+    memcpy(zbuf + zsz, "JUNK", 4);
+    rc = codec_decode_all(OSPKG_CODEC_ZSTD, zbuf, zsz + 4, 13, 0,
+                          out, n, &finish_rc, &err);
+    assert(rc == -1 && err == OSPKG_CODEC_ERR_TRAILING);
+
+    rc = codec_decode_all(OSPKG_CODEC_ZSTD, zbuf, zsz, 13, n - 1,
+                          out, n, &finish_rc, &err);
+    assert(rc == -1 && err == OSPKG_CODEC_ERR_LIMIT);
+
+    /* LZ4 frame round-trip through the same shared decoder. */
+    LZ4F_preferences_t prefs;
+    memset(&prefs, 0, sizeof(prefs));
+    prefs.frameInfo.blockSizeID = LZ4F_max64KB;
+    prefs.frameInfo.contentChecksumFlag = LZ4F_contentChecksumEnabled;
+    size_t lcap = LZ4F_compressFrameBound(n, &prefs);
+    uint8_t *lbuf = (uint8_t *)malloc(lcap + 4);
+    assert(lbuf);
+    size_t lsz = LZ4F_compressFrame(lbuf, lcap, src, n, &prefs);
+    assert(!LZ4F_isError(lsz));
+
+    rc = codec_decode_all(OSPKG_CODEC_LZ4, lbuf, lsz, 11, 0,
+                          out, n, &finish_rc, &err);
+    assert(rc == 0 && finish_rc == 0 && err == OSPKG_CODEC_ERR_NONE);
+    assert(memcmp(out, src, n) == 0);
+
+    rc = codec_decode_all(OSPKG_CODEC_LZ4, lbuf, lsz - 4, 11, 0,
+                          out, n, &finish_rc, &err);
+    assert(rc == -1 && err == OSPKG_CODEC_ERR_TRUNCATED);
+
+    memcpy(lbuf + lsz, "JUNK", 4);
+    rc = codec_decode_all(OSPKG_CODEC_LZ4, lbuf, lsz + 4, 11, 0,
+                          out, n, &finish_rc, &err);
+    assert(rc == -1 && err == OSPKG_CODEC_ERR_TRAILING);
+
+    free(zbuf);
+    free(lbuf);
+    free(src);
+    free(out);
 }
 
 static void test_semver(void)
@@ -509,6 +642,7 @@ static void test_pkginfo_and_ustar_security(void)
 int main(void)
 {
     test_zstd_lz4_roundtrip();
+    test_codec_stream();
     test_semver();
     test_index_parsing();
     test_topo_sort();

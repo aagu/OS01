@@ -11,8 +11,7 @@
 #include <unistd.h>
 
 #include "mbedtls/sha256.h"
-#include "zstd.h"
-#include "lz4frame.h"
+#include "ospkg_codec.h"
 
 void ospkg_file_list_free(ospkg_file_list_t *fl)
 {
@@ -184,41 +183,24 @@ static bool is_zero_block(const uint8_t blk[512])
     return true;
 }
 
-/* ---- Streaming archive decompressor (zstd / lz4 in-process, gzip legacy) ---- */
+/* ---- Streaming archive decompressor (zstd / lz4 shared core, gzip legacy) ---- */
 
-typedef enum {
-    OSPKG_COMP_NONE = 0,
-    OSPKG_COMP_ZSTD,
-    OSPKG_COMP_LZ4,
-    OSPKG_COMP_GZIP,
-} ospkg_comp_t;
-
-#define OSPKG_STREAM_IN_CAP  16384u
-#define OSPKG_STREAM_OUT_CAP 16384u
 /* Upper bound on total decompressed stream bytes (payload + tar headers/padding) */
 #define OSPKG_MAX_STREAM_BYTES (OSPKG_MAX_UNPACK_BYTES + (4ULL * 1024ULL * 1024ULL))
 
 typedef struct {
-    ospkg_comp_t codec;
+    ospkg_codec_t codec;
     int arch_fd;
-    /* In-process codecs (zstd / lz4) */
-    ZSTD_DCtx *zctx;
-    LZ4F_dctx *lctx;
-    uint8_t *in_buf;
-    size_t in_cap;
-    size_t in_size;
-    size_t in_pos;
-    uint8_t *out_buf;
-    size_t out_cap;
-    size_t out_size;
-    size_t out_pos;
-    bool in_eof;
-    bool frame_done;
-    bool stream_eof;
+    /* Pre-read magic prefix supplied back to the shared decoder */
+    uint8_t magic_prefix[OSPKG_CODEC_MAGIC_LEN];
+    size_t magic_len;
+    size_t magic_pos;
+    ospkg_codec_stream_t codec_stream;
+    bool codec_ready;
     /* Legacy gzip child process */
     int pipe_rfd;
     pid_t gunzip_pid;
-    /* Total decompressed bytes emitted */
+    /* Total decompressed bytes emitted (gzip path) */
     uint64_t total_out;
 } ospkg_stream_t;
 
@@ -230,21 +212,38 @@ static const char *find_gunzip_bin(void)
     return "/bin/gunzip";
 }
 
+static int ospkg_fd_read_cb(void *ctx, uint8_t *buf, size_t cap, size_t *got)
+{
+    ospkg_stream_t *st = (ospkg_stream_t *)ctx;
+    *got = 0;
+    if (st->magic_pos < st->magic_len) {
+        size_t n = st->magic_len - st->magic_pos;
+        if (n > cap) {
+            n = cap;
+        }
+        memcpy(buf, st->magic_prefix + st->magic_pos, n);
+        st->magic_pos += n;
+        *got = n;
+        return 0;
+    }
+    for (;;) {
+        ssize_t r = read(st->arch_fd, buf, cap);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        *got = (size_t)r;
+        return 0;
+    }
+}
+
 static void ospkg_stream_close(ospkg_stream_t *st)
 {
     if (!st) return;
-    if (st->zctx) {
-        ZSTD_freeDCtx(st->zctx);
-        st->zctx = NULL;
+    if (st->codec_ready) {
+        ospkg_codec_stream_close(&st->codec_stream);
+        st->codec_ready = false;
     }
-    if (st->lctx) {
-        LZ4F_freeDecompressionContext(st->lctx);
-        st->lctx = NULL;
-    }
-    free(st->in_buf);
-    free(st->out_buf);
-    st->in_buf = NULL;
-    st->out_buf = NULL;
     if (st->arch_fd >= 0) {
         close(st->arch_fd);
         st->arch_fd = -1;
@@ -289,50 +288,28 @@ static int ospkg_stream_open(ospkg_stream_t *st, const char *archive_path)
         }
         got += (size_t)r;
     }
-    if (got < 4) {
+    if (got < OSPKG_CODEC_MAGIC_LEN) {
         ospkg_stream_close(st);
         return OSPKG_ERR_VERIFY;
     }
 
-    if (magic[0] == 0x28u && magic[1] == 0xB5u &&
-        magic[2] == 0x2Fu && magic[3] == 0xFDu) {
-        st->codec = OSPKG_COMP_ZSTD;
-    } else if (magic[0] == 0x04u && magic[1] == 0x22u &&
-               magic[2] == 0x4Du && magic[3] == 0x18u) {
-        st->codec = OSPKG_COMP_LZ4;
-    } else if (magic[0] == 0x1Fu && magic[1] == 0x8Bu) {
-        st->codec = OSPKG_COMP_GZIP;
-    } else {
+    st->codec = ospkg_codec_detect(magic, got);
+    if (st->codec == OSPKG_CODEC_NONE) {
         ospkg_stream_close(st);
         return OSPKG_ERR_VERIFY;
     }
 
-    if (st->codec == OSPKG_COMP_ZSTD || st->codec == OSPKG_COMP_LZ4) {
-        st->in_cap = OSPKG_STREAM_IN_CAP;
-        st->out_cap = OSPKG_STREAM_OUT_CAP;
-        st->in_buf = (uint8_t *)malloc(st->in_cap);
-        st->out_buf = (uint8_t *)malloc(st->out_cap);
-        if (!st->in_buf || !st->out_buf) {
+    if (st->codec == OSPKG_CODEC_ZSTD || st->codec == OSPKG_CODEC_LZ4) {
+        memcpy(st->magic_prefix, magic, OSPKG_CODEC_MAGIC_LEN);
+        st->magic_len = OSPKG_CODEC_MAGIC_LEN;
+        st->magic_pos = 0;
+        if (ospkg_codec_stream_init(&st->codec_stream, st->codec,
+                                    ospkg_fd_read_cb, st,
+                                    OSPKG_MAX_STREAM_BYTES) != 0) {
             ospkg_stream_close(st);
             return OSPKG_ERR_IO;
         }
-        memcpy(st->in_buf, magic, 4);
-        st->in_size = 4;
-        st->in_pos = 0;
-
-        if (st->codec == OSPKG_COMP_ZSTD) {
-            st->zctx = ZSTD_createDCtx();
-            if (!st->zctx) {
-                ospkg_stream_close(st);
-                return OSPKG_ERR_IO;
-            }
-        } else {
-            LZ4F_errorCode_t err = LZ4F_createDecompressionContext(&st->lctx, LZ4F_VERSION);
-            if (LZ4F_isError(err)) {
-                ospkg_stream_close(st);
-                return OSPKG_ERR_IO;
-            }
-        }
+        st->codec_ready = true;
         return OSPKG_OK;
     }
 
@@ -373,58 +350,12 @@ static int ospkg_stream_open(ospkg_stream_t *st, const char *archive_path)
     return OSPKG_OK;
 }
 
-static int stream_check_no_trailing_input(ospkg_stream_t *st)
-{
-    if (st->in_pos < st->in_size) {
-        return -1; /* unconsumed trailing bytes after frame end */
-    }
-    if (!st->in_eof) {
-        uint8_t extra;
-        for (;;) {
-            ssize_t r = read(st->arch_fd, &extra, 1);
-            if (r < 0) {
-                if (errno == EINTR) continue;
-                return -1;
-            }
-            if (r == 0) {
-                st->in_eof = true;
-                break;
-            }
-            return -1; /* trailing bytes after frame end */
-        }
-    }
-    return 0;
-}
-
-static int stream_fill_input(ospkg_stream_t *st)
-{
-    if (st->in_pos < st->in_size || st->in_eof) {
-        return 0;
-    }
-    for (;;) {
-        ssize_t r = read(st->arch_fd, st->in_buf, st->in_cap);
-        if (r < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (r == 0) {
-            st->in_eof = true;
-            st->in_pos = 0;
-            st->in_size = 0;
-            return 0;
-        }
-        st->in_pos = 0;
-        st->in_size = (size_t)r;
-        return 0;
-    }
-}
-
 /* Read up to len decompressed bytes. Returns >0 bytes read, 0 on clean EOF, -1 on error. */
 static ssize_t ospkg_stream_read(ospkg_stream_t *st, void *dst, size_t len)
 {
     if (len == 0) return 0;
 
-    if (st->codec == OSPKG_COMP_GZIP) {
+    if (st->codec == OSPKG_CODEC_GZIP) {
         for (;;) {
             ssize_t r = read(st->pipe_rfd, dst, len);
             if (r < 0) {
@@ -441,73 +372,10 @@ static ssize_t ospkg_stream_read(ospkg_stream_t *st, void *dst, size_t len)
         }
     }
 
-    for (;;) {
-        if (st->out_pos < st->out_size) {
-            size_t avail = st->out_size - st->out_pos;
-            size_t take = (avail < len) ? avail : len;
-            memcpy(dst, st->out_buf + st->out_pos, take);
-            st->out_pos += take;
-            if (st->total_out + (uint64_t)take > OSPKG_MAX_STREAM_BYTES) {
-                return -1;
-            }
-            st->total_out += (uint64_t)take;
-            return (ssize_t)take;
-        }
-
-        if (st->stream_eof) {
-            return 0;
-        }
-
-        if (st->frame_done) {
-            if (stream_check_no_trailing_input(st) != 0) {
-                return -1;
-            }
-            st->stream_eof = true;
-            return 0;
-        }
-
-        if (stream_fill_input(st) != 0) {
-            return -1;
-        }
-        if (st->in_pos == st->in_size && st->in_eof) {
-            /* Reached EOF before compressed frame terminated -> truncated archive */
-            return -1;
-        }
-
-        st->out_pos = 0;
-        st->out_size = 0;
-
-        if (st->codec == OSPKG_COMP_ZSTD) {
-            ZSTD_inBuffer input = { st->in_buf, st->in_size, st->in_pos };
-            ZSTD_outBuffer output = { st->out_buf, st->out_cap, 0 };
-            size_t ret = ZSTD_decompressStream(st->zctx, &output, &input);
-            if (ZSTD_isError(ret)) {
-                return -1;
-            }
-            st->in_pos = input.pos;
-            st->out_size = output.pos;
-            if (ret == 0) {
-                st->frame_done = true;
-            } else if (output.pos == 0 && st->in_pos == st->in_size && st->in_eof) {
-                return -1;
-            }
-        } else {
-            size_t src_sz = st->in_size - st->in_pos;
-            size_t dst_sz = st->out_cap;
-            size_t ret = LZ4F_decompress(st->lctx, st->out_buf, &dst_sz,
-                                         st->in_buf + st->in_pos, &src_sz, NULL);
-            if (LZ4F_isError(ret)) {
-                return -1;
-            }
-            st->in_pos += src_sz;
-            st->out_size = dst_sz;
-            if (ret == 0) {
-                st->frame_done = true;
-            } else if (src_sz == 0 && dst_sz == 0) {
-                return -1;
-            }
-        }
+    if (!st->codec_ready) {
+        return -1;
     }
+    return ospkg_codec_stream_read(&st->codec_stream, dst, len);
 }
 
 static int ospkg_stream_read_exact(ospkg_stream_t *st, void *buf, size_t n)
@@ -529,7 +397,7 @@ static int ospkg_stream_read_exact(ospkg_stream_t *st, void *buf, size_t n)
 
 static int ospkg_stream_finish(ospkg_stream_t *st)
 {
-    if (st->codec == OSPKG_COMP_GZIP) {
+    if (st->codec == OSPKG_CODEC_GZIP) {
         if (st->pipe_rfd >= 0) {
             close(st->pipe_rfd);
             st->pipe_rfd = -1;
@@ -546,10 +414,10 @@ static int ospkg_stream_finish(ospkg_stream_t *st)
         return 0;
     }
 
-    if (!st->frame_done || !st->stream_eof) {
+    if (!st->codec_ready) {
         return -1;
     }
-    return stream_check_no_trailing_input(st);
+    return ospkg_codec_stream_finish(&st->codec_stream);
 }
 
 static int parse_tar_octal(const uint8_t *field, size_t len, uint64_t *out)

@@ -46,6 +46,7 @@ OSPKG_SRCS := \
 	ospkg_util.c \
 	ospkg_index.c \
 	ospkg_pkg.c \
+	ospkg_codec.c \
 	ospkg_db.c \
 	ospkg_txn.c \
 	ospkg_fetch.c \
@@ -59,7 +60,7 @@ OSPKG_OBJS := \
 
 ifneq ($(strip $(RUNTIME_TARGET_user)),)
 
-$(OSPKG_BUILD_DIR)/%.o: $(OSPKG_SRC_DIR)/%.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
+$(OSPKG_BUILD_DIR)/%.o: $(OSPKG_SRC_DIR)/%.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SRC_DIR)/ospkg_codec.h $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
 	@mkdir -p $(dir $@)
 	@$(TARGET_CC) $(OSPKG_CFLAGS) -c $< -o $@
 
@@ -90,6 +91,7 @@ OSPKG_HOST_ZSTD_SRCS   := $(ZSTD_COMMON_SOURCES) $(ZSTD_COMPRESS_SOURCES) $(ZSTD
 OSPKG_HOST_ZSTD_OBJS   := $(patsubst %.c,$(OSPKG_HOST_COMP_OBJDIR)/zstd/%.o,$(OSPKG_HOST_ZSTD_SRCS))
 OSPKG_HOST_LZ4_OBJS    := $(patsubst %.c,$(OSPKG_HOST_COMP_OBJDIR)/lz4/%.o,$(LZ4_SOURCES))
 OSPKG_HOST_MAIN_OBJ    := $(OSPKG_HOST_COMP_OBJDIR)/ospkg_compress.o
+OSPKG_HOST_CODEC_OBJ   := $(OSPKG_HOST_COMP_OBJDIR)/ospkg_codec.o
 
 $(OSPKG_HOST_COMP_OBJDIR)/zstd/%.o: $(OSPKG_HOST_ZSTD_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -101,12 +103,17 @@ $(OSPKG_HOST_COMP_OBJDIR)/lz4/%.o: $(OSPKG_HOST_LZ4_DIR)/%.c
 	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -w -DXXH_NAMESPACE=LZ4_ \
 	  -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
 
-$(OSPKG_HOST_MAIN_OBJ): $(OS01_ROOT)/tools/ospkg_compress.c
+$(OSPKG_HOST_MAIN_OBJ): $(OS01_ROOT)/tools/ospkg_compress.c $(OS01_ROOT)/user/ospkg/ospkg_codec.h
 	@mkdir -p $(dir $@)
 	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -Wall -Wextra \
-	  -I$(OSPKG_HOST_ZSTD_DIR) -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
+	  -I$(OS01_ROOT)/user/ospkg -I$(OSPKG_HOST_ZSTD_DIR) -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
 
-$(OSPKG_HOST_COMPRESS): $(OSPKG_HOST_MAIN_OBJ) $(OSPKG_HOST_ZSTD_OBJS) $(OSPKG_HOST_LZ4_OBJS)
+$(OSPKG_HOST_CODEC_OBJ): $(OS01_ROOT)/user/ospkg/ospkg_codec.c $(OS01_ROOT)/user/ospkg/ospkg_codec.h
+	@mkdir -p $(dir $@)
+	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -Wall -Wextra \
+	  -I$(OS01_ROOT)/user/ospkg -I$(OSPKG_HOST_ZSTD_DIR) -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
+
+$(OSPKG_HOST_COMPRESS): $(OSPKG_HOST_MAIN_OBJ) $(OSPKG_HOST_CODEC_OBJ) $(OSPKG_HOST_ZSTD_OBJS) $(OSPKG_HOST_LZ4_OBJS)
 	@mkdir -p $(dir $@)
 	@echo "  [host]  LD  $@"
 	@$(OSPKG_HOST_CC) -O2 $^ -o $@

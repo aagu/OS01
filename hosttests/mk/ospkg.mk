@@ -24,6 +24,7 @@ OSPKG_HOST_OBJS := \
 	$(TEST_BLD)/ospkg_util.o \
 	$(TEST_BLD)/ospkg_index.o \
 	$(TEST_BLD)/ospkg_pkg.o \
+	$(TEST_BLD)/ospkg_codec.o \
 	$(TEST_BLD)/ospkg_db.o \
 	$(TEST_BLD)/ospkg_txn.o \
 	$(TEST_BLD)/ospkg_fetch.o \
@@ -42,7 +43,11 @@ $(TEST_BLD)/ospkg_index.o: $(OSPKG_SRC_DIR)/ospkg_index.c $(OSPKG_SRC_DIR)/ospkg
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/ospkg_pkg.o: $(OSPKG_SRC_DIR)/ospkg_pkg.c $(OSPKG_SRC_DIR)/ospkg.h
+$(TEST_BLD)/ospkg_pkg.o: $(OSPKG_SRC_DIR)/ospkg_pkg.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SRC_DIR)/ospkg_codec.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/ospkg_codec.o: $(OSPKG_SRC_DIR)/ospkg_codec.c $(OSPKG_SRC_DIR)/ospkg_codec.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 

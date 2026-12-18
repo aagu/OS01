@@ -19,6 +19,8 @@
 #include "zstd.h"
 #include "lz4frame.h"
 
+#include "ospkg_codec.h"
+
 #define IO_CHUNK_SIZE 65536u
 
 static int write_all(FILE *fp, const void *buf, size_t len)
@@ -105,66 +107,74 @@ static int compress_zstd(FILE *fin, FILE *fout, int level)
     return rc;
 }
 
-static int decompress_zstd(FILE *fin, FILE *fout)
+static const char *codec_name(ospkg_codec_t codec)
 {
-    ZSTD_DCtx *dctx = ZSTD_createDCtx();
-    if (!dctx) {
-        fprintf(stderr, "ospkg-compress: ZSTD_createDCtx failed\n");
+    return codec == OSPKG_CODEC_ZSTD ? "zstd" : "lz4";
+}
+
+static int host_read_cb(void *ctx, uint8_t *buf, size_t cap, size_t *got)
+{
+    FILE *fin = (FILE *)ctx;
+    size_t n = fread(buf, 1, cap, fin);
+    if (ferror(fin)) {
+        return -1;
+    }
+    *got = n;
+    return 0;
+}
+
+static void report_decompress_error(const ospkg_codec_stream_t *dec,
+                                    ospkg_codec_t codec)
+{
+    switch (dec->error) {
+    case OSPKG_CODEC_ERR_IO:
+        fprintf(stderr, "ospkg-compress: read error: %s\n", strerror(errno));
+        break;
+    case OSPKG_CODEC_ERR_TRUNCATED:
+        fprintf(stderr, "ospkg-compress: truncated %s frame\n", codec_name(codec));
+        break;
+    case OSPKG_CODEC_ERR_TRAILING:
+        fprintf(stderr, "ospkg-compress: trailing data after %s frame\n",
+                codec_name(codec));
+        break;
+    default:
+        fprintf(stderr, "ospkg-compress: %s decompress error\n", codec_name(codec));
+        break;
+    }
+}
+
+static int decompress_stream(FILE *fin, FILE *fout, ospkg_codec_t codec)
+{
+    ospkg_codec_stream_t dec;
+    if (ospkg_codec_stream_init(&dec, codec, host_read_cb, fin, 0) != 0) {
+        fprintf(stderr, "ospkg-compress: %s decompress init failed\n",
+                codec_name(codec));
         return 1;
     }
 
-    size_t in_cap = ZSTD_DStreamInSize();
-    size_t out_cap = ZSTD_DStreamOutSize();
-    uint8_t *in_buf = (uint8_t *)malloc(in_cap);
-    uint8_t *out_buf = (uint8_t *)malloc(out_cap);
-    if (!in_buf || !out_buf) {
-        fprintf(stderr, "ospkg-compress: out of memory\n");
-        free(in_buf);
-        free(out_buf);
-        ZSTD_freeDCtx(dctx);
-        return 1;
-    }
-
+    uint8_t out_buf[IO_CHUNK_SIZE];
     int rc = 0;
-    size_t last_ret = 1;
     for (;;) {
-        size_t nread = fread(in_buf, 1, in_cap, fin);
-        if (ferror(fin)) {
-            fprintf(stderr, "ospkg-compress: read error: %s\n", strerror(errno));
+        ssize_t n = ospkg_codec_stream_read(&dec, out_buf, sizeof(out_buf));
+        if (n < 0) {
+            report_decompress_error(&dec, codec);
             rc = 1;
             break;
         }
-        if (nread == 0) {
+        if (n == 0) {
             break;
         }
-        ZSTD_inBuffer input = { in_buf, nread, 0 };
-        while (input.pos < input.size) {
-            ZSTD_outBuffer output = { out_buf, out_cap, 0 };
-            last_ret = ZSTD_decompressStream(dctx, &output, &input);
-            if (ZSTD_isError(last_ret)) {
-                fprintf(stderr, "ospkg-compress: zstd decompress error: %s\n",
-                        ZSTD_getErrorName(last_ret));
-                rc = 1;
-                break;
-            }
-            if (write_all(fout, out_buf, output.pos) != 0) {
-                fprintf(stderr, "ospkg-compress: write error: %s\n", strerror(errno));
-                rc = 1;
-                break;
-            }
-        }
-        if (rc != 0) {
+        if (write_all(fout, out_buf, (size_t)n) != 0) {
+            fprintf(stderr, "ospkg-compress: write error: %s\n", strerror(errno));
+            rc = 1;
             break;
         }
     }
-    if (rc == 0 && last_ret != 0) {
-        fprintf(stderr, "ospkg-compress: truncated zstd frame\n");
+    if (rc == 0 && ospkg_codec_stream_finish(&dec) != 0) {
+        report_decompress_error(&dec, codec);
         rc = 1;
     }
-
-    free(in_buf);
-    free(out_buf);
-    ZSTD_freeDCtx(dctx);
+    ospkg_codec_stream_close(&dec);
     return rc;
 }
 
@@ -252,74 +262,6 @@ static int compress_lz4(FILE *fin, FILE *fout, int level)
     return rc;
 }
 
-static int decompress_lz4(FILE *fin, FILE *fout)
-{
-    LZ4F_dctx *dctx = NULL;
-    LZ4F_errorCode_t err = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
-    if (LZ4F_isError(err)) {
-        fprintf(stderr, "ospkg-compress: LZ4F_createDecompressionContext failed: %s\n",
-                LZ4F_getErrorName(err));
-        return 1;
-    }
-
-    uint8_t *in_buf = (uint8_t *)malloc(IO_CHUNK_SIZE);
-    uint8_t *out_buf = (uint8_t *)malloc(IO_CHUNK_SIZE);
-    if (!in_buf || !out_buf) {
-        fprintf(stderr, "ospkg-compress: out of memory\n");
-        free(in_buf);
-        free(out_buf);
-        LZ4F_freeDecompressionContext(dctx);
-        return 1;
-    }
-
-    int rc = 0;
-    size_t hint = 1;
-    for (;;) {
-        size_t nread = fread(in_buf, 1, IO_CHUNK_SIZE, fin);
-        if (ferror(fin)) {
-            fprintf(stderr, "ospkg-compress: read error: %s\n", strerror(errno));
-            rc = 1;
-            break;
-        }
-        if (nread == 0) {
-            break;
-        }
-        size_t pos = 0;
-        while (pos < nread) {
-            size_t src_sz = nread - pos;
-            size_t dst_sz = IO_CHUNK_SIZE;
-            hint = LZ4F_decompress(dctx, out_buf, &dst_sz, in_buf + pos, &src_sz, NULL);
-            if (LZ4F_isError(hint)) {
-                fprintf(stderr, "ospkg-compress: lz4 decompress error: %s\n",
-                        LZ4F_getErrorName(hint));
-                rc = 1;
-                break;
-            }
-            if (write_all(fout, out_buf, dst_sz) != 0) {
-                fprintf(stderr, "ospkg-compress: write error: %s\n", strerror(errno));
-                rc = 1;
-                break;
-            }
-            pos += src_sz;
-            if (src_sz == 0 && dst_sz == 0) {
-                break;
-            }
-        }
-        if (rc != 0) {
-            break;
-        }
-    }
-    if (rc == 0 && hint != 0) {
-        fprintf(stderr, "ospkg-compress: truncated lz4 frame\n");
-        rc = 1;
-    }
-
-    free(in_buf);
-    free(out_buf);
-    LZ4F_freeDecompressionContext(dctx);
-    return rc;
-}
-
 static void usage(void)
 {
     fprintf(stderr,
@@ -381,9 +323,11 @@ int main(int argc, char **argv)
 
     int rc;
     if (is_zstd) {
-        rc = decompress ? decompress_zstd(fin, fout) : compress_zstd(fin, fout, level);
+        rc = decompress ? decompress_stream(fin, fout, OSPKG_CODEC_ZSTD)
+                        : compress_zstd(fin, fout, level);
     } else {
-        rc = decompress ? decompress_lz4(fin, fout) : compress_lz4(fin, fout, level);
+        rc = decompress ? decompress_stream(fin, fout, OSPKG_CODEC_LZ4)
+                        : compress_lz4(fin, fout, level);
     }
 
     if (fflush(fout) != 0) {
