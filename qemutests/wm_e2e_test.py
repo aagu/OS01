@@ -27,8 +27,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from qemutests.boot_suite import write_suite_report  # noqa: E402
 from qemutests.gui_input_test import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
-from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.gui_test import (  # noqa: E402
     QmpClient,
     Surface,
@@ -133,74 +134,28 @@ class WmCaseRunner:
         self.qmp: Optional[Any] = None
         self.session: Optional[Any] = None
 
-    def _wait_shell(self) -> bool:
-        deadline = time.monotonic() + self.boot_timeout
-        while time.monotonic() < deadline:
-            text = self.session.text
-            if text.endswith("# ") or "\n# " in text:
-                return True
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
-        return False
-
-    def _send_canary(self, timeout: float = 5.0) -> bool:
-        nonce = f"CANARY_{self.smp}_{time.time_ns()}"
-        cmd = f"printf '__SHELL_%s__\\n' {nonce}\n".encode()
-        offset_before = len(self.session.text)
-        self.session.send(cmd)
-        pat = re.compile(rf"(^|\n)__SHELL_{re.escape(nonce)}__(\r?\n|$)")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if pat.search(self.session.text[offset_before:]):
-                return True
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
-        return False
+    def _serial_text(self) -> str:
+        if isinstance(self.session, MachineSession):
+            if self.session.serial_log.is_file():
+                return self.session.serial_log.read_text(encoding="utf-8", errors="replace")
+            return ""
+        return getattr(self.session, "text", "")
 
     def _run_cmd_with_rc(self, cmd: str, timeout: float = 10.0) -> Tuple[bool, int, str]:
-        nonce = f"CMD_{self.smp}_{time.time_ns()}"
-        full_cmd = f"{cmd}\nprintf '__EXIT_%s_%d__\\n' {nonce} $?\n".encode()
-        offset_before = len(self.session.text)
-        self.session.send(full_cmd)
-        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            m = pat.search(self.session.text[offset_before:])
-            if m:
-                return True, int(m.group(2)), self.session.text[offset_before:]
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
-        return False, -1, self.session.text[offset_before:]
+        try:
+            rc, out = self.session.exec_cmd(cmd, timeout=timeout)
+            return True, rc, out
+        except TimeoutError:
+            return False, -1, ""
 
     def _read_kv_file(self, guest_path: str, timeout: float = 3.0) -> Optional[Dict[str, str]]:
-        nonce = f"KV_{self.smp}_{time.time_ns()}"
-        cmd = (
-            f"if [ -f {guest_path} ]; then "
-            f"printf '__KV_B_%s__\\n' {nonce}; cat {guest_path}; printf '\\n__KV_E_%s__\\n' {nonce}; "
-            f"fi\n"
-        ).encode()
-        offset_before = len(self.session.text)
-        self.session.send(cmd)
-        pat = re.compile(
-            rf"__KV_B_{re.escape(nonce)}__\r?\n(.*?)\r?\n__KV_E_{re.escape(nonce)}__",
-            re.DOTALL,
+        ok, rc, out = self._run_cmd_with_rc(
+            f"if [ -f {guest_path} ]; then cat {guest_path}; else exit 42; fi",
+            timeout=timeout,
         )
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            m = pat.search(self.session.text[offset_before:])
-            if m:
-                return _parse_kv_file(m.group(1))
-            try:
-                self.session.observe(0.05)
-            except Exception:
-                pass
-        return None
+        if not ok or rc != 0:
+            return None
+        return _parse_kv_file(out)
 
     def _wait_kv(
         self,
@@ -238,11 +193,8 @@ class WmCaseRunner:
             return None
 
     def _observe_check_panic(self, label: str, reasons: List[str]) -> bool:
-        try:
-            self.session.observe(0.2)
-        except Exception:
-            pass
-        if _panic_in(self.session.text):
+        time.sleep(0.2)
+        if _panic_in(self._serial_text()):
             reasons.append(f"[{label}] kernel panic detected in serial log")
             return False
         return True
@@ -289,7 +241,7 @@ class WmCaseRunner:
 
     def _serial_tail(self, limit: int = 1200) -> str:
         try:
-            text = self.session.text
+            text = self._serial_text()
             return (" | serial tail: " + text[-limit:].replace("\n", "\\n")) if text else ""
         except Exception:
             return ""
@@ -310,40 +262,39 @@ class WmCaseRunner:
         reasons: List[str] = []
         outcomes: List[dict] = []
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        qmp_sock = f"/tmp/os01-wm-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
-        testchan_log = self.run_dir / "testchan.log"
-        argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
-        if not self.session_factory:
-            argv.extend([
-                "-chardev", f"file,id=os01test,path={testchan_log}",
-                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
-                "-device", "pvpanic",
-            ])
-
         try:
             if self.session_factory:
+                qmp_sock = f"/tmp/os01-wm-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
+                argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
                 self.session = self.session_factory(argv, self.run_dir, self.timeout, writable_stdin=True)
+                self.session.start()
+                self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
+                self.qmp.connect()
             else:
-                from qemutests.harness.process import ProcessSession
-
-                self.session = ProcessSession(
-                    argv=argv,
-                    run_dir=self.run_dir,
-                    timeout_s=self.timeout,
-                    writable_stdin=True,
+                profile = MachineProfile(
+                    arch="x86_64",
+                    firmware=str(self.firmware),
+                    image=str(self.image),
+                    cpus=self.smp,
+                    memory="512",
+                    snapshot=True,
+                    interactive=True,
+                    pvpanic=True,
+                    extra_qemu_args=["-accel", "tcg"],
                 )
-            self.session.start()
+                self.session = MachineSession(profile, run_dir=self.run_dir)
+                self.session.start()
+                self.qmp = self.qmp_factory(str(self.session.qmp_socket)) if self.qmp_factory else self.session.qmp
+                if self.qmp_factory:
+                    self.qmp.connect()
         except Exception as exc:
-            reasons.append(f"QEMU launch failed: {exc}")
+            reasons.append(f"QEMU/QMP launch failed: {exc}")
             self.close()
             return False, reasons, outcomes
 
         try:
-            try:
-                self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
-                self.qmp.connect()
-            except Exception as exc:
-                reasons.append(f"QMP connect failed: {exc}")
+            if self.qmp is None:
+                reasons.append("QMP connect failed")
                 return False, reasons, outcomes
 
             set_transcript = getattr(self.qmp, "set_transcript", None)
@@ -357,8 +308,10 @@ class WmCaseRunner:
             # ── 0. Boot & handshake ──
             case_name = "boot/handshake"
             self.log(f"  [wm smp={self.smp}] {case_name}")
-            if not self._wait_shell() or not self._send_canary(timeout=self.cmd_timeout):
-                return self._fail(reasons, outcomes, case_name, "boot/shell handshake failed")
+            try:
+                self.session.wait_ready(timeout=self.boot_timeout)
+            except TimeoutError as exc:
+                return self._fail(reasons, outcomes, case_name, f"boot/testd handshake failed: {exc}")
             terminal_shot = self._screendump("01_terminal", reasons)
             if terminal_shot is None:
                 return self._fail(reasons, outcomes, case_name, "initial screendump failed")
@@ -635,13 +588,15 @@ class WmCaseRunner:
             ok, rc, _ = self._run_cmd_with_rc("/bin/desktop smoke", timeout=self.cmd_timeout)
             if not ok or rc != 0:
                 return self._fail(reasons, outcomes, case_name, f"post-wm desktop smoke failed (ok={ok}, rc={rc})")
-            if not self._send_canary(timeout=self.cmd_timeout):
+            ok, rc, _ = self._run_cmd_with_rc("true", timeout=self.cmd_timeout)
+            if not ok or rc != 0:
                 return self._fail(reasons, outcomes, case_name, "guest unresponsive after wm shutdown")
             if not self._observe_check_panic(case_name, reasons):
                 return self._fail(reasons, outcomes, case_name, "kernel panic detected")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
-            if not self.session_factory and testchan_log.exists():
-                v2_res = TestChanReader(testchan_log).finish()
+            if isinstance(self.session, MachineSession):
+                self.session.quit_testd(timeout=15.0)
+                v2_res = self.session.finish_testchan()
                 for perr in v2_res.errors:
                     reasons.append(f"testchan v2 {perr.kind}: {perr.detail}")
                 if v2_res.failure_class:
@@ -653,6 +608,19 @@ class WmCaseRunner:
             self.close()
 
     def close(self) -> None:
+        if isinstance(self.session, MachineSession):
+            if self.qmp is not None and self.qmp is not self.session.qmp:
+                try:
+                    self.qmp.close()
+                except Exception:
+                    pass
+            self.qmp = None
+            try:
+                self.session.stop()
+            except Exception:
+                pass
+            self.session = None
+            return
         if self.qmp is not None:
             try:
                 self.qmp.close()
@@ -757,43 +725,30 @@ def run_matrix(
         ok = False
 
     if archive is not None:
-        try:
-            from qemutests.harness.result import RunReport
-
-            report = RunReport(
-                schema_version=1,
-                run_id=archive.run_dir.name,
-                git_revision="unknown",
-                git_dirty=False,
-                profile=os.environ.get("OS01_PROFILE", "default"),
-                suite="wm",
-                request=None,
-                declared_ids=None,
-                observed_ids=None,
-                argv=[],
-                cpu_count=target_cpus[-1] if target_cpus else 1,
-                memory_mib=512,
-                tool_versions={},
-                firmware_path=str(firmware),
-                firmware_sha256_before=fw_before,
-                firmware_sha256_after=fw_after,
-                image_path=str(image),
-                image_sha256_before=img_before,
-                image_sha256_after=img_after,
-                utc_started_at=datetime.now(timezone.utc).isoformat(),
-                duration_s=0.0,
-                runner_exit_code=0 if ok else 1,
-                child_exit_code=None,
-                stopped_by_runner=False,
-                status="PASS" if ok else "FAIL",
-                count_unit="case",
-                outcomes=all_outcomes,
-                stdout_log=str(archive.run_dir / "stdout.log"),
-                stderr_log=str(archive.run_dir / "stderr.log"),
-            )
-            archive.write(report)
-        except Exception as exc:
-            log(f"  [wm] warning: failed to write RunReport: {exc}")
+        write_suite_report(
+            archive,
+            suite="wm",
+            argv=[],
+            profile=os.environ.get("OS01_PROFILE", "default"),
+            session=None,
+            started_monotonic=time.monotonic(),
+            status="PASS" if ok else "FAIL",
+            runner_exit_code=0 if ok else 1,
+            errors=[],
+            cpu=target_cpus[-1] if target_cpus else 1,
+            memory_mib=512,
+            firmware=firmware,
+            image=image,
+            firmware_sha256_before=fw_before,
+            image_sha256_before=img_before,
+            firmware_sha256_after=fw_after,
+            image_sha256_after=img_after,
+            stopped_by_runner=False,
+            count_unit="case",
+            outcomes=all_outcomes,
+            skip_git=True,
+            warn_only=True,
+        )
 
     return ok, reasons
 

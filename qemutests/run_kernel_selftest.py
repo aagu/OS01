@@ -14,16 +14,6 @@ Exit codes:
 
 from __future__ import annotations
 
-TEST_MANIFEST = {
-    "id": "kernel_selftest",
-    "layer": "qemu_e2e",
-    "subsystem": "selftest",
-    "timing": "strict",
-    "tier": "pr",
-    "scenarios": ["selftest.boot", "selftest.intr_dispatch"],
-    "entrypoint": "test-kernel-selftest",
-}
-
 import argparse
 import os
 import subprocess

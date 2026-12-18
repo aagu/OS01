@@ -23,10 +23,10 @@ TEST_QEMU_FLAVOR_phase-0 =
 TEST_QEMU_FLAVOR_resolution = 
 TEST_QEMU_FLAVOR_systest = OS01_SYSTEST=1
 TEST_QEMU_FLAVOR_terminal-present = TERM_PRESENT_TEST=1
-TEST_QEMU_FLAVOR_terminal-wm = 
+TEST_QEMU_FLAVOR_terminal-wm = OS01_TESTD=1
 TEST_QEMU_FLAVOR_usb-boot = 
 TEST_QEMU_FLAVOR_usb-hid = 
-TEST_QEMU_FLAVOR_wm = 
+TEST_QEMU_FLAVOR_wm = OS01_TESTD=1
 
 TEST_QEMU_IMG_arch10-capacity = $(TEST_ARCH10_CAPACITY_IMAGE)
 TEST_QEMU_IMG_arch6-fsstress = $(TEST_ARCH6_FSSTRESS_IMAGE)
@@ -50,10 +50,10 @@ TEST_QEMU_IMG_phase-0 = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_resolution = $(DISK_IMG)
 TEST_QEMU_IMG_systest = $(TEST_SYSTEST_IMAGE)
 TEST_QEMU_IMG_terminal-present = $(TEST_TERMINAL_PRESENT_IMAGE)
-TEST_QEMU_IMG_terminal-wm = $(NORMAL_IMAGE)
+TEST_QEMU_IMG_terminal-wm = $(BUILD_DIR)/image/testd/disk.img
 TEST_QEMU_IMG_usb-boot = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_usb-hid = $(NORMAL_IMAGE)
-TEST_QEMU_IMG_wm = $(NORMAL_IMAGE)
+TEST_QEMU_IMG_wm = $(BUILD_DIR)/image/testd/disk.img
 
 define TEST_SUITE_CATALOG_DATA
 aarch64-boot-contract	aarch64-clang	uefi	boot-contract	1,2,4	512	120	isolated	exclusive	nightly	test-aarch64 MODE=boot-contract	-	-	strict
@@ -98,9 +98,9 @@ resolution-fault	x86_64-clang	x86-qemu	resolution-test	1	512	60	isolated	shared	
 systest	x86_64-clang	x86-qemu	systest	1,2	512	120	isolated	shared	pr	test-qemu SUITE=systest	_test-suite-prepare	_test-suite-run	strict
 systest-repeat	x86_64-clang	x86-qemu	none	1	512	180	read-only	shared	nightly	test-syscall-repeat	-	-	strict
 terminal-present	x86_64-clang	x86-qemu	terminal-present	1	512	60	isolated	exclusive	nightly	test-qemu SUITE=terminal-present	_test-suite-prepare	_test-suite-run	tolerant
-terminal-wm	x86_64-clang	x86-qemu	none	1,2	512	150	read-only	shared	nightly	test-qemu SUITE=terminal-wm	_test-suite-prepare	_test-suite-run	strict
+terminal-wm	x86_64-clang	x86-qemu	testd	1,2	512	150	read-only	shared	nightly	test-qemu SUITE=terminal-wm	_test-suite-prepare	_test-suite-run	strict
 usb-boot	x86_64-clang	x86-qemu	none	1,2	512	120	isolated	exclusive	nightly	test-qemu SUITE=usb-boot			strict
 usb-hid	x86_64-clang	x86-qemu	none	1,2	512	180	isolated	exclusive	nightly	test-qemu SUITE=usb-hid			strict
-wm	x86_64-clang	x86-qemu	none	1,2	512	120	read-only	shared	nightly	test-qemu SUITE=wm	_test-suite-prepare	_test-suite-run	strict
+wm	x86_64-clang	x86-qemu	testd	1,2	512	120	read-only	shared	nightly	test-qemu SUITE=wm	_test-suite-prepare	_test-suite-run	strict
 endef
 export TEST_SUITE_CATALOG_DATA

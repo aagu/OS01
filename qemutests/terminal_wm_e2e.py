@@ -26,8 +26,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from qemutests.boot_suite import write_suite_report  # noqa: E402
 from qemutests.gui_input_test import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
-from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.gui_test import (  # noqa: E402
     QmpClient,
     Surface,
@@ -118,78 +119,28 @@ class TerminalWmCaseRunner:
         self.qmp: Optional[Any] = None
         self.session: Optional[Any] = None
 
-    def _wait_shell(self) -> bool:
-        deadline = time.monotonic() + self.boot_timeout
-        while time.monotonic() < deadline:
-            text = self.session.text
-            if text.endswith("# ") or "\n# " in text:
-                return True
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
-        return False
-
-    def _send_canary(self, timeout: float = 5.0) -> bool:
-        nonce = f"CANARY_{self.smp}_{time.time_ns()}"
-        cmd = f"printf '__SHELL_%s__\\n' {nonce}\n".encode()
-        offset_before = len(self.session.text)
-        self.session.send(cmd)
-        pat = re.compile(rf"(^|\n)__SHELL_{re.escape(nonce)}__(\r?\n|$)")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if pat.search(self.session.text[offset_before:]):
-                return True
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
-        return False
+    def _serial_text(self) -> str:
+        if isinstance(self.session, MachineSession):
+            if self.session.serial_log.is_file():
+                return self.session.serial_log.read_text(encoding="utf-8", errors="replace")
+            return ""
+        return getattr(self.session, "text", "")
 
     def _run_cmd_with_rc(self, cmd: str, timeout: float = 10.0) -> Tuple[bool, int, str]:
-        nonce = f"CMD_{self.smp}_{time.time_ns()}"
-        full_cmd = f"{cmd}\nprintf '__EXIT_%s_%d__\\n' {nonce} $?\n".encode()
-        offset_before = len(self.session.text)
-        self.session.send(full_cmd)
-        pat = re.compile(rf"(^|\n)__EXIT_{re.escape(nonce)}_(-?\d+)__(\r?\n|$)")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            m = pat.search(self.session.text[offset_before:])
-            if m:
-                return True, int(m.group(2)), self.session.text[offset_before:]
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
-        return False, -1, self.session.text[offset_before:]
+        try:
+            rc, out = self.session.exec_cmd(cmd, timeout=timeout)
+            return True, rc, out
+        except TimeoutError:
+            return False, -1, ""
 
     def _read_text_file(self, guest_path: str, timeout: float = 3.0) -> Optional[str]:
-        nonce = f"TF_{self.smp}_{time.time_ns()}"
-        cmd = (
-            f"if [ -f {guest_path} ]; then "
-            f"printf '__TF_B_%s__\\n' {nonce}; cat {guest_path}; printf '\\n__TF_E_%s__\\n' {nonce}; "
-            f"else printf '__TF_MISS_%s__\\n' {nonce}; fi\n"
-        ).encode()
-        offset_before = len(self.session.text)
-        self.session.send(cmd)
-        pat_ok = re.compile(
-            rf"__TF_B_{re.escape(nonce)}__\r?\n(.*?)\r?\n__TF_E_{re.escape(nonce)}__",
-            re.DOTALL,
+        ok, rc, out = self._run_cmd_with_rc(
+            f"if [ -f {guest_path} ]; then cat {guest_path}; else exit 42; fi",
+            timeout=timeout,
         )
-        pat_miss = re.compile(rf"__TF_MISS_{re.escape(nonce)}__")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            chunk = self.session.text[offset_before:]
-            m = pat_ok.search(chunk)
-            if m:
-                return m.group(1)
-            if pat_miss.search(chunk):
-                return None
-            try:
-                self.session.observe(0.05)
-            except Exception:
-                pass
-        return None
+        if not ok or rc != 0:
+            return None
+        return out.rstrip("\r\n")
 
     def _wait_file_contains(self, guest_path: str, needle: str, timeout: float = 12.0) -> Optional[str]:
         deadline = time.monotonic() + timeout
@@ -270,19 +221,17 @@ class TerminalWmCaseRunner:
                 latest = shot
                 if surface_diff(baseline, shot) >= 0.002:
                     return shot
-            try:
-                self.session.observe(0.1)
-            except Exception:
-                pass
+            if not isinstance(self.session, MachineSession):
+                try:
+                    self.session.observe(0.1)
+                except Exception:
+                    pass
             time.sleep(0.15)
         return latest
 
     def _observe_check_panic(self, label: str, reasons: List[str]) -> bool:
-        try:
-            self.session.observe(0.2)
-        except Exception:
-            pass
-        if _panic_in(self.session.text):
+        time.sleep(0.2)
+        if _panic_in(self._serial_text()):
             reasons.append(f"[{label}] kernel panic detected in serial log")
             return False
         return True
@@ -357,7 +306,7 @@ class TerminalWmCaseRunner:
 
     def _serial_tail(self, limit: int = 1200) -> str:
         try:
-            text = self.session.text
+            text = self._serial_text()
             return (" | serial tail: " + text[-limit:].replace("\n", "\\n")) if text else ""
         except Exception:
             return ""
@@ -378,40 +327,39 @@ class TerminalWmCaseRunner:
         reasons: List[str] = []
         outcomes: List[dict] = []
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        qmp_sock = f"/tmp/os01-term-wm-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
-        testchan_log = self.run_dir / "testchan.log"
-        argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
-        if not self.session_factory:
-            argv.extend([
-                "-chardev", f"file,id=os01test,path={testchan_log}",
-                "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
-                "-device", "pvpanic",
-            ])
-
         try:
             if self.session_factory:
+                qmp_sock = f"/tmp/os01-term-wm-smp{self.smp}-{uuid.uuid4().hex[:8]}.sock"
+                argv = _qemu_argv(str(self.image), str(self.firmware), qmp_sock, smp=self.smp)
                 self.session = self.session_factory(argv, self.run_dir, self.timeout, writable_stdin=True)
+                self.session.start()
+                self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
+                self.qmp.connect()
             else:
-                from qemutests.harness.process import ProcessSession
-
-                self.session = ProcessSession(
-                    argv=argv,
-                    run_dir=self.run_dir,
-                    timeout_s=self.timeout,
-                    writable_stdin=True,
+                profile = MachineProfile(
+                    arch="x86_64",
+                    firmware=str(self.firmware),
+                    image=str(self.image),
+                    cpus=self.smp,
+                    memory="512",
+                    snapshot=True,
+                    interactive=True,
+                    pvpanic=True,
+                    extra_qemu_args=["-accel", "tcg"],
                 )
-            self.session.start()
+                self.session = MachineSession(profile, run_dir=self.run_dir)
+                self.session.start()
+                self.qmp = self.qmp_factory(str(self.session.qmp_socket)) if self.qmp_factory else self.session.qmp
+                if self.qmp_factory:
+                    self.qmp.connect()
         except Exception as exc:
-            reasons.append(f"QEMU launch failed: {exc}")
+            reasons.append(f"QEMU/QMP launch failed: {exc}")
             self.close()
             return False, reasons, outcomes
 
         try:
-            try:
-                self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
-                self.qmp.connect()
-            except Exception as exc:
-                reasons.append(f"QMP connect failed: {exc}")
+            if self.qmp is None:
+                reasons.append("QMP connect failed")
                 return False, reasons, outcomes
 
             set_transcript = getattr(self.qmp, "set_transcript", None)
@@ -425,8 +373,10 @@ class TerminalWmCaseRunner:
             # ── 0. Boot, handshake & prepare Shift-free helper scripts ──
             case_name = "boot/handshake"
             self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
-            if not self._wait_shell() or not self._send_canary(timeout=self.cmd_timeout):
-                return self._fail(reasons, outcomes, case_name, "boot/shell handshake failed")
+            try:
+                self.session.wait_ready(timeout=self.boot_timeout)
+            except TimeoutError as exc:
+                return self._fail(reasons, outcomes, case_name, f"boot/testd handshake failed: {exc}")
 
             for scmd in (
                 "echo 'echo FOCUSED_A > /tmp/ga.txt' > /tmp/sa.sh",
@@ -758,10 +708,21 @@ class TerminalWmCaseRunner:
             )
             if not ok or "SOCK_GONE" not in out:
                 return self._fail(reasons, outcomes, case_name, f"wm socket not cleaned up after shutdown: {out}")
-            if not self._send_canary(timeout=self.cmd_timeout):
+            ok, rc, _ = self._run_cmd_with_rc("true", timeout=self.cmd_timeout)
+            if not ok or rc != 0:
                 return self._fail(reasons, outcomes, case_name, "guest unresponsive after shutdown")
             if not self._observe_check_panic(case_name, reasons):
                 return self._fail(reasons, outcomes, case_name, "kernel panic detected")
+
+            if isinstance(self.session, MachineSession):
+                self.session.quit_testd(timeout=15.0)
+                v2_res = self.session.finish_testchan()
+                for perr in v2_res.errors:
+                    reasons.append(f"testchan v2 {perr.kind}: {perr.detail}")
+                if v2_res.failure_class:
+                    reasons.append(f"testchan v2 failure_class={v2_res.failure_class}")
+                if reasons:
+                    return False, reasons, outcomes
 
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
             return True, reasons, outcomes
@@ -769,6 +730,19 @@ class TerminalWmCaseRunner:
             self.close()
 
     def close(self) -> None:
+        if isinstance(self.session, MachineSession):
+            if self.qmp is not None and self.qmp is not self.session.qmp:
+                try:
+                    self.qmp.close()
+                except Exception:
+                    pass
+            self.qmp = None
+            try:
+                self.session.stop()
+            except Exception:
+                pass
+            self.session = None
+            return
         if self.qmp is not None:
             try:
                 self.qmp.close()
