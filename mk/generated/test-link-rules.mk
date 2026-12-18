@@ -198,6 +198,12 @@ $(TEST_BLD)/test_ext2_bmap.o: $(TEST_CASES)/test_ext2_bmap.c
 $(TEST_BLD)/test_ext2_bmap.elf: $(TEST_BLD)/test_ext2_bmap.o $(LINK_GROUP_fs-prod)
 	$(HOST_CC) $(LINK_LDFLAGS_fs-prod) -o $@ $^
 
+$(TEST_BLD)/test_ext2_crash_consistency.o: $(TEST_CASES)/test_ext2_crash_consistency.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ext2-crash)),$(LINK_CFLAGS_ext2-crash),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_ext2_crash_consistency.elf: $(TEST_BLD)/test_ext2_crash_consistency.o $(LINK_GROUP_ext2-crash)
+	$(HOST_CC) $(LINK_LDFLAGS_ext2-crash) -o $@ $^
+
 $(TEST_BLD)/test_fan_core.o: $(TEST_CASES)/test_fan_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fan-core)),$(LINK_CFLAGS_fan-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

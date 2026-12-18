@@ -1412,6 +1412,34 @@
       }
     },
     {
+      "id": "fs.ext2.crash_consistency",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "ext2",
+      "trigger": "host fixture replays M1 prefix, M2 torn-sector, M3 epoch-reorder, and live -EIO faults across production VFS, ext2, blockdev, and bcache",
+      "assertions": [
+        "Tier-1 structural invariants hold across every crash image and VFS remount walk succeeds",
+        "Tier-2 exact bitmap, counter, and link-count accounting holds at clean checkpoints",
+        "Live -EIO write failure preserves bcache dirty state and recovers cleanly after flush"
+      ],
+      "failure_modes": [
+        "dangling directory entries or uninitialized blocks after power loss",
+        "cross-linked blocks, directory cycles, or leaked free-space accounting",
+        "premature bitmap free on failed write or barrier"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_ext2_crash_consistency.c",
+        "selector": "test_ext2_crash_consistency",
+        "evidence": "host fixture reports all registered cases passing"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Deterministically simulates disk power-loss cuts and verifies ext2 crash invariants"
+      }
+    },
+    {
       "id": "sched.init.restart_backoff",
       "owner": "host",
       "component": "sched",
