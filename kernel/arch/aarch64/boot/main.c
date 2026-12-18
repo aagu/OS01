@@ -29,7 +29,8 @@
 #include <driver/fb.h>                /* fb_ops */
 #include <driver/fb_state.h>          /* fb_bootstrap_state, fb_publish_initial_mapping */
 #include <driver/gfx.h>               /* gfx_ops, gfx_init */
-#include <core/selftest.h> /* for selftest_run_all (OS01_SELFTEST builds) */
+#include <core/selftest.h>
+#include <sync/lockdep.h> /* for selftest_run_all (OS01_SELFTEST builds) */
 #include <selftest/result.h> /* protocol-v1 coordinator (OS01_SELFTEST builds) */
 #include <memory/memory.h>   /* for struct boot_context / Virt_To_Phy */
 #include <memory/pmm.h>      /* for PMMngr, struct Page, alloc_pages, free_pages, ZONE_NORMAL */
@@ -918,6 +919,9 @@ extern _Noreturn void aarch64_serror_test_enter(uint64_t slot, uint64_t spsr,
 
 void arch_post_smp_selftest(void)
 {
+#ifdef CONFIG_KERNEL_LOCKDEP
+    (void)lockdep_run_boot_selftest();
+#endif
 #if AARCH64_SERROR_TEST
     if (dtb_cpu_count() < 2 ||
         __atomic_load_n(&percpu_data[1].online, __ATOMIC_ACQUIRE) == 0) {

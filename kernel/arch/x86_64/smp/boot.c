@@ -38,6 +38,7 @@
 #include <intr/ipi.h>         /* IPI_VECTOR_TLB */
 #include <driver/serial.h>
 #include <core/printk.h>
+#include <sync/lockdep.h>
 #include <log/log.h>
 #include <arch/x86_64/task_arch.h>
 #include <time/clockevent.h>
@@ -215,6 +216,9 @@ void arch_boot_runtime(void)
 
 void arch_post_smp_selftest(void)
 {
+#ifdef CONFIG_KERNEL_LOCKDEP
+    (void)lockdep_run_boot_selftest();
+#endif
 #ifdef OS01_SELFTEST
     serial_printk("[selftest] running built-in tests...\n");
     /* P4 Task 12b: the last-CPU producer registers itself only above the
