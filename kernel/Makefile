@@ -914,7 +914,7 @@ include sanitizer-exclude.mk
 
 # Architecture/mode filtering.
 # Runtime: intersect with the knob- and arch-selected runtime source list.
-SAN_RUNTIME := $(filter $(SANITIZER_RUNTIME_C_SOURCES),$(SAN_RUNTIME_LIST))
+SAN_RUNTIME := $(filter $(SANITIZER_RUNTIME_C_SOURCES) $(ALL_C_SOURCES) $(ALL_C_SOURCES_EXTRA),$(SAN_RUNTIME_LIST))
 # Low VA: only under KASan, and only for paths this build compiles.
 SAN_LOW_VA := $(if $(filter 1,$(KERNEL_KASAN)),\
     $(filter $(ALL_C_SOURCES) $(ALL_C_SOURCES_EXTRA),$(SAN_LOW_VA_LIST)))

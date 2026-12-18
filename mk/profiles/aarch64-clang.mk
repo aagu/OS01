@@ -12,6 +12,18 @@ PROFILE_CAPABILITIES := kernel uefi userland rootfs
 # project.mk. Identical to project.mk's value when included through it.
 OS01_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 
+ifeq ($(origin AARCH64_PLATFORM),undefined)
+AARCH64_PLATFORM := qemu-virt
+else
+AARCH64_PLATFORM := $(strip $(AARCH64_PLATFORM))
+ifneq ($(words $(AARCH64_PLATFORM)),1)
+$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be a single word (qemu-virt, rpi5, or dragon-q8b))
+endif
+ifeq ($(filter qemu-virt rpi5 dragon-q8b,$(AARCH64_PLATFORM)),)
+$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be qemu-virt, rpi5, or dragon-q8b)
+endif
+endif
+
 # ── AArch64 boot block configuration (spec 2026-11-17-aarch64-kernel-lma) ──
 # AARCH64_BOOT_BLOCK_BASE selects the physical boot block B for THIS build.
 # Default is the QEMU virt layout (0x40000000). One build = one address:
@@ -114,12 +126,13 @@ ifneq ($(filter 1,$(CAPACITY_TEST)),)
 $(error CAPACITY_TEST=1 is x86-only; aarch64 profile must keep CAPACITY_TEST=0)
 endif
 
-# KERNEL_UBSAN / KERNEL_KASAN are x86-only this phase: KASan's shadow
-# mapping (head.S static zero-shadow + PML4 slot 472) and the linux-triple
-# requirement are x86-specific, and the UBSan runtime is not wired into
-# the aarch64 profile yet (roadmap P1 follow-up).
-ifneq ($(filter 1,$(KERNEL_UBSAN) $(KERNEL_KASAN)),)
-$(error KERNEL_UBSAN/KERNEL_KASAN are x86-only; the aarch64 profile must keep both 0)
+ifneq ($(filter 1,$(KERNEL_KASAN)),)
+$(error KERNEL_KASAN is not yet supported on aarch64)
+endif
+ifneq ($(filter 1,$(KERNEL_UBSAN)),)
+ifneq ($(AARCH64_PLATFORM),qemu-virt)
+$(error KERNEL_UBSAN=1 on aarch64 is only supported on AARCH64_PLATFORM=qemu-virt (got AARCH64_PLATFORM='$(AARCH64_PLATFORM)'))
+endif
 endif
 
 # X86_INTR_FAULT_TEST is x86-only as well: the destructive #BP / NMI
@@ -357,6 +370,8 @@ else ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
 KERNEL_VARIANT := selftest
 else ifneq ($(filter 1,$(KERNEL_CANARY_SELFTEST)),)
 KERNEL_VARIANT := canary-selftest
+else ifneq ($(filter 1,$(KERNEL_UBSAN)),)
+KERNEL_VARIANT := san-ubsan
 else
 KERNEL_VARIANT :=
 endif

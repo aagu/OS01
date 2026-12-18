@@ -26,7 +26,8 @@ SAN_RUNTIME_LIST := \
     kasan/kasan.c \
     kasan/globals.c \
     kasan/kasan_boot.c \
-    arch/x86_64/memory/kasan_shadow.c
+    arch/x86_64/memory/kasan_shadow.c \
+    arch/aarch64/boot/early_mmu.c
 
 SAN_LOW_VA_LIST := \
     arch/x86_64/memory/uaccess.c \

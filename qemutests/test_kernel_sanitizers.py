@@ -74,14 +74,14 @@ class SanitizerBuildContract(unittest.TestCase):
             ["make", "--no-print-directory", "-f", "mk/project.mk", *extra],
             cwd=ROOT, capture_output=True, text=True, timeout=120)
 
-    def _kernel_dry_run(self, *extra: str) -> str:
+    def _kernel_dry_run(self, *extra: str, profile: str = KERNEL_PROFILE) -> str:
         """The command lines the kernel build would run.
 
         "-B" keeps the answer independent of the build tree state: the
         whole dependency graph is printed, not only the stale part.
         """
         return make_dry_run(ROOT, "-B", "kernel.bin",
-                            extra=[f"PROFILE={KERNEL_PROFILE}", *extra])
+                            extra=[f"PROFILE={profile}", *extra])
 
     def _compile(self, dry_run: str, source: str, out_dir: Path) -> Path:
         """Compile one kernel TU with the build own flags."""
@@ -130,13 +130,11 @@ class SanitizerBuildContract(unittest.TestCase):
         self.assertNotEqual(normal_dir, kasan_dir)
         self.assertNotEqual(ubsan_dir, kasan_dir)
 
-        # -- 3. the aarch64 profile rejects the knobs -------------
-        for knob in ("KERNEL_UBSAN=1", "KERNEL_KASAN=1"):
-            r = self._project_make(f"PROFILE={AARCH64_PROFILE}", knob)
-            self.assertNotEqual(r.returncode, 0,
-                                f"{knob} must be rejected on the aarch64 profile")
-            self.assertIn("only supported on x86_64 profiles",
-                          r.stdout + r.stderr)
+        # -- 3. the aarch64 profile rejects KASan (until Task 7) ----
+        r = self._project_make(f"PROFILE={AARCH64_PROFILE}", "KERNEL_KASAN=1")
+        self.assertNotEqual(r.returncode, 0,
+                            "KERNEL_KASAN=1 must be rejected on the aarch64 profile")
+        self.assertIn("not yet supported on aarch64", r.stdout + r.stderr)
 
         # -- 4. the compile flags of each variant -----------------
         normal = self._kernel_dry_run()
@@ -384,6 +382,62 @@ class SanitizerBuildContract(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0,
                                 "mixed .init_array.1 ctor must be rejected")
 
+    def test_arm_ubsan_profile(self):
+        """ARM UBSan is allowed only on qemu-virt (default or explicit)."""
+        def _query(extra_args):
+            return subprocess.run(
+                ["make", "-n", "-p", "PROFILE=aarch64-clang",
+                 "KERNEL_UBSAN=1", *extra_args, "echo-vars"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+
+        def _make_val(args, var):
+            res = subprocess.run(
+                ["make", "-s", "PROFILE=aarch64-clang", *args,
+                 "-f", "Makefile", "-f", "-", "__print_var"],
+                input=f"__print_var:\n\t@echo '$({var})'\n",
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            return res
+
+        # Default and explicit qemu-virt must resolve identically to san-ubsan
+        r_def_k = _make_val(["KERNEL_UBSAN=1"], "KERNEL_BUILD_DIR")
+        r_virt_k = _make_val(["KERNEL_UBSAN=1", "AARCH64_PLATFORM=qemu-virt"],
+                             "KERNEL_BUILD_DIR")
+        r_def_i = _make_val(["KERNEL_UBSAN=1"], "DISK_IMG")
+        r_virt_i = _make_val(["KERNEL_UBSAN=1", "AARCH64_PLATFORM=qemu-virt"],
+                             "DISK_IMG")
+        self.assertEqual(r_def_k.returncode, 0, r_def_k.stderr)
+        self.assertEqual(r_def_k.stdout.strip(), r_virt_k.stdout.strip())
+        self.assertEqual(r_def_i.stdout.strip(), r_virt_i.stdout.strip())
+        self.assertIn("san-ubsan", r_def_k.stdout)
+        self.assertIn("san-ubsan", r_def_i.stdout)
+
+        # Reject rpi5, dragon-q8b, unknown, dual-open, and KASan at both layers
+        bad_cases = (
+            ["KERNEL_UBSAN=1", "AARCH64_PLATFORM=rpi5"],
+            ["KERNEL_UBSAN=1", "AARCH64_PLATFORM=dragon-q8b"],
+            ["KERNEL_UBSAN=1", "AARCH64_PLATFORM=unknown"],
+            ["KERNEL_UBSAN=1", "KERNEL_KASAN=1"],
+            ["KERNEL_KASAN=1"],
+        )
+        for args in bad_cases:
+            top = subprocess.run(
+                ["make", "-n", "PROFILE=aarch64-clang", *args, "all"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertNotEqual(top.returncode, 0, f"top-level accepted {args}")
+            self.assertTrue(top.stderr.strip(), f"top-level silent on {args}")
+
+            sub = subprocess.run(
+                ["make", "-n", "-C", "kernel",
+                 f"OS01_PROFILE_FILE={ROOT / 'mk/profiles/aarch64-clang.mk'}",
+                 "PROFILE=aarch64-clang", *args, "all"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertNotEqual(sub.returncode, 0, f"sub-make accepted {args}")
+            self.assertTrue(sub.stderr.strip(), f"sub-make silent on {args}")
+
     def test_runtime_is_arch_neutral(self):
         """The KASan runtime core must not reach into x86 page tables.
 
@@ -467,38 +521,43 @@ class SanitizerLiveProbe(unittest.TestCase):
                          "test-kernel-sanitizers) to build + boot")
     def test_probe_reports_and_panics(self):
         cases = (
-            ("ubsan", "ubsan", "KERNEL_UBSAN=1",
+            ("x86_64-clang", "ubsan", "ubsan", "KERNEL_UBSAN=1",
              ["[san-probe] armed:ubsan",
               "ubsan: signed integer add overflow at "
               "selftest/test_kernel_sanitizers.c",
               "[kernel panic] ubsan: undefined behavior detected"]),
-            ("kasan", "kasan", "KERNEL_KASAN=1",
+            ("x86_64-clang", "kasan", "kasan", "KERNEL_KASAN=1",
              ["[san-probe] armed:kasan",
               "WRITE of 1 byte(s) at ",
               "heap redzone (past requested size)",
               "[kernel panic] kasan: invalid memory access detected"]),
-            ("kasan-stack", "kasan", "KERNEL_KASAN=1",
+            ("x86_64-clang", "kasan-stack", "kasan", "KERNEL_KASAN=1",
              ["alloca-ok",
               "[san-probe] armed:kasan-stack",
               "WRITE of 1 byte(s) at ",
               "stack/alloca redzone",
               "[kernel panic] kasan: invalid memory access detected"]),
-            ("kasan-global", "kasan", "KERNEL_KASAN=1",
+            ("x86_64-clang", "kasan-global", "kasan", "KERNEL_KASAN=1",
              ["[san-probe] armed:kasan-global",
               "WRITE of 1 byte(s) at ",
               "global redzone (past object end)",
               "[kernel panic] kasan: invalid memory access detected"]),
+            ("aarch64-clang", "ubsan", "ubsan", "KERNEL_UBSAN=1",
+             ["[san-probe] armed:ubsan",
+              "ubsan: signed integer add overflow at "
+              "selftest/test_kernel_sanitizers.c",
+              "[kernel panic] ubsan: undefined behavior detected"]),
         )
-        for test_name, variant, knob, needles in cases:
-            with self.subTest(probe=test_name):
+        for profile, test_name, variant, knob, needles in cases:
+            with self.subTest(profile=profile, probe=test_name):
                 # Always (re)build the probe image: the image directory is
                 # shared with the no-probe variant, so an already existing
                 # disk.img may carry the plain (probe-free) kernel and the
                 # armed marker would never appear.  KERNEL_SANITIZER_TEST
                 # folds into ALL_CFLAGS, so the flags stamp invalidates and
                 # the fixture is rebuilt.
-                self._build_probe(test_name, variant, knob)
-                log = self._run_probe(test_name, variant, knob)
+                self._build_probe(profile, test_name, variant, knob)
+                log = self._run_probe(profile, test_name, variant, knob)
                 for needle in needles:
                     self.assertIn(needle, log, needle)
                 if test_name == "kasan-stack":
@@ -507,28 +566,27 @@ class SanitizerLiveProbe(unittest.TestCase):
                     self.assertLess(log.index("[san-probe] armed:kasan-stack"),
                                     log.index("stack/alloca redzone"))
 
-    def _build_probe(self, test_name: str, variant: str, knob: str) -> None:
+    def _build_probe(self, profile: str, test_name: str, variant: str, knob: str) -> None:
         subprocess.run(
-            ["make", f"KERNEL_SANITIZER_TEST={test_name}",
-             f"{knob}",
-             str(BUILD_DIR / "image" / f"san-{variant}" / "disk.img")],
+            ["make", f"PROFILE={profile}",
+             f"KERNEL_SANITIZER_TEST={test_name}", f"{knob}",
+             str(ROOT / "build" / profile / "image" / f"san-{variant}" / "disk.img")],
             cwd=ROOT, check=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
-    def _run_probe(self, test_name: str, variant: str, knob: str) -> str:
-        # make run serves -serial stdio: the probe kpanic HALTS the kernel,
-        # so QEMU never exits on its own.  Hold the pipe open for the boot
-        # window (delayed-pipe shape the interactive smokes use), then
-        # kill the process group and keep whatever reached the serial log.
-        image = BUILD_DIR / "image" / f"san-{variant}" / "disk.img"
+    def _run_probe(self, profile: str, test_name: str, variant: str, knob: str) -> str:
+        image = ROOT / "build" / profile / "image" / f"san-{variant}" / "disk.img"
+        run_target = "run-aarch64-uefi" if profile == "aarch64-clang" else "run"
+        sleep_s = 120 if profile == "aarch64-clang" else 55
+        timeout_s = 220 if profile == "aarch64-clang" else 150
         proc = subprocess.Popen(
             ["sh", "-c",
-             "(sleep 55) | make run " + knob + " "
+             f"(sleep {sleep_s}) | make PROFILE={profile} {run_target} " + knob + " "
              f"KERNEL_SANITIZER_TEST={test_name} QEMU_IMAGE={image} DISPLAY=none"],
             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, start_new_session=True)
         try:
-            out, _ = proc.communicate(timeout=150)
+            out, _ = proc.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, 15)
             try:
