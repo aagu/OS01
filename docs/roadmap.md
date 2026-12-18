@@ -16,7 +16,7 @@
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 3 | `VER-3` ~ `VER-5`（`VER-1`、`VER-2`、`DUP-21` 已闭环；余锁序与确定性并发 / UDM Phase 2 收尾 / 实机 Bring-up 手册） |
+| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 2 | `VER-4` ~ `VER-5`（`VER-1`、`VER-2`、`VER-3`、`DUP-21` 已闭环；余 UDM Phase 2 收尾 / 实机 Bring-up 手册） |
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 3 | `WB-2` ~ `WB-4`（`WB-1` 已闭环；余原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
@@ -36,7 +36,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`VER-3`** | **中** | **轻量级锁序检查器（mini-lockdep）与确定性并发测试**：在调试构建 / hosttest 为 `spinlock`/`mutex` 增加锁类依赖有向图检测与可控调度点注入，覆盖 `bcache`/VFS/`futex`/调度器热路径，将 SMP 死锁与丢唤醒转为可 100% 复现的单元测试 | 已有 340+ hosttests 与 `ARCH6` 锁序契约 | 构造负向用例可确定性捕获 AB-BA 锁序反转；正向回归覆盖 `bcache` / `unix_socket` / `futex` 热路径全绿且非调试构建零开销 |
 | **`VER-4`** | **中** | **Serial/TTY 驱动模型 Phase 2 接线**：将已完成的一期 `uart_ops`/`uart_port`/`serial_core.c` 与中立 `uart_{ns16550,pl011,geni}.c` 接入双架构生产启动路径（第六轮治理 `DUP-21` 已闭环） | UDM Phase 1 ✅ · `DUP-21` ✅ | 双架构串口路径统一经 `serial_core` 分发且 QEMU/实机控制台无回归 |
 | **`VER-5`** | **中** | **现代双架构实机 Bring-up 架构手册与驱动接入模板**：沉淀 RPi 5（BCM2712/RP1/MIP/VideoCore mailbox）、Dragon Q8B（SC8280XP/ACPI/GICv3 ITS/SPMI/SDHCI-MSM）与 `x86_64` 的共性硬件抽象文档与极简驱动接入范例 | 已有三平台实机取证与 `docs/driver/` | 输出可独立阅读的双架构实机 Bring-up 指南与标准驱动接入清单，并纳入 `docs/README.md` 索引 |
 
@@ -53,7 +52,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 ### 推荐三阶段推进节奏
 
 1. **阶段一（已闭环）**：`VER-1`（AArch64 跨核 IPI quiesce ✅）与 `WB-1`（BSD `kqueue`/`kevent` + 事件驱动 `user/wm` 消除 20ms 轮询 ✅）均已完成。
-2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架与写序加固 ✅）→ `VER-3`（mini-lockdep 与确定性并发测试）→ `VER-4`（UDM Phase 2）。
+2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架与写序加固 ✅）→ `VER-3`（mini-lockdep 与确定性并发测试 ✅）→ `VER-4`（UDM Phase 2）。
 3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
 ---

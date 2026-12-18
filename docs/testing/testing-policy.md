@@ -383,3 +383,9 @@ CI 整轮耗时有待改动后的远端运行验证。
 4. **生产构建零污染**：所有测试代理（`OS01_TESTD=0`）、故障钩子（`DRIVER_MODEL_FAULT=none`、`KERNEL_SELFTEST=0`）与观测通道在生产构建中必须无行为侵入或编译期折叠。
 5. **崩溃即取证**：预期外 `GUEST_PANICKED` 或超时必须落盘 `forensics.json` 与原始 `serial.log` / `testchan.log`，不得静默吞掉异常。
 6. **场景目录同步登记**：任何新增测试模块或套件必须同步更新 `config/test-catalog.json` 与 `config/test-scenarios.json`，并通过 `make regen-test-catalog` 与 `make check-scenarios`。
+
+### 并发确定性与锁序回归套件（VER-3）
+
+- **锁序检查器单测**：`test_lockdep` 验证 `mini-lockdep` 的 5 类违约检测（AB-BA、自死锁/非法 subclass、sleep-in-atomic、解锁失配、IRQ-safety 反转）、`spin_lock_nested` 合法嵌套与 Knuth Algorithm R 侧表回收。
+- **生产 TU 确定性并发回归**：`test_conc_mutex_futex`、`test_conc_bcache`、`test_conc_unix_socket`、`test_conc_sched` 将生产内核源码编译接入 `det_sched` 协作式调度器，通过有界切换 DFS 与 seeded PRNG 覆盖并发交错并包含负向丢唤醒/锁序反转探针。
+- **运行命令**：`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_lockdep test_conc_mutex_futex test_conc_bcache test_conc_unix_socket test_conc_sched"`。

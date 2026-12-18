@@ -1026,3 +1026,9 @@ fallback。UP只对跨核项给出全零NA行，仍运行本地scan和硬件self
 审计真实ELF的wake hook隔离和`dsb sy; wfi; ret`指令。归档含镜像、固件、
 ELF摘要、revision/dirty、命令、日志与退出状态。WFI计数证明经过等待路径，
 不表示QEMU物理省电；SGI不抢占不合作的线程。
+
+### 锁序检查器调试构建（`KERNEL_LOCKDEP=1`）
+
+- 启用方式：`make PROFILE=x86_64-clang KERNEL_LOCKDEP=1 kernel`（或 `image`），以及 `make PROFILE=aarch64-clang AARCH64_PLATFORM=qemu-virt KERNEL_LOCKDEP=1 kernel`（或 `image`）。
+- 隔离产物路径：`KERNEL_LOCKDEP=1` 将编译产物输出至 `build/<profile>/kernel/lockdep/kernel.elf` 与 `build/<profile>/image/lockdep/disk.img`，不覆盖默认 `artifacts/kernel.elf`。
+- 非调试零开销：`KERNEL_LOCKDEP=0`（默认）不编译 `kernel/sync/lockdep.c`，所有 `lockdep_*` 与 `CONC_SCHED_POINT()` 宏完全消除，`llvm-nm` 审计无残留符号。
