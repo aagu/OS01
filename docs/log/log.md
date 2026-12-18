@@ -181,8 +181,8 @@ Key details in `kernel/log/log.c`:
 仅在以下 4 类特殊底层基础设施场景下允许直接使用 `serial_printk` 或 `color_printk`：
 
 1. **Panic 与极脆弱调度器热路径**：
-   - 包含：`kernel/core/panic.c`（`kpanic`、`hang_dump_all`）和 `kernel/sched/core.c`（`schedule()` 中 `SCHED-PREV-BAD`）。
-   - **原因**：此类路径处于死锁高危区或上下文切换中断嵌套深处，调用 `log_*` 会尝试获取 `log_lock` 自旋锁，极易引发锁重入或死锁，因此必须使用直写物理串口的裸打印。
+   - 包含：`kernel/core/panic.c`（`kpanic`、`hang_dump_all`）、`kernel/sched/core.c`（`schedule()` 中 `SCHED-PREV-BAD`）和 `kernel/sync/lockdep.c`（`[lockdep] VIOLATION` 违约上报，仅 `KERNEL_LOCKDEP=1` 调试构建）。
+   - **原因**：此类路径处于死锁高危区或上下文切换中断嵌套深处，调用 `log_*` 会尝试获取 `log_lock` 自旋锁，极易引发锁重入或死锁，因此必须使用直写物理串口的裸打印。锁序检查器的违约上报恰发生在"所诊断的锁可能正被持有（含 `log_lock` 自身）"的现场，重入风险与 panic 路径同类。
 2. **终端硬件直接渲染**：
    - 包含：`kernel/tty/tty.c`（`tty_def_output`）以及 `kernel/arch/x86_64/intr/syscall_frame.c`（`arch_syscall_putchar`）。
    - **原因**：属于 VT100 控制台显存裸字符流渲染或单字节测试通道，不属于格式化系统日志。
