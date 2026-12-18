@@ -67,11 +67,27 @@ int arch_irq_register_gsi(uint32_t gsi, arch_gsi_handler_fn handler,
 int arch_irq_unregister_gsi(uint32_t gsi);
 
 #if defined(OS01_HOST_TEST)
+#ifdef OS01_CONC_TEST
+bool det_sched_irqs_disabled(void);
+void det_sched_irq_enable(void);
+void det_sched_irq_disable(void);
+uint64_t det_sched_irq_save(void);
+void det_sched_irq_restore(uint64_t flags);
+
+static inline bool arch_irqs_disabled(void) { return det_sched_irqs_disabled(); }
+static inline void arch_local_irq_enable(void)  { det_sched_irq_enable(); }
+static inline void arch_local_irq_disable(void) { det_sched_irq_disable(); }
+static inline void arch_local_irq_disable_all(void) { det_sched_irq_disable(); }
+static inline arch_irq_state_t arch_local_irq_save(void) { return det_sched_irq_save(); }
+static inline void arch_local_irq_restore(arch_irq_state_t flags) { det_sched_irq_restore(flags); }
+#else
+static inline bool arch_irqs_disabled(void) { return false; }
 static inline void arch_local_irq_enable(void)  {}
 static inline void arch_local_irq_disable(void) {}
 static inline void arch_local_irq_disable_all(void) {}
 static inline arch_irq_state_t arch_local_irq_save(void) { return 0; }
 static inline void arch_local_irq_restore(arch_irq_state_t flags) { (void)flags; }
+#endif
 
 typedef void (*arch_intr_handler_fn)(uint64_t nr, uint64_t param, pt_regs_t *regs);
 extern arch_intr_handler_fn intr_handler_table[256];
@@ -81,6 +97,12 @@ void arch_irq_install(void);
 
 #elif defined(__x86_64__)
 #include <arch/x86_64/asm.h>
+
+static inline bool arch_irqs_disabled(void) {
+    arch_irq_state_t flags;
+    __asm__ __volatile__("pushfq; popq %0" : "=r"(flags) :: "memory");
+    return (flags & RFLAGS_IF) == 0;
+}
 
 static inline void arch_local_irq_enable(void)  { sti(); }
 static inline void arch_local_irq_disable(void) { cli(); }

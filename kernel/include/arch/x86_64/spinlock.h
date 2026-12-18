@@ -12,13 +12,32 @@ typedef struct
 
 #define SPINLOCK_INIT { .lock = 1L }
 
-inline void __attribute__((always_inline)) spin_init(spinlock_T *lock)
+#ifdef OS01_CONC_TEST
+void det_sched_spin_yield(const void *lock);
+uint64_t det_sched_irq_save(void);
+void det_sched_irq_restore(uint64_t flags);
+#endif
+
+static inline void __attribute__((always_inline)) raw_spin_init(spinlock_T *lock)
 {
 	lock->lock = 1L;
 }
 
-inline void __attribute__((always_inline)) spin_lock(spinlock_T *lock)
+static inline long __attribute__((always_inline)) raw_spin_trylock(spinlock_T * lock)
 {
+	/* raw_spin_lock() decrements the word even when another CPU owns it. */
+	unsigned long unlocked = 1;
+	return __atomic_compare_exchange_n(&lock->lock, &unlocked, 0, 0,
+	                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+static inline void __attribute__((always_inline)) raw_spin_lock(spinlock_T *lock)
+{
+#ifdef OS01_CONC_TEST
+	while (!raw_spin_trylock(lock)) {
+		det_sched_spin_yield(lock);
+	}
+#else
 	__asm__	__volatile__	(	"1:	\n\t"
 					"lock	decq	%0	\n\t"
 					"jns	3f	\n\t"
@@ -32,23 +51,20 @@ inline void __attribute__((always_inline)) spin_lock(spinlock_T *lock)
 					:
 					:"memory"
 				);
+#endif
 }
 
-inline void __attribute__((always_inline)) spin_unlock(spinlock_T * lock)
+static inline void __attribute__((always_inline)) raw_spin_unlock(spinlock_T * lock)
 {
+#ifdef OS01_CONC_TEST
+	__atomic_store_n(&lock->lock, 1UL, __ATOMIC_RELEASE);
+#else
 	__asm__	__volatile__	(	"movq	$1,	%0	\n\t"
 					:"=m"(lock->lock)
 					:
 					:"memory"
 				);
-}
-
-inline long __attribute__((always_inline)) spin_trylock(spinlock_T * lock)
-{
-	/* spin_lock() decrements the word even when another CPU owns it. */
-	unsigned long unlocked = 1;
-	return __atomic_compare_exchange_n(&lock->lock, &unlocked, 0, 0,
-	                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+#endif
 }
 
 // ── Interrupt-safe variants ────────────────────────────
@@ -59,10 +75,14 @@ inline long __attribute__((always_inline)) spin_trylock(spinlock_T * lock)
 
 // Lock and save the current interrupt flag (RFLAGS.IF).
 // Returns the old RFLAGS value — pass to _irqrestore.
-inline uint64_t __attribute__((always_inline)) spin_lock_irqsave(spinlock_T *lock)
+static inline uint64_t __attribute__((always_inline)) raw_spin_lock_irqsave(spinlock_T *lock)
 {
-#ifdef OS01_HOST_TEST
-    spin_lock(lock);
+#ifdef OS01_CONC_TEST
+    uint64_t flags = det_sched_irq_save();
+    raw_spin_lock(lock);
+    return flags;
+#elif defined(OS01_HOST_TEST)
+    raw_spin_lock(lock);
     return 0;
 #else
     uint64_t flags;
@@ -74,17 +94,19 @@ inline uint64_t __attribute__((always_inline)) spin_lock_irqsave(spinlock_T *loc
         :
         : "memory"
     );
-    spin_lock(lock);
+    raw_spin_lock(lock);
     return flags;
 #endif
 }
 
 // Unlock and restore the interrupt flag to the state
-// saved by spin_lock_irqsave.
-inline void __attribute__((always_inline)) spin_unlock_irqrestore(spinlock_T *lock, uint64_t flags)
+// saved by raw_spin_lock_irqsave.
+static inline void __attribute__((always_inline)) raw_spin_unlock_irqrestore(spinlock_T *lock, uint64_t flags)
 {
-    spin_unlock(lock);
-#ifndef OS01_HOST_TEST
+    raw_spin_unlock(lock);
+#ifdef OS01_CONC_TEST
+    det_sched_irq_restore(flags);
+#elif !defined(OS01_HOST_TEST)
     // Re-enable interrupts ONLY if they were enabled before lock
     if (flags & RFLAGS_IF) {
         __asm__ __volatile__("sti" ::: "memory");
@@ -93,5 +115,7 @@ inline void __attribute__((always_inline)) spin_unlock_irqrestore(spinlock_T *lo
     (void)flags;
 #endif
 }
+
+#include <sync/lockdep_spin.h>
 
 #endif

@@ -5,14 +5,14 @@
  *   lock->lock == 0  →  locked
  *
  * Memory ordering:
- *   spin_lock    = ACQUIRE  on the successful CAS (arch_atomic_cas uses
- *                  LDAXR; per the ARM ARM, LDAXR/STLXR pairs are at
- *                  least ACQUIRE/RELEASE — see the atomic.h upgrade in
- *                  step 2.1).
- *   spin_unlock  = RELEASE  on the store that writes 1 back.
+ *   raw_spin_lock    = ACQUIRE  on the successful CAS (arch_atomic_cas uses
+ *                      LDAXR; per the ARM ARM, LDAXR/STLXR pairs are at
+ *                      least ACQUIRE/RELEASE — see the atomic.h upgrade in
+ *                      step 2.1).
+ *   raw_spin_unlock  = RELEASE  on the store that writes 1 back.
  *
  * We use arch_atomic_write() for the unlock store so that the RELEASE
- * comes from STLXR (paired with the LDAXR in spin_lock's CAS).  Without
+ * comes from STLXR (paired with the LDAXR in raw_spin_lock's CAS).  Without
  * that, a compiler that elides the STLXR (treating the store as plain)
  * would lose the synchronisation — the brief explicitly required this.
  *
@@ -41,33 +41,16 @@ typedef struct
 
 #define SPINLOCK_INIT { .lock = 1UL }
 
-inline void __attribute__((always_inline)) spin_init(spinlock_T *lock)
+#ifdef OS01_CONC_TEST
+void det_sched_spin_yield(const void *lock);
+#endif
+
+static inline void __attribute__((always_inline)) raw_spin_init(spinlock_T *lock)
 {
     lock->lock = 1UL;
 }
 
-inline void __attribute__((always_inline)) spin_lock(spinlock_T *lock)
-{
-    /* CAS spinloop: try to flip 1 → 0.  arch_atomic_cas uses LDAXR
-     * (acquire) on the load and STLXR (release) on the store, so the
-     * successful CAS acts as the critical-section's ACQUIRE — any
-     * prior release-store (from the matching spin_unlock) is
-     * ordered-before the loads/stores that follow. */
-    while (!arch_atomic_cas((volatile uint64_t *)&lock->lock, 1UL, 0UL)) {
-        arch_cpu_pause();   /* `yield` — see kernel/include/arch/cpu.h */
-    }
-}
-
-inline void __attribute__((always_inline)) spin_unlock(spinlock_T *lock)
-{
-    /* RELEASE store: must pair with the ACQUIRE in spin_lock.
-     * arch_atomic_write() now uses STLXR (post-upgrade), so this
-     * provides the release semantics.  A bare `lock->lock = 1` would
-     * be relaxed on aarch64. */
-    arch_atomic_write((volatile uint64_t *)&lock->lock, 1UL);
-}
-
-inline long __attribute__((always_inline)) spin_trylock(spinlock_T *lock)
+static inline long __attribute__((always_inline)) raw_spin_trylock(spinlock_T *lock)
 {
     /* xchg unconditionally swaps and returns the previous value.  If
      * the old value was 1 (unlocked), we just took the lock.  Return
@@ -78,23 +61,52 @@ inline long __attribute__((always_inline)) spin_trylock(spinlock_T *lock)
     return (long)prev;   /* 1 if we got it, 0 if it was already locked */
 }
 
+static inline void __attribute__((always_inline)) raw_spin_lock(spinlock_T *lock)
+{
+#ifdef OS01_CONC_TEST
+    while (!raw_spin_trylock(lock)) {
+        det_sched_spin_yield(lock);
+    }
+#else
+    /* CAS spinloop: try to flip 1 → 0.  arch_atomic_cas uses LDAXR
+     * (acquire) on the load and STLXR (release) on the store, so the
+     * successful CAS acts as the critical-section's ACQUIRE — any
+     * prior release-store (from the matching raw_spin_unlock) is
+     * ordered-before the loads/stores that follow. */
+    while (!arch_atomic_cas((volatile uint64_t *)&lock->lock, 1UL, 0UL)) {
+        arch_cpu_pause();   /* `yield` — see kernel/include/arch/cpu.h */
+    }
+#endif
+}
+
+static inline void __attribute__((always_inline)) raw_spin_unlock(spinlock_T *lock)
+{
+    /* RELEASE store: must pair with the ACQUIRE in raw_spin_lock.
+     * arch_atomic_write() now uses STLXR (post-upgrade), so this
+     * provides the release semantics.  A bare `lock->lock = 1` would
+     * be relaxed on aarch64. */
+    arch_atomic_write((volatile uint64_t *)&lock->lock, 1UL);
+}
+
 /* Lock with IRQs disabled.  Returns the previous DAIF value, which
- * MUST be passed to spin_unlock_irqrestore() to restore IRQ state.
+ * MUST be passed to raw_spin_unlock_irqrestore() to restore IRQ state.
  * (See kernel/include/arch/irq.h: arch_local_irq_save returns the full DAIF
  * as uint64_t, and arch_local_irq_restore writes it back verbatim.) */
-inline uint64_t __attribute__((always_inline))
-spin_lock_irqsave(spinlock_T *lock)
+static inline uint64_t __attribute__((always_inline))
+raw_spin_lock_irqsave(spinlock_T *lock)
 {
     uint64_t flags = arch_local_irq_save();
-    spin_lock(lock);
+    raw_spin_lock(lock);
     return flags;
 }
 
-inline void __attribute__((always_inline))
-spin_unlock_irqrestore(spinlock_T *lock, uint64_t flags)
+static inline void __attribute__((always_inline))
+raw_spin_unlock_irqrestore(spinlock_T *lock, uint64_t flags)
 {
-    spin_unlock(lock);
+    raw_spin_unlock(lock);
     arch_local_irq_restore(flags);
 }
+
+#include <sync/lockdep_spin.h>
 
 #endif /* _ARCH_AARCH64_SPINLOCK_H */
