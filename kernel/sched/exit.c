@@ -1,4 +1,5 @@
 #include <sched/task.h>
+#include <sync/lockdep.h>
 #include <sched/internal.h>
 #include <sched/thread.h>
 #include <arch/process.h>
@@ -62,6 +63,7 @@ _Noreturn void sched_process_exit_single(uint64_t status)
     }
 
     debug_task("task %ld now ZOMBIE\n", (long)self->pid);
+    lockdep_assert_no_locks(self, __FILE__, (uint32_t)__LINE__);
     schedule();
     for (;;)
         arch_cpu_halt();

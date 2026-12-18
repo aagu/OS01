@@ -97,6 +97,12 @@ endif
 SANITIZER_RUNTIME_C_SOURCES :=
 KERNEL_SANITIZER_FIXTURE_C_SOURCES :=
 KERNEL_SANITIZER_TEST_FLAGS :=
+KERNEL_LOCKDEP_C_SOURCES :=
+KERNEL_LOCKDEP_CFLAGS :=
+ifeq ($(KERNEL_LOCKDEP),1)
+KERNEL_LOCKDEP_C_SOURCES += sync/lockdep.c
+KERNEL_LOCKDEP_CFLAGS += -DCONFIG_KERNEL_LOCKDEP=1
+endif
 ifeq ($(KERNEL_UBSAN),1)
 SANITIZER_RUNTIME_C_SOURCES += ubsan/ubsan.c
 endif
@@ -440,7 +446,7 @@ KERNEL_BOOT5_FIXTURE_C_SOURCES :=
 KERNEL_BOOT5_FLAGS :=
 endif
 
-ALL_C_SOURCES_EXTRA := $(KERNEL_BOOT2_FIXTURE_C_SOURCES) $(KERNEL_BOOT3_FIXTURE_C_SOURCES) $(KERNEL_BOOT4_FIXTURE_C_SOURCES) $(KERNEL_BOOT5_FIXTURE_C_SOURCES) $(SANITIZER_RUNTIME_C_SOURCES) $(KERNEL_SANITIZER_FIXTURE_C_SOURCES)
+ALL_C_SOURCES_EXTRA := $(KERNEL_BOOT2_FIXTURE_C_SOURCES) $(KERNEL_BOOT3_FIXTURE_C_SOURCES) $(KERNEL_BOOT4_FIXTURE_C_SOURCES) $(KERNEL_BOOT5_FIXTURE_C_SOURCES) $(SANITIZER_RUNTIME_C_SOURCES) $(KERNEL_SANITIZER_FIXTURE_C_SOURCES) $(KERNEL_LOCKDEP_C_SOURCES)
 ARCH_ASM_SOURCES := $(wildcard $(ARCHDIR)/*.S) \
     $(foreach dir,$(ARCH_SOURCE_DIRS),$(wildcard $(ARCHDIR)/$(dir)/*.S))
 # Exclude trampoline.S from normal compilation (special handling below)
@@ -600,7 +606,7 @@ ALL_CFLAGS += $(DRIVER_MODEL_FAULT_FLAGS)
 # destructive dispatch probe's selection macro arrives this way — see
 # the probe block above).  This is also the flags-cache contract's
 # invalidation handle.
-ALL_CFLAGS += $(KERNEL_EXTRA_CFLAGS)
+ALL_CFLAGS += $(KERNEL_EXTRA_CFLAGS) $(KERNEL_LOCKDEP_CFLAGS)
 # ── KERNEL_UBSAN / KERNEL_KASAN sanitizer flags ────────────
 # Folded into ALL_CFLAGS so the .cflags fingerprint stamp and every .d
 # see them (flags-cache contract: toggling a knob invalidates the whole

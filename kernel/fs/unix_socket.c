@@ -1477,7 +1477,7 @@ int64_t unix_socket_connect(file_t *f, const struct sockaddr_un *addr, uint32_t 
     struct unix_sock *second = (listener < client) ? client : listener;
 
     uint64_t fl1 = spin_lock_irqsave(&first->state_lock);
-    uint64_t fl2 = spin_lock_irqsave(&second->state_lock);
+    uint64_t fl2 = spin_lock_irqsave_nested(&second->state_lock, 1);
 
     int64_t ret = 0;
     if (client->state == UNIX_STATE_CONNECTED) {

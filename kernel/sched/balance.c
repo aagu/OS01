@@ -210,7 +210,7 @@ static bool pull_user_task(percpu_t *dst, percpu_t *src)
     uint64_t flags = arch_local_irq_save();
     spin_lock(lo);
     if (lo != hi)
-        spin_lock(hi);
+        spin_lock_nested(hi, 1);
 
     bool moved = false;
     if (!rq_ready_locked(dst) || !rq_ready_locked(src))
@@ -381,7 +381,7 @@ void sched_balance(percpu_t *rq)
 
     uint64_t flags = arch_local_irq_save();
     spin_lock(lo);
-    if (lo != hi) spin_lock(hi);
+    if (lo != hi) spin_lock_nested(hi, 1);
 
     /* 5. Steal from tail */
     int64_t init_pid = __atomic_load_n(&user_init_pid, __ATOMIC_ACQUIRE);

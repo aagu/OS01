@@ -29,6 +29,7 @@
 #include <block/bcache.h>
 #include <block/blockdev.h>
 #include <sync/wait.h>
+#include <sync/lockdep.h>
 #include <arch/irq.h>
 #include <sched/task.h>      // schedule() for the BUSY wait path
 #include <memory/slab.h>
@@ -162,8 +163,17 @@ int bcache_init(void)
         }
     }
 
-    for (uint32_t c = 0; c < BCACHE_META_CHUNKS; c++)
+#ifdef CONFIG_KERNEL_LOCKDEP
+    static lockdep_class_key_t bcache_data_lock_key = {
+        "bcache->data_lock", __FILE__, __LINE__, 0, LOCKDEP_KIND_SPIN, 0
+    };
+#endif
+    for (uint32_t c = 0; c < BCACHE_META_CHUNKS; c++) {
         g_buf_chunks[c] = meta_chunks[c];
+        lockdep_register_range(meta_chunks[c],
+                               sizeof(bcache_buf_t) * BCACHE_META_CHUNK_BUFS,
+                               &bcache_data_lock_key);
+    }
     for (uint32_t c = 0; c < BCACHE_DATA_CHUNKS; c++)
         g_data_chunks[c] = data_chunks[c];
 

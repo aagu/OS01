@@ -3,11 +3,19 @@
 #include <kernel.h>
 #include <percpu/percpu.h>
 
+#ifdef CONFIG_KERNEL_LOCKDEP
+void __wait_queue_init_impl(wait_queue_t *wq)
+{
+    list_init(&wq->head);
+    raw_spin_init(&wq->lock);
+}
+#else
 void wait_queue_init(wait_queue_t *wq)
 {
     list_init(&wq->head);
     spin_init(&wq->lock);
 }
+#endif
 
 // Shared core for wait_queue_sleep.  Lifts the
 // "enqueue-under-lock + state=INTERRUPTIBLE" so it can be paired
@@ -29,6 +37,8 @@ void wait_queue_arm(wait_queue_t *wq)
 
 void wait_queue_sleep(wait_queue_t *wq)
 {
+    lockdep_check_may_sleep(__FILE__, (uint32_t)__LINE__);
+
     // Enqueue + re-check pattern: grab lock, add self,
     // release, then set INTERRUPTIBLE and schedule.
     // The double-check of the caller's condition happens

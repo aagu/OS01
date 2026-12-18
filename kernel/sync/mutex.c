@@ -4,11 +4,19 @@
 #include <errno.h>
 #include <arch/irq.h>
 
+#ifdef CONFIG_KERNEL_LOCKDEP
+void __mutex_init_impl(mutex_t *m)
+{
+    m->owner = 0;
+    __wait_queue_init_impl(&m->wq);
+}
+#else
 void mutex_init(mutex_t *m)
 {
     m->owner = 0;
     wait_queue_init(&m->wq);
 }
+#endif
 
 static int mutex_acquire(mutex_t *m, int interruptible)
 {
@@ -46,6 +54,47 @@ static int mutex_acquire(mutex_t *m, int interruptible)
     }
 }
 
+#ifdef CONFIG_KERNEL_LOCKDEP
+
+void __mutex_lock_lockdep(mutex_t *m, const char *name,
+                          const char *file, uint32_t line)
+{
+    lockdep_pre_acquire(m, LOCKDEP_KIND_MUTEX, 0, 0, name, file, line);
+    (void)mutex_acquire(m, 0);
+    lockdep_post_acquire(m, LOCKDEP_KIND_MUTEX, 0, 0, name, file, line);
+}
+
+int __mutex_trylock_lockdep(mutex_t *m, const char *name,
+                            const char *file, uint32_t line)
+{
+    int ok = arch_atomic_cas((volatile uint64_t *)&m->owner, 0,
+                             (uint64_t)current->pid);
+    if (ok) {
+        lockdep_post_acquire(m, LOCKDEP_KIND_MUTEX, 0, 0, name, file, line);
+    }
+    return ok;
+}
+
+void __mutex_unlock_lockdep(mutex_t *m, const char *file, uint32_t line)
+{
+    lockdep_release(m, LOCKDEP_KIND_MUTEX, file, line);
+    arch_atomic_write((volatile uint64_t *)&m->owner, 0);  // xchgq provides full barrier
+    wait_queue_wake_one(&m->wq);
+}
+
+int __mutex_lock_interruptible_lockdep(mutex_t *m, const char *name,
+                                       const char *file, uint32_t line)
+{
+    lockdep_pre_acquire(m, LOCKDEP_KIND_MUTEX, 0, 0, name, file, line);
+    int rc = mutex_acquire(m, 1);
+    if (rc == 0) {
+        lockdep_post_acquire(m, LOCKDEP_KIND_MUTEX, 0, 0, name, file, line);
+    }
+    return rc;
+}
+
+#else /* !CONFIG_KERNEL_LOCKDEP */
+
 void mutex_lock(mutex_t *m)
 {
     (void)mutex_acquire(m, 0);
@@ -66,3 +115,5 @@ int mutex_lock_interruptible(mutex_t *m)
 {
     return mutex_acquire(m, 1);
 }
+
+#endif /* CONFIG_KERNEL_LOCKDEP */

@@ -13,6 +13,7 @@
 #include <memory/mm.h>
 #include <memory/uaccess.h>
 #include <sync/futex.h>
+#include <sync/lockdep.h>
 #include <time/itimer.h>
 #include <selftest/exec.h>
 #include <errno.h>
@@ -223,6 +224,7 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
         sched_free_reaped_task(orphan);
     }
 
+    lockdep_assert_no_locks(self, __FILE__, (uint32_t)__LINE__);
     schedule();
     for (;;)
         arch_cpu_halt();

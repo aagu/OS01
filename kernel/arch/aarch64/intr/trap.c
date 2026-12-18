@@ -60,6 +60,7 @@
 #include <arch/early_print.h>
 #include <arch/irq.h>
 #include <intr/softirq.h>
+#include <sync/lockdep.h>
 #include <percpu/percpu.h>
 
 void arch_context_run_deferred_work(void)
@@ -81,9 +82,11 @@ void el1_irq(struct pt_regs *regs)
     /* A user-VM edit transaction requires depth zero; the GIC path
      * (including nested IRQs taken while the policy runs) is bracketed
      * here so an IRQ handler can never borrow the SVC authorization. */
+    lockdep_irq_enter();
     aarch64_vm_irq_enter();
     arch_intr_dispatch(&ev, regs);
     aarch64_vm_irq_leave();
+    lockdep_irq_exit();
     arch_context_run_deferred_work();
 }
 
@@ -101,9 +104,11 @@ void aarch64_el0_irq(pt_regs_t *regs)
     int pid_before = aarch64_user_task_test_pid();
     uint64_t switches_before = aarch64_user_task_test_mark();
 #endif
+    lockdep_irq_enter();
     aarch64_vm_irq_enter();
     arch_intr_dispatch(&ev, regs);
     aarch64_vm_irq_leave();
+    lockdep_irq_exit();
 #if AARCH64_EL0_TEST
     if (aarch64_el0_probe_active()) {
         /* Only CNTP advances this counter, on the same IRQ-masked BSP.

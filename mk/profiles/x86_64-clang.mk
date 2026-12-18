@@ -116,6 +116,9 @@ endif
 ifneq ($(filter 1,$(KERNEL_KASAN)),)
 KERNEL_VARIANT := san-kasan
 endif
+ifneq ($(filter 1,$(KERNEL_LOCKDEP)),)
+KERNEL_VARIANT := $(if $(KERNEL_VARIANT),$(KERNEL_VARIANT)-lockdep,lockdep)
+endif
 KERNEL_BUILD_DIR := $(BUILD_DIR)/kernel$(if $(KERNEL_VARIANT),/$(KERNEL_VARIANT))
 LIBC_BUILD_DIR := $(BUILD_DIR)/libc
 LIBGFX_BUILD_DIR := $(BUILD_DIR)/libgfx

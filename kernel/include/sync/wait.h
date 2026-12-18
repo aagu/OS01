@@ -3,6 +3,7 @@
 
 #include <list.h>
 #include <arch/spinlock.h>
+#include <sync/lockdep.h>
 
 // ── Generic wait queue ───────────────────────────────────────
 // Pattern extracted from tty_read's ad-hoc read_wait list.
@@ -16,7 +17,16 @@ typedef struct {
     spinlock_T  lock;       // protects head
 } wait_queue_t;
 
+#ifdef CONFIG_KERNEL_LOCKDEP
+void __wait_queue_init_impl(wait_queue_t *wq);
+#define wait_queue_init(wq)                                              \
+    do {                                                                 \
+        __wait_queue_init_impl((wq));                                    \
+        LOCKDEP_INIT_LOCK(&(wq)->lock, LOCKDEP_KIND_SPIN, #wq ".lock");  \
+    } while (0)
+#else
 void wait_queue_init(wait_queue_t *wq);
+#endif
 
 // Block current on wq.  Caller should re-check its condition
 // after return — the wake may be spurious or the condition may

@@ -78,8 +78,8 @@ DISK_IMG         := $(IMAGE_DIR)/disk.img
 
 ifdef AARCH64_PLATFORM
 IMAGE_UEFI_APP        := $(BUILD_DIR)/artifacts/uefi/BOOTAA64.EFI
-IMAGE_KERNEL_ARTIFACT := $(BUILD_DIR)/artifacts/kernel.elf
-IMAGE_KERNEL_SRC      := $(if $(filter selftest,$(IMAGE_VARIANT)),$(KERNEL_BUILD_DIR)/kernel.elf,$(BUILD_DIR)/artifacts/kernel.elf)
+IMAGE_KERNEL_ARTIFACT := $(if $(filter 1,$(KERNEL_LOCKDEP)),$(BUILD_DIR)/artifacts/kernel/$(KERNEL_VARIANT)/kernel.elf,$(BUILD_DIR)/artifacts/kernel.elf)
+IMAGE_KERNEL_SRC      := $(if $(filter selftest lockdep,$(IMAGE_VARIANT)),$(KERNEL_BUILD_DIR)/kernel.elf,$(IMAGE_KERNEL_ARTIFACT))
 IMAGE_MKDISK_EXTRA_ARGS := --esp-kernel kernel.elf --esp-config $(AARCH64_ESP_CONFIG)
 IMAGE_EXTRA_DEPS      := $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE)) $(AARCH64_ESP_CONFIG)
 else

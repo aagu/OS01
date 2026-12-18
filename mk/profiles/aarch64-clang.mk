@@ -360,6 +360,9 @@ KERNEL_VARIANT := canary-selftest
 else
 KERNEL_VARIANT :=
 endif
+ifneq ($(filter 1,$(KERNEL_LOCKDEP)),)
+KERNEL_VARIANT := $(if $(KERNEL_VARIANT),$(KERNEL_VARIANT)-lockdep,lockdep)
+endif
 KERNEL_BUILD_DIR := $(BUILD_DIR)/kernel$(if $(KERNEL_VARIANT),/$(KERNEL_VARIANT))
 # Compile-affecting variant (OS01_SYSTEST / USER_DEBUG re-key the user dirs).
 # project.mk sets USER_VARIANT before including this profile; the ?= default

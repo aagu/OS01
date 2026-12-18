@@ -15,6 +15,7 @@
  */
 
 #include <sched/task.h>
+#include <sync/lockdep.h>
 #include <sched/thread.h>
 #include <sched/resource.h>
 #include <sched/internal.h>
@@ -650,6 +651,7 @@ _Noreturn void task_exit_self_reap(uint64_t status)
 
     /* Switch out permanently: the switch tail frees the thread
      * context, the FPU area and the raw stack. */
+    lockdep_assert_no_locks(self, __FILE__, (uint32_t)__LINE__);
     schedule();
 
     /* A ZOMBIE task is never re-enqueued, so schedule() always
@@ -741,6 +743,7 @@ void task_switch_complete(task_t *actual_prev)
         if (tg) {
             thread_group_put(tg);
         }
+        lockdep_task_free(actual_prev);
         if (stk) {
             kfree(stk);
             __atomic_add_fetch(&g_self_reap_stacks, 1, __ATOMIC_ACQ_REL);
@@ -769,6 +772,7 @@ void sched_free_reaped_task(task_t *child)
         child->tg = NULL;
         thread_group_put(tg);
     }
+    lockdep_task_free(child);
     if (child->stack_alloc_base)
         kthread_observe_free(child->stack_alloc_base, 1);
 }
