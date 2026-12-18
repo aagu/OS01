@@ -47,6 +47,7 @@ except ImportError:
 
 from qemutests.boot_suite import write_suite_report as _shared_write_suite_report
 from qemutests.harness.qemu_cmd import build_qemu_x86
+from qemutests.harness.proto_v2 import TestChanReader
 
 SUITE = "boot-failure"
 
@@ -340,7 +341,8 @@ def _elf_identity_ok(case: str, kernel_elf: str | Path) -> tuple[bool, str]:
     return True, ""
 
 
-def qemu_command(args) -> list[str]:
+def qemu_command(args, *, testchan_log: str | None = None,
+                 pvpanic: bool = False) -> list[str]:
     return build_qemu_x86(
         qemu=str(args.qemu),
         firmware=str(args.firmware),
@@ -348,6 +350,8 @@ def qemu_command(args) -> list[str]:
         smp=args.cpus,
         serial="stdio",
         snapshot=(args.case == CASE_NORMAL),
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
     )
 
 
@@ -401,6 +405,7 @@ def run_case(args, *, session_factory=None) -> int:
         print(f"[{SUITE}] ERROR: invalid cpus {args.cpus}")
         return 2
 
+    is_real_session = (session_factory is None)
     if session_factory is None:
         session_factory = ProcessSession
     if session_factory is None:
@@ -420,8 +425,13 @@ def run_case(args, *, session_factory=None) -> int:
         run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
+    testchan_log = run_dir / "testchan.log"
 
-    command = qemu_command(args)
+    command = qemu_command(
+        args,
+        testchan_log=(str(testchan_log) if is_real_session else None),
+        pvpanic=is_real_session,
+    )
     metadata = {
         "case": args.case,
         "cpus": args.cpus,
@@ -499,6 +509,10 @@ def run_case(args, *, session_factory=None) -> int:
     qemu_self_exited = (accepted and session is not None
                         and not stopped_by_runner and not timed_out
                         and session.returncode is not None)
+    if is_real_session and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
     result = accepted and not errors and not timed_out and not qemu_self_exited
 
     metadata.update({

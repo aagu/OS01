@@ -34,6 +34,7 @@ except ImportError:
     ProcessSession = None
 
 from qemutests.harness.qemu_cmd import build_qemu_x86
+from qemutests.harness.proto_v2 import TestChanReader
 
 SUITE = "boot-services"
 
@@ -259,7 +260,8 @@ def _elf_identity_ok(case: str, kernel_elf: str | Path) -> tuple[bool, str]:
     return True, ""
 
 
-def qemu_command(args: argparse.Namespace) -> list[str]:
+def qemu_command(args: argparse.Namespace, *, testchan_log: str | None = None,
+                 pvpanic: bool = False) -> list[str]:
     extra: list[str] = []
     if args.case == CASE_NO_NET:
         extra = ["-nic", "none"]
@@ -276,6 +278,8 @@ def qemu_command(args: argparse.Namespace) -> list[str]:
         serial="stdio",
         snapshot=(args.case in (CASE_NO_NET, CASE_NORMAL, CASE_OVERLAP)),
         extra=extra,
+        testchan_log=testchan_log,
+        pvpanic=pvpanic,
     )
 
 
@@ -306,8 +310,13 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
     run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
+    testchan_log = run_dir / "testchan.log"
 
-    command = qemu_command(args)
+    command = qemu_command(
+        args,
+        testchan_log=(str(testchan_log) if real_run else None),
+        pvpanic=real_run,
+    )
     metadata: dict[str, Any] = {
         "suite": SUITE,
         "case": args.case,
@@ -372,6 +381,14 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
     if session is not None and getattr(session, "qemu_self_exited", False):
         parse_res.ok = False
         parse_res.errors.append("qemu process self-exited prematurely")
+    if real_run and testchan_log.exists():
+        v2_res = TestChanReader(testchan_log).finish()
+        for perr in v2_res.errors:
+            parse_res.ok = False
+            parse_res.errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        if v2_res.failure_class:
+            parse_res.ok = False
+            parse_res.errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
 
     for e in errors:
         if e not in parse_res.errors:

@@ -22,6 +22,11 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 try:
+    from qemutests.harness.proto_v2 import TestChanReader
+except ImportError:  # pragma: no cover
+    TestChanReader = None  # type: ignore[assignment]
+
+try:
     from qemutests.harness.qemu_cmd import build_qemu_aarch64
     from qemutests.harness.result import RunArchive, RunReport
 except Exception:  # pragma: no cover - fallback when run standalone without harness
@@ -220,6 +225,9 @@ def parse_systest_output(
     }
 
 
+_LAST_TESTCHAN_BYTES: Optional[bytes] = None
+
+
 def _execute_qemu_boot(
     *,
     qemu: str,
@@ -231,9 +239,12 @@ def _execute_qemu_boot(
     gic_version: int = 2,
 ) -> tuple[str, list[str], Optional[int], bool]:
     """Run one headless aarch64 QEMU virt boot and return serial text + metadata."""
+    global _LAST_TESTCHAN_BYTES
+    _LAST_TESTCHAN_BYTES = None
     with tempfile.TemporaryDirectory() as tmp:
         sparse = os.path.join(tmp, "virt.dtb.sparse")
         packed = os.path.join(tmp, "virt.dtb")
+        testchan_log = os.path.join(tmp, "testchan.log")
         subprocess.run(
             [
                 qemu,
@@ -261,6 +272,7 @@ def _execute_qemu_boot(
             image=image,
             dtb_path=packed,
             gic_version=gic_version,
+            testchan_log=testchan_log,
         )
         master, slave = pty.openpty()
         proc = subprocess.Popen(
@@ -275,6 +287,7 @@ def _execute_qemu_boot(
         buf = b""
         cow_sent = 0
         stopped_by_runner = False
+        reader = TestChanReader(testchan_log) if TestChanReader is not None else None
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             r, _, _ = select.select([master], [], [], 0.2)
@@ -290,9 +303,16 @@ def _execute_qemu_boot(
                     time.sleep(0.05)
                     os.write(master, b"COW!")
                     cow_sent += 1
-                if re.search(rb"\[TEST\] END suite=systest [^\r\n]*\r?\n", buf):
-                    stopped_by_runner = True
+            if reader is not None:
+                for ev in reader.poll():
+                    if (ev.payload.get("ev") or ev.payload.get("type")) == "end":
+                        stopped_by_runner = True
+                        break
+                if stopped_by_runner:
                     break
+            elif re.search(rb"\[TEST\] END suite=systest [^\r\n]*\r?\n", buf):
+                stopped_by_runner = True
+                break
             if proc.poll() is not None:
                 break
 
@@ -301,6 +321,8 @@ def _execute_qemu_boot(
             proc.kill()
         child_rc = proc.wait()
         os.close(master)
+        if os.path.exists(testchan_log):
+            _LAST_TESTCHAN_BYTES = Path(testchan_log).read_bytes()
 
     return buf.decode("utf-8", errors="replace"), cmd, child_rc, stopped_by_runner
 
@@ -410,6 +432,18 @@ def run_once(
         call_kwargs["gic_version"] = gic_version
     text, cmd, child_rc, stopped_by_runner = fn(**call_kwargs)
     parsed = parse_systest_output(text)
+    if runner_fn is None and _LAST_TESTCHAN_BYTES and TestChanReader is not None:
+        from qemutests.harness.proto_v2 import parse_testchan_bytes
+        v2_res = parse_testchan_bytes(_LAST_TESTCHAN_BYTES)
+        if v2_res.errors:
+            parsed["errors"].extend(f"testchan v2 {e.kind}: {e.detail}" for e in v2_res.errors)
+            parsed["ok"] = False
+        if v2_res.failure_class:
+            parsed["errors"].append(f"testchan v2 failure_class={v2_res.failure_class}")
+            parsed["ok"] = False
+        if v2_res.failed:
+            parsed["errors"].append(f"testchan v2 failed cases: {v2_res.failed}")
+            parsed["ok"] = False
     rc = 0 if parsed["ok"] else 1
 
     if build_dir:

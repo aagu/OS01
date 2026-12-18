@@ -89,7 +89,8 @@ def _build_for_fault(fault):
     return p.returncode == 0
 
 
-def _qemu_argv_for(case, smp, image_path, firmware_path, udp_echo_port=10001):
+def _qemu_argv_for(case, smp, image_path, firmware_path, udp_echo_port=10001,
+                   *, fw_cfg_test=None, testchan_log=None, pvpanic=False):
     c = DMM.case_dict(case)
     argv = [
         "qemu-system-x86_64",
@@ -139,6 +140,15 @@ def _qemu_argv_for(case, smp, image_path, firmware_path, udp_echo_port=10001):
         argv += ["-device", nic1_dev]
     for ed in c.get("extra_device", ()):
         argv += ["-device", ed]
+    if fw_cfg_test:
+        argv += ["-fw_cfg", f"name=opt/os01/test,string={fw_cfg_test}"]
+    if testchan_log:
+        argv += [
+            "-chardev", f"file,id=os01test,path={testchan_log}",
+            "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
+        ]
+    if pvpanic:
+        argv += ["-device", "pvpanic"]
     return argv
 
 
@@ -311,15 +321,26 @@ def _run_case_body(case, smp, timeout, session_factory, archive):
     """
     c = DMM.case_dict(case)
     fault = c["fault"]
-    paths = _read_paths_for(fault)
+    # Single-build multi-fault injection: reuse the 'observe' build (which
+    # compiles test_fault.c with OS01_TEST_FAULT=1) and inject the specific
+    # fault slug at runtime via fw_cfg.
+    build_fault = "observe" if fault != "none" else "none"
+    paths = _read_paths_for(build_fault)
     fw = paths.get("firmware") or ""
     img = paths.get("image") or ""
     if not Path(fw).exists() or not Path(img).exists():
-        # Build missing artifacts.
-        if not _build_for_fault(fault):
-            return False, "", {"error": f"build failed for {fault}"}
+        # Build missing artifacts once for all fault cases.
+        if not _build_for_fault(build_fault):
+            return False, "", {"error": f"build failed for {build_fault}"}
 
-    argv = _qemu_argv_for(case, smp, img, fw)
+    is_real_session = (session_factory is None)
+    testchan_path = str((archive.run_dir / "testchan.log") if archive is not None else (Path(LOG_DIR) / f"{case}-smp{smp}.testchan.log"))
+    argv = _qemu_argv_for(
+        case, smp, img, fw,
+        fw_cfg_test=(f"ktest.fault={fault}" if fault != "none" else None),
+        testchan_log=(testchan_path if is_real_session else None),
+        pvpanic=is_real_session,
+    )
     # Snapshot is mandatory; verify before launching.
     if "-snapshot" not in argv:
         return False, "", {"error": "argv missing -snapshot"}

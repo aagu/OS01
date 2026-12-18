@@ -31,6 +31,7 @@ class MachineProfile:
     dtb: str | None = None
     kernel_elf: str | None = None
     plan_text: str | None = None
+    qemu_bin: str | None = None
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -45,7 +46,13 @@ class MachineSession:
         self.serial_log = self.run_dir / "serial.log"
         self.qemu_log = self.run_dir / "qemu.log"
         self.testchan_log = self.run_dir / "testchan.log"
-        self.qmp_socket = self.run_dir / "qmp.sock"
+        cand_qmp = self.run_dir / "qmp.sock"
+        if len(str(cand_qmp).encode("utf-8")) >= 100:
+            self._qmp_tmp_dir: Path | None = Path(tempfile.mkdtemp(prefix="os01qmp-"))
+            self.qmp_socket = self._qmp_tmp_dir / "qmp.sock"
+        else:
+            self._qmp_tmp_dir = None
+            self.qmp_socket = cand_qmp
         self.proc: subprocess.Popen[bytes] | None = None
         self.qmp: QmpClient | None = None
         self.reader = TestChanReader(self.testchan_log)
@@ -58,6 +65,9 @@ class MachineSession:
 
     def build_command(self) -> list[str]:
         if self.profile.arch == "x86_64":
+            kw: dict[str, Any] = {}
+            if self.profile.qemu_bin:
+                kw["qemu"] = self.profile.qemu_bin
             return build_qemu_x86(
                 firmware=self.profile.firmware,
                 image=self._active_image,
@@ -71,8 +81,12 @@ class MachineSession:
                 pvpanic=self.profile.pvpanic,
                 fw_cfg_test=self.profile.fw_cfg_test,
                 extra=self.profile.extra_qemu_args,
+                **kw,
             )
         if self.profile.arch == "aarch64":
+            kw = {}
+            if self.profile.qemu_bin:
+                kw["qemu"] = self.profile.qemu_bin
             return build_qemu_aarch64(
                 firmware=self.profile.firmware,
                 image=self._active_image,
@@ -86,6 +100,7 @@ class MachineSession:
                 fw_cfg_test=self.profile.fw_cfg_test,
                 modern_virtio_mmio=self.profile.modern_virtio_mmio,
                 extra=self.profile.extra_qemu_args,
+                **kw,
             )
         raise ValueError(f"unsupported arch: {self.profile.arch}")
 
@@ -178,6 +193,9 @@ class MachineSession:
         if self._qemu_fp is not None:
             self._qemu_fp.close()
             self._qemu_fp = None
+        if self._qmp_tmp_dir is not None:
+            shutil.rmtree(self._qmp_tmp_dir, ignore_errors=True)
+            self._qmp_tmp_dir = None
 
     def __enter__(self) -> "MachineSession":
         self.start()

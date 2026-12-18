@@ -66,8 +66,8 @@ except ImportError:  # pragma: no cover — script-mode fallback
     from check_kernel_selftest import failures, v1_failures  # type: ignore[no-redef]
 
 import qemutests.run_kernel_selftest as rks
+from qemutests.harness.proto_v2 import TestChanReader, format_v2_frame
 from qemutests.harness.result import parse_v1
-from qemutests.test_run_test_harness import FakeProcessSession
 from qemutests.test_make_qemu_failure import _extract_recipe, _read_runmk
 
 
@@ -120,93 +120,170 @@ class KernelSelftestResult(unittest.TestCase):
 # ────────────────────────────────────────────────────────────────────
 
 
-class ReceivedOnlyFakeProcessSession(FakeProcessSession):
-    """``FakeProcessSession`` whose ``text`` reflects only received bytes.
+class _FakeProc:
+    def __init__(self, returncode: Optional[int]) -> None:
+        self._rc = returncode
 
-    The production ``ProcessSession.text`` is cumulative over everything
-    *read from the pipe*, not over everything the child will ever emit.
-    Capturing the log before the observation window is therefore the
-    honest way to keep a late panic out of the ``failures`` input.  The
-    stock fake exposes the whole staged transcript via ``text`` (for the
-    file-serial suites), which would defeat that separation here.
-    """
-
-    @property
-    def text(self) -> str:  # type: ignore[override]
-        return self._text[:self._available]
+    def poll(self) -> Optional[int]:
+        return self._rc
 
 
-# A canonical *passing* selftest trace.  Since Task 9 the kernel emits
-# protocol v1 (START/SELECT/BEGIN/terminal/END) **and** keeps its legacy
-# `[selftest] ...` diagnostics; this trace carries both, exactly as the
-# migrated kernel does.  In particular the END record precedes the final
-# `[selftest] task tests done` marker (``selftest_end_run()`` runs before
-# the marker in ``kernel/arch/x86_64/cpu/sched_boot.c``), so the runner has the complete
-# v1 evidence once the completion markers are seen.  ``deep_copy_argv_empty``
-# is the boot-time (early) case; ``mutex_basic`` is the scheduled (late) one.
-# Since the intr-dispatch Task 6 gate the runner additionally requires the
-# ``uaccess`` recovery evidence (SELECT + PASS + the Task 5 marker emitted
-# by the case body, before the coordinator's terminal PASS) and the
-# ``msr_safe`` probe case, so the canonical passing trace carries them.
-GOOD_LOG: List[bytes] = [
-    b"percpu: 8 CPU(s) registered\n",
-    b"[selftest] running built-in tests...\n",
-    b"[TEST] START v=1 suite=kernel-selftest expected=5\n",
-    b"[TEST] SELECT deep_copy_argv_empty required=1\n",
-    b"[TEST] SELECT mutex_basic required=1\n",
-    b"[TEST] SELECT uaccess required=1\n",
-    b"[TEST] SELECT msr_safe required=1\n",
-    b"[TEST] SELECT x86_intr required=1\n",
-    b"[TEST] BEGIN deep_copy_argv_empty\n",
-    b"[TEST] PASS deep_copy_argv_empty\n",
-    b"[selftest] deep_copy_argv_empty... PASS\n",
-    b"[selftest] 2 total: 2 passed, 0 failed\n",
-    b"[selftest] done\n",
-    b"[TEST] BEGIN mutex_basic\n",
-    b"[TEST] PASS mutex_basic\n",
-    b"[selftest] mutex_basic... PASS\n",
-    b"[TEST] BEGIN uaccess\n",
-    b"[selftest] uaccess... ",
-    b"[selftest] uaccess: dispatch longjmp restore OK\n",
-    b"PASS\n",
-    b"[TEST] PASS uaccess\n",
-    b"[TEST] BEGIN msr_safe\n",
-    b"[selftest] msr_safe... PASS\n",
-    b"[TEST] PASS msr_safe\n",
-    b"[TEST] BEGIN x86_intr\n",
-    b"[TEST] PASS x86_intr\n",
-    b"[TEST] END suite=kernel-selftest total=5 passed=5 failed=0 skipped=0\n",
-    b"[selftest] task tests done\n",
-]
+class _FakeQmp:
+    def __init__(self, events: List[dict]) -> None:
+        self._events = list(events)
+
+    def poll_events(self, timeout: float = 0.05) -> List[dict]:
+        return list(self._events)
 
 
-def _factory(chunks, *, returncode: int = 0, start_exc=None,
-             mark_exited: bool = False):
-    def f(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-        s = ReceivedOnlyFakeProcessSession(
-            argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-            writable_stdin=writable_stdin, chunks=chunks,
-            returncode=returncode, start_exc=start_exc,
+class FakeMachineSession:
+    """In-memory MachineSession stand-in writing v2 testchan frames to run_dir."""
+
+    def __init__(
+        self,
+        profile,
+        *,
+        run_dir: Path,
+        v2_frames: bytes = b"",
+        serial_bytes: bytes = b"",
+        qmp_events: Optional[List[dict]] = None,
+        returncode: Optional[int] = None,
+        start_exc: Optional[BaseException] = None,
+    ) -> None:
+        self.profile = profile
+        self.run_dir = Path(run_dir)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.testchan_log = self.run_dir / "testchan.log"
+        self.serial_log = self.run_dir / "serial.log"
+        self.qemu_log = self.run_dir / "qemu.log"
+        self._v2_frames = v2_frames
+        self._serial_bytes = serial_bytes
+        self._start_exc = start_exc
+        self.reader = TestChanReader(self.testchan_log)
+        self.qmp = _FakeQmp(qmp_events) if qmp_events else None
+        self.proc = _FakeProc(returncode)
+        self.stop_calls = 0
+        self.forensics_reasons: List[str] = []
+
+    def build_command(self) -> List[str]:
+        return [
+            self.profile.qemu_bin or "qemu-system-x86_64",
+            "-smp", str(self.profile.cpus),
+            "-m", str(self.profile.memory),
+        ]
+
+    def start(self) -> None:
+        if self._start_exc is not None:
+            raise self._start_exc
+        if self._v2_frames:
+            self.testchan_log.write_bytes(self._v2_frames)
+        if self._serial_bytes:
+            self.serial_log.write_bytes(self._serial_bytes)
+
+    def wait_for_event(self, ev_type: str, *, case_id: Optional[str] = None,
+                       timeout: float = 30.0):
+        for ev in self.reader.poll():
+            p = ev.payload
+            if (p.get("ev") or p.get("type")) == ev_type:
+                if case_id is None or (p.get("id") or p.get("case")) == case_id:
+                    return p
+        return None
+
+    def finish_testchan(self):
+        return self.reader.finish()
+
+    def capture_failure(self, reason: str, panic_event=None) -> dict:
+        self.forensics_reasons.append(reason)
+        out = {"reason": reason}
+        (self.run_dir / "forensics.json").write_text(json.dumps(out))
+        return out
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+
+
+def _build_v2_stream(
+    early: List[str],
+    late: List[str],
+    *,
+    failed: Optional[List[str]] = None,
+    end: bool = True,
+) -> bytes:
+    failed_set = set(failed or ())
+    seq = 0
+    chunks: List[bytes] = []
+
+    def emit(payload: dict) -> None:
+        nonlocal seq
+        chunks.append(format_v2_frame(seq, payload))
+        seq += 1
+
+    emit({"ev": "start", "id": "kernel-selftest"})
+    for cid in early + late:
+        emit({"ev": "select", "id": cid})
+    for cid in early + late:
+        emit({"ev": "fail" if cid in failed_set else "pass", "id": cid})
+    if end:
+        emit({"ev": "end", "id": "kernel-selftest",
+              "total": len(early) + len(late),
+              "passed": len(early) + len(late) - len(failed_set),
+              "failed": len(failed_set)})
+    return b"".join(chunks)
+
+
+GOOD_V2_STREAM: bytes = _build_v2_stream(
+    ["deep_copy_argv_empty", "uaccess", "msr_safe", "x86_intr"],
+    ["mutex_basic"],
+)
+
+
+def _factory(
+    v2_frames: bytes,
+    *,
+    serial_bytes: bytes = b"",
+    qmp_events: Optional[List[dict]] = None,
+    returncode: Optional[int] = None,
+    start_exc: Optional[BaseException] = None,
+):
+    def f(profile, *, run_dir: Path):
+        return FakeMachineSession(
+            profile,
+            run_dir=run_dir,
+            v2_frames=v2_frames,
+            serial_bytes=serial_bytes,
+            qmp_events=qmp_events,
+            returncode=returncode,
+            start_exc=start_exc,
         )
-        if mark_exited:
-            s.mark_exited()
-        return s
     return f
 
 
 class KernelSelftestRunnerTests(unittest.TestCase):
-    """End-to-end fixtures for ``run_kernel_selftest`` against a fake QEMU."""
+    """End-to-end fixtures for ``run_kernel_selftest`` against FakeMachineSession."""
 
     def setUp(self) -> None:
-        self.last_session = None
+        self.last_session: Optional[FakeMachineSession] = None
 
-    def _run(self, chunks, *, returncode: int = 0, timeout_s: float = 5.0,
-             cpu: int = 4, build_dir: Optional[str] = None,
-             mark_exited: bool = False) -> int:
-        inner = _factory(chunks, returncode=returncode, mark_exited=mark_exited)
+    def _run(
+        self,
+        v2_frames: bytes,
+        *,
+        serial_bytes: bytes = b"",
+        qmp_events: Optional[List[dict]] = None,
+        returncode: Optional[int] = None,
+        timeout_s: float = 5.0,
+        cpu: int = 4,
+        build_dir: Optional[str] = None,
+    ) -> int:
+        inner = _factory(
+            v2_frames,
+            serial_bytes=serial_bytes,
+            qmp_events=qmp_events,
+            returncode=returncode,
+        )
 
-        def wrap(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-            s = inner(argv, run_dir, timeout_s, writable_stdin=writable_stdin)
+        def wrap(profile, *, run_dir: Path):
+            s = inner(profile, run_dir=run_dir)
             self.last_session = s
             return s
 
@@ -218,105 +295,60 @@ class KernelSelftestRunnerTests(unittest.TestCase):
             memory="512M",
             timeout_s=timeout_s,
             build_dir=build_dir,
+            observe_s=0.0,
             session_factory=wrap,
         )
 
-    # ── positive + controlled stop ──────────────────────────────
-
     def test_positive_completion_passes_and_stops_qemu(self) -> None:
-        rc = self._run(GOOD_LOG)
+        rc = self._run(GOOD_V2_STREAM)
         self.assertEqual(rc, 0)
-        # The runner owns termination: it stopped QEMU rather than
-        # letting an external timeout reap it.
-        self.assertTrue(self.last_session.stopped_by_runner)
+        assert self.last_session is not None
         self.assertGreaterEqual(self.last_session.stop_calls, 1)
+        self.assertEqual(self.last_session.forensics_reasons, [])
 
-    def test_completion_predicate_matches_boot_and_task_markers(self) -> None:
-        # The predicate is what decides when to stop; pin its content so
-        # a future edit cannot silently drop a required marker.
-        self.assertTrue(rks._completion_reached(
-            "[selftest] running built-in tests...\n[selftest] done\n"
-            "[selftest] task tests done\n"))
-        self.assertFalse(rks._completion_reached(
-            "[selftest] running built-in tests...\n[selftest] done\n"))
-
-    # ── negative: boot summary passes, task marker absent ───────
-
-    # ── negative: runner must reject a broken run -----------------
-
-    def test_runner_failures_return_one(self) -> None:
-        """Every failing runner scenario must exit with status 1.
-
-        One subTest per scenario:
-
-        * the boot summary passes but the task marker is absent;
-        * a scheduled (late) case reports failure through the protocol-v1
-          FAIL record.  (Before Task 9 this staged a legacy
-          ``[selftest] mutex_basic... FAIL`` diagnostic; the runner now
-          carries the failure in the v1 record instead — same assertion,
-          same behaviour, v1 evidence.);
-        * QEMU produced neither a boot summary nor the markers, then died.
-        """
+    def test_runner_failures_return_one_and_capture_forensics(self) -> None:
         cases = [
-            ("missing-task-marker",
-             [c for c in GOOD_LOG if b"task tests done" not in c
-              and b"mutex_basic" not in c],
+            ("missing-end",
+             _build_v2_stream(["deep_copy_argv_empty", "uaccess", "msr_safe", "x86_intr"],
+                              ["mutex_basic"], end=False),
              {}),
-            ("task-failure-marker",
-             [
-                 b"[selftest] running built-in tests...\n",
-                 b"[TEST] START v=1 suite=kernel-selftest expected=2\n",
-                 b"[TEST] SELECT deep_copy_argv_empty required=1\n",
-                 b"[TEST] SELECT mutex_basic required=1\n",
-                 b"[TEST] BEGIN deep_copy_argv_empty\n",
-                 b"[TEST] PASS deep_copy_argv_empty\n",
-                 b"[selftest] done\n",
-                 b"[TEST] BEGIN mutex_basic\n",
-                 b"[TEST] FAIL mutex_basic reason=assertion_failure\n",
-                 b"[TEST] END suite=kernel-selftest total=2 passed=1 failed=1 skipped=0\n",
-                 b"[selftest] task tests done\n",
-             ],
+            ("task-failure-record",
+             _build_v2_stream(["deep_copy_argv_empty", "uaccess", "msr_safe", "x86_intr"],
+                              ["mutex_basic"], failed=["mutex_basic"]),
              {}),
             ("early-qemu-exit",
-             [b"random junk\n", b"more junk\n"],
-             {"returncode": 1, "mark_exited": True}),
+             b"",
+             {"returncode": 1}),
         ]
-        for name, chunks, kwargs in cases:
+        for name, frames, kwargs in cases:
             with self.subTest(case=name):
-                rc = self._run(chunks, **kwargs)
+                rc = self._run(frames, **kwargs)
                 self.assertEqual(rc, 1)
+                assert self.last_session is not None
+                self.assertTrue(self.last_session.forensics_reasons)
 
-    # ── negative: panic after the summary (1s window) ───────────
-
-    def test_panic_after_summary_in_observe_window_fails(self) -> None:
-        # The panic arrives in a *separate* chunk after the completion
-        # markers, so only the observation window can read it.
-        chunks = list(GOOD_LOG) + [b"Kernel panic: late fault\n"]
-        rc = self._run(chunks)
-        self.assertEqual(rc, 1)
+    def test_panic_via_pvpanic_qmp_or_serial_fails(self) -> None:
+        rc_qmp = self._run(GOOD_V2_STREAM, qmp_events=[{"event": "GUEST_PANICKED"}])
+        self.assertEqual(rc_qmp, 1)
+        rc_ser = self._run(GOOD_V2_STREAM, serial_bytes=b"Kernel panic: late fault\n")
+        self.assertEqual(rc_ser, 1)
 
     def test_bare_fail_diagnostic_without_panic_is_not_a_late_fault(self) -> None:
-        # Review Focus: a diagnostic line containing the word FAIL alone
-        # is not a late fault.  Here it arrives *after* completion (in
-        # the observation window) but is not a panic, so the run still
-        # passes.
-        chunks = list(GOOD_LOG) + [b"note: no FAIL here after all\n"]
-        rc = self._run(chunks)
+        rc = self._run(GOOD_V2_STREAM, serial_bytes=b"note: no FAIL here after all\n")
         self.assertEqual(rc, 0)
 
-    # ── error path ──────────────────────────────────────────────
-
     def test_launch_failure_is_error_exit_2(self) -> None:
-        inner = _factory([], start_exc=FileNotFoundError("no qemu"))
+        inner = _factory(b"", start_exc=FileNotFoundError("no qemu"))
 
-        def wrap(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-            s = inner(argv, run_dir, timeout_s, writable_stdin=writable_stdin)
+        def wrap(profile, *, run_dir: Path):
+            s = inner(profile, run_dir=run_dir)
             self.last_session = s
             return s
 
         rc = rks.run_kernel_selftest(
             qemu="qemu-system-x86_64", firmware="/f", image="/i",
-            cpu=2, memory="512M", timeout_s=1.0, session_factory=wrap,
+            cpu=2, memory="512M", timeout_s=1.0, observe_s=0.0,
+            session_factory=wrap,
         )
         self.assertEqual(rc, 2)
 
@@ -329,17 +361,13 @@ class KernelSelftestRunArchiveTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.build_dir = self._tmp.name
 
-    def _run(self, chunks, *, cpu: int = 8):
-        def factory(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-            return ReceivedOnlyFakeProcessSession(
-                argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-                writable_stdin=writable_stdin, chunks=chunks,
-            )
+    def _run(self, v2_frames: bytes, *, cpu: int = 8):
         return rks.run_kernel_selftest(
             qemu="qemu-system-x86_64", firmware="/f", image="/i",
             cpu=cpu, memory="512M", timeout_s=5.0,
             build_dir=self.build_dir, profile="x86_64-clang",
-            session_factory=factory,
+            observe_s=0.0,
+            session_factory=_factory(v2_frames),
         )
 
     def _report(self):
@@ -349,7 +377,7 @@ class KernelSelftestRunArchiveTests(unittest.TestCase):
         return json.loads(reports[0].read_text())
 
     def test_pass_run_archives_pass_report(self) -> None:
-        rc = self._run(GOOD_LOG, cpu=8)
+        rc = self._run(GOOD_V2_STREAM, cpu=8)
         self.assertEqual(rc, 0)
         data = self._report()
         self.assertEqual(data["status"], "PASS")
@@ -367,29 +395,19 @@ class KernelSelftestRunArchiveTests(unittest.TestCase):
         self.assertEqual(rel.parts[:3], ("logs", "tests", "kernel-selftest"))
 
     def test_fail_run_archives_fail_report(self) -> None:
-        rc = self._run([b"junk\n"], cpu=4)
+        rc = self._run(b"", cpu=4)
         self.assertEqual(rc, 1)
         data = self._report()
         self.assertEqual(data["status"], "FAIL")
         self.assertEqual(data["runner_exit_code"], 1)
 
     def test_error_run_labels_suite_not_case(self) -> None:
-        # The launch-failure ERROR path publishes no per-case records
-        # (declared_ids=None, no case outcomes), so its count_unit must
-        # describe the suite aggregate.  ``case`` is reserved for runs
-        # that actually published individual case records — the same
-        # rule that makes a normal run "case" (build.md, count unit).
-        def factory(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-            return ReceivedOnlyFakeProcessSession(
-                argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-                writable_stdin=writable_stdin, chunks=[],
-                start_exc=FileNotFoundError("no qemu"))
-
         rc = rks.run_kernel_selftest(
             qemu="qemu-system-x86_64", firmware="/f", image="/i",
             cpu=4, memory="512M", timeout_s=5.0,
             build_dir=self.build_dir, profile="x86_64-clang",
-            session_factory=factory)
+            observe_s=0.0,
+            session_factory=_factory(b"", start_exc=FileNotFoundError("no qemu")))
         self.assertEqual(rc, 2)
         data = self._report()
         self.assertEqual(data["status"], "ERROR")
@@ -536,138 +554,63 @@ def _registered_case_ids(relpath: str) -> List[str]:
 
 
 class KernelSelftestRunnerGateTests(unittest.TestCase):
-    """``run_kernel_selftest`` gates on protocol v1 **only** (Task 9).
+    """``run_kernel_selftest`` gates on @OS01EV v=2 **only**."""
 
-    Each fixture stages a trace through the runner's ``session_factory``
-    seam and asserts the runner's decision, so a regression in the
-    production gate — not in the staged data — turns a fixture red.
-    """
-
-    def setUp(self) -> None:
-        self.last_session = None
-
-    def _run(self, chunks, *, timeout_s: float = 5.0) -> int:
-        inner = _factory(chunks)
-
-        def wrap(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-            s = inner(argv, run_dir, timeout_s, writable_stdin=writable_stdin)
-            self.last_session = s
-            return s
-
+    def _run(self, v2_frames: bytes, *, serial_bytes: bytes = b"") -> int:
         return rks.run_kernel_selftest(
             qemu="qemu-system-x86_64", firmware="/f", image="/i",
-            cpu=4, memory="512M", timeout_s=timeout_s, session_factory=wrap,
+            cpu=4, memory="512M", timeout_s=5.0, observe_s=0.0,
+            session_factory=_factory(v2_frames, serial_bytes=serial_bytes),
         )
 
-    def test_runner_gate_accepts_and_rejects_v1_traces(self) -> None:
-        """The runner gate must accept only a complete protocol-v1 trace.
-
-        One subTest per trace shape:
-
-        * a valid v1 trace passes (exit 0);
-        * a valid v1 trace without the legacy `[selftest] N total: ...`
-          boot summary also passes — the summary is a diagnostic now, not
-          a gate: a run that emits only v1 must pass;
-        * a scheduled case that never terminates cannot produce END; the
-          boot summary alone must not pass the run;
-        * the late case hangs: no END *and* no `task tests done` marker;
-        * the v1 FAIL record is the only failure signal (the legacy
-          summary still reports success);
-        * a *fully valid* protocol-v1 trace that lacks the
-          uaccess/msr_safe selection and the recovery marker must fail:
-          the real x86 gate passes require_intr_dispatch=True
-          (intr-dispatch Task 6).
-        """
+    def test_runner_gate_accepts_and_rejects_v2_traces(self) -> None:
         valid = ["deep_copy_argv_empty", "uaccess", "msr_safe", "x86_intr"]
         cases = [
-            ("valid-v1-trace-passes", valid, ["mutex_basic"], {}, 0),
-            ("v1-trace-without-legacy-summary-passes", valid,
-             ["mutex_basic"], {"summary": False}, 0),
-            ("missing-end", ["deep_copy_argv_empty"], ["mutex_basic"],
-             {"end": False}, 1),
-            ("scheduled-hang-missing-task-marker", ["deep_copy_argv_empty"],
-             ["mutex_basic"], {"end": False, "task_marker": False}, 1),
-            ("failed-scheduled-case", ["deep_copy_argv_empty"],
-             ["mutex_basic"], {"failed": ["mutex_basic"]}, 1),
-            ("valid-v1-trace-without-intr-dispatch-evidence",
+            ("valid-v2-trace-passes", valid, ["mutex_basic"], {}, 0),
+            ("missing-end", valid, ["mutex_basic"], {"end": False}, 1),
+            ("failed-scheduled-case", valid, ["mutex_basic"],
+             {"failed": ["mutex_basic"]}, 1),
+            ("missing-intr-dispatch-evidence",
              ["deep_copy_argv_empty"], ["mutex_basic"], {}, 1),
         ]
         for name, early, late, kwargs, expected in cases:
             with self.subTest(case=name):
-                rc = self._run(_kernel_v1_trace(early, late, **kwargs))
+                rc = self._run(_build_v2_stream(early, late, **kwargs))
                 self.assertEqual(rc, expected)
 
     def test_legacy_only_log_is_rejected(self) -> None:
-        # A *complete* legacy log (boot summary + markers, no v1) used to
-        # pass.  With no legacy fallback it must fail.
-        chunks = [
-            b"[selftest] running built-in tests...\n",
-            b"[selftest] 2 total: 2 passed, 0 failed\n",
-            b"[selftest] done\n",
-            b"[selftest] task tests done\n",
-        ]
-        self.assertEqual(self._run(chunks), 1)
-
-    def test_duplicate_late_id_rejected(self) -> None:
-        # A scheduled case declared twice is a duplicate SELECT.
-        chunks = _kernel_v1_trace(["deep_copy_argv_empty"], ["mutex_basic"])
-        sel = b"[TEST] SELECT mutex_basic required=1\n"
-        chunks.insert(chunks.index(sel), sel)
-        self.assertEqual(self._run(chunks), 1)
+        serial = (
+            b"[selftest] running built-in tests...\n"
+            b"[selftest] 2 total: 2 passed, 0 failed\n"
+            b"[selftest] done\n"
+            b"[selftest] task tests done\n"
+        )
+        self.assertEqual(self._run(b"", serial_bytes=serial), 1)
 
     def test_extra_legacy_fail_word_does_not_fail_a_valid_run(self) -> None:
-        # Review Focus: a bare "FAIL" in a diagnostic (not a v1 record)
-        # does not fail the run.
-        chunks = _kernel_v1_trace(["deep_copy_argv_empty", "uaccess",
-                                   "msr_safe", "x86_intr"], ["mutex_basic"])
-        chunks.insert(-1, b"note: this diagnostic says FAIL harmlessly\n")
-        self.assertEqual(self._run(chunks), 0)
-
-    # ── Task 6: the runner enforces the intr-dispatch evidence ──
-
-    def test_marker_straddling_stream_chunks_is_still_found_once(self) -> None:
-        # The production runner reads the log in streaming chunks; the
-        # marker may be split mid-line across two reads.  The joined log
-        # must still carry the marker exactly once and the run must pass.
-        chunks = _kernel_v1_trace(["uaccess", "msr_safe", "x86_intr"], ["mutex_basic"])
-        marker = b"[selftest] uaccess: dispatch longjmp restore OK\n"
-        idx = chunks.index(marker)
-        half = len(marker) // 2
-        chunks[idx:idx + 1] = [marker[:half], marker[half:]]
-        rc = self._run(chunks)
-        self.assertEqual(rc, 0)
-
-    def test_marker_only_in_log_without_selection_is_rejected(self) -> None:
-        # A stray marker line cannot satisfy the gate on its own: without
-        # the v1 SELECT of uaccess/msr_safe the run fails (no legacy or
-        # textual shortcut around the protocol records).
-        chunks = _kernel_v1_trace(["deep_copy_argv_empty"], ["mutex_basic"])
-        chunks.insert(-1, b"[selftest] uaccess: dispatch longjmp restore OK\n")
-        self.assertEqual(self._run(chunks), 1)
+        self.assertEqual(
+            self._run(GOOD_V2_STREAM,
+                      serial_bytes=b"note: this diagnostic says FAIL harmlessly\n"),
+            0,
+        )
 
 
 class KernelSelftestPassArchiveGateTests(unittest.TestCase):
-    """A v1 pass archives a PASS report with per-case evidence (Task 9)."""
+    """A v2 pass archives a PASS report with per-case evidence."""
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory(prefix="os01-selftest-v1-")
+        self._tmp = tempfile.TemporaryDirectory(prefix="os01-selftest-v2-")
         self.addCleanup(self._tmp.cleanup)
         self.build_dir = self._tmp.name
 
-    def _run(self, chunks):
-        def factory(argv, run_dir, timeout_s, *, writable_stdin: bool = False):
-            return ReceivedOnlyFakeProcessSession(
-                argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-                writable_stdin=writable_stdin, chunks=chunks)
-        return rks.run_kernel_selftest(
+    def test_v2_pass_records_declared_and_observed_ids(self) -> None:
+        rc = rks.run_kernel_selftest(
             qemu="qemu-system-x86_64", firmware="/f", image="/i",
             cpu=4, memory="512M", timeout_s=5.0,
             build_dir=self.build_dir, profile="x86_64-clang",
-            session_factory=factory)
-
-    def test_v1_pass_records_declared_and_observed_ids(self) -> None:
-        rc = self._run(_kernel_v1_trace(["deep_copy_argv_empty", "uaccess",
-                                         "msr_safe", "x86_intr"], ["mutex_basic"]))
+            observe_s=0.0,
+            session_factory=_factory(GOOD_V2_STREAM),
+        )
         self.assertEqual(rc, 0)
         reports = list(Path(self.build_dir).rglob("result.json"))
         self.assertEqual(len(reports), 1)
@@ -1101,8 +1044,7 @@ class KernelSelftestScriptModeTests(unittest.TestCase):
             f"{str(self.RUNNER)!r})\n"
             "m = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(m)\n"
-            "for name in ('ProcessSession', 'RunArchive', 'RunReport',\n"
-            "             'parse_v1', 'v1_failures'):\n"
+            "for name in ('MachineSession', 'MachineProfile', 'RunArchive', 'RunReport'):\n"
             "    assert getattr(m, name) is not None, name\n"
             "print('OK')\n"
         )

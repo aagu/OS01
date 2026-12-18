@@ -69,6 +69,11 @@ except ImportError:  # pragma: no cover
     ProcessSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
+    from qemutests.harness.proto_v2 import TestChanReader
+except ImportError:  # pragma: no cover
+    TestChanReader = None  # type: ignore[assignment]
+
+try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
 except ImportError:  # pragma: no cover
     RunArchive = None  # type: ignore[assignment]
@@ -369,6 +374,7 @@ def run_repeat(
     Returns one of 0 (PASS), 1 (FAIL/TIMEOUT) or 2 (ERROR).  The
     KeyboardInterrupt path (Ctrl-C) returns 130.
     """
+    is_real_session = (session_factory is None)
     if session_factory is None:
         session_factory = ProcessSession
 
@@ -390,6 +396,13 @@ def run_repeat(
     shutil.copyfile(disk, private_disk)
 
     argv = qemu_argv(qemu, firmware, str(private_disk), smp, memory)
+    testchan_log = run_dir / "testchan.log"
+    if is_real_session:
+        argv.extend([
+            "-chardev", f"file,id=os01test,path={testchan_log}",
+            "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
+            "-device", "pvpanic",
+        ])
 
     session = None
     errors: List[str] = []
@@ -457,6 +470,14 @@ def run_repeat(
 
         session.stop()
         session.close()
+        if is_real_session and TestChanReader is not None and testchan_log.exists():
+            v2_res = TestChanReader(testchan_log).finish()
+            for perr in v2_res.errors:
+                errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+            if v2_res.failure_class:
+                errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
+            if v2_res.failed:
+                errors.append(f"testchan v2 failed cases: {v2_res.failed}")
     except KeyboardInterrupt:
         if session is not None:
             try:
