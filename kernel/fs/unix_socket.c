@@ -17,6 +17,7 @@
 #include <sched/signal.h>
 #include <sched/resource.h>
 #include <arch/irq.h>
+#include <sync/conc_point.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
 #include <kernel.h>
@@ -262,6 +263,7 @@ static void unix_pair_shutdown_side(unix_pair_t *p, int side, int how)
         unix_dir_t *d = &p->dir[side];
         uint64_t fl = spin_lock_irqsave(&d->lock);
         d->send_open = 0;
+        CONC_SCHED_POINT("unix_close_pre_wake");
         unix_wake_readers_locked(d);   // peer sees EOF after the drain
         unix_wake_writers_locked(d);   // local blocked writers see EPIPE
         spin_unlock_irqrestore(&d->lock, fl);
@@ -397,6 +399,7 @@ static void unix_unbind_sock(struct unix_sock *u)
     bool drop_bind_ref = false;
 
     uint64_t bfl = spin_lock_irqsave(&g_unix_bind_lock);
+    CONC_SCHED_POINT("unix_bind_between_locks");
     uint64_t sfl = spin_lock_irqsave(&u->state_lock);
     if (u->in_bind_table) {
         for (uint32_t i = 0; i < UNIX_MAX_BOUND; i++) {
@@ -597,6 +600,7 @@ int64_t unix_read_flags(file_t *f, void *buf, uint64_t size, int flags)
         __atomic_store_n(&current->state, TASK_INTERRUPTIBLE, __ATOMIC_SEQ_CST);
         spin_unlock_irqrestore(&wq->lock, wf);
         spin_unlock_irqrestore(&d->lock, fl);
+        CONC_SCHED_POINT("unix_recv_pre_arm");
 
         if (!signal_pending_fatal()) {
             schedule();

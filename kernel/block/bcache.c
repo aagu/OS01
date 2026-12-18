@@ -30,6 +30,7 @@
 #include <block/blockdev.h>
 #include <sync/wait.h>
 #include <sync/lockdep.h>
+#include <sync/conc_point.h>
 #include <arch/irq.h>
 #include <sched/task.h>      // schedule() for the BUSY wait path
 #include <memory/slab.h>
@@ -449,6 +450,7 @@ static void bcache_fill_success(bcache_buf_t *b)
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
     b->flags = (b->flags & ~BC_BUSY) | BC_VALID;
     spin_unlock_irqrestore(&g_bcache_lock, flags);
+    CONC_SCHED_POINT("bcache_busy_post_clear");
     wait_queue_wake_all(&g_bcache_wq);
 }
 
@@ -511,6 +513,7 @@ static bcache_buf_t *bcache_wait_key_ready(struct block_device *dev, uint64_t lb
             // IRQs still off), then recheck; a satisfiable recheck
             // reserves in that critical section.
             spin_unlock_irqrestore(&g_bcache_lock, flags);
+            CONC_SCHED_POINT("bcache_busy_pre_arm");
             bcache_waiter_add(dev);
             wait_queue_arm(&g_bcache_wq);
 
@@ -590,6 +593,7 @@ int bcache_read_sector(struct block_device *dev, uint64_t lba, void *buf)
             if (bc_post_lookup_hook)
                 bc_post_lookup_hook(dev, lba);
 #endif
+            CONC_SCHED_POINT("bcache_pre_data_lock");
             uint64_t dflags = spin_lock_irqsave(&b->data_lock);
             memcpy(buf, b->data, BCACHE_SECTOR);
             spin_unlock_irqrestore(&b->data_lock, dflags);

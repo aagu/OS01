@@ -2,6 +2,7 @@
 #include <arch/irq.h>
 #include <kernel.h>
 #include <percpu/percpu.h>
+#include <sync/conc_point.h>
 
 #ifdef CONFIG_KERNEL_LOCKDEP
 void __wait_queue_init_impl(wait_queue_t *wq)
@@ -45,6 +46,7 @@ void wait_queue_sleep(wait_queue_t *wq)
     // OUTSIDE this function (same as tty_read does after
     // schedule() returns).
     wait_queue_lock_and_enqueue(wq);
+    CONC_SCHED_POINT("wq_post_arm_pre_sched");
 
     schedule();
     arch_local_irq_enable();

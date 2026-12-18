@@ -3,6 +3,7 @@
 #include <arch/atomic.h>
 #include <errno.h>
 #include <arch/irq.h>
+#include <sync/conc_point.h>
 
 #ifdef CONFIG_KERNEL_LOCKDEP
 void __mutex_init_impl(mutex_t *m)
@@ -28,8 +29,10 @@ static int mutex_acquire(mutex_t *m, int interruptible)
         // Arm before retrying: an unlock between the failed CAS and
         // enqueue may have woken an empty queue. Keep local IRQs off so
         // preemption cannot sleep us before the condition recheck.
+        CONC_SCHED_POINT("mutex_pre_arm");
         uint64_t irq_flags = arch_local_irq_save();
         wait_queue_arm(&m->wq);
+        CONC_SCHED_POINT("mutex_post_arm");
         int acquired = arch_atomic_cas((volatile uint64_t *)&m->owner, 0,
                                       (uint64_t)current->pid);
         if (!acquired &&
@@ -79,6 +82,7 @@ void __mutex_unlock_lockdep(mutex_t *m, const char *file, uint32_t line)
 {
     lockdep_release(m, LOCKDEP_KIND_MUTEX, file, line);
     arch_atomic_write((volatile uint64_t *)&m->owner, 0);  // xchgq provides full barrier
+    CONC_SCHED_POINT("mutex_pre_wake");
     wait_queue_wake_one(&m->wq);
 }
 
@@ -108,6 +112,7 @@ int mutex_trylock(mutex_t *m)
 void mutex_unlock(mutex_t *m)
 {
     arch_atomic_write((volatile uint64_t *)&m->owner, 0);  // xchgq provides full barrier
+    CONC_SCHED_POINT("mutex_pre_wake");
     wait_queue_wake_one(&m->wq);
 }
 

@@ -1,4 +1,5 @@
 #include <sync/futex.h>
+#include <sync/conc_point.h>
 #include <arch/irq.h>
 #include <arch/mmu.h>         // arch_user_va_to_phys
 #include <kernel.h>           // container_of
@@ -90,6 +91,7 @@ static int futex_wait_internal(int *uaddr, int val, uint64_t timeout_ns, bool ha
     if (!page_phys)
         return -EFAULT;
 
+    CONC_SCHED_POINT("futex_pre_bucket_lock");
     struct futex_bucket *bucket = futex_hash(self->mm, va);
     uint64_t flags = spin_lock_irqsave(&bucket->lock);
 
@@ -127,6 +129,7 @@ static int futex_wait_internal(int *uaddr, int val, uint64_t timeout_ns, bool ha
         add_timer(&tmr);
     }
 
+    CONC_SCHED_POINT("futex_post_unlock_pre_sched");
     schedule();
     arch_local_irq_enable();
 
@@ -188,6 +191,7 @@ int do_futex_wake(int *uaddr, int val)
         if (w->mm == self->mm && w->uaddr == va) {
             list_del_init(&w->node);
             w->woken = 1;
+            CONC_SCHED_POINT("futex_pre_wake_task");
             task_wake(w->task);
             woken++;
         }
