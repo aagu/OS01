@@ -23,6 +23,7 @@
 
 #include <arch/cpu.h>
 #include <arch/irq.h>
+#include <arch/smp.h>
 #include <core/printk.h>
 #include <intr/ipi.h>
 #include <memory/slab.h>
@@ -214,6 +215,16 @@ int test_dynamic_smp_last_cpu(void)
                       cpus, last);
         return -1;
     }
+
+    const struct arch_smp_boot_status *st = arch_smp_last_status();
+    uint32_t bit_last =
+        (st && cpumask_test(last, &st->online_mask) &&
+         dyn_last_cpu_online(last)) ? 1u : 0u;
+    uint32_t bit64 =
+        (cpus > 64u && st && cpumask_test(64u, &st->online_mask) &&
+         dyn_last_cpu_online(64u)) ? 1u : 0u;
+    serial_printk("[dynamic-smp] handshake cpus=%u last=%u bit_last=%u bit64=%u\n",
+                  cpus, last, bit_last, bit64);
 
     uint64_t flags = arch_local_irq_save();
     arch_local_irq_enable();

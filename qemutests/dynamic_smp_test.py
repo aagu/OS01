@@ -42,6 +42,15 @@ def parse_dynamic_smp_rows(text: str, cpus: int) -> tuple[bool, list[str]]:
         return True, errors
 
     last = cpus - 1
+    expected_bit64 = 1 if cpus > 64 else 0
+
+    handshake = re.findall(
+        rf"^\[dynamic-smp\] handshake cpus={cpus} last={last} "
+        rf"bit_last=1 bit64={expected_bit64}$", text, re.MULTILINE)
+    if len(handshake) != 1:
+        errors.append(
+            f"expected exactly one handshake row (cpus={cpus} last={last} "
+            f"bit_last=1 bit64={expected_bit64}), found {len(handshake)}")
 
     resched = re.findall(
         r"^\[dynamic-smp\] resched cpus=(\d+) target=(\d+) handler=1 "
