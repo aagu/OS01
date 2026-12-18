@@ -161,6 +161,7 @@ typedef struct task_struct {
     int64_t session;
     int64_t signal;
     int64_t blocked;
+    uint64_t kq_sig_interest;
     int64_t priority;
     int64_t exit_code;
     uint64_t addr_limit;

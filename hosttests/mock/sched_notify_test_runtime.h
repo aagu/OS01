@@ -211,6 +211,7 @@ typedef struct task_struct {
     int64_t counter;
     int64_t signal;
     int64_t blocked;
+    uint64_t kq_sig_interest;
     int64_t priority;
 
     rbtree_node_t rb_node;
