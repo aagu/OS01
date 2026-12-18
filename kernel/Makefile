@@ -886,8 +886,90 @@ FLAGS_STAMP := $(BUILD_DIR)/.cflags
 FLAGS_STAMP_FORCE:
 $(FLAGS_STAMP): FLAGS_STAMP_FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' 'compiler=$(EFFECTIVE_CC) toolchain=$(shell $(EFFECTIVE_CC) --version 2>/dev/null | head -1) deps=system-headers flags=$(strip $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS))' > $@.new
+	@printf '%s\n' 'compiler=$(EFFECTIVE_CC) toolchain=$(shell $(EFFECTIVE_CC) --version 2>/dev/null | head -1) deps=system-headers flags=$(strip $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS)) san-exclude runtime=$(SAN_RUNTIME) low_va=$(SAN_LOW_VA) early_stack=$(SAN_EARLY_STACK)' > $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
+
+# ── Sanitizer exclusion manifest ────────────────────────────
+# Object-level de-instrumentation is data-driven: kernel/sanitizer-exclude.mk
+# lists the runtime / low-VA / early-stack groups (pure data), an optional
+# SANITIZER_EXCLUDE_FILE override is layered on top (tests point that
+# variable at a temporary manifest to redirect paths and groups), and the
+# block below filters the groups by the actual source set, validates them
+# and generates one specific compile rule per effective object — replacing
+# the former six hand-written de-instrumentation rules.  The include point
+# is after FLAGS_STAMP so the generated rules can bake the stamp prereq in;
+# the stamp recipe reads the effective groups lazily at recipe time, so a
+# manifest change moves its content fingerprint and invalidates every
+# object without a clean.
+include sanitizer-exclude.mk
+-include $(SANITIZER_EXCLUDE_FILE)
+
+# Architecture/mode filtering.
+# Runtime: intersect with the knob- and arch-selected runtime source list.
+SAN_RUNTIME := $(filter $(SANITIZER_RUNTIME_C_SOURCES),$(SAN_RUNTIME_LIST))
+# Low VA: only under KASan, and only for paths this build compiles.
+SAN_LOW_VA := $(if $(filter 1,$(KERNEL_KASAN)),\
+    $(filter $(ALL_C_SOURCES) $(ALL_C_SOURCES_EXTRA),$(SAN_LOW_VA_LIST)))
+# Early stack: only under KASan, any compiled C source is eligible.
+SAN_EARLY_STACK := $(if $(filter 1,$(KERNEL_KASAN)),\
+    $(filter $(ALL_C_SOURCES) $(ALL_C_SOURCES_EXTRA),$(SAN_EARLY_STACK_LIST)))
+
+# Validation.
+# 1. Mutual exclusion on the raw lists: one object, one group.
+_san_all_paths := $(SAN_RUNTIME_LIST) $(SAN_LOW_VA_LIST) $(SAN_EARLY_STACK_LIST)
+_san_overlap := $(filter $(SAN_RUNTIME_LIST),$(SAN_LOW_VA_LIST)) \
+    $(filter $(SAN_RUNTIME_LIST),$(SAN_EARLY_STACK_LIST)) \
+    $(filter $(SAN_LOW_VA_LIST),$(SAN_EARLY_STACK_LIST))
+ifneq ($(strip $(_san_overlap)),)
+$(error sanitizer-exclude: $(_san_overlap) is claimed by more than one group)
+endif
+# 2. Existence: every listed path must be a real file, except paths of
+# OTHER architectures (skipped as "not this arch", not "missing").
+_san_missing := $(foreach f,$(_san_all_paths),\
+    $(if $(wildcard $(f)),,\
+        $(if $(filter-out arch/$(ARCH)/%,$(f)),$(f))))
+ifneq ($(strip $(_san_missing)),)
+$(error sanitizer-exclude: path does not exist: $(_san_missing))
+endif
+# 3. Required objects: a mode that needs a de-instrumented TU fails the
+# build when the manifest stopped listing it.
+ifeq ($(KERNEL_UBSAN),1)
+ifneq ($(filter ubsan/ubsan.c,$(SAN_RUNTIME)),)
+else
+$(error sanitizer-exclude: ubsan/ubsan.c must stay in SAN_RUNTIME under KERNEL_UBSAN=1)
+endif
+endif
+ifeq ($(KERNEL_KASAN),1)
+ifneq ($(filter kasan/kasan.c,$(SAN_RUNTIME)),)
+else
+$(error sanitizer-exclude: kasan/kasan.c must stay in SAN_RUNTIME under KERNEL_KASAN=1)
+endif
+ifeq ($(ARCH),x86_64)
+ifeq ($(words $(filter arch/x86_64/memory/uaccess.c arch/x86_64/memory/pmm_arch.c,$(SAN_LOW_VA))),2)
+else
+$(error sanitizer-exclude: uaccess.c and pmm_arch.c must stay in SAN_LOW_VA under KERNEL_KASAN=1)
+endif
+endif
+endif
+
+# Per-object final options: runtime drops every ENABLED check kind,
+# low-VA drops kernel-address only, early-stack drops stack redzones only.
+SAN_RUNTIME_OBJFLAGS := $(SAN_RUNTIME_FNO_SANITIZE)
+SAN_LOW_VA_OBJFLAGS := -fno-sanitize=kernel-address
+SAN_EARLY_STACK_OBJFLAGS := -mllvm -asan-stack=0
+
+# One specific rule per effective object, mirroring the %.c pattern rule
+# (FLAGS_STAMP prereq, -MD -MP, same EFFECTIVE_CC/ALL_CFLAGS order) plus
+# the group's options appended last (clang: last flag wins per check
+# group) and the manifest override as a prereq when one is set.
+define _san_exclude_rule
+$(BUILD_DIR)/$(patsubst %.c,%.o,$(1)): $(1) $(FLAGS_STAMP) $(SANITIZER_EXCLUDE_FILE)
+	@mkdir -p $$(dir $$@)
+	$$(EFFECTIVE_CC) $$(ALL_CFLAGS) $$(ALL_C_ONLY_FLAGS) $(2) -MD -MP -c $$< -o $$@
+endef
+$(foreach f,$(SAN_RUNTIME),$(eval $(call _san_exclude_rule,$(f),$(SAN_RUNTIME_OBJFLAGS))))
+$(foreach f,$(SAN_LOW_VA),$(eval $(call _san_exclude_rule,$(f),$(SAN_LOW_VA_OBJFLAGS))))
+$(foreach f,$(SAN_EARLY_STACK),$(eval $(call _san_exclude_rule,$(f),$(SAN_EARLY_STACK_OBJFLAGS))))
 
 LINK_KEY_STAMP := $(BUILD_DIR)/.link_key
 .PHONY: LINK_KEY_STAMP_FORCE
@@ -952,43 +1034,16 @@ $(BUILD_DIR)/%.o: %.c $(FLAGS_STAMP)
 # ── Sanitizer runtime objects (de-instrumented) ────────────
 # The __ubsan_/__asan_ handlers are called BY the instrumentation; if they
 # were instrumented themselves, a handler touching memory could re-enter a
-# report (KASan) or hide the very UB it is reporting.  These specific target
-# rules override the %.c pattern rule and append -fno-sanitize= last on the
-# command line (clang: last flag wins per check group), so the runtime
-# compiles raw even when ALL_CFLAGS carries the instrumentation flags.
-# Recipe mirrors the pattern rule exactly (same FLAGS_STAMP prereq, same
-# -MD -MP dependency generation).
-$(BUILD_DIR)/ubsan/ubsan.o: ubsan/ubsan.c $(FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) $(SAN_RUNTIME_FNO_SANITIZE) -MD -MP -c $< -o $@
-$(BUILD_DIR)/kasan/kasan.o: kasan/kasan.c $(FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) $(SAN_RUNTIME_FNO_SANITIZE) -MD -MP -c $< -o $@
-$(BUILD_DIR)/arch/x86_64/memory/kasan_shadow.o: arch/x86_64/memory/kasan_shadow.c $(FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) $(SAN_RUNTIME_FNO_SANITIZE) -MD -MP -c $< -o $@
-$(BUILD_DIR)/kasan/kasan_boot.o: kasan/kasan_boot.c $(FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) $(SAN_RUNTIME_FNO_SANITIZE) -MD -MP -c $< -o $@
-# ── KASan low-VA exclusion: userland copy path ─────────────
-# copy_to_user_ft / copy_from_user_ft / strnlen_user memcpy DIRECTLY
-# through user-half VAs; the kernel-address shadow of any low-half address
-# is non-canonical (see kernel/kasan/kasan_boot.c), so an instrumented
-# check there would #GP on every syscall copy.  The whole TU compiles
-# de-instrumented under KERNEL_KASAN=1 (specific rule overrides the
-# pattern rule only in that configuration; the normal build is untouched).
-ifeq ($(KERNEL_KASAN),1)
-$(BUILD_DIR)/arch/x86_64/memory/uaccess.o: arch/x86_64/memory/uaccess.c $(FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) $(SAN_RUNTIME_FNO_SANITIZE) -MD -MP -c $< -o $@
-# UEFI memory-map reader: pmm_arch_normalize walks BOOT_MEMORY_MAP.entries
-# through RAW identity-map low VAs (the boot handoff stores a physical
-# address, not a Phy_To_Virt pointer).  Same non-canonical-shadow
-# constraint as uaccess.c — de-instrument the whole TU under KERNEL_KASAN=1.
-$(BUILD_DIR)/arch/x86_64/memory/pmm_arch.o: arch/x86_64/memory/pmm_arch.c $(FLAGS_STAMP)
-	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) $(SAN_RUNTIME_FNO_SANITIZE) -MD -MP -c $< -o $@
-endif
+# report (KASan) or hide the very UB it is reporting.  Which objects get
+# which de-instrumentation flags is decided by sanitizer-exclude.mk (the
+# manifest included above already emitted one specific rule per effective
+# object, overriding the %.c pattern rule — runtime TUs drop every enabled
+# check kind, the low-VA exclusion drops kernel-address only, early-stack
+# objects drop stack redzones only).
+# KASan low-VA exclusion: copy_to_user_ft / copy_from_user_ft /
+# strnlen_user memcpy DIRECTLY through user-half VAs (non-canonical
+# shadow — see kernel/kasan/kasan_boot.c), and the UEFI memory-map reader
+# walks RAW identity-map low VAs; both TUs are listed in SAN_LOW_VA_LIST.
 
 # .S → .o + .d
 $(BUILD_DIR)/%.o: %.S $(FLAGS_STAMP)

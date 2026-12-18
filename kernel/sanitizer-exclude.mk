@@ -1,0 +1,34 @@
+# ── sanitizer-exclude.mk — object-level de-instrumentation manifest ──
+# Checked source lists drive which objects compile de-instrumented when
+# KERNEL_UBSAN / KERNEL_KASAN are on.  Three groups, mutually exclusive:
+#
+#   SAN_RUNTIME_LIST       sanitizer runtime TUs (handlers must never
+#                          re-enter their own instrumentation).
+#   SAN_LOW_VA_LIST        TUs that dereference low-half (user/identity)
+#                          VAs; the kernel-address shadow of any low VA is
+#                          non-canonical (kasan_boot.c).
+#   SAN_EARLY_STACK_LIST   TUs that run before the real shadow is
+#                          installed (shared zero-shadow window); stack
+#                          redzone writes are inline shadow stores, so
+#                          these must not write the shared shadow.
+#
+# Pure data: kernel/Makefile includes this file, optionally re-includes a
+# SANITIZER_EXCLUDE_FILE override on top (tests point that variable at a
+# temporary manifest), then filters the groups by the actual source set,
+# validates them and generates one specific compile rule per effective
+# object.  Entries outside the current build (other architectures, modes
+# that are off) are skipped by the intersection; a path that is neither
+# skipped nor a real file is a parse-time error, as is any path claimed
+# by two groups.
+
+SAN_RUNTIME_LIST := \
+    ubsan/ubsan.c \
+    kasan/kasan.c \
+    kasan/kasan_boot.c \
+    arch/x86_64/memory/kasan_shadow.c
+
+SAN_LOW_VA_LIST := \
+    arch/x86_64/memory/uaccess.c \
+    arch/x86_64/memory/pmm_arch.c
+
+SAN_EARLY_STACK_LIST :=

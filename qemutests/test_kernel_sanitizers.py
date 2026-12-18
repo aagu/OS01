@@ -243,6 +243,148 @@ class SanitizerBuildContract(unittest.TestCase):
             self.assertIn("sanitizer_probe_run", object_symbols(main_probe))
 
 
+    def test_exclusion_manifest(self):
+        """The sanitizer exclusion manifest drives per-object compile flags.
+
+        The kernel sub-make reads the exclusion list through
+        SANITIZER_EXCLUDE_FILE, so a temporary manifest can redirect the
+        groups without touching the checked-in file.  Rejections must fail
+        at parse time (make -n still evaluates $(error)), and a manifest
+        change must move the .cflags fingerprint stamp so incremental
+        rebuilds pick it up without a clean.
+        """
+        # -- 1. a nonexistent path is rejected at parse time --------
+        bad_path_manifest = self._write_manifest(
+            "SAN_RUNTIME_LIST :=\n"
+            "SAN_LOW_VA_LIST := nosuch/path/file.c\n"
+            "SAN_EARLY_STACK_LIST :=\n")
+        bad_path = self._kernel_make(
+            "KERNEL_KASAN=1",
+            f"SANITIZER_EXCLUDE_FILE={bad_path_manifest}")
+        self.assertNotEqual(bad_path.returncode, 0,
+                            "a manifest path that does not exist must be "
+                            "rejected")
+        self.assertIn("does not exist", bad_path.stdout + bad_path.stderr)
+
+        # -- 2. one object in two groups is rejected ----------------
+        overlap_manifest = self._write_manifest(
+            "SAN_RUNTIME_LIST :=\n"
+            "SAN_LOW_VA_LIST := arch/x86_64/memory/uaccess.c\n"
+            "SAN_EARLY_STACK_LIST := arch/x86_64/memory/uaccess.c\n")
+        overlap = self._kernel_make(
+            "KERNEL_KASAN=1",
+            f"SANITIZER_EXCLUDE_FILE={overlap_manifest}")
+        self.assertNotEqual(overlap.returncode, 0,
+                            "an object claimed by two groups must be "
+                            "rejected")
+        self.assertIn("more than one group", overlap.stdout + overlap.stderr)
+
+        # -- 3. a manifest-added low-VA object is de-instrumented ---
+        full_runtime = ("SAN_RUNTIME_LIST := ubsan/ubsan.c kasan/kasan.c"
+                        " kasan/kasan_boot.c"
+                        " arch/x86_64/memory/kasan_shadow.c\n")
+        low_va_manifest = self._write_manifest(
+            full_runtime +
+            "SAN_LOW_VA_LIST := arch/x86_64/memory/uaccess.c"
+            " arch/x86_64/memory/pmm_arch.c arch/x86_64/memory/vmm.c\n"
+            "SAN_EARLY_STACK_LIST :=\n")
+        low_va_dry = self._kernel_make_dry(
+            "KERNEL_KASAN=1",
+            f"SANITIZER_EXCLUDE_FILE={low_va_manifest}")
+        low_va_flags = compile_command(low_va_dry,
+                                       "arch/x86_64/memory/vmm.c")
+        self.assertTrue(low_va_flags,
+                        "the dry run must compile arch/x86_64/memory/vmm.c")
+        self.assertIn("-fno-sanitize=kernel-address", low_va_flags)
+
+        # -- 4. a manifest change moves the .cflags stamp -----------
+        base_dry = self._kernel_make_dry("KERNEL_KASAN=1")
+        stamp_before = self._cflags_stamp_payload(base_dry)
+        self.assertTrue(stamp_before, "the dry run must build .cflags")
+        extended_manifest = self._write_manifest(
+            full_runtime +
+            "SAN_LOW_VA_LIST := arch/x86_64/memory/uaccess.c"
+            " arch/x86_64/memory/pmm_arch.c\n"
+            "SAN_EARLY_STACK_LIST := core/main.c\n")
+        extended_dry = self._kernel_make_dry(
+            "KERNEL_KASAN=1",
+            f"SANITIZER_EXCLUDE_FILE={extended_manifest}")
+        stamp_after = self._cflags_stamp_payload(extended_dry)
+        self.assertNotEqual(stamp_before, stamp_after,
+                            "a manifest change must invalidate the flags "
+                            "stamp content")
+
+        # -- 5. dropping a required object is rejected --------------
+        no_uaccess_manifest = self._write_manifest(
+            full_runtime +
+            "SAN_LOW_VA_LIST := arch/x86_64/memory/pmm_arch.c\n"
+            "SAN_EARLY_STACK_LIST :=\n")
+        no_uaccess = self._kernel_make(
+            "KERNEL_KASAN=1",
+            f"SANITIZER_EXCLUDE_FILE={no_uaccess_manifest}")
+        self.assertNotEqual(no_uaccess.returncode, 0,
+                            "removing uaccess.c from the low-VA group must "
+                            "fail the KASan build")
+
+        # -- 6. the generated rules really de-instrument ------------
+        sysroot = ROOT / "build" / KERNEL_PROFILE / "sysroot"
+        if not (sysroot / "usr" / "include" / "stdint.h").is_file():
+            self.skipTest("the profile sysroot is missing -- the compile "
+                          "probes need it")
+        with tempfile.TemporaryDirectory(prefix="san-exclude-") as tmp:
+            out_dir = Path(tmp)
+            kasan_dry = self._kernel_dry_run("KERNEL_KASAN=1")
+            # The runtime object carries no asan callback references: the
+            # manifest-generated rule dropped every enabled check kind.
+            runtime_obj = self._compile(kasan_dry, "kasan/kasan.c", out_dir)
+            undefined_runtime_symbols = (object_symbols(runtime_obj) -
+                                         object_symbols(runtime_obj,
+                                                        defined_only=True))
+            self.assertNotIn("__asan_report_store1_noabort",
+                             undefined_runtime_symbols)
+            self.assertFalse(
+                [s for s in undefined_runtime_symbols
+                 if s.startswith("__asan_")],
+                "the de-instrumented runtime must not reference asan "
+                f"callbacks: {sorted(undefined_runtime_symbols)}")
+            # A plain checked object keeps its callback references.
+            slab_obj = self._compile(kasan_dry, "memory/slab.c", out_dir)
+            self.assertTrue(
+                [s for s in object_symbols(slab_obj)
+                 if s.startswith("__asan_report")],
+                "an instrumented object must still reference the report "
+                "handlers")
+
+    # -- manifest helpers -----------------------------------------
+    def _write_manifest(self, body: str) -> str:
+        """Write a temporary exclusion manifest, return its path."""
+        with tempfile.NamedTemporaryFile(
+                prefix="san-exclude-", suffix=".mk", mode="w",
+                delete=False) as handle:
+            handle.write(body)
+        self.addCleanup(os.unlink, handle.name)
+        return handle.name
+
+    def _kernel_make(self, *extra: str) -> subprocess.CompletedProcess:
+        """Run the kernel.bin graph standalone (parse-time validation)."""
+        return subprocess.run(
+            ["make", "--no-print-directory", "-n", "-B", "kernel.bin",
+             "PROFILE=" + KERNEL_PROFILE, *extra],
+            cwd=ROOT, capture_output=True, text=True, timeout=300)
+
+    def _kernel_make_dry(self, *extra: str) -> str:
+        result = self._kernel_make(*extra)
+        return result.stdout + result.stderr
+
+    @staticmethod
+    def _cflags_stamp_payload(dry_run: str) -> str:
+        """The content the build would stamp into $(BUILD_DIR)/.cflags."""
+        for line in dry_run.splitlines():
+            if ".cflags.new" in line and line.lstrip().startswith("printf"):
+                return line
+        return ""
+
+
 class SanitizerLiveProbe(unittest.TestCase):
     """Live QEMU evidence -- opt-in via OS01_SANITIZER_LIVE=1."""
 
