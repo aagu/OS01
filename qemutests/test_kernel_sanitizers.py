@@ -355,6 +355,51 @@ class SanitizerBuildContract(unittest.TestCase):
                 "an instrumented object must still reference the report "
                 "handlers")
 
+    def test_runtime_is_arch_neutral(self):
+        """The KASan runtime core must not reach into x86 page tables.
+
+        kasan.c talks to the architecture only through the arch contract:
+        the shadow geometry constants live in <arch/kasan.h>, and the
+        page-table diagnostics are an arch callback the runtime merely
+        calls.  The runtime object therefore references neither kernel_map
+        nor any x86 vmm symbol, and an instrumented object compiled with
+        the real KASan command keeps the global stack-protector guard
+        (no %fs: TLS reads anywhere in its disassembly).
+        """
+        sysroot = ROOT / "build" / KERNEL_PROFILE / "sysroot"
+        if not (sysroot / "usr" / "include" / "stdint.h").is_file():
+            self.skipTest("the profile sysroot is missing -- the compile "
+                          "probes need it")
+        kasan_dry = self._kernel_dry_run("KERNEL_KASAN=1")
+        with tempfile.TemporaryDirectory(prefix="san-arch-neutral-") as tmp:
+            out_dir = Path(tmp)
+            runtime_obj = self._compile(kasan_dry, "kasan/kasan.c", out_dir)
+            defined = object_symbols(runtime_obj, defined_only=True)
+            undefined_runtime_symbols = object_symbols(runtime_obj) - defined
+            self.assertNotIn("kernel_map", undefined_runtime_symbols,
+                             "the runtime core must not read the x86 page "
+                             "table root directly")
+            self.assertNotIn("Phy_To_Virt", undefined_runtime_symbols)
+            self.assertIn("arch_kasan_dump_shadow", undefined_runtime_symbols,
+                          "the report path must delegate shadow diagnostics "
+                          "to the arch callback")
+            # The x86 KASan object must carry the global stack-protector
+            # guard relocation -- a %fs: TLS read would mean the linux
+            # triple retarget leaked the TLS guard back in.
+            slab_obj = self._compile(kasan_dry, "memory/slab.c", out_dir)
+            dis = subprocess.run(
+                ["llvm-objdump", "-d", str(slab_obj)],
+                capture_output=True, text=True, timeout=120, check=False)
+            self.assertEqual(dis.returncode, 0, dis.stderr[-500:])
+            self.assertNotIn("%fs:", dis.stdout,
+                             "KASan objects must use the global "
+                             "stack-protector guard, not %fs:")
+            # The shadow offset constant is baked into the inline checks:
+            # the disassembly must reference it (via the movabs/add shadow
+            # computation), keeping compiler and runtime on one geometry.
+            self.assertIn("dffffc0000000000", dis.stdout.lower(),
+                          "instrumented code must compute shadow with the "
+                          "arch offset constant")
     # -- manifest helpers -----------------------------------------
     def _write_manifest(self, body: str) -> str:
         """Write a temporary exclusion manifest, return its path."""

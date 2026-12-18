@@ -20,7 +20,7 @@
 
 #include <arch/boot_memory.h>
 #include <memory/memory.h>
-#include <memory/pmm.h>
+#include <memory/pmm.h>          /* PAGE_2M_SIZE */
 #include <memory/vmm.h>          /* tlb_shootdown */
 #include <arch/x86_64/vmm.h>     /* kernel_map, vmm_get_next_level_checked */
 #include <arch/x86_64/pte.h>
@@ -65,11 +65,11 @@ static int kasan_map_shadow_va(uint64_t *pud, uint64_t shadow_va,
 static int kasan_map_span_shadow(uint64_t *pud, uint64_t pa_start,
                                  uint64_t pa_end, unsigned long *frames)
 {
-    uint64_t shadow_lo = ((pa_start >> 3) + KASAN_SHADOW_BASE) & ~0x1FFFFFUL;
-    uint64_t shadow_hi = (((pa_end >> 3) + KASAN_SHADOW_BASE) + 0x1FFFFFUL)
-                         & ~0x1FFFFFUL;
+    uint64_t shadow_lo = ((pa_start >> 3) + KASAN_SHADOW_BASE) & PAGE_2M_MASK;
+    uint64_t shadow_hi = (((pa_end >> 3) + KASAN_SHADOW_BASE) + PAGE_2M_SIZE - 1)
+                         & PAGE_2M_MASK;
     for (uint64_t shadow_va = shadow_lo; shadow_va < shadow_hi;
-         shadow_va += 0x200000UL) {
+         shadow_va += PAGE_2M_SIZE) {
         struct Page *pg = alloc_pages(ZONE_NORMAL, 1, 0);
         if (pg == NULL) {
             log_err("kasan: shadow frame allocation failed at shadow=%#lx\n",
@@ -77,7 +77,7 @@ static int kasan_map_span_shadow(uint64_t *pud, uint64_t pa_start,
             return -ENOMEM;
         }
         uint64_t frame_pa = pg->phy_address;
-        memset((void *)Phy_To_Virt(frame_pa), 0, 0x200000UL);
+        memset((void *)Phy_To_Virt(frame_pa), 0, PAGE_2M_SIZE);
         int rc = kasan_map_shadow_va(pud, shadow_va, frame_pa, frames);
         if (rc != 0)
             return rc;
@@ -117,9 +117,9 @@ void kasan_shadow_install(const struct boot_context *bootctx)
         bootctx->graphics.FrameBufferSize != 0 && span_count < 8) {
         uint64_t fb = bootctx->graphics.FrameBufferBase;
         spans[span_count++] = (struct kasan_shadow_span){
-            .pa_start = fb & ~0x1FFFFFUL,
+            .pa_start = fb & PAGE_2M_MASK,
             .pa_end = (fb + bootctx->graphics.FrameBufferSize +
-                       0x1FFFFFUL) & ~0x1FFFFFUL,
+                       PAGE_2M_SIZE - 1) & PAGE_2M_MASK,
         };
     }
     if (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_EARLY_MMIO) != 0 &&
@@ -128,7 +128,7 @@ void kasan_shadow_install(const struct boot_context *bootctx)
         spans[span_count++] = (struct kasan_shadow_span){
             .pa_start = dev,
             .pa_end = dev + (uint64_t)bootctx->early_mmio.device_blocks *
-                                 0x200000UL,
+                                 PAGE_2M_SIZE,
         };
     }
     // The early FB window is used before the handoff framebuffer is
@@ -191,9 +191,9 @@ void kasan_shadow_install(const struct boot_context *bootctx)
     // 500) — a second shadow chain for its VA range, then both roots are
     // swapped in atomically.
     uint64_t fb_va_lo = ((KASAN_FB_OFFSET_VA >> 3) + KASAN_SHADOW_OFFSET)
-                        & ~0x1FFFFFUL;
-    uint64_t fb_va_hi = fb_va_lo + ((KASAN_FB_OFFSET_BYTES >> 3) +
-                                    0x1FFFFFUL & ~0x1FFFFFUL);
+                        & PAGE_2M_MASK;
+    uint64_t fb_va_hi = fb_va_lo + (((KASAN_FB_OFFSET_BYTES >> 3) +
+                                     PAGE_2M_SIZE - 1) & PAGE_2M_MASK);
     void *fbpud_va = calloc(1, PAGE_4K_SIZE);
     if (fbpud_va == NULL) {
         kpanic("kasan: fb shadow PUD allocation failed\n");
@@ -201,14 +201,14 @@ void kasan_shadow_install(const struct boot_context *bootctx)
     }
     uint64_t fbpud_pa = Virt_To_Phy((uint64_t)fbpud_va);
     for (uint64_t shadow_va = fb_va_lo; shadow_va < fb_va_hi;
-         shadow_va += 0x200000UL) {
+         shadow_va += PAGE_2M_SIZE) {
         struct Page *pg = alloc_pages(ZONE_NORMAL, 1, 0);
         if (pg == NULL) {
             kpanic("kasan: fb shadow frame allocation failed\n");
             return;
         }
         uint64_t frame_pa = pg->phy_address;
-        memset((void *)Phy_To_Virt(frame_pa), 0, 0x200000UL);
+        memset((void *)Phy_To_Virt(frame_pa), 0, PAGE_2M_SIZE);
         if (kasan_map_shadow_va((uint64_t *)fbpud_va, shadow_va, frame_pa,
                                 &frames) != 0) {
             kpanic("kasan: fb shadow PD allocation failed\n");
@@ -250,7 +250,7 @@ static void kasan_ensure_shadow_page(uint64_t *pud, uint64_t shadow_va,
     if (pg == NULL)
         return;
     uint64_t frame_pa = pg->phy_address;
-    memset((void *)Phy_To_Virt(frame_pa), 0, 0x200000UL);
+    memset((void *)Phy_To_Virt(frame_pa), 0, PAGE_2M_SIZE);
     pd[pmd_idx] = x86_pte_2m_make(frame_pa, PAGE_KERNEL_PMD);
     (*frames)++;
 }
@@ -266,7 +266,7 @@ void kasan_shadow_note_mapping(uintptr_t va, unsigned long size)
         return;
     uint64_t end_va = va + (uint64_t)size;
     unsigned long frames = 0;
-    for (uintptr_t cur = va & ~0x1FFFFFUL; cur < end_va; cur += 0x200000UL) {
+    for (uintptr_t cur = va & PAGE_2M_MASK; cur < end_va; cur += PAGE_2M_SIZE) {
         uint64_t shadow_va = (cur >> 3) + KASAN_SHADOW_OFFSET;
         size_t slot = (size_t)((shadow_va >> 39) & 511);
         // Only the two installed bands; unknown bands stay fail-closed.
@@ -278,6 +278,35 @@ void kasan_shadow_note_mapping(uintptr_t va, unsigned long size)
     }
     if (frames != 0 && num_cpus > 1)
         tlb_shootdown();
+}
+
+// ── arch diagnostic callback ─────────────────────────────────
+// Called from kasan_report_access (fatal path only): walk kernel_map to
+// the shadow VA's PMD entry — which physical frame backs this shadow
+// window — and print the neighbouring shadow bytes around the access.
+
+void arch_kasan_dump_shadow(uintptr_t va)
+{
+    unsigned long shadow_va = (va >> 3) + KASAN_SHADOW_OFFSET;
+    unsigned long pml4i = (shadow_va >> 39) & 511;
+    unsigned long root = kernel_map ? kernel_map[pml4i] : 0;
+    if (!(root & 1))
+        return;
+    unsigned long *pud =
+        (unsigned long *)Phy_To_Virt(root & ~((1UL << 12) - 1));
+    unsigned long pud_e = pud[(shadow_va >> 30) & 511];
+    if (!(pud_e & 1))
+        return;
+    unsigned long *pd =
+        (unsigned long *)Phy_To_Virt(pud_e & ~((1UL << 12) - 1));
+    unsigned long pd_e = pd[(shadow_va >> 21) & 511];
+    log_err("kasan: shadow_va=%#lx shadow frame pa=%#lx\n",
+            shadow_va, pd_e & ~((1UL << 21) - 1));
+    unsigned char *sb = (unsigned char *)
+        (((va & ~7UL) >> 3) + KASAN_SHADOW_OFFSET);
+    log_err("kasan: shadow bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
+            sb[-4], sb[-3], sb[-2], sb[-1],
+            sb[0], sb[1], sb[2], sb[3]);
 }
 
 #endif /* OS01_KASAN */

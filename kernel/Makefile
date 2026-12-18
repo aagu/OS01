@@ -39,7 +39,9 @@ OBJ_CPY ?= llvm-objcopy
 # EFFECTIVE_CC carries no x86_64-unknown-none --target).  The .cflags stamp
 # records EFFECTIVE_CC, so the flags-cache contract sees the retarget.
 ifeq ($(KERNEL_KASAN),1)
+ifneq ($(filter x86_64,$(ARCH)),)
 EFFECTIVE_CC := $(subst --target=x86_64-unknown-none,--target=x86_64-unknown-linux-gnu,$(EFFECTIVE_CC))
+endif
 endif
 
 # Kernel headers path (relative to kernel/ CWD)
@@ -465,7 +467,7 @@ ALL_S_SOURCES   := $(ARCH_ASM_SOURCES)
 # Path mapping:  kernel/main.c    → build/x86_64/kernel/main.o
 #                memory/pmm.c     → build/x86_64/memory/pmm.o
 #                arch/x86_64/intr/trap.c → build/x86_64/arch/x86_64/intr/trap.o
-C_OBJECTS       := $(patsubst %.c,$(BUILD_DIR)/%.o,$(ALL_C_SOURCES))
+C_OBJECTS       := $(patsubst %.c,$(BUILD_DIR)/%.o,$(patsubst ../%.c,ext/%.c,$(ALL_C_SOURCES)))
 ASM_OBJECTS     := $(patsubst %.S,$(BUILD_DIR)/%.o,$(ALL_S_SOURCES))
 
 KERNEL_EXTRA_OBJECTS ?=
@@ -1027,6 +1029,10 @@ all: $(BUILD_DIR)/kernel.bin
 # C-only flags carry the stdint.h injection (see CFLAGS comment above);
 # ASM files (.S) get ALL_CFLAGS only since the assembler preprocessor
 # can't parse a C typedef.
+$(BUILD_DIR)/ext/%.o: ../%.c $(FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) -MD -MP -c $< -o $@
+
 $(BUILD_DIR)/%.o: %.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(ALL_CFLAGS) $(ALL_C_ONLY_FLAGS) -MD -MP -c $< -o $@

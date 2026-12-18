@@ -24,8 +24,7 @@
 
 #include <log/log.h>
 #include <core/panic.h>
-#include <memory/memory.h>       /* Phy_To_Virt */
-#include <arch/x86_64/vmm.h>     /* kernel_map for shadow diagnostics */
+#include <memory/pmm.h>          /* PAGE_2M_SIZE (page-size clear span) */
 #include <stddef.h>
 #include <string.h>              /* memset for the set_shadow family */
 
@@ -116,8 +115,8 @@ void kasan_kfree(void *ptr, unsigned long cache_size)
 
 void kasan_kunpoison_page(void *va)
 {
-    // A whole 2 MiB frame is granule aligned — straight 0 sweep.
-    kasan_poison_aligned((unsigned long)va, 0x200000UL, KASAN_SHADOW_VALID);
+    // A whole page-size frame is granule aligned — straight 0 sweep.
+    kasan_poison_aligned((unsigned long)va, PAGE_2M_SIZE, KASAN_SHADOW_VALID);
 }
 
 // ── report path ──────────────────────────────────────────────
@@ -135,7 +134,10 @@ static const char *kasan_classify(unsigned char shadow)
     case KASAN_SHADOW_STACK_MID:
     case KASAN_SHADOW_STACK_RIGHT:
     case KASAN_SHADOW_ALLOCA_LEFT:
+    case KASAN_SHADOW_ALLOCA_RIGHT:
         return "stack/alloca redzone";
+    case KASAN_SHADOW_GLOBAL_RIGHT:
+        return "global redzone (past object end)";
     default:
         if (shadow >= 1 && shadow <= KASAN_SHADOW_PARTIAL_MAX)
             return "partial granule (past valid bytes)";
@@ -145,31 +147,13 @@ static const char *kasan_classify(unsigned char shadow)
 
 void kasan_report_access(unsigned long addr, unsigned long size, int is_write)
 {
-    unsigned long shadow_va = (addr >> 3) + KASAN_SHADOW_OFFSET;
     unsigned char shadow = *kasan_shadow_byte(addr);
     log_err("kasan: %s of %lu byte(s) at %#lx: shadow=%#02x (%s)\n",
             is_write ? "WRITE" : "READ", size, addr, shadow,
             kasan_classify(shadow));
-    // Diagnostic: which physical frame backs this shadow VA, and the
+    // Architecture diagnostic: page-table walk, backing frame and
     // neighbouring shadow bytes — identifies who poisoned the page.
-    unsigned long pml4i = (shadow_va >> 39) & 511;
-    unsigned long root = kernel_map ? kernel_map[pml4i] : 0;
-    if (root & 1) {
-        unsigned long *pud =
-            (unsigned long *)Phy_To_Virt(root & ~((1UL << 12) - 1));
-        unsigned long pud_e = pud[(shadow_va >> 30) & 511];
-        if (pud_e & 1) {
-            unsigned long *pd =
-                (unsigned long *)Phy_To_Virt(pud_e & ~((1UL << 12) - 1));
-            unsigned long pd_e = pd[(shadow_va >> 21) & 511];
-            log_err("kasan: shadow_va=%#lx shadow frame pa=%#lx\n",
-                    shadow_va, pd_e & ~((1UL << 21) - 1));
-            unsigned char *sb = kasan_shadow_byte(addr & ~7UL);
-            log_err("kasan: shadow bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                    sb[-4], sb[-3], sb[-2], sb[-1],
-                    sb[0], sb[1], sb[2], sb[3]);
-        }
-    }
+    arch_kasan_dump_shadow(addr);
     kpanic("kasan: invalid memory access detected\n");
 }
 
