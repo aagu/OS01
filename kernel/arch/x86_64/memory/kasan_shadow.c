@@ -24,6 +24,7 @@
 #include <memory/vmm.h>          /* tlb_shootdown */
 #include <arch/x86_64/vmm.h>     /* kernel_map, vmm_get_next_level_checked */
 #include <arch/x86_64/pte.h>
+#include <arch/x86_64/spinlock.h>
 #include <core/bootinfo.h>       /* bootctx graphics / early_mmio spans */
 #include <percpu/percpu.h>       /* num_cpus */
 #include <log/log.h>
@@ -35,6 +36,14 @@
 #include <string.h>
 
 static int kasan_shadow_installed;
+static spinlock_T kasan_shadow_lock = SPINLOCK_INIT;
+
+#ifdef OS01_HOST_TEST
+void kasan_shadow_mark_installed_for_test(void)
+{
+    kasan_shadow_installed = 1;
+}
+#endif
 
 // A span of direct-map-band VAs whose shadow must exist.  Shadow VAs are
 // computed per span as [(pa >> 3) + KASAN_SHADOW_BASE, +(span/8 rounded to
@@ -235,49 +244,112 @@ void kasan_shadow_install(const struct boot_context *bootctx)
 // elsewhere is skipped (its VAs are only touched by de-instrumented code).
 
 // Ensure one 2 MiB shadow page exists in the chain rooted at `pud`.
-static void kasan_ensure_shadow_page(uint64_t *pud, uint64_t shadow_va,
-                                     unsigned long *frames)
+static int kasan_ensure_shadow_page(uint64_t *pud, uint64_t shadow_va,
+                                    unsigned long *frames)
 {
     uint64_t pd_pa;
-    if (vmm_get_next_level_checked(pud, (size_t)((shadow_va >> 30) & 511),
-                                   PAGE_KERNEL_PUD, &pd_pa) != 0)
-        return; // allocation failure: the check will #PF loudly — fail-closed
+    int rc = vmm_get_next_level_checked(pud, (size_t)((shadow_va >> 30) & 511),
+                                        PAGE_KERNEL_PUD, &pd_pa);
+    if (rc != 0)
+        return rc;
     uint64_t *pd = (uint64_t *)Phy_To_Virt(pd_pa);
     size_t pmd_idx = (size_t)((shadow_va >> 21) & 511);
     if (pd[pmd_idx] & PAGE_VALID)
-        return; // already covered (RAM span or a previous mapping)
+        return 0; // already covered (RAM span or a previous mapping)
     struct Page *pg = alloc_pages(ZONE_NORMAL, 1, 0);
     if (pg == NULL)
-        return;
+        return -ENOMEM;
     uint64_t frame_pa = pg->phy_address;
     memset((void *)Phy_To_Virt(frame_pa), 0, PAGE_2M_SIZE);
     pd[pmd_idx] = x86_pte_2m_make(frame_pa, PAGE_KERNEL_PMD);
     (*frames)++;
+    return 0;
 }
 
-void kasan_shadow_note_mapping(uintptr_t va, unsigned long size)
+int kasan_shadow_prepare(uintptr_t va, unsigned long size)
 {
-    if (!kasan_shadow_installed || size == 0)
-        return;
-    // Kernel half only — anything below the direct-map base is either a
-    // user VA (shadow non-canonical; only the de-instrumented uaccess path
-    // touches those) or a wild pointer.
+    if (size == 0 || va > UINTPTR_MAX - size)
+        return -EINVAL;
+    if (!kasan_shadow_installed)
+        return 0;
+
+    uintptr_t end_va = va + (uintptr_t)size;
+    // User-half VAs have no KASan shadow (only de-instrumented uaccess
+    // touches them).  Reject spans that cross the user/kernel boundary.
     if (va < KASAN_KERNEL_VA_BASE)
-        return;
-    uint64_t end_va = va + (uint64_t)size;
-    unsigned long frames = 0;
-    for (uintptr_t cur = va & PAGE_2M_MASK; cur < end_va; cur += PAGE_2M_SIZE) {
+        return (end_va > KASAN_KERNEL_VA_BASE) ? -EINVAL : 0;
+
+    // Validate every covered 2 MiB chunk against the installed shadow bands
+    // before acquiring the lock or allocating any pages.
+    uintptr_t start_2m = va & PAGE_2M_MASK;
+    for (uintptr_t cur = start_2m; cur < end_va; ) {
         uint64_t shadow_va = (cur >> 3) + KASAN_SHADOW_OFFSET;
         size_t slot = (size_t)((shadow_va >> 39) & 511);
-        // Only the two installed bands; unknown bands stay fail-closed.
         if (slot != KASAN_SHADOW_PML4_INDEX && slot != KASAN_FB_PML4_INDEX)
-            continue;
-        uint64_t *root = (uint64_t *)Phy_To_Virt(
-            kernel_map[slot] & ~((1UL << 12) - 1));
-        kasan_ensure_shadow_page(root, shadow_va, &frames);
+            return -EINVAL;
+        if (!(kernel_map[slot] & PAGE_VALID))
+            return -EINVAL;
+        if (cur > UINTPTR_MAX - PAGE_2M_SIZE)
+            break;
+        cur += PAGE_2M_SIZE;
     }
+
+    int rc = 0;
+    unsigned long frames = 0;
+    uint64_t irq_flags = spin_lock_irqsave(&kasan_shadow_lock);
+    for (uintptr_t cur = start_2m; cur < end_va; ) {
+        uint64_t shadow_va = (cur >> 3) + KASAN_SHADOW_OFFSET;
+        size_t slot = (size_t)((shadow_va >> 39) & 511);
+        uint64_t *root = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(kernel_map[slot]));
+        rc = kasan_ensure_shadow_page(root, shadow_va, &frames);
+        if (rc != 0)
+            break;
+        if (cur > UINTPTR_MAX - PAGE_2M_SIZE)
+            break;
+        cur += PAGE_2M_SIZE;
+    }
+    spin_unlock_irqrestore(&kasan_shadow_lock, irq_flags);
+
     if (frames != 0 && num_cpus > 1)
         tlb_shootdown();
+    return rc;
+}
+
+void kasan_shadow_release(uintptr_t va, unsigned long size)
+{
+    if (!kasan_shadow_installed || size == 0 || va < KASAN_KERNEL_VA_BASE ||
+        va > UINTPTR_MAX - size)
+        return;
+
+    uint64_t shadow_cur = ((uint64_t)va >> 3) + KASAN_SHADOW_OFFSET;
+    uint64_t shadow_end = (((uint64_t)va + (uint64_t)size) >> 3) + KASAN_SHADOW_OFFSET;
+    if (shadow_end <= shadow_cur)
+        return;
+
+    uint64_t irq_flags = spin_lock_irqsave(&kasan_shadow_lock);
+    while (shadow_cur < shadow_end) {
+        size_t slot = (size_t)((shadow_cur >> 39) & 511);
+        uint64_t next_2m = (shadow_cur & PAGE_2M_MASK) + PAGE_2M_SIZE;
+        uint64_t chunk_end = (shadow_end < next_2m) ? shadow_end : next_2m;
+        if ((slot == KASAN_SHADOW_PML4_INDEX || slot == KASAN_FB_PML4_INDEX) &&
+            (kernel_map[slot] & PAGE_VALID)) {
+            uint64_t *pud = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(kernel_map[slot]));
+            size_t pud_idx = (size_t)((shadow_cur >> 30) & 511);
+            if ((pud[pud_idx] & PAGE_VALID) && !(pud[pud_idx] & PAGE_HUGE)) {
+                uint64_t *pd = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pud[pud_idx]));
+                size_t pmd_idx = (size_t)((shadow_cur >> 21) & 511);
+                if ((pd[pmd_idx] & (PAGE_VALID | PAGE_HUGE)) ==
+                    (PAGE_VALID | PAGE_HUGE)) {
+                    uint64_t frame_pa = x86_pte_2m_pa(pd[pmd_idx]);
+                    uint64_t off = shadow_cur & (PAGE_2M_SIZE - 1);
+                    memset((uint8_t *)Phy_To_Virt(frame_pa) + off, 0,
+                           (size_t)(chunk_end - shadow_cur));
+                }
+            }
+        }
+        shadow_cur = chunk_end;
+    }
+    spin_unlock_irqrestore(&kasan_shadow_lock, irq_flags);
 }
 
 // ── arch diagnostic callback ─────────────────────────────────

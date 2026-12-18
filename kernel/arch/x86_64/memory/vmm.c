@@ -10,6 +10,7 @@
 #include <memory/pmm.h>
 #include <memory/slab.h>
 #include <core/debug.h>
+#include <core/panic.h>
 #include <core/printk.h>
 #include <errno.h>
 #include <stdint.h>
@@ -73,35 +74,53 @@ int vmm_get_next_level_checked(uint64_t *current_level, size_t entry,
     return 0;
 }
 
-// Map one 2 MiB PMD leaf at `va`.  When editing the shared kernel map
-// after APs are online, a TLB shootdown broadcasts the change; callers
-// that edit their own root do their own local flush.
-void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address, uintptr_t virtual_address, uint64_t flags)
+// Map one 2 MiB PMD leaf at `va`, preparing KASan shadow and intermediate
+// page tables before publishing the leaf.  Returns 0 on success, -EINVAL
+// if shadow validation rejects the range, or -ENOMEM on allocation failure
+// (leaving any existing leaf untouched).
+int x86_vmm_try_map_2m(uint64_t *pgdir, uintptr_t physical_address,
+                       uintptr_t virtual_address, uint64_t flags)
 {
-    uint64_t *pgd, *pud, *pmd;
-    size_t pgd_idx, pud_idx, pmd_idx;
+    size_t pgd_idx = (size_t)(virtual_address >> PAGE_PGD_SHIFT) & 0x1ff;
+    size_t pud_idx = (size_t)(virtual_address >> PAGE_1G_SHIFT)  & 0x1ff;
+    size_t pmd_idx = (size_t)(virtual_address >> PAGE_2M_SHIFT)  & 0x1ff;
 
-    pgd_idx = (size_t) (virtual_address >> PAGE_PGD_SHIFT) & 0x1ff;
-    pud_idx = (size_t) (virtual_address >> PAGE_1G_SHIFT)  & 0x1ff;
-    pmd_idx = (size_t) (virtual_address >> PAGE_2M_SHIFT)  & 0x1ff;
+    // KERNEL_KASAN: prepare shadow BEFORE publishing the PMD leaf so
+    // instrumented code never observes a mapped VA without shadow.
+    if (pgdir == kernel_map) {
+        int rc = kasan_shadow_prepare(virtual_address, PAGE_2M_SIZE);
+        if (rc != 0)
+            return rc;
+    }
 
-    pgd = pgdir;
     // Use user-accessible intermediate levels when mapping a user page
     uint64_t pgd_flags = (flags & PAGE_USER) ? PAGE_USER_PGD : PAGE_KERNEL_PGD;
     uint64_t pud_flags = (flags & PAGE_USER) ? PAGE_USER_PUD : PAGE_KERNEL_PUD;
-    pud = get_next_level(pgd, pgd_idx, pgd_flags);
-    pmd = get_next_level(pud, pud_idx, pud_flags);
+    uint64_t pud_pa = 0;
+    uint64_t pmd_pa = 0;
+    int rc = vmm_get_next_level_checked(pgdir, pgd_idx, pgd_flags, &pud_pa);
+    if (rc != 0)
+        return rc;
+    uint64_t *pud = (uint64_t *)Phy_To_Virt(pud_pa);
+    rc = vmm_get_next_level_checked(pud, pud_idx, pud_flags, &pmd_pa);
+    if (rc != 0)
+        return rc;
+    uint64_t *pmd = (uint64_t *)Phy_To_Virt(pmd_pa);
     pmd[pmd_idx] = x86_pte_2m_make(physical_address, flags);
-
-    // KERNEL_KASAN: keep the shadow of the newly mapped range present so
-    // instrumented code can check accesses to runtime-mapped MMIO.  No-op
-    // (static inline) in the normal build.
-    kasan_shadow_note_mapping(virtual_address, 0x200000UL);
 
     // If modifying the shared kernel page table after APs are online,
     // broadcast TLB invalidation so other cores drop stale PMD/TLB entries.
     if (pgdir == kernel_map && num_cpus > 1)
         tlb_shootdown();
+    return 0;
+}
+
+void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address, uintptr_t virtual_address, uint64_t flags)
+{
+    int rc = x86_vmm_try_map_2m(pgdir, physical_address, virtual_address, flags);
+    if (rc != 0)
+        kpanic("x86_vmm_map_2m failed (va=%#lx, rc=%d)\n",
+               (unsigned long)virtual_address, rc);
 }
 
 int vmm_init()
@@ -388,13 +407,18 @@ uint64_t *vmm_pt_walk(uint64_t *pgdir, uint64_t virt,
 int x86_vmm_map_4k(uint64_t *pgdir, uint64_t phys,
                    uint64_t virt, uint64_t flags)
 {
+    // KERNEL_KASAN: prepare shadow BEFORE publishing the 4K leaf PTE.
+    if (pgdir == kernel_map) {
+        int rc = kasan_shadow_prepare(virt, PAGE_4K_SIZE);
+        if (rc != 0)
+            return rc;
+    }
+
     uint64_t *pte = vmm_pt_walk(pgdir, virt, flags, 1);
     if (!pte)
         return -ENOMEM;
 
     *pte = x86_pte_4k_make(phys, flags);
-    // KERNEL_KASAN: shadow for 4K-mapped kernel ranges (no-op normal build).
-    kasan_shadow_note_mapping(virt, 0x1000UL);
     return 0;
 }
 

@@ -1,0 +1,300 @@
+/* @os01-test
+ * id: test_kasan_boundaries
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: pr
+ * link: kasan-boundaries
+ * scenarios: [memory.kasan.shadow_mapping_lifetime]
+ */
+/*
+ * Host unit test for KASan runtime shadow prepare/release and pre-publish
+ * x86_64 VMM mapping error propagation (Task 3).
+ *
+ * Links the REAL kernel/arch/x86_64/memory/kasan_shadow.c and
+ * kernel/arch/x86_64/memory/vmm.c compiled with -DOS01_KASAN=1.
+ */
+#include "test_framework.h"
+
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <kasan/kasan.h>
+#include <arch/kasan.h>
+#include <arch/x86_64/vmm.h>
+#include <arch/x86_64/pte.h>
+#include <memory/pmm.h>
+#include <memory/vmm.h>
+
+/* ── Host harness stubs & allocation fault injection ─────── */
+extern int posix_memalign(void **memptr, size_t alignment, size_t size);
+
+static int g_calloc_calls = 0;
+static int g_calloc_fail_at = 0;
+static int g_alloc_pages_calls = 0;
+static int g_alloc_pages_fail_at = 0;
+static int g_tlb_shootdown_calls = 0;
+static int g_panic_calls = 0;
+
+uint32_t num_cpus = 2;
+
+void *__wrap_calloc(size_t n, size_t size)
+{
+    (void)n;
+    g_calloc_calls++;
+    if (g_calloc_fail_at > 0 && g_calloc_calls == g_calloc_fail_at)
+        return NULL;
+    size_t bytes = n * size;
+    if (bytes < 4096)
+        bytes = 4096;
+    void *p = NULL;
+    if (posix_memalign(&p, 4096, bytes) != 0 || !p)
+        return NULL;
+    memset(p, 0, bytes);
+    return p;
+}
+
+struct Page *alloc_pages(int32_t zone_select, uint64_t number, uint64_t page_flags)
+{
+    (void)zone_select;
+    (void)number;
+    (void)page_flags;
+    g_alloc_pages_calls++;
+    if (g_alloc_pages_fail_at > 0 && g_alloc_pages_calls == g_alloc_pages_fail_at)
+        return NULL;
+    void *frame = NULL;
+    if (posix_memalign(&frame, PAGE_2M_SIZE, PAGE_2M_SIZE) != 0 || !frame)
+        return NULL;
+    memset(frame, 0, PAGE_2M_SIZE);
+    struct Page *pg = (struct Page *)malloc(sizeof(struct Page));
+    if (!pg)
+        return NULL;
+    memset(pg, 0, sizeof(*pg));
+    pg->phy_address = (uint64_t)(uintptr_t)frame;
+    return pg;
+}
+
+void tlb_shootdown(void) { g_tlb_shootdown_calls++; }
+void kasan_poison_arm(void) {}
+void kasan_report_access(unsigned long addr, unsigned long size, int is_write)
+{
+    (void)addr; (void)size; (void)is_write;
+}
+void kpanic(const char *fmt, ...) { (void)fmt; g_panic_calls++; }
+int _log_write(int level, const char *fmt, ...) { (void)level; (void)fmt; return 0; }
+int arch_boot_direct_map_ranges(const struct MEMORY_RANGE **out, size_t *count)
+{
+    (void)out; (void)count;
+    return -ENOSYS;
+}
+
+/* Satisfy vmm.c references not exercised by map_2m / map_4k */
+void free_4k_page(uint64_t pa) { (void)pa; }
+void free_pages(struct Page *page, int32_t number) { (void)page; (void)number; }
+void page_cow_get(uint64_t pa) { (void)pa; }
+bool page_cow_put(uint64_t pa) { (void)pa; return false; }
+int page_cow_ref_count(uint64_t pa) { (void)pa; return 0; }
+uint64_t alloc_4k_page(void) { return 0; }
+void x86_mm_rss_sub(struct vm_area_struct *vma, uint64_t pages) { (void)vma; (void)pages; }
+void early_serial_write(const char *s, size_t n) { (void)s; (void)n; }
+
+/* Test helper: install a clean kernel_map with installed shadow PUDs */
+static uint64_t *g_test_pgd = NULL;
+static uint64_t *g_shadow_pud = NULL;
+static uint64_t *g_fb_pud = NULL;
+
+/* Expose kasan_shadow_installed test hook or install via bootctx */
+static void setup_installed_shadow(void)
+{
+    static int initialized = 0;
+    if (!initialized) {
+        g_test_pgd = (uint64_t *)__wrap_calloc(1, PAGE_4K_SIZE);
+        g_shadow_pud = (uint64_t *)__wrap_calloc(1, PAGE_4K_SIZE);
+        g_fb_pud = (uint64_t *)__wrap_calloc(1, PAGE_4K_SIZE);
+        assert(g_test_pgd != NULL);
+        assert(g_shadow_pud != NULL);
+        assert(g_fb_pud != NULL);
+        kernel_map = g_test_pgd;
+        kernel_map[KASAN_SHADOW_PML4_INDEX] =
+            ((uint64_t)(uintptr_t)g_shadow_pud) | PAGE_KERNEL_PGD;
+        kernel_map[KASAN_FB_PML4_INDEX] =
+            ((uint64_t)(uintptr_t)g_fb_pud) | PAGE_KERNEL_PGD;
+        kasan_shadow_mark_installed_for_test();
+        initialized = 1;
+    }
+    /* Clear shadow PUD entries between sub-scenarios */
+    memset(g_shadow_pud, 0, PAGE_4K_SIZE);
+    memset(g_fb_pud, 0, PAGE_4K_SIZE);
+    g_calloc_calls = 0;
+    g_calloc_fail_at = 0;
+    g_alloc_pages_calls = 0;
+    g_alloc_pages_fail_at = 0;
+    g_tlb_shootdown_calls = 0;
+    g_panic_calls = 0;
+}
+
+static uint8_t *lookup_shadow_ptr(uintptr_t va)
+{
+    uint64_t shadow_va = (va >> 3) + KASAN_SHADOW_OFFSET;
+    size_t slot = (size_t)((shadow_va >> 39) & 511);
+    if (!(kernel_map[slot] & PAGE_VALID))
+        return NULL;
+    uint64_t *pud = (uint64_t *)(uintptr_t)x86_pte_4k_pa(kernel_map[slot]);
+    size_t pud_idx = (size_t)((shadow_va >> 30) & 511);
+    if (!(pud[pud_idx] & PAGE_VALID))
+        return NULL;
+    uint64_t *pd = (uint64_t *)(uintptr_t)x86_pte_4k_pa(pud[pud_idx]);
+    size_t pmd_idx = (size_t)((shadow_va >> 21) & 511);
+    if (!(pd[pmd_idx] & PAGE_VALID))
+        return NULL;
+    uint8_t *frame = (uint8_t *)(uintptr_t)x86_pte_2m_pa(pd[pmd_idx]);
+    return frame + (shadow_va & (PAGE_2M_SIZE - 1));
+}
+
+static void test_invalid_ranges(void)
+{
+    setup_installed_shadow();
+
+    /* Zero size or overflow -> -EINVAL */
+    assert(kasan_shadow_prepare(KASAN_KERNEL_VA_BASE, 0) == -EINVAL);
+    assert(kasan_shadow_prepare(UINTPTR_MAX - 0x100, 0x200) == -EINVAL);
+
+    /* Unsupported kernel window (outside slot 48 / 49) -> -EINVAL */
+    uintptr_t bad_kva = KASAN_KERNEL_VA_BASE + (2ULL << 42);
+    assert(kasan_shadow_prepare(bad_kva, PAGE_4K_SIZE) == -EINVAL);
+    assert(x86_vmm_try_map_2m(kernel_map, 0x200000ULL, bad_kva,
+                              PAGE_KERNEL_PMD) == -EINVAL);
+    assert(x86_vmm_map_4k(kernel_map, 0x200000ULL, bad_kva,
+                          PAGE_KERNEL_PTE) == -EINVAL);
+
+    /* User VA -> 0 (no shadow required) */
+    assert(kasan_shadow_prepare(0x400000ULL, PAGE_4K_SIZE) == 0);
+    /* Crossing user/kernel boundary -> -EINVAL */
+    assert(kasan_shadow_prepare(KASAN_KERNEL_VA_BASE - PAGE_4K_SIZE,
+                                2 * PAGE_4K_SIZE) == -EINVAL);
+}
+
+static void test_mapping_lifetime_for_size(uintptr_t va, unsigned long size)
+{
+    setup_installed_shadow();
+
+    /* Pre-populate target page table chain so *entry is directly observable */
+    uint64_t *target_pud = (uint64_t *)__wrap_calloc(1, PAGE_4K_SIZE);
+    uint64_t *target_pmd = (uint64_t *)__wrap_calloc(1, PAGE_4K_SIZE);
+    uint64_t *target_pt  = (uint64_t *)__wrap_calloc(1, PAGE_4K_SIZE);
+    size_t l0 = (size_t)((va >> PAGE_PGD_SHIFT) & 511);
+    size_t l1 = (size_t)((va >> PAGE_1G_SHIFT) & 511);
+    size_t l2 = (size_t)((va >> PAGE_2M_SHIFT) & 511);
+    size_t l3 = (size_t)((va >> 12) & 511);
+    kernel_map[l0] = ((uint64_t)(uintptr_t)target_pud) | PAGE_KERNEL_PGD;
+    target_pud[l1] = ((uint64_t)(uintptr_t)target_pmd) | PAGE_KERNEL_PUD;
+    uint64_t *entry = NULL;
+    if (size == PAGE_2M_SIZE) {
+        entry = &target_pmd[l2];
+    } else {
+        target_pmd[l2] = ((uint64_t)(uintptr_t)target_pt) | PAGE_KERNEL_PUD;
+        entry = &target_pt[l3];
+    }
+
+    /* 1. Fresh unmapped slot: OOM on shadow PD calloc -> not published */
+    *entry = 0;
+    g_calloc_calls = 0;
+    g_calloc_fail_at = 1;
+    int rc = (size == PAGE_2M_SIZE)
+        ? x86_vmm_try_map_2m(kernel_map, 0x400000ULL, va, PAGE_KERNEL_PMD)
+        : x86_vmm_map_4k(kernel_map, 0x400000ULL, va, PAGE_KERNEL_PTE);
+    assert(rc == -ENOMEM);
+    assert(*entry == 0ULL);
+    g_calloc_fail_at = 0;
+
+    /* 2. Overwrite existing slot: OOM on alloc_pages -> old_entry preserved */
+    uint64_t old_entry = (size == PAGE_2M_SIZE)
+        ? x86_pte_2m_make(0x200000ULL, PAGE_KERNEL_PMD)
+        : x86_pte_4k_make(0x200000ULL, PAGE_KERNEL_PTE);
+    *entry = old_entry;
+    g_alloc_pages_calls = 0;
+    g_alloc_pages_fail_at = 1;
+    rc = (size == PAGE_2M_SIZE)
+        ? x86_vmm_try_map_2m(kernel_map, 0x600000ULL, va, PAGE_KERNEL_PMD)
+        : x86_vmm_map_4k(kernel_map, 0x600000ULL, va, PAGE_KERNEL_PTE);
+    assert(rc == -ENOMEM);
+    assert(*entry == old_entry);
+    g_alloc_pages_fail_at = 0;
+
+    /* 3. Retry succeeds, TLB shootdown fired, leaf published */
+    g_tlb_shootdown_calls = 0;
+    rc = (size == PAGE_2M_SIZE)
+        ? x86_vmm_try_map_2m(kernel_map, 0x600000ULL, va, PAGE_KERNEL_PMD)
+        : x86_vmm_map_4k(kernel_map, 0x600000ULL, va, PAGE_KERNEL_PTE);
+    assert(rc == 0);
+    assert(g_tlb_shootdown_calls >= 1);
+    assert(*entry != old_entry);
+
+    /* 4. Permission change on same page preserves existing 0xfc poison */
+    uint8_t *shadow = lookup_shadow_ptr(va);
+    assert(shadow != NULL);
+    memset(shadow, 0xfc, (size / 8) + 64);
+    rc = (size == PAGE_2M_SIZE)
+        ? x86_vmm_try_map_2m(kernel_map, 0x600000ULL, va, PAGE_KERNEL_PMD_NOCACHE)
+        : x86_vmm_map_4k(kernel_map, 0x600000ULL, va, PAGE_KERNEL_PTE);
+    assert(rc == 0);
+    assert(shadow[0] == 0xfc);
+
+    /* 5. Release clears ONLY [0, size/8) and leaves neighbor [size/8] intact */
+    kasan_shadow_release(va, size);
+    assert(shadow[0] == 0);
+    assert(shadow[(size / 8) - 1] == 0);
+    assert(shadow[size / 8] == 0xfc);
+}
+
+static void test_aliases_independent(void)
+{
+    setup_installed_shadow();
+    uintptr_t va1 = KASAN_KERNEL_VA_BASE + 0x1000000ULL;
+    uintptr_t va2 = KASAN_KERNEL_VA_BASE + 0x2000000ULL;
+    assert(kasan_shadow_prepare(va1, PAGE_4K_SIZE) == 0);
+    assert(kasan_shadow_prepare(va2, PAGE_4K_SIZE) == 0);
+
+    uint8_t *s1 = lookup_shadow_ptr(va1);
+    uint8_t *s2 = lookup_shadow_ptr(va2);
+    assert(s1 != NULL && s2 != NULL && s1 != s2);
+    s1[0] = 0xfc;
+    s2[0] = 0xfa;
+    kasan_shadow_release(va1, PAGE_4K_SIZE);
+    assert(s1[0] == 0);
+    assert(s2[0] == 0xfa);
+}
+
+static void test_mapping_lifetime_4k(void)
+{
+    test_mapping_lifetime_for_size(KASAN_KERNEL_VA_BASE + 0x400000ULL, 4096);
+}
+
+static void test_mapping_lifetime_2m(void)
+{
+    test_mapping_lifetime_for_size(KASAN_KERNEL_VA_BASE + 0x800000ULL, 2097152);
+}
+
+static void test_no_panics_seen(void)
+{
+    assert(g_panic_calls == 0);
+}
+
+TEST_LIST_BEGIN
+    TEST_ENTRY(test_invalid_ranges),
+    TEST_ENTRY(test_mapping_lifetime_4k),
+    TEST_ENTRY(test_mapping_lifetime_2m),
+    TEST_ENTRY(test_aliases_independent),
+    TEST_ENTRY(test_no_panics_seen),
+TEST_LIST_END
+
+int main(void)
+{
+    RUN_ALL_TESTS();
+    return __test_stats.failed == 0 ? 0 : 1;
+}

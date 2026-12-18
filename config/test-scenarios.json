@@ -12935,6 +12935,30 @@
         "action": "unique",
         "reason": "Deterministic ucontext interleaving + mini-lockdep verification of scheduler rq_lock and task_list_lock hierarchy"
       }
+    },
+    {
+      "id": "memory.kasan.shadow_mapping_lifetime",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "kasan_shadow_lifetime",
+      "trigger": "host runner invokes test_kasan_boundaries.elf",
+      "assertions": [
+        "Verifies kasan_shadow_prepare/release and pre-publish x86_vmm_try_map_2m/x86_vmm_map_4k OOM rollback"
+      ],
+      "failure_modes": [
+        "regression in test_kasan_boundaries"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_kasan_boundaries.c",
+        "selector": "test_kasan_boundaries",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Verifies KASan runtime shadow prepare/release and VMM pre-publish error propagation"
+      }
     }
   ]
 }

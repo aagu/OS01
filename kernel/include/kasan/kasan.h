@@ -73,12 +73,19 @@ void kasan_shadow_install(const struct boot_context *bootctx);
 // kasan_shadow_install after the TLB flush).
 void kasan_poison_arm(void);
 
-// Runtime mapping hook: called from the arch mapping paths AFTER a
-// mapping is installed, so instrumented code that then touches the
-// newly-mapped VA (device MMIO, ioremapped BARs) finds shadow present.
-// Kernel-half VAs only; the arch side decides which windows carry
-// installed shadow and rejects the rest fail-closed.
-void kasan_shadow_note_mapping(uintptr_t va, unsigned long size);
+// Runtime mapping hooks:
+// kasan_shadow_prepare: called from arch mapping paths BEFORE publishing
+// a kernel leaf PTE/PMD.  Returns 0 on success, -EINVAL on invalid range
+// or unsupported window, -ENOMEM on shadow page/table allocation failure.
+int kasan_shadow_prepare(uintptr_t va, unsigned long size);
+
+// kasan_shadow_release: zero only the shadow bytes covering [va, va + size)
+// after the target mapping has been torn down and TLB-synchronized.
+void kasan_shadow_release(uintptr_t va, unsigned long size);
+
+#ifdef OS01_HOST_TEST
+void kasan_shadow_mark_installed_for_test(void);
+#endif
 
 // Report path — also used by the sanitizer probe fixture.  Always fatal.
 void kasan_report_access(unsigned long addr, unsigned long size, int is_write);
@@ -102,7 +109,12 @@ static inline void kasan_shadow_install(const struct boot_context *bootctx)
 {
     (void)bootctx;
 }
-static inline void kasan_shadow_note_mapping(uintptr_t va, unsigned long size)
+static inline int kasan_shadow_prepare(uintptr_t va, unsigned long size)
+{
+    (void)va; (void)size;
+    return 0;
+}
+static inline void kasan_shadow_release(uintptr_t va, unsigned long size)
 {
     (void)va; (void)size;
 }

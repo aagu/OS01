@@ -32,17 +32,25 @@ extern "C" {
 // Shadow translation constant — MUST match clang's kernel-address mapping
 // for the retargeted x86_64-unknown-linux-gnu triple (probe-verified: the
 // emitted IR carries exactly this constant with no -asan-mapping-offset).
+#ifndef KASAN_SHADOW_OFFSET
 #define KASAN_SHADOW_OFFSET 0xdffffc0000000000UL
+#endif
 
 // Kernel direct-map band base (same value as ARCH_PAGE_OFFSET; spelled
 // locally so this header works in host tests without arch includes).
+#ifndef KASAN_KERNEL_VA_BASE
 #define KASAN_KERNEL_VA_BASE 0xffff800000000000UL
+#endif
 
 // Shadow VA of the direct-map base = start of the shadow window.
+#ifndef KASAN_SHADOW_BASE
 #define KASAN_SHADOW_BASE ((KASAN_KERNEL_VA_BASE >> 3) + KASAN_SHADOW_OFFSET)
+#endif
 
 // PML4 slot holding the shadow window: KASAN_SHADOW_BASE >> 39 & 511 = 472.
+#ifndef KASAN_SHADOW_PML4_INDEX
 #define KASAN_SHADOW_PML4_INDEX ((KASAN_SHADOW_BASE >> 39) & 511)
+#endif
 
 // head.S phase-1 static window: 1 GiB of shadow VAs (= 8 GiB of kernel VA
 // space) covered by two static page directories.  KASan builds support
@@ -58,7 +66,9 @@ extern "C" {
 #define KASAN_FB_EARLY_BYTES    0x01000000UL
 #define KASAN_FB_OFFSET_VA      0xFFFF900000000000UL
 #define KASAN_FB_OFFSET_BYTES   0x01000000UL
+#ifndef KASAN_FB_PML4_INDEX
 #define KASAN_FB_PML4_INDEX     476            /* slot of shadow(KASAN_FB_OFFSET_VA) = 0xffffee0000000000 */
+#endif
 
 // Reserved 2 MiB zero frame (inside the kernel image via head.S .org) that
 // every phase-1 shadow PDE points at.

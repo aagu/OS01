@@ -300,6 +300,12 @@ $(TEST_BLD)/test_itimer_protocol.o: $(TEST_CASES)/test_itimer_protocol.c
 $(TEST_BLD)/test_itimer_protocol.elf: $(TEST_BLD)/test_itimer_protocol.o $(LINK_GROUP_itimer-protocol)
 	$(HOST_CC) $(LINK_LDFLAGS_itimer-protocol) -o $@ $^
 
+$(TEST_BLD)/test_kasan_boundaries.o: $(TEST_CASES)/test_kasan_boundaries.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kasan-boundaries)),$(LINK_CFLAGS_kasan-boundaries),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_kasan_boundaries.elf: $(TEST_BLD)/test_kasan_boundaries.o $(LINK_GROUP_kasan-boundaries)
+	$(HOST_CC) $(LINK_LDFLAGS_kasan-boundaries) -o $@ $^
+
 $(TEST_BLD)/test_kqueue.o: $(TEST_CASES)/test_kqueue.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kqueue)),$(LINK_CFLAGS_kqueue),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

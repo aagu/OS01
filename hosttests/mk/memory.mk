@@ -1708,3 +1708,36 @@ LINK_GROUP_aarch64-mm-quiesce := \
 	$(TEST_BLD)/user_mm_quiesce_production.o \
 	$(TEST_BLD)/vmm_gate_mm_quiesce_production.o \
 	$(TEST_BLD)/cpumask_production.o
+
+# ── KASan shadow boundaries + x86_64 VMM lifetime ───────────────
+KASAN_BOUNDARIES_HOST_CFLAGS := $(PT_CONTRACT_HOST_CFLAGS) $(LIBC_INC) \
+	-DOS01_KASAN=1 -DARCH_PAGE_OFFSET=0 \
+	-DKASAN_KERNEL_VA_BASE=0x0000400000000000ULL \
+	-DKASAN_SHADOW_OFFSET=0x0000100000000000ULL \
+	-DKASAN_SHADOW_BASE=0x0000180000000000ULL \
+	-DKASAN_SHADOW_PML4_INDEX=48 \
+	-DKASAN_FB_PML4_INDEX=49
+
+$(TEST_BLD)/kasan_shadow_host.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/memory/kasan_shadow.c \
+		$(TESTS_DIR)/kernel/include/kasan/kasan.h \
+		$(TESTS_DIR)/kernel/include/arch/kasan.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/vmm.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/pte.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(KASAN_BOUNDARIES_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(TEST_BLD)/x86_vmm_kasan_host.o: \
+		$(TESTS_DIR)/kernel/arch/x86_64/memory/vmm.c \
+		$(TESTS_DIR)/kernel/include/kasan/kasan.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/vmm.h \
+		$(TESTS_DIR)/kernel/include/arch/x86_64/pte.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(KASAN_BOUNDARIES_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+LINK_CFLAGS_kasan-boundaries = $(KASAN_BOUNDARIES_HOST_CFLAGS) $(FRAMEWORK_INC)
+LINK_LDFLAGS_kasan-boundaries = -Wl,--gc-sections -Wl,--wrap=calloc
+LINK_GROUP_kasan-boundaries := \
+	$(TEST_BLD)/kasan_shadow_host.o \
+	$(TEST_BLD)/x86_vmm_kasan_host.o \
+	$(TEST_BLD)/user_resident_production.o

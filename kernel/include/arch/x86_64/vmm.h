@@ -38,6 +38,8 @@ extern ptbl_t kernel_map;
 
 // ── Raw page-table API (implementation: arch/x86_64/memory/vmm.c) ──
 
+int x86_vmm_try_map_2m(uint64_t *pgdir, uintptr_t physical_address,
+                       uintptr_t virtual_address, uint64_t flags);
 void x86_vmm_map_2m(uint64_t *pgdir, uintptr_t physical_address,
                     uintptr_t virtual_address, uint64_t flags);
 ptbl_t vmm_alloc_map(void);
