@@ -69,6 +69,8 @@ static int gen_fd_target(file_t *f, char *buf, int bufsz)
     case FD_SOCKET:
     case FD_UNIX_SOCKET:
         return snprintf(buf, bufsz, "socket:[?]\n");
+    case FD_KQUEUE:
+        return snprintf(buf, bufsz, "anon_inode:[kqueue]\n");
     default:
         return 0;
     }

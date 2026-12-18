@@ -282,6 +282,7 @@ typedef struct task_struct
     struct thread_group *tg;         /* NULL for single-threaded tasks until first thread */
     list_t tg_node;                  /* node on tg->members */
     int *clear_child_tid;            /* user address zeroed + futex-woken on thread exit */
+    uint64_t kq_sig_interest;        /* bit N = task sleeps in kevent() watching signal N */
 } task_t;
 
 union task_union

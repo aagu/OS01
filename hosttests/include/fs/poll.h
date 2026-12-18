@@ -123,6 +123,10 @@ void poll_table_destroy(poll_table_t *pt);
 // because a dropped registration would sleep forever.
 void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock);
 
+// Register / unregister a poll_table timeout node on the tick registry.
+void poll_tmo_register(poll_table_t *pt, uint64_t deadline);
+void poll_tmo_unregister(poll_table_t *pt);
+
 // Remove all entries from their fd poll lists.  Uses entry.fd_lock
 // for mutual exclusion with fd wake paths.
 void poll_table_cleanup(poll_table_t *pt);

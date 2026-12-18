@@ -7,6 +7,14 @@ __attribute__((weak)) void flock_release_file(files_t *owner, file_t *f)
     (void)f;
 }
 #endif
+
+__attribute__((weak)) void kqueue_notify_fd_close(files_t *fs, int fd,
+                                                  file_t *closed_file)
+{
+    (void)fs;
+    (void)fd;
+    (void)closed_file;
+}
 #include <fs/tmpfs.h>
 #include <fs/vfs.h>
 #include <core/debug.h>
@@ -279,6 +287,9 @@ files_t *files_alloc(void)
     files_t *fs = (files_t *)calloc(1, sizeof(files_t));
     if (!fs) return NULL;
     spin_init(&fs->lock);
+    spin_init(&fs->kqueue_lock);
+    list_init(&fs->kqueue_list);
+    fs->kqueue_count = 0;
     fs->refcount = 1;            // caller holds the initial reference
     // Default cwd is root
     fs->cwd = strdup("/");
@@ -291,6 +302,16 @@ void files_free(files_t *fs)
 {
     if (!fs) return;
     // refcount==0 here: no concurrent readers, no lock needed.
+    // Pass 1: tear down kqueues first so no knote holds a reference to
+    // watched fds during Pass 2.
+    for (int i = 0; i < NOFILE; i++) {
+        if (fs->fd[i] && fs->fd[i]->type == FD_KQUEUE) {
+            file_t *kf = fs->fd[i];
+            fs->fd[i] = NULL;
+            file_put(kf);
+        }
+    }
+    // Pass 2: release all remaining descriptors.
     for (int i = 0; i < NOFILE; i++) {
         if (fs->fd[i]) {
             flock_release_file(fs, fs->fd[i]);
@@ -314,6 +335,9 @@ files_t *files_dup(files_t *fs)
     files_t *new_fs = (files_t *)calloc(1, sizeof(files_t));
     if (!new_fs) return NULL;
     spin_init(&new_fs->lock);
+    spin_init(&new_fs->kqueue_lock);
+    list_init(&new_fs->kqueue_list);
+    new_fs->kqueue_count = 0;
     new_fs->refcount = 1;
 
     new_fs->cwd = strdup(fs->cwd);
@@ -324,6 +348,9 @@ files_t *files_dup(files_t *fs)
     uint64_t fl = spin_lock_irqsave(&fs->lock);
     for (int i = 0; i < NOFILE; i++) {
         if (fs->fd[i]) {
+            // BSD kqueue fds are NOT inherited across fork().
+            if (fs->fd[i]->type == FD_KQUEUE)
+                continue;
             file_get(fs->fd[i]);
             new_fs->fd[i] = fs->fd[i];
             new_fs->fd_flags[i] = fs->fd_flags[i];
@@ -462,6 +489,7 @@ void fd_close(files_t *fs, int fd)
 
     if (f) {
         flock_release_file(fs, f);
+        kqueue_notify_fd_close(fs, fd, f);
         file_put(f);   // outside lock: drop-to-zero → file_free
     }
 }
@@ -644,6 +672,7 @@ int fd_dup2(files_t *fs, int oldfd, int newfd)
 
     if (old_target) {
         flock_release_file(fs, old_target);
+        kqueue_notify_fd_close(fs, newfd, old_target);
         files_put_file(old_target);   // outside lock
     }
     return newfd;

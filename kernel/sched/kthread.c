@@ -331,6 +331,7 @@ int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
     tsk->priority   = 3;
     tsk->signal     = 0;
     tsk->blocked    = current->blocked;
+    tsk->kq_sig_interest = 0;
     tsk->exit_code  = 0;
     tsk->cpu        = cpu;
 

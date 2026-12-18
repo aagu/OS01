@@ -381,12 +381,14 @@ uint32_t keyboard_poll_dev(void *priv, uint32_t requested, poll_table_t *pt)
 {
     (void)priv;
     uint32_t mask = 0;
+    uint64_t flags = spin_lock_irqsave(&kbd_poll_lock);
 
     if (!ring_empty()) {
         mask |= POLLIN | POLLRDNORM;
     } else if (poll_requested_read(requested) && pt && !pt->triggered) {
         poll_wait(pt, &kbd_poll, &kbd_poll_lock);
     }
+    spin_unlock_irqrestore(&kbd_poll_lock, flags);
     return mask;
 }
 

@@ -744,6 +744,8 @@ rwv_done:
                 kstat.st_mode = S_IFIFO | 0600;
             else if (f->type == FD_UNIX_SOCKET)
                 kstat.st_mode = S_IFSOCK | 0600;
+            else if (f->type == FD_KQUEUE)
+                kstat.st_mode = S_IFCHR | 0600;
             else { syscall_result = -ENOENT; break; }
             ssize_t r = copy_to_user_ft(buf, &kstat, sizeof(kstat));
             if (r < 0) { syscall_result = r; break; }

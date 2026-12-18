@@ -382,11 +382,15 @@ void sched_notify_wait_parent_locked(task_t *parent)
     blocker_wake_locked(parent);
 #ifdef SIG_DFL
     if (parent->blocker.type == BLOCKER_NONE &&
-        blocker_state_snapshot(parent) == TASK_INTERRUPTIBLE &&
-        !(parent->blocked & (1ULL << (SIGCHLD - 1)))) {
-        void (*chld_handler)(int) = parent->sighand[SIGCHLD].sa_handler;
-        if (chld_handler != SIG_DFL && chld_handler != SIG_IGN)
+        blocker_state_snapshot(parent) == TASK_INTERRUPTIBLE) {
+        if (__atomic_load_n(&parent->kq_sig_interest, __ATOMIC_ACQUIRE) &
+            (1ULL << SIGCHLD)) {
             task_wake(parent);
+        } else if (!(parent->blocked & (1ULL << (SIGCHLD - 1)))) {
+            void (*chld_handler)(int) = parent->sighand[SIGCHLD].sa_handler;
+            if (chld_handler != SIG_DFL && chld_handler != SIG_IGN)
+                task_wake(parent);
+        }
     }
 #endif
 }

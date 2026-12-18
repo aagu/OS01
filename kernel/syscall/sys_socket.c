@@ -297,8 +297,8 @@ static __attribute__((noinline)) int64_t unix_do_sendmsg_syscall(
                     err = -EBADF;
                     break;
                 }
-                /* Hard cycle guard: disallow passing AF_UNIX sockets. */
-                if (rf->type == FD_UNIX_SOCKET) {
+                /* Hard cycle guard: disallow passing AF_UNIX sockets or kqueues. */
+                if (rf->type == FD_UNIX_SOCKET || rf->type == FD_KQUEUE) {
                     file_put(rf);
                     err = -EOPNOTSUPP;
                     break;

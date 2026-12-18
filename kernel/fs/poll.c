@@ -394,7 +394,7 @@ wait_queue_t *current_poll_wq = NULL;
 poll_timeout_node_t *poll_timeout_head = NULL;
 spinlock_T poll_timeout_lock = { 1 };
 
-static void poll_tmo_register(poll_table_t *pt, uint64_t deadline)
+void poll_tmo_register(poll_table_t *pt, uint64_t deadline)
 {
     // irqsave：tick_handler 在中断上下文取同一把锁，任务上下文必须禁 IRQ，
     // 否则 BSP tick 落在本临界区内会自旋死锁。
@@ -406,7 +406,7 @@ static void poll_tmo_register(poll_table_t *pt, uint64_t deadline)
     spin_unlock_irqrestore(&poll_timeout_lock, flags);
 }
 
-static void poll_tmo_unregister(poll_table_t *pt)
+void poll_tmo_unregister(poll_table_t *pt)
 {
     uint64_t flags = spin_lock_irqsave(&poll_timeout_lock);
     poll_timeout_node_t **pp = &poll_timeout_head;

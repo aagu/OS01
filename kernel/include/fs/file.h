@@ -33,6 +33,7 @@ struct vfs_node;
 struct pty_struct;
 struct tty_struct;       // v2: forward decl for file_t->tty field
 struct poll_table;
+struct kqueue;
 struct file;
 typedef struct pty_struct pty_t;
 
@@ -57,6 +58,7 @@ enum file_type {
     FD_PTY_SLAVE,    // PTY slave (blocking I/O via pipe directly)
     FD_SOCKET,       // network socket (lwIP netconn)
     FD_UNIX_SOCKET,  // anonymous AF_UNIX stream endpoint (local pair)
+    FD_KQUEUE,       // BSD kqueue persistent event queue
 };
 
 // ── Pipe ───────────────────────────────────────────────────
@@ -124,6 +126,8 @@ typedef struct file {
     socket_t       *sock;
     // FD_UNIX_SOCKET — opaque local endpoint (kernel/fs/unix_socket.c)
     struct unix_sock *unix_sock;
+    // FD_KQUEUE — persistent event queue (kernel/fs/kqueue.c)
+    struct kqueue    *kqueue;
     // spec §4.1.1: 标记此 fd 指向控制台 TTY（仅由两个控制台 TTY open 路径设置）
     struct tty_struct *tty;
     // 设备打开时由 devfs_open_node 或 device open 回调分配；release_file
@@ -150,6 +154,9 @@ typedef struct files_struct {
     uint8_t      fd_reserved[NOFILE];  // transactional install (fd[] still NULL)
     uint8_t      fd_flags[NOFILE];     // per-fd flags (FD_CLOEXEC)
     char        *cwd;        // heap-allocated current working directory
+    spinlock_T   kqueue_lock;
+    list_t       kqueue_list;
+    uint32_t     kqueue_count;
 } files_t;
 
 // ── API ────────────────────────────────────────────────────
@@ -223,6 +230,7 @@ int          files_install_pair(files_t *fs, file_t *first, file_t *second,
 
 // Close one fd (release reference)
 void         fd_close(files_t *fs, int fd);
+void         kqueue_notify_fd_close(files_t *fs, int fd, file_t *closed_file);
 // Per-descriptor flags (FD_CLOEXEC)
 int          fd_get_flags(files_t *fs, int fd);
 int          fd_set_flags(files_t *fs, int fd, int flags);
