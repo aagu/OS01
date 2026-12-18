@@ -513,7 +513,7 @@ define _aarch64_check_all_test
 $(1):
 	$$(call require_aarch64)
 	$$(call require_capability,uefi)
-	$$(MAKE) --no-print-directory image
+	$$(MAKE) --no-print-directory $(3) image
 	python3 $(2) \
 	  --check all \
 	  --diagnostic-dtb=auto \
@@ -521,8 +521,8 @@ $(1):
 	  $$(_aarch64_standalone_tail)
 endef
 
-$(eval $(call _aarch64_check_all_test,test-aarch64-boot-logo,qemutests/aarch64_boot_logo.py))
-$(eval $(call _aarch64_check_all_test,test-aarch64-pcie,qemutests/aarch64_pcie_test.py))
+$(eval $(call _aarch64_check_all_test,test-aarch64-boot-logo,qemutests/aarch64_boot_logo.py,))
+$(eval $(call _aarch64_check_all_test,test-aarch64-pcie,qemutests/aarch64_pcie_test.py,OS01_TESTD=1))
 
 define _aarch64_case_standalone_test
 .PHONY: $(1)

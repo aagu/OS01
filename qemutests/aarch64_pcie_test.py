@@ -45,9 +45,10 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:
     from qemutests.harness.result import RunArchive
@@ -61,6 +62,44 @@ SUITE = "aarch64-pcie"
 _USB_DEVICE_LINE_RE = re.compile(
     r"(?m)^Bus 001 Device (?P<devnum>\d{3}): ID (?P<vid>[0-9a-f]{4}):(?P<pid>[0-9a-f]{4}) (?P<name>.+)$"
 )
+
+
+def _extra_args_for_check(*, attach_pci_rng: bool = False, ahci_disk: str | None = None,
+                          usb_devices: bool = False, bochs_display: bool = False,
+                          root_port: bool = False, virtio_net_pci: bool = False) -> list[str]:
+    extra: list[str] = []
+    if root_port:
+        extra += [
+            "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
+            "-object", "rng-random,filename=/dev/urandom,id=rng0",
+            "-device", "virtio-rng-pci,bus=rp0,rng=rng0",
+        ]
+    elif attach_pci_rng:
+        extra += [
+            "-object", "rng-random,filename=/dev/urandom,id=rng0",
+            "-device", "virtio-rng-pci,rng=rng0",
+        ]
+    if virtio_net_pci:
+        extra += [
+            "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
+            "-netdev", "user,id=net0",
+            "-device", "virtio-net-pci,bus=rp0,netdev=net0,disable-legacy=on",
+        ]
+    if ahci_disk:
+        extra += [
+            "-device", "ich9-ahci,id=ahci",
+            "-drive", f"if=none,file={ahci_disk},format=raw,id=ahci_disk",
+            "-device", "ide-hd,drive=ahci_disk,bus=ahci.0",
+        ]
+    if usb_devices:
+        extra += [
+            "-device", "qemu-xhci,id=xhci",
+            "-device", "usb-kbd,bus=xhci.0",
+            "-device", "usb-mouse,bus=xhci.0",
+        ]
+    if bochs_display:
+        extra += ["-device", "bochs-display"]
+    return extra
 
 
 def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
@@ -82,43 +121,16 @@ def qemu_command(args: argparse.Namespace, diagnostic_dtb: str | None,
         "-no-reboot",
         "-no-shutdown",
     ]
-    if root_port:
-        command += [
-            "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
-            "-object", "rng-random,filename=/dev/urandom,id=rng0",
-            "-device", "virtio-rng-pci,bus=rp0,rng=rng0",
-        ]
-    elif attach_pci_rng:
-        command += [
-            "-object", "rng-random,filename=/dev/urandom,id=rng0",
-            "-device", "virtio-rng-pci,rng=rng0",
-        ]
-    else:
-        command += [
-            "-device", "virtio-rng-device",
-        ]
-    if virtio_net_pci:
-        command += [
-            "-device", "pcie-root-port,id=rp0,slot=1,chassis=1",
-            "-netdev", "user,id=net0",
-            "-device", "virtio-net-pci,bus=rp0,netdev=net0,disable-legacy=on",
-        ]
-    if ahci_disk:
-        command += [
-            "-device", "ich9-ahci,id=ahci",
-            "-drive", f"if=none,file={ahci_disk},format=raw,id=ahci_disk",
-            "-device", "ide-hd,drive=ahci_disk,bus=ahci.0",
-        ]
-    if usb_devices:
-        command += [
-            "-device", "qemu-xhci,id=xhci",
-            "-device", "usb-kbd,bus=xhci.0",
-            "-device", "usb-mouse,bus=xhci.0",
-        ]
-    if bochs_display:
-        command += [
-            "-device", "bochs-display",
-        ]
+    if not root_port and not attach_pci_rng:
+        command += ["-device", "virtio-rng-device"]
+    command += _extra_args_for_check(
+        attach_pci_rng=attach_pci_rng,
+        ahci_disk=ahci_disk,
+        usb_devices=usb_devices,
+        bochs_display=bochs_display,
+        root_port=root_port,
+        virtio_net_pci=virtio_net_pci,
+    )
     if diagnostic_dtb:
         command += ["-dtb", diagnostic_dtb]
     return command
@@ -163,40 +175,58 @@ def _has_fatal_or_panic(text: str) -> list[str]:
     return failures
 
 
-def check_ecam_virt(text: str) -> list[str]:
+def _expect_rc(steps: dict[str, tuple[int, str]], step_id: str,
+               expected: int = 0) -> tuple[str, list[str]]:
+    if step_id not in steps:
+        return "", [f"missing testd step {step_id!r}"]
+    rc, out = steps[step_id]
+    if rc != expected:
+        return out, [f"step {step_id!r} exited with rc={rc}, expected {expected}"]
+    return out, []
+
+
+def check_ecam_virt(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate positive QEMU virt ECAM enumeration + /dev/pci + lspci output."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    if "pcie: GICv2m @" not in text:
+    if "pcie: GICv2m @" not in serial_text:
         failures.append("missing 'pcie: GICv2m @' boot marker")
 
-    if "0000:00:00.0" not in text:
+    ls_out, errs = _expect_rc(steps, "ls_pci")
+    failures.extend(errs)
+    if "0000:00:00.0" not in ls_out:
         failures.append("missing '0000:00:00.0' in /dev/pci listing")
-    if "0000:00:01.0" not in text:
+    if "0000:00:01.0" not in ls_out:
         failures.append("missing '0000:00:01.0' in /dev/pci listing")
 
-    for tag in ("__LSPCI_RC=0__", "__LSPCI_N_RC=0__",
-                "__LSPCI_V_RC=0__", "__LSPCI_X_RC=0__"):
-        if not re.search(rf"(?m)^{re.escape(tag)}$", text):
-            failures.append(f"missing standalone marker {tag!r}")
-
-    if "00:00.0 Host bridge:" not in text:
+    lspci_out, errs = _expect_rc(steps, "lspci")
+    failures.extend(errs)
+    if "00:00.0 Host bridge:" not in lspci_out:
         failures.append("missing '00:00.0 Host bridge:' in lspci output")
-    if "1b36:0008" not in text:
+
+    lspci_n, errs = _expect_rc(steps, "lspci_n")
+    failures.extend(errs)
+    if "1b36:0008" not in lspci_n:
         failures.append("missing '1b36:0008' in lspci -n output")
-    if "1af4:1005" not in text and "1af4:1044" not in text:
+    if "1af4:1005" not in lspci_n and "1af4:1044" not in lspci_n:
         failures.append("missing Virtio RNG '1af4:1005'/'1af4:1044' in lspci -n output")
-    if "IRQ: none" not in text:
+
+    lspci_v, errs = _expect_rc(steps, "lspci_v")
+    failures.extend(errs)
+    if "IRQ: none" not in lspci_v:
         failures.append("missing 'IRQ: none' in lspci -v output")
-    if "IRQ: 36" not in text:
+    if "IRQ: 36" not in lspci_v:
         failures.append("missing 'IRQ: 36' in lspci -v output")
-    if "Region " not in text or "Memory at 0x" not in text:
+    if "Region " not in lspci_v or "Memory at 0x" not in lspci_v:
         failures.append("missing BAR 'Region ... Memory at 0x...' in lspci -v output")
-    if "36 1b 08 00" not in text:
+
+    lspci_x, errs = _expect_rc(steps, "lspci_x")
+    failures.extend(errs)
+    if "36 1b 08 00" not in lspci_x:
         failures.append("missing host bridge config space bytes '36 1b 08 00' in lspci -x")
-    if "f4 1a" not in text:
+    if "f4 1a" not in lspci_x:
         failures.append("missing virtio-rng vendor bytes 'f4 1a' in lspci -x")
     return failures
 
@@ -255,62 +285,24 @@ def check_proc_devices_inspect(text: str, *, expect_ecam: bool) -> list[str]:
     return failures
 
 
-def check_proc_devices_capture(text: str, *, expect_ecam: bool) -> list[str]:
-    """Extract standalone /proc/devices capture from serial log and validate it."""
-    text = text.replace("\r", "")
-    begins = list(re.finditer(r"(?m)^__PROC_DEVICES_BEGIN__$", text))
-    rcs = list(re.finditer(r"(?m)^__PROC_DEVICES_RC=(\d+)__$", text))
-    if len(begins) != 1 or len(rcs) != 1:
-        return [
-            f"expected exactly 1 __PROC_DEVICES_BEGIN__ and 1 __PROC_DEVICES_RC__ marker "
-            f"(got begin={len(begins)}, rc={len(rcs)})"
-        ]
-    begin_m = begins[0]
-    rc_m = rcs[0]
-    if rc_m.start() <= begin_m.end():
-        return ["__PROC_DEVICES_RC__ appeared before __PROC_DEVICES_BEGIN__"]
-    exit_code = int(rc_m.group(1))
-    if exit_code != 0:
-        return [f"cat /proc/devices exited with non-zero status {exit_code}"]
-    body = text[begin_m.end():rc_m.start()].strip()
-    if not body:
-        return ["empty /proc/devices capture between markers"]
-    return check_proc_devices_inspect(body, expect_ecam=expect_ecam)
-
-
-def _marker(text: str, tag: str) -> bool:
-    """True when ``tag`` appears as a standalone line in the serial log."""
-    return bool(re.search(rf"(?m)^{re.escape(tag)}$", text))
-
-
-def _section(text: str, start_marker: str, end_marker: str) -> str:
-    """Slice the serial log between an echoed command and its exit marker."""
-    start = text.rfind(start_marker)
-    if start < 0:
-        return ""
-    end = text.find(end_marker, start)
-    if end < 0:
-        return ""
-    return text[start:end]
-
-
-def check_usb_devfs(text: str) -> list[str]:
+def check_usb_devfs(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate the aarch64 /dev/usb publication and the user-space lsusb run."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    if not re.search(r"\[usb_devfs\] registered [1-9]\d* USB device\(s\)", text):
+    if not re.search(r"\[usb_devfs\] registered [1-9]\d* USB device\(s\)", serial_text):
         failures.append("missing '[usb_devfs] registered N USB device(s)' kernel marker")
 
-    for tag in ("__USBDEV_RC=0__", "__LSUSB_RC=0__", "__LSUSB_V_RC=0__",
-                "__LSUSB_S_RC=0__"):
-        if not _marker(text, tag):
-            failures.append(f"missing standalone marker {tag!r}")
-    if "lsusb: cannot open /dev/usb" in text:
+    usbdev_out, errs = _expect_rc(steps, "ls_usbdev")
+    failures.extend(errs)
+    if "cannot open /dev/usb" in usbdev_out:
         failures.append("lsusb reported 'cannot open /dev/usb'")
 
-    plain = _section(text, "lsusb; echo", "__LSUSB_RC=")
+    plain, errs = _expect_rc(steps, "lsusb")
+    failures.extend(errs)
+    if "lsusb: cannot open /dev/usb" in plain:
+        failures.append("lsusb reported 'cannot open /dev/usb'")
     devices = _USB_DEVICE_LINE_RE.findall(plain)
     if not devices:
         failures.append("no 'Bus 001 Device NNN: ID xxxx:yyyy' line in lsusb output")
@@ -318,13 +310,15 @@ def check_usb_devfs(text: str) -> list[str]:
         if vid != "0627" or pid != "0001":
             failures.append(f"unexpected USB id {vid}:{pid} in lsusb output")
 
-    verbose = _section(text, "lsusb -v; echo", "__LSUSB_V_RC=")
+    verbose, errs = _expect_rc(steps, "lsusb_v")
+    failures.extend(errs)
     for needle in ("Device Descriptor:", "Configuration Descriptor:",
                    "Interface Descriptor:", "Endpoint Descriptor:"):
         if needle not in verbose:
             failures.append(f"missing {needle!r} in lsusb -v output")
 
-    filtered = _section(text, "lsusb -s 1:1; echo", "__LSUSB_S_RC=")
+    filtered, errs = _expect_rc(steps, "lsusb_s")
+    failures.extend(errs)
     filtered_devices = _USB_DEVICE_LINE_RE.findall(filtered)
     if len(filtered_devices) != 1:
         failures.append(
@@ -338,111 +332,143 @@ def check_usb_devfs(text: str) -> list[str]:
     return failures
 
 
-def check_no_ecam(text: str) -> list[str]:
+def check_no_ecam(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate negative DTB graceful fallback (BUS_UNAVAILABLE -> lspci rc=1)."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    if not re.search(r"(?m)^__NOECAM_RC=1__$", text):
-        failures.append("expected standalone '__NOECAM_RC=1__' marker from lspci")
+    _, errs = _expect_rc(steps, "lspci", expected=1)
+    failures.extend(errs)
     return failures
 
 
-def check_bochs_virt(text: str) -> list[str]:
+def check_bochs_virt(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate QEMU virt -device bochs-display BAR0 sizing, bind & /dev/fb."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    if "[bochs-display] bound" not in text:
+    if "[bochs-display] bound" not in serial_text:
         failures.append("missing '[bochs-display] bound' serial marker")
-    for tag in ("__FB_LS_RC=0__", "__BOCHS_LSPCI_RC=0__", "__BOCHS_DONE__"):
-        if not re.search(rf"(?m)^{re.escape(tag)}$", text):
-            failures.append(f"missing standalone marker {tag!r}")
-    if "1234:1111" not in text and "Bochs" not in text and "Display controller" not in text:
+    _, errs = _expect_rc(steps, "ls_fb")
+    failures.extend(errs)
+    lspci_v, errs = _expect_rc(steps, "lspci_v")
+    failures.extend(errs)
+    if "1234:1111" not in lspci_v and "Bochs" not in lspci_v and "Display controller" not in lspci_v:
         failures.append("missing bochs-display in lspci -v output")
-    if not re.search(r"Region 0:\s+Memory at 0x[0-9a-fA-F]+", text):
+    if not re.search(r"Region 0:\s+Memory at 0x[0-9a-fA-F]+", lspci_v):
         failures.append("missing BAR0 Region 0 in lspci -v output")
     return failures
 
 
-def check_ahci_virt(text: str) -> list[str]:
+def check_ahci_virt(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate QEMU virt ich9-ahci enumeration, driver binding, and /dev/hda read."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    if "pcie: GICv2m @" not in text:
+    if "pcie: GICv2m @" not in serial_text:
         failures.append("missing 'pcie: GICv2m @' boot marker")
-    for tag in ("__HDA_RC=0__", "__AHCI_LSPCI_RC=0__"):
-        if not re.search(rf"(?m)^{re.escape(tag)}$", text):
-            failures.append(f"missing standalone marker {tag!r}")
-    if "82801IR/IO/IH SATA AHCI Controller" not in text:
-        failures.append("missing ICH9 AHCI controller in lspci -v output")
-    if "Kernel driver in use: ahci" not in text:
-        failures.append("missing 'Kernel driver in use: ahci' in lspci -v output")
-    if "OS01-AARCH64-AHCI-OK" not in text:
+    _, errs = _expect_rc(steps, "ls_hda")
+    failures.extend(errs)
+    hda_head, errs = _expect_rc(steps, "head_hda")
+    failures.extend(errs)
+    if "OS01-AARCH64-AHCI-OK" not in hda_head:
         failures.append("missing 'OS01-AARCH64-AHCI-OK' read from /dev/hda")
+    lspci_v, errs = _expect_rc(steps, "lspci_v")
+    failures.extend(errs)
+    if "82801IR/IO/IH SATA AHCI Controller" not in lspci_v:
+        failures.append("missing ICH9 AHCI controller in lspci -v output")
+    if "Kernel driver in use: ahci" not in lspci_v:
+        failures.append("missing 'Kernel driver in use: ahci' in lspci -v output")
     return failures
 
 
-def check_root_port(text: str) -> list[str]:
+def check_root_port(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate QEMU virt pcie-root-port + downstream virtio-rng-pci swizzle & hierarchy."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    for tag in ("__RP_LSPCI_V_RC=0__", "__RP_PROC_DEVICES_RC=0__"):
-        if not _marker(text, tag):
-            failures.append(f"missing standalone marker {tag!r}")
-    lspci_idx = text.find("__RP_LSPCI_V_RC=")
-    lspci_part = text[:lspci_idx] if lspci_idx >= 0 else text
-    if "01:00.0" not in lspci_part:
+    lspci_v, errs = _expect_rc(steps, "lspci_v")
+    failures.extend(errs)
+    if "01:00.0" not in lspci_v:
         failures.append("missing downstream device '01:00.0' in lspci -v output")
-    dev_idx = lspci_part.find("01:00.0")
-    if dev_idx >= 0:
-        dev_block = lspci_part[dev_idx:]
-        if not re.search(r"IRQ:\s+[1-9]\d*\b", dev_block):
-            failures.append("missing routed numeric 'IRQ: <num>' for downstream 01:00.0")
-    if "pci:0000:01:00.0" not in text:
+    dev_idx = lspci_v.find("01:00.0")
+    if dev_idx >= 0 and not re.search(r"IRQ:\s+[1-9]\d*\b", lspci_v[dev_idx:]):
+        failures.append("missing routed numeric 'IRQ: <num>' for downstream 01:00.0")
+    proc_dev, errs = _expect_rc(steps, "proc_devices")
+    failures.extend(errs)
+    if "pci:0000:01:00.0" not in proc_dev:
         failures.append("missing 'pci:0000:01:00.0' in /proc/devices output")
     return failures
 
 
-def check_virtio_net_pci(text: str) -> list[str]:
+def check_virtio_net_pci(steps: dict[str, tuple[int, str]], serial_text: str = "") -> list[str]:
     """Validate QEMU virt pcie-root-port + Modern virtio-net-pci bind."""
-    text = text.replace("\r", "")
-    failures = _has_fatal_or_panic(text)
-    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", text):
+    serial_text = serial_text.replace("\r", "")
+    failures = _has_fatal_or_panic(serial_text)
+    if not re.search(r"subsys:\s+init\s+device-boot[^\n]*ok", serial_text):
         failures.append("missing 'subsys: init  device-boot ... ok' boot marker")
-    if not _marker(text, "__VNP_LSPCI_V_RC=0__"):
-        failures.append("missing standalone marker '__VNP_LSPCI_V_RC=0__'")
-    if "01:00.0" not in text:
+    lspci_v, errs = _expect_rc(steps, "lspci_v")
+    failures.extend(errs)
+    if "01:00.0" not in lspci_v:
         failures.append("missing downstream '01:00.0' in lspci -v output")
-    if ("virtio-net-pci: bound" not in text
-            and "Kernel driver in use: virtio-net-pci" not in text):
+    if ("virtio-net-pci: bound" not in serial_text
+            and "Kernel driver in use: virtio-net-pci" not in lspci_v):
         failures.append("missing virtio-net-pci bind marker or 'Kernel driver in use: virtio-net-pci'")
     return failures
 
 
-def _send_chunked(session, cmd: str) -> None:
-    """Send a shell command in 8-byte chunks to avoid overflowing PL011 RX FIFO."""
-    raw = cmd.encode("utf-8")
-    for i in range(0, len(raw), 8):
-        session.send(raw[i:i + 8])
-        time.sleep(0.01)
+_CHECK_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "ecam-virt": (
+        ("ls_pci", "ls /dev/pci"),
+        ("lspci", "lspci"),
+        ("lspci_n", "lspci -n"),
+        ("lspci_v", "lspci -v"),
+        ("lspci_x", "lspci -x"),
+        ("proc_devices", "cat /proc/devices"),
+    ),
+    "ahci-virt": (
+        ("ls_hda", "ls /dev/hda"),
+        ("head_hda", "head -n 1 /dev/hda"),
+        ("lspci_v", "lspci -v"),
+    ),
+    "usb-devfs": (
+        ("ls_usbdev", "ls -d /dev/usb"),
+        ("lsusb", "lsusb"),
+        ("lsusb_v", "lsusb -v"),
+        ("lsusb_s", "lsusb -s 1:1"),
+    ),
+    "bochs-virt": (
+        ("ls_fb", "ls -l /dev/fb"),
+        ("lspci_v", "lspci -v"),
+    ),
+    "root-port": (
+        ("lspci_v", "lspci -v"),
+        ("proc_devices", "cat /proc/devices"),
+    ),
+    "virtio-net-pci": (
+        ("lspci_v", "lspci -v"),
+    ),
+    "no-ecam": (
+        ("lspci", "lspci"),
+        ("proc_devices", "cat /proc/devices"),
+    ),
+}
 
 
 def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                     run_dir: Path) -> tuple[dict, list[str]]:
     result = {
-        "text": "",
+        "serial_text": "",
+        "steps": {},
+        "testchan_errors": [],
         "timed_out": False,
         "error": None,
         "environment_error": False,
     }
-    session = None
     command: list[str] = []
     try:
         from aarch64_uefi_smp import generate_diagnostic_dtb
@@ -457,7 +483,6 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
             if check_name == "no-ecam":
                 diagnostic_dtb = build_no_ecam_dtb(diagnostic_dtb, run_dir)
 
-        attach_pci_rng = (check_name == "ecam-virt")
         ahci_disk = None
         if check_name == "ahci-virt":
             ahci_path = run_dir / "ahci-test.img"
@@ -465,116 +490,50 @@ def _run_qemu_check(args: argparse.Namespace, *, check_name: str,
                 f.write(b"OS01-AARCH64-AHCI-OK\n")
                 f.truncate(2 * 1024 * 1024)
             ahci_disk = str(ahci_path)
-        command = qemu_command(args, diagnostic_dtb, attach_pci_rng, ahci_disk=ahci_disk,
-                               usb_devices=(check_name == "usb-devfs"),
-                               bochs_display=(check_name == "bochs-virt"),
-                               root_port=(check_name == "root-port"),
-                               virtio_net_pci=(check_name == "virtio-net-pci"))
-        (run_dir / "command.json").write_text(
-            json.dumps(command, indent=2) + "\n", encoding="utf-8")
-
-        session = ProcessSession(
-            argv=command,
-            run_dir=run_dir,
-            timeout_s=args.timeout,
-            writable_stdin=True,
+        extra_args = _extra_args_for_check(
+            attach_pci_rng=(check_name == "ecam-virt"),
+            ahci_disk=ahci_disk,
+            usb_devices=(check_name == "usb-devfs"),
+            bochs_display=(check_name == "bochs-virt"),
+            root_port=(check_name == "root-port"),
+            virtio_net_pci=(check_name == "virtio-net-pci"),
         )
-        session.start()
-        session.wait_for(lambda s: "# " in s)
-        if session.timed_out:
-            result["timed_out"] = True
-            result["text"] = session.text
-            return result, command
-
-        if check_name == "ecam-virt":
-            cmd = (
-                "ls /dev/pci; echo __LS''_END__\n"
-                "lspci; echo __LSPCI''_RC=$?__\n"
-                "lspci -n; echo __LSPCI_N''_RC=$?__\n"
-                "lspci -v; echo __LSPCI_V''_RC=$?__\n"
-                "lspci -x; echo __LSPCI_X''_RC=$?__\n"
-                "echo __PROC_DEVICES''_BEGIN__\n"
-                "cat /proc/devices; echo __PROC_DEVICES''_RC=$?__\n"
-                "echo __PCIE''_DONE__\n"
-            )
-            _send_chunked(session, cmd)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__PCIE_DONE__$", s.replace("\r", ""))))
-        elif check_name == "ahci-virt":
-            cmd = (
-                "ls /dev/hda; echo __HDA''_RC=$?__\n"
-                "head -n 1 /dev/hda; echo __HDA_READ''_END__\n"
-                "lspci -v; echo __AHCI_LSPCI''_RC=$?__\n"
-                "echo __AHCI''_DONE__\n"
-            )
-            raw = cmd.encode("utf-8")
-            for i in range(0, len(raw), 8):
-                session.send(raw[i:i + 8])
-                time.sleep(0.01)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__AHCI_DONE__$", s.replace("\r", ""))))
-        elif check_name == "usb-devfs":
-            # The shell echoes the typed command back into the serial log, so
-            # the marker tokens are split with '' — the echoed text then
-            # differs from the marker and cannot be mistaken for tool output.
-            cmd = (
-                "ls -d /dev/usb; echo __USBDEV''_RC=$?__\n"
-                "lsusb; echo __LSUSB''_RC=$?__\n"
-                "lsusb -v; echo __LSUSB_V''_RC=$?__\n"
-                "lsusb -s 1:1; echo __LSUSB_S''_RC=$?__\n"
-                "echo __USBDEVFS''_DONE__\n"
-            )
-            raw = cmd.encode("utf-8")
-            for i in range(0, len(raw), 8):
-                session.send(raw[i:i + 8])
-                time.sleep(0.01)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__USBDEVFS_DONE__$", s.replace("\r", ""))))
-        elif check_name == "bochs-virt":
-            cmd = (
-                "ls -l /dev/fb; echo __FB_LS''_RC=$?__\n"
-                "lspci -v; echo __BOCHS_LSPCI''_RC=$?__\n"
-                "echo __BOCHS''_DONE__\n"
-            )
-            raw = cmd.encode("utf-8")
-            for i in range(0, len(raw), 8):
-                session.send(raw[i:i + 8])
-                time.sleep(0.01)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__BOCHS_DONE__$", s.replace("\r", ""))))
-        elif check_name == "root-port":
-            cmd = (
-                "lspci -v; echo __RP_LSPCI_V''_RC=$?__\n"
-                "cat /proc/devices; echo __RP_PROC_DEVICES''_RC=$?__\n"
-                "echo __RP''_DONE__\n"
-            )
-            _send_chunked(session, cmd)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__RP_DONE__$", s.replace("\r", ""))))
-        elif check_name == "virtio-net-pci":
-            cmd = (
-                "lspci -v; echo __VNP_LSPCI_V''_RC=$?__\n"
-                "echo __VNP''_DONE__\n"
-            )
-            _send_chunked(session, cmd)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__VNP_DONE__$", s.replace("\r", ""))))
-        else:
-            cmd = (
-                "lspci; echo __NOECAM''_RC=$?__\n"
-                "echo __PROC_DEVICES''_BEGIN__\n"
-                "cat /proc/devices; echo __PROC_DEVICES''_RC=$?__\n"
-            )
-            _send_chunked(session, cmd)
-            session.wait_for(lambda s: bool(re.search(r"(?m)^__PROC_DEVICES_RC=\d+__$", s.replace("\r", ""))))
-
-        result["timed_out"] = bool(session.timed_out)
-        if not result["timed_out"]:
-            session.observe(0.5)
-        result["text"] = session.text
+        profile = MachineProfile(
+            arch="aarch64",
+            firmware=args.firmware,
+            image=args.image,
+            cpus=cpus,
+            memory=ram_mib,
+            dtb=diagnostic_dtb,
+            interactive=True,
+            pvpanic=True,
+            qemu_bin=args.qemu,
+            extra_qemu_args=extra_args,
+        )
+        with MachineSession(profile, run_dir=run_dir) as session:
+            command = session.build_command()
+            (run_dir / "command.json").write_text(
+                json.dumps(command, indent=2) + "\n", encoding="utf-8")
+            session.start()
+            session.wait_ready(timeout=args.timeout)
+            steps: dict[str, tuple[int, str]] = {}
+            for step_id, cmd in _CHECK_COMMANDS[check_name]:
+                steps[step_id] = session.exec_cmd(cmd, step_id=step_id, timeout=30.0)
+            session.quit_testd(timeout=15.0)
+            res = session.finish_testchan()
+            result["steps"] = steps
+            if res.errors:
+                result["testchan_errors"].extend(res.errors)
+            if res.failure_class is not None:
+                result["testchan_errors"].append(f"guest failure_class={res.failure_class}")
+            if session.serial_log.is_file():
+                result["serial_text"] = session.serial_log.read_text(encoding="utf-8", errors="replace")
+    except TimeoutError as error:
+        result["timed_out"] = True
+        result["error"] = str(error)
     except Exception as error:  # noqa: BLE001
         result["error"] = f"{type(error).__name__}: {error}"
         result["environment_error"] = True
-    finally:
-        if session is not None:
-            try:
-                session.stop()
-            finally:
-                session.close()
     return result, command
 
 
@@ -649,91 +608,50 @@ def self_test() -> None:
     except ValueError:
         pass
 
-    good_pos_log = "\n\r".join([
-        "pcie: GICv2m @ 0x8020000 base_spi=80 num_spis=64",
-        "subsys: init  device-boot ... ok",
-        "0000:00:00.0",
-        "0000:00:01.0",
-        "00:00.0 Host bridge: Red Hat, Inc. (QEMU Virtual Machine) QEMU PCIe Host bridge (rev 00)",
-        "00:01.0 Unclassified device: Red Hat, Inc. Virtio modern RNG device (rev 01)",
-        "__LSPCI_RC=0__",
-        "00:00.0 0600: 1b36:0008 (rev 00)",
-        "00:01.0 00ff: 1af4:1044 (rev 01)",
-        "__LSPCI_N_RC=0__",
-        "\tIRQ: none",
-        "\tIRQ: 36",
-        "\tRegion 4: Memory at 0x8000000000",
-        "__LSPCI_V_RC=0__",
-        "00: 36 1b 08 00 07 00 10 00",
-        "00: f4 1a 44 10 07 00 10 00",
-        "__LSPCI_X_RC=0__",
-        "__PCIE_DONE__",
-    ])
-    assert check_ecam_virt(good_pos_log) == []
-    assert check_ecam_virt(good_pos_log + "\nPANIC: boom") != []
-    assert check_ecam_virt(good_pos_log.replace("IRQ: none", "IRQ: 16")) != []
-    assert check_ecam_virt(good_pos_log.replace("IRQ: 36", "IRQ: none")) != []
+    good_pos_serial = "pcie: GICv2m @ 0x8020000 base_spi=80 num_spis=64\nsubsys: init  device-boot ... ok\n"
+    good_pos_steps = {
+        "ls_pci": (0, "0000:00:00.0\n0000:00:01.0\n"),
+        "lspci": (0, "00:00.0 Host bridge: Red Hat, Inc. (QEMU Virtual Machine) QEMU PCIe Host bridge (rev 00)\n"),
+        "lspci_n": (0, "00:00.0 0600: 1b36:0008 (rev 00)\n00:01.0 00ff: 1af4:1044 (rev 01)\n"),
+        "lspci_v": (0, "\tIRQ: none\n\tIRQ: 36\n\tRegion 4: Memory at 0x8000000000\n"),
+        "lspci_x": (0, "00: 36 1b 08 00 07 00 10 00\n00: f4 1a 44 10 07 00 10 00\n"),
+    }
+    assert check_ecam_virt(good_pos_steps, good_pos_serial) == []
+    assert check_ecam_virt(good_pos_steps, good_pos_serial + "PANIC: boom") != []
+    bad_v = dict(good_pos_steps)
+    bad_v["lspci_v"] = (0, good_pos_steps["lspci_v"][1].replace("IRQ: none", "IRQ: 16"))
+    assert check_ecam_virt(bad_v, good_pos_serial) != []
+    bad_v2 = dict(good_pos_steps)
+    bad_v2["lspci_v"] = (0, good_pos_steps["lspci_v"][1].replace("IRQ: 36", "IRQ: none"))
+    assert check_ecam_virt(bad_v2, good_pos_serial) != []
 
-    good_neg_log = "\n\r".join([
-        "subsys: init  device-boot ... ok",
-        "[terminal] ERROR: cannot open /dev/fb",
-        "lspci: cannot open /dev/pci",
-        "__NOECAM_RC=1__",
-    ])
-    assert check_no_ecam(good_neg_log) == []
-    assert check_no_ecam(good_neg_log.replace("__NOECAM_RC=1__", "__NOECAM_RC=0__")) != []
-    assert check_no_ecam(good_neg_log + "\nFATAL: bad") != []
+    good_neg_serial = "subsys: init  device-boot ... ok\n[terminal] ERROR: cannot open /dev/fb\n"
+    good_neg_steps = {"lspci": (1, "lspci: cannot open /dev/pci\n")}
+    assert check_no_ecam(good_neg_steps, good_neg_serial) == []
+    assert check_no_ecam({"lspci": (0, "")}, good_neg_serial) != []
+    assert check_no_ecam(good_neg_steps, good_neg_serial + "FATAL: bad") != []
 
-    good_usb_log = "\n".join([
-        "subsys: init  device-boot ... ok",
-        "[xhci] controller bdf=00:03.0 initialized and running (slots=64, ports=8, csz=0)",
-        "[usb_devfs] registered 2 USB device(s)",
-        "ls -d /dev/usb; echo __USBDEV''_RC=$?__",
-        "/dev/usb",
-        "__USBDEV_RC=0__",
-        "lsusb; echo __LSUSB''_RC=$?__",
-        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet",
-        "Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet",
-        "__LSUSB_RC=0__",
-        "lsusb -v; echo __LSUSB_V''_RC=$?__",
-        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet",
-        "Device Descriptor:",
-        "  bLength                18",
-        "  Configuration Descriptor:",
-        "    Interface Descriptor:",
-        "      Endpoint Descriptor:",
-        "__LSUSB_V_RC=0__",
-        "lsusb -s 1:1; echo __LSUSB_S''_RC=$?__",
-        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet",
-        "__LSUSB_S_RC=0__",
-        "__USBDEVFS_DONE__",
-    ])
-    assert check_usb_devfs(good_usb_log) == []
-    assert check_usb_devfs(good_usb_log + "\nPANIC: boom") != []
-    assert check_usb_devfs(good_usb_log.replace("__LSUSB_RC=0__", "__LSUSB_RC=1__")) != []
-    assert check_usb_devfs(good_usb_log.replace("Device Descriptor:", "Nope:")) != []
-    # The device count itself is not pinned, but the -s filter must narrow the
-    # listing down to exactly one device.
-    assert check_usb_devfs(
-        good_usb_log.replace("Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n", "")) == []
-    assert check_usb_devfs(good_usb_log.replace(
-        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n__LSUSB_S_RC=0__",
-        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n"
-        "Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n__LSUSB_S_RC=0__")) != []
-    # The reported symptom: aarch64 without the /dev/usb node surface.
-    broken_usb_log = good_usb_log.replace("[usb_devfs] registered 2 USB device(s)", "")
-    broken_usb_log = broken_usb_log.replace("__USBDEV_RC=0__", "__USBDEV_RC=1__")
-    broken_usb_log = broken_usb_log.replace("__LSUSB_RC=0__", "__LSUSB_RC=1__")
-    broken_usb_log = broken_usb_log.replace("__LSUSB_V_RC=0__", "__LSUSB_V_RC=1__")
-    broken_usb_log = broken_usb_log.replace("__LSUSB_S_RC=0__", "__LSUSB_S_RC=1__")
-    broken_usb_log = broken_usb_log.replace("/dev/usb\n", "")
-    broken_usb_log = broken_usb_log.replace(
-        "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n", "")
-    broken_usb_log = broken_usb_log.replace(
-        "Bus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n", "")
-    assert check_usb_devfs(broken_usb_log) != []
-    assert check_usb_devfs(
-        good_usb_log.replace("lsusb; echo", "lsusb: cannot open /dev/usb\nlsusb; echo")) != []
+    good_usb_serial = (
+        "subsys: init  device-boot ... ok\n"
+        "[xhci] controller bdf=00:03.0 initialized and running (slots=64, ports=8, csz=0)\n"
+        "[usb_devfs] registered 2 USB device(s)\n"
+    )
+    good_usb_steps = {
+        "ls_usbdev": (0, "/dev/usb\n"),
+        "lsusb": (0, "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\nBus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n"),
+        "lsusb_v": (0, "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\nDevice Descriptor:\n  Configuration Descriptor:\n    Interface Descriptor:\n      Endpoint Descriptor:\n"),
+        "lsusb_s": (0, "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n"),
+    }
+    assert check_usb_devfs(good_usb_steps, good_usb_serial) == []
+    assert check_usb_devfs(good_usb_steps, good_usb_serial + "PANIC: boom") != []
+    bad_usb = dict(good_usb_steps, lsusb=(1, ""))
+    assert check_usb_devfs(bad_usb, good_usb_serial) != []
+    bad_usb_v = dict(good_usb_steps, lsusb_v=(0, "Nope:"))
+    assert check_usb_devfs(bad_usb_v, good_usb_serial) != []
+    one_usb = dict(good_usb_steps, lsusb=(0, "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\n"))
+    assert check_usb_devfs(one_usb, good_usb_serial) == []
+    two_s = dict(good_usb_steps, lsusb_s=(0, "Bus 001 Device 001: ID 0627:0001 QEMU USB Tablet\nBus 001 Device 002: ID 0627:0001 QEMU USB Tablet\n"))
+    assert check_usb_devfs(two_s, good_usb_serial) != []
 
     cmd_rp = qemu_command(args, "/tmp/virt.dtb", False, root_port=True)
     assert "pcie-root-port,id=rp0,slot=1,chassis=1" in cmd_rp
@@ -744,36 +662,22 @@ def self_test() -> None:
     assert "pcie-root-port,id=rp0,slot=1,chassis=1" in cmd_vnp
     assert "virtio-net-pci,bus=rp0,netdev=net0,disable-legacy=on" in cmd_vnp
 
-    good_rp_log = "\n".join([
-        "subsys: init  device-boot ... ok",
-        "00:01.0 PCI bridge: Red Hat, Inc. QEMU PCIe Root port",
-        "01:00.0 Unclassified device: Red Hat, Inc. Virtio modern RNG device (rev 01)",
-        "\tIRQ: 37",
-        "__RP_LSPCI_V_RC=0__",
-        "dev id=3 name=pci:0000:01:00.0 bus=pci class=misc driver=none state=unbound",
-        "__RP_PROC_DEVICES_RC=0__",
-        "__RP_DONE__",
-    ])
-    assert check_root_port(good_rp_log) == []
-    assert check_root_port(good_rp_log.replace("IRQ: 37", "IRQ: none")) != []
-    assert check_root_port(good_rp_log.replace("01:00.0", "00:02.0")) != []
-    assert check_root_port(good_rp_log + "\nPANIC: boom") != []
+    good_rp_serial = "subsys: init  device-boot ... ok\n"
+    good_rp_steps = {
+        "lspci_v": (0, "00:01.0 PCI bridge: Red Hat, Inc. QEMU PCIe Root port\n01:00.0 Unclassified device: Red Hat, Inc. Virtio modern RNG device (rev 01)\n\tIRQ: 37\n"),
+        "proc_devices": (0, "dev id=3 name=pci:0000:01:00.0 bus=pci class=misc driver=none state=unbound\n"),
+    }
+    assert check_root_port(good_rp_steps, good_rp_serial) == []
+    assert check_root_port(dict(good_rp_steps, lspci_v=(0, good_rp_steps["lspci_v"][1].replace("IRQ: 37", "IRQ: none"))), good_rp_serial) != []
+    assert check_root_port(dict(good_rp_steps, lspci_v=(0, good_rp_steps["lspci_v"][1].replace("01:00.0", "00:02.0"))), good_rp_serial) != []
+    assert check_root_port(good_rp_steps, good_rp_serial + "PANIC: boom") != []
 
-    good_vnp_log = "\n".join([
-        "subsys: init  device-boot ... ok",
-        "virtio-net-pci: bound 0000:01:00.0 mac=52:54:00:12:34:56",
-        "01:00.0 Ethernet controller: Red Hat, Inc. Virtio 1.0 network device (rev 01)",
-        "\tKernel driver in use: virtio-net-pci",
-        "__VNP_LSPCI_V_RC=0__",
-        "__VNP_DONE__",
-    ])
-    assert check_virtio_net_pci(good_vnp_log) == []
-    assert check_virtio_net_pci(
-        good_vnp_log.replace("virtio-net-pci: bound", "unbound")
-                    .replace("Kernel driver in use: virtio-net-pci", "Kernel driver in use: none")
-    ) != []
-    assert check_virtio_net_pci(good_vnp_log.replace("01:00.0", "00:02.0")) != []
-    assert check_virtio_net_pci(good_vnp_log + "\nFATAL: boom") != []
+    good_vnp_serial = "subsys: init  device-boot ... ok\nvirtio-net-pci: bound 0000:01:00.0 mac=52:54:00:12:34:56\n"
+    good_vnp_steps = {"lspci_v": (0, "01:00.0 Ethernet controller: Red Hat, Inc. Virtio 1.0 network device (rev 01)\n\tKernel driver in use: virtio-net-pci\n")}
+    assert check_virtio_net_pci(good_vnp_steps, good_vnp_serial) == []
+    assert check_virtio_net_pci({"lspci_v": (0, "01:00.0 Ethernet controller\n\tKernel driver in use: none\n")}, "subsys: init  device-boot ... ok\n") != []
+    assert check_virtio_net_pci({"lspci_v": (0, "00:02.0 Ethernet controller\n\tKernel driver in use: virtio-net-pci\n")}, good_vnp_serial) != []
+    assert check_virtio_net_pci(good_vnp_steps, good_vnp_serial + "FATAL: boom") != []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -800,8 +704,8 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.firmware and args.image):
         parser.error("--firmware and --image are required outside --self-test")
 
-    if ProcessSession is None:
-        print("ERROR: qemutests.harness.process is unavailable", file=sys.stderr)
+    if MachineSession is None or MachineProfile is None:
+        print("ERROR: qemutests.harness.machine is unavailable", file=sys.stderr)
         return 2
 
     checks = ("ecam-virt", "ahci-virt", "usb-devfs", "bochs-virt", "no-ecam", "root-port", "virtio-net-pci") if args.check == "all" else (args.check,)
@@ -835,14 +739,21 @@ def main(argv: list[str] | None = None) -> int:
         if capture["timed_out"]:
             problems.append("timed out waiting for shell/PCIe check markers")
         if not capture.get("environment_error") and not capture["timed_out"]:
-            problems.extend(checkers[check_name](capture["text"]))
+            problems.extend(capture.get("testchan_errors", []))
+            problems.extend(checkers[check_name](capture["steps"], capture["serial_text"]))
             if check_name in ("ecam-virt", "no-ecam"):
-                problems.extend(
-                    check_proc_devices_capture(
-                        capture["text"],
-                        expect_ecam=(check_name == "ecam-virt"),
+                proc_rc, proc_body = capture["steps"].get("proc_devices", (-1, ""))
+                if proc_rc != 0:
+                    problems.append(f"cat /proc/devices exited with non-zero status {proc_rc}")
+                elif not proc_body.strip():
+                    problems.append("empty /proc/devices capture")
+                else:
+                    problems.extend(
+                        check_proc_devices_inspect(
+                            proc_body,
+                            expect_ecam=(check_name == "ecam-virt"),
+                        )
                     )
-                )
 
         is_env = bool(capture.get("environment_error"))
         if is_env:

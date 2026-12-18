@@ -40,15 +40,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
-from qemutests.aarch64_user_runtime import parse_product_boot_evidence, qemu_command  # noqa: E402
 from qemutests.harness.disk_inspect import check_ext2_fsck  # noqa: E402
-from qemutests.harness.process import ProcessSession  # noqa: E402
-from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
-from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from scripts.mk_pkg_repo import COMPRESSION_EXT, compress_tar_bytes  # noqa: E402
 
-PL011_CHUNK_BYTES = 8
-PL011_CHUNK_DELAY_SECONDS = 0.05
 DEFAULT_TIMEOUT_SECONDS = 180.0
 
 FATAL_RE = re.compile(r"(\bFATAL\b|\bPANIC\b|\bOops\b|kernel panic)", re.I)
@@ -248,37 +243,15 @@ class RepoServer:
         idx_tmp.replace(self.repo_dir / "INDEX.txt")
 
 
-def _send_paced(session: ProcessSession, payload: bytes) -> None:
-    for offset in range(0, len(payload), PL011_CHUNK_BYTES):
-        session.send(payload[offset : offset + PL011_CHUNK_BYTES])
-        time.sleep(PL011_CHUNK_DELAY_SECONDS)
-
-
-def _has_shell_prompt(text: str) -> bool:
-    return text.endswith("# ") or "\n# " in text
-
-
-def _run_cmd(session: ProcessSession, cmd: str, marker: str, timeout: float = 45.0) -> str:
-    """Send a shell command followed by a unique marker and return the new output slice."""
-    _ = timeout
-    full = f"{cmd}; echo {marker}:$?\n".encode("utf-8")
-    _send_paced(session, full)
-
-    pattern = re.compile(rf"(?:^|\r|\n){re.escape(marker)}:(\d+)\r?$", re.M)
-    chunk = session.wait_for(lambda text: bool(pattern.search(text)))
-    if session.timed_out or not pattern.search(chunk):
-        raise TimeoutError(
-            f"Timed out waiting for marker {marker!r} after command: {cmd}\n"
-            f"Recent output:\n{session.text[-1200:]}"
-        )
-    return chunk
-
-
-def _extract_rc(output: str, marker: str) -> int:
-    m = re.search(rf"(?:^|\r|\n){re.escape(marker)}:(\d+)\r?$", output, re.M)
-    if not m:
-        raise AssertionError(f"Missing exit marker {marker!r} in:\n{output}")
-    return int(m.group(1))
+def _find_testd_elf(build: Path, systest_bin: Path) -> Path:
+    for cand in (
+        build / "artifacts" / "user" / "testd" / "testd.elf",
+        build / "user" / "testd" / "testd.elf",
+        systest_bin / "testd.elf",
+    ):
+        if cand.exists():
+            return cand
+    return build / "user" / "testd" / "testd.elf"
 
 
 def build_minimal_disk(work_dir: Path, repo_port: int, arch: str = "aarch64") -> Path:
@@ -295,6 +268,7 @@ def build_minimal_disk(work_dir: Path, repo_port: int, arch: str = "aarch64") ->
     if not (e2e_bin / "init.elf").exists():
         e2e_bin = build / "user" / "systest" if (build / "user" / "systest" / "init.elf").exists() else systest_bin
     sysroot_lib = build / "sysroot" / "usr" / "lib"
+    testd_elf = _find_testd_elf(build, systest_bin)
 
     required = [
         mkdisk,
@@ -308,6 +282,7 @@ def build_minimal_disk(work_dir: Path, repo_port: int, arch: str = "aarch64") ->
         sysroot_lib / "libc.so",
         systest_bin / "busybox.elf",
         systest_bin / "ospkg.elf",
+        testd_elf,
     ]
     missing = [str(p) for p in required if not p.exists()]
     if missing:
@@ -327,6 +302,7 @@ def build_minimal_disk(work_dir: Path, repo_port: int, arch: str = "aarch64") ->
         f"file\t/bin/reboot\t{e2e_bin / 'reboot.elf'}\t0755",
         f"file\t/bin/poweroff\t{e2e_bin / 'poweroff.elf'}\t0755",
         f"file\t/bin/hello\t{e2e_bin / 'hello.elf'}\t0755",
+        f"file\t/bin/testd\t{testd_elf}\t0755",
         f"file\t/lib/ld.so\t{e2e_bin / 'ldso.elf'}\t0755",
         f"file\t/lib/libc.so\t{sysroot_lib / 'libc.so'}\t0755",
         f"file\t/etc/inittab\t{inittab}\t0644",
@@ -357,61 +333,37 @@ def build_minimal_disk(work_dir: Path, repo_port: int, arch: str = "aarch64") ->
     return disk_img
 
 
-def _boot_session(
+def _boot_profile(
     arch: str,
     qemu: str,
     firmware: Path,
     disk: Path,
     dtb: Path | None,
-    run_dir: Path,
-    timeout: float,
-) -> ProcessSession:
+) -> MachineProfile:
     if arch == "aarch64":
         assert dtb is not None
-        extra = (
+        extra = [
             "-global", "virtio-mmio.force-legacy=off",
             "-device", "virtio-net-device,netdev=net0",
             "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
-            "-chardev", f"file,id=os01test,path={run_dir / 'testchan.log'}",
-            "-device", "virtio-serial-device",
-            "-device", "virtconsole,chardev=os01test",
-        )
-        argv = qemu_command(
-            qemu,
-            1,
-            str(disk),
-            str(firmware),
-            str(dtb),
-            writable=True,
-            gic_version=2,
-        ) + list(extra)
-        session = ProcessSession(argv, run_dir, timeout, writable_stdin=True)
-        session.start()
-        session.wait_for(lambda text: parse_product_boot_evidence(text, check_shell_io=False)[0] and _has_shell_prompt(text))
+        ]
     else:
-        argv = build_qemu_x86(
-            qemu=qemu,
-            firmware=str(firmware),
-            image=str(disk),
-            smp=1,
-            serial="stdio",
-            snapshot=False,
-            machine="q35",
-            memory="512",
-            testchan_log=str(run_dir / "testchan.log"),
-            pvpanic=True,
-            extra=(
-                "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
-                "-device", "e1000,netdev=net0",
-            ),
-        )
-        session = ProcessSession(argv, run_dir, timeout, writable_stdin=True)
-        session.start()
-        session.wait_for(_has_shell_prompt)
-
-    if session.timed_out:
-        raise TimeoutError(f"Timed out waiting for shell prompt.\nSerial:\n{session.text[-1500:]}")
-    return session
+        extra = [
+            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+            "-device", "e1000,netdev=net0",
+        ]
+    return MachineProfile(
+        arch=arch,
+        firmware=str(firmware),
+        image=str(disk),
+        cpus=1,
+        dtb=str(dtb) if dtb is not None else None,
+        snapshot=False,
+        interactive=True,
+        pvpanic=True,
+        qemu_bin=qemu,
+        extra_qemu_args=extra,
+    )
 
 
 def run_e2e(args) -> int:
@@ -478,40 +430,43 @@ def run_e2e(args) -> int:
         print(f"[ospkg-e2e] Boot 1: starting QEMU {arch}...")
         boot1_dir = work_dir / "boot1"
         boot1_dir.mkdir(exist_ok=True)
-        s1 = _boot_session(arch, args.qemu, Path(args.firmware), disk, dtb, boot1_dir, args.timeout)
-        try:
-            out = _run_cmd(s1, "cat /proc/platform", "M_PLAT")
-            assert _extract_rc(out, "M_PLAT") == 0
-            assert platform in out, f"Expected {platform} in /proc/platform, got:\n{out}"
+        profile = _boot_profile(arch, args.qemu, Path(args.firmware), disk, dtb)
+        with MachineSession(profile, run_dir=boot1_dir) as s1:
+            s1.start()
+            s1.wait_ready(timeout=args.timeout)
+
+            rc, out = s1.exec_cmd("cat /proc/platform", step_id="plat", timeout=45.0)
+            assert rc == 0 and platform in out, f"Expected {platform} in /proc/platform (rc={rc}), got:\n{out}"
             print(f"[ospkg-e2e] PASS: /proc/platform == {platform}")
 
-            out = _run_cmd(s1, "cat /proc/boot_id", "M_BID1")
-            assert _extract_rc(out, "M_BID1") == 0
+            rc, out = s1.exec_cmd("cat /proc/boot_id", step_id="bid1", timeout=45.0)
+            assert rc == 0
             m_uuid = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", out)
             assert m_uuid, f"Expected UUID v4 in /proc/boot_id, got:\n{out}"
             boot_id_1 = m_uuid.group(0)
             print(f"[ospkg-e2e] PASS: /proc/boot_id (boot 1) = {boot_id_1}")
 
             # 1. ospkg update + list + install v1
-            # lwIP DHCP completes asynchronously after the shell prompt; wait
-            # until the HTTP repo is reachable before invoking ospkg.
-            _run_cmd(
-                s1,
+            s1.exec_cmd(
                 "i=0; while ! wget -q -O /dev/null "
                 f"http://10.0.2.2:{server.port}/pkg-repo/{arch}/INDEX.txt; do "
                 "i=$((i+1)); [ $i -ge 20 ] && break; sleep 1; done",
-                "M_NET",
+                step_id="net_wait",
+                timeout=45.0,
             )
-            out = _run_cmd(s1, "ospkg update", "M_UPD1")
-            assert _extract_rc(out, "M_UPD1") == 0, f"ospkg update failed:\n{out}"
-            out = _run_cmd(s1, "ospkg list", "M_LIST1")
-            assert _extract_rc(out, "M_LIST1") == 0
-            assert "demo" in out and "cfg" in out, f"Expected demo and cfg in list:\n{out}"
+            rc, out = s1.exec_cmd("ospkg update", step_id="upd1", timeout=45.0)
+            assert rc == 0, f"ospkg update failed (rc={rc}):\n{out}"
+            rc, out = s1.exec_cmd("ospkg list", step_id="list1", timeout=45.0)
+            assert rc == 0 and "demo" in out and "cfg" in out, f"Expected demo and cfg in list:\n{out}"
 
-            out = _run_cmd(s1, "ospkg install demo && ospkg install cfg", "M_INST1")
-            assert _extract_rc(out, "M_INST1") == 0, f"ospkg install failed:\n{out}"
+            rc, out = s1.exec_cmd("ospkg install demo && ospkg install cfg", step_id="inst1", timeout=45.0)
+            assert rc == 0, f"ospkg install failed (rc={rc}):\n{out}"
 
-            out = _run_cmd(s1, "cat /usr/share/demo/ver.txt; cat /usr/share/demo/orphan.txt; cat /etc/cfg.conf", "M_CHK1")
+            rc, out = s1.exec_cmd(
+                "cat /usr/share/demo/ver.txt; cat /usr/share/demo/orphan.txt; cat /etc/cfg.conf",
+                step_id="chk1",
+                timeout=45.0,
+            )
             assert "demo-v1" in out and "old-orphan" in out and "default=v1" in out, f"v1 files mismatch:\n{out}"
             print("[ospkg-e2e] PASS: update + list + install v1 (demo .tar.zst, cfg .tar.lz4)")
 
@@ -549,29 +504,29 @@ def run_e2e(args) -> int:
                 ]
             )
 
-            out = _run_cmd(s1, "echo user=custom > /etc/cfg.conf && ospkg update", "M_UPD2")
-            assert _extract_rc(out, "M_UPD2") == 0, f"ospkg update v2 failed:\n{out}"
+            rc, out = s1.exec_cmd("echo user=custom > /etc/cfg.conf && ospkg update", step_id="upd2", timeout=45.0)
+            assert rc == 0, f"ospkg update v2 failed (rc={rc}):\n{out}"
 
             # 3. Failpoint injection at COMMIT_MID -> exit 99 -> ospkg recover -> v1 restored
-            out = _run_cmd(s1, "OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg upgrade demo", "M_FAIL")
-            assert _extract_rc(out, "M_FAIL") == 99, f"Expected exit 99 on COMMIT_MID failpoint:\n{out}"
+            rc, out = s1.exec_cmd("OSPKG_TEST_FAIL_AT=COMMIT_MID ospkg upgrade demo", step_id="fail_commit", timeout=45.0)
+            assert rc == 99, f"Expected exit 99 on COMMIT_MID failpoint (rc={rc}):\n{out}"
 
-            out = _run_cmd(s1, "ospkg recover", "M_RECOV1")
-            assert _extract_rc(out, "M_RECOV1") == 0, f"ospkg recover failed:\n{out}"
-            out = _run_cmd(s1, "cat /usr/share/demo/ver.txt", "M_CHK_RECOV")
+            rc, out = s1.exec_cmd("ospkg recover", step_id="recov1", timeout=45.0)
+            assert rc == 0, f"ospkg recover failed (rc={rc}):\n{out}"
+            rc, out = s1.exec_cmd("cat /usr/share/demo/ver.txt", step_id="chk_recov", timeout=45.0)
             assert "demo-v1" in out, f"Expected demo-v1 after recover:\n{out}"
             print("[ospkg-e2e] PASS: COMMIT_MID failpoint (exit 99) + ospkg recover -> v1")
 
             # 4. Full ospkg upgrade -> demo v2 (orphan gone), cfg local edit preserved + .ospkg.new
-            out = _run_cmd(s1, "ospkg upgrade", "M_UPG")
-            assert _extract_rc(out, "M_UPG") == 0, f"ospkg upgrade failed:\n{out}"
+            rc, out = s1.exec_cmd("ospkg upgrade", step_id="upg", timeout=45.0)
+            assert rc == 0, f"ospkg upgrade failed (rc={rc}):\n{out}"
 
-            out = _run_cmd(
-                s1,
+            rc, out = s1.exec_cmd(
                 "cat /usr/share/demo/ver.txt; "
                 "test ! -e /usr/share/demo/orphan.txt && echo ORPHAN_GONE; "
                 "cat /etc/cfg.conf; cat /etc/cfg.conf.ospkg.new",
-                "M_CHK2",
+                step_id="chk2",
+                timeout=45.0,
             )
             assert "demo-v2" in out, f"Expected demo-v2:\n{out}"
             assert "ORPHAN_GONE" in out, f"Expected orphan.txt removed:\n{out}"
@@ -580,36 +535,31 @@ def run_e2e(args) -> int:
             print("[ospkg-e2e] PASS: upgrade v2 + orphan cleanup + config .ospkg.new protection")
 
             # 5. Rollback demo v2 -> v1
-            out = _run_cmd(s1, "ospkg rollback demo", "M_RB")
-            assert _extract_rc(out, "M_RB") == 0, f"ospkg rollback failed:\n{out}"
-            out = _run_cmd(s1, "cat /usr/share/demo/ver.txt", "M_CHK_RB")
+            rc, out = s1.exec_cmd("ospkg rollback demo", step_id="rb", timeout=45.0)
+            assert rc == 0, f"ospkg rollback failed (rc={rc}):\n{out}"
+            rc, out = s1.exec_cmd("cat /usr/share/demo/ver.txt", step_id="chk_rb", timeout=45.0)
             assert "demo-v1" in out, f"Expected demo-v1 after rollback:\n{out}"
             print("[ospkg-e2e] PASS: ospkg rollback demo -> v1")
 
             # 6. Kernel package install on FAT32 ESP -> /boot/KERNEL.{ELF,BIN} + /boot/KERNEL.BAK + reboot_pending
-            out = _run_cmd(s1, f"ospkg install {kernel_pkg_name}", "M_KERN")
-            assert _extract_rc(out, "M_KERN") == 0, f"ospkg install {kernel_pkg_name} failed:\n{out}"
-            out = _run_cmd(
-                s1,
+            rc, out = s1.exec_cmd(f"ospkg install {kernel_pkg_name}", step_id="kern", timeout=45.0)
+            assert rc == 0, f"ospkg install {kernel_pkg_name} failed (rc={rc}):\n{out}"
+            rc, out = s1.exec_cmd(
                 "test -f /boot/KERNEL.BAK && echo BAK_OK; "
                 "cat /var/lib/pkg/state/reboot_pending",
-                "M_CHK_KERN",
+                step_id="chk_kern",
+                timeout=45.0,
             )
             assert "BAK_OK" in out, f"Expected /boot/KERNEL.BAK:\n{out}"
             assert boot_id_1 in out, f"Expected boot_id_1 in reboot_pending:\n{out}"
             print(f"[ospkg-e2e] PASS: {kernel_pkg_name} FAT32 atomic update + reboot_pending")
 
-            # Clean poweroff to flush ext2/FAT32 before reboot
-            _send_paced(s1, b"/bin/poweroff\n")
-            time.sleep(2.0)
-            assert not FATAL_RE.search(s1.text), f"Fatal kernel log in Boot 1:\n{s1.text[-1500:]}"
-        finally:
-            s1.stop()
-            s1.close()
-        tc1 = boot1_dir / "testchan.log"
-        if tc1.exists():
-            v2_1 = TestChanReader(tc1).finish()
+            # Clean testd exit -> init.c powers off cleanly to flush ext2/FAT32 before reboot
+            s1.quit_testd(timeout=15.0)
+            v2_1 = s1.finish_testchan()
             assert not v2_1.errors and v2_1.failure_class is None, f"Boot 1 testchan v2 failure: {v2_1.errors} {v2_1.failure_class}"
+            serial_1 = s1.serial_log.read_text(encoding="utf-8", errors="replace") if s1.serial_log.is_file() else ""
+            assert not FATAL_RE.search(serial_1), f"Fatal kernel log in Boot 1:\n{serial_1[-1500:]}"
         fsck_ok, fsck_out = check_ext2_fsck(disk)
         assert fsck_ok, f"Boot 1 persistent ext2 fsck failed:\n{fsck_out}"
         print("[ospkg-e2e] PASS: Boot 1 offline e2fsck -fn clean")
@@ -618,30 +568,29 @@ def run_e2e(args) -> int:
         print(f"[ospkg-e2e] Boot 2: rebooting QEMU {arch} on updated disk image...")
         boot2_dir = work_dir / "boot2"
         boot2_dir.mkdir(exist_ok=True)
-        s2 = _boot_session(arch, args.qemu, Path(args.firmware), disk, dtb, boot2_dir, args.timeout)
-        try:
-            out = _run_cmd(s2, "cat /proc/boot_id", "M_BID2")
-            assert _extract_rc(out, "M_BID2") == 0
+        with MachineSession(profile, run_dir=boot2_dir) as s2:
+            s2.start()
+            s2.wait_ready(timeout=args.timeout)
+
+            rc, out = s2.exec_cmd("cat /proc/boot_id", step_id="bid2", timeout=45.0)
+            assert rc == 0
             m_uuid2 = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", out)
             assert m_uuid2, f"Expected UUID v4 in /proc/boot_id on boot 2:\n{out}"
             boot_id_2 = m_uuid2.group(0)
             assert boot_id_2 != boot_id_1, f"boot_id did not change across reboot: {boot_id_2}"
             print(f"[ospkg-e2e] PASS: /proc/boot_id (boot 2) = {boot_id_2} (!= boot 1)")
 
-            out = _run_cmd(s2, "ospkg recover", "M_RECOV2")
-            assert _extract_rc(out, "M_RECOV2") == 0, f"ospkg recover after reboot failed:\n{out}"
-            out = _run_cmd(s2, "test ! -e /var/lib/pkg/state/reboot_pending && echo RP_CLEARED", "M_CHK_RP")
+            rc, out = s2.exec_cmd("ospkg recover", step_id="recov2", timeout=45.0)
+            assert rc == 0, f"ospkg recover after reboot failed (rc={rc}):\n{out}"
+            rc, out = s2.exec_cmd("test ! -e /var/lib/pkg/state/reboot_pending && echo RP_CLEARED", step_id="chk_rp", timeout=45.0)
             assert "RP_CLEARED" in out, f"Expected reboot_pending cleared after reboot:\n{out}"
             print("[ospkg-e2e] PASS: post-reboot ospkg recover cleared reboot_pending")
 
-            assert not FATAL_RE.search(s2.text), f"Fatal kernel log in Boot 2:\n{s2.text[-1500:]}"
-        finally:
-            s2.stop()
-            s2.close()
-        tc2 = boot2_dir / "testchan.log"
-        if tc2.exists():
-            v2_2 = TestChanReader(tc2).finish()
+            s2.quit_testd(timeout=15.0)
+            v2_2 = s2.finish_testchan()
             assert not v2_2.errors and v2_2.failure_class is None, f"Boot 2 testchan v2 failure: {v2_2.errors} {v2_2.failure_class}"
+            serial_2 = s2.serial_log.read_text(encoding="utf-8", errors="replace") if s2.serial_log.is_file() else ""
+            assert not FATAL_RE.search(serial_2), f"Fatal kernel log in Boot 2:\n{serial_2[-1500:]}"
 
         print(f"[ospkg-e2e] ALL CHECKS PASSED ({arch})")
         return 0
