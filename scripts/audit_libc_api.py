@@ -505,6 +505,10 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "getauxval",
     ],
     "sys/cdefs.h": [],
+    "sys/event.h": [
+        "kqueue",
+        "kevent",
+    ],
     "sys/futex.h": [],
     "sys/ioctl.h": [
         "ioctl",

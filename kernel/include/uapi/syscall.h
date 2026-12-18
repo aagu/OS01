@@ -122,6 +122,8 @@
 #define SYS_thread_exit   95   // thread_exit(int status)
 #define SYS_sched_yield   96   // sched_yield()
 #define SYS_tgkill        97   // tgkill(int tgid, int tid, int sig)
+#define SYS_kqueue        98   // kqueue()
+#define SYS_kevent        99   // kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002
