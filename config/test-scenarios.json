@@ -12806,6 +12806,30 @@
         "action": "unique",
         "reason": "Verifies runtime ktest.fault/ktest.suite/ktest.expect_panic parsing and wildcard activation"
       }
+    },
+    {
+      "id": "sync.lockdep.core",
+      "owner": "host",
+      "component": "sync",
+      "behavior": "lockdep",
+      "trigger": "host runner invokes test_lockdep.elf",
+      "assertions": [
+        "Verifies mini-lockdep AB-BA cycle detection, subclass cross-class DAG, self-deadlock, sleep-in-atomic, EINTR rollback, unlock mismatch, IRQ inversion, Knuth Algorithm R deletion, range fast path, and overflow guard"
+      ],
+      "failure_modes": [
+        "regression in mini-lockdep cycle detection or side-table invariants"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_lockdep.c",
+        "selector": "test_lockdep",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Direct unit verification of kernel/sync/lockdep.c violation detectors and side-table algorithms"
+      }
     }
   ]
 }

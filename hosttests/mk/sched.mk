@@ -1739,3 +1739,23 @@ $(TEST_BLD)/thread_group_production.o: $(TESTS_DIR)/kernel/sched/thread.c
 $(TEST_BLD)/test_thread_group.elf: $(TEST_BLD)/test_thread_group.o \
 		$(TEST_BLD)/thread_group_production.o
 	$(HOST_CC) -o $@ $^
+
+# ── VER-3 mini-lockdep core unit test ──
+LOCKDEP_HOST_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 \
+	$(KERNEL_INC) -I$(TEST_INC)
+
+$(TEST_BLD)/lockdep_core.o: $(TESTS_DIR)/kernel/sync/lockdep.c \
+		$(TESTS_DIR)/kernel/include/sync/lockdep.h \
+		$(TESTS_DIR)/kernel/include/sync/lockdep_spin.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LOCKDEP_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_lockdep.o: $(TEST_CASES)/test_lockdep.c \
+		$(TESTS_DIR)/kernel/include/sync/lockdep.h \
+		$(TESTS_DIR)/kernel/include/sync/lockdep_spin.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(LOCKDEP_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_lockdep.elf: $(TEST_BLD)/test_lockdep.o \
+		$(TEST_BLD)/lockdep_core.o
+	$(HOST_CC) -o $@ $^

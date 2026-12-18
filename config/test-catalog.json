@@ -4955,6 +4955,18 @@
       "source": "qemutests/test_link_rules.py"
     },
     {
+      "id": "test_lockdep",
+      "layer": "host",
+      "subsystem": "sync",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sync.lockdep.core"
+      ],
+      "source": "hosttests/cases/test_lockdep.c"
+    },
+    {
       "id": "test_lsblk",
       "layer": "host",
       "subsystem": "userland",
