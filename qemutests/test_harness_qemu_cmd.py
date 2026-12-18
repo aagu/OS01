@@ -293,6 +293,21 @@ class BuildQemuAarch64Tests(unittest.TestCase):
             ],
         )
 
+    def test_aarch64_snapshot_mode_attaches_writable_disk(self) -> None:
+        # Guest filesystem writes (ext2 barriers) must reach the ephemeral
+        # -snapshot overlay instead of failing IOERR on a readonly drive.
+        argv = build_qemu_aarch64(
+            firmware="/fw/AAVMF.fd",
+            image="/img/disk.img",
+            cpus=2,
+            dtb="/tmp/virt.dtb",
+            snapshot=True,
+        )
+        disks = [a for a in argv if a.startswith("if=none,file=/img/disk.img")]
+        self.assertEqual(len(disks), 1)
+        self.assertNotIn("readonly=on", disks[0])
+        self.assertIn("-snapshot", argv)
+
     def test_aarch64_without_dtb_and_rng_always_paired(self) -> None:
         argv = build_qemu_aarch64(
             firmware="/fw/AAVMF.fd",

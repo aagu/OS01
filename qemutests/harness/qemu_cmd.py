@@ -205,8 +205,13 @@ def build_qemu_aarch64(
     usb_drive_spec += ",id=usb"
     if storage == "virtio":
         pflash_arg = f"if=pflash,format=raw,file={firmware}"
+        # snapshot=True appends -snapshot (ephemeral overlay), so the disk
+        # backend must be writable for guest writes to reach the overlay;
+        # readonly=on would make every virtio-blk write fail with IOERR.
+        # Keep the source image read-only when snapshot mode is off.
+        disk_ro = "" if snapshot else ",readonly=on"
         storage_args = [
-            "-drive", f"if=none,file={image},format=raw,readonly=on,id=disk",
+            "-drive", f"if=none,file={image},format=raw{disk_ro},id=disk",
             "-device", "virtio-blk-device,drive=disk",
         ]
     elif storage in ("usb", "usb+virtio"):
