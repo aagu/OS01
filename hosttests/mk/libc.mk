@@ -90,25 +90,11 @@ $(TEST_BLD)/test_libc_math.elf: | $(TEST_BLD)/libm_oracle
 LINK_CFLAGS_libc-core-suite = -fcommon $(FRAMEWORK_INC) $(LIBC_INC)
 LINK_GROUP_libc-core-suite := $(LIBC_OBJS)
 
-# vsprintf test exercises printf/vasprintf/write_all with the scripted write shim
-$(TEST_BLD)/test_libc_vsprintf.o: $(TEST_CASES)/test_libc_vsprintf.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_libc_vsprintf.elf: $(TEST_BLD)/test_libc_vsprintf.o $(LIBC_OBJS) \
+# Aggregated libc stdio suite (vsprintf + fflush)
+LINK_CFLAGS_libc-stdio-suite = $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_libc-stdio-suite := $(LIBC_OBJS) \
 		$(TEST_BLD)/libc_vasprintf.o $(TEST_BLD)/libc_printf.o \
 		$(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/stdio_test_shims.o
-	$(HOST_CC) -o $@ $^
-
-# fflush test exercises printf + fflush + fopen/fclose + write-shim capture
-$(TEST_BLD)/test_libc_fflush.o: $(TEST_CASES)/test_libc_fflush.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_libc_fflush.elf: $(TEST_BLD)/test_libc_fflush.o $(LIBC_OBJS) \
-		$(TEST_BLD)/libc_vasprintf.o $(TEST_BLD)/libc_printf.o \
-		$(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/stdio_test_shims.o
-	$(HOST_CC) -o $@ $^
 
 # stdio-registry cap / fdopen / slot-reuse tests
 $(TEST_BLD)/test_libc_stdio_registry.o: $(TEST_CASES)/test_libc_stdio_registry.c

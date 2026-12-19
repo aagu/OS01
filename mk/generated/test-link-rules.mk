@@ -294,6 +294,12 @@ $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 $(TEST_BLD)/test_libc_math.elf: $(TEST_BLD)/test_libc_math.o $(LINK_GROUP_libc-math)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-math) -o $@ $^
 
+$(TEST_BLD)/test_libc_stdio_suite.o: $(TEST_CASES)/test_libc_stdio_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-stdio-suite)),$(LINK_CFLAGS_libc-stdio-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_libc_stdio_suite.elf: $(TEST_BLD)/test_libc_stdio_suite.o $(LINK_GROUP_libc-stdio-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_libc-stdio-suite) -o $@ $^
+
 $(TEST_BLD)/test_lsblk.o: $(TEST_CASES)/test_lsblk.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-fmt)),$(LINK_CFLAGS_procfs-fmt),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
