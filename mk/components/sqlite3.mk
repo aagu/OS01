@@ -24,6 +24,9 @@ SQLITE3_BIN           := $(USER_ARTIFACT_DIR)/sqlite3.elf
 SQLITE3_FETCH_STAMP ?= $(STAMPS_DIR)/sqlite3-fetch.stamp
 
 $(SQLITE3_FETCH_STAMP): $(OS01_ROOT)/thirdpart/sqlite3.manifest $(OS01_ROOT)/scripts/fetch_sqlite3.py FORCE
+	@if [ "$(OFFLINE)" = "1" ]; then \
+	  echo "ERROR: OFFLINE=1: sqlite3 archive is not cached locally" >&2; exit 1; \
+	fi
 	@mkdir -p $(dir $@)
 	@python3 $(OS01_ROOT)/scripts/fetch_sqlite3.py
 	@touch $@

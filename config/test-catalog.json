@@ -21,7 +21,10 @@
       "resource": "exclusive",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-boot-lma-layout",
@@ -33,7 +36,10 @@
       "scenarios": [
         "boot.lma.configure"
       ],
-      "source": "qemutests/aarch64_smp_test.py"
+      "source": "qemutests/aarch64_smp_test.py",
+      "subject": "qemutests/aarch64_smp_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "aarch64-gic-spi",
@@ -55,7 +61,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-lma-layout",
@@ -67,7 +76,10 @@
       "scenarios": [
         "boot.lma.uefi"
       ],
-      "source": "qemutests/aarch64_lma_layout.py"
+      "source": "qemutests/aarch64_lma_layout.py",
+      "subject": "qemutests/aarch64_lma_layout.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-m1-ap-bad-root",
@@ -89,7 +101,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-m1-arena-exhaust",
@@ -111,7 +126,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-m1-ram",
@@ -133,7 +151,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-m1-sparse",
@@ -155,7 +176,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-m1-table-exhaust",
@@ -177,7 +201,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-m3-probe",
@@ -199,7 +226,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-no-ack",
@@ -221,7 +251,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-sched",
@@ -243,7 +276,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-sched-ap",
@@ -265,7 +301,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-sched-ap-fatal",
@@ -287,7 +326,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-sched-tick",
@@ -310,7 +352,10 @@
       "prepare_target": "-",
       "run_target": "-",
       "timing-note": "docs/testing/sched-tick-serial-tear.md",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-sched-wake",
@@ -332,7 +377,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-serror",
@@ -342,7 +390,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/aarch64_serror.py"
+      "source": "qemutests/aarch64_serror.py",
+      "subject": "qemutests/aarch64_serror.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-smp",
@@ -364,7 +415,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-sync-fault",
@@ -386,7 +440,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-systest",
@@ -408,7 +465,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-terminal-wm",
@@ -432,7 +492,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-user-runtime",
@@ -454,7 +517,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "aarch64-wm",
@@ -478,7 +544,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "arch-irq-link-contract",
@@ -488,7 +557,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_arch_irq_link_contract.py"
+      "source": "qemutests/test_arch_irq_link_contract.py",
+      "subject": "qemutests/test_arch_irq_link_contract.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "arch10-capacity",
@@ -513,7 +585,10 @@
       "flavor": "CAPACITY_TEST=1",
       "image_var": "$(TEST_ARCH10_CAPACITY_IMAGE)",
       "runner_module": "qemutests.arch10_capacity",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "arch10_capacity_audit",
@@ -524,7 +599,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-arch10-capacity-audit",
-      "source": "qemutests/arch10_capacity_audit.py"
+      "source": "qemutests/arch10_capacity_audit.py",
+      "subject": "qemutests/arch10_capacity_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "arch6-fsstress",
@@ -549,7 +627,10 @@
       "flavor": "ARCH6_FSSTRESS_TEST=1",
       "image_var": "$(TEST_ARCH6_FSSTRESS_IMAGE)",
       "runner_module": "qemutests.arch6_fsstress",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "assertion_policy_audit",
@@ -560,7 +641,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-assertion-policy",
-      "source": "qemutests/assertion_policy_audit.py"
+      "source": "qemutests/assertion_policy_audit.py",
+      "subject": "qemutests/assertion_policy_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "boot-contract",
@@ -584,7 +668,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "boot-failure",
@@ -608,7 +695,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "boot-irq-time",
@@ -632,7 +722,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "boot-lifecycle",
@@ -656,7 +749,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "boot-services",
@@ -680,7 +776,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "doom",
@@ -705,7 +804,10 @@
       "flavor": "DOOM_TEST=1",
       "image_var": "$(TEST_DOOM_IMAGE)",
       "runner_module": "qemutests.doom_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "driver-model",
@@ -729,7 +831,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "driver_model_boundary_audit",
@@ -740,7 +845,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-driver-model-boundary",
-      "source": "qemutests/driver_model_boundary_audit.py"
+      "source": "qemutests/driver_model_boundary_audit.py",
+      "subject": "qemutests/driver_model_boundary_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "dynamic-smp",
@@ -765,7 +873,10 @@
       "flavor": "KERNEL_SELFTEST=1",
       "image_var": "$(TEST_SELFTEST_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "dynamic-smp-product",
@@ -790,7 +901,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "gfx",
@@ -815,7 +929,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "gui",
@@ -842,7 +959,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.gui_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "gui-desktop",
@@ -867,7 +987,10 @@
       "flavor": "OS01_TESTD=1",
       "image_var": "$(BUILD_DIR)/image/testd/disk.img",
       "runner_module": "qemutests.gui_desktop_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "gui_build_audit",
@@ -878,7 +1001,12 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-gui-build-audit",
-      "source": "qemutests/gui_build_audit.py"
+      "source": "qemutests/gui_build_audit.py",
+      "subject": "qemutests/gui_build_audit.py",
+      "scope": "static",
+      "requires": [
+        "sysroot"
+      ]
     },
     {
       "id": "header_object_audit",
@@ -889,7 +1017,12 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-header-object-audit",
-      "source": "qemutests/header_object_audit.py"
+      "source": "qemutests/header_object_audit.py",
+      "subject": "qemutests/header_object_audit.py",
+      "scope": "static",
+      "requires": [
+        "sysroot"
+      ]
     },
     {
       "id": "init-backoff",
@@ -899,7 +1032,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_init_backoff.py"
+      "source": "qemutests/test_init_backoff.py",
+      "subject": "qemutests/test_init_backoff.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "inittab-phase",
@@ -924,7 +1060,10 @@
       "flavor": "INITTAB_FILE=config/inittab.test",
       "image_var": "$(TEST_INITTAB_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "intr-x86",
@@ -948,7 +1087,10 @@
       "run_target": "_test-suite-run",
       "flavor": "",
       "image_var": "$(BUILD_DIR)/image/intr-x86-fault-bp/disk.img",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "intr_dispatch_audit",
@@ -959,7 +1101,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-intr-dispatch-audit",
-      "source": "qemutests/intr_dispatch_audit.py"
+      "source": "qemutests/intr_dispatch_audit.py",
+      "subject": "qemutests/intr_dispatch_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "kernel-selftest",
@@ -981,7 +1126,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "kernel_build_probe",
@@ -991,7 +1139,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/kernel_build_probe.py"
+      "source": "qemutests/kernel_build_probe.py",
+      "subject": "qemutests/kernel_build_probe.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "kernel_canary_contract_test",
@@ -1002,7 +1153,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-kernel-canary-contract",
-      "source": "qemutests/kernel_canary_contract_test.py"
+      "source": "qemutests/kernel_canary_contract_test.py",
+      "subject": "qemutests/kernel_canary_contract_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "kernel_runtime_link_test",
@@ -1013,7 +1167,12 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-kernel-runtime-link",
-      "source": "qemutests/kernel_runtime_link_test.py"
+      "source": "qemutests/kernel_runtime_link_test.py",
+      "subject": "qemutests/kernel_runtime_link_test.py",
+      "scope": "static",
+      "requires": [
+        "sysroot"
+      ]
     },
     {
       "id": "monitor",
@@ -1038,7 +1197,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.monitor_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "monitor_runtime_test",
@@ -1049,7 +1211,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-monitor-runtime",
-      "source": "qemutests/monitor_runtime_test.py"
+      "source": "qemutests/monitor_runtime_test.py",
+      "subject": "qemutests/monitor_runtime_test.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "network",
@@ -1074,7 +1239,10 @@
       "flavor": "OS01_NETTEST=1",
       "image_var": "$(TEST_NETTEST_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "phase-0",
@@ -1099,7 +1267,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "phase-0.init-pid1",
@@ -1112,7 +1283,10 @@
         "boot.init.pid1_handoff"
       ],
       "suite": "phase-0",
-      "source": "qemutests/serial_case_init_pid1.py"
+      "source": "qemutests/serial_case_init_pid1.py",
+      "subject": "qemutests/serial_case_init_pid1.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "pmm_boot_reservation_test",
@@ -1123,7 +1297,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-pmm-boot-reservation",
-      "source": "qemutests/pmm_boot_reservation_test.py"
+      "source": "qemutests/pmm_boot_reservation_test.py",
+      "subject": "qemutests/pmm_boot_reservation_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "qemutests.test_aarch64_el0_selftest",
@@ -1133,7 +1310,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_el0_selftest.py"
+      "source": "qemutests/test_aarch64_el0_selftest.py",
+      "subject": "qemutests/test_aarch64_el0_selftest.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "qemutests.test_aarch64_sched_tick",
@@ -1143,7 +1323,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_sched_tick.py"
+      "source": "qemutests/test_aarch64_sched_tick.py",
+      "subject": "qemutests/test_aarch64_sched_tick.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "qemutests.test_aarch64_serror",
@@ -1153,7 +1336,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_serror.py"
+      "source": "qemutests/test_aarch64_serror.py",
+      "subject": "qemutests/test_aarch64_serror.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "qemutests.test_aarch64_user_runtime",
@@ -1163,7 +1349,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_user_runtime.py"
+      "source": "qemutests/test_aarch64_user_runtime.py",
+      "subject": "qemutests/test_aarch64_user_runtime.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "qemutests.test_os01_test_cli",
@@ -1173,7 +1362,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_os01_test_cli.py"
+      "source": "qemutests/test_os01_test_cli.py",
+      "subject": "qemutests/test_os01_test_cli.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "qemutests.test_serial_case",
@@ -1183,7 +1375,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_serial_case.py"
+      "source": "qemutests/test_serial_case.py",
+      "subject": "qemutests/test_serial_case.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "resolution",
@@ -1208,7 +1403,10 @@
       "flavor": "",
       "image_var": "$(DISK_IMG)",
       "runner_module": "test_resolution_switcher",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "resolution-fault",
@@ -1230,7 +1428,10 @@
       "resource": "shared",
       "prepare_target": "_test-suite-prepare",
       "run_target": "_test-suite-run",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "runtime_audit",
@@ -1241,7 +1442,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-runtime-audit",
-      "source": "qemutests/runtime_audit.py"
+      "source": "qemutests/runtime_audit.py",
+      "subject": "qemutests/runtime_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "runtime_link_order_test",
@@ -1252,7 +1456,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-runtime-link-order",
-      "source": "qemutests/runtime_link_order_test.py"
+      "source": "qemutests/runtime_link_order_test.py",
+      "subject": "qemutests/runtime_link_order_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "runtime_provider_test",
@@ -1263,7 +1470,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-runtime-provider",
-      "source": "qemutests/runtime_provider_test.py"
+      "source": "qemutests/runtime_provider_test.py",
+      "subject": "qemutests/runtime_provider_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "stack_canary_audit",
@@ -1274,7 +1484,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-stack-canary-audit",
-      "source": "qemutests/stack_canary_audit.py"
+      "source": "qemutests/stack_canary_audit.py",
+      "subject": "qemutests/stack_canary_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "stack_canary_audit_test",
@@ -1285,7 +1498,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-stack-canary-audit-cli",
-      "source": "qemutests/stack_canary_audit_test.py"
+      "source": "qemutests/stack_canary_audit_test.py",
+      "subject": "qemutests/stack_canary_audit_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "stack_frame_audit",
@@ -1296,7 +1512,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-stack-frame-audit",
-      "source": "qemutests/stack_frame_audit.py"
+      "source": "qemutests/stack_frame_audit.py",
+      "subject": "qemutests/stack_frame_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "syscall_boundary_audit",
@@ -1307,7 +1526,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-syscall-boundary",
-      "source": "qemutests/syscall_boundary_audit.py"
+      "source": "qemutests/syscall_boundary_audit.py",
+      "subject": "qemutests/syscall_boundary_audit.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "systest",
@@ -1332,7 +1554,10 @@
       "flavor": "OS01_SYSTEST=1",
       "image_var": "$(TEST_SYSTEST_IMAGE)",
       "runner_module": "qemutests.run_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "systest-repeat",
@@ -1354,7 +1579,10 @@
       "resource": "shared",
       "prepare_target": "-",
       "run_target": "-",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "terminal-present",
@@ -1379,7 +1607,10 @@
       "flavor": "TERM_PRESENT_TEST=1",
       "image_var": "$(TEST_TERMINAL_PRESENT_IMAGE)",
       "runner_module": "qemutests.terminal_present_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "terminal-wm",
@@ -1406,7 +1637,10 @@
       "flavor": "OS01_TESTD=1",
       "image_var": "$(BUILD_DIR)/image/testd/disk.img",
       "runner_module": "qemutests.terminal_wm_e2e",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "test_aarch64_ap_boot_contract",
@@ -1416,7 +1650,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_ap_boot_contract.py"
+      "source": "qemutests/test_aarch64_ap_boot_contract.py",
+      "subject": "qemutests/test_aarch64_ap_boot_contract.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_aarch64_ap_scheduler",
@@ -1426,7 +1663,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_ap_scheduler.py"
+      "source": "qemutests/test_aarch64_ap_scheduler.py",
+      "subject": "qemutests/test_aarch64_ap_scheduler.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1441,7 +1681,10 @@
       "source": "hosttests/cases/test_aarch64_arch_vmm_init.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_arch_vmm_init.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_aslr",
@@ -1454,7 +1697,10 @@
         "memory.aarch64.aslr.default"
       ],
       "link": "aarch64-aslr",
-      "source": "hosttests/cases/test_aarch64_aslr.c"
+      "source": "hosttests/cases/test_aarch64_aslr.c",
+      "subject": "aarch64-aslr",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1469,7 +1715,10 @@
       "source": "hosttests/cases/test_aarch64_backend_4k.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_backend_4k.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_backing_invalidation",
@@ -1482,7 +1731,10 @@
         "memory.shared_backing.aarch64_invalidation"
       ],
       "link": "aarch64-backing-invalidation",
-      "source": "hosttests/cases/test_aarch64_backing_invalidation.c"
+      "source": "hosttests/cases/test_aarch64_backing_invalidation.c",
+      "subject": "aarch64-backing-invalidation",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_bcm2712_mip",
@@ -1495,7 +1747,10 @@
         "intr.aarch64.bcm2712_mip"
       ],
       "link": "rp1-mip",
-      "source": "hosttests/cases/test_aarch64_bcm2712_mip.c"
+      "source": "hosttests/cases/test_aarch64_bcm2712_mip.c",
+      "subject": "rp1-mip",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_bcm2712_mip_msi",
@@ -1508,7 +1763,10 @@
         "intr.aarch64.bcm2712_mip_msi"
       ],
       "link": "rp1-mip-msi",
-      "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c"
+      "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c",
+      "subject": "rp1-mip-msi",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_boot_desc",
@@ -1521,7 +1779,10 @@
         "boot.aarch64.ap_boot_desc"
       ],
       "link": "aarch64-boot-desc",
-      "source": "hosttests/cases/test_aarch64_boot_desc.c"
+      "source": "hosttests/cases/test_aarch64_boot_desc.c",
+      "subject": "aarch64-boot-desc",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_boot_elf",
@@ -1534,7 +1795,10 @@
         "boot.lma.validate_elf"
       ],
       "link": "aarch64-boot-elf",
-      "source": "hosttests/cases/test_aarch64_boot_elf.c"
+      "source": "hosttests/cases/test_aarch64_boot_elf.c",
+      "subject": "aarch64-boot-elf",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_boot_layout",
@@ -1547,7 +1811,10 @@
         "boot.lma.reserve_ram"
       ],
       "link": "aarch64-boot-layout",
-      "source": "hosttests/cases/test_aarch64_boot_layout.c"
+      "source": "hosttests/cases/test_aarch64_boot_layout.c",
+      "subject": "aarch64-boot-layout",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1562,7 +1829,10 @@
       "source": "hosttests/cases/test_aarch64_color_printk_abi.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_color_printk_abi.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_device_window",
@@ -1575,7 +1845,10 @@
         "memory.device_window.handoff"
       ],
       "link": "aarch64-device-window",
-      "source": "hosttests/cases/test_aarch64_device_window.c"
+      "source": "hosttests/cases/test_aarch64_device_window.c",
+      "subject": "aarch64-device-window",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_dtb_pcie",
@@ -1588,7 +1861,10 @@
         "memory.aarch64.dtb_pcie"
       ],
       "link": "aarch64-dtb-pcie",
-      "source": "hosttests/cases/test_aarch64_dtb_pcie.c"
+      "source": "hosttests/cases/test_aarch64_dtb_pcie.c",
+      "subject": "aarch64-dtb-pcie",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_fdt_early",
@@ -1601,7 +1877,10 @@
         "boot.uefi.fdt_early.default"
       ],
       "link": "aarch64-fdt-early",
-      "source": "hosttests/cases/test_aarch64_fdt_early.c"
+      "source": "hosttests/cases/test_aarch64_fdt_early.c",
+      "subject": "aarch64-fdt-early",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_geni_console",
@@ -1614,7 +1893,10 @@
         "driver.aarch64.geni_console"
       ],
       "link": "geni-console",
-      "source": "hosttests/cases/test_aarch64_geni_console.c"
+      "source": "hosttests/cases/test_aarch64_geni_console.c",
+      "subject": "geni-console",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1629,7 +1911,10 @@
       "source": "hosttests/cases/test_aarch64_gic_target_probe.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_gic_target_probe.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_handoff_cache",
@@ -1642,7 +1927,10 @@
         "boot.uefi.aarch64_handoff_cache"
       ],
       "link": "aarch64-uefi-boot-memory",
-      "source": "hosttests/cases/test_aarch64_handoff_cache.c"
+      "source": "hosttests/cases/test_aarch64_handoff_cache.c",
+      "subject": "aarch64-uefi-boot-memory",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_harness",
@@ -1652,7 +1940,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_harness.py"
+      "source": "qemutests/test_aarch64_harness.py",
+      "subject": "qemutests/test_aarch64_harness.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1667,7 +1958,10 @@
       "source": "hosttests/cases/test_aarch64_idle_wakeup.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_idle_wakeup.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1682,7 +1976,10 @@
       "source": "hosttests/cases/test_aarch64_ipi_broadcast.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_ipi_broadcast.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_mm_quiesce",
@@ -1695,7 +1992,10 @@
         "memory.aarch64.mm_quiesce"
       ],
       "link": "aarch64-mm-quiesce",
-      "source": "hosttests/cases/test_aarch64_mm_quiesce.c"
+      "source": "hosttests/cases/test_aarch64_mm_quiesce.c",
+      "subject": "aarch64-mm-quiesce",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_network_boot",
@@ -1705,7 +2005,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_network_boot.py"
+      "source": "qemutests/test_aarch64_network_boot.py",
+      "subject": "qemutests/test_aarch64_network_boot.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_aarch64_network_e2e",
@@ -1715,7 +2018,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_network_e2e.py"
+      "source": "qemutests/test_aarch64_network_e2e.py",
+      "subject": "qemutests/test_aarch64_network_e2e.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_aarch64_pcie",
@@ -1729,7 +2035,10 @@
         "drivers.pci.no_ecam_graceful_fallback",
         "drivers.usb.aarch64.devfs"
       ],
-      "source": "qemutests/test_aarch64_pcie.py"
+      "source": "qemutests/test_aarch64_pcie.py",
+      "subject": "qemutests/test_aarch64_pcie.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_aarch64_pcie_ecam",
@@ -1742,7 +2051,10 @@
         "memory.aarch64.pcie_ecam"
       ],
       "link": "aarch64-pcie-ecam",
-      "source": "hosttests/cases/test_aarch64_pcie_ecam.c"
+      "source": "hosttests/cases/test_aarch64_pcie_ecam.c",
+      "subject": "aarch64-pcie-ecam",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1757,7 +2069,10 @@
       "source": "hosttests/cases/test_aarch64_pt_2m_block.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_pt_2m_block.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1772,7 +2087,10 @@
       "source": "hosttests/cases/test_aarch64_pt_locks.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_pt_locks.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1787,7 +2105,10 @@
       "source": "hosttests/cases/test_aarch64_pt_root_publish.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_pt_root_publish.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1802,7 +2123,10 @@
       "source": "hosttests/cases/test_aarch64_pt_software_bits.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_pt_software_bits.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1817,7 +2141,10 @@
       "source": "hosttests/cases/test_aarch64_pt_split.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_pt_split.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1832,7 +2159,10 @@
       "source": "hosttests/cases/test_aarch64_resched_sgi.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_resched_sgi.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_rp1_console",
@@ -1845,7 +2175,10 @@
         "intr.aarch64.rp1_console"
       ],
       "link": "rp1-console",
-      "source": "hosttests/cases/test_aarch64_rp1_console.c"
+      "source": "hosttests/cases/test_aarch64_rp1_console.c",
+      "subject": "rp1-console",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_rp1_eth",
@@ -1858,7 +2191,10 @@
         "drivers.net.aarch64.rp1_eth"
       ],
       "link": "rp1-eth",
-      "source": "hosttests/cases/test_aarch64_rp1_eth.c"
+      "source": "hosttests/cases/test_aarch64_rp1_eth.c",
+      "subject": "rp1-eth",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_rp1_irq",
@@ -1871,7 +2207,10 @@
         "intr.aarch64.rp1_msix"
       ],
       "link": "rp1-irq",
-      "source": "hosttests/cases/test_aarch64_rp1_irq.c"
+      "source": "hosttests/cases/test_aarch64_rp1_irq.c",
+      "subject": "rp1-irq",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_rp1_topology",
@@ -1884,7 +2223,10 @@
         "drivers.irq.aarch64.rp1_topology"
       ],
       "link": "rp1-topology",
-      "source": "hosttests/cases/test_aarch64_rp1_topology.c"
+      "source": "hosttests/cases/test_aarch64_rp1_topology.c",
+      "subject": "rp1-topology",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_rp1_xhci",
@@ -1897,7 +2239,10 @@
         "drivers.usb.aarch64.rp1"
       ],
       "link": "rp1-xhci",
-      "source": "hosttests/cases/test_aarch64_rp1_xhci.c"
+      "source": "hosttests/cases/test_aarch64_rp1_xhci.c",
+      "subject": "rp1-xhci",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1916,7 +2261,10 @@
       "binaries": [
         "test_aarch64_sched_charge_aarch64",
         "test_aarch64_sched_charge_x86"
-      ]
+      ],
+      "subject": "hosttests/cases/test_aarch64_sched_charge.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1931,7 +2279,10 @@
       "source": "hosttests/cases/test_aarch64_sched_observer.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_sched_observer.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1946,7 +2297,10 @@
       "source": "hosttests/cases/test_aarch64_sched_tick.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_sched_tick.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1961,7 +2315,10 @@
       "source": "hosttests/cases/test_aarch64_scratch_probe_logic.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_scratch_probe_logic.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_signal_delivery",
@@ -1971,7 +2328,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_signal_delivery.c"
+      "source": "hosttests/cases/test_aarch64_signal_delivery.c",
+      "subject": "hosttests/cases/test_aarch64_signal_delivery.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -1986,7 +2346,10 @@
       "source": "hosttests/cases/test_aarch64_sync_fault.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_aarch64_sync_fault.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_systest",
@@ -1996,7 +2359,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_aarch64_systest.py"
+      "source": "qemutests/test_aarch64_systest.py",
+      "subject": "qemutests/test_aarch64_systest.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_aarch64_thermal_decode",
@@ -2008,7 +2374,10 @@
       "scenarios": [
         "monitor.thermal.aarch64_decode"
       ],
-      "source": "hosttests/cases/test_aarch64_thermal_decode.c"
+      "source": "hosttests/cases/test_aarch64_thermal_decode.c",
+      "subject": "hosttests/cases/test_aarch64_thermal_decode.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_thermal_dtb",
@@ -2020,7 +2389,10 @@
       "scenarios": [
         "monitor.thermal.aarch64_dtb"
       ],
-      "source": "hosttests/cases/test_aarch64_thermal_dtb.c"
+      "source": "hosttests/cases/test_aarch64_thermal_dtb.c",
+      "subject": "hosttests/cases/test_aarch64_thermal_dtb.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_topology_parse",
@@ -2033,7 +2405,10 @@
         "boot.aarch64.topology_parse"
       ],
       "link": "aarch64-topology-parse",
-      "source": "hosttests/cases/test_aarch64_topology_parse.c"
+      "source": "hosttests/cases/test_aarch64_topology_parse.c",
+      "subject": "aarch64-topology-parse",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_uefi_boot_memory",
@@ -2046,7 +2421,10 @@
         "boot.uefi.aarch64_memory"
       ],
       "link": "aarch64-uefi-boot-memory",
-      "source": "hosttests/cases/test_aarch64_uefi_boot_memory.c"
+      "source": "hosttests/cases/test_aarch64_uefi_boot_memory.c",
+      "subject": "aarch64-uefi-boot-memory",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_uefi_rp1_pci",
@@ -2059,7 +2437,10 @@
         "boot.uefi.aarch64_rp1_pci"
       ],
       "link": "rp1-uefi-pci",
-      "source": "hosttests/cases/test_aarch64_uefi_rp1_pci.c"
+      "source": "hosttests/cases/test_aarch64_uefi_rp1_pci.c",
+      "subject": "rp1-uefi-pci",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_usb_boot",
@@ -2071,7 +2452,10 @@
       "scenarios": [
         "drivers.usb.aarch64.boot"
       ],
-      "source": "qemutests/test_aarch64_usb_boot.py"
+      "source": "qemutests/test_aarch64_usb_boot.py",
+      "subject": "qemutests/test_aarch64_usb_boot.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_aarch64_user_asid",
@@ -2084,7 +2468,10 @@
         "memory.asid.pool_reclaim"
       ],
       "link": "aarch64-user-asid",
-      "source": "hosttests/cases/test_aarch64_user_asid.c"
+      "source": "hosttests/cases/test_aarch64_user_asid.c",
+      "subject": "aarch64-user-asid",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_user_image_stack",
@@ -2097,7 +2484,10 @@
         "memory.user_stack.aarch64_image"
       ],
       "link": "aarch64-user-image-stack",
-      "source": "hosttests/cases/test_aarch64_user_image_stack.c"
+      "source": "hosttests/cases/test_aarch64_user_image_stack.c",
+      "subject": "aarch64-user-image-stack",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_aarch64_virtio_mmio_map",
@@ -2110,7 +2500,10 @@
         "memory.aarch64.virtio_mmio_map"
       ],
       "link": "aarch64-virtio-mmio-map",
-      "source": "hosttests/cases/test_aarch64_virtio_mmio_map.c"
+      "source": "hosttests/cases/test_aarch64_virtio_mmio_map.c",
+      "subject": "aarch64-virtio-mmio-map",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2125,7 +2518,10 @@
       "source": "hosttests/cases/test_ahci_lifecycle.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_ahci_lifecycle.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2140,7 +2536,10 @@
       "source": "hosttests/cases/test_ap_work_protocol.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_ap_work_protocol.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_arch10_capacity_audit",
@@ -2150,7 +2549,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_arch10_capacity_audit.py"
+      "source": "qemutests/test_arch10_capacity_audit.py",
+      "subject": "qemutests/test_arch10_capacity_audit.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_arch10_capacity_runner",
@@ -2160,7 +2562,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_arch10_capacity_runner.py"
+      "source": "qemutests/test_arch10_capacity_runner.py",
+      "subject": "qemutests/test_arch10_capacity_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_arch6_fsstress",
@@ -2170,7 +2575,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_arch6_fsstress.py"
+      "source": "qemutests/test_arch6_fsstress.py",
+      "subject": "qemutests/test_arch6_fsstress.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_arch9_build_contract",
@@ -2181,7 +2589,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-contract",
-      "source": "qemutests/test_arch9_build_contract.py"
+      "source": "qemutests/test_arch9_build_contract.py",
+      "subject": "qemutests/test_arch9_build_contract.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "test_arch_fork_validate",
@@ -2191,7 +2602,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_arch_fork_validate.c"
+      "source": "hosttests/cases/test_arch_fork_validate.c",
+      "subject": "hosttests/cases/test_arch_fork_validate.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_arch_signal_delivery",
@@ -2201,7 +2615,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_arch_signal_delivery.c"
+      "source": "hosttests/cases/test_arch_signal_delivery.c",
+      "subject": "hosttests/cases/test_arch_signal_delivery.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2216,7 +2633,10 @@
       "source": "hosttests/cases/test_arena_2gib_boundary.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_arena_2gib_boundary.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2231,7 +2651,10 @@
       "source": "hosttests/cases/test_arena_candidate_slab_bytes.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_arena_candidate_slab_bytes.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2246,7 +2669,10 @@
       "source": "hosttests/cases/test_arena_layout_chain.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_arena_layout_chain.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2261,7 +2687,10 @@
       "source": "hosttests/cases/test_arena_table_base_shift.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_arena_table_base_shift.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_assertion_policy_audit",
@@ -2271,7 +2700,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_assertion_policy_audit.py"
+      "source": "qemutests/test_assertion_policy_audit.py",
+      "subject": "qemutests/test_assertion_policy_audit.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_audit_symbol_contract",
@@ -2281,7 +2713,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_audit_symbol_contract.py"
+      "source": "qemutests/test_audit_symbol_contract.py",
+      "subject": "qemutests/test_audit_symbol_contract.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2296,7 +2731,10 @@
       "source": "hosttests/cases/test_bcache.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_bcache.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2311,7 +2749,12 @@
       "source": "hosttests/cases/test_bga_non_x86.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_bga_non_x86.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -2326,7 +2769,12 @@
       "source": "hosttests/cases/test_bga_resolution.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_bga_resolution.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -2341,7 +2789,10 @@
       "source": "hosttests/cases/test_block_device_ops.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_block_device_ops.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2356,7 +2807,10 @@
       "source": "hosttests/cases/test_blocker_remote_wake.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_blocker_remote_wake.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_boot_contract",
@@ -2366,7 +2820,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_contract.py"
+      "source": "qemutests/test_boot_contract.py",
+      "subject": "qemutests/test_boot_contract.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2381,7 +2838,10 @@
       "source": "hosttests/cases/test_boot_contract_checks.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_contract_checks.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2396,7 +2856,10 @@
       "source": "hosttests/cases/test_boot_contract_cpu_prepare.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_contract_cpu_prepare.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2411,7 +2874,10 @@
       "source": "hosttests/cases/test_boot_contract_sequence.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_contract_sequence.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2426,7 +2892,10 @@
       "source": "hosttests/cases/test_boot_contract_softirq.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_contract_softirq.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2441,7 +2910,10 @@
       "source": "hosttests/cases/test_boot_contract_subsys.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_contract_subsys.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2456,7 +2928,10 @@
       "source": "hosttests/cases/test_boot_cpu_lifecycle.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_cpu_lifecycle.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_boot_devpath",
@@ -2469,7 +2944,10 @@
         "boot.uefi.devpath"
       ],
       "link": "boot-devpath",
-      "source": "hosttests/cases/test_boot_devpath.c"
+      "source": "hosttests/cases/test_boot_devpath.c",
+      "subject": "boot-devpath",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_boot_ext_tlv",
@@ -2482,7 +2960,10 @@
         "boot.ext.tlv_primitives"
       ],
       "link": "boot-ext-tlv",
-      "source": "hosttests/cases/test_boot_ext_tlv.c"
+      "source": "hosttests/cases/test_boot_ext_tlv.c",
+      "subject": "boot-ext-tlv",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_boot_facade_headers",
@@ -2492,7 +2973,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_facade_headers.py"
+      "source": "qemutests/test_boot_facade_headers.py",
+      "subject": "qemutests/test_boot_facade_headers.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_boot_failure",
@@ -2502,7 +2986,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_failure.py"
+      "source": "qemutests/test_boot_failure.py",
+      "subject": "qemutests/test_boot_failure.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2517,7 +3004,10 @@
       "source": "hosttests/cases/test_boot_failure_log.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_failure_log.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2532,7 +3022,10 @@
       "source": "hosttests/cases/test_boot_failure_mounts.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_failure_mounts.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2547,7 +3040,10 @@
       "source": "hosttests/cases/test_boot_failure_subsys.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_failure_subsys.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2562,7 +3058,10 @@
       "source": "hosttests/cases/test_boot_failure_terminal.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_failure_terminal.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2577,7 +3076,10 @@
       "source": "hosttests/cases/test_boot_irq_context.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_irq_context.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2592,7 +3094,10 @@
       "source": "hosttests/cases/test_boot_irq_registration.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_irq_registration.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_boot_irq_time",
@@ -2602,7 +3107,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_irq_time.py"
+      "source": "qemutests/test_boot_irq_time.py",
+      "subject": "qemutests/test_boot_irq_time.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_boot_lifecycle",
@@ -2612,7 +3120,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_lifecycle.py"
+      "source": "qemutests/test_boot_lifecycle.py",
+      "subject": "qemutests/test_boot_lifecycle.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_boot_services",
@@ -2622,7 +3133,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_services.py"
+      "source": "qemutests/test_boot_services.py",
+      "subject": "qemutests/test_boot_services.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2637,7 +3151,10 @@
       "source": "hosttests/cases/test_boot_services_late.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_services_late.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2652,7 +3169,10 @@
       "source": "hosttests/cases/test_boot_services_mechanisms.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_services_mechanisms.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2667,7 +3187,10 @@
       "source": "hosttests/cases/test_boot_services_sequence.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_services_sequence.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2682,7 +3205,10 @@
       "source": "hosttests/cases/test_boot_services_services.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_services_services.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2697,7 +3223,10 @@
       "source": "hosttests/cases/test_boot_services_spawn.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_services_spawn.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2712,7 +3241,10 @@
       "source": "hosttests/cases/test_boot_services_vfs.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_services_vfs.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2727,7 +3259,10 @@
       "source": "hosttests/cases/test_boot_spawn_failure.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_spawn_failure.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2742,7 +3277,10 @@
       "source": "hosttests/cases/test_boot_stdio.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_stdio.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_boot_suite",
@@ -2752,7 +3290,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_boot_suite.py"
+      "source": "qemutests/test_boot_suite.py",
+      "subject": "qemutests/test_boot_suite.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2767,7 +3308,10 @@
       "source": "hosttests/cases/test_boot_task_init.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_task_init.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2782,7 +3326,10 @@
       "source": "hosttests/cases/test_boot_tick_handoff.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_boot_tick_handoff.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2797,7 +3344,10 @@
       "source": "hosttests/cases/test_bootinfo_abi.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_bootinfo_abi.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_bridge_export",
@@ -2807,7 +3357,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_bridge_export.py"
+      "source": "qemutests/test_bridge_export.py",
+      "subject": "qemutests/test_bridge_export.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_brk_pages",
@@ -2818,7 +3371,10 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-brk",
-      "source": "hosttests/cases/test_brk_pages.c"
+      "source": "hosttests/cases/test_brk_pages.c",
+      "subject": "hosttests/cases/test_brk_pages.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_build_flag_names",
@@ -2828,7 +3384,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_build_flag_names.py"
+      "source": "qemutests/test_build_flag_names.py",
+      "subject": "qemutests/test_build_flag_names.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_build_incremental",
@@ -2839,7 +3398,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-contract",
-      "source": "qemutests/test_build_incremental.py"
+      "source": "qemutests/test_build_incremental.py",
+      "subject": "qemutests/test_build_incremental.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "test_cadence_gem",
@@ -2852,7 +3414,12 @@
         "net.driver.cadence_gem"
       ],
       "link": "cadence-gem",
-      "source": "hosttests/cases/test_cadence_gem.c"
+      "source": "hosttests/cases/test_cadence_gem.c",
+      "subject": "cadence-gem",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "kind": "host_test",
@@ -2867,7 +3434,10 @@
       "source": "hosttests/cases/test_canon.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_canon.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_catalog",
@@ -2878,7 +3448,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-catalog-check",
-      "source": "qemutests/test_catalog.py"
+      "source": "qemutests/test_catalog.py",
+      "subject": "qemutests/test_catalog.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "test_catalog_gen",
@@ -2888,7 +3461,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_catalog_gen.py"
+      "source": "qemutests/test_catalog_gen.py",
+      "subject": "qemutests/test_catalog_gen.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_ci_artifact",
@@ -2898,7 +3474,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_ci_artifact.py"
+      "source": "qemutests/test_ci_artifact.py",
+      "subject": "qemutests/test_ci_artifact.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_ci_local",
@@ -2908,7 +3487,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_ci_local.py"
+      "source": "qemutests/test_ci_local.py",
+      "subject": "qemutests/test_ci_local.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_ci_schedule_check",
@@ -2918,7 +3500,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_ci_schedule_check.py"
+      "source": "qemutests/test_ci_schedule_check.py",
+      "subject": "qemutests/test_ci_schedule_check.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_ci_toolchain_check",
@@ -2928,7 +3513,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_ci_toolchain_check.py"
+      "source": "qemutests/test_ci_toolchain_check.py",
+      "subject": "qemutests/test_ci_toolchain_check.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2943,7 +3531,10 @@
       "source": "hosttests/cases/test_clocksource.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_clocksource.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -2958,7 +3549,10 @@
       "source": "hosttests/cases/test_compat_linux.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_compat_linux.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_conc_bcache",
@@ -2970,7 +3564,10 @@
       "scenarios": [
         "fs.conc.bcache"
       ],
-      "source": "hosttests/cases/test_conc_bcache.c"
+      "source": "hosttests/cases/test_conc_bcache.c",
+      "subject": "hosttests/cases/test_conc_bcache.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_conc_mutex_futex",
@@ -2982,7 +3579,10 @@
       "scenarios": [
         "sync.conc.mutex_futex"
       ],
-      "source": "hosttests/cases/test_conc_mutex_futex.c"
+      "source": "hosttests/cases/test_conc_mutex_futex.c",
+      "subject": "hosttests/cases/test_conc_mutex_futex.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_conc_sched",
@@ -2994,7 +3594,10 @@
       "scenarios": [
         "sched.conc.rq_balance"
       ],
-      "source": "hosttests/cases/test_conc_sched.c"
+      "source": "hosttests/cases/test_conc_sched.c",
+      "subject": "hosttests/cases/test_conc_sched.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_conc_unix_socket",
@@ -3006,7 +3609,10 @@
       "scenarios": [
         "ipc.conc.unix_socket"
       ],
-      "source": "hosttests/cases/test_conc_unix_socket.c"
+      "source": "hosttests/cases/test_conc_unix_socket.c",
+      "subject": "hosttests/cases/test_conc_unix_socket.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_context_facade",
@@ -3016,7 +3622,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_context_facade.py"
+      "source": "qemutests/test_context_facade.py",
+      "subject": "qemutests/test_context_facade.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_cpu_features",
@@ -3029,7 +3638,10 @@
         "arch.cpu_features.unit"
       ],
       "link": "cpu-features",
-      "source": "hosttests/cases/test_cpu_features.c"
+      "source": "hosttests/cases/test_cpu_features.c",
+      "subject": "cpu-features",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_cpumask",
@@ -3042,7 +3654,10 @@
         "sched.cpumask.basic"
       ],
       "link": "cpumask",
-      "source": "hosttests/cases/test_cpumask.c"
+      "source": "hosttests/cases/test_cpumask.c",
+      "subject": "cpumask",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3057,7 +3672,12 @@
       "source": "hosttests/cases/test_desktop_audit.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_desktop_audit.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3072,7 +3692,12 @@
       "source": "hosttests/cases/test_desktop_shell.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_desktop_shell.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3087,7 +3712,12 @@
       "source": "hosttests/cases/test_desktop_state.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_desktop_state.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3102,7 +3732,10 @@
       "source": "hosttests/cases/test_devfs_capacity.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_devfs_capacity.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3117,7 +3750,10 @@
       "source": "hosttests/cases/test_devfs_hierarchy.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_devfs_hierarchy.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3132,7 +3768,10 @@
       "source": "hosttests/cases/test_devfs_input_dispatch.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_devfs_input_dispatch.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3147,7 +3786,10 @@
       "source": "hosttests/cases/test_device_boot.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_device_boot.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_disk_inspect",
@@ -3157,7 +3799,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_disk_inspect.py"
+      "source": "qemutests/test_disk_inspect.py",
+      "subject": "qemutests/test_disk_inspect.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_dispatch_generated",
@@ -3167,7 +3812,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_dispatch_generated.py"
+      "source": "qemutests/test_dispatch_generated.py",
+      "subject": "qemutests/test_dispatch_generated.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3182,7 +3830,12 @@
       "source": "hosttests/cases/test_display_owner.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_display_owner.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_display_owner_e2e",
@@ -3194,7 +3847,10 @@
       "scenarios": [],
       "profile": "x86_64-clang",
       "entrypoint": "test-display-owner-e2e",
-      "source": "qemutests/test_display_owner.py"
+      "source": "qemutests/test_display_owner.py",
+      "subject": "qemutests/test_display_owner.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "test_doom_assets",
@@ -3205,7 +3861,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-doom-assets",
-      "source": "qemutests/test_doom_assets.py"
+      "source": "qemutests/test_doom_assets.py",
+      "subject": "qemutests/test_doom_assets.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "test_doom_build_contract",
@@ -3216,7 +3875,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-doom-build-contract",
-      "source": "qemutests/test_doom_build_contract.py"
+      "source": "qemutests/test_doom_build_contract.py",
+      "subject": "qemutests/test_doom_build_contract.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3231,7 +3893,13 @@
       "source": "hosttests/cases/test_doom_config.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_config.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "kind": "host_test",
@@ -3246,7 +3914,13 @@
       "source": "hosttests/cases/test_doom_diag.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_diag.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "kind": "host_test",
@@ -3261,7 +3935,13 @@
       "source": "hosttests/cases/test_doom_engine_exit.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_engine_exit.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "id": "test_doom_engine_notice",
@@ -3271,7 +3951,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_doom_engine_notice.py"
+      "source": "qemutests/test_doom_engine_notice.py",
+      "subject": "qemutests/test_doom_engine_notice.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3286,7 +3969,13 @@
       "source": "hosttests/cases/test_doom_input.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_input.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "kind": "host_test",
@@ -3301,7 +3990,13 @@
       "source": "hosttests/cases/test_doom_input_engine.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_input_engine.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "id": "test_doom_runner",
@@ -3311,7 +4006,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_doom_runner.py"
+      "source": "qemutests/test_doom_runner.py",
+      "subject": "qemutests/test_doom_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3326,7 +4024,13 @@
       "source": "hosttests/cases/test_doom_runtime.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_runtime.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "kind": "host_test",
@@ -3341,7 +4045,13 @@
       "source": "hosttests/cases/test_doom_video.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_doom_video.c",
+      "scope": "doom",
+      "requires": [
+        "path:thirdpart/doomgeneric",
+        "sysroot"
+      ]
     },
     {
       "kind": "host_test",
@@ -3356,7 +4066,10 @@
       "source": "hosttests/cases/test_double_state_publish.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_double_state_publish.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_driver_model_boundary_audit",
@@ -3366,7 +4079,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_driver_model_boundary_audit.py"
+      "source": "qemutests/test_driver_model_boundary_audit.py",
+      "subject": "qemutests/test_driver_model_boundary_audit.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_driver_model_matrix",
@@ -3376,7 +4092,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_driver_model_matrix.py"
+      "source": "qemutests/test_driver_model_matrix.py",
+      "subject": "qemutests/test_driver_model_matrix.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_dry_run_contract",
@@ -3387,7 +4106,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-contract",
-      "source": "qemutests/test_dry_run_contract.py"
+      "source": "qemutests/test_dry_run_contract.py",
+      "subject": "qemutests/test_dry_run_contract.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "test_dwxgmac",
@@ -3400,7 +4122,12 @@
         "net.driver.dwxgmac"
       ],
       "link": "dwxgmac",
-      "source": "hosttests/cases/test_dwxgmac.c"
+      "source": "hosttests/cases/test_dwxgmac.c",
+      "subject": "dwxgmac",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_dynamic_smp_runner",
@@ -3410,7 +4137,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_dynamic_smp_runner.py"
+      "source": "qemutests/test_dynamic_smp_runner.py",
+      "subject": "qemutests/test_dynamic_smp_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_dynlibc_product",
@@ -3422,7 +4152,10 @@
       "scenarios": [],
       "profile": "x86_64-clang",
       "entrypoint": "test-dynlibc-product",
-      "source": "qemutests/test_dynlibc_product.py"
+      "source": "qemutests/test_dynlibc_product.py",
+      "subject": "qemutests/test_dynlibc_product.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3437,7 +4170,12 @@
       "source": "hosttests/cases/test_e1000_instances.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_e1000_instances.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "kind": "host_test",
@@ -3452,7 +4190,10 @@
       "source": "hosttests/cases/test_early_arena.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_early_arena.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3467,7 +4208,10 @@
       "source": "hosttests/cases/test_early_arena_exhaust.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_early_arena_exhaust.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3482,7 +4226,10 @@
       "source": "hosttests/cases/test_elf_layout.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_elf_layout.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3497,7 +4244,10 @@
       "source": "hosttests/cases/test_elf_load_4k.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_elf_load_4k.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3512,7 +4262,10 @@
       "source": "hosttests/cases/test_elf_validate.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_elf_validate.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_exception_trace",
@@ -3524,7 +4277,10 @@
       "scenarios": [
         "intr.exception_trace.unit"
       ],
-      "source": "hosttests/cases/test_exception_trace.c"
+      "source": "hosttests/cases/test_exception_trace.c",
+      "subject": "hosttests/cases/test_exception_trace.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_exception_trace_runner",
@@ -3534,7 +4290,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_exception_trace.py"
+      "source": "qemutests/test_exception_trace.py",
+      "subject": "qemutests/test_exception_trace.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_ext2_bcache_chain",
@@ -3547,7 +4306,10 @@
         "fs.ext2.bcache_chain"
       ],
       "link": "ext2-bcache",
-      "source": "hosttests/cases/test_ext2_bcache_chain.c"
+      "source": "hosttests/cases/test_ext2_bcache_chain.c",
+      "subject": "ext2-bcache",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_ext2_bmap",
@@ -3558,7 +4320,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "fs-prod",
-      "source": "hosttests/cases/test_ext2_bmap.c"
+      "source": "hosttests/cases/test_ext2_bmap.c",
+      "subject": "fs-prod",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_ext2_crash_consistency",
@@ -3571,7 +4336,10 @@
         "fs.ext2.crash_consistency"
       ],
       "link": "ext2-crash",
-      "source": "hosttests/cases/test_ext2_crash_consistency.c"
+      "source": "hosttests/cases/test_ext2_crash_consistency.c",
+      "subject": "ext2-crash",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_fan_core",
@@ -3584,7 +4352,10 @@
         "driver.thermal.fan_core"
       ],
       "link": "fan-core",
-      "source": "hosttests/cases/test_fan_core.c"
+      "source": "hosttests/cases/test_fan_core.c",
+      "subject": "fan-core",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_fand_curve",
@@ -3597,7 +4368,10 @@
         "user.fand.curve"
       ],
       "link": "fand-curve",
-      "source": "hosttests/cases/test_fand_curve.c"
+      "source": "hosttests/cases/test_fand_curve.c",
+      "subject": "fand-curve",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_fat32_atomic_rename",
@@ -3610,7 +4384,10 @@
         "fs.fat32.atomic_rename"
       ],
       "link": "fat32-atomic-rename",
-      "source": "hosttests/cases/test_fat32_atomic_rename.c"
+      "source": "hosttests/cases/test_fat32_atomic_rename.c",
+      "subject": "fat32-atomic-rename",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3625,7 +4402,10 @@
       "source": "hosttests/cases/test_fat32_basic.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fat32_basic.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_fb_backend_remap",
@@ -3637,7 +4417,12 @@
       "scenarios": [
         "display.fb.backend_remap"
       ],
-      "source": "hosttests/cases/test_fb_backend_remap.c"
+      "source": "hosttests/cases/test_fb_backend_remap.c",
+      "subject": "hosttests/cases/test_fb_backend_remap.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3652,7 +4437,12 @@
       "source": "hosttests/cases/test_fb_mtrr.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fb_mtrr.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_fb_pixel_verify_dimensions",
@@ -3662,7 +4452,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_fb_pixel_verify_dimensions.py"
+      "source": "qemutests/test_fb_pixel_verify_dimensions.py",
+      "subject": "qemutests/test_fb_pixel_verify_dimensions.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3677,7 +4470,12 @@
       "source": "hosttests/cases/test_fb_resolution_hooks.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fb_resolution_hooks.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3692,7 +4490,12 @@
       "source": "hosttests/cases/test_fb_resolution_ioctl.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fb_resolution_ioctl.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3707,7 +4510,12 @@
       "source": "hosttests/cases/test_fb_state.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fb_state.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3722,7 +4530,12 @@
       "source": "hosttests/cases/test_fb_uapi.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fb_uapi.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_fb_write_no_lease",
@@ -3735,7 +4548,12 @@
         "display.fb.write_no_lease"
       ],
       "link": "fb-write-no-lease",
-      "source": "hosttests/cases/test_fb_write_no_lease.c"
+      "source": "hosttests/cases/test_fb_write_no_lease.c",
+      "subject": "fb-write-no-lease",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3750,7 +4568,12 @@
       "source": "hosttests/cases/test_fb_writers.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fb_writers.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_fcntl_lock",
@@ -3761,7 +4584,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "fcntl-lock",
-      "source": "hosttests/cases/test_fcntl_lock.c"
+      "source": "hosttests/cases/test_fcntl_lock.c",
+      "subject": "fcntl-lock",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_fixture_v2",
@@ -3773,7 +4599,10 @@
       "scenarios": [
         "framework.fixture.v2"
       ],
-      "source": "hosttests/cases/test_fixture_v2.c"
+      "source": "hosttests/cases/test_fixture_v2.c",
+      "subject": "hosttests/cases/test_fixture_v2.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_flake_report",
@@ -3783,7 +4612,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_flake_report.py"
+      "source": "qemutests/test_flake_report.py",
+      "subject": "qemutests/test_flake_report.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_forensics",
@@ -3793,7 +4625,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_forensics.py"
+      "source": "qemutests/test_forensics.py",
+      "subject": "qemutests/test_forensics.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3808,7 +4643,10 @@
       "source": "hosttests/cases/test_fork_user_map.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_fork_user_map.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3823,7 +4661,10 @@
       "source": "hosttests/cases/test_foundational_primitives.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_foundational_primitives.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3838,7 +4679,10 @@
       "source": "hosttests/cases/test_framework_contract.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_framework_contract.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_framework_runner",
@@ -3848,7 +4692,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_framework_runner.py"
+      "source": "qemutests/test_framework_runner.py",
+      "subject": "qemutests/test_framework_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_futex_exact",
@@ -3858,7 +4705,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_futex_exact.c"
+      "source": "hosttests/cases/test_futex_exact.c",
+      "subject": "hosttests/cases/test_futex_exact.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3873,7 +4723,12 @@
       "source": "hosttests/cases/test_gfx_client.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gfx_client.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3888,7 +4743,12 @@
       "source": "hosttests/cases/test_gfx_device.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gfx_device.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3903,7 +4763,12 @@
       "source": "hosttests/cases/test_gfx_fault_bridge.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gfx_fault_bridge.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3918,7 +4783,12 @@
       "source": "hosttests/cases/test_gfx_file_lifecycle.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gfx_file_lifecycle.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3933,7 +4803,12 @@
       "source": "hosttests/cases/test_gfx_input.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gfx_input.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -3948,7 +4823,12 @@
       "source": "hosttests/cases/test_gfx_primitives.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gfx_primitives.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gfx_runner",
@@ -3958,7 +4838,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_gfx_runner.py"
+      "source": "qemutests/test_gfx_runner.py",
+      "subject": "qemutests/test_gfx_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3973,7 +4856,10 @@
       "source": "hosttests/cases/test_gic_driver.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gic_driver.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -3988,7 +4874,10 @@
       "source": "hosttests/cases/test_gic_probe.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gic_probe.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_gicv3_core",
@@ -4001,7 +4890,10 @@
         "intr.aarch64.gicv3_core"
       ],
       "link": "aarch64-gicv3-core",
-      "source": "hosttests/cases/test_gicv3_core.c"
+      "source": "hosttests/cases/test_gicv3_core.c",
+      "subject": "aarch64-gicv3-core",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_gicv3_its",
@@ -4014,7 +4906,10 @@
         "intr.aarch64.gicv3_its"
       ],
       "link": "aarch64-gicv3-its",
-      "source": "hosttests/cases/test_gicv3_its.c"
+      "source": "hosttests/cases/test_gicv3_its.c",
+      "subject": "aarch64-gicv3-its",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_gicv3_mpidr_ipi",
@@ -4027,7 +4922,10 @@
         "intr.aarch64.gicv3_mpidr_ipi"
       ],
       "link": "aarch64-gicv3-ipi",
-      "source": "hosttests/cases/test_gicv3_mpidr_ipi.c"
+      "source": "hosttests/cases/test_gicv3_mpidr_ipi.c",
+      "subject": "aarch64-gicv3-ipi",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_gpt_bootdev",
@@ -4040,7 +4938,10 @@
         "fs.gpt.bootdev"
       ],
       "link": "gpt-bootdev",
-      "source": "hosttests/cases/test_gpt_bootdev.c"
+      "source": "hosttests/cases/test_gpt_bootdev.c",
+      "subject": "gpt-bootdev",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_gui_build_audit",
@@ -4050,7 +4951,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_gui_build_audit.py"
+      "source": "qemutests/test_gui_build_audit.py",
+      "subject": "qemutests/test_gui_build_audit.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_gui_desktop_runner",
@@ -4060,7 +4964,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_gui_desktop_runner.py"
+      "source": "qemutests/test_gui_desktop_runner.py",
+      "subject": "qemutests/test_gui_desktop_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4076,7 +4983,12 @@
       "source": "hosttests/cases/test_gui_focus.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_focus.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gui_font",
@@ -4088,7 +5000,12 @@
       "scenarios": [
         "gui.font.gfont_and_fallback"
       ],
-      "source": "hosttests/cases/test_gui_font.c"
+      "source": "hosttests/cases/test_gui_font.c",
+      "subject": "hosttests/cases/test_gui_font.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4103,7 +5020,12 @@
       "source": "hosttests/cases/test_gui_input_decode.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_input_decode.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4118,7 +5040,12 @@
       "source": "hosttests/cases/test_gui_input_lvgl.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_input_lvgl.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4133,7 +5060,12 @@
       "source": "hosttests/cases/test_gui_input_nonce.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_input_nonce.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4148,7 +5080,12 @@
       "source": "hosttests/cases/test_gui_input_platform.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_input_platform.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gui_input_runner",
@@ -4158,7 +5095,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_gui_input_runner.py"
+      "source": "qemutests/test_gui_input_runner.py",
+      "subject": "qemutests/test_gui_input_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_gui_lifecycle",
@@ -4170,7 +5110,12 @@
       "scenarios": [
         "gui.lifecycle.surface_layer_oom_pool_exhaustion"
       ],
-      "source": "hosttests/cases/test_gui_lifecycle.c"
+      "source": "hosttests/cases/test_gui_lifecycle.c",
+      "subject": "hosttests/cases/test_gui_lifecycle.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4185,7 +5130,12 @@
       "source": "hosttests/cases/test_gui_lvgl_integration.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_lvgl_integration.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4200,7 +5150,12 @@
       "source": "hosttests/cases/test_gui_platform.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_platform.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gui_runner",
@@ -4210,7 +5165,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_gui_runner.py"
+      "source": "qemutests/test_gui_runner.py",
+      "subject": "qemutests/test_gui_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4225,7 +5183,12 @@
       "source": "hosttests/cases/test_gui_theme.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_theme.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4240,7 +5203,12 @@
       "source": "hosttests/cases/test_gui_theme_apply.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_theme_apply.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gui_timing",
@@ -4252,7 +5220,12 @@
       "scenarios": [
         "gui.timing.distribution_and_resize"
       ],
-      "source": "hosttests/cases/test_gui_timing.c"
+      "source": "hosttests/cases/test_gui_timing.c",
+      "subject": "hosttests/cases/test_gui_timing.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4267,7 +5240,12 @@
       "source": "hosttests/cases/test_gui_widget.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_widget.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4283,7 +5261,12 @@
       "source": "hosttests/cases/test_gui_widget_appearance.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_widget_appearance.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4299,7 +5282,12 @@
       "source": "hosttests/cases/test_gui_widget_event.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_widget_event.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4315,7 +5303,12 @@
       "source": "hosttests/cases/test_gui_widget_layout.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_gui_widget_layout.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gui_widgets_ext",
@@ -4327,7 +5320,12 @@
       "scenarios": [
         "gui.widgets.slider_textinput_scroll"
       ],
-      "source": "hosttests/cases/test_gui_widgets_ext.c"
+      "source": "hosttests/cases/test_gui_widgets_ext.c",
+      "subject": "hosttests/cases/test_gui_widgets_ext.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_gui_windowed",
@@ -4339,7 +5337,12 @@
       "scenarios": [
         "gui.gui.windowed"
       ],
-      "source": "hosttests/cases/test_gui_windowed.c"
+      "source": "hosttests/cases/test_gui_windowed.c",
+      "subject": "hosttests/cases/test_gui_windowed.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_harness_process",
@@ -4349,7 +5352,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_harness_process.py"
+      "source": "qemutests/test_harness_process.py",
+      "subject": "qemutests/test_harness_process.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_harness_qemu_cmd",
@@ -4359,7 +5365,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_harness_qemu_cmd.py"
+      "source": "qemutests/test_harness_qemu_cmd.py",
+      "subject": "qemutests/test_harness_qemu_cmd.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_harness_result",
@@ -4369,7 +5378,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_harness_result.py"
+      "source": "qemutests/test_harness_result.py",
+      "subject": "qemutests/test_harness_result.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_harness_static",
@@ -4379,7 +5391,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_harness_static.py"
+      "source": "qemutests/test_harness_static.py",
+      "subject": "qemutests/test_harness_static.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_host_build_contract",
@@ -4389,7 +5404,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_host_build_contract.py"
+      "source": "qemutests/test_host_build_contract.py",
+      "subject": "qemutests/test_host_build_contract.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4404,7 +5422,10 @@
       "source": "hosttests/cases/test_i8042_demux.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_i8042_demux.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_init_backoff",
@@ -4417,7 +5438,10 @@
         "sched.init.restart_backoff"
       ],
       "link": "init-backoff",
-      "source": "hosttests/cases/test_init_backoff.c"
+      "source": "hosttests/cases/test_init_backoff.c",
+      "subject": "init-backoff",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4432,7 +5456,12 @@
       "source": "hosttests/cases/test_input_ps2_frame.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_input_ps2_frame.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4447,7 +5476,12 @@
       "source": "hosttests/cases/test_input_route.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_input_route.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -4462,7 +5496,10 @@
       "source": "hosttests/cases/test_intr_backend_aarch64.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_intr_backend_aarch64.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4477,7 +5514,10 @@
       "source": "hosttests/cases/test_intr_backend_x86.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_intr_backend_x86.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4492,7 +5532,10 @@
       "source": "hosttests/cases/test_intr_decode_aarch64.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_intr_decode_aarch64.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4507,7 +5550,10 @@
       "source": "hosttests/cases/test_intr_decode_x86.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_intr_decode_x86.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4522,7 +5568,10 @@
       "source": "hosttests/cases/test_intr_dispatch.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_intr_dispatch.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_intr_dispatch_audit",
@@ -4532,7 +5581,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_intr_dispatch_audit.py"
+      "source": "qemutests/test_intr_dispatch_audit.py",
+      "subject": "qemutests/test_intr_dispatch_audit.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4547,7 +5599,10 @@
       "source": "hosttests/cases/test_intr_irq_x86.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_intr_irq_x86.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_inventory",
@@ -4557,7 +5612,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_inventory.py"
+      "source": "qemutests/test_inventory.py",
+      "subject": "qemutests/test_inventory.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4572,7 +5630,10 @@
       "source": "hosttests/cases/test_irq_capacity.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_irq_capacity.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_itimer_accounting",
@@ -4582,7 +5643,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_itimer_accounting.c"
+      "source": "hosttests/cases/test_itimer_accounting.c",
+      "subject": "hosttests/cases/test_itimer_accounting.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_itimer_dispatch",
@@ -4593,7 +5657,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "itimer-dispatch",
-      "source": "hosttests/cases/test_itimer_dispatch.c"
+      "source": "hosttests/cases/test_itimer_dispatch.c",
+      "subject": "itimer-dispatch",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_itimer_dispatch_a64",
@@ -4604,7 +5671,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "itimer-dispatch-a64",
-      "source": "hosttests/cases/test_itimer_dispatch_a64.c"
+      "source": "hosttests/cases/test_itimer_dispatch_a64.c",
+      "subject": "itimer-dispatch-a64",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_itimer_dispatch_frozen",
@@ -4615,7 +5685,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "itimer-dispatch-frozen",
-      "source": "hosttests/cases/test_itimer_dispatch_frozen.c"
+      "source": "hosttests/cases/test_itimer_dispatch_frozen.c",
+      "subject": "itimer-dispatch-frozen",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_itimer_math",
@@ -4626,7 +5699,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "itimer-math",
-      "source": "hosttests/cases/test_itimer_math.c"
+      "source": "hosttests/cases/test_itimer_math.c",
+      "subject": "itimer-math",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_itimer_protocol",
@@ -4637,7 +5713,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "itimer-protocol",
-      "source": "hosttests/cases/test_itimer_protocol.c"
+      "source": "hosttests/cases/test_itimer_protocol.c",
+      "subject": "itimer-protocol",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_kallsyms_trace",
@@ -4647,7 +5726,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_kallsyms_trace.py"
+      "source": "qemutests/test_kallsyms_trace.py",
+      "subject": "qemutests/test_kallsyms_trace.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_kasan_boundaries",
@@ -4660,7 +5742,10 @@
         "memory.kasan.shadow_mapping_lifetime"
       ],
       "link": "kasan-boundaries",
-      "source": "hosttests/cases/test_kasan_boundaries.c"
+      "source": "hosttests/cases/test_kasan_boundaries.c",
+      "subject": "kasan-boundaries",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_kernel_sanitizers",
@@ -4671,7 +5756,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-kernel-sanitizers-contract",
-      "source": "qemutests/test_kernel_sanitizers.py"
+      "source": "qemutests/test_kernel_sanitizers.py",
+      "subject": "qemutests/test_kernel_sanitizers.py",
+      "scope": "contract",
+      "requires": []
     },
     {
       "id": "test_kernel_selftest_result",
@@ -4681,7 +5769,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_kernel_selftest_result.py"
+      "source": "qemutests/test_kernel_selftest_result.py",
+      "subject": "qemutests/test_kernel_selftest_result.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_kqueue",
@@ -4692,7 +5783,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "kqueue",
-      "source": "hosttests/cases/test_kqueue.c"
+      "source": "hosttests/cases/test_kqueue.c",
+      "subject": "kqueue",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_ktest_config",
@@ -4705,7 +5799,10 @@
         "test_framework.ktest.runtime_config"
       ],
       "link": "ktest-config",
-      "source": "hosttests/cases/test_ktest_config.c"
+      "source": "hosttests/cases/test_ktest_config.c",
+      "subject": "ktest-config",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4720,7 +5817,10 @@
       "source": "hosttests/cases/test_kthread_ctor.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_kthread_ctor.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4735,7 +5835,10 @@
       "source": "hosttests/cases/test_lapic_nmi.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_lapic_nmi.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_ldso_units",
@@ -4747,7 +5850,10 @@
       "scenarios": [
         "userland.ldso.units"
       ],
-      "source": "hosttests/cases/test_ldso_units.c"
+      "source": "hosttests/cases/test_ldso_units.c",
+      "subject": "hosttests/cases/test_ldso_units.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4762,7 +5868,10 @@
       "source": "hosttests/cases/test_libc_alloc.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_alloc.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4777,7 +5886,10 @@
       "source": "hosttests/cases/test_libc_api.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_api.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4792,7 +5904,10 @@
       "source": "hosttests/cases/test_libc_dir.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_dir.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4807,7 +5922,10 @@
       "source": "hosttests/cases/test_libc_environ.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_environ.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4822,7 +5940,10 @@
       "source": "hosttests/cases/test_libc_fflush.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_fflush.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4837,7 +5958,10 @@
       "source": "hosttests/cases/test_libc_float_parse.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_float_parse.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4852,7 +5976,10 @@
       "source": "hosttests/cases/test_libc_fread_fwrite_validate.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_fread_fwrite_validate.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4867,7 +5994,10 @@
       "source": "hosttests/cases/test_libc_getopt.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_getopt.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4882,7 +6012,10 @@
       "source": "hosttests/cases/test_libc_integer.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_integer.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4897,7 +6030,10 @@
       "source": "hosttests/cases/test_libc_line.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_line.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4912,7 +6048,10 @@
       "source": "hosttests/cases/test_libc_list.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_list.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_libc_math",
@@ -4925,7 +6064,10 @@
         "libc.math.unit"
       ],
       "link": "libc-math",
-      "source": "hosttests/cases/test_libc_math.c"
+      "source": "hosttests/cases/test_libc_math.c",
+      "subject": "libc-math",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4940,7 +6082,10 @@
       "source": "hosttests/cases/test_libc_path.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_path.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4955,7 +6100,10 @@
       "source": "hosttests/cases/test_libc_scan.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_scan.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4970,7 +6118,10 @@
       "source": "hosttests/cases/test_libc_shutdown.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_shutdown.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -4985,7 +6136,10 @@
       "source": "hosttests/cases/test_libc_stdio_format.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_stdio_format.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5000,7 +6154,10 @@
       "source": "hosttests/cases/test_libc_stdio_io.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_stdio_io.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5015,7 +6172,10 @@
       "source": "hosttests/cases/test_libc_stdio_registry.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_stdio_registry.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5030,7 +6190,10 @@
       "source": "hosttests/cases/test_libc_stream_state.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_stream_state.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5045,7 +6208,10 @@
       "source": "hosttests/cases/test_libc_string.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_string.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5060,7 +6226,10 @@
       "source": "hosttests/cases/test_libc_time.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_time.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5075,7 +6244,10 @@
       "source": "hosttests/cases/test_libc_vsprintf.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_libc_vsprintf.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_link_rules",
@@ -5085,7 +6257,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_link_rules.py"
+      "source": "qemutests/test_link_rules.py",
+      "subject": "qemutests/test_link_rules.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_lockdep",
@@ -5097,7 +6272,10 @@
       "scenarios": [
         "sync.lockdep.core"
       ],
-      "source": "hosttests/cases/test_lockdep.c"
+      "source": "hosttests/cases/test_lockdep.c",
+      "subject": "hosttests/cases/test_lockdep.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_lsblk",
@@ -5110,7 +6288,10 @@
         "userland.lsblk.basic"
       ],
       "link": "procfs-fmt",
-      "source": "hosttests/cases/test_lsblk.c"
+      "source": "hosttests/cases/test_lsblk.c",
+      "subject": "procfs-fmt",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5125,7 +6306,12 @@
       "source": "hosttests/cases/test_lwip_rand.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_lwip_rand.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_machine_session",
@@ -5135,7 +6321,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_machine_session.py"
+      "source": "qemutests/test_machine_session.py",
+      "subject": "qemutests/test_machine_session.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_make_qemu_failure",
@@ -5145,7 +6334,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_make_qemu_failure.py"
+      "source": "qemutests/test_make_qemu_failure.py",
+      "subject": "qemutests/test_make_qemu_failure.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_mbox_interruptible",
@@ -5155,7 +6347,12 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_mbox_interruptible.c"
+      "source": "hosttests/cases/test_mbox_interruptible.c",
+      "subject": "hosttests/cases/test_mbox_interruptible.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_memfd_seals",
@@ -5167,7 +6364,10 @@
       "scenarios": [
         "fs.tmpfs.memfd_seals"
       ],
-      "source": "hosttests/cases/test_memfd_seals.c"
+      "source": "hosttests/cases/test_memfd_seals.c",
+      "subject": "hosttests/cases/test_memfd_seals.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_mm_header_boundary",
@@ -5177,7 +6377,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_mm_header_boundary.py"
+      "source": "qemutests/test_mm_header_boundary.py",
+      "subject": "qemutests/test_mm_header_boundary.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_mock_core",
@@ -5190,7 +6393,10 @@
         "framework.mock.core"
       ],
       "mock": "core",
-      "source": "hosttests/cases/test_mock_core.c"
+      "source": "hosttests/cases/test_mock_core.c",
+      "subject": "hosttests/cases/test_mock_core.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_mock_core_dup",
@@ -5200,7 +6406,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_mock_core_dup.py"
+      "source": "qemutests/test_mock_core_dup.py",
+      "subject": "qemutests/test_mock_core_dup.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5215,7 +6424,10 @@
       "source": "hosttests/cases/test_monitor_accounting.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_accounting.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5230,7 +6442,10 @@
       "source": "hosttests/cases/test_monitor_collect.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_collect.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5245,7 +6460,10 @@
       "source": "hosttests/cases/test_monitor_file.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_file.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_monitor_host_dispatch",
@@ -5255,7 +6473,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_monitor_host_dispatch.py"
+      "source": "qemutests/test_monitor_host_dispatch.py",
+      "subject": "qemutests/test_monitor_host_dispatch.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5270,7 +6491,10 @@
       "source": "hosttests/cases/test_monitor_model.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_model.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5285,7 +6509,10 @@
       "source": "hosttests/cases/test_monitor_pmm.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_pmm.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5301,7 +6528,10 @@
       "source": "hosttests/cases/test_monitor_procfs.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_procfs.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5316,7 +6546,10 @@
       "source": "hosttests/cases/test_monitor_render.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_monitor_render.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_monitor_runner",
@@ -5326,7 +6559,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_monitor_runner.py"
+      "source": "qemutests/test_monitor_runner.py",
+      "subject": "qemutests/test_monitor_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_monitor_wm_format",
@@ -5336,7 +6572,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_monitor_wm_format.c"
+      "source": "hosttests/cases/test_monitor_wm_format.c",
+      "subject": "hosttests/cases/test_monitor_wm_format.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5351,7 +6590,10 @@
       "source": "hosttests/cases/test_mouse_init.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_mouse_init.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5366,7 +6608,10 @@
       "source": "hosttests/cases/test_mouse_proto.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_mouse_proto.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5381,7 +6626,10 @@
       "source": "hosttests/cases/test_mutex_handshake.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_mutex_handshake.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5396,7 +6644,12 @@
       "source": "hosttests/cases/test_net_device.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_net_device.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "kind": "host_test",
@@ -5411,7 +6664,12 @@
       "source": "hosttests/cases/test_net_lwip.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_net_lwip.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_netmodeltest_probe",
@@ -5424,7 +6682,12 @@
         "net.probe.udp_retry"
       ],
       "link": "netmodeltest-probe",
-      "source": "hosttests/cases/test_netmodeltest_probe.c"
+      "source": "hosttests/cases/test_netmodeltest_probe.c",
+      "subject": "netmodeltest-probe",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "kind": "host_test",
@@ -5439,7 +6702,10 @@
       "source": "hosttests/cases/test_nofile_limits.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_nofile_limits.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_ospkg_core",
@@ -5452,7 +6718,14 @@
         "user.ospkg.core"
       ],
       "link": "ospkg",
-      "source": "hosttests/cases/test_ospkg_core.c"
+      "source": "hosttests/cases/test_ospkg_core.c",
+      "subject": "ospkg",
+      "scope": "ospkg",
+      "requires": [
+        "path:thirdpart/mbedtls",
+        "path:thirdpart/zstd",
+        "path:thirdpart/lz4"
+      ]
     },
     {
       "id": "test_ospkg_txn",
@@ -5465,7 +6738,14 @@
         "user.ospkg.txn"
       ],
       "link": "ospkg",
-      "source": "hosttests/cases/test_ospkg_txn.c"
+      "source": "hosttests/cases/test_ospkg_txn.c",
+      "subject": "ospkg",
+      "scope": "ospkg",
+      "requires": [
+        "path:thirdpart/mbedtls",
+        "path:thirdpart/zstd",
+        "path:thirdpart/lz4"
+      ]
     },
     {
       "kind": "host_test",
@@ -5480,7 +6760,10 @@
       "source": "hosttests/cases/test_page_table_cleanup.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_cleanup.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5495,7 +6778,10 @@
       "source": "hosttests/cases/test_page_table_contract.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_contract.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5510,7 +6796,10 @@
       "source": "hosttests/cases/test_page_table_install.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_install.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5525,7 +6814,10 @@
       "source": "hosttests/cases/test_page_table_layout.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_layout.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5540,7 +6832,10 @@
       "source": "hosttests/cases/test_page_table_publish.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_publish.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5555,7 +6850,10 @@
       "source": "hosttests/cases/test_page_table_reservation.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_reservation.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5570,7 +6868,10 @@
       "source": "hosttests/cases/test_page_table_runner.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_runner.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5585,7 +6886,10 @@
       "source": "hosttests/cases/test_page_table_tree.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_tree.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5600,7 +6904,10 @@
       "source": "hosttests/cases/test_page_table_vmm.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_page_table_vmm.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5615,7 +6922,10 @@
       "source": "hosttests/cases/test_pci_backend_irq.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_pci_backend_irq.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5630,7 +6940,10 @@
       "source": "hosttests/cases/test_pci_devfs.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_pci_devfs.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5645,7 +6958,10 @@
       "source": "hosttests/cases/test_pci_driver_model.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_pci_driver_model.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_pci_extended_config",
@@ -5658,7 +6974,10 @@
         "drivers.pci.extended_config"
       ],
       "link": "pci-extended-config",
-      "source": "hosttests/cases/test_pci_extended_config.c"
+      "source": "hosttests/cases/test_pci_extended_config.c",
+      "subject": "pci-extended-config",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_pci_msi_core",
@@ -5671,7 +6990,10 @@
         "drivers.pci.msi_core"
       ],
       "link": "pci-msi-core",
-      "source": "hosttests/cases/test_pci_msi_core.c"
+      "source": "hosttests/cases/test_pci_msi_core.c",
+      "subject": "pci-msi-core",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_pci_phase2_bridge_dma",
@@ -5684,7 +7006,10 @@
         "drivers.pci.phase2_bridge_dma"
       ],
       "link": "pci-extended-config",
-      "source": "hosttests/cases/test_pci_phase2_bridge_dma.c"
+      "source": "hosttests/cases/test_pci_phase2_bridge_dma.c",
+      "subject": "pci-extended-config",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_percpu_dynamic",
@@ -5697,7 +7022,10 @@
         "sched.percpu.dynamic"
       ],
       "link": "percpu-dynamic",
-      "source": "hosttests/cases/test_percpu_dynamic.c"
+      "source": "hosttests/cases/test_percpu_dynamic.c",
+      "subject": "percpu-dynamic",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5712,7 +7040,10 @@
       "source": "hosttests/cases/test_percpu_layout.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_percpu_layout.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5727,7 +7058,10 @@
       "source": "hosttests/cases/test_pmm_basic.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_pmm_basic.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5743,7 +7077,10 @@
       "source": "hosttests/cases/test_pmm_boot_reservation.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_pmm_boot_reservation.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5758,7 +7095,10 @@
       "source": "hosttests/cases/test_pmm_ram_rel_index.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_pmm_ram_rel_index.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5773,7 +7113,10 @@
       "source": "hosttests/cases/test_poll_capacity.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_poll_capacity.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5791,7 +7134,10 @@
       },
       "binaries": [
         "nofile64/test_poll_nofile64"
-      ]
+      ],
+      "subject": "hosttests/cases/test_poll_capacity.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5806,7 +7152,10 @@
       "source": "hosttests/cases/test_poll_requested.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_poll_requested.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_poll_signal_classification",
@@ -5817,7 +7166,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "poll",
-      "source": "hosttests/cases/test_poll_signal_classification.c"
+      "source": "hosttests/cases/test_poll_signal_classification.c",
+      "subject": "poll",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5832,7 +7184,10 @@
       "source": "hosttests/cases/test_poll_waitqueue_handshake.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_poll_waitqueue_handshake.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5847,7 +7202,10 @@
       "source": "hosttests/cases/test_process_image_lifecycle.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_process_image_lifecycle.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_procfs_stat_dynamic",
@@ -5860,7 +7218,10 @@
         "fs.procfs.stat.dynamic"
       ],
       "link": "procfs-stat-dynamic",
-      "source": "hosttests/cases/test_procfs_stat_dynamic.c"
+      "source": "hosttests/cases/test_procfs_stat_dynamic.c",
+      "subject": "procfs-stat-dynamic",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_proto_v2",
@@ -5872,7 +7233,10 @@
       "scenarios": [
         "test_framework.proto_v2.framing"
       ],
-      "source": "qemutests/test_proto_v2.py"
+      "source": "qemutests/test_proto_v2.py",
+      "subject": "qemutests/test_proto_v2.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5887,7 +7251,10 @@
       "source": "hosttests/cases/test_pty_winsize.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_pty_winsize.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_pvpanic",
@@ -5900,7 +7267,10 @@
         "test_framework.pvpanic.notify"
       ],
       "link": "pvpanic",
-      "source": "hosttests/cases/test_pvpanic.c"
+      "source": "hosttests/cases/test_pvpanic.c",
+      "subject": "pvpanic",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_q8b_fan",
@@ -5913,7 +7283,10 @@
         "driver.aarch64.q8b_fan"
       ],
       "link": "q8b-fan",
-      "source": "hosttests/cases/test_q8b_fan.c"
+      "source": "hosttests/cases/test_q8b_fan.c",
+      "subject": "q8b-fan",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_q8b_sdhci",
@@ -5926,7 +7299,10 @@
         "driver.aarch64.q8b_sdhci"
       ],
       "link": "q8b-sdhci",
-      "source": "hosttests/cases/test_q8b_sdhci.c"
+      "source": "hosttests/cases/test_q8b_sdhci.c",
+      "subject": "q8b-sdhci",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_q8b_xhci_attach",
@@ -5939,7 +7315,10 @@
         "driver.aarch64.q8b_xhci_attach"
       ],
       "link": "q8b-xhci-attach",
-      "source": "hosttests/cases/test_q8b_xhci_attach.c"
+      "source": "hosttests/cases/test_q8b_xhci_attach.c",
+      "subject": "q8b-xhci-attach",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_q8b_xhci_resources",
@@ -5952,7 +7331,10 @@
         "driver.aarch64.q8b_xhci_resources"
       ],
       "link": "q8b-xhci-resources",
-      "source": "hosttests/cases/test_q8b_xhci_resources.c"
+      "source": "hosttests/cases/test_q8b_xhci_resources.c",
+      "subject": "q8b-xhci-resources",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_qemu_isolation",
@@ -5962,7 +7344,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_qemu_isolation.py"
+      "source": "qemutests/test_qemu_isolation.py",
+      "subject": "qemutests/test_qemu_isolation.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_resolution_switcher",
@@ -5972,7 +7357,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_resolution_switcher.py"
+      "source": "qemutests/test_resolution_switcher.py",
+      "subject": "qemutests/test_resolution_switcher.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -5987,7 +7375,10 @@
       "source": "hosttests/cases/test_rtc_pie_calibration.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_rtc_pie_calibration.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_run_hosttests",
@@ -5997,7 +7388,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_run_hosttests.py"
+      "source": "qemutests/test_run_hosttests.py",
+      "subject": "qemutests/test_run_hosttests.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_run_test_harness",
@@ -6007,7 +7401,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_run_test_harness.py"
+      "source": "qemutests/test_run_test_harness.py",
+      "subject": "qemutests/test_run_test_harness.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6022,7 +7419,10 @@
       "source": "runtime/selftest/test_udivti3.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "runtime/selftest/test_udivti3.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_scan_tools",
@@ -6032,7 +7432,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_scan_tools.py"
+      "source": "qemutests/test_scan_tools.py",
+      "subject": "qemutests/test_scan_tools.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_scenario_catalog",
@@ -6042,7 +7445,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_scenario_catalog.py"
+      "source": "qemutests/test_scenario_catalog.py",
+      "subject": "qemutests/test_scenario_catalog.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_scenario_owner",
@@ -6052,7 +7458,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_scenario_owner.py"
+      "source": "qemutests/test_scenario_owner.py",
+      "subject": "qemutests/test_scenario_owner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_scenario_pilot",
@@ -6062,7 +7471,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_scenario_pilot.py"
+      "source": "qemutests/test_scenario_pilot.py",
+      "subject": "qemutests/test_scenario_pilot.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_sched_aarch64_migration",
@@ -6075,7 +7487,10 @@
         "sched.aarch64_migration.unit"
       ],
       "link": "sched-aarch64-migration",
-      "source": "hosttests/cases/test_sched_aarch64_migration.c"
+      "source": "hosttests/cases/test_sched_aarch64_migration.c",
+      "subject": "sched-aarch64-migration",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_sched_cpumask",
@@ -6088,7 +7503,10 @@
         "sched.cpumask.task"
       ],
       "link": "sched-cpumask",
-      "source": "hosttests/cases/test_sched_cpumask.c"
+      "source": "hosttests/cases/test_sched_cpumask.c",
+      "subject": "sched-cpumask",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_sched_exec",
@@ -6101,7 +7519,10 @@
         "sched.exec.image_replace"
       ],
       "link": "sched-exec",
-      "source": "hosttests/cases/test_sched_exec.c"
+      "source": "hosttests/cases/test_sched_exec.c",
+      "subject": "sched-exec",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_sched_fork",
@@ -6114,7 +7535,10 @@
         "sched.fork.orchestration"
       ],
       "link": "sched-fork",
-      "source": "hosttests/cases/test_sched_fork.c"
+      "source": "hosttests/cases/test_sched_fork.c",
+      "subject": "sched-fork",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6129,7 +7553,10 @@
       "source": "hosttests/cases/test_sched_layout_offsets.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_sched_layout_offsets.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6144,7 +7571,10 @@
       "source": "hosttests/cases/test_sched_notify.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_sched_notify.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6159,7 +7589,10 @@
       "source": "hosttests/cases/test_sched_notify_aarch64_backend.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_sched_notify_aarch64_backend.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6174,7 +7607,10 @@
       "source": "hosttests/cases/test_sched_notify_x86_backend.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_sched_notify_x86_backend.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_sd_card",
@@ -6187,7 +7623,10 @@
         "driver.storage.sd_card"
       ],
       "link": "sd-card",
-      "source": "hosttests/cases/test_sd_card.c"
+      "source": "hosttests/cases/test_sd_card.c",
+      "subject": "sd-card",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_sdhci",
@@ -6200,7 +7639,10 @@
         "driver.storage.sdhci"
       ],
       "link": "sdhci",
-      "source": "hosttests/cases/test_sdhci.c"
+      "source": "hosttests/cases/test_sdhci.c",
+      "subject": "sdhci",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_serial_core",
@@ -6213,7 +7655,10 @@
         "drivers.serial.core"
       ],
       "link": "serial-core",
-      "source": "hosttests/cases/test_serial_core.c"
+      "source": "hosttests/cases/test_serial_core.c",
+      "subject": "serial-core",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_serial_udm",
@@ -6226,7 +7671,10 @@
         "drivers.serial.udm"
       ],
       "link": "serial-udm",
-      "source": "hosttests/cases/test_serial_udm.c"
+      "source": "hosttests/cases/test_serial_udm.c",
+      "subject": "serial-udm",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6241,7 +7689,12 @@
       "source": "hosttests/cases/test_setres.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_setres.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_signal_wait_rules",
@@ -6251,7 +7704,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_signal_wait_rules.c"
+      "source": "hosttests/cases/test_signal_wait_rules.c",
+      "subject": "hosttests/cases/test_signal_wait_rules.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6266,7 +7722,10 @@
       "source": "hosttests/cases/test_slab_basic_x86_count.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_slab_basic_x86_count.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6281,7 +7740,10 @@
       "source": "hosttests/cases/test_slab_idempotent_reservation.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_slab_idempotent_reservation.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6296,7 +7758,10 @@
       "source": "hosttests/cases/test_slab_layout_compute.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_slab_layout_compute.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6311,7 +7776,10 @@
       "source": "hosttests/cases/test_slab_lock_path.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_slab_lock_path.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_smp_boot_unified",
@@ -6324,7 +7792,10 @@
         "boot.smp.unified"
       ],
       "link": "smp-boot-unified",
-      "source": "hosttests/cases/test_smp_boot_unified.c"
+      "source": "hosttests/cases/test_smp_boot_unified.c",
+      "subject": "smp-boot-unified",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6339,7 +7810,10 @@
       "source": "hosttests/cases/test_smp_starting_gate.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_smp_starting_gate.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6355,7 +7829,12 @@
       "source": "hosttests/cases/test_socket_net_readiness.c",
       "origin": {
         "from": "hosttests/special_target"
-      }
+      },
+      "subject": "hosttests/cases/test_socket_net_readiness.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_softirq_claim",
@@ -6365,7 +7844,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_softirq_claim.c"
+      "source": "hosttests/cases/test_softirq_claim.c",
+      "subject": "hosttests/cases/test_softirq_claim.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_stack_frame_audit",
@@ -6375,7 +7857,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_stack_frame_audit.py"
+      "source": "qemutests/test_stack_frame_audit.py",
+      "subject": "qemutests/test_stack_frame_audit.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_suite_catalog",
@@ -6385,7 +7870,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_suite_catalog.py"
+      "source": "qemutests/test_suite_catalog.py",
+      "subject": "qemutests/test_suite_catalog.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6400,7 +7888,10 @@
       "source": "hosttests/cases/test_switch_complete.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_switch_complete.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6415,7 +7906,10 @@
       "source": "hosttests/cases/test_sync_primitives.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_sync_primitives.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_sys_brk_dispatch",
@@ -6426,7 +7920,10 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-brk",
-      "source": "hosttests/cases/test_sys_brk_dispatch.c"
+      "source": "hosttests/cases/test_sys_brk_dispatch.c",
+      "subject": "hosttests/cases/test_sys_brk_dispatch.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6441,7 +7938,10 @@
       "source": "hosttests/cases/test_syscall_dispatch.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_syscall_dispatch.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6456,7 +7956,10 @@
       "source": "hosttests/cases/test_syscall_dispatch.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_syscall_dispatch.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_systest_protocol",
@@ -6466,7 +7969,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_systest_protocol.py"
+      "source": "qemutests/test_systest_protocol.py",
+      "subject": "qemutests/test_systest_protocol.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_systest_repeat_harness",
@@ -6476,7 +7982,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_systest_repeat_harness.py"
+      "source": "qemutests/test_systest_repeat_harness.py",
+      "subject": "qemutests/test_systest_repeat_harness.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_tc956x",
@@ -6489,7 +7998,12 @@
         "net.driver.tc956x"
       ],
       "link": "tc956x",
-      "source": "hosttests/cases/test_tc956x.c"
+      "source": "hosttests/cases/test_tc956x.c",
+      "subject": "tc956x",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "kind": "host_test",
@@ -6504,7 +8018,12 @@
       "source": "hosttests/cases/test_terminal_core.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_terminal_core.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -6519,7 +8038,12 @@
       "source": "hosttests/cases/test_terminal_display.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_terminal_display.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_terminal_present_runner",
@@ -6529,7 +8053,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_terminal_present_runner.py"
+      "source": "qemutests/test_terminal_present_runner.py",
+      "subject": "qemutests/test_terminal_present_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6544,7 +8071,12 @@
       "source": "hosttests/cases/test_terminal_render.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_terminal_render.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_terminal_wm",
@@ -6556,7 +8088,12 @@
       "scenarios": [
         "gui.terminal.windowed"
       ],
-      "source": "hosttests/cases/test_terminal_wm.c"
+      "source": "hosttests/cases/test_terminal_wm.c",
+      "subject": "hosttests/cases/test_terminal_wm.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_test_doctor",
@@ -6566,7 +8103,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_test_doctor.py"
+      "source": "qemutests/test_test_doctor.py",
+      "subject": "qemutests/test_test_doctor.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_test_proto",
@@ -6579,7 +8119,10 @@
         "test_framework.proto_v2.framing"
       ],
       "link": "test-proto",
-      "source": "hosttests/cases/test_test_proto.c"
+      "source": "hosttests/cases/test_test_proto.c",
+      "subject": "test-proto",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_testchan",
@@ -6592,7 +8135,10 @@
         "test_framework.testchan.replay_and_framing"
       ],
       "link": "testchan",
-      "source": "hosttests/cases/test_testchan.c"
+      "source": "hosttests/cases/test_testchan.c",
+      "subject": "testchan",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_testd_plan",
@@ -6605,7 +8151,10 @@
         "test_framework.testd.plan_parse"
       ],
       "link": "testd-plan",
-      "source": "hosttests/cases/test_testd_plan.c"
+      "source": "hosttests/cases/test_testd_plan.c",
+      "subject": "testd-plan",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6620,7 +8169,12 @@
       "source": "hosttests/cases/test_tetris_logic.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_tetris_logic.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -6635,7 +8189,10 @@
       "source": "hosttests/cases/test_thermal_affinity.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_thermal_affinity.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6650,7 +8207,10 @@
       "source": "hosttests/cases/test_thermal_decode.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_thermal_decode.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6665,7 +8225,10 @@
       "source": "hosttests/cases/test_thermal_fixup.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_thermal_fixup.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_thread_group",
@@ -6675,7 +8238,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_thread_group.c"
+      "source": "hosttests/cases/test_thread_group.c",
+      "subject": "hosttests/cases/test_thread_group.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_timekeeping",
@@ -6688,7 +8254,10 @@
         "sched.timekeeping.wall_clock"
       ],
       "link": "timekeeping",
-      "source": "hosttests/cases/test_timekeeping.c"
+      "source": "hosttests/cases/test_timekeeping.c",
+      "subject": "timekeeping",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_timing",
@@ -6698,7 +8267,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_timing.py"
+      "source": "qemutests/test_timing.py",
+      "subject": "qemutests/test_timing.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_timing_policy",
@@ -6708,7 +8280,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_timing_policy.py"
+      "source": "qemutests/test_timing_policy.py",
+      "subject": "qemutests/test_timing_policy.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6723,7 +8298,10 @@
       "source": "hosttests/cases/test_tlb_serial_protocol.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_tlb_serial_protocol.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_tlb_shootdown_cpumask",
@@ -6736,7 +8314,10 @@
         "memory.tlb.cpumask"
       ],
       "link": "tlb-shootdown-cpumask",
-      "source": "hosttests/cases/test_tlb_shootdown_cpumask.c"
+      "source": "hosttests/cases/test_tlb_shootdown_cpumask.c",
+      "subject": "tlb-shootdown-cpumask",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_trace_symbols",
@@ -6748,7 +8329,10 @@
       "scenarios": [
         "intr.trace_symbols.unit"
       ],
-      "source": "hosttests/cases/test_trace_symbols.c"
+      "source": "hosttests/cases/test_trace_symbols.c",
+      "subject": "hosttests/cases/test_trace_symbols.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_udm_buses",
@@ -6761,7 +8345,10 @@
         "drivers.udm.buses"
       ],
       "link": "udm-buses",
-      "source": "hosttests/cases/test_udm_buses.c"
+      "source": "hosttests/cases/test_udm_buses.c",
+      "subject": "udm-buses",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_udm_class_inspect",
@@ -6774,7 +8361,10 @@
         "drivers.udm.class_inspect"
       ],
       "link": "udm-class-inspect",
-      "source": "hosttests/cases/test_udm_class_inspect.c"
+      "source": "hosttests/cases/test_udm_class_inspect.c",
+      "subject": "udm-class-inspect",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_udm_core",
@@ -6787,7 +8377,10 @@
         "drivers.udm.core"
       ],
       "link": "udm-core",
-      "source": "hosttests/cases/test_udm_core.c"
+      "source": "hosttests/cases/test_udm_core.c",
+      "subject": "udm-core",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_udm_hotplug_pm",
@@ -6800,7 +8393,10 @@
         "drivers.udm.hotplug_pm"
       ],
       "link": "udm-hotplug-pm",
-      "source": "hosttests/cases/test_udm_hotplug_pm.c"
+      "source": "hosttests/cases/test_udm_hotplug_pm.c",
+      "subject": "udm-hotplug-pm",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_uefi_boot_config",
@@ -6813,7 +8409,10 @@
         "boot.uefi.config"
       ],
       "link": "uefi-boot-config",
-      "source": "hosttests/cases/test_uefi_boot_config.c"
+      "source": "hosttests/cases/test_uefi_boot_config.c",
+      "subject": "uefi-boot-config",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_unix_socket",
@@ -6824,7 +8423,10 @@
       "isolation": "none",
       "scenarios": [],
       "link": "unix-socket",
-      "source": "hosttests/cases/test_unix_socket.c"
+      "source": "hosttests/cases/test_unix_socket.c",
+      "subject": "unix-socket",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_unwind_aarch64",
@@ -6836,7 +8438,10 @@
       "scenarios": [
         "intr.unwind_aarch64.unit"
       ],
-      "source": "hosttests/cases/test_unwind_aarch64.c"
+      "source": "hosttests/cases/test_unwind_aarch64.c",
+      "subject": "hosttests/cases/test_unwind_aarch64.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_unwind_fixup_x86",
@@ -6848,7 +8453,10 @@
       "scenarios": [
         "intr.unwind_fixup_x86.unit"
       ],
-      "source": "hosttests/cases/test_unwind_fixup_x86.c"
+      "source": "hosttests/cases/test_unwind_fixup_x86.c",
+      "subject": "hosttests/cases/test_unwind_fixup_x86.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_unwind_x86_stack",
@@ -6860,7 +8468,10 @@
       "scenarios": [
         "intr.unwind_x86_stack.unit"
       ],
-      "source": "hosttests/cases/test_unwind_x86_stack.c"
+      "source": "hosttests/cases/test_unwind_x86_stack.c",
+      "subject": "hosttests/cases/test_unwind_x86_stack.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_usb_boot_runner",
@@ -6870,7 +8481,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_usb_boot_runner.py"
+      "source": "qemutests/test_usb_boot_runner.py",
+      "subject": "qemutests/test_usb_boot_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6885,7 +8499,10 @@
       "source": "hosttests/cases/test_usb_devfs.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_usb_devfs.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_usb_hid_report",
@@ -6898,7 +8515,10 @@
         "drivers.usb.hid_report"
       ],
       "link": "usb-hid-report",
-      "source": "hosttests/cases/test_usb_hid_report.c"
+      "source": "hosttests/cases/test_usb_hid_report.c",
+      "subject": "usb-hid-report",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_usb_hid_runner",
@@ -6908,7 +8528,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_usb_hid_runner.py"
+      "source": "qemutests/test_usb_hid_runner.py",
+      "subject": "qemutests/test_usb_hid_runner.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "id": "test_usb_msc",
@@ -6921,7 +8544,10 @@
         "drivers.usb.msc"
       ],
       "link": "usb-msc",
-      "source": "hosttests/cases/test_usb_msc.c"
+      "source": "hosttests/cases/test_usb_msc.c",
+      "subject": "usb-msc",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -6936,7 +8562,12 @@
       "source": "hosttests/cases/test_user_log.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_user_log.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "kind": "host_test",
@@ -6951,7 +8582,12 @@
       "source": "hosttests/cases/test_user_log.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_user_log.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_user_protected_ranges",
@@ -6962,7 +8598,10 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-pranges",
-      "source": "hosttests/cases/test_user_protected_ranges.c"
+      "source": "hosttests/cases/test_user_protected_ranges.c",
+      "subject": "hosttests/cases/test_user_protected_ranges.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_user_resident",
@@ -6975,7 +8614,10 @@
         "memory.user_resident.ownership"
       ],
       "link": "user-resident",
-      "source": "hosttests/cases/test_user_resident.c"
+      "source": "hosttests/cases/test_user_resident.c",
+      "subject": "user-resident",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_user_stack_writer",
@@ -6988,7 +8630,10 @@
         "memory.user_stack.writer"
       ],
       "link": "user-stack-writer",
-      "source": "hosttests/cases/test_user_stack_writer.c"
+      "source": "hosttests/cases/test_user_stack_writer.c",
+      "subject": "user-stack-writer",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7003,7 +8648,10 @@
       "source": "hosttests/cases/test_user_vm.c",
       "origin": {
         "from": "hosttests/TEST_BINS_backfill"
-      }
+      },
+      "subject": "hosttests/cases/test_user_vm.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_user_vm_range",
@@ -7016,7 +8664,10 @@
         "memory.user_vm.range_edit"
       ],
       "link": "user-vm-range",
-      "source": "hosttests/cases/test_user_vm_range.c"
+      "source": "hosttests/cases/test_user_vm_range.c",
+      "subject": "user-vm-range",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_user_write_cow",
@@ -7027,7 +8678,10 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-uwrite-cow",
-      "source": "hosttests/cases/test_user_write_cow.c"
+      "source": "hosttests/cases/test_user_write_cow.c",
+      "subject": "hosttests/cases/test_user_write_cow.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_vc_mbox_fb",
@@ -7039,7 +8693,12 @@
       "scenarios": [
         "display.fb.vc_mbox_fb"
       ],
-      "source": "hosttests/cases/test_vc_mbox_fb.c"
+      "source": "hosttests/cases/test_vc_mbox_fb.c",
+      "subject": "hosttests/cases/test_vc_mbox_fb.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_verify_published_image",
@@ -7049,7 +8708,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_verify_published_image.py"
+      "source": "qemutests/test_verify_published_image.py",
+      "subject": "qemutests/test_verify_published_image.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7064,7 +8726,10 @@
       "source": "hosttests/cases/test_vfs_append.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vfs_append.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7079,7 +8744,10 @@
       "source": "hosttests/cases/test_vfs_basic.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vfs_basic.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7094,7 +8762,10 @@
       "source": "hosttests/cases/test_vfs_dcache.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vfs_dcache.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7109,7 +8780,10 @@
       "source": "hosttests/cases/test_vfs_fs_registry.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vfs_fs_registry.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7124,7 +8798,10 @@
       "source": "hosttests/cases/test_vfs_iops_fops.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vfs_iops_fops.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7139,7 +8816,10 @@
       "source": "hosttests/cases/test_vfs_mount_tree.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vfs_mount_tree.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_virtio_blk_udm",
@@ -7152,7 +8832,10 @@
         "drivers.udm.virtio_blk"
       ],
       "link": "virtio-blk-udm",
-      "source": "hosttests/cases/test_virtio_blk_udm.c"
+      "source": "hosttests/cases/test_virtio_blk_udm.c",
+      "subject": "virtio-blk-udm",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7167,7 +8850,12 @@
       "source": "hosttests/cases/test_virtio_net_instances.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_virtio_net_instances.c",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_virtio_net_mmio",
@@ -7180,7 +8868,12 @@
         "net.virtio.mmio_core"
       ],
       "link": "virtio-net-mmio",
-      "source": "hosttests/cases/test_virtio_net_mmio.c"
+      "source": "hosttests/cases/test_virtio_net_mmio.c",
+      "subject": "virtio-net-mmio",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "id": "test_virtio_pci_net",
@@ -7193,7 +8886,12 @@
         "net.virtio.pci_modern"
       ],
       "link": "virtio-pci-net",
-      "source": "hosttests/cases/test_virtio_pci_net.c"
+      "source": "hosttests/cases/test_virtio_pci_net.c",
+      "subject": "virtio-pci-net",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
     },
     {
       "kind": "host_test",
@@ -7208,7 +8906,10 @@
       "source": "hosttests/cases/test_vmm_ack_wraparound.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vmm_ack_wraparound.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7223,7 +8924,10 @@
       "source": "hosttests/cases/test_vmm_caller_audit.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vmm_caller_audit.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_vmm_gate_migration",
@@ -7236,7 +8940,10 @@
         "sched.vmm_gate.migration"
       ],
       "link": "vmm-gate-migration",
-      "source": "hosttests/cases/test_vmm_gate_migration.c"
+      "source": "hosttests/cases/test_vmm_gate_migration.c",
+      "subject": "vmm-gate-migration",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7251,7 +8958,10 @@
       "source": "hosttests/cases/test_vmm_prot_none.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vmm_prot_none.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7266,7 +8976,10 @@
       "source": "hosttests/cases/test_vmm_replace_protocol.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vmm_replace_protocol.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7281,7 +8994,10 @@
       "source": "hosttests/cases/test_vmm_semantic_header.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_vmm_semantic_header.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7296,7 +9012,10 @@
       "source": "hosttests/cases/test_wait_basic.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_wait_basic.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7311,7 +9030,10 @@
       "source": "hosttests/cases/test_waitpid.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_waitpid.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_wm_client",
@@ -7323,7 +9045,12 @@
       "scenarios": [
         "gui.wm.client"
       ],
-      "source": "hosttests/cases/test_wm_client.c"
+      "source": "hosttests/cases/test_wm_client.c",
+      "subject": "hosttests/cases/test_wm_client.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_wm_compositor",
@@ -7335,7 +9062,12 @@
       "scenarios": [
         "gui.wm.compositor"
       ],
-      "source": "hosttests/cases/test_wm_compositor.c"
+      "source": "hosttests/cases/test_wm_compositor.c",
+      "subject": "hosttests/cases/test_wm_compositor.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_wm_proto",
@@ -7347,7 +9079,12 @@
       "scenarios": [
         "gui.wm.proto"
       ],
-      "source": "hosttests/cases/test_wm_proto.c"
+      "source": "hosttests/cases/test_wm_proto.c",
+      "subject": "hosttests/cases/test_wm_proto.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_wm_tcp",
@@ -7359,7 +9096,12 @@
       "scenarios": [
         "gui.wm.tcp_transport"
       ],
-      "source": "hosttests/cases/test_wm_tcp.c"
+      "source": "hosttests/cases/test_wm_tcp.c",
+      "subject": "hosttests/cases/test_wm_tcp.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
     },
     {
       "id": "test_x86_ap_gdt_tss",
@@ -7372,7 +9114,10 @@
         "intr.x86_ap_gdt_tss.unit"
       ],
       "link": "x86-ap-gdt-tss",
-      "source": "hosttests/cases/test_x86_ap_gdt_tss.c"
+      "source": "hosttests/cases/test_x86_ap_gdt_tss.c",
+      "subject": "x86-ap-gdt-tss",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_x86_aslr_exec",
@@ -7384,7 +9129,10 @@
       "scenarios": [
         "memory.aslr.x86_exec"
       ],
-      "source": "hosttests/cases/test_x86_aslr_exec.c"
+      "source": "hosttests/cases/test_x86_aslr_exec.c",
+      "subject": "hosttests/cases/test_x86_aslr_exec.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_x86_aslr_mmap",
@@ -7396,7 +9144,10 @@
       "scenarios": [
         "memory.aslr.x86_mmap"
       ],
-      "source": "hosttests/cases/test_x86_aslr_mmap.c"
+      "source": "hosttests/cases/test_x86_aslr_mmap.c",
+      "subject": "hosttests/cases/test_x86_aslr_mmap.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_x86_backing_residency",
@@ -7409,7 +9160,10 @@
         "memory.shared_backing.x86_residency"
       ],
       "link": "x86-backing-residency",
-      "source": "hosttests/cases/test_x86_backing_residency.c"
+      "source": "hosttests/cases/test_x86_backing_residency.c",
+      "subject": "x86-backing-residency",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_x86_intr_fault",
@@ -7419,7 +9173,10 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
-      "source": "qemutests/test_x86_intr_fault.py"
+      "source": "qemutests/test_x86_intr_fault.py",
+      "subject": "qemutests/test_x86_intr_fault.py",
+      "scope": "harness",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7434,7 +9191,10 @@
       "source": "hosttests/cases/test_x86_intr_probe.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_x86_intr_probe.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7449,7 +9209,10 @@
       "source": "hosttests/cases/test_x86_ipi_ready_publish.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_x86_ipi_ready_publish.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_x86_madt_parse",
@@ -7462,7 +9225,10 @@
         "intr.madt.parse"
       ],
       "link": "x86-madt-parse",
-      "source": "hosttests/cases/test_x86_madt_parse.c"
+      "source": "hosttests/cases/test_x86_madt_parse.c",
+      "subject": "x86-madt-parse",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7477,7 +9243,10 @@
       "source": "hosttests/cases/test_x86_smp_boot_sync.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_x86_smp_boot_sync.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_x86_user_stack",
@@ -7490,7 +9259,10 @@
         "memory.user_stack.x86_install"
       ],
       "link": "x86-user-stack",
-      "source": "hosttests/cases/test_x86_user_stack.c"
+      "source": "hosttests/cases/test_x86_user_stack.c",
+      "subject": "x86-user-stack",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7505,7 +9277,10 @@
       "source": "hosttests/cases/test_x86_vmm_backend.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_x86_vmm_backend.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_xhci_dma",
@@ -7518,7 +9293,10 @@
         "drivers.xhci.dma"
       ],
       "link": "xhci-dma",
-      "source": "hosttests/cases/test_xhci_dma.c"
+      "source": "hosttests/cases/test_xhci_dma.c",
+      "subject": "xhci-dma",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_xhci_hid_desc",
@@ -7531,7 +9309,10 @@
         "drivers.xhci.hid_desc"
       ],
       "link": "xhci-hid-desc",
-      "source": "hosttests/cases/test_xhci_hid_desc.c"
+      "source": "hosttests/cases/test_xhci_hid_desc.c",
+      "subject": "xhci-hid-desc",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_xhci_hid_service",
@@ -7544,7 +9325,10 @@
         "drivers.xhci.hid_service"
       ],
       "link": "xhci-hid-service",
-      "source": "hosttests/cases/test_xhci_hid_service.c"
+      "source": "hosttests/cases/test_xhci_hid_service.c",
+      "subject": "xhci-hid-service",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7559,7 +9343,10 @@
       "source": "hosttests/cases/test_xhci_init.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_xhci_init.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "test_xhci_intr_in",
@@ -7572,7 +9359,10 @@
         "drivers.xhci.intr_in"
       ],
       "link": "xhci-intr-in",
-      "source": "hosttests/cases/test_xhci_intr_in.c"
+      "source": "hosttests/cases/test_xhci_intr_in.c",
+      "subject": "xhci-intr-in",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7587,7 +9377,10 @@
       "source": "hosttests/cases/test_xhci_phase2.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_xhci_phase2.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "kind": "host_test",
@@ -7602,7 +9395,10 @@
       "source": "hosttests/cases/test_xhci_phase3.c",
       "origin": {
         "from": "hosttests/inventory"
-      }
+      },
+      "subject": "hosttests/cases/test_xhci_phase3.c",
+      "scope": "core",
+      "requires": []
     },
     {
       "id": "usb-boot",
@@ -7629,7 +9425,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.usb_boot",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "usb-hid",
@@ -7656,7 +9455,10 @@
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
       "runner_module": "qemutests.usb_hid",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "wm",
@@ -7683,7 +9485,10 @@
       "flavor": "OS01_TESTD=1",
       "image_var": "$(BUILD_DIR)/image/testd/disk.img",
       "runner_module": "qemutests.wm_e2e_test",
-      "source": "qemutests/suites.py"
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
     },
     {
       "id": "x86_64_kernel_layout_test",
@@ -7694,7 +9499,10 @@
       "isolation": "none",
       "scenarios": [],
       "entrypoint": "test-kernel-layout",
-      "source": "qemutests/x86_64_kernel_layout_test.py"
+      "source": "qemutests/x86_64_kernel_layout_test.py",
+      "subject": "qemutests/x86_64_kernel_layout_test.py",
+      "scope": "static",
+      "requires": []
     },
     {
       "id": "x86_64_systest_repeat",
@@ -7706,7 +9514,10 @@
       "scenarios": [],
       "profile": "x86_64-clang",
       "entrypoint": "test-syscall-repeat",
-      "source": "qemutests/x86_64_systest_repeat.py"
+      "source": "qemutests/x86_64_systest_repeat.py",
+      "subject": "qemutests/x86_64_systest_repeat.py",
+      "scope": "qemu_e2e",
+      "requires": []
     }
   ],
   "ignored": []

@@ -145,17 +145,16 @@ def arch_flags(repo_root: Path, arch: str) -> List[str]:
         "-I",
         str(kernel_inc / "net"),
     ]
+    # Static audit uses the repository's target headers directly; it must not
+    # require a published sysroot (or any third-party submodule).
+    libc_include = repo_root / "libc" / "include"
+    flags += ["-I", str(libc_include)]
     if arch == "x86_64":
-        sysroot = repo_root / "build" / "x86_64-clang" / "sysroot" / "usr" / "include"
         flags += [
-            "-isystem",
-            str(sysroot),
             "-D__CLANG_STDINT_H",
             "-include",
-            str(sysroot / "stdint.h"),
+            str(libc_include / "stdint.h"),
         ]
-    else:
-        flags += ["-I", str(repo_root / "libc" / "include")]
     return flags
 
 

@@ -14,6 +14,11 @@ $(error OS01_PROFILE_FILE='$(OS01_PROFILE_FILE)' does not exist; invoke from the
 endif
 include $(OS01_PROFILE_FILE)
 
+# Resolve selected cases from generated metadata before loading subsystem
+# rules; narrow selections only load the rule files their cases need.
+include $(OS01_ROOT)/mk/generated/test-scope.mk
+include $(OS01_ROOT)/mk/tests/host-selection.mk
+
 .DEFAULT_GOAL := all
 
 include mk/common.mk
@@ -22,6 +27,7 @@ include mk/registry.mk
 
 # Subsystem host tests
 include mk/framework.mk
+ifeq ($(HOST_TEST_MODE),full)
 include mk/libc.mk
 include mk/memory.mk
 include mk/sched.mk
@@ -37,6 +43,9 @@ include mk/gui.mk
 include mk/doom.mk
 include mk/ospkg.mk
 include mk/fand.mk
+else
+include $(foreach f,$(filter-out common.mk framework.mk registry.mk runner.mk,$(HOST_TEST_RULEFILES)),$(OS01_ROOT)/hosttests/mk/$(f))
+endif
 include $(TESTS_DIR)/mk/generated/test-link-rules.mk
 
 .PHONY: all clean

@@ -42,6 +42,10 @@ INITTAB_FILE := $(if $(filter aarch64-clang,$(PROFILE)),config/inittab.aarch64,c
 endif
 
 include $(base)/mk/project.mk
+# Test selection is resolved from generated metadata before any component or
+# test rule is loaded, so unselected dependencies never enter the graph.
+include $(OS01_ROOT)/mk/generated/test-scope.mk
+include $(OS01_ROOT)/mk/tests/host-selection.mk
 # Cross-component dependency graph (spec: mk/components/*.mk is the only
 # place that wires components together). sysroot.mk is the single writer of
 # the sysroot; runtime.mk owns compiler-runtime provider resolution and

@@ -4,9 +4,16 @@ HOST_TEST_JOBS ?= 1
 .PHONY: test
 test: check-test-catalog check-scenarios test-host test-framework-contract test-assertion-policy
 
+ifeq ($(HOST_TEST_MODE),full)
+TEST_HOST_PREREQS := $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
+else
+TEST_HOST_PREREQS := $(HOST_TEST_REQUIRED_PREREQS) $(if $(and $(HOST_TEST_NEEDS_SYSROOT),$(filter userland,$(PROFILE_CAPABILITIES))),$(SYSROOT_STAMP))
+endif
+
 .PHONY: test-host test-pmm-boot-reservation test-m1-host test-arch9-host test-resolution-host test-gui-host
-test-host: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
+test-host: $(TEST_HOST_PREREQS)
 	$(call require_capability,x86-qemu)
+ifeq ($(HOST_TEST_MODE),full)
 	@$(call os01_submake,hosttests,run HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
 	python3 qemutests/pmm_boot_reservation_test.py
 	python3 qemutests/test_kernel_selftest_result.py
@@ -14,6 +21,9 @@ test-host: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	python3 tools/tests/check_ptls_fixture.py --selftest
 	python3 tools/tests/test_kernel_headers.py
 	python3 tools/tests/test_cursor_icon.py
+else
+	@$(call os01_submake,hosttests,run-selected HOST_TEST_BINARIES="$(HOST_TEST_SELECTED_BINS)" HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
+endif
 
 # Offline font asset regeneration check (requires Pillow + DejaVuSans.ttf; kept
 # out of default test-host so CI containers without PIL/FreeType parity stay green).
@@ -22,9 +32,10 @@ check-gfont:
 	python3 tools/gen_gfont.py --check
 
 .PHONY: test-host-case
-test-host-case: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
+TEST_HOST_CASE_PREREQS := $(if $(strip $(HOST_TEST_BINARIES)),$(HOST_TEST_REQUIRED_PREREQS) $(if $(and $(HOST_TEST_NEEDS_SYSROOT),$(filter userland,$(PROFILE_CAPABILITIES))),$(SYSROOT_STAMP)),$(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP)))
+test-host-case: $(TEST_HOST_CASE_PREREQS)
 	$(call require_capability,x86-qemu)
-	@$(call os01_submake,hosttests,run-selected HOST_TEST_BINARIES="$(HOST_TEST_BINARIES)" HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
+	@$(call os01_submake,hosttests,run-selected HOST_TEST_BINARIES="$(HOST_TEST_SELECTED_BINS)" HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
 
 test-pmm-boot-reservation:
 	python3 qemutests/pmm_boot_reservation_test.py

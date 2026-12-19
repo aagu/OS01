@@ -115,6 +115,17 @@ test-static: test-static-prereqs
 
 else
 
+# Catalogued static audits are selectable through CASE=<entrypoint suffix>;
+# only the selected audit's declared prerequisites are prepared.
+STATIC_SELECTED_TARGET := $(STATIC_CASE_TARGET_$(CASE))
+ifneq ($(strip $(STATIC_SELECTED_TARGET)),)
+STATIC_SELECTED_PREREQS := $(foreach t,$(STATIC_CASE_REQUIRES_$(CASE)),$(if $(filter sysroot,$(t)),$(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP)),$(if $(filter path:%,$(t)),$(OS01_ROOT)/$(patsubst path:%,%,$(t)),$(if $(filter thirdpart:%,$(t)),$(OS01_ROOT)/thirdpart/$(patsubst thirdpart:%,%,$(t)),))))
+.PHONY: test-static
+test-static: $(STATIC_SELECTED_PREREQS)
+	@echo "  [test-static] CASE=$(CASE): $(STATIC_SELECTED_TARGET)"
+	+$(MAKE) --no-print-directory CASE= $(STATIC_SELECTED_TARGET) $(if $(OS01_SUBMAKE_ARGS),$(OS01_SUBMAKE_ARGS),)
+else
+
 # Focused compile-only selectors.  sched-common-compile (frozen command:
 # `make PROFILE=aarch64-clang test-static CASE=sched-common-compile`)
 # compiles the arch-neutral scheduler TUs with the real aarch64
@@ -147,9 +158,10 @@ _test-static-case-mm-header-boundary: $(if $(filter x86_64-clang,$(PROFILE)),$(S
 test-static: _test-static-case-$(CASE)
 	@case "$(CASE)" in \
 	  sched-common-compile|mm-header-boundary) echo "  [test-static] CASE=$(CASE) done" ;; \
-	  *) echo "ERROR: unknown CASE='$(CASE)'; valid: $(STATIC_CASES_VALID)" >&2; exit 1 ;; \
+	  *) echo "ERROR: unknown CASE='$(CASE)'; valid: $(STATIC_CASES_VALID) $(STATIC_CASE_NAMES)" >&2; exit 1 ;; \
 	esac
 
+endif # catalogued static case
 endif # CASE
 
 # ── test-gui-incremental: the GUI library's incremental contract ──
