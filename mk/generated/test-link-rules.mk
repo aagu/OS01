@@ -408,12 +408,6 @@ $(TEST_BLD)/test_desktop_state.o: $(TEST_CASES)/test_desktop_state.c
 $(TEST_BLD)/test_desktop_state.elf: $(TEST_BLD)/test_desktop_state.o $(LINK_GROUP_desktop-state)
 	$(HOST_CC) $(LINK_LDFLAGS_desktop-state) -o $@ $^
 
-$(TEST_BLD)/test_devfs_input_dispatch.o: $(TEST_CASES)/test_devfs_input_dispatch.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_devfs-input-dispatch)),$(LINK_CFLAGS_devfs-input-dispatch),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_devfs_input_dispatch.elf: $(TEST_BLD)/test_devfs_input_dispatch.o $(LINK_GROUP_devfs-input-dispatch)
-	$(HOST_CC) $(LINK_LDFLAGS_devfs-input-dispatch) -o $@ $^
-
 $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_device-boot)),$(LINK_CFLAGS_device-boot),$(HOST_CFLAGS)) -c $< -o $@
@@ -1170,29 +1164,17 @@ $(TEST_BLD)/test_pmm_slab_lock_suite.o: $(TEST_CASES)/test_pmm_slab_lock_suite.c
 $(TEST_BLD)/test_pmm_slab_lock_suite.elf: $(TEST_BLD)/test_pmm_slab_lock_suite.o $(LINK_GROUP_pmm-slab-lock-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_pmm-slab-lock-suite) -o $@ $^
 
-$(TEST_BLD)/test_poll_capacity.o: $(TEST_CASES)/test_poll_capacity.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll-capacity)),$(LINK_CFLAGS_poll-capacity),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_poll_capacity.elf: $(TEST_BLD)/test_poll_capacity.o $(LINK_GROUP_poll-capacity)
-	$(HOST_CC) $(LINK_LDFLAGS_poll-capacity) -o $@ $^
-
-$(TEST_BLD)/test_poll_requested.o: $(TEST_CASES)/test_poll_requested.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll-requested)),$(LINK_CFLAGS_poll-requested),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_poll_requested.elf: $(TEST_BLD)/test_poll_requested.o $(LINK_GROUP_poll-requested)
-	$(HOST_CC) $(LINK_LDFLAGS_poll-requested) -o $@ $^
-
 $(TEST_BLD)/test_poll_signal_classification.o: $(TEST_CASES)/test_poll_signal_classification.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll)),$(LINK_CFLAGS_poll),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_poll_signal_classification.elf: $(TEST_BLD)/test_poll_signal_classification.o $(LINK_GROUP_poll)
 	$(HOST_CC) $(LINK_LDFLAGS_poll) -o $@ $^
 
-$(TEST_BLD)/test_poll_waitqueue_handshake.o: $(TEST_CASES)/test_poll_waitqueue_handshake.c
+$(TEST_BLD)/test_poll_suite.o: $(TEST_CASES)/test_poll_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll-waitqueue-handshake)),$(LINK_CFLAGS_poll-waitqueue-handshake),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_poll_waitqueue_handshake.elf: $(TEST_BLD)/test_poll_waitqueue_handshake.o $(LINK_GROUP_poll-waitqueue-handshake)
-	$(HOST_CC) $(LINK_LDFLAGS_poll-waitqueue-handshake) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll-suite)),$(LINK_CFLAGS_poll-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_poll_suite.elf: $(TEST_BLD)/test_poll_suite.o $(LINK_GROUP_poll-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_poll-suite) -o $@ $^
 
 $(TEST_BLD)/test_process_image_lifecycle.o: $(TEST_CASES)/test_process_image_lifecycle.c
 	@mkdir -p $(TEST_BLD)

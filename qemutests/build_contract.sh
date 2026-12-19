@@ -40,7 +40,7 @@ legacy-components)
 legacy)
     # Same scan + parse-time invocations as legacy-components, extended
     # to include the hosttests/ host-test machinery (Task 4).
-    ! rg -n 'toolchain\.mk|build/\$\(ARCH\)|Legacy standalone|ifndef OS01_PROFILE_FILE|hosttests/build|build/test_poll_requested\.elf' \
+    ! rg -n 'toolchain\.mk|build/\$\(ARCH\)|Legacy standalone|ifndef OS01_PROFILE_FILE|hosttests/build|build/test_poll_suite\.elf' \
       kernel libc user boot/uefi hosttests
     for d in kernel libc user boot/uefi hosttests; do
         log=$(mktemp)
@@ -264,13 +264,14 @@ EOF
         echo "  [sysroot-headers] header-level incremental rebuild contract holds"
         ;;
     host-test)
-        # The focused poll-test binary lives under the profile's
-        # host-test dir, not under hosttests/build or root-level build/.
-        test -f "$base/host-test/test_poll_requested.elf"
+        # The focused poll-test binary (the aggregated fs poll suite)
+        # lives under the profile's host-test dir, not under
+        # hosttests/build or root-level build/.
+        test -f "$base/host-test/test_poll_suite.elf"
         test ! -e hosttests/build
-        test ! -e build/test_poll_requested.elf
+        test ! -e build/test_poll_suite.elf
         # The hard `test -f` above already failed if the binary is absent.
-        "$base/host-test/test_poll_requested.elf"
+        "$base/host-test/test_poll_suite.elf"
         make PROFILE="$profile" clean
         test ! -d "$base/host-test"
         ;;

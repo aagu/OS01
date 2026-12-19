@@ -297,44 +297,32 @@ LINK_LDFLAGS_kqueue = -Wl,--gc-sections
 LINK_GROUP_kqueue := $(TEST_BLD)/kqueue_production.o $(POLL_PRODUCTION_OBJS)
 
 
-# test_poll_requested — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_poll-requested = $(POLL_HOST_CFLAGS)
-LINK_GROUP_poll-requested = $(POLL_PRODUCTION_OBJS)
-LINK_LDFLAGS_poll-requested = -Wl,--gc-sections
-
-
-
-# test_poll_waitqueue_handshake — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_poll-waitqueue-handshake = $(POLL_HOST_CFLAGS)
-LINK_GROUP_poll-waitqueue-handshake = $(POLL_PRODUCTION_OBJS)
-LINK_LDFLAGS_poll-waitqueue-handshake = -Wl,--gc-sections
-
-
-# ── ARCH-10 Task 7: the poll capacity contract ───────────────
-#
-# test_poll_capacity.c drives the REAL production poll/select code
-# and asserts the per-call capacity contract (the descriptor count is
-# bounded by the task's RLIMIT_NOFILE soft limit; both buffers are
-# heap-allocated; a wait chain that cannot be fully registered fails
-# with -ENOMEM instead of sleeping forever).
-
-# test_poll_capacity — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_poll-capacity = $(POLL_HOST_CFLAGS)
-LINK_GROUP_poll-capacity = $(POLL_PRODUCTION_OBJS)
-LINK_LDFLAGS_poll-capacity = -Wl,--gc-sections
+# Aggregated fs poll suite (link: poll-suite).  test_poll_suite.c merges
+# test_poll_requested / test_poll_waitqueue_handshake / test_poll_capacity /
+# test_devfs_input_dispatch (47 cases).  All four groups shared the same
+# build config (POLL_HOST_CFLAGS + POLL_PRODUCTION_OBJS) but defined
+# conflicting mocks for the production symbols; the suite carries one
+# parameterized mock layer whose semantics each group's setup selects
+# (kmalloc tracking/failure injection, wait-queue and schedule modes).
+LINK_CFLAGS_poll-suite = $(POLL_HOST_CFLAGS)
+LINK_GROUP_poll-suite = $(POLL_PRODUCTION_OBJS)
+LINK_LDFLAGS_poll-suite = -Wl,--gc-sections
 
 
 # ── ARCH-10 Task 7: the NOFILE=64 build of the SAME poll code ──
 #
 # The default build caps a poll() call at the compile-time descriptor
 # capacity (16); a task with a raised soft limit must still be able to
-# poll more descriptors.  This is a REAL SECOND BUILD of the same
-# production sources with -DOS01_NOFILE_CAPACITY=64: every layout
-# consumer (the production objects, the case TU and the NOFILE
+# poll more descriptors.  This is a REAL SECOND BUILD of the poll
+# suite source with -DOS01_NOFILE_CAPACITY=64: every layout
+# consumer (the production objects, the suite TU and the NOFILE
 # soft-limit stub) is compiled into a SEPARATE object directory, so the
 # 16-layout objects are never mixed with the 64-layout ones.  The stub
 # reports the capacity of ITS OWN build, so the 64 build's soft limit
-# really is 64.
+# really is 64.  Every capacity expectation in test_poll_suite.c is
+# derived from CAPACITY, so the same source asserts the same contract
+# in both layouts; the nofile64-specific admission case compiles in
+# only at CAPACITY >= 64.
 POLL64_BLD := $(TEST_BLD)/nofile64
 POLL64_HOST_CFLAGS := $(POLL_HOST_CFLAGS) -DOS01_NOFILE_CAPACITY=64
 
@@ -397,11 +385,11 @@ POLL64_PRODUCTION_OBJS := \
     $(POLL64_BLD)/nofile_soft_stub.o \
     $(VFS_APPEND_LINK_STUB_OBJ)
 
-$(POLL64_BLD)/test_poll_capacity.o: $(TEST_CASES)/test_poll_capacity.c
+$(POLL64_BLD)/test_poll_suite.o: $(TEST_CASES)/test_poll_suite.c
 	@mkdir -p $(POLL64_BLD)
 	$(HOST_CC) $(POLL64_HOST_CFLAGS) -c $< -o $@
 
-$(POLL64_BLD)/test_poll_nofile64.elf: $(POLL64_BLD)/test_poll_capacity.o $(POLL64_PRODUCTION_OBJS)
+$(POLL64_BLD)/test_poll_nofile64.elf: $(POLL64_BLD)/test_poll_suite.o $(POLL64_PRODUCTION_OBJS)
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 # PTY window resize notifications
@@ -431,19 +419,14 @@ LINK_LDFLAGS_pty-winsize = -Wl,--gc-sections -lpthread
 test-pty-winsize: $(TEST_BLD)/test_pty_winsize.elf
 	$<
 
-# devfs input dispatch
+# devfs input dispatch — merged into test_poll_suite (GUI-2 legacy
+# alias kept: CASE=devfs-input now runs the whole poll suite binary).
 .PHONY: test-gui-devfs-input
-test-gui-devfs-input: $(TEST_BLD)/test_devfs_input_dispatch.elf
+test-gui-devfs-input: $(TEST_BLD)/test_poll_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
-
-
-# test_devfs_input_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_devfs-input-dispatch = $(POLL_HOST_CFLAGS)
-LINK_GROUP_devfs-input-dispatch = $(POLL_PRODUCTION_OBJS)
-LINK_LDFLAGS_devfs-input-dispatch = -Wl,--gc-sections
 
 
 # ── ARCH-10 Task 6: NOFILE soft limit at descriptor installation ──
