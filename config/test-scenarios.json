@@ -2879,23 +2879,25 @@
       "owner": "host",
       "component": "sched",
       "behavior": "percpu",
-      "trigger": "host runner invokes test_percpu_layout.elf",
+      "trigger": "host runner invokes test_mm_header_suite.elf",
       "assertions": [
-        "test_percpu_layout passes all internal assertions"
+        "test_mm_header_suite passes all 11 internal test cases (percpu_layout, vmm_semantic_header)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_percpu_layout"
+        "assertion failure or exit-code mismatch in test_mm_header_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_percpu_layout.c",
-        "selector": "test_percpu_layout",
+        "source": "hosttests/cases/test_mm_header_suite.c",
+        "selector": "test_mm_header_suite",
+        "subcase": "test_percpu_t_size_bumped",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying sched module layout behavior"
+        "reason": "Primary host unit test verifying sched module layout behavior",
+        "distinct_risk": "Pins the percpu_t byte layout (PERCPU_DATA_SIZE, ipi_ready/tlb_ack_gen tail offsets) inside the aggregated header-contract suite; the vmm section of the same suite covers the public-header boundary, not this layout contract."
       }
     },
     {
@@ -4057,23 +4059,25 @@
       "owner": "host",
       "component": "memory",
       "behavior": "vmm",
-      "trigger": "host runner invokes test_vmm_semantic_header.elf",
+      "trigger": "host runner invokes test_mm_header_suite.elf",
       "assertions": [
-        "test_vmm_semantic_header passes all internal assertions"
+        "test_mm_header_suite passes all 11 internal test cases (percpu_layout, vmm_semantic_header)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_vmm_semantic_header"
+        "assertion failure or exit-code mismatch in test_mm_header_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_vmm_semantic_header.c",
-        "selector": "test_vmm_semantic_header",
+        "source": "hosttests/cases/test_mm_header_suite.c",
+        "selector": "test_mm_header_suite",
+        "subcase": "public_headers_hide_semantic_and_hw_bits",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying memory module semantic_header behavior"
+        "reason": "Primary host unit test verifying memory module semantic_header behavior",
+        "distinct_risk": "Pins the public VMM/MMU header boundary (VM_*/PAGE_* leakage, private-guard transitivity, private-layer positive contract) inside the aggregated header-contract suite; the percpu section covers the layout contract, not this boundary."
       }
     },
     {

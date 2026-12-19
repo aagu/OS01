@@ -7082,6 +7082,31 @@
       "source": "qemutests/test_mm_header_boundary.py"
     },
     {
+      "id": "test_mm_header_suite",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "mm-header-suite",
+      "framework": "none",
+      "subcases": [
+        "public_headers_hide_semantic_and_hw_bits",
+        "public_headers_hide_x86_hw_bits",
+        "public_headers_hide_pgd_shift_and_aliases",
+        "public_headers_do_not_pull_private_guards",
+        "public_tlb_shootdown_still_declared",
+        "arm_semantic_layer_behind_private_header",
+        "x86_private_layer_raw_api",
+        "test_percpu_t_size_bumped",
+        "test_percpu_t_field_offsets_aligned",
+        "test_percpu_t_tail_is_last_8_bytes",
+        "test_static_assert_holds"
+      ],
+      "source": "hosttests/cases/test_mm_header_suite.c"
+    },
+    {
       "id": "test_mock_core",
       "layer": "host",
       "subsystem": "framework",
@@ -7521,18 +7546,6 @@
       ],
       "link": "percpu-dynamic",
       "source": "hosttests/cases/test_percpu_dynamic.c"
-    },
-    {
-      "id": "test_percpu_layout",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "percpu-layout",
-      "framework": "none",
-      "source": "hosttests/cases/test_percpu_layout.c"
     },
     {
       "id": "test_pmm_boot_reservation",
@@ -8833,18 +8846,6 @@
       ],
       "link": "vmm-gate-migration",
       "source": "hosttests/cases/test_vmm_gate_migration.c"
-    },
-    {
-      "id": "test_vmm_semantic_header",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "vmm-semantic-header",
-      "framework": "none",
-      "source": "hosttests/cases/test_vmm_semantic_header.c"
     },
     {
       "id": "test_vmm_standalone_suite",

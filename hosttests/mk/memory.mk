@@ -490,7 +490,6 @@ test_vmm_standalone_suite: $(TEST_BLD)/test_vmm_standalone_suite.elf
 # Public VMM header contract (kept isolated without -include test_platform.h)
 
 # test_vmm_semantic_header — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_vmm-semantic-header = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
 
 
 .PHONY: test_vmm_semantic_header
@@ -1323,3 +1322,6 @@ LINK_GROUP_kasan-boundaries := \
 	$(TEST_BLD)/x86_vmm_kasan_host.o \
 	$(TEST_BLD)/user_resident_production.o \
 	$(TEST_BLD)/kasan_fork_helper.o
+
+# test_mm_header_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_mm-header-suite = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
