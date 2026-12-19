@@ -201,7 +201,7 @@ $(GUI_INTEGRATION_DIR)/gui_test_runtime.o: $(TEST_MOCK)/gui_test_runtime.c $(TES
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
 
-$(GUI_INTEGRATION_DIR)/test_gui_lvgl_integration.o: $(TEST_CASES)/test_gui_lvgl_integration.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
+$(GUI_INTEGRATION_DIR)/test_gui_integration_suite.o: $(TEST_CASES)/test_gui_integration_suite.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
 
@@ -225,8 +225,8 @@ GUI_INTEGRATION_WRAPS := \
     -Wl,--wrap=gfx_unbind_input \
     -Wl,--wrap=gfx_get_display_state
 
-$(TEST_BLD)/test_gui_lvgl_integration.elf: \
-		$(GUI_INTEGRATION_DIR)/test_gui_lvgl_integration.o \
+$(TEST_BLD)/test_gui_integration_suite.elf: \
+		$(GUI_INTEGRATION_DIR)/test_gui_integration_suite.o \
 		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
 		$(GUI_INTEGRATION_DIR)/platform.o \
 		$(GUI_WIDGET_UNIT_OBJS) \
@@ -240,7 +240,7 @@ $(TEST_BLD)/test_gui_lvgl_integration.elf: \
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-lvgl
-test-gui-lvgl: $(TEST_BLD)/test_gui_lvgl_integration.elf
+test-gui-lvgl: $(TEST_BLD)/test_gui_integration_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
@@ -819,62 +819,6 @@ $(TEST_BLD)/test_gui_input_lvgl.elf: \
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INPUT_LVGL_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
-
-# GUI-4: builtin A8 fonts, .gfont v1 on-demand loader, LRU cache, and fallback chain.
-$(GUI_WIDGET_DIR)/test_gui_font.o: $(TEST_CASES)/test_gui_font.c \
-		$(TEST_MOCK)/gui_test_runtime.h \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_font.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_font.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-font
-test-gui-font: $(TEST_BLD)/test_gui_font.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# GUI-4: extended widgets (SLIDER, single-line TEXTINPUT), get_text, scroll, and icons.
-$(GUI_WIDGET_DIR)/test_gui_widgets_ext.o: $(TEST_CASES)/test_gui_widgets_ext.c \
-		$(TEST_MOCK)/gui_test_runtime.h \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_widgets_ext.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_widgets_ext.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-widgets-ext
-test-gui-widgets-ext: $(TEST_BLD)/test_gui_widgets_ext.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
 
 # GUI-5b: libgui GUI_MODE_WINDOWED + GUI_INPUT_WINDOWED over real libwm + mock WM server.
 $(GUI_HOST_DIR)/test_gui_windowed.o: $(TEST_CASES)/test_gui_windowed.c $(GUI_HOST_UAPI_HEADERS)

@@ -1766,30 +1766,6 @@
       }
     },
     {
-      "id": "gui.gui.lvgl_integration",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "gui",
-      "trigger": "host runner invokes test_gui_lvgl_integration.elf",
-      "assertions": [
-        "test_gui_lvgl_integration passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_lvgl_integration"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_lvgl_integration.c",
-        "selector": "test_gui_lvgl_integration",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying gui module lvgl_integration behavior"
-      }
-    },
-    {
       "id": "gui.gui.platform",
       "owner": "host",
       "component": "gui",
@@ -12046,54 +12022,6 @@
       }
     },
     {
-      "id": "gui.font.gfont_and_fallback",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "font",
-      "trigger": "host runner invokes test_gui_font.elf",
-      "assertions": [
-        "builtin 5-size A8 ASCII fonts, UTF-8 decoding, .gfont v1 on-demand loader, LRU cache eviction, fallback rendering, refcounting, and corrupt file rejection pass all assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_font"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_font.c",
-        "selector": "test_gui_font",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying GUI-4 builtin A8 fonts and .gfont v1 on-demand fallback loader"
-      }
-    },
-    {
-      "id": "gui.widgets.slider_textinput_scroll",
-      "owner": "host",
-      "component": "gui",
-      "behavior": "widgets",
-      "trigger": "host runner invokes test_gui_widgets_ext.elf",
-      "assertions": [
-        "GUI_WIDGET_SLIDER, single-line GUI_WIDGET_TEXTINPUT, gui_widget_get_text, scroll APIs, GUI_EVENT_VALUE_CHANGED, and gui_widget_set_icon pass all assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_widgets_ext"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_gui_widgets_ext.c",
-        "selector": "test_gui_widgets_ext",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying GUI-4 slider, textinput, scroll, and icon widget contracts"
-      }
-    },
-    {
       "id": "gui.wm.proto",
       "owner": "host",
       "component": "gui",
@@ -12784,6 +12712,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying gui module widget behavior",
         "distinct_risk": "Covers native GUI widget lifecycle, layout, Material appearance, event bridge, and focus engine in one aggregated host suite."
+      }
+    },
+    {
+      "id": "gui.integration.suite",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "integration_suite",
+      "trigger": "host runner invokes test_gui_integration_suite.elf",
+      "assertions": [
+        "test_gui_integration_suite passes all 11 internal test cases (lvgl integration, font, widgets_ext)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gui_integration_suite"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui_integration_suite.c",
+        "selector": "test_gui_integration_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying gui module lvgl_integration behavior",
+        "distinct_risk": "Covers real LVGL integration/lifecycle/OOM, builtin A8/.gfont LRU font loader, and extended slider/textinput/scroll/icon widgets in one aggregated host suite."
       }
     }
   ]

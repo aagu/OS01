@@ -5918,18 +5918,6 @@
       "source": "qemutests/test_gui_desktop_runner.py"
     },
     {
-      "id": "test_gui_font",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "gui.font.gfont_and_fallback"
-      ],
-      "source": "hosttests/cases/test_gui_font.c"
-    },
-    {
       "id": "test_gui_input_decode",
       "layer": "host",
       "subsystem": "gui",
@@ -5980,14 +5968,27 @@
       "source": "qemutests/test_gui_input_runner.py"
     },
     {
-      "id": "test_gui_lvgl_integration",
+      "id": "test_gui_integration_suite",
       "layer": "host",
       "subsystem": "gui",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_gui_lvgl_integration.c"
+      "subcases": [
+        "lvgl_test_real_lvgl_rendering",
+        "lvgl_test_real_lvgl_lifecycle",
+        "lvgl_test_real_lvgl_pool_oom_fatal",
+        "font_test_builtin_a8_fonts",
+        "font_test_utf8_decode_cases",
+        "font_test_gfont_load_fallback_and_render",
+        "font_test_gfont_lru_eviction",
+        "font_test_gfont_invalid_files",
+        "wext_test_slider_contract_and_keyboard",
+        "wext_test_textinput_editing_and_utf8_bounds",
+        "wext_test_scroll_and_icon_apis"
+      ],
+      "source": "hosttests/cases/test_gui_integration_suite.c"
     },
     {
       "id": "test_gui_platform",
@@ -6123,18 +6124,6 @@
         "focus_test_delete_batch_preserves_active_focus_on_live_sibling"
       ],
       "source": "hosttests/cases/test_gui_widget_suite.c"
-    },
-    {
-      "id": "test_gui_widgets_ext",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "gui.widgets.slider_textinput_scroll"
-      ],
-      "source": "hosttests/cases/test_gui_widgets_ext.c"
     },
     {
       "id": "test_gui_windowed",
