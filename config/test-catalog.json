@@ -6507,16 +6507,6 @@
       "source": "hosttests/cases/test_libc_environ.c"
     },
     {
-      "id": "test_libc_fflush",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_libc_fflush.c"
-    },
-    {
       "id": "test_libc_float_parse",
       "layer": "host",
       "subsystem": "libc",
@@ -6630,6 +6620,43 @@
       "source": "hosttests/cases/test_libc_stdio_registry.c"
     },
     {
+      "id": "test_libc_stdio_suite",
+      "layer": "host",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "libc-stdio-suite",
+      "subcases": [
+        "test_sprintf_strings",
+        "test_sprintf_integers",
+        "test_sprintf_hex",
+        "test_sprintf_multiple",
+        "test_sprintf_char",
+        "test_sprintf_ptr",
+        "test_sprintf_percent",
+        "test_sprintf_unsigned",
+        "test_sprintf_longlong",
+        "test_sprintf_size_t_modifier",
+        "test_sprintf_z_modifier_rejects_non_integer",
+        "test_snprintf_truncation",
+        "test_snprintf_truncation_value",
+        "test_snprintf_null_zero",
+        "test_vsnprintf_basic",
+        "test_sprintf_float",
+        "test_sprintf_wrappers",
+        "test_fflush_null_returns_zero",
+        "test_fflush_stdout_returns_zero",
+        "test_fflush_stderr_returns_zero",
+        "test_fflush_does_not_emit_extra_writes",
+        "test_fflush_unknown_pointer_returns_eof",
+        "test_fflush_fopen_then_fflush_returns_zero",
+        "test_fflush_after_fclose_returns_eof"
+      ],
+      "source": "hosttests/cases/test_libc_stdio_suite.c"
+    },
+    {
       "id": "test_libc_stream_state",
       "layer": "host",
       "subsystem": "libc",
@@ -6648,16 +6675,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_libc_time.c"
-    },
-    {
-      "id": "test_libc_vsprintf",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_libc_vsprintf.c"
     },
     {
       "id": "test_link_rules",

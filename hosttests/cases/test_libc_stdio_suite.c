@@ -1,15 +1,15 @@
 /* @os01-test
- * id: test_libc_vsprintf
+ * id: test_libc_stdio_suite
  * layer: host
  * subsystem: libc
  * timing: strict
  * tier: nightly
+ * link: libc-stdio-suite
  * scenarios: []
  */
-/*
- * test/cases/test_libc_vsprintf.c — vsprintf format string tests
- */
+/* Aggregated libc stdio host suite (vsprintf + fflush). */
 #include "test_framework.h"
+
 #include <string.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -40,14 +40,14 @@ static int my_vsnprintf(char *buf, unsigned long size, const char *fmt, ...) {
     return ret;
 }
 
-TEST_FUNC(test_sprintf_strings) {
+static void test_sprintf_strings(void) {
     char buf[256];
     int n = my_sprintf(buf, "hello %s", "world");
     assert_str_eq(buf, "hello world");
     assert_eq(n, 11);
 }
 
-TEST_FUNC(test_sprintf_integers) {
+static void test_sprintf_integers(void) {
     char buf[256];
     my_sprintf(buf, "%d", 42);
     assert_str_eq(buf, "42");
@@ -55,7 +55,7 @@ TEST_FUNC(test_sprintf_integers) {
     assert_str_eq(buf, "-42");
 }
 
-TEST_FUNC(test_sprintf_hex) {
+static void test_sprintf_hex(void) {
     char buf[256];
     my_sprintf(buf, "%x", 255);
     assert_str_eq(buf, "ff");
@@ -63,19 +63,19 @@ TEST_FUNC(test_sprintf_hex) {
     assert_str_eq(buf, "FF");
 }
 
-TEST_FUNC(test_sprintf_multiple) {
+static void test_sprintf_multiple(void) {
     char buf[256];
     my_sprintf(buf, "%s=%d", "count", 10);
     assert_str_eq(buf, "count=10");
 }
 
-TEST_FUNC(test_sprintf_char) {
+static void test_sprintf_char(void) {
     char buf[256];
     my_sprintf(buf, "char: %c", 'A');
     assert_str_eq(buf, "char: A");
 }
 
-TEST_FUNC(test_sprintf_ptr) {
+static void test_sprintf_ptr(void) {
     char buf[256];
     int n = my_sprintf(buf, "%p", (void*)0x1234);
     assert_true(n > 0);
@@ -84,13 +84,13 @@ TEST_FUNC(test_sprintf_ptr) {
     assert_true(strstr(buf, "1234") != NULL);
 }
 
-TEST_FUNC(test_sprintf_percent) {
+static void test_sprintf_percent(void) {
     char buf[256];
     my_sprintf(buf, "100%%");
     assert_str_eq(buf, "100%");
 }
 
-TEST_FUNC(test_sprintf_unsigned) {
+static void test_sprintf_unsigned(void) {
     char buf[256];
     my_sprintf(buf, "%u", 42u);
     assert_str_eq(buf, "42");
@@ -100,7 +100,7 @@ TEST_FUNC(test_sprintf_unsigned) {
     assert_str_eq(buf, "123456789012345");
 }
 
-TEST_FUNC(test_sprintf_longlong) {
+static void test_sprintf_longlong(void) {
     char buf[256];
     /* Current vsprintf only consumes a single 'l' qualifier, so "%llu"/"%lld"
      * fall through to the default handler and print the literal "%lu"/"%lld". */
@@ -117,7 +117,7 @@ TEST_FUNC(test_sprintf_longlong) {
  * mandates, NOT the unsigned long long the 'L'/'Z' spellings use.  The
  * value is the same on LP64, but the va_arg type has to be the real one
  * or a caller on a different data model silently reads the wrong slot. */
-TEST_FUNC(test_sprintf_size_t_modifier) {
+static void test_sprintf_size_t_modifier(void) {
     char buf[256];
 
     /* the unsigned spelling, including the full size_t range */
@@ -170,7 +170,7 @@ TEST_FUNC(test_sprintf_size_t_modifier) {
     assert_str_eq(buf, "1|2|3|end");
 }
 
-TEST_FUNC(test_sprintf_z_modifier_rejects_non_integer) {
+static void test_sprintf_z_modifier_rejects_non_integer(void) {
     char buf[256];
 
     /* 'z' is only defined for d/i/o/u/x/X/n.  An invalid spelling must
@@ -192,7 +192,7 @@ TEST_FUNC(test_sprintf_z_modifier_rejects_non_integer) {
     assert_str_eq(buf, "tail%z");
 }
 
-TEST_FUNC(test_snprintf_truncation) {
+static void test_snprintf_truncation(void) {
     char buf[16];
     int n = -1;
     int r1 = snprintf(buf, 3, "ab%ncd", &n);
@@ -207,7 +207,7 @@ TEST_FUNC(test_snprintf_truncation) {
     assert_str_eq(buf, "ab");
 }
 
-TEST_FUNC(test_snprintf_truncation_value) {
+static void test_snprintf_truncation_value(void) {
     char buf[16];
     /* snprintf must return the full would-be length, not size-1.
      * With size==1 only the NUL fits (cap-1 guard), so buf is empty. */
@@ -215,19 +215,19 @@ TEST_FUNC(test_snprintf_truncation_value) {
     assert_str_eq(buf, "");
 }
 
-TEST_FUNC(test_snprintf_null_zero) {
+static void test_snprintf_null_zero(void) {
     /* snprintf(NULL, 0, ...) must return the would-be length */
     assert_eq(snprintf(NULL, 0, "hello"), 5);
 }
 
-TEST_FUNC(test_vsnprintf_basic) {
+static void test_vsnprintf_basic(void) {
     char buf[16];
     int ret = my_vsnprintf(buf, sizeof(buf), "val=%d", 7);
     assert_eq(ret, 5);
     assert_str_eq(buf, "val=7");
 }
 
-TEST_FUNC(test_sprintf_float) {
+static void test_sprintf_float(void) {
     char b[128];
     /* defaults and integerization */
     my_sprintf(b, "%.0f", 2.5);      assert_str_eq(b, "2");
@@ -259,7 +259,7 @@ static int my_vasprintf(char **out, const char *fmt, ...)
     return r;
 }
 
-TEST_FUNC(test_sprintf_wrappers) {
+static void test_sprintf_wrappers(void) {
     /* vasprintf: allocate + render via the two-pass core */
     char *s = NULL;
     int n = my_vasprintf(&s, "%d-%s", 42, "x");
@@ -309,42 +309,109 @@ TEST_FUNC(test_sprintf_wrappers) {
     n = printf("abc%n", &k);
     assert_eq(k, 3);
     assert_eq(n, 3);
+    printf("\n");
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_sprintf_strings),
-    TEST_ENTRY(test_sprintf_integers),
-    TEST_ENTRY(test_sprintf_hex),
-    TEST_ENTRY(test_sprintf_multiple),
-    TEST_ENTRY(test_sprintf_char),
-    TEST_ENTRY(test_sprintf_ptr),
-    TEST_ENTRY(test_sprintf_percent),
-    TEST_ENTRY(test_sprintf_unsigned),
-    TEST_ENTRY(test_sprintf_longlong),
-    TEST_ENTRY(test_sprintf_size_t_modifier),
-    TEST_ENTRY(test_sprintf_z_modifier_rejects_non_integer),
-    TEST_ENTRY(test_snprintf_truncation),
-    TEST_ENTRY(test_snprintf_truncation_value),
-    TEST_ENTRY(test_snprintf_null_zero),
-    TEST_ENTRY(test_vsnprintf_basic),
-    TEST_ENTRY(test_sprintf_float),
-    TEST_ENTRY(test_sprintf_wrappers),
-TEST_LIST_END
 
-int main() {
-    printf("=== Test Runner ===\n");
-    int size = sizeof(__test_table) / sizeof(__test_table[0]);
-    for (int i = 0; i < size; i++) {
-        printf("\n--- %s ---\n", __test_table[i].name);
-        __test_table[i].fn();
-    }
-    int failed = __test_stats.failed;
-    printf("\n  ---\n");
-    printf("  Total: %d | Passed: %d | Failed: %d\n",
-           __test_stats.total, __test_stats.passed, failed);
-    if (failed > 0)
-        printf("  >>> SOME TESTS FAILED <<<\n");
-    else
-        printf("  >>> ALL TESTS PASSED <<<\n");
-    return failed > 0 ? 1 : 0;
+HOST_CASE(libc_stdio_suite, test_sprintf_strings, NULL, test_sprintf_strings, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_integers, NULL, test_sprintf_integers, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_hex, NULL, test_sprintf_hex, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_multiple, NULL, test_sprintf_multiple, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_char, NULL, test_sprintf_char, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_ptr, NULL, test_sprintf_ptr, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_percent, NULL, test_sprintf_percent, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_unsigned, NULL, test_sprintf_unsigned, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_longlong, NULL, test_sprintf_longlong, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_size_t_modifier, NULL, test_sprintf_size_t_modifier, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_z_modifier_rejects_non_integer, NULL, test_sprintf_z_modifier_rejects_non_integer, NULL);
+HOST_CASE(libc_stdio_suite, test_snprintf_truncation, NULL, test_snprintf_truncation, NULL);
+HOST_CASE(libc_stdio_suite, test_snprintf_truncation_value, NULL, test_snprintf_truncation_value, NULL);
+HOST_CASE(libc_stdio_suite, test_snprintf_null_zero, NULL, test_snprintf_null_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_vsnprintf_basic, NULL, test_vsnprintf_basic, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_float, NULL, test_sprintf_float, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_wrappers, NULL, test_sprintf_wrappers, NULL);
+
+/* ── fflush cases (from test_libc_fflush.c) ── */
+
+#include <stdio.h>
+
+/* The stream interface is declared by <stdio.h> (FILE has been opaque
+ * since T5: the public header no longer publishes a stream layout), so
+ * this test calls the declared prototypes directly.  fopen()/fclose() are
+ * the real ones, linked from libc_stdio_file.o. */
+
+static void test_fflush_null_returns_zero(void) {
+    /* POSIX: fflush(NULL) flushes ALL streams. With no streams to flush
+     * (and no per-stream buffer state in our libc), the contract is 0. */
+    int rc = fflush(NULL);
+    assert_eq(rc, 0);
 }
+
+static void test_fflush_stdout_returns_zero(void) {
+    /* stdout is a sentinel ((FILE*)2) that the resolver maps onto a real
+     * stream state. */
+    int rc = fflush(stdout);
+    assert_eq(rc, 0);
+}
+
+static void test_fflush_stderr_returns_zero(void) {
+    int rc = fflush(stderr);
+    assert_eq(rc, 0);
+}
+
+static void test_fflush_does_not_emit_extra_writes(void) {
+    /* Regression guard: with libc unbuffered, fflush must not cause an
+     * additional write(1, ...) call beyond what printf already issued.
+     * Captures the current "fflush is a no-op beyond validation" contract. */
+    shim_write_reset();
+    int n = printf("X");
+    assert_eq(n, 1);
+    int writes_before = shim_write_count();
+    int rc = fflush(stdout);
+    int writes_after  = shim_write_count();
+    assert_eq(rc, 0);
+    assert_eq(writes_after, writes_before);
+    printf("\n");
+}
+
+static void test_fflush_unknown_pointer_returns_eof(void) {
+    /* RED test: today fflush returns 0 for ANY void* — including
+     * clearly invalid pointers. POSIX says fflush returns EOF on error
+     * (including invalid stream argument). Once fflush tracks the
+     * fopen'd FILE list, this should return -1 for unregistered
+     * pointers. */
+    void *bogus = (void *)0xdeadbeef;
+    int rc = fflush(bogus);
+    assert_eq(rc, -1);
+}
+
+static void test_fflush_fopen_then_fflush_returns_zero(void) {
+    /* Companion to test_fflush_unknown_pointer_returns_eof: a stream
+     * that WAS registered via fopen() must be accepted by fflush(). */
+    void *fp = fopen("/dev/null", "w");
+    assert_not_null(fp);
+    int rc = fflush(fp);
+    assert_eq(rc, 0);
+    fclose(fp);
+}
+
+static void test_fflush_after_fclose_returns_eof(void) {
+    /* Once fclose()'d, the FILE* slot must be unregistered. A stale
+     * pointer (use-after-free) must be rejected by fflush(). */
+    void *fp = fopen("/dev/null", "w");
+    assert_not_null(fp);
+    fclose(fp);
+    int rc = fflush(fp);   /* stale pointer — must be rejected */
+    assert_eq(rc, -1);
+}
+
+
+HOST_CASE(libc_stdio_suite, test_fflush_null_returns_zero, NULL, test_fflush_null_returns_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_fflush_stdout_returns_zero, NULL, test_fflush_stdout_returns_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_fflush_stderr_returns_zero, NULL, test_fflush_stderr_returns_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_fflush_does_not_emit_extra_writes, NULL, test_fflush_does_not_emit_extra_writes, NULL);
+HOST_CASE(libc_stdio_suite, test_fflush_unknown_pointer_returns_eof, NULL, test_fflush_unknown_pointer_returns_eof, NULL);
+HOST_CASE(libc_stdio_suite, test_fflush_fopen_then_fflush_returns_zero, NULL, test_fflush_fopen_then_fflush_returns_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_fflush_after_fclose_returns_eof, NULL, test_fflush_after_fclose_returns_eof, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
