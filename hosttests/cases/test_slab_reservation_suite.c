@@ -1,9 +1,10 @@
 /* @os01-test
- * id: test_slab_idempotent_reservation
+ * id: test_slab_reservation_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: slab-reservation-suite
  * scenarios: []
  */
 /*
@@ -229,7 +230,7 @@ static uint64_t using_count_snapshot(void)
  * Layout: jloop_page_idx is the j-loop page (NOT pre-set);
  * first_slab_page_idx..first_slab_page_idx+7 are the 8 slab pages
  * (PRE-SET, simulating boot). */
-TEST_FUNC(test_8page_loop_idempotent_vs_boot_reservation)
+static void test_8page_loop_idempotent_vs_boot_reservation(void)
 {
     setup();
     /* Pre-set the 8 slab pages only; j-loop page is intentionally
@@ -266,7 +267,7 @@ TEST_FUNC(test_8page_loop_idempotent_vs_boot_reservation)
  * against the fix accidentally NOT marking frames on a clean boot
  * (which would silently lose 8 frames from the zone's using_count
  * tally and confuse any subsequent free_pages on those frames). */
-TEST_FUNC(test_clean_boot_marks_each_frame_once)
+static void test_clean_boot_marks_each_frame_once(void)
 {
     setup();
     assert_eq(using_count_snapshot(), 0UL);
@@ -294,7 +295,7 @@ TEST_FUNC(test_clean_boot_marks_each_frame_once)
  *
  * This is the bug-bugged "all 9 pre-set" case — the strongest
  * possible regression for the fix. */
-TEST_FUNC(test_jloop_and_8page_both_idempotent)
+static void test_jloop_and_8page_both_idempotent(void)
 {
     setup();
     pre_reserve(jloop_page_idx, 1);
@@ -313,14 +314,43 @@ TEST_FUNC(test_jloop_and_8page_both_idempotent)
     }
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_8page_loop_idempotent_vs_boot_reservation),
-    TEST_ENTRY(test_clean_boot_marks_each_frame_once),
-    TEST_ENTRY(test_jloop_and_8page_both_idempotent),
-TEST_LIST_END
 
-int main(void)
+/* ── x86 baseline case (from test_slab_basic_x86_count.c) ── */
+static void test_x86_baseline_marks_exactly_9_frames(void)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+    setup();
+    /* Sanity: fresh state, no pre-reservation. */
+    assert_eq(fixture_zone.page_using_count, 0UL);
+    for (int i = 0; i < N_PAGES / 64; i++) {
+        assert_eq(fixture_bits[i], 0UL);
+    }
+
+    slab_init();
+
+    /* j-loop + 8-page loop combined increment = 1 + 8 = 9. */
+    assert_eq(fixture_zone.page_using_count, 9UL);
+    assert_eq(fixture_zone.page_free_count, (uint64_t)(N_PAGES - 9));
+    /* The j-loop page bit is set (the 8-page loop covers a different
+     * 2 MiB window so it must NOT have re-set the j-loop page). */
+    assert_true(fixture_bits[jloop_page_idx >> 6] &
+                (1UL << (jloop_page_idx & 63)));
+    /* The 8-page loop pages (jloop_page_idx+1 .. +8) are set. */
+    int first_slab = jloop_page_idx + 1;
+    int last_slab  = jloop_page_idx + 8;
+    /* All 8 must fall within the same bits_map word in this layout
+     * (slab_start_pa == 1 GiB, so the indices are 513..520, all in
+     * word 8). If a future change to the fixture shifts the layout
+     * across a 64-bit boundary, this assertion will fail and force
+     * the layout code to revisit the per-word mask. */
+    assert_eq(first_slab >> 6, last_slab >> 6);
+    uint64_t expected_mask = (((1UL << 8) - 1UL)) << (first_slab & 63);
+    assert_eq(fixture_bits[first_slab >> 6] & expected_mask, expected_mask);
 }
+
+
+HOST_CASE(slab_reservation_suite, test_8page_loop_idempotent_vs_boot_reservation, NULL, test_8page_loop_idempotent_vs_boot_reservation, NULL);
+HOST_CASE(slab_reservation_suite, test_clean_boot_marks_each_frame_once, NULL, test_clean_boot_marks_each_frame_once, NULL);
+HOST_CASE(slab_reservation_suite, test_jloop_and_8page_both_idempotent, NULL, test_jloop_and_8page_both_idempotent, NULL);
+HOST_CASE(slab_reservation_suite, test_x86_baseline_marks_exactly_9_frames, NULL, test_x86_baseline_marks_exactly_9_frames, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -3625,8 +3625,9 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_slab_basic_x86_count.c",
-        "selector": "test_slab_basic_x86_count",
+        "source": "hosttests/cases/test_slab_reservation_suite.c",
+        "selector": "test_slab_reservation_suite",
+        "subcase": "test_x86_baseline_marks_exactly_9_frames",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -3649,8 +3650,9 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_slab_idempotent_reservation.c",
-        "selector": "test_slab_idempotent_reservation",
+        "source": "hosttests/cases/test_slab_reservation_suite.c",
+        "selector": "test_slab_reservation_suite",
+        "subcase": "test_8page_loop_idempotent_vs_boot_reservation",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
