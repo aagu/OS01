@@ -546,36 +546,22 @@ $(TEST_BLD)/page_table_install_production.o: $(TESTS_DIR)/kernel/arch/aarch64/me
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PT_A64_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_install.o: $(TEST_CASES)/test_page_table_install.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_A64_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_page_table_install.elf: $(TEST_BLD)/test_page_table_install.o $(TEST_BLD)/page_table_install_production.o $(TEST_BLD)/runtime_tree_production.o $(TEST_BLD)/device_window_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test-page-table-install
-test-page-table-install: $(TEST_BLD)/test_page_table_install.elf
-	$(TEST_BLD)/test_page_table_install.elf
-	$(TEST_BLD)/test_page_table_cleanup.elf
-
-$(TEST_BLD)/test_aarch64_pt_root_publish.o: $(TEST_CASES)/test_aarch64_pt_root_publish.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/memory/boot_direct_map.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_A64_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_pt_root_publish.elf: $(TEST_BLD)/test_aarch64_pt_root_publish.o \
+# Aggregated aarch64 page table install & root publish suite (7 cases)
+LINK_CFLAGS_page-table-install-suite = $(PT_A64_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(FRAMEWORK_INC)
+LINK_GROUP_page-table-install-suite := \
 		$(TEST_BLD)/page_table_install_production.o \
 		$(TEST_BLD)/device_window_production.o \
 		$(TEST_BLD)/runtime_tree_production.o \
 		$(TEST_BLD)/vmm_gate_production.o \
 		$(TEST_BLD)/vmm_gate_test_stubs.o \
 		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
 
-.PHONY: test-aarch64-pt-root-publish
-test-aarch64-pt-root-publish: $(TEST_BLD)/test_aarch64_pt_root_publish.elf
-	$(TEST_BLD)/test_aarch64_pt_root_publish.elf
+.PHONY: test-page-table-install test-aarch64-pt-root-publish
+test-page-table-install: $(TEST_BLD)/test_page_table_install_suite.elf
+	$(TEST_BLD)/test_page_table_install_suite.elf
+	$(TEST_BLD)/test_page_table_cleanup.elf
+test-aarch64-pt-root-publish: $(TEST_BLD)/test_page_table_install_suite.elf
+	$(TEST_BLD)/test_page_table_install_suite.elf
 
 # Page table cleanup
 $(TEST_BLD)/page_table_smoke_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/page_table_smoke.c

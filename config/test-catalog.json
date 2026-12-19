@@ -5101,19 +5101,6 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_pt_root_publish",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_pt_root_publish.c",
-      "subject": "hosttests/cases/test_aarch64_pt_root_publish.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_pt_software_bits",
       "layer": "host",
       "subsystem": "memory",
@@ -9149,15 +9136,25 @@
       "requires": []
     },
     {
-      "id": "test_page_table_install",
+      "id": "test_page_table_install_suite",
       "layer": "host",
       "subsystem": "memory",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_page_table_install.c",
-      "subject": "hosttests/cases/test_page_table_install.c",
+      "link": "page-table-install-suite",
+      "subcases": [
+        "test_m1_installed_root_is_published",
+        "test_scratch_root_is_not_published",
+        "test_boot_direct_map_publish_before_install",
+        "test_boot_direct_map_publish_failure_goto_fail",
+        "test_ready_after_install_cleanup_and_validation",
+        "test_smoke_failure_never_publishes_and_cannot_retry",
+        "test_pool_exhaustion_before_install"
+      ],
+      "source": "hosttests/cases/test_page_table_install_suite.c",
+      "subject": "page-table-install-suite",
       "scope": "core",
       "requires": []
     },

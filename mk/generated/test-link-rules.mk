@@ -330,6 +330,12 @@ $(TEST_BLD)/test_ospkg_suite.o: $(TEST_CASES)/test_ospkg_suite.c
 $(TEST_BLD)/test_ospkg_suite.elf: $(TEST_BLD)/test_ospkg_suite.o $(LINK_GROUP_ospkg)
 	$(HOST_CC) $(LINK_LDFLAGS_ospkg) -o $@ $^
 
+$(TEST_BLD)/test_page_table_install_suite.o: $(TEST_CASES)/test_page_table_install_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-install-suite)),$(LINK_CFLAGS_page-table-install-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_page_table_install_suite.elf: $(TEST_BLD)/test_page_table_install_suite.o $(LINK_GROUP_page-table-install-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_page-table-install-suite) -o $@ $^
+
 $(TEST_BLD)/test_pci_extended_config_suite.o: $(TEST_CASES)/test_pci_extended_config_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pci-extended-config)),$(LINK_CFLAGS_pci-extended-config),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
