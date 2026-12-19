@@ -361,7 +361,7 @@ $(error ERROR: QEMU_SMP_MATRIX cannot be combined with QEMU_SMP)
 endif
 endif
 endif
-TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services usb-x86
+TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services usb-x86 dynamic-smp-all
 TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present terminal-wm gui gui-desktop wm dynamic-smp-product
 TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-x86 usb-boot usb-hid
 
@@ -548,6 +548,12 @@ test-qemu-usb-hid: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAG
 test-qemu-usb-x86:
 	$(MAKE) --no-print-directory test-qemu SUITE=usb-boot
 	$(MAKE) --no-print-directory test-qemu SUITE=usb-hid
+
+# Umbrella target combining x86_64 dynamic-smp + dynamic-smp-product
+.PHONY: test-qemu-dynamic-smp-all
+test-qemu-dynamic-smp-all:
+	$(MAKE) --no-print-directory test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="$(or $(QEMU_SMP_MATRIX),16 65)"
+	$(MAKE) --no-print-directory test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="$(or $(QEMU_SMP_MATRIX),16 65)"
 
 # Exercise repeated exec/exit through the normal terminal and ash path.
 .PHONY: test-syscall-repeat

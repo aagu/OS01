@@ -97,12 +97,7 @@
       "timing": "strict"
     },
     {
-      "suite": "dynamic-smp",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "dynamic-smp-product",
+      "suite": "dynamic-smp-all",
       "tier": "nightly",
       "timing": "strict"
     },

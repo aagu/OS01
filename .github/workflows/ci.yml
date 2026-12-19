@@ -638,10 +638,8 @@ jobs:
           env CAPACITY_TEST=1 make -j"$(nproc)" test-qemu SUITE=arch10-capacity
           env QEMU_SMP=4 make -j"$(nproc)" ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress
           make -j"$(nproc)" test-qemu SUITE=intr-x86
-          # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
-          make -j"$(nproc)" test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="16 65"
-          # P4 Task 12b: product-image last-CPU user task (spec §4.1 item 5).
-          make -j"$(nproc)" test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="16 65"
+          # P4 Task 12 / 12b: dynamic-SMP high-core acceptance + product last-CPU user task.
+          make -j"$(nproc)" test-qemu SUITE=dynamic-smp-all QEMU_SMP_MATRIX="16 65"
           make test-syscall-repeat
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)
