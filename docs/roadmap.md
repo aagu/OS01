@@ -17,7 +17,7 @@
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 1 | `VER-5`（`VER-1`、`VER-2`、`VER-3`、`VER-4`、`DUP-21` 已闭环；仅余实机 Bring-up 手册） |
-| **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 3 | `WB-2` ~ `WB-4`（`WB-1` 已闭环；余原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
+| **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 2 | `WB-3` ~ `WB-4`（`WB-1`、`WB-2` 已闭环；余网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：聚焦 **主线 A（可验证双架构参考内核）** 与 **主线 B（垂直整合极简图形工作台）** 双轨并进；原有 P1–P5 遗留项按需服务于两条主线，不盲目扩张通用 Linux 兼容清单。
@@ -44,7 +44,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**（**实现与宿主/目录门禁已落地，待 Clang 16+ 环境补跑双架构 QEMU E2E**）：已落地 `wm_proto` v1 `WM_CAP_CLIPBOARD` 跨窗口文本剪贴板、`user/terminal` `Ctrl+Shift+C/V` / 鼠标拖拽选区 / OSC 52、`user/monitor` 64 核 `/proc/stat` 与 `--windowed` 面板，以及 `aarch64-wm`/`aarch64-terminal-wm` E2E 接线与 Stage 7a/7b/7c 门禁 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ · 宿主/双架构 ELF ✅ | 在 Clang 16+ + 完整子模块环境下跑通 `wm`、`terminal-wm`、`aarch64-wm`、`aarch64-terminal-wm`（SMP=1/2）E2E 后即可移入闭环索引 |
 | **`WB-3`** | **中** | **`wm_proto` 网络透明传输（v2）**：将 `libwm` 与 `user/wm` 的传输层抽象为支持本地 `AF_UNIX` 与 TCP/SSH 隧道转发（无共享内存通道自动回退为脏矩形 `lz4` 压缩增量帧），支持在主力机远程低延迟操作 RPi 5 / Dragon Q8B 上的原生 GUI 窗口 | 已有 `libwm`、`thirdpart/lz4`、Dropbear SSH | 本地 `AF_UNIX` 零拷贝路径保持零退化；经 TCP/SSH 转发可远程渲染并交互操作 `terminal` / `monitor` 窗口，配套 host/QEMU 协议回归全绿 |
 | **`WB-4`** | **低** | **`libgui` 资源生命周期、帧时序与归档审计收口**：补齐统一帧耗时统计、surface/layer 显式引用计数与反复创建销毁/低内存/池耗尽回归测试，并修复 `libk.a` 删源码残留与补齐归档成员一致性断言（收口原 P3 优化验证项） | 对应原 P3 优化验证遗留项 | 新增 `libgui` 生命周期/池耗尽 hosttest 全绿；`libk.a` 与 `libc.a` 均通过「归档成员 == 当前对象清单」构建审计 |
 
@@ -52,7 +51,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 1. **阶段一（已闭环）**：`VER-1`（AArch64 跨核 IPI quiesce ✅）与 `WB-1`（BSD `kqueue`/`kevent` + 事件驱动 `user/wm` 消除 20ms 轮询 ✅）均已完成。
 2. **阶段二（已闭环）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架与写序加固 ✅）→ `VER-3`（mini-lockdep 与确定性并发测试 ✅）→ `VER-4`（双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布 ✅）。
-3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
+3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + 双架构 WM E2E ✅）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
 ---
 
@@ -159,6 +158,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **主线 B `WB-2`：原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor` + 双架构 WM E2E）**（在 `wm_proto` v1 内以 `WM_CAP_CLIPBOARD` 扩展跨窗口 UTF-8 剪贴板 IPC 与断连持久化；`user/terminal` 落地 `Ctrl+Shift+C/V`、鼠标拖拽选区高亮与严格 RFC 4648 OSC 52；`user/monitor` 扩至 64 核 `/proc/stat` 并新增 `libgui` `--windowed` 窗口模式；补齐 `aarch64` `/dev/fb` `mmap` 与 `FBIOSET_MODE` 合成器 `EACCES` 旁路拦截修复；双架构 `wm` / `terminal-wm` / `aarch64-wm` / `aarch64-terminal-wm`（SMP=1 & SMP=2，含 Stage 7a/7b/7c）QEMU E2E 全绿） | 12-19 | [changelog](changelog.md#2026-12-19) |
 | **主线 A `VER-4`：双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布**（新增架构中立桥接 `kernel/driver/serial_udm.c` 与 3 个芯片 `platform_driver`：`uart-ns16550` / `uart-pl011` / `uart-geni`；x86_64 COM1 与 AArch64 PL011/GENI 经 `platform` 总线发布 `/dev/ttyS0` / `/dev/ttyAMA0` / `/dev/ttyMSM0` 并入 `/proc/devices` 与 PM 树，保持早期控制台与 `/dev/serial`/`/dev/tty`/`/dev/tty0` 零回归；扩展 `driver_model_boundary_audit.py` 并新增 `test_serial_udm` 宿主契约测试） | 12-19 | [changelog](changelog.md#2026-12-19) |
 | **主线 A `VER-2`：`ext2` / `bcache` 掉电崩溃一致性测试框架与写序加固**（新增 `crash_disk` M1/M2/M3 断电模拟与 `-EIO` 注入、`ext2_fsck_checker` 两级结构校验与生产 VFS 重挂遍历；`kernel/fs/ext2.c` 落地 `ext2_write_barrier()`、延迟 `ext2_free_batch_t`、数据/间接表先于 inode 落盘、跨 512B 扇区 dirent 拆分与三步 `EXT2_FT_UNKNOWN` 原子 `rename`、精确 `bg_used_dirs_count` 记账；`test_ext2_crash_consistency` 12 组用例 / 4,081 断电切片 1.3s 全绿，纳入 `fs.ext2.crash_consistency`） | 12-18 | [changelog](changelog.md#2026-12-18) |
 | **子系统与跨架构治理 DUP-21：`ospkg` 宿主工具与目标端共用压缩魔数与流式解压核心**（新增 `user/ospkg/ospkg_codec.{h,c}`，统一 zstd/lz4 魔数检测与流式解压状态机、尾随/截断/输出上限错误分类；同步修复 ext2 超级块尾部保留与删除 inode `dtime` 以通过 `ospkg-e2e` 离线 `e2fsck -fn`；双架构 `ospkg-e2e` 全绿） | 12-18 | [changelog](changelog.md#2026-12-18) |
