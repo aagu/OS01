@@ -371,27 +371,20 @@ $(TEST_BLD)/boot_direct_map_production.o: \
 	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) -c $< -o $@
 
 
-# test_page_table_contract — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_page-table-contract = $(PT_CONTRACT_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_page-table-contract = $(TEST_BLD)/boot_direct_map_production.o
-
-
-.PHONY: test-page-table-contract-x86
-test-page-table-contract-x86: $(TEST_BLD)/test_page_table_contract.elf $(TEST_BLD)/test_page_table_vmm.elf \
-    $(TEST_BLD)/test_page_table_install_suite.elf $(TEST_BLD)/test_page_table_a64_suite.elf
-	$(TEST_BLD)/test_page_table_contract.elf
-	$(TEST_BLD)/test_page_table_vmm.elf
-
 # Page table VMM contract
 $(TEST_BLD)/page_table_vmm_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/vmm.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) $(LIBC_INC) -ffunction-sections -fdata-sections -c $< -o $@
 
+# test_page_table_contract_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-contract-suite = $(PT_CONTRACT_HOST_CFLAGS) $(LIBC_INC) $(FRAMEWORK_INC)
+LINK_GROUP_page-table-contract-suite = $(TEST_BLD)/boot_direct_map_production.o $(TEST_BLD)/page_table_vmm_production.o
+LINK_LDFLAGS_page-table-contract-suite = -Wl,--gc-sections -Wl,--wrap=calloc -Wl,--wrap=vmm_init
 
-# test_page_table_vmm — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_page-table-vmm = $(PT_CONTRACT_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_page-table-vmm = $(TEST_BLD)/page_table_vmm_production.o
-LINK_LDFLAGS_page-table-vmm = -Wl,--gc-sections -Wl,--wrap=calloc
+.PHONY: test-page-table-contract-x86
+test-page-table-contract-x86: $(TEST_BLD)/test_page_table_contract_suite.elf \
+    $(TEST_BLD)/test_page_table_install_suite.elf $(TEST_BLD)/test_page_table_a64_suite.elf
+	$(TEST_BLD)/test_page_table_contract_suite.elf
 
 
 # aarch64 page table install & root publish

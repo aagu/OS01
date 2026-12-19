@@ -918,11 +918,11 @@ $(TEST_BLD)/test_page_table_a64_suite.o: $(TEST_CASES)/test_page_table_a64_suite
 $(TEST_BLD)/test_page_table_a64_suite.elf: $(TEST_BLD)/test_page_table_a64_suite.o $(LINK_GROUP_page-table-a64-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_page-table-a64-suite) -o $@ $^
 
-$(TEST_BLD)/test_page_table_contract.o: $(TEST_CASES)/test_page_table_contract.c
+$(TEST_BLD)/test_page_table_contract_suite.o: $(TEST_CASES)/test_page_table_contract_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-contract)),$(LINK_CFLAGS_page-table-contract),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_page_table_contract.elf: $(TEST_BLD)/test_page_table_contract.o $(LINK_GROUP_page-table-contract)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-contract) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-contract-suite)),$(LINK_CFLAGS_page-table-contract-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_page_table_contract_suite.elf: $(TEST_BLD)/test_page_table_contract_suite.o $(LINK_GROUP_page-table-contract-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_page-table-contract-suite) -o $@ $^
 
 $(TEST_BLD)/test_page_table_install_suite.o: $(TEST_CASES)/test_page_table_install_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -947,12 +947,6 @@ $(TEST_BLD)/test_page_table_tree.o: $(TEST_CASES)/test_page_table_tree.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-tree)),$(LINK_CFLAGS_page-table-tree),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_page_table_tree.elf: $(TEST_BLD)/test_page_table_tree.o $(LINK_GROUP_page-table-tree)
 	$(HOST_CC) $(LINK_LDFLAGS_page-table-tree) -o $@ $^
-
-$(TEST_BLD)/test_page_table_vmm.o: $(TEST_CASES)/test_page_table_vmm.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-vmm)),$(LINK_CFLAGS_page-table-vmm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_page_table_vmm.elf: $(TEST_BLD)/test_page_table_vmm.o $(LINK_GROUP_page-table-vmm)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-vmm) -o $@ $^
 
 $(TEST_BLD)/test_pci_backend_irq.o: $(TEST_CASES)/test_pci_backend_irq.c
 	@mkdir -p $(TEST_BLD)

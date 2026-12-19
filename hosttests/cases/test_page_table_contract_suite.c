@@ -1,11 +1,12 @@
 /* @os01-test
- * id: test_page_table_contract
+ * id: test_page_table_contract_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
- * link: page-table-contract
- * scenarios: []
+ * link: page-table-contract-suite
+ * framework: none
+ * scenarios: [memory.page.table_contract, memory.page.table_vmm]
  */
 #include <arch/x86_64/vmm.h>
 /*
@@ -51,7 +52,10 @@
  * consumes vmm_init's return value plus the resulting kernel_map;
  * stubbing is therefore sufficient to exercise every contract branch.
  */
-#include "page_table_test_runner.h"
+#include <test_framework.h>
+#include <arch/x86_64/pte.h>
+
+#define HOSTTEST_SUITE_ID "hosttests"
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -144,7 +148,7 @@ static int host_map_2m(uint64_t pa)
 }
 
 /* Test TU's vmm_init. */
-int vmm_init(void)
+int __wrap_vmm_init(void)
 {
     g_vmm_call_count++;
     if (g_vmm_rc_enforced != 0) return g_vmm_rc_enforced;
@@ -165,8 +169,7 @@ int vmm_init(void)
     return 0;
 }
 
-/* Provide the kernel_map symbol the production x86 backend reads. */
-uint64_t *kernel_map = kernel_map_storage;
+/* kernel_map is defined in page_table_vmm_production.o; setup_contract binds it to kernel_map_storage. */
 
 /* ── Test-only state reset hook (weak in production) ───────────── */
 extern void arch_boot_direct_map__test_reset(void);
@@ -226,16 +229,58 @@ static void fixture_init_pmmngr(uint32_t unmapped_index)
     g_vmm_rc_enforced   = 0;
 }
 
+
+/* ── VMM intermediate OOM section state (from test_page_table_vmm.c) ── */
+static uint64_t vmm_oom_tables[2][512] __attribute__((aligned(4096)));
+static int vmm_oom_allocations, vmm_oom_fail_at;
+static bool g_vmm_oom_mode = false;
+
+extern void *__real_calloc(size_t n, size_t size);
+void *__wrap_calloc(size_t n, size_t size)
+{
+    if (!g_vmm_oom_mode)
+        return __real_calloc(n, size);
+    (void)n;
+    (void)size;
+    if (vmm_oom_allocations++ == vmm_oom_fail_at)
+        return NULL;
+    return vmm_oom_tables[vmm_oom_allocations - 1];
+}
+
+static void setup_contract(void)
+{
+    g_vmm_oom_mode = false;
+    kernel_map = kernel_map_storage;
+    memset(kernel_map_storage, 0, sizeof(kernel_map_storage));
+    g_vmm_rc_enforced = 0;
+    g_vmm_call_count = 0;
+    g_vmm_no_map = 0;
+    g_vmm_corrupt = 0;
+}
+
+static void setup_vmm_oom(void)
+{
+    g_vmm_oom_mode = true;
+    vmm_oom_allocations = 0;
+    vmm_oom_fail_at = 0;
+    memset(vmm_oom_tables, 0, sizeof(vmm_oom_tables));
+}
+
+static void teardown_vmm_oom(void)
+{
+    g_vmm_oom_mode = false;
+}
+
 /* ── Tests ────────────────────────────────────────────────────── */
 
-TEST_FUNC(test_initial_not_ready)
+static void case_test_initial_not_ready(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
     assert_false(arch_boot_direct_map_ready());
 }
 
-TEST_FUNC(test_ranges_null_arg_returns_einval)
+static void case_test_ranges_null_arg_returns_einval(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -253,7 +298,7 @@ TEST_FUNC(test_ranges_null_arg_returns_einval)
     assert_true(out2 == (const struct MEMORY_RANGE *)0xDEAD);
 }
 
-TEST_FUNC(test_ranges_not_ready_writes_null_zero_and_eagain)
+static void case_test_ranges_not_ready_writes_null_zero_and_eagain(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -265,7 +310,7 @@ TEST_FUNC(test_ranges_not_ready_writes_null_zero_and_eagain)
     assert_eq(0, count);
 }
 
-TEST_FUNC(test_init_succeeds_and_makes_ready)
+static void case_test_init_succeeds_and_makes_ready(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);            /* ZONE_UNMAPPED_INDEX=0 → no cutoff */
@@ -275,7 +320,7 @@ TEST_FUNC(test_init_succeeds_and_makes_ready)
     assert_true(arch_boot_direct_map_ready());
 }
 
-TEST_FUNC(test_ranges_returns_merged_coverage)
+static void case_test_ranges_returns_merged_coverage(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -301,7 +346,7 @@ TEST_FUNC(test_ranges_returns_merged_coverage)
     }
 }
 
-TEST_FUNC(test_ranges_count_is_output_only)
+static void case_test_ranges_count_is_output_only(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -317,7 +362,7 @@ TEST_FUNC(test_ranges_count_is_output_only)
     assert_not_null(out);
 }
 
-TEST_FUNC(test_init_oom_returns_enomen_no_null_descriptor)
+static void case_test_init_oom_returns_enomen_no_null_descriptor(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -338,7 +383,7 @@ TEST_FUNC(test_init_oom_returns_enomen_no_null_descriptor)
     assert_eq(prev_calls, g_vmm_call_count);
 }
 
-TEST_FUNC(test_init_validation_failure_returns_eio)
+static void case_test_init_validation_failure_returns_eio(void)
 {
     /* vmm_init succeeds but leaves kernel_map empty (no descriptors).
      * The brief's validation walk must then detect that kernel_map
@@ -360,7 +405,7 @@ TEST_FUNC(test_init_validation_failure_returns_eio)
     assert_eq(prev_calls, g_vmm_call_count);
 }
 
-TEST_FUNC(test_repeat_init_after_success_returns_ealready_no_side_effects)
+static void case_test_repeat_init_after_success_returns_ealready_no_side_effects(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -386,7 +431,7 @@ TEST_FUNC(test_repeat_init_after_success_returns_ealready_no_side_effects)
     assert_eq(3, cap);
 }
 
-TEST_FUNC(test_adjacent_zones_merged_into_single_coverage)
+static void case_test_adjacent_zones_merged_into_single_coverage(void)
 {
     arch_boot_direct_map__test_reset();
     /* Two zones that share a boundary (zone1 end == zone2 start).
@@ -431,7 +476,7 @@ TEST_FUNC(test_adjacent_zones_merged_into_single_coverage)
     assert_true(out[0].phys_end   == 0x200000ULL + 128ULL * 0x200000ULL);
 }
 
-TEST_FUNC(test_ranges_immutable_after_ready)
+static void case_test_ranges_immutable_after_ready(void)
 {
     arch_boot_direct_map__test_reset();
     fixture_init_pmmngr(0);
@@ -459,7 +504,7 @@ TEST_FUNC(test_ranges_immutable_after_ready)
     assert_true(out2[0].phys_end == 0x200000ULL + 64ULL * 0x200000ULL);
 }
 
-TEST_FUNC(test_ranges_zero_input_count_succeeds)
+static void case_test_ranges_zero_input_count_succeeds(void)
 {
     /* Brief: "有效输出先 NULL/0" — caller passes count=0 (query
      * mode). The contract returns -ENOSPC with required count. */
@@ -476,7 +521,7 @@ TEST_FUNC(test_ranges_zero_input_count_succeeds)
     assert_not_null(out);
 }
 
-TEST_FUNC(test_holes_between_zones_collapsed_in_coverage)
+static void case_test_holes_between_zones_collapsed_in_coverage(void)
 {
     /* Brief: "holes" between zones must not appear in the merged
      * coverage. */
@@ -524,7 +569,7 @@ TEST_FUNC(test_holes_between_zones_collapsed_in_coverage)
     assert_true(out[1].phys_end   == 0x80000000ULL + 32ULL * 0x200000ULL);
 }
 
-TEST_FUNC(test_cutoff_reports_only_mapped_zone_subset)
+static void case_test_cutoff_reports_only_mapped_zone_subset(void)
 {
     arch_boot_direct_map__test_reset(); fixture_init_pmmngr(1);
     assert_eq(0,arch_boot_direct_map_init());
@@ -533,33 +578,45 @@ TEST_FUNC(test_cutoff_reports_only_mapped_zone_subset)
     assert_eq(1,count);
     assert_eq(0x08200000,out[0].phys_end);
 }
-TEST_FUNC(test_validation_rejects_wrong_leaf_pa)
+static void case_test_validation_rejects_wrong_leaf_pa(void)
 {
     arch_boot_direct_map__test_reset(); fixture_init_pmmngr(0);
     g_vmm_corrupt=1;
     assert_eq(-EIO,arch_boot_direct_map_init());
     assert_false(arch_boot_direct_map_ready()); g_vmm_corrupt=0;
 }
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_cutoff_reports_only_mapped_zone_subset),
-    TEST_ENTRY(test_validation_rejects_wrong_leaf_pa),
-    TEST_ENTRY(test_initial_not_ready),
-    TEST_ENTRY(test_ranges_null_arg_returns_einval),
-    TEST_ENTRY(test_ranges_not_ready_writes_null_zero_and_eagain),
-    TEST_ENTRY(test_init_succeeds_and_makes_ready),
-    TEST_ENTRY(test_ranges_returns_merged_coverage),
-    TEST_ENTRY(test_ranges_count_is_output_only),
-    TEST_ENTRY(test_ranges_zero_input_count_succeeds),
-    TEST_ENTRY(test_init_oom_returns_enomen_no_null_descriptor),
-    TEST_ENTRY(test_init_validation_failure_returns_eio),
-    TEST_ENTRY(test_repeat_init_after_success_returns_ealready_no_side_effects),
-    TEST_ENTRY(test_adjacent_zones_merged_into_single_coverage),
-    TEST_ENTRY(test_ranges_immutable_after_ready),
-    TEST_ENTRY(test_holes_between_zones_collapsed_in_coverage),
-TEST_LIST_END
 
-int main(void)
+static void case_test_each_intermediate_oom_leaves_descriptor_invalid(void)
 {
-    int failed = PAGE_TABLE_RUN_ALL_TESTS();
-    return failed;
+    uint64_t root[512] = {0}, pa = 0;
+    vmm_oom_allocations = 0;
+    vmm_oom_fail_at = 0;
+    assert_eq(-ENOMEM, vmm_get_next_level_checked(root, 0, PAGE_KERNEL_PGD, &pa));
+    assert_eq(0, root[0]);
+    vmm_oom_allocations = 0;
+    vmm_oom_fail_at = 1;
+    memset(vmm_oom_tables, 0, sizeof(vmm_oom_tables));
+    assert_eq(0, vmm_get_next_level_checked(root, 0, PAGE_KERNEL_PGD, &pa));
+    uint64_t *next = (uint64_t *)(uintptr_t)pa;
+    assert_eq(-ENOMEM, vmm_get_next_level_checked(next, 0, PAGE_KERNEL_PUD, &pa));
+    assert_eq(0, next[0]);
 }
+
+HOST_CASE(HOSTTEST_SUITE_ID, cutoff_reports_only_mapped_zone_subset, setup_contract, case_test_cutoff_reports_only_mapped_zone_subset, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, validation_rejects_wrong_leaf_pa, setup_contract, case_test_validation_rejects_wrong_leaf_pa, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, initial_not_ready, setup_contract, case_test_initial_not_ready, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ranges_null_arg_returns_einval, setup_contract, case_test_ranges_null_arg_returns_einval, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ranges_not_ready_writes_null_zero_and_eagain, setup_contract, case_test_ranges_not_ready_writes_null_zero_and_eagain, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, init_succeeds_and_makes_ready, setup_contract, case_test_init_succeeds_and_makes_ready, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ranges_returns_merged_coverage, setup_contract, case_test_ranges_returns_merged_coverage, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ranges_count_is_output_only, setup_contract, case_test_ranges_count_is_output_only, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ranges_zero_input_count_succeeds, setup_contract, case_test_ranges_zero_input_count_succeeds, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, init_oom_returns_enomen_no_null_descriptor, setup_contract, case_test_init_oom_returns_enomen_no_null_descriptor, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, init_validation_failure_returns_eio, setup_contract, case_test_init_validation_failure_returns_eio, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, repeat_init_after_success_returns_ealready_no_side_effects, setup_contract, case_test_repeat_init_after_success_returns_ealready_no_side_effects, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, adjacent_zones_merged_into_single_coverage, setup_contract, case_test_adjacent_zones_merged_into_single_coverage, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ranges_immutable_after_ready, setup_contract, case_test_ranges_immutable_after_ready, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, holes_between_zones_collapsed_in_coverage, setup_contract, case_test_holes_between_zones_collapsed_in_coverage, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, each_intermediate_oom_leaves_descriptor_invalid, setup_vmm_oom, case_test_each_intermediate_oom_leaves_descriptor_invalid, teardown_vmm_oom);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
