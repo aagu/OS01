@@ -137,6 +137,12 @@ _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
 _HOST_CASE_RE = re.compile(r"\bHOST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
 _KTEST_CASE_RE = re.compile(r"(?m)^\s*KTEST_CASE(?:_EX)?\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
 _SYSTEST_CASE_RE = re.compile(r"(?m)^\s*SYSTEST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
+_SYSTEST_TABLE_ROW_RE = re.compile(
+    r'(?m)^\s*\{\s*"([A-Za-z0-9_.-]+)"\s*,\s*"[^"]*"\s*,\s*[A-Za-z0-9_]+\s*,\s*[01]\s*,\s*[01]\s*\}'
+)
+_SELFTEST_REG_RE = re.compile(
+    r'(?m)^\s*selftest_register(?:_late)?\s*\(\s*"([A-Za-z0-9_.-]+)"'
+)
 _PY_HEADER_RE = re.compile(r"^\s*#\s*@os01-test\s*$")
 
 
@@ -685,7 +691,7 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                     "scenarios": [],
                 }, rel)
 
-    # 5. SYSTEST_CASE scan in user/systest/test_*.c
+    # 5. SYSTEST_CASE scan in user/systest/test_*.c + tests[] in systest.c
     st_root = root_path / "user" / "systest"
     if st_root.is_dir():
         for path in sorted(st_root.glob("test_*.c")):
@@ -702,6 +708,46 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                     "isolation": "none",
                     "scenarios": [],
                 }, rel)
+        st_main = st_root / "systest.c"
+        if st_main.is_file():
+            rel = st_main.relative_to(root_path).as_posix()
+            text = st_main.read_text(encoding="utf-8", errors="replace")
+            seen_st: set[str] = set()
+            for m in _SYSTEST_TABLE_ROW_RE.finditer(text):
+                cid = m.group(1)
+                if cid in seen_st:
+                    continue
+                seen_st.add(cid)
+                _record({
+                    "id": f"systest.{cid}",
+                    "layer": "systest",
+                    "subsystem": "systest",
+                    "timing": "strict",
+                    "tier": "nightly",
+                    "isolation": "none",
+                    "scenarios": [],
+                }, rel)
+
+    # 6. selftest_register / selftest_register_late scan in kernel/selftest/selftest.c
+    ks_main = root_path / "kernel" / "selftest" / "selftest.c"
+    if ks_main.is_file():
+        rel = ks_main.relative_to(root_path).as_posix()
+        text = ks_main.read_text(encoding="utf-8", errors="replace")
+        seen_ks: set[str] = set()
+        for m in _SELFTEST_REG_RE.finditer(text):
+            cid = m.group(1)
+            if cid in seen_ks:
+                continue
+            seen_ks.add(cid)
+            _record({
+                "id": f"ktest.selftest.{cid}",
+                "layer": "kernel_selftest",
+                "subsystem": "selftest",
+                "timing": "strict",
+                "tier": "nightly",
+                "isolation": "none",
+                "scenarios": [],
+            }, rel)
 
     return entries
 
