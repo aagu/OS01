@@ -106,17 +106,23 @@ class TerminalWmCaseRunner:
         qmp_factory: Optional[Callable] = None,
         run_dir: Optional[Path] = None,
         timeout: Optional[float] = None,
+        arch: str = "x86_64",
+        qemu_bin: Optional[str] = None,
     ):
+        if arch not in ("x86_64", "aarch64"):
+            raise ValueError(f"unsupported arch: {arch!r}")
         self.smp = smp
         self.image = image
         self.firmware = firmware
+        self.arch = arch
+        self.qemu_bin = qemu_bin
         self.log = log
         self.session_factory = session_factory
         self.qmp_factory = qmp_factory
-        self.run_dir = run_dir or Path(tempfile.mkdtemp(prefix=f"os01-term-wm-smp{smp}-"))
+        self.run_dir = run_dir or Path(tempfile.mkdtemp(prefix=f"os01-term-wm-{arch}-smp{smp}-"))
         self.timeout = timeout if timeout is not None else 240.0
-        self.boot_timeout = min(self.timeout, 35.0)
-        self.cmd_timeout = min(self.timeout, 15.0)
+        self.boot_timeout = min(self.timeout, 45.0 if arch == "aarch64" else 35.0)
+        self.cmd_timeout = min(self.timeout, 20.0 if arch == "aarch64" else 15.0)
         self.qmp: Optional[Any] = None
         self.session: Optional[Any] = None
 
@@ -268,6 +274,29 @@ class TerminalWmCaseRunner:
         self.qmp.input_events([qmp_key_event(False, "ctrl")])
         time.sleep(KEY_PACE_SECONDS)
 
+    def _send_ctrl_shift_key(self, qcode: str) -> None:
+        self.qmp.input_events([qmp_key_event(True, "ctrl")])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(True, "shift")])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(True, qcode)])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(False, qcode)])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(False, "shift")])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(False, "ctrl")])
+        time.sleep(KEY_PACE_SECONDS)
+
+    def _drag_select(self, wm_probe_path: str, x0: int, y0: int, x1: int, y1: int) -> None:
+        self._move_pointer_to(wm_probe_path, x0, y0)
+        self.qmp.input_events([qmp_btn_event(True, "left")])
+        time.sleep(0.08)
+        self._move_rel(x1 - x0, y1 - y0)
+        time.sleep(0.08)
+        self.qmp.input_events([qmp_btn_event(False, "left")])
+        time.sleep(0.08)
+
     def _move_rel(self, dx: int, dy: int) -> None:
         while dx != 0 or dy != 0:
             sx = max(-MOUSE_STEP_MAX, min(MOUSE_STEP_MAX, dx))
@@ -340,17 +369,34 @@ class TerminalWmCaseRunner:
                 self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
                 self.qmp.connect()
             else:
-                profile = MachineProfile(
-                    arch="x86_64",
-                    firmware=str(self.firmware),
-                    image=str(self.image),
-                    cpus=self.smp,
-                    memory="512",
-                    snapshot=True,
-                    interactive=True,
-                    pvpanic=True,
-                    extra_qemu_args=["-accel", "tcg"],
-                )
+                if self.arch == "aarch64":
+                    profile = MachineProfile(
+                        arch="aarch64",
+                        firmware=str(self.firmware),
+                        image=str(self.image),
+                        cpus=self.smp,
+                        memory="512",
+                        snapshot=True,
+                        interactive=True,
+                        pvpanic=True,
+                        modern_virtio_mmio=True,
+                        usb_input="direct",
+                        qemu_bin=self.qemu_bin,
+                        extra_qemu_args=["-device", "bochs-display"],
+                    )
+                else:
+                    profile = MachineProfile(
+                        arch="x86_64",
+                        firmware=str(self.firmware),
+                        image=str(self.image),
+                        cpus=self.smp,
+                        memory="512",
+                        snapshot=True,
+                        interactive=True,
+                        pvpanic=True,
+                        qemu_bin=self.qemu_bin,
+                        extra_qemu_args=["-accel", "tcg"],
+                    )
                 self.session = MachineSession(profile, run_dir=self.run_dir)
                 self.session.start()
                 self.qmp = self.qmp_factory(str(self.session.qmp_socket)) if self.qmp_factory else self.session.qmp
@@ -393,6 +439,12 @@ class TerminalWmCaseRunner:
                 "echo 'done' >> /tmp/salt.sh",
                 "echo 'echo ON > /tmp/alt_on; read d' >> /tmp/salt.sh",
                 "echo 'printf \"\\033[?1049l\\n\"; echo OFF > /tmp/alt_off' >> /tmp/salt.sh",
+                "echo 'printf \"\\033[2J\\033[HWB2_CLIP_OK\\n\"; echo READY > /tmp/clip_ready' > /tmp/sclip.sh",
+                "echo 'IFS= read -r line; printf \"%s\\n\" \"$line\" > /tmp/pasted.txt' > /tmp/spaste.sh",
+                "echo 'IFS= read -r line; printf \"%s\\n\" \"$line\" > /tmp/pasted_after_close.txt' > /tmp/spaste2.sh",
+                "echo 'printf \"\\033]52;c;aW50IG1haW4odm9pZCl7cmV0dXJuIDQyO30=\\033\\\\\"; echo DONE > /tmp/osc_done' > /tmp/sosc.sh",
+                "echo 'IFS= read -r line; printf \"%s\\n\" \"$line\" > /tmp/wb2.c' > /tmp/scwrite.sh",
+                "echo '/bin/tcc -o /tmp/wb2_bin /tmp/wb2.c && /tmp/wb2_bin; echo $? > /tmp/wb2_rc' > /tmp/stcc.sh",
             ):
                 ok, rc, _ = self._run_cmd_with_rc(scmd, timeout=self.cmd_timeout)
                 if not ok or rc != 0:
@@ -648,6 +700,70 @@ class TerminalWmCaseRunner:
             time.sleep(0.3)
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
+            # ── 7a. Cross-window clipboard (drag-select + Ctrl+Shift+C in TermB -> Ctrl+Shift+V in TermA) ──
+            case_name = "term_wm_clipboard_roundtrip"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            wm_kv = self._read_kv_file(wm_probe, timeout=3.0)
+            win_a = self._find_window(wm_kv, "TermA") if wm_kv else None
+            win_b = self._find_window(wm_kv, "TermB") if wm_kv else None
+            if not win_a or not win_b:
+                return self._fail(reasons, outcomes, case_name, f"missing TermA/TermB before clipboard: {wm_kv}")
+
+            self._click_at(wm_probe, win_b["cx"] + 30, win_b["cy"] + 40)
+            tb_kv = self._wait_kv("/tmp/term_b.state", lambda d: d.get("focused") == "1", timeout=6.0)
+            if not tb_kv or tb_kv.get("focused") != "1":
+                return self._fail(reasons, outcomes, case_name, f"TermB did not focus for clipboard: {tb_kv}")
+
+            self._type_ascii_line("sh /tmp/sclip.sh")
+            clip_ready = self._wait_file_contains("/tmp/clip_ready", "READY", timeout=12.0)
+            if not clip_ready or "READY" not in clip_ready:
+                return self._fail(reasons, outcomes, case_name, f"sclip.sh did not finish: {clip_ready!r}")
+            time.sleep(0.3)
+
+            # Drag-select row 0 of TermB containing "WB2_CLIP_OK"
+            self._drag_select(wm_probe, win_b["cx"] + 2, win_b["cy"] + 6, win_b["cx"] + 120, win_b["cy"] + 6)
+            self._send_ctrl_shift_key("c")
+
+            wm_kv = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("clip_gen", "0")) >= 1 and int(d.get("clip_len", "0")) > 0,
+                timeout=8.0,
+            )
+            if not wm_kv or int(wm_kv.get("clip_gen", "0")) < 1 or int(wm_kv.get("clip_len", "0")) <= 0:
+                return self._fail(reasons, outcomes, case_name, f"wm clipboard not updated after Ctrl+Shift+C: {wm_kv}")
+
+            tb_kv = self._wait_kv(
+                "/tmp/term_b.state",
+                lambda d: int(d.get("clipboard_copies", "0")) >= 1,
+                timeout=6.0,
+            )
+            if not tb_kv or int(tb_kv.get("clipboard_copies", "0")) < 1:
+                return self._fail(reasons, outcomes, case_name, f"TermB clipboard_copies did not increment: {tb_kv}")
+
+            # Focus TermA and paste via Ctrl+Shift+V
+            self._click_at(wm_probe, win_a["cx"] + 30, win_a["cy"] + 40)
+            ta_kv = self._wait_kv("/tmp/term_a.state", lambda d: d.get("focused") == "1", timeout=6.0)
+            if not ta_kv or ta_kv.get("focused") != "1":
+                return self._fail(reasons, outcomes, case_name, f"TermA did not focus for paste: {ta_kv}")
+
+            self._type_ascii_line("sh /tmp/spaste.sh")
+            time.sleep(0.4)
+            self._send_ctrl_shift_key("v")
+            time.sleep(0.2)
+            self._tap_key("ret")
+
+            pasted_txt = self._wait_file_contains("/tmp/pasted.txt", "WB2_CLIP_OK", timeout=12.0)
+            if not pasted_txt or "WB2_CLIP_OK" not in pasted_txt:
+                return self._fail(reasons, outcomes, case_name, f"TermA Ctrl+Shift+V paste mismatch: {pasted_txt!r}")
+            ta_kv = self._wait_kv(
+                "/tmp/term_a.state",
+                lambda d: int(d.get("clipboard_pastes", "0")) >= 1,
+                timeout=6.0,
+            )
+            if not ta_kv or int(ta_kv.get("clipboard_pastes", "0")) < 1:
+                return self._fail(reasons, outcomes, case_name, f"TermA clipboard_pastes did not increment: {ta_kv}")
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
             # ── 6. Click TermB SSD close button -> TermB & shell exit, TermA survives ──
             case_name = "term_wm_close_and_isolation"
             self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
@@ -702,6 +818,110 @@ class TerminalWmCaseRunner:
             surv_txt = self._wait_file_contains("/tmp/surv.txt", "SURVIVED", timeout=12.0)
             if not surv_txt or "SURVIVED" not in surv_txt:
                 return self._fail(reasons, outcomes, case_name, f"TermA did not survive TermB close: {surv_txt!r}")
+
+            # ── 7a-persist. Verify compositor clipboard persists after source TermB disconnect ──
+            case_name = "term_wm_clipboard_disconnect_persist"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            wm_kv = self._read_kv_file(wm_probe, timeout=3.0)
+            if not wm_kv or int(wm_kv.get("clip_gen", "0")) < 1 or int(wm_kv.get("clip_len", "0")) <= 0:
+                return self._fail(reasons, outcomes, case_name, f"clipboard lost after TermB closed: {wm_kv}")
+            self._type_ascii_line("sh /tmp/spaste2.sh")
+            time.sleep(0.4)
+            self._send_ctrl_shift_key("v")
+            time.sleep(0.2)
+            self._tap_key("ret")
+            pasted2_txt = self._wait_file_contains("/tmp/pasted_after_close.txt", "WB2_CLIP_OK", timeout=12.0)
+            if not pasted2_txt or "WB2_CLIP_OK" not in pasted2_txt:
+                return self._fail(
+                    reasons, outcomes, case_name, f"paste after TermB disconnect failed: {pasted2_txt!r}"
+                )
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 7b. Workbench edit/build/run: dte availability + OSC 52 copy -> paste C source -> tcc compile/run ──
+            case_name = "term_wm_workbench_dte_tcc"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            ok, rc, dte_out = self._run_cmd_with_rc("/bin/dte -V", timeout=self.cmd_timeout)
+            if not ok or rc != 0:
+                return self._fail(reasons, outcomes, case_name, f"/bin/dte -V failed (ok={ok}, rc={rc}, out={dte_out!r})")
+
+            prev_clip_gen = int(wm_kv.get("clip_gen", "0"))
+            self._type_ascii_line("sh /tmp/sosc.sh")
+            osc_done = self._wait_file_contains("/tmp/osc_done", "DONE", timeout=12.0)
+            if not osc_done or "DONE" not in osc_done:
+                return self._fail(reasons, outcomes, case_name, f"sosc.sh did not finish: {osc_done!r}")
+            wm_kv = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("clip_gen", "0")) > prev_clip_gen and int(d.get("clip_len", "0")) >= 20,
+                timeout=8.0,
+            )
+            if not wm_kv or int(wm_kv.get("clip_gen", "0")) <= prev_clip_gen:
+                return self._fail(reasons, outcomes, case_name, f"OSC 52 did not update wm clipboard: {wm_kv}")
+
+            self._type_ascii_line("sh /tmp/scwrite.sh")
+            time.sleep(0.4)
+            self._send_ctrl_shift_key("v")
+            time.sleep(0.2)
+            self._tap_key("ret")
+            c_txt = self._wait_file_contains("/tmp/wb2.c", "return 42", timeout=12.0)
+            if not c_txt or "return 42" not in c_txt:
+                return self._fail(reasons, outcomes, case_name, f"pasted C source mismatch: {c_txt!r}")
+
+            self._type_ascii_line("sh /tmp/stcc.sh")
+            rc_txt = self._wait_file_contains("/tmp/wb2_rc", "42", timeout=20.0)
+            if not rc_txt or rc_txt.strip() != "42":
+                return self._fail(reasons, outcomes, case_name, f"tcc compile/run expected rc=42, got {rc_txt!r}")
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 7c. Windowed monitor panel (/bin/monitor --windowed --probe) ──
+            case_name = "term_wm_monitor_windowed"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            ok, rc, _ = self._run_cmd_with_rc(
+                "/bin/monitor --windowed --socket /tmp/wm.sock --title SysMon "
+                "--probe /tmp/mon.probe & printf '%s\\n' \"$!\" > /tmp/mon.pid",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return self._fail(reasons, outcomes, case_name, f"failed to launch /bin/monitor --windowed (ok={ok}, rc={rc})")
+
+            wm_kv = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("windows", "0")) >= 2 and self._find_window(d, "SysMon") is not None,
+                timeout=STARTUP_TIMEOUT_SECONDS,
+            )
+            if not wm_kv or self._find_window(wm_kv, "SysMon") is None:
+                return self._fail(reasons, outcomes, case_name, f"SysMon window did not map: {wm_kv}")
+
+            mon_kv = self._wait_kv(
+                "/tmp/mon.probe",
+                lambda d: d.get("ready") == "1"
+                and int(d.get("rounds", "0")) >= 2
+                and int(d.get("ncpu", "0")) == self.smp
+                and int(d.get("nproc", "0")) >= 3,
+                timeout=15.0,
+            )
+            if (
+                not mon_kv
+                or mon_kv.get("ready") != "1"
+                or int(mon_kv.get("rounds", "0")) < 2
+                or int(mon_kv.get("ncpu", "0")) != self.smp
+                or int(mon_kv.get("nproc", "0")) < 3
+            ):
+                return self._fail(reasons, outcomes, case_name, f"monitor probe validation failed: {mon_kv}")
+
+            win_mon = self._find_window(wm_kv, "SysMon")
+            if win_mon is not None:
+                self._click_at(wm_probe, win_mon["cx"] + 20, win_mon["cy"] + 20)
+                time.sleep(0.2)
+                self._tap_key("q")
+
+            wm_kv = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("windows", "0")) == 1 and self._find_window(d, "SysMon") is None,
+                timeout=10.0,
+            )
+            if not wm_kv or self._find_window(wm_kv, "SysMon") is not None:
+                return self._fail(reasons, outcomes, case_name, f"SysMon did not exit on 'q': {wm_kv}")
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
             # Clean shutdown of TermA & wm
             ok, rc, out = self._run_cmd_with_rc(
@@ -794,8 +1014,11 @@ def run_matrix(
     qmp_factory: Optional[Callable] = None,
     timeout: Optional[float] = None,
     cpus: Optional[Tuple[int, ...]] = None,
+    arch: str = "x86_64",
+    qemu_bin: Optional[str] = None,
 ) -> Tuple[bool, Dict[int, List[str]]]:
     _install_signal_handlers()
+    suite_name = "aarch64-terminal-wm" if arch == "aarch64" else "terminal-wm"
     target_cpus = list(cpus if cpus is not None else CORE_MATRIX)
     reasons: Dict[int, List[str]] = {}
     all_outcomes: List[dict] = []
@@ -812,13 +1035,13 @@ def run_matrix(
         try:
             from qemutests.harness.result import RunArchive
 
-            archive = RunArchive.create(build_dir=Path(build_dir), suite="terminal-wm")
+            archive = RunArchive.create(build_dir=Path(build_dir), suite=suite_name)
         except Exception as exc:
-            log(f"  [terminal-wm] warning: could not create RunArchive: {exc}")
+            log(f"  [{suite_name}] warning: could not create RunArchive: {exc}")
 
     ok = True
     for smp in target_cpus:
-        log(f"  [terminal-wm] === Running SMP={smp} matrix ===")
+        log(f"  [{suite_name}] === Running SMP={smp} matrix (arch={arch}) ===")
         smp_run_dir = (archive.run_dir / f"smp{smp}") if archive else None
         runner = TerminalWmCaseRunner(
             smp=smp,
@@ -829,6 +1052,8 @@ def run_matrix(
             qmp_factory=qmp_factory,
             run_dir=smp_run_dir,
             timeout=timeout,
+            arch=arch,
+            qemu_bin=qemu_bin,
         )
         _ACTIVE_RUNNERS.append(runner)
         try:
@@ -860,7 +1085,7 @@ def run_matrix(
                 git_revision="unknown",
                 git_dirty=False,
                 profile=os.environ.get("OS01_PROFILE", "default"),
-                suite="terminal-wm",
+                suite=suite_name,
                 request=None,
                 declared_ids=None,
                 observed_ids=None,
@@ -914,6 +1139,8 @@ def test_terminal_wm(tester: Optional[Any] = None) -> bool:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="OS01 GUI-6 Windowed Terminal QEMU E2E suite")
+    ap.add_argument("--arch", choices=("x86_64", "aarch64"), default="x86_64")
+    ap.add_argument("--qemu", default=None)
     ap.add_argument("--image", default=os.environ.get("DISK_IMG", "disk.img"))
     ap.add_argument("--firmware", default=os.environ.get("OVMF_FIRMWARE", ""))
     ap.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR"))
@@ -929,6 +1156,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         build_dir=Path(args.build_dir) if args.build_dir else None,
         timeout=args.timeout,
         cpus=args.cpus,
+        arch=args.arch,
+        qemu_bin=args.qemu,
     )
     if not ok:
         for smp in sorted(reasons):

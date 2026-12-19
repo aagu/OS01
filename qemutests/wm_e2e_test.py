@@ -121,17 +121,23 @@ class WmCaseRunner:
         qmp_factory: Optional[Callable] = None,
         run_dir: Optional[Path] = None,
         timeout: Optional[float] = None,
+        arch: str = "x86_64",
+        qemu_bin: Optional[str] = None,
     ):
+        if arch not in ("x86_64", "aarch64"):
+            raise ValueError(f"unsupported arch: {arch!r}")
         self.smp = smp
         self.image = image
         self.firmware = firmware
+        self.arch = arch
+        self.qemu_bin = qemu_bin
         self.log = log
         self.session_factory = session_factory
         self.qmp_factory = qmp_factory
-        self.run_dir = run_dir or Path(tempfile.mkdtemp(prefix=f"os01-wm-smp{smp}-"))
+        self.run_dir = run_dir or Path(tempfile.mkdtemp(prefix=f"os01-wm-{arch}-smp{smp}-"))
         self.timeout = timeout if timeout is not None else 240.0
-        self.boot_timeout = min(self.timeout, 30.0)
-        self.cmd_timeout = min(self.timeout, 15.0)
+        self.boot_timeout = min(self.timeout, 45.0 if arch == "aarch64" else 30.0)
+        self.cmd_timeout = min(self.timeout, 20.0 if arch == "aarch64" else 15.0)
         self.qmp: Optional[Any] = None
         self.session: Optional[Any] = None
 
@@ -275,17 +281,34 @@ class WmCaseRunner:
                 self.qmp = self.qmp_factory(qmp_sock) if self.qmp_factory else QmpClient(qmp_sock, timeout=15.0)
                 self.qmp.connect()
             else:
-                profile = MachineProfile(
-                    arch="x86_64",
-                    firmware=str(self.firmware),
-                    image=str(self.image),
-                    cpus=self.smp,
-                    memory="512",
-                    snapshot=True,
-                    interactive=True,
-                    pvpanic=True,
-                    extra_qemu_args=["-accel", "tcg"],
-                )
+                if self.arch == "aarch64":
+                    profile = MachineProfile(
+                        arch="aarch64",
+                        firmware=str(self.firmware),
+                        image=str(self.image),
+                        cpus=self.smp,
+                        memory="512",
+                        snapshot=True,
+                        interactive=True,
+                        pvpanic=True,
+                        modern_virtio_mmio=True,
+                        usb_input="direct",
+                        qemu_bin=self.qemu_bin,
+                        extra_qemu_args=["-device", "bochs-display"],
+                    )
+                else:
+                    profile = MachineProfile(
+                        arch="x86_64",
+                        firmware=str(self.firmware),
+                        image=str(self.image),
+                        cpus=self.smp,
+                        memory="512",
+                        snapshot=True,
+                        interactive=True,
+                        pvpanic=True,
+                        qemu_bin=self.qemu_bin,
+                        extra_qemu_args=["-accel", "tcg"],
+                    )
                 self.session = MachineSession(profile, run_dir=self.run_dir)
                 self.session.start()
                 self.qmp = self.qmp_factory(str(self.session.qmp_socket)) if self.qmp_factory else self.session.qmp
@@ -672,8 +695,11 @@ def run_matrix(
     qmp_factory: Optional[Callable] = None,
     timeout: Optional[float] = None,
     cpus: Optional[Tuple[int, ...]] = None,
+    arch: str = "x86_64",
+    qemu_bin: Optional[str] = None,
 ) -> Tuple[bool, Dict[int, List[str]]]:
     _install_signal_handlers()
+    suite_name = "aarch64-wm" if arch == "aarch64" else "wm"
     target_cpus = list(cpus if cpus is not None else CORE_MATRIX)
     reasons: Dict[int, List[str]] = {}
     all_outcomes: List[dict] = []
@@ -690,13 +716,13 @@ def run_matrix(
         try:
             from qemutests.harness.result import RunArchive
 
-            archive = RunArchive.create(build_dir=Path(build_dir), suite="wm")
+            archive = RunArchive.create(build_dir=Path(build_dir), suite=suite_name)
         except Exception as exc:
-            log(f"  [wm] warning: could not create RunArchive: {exc}")
+            log(f"  [{suite_name}] warning: could not create RunArchive: {exc}")
 
     ok = True
     for smp in target_cpus:
-        log(f"  [wm] === Running SMP={smp} matrix ===")
+        log(f"  [{suite_name}] === Running SMP={smp} matrix (arch={arch}) ===")
         smp_run_dir = (archive.run_dir / f"smp{smp}") if archive else None
         runner = WmCaseRunner(
             smp=smp,
@@ -707,6 +733,8 @@ def run_matrix(
             qmp_factory=qmp_factory,
             run_dir=smp_run_dir,
             timeout=timeout,
+            arch=arch,
+            qemu_bin=qemu_bin,
         )
         _ACTIVE_RUNNERS.append(runner)
         try:
@@ -731,7 +759,7 @@ def run_matrix(
     if archive is not None:
         write_suite_report(
             archive,
-            suite="wm",
+            suite=suite_name,
             argv=[],
             profile=os.environ.get("OS01_PROFILE", "default"),
             session=None,
@@ -779,6 +807,8 @@ def test_wm(tester: Optional[Any] = None) -> bool:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="OS01 GUI-5c Window Server QEMU E2E suite")
+    ap.add_argument("--arch", choices=("x86_64", "aarch64"), default="x86_64")
+    ap.add_argument("--qemu", default=None)
     ap.add_argument("--image", default=os.environ.get("DISK_IMG", "disk.img"))
     ap.add_argument("--firmware", default=os.environ.get("OVMF_FIRMWARE", ""))
     ap.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR"))
@@ -794,6 +824,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         build_dir=Path(args.build_dir) if args.build_dir else None,
         timeout=args.timeout,
         cpus=args.cpus,
+        arch=args.arch,
+        qemu_bin=args.qemu,
     )
     if not ok:
         for smp in sorted(reasons):

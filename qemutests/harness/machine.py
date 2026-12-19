@@ -35,6 +35,7 @@ class MachineProfile:
     qemu_bin: str | None = None
     interactive: bool = False
     pci_rng: bool = True
+    usb_input: str = "off"
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -77,6 +78,8 @@ class MachineSession:
             kw: dict[str, Any] = {}
             if self.profile.qemu_bin:
                 kw["qemu"] = self.profile.qemu_bin
+            if self.profile.usb_input != "off":
+                kw["usb_input"] = self.profile.usb_input
             return build_qemu_x86(
                 firmware=self.profile.firmware,
                 image=self._active_image,
@@ -111,6 +114,7 @@ class MachineSession:
                 fw_cfg_test=self.profile.fw_cfg_test,
                 modern_virtio_mmio=self.profile.modern_virtio_mmio,
                 pci_rng=self.profile.pci_rng,
+                usb_input=self.profile.usb_input,
                 extra=self.profile.extra_qemu_args,
                 **kw,
             )

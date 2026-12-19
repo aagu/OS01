@@ -87,7 +87,17 @@
       "timing": "strict"
     },
     {
+      "suite": "aarch64-terminal-wm",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "aarch64-user-runtime",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
+      "suite": "aarch64-wm",
       "tier": "nightly",
       "timing": "strict"
     },
