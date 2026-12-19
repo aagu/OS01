@@ -73,26 +73,10 @@ endif
 
 
 
-# Optional Dropbear SSH keys (never commit private keys to git; pass at build/test time,
-# or auto-include local keys under config/dropbear/ when present).
-DROPBEAR_LOCAL_HOST_KEY := $(OS01_ROOT)/config/dropbear/dropbear_ed25519_host_key
-ifeq ($(strip $(DROPBEAR_HOST_KEY)),)
-ifneq ($(wildcard $(DROPBEAR_LOCAL_HOST_KEY)),)
-DROPBEAR_HOST_KEY := $(DROPBEAR_LOCAL_HOST_KEY)
-endif
-endif
-DROPBEAR_LOCAL_AUTH_KEYS := $(OS01_ROOT)/config/dropbear/id_ed25519.pub
-ifeq ($(strip $(DROPBEAR_AUTH_KEYS)),)
-ifneq ($(wildcard $(DROPBEAR_LOCAL_AUTH_KEYS)),)
-DROPBEAR_AUTH_KEYS := $(DROPBEAR_LOCAL_AUTH_KEYS)
-endif
-endif
-ifneq ($(strip $(DROPBEAR_HOST_KEY)),)
-ROOTFS_FILES += /etc/dropbear/dropbear_ed25519_host_key=$(DROPBEAR_HOST_KEY):0600
-endif
-ifneq ($(strip $(DROPBEAR_AUTH_KEYS)),)
-ROOTFS_FILES += /root/.ssh/authorized_keys=$(DROPBEAR_AUTH_KEYS):0600
-endif
+# SSH credentials are instance data only. The dropbear package registers
+# /etc/dropbear and /root/.ssh as managed instance directories; host keys and
+# authorized_keys are injected into a deployed instance, never built into the
+# shared image or auto-discovered from the source tree.
 
 # Default GUI wallpaper for /bin/wm (override with WM_WALLPAPER_FILE=<path>,
 # or pass WM_WALLPAPER_FILE= to omit from rootfs).

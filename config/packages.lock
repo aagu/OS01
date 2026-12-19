@@ -63,19 +63,28 @@
         "busybox": {
           "outputs": {
             "busybox": {
-              "build_edges": [],
-              "build_inputs": [],
-              "digest": "ff0579b936adc087ef04d93b2f3c00ff3c782253029e2091d286904bd12e8bd0",
-              "fingerprint": "204ed63e96c24c46f005fe909d341035b0de0f572ca6790454f4d8c2a625ffd6",
+              "build_edges": [
+                "libc-dev"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
+                  "fingerprint": "95a2283b5d6aa90c6cb4f9568869982630fcc1a8f647c10805523a39c7a909ee",
+                  "name": "libc-dev"
+                }
+              ],
+              "digest": "8c48ea3efed4bfcedbf6d49a2362b1e462499429a78661e1698674ad75f17fd6",
+              "domain": "target",
+              "fingerprint": "3a4743541caf1fa3191c7cc29b0e829a9a83e3a717af64711b215b92b3dc436b",
               "runtime_edges": [],
-              "size": 273350
+              "size": 604160
             }
           },
-          "recipe_digest": "7955bda7bcb24a903908477def332507c525940a838bb7ce0253a229f105fcbd",
-          "recipe_path": "config/packages/busybox",
+          "recipe_digest": "2a95288edf42b285c94b38089a8e62e0545de143e4c867e1ba6488c7ff8d48da",
+          "recipe_path": "packages/busybox",
           "revision": 1,
-          "source": "native",
-          "source_digest": "19fe5ceae94d18273549c1e7098265fc968a64e5781be607f8ca1b12b90e8a30",
+          "source": "external",
+          "source_digest": "011db7a18d0823ab17969560badce4e70aece03424ae420eab4f3940baa6cf2e",
           "version": "1.36.1"
         },
         "desktop": {
@@ -98,13 +107,13 @@
                   "name": "libc"
                 },
                 {
-                  "digest": "ff0579b936adc087ef04d93b2f3c00ff3c782253029e2091d286904bd12e8bd0",
-                  "fingerprint": "204ed63e96c24c46f005fe909d341035b0de0f572ca6790454f4d8c2a625ffd6",
+                  "digest": "8c48ea3efed4bfcedbf6d49a2362b1e462499429a78661e1698674ad75f17fd6",
+                  "fingerprint": "3a4743541caf1fa3191c7cc29b0e829a9a83e3a717af64711b215b92b3dc436b",
                   "name": "busybox"
                 }
               ],
               "digest": "5d1e6dd633f5f58f0eff8ed4643343e91732b028e3032e7d2d60b5ac87ec188c",
-              "fingerprint": "770f994e8b600878a79a0ccbd005368e95a854737eae49ecab80a9e8fcf9e6d6",
+              "fingerprint": "c7594596425e5f9135cefaf97a59bd47da983f6972ee4b209bd1bf8019e23925",
               "runtime_edges": [
                 "libgui",
                 "libc",
@@ -152,29 +161,30 @@
           "outputs": {
             "dropbear": {
               "build_edges": [
-                "busybox"
+                "libc-dev"
               ],
               "build_inputs": [
                 {
-                  "digest": "ff0579b936adc087ef04d93b2f3c00ff3c782253029e2091d286904bd12e8bd0",
-                  "fingerprint": "204ed63e96c24c46f005fe909d341035b0de0f572ca6790454f4d8c2a625ffd6",
-                  "name": "busybox"
+                  "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
+                  "fingerprint": "95a2283b5d6aa90c6cb4f9568869982630fcc1a8f647c10805523a39c7a909ee",
+                  "name": "libc-dev"
                 }
               ],
-              "digest": "2df493700d393a65cc0583108e096c9ad247ed715c2c422e2ab3a3bf1aa43408",
-              "fingerprint": "7bf02f3b0de6efdcc944b66e63c128805e15f6059e585f8489f3af549244b530",
+              "digest": "9570042ba2417a46348515a2c07c37819daa9688f5674f398926f8f910fe0105",
+              "domain": "target",
+              "fingerprint": "f6810688b7f841d6df135e76d362aba7141ad1b53e21cd623fe4be961e422218",
               "runtime_edges": [
                 "busybox"
               ],
-              "size": 126829
+              "size": 296960
             }
           },
-          "recipe_digest": "27ce6fd32b6951c4ee71ad7fa0656ca5cd6c12ba20fb6a9efd24ad5a1fab6fb5",
-          "recipe_path": "config/packages/dropbear",
+          "recipe_digest": "f2a50fdf34c5c74942060c554fac89a738ab7a109084368795d59c9cf46373e0",
+          "recipe_path": "packages/dropbear",
           "revision": 1,
-          "source": "native",
-          "source_digest": "765ac86a52df3afbbe26e08cd9bd4b4e82106cfe38805bbe0a01bee7b5b46eca",
-          "version": "2024.86.0"
+          "source": "external",
+          "source_digest": "5cd7abe51624f4c01c639cd753b3be84e8b12c5ea3cf067ec42e60ec0d6ba003",
+          "version": "2026.94.0"
         },
         "dte": {
           "outputs": {
@@ -589,7 +599,7 @@
         }
       },
       "platform": "qemu-virt",
-      "recipes_commit": "8ad5e8c5e1f0111eb23f9e6c35398a7b1603fdca",
+      "recipes_commit": "2c3949ffb587b43e27558cf462811754b700c611",
       "sdk_sha256": "0c533bd92ffcbe6d32aebea4218a4a51bf11ebc204b7618bc21d924b35e689cd",
       "snapshot": "local-v2-2026-12-19",
       "target": "aarch64-none-elf",
@@ -657,19 +667,28 @@
         "busybox": {
           "outputs": {
             "busybox": {
-              "build_edges": [],
-              "build_inputs": [],
-              "digest": "e3497b799a8d4b3e796d6d2c060951fc40964f115fed9dc37ecd9dc22a111054",
-              "fingerprint": "66181f357acd16b2c6daf49f10b9bf72ad43bc63e031304ff618f5aff446621e",
+              "build_edges": [
+                "libc-dev"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
+                  "fingerprint": "be6cb9b5d9e7f500b38f36e7bd65318eb731cd35e73413ab63f288ff7d1d78f0",
+                  "name": "libc-dev"
+                }
+              ],
+              "digest": "b85169431022e33cfa32df066e4b06ecfd00e6025231817f2f609ae695fe3ba1",
+              "domain": "target",
+              "fingerprint": "12d87af99de1e08da68bd5004f6f191ced14a83c21dc53693c7106dcfcb7c6c9",
               "runtime_edges": [],
-              "size": 259433
+              "size": 532480
             }
           },
-          "recipe_digest": "7955bda7bcb24a903908477def332507c525940a838bb7ce0253a229f105fcbd",
-          "recipe_path": "config/packages/busybox",
+          "recipe_digest": "2a95288edf42b285c94b38089a8e62e0545de143e4c867e1ba6488c7ff8d48da",
+          "recipe_path": "packages/busybox",
           "revision": 1,
-          "source": "native",
-          "source_digest": "19fe5ceae94d18273549c1e7098265fc968a64e5781be607f8ca1b12b90e8a30",
+          "source": "external",
+          "source_digest": "011db7a18d0823ab17969560badce4e70aece03424ae420eab4f3940baa6cf2e",
           "version": "1.36.1"
         },
         "desktop": {
@@ -692,13 +711,13 @@
                   "name": "libc"
                 },
                 {
-                  "digest": "e3497b799a8d4b3e796d6d2c060951fc40964f115fed9dc37ecd9dc22a111054",
-                  "fingerprint": "66181f357acd16b2c6daf49f10b9bf72ad43bc63e031304ff618f5aff446621e",
+                  "digest": "b85169431022e33cfa32df066e4b06ecfd00e6025231817f2f609ae695fe3ba1",
+                  "fingerprint": "12d87af99de1e08da68bd5004f6f191ced14a83c21dc53693c7106dcfcb7c6c9",
                   "name": "busybox"
                 }
               ],
               "digest": "84eb08eadff72bc780e11411f7747dfd04971836aecd7957253f0fd5a797102f",
-              "fingerprint": "63c5a5eab4abd80d4fbac0f864e98cbc2ce6724ceec78f2eedd66107b52ebb0e",
+              "fingerprint": "ed5611f9d528d8eb46464760cf69b45a46aedbc8fe9dc83a89ab160f687713f9",
               "runtime_edges": [
                 "libgui",
                 "libc",
@@ -746,29 +765,30 @@
           "outputs": {
             "dropbear": {
               "build_edges": [
-                "busybox"
+                "libc-dev"
               ],
               "build_inputs": [
                 {
-                  "digest": "e3497b799a8d4b3e796d6d2c060951fc40964f115fed9dc37ecd9dc22a111054",
-                  "fingerprint": "66181f357acd16b2c6daf49f10b9bf72ad43bc63e031304ff618f5aff446621e",
-                  "name": "busybox"
+                  "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
+                  "fingerprint": "be6cb9b5d9e7f500b38f36e7bd65318eb731cd35e73413ab63f288ff7d1d78f0",
+                  "name": "libc-dev"
                 }
               ],
-              "digest": "02fd115565c23901a7ac8989a25a2c0228ef4fc45db9faffcb85237de213085e",
-              "fingerprint": "481f15a6886c51de62728c7ccdc264040eb65ca5c973c98c85d6abdec9b41c7b",
+              "digest": "1343212c8c7ba81394577431a7fc664d6923c3b4de06f616712cc010d801db7a",
+              "domain": "target",
+              "fingerprint": "23e63527a54715fd20365811f92c0c4df2882fa092bde840369250c9ce4f4297",
               "runtime_edges": [
                 "busybox"
               ],
-              "size": 123325
+              "size": 286720
             }
           },
-          "recipe_digest": "27ce6fd32b6951c4ee71ad7fa0656ca5cd6c12ba20fb6a9efd24ad5a1fab6fb5",
-          "recipe_path": "config/packages/dropbear",
+          "recipe_digest": "f2a50fdf34c5c74942060c554fac89a738ab7a109084368795d59c9cf46373e0",
+          "recipe_path": "packages/dropbear",
           "revision": 1,
-          "source": "native",
-          "source_digest": "765ac86a52df3afbbe26e08cd9bd4b4e82106cfe38805bbe0a01bee7b5b46eca",
-          "version": "2024.86.0"
+          "source": "external",
+          "source_digest": "5cd7abe51624f4c01c639cd753b3be84e8b12c5ea3cf067ec42e60ec0d6ba003",
+          "version": "2026.94.0"
         },
         "dte": {
           "outputs": {
@@ -1183,7 +1203,7 @@
         }
       },
       "platform": "x86_64-uefi",
-      "recipes_commit": "8ad5e8c5e1f0111eb23f9e6c35398a7b1603fdca",
+      "recipes_commit": "2c3949ffb587b43e27558cf462811754b700c611",
       "sdk_sha256": "20c806af3b4c21d588647401cd4152bfa35b2082439223fbb74bd114a8a0015a",
       "snapshot": "local-v2-2026-12-19",
       "target": "x86_64-unknown-none",
