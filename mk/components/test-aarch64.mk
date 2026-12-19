@@ -483,12 +483,19 @@ _test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-faul
 _test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack
 	@true
 
+.PHONY: _test-aarch64-prep-sched-aux _test-aarch64-run-sched-aux
+_test-aarch64-prep-sched-aux: _test-aarch64-prep-sched-wake
+	@true
+_test-aarch64-run-sched-aux:
+	$(MAKE) --no-print-directory test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner
+	$(MAKE) --no-print-directory _test-aarch64-run-sched-wake
+
 test-aarch64:
 	$(call require_aarch64)
 	$(call require_capability,uefi)
 	@case "$(MODE)" in \
-	  core|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
-	  *) echo "MODE must be core|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
+	  core|sched-aux|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
+	  *) echo "MODE must be core|sched-aux|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
 	esac
 	@echo "  [test-aarch64] MODE=$(MODE) extra=$(TEST_AARCH64_EXTRA_$(MODE))"
 	$(MAKE) --no-print-directory _test-aarch64-prep-$(MODE)

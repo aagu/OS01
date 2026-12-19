@@ -31,7 +31,7 @@
       "timing": "tolerant"
     },
     {
-      "suite": "aarch64-sched-ap-fatal",
+      "suite": "aarch64-sched-aux",
       "tier": "nightly",
       "timing": "strict"
     },
@@ -40,11 +40,6 @@
       "tier": "nightly",
       "timing": "tolerant",
       "timing-note": "docs/testing/sched-tick-serial-tear.md"
-    },
-    {
-      "suite": "aarch64-sched-wake",
-      "tier": "nightly",
-      "timing": "strict"
     },
     {
       "suite": "aarch64-smp",
