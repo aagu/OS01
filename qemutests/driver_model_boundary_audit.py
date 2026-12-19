@@ -181,8 +181,10 @@ def _rules() -> list[dict]:
             ),
             "in_paths": (
                 "kernel/driver/serial_core.c",
+                "kernel/driver/serial_udm.c",
                 "kernel/driver/uart_",
                 "kernel/include/driver/serial.h",
+                "kernel/include/driver/serial_udm.h",
                 "kernel/include/driver/uart",
                 "kernel/tty/",
                 "kernel/include/tty/",
@@ -198,7 +200,9 @@ def _rules() -> list[dict]:
             ),
             "in_paths": (
                 "kernel/driver/serial_core.c",
+                "kernel/driver/serial_udm.c",
                 "kernel/driver/uart_",
+                "kernel/include/driver/serial_udm.h",
                 "kernel/include/driver/uart",
                 "kernel/tty/",
                 "kernel/include/tty/",

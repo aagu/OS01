@@ -176,6 +176,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/uart_ns16550.c \
     driver/uart_pl011.c \
     driver/uart_geni.c \
+    driver/serial_udm.c \
     intr/softirq.c \
     sched/core.c sched/boot.c sched/boot_stdio.c sched/kthread.c \
     sched/fork.c sched/exec.c sched/exit.c sched/thread.c sched/task_mm.c sched/diag.c \
