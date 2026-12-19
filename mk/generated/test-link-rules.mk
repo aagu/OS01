@@ -408,17 +408,11 @@ $(TEST_BLD)/test_doom_engine_exit.o: $(TEST_CASES)/test_doom_engine_exit.c
 $(TEST_BLD)/test_doom_engine_exit.elf: $(TEST_BLD)/test_doom_engine_exit.o $(LINK_GROUP_doom-engine-exit)
 	$(HOST_CC) $(LINK_LDFLAGS_doom-engine-exit) -o $@ $^
 
-$(TEST_BLD)/test_doom_input.o: $(TEST_CASES)/test_doom_input.c
+$(TEST_BLD)/test_doom_input_suite.o: $(TEST_CASES)/test_doom_input_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-input)),$(LINK_CFLAGS_doom-input),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_doom_input.elf: $(TEST_BLD)/test_doom_input.o $(LINK_GROUP_doom-input)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-input) -o $@ $^
-
-$(TEST_BLD)/test_doom_input_engine.o: $(TEST_CASES)/test_doom_input_engine.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-input-engine)),$(LINK_CFLAGS_doom-input-engine),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_doom_input_engine.elf: $(TEST_BLD)/test_doom_input_engine.o $(LINK_GROUP_doom-input-engine)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-input-engine) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-input-suite)),$(LINK_CFLAGS_doom-input-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_doom_input_suite.elf: $(TEST_BLD)/test_doom_input_suite.o $(LINK_GROUP_doom-input-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_doom-input-suite) -o $@ $^
 
 $(TEST_BLD)/test_doom_runtime.o: $(TEST_CASES)/test_doom_runtime.c
 	@mkdir -p $(TEST_BLD)

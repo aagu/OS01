@@ -6676,35 +6676,29 @@
       "requires": []
     },
     {
-      "id": "test_doom_input",
+      "id": "test_doom_input_suite",
       "layer": "host",
       "subsystem": "doom",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
-      "link": "doom-input",
+      "scenarios": [
+        "doom.platform.input",
+        "doom.platform.input_engine"
+      ],
+      "link": "doom-input-suite",
       "framework": "none",
-      "source": "hosttests/cases/test_doom_input.c",
-      "subject": "doom-input",
-      "scope": "doom",
-      "requires": [
-        "package:doomgeneric",
-        "sysroot"
-      ]
-    },
-    {
-      "id": "test_doom_input_engine",
-      "layer": "host",
-      "subsystem": "doom",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "doom-input-engine",
-      "framework": "none",
-      "source": "hosttests/cases/test_doom_input_engine.c",
-      "subject": "doom-input-engine",
+      "subcases": [
+        "test_two_ctrl_one_release",
+        "test_e0_release_identity",
+        "test_ring_capacity_256",
+        "test_lease_error_clears_pending",
+        "test_owner_revoked_between_pump_pop",
+        "test_typematic_ignored",
+        "test_engine_batch_preserves_64_down_up"
+      ],
+      "source": "hosttests/cases/test_doom_input_suite.c",
+      "subject": "doom-input-suite",
       "scope": "doom",
       "requires": [
         "package:doomgeneric",

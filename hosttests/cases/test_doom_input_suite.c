@@ -1,23 +1,16 @@
 /* @os01-test
- * id: test_doom_input
+ * id: test_doom_input_suite
  * layer: host
  * subsystem: doom
  * timing: strict
  * tier: nightly
- * link: doom-input
+ * link: doom-input-suite
  * framework: none
- * scenarios: []
+ * scenarios: [doom.platform.input, doom.platform.input_engine]
  */
 /*
- * test_doom_input.c — Doom platform PS2 input adapter host tests (T2)
- *
- * Verifies:
- *   - two_ctrl_one_release: press LCtrl then RCtrl yields 1 DOWN; release LCtrl yields no UP; release RCtrl yields 1 UP
- *   - e0_release_identity: extended key (Up arrow E0 48 / E0 C8) produces identical Doom key on DOWN and UP
- *   - ring_capacity_256: pushing 257th event fails without wrapping/overwriting, clears queue and latches error
- *   - lease_error_clears_pending: read error (EOVERFLOW/EACCES/ESTALE) terminates pump, clears pending events, pop returns -1
- *   - owner_revoked_between_pump_pop: revoking display owner after pump causes pop to check owner, clear queue and return -1
- *   - typematic_ignored: duplicate make codes do not generate extra events
+ * test_doom_input_suite.c — aggregated Doom PS/2 input adapter and
+ * engine event-loop integration host test suite (2 -> 1).
  */
 
 #include <errno.h>
@@ -33,25 +26,57 @@
 #include <uapi/fb.h>
 #include <gfx.h>
 #include "doom_input.h"
+#include "d_event.h"
+#include "doomkeys.h"
+
+void I_GetEvent(void);
+
+#define HOSTTEST_SUITE_ID "hosttests"
+
+/* ==================== DOOM INPUT ==================== */
 
 #define FAKE_KBD_FD 777
 #define DUMMY_HANDLE ((gfx_handle_t *)(uintptr_t)0x12340000)
 
-#define KEY_FIRE       0xa3
-#define KEY_USE        0xa2
-#define KEY_RSHIFT     (0x80+0x36)
-#define KEY_LALT       (0x80+0x38)
-#define KEY_UPARROW    0xad
-#define KEY_DOWNARROW  0xaf
-#define KEY_LEFTARROW  0xac
+#ifndef KEY_FIRE
+#define KEY_FIRE 0xa3
+#endif
+#ifndef KEY_USE
+#define KEY_USE 0xa2
+#endif
+#ifndef KEY_RSHIFT
+#define KEY_RSHIFT (0x80+0x36)
+#endif
+#ifndef KEY_LALT
+#define KEY_LALT (0x80+0x38)
+#endif
+#ifndef KEY_UPARROW
+#define KEY_UPARROW 0xad
+#endif
+#ifndef KEY_DOWNARROW
+#define KEY_DOWNARROW 0xaf
+#endif
+#ifndef KEY_LEFTARROW
+#define KEY_LEFTARROW 0xac
+#endif
+#ifndef KEY_RIGHTARROW
 #define KEY_RIGHTARROW 0xae
-#define KEY_ENTER      13
-#define KEY_ESCAPE     27
-#define KEY_TAB        9
-#define KEY_BACKSPACE  127
+#endif
+#ifndef KEY_ENTER
+#define KEY_ENTER 13
+#endif
+#ifndef KEY_ESCAPE
+#define KEY_ESCAPE 27
+#endif
+#ifndef KEY_TAB
+#define KEY_TAB 9
+#endif
+#ifndef KEY_BACKSPACE
+#define KEY_BACKSPACE 127
+#endif
 
 /* Mock state */
-static uint8_t g_mock_kbd_buf[1024];
+static uint8_t g_mock_kbd_buf[2048];
 static size_t  g_mock_kbd_pos;
 static size_t  g_mock_kbd_len;
 static int     g_mock_kbd_read_err;
@@ -361,17 +386,124 @@ static void test_typematic_ignored(void)
     doom_input_close(&in);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_two_ctrl_one_release),
-    TEST_ENTRY(test_e0_release_identity),
-    TEST_ENTRY(test_ring_capacity_256),
-    TEST_ENTRY(test_lease_error_clears_pending),
-    TEST_ENTRY(test_owner_revoked_between_pump_pop),
-    TEST_ENTRY(test_typematic_ignored),
-TEST_LIST_END
+/* ==================== DOOM INPUT ENGINE ==================== */
 
-int main(void)
+static doom_input_t g_test_input;
+
+/* DG_GetKey definition required by i_input.c */
+int DG_GetKey(int *pressed, unsigned char *key)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+    int rc = doom_input_pop(&g_test_input, pressed, key);
+    if (rc < 0) {
+        return 0;
+    }
+    return rc;
 }
+
+/* 64 distinct physical key make codes */
+static const uint16_t g_64_keys[64] = {
+    /* 26 Letters */
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, /* q..p */
+    0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,       /* a..l */
+    0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32,                   /* z..m */
+    /* 10 Digits */
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, /* 1..0 */
+    /* 11 Punctuation */
+    0x0C, 0x0D, 0x1A, 0x1B, 0x27, 0x28, 0x29, 0x2B, 0x33, 0x34, 0x35,
+    /* 9 Special keys */
+    0x01, 0x0E, 0x0F, 0x1C, 0x39, /* Esc, Bksp, Tab, Enter, Space */
+    0x148, 0x14B, 0x14D, 0x150,   /* Up, Left, Right, Down */
+    /* 8 Function keys */
+    0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42 /* F1..F8 */
+};
+
+static void test_engine_batch_preserves_64_down_up(void)
+{
+    reset_mocks();
+    int rc = doom_input_open(&g_test_input, DUMMY_HANDLE);
+    assert_eq(0, rc);
+
+    /* Feed 64 DOWNs followed by 64 UPs into kbd buffer */
+    for (int i = 0; i < 64; i++) {
+        uint16_t pk = g_64_keys[i];
+        if (pk & 0x100) {
+            uint8_t seq[2] = { 0xE0, (uint8_t)(pk & 0x7F) };
+            feed_bytes(seq, 2);
+        } else {
+            uint8_t b = (uint8_t)pk;
+            feed_bytes(&b, 1);
+        }
+    }
+    for (int i = 0; i < 64; i++) {
+        uint16_t pk = g_64_keys[i];
+        if (pk & 0x100) {
+            uint8_t seq[2] = { 0xE0, (uint8_t)((pk & 0x7F) | 0x80) };
+            feed_bytes(seq, 2);
+        } else {
+            uint8_t b = (uint8_t)(pk | 0x80);
+            feed_bytes(&b, 1);
+        }
+    }
+
+    /* Pump all bytes into g_test_input queue */
+    rc = doom_input_pump(&g_test_input, 100);
+    assert_eq(0, rc);
+    assert_eq(128, g_test_input.count);
+
+    /* Now run simulated engine tics: I_GetEvent() followed by D_PopEvent() drain */
+    int total_received = 0;
+    int max_batch = 0;
+    int held_keys[256] = {0};
+
+    int tics = 0;
+    while (tics < 200 && total_received < 128) {
+        tics++;
+        I_GetEvent();
+
+        int batch = 0;
+        event_t *ev;
+        while ((ev = D_PopEvent()) != NULL) {
+            batch++;
+            total_received++;
+            assert_true(ev->data1 > 0 && ev->data1 < 256);
+            if (ev->type == ev_keydown) {
+                held_keys[ev->data1]++;
+            } else if (ev->type == ev_keyup) {
+                held_keys[ev->data1]--;
+            }
+        }
+        if (batch > max_batch) max_batch = batch;
+        assert_true(batch <= 16);
+        if (batch == 0 && total_received < 128) {
+            /* Unexpected stall */
+            break;
+        }
+    }
+
+    assert_eq(128, total_received);
+    assert_true(max_batch <= 16);
+    assert_true(max_batch > 0);
+
+    /* Verify no keys are still held */
+    bool stuck = false;
+    for (int i = 0; i < 256; i++) {
+        if (held_keys[i] != 0) {
+            stuck = true;
+            printf("Key %d stuck: refcount %d\n", i, held_keys[i]);
+            break;
+        }
+    }
+    assert_false(stuck);
+
+    doom_input_close(&g_test_input);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_two_ctrl_one_release, reset_mocks, test_two_ctrl_one_release, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_e0_release_identity, reset_mocks, test_e0_release_identity, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_ring_capacity_256, reset_mocks, test_ring_capacity_256, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_lease_error_clears_pending, reset_mocks, test_lease_error_clears_pending, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_owner_revoked_between_pump_pop, reset_mocks, test_owner_revoked_between_pump_pop, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_typematic_ignored, reset_mocks, test_typematic_ignored, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_engine_batch_preserves_64_down_up, reset_mocks, test_engine_batch_preserves_64_down_up, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

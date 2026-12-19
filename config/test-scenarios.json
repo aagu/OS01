@@ -6813,7 +6813,7 @@
       "owner": "host",
       "component": "doom",
       "behavior": "input",
-      "trigger": "host runner invokes test_doom_input.elf",
+      "trigger": "host runner invokes test_doom_input_suite.elf",
       "assertions": [
         "test_doom_input passes all internal assertions"
       ],
@@ -6822,9 +6822,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_doom_input.c",
-        "selector": "test_doom_input",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_doom_input_suite.c",
+        "selector": "test_doom_input_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_two_ctrl_one_release"
       },
       "supporting": [],
       "overlap_decision": {
@@ -6837,7 +6838,7 @@
       "owner": "host",
       "component": "doom",
       "behavior": "input",
-      "trigger": "host runner invokes test_doom_input_engine.elf",
+      "trigger": "host runner invokes test_doom_input_suite.elf",
       "assertions": [
         "test_doom_input_engine passes all internal assertions"
       ],
@@ -6846,9 +6847,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_doom_input_engine.c",
-        "selector": "test_doom_input_engine",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_doom_input_suite.c",
+        "selector": "test_doom_input_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_engine_batch_preserves_64_down_up"
       },
       "supporting": [],
       "overlap_decision": {

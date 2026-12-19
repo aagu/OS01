@@ -207,20 +207,13 @@ $(DOOM_HOST_DIR)/d_event.o: $(DOOM_ENGINE_SRC)/d_event.c $(DOOM_HOST_DIR)/.priva
 
 
 
-# test_doom_input — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_doom-input = $(DOOM_INPUT_HOST_CFLAGS)
-LINK_GROUP_doom-input = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o
-LINK_LDFLAGS_doom-input = -Wl,--wrap=open,--wrap=read,--wrap=close
-
-
-# test_doom_input_engine — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_doom-input-engine = $(DOOM_INPUT_HOST_CFLAGS)
-LINK_GROUP_doom-input-engine = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/i_input.o $(DOOM_HOST_DIR)/d_event.o
-LINK_LDFLAGS_doom-input-engine = -Wl,--wrap=open,--wrap=read,--wrap=close
-
+# Aggregated Doom input + engine suite (@os01-test link: doom-input-suite)
+LINK_CFLAGS_doom-input-suite = $(DOOM_INPUT_HOST_CFLAGS)
+LINK_GROUP_doom-input-suite = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/i_input.o $(DOOM_HOST_DIR)/d_event.o
+LINK_LDFLAGS_doom-input-suite = -Wl,--wrap=open,--wrap=read,--wrap=close
 
 .PHONY: test-doom-input
-test-doom-input: $(TEST_BLD)/test_doom_input.elf $(TEST_BLD)/test_doom_input_engine.elf
+test-doom-input: $(TEST_BLD)/test_doom_input_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
