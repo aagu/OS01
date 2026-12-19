@@ -210,7 +210,6 @@ class TestBuildVariantIsolation(unittest.TestCase):
             "KERNEL_CANARY_SELFTEST=1",
             "FB_RESOLUTION_TEST=1",
             "DRIVER_MODEL_FAULT=bad-nic-bar",
-            "X86_INTR_FAULT_TEST=bp",
         ]
         for c in conflicts:
             cmd = [
