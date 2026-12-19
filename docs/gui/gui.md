@@ -607,3 +607,32 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - 壁纸由新增的色彩角色 `surface_dim`（`#D8D2E4`）承载；`surface` 的值不变。
   壁纸设置项的标签按明度排成 `Standard / Light grey / Grey / Dark grey /
   Deepest`。
+
+---
+
+## 原生开发者工作台闭环（WB-2，2026-12-19）
+
+> 状态：**实现与宿主/双架构 ELF/目录门禁已落地**（双架构 QEMU E2E 待 Clang 16+ + 完整子模块环境补跑闭环）。设计文档见 `docs/superpowers/specs/2026-12-19-wb2-dev-workbench-design.md`。
+
+### 1. 跨窗口文本剪贴板 IPC（`wm_proto` v1 `WM_CAP_CLIPBOARD`）
+
+- 保持 `WM_PROTO_VERSION = 1` 不变，在 `HELLO_ACK.caps` 中通过 `WM_CAP_CLIPBOARD`（`1u << 1`）协商剪贴板能力，未支持客户端静默忽略。
+- 新增 4 条协议消息：`WM_MSG_CLIPBOARD_SET`（C→S）、`WM_MSG_CLIPBOARD_GET`（C→S）、`WM_MSG_CLIPBOARD_DATA`（S→C，含 `generation` 与 UTF-8 文本 payload，上限 `WM_CLIPBOARD_MAX_BYTES = 65536`）、`WM_MSG_CLIPBOARD_CHANGED`（S→C 广播通知）。
+- 剪贴板数据由 `user/wm` 合成器统一持有，源客户端断开连接后内容仍保留；`--probe` 额外导出 `clip_gen` 与 `clip_len`。
+
+### 2. 窗口化终端剪贴板、鼠标拖拽选区与 OSC 52（`user/terminal`）
+
+- **快捷键与选区**：`Ctrl+Shift+C` 复制当前鼠标拖拽选区，`Ctrl+Shift+V` 从合成器剪贴板粘贴至 PTY（`PTY_TX_CAP = 8192`），普通 `Ctrl+C` 保持 SIGINT 语义不变；选区提取自动裁剪行尾空格并按 UTF-8 码点边界安全截断。
+- **OSC 52**：支持 `ESC ] 52 ; c ; <base64> BEL/ST` 写入剪贴板（惰性堆分配 `osc_buf`、严格 RFC 4648 Base64 校验、拒绝 `?` 读查询以防未授权窃取）。
+- **`--probe` 观测**：新增 `clipboard_copies` 与 `clipboard_pastes` 计数。
+
+### 3. 窗口化系统监控面板（`user/monitor --windowed`）
+
+- `/proc/stat` 采集上限扩展为 `MONITOR_MAX_CPU = 64`、`MONITOR_STAT_CAP = 8320`（`uint64_t seen_cpu` + 堆分配缓冲），兼容 `aarch64` / `x86_64` 多核拓扑。
+- `--windowed` 模式基于 `libgui`（`GUI_MODE_WINDOWED` + `GUI_INPUT_WINDOWED`）一次性创建 35 控件固定树，按 `CLOCK_MONOTONIC` 每秒原地刷新总览、Per-CPU 利用率与 Top 进程，严格经由 `libwm` 呈现（零 `/dev/fb`/`/dev/gfx0` 旁路），支持 `q`/`Q`/关闭按钮/`SIGINT`/`SIGTERM` 退出与 `--probe`（`ready` / `rounds` / `ncpu` / `nproc` / `width` / `height`）。
+
+### 4. 双架构 E2E 门禁入口
+
+- `qemutests/wm_e2e_test.py` 与 `qemutests/terminal_wm_e2e.py` 均支持 `--arch {x86_64,aarch64}` 与 `--qemu`（`aarch64` 使用 `bochs-display` + `usb_input="direct"` + `modern_virtio_mmio=True`）。
+- `terminal_wm_e2e.py` 新增 Stage 7a（跨窗口复制/粘贴 + 源客户端断连持久化）、7b（`/bin/dte -V` + OSC 52 粘贴 C 源码并 `/bin/tcc` 编译运行）与 7c（`/bin/monitor --windowed --probe` 实时采样与退出）。
+- Make 入口：`make PROFILE=x86_64-clang test-qemu SUITE=wm`、`make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm`、`make PROFILE=aarch64-clang test-aarch64-wm`、`make PROFILE=aarch64-clang test-aarch64-terminal-wm`。

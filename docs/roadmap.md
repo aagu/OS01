@@ -44,7 +44,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**：依托已落地的真彩窗口化终端、`/bin/dte` 与 `/bin/tcc`，补齐跨窗口文本剪贴板 IPC、将 `user/monitor` 接入 `libwm`/`libgui` 窗口化面板（同步突破当前 8 核 / 1024 字节 `/proc/stat` 采集上限），并解禁 aarch64 `wm`/`terminal-wm` E2E 套件 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ | 在 `user/wm` 下可多窗口并行完成 `dte` 编辑 → 剪贴板粘贴 → `tcc` 编译运行 → `monitor` 实时观测；`wm`/`terminal-wm` 在 x86_64 与 aarch64 均通过 E2E |
+| **`WB-2`** | **中** | **原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor`）**（**实现与宿主/目录门禁已落地，待 Clang 16+ 环境补跑双架构 QEMU E2E**）：已落地 `wm_proto` v1 `WM_CAP_CLIPBOARD` 跨窗口文本剪贴板、`user/terminal` `Ctrl+Shift+C/V` / 鼠标拖拽选区 / OSC 52、`user/monitor` 64 核 `/proc/stat` 与 `--windowed` 面板，以及 `aarch64-wm`/`aarch64-terminal-wm` E2E 接线与 Stage 7a/7b/7c 门禁 | `terminal` SGR/RGB ✅ · `dte` ✅ · `tcc` ✅ · 宿主/双架构 ELF ✅ | 在 Clang 16+ + 完整子模块环境下跑通 `wm`、`terminal-wm`、`aarch64-wm`、`aarch64-terminal-wm`（SMP=1/2）E2E 后即可移入闭环索引 |
 | **`WB-3`** | **中** | **`wm_proto` 网络透明传输（v2）**：将 `libwm` 与 `user/wm` 的传输层抽象为支持本地 `AF_UNIX` 与 TCP/SSH 隧道转发（无共享内存通道自动回退为脏矩形 `lz4` 压缩增量帧），支持在主力机远程低延迟操作 RPi 5 / Dragon Q8B 上的原生 GUI 窗口 | 已有 `libwm`、`thirdpart/lz4`、Dropbear SSH | 本地 `AF_UNIX` 零拷贝路径保持零退化；经 TCP/SSH 转发可远程渲染并交互操作 `terminal` / `monitor` 窗口，配套 host/QEMU 协议回归全绿 |
 | **`WB-4`** | **低** | **`libgui` 资源生命周期、帧时序与归档审计收口**：补齐统一帧耗时统计、surface/layer 显式引用计数与反复创建销毁/低内存/池耗尽回归测试，并修复 `libk.a` 删源码残留与补齐归档成员一致性断言（收口原 P3 优化验证项） | 对应原 P3 优化验证遗留项 | 新增 `libgui` 生命周期/池耗尽 hosttest 全绿；`libk.a` 与 `libc.a` 均通过「归档成员 == 当前对象清单」构建审计 |
 
@@ -66,7 +66,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 |------|----------|------|
 | [aarch64 网络栈后续](#aarch64-网络栈接入) | **剩余**：QEMU 端口转发（默认 `127.0.0.1:2222 -> :22`）下的 aarch64 自动化 SSH 登录验收（实机 Dropbear SSH 已在 RPi5 与 Q8B 验证通过） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
 | PCIe 总线二期 | **剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
-| E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` **17 项**（含 `aarch64-systest`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
+| E2E 套件 aarch64 化 | `test-qemu` 的 **27 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>`（**共 21 种 MODE**）+ `test-aarch64-pcie` + `SUITE=aarch64-*` **19 项**（含 `aarch64-wm`、`aarch64-terminal-wm`）（含 `aarch64-systest`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
 
 ### aarch64 网络栈接入
 
