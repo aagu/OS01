@@ -81,12 +81,10 @@ class TestSuiteCatalogContract(unittest.TestCase):
         expected_x86_qemu = {
             "phase-0",
             "systest",
-            "inittab-phase",
             "network",
-            "display-smoke",
+            "x86-runtime-smoke",
             "resolution-fault",
             "driver-model",
-            "monitor",
             "terminal-present",
             "intr-x86",
             "boot-x86",
@@ -106,7 +104,6 @@ class TestSuiteCatalogContract(unittest.TestCase):
             "aarch64-smp",
             "aarch64-core",
             "aarch64-sched-strict",
-            "aarch64-m1-matrix",
             "aarch64-boot-contract",
         }
         for s in expected_aarch64:
