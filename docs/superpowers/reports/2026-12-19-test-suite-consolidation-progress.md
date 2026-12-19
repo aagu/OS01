@@ -171,7 +171,11 @@
 
 - **aarch64 GICv3 聚合（`baaf0cc2`，子代理执行、主会话独立复核）**：`test_gicv3_core`(8) + `test_gicv3_its`(6) + `test_gicv3_mpidr_ipi`(12) → **`test_gicv3_suite`（26 cases）**，断言零损失（199 eq / 43 true / 2 false / 1 null = 245 逐类一致）。冲突处理：语义逐字相同的 platform stub 上移共享层；fatal 钩子采用 mpidr_ipi 的 armed-longjmp 形式（未臂位时 fprintf+exit(2) 与 core 版语义一致）；**强-强冲突**（core 的 lpi 计数 mock 与 gicv3_its.c 真实实现同名）以 `-Dgicv3_lpi_dispatch=g3i_impl_lpi_dispatch` 等三个 -D 编译出 `gicv3_its_suite_production.o`——套件在规范名下保留 mock 并在 ITS 模式转发真实实现，两种语义均完整可达。IAR1 寄存器 mock 按模式复刻 weak 默认，防 shuffle 跨组污染。验证：catalog 零漂移、495 场景、audit-test-overlap、SHUFFLE=42/7/1337 全 PASS。**host 条目 302→300，TEST_BINS 297→295**。
 
-### 4.8 遗留风险
+### 4.8 续会话第五批（XHCI 七件套聚合）
+
+- **xHCI 扩展套件聚合（`47f218f4`，子代理执行、主会话独立复核）**：rp1_topology/rp1_xhci/q8b_xhci_attach/xhci_dma/xhci_hid_desc/xhci_hid_service/xhci_intr_in 七文件（5,160 行）→ **`test_xhci_ext_suite`（33 cases，7→1）**，断言零损失逐宏核对（638=638）。关键结构：七个源分两个世界——RP1/Q8B 组 mock 整个 xHCI 前端，DMA/HID 组链接真实 `xhci_production.o`；`xhci_reset/run/stop` 等九个驱动函数以 `-D` 重命名编译生产源 flavor（rp1x_/q8bx_ 前缀）共存于套件，mock 层 `xg_mode` 七组 setup 切换。共享单副本：日志桩、FDT v17 构建器、mock_xhci_read32/64（无 importer 删除）。**host 条目 300→294，TEST_BINS 295→289**。验证：catalog 零漂移、495 场景、SHUFFLE=42/7/1337 + --case 抽查、邻套件（test_xhci_suite/usb_devfs/q8b_xhci_resources/usb_msc）回归全绿；`test-host.mk` 两处悬空引用（rp1-irq-topology、HID passthrough 三目标）随改名修复。
+
+### 4.9 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
