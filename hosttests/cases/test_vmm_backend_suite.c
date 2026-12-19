@@ -1,9 +1,10 @@
 /* @os01-test
- * id: test_vmm_replace_protocol
+ * id: test_vmm_backend_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: vmm-backend-suite
  * scenarios: []
  */
 #include <arch/aarch64/vmm_backend.h>
@@ -102,15 +103,17 @@ static uint64_t g_pool_pa[MOCK_POOL_SIZE];
 static uint64_t g_next_alloc_idx;
 static int      g_free_calls;
 
+static uint64_t g_mock_ttbr1 = 0;
 static void mock_pool_reset(void)
 {
+    g_mock_ttbr1 = 0;
     g_next_alloc_idx = 0;
     g_free_calls = 0;
     for (int i = 0; i < MOCK_POOL_SIZE; i++) g_pool_pa[i] = 0;
 }
 
 /* ── Mocks for symbols page_table.c / vmm_backend.c reference ─────── */
-uint64_t aarch64_read_ttbr1(void) { return 0; }    /* not active */
+uint64_t aarch64_read_ttbr1(void) { return g_mock_ttbr1; }
 
 /* page_table.c + vmm_backend.c call vmm_gate_check() on every public
  * entry. The production vmm_gate.c is not linked in this test (would
@@ -223,7 +226,7 @@ static uint64_t *fresh_root_and_set_kernel_map(uint64_t *out_pa)
  * primitive level; this case reasserts the same classification at
  * the backend layer so a vmm_backend.c regression that swaps
  * vm_to_perm results would surface. */
-TEST_FUNC(test_backend_class1_perm_only_routes_to_atomic)
+static void test_backend_class1_perm_only_routes_to_atomic(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -269,7 +272,7 @@ TEST_FUNC(test_backend_class1_perm_only_routes_to_atomic)
 
 /* Row 3 (PA-change) via the backend: arch_vmm_update_4k from PA1
  * to PA2.  Different PA → same_pa=false → BBM. */
-TEST_FUNC(test_backend_class3_pa_change_routes_to_bbm)
+static void test_backend_class3_pa_change_routes_to_bbm(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -307,7 +310,7 @@ TEST_FUNC(test_backend_class3_pa_change_routes_to_bbm)
  * flips (VALID → no-VALID + PROTNONE software bit) → same_valid=false
  * → BBM.  After update, query returns -EPROT_NONE with the same PA
  * and VM_PROTNONE in vm_out. */
-TEST_FUNC(test_backend_class4a_protnone_stash_routes_to_bbm)
+static void test_backend_class4a_protnone_stash_routes_to_bbm(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -352,7 +355,7 @@ TEST_FUNC(test_backend_class4a_protnone_stash_routes_to_bbm)
 
 /* Row 4 (PROTNONE recovery) via the backend: arch_vmm_update_4k from
  * VM_PROTNONE back to VM_KERNEL_RW.  Validity flips back → BBM. */
-TEST_FUNC(test_backend_class4b_protnone_recovery_routes_to_bbm)
+static void test_backend_class4b_protnone_recovery_routes_to_bbm(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -399,7 +402,7 @@ TEST_FUNC(test_backend_class4b_protnone_recovery_routes_to_bbm)
  * alias constraint; we use PA = 0x10000000 (outside the mock's normal
  * pool).  The descriptor never accesses the PA in the host test — only
  * the AttrIndx bit is checked. */
-TEST_FUNC(test_primitive_class2_memtype_flip_routes_to_bbm)
+static void test_primitive_class2_memtype_flip_routes_to_bbm(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -465,7 +468,7 @@ TEST_FUNC(test_primitive_class2_memtype_flip_routes_to_bbm)
 /* Reverse memtype-flip (DEVICE → NORMAL) at the primitive level:
  * mirror of the Normal→Device case above.  Exercises the row-2 path
  * in the other direction. */
-TEST_FUNC(test_primitive_class2_memtype_flip_back_to_normal)
+static void test_primitive_class2_memtype_flip_back_to_normal(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -507,7 +510,7 @@ TEST_FUNC(test_primitive_class2_memtype_flip_back_to_normal)
  * to VM_DEVICE.  This is the realistic caller path (mprotect-style
  * cache-control flip).  Pin the backend's classification routes to
  * the primitive's BBM branch. */
-TEST_FUNC(test_backend_class2_memtype_flip_routes_to_bbm)
+static void test_backend_class2_memtype_flip_routes_to_bbm(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -546,7 +549,7 @@ TEST_FUNC(test_backend_class2_memtype_flip_routes_to_bbm)
  * in this file (a regression in case-7's helper code would also
  * surface here).  Documented as "duplicate by design" — the test
  * is the canonical assertion of the atomic-store fast path. */
-TEST_FUNC(test_primitive_class1_perm_only_routes_to_atomic)
+static void test_primitive_class1_perm_only_routes_to_atomic(void)
 {
     mock_pool_reset();
     reset_branch_counters();
@@ -596,40 +599,400 @@ TEST_FUNC(test_primitive_class1_perm_only_routes_to_atomic)
     assert_true((perm_after & AARCH64_PT_KERNEL_RW) == 0);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_backend_class1_perm_only_routes_to_atomic),
-    TEST_ENTRY(test_backend_class3_pa_change_routes_to_bbm),
-    TEST_ENTRY(test_backend_class4a_protnone_stash_routes_to_bbm),
-    TEST_ENTRY(test_backend_class4b_protnone_recovery_routes_to_bbm),
-    TEST_ENTRY(test_primitive_class2_memtype_flip_routes_to_bbm),
-    TEST_ENTRY(test_primitive_class2_memtype_flip_back_to_normal),
-    TEST_ENTRY(test_backend_class2_memtype_flip_routes_to_bbm),
-    TEST_ENTRY(test_primitive_class1_perm_only_routes_to_atomic),
-TEST_LIST_END
 
-int main(void)
+/* ── vmm_prot_none cases ── */
+#define TEST_VA_BASE_1 0xffff800000100000ULL
+#define TEST_VA_BASE_2 0xffff800000110000ULL
+#define TEST_VA_BASE_3 0xffff800000120000ULL
+static void test_query_protnone_stash_returns_e_prot_none_with_phys(void)
 {
-    /* mmap the kernel half window so PA + ARCH_PAGE_OFFSET resolves. */
-    void *base = mmap((void *)(uintptr_t)ARCH_PAGE_OFFSET,
-                      0x200000ULL,                          /* 2 MiB window */
-                      PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
-                      -1, 0);
-    if (base == MAP_FAILED) return 2;
-    memset(base, 0, 0x200000ULL);
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
 
-    /* Reset kernel_map + counters so any stray call before
-     * fresh_root_and_set_kernel_map fails cleanly. */
+    /* Spec §4.2: VM_PROTNONE without VM_PRESENT is the only legal
+     * "invalid but holds PA" state.  arch_vmm_map_4k_new accepts
+     * exactly this combination. */
+    uint64_t data_pa = 0x5000ULL;
+    int rc = arch_vmm_map_4k_new(root, data_pa, TEST_VA_BASE_1, VM_PROTNONE);
+    assert_eq(0, rc);
+
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, &qpa, &qvm);
+    assert_eq(AARCH64_PT_EPROT_NONE, rc);
+    assert_eq(data_pa, qpa);
+    /* Spec §4.3: VM_PROTNONE bit set, VM_PRESENT cleared. */
+    assert_true((qvm & VM_PROTNONE) != 0);
+    assert_true((qvm & VM_PRESENT) == 0);
+    /* No free happened — map doesn't allocate or free. */
+    assert_eq(0, g_free_calls);
+}
+
+/* Three-state query, case 2: empty slot returns a distinct sentinel
+ * that is NOT -EPROT_NONE.  A regression that conflates empty and
+ * stashed slots would break every VMA insert path that probes for
+ * an existing mapping first.
+ *
+ * Spec §4.3 mandates `-ENOENT` (Linux -2).  After Task 19 Fix
+ * round 1, the backend normalizes AARCH64_PT_ENOENT → -ENOENT. */
+static void test_query_empty_slot_returns_enoent_not_e_prot_none(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t qpa = 0xdeadbeef;
+    uint32_t qvm = 0xdeadbeef;
+    int rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, &qpa, &qvm);
+    assert_eq(-ENOENT, rc);
+    /* phys_out / vm_out untouched by the empty-slot path. */
+    assert_eq((uint64_t)0xdeadbeef, qpa);
+    assert_eq((uint32_t)0xdeadbeef, qvm);
+}
+
+/* Three-state query, case 3: VALID mapping → 0 + phys + VM_PRESENT
+ * in vm_out.  Sanity check (covered by every other backend test,
+ * but pinned here for the three-state matrix to be self-contained). */
+static void test_query_valid_returns_zero_with_phys_and_present(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t data_pa = 0x6000ULL;
+    int rc = arch_vmm_map_4k_new(root, data_pa, TEST_VA_BASE_1, VM_KERNEL_RW);
+    assert_eq(0, rc);
+
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, &qpa, &qvm);
+    assert_eq(0, rc);
+    assert_eq(data_pa, qpa);
+    assert_true((qvm & VM_PRESENT) != 0);
+    assert_true((qvm & VM_PROTNONE) == 0);
+}
+
+/* Operation 1: unmap a PROTNONE stash → -EPROT_NONE + phys via
+ * phys_out, does NOT free the page (spec §4.4.4: backend owns no
+ * data pages).  After unmap, the slot is genuinely empty (a follow-
+ * up query returns -ENOENT, not -EPROT_NONE). */
+static void test_unmap_protnone_stash_returns_phys_and_does_not_free(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t data_pa = 0x7000ULL;
+    int rc = arch_vmm_map_4k_new(root, data_pa, TEST_VA_BASE_1, VM_PROTNONE);
+    assert_eq(0, rc);
+
+    uint64_t got_pa = 0;
+    uint32_t got_vm = 0;
+    rc = arch_vmm_unmap_4k(root, TEST_VA_BASE_1, &got_pa, &got_vm);
+    assert_eq(AARCH64_PT_EPROT_NONE, rc);
+    assert_eq(data_pa, got_pa);
+    /* Spec §4.4.4: backend never frees.  This is the load-bearing
+     * invariant that lets VMA / fork / COW paths hold the page
+     * reference until they explicitly drop it. */
+    assert_eq(0, g_free_calls);
+    /* old_vm is VM_PROTNONE without VM_PRESENT (Fix round 1:
+     * perm_to_vm now clears VM_PRESENT when the PROTNONE software
+     * bit is set, matching arch_vmm_query_4k's hardcoded
+     * *vm_out = VM_PROTNONE). */
+    assert_true((got_vm & VM_PROTNONE) != 0);
+    assert_true((got_vm & VM_PRESENT) == 0);
+
+    /* Follow-up query: slot is now empty → -ENOENT (Linux sentinel
+     * per spec §4.3; backend normalizes AARCH64_PT_ENOENT → -ENOENT
+     * after Fix round 1).  Critical: a regression that returned
+     * -EPROT_NONE twice (i.e. unmap of a stashed slot left a
+     * phantom PROTNONE descriptor) would break every mmap retry on
+     * the same VA. */
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, NULL, NULL);
+    assert_eq(-ENOENT, rc);
+}
+
+/* Operation 2: update VALID → PROTNONE via arch_vmm_update_4k.
+ * Spec §4.4.3 row 4: validity flip → BBM.  old_vm reports the
+ * prior state (VALID + perm), new query returns -EPROT_NONE with
+ * the same phys. */
+static void test_update_valid_to_protnone_stashes_and_keeps_phys(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t data_pa = 0x8000ULL;
+    int rc = arch_vmm_map_4k_new(root, data_pa, TEST_VA_BASE_2, VM_KERNEL_RW);
+    assert_eq(0, rc);
+
+    uint64_t old_pa = 0;
+    uint32_t old_vm = 0;
+    rc = arch_vmm_update_4k(root, data_pa, TEST_VA_BASE_2, VM_PROTNONE,
+                            &old_pa, &old_vm);
+    assert_eq(0, rc);
+    assert_eq(data_pa, old_pa);
+    /* old_vm reflects the prior VALID state (KERNEL_RW → VM_PRESENT
+     * + VM_WRITE, no VM_PROTNONE). */
+    assert_true((old_vm & VM_PRESENT) != 0);
+    assert_true((old_vm & VM_WRITE) != 0);
+    assert_true((old_vm & VM_PROTNONE) == 0);
+
+    /* Query confirms the PROTNONE stash. */
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_2, &qpa, &qvm);
+    assert_eq(AARCH64_PT_EPROT_NONE, rc);
+    assert_eq(data_pa, qpa);
+    assert_true((qvm & VM_PROTNONE) != 0);
+    assert_true((qvm & VM_PRESENT) == 0);
+
+    /* Backend never frees on update either. */
+    assert_eq(0, g_free_calls);
+}
+
+/* Operation 3: update PROTNONE → VALID via arch_vmm_update_4k.
+ * Spec §4.4.3 row 4: validity flip → BBM.  old_vm reports the
+ * prior PROTNONE state (no VM_PRESENT).  Query after recovery
+ * returns 0 with the same phys + the new perm.  This is the
+ * VMA-prot save/restore half — a regression here breaks every
+ * mprotect-with-prot-saved round-trip. */
+static void test_update_protnone_back_to_valid_recovers_query(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t data_pa = 0x9000ULL;
+    /* Map as PROTNONE directly (vm_flags check_vm_flags allows this
+     * since VM_PROTNONE alone is the legal "invalid but holds PA"). */
+    int rc = arch_vmm_map_4k_new(root, data_pa, TEST_VA_BASE_3, VM_PROTNONE);
+    assert_eq(0, rc);
+
+    uint64_t old_pa = 0;
+    uint32_t old_vm = 0;
+    rc = arch_vmm_update_4k(root, data_pa, TEST_VA_BASE_3, VM_KERNEL_RW,
+                            &old_pa, &old_vm);
+    assert_eq(0, rc);
+    assert_eq(data_pa, old_pa);
+    /* old_vm is the prior PROTNONE stash.  After Fix round 1,
+     * perm_to_vm clears VM_PRESENT when the PROTNONE software bit
+     * is set, so old_vm here is VM_PROTNONE (no VM_PRESENT) —
+     * the spec-correct representation that arch_vmm_query_4k
+     * returns for the same slot.  This is the load-bearing half
+     * of the VMA-prot save/restore contract. */
+    assert_true((old_vm & VM_PROTNONE) != 0);
+    assert_true((old_vm & VM_PRESENT) == 0);
+
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_3, &qpa, &qvm);
+    assert_eq(0, rc);
+    assert_eq(data_pa, qpa);
+    assert_true((qvm & VM_PRESENT) != 0);
+    assert_true((qvm & VM_WRITE) != 0);
+    assert_true((qvm & VM_PROTNONE) == 0);
+}
+
+/* Three-state cycle: VALID → PROTNONE → unmap.  The backend must
+ * distinguish all three dispositions — a regression in any single
+ * branch would surface here as a wrong rc on one of the operations. */
+static void test_three_state_cycle_valid_then_protnone_then_unmap(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t data_pa = 0xa000ULL;
+
+    /* State 1: VALID. */
+    int rc = arch_vmm_map_4k_new(root, data_pa, TEST_VA_BASE_1, VM_KERNEL_RO);
+    assert_eq(0, rc);
+
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, &qpa, &qvm);
+    assert_eq(0, rc);
+    assert_true((qvm & VM_PRESENT) != 0);
+
+    /* State 2: PROTNONE stash. */
+    rc = arch_vmm_update_4k(root, data_pa, TEST_VA_BASE_1, VM_PROTNONE,
+                            NULL, NULL);
+    assert_eq(0, rc);
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, &qpa, &qvm);
+    assert_eq(AARCH64_PT_EPROT_NONE, rc);
+    assert_true((qvm & VM_PROTNONE) != 0);
+
+    /* State 3: empty (after unmap of the stash). */
+    uint64_t got_pa = 0;
+    rc = arch_vmm_unmap_4k(root, TEST_VA_BASE_1, &got_pa, NULL);
+    assert_eq(AARCH64_PT_EPROT_NONE, rc);
+    assert_eq(data_pa, got_pa);
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_1, NULL, NULL);
+    assert_eq(-ENOENT, rc);
+    /* Backend never freed the page across the cycle. */
+    assert_eq(0, g_free_calls);
+}
+
+/* Map a fresh slot after PROTNONE-unmap on the same VA succeeds:
+ * the unmap genuinely cleared the slot (rather than leaving a
+ * phantom stash that would block the next map with -EEXIST). */
+static void test_map_after_protnone_unmap_succeeds_on_same_va(void)
+{
+    mock_pool_reset();
+    uint64_t root_pa;
+    uint64_t *root = fresh_root_and_set_kernel_map(&root_pa);
+    assert_not_null(root);
+
+    uint64_t pa1 = 0xb000ULL;
+    int rc = arch_vmm_map_4k_new(root, pa1, TEST_VA_BASE_2, VM_PROTNONE);
+    assert_eq(0, rc);
+
+    uint64_t got_pa = 0;
+    rc = arch_vmm_unmap_4k(root, TEST_VA_BASE_2, &got_pa, NULL);
+    assert_eq(AARCH64_PT_EPROT_NONE, rc);
+    assert_eq(pa1, got_pa);
+
+    /* Same VA, different PA — must succeed (no -EEXIST). */
+    uint64_t pa2 = 0xc000ULL;
+    rc = arch_vmm_map_4k_new(root, pa2, TEST_VA_BASE_2, VM_KERNEL_RW);
+    assert_eq(0, rc);
+
+    uint64_t qpa = 0;
+    uint32_t qvm = 0;
+    rc = arch_vmm_query_4k(root, TEST_VA_BASE_2, &qpa, &qvm);
+    assert_eq(0, rc);
+    assert_eq(pa2, qpa);
+    assert_true((qvm & VM_PRESENT) != 0);
+}
+
+
+/* ── aarch64_arch_vmm_init cases ── */
+#define VALID_PA         UINT64_C(0x41000000)
+#define VALID_TTBR1      VALID_PA
+#define AT_1TIB_TTBR1    UINT64_C(0x10000000000)
+#define ABOVE_1TIB_TTBR1 UINT64_C(0x10000001000)
+static void test_valid_ttbr1_pins_kernel_map(void)
+{
+    g_violation_count = 0;
+    kernel_map = NULL;
+    g_mock_ttbr1 = VALID_TTBR1;
+    int rc = arch_vmm_init();
+    assert_eq(0, rc);
+    /* Spec §4.5 / vmm_backend.c::arch_vmm_init: kernel_map is set to
+     * the direct-map pointer of the PA extracted from TTBR1. */
+    assert_true(kernel_map ==
+                (uint64_t *)(uintptr_t)(VALID_PA + ARCH_PAGE_OFFSET));
+    /* Happy path must not trip the gate violation hook. */
+    assert_eq(0, g_violation_count);
+}
+
+/* Case 2a: raw TTBR1 == 0 → masked PA == 0 → -EINVAL. */
+static void test_pa_zero_raw_zero_returns_einval(void)
+{
+    g_violation_count = 0;
+    kernel_map = NULL;
+    g_mock_ttbr1 = 0;
+    int rc = arch_vmm_init();
+    assert_eq(-EINVAL, rc);
+    /* Spec §4.5: kernel_map untouched on the failure path. */
+    assert_eq(NULL, kernel_map);
+}
+
+/* Case 2b: raw TTBR1 has non-base bits but masked PA == 0.
+ * AARCH64_TTBR_BASE_MASK = 0x0000fffffffff000; only bits [47:12]
+ * survive. A raw value with bits outside the mask but no base bits
+ * yields PA = 0 → -EINVAL. We use 0x0000_0000_0000_0FFF (only
+ * low non-base bits set, masked PA = 0). */
+static void test_pa_zero_mask_only_nonbase_returns_einval(void)
+{
+    g_violation_count = 0;
+    kernel_map = NULL;
+    g_mock_ttbr1 = UINT64_C(0x0000000000000FFF); /* base mask → 0 */
+    int rc = arch_vmm_init();
+    assert_eq(-EINVAL, rc);
+    assert_eq(NULL, kernel_map);
+}
+
+/* Case 4: PA exactly at the 1 TiB limit (>= 1 TiB) → -EINVAL.
+ * The spec's bound is "PA < 1 TiB" (PA_LIMIT = 0x10000000000); PA
+ * == 1 TiB is rejected. The widened AARCH64_TTBR_BASE_MASK
+ * (0x0000fffffffff000, bits [47:12]) keeps bit 40, so the masked
+ * base is exactly PA_LIMIT and the PA >= 1 TiB bound check rejects
+ * it; the observable contract is -EINVAL + kernel_map untouched. */
+static void test_pa_at_1tib_boundary_returns_einval(void)
+{
+    g_violation_count = 0;
+    kernel_map = NULL;
+    g_mock_ttbr1 = AT_1TIB_TTBR1;
+    int rc = arch_vmm_init();
+    assert_eq(-EINVAL, rc);
+    assert_eq(NULL, kernel_map);
+}
+
+/* Case 5: PA above 1 TiB with the low 4 KiB bit set. This pins the
+ * PA < 1 TiB invariant end-to-end: the widened AARCH64_TTBR_BASE_MASK
+ * (0x0000fffffffff000, bits [47:12] — Task 24) preserves both bit 40
+ * and bit 12, so the masked base is non-zero and above PA_LIMIT and
+ * the bound check rejects it. (The pre-Task-24 7-f's mask cleared
+ * bit 40 and let this value slip through as pa = 0x1000.) */
+static void test_pa_above_1tib_returns_einval(void)
+{
+    g_violation_count = 0;
+    kernel_map = NULL;
+    g_mock_ttbr1 = ABOVE_1TIB_TTBR1;
+    int rc = arch_vmm_init();
+    assert_eq(-EINVAL, rc);
+    assert_eq(NULL, kernel_map);
+}
+
+
+static void *g_vmm_window = NULL;
+static void ensure_vmm_window(void)
+{
+    if (!g_vmm_window) {
+        g_vmm_window = mmap((void *)(uintptr_t)ARCH_PAGE_OFFSET,
+                            0x200000ULL,
+                            PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                            -1, 0);
+        assert_true(g_vmm_window != MAP_FAILED);
+        memset(g_vmm_window, 0, 0x200000ULL);
+    }
     kernel_map = NULL;
     g_atomic_count = 0;
     g_bbm_count = 0;
     g_violation_count = 0;
-
-    RUN_ALL_TESTS();
-
-    /* No vmm_gate_violation should have fired on the happy paths. */
-    int failed = (__test_stats.failed > 0) || (g_violation_count > 0);
-
-    kernel_map = NULL;
-    return failed ? 1 : 0;
 }
+
+HOST_CASE(vmm_backend_suite, test_backend_class1_perm_only_routes_to_atomic, ensure_vmm_window, test_backend_class1_perm_only_routes_to_atomic, NULL);
+HOST_CASE(vmm_backend_suite, test_backend_class3_pa_change_routes_to_bbm, ensure_vmm_window, test_backend_class3_pa_change_routes_to_bbm, NULL);
+HOST_CASE(vmm_backend_suite, test_backend_class4a_protnone_stash_routes_to_bbm, ensure_vmm_window, test_backend_class4a_protnone_stash_routes_to_bbm, NULL);
+HOST_CASE(vmm_backend_suite, test_backend_class4b_protnone_recovery_routes_to_bbm, ensure_vmm_window, test_backend_class4b_protnone_recovery_routes_to_bbm, NULL);
+HOST_CASE(vmm_backend_suite, test_primitive_class2_memtype_flip_routes_to_bbm, ensure_vmm_window, test_primitive_class2_memtype_flip_routes_to_bbm, NULL);
+HOST_CASE(vmm_backend_suite, test_primitive_class2_memtype_flip_back_to_normal, ensure_vmm_window, test_primitive_class2_memtype_flip_back_to_normal, NULL);
+HOST_CASE(vmm_backend_suite, test_backend_class2_memtype_flip_routes_to_bbm, ensure_vmm_window, test_backend_class2_memtype_flip_routes_to_bbm, NULL);
+HOST_CASE(vmm_backend_suite, test_primitive_class1_perm_only_routes_to_atomic, ensure_vmm_window, test_primitive_class1_perm_only_routes_to_atomic, NULL);
+HOST_CASE(vmm_backend_suite, test_query_protnone_stash_returns_e_prot_none_with_phys, ensure_vmm_window, test_query_protnone_stash_returns_e_prot_none_with_phys, NULL);
+HOST_CASE(vmm_backend_suite, test_query_empty_slot_returns_enoent_not_e_prot_none, ensure_vmm_window, test_query_empty_slot_returns_enoent_not_e_prot_none, NULL);
+HOST_CASE(vmm_backend_suite, test_query_valid_returns_zero_with_phys_and_present, ensure_vmm_window, test_query_valid_returns_zero_with_phys_and_present, NULL);
+HOST_CASE(vmm_backend_suite, test_unmap_protnone_stash_returns_phys_and_does_not_free, ensure_vmm_window, test_unmap_protnone_stash_returns_phys_and_does_not_free, NULL);
+HOST_CASE(vmm_backend_suite, test_update_valid_to_protnone_stashes_and_keeps_phys, ensure_vmm_window, test_update_valid_to_protnone_stashes_and_keeps_phys, NULL);
+HOST_CASE(vmm_backend_suite, test_update_protnone_back_to_valid_recovers_query, ensure_vmm_window, test_update_protnone_back_to_valid_recovers_query, NULL);
+HOST_CASE(vmm_backend_suite, test_three_state_cycle_valid_then_protnone_then_unmap, ensure_vmm_window, test_three_state_cycle_valid_then_protnone_then_unmap, NULL);
+HOST_CASE(vmm_backend_suite, test_map_after_protnone_unmap_succeeds_on_same_va, ensure_vmm_window, test_map_after_protnone_unmap_succeeds_on_same_va, NULL);
+HOST_CASE(vmm_backend_suite, test_valid_ttbr1_pins_kernel_map, ensure_vmm_window, test_valid_ttbr1_pins_kernel_map, NULL);
+HOST_CASE(vmm_backend_suite, test_pa_zero_raw_zero_returns_einval, ensure_vmm_window, test_pa_zero_raw_zero_returns_einval, NULL);
+HOST_CASE(vmm_backend_suite, test_pa_zero_mask_only_nonbase_returns_einval, ensure_vmm_window, test_pa_zero_mask_only_nonbase_returns_einval, NULL);
+HOST_CASE(vmm_backend_suite, test_pa_at_1tib_boundary_returns_einval, ensure_vmm_window, test_pa_at_1tib_boundary_returns_einval, NULL);
+HOST_CASE(vmm_backend_suite, test_pa_above_1tib_returns_einval, ensure_vmm_window, test_pa_above_1tib_returns_einval, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
