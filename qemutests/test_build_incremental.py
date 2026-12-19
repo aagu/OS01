@@ -31,20 +31,38 @@ def _make_jobs() -> str:
     return f"-j{os.cpu_count() or 1}"
 
 
-def _make_env() -> dict[str, str]:
+_LAUNCHER_ENV_VARS = (
+    "COMPILER_LAUNCHER",
+    "CCACHE_DIR",
+    "CCACHE_BASEDIR",
+    "CCACHE_COMPILERCHECK",
+)
+
+
+def _make_env(*, strip_launcher: bool = False) -> dict[str, str]:
     env = os.environ.copy()
     # Strip parent GNU Make jobserver flags (Make 4.3 closes pipe FDs across
     # non-'+' Python subprocesses, which would otherwise warn and force -j1).
     env.pop("MAKEFLAGS", None)
     env.pop("MFLAGS", None)
-    env.pop("COMPILER_LAUNCHER", None)
-    env.pop("CCACHE_DIR", None)
-    env.pop("CCACHE_BASEDIR", None)
-    env.pop("CCACHE_COMPILERCHECK", None)
+    # Preserve the CI compiler launcher / ccache environment by default:
+    # the contract suite shares its build tree with the preceding disk.img
+    # build, and dropping the launcher here changes the compile key and
+    # forces every kernel rebuild leg to recompile from scratch.  Tests
+    # that assert the empty-launcher toolchain contract opt out explicitly.
+    if strip_launcher:
+        for key in _LAUNCHER_ENV_VARS:
+            env.pop(key, None)
     return env
 
 
-def _run_make(*args: str, timeout: int = 120, cwd: Path = ROOT, parallel: bool = True) -> subprocess.CompletedProcess[str]:
+def _run_make(
+    *args: str,
+    timeout: int = 120,
+    cwd: Path = ROOT,
+    parallel: bool = True,
+    strip_launcher: bool = False,
+) -> subprocess.CompletedProcess[str]:
     cmd = ["make", "--no-print-directory"]
     if parallel:
         cmd.append(_make_jobs())
@@ -52,14 +70,19 @@ def _run_make(*args: str, timeout: int = 120, cwd: Path = ROOT, parallel: bool =
     return subprocess.run(
         cmd,
         cwd=cwd,
-        env=_make_env(),
+        env=_make_env(strip_launcher=strip_launcher),
         capture_output=True,
         text=True,
         timeout=timeout,
     )
 
 
-def _popen_make(*args: str, cwd: Path = ROOT, parallel: bool = True) -> subprocess.Popen[str]:
+def _popen_make(
+    *args: str,
+    cwd: Path = ROOT,
+    parallel: bool = True,
+    strip_launcher: bool = False,
+) -> subprocess.Popen[str]:
     cmd = ["make", "--no-print-directory"]
     if parallel:
         cmd.append(_make_jobs())
@@ -67,7 +90,7 @@ def _popen_make(*args: str, cwd: Path = ROOT, parallel: bool = True) -> subproce
     return subprocess.Popen(
         cmd,
         cwd=cwd,
-        env=_make_env(),
+        env=_make_env(strip_launcher=strip_launcher),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -102,7 +125,16 @@ class MbedTLSContractTests(unittest.TestCase):
         stamp_mtime_before = stamp.stat().st_mtime if stamp.exists() else None
         receipt_mtime_before = receipt.stat().st_mtime if receipt.exists() else None
 
-        res = _run_make("PROFILE=x86_64-clang", f"TARGET_CC={wrapper}", "sysroot", timeout=60)
+        # TARGET_CC is set on the command line, so it overrides the
+        # launcher-prefixed toolchain and the injected wrapper still runs;
+        # keep the shared launcher env so the unrelated staging stages
+        # (libc/libgfx/libwm/gui) do not see a different input key.
+        res = _run_make(
+            "PROFILE=x86_64-clang",
+            f"TARGET_CC={wrapper}",
+            "sysroot",
+            timeout=60,
+        )
 
         # Must fail
         self.assertNotEqual(res.returncode, 0, f"make sysroot unexpectedly succeeded with failing compiler:\n{res.stdout}")
@@ -608,7 +640,7 @@ class CompilerLauncherContractTests(unittest.TestCase):
                 "kernel",
             ],
             cwd=ROOT,
-            env=_make_env(),
+            env=_make_env(strip_launcher=True),
             capture_output=True,
             text=True,
             timeout=30,
@@ -628,7 +660,7 @@ class CompilerLauncherContractTests(unittest.TestCase):
                 "user",
             ],
             cwd=ROOT,
-            env=_make_env(),
+            env=_make_env(strip_launcher=True),
             capture_output=True,
             text=True,
             timeout=30,
