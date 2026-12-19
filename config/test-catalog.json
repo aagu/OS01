@@ -5035,19 +5035,6 @@
       "source": "hosttests/cases/test_boot_cpu_lifecycle.c"
     },
     {
-      "id": "test_boot_devpath",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.devpath"
-      ],
-      "link": "boot-devpath",
-      "source": "hosttests/cases/test_boot_devpath.c"
-    },
-    {
       "id": "test_boot_facade_headers",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -5157,7 +5144,8 @@
       "scenarios": [
         "boot.lma.validate_elf",
         "boot.uefi.fdt_early.default",
-        "boot.uefi.config"
+        "boot.uefi.config",
+        "boot.uefi.devpath"
       ],
       "link": "boot-loader-suite",
       "subcases": [
@@ -5185,7 +5173,12 @@
         "test_rp1_header_requires_explicit_rpi5",
         "test_duplicate_console_and_platform_fail_on_aarch64",
         "test_bare_cr_embedded_nul_and_oversize",
-        "test_unknown_keys_and_x86_resolution_rules"
+        "test_unknown_keys_and_x86_resolution_rules",
+        "test_boot_devpath_wire_unaligned",
+        "test_boot_devpath_bare_hd",
+        "test_boot_devpath_rejections",
+        "test_q8b_devpath_boot_source",
+        "test_q8b_sdhci_devpath_boot_source"
       ],
       "source": "hosttests/cases/test_boot_loader_suite.c"
     },

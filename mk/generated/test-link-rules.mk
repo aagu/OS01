@@ -126,12 +126,6 @@ $(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
 $(TEST_BLD)/test_boot_abi_suite.elf: $(TEST_BLD)/test_boot_abi_suite.o $(LINK_GROUP_boot-abi-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-abi-suite) -o $@ $^
 
-$(TEST_BLD)/test_boot_devpath.o: $(TEST_CASES)/test_boot_devpath.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-devpath)),$(LINK_CFLAGS_boot-devpath),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_boot_devpath.elf: $(TEST_BLD)/test_boot_devpath.o $(LINK_GROUP_boot-devpath)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-devpath) -o $@ $^
-
 $(TEST_BLD)/test_boot_loader_suite.o: $(TEST_CASES)/test_boot_loader_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-loader-suite)),$(LINK_CFLAGS_boot-loader-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
