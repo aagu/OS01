@@ -143,5 +143,6 @@
 
 ### 4.4 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
-2. 本会话改动尚未跑 `make test-harness` 全量（改动面：scan_tests.py + 全部 .mk + 167 个 .c 元数据），收尾前必须复跑。
+2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件（`FB_RESOLUTION_TEST=1`）本机未实机复验（镜像变体构建 + QEMU 显示路径）；`test_kernel_headers.py` 与 dry-run 已验证构建层。
+4. 终态回归已本机补跑的门禁（全部绿）：`test-host`（exit 0）、`test-harness`（90/90）、`check-test-catalog`（零漂移）、`check-scenarios`（495）、`audit-test-overlap`、`test-framework-contract`、`assertion_policy_audit.py`、`boot_boundary_audit.py`、`test-qemu SUITE=phase-0`（实机引导冒烟）、`test-qemu SUITE=arch6-fsstress`（实机 12/12）、双架构生产镜像构建 + `ktest_fault_active` 活跃调用点 0。**尚未本机补跑**：`OS01_SYSTEST=1 test-syscall`、`KERNEL_SELFTEST=1 test-kernel-selftest` 及其余 nightly QEMU 套件（`test-qemu`/`test-aarch64` 全矩阵），留待收尾会话。
