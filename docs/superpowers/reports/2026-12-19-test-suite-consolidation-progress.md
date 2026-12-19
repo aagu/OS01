@@ -141,7 +141,19 @@
 - 全量 `make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host` 通过；`test_host_build_contract` 等合同测试同步通过（首次运行暴露的 dry-run「No rule」与 make 解析错误均由上述三个坑引起，已修复复验）。
 - **尚未做**：`< 1,500` 行目标与 80–120 二进制目标强耦合（每二进制 ~5 行元数据底线），需聚合推进；`binaries: []` 的 opt-in 二进制（如 `test_socket_net_readiness`）只能经专项 phony 目标访问，属存量行为。
 
-### 4.4 遗留风险
+### 4.4 续会话（link: 收口 + §3.2 runner 审计）
+
+- **link: 转换收口（`c92e96dd`）**：扩展转换器（带引号 `-D` 值在递归 `=` 赋值下原样保留、单依赖 `-o $@ $<` 归一化为 `$^`、同 tid 多条 elf 规则取带配方的一条配对从而保留 order-only 伴随规则）再转 **10 条，累计 177**，`.mk` 总行数 9,719 → **9,636**。剩余 **8 对属结构性手写**：一源多编且源文件名 ≠ 二进制 id（`test_user_log_off`→`test_user_log.c`、`test_runtime_udivti3`→`runtime/selftest/test_udivti3.c`、`test_syscall_dispatch_subset`→`test_syscall_dispatch.c`、`test_trace_symbols` 三件套含跨二进制 `-D` 引用）+ `wm_client`/`wm_compositor`（链接行把 `-lrt/-lpthread` 追加在 `$^` **之后**，链接器解析顺序敏感，生成器形态无法保序）。
+- **§3.2 runner 会话栈审计（逐 runner 证据）**：
+  - **已走 `MachineSession` + OS01EV v2**：`arch10_capacity.py`（arch10-capacity）、`arch6_fsstress.py`（arch6-fsstress，本会话迁移）、`run_kernel_selftest.py`（kernel-selftest）、`wm_e2e_test.py`（wm-all/wm）、`terminal_wm_e2e.py`（terminal-wm）、`gui_desktop_test.py`（gui-desktop）、`af_unix_e2e.py`、`ospkg_e2e.py`、`aarch64_el0_selftest.py`、`aarch64_pcie_test.py`。
+  - **仍为 `ProcessSession` + 串口协议标记解析（TEST-1 统一进程边界，未走 testchan v2；待迁移）**：
+    - aarch64：`aarch64_uefi_smp.py`（aarch64-smp/aarch64-core）、`aarch64_sched_tick.py`、`aarch64_ap_scheduler.py`/`aarch64_scheduler.py`（aarch64-sched-strict/tolerant）、`aarch64_user_runtime.py`（aarch64-user-runtime）、`aarch64_gic_spi.py`/`aarch64_sync_fault.py`/`aarch64_serror.py`（aarch64-core）
+    - x86 boot 家族：`boot_lifecycle.py`/`boot_contract.py`/`boot_failure.py`/`boot_irq_time.py`/`boot_services.py`（boot-x86）
+    - 其余 x86：`driver_matrix_run.py`（driver-model）、`usb_boot.py`/`usb_hid.py`（usb-x86）、`exception_trace.py`（intr-x86）、`gui_test.py`（gui-all 的 gui 子套件）、`monitor_test.py`（x86-runtime-smoke/monitor）、`terminal_present_test.py`（terminal-present）、`doom_test.py`（doom）、`dynamic_smp_test.py`（dynamic-smp-all）、`test_resolution_switcher.py`（resolution-fault 故障路径）、`x86_64_systest_repeat.py`（systest-repeat）
+    - `run_test.py` 内联旧路径：phase-0/boot、systest、network、inittab-phase、dynamic-smp-product、gfx
+  - 结论：**25 套件中 6 个套件的入口 runner 已上 `MachineSession`，其余 ~17 套件（约 20 个 runner 模块）仍是 ProcessSession 协议解析**——`console-scrape-legacy` 豁免为 0 只说明无裸正则抓串口，不等于已上 v2 会话栈；§3.2 的批量迁移 + §3.3 的旧 harness 单测退役按此清单推进。
+
+### 4.5 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件（`FB_RESOLUTION_TEST=1`）本机未实机复验（镜像变体构建 + QEMU 显示路径）；`test_kernel_headers.py` 与 dry-run 已验证构建层。
