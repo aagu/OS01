@@ -619,7 +619,6 @@ jobs:
         if: matrix.group == 'boot'
         run: |
           make -j"$(nproc)" test-qemu SUITE=driver-model
-          make -j"$(nproc)" test-qemu SUITE=monitor
           make -j"$(nproc)" test-qemu SUITE=boot-x86
           # Doom E2E suite (nightly/manual): requires external IWAD asset bridge
           if [ -n "$DOOM_IWAD_PATH" ]; then
@@ -629,9 +628,8 @@ jobs:
       - name: x86 guest nightly suites (core/misc)
         if: matrix.group == 'core'
         run: |
-          make -j"$(nproc)" test-qemu SUITE=inittab-phase
           make -j"$(nproc)" test-qemu SUITE=network
-          make -j"$(nproc)" test-qemu SUITE=display-smoke
+          make -j"$(nproc)" test-qemu SUITE=x86-runtime-smoke
           env CAPACITY_TEST=1 make -j"$(nproc)" test-qemu SUITE=arch10-capacity
           env QEMU_SMP=4 make -j"$(nproc)" ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress
           make -j"$(nproc)" test-qemu SUITE=intr-x86
@@ -728,11 +726,6 @@ jobs:
               }
             fi
           ) || true
-
-      - name: AArch64 M1 RAM-exhaustion matrix
-        run: |
-          echo "== aarch64 MODE=m1-matrix =="
-          make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=m1-matrix
 
       - name: AArch64 boot stage contracts
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=boot-contract

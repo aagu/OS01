@@ -478,9 +478,9 @@ test-aarch64: MODE := $(MODE)
 # prep-sync-fault / _test-aarch64-run-sync-fault pair (Task 3 wires the
 # run target and harness parser; this umbrella already accepts the mode).
 .PHONY: _test-aarch64-prep-core _test-aarch64-run-core
-_test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-fault _test-aarch64-prep-no-ack _test-aarch64-prep-m3-probe
+_test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-fault _test-aarch64-prep-no-ack _test-aarch64-prep-m3-probe _test-aarch64-prep-m1-matrix
 	@true
-_test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack _test-aarch64-run-m3-probe
+_test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack _test-aarch64-run-m3-probe _test-aarch64-run-m1-matrix
 	@true
 
 .PHONY: _test-aarch64-prep-sched-aux _test-aarch64-run-sched-aux
