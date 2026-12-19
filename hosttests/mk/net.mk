@@ -32,18 +32,24 @@ $(TEST_BLD)/net_lwip_production.o: $(TESTS_DIR)/kernel/net/lwip.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(NET_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_net_device.o: $(TEST_CASES)/test_net_device.c
+$(TEST_BLD)/test_net_lwip_suite.o: $(TEST_CASES)/test_net_lwip_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(NET_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_net_device.elf: $(TEST_BLD)/test_net_device.o \
+$(TEST_BLD)/test_net_lwip_suite.elf: $(TEST_BLD)/test_net_lwip_suite.o \
     $(TEST_BLD)/net_device_production.o \
     $(TEST_BLD)/net_lwip_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
     $(LIBC_OBJS)
 	$(HOST_CC) -o $@ $^
 
-.PHONY: test-net
-test-net: $(TEST_BLD)/test_net_device.elf
+.PHONY: test-lwip
+test-lwip: $(TEST_BLD)/test_net_lwip_suite.elf
 	$<
 
 MBOX_INT_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TEST_MOCK) $(KERNEL_INC) $(LIBC_INC) \
@@ -65,26 +71,6 @@ $(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c \
 $(TEST_BLD)/test_mbox_interruptible.elf: $(TEST_BLD)/test_mbox_interruptible.o \
 		$(TEST_BLD)/mbox_sys_arch_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-$(TEST_BLD)/test_net_lwip.o: $(TEST_CASES)/test_net_lwip.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(NET_HOST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_net_lwip.elf: $(TEST_BLD)/test_net_lwip.o \
-    $(TEST_BLD)/net_device_production.o \
-    $(TEST_BLD)/net_lwip_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test-lwip
-test-lwip: $(TEST_BLD)/test_net_lwip.elf
-	$<
 
 # ARCH-9 Phase C Task 10: socket readiness and default-iface queries
 SOCKET_HOST_CFLAGS := $(POLL_HOST_CFLAGS) -I$(TEST_MOCK) $(KERNEL_INC) $(LIBC_INC) \

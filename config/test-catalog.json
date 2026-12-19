@@ -7059,16 +7059,6 @@
       "source": "hosttests/cases/test_mutex_handshake.c"
     },
     {
-      "id": "test_net_device",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_net_device.c"
-    },
-    {
       "id": "test_net_eth_suite",
       "layer": "host",
       "subsystem": "net",
@@ -7098,14 +7088,32 @@
       "source": "hosttests/cases/test_net_eth_suite.c"
     },
     {
-      "id": "test_net_lwip",
+      "id": "test_net_lwip_suite",
       "layer": "host",
       "subsystem": "net",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_net_lwip.c"
+      "subcases": [
+        "dev_test_device_registration_validation",
+        "dev_test_per_device_dispatch",
+        "dev_test_pbuf_ownership",
+        "dev_test_device_unregister_boot",
+        "dev_test_device_set_link",
+        "lwip_test_no_nic_and_failed_adapters",
+        "lwip_test_readiness_callback_order",
+        "lwip_test_default_addresses",
+        "lwip_test_adapter_input_in_core",
+        "lwip_test_nonempty_core_mailbox_polls",
+        "lwip_test_application_mailbox_no_poll",
+        "lwip_test_bounded_rx_and_no_lock",
+        "lwip_test_no_duplicate_driver_init",
+        "lwip_test_two_cards_real_matcher",
+        "lwip_test_dhcp_failure_keeps_adapter",
+        "lwip_test_net_lwip_shutdown"
+      ],
+      "source": "hosttests/cases/test_net_lwip_suite.c"
     },
     {
       "id": "test_netmodeltest_probe",
