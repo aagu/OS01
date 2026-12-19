@@ -35,11 +35,7 @@ uint64_t arch_cycle_freq(void)
 
     uint32_t eax, ebx, ecx, edx;
     if (KTEST_FAILPOINT("boot.irq_time.force_rtc") ||
-        KTEST_FAILPOINT("boot.irq_time.rtc_timeout")
-#ifdef X86_BOOT_IRQ_TIME_FORCE_RTC
-        || 1
-#endif
-    ) {
+        KTEST_FAILPOINT("boot.irq_time.rtc_timeout")) {
         eax = ebx = ecx = 0;   /* force-rtc: bypass the CPUID nominal answer */
     } else {
         cpuid(0x15, &eax, &ebx, &ecx, &edx);

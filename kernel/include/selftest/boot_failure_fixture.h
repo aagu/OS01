@@ -9,7 +9,7 @@
 
 #include <stdbool.h>
 
-#ifdef BOOT_FAILURE_TEST
+#if defined(OS01_SELFTEST) || defined(OS01_TEST_FAULT)
 
 /* Early print of variant identity and registration of fixture subsys */
 void boot3_test_early_init(void);
@@ -33,7 +33,7 @@ bool boot3_test_in_spawn_window(void);
 /* Sentinel emission: prints [boot-3-test] <sentinel> */
 void boot3_test_sentinel(const char *sentinel);
 
-#else /* !BOOT_FAILURE_TEST */
+#else /* !OS01_SELFTEST && !OS01_TEST_FAULT */
 
 static inline void boot3_test_early_init(void) {}
 static inline bool boot3_test_fail_site(const char *site) { (void)site; return false; }
@@ -46,6 +46,6 @@ static inline void boot3_test_spawn_leave(void) {}
 static inline bool boot3_test_in_spawn_window(void) { return false; }
 static inline void boot3_test_sentinel(const char *sentinel) { (void)sentinel; }
 
-#endif /* BOOT_FAILURE_TEST */
+#endif /* OS01_SELFTEST || OS01_TEST_FAULT */
 
 #endif /* _SELFTEST_BOOT_FAILURE_FIXTURE_H */

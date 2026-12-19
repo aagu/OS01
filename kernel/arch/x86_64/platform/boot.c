@@ -158,29 +158,13 @@ void x86_64_boot_controllers(const struct boot_context *bootctx)
     }
     boot4_test_register();
 
-    if (KTEST_FAILPOINT("boot.irq_time.rtc_timeout")
-#if defined(X86_BOOT_IRQ_TIME_RTC_TIMEOUT)
-        || 1
-#endif
-    ) {
+    if (KTEST_FAILPOINT("boot.irq_time.rtc_timeout")) {
         log_info("[boot-2-test] variant=boot-irq-time-rtc-timeout\n");
-    } else if (KTEST_FAILPOINT("boot.irq_time.force_rtc")
-#if defined(X86_BOOT_IRQ_TIME_FORCE_RTC)
-        || 1
-#endif
-    ) {
+    } else if (KTEST_FAILPOINT("boot.irq_time.force_rtc")) {
         log_info("[boot-2-test] variant=boot-irq-time-force-rtc\n");
-    } else if (KTEST_FAILPOINT("boot.irq_time.bsp_lapic_fail")
-#if defined(X86_BOOT_IRQ_TIME_BSP_LAPIC_FAIL)
-        || 1
-#endif
-    ) {
+    } else if (KTEST_FAILPOINT("boot.irq_time.bsp_lapic_fail")) {
         log_info("[boot-2-test] variant=boot-irq-time-bsp-lapic-fail\n");
-    } else if (KTEST_FAILPOINT("boot.irq_time.unsafe_open")
-#if defined(X86_BOOT_IRQ_TIME_UNSAFE_OPEN)
-        || 1
-#endif
-    ) {
+    } else if (KTEST_FAILPOINT("boot.irq_time.unsafe_open")) {
         log_info("[boot-2-test] variant=boot-irq-time-unsafe-open\n");
         x86_boot_irq_calibration_begin();
     }
