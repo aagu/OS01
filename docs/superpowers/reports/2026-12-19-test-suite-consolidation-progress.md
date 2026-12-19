@@ -2,14 +2,15 @@
 
 - **日期**：2026-12-19
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（基线 `master` `97057e38` + 补丁 `36d97ed6`，当前 `53` 个实现提交，最新提交 `bcf9d55c`）
+- **分支**：`feat/test-2-consolidation`（基线 `master` `97057e38` + 补丁 `36d97ed6`，当前 `63` 个实现提交，最新提交 `edc60d3a`）
 - **对应 Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 
 ## 1. 核心指标对比
 
 | 指标 | 基线（Phase 0） | 当前状态 |
 | --- | ---: | ---: |
-| 总目录条目（`config/test-catalog.json`） | 824 | **800** |
+| 总目录条目（`config/test-catalog.json`） | 824 | **781** |
+| `TEST_MANIFEST` 套件数（`qemutests/suites.py`） | 47 | **28**（-40.4%，目标 20–25） |
 | `host` 测试条目 / 二进制数 | 374 | **347**（15 组 `HOST_CASE` 聚合套件替代 40 个二进制） |
 | `console-scrape-legacy` 临时豁免 | 3 | **0** |
 | 退役编译期故障宏（`test_retired_build_flags.py`） | 0 | **35**（全仓 0 命中） |
@@ -17,7 +18,7 @@
 | 跨层场景 `distinct_risk` 缺失数 | >0 | **0**（515 场景全部通过） |
 | 生产内核 `ktest_fault_active` 调用点（x86_64 / AArch64） | — | **0 / 0** |
 | `make test-harness`（90 模块） | 641.34s PASS | 89/90 PASS（612.44s）+ 唯一修复项 `test_arch10_capacity_runner` 11/11 PASS |
-| `hosttests/mk/*.mk` 总行数 | 11,650 | 11,705（目标 `< 1,500`，待 Phase 4.5） |
+| `hosttests/mk/*.mk` 总行数 | 11,650 | 11,732（目标 `< 1,500`，待 Phase 4.5） |
 
 ## 2. 已完成里程碑
 
@@ -36,6 +37,17 @@
 - **实机 QEMU 验证**：
   - AArch64 单镜像 `build/aarch64-clang/image/selftest/disk.img`：**16/16 PASS**（M1×4、`sync-fault`、`no-ack`、`sched-fault`×4、`exception-trace`×3、`serror`×3）。
   - x86_64 单镜像 `build/x86_64-clang/image/selftest/disk.img`：`intr-x86`（`bp`、`nmi`、`read`、`bad-fp`）**4/4 PASS**；`boot-services` `overlap` 证据 + `kernel-selftest` **49/49 PASS**。
+
+### Phase 3.2：`TEST_MANIFEST` 套件收敛（47 → 28）
+- `b1181f75`：`aarch64-m1-*`（5）→ `aarch64-m1-matrix`
+- `fa44fdbf`：x86 `boot-*`（5）→ `boot-x86`
+- `ab85ade6`：`aarch64-gic-spi` / `no-ack` / `sync-fault` → `aarch64-core`
+- `b0e08a5c`：`usb-boot` + `usb-hid` → `usb-x86`
+- `25c5c114`：`dynamic-smp` + `dynamic-smp-product` → `dynamic-smp-all`
+- `24d690d9`：`wm` + `terminal-wm` → `wm-all`
+- `5be0fc4c`：`aarch64-sched-ap-fatal` + `aarch64-sched-wake` → `aarch64-sched-aux`
+- `d12e750d`：`gfx` + `resolution` → `display-smoke`；`gui` + `gui-desktop` → `gui-all`；`aarch64-sched-ap` + `aarch64-sched-tick` → `aarch64-sched-tolerant`（同步更新 `tools/tests/scan_tests.py` `TOLERANT_ALLOWLIST`）
+- `edc60d3a`：`aarch64-m3-probe` 并入 `aarch64-core`；`aarch64-sched` + `aarch64-sched-aux` → `aarch64-sched-strict`
 
 ### Phase 4：声明式宿主测试收敛与首批聚合
 - 升级 `tools/tests/scan_tests.py`、`qemutests/scenario_catalog.py`、`hosttests/include/test_framework.h`（`HOST_CASE` / `HOST_CASE_MAIN` / `--list` / `--case=` / `--shuffle`）。
@@ -69,7 +81,7 @@
    - `ARCH6_FSSTRESS_TEST=1`、`TERM_PRESENT_TEST=1`（纯 `IMAGE_VARIANT`/`inittab` 选择器，待与 `inittab.testd` 收口）
 2. **Phase 3**：
    - 批量将剩余 E2E runner 迁至 `MachineSession` + `OS01EV v2` + `testd`
-   - 合并 `qemutests/suites.py` 的 `TEST_MANIFEST` 至 20–25 条
+   - 合并 `qemutests/suites.py` 的 `TEST_MANIFEST` 至 20–25 条（当前 **28**，已降 40.4%）
    - 退役与旧 parser 绑定的 `harness` 单元测试
 3. **Phase 4.5**：
    - 继续聚合其余 `hosttests` 二进制（当前 347 → 目标 80–120）
