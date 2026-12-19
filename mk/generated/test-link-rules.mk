@@ -48,6 +48,12 @@ $(TEST_BLD)/test_aarch64_geni_console.o: $(TEST_CASES)/test_aarch64_geni_console
 $(TEST_BLD)/test_aarch64_geni_console.elf: $(TEST_BLD)/test_aarch64_geni_console.o $(LINK_GROUP_geni-console)
 	$(HOST_CC) $(LINK_LDFLAGS_geni-console) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_ipi_suite.o: $(TEST_CASES)/test_aarch64_ipi_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-ipi-suite)),$(LINK_CFLAGS_aarch64-ipi-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_ipi_suite.elf: $(TEST_BLD)/test_aarch64_ipi_suite.o $(LINK_GROUP_aarch64-ipi-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_aarch64-ipi-suite) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_mm_quiesce.o: $(TEST_CASES)/test_aarch64_mm_quiesce.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-mm-quiesce)),$(LINK_CFLAGS_aarch64-mm-quiesce),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

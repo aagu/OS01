@@ -1,32 +1,15 @@
 /* @os01-test
- * id: test_aarch64_gic_target_probe
+ * id: test_aarch64_ipi_suite
  * layer: host
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: aarch64-ipi-suite
  * scenarios: []
  */
-/* hosttests/cases/test_aarch64_gic_target_probe.c — gic_target_bit_init
- * (M3 Task 8) 单元测试：从 GICD_ITARGETSR0 实测构建 per-CPU target byte。
- *
- * 编译【真实生产文件】kernel/arch/aarch64/intr/ipi.c（host clang，无修改）。
- * dtb_cpu_count() / dtb_gicd_base() 由本测试 mock（dtb.c 太重，host 不编）；
- * GICD 寄存器是一个 mock 数组，dtb_gicd_base() 返回它的地址 —— 因此
- * ITARGETSR0（offset 0x800）就落在 gicd_mock[0x800/4]，byte 0 是小端最低字节。
- *
- * 覆盖：
- *   1. dtb_cpu_count()==1 → 单核 RAZ/WI 例外：gic_target_bit[0] = 1，
- *      不读 ITARGETSR0（mock 保持 0 也能过）；
- *   2. dtb_cpu_count()==4 + ITARGETSR0 byte0=0x02 → init(1) → bit[1]=0x02；
- *      byte0=0x01 → init(0) → bit[0]=0x01（恒等拓扑）；
- *   3. FATAL（weak hook，非 WARN）：byte0=0x00；byte0=0x05（多 bit）；
- *      byte0=0x02 但 cpu_id=0（非恒等拓扑，v1 review item 11）；
- *   4. M7.3 guard：logical_to_gic_targets 丢弃 >= AARCH64_GICV2_MAX_CPUS
- *      的 mask bit 时触发 weak 违规 hook；
- *   5. 源码扫描：ipi.c 禁用固定 GIC_DIST_BASE 字面赋值，基址必须来自
- *      dtb_gicd_base()。
- */
+/* Aggregated AArch64 IPI broadcast & GIC target probe host suite (13 cases). */
 #include <test_framework.h>
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <setjmp.h>
@@ -88,6 +71,7 @@ extern int host_waitpid(int pid, int *status, int options) __asm__("waitpid");
 
 static void run_isolated(void (*fn)(void), const char *name)
 {
+    fflush(stdout);
     int pid = host_fork();
     assert_true(pid >= 0);
     if (pid == 0) {
@@ -95,7 +79,8 @@ static void run_isolated(void (*fn)(void), const char *name)
         __test_stats.passed = 0;
         __test_stats.failed = 0;
         fn();
-        exit(__test_stats.failed ? 1 : 0);
+        fflush(stdout);
+        _exit(__test_stats.failed ? 1 : 0);
     }
     int status = 0;
     assert_eq(pid, host_waitpid(pid, &status, 0));
@@ -135,7 +120,7 @@ void ipi_warn_mask_bit_out_of_range(uint64_t mask)
 
 /* 生产代码不会走到 unsupported-vector 路径；覆盖 weak 默认的死循环，
  * 避免意外时 hang 住整个测试进程。 */
-void ipi_panic_unsupported_vector(uint32_t vector)
+void ipi_panic_unsupported_vector_orig(uint32_t vector)
 {
     (void)vector;
     fprintf(stderr, "ipi_panic_unsupported_vector reached\n");
@@ -384,18 +369,117 @@ static void suite_source_scan_no_fixed_base(void)
     assert_true(!fixed_base_assign);
 }
 
-int main(void)
+
+static jmp_buf panic_jb;
+static int panic_armed;
+void ipi_panic_unsupported_vector(uint32_t vector)
 {
-    run_isolated(suite_single_core_razwi, "single_core_razwi");
-    run_isolated(suite_single_core_multi_iface_ok, "single_core_multi_iface_ok");
-    run_isolated(suite_single_core_multi_iface_zero_fatal, "single_core_multi_iface_zero_fatal");
-    run_isolated(suite_multi_core_non_identity, "multi_core_non_identity");
-    run_isolated(suite_duplicate_claim_fatal, "duplicate_claim_fatal");
-    run_isolated(suite_fatal_cases, "fatal_cases");
-    run_isolated(suite_mask_out_of_range_guard, "mask_out_of_range_guard");
-    suite_source_scan_no_fixed_base();
-    printf("\n%s: %d total, %d passed, %d failed\n",
-           "test_aarch64_gic_target_probe",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
+    (void)vector;
+    if (panic_armed) {
+        panic_armed = 0;
+        longjmp(panic_jb, 1);
+    }
+    fprintf(stderr, "ipi fatal hook outside armed test\n");
+    exit(2);
 }
+
+static void fn_single_core_razwi(void) { run_isolated(suite_single_core_razwi, "single_core_razwi"); }
+static void fn_single_core_multi_iface_ok(void) { run_isolated(suite_single_core_multi_iface_ok, "single_core_multi_iface_ok"); }
+static void fn_single_core_multi_iface_zero_fatal(void) { run_isolated(suite_single_core_multi_iface_zero_fatal, "single_core_multi_iface_zero_fatal"); }
+static void fn_multi_core_non_identity(void) { run_isolated(suite_multi_core_non_identity, "multi_core_non_identity"); }
+static void fn_duplicate_claim_fatal(void) { run_isolated(suite_duplicate_claim_fatal, "duplicate_claim_fatal"); }
+static void fn_fatal_cases(void) { run_isolated(suite_fatal_cases, "fatal_cases"); }
+static void fn_mask_out_of_range_guard(void) { run_isolated(suite_mask_out_of_range_guard, "mask_out_of_range_guard"); }
+static void suite_sgi_mapping(void)
+{
+    (void)("ipi_broadcast TLB -> SGI 3 (FILTER_LIST)");
+
+    /* Case 2: mask=0b10, inject(1,0x02) → SGIR = 3 | 0x02<<16 | 0<<24 */
+    mock_reset();
+    gic_target_bit_inject(1, 0x02);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
+    assert_eq((uint32_t)((3u << 0) | (0x02u << 16) | (0u << 24)),
+              gicd_mock[M_GICD_SGIR / 4]);
+    assert_eq((uint32_t)0x20003u, gicd_mock[M_GICD_SGIR / 4]);
+
+    /* mask 多位求或：CPU0=0x01 + CPU1=0x02 → targets byte 0x03 */
+    mock_reset();
+    gic_target_bit_inject(0, 0x01);
+    gic_target_bit_inject(1, 0x02);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x3 } });
+    assert_eq((uint32_t)(3u | (0x03u << 16)), gicd_mock[M_GICD_SGIR / 4]);
+}
+
+static void suite_empty_mask(void)
+{
+    (void)("ipi_broadcast empty mask writes no SGIR");
+    mock_reset();
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0 } });
+    assert_eq((uint32_t)0, gicd_mock[M_GICD_SGIR / 4]);
+}
+
+static void suite_resched_vector(void)
+{
+    (void)("ipi_broadcast RESCHED -> SGI 4 (P2)");
+    /* mask=0b10 + inject(1,0x02) → SGIR = (sgi=4) | (0x02 << 16) */
+    mock_reset();
+    gic_target_bit_inject(1, 0x02);
+    ipi_broadcast(IPI_VECTOR_RESCHED, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
+    assert_eq((uint32_t)((4u << 0) | (0x02u << 16) | (0u << 24)),
+              gicd_mock[M_GICD_SGIR / 4]);
+    /* TLB mapping unchanged: 0x40 still maps to SGI 3. */
+    mock_reset();
+    gic_target_bit_inject(1, 0x02);
+    ipi_broadcast(IPI_VECTOR_TLB, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
+    assert_eq((uint32_t)((3u << 0) | (0x02u << 16)), gicd_mock[M_GICD_SGIR / 4]);
+}
+
+static void suite_mm_quiesce_vector(void)
+{
+    (void)("ipi_broadcast MM_QUIESCE (0x42) -> SGI 5");
+    mock_reset();
+    gic_target_bit_inject(1, 0x02);
+    ipi_broadcast(AARCH64_IPI_VECTOR_MM_QUIESCE,
+                  &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });
+    assert_eq((uint32_t)((5u << 0) | (0x02u << 16) | (0u << 24)),
+              gicd_mock[M_GICD_SGIR / 4]);
+}
+
+static void suite_unsupported_vector(void)
+{
+    (void)("ipi_broadcast unsupported vector panics (0x43)");
+    mock_reset();
+    gic_target_bit_inject(1, 0x02);
+    if (setjmp(panic_jb) == 0) {
+        panic_armed = 1;
+        ipi_broadcast(0x43, &(cpumask_t){ .bits = &(uint64_t){ 0x2 } });   /* 期望 kpanic → longjmp (0x42 已映射) */
+        panic_armed = 0;
+        assert_true(0);             /* 未 panic = 失败 */
+    } else {
+        assert_true(1);
+        assert_eq((uint32_t)0, gicd_mock[M_GICD_SGIR / 4]);
+    }
+}
+
+
+static void fn_sgi_mapping(void) { run_isolated(suite_sgi_mapping, "sgi_mapping"); }
+static void fn_empty_mask(void) { run_isolated(suite_empty_mask, "empty_mask"); }
+static void fn_resched_vector(void) { run_isolated(suite_resched_vector, "resched_vector"); }
+static void fn_mm_quiesce_vector(void) { run_isolated(suite_mm_quiesce_vector, "mm_quiesce_vector"); }
+static void fn_unsupported_vector(void) { run_isolated(suite_unsupported_vector, "unsupported_vector"); }
+
+HOST_CASE(aarch64_ipi_suite, single_core_razwi, NULL, fn_single_core_razwi, NULL);
+HOST_CASE(aarch64_ipi_suite, single_core_multi_iface_ok, NULL, fn_single_core_multi_iface_ok, NULL);
+HOST_CASE(aarch64_ipi_suite, single_core_multi_iface_zero_fatal, NULL, fn_single_core_multi_iface_zero_fatal, NULL);
+HOST_CASE(aarch64_ipi_suite, multi_core_non_identity, NULL, fn_multi_core_non_identity, NULL);
+HOST_CASE(aarch64_ipi_suite, duplicate_claim_fatal, NULL, fn_duplicate_claim_fatal, NULL);
+HOST_CASE(aarch64_ipi_suite, fatal_cases, NULL, fn_fatal_cases, NULL);
+HOST_CASE(aarch64_ipi_suite, mask_out_of_range_guard, NULL, fn_mask_out_of_range_guard, NULL);
+HOST_CASE(aarch64_ipi_suite, source_scan_no_fixed_base, NULL, suite_source_scan_no_fixed_base, NULL);
+HOST_CASE(aarch64_ipi_suite, sgi_mapping, NULL, fn_sgi_mapping, NULL);
+HOST_CASE(aarch64_ipi_suite, empty_mask, NULL, fn_empty_mask, NULL);
+HOST_CASE(aarch64_ipi_suite, resched_vector, NULL, fn_resched_vector, NULL);
+HOST_CASE(aarch64_ipi_suite, mm_quiesce_vector, NULL, fn_mm_quiesce_vector, NULL);
+HOST_CASE(aarch64_ipi_suite, unsupported_vector, NULL, fn_unsupported_vector, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

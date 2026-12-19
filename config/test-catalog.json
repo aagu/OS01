@@ -4945,19 +4945,6 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_gic_target_probe",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_gic_target_probe.c",
-      "subject": "hosttests/cases/test_aarch64_gic_target_probe.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_harness",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -4984,15 +4971,31 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_ipi_broadcast",
+      "id": "test_aarch64_ipi_suite",
       "layer": "host",
       "subsystem": "intr",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_ipi_broadcast.c",
-      "subject": "hosttests/cases/test_aarch64_ipi_broadcast.c",
+      "link": "aarch64-ipi-suite",
+      "subcases": [
+        "single_core_razwi",
+        "single_core_multi_iface_ok",
+        "single_core_multi_iface_zero_fatal",
+        "multi_core_non_identity",
+        "duplicate_claim_fatal",
+        "fatal_cases",
+        "mask_out_of_range_guard",
+        "source_scan_no_fixed_base",
+        "sgi_mapping",
+        "empty_mask",
+        "resched_vector",
+        "mm_quiesce_vector",
+        "unsupported_vector"
+      ],
+      "source": "hosttests/cases/test_aarch64_ipi_suite.c",
+      "subject": "aarch64-ipi-suite",
       "scope": "core",
       "requires": []
     },
