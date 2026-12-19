@@ -737,9 +737,7 @@ endif
 # mk/profiles/aarch64-clang.mk) isolates its kernel/image/firmware
 # paths so production builds and selftest images stay fault-free.
 ifeq ($(ARCH),aarch64)
-ifneq ($(filter 1,$(AARCH64_SYNC_FAULT_TEST)),)
-ALL_CFLAGS += -DAARCH64_SYNC_FAULT_TEST=1
-endif
+# Sync fault probe retired — uses KTEST_FAILPOINT("aarch64.sync_fault").
 ifneq ($(strip $(AARCH64_SERROR_TEST)),)
 ifeq ($(AARCH64_SERROR_TEST),el1t)
 ALL_CFLAGS += -DAARCH64_SERROR_TEST=1 -DAARCH64_SERROR_TEST_ORIGIN_EL1T=1
@@ -781,7 +779,7 @@ endif
 # (normal / ordinary selftest) — contributes no define, so those ELFs
 # carry no injection symbol at all (asserted by the harness nm audit).
 # The names deliberately do not collide with DRIVER_MODEL_FAULT /
-# FB_RESOLUTION_TEST / AARCH64_SYNC_FAULT_TEST.
+# FB_RESOLUTION_TEST.
 ifneq ($(strip $(AARCH64_SCHED_TEST)),)
 ifeq ($(ARCH),aarch64)
 ALL_CFLAGS += $(if $(filter sp-top,$(AARCH64_SCHED_TEST)),-DAARCH64_SCHED_FAULT_SP_TOP=1)

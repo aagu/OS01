@@ -610,7 +610,7 @@ void arch_boot_memory(const struct boot_context *bootctx)
     }
 }
 
-#if AARCH64_SYNC_FAULT_TEST
+#if defined(OS01_SELFTEST)
 __attribute__((noinline))
 static void aarch64_sync_fault_inner(void)
 {
@@ -652,8 +652,8 @@ void arch_pre_subsys_selftest(const struct boot_context *bootctx)
     }
 #endif
 
-#if AARCH64_SYNC_FAULT_TEST
-    {
+#if defined(OS01_SELFTEST)
+    if (KTEST_FAILPOINT("aarch64.sync_fault")) {
         uint64_t ttbr_raw = aarch64_read_ttbr1();
         if ((ttbr_raw & ~AARCH64_TTBR_ALLOWED_MASK) != 0) {
             kputs("[aarch64-sync-test] precondition FAIL: ttbr_raw has disallowed bits\n");

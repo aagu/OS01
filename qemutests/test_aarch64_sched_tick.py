@@ -446,7 +446,6 @@ class SelectorMatrixTests(unittest.TestCase):
             "AARCH64_SCHED_TEST=positive",
             "AARCH64_AP_SCHED_TEST=ap",
             "AARCH64_SMP_TEST_NO_ACK_CPU=1",
-            "AARCH64_SYNC_FAULT_TEST=1",
             "KERNEL_TEST_FORCE_NO_RNDRRS=1",
             "OS01_SYSTEST=1",
         )

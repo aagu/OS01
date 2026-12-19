@@ -176,7 +176,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_SERROR_TEST='$(AARCH64_SERROR_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_SYNC_FAULT_TEST) $(AARCH64_EXCEPTION_TRACE_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_EXCEPTION_TRACE_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SERROR_TEST='$(AARCH64_SERROR_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
@@ -194,7 +194,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_SYNC_FAULT_TEST) $(AARCH64_SERROR_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_SERROR_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
@@ -204,18 +204,14 @@ endif
 endif
 endif
 #
-ifneq ($(filter 1,$(AARCH64_SYNC_FAULT_TEST)),)
-ifeq ($(filter 1,$(KERNEL_SELFTEST)),)
-$(error AARCH64_SYNC_FAULT_TEST=1 requires KERNEL_SELFTEST=1)
-endif
-endif
+# Sync fault probe retired — uses KTEST_FAILPOINT("aarch64.sync_fault").
 #
 # AARCH64_SCHED_TEST — the MODE=sched acceptance selector (spec §10.2,
 # P5 Task 1). `positive` selects KERNEL_VARIANT=sched (the strict
 # evidence image); the four fault values select sched-fault-<value>
 # and each maps to exactly ONE numeric compile define in kernel/Makefile
 # (AARCH64_SCHED_FAULT_<TOKEN>=1 — no collision with DRIVER_MODEL_FAULT /
-# FB_RESOLUTION_TEST / AARCH64_SYNC_FAULT_TEST).
+# FB_RESOLUTION_TEST).
 # Nonempty requires KERNEL_SELFTEST=1 (the sched variants are selftest
 # images) and rejects every other compile-affecting test variant so the
 # dedicated kernel/image/firmware trees never collide. mk/project.mk
@@ -234,7 +230,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_AP_SCHED_TEST='$(AARCH64_AP_SCHED_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_SMP_TEST_NO_ACK_CPU) $(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_SMP_TEST_NO_ACK_CPU) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_AP_SCHED_TEST='$(AARCH64_AP_SCHED_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 endif
@@ -256,7 +252,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_SCHED_TICK_TEST='$(AARCH64_SCHED_TICK_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SCHED_TICK_TEST='$(AARCH64_SCHED_TICK_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
@@ -279,7 +275,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_USER_RUNTIME_TEST='$(AARCH64_USER_RUNTIME_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_EL0_TEST) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST) $(BOOT_CONTRACT_CASE)),)
+ifneq ($(strip $(AARCH64_EL0_TEST) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST) $(BOOT_CONTRACT_CASE)),)
 $(error AARCH64_USER_RUNTIME_TEST='$(AARCH64_USER_RUNTIME_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
@@ -297,7 +293,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_SCHED_TEST='$(AARCH64_SCHED_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(filter 1,$(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SCHED_TEST='$(AARCH64_SCHED_TEST)' cannot be combined with sync-fault/weak-selftest/canary/OS01_SYSTEST)
 endif
 ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
@@ -313,7 +309,7 @@ ifeq ($(AARCH64_EL0_TEST),1)
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_EL0_TEST=1 requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(BOOT_CONTRACT_CASE) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(filter-out 0,$(AARCH64_SYNC_FAULT_TEST) $(AARCH64_SMP_TEST_NO_ACK_CPU) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST))),)
+ifneq ($(strip $(BOOT_CONTRACT_CASE) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(filter-out 0,$(AARCH64_SMP_TEST_NO_ACK_CPU) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST))),)
 $(error AARCH64_EL0_TEST=1 cannot be combined with another test variant)
 endif
 KERNEL_VARIANT := m4-1
@@ -325,7 +321,7 @@ else ifneq ($(strip $(AARCH64_SCHED_TEST)),)
 # is only reached alone). `positive` owns kernel/sched + image/sched;
 # each fault owns kernel/sched-fault-<value> + image/sched-fault-<value>.
 # Further down, sync-fault likewise wins over weak-selftest when both
-# KERNEL_TEST_FORCE_NO_RNDRRS=1 and AARCH64_SYNC_FAULT_TEST=1 are set,
+# KERNEL_TEST_FORCE_NO_RNDRRS=1 is set,
 # so the dedicated image path (`image/sync-fault/`) matches the
 # harness's sync-fault target path.
 KERNEL_VARIANT := $(if $(filter positive,$(AARCH64_SCHED_TEST)),sched,sched-fault-$(AARCH64_SCHED_TEST))
@@ -344,8 +340,6 @@ else ifneq ($(strip $(AARCH64_SERROR_TEST)),)
 KERNEL_VARIANT := serror-$(AARCH64_SERROR_TEST)
 else ifneq ($(strip $(AARCH64_EXCEPTION_TRACE_TEST)),)
 KERNEL_VARIANT := exception-trace-$(AARCH64_EXCEPTION_TRACE_TEST)
-else ifneq ($(filter 1,$(AARCH64_SYNC_FAULT_TEST)),)
-KERNEL_VARIANT := sync-fault
 else ifneq ($(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS)),)
 KERNEL_VARIANT := weak-selftest
 else ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
