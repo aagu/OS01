@@ -567,6 +567,9 @@ struct scsi_sim {
     size_t sync_cdb_count;
     uint8_t sync_cdbs[16][16];
     bool sync_bad_csw;
+    int sync_fail_count;
+    uint8_t sense_data[18];
+    size_t request_sense_cdb_count;
 
     /* Concurrency barrier fields */
     volatile int block_first_read;
@@ -623,6 +626,8 @@ static int sim_bulk(void *ctx, uint8_t ep, void *buf, size_t len, size_t *actual
         } else if (s->cur_cdb[0] == 0x35 && s->sync_cdb_count < 16) {
             memcpy(s->sync_cdbs[s->sync_cdb_count], s->cur_cdb, 16);
             s->sync_cdb_count++;
+        } else if (s->cur_cdb[0] == 0x03) {
+            s->request_sense_cdb_count++;
         }
         s->phase = (s->cur_len > 0) ? 1 : 2;
         if (actual)
@@ -661,7 +666,13 @@ static int sim_bulk(void *ctx, uint8_t ep, void *buf, size_t len, size_t *actual
             return 0;
         }
         assert_eq(EP_IN, ep);
-        if (op == 0x12) { /* INQUIRY */
+        if (op == 0x03) { /* REQUEST SENSE */
+            size_t cp = (len < 18) ? len : 18;
+            memcpy(buf, s->sense_data, cp);
+            s->cur_residue = (uint32_t)(len - cp);
+            if (actual)
+                *actual = cp;
+        } else if (op == 0x12) { /* INQUIRY */
             uint8_t inq[36];
             memset(inq, ' ', sizeof(inq));
             inq[0] = 0x00;
@@ -737,6 +748,10 @@ static int sim_bulk(void *ctx, uint8_t ep, void *buf, size_t len, size_t *actual
     }
     if (s->cur_cdb[0] == 0x00 && s->tur_fail_count > 0) {
         s->tur_fail_count--;
+        s->cur_status = 1;
+    }
+    if (s->cur_cdb[0] == 0x35 && s->sync_fail_count > 0) {
+        s->sync_fail_count--;
         s->cur_status = 1;
     }
     uint8_t csw[13];
@@ -1141,6 +1156,104 @@ TEST_FUNC(write_uncertain_invalidates_window)
     free(disk);
 }
 
+TEST_FUNC(flush_sense_handling)
+{
+    uint8_t *disk = calloc(256, 512);
+    struct scsi_sim sim;
+    struct usb_msc_transport t;
+    block_device_t *dev = NULL;
+
+    /* 1. Descriptor-format INVALID OPCODE -> unsupported, cached for later flushes */
+    block_device_reset_for_test();
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+    sim.sense_data[0] = 0x72;
+    sim.sense_data[1] = 0x05;
+    sim.sense_data[2] = 0x20;
+    sim.sense_data[3] = 0x00;
+    sim.sync_fail_count = 1;
+    t = sim_transport(&sim);
+    assert_eq(0, usb_msc_probe(&t, 0, EP_IN, EP_OUT, "usba", &dev));
+    assert_eq(0, dev->ops->flush(dev));
+    assert_eq(1, sim.sync_cdb_count);
+    assert_eq(1, sim.request_sense_cdb_count);
+    assert_eq(0, dev->ops->flush(dev));
+    assert_eq(1, sim.sync_cdb_count);
+    assert_eq(1, sim.request_sense_cdb_count);
+
+    /* 2. Fixed-format INVALID FIELD IN CDB -> unsupported too */
+    block_device_reset_for_test();
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+    sim.sense_data[0] = 0x70;
+    sim.sense_data[2] = 0x05;
+    sim.sense_data[12] = 0x24;
+    sim.sense_data[13] = 0x00;
+    sim.sync_fail_count = 1;
+    t = sim_transport(&sim);
+    assert_eq(0, usb_msc_probe(&t, 0, EP_IN, EP_OUT, "usbb", &dev));
+    assert_eq(0, dev->ops->flush(dev));
+    assert_eq(1, sim.sync_cdb_count);
+    assert_eq(1, sim.request_sense_cdb_count);
+    assert_eq(0, dev->ops->flush(dev));
+    assert_eq(1, sim.sync_cdb_count);
+
+    /* 3. UNIT ATTENTION -> retry once and succeed */
+    block_device_reset_for_test();
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+    sim.sense_data[0] = 0x70;
+    sim.sense_data[2] = 0x06;
+    sim.sense_data[12] = 0x29;
+    sim.sense_data[13] = 0x00;
+    sim.sync_fail_count = 1;
+    t = sim_transport(&sim);
+    assert_eq(0, usb_msc_probe(&t, 0, EP_IN, EP_OUT, "usbc", &dev));
+    assert_eq(0, dev->ops->flush(dev));
+    assert_eq(2, sim.sync_cdb_count);
+    assert_eq(1, sim.request_sense_cdb_count);
+
+    /* 4. Real media error propagates and is not cached as unsupported */
+    block_device_reset_for_test();
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+    sim.sense_data[0] = 0x70;
+    sim.sense_data[2] = 0x03;
+    sim.sense_data[12] = 0x11;
+    sim.sense_data[13] = 0x00;
+    sim.sync_fail_count = 1;
+    t = sim_transport(&sim);
+    assert_eq(0, usb_msc_probe(&t, 0, EP_IN, EP_OUT, "usbd", &dev));
+    assert_eq(-EIO, dev->ops->flush(dev));
+    assert_eq(1, sim.sync_cdb_count);
+    assert_eq(1, sim.request_sense_cdb_count);
+    assert_eq(0, dev->ops->flush(dev));
+    assert_eq(2, sim.sync_cdb_count);
+    assert_eq(1, sim.request_sense_cdb_count);
+
+    /* 5. Transport-level failure does not trigger REQUEST SENSE */
+    block_device_reset_for_test();
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+    sim.sync_bad_csw = true;
+    t = sim_transport(&sim);
+    assert_eq(0, usb_msc_probe(&t, 0, EP_IN, EP_OUT, "usbe", &dev));
+    assert_true(dev->ops->flush(dev) < 0);
+    assert_eq(0, sim.request_sense_cdb_count);
+
+    free(disk);
+}
+
 TEST_FUNC(stop_endpoint_recovery)
 {
     struct usb_msc_bot b;
@@ -1255,6 +1368,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(read_ahead_concurrent),
     TEST_ENTRY(write10_payload_and_flush),
     TEST_ENTRY(write_uncertain_invalidates_window),
+    TEST_ENTRY(flush_sense_handling),
     TEST_ENTRY(stop_endpoint_recovery),
     TEST_ENTRY(usb_msc_publishes_boot_source),
 TEST_LIST_END

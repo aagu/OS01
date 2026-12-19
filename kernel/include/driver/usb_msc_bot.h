@@ -14,6 +14,7 @@ struct usb_msc_bot {
     uint8_t out_addr;
     uint32_t next_tag;
     bool dead;
+    uint8_t last_csw_status;  /* 0=success, 1=CHECK CONDITION, 2=phase error */
 };
 
 enum usb_msc_dir {

@@ -115,6 +115,8 @@ int usb_msc_bot_command(struct usb_msc_bot *b, const uint8_t *cdb, uint8_t cdb_l
 {
     if (actual)
         *actual = 0;
+    if (b)
+        b->last_csw_status = 0;
 
     int rc = bot_validate_args(b, cdb, cdb_len, dir, buf, len);
     if (rc != 0)
@@ -223,6 +225,7 @@ int usb_msc_bot_command(struct usb_msc_bot *b, const uint8_t *cdb, uint8_t cdb_l
 
         uint32_t residue = get_le32(csw + 8);
         uint8_t status = csw[12];
+        b->last_csw_status = status;
 
         if (status == 2) {
             need_reset = true;

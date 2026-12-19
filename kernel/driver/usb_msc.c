@@ -21,6 +21,7 @@
 #define USB_MSC_TUR_RETRIES        5
 
 #define SCSI_OP_TEST_UNIT_READY    0x00u
+#define SCSI_OP_REQUEST_SENSE      0x03u
 #define SCSI_OP_INQUIRY            0x12u
 #define SCSI_OP_READ_CAPACITY_10   0x25u
 #define SCSI_OP_READ_10            0x28u
@@ -37,6 +38,7 @@ struct usb_msc_dev {
     uint64_t cache_lba;
     uint32_t cache_count;
     bool cache_valid;
+    bool no_sync_cache;  /* SYNCHRONIZE CACHE reported INVALID OPCODE/FIELD */
 };
 
 static uint32_t get_be32(const uint8_t *p)
@@ -370,37 +372,97 @@ out:
     return rc;
 }
 
+static int scsi_request_sense(struct usb_msc_dev *m, uint8_t sense[18])
+{
+    uint8_t cdb[6];
+    memset(cdb, 0, sizeof(cdb));
+    cdb[0] = SCSI_OP_REQUEST_SENSE;
+    cdb[4] = 18u;
+
+    size_t actual = 0;
+    int rc = usb_msc_bot_command(&m->bot, cdb, sizeof(cdb), USB_MSC_IN,
+                                 sense, 18u, true, &actual);
+    if (rc != 0)
+        return rc;
+    if (actual < 14u)
+        return -EIO;
+    return 0;
+}
+
+static void scsi_parse_sense(const uint8_t s[18],
+                             uint8_t *key, uint8_t *asc, uint8_t *ascq)
+{
+    uint8_t code = s[0] & 0x7fu;
+    if (code == 0x72u || code == 0x73u) {
+        *key = s[1] & 0x0fu;
+        *asc = s[2];
+        *ascq = s[3];
+    } else {
+        *key = s[2] & 0x0fu;
+        *asc = s[12];
+        *ascq = s[13];
+    }
+}
+
+static int scsi_synchronize_cache(struct usb_msc_dev *m)
+{
+    uint8_t cdb[10];
+    memset(cdb, 0, sizeof(cdb));
+    cdb[0] = SCSI_OP_SYNCHRONIZE_CACHE;
+    size_t actual = 0;
+    return usb_msc_bot_command(&m->bot, cdb, sizeof(cdb), USB_MSC_NONE,
+                               NULL, 0, false, &actual);
+}
+
 static int usb_msc_flush(block_device_t *dev)
 {
     if (!dev || !dev->private_data)
         return -EINVAL;
 
     struct usb_msc_dev *m = dev->private_data;
-    uint8_t cdb[10];
-    memset(cdb, 0, sizeof(cdb));
-    cdb[0] = SCSI_OP_SYNCHRONIZE_CACHE;
-
     bool locked = vfs_sched_ready();
     if (locked)
         mutex_lock(&m->lock);
 
-    size_t actual = 0;
-    int rc = usb_msc_bot_command(&m->bot, cdb, sizeof(cdb), USB_MSC_NONE,
-                                 NULL, 0, false, &actual);
+    int rc = 0;
+    if (m->no_sync_cache)
+        goto out;
 
+    for (int attempt = 0; attempt < 2; attempt++) {
+        rc = scsi_synchronize_cache(m);
+        if (rc == 0)
+            break;
+        if (rc != -EIO || m->bot.last_csw_status != 1)
+            break; /* transport failure or non-CHECK-CONDITION: propagate */
+
+        uint8_t sense[18];
+        memset(sense, 0, sizeof(sense));
+        if (scsi_request_sense(m, sense) != 0) {
+            rc = -EIO;
+            break;
+        }
+        uint8_t key, asc, ascq;
+        scsi_parse_sense(sense, &key, &asc, &ascq);
+        if (key == 0x05u && ascq == 0x00u && (asc == 0x20u || asc == 0x24u)) {
+            /* INVALID OPCODE / INVALID FIELD IN CDB: device exposes no
+             * usable SYNCHRONIZE CACHE, and WRITE(10) already completed. */
+            m->no_sync_cache = true;
+            log_warn("usb_msc: SYNCHRONIZE CACHE unsupported (key=%u asc=%u ascq=%u), continuing without device cache flush\n",
+                     key, asc, ascq);
+            rc = 0;
+            break;
+        }
+        if (key == 0x06u && attempt == 0)
+            continue; /* UNIT ATTENTION: retry once */
+        log_warn("usb_msc: SYNCHRONIZE CACHE failed (key=%u asc=%u ascq=%u)\n",
+                 key, asc, ascq);
+        rc = -EIO;
+        break;
+    }
+
+out:
     if (locked)
         mutex_unlock(&m->lock);
-
-    /* Some USB flash drives reject SYNCHRONIZE CACHE with CHECK CONDITION;
-     * WRITE(10) already completed, so treat it as a best-effort cache flush. */
-    if (rc == -EIO) {
-        static bool warned = false;
-        if (!warned) {
-            warned = true;
-            log_warn("usb_msc: SYNCHRONIZE CACHE unsupported, continuing without device cache flush\n");
-        }
-        return 0;
-    }
     return rc;
 }
 
