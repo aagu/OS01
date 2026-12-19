@@ -246,18 +246,33 @@ def validate_host_mapping(scenarios_data: Any, test_catalog: Any) -> List[str]:
     if not isinstance(test_catalog, dict) or not isinstance(test_catalog.get("entries"), list):
         return ["Test catalog must be a JSON object with an 'entries' list"]
 
-    selectors = {
-        sc.get("primary", {}).get("selector")
-        for sc in scenarios_data["scenarios"]
-        if isinstance(sc, dict)
-        and isinstance(sc.get("primary"), dict)
-        and sc["primary"].get("layer") == "host"
+    host_entries = {
+        entry.get("id"): entry
+        for entry in test_catalog["entries"]
+        if isinstance(entry, dict) and entry.get("layer") == "host"
     }
 
-    for entry in test_catalog["entries"]:
-        if not isinstance(entry, dict) or entry.get("layer") != "host":
+    selectors = set()
+    for sc in scenarios_data["scenarios"]:
+        if not isinstance(sc, dict):
             continue
-        entry_id = entry.get("id")
+        prim = sc.get("primary")
+        if not isinstance(prim, dict) or prim.get("layer") != "host":
+            continue
+        sel = prim.get("selector")
+        selectors.add(sel)
+        subcase = prim.get("subcase")
+        if subcase is not None:
+            entry = host_entries.get(sel)
+            if entry is not None:
+                known_subs = entry.get("subcases") or []
+                if subcase not in known_subs:
+                    errors.append(
+                        f"Scenario '{sc.get('id')}' declares subcase '{subcase}' "
+                        f"not found in host catalog entry '{sel}' subcases"
+                    )
+
+    for entry_id in host_entries:
         if entry_id not in selectors:
             errors.append(
                 f"Host test {entry_id} from the test catalog is not mapped in "

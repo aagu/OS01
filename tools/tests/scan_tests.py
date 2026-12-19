@@ -71,6 +71,15 @@ ALLOWED_FIELDS = frozenset({
     "mock",
     "link",
     "isolation",
+    "acceptance",
+    "sources",
+    "prod_sources",
+    "cflags",
+    "defines",
+    "include_dirs",
+    "mock_headers",
+    "variants",
+    "subcases",
     "suite",
     "scenarios",
     "source",
@@ -80,7 +89,13 @@ ALLOWED_FIELDS = frozenset({
 }) | frozenset(SUITE_FIELDS) | frozenset(OPTIONAL_SUITE_FIELDS)
 
 _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
+_HOST_CASE_RE = re.compile(r"\bHOST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
 _PY_HEADER_RE = re.compile(r"^\s*#\s*@os01-test\s*$")
+
+
+def scan_host_subcases(text: str) -> list[str]:
+    """Extract registered HOST_CASE(suite, case, ...) identifiers from C source."""
+    return [m.group(2) for m in _HOST_CASE_RE.finditer(text)]
 
 
 class ScanError(Exception):
@@ -350,9 +365,12 @@ def parse_manifests(text: str) -> list[dict[str, Any]]:
     raw_manifests = _parse_py_dict_manifest(text)
     if raw_manifests is None:
         raw_manifests = []
-        c_block = _parse_c_block(text)
-        if c_block is not None:
-            raw_manifests = [c_block]
+        c_matches = list(_C_BLOCK_RE.finditer(text))
+        if c_matches:
+            for match in c_matches:
+                body = match.group(1)
+                lines = [re.sub(r"^\s*\*\s?", "", line) for line in body.splitlines()]
+                raw_manifests.append(_parse_kv_lines(lines))
         else:
             py_block = _parse_py_hash_block(text)
             if py_block is not None:
@@ -478,9 +496,14 @@ GENERATED_REL_PATHS = (
 
 
 def _load_bridge_raw(root_path: Path, bridge_path: str | None) -> dict[str, Any]:
-    bp = Path(bridge_path) if bridge_path is not None else root_path / "config" / "test-bridge.json"
-    if not bp.is_file():
-        raise ScanError(f"bridge file not found: {bp}")
+    if bridge_path is None:
+        bp = root_path / "config" / "test-bridge.json"
+        if not bp.is_file():
+            return {"entries": [], "ignored": []}
+    else:
+        bp = Path(bridge_path)
+        if not bp.is_file():
+            raise ScanError(f"bridge file not found: {bp}")
     try:
         data = json.loads(bp.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -500,7 +523,7 @@ def _write_if_changed(path: Path, content: str) -> None:
 def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
     """Merge bridge + scanned manifests (fail-closed on id conflict) and emit catalog + Make fragments."""
     root_path = Path(root).resolve()
-    bp = str(Path(bridge_path).resolve()) if bridge_path is not None else str(root_path / "config" / "test-bridge.json")
+    bp = str(Path(bridge_path).resolve()) if bridge_path is not None else None
     bridge_data = _load_bridge_raw(root_path, bp)
     scanned_entries = scan_tree(str(root_path), bridge_path=bp)
 

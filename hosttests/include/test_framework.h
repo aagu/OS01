@@ -287,4 +287,108 @@ typedef struct {
         return __test_stats.failed ? 1 : 0; \
     }
 
+/* ── Aggregate suite-binary registration (HOST_CASE) ───────── */
+struct host_case_node {
+    const char *suite;
+    const char *id;
+    void (*setup)(void);
+    void (*fn)(void);
+    void (*teardown)(void);
+    struct host_case_node *next;
+};
+
+static inline struct host_case_node **__host_case_head(void)
+{
+    static struct host_case_node *head = NULL;
+    return &head;
+}
+
+static inline void __host_case_register(struct host_case_node *node)
+{
+    struct host_case_node **p = __host_case_head();
+    while (*p)
+        p = &(*p)->next;
+    node->next = NULL;
+    *p = node;
+}
+
+#define HOST_CASE(_suite, _id, _setup, _fn, _teardown) \
+    static struct host_case_node __host_case_##_suite##_##_id = { \
+        .suite = #_suite, \
+        .id = #_id, \
+        .setup = (_setup), \
+        .fn = (_fn), \
+        .teardown = (_teardown), \
+        .next = NULL, \
+    }; \
+    __attribute__((constructor)) \
+    static void __host_case_reg_##_suite##_##_id(void) { \
+        __host_case_register(&__host_case_##_suite##_##_id); \
+    }
+
+#define HOST_CASE_MAIN(_suite_id) \
+    int main(int argc, char **argv) \
+    { \
+        const char *only_case = NULL; \
+        int list_only = 0; \
+        int do_shuffle = 0; \
+        unsigned int seed = 0u; \
+        for (int __a = 1; __a < argc; __a++) { \
+            if (strcmp(argv[__a], "--list") == 0) { \
+                list_only = 1; \
+            } else if (strncmp(argv[__a], "--case=", 7) == 0) { \
+                only_case = argv[__a] + 7; \
+            } else if (strcmp(argv[__a], "--shuffle") == 0) { \
+                do_shuffle = 1; \
+                seed = 0x51a9c3u; \
+            } else if (strncmp(argv[__a], "--shuffle=", 10) == 0) { \
+                do_shuffle = 1; \
+                seed = (unsigned int)strtoul(argv[__a] + 10, NULL, 10); \
+            } \
+        } \
+        int __cap = 0; \
+        for (struct host_case_node *__n = *__host_case_head(); __n; __n = __n->next) { \
+            if (only_case && strcmp(__n->id, only_case) != 0) continue; \
+            __cap++; \
+        } \
+        if (list_only) { \
+            for (struct host_case_node *__n = *__host_case_head(); __n; __n = __n->next) \
+                printf("%s\n", __n->id); \
+            return 0; \
+        } \
+        if (__cap == 0) { \
+            printf("[TEST] END suite=%s total=0 passed=0 failed=0 skipped=0\n", _suite_id); \
+            return only_case ? 1 : 0; \
+        } \
+        struct host_case_node **__arr = (struct host_case_node **)malloc((size_t)__cap * sizeof(*__arr)); \
+        if (!__arr) return 1; \
+        int __idx = 0; \
+        for (struct host_case_node *__n = *__host_case_head(); __n; __n = __n->next) { \
+            if (only_case && strcmp(__n->id, only_case) != 0) continue; \
+            __arr[__idx++] = __n; \
+        } \
+        if (do_shuffle) { \
+            for (int __i = __cap - 1; __i > 0; __i--) { \
+                seed = seed * 1103515245u + 12345u; \
+                int __j = (int)((seed >> 16) % (unsigned int)(__i + 1)); \
+                struct host_case_node *__tmp = __arr[__i]; \
+                __arr[__i] = __arr[__j]; \
+                __arr[__j] = __tmp; \
+            } \
+        } \
+        int __case_passed = 0, __case_failed = 0; \
+        printf("[TEST] START v=1 suite=%s expected=%d\n", _suite_id, __cap); \
+        for (int __s = 0; __s < __cap; __s++) \
+            printf("[TEST] SELECT %s required=1\n", __arr[__s]->id); \
+        for (int __i = 0; __i < __cap; __i++) { \
+            test_entry_t __e = { __arr[__i]->id, __arr[__i]->fn, __arr[__i]->setup, __arr[__i]->teardown }; \
+            __RUN_ONE_TEST_CASE(__e, __case_passed, __case_failed); \
+        } \
+        free(__arr); \
+        TEST_RESULTS(); \
+        printf("[TEST] END suite=%s total=%d passed=%d failed=%d skipped=0\n", \
+               _suite_id, __cap, __case_passed, __case_failed, 0); \
+        return __test_stats.failed ? 1 : 0; \
+    }
+
 #endif /* TEST_FRAMEWORK_H */
