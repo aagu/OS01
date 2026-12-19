@@ -191,7 +191,23 @@
   - `make regen-test-catalog check-test-catalog check-scenarios audit-test-overlap`：495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**275/275 二进制全部 PASS（exit 0）**，含下游 Python 工具与 runner 单元测试。
 
-### 4.10 遗留风险
+### 4.10 续会话第七批（Monitor / Accounting / Sched-Notify / Early-Arena / FB-State / Doom-Input / BRK / RP1-MIP 8 簇聚合）
+
+- **8 组 `HOST_CASE` 聚合套件落地（21 → 8 二进制，净减 13 个 host 二进制，全部通过 100% 静态断言逐宏核对 + `--shuffle=42/7/1337`）**：
+  1. `e5a89ae` **`test_monitor_user_suite`**（3 → 1，55 cases，649/649 static asserts，2693/2693 runtime asserts）：合并 `test_monitor_collect`、`test_monitor_model`、`test_monitor_render`（将 `MONITOR_MAIN_CFLAGS` `-Dread=mon_test_read` 重命名为 `-Dread=mon_main_read`，移除冗余 `monitor_render_model.o`）。
+  2. `bb4dc35` **`test_accounting_suite`**（2 → 1，19 cases，157/157 static asserts，171/171 runtime asserts）：合并 `test_monitor_accounting`、`test_itimer_accounting`（itimer 用例隔离在 CPU 槽位 8 且一次性 `sched_accounting_init()` 以 `num_cpus=TEST_MAX_CPUS` 初始化，移除哑桩 `itimer_virt_prof_tick`）。
+  3. `e9ff822` **`test_sched_notify_suite`**（3 → 1，13 cases，83/83 static asserts，82/82 runtime asserts）：合并 `test_sched_notify`、`test_sched_notify_x86_backend`、`test_sched_notify_aarch64_backend`（x86/aarch64 后端通过 `-D` 前缀 `x86_arch_*` / `a64_arch_*` 共存）。
+  4. `78147d0` **`test_early_arena_suite`**（3 → 1，33 cases，108/108 static asserts，121/121 runtime asserts）：合并 `test_early_arena`、`test_early_arena_exhaust`、`test_arena_table_base_shift`（`kernel/arch/aarch64/memory/early_arena.c` 增加 `OS01_HOST_TEST` 专用 `aarch64_early_arena_reset_for_test()`，移除冗余 `early_arena_exhaust_production.o`）。
+  5. `666bfec` **`test_fb_state_suite`**（3 → 1，33 → 44 cases，139/139 新增静态断言，704/704 runtime asserts）：将 `test_bga_resolution`、`test_fb_backend_remap` 并入既有 `test_fb_state_suite`（`kernel/driver/fb_state.c` 增加 `OS01_HOST_TEST` 专用 `fb_state_reset_for_test()` 修复既有 shuffle 跨用例状态泄漏；`test_bga_non_x86` 刻意保留独立）。
+  6. `0475145` **`test_doom_input_suite`**（2 → 1，7 cases，57/57 static asserts，251/251 runtime asserts）：合并 `test_doom_input`、`test_doom_input_engine`。
+  7. `a540c75` **`test_brk_suite`**（2 → 1，27 cases，203/203 static asserts，4726/4726 runtime asserts）：合并 `test_brk_pages`、`test_sys_brk_dispatch`。
+  8. `e977a1c` **`test_rp1_mip_suite`**（3 → 1，12 cases，293/293 static asserts，328/328 runtime asserts）：合并 `test_aarch64_bcm2712_mip`、`test_aarch64_bcm2712_mip_msi`、`test_aarch64_rp1_irq`（`kernel/arch/aarch64/bus/rp1_pcie.c` 增加 `OS01_HOST_TEST` 专用 `aarch64_rp1_pcie_reset_for_test()`，setup 中重置全部 5 个 RP1/MIP 子系统）。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `709 → 696`（零漂移）；`host` 目录条目 `278 → 265`；`TEST_BINS` `275 → 262`；`hosttests/cases/test_*.c` `274 → 261`；`hosttests/mk/*.mk` `9,301 → 9,206` 行（-95 行）。
+  - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**262/262 二进制全部 PASS（exit 0）**，含下游 Python 工具与 runner 单元测试。
+
+### 4.11 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
