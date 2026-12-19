@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """QEMU suite table — the first-class @os01-test source for suite dispatch.
 
-Every row below replaces one legacy row that used to live in
-config/test-bridge.json.  The bridge is a *migration* aid for entries that
-have no source metadata yet; suites are dispatch metadata (profile,
-capability, cpu matrix, image policy, Make entrypoint) and belong here, next
-to the runners they drive.
+Every row below is the canonical source for suite dispatch (profile,
+capability, cpu matrix, image policy, Make entrypoint), replacing the
+retired config/test-bridge.json.
 
 tools/tests/scan_tests.py scans this file, validates every row and emits
-mk/generated/test-dispatch.mk + config/test-ci-schedule.json from it, so the
-generated dispatch table stays byte-identical to the legacy rows it replaces.
+mk/generated/test-dispatch.mk + config/test-ci-schedule.json from it.
 
-Adding a suite here is the ONLY way to register one: the bridge only shrinks
+Adding a suite here is the ONLY way to register one
 (docs/testing/testing-policy.md §8.4).
 """
 
