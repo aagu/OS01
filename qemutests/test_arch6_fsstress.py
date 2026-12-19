@@ -9,6 +9,7 @@ These tests never launch QEMU.
 """
 
 import unittest
+import json
 import os
 from pathlib import Path
 import signal
@@ -17,7 +18,14 @@ import tempfile
 import textwrap
 from types import SimpleNamespace
 
-from qemutests.arch6_fsstress import parse_fsstress_log, resolve_smp, test_arch6_fsstress
+from qemutests.arch6_fsstress import (
+    STEP_ID,
+    parse_fsstress_log,
+    resolve_smp,
+    run_arch6_fsstress,
+    test_arch6_fsstress,
+)
+from qemutests.harness.proto_v2 import TestChanReader, format_v2_frame
 
 TEST_MANIFEST = {
     "id": "test_arch6_fsstress",
@@ -116,44 +124,150 @@ class StrictResultTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    class Tester:
-        _effective_smp = "4"
-        timeout = 60
+    """MachineSession wiring: plan injection, evidence gates, late panic."""
 
-        def __init__(self, log, tail=""):
-            self.log, self.tail = log, tail
-            self.process = SimpleNamespace(observe=self.observe)
+    class _FakeMachineSession:
+        def __init__(self, v2_bytes, step_output="", serial_text="", stop_tail=""):
+            self._v2_bytes = v2_bytes
+            self._step_output = step_output
+            self._serial_text = serial_text
+            self._stop_tail = stop_tail
+            self.stopped = False
+            self.forensics: list[str] = []
 
-        def start_qemu(self, **kwargs):
-            self.started = kwargs
+        def __call__(self, profile, *, run_dir: Path):
+            self.profile = profile
+            self.run_dir = Path(run_dir)
+            self.serial_log = self.run_dir / "serial.log"
+            self.testchan_log = self.run_dir / "testchan.log"
+            self.reader = TestChanReader(self.testchan_log)
+            return self
 
-        def read_until(self, pattern, timeout):
-            self.pattern = pattern
-            if isinstance(pattern, str):
-                return self.log if pattern in self.log else None
-            return pattern.search(self.log)
+        def start(self) -> None:
+            self.testchan_log.write_bytes(self._v2_bytes)
+            self.serial_log.write_text(self._serial_text)
 
-        def observe(self, seconds):
-            self.log += self.tail
-            return self.tail
+        def wait_for_event(self, ev_type, *, case_id=None, timeout=30.0, from_index=0):
+            found = None
+            for ev in self.reader.poll():
+                p = ev.payload
+                if (p.get("ev") or p.get("type")) == ev_type and found is None:
+                    found = p
+            if self._stop_tail:
+                # Late evidence only becomes visible after the END event,
+                # mirroring the serial settle window in the real runner.
+                with self.serial_log.open("a") as fh:
+                    fh.write(self._stop_tail)
+                self._stop_tail = ""
+            return found
 
-        def _read_available(self):
-            return self.log.encode()
+        def get_step_output(self, step_id):
+            return self._step_output if step_id == STEP_ID else ""
 
-    def test_runner_captures_serial_in_shared_archive(self):
-        tester = self.Tester(_full_log())
-        self.assertTrue(test_arch6_fsstress(tester))
-        self.assertTrue(tester.started["serial_stdio"])
+        def finish_testchan(self):
+            return self.reader.finish()
 
-    def test_runner_waits_for_fail_as_well_as_pass(self):
-        tester = self.Tester("[arch6-fsstress] FAIL\n")
-        self.assertFalse(test_arch6_fsstress(tester))
-        self.assertNotIsInstance(tester.pattern, str)
-        self.assertIsNotNone(tester.pattern.search(tester.log))
+        def capture_failure(self, reason, panic_event=None):
+            self.forensics.append(reason)
+            return {"reason": reason}
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    @staticmethod
+    def _build_v2(*, include_end: bool = True, fail_step: bool = False) -> bytes:
+        seq = 0
+        chunks: list[bytes] = []
+
+        def emit(payload: dict) -> None:
+            nonlocal seq
+            chunks.append(format_v2_frame(seq, payload))
+            seq += 1
+
+        emit({"ev": "start", "id": STEP_ID})
+        if fail_step:
+            emit({"ev": "fail", "id": STEP_ID, "rc": 1})
+        else:
+            emit({"ev": "pass", "id": STEP_ID})
+        if include_end:
+            emit({"ev": "end", "id": STEP_ID})
+        return b"".join(chunks)
+
+    def _run(self, fake, **kwargs):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            img = Path(tmpdir) / "test_disk.img"
+            fw = Path(tmpdir) / "OVMF.fd"
+            img.touch()
+            fw.touch()
+            return run_arch6_fsstress(
+                image_path=str(img),
+                firmware_path=str(fw),
+                session_factory=fake,
+                **kwargs,
+            ), fake
+
+    def test_runner_uses_machine_session_and_plan(self):
+        fake = self._FakeMachineSession(
+            self._build_v2(),
+            step_output=_full_log()[_full_log().index("[arch6-fsstress]"):],
+            serial_text=_full_log()[:_full_log().index("[arch6-fsstress]")],
+        )
+        res, fake = self._run(fake)
+        self.assertTrue(res.passed, res.errors)
+        self.assertTrue(fake.stopped)
+        self.assertEqual(fake.profile.cpus, 4)
+        self.assertTrue(fake.profile.pvpanic)
+        self.assertIn("cmd=/bin/test_arch6_fsstress", fake.profile.plan_text)
+
+    def test_missing_step_pass_fails(self):
+        fake = self._FakeMachineSession(
+            self._build_v2(fail_step=True),
+            step_output=_full_log()[_full_log().index("[arch6-fsstress]"):],
+            serial_text=_full_log()[:_full_log().index("[arch6-fsstress]")],
+        )
+        res, _ = self._run(fake)
+        self.assertFalse(res.passed)
+
+    def test_missing_end_fails(self):
+        fake = self._FakeMachineSession(
+            self._build_v2(include_end=False),
+            step_output=_full_log()[_full_log().index("[arch6-fsstress]"):],
+            serial_text=_full_log()[:_full_log().index("[arch6-fsstress]")],
+        )
+        res, _ = self._run(fake)
+        self.assertFalse(res.passed)
+
+    def test_worker_evidence_required(self):
+        # Step passes on v2 but the captured stdout lacks worker markers.
+        fake = self._FakeMachineSession(
+            self._build_v2(),
+            step_output="[arch6-fsstress] PASS\n",
+            serial_text="percpu: 4 CPU(s) registered (4 in MADT)\n",
+        )
+        res, _ = self._run(fake)
+        self.assertFalse(res.passed)
 
     def test_observation_window_rejects_late_panic(self):
-        tester = self.Tester(_full_log(), "[kernel panic] late failure\n")
-        self.assertFalse(test_arch6_fsstress(tester))
+        fake = self._FakeMachineSession(
+            self._build_v2(),
+            step_output=_full_log()[_full_log().index("[arch6-fsstress]"):],
+            serial_text=_full_log()[:_full_log().index("[arch6-fsstress]")],
+            stop_tail="[kernel panic] late failure\n",
+        )
+        res, _ = self._run(fake)
+        self.assertFalse(res.passed)
+
+    def test_non_four_smp_rejected_before_boot(self):
+        res = run_arch6_fsstress(
+            image_path="/nonexistent.img", firmware_path="/nonexistent.fd", smp=2)
+        self.assertFalse(res.passed)
+        self.assertTrue(any("SMP=4" in e for e in res.errors))
+
+    def test_missing_image_fails(self):
+        res = run_arch6_fsstress(
+            image_path="/nonexistent.img", firmware_path="/nonexistent.fd")
+        self.assertFalse(res.passed)
+        self.assertTrue(any("Image not found" in e for e in res.errors))
 
 
 class NativeWorkerProtocolTests(unittest.TestCase):
@@ -283,35 +397,32 @@ class MakeVariantTests(unittest.TestCase):
         self.assertTrue(commands, "ARCH-6 must run in a real CI step")
         for command in commands:
             tokens = command.split()
-            self.assertIn("ARCH6_FSSTRESS_TEST=1", tokens)
             self.assertIn("SMP=4", tokens)
 
     def test_rootfs_filters_are_variant_specific(self):
         root = Path(__file__).resolve().parents[1]
         probe = 'arch6-filter-check:;@printf "%s\\n" "$(ROOTFS_USER_PROGRAMS)"'
         for flag, wanted, absent in (
-            (None, None, ("test_arch6_fsstress", "test_arch10_capacity")),
-            ("ARCH6_FSSTRESS_TEST=1", "test_arch6_fsstress", ("test_arch10_capacity",)),
-            ("CAPACITY_TEST=1", "test_arch10_capacity", ("test_arch6_fsstress",)),
+            (None, (), ("sh", "test_arch6_fsstress", "test_arch10_capacity")),
+            ("OS01_USERSPACE_TEST=1", ("test_arch6_fsstress",),
+             ("sh", "test_arch10_capacity")),
+            ("CAPACITY_TEST=1", ("test_arch10_capacity",),
+             ("sh", "test_arch6_fsstress")),
         ):
             with self.subTest(flag=flag):
                 args = ["make", "-s", "--eval", probe, "arch6-filter-check"]
                 if flag: args.append(flag)
                 proc = subprocess.run(args, cwd=root, text=True, capture_output=True, timeout=10, check=True)
                 programs = set(proc.stdout.split())
-                self.assertNotIn("sh", programs)
-                if wanted: self.assertIn(wanted, programs)
-                for name in absent: self.assertNotIn(name, programs)
+                for name in wanted:
+                    self.assertIn(name, programs)
+                for name in absent:
+                    self.assertNotIn(name, programs)
 
-    def test_conflicting_test_variants_rejected(self):
-        root = Path(__file__).resolve().parents[1]
-        for extra in ("USER_DEBUG=1", "INITTAB_FILE=config/inittab.test",
-                      "KERNEL_SELFTEST=1", "CAPACITY_TEST=1"):
-            with self.subTest(extra=extra):
-                proc = subprocess.run(
-                    ["make", "-s", "ARCH6_FSSTRESS_TEST=1", extra, "print-run-paths"],
-                    cwd=root, text=True, capture_output=True, timeout=10)
-                self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    def test_retired_switch_is_denylisted(self):
+        retired = (Path(__file__).resolve().parents[1] /
+                   "qemutests/test_retired_build_flags.py").read_text()
+        self.assertIn("ARCH6_FSSTRESS_TEST", retired)
 
 
 class ResolveSmpTests(unittest.TestCase):

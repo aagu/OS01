@@ -631,7 +631,7 @@ jobs:
           make -j"$(nproc)" test-qemu SUITE=network
           make -j"$(nproc)" test-qemu SUITE=x86-runtime-smoke
           env CAPACITY_TEST=1 make -j"$(nproc)" test-qemu SUITE=arch10-capacity
-          env QEMU_SMP=4 make -j"$(nproc)" ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress
+          env QEMU_SMP=4 make -j"$(nproc)" SMP=4 test-qemu SUITE=arch6-fsstress
           make -j"$(nproc)" test-qemu SUITE=intr-x86
           # P4 Task 12 / 12b: dynamic-SMP high-core acceptance + product last-CPU user task.
           make -j"$(nproc)" test-qemu SUITE=dynamic-smp-all QEMU_SMP_MATRIX="16 65"

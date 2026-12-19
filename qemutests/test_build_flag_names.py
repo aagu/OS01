@@ -3,7 +3,7 @@
 
 Suite entrypoints (config/test-catalog.json) and the CI workflow both pass
 build-flavor variables on the make command line (CAPACITY_TEST=1,
-ARCH6_FSSTRESS_TEST=1, FB_RESOLUTION_TEST=1, ...).  When such a variable
+OS01_USERSPACE_TEST=1, FB_RESOLUTION_TEST=1, ...).  When such a variable
 is renamed in the build system but the catalog or the workflow keeps the
 old name, make silently ignores the unknown name: the suite then either
 runs the wrong variant or aborts at parse time with "requires
