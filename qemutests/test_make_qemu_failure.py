@@ -178,12 +178,12 @@ class TestQemuRecipeShapeTests(unittest.TestCase):
     def test_recipe_rejects_unknown_suite_at_parse_time(self) -> None:
         """The recipe must validate SUITE against TEST_QEMU_SUITE_IDS
         so an unknown suite aborts BEFORE any build / runner."""
-        self.assertIn("$(filter $(SUITE),$(TEST_QEMU_SUITE_IDS))", self.text,
-                      "test-qemu must validate SUITE against TEST_QEMU_SUITE_IDS")
+        self.assertIn("$(filter $(SUITE),$(TEST_QEMU_SUITE_IDS) $(TEST_QEMU_SUBSUITES))", self.text,
+                      "test-qemu must validate SUITE against TEST_QEMU_SUITE_IDS and TEST_QEMU_SUBSUITES")
         dispatch_text = (ROOT / "mk" / "generated" / "test-dispatch.mk").read_text(encoding="utf-8")
         m = re.search(r"(?m)^TEST_QEMU_SUITE_IDS\s*:=\s*(.+)$", dispatch_text)
         self.assertIsNotNone(m, "TEST_QEMU_SUITE_IDS must be defined in test-dispatch.mk")
-        body = m.group(1)
+        body = m.group(1) + " " + self.text
         for suite in ("phase-0", "systest", "inittab-phase",
                        "network", "gfx", "resolution", "driver-model",
                        "monitor", "terminal-present", "gui", "gui-desktop"):

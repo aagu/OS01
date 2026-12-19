@@ -343,12 +343,30 @@ ifneq ($(SUITE),phase-0)
 $(error OS01_QEMU_CASE requires SUITE=phase-0)
 endif
 endif
-ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS)),)
+TEST_QEMU_SUBSUITES := gfx resolution monitor inittab-phase gui gui-desktop wm terminal-wm usb-boot usb-hid dynamic-smp dynamic-smp-product
+TEST_QEMU_FLAVOR_inittab-phase ?= INITTAB_FILE=config/inittab.test
+TEST_QEMU_IMG_inittab-phase ?= $(TEST_INITTAB_IMAGE)
+TEST_QEMU_FLAVOR_gui-desktop ?= OS01_TESTD=1
+TEST_QEMU_IMG_gui-desktop ?= $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_FLAVOR_wm ?= OS01_TESTD=1
+TEST_QEMU_IMG_wm ?= $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_FLAVOR_terminal-wm ?= OS01_TESTD=1
+TEST_QEMU_IMG_terminal-wm ?= $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_gfx ?= $(NORMAL_IMAGE)
+TEST_QEMU_IMG_resolution ?= $(DISK_IMG)
+TEST_QEMU_IMG_monitor ?= $(NORMAL_IMAGE)
+TEST_QEMU_IMG_gui ?= $(NORMAL_IMAGE)
+TEST_QEMU_IMG_usb-boot ?= $(NORMAL_IMAGE)
+TEST_QEMU_IMG_usb-hid ?= $(NORMAL_IMAGE)
+TEST_QEMU_IMG_dynamic-smp ?= $(NORMAL_IMAGE)
+TEST_QEMU_IMG_dynamic-smp-product ?= $(NORMAL_IMAGE)
+
+ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS) $(TEST_QEMU_SUBSUITES)),)
 $(error ERROR: SUITE must be one of: $(TEST_QEMU_SUITE_IDS), got '$(SUITE)')
 endif
 ifneq ($(strip $(QEMU_SMP_MATRIX)),)
-ifeq ($(filter phase-0 systest dynamic-smp dynamic-smp-product,$(SUITE)),)
-$(error ERROR: QEMU_SMP_MATRIX is only supported for SUITE=phase-0, systest, dynamic-smp or dynamic-smp-product)
+ifeq ($(filter phase-0 systest dynamic-smp dynamic-smp-product dynamic-smp-all,$(SUITE)),)
+$(error ERROR: QEMU_SMP_MATRIX is only supported for SUITE=phase-0, systest, dynamic-smp, dynamic-smp-product or dynamic-smp-all)
 endif
 ifneq ($(filter-out 1 2 4 8 16 65,$(QEMU_SMP_MATRIX)),)
 $(error ERROR: QEMU_SMP_MATRIX must contain only CPU counts 1 2 4 8 16 65)
