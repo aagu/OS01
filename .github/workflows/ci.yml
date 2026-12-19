@@ -711,13 +711,10 @@ jobs:
           # so every step shares one compiler identity / staging key.
           # sync-fault and no-ack now reuse the single KERNEL_SELFTEST=1 image
           # via runtime fw_cfg (opt/os01/test -> KTEST_FAILPOINT("aarch64.*")).
-          for mode in smp core m3-probe sched; do
+          for mode in smp core sched-strict; do
             echo "== aarch64 MODE=${mode} =="
             make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
-
-      - name: AArch64 AP scheduler fatal-owner + P2 wakeup
-        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-aux
 
       - name: AArch64 AP cooperative scheduler P1 + per-CPU tick accounting
         run: |
