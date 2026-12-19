@@ -4,6 +4,7 @@
  */
 
 #include <selftest/boot_failure_fixture.h>
+#include <selftest/ktest.h>
 #include <subsys/subsys.h>
 #include <core/boot_failure.h>
 #include <log/log.h>
@@ -26,13 +27,27 @@ void boot3_test_sentinel(const char *sentinel)
     }
 }
 
+static const char *boot3_active_case(void)
+{
+    if (KTEST_FAILPOINT("boot.failure.required-subsys")) return "required-subsys";
+    if (KTEST_FAILPOINT("boot.failure.optional-subsys")) return "optional-subsys";
+    if (KTEST_FAILPOINT("boot.failure.registration"))    return "registration";
+    if (KTEST_FAILPOINT("boot.failure.root"))            return "root";
+    if (KTEST_FAILPOINT("boot.failure.tty"))             return "tty";
+    if (KTEST_FAILPOINT("boot.failure.pty"))             return "pty";
+    if (KTEST_FAILPOINT("boot.failure.stdio"))           return "stdio";
+    if (KTEST_FAILPOINT("boot.failure.init"))            return "init";
+    if (KTEST_FAILPOINT("boot.failure.child-fds"))       return "child-fds";
+    return BOOT_FAILURE_CASE;
+}
+
 bool boot3_test_fail_site(const char *site)
 {
     if (!site || site_fired)
         return false;
 
     bool match = false;
-    const char *curr = BOOT_FAILURE_CASE;
+    const char *curr = boot3_active_case();
 
     if (strcmp(curr, "required-subsys") == 0 && strcmp(site, "boot3-required") == 0)
         match = true;
@@ -63,7 +78,7 @@ bool boot3_test_fail_site(const char *site)
 
 const char *boot3_test_init_path(void)
 {
-    if (strcmp(BOOT_FAILURE_CASE, "init") == 0) {
+    if (strcmp(boot3_active_case(), "init") == 0) {
         boot3_test_fail_site("/bin/init");
         return "/bin/nonexistent_init";
     }
@@ -87,7 +102,7 @@ bool boot3_test_in_stdio_window(void)
         return false;
     stdio_alloc_count++;
     if (stdio_alloc_count == 2) {
-        if (strcmp(BOOT_FAILURE_CASE, "stdio") == 0) {
+        if (strcmp(boot3_active_case(), "stdio") == 0) {
             boot3_test_fail_site("file-1");
             return true;
         }
@@ -138,14 +153,15 @@ static int boot3_duplicate_cb(void)
 
 void boot3_test_early_init(void)
 {
-    log_info("[boot-3-test] variant=boot-failure-%s\n", BOOT_FAILURE_CASE);
+    const char *curr = boot3_active_case();
+    log_info("[boot-3-test] variant=boot-failure-%s\n", curr);
 
-    if (strcmp(BOOT_FAILURE_CASE, "required-subsys") == 0) {
+    if (strcmp(curr, "required-subsys") == 0) {
         register_subsys("boot3-required", boot3_required_cb, SUBSYS_PHASE_5, 0);
-    } else if (strcmp(BOOT_FAILURE_CASE, "optional-subsys") == 0) {
+    } else if (strcmp(curr, "optional-subsys") == 0) {
         register_subsys("boot3-optional", boot3_optional_cb, SUBSYS_PHASE_5, SUBSYS_FLAG_OPTIONAL);
         register_subsys("boot3-opt-cont", boot3_optional_continuation_cb, SUBSYS_PHASE_5, 0);
-    } else if (strcmp(BOOT_FAILURE_CASE, "registration") == 0) {
+    } else if (strcmp(curr, "registration") == 0) {
         register_subsys("boot3-duplicate", boot3_duplicate_cb, SUBSYS_PHASE_5, 0);
         boot3_test_fail_site("boot3-duplicate");
         /* Duplicate registration to trigger latch */
