@@ -1,0 +1,76 @@
+# Temporary diagnostic workflow: repeat aarch64 USB HID in one job and
+# archive every iteration's serial log (excluding the 200 MB disk copy).
+name: usb-hid-diag
+
+on:
+  workflow_dispatch:
+
+jobs:
+  usb-hid-diag:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 60
+    env:
+      COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: /tmp/ccache-full-matrix
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global add safe.directory "$sm_path"' || true
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Cache ccache (full-matrix aarch64)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-full-matrix
+          key: ${{ runner.os }}-ccache-full-matrix-aarch64-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-full-matrix-aarch64-
+
+      - name: Build aarch64 image and probe
+        run: |
+          make -j"$(nproc)" PROFILE=aarch64-clang image
+          make -j"$(nproc)" PROFILE=aarch64-clang "$(pwd)/build/aarch64-clang/artifacts/user/usb_hid_probe.elf"
+
+      - name: Repeat aarch64 USB HID direct (5x)
+        run: |
+          set +e
+          for i in 1 2 3 4 5; do
+            echo "=== USB HID ITER $i ==="
+            python3 qemutests/usb_hid.py --arch aarch64 --case direct \
+              --qemu qemu-system-aarch64 \
+              --firmware build/aarch64-clang/firmware/QEMU_EFI.fd \
+              --disk build/aarch64-clang/image/disk.img \
+              --probe-elf build/aarch64-clang/artifacts/user/usb_hid_probe.elf \
+              --smp 1 --timeout 60 \
+              --log-dir "build/aarch64-clang/logs/aarch64-usb-hid-direct-iter${i}"
+            rc=$?
+            echo "ITER $i rc=$rc"
+            if [ $rc -ne 0 ]; then
+              exit $rc
+            fi
+          done
+          exit 0
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-hid-diag-logs
+          path: |
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.log
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.json
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.txt
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
