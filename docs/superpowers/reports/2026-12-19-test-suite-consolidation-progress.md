@@ -153,7 +153,14 @@
     - `run_test.py` 内联旧路径：phase-0/boot、systest、network、inittab-phase、dynamic-smp-product、gfx
   - 结论：**25 套件中 6 个套件的入口 runner 已上 `MachineSession`，其余 ~17 套件（约 20 个 runner 模块）仍是 ProcessSession 协议解析**——`console-scrape-legacy` 豁免为 0 只说明无裸正则抓串口，不等于已上 v2 会话栈；§3.2 的批量迁移 + §3.3 的旧 harness 单测退役按此清单推进。
 
-### 4.5 遗留风险
+### 4.5 续会话第二批（聚合首簇 + 收尾回归）
+
+- **`test-syscall` 实机补跑：183/183 PASS（exit 0）**——§3.5 回归清单又闭环一项。
+- **聚合簇可行性盘点**：handoff §3.4.4 清单逐一核实——framework.mk 三件套中两个是 exit-status 契约（`test_page_table_runner` 故意失败验证退出码、`test_bootinfo_abi` 自带 main + `framework: none`），按 plan「exit-status 保持独立」**不可聚合**；fs.mk poll 四件套各自定义同名生产符号的**不同语义 mock**（`kfree`/`kmalloc` 跟踪计数/失败注入/透传三种、wait_queue 真实出队 vs no-op），聚合需先把 mock 参数化为运行时开关（长任务，非机械合并）。程序化扫描（同 cflags+同 LINK_GROUP+共享框架+无 mock 重定义+非 exit-status）全场只找出一个真正低风险簇。
+- **首簇落地（`39594d70`）**：`test_percpu_layout` + `test_vmm_semantic_header` → **`test_mm_header_suite`（11 cases，2 → 1）**。节顺序是契约：vmm 公共头隔离检查必须先于任何私有 arch 头 include，percpu 段的 include 排在其后。无共享可变状态（NULL setup），保留 `framework: none`。场景 `sched.percpu.layout` / `memory.vmm.semantic_header` 经 `primary.subcase` 重指向套件并记录 `distinct_risk`。验证：catalog 零漂移、check-scenarios 495、audit-test-overlap、`SHUFFLE=42` PASS、catalog 导出 11 个 subcase。**host 条目 306 → 305，TEST_BINS 301 → 300**。
+- **§3.2 runner 审计已入 §4.4**（6 套件已上 MachineSession，约 20 个 runner 模块待迁）。
+
+### 4.6 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件（`FB_RESOLUTION_TEST=1`）本机未实机复验（镜像变体构建 + QEMU 显示路径）；`test_kernel_headers.py` 与 dry-run 已验证构建层。
