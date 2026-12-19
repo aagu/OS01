@@ -772,11 +772,11 @@ jobs:
           make PROFILE=aarch64-clang image
           make PROFILE=aarch64-clang "$(pwd)/build/aarch64-clang/artifacts/user/usb_hid_probe.elf"
 
-      - name: Repeat aarch64 USB HID direct (5x)
+      - name: Repeat aarch64 USB HID direct (40x)
         run: |
           set +e
           rc=0
-          for i in 1 2 3 4 5; do
+          for i in $(seq 1 40); do
             echo "=== USB HID ITER $i ==="
             python3 qemutests/usb_hid.py --arch aarch64 --case direct \
               --qemu qemu-system-aarch64 \
@@ -787,7 +787,12 @@ jobs:
               --log-dir "build/aarch64-clang/logs/aarch64-usb-hid-direct-iter${i}"
             irc=$?
             echo "ITER $i rc=${irc}"
-            [ $irc -ne 0 ] && rc=1
+            if [ $irc -ne 0 ]; then
+              echo "=== SERIAL TAIL iter ${i} ==="
+              tail -n 120 "build/aarch64-clang/logs/aarch64-usb-hid-direct-iter${i}/serial.log" || true
+              rc=1
+              break
+            fi
           done
           exit $rc
 
