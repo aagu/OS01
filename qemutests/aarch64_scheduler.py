@@ -597,6 +597,9 @@ def run_sched_boot(args, variant, cpus, repetition, paths, session_factory=None)
     dtb = generate_diagnostic_dtb(args.qemu, str(run_dir), cpus)
     command = _sched_qemu_command(args.qemu, cpus, paths["image"],
                                   paths["firmware"], dtb)
+    if variant in SCHED_FAULT_CASES:
+        slug = variant.replace("-", "_")
+        command.extend(["-fw_cfg", f"name=opt/os01/test,string=ktest.fault=aarch64.sched.{slug}"])
     metadata = {
         "command": command, "variant": variant, "cpus": cpus,
         "run": repetition,

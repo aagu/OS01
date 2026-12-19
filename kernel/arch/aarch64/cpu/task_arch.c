@@ -18,6 +18,7 @@
 #include <arch/aarch64/ipi.h>   /* P2: need-slot offset cross-check */
 #include <arch/aarch64/unwind.h>
 #include <percpu/percpu.h>
+#include <selftest/ktest.h>
 #include <arch/cpu.h>
 #include <arch/irq.h>
 #include <core/panic.h>
@@ -185,15 +186,13 @@ void arch_task_check_prev(task_t *t)
 }
 
 /* ── Compile-gated fault injection (P5 Task 3 / spec §10.2) ────────
- * Exactly ONE numeric define selects the corruption (Ruling P5-1):
- *   AARCH64_SCHED_FAULT_SP_TOP  — saved SP == stack top
- *   AARCH64_SCHED_FAULT_SP_LOW  — saved SP below usable_low (-16)
- *   AARCH64_SCHED_FAULT_PC_LOW  — continuation = aligned unmapped low addr
- *   AARCH64_SCHED_FAULT_PC_DATA — continuation = non-executable data object
- * Without a define (normal / ordinary selftest / sched positive builds)
- * the hook is a no-op inline and NONE of these symbols exist — the
- * harness nm audit asserts `aarch64_sched_fault_inject` is present in
- * every sched-fault-<value> ELF and absent from the other three.
+ * Runtime failpoints (via opt/os01/test in OS01_SELFTEST builds):
+ *   aarch64.sched.sp_top  — saved SP == stack top
+ *   aarch64.sched.sp_low  — saved SP below usable_low (-16)
+ *   aarch64.sched.pc_low  — continuation = aligned unmapped low addr
+ *   aarch64.sched.pc_data — continuation = non-executable data object
+ * Without OS01_SELFTEST the hook is a no-op inline and none of these
+ * symbols exist in production builds.
  *
  * The dedicated victim is the FIRST kernel thread the published idle
  * task (the selftest driver on init_task_union) switches to: that is
@@ -204,8 +203,7 @@ void arch_task_check_prev(task_t *t)
  * arch_aarch64_entry_prepare + committed switches to the victim) are
  * printed from the rejection path, so a build that printed the marker
  * and then transferred shows switches_to_target != 0 and fails. */
-#if defined(AARCH64_SCHED_FAULT_SP_TOP) || defined(AARCH64_SCHED_FAULT_SP_LOW) \
-    || defined(AARCH64_SCHED_FAULT_PC_LOW) || defined(AARCH64_SCHED_FAULT_PC_DATA)
+#if defined(OS01_SELFTEST)
 #define AARCH64_SCHED_FAULT_ACTIVE 1
 static task_t *aarch64_sched_fault_target;
 static unsigned aarch64_sched_fault_target_entries;
@@ -214,20 +212,18 @@ static int aarch64_sched_fault_injected;
 
 static const char *aarch64_sched_fault_case(void)
 {
-#if defined(AARCH64_SCHED_FAULT_SP_TOP)
-    return "sp-top";
-#elif defined(AARCH64_SCHED_FAULT_SP_LOW)
-    return "sp-low";
-#elif defined(AARCH64_SCHED_FAULT_PC_LOW)
-    return "pc-low";
-#else
-    return "pc-data";
-#endif
+    if (KTEST_FAILPOINT("aarch64.sched.sp_top"))  return "sp-top";
+    if (KTEST_FAILPOINT("aarch64.sched.sp_low"))  return "sp-low";
+    if (KTEST_FAILPOINT("aarch64.sched.pc_low"))  return "pc-low";
+    if (KTEST_FAILPOINT("aarch64.sched.pc_data")) return "pc-data";
+    return NULL;
 }
 
 __attribute__((noinline, used))
 static void aarch64_sched_fault_inject(task_t *prev, task_t *next)
 {
+    if (!aarch64_sched_fault_case())
+        return;
     if (aarch64_sched_fault_injected)
         return;
     if (prev != &init_task_union.task || next == prev)
@@ -235,17 +231,16 @@ static void aarch64_sched_fault_inject(task_t *prev, task_t *next)
     aarch64_sched_fault_injected = 1;
     aarch64_sched_fault_target = next;
     thread_t *ctx = next->thread;
-#if defined(AARCH64_SCHED_FAULT_SP_TOP)
-    ctx->sp = ctx->stack_top;
-#elif defined(AARCH64_SCHED_FAULT_SP_LOW)
-    ctx->sp = ctx->usable_low - 16;
-#elif defined(AARCH64_SCHED_FAULT_PC_LOW)
-    ctx->x30 = 0x2000;      /* 16-aligned, unmapped, arbitrary low address */
-#else
-    /* A real kernel data object in .bss: mapped, readable, NOT executable
-     * (only the higher-half .text range is executable). */
-    ctx->x30 = (uintptr_t)&aarch64_context_fatal_stack;
-#endif
+    if (KTEST_FAILPOINT("aarch64.sched.sp_top")) {
+        ctx->sp = ctx->stack_top;
+    } else if (KTEST_FAILPOINT("aarch64.sched.sp_low")) {
+        ctx->sp = ctx->usable_low - 16;
+    } else if (KTEST_FAILPOINT("aarch64.sched.pc_low")) {
+        ctx->x30 = 0x2000;      /* 16-aligned, unmapped, arbitrary low address */
+    } else if (KTEST_FAILPOINT("aarch64.sched.pc_data")) {
+        /* A real kernel data object in .bss: mapped, readable, NOT executable. */
+        ctx->x30 = (uintptr_t)&aarch64_context_fatal_stack;
+    }
 }
 #else
 #define AARCH64_SCHED_FAULT_ACTIVE 0
