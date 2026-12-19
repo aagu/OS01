@@ -47,22 +47,6 @@ ROOTFS_INTERP_FILES += /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
                        /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
 endif
 ROOTFS_FILES += $(ROOTFS_INTERP_FILES)
-# TinyCC static C compiler & minimal static C SDK (x86_64 + aarch64).
-ROOTFS_TINYCC_FILES :=
-ifneq ($(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),)
-TINYCC_STD_HEADERS := float.h stdalign.h stdarg.h stdatomic.h stdbool.h stddef.h stdnoreturn.h tgmath.h varargs.h
-TINYCC_LIBC_HEADERS := $(shell find $(OS01_ROOT)/libc/include -type f | sort)
-ROOTFS_TINYCC_FILES += /bin/tcc=$(USER_ARTIFACT_DIR)/tcc.elf:0755 \
-                       /usr/lib/tcc/libtcc1.a=$(USER_ARTIFACT_DIR)/libtcc1.a:0644 \
-                       /usr/lib/crt1.o=$(SYSROOT)/usr/lib/crt0.o:0644 \
-                       /usr/lib/crti.o=$(USER_ARTIFACT_DIR)/crti.o:0644 \
-                       /usr/lib/crtn.o=$(USER_ARTIFACT_DIR)/crtn.o:0644 \
-                       /usr/lib/libc.a=$(SYSROOT)/usr/lib/libc.a:0644 \
-                       /usr/lib/libm.a=$(SYSROOT)/usr/lib/libm.a:0644 \
-                       $(foreach h,$(TINYCC_STD_HEADERS),/usr/lib/tcc/include/$(h)=$(OS01_ROOT)/thirdpart/tinycc/include/$(h):0644) \
-                       $(foreach h,$(TINYCC_LIBC_HEADERS),$(patsubst $(OS01_ROOT)/libc/include/%,/usr/include/%,$(h))=$(h):0644)
-endif
-ROOTFS_FILES += $(ROOTFS_TINYCC_FILES)
 ROOTFS_SYMLINKS := $(foreach a,[ [[ ash base32 base64 basename bc bunzip2 bzcat bzip2 cal cat chmod cksum clear cmp comm cp crc32 cut dc dd diff dirname dos2unix du echo env expand false find fold ftpget ftpput gunzip gzip hd head hexdump httpd kill killall less ln ls lzcat lzma md5sum mkdir more mv nc netcat nl nohup od paste patch printenv printf pwd readlink realpath reset rev rm rmdir seq setsid sh sha1sum sha256sum sha3sum sha512sum sleep sort strings sum sync tac tail test time timeout tr true truncate tsort tty ttysize uname unexpand uniq unix2dos unlink unlzma unxz uudecode uuencode wc wget which xargs xxd xz xzcat yes zcat,/bin/$(a)=busybox)
 # A discovered native program takes precedence over an applet symlink.
 ROOTFS_SYMLINKS := $(filter-out $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=%),$(ROOTFS_SYMLINKS))
@@ -78,12 +62,13 @@ endif
 # D06: Doom engine provenance & license notice (installed whenever /bin/doom is published)
 ifneq ($(filter doom,$(ROOTFS_USER_PROGRAMS)),)
 DOOM_NOTICE_DIR := $(BUILD_DIR)/doom-notice
-DOOM_PATCHES_MANIFEST ?= $(OS01_ROOT)/thirdpart/doomgeneric.manifest
--include $(DOOM_PATCHES_MANIFEST)
+DOOM_NOTICE_PATCHES := 0001-os01-no-zenity.patch 0002-os01-quit.patch \
+                      0003-os01-config.patch 0004-os01-input-budget.patch \
+                      0005-os01-test-observe.patch
 ROOTFS_FILES += /usr/share/licenses/doom/LICENSE=$(DOOM_NOTICE_DIR)/LICENSE:0644 \
                 /usr/share/doc/doom/SOURCE.txt=$(DOOM_NOTICE_DIR)/SOURCE.txt:0644 \
                 /usr/share/doc/doom/PATCHES.txt=$(DOOM_NOTICE_DIR)/PATCHES.txt:0644 \
-                $(foreach patch,$(DOOMGENERIC_PATCHES),/usr/share/doc/doom/patches/$(patch)=$(DOOM_NOTICE_DIR)/patches/$(patch):0644)
+                $(foreach patch,$(DOOM_NOTICE_PATCHES),/usr/share/doc/doom/patches/$(patch)=$(DOOM_NOTICE_DIR)/patches/$(patch):0644)
 endif
 
 

@@ -120,32 +120,32 @@
           "source_digest": "3ed6d8dde430df56faf6b3470add3ad3cc99eeccf6cc7fbc1d37db092fdcabb7",
           "version": "0.1.0"
         },
-        "dev": {
+        "doomgeneric": {
           "outputs": {
-            "dev": {
+            "doomgeneric-dev": {
               "build_edges": [
-                "libc"
+                "libc-dev"
               ],
               "build_inputs": [
                 {
-                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-                  "fingerprint": "1c4e9a1be83c64fc09fd65db72aedebd31dca49765e2d16490718988c87f7423",
-                  "name": "libc"
+                  "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
+                  "fingerprint": "95a2283b5d6aa90c6cb4f9568869982630fcc1a8f647c10805523a39c7a909ee",
+                  "name": "libc-dev"
                 }
               ],
-              "digest": "cf84dcef2548414488bb9bd05b1a58be44fc39fd94c475d86f5c1cfdde697c85",
-              "fingerprint": "3390404b4c08aa58d550abccfc84c912ead0ec7b10dcdc877dc1dff0cf03c13e",
-              "runtime_edges": [
-                "libc"
-              ],
-              "size": 379387
+              "digest": "f9d537ee51fb5517e505473203d7202282568cf1f879be8bcaf06f436eecc6bb",
+              "domain": "target",
+              "fingerprint": "e1c9bd038c3106739846f4be37a826a518700c5d11ab2233ab0194910554549c",
+              "runtime_edges": [],
+              "size": 4208640
             }
           },
-          "recipe_digest": "7c930c0e135c6bbf05f5a1434843dc7a2d9b2a4504bbd0ca6093f48fa31b9606",
-          "recipe_path": "config/packages/dev",
+          "publish": false,
+          "recipe_digest": "6a9e0fbed0a3a52b73eea2733812783574c9692e505355ebf2335a546fc33d63",
+          "recipe_path": "packages/doomgeneric",
           "revision": 1,
-          "source": "native",
-          "source_digest": "6e9937c1bd0487e6d4cd6f11e764dd15a878c6a13ba4aada85e4cb94c60a9f37",
+          "source": "external",
+          "source_digest": "67ad49a67bd5704974a60a668fcf40ad12a41fd20243b2f6c709d6a9d3f15a77",
           "version": "0.1.0"
         },
         "dropbear": {
@@ -226,7 +226,8 @@
             "games": {
               "build_edges": [
                 "libgui",
-                "libc"
+                "libc",
+                "doomgeneric-dev"
               ],
               "build_inputs": [
                 {
@@ -238,10 +239,15 @@
                   "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
                   "fingerprint": "1c4e9a1be83c64fc09fd65db72aedebd31dca49765e2d16490718988c87f7423",
                   "name": "libc"
+                },
+                {
+                  "digest": "f9d537ee51fb5517e505473203d7202282568cf1f879be8bcaf06f436eecc6bb",
+                  "fingerprint": "e1c9bd038c3106739846f4be37a826a518700c5d11ab2233ab0194910554549c",
+                  "name": "doomgeneric-dev"
                 }
               ],
               "digest": "adb4b12d2a875221d3b553009161622c95500d171a30114ac5e7b11df78c246f",
-              "fingerprint": "27a7ba5fac84f8bf29f907c6a8e0240ad90ac3058b19ec2645a03f09873c22b3",
+              "fingerprint": "04dd00b45c8cd2c216d55290670efb581a447eee23dcb4b74c84eef50d893be9",
               "runtime_edges": [
                 "libgui",
                 "libc"
@@ -515,6 +521,35 @@
           "source_digest": "1c43bed75c52705f1ec90a0b2e541cdb652408c2cc05d684fcdff6dd8f40912b",
           "version": "0.1.0"
         },
+        "tinycc": {
+          "outputs": {
+            "tinycc": {
+              "build_edges": [
+                "libc-dev"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
+                  "fingerprint": "95a2283b5d6aa90c6cb4f9568869982630fcc1a8f647c10805523a39c7a909ee",
+                  "name": "libc-dev"
+                }
+              ],
+              "digest": "1d8620d42c48a98735838cfceb5df6a37733ed9feb290af123406b2440f1623e",
+              "domain": "target",
+              "fingerprint": "6538415c8c109e65cb93ee1514a0dd0ac81c27573811c152586aa24fc7040199",
+              "runtime_edges": [
+                "libc"
+              ],
+              "size": 1300480
+            }
+          },
+          "recipe_digest": "e16743e5a4890a75bf5f5f5d552b6ef09a356e8946f25ad1ef6e951bfb423877",
+          "recipe_path": "packages/tinycc",
+          "revision": 1,
+          "source": "external",
+          "source_digest": "4dbe931c2b2d44ff87fbe5c557c894780eb5724297616e14fb97b74b2845df41",
+          "version": "0.9.28"
+        },
         "zstd": {
           "outputs": {
             "zstd-dev": {
@@ -554,7 +589,7 @@
         }
       },
       "platform": "qemu-virt",
-      "recipes_commit": "bf94a1eb2558a8f4c58031481b6d5e667cc714c4",
+      "recipes_commit": "8ad5e8c5e1f0111eb23f9e6c35398a7b1603fdca",
       "sdk_sha256": "0c533bd92ffcbe6d32aebea4218a4a51bf11ebc204b7618bc21d924b35e689cd",
       "snapshot": "local-v2-2026-12-19",
       "target": "aarch64-none-elf",
@@ -679,32 +714,32 @@
           "source_digest": "3ed6d8dde430df56faf6b3470add3ad3cc99eeccf6cc7fbc1d37db092fdcabb7",
           "version": "0.1.0"
         },
-        "dev": {
+        "doomgeneric": {
           "outputs": {
-            "dev": {
+            "doomgeneric-dev": {
               "build_edges": [
-                "libc"
+                "libc-dev"
               ],
               "build_inputs": [
                 {
-                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-                  "fingerprint": "7c3aa29af13eb2bfed7748a389a75bf82c883ee6a9d63568d47dab0ed6086f0b",
-                  "name": "libc"
+                  "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
+                  "fingerprint": "be6cb9b5d9e7f500b38f36e7bd65318eb731cd35e73413ab63f288ff7d1d78f0",
+                  "name": "libc-dev"
                 }
               ],
-              "digest": "f6115bc843b96a4fdf6930d643656b16c42eb226b8a8aba36de95534f8d1efd3",
-              "fingerprint": "dc1b65d5b94ebab940098da4e661c56c1c01f76f9d408ebc0d58cac8017681be",
-              "runtime_edges": [
-                "libc"
-              ],
-              "size": 376432
+              "digest": "ca32b2b8a6d6112d973251301d360ab944c6b0b2b61a0ea06eb7907f4b8b88b5",
+              "domain": "target",
+              "fingerprint": "ed685ff8e2b06a861cec8941de584d240402f2df2fb765ca820287a42ef5a8ca",
+              "runtime_edges": [],
+              "size": 4034560
             }
           },
-          "recipe_digest": "7c930c0e135c6bbf05f5a1434843dc7a2d9b2a4504bbd0ca6093f48fa31b9606",
-          "recipe_path": "config/packages/dev",
+          "publish": false,
+          "recipe_digest": "6a9e0fbed0a3a52b73eea2733812783574c9692e505355ebf2335a546fc33d63",
+          "recipe_path": "packages/doomgeneric",
           "revision": 1,
-          "source": "native",
-          "source_digest": "6e9937c1bd0487e6d4cd6f11e764dd15a878c6a13ba4aada85e4cb94c60a9f37",
+          "source": "external",
+          "source_digest": "67ad49a67bd5704974a60a668fcf40ad12a41fd20243b2f6c709d6a9d3f15a77",
           "version": "0.1.0"
         },
         "dropbear": {
@@ -785,7 +820,8 @@
             "games": {
               "build_edges": [
                 "libgui",
-                "libc"
+                "libc",
+                "doomgeneric-dev"
               ],
               "build_inputs": [
                 {
@@ -797,10 +833,15 @@
                   "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
                   "fingerprint": "7c3aa29af13eb2bfed7748a389a75bf82c883ee6a9d63568d47dab0ed6086f0b",
                   "name": "libc"
+                },
+                {
+                  "digest": "ca32b2b8a6d6112d973251301d360ab944c6b0b2b61a0ea06eb7907f4b8b88b5",
+                  "fingerprint": "ed685ff8e2b06a861cec8941de584d240402f2df2fb765ca820287a42ef5a8ca",
+                  "name": "doomgeneric-dev"
                 }
               ],
               "digest": "a1625948da822c3d62f8dc58f75c8aa97c9a046dbcccd16ba2052797892169d4",
-              "fingerprint": "4aad6c6aabb1ce1e884f886c9ff1ca3888020fd9565895278e5c6ddc330ee971",
+              "fingerprint": "556acfe14e273c1b466ea0a589e2aad44d683391eb127624e4050d0f656132be",
               "runtime_edges": [
                 "libgui",
                 "libc"
@@ -1074,6 +1115,35 @@
           "source_digest": "1c43bed75c52705f1ec90a0b2e541cdb652408c2cc05d684fcdff6dd8f40912b",
           "version": "0.1.0"
         },
+        "tinycc": {
+          "outputs": {
+            "tinycc": {
+              "build_edges": [
+                "libc-dev"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
+                  "fingerprint": "be6cb9b5d9e7f500b38f36e7bd65318eb731cd35e73413ab63f288ff7d1d78f0",
+                  "name": "libc-dev"
+                }
+              ],
+              "digest": "d6ed83e4666c3786de7da1ef7513223012a103406e3104b3d6346ed0bbfcb90d",
+              "domain": "target",
+              "fingerprint": "5f79178bcd668df8cb4fccd77c82ebb14d736700ad0207b8422689c2092d8b0d",
+              "runtime_edges": [
+                "libc"
+              ],
+              "size": 1269760
+            }
+          },
+          "recipe_digest": "e16743e5a4890a75bf5f5f5d552b6ef09a356e8946f25ad1ef6e951bfb423877",
+          "recipe_path": "packages/tinycc",
+          "revision": 1,
+          "source": "external",
+          "source_digest": "4dbe931c2b2d44ff87fbe5c557c894780eb5724297616e14fb97b74b2845df41",
+          "version": "0.9.28"
+        },
         "zstd": {
           "outputs": {
             "zstd-dev": {
@@ -1113,7 +1183,7 @@
         }
       },
       "platform": "x86_64-uefi",
-      "recipes_commit": "bf94a1eb2558a8f4c58031481b6d5e667cc714c4",
+      "recipes_commit": "8ad5e8c5e1f0111eb23f9e6c35398a7b1603fdca",
       "sdk_sha256": "20c806af3b4c21d588647401cd4152bfa35b2082439223fbb74bd114a8a0015a",
       "snapshot": "local-v2-2026-12-19",
       "target": "x86_64-unknown-none",

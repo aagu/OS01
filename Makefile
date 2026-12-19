@@ -58,7 +58,6 @@ include $(base)/mk/components/runtime.mk
 include $(base)/mk/components/kernel.mk
 include $(base)/mk/components/user.mk
 include $(base)/mk/components/dropbear.mk
-include $(base)/mk/components/tinycc.mk
 include $(base)/mk/components/ospkg.mk
 include $(base)/mk/components/sqlite3.mk
 include $(base)/mk/components/dte.mk
@@ -127,7 +126,7 @@ sysroot: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 # built against the leased immutable sysroot generation. Only defined for
 # userland-capable profiles; on others the recipe fires the capability gate.
 .PHONY: user
-user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(TINYCC_BIN) $(TINYCC_LIBTCC1) $(TINYCC_CRTI_O) $(TINYCC_CRTN_O) $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
+user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
 	$(call require_capability,userland)
 
 # ── Native host workstation viewer (WB-3) ───────────────

@@ -66,6 +66,20 @@ def _context(target_entry: dict[str, Any], variant: str, mode: str) -> dict[str,
     }
 
 
+def _output_context(
+    target_entry: dict[str, Any], variant: str, mode: str, output: dict[str, Any]
+) -> dict[str, str]:
+    if output.get("domain", "target") == "host":
+        return {
+            "target": "host",
+            "abi": "host",
+            "variant": variant,
+            "mode": mode,
+            "platform": "host",
+        }
+    return _context(target_entry, variant, mode)
+
+
 def _build_output_tar(staging_root: Path, output_name: str, files: list[dict[str, Any]]) -> bytes:
     entries: list[tuple[str, bytes, int]] = []
     for spec in files:
@@ -237,7 +251,6 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
     outputs = list(pkg_entry["outputs"])
     variant = args.variant or target_entry.get("variant", "normal")
     mode = args.mode or target_entry.get("mode", "release")
-    context = _context(target_entry, variant, mode)
     cache = Cache(args.cache) if args.cache else Cache()
 
     packages_dir = Path(args.packages_dir).resolve() if args.packages_dir else None
@@ -273,7 +286,8 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
         if not needs_build:
             for out_name in outputs:
                 lock_out = pkg_entry["outputs"][out_name]
-                data = cache.get(lock_out["digest"], context)
+                out_context = _output_context(target_entry, variant, mode, lock_out)
+                data = cache.get(lock_out["digest"], out_context)
                 if data is None:
                     raise MaterializeError(
                         f"cache object disappeared while materializing {args.package}:{out_name}"
@@ -321,8 +335,9 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
                 for out_name in outputs:
                     tar = tar_bytes[out_name]
                     digest = _sha256_bytes(tar)
+                    out_context = _output_context(target_entry, variant, mode, pkg_entry["outputs"][out_name])
                     if not override_changed:
-                        cache.put(digest, tar, context=context)
+                        cache.put(digest, tar, context=out_context)
                     _extract_output_tar(tar, temp_stage / out_name)
                     result_outputs[out_name] = {
                         "digest": digest,
@@ -402,8 +417,9 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
                 for out_name in outputs:
                     tar = tar_bytes[out_name]
                     digest = _sha256_bytes(tar)
+                    out_context = _output_context(target_entry, variant, mode, pkg_entry["outputs"][out_name])
                     if not override_changed:
-                        cache.put(digest, tar, context=context)
+                        cache.put(digest, tar, context=out_context)
                     _extract_output_tar(tar, temp_stage / out_name)
                     result_outputs[out_name] = {
                         "digest": digest,

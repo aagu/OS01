@@ -34,6 +34,25 @@
       "stage": "sqlite3",
       "type": "user",
       "version": "3.55.0"
+    },
+    "tinycc": {
+      "conflicts": [],
+      "depends": [
+        "libc"
+      ],
+      "description": "TinyCC and minimal static C development SDK",
+      "domain": "runtime",
+      "license": "LGPL-2.1-or-later",
+      "only_arch": [
+        "x86_64",
+        "aarch64"
+      ],
+      "package": "tinycc",
+      "protected": false,
+      "revision": 1,
+      "stage": "tinycc",
+      "type": "user",
+      "version": "0.9.28"
     }
   }
 }

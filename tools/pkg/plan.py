@@ -549,6 +549,7 @@ def _build_graph(target_entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "build_edges": list(out["build_edges"]),
                 "runtime_edges": list(out["runtime_edges"]),
                 "build_inputs": out.get("build_inputs"),
+                "domain": out.get("domain", "target"),
             }
             if out_name in graph:
                 raise LockError(f"duplicate output name {out_name!r}")
@@ -557,6 +558,17 @@ def _build_graph(target_entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _cache_context(node: dict[str, Any], variant: str, mode: str) -> dict[str, str]:
+    if node.get("domain", "target") == "host":
+        # Host-domain outputs are native to the build machine and identical
+        # across target profiles; keep them in a host-only context so one
+        # shared cache can serve every target without cross-target reuse.
+        return {
+            "target": "host",
+            "abi": "host",
+            "variant": variant,
+            "mode": mode,
+            "platform": "host",
+        }
     return {
         "target": node["target"],
         "abi": node["abi"],

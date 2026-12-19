@@ -54,12 +54,12 @@ USER_INTERP_RUNTIME := $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNT
 # then each program ELF is copied into the artifact dir and verified. The
 # copy/verify lines are separate recipe lines (not part of the + shell), so a
 # dry run (-n) never touches the artifacts.
-$(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME)&: $(SYSROOT_STAMP) $(USER_RUNTIME_PREREQ) FORCE
+$(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME)&: $(SYSROOT_STAMP) $(USER_RUNTIME_PREREQ) $(PKG_STAMP_DIR)/doomgeneric.stamp FORCE
 	@mkdir -p $(dir $(firstword $(USER_ARTIFACTS))) $(USER_BUILD_DIR)
 	@+$(SHELL) -ec '\
 	  if [ -n "$(DRY_RUN)" ]; then \
 	    if [ -f "$(SYSROOT)/usr/lib/libc.a" ]; then \
-	      $(call os01_submake_cmd,user,USER_RUNTIME_ARCHIVE="$(USER_RUNTIME_ARCHIVE)" all SYSROOT_GENERATION_DIR="$(SYSROOT)" $(OS01_SUBMAKE_ARGS)); \
+	      $(call os01_submake_cmd,user,USER_RUNTIME_ARCHIVE="$(USER_RUNTIME_ARCHIVE)" DOOM_PKG_ROOT="$(PKG_PKG_ROOT)/doomgeneric/doomgeneric-dev" DOOM_SOURCE_STAMP="$(PKG_STAMP_DIR)/doomgeneric.stamp" all SYSROOT_GENERATION_DIR="$(SYSROOT)" $(OS01_SUBMAKE_ARGS)); \
 	    else \
 	      echo "  [dry-run] user programs: skipped — bare tree lacks the sysroot a real build would provide"; \
 	    fi; \
@@ -75,7 +75,7 @@ $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_
 	  rm -f "$(LOCK_DIR)/owner"; \
 	  rmdir "$(LOCK_DIR)" 2>/dev/null || true; \
 	  trap "rmdir \"$$lease\" 2>/dev/null || true" EXIT; \
-	  $(call os01_submake_cmd,user,USER_RUNTIME_ARCHIVE="$(USER_RUNTIME_ARCHIVE)" all SYSROOT_GENERATION_DIR="$(SYSROOT)" $(OS01_SUBMAKE_ARGS)); \
+	  $(call os01_submake_cmd,user,USER_RUNTIME_ARCHIVE="$(USER_RUNTIME_ARCHIVE)" DOOM_PKG_ROOT="$(PKG_PKG_ROOT)/doomgeneric/doomgeneric-dev" DOOM_SOURCE_STAMP="$(PKG_STAMP_DIR)/doomgeneric.stamp" all SYSROOT_GENERATION_DIR="$(SYSROOT)" $(OS01_SUBMAKE_ARGS)); \
 	  for p in $(USER_PROGRAMS); do \
 	    cmp -s "$(USER_BUILD_DIR)/$$p.elf" "$(USER_ARTIFACT_DIR)/$$p.elf" || cp "$(USER_BUILD_DIR)/$$p.elf" "$(USER_ARTIFACT_DIR)/$$p.elf"; \
 	    test -f "$(USER_ARTIFACT_DIR)/$$p.elf" || { echo "ERROR: missing user artifact $$p.elf"; exit 1; }; \
@@ -102,9 +102,9 @@ $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_
 	  else \
 	    echo "  [user] sysroot carries no libc.so - the interpreter runtime is skipped"; \
 	  fi; \
-	  test -f "$(USER_BUILD_DIR)/obj/doom-engine/libdoom-engine.a" || { \
-	    echo "ERROR: missing the doom engine archive (D03)"; \
-	    echo "       Expected: $(USER_BUILD_DIR)/obj/doom-engine/libdoom-engine.a"; \
+	  test -f "$(PKG_PKG_ROOT)/doomgeneric/doomgeneric-dev/usr/lib/libdoom-engine.a" || { \
+	    echo "ERROR: missing the materialized doom engine archive"; \
+	    echo "       Expected: $(PKG_PKG_ROOT)/doomgeneric/doomgeneric-dev/usr/lib/libdoom-engine.a"; \
 	    exit 1; }; \
 	'
 

@@ -9,6 +9,6 @@
     "busybox",
     "ospkg",
     "fand",
-    "dev"
+    "tinycc"
   ]
 }
