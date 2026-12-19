@@ -185,6 +185,12 @@ def build_valid() -> None:
             files=[("/lib/libfoo.so", ELF_X86, "0755")],
         ),
         build_pkg(
+            name="sqlite3",
+            description="fixture sqlite3 database CLI",
+            license_="blessing",
+            files=[("/bin/sqlite3", ELF_X86, "0755")],
+        ),
+        build_pkg(
             name="app",
             description="fixture application",
             license_="MIT",

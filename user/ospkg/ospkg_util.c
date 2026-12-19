@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,8 @@
 
 #ifndef OS01_HOST_TEST
 #include <sys/syscall.h>
+#else
+#include <sys/file.h>
 #endif
 
 #include "mbedtls/sha256.h"
@@ -60,6 +63,25 @@ void ospkg_ctx_init(ospkg_ctx_t *ctx, const char *root_opt)
         snprintf(ctx->arch, sizeof(ctx->arch), "unknown");
 #endif
     }
+
+    /* v2 target/ABI: derived from arch on target, overridable in host tests. */
+    if (strcmp(ctx->arch, "aarch64") == 0) {
+        snprintf(ctx->abi, sizeof(ctx->abi), "aarch64-aapcs");
+        snprintf(ctx->target, sizeof(ctx->target), "aarch64-clang");
+    } else if (strcmp(ctx->arch, "x86_64") == 0) {
+        snprintf(ctx->abi, sizeof(ctx->abi), "x86_64-sysv");
+        snprintf(ctx->target, sizeof(ctx->target), "x86_64-clang");
+    }
+#ifdef OS01_HOST_TEST
+    const char *env_abi = getenv("OSPKG_ABI");
+    if (env_abi && env_abi[0]) {
+        snprintf(ctx->abi, sizeof(ctx->abi), "%s", env_abi);
+    }
+    const char *env_target = getenv("OSPKG_TARGET");
+    if (env_target && env_target[0]) {
+        snprintf(ctx->target, sizeof(ctx->target), "%s", env_target);
+    }
+#endif
 
     if (ospkg_read_platform(ctx, ctx->platform, sizeof(ctx->platform)) == 0) {
         ctx->has_platform = true;
@@ -536,4 +558,106 @@ void ospkg_maybe_fail(const char *failpoint)
 #else
     (void)failpoint;
 #endif
+}
+
+int ospkg_write_symlink_atomic(const char *path, const char *target)
+{
+    char tmp[OSPKG_MAX_PATH];
+    int n = snprintf(tmp, sizeof(tmp), "%s.ospkg.tmp", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        return -1;
+    }
+    (void)unlink(tmp);
+    if (symlink(target, tmp) != 0) {
+        return -1;
+    }
+    if (rename(tmp, path) != 0) {
+        (void)unlink(tmp);
+        return -1;
+    }
+    (void)ospkg_fsync_dir_of(path);
+    return 0;
+}
+
+int ospkg_lock_probe_readonly(const ospkg_ctx_t *ctx)
+{
+    char lock_path[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "lock", lock_path, sizeof(lock_path)) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    struct stat st;
+    if (lstat(lock_path, &st) != 0) {
+        return (errno == ENOENT) ? OSPKG_OK : OSPKG_ERR_IO;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        char owner_path[OSPKG_MAX_PATH];
+        if (snprintf(owner_path, sizeof(owner_path), "%s/owner", lock_path) >=
+            (int)sizeof(owner_path)) {
+            return OSPKG_ERR_LOCK;
+        }
+        char *buf = NULL;
+        size_t len = 0;
+        if (ospkg_read_file_all(owner_path, 256, &buf, &len) != 0) {
+            /* A lock directory without readable owner is treated as held. */
+            return OSPKG_ERR_LOCK;
+        }
+        long pid_val = -1;
+        char bid[64] = {0};
+        char *p = buf;
+        while (*p) {
+            char *nl = strchr(p, '\n');
+            if (nl) *nl = '\0';
+            if (strncmp(p, "pid=", 4) == 0) pid_val = strtol(p + 4, NULL, 10);
+            else if (strncmp(p, "boot_id=", 8) == 0) snprintf(bid, sizeof(bid), "%s", p + 8);
+            if (!nl) break;
+            p = nl + 1;
+        }
+        free(buf);
+        if (bid[0] && strcmp(bid, ctx->boot_id) == 0 && pid_val > 0 &&
+            kill((pid_t)pid_val, 0) == 0) {
+            return OSPKG_ERR_LOCK;
+        }
+        return OSPKG_OK;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        return OSPKG_OK;
+    }
+#ifdef OS01_HOST_TEST
+    int fd = open(lock_path, O_RDONLY);
+    if (fd < 0) {
+        return (errno == ENOENT) ? OSPKG_OK : OSPKG_ERR_IO;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        int e = errno;
+        close(fd);
+        if (e == EWOULDBLOCK || e == EAGAIN) {
+            return OSPKG_ERR_LOCK;
+        }
+        return OSPKG_ERR_IO;
+    }
+    (void)flock(fd, LOCK_UN);
+    close(fd);
+#else
+    char *buf = NULL;
+    size_t len = 0;
+    if (ospkg_read_file_all(lock_path, 256, &buf, &len) == 0) {
+        long pid_val = -1;
+        char bid[64] = {0};
+        char *p = buf;
+        while (*p) {
+            char *nl = strchr(p, '\n');
+            if (nl) *nl = '\0';
+            if (strncmp(p, "pid=", 4) == 0) pid_val = strtol(p + 4, NULL, 10);
+            else if (strncmp(p, "boot_id=", 8) == 0) snprintf(bid, sizeof(bid), "%s", p + 8);
+            if (!nl) break;
+            p = nl + 1;
+        }
+        free(buf);
+        if (bid[0] && strcmp(bid, ctx->boot_id) == 0 && pid_val > 0 &&
+            kill((pid_t)pid_val, 0) == 0) {
+            return OSPKG_ERR_LOCK;
+        }
+    }
+#endif
+    return OSPKG_OK;
 }

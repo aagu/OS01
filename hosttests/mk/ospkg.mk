@@ -9,6 +9,7 @@ OSPKG_ZSTD_DIR    := $(TESTS_DIR)/thirdpart/zstd/lib
 OSPKG_LZ4_DIR     := $(TESTS_DIR)/thirdpart/lz4/lib
 
 OSPKG_HOST_CFLAGS := -std=gnu11 -Wall -Wextra -O2 -DOS01_HOST_TEST \
+	-DOSPKG_FIXTURE_DIR='"$(TESTS_DIR)/tools/tests/fixtures/ospkg-v2"' \
 	-I$(OSPKG_SRC_DIR) \
 	-I$(OSPKG_MBEDTLS_DIR)/include \
 	-I$(OSPKG_MBEDTLS_DIR)/library \

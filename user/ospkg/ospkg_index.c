@@ -64,6 +64,62 @@ bool ospkg_validate_platform(const char *s)
            strcmp(s, "dragon-q8b") == 0;
 }
 
+bool ospkg_validate_abi(const char *s)
+{
+    if (!s || !s[0] || strlen(s) >= OSPKG_MAX_ABI) return false;
+    if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) return false;
+    for (size_t i = 1; s[i]; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ospkg_validate_domain(const char *s)
+{
+    return s && (strcmp(s, "runtime") == 0 || strcmp(s, "host") == 0 ||
+                 strcmp(s, "tool") == 0 || strcmp(s, "sdk") == 0);
+}
+
+bool ospkg_validate_target(const char *s)
+{
+    if (!s || !s[0] || strlen(s) >= OSPKG_MAX_TARGET) return false;
+    if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9'))) return false;
+    for (size_t i = 1; s[i]; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ospkg_validate_abs_path(const char *s)
+{
+    if (!s || s[0] != '/' || s[1] == '\0') return false;
+    size_t len = strlen(s);
+    if (len >= OSPKG_MAX_PATH || s[len - 1] == '/') return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c == 0x7f || c == '\\') return false;
+    }
+    const char *seg = s + 1;
+    for (size_t i = 1; i <= len; i++) {
+        if (i == len || s[i] == '/') {
+            size_t sl = (size_t)(&s[i] - seg);
+            if (sl == 0) return false;
+            if ((sl == 1 && seg[0] == '.') ||
+                (sl == 2 && seg[0] == '.' && seg[1] == '.')) {
+                return false;
+            }
+            seg = &s[i + 1];
+        }
+    }
+    return true;
+}
+
 bool ospkg_validate_filename(const char *s)
 {
     if (!s || !s[0] || s[0] == '/') {
@@ -224,6 +280,12 @@ int ospkg_cmp_ver(const ospkg_ver_t *a, const ospkg_ver_t *b)
 
 int ospkg_parse_deps(const char *s, ospkg_dep_t *out, size_t max_deps, size_t *out_count)
 {
+    return ospkg_parse_deps_ex(s, false, out, max_deps, out_count);
+}
+
+int ospkg_parse_deps_ex(const char *s, bool allow_eq, ospkg_dep_t *out,
+                        size_t max_deps, size_t *out_count)
+{
     if (!s || !out || !out_count) {
         return -1;
     }
@@ -261,14 +323,16 @@ int ospkg_parse_deps(const char *s, ospkg_dep_t *out, size_t max_deps, size_t *o
         memset(&dep, 0, sizeof(dep));
 
         const char *ge = strstr(tok, ">=");
-        if (ge) {
-            size_t nlen = (size_t)(ge - tok);
+        const char *eq = allow_eq && !ge ? strchr(tok, '=') : NULL;
+        if (ge || eq) {
+            const char *opstr = ge ? ge : eq;
+            size_t nlen = (size_t)(opstr - tok);
             if (nlen == 0 || nlen >= sizeof(dep.name)) {
                 return -1;
             }
             memcpy(dep.name, tok, nlen);
             dep.name[nlen] = '\0';
-            const char *vstr = ge + 2;
+            const char *vstr = opstr + (ge ? 2 : 1);
             if (strlen(vstr) >= sizeof(dep.min_ver_str)) {
                 return -1;
             }
@@ -277,15 +341,17 @@ int ospkg_parse_deps(const char *s, ospkg_dep_t *out, size_t max_deps, size_t *o
             }
             snprintf(dep.min_ver_str, sizeof(dep.min_ver_str), "%s", vstr);
             dep.has_min_ver = true;
+            dep.op = ge ? OSPKG_DEP_GE : OSPKG_DEP_EQ;
         } else {
             if (strchr(tok, '>') || strchr(tok, '<') || strchr(tok, '=')) {
-                return -1; /* only >= supported in Phase 1 */
+                return -1; /* only >= (and = for v2) supported */
             }
             if (tok_len >= sizeof(dep.name)) {
                 return -1;
             }
             memcpy(dep.name, tok, tok_len + 1);
             dep.has_min_ver = false;
+            dep.op = OSPKG_DEP_ANY;
         }
 
         if (!ospkg_validate_name(dep.name)) {
@@ -306,6 +372,19 @@ int ospkg_parse_deps(const char *s, ospkg_dep_t *out, size_t max_deps, size_t *o
 
     *out_count = count;
     return 0;
+}
+
+bool ospkg_dep_satisfied(const char *installed_version, const ospkg_dep_t *dep)
+{
+    if (!dep) return false;
+    if (dep->op == OSPKG_DEP_ANY || !dep->has_min_ver) return true;
+    if (!installed_version) return false;
+    if (dep->op == OSPKG_DEP_EQ) {
+        return strcmp(installed_version, dep->min_ver_str) == 0;
+    }
+    ospkg_ver_t have;
+    if (ospkg_parse_ver(installed_version, &have) != 0) return false;
+    return ospkg_cmp_ver(&have, &dep->min_ver) >= 0;
 }
 
 static bool has_forbidden_url_char(const char *s, size_t len)
@@ -423,6 +502,7 @@ int ospkg_parse_index_buf(const char *buf, size_t len, const char *host_arch,
                           ospkg_index_t *out)
 {
     memset(out, 0, sizeof(*out));
+    out->format = 1;
     if (!buf || !host_arch) {
         return -1;
     }
@@ -489,6 +569,10 @@ int ospkg_parse_index_buf(const char *buf, size_t len, const char *host_arch,
 
         ospkg_index_entry_t ent;
         memset(&ent, 0, sizeof(ent));
+        ent.format = 1;
+        ent.revision = 0;
+        snprintf(ent.domain, sizeof(ent.domain), "runtime");
+        snprintf(ent.conflicts_raw, sizeof(ent.conflicts_raw), "-");
 
         if (!ospkg_validate_name(fields[0])) goto fail;
         snprintf(ent.name, sizeof(ent.name), "%s", fields[0]);
@@ -585,6 +669,370 @@ int ospkg_load_index(const ospkg_ctx_t *ctx, ospkg_index_t *out)
     free(buf);
     return rc;
 }
+
+int ospkg_parse_index_v2_buf(const char *buf, size_t len,
+                              const char *req_arch, const char *req_platform,
+                              const char *req_abi, const char *req_target,
+                              ospkg_index_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->format = 2;
+    if (!buf || !req_arch || !req_platform || !req_abi || !req_target) {
+        return -1;
+    }
+    if (len > OSPKG_INDEX_MAX_BYTES || memchr(buf, '\0', len) != NULL) {
+        return -1;
+    }
+
+    size_t pos = 0;
+    bool first = true;
+    bool have_meta = false;
+    while (pos < len) {
+        const char *nl = (const char *)memchr(buf + pos, '\n', len - pos);
+        size_t l = nl ? (size_t)(nl - (buf + pos)) : (len - pos);
+        if (l > OSPKG_INDEX_MAX_LINE) goto fail;
+        if (l > 0 && buf[pos + l - 1] == '\r') goto fail;
+        if (first) {
+            if (l != strlen("# ospkg-index-v2") ||
+                memcmp(buf + pos, "# ospkg-index-v2", l) != 0) {
+                goto fail;
+            }
+            first = false;
+            pos += l + (nl ? 1 : 0);
+            continue;
+        }
+        if (!have_meta) {
+            if (l < 2 || buf[pos] != '#' || buf[pos + 1] != ' ') goto fail;
+            char line[OSPKG_INDEX_MAX_LINE + 1];
+            memcpy(line, buf + pos + 2, l - 2);
+            line[l - 2] = '\0';
+            if (memchr(line, '\0', l - 2) != NULL) goto fail;
+            char *fields[16];
+            size_t fi = 0;
+            char *cur = line;
+            for (;;) {
+                if (fi >= 16) goto fail;
+                fields[fi++] = cur;
+                char *sp = strchr(cur, ' ');
+                if (!sp) break;
+                *sp = '\0';
+                cur = sp + 1;
+                if (*cur == '\0') goto fail; /* trailing/duplicate space */
+            }
+            bool seen_key[8] = {false};
+            static const char *const keys[7] = {
+                "format", "snapshot", "channel", "target", "arch", "platform", "abi"
+            };
+            for (size_t i = 0; i < fi; i++) {
+                char *eq = strchr(fields[i], '=');
+                if (!eq || eq == fields[i]) goto fail;
+                *eq = '\0';
+                const char *k = fields[i];
+                const char *v = eq + 1;
+                if (!v[0]) goto fail;
+                int ki = -1;
+                for (int j = 0; j < 7; j++) {
+                    if (strcmp(k, keys[j]) == 0) { ki = j; break; }
+                }
+                if (ki < 0) continue;
+                if (seen_key[ki]) goto fail;
+                seen_key[ki] = true;
+                if (strlen(v) >= OSPKG_MAX_SNAPSHOT && ki == 1) goto fail;
+                switch (ki) {
+                case 0:
+                    if (strcmp(v, "2") != 0) goto fail;
+                    break;
+                case 1:
+                    snprintf(out->snapshot, sizeof(out->snapshot), "%s", v);
+                    break;
+                case 2:
+                    if (strcmp(v, "local") != 0) goto fail;
+                    break;
+                case 3:
+                    if (!ospkg_validate_target(v) || strcmp(v, req_target) != 0) goto fail;
+                    snprintf(out->target, sizeof(out->target), "%s", v);
+                    break;
+                case 4:
+                    if (!ospkg_validate_arch(v) || strcmp(v, req_arch) != 0) goto fail;
+                    snprintf(out->arch, sizeof(out->arch), "%s", v);
+                    break;
+                case 5:
+                    if (!ospkg_validate_platform(v) || strcmp(v, req_platform) != 0) goto fail;
+                    snprintf(out->platform, sizeof(out->platform), "%s", v);
+                    break;
+                case 6:
+                    if (!ospkg_validate_abi(v) || strcmp(v, req_abi) != 0) goto fail;
+                    snprintf(out->abi, sizeof(out->abi), "%s", v);
+                    break;
+                }
+            }
+            for (int j = 0; j < 7; j++) {
+                if (!seen_key[j]) goto fail;
+            }
+            have_meta = true;
+            pos += l + (nl ? 1 : 0);
+            continue;
+        }
+        if (l == 0) {
+            pos += l + (nl ? 1 : 0);
+            continue;
+        }
+        if (buf[pos] == '#') goto fail;
+
+        char line[OSPKG_INDEX_MAX_LINE + 1];
+        memcpy(line, buf + pos, l);
+        line[l] = '\0';
+        char *fields[14];
+        size_t fi = 0;
+        char *cur = line;
+        for (;;) {
+            if (fi >= 14) goto fail;
+            fields[fi++] = cur;
+            char *tab = strchr(cur, '\t');
+            if (!tab) break;
+            *tab = '\0';
+            cur = tab + 1;
+        }
+        if (fi != 14) goto fail;
+        for (int i = 0; i < 14; i++) {
+            if (field_has_bad_char(fields[i], strlen(fields[i]))) goto fail;
+        }
+
+        ospkg_index_entry_t ent;
+        memset(&ent, 0, sizeof(ent));
+        ent.format = 2;
+        if (!ospkg_validate_name(fields[0])) goto fail;
+        snprintf(ent.name, sizeof(ent.name), "%s", fields[0]);
+        if (strlen(fields[1]) >= sizeof(ent.version_str)) goto fail;
+        if (ospkg_parse_ver(fields[1], &ent.version) != 0) goto fail;
+        snprintf(ent.version_str, sizeof(ent.version_str), "%s", fields[1]);
+        uint32_t rev = 0;
+        if (parse_u32_strict(fields[2], strlen(fields[2]), false, &rev) != 0) goto fail;
+        ent.revision = (int)rev;
+        if (!ospkg_validate_domain(fields[3])) goto fail;
+        snprintf(ent.domain, sizeof(ent.domain), "%s", fields[3]);
+        if (!ospkg_validate_arch(fields[4])) goto fail;
+        if (strcmp(fields[4], "any") != 0 && strcmp(fields[4], req_arch) != 0) goto fail;
+        snprintf(ent.arch, sizeof(ent.arch), "%s", fields[4]);
+        if (!ospkg_validate_platform(fields[5])) goto fail;
+        if (strcmp(fields[5], "any") != 0 && strcmp(fields[5], req_platform) != 0) goto fail;
+        snprintf(ent.platform, sizeof(ent.platform), "%s", fields[5]);
+        if (!ospkg_validate_abi(fields[6])) goto fail;
+        if (strcmp(fields[6], "any") != 0 && strcmp(fields[6], req_abi) != 0) goto fail;
+        snprintf(ent.abi, sizeof(ent.abi), "%s", fields[6]);
+        ent.type = ospkg_type_from_str(fields[7]);
+        if (ent.type == OSPKG_TYPE_UNKNOWN) goto fail;
+        if (parse_u64_strict(fields[8], strlen(fields[8]), true, &ent.size) != 0) goto fail;
+        if (!ospkg_validate_sha256(fields[9])) goto fail;
+        snprintf(ent.sha256, sizeof(ent.sha256), "%s", fields[9]);
+        if (!ospkg_validate_filename(fields[10])) goto fail;
+        char want_file[OSPKG_MAX_PATH];
+        int wf = snprintf(want_file, sizeof(want_file), "objects/sha256/%s", fields[9]);
+        if (wf < 0 || (size_t)wf >= sizeof(want_file) || strcmp(fields[10], want_file) != 0) {
+            goto fail;
+        }
+        snprintf(ent.filename, sizeof(ent.filename), "%s", fields[10]);
+        if (strlen(fields[11]) >= sizeof(ent.deps_raw)) goto fail;
+        if (ospkg_parse_deps_ex(fields[11], true, ent.deps, OSPKG_MAX_DEPS,
+                                &ent.dep_count) != 0) goto fail;
+        snprintf(ent.deps_raw, sizeof(ent.deps_raw), "%s", fields[11]);
+        if (strlen(fields[12]) >= sizeof(ent.conflicts_raw)) goto fail;
+        if (ospkg_parse_deps_ex(fields[12], true, ent.conflicts, OSPKG_MAX_DEPS,
+                                &ent.conflict_count) != 0) goto fail;
+        snprintf(ent.conflicts_raw, sizeof(ent.conflicts_raw), "%s", fields[12]);
+        if (!ospkg_validate_sha256(fields[13])) goto fail;
+        snprintf(ent.manifest_sha256, sizeof(ent.manifest_sha256), "%s", fields[13]);
+
+        for (size_t i = 0; i < out->count; i++) {
+            const ospkg_index_entry_t *pe = &out->entries[i];
+            if (strcmp(pe->name, ent.name) == 0) {
+                goto fail; /* single candidate per name */
+            }
+        }
+        if (out->count == out->cap) {
+            size_t ncap = out->cap ? out->cap * 2 : 32;
+            ospkg_index_entry_t *ne = (ospkg_index_entry_t *)realloc(
+                out->entries, ncap * sizeof(ospkg_index_entry_t));
+            if (!ne) goto fail;
+            out->entries = ne;
+            out->cap = ncap;
+        }
+        out->entries[out->count++] = ent;
+        pos += l + (nl ? 1 : 0);
+    }
+
+    if (!have_meta) goto fail;
+    return 0;
+fail:
+    ospkg_index_free(out);
+    return -1;
+}
+
+#ifdef OSPKG_TEST_LOCAL_REPO
+typedef struct {
+    int  count;
+    char keys[16][40];
+    char vals[16][256];
+} flat_json_t;
+
+static const char *json_skip_ws(const char *p)
+{
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    return p;
+}
+
+static int parse_release_json(const char *buf, size_t len, flat_json_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (len == 0 || len > 8192 || memchr(buf, '\0', len) != NULL) return -1;
+    char tmp[8193];
+    memcpy(tmp, buf, len);
+    tmp[len] = '\0';
+    const char *p = json_skip_ws(tmp);
+    if (*p != '{') return -1;
+    p++;
+    for (;;) {
+        p = json_skip_ws(p);
+        if (*p == '}') { p++; break; }
+        if (*p != '"') return -1;
+        p++;
+        char key[40];
+        size_t kl = 0;
+        while (*p && *p != '"') {
+            unsigned char c = (unsigned char)*p;
+            if (c < 0x21 || c >= 0x7f || c == '\\' || kl + 1 >= sizeof(key)) return -1;
+            key[kl++] = *p++;
+        }
+        if (*p != '"' || kl == 0) return -1;
+        key[kl] = '\0';
+        p = json_skip_ws(p + 1);
+        if (*p != ':') return -1;
+        p = json_skip_ws(p + 1);
+        char val[256];
+        size_t vl = 0;
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"') {
+                unsigned char c = (unsigned char)*p;
+                if (c < 0x20 || c >= 0x7f || c == '\\' || vl + 1 >= sizeof(val)) return -1;
+                val[vl++] = *p++;
+            }
+            if (*p != '"') return -1;
+            p++;
+        } else {
+            const char *s = p;
+            if (*p == '-') p++;
+            if (*p < '0' || *p > '9') return -1;
+            while (*p >= '0' && *p <= '9') p++;
+            size_t n = (size_t)(p - s);
+            if (n == 0 || n >= sizeof(val)) return -1;
+            memcpy(val, s, n);
+            vl = n;
+        }
+        val[vl] = '\0';
+        if (out->count >= 16) return -1;
+        for (int i = 0; i < out->count; i++) {
+            if (strcmp(out->keys[i], key) == 0) return -1;
+        }
+        snprintf(out->keys[out->count], sizeof(out->keys[0]), "%s", key);
+        snprintf(out->vals[out->count], sizeof(out->vals[0]), "%s", val);
+        out->count++;
+        p = json_skip_ws(p);
+        if (*p == ',') { p++; continue; }
+        if (*p == '}') { p++; break; }
+        return -1;
+    }
+    p = json_skip_ws(p);
+    return (*p == '\0') ? 0 : -1;
+}
+
+static const char *flat_json_get(const flat_json_t *j, const char *key)
+{
+    for (int i = 0; i < j->count; i++) {
+        if (strcmp(j->keys[i], key) == 0) return j->vals[i];
+    }
+    return NULL;
+}
+
+int ospkg_load_local_repo_index(const ospkg_ctx_t *ctx, const char *repo_dir,
+                                ospkg_index_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!ctx || !repo_dir || !repo_dir[0]) return -1;
+
+    char rel_path[OSPKG_MAX_PATH];
+    int n = snprintf(rel_path, sizeof(rel_path), "%s/release.json", repo_dir);
+    if (n < 0 || (size_t)n >= sizeof(rel_path)) return -1;
+    char *rbuf = NULL;
+    size_t rlen = 0;
+    if (ospkg_read_file_all(rel_path, 8192, &rbuf, &rlen) != 0) {
+        fprintf(stderr, "ospkg: cannot read local repo release.json\n");
+        return -1;
+    }
+    flat_json_t j;
+    int jrc = parse_release_json(rbuf, rlen, &j);
+    free(rbuf);
+    if (jrc != 0) {
+        fprintf(stderr, "ospkg: invalid local repo release.json\n");
+        return -1;
+    }
+    const char *fmt = flat_json_get(&j, "format");
+    const char *channel = flat_json_get(&j, "channel");
+    const char *snapshot = flat_json_get(&j, "snapshot");
+    const char *target = flat_json_get(&j, "target");
+    const char *arch = flat_json_get(&j, "arch");
+    const char *platform = flat_json_get(&j, "platform");
+    const char *abi = flat_json_get(&j, "abi");
+    const char *index_name = flat_json_get(&j, "index");
+    const char *index_sha = flat_json_get(&j, "index_sha256");
+    if (!fmt || strcmp(fmt, "2") != 0 || !channel || strcmp(channel, "local") != 0 ||
+        !snapshot || !snapshot[0] || strlen(snapshot) >= OSPKG_MAX_SNAPSHOT ||
+        !target || !ospkg_validate_target(target) ||
+        !arch || !ospkg_validate_arch(arch) ||
+        !platform || !ospkg_validate_platform(platform) ||
+        !abi || !ospkg_validate_abi(abi) ||
+        !index_name || strcmp(index_name, "INDEX.v2") != 0 ||
+        !index_sha || !ospkg_validate_sha256(index_sha)) {
+        fprintf(stderr, "ospkg: local repo release.json metadata is invalid\n");
+        return -1;
+    }
+    if (strcmp(target, ctx->target) != 0 || strcmp(arch, ctx->arch) != 0 ||
+        strcmp(platform, ctx->platform) != 0 || strcmp(abi, ctx->abi) != 0) {
+        fprintf(stderr, "ospkg: local repo target mismatch (repo %s/%s/%s/%s, host %s/%s/%s/%s)\n",
+                target, arch, platform, abi, ctx->target, ctx->arch,
+                ctx->platform, ctx->abi);
+        return -1;
+    }
+
+    n = snprintf(rel_path, sizeof(rel_path), "%s/INDEX.v2", repo_dir);
+    if (n < 0 || (size_t)n >= sizeof(rel_path)) return -1;
+    char *ibuf = NULL;
+    size_t ilen = 0;
+    if (ospkg_read_file_all(rel_path, OSPKG_INDEX_MAX_BYTES, &ibuf, &ilen) != 0) {
+        fprintf(stderr, "ospkg: cannot read local repo INDEX.v2\n");
+        return -1;
+    }
+    char actual_sha[OSPKG_MAX_SHA256];
+    if (ospkg_sha256_buf(ibuf, ilen, actual_sha) != 0 ||
+        strcmp(actual_sha, index_sha) != 0) {
+        free(ibuf);
+        fprintf(stderr, "ospkg: local repo INDEX.v2 digest mismatch\n");
+        return -1;
+    }
+    int rc = ospkg_parse_index_v2_buf(ibuf, ilen, arch, platform, abi, target, out);
+    free(ibuf);
+    if (rc != 0) {
+        fprintf(stderr, "ospkg: local repo INDEX.v2 failed validation\n");
+        return -1;
+    }
+    if (strcmp(out->snapshot, snapshot) != 0) {
+        fprintf(stderr, "ospkg: local repo snapshot mismatch\n");
+        ospkg_index_free(out);
+        return -1;
+    }
+    return 0;
+}
+#endif /* OSPKG_TEST_LOCAL_REPO */
 
 const ospkg_index_entry_t *ospkg_index_find(const ospkg_index_t *idx, const char *name)
 {

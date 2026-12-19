@@ -14,6 +14,7 @@ const char *ospkg_op_to_str(ospkg_op_t op)
     case OSPKG_OP_UPGRADE:  return "upgrade";
     case OSPKG_OP_REMOVE:   return "remove";
     case OSPKG_OP_ROLLBACK: return "rollback";
+    case OSPKG_OP_PURGE:    return "purge";
     default:                return "none";
     }
 }
@@ -25,6 +26,7 @@ ospkg_op_t ospkg_op_from_str(const char *s)
     if (strcmp(s, "upgrade") == 0)  return OSPKG_OP_UPGRADE;
     if (strcmp(s, "remove") == 0)   return OSPKG_OP_REMOVE;
     if (strcmp(s, "rollback") == 0) return OSPKG_OP_ROLLBACK;
+    if (strcmp(s, "purge") == 0)    return OSPKG_OP_PURGE;
     return OSPKG_OP_NONE;
 }
 

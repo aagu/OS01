@@ -22,7 +22,8 @@ python3 tools/tests/fixtures/ospkg-v2/make_fixture.py
     archives. Each archive contains only regular files: `PKGINFO`, `MANIFEST`
     and `rootfs/<path>` payloads. Tar links/directories are rejected.
   - `image-sets/valid.json` selects roots `init`, `busybox` and `app`
-    (which depends on `libfoo`).
+    (which depends on `libfoo`). The snapshot also publishes `sqlite3`
+    (`/bin/sqlite3`) for guest query/remove/reinstall consistency tests.
 - `corrupt/` — one directory per rejection case, each a complete snapshot
   plus its own `image-sets/case.json`:
   - `identity-mismatch`: INDEX.v2 version differs from PKGINFO.

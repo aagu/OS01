@@ -23,58 +23,150 @@ void ospkg_db_free(ospkg_db_t *db)
     db->cap = 0;
 }
 
+static int db_parse_u32_str(const char *s, bool allow_zero, uint32_t *out)
+{
+    if (!s || !s[0]) return -1;
+    if (s[0] == '0' && s[1] != '\0') return -1;
+    uint64_t v = 0;
+    for (size_t i = 0; s[i]; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        v = v * 10 + (uint64_t)(s[i] - '0');
+        if (v > UINT32_MAX) return -1;
+    }
+    if (!allow_zero && v == 0) return -1;
+    *out = (uint32_t)v;
+    return 0;
+}
+
+static bool db_valid_token(const char *s, size_t max_len)
+{
+    if (!s || !s[0] || strlen(s) >= max_len) return false;
+    for (size_t i = 0; s[i]; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '-' || c == '.')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool db_parse_u64_str(const char *s, uint64_t *out)
+{
+    if (!s || !s[0]) return false;
+    uint64_t v = 0;
+    for (size_t i = 0; s[i]; i++) {
+        if (s[i] < '0' || s[i] > '9') return false;
+        uint64_t d = (uint64_t)(s[i] - '0');
+        if (v > (UINT64_MAX - d) / 10ULL) return false;
+        v = v * 10ULL + d;
+    }
+    *out = v;
+    return true;
+}
+
 int ospkg_db_parse_entry_line(const char *line, ospkg_db_entry_t *out)
 {
     memset(out, 0, sizeof(*out));
     char buf[OSPKG_INDEX_MAX_LINE + 1];
     size_t len = strlen(line);
-    if (len == 0 || len >= sizeof(buf)) {
-        return -1;
-    }
+    if (len == 0 || len >= sizeof(buf)) return -1;
     memcpy(buf, line, len + 1);
 
-    char *fields[7];
+    char *fields[14];
     size_t fi = 0;
     char *cur = buf;
     for (;;) {
-        if (fi >= 7) return -1;
+        if (fi >= 14) return -1;
         fields[fi++] = cur;
         char *tab = strchr(cur, '\t');
         if (!tab) break;
         *tab = '\0';
         cur = tab + 1;
     }
-    if (fi != 7) return -1;
-
+    if (fi == 7) {
+        out->format = 1;
+        snprintf(out->domain, sizeof(out->domain), "runtime");
+        snprintf(out->conflicts_raw, sizeof(out->conflicts_raw), "-");
+        snprintf(out->disposition, sizeof(out->disposition), "explicit");
+        if (!ospkg_validate_name(fields[0])) return -1;
+        snprintf(out->name, sizeof(out->name), "%s", fields[0]);
+        if (ospkg_parse_ver(fields[1], &out->version) != 0) return -1;
+        snprintf(out->version_str, sizeof(out->version_str), "%s", fields[1]);
+        if (!ospkg_validate_arch(fields[2])) return -1;
+        snprintf(out->arch, sizeof(out->arch), "%s", fields[2]);
+        out->type = ospkg_type_from_str(fields[3]);
+        if (out->type == OSPKG_TYPE_UNKNOWN) return -1;
+        if (!ospkg_validate_sha256(fields[4])) return -1;
+        snprintf(out->sha256, sizeof(out->sha256), "%s", fields[4]);
+        uint64_t ep = 0;
+        if (!db_parse_u64_str(fields[5], &ep)) return -1;
+        out->install_epoch = ep;
+        if (ospkg_parse_deps(fields[6], out->deps, OSPKG_MAX_DEPS, &out->dep_count) != 0) {
+            return -1;
+        }
+        snprintf(out->deps_raw, sizeof(out->deps_raw), "%s", fields[6]);
+        return 0;
+    }
+    if (fi != 14) return -1;
+    out->format = 2;
     if (!ospkg_validate_name(fields[0])) return -1;
     snprintf(out->name, sizeof(out->name), "%s", fields[0]);
-
     if (ospkg_parse_ver(fields[1], &out->version) != 0) return -1;
     snprintf(out->version_str, sizeof(out->version_str), "%s", fields[1]);
-
-    if (!ospkg_validate_arch(fields[2])) return -1;
-    snprintf(out->arch, sizeof(out->arch), "%s", fields[2]);
-
-    out->type = ospkg_type_from_str(fields[3]);
+    uint32_t rev = 0;
+    if (db_parse_u32_str(fields[2], false, &rev) != 0) return -1;
+    out->revision = (int)rev;
+    if (!ospkg_validate_domain(fields[3])) return -1;
+    snprintf(out->domain, sizeof(out->domain), "%s", fields[3]);
+    if (!ospkg_validate_arch(fields[4])) return -1;
+    snprintf(out->arch, sizeof(out->arch), "%s", fields[4]);
+    if (!ospkg_validate_platform(fields[5])) return -1;
+    snprintf(out->platform, sizeof(out->platform), "%s", fields[5]);
+    if (!ospkg_validate_abi(fields[6])) return -1;
+    snprintf(out->abi, sizeof(out->abi), "%s", fields[6]);
+    out->type = ospkg_type_from_str(fields[7]);
     if (out->type == OSPKG_TYPE_UNKNOWN) return -1;
-
-    if (!ospkg_validate_sha256(fields[4])) return -1;
-    snprintf(out->sha256, sizeof(out->sha256), "%s", fields[4]);
-
-    char *endp = NULL;
-    unsigned long long ep = strtoull(fields[5], &endp, 10);
-    if (!endp || *endp != '\0') return -1;
-    out->install_epoch = (uint64_t)ep;
-
-    if (ospkg_parse_deps(fields[6], out->deps, OSPKG_MAX_DEPS, &out->dep_count) != 0) {
-        return -1;
-    }
-    snprintf(out->deps_raw, sizeof(out->deps_raw), "%s", fields[6]);
+    if (!ospkg_validate_sha256(fields[8])) return -1;
+    snprintf(out->sha256, sizeof(out->sha256), "%s", fields[8]);
+    uint64_t ep = 0;
+    if (!db_parse_u64_str(fields[9], &ep)) return -1;
+    out->install_epoch = ep;
+    if (!db_valid_token(fields[10], sizeof(out->disposition))) return -1;
+    snprintf(out->disposition, sizeof(out->disposition), "%s", fields[10]);
+    if (strlen(fields[11]) >= sizeof(out->deps_raw) ||
+        ospkg_parse_deps_ex(fields[11], true, out->deps, OSPKG_MAX_DEPS,
+                            &out->dep_count) != 0) return -1;
+    snprintf(out->deps_raw, sizeof(out->deps_raw), "%s", fields[11]);
+    if (strlen(fields[12]) >= sizeof(out->conflicts_raw) ||
+        ospkg_parse_deps_ex(fields[12], true, out->conflicts, OSPKG_MAX_DEPS,
+                            &out->conflict_count) != 0) return -1;
+    snprintf(out->conflicts_raw, sizeof(out->conflicts_raw), "%s", fields[12]);
+    if (!ospkg_validate_sha256(fields[13])) return -1;
+    snprintf(out->manifest_sha256, sizeof(out->manifest_sha256), "%s", fields[13]);
     return 0;
 }
 
 int ospkg_db_format_entry(const ospkg_db_entry_t *ent, char *out, size_t out_sz)
 {
+    if (ent->format == 2) {
+        const char *disp = ent->disposition[0] ? ent->disposition : "explicit";
+        int n = snprintf(out, out_sz,
+                         "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%llu\t%s\t%s\t%s\t%s",
+                         ent->name, ent->version_str, ent->revision,
+                         ent->domain[0] ? ent->domain : "runtime",
+                         ent->arch,
+                         ent->platform[0] ? ent->platform : "any",
+                         ent->abi[0] ? ent->abi : "any",
+                         ospkg_type_to_str(ent->type),
+                         ent->sha256,
+                         (unsigned long long)ent->install_epoch,
+                         disp,
+                         ent->deps_raw[0] ? ent->deps_raw : "-",
+                         ent->conflicts_raw[0] ? ent->conflicts_raw : "-",
+                         ent->manifest_sha256[0] ? ent->manifest_sha256 : "-");
+        return (n < 0 || (size_t)n >= out_sz) ? -1 : 0;
+    }
     int n = snprintf(out, out_sz, "%s\t%s\t%s\t%s\t%s\t%llu\t%s",
                      ent->name,
                      ent->version_str,
@@ -87,6 +179,32 @@ int ospkg_db_format_entry(const ospkg_db_entry_t *ent, char *out, size_t out_sz)
         return -1;
     }
     return 0;
+}
+
+static bool db_kv_token(const char *line, const char *key, char *out, size_t out_sz)
+{
+    /* line is without leading "# " */
+    char tmp[OSPKG_INDEX_MAX_LINE + 1];
+    if (strlen(line) >= sizeof(tmp)) return false;
+    snprintf(tmp, sizeof(tmp), "%s", line);
+    char *p = tmp;
+    for (;;) {
+        char *sp = strchr(p, ' ');
+        if (sp) *sp = '\0';
+        char *eq = strchr(p, '=');
+        if (eq) {
+            *eq = '\0';
+            if (strcmp(p, key) == 0) {
+                size_t vl = strlen(eq + 1);
+                if (vl >= out_sz) return false;
+                memcpy(out, eq + 1, vl + 1);
+                return true;
+            }
+        }
+        if (!sp) break;
+        p = sp + 1;
+    }
+    return false;
 }
 
 int ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db)
@@ -105,6 +223,13 @@ int ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db)
         return -1;
     }
 
+    const char *v2header = "# ospkg-db-v2";
+    if (len >= strlen(v2header) && memcmp(buf, v2header, strlen(v2header)) == 0) {
+        db->format = 2;
+    } else {
+        db->format = 1;
+    }
+    bool have_meta = false;
     size_t pos = 0;
     while (pos < len) {
         const char *nl = (const char *)memchr(buf + pos, '\n', len - pos);
@@ -114,7 +239,32 @@ int ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db)
             ospkg_db_free(db);
             return -1;
         }
-        if (l == 0 || buf[pos] == '#') {
+        if (l == 0) {
+            pos += (nl ? 1 : 0);
+            continue;
+        }
+        if (buf[pos] == '#') {
+            if (db->format == 2 && l > 2 && buf[pos + 1] == ' ') {
+                char line[OSPKG_INDEX_MAX_LINE + 1];
+                if (l - 2 >= sizeof(line)) { free(buf); ospkg_db_free(db); return -1; }
+                memcpy(line, buf + pos + 2, l - 2);
+                line[l - 2] = '\0';
+                if (strncmp(line, "format=", 7) == 0) {
+                    char val[OSPKG_MAX_TARGET];
+                    if (!db_kv_token(line, "format", val, sizeof(val)) ||
+                        strcmp(val, "2") != 0) {
+                        free(buf); ospkg_db_free(db); return -1;
+                    }
+                    if (!db_kv_token(line, "target", db->target, sizeof(db->target)) ||
+                        !db_kv_token(line, "arch", db->arch, sizeof(db->arch)) ||
+                        !db_kv_token(line, "platform", db->platform, sizeof(db->platform)) ||
+                        !db_kv_token(line, "abi", db->abi, sizeof(db->abi)) ||
+                        !db_kv_token(line, "snapshot", db->snapshot, sizeof(db->snapshot))) {
+                        free(buf); ospkg_db_free(db); return -1;
+                    }
+                    have_meta = true;
+                }
+            }
             pos += l + (nl ? 1 : 0);
             continue;
         }
@@ -133,6 +283,11 @@ int ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db)
             ospkg_db_free(db);
             return -1;
         }
+        if (db->format == 2 && ent.format != 2) {
+            free(buf);
+            ospkg_db_free(db);
+            return -1;
+        }
         if (ospkg_db_upsert(db, &ent) != 0) {
             free(buf);
             ospkg_db_free(db);
@@ -141,6 +296,10 @@ int ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db)
         pos += l + (nl ? 1 : 0);
     }
     free(buf);
+    if (db->format == 2 && !have_meta) {
+        ospkg_db_free(db);
+        return -1;
+    }
     return 0;
 }
 
@@ -160,10 +319,42 @@ int ospkg_db_save(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
     char *out = (char *)malloc(cap);
     if (!out) return -1;
     size_t used = 0;
+    bool v2 = (db->format == 2);
+
+    if (v2) {
+        char hdr[OSPKG_MAX_PATH * 2];
+        const char *target = db->target[0] ? db->target : ctx->target;
+        const char *arch = db->arch[0] ? db->arch : ctx->arch;
+        const char *platform = db->platform[0] ? db->platform : ctx->platform;
+        const char *abi = db->abi[0] ? db->abi : ctx->abi;
+        const char *snapshot = db->snapshot[0] ? db->snapshot : "-";
+        int hn = snprintf(hdr, sizeof(hdr),
+                          "# ospkg-db-v2\n# format=2 target=%s arch=%s platform=%s abi=%s snapshot=%s\n",
+                          target, arch, platform, abi, snapshot);
+        if (hn < 0 || (size_t)hn >= sizeof(hdr)) { free(out); return -1; }
+        if ((size_t)hn + 1 > cap) {
+            while ((size_t)hn + 1 > cap) cap *= 2;
+            char *nb = (char *)realloc(out, cap);
+            if (!nb) { free(out); return -1; }
+            out = nb;
+        }
+        memcpy(out, hdr, (size_t)hn);
+        used = (size_t)hn;
+    }
 
     for (size_t i = 0; i < db->count; i++) {
+        ospkg_db_entry_t copy = db->entries[i];
+        if (v2) {
+            copy.format = 2;
+            if (!copy.disposition[0]) snprintf(copy.disposition, sizeof(copy.disposition), "explicit");
+            if (!copy.domain[0]) snprintf(copy.domain, sizeof(copy.domain), "runtime");
+            if (!copy.platform[0]) snprintf(copy.platform, sizeof(copy.platform), "any");
+            if (!copy.abi[0]) snprintf(copy.abi, sizeof(copy.abi), "any");
+        } else {
+            copy.format = 1;
+        }
         char line[OSPKG_INDEX_MAX_LINE + 2];
-        if (ospkg_db_format_entry(&db->entries[i], line, sizeof(line) - 1) != 0) {
+        if (ospkg_db_format_entry(&copy, line, sizeof(line) - 1) != 0) {
             free(out);
             return -1;
         }
@@ -241,6 +432,104 @@ int ospkg_db_remove(ospkg_db_t *db, const char *name)
     return -1;
 }
 
+static bool db_valid_partition(const char *s)
+{
+    if (!s || !s[0] || strlen(s) >= OSPKG_MAX_PARTITION) return false;
+    for (size_t i = 0; s[i]; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '-')) return false;
+    }
+    return true;
+}
+
+static bool db_valid_disposition_v2(const char *s)
+{
+    return s && (strcmp(s, "managed") == 0 || strcmp(s, "config") == 0 ||
+                 strcmp(s, "protected") == 0);
+}
+
+static bool db_parse_mode_str(const char *s, mode_t *out)
+{
+    size_t n = strlen(s);
+    if (n < 3 || n > 4) return false;
+    unsigned v = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '7') return false;
+        v = (v << 3) | (unsigned)(s[i] - '0');
+    }
+    if (v > 07777u) return false;
+    *out = (mode_t)v;
+    return true;
+}
+
+static bool db_valid_v2_symlink_target(const char *tgt)
+{
+    if (!tgt || !tgt[0]) return false;
+    size_t tl = strlen(tgt);
+    if (tl >= OSPKG_MAX_SYMLINK_TARGET || tgt[0] == '/') return false;
+    for (size_t i = 0; i < tl; i++) {
+        unsigned char c = (unsigned char)tgt[i];
+        if (c < 0x20 || c == 0x7f || c == '\\') return false;
+    }
+    const char *seg = tgt;
+    for (size_t i = 0; i <= tl; i++) {
+        if (i == tl || tgt[i] == '/') {
+            size_t sl = (size_t)(&tgt[i] - seg);
+            if (sl == 0) return false;
+            if (sl == 1 && seg[0] == '.') return false;
+            seg = &tgt[i + 1];
+        }
+    }
+    return true;
+}
+
+static size_t *db_sorted_entry_indices(const ospkg_file_list_t *fl)
+{
+    if (fl->count == 0) return NULL;
+    size_t *idx = (size_t *)malloc(fl->count * sizeof(size_t));
+    if (!idx) return NULL;
+    for (size_t i = 0; i < fl->count; i++) idx[i] = i;
+    for (size_t i = 1; i < fl->count; i++) {
+        size_t cur = idx[i];
+        size_t j = i;
+        while (j > 0 && strcmp(fl->entries[idx[j - 1]].path,
+                                fl->entries[cur].path) > 0) {
+            idx[j] = idx[j - 1];
+            j--;
+        }
+        idx[j] = cur;
+    }
+    return idx;
+}
+
+static int db_format_file_row(const ospkg_file_list_t *fl,
+                              const ospkg_file_entry_t *e,
+                              char *out, size_t out_sz)
+{
+    const char *owner = e->owner[0] ? e->owner : fl->owner;
+    const char *part = e->partition[0] ? e->partition : "root";
+    const char *disp = e->disposition[0] ? e->disposition : "managed";
+    if (e->kind == OSPKG_NODE_SYMLINK) {
+        int n = snprintf(out, out_sz,
+                         "symlink\t%s\t%s\t%s\t%s\t-\t0\t-\t%s",
+                         part, e->path, owner, e->target, disp);
+        return (n < 0 || (size_t)n >= out_sz) ? -1 : 0;
+    }
+    const char *baseline = "-";
+    if (strcmp(disp, "config") == 0) {
+        baseline = (e->config_baseline[0] && strcmp(e->config_baseline, "-") != 0)
+                       ? e->config_baseline : e->sha256;
+    } else if (e->config_baseline[0] && strcmp(e->config_baseline, "-") != 0) {
+        baseline = e->config_baseline;
+    }
+    int n = snprintf(out, out_sz,
+                     "file\t%s\t%s\t%s\t%04o\t%s\t%llu\t%s\t%s",
+                     part, e->path, owner, (unsigned)(e->mode & 07777u),
+                     e->sha256, (unsigned long long)e->size, baseline, disp);
+    return (n < 0 || (size_t)n >= out_sz) ? -1 : 0;
+}
+
 int ospkg_files_list_load(const char *path, ospkg_file_list_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -250,45 +539,135 @@ int ospkg_files_list_load(const char *path, ospkg_file_list_t *out)
         if (errno == ENOENT) return 0;
         return -1;
     }
+    if (memchr(buf, '\0', len) != NULL) {
+        free(buf);
+        return -1;
+    }
+    bool v2 = false;
+    const char *hdr = "# ospkg-files-v2";
+    size_t hdr_len = strlen(hdr);
+    if (len >= hdr_len && memcmp(buf, hdr, hdr_len) == 0 &&
+        (len == hdr_len || buf[hdr_len] == '\n')) {
+        v2 = true;
+    }
+
     size_t pos = 0;
+    bool have_header = false;
+    bool have_meta = false;
     while (pos < len) {
         const char *nl = (const char *)memchr(buf + pos, '\n', len - pos);
         size_t l = nl ? (size_t)(nl - (buf + pos)) : (len - pos);
+        if (l > OSPKG_INDEX_MAX_LINE) goto fail;
+        if (l > 0 && buf[pos + l - 1] == '\r') goto fail;
         if (l == 0) {
             pos += l + (nl ? 1 : 0);
             continue;
         }
-        if (l >= OSPKG_MAX_PATH + 80) {
-            free(buf);
-            ospkg_file_list_free(out);
-            return -1;
-        }
-        char line[OSPKG_MAX_PATH + 80];
+        char line[OSPKG_INDEX_MAX_LINE + 1];
         memcpy(line, buf + pos, l);
         line[l] = '\0';
-        char *tab = strchr(line, '\t');
-        if (!tab) {
-            free(buf);
-            ospkg_file_list_free(out);
-            return -1;
-        }
-        *tab = '\0';
-        const char *sha = line;
-        const char *fp  = tab + 1;
-        if (!ospkg_validate_sha256(sha) || fp[0] != '/') {
-            free(buf);
-            ospkg_file_list_free(out);
-            return -1;
-        }
-        if (ospkg_file_list_push(out, fp, sha, 0644, 0) != 0) {
-            free(buf);
-            ospkg_file_list_free(out);
-            return -1;
+
+        if (v2) {
+            if (!have_header) {
+                if (strcmp(line, "# ospkg-files-v2") != 0) goto fail;
+                have_header = true;
+                pos += l + (nl ? 1 : 0);
+                continue;
+            }
+            if (!have_meta) {
+                const char *prefix = "# format=2 owner=";
+                size_t pl = strlen(prefix);
+                if (strncmp(line, prefix, pl) != 0 || strlen(line) <= pl) goto fail;
+                const char *owner = line + pl;
+                if (!ospkg_validate_name(owner)) goto fail;
+                snprintf(out->owner, sizeof(out->owner), "%s", owner);
+                out->format = 2;
+                have_meta = true;
+                pos += l + (nl ? 1 : 0);
+                continue;
+            }
+            if (line[0] == '#') goto fail;
+            char *fields[10];
+            size_t fi = 0;
+            char *cur = line;
+            for (;;) {
+                if (fi >= 10) goto fail;
+                fields[fi++] = cur;
+                char *tab = strchr(cur, '\t');
+                if (!tab) break;
+                *tab = '\0';
+                cur = tab + 1;
+            }
+            if (fi != 9) goto fail;
+            if (!db_valid_partition(fields[1])) goto fail;
+            if (!ospkg_validate_abs_path(fields[2])) goto fail;
+            if (!ospkg_validate_name(fields[3]) ||
+                strcmp(fields[3], out->owner) != 0) goto fail;
+            if (ospkg_file_list_find(out, fields[2])) goto fail;
+            ospkg_file_entry_t ent;
+            memset(&ent, 0, sizeof(ent));
+            snprintf(ent.partition, sizeof(ent.partition), "%s", fields[1]);
+            snprintf(ent.path, sizeof(ent.path), "%s", fields[2]);
+            snprintf(ent.owner, sizeof(ent.owner), "%s", fields[3]);
+            if (!db_valid_disposition_v2(fields[8])) goto fail;
+            snprintf(ent.disposition, sizeof(ent.disposition), "%s", fields[8]);
+            snprintf(ent.config_baseline, sizeof(ent.config_baseline), "-");
+            if (strcmp(fields[0], "file") == 0) {
+                mode_t mode = 0;
+                if (!db_parse_mode_str(fields[4], &mode)) goto fail;
+                if (!ospkg_validate_sha256(fields[5])) goto fail;
+                uint64_t size = 0;
+                if (!db_parse_u64_str(fields[6], &size)) goto fail;
+                if (strcmp(fields[8], "config") == 0) {
+                    if (!ospkg_validate_sha256(fields[7])) goto fail;
+                    snprintf(ent.config_baseline, sizeof(ent.config_baseline),
+                             "%s", fields[7]);
+                } else if (strcmp(fields[7], "-") != 0) {
+                    goto fail;
+                }
+                ent.kind = OSPKG_NODE_FILE;
+                ent.mode = mode;
+                ent.size = size;
+                snprintf(ent.sha256, sizeof(ent.sha256), "%s", fields[5]);
+            } else if (strcmp(fields[0], "symlink") == 0) {
+                if (!db_valid_v2_symlink_target(fields[4])) goto fail;
+                if (strcmp(fields[5], "-") != 0 ||
+                    strcmp(fields[6], "0") != 0 ||
+                    strcmp(fields[7], "-") != 0) goto fail;
+                if (strcmp(fields[8], "config") == 0) goto fail;
+                ent.kind = OSPKG_NODE_SYMLINK;
+                snprintf(ent.target, sizeof(ent.target), "%s", fields[4]);
+                ent.mode = 0;
+                ent.size = 0;
+            } else {
+                goto fail;
+            }
+            if (ospkg_file_list_push_node(out, &ent) != 0) goto fail;
+        } else {
+            if (line[0] == '#') goto fail;
+            char *tab = strchr(line, '\t');
+            if (!tab) goto fail;
+            *tab = '\0';
+            const char *sha = line;
+            const char *fp = tab + 1;
+            if (!ospkg_validate_sha256(sha) ||
+                !ospkg_validate_abs_path(fp) ||
+                ospkg_file_list_find(out, fp)) goto fail;
+            if (ospkg_file_list_push(out, fp, sha, 0644, 0) != 0) goto fail;
         }
         pos += l + (nl ? 1 : 0);
     }
     free(buf);
+    if (v2 && (!have_header || !have_meta)) {
+        ospkg_file_list_free(out);
+        return -1;
+    }
     return 0;
+
+fail:
+    free(buf);
+    ospkg_file_list_free(out);
+    return -1;
 }
 
 int ospkg_files_list_save(const char *path, const ospkg_file_list_t *fl)
@@ -297,11 +676,53 @@ int ospkg_files_list_save(const char *path, const ospkg_file_list_t *fl)
     char *buf = (char *)malloc(cap);
     if (!buf) return -1;
     size_t used = 0;
-    for (size_t i = 0; i < fl->count; i++) {
-        char line[OSPKG_MAX_PATH + 80];
-        int n = snprintf(line, sizeof(line), "%s\t%s\n",
-                         fl->entries[i].sha256, fl->entries[i].path);
-        if (n < 0 || (size_t)n >= sizeof(line)) {
+    bool v2 = (fl->format == 2);
+    if (v2) {
+        if (!ospkg_validate_name(fl->owner)) {
+            free(buf);
+            return -1;
+        }
+        char hdr[256];
+        int hn = snprintf(hdr, sizeof(hdr),
+                          "# ospkg-files-v2\n# format=2 owner=%s\n", fl->owner);
+        if (hn < 0 || (size_t)hn >= sizeof(hdr) || (size_t)hn + 1 > cap) {
+            free(buf);
+            return -1;
+        }
+        memcpy(buf, hdr, (size_t)hn);
+        used = (size_t)hn;
+    }
+    size_t *order = db_sorted_entry_indices(fl);
+    if (fl->count > 0 && !order) {
+        free(buf);
+        return -1;
+    }
+    for (size_t oi = 0; oi < fl->count; oi++) {
+        size_t i = order ? order[oi] : oi;
+        const ospkg_file_entry_t *e = &fl->entries[i];
+        char line[OSPKG_MAX_PATH + 256];
+        int n;
+        if (v2) {
+            n = db_format_file_row(fl, e, line, sizeof(line));
+            if (n == 0) {
+                size_t l = strlen(line);
+                if (l >= sizeof(line) - 1) {
+                    free(order);
+                    free(buf);
+                    return -1;
+                }
+                line[l++] = '\n';
+                line[l] = '\0';
+                n = (int)l;
+            } else {
+                n = -1;
+            }
+        } else {
+            n = snprintf(line, sizeof(line), "%s\t%s\n", e->sha256, e->path);
+            if (n < 0 || (size_t)n >= sizeof(line)) n = -1;
+        }
+        if (n < 0) {
+            free(order);
             free(buf);
             return -1;
         }
@@ -309,6 +730,7 @@ int ospkg_files_list_save(const char *path, const ospkg_file_list_t *fl)
             while (used + (size_t)n + 1 > cap) cap *= 2;
             char *nb = (char *)realloc(buf, cap);
             if (!nb) {
+                free(order);
                 free(buf);
                 return -1;
             }
@@ -317,6 +739,7 @@ int ospkg_files_list_save(const char *path, const ospkg_file_list_t *fl)
         memcpy(buf + used, line, (size_t)n);
         used += (size_t)n;
     }
+    free(order);
     int rc = ospkg_write_file_atomic(path, buf, used, 0644);
     free(buf);
     return rc;
@@ -346,6 +769,7 @@ int ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
         if (strcmp(de->d_name, self_file) == 0) {
             continue;
         }
+        bool is_system = (strcmp(de->d_name, "system.list") == 0);
         char list_path[OSPKG_MAX_PATH];
         int n = snprintf(list_path, sizeof(list_path), "%s/%s", files_dir, de->d_name);
         if (n < 0 || (size_t)n >= sizeof(list_path)) continue;
@@ -356,13 +780,19 @@ int ospkg_check_file_conflicts(const ospkg_ctx_t *ctx, const char *self_name,
             break;
         }
         for (size_t i = 0; i < new_files->count && rc == OSPKG_OK; i++) {
+            const ospkg_file_entry_t *ne = &new_files->entries[i];
             for (size_t j = 0; j < other.count; j++) {
-                if (strcmp(new_files->entries[i].path, other.entries[j].path) == 0) {
-                    fprintf(stderr, "ospkg: file conflict: %s already owned by %.*s\n",
-                            new_files->entries[i].path, (int)(nlen - 5), de->d_name);
-                    rc = OSPKG_ERR_VERIFY;
-                    break;
+                const ospkg_file_entry_t *oe = &other.entries[j];
+                if (strcmp(ne->path, oe->path) != 0) continue;
+                /* System-managed command links may be shadowed by a native
+                 * package node; they are restored when it is removed. */
+                if (is_system && oe->kind == OSPKG_NODE_SYMLINK) {
+                    continue;
                 }
+                fprintf(stderr, "ospkg: file conflict: %s already owned by %.*s\n",
+                        ne->path, (int)(nlen - 5), de->d_name);
+                rc = OSPKG_ERR_VERIFY;
+                break;
             }
         }
         ospkg_file_list_free(&other);
@@ -377,6 +807,10 @@ int ospkg_check_disk_conflicts(const ospkg_ctx_t *ctx,
 {
     for (size_t i = 0; i < new_files->count; i++) {
         const char *abs_p = new_files->entries[i].path;
+        if (!ospkg_validate_abs_path(abs_p)) {
+            fprintf(stderr, "ospkg: invalid path: %s\n", abs_p);
+            return OSPKG_ERR_VERIFY;
+        }
         /* Check every parent directory component for symlinks or non-dir */
         char walk[OSPKG_MAX_PATH];
         snprintf(walk, sizeof(walk), "%s", abs_p);
@@ -389,7 +823,7 @@ int ospkg_check_disk_conflicts(const ospkg_ctx_t *ctx,
                 }
                 struct stat pst;
                 if (lstat(full_parent, &pst) == 0) {
-                    if (S_ISLNK(pst.st_mode) || !S_ISDIR(pst.st_mode)) {
+                    if (!S_ISDIR(pst.st_mode)) {
                         fprintf(stderr, "ospkg: parent path conflict: %s\n", walk);
                         return OSPKG_ERR_VERIFY;
                     }
@@ -398,20 +832,370 @@ int ospkg_check_disk_conflicts(const ospkg_ctx_t *ctx,
             }
         }
 
-        /* Check target path itself */
         char full[OSPKG_MAX_PATH];
         if (ospkg_join_root(ctx, abs_p, full, sizeof(full)) != 0) {
             return OSPKG_ERR_VERIFY;
         }
         struct stat st;
         if (lstat(full, &st) == 0) {
-            if (S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) {
+            if (!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) {
                 fprintf(stderr, "ospkg: target path type conflict: %s\n", abs_p);
                 return OSPKG_ERR_VERIFY;
             }
         }
     }
     return OSPKG_OK;
+}
+
+int ospkg_system_link_lookup(const ospkg_ctx_t *ctx, const char *abs_path,
+                             char *out_target, size_t out_sz)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "files/system.list", p, sizeof(p)) != 0) return -1;
+    ospkg_file_list_t fl;
+    if (ospkg_files_list_load(p, &fl) != 0) return -1;
+    int rc = -1;
+    for (size_t i = 0; i < fl.count; i++) {
+        const ospkg_file_entry_t *e = &fl.entries[i];
+        if (e->kind == OSPKG_NODE_SYMLINK &&
+            strcmp(e->path, abs_path) == 0) {
+            if (out_target && out_sz > 0) {
+                int n = snprintf(out_target, out_sz, "%s", e->target);
+                if (n < 0 || (size_t)n >= out_sz) rc = -1;
+                else rc = 0;
+            } else {
+                rc = 0;
+            }
+            break;
+        }
+    }
+    ospkg_file_list_free(&fl);
+    return rc;
+}
+
+static bool db_db_owns_path(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                            const char *path, const char *skip_owner)
+{
+    for (size_t i = 0; i < db->count; i++) {
+        const char *name = db->entries[i].name;
+        if (skip_owner && strcmp(name, skip_owner) == 0) continue;
+        char rel[OSPKG_MAX_PATH];
+        snprintf(rel, sizeof(rel), "files/%s.list", name);
+        char lp[OSPKG_MAX_PATH];
+        if (ospkg_pkg_path(ctx, rel, lp, sizeof(lp)) != 0) continue;
+        ospkg_file_list_t fl;
+        if (ospkg_files_list_load(lp, &fl) != 0) continue;
+        bool hit = (ospkg_file_list_find_const(&fl, path) != NULL);
+        ospkg_file_list_free(&fl);
+        if (hit) return true;
+    }
+    return false;
+}
+
+int ospkg_restore_system_links(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                               const char *skip_owner)
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "files/system.list", p, sizeof(p)) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    struct stat slst;
+    if (lstat(p, &slst) != 0) {
+        if (errno == ENOENT) return OSPKG_OK;
+        return OSPKG_ERR_IO;
+    }
+    ospkg_file_list_t sys;
+    if (ospkg_files_list_load(p, &sys) != 0) {
+        return OSPKG_ERR_VERIFY;
+    }
+    int rc = OSPKG_OK;
+    for (size_t i = 0; i < sys.count; i++) {
+        const ospkg_file_entry_t *e = &sys.entries[i];
+        if (e->kind != OSPKG_NODE_SYMLINK) continue;
+        if (db && db_db_owns_path(ctx, db, e->path, skip_owner)) {
+            continue;
+        }
+        char full[OSPKG_MAX_PATH];
+        if (ospkg_join_root(ctx, e->path, full, sizeof(full)) != 0) {
+            rc = OSPKG_ERR_IO;
+            break;
+        }
+        struct stat st;
+        if (lstat(full, &st) == 0) {
+            if (S_ISLNK(st.st_mode)) {
+                char cur[OSPKG_MAX_SYMLINK_TARGET];
+                ssize_t rl = readlink(full, cur, sizeof(cur) - 1);
+                if (rl >= 0) {
+                    cur[rl] = '\0';
+                    if (strcmp(cur, e->target) == 0) continue;
+                }
+            } else {
+                /* Do not overwrite an unmanaged file. */
+                rc = OSPKG_ERR_VERIFY;
+                break;
+            }
+        }
+        char parent[OSPKG_MAX_PATH];
+        snprintf(parent, sizeof(parent), "%s", full);
+        char *sl = strrchr(parent, '/');
+        if (sl && sl != parent) {
+            *sl = '\0';
+            if (ospkg_mkdir_p(parent, 0755) != 0) {
+                rc = OSPKG_ERR_IO;
+                break;
+            }
+        }
+        if (ospkg_write_symlink_atomic(full, e->target) != 0) {
+            rc = OSPKG_ERR_IO;
+            break;
+        }
+    }
+    ospkg_file_list_free(&sys);
+    return rc;
+}
+
+int ospkg_owner_query(const ospkg_ctx_t *ctx, const char *abs_path)
+{
+    if (!ospkg_validate_abs_path(abs_path)) {
+        fprintf(stderr, "ospkg: invalid path '%s'\n", abs_path);
+        return OSPKG_ERR_VERIFY;
+    }
+    char files_dir[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "files", files_dir, sizeof(files_dir)) != 0) {
+        return OSPKG_ERR_IO;
+    }
+    DIR *d = opendir(files_dir);
+    if (!d) {
+        if (errno == ENOENT) return OSPKG_OK;
+        return OSPKG_ERR_IO;
+    }
+    char **names = (char **)calloc(OSPKG_INDEX_MAX_RECORDS, sizeof(char *));
+    if (!names) {
+        closedir(d);
+        return OSPKG_ERR_IO;
+    }
+    size_t count = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        size_t nlen = strlen(de->d_name);
+        if (nlen <= 5 || strcmp(de->d_name + nlen - 5, ".list") != 0) continue;
+        if (count >= OSPKG_INDEX_MAX_RECORDS) break;
+        names[count] = (char *)malloc(nlen + 1);
+        if (!names[count]) {
+            closedir(d);
+            for (size_t i = 0; i < count; i++) free(names[i]);
+            free(names);
+            return OSPKG_ERR_IO;
+        }
+        memcpy(names[count], de->d_name, nlen + 1);
+        count++;
+    }
+    closedir(d);
+    for (size_t i = 1; i < count; i++) {
+        char *cur = names[i];
+        size_t j = i;
+        while (j > 0 && strcmp(names[j - 1], cur) > 0) {
+            names[j] = names[j - 1];
+            j--;
+        }
+        names[j] = cur;
+    }
+    int rc = OSPKG_OK;
+    for (size_t i = 0; i < count; i++) {
+        char lp[OSPKG_MAX_PATH];
+        int n = snprintf(lp, sizeof(lp), "%s/%s", files_dir, names[i]);
+        if (n < 0 || (size_t)n >= sizeof(lp)) continue;
+        ospkg_file_list_t fl;
+        if (ospkg_files_list_load(lp, &fl) != 0) {
+            rc = OSPKG_ERR_VERIFY;
+            break;
+        }
+        const ospkg_file_entry_t *e = ospkg_file_list_find_const(&fl, abs_path);
+        if (e) {
+            char fallback_owner[OSPKG_MAX_NAME];
+            size_t nlen2 = strlen(names[i]);
+            snprintf(fallback_owner, sizeof(fallback_owner), "%.*s",
+                     (int)(nlen2 > 5 ? nlen2 - 5 : nlen2), names[i]);
+            const char *owner = e->owner[0] ? e->owner :
+                                (fl.owner[0] ? fl.owner : fallback_owner);
+            const char *kind = (e->kind == OSPKG_NODE_SYMLINK) ? "symlink" : "file";
+            const char *val = (e->kind == OSPKG_NODE_SYMLINK) ? e->target : e->sha256;
+            printf("%s\t%s\t%s\t%s\t%s\n", e->path, owner, kind,
+                   e->disposition[0] ? e->disposition : "managed", val);
+        }
+        ospkg_file_list_free(&fl);
+    }
+    for (size_t i = 0; i < count; i++) free(names[i]);
+    free(names);
+    return rc;
+}
+
+int ospkg_files_query(const ospkg_ctx_t *ctx, const char *name)
+{
+    if (!ospkg_validate_name(name)) {
+        fprintf(stderr, "ospkg: invalid package name '%s'\n", name);
+        return OSPKG_ERR_VERIFY;
+    }
+    char rel[OSPKG_MAX_PATH];
+    snprintf(rel, sizeof(rel), "files/%s.list", name);
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, rel, p, sizeof(p)) != 0) return OSPKG_ERR_IO;
+    struct stat st;
+    if (lstat(p, &st) != 0) {
+        fprintf(stderr, "ospkg: package '%s' has no file list\n", name);
+        return OSPKG_ERR_IO;
+    }
+    ospkg_file_list_t fl;
+    if (ospkg_files_list_load(p, &fl) != 0) {
+        fprintf(stderr, "ospkg: invalid file list for '%s'\n", name);
+        return OSPKG_ERR_VERIFY;
+    }
+    size_t *order = db_sorted_entry_indices(&fl);
+    if (fl.count > 0 && !order) {
+        ospkg_file_list_free(&fl);
+        return OSPKG_ERR_IO;
+    }
+    int rc = OSPKG_OK;
+    for (size_t oi = 0; oi < fl.count; oi++) {
+        size_t i = order ? order[oi] : oi;
+        char row[OSPKG_MAX_PATH + 256];
+        if (db_format_file_row(&fl, &fl.entries[i], row, sizeof(row)) != 0) {
+            rc = OSPKG_ERR_VERIFY;
+            break;
+        }
+        printf("%s\n", row);
+    }
+    free(order);
+    ospkg_file_list_free(&fl);
+    return rc;
+}
+
+static bool db_verify_node(const ospkg_ctx_t *ctx, const char *pkg,
+                           const ospkg_file_entry_t *e, bool skip_symlink)
+{
+    char full[OSPKG_MAX_PATH];
+    if (ospkg_join_root(ctx, e->path, full, sizeof(full)) != 0) return false;
+    struct stat st;
+    if (lstat(full, &st) != 0) {
+        printf("missing\t%s\t%s\n", pkg, e->path);
+        return false;
+    }
+    if (e->kind == OSPKG_NODE_SYMLINK) {
+        if (skip_symlink) return true;
+        if (!S_ISLNK(st.st_mode)) {
+            printf("type-mismatch\t%s\t%s\n", pkg, e->path);
+            return false;
+        }
+        char cur[OSPKG_MAX_SYMLINK_TARGET];
+        ssize_t rl = readlink(full, cur, sizeof(cur) - 1);
+        if (rl < 0) {
+            printf("unreadable\t%s\t%s\n", pkg, e->path);
+            return false;
+        }
+        cur[rl] = '\0';
+        if (strcmp(cur, e->target) != 0) {
+            printf("modified\t%s\t%s\n", pkg, e->path);
+            return false;
+        }
+        return true;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        printf("type-mismatch\t%s\t%s\n", pkg, e->path);
+        return false;
+    }
+    if ((st.st_mode & 07777u) != (e->mode & 07777u)) {
+        printf("mode-mismatch\t%s\t%s\n", pkg, e->path);
+        return false;
+    }
+    char sha[OSPKG_MAX_SHA256];
+    if (ospkg_sha256_file(full, sha) != 0) {
+        printf("unreadable\t%s\t%s\n", pkg, e->path);
+        return false;
+    }
+    if (strcmp(sha, e->sha256) != 0) {
+        if (strcmp(e->disposition, "config") == 0) {
+            printf("modified-config\t%s\t%s\n", pkg, e->path);
+        } else {
+            printf("modified\t%s\t%s\n", pkg, e->path);
+        }
+        return false;
+    }
+    return true;
+}
+
+int ospkg_verify_installed(const ospkg_ctx_t *ctx)
+{
+    ospkg_db_t db;
+    if (ospkg_db_load(ctx, &db) != 0) {
+        fprintf(stderr, "ospkg: failed to read installed.db\n");
+        return OSPKG_ERR_IO;
+    }
+    bool bad = false;
+
+    for (size_t i = 0; i < db.count; i++) {
+        const char *name = db.entries[i].name;
+        char rel[OSPKG_MAX_PATH];
+        snprintf(rel, sizeof(rel), "files/%s.list", name);
+        char lp[OSPKG_MAX_PATH];
+        if (ospkg_pkg_path(ctx, rel, lp, sizeof(lp)) != 0) {
+            bad = true;
+            continue;
+        }
+        struct stat lst;
+        if (lstat(lp, &lst) != 0) {
+            printf("missing-list\t%s\n", name);
+            bad = true;
+            continue;
+        }
+        ospkg_file_list_t fl;
+        if (ospkg_files_list_load(lp, &fl) != 0) {
+            printf("invalid-list\t%s\n", name);
+            bad = true;
+            continue;
+        }
+        if (db.format == 2 &&
+            (fl.format != 2 || strcmp(fl.owner, name) != 0)) {
+            printf("untrusted-list\t%s\n", name);
+            bad = true;
+            ospkg_file_list_free(&fl);
+            continue;
+        }
+        for (size_t j = 0; j < fl.count; j++) {
+            if (!db_verify_node(ctx, name, &fl.entries[j], false)) bad = true;
+        }
+        ospkg_file_list_free(&fl);
+    }
+
+    /* Verify system.list records; shadowed system links are exempt. */
+    char sysp[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "files/system.list", sysp, sizeof(sysp)) == 0) {
+        struct stat sst;
+        if (lstat(sysp, &sst) == 0) {
+            ospkg_file_list_t sys;
+            if (ospkg_files_list_load(sysp, &sys) != 0) {
+                printf("invalid-list\tsystem\n");
+                bad = true;
+            } else if (db.format == 2 &&
+                       (sys.format != 2 || strcmp(sys.owner, "system") != 0)) {
+                printf("untrusted-list\tsystem\n");
+                bad = true;
+                ospkg_file_list_free(&sys);
+            } else {
+                for (size_t j = 0; j < sys.count; j++) {
+                    const ospkg_file_entry_t *e = &sys.entries[j];
+                    bool shadowed = false;
+                    if (e->kind == OSPKG_NODE_SYMLINK) {
+                        shadowed = db_db_owns_path(ctx, &db, e->path, NULL);
+                    }
+                    if (!db_verify_node(ctx, "system", e, shadowed)) bad = true;
+                }
+                ospkg_file_list_free(&sys);
+            }
+        }
+    }
+
+    ospkg_db_free(&db);
+    return bad ? OSPKG_ERR_VERIFY : OSPKG_OK;
 }
 
 int ospkg_reboot_pending_read(const ospkg_ctx_t *ctx, char *out_bid, size_t out_sz)
