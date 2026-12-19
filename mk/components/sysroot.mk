@@ -394,7 +394,40 @@ $(STAMPS_DIR)/lz4-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
 	fi
 
 
-# ── sqlite3 adapter (v3.55.0) ─────────────────────────────────────
+# ── sqlite3 adapter (v3.55.0): lock-selected legacy or external ──
+# External mode imports sqlite3-dev from the lock-selected pilot package
+# (tools/pkg/materialize.py); legacy mode keeps the old fetch + compile path.
+ifeq ($(filter legacy external,$(PKG_SQLITE3_SOURCE)),)
+$(error cannot determine sqlite3 source from $(PKG_LOCK) target $(PKG_LOCK_TARGET) (got '$(PKG_SQLITE3_SOURCE)'))
+endif
+ifeq ($(PKG_SQLITE3_SOURCE),external)
+SQLITE3_STAGING := $(STAGING_DIR)/sqlite3
+$(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/sqlite3.stamp FORCE
+	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
+	@src="$(PKG_PKG_ROOT)/sqlite3/sqlite3-dev"; \
+	digest=$$( { sha256sum "$$src/usr/lib/libsqlite3.a" "$$src/usr/include/sqlite3.h" "$$src/usr/include/sqlite3ext.h" "$(PKG_LOCK)"; } | sha256sum | cut -d' ' -f1 ); \
+	old=""; \
+	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
+	if [ "$$digest" != "$$old" ] || [ ! -d "$(SQLITE3_STAGING)" ]; then \
+	  echo "  [sqlite3] importing external sqlite3-dev into staging"; \
+	  rm -rf "$(SQLITE3_STAGING)".tmp; \
+	  mkdir -p "$(SQLITE3_STAGING)".tmp/usr/lib "$(SQLITE3_STAGING)".tmp/usr/include; \
+	  set -e; \
+	  for f in "$$src/usr/lib/libsqlite3.a" "$$src/usr/include/sqlite3.h" "$$src/usr/include/sqlite3ext.h"; do \
+	    test -f "$$f" || { echo "ERROR: missing materialized sqlite3-dev file $$f" >&2; exit 1; }; \
+	  done; \
+	  cp -p "$$src/usr/lib/libsqlite3.a" "$(SQLITE3_STAGING)".tmp/usr/lib/libsqlite3.a; \
+	  cp -p "$$src/usr/include/sqlite3.h" "$(SQLITE3_STAGING)".tmp/usr/include/sqlite3.h; \
+	  cp -p "$$src/usr/include/sqlite3ext.h" "$(SQLITE3_STAGING)".tmp/usr/include/sqlite3ext.h; \
+	  find "$(SQLITE3_STAGING)".tmp -type f ! -name manifest | sed 's|^$(SQLITE3_STAGING).tmp/||' | sort > "$(SQLITE3_STAGING)".tmp/manifest; \
+	  rm -rf "$(SQLITE3_STAGING)"; \
+	  mv "$(SQLITE3_STAGING)".tmp "$(SQLITE3_STAGING)"; \
+	  printf '%s\n' "$$digest" > "$@.receipt"; \
+	  touch "$@"; \
+	else \
+	  echo "  [sqlite3] external sqlite3-dev staging unchanged"; \
+	fi
+else
 # Static libsqlite3.a + public headers (sqlite3.h, sqlite3ext.h) staged into
 # $(STAGING_DIR)/sqlite3 with content-gated input digest. Upstream amalgamation
 # is fetched and SHA-256-verified on demand by scripts/fetch_sqlite3.py.
@@ -456,6 +489,8 @@ $(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(SQLITE3_
 	else \
 	  echo "  [sqlite3] input unchanged"; \
 	fi
+
+endif # external vs legacy sqlite3 adapter
 
 # ── compat-libs staging (R8) ─────────────────────────────────────
 # librt.a stub for the BusyBox link — staged ONLY here and assembled into

@@ -1,8 +1,29 @@
 # mk/components/sqlite3.mk — SQLite3 CLI (/bin/sqlite3) static-PIE adapter
-# (x86_64 + aarch64). Links shell.c + config/sqlite3/os01_shell_compat.c
+# (x86_64 + aarch64), selected per lock source mode:
+#   external — materialized locked sqlite3 output from tools/pkg/materialize.py;
+#              old fetch/compile rules are not defined at all.
+#   legacy   — old thirdpart amalgamation compile path (kept until phase 6).
+
+ifeq ($(filter legacy external,$(PKG_SQLITE3_SOURCE)),)
+$(error cannot determine sqlite3 source from $(PKG_LOCK) target $(PKG_LOCK_TARGET) (got '$(PKG_SQLITE3_SOURCE)'))
+endif
+
+SQLITE3_BIN := $(USER_ARTIFACT_DIR)/sqlite3.elf
+
+ifeq ($(PKG_SQLITE3_SOURCE),external)
+
+$(SQLITE3_BIN): $(PKG_STAMP_DIR)/sqlite3.stamp $(SYSROOT_STAMP)
+	@mkdir -p $(dir $@)
+	@src="$(PKG_PKG_ROOT)/sqlite3/sqlite3/bin/sqlite3"; \
+	test -f "$$src" || { echo "ERROR: missing materialized sqlite3 CLI $$src" >&2; exit 1; }; \
+	cmp -s "$$src" "$@" || cp "$$src" "$@"; \
+	chmod 0755 "$@"
+
+else
+
+# Legacy path: links shell.c + config/sqlite3/os01_shell_compat.c
 # against sysroot libsqlite3.a, libc.a, and libm.a without modifying
 # thirdpart/sqlite3/.
-
 -include $(OS01_ROOT)/thirdpart/sqlite3.manifest
 -include $(OS01_ROOT)/config/sqlite3/sqlite3-flags.mk
 
@@ -13,7 +34,6 @@ SQLITE3_LINKSCRIPT := $(OS01_ROOT)/libc/arch/$(SQLITE3_ARCH_DIR)/user-pie.ld
 SQLITE3_CLI_SRC_ROOT  := $(OS01_ROOT)/$(SQLITE3_SOURCE)
 SQLITE3_CLI_CFG_DIR   := $(OS01_ROOT)/config/sqlite3
 SQLITE3_CLI_BUILD_DIR := $(BUILD_DIR)/thirdparty/sqlite3-cli
-SQLITE3_BIN           := $(USER_ARTIFACT_DIR)/sqlite3.elf
 
 # Fetch + SHA-256-verify the amalgamation before any consumer needs its
 # sources. thirdpart/sqlite3/ is gitignored and absent in a fresh checkout;
@@ -80,6 +100,8 @@ $(SQLITE3_BIN): $(SQLITE3_CLI_BUILD_DIR)/shell.o $(SQLITE3_CLI_BUILD_DIR)/os01_s
 	  -lsqlite3 -lc -lm -o $@
 
 endif
+
+endif # external vs legacy sqlite3
 
 .PHONY: sqlite3
 sqlite3: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SQLITE3_BIN))

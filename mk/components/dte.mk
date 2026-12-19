@@ -1,6 +1,24 @@
 # mk/components/dte.mk — dte text editor (/bin/dte) static-PIE adapter
-# (x86_64 + aarch64). Builds upstream thirdpart/dte (v1.11.1) out-of-tree
-# inside $(BUILD_DIR)/thirdparty/dte without modifying thirdpart/dte/.
+# (x86_64 + aarch64), selected per lock source mode:
+#   external — materialized locked dte output from tools/pkg/materialize.py;
+#   legacy   — upstream thirdpart/dte v1.11.1 out-of-tree build (until phase 6).
+
+ifeq ($(filter legacy external,$(PKG_DTE_SOURCE)),)
+$(error cannot determine dte source from $(PKG_LOCK) target $(PKG_LOCK_TARGET) (got '$(PKG_DTE_SOURCE)'))
+endif
+
+DTE_BIN := $(USER_ARTIFACT_DIR)/dte.elf
+
+ifeq ($(PKG_DTE_SOURCE),external)
+
+$(DTE_BIN): $(PKG_STAMP_DIR)/dte.stamp $(SYSROOT_STAMP)
+	@mkdir -p $(dir $@)
+	@src="$(PKG_PKG_ROOT)/dte/dte/bin/dte"; \
+	test -f "$$src" || { echo "ERROR: missing materialized dte binary $$src" >&2; exit 1; }; \
+	cmp -s "$$src" "$@" || cp "$$src" "$@"; \
+	chmod 0755 "$@"
+
+else
 
 -include $(OS01_ROOT)/thirdpart/dte.manifest
 -include $(OS01_ROOT)/config/dte/dte-sources.mk
@@ -15,7 +33,6 @@ DTE_PATCH_DIR   := $(DTE_CFG_DIR)/patches
 DTE_WORK        := $(BUILD_DIR)/thirdparty/dte
 DTE_OBJ_DIR     := $(DTE_WORK)/obj
 DTE_STAGE_STAMP := $(DTE_WORK)/.stage.stamp
-DTE_BIN         := $(USER_ARTIFACT_DIR)/dte.elf
 
 DTE_ARCH_CFLAGS := $(if $(DTE_A64),-fPIE,-fPIE -mcmodel=small -mno-red-zone)
 
@@ -98,6 +115,8 @@ $(DTE_BIN): $(DTE_OBJS) $(SYSROOT_STAMP) $(DTE_LINKSCRIPT)
 	@$(TARGET_CC) $(DTE_LDFLAGS) $(DTE_OBJS) -lc -o $@
 
 endif
+
+endif # external vs legacy dte
 
 .PHONY: dte
 dte: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(DTE_BIN))

@@ -52,8 +52,8 @@ include $(OS01_ROOT)/mk/tests/host-selection.mk
 # variant artifacts; kernel.mk owns the kernel artifact; uefi.mk owns the
 # UEFI runtime adapter + EFI apps; image.mk owns the rootfs manifest and the
 # disk images; run.mk owns the run/debug/test/validate/clean entry points.
-include $(base)/mk/components/sysroot.mk
 include $(base)/mk/components/packages.mk
+include $(base)/mk/components/sysroot.mk
 include $(base)/mk/components/runtime.mk
 include $(base)/mk/components/kernel.mk
 include $(base)/mk/components/user.mk

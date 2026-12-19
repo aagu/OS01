@@ -8,6 +8,7 @@ SDK_LINKSCRIPT_SRC := $(OS01_ROOT)/libc/arch/$(SDK_ARCH_DIR)/user-pie.ld
 SDK_OUT_DIR ?= $(BUILD_DIR)/pkg/sdk
 SDK_JSON := $(SDK_OUT_DIR)/sdk.json
 SDK_ARCHIVE := $(SDK_OUT_DIR)/sdk.tar
+SDK_INSTALL_STAMPS ?= $(BUILD_DIR)/stamps/kernel-headers-install.stamp $(BUILD_DIR)/stamps/libc-install.stamp
 
 # ── Lock / plan explain (metadata only; never downloads or builds) ───────
 # PKG_FIXTURES selects the self-contained test fixture (lock, image-set roots,
@@ -20,11 +21,22 @@ PKG_CACHE ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/cache,)
 GOAL ?= image
 IMAGE_SET ?= base
 EXTRA_PKGS ?=
+PKG_SOURCES_DIR ?= $(OS01_PKG_SOURCES)
+PKG_SOURCE_DIR ?= $(OS01_PKG_SOURCE_DIR)
+
+# The build-contract fixture profile aliases x86_64-clang's lock target.
+PKG_LOCK_TARGET := $(if $(filter x86_64-clang-fixture,$(PROFILE)),x86_64-clang,$(PROFILE))
+
+# Per-package source mode from config/packages.lock.  An unreadable or
+# malformed lock leaves these empty and userland components raise an explicit
+# error rather than falling back to legacy inputs.
+PKG_SQLITE3_SOURCE := $(shell python3 "$(OS01_ROOT)/tools/pkg/lock_query.py" --lock "$(PKG_LOCK)" --target "$(PKG_LOCK_TARGET)" --package sqlite3 --field source 2>/dev/null)
+PKG_DTE_SOURCE := $(shell python3 "$(OS01_ROOT)/tools/pkg/lock_query.py" --lock "$(PKG_LOCK)" --target "$(PKG_LOCK_TARGET)" --package dte --field source 2>/dev/null)
 
 .PHONY: pkg-explain
 pkg-explain:
 	@python3 "$(OS01_ROOT)/tools/pkg/plan.py" --explain \
-	  --profile "$(PROFILE)" \
+	  --profile "$(PKG_LOCK_TARGET)" \
 	  --lock "$(PKG_LOCK)" \
 	  --set-dir "$(PKG_IMAGE_SET_DIR)" \
 	  --set "$(IMAGE_SET)" \
@@ -38,12 +50,49 @@ pkg-explain:
 	  $(if $(strip $(PKG_MODE)),--mode "$(PKG_MODE)",) \
 	  $(if $(strip $(PKG_SDK_SHA256)),--sdk-sha256 "$(PKG_SDK_SHA256)",)
 
-.PHONY: pkg-sdk
-pkg-sdk: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SDK_INSTALL_STAMPS) $(SDK_LINKSCRIPT_SRC))
+# ── Minimal target SDK (file target; pkg-sdk is the user-facing alias) ───
+$(SDK_JSON): $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SDK_INSTALL_STAMPS) $(SDK_LINKSCRIPT_SRC)) $(OS01_ROOT)/tools/pkg/sdk.py $(OS01_ROOT)/mk/components/packages.mk
 	$(call require_capability,userland)
-	python3 "$(OS01_ROOT)/tools/pkg/sdk.py" \
+	@mkdir -p "$(SDK_OUT_DIR)"
+	@python3 "$(OS01_ROOT)/tools/pkg/sdk.py" \
 	  --profile "$(PROFILE)" --build-dir "$(BUILD_DIR)" \
 	  --staging-dir "$(STAGING_DIR)" --out-dir "$(SDK_OUT_DIR)" \
 	  --target "$(RUNTIME_TARGET_user)" --abi "$(RUNTIME_ABI_user)" \
 	  --toolchain "$(CLANG_ID)" --linker-script-src "$(SDK_LINKSCRIPT_SRC)"
+
+.PHONY: pkg-sdk
+pkg-sdk: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SDK_JSON))
+	$(call require_capability,userland)
 	@echo "  [pkg-sdk] manifest $(SDK_JSON)"
+
+# ── External package materialization (lock-driven cache + stage tree) ────
+PKG_PKG_ROOT := $(BUILD_DIR)/pkg/packages
+PKG_STAMP_DIR := $(BUILD_DIR)/pkg/stamps
+
+ifeq ($(filter userland,$(PROFILE_CAPABILITIES)),userland)
+$(PKG_STAMP_DIR)/sqlite3.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(SDK_JSON)
+	@mkdir -p "$(PKG_STAMP_DIR)"
+	@python3 "$(OS01_ROOT)/tools/pkg/materialize.py" \
+	  --profile "$(PKG_LOCK_TARGET)" --lock "$(PKG_LOCK)" \
+	  --package sqlite3 --stage-dir "$(PKG_PKG_ROOT)/sqlite3" \
+	  --sdk-json "$(SDK_JSON)" \
+	  $(if $(strip $(PKG_CACHE)),--cache "$(PKG_CACHE)",) \
+	  $(if $(strip $(PACKAGES_DIR)),--packages-dir "$(PACKAGES_DIR)",) \
+	  $(if $(strip $(PKG_SOURCES_DIR)),--sources-dir "$(PKG_SOURCES_DIR)",) \
+	  $(if $(strip $(PKG_SOURCE_DIR)),--source-dir "$(PKG_SOURCE_DIR)",) \
+	  $(if $(filter 1,$(OFFLINE)),--offline,)
+	@touch $@
+
+$(PKG_STAMP_DIR)/dte.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(SDK_JSON)
+	@mkdir -p "$(PKG_STAMP_DIR)"
+	@python3 "$(OS01_ROOT)/tools/pkg/materialize.py" \
+	  --profile "$(PKG_LOCK_TARGET)" --lock "$(PKG_LOCK)" \
+	  --package dte --stage-dir "$(PKG_PKG_ROOT)/dte" \
+	  --sdk-json "$(SDK_JSON)" \
+	  $(if $(strip $(PKG_CACHE)),--cache "$(PKG_CACHE)",) \
+	  $(if $(strip $(PACKAGES_DIR)),--packages-dir "$(PACKAGES_DIR)",) \
+	  $(if $(strip $(PKG_SOURCES_DIR)),--sources-dir "$(PKG_SOURCES_DIR)",) \
+	  $(if $(strip $(PKG_SOURCE_DIR)),--source-dir "$(PKG_SOURCE_DIR)",) \
+	  $(if $(filter 1,$(OFFLINE)),--offline,)
+	@touch $@
+endif
