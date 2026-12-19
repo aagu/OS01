@@ -40,6 +40,7 @@
 
 /* ── Host stub surface (same pattern as test_arena_layout_chain.c) ── */
 int g_log_level = 3;
+int ktest_fault_active(const char *name) { (void)name; return 0; }
 void _log_err_impl(const char *fmt, ...) { (void)fmt; }
 int color_printk(unsigned int FRcolor, unsigned int BKcolor,
                  const char *fmt, ...)

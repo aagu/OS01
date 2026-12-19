@@ -13,6 +13,7 @@
 #include <arch/aarch64/early_arena.h>
 struct Physical_Memory_Manager PMMngr;
 int g_log_level = 3;
+int ktest_fault_active(const char *name) { return name && strcmp(name, "aarch64.m1.arena_exhaust") == 0; }
 void _log_err_impl(const char *fmt, ...) { (void)fmt; }
 /* Task 3: early_arena.c now reads kmalloc_cache_size[].size via
  * slab_layout_compute(). Same stub as test_early_arena.c. */
