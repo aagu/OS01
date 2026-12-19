@@ -44,19 +44,6 @@ $(TEST_BLD)/aarch64_ram_map_stub.o: $(TEST_MOCK)/aarch64_ram_map_stub.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_pmm_ram_rel_index.o: $(TEST_CASES)/test_pmm_ram_rel_index.c \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC) -c $< -o $@
-
-$(TEST_BLD)/test_pmm_ram_rel_index.elf: $(TEST_BLD)/test_pmm_ram_rel_index.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_reserve_production.o \
-		$(TEST_BLD)/pmm_arch_normalize_stub.o \
-		$(TEST_BLD)/pmm_arch_zone_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
-
 # Slab layout compute
 $(TEST_BLD)/test_slab_layout_compute.o: $(TEST_CASES)/test_slab_layout_compute.c \
 		$(TESTS_DIR)/kernel/include/memory/slab.h
@@ -354,24 +341,17 @@ test-page-table-layout: $(TEST_BLD)/test_page_table_layout.elf $(TEST_BLD)/test_
 PMM_RESERVATION_TEST_CFLAGS := $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(KERNEL_INC) \
                                -I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC)
 
-$(TEST_BLD)/test_page_table_reservation.o: $(TEST_CASES)/test_page_table_reservation.c \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_arch.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PMM_RESERVATION_TEST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_page_table_reservation.elf: $(TEST_BLD)/test_page_table_reservation.o \
+# Aggregated PMM RAM-relative index & page table reservation suite
+LINK_CFLAGS_pmm-reservation-suite = $(PMM_RESERVATION_TEST_CFLAGS)
+LINK_GROUP_pmm-reservation-suite := \
 		$(TEST_BLD)/pmm_production.o \
 		$(TEST_BLD)/pmm_reserve_production.o \
 		$(TEST_BLD)/pmm_arch_normalize_stub.o \
 		$(TEST_BLD)/pmm_arch_zone_stub.o \
 		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
 
 .PHONY: test-page-table-reservation
-test-page-table-reservation: $(TEST_BLD)/test_page_table_reservation.elf
+test-page-table-reservation: $(TEST_BLD)/test_pmm_reservation_suite.elf
 	$<
 
 # Early arena

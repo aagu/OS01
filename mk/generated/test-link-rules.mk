@@ -354,6 +354,12 @@ $(TEST_BLD)/test_percpu_dynamic.o: $(TEST_CASES)/test_percpu_dynamic.c
 $(TEST_BLD)/test_percpu_dynamic.elf: $(TEST_BLD)/test_percpu_dynamic.o $(LINK_GROUP_percpu-dynamic)
 	$(HOST_CC) $(LINK_LDFLAGS_percpu-dynamic) -o $@ $^
 
+$(TEST_BLD)/test_pmm_reservation_suite.o: $(TEST_CASES)/test_pmm_reservation_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-reservation-suite)),$(LINK_CFLAGS_pmm-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_pmm_reservation_suite.elf: $(TEST_BLD)/test_pmm_reservation_suite.o $(LINK_GROUP_pmm-reservation-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_pmm-reservation-suite) -o $@ $^
+
 $(TEST_BLD)/test_poll_signal_classification.o: $(TEST_CASES)/test_poll_signal_classification.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll)),$(LINK_CFLAGS_poll),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
