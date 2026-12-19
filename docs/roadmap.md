@@ -16,7 +16,7 @@
 | **P3** | GUI | 3 | 优化验证 2（libc/可选能力、wm-viewer 窗口装饰圆角/直角不一致）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余 `lseek` 归位/可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 1 | `VER-5`（`VER-1`、`VER-2`、`VER-3`、`VER-4`、`DUP-21` 已闭环；仅余实机 Bring-up 手册） |
+| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 0 | —（`VER-1`–`VER-5`、`DUP-21` 全部闭环） |
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 0 | — |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
@@ -36,7 +36,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`VER-5`** | **中** | **现代双架构实机 Bring-up 架构手册与驱动接入模板**：沉淀 RPi 5（BCM2712/RP1/MIP/VideoCore mailbox）、Dragon Q8B（SC8280XP/ACPI/GICv3 ITS/SPMI/SDHCI-MSM）与 `x86_64` 的共性硬件抽象文档与极简驱动接入范例 | 已有三平台实机取证与 `docs/driver/` | 输出可独立阅读的双架构实机 Bring-up 指南与标准驱动接入清单，并纳入 `docs/README.md` 索引 |
 
 ### 主线 B：垂直整合极简图形工作台（方向四）
 
@@ -49,7 +48,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 1. **阶段一（已闭环）**：`VER-1`（AArch64 跨核 IPI quiesce ✅）与 `WB-1`（BSD `kqueue`/`kevent` + 事件驱动 `user/wm` 消除 20ms 轮询 ✅）均已完成。
 2. **阶段二（已闭环）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架与写序加固 ✅）→ `VER-3`（mini-lockdep 与确定性并发测试 ✅）→ `VER-4`（双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布 ✅）。
-3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + 双架构 WM E2E ✅）→ `WB-4`（`libgui` 帧时序/资源生命周期/归档审计 ✅）→ `WB-3`（网络透明 `wm_proto` v2 + 主力机原生 SDL2 viewer ✅）→ `VER-5`（实机 Bring-up 手册）。
+3. **阶段三（已闭环）**：`WB-2`（多窗口开发者工作台 + 双架构 WM E2E ✅）→ `WB-4`（`libgui` 帧时序/资源生命周期/归档审计 ✅）→ `WB-3`（网络透明 `wm_proto` v2 + 主力机原生 SDL2 viewer ✅）→ `VER-5`（双架构实机 Bring-up 手册与驱动接入模板 ✅）。
 
 ---
 
@@ -154,6 +153,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **主线 A `VER-5`：现代双架构实机 Bring-up 架构手册与驱动接入模板**（新增 [`driver/bringup-guide.md`](driver/bringup-guide.md)，沉淀 `x86_64` / RPi 5 / Dragon Q8B 三平台对照矩阵、`boot_context` v6 + 6 类 `boot_ext` TLV 契约、启动阶段与 `/dev` 延迟发布机制、基于 `VER-4` `serial_udm.c` 的极简 `platform_driver` 模板及标准驱动接入清单，并纳入 `docs/README.md` 索引） | 12-19 | [bringup-guide](driver/bringup-guide.md) |
 | **主线 B `WB-4`：`libgui` 统一帧时序、显式引用计数 `surface`/`layer` 生命周期与静态归档成员审计收口**（新增纯 C11 零浮点 128 采样帧时序子系统 `gui_timing` 含 nearest-rank `p50`/`p95`/`p99`、分阶段计时、EAGAIN 剔除与分辨率切换重置；新增显式引用计数 `gui_surface_t`/`gui_layer_t`、`GUI_SURFACE_BUDGET_BYTES`（16 MiB）预算、≤64 KiB 池优先+mmap 回退及平台销毁零 UAF 匿名 `mmap` 迁移；新增 `test_gui_timing` 与 `test_gui_lifecycle` 纳入 `test-gui-host`；修复 `libk.a`/`libm.a`/`libgfx.a`/`libwm.a` 删源码陈旧成员残留，新增 `scripts/audit_archive_members.py` 与双架构离线 `test-archive-audit` 门禁及 `ArchiveMemberContractTests`） | 12-19 | [changelog](changelog.md#2026-12-19) |
 | **主线 B `WB-2`：原生开发者工作台闭环（`terminal` + `dte` + `tcc` + `monitor` + 双架构 WM E2E）**（在 `wm_proto` v1 内以 `WM_CAP_CLIPBOARD` 扩展跨窗口 UTF-8 剪贴板 IPC 与断连持久化；`user/terminal` 落地 `Ctrl+Shift+C/V`、鼠标拖拽选区高亮与严格 RFC 4648 OSC 52；`user/monitor` 扩至 64 核 `/proc/stat` 并新增 `libgui` `--windowed` 窗口模式；补齐 `aarch64` `/dev/fb` `mmap` 与 `FBIOSET_MODE` 合成器 `EACCES` 旁路拦截修复；双架构 `wm` / `terminal-wm` / `aarch64-wm` / `aarch64-terminal-wm`（SMP=1 & SMP=2，含 Stage 7a/7b/7c）QEMU E2E 全绿） | 12-19 | [changelog](changelog.md#2026-12-19) |
 | **主线 A `VER-4`：双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布**（新增架构中立桥接 `kernel/driver/serial_udm.c` 与 3 个芯片 `platform_driver`：`uart-ns16550` / `uart-pl011` / `uart-geni`；x86_64 COM1 与 AArch64 PL011/GENI 经 `platform` 总线发布 `/dev/ttyS0` / `/dev/ttyAMA0` / `/dev/ttyMSM0` 并入 `/proc/devices` 与 PM 树，保持早期控制台与 `/dev/serial`/`/dev/tty`/`/dev/tty0` 零回归；扩展 `driver_model_boundary_audit.py` 并新增 `test_serial_udm` 宿主契约测试） | 12-19 | [changelog](changelog.md#2026-12-19) |

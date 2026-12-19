@@ -28,7 +28,7 @@ docs/
 ├── signal/       [signal.md](signal/signal.md)                        ← 信号投递 / handler / sigreturn
 ├── time/         [timer.md](time/timer.md)                            ← clocksource / clockevent
 ├── fs/           [filesystem.md](fs/filesystem.md) + [io-multiplexing.md](fs/io-multiplexing.md)
-├── driver/       [driver.md](driver/driver.md) + [usb-hid-qualification.md](driver/usb-hid-qualification.md) + [aarch64-usb-boot-qualification.md](driver/aarch64-usb-boot-qualification.md)  ← keyboard / serial / ahci / e1000 / fb / xHCI / USB MSC / USB HID / aarch64 USB 引导
+├── driver/       [driver.md](driver/driver.md) + [bringup-guide.md](driver/bringup-guide.md) + [usb-hid-qualification.md](driver/usb-hid-qualification.md) + [aarch64-usb-boot-qualification.md](driver/aarch64-usb-boot-qualification.md)  ← 双架构 Bring-up 手册与驱动模板 / keyboard / serial / ahci / e1000 / fb / xHCI / USB MSC / USB HID / aarch64 USB 引导
 ├── net/          [network.md](net/network.md)                         ← lwIP + 驱动 + socket
 ├── gui/          [gui.md](gui/gui.md)                                 ← 2D 图形 + 终端 + 游戏
 ├── log/          [log.md](log/log.md)                                 ← 日志子系统 + DEBUG_CHANNELS
