@@ -1182,7 +1182,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_el0",
@@ -1192,7 +1195,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_el0_irq",
@@ -1202,7 +1208,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_el0_preempt",
@@ -1212,7 +1221,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_el0_switch",
@@ -1222,7 +1234,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_el0_task",
@@ -1232,7 +1247,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_pt_vmm",
@@ -1242,7 +1260,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_ap",
@@ -1252,7 +1273,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_blocker",
@@ -1262,7 +1286,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_entry",
@@ -1272,7 +1299,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_idle",
@@ -1282,7 +1312,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_irq",
@@ -1292,7 +1325,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_reclaim",
@@ -1302,7 +1338,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_regs",
@@ -1312,7 +1351,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_timer",
@@ -1322,7 +1364,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_sched_yield",
@@ -1332,7 +1377,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_exec",
@@ -1342,7 +1390,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_fork_cow",
@@ -1352,7 +1403,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_mm",
@@ -1362,7 +1416,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_runtime_asid",
@@ -1372,7 +1429,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_runtime_irq",
@@ -1382,7 +1442,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_runtime_migration",
@@ -1392,7 +1455,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_runtime_smp",
@@ -1402,7 +1468,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_signal",
@@ -1412,7 +1481,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_svc_uaccess",
@@ -1422,7 +1494,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_task_lifecycle",
@@ -1432,7 +1507,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_vm",
@@ -1442,7 +1520,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_user_waitpid",
@@ -1452,7 +1533,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aarch64_vfs",
@@ -1462,7 +1546,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.admission",
@@ -1472,7 +1559,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.arch_atomic_u64_or_and",
@@ -1482,7 +1572,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.aslr_mmap",
@@ -1492,7 +1585,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.at_random_entropy",
@@ -1502,7 +1598,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.at_random_layout",
@@ -1512,7 +1611,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.at_random_layout_even",
@@ -1522,7 +1624,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.at_random_strong_only",
@@ -1532,7 +1637,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.bcache_smp_coherence",
@@ -1542,7 +1650,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.canary_single_source",
@@ -1552,7 +1663,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.cpu_features",
@@ -1562,7 +1676,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.deep_copy_argv_empty",
@@ -1572,7 +1689,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.deep_copy_argv_overcap",
@@ -1582,7 +1702,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.default-mask",
@@ -1592,7 +1715,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.dynamic_smp_last_cpu",
@@ -1602,7 +1728,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.entropy_quality_selftest_current_mode",
@@ -1612,7 +1741,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.entry",
@@ -1622,7 +1754,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.exec_retire",
@@ -1632,7 +1767,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_block_alloc",
@@ -1642,7 +1780,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_dirent_roundtrip",
@@ -1652,7 +1793,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_inode_alloc",
@@ -1662,7 +1806,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_magic",
@@ -1672,7 +1819,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_sparse_read",
@@ -1682,7 +1832,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_struct_sizes",
@@ -1692,7 +1845,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ext2_write_read",
@@ -1702,7 +1858,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.fd_refcount",
@@ -1712,7 +1871,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.gpt_crc32",
@@ -1722,7 +1884,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.idle-race",
@@ -1732,7 +1897,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.init_pid",
@@ -1742,7 +1910,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.kernel_mutex",
@@ -1752,7 +1923,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.kthread_self_reap",
@@ -1762,7 +1936,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.msr_safe",
@@ -1772,7 +1949,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.pgrp_signal",
@@ -1782,7 +1962,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.procfs_read_meminfo",
@@ -1792,7 +1975,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.ready",
@@ -1802,7 +1988,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.reap",
@@ -1812,7 +2001,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.remote-wake",
@@ -1822,7 +2014,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.rwlock_basic",
@@ -1832,7 +2027,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.scan-fallback",
@@ -1842,7 +2040,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.sched_accounting",
@@ -1852,7 +2053,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.sched_boot_probe",
@@ -1862,7 +2066,23 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
+    },
+    {
+      "id": "ktest.selftest.sched_scan_wake",
+      "layer": "kernel_selftest",
+      "subsystem": "selftest",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.seqlock_basic",
@@ -1872,7 +2092,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.sgi",
@@ -1882,7 +2105,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.slab_16_caches",
@@ -1892,7 +2118,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.slab_alloc_free",
@@ -1902,7 +2131,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.slab_many_sizes",
@@ -1912,7 +2144,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.spinlock_basic",
@@ -1922,7 +2157,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.symlink_ext2_rollback",
@@ -1932,7 +2170,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.symlink_resolver",
@@ -1942,7 +2183,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.thermal_affinity",
@@ -1952,7 +2196,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.thermal_decode",
@@ -1962,7 +2209,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-busy",
@@ -1972,7 +2222,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-deadline",
@@ -1982,7 +2235,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-global",
@@ -1992,7 +2248,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-idle",
@@ -2002,7 +2261,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-ready",
@@ -2012,7 +2274,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-remote",
@@ -2022,7 +2287,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tick-yield",
@@ -2032,7 +2300,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.timer_jiffies_hz",
@@ -2042,7 +2313,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.timer_tsc_freq",
@@ -2052,7 +2326,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tmpfs_mounted",
@@ -2062,7 +2339,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.tty_vintr",
@@ -2072,7 +2352,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.uaccess",
@@ -2082,7 +2365,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.vfs_mount_root",
@@ -2092,7 +2378,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.wake-switch",
@@ -2102,7 +2391,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.work",
@@ -2112,7 +2404,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.work-sleep",
@@ -2122,7 +2417,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.x86_fork_rollback",
@@ -2132,7 +2430,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.x86_fork_truncate",
@@ -2142,7 +2443,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.x86_intr",
@@ -2152,7 +2456,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "ktest.selftest.yield",
@@ -2162,7 +2469,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "kernel/selftest/selftest.c"
+      "source": "kernel/selftest/selftest.c",
+      "subject": "kernel/selftest/selftest.c",
+      "scope": "kernel_selftest",
+      "requires": []
     },
     {
       "id": "monitor",
@@ -2582,7 +2892,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.42_getdents_dt_lnk",
@@ -2592,7 +2905,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.43_ssp_guard_seeded",
@@ -2602,7 +2918,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.44_ssp_guard_distinct_across_exec",
@@ -2612,7 +2931,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.45_ssp_trip_sigabrt_exec",
@@ -2622,7 +2944,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.46_ssp_trip_sigabrt_fork",
@@ -2632,7 +2957,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.47_ssp_no_false_trip",
@@ -2642,7 +2970,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.48_atexit_lifecycle",
@@ -2652,7 +2983,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.49_brk_read_fresh_page",
@@ -2662,7 +2996,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.50_protected_ranges",
@@ -2672,7 +3009,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.51_fork_brk_isolation",
@@ -2682,7 +3022,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.52_fork_mmap_cow_isolation",
@@ -2692,7 +3035,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.53_cow_kernel_outputs",
@@ -2702,7 +3048,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.54_linux_abi_compat",
@@ -2712,7 +3061,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.54b_user_fault_divzero",
@@ -2722,7 +3074,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.54c_user_fault_write_ro",
@@ -2732,7 +3087,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.54d_user_fault_ud2",
@@ -2742,7 +3100,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.54e_user_fault_gp",
@@ -2752,7 +3113,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.55_libc_alloc",
@@ -2762,7 +3126,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.56_libc_env",
@@ -2772,7 +3139,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.57_libc_stdio",
@@ -2782,7 +3152,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.58_libc_integer",
@@ -2792,7 +3165,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.59_libc_float",
@@ -2802,7 +3178,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.60_libc_scan",
@@ -2812,7 +3191,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.61_libc_time",
@@ -2822,7 +3204,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.62_libc_path_exec",
@@ -2832,7 +3217,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.63_libc_dir",
@@ -2842,7 +3230,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.64_libm",
@@ -2852,7 +3243,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.65_libc_append",
@@ -2862,7 +3256,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.access",
@@ -2872,7 +3269,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.arch_prctl_fs",
@@ -2882,7 +3282,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.aslr_mmap_exec_randomized",
@@ -2892,7 +3295,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.aslr_mmap_fixed_and_bounds",
@@ -2902,7 +3308,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.aslr_mmap_fork_inherit",
@@ -2912,7 +3321,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.aslr_pie",
@@ -2922,7 +3334,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.aslr_stack_randomized",
@@ -2932,7 +3347,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.boot_fat_mount",
@@ -2942,7 +3360,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.brk",
@@ -2952,7 +3373,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.busybox_lines",
@@ -2962,7 +3386,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.chdir_getcwd",
@@ -2972,7 +3399,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.chmod_fchmod",
@@ -2982,7 +3412,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.clock_gettime",
@@ -2992,7 +3425,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.devfs_open_fg",
@@ -3002,7 +3438,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.devfs_open_inherit",
@@ -3012,7 +3451,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.dir_scan_vfs",
@@ -3022,7 +3464,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.dup_dup2",
@@ -3032,7 +3477,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.eevdf_fork_child",
@@ -3042,7 +3490,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.environ_mutation",
@@ -3052,7 +3503,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_date_dyn",
@@ -3062,7 +3516,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_dyn_hole",
@@ -3072,7 +3529,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_dyn_libc",
@@ -3082,7 +3542,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_dyn_link",
@@ -3092,7 +3555,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_dyn_link_baddyn",
@@ -3102,7 +3568,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_dyn_link_gnuabi",
@@ -3112,7 +3581,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_dyn_link_missing",
@@ -3122,7 +3594,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_hostile_argv",
@@ -3132,7 +3607,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_hostile_envp",
@@ -3142,7 +3620,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_interp",
@@ -3152,7 +3633,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exec_replace",
@@ -3162,7 +3646,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.exit_waitpid",
@@ -3172,7 +3659,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.ext2_write",
@@ -3182,7 +3672,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.fatal_signal_exit",
@@ -3192,7 +3685,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.fb_fixed_replace",
@@ -3202,7 +3698,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.fcntl",
@@ -3212,7 +3711,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.fixed_file_replace",
@@ -3222,7 +3724,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.float_precision",
@@ -3232,7 +3737,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.fork_exec_waitpid",
@@ -3242,7 +3750,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.ftruncate_truncate",
@@ -3252,7 +3763,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.getdents64",
@@ -3262,7 +3776,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.getpid_getppid",
@@ -3272,7 +3789,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.getrandom",
@@ -3282,7 +3802,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.gettimeofday",
@@ -3292,7 +3815,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.hostile",
@@ -3302,7 +3828,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.integer_conversions",
@@ -3312,7 +3841,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_abi_edges",
@@ -3322,7 +3854,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_alarm_rounding",
@@ -3332,7 +3867,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_cancel",
@@ -3342,7 +3880,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_cpu_prof",
@@ -3352,7 +3893,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_cpu_sleep_free",
@@ -3362,7 +3906,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_cpu_virt",
@@ -3372,7 +3919,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_default_terminate",
@@ -3382,7 +3932,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_exec_preserve",
@@ -3392,7 +3945,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_fork_clear",
@@ -3402,7 +3958,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_getitimer",
@@ -3412,7 +3971,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_nanosleep_eintr",
@@ -3422,7 +3984,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_one_shot",
@@ -3432,7 +3997,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.itimer_periodic",
@@ -3442,7 +4010,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.kill_deliver",
@@ -3452,7 +4023,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.kill_pgrp",
@@ -3462,7 +4036,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.kqueue",
@@ -3472,7 +4049,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.libc_printf_getopt",
@@ -3482,7 +4062,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.lseek",
@@ -3492,7 +4075,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mkdir_rmdir",
@@ -3502,7 +4088,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mmap_exec_protection",
@@ -3512,7 +4101,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mmap_private_file_eof_tail",
@@ -3522,7 +4114,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mmap_private_file_fork_iso",
@@ -3532,7 +4127,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mmap_private_file_prot_none",
@@ -3542,7 +4140,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mmap_private_file_rw_upgrade",
@@ -3552,7 +4153,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mmap_private_file_write_iso",
@@ -3562,7 +4166,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.mprotect_subrange_cow",
@@ -3572,7 +4179,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.nanosleep",
@@ -3582,7 +4192,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.nanosleep_eintr",
@@ -3592,7 +4205,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.open_close",
@@ -3602,7 +4218,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.openat_dup3_pipe2",
@@ -3612,7 +4231,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.orphan_reparent",
@@ -3622,7 +4244,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.pipe",
@@ -3632,7 +4257,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.poll",
@@ -3642,7 +4270,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.proc_fd",
@@ -3652,7 +4283,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.proc_maps",
@@ -3662,7 +4296,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.proc_status_vmrss",
@@ -3672,7 +4309,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.pselect_bad_ss_len",
@@ -3682,7 +4322,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.pselect_null_sigmask",
@@ -3692,7 +4335,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.pselect_sleep",
@@ -3702,7 +4348,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.pt_tls_exec",
@@ -3712,7 +4361,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.putchar",
@@ -3722,7 +4374,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rbtree_erase_middle",
@@ -3732,7 +4387,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rbtree_insert_order",
@@ -3742,7 +4400,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rbtree_last",
@@ -3752,7 +4413,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rbtree_prev_null",
@@ -3762,7 +4426,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rbtree_prev_traversal",
@@ -3772,7 +4439,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rbtree_stress_100",
@@ -3782,7 +4452,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.read",
@@ -3792,7 +4465,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.readlink",
@@ -3802,7 +4478,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.readv_writev",
@@ -3812,7 +4491,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.realpath_vfs",
@@ -3822,7 +4504,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.reboot",
@@ -3832,7 +4517,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.rename",
@@ -3842,7 +4530,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_basic",
@@ -3852,7 +4543,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_invalid_fd",
@@ -3862,7 +4556,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_multifd",
@@ -3872,7 +4569,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_null_timeout",
@@ -3882,7 +4582,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_sleep",
@@ -3892,7 +4595,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_timeout",
@@ -3902,7 +4608,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_write",
@@ -3912,7 +4621,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.select_zero_timeout",
@@ -3922,7 +4634,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.sendto_user_boundaries",
@@ -3932,7 +4647,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.setpgid_auto_fg",
@@ -3942,7 +4660,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.setpgid_getpgid",
@@ -3952,7 +4673,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.setsid",
@@ -3962,7 +4686,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.sigaction",
@@ -3972,7 +4699,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.signal_handler_sync",
@@ -3982,7 +4712,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.signal_pgrp_basic",
@@ -3992,7 +4725,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.sigprocmask",
@@ -4002,7 +4738,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.sigreturn_saved_frame",
@@ -4012,7 +4751,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.socket_domain",
@@ -4022,7 +4764,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.startup_execvp",
@@ -4032,7 +4777,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.startup_layout",
@@ -4042,7 +4790,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.startup_matrix",
@@ -4052,7 +4803,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.stat_fstat",
@@ -4062,7 +4816,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.stdio_modes",
@@ -4072,7 +4829,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.symlink_create_readlink",
@@ -4082,7 +4842,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.symlink_errors",
@@ -4092,7 +4855,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.symlink_follow_midpath",
@@ -4102,7 +4868,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.symlink_loop_depth",
@@ -4112,7 +4881,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.symlink_stat",
@@ -4122,7 +4894,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.sync",
@@ -4132,7 +4907,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.termios",
@@ -4142,7 +4920,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_basic_join",
@@ -4152,7 +4933,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_cond_and_timeout",
@@ -4162,7 +4946,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_cross_core_mm_quiesce",
@@ -4172,7 +4959,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_detach_churn",
@@ -4182,7 +4972,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_errno_isolation",
@@ -4192,7 +4985,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_futex_same_page",
@@ -4202,7 +4998,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_main_exit_group_exit",
@@ -4212,7 +5011,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_malloc_stdio_stress",
@@ -4222,7 +5024,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_mutex_contention",
@@ -4232,7 +5037,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_once_and_tsd",
@@ -4242,7 +5050,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.thread_vm_smp_stress",
@@ -4252,7 +5063,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.time_conversion",
@@ -4262,7 +5076,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.times",
@@ -4272,7 +5089,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.tiocspgrp",
@@ -4282,7 +5102,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.umask",
@@ -4292,7 +5115,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.uname",
@@ -4302,7 +5128,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.unix_socketpair",
@@ -4312,7 +5141,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.unix_socketpair_errors",
@@ -4322,7 +5154,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.unix_socketpair_shutdown",
@@ -4332,7 +5167,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.unlink",
@@ -4342,7 +5180,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.user_stack_bounds_cow",
@@ -4352,7 +5193,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.user_stack_exec_payload",
@@ -4362,7 +5206,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.user_stack_signal_cow",
@@ -4372,7 +5219,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.user_vm_mapping_policy",
@@ -4382,7 +5232,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.user_vm_shared_independent",
@@ -4392,7 +5245,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.vfs_append",
@@ -4402,7 +5258,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "systest.write",
@@ -4412,7 +5271,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "source": "user/systest/systest.c"
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
     },
     {
       "id": "terminal-present",
@@ -4723,22 +5585,6 @@
       "scenarios": [],
       "source": "hosttests/cases/test_aarch64_gic_target_probe.c",
       "subject": "hosttests/cases/test_aarch64_gic_target_probe.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_handoff_cache",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.aarch64_handoff_cache"
-      ],
-      "link": "aarch64-uefi-boot-memory",
-      "source": "hosttests/cases/test_aarch64_handoff_cache.c",
-      "subject": "aarch64-uefi-boot-memory",
       "scope": "core",
       "requires": []
     },
@@ -5152,22 +5998,6 @@
       "link": "aarch64-topology-parse",
       "source": "hosttests/cases/test_aarch64_topology_parse.c",
       "subject": "aarch64-topology-parse",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_uefi_boot_memory",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.aarch64_memory"
-      ],
-      "link": "aarch64-uefi-boot-memory",
-      "source": "hosttests/cases/test_aarch64_uefi_boot_memory.c",
-      "subject": "aarch64-uefi-boot-memory",
       "scope": "core",
       "requires": []
     },
@@ -5908,6 +6738,34 @@
       "scenarios": [],
       "source": "hosttests/cases/test_boot_tick_handoff.c",
       "subject": "hosttests/cases/test_boot_tick_handoff.c",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_boot_uefi_aarch64_suite",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.uefi.aarch64_handoff_cache",
+        "boot.uefi.aarch64_memory"
+      ],
+      "link": "aarch64-uefi-boot-memory",
+      "subcases": [
+        "test_ctr_dminline_decode",
+        "test_unaligned_range_rounding",
+        "test_flush_all_handoff_regions_and_barriers",
+        "test_skip_absent_optional_regions",
+        "test_flush_external_ext_pages_and_bounds",
+        "test_flush_exact_kernel_spans_skips_holes",
+        "test_null_kernel_spans_and_zero_trampoline_safe",
+        "test_fw_dtb_readable_rules",
+        "test_early_mmio_map_safe_and_overlap_rules"
+      ],
+      "source": "hosttests/cases/test_boot_uefi_aarch64_suite.c",
+      "subject": "aarch64-uefi-boot-memory",
       "scope": "core",
       "requires": []
     },

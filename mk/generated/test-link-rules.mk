@@ -66,12 +66,6 @@ $(TEST_BLD)/test_aarch64_geni_console.o: $(TEST_CASES)/test_aarch64_geni_console
 $(TEST_BLD)/test_aarch64_geni_console.elf: $(TEST_BLD)/test_aarch64_geni_console.o $(LINK_GROUP_geni-console)
 	$(HOST_CC) $(LINK_LDFLAGS_geni-console) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_handoff_cache.o: $(TEST_CASES)/test_aarch64_handoff_cache.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_handoff_cache.elf: $(TEST_BLD)/test_aarch64_handoff_cache.o $(LINK_GROUP_aarch64-uefi-boot-memory)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_mm_quiesce.o: $(TEST_CASES)/test_aarch64_mm_quiesce.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-mm-quiesce)),$(LINK_CFLAGS_aarch64-mm-quiesce),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -120,12 +114,6 @@ $(TEST_BLD)/test_aarch64_topology_parse.o: $(TEST_CASES)/test_aarch64_topology_p
 $(TEST_BLD)/test_aarch64_topology_parse.elf: $(TEST_BLD)/test_aarch64_topology_parse.o $(LINK_GROUP_aarch64-topology-parse)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-topology-parse) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_uefi_boot_memory.o: $(TEST_CASES)/test_aarch64_uefi_boot_memory.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_uefi_boot_memory.elf: $(TEST_BLD)/test_aarch64_uefi_boot_memory.o $(LINK_GROUP_aarch64-uefi-boot-memory)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_uefi_rp1_pci.o: $(TEST_CASES)/test_aarch64_uefi_rp1_pci.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-uefi-pci)),$(LINK_CFLAGS_rp1-uefi-pci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -161,6 +149,12 @@ $(TEST_BLD)/test_boot_ext_tlv.o: $(TEST_CASES)/test_boot_ext_tlv.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-ext-tlv)),$(LINK_CFLAGS_boot-ext-tlv),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_ext_tlv.elf: $(TEST_BLD)/test_boot_ext_tlv.o $(LINK_GROUP_boot-ext-tlv)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-ext-tlv) -o $@ $^
+
+$(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_boot_uefi_aarch64_suite.elf: $(TEST_BLD)/test_boot_uefi_aarch64_suite.o $(LINK_GROUP_aarch64-uefi-boot-memory)
+	$(HOST_CC) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
 
 $(TEST_BLD)/test_cadence_gem.o: $(TEST_CASES)/test_cadence_gem.c
 	@mkdir -p $(TEST_BLD)
