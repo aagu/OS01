@@ -333,14 +333,18 @@ $(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/driver/fb_copy.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@
 
-$(TEST_BLD)/test_fb_state.o: $(TEST_CASES)/test_fb_state.c $(TEST_MOCK)/fb_mode_fixture.h
+$(TEST_BLD)/test_fb_state_suite.o: $(TEST_CASES)/test_fb_state_suite.c \
+		$(TEST_MOCK)/fb_mode_fixture.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_state.elf: $(TEST_BLD)/test_fb_state.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o
+$(TEST_BLD)/test_fb_state_suite.elf: $(TEST_BLD)/test_fb_state_suite.o \
+		$(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o \
+		$(TEST_BLD)/fb_mode_fixture.o
 	$(HOST_CC) -lpthread -o $@ $^
 
-test-fb-state: $(TEST_BLD)/test_fb_state.elf
+.PHONY: test-fb-state
+test-fb-state: $(TEST_BLD)/test_fb_state_suite.elf
 	$<
 
 # MTRR raw readout + guest-side range decoding test (round 3).  The
@@ -397,17 +401,6 @@ $(TEST_BLD)/test_fb_writers.elf: $(TEST_BLD)/test_fb_writers.o $(TEST_BLD)/fb_st
 	$(HOST_CC) -lpthread -Wl,--wrap=fb_is_raw_writable_allowed -o $@ $^
 
 test-fb-writers: $(TEST_BLD)/test_fb_writers.elf
-	$<
-
-# Display ownership coordinator & exclusive writer leases test (Display Ownership Task 1)
-$(TEST_BLD)/test_display_owner.o: $(TEST_CASES)/test_display_owner.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_display_owner.elf: $(TEST_BLD)/test_display_owner.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o
-	$(HOST_CC) -lpthread -o $@ $^
-
-test-display-owner: $(TEST_BLD)/test_display_owner.elf
 	$<
 
 # PCI BGA backend probe and hardware transaction test (QEMU resolution switcher Task 4)
