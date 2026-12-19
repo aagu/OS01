@@ -138,6 +138,12 @@ $(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
 $(TEST_BLD)/test_boot_abi_suite.elf: $(TEST_BLD)/test_boot_abi_suite.o $(LINK_GROUP_boot-abi-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-abi-suite) -o $@ $^
 
+$(TEST_BLD)/test_boot_irq_suite.o: $(TEST_CASES)/test_boot_irq_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-irq-suite)),$(LINK_CFLAGS_boot-irq-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_boot_irq_suite.elf: $(TEST_BLD)/test_boot_irq_suite.o $(LINK_GROUP_boot-irq-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-irq-suite) -o $@ $^
+
 $(TEST_BLD)/test_boot_loader_suite.o: $(TEST_CASES)/test_boot_loader_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-loader-suite)),$(LINK_CFLAGS_boot-loader-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

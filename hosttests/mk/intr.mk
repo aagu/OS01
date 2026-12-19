@@ -666,29 +666,18 @@ $(TEST_BLD)/test_rtc_pie_calibration.o: $(TEST_CASES)/test_rtc_pie_calibration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_boot_irq_context.elf: $(addprefix $(TEST_BLD)/boot2-context/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
-		$(TEST_BLD)/boot2-context/runtime.o $(TEST_BLD)/test_boot_irq_context.o
-	$(HOST_CC) -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections -o $@ $^
+# Aggregated BOOT-2 irq-context & tick-handoff suite (11 cases)
+LINK_CFLAGS_boot-irq-suite = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
+LINK_LDFLAGS_boot-irq-suite = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
+LINK_GROUP_boot-irq-suite := $(addprefix $(TEST_BLD)/boot2-context/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
+		$(TEST_BLD)/boot2-context/runtime.o
 
 $(TEST_BLD)/test_rtc_pie_calibration.elf: $(addprefix $(TEST_BLD)/boot2-rtc/,$(BOOT2_RTC_SOURCES:.c=.o)) \
 		$(TEST_BLD)/boot2-rtc/runtime.o $(TEST_BLD)/test_rtc_pie_calibration.o
 	$(HOST_CC) -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections -o $@ $^
 
-
-$(TEST_BLD)/test_boot_tick_handoff.o: $(TEST_CASES)/test_boot_tick_handoff.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_boot_tick_handoff.elf: $(addprefix $(TEST_BLD)/boot2-context/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
-		$(TEST_BLD)/boot2-context/runtime.o $(TEST_BLD)/test_boot_tick_handoff.o
-	$(HOST_CC) -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections -o $@ $^
-
-.PHONY: test_boot_irq_time_handoff
-test_boot_irq_time_handoff: $(TEST_BLD)/test_boot_tick_handoff.elf
-	$<
-
-.PHONY: test_boot_irq_time_context test_boot_irq_time_rtc
-test_boot_irq_time_context: $(TEST_BLD)/test_boot_irq_context.elf
+.PHONY: test_boot_irq_time_handoff test_boot_irq_time_context test_boot_irq_time_rtc
+test_boot_irq_time_handoff test_boot_irq_time_context: $(TEST_BLD)/test_boot_irq_suite.elf
 	$<
 test_boot_irq_time_rtc: $(TEST_BLD)/test_rtc_pie_calibration.elf
 	$<

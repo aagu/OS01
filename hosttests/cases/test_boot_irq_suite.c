@@ -1,34 +1,15 @@
 /* @os01-test
- * id: test_boot_irq_context
+ * id: test_boot_irq_suite
  * layer: host
- * subsystem: sched
+ * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: boot-irq-suite
  * scenarios: []
  */
-/* hosttests/cases/test_boot_irq_context.c — BOOT-2 Task 2.
- *
- * Compiles the REAL boot orchestrator (kernel/arch/x86_64/platform/
- * boot.c x86_64_boot_subsystems), the REAL BOOT-1 percpu constructor
- * (smp/boot.c x86_64_boot_percpu), the NEW x86 private boot IRQ/time
- * coordinator (platform/boot_irq.c), the REAL PIT driver, tick chain
- * (time/tick.c, time/timer.c, intr/softirq.c) and the REAL IRQ
- * registry/dispatch over the boot_irq_time machine mocks.
- *
- * Pinned (spec §3/§6):
- *   - the orchestrator order is phase3 → x86_64_boot_percpu (GS) →
- *     context-ready → phase4 → runtime-open (PIT start + IF on) →
- *     phase5 → phase6;
- *   - the first sti happens only inside runtime-open after PIT start;
- *     before that the PIT route stays masked and no tick effects exist;
- *   - a pre-GS access traps (poison accessor);
- *   - the late public arch_boot_percpu only VERIFIES (no second GS
- *     install, no reconstruction);
- *   - after runtime-open, one delivery is exactly jiffies+1 /
- *     watchdog+1 / need_resched set, TIMER_SIRQ only on real expiry,
- *     and do_softirq runs registered actions.
- */
+/* Aggregated BOOT-2 irq-context & tick-handoff host suite (11 cases). */
 #include "test_framework.h"
+
 #include <arch/irq.h>
 #include <intr/interrupt.h>
 #include <subsys/subsys.h>
@@ -146,7 +127,7 @@ void arch_register_subsys(void)
                     SUBSYS_FLAG_OPTIONAL);
 }
 
-static void reset_mock(void)
+static void ctx_reset_mock(void)
 {
     trace_n = 0;
     boot2_if_flag = 0;
@@ -180,8 +161,8 @@ static void run_orchestrator(void)
 
 static void orchestrator_order(void)
 {
-    TEST_SUITE("boot2 context: orchestrator phase order");
-    reset_mock();
+    (void)("boot2 context: orchestrator phase order");
+    ctx_reset_mock();
     boot2_sti_hook = record_runtime_open;
     /* apic_info: two enabled LAPIC entries (BSP + one AP). */
     static lapic_entry_t boot2_lapics[2];
@@ -225,8 +206,8 @@ static void orchestrator_order(void)
 
 static void pit_masked_before_runtime(void)
 {
-    TEST_SUITE("boot2 context: PIT masked through prepare/RTC stages");
-    reset_mock();
+    (void)("boot2 context: PIT masked through prepare/RTC stages");
+    ctx_reset_mock();
     static lapic_entry_t pit_lapics[1];
     memset(pit_lapics, 0, sizeof(pit_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
@@ -258,8 +239,8 @@ static void boot2_softirq_action(void *d) { (void)d; softirq_ran++; }
 
 static void runtime_first_tick_effects(void)
 {
-    TEST_SUITE("boot2 context: first runtime tick chain");
-    reset_mock();
+    (void)("boot2 context: first runtime tick chain");
+    ctx_reset_mock();
     static lapic_entry_t pit_lapics[1];
     memset(pit_lapics, 0, sizeof(pit_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
@@ -286,7 +267,7 @@ static void runtime_first_tick_effects(void)
 
 static void pre_gs_poison(void)
 {
-    TEST_SUITE("boot2 context: pre-GS access traps");
+    (void)("boot2 context: pre-GS access traps");
     pid_t pid = fork();
     if (pid == 0) {
         /* Fresh process: GS never installed; a GS read must trap. */
@@ -302,8 +283,8 @@ static void pre_gs_poison(void)
 
 static void late_facade_verify_only(void)
 {
-    TEST_SUITE("boot2 context: late arch_boot_percpu verifies only");
-    reset_mock();
+    (void)("boot2 context: late arch_boot_percpu verifies only");
+    ctx_reset_mock();
     static lapic_entry_t pit_lapics[1];
     memset(pit_lapics, 0, sizeof(pit_lapics));
     memset(&apic_info, 0, sizeof(apic_info));
@@ -320,9 +301,191 @@ static void late_facade_verify_only(void)
     assert_eq(installs_mid, boot2_gs_installs);   /* no second GS install */
 }
 
-static void run_case(const char *name, void (*fn)(void))
+
+/* ── tick_handoff cases (from test_boot_tick_handoff.c) ── */
+#include <setjmp.h>
+extern uint64_t boot2_clocksource_freq;
+extern uint64_t boot2_rdtscp_value;
+extern void (*boot2_kpanic_hook)(void);
+/* production surfaces */
+bool arch_tick_start(void);
+void lapic_timer_calibrate(void);
+bool lapic_timer_start(uint32_t freq_hz);
+void lapic_timer_set_premeasured(uint64_t hz);
+void lapic_timer_init(void);
+int pit_init(void);
+int pit_start(void);
+bool pit_prepared(void);
+
+/* mock surface */
+extern int boot2_if_flag;
+extern unsigned long boot2_irq_enable_calls;
+extern unsigned long boot2_account_tick_calls;
+extern int boot2_tsc_frozen;
+extern int boot2_cpu_id15_answer;
+uint32_t boot2_lapic_get(uint32_t offset);
+void boot2_lapic_reset(void);
+
+
+
+
+void boot2_rtc_ctx_prepare(void);
+
+extern uint8_t boot2_cmos_regs[16];
+extern int boot2_cmos_periodic;
+
+/* test knobs (defined in the runtime, read by shadowed headers) */
+
+
+
+/* wrap passthrough (link contract from Task 1; this suite drives the
+ * real selection). */
+hw_int_controller_t *__real_arch_irq_select_controller(uint32_t gsi);
+
+
+static void th_reset_mock(void)
 {
+    boot2_if_flag = 0;
+    boot2_irq_enable_calls = 0;
+    boot2_account_tick_calls = 0;
+    boot2_tsc_frozen = 0;
+    boot2_cpu_id15_answer = 0;
+    boot2_clocksource_freq = 0;
+    boot2_rdtscp_value = 0;
+    boot2_imr_set(0x21, 0xff);
+    boot2_imr_set(0xA1, 0xff);
+    memset(boot2_cmos_regs, 0, sizeof(boot2_cmos_regs));
+    boot2_cmos_periodic = 0;
+    boot2_lapic_reset();
+    boot2_percpu_reset();
+    /* fresh percpu + context state for this child */
+    struct irq_gsi_range r = { .base = 0, .count = 24 };
+    irq_registry_init_ranges(&r, 1);
+    x86_irq_routes_init(&r, 1);
+    boot2_rtc_ctx_prepare();
+}
+
+static void handoff_success_lapic(void)
+{
+    (void)("boot2 handoff: LAPIC success keeps PIT masked");
+    th_reset_mock();
+    assert_eq(0, pit_init());
+    assert_eq(0, pit_start());          /* PIT is the running source */
+    lapic_timer_set_premeasured(1000000);
+    lapic_timer_calibrate();            /* premeasure path: hz ready */
+    boot2_if_flag = 1;                  /* entry IF=1 must be restored */
+
+    assert_eq(true, arch_tick_start());
+
+    /* LAPIC running: LVT unmasked with periodic bit. */
+    uint32_t lvt = boot2_lapic_get(0x320);
+    assert_eq(0, lvt & (1u << 16));     /* unmasked */
+    assert_true(lvt & (1u << 17));      /* periodic */
+    /* PIT stayed masked through the handoff. */
+    assert_eq(0x01, boot2_imr_get(0x21) & 0x01);
+    /* Accounting published exactly once (the handoff, not a per-tick). */
+    assert_eq(1, (int)boot2_account_tick_calls);
+    assert_eq(1, boot2_if_flag);        /* entry IF restored */
+}
+
+static void handoff_fallback_pit(void)
+{
+    (void)("boot2 handoff: LAPIC failure re-unmasks the PIT");
+    th_reset_mock();
+    assert_eq(0, pit_init());
+    assert_eq(0, pit_start());
+    /* No premeasure, clocksource=0 → TSC window skipped → uncalibrated
+     * LAPIC → start refuses. */
+    boot2_if_flag = 0;
+
+    assert_eq(false, arch_tick_start());
+
+    /* LAPIC stopped/masked after the failed attempt. */
+    assert_true((boot2_lapic_get(0x320) & (1u << 16)) != 0);
+    /* PIT is the valid fallback: unmasked, accounting published once. */
+    assert_eq(0x00, boot2_imr_get(0x21) & 0x01);
+    assert_eq(1, (int)boot2_account_tick_calls);
+    assert_eq(0, boot2_if_flag);
+}
+
+static int fatal_hit;
+static jmp_buf fatal_jb;
+
+static void fatal_jmp_back(void) { longjmp(fatal_jb, 1); }
+
+
+static void handoff_no_pit_fatal(void)
+{
+    (void)("boot2 handoff: no prepared PIT is fatal, no publish");
+    th_reset_mock();
+    /* pit_init deliberately NOT called. */
+    lapic_timer_set_premeasured(0);
+    boot2_clocksource_freq = 0;
+    boot2_kpanic_hook = fatal_jmp_back;
+    if (setjmp(fatal_jb) == 0) {
+        fatal_hit = 1;
+        arch_tick_start();
+        fatal_hit = 0;                  /* no fatal: protocol violation */
+    } else {
+        fatal_hit = 2;                  /* fatal captured */
+    }
+    assert_eq(2, fatal_hit);
+    assert_eq(0, (int)boot2_account_tick_calls);   /* never published */
+}
+
+static void calibrate_bounded_stuck_tsc(void)
+{
+    (void)("boot2 handoff: stuck TSC ends within the pause budget");
+    th_reset_mock();
+    assert_eq(0, pit_init());
+    /* TSC window path: clocksource gives a frequency, premeasure empty. */
+    boot2_clocksource_freq = 1000000000;
+    lapic_timer_set_premeasured(0);
+    boot2_tsc_frozen = 1;               /* TSC never advances */
+
+    /* The OLD unbounded loop hangs here; the bounded budget must return
+     * with the LAPIC still uncalibrated (hz=0 → start refuses). */
+    lapic_timer_calibrate();
+    assert_eq(false, lapic_timer_start(100));
+    assert_true((boot2_lapic_get(0x320) & (1u << 16)) != 0);
+    boot2_tsc_frozen = 0;
+}
+
+static void start_rejects_zero_freq(void)
+{
+    (void)("boot2 handoff: lapic_timer_start rejects freq=0");
+    th_reset_mock();
+    assert_eq(0, pit_init());
+    lapic_timer_set_premeasured(1000000);
+    lapic_timer_calibrate();
+    /* A zero/overflowing argument must fail WITHOUT unmasking. */
+    assert_eq(false, lapic_timer_start(0));
+    assert_true((boot2_lapic_get(0x320) & (1u << 16)) != 0);
+    /* The good path still works and leaves the timer unmasked. */
+    assert_eq(true, lapic_timer_start(100));
+    assert_eq(0, boot2_lapic_get(0x320) & (1u << 16));
+}
+
+static void div2_semantics_compat(void)
+{
+    (void)("boot2 handoff: ÷2 decrement-rate semantics unchanged");
+    th_reset_mock();
+    assert_eq(0, pit_init());
+    /* premeasure path: lapic_timer_hz == premeasured (÷2-folded). */
+    lapic_timer_set_premeasured(1000000);
+    lapic_timer_calibrate();
+    assert_eq(true, lapic_timer_start(100));
+    /* init_count = hz / freq = 10000. */
+    assert_eq(10000u, boot2_lapic_get(0x380));
+    assert_eq(0u, boot2_lapic_get(0x3E0));   /* divisor 0 = ÷2 preserved */
+}
+
+
+static void run_isolated_case(void (*fn)(void))
+{
+    fflush(stdout);
     pid_t pid = fork();
+    assert_true(pid >= 0);
     if (pid == 0) {
         alarm(10);
         setbuf(stdout, NULL);
@@ -332,22 +495,31 @@ static void run_case(const char *name, void (*fn)(void))
     }
     int st = 0;
     waitpid(pid, &st, 0);
-    int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
-    printf("  [%s] %s%s\n", ok ? "PASS" : "FAIL", name,
-           (!ok && WIFSIGNALED(st)) ? " (child signal/fatal)" : "");
-    if (!ok) __test_stats.failed++;
-    else __test_stats.passed++;
-    __test_stats.total++;
+    assert_true(WIFEXITED(st) && WEXITSTATUS(st) == 0);
 }
 
-int main(void)
-{
-    run_case("orchestrator_order", orchestrator_order);
-    run_case("pit_masked_before_runtime", pit_masked_before_runtime);
-    run_case("runtime_first_tick_effects", runtime_first_tick_effects);
-    run_case("pre_gs_poison", pre_gs_poison);
-    run_case("late_facade_verify_only", late_facade_verify_only);
-    printf("\ntest_boot_irq_context: %d total, %d passed, %d failed\n",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+static void fn_orchestrator_order(void) { run_isolated_case(orchestrator_order); }
+static void fn_pit_masked_before_runtime(void) { run_isolated_case(pit_masked_before_runtime); }
+static void fn_runtime_first_tick_effects(void) { run_isolated_case(runtime_first_tick_effects); }
+static void fn_pre_gs_poison(void) { run_isolated_case(pre_gs_poison); }
+static void fn_late_facade_verify_only(void) { run_isolated_case(late_facade_verify_only); }
+static void fn_handoff_success_lapic(void) { run_isolated_case(handoff_success_lapic); }
+static void fn_handoff_fallback_pit(void) { run_isolated_case(handoff_fallback_pit); }
+static void fn_handoff_no_pit_fatal(void) { run_isolated_case(handoff_no_pit_fatal); }
+static void fn_calibrate_bounded_stuck_tsc(void) { run_isolated_case(calibrate_bounded_stuck_tsc); }
+static void fn_start_rejects_zero_freq(void) { run_isolated_case(start_rejects_zero_freq); }
+static void fn_div2_semantics_compat(void) { run_isolated_case(div2_semantics_compat); }
+
+HOST_CASE(boot_irq_suite, orchestrator_order, NULL, fn_orchestrator_order, NULL);
+HOST_CASE(boot_irq_suite, pit_masked_before_runtime, NULL, fn_pit_masked_before_runtime, NULL);
+HOST_CASE(boot_irq_suite, runtime_first_tick_effects, NULL, fn_runtime_first_tick_effects, NULL);
+HOST_CASE(boot_irq_suite, pre_gs_poison, NULL, fn_pre_gs_poison, NULL);
+HOST_CASE(boot_irq_suite, late_facade_verify_only, NULL, fn_late_facade_verify_only, NULL);
+HOST_CASE(boot_irq_suite, handoff_success_lapic, NULL, fn_handoff_success_lapic, NULL);
+HOST_CASE(boot_irq_suite, handoff_fallback_pit, NULL, fn_handoff_fallback_pit, NULL);
+HOST_CASE(boot_irq_suite, handoff_no_pit_fatal, NULL, fn_handoff_no_pit_fatal, NULL);
+HOST_CASE(boot_irq_suite, calibrate_bounded_stuck_tsc, NULL, fn_calibrate_bounded_stuck_tsc, NULL);
+HOST_CASE(boot_irq_suite, start_rejects_zero_freq, NULL, fn_start_rejects_zero_freq, NULL);
+HOST_CASE(boot_irq_suite, div2_semantics_compat, NULL, fn_div2_semantics_compat, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
