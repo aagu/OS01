@@ -131,6 +131,7 @@ class TestRunner:
                  smp=None, qemu_smp=None,
                  session_factory=None, suite="phase-0"):
         self.disk_img = disk_img
+        self.firmware = OVMF_FIRMWARE
         self.timeout = timeout
         self.extra_qemu_args = list(extra_qemu_args) if extra_qemu_args else []
         self.snapshot = snapshot

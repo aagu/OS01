@@ -57,6 +57,7 @@ RETIRED_MACROS: tuple[str, ...] = (
     "BOOT_SERVICES_TEST_OVERLAP",
     "DRIVER_MODEL_FAULT_NAME",
     "TERM_PRESENT_TEST",
+    "ARCH6_FSSTRESS_TEST",
 )
 
 GUARD_BLOCK_RE = re.compile(
@@ -68,6 +69,7 @@ GUARD_BLOCK_RE = re.compile(
 def _scan_files() -> list[Path]:
     files: list[Path] = [ROOT / "Makefile"]
     files.extend(sorted((ROOT / "mk").rglob("*.mk")))
+    files.extend(sorted((ROOT / "config").rglob("*.mk")))
     files.extend(sorted((ROOT / "kernel").rglob("*.c")))
     files.extend(sorted((ROOT / "kernel").rglob("*.h")))
     files.append(ROOT / "kernel" / "Makefile")

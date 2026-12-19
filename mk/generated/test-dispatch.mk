@@ -2,7 +2,7 @@
 TEST_QEMU_SUITE_IDS := aarch64-boot-contract aarch64-core aarch64-sched-strict aarch64-sched-tolerant aarch64-smp aarch64-systest aarch64-user-runtime arch10-capacity arch6-fsstress boot-x86 doom driver-model dynamic-smp-all gui-all intr-x86 kernel-selftest network phase-0 resolution-fault systest systest-repeat terminal-present usb-x86 wm-all x86-runtime-smoke
 
 TEST_QEMU_FLAVOR_arch10-capacity = CAPACITY_TEST=1
-TEST_QEMU_FLAVOR_arch6-fsstress = ARCH6_FSSTRESS_TEST=1
+TEST_QEMU_FLAVOR_arch6-fsstress = OS01_USERSPACE_TEST=1
 TEST_QEMU_FLAVOR_boot-x86 = 
 TEST_QEMU_FLAVOR_doom = DOOM_TEST=1
 TEST_QEMU_FLAVOR_driver-model = 
@@ -18,7 +18,7 @@ TEST_QEMU_FLAVOR_wm-all = OS01_TESTD=1
 TEST_QEMU_FLAVOR_x86-runtime-smoke = 
 
 TEST_QEMU_IMG_arch10-capacity = $(TEST_ARCH10_CAPACITY_IMAGE)
-TEST_QEMU_IMG_arch6-fsstress = $(TEST_ARCH6_FSSTRESS_IMAGE)
+TEST_QEMU_IMG_arch6-fsstress = $(TEST_USERSPACE_TEST_IMAGE)
 TEST_QEMU_IMG_boot-x86 = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_doom = $(TEST_DOOM_IMAGE)
 TEST_QEMU_IMG_driver-model = $(NORMAL_IMAGE)
@@ -42,7 +42,7 @@ aarch64-smp	aarch64-clang	uefi	selftest	1,2,4	512	90	isolated	shared	pr	test-aar
 aarch64-systest	aarch64-clang	uefi	systest	1,2,4	512	150	isolated	shared	pr	test-aarch64 MODE=systest	-	-	strict
 aarch64-user-runtime	aarch64-clang	uefi	user-runtime	16,65	512	300	read-only	shared	nightly	test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=dynamic-smp-product AARCH64_GIC_VERSION=3	-	-	strict
 arch10-capacity	x86_64-clang	x86-qemu	arch10-capacity	1,2	512	120	isolated	shared	nightly	make CAPACITY_TEST=1 test-qemu SUITE=arch10-capacity	_test-suite-prepare	_test-suite-run	strict
-arch6-fsstress	x86_64-clang	x86-qemu	arch6-fsstress	4	512	180	isolated	shared	nightly	make ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress	-	-	strict
+arch6-fsstress	x86_64-clang	x86-qemu	arch6-fsstress	4	512	180	isolated	shared	nightly	make SMP=4 test-qemu SUITE=arch6-fsstress	-	-	strict
 boot-x86	x86_64-clang	x86-qemu	boot-x86	1,2,4,8	512	120	isolated	exclusive	nightly	test-qemu SUITE=boot-x86	_test-suite-prepare	_test-suite-run	strict
 doom	x86_64-clang	x86-qemu	doom-test	1,2	512	240	isolated	shared	nightly	test-qemu SUITE=doom	_test-suite-prepare	_test-suite-run	strict
 driver-model	x86_64-clang	x86-qemu	driver-model	1,2,4	512	180	isolated	shared	nightly	test-qemu SUITE=driver-model	_test-suite-prepare	_test-suite-run	strict

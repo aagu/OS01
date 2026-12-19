@@ -389,7 +389,7 @@ make test-monitor-host CASE=file      # 只跑指定子系统的用例
 | `make OS01_SYSTEST=1 test-qemu SUITE=systest` | `build/<profile>/image/systest/disk.img` | syscall E2E（`OS01_SYSTEST=1`） |
 | `make INITTAB_FILE=config/inittab.test test-qemu SUITE=inittab-phase` | `build/<profile>/image/inittab-test/disk.img` | inittab 阶段派发（`INITTAB_FILE=config/inittab.test`） |
 | `make OS01_NETTEST=1 test-qemu SUITE=network` | `build/<profile>/image/nettest/disk.img` | 网络回归（`OS01_NETTEST=1`） |
-| `make ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress` | `build/<profile>/image/arch6-fsstress/disk.img` | ARCH-6 四核 FS 并发压测（`ARCH6_FSSTRESS_TEST=1` 且 `SMP=4` 为强制 gate；`QEMU_SMP` 若设置必须同为 4） |
+| `make SMP=4 test-qemu SUITE=arch6-fsstress` | `build/<profile>/image/userspace-test/disk.img`（`OS01_USERSPACE_TEST=1`，runner 注入 `test.plan` 步骤） | ARCH-6 四核 FS 并发压测（`SMP=4` 为强制 gate；`QEMU_SMP` 若设置必须同为 4） |
 | `make test-qemu SUITE=gfx` | 普通 `build/<profile>/image/disk.img` | ring-3 gfx / terminal / desktop smoke |
 | `make test-qemu SUITE=resolution` | 普通镜像（每次运行复制为私有副本） | 分辨率切换 surface/session 验收（QMP + `setres`） |
 | `make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution` | `build/<profile>/image/resolution-test/disk.img` | 隔离故障子集（`/dev/fbtest`） |

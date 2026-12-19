@@ -1,8 +1,12 @@
 # config/rootfs.mk — version-controlled disk-image input manifest (spec:
 # "Rootfs manifest"). Programs use the shared discovery list. sh.c is built
 # for development, while /bin/sh remains the BusyBox applet.
-# Flavor-aware program filter: exactly one stress program per variant.
-ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(ARCH6_FSSTRESS_TEST)),$(filter-out sh test_arch10_capacity usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(if $(filter 1,$(CAPACITY_TEST)),$(filter-out sh test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(filter-out sh test_arch10_capacity test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS))))
+# Flavor-aware program filter: the userspace-test image carries the ARCH-6
+# fsstress program (its suite boots this image and injects a test.plan step);
+# the capacity fixture keeps its own CAPACITY_TEST variant (compile-time
+# OS01_NOFILE_CAPACITY); the plain product rootfs ships neither stress
+# program.
+ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(OS01_USERSPACE_TEST)),$(filter-out sh test_arch10_capacity usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(if $(filter 1,$(CAPACITY_TEST)),$(filter-out sh test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(filter-out sh test_arch10_capacity test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS))))
 ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DIR)/$(p).elf:0755) \
                 /bin/busybox=$(USER_ARTIFACT_DIR)/busybox.elf:0755 \
                 /bin/dropbear=$(USER_ARTIFACT_DIR)/dropbear.elf:0755 \

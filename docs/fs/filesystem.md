@@ -96,10 +96,12 @@ A static table of up to `BLOCKDEV_MAX` (8) devices is maintained.
   `bcache_smp_coherence` case (two pinned kthreads: same-sector atomicity,
   concurrent first miss, adjacent-sector isolation, flush behind a held pin,
   exhaustion wait, backend visibility, no leaks).
-- `make ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress` boots the
-  four-CPU stress variant: four workers concurrently create / write / verify /
-  rename / cross-read / delete files on ext2, tmpfs and vfat plus a shared
-  directory race window, with fail-closed marker parsing.
+- `make SMP=4 test-qemu SUITE=arch6-fsstress` boots the unified
+  userspace-test image (`OS01_USERSPACE_TEST=1`, `testd`) and injects an
+  ephemeral `test.plan` step running the stress program: four workers
+  concurrently create / write / verify / rename / cross-read / delete files
+  on ext2, tmpfs and vfat plus a shared directory race window, with
+  fail-closed marker parsing.
 
 ---
 

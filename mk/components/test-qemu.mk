@@ -18,7 +18,7 @@ TEST_SELFTEST_IMAGE := $(BUILD_DIR)/image/selftest/disk.img
 # keeps the serial port clean.
 TEST_TERMINAL_PRESENT_IMAGE := $(BUILD_DIR)/image/user-debug/disk.img
 TEST_ARCH10_CAPACITY_IMAGE := $(BUILD_DIR)/image/arch10-capacity/disk.img
-TEST_ARCH6_FSSTRESS_IMAGE := $(BUILD_DIR)/image/arch6-fsstress/disk.img
+TEST_USERSPACE_TEST_IMAGE := $(BUILD_DIR)/image/userspace-test/disk.img
 # The fd_refcount selftest asserts actual cross-CPU coverage.  Four vCPUs
 # avoid a scheduler-migration false negative seen with the interactive
 # default of two, while keeping this test-only setting independently
@@ -306,9 +306,6 @@ $(error ERROR: test-qemu SUITE=arch10-capacity requires CAPACITY_TEST=1 on the t
 endif
 endif
 ifeq ($(SUITE),arch6-fsstress)
-ifneq ($(filter 1,$(ARCH6_FSSTRESS_TEST)),1)
-$(error ERROR: test-qemu SUITE=arch6-fsstress requires ARCH6_FSSTRESS_TEST=1 on the top-level make invocation)
-endif
 ifneq ($(SMP),4)
 $(error ERROR: test-qemu SUITE=arch6-fsstress requires SMP=4 on the top-level make invocation)
 endif

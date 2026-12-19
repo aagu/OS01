@@ -31,9 +31,6 @@ endif
 ifeq ($(CAPACITY_TEST),1)
 INITTAB_FILE := config/inittab.arch10-capacity
 endif
-ifeq ($(ARCH6_FSSTRESS_TEST),1)
-INITTAB_FILE := config/inittab.arch6-fsstress
-endif
 # The kernel-selftest harness owns the serial console and parses the
 # protocol-v1 trace line by line, so the selftest image must not put a
 # login shell on that console: an unterminated shell prompt can swallow a
