@@ -188,65 +188,26 @@ $(TEST_BLD)/test_thermal_fixup.o: $(TEST_CASES)/test_thermal_fixup.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MSR_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_thermal_fixup.elf: $(TEST_BLD)/test_thermal_fixup.o \
-		$(TEST_BLD)/msr_safe_production.o \
-		$(TEST_BLD)/msr_safe_fixup_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-.PHONY: test-thermal-fixup
-test-thermal-fixup: $(TEST_BLD)/test_thermal_fixup.elf
-	$<
-
-# ── monitor thermal plan, Task 2: BSP-pinned kernel threads ──
-# Host fixture test_thermal_affinity.elf compiles against
-# <sched/task.h> + <sched/internal.h> + <arch/x86_64/msr_safe.h>
-# (regression on Task 1).  The runtime scheduler checks live in
-# kernel/selftest/test_thermal_affinity.c (in-kernel).
-AFFINITY_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
-                        -Wno-unused-function -D__SPINLOCK_H__ -DOS01_HOST_TEST \
-                        -I$(TEST_MOCK)/include $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
-
-$(TEST_BLD)/test_thermal_affinity.o: $(TEST_CASES)/test_thermal_affinity.c \
-		$(TESTS_DIR)/kernel/include/sched/task.h \
-		$(TESTS_DIR)/kernel/include/sched/internal.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/msr_safe.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AFFINITY_HOST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_thermal_affinity.elf: $(TEST_BLD)/test_thermal_affinity.o \
-		$(TEST_BLD)/msr_safe_production.o \
-		$(TEST_BLD)/msr_safe_fixup_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-.PHONY: test-thermal-affinity
-test-thermal-affinity: $(TEST_BLD)/test_thermal_affinity.elf
-	$<
-
-# ── monitor thermal plan, Task 3: pure IA32_THERM_STATUS decoder ──
-# Pure decode lives in kernel/arch/x86_64/cpu/thermal_decode.c so
-# both the kernel build and the host fixture can link it without
-# pulling in the rest of the backend (which needs kernel symbols).
-THERMAL_DECODE_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
-                              -Wno-unused-function -D__SPINLOCK_H__ -DOS01_HOST_TEST \
-                              -I$(TEST_MOCK)/include $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+# ── monitor thermal suite (fixup + affinity + decode, 21 cases) ──
+THERMAL_SUITE_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
+                             -Wno-unused-function -D__SPINLOCK_H__ -DOS01_HOST_TEST \
+                             -I$(TEST_MOCK)/include $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
 
 $(TEST_BLD)/thermal_decode_production.o: \
 		$(TESTS_DIR)/kernel/arch/x86_64/cpu/thermal_decode.c \
 		$(TESTS_DIR)/kernel/include/arch/thermal.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(THERMAL_DECODE_HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(THERMAL_SUITE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_thermal_decode.o: $(TEST_CASES)/test_thermal_decode.c \
-		$(TESTS_DIR)/kernel/include/arch/thermal.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(THERMAL_DECODE_HOST_CFLAGS) -c $< -o $@
+LINK_CFLAGS_thermal-suite = $(THERMAL_SUITE_HOST_CFLAGS)
+LINK_LDFLAGS_thermal-suite = -Wl,--gc-sections
+LINK_GROUP_thermal-suite := \
+	$(TEST_BLD)/msr_safe_production.o \
+	$(TEST_BLD)/msr_safe_fixup_production.o \
+	$(TEST_BLD)/thermal_decode_production.o
 
-$(TEST_BLD)/test_thermal_decode.elf: $(TEST_BLD)/test_thermal_decode.o \
-		$(TEST_BLD)/thermal_decode_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-.PHONY: test-thermal-decode
-test-thermal-decode: $(TEST_BLD)/test_thermal_decode.elf
+.PHONY: test-thermal-fixup test-thermal-affinity test-thermal-decode
+test-thermal-fixup test-thermal-affinity test-thermal-decode: $(TEST_BLD)/test_thermal_suite.elf
 	$<
 
 $(TEST_BLD)/test_monitor_procfs.o: $(TEST_CASES)/test_monitor_procfs.c \

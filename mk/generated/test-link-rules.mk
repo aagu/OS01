@@ -378,6 +378,12 @@ $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 $(TEST_BLD)/test_smp_boot_unified.elf: $(TEST_BLD)/test_smp_boot_unified.o $(LINK_GROUP_smp-boot-unified)
 	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
 
+$(TEST_BLD)/test_thermal_suite.o: $(TEST_CASES)/test_thermal_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_thermal-suite)),$(LINK_CFLAGS_thermal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_thermal_suite.elf: $(TEST_BLD)/test_thermal_suite.o $(LINK_GROUP_thermal-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_thermal-suite) -o $@ $^
+
 $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpumask.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tlb-shootdown-cpumask)),$(LINK_CFLAGS_tlb-shootdown-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
