@@ -1533,17 +1533,6 @@ $(TEST_BLD)/user_vm_range_production.o: $(TESTS_DIR)/kernel/memory/user_vm_range
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_user-vm-range = $(USER_VM_HOST_CFLAGS) -pthread
-LINK_LDFLAGS_user-vm-range = -pthread
-LINK_GROUP_user-vm-range := \
-	$(TEST_BLD)/user_vm_range_production.o \
-	$(TEST_BLD)/user_vm_fault_production.o \
-	$(TEST_BLD)/user_vm_cow_production.o \
-	$(TEST_BLD)/user_vm_heap_production.o \
-	$(TEST_BLD)/vm_area_user_vm_production.o \
-	$(TEST_BLD)/shared_backing_production.o \
-	$(TEST_BLD)/user_resident_production.o \
-	$(TEST_BLD)/user_vm_runtime.o
 
 # ── Bounded user stack writer (User VM 3 Task 1) ──────────────
 # The REAL shared TU, compiled with ARCH_PAGE_OFFSET=0 so a fixture
@@ -1663,27 +1652,6 @@ $(TEST_BLD)/user_stack_build_a64_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_aarch64-user-image-stack = $(USER_VM_HOST_CFLAGS) -pthread
-LINK_LDFLAGS_aarch64-user-image-stack = -pthread
-LINK_GROUP_aarch64-user-image-stack := \
-	$(TEST_BLD)/aarch64_user_image_production.o \
-	$(TEST_BLD)/aarch64_user_elf_production.o \
-	$(TEST_BLD)/elf_layout_a64_production.o \
-	$(TEST_BLD)/elf_load_a64_production.o \
-	$(TEST_BLD)/user_stack_a64_production.o \
-	$(TEST_BLD)/user_stack_build_a64_production.o \
-	$(TEST_BLD)/elf_pie_a64_production.o \
-	$(TEST_BLD)/user_vm_policy_production.o \
-	$(TEST_BLD)/user_vm_fork_production.o \
-	$(TEST_BLD)/vm_area_user_vm_production.o \
-	$(TEST_BLD)/user_vm_range_production.o \
-	$(TEST_BLD)/user_vm_fault_production.o \
-	$(TEST_BLD)/user_vm_cow_production.o \
-	$(TEST_BLD)/user_vm_heap_production.o \
-	$(TEST_BLD)/user_vm_leaf_production.o \
-	$(TEST_BLD)/shared_backing_production.o \
-	$(TEST_BLD)/user_resident_production.o \
-	$(TEST_BLD)/user_vm_runtime.o
 
 # Aggregated user VM range + AArch64 user image/stack suite (@os01-test link: user-vm-stack-suite)
 LINK_CFLAGS_user-vm-stack-suite = $(USER_VM_HOST_CFLAGS) -pthread

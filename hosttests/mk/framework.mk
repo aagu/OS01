@@ -4,16 +4,12 @@
 LINK_GROUP_standalone :=
 
 # Standalone boot_ext TLV unit tests (@os01-test link: boot-ext-tlv)
-LINK_CFLAGS_boot-ext-tlv := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
-LINK_GROUP_boot-ext-tlv :=
 
 # Aggregated boot ABI/TLV suite (@os01-test link: boot-abi-suite)
 LINK_CFLAGS_boot-abi-suite = $(AARCH64_BOOT_DESC_CFLAGS) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
 LINK_GROUP_boot-abi-suite :=
 
 # Standalone OS01EV v2 protocol unit tests (@os01-test link: test-proto)
-LINK_CFLAGS_test-proto := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
-LINK_GROUP_test-proto :=
 
 
 
@@ -154,10 +150,6 @@ $(TEST_BLD)/aarch64_cpu_features_production.o: $(TESTS_DIR)/kernel/arch/aarch64/
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) -c $< -o $@
 
-LINK_CFLAGS_cpu-features = $(KERNEL_INC) $(FRAMEWORK_INC)
-LINK_GROUP_cpu-features := $(TEST_BLD)/cpu_features_production.o \
-                           $(TEST_BLD)/x86_cpu_features_production.o \
-                           $(TEST_BLD)/aarch64_cpu_features_production.o
 
 # Wall-clock timekeeping
 $(TEST_BLD)/timekeeping_production.o: $(TESTS_DIR)/kernel/time/timekeeping.c \
@@ -167,16 +159,12 @@ $(TEST_BLD)/timekeeping_production.o: $(TESTS_DIR)/kernel/time/timekeeping.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
-LINK_CFLAGS_timekeeping = $(KERNEL_INC) $(FRAMEWORK_INC)
-LINK_GROUP_timekeeping := $(TEST_BLD)/timekeeping_production.o
 
 # Aggregated CPU features + timekeeping suite (@os01-test link: cpu-time-suite)
 LINK_CFLAGS_cpu-time-suite = $(KERNEL_INC) $(FRAMEWORK_INC)
 LINK_GROUP_cpu-time-suite := $(LINK_GROUP_cpu-features) $(LINK_GROUP_timekeeping)
 
 # itimer pure math helpers (header-only)
-LINK_CFLAGS_itimer-math = $(KERNEL_INC) $(LIBC_INC) $(FRAMEWORK_INC)
-LINK_GROUP_itimer-math :=
 
 LINK_GROUP_init-backoff :=
 
@@ -205,8 +193,6 @@ $(TEST_BLD)/testd_plan_production.o: $(TESTS_DIR)/user/testd/plan_parse.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR) -c $< -o $@
 
-LINK_CFLAGS_testd-plan := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)
-LINK_GROUP_testd-plan := $(TEST_BLD)/testd_plan_production.o
 
 # ktest runtime config host tests (@os01-test link: ktest-config)
 $(TEST_BLD)/ktest_config_production.o: $(TESTS_DIR)/kernel/selftest/ktest_config.c \
@@ -219,8 +205,6 @@ $(TEST_BLD)/ktest_runner_production.o: $(TESTS_DIR)/kernel/selftest/ktest_runner
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -c $< -o $@
 
-LINK_CFLAGS_ktest-config := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -DOS01_HOST_TEST
-LINK_GROUP_ktest-config := $(TEST_BLD)/ktest_config_production.o $(TEST_BLD)/ktest_runner_production.o
 
 # Aggregated test-framework suite (@os01-test link: test-framework-suite)
 LINK_CFLAGS_test-framework-suite := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
