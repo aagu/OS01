@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "metric_semantics": {
+    "used_blocks": "ext2 superblock blocks_count - free_blocks_count on the rootfs partition",
+    "used_bytes": "used_blocks * block_size",
+    "files": "regular file entries in rootfs.manifest",
+    "inodes_used": "ext2 superblock inodes_count - free_inodes_count",
+    "max_txn_reserve_bytes": "max over package file lists of (sum regular file sizes + 65536 ospkg preflight reserve)"
+  },
+  "measurements": {
+    "x86_64-clang": {
+      "compat": {
+        "block_size": 4096,
+        "blocks_count": 32768,
+        "free_blocks_count": 29583,
+        "used_blocks": 3185,
+        "used_bytes": 13045760,
+        "inodes_count": 32768,
+        "free_inodes_count": 32408,
+        "inodes_used": 360,
+        "files": 203,
+        "dirs": 38,
+        "symlinks": 108,
+        "largest_package": "sqlite3",
+        "largest_package_bytes": 1769376,
+        "max_txn_reserve_bytes": 1834912,
+        "free_bytes": 121171968
+      },
+      "base": {
+        "block_size": 4096,
+        "blocks_count": 32768,
+        "free_blocks_count": 31287,
+        "used_blocks": 1481,
+        "used_bytes": 6066176,
+        "inodes_count": 32768,
+        "free_inodes_count": 32610,
+        "inodes_used": 158,
+        "files": 23,
+        "dirs": 16,
+        "symlinks": 108,
+        "largest_package": "ospkg",
+        "largest_package_bytes": 689592,
+        "max_txn_reserve_bytes": 755128,
+        "free_bytes": 128151552
+      }
+    },
+    "aarch64-clang": {
+      "compat": {
+        "block_size": 4096,
+        "blocks_count": 32768,
+        "free_blocks_count": 29566,
+        "used_blocks": 3202,
+        "used_bytes": 13115392,
+        "inodes_count": 32768,
+        "free_inodes_count": 32409,
+        "inodes_used": 359,
+        "files": 202,
+        "dirs": 38,
+        "symlinks": 108,
+        "largest_package": "sqlite3",
+        "largest_package_bytes": 1746632,
+        "max_txn_reserve_bytes": 1812168,
+        "free_bytes": 121102336
+      },
+      "base": {
+        "block_size": 4096,
+        "blocks_count": 32768,
+        "free_blocks_count": 31282,
+        "used_blocks": 1486,
+        "used_bytes": 6086656,
+        "inodes_count": 32768,
+        "free_inodes_count": 32610,
+        "inodes_used": 158,
+        "files": 23,
+        "dirs": 16,
+        "symlinks": 108,
+        "largest_package": "ospkg",
+        "largest_package_bytes": 601696,
+        "max_txn_reserve_bytes": 667232,
+        "free_bytes": 128131072
+      }
+    }
+  },
+  "budgets": {
+    "x86_64-clang": {
+      "image_set": "base",
+      "max_used_blocks": 1481,
+      "max_used_bytes": 6066176,
+      "max_files": 23,
+      "max_inodes_used": 158,
+      "max_txn_reserve_bytes": 755128,
+      "require_reduction_vs": "compat",
+      "min_free_bytes_for_txn": 755128
+    },
+    "aarch64-clang": {
+      "image_set": "base",
+      "max_used_blocks": 1486,
+      "max_used_bytes": 6086656,
+      "max_files": 23,
+      "max_inodes_used": 158,
+      "max_txn_reserve_bytes": 667232,
+      "require_reduction_vs": "compat",
+      "min_free_bytes_for_txn": 667232
+    }
+  }
+}

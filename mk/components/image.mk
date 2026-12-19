@@ -67,13 +67,25 @@ $(HOST_MKDISK): tools/mkdisk.c tools/Makefile
 ifeq ($(filter rootfs,$(PROFILE_CAPABILITIES)),rootfs)
 
 # ── Variant-scoped image dirs & per-arch packaging parameters ──
-# NORMAL_IMAGE is the fixed normal-image path — the project-root disk.img
-# compat copy and the test-integrity before/after checks always use it.
-NORMAL_IMAGE     := $(BUILD_DIR)/image/disk.img
-NORMAL_IMAGE_DIR := $(BUILD_DIR)/image
+# Set-scoped image roots. IMAGE_SET_ROOT comes from mk/project.mk (the
+# default set keeps build/<profile>/image; non-default sets live under
+# build/<profile>/image/sets/<set>), so different sets never share a
+# writable test disk, staging tree or manifest. Recompute the same value
+# here as a fallback for direct component includes.
+IMAGE_SET_DEFAULT ?= compat
+ifeq ($(origin IMAGE_SET),undefined)
+IMAGE_SET := $(IMAGE_SET_DEFAULT)
+endif
+IMAGE_SET_ROOT ?= $(BUILD_DIR)/image$(if $(filter $(IMAGE_SET),$(IMAGE_SET_DEFAULT)),,/sets/$(IMAGE_SET))
+
+# NORMAL_IMAGE is the fixed normal-image path of this image set — the
+# project-root disk.img compat copy and the test-integrity before/after
+# checks always use it.
+NORMAL_IMAGE     := $(IMAGE_SET_ROOT)/disk.img
+NORMAL_IMAGE_DIR := $(IMAGE_SET_ROOT)
 
 IMAGE_SUBDIR     ?= $(IMAGE_VARIANT)
-IMAGE_DIR        := $(BUILD_DIR)/image$(if $(IMAGE_SUBDIR),/$(IMAGE_SUBDIR))
+IMAGE_DIR        := $(IMAGE_SET_ROOT)$(if $(IMAGE_SUBDIR),/$(IMAGE_SUBDIR))
 DISK_IMG         := $(IMAGE_DIR)/disk.img
 
 ifdef AARCH64_PLATFORM
@@ -160,6 +172,16 @@ doom-notice: $(DOOM_NOTICE_STAMP)
 # legacy manifest path below as the explicit rollback path.
 PKG_COMPOSE_ACTIVE := $(if $(filter x86_64-clang aarch64-clang,$(PROFILE)),$(if $(strip $(IMAGE_VARIANT)$(USER_VARIANT)),,1))
 
+# The v2 compositor only consumes the leading comment header of the
+# template and generates /etc/inittab from the selected packages' startup
+# declarations, so each set has its own template under config/. Legacy
+# variants keep the existing INITTAB_FILE.
+IMAGE_SET_INITTAB_FILE := $(OS01_ROOT)/config/inittab.$(IMAGE_SET)
+ifeq ($(wildcard $(IMAGE_SET_INITTAB_FILE)),)
+IMAGE_SET_INITTAB_FILE := $(INITTAB_FILE)
+endif
+IMAGE_COMPOSE_INITTAB_FILE := $(if $(PKG_COMPOSE_ACTIVE),$(IMAGE_SET_INITTAB_FILE),$(INITTAB_FILE))
+
 ifeq ($(PKG_COMPOSE_ACTIVE),1)
 
 PKG_IMAGE_META_DIR   := $(IMAGE_DIR)/pkg-image
@@ -202,7 +224,7 @@ $(PKG_IMAGE_REPO_STAMP): $(PKG_IMAGE_DEPS) $(PKG_V2_CONFIG_FILES) $(PKG_IMAGE_RU
 
 PKG_IMAGE_COMPOSE_DEPS := $(PKG_IMAGE_REPO_STAMP) $(PKG_V2_CONFIG_FILES) \
 	$(OS01_ROOT)/tools/pkg/compose.py $(OS01_ROOT)/tools/pkg/v2.py $(OS01_ROOT)/tools/pkg/native.py \
-	$(OS01_ROOT)/config/rootfs.mk $(abspath $(INITTAB_FILE)) \
+	$(OS01_ROOT)/config/rootfs.mk $(abspath $(IMAGE_COMPOSE_INITTAB_FILE)) \
 	$(IMAGE_UEFI_APP) $(IMAGE_KERNEL_SRC) $(if $(AARCH64_PLATFORM),$(AARCH64_ESP_CONFIG))
 
 $(ROOTFS_MANIFEST) $(PKG_IMAGE_META_DIR)/esp.manifest &: $(PKG_IMAGE_COMPOSE_DEPS)
@@ -219,7 +241,7 @@ $(ROOTFS_MANIFEST) $(PKG_IMAGE_META_DIR)/esp.manifest &: $(PKG_IMAGE_COMPOSE_DEP
 	  --staging-dir "$(ROOTFS_STAGING)" \
 	  --out-dir "$(PKG_IMAGE_META_DIR)" \
 	  --manifest "$(ROOTFS_MANIFEST)" \
-	  --inittab-template "$(abspath $(INITTAB_FILE))" \
+	  --inittab-template "$(abspath $(IMAGE_COMPOSE_INITTAB_FILE))" \
 	  $(PKG_IMAGE_ESP_ARGS) \
 	  $(if $(filter zstd lz4,$(PKG_COMPRESSION)),--compressor "$(OSPKG_HOST_COMPRESS)",)
 
@@ -229,6 +251,21 @@ $(DISK_IMG): $(ROOTFS_MANIFEST) $(PKG_IMAGE_META_DIR)/esp.manifest $(IMAGE_UEFI_
 	@$(HOST_MKDISK) --output $@ --temp-dir $(dir $@)tmp \
 	  --rootfs-manifest $(ROOTFS_MANIFEST) \
 	  --esp-manifest $(PKG_IMAGE_META_DIR)/esp.manifest
+
+# Measured storage/transaction budget gate (design §6/§8).  CI calls this
+# after building a normal v2 image; the budget file records the compat
+# baseline and the accepted base caps per profile.
+.PHONY: check-image-budget
+check-image-budget: $(DISK_IMG) $(ROOTFS_MANIFEST)
+	@python3 "$(OS01_ROOT)/tools/pkg/image_budget.py" \
+	  --profile "$(PROFILE)" \
+	  --image-set "$(IMAGE_SET)" \
+	  --disk-img "$(DISK_IMG)" \
+	  --manifest "$(ROOTFS_MANIFEST)" \
+	  --meta-dir "$(PKG_IMAGE_META_DIR)" \
+	  --budget "$(OS01_ROOT)/config/image-budget.json" \
+	  --check
+	@echo "  [image-budget] $(PROFILE) IMAGE_SET=$(IMAGE_SET) within budget"
 
 else
 
@@ -301,15 +338,15 @@ $(DISK_IMG): $(ROOTFS_MANIFEST) $(IMAGE_UEFI_APP) $(HOST_MKDISK) $(IMAGE_KERNEL_
 	@$(HOST_MKDISK) --output $@ --efi $(IMAGE_UEFI_APP) \
 	  --temp-dir $(dir $@)tmp --rootfs-manifest $(ROOTFS_MANIFEST) \
 	  --esp-kernel-src $(IMAGE_KERNEL_SRC) $(IMAGE_MKDISK_EXTRA_ARGS)
-
 endif
 
 # Project-root disk.img is a one-way, content-guarded copy of the NORMAL
 # image (legacy entry point) — never the variant image, regardless of
-# variant switches. Only the DEFAULT_PROFILE owns this real compat copy;
-# for any other rootfs profile `disk.img` is a PHONY alias that merely
-# builds $(NORMAL_IMAGE).
-ifeq ($(PROFILE),$(DEFAULT_PROFILE))
+# variant switches. Only the DEFAULT_PROFILE *and* the default IMAGE_SET
+# own this real compat copy; for any other profile or non-default set
+# `disk.img` is a PHONY alias that merely builds $(NORMAL_IMAGE), so
+# explicit set builds never overwrite the default root image.
+ifeq ($(PROFILE)$(IMAGE_SET),$(DEFAULT_PROFILE)$(IMAGE_SET_DEFAULT))
 disk.img: $(NORMAL_IMAGE)
 	@cmp -s $(NORMAL_IMAGE) $@ || cp $(NORMAL_IMAGE) $@
 else

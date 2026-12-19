@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import v2  # noqa: E402
+from tools.pkg import image_budget, native, v2  # noqa: E402
 from tools.pkg.compose import (  # noqa: E402
     ComposeError,
     compose_repo,
@@ -446,6 +446,286 @@ class ComposeFixtureTests(unittest.TestCase):
             out_dir=out,
             manifest_path=out / "rootfs.manifest",
         )
+
+
+class ImageSetContractTests(unittest.TestCase):
+    """IMAGE_SET selection, optional payload boundaries, path isolation and
+    staging invalidation for the production image sets (design §6)."""
+
+    REQUIRED_BASE = {"base-files", "init", "libc", "busybox", "ospkg", "fand"}
+    OPTIONAL_PAYLOADS = {
+        "dropbear", "desktop", "libgui", "tinycc", "games",
+        "apps", "tests", "sqlite3", "dte", "doomgeneric",
+        "ospkg-v2-sentinel",
+    }
+
+    def _closure(self, set_name: str, arch: str = "x86_64") -> list[str]:
+        recipes = native.load_native_recipes(ROOT / "config" / "packages")
+        external = native.load_external_config(
+            ROOT / "config" / "packages" / "external.json"
+        )
+        roots = native.load_set_roots(set_name, ROOT / "config" / "image-sets")
+        available = native.available_packages(recipes, external, arch)
+        return native.select_closure(roots, available)
+
+    def _write_set(self, td_p: Path, name: str, roots: list[str], **extra) -> None:
+        sets = td_p / "sets"
+        sets.mkdir(parents=True, exist_ok=True)
+        data = {"format": 1, "goal": "image", "name": name, "roots": roots}
+        data.update(extra)
+        (sets / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def _make_output(self, *args: str) -> dict[str, str]:
+        proc = subprocess.run(
+            ["make", "--no-print-directory", *args],
+            cwd=str(ROOT), text=True, capture_output=True,
+        )
+        self.assertEqual(
+            proc.returncode, 0,
+            f"make {' '.join(args)} failed:\n{proc.stdout}\n{proc.stderr}",
+        )
+        out: dict[str, str] = {}
+        for line in proc.stdout.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                out[key.strip()] = value.strip()
+        return out
+
+    def test_base_set_excludes_optional_payloads_and_keeps_platform_services(self) -> None:
+        for arch in ("x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                closure = set(self._closure("base", arch))
+                self.assertTrue(self.REQUIRED_BASE <= closure, sorted(closure))
+                self.assertFalse(
+                    closure & self.OPTIONAL_PAYLOADS,
+                    f"base set includes optional payloads for {arch}: "
+                    f"{sorted(closure & self.OPTIONAL_PAYLOADS)}",
+                )
+        # base-files ships the repository config file with its baseline.
+        base_files = json.loads(
+            (ROOT / "config" / "packages" / "base-files" / "recipe.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertIn("/etc/ospkg/repo.conf", base_files["config_files"])
+        self.assertIn(
+            {"from": "source/config/ospkg/repo.conf",
+             "mode": "0644", "path": "/etc/ospkg/repo.conf"},
+            base_files["files"],
+        )
+        # BusyBox provides the shell and network/archive applets used by base.
+        external = json.loads(
+            (ROOT / "config" / "packages" / "external.json").read_text(encoding="utf-8")
+        )
+        applets = set(external["packages"]["busybox"]["applets"])
+        self.assertTrue({"sh", "ash", "wget", "gunzip"} <= applets)
+        # init and the aarch64 thermal daemon remain platform-required services.
+        init_recipe = json.loads(
+            (ROOT / "config" / "packages" / "init" / "recipe.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertIn("/bin/init", [f["path"] for f in init_recipe["files"]])
+        fand = json.loads(
+            (ROOT / "config" / "packages" / "fand" / "recipe.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertTrue(
+            any(
+                entry.get("action") == "once"
+                and entry.get("command") == "/bin/fand"
+                and "aarch64" in entry.get("arches", [])
+                for entry in fand.get("startup", [])
+            ),
+            fand.get("startup"),
+        )
+
+    def test_explicit_sets_select_their_payloads(self) -> None:
+        expectations = {
+            "ssh": ({"dropbear", "fand"}, {"desktop", "tinycc", "games", "tests", "apps"}),
+            "desktop": ({"desktop", "libgui", "fand"}, {"dropbear", "tinycc", "games", "tests"}),
+            "dev": ({"tinycc", "fand"}, {"dropbear", "desktop", "games", "tests"}),
+            "games": ({"games", "libgui", "fand"}, {"dropbear", "desktop", "tinycc", "tests"}),
+            "test-suite": ({"tests", "libgui", "fand"}, {"dropbear", "desktop", "tinycc", "games"}),
+            "test-gui": ({"desktop", "games", "tests", "fand"}, {"dropbear", "tinycc"}),
+            "test-monitor": ({"desktop", "apps", "tests", "fand"}, {"dropbear", "tinycc", "games"}),
+            "test-driver": ({"apps", "libgui", "fand"}, {"dropbear", "desktop", "tinycc", "games", "tests"}),
+        }
+        for set_name, (required, forbidden) in expectations.items():
+            for arch in ("x86_64", "aarch64"):
+                with self.subTest(set=set_name, arch=arch):
+                    closure = set(self._closure(set_name, arch))
+                    self.assertTrue(required <= closure, f"{set_name}: {sorted(closure)}")
+                    self.assertFalse(
+                        closure & forbidden,
+                        f"{set_name} includes unexpected payloads: "
+                        f"{sorted(closure & forbidden)}",
+                    )
+
+    def test_image_set_paths_are_isolated_and_variants_stay_in_set_root(self) -> None:
+        default = self._make_output("PROFILE=x86_64-clang", "print-image-set")
+        default_set = default["image_set"]
+        default_root = ROOT / "build" / "x86_64-clang" / "image"
+        self.assertEqual(Path(default["image_set_root"]), default_root)
+        seen_paths = {Path(default["disk_img"])}
+        for set_name in ("base", "desktop", "ssh", "dev", "games", "test-suite"):
+            if set_name == default_set:
+                continue
+            info = self._make_output(
+                "PROFILE=x86_64-clang", f"IMAGE_SET={set_name}", "print-image-set"
+            )
+            root = ROOT / "build" / "x86_64-clang" / "image" / "sets" / set_name
+            self.assertEqual(info["image_set"], set_name)
+            self.assertEqual(Path(info["image_set_root"]), root)
+            self.assertEqual(Path(info["normal_image"]), root / "disk.img")
+            self.assertEqual(Path(info["image_dir"]), root)
+            self.assertEqual(Path(info["disk_img"]), root / "disk.img")
+            self.assertNotIn(Path(info["disk_img"]), seen_paths)
+            seen_paths.add(Path(info["disk_img"]))
+        # A variant image keeps its writable disk under the selected set root
+        # while the set's normal image remains at root/disk.img.
+        variant = self._make_output(
+            "PROFILE=x86_64-clang", "IMAGE_SET=base",
+            "DRIVER_MODEL_FAULT=bad-nic-bar", "print-image-set",
+        )
+        base_root = ROOT / "build" / "x86_64-clang" / "image" / "sets" / "base"
+        self.assertEqual(Path(variant["normal_image"]), base_root / "disk.img")
+        self.assertEqual(Path(variant["image_dir"]), base_root / "driver-model-bad-nic-bar")
+        self.assertEqual(
+            Path(variant["disk_img"]),
+            base_root / "driver-model-bad-nic-bar" / "disk.img",
+        )
+
+    def test_manifest_change_invalidates_previous_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            repo = td_p / "repo"
+            write_pkg(repo, name="alpha", files=[("/bin/alpha", ELF_X86, "0755")])
+            write_pkg(
+                repo, name="init",
+                files=[("/bin/init", ELF_X86, "0755")],
+                protected=True, startup=["tty1:respawn:/bin/sh"],
+            )
+            write_pkg(
+                repo, name="busybox",
+                files=[("/bin/busybox", ELF_X86, "0755")], applets=["sh"],
+            )
+            self._write_set(td_p, "alpha-set", ["init", "busybox", "alpha"])
+            staging = td_p / "staging"
+            out1 = td_p / "out1"
+            compose_repo(
+                repo=repo,
+                image_set_dir=td_p / "sets",
+                image_set="alpha-set",
+                target=X86_TARGET,
+                staging_dir=staging,
+                out_dir=out1,
+                manifest_path=out1 / "rootfs.manifest",
+            )
+            manifest1 = (out1 / "rootfs.manifest").read_text(encoding="utf-8")
+            # Change the package file list (new file path) and try to reuse the
+            # old staging tree: it must be refused without altering it.
+            write_pkg(repo, name="alpha", files=[("/bin/alpha2", ELF_X86, "0755")])
+            with self.assertRaises(ComposeError) as ctx:
+                compose_repo(
+                    repo=repo,
+                    image_set_dir=td_p / "sets",
+                    image_set="alpha-set",
+                    target=X86_TARGET,
+                    staging_dir=staging,
+                    out_dir=td_p / "out2",
+                    manifest_path=td_p / "out2" / "rootfs.manifest",
+                )
+            self.assertIn("stale", str(ctx.exception).lower())
+            self.assertTrue((staging / "bin" / "alpha").is_file())
+            # Fresh staging for the changed manifest succeeds with the new set.
+            out3 = td_p / "out3"
+            compose_repo(
+                repo=repo,
+                image_set_dir=td_p / "sets",
+                image_set="alpha-set",
+                target=X86_TARGET,
+                staging_dir=td_p / "staging-fresh",
+                out_dir=out3,
+                manifest_path=out3 / "rootfs.manifest",
+            )
+            manifest2 = (out3 / "rootfs.manifest").read_text(encoding="utf-8")
+            self.assertIn("/bin/alpha2", manifest2)
+            self.assertNotIn("/bin/alpha\t", manifest2)
+            self.assertNotEqual(manifest1, manifest2)
+
+
+class ImageBudgetCheckTests(unittest.TestCase):
+    """Budget checker rejects regressions without needing a built image."""
+
+    def _config(self) -> dict:
+        return {
+            "format": 1,
+            "measurements": {
+                "x86_64-clang": {
+                    "compat": {
+                        "used_blocks": 100, "used_bytes": 409600,
+                        "files": 50, "inodes_used": 60,
+                        "max_txn_reserve_bytes": 200000,
+                    },
+                    "base": {
+                        "used_blocks": 60, "used_bytes": 245760,
+                        "files": 20, "inodes_used": 30,
+                        "max_txn_reserve_bytes": 120000,
+                    },
+                }
+            },
+            "budgets": {
+                "x86_64-clang": {
+                    "image_set": "base",
+                    "max_used_blocks": 60,
+                    "max_used_bytes": 245760,
+                    "max_files": 20,
+                    "max_inodes_used": 30,
+                    "max_txn_reserve_bytes": 120000,
+                    "require_reduction_vs": "compat",
+                    "min_free_bytes_for_txn": 120000,
+                }
+            },
+        }
+
+    def _measurement(self) -> dict:
+        return {
+            "format": 1,
+            "profile": "x86_64-clang",
+            "image_set": "base",
+            "block_size": 4096,
+            "used_blocks": 60,
+            "used_bytes": 245760,
+            "files": 20,
+            "inodes_used": 30,
+            "max_txn_reserve_bytes": 120000,
+            "free_bytes": 4096 * 1000,
+        }
+
+    def test_accepts_base_within_budget_and_below_compat(self) -> None:
+        self.assertEqual(
+            image_budget.check_budget(self._measurement(), self._config()), []
+        )
+
+    def test_rejects_metric_over_budget(self) -> None:
+        m = self._measurement()
+        m["used_blocks"] = 61
+        errs = image_budget.check_budget(m, self._config())
+        self.assertTrue(any("used_blocks" in e for e in errs), errs)
+
+    def test_rejects_non_reduction_vs_compat(self) -> None:
+        cfg = self._config()
+        cfg["measurements"]["x86_64-clang"]["compat"]["files"] = 20
+        errs = image_budget.check_budget(self._measurement(), cfg)
+        self.assertTrue(any("files" in e and "compat" in e for e in errs), errs)
+
+    def test_rejects_insufficient_free_space_for_transaction(self) -> None:
+        m = self._measurement()
+        m["free_bytes"] = 1000
+        errs = image_budget.check_budget(m, self._config())
+        self.assertTrue(any("free_bytes" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

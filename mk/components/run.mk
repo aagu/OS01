@@ -226,6 +226,17 @@ print-run-paths:
 	@echo firmware=$(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),,$(abspath $(UEFI_FIRMWARE)))
 	@echo image=$(abspath $(DISK_IMG))
 
+# Prints the resolved image-set selection and paths (cheap introspection for
+# tests/CI; no build is triggered). Both lines are key=value for easy parsing.
+.PHONY: print-image-set
+print-image-set:
+	@echo image_set=$(IMAGE_SET)
+	@echo image_set_default=$(IMAGE_SET_DEFAULT)
+	@echo image_set_root=$(abspath $(IMAGE_SET_ROOT))
+	@echo normal_image=$(abspath $(NORMAL_IMAGE))
+	@echo image_dir=$(abspath $(IMAGE_DIR))
+	@echo disk_img=$(abspath $(DISK_IMG))
+
 .PHONY: print-user-paths
 print-user-paths:
 	@echo user_build_dir=$(abspath $(USER_BUILD_DIR))
@@ -483,7 +494,7 @@ clean-driver-model-fixture:
 	@echo "  [clean-driver-model-fixture] DRIVER_MODEL_FAULT=$(DRIVER_MODEL_FAULT)"
 	rm -rf "$(BUILD_DIR)/kernel/driver-model-$(DRIVER_MODEL_FAULT)"
 	rm -rf "$(BUILD_DIR)/artifacts/kernel/driver-model-$(DRIVER_MODEL_FAULT)"
-	rm -rf "$(BUILD_DIR)/image/driver-model-$(DRIVER_MODEL_FAULT)"
+	rm -rf "$(IMAGE_SET_ROOT)/driver-model-$(DRIVER_MODEL_FAULT)"
 endif
 
 

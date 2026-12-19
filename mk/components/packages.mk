@@ -19,9 +19,15 @@ PKG_LOCK ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/config/packages.lock,$
 PKG_IMAGE_SET_DIR ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/config/image-sets,$(OS01_ROOT)/config/image-sets)
 PKG_CACHE ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/cache,)
 GOAL ?= image
-# Migration default stays the compatible set (design §6); product entry points
-# and tests select base/desktop/ssh/dev/games/test-* explicitly.
-IMAGE_SET ?= compat
+# IMAGE_SET is resolved in mk/project.mk before the profile include so the
+# image layout, inittab template and suite -> set mapping agree everywhere.
+# Keep a standalone fallback for component makefiles that skip project.mk.
+ifeq ($(origin IMAGE_SET),undefined)
+ifeq ($(origin IMAGE_SET_DEFAULT),undefined)
+IMAGE_SET_DEFAULT := compat
+endif
+IMAGE_SET := $(IMAGE_SET_DEFAULT)
+endif
 EXTRA_PKGS ?=
 PKG_SOURCES_DIR ?= $(OS01_PKG_SOURCES)
 PKG_SOURCE_DIR ?= $(OS01_PKG_SOURCE_DIR)
@@ -31,7 +37,11 @@ PKG_TARGET_ABI := $(RUNTIME_ABI_user)
 PKG_NATIVE_RECIPES_DIR ?= $(OS01_ROOT)/config/packages
 PKG_EXTERNAL_CONFIG ?= $(OS01_ROOT)/config/packages/external.json
 PKG_PRODUCTION_SET_DIR ?= $(OS01_ROOT)/config/image-sets
-PKG_V2_CONFIG_FILES := $(wildcard $(PKG_NATIVE_RECIPES_DIR)/*/recipe.json) $(PKG_EXTERNAL_CONFIG) $(wildcard $(PKG_PRODUCTION_SET_DIR)/*.json)
+# Native recipes read these version-controlled config files through
+# source/config/... tokens; they are package content, so a change must
+# rebuild the local v2 repo stamp and recompose the image.
+PKG_NATIVE_SOURCE_FILES := $(OS01_ROOT)/config/passwd $(OS01_ROOT)/config/profile $(OS01_ROOT)/config/ospkg/repo.conf
+PKG_V2_CONFIG_FILES := $(wildcard $(PKG_NATIVE_RECIPES_DIR)/*/recipe.json) $(PKG_EXTERNAL_CONFIG) $(wildcard $(PKG_PRODUCTION_SET_DIR)/*.json) $(PKG_NATIVE_SOURCE_FILES)
 
 # Convert tools/pkg/native.py prereqs tokens into concrete Make prerequisites.
 pkg_map_prereq = $(if $(filter @prereq-error,$(1)),__pkg_prereq_error__,$(if $(filter @stamp:sysroot,$(1)),$(SYSROOT_STAMP),$(if $(filter @stamp:doom-notice,$(1)),$(BUILD_DIR)/doom-notice/.doom_notice.stamp,$(if $(filter @stamp:doom-assets,$(1)),$(BUILD_DIR)/doom-assets/.doom_assets.stamp,$(if $(filter @stamp:%,$(1)),$(PKG_STAMP_DIR)/$(patsubst @stamp:%,%,$(1)).stamp,$(1))))))

@@ -1221,7 +1221,16 @@ def check_signed_sqlite(guest: Guest, label: str) -> None:
         raise AssertionError(f"{label}: files query failed rc={rc} out={out!r}")
 
     rc, out, _ = guest.run_cmd("ospkg verify")
-    if rc != 0:
+    # The signed-channel cases rewrite /etc/ospkg/repo.conf before boot to
+    # point at the local HTTP snapshot.  base-files owns that path as a
+    # config baseline, so verify is expected to report exactly this
+    # modified-config entry (and no other deviation).
+    allowed_config = {"modified-config\tbase-files\t/etc/ospkg/repo.conf"}
+    verify_lines = {line.strip() for line in out.splitlines() if line.strip()}
+    if rc == 0:
+        if verify_lines:
+            raise AssertionError(f"{label}: verify reported lines rc=0 out={out!r}")
+    elif verify_lines != allowed_config:
         raise AssertionError(f"{label}: verify failed rc={rc} out={out!r}")
 
     rc, out, _ = guest.run_cmd("ospkg list")

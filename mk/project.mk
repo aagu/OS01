@@ -14,6 +14,41 @@ OFFLINE ?= 0
 # Default profile — owns the project-root kernel.bin / disk.img compat copies;
 # `clean` removes them only when PROFILE == DEFAULT_PROFILE.
 DEFAULT_PROFILE ?= x86_64-clang
+# ── Image set selection ──────────────────────────────────────────
+# Migration default stays the compatible set until the dual-arch
+# acceptance, measured budgets, full regression and task-7 E2E pass; the
+# final default switch to base is a separate commit.
+IMAGE_SET_DEFAULT ?= compat
+# Explicit IMAGE_SET (command line, environment or override) always wins.
+# Test suites that need payloads outside base select their set directory
+# automatically; recursive sub-makes inherit SUITE/MODE through MAKEFLAGS
+# or re-derive the same mapping from the variables below.
+_OS01_SUITE_IMAGE_SET :=
+ifneq ($(strip $(SUITE)),)
+ifeq ($(filter $(SUITE),gfx gui resolution gui-desktop terminal-wm wm),$(SUITE))
+_OS01_SUITE_IMAGE_SET := test-gui
+endif
+ifeq ($(SUITE),monitor)
+_OS01_SUITE_IMAGE_SET := test-monitor
+endif
+ifeq ($(SUITE),driver-model)
+_OS01_SUITE_IMAGE_SET := test-driver
+endif
+ifeq ($(SUITE),dynamic-smp-product)
+_OS01_SUITE_IMAGE_SET := test-suite
+endif
+endif
+ifeq ($(MODE),user-runtime)
+ifneq ($(filter $(USER_RUNTIME_CASE),fp map-shared dynamic-smp-product),)
+_OS01_SUITE_IMAGE_SET := test-suite
+endif
+endif
+ifeq ($(origin IMAGE_SET),undefined)
+IMAGE_SET := $(if $(_OS01_SUITE_IMAGE_SET),$(_OS01_SUITE_IMAGE_SET),$(IMAGE_SET_DEFAULT))
+endif
+ifeq ($(strip $(IMAGE_SET)),)
+$(error IMAGE_SET must not be empty)
+endif
 KERNEL_SELFTEST ?=
 KERNEL_CANARY_SELFTEST ?=
 # Extra kernel compile flags (test/debug knob; also the flags-cache contract
@@ -271,6 +306,12 @@ $(error unsupported PROFILE='$(PROFILE)')
 endif
 include $(OS01_PROFILE_FILE)
 
+# Image-set-scoped output root: the default set keeps the historical
+# build/<profile>/image layout; every other set lives under
+# build/<profile>/image/sets/<set>, so images, staging trees, manifests and
+# writable test disks of different sets can never collide.
+IMAGE_SET_ROOT := $(BUILD_DIR)/image$(if $(filter $(IMAGE_SET),$(IMAGE_SET_DEFAULT)),,/sets/$(IMAGE_SET))
+
 # x86-only feature gates (TARGET_TRIPLE is resolved by the profile include above).
 define _require_x86_target
 ifneq ($$(filter 1,$$($(1))),)
@@ -334,7 +375,7 @@ endef
 # its LOG_TARGET / INITTAB_FILE / ... defaults.  Every value is shell-quoted
 # (the arguments reach the sub-make through a recipe shell) so an absolute
 # toolchain path containing spaces survives as a single VAR=value argument.
-OS01_SUBMAKE_ALLOWED := OFFLINE SCOPE CLANG UEFI_CLANG LLVM_AR LLVM_NM LLVM_OBJCOPY LLVM_OBJDUMP LLVM_READOBJ LLVM_READELF TARGET_LD RUNTIME_PROVIDER LOG_TARGET KERNEL_SELFTEST KERNEL_CANARY_SELFTEST KERNEL_TEST_FORCE_NO_RNDRRS KERNEL_EXTRA_CFLAGS KERNEL_EXTRA_LDFLAGS OS01_SYSTEST OS01_TESTD OS01_NETTEST OS01_USER_DYNLIBC INITTAB_FILE AARCH64_QEMU SMP AARCH64_EL0_TEST AARCH64_SMP_TEST_NO_ACK_CPU AARCH64_SYNC_FAULT_TEST AARCH64_SERROR_TEST AARCH64_EXCEPTION_TRACE_TEST AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_UEFI_FIRMWARE_SOURCE AARCH64_PLATFORM AARCH64_BOOT_BLOCK_BASE AARCH64_BUILD_ROOT QEMU_BIN DEBUG DEBUG_CHANNELS DRIVER_MODEL_FAULT FB_SHADOW FB_RESOLUTION_TEST USER_DEBUG TERM_PRESENT_TEST COMPILER_LAUNCHER CCACHE_DIR CCACHE_BASEDIR CCACHE_COMPILERCHECK HOST_TEST_JOBS CAPACITY_TEST ARCH6_FSSTRESS_TEST BOOT_FAILURE_TEST BOOT_CONTRACT_TEST BOOT_SERVICES_TEST DOOM_TEST KERNEL_UBSAN KERNEL_KASAN KERNEL_LOCKDEP KERNEL_SANITIZER_TEST SANITIZER_EXCLUDE_FILE ITIMER_ACCEPTANCE ITIMER_ACCEPTANCE_TRACE AARCH64_NET_BOOT_TEST ARCH_ENABLE_LWIP OS01_PCI_MSI_SELFTEST OS01_Q8B_SDHCI_DIAG
+OS01_SUBMAKE_ALLOWED := IMAGE_SET OSPKG_TRUST_JSON OFFLINE SCOPE CLANG UEFI_CLANG LLVM_AR LLVM_NM LLVM_OBJCOPY LLVM_OBJDUMP LLVM_READOBJ LLVM_READELF TARGET_LD RUNTIME_PROVIDER LOG_TARGET KERNEL_SELFTEST KERNEL_CANARY_SELFTEST KERNEL_TEST_FORCE_NO_RNDRRS KERNEL_EXTRA_CFLAGS KERNEL_EXTRA_LDFLAGS OS01_SYSTEST OS01_TESTD OS01_NETTEST OS01_USER_DYNLIBC INITTAB_FILE AARCH64_QEMU SMP AARCH64_EL0_TEST AARCH64_SMP_TEST_NO_ACK_CPU AARCH64_SYNC_FAULT_TEST AARCH64_SERROR_TEST AARCH64_EXCEPTION_TRACE_TEST AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_UEFI_FIRMWARE_SOURCE AARCH64_PLATFORM AARCH64_BOOT_BLOCK_BASE AARCH64_BUILD_ROOT QEMU_BIN DEBUG DEBUG_CHANNELS DRIVER_MODEL_FAULT FB_SHADOW FB_RESOLUTION_TEST USER_DEBUG TERM_PRESENT_TEST COMPILER_LAUNCHER CCACHE_DIR CCACHE_BASEDIR CCACHE_COMPILERCHECK HOST_TEST_JOBS CAPACITY_TEST ARCH6_FSSTRESS_TEST BOOT_FAILURE_TEST BOOT_CONTRACT_TEST BOOT_SERVICES_TEST DOOM_TEST KERNEL_UBSAN KERNEL_KASAN KERNEL_LOCKDEP KERNEL_SANITIZER_TEST SANITIZER_EXCLUDE_FILE ITIMER_ACCEPTANCE ITIMER_ACCEPTANCE_TRACE AARCH64_NET_BOOT_TEST ARCH_ENABLE_LWIP OS01_PCI_MSI_SELFTEST OS01_Q8B_SDHCI_DIAG
 OS01_SUBMAKE_ARGS = $(foreach v,$(OS01_SUBMAKE_ALLOWED),$(if $($(v)),$(v)="$($(v))"))
 
 # ── D05: Doom asset root-level input validation ───────────────

@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "test-monitor",
+  "allow_test_payload": true,
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand",
+    "desktop",
+    "apps",
+    "tests"
+  ]
+}

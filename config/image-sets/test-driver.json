@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "test-driver",
+  "allow_test_payload": true,
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand",
+    "apps"
+  ]
+}

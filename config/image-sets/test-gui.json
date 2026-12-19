@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "test-gui",
+  "allow_test_payload": true,
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand",
+    "desktop",
+    "games",
+    "tests"
+  ]
+}

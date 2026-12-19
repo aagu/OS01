@@ -349,7 +349,7 @@ _test-aarch64-run-exception-trace:
 	  python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case "$$c" \
 	    --timeout 60 \
 	    --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	    --image "$(BUILD_DIR)/image/exception-trace-$$c/disk.img" \
+	    --image "$(IMAGE_SET_ROOT)/exception-trace-$$c/disk.img" \
 	    --elf "$(BUILD_DIR)/kernel/exception-trace-$$c/kernel.elf" \
 	    --nm "$(LLVM_NM)" \
 	    --qemu "$(AARCH64_QEMU)" \
@@ -547,7 +547,7 @@ test-aarch64-pcie:
 	  --diagnostic-dtb=auto \
 	  --timeout 120 \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(BUILD_DIR)/image/testd/disk.img" \
+	  --image "$(IMAGE_SET_ROOT)/testd/disk.img" \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
 
@@ -578,7 +578,7 @@ test-aarch64-wm:
 	  --arch aarch64 \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(BUILD_DIR)/image/testd/disk.img" \
+	  --image "$(IMAGE_SET_ROOT)/testd/disk.img" \
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --timeout 180
 
@@ -590,7 +590,7 @@ test-aarch64-terminal-wm:
 	  --arch aarch64 \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(BUILD_DIR)/image/testd/disk.img" \
+	  --image "$(IMAGE_SET_ROOT)/testd/disk.img" \
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --timeout 240
 
@@ -620,7 +620,7 @@ _test-aarch64-run-m1-ram:
 	  --llvm-objdump "$(or $(LLVM_OBJDUMP),llvm-objdump)" \
 	  --elf "$(BUILD_DIR)/kernel/kernel.elf" --elf "$(BUILD_DIR)/kernel/selftest/kernel.elf"
 	python3 qemutests/aarch64_m1_matrix.py \
-	  --normal-image "$(BUILD_DIR)/image/disk.img" \
+	  --normal-image "$(IMAGE_SET_ROOT)/disk.img" \
 	  --selftest-image "$(call aarch64_variant_disk,selftest)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" --qemu "$(AARCH64_QEMU)" \
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
@@ -644,7 +644,7 @@ AARCH64_M1_FAULT_CASES := m1-sparse:sparse:0 m1-arena-exhaust:arena-exhaust:0 m1
 define _aarch64_m1_pair
 .PHONY: _test-aarch64-prep-$(1) _test-aarch64-run-$(1)
 _test-aarch64-prep-$(1):
-	rm -rf "$(BUILD_DIR)/kernel/$(1)" "$(BUILD_DIR)/image/$(1)"
+	rm -rf "$(BUILD_DIR)/kernel/$(1)" "$(IMAGE_SET_ROOT)/$(1)"
 	$$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST=$(2) AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=$(3) image
 _test-aarch64-run-$(1):
 	python3 qemutests/aarch64_m1_matrix.py --variant $(2) \
@@ -658,7 +658,7 @@ $(foreach p,$(AARCH64_M1_FAULT_CASES),$(eval $(call _aarch64_m1_pair,$(word 1,$(
 
 # ── PCI MSI / MSI-X dual-arch E2E (AArch64 QEMU virt GICv2m backend) ──
 .PHONY: test-aarch64-pci-msi
-TEST_AARCH64_PCI_MSI_DIR := $(BUILD_DIR)/image/pci-msi
+TEST_AARCH64_PCI_MSI_DIR := $(IMAGE_SET_ROOT)/pci-msi
 TEST_AARCH64_PCI_MSI_IMG := $(TEST_AARCH64_PCI_MSI_DIR)/disk.img
 test-aarch64-pci-msi: $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEFI_FIRMWARE) $(AARCH64_ESP_CONFIG) $(BUILD_DIR)/artifacts/uefi/BOOTAA64.EFI $(HOST_MKDISK))
 	$(call require_aarch64)

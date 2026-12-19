@@ -47,17 +47,17 @@
             "base-files": {
               "build_edges": [],
               "build_inputs": [],
-              "digest": "208dffa511c5e7291e6a8b61448b53b5bfc107899a0acd88abe8d9154097c2cf",
-              "fingerprint": "5ef47f2bcc655e6c1d7cd08a4c539dcc4a33ea6bf8baae817d353a803a79f245",
+              "digest": "a011dbdf947abf08ee0eea1f7098c1a03d1209104f9ddbd2d1150364356c2c9f",
+              "fingerprint": "1b633bf42ad9ac70ad77824b69f0432d8e9d0646e3df6971a61d8396f59d3f18",
               "runtime_edges": [],
-              "size": 739
+              "size": 864
             }
           },
-          "recipe_digest": "6747ab73cfe35a1fd4b4025e300f44268cfb0bc011cf4ad27afa478a0f22fbf9",
+          "recipe_digest": "6ebc697fb346bd60e3f4b58ee2fb12d03a17b5375d7f8acdae78b192c07587e3",
           "recipe_path": "config/packages/base-files",
-          "revision": 1,
+          "revision": 2,
           "source": "native",
-          "source_digest": "9523f0f88d832ac80caa7400d640d02e3f72cc2024ff1d0a6be2f7f1abd29564",
+          "source_digest": "295990b20b5c6eae43a1b565676c5bc40c7463af9ed5d51b37027ce868fce83e",
           "version": "0.1.0"
         },
         "busybox": {
@@ -651,17 +651,17 @@
             "base-files": {
               "build_edges": [],
               "build_inputs": [],
-              "digest": "1c343e00834ca9bd4b682b8124ed837871854268d71a21cd82c3a907d86ce542",
-              "fingerprint": "00b6f3d9484ddee9ce41d7f623c92b4ca4ff9981668a1ced02527464bac1238b",
+              "digest": "1af30e4d93195ed7ac4c8a9a07d8bc480ead73874ee002e637ccf942e3311dfa",
+              "fingerprint": "fc0a092706970621da752e8bfa86cc62f42888b41153623924ada04ac0a37932",
               "runtime_edges": [],
-              "size": 742
+              "size": 864
             }
           },
-          "recipe_digest": "6747ab73cfe35a1fd4b4025e300f44268cfb0bc011cf4ad27afa478a0f22fbf9",
+          "recipe_digest": "6ebc697fb346bd60e3f4b58ee2fb12d03a17b5375d7f8acdae78b192c07587e3",
           "recipe_path": "config/packages/base-files",
-          "revision": 1,
+          "revision": 2,
           "source": "native",
-          "source_digest": "9523f0f88d832ac80caa7400d640d02e3f72cc2024ff1d0a6be2f7f1abd29564",
+          "source_digest": "295990b20b5c6eae43a1b565676c5bc40c7463af9ed5d51b37027ce868fce83e",
           "version": "0.1.0"
         },
         "busybox": {

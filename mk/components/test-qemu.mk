@@ -9,16 +9,16 @@
 
 # Explicit variant image paths (mirror the IMAGE_DIR computation the variant
 # sub-make performs, so the suite runs against the exact image just built).
-TEST_SYSTEST_IMAGE  := $(BUILD_DIR)/image/systest/disk.img
-TEST_NETTEST_IMAGE  := $(BUILD_DIR)/image/nettest/disk.img
-TEST_INITTAB_IMAGE  := $(BUILD_DIR)/image/inittab-test/disk.img
-TEST_SELFTEST_IMAGE := $(BUILD_DIR)/image/selftest/disk.img
+TEST_SYSTEST_IMAGE  := $(IMAGE_SET_ROOT)/systest/disk.img
+TEST_NETTEST_IMAGE  := $(IMAGE_SET_ROOT)/nettest/disk.img
+TEST_INITTAB_IMAGE  := $(IMAGE_SET_ROOT)/inittab-test/disk.img
+TEST_SELFTEST_IMAGE := $(IMAGE_SET_ROOT)/selftest/disk.img
 # terminal-present needs the per-second [term-present] serial records
 # (USER_DEBUG=1) — it builds its own image variant so the normal image
 # keeps the serial port clean.
-TEST_TERMINAL_PRESENT_IMAGE := $(BUILD_DIR)/image/terminal-present/disk.img
-TEST_ARCH10_CAPACITY_IMAGE := $(BUILD_DIR)/image/arch10-capacity/disk.img
-TEST_ARCH6_FSSTRESS_IMAGE := $(BUILD_DIR)/image/arch6-fsstress/disk.img
+TEST_TERMINAL_PRESENT_IMAGE := $(IMAGE_SET_ROOT)/terminal-present/disk.img
+TEST_ARCH10_CAPACITY_IMAGE := $(IMAGE_SET_ROOT)/arch10-capacity/disk.img
+TEST_ARCH6_FSSTRESS_IMAGE := $(IMAGE_SET_ROOT)/arch6-fsstress/disk.img
 # The fd_refcount selftest asserts actual cross-CPU coverage.  Four vCPUs
 # avoid a scheduler-migration false negative seen with the interactive
 # default of two, while keeping this test-only setting independently
@@ -37,6 +37,8 @@ _test-driver-model-run:
 	@mkdir -p $(DRIVER_MODEL_LOG_DIR)
 	DRIVER_MODEL_LOG_DIR="$(DRIVER_MODEL_LOG_DIR)" \
 	  OS01_BUILD_DIR="$(abspath $(BUILD_DIR))" \
+	  IMAGE_SET="$(IMAGE_SET)" \
+	  IMAGE_SET_DEFAULT="$(IMAGE_SET_DEFAULT)" \
 	  python3 qemutests/driver_matrix_run.py \
 	  $(if $(DRIVER_MODEL_DRIVER_CASE),--case $(DRIVER_MODEL_DRIVER_CASE),--case all) \
 	  $(if $(DRIVER_MATRIX_DRIVER_SMP),--smp $(DRIVER_MATRIX_DRIVER_SMP),)
@@ -127,7 +129,7 @@ endef
 
 # $(1)=slug $(2)=case $(3)=kind
 define _boot_matrix_case_vars
-TEST_BOOT_$(1)_IMAGE_$(2) := $(if $(filter variant,$(3)),$(BUILD_DIR)/image/$(or $(BM_VDIR_$(1)),$(1))-$(2)/$(or $(BM_IMAGE_FILE_$(1)),disk.img),$(or $(BM_NORMAL_IMAGE_$(1)),$(NORMAL_IMAGE)))
+TEST_BOOT_$(1)_IMAGE_$(2) := $(if $(filter variant,$(3)),$(IMAGE_SET_ROOT)/$(or $(BM_VDIR_$(1)),$(1))-$(2)/$(or $(BM_IMAGE_FILE_$(1)),disk.img),$(or $(BM_NORMAL_IMAGE_$(1)),$(NORMAL_IMAGE)))
 TEST_BOOT_$(1)_ELF_$(2)   := $(if $(filter variant,$(3)),$(BUILD_DIR)/kernel/$(or $(BM_VDIR_$(1)),$(1))-$(2)/kernel.elf,$(BUILD_DIR)/kernel/kernel.elf)
 endef
 
@@ -213,7 +215,7 @@ $(eval $(call boot_matrix_suite,boot-services,qemutests/boot_services.py,BOOT_SE
 BM_RUNNER_PRE_boot-contract-aarch64   := --arch aarch64
 BM_FIRMWARE_boot-contract-aarch64     := $(AARCH64_UEFI_FIRMWARE)
 BM_QEMU_boot-contract-aarch64         := $(AARCH64_QEMU)
-BM_NORMAL_IMAGE_boot-contract-aarch64 := $(BUILD_DIR)/image/disk.img
+BM_NORMAL_IMAGE_boot-contract-aarch64 := $(IMAGE_SET_ROOT)/disk.img
 BM_VDIR_boot-contract-aarch64         := boot-contract
 BM_IMAGE_FILE_boot-contract-aarch64   := disk.img
 BM_BUILD_TARGET_boot-contract-aarch64 := image
@@ -244,7 +246,7 @@ _test-intr-x86-$(1):
 	python3 $(3) --case $(4) \
 	  --timeout $$(INTR_X86_TIMEOUT) \
 	  --firmware "$$(OVMF_FIRMWARE)" \
-	  --image "$$(BUILD_DIR)/image/intr-x86-fault-$(2)/disk.img" \
+	  --image "$$(IMAGE_SET_ROOT)/intr-x86-fault-$(2)/disk.img" \
 	  --elf "$$(BUILD_DIR)/kernel/intr-x86-fault-$(2)/kernel.elf" \
 	  --nm "$$(LLVM_NM)" \
 	  --qemu "$$(QEMU_BIN)" \
@@ -266,7 +268,7 @@ test-qemu-intr-x86:
 # Per-SUITE lookups (TEST_QEMU_SUITE_IDS, TEST_QEMU_FLAVOR_*, TEST_QEMU_IMG_*)
 # and TEST_SUITE_CATALOG_DATA are generated into mk/generated/test-dispatch.mk.
 TERMINAL_PRESENT_BASELINE_LOG ?= $(OS01_ROOT)/qemutests/baselines/terminal-present/serial.log
-TEST_DOOM_IMAGE                = $(BUILD_DIR)/image/doom-test/disk.img
+TEST_DOOM_IMAGE                = $(IMAGE_SET_ROOT)/doom-test/disk.img
 TEST_DISPATCH_GEN := $(OS01_ROOT)/mk/generated/test-dispatch.mk
 ifeq ($(wildcard $(TEST_DISPATCH_GEN)),)
 $(error test-dispatch.mk missing; run 'make regen-test-catalog')
@@ -278,7 +280,7 @@ include $(TEST_DISPATCH_GEN)
 # selects one sub-case.
 USB_BOOT_CASE ?= readonly
 USB_BOOT_TIMEOUT ?= 120
-USB_BOOT_AHCI_IMAGE := $(abspath $(BUILD_DIR))/image/disk-ahci-usb-test.img
+USB_BOOT_AHCI_IMAGE := $(abspath $(IMAGE_SET_ROOT))/disk-ahci-usb-test.img
 # One job-private log directory per invocation.  A Make variable (not a
 # shell variable) so the same path is visible to every recipe line; the
 # PID of the parse-time shell keeps concurrent jobs from colliding.
@@ -449,6 +451,8 @@ test-qemu: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	    TERMINAL_PRESENT_BASELINE_LOG="$(TERMINAL_PRESENT_BASELINE_LOG)" \
 	    OS01_BUILD_DIR="$(abspath $(BUILD_DIR))" \
 	    OS01_PROFILE="$(PROFILE)" \
+	    IMAGE_SET="$(IMAGE_SET)" \
+	    IMAGE_SET_DEFAULT="$(IMAGE_SET_DEFAULT)" \
 	    OS01_RESOLUTION_RESULT_DIR="$(abspath $(BUILD_DIR)/test-results/resolution)" \
 	    SYSTEST_CASE="$(CASE)" \
 	    SYSTEST_TIMEOUT="$(SYSTEST_TIMEOUT)" \
@@ -634,7 +638,7 @@ test-kernel-selftest: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIR
 
 # ── PCI MSI / MSI-X dual-arch E2E (x86_64 LAPIC backend) ──────
 .PHONY: test-x86-pci-msi
-TEST_X86_PCI_MSI_DIR := $(BUILD_DIR)/image/pci-msi
+TEST_X86_PCI_MSI_DIR := $(IMAGE_SET_ROOT)/pci-msi
 TEST_X86_PCI_MSI_IMG := $(TEST_X86_PCI_MSI_DIR)/disk.img
 test-x86-pci-msi: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE) $(UEFI_EFI) $(HOST_MKDISK))
 	$(call require_capability,x86-qemu)

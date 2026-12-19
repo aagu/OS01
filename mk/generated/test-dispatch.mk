@@ -41,19 +41,19 @@ TEST_QEMU_IMG_dynamic-smp = $(TEST_SELFTEST_IMAGE)
 TEST_QEMU_IMG_dynamic-smp-product = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_gfx = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_gui = $(NORMAL_IMAGE)
-TEST_QEMU_IMG_gui-desktop = $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_gui-desktop = $(IMAGE_SET_ROOT)/testd/disk.img
 TEST_QEMU_IMG_inittab-phase = $(TEST_INITTAB_IMAGE)
-TEST_QEMU_IMG_intr-x86 = $(BUILD_DIR)/image/intr-x86-fault-bp/disk.img
+TEST_QEMU_IMG_intr-x86 = $(IMAGE_SET_ROOT)/intr-x86-fault-bp/disk.img
 TEST_QEMU_IMG_monitor = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_network = $(TEST_NETTEST_IMAGE)
 TEST_QEMU_IMG_phase-0 = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_resolution = $(DISK_IMG)
 TEST_QEMU_IMG_systest = $(TEST_SYSTEST_IMAGE)
 TEST_QEMU_IMG_terminal-present = $(TEST_TERMINAL_PRESENT_IMAGE)
-TEST_QEMU_IMG_terminal-wm = $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_terminal-wm = $(IMAGE_SET_ROOT)/testd/disk.img
 TEST_QEMU_IMG_usb-boot = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_usb-hid = $(NORMAL_IMAGE)
-TEST_QEMU_IMG_wm = $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_wm = $(IMAGE_SET_ROOT)/testd/disk.img
 
 define TEST_SUITE_CATALOG_DATA
 aarch64-boot-contract	aarch64-clang	uefi	boot-contract	1,2,4	512	120	isolated	exclusive	nightly	test-aarch64 MODE=boot-contract	-	-	strict

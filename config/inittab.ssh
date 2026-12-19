@@ -1,0 +1,8 @@
+# OS01 /etc/inittab
+# Format: id:action:process
+# Actions: sysinit, wait, once, respawn, askfirst
+
+# SSH image (base + dropbear); tty runs busybox ash.
+dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
+sshd:once:/bin/dropbear -R -F
+tty1:respawn:/bin/busybox ash

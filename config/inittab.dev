@@ -1,0 +1,6 @@
+# OS01 /etc/inittab
+# Format: id:action:process
+# Actions: sysinit, wait, once, respawn, askfirst
+
+# Development image (base + TinyCC/SDK); tty runs busybox ash.
+tty1:respawn:/bin/busybox ash
