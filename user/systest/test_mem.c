@@ -1362,7 +1362,16 @@ static int aslr_in_window(uint64_t addr)
 static int aslr_stack_in_window(uint64_t sp)
 {
     uint64_t base = sp & ~(ASLR_STACK_ALIGN - 1UL);
+#if defined(__aarch64__)
+    /* The AArch64 product stack grows UP from the randomized base for
+     * 2 MiB, so an SP near the top of a stack whose base sits in the last
+     * 2 MiB of the randomization window legitimately lies above
+     * ASLR_STACK_RND_END. */
+    return base >= ASLR_STACK_RND_BASE &&
+           base < ASLR_STACK_RND_END + 0x200000UL;
+#else
     return base >= ASLR_STACK_RND_BASE && base < ASLR_STACK_RND_END;
+#endif
 }
 
 void test_aslr_mmap_exec_randomized(void)
